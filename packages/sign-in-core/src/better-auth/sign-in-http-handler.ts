@@ -222,6 +222,7 @@ export function createSignInHttpHandler(
 			organizationName: membership.organizationName,
 			operationId: configuration.platform.ids.nextId(),
 			showPeopleLink,
+			crypto: configuration.platform.crypto,
 		});
 	}
 	async function respondToSignInRequest(

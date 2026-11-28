@@ -20,7 +20,9 @@
 		"#sign-in-core/pages/*": "./src/pages/*.tsx",
 		"#sign-in-core/*": "./src/*.ts",
 		"#sign-in-core/pages/islands/passkey-sign-in-turnstile": "./src/pages/islands/passkey-sign-in-turnstile.ts",
-		"#sign-in-core/pages/islands/passkey-sign-in-turnstile-queue": "./src/pages/islands/passkey-sign-in-turnstile-queue.ts"
+		"#sign-in-core/pages/islands/passkey-sign-in-turnstile-queue": "./src/pages/islands/passkey-sign-in-turnstile-queue.ts",
+		"#sign-in-core/pages/islands/organization-admin-calls": "./src/pages/islands/organization-admin-calls.ts",
+		"#sign-in-core/pages/islands/browser-person-link": "./src/pages/islands/browser-person-link.ts"
 	},
 	"exports": {
 		".": {

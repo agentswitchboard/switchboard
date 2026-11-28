@@ -1,0 +1,609 @@
+// @vitest-environment jsdom
+import * as React from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+
+import { fleetAdminCreateWords } from '#sign-in-core/organizations/fleet-admin-create-words';
+import { OrganizationAdmin } from '#sign-in-core/pages/islands/organization-admin';
+import type {
+	OrganizationAdminPorts,
+	PersonLinkConnection,
+	SecondFactorCode,
+} from '#sign-in-core/pages/islands/organization-admin-calls';
+import {
+	personLinkReconnectCloseCode,
+	type PersonLinkSocketEvent,
+} from '#sign-in-core/person-link/person-link-calls';
+import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+
+const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
+const firstOperationId = '019a3dce-2000-7000-8000-0000000000a2';
+const createdAtMillis = Date.UTC(2026, 10, 22, 9, 30);
+const timestamp = new Date(createdAtMillis).toISOString();
+
+let root: Root;
+beforeEach(() => {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	document.body.replaceChildren();
+	const container = document.createElement('div');
+	document.body.append(container);
+	root = createRoot(container);
+});
+afterEach(async () => {
+	await React.act(async (): Promise<void> => {
+		root.unmount();
+	});
+	vi.unstubAllGlobals();
+});
+
+/** The frame the island sends, as central reads it. */
+const sentFrameSchema = z.strictObject({
+	kind: z.literal('callCentral'),
+	correlationId: z.string(),
+	request: z.strictObject({
+		call: z.string(),
+		envelope: z.strictObject({ target: z.string(), body: z.record(z.string(), z.unknown()) }),
+	}),
+});
+
+interface SentCall {
+	/** Which link carried it, counted from 1 in the order the island opened them. */
+	readonly link: number;
+	readonly call: string;
+	readonly body: Readonly<Record<string, unknown>>;
+}
+
+type ScriptedReply =
+	| { readonly kind: 'answer'; readonly body: unknown }
+	| { readonly kind: 'refuse'; readonly reason: unknown }
+	| { readonly kind: 'close'; readonly code: number };
+
+interface ScriptedCentral {
+	readonly ports: OrganizationAdminPorts;
+	readonly sent: readonly SentCall[];
+	readonly linksOpened: () => number;
+	readonly linksClosed: readonly number[];
+	readonly verified: readonly SecondFactorCode[];
+	readonly reloads: () => number;
+}
+
+/**
+ * Central behind a scripted person link: each sent call is answered by `reply`, in order, on the
+ * link that carried it. IDs count up as UUIDv7s, so a fresh operation ID is predictable.
+ */
+function scriptedCentral(props: {
+	readonly reply: (call: SentCall) => ScriptedReply;
+	readonly linkOpens?: boolean;
+	readonly factorAccepted?: boolean;
+}): ScriptedCentral {
+	const sent: SentCall[] = [];
+	const linksClosed: number[] = [];
+	const verified: SecondFactorCode[] = [];
+	let linksOpened = 0;
+	let reloads = 0;
+	let nextIdNumber = 0x100;
+	const ports: OrganizationAdminPorts = {
+		openPersonLink: async (requested): Promise<PersonLinkConnection> => {
+			if (requested !== organizationId) throw new Error(`Link opened for ${requested}`);
+			if (props.linkOpens === false) return { kind: 'not-opened' };
+			linksOpened += 1;
+			const link = linksOpened;
+			let open = true;
+			const replies: PersonLinkSocketEvent[] = [];
+			return {
+				kind: 'open',
+				isOpen: (): boolean => open,
+				close: (): void => {
+					open = false;
+					linksClosed.push(link);
+				},
+				socket: {
+					send: (text: string): void => {
+						const frame = sentFrameSchema.parse(JSON.parse(text));
+						const call: SentCall = {
+							link,
+							call: frame.request.call,
+							body: frame.request.envelope.body,
+						};
+						sent.push(call);
+						const reply = props.reply(call);
+						if (reply.kind === 'close') {
+							open = false;
+							replies.push({ kind: 'closed', code: reply.code });
+							return;
+						}
+						replies.push({
+							kind: 'text',
+							text: JSON.stringify({
+								kind: 'centralCallReply',
+								correlationId: frame.correlationId,
+								result:
+									reply.kind === 'answer'
+										? {
+												kind: 'answered',
+												reply: {
+													call: frame.request.call,
+													envelope: { target: frame.request.envelope.target, body: reply.body },
+												},
+											}
+										: { kind: 'refused', reason: reply.reason },
+							}),
+						});
+					},
+					next: async (): Promise<PersonLinkSocketEvent> =>
+						replies.shift() ?? { kind: 'closed', code: 1006 },
+				},
+			};
+		},
+		nextId: (): string => {
+			nextIdNumber += 1;
+			return `019a3dce-2000-7000-8000-${nextIdNumber.toString(16).padStart(12, '0')}`;
+		},
+		verifySecondFactor: async (factor: SecondFactorCode): Promise<boolean> => {
+			verified.push(factor);
+			return props.factorAccepted ?? true;
+		},
+		reload: (): void => {
+			reloads += 1;
+		},
+	};
+	return {
+		ports,
+		sent,
+		linksOpened: (): number => linksOpened,
+		linksClosed,
+		verified,
+		reloads: (): number => reloads,
+	};
+}
+
+const noRecords = { result: 'records', records: [], next: null } as const;
+function workspace(workspaceId: string, name: string): unknown {
+	return { workspaceId, name, description: '', state: 'active' };
+}
+const secondFactorRequired = {
+	result: 'refused',
+	reason: { kind: 'secondFactorRequired', withinSeconds: 300 },
+} as const;
+
+async function render(central: ScriptedCentral, showPeopleLink = false): Promise<void> {
+	await React.act(async (): Promise<void> => {
+		root.render(
+			React.createElement(OrganizationAdmin, {
+				organizationId,
+				organizationName: 'research',
+				operationId: firstOperationId,
+				showPeopleLink,
+				ports: central.ports,
+			}),
+		);
+	});
+}
+
+/** Lets the island's chained replies run, one act-wrapped microtask turn at a time. */
+async function until(description: string, condition: () => boolean): Promise<void> {
+	for (let turn = 0; turn < 200; turn += 1) {
+		if (condition()) return;
+		// oxlint-disable-next-line no-await-in-loop -- each turn lets the next reply settle.
+		await React.act(async (): Promise<void> => {
+			await Promise.resolve();
+		});
+	}
+	throw new Error(`Never happened: ${description}`);
+}
+
+function status(): string {
+	return document.getElementById('status')?.textContent ?? '';
+}
+function listed(id: string): string[] {
+	return Array.from(document.querySelectorAll(`#${id} li`), (entry) => entry.textContent ?? '');
+}
+function element<TElement extends Element>(
+	selector: string,
+	kind: abstract new () => TElement,
+): TElement {
+	const found = document.querySelector(selector);
+	if (!(found instanceof kind)) throw new Error(`Missing ${selector}`);
+	return found;
+}
+async function submitCreate(name: string): Promise<void> {
+	await React.act(async (): Promise<void> => {
+		element('#workspace-name', HTMLInputElement).value = name;
+		element('#workspace-description', HTMLTextAreaElement).value = 'notes';
+		element('#create-workspace', HTMLFormElement).requestSubmit();
+	});
+}
+async function submitStepUp(form: 'step-up-app' | 'step-up-recovery', code: string): Promise<void> {
+	await until('the step-up confirmation is shown', () => document.getElementById(form) !== null);
+	await React.act(async (): Promise<void> => {
+		element(`#${form} input[name="code"]`, HTMLInputElement).value = code;
+		element(`#${form}`, HTMLFormElement).requestSubmit();
+	});
+}
+function creates(central: ScriptedCentral): SentCall[] {
+	return central.sent.filter((sent) => sent.call === 'createOrganizationWorkspace');
+}
+
+it('lists each change record with its origin, then each created workspace central still finds', async () => {
+	// Arrange
+	const firstWorkspaceId = '019a3dce-2000-7000-8000-0000000000b1';
+	const goneWorkspaceId = '019a3dce-2000-7000-8000-0000000000b2';
+	const machineId = '019a3dce-2000-7000-8000-0000000000c1';
+	const base = { requestId: 'request-1', createdAtMillis };
+	const records = [
+		{
+			...base,
+			kind: 'organizationProvisioned',
+			id: '019a3dce-2000-7000-8000-0000000000d1',
+			targetId: organizationId,
+			origin: { kind: 'signInProvisioning' },
+		},
+		{
+			...base,
+			kind: 'workspaceCreated',
+			id: '019a3dce-2000-7000-8000-0000000000d2',
+			targetId: firstWorkspaceId,
+			origin: { kind: 'person', personId: 'person-owner', permissionChecked: 'workspace:create' },
+		},
+		{
+			...base,
+			kind: 'machineAllowanceChanged',
+			id: '019a3dce-2000-7000-8000-0000000000d3',
+			machineId,
+			workspaceId: firstWorkspaceId,
+			state: 'active',
+			origin: { kind: 'automatic' },
+		},
+		{
+			...base,
+			kind: 'workspaceCreated',
+			id: '019a3dce-2000-7000-8000-0000000000d4',
+			targetId: goneWorkspaceId,
+			origin: { kind: 'automatic' },
+		},
+		{
+			...base,
+			kind: 'workspaceCreated',
+			id: '019a3dce-2000-7000-8000-0000000000d5',
+			targetId: firstWorkspaceId,
+			origin: { kind: 'automatic' },
+		},
+	];
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply => {
+			if (sent.call === 'readOrganizationChangeRecords')
+				return { kind: 'answer', body: { result: 'records', records, next: null } };
+			return {
+				kind: 'answer',
+				body:
+					sent.body['workspaceId'] === firstWorkspaceId
+						? { result: 'found', workspace: workspace(firstWorkspaceId, 'alpha') }
+						: { result: 'absent' },
+			};
+		},
+	});
+
+	// Act
+	await render(central);
+	await until('both lookups were answered', () => listed('workspaces').length === 1);
+
+	// Assert
+	expect(listed('change-records')).toEqual([
+		`${timestamp} organizationProvisioned ${organizationId} by sign-in`,
+		`${timestamp} workspaceCreated ${firstWorkspaceId} by person-owner (workspace:create)`,
+		`${timestamp} machineAllowanceChanged ${machineId} ${firstWorkspaceId} (active) automatically in Central`,
+		`${timestamp} workspaceCreated ${goneWorkspaceId} automatically in Central`,
+		`${timestamp} workspaceCreated ${firstWorkspaceId} automatically in Central`,
+	]);
+	expect(listed('workspaces')).toEqual(['alpha (active)']);
+	expect(central.sent).toEqual([
+		{ link: 1, call: 'readOrganizationChangeRecords', body: { after: null, limit: 100 } },
+		{ link: 1, call: 'lookupOrganizationWorkspace', body: { workspaceId: firstWorkspaceId } },
+		{ link: 1, call: 'lookupOrganizationWorkspace', body: { workspaceId: goneWorkspaceId } },
+	]);
+	expect(status()).toBe('');
+});
+
+it.each([
+	{
+		name: 'central refuses the read',
+		reply: { kind: 'answer', body: { result: 'refused', reason: { kind: 'notPermitted' } } },
+		words: 'Central refused: notPermitted',
+	},
+	{
+		name: 'the link refuses the call',
+		reply: { kind: 'refuse', reason: { kind: 'wrongTarget' } },
+		words: 'Central refused: wrongTarget',
+	},
+	{
+		name: 'central closes the link for a new token',
+		reply: { kind: 'close', code: personLinkReconnectCloseCode },
+		words: 'Change records are unavailable.',
+	},
+] satisfies readonly {
+	readonly name: string;
+	readonly reply: ScriptedReply;
+	readonly words: string;
+}[])('says why the change records are missing when $name', async ({ reply, words }) => {
+	// Arrange
+	const central = scriptedCentral({ reply: (): ScriptedReply => reply });
+
+	// Act
+	await render(central);
+	await until('the load settled', () => status() !== '');
+
+	// Assert
+	expect(status()).toBe(words);
+	expect(listed('change-records')).toEqual([]);
+});
+
+it('says central is unavailable when no person link opens, and sends nothing', async () => {
+	// Arrange
+	const central = scriptedCentral({
+		reply: (): ScriptedReply => ({ kind: 'answer', body: noRecords }),
+		linkOpens: false,
+	});
+
+	// Act
+	await render(central);
+	await until('the load settled', () => status() !== '');
+	const loadWords = status();
+	await submitCreate('alpha');
+	await until('the create settled', () => status() !== loadWords);
+
+	// Assert
+	expect(loadWords).toBe('Change records are unavailable.');
+	expect(status()).toBe('Central is unavailable. Try again.');
+	expect(central.sent).toEqual([]);
+});
+
+it('creates a workspace under the page operation ID, says so and reloads', async () => {
+	// Arrange
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply =>
+			sent.call === 'createOrganizationWorkspace'
+				? {
+						kind: 'answer',
+						body: { result: 'created', workspace: workspace(firstOperationId, 'alpha') },
+					}
+				: { kind: 'answer', body: noRecords },
+	});
+	await render(central);
+
+	// Act
+	await submitCreate('alpha');
+	await until('the create settled', () => status() !== '');
+
+	// Assert
+	expect(status()).toBe(fleetAdminCreateWords.created);
+	expect(central.reloads()).toBe(1);
+	expect(creates(central)).toEqual([
+		{
+			link: 1,
+			call: 'createOrganizationWorkspace',
+			body: { operationId: firstOperationId, name: 'alpha', description: 'notes' },
+		},
+	]);
+});
+
+it.each([
+	{ found: 'this operation under the same name', lookup: 'alpha', created: true },
+	{ found: 'this operation under another name', lookup: 'beta', created: false },
+	{ found: 'nothing at this operation', lookup: null, created: false },
+])(
+	'after nameInUse, one lookup that finds $found decides the words',
+	async ({ lookup, created }) => {
+		// Arrange
+		const central = scriptedCentral({
+			reply: (sent): ScriptedReply => {
+				switch (sent.call) {
+					case 'createOrganizationWorkspace':
+						return {
+							kind: 'answer',
+							body: { result: 'refused', reason: { kind: 'nameInUse' } },
+						};
+					case 'lookupOrganizationWorkspace':
+						return {
+							kind: 'answer',
+							body:
+								lookup === null
+									? { result: 'absent' }
+									: { result: 'found', workspace: workspace(firstOperationId, lookup) },
+						};
+					default:
+						return { kind: 'answer', body: noRecords };
+				}
+			},
+		});
+		await render(central);
+
+		// Act
+		await submitCreate('alpha');
+		await until('the create settled', () => status() !== '');
+		const words = status();
+		const reloads = central.reloads();
+		const lookups = central.sent.filter((sent) => sent.call === 'lookupOrganizationWorkspace');
+		await submitCreate('alpha');
+		await until('the second create was sent', () => creates(central).length === 2);
+
+		// Assert
+		expect(words).toBe(created ? fleetAdminCreateWords.created : fleetAdminCreateWords.nameInUse);
+		expect(reloads).toBe(created ? 1 : 0);
+		expect(lookups.map((sent) => sent.body)).toEqual([{ workspaceId: firstOperationId }]);
+		// A create answered nameInUse by another workspace needs a fresh operation ID.
+		const [first, second] = creates(central).map((sent) => sent.body['operationId']);
+		expect(first).toBe(firstOperationId);
+		expect(second === firstOperationId).toBe(created);
+	},
+);
+
+it('says a conflict and sends the next create under a fresh operation ID', async () => {
+	// Arrange
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply =>
+			sent.call === 'createOrganizationWorkspace'
+				? { kind: 'answer', body: { result: 'refused', reason: { kind: 'conflict' } } }
+				: { kind: 'answer', body: noRecords },
+	});
+	await render(central);
+
+	// Act
+	await submitCreate('alpha');
+	await until('the create settled', () => status() !== '');
+	const words = status();
+	await submitCreate('alpha');
+	await until('the second create was sent', () => creates(central).length === 2);
+
+	// Assert
+	expect(words).toBe(fleetAdminCreateWords.conflict);
+	const [first, second] = creates(central).map((sent) => sent.body['operationId']);
+	expect(first).toBe(firstOperationId);
+	expect(second).not.toBe(firstOperationId);
+	expect(central.reloads()).toBe(0);
+});
+
+it.each(['step-up-app', 'step-up-recovery'] as const)(
+	'after secondFactorRequired and a confirmed %s, retries the create once on a new link',
+	async (form) => {
+		// Arrange
+		const central = scriptedCentral({
+			reply: (sent): ScriptedReply => {
+				if (sent.call !== 'createOrganizationWorkspace') return { kind: 'answer', body: noRecords };
+				return sent.link === 1
+					? { kind: 'answer', body: secondFactorRequired }
+					: {
+							kind: 'answer',
+							body: { result: 'created', workspace: workspace(firstOperationId, 'alpha') },
+						};
+			},
+		});
+		await render(central);
+
+		// Act
+		await submitCreate('alpha');
+		await submitStepUp(form, '123456');
+		await until('the create settled', () => status() !== '');
+
+		// Assert
+		expect(central.verified).toEqual([
+			{ factor: form === 'step-up-app' ? 'app' : 'recovery', code: '123456' },
+		]);
+		expect(central.linksOpened()).toBe(2);
+		expect(central.linksClosed).toEqual([1]);
+		expect(creates(central).map((sent) => [sent.link, sent.body['operationId']])).toEqual([
+			[1, firstOperationId],
+			[2, firstOperationId],
+		]);
+		expect(status()).toBe(fleetAdminCreateWords.created);
+		expect(central.reloads()).toBe(1);
+		expect(document.getElementById('step-up')).toBeNull();
+	},
+);
+
+it('retries only once: a second secondFactorRequired is reported, not confirmed again', async () => {
+	// Arrange
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply =>
+			sent.call === 'createOrganizationWorkspace'
+				? { kind: 'answer', body: secondFactorRequired }
+				: { kind: 'answer', body: noRecords },
+	});
+	await render(central);
+
+	// Act
+	await submitCreate('alpha');
+	await submitStepUp('step-up-app', '123456');
+	await until('the create settled', () => status() !== '');
+
+	// Assert
+	expect(status()).toBe('Central refused: secondFactorRequired');
+	expect(creates(central)).toHaveLength(2);
+	expect(central.verified).toHaveLength(1);
+	expect(document.getElementById('step-up')).toBeNull();
+});
+
+it.each([
+	{ ending: 'cancelled', factorAccepted: true },
+	{ ending: 'refused by sign-in', factorAccepted: false },
+])(
+	'a $ending confirmation sends nothing more and opens no new link',
+	async ({ ending, factorAccepted }) => {
+		// Arrange
+		const central = scriptedCentral({
+			reply: (sent): ScriptedReply =>
+				sent.call === 'createOrganizationWorkspace'
+					? { kind: 'answer', body: secondFactorRequired }
+					: { kind: 'answer', body: noRecords },
+			factorAccepted,
+		});
+		await render(central);
+
+		// Act
+		await submitCreate('alpha');
+		if (ending === 'cancelled') {
+			await until('the step-up confirmation is shown', () =>
+				Boolean(document.getElementById('step-up-cancel')),
+			);
+			await React.act(async (): Promise<void> => {
+				element('#step-up-cancel', HTMLButtonElement).click();
+			});
+		} else await submitStepUp('step-up-app', '000000');
+		await until('the create settled', () => status() !== '');
+
+		// Assert
+		expect(status()).toBe('Not confirmed; nothing was sent.');
+		expect(creates(central)).toHaveLength(1);
+		expect(central.linksOpened()).toBe(1);
+		expect(central.reloads()).toBe(0);
+		expect(document.getElementById('step-up')).toBeNull();
+	},
+);
+
+it('after the link closes for a new token, says unavailable and repeats the same operation on a new link', async () => {
+	// Arrange
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply => {
+			if (sent.call !== 'createOrganizationWorkspace') return { kind: 'answer', body: noRecords };
+			return sent.link === 1
+				? { kind: 'close', code: personLinkReconnectCloseCode }
+				: {
+						kind: 'answer',
+						body: { result: 'created', workspace: workspace(firstOperationId, 'alpha') },
+					};
+		},
+	});
+	await render(central);
+
+	// Act
+	await submitCreate('alpha');
+	await until('the create settled', () => status() !== '');
+	const words = status();
+	await submitCreate('alpha');
+	await until('the repeated create settled', () => status() !== words);
+
+	// Assert
+	expect(words).toBe('Central is unavailable. Try again.');
+	expect(creates(central).map((sent) => [sent.link, sent.body['operationId']])).toEqual([
+		[1, firstOperationId],
+		[2, firstOperationId],
+	]);
+	expect(status()).toBe(fleetAdminCreateWords.created);
+});
+
+it('shows the People link only when the page allows it', async () => {
+	// Arrange
+	const central = scriptedCentral({
+		reply: (): ScriptedReply => ({ kind: 'answer', body: noRecords }),
+	});
+
+	// Act
+	await render(central, true);
+
+	// Assert
+	expect(document.querySelector('a')?.getAttribute('href')).toBe(
+		`/api/auth/organization/people?organizationId=${organizationId}`,
+	);
+	await render(central, false);
+	expect(document.querySelector('a')).toBeNull();
+});

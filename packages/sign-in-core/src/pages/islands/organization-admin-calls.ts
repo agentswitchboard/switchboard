@@ -1,0 +1,284 @@
+import {
+	callPersonLink,
+	type AuditRecord,
+	type LinkCallRefusal,
+	type OrganizationWorkspace,
+	type PersonLinkCallAnswer,
+	type PersonLinkCallBody,
+	type PersonLinkCallName,
+	type PersonLinkCallOutcome,
+	type PersonLinkSocket,
+} from '#sign-in-core/person-link/person-link-calls';
+import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
+
+/** The person's link to central, or why none opened. */
+export type PersonLinkConnection =
+	| {
+			readonly kind: 'open';
+			readonly socket: PersonLinkSocket;
+			/** False once either side closed it: the next call opens a new link instead. */
+			readonly isOpen: () => boolean;
+			readonly close: () => void;
+	  }
+	/** A browser WebSocket does not expose a refused upgrade's status: refused and unreachable are one. */
+	| { readonly kind: 'not-opened' };
+
+/** Everything the admin page reads from outside, injected so tests script central. */
+export interface OrganizationAdminPorts {
+	readonly openPersonLink: (organizationId: OrganizationId) => Promise<PersonLinkConnection>;
+	/** A fresh UUIDv7: each call's correlation ID and each replacement create operation ID. */
+	readonly nextId: () => string;
+	/** Sign-in's own app-code or recovery-code confirmation; true once it was accepted. */
+	readonly verifySecondFactor: (factor: SecondFactorCode) => Promise<boolean>;
+	readonly reload: () => void;
+}
+
+export interface SecondFactorCode {
+	readonly factor: 'app' | 'recovery';
+	readonly code: string;
+}
+
+export interface OrganizationAdminCall<Name extends PersonLinkCallName> {
+	readonly call: Name;
+	readonly body: PersonLinkCallBody<Name>;
+}
+
+export type OrganizationAdminCallOutcome<Name extends PersonLinkCallName> =
+	| { readonly kind: 'answered'; readonly answer: PersonLinkCallAnswer<Name> }
+	/** Central refused the call itself, for a reason a retry does not change. */
+	| { readonly kind: 'link-refused'; readonly reason: LinkCallRefusal }
+	/** Central asked for a recent second factor the person declined or could not give. */
+	| { readonly kind: 'not-confirmed' }
+	/** No answer: the same request, with the same operation ID, is safe to repeat. */
+	| { readonly kind: 'unavailable' };
+
+/** Asks the person to confirm a second factor; true once sign-in accepted it. */
+export type ConfirmSecondFactor = () => Promise<boolean>;
+
+/**
+ * The page's calls to central over one person link at a time. Central answers a link's calls in
+ * order, so calls queue here and never overlap on a socket. A link that closed, or whose reply
+ * broke the protocol, is dropped and the next call opens a new one; a call that got no answer is
+ * never resent on its own.
+ */
+export interface OrganizationAdminLink {
+	/**
+	 * One call. On `secondFactorRequired` the person confirms; only after a confirmed step-up is a
+	 * new link opened, whose person-link token carries the renewed factor, and the call retried
+	 * once on it.
+	 */
+	readonly call: <Name extends PersonLinkCallName>(
+		request: OrganizationAdminCall<Name>,
+		confirmSecondFactor: ConfirmSecondFactor,
+	) => Promise<OrganizationAdminCallOutcome<Name>>;
+	/** Closes the current link; later calls answer `unavailable`. */
+	readonly close: () => void;
+}
+
+export function createOrganizationAdminLink(props: {
+	readonly organizationId: OrganizationId;
+	readonly ports: OrganizationAdminPorts;
+}): OrganizationAdminLink {
+	let connection: Extract<PersonLinkConnection, { readonly kind: 'open' }> | null = null;
+	let closed = false;
+	let queueTail: Promise<unknown> = Promise.resolve();
+	function inOrder<TValue>(work: () => Promise<TValue>): Promise<TValue> {
+		const result = queueTail.then(work);
+		queueTail = result.catch((): void => {});
+		return result;
+	}
+	function dropLink(): void {
+		connection?.close();
+		connection = null;
+	}
+	async function currentLink(): Promise<PersonLinkSocket | null> {
+		if (connection !== null && !connection.isOpen()) dropLink();
+		if (connection === null) {
+			const opened = await props.ports.openPersonLink(props.organizationId);
+			if (opened.kind === 'not-opened') return null;
+			if (closed) {
+				opened.close();
+				return null;
+			}
+			connection = opened;
+		}
+		return connection.socket;
+	}
+	function sendOnce<Name extends PersonLinkCallName>(
+		request: OrganizationAdminCall<Name>,
+	): Promise<OrganizationAdminCallOutcome<Name>> {
+		return inOrder(async (): Promise<OrganizationAdminCallOutcome<Name>> => {
+			if (closed) return { kind: 'unavailable' };
+			const socket = await currentLink();
+			if (socket === null) return { kind: 'unavailable' };
+			let outcome: PersonLinkCallOutcome<Name>;
+			try {
+				outcome = await callPersonLink({
+					socket,
+					call: request.call,
+					correlationId: props.ports.nextId(),
+					organizationId: props.organizationId,
+					body: request.body,
+				});
+			} catch {
+				dropLink();
+				return { kind: 'unavailable' };
+			}
+			switch (outcome.kind) {
+				case 'answered':
+					return { kind: 'answered', answer: outcome.answer };
+				case 'refused':
+					// Only a lapsed authority ends the link; central closes it after saying so.
+					if (outcome.reason.kind === 'authorityLapsed') dropLink();
+					return outcome.reason.kind === 'centralFault'
+						? { kind: 'unavailable' }
+						: { kind: 'link-refused', reason: outcome.reason };
+				case 'reconnect':
+				case 'protocol-violation':
+					dropLink();
+					return { kind: 'unavailable' };
+				default:
+					return outcome satisfies never;
+			}
+		});
+	}
+	return {
+		call: async <Name extends PersonLinkCallName>(
+			request: OrganizationAdminCall<Name>,
+			confirmSecondFactor: ConfirmSecondFactor,
+		): Promise<OrganizationAdminCallOutcome<Name>> => {
+			const first = await sendOnce(request);
+			if (refusalKind(first) !== 'secondFactorRequired') return first;
+			if (!(await confirmSecondFactor())) return { kind: 'not-confirmed' };
+			// The person-link token carries the factor captured when the link opened.
+			await inOrder(async (): Promise<void> => dropLink());
+			return sendOnce(request);
+		},
+		close: (): void => {
+			closed = true;
+			dropLink();
+		},
+	};
+}
+
+/** The kind of refusal central answered the call itself with, if it did. */
+function refusalKind(
+	outcome: OrganizationAdminCallOutcome<PersonLinkCallName>,
+): 'notPermitted' | 'secondFactorRequired' | 'nameInUse' | 'conflict' | null {
+	if (
+		outcome.kind !== 'answered' ||
+		!('result' in outcome.answer) ||
+		outcome.answer.result !== 'refused'
+	)
+		return null;
+	return outcome.answer.reason.kind;
+}
+
+/** Why central did not do it, in its own words: an answered refusal or a link refusal. */
+function refusedReason(outcome: OrganizationAdminCallOutcome<PersonLinkCallName>): string | null {
+	if (outcome.kind === 'link-refused') return outcome.reason.kind;
+	return refusalKind(outcome);
+}
+
+export type OrganizationAdminOverview =
+	| {
+			readonly kind: 'loaded';
+			readonly records: readonly AuditRecord[];
+			/** Each workspace a `workspaceCreated` record names that central still finds. */
+			readonly workspaces: readonly OrganizationWorkspace[];
+	  }
+	| { readonly kind: 'refused'; readonly reason: string }
+	| { readonly kind: 'unavailable' };
+
+/**
+ * The organization's latest change records (up to 100), then one lookup per distinct workspace a
+ * `workspaceCreated` record names. A lookup without a found answer leaves that workspace out.
+ */
+export async function loadOrganizationAdminOverview(props: {
+	readonly link: OrganizationAdminLink;
+	readonly confirmSecondFactor: ConfirmSecondFactor;
+}): Promise<OrganizationAdminOverview> {
+	const read = await props.link.call(
+		{ call: 'readOrganizationChangeRecords', body: { after: null, limit: 100 } },
+		props.confirmSecondFactor,
+	);
+	const reason = refusedReason(read);
+	if (reason !== null) return { kind: 'refused', reason };
+	if (read.kind !== 'answered' || read.answer.result !== 'records') return { kind: 'unavailable' };
+	const records = read.answer.records;
+	const workspaceIds = [
+		...new Set(
+			records.flatMap((record) => (record.kind === 'workspaceCreated' ? [record.targetId] : [])),
+		),
+	];
+	const workspaces: OrganizationWorkspace[] = [];
+	for (const workspaceId of workspaceIds) {
+		// oxlint-disable-next-line no-await-in-loop -- one link answers its calls in order.
+		const found = await props.link.call(
+			{ call: 'lookupOrganizationWorkspace', body: { workspaceId } },
+			props.confirmSecondFactor,
+		);
+		if (found.kind === 'answered' && found.answer.result === 'found')
+			workspaces.push(found.answer.workspace);
+	}
+	return { kind: 'loaded', records, workspaces };
+}
+
+export type CreateWorkspaceOutcome =
+	/** Created now, or by an earlier send of this operation (one lookup found it by name). */
+	| { readonly kind: 'created' }
+	/** Another workspace has the name: the next create needs a fresh operation ID. */
+	| { readonly kind: 'name-in-use' }
+	/** This operation ID was used for a different workspace: the next create needs a fresh one. */
+	| { readonly kind: 'conflict' }
+	| { readonly kind: 'refused'; readonly reason: string }
+	| { readonly kind: 'not-confirmed' }
+	/** No answer: the same create, with the same operation ID, is safe to repeat. */
+	| { readonly kind: 'unavailable' };
+
+/**
+ * A create, plus the one lookup a `nameInUse` answer allows: a workspace at
+ * `workspaceId = operationId` under the same name was created by an earlier send of it.
+ */
+export async function createOrganizationWorkspace(props: {
+	readonly link: OrganizationAdminLink;
+	readonly confirmSecondFactor: ConfirmSecondFactor;
+	readonly body: PersonLinkCallBody<'createOrganizationWorkspace'>;
+}): Promise<CreateWorkspaceOutcome> {
+	const created = await props.link.call(
+		{ call: 'createOrganizationWorkspace', body: props.body },
+		props.confirmSecondFactor,
+	);
+	switch (created.kind) {
+		case 'not-confirmed':
+		case 'unavailable':
+			return created;
+		case 'link-refused':
+			return { kind: 'refused', reason: created.reason.kind };
+		case 'answered':
+			break;
+		default:
+			return created satisfies never;
+	}
+	if (created.answer.result === 'created') return { kind: 'created' };
+	switch (created.answer.reason.kind) {
+		case 'nameInUse':
+			break;
+		case 'conflict':
+			return { kind: 'conflict' };
+		case 'notPermitted':
+		case 'secondFactorRequired':
+			return { kind: 'refused', reason: created.answer.reason.kind };
+		default:
+			return created.answer.reason satisfies never;
+	}
+	const own = await props.link.call(
+		{ call: 'lookupOrganizationWorkspace', body: { workspaceId: props.body.operationId } },
+		props.confirmSecondFactor,
+	);
+	return own.kind === 'answered' &&
+		own.answer.result === 'found' &&
+		own.answer.workspace.name === props.body.name
+		? { kind: 'created' }
+		: { kind: 'name-in-use' };
+}

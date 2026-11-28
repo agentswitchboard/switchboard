@@ -30,7 +30,17 @@ import type {
 	OrganizationPeopleListRequest,
 	OrganizationPersonLookupRequest,
 } from '#sign-in-core/contracts/organization-membership';
+import {
+	openBrowserPersonLink,
+	mintBrowserUuidV7,
+	personLinkAddress,
+} from '#sign-in-core/pages/islands/browser-person-link';
 import { DeviceApproval } from '#sign-in-core/pages/islands/device-approval';
+import { OrganizationAdmin } from '#sign-in-core/pages/islands/organization-admin';
+import type {
+	OrganizationAdminPorts,
+	SecondFactorCode,
+} from '#sign-in-core/pages/islands/organization-admin-calls';
 import {
 	OrganizationPeople,
 	type OrganizationPeopleTransport,
@@ -78,6 +88,32 @@ const organizationPeopleTransport: OrganizationPeopleTransport = {
 		});
 		return reply;
 	},
+};
+
+/** Sign-in's own step-up routes; any failure to confirm counts as not confirmed. */
+const secondFactorVerificationPaths = {
+	app: '/api/auth/two-factor/verify-totp',
+	recovery: '/api/auth/two-factor/verify-backup-code',
+} as const satisfies Record<SecondFactorCode['factor'], string>;
+
+/** Stable across island renders; the page opens its person link from its own origin. */
+const organizationAdminPorts: OrganizationAdminPorts = {
+	openPersonLink: (organizationId) =>
+		openBrowserPersonLink(personLinkAddress({ pageOrigin: location.origin, organizationId })),
+	nextId: mintBrowserUuidV7,
+	verifySecondFactor: async (factor: SecondFactorCode): Promise<boolean> => {
+		try {
+			const response = await fetch(secondFactorVerificationPaths[factor.factor], {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ code: factor.code }),
+			});
+			return response.ok;
+		} catch {
+			return false;
+		}
+	},
+	reload: (): void => location.reload(),
 };
 
 /** The sign-in service's audited passkey removal route (not Better Auth's delete). */
@@ -169,6 +205,16 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 					organizationId={state.organizationId}
 					organizationName={state.organizationName}
 					transport={organizationPeopleTransport}
+				/>
+			);
+		case 'organization-admin':
+			return (
+				<OrganizationAdmin
+					organizationId={state.organizationId}
+					organizationName={state.organizationName}
+					operationId={state.operationId}
+					showPeopleLink={state.showPeopleLink}
+					ports={organizationAdminPorts}
 				/>
 			);
 		case 'passkey-management':
