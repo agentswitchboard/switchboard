@@ -1,14 +1,18 @@
 import {
 	createFleetAdminProofKey,
 	fleetAdminProofKeyThumbprint,
-	type FleetAdminRequest,
+	type PersonLinkSocketEvent,
 } from '@agent-collaboration/sign-in-core';
 import { expect, it } from 'vitest';
 
 import type { AuthTarget, FleetTarget } from '#sign-in-owner-cli/auth-target';
-import { runFleetAdminCommand } from '#sign-in-owner-cli/fleet/fleet-admin-command';
+import {
+	runCreateWorkspaceCommand,
+	runFleetAdminCommand,
+} from '#sign-in-owner-cli/fleet/fleet-admin-command';
 import { runFleetCommand } from '#sign-in-owner-cli/fleet/fleet-cli-commands';
 import type { FleetCliIo } from '#sign-in-owner-cli/fleet/fleet-credential';
+import type { PersonLinkConnection } from '#sign-in-owner-cli/fleet/person-link-connection';
 import { createMemoryProofKeyStore } from '#sign-in-owner-cli/fleet/proof-key-store';
 
 const target: FleetTarget = {
@@ -19,13 +23,17 @@ const target: FleetTarget = {
 	centralPublicOrigin: 'https://central.example.invalid',
 	ownerFleetCliClientId: 'owner-fleet-cli',
 };
-const operation: FleetAdminRequest = {
-	operation: 'CreateWorkspace',
-	organizationId: target.organizationId,
+const createBody = {
 	operationId: '019a3dce-2000-7000-8000-000000000004',
 	name: 'research',
 	description: '',
 };
+const ownWorkspace = {
+	workspaceId: createBody.operationId,
+	name: 'research',
+	description: '',
+	state: 'active',
+} as const;
 
 /** The JWS header or payload, read without verifying: the test checks what the CLI sent. */
 function jwsPart(token: string, index: 0 | 1): Record<string, unknown> {
@@ -39,10 +47,23 @@ function unsignedToken(claims: Readonly<Record<string, unknown>>): string {
 	return `${part({ alg: 'none' })}.${part(claims)}.`;
 }
 
-/** A scripted issuer token endpoint and relay; central's answers come from `relayReplies`. */
-async function scenario(relayReplies: readonly (() => Response)[]): Promise<{
+/** What central does with the one call made on a link: answer it, or never open the link. */
+type LinkScript =
+	| { readonly kind: 'answer'; readonly body: unknown }
+	| { readonly kind: 'not-opened' }
+	| { readonly kind: 'closed' };
+
+interface OpenedLink {
+	readonly url: string;
+	readonly headers: Readonly<Record<string, string>>;
+	readonly frames: string[];
+	closed: boolean;
+}
+
+/** A scripted token endpoint and person link; central's answers come from `links`. */
+async function scenario(links: readonly LinkScript[]): Promise<{
 	readonly io: FleetCliIo;
-	readonly relayCalls: { readonly path: string; readonly body: string; readonly proof: string }[];
+	readonly opened: OpenedLink[];
 	readonly refreshCalls: string[];
 	readonly store: ReturnType<typeof createMemoryProofKeyStore>;
 	readonly session: {
@@ -53,7 +74,7 @@ async function scenario(relayReplies: readonly (() => Response)[]): Promise<{
 	const key = await createFleetAdminProofKey(globalThis.crypto);
 	const store = createMemoryProofKeyStore(globalThis.crypto);
 	await store.save({ key, refreshToken: 'refresh-1' });
-	const relayCalls: { readonly path: string; readonly body: string; readonly proof: string }[] = [];
+	const opened: OpenedLink[] = [];
 	const refreshCalls: string[] = [];
 	let ids = 0;
 	const io: FleetCliIo = {
@@ -68,210 +89,270 @@ async function scenario(relayReplies: readonly (() => Response)[]): Promise<{
 		},
 		async fetch(input, init) {
 			const url = new URL(String(input));
-			const headers = new Headers(init?.headers);
-			if (url.pathname === '/api/auth/oauth2/token') {
-				const form = new URLSearchParams(
-					typeof init?.body === 'string'
+			if (url.pathname !== '/api/auth/oauth2/token') throw new Error('unexpected fetch');
+			const form = new URLSearchParams(
+				typeof init?.body === 'string'
+					? init.body
+					: init?.body instanceof URLSearchParams
 						? init.body
-						: init?.body instanceof URLSearchParams
-							? init.body
-							: '',
-				);
-				refreshCalls.push(form.get('refresh_token') ?? '');
-				const jwk = decodeProtectedHeader(headers.get('dpop') ?? '').jwk;
-				const thumbprint =
-					jwk === undefined
-						? ''
-						: await fleetAdminProofKeyThumbprint(globalThis.crypto, {
-								privateKey: key.privateKey,
-								publicJwk: jwk as typeof key.publicJwk,
-							});
-				return Response.json({
-					access_token: unsignedToken({
-						aud: target.centralAdminAudience,
-						client_id: target.ownerFleetCliClientId,
-						token_profile: 'person-fleet',
-						cnf: { jkt: thumbprint },
-					}),
-					token_type: 'DPoP',
-					refresh_token: `refresh-${refreshCalls.length + 1}`,
-				});
-			}
-			relayCalls.push({
-				path: url.pathname,
-				body: typeof init?.body === 'string' ? init.body : '',
-				proof: headers.get('dpop') ?? '',
+						: '',
+			);
+			refreshCalls.push(form.get('refresh_token') ?? '');
+			const jwk = decodeProtectedHeader(new Headers(init?.headers).get('dpop') ?? '').jwk;
+			const thumbprint =
+				jwk === undefined
+					? ''
+					: await fleetAdminProofKeyThumbprint(globalThis.crypto, {
+							privateKey: key.privateKey,
+							publicJwk: jwk as typeof key.publicJwk,
+						});
+			return Response.json({
+				access_token: unsignedToken({
+					aud: target.centralAdminAudience,
+					client_id: target.ownerFleetCliClientId,
+					token_profile: 'person-fleet',
+					cnf: { jkt: thumbprint },
+				}),
+				token_type: 'DPoP',
+				refresh_token: `refresh-${refreshCalls.length + 1}`,
 			});
-			const reply = relayReplies[relayCalls.length - 1];
-			if (reply === undefined) throw new Error('unexpected relay call');
-			return reply();
+		},
+		async openPersonLink(props): Promise<PersonLinkConnection> {
+			const script = links[opened.length];
+			if (script === undefined) throw new Error('unexpected person link');
+			const link: OpenedLink = {
+				url: props.url,
+				headers: props.headers,
+				frames: [],
+				closed: false,
+			};
+			opened.push(link);
+			if (script.kind === 'not-opened') return { kind: 'not-opened' };
+			return {
+				kind: 'open',
+				close: () => {
+					link.closed = true;
+				},
+				socket: {
+					send: (text: string): void => {
+						link.frames.push(text);
+					},
+					next: async (): Promise<PersonLinkSocketEvent> => {
+						if (script.kind === 'closed') return { kind: 'closed', code: 4104 };
+						const sent = JSON.parse(link.frames.at(-1) ?? '{}');
+						return {
+							kind: 'text',
+							text: JSON.stringify({
+								kind: 'centralCallReply',
+								correlationId: sent.correlationId,
+								result: {
+									kind: 'answered',
+									reply: {
+										call: sent.request.call,
+										envelope: { target: target.organizationId, body: script.body },
+									},
+								},
+							}),
+						};
+					},
+				},
+			};
 		},
 	};
-	return { io, relayCalls, refreshCalls, store, session: { accessToken: 'access-1', key } };
+	return { io, opened, refreshCalls, store, session: { accessToken: 'access-1', key } };
 }
 
-const refusedFactor = (): Response =>
-	Response.json({ result: 'refused', reason: 'secondFactorRequired' });
-const applied = (): Response =>
-	Response.json({
-		result: 'applied',
-		workspace: {
-			workspaceId: '019a3dce-2000-7000-8000-0000000000a1',
-			name: 'research',
-			description: '',
-			state: 'active',
-		},
-	});
+const answer = (body: unknown): LinkScript => ({ kind: 'answer', body });
+const refusedFactor = answer({
+	result: 'refused',
+	reason: { kind: 'secondFactorRequired', withinSeconds: 900 },
+});
+const created = answer({ result: 'created', workspace: ownWorkspace });
+const nameInUse = answer({ result: 'refused', reason: { kind: 'nameInUse' } });
+const conflict = answer({ result: 'refused', reason: { kind: 'conflict' } });
 
-it('after a confirmed step-up it refreshes with the same key and retries once, same operation, fresh proof', async (): Promise<void> => {
+/** The single call frame sent on one link. */
+function sentCall(link: OpenedLink | undefined): { readonly call: string; readonly body: unknown } {
+	const frame = JSON.parse(link?.frames[0] ?? '{}');
+	return { call: frame.request?.call, body: frame.request?.envelope?.body };
+}
+
+it('opens the C8 person link with the DPoP credential, a GET proof bound to it and no Origin', async (): Promise<void> => {
 	// Arrange
-	const world = await scenario([refusedFactor, applied]);
-	let confirmations = 0;
+	const world = await scenario([created]);
+
 	// Act
-	const outcome = await runFleetAdminCommand({
+	await runCreateWorkspaceCommand({
 		target,
 		store: world.store,
 		session: world.session,
-		operation,
+		body: createBody,
+		io: world.io,
+		confirmSecondFactor: async () => true,
+	});
+
+	// Assert
+	const [link] = world.opened;
+	expect(link?.url).toBe(
+		`wss://sign-in.example.invalid/api/fleet/person-link/${target.organizationId}`,
+	);
+	expect(Object.keys(link?.headers ?? {}).sort()).toEqual(['authorization', 'dpop']);
+	expect(link?.headers['authorization']).toBe('DPoP access-1');
+	const proof = decodeJwt(link?.headers['dpop'] ?? '');
+	expect(proof['htm']).toBe('GET');
+	expect(proof['htu']).toBe(
+		`https://sign-in.example.invalid/api/fleet/person-link/${target.organizationId}`,
+	);
+	expect(proof['ath']).toBe(
+		Buffer.from(
+			await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode('access-1')),
+		).toString('base64url'),
+	);
+	expect(proof).not.toHaveProperty('intent');
+	expect(decodeProtectedHeader(link?.headers['dpop'] ?? '')['jwk']).toEqual(
+		world.session.key.publicJwk,
+	);
+	expect(sentCall(link)).toEqual({ call: 'createOrganizationWorkspace', body: createBody });
+	expect(link?.closed).toBe(true);
+});
+
+it('after a confirmed step-up it refreshes with the same key, opens a new link and retries once with the same operation', async (): Promise<void> => {
+	// Arrange
+	const world = await scenario([refusedFactor, created]);
+	let confirmations = 0;
+
+	// Act
+	const outcome = await runCreateWorkspaceCommand({
+		target,
+		store: world.store,
+		session: world.session,
+		body: createBody,
 		io: world.io,
 		confirmSecondFactor: async () => {
 			confirmations += 1;
 			return true;
 		},
 	});
+
 	// Assert
-	expect(outcome).toMatchObject({ kind: 'answered', result: { result: 'applied' } });
+	expect(outcome).toEqual({
+		kind: 'answered',
+		answer: { result: 'created', workspace: ownWorkspace },
+	});
 	expect(confirmations).toBe(1);
 	expect(world.refreshCalls).toEqual(['refresh-1']);
 	expect((await world.store.load())?.refreshToken).toBe('refresh-2');
-	const [first, retry] = world.relayCalls;
-	expect(world.relayCalls).toHaveLength(2);
-	expect(retry?.body).toBe(first?.body);
-	const firstProof = decodeJwt(first?.proof ?? '');
-	const retryProof = decodeJwt(retry?.proof ?? '');
+	const [first, retry] = world.opened;
+	expect(world.opened).toHaveLength(2);
+	expect(sentCall(retry)).toEqual(sentCall(first));
+	expect(retry?.headers['authorization']).not.toBe(first?.headers['authorization']);
+	const firstProof = decodeJwt(first?.headers['dpop'] ?? '');
+	const retryProof = decodeJwt(retry?.headers['dpop'] ?? '');
 	expect(retryProof['jti']).not.toBe(firstProof['jti']);
-	expect(retryProof['intent']).toBe(firstProof['intent']);
 	expect(retryProof['ath']).not.toBe(firstProof['ath']);
-	expect(decodeProtectedHeader(retry?.proof ?? '')['jwk']).toEqual(world.session.key.publicJwk);
 });
 
-it('a cancelled or failed confirmation refreshes nothing and retries nothing', async (): Promise<void> => {
+it('a cancelled confirmation refreshes nothing and retries nothing', async (): Promise<void> => {
+	// Arrange
 	const world = await scenario([refusedFactor]);
-	const outcome = await runFleetAdminCommand({
+
+	// Act
+	const outcome = await runCreateWorkspaceCommand({
 		target,
 		store: world.store,
 		session: world.session,
-		operation,
+		body: createBody,
 		io: world.io,
 		confirmSecondFactor: async () => false,
 	});
+
+	// Assert
 	expect(outcome).toEqual({ kind: 'not-confirmed' });
 	expect(world.refreshCalls).toEqual([]);
-	expect(world.relayCalls).toHaveLength(1);
+	expect(world.opened).toHaveLength(1);
 });
-
-it('a lost reply is unknown: no retry and no new operation ID', async (): Promise<void> => {
-	const world = await scenario([
-		() => {
-			throw new TypeError('connection reset');
-		},
-	]);
-	const outcome = await runFleetAdminCommand({
-		target,
-		store: world.store,
-		session: world.session,
-		operation,
-		io: world.io,
-		confirmSecondFactor: async () => true,
-	});
-	expect(outcome).toEqual({ kind: 'unknown' });
-	expect(world.relayCalls).toHaveLength(1);
-	expect(JSON.parse(world.relayCalls[0]?.body ?? '{}').operationId).toBe(operation.operationId);
-	expect(world.refreshCalls).toEqual([]);
-});
-
-const nameInUse = (): Response => Response.json({ result: 'refused', reason: 'nameInUse' });
-const foundWorkspace =
-	(name: string | null): (() => Response) =>
-	(): Response =>
-		Response.json({
-			result: 'found',
-			workspace:
-				name === null
-					? null
-					: {
-							workspaceId: operation.operationId,
-							name,
-							description: '',
-							state: 'active',
-						},
-		});
 
 it.each([
-	{
-		found: 'research',
-		expected: {
-			kind: 'created-earlier',
-			workspace: {
-				workspaceId: '019a3dce-2000-7000-8000-000000000004',
-				name: 'research',
-				description: '',
-				state: 'active',
-			},
-		},
-	},
-	{
-		found: 'other',
-		expected: { kind: 'answered', result: { result: 'refused', reason: 'nameInUse' } },
-	},
-	{
-		found: null,
-		expected: { kind: 'answered', result: { result: 'refused', reason: 'nameInUse' } },
-	},
-])(
-	'a create answered nameInUse looks up its own workspace once; found with the same name ($found) it was created earlier',
-	async ({ found, expected }): Promise<void> => {
-		// Arrange
-		const world = await scenario([nameInUse, foundWorkspace(found)]);
-		// Act
-		const outcome = await runFleetAdminCommand({
-			target,
-			store: world.store,
-			session: world.session,
-			operation,
-			io: world.io,
-			confirmSecondFactor: async () => true,
-		});
-		// Assert: exactly one create, then exactly one lookup at workspaceId = operationId.
-		expect(outcome).toEqual(expected);
-		expect(world.relayCalls.map((call) => call.path)).toEqual([
-			'/api/auth/organization-admin/v1/create-workspace',
-			'/api/auth/organization-admin/v1/workspace-lookup',
-		]);
-		expect(JSON.parse(world.relayCalls[1]?.body ?? '{}')).toEqual({
-			organizationId: target.organizationId,
-			workspaceId: operation.operationId,
-		});
-	},
-);
-
-it('a create answered conflict is reported as is: no lookup, no retry', async (): Promise<void> => {
+	{ script: { kind: 'not-opened' } as const, case: 'a link that never opened' },
+	{ script: { kind: 'closed' } as const, case: 'a link closed before its answer' },
+])('$case is unknown: no retry and no new operation ID', async ({ script }): Promise<void> => {
 	// Arrange
-	const world = await scenario([
-		(): Response => Response.json({ result: 'refused', reason: 'conflict' }),
-	]);
+	const world = await scenario([script]);
+
 	// Act
 	const outcome = await runFleetAdminCommand({
 		target,
 		store: world.store,
 		session: world.session,
-		operation,
+		request: { call: 'createOrganizationWorkspace', body: createBody },
 		io: world.io,
 		confirmSecondFactor: async () => true,
 	});
+
 	// Assert
-	expect(outcome).toEqual({ kind: 'answered', result: { result: 'refused', reason: 'conflict' } });
-	expect(world.relayCalls).toHaveLength(1);
+	expect(outcome).toEqual({ kind: 'unknown' });
+	expect(world.opened).toHaveLength(1);
+	expect(world.refreshCalls).toEqual([]);
+});
+
+it.each([
+	{
+		lookup: answer({ result: 'found', workspace: ownWorkspace }),
+		expected: { kind: 'created-earlier', workspace: ownWorkspace },
+	},
+	{
+		lookup: answer({ result: 'found', workspace: { ...ownWorkspace, name: 'other' } }),
+		expected: { kind: 'answered', answer: { result: 'refused', reason: { kind: 'nameInUse' } } },
+	},
+	{
+		lookup: answer({ result: 'absent' }),
+		expected: { kind: 'answered', answer: { result: 'refused', reason: { kind: 'nameInUse' } } },
+	},
+])(
+	'a create answered nameInUse looks up its own workspace once; found under the same name it was created earlier',
+	async ({ lookup, expected }): Promise<void> => {
+		// Arrange
+		const world = await scenario([nameInUse, lookup]);
+
+		// Act
+		const outcome = await runCreateWorkspaceCommand({
+			target,
+			store: world.store,
+			session: world.session,
+			body: createBody,
+			io: world.io,
+			confirmSecondFactor: async () => true,
+		});
+
+		// Assert: exactly one create, then exactly one lookup at workspaceId = operationId.
+		expect(outcome).toEqual(expected);
+		expect(world.opened.map(sentCall)).toEqual([
+			{ call: 'createOrganizationWorkspace', body: createBody },
+			{ call: 'lookupOrganizationWorkspace', body: { workspaceId: createBody.operationId } },
+		]);
+	},
+);
+
+it('a create answered conflict is reported as is: no lookup, no retry', async (): Promise<void> => {
+	// Arrange
+	const world = await scenario([conflict]);
+
+	// Act
+	const outcome = await runCreateWorkspaceCommand({
+		target,
+		store: world.store,
+		session: world.session,
+		body: createBody,
+		io: world.io,
+		confirmSecondFactor: async () => true,
+	});
+
+	// Assert
+	expect(outcome).toEqual({
+		kind: 'answered',
+		answer: { result: 'refused', reason: { kind: 'conflict' } },
+	});
+	expect(world.opened).toHaveLength(1);
 });
 
 /** The same target as a person's target file holds it, for the real command entry. */
@@ -290,18 +371,17 @@ const authTarget: AuthTarget = {
 };
 
 /** `fleet-create-workspace` through the real command entry: its printed lines and exit code. */
-async function createThroughCli(relayReplies: readonly (() => Response)[]): Promise<{
+async function createThroughCli(links: readonly LinkScript[]): Promise<{
 	readonly exitCode: number;
 	readonly lines: readonly string[];
-	readonly relayPaths: readonly string[];
-	readonly relayBodies: readonly unknown[];
+	readonly calls: readonly { readonly call: string; readonly body: unknown }[];
 }> {
-	const world = await scenario(relayReplies);
+	const world = await scenario(links);
 	const lines: string[] = [];
 	const exitCode = await runFleetCommand({
 		command: 'fleet-create-workspace',
 		target: authTarget,
-		options: { 'operation-id': '019a3dce-2000-7000-8000-000000000004', name: 'research' },
+		options: { 'operation-id': createBody.operationId, name: 'research' },
 		environment: {
 			io: world.io,
 			store: () => world.store,
@@ -309,62 +389,53 @@ async function createThroughCli(relayReplies: readonly (() => Response)[]): Prom
 			write: (line) => lines.push(line),
 		},
 	});
-	return {
-		exitCode,
-		lines,
-		relayPaths: world.relayCalls.map((call) => call.path),
-		relayBodies: world.relayCalls.map((call) => JSON.parse(call.body)),
-	};
+	return { exitCode, lines, calls: world.opened.map(sentCall) };
 }
 
 it.each([
-	{ found: null, case: 'finds nothing' },
-	{ found: 'another-name', case: 'finds another name' },
+	{ lookup: answer({ result: 'absent' }), case: 'finds nothing' },
+	{
+		lookup: answer({ result: 'found', workspace: { ...ownWorkspace, name: 'another-name' } }),
+		case: 'finds another name',
+	},
 ])(
 	'the CLI prints the nameInUse words and exits non-zero when its one lookup $case',
-	async ({ found }): Promise<void> => {
+	async ({ lookup }): Promise<void> => {
 		// Act
-		const run = await createThroughCli([nameInUse, foundWorkspace(found)]);
-		// Assert: the printed words and exit code; one create, then one lookup at the operation.
+		const run = await createThroughCli([nameInUse, lookup]);
+
+		// Assert
 		expect(run.lines).toEqual(['A workspace with that name already exists.']);
 		expect(run.exitCode).not.toBe(0);
-		expect(run.relayPaths).toEqual([
-			'/api/auth/organization-admin/v1/create-workspace',
-			'/api/auth/organization-admin/v1/workspace-lookup',
+		expect(run.calls.map((call) => call.call)).toEqual([
+			'createOrganizationWorkspace',
+			'lookupOrganizationWorkspace',
 		]);
-		expect(run.relayBodies[1]).toEqual({
-			organizationId: target.organizationId,
-			workspaceId: operation.operationId,
-		});
 	},
 );
 
 it('the CLI prints the conflict words and exits non-zero, with no lookup', async (): Promise<void> => {
 	// Act
-	const run = await createThroughCli([
-		(): Response => Response.json({ result: 'refused', reason: 'conflict' }),
-	]);
+	const run = await createThroughCli([conflict]);
+
 	// Assert
 	expect(run.lines).toEqual([
 		'That request was already used for a different workspace. Try again.',
 	]);
 	expect(run.exitCode).not.toBe(0);
-	expect(run.relayPaths).toEqual(['/api/auth/organization-admin/v1/create-workspace']);
+	expect(run.calls).toHaveLength(1);
 });
 
 it('the CLI prints "Workspace created." and exits 0 when its one lookup finds its own workspace', async (): Promise<void> => {
 	// Act
-	const run = await createThroughCli([nameInUse, foundWorkspace('research')]);
+	const run = await createThroughCli([
+		nameInUse,
+		answer({ result: 'found', workspace: ownWorkspace }),
+	]);
+
 	// Assert
 	expect(run.lines[0]).toBe('Workspace created.');
-	expect(JSON.parse(run.lines[1] ?? 'null')).toEqual({
-		workspace: {
-			workspaceId: operation.operationId,
-			name: 'research',
-			description: '',
-			state: 'active',
-		},
-	});
+	expect(JSON.parse(run.lines[1] ?? 'null')).toEqual({ workspace: ownWorkspace });
 	expect(run.exitCode).toBe(0);
-	expect(run.relayPaths).toHaveLength(2);
+	expect(run.calls).toHaveLength(2);
 });

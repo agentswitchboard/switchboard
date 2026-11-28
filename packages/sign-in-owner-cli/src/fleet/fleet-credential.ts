@@ -10,12 +10,15 @@ import {
 import { z } from 'zod';
 
 import type { FleetTarget } from '#sign-in-owner-cli/auth-target';
+import type { OpenPersonLink } from '#sign-in-owner-cli/fleet/person-link-connection';
 import type { ProofKeyStore } from '#sign-in-owner-cli/fleet/proof-key-store';
 import { authorizeThroughLoopback } from '#sign-in-owner-cli/loopback-authorization';
 
 /** Everything the fleet CLI reaches outside itself, injected so tests run no real clock. */
 export interface FleetCliIo {
 	readonly fetch: (input: URL | string, init?: RequestInit) => Promise<Response>;
+	/** Opens the C8 person link with the CLI's DPoP credential headers. */
+	readonly openPersonLink: OpenPersonLink;
 	readonly now: () => number;
 	readonly nextId: () => string;
 	readonly crypto: SignInCrypto;

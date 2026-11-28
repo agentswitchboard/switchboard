@@ -57,6 +57,9 @@ export type {
 export * from '#sign-in-core/central-link/fleet-admin-client';
 export * from '#sign-in-core/central-link/fleet-admin-proof';
 export * from '#sign-in-core/organizations/fleet-admin-create-words';
+export * from '#sign-in-core/person-link/person-link-calls';
+export * from '#sign-in-core/person-link/person-link-upgrade-proof';
+export { personLinkPathPrefix } from '#sign-in-core/person-link/person-link-route';
 export * from '#sign-in-core/organizations/fleet-admin-operation';
 export {
 	personFleetTokenBindingSchema,

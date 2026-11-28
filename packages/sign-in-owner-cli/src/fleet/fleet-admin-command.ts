@@ -1,11 +1,12 @@
 import {
-	fleetAdminIntentDigest,
-	fleetAdminRequestBody,
-	fleetAdminResultSchemas,
-	fleetAdminRoutePaths,
-	signFleetAdminProof,
-	type FleetAdminRequest,
-	type FleetAdminResult,
+	callPersonLink,
+	personLinkPathPrefix,
+	signPersonLinkUpgradeProof,
+	type LinkCallRefusal,
+	type OrganizationWorkspace,
+	type PersonLinkCallAnswer,
+	type PersonLinkCallBody,
+	type PersonLinkCallName,
 } from '@agent-collaboration/sign-in-core';
 
 import type { FleetTarget } from '#sign-in-owner-cli/auth-target';
@@ -16,127 +17,158 @@ import {
 } from '#sign-in-owner-cli/fleet/fleet-credential';
 import type { ProofKeyStore } from '#sign-in-owner-cli/fleet/proof-key-store';
 
-/** The sign-in relay for each of central's link-only admin routes. */
-const relayPaths = {
-	CreateWorkspace: '/api/auth/organization-admin/v1/create-workspace',
-	WorkspaceLookup: '/api/auth/organization-admin/v1/workspace-lookup',
-	ReadChangeRecords: '/api/auth/organization-admin/v1/change-records',
-} as const satisfies Partial<Record<FleetAdminRequest['operation'], string>>;
+/** One admin call to central, made over the person's own C8 person link. */
+export interface FleetAdminCall<Name extends PersonLinkCallName> {
+	readonly call: Name;
+	readonly body: PersonLinkCallBody<Name>;
+}
 
-/** A workspace as central's admin answers name it. */
-type FleetAdminWorkspace = Extract<FleetAdminResult, { readonly result: 'applied' }>['workspace'];
-
-export type FleetAdminOutcome =
-	| { readonly kind: 'answered'; readonly result: FleetAdminResult }
+export type FleetAdminOutcome<Name extends PersonLinkCallName> =
+	| { readonly kind: 'answered'; readonly answer: PersonLinkCallAnswer<Name> }
 	/**
 	 * Central answered a create `nameInUse`, and one lookup at `workspaceId = operationId` found
 	 * this very operation's workspace under the same name: an earlier send of it created the
-	 * workspace, past central's replay window (R31). Never inferred from the refusal alone.
+	 * workspace. Never inferred from the refusal alone.
 	 */
-	| { readonly kind: 'created-earlier'; readonly workspace: FleetAdminWorkspace }
-	/** Central refused after the confirmation the person declined or could not give. */
+	| { readonly kind: 'created-earlier'; readonly workspace: OrganizationWorkspace }
+	/** Central refused the call itself, for a reason that does not change on a retry. */
+	| { readonly kind: 'link-refused'; readonly reason: LinkCallRefusal }
+	/** Central asked for a recent second factor the person declined or could not give. */
 	| { readonly kind: 'not-confirmed' }
 	| { readonly kind: 'unauthenticated' }
 	/** No answer: the same command, with the same operation ID, is safe to repeat. */
 	| { readonly kind: 'unknown' };
 
-async function send(props: {
-	readonly target: FleetTarget;
-	readonly session: FleetCliSession;
-	readonly operation: FleetAdminRequest;
-	readonly io: FleetCliIo;
-}): Promise<FleetAdminOutcome> {
-	if (props.operation.operation === 'ListWorkspaces') return { kind: 'unknown' };
-	// htu names central's admin endpoint, not this hop.
-	const proof = await signFleetAdminProof(props.io.crypto, {
-		key: props.session.key,
-		htu: `${props.target.centralPublicOrigin}${fleetAdminRoutePaths[props.operation.operation]}`,
-		requestId: props.io.nextId(),
-		issuedAtSeconds: Math.floor(props.io.now() / 1000),
-		bound: {
-			accessToken: props.session.accessToken,
-			intent: await fleetAdminIntentDigest(props.io.crypto, props.operation),
-		},
-	});
-	let response: Response;
-	try {
-		response = await props.io.fetch(
-			new URL(relayPaths[props.operation.operation], props.target.issuer),
-			{
-				method: 'POST',
-				headers: {
-					'content-type': 'application/json',
-					authorization: `DPoP ${props.session.accessToken}`,
-					dpop: proof,
-				},
-				body: JSON.stringify(fleetAdminRequestBody(props.operation)),
-			},
-		);
-	} catch {
-		return { kind: 'unknown' };
-	}
-	if (response.status === 401) return { kind: 'unauthenticated' };
-	if (!response.ok) return { kind: 'unknown' };
-	const parsed = fleetAdminResultSchemas[props.operation.operation].safeParse(
-		await response.json().catch(() => null),
-	);
-	return parsed.success ? { kind: 'answered', result: parsed.data } : { kind: 'unknown' };
-}
-
-interface FleetAdminCommandProps {
+interface FleetAdminCommandProps<Name extends PersonLinkCallName> {
 	readonly target: FleetTarget;
 	readonly store: ProofKeyStore;
 	readonly session: FleetCliSession;
-	readonly operation: FleetAdminRequest;
+	readonly request: FleetAdminCall<Name>;
 	readonly io: FleetCliIo;
 	readonly confirmSecondFactor: () => Promise<boolean>;
 }
 
+/** Opens one person link, makes one call on it and closes it. */
+async function send<Name extends PersonLinkCallName>(props: {
+	readonly target: FleetTarget;
+	readonly session: FleetCliSession;
+	readonly request: FleetAdminCall<Name>;
+	readonly io: FleetCliIo;
+}): Promise<FleetAdminOutcome<Name>> {
+	const route = new URL(
+		`${personLinkPathPrefix}${props.target.organizationId}`,
+		props.target.issuer,
+	);
+	const proof = await signPersonLinkUpgradeProof(props.io.crypto, {
+		key: props.session.key,
+		htu: route.toString(),
+		jti: props.io.nextId(),
+		issuedAtSeconds: Math.floor(props.io.now() / 1000),
+		accessToken: props.session.accessToken,
+	});
+	const link = new URL(route);
+	link.protocol = route.protocol === 'https:' ? 'wss:' : 'ws:';
+	const connection = await props.io.openPersonLink({
+		url: link.toString(),
+		headers: { authorization: `DPoP ${props.session.accessToken}`, dpop: proof },
+	});
+	if (connection.kind === 'not-opened') return { kind: 'unknown' };
+	try {
+		const outcome = await callPersonLink({
+			socket: connection.socket,
+			call: props.request.call,
+			correlationId: props.io.nextId(),
+			organizationId: props.target.organizationId,
+			body: props.request.body,
+		});
+		switch (outcome.kind) {
+			case 'answered':
+				return { kind: 'answered', answer: outcome.answer };
+			case 'refused':
+				return outcome.reason.kind === 'centralFault'
+					? { kind: 'unknown' }
+					: { kind: 'link-refused', reason: outcome.reason };
+			case 'reconnect':
+			case 'protocol-violation':
+				return { kind: 'unknown' };
+			default:
+				return unreachable(outcome);
+		}
+	} finally {
+		connection.close();
+	}
+}
+
 /**
  * One admin command. On `secondFactorRequired` the person confirms in the browser; only after
- * a confirmed step-up does the CLI refresh with the same key (the new token carries the renewed
- * factor) and retry once, with a fresh proof and the same operation and intent. A create
- * answered `nameInUse` runs exactly one lookup at `workspaceId = operationId`; nothing else
- * is retried.
+ * a confirmed step-up does the CLI refresh with the same key and open a new link, whose
+ * person-link token carries the renewed factor, then retry once with the same operation. Nothing
+ * else is retried.
  */
-export async function runFleetAdminCommand(
-	props: FleetAdminCommandProps,
-): Promise<FleetAdminOutcome> {
-	const outcome = await sendConfirmingOnce(props);
-	const { operation } = props;
+export async function runFleetAdminCommand<Name extends PersonLinkCallName>(
+	props: FleetAdminCommandProps<Name>,
+): Promise<FleetAdminOutcome<Name>> {
+	return sendConfirmingOnce(props);
+}
+
+/**
+ * A create, as `runFleetAdminCommand`, plus the one lookup a `nameInUse` answer allows: the
+ * workspace at `workspaceId = operationId` under the same name was created by an earlier send.
+ */
+export async function runCreateWorkspaceCommand(
+	props: Omit<FleetAdminCommandProps<'createOrganizationWorkspace'>, 'request'> & {
+		readonly body: PersonLinkCallBody<'createOrganizationWorkspace'>;
+	},
+): Promise<FleetAdminOutcome<'createOrganizationWorkspace'>> {
+	const created = props.body;
+	const outcome = await sendConfirmingOnce({
+		...props,
+		request: { call: 'createOrganizationWorkspace', body: created },
+	});
 	if (
-		operation.operation !== 'CreateWorkspace' ||
 		outcome.kind !== 'answered' ||
-		outcome.result.result !== 'refused' ||
-		outcome.result.reason !== 'nameInUse'
+		outcome.answer.result !== 'refused' ||
+		outcome.answer.reason.kind !== 'nameInUse'
 	)
 		return outcome;
 	const lookup = await sendConfirmingOnce({
 		...props,
-		operation: {
-			operation: 'WorkspaceLookup',
-			organizationId: operation.organizationId,
-			workspaceId: operation.operationId,
+		request: {
+			call: 'lookupOrganizationWorkspace',
+			body: { workspaceId: created.operationId },
 		},
 	});
 	return lookup.kind === 'answered' &&
-		lookup.result.result === 'found' &&
-		lookup.result.workspace !== null &&
-		lookup.result.workspace.name === operation.name
-		? { kind: 'created-earlier', workspace: lookup.result.workspace }
+		lookup.answer.result === 'found' &&
+		lookup.answer.workspace.name === created.name
+		? { kind: 'created-earlier', workspace: lookup.answer.workspace }
 		: outcome;
 }
 
-async function sendConfirmingOnce(props: FleetAdminCommandProps): Promise<FleetAdminOutcome> {
+async function sendConfirmingOnce<Name extends PersonLinkCallName>(
+	props: FleetAdminCommandProps<Name>,
+): Promise<FleetAdminOutcome<Name>> {
 	const first = await send(props);
-	if (
-		first.kind !== 'answered' ||
-		first.result.result !== 'refused' ||
-		first.result.reason !== 'secondFactorRequired'
-	)
-		return first;
+	if (!refusedFor(first, 'secondFactorRequired')) return first;
 	if (!(await props.confirmSecondFactor())) return { kind: 'not-confirmed' };
 	const renewed = await refreshFleetCli(props);
 	if (renewed === null) return { kind: 'unauthenticated' };
 	return send({ ...props, session: renewed });
+}
+
+/** Whether central answered the call itself with a refusal of this kind. */
+function refusedFor(
+	outcome: FleetAdminOutcome<PersonLinkCallName>,
+	reason: 'nameInUse' | 'secondFactorRequired',
+): boolean {
+	return (
+		outcome.kind === 'answered' &&
+		'result' in outcome.answer &&
+		outcome.answer.result === 'refused' &&
+		outcome.answer.reason.kind === reason
+	);
+}
+
+function unreachable(_outcome: never): never {
+	throw new Error('Unknown person-link call outcome');
 }
