@@ -46,38 +46,9 @@ export function machineDeviceDecisionEndpoints(
 					label: action.record.machineLabel,
 					allowedWorkspaces: context.body.allowedWorkspaces,
 				};
-				let claim = await applyDeviceApprovalAction(scope, {
-					kind: 'begin',
-					attempt,
-					selection,
-					validated: false,
-				});
-				if (claim.kind === 'validate-selection') {
-					const workspaces =
-						context.request === undefined
-							? ({ result: 'unavailable' } as const)
-							: await login.listWorkspaces({ request: context.request, organizationId });
-					if (workspaces.result === 'unavailable')
-						throw new APIError('SERVICE_UNAVAILABLE', { error: 'temporarily_unavailable' });
-					if (workspaces.result === 'refused')
-						throw new APIError('FORBIDDEN', { error: 'access_denied' });
-					const activeIds = new Set(
-						workspaces.workspaces
-							.filter(({ state }) => state === 'active')
-							.map(({ workspaceId }) => workspaceId),
-					);
-					if (selection.allowedWorkspaces.some((workspaceId) => !activeIds.has(workspaceId)))
-						throw new APIError('FORBIDDEN', {
-							error: 'access_denied',
-							reason: { kind: 'unknownWorkspace' },
-						});
-					claim = await applyDeviceApprovalAction(scope, {
-						kind: 'begin',
-						attempt,
-						selection,
-						validated: true,
-					});
-				}
+				// Central checks each selected workspace itself and refuses one it does not find
+				// (`unknownWorkspace`), which this endpoint answers like any other central refusal.
+				const claim = await applyDeviceApprovalAction(scope, { kind: 'begin', attempt, selection });
 				if (claim.kind === 'selection-conflict')
 					throw new APIError('CONFLICT', {
 						error: 'access_denied',

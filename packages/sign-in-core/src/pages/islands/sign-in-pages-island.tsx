@@ -39,6 +39,7 @@ import { DeviceApproval } from '#sign-in-core/pages/islands/device-approval';
 import { OrganizationAdmin } from '#sign-in-core/pages/islands/organization-admin';
 import type {
 	OrganizationAdminPorts,
+	PersonLinkCallPorts,
 	SecondFactorCode,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import {
@@ -96,11 +97,15 @@ const secondFactorVerificationPaths = {
 	recovery: '/api/auth/two-factor/verify-backup-code',
 } as const satisfies Record<SecondFactorCode['factor'], string>;
 
-/** Stable across island renders; the page opens its person link from its own origin. */
-const organizationAdminPorts: OrganizationAdminPorts = {
+/** Stable across island renders; each page opens its person link from its own origin. */
+const personLinkCallPorts: PersonLinkCallPorts = {
 	openPersonLink: (organizationId) =>
 		openBrowserPersonLink(personLinkAddress({ pageOrigin: location.origin, organizationId })),
 	nextId: mintBrowserUuidV7,
+};
+
+const organizationAdminPorts: OrganizationAdminPorts = {
+	...personLinkCallPorts,
 	verifySecondFactor: async (factor: SecondFactorCode): Promise<boolean> => {
 		try {
 			const response = await fetch(secondFactorVerificationPaths[factor.factor], {
@@ -244,8 +249,11 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 				>
 					<DeviceApproval
 						state={state.device}
-						interactive
-						onSessionEnded={(path) => location.assign(path)}
+						mode={{
+							kind: 'interactive',
+							personLink: personLinkCallPorts,
+							onSessionEnded: (path: string): void => location.assign(path),
+						}}
 					/>
 				</SignedInShell>
 			);

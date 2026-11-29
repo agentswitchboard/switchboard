@@ -25,7 +25,7 @@ import {
 	TableHeader,
 	TableRow,
 } from '@agent-collaboration/tool-access-ui/ui/table';
-import { useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 
 import type { DeviceApprovalPageState } from '#sign-in-core/contracts/device-approval-state';
 import { formatDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
@@ -35,9 +35,17 @@ import {
 	type DeviceOutcomeCopy,
 } from '#sign-in-core/pages/device-approval-copy';
 import {
+	listActiveOrganizationWorkspaces,
+	type ActiveWorkspaceListing,
+} from '#sign-in-core/pages/islands/device-approval-workspaces';
+import {
 	deviceDecisionOutcome,
 	type DeviceDecisionOutcome,
 } from '#sign-in-core/pages/islands/device-decision-outcome';
+import {
+	createOrganizationAdminLink,
+	type PersonLinkCallPorts,
+} from '#sign-in-core/pages/islands/organization-admin-calls';
 
 type Decision = 'approve' | 'deny';
 type ReviewPhase =
@@ -49,10 +57,24 @@ type ReviewPhase =
 			readonly outcome: DeviceDecisionOutcome;
 	  };
 
+/** How the page runs. The server's no-script fallback sends nothing and lists nothing. */
+export type DeviceApprovalMode =
+	| { readonly kind: 'fallback' }
+	| {
+			readonly kind: 'interactive';
+			/** The person's own link to central, which lists the workspaces to pick from. */
+			readonly personLink: PersonLinkCallPorts;
+			readonly onSessionEnded: (path: string) => void;
+	  };
+
+type ReviewState = Extract<DeviceApprovalPageState, { kind: 'review' | 'recovering' }>;
+
+/** The workspaces offered for selection: listed by the browser once the page is interactive. */
+type WorkspaceChoices = { readonly kind: 'loading' } | ActiveWorkspaceListing;
+
 export function DeviceApproval(props: {
 	readonly state: DeviceApprovalPageState;
-	readonly interactive: boolean;
-	readonly onSessionEnded?: (path: string) => void;
+	readonly mode: DeviceApprovalMode;
 }): ReactElement {
 	const { state } = props;
 	switch (state.kind) {
@@ -115,7 +137,7 @@ export function DeviceApproval(props: {
 			);
 		case 'review':
 		case 'recovering':
-			return <ReviewDeviceApproval {...props} state={state} />;
+			return <ReviewDeviceApproval mode={props.mode} state={state} />;
 		case 'approved':
 			return <ApprovedDevice label={state.machineLabel} organization={state.organizationName} />;
 		case 'refused':
@@ -131,17 +153,43 @@ export function DeviceApproval(props: {
 	}
 }
 
+/**
+ * Lists the organization's active workspaces over the person link for a fresh review, then
+ * closes that link. A recovering approval reuses its saved selection and lists nothing.
+ */
+function useWorkspaceChoices(state: ReviewState, mode: DeviceApprovalMode): WorkspaceChoices {
+	const [choices, setChoices] = useState<WorkspaceChoices>({ kind: 'loading' });
+	const organizationId = state.kind === 'review' ? state.organizationId : null;
+	const personLink = mode.kind === 'interactive' ? mode.personLink : null;
+	useEffect((): (() => void) => {
+		if (organizationId === null || personLink === null) return (): void => {};
+		let mounted = true;
+		const link = createOrganizationAdminLink({ organizationId, ports: personLink });
+		void listActiveOrganizationWorkspaces({ link, nextId: personLink.nextId })
+			.catch((): ActiveWorkspaceListing => ({ kind: 'unavailable' }))
+			.then((listing): void => {
+				link.close();
+				if (mounted) setChoices(listing);
+			});
+		return (): void => {
+			mounted = false;
+			link.close();
+		};
+	}, [organizationId, personLink]);
+	return choices;
+}
+
 function ReviewDeviceApproval(props: {
-	readonly state: Extract<DeviceApprovalPageState, { kind: 'review' | 'recovering' }>;
-	readonly interactive: boolean;
-	readonly onSessionEnded?: (path: string) => void;
+	readonly state: ReviewState;
+	readonly mode: DeviceApprovalMode;
 }): ReactElement {
 	const [selected, setSelected] = useState<readonly string[]>([]);
 	const [phase, setPhase] = useState<ReviewPhase>({ kind: 'ready' });
 	const pending = useRef(false);
-	const { state } = props;
+	const { state, mode } = props;
+	const choices = useWorkspaceChoices(state, mode);
 	async function submit(decision: Decision): Promise<void> {
-		if (!props.interactive || pending.current) return;
+		if (mode.kind !== 'interactive' || pending.current) return;
 		pending.current = true;
 		setPhase({ kind: 'sending', decision });
 		let outcome: DeviceDecisionOutcome;
@@ -164,7 +212,7 @@ function ReviewDeviceApproval(props: {
 		}
 		pending.current = false;
 		if (outcome.kind === 'signed-out') {
-			props.onSessionEnded?.(`/device?user_code=${encodeURIComponent(state.userCode)}`);
+			mode.onSessionEnded(`/device?user_code=${encodeURIComponent(state.userCode)}`);
 			return;
 		}
 		setPhase({ kind: 'outcome', decision, outcome });
@@ -228,7 +276,7 @@ function ReviewDeviceApproval(props: {
 				return outcome satisfies never;
 		}
 	}
-	const disabled = !props.interactive || phase.kind === 'sending';
+	const disabled = mode.kind !== 'interactive' || phase.kind === 'sending';
 	return (
 		<Card data-device-page-state={state.kind}>
 			<CardHeader>
@@ -243,20 +291,22 @@ function ReviewDeviceApproval(props: {
 				<p className="font-mono text-3xl font-semibold">{formatDeviceUserCode(state.userCode)}</p>
 				{state.kind === 'recovering' ? (
 					<p>Retry approval with the original workspace selection.</p>
-				) : state.workspaces === null ? (
+				) : choices.kind === 'loading' ? (
+					<p className="text-sm text-muted-foreground">Loading workspaces…</p>
+				) : choices.kind === 'unavailable' ? (
 					<Alert variant="destructive">
 						<AlertDescription>
 							Couldn't load workspaces. Reload this page to try again.
 						</AlertDescription>
 					</Alert>
-				) : state.workspaces.length === 0 ? (
+				) : choices.workspaces.length === 0 ? (
 					<p className="text-sm text-muted-foreground">
 						This organization has no active workspaces.
 					</p>
 				) : (
 					<fieldset disabled={disabled} className="flex flex-col gap-2">
 						<legend className="mb-2 text-sm font-medium">Workspaces this machine can use</legend>
-						{state.workspaces.map((workspace) => (
+						{choices.workspaces.map((workspace) => (
 							<Field key={workspace.workspaceId} orientation="horizontal">
 								<Checkbox
 									id={`workspace-${workspace.workspaceId}`}
@@ -281,7 +331,7 @@ function ReviewDeviceApproval(props: {
 			<CardFooter className="gap-2">
 				<Button
 					id="device-approve"
-					disabled={disabled || (state.kind === 'review' && state.workspaces === null)}
+					disabled={disabled || (state.kind === 'review' && choices.kind !== 'listed')}
 					onClick={() => {
 						void submit('approve');
 					}}

@@ -4,7 +4,6 @@ import { decodeJwt, decodeProtectedHeader } from 'jose';
 
 import { respondToDeviceApprovalPage } from '#sign-in-core/better-auth/device-approval-page';
 import { renderFactorFormResponse } from '#sign-in-core/better-auth/factor-enrollment-page';
-import { listWorkspacesForPerson } from '#sign-in-core/better-auth/fleet-admin-forwarding';
 import { releaseMachineTokenResponse } from '#sign-in-core/better-auth/machine-token-release';
 import {
 	minimalOwnerPage,
@@ -99,16 +98,6 @@ export function createSignInHttpHandler(
 			: {
 					machineLoginDecisions: guardMachineLoginDecisions({ decisions, runFleetCall }),
 				}),
-		listWorkspaces:
-			configurationInput.listWorkspaces ??
-			(async (request) =>
-				listWorkspacesForPerson({
-					...request,
-					configuration: configurationInput.configuration,
-					platform: configurationInput.platform,
-					signIn: (inner) => respondToSignInRequest(inner, createProviderRequestState()),
-					runFleetCall,
-				})),
 	};
 	const machineLogin = configuration.configuration.machineLogin;
 	return async (incomingRequest: Request, edge: SignInRequestEdge = {}): Promise<Response> => {

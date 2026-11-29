@@ -40,7 +40,6 @@ import {
 	createTurnstileProviderOptions,
 	type TurnstileSecret,
 } from '#sign-in-core/better-auth/turnstile-captcha';
-import type { ListWorkspaces } from '#sign-in-core/central-link/list-workspaces';
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import type { OrganizationStatementSigningRequest } from '#sign-in-core/contracts/organization-statement';
 import {
@@ -71,7 +70,6 @@ export type ProviderAuthority =
 export interface SignInProviderProps {
 	readonly openDatabase: SignInDatabaseFactory;
 	readonly machineLoginDecisions?: MachineLoginDecisions;
-	readonly listWorkspaces?: ListWorkspaces;
 	readonly store: SignInStore;
 	readonly platform: SignInPlatform;
 	readonly configuration: SignInConfiguration;
@@ -562,7 +560,6 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 				: createMachineLoginPlugin({
 						configuration: machineLogin,
 						decisions: props.machineLoginDecisions ?? unavailableMachineLoginDecisions,
-						listWorkspaces: props.listWorkspaces ?? (async () => ({ result: 'unavailable' })),
 						openDatabase: props.openDatabase,
 						store: props.store,
 						platform: props.platform,

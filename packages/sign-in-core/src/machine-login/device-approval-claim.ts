@@ -45,7 +45,6 @@ export type DeviceApprovalAction =
 			readonly kind: 'begin';
 			readonly attempt: Uuid7;
 			readonly selection: DeviceApprovalSelection;
-			readonly validated: boolean;
 	  }
 	| {
 			readonly kind: 'settle';
@@ -55,7 +54,6 @@ export type DeviceApprovalAction =
 	| { readonly kind: 'deny' };
 
 export type DeviceApprovalOutcome =
-	| { readonly kind: 'validate-selection' }
 	| { readonly kind: 'send'; readonly selection: DeviceApprovalSelection }
 	| { readonly kind: 'approved'; readonly enrollmentId: string | null }
 	| { readonly kind: 'selection-conflict' }
@@ -79,8 +77,6 @@ export function transitionDeviceApproval(
 			if (state.kind === 'approved') return { next: state, outcome: state };
 			if (state.kind !== 'claimed' && state.kind !== 'unclaimed')
 				return { next: state, outcome: { kind: 'already-decided' } };
-			if (state.kind === 'unclaimed' && !action.validated)
-				return { next: state, outcome: { kind: 'validate-selection' } };
 			const selection = state.kind === 'claimed' ? state.selection : action.selection;
 			if (!sameSelection(selection, action.selection))
 				return { next: state, outcome: { kind: 'selection-conflict' } };

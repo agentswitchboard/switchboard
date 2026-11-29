@@ -35,7 +35,7 @@ export function renderDeviceApprovalPage(props: {
 							true,
 						)}
 					>
-						<DeviceApproval state={device} interactive={false} />
+						<DeviceApproval state={device} mode={{ kind: 'fallback' }} />
 					</SignedInShell>
 				}
 			/>

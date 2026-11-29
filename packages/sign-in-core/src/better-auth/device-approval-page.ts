@@ -5,7 +5,6 @@ import { readSignedInNavigationAccount } from '#sign-in-core/better-auth/sign-in
 import type { DeviceApprovalPageState } from '#sign-in-core/contracts/device-approval-state';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import { signedInNavigationRoutes } from '#sign-in-core/contracts/sign-in-navigation';
-import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
 import { deviceApprovalClaimSchema } from '#sign-in-core/machine-login/device-approval-claim';
 import { parseDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import {
@@ -128,21 +127,5 @@ export async function respondToDeviceApprovalPage(props: {
 			allowedWorkspaces: selection.allowedWorkspaces,
 		});
 	}
-	const listed = await configuration.listWorkspaces?.({
-		request,
-		organizationId: stored.organizationId,
-	});
-	return render({
-		kind: 'review',
-		...facts,
-		workspaces:
-			listed?.result === 'workspaces'
-				? listed.workspaces
-						.filter((workspace) => workspace.state === 'active')
-						.map(({ name, workspaceId }) => ({
-							name,
-							workspaceId: uuid7Schema.parse(workspaceId),
-						}))
-				: null,
-	});
+	return render({ kind: 'review', ...facts, organizationId: active.organizationId });
 }

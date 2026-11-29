@@ -23,11 +23,15 @@ export type PersonLinkConnection =
 	/** A browser WebSocket does not expose a refused upgrade's status: refused and unreachable are one. */
 	| { readonly kind: 'not-opened' };
 
-/** Everything the admin page reads from outside, injected so tests script central. */
-export interface OrganizationAdminPorts {
+/** What a page needs to call central over the person link, injected so tests script central. */
+export interface PersonLinkCallPorts {
 	readonly openPersonLink: (organizationId: OrganizationId) => Promise<PersonLinkConnection>;
-	/** A fresh UUIDv7: each call's correlation ID and each replacement create operation ID. */
+	/** A fresh UUIDv7: each call's correlation ID and each operation ID a call body carries. */
 	readonly nextId: () => string;
+}
+
+/** Everything the admin page reads from outside, injected so tests script central. */
+export interface OrganizationAdminPorts extends PersonLinkCallPorts {
 	/** Sign-in's own app-code or recovery-code confirmation; true once it was accepted. */
 	readonly verifySecondFactor: (factor: SecondFactorCode) => Promise<boolean>;
 	readonly reload: () => void;
@@ -77,7 +81,7 @@ export interface OrganizationAdminLink {
 
 export function createOrganizationAdminLink(props: {
 	readonly organizationId: OrganizationId;
-	readonly ports: OrganizationAdminPorts;
+	readonly ports: PersonLinkCallPorts;
 }): OrganizationAdminLink {
 	let connection: Extract<PersonLinkConnection, { readonly kind: 'open' }> | null = null;
 	let closed = false;
