@@ -6,7 +6,7 @@ import {
 	organization,
 	organizationAuthorizationRevisions,
 	personOrganizationAuthorizationRevisions as personFence,
-	type FleetAdminRequest,
+	type PersonLinkCallName,
 } from '@agent-collaboration/sign-in-core';
 import {
 	createMemoryProofKeyStore,
@@ -15,6 +15,8 @@ import {
 	runFleetAdminCommand,
 	runFleetCommand,
 	signInFleetCli,
+	type FleetAdminCall,
+	type FleetAdminOutcome,
 	type FleetCliSession,
 	type FleetTarget,
 } from '@agent-collaboration/sign-in-owner-cli';
@@ -871,43 +873,39 @@ describe.runIf(artifactsDirectory !== null)(
 				});
 				const store = createMemoryProofKeyStore(webSignInCrypto);
 				const operationId = controlledSignInIds.nextId();
-				const command = (
+				const command = <Name extends PersonLinkCallName>(
 					session: FleetCliSession,
-					operation: FleetAdminRequest,
-				): ReturnType<typeof runFleetAdminCommand> =>
+					request: FleetAdminCall<Name>,
+				): Promise<FleetAdminOutcome<Name>> =>
 					runFleetAdminCommand({
 						target,
 						store,
 						session,
-						operation,
+						request,
 						io,
 						confirmSecondFactor: async () => false,
 					});
 				// Act
 				const session = await signInFleetCli({ target, store, io });
 				const created = await command(session, {
-					operation: 'CreateWorkspace',
-					organizationId: owned.organizationId,
-					operationId,
-					name: 'cli-research',
-					description: '',
+					call: 'createOrganizationWorkspace',
+					body: { operationId, name: 'cli-research', description: '' },
 				});
 				const refreshed = await refreshFleetCli({ target, store, io });
 				if (refreshed === null) throw new Error('Refresh refused');
 				const workspaceId =
-					created.kind === 'answered' && created.result.result === 'applied'
-						? created.result.workspace.workspaceId
+					created.kind === 'answered' && created.answer.result === 'created'
+						? created.answer.workspace.workspaceId
 						: '';
 				const lookedUp = await command(refreshed, {
-					operation: 'WorkspaceLookup',
-					organizationId: owned.organizationId,
-					workspaceId,
+					call: 'lookupOrganizationWorkspace',
+					body: { workspaceId },
 				});
 				// Assert
-				expect(created).toMatchObject({ kind: 'answered', result: { result: 'applied' } });
+				expect(created).toMatchObject({ kind: 'answered', answer: { result: 'created' } });
 				expect(lookedUp).toMatchObject({
 					kind: 'answered',
-					result: { result: 'found', workspace: { workspaceId, name: 'cli-research' } },
+					answer: { result: 'found', workspace: { workspaceId, name: 'cli-research' } },
 				});
 				const observed = await observe(owned);
 				expect(observed.records).toContainEqual(
@@ -1264,11 +1262,9 @@ describe.runIf(artifactsDirectory !== null)(
 						target,
 						store,
 						session,
-						operation: {
-							operation: 'ReadChangeRecords',
-							organizationId: owned.organizationId,
-							after: null,
-							limit: 10,
+						request: {
+							call: 'readOrganizationChangeRecords',
+							body: { after: null, limit: 10 },
 						},
 						io,
 						confirmSecondFactor: async () => false,

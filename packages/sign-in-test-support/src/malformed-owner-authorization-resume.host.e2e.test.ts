@@ -82,7 +82,7 @@ it('refuses a malformed owner CLI continuation with the generic 400 before any e
 				setCookie: response.headers.has('set-cookie'),
 			});
 		}
-		// Assert: the handler's generic input refusal (`fleet-admin-forwarding.ts`).
+		// Assert: the handler's generic input refusal (`invalidRequestResponse` in `sign-in-http-handler.ts`).
 		expect(observed).toEqual(
 			requests.map(([pathname]) => ({
 				pathname,

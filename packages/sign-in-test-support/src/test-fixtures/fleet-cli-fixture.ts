@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 
-import { epochMillisecondsSchema, type FleetAdminRequest } from '@agent-collaboration/sign-in-core';
+import { epochMillisecondsSchema } from '@agent-collaboration/sign-in-core';
 import {
+	openNodePersonLink,
 	requireFleetTarget,
+	type FleetAdminCall,
 	type FleetCliIo,
 	type FleetTarget,
 	type SecurityCommandRunner,
@@ -57,6 +59,7 @@ export function fleetCliIoFor(props: {
 		now: props.now,
 		nextId: () => capabilities.ids.nextId(),
 		crypto: capabilities.crypto,
+		openPersonLink: openNodePersonLink,
 		async fetch(input, init) {
 			props.sent.push({
 				url: new URL(String(input)),
@@ -145,13 +148,13 @@ export async function setupFleetCli(
 	}
 }
 
-export function createRequest(fixture: FleetFixture, name = 'research'): FleetAdminRequest {
+export function createRequest(
+	_fixture: FleetFixture,
+	name = 'research',
+): FleetAdminCall<'createOrganizationWorkspace'> {
 	return {
-		operation: 'CreateWorkspace',
-		organizationId: fixture.target.organizationId,
-		operationId: createWebSignInCapabilities().ids.nextId(),
-		name,
-		description: '',
+		call: 'createOrganizationWorkspace',
+		body: { operationId: createWebSignInCapabilities().ids.nextId(), name, description: '' },
 	};
 }
 export const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');

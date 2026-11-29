@@ -16,7 +16,7 @@ Target JSON and token caches must be owned mode-0600 files outside Git checkouts
 
 - **Sign-in:** native code + S256 through the loopback callback. `--no-browser` prints the URL for a browser on another machine. `--device` is not available yet: it exits non-zero and sends nothing.
 - **Key binding:** the CLI makes an ES256 key. The token exchange binds a person-fleet access token and a refresh credential to that key with DPoP (t15e), and the refresh credential is useless without the key.
-- **Requests:** each command signs its own DPoP proof with the operation's `intent` and sends it through the sign-in relay (`/api/auth/organization-admin/v1/*`). The relay passes it unchanged to central's link-only admin routes. The proof's `htu` names central's endpoint (`centralPublicOrigin` + path), not the relay.
+- **Requests:** each command opens the person link at sign-in's `/api/fleet/person-link/{organization}` with its DPoP credential (a GET proof for that URL, bound to the token, and no Origin) and makes one typed person-link call to central over it.
 - **Second factor:** if central answers `secondFactorRequired`, the CLI opens (or prints) the sign-in page and waits. After you confirm and press Enter, it refreshes with the same key and retries that command once, with the same operation ID. Typing `cancel` stops it, and nothing is retried.
 - **Lost replies:** if central's reply is lost, repeat `fleet-create-workspace` with the same `--operation-id`; it will not run twice.
 

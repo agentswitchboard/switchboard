@@ -7,7 +7,7 @@ import {
 } from 'better-auth/api';
 import { z } from 'zod';
 
-import { adminPageRedirectUri } from '#sign-in-core/better-auth/fleet-admin-forwarding';
+import { adminPageRedirectUri } from '#sign-in-core/better-auth/organization-admin-page';
 import {
 	createSignInProvider,
 	type SignInProviderProps,

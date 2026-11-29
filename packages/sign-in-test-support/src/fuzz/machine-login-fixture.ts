@@ -47,15 +47,6 @@ export function createFuzzMachineOptions(): {
 				allowedWorkspaces: decision.allowedWorkspaces,
 			});
 		}
-		if (path === '/organization-admin/v1/revoke-machine-enrollment') {
-			if (
-				!request.headers.get('authorization')?.startsWith('DPoP ') ||
-				!request.headers.has('dpop')
-			)
-				return new Response(null, { status: 401 });
-			z.strictObject({ organizationId: z.uuidv7(), enrollmentId: z.uuidv7() }).parse(input);
-			return Response.json({ result: 'notFound' });
-		}
 		const token = decideMachineTokenSchema.parse(input);
 		const approved = approvals.get(token.enrollmentId);
 		if (approved?.organizationId !== token.organizationId || token.clientId !== token.enrollmentId)

@@ -1,6 +1,3 @@
-import { requestFamily as adminChangeRecordsFamily } from './admin-change-records';
-import { requestFamily as adminCreateWorkspaceFamily } from './admin-create-workspace';
-import { requestFamily as adminWorkspaceLookupFamily } from './admin-workspace-lookup';
 import { requestFamily as authAuthorizationServerFamily } from './auth-authorization-server';
 import { requestFamily as authOpenidConfigurationFamily } from './auth-openid-configuration';
 import { requestFamily as authorizationServerFamily } from './authorization-server';
@@ -39,9 +36,6 @@ import { requestFamily as passkeyRemoveFamily } from './passkey-remove';
 import { requestFamily as passkeyUpdateFamily } from './passkey-update';
 import { requestFamily as passkeyVerifyRegistrationFamily } from './passkey-verify-registration';
 import { requestFamily as jwksFamily } from './public-jwks';
-import { requestFamily as relayChangeRecordsFamily } from './relay-change-records';
-import { requestFamily as relayCreateWorkspaceFamily } from './relay-create-workspace';
-import { requestFamily as relayWorkspaceLookupFamily } from './relay-workspace-lookup';
 import { requestFamily as shellMeFamily } from './shell-me';
 import { requestFamily as shellPeopleFamily } from './shell-people';
 import { requestFamily as signInFamily } from './sign-in';
@@ -82,12 +76,6 @@ export const requestFamilies = [
 	callbackGooglePostFamily,
 	callbackGithubPostFamily,
 	ownerBootstrapFamily,
-	adminCreateWorkspaceFamily,
-	adminWorkspaceLookupFamily,
-	adminChangeRecordsFamily,
-	relayCreateWorkspaceFamily,
-	relayWorkspaceLookupFamily,
-	relayChangeRecordsFamily,
 	passkeyVerifyRegistrationFamily,
 	passkeyUpdateFamily,
 	passkeyRemoveFamily,

@@ -12,13 +12,10 @@ useControlledSignInClock();
 
 const routerClientId = uuid7Schema.parse('019a3dce-2000-7000-8000-000000000071');
 const machineId = uuid7Schema.parse('019a3dce-2000-7000-8000-000000000072');
-const enrollmentId = uuid7Schema.parse('019a3dce-2000-7000-8000-000000000073');
-const revokePath = '/api/auth/organization-admin/revoke-machine-enrollment';
-const revokeBody = JSON.stringify({ organizationId: organizationOne, enrollmentId });
 const json = 'application/json';
 const form = 'application/x-www-form-urlencoded';
 
-it('rejects query inputs on every machine POST and requires JSON for enrollment revocation', async (): Promise<void> => {
+it('rejects query inputs on every machine POST', async (): Promise<void> => {
 	const harness = await startLocalAuthHarness({
 		turnstileSecret: 'published-test',
 		machineLogin: {
@@ -80,7 +77,6 @@ it('rejects query inputs on every machine POST and requires JSON for enrollment 
 				}),
 				mediaType: form,
 			},
-			{ path: revokePath, body: revokeBody, mediaType: json },
 		];
 		const replies = await Promise.all(
 			requests.map(async ({ path, body, mediaType }) => ({
@@ -98,19 +94,6 @@ it('rejects query inputs on every machine POST and requires JSON for enrollment 
 		expect(replies.map(({ path, response }) => [path, response.status])).toEqual(
 			requests.map(({ path }) => [path, 400]),
 		);
-		const wrongMediaType = await harness.auth(revokePath, {
-			method: 'POST',
-			headers: { 'content-type': 'text/plain', origin: harness.issuer },
-			body: revokeBody,
-		});
-		expect(wrongMediaType.status).toBe(400);
-		const formRevocation = await harness.auth(revokePath, {
-			method: 'POST',
-			headers: { 'content-type': form, origin: harness.issuer },
-			body: new URLSearchParams({ organizationId: organizationOne, enrollmentId }),
-		});
-		expect(formRevocation.status).toBe(400);
-		expect(await formRevocation.json()).toEqual({ error: 'invalid-request' });
 		expect(await harness.database.select({ id: deviceCode.id }).from(deviceCode)).toEqual([]);
 		expect(harness.centralProvisioning.arrivals).toEqual([]);
 	} finally {

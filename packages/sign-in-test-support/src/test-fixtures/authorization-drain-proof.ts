@@ -147,7 +147,6 @@ export function withProofRenewalDeadline(
 					? {}
 					: {
 							sendFleetAdminRequest: observedAdmin.sendFleetAdminRequest,
-							relayFleetAdminRequest: observedAdmin.relayFleetAdminRequest,
 						}),
 			},
 		},

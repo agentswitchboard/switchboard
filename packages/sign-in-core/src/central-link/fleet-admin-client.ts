@@ -260,17 +260,6 @@ export interface FleetAdminLinkClient {
 		readonly proof: string;
 		readonly signal?: AbortSignal;
 	}) => Promise<FleetAdminAnswer>;
-	/**
-	 * The CLI's request, relayed unchanged: its own `Authorization`, `DPoP` and body bytes.
-	 * Central verifies them; nothing here parses or re-encodes the body.
-	 */
-	readonly relayFleetAdminRequest: (props: {
-		readonly operation: FleetAdminRequest['operation'];
-		readonly authorization: string;
-		readonly proof: string;
-		readonly body: Uint8Array<ArrayBuffer>;
-		readonly signal?: AbortSignal;
-	}) => Promise<FleetAdminAnswer>;
 }
 
 export const revokeMachineEnrollmentPath = '/organization-admin/v1/revoke-machine-enrollment';
@@ -290,7 +279,7 @@ export function createFleetAdminLinkClient(
 		readonly resultSchema: z.ZodType<TResult>;
 		readonly authorization: string;
 		readonly proof: string;
-		readonly body: string | Uint8Array<ArrayBuffer>;
+		readonly body: string;
 		readonly signal?: AbortSignal;
 	}): Promise<FleetAdminAnswer<TResult>> {
 		let response: Response;
@@ -336,12 +325,6 @@ export function createFleetAdminLinkClient(
 				proof: props.proof,
 				body: JSON.stringify(fleetAdminRequestBody(props.operation)),
 				...(props.signal === undefined ? {} : { signal: props.signal }),
-			}),
-		relayFleetAdminRequest: async (props) =>
-			send<FleetAdminResult>({
-				...props,
-				path: fleetAdminRoutePaths[props.operation],
-				resultSchema: fleetAdminResultSchemas[props.operation],
 			}),
 		revokeMachineEnrollment: async (props) =>
 			send({

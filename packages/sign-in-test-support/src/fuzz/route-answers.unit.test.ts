@@ -44,7 +44,7 @@ describe('S2 closure: a success is documented only for a caller the route is exp
 		expect(documentedAnswersFor(bootstrap, 'signed-out')).toContain(401);
 	});
 
-	it('does the same for another caller-specific family (organization create, owner admin forwarding)', (): void => {
+	it('does the same for another caller-specific family (organization create, owner device decisions)', (): void => {
 		for (const path of [
 			'/api/auth/organization/create',
 			'/api/auth/organization/set-active',
@@ -53,10 +53,7 @@ describe('S2 closure: a success is documented only for a caller the route is exp
 			expect(documentedAnswersFor(row('POST', path), 'signed-out').some(isSuccess), path).toBe(
 				false,
 			);
-		for (const path of [
-			'/api/auth/organization-admin/create-workspace',
-			'/api/auth/organization-admin/workspace-lookup',
-		])
+		for (const path of ['/api/auth/machine-login/approve', '/api/auth/machine-login/deny'])
 			expect(documentedAnswersFor(row('POST', path), 'member').some(isSuccess), path).toBe(false);
 		// A route exposed to every caller keeps its success for each of them.
 		for (const caller of ['signed-out', 'member', 'owner'] as const)

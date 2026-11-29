@@ -124,7 +124,7 @@ export function actualOuterRoutes(
 /**
  * The request a method is probed with: a well-formed one of its kind (a body-carrying method gets a
  * JSON body, a content type and the issuer's origin), so a route that refuses a plain request the
- * same way for every method (the relay answers 403 to a non-POST and to a POST without an origin)
+ * same way for every method (say, 403 to a non-POST and to a POST without an origin)
  * still answers differently once a real POST of that kind arrives.
  */
 export function outerProbeInit(method: string, issuerOrigin: string): RequestInit {

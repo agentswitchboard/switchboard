@@ -88,17 +88,6 @@ export const machineRouteGroups: readonly ReachableRouteGroup[] = [
 	},
 	{
 		method: 'POST',
-		paths: ['/api/auth/organization-admin/revoke-machine-enrollment'],
-		exposure: ['member', 'owner'],
-		requestParts: ['json'],
-		documentedAnswers: [200, 400, 403, 429],
-		disclosure:
-			'The revocation result or a domain refusal. Only a caller with machine:revoke on that organization can end an enrollment.',
-		permittedRefusalEffects: ['none'],
-		evidence: 'fleet-admin-forwarding.ts; machine-device-login.host.e2e.test.ts',
-	},
-	{
-		method: 'POST',
 		paths: ['/api/auth/oauth2/revoke'],
 		exposure: ['cli'],
 		requestParts: ['form', 'json'],

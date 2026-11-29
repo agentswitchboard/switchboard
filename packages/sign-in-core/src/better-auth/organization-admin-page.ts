@@ -1,9 +1,18 @@
+import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import type { SignInCrypto, Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
 import { renderOrganizationAdminPage } from '#sign-in-core/pages/organization-admin-page';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 export const organizationAdminPagePath = '/organization-admin';
+
+/**
+ * The admin page client's registered redirect. Never served: the in-process authorization stops
+ * at the redirect and reads its code.
+ */
+export function adminPageRedirectUri(configuration: Pick<SignInConfiguration, 'issuer'>): string {
+	return new URL('/organization-admin/callback', configuration.issuer).toString();
+}
 
 /**
  * The owner page for B2's admin commands: create a workspace, list the organization's

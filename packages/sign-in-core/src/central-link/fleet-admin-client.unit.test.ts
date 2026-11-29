@@ -345,38 +345,27 @@ it('keeps a transport failure unknown, never as central having answered 503', as
 	).resolves.toEqual({ kind: 'unknown', reason: 'unavailable' });
 });
 
-it.each(['send', 'relay'] as const)(
-	'R-retrysignal: a given signal reaches the link request on %s and aborts it; without one the request carries none',
-	async (method): Promise<void> => {
-		// Arrange
-		const transport = scripted(async () => new Response(null, { status: 503 }));
-		const client = createFleetAdminLinkClient(transport);
-		const deadline = new AbortController();
-		const request = async (signal?: AbortSignal): Promise<unknown> =>
-			method === 'send'
-				? client.sendFleetAdminRequest({
-						operation: create,
-						accessToken: 'token',
-						proof: 'proof',
-						...(signal === undefined ? {} : { signal }),
-					})
-				: client.relayFleetAdminRequest({
-						operation: 'CreateWorkspace',
-						authorization: 'DPoP token',
-						proof: 'proof',
-						body: new TextEncoder().encode('{}') as Uint8Array<ArrayBuffer>,
-						...(signal === undefined ? {} : { signal }),
-					});
-		// Act
-		await request();
-		await request(deadline.signal);
-		deadline.abort(new DOMException('Run deadline', 'TimeoutError'));
-		// Assert: only the request given the deadline is aborted by it.
-		const [first, retry] = transport.sent;
-		expect(first?.signal.aborted).toBe(false);
-		expect(retry?.signal.aborted).toBe(true);
-	},
-);
+it('R-retrysignal: a given signal reaches the link request and aborts it; without one the request carries none', async (): Promise<void> => {
+	// Arrange
+	const transport = scripted(async () => new Response(null, { status: 503 }));
+	const client = createFleetAdminLinkClient(transport);
+	const deadline = new AbortController();
+	const request = async (signal?: AbortSignal): Promise<unknown> =>
+		client.sendFleetAdminRequest({
+			operation: create,
+			accessToken: 'token',
+			proof: 'proof',
+			...(signal === undefined ? {} : { signal }),
+		});
+	// Act
+	await request();
+	await request(deadline.signal);
+	deadline.abort(new DOMException('Run deadline', 'TimeoutError'));
+	// Assert: only the request given the deadline is aborted by it.
+	const [first, retry] = transport.sent;
+	expect(first?.signal.aborted).toBe(false);
+	expect(retry?.signal.aborted).toBe(true);
+});
 
 it('reads a mixed page of every Central change kind and keeps the record vocabulary closed', async (): Promise<void> => {
 	const base = {

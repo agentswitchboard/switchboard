@@ -27,7 +27,6 @@ type ControlledCentralRoute =
 	| '/internal/organization-authorization-revisions'
 	| '/internal/device-login-decisions'
 	| '/internal/machine-token-decisions'
-	| '/organization-admin/v1/revoke-machine-enrollment'
 	| (typeof fleetAdminRoutePaths)[keyof typeof fleetAdminRoutePaths];
 /** acknowledge: apply and ACK; lost-reply: apply, then lose the reply; the rest refuse. */
 export type ControlledPushReply = 'acknowledge' | 'lost-reply' | 'unavailable' | 'conflict';
@@ -210,8 +209,7 @@ export function createControlledCentralProvisioning(
 				pathname === '/internal/organization-statement-digest' ||
 				pathname === '/internal/organization-authorization-revisions' ||
 				pathname === '/internal/device-login-decisions' ||
-				pathname === '/internal/machine-token-decisions' ||
-				pathname === '/organization-admin/v1/revoke-machine-enrollment'
+				pathname === '/internal/machine-token-decisions'
 					? pathname
 					: adminRoute === undefined
 						? 'other'
@@ -225,8 +223,7 @@ export function createControlledCentralProvisioning(
 				return new Response(null, { status: 404 });
 			if (
 				route === '/internal/device-login-decisions' ||
-				route === '/internal/machine-token-decisions' ||
-				route === '/organization-admin/v1/revoke-machine-enrollment'
+				route === '/internal/machine-token-decisions'
 			)
 				return machineDecisions === undefined
 					? new Response(null, { status: 404 })

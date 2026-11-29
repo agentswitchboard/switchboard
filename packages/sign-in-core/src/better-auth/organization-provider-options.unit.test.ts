@@ -80,10 +80,6 @@ function fixture(failure: OrganizationChangePhase | null = null): {
 					kind: 'unknown' as const,
 					reason: 'unavailable' as const,
 				}),
-				relayFleetAdminRequest: async () => ({
-					kind: 'unknown' as const,
-					reason: 'unavailable' as const,
-				}),
 				provisionOrganization: async () => ({ kind: 'unknown', reason: 'unavailable' }),
 			},
 		},

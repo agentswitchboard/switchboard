@@ -101,7 +101,7 @@ it('classifies exactly the installed provider and outer-handler routes, and give
 		answer: async (route, init) => {
 			probe += 1;
 			harness.useBrowser(`route-probe-${probe}`);
-			// No cookie from an earlier probe (the relay refuses any cookie), and a fresh captcha token for
+			// No cookie from an earlier probe, and a fresh captcha token for
 			// the routes that demand one before they look at the method.
 			harness.clearBrowserSession();
 			const response = await harness.auth(route.path, {

@@ -151,35 +151,6 @@ const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 	{
 		method: 'POST',
 		paths: [
-			'/api/auth/organization-admin/create-workspace',
-			'/api/auth/organization-admin/workspace-lookup',
-			'/api/auth/organization-admin/change-records',
-		],
-		exposure: ['owner'],
-		requestParts: ['json'],
-		documentedAnswers: [200, 400, 401, 403, 429],
-		disclosure:
-			'Only the caller’s organization data; no other organization or credential in refusal.',
-		permittedRefusalEffects: ['none', 'expired-session-cleanup', 'cookie-delete'],
-		evidence: 'fleet-admin-forwarding.ts; organization-admin.host.e2e.test.ts',
-	},
-	{
-		method: 'POST',
-		paths: [
-			'/api/auth/organization-admin/v1/create-workspace',
-			'/api/auth/organization-admin/v1/workspace-lookup',
-			'/api/auth/organization-admin/v1/change-records',
-		],
-		exposure: ['cli'],
-		requestParts: ['json'],
-		documentedAnswers: [200, 400, 401, 403, 413, 429],
-		disclosure: 'Only the authorized organization’s data; no credential in refusal.',
-		permittedRefusalEffects: ['none'],
-		evidence: 'fleet-admin-relay.ts; fleet-admin-relay.host.e2e.test.ts',
-	},
-	{
-		method: 'POST',
-		paths: [
 			'/api/auth/organization/create',
 			'/api/auth/organization/invite-member',
 			'/api/auth/organization/cancel-invitation',

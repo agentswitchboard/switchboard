@@ -1,5 +1,4 @@
 import {
-	fleetAdminIntentDigest,
 	fleetAdminProofKeyThumbprint,
 	personOrganizationAuthorizationRevisions as personFence,
 	session as sessionTable,
@@ -27,26 +26,25 @@ import {
 	ownerEmail,
 	publicKeys,
 	setupFleetCli,
-	sha256,
 } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
 import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
 useControlledSignInClock();
 
-it('fleet CLI: loopback sign-in binds the token and refresh credential to the CLI key; commands go through the relay; refresh needs no browser', async () => {
+it('fleet CLI: loopback sign-in binds the token and refresh credential to the CLI key; refresh needs no browser', async () => {
 	// Arrange
 	const fixture = await setupFleetCli();
 	const { harness, target, io } = fixture;
 	try {
 		const store = createMemoryProofKeyStore(webSignInCrypto);
-		// Act: sign in, create through the relay, then refresh.
+		// Act: sign in, create, then refresh.
 		const session = await signInFleetCli({ target, store, io });
 		const operation = createRequest(fixture);
 		const created = await runFleetAdminCommand({
 			target,
 			store,
 			session,
-			operation,
+			request: operation,
 			io,
 			confirmSecondFactor: async () => {
 				throw new Error('no step-up expected');
@@ -76,16 +74,8 @@ it('fleet CLI: loopback sign-in binds the token and refresh credential to the CL
 		expect(fixture.browserVisits()).toBe(1);
 		expect(heldAfterSignIn?.refreshToken).toEqual(expect.any(String));
 		expect(heldAfterRefresh?.refreshToken).not.toBe(heldAfterSignIn?.refreshToken);
-		// The relay forwarded exactly the CLI's bytes, and central applied it.
 		expect(created).toMatchObject({ kind: 'answered', result: { result: 'applied' } });
-		const relayed = fixture.sent.filter((request) =>
-			request.url.pathname.startsWith('/api/auth/organization-admin/v1/'),
-		);
-		expect(relayed.map((request) => request.url.pathname)).toEqual([
-			'/api/auth/organization-admin/v1/create-workspace',
-		]);
 		const [arrival] = harness.centralAdmin.arrivals;
-		expect(arrival?.bodySha256).toBe(sha256(relayed[0]?.body ?? ''));
 		expect(arrival?.proofKeyThumbprint).toBe(thumbprint);
 		expect(harness.centralAdmin.workspaces).toHaveLength(1);
 	} finally {
@@ -265,7 +255,7 @@ it('fleet CLI: after a stale factor, a real app confirmation, a same-key refresh
 			target,
 			store,
 			session,
-			operation: cancelledOperation,
+			request: cancelledOperation,
 			io,
 			confirmSecondFactor: async () => false,
 		});
@@ -277,7 +267,7 @@ it('fleet CLI: after a stale factor, a real app confirmation, a same-key refresh
 			target,
 			store,
 			session,
-			operation,
+			request: operation,
 			io,
 			confirmSecondFactor: async () =>
 				(await harness.totpAuthenticator.confirmApp(ownerEmail, harness.auth)).ok,
@@ -285,7 +275,7 @@ it('fleet CLI: after a stale factor, a real app confirmation, a same-key refresh
 		// Assert
 		expect(cancelled).toEqual({ kind: 'not-confirmed' });
 		expect(tokenCallsAfterCancel).toBe(tokenCallsBefore);
-		expect(confirmed).toMatchObject({ kind: 'answered', result: { result: 'applied' } });
+		expect(confirmed).toMatchObject({ kind: 'answered', answer: { result: 'created' } });
 		const arrivals = harness.centralAdmin.arrivals;
 		expect(
 			arrivals.map((arrival) =>
@@ -299,15 +289,6 @@ it('fleet CLI: after a stale factor, a real app confirmation, a same-key refresh
 		expect(harness.centralAdmin.workspaces.map((workspace) => workspace.name)).toEqual([
 			'research',
 		]);
-		const intent = await fleetAdminIntentDigest(webSignInCrypto, operation);
-		const relayedProofs = fixture.sent
-			.filter(
-				(request) => request.url.pathname === '/api/auth/organization-admin/v1/create-workspace',
-			)
-			.slice(1)
-			.map((request) => decodeJwt(request.headers.get('dpop') ?? ''));
-		expect(relayedProofs.map((proof) => proof.intent)).toEqual([intent, intent]);
-		expect(relayedProofs[0]?.jti).not.toBe(relayedProofs[1]?.jti);
 	} finally {
 		await harness.close();
 	}

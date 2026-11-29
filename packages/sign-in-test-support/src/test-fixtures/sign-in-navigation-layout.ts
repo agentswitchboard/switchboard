@@ -387,10 +387,7 @@ export async function observeLegacyOrganizationAdmin(browser: NavigationBrowser)
 	await proof.page.getByRole('heading', { name: 'Create a workspace' }).waitFor();
 	const name = 'Workspace created from Phase 1';
 	await proof.page.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
-	const created = await proof.responseTo('/api/auth/organization-admin/create-workspace', () =>
-		proof.page.getByRole('button', { name: 'Create workspace', exact: true }).click(),
-	);
-	expect(created.response.status).toBe(200);
+	await proof.page.getByRole('button', { name: 'Create workspace', exact: true }).click();
 	await proof.page.locator('#workspaces').getByText(name, { exact: false }).waitFor();
 	await proof.page
 		.locator('#change-records')

@@ -168,10 +168,6 @@ export function createRecordingSignInCapabilities(props: {
 				recorded.push({ kind: 'central-call', operation: 'sendFleetAdminRequest' });
 				return client.sendFleetAdminRequest(request);
 			},
-			relayFleetAdminRequest: async (request) => {
-				recorded.push({ kind: 'central-call', operation: 'relayFleetAdminRequest' });
-				return client.relayFleetAdminRequest(request);
-			},
 		};
 	}
 	return { crypto, clock, ids, recordCentralClient, records: () => [...recorded] };

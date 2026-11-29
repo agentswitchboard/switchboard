@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import {
 	deviceCode,
 	epochMillisecondsSchema,
-	oauthClient,
 	uuid7Schema,
 } from '@agent-collaboration/sign-in-core';
 import {
@@ -109,8 +108,6 @@ async function confirmAndRetryDenyInBrowser(props: {
 it('matches device-login replay fixtures while approving one machine ID and releasing one redemption', async (): Promise<void> => {
 	const approveBodies: z.infer<typeof decideDeviceLoginSchema>[] = [];
 	const mintBodies: z.infer<typeof decideMachineTokenSchema>[] = [];
-	const revokeBodies: Array<{ readonly organizationId: string; readonly enrollmentId: string }> =
-		[];
 	let authenticatorTime = controlledSignInClock.now();
 	const harness = await startLocalAuthHarness({
 		turnstileSecret: 'published-test',
@@ -122,18 +119,6 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 		async machineDecisions(request): Promise<Response> {
 			const input: unknown = await request.json();
 			const pathname = new URL(request.url).pathname;
-			if (pathname === '/organization-admin/v1/revoke-machine-enrollment') {
-				if (
-					!request.headers.get('authorization')?.startsWith('DPoP ') ||
-					!request.headers.has('dpop')
-				)
-					return new Response(null, { status: 401 });
-				const intent = z
-					.strictObject({ organizationId: z.uuidv7(), enrollmentId: z.uuidv7() })
-					.parse(input);
-				revokeBodies.push(intent);
-				return Response.json({ result: 'revoked' });
-			}
 			if (pathname === '/internal/device-login-decisions') {
 				const approval = decideDeviceLoginSchema.parse(input);
 				approveBodies.push(approval);
@@ -383,23 +368,6 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 			'refresh-invalid_grant',
 			await refresh('fixture-only-unissued-refresh-token'),
 		);
-		expect(mintBodies).toHaveLength(2);
-		const revoked = await harness.auth('/api/auth/organization-admin/revoke-machine-enrollment', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json', origin: harness.issuer },
-			body: JSON.stringify({ organizationId, enrollmentId }),
-		});
-		expect(revoked.status).toBe(200);
-		expect(await revoked.json()).toEqual({ result: 'revoked' });
-		expect(revokeBodies).toEqual([{ organizationId, enrollmentId }]);
-		expect(
-			await harness.database
-				.select({ disabled: oauthClient.disabled })
-				.from(oauthClient)
-				.where(eq(oauthClient.clientId, enrollmentId)),
-		).toEqual([{ disabled: true }]);
-		const afterRevoke = await refresh(replacement.refresh_token);
-		await assertMachineDeviceReplayResponse('refresh-invalid_client', afterRevoke);
 		expect(mintBodies).toHaveLength(2);
 
 		const later = controlledSignInClock.now() + 901_000;

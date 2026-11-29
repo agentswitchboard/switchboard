@@ -34,10 +34,6 @@ it('always enables the native per-address memory limiter independently of produc
 				kind: 'unknown' as const,
 				reason: 'unavailable' as const,
 			}),
-			relayFleetAdminRequest: async () => ({
-				kind: 'unknown' as const,
-				reason: 'unavailable' as const,
-			}),
 			provisionOrganization: async () => ({ kind: 'unknown', reason: 'unavailable' }),
 		},
 		log: (): void => undefined,

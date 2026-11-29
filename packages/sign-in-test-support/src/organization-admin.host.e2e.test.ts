@@ -3,9 +3,7 @@ import {
 	fleetAdminRoutePaths,
 	signInSchema,
 } from '@agent-collaboration/sign-in-core';
-import { eq, is } from 'drizzle-orm';
-import { SQLiteTable } from 'drizzle-orm/sqlite-core';
-import { decodeProtectedHeader } from 'jose';
+import { eq } from 'drizzle-orm';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -13,7 +11,6 @@ import {
 	emptyControlledCentral,
 	holdNotDueStamp,
 } from '#sign-in-test-support/test-fixtures/central-forgot-host';
-import type { AdminArrival } from '#sign-in-test-support/test-fixtures/controlled-central-admin';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import {
 	controlledSignInClock,
@@ -23,10 +20,7 @@ import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
 import { openOrganizationAdminPage } from '#sign-in-test-support/test-fixtures/organization-admin-page-driver';
 import { holdExpiredStampRecord } from '#sign-in-test-support/test-fixtures/organization-stamp-record';
-import {
-	peoplePost,
-	signInConfirmedPeopleBrowser,
-} from '#sign-in-test-support/test-fixtures/people-browser-login';
+import { signInConfirmedPeopleBrowser } from '#sign-in-test-support/test-fixtures/people-browser-login';
 import {
 	armRenewalDeadline,
 	fireRetryDeadlineAfterCentralHolds,
@@ -111,174 +105,6 @@ function adminPost(
 		body: JSON.stringify(body),
 	});
 }
-
-function createBody(
-	fixture: AdminFixture,
-	operationId: string,
-	name = 'research',
-): Readonly<Record<string, unknown>> {
-	return { organizationId: fixture.organizationId, operationId, name, description: '' };
-}
-
-function answered(arrival: AdminArrival | undefined): unknown {
-	return arrival?.outcome.kind === 'answered' ? arrival.outcome.result : arrival?.outcome;
-}
-
-/** Every row of every sign-in table, as text, on whichever host's database the harness holds. */
-async function allStoredRows(harness: Harness): Promise<string> {
-	const tables = Object.values(signInSchema).filter((value) => is(value, SQLiteTable));
-	const rows = await Promise.all(tables.map((table) => harness.database.select().from(table)));
-	return JSON.stringify(rows);
-}
-
-/** No access token, proof, public proof coordinate or private JWK member in `text`. */
-function expectNoProofMaterial(fixture: AdminFixture, text: string): void {
-	expect(text).not.toMatch(/eyJ[A-Za-z0-9_-]+\.eyJ/u);
-	expect(text).not.toMatch(/"d"\s*:/u);
-	for (const { authorization, proof } of fixture.harness.centralAdmin.receivedCredentials) {
-		const token = authorization.replace(/^DPoP /u, '');
-		const jwk = z.object({ x: z.string(), y: z.string() }).parse(decodeProtectedHeader(proof).jwk);
-		for (const material of [token, proof, jwk.x, jwk.y]) expect(text).not.toContain(material);
-	}
-}
-
-it('organization admin: the owner creates, looks up and lists through each route, one fresh key and token per request', async () => {
-	// Arrange
-	const fixture = await setup();
-	const { harness, organizationId, ownerId } = fixture;
-	try {
-		const operationId = controlledSignInIds.nextId();
-		const page = await harness.auth('/organization-admin', { headers: { cookie: fixture.cookie } });
-		const pageHtml = await page.text();
-		expect(page.status).toBe(200);
-		expect(pageHtml).toContain(organizationId);
-		// Act: a hostile forwarded host and scheme must not reach the signed htu.
-		const created = await adminPost(fixture, 'create-workspace', createBody(fixture, operationId), {
-			'x-forwarded-host': 'attacker.example.invalid',
-			'x-forwarded-proto': 'http',
-		});
-		const createdText = await created.text();
-		// The stand-in's verdict first, so a refusal names the verifier step that refused.
-		expect(harness.centralAdmin.arrivals[0]?.outcome).toEqual({
-			kind: 'answered',
-			result: expect.objectContaining({ result: 'applied' }),
-		});
-		const repeated = await adminPost(fixture, 'create-workspace', createBody(fixture, operationId));
-		const repeatedText = await repeated.text();
-		const workspace = z
-			.object({ workspace: z.object({ workspaceId: z.uuidv7() }) })
-			.parse(JSON.parse(createdText)).workspace;
-		const lookedUp = await adminPost(fixture, 'workspace-lookup', {
-			organizationId,
-			workspaceId: workspace.workspaceId,
-		});
-		const lookedUpText = await lookedUp.text();
-		const listed = await adminPost(fixture, 'change-records', {
-			organizationId,
-			after: null,
-			limit: 100,
-		});
-		const listedText = await listed.text();
-		// Assert: central's results, unchanged, through the page's routes.
-		expect([created.status, repeated.status, lookedUp.status, listed.status]).toEqual([
-			200, 200, 200, 200,
-		]);
-		const expectedWorkspace = {
-			workspaceId: workspace.workspaceId,
-			name: 'research',
-			description: '',
-			state: 'active',
-		};
-		expect(JSON.parse(createdText)).toEqual({
-			result: 'applied',
-			workspace: expectedWorkspace,
-		});
-		expect(JSON.parse(repeatedText)).toEqual(JSON.parse(createdText));
-		expect(JSON.parse(lookedUpText)).toEqual({ result: 'found', workspace: expectedWorkspace });
-		expect(JSON.parse(listedText)).toEqual({
-			result: 'records',
-			records: [
-				expect.objectContaining({
-					kind: 'workspaceCreated',
-					requestId: operationId,
-					targetId: workspace.workspaceId,
-					origin: { kind: 'person', personId: ownerId, permissionChecked: 'workspace:create' },
-				}),
-			],
-		});
-		expect(harness.centralAdmin.workspaces).toHaveLength(1);
-		// Each request verified with its own key and its own token; only public JWK members left.
-		const arrivals = harness.centralAdmin.arrivals;
-		expect(arrivals.map((arrival) => [arrival.route, arrival.outcome.kind])).toEqual([
-			['CreateWorkspace', 'answered'],
-			['CreateWorkspace', 'answered'],
-			['WorkspaceLookup', 'answered'],
-			['ReadChangeRecords', 'answered'],
-		]);
-		expect(new Set(arrivals.map((arrival) => arrival.proofKeyThumbprint)).size).toBe(4);
-		expect(new Set(arrivals.map((arrival) => arrival.accessTokenHash)).size).toBe(4);
-		for (const arrival of arrivals)
-			expect(arrival.proofJwkMembers).toEqual(['crv', 'kty', 'x', 'y']);
-		// Custody: nothing of any key, token or proof is stored or returned.
-		for (const text of [pageHtml, createdText, repeatedText, lookedUpText, listedText])
-			expectNoProofMaterial(fixture, text);
-		expectNoProofMaterial(fixture, await allStoredRows(harness));
-		expect(
-			harness.centralProvisioning.arrivals.filter((arrival) => arrival.path === 'other'),
-		).toEqual([]);
-	} finally {
-		await harness.close();
-	}
-});
-
-it('organization admin forwarding treats an engine-only refusal as upstream unavailable', async (): Promise<void> => {
-	const fixture = await setup();
-	try {
-		fixture.harness.centralAdmin.scriptNextRawAnswer('WorkspaceLookup', {
-			result: 'refused',
-			reason: 'notFound',
-		});
-		const response = await adminPost(fixture, 'workspace-lookup', {
-			organizationId: fixture.organizationId,
-			workspaceId: controlledSignInIds.nextId(),
-		});
-		expect(fixture.harness.centralAdmin.arrivals.at(-1)).toMatchObject({
-			route: 'WorkspaceLookup',
-			outcome: { kind: 'scripted-raw' },
-		});
-		expect([response.status, await response.json()]).toEqual([
-			503,
-			{ error: 'central-unavailable' },
-		]);
-	} finally {
-		await fixture.harness.close();
-	}
-});
-
-it('organization admin forwarding treats an engine-only refusal to CreateWorkspace as upstream unavailable', async (): Promise<void> => {
-	const fixture = await setup();
-	try {
-		fixture.harness.centralAdmin.scriptNextRawAnswer('CreateWorkspace', {
-			result: 'refused',
-			reason: 'stale',
-		});
-		const response = await adminPost(
-			fixture,
-			'create-workspace',
-			createBody(fixture, controlledSignInIds.nextId()),
-		);
-		expect(fixture.harness.centralAdmin.arrivals.at(-1)).toMatchObject({
-			route: 'CreateWorkspace',
-			outcome: { kind: 'scripted-raw' },
-		});
-		expect([response.status, await response.json()]).toEqual([
-			503,
-			{ error: 'central-unavailable' },
-		]);
-	} finally {
-		await fixture.harness.close();
-	}
-});
 
 it('organization admin page: renders targeted and allowance records with three distinct origins', async (): Promise<void> => {
 	const { harness, cookie, ownerId, organizationId } = await setup();
@@ -423,102 +249,23 @@ it('organization admin page: a nameInUse whose one lookup at its own operation f
 	}
 });
 
-it('organization admin: valid bodies without the cookie-only guards, or for another organization, never reach central', async () => {
+it('organization admin page: without a session the page sends the browser to sign-in and nothing reaches central', async () => {
 	// Arrange
 	const fixture = await setup();
-	const { harness, organizationId } = fixture;
+	const { harness } = fixture;
 	try {
-		const valid = {
-			'create-workspace': createBody(fixture, controlledSignInIds.nextId()),
-			'workspace-lookup': { organizationId, workspaceId: controlledSignInIds.nextId() },
-			'change-records': { organizationId, after: null, limit: 10 },
-		} as const;
-		const foreign = controlledSignInIds.nextId();
-		const outcomes: unknown[] = [];
 		// Act
-		for (const [route, body] of Object.entries(valid) as [
-			AdminRoute,
-			Readonly<Record<string, unknown>>,
-		][]) {
-			const bearer = await adminPost(fixture, route, body, { authorization: 'Bearer anything' });
-			const noSession = await adminPost(fixture, route, body, { cookie: '' });
-			// Same host, another port: past the local runtime's own host check, still another origin.
-			const otherPort = new URL(harness.issuer);
-			otherPort.port = otherPort.port === '1' ? '2' : '1';
-			const crossOrigin = await adminPost(fixture, route, body, { origin: otherPort.origin });
-			const otherOrganization = await adminPost(fixture, route, {
-				...body,
-				organizationId: foreign,
-			});
-			const wrongMethod = await harness.auth(`/api/auth/organization-admin/${route}`, {
-				headers: { cookie: fixture.cookie },
-			});
-			outcomes.push({
-				route,
-				bearer: [bearer.status, await bearer.json()],
-				noSession: [noSession.status, await noSession.json()],
-				crossOrigin: [crossOrigin.status, await crossOrigin.json()],
-				otherOrganization: [otherOrganization.status, await otherOrganization.json()],
-				wrongMethod: wrongMethod.status,
-			});
-		}
 		const pageWithoutSession = await harness.auth('/organization-admin', {
 			headers: { cookie: '' },
 			redirect: 'manual',
 		});
 		// Assert
-		for (const route of Object.keys(valid))
-			expect(outcomes).toContainEqual({
-				route,
-				bearer: [403, { error: 'not-allowed' }],
-				noSession: [401, { error: 'unauthorized' }],
-				crossOrigin: [403, { error: 'not-allowed' }],
-				otherOrganization: [403, { error: 'organization-mismatch' }],
-				wrongMethod: 403,
-			});
 		expect(pageWithoutSession.status).toBe(303);
 		expect(new URL(pageWithoutSession.headers.get('location') ?? 'invalid:').pathname).toBe(
 			'/sign-in',
 		);
 		expect(harness.centralAdmin.arrivals).toEqual([]);
 		expect(harness.centralAdmin.workspaces).toEqual([]);
-	} finally {
-		await harness.close();
-	}
-});
-
-it('organization admin: a stale second factor is refused, the real step-up runs, and one retry with a fresh key applies once', async () => {
-	// Arrange: past central's 900-second window since the owner's app confirmation.
-	const fixture = await setup();
-	const { harness } = fixture;
-	try {
-		await fixture.setTime(initialTime + 901_000);
-		const body = createBody(fixture, controlledSignInIds.nextId());
-		// Act
-		const stale = await adminPost(fixture, 'create-workspace', body);
-		const staleResult: unknown = await stale.json();
-		const confirmed = await harness.totpAuthenticator.confirmApp(ownerEmail, harness.auth);
-		const retried = await adminPost(fixture, 'create-workspace', body);
-		const retriedText = await retried.text();
-		const retriedResult: unknown = JSON.parse(retriedText);
-		// Assert
-		expect([stale.status, staleResult]).toEqual([
-			200,
-			{ result: 'refused', reason: 'secondFactorRequired' },
-		]);
-		expect(confirmed.ok).toBe(true);
-		expect([retried.status, retriedResult]).toEqual([
-			200,
-			expect.objectContaining({ result: 'applied' }),
-		]);
-		const [refusedArrival, appliedArrival] = harness.centralAdmin.arrivals;
-		expect(answered(refusedArrival)).toEqual({ result: 'refused', reason: 'secondFactorRequired' });
-		expect(answered(appliedArrival)).toMatchObject({ result: 'applied' });
-		expect(refusedArrival?.proofKeyThumbprint).not.toBe(appliedArrival?.proofKeyThumbprint);
-		expect(harness.centralAdmin.workspaces).toHaveLength(1);
-		for (const text of [JSON.stringify(staleResult), retriedText])
-			expectNoProofMaterial(fixture, text);
-		expectNoProofMaterial(fixture, await allStoredRows(harness));
 	} finally {
 		await harness.close();
 	}
@@ -676,75 +423,6 @@ it('organization admin: the owner bootstrap creates the admin page and fleet CLI
 				expect.objectContaining({ clientId: 'owner-fleet-cli-local' }),
 			],
 		});
-	} finally {
-		await harness.close();
-	}
-});
-
-it('organization admin: a member forwards with their own credential and central refuses each route as notPermitted, with no effect', async () => {
-	// Arrange: the owner invites a member, who signs in and accepts in their own browser.
-	const fixture = await setup();
-	const { harness, organizationId, ownerId } = fixture;
-	try {
-		const invited = await peoplePost(
-			harness,
-			'invite-member',
-			{ organizationId, email: 'member@example.invalid', role: 'member' },
-			fixture.cookie,
-		);
-		const invitationId = z.object({ id: z.uuidv7() }).parse(await invited.json()).id;
-		const memberId = await signInConfirmedPeopleBrowser({
-			harness,
-			email: 'member@example.invalid',
-		});
-		expect((await peoplePost(harness, 'accept-invitation', { invitationId })).status).toBe(200);
-		await harness.settleDeferredWork();
-		expect(harness.centralProvisioning.hasFloors(organizationId, memberId)).toBe(true);
-		const member = { cookie: harness.cookie() };
-		// The owner forwards first, so a forwarder that reuses an earlier caller's credential shows.
-		const ownerRead = await adminPost(fixture, 'change-records', {
-			organizationId,
-			after: null,
-			limit: 10,
-		});
-		expect(await ownerRead.json()).toEqual({ result: 'records', records: [] });
-		// Act: each route, with a body the member's organization makes valid.
-		const responses = await Promise.all([
-			adminPost(
-				fixture,
-				'create-workspace',
-				createBody(fixture, controlledSignInIds.nextId()),
-				member,
-			),
-			adminPost(
-				fixture,
-				'workspace-lookup',
-				{ organizationId, workspaceId: controlledSignInIds.nextId() },
-				member,
-			),
-			adminPost(fixture, 'change-records', { organizationId, after: null, limit: 10 }, member),
-		]);
-		const bodies = await Promise.all(responses.map(async (response) => response.text()));
-		// Assert: the member's own credential reached central, and central refused it.
-		expect(responses.map((response) => response.status)).toEqual([200, 200, 200]);
-		for (const body of bodies)
-			expect(JSON.parse(body)).toEqual({ result: 'refused', reason: 'notPermitted' });
-		expect(harness.centralAdmin.arrivals[0]?.personId).toBe(ownerId);
-		const arrivals = harness.centralAdmin.arrivals.slice(1);
-		expect(arrivals.map((arrival) => arrival.route).toSorted()).toEqual([
-			'CreateWorkspace',
-			'ReadChangeRecords',
-			'WorkspaceLookup',
-		]);
-		for (const arrival of arrivals) {
-			expect(arrival.personId).toBe(memberId);
-			expect(arrival.personId).not.toBe(ownerId);
-			expect(arrival.permissions).toEqual([]);
-			expect(answered(arrival)).toEqual({ result: 'refused', reason: 'notPermitted' });
-		}
-		expect(harness.centralAdmin.workspaces).toEqual([]);
-		expect(harness.centralAdmin.changeRecords).toEqual([]);
-		for (const body of bodies) expectNoProofMaterial(fixture, body);
 	} finally {
 		await harness.close();
 	}

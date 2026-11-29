@@ -1,13 +1,12 @@
 import { decodeJwt } from 'jose';
 import { z } from 'zod';
 
-import { isSameOriginSignInPost } from '#sign-in-core/better-auth/sign-in-cookie-origin';
+import { adminPageRedirectUri } from '#sign-in-core/better-auth/organization-admin-page';
 import type { FleetAdminAnswer } from '#sign-in-core/central-link/fleet-admin-client';
 import {
 	createFleetAdminProofKey,
 	fleetAdminProofKeyThumbprint,
 	signFleetAdminProof,
-	signMachineEnrollmentRevocationProof,
 	type FleetAdminProofKey,
 } from '#sign-in-core/central-link/fleet-admin-proof';
 import {
@@ -20,10 +19,6 @@ import { personFleetTokenClaimsSchema } from '#sign-in-core/contracts/person-fle
 import { trustedSignInClientAddressHeader } from '#sign-in-core/contracts/sign-in-client-address';
 import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
 import {
-	revokeMachineEnrollmentRequestSchema,
-	type RevokeMachineEnrollmentResult,
-} from '#sign-in-core/machine-login/machine-login-contracts';
-import {
 	base64UrlSha256,
 	fleetAdminIntentDigest,
 	fleetAdminRequestSchema,
@@ -31,85 +26,11 @@ import {
 	type FleetAdminRequest,
 } from '#sign-in-core/organizations/fleet-admin-operation';
 import type { RunOrganizationFleetCall } from '#sign-in-core/organizations/organization-fleet-call';
-import { disableMachineEnrollmentClient } from '#sign-in-core/storage/machine-client-store';
-import type { SignInDatabaseFactory } from '#sign-in-core/storage/models/sign-in-database';
-
-/** The owner page's cookie-only forwarding routes, one per central admin route. */
-export const fleetAdminForwardingRoutes = {
-	'/api/auth/organization-admin/create-workspace': 'CreateWorkspace',
-	'/api/auth/organization-admin/workspace-lookup': 'WorkspaceLookup',
-	'/api/auth/organization-admin/change-records': 'ReadChangeRecords',
-} as const satisfies Record<string, FleetAdminRequest['operation']>;
-export type FleetAdminForwardingRoute = keyof typeof fleetAdminForwardingRoutes;
-
-export function isFleetAdminForwardingRoute(
-	pathname: string,
-): pathname is FleetAdminForwardingRoute {
-	return Object.hasOwn(fleetAdminForwardingRoutes, pathname);
-}
-
-/** Never served: the in-process authorization stops at the redirect and reads its code. */
-export function adminPageRedirectUri(configuration: Pick<SignInConfiguration, 'issuer'>): string {
-	return new URL('/organization-admin/callback', configuration.issuer).toString();
-}
 
 type SelfCall = (request: Request) => Promise<Response>;
 type PersonFleetCredential =
 	| { readonly kind: 'issued'; readonly accessToken: string }
 	| { readonly kind: 'refused'; readonly status: number };
-
-/**
- * For each admin action the server makes a key that lives
- * only in this call, obtains a person-fleet token bound to it through the full sign-in handler
- * (so every release fence runs), signs central's proof and forwards it over the private link.
- * The key and token are dropped when this returns; nothing is stored or returned.
- */
-export async function forwardFleetAdminRequest(
-	props: PersonFleetCaller & {
-		readonly route: FleetAdminForwardingRoute;
-		readonly hasLiveSession: () => Promise<boolean>;
-	},
-): Promise<Response> {
-	const noStore = { 'cache-control': 'no-store' };
-	if (
-		!isSameOriginSignInPost(props.request.method, props.request.headers, props.configuration.issuer)
-	)
-		return Response.json({ error: 'not-allowed' }, { status: 403, headers: noStore });
-	const input: unknown = await props.request.json().catch(() => null);
-	const parsed = fleetAdminRequestSchema.safeParse(
-		input !== null && typeof input === 'object'
-			? { ...input, operation: fleetAdminForwardingRoutes[props.route] }
-			: null,
-	);
-	if (!parsed.success)
-		return Response.json({ error: 'invalid-request' }, { status: 400, headers: noStore });
-	if (!(await props.hasLiveSession()))
-		return Response.json({ error: 'unauthorized' }, { status: 401, headers: noStore });
-	const answer = await sendSignedFleetAdminRequest({ ...props, operation: parsed.data });
-	switch (answer.kind) {
-		case 'credential-refused':
-			return Response.json(
-				{ error: 'credential-refused', status: answer.status },
-				{ status: 403, headers: noStore },
-			);
-		case 'organization-mismatch':
-			return Response.json({ error: 'organization-mismatch' }, { status: 403, headers: noStore });
-		case 'answered':
-			return Response.json(answer.result, { headers: noStore });
-		case 'unauthenticated':
-			return Response.json(
-				{ error: 'central-refused-credential' },
-				{ status: 502, headers: noStore },
-			);
-		case 'request-refused':
-			return Response.json({ error: 'central-refused-request' }, { status: 502, headers: noStore });
-		case 'answered-unavailable':
-		case 'unknown':
-			return Response.json({ error: 'central-unavailable' }, { status: 503, headers: noStore });
-		default:
-			return answer satisfies never;
-	}
-}
 
 interface PersonFleetCaller {
 	readonly request: Request;
@@ -124,67 +45,12 @@ type PersonFleetAnswer =
 	| { readonly kind: 'organization-mismatch' }
 	| { readonly kind: 'credential-refused'; readonly status: number };
 
-export async function forwardMachineEnrollmentRevocation(
-	props: PersonFleetCaller & { readonly openDatabase: SignInDatabaseFactory },
-): Promise<Response> {
-	const headers = { 'cache-control': 'no-store' };
-	if (
-		!isSameOriginSignInPost(props.request.method, props.request.headers, props.configuration.issuer)
-	)
-		return Response.json({ error: 'not-allowed' }, { status: 403, headers });
-	const input = revokeMachineEnrollmentRequestSchema.safeParse(
-		await props.request.json().catch(() => null),
-	);
-	if (!input.success) return Response.json({ error: 'invalid-request' }, { status: 400, headers });
-	const revoke = props.platform.centralClient.revokeMachineEnrollment;
-	if (revoke === undefined)
-		return Response.json({ error: 'central-unavailable' }, { status: 503, headers });
-
-	const key = await createFleetAdminProofKey(props.platform.crypto);
-	const credential = await obtainPersonFleetCredential({ ...props, key });
-	if (credential.kind === 'refused')
-		return Response.json({ error: 'credential-refused' }, { status: 403, headers });
-	const request = input.data;
-	const claims = personFleetTokenClaimsSchema.safeParse(decodeJwt(credential.accessToken));
-	if (
-		!claims.success ||
-		claims.data.organization_id !== request.organizationId ||
-		!claims.data.permissions.includes('machine:revoke')
-	)
-		return Response.json({ result: 'refused', reason: 'notPermitted' }, { headers });
-	const proof = await signMachineEnrollmentRevocationProof(props.platform.crypto, {
-		key,
-		centralOrigin: props.configuration.centralPublicOrigin,
-		requestId: props.platform.ids.nextId(),
-		issuedAtSeconds: Math.floor(props.platform.clock.now() / 1000),
-		accessToken: credential.accessToken,
-		request,
-	});
-	const run = await props.runFleetCall<FleetAdminAnswer<RevokeMachineEnrollmentResult>>({
-		organizationId: request.organizationId,
-		send: async (retry) =>
-			revoke({
-				request,
-				accessToken: credential.accessToken,
-				proof,
-				...(retry === null ? {} : { signal: retry.signal }),
-			}),
-		answeredUnavailable: (answer) => answer.kind === 'answered-unavailable',
-		atDeadline: { kind: 'unknown', reason: 'timeout' },
-	});
-	if (run.kind === 'held' || run.answer.kind !== 'answered')
-		return Response.json({ error: 'central-unavailable' }, { status: 503, headers });
-	const result = run.answer.result;
-	if (result.result === 'revoked' || result.result === 'alreadyEnded')
-		await disableMachineEnrollmentClient({
-			...request,
-			clientId: request.enrollmentId,
-			openDatabase: props.openDatabase,
-			clock: props.platform.clock,
-		});
-	return Response.json(result, { headers });
-}
-
+/**
+ * The device-approval page's workspace list. For each page the server makes a key that lives
+ * only in this call, obtains a person-fleet token bound to it through the full sign-in handler
+ * (so every release fence runs), signs central's proof and sends it over the private link. The
+ * key and token are dropped when this returns; nothing is stored or returned.
+ */
 export async function listWorkspacesForPerson(
 	props: PersonFleetCaller & { readonly organizationId: string },
 ): Promise<ListWorkspacesResult> {

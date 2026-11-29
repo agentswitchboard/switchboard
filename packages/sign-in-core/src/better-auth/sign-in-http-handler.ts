@@ -4,16 +4,7 @@ import { decodeJwt, decodeProtectedHeader } from 'jose';
 
 import { respondToDeviceApprovalPage } from '#sign-in-core/better-auth/device-approval-page';
 import { renderFactorFormResponse } from '#sign-in-core/better-auth/factor-enrollment-page';
-import {
-	forwardFleetAdminRequest,
-	forwardMachineEnrollmentRevocation,
-	isFleetAdminForwardingRoute,
-	listWorkspacesForPerson,
-} from '#sign-in-core/better-auth/fleet-admin-forwarding';
-import {
-	isFleetAdminRelayRoute,
-	relayFleetAdminRequest,
-} from '#sign-in-core/better-auth/fleet-admin-relay';
+import { listWorkspacesForPerson } from '#sign-in-core/better-auth/fleet-admin-forwarding';
 import { releaseMachineTokenResponse } from '#sign-in-core/better-auth/machine-token-release';
 import {
 	minimalOwnerPage,
@@ -58,10 +49,7 @@ import type { PersonTokenHeader_Deserialize } from '#sign-in-core/central-link/g
 import { isSignedInNavigationPath } from '#sign-in-core/contracts/sign-in-navigation';
 import { parseDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import { guardMachineLoginDecisions } from '#sign-in-core/machine-login/fleet-guarded-machine-decisions';
-import {
-	machineDeviceRequestIsValid,
-	revokeMachineEnrollmentPublicPath,
-} from '#sign-in-core/machine-login/machine-device-requests';
+import { machineDeviceRequestIsValid } from '#sign-in-core/machine-login/machine-device-requests';
 import { fleetLoginDiscoveryResponseSchema } from '#sign-in-core/machine-login/machine-login-contracts';
 import { runAuthorizationRevisionDrain } from '#sign-in-core/organizations/authorization-revision-drainer';
 import type { OrganizationFleetState } from '#sign-in-core/organizations/organization-provisioning';
@@ -142,12 +130,10 @@ export function createSignInHttpHandler(
 		}
 	};
 	/**
-	 * B2's admin page and its forwarding routes. The forwarder obtains each request's
-	 * person-fleet token through this same handler, so every admission and release fence runs.
+	 * B2's admin page. It holds no token; its island calls central over the person link.
 	 */
 	async function respondToOrganizationAdmin(
 		request: Request,
-		pathname: string,
 		state: ProviderRequestState,
 	): Promise<Response> {
 		const provider = createSignInProvider({
@@ -177,16 +163,6 @@ export function createSignInHttpHandler(
 					: null;
 			return { personId: current.user.id, activeOrganizationId };
 		};
-		if (isFleetAdminForwardingRoute(pathname))
-			return forwardFleetAdminRequest({
-				request,
-				route: pathname,
-				configuration: configuration.configuration,
-				platform: configuration.platform,
-				hasLiveSession: async () => (await liveSession()) !== null,
-				signIn: (inner) => respondToSignInRequest(inner, createProviderRequestState()),
-				runFleetCall: createOrganizationFleetCallRunner(configuration),
-			});
 		if (request.method !== 'GET') return Response.json({ error: 'not-found' }, { status: 404 });
 		const current = await liveSession();
 		// Built, not `Response.redirect`: hosts add headers to every response.
@@ -265,25 +241,7 @@ export function createSignInHttpHandler(
 					signIn: (inner) => respondToSignInRequest(inner, createProviderRequestState()),
 				});
 			}
-			if (machineLogin !== undefined && url.pathname === revokeMachineEnrollmentPublicPath) {
-				if (!(await machineDeviceRequestIsValid(request, false))) return invalidRequestResponse();
-				return await forwardMachineEnrollmentRevocation({
-					request,
-					configuration: configuration.configuration,
-					platform: configuration.platform,
-					openDatabase: configuration.openDatabase,
-					signIn: (inner) => respondToSignInRequest(inner, createProviderRequestState()),
-					runFleetCall,
-				});
-			}
 			passkeyAuditPending = url.pathname === '/api/auth/passkey/verify-authentication';
-			if (isFleetAdminRelayRoute(url.pathname))
-				return await relayFleetAdminRequest({
-					request,
-					route: url.pathname,
-					platform: configuration.platform,
-					runFleetCall: createOrganizationFleetCallRunner(configuration),
-				});
 			if (url.pathname.startsWith(personLinkPathPrefix))
 				return await respondToPersonLink({
 					request,
@@ -297,8 +255,8 @@ export function createSignInHttpHandler(
 					}),
 					forward: edge.forwardPersonLink,
 				});
-			if (isFleetAdminForwardingRoute(url.pathname) || url.pathname === organizationAdminPagePath)
-				return await respondToOrganizationAdmin(request, url.pathname, state);
+			if (url.pathname === organizationAdminPagePath)
+				return await respondToOrganizationAdmin(request, state);
 			if (isSignedInNavigationPath(url.pathname))
 				return await respondToSignedInNavigation({
 					page: url.pathname,
@@ -610,10 +568,7 @@ export function createSignInHttpHandler(
 	}
 }
 
-/**
- * The handler's generic client-input refusal, as its owner-page forwarding routes give before any
- * effect (`fleet-admin-forwarding.ts`): 400 `invalid-request`, no store, no cookie.
- */
+/** The handler's generic client-input refusal, before any effect: 400 `invalid-request`, no store, no cookie. */
 function invalidRequestResponse(): Response {
 	return Response.json(
 		{ error: 'invalid-request' },

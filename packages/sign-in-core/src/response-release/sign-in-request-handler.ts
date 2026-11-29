@@ -86,12 +86,6 @@ export function isPublicSignInRoute(
 		'/sign-in', // Starts the owner browser authorization journey.
 		'/owner-ready', // Resumes native CLI authorization after provider sign-in.
 		'/organization-admin', // B2's owner admin page; it holds no token or key.
-		'/api/auth/organization-admin/create-workspace', // Cookie-only; the server signs central's request.
-		'/api/auth/organization-admin/workspace-lookup', // Cookie-only; the server signs central's request.
-		'/api/auth/organization-admin/change-records', // Cookie-only; the server signs central's request.
-		'/api/auth/organization-admin/v1/create-workspace', // DPoP-only CLI relay; central verifies.
-		'/api/auth/organization-admin/v1/workspace-lookup', // DPoP-only CLI relay; central verifies.
-		'/api/auth/organization-admin/v1/change-records', // DPoP-only CLI relay; central verifies.
 		'/api/auth/owner/bootstrap', // Audited cookie-only bootstrap uses the in-process provider API.
 		'/api/auth/sign-in/social', // Starts configured Google/GitHub provider sign-in.
 		'/api/auth/callback/google', // Receives the configured Google OAuth callback.
