@@ -1,57 +1,55 @@
-import {
-	epochMillisecondsSchema,
-	fleetAdminRoutePaths,
-	signInSchema,
-} from '@agent-collaboration/sign-in-core';
+import { epochMillisecondsSchema, signInSchema } from '@agent-collaboration/sign-in-core';
 import { eq } from 'drizzle-orm';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { useCentralProcessTeardown } from '#sign-in-test-support/test-fixtures/b2e/central-control-process';
+import type { JointFixture } from '#sign-in-test-support/test-fixtures/b2e/joint-fixture';
 import {
-	emptyControlledCentral,
-	holdNotDueStamp,
-} from '#sign-in-test-support/test-fixtures/central-forgot-host';
+	jointSelected,
+	startSelectedJoint,
+} from '#sign-in-test-support/test-fixtures/b2e/joint-selection';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
-import {
-	controlledSignInClock,
-	controlledSignInIds,
-} from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
+import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
-import { openOrganizationAdminPage } from '#sign-in-test-support/test-fixtures/organization-admin-page-driver';
-import { holdExpiredStampRecord } from '#sign-in-test-support/test-fixtures/organization-stamp-record';
+import { startOrganizationAdminBrowser } from '#sign-in-test-support/test-fixtures/organization-admin-page-driver';
 import { signInConfirmedPeopleBrowser } from '#sign-in-test-support/test-fixtures/people-browser-login';
-import {
-	armRenewalDeadline,
-	fireRetryDeadlineAfterCentralHolds,
-	retrySignalObservations,
-	setRetryDeadlineBarrier,
-} from '#sign-in-test-support/test-fixtures/renewal-deadline-proof';
 
 useControlledSignInClock();
+useCentralProcessTeardown();
 type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
-type AdminRoute = 'create-workspace' | 'workspace-lookup' | 'change-records';
 const ownerEmail = 'owner@example.invalid';
-const initialTime = controlledSignInClock.now();
 
-interface AdminFixture {
-	readonly harness: Harness;
+/** Central's own records and workspaces for one organization, read from its rows. */
+const observedSchema = z.looseObject({
+	records: z.array(
+		z.looseObject({
+			kind: z.string(),
+			requestId: z.string(),
+			targetId: z.string(),
+			createdAtMillis: z.number(),
+		}),
+	),
+	workspaces: z.array(z.strictObject({ workspaceId: z.string(), name: z.string() })),
+});
+
+interface OwnerAtCentral {
+	readonly joint: JointFixture;
 	readonly ownerId: string;
 	readonly organizationId: string;
 	readonly cookie: string;
-	/** Moves the issuer, the authenticator app and central's stand-in together. */
-	readonly setTime: (milliseconds: number) => Promise<void>;
+	readonly observe: () => Promise<z.infer<typeof observedSchema>>;
 }
 
-/** The owner signs in through the real provider callback, confirms the app, creates the
- * organization and runs the bootstrap that creates both system clients. */
-async function setup(): Promise<AdminFixture> {
-	let now = initialTime;
-	const harness = await startLocalAuthHarness({
-		turnstileSecret: 'published-test',
+/** The owner signs in, creates the organization (stamped at real central) and bootstraps. */
+async function ownerAtCentral(): Promise<OwnerAtCentral> {
+	const now = controlledSignInClock.now();
+	const joint = await startSelectedJoint({
 		authenticatorClock: { now: () => epochMillisecondsSchema.parse(now) },
 	});
 	try {
+		const { harness } = joint;
 		const ownerId = await signInConfirmedPeopleBrowser({ harness, email: ownerEmail });
 		const organizationId = await ensureLocalOwnerOrganization({
 			auth: harness.auth,
@@ -65,245 +63,151 @@ async function setup(): Promise<AdminFixture> {
 		expect(bootstrap.status).toBe(200);
 		// The organization's and owner's floors reach central through the after-response drain.
 		await harness.settleDeferredWork();
-		expect(harness.centralProvisioning.hasFloors(organizationId, ownerId)).toBe(true);
 		return {
-			harness,
+			joint,
 			ownerId,
 			organizationId,
 			cookie: harness.cookie(),
-			async setTime(milliseconds): Promise<void> {
-				const response = await harness.auth('/__auth-proof/set-clock', {
-					method: 'POST',
-					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ milliseconds }),
-				});
-				expect(response.status).toBe(200);
-				now = epochMillisecondsSchema.parse(milliseconds);
-				harness.setCentralAdminTime(milliseconds);
-			},
+			observe: async () => observedSchema.parse(await joint.observe(organizationId)),
 		};
+	} catch (error) {
+		await joint.close();
+		throw error;
+	}
+}
+
+const uuidV7Pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const operationOf = z.object({
+	operationId: z.string().optional(),
+	workspaceId: z.string().optional(),
+});
+
+// The delivered island in real Chromium against real central over the person link (B2e). The
+// line format for origins central cannot be made to produce here (automatic, machine allowance)
+// and a `nameInUse` whose lookup finds another name are proven by the island's unit tests.
+describe.runIf(jointSelected)('organization admin page against real central', () => {
+	it("renders central's own change records with their origins: the stamp by sign-in, the create by the owner under workspace:create", async (): Promise<void> => {
+		// Arrange
+		const owner = await ownerAtCentral();
+		const browser = await startOrganizationAdminBrowser({
+			harness: owner.joint.harness,
+			cookie: owner.cookie,
+		});
+		try {
+			const page = await browser.openPage();
+			expect(await page.submitCreate({ name: 'research' })).toBe('Workspace created.');
+			// Act: the reloaded page's lines.
+			const lines = await page.changeRecordLines();
+			// Assert: exactly central's records, each on its line.
+			const observed = await owner.observe();
+			const line = (kind: string): string => {
+				const record = observed.records.find((candidate) => candidate.kind === kind);
+				if (record === undefined) throw new Error(`Central recorded no ${kind}`);
+				return `${new Date(record.createdAtMillis).toISOString()} ${kind} ${record.targetId}`;
+			};
+			expect(lines).toHaveLength(observed.records.length);
+			expect(lines).toContain(`${line('organizationProvisioned')} by sign-in`);
+			expect(lines).toContain(`${line('workspaceCreated')} by ${owner.ownerId} (workspace:create)`);
+			expect(await page.workspaceLines()).toEqual(['research (active)']);
+		} finally {
+			await browser.close();
+			await owner.joint.close();
+		}
+	});
+
+	it('the served page reports a create; a duplicate name on a new page shows the nameInUse words after one lookup of its own operation, and the next try applies under a fresh operation ID', async (): Promise<void> => {
+		// Arrange
+		const owner = await ownerAtCentral();
+		const browser = await startOrganizationAdminBrowser({
+			harness: owner.joint.harness,
+			cookie: owner.cookie,
+		});
+		try {
+			const first = await browser.openPage();
+			const second = await browser.openPage();
+			const loadCalls = second.calls.length;
+			// Act: the delivered island, its form and its person links.
+			const created = await first.submitCreate({ name: 'research' });
+			const duplicate = await second.submitCreate({ name: 'Research' });
+			const retried = await second.submitCreate({ name: 'development' });
+			// Assert: what the person reads.
+			expect(created).toBe('Workspace created.');
+			expect(first.reloads()).toBe(1);
+			expect(duplicate).toBe('A workspace with that name already exists.');
+			expect(retried).toBe('Workspace created.');
+			// One lookup, at the refused operation's own ID; then a fresh operation ID.
+			const sent = second.calls
+				.slice(loadCalls)
+				.filter(
+					({ call }) =>
+						call === 'createOrganizationWorkspace' || call === 'lookupOrganizationWorkspace',
+				)
+				.slice(0, 3)
+				.map(({ call, body }) => ({ call, body: operationOf.parse(body) }));
+			const [duplicateCreate, ownLookup, freshCreate] = sent;
+			expect(sent.map(({ call }) => call)).toEqual([
+				'createOrganizationWorkspace',
+				'lookupOrganizationWorkspace',
+				'createOrganizationWorkspace',
+			]);
+			expect(ownLookup?.body.workspaceId).toBe(duplicateCreate?.body.operationId);
+			expect(freshCreate?.body.operationId).toMatch(uuidV7Pattern);
+			expect(freshCreate?.body.operationId).not.toBe(duplicateCreate?.body.operationId);
+			// Central holds exactly the two workspaces, each with its one workspaceCreated record.
+			const observed = await owner.observe();
+			expect(observed.workspaces.map(({ name }) => name).toSorted()).toEqual([
+				'development',
+				'research',
+			]);
+			expect(observed.records.filter(({ kind }) => kind === 'workspaceCreated')).toHaveLength(2);
+		} finally {
+			await browser.close();
+			await owner.joint.close();
+		}
+	});
+
+	it('without a session the page sends the browser to sign-in and no person link reaches central', async (): Promise<void> => {
+		// Arrange
+		const owner = await ownerAtCentral();
+		const { harness, link } = owner.joint;
+		try {
+			const linksBefore = link.personLinks.length;
+			// Act
+			const pageWithoutSession = await harness.auth('/organization-admin', {
+				headers: { cookie: '' },
+				redirect: 'manual',
+			});
+			// Assert
+			expect(pageWithoutSession.status).toBe(303);
+			expect(new URL(pageWithoutSession.headers.get('location') ?? 'invalid:').pathname).toBe(
+				'/sign-in',
+			);
+			expect(link.personLinks.slice(linksBefore)).toEqual([]);
+			expect((await owner.observe()).workspaces).toEqual([]);
+		} finally {
+			await owner.joint.close();
+		}
+	});
+});
+
+/** The owner signs in, creates the organization and runs the bootstrap; no central is needed. */
+async function bootstrapped(): Promise<Harness> {
+	const harness = await startLocalAuthHarness({ turnstileSecret: 'published-test' });
+	try {
+		await signInConfirmedPeopleBrowser({ harness, email: ownerEmail });
+		await ensureLocalOwnerOrganization({ auth: harness.auth, database: harness.database });
+		const bootstrap = await harness.auth('/api/auth/owner/bootstrap', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: '{}',
+		});
+		expect(bootstrap.status).toBe(200);
+		return harness;
 	} catch (error) {
 		await harness.close();
 		throw error;
 	}
 }
-
-function adminPost(
-	fixture: AdminFixture,
-	route: AdminRoute,
-	body: Readonly<Record<string, unknown>>,
-	headers: Readonly<Record<string, string>> = {},
-): Promise<Response> {
-	return fixture.harness.auth(`/api/auth/organization-admin/${route}`, {
-		method: 'POST',
-		headers: {
-			'content-type': 'application/json',
-			origin: new URL(fixture.harness.issuer).origin,
-			cookie: fixture.cookie,
-			...headers,
-		},
-		body: JSON.stringify(body),
-	});
-}
-
-it('organization admin page: renders targeted and allowance records with three distinct origins', async (): Promise<void> => {
-	const { harness, cookie, ownerId, organizationId } = await setup();
-	try {
-		const machineId = controlledSignInIds.nextId();
-		const workspaceId = controlledSignInIds.nextId();
-		const createdAtMillis = controlledSignInClock.now();
-		harness.centralAdmin.scriptNextAnswer('ReadChangeRecords', () => ({
-			result: 'records',
-			records: [
-				{
-					kind: 'organizationProvisioned',
-					id: controlledSignInIds.nextId(),
-					requestId: 'proof-provision',
-					origin: { kind: 'signInProvisioning' },
-					targetId: organizationId,
-					createdAtMillis,
-				},
-				{
-					kind: 'machineAllowanceChanged',
-					id: controlledSignInIds.nextId(),
-					requestId: 'proof-allow',
-					origin: { kind: 'person', personId: ownerId, permissionChecked: 'machine:enroll' },
-					machineId,
-					workspaceId,
-					state: 'active',
-					createdAtMillis,
-				},
-				{
-					kind: 'machineAllowanceChanged',
-					id: controlledSignInIds.nextId(),
-					requestId: 'proof-withdraw',
-					origin: { kind: 'automatic' },
-					machineId,
-					workspaceId,
-					state: 'withdrawn',
-					createdAtMillis,
-				},
-			],
-		}));
-		const page = await openOrganizationAdminPage({ harness, cookie });
-		const timestamp = new Date(createdAtMillis).toISOString();
-		expect(page.changeRecordLines()).toEqual([
-			`${timestamp} organizationProvisioned ${organizationId} by sign-in`,
-			`${timestamp} machineAllowanceChanged ${machineId} ${workspaceId} (active) by ${ownerId} (machine:enroll)`,
-			`${timestamp} machineAllowanceChanged ${machineId} ${workspaceId} (withdrawn) automatically in Central`,
-		]);
-	} finally {
-		await harness.close();
-	}
-});
-
-it('organization admin page: the served page reports a create; a duplicate name on a new page shows the nameInUse words after one lookup of its own operation, and the next try applies under a fresh operation ID', async () => {
-	// Arrange
-	const fixture = await setup();
-	try {
-		const first = await openOrganizationAdminPage({
-			harness: fixture.harness,
-			cookie: fixture.cookie,
-		});
-		const second = await openOrganizationAdminPage({
-			harness: fixture.harness,
-			cookie: fixture.cookie,
-		});
-		// Act: the real page script, its forms and its forwarding routes.
-		const created = await first.submitCreate({ name: 'research' });
-		const duplicate = await second.submitCreate({ name: 'Research' });
-		const retried = await second.submitCreate({ name: 'development' });
-		// Assert: what the person reads.
-		expect(created).toBe('Workspace created.');
-		expect(first.reloads()).toBe(1);
-		expect(duplicate).toBe('A workspace with that name already exists.');
-		expect(retried).toBe('Workspace created.');
-		// One lookup, at the refused operation's own ID; then a fresh operation ID.
-		const sentByCreateOrLookup = second.requests
-			.filter((request) => /\/(create-workspace|workspace-lookup)$/u.test(request.path))
-			.map((request) => ({
-				route: request.path.split('/').at(-1),
-				body: z
-					.object({ operationId: z.string().optional(), workspaceId: z.string().optional() })
-					.parse(request.body),
-			}));
-		const [duplicateCreate, ownLookup, freshCreate] = sentByCreateOrLookup;
-		expect(sentByCreateOrLookup.map((request) => request.route)).toEqual([
-			'create-workspace',
-			'workspace-lookup',
-			'create-workspace',
-		]);
-		expect(ownLookup?.body.workspaceId).toBe(duplicateCreate?.body.operationId);
-		expect(freshCreate?.body.operationId).toMatch(
-			/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
-		);
-		expect(freshCreate?.body.operationId).not.toBe(duplicateCreate?.body.operationId);
-		expect(fixture.harness.centralAdmin.workspaces.map((workspace) => workspace.name)).toEqual([
-			'research',
-			'development',
-		]);
-	} finally {
-		await fixture.harness.close();
-	}
-});
-
-it('organization admin page: a nameInUse whose one lookup at its own operation finds another name shows the nameInUse words, reports nothing created and sends no other create', async () => {
-	// Arrange: central's answers for this one exchange are scripted; real central cannot give
-	// them together (its lookup at a create's own operation finds that create's name).
-	const fixture = await setup();
-	try {
-		const page = await openOrganizationAdminPage({
-			harness: fixture.harness,
-			cookie: fixture.cookie,
-		});
-		const loadRequests = page.requests.length;
-		fixture.harness.centralAdmin.scriptNextAnswer('CreateWorkspace', () => ({
-			result: 'refused',
-			reason: 'nameInUse',
-		}));
-		fixture.harness.centralAdmin.scriptNextAnswer('WorkspaceLookup', (request) => ({
-			result: 'found',
-			workspace: {
-				workspaceId: request.operation === 'WorkspaceLookup' ? request.workspaceId : '',
-				name: 'another-name',
-				description: '',
-				state: 'active',
-			},
-		}));
-		// Act
-		const shown = await page.submitCreate({ name: 'research' });
-		// Assert: the words, one create then one lookup at its operation, nothing more.
-		expect(shown).toBe('A workspace with that name already exists.');
-		expect(page.reloads()).toBe(0);
-		const sent = page.requests.slice(loadRequests).map((request) => ({
-			route: request.path.split('/').at(-1),
-			body: z
-				.object({ operationId: z.string().optional(), workspaceId: z.string().optional() })
-				.parse(request.body),
-		}));
-		expect(sent.map((request) => request.route)).toEqual(['create-workspace', 'workspace-lookup']);
-		expect(sent[1]?.body.workspaceId).toBe(sent[0]?.body.operationId);
-		expect(fixture.harness.centralAdmin.workspaces).toEqual([]);
-	} finally {
-		await fixture.harness.close();
-	}
-});
-
-it('organization admin page: without a session the page sends the browser to sign-in and nothing reaches central', async () => {
-	// Arrange
-	const fixture = await setup();
-	const { harness } = fixture;
-	try {
-		// Act
-		const pageWithoutSession = await harness.auth('/organization-admin', {
-			headers: { cookie: '' },
-			redirect: 'manual',
-		});
-		// Assert
-		expect(pageWithoutSession.status).toBe(303);
-		expect(new URL(pageWithoutSession.headers.get('location') ?? 'invalid:').pathname).toBe(
-			'/sign-in',
-		);
-		expect(harness.centralAdmin.arrivals).toEqual([]);
-		expect(harness.centralAdmin.workspaces).toEqual([]);
-	} finally {
-		await harness.close();
-	}
-});
-
-it('organization admin: over an expired stamp renewal cannot replace, the forward answers 503 and reaches no central admin route; once the re-sent stamp lands the same request goes out', async () => {
-	// Arrange
-	const fixture = await setup();
-	const { harness, organizationId } = fixture;
-	try {
-		await holdExpiredStampRecord({
-			database: harness.database,
-			organizationId,
-			nowMilliseconds: controlledSignInClock.now(),
-		});
-		const lookup = { organizationId, workspaceId: controlledSignInIds.nextId() };
-		const sendsBefore = harness.centralProvisioning.sends.length;
-		// Act: the first renewal gets no answer; the second, re-sent unchanged, lands.
-		harness.centralProvisioning.replyWith('unavailable');
-		const withheld = await adminPost(fixture, 'workspace-lookup', lookup);
-		const arrivalsWhileWithheld = harness.centralAdmin.arrivals.length;
-		harness.centralProvisioning.replyWith('provisioned');
-		const forwarded = await adminPost(fixture, 'workspace-lookup', lookup);
-		// Assert
-		expect(withheld.status).toBe(503);
-		expect(await withheld.json()).toEqual({ error: 'central-unavailable' });
-		expect(arrivalsWhileWithheld).toBe(0);
-		expect(forwarded.status).toBe(200);
-		expect(harness.centralAdmin.arrivals).toHaveLength(1);
-		const renewals = harness.centralProvisioning.sends
-			.slice(sendsBefore)
-			.map((send) => send.organizationStatement);
-		expect(renewals).toHaveLength(2);
-		expect(renewals[1]).toBe(renewals[0]);
-	} finally {
-		await harness.close();
-	}
-});
 
 async function systemClients(harness: Harness): Promise<unknown> {
 	const { oauthClient, oauthClientResource } = signInSchema;
@@ -331,8 +235,7 @@ async function systemClients(harness: Harness): Promise<unknown> {
 
 it('organization admin: the owner bootstrap creates the admin page and fleet CLI clients next to the unchanged management CLI client, keeps all three under concurrent repeats after creation, and fails closed on a different one', async () => {
 	// Arrange: setup already ran the bootstrap once.
-	const fixture = await setup();
-	const { harness } = fixture;
+	const harness = await bootstrapped();
 	const bootstrap = (): Promise<Response> =>
 		harness.auth('/api/auth/owner/bootstrap', {
 			method: 'POST',
@@ -424,55 +327,6 @@ it('organization admin: the owner bootstrap creates the admin page and fleet CLI
 			],
 		});
 	} finally {
-		await harness.close();
-	}
-});
-
-it('R-retrysignal (forwarding): after an emptied central recovers, the forwarded retry carries the run deadline to the link and is aborted there; the first send carries none', async () => {
-	// Arrange: a not-due ready organization answers one forwarded call, then central restarts empty.
-	const fixture = await setup();
-	const { harness, organizationId } = fixture;
-	const peer = harness.centralProvisioning;
-	const prefix = `retry-signal-${controlledSignInIds.nextId()}`;
-	try {
-		await holdNotDueStamp(harness, organizationId);
-		const listRecords = async (): Promise<Response> =>
-			adminPost(fixture, 'change-records', { organizationId, after: null, limit: 10 });
-		expect((await listRecords()).status).toBe(200);
-		emptyControlledCentral(harness, organizationId);
-		peer.holdNextAdminRetry();
-		await setRetryDeadlineBarrier(harness, prefix);
-		await armRenewalDeadline(harness, prefix, organizationId);
-		const arrivalsBefore = peer.arrivals.length;
-		// Act: the call meets the 503, recovers, and its retry is held until the deadline fires.
-		const pending = listRecords();
-		await fireRetryDeadlineAfterCentralHolds(harness, prefix, organizationId);
-		const answered = await pending;
-		// Assert: the caller ends at the deadline; the retry's signal was aborted at the link.
-		expect([answered.status, await answered.json()]).toEqual([
-			503,
-			{ error: 'central-unavailable' },
-		]);
-		expect(
-			peer.arrivals
-				.slice(arrivalsBefore)
-				.filter((arrival) => arrival.path === fleetAdminRoutePaths.ReadChangeRecords),
-		).toHaveLength(2);
-		// At the link: the first request carries no deadline, the retry carries the run's and is
-		// aborted by it, and both carry the same bytes.
-		expect(await retrySignalObservations(harness)).toEqual({
-			observations: [{ first: 'not-aborted', retry: 'aborted:TimeoutError', sameBody: true }],
-		});
-		// Node: the transport closed the held request, and the peer saw it (peer close). workerd
-		// shows the aborted signal only before the CENTRAL binding.
-		if ((process.env.SIGN_IN_TEST_HOST ?? 'cloudflare') === 'node') {
-			await peer.waitForHeldAdminAbort();
-			expect(peer.heldAdminAborts()).toBe(1);
-		}
-	} finally {
-		await setRetryDeadlineBarrier(harness, null);
-		peer.refuseUnstampedStores(false);
-		peer.releaseHeld();
 		await harness.close();
 	}
 });

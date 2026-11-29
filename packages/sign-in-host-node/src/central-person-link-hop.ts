@@ -13,7 +13,8 @@ export type CentralPersonLinkHop =
  * Carries the upgrade sign-in built (its method, path and headers, nothing else) to central over
  * the configured socket. On 101 it writes central's status line and headers to the client, joins
  * the sockets and carries any early bytes both ways. A non-101 answer is only its status: central's
- * body never reaches the client. Rejects when central cannot be reached.
+ * body never reaches the client. Rejects when central cannot be reached, or when the upgrade's
+ * signal aborts before central answers (a fleet-call retry carries its run's deadline there).
  */
 export function openCentralPersonLinkHop(props: {
 	readonly socketPath: string;
@@ -35,9 +36,26 @@ export function openCentralPersonLinkHop(props: {
 			outgoing.destroy();
 		};
 		props.client.once('close', abandonHop);
+		const signal = props.upstream.signal;
+		const abortHop = (): void => {
+			props.client.off('close', abandonHop);
+			outgoing.destroy();
+			rejectHop(
+				signal.reason instanceof Error
+					? signal.reason
+					: new Error('The person-link hop was aborted'),
+			);
+		};
+		if (signal.aborted) {
+			abortHop();
+			return;
+		}
+		signal.addEventListener('abort', abortHop, { once: true });
+		const settled = (): void => signal.removeEventListener('abort', abortHop);
 		outgoing.once(
 			'upgrade',
 			(answer: IncomingMessage, central: Duplex, centralHead: Buffer): void => {
+				settled();
 				props.client.off('close', abandonHop);
 				props.client.write(switchingProtocolsHead(answer));
 				if (centralHead.length > 0) props.client.write(centralHead);
@@ -47,11 +65,13 @@ export function openCentralPersonLinkHop(props: {
 			},
 		);
 		outgoing.once('response', (answer: IncomingMessage): void => {
+			settled();
 			props.client.off('close', abandonHop);
 			answer.resume();
 			resolveHop({ kind: 'refused', status: answer.statusCode ?? 502 });
 		});
 		outgoing.once('error', (error: Error): void => {
+			settled();
 			props.client.off('close', abandonHop);
 			rejectHop(error);
 		});

@@ -8,6 +8,12 @@ import {
 	type ServerResponse,
 } from 'node:http';
 import { join } from 'node:path';
+import type { Duplex } from 'node:stream';
+
+import {
+	receivedUpgradeHead,
+	relayUpgrade,
+} from '#sign-in-test-support/test-fixtures/person-link-upgrade-relay';
 
 /**
  * B2e's one fault seam, between sign-in and real central's link. It forwards request bytes
@@ -15,6 +21,12 @@ import { join } from 'node:path';
  * barrier), or drop the reply to one selected request after central answered it
  * successfully (the lost ACK). It never manufactures an answer. The same control serves the
  * Node pairing's socket proxy and the workerd pairing's fetch hop in front of central's bridge.
+ *
+ * A person-link WebSocket upgrade is not a request/reply exchange: both hops pass it through
+ * untouched (the socket proxy pipes its raw bytes both ways) and only record that it opened, in
+ * `personLinks`, so the request events above stay exactly the link calls sign-in made. One
+ * selected upgrade can be held before it reaches central (R-retrysignal); a held upgrade whose
+ * client goes away is seen as abandoned and never reaches central.
  */
 export type LinkFaultEvent =
 	| {
@@ -49,8 +61,50 @@ export interface LinkReply {
 	readonly bodyLength: number;
 }
 
+/** One person-link upgrade a hop passed through to central, by its link path. */
+export interface PersonLinkPassage {
+	readonly path: string;
+	/**
+	 * The JSON payload of the upgrade's `Authorization: Bearer` token as it reached the hop (the
+	 * person-link token sign-in minted), or null when there is none. The token itself is not kept.
+	 */
+	readonly bearerClaims: unknown;
+}
+
+function bearerClaimsOf(authorization: string | null | undefined): unknown {
+	const token = /^Bearer ([^\s]+)$/u.exec(authorization ?? '')?.[1];
+	if (token === undefined) return null;
+	try {
+		return JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8'));
+	} catch {
+		return null;
+	}
+}
+
 export interface LinkFaultControl {
 	readonly events: readonly LinkFaultEvent[];
+	/** Every person-link upgrade the hop passed to central, in order; never held or dropped. */
+	readonly personLinks: readonly PersonLinkPassage[];
+	/**
+	 * The person-link upgrade after the next `passing` ones waits before reaching central until
+	 * `release`. `abandoned` settles if its client goes away while it waits (the Node hop only:
+	 * the workerd binding shows sign-in's abort before the hop, not in it).
+	 */
+	readonly holdPersonLink: (props: { readonly passing: number }) => {
+		readonly entered: Promise<void>;
+		readonly release: () => void;
+		readonly abandoned: Promise<void>;
+	};
+	/**
+	 * Called by the hop for each person-link upgrade before it goes on: records it and waits out a
+	 * hold. `proceed` is false when its client went away while it was held.
+	 */
+	readonly beforePersonLink: (props: {
+		readonly path: string;
+		/** The upgrade's Authorization header, read only for its payload. */
+		readonly authorization: string | null;
+		readonly clientClosed?: Promise<void>;
+	}) => Promise<{ readonly proceed: boolean }>;
 	/** The next matching request waits before reaching central until `release` is called. */
 	readonly holdNext: (match: LinkRequestMatch) => {
 		readonly entered: Promise<void>;
@@ -81,7 +135,7 @@ export interface LinkFaultControl {
 
 export interface LinkFaultProxy extends Pick<
 	LinkFaultControl,
-	'events' | 'holdNext' | 'dropReplyOfNext' | 'captureReplies'
+	'events' | 'personLinks' | 'holdPersonLink' | 'holdNext' | 'dropReplyOfNext' | 'captureReplies'
 > {
 	readonly socketPath: string;
 	readonly close: () => Promise<void>;
@@ -113,6 +167,13 @@ function takeFirstMatching<TArmed extends { readonly match: LinkRequestMatch }>(
 
 export function createLinkFaultControl(): LinkFaultControl {
 	const events: LinkFaultEvent[] = [];
+	const personLinks: PersonLinkPassage[] = [];
+	const personLinkHolds: {
+		passing: number;
+		readonly entered: () => void;
+		readonly released: Promise<void>;
+		readonly abandoned: () => void;
+	}[] = [];
 	const holds: {
 		readonly match: LinkRequestMatch;
 		readonly entered: () => void;
@@ -132,6 +193,40 @@ export function createLinkFaultControl(): LinkFaultControl {
 	const captures: { readonly match: LinkRequestMatch; readonly replies: LinkReply[] }[] = [];
 	return {
 		events,
+		personLinks,
+		holdPersonLink({ passing }) {
+			const entered = Promise.withResolvers<void>();
+			const released = Promise.withResolvers<void>();
+			const abandoned = Promise.withResolvers<void>();
+			personLinkHolds.push({
+				passing,
+				entered: entered.resolve,
+				released: released.promise,
+				abandoned: abandoned.resolve,
+			});
+			return { entered: entered.promise, release: released.resolve, abandoned: abandoned.promise };
+		},
+		async beforePersonLink({ path, authorization, clientClosed }) {
+			personLinks.push({
+				path: new URL(path, 'http://central.invalid').pathname,
+				bearerClaims: bearerClaimsOf(authorization),
+			});
+			const hold = personLinkHolds[0];
+			if (hold === undefined) return { proceed: true };
+			if (hold.passing > 0) {
+				hold.passing -= 1;
+				return { proceed: true };
+			}
+			personLinkHolds.shift();
+			hold.entered();
+			const released = hold.released.then((): 'released' => 'released');
+			const outcome = await (clientClosed === undefined
+				? released
+				: Promise.race([released, clientClosed.then((): 'client-gone' => 'client-gone')]));
+			if (outcome === 'released') return { proceed: true };
+			hold.abandoned();
+			return { proceed: false };
+		},
 		holdNext(match) {
 			const entered = Promise.withResolvers<void>();
 			const released = Promise.withResolvers<void>();
@@ -277,6 +372,35 @@ export async function startLinkFaultProxy(upstreamSocket: string): Promise<LinkF
 			}
 		})();
 	});
+	const openUpgrades = new Set<Duplex>();
+	server.on('upgrade', (incoming: IncomingMessage, client: Duplex, head: Buffer): void => {
+		openUpgrades.add(client);
+		const clientClosed = new Promise<void>((resolveClosed): void => {
+			client.once('close', (): void => resolveClosed());
+		});
+		client.on('error', (): void => {
+			client.destroy();
+		});
+		void control
+			.beforePersonLink({
+				path: incoming.url ?? '/',
+				authorization: incoming.headers.authorization ?? null,
+				clientClosed,
+			})
+			.then(({ proceed }): void => {
+				if (!proceed || client.destroyed) {
+					openUpgrades.delete(client);
+					return;
+				}
+				relayUpgrade({
+					target: { kind: 'socket', path: upstreamSocket },
+					requestHead: receivedUpgradeHead(incoming),
+					client,
+					head,
+					open: openUpgrades,
+				});
+			});
+	});
 	await new Promise<void>((resolveListen, rejectListen): void => {
 		server.once('error', rejectListen);
 		server.listen(socketPath, resolveListen);
@@ -285,10 +409,14 @@ export async function startLinkFaultProxy(upstreamSocket: string): Promise<LinkF
 	return {
 		socketPath,
 		events: control.events,
+		personLinks: control.personLinks,
+		holdPersonLink: control.holdPersonLink,
 		holdNext: control.holdNext,
 		dropReplyOfNext: control.dropReplyOfNext,
 		captureReplies: control.captureReplies,
 		async close(): Promise<void> {
+			for (const socket of openUpgrades) socket.destroy();
+			openUpgrades.clear();
 			server.closeAllConnections();
 			await new Promise<void>((resolveClose): void => {
 				server.close((): void => resolveClose());

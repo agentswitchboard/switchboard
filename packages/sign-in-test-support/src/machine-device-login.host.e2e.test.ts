@@ -37,7 +37,6 @@ const routerClientId = uuid7Schema.parse('019a3dce-2000-7000-8000-0000000000b1')
 const machineId = '019a3dce-2000-7000-8000-0000000000b2';
 const enrollmentId = '019a3dce-2000-7000-8000-0000000000b3';
 const workspaceId = '019a3dce-2000-7000-8000-0000000000b4';
-const archivedWorkspaceId = '019a3dce-2000-7000-8000-0000000000b0';
 const deviceStartSchema = z.strictObject({
 	device_code: z.string(),
 	user_code: z.string(),
@@ -148,36 +147,6 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 			.parse(decodeJwt(await harness.ownerToken()));
 		const organizationId = ownerClaims.organization_id;
 		await harness.settleDeferredWork();
-		function offerDirectory(): void {
-			harness.centralAdmin.scriptNextAnswer('ListWorkspaces', (request) => {
-				expect(request).toMatchObject({ operation: 'ListWorkspaces', limit: 100 });
-				expect(request).not.toHaveProperty('after');
-				return {
-					result: 'workspaces',
-					workspaces: [
-						{
-							workspaceId: archivedWorkspaceId,
-							name: 'Archived workspace',
-							description: '',
-							state: 'archived',
-						},
-					],
-					next: archivedWorkspaceId,
-				};
-			});
-			harness.centralAdmin.scriptNextAnswer('ListWorkspaces', (request) => {
-				expect(request).toMatchObject({
-					operation: 'ListWorkspaces',
-					after: archivedWorkspaceId,
-					limit: 100,
-				});
-				return {
-					result: 'workspaces',
-					workspaces: [{ workspaceId, name: 'Active workspace', description: '', state: 'active' }],
-					next: null,
-				};
-			});
-		}
 		const deviceRequest = {
 			client_id: routerClientId,
 			machine_id: machineId,
@@ -237,16 +206,14 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 			await pollDevice(pendingCode.device_code),
 		);
 		const pathname = `/device?user_code=${encodeURIComponent(code.user_code)}`;
-		offerDirectory();
 		const page = await harness.auth(pathname);
 		expect(page.status).toBe(200);
 		const html = await page.text();
 		expect(html).toContain('Machines');
 		expect(html).toContain('data-device-page-state="review"');
-		expect(html).toContain(`id="workspace-${workspaceId}"`);
-		expect(html).toContain('Active workspace');
-		expect(html).not.toContain(archivedWorkspaceId);
-		expect(html).not.toContain('Archived workspace');
+		// The page reads the workspaces itself over the person link; sign-in renders none.
+		expect(html).toContain('Loading workspaces');
+		expect(html).not.toContain(`id="workspace-${workspaceId}"`);
 		const [eligible] = await harness.database
 			.select()
 			.from(deviceCode)
@@ -275,29 +242,12 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 		expect(pending).toContain('Proof Mac');
 		expect(pending.includes(code.device_code)).toBe(false);
 		for (const [label] of filtered) expect(pending.includes(label), label).toBe(false);
-		expect(harness.centralAdmin.arrivals).toContainEqual(
-			expect.objectContaining({
-				route: 'ListWorkspaces',
-				organizationId,
-				permissions: expect.arrayContaining(['organization:view']),
-			}),
-		);
 		const decide = (allowedWorkspaces: readonly string[]): Promise<Response> =>
 			harness.auth('/api/auth/machine-login/approve', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json', origin: harness.issuer },
 				body: JSON.stringify({ userCode: code.user_code, allowedWorkspaces }),
 			});
-		offerDirectory();
-		const archived = await decide([archivedWorkspaceId]);
-		expect(archived.status).toBe(403);
-		expect(await archived.json()).toEqual({
-			error: 'access_denied',
-			reason: { kind: 'unknownWorkspace' },
-		});
-		expect(approveBodies).toEqual([]);
-
-		offerDirectory();
 		const approval = await decide([workspaceId]);
 		expect(approval.status).toBe(200);
 		expect(approval.headers.has('set-cookie')).toBe(false);
@@ -312,10 +262,6 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 			machineId,
 			allowedWorkspaces: [workspaceId],
 		});
-
-		expect(
-			harness.centralAdmin.arrivals.filter(({ route }) => route === 'ListWorkspaces'),
-		).toHaveLength(6);
 
 		const polled = await Promise.all([pollDevice(code.device_code), pollDevice(code.device_code)]);
 		const redeemFailures = await Promise.all(
@@ -381,7 +327,6 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 				})
 			).status,
 		).toBe(200);
-		harness.setCentralAdminTime(later);
 		const secondStart = await harness.auth('/api/auth/device/code', publicForm(deviceRequest));
 		expect(secondStart.status).toBe(200);
 		const secondCode = deviceStartSchema.parse(await secondStart.json());

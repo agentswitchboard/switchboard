@@ -14,8 +14,11 @@ import { centralLinkUpgradeRequest } from '#sign-in-core/central-link/central-li
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import { personFleetTokenClaimsSchema } from '#sign-in-core/contracts/person-fleet-token';
 import { uuid7Schema, type SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
+import type { RunOrganizationFleetCall } from '#sign-in-core/organizations/organization-fleet-call';
+import { forwardGuardedPersonLink } from '#sign-in-core/person-link/person-link-guarded-forward';
 import {
 	decidePersonLinkRoute,
+	personLinkRefusal,
 	type PersonLinkAuthentication,
 	type PersonLinkRefusal,
 } from '#sign-in-core/person-link/person-link-route';
@@ -40,6 +43,8 @@ export async function respondToPersonLink(props: {
 	readonly store: Pick<SignInStore, 'persons' | 'authorizations'>;
 	readonly provider: SignInProvider;
 	readonly forward: PersonLinkForwarder | undefined;
+	/** The organization's fleet-call guard run, which every accepted upgrade goes through. */
+	readonly runFleetCall: RunOrganizationFleetCall;
 }): Promise<Response> {
 	const { request, configuration, platform } = props;
 	const pathname = new URL(request.url).pathname;
@@ -130,39 +135,35 @@ export async function respondToPersonLink(props: {
 					organizationId,
 				);
 			},
-			async signToken(claims) {
-				try {
-					const signed = await props.provider.api.signPersonLinkToken({ body: claims });
-					return { kind: 'signed', token: signed.token };
-				} catch {
-					return { kind: 'unavailable' };
-				}
-			},
 		},
 	});
 	if (outcome.kind === 'refuse') return personLinkRefusalResponse(outcome);
-	if (props.forward === undefined)
-		return personLinkRefusalResponse({
-			kind: 'refuse',
-			status: 503,
-			reason: 'central-link-unavailable',
-		});
-	try {
-		return await props.forward(
-			centralLinkUpgradeRequest({
-				principal: 'person',
-				organizationId: outcome.organizationId,
-				authorization: `Bearer ${outcome.token}`,
-				handshake: request.headers,
-			}),
-		);
-	} catch {
-		return personLinkRefusalResponse({
-			kind: 'refuse',
-			status: 503,
-			reason: 'central-link-unavailable',
-		});
-	}
+	const forward = props.forward;
+	if (forward === undefined)
+		return personLinkRefusalResponse(personLinkRefusal(503, 'central-link-unavailable'));
+	const result = await forwardGuardedPersonLink({
+		decision: outcome,
+		runFleetCall: props.runFleetCall,
+		async signToken(claims) {
+			try {
+				const signed = await props.provider.api.signPersonLinkToken({ body: claims });
+				return { kind: 'signed', token: signed.token };
+			} catch {
+				return { kind: 'unavailable' };
+			}
+		},
+		forward: async ({ token, signal }) =>
+			forward(
+				centralLinkUpgradeRequest({
+					principal: 'person',
+					organizationId: outcome.organizationId,
+					authorization: `Bearer ${token}`,
+					handshake: request.headers,
+					signal,
+				}),
+			),
+	});
+	return result.kind === 'forwarded' ? result.response : personLinkRefusalResponse(result);
 }
 
 /**

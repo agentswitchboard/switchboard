@@ -736,7 +736,7 @@ describe('sign-in core runtime globals (S6, R30)', () => {
 			name: 'an imported name',
 			filePath: plantedCorePath,
 			sourceText:
-				"import { createFleetAdminProofKey as fetch } from '#sign-in-core/central-link/fleet-admin-proof';\nexport const imported = fetch;\n",
+				"import { createPersonProofKey as fetch } from '#sign-in-core/person-link/person-proof-key';\nexport const imported = fetch;\n",
 		},
 		{
 			name: 'the language value undefined',

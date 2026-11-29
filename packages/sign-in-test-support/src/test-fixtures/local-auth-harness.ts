@@ -1,7 +1,8 @@
 import { mkdtemp } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -45,10 +46,6 @@ import { navigateLocalBrowser } from '#sign-in-test-support/test-fixtures/browse
 import { createCaptchaObservationCollector } from '#sign-in-test-support/test-fixtures/captcha-observation-collector';
 import { captchaObservationDrainPath } from '#sign-in-test-support/test-fixtures/captcha-observation-control';
 import { closedSiteVerifyEndpoint } from '#sign-in-test-support/test-fixtures/closed-siteverify-endpoint';
-import {
-	createControlledCentralAdmin,
-	type ControlledCentralAdmin,
-} from '#sign-in-test-support/test-fixtures/controlled-central-admin';
 import {
 	createControlledCentralProvisioning,
 	type ControlledCentralProvisioning,
@@ -103,6 +100,10 @@ import {
 import { loadNodeProofArtifacts } from '#sign-in-test-support/test-fixtures/node-proof-artifacts';
 import { retainOrganizationJourneyEvidence } from '#sign-in-test-support/test-fixtures/organization-journey-evidence';
 import { passkeyReleaseFailureStateSchema } from '#sign-in-test-support/test-fixtures/passkey-release-failure';
+import {
+	relayUpgrade,
+	upgradeRequestHead,
+} from '#sign-in-test-support/test-fixtures/person-link-upgrade-relay';
 import { createProofBrowserAddresses } from '#sign-in-test-support/test-fixtures/proof-browser-addresses';
 import {
 	loadProofBundles,
@@ -143,9 +144,16 @@ export type WorkerEnvironmentBinding = NonNullable<WorkerOptions['config']['env'
  */
 export interface WorkerdCentralRuntime {
 	readonly centralBinding: WorkerEnvironmentBinding;
+	/** Sign-in's CENTRAL_LINK: the hop person-link (and machine-link) upgrades take to central. */
+	readonly centralLinkBinding?: WorkerEnvironmentBinding;
 	readonly privateWorker?: WorkerOptions;
 	readonly storageWorker?: WorkerOptions;
 	readonly observationWorker?: WorkerOptions;
+}
+
+/** The person-link audience for a deployment at `issuer`, as central's own fixtures name it. */
+export function personLinkAudienceFor(issuer: string): string {
+	return `${issuer}/audiences/central-person-link`;
 }
 
 export async function startLocalAuthHarness(
@@ -217,9 +225,8 @@ export async function startLocalAuthHarness(
 		>['transportFailures'];
 		readonly totpAuthenticator: SoftwareTotpAuthenticator;
 		readonly centralProvisioning: ControlledCentralProvisioning;
-		/** The admin routes' named stand-in for central, and its clock (moved with the host's). */
-		readonly centralAdmin: ControlledCentralAdmin;
-		readonly setCentralAdminTime: (milliseconds: number) => void;
+		/** The audience sign-in mints person-link tokens for; central must be configured with it. */
+		readonly personLinkAudience: string | undefined;
 		/** The production key-change re-sign (B2 rule 6) on either host; renewal itself has no
 		 * trigger, it runs inside each real Fleet call (owner, 9 Nov). */
 		readonly reSignForKeyChange: () => Promise<unknown>;
@@ -446,8 +453,55 @@ export async function startLocalAuthHarness(
 			}
 		});
 	});
+	// The edge carries a person's link upgrade to the selected host as raw bytes, after the same
+	// trusted-proxy header rules as every other request; the host decides it and pipes to central.
+	const openUpgrades = new Set<Duplex>();
+	server.on('upgrade', (request: IncomingMessage, client: Duplex, head: Buffer): void => {
+		void (async (): Promise<void> => {
+			const headers = Object.fromEntries(
+				Object.entries(request.headers).flatMap(([name, value]) =>
+					value === undefined ? [] : [[name, Array.isArray(value) ? value.join(', ') : value]],
+				),
+			);
+			const browserAddress = browserAddresses.forCookie(
+				headers.cookie,
+				headers['x-auth-proof-browser'],
+			);
+			for (const name of [
+				authProofHoldTokenHeader,
+				'x-auth-proof-browser',
+				'x-auth-proof-client-address',
+				'cf-connecting-ip',
+			])
+				delete headers[name];
+			headers['x-auth-proof-client-address'] = browserAddress;
+			if (options.cloudflareClientAddress !== 'absent')
+				headers['cf-connecting-ip'] = browserAddress;
+			const target =
+				signInHost === 'node' ? nodeHost?.address : await (await miniflareReady.promise).ready;
+			if (target === undefined) {
+				client.destroy();
+				return;
+			}
+			relayUpgrade({
+				target: { kind: 'origin', origin: target },
+				requestHead: upgradeRequestHead({
+					method: request.method ?? 'GET',
+					path: request.url ?? '/',
+					headers: Object.entries(headers),
+				}),
+				client,
+				head,
+				open: openUpgrades,
+			});
+		})().catch((): void => {
+			client.destroy();
+		});
+	});
 	async function closeServers(): Promise<void> {
 		proofBarriers.close();
+		for (const socket of openUpgrades) socket.destroy();
+		openUpgrades.clear();
 		server.closeAllConnections();
 		await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
 		await upstream.close();
@@ -482,6 +536,8 @@ export async function startLocalAuthHarness(
 							? `https://${new URL(issuer).host}/api/fleet/link/{organization_id}`
 							: `${centralPublicOrigin}/v1/organizations/{organization_id}/link`,
 				};
+	const personLinkAudience =
+		options.personLinkAudience === 'absent' ? undefined : personLinkAudienceFor(issuer);
 	const configuration = {
 		issuer,
 		mode: 'private',
@@ -490,9 +546,7 @@ export async function startLocalAuthHarness(
 		managementAudience,
 		centralIdentityAudience: 'https://central.example.invalid/identity',
 		centralAdminAudience: 'https://central.example.invalid/admin',
-		...(options.personLinkAudience === 'absent'
-			? {}
-			: { centralPersonLinkAudience: 'https://central.example.invalid/person-link' }),
+		...(personLinkAudience === undefined ? {} : { centralPersonLinkAudience: personLinkAudience }),
 		centralPublicOrigin,
 		adminPageClientId: 'admin-page-local',
 		ownerFleetCliClientId: 'owner-fleet-cli-local',
@@ -676,14 +730,16 @@ export async function startLocalAuthHarness(
 											});
 										},
 									},
-									...(machineLinkStorageWorker === undefined
-										? {}
-										: {
-												CENTRAL_LINK: {
-													type: 'worker',
-													workerName: machineLinkStorageWorker.config.name,
-												},
-											}),
+									...(workerdCentral?.centralLinkBinding === undefined
+										? machineLinkStorageWorker === undefined
+											? {}
+											: {
+													CENTRAL_LINK: {
+														type: 'worker',
+														workerName: machineLinkStorageWorker.config.name,
+													},
+												}
+										: { CENTRAL_LINK: workerdCentral.centralLinkBinding }),
 									...proofRateLimitBindings,
 									...textBindings({
 										SIGN_IN_CONFIGURATION: JSON.stringify(configuration),
@@ -889,25 +945,6 @@ export async function startLocalAuthHarness(
 		return token;
 	}
 
-	let centralAdminIds = 0;
-	let centralAdminTime: number = controlledSignInClock.now();
-	const centralAdmin = createControlledCentralAdmin({
-		issuer,
-		audience: configuration.centralAdminAudience,
-		publicOrigin: configuration.centralPublicOrigin,
-		readSigningKeys: async () =>
-			z
-				.object({ keys: z.array(z.looseObject({ kty: z.string() })) })
-				.parse(await (await auth('/api/auth/jwks')).json()),
-		now: () => centralAdminTime,
-		nextId: () => {
-			centralAdminIds += 1;
-			const timestamp = centralAdminTime.toString(16).padStart(12, '0');
-			return `${timestamp.slice(0, 8)}-${timestamp.slice(8)}-7000-8000-${centralAdminIds.toString(16).padStart(12, '0')}`;
-		},
-		hasFloors: centralProvisioning.hasFloors,
-	});
-	centralProvisioning.attachAdmin(centralAdmin);
 	const proofClose = createLocalAuthProofClose({
 		runtime: miniflare,
 		nodeHost,
@@ -936,10 +973,7 @@ export async function startLocalAuthHarness(
 		miniflare,
 		signInHost,
 		centralProvisioning,
-		centralAdmin,
-		setCentralAdminTime: (milliseconds: number): void => {
-			centralAdminTime = milliseconds;
-		},
+		personLinkAudience,
 		totpAuthenticator,
 		database,
 		providerConfiguration: nodeHost?.configuration,

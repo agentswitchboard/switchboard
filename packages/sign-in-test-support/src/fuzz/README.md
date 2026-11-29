@@ -13,6 +13,8 @@ SIGN_IN_TEST_HOST=cloudflare pnpm exec vitest run --project e2e-host packages/si
 SIGN_IN_TEST_HOST=node pnpm exec vitest run --project e2e-host packages/sign-in-test-support/src/fuzz
 ```
 
+The person-link call bodies are their own family (`person-link-call-bodies.ts`): the paging calls' `limit` at near-valid -1, boundary 0, 1 and 101, and wrong-type null. The unit lane proves sign-in's encoder refuses every out-of-range or mistyped one; `person-link-call-bodies.host.e2e.test.ts` sends each past the encoder on a real link and requires real central (B2e, both pairings) to answer the in-range ones and close the link with 1008 on the rest.
+
 The host lane needs the existing verify-auth prerequisites. `SIGN_IN_FUZZ_SEED`
 replays a printed seed. `SIGN_IN_FUZZ_CASES` replaces the S2 count per route and caller (raise it for a deep run, lower it for a diagnostic one);
 a reduced run does not satisfy the full campaign. Failures retain the named

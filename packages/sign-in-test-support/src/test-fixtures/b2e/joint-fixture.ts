@@ -16,7 +16,7 @@ export interface JointFixture {
 	readonly harness: Harness;
 	readonly link: Pick<
 		LinkFaultControl,
-		'events' | 'holdNext' | 'dropReplyOfNext' | 'captureReplies'
+		'events' | 'personLinks' | 'holdPersonLink' | 'holdNext' | 'dropReplyOfNext' | 'captureReplies'
 	>;
 	readonly serviceId: string;
 	/** Central's read-only, one-transaction observation of one organization, unparsed. */

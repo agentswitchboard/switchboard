@@ -5,11 +5,14 @@ import { z } from 'zod';
 import type { AuthHarnessRequestLimits } from '#sign-in-test-support/test-fixtures/proof-bundle-artifacts';
 
 export const revisionFencePattern =
-	'authorization (?:fence|backfill|delivery):|person-fleet token:|drain:|fleet call:|central (?:empty:|forgot(?::| \\(WS7))|R-retrysignal \\((?:relay|forwarding)\\):';
+	'authorization (?:fence|backfill|delivery):|person-fleet token:|drain:|fleet call:|central (?:empty|forgot):';
 const revisionFenceNames = new RegExp(revisionFencePattern, 'u');
 const organizationObservationNames =
-	/organization (?:stamp|renewal):|renewal on use:|key change:|fleet call:|drain:|central (?:empty:|forgot(?::| \(WS7))|R-retrysignal \((?:relay|forwarding)\):|(?:organization admin|relay): over an expired stamp|relay: a renewal central never answers/u;
+	/organization (?:stamp|renewal):|renewal on use:|key change:|fleet call:|drain:|central (?:empty|forgot):/u;
 // The real-central joint lane has its own artifact pin and receipts; this journey uses the recording peer.
+// The guard journeys over the person link (expired stamp, D7, R-floors, R-retrysignal) need real
+// central and run only in that lane (person-link-fleet-call-guard.host.e2e.test.ts), so no local
+// journey selects them.
 const jointCentralCaseFile = 'packages/sign-in-test-support/src/b2e-joint-journey.host.e2e.test.ts';
 
 /** The local journeys, selecting permanent host cases by their declared prefixes and source files. */
@@ -146,18 +149,14 @@ export function authJourneyFiles(journey: AuthJourney): readonly string[] {
 		return [
 			`${testSource}/authorization-fence.host.e2e.test.ts`,
 			`${testSource}/organization-statement.host.e2e.test.ts`,
-			`${testSource}/organization-admin.host.e2e.test.ts`,
 			`${testSource}/person-fleet-token.host.e2e.test.ts`,
 			`${testSource}/authorization-revision-drain.host.e2e.test.ts`,
-			`${testSource}/fleet-admin-relay.host.e2e.test.ts`,
 			`${testSource}/sign-in-storage.host.e2e.test.ts`,
 		];
 	if (journey === 'organization')
 		return [
 			`${testSource}/organization-statement.host.e2e.test.ts`,
 			`${testSource}/people-organization-provisioning.host.e2e.test.ts`,
-			`${testSource}/organization-admin.host.e2e.test.ts`,
-			`${testSource}/fleet-admin-relay.host.e2e.test.ts`,
 			`${testSource}/authorization-revision-drain.host.e2e.test.ts`,
 			`${testSource}/sign-in-storage.host.e2e.test.ts`,
 		];

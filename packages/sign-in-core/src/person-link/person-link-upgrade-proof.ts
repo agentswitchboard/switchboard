@@ -1,5 +1,5 @@
-import type { FleetAdminProofKey } from '#sign-in-core/central-link/fleet-admin-proof';
 import type { SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
+import type { PersonProofKey } from '#sign-in-core/person-link/person-proof-key';
 
 /**
  * The DPoP proof (RFC 9449) a command-line client sends with its person-fleet token when it
@@ -17,7 +17,7 @@ export interface PersonLinkUpgradeProofClaims {
 export async function signPersonLinkUpgradeProof(
 	crypto: SignInCrypto,
 	props: {
-		readonly key: FleetAdminProofKey;
+		readonly key: PersonProofKey;
 		/** The exact person-link URL the upgrade is sent to. */
 		readonly htu: string;
 		/** A fresh UUIDv7 for each upgrade. */

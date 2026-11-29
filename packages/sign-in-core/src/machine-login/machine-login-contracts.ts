@@ -5,11 +5,8 @@ import type {
 	DecideMachineToken as DecideMachineTokenWireRequest,
 	DeviceLoginDecision as DeviceLoginWireDecision,
 	DeviceLoginRefusal as DeviceLoginWireRefusal,
-	MachineEnrollmentRevocationRefusal,
-	MachineEnrollmentRevocationResult,
 	MachineTokenDecision_Serialize,
 	MachineTokenRefusal,
-	RevokeMachineEnrollmentRequest as RevokeMachineEnrollmentWireRequest,
 } from '#sign-in-core/central-link/generated/central-sign-in.gen';
 import type { AssertWireType, WireTypesEqual } from '#sign-in-core/central-link/wire-type-equality';
 import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
@@ -192,32 +189,6 @@ export const machineTokenClaimsSchema = z.looseObject({
 });
 export type MachineTokenClaims = z.infer<typeof machineTokenClaimsSchema>;
 
-/** The verified person token supplies actor identity and second-factor time. */
-export const revokeMachineEnrollmentRequestSchema = z.strictObject({
-	organizationId: uuid7Schema,
-	enrollmentId: uuid7Schema,
-});
-export type RevokeMachineEnrollmentRequest = z.infer<typeof revokeMachineEnrollmentRequestSchema>;
-
-const revokeMachineRefusalReasons = [
-	'notPermitted',
-	'factorNotRecent',
-] as const satisfies readonly MachineEnrollmentRevocationRefusal[];
-type RevokeMachineRouteRefusal = Extract<
-	MachineEnrollmentRevocationRefusal,
-	(typeof revokeMachineRefusalReasons)[number]
->;
-export const revokeMachineEnrollmentResultSchema = z.discriminatedUnion('result', [
-	z.strictObject({ result: z.literal('revoked') }),
-	z.strictObject({ result: z.literal('notFound') }),
-	z.strictObject({ result: z.literal('alreadyEnded') }),
-	z.strictObject({
-		result: z.literal('refused'),
-		reason: z.enum(revokeMachineRefusalReasons),
-	}),
-]);
-export type RevokeMachineEnrollmentResult = z.infer<typeof revokeMachineEnrollmentResultSchema>;
-
 // Compare the inputs of the actual transport decoders. The transforms only apply ID brands.
 type DeviceLoginDecoderInput = z.input<typeof deviceLoginDecisionSchema>;
 
@@ -258,27 +229,6 @@ export type MachineDecisionWireTypes = [
 	>,
 	// @ts-expect-error The grant decoder must not admit an extra optional reply field.
 	AssertWireType<ExtraGrantFieldMatches>,
-	AssertWireType<
-		WireTypesEqual<
-			z.input<typeof revokeMachineEnrollmentRequestSchema>,
-			RevokeMachineEnrollmentWireRequest
-		>
-	>,
-	AssertWireType<
-		WireTypesEqual<
-			z.output<typeof revokeMachineEnrollmentResultSchema>,
-			MachineEnrollmentRevocationResult
-		>
-	>,
-	AssertWireType<
-		WireTypesEqual<
-			Extract<
-				z.output<typeof revokeMachineEnrollmentResultSchema>,
-				{ result: 'refused' }
-			>['reason'],
-			RevokeMachineRouteRefusal
-		>
-	>,
 ];
 
 export type MachineDecisionReply<TDecision> =

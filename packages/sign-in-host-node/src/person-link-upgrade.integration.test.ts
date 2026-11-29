@@ -26,7 +26,11 @@ interface CentralArrival {
 
 type CentralAnswer =
 	| { readonly kind: 'accept' }
-	| { readonly kind: 'refuse'; readonly status: 409 };
+	| { readonly kind: 'refuse'; readonly status: 409 }
+	/** An emptied central: the first upgrade gets a bare 503, later ones are accepted. */
+	| { readonly kind: 'unavailable-then-accept' }
+	/** Central receives the upgrade and never answers it. */
+	| { readonly kind: 'hold' };
 
 /** A stand-in for central's private socket: it records each upgrade, then accepts or refuses it. */
 interface FakeCentral {
@@ -51,6 +55,20 @@ async function startFakeCentral(answer: CentralAnswer): Promise<FakeCentral> {
 	});
 	central.on('upgrade', (request, socket: Duplex, head: Buffer): void => {
 		arrivals.push({ method: request.method, url: request.url, headers: request.headers });
+		if (answer.kind === 'hold') {
+			socket.on('error', (): void => {});
+			socket.once('end', (): void => {
+				socket.destroy();
+			});
+			socket.once('close', (): void => linkClosed.resolve());
+			return;
+		}
+		if (answer.kind === 'unavailable-then-accept' && arrivals.length === 1) {
+			socket.end(
+				'HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n',
+			);
+			return;
+		}
 		if (answer.kind === 'refuse') {
 			const body = 'central-internal-detail';
 			socket.end(
@@ -100,6 +118,12 @@ async function startFakeCentral(answer: CentralAnswer): Promise<FakeCentral> {
  * person route, Upgrade, the minted Bearer and the WebSocket handshake headers), and turns a
  * forwarder failure into the core's 503.
  */
+/** The signals the stub’s first send and its retry carry, as the guard run sets them. */
+const stubRetryDeadline: { first: AbortSignal | null; retry: AbortSignal | null } = {
+	first: null,
+	retry: null,
+};
+
 async function decidePersonLinkStub(request: Request, edge?: SignInRequestEdge): Promise<Response> {
 	if (request.headers.get('cookie') !== admittedCookie)
 		return Response.json(
@@ -117,13 +141,19 @@ async function decidePersonLinkStub(request: Request, edge?: SignInRequestEdge):
 		const value = request.headers.get(name);
 		if (value !== null) headers.set(name, value);
 	}
-	try {
-		return await edge.forwardPersonLink(
+	const forward = edge.forwardPersonLink;
+	const send = async (signal: AbortSignal | null): Promise<Response> =>
+		forward(
 			new Request(`http://central.invalid/v1/organizations/${organizationId}/person-link`, {
 				headers,
 				redirect: 'manual',
+				...(signal === null ? {} : { signal }),
 			}),
 		);
+	try {
+		const first = await send(stubRetryDeadline.first);
+		// The fleet-call guard run sends once more after central's own 503, with its deadline.
+		return first.status === 503 ? await send(stubRetryDeadline.retry) : first;
 	} catch {
 		return Response.json({ error: 'central-link-unavailable' }, { status: 503 });
 	}
@@ -247,6 +277,8 @@ function requestRefusedUpgrade(props: {
 describe('Node person-link upgrade', () => {
 	const cleanups: (() => Promise<void>)[] = [];
 	afterEach(async (): Promise<void> => {
+		stubRetryDeadline.first = null;
+		stubRetryDeadline.retry = null;
 		// Each cleanup closes its own server; a link either side holds closes when the other side goes.
 		await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
 	});
@@ -393,4 +425,52 @@ describe('Node person-link upgrade', () => {
 			expect(client.socket.destroyed).toBe(true);
 		},
 	);
+
+	it('forwards a refused upgrade once more, as the guard run’s retry after central’s own 503 does, and pipes the second', async (): Promise<void> => {
+		// Arrange: central answers the first upgrade 503 and accepts the next.
+		const central = await startFakeCentral({ kind: 'unavailable-then-accept' });
+		cleanups.push(central.close);
+		const { listener } = await startListener(central.socketPath);
+		cleanups.push(listener.close);
+		stubRetryDeadline.retry = new AbortController().signal;
+
+		// Act
+		const client = openRawUpgrade({
+			address: listener.address,
+			path: `/api/fleet/person-link/${organizationId}`,
+			cookie: admittedCookie,
+		});
+		const opened = await client.until('central-opened;');
+
+		// Assert: the client sees only the second answer, central’s 101.
+		expect(central.arrivals).toHaveLength(2);
+		expect(opened.startsWith('HTTP/1.1 101 Switching Protocols\r\n')).toBe(true);
+		expect(opened).not.toContain('503');
+		client.socket.destroy();
+	});
+
+	it('ends a hop whose signal aborts before central answers, closing it at central, and answers 503', async (): Promise<void> => {
+		// Arrange: central holds the upgrade; the send carries a deadline that then fires.
+		const central = await startFakeCentral({ kind: 'hold' });
+		cleanups.push(central.close);
+		const { listener } = await startListener(central.socketPath);
+		cleanups.push(listener.close);
+		const deadline = new AbortController();
+		stubRetryDeadline.first = deadline.signal;
+
+		// Act
+		const answer = requestRefusedUpgrade({
+			address: listener.address,
+			path: `/api/fleet/person-link/${organizationId}`,
+			cookie: admittedCookie,
+		});
+		while (central.arrivals.length === 0)
+			await new Promise<void>((resolve) => setImmediate(resolve));
+		deadline.abort(new DOMException('Deadline', 'TimeoutError'));
+
+		// Assert: the held hop is closed at central and the client gets the core’s 503.
+		await central.linkClosed;
+		expect((await answer).status).toBe(503);
+		expect(JSON.parse((await answer).body)).toEqual({ error: 'central-link-unavailable' });
+	});
 });

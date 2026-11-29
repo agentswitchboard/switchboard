@@ -51,6 +51,8 @@ describe.runIf(artifactsDirectory !== null)('B2e Tokio launcher teardown', () =>
 				issuer: 'http://127.0.0.1:9',
 				audience: 'https://central.example.invalid/identity',
 				adminAudience: 'https://central.example.invalid/admin',
+				machineAudience: 'https://central.example.invalid/machine',
+				personLinkAudience: 'http://127.0.0.1:9/audiences/central-person-link',
 				publicOrigin: 'https://central.example.invalid',
 				jwksUrl: 'http://127.0.0.1:9/api/auth/jwks',
 				serviceId: controlledSignInIds.nextId(),

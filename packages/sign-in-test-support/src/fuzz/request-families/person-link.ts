@@ -3,7 +3,8 @@ export const personLinkRoutePath = '/api/fleet/person-link/{organization_id}';
 
 /**
  * Every variant is refused before a token is minted, so none reaches central's link: F1's fault-free
- * lane has no central link, and a forwarded upgrade is proven by the host test's stand-in instead.
+ * lane has no central link. A forwarded upgrade is proven against real central in the B2e suite of
+ * person-link.host.e2e.test.ts, and the call bodies the link carries in person-link-call-bodies.ts.
  */
 const negativeVariants = [
 	'non-get',

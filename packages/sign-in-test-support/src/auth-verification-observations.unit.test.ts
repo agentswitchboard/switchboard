@@ -169,10 +169,11 @@ const inventory = [
 ] as const;
 
 it.each(['organization', 'revision-fence'] as const)(
-	'%s retains both recovery stores and both recovery hosts without importing real-central B2e',
+	'%s retains both recovery stores and the recovery host without importing the real-central lanes',
 	(journey): void => {
 		const storageFile = 'packages/sign-in-test-support/src/sign-in-storage.host.e2e.test.ts';
-		const relayFile = 'packages/sign-in-test-support/src/fleet-admin-relay.host.e2e.test.ts';
+		const guardFile =
+			'packages/sign-in-test-support/src/person-link-fleet-call-guard.host.e2e.test.ts';
 		const offered = [
 			{ file: `${root}/${storageFile}`, name: 'd1-workerd > central empty: setup recovers' },
 			{ file: `${root}/${storageFile}`, name: 'better-sqlite3 > central empty: setup recovers' },
@@ -185,17 +186,14 @@ it.each(['organization', 'revision-fence'] as const)(
 				file: `${root}/packages/sign-in-test-support/src/organization-statement.host.e2e.test.ts`,
 				name: 'central empty: an organization central forgot is set up again on its next Fleet call',
 			},
+			// The guard journeys over the person link need real central: the B2e lane runs them.
 			{
-				file: `${root}/${relayFile}`,
-				name: 'central forgot (WS7 R-notdue, R-floors): first use recovers',
+				file: `${root}/${guardFile}`,
+				name: 'person-link fleet-call guard, node > central restarts empty (R-notdue, R-floors): recovers',
 			},
 			{
-				file: `${root}/packages/sign-in-test-support/src/organization-admin.host.e2e.test.ts`,
-				name: 'R-retrysignal (forwarding): the actual transport receives the retry deadline',
-			},
-			{
-				file: `${root}/${relayFile}`,
-				name: 'R-retrysignal (relay): the actual transport receives the retry deadline',
+				file: `${root}/${guardFile}`,
+				name: 'person-link fleet-call guard, node > R-retrysignal (CLI): the retry carries the deadline',
 			},
 			{
 				file: `${root}/packages/sign-in-test-support/src/b2e-joint-journey.host.e2e.test.ts`,
@@ -204,10 +202,11 @@ it.each(['organization', 'revision-fence'] as const)(
 		] as const;
 		const props = { root, journey, inventory: offered, selectedFiles: authJourneyFiles(journey) };
 		const selected = selectAuthObservations(props);
-		expect(selected).toEqual(offered.slice(0, 8));
+		expect(selected).toEqual(offered.slice(0, 5));
 		const execution = new RegExp(authJourneyExecutionPattern(journey, selected), 'u');
 		for (const observation of selected) expect(execution.test(observation.name)).toBe(true);
-		expect(execution.test(offered[8].name)).toBe(false);
+		for (const observation of offered.slice(5))
+			expect(execution.test(observation.name)).toBe(false);
 		expect(() => selectAuthObservations({ ...props, selectedFiles: [storageFile] })).toThrow(
 			'omitted',
 		);
@@ -380,37 +379,40 @@ it('keeps token, push and delivery observations in the revision journey and reje
 	).toThrow('omitted');
 });
 
-it('selects renew-on-use, key-change, guarded routes and both record stores without importing the joint-central lane', (): void => {
+it('selects renew-on-use, key-change and both record stores without importing the real-central lanes', (): void => {
 	const files = [
 		'packages/sign-in-test-support/src/organization-statement.host.e2e.test.ts',
-		'packages/sign-in-test-support/src/organization-admin.host.e2e.test.ts',
-		'packages/sign-in-test-support/src/fleet-admin-relay.host.e2e.test.ts',
 		'packages/sign-in-test-support/src/sign-in-storage.host.e2e.test.ts',
 		'packages/sign-in-test-support/src/people-organization-provisioning.host.e2e.test.ts',
 	];
+	const guardFile =
+		'packages/sign-in-test-support/src/person-link-fleet-call-guard.host.e2e.test.ts';
 	const offered = [
 		{ file: `${root}/${files[0]}`, name: 'renewal on use: lost reply [then retry]' },
 		{ file: `${root}/${files[0]}`, name: 'key change: pending old key' },
 		{
 			file: `${root}/${files[1]}`,
-			name: 'organization admin: over an expired stamp the call waits',
-		},
-		{ file: `${root}/${files[2]}`, name: 'relay: over an expired stamp the call waits' },
-		{
-			file: `${root}/${files[3]}`,
 			name: 'sign-in storage on d1-workerd > organization stamp: one sent statement',
 		},
 		{
-			file: `${root}/${files[3]}`,
+			file: `${root}/${files[1]}`,
 			name: 'sign-in storage on better-sqlite3 > organization stamp: one sent statement',
 		},
-		{ file: `${root}/${files[4]}`, name: 'people: setup seeds central facts' },
-		{ file: `${root}/${files[3]}`, name: 'storage > fleet call: one shared deadline' },
-		{ file: `${root}/${files[2]}`, name: 'relay: a renewal central never answers' },
-		{ file: `${root}/${files[3]}`, name: 'people: unrelated record write' },
+		{ file: `${root}/${files[2]}`, name: 'people: setup seeds central facts' },
+		{ file: `${root}/${files[1]}`, name: 'storage > fleet call: one shared deadline' },
+		{ file: `${root}/${files[1]}`, name: 'people: unrelated record write' },
 		{
 			file: `${root}/packages/sign-in-test-support/src/b2e-joint-journey.host.e2e.test.ts`,
 			name: 'renewal on use: real central replaces its stamp',
+		},
+		// The person-link guard journeys run against real central in the B2e lane only.
+		{
+			file: `${root}/${guardFile}`,
+			name: 'person-link fleet-call guard, node > expired stamp (CLI): the upgrade waits',
+		},
+		{
+			file: `${root}/${guardFile}`,
+			name: 'person-link fleet-call guard, node > D7 renewal deadline: the renewal ends',
 		},
 	];
 	const selected = selectAuthObservations({
@@ -419,17 +421,17 @@ it('selects renew-on-use, key-change, guarded routes and both record stores with
 		inventory: offered,
 		selectedFiles: files,
 	});
-	expect(selected).toEqual(offered.slice(0, 9));
+	expect(selected).toEqual(offered.slice(0, 6));
 	const execution = new RegExp(authJourneyExecutionPattern('organization', selected), 'u');
 	for (const observation of selected) expect(execution.test(observation.name)).toBe(true);
-	for (const observation of offered.slice(9)) expect(execution.test(observation.name)).toBe(false);
+	for (const observation of offered.slice(6)) expect(execution.test(observation.name)).toBe(false);
 	expect(execution.test('renewal on use: lost reply t')).toBe(false);
 	expect(() =>
 		selectAuthObservations({
 			root,
 			journey: 'organization',
 			inventory: offered,
-			selectedFiles: files.filter((file) => !file.includes('fleet-admin-relay')),
+			selectedFiles: files.filter((file) => !file.includes('people-organization-provisioning')),
 		}),
 	).toThrow('omitted');
 });

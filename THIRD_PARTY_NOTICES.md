@@ -176,7 +176,6 @@ The JSON in the following directories consists of consumer copies of codex-route
 
 - `packages/sign-in-core/contract-fixtures/central-provisioning/`: `ProvisionOrganization*` from codex-router `13e69413bab1cf61378ece1a137cb9b2644be9b6`.
 - `packages/sign-in-core/contract-fixtures/central-authorization-revisions/`: `AuthorizationRevision*` from codex-router `c74b7792dc70f96d981e73c4018c5c2781bd1524`.
-- `packages/sign-in-core/contract-fixtures/central-organization-admin/`: five schema, fixture and negative triplets from codex-router `ea030e51350a457d061fa8b913f483ed0d289279`; `OrganizationAdminIntent.vectors.json` from `7fb2de88adf4751cd0ca3398a4b1d41d91342921`.
 
 ## Drizzle declaration diagnostics
 

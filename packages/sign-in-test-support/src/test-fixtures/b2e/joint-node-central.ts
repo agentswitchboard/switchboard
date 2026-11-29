@@ -2,6 +2,7 @@ import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import { epochMillisecondsSchema } from '@agent-collaboration/sign-in-core';
+import type { MachineLoginConfiguration } from '@agent-collaboration/sign-in-core/better-auth';
 import { z } from 'zod';
 
 import { requireJointLauncher } from '#sign-in-test-support/test-fixtures/b2e/joint-central-pins';
@@ -21,7 +22,11 @@ import {
 	controlledSignInClock,
 	controlledSignInIds,
 } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
-import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import {
+	personLinkAudienceFor,
+	startLocalAuthHarness,
+} from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import type { NodeCapabilityRecordingOption } from '#sign-in-test-support/test-fixtures/node-auth-proof-host';
 
 const launchedClockSchema = z.looseObject({
 	answer: z.literal('timeSet'),
@@ -36,11 +41,17 @@ export interface JointNodeFixture extends JointFixture {
 /**
  * Node sign-in against real Tokio central over the real 0600 link socket (B2e pairing 1).
  * The only hop between them is the test-only fault proxy, which passes bytes unchanged unless
- * a case arms a hold or a dropped reply.
+ * a case arms a hold or a dropped reply. Sign-in's listener forwards each person-link upgrade to
+ * the same socket (its `centralSocketPath`); the proxy pipes that upgrade's raw bytes through to
+ * central's private socket, which serves the person link there too.
  */
 export async function startJointNode(props: {
 	readonly artifactsDirectory: string;
 	readonly authenticatorClock: { readonly now: () => number };
+	/** Machine login for the deployment, as the harness takes it; omitted, it is off. */
+	readonly machineLogin?: Omit<MachineLoginConfiguration, 'linkUrlTemplate'>;
+	/** Test-only (V2): record every crypto, clock, ID and central call of the Node host. */
+	readonly nodeCapabilityRecording?: NodeCapabilityRecordingOption;
 }): Promise<JointNodeFixture> {
 	const artifacts = await requireJointLauncher(props.artifactsDirectory);
 	const root = await mkdtemp('/tmp/2026-11-b2e-central-');
@@ -57,6 +68,10 @@ export async function startJointNode(props: {
 		authenticatorClock: {
 			now: () => epochMillisecondsSchema.parse(props.authenticatorClock.now()),
 		},
+		...(props.machineLogin === undefined ? {} : { machineLogin: props.machineLogin }),
+		...(props.nodeCapabilityRecording === undefined
+			? {}
+			: { nodeCapabilityRecording: props.nodeCapabilityRecording }),
 		centralLink: async (issuer) => {
 			launch = async (centralRoot, fixedTimeMs) => {
 				const launched = await startTokioCentral({
@@ -66,6 +81,8 @@ export async function startJointNode(props: {
 					issuer,
 					audience: `${jointCentralPublicOrigin}/identity`,
 					adminAudience: `${jointCentralPublicOrigin}/admin`,
+					machineAudience: `${jointCentralPublicOrigin}/machine`,
+					personLinkAudience: personLinkAudienceFor(issuer),
 					publicOrigin: jointCentralPublicOrigin,
 					jwksUrl: `${issuer}/api/auth/jwks`,
 					serviceId,
@@ -139,7 +156,6 @@ export async function startJointNode(props: {
 			if (answer.answer !== 'timeSet')
 				throw new Error(`Central clock was not moved: ${answer.answer}`);
 			jointTimeMs = milliseconds;
-			harness.setCentralAdminTime(milliseconds);
 		},
 		async close(): Promise<void> {
 			try {

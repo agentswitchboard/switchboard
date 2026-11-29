@@ -40,7 +40,10 @@ export function createNodePersonLinkUpgrade(props: {
 	let state: PersonLinkUpgradeHopState = { kind: 'not-forwarded' };
 	return {
 		async forward(upstream: Request): Promise<Response> {
-			if (state.kind !== 'not-forwarded') throw new Error('One upgrade forwards once');
+			// A refused hop never touched the client socket, so the fleet-call retry after central's
+			// own 503 may forward this upgrade once more; a piped or pending one never forwards again.
+			if (state.kind !== 'not-forwarded' && state.kind !== 'refused')
+				throw new Error('A piped or pending upgrade forwards no more');
 			state = { kind: 'forwarding' };
 			const hop = await openCentralPersonLinkHop({
 				socketPath: props.centralSocketPath,

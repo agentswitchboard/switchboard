@@ -6,7 +6,7 @@ type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
 
 /**
  * D7 proof control on either proof host: while a barrier prefix is set, each proof drain, guard
- * run or relay holds its renewal send at the `hold` barrier `<prefix>:<organizationId>` and fires
+ * run or person-link upgrade holds its renewal send at the `hold` barrier `<prefix>:<organizationId>` and fires
  * its own request-local deadline only once released.
  */
 export async function setRenewalDeadlineBarrier(
@@ -52,9 +52,25 @@ export async function fireDeadlineAfterCentralHolds(
 }
 
 /**
- * WS7 R-retrysignal proof control: while set, an admin retry (the only admin send with a signal)
- * waits at `<prefix>:<organizationId>` and fires its own deadline once released. Setting it
- * clears earlier observations.
+ * Waits until the request is waiting at `<prefix>:<organizationId>`, then releases it: only now
+ * does that request's deadline fire. The caller has already seen central hold its send.
+ */
+export async function releaseDeadlineBarrier(
+	harness: Harness,
+	prefix: string,
+	organizationId: string,
+): Promise<void> {
+	const key = `${prefix}:${organizationId}`;
+	expect((await harness.auth(`/__auth-proof/hold/entered?key=${key}`)).status).toBe(200);
+	expect(
+		(await harness.auth(`/__auth-proof/hold/release?key=${key}`, { method: 'POST' })).status,
+	).toBe(200);
+}
+
+/**
+ * WS7 R-retrysignal proof control on the person link: while set, a person-link upgrade's retry
+ * (the guard run's second forward) waits at `<prefix>:<organizationId>` and fires the run's
+ * deadline once released. Setting it clears earlier observations.
  */
 export async function setRetryDeadlineBarrier(
 	harness: Harness,
@@ -68,21 +84,7 @@ export async function setRetryDeadlineBarrier(
 	expect(response.status).toBe(200);
 }
 
-/** Waits until central holds the retry and the request waits at its barrier, then releases it. */
-export async function fireRetryDeadlineAfterCentralHolds(
-	harness: Harness,
-	prefix: string,
-	organizationId: string,
-): Promise<void> {
-	await harness.centralProvisioning.waitForHeldAdmin();
-	const key = `${prefix}:${organizationId}`;
-	expect((await harness.auth(`/__auth-proof/hold/entered?key=${key}`)).status).toBe(200);
-	expect(
-		(await harness.auth(`/__auth-proof/hold/release?key=${key}`, { method: 'POST' })).status,
-	).toBe(200);
-}
-
-/** Each admin send the real client made while the retry barrier was set, and its signal. */
+/** Each forward of a person-link upgrade made while the retry barrier was set, and its signal. */
 export async function retrySignalObservations(harness: Harness): Promise<unknown> {
 	const response = await harness.auth('/__auth-proof/retry-signal');
 	expect(response.status).toBe(200);

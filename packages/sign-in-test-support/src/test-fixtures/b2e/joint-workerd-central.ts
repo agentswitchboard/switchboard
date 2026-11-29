@@ -2,7 +2,8 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { epochMillisecondsSchema } from '@agent-collaboration/sign-in-core';
-import { Response as WorkerResponse } from 'miniflare';
+import type { MachineLoginConfiguration } from '@agent-collaboration/sign-in-core/better-auth';
+import { fetch as workerFetch, Response as WorkerResponse } from 'miniflare';
 import { z } from 'zod';
 
 import {
@@ -25,7 +26,10 @@ import {
 	controlledSignInClock,
 	controlledSignInIds,
 } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
-import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import {
+	personLinkAudienceFor,
+	startLocalAuthHarness,
+} from '#sign-in-test-support/test-fixtures/local-auth-harness';
 
 /**
  * The canonical https JWKS URL central's Workers are configured with. Central's bridge fetches
@@ -96,13 +100,16 @@ async function startCentralBridge(props: {
 /**
  * workerd sign-in and real workerd central (B2e pairing 2). Sign-in runs in the harness's own
  * Miniflare; its CENTRAL binding is the fault hop, which forwards each request's bytes to
- * central's bridge gateway at `/private`. Central runs in its own pinned runtime, started by
+ * central's bridge gateway at `/private`. Its CENTRAL_LINK binding carries each person-link
+ * upgrade to the gateway's `/public`, central's own person-link ingress. Central runs in its own pinned runtime, started by
  * its own bridge; this fixture reads and moves it only through that bridge's controls.
  */
 export async function startJointWorkerd(props: {
 	readonly checkoutDirectory: string;
 	readonly node: string;
 	readonly authenticatorClock: { readonly now: () => number };
+	/** Machine login for the deployment, as the harness takes it; omitted, it is off. */
+	readonly machineLogin?: Omit<MachineLoginConfiguration, 'linkUrlTemplate'>;
 }): Promise<JointFixture> {
 	const checkout = await requireJointCentralCheckout({
 		directory: props.checkoutDirectory,
@@ -130,6 +137,7 @@ export async function startJointWorkerd(props: {
 			authenticatorClock: {
 				now: () => epochMillisecondsSchema.parse(props.authenticatorClock.now()),
 			},
+			...(props.machineLogin === undefined ? {} : { machineLogin: props.machineLogin }),
 			workerdCentral: async (issuer) => {
 				planPath = path.join(scratch, 'signin-plan.json');
 				await writeFile(
@@ -140,6 +148,8 @@ export async function startJointWorkerd(props: {
 							CENTRAL_SIGN_IN_AUDIENCE: `${jointCentralPublicOrigin}/identity`,
 							CENTRAL_SIGN_IN_JWKS_URL: signInKeysUrl,
 							CENTRAL_ADMIN_AUDIENCE: `${jointCentralPublicOrigin}/admin`,
+							CENTRAL_MACHINE_AUDIENCE: `${jointCentralPublicOrigin}/machine`,
+							CENTRAL_PERSON_LINK_AUDIENCE: personLinkAudienceFor(issuer),
 							CENTRAL_PUBLIC_ORIGIN: jointCentralPublicOrigin,
 							CENTRAL_SIGN_IN_SERVICE_ID: serviceId,
 							...accessPolicy,
@@ -166,6 +176,33 @@ export async function startJointWorkerd(props: {
 								status: reply.status,
 								headers: Object.fromEntries(reply.headers),
 							});
+						},
+					},
+					centralLinkBinding: {
+						type: 'fetcher',
+						handler: async (incoming): Promise<WorkerResponse> => {
+							const linkPath = new URL(incoming.url).pathname;
+							await control.beforePersonLink({
+								path: linkPath,
+								authorization: incoming.headers.get('authorization'),
+							});
+							// Central's bridge serves people at `/public/*`; its gateway replays the upgrade
+							// sign-in built to central's own CENTRAL_LINK. Miniflare's fetch carries the
+							// WebSocket, so central's 101 and every frame reach sign-in unchanged.
+							const reply = await workerFetch(`${current().readiness.origin}/public${linkPath}`, {
+								method: incoming.method,
+								headers: Object.fromEntries(incoming.headers),
+								redirect: 'manual',
+							});
+							if (reply.webSocket === null) {
+								// Central's refusal is its status alone. Its body is not read: Miniflare's
+								// unexpected-response body never ends, and reading it holds the binding.
+								void reply.body?.cancel().catch((): void => undefined);
+								return new WorkerResponse(null, { status: reply.status });
+							}
+							// Miniflare's loopback writes its own handshake for the socket it hands to workerd;
+							// central's handshake headers belong to the hop's own connection and stay there.
+							return new WorkerResponse(null, { status: 101, webSocket: reply.webSocket });
 						},
 					},
 				};
@@ -213,7 +250,6 @@ export async function startJointWorkerd(props: {
 			if (!answer.success || answer.data.setTimeMs !== milliseconds)
 				throw new Error('Central bridge clock was not moved');
 			jointTimeMs = milliseconds;
-			harness.setCentralAdminTime(milliseconds);
 		},
 		async close(): Promise<void> {
 			try {

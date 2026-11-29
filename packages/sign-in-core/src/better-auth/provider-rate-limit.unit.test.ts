@@ -30,10 +30,6 @@ it('always enables the native per-address memory limiter independently of produc
 		centralClient: {
 			readStatementDigest: async () => ({ kind: 'unavailable', reason: 'unavailable' }),
 			pushAuthorizationRevision: async () => ({ kind: 'unknown', reason: 'unavailable' }),
-			sendFleetAdminRequest: async () => ({
-				kind: 'unknown' as const,
-				reason: 'unavailable' as const,
-			}),
 			provisionOrganization: async () => ({ kind: 'unknown', reason: 'unavailable' }),
 		},
 		log: (): void => undefined,

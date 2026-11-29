@@ -20,6 +20,13 @@ export interface TokioCentralSettings {
 	readonly issuer: string;
 	readonly audience: string;
 	readonly adminAudience: string;
+	/** The audience of machine access tokens; the launcher requires it. */
+	readonly machineAudience: string;
+	/**
+	 * The audience of sign-in's person-link tokens. The launcher requires it and serves
+	 * `/v1/organizations/{organization}/person-link` on the same private socket.
+	 */
+	readonly personLinkAudience: string;
 	readonly publicOrigin: string;
 	readonly jwksUrl: string;
 	readonly serviceId: string;
@@ -51,6 +58,8 @@ export async function startTokioCentral(settings: TokioCentralSettings): Promise
 			['--issuer', settings.issuer],
 			['--audience', settings.audience],
 			['--admin-audience', settings.adminAudience],
+			['--machine-audience', settings.machineAudience],
+			['--person-link-audience', settings.personLinkAudience],
 			['--public-origin', settings.publicOrigin],
 			['--jwks-url', settings.jwksUrl],
 			['--service-id', settings.serviceId],

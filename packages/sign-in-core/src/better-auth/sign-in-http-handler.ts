@@ -243,6 +243,7 @@ export function createSignInHttpHandler(
 						authority: { kind: 'public' },
 					}),
 					forward: edge.forwardPersonLink,
+					runFleetCall,
 				});
 			if (url.pathname === organizationAdminPagePath)
 				return await respondToOrganizationAdmin(request, state);

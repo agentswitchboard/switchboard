@@ -14,7 +14,7 @@ export const machineRouteGroups: readonly ReachableRouteGroup[] = [
 		disclosure:
 			'An authorized machine gets its link. A known ended enrollment receives a terminal close.',
 		permittedRefusalEffects: ['none'],
-		evidence: 'worker-machine-link.ts; b3-central-join.host.e2e.test.ts',
+		evidence: 'worker-machine-link.ts; machine-enrollment-revocation.host.e2e.test.ts',
 	},
 	{
 		method: 'GET',

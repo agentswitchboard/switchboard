@@ -38,12 +38,16 @@ export interface PersonLinkRefusal {
 	readonly reason: PersonLinkRefusalReason;
 }
 
-/** The route's whole outcome: forward the upgrade with this token, or refuse it. */
+/**
+ * The decision's whole outcome: the caller may have a person-link token with these claims for
+ * this organization, or the upgrade is refused. Signing and forwarding come after the
+ * organization's fleet-call guard (person-link-guarded-forward.ts), never here.
+ */
 export type PersonLinkRouteOutcome =
 	| {
-			readonly kind: 'forward';
+			readonly kind: 'authorized';
 			readonly organizationId: OrganizationId;
-			readonly token: string;
+			readonly claims: PersonLinkTokenClaims;
 	  }
 	| PersonLinkRefusal;
 
@@ -74,7 +78,6 @@ export interface PersonLinkRoutePorts {
 		caller: PersonLinkCaller,
 		organizationId: OrganizationId,
 	) => Promise<SignInStoreResult<PersonFleetAuthorizationSnapshot | null>>;
-	readonly signToken: (claims: PersonLinkTokenClaims) => Promise<PersonLinkSigning>;
 	/** The loaded role mapping, as the person-fleet issuance receives it. */
 	readonly permissionsForRole: (role: string) => readonly FleetPermission[] | null;
 	readonly clock: SignInClock;
@@ -91,8 +94,8 @@ export interface PersonLinkUpgradeRequest {
 /**
  * Decides one person-link upgrade. Sign-in authenticates the caller (a session cookie with the
  * exact issuer Origin, or a person-fleet token with its DPoP proof; never both), reads the
- * membership live, and mints the short person-link token. It knows no operation and never sees a
- * frame. Returns a result; it never throws for a refusal.
+ * membership live, and decides the short person-link token's claims. It knows no operation and
+ * never sees a frame. Returns a result; it never throws for a refusal.
  */
 export async function decidePersonLinkRoute(props: {
 	readonly request: PersonLinkUpgradeRequest;
@@ -103,23 +106,24 @@ export async function decidePersonLinkRoute(props: {
 	readonly ports: PersonLinkRoutePorts;
 }): Promise<PersonLinkRouteOutcome> {
 	const { request, configuration, ports } = props;
-	if (request.method !== 'GET') return refuse(405, 'method-not-allowed');
+	if (request.method !== 'GET') return personLinkRefusal(405, 'method-not-allowed');
 	if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket')
-		return refuse(405, 'websocket-upgrade-required');
+		return personLinkRefusal(405, 'websocket-upgrade-required');
 	// Off until the audience is configured, as central treats it: nothing is read, verified or minted.
 	const audience = configuration.centralPersonLinkAudience;
-	if (audience === undefined) return refuse(503, 'person-link-not-configured');
+	if (audience === undefined) return personLinkRefusal(503, 'person-link-not-configured');
 	const authentication = await authenticate({ request, issuer: configuration.issuer, ports });
 	if (authentication.kind !== 'authenticated') return authentication;
 	const organization = organizationIdSchema.safeParse(
 		request.pathname.slice(personLinkPathPrefix.length),
 	);
-	if (!organization.success) return refuse(403, 'organization-refused');
+	if (!organization.success) return personLinkRefusal(403, 'organization-refused');
 	const organizationId = organization.data;
 	// S is sampled before the read is dispatched, as the person-fleet issuance requires.
 	const snapshotAt = ports.clock.now();
 	const snapshot = await ports.readAuthorizationSnapshot(authentication.caller, organizationId);
-	if (snapshot.kind === 'store-unavailable') return refuse(503, 'authorization-unavailable');
+	if (snapshot.kind === 'store-unavailable')
+		return personLinkRefusal(503, 'authorization-unavailable');
 	const decision = decidePersonLinkClaims({
 		issuance: {
 			snapshot: snapshot.value,
@@ -135,9 +139,7 @@ export async function decidePersonLinkRoute(props: {
 		tokenId: ports.ids.nextId(),
 	});
 	if (decision.kind === 'refused') return refusalForClaims(decision.reason);
-	const signed = await ports.signToken(decision.claims);
-	if (signed.kind === 'unavailable') return refuse(503, 'signing-unavailable');
-	return { kind: 'forward', organizationId, token: signed.token };
+	return { kind: 'authorized', organizationId, claims: decision.claims };
 }
 
 async function authenticate(props: {
@@ -150,23 +152,24 @@ async function authenticate(props: {
 	const { headers } = props.request;
 	const browser = headers.has('cookie');
 	const cli = headers.has('authorization') || headers.has('dpop');
-	if (browser && cli) return refuse(401, 'credential-ambiguous');
-	if (!browser && !cli) return refuse(401, 'credential-missing');
+	if (browser && cli) return personLinkRefusal(401, 'credential-ambiguous');
+	if (!browser && !cli) return personLinkRefusal(401, 'credential-missing');
 	let authentication: PersonLinkAuthentication;
 	if (browser) {
 		// The browser path is the issuer's own pages: any other Origin, or none, is refused.
 		if (headers.get('origin') !== new URL(props.issuer).origin)
-			return refuse(403, 'origin-refused');
+			return personLinkRefusal(403, 'origin-refused');
 		authentication = await props.ports.authenticateBrowserSession();
-		if (authentication.kind === 'refused') return refuse(401, 'session-required');
+		if (authentication.kind === 'refused') return personLinkRefusal(401, 'session-required');
 	} else {
 		const accessToken = /^DPoP ([^\s]+)$/u.exec(headers.get('authorization') ?? '')?.[1];
 		const proof = headers.get('dpop');
-		if (accessToken === undefined || proof === null) return refuse(401, 'proof-refused');
+		if (accessToken === undefined || proof === null) return personLinkRefusal(401, 'proof-refused');
 		authentication = await props.ports.authenticateCliCredential({ accessToken, proof });
-		if (authentication.kind === 'refused') return refuse(401, 'proof-refused');
+		if (authentication.kind === 'refused') return personLinkRefusal(401, 'proof-refused');
 	}
-	if (authentication.kind === 'unavailable') return refuse(503, 'authorization-unavailable');
+	if (authentication.kind === 'unavailable')
+		return personLinkRefusal(503, 'authorization-unavailable');
 	return authentication;
 }
 
@@ -175,25 +178,26 @@ function refusalForClaims(reason: PersonLinkClaimsRefusal): PersonLinkRefusal {
 	switch (reason) {
 		case 'no-session':
 		case 'session-expired':
-			return refuse(401, 'session-required');
+			return personLinkRefusal(401, 'session-required');
 		case 'no-organization':
 		case 'no-membership':
 		case 'subject-missing':
 		case 'subject-inactive':
 		case 'organization-fence-missing':
 		case 'organization-inactive':
-			return refuse(403, 'organization-refused');
+			return personLinkRefusal(403, 'organization-refused');
 		case 'policy-mismatch':
 		case 'unknown-role':
 		case 'invalid-window':
 		case 'invalid-claims':
-			return refuse(503, 'authorization-unavailable');
+			return personLinkRefusal(503, 'authorization-unavailable');
 		default:
 			return reason satisfies never;
 	}
 }
 
-function refuse(
+/** A refusal of one person-link upgrade, with the status the route answers. */
+export function personLinkRefusal(
 	status: PersonLinkRefusal['status'],
 	reason: PersonLinkRefusalReason,
 ): PersonLinkRefusal {

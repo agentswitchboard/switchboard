@@ -1,6 +1,6 @@
 import {
-	createFleetAdminProofKey,
-	fleetAdminProofKeyThumbprint,
+	createPersonProofKey,
+	personProofKeyThumbprint,
 	type PersonLinkSocketEvent,
 } from '@agent-collaboration/sign-in-core';
 import { expect, it } from 'vitest';
@@ -68,10 +68,10 @@ async function scenario(links: readonly LinkScript[]): Promise<{
 	readonly store: ReturnType<typeof createMemoryProofKeyStore>;
 	readonly session: {
 		readonly accessToken: string;
-		readonly key: Awaited<ReturnType<typeof createFleetAdminProofKey>>;
+		readonly key: Awaited<ReturnType<typeof createPersonProofKey>>;
 	};
 }> {
-	const key = await createFleetAdminProofKey(globalThis.crypto);
+	const key = await createPersonProofKey(globalThis.crypto);
 	const store = createMemoryProofKeyStore(globalThis.crypto);
 	await store.save({ key, refreshToken: 'refresh-1' });
 	const opened: OpenedLink[] = [];
@@ -102,7 +102,7 @@ async function scenario(links: readonly LinkScript[]): Promise<{
 			const thumbprint =
 				jwk === undefined
 					? ''
-					: await fleetAdminProofKeyThumbprint(globalThis.crypto, {
+					: await personProofKeyThumbprint(globalThis.crypto, {
 							privateKey: key.privateKey,
 							publicJwk: jwk as typeof key.publicJwk,
 						});

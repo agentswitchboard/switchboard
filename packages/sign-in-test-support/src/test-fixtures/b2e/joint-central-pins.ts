@@ -7,14 +7,14 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 
 /**
- * The central build B2e runs against provides signed workspace setup, unique names,
- * stored stamp facts, a test-only launcher and workerd bridge controls. Each artifact
- * is pinned by SHA-256 and built from the commit below using its Cargo and worker-build
- * recipes. A run refuses other bytes, so its receipt identifies the build exercised.
+ * The central build B2e runs against serves people only over the person link (its signed admin
+ * routes are gone), stores stamp facts, and provides a test-only launcher and workerd bridge
+ * controls. Each artifact is pinned by SHA-256 and built from the commit below using its Cargo
+ * and worker-build recipes. A run refuses other bytes, so its receipt identifies the build exercised.
  */
 export const jointCentralPin = {
-	commit: 'ea030e51350a457d061fa8b913f483ed0d289279',
-	branch: 'main',
+	commit: 'af284cd4d387120127574be389dfc88f2ca00cfe',
+	branch: 'feat/m1-people-without-relay-step2',
 	native: {
 		/** `cargo build --locked -p codex-router-debug-hosts --features signin-test-support`. */
 		launcher: {
@@ -23,7 +23,7 @@ export const jointCentralPin = {
 				// Built with the locked Cargo recipe above, then signed for direct execution
 				// using codex-router/scripts/cargo_debug_signing_runner.sh --sign-only.
 				signedForDirectExecution:
-					'9c2629e04441639f0682b85b339ef77d1524315b01fb91cc3dc78680c229ff5c',
+					'e7da446f434c6bef1ccd5aaf6906173a31d10a1601698b612339aea1600bcd80',
 			},
 		},
 	},
@@ -32,24 +32,24 @@ export const jointCentralPin = {
 		bundles: {
 			centralScript: {
 				file: 'crates/collaboration-central-cloudflare/build-test-support/index.js',
-				sha256: '8495325fc1a005a3359b00bc00eadfc2560b59faa78fdd743e0523ff365960e9',
+				sha256: 'f5fb972bd53b8f47a87de8a214f970f667d423e81854b32727ca3102af56ec0a',
 			},
 			centralWasm: {
 				file: 'crates/collaboration-central-cloudflare/build-test-support/index_bg.wasm',
-				sha256: '5ccf4aac2ba9c7d035e8e504ac598b8bb8c5f3a7aa8e159e103e72a11933d107',
+				sha256: 'df18555419fc9a2ec0f92dab9ace89de303905acc2ff363ef56bb25c1a82264b',
 			},
 			linkScript: {
 				file: 'crates/collaboration-central-cloudflare/build-link-test-support/index.js',
-				sha256: 'd3b75e3235f6559b1523acd5d320b236c3ea7641fd70cd0536d6e79a3cfe20dd',
+				sha256: '0ca7eb8c9ffd399b59cf0293e3d2ade374cef2b7ef6932dcba2855efd2881c8a',
 			},
 			linkWasm: {
 				file: 'crates/collaboration-central-cloudflare/build-link-test-support/index_bg.wasm',
-				sha256: 'ec2708c78aa7e3d255b3ca1a2bd52038241620da0fafdc948949a398edeebc19',
+				sha256: '29c73fd84929a81f42d2483b2b9527583777c7ea127fdf9ac7c51f5375ceba4d',
 			},
 		},
 		/** Central's own bridge at the pinned commit; it starts `verification/targets/workerd-storage.ts`. */
 		bridge: 'crates/collaboration-central-cloudflare/tests/support/workerd-bridge.mts',
-		lockfileSha256: '0a356aa06637db007f10197c7cc4e42f30c3fa2cc2b4e55a4419d2d0812000de',
+		lockfileSha256: '5bc5e33dba27a2df56e737cf8a7626dc21ddea7f19976523f94f0c4fdb59fc55',
 		miniflareVersion: '5.20261012.0-beta',
 		workerdVersion: '1.20261012.1',
 		/** `verification/package.json` engines. */

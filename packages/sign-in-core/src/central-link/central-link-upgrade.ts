@@ -22,6 +22,8 @@ export function centralLinkUpgradeRequest(props: {
 	readonly organizationId: string;
 	readonly authorization: string;
 	readonly handshake: Headers;
+	/** Aborts the upgrade on the link; a fleet-call retry carries its run's deadline here. */
+	readonly signal?: AbortSignal | null;
 }): Request {
 	const headers = new Headers({
 		connection: 'Upgrade',
@@ -37,6 +39,7 @@ export function centralLinkUpgradeRequest(props: {
 		{
 			headers,
 			redirect: 'manual',
+			...(props.signal === undefined || props.signal === null ? {} : { signal: props.signal }),
 		},
 	);
 }

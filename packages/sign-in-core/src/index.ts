@@ -54,13 +54,11 @@ export type {
 	SynchronizationStatus,
 	PendingAuthorizationRevisions,
 } from '#sign-in-core/storage/authorization-revision-delivery-store';
-export * from '#sign-in-core/central-link/fleet-admin-client';
-export * from '#sign-in-core/central-link/fleet-admin-proof';
 export * from '#sign-in-core/organizations/fleet-admin-create-words';
 export * from '#sign-in-core/person-link/person-link-calls';
 export * from '#sign-in-core/person-link/person-link-upgrade-proof';
+export * from '#sign-in-core/person-link/person-proof-key';
 export { personLinkPathPrefix } from '#sign-in-core/person-link/person-link-route';
-export * from '#sign-in-core/organizations/fleet-admin-operation';
 export {
 	personFleetTokenBindingSchema,
 	type PersonFleetTokenClaims,

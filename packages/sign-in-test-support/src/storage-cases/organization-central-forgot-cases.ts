@@ -7,7 +7,6 @@ import {
 	readOrganizationStatementFacts,
 	type AuthorizationRevisionPush,
 	type AuthorizationRevisionPushAnswer,
-	type FleetAdminAnswer,
 	type OrganizationId,
 } from '@agent-collaboration/sign-in-core';
 import {
@@ -25,6 +24,20 @@ import type { StorageCaseDefinition } from '#sign-in-test-support/storage-cases/
 import { resetStorageCase } from '#sign-in-test-support/storage-cases/storage-case-utilities';
 import { storageProviderProperties } from '#sign-in-test-support/storage-cases/storage-provider-fixture';
 import { createManualDeadlines } from '#sign-in-test-support/test-fixtures/manual-deadlines';
+
+/**
+ * What one guarded call answered in this model. The guard runner treats a call's answer as
+ * opaque; this model's call answers with records, an admission refusal, a bare 503 or nothing.
+ */
+type GuardedCallAnswer =
+	| {
+			readonly kind: 'answered';
+			readonly result:
+				| { readonly result: 'records'; readonly records: readonly never[] }
+				| { readonly result: 'refused'; readonly reason: 'authorizationSyncRequired' };
+	  }
+	| { readonly kind: 'answered-unavailable' }
+	| { readonly kind: 'unknown'; readonly reason: 'unavailable' | 'timeout' };
 
 /** `hold`: received and recorded, then never answered, whatever its abort (an admin call only). */
 type LinkMode = 'decide' | 'answer-503' | 'transport-failure' | 'hold';
@@ -72,7 +85,7 @@ function createAdmittingCentral(): {
 		readonly personId: string;
 		readonly organizationRevision: number;
 		readonly personRevision: number;
-	}) => Promise<FleetAdminAnswer>;
+	}) => Promise<GuardedCallAnswer>;
 	readonly push: (push: AuthorizationRevisionPush) => Promise<AuthorizationRevisionPushAnswer>;
 	readonly readStatementDigest: ReturnType<
 		typeof createCentralStampModel
@@ -160,7 +173,7 @@ function createAdmittingCentral(): {
 				adminHoldHook?.();
 				return new Promise<never>((): void => undefined);
 			}
-			const answer: FleetAdminAnswer =
+			const answer: GuardedCallAnswer =
 				mode === 'transport-failure'
 					? { kind: 'unknown', reason: 'unavailable' }
 					: mode === 'answer-503' || unstamped(props.organizationId)
@@ -323,7 +336,7 @@ async function steadyOrganization(
 		starts: manual.starts,
 		fire: manual.fire,
 		async run() {
-			const outcome = await runner<FleetAdminAnswer>({
+			const outcome = await runner<GuardedCallAnswer>({
 				organizationId,
 				send: async () =>
 					central.admin({
@@ -347,7 +360,7 @@ async function steadyOrganization(
 	};
 }
 
-function describeAnswer(answer: FleetAdminAnswer): string {
+function describeAnswer(answer: GuardedCallAnswer): string {
 	if (answer.kind === 'answered')
 		return answer.result.result === 'refused'
 			? `refused:${answer.result.reason}`

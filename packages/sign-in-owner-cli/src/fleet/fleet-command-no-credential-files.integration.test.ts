@@ -3,7 +3,7 @@ import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { fleetAdminProofKeyThumbprint } from '@agent-collaboration/sign-in-core';
+import { personProofKeyThumbprint } from '@agent-collaboration/sign-in-core';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import {
@@ -110,7 +110,7 @@ function fakeServices(): FleetCliIo {
 						'utf8',
 					),
 				);
-				const thumbprint = await fleetAdminProofKeyThumbprint(globalThis.crypto, {
+				const thumbprint = await personProofKeyThumbprint(globalThis.crypto, {
 					privateKey: undefined as never,
 					publicJwk: header.jwk,
 				});

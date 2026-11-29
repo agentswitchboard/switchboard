@@ -1,40 +1,42 @@
 import type {
-	OrganizationAdminResult_Serialize,
-	OrganizationChangeRecord,
-	WorkspaceView_Serialize,
+	DeviceLoginDecision,
+	DeviceLoginRefusal,
 } from '#sign-in-core/central-link/generated/central-sign-in.gen';
 import type { AssertWireType, WireTypesEqual } from '#sign-in-core/central-link/wire-type-equality';
 
-type Applied = Extract<OrganizationAdminResult_Serialize, { result: 'applied' }>;
-type Records = Extract<OrganizationAdminResult_Serialize, { result: 'records' }>;
-type Allowance = Extract<OrganizationChangeRecord, { kind: 'machineAllowanceChanged' }>;
-type Targeted = Exclude<OrganizationChangeRecord, Allowance>;
+type Approved = Extract<DeviceLoginDecision, { result: 'approved' }>;
+type Refused = Extract<DeviceLoginDecision, { result: 'refused' }>;
+type ApprovedFacts = Omit<Approved, 'result'>;
 
-type EquivalentWorkspace = { result: 'applied' } & { workspace: WorkspaceView_Serialize };
-type OptionalTopLevel = Applied & { note?: string };
-type OptionalNested = { result: 'applied'; workspace: WorkspaceView_Serialize & { note?: string } };
-type OptionalUnionArm = {
-	result: 'records';
-	records: (Targeted | (Allowance & { note?: string }))[];
+type EquivalentApproved = { result: 'approved' } & ApprovedFacts;
+type OptionalTopLevel = Approved & { note?: string };
+type OptionalNested = {
+	result: 'refused';
+	reason:
+		| Exclude<DeviceLoginRefusal, { kind: 'secondFactorRequired' }>
+		| { kind: 'secondFactorRequired'; withinSeconds: number; note?: string };
 };
-type OptionalWorkspace = { result: 'applied'; workspace?: WorkspaceView_Serialize };
-type ActiveOnly = WorkspaceView_Serialize & { state: 'active' };
-type ExtraTopLevelMatches = WireTypesEqual<Applied, OptionalTopLevel>;
-type ExtraNestedMatches = WireTypesEqual<Applied, OptionalNested>;
-type ExtraUnionArmMatches = WireTypesEqual<Records, OptionalUnionArm>;
-type OptionalWorkspaceMatches = WireTypesEqual<Applied, OptionalWorkspace>;
-type ActiveOnlyMatches = WireTypesEqual<WorkspaceView_Serialize, ActiveOnly>;
+type OptionalUnionArm = (Approved & { note?: string }) | Refused;
+type OptionalEnrollment = { result: 'approved' } & Omit<ApprovedFacts, 'enrollmentId'> & {
+		enrollmentId?: Approved['enrollmentId'];
+	};
+type NotPermittedOnly = Extract<DeviceLoginRefusal, { kind: 'notPermitted' }>;
+type ExtraTopLevelMatches = WireTypesEqual<Approved, OptionalTopLevel>;
+type ExtraNestedMatches = WireTypesEqual<Refused, OptionalNested>;
+type ExtraUnionArmMatches = WireTypesEqual<DeviceLoginDecision, OptionalUnionArm>;
+type OptionalEnrollmentMatches = WireTypesEqual<Approved, OptionalEnrollment>;
+type NotPermittedOnlyMatches = WireTypesEqual<DeviceLoginRefusal, NotPermittedOnly>;
 
 export type WireEqualityControls = [
-	AssertWireType<WireTypesEqual<Applied, EquivalentWorkspace>>,
+	AssertWireType<WireTypesEqual<Approved, EquivalentApproved>>,
 	// @ts-expect-error An optional top-level field changes the exact keys.
 	AssertWireType<ExtraTopLevelMatches>,
-	// @ts-expect-error An optional workspace field changes the nested keys.
+	// @ts-expect-error An optional field in a nested refusal changes the nested keys.
 	AssertWireType<ExtraNestedMatches>,
-	// @ts-expect-error An optional field in one record arm changes the enclosing union.
+	// @ts-expect-error An optional field in one decision arm changes the enclosing union.
 	AssertWireType<ExtraUnionArmMatches>,
-	// @ts-expect-error The producer workspace is required.
-	AssertWireType<OptionalWorkspaceMatches>,
-	// @ts-expect-error The producer accepts more than the active workspace state.
-	AssertWireType<ActiveOnlyMatches>,
+	// @ts-expect-error The producer's enrollment ID is required.
+	AssertWireType<OptionalEnrollmentMatches>,
+	// @ts-expect-error The producer refuses for more than one reason.
+	AssertWireType<NotPermittedOnlyMatches>,
 ];

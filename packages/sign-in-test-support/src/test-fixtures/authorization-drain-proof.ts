@@ -1,11 +1,7 @@
-import {
-	createFleetAdminLinkClient,
-	fleetAdminRoutePaths,
-	runAuthorizationRevisionDrain,
-	type CentralTransport,
-} from '@agent-collaboration/sign-in-core';
+import { runAuthorizationRevisionDrain } from '@agent-collaboration/sign-in-core';
 import {
 	createOrganizationFleetCallGuard,
+	type PersonLinkForwarder,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { z } from 'zod';
@@ -31,21 +27,21 @@ const synchronizationScopeSchema = z.discriminatedUnion('kind', [
  */
 let renewalDeadlineBarrier: string | null = null;
 /**
- * WS7 R-retrysignal proof mode. With this prefix set, the admin client is the production client
- * over an observing transport. The second admin request of one sign-in request (the retry after a
- * recovery) goes out over the real link, waits at the `hold` barrier `<prefix>:<organizationId>`,
- * then fires that request's deadline whether or not the request carries a signal. What the
- * transport received is kept as plain data, readable across requests.
+ * WS7 R-retrysignal proof mode, on the person link. With this prefix set, a person-link upgrade's
+ * forwarder is the host's own over an observing wrapper: the first forward passes through; the
+ * second (the guard run's retry after a recovery) goes out to the link, then waits at the `hold`
+ * barrier `<prefix>:<organizationId>` and fires the run's deadline once released. Each forward's
+ * signal state is kept as plain data, readable across requests.
  */
 let retryDeadlineBarrier: string | null = null;
 const retryTransportObservations: {
 	readonly first: string;
 	readonly retry: string;
-	readonly sameBody: boolean;
+	readonly samePath: boolean;
 }[] = [];
 
-/** Whether proof requests now hold a renewal send or an admin retry at a barrier. */
-export function proofRenewalDeadlineActive(): boolean {
+/** Whether a person-link upgrade must run under the proof's own deadline source now. */
+export function proofPersonLinkDeadlinesActive(): boolean {
 	return renewalDeadlineBarrier !== null || retryDeadlineBarrier !== null;
 }
 
@@ -55,41 +51,47 @@ function signalState(signal: AbortSignal): string {
 	return `aborted:${reason instanceof Error ? reason.name : 'unnamed'}`;
 }
 
-const adminRoutePaths = new Set<string>(Object.values(fleetAdminRoutePaths));
-
-function bodyOrganizationId(body: Uint8Array): string {
-	const parsed = z
-		.looseObject({ organizationId: z.string() })
-		.safeParse(JSON.parse(new TextDecoder().decode(body)));
-	return parsed.success ? parsed.data.organizationId : '';
+function linkOrganizationId(upstream: Request): string {
+	return /\/v1\/organizations\/([^/]+)\//u.exec(new URL(upstream.url).pathname)?.[1] ?? '';
 }
 
 /**
- * The link as the production admin client reaches it: the first admin request passes through;
- * the second waits for `onRetry` (the barrier, then the deadline) while central holds it, and
- * both requests' signals and bytes are then recorded.
+ * One person-link upgrade under the proof's deadline modes: the production configuration with a
+ * request-local deadline source (and the D7 renewal barrier, if set), and the host's forwarder
+ * (observed, with its retry held at the R-retrysignal barrier, if set). Without either mode both
+ * are returned unchanged.
  */
-function observingAdminTransport(
-	transport: CentralTransport,
-	onRetry: (organizationId: string) => Promise<void>,
-): CentralTransport {
-	let first: { readonly request: Request; readonly body: Uint8Array } | null = null;
+export function withProofPersonLinkDeadlines(props: {
+	readonly production: SignInHttpConfiguration;
+	readonly arriveAtBarrier: (key: string, event: unknown) => Promise<void>;
+	readonly forward: PersonLinkForwarder;
+}): { readonly configuration: SignInHttpConfiguration; readonly forward: PersonLinkForwarder } {
+	const retryPrefix = retryDeadlineBarrier;
+	if (!proofPersonLinkDeadlinesActive())
+		return { configuration: props.production, forward: props.forward };
+	const deadlines = createManualDeadlines();
+	const configuration = withProofDeadlines(props.production, props.arriveAtBarrier, deadlines);
+	if (retryPrefix === null) return { configuration, forward: props.forward };
+	let first: Request | null = null;
 	return {
-		async fetch(request): Promise<Response> {
-			if (!adminRoutePaths.has(new URL(request.url).pathname)) return transport.fetch(request);
-			const body = new Uint8Array(await request.clone().arrayBuffer());
+		configuration,
+		async forward(upstream): Promise<Response> {
 			if (first === null) {
-				first = { request, body };
-				return transport.fetch(request);
+				first = upstream;
+				return props.forward(upstream);
 			}
-			const reply = transport.fetch(request);
-			await onRetry(bodyOrganizationId(body));
+			const firstSent = first;
+			const reply = props.forward(upstream);
+			// The retry's own outcome is the run's to read; an abort here must not go unhandled.
+			reply.catch((): void => undefined);
+			await props.arriveAtBarrier(`${retryPrefix}:${linkOrganizationId(upstream)}`, {
+				point: 'retry-in-flight',
+			});
+			deadlines.fire();
 			retryTransportObservations.push({
-				first: signalState(first.request.signal),
-				retry: signalState(request.signal),
-				sameBody:
-					first.body.length === body.length &&
-					first.body.every((byte, index) => byte === body[index]),
+				first: signalState(firstSent.signal),
+				retry: signalState(upstream.signal),
+				samePath: new URL(firstSent.url).pathname === new URL(upstream.url).pathname,
 			});
 			return reply;
 		},
@@ -104,25 +106,20 @@ function observingAdminTransport(
 export function withProofRenewalDeadline(
 	production: SignInHttpConfiguration,
 	arriveAtBarrier: (key: string, event: unknown) => Promise<void>,
-	/** The host's own link transport, under the production admin client (R-retrysignal). */
-	transport?: CentralTransport,
+): SignInHttpConfiguration {
+	if (renewalDeadlineBarrier === null) return production;
+	return withProofDeadlines(production, arriveAtBarrier, createManualDeadlines());
+}
+
+function withProofDeadlines(
+	production: SignInHttpConfiguration,
+	arriveAtBarrier: (key: string, event: unknown) => Promise<void>,
+	deadlines: ReturnType<typeof createManualDeadlines>,
 ): SignInHttpConfiguration {
 	const barrierPrefix = renewalDeadlineBarrier;
-	const retryPrefix = retryDeadlineBarrier;
-	if (barrierPrefix === null && retryPrefix === null) return production;
-	const deadlines = createManualDeadlines();
 	const centralClient = production.platform.centralClient;
-	const observedAdmin =
-		retryPrefix === null || transport === undefined
-			? null
-			: createFleetAdminLinkClient(
-					observingAdminTransport(transport, async (organizationId) => {
-						await arriveAtBarrier(`${retryPrefix}:${organizationId}`, {
-							point: 'retry-in-flight',
-						});
-						deadlines.fire();
-					}),
-				);
+	if (barrierPrefix === null)
+		return { ...production, platform: { ...production.platform, deadlines: deadlines.deadlines } };
 	return {
 		...production,
 		platform: {
@@ -131,23 +128,14 @@ export function withProofRenewalDeadline(
 			centralClient: {
 				...centralClient,
 				// The production client sends; the deadline fires once the test releases the barrier.
-				...(barrierPrefix === null
-					? {}
-					: {
-							provisionOrganization: async (input) => {
-								const answer = centralClient.provisionOrganization(input);
-								await arriveAtBarrier(`${barrierPrefix}:${input.organizationId}`, {
-									point: 'renewal-in-flight',
-								});
-								deadlines.fire();
-								return answer;
-							},
-						}),
-				...(observedAdmin === null
-					? {}
-					: {
-							sendFleetAdminRequest: observedAdmin.sendFleetAdminRequest,
-						}),
+				provisionOrganization: async (input) => {
+					const answer = centralClient.provisionOrganization(input);
+					await arriveAtBarrier(`${barrierPrefix}:${input.organizationId}`, {
+						point: 'renewal-in-flight',
+					});
+					deadlines.fire();
+					return answer;
+				},
 			},
 		},
 	};

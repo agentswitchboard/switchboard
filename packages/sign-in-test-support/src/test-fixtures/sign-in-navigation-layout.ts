@@ -373,11 +373,17 @@ export async function observeNavigationComposition(browser: NavigationBrowser): 
 	expect(await sheet.getAttribute('data-mobile')).toBe('true');
 }
 
-export async function observeLegacyOrganizationAdmin(browser: NavigationBrowser): Promise<void> {
+/**
+ * The menu opens the organization admin page and its island asks central over the person link
+ * from the page itself. This harness serves no central person link (the organization-admin B2e
+ * journey proves creates against real central), so the island says it has no change records.
+ */
+export async function observeOrganizationAdminFromMenu(browser: NavigationBrowser): Promise<void> {
 	const { proof, harness, organization } = browser;
 	await bootstrapNavigationAdmin(browser);
 	await visitNavigation(browser, '/me');
 	await proof.page.locator('[data-slot="dropdown-menu-trigger"]').click();
+	const link = proof.page.waitForEvent('websocket');
 	const adminPage = await proof.responseTo('/organization-admin', () =>
 		proof.afterNavigation('/organization-admin', () =>
 			proof.page.getByRole('menuitem', { name: 'Organization admin' }).click(),
@@ -385,21 +391,11 @@ export async function observeLegacyOrganizationAdmin(browser: NavigationBrowser)
 	);
 	expect(adminPage.response.status).toBe(200);
 	await proof.page.getByRole('heading', { name: 'Create a workspace' }).waitFor();
-	const name = 'Workspace created from Phase 1';
-	await proof.page.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
-	await proof.page.getByRole('button', { name: 'Create workspace', exact: true }).click();
-	await proof.page.locator('#workspaces').getByText(name, { exact: false }).waitFor();
-	await proof.page
-		.locator('#change-records')
-		.getByText('workspaceCreated', { exact: false })
-		.waitFor();
-	const answered = harness.centralAdmin.arrivals.filter(
-		(arrival) => arrival.organizationId === organization.id && arrival.outcome.kind === 'answered',
-	);
-	expect(new Set(answered.map((arrival) => arrival.route))).toEqual(
-		new Set(['CreateWorkspace', 'WorkspaceLookup', 'ReadChangeRecords']),
-	);
-	expect(
-		harness.centralAdmin.workspaces.filter((workspace) => workspace.name === name),
-	).toHaveLength(1);
+	const linkAddress = new URL((await link).url());
+	expect([linkAddress.protocol, linkAddress.host, linkAddress.pathname]).toEqual([
+		'ws:',
+		new URL(harness.issuer).host,
+		`/api/fleet/person-link/${organization.id}`,
+	]);
+	await proof.page.locator('#status').getByText('Change records are unavailable.').waitFor();
 }

@@ -1,10 +1,15 @@
+import { request as sendHttpRequest, type IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
+
 import {
 	organizationAuthorizationRevisions,
 	verification,
+	callPersonLink,
+	signPersonLinkUpgradeProof as signCorePersonLinkUpgradeProof,
 } from '@agent-collaboration/sign-in-core';
-import { createSignInHttpHandler } from '@agent-collaboration/sign-in-core/better-auth';
 import {
 	createMemoryProofKeyStore,
+	openNodePersonLink,
 	refreshFleetCli,
 	signInFleetCli,
 	type FleetCliSession,
@@ -18,6 +23,8 @@ import {
 	otherOrigin,
 	personLinkFamily,
 } from '#sign-in-test-support/fuzz/request-families/person-link';
+import { useCentralProcessTeardown } from '#sign-in-test-support/test-fixtures/b2e/central-control-process';
+import { jointSelected } from '#sign-in-test-support/test-fixtures/b2e/joint-selection';
 import {
 	checkPersonLinkArrival,
 	personLinkArrivals,
@@ -30,6 +37,7 @@ import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/co
 import {
 	publicKeys,
 	setupFleetCli,
+	setupJointFleetCli,
 	type FleetFixture,
 } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
 import {
@@ -39,8 +47,8 @@ import {
 import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
 useControlledSignInClock();
+useCentralProcessTeardown();
 
-const personLinkAudience = 'https://central.example.invalid/person-link';
 const upgrade = {
 	connection: 'Upgrade',
 	upgrade: 'websocket',
@@ -76,12 +84,51 @@ function nextFrame(socket: WorkerWebSocket): Promise<string> {
 	});
 }
 
+/** A refused upgrade as a real HTTP/1.1 client reads it from the harness edge, or its 101. */
+function upgradeThroughEdge(props: {
+	readonly url: URL;
+	readonly method: string;
+	readonly headers: Readonly<Record<string, string>>;
+}): Promise<LinkAnswer> {
+	return new Promise((resolveAnswer, rejectAnswer): void => {
+		const outgoing = sendHttpRequest(props.url, {
+			method: props.method,
+			headers: props.headers,
+			agent: false,
+		});
+		outgoing.once('upgrade', (_answer, socket: Duplex): void => {
+			socket.destroy();
+			resolveAnswer({ kind: 'opened', frame: '' });
+		});
+		outgoing.once('response', (answer: IncomingMessage): void => {
+			let body = '';
+			answer.setEncoding('utf8');
+			answer.on('data', (chunk: string): void => {
+				body += chunk;
+			});
+			answer.once('end', (): void => {
+				try {
+					resolveAnswer({
+						kind: 'refused',
+						status: answer.statusCode ?? 0,
+						error: refusalSchema.parse(JSON.parse(body)).error,
+					});
+				} catch (error) {
+					rejectAnswer(error);
+				}
+			});
+		});
+		outgoing.once('error', rejectAnswer);
+		outgoing.end();
+	});
+}
+
 /**
  * One upgrade to the public person-link route. On workerd it goes to the real `sign-in` Worker, so
- * the WebSocket the stand-in accepts reaches this client. On Node the HTTP relay cannot carry an
- * upgrade (undici refuses the header), so it goes to the Node host's own shared handler and
- * configuration in process; that host has no upgrade bridge yet, so it never forwards (see the
- * hand-back's named limit).
+ * the WebSocket the stand-in accepts reaches this client. On Node it goes through the harness edge
+ * to the Node host's real listener, which forwards an admitted upgrade to the private socket it is
+ * configured with; this plain harness has no central behind that socket, so an admitted upgrade
+ * ends at the forward. The opened path against real central is the B2e suite below.
  */
 async function openPersonLink(
 	fixture: FleetFixture,
@@ -114,19 +161,16 @@ async function openPersonLink(
 			error: refusalSchema.parse(await response.json()).error,
 		};
 	}
-	const configuration = fixture.harness.providerConfiguration;
-	if (configuration === undefined) throw new Error('The Node host exposes its configuration');
-	const response = await createSignInHttpHandler(configuration)(
-		new Request(url, { method, headers: init.headers }),
-	);
-	return {
-		kind: 'refused',
-		status: response.status,
-		error: refusalSchema.parse(await response.json()).error,
-	};
+	return upgradeThroughEdge({ url, method, headers: init.headers });
 }
 
 const onWorkerd = process.env.SIGN_IN_TEST_HOST !== 'node';
+/**
+ * Node: the listener admitted the upgrade and carried it to its configured private socket. In
+ * this plain harness that socket is the provisioning peer, not central, and it answers any
+ * person-link path 404; the listener passes that status on without the peer's body.
+ */
+const forwardedToPlainPeer = { kind: 'refused', status: 404, error: 'central-link-refused' };
 
 describe('C8 part B: the person-link route', () => {
 	let fixture: FleetFixture;
@@ -168,7 +212,7 @@ describe('C8 part B: the person-link route', () => {
 			arrival,
 			organizationId: fixture.target.organizationId,
 			issuer: fixture.target.issuer,
-			audience: personLinkAudience,
+			audience: fixture.harness.personLinkAudience ?? '',
 			keys: await publicKeys(fixture.harness),
 			now: fixture.io.now(),
 		});
@@ -178,6 +222,9 @@ describe('C8 part B: the person-link route', () => {
 		fixture = await setupFleetCli(
 			onWorkerd ? { machineLinkStorageWorker: personLinkCentralStandIn() } : {},
 		);
+		// Each admitted upgrade first passes the organization's fleet-call guard; this peer stamps
+		// the organization on use, so the guard lets the upgrade go on to the link.
+		fixture.harness.centralProvisioning.replyWith('provisioned');
 		session = await signInFleetCli({
 			target: fixture.target,
 			store: createMemoryProofKeyStore(webSignInCrypto),
@@ -192,7 +239,7 @@ describe('C8 part B: the person-link route', () => {
 		const before = (await arrivals()).length;
 		const answer = await openPersonLink(fixture, { headers: browser() });
 		if (!onWorkerd) {
-			expect(answer).toEqual({ kind: 'refused', status: 503, error: 'central-link-unavailable' });
+			expect(answer).toEqual(forwardedToPlainPeer);
 			return;
 		}
 		expect(answer).toEqual({ kind: 'opened', frame: personLinkOpenedFrame });
@@ -202,7 +249,7 @@ describe('C8 part B: the person-link route', () => {
 		if (checked.kind !== 'accepted') throw new Error(`Stand-in refused: ${checked.reason}`);
 		expect(checked.claims).toMatchObject({
 			iss: fixture.target.issuer,
-			aud: personLinkAudience,
+			aud: fixture.harness.personLinkAudience,
 			token_profile: 'person-link',
 			organization_id: fixture.target.organizationId,
 		});
@@ -265,8 +312,7 @@ describe('C8 part B: the person-link route', () => {
 			const received = await arrivals();
 			expect(received).toHaveLength(before + 1);
 			expect((await check(received.at(-1))).kind).toBe('accepted');
-		} else
-			expect(answer).toEqual({ kind: 'refused', status: 503, error: 'central-link-unavailable' });
+		} else expect(answer).toEqual(forwardedToPlainPeer);
 		const afterValid = (await arrivals()).length;
 		expect(await openPersonLink(fixture, { headers })).toEqual({
 			kind: 'refused',
@@ -480,6 +526,7 @@ it('refuses a used CLI proof replayed in its last accepted second, after the sto
 	const fixture = await setupFleetCli(
 		onWorkerd ? { machineLinkStorageWorker: personLinkCentralStandIn() } : {},
 	);
+	fixture.harness.centralProvisioning.replyWith('provisioned');
 	try {
 		const session = await signInFleetCli({
 			target: fixture.target,
@@ -503,9 +550,7 @@ it('refuses a used CLI proof replayed in its last accepted second, after the sto
 			}),
 		};
 		expect(await openPersonLink(fixture, { headers })).toEqual(
-			onWorkerd
-				? { kind: 'opened', frame: personLinkOpenedFrame }
-				: { kind: 'refused', status: 503, error: 'central-link-unavailable' },
+			onWorkerd ? { kind: 'opened', frame: personLinkOpenedFrame } : forwardedToPlainPeer,
 		);
 		const arrivalsAfterFirst = onWorkerd
 			? (await personLinkArrivals(fixture.harness.miniflare)).length
@@ -528,4 +573,69 @@ it('refuses a used CLI proof replayed in its last accepted second, after the sto
 	} finally {
 		await fixture.harness.close();
 	}
+});
+
+describe.runIf(jointSelected)('C8 part B against real central (B2e)', () => {
+	it('a browser session and a CLI credential each open the link through the host’s real path, and central answers a call on it; a refused Origin never reaches central', async (): Promise<void> => {
+		// Arrange: Node goes edge, listener, fault hop, Tokio central's private socket; workerd
+		// goes edge, sign-in Worker, CENTRAL_LINK, central's own bridge.
+		const fixture = await setupJointFleetCli();
+		const { target, io, joint } = fixture;
+		try {
+			const session = await signInFleetCli({
+				target,
+				store: createMemoryProofKeyStore(webSignInCrypto),
+				io,
+			});
+			const route = new URL(`/api/fleet/person-link/${target.organizationId}`, target.issuer);
+			const link = new URL(route);
+			link.protocol = 'ws:';
+			const origin = new URL(target.issuer).origin;
+			const listOnce = async (headers: Readonly<Record<string, string>>): Promise<unknown> => {
+				const connection = await openNodePersonLink({ url: link.toString(), headers });
+				if (connection.kind !== 'open') return { kind: 'not-opened' };
+				try {
+					return await callPersonLink({
+						socket: connection.socket,
+						call: 'listOrganizationWorkspaces',
+						correlationId: io.nextId(),
+						organizationId: target.organizationId,
+						body: { operationId: io.nextId(), after: null, limit: 100 },
+					});
+				} finally {
+					connection.close();
+				}
+			};
+			const passagesBefore = joint.link.personLinks.length;
+			// Act
+			const browserAnswer = await listOnce({ cookie: fixture.cookie, origin });
+			const cliAnswer = await listOnce({
+				authorization: `DPoP ${session.accessToken}`,
+				dpop: await signCorePersonLinkUpgradeProof(webSignInCrypto, {
+					key: session.key,
+					htu: route.toString(),
+					jti: io.nextId(),
+					issuedAtSeconds: Math.floor(io.now() / 1000),
+					accessToken: session.accessToken,
+				}),
+			});
+			const passagesAfterAdmitted = joint.link.personLinks.length;
+			const refusedOrigin = await listOnce({
+				cookie: fixture.cookie,
+				origin: otherOrigin(target.issuer),
+			});
+			// Assert: central answered both calls on its own links; each passed the hop once.
+			const answered = { kind: 'answered', answer: { workspaces: [], next: null } };
+			expect([browserAnswer, cliAnswer]).toEqual([answered, answered]);
+			expect(joint.link.personLinks.slice(passagesBefore).map(({ path }) => path)).toEqual([
+				`/v1/organizations/${target.organizationId}/person-link`,
+				`/v1/organizations/${target.organizationId}/person-link`,
+			]);
+			// The refused Origin opened nothing and no upgrade reached central.
+			expect(refusedOrigin).toEqual({ kind: 'not-opened' });
+			expect(joint.link.personLinks).toHaveLength(passagesAfterAdmitted);
+		} finally {
+			await joint.close();
+		}
+	});
 });

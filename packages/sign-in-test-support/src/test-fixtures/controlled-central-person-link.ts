@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import type { FleetAdminProofKey } from '@agent-collaboration/sign-in-core';
+import type { PersonProofKey } from '@agent-collaboration/sign-in-core';
 import { decodeProtectedHeader, jwtVerify, SignJWT, type createLocalJWKSet } from 'jose';
 import type { Miniflare, WorkerOptions } from 'miniflare';
 import { z } from 'zod';
@@ -127,7 +127,7 @@ export async function checkPersonLinkArrival(props: {
  * binding the person-fleet token, signed with the key the token is bound to.
  */
 export async function signPersonLinkUpgradeProof(props: {
-	readonly key: FleetAdminProofKey;
+	readonly key: PersonProofKey;
 	readonly htu: string;
 	readonly jti: string;
 	readonly issuedAtSeconds: number;

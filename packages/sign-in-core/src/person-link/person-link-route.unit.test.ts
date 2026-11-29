@@ -9,7 +9,6 @@ import {
 	type PersonLinkAuthentication,
 	type PersonLinkRouteOutcome,
 	type PersonLinkRoutePorts,
-	type PersonLinkSigning,
 } from '#sign-in-core/person-link/person-link-route';
 import type { SignInStoreResult } from '#sign-in-core/storage/models/sign-in-database';
 import { personIdSchema } from '#sign-in-core/storage/models/sign-in-store';
@@ -39,7 +38,6 @@ const memberSnapshot: PersonFleetAuthorizationSnapshot = {
 };
 
 interface Observed {
-	readonly signed: PersonLinkTokenClaims[];
 	readonly reads: string[];
 	readonly cliCredentials: { readonly accessToken: string; readonly proof: string }[];
 }
@@ -51,10 +49,9 @@ async function decide(props: {
 	readonly browser?: PersonLinkAuthentication;
 	readonly cli?: PersonLinkAuthentication;
 	readonly snapshot?: SignInStoreResult<PersonFleetAuthorizationSnapshot | null>;
-	readonly signing?: PersonLinkSigning;
 	readonly audience?: 'configured' | 'absent';
 }): Promise<{ readonly outcome: PersonLinkRouteOutcome; readonly observed: Observed }> {
-	const observed: Observed = { signed: [], reads: [], cliCredentials: [] };
+	const observed: Observed = { reads: [], cliCredentials: [] };
 	const ports: PersonLinkRoutePorts = {
 		clock: { now: () => now },
 		ids: { nextId: () => uuid7Schema.parse('019a3dce-2000-7000-8000-000000000004') },
@@ -67,10 +64,6 @@ async function decide(props: {
 		readAuthorizationSnapshot: async (_caller, organization) => {
 			observed.reads.push(organization);
 			return props.snapshot ?? { kind: 'available', value: memberSnapshot };
-		},
-		signToken: async (claims) => {
-			observed.signed.push(claims);
-			return props.signing ?? { kind: 'signed', token: 'signed-person-link-token' };
 		},
 	};
 	const outcome = await decidePersonLinkRoute({
@@ -91,11 +84,12 @@ async function decide(props: {
 	return { outcome, observed };
 }
 
-it('forwards a browser session with the exact Origin, minting for the organization in the path', async (): Promise<void> => {
+it('authorizes a browser session with the exact Origin, deciding claims for the organization in the path', async (): Promise<void> => {
 	const { outcome, observed } = await decide({ headers: browser });
-	expect(outcome).toEqual({ kind: 'forward', organizationId, token: 'signed-person-link-token' });
+	if (outcome.kind !== 'authorized') throw new Error(`Refused: ${outcome.reason}`);
+	expect(outcome.organizationId).toBe(organizationId);
 	expect(observed.reads).toEqual([organizationId]);
-	expect(observed.signed[0]).toMatchObject({
+	expect(outcome.claims satisfies PersonLinkTokenClaims).toMatchObject({
 		aud: 'https://central.example.invalid/person-link',
 		token_profile: 'person-link',
 		sub: caller.personId,
@@ -103,9 +97,9 @@ it('forwards a browser session with the exact Origin, minting for the organizati
 	});
 });
 
-it('passes the CLI token and proof to the verifier and forwards a verified caller', async (): Promise<void> => {
+it('passes the CLI token and proof to the verifier and authorizes a verified caller', async (): Promise<void> => {
 	const { outcome, observed } = await decide({ headers: cli });
-	expect(outcome.kind).toBe('forward');
+	expect(outcome.kind).toBe('authorized');
 	expect(observed.cliCredentials).toEqual([{ accessToken: 'person-fleet-token', proof: 'proof' }]);
 });
 
@@ -203,12 +197,6 @@ it.each<{
 		status: 503,
 		reason: 'authorization-unavailable',
 	},
-	{
-		name: 'an unavailable signer',
-		input: { headers: browser, signing: { kind: 'unavailable' } },
-		status: 503,
-		reason: 'signing-unavailable',
-	},
 ])('refuses $name', async ({ input, status, reason }): Promise<void> => {
 	const { outcome } = await decide(input);
 	expect(outcome).toEqual({ kind: 'refuse', status, reason });
@@ -218,15 +206,15 @@ it.each([
 	['a browser', browser],
 	['a CLI', cli],
 ])(
-	'is off without the person-link audience: %s gets 503 and nothing is verified, read or minted',
+	'is off without the person-link audience: %s gets 503 and nothing is verified or read',
 	async (_caller, headers): Promise<void> => {
 		const { outcome, observed } = await decide({ headers, audience: 'absent' });
 		expect(outcome).toEqual({ kind: 'refuse', status: 503, reason: 'person-link-not-configured' });
-		expect([observed.cliCredentials, observed.reads, observed.signed]).toEqual([[], [], []]);
+		expect([observed.cliCredentials, observed.reads]).toEqual([[], []]);
 	},
 );
 
-it('reads and mints nothing for a request refused before authentication', async (): Promise<void> => {
+it('reads nothing for a request refused before authentication', async (): Promise<void> => {
 	const { observed } = await decide({ headers: { ...upgrade, cookie: 'c' } });
-	expect([observed.reads, observed.signed]).toEqual([[], []]);
+	expect(observed.reads).toEqual([]);
 });
