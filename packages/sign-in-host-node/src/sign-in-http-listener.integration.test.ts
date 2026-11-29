@@ -148,3 +148,132 @@ describe('Node sign-in HTTP transport', () => {
 		}
 	});
 });
+
+/** Writes raw request bytes and reads everything the listener answers until it closes the socket. */
+function rawExchange(address: URL, parts: readonly (string | Buffer)[]): Promise<string> {
+	return new Promise<string>((resolveReply): void => {
+		const socket = connect(Number(address.port), '127.0.0.1');
+		let received = '';
+		socket.setEncoding('utf8');
+		socket.on('data', (chunk: string): void => {
+			received += chunk;
+		});
+		// A listener that refuses mid-body may reset the socket; what it answered first is the result.
+		socket.on('error', (): void => undefined);
+		socket.once('close', (): void => resolveReply(received));
+		for (const part of parts) socket.write(part);
+	});
+}
+
+/** A listener whose handler records each request's method, path and body size, and answers 200. */
+async function recordingListener(): Promise<{
+	readonly address: URL;
+	readonly handled: { readonly method: string; readonly path: string; readonly bytes: number }[];
+	readonly close: () => Promise<void>;
+}> {
+	const handled: { readonly method: string; readonly path: string; readonly bytes: number }[] = [];
+	const opened = await startNodeSignInListener({
+		hostname: '127.0.0.1',
+		port: 0,
+		issuer: 'https://sign-in.invalid',
+		clientAddress: { kind: 'socket-peer' },
+		logging,
+		handle: async (request) => {
+			handled.push({
+				method: request.method,
+				path: new URL(request.url).pathname,
+				bytes: (await request.arrayBuffer()).byteLength,
+			});
+			return Response.json({ handled: true });
+		},
+	});
+	if (opened.kind !== 'started') throw new Error('Listener setup failed');
+	return { address: opened.listener.address, handled, close: opened.listener.close };
+}
+
+const mintPath = '/api/fleet/organizations/11111111-1111-7111-8111-111111111111/ws/cli-token';
+
+describe('Node sign-in HTTP transport bounds every body before the handler', () => {
+	it('never waits for or buffers a GET body: the handler answers while the body is still owed', async () => {
+		// Arrange
+		const listener = await recordingListener();
+		try {
+			// Act: a GET that declares a megabyte and sends ten bytes of it.
+			const reply = await rawExchange(listener.address, [
+				'GET /sign-in HTTP/1.1\r\nHost: sign-in.invalid\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\n',
+				'0123456789',
+			]);
+
+			// Assert
+			expect(reply.startsWith('HTTP/1.1 200 OK\r\n')).toBe(true);
+			expect(listener.handled).toEqual([{ method: 'GET', path: '/sign-in', bytes: 0 }]);
+		} finally {
+			await listener.close();
+		}
+	});
+
+	it.each([
+		{ name: 'a mint', path: mintPath, declared: 1025 },
+		{ name: 'any route', path: '/api/auth/sign-in/social', declared: 1_048_577 },
+	])(
+		'answers $name declaring more than its cap 413 and closes, before any handler',
+		async ({ path, declared }) => {
+			// Arrange
+			const listener = await recordingListener();
+			try {
+				// Act: the head alone; the declared body is never sent.
+				const reply = await rawExchange(listener.address, [
+					`POST ${path} HTTP/1.1\r\nHost: sign-in.invalid\r\nContent-Type: application/json\r\nContent-Length: ${String(declared)}\r\n\r\n`,
+				]);
+
+				// Assert
+				expect(reply.startsWith('HTTP/1.1 413 Payload Too Large\r\n')).toBe(true);
+				expect(reply.toLowerCase()).toContain('cache-control: no-store');
+				expect(reply.toLowerCase()).toContain('x-content-type-options: nosniff');
+				expect(reply).toContain('{"error":"request-too-large"}');
+				expect(listener.handled).toEqual([]);
+			} finally {
+				await listener.close();
+			}
+		},
+	);
+
+	it('answers a chunked mint body that streams past 1024 bytes 413 and closes, before any handler', async () => {
+		// Arrange
+		const listener = await recordingListener();
+		try {
+			// Act: one 2 KiB chunk, and no final chunk: the body never ends on its own.
+			const reply = await rawExchange(listener.address, [
+				`POST ${mintPath} HTTP/1.1\r\nHost: sign-in.invalid\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n`,
+				`800\r\n${' '.repeat(2048)}\r\n`,
+			]);
+
+			// Assert
+			expect(reply.startsWith('HTTP/1.1 413 Payload Too Large\r\n')).toBe(true);
+			expect(listener.handled).toEqual([]);
+		} finally {
+			await listener.close();
+		}
+	});
+
+	it('passes a chunked body within the cap to the handler whole', async () => {
+		// Arrange
+		const listener = await recordingListener();
+		try {
+			// Act: 4 KiB on a non-mint route, in two chunks.
+			const reply = await rawExchange(listener.address, [
+				'POST /api/auth/sign-in/social HTTP/1.1\r\nHost: sign-in.invalid\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n',
+				`800\r\n${' '.repeat(2048)}\r\n`,
+				`800\r\n${' '.repeat(2048)}\r\n0\r\n\r\n`,
+			]);
+
+			// Assert
+			expect(reply.startsWith('HTTP/1.1 200 OK\r\n')).toBe(true);
+			expect(listener.handled).toEqual([
+				{ method: 'POST', path: '/api/auth/sign-in/social', bytes: 4096 },
+			]);
+		} finally {
+			await listener.close();
+		}
+	});
+});

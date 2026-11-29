@@ -6,6 +6,8 @@ Runs the existing sign-in core and Better Auth boundary on Node 24 with an HTTP 
 
 The listener serves no WebSocket. It upgrades no request, so a request that asks to upgrade reaches the shared handler as an ordinary request and gets its HTTP answer. A person's browser or owner CLI posts to `/api/fleet/organizations/{organization}/ws/web-token` or `/ws/cli-token`; the handler runs the organization's Fleet-call guard over central's socket and answers a 60-second person-link token with central's own `/ws/web` or `/ws/cli` URL, which the client dials directly.
 
+The listener bounds every request body before the shared handler, and so before rate admission and every route check: a GET or HEAD body is discarded unread, a person-link mint body is held to 1 KiB and any other body to 1 MiB. A body declared or streamed past its limit is answered `413 {"error":"request-too-large"}` (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`) and the connection is closed; the handler never sees it.
+
 Settings contain `stateDirectory`, listener `hostname` and `port`, the core sign-in configuration (including its Turnstile site), provider credentials, the auth secret and optional `turnstileSecretKey`. Supply credentials through the deployment's secret-loading process. Missing Turnstile credentials keep protected sign-in starts closed. `stateDirectory/sign-in.sqlite` contains durable sign-in state.
 
 When enabling machine login, set `configuration.machineLogin.linkUrlTemplate` to `<centralPublicOrigin>/v1/organizations/{organization_id}/link`. Use Central's HTTPS public origin and keep the literal organization placeholder. `GET /.well-known/fleet-login` publishes this configured template as `link_url`.

@@ -4,6 +4,7 @@ import {
 	verifyDpopProof,
 	verifyJwsAccessToken,
 	type DpopReplayStore,
+	type VerifiedDpopProof,
 } from '@better-auth/core/oauth2';
 import { z } from 'zod';
 
@@ -21,21 +22,27 @@ import type { PersonLinkClient } from '#sign-in-core/contracts/person-link-token
 import { uuid7Schema, type SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
 import type { RunOrganizationFleetCall } from '#sign-in-core/organizations/organization-fleet-call';
 import { mintGuardedPersonLink } from '#sign-in-core/person-link/person-link-guarded-mint';
+import { readPersonLinkMintBody } from '#sign-in-core/person-link/person-link-mint-body';
 import {
 	decidePersonLinkMint,
 	type PersonLinkBrowserAuthentication,
 	type PersonLinkCliAuthentication,
 	type PersonLinkMintRefusal,
 } from '#sign-in-core/person-link/person-link-mint-route';
+import { privateResponseHeaders } from '#sign-in-core/response-release/private-response';
 import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
 
 const publishedJwksSchema = z.object({ keys: z.array(z.looseObject({ kty: z.string() })) });
+type PublishedJwks = z.infer<typeof publishedJwksSchema>;
 
 /** Every mint answer, refusal or token, is private to its caller and never sniffed or shared. */
-const personLinkMintHeaders = {
-	'cache-control': 'no-store',
-	'x-content-type-options': 'nosniff',
-} as const;
+const personLinkMintHeaders = privateResponseHeaders;
+
+/**
+ * The one algorithm a CLI mint proof may use: the CLI's proof key is ES256 (person-proof-key.ts),
+ * so a proof under any other algorithm is not the CLI's.
+ */
+const personLinkMintProofAlgorithms = ['ES256'] as const;
 
 /**
  * The host edge of a person-link mint: wires the decision's ports to Better Auth and the store,
@@ -61,7 +68,7 @@ export async function respondToPersonLinkMint(props: {
 			client: props.client,
 			organizationSegment: props.organizationSegment,
 			headers: request.headers,
-			body: request.method === 'POST' ? await readJsonBody(request) : undefined,
+			readBody: async () => readPersonLinkMintBody(request),
 		},
 		configuration,
 		ports: {
@@ -97,12 +104,16 @@ export async function respondToPersonLinkMint(props: {
 			}): Promise<PersonLinkCliAuthentication> {
 				// The token is the person-fleet token sign-in issued: its EdDSA signature against this
 				// deployment's own JWKS, its issuer, the admin audience and its closed profile.
+				// This deployment's published keys, read from the provider's own JWKS endpoint; a read
+				// the store cannot answer is sign-in unavailable, never a refused credential.
+				const jwks = observedJwksRead(async () =>
+					publishedJwksSchema.parse(await props.provider.api.getJwks()),
+				);
 				let claims;
 				try {
 					claims = personFleetTokenClaimsSchema.safeParse(
 						await verifyJwsAccessToken(accessToken, {
-							// This deployment's published keys, read from the provider's own JWKS endpoint.
-							jwksFetch: async () => publishedJwksSchema.parse(await props.provider.api.getJwks()),
+							jwksFetch: jwks.read,
 							verifyOptions: {
 								issuer: configuration.issuer,
 								audience: configuration.centralAdminAudience,
@@ -114,20 +125,16 @@ export async function respondToPersonLinkMint(props: {
 						}),
 					);
 				} catch {
-					return { kind: 'refused' };
+					return jwks.startedWithoutAnswer() ? { kind: 'unavailable' } : { kind: 'refused' };
 				}
 				if (!claims.success) return { kind: 'refused' };
-				// The proof is Better Auth's own DPoP check, as the token endpoint runs it: this POST
-				// and this route's exact URL, the token's hash and key, and a stored one-time `jti`.
 				try {
 					const context = await props.provider.$context;
-					await verifyDpopProof({
-						proofJwt: proof,
-						method: 'POST',
+					await verifyPersonLinkMintProof({
+						proof,
 						url: new URL(new URL(request.url).pathname, configuration.issuer).toString(),
 						accessToken,
 						expectedJkt: claims.data.cnf.jkt,
-						requireAth: true,
 						nowSeconds: Math.floor(platform.clock.now() / 1000),
 						replayStore: replayStoreCoveringLastAcceptedSecond(
 							createDpopReplayStore(context.internalAdapter),
@@ -180,13 +187,50 @@ export async function respondToPersonLinkMint(props: {
 	return Response.json(answer, { status: 200, headers: personLinkMintHeaders });
 }
 
-/** The body as JSON, or `undefined` when it is not JSON; the decision refuses either way. */
-async function readJsonBody(request: Request): Promise<unknown> {
-	try {
-		return z.json().parse(JSON.parse(await request.text()));
-	} catch {
-		return undefined;
-	}
+/**
+ * A CLI mint's proof, by Better Auth's own DPoP check as the token endpoint runs it: this POST and
+ * this route's exact URL, the token's hash and key, a stored one-time `jti`, and only the CLI's
+ * own algorithm (ES256). Rejects with a DPoP proof error when the proof is refused.
+ */
+export async function verifyPersonLinkMintProof(props: {
+	readonly proof: string;
+	readonly url: string;
+	readonly accessToken: string;
+	readonly expectedJkt: string;
+	readonly nowSeconds: number;
+	readonly replayStore: DpopReplayStore;
+}): Promise<VerifiedDpopProof> {
+	return verifyDpopProof({
+		proofJwt: props.proof,
+		method: 'POST',
+		url: props.url,
+		accessToken: props.accessToken,
+		expectedJkt: props.expectedJkt,
+		requireAth: true,
+		nowSeconds: props.nowSeconds,
+		signingAlgorithms: personLinkMintProofAlgorithms,
+		replayStore: props.replayStore,
+	});
+}
+
+/**
+ * A JWKS read the token verifier may start, and whether one it started never answered a key
+ * set: the store failed, timed out or answered something that is not a key set.
+ */
+function observedJwksRead(read: () => Promise<PublishedJwks>): {
+	readonly read: () => Promise<PublishedJwks>;
+	readonly startedWithoutAnswer: () => boolean;
+} {
+	let state: 'not-started' | 'started' | 'answered' = 'not-started';
+	return {
+		read: async (): Promise<PublishedJwks> => {
+			state = 'started';
+			const jwks = await read();
+			state = 'answered';
+			return jwks;
+		},
+		startedWithoutAnswer: (): boolean => state === 'started',
+	};
 }
 
 /**

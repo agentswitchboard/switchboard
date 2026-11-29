@@ -21,8 +21,9 @@ export function guardMachineLoginDecisions(props: {
 	): Promise<MachineDecisionReply<TDecision>> {
 		const run = await props.runFleetCall<MachineDecisionReply<TDecision>>({
 			organizationId,
-			// R-retrysignal: only the retry carries the run's deadline to the link.
-			send: async (retry) => send(retry === null ? {} : { signal: retry.signal }),
+			// R-retrysignal: only the retry carries the run's deadline to the link; a first send,
+			// even one after a push recovery, is unbounded (D7).
+			send: async (attempt) => send(attempt.kind === 'retry' ? { signal: attempt.signal } : {}),
 			answeredUnavailable: (reply) => reply.kind === 'answered-unavailable',
 			atDeadline: { kind: 'unavailable', reason: 'timeout' },
 		});

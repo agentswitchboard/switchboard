@@ -1,4 +1,5 @@
 import {
+	isDialablePersonLinkUrl,
 	personLinkSubprotocols,
 	personLinkTokenAnswerSchema,
 	personLinkTokenPath,
@@ -36,7 +37,10 @@ export interface BrowserLinkSocket {
  * Opens the person link from the browser: mints a web person-link token at sign-in's
  * `/ws/web-token` (same origin, so the browser sends its session cookie and Origin there and
  * nowhere else), then dials central's own `/ws/web` from the answer with the token as a
- * subprotocol entry. Nothing is put in a query and no cookie goes to central.
+ * subprotocol entry. Nothing is put in a query and no cookie goes to central. The token is dialled
+ * only at exactly central's `/ws/web` for this organization, over `wss:` (or `ws:` on a loopback
+ * host), with no credentials, query or fragment; a mint answering any other URL is `not-opened`
+ * at once, with no recovery mint.
  *
  * A browser does not see a refused upgrade's status, so a link that does not open is reported
  * on one more mint (`previousAttempt: 'not-opened'`), which lets sign-in recover an organization
@@ -63,7 +67,15 @@ async function mintAndDial(
 	request: PersonLinkTokenRequest,
 ): Promise<MintAndDial> {
 	const answer = await mintWebToken(props, request);
-	if (answer === null) return { kind: 'settled', connection: { kind: 'not-opened' } };
+	if (
+		answer === null ||
+		!isDialablePersonLinkUrl({
+			url: answer.url,
+			organizationId: props.organizationId,
+			client: 'web',
+		})
+	)
+		return { kind: 'settled', connection: { kind: 'not-opened' } };
 	const connection = await dialCentral(answer, props.ports);
 	return connection.kind === 'open' ? { kind: 'settled', connection } : { kind: 'link-not-opened' };
 }
@@ -92,7 +104,8 @@ async function mintWebToken(
 
 /**
  * Text frames queue until the call client reads them, and the close is delivered with its code,
- * then repeated to every later read.
+ * then repeated to every later read. One `close` listener is registered before the open is
+ * awaited, so a close dispatched right after the open is kept rather than lost.
  */
 async function dialCentral(
 	answer: PersonLinkTokenAnswer,
@@ -116,18 +129,31 @@ async function dialCentral(
 		waiting = null;
 		resolve(event);
 	}
+	let settleOpening: ((opened: boolean) => void) | undefined;
+	const opening = new Promise<boolean>((resolve): void => {
+		settleOpening = resolve;
+	});
+	let opened = false;
 	socket.addEventListener('message', (message: MessageEvent): void => {
 		if (typeof message.data === 'string') deliver({ kind: 'text', text: message.data });
 	});
-	const opened = await new Promise<boolean>((resolve): void => {
-		socket.addEventListener('open', (): void => resolve(true), { once: true });
-		socket.addEventListener('close', (): void => resolve(false), { once: true });
-	});
-	if (!opened) return { kind: 'not-opened' };
+	socket.addEventListener(
+		'open',
+		(): void => {
+			opened = true;
+			settleOpening?.(true);
+		},
+		{ once: true },
+	);
 	socket.addEventListener('close', (closed: CloseEvent | Event): void => {
+		if (!opened) {
+			settleOpening?.(false);
+			return;
+		}
 		closedEvent = { kind: 'closed', code: closed instanceof CloseEvent ? closed.code : 1006 };
 		deliver(closedEvent);
 	});
+	if (!(await opening)) return { kind: 'not-opened' };
 	return {
 		kind: 'open',
 		isOpen: (): boolean => socket.readyState === webSocketOpenState,

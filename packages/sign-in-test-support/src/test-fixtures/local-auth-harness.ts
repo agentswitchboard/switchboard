@@ -892,7 +892,9 @@ export async function startLocalAuthHarness(
 		ownerCliRedirectUri: configuration.ownerCliRedirectUri,
 		tokenCachePath: path.join(runtimeDirectory, 'owner-token.json'),
 		centralAdminAudience: configuration.centralAdminAudience,
-		centralPublicOrigin: configuration.centralPublicOrigin,
+		// The CLI dials only the WebSocket origin its target's public origin names. Here central is
+		// reached through the loopback link proxy (or the unreachable default), not the audiences' host.
+		centralPublicOrigin: centralWebSocketOrigin.replace(/^ws/u, 'http'),
 		ownerFleetCliClientId: configuration.ownerFleetCliClientId,
 	};
 	const databaseControls = createDatabaseProofControls({ database, auth });

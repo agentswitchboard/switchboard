@@ -7,9 +7,9 @@ import type {
 
 /**
  * The ES256 key a person's command-line client holds for its DPoP-bound person-fleet token
- * (RFC 9449): it signs the token endpoint's proofs and the person-link upgrade proof. The
- * private half is non-extractable unless the CLI's Keychain custody asks otherwise, so it cannot
- * be logged, stored or returned.
+ * (RFC 9449): it signs the token endpoint's proofs and each CLI person-link mint's proof (a POST
+ * to `/ws/cli-token`, which accepts ES256 only). The private half is non-extractable unless the
+ * CLI's Keychain custody asks otherwise, so it cannot be logged, stored or returned.
  */
 export interface PersonProofKey {
 	readonly privateKey: CryptoKey;

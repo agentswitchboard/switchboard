@@ -84,3 +84,34 @@ it('keeps a native429 body while translating X-Retry-After to the standard heade
 		{ kind: 'request-limited', requestClass: 'sign-in', layer: 'provider' },
 	]);
 });
+
+it.each([
+	{
+		name: 'a limited mint (429)',
+		allow: async () => ({ kind: 'limited', retryAfterSeconds: 9 }) as const,
+		status: 429,
+	},
+	{
+		name: 'an unavailable limiter (503)',
+		allow: async (): Promise<never> => {
+			throw new Error('Controlled unavailable host counter');
+		},
+		status: 503,
+	},
+])('$name answers privately: no-store and nosniff', async ({ allow, status }) => {
+	// Act
+	const result = await admitSignInRequest({
+		request: new Request(
+			'https://sign-in.invalid/api/fleet/organizations/019a3dce-2000-7000-8000-000000000001/ws/cli-token',
+			{ method: 'POST' },
+		),
+		platform: { requestLimiter: { allow }, log: (): void => undefined },
+	});
+
+	// Assert
+	if (result.kind !== 'refused') throw new Error('The request was admitted');
+	expect(result.response.status).toBe(status);
+	expect(result.response.headers.get('cache-control')).toBe('no-store');
+	expect(result.response.headers.get('x-content-type-options')).toBe('nosniff');
+	expect(result.response.headers.get('retry-after')).toBe(status === 429 ? '9' : null);
+});

@@ -5,6 +5,7 @@ import {
 	createSignInHttpHandler,
 	createSignInManagementBinding,
 	readSignInJwksResponse,
+	signInUnavailableResponse,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 
@@ -91,7 +92,7 @@ export default {
 				deferAfterResponse: (work: Promise<unknown>): void => context.waitUntil(work),
 			})(new Request(request, { headers: workerClientAddressHeaders(request.headers) }));
 		} catch {
-			return Response.json({ error: 'sign-in-unavailable' }, { status: 503 });
+			return signInUnavailableResponse();
 		}
 	},
 };

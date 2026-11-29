@@ -51,16 +51,63 @@ it('refuses the retired single person-link audience', (): void => {
 	).toBe(false);
 });
 
+/** A loopback test deployment: a loopback issuer, which is what local Turnstile requires. */
+const localConfiguration = {
+	...configuration,
+	issuer: 'http://127.0.0.1:9000',
+	turnstile: { kind: 'local', siteKey: '1x00000000000000000000AA' },
+} as const;
+
+it.each(['ws://127.0.0.1:8787', 'ws://localhost:8787', 'ws://[::1]:8787', 'wss://127.0.0.1:8443'])(
+	'accepts the loopback person-link origin %s for a local deployment',
+	(origin): void => {
+		expect(
+			signInConfigurationSchema.safeParse({ ...localConfiguration, centralWebSocketOrigin: origin })
+				.success,
+		).toBe(true);
+	},
+);
+
 it.each([
-	'ws://127.0.0.1:8787',
-	'ws://localhost:8787',
-	'ws://[::1]:8787',
 	'wss://central.example.invalid:8443',
-])('accepts the person-link origin %s', (origin): void => {
+	'wss://xn--bcher-kva.example',
+	'wss://[2001:db8::1]',
+])('accepts the person-link origin %s for a deployed deployment', (origin): void => {
 	expect(
 		signInConfigurationSchema.safeParse({ ...configuration, centralWebSocketOrigin: origin })
 			.success,
 	).toBe(true);
+});
+
+it.each(['ws://127.0.0.1:8787', 'ws://localhost:8787', 'ws://[::1]:8787'])(
+	'refuses cleartext %s for a deployed (Turnstile deployed) deployment',
+	(origin): void => {
+		const parsed = signInConfigurationSchema.safeParse({
+			...configuration,
+			centralWebSocketOrigin: origin,
+		});
+		expect(parsed.success).toBe(false);
+		expect(parsed.error?.issues.map((issue) => issue.path.join('.'))).toContain(
+			'centralWebSocketOrigin',
+		);
+	},
+);
+
+it.each([
+	['a semicolon', 'wss://central;script-src.example.invalid'],
+	['a comma', 'wss://central,evil.example.invalid'],
+	['a single quote', "wss://central'unsafe-inline'.example.invalid"],
+	['a double quote', 'wss://central"x.example.invalid'],
+	['a tab, which the URL parser drops', 'wss://cen\ttral.example.invalid'],
+	['a newline, which the URL parser drops', 'wss://cen\ntral.example.invalid'],
+	['a space', 'wss://central example.invalid'],
+	['a control character', 'wss://central\u0001.example.invalid'],
+	['leading whitespace', ' wss://central.example.invalid'],
+])('refuses a person-link origin whose host has %s', (_case, origin): void => {
+	expect(
+		signInConfigurationSchema.safeParse({ ...configuration, centralWebSocketOrigin: origin })
+			.success,
+	).toBe(false);
 });
 
 it.each([

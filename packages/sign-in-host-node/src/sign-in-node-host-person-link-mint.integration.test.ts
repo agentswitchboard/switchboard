@@ -1,5 +1,6 @@
 import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { createServer, request as sendHttpRequest } from 'node:http';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
@@ -54,6 +55,27 @@ function sendThroughHost(props: {
 		outgoing.once('error', rejectAnswer);
 		outgoing.end(props.body);
 	});
+}
+
+/** Raw request bytes through the host's TCP listener, and everything it answers until it closes. */
+function rawExchange(address: URL, parts: readonly string[]): Promise<string> {
+	return new Promise<string>((resolveReply): void => {
+		const socket = connect(Number(address.port), address.hostname);
+		let received = '';
+		socket.setEncoding('utf8');
+		socket.on('data', (chunk: string): void => {
+			received += chunk;
+		});
+		// A host that refuses mid-body may reset the socket; what it answered first is the result.
+		socket.on('error', (): void => undefined);
+		socket.once('close', (): void => resolveReply(received));
+		for (const part of parts) socket.write(part);
+	});
+}
+
+/** The head of a raw web mint POST with a session cookie, ending with `headers`. */
+function webMintHead(headers: string): string {
+	return `POST ${webTokenPath} HTTP/1.1\r\nHost: localhost:9000\r\nContent-Type: application/json\r\nCookie: better-auth.session_token=x\r\n${headers}\r\n`;
 }
 
 const websocketUpgrade = {
@@ -213,6 +235,27 @@ describe('the real Node host serves no WebSocket and mints only through the guar
 				expect(
 					Object.keys(answer.headers).filter((name) => name.startsWith('access-control-')),
 				).toEqual([]);
+			}
+			expect(centralRequests).toEqual([]);
+		});
+	});
+
+	it('refuses huge mint bodies 413 at the listener, from any Origin, before admission, the decision or central', async (): Promise<void> => {
+		await withHost(async (host, centralRequests): Promise<void> => {
+			// Act: a declared 10 MB body from another Origin, and a chunked body that never ends.
+			const declared = await rawExchange(host.address, [
+				webMintHead('Origin: https://evil.example\r\nContent-Length: 10000000\r\n'),
+			]);
+			const chunked = await rawExchange(host.address, [
+				webMintHead(`Origin: ${issuer}\r\nTransfer-Encoding: chunked\r\n`),
+				`800\r\n${'{'.repeat(2048)}\r\n`,
+			]);
+
+			// Assert: the listener's own 413, private to its caller; central saw nothing.
+			for (const reply of [declared, chunked]) {
+				expect(reply.startsWith('HTTP/1.1 413 Payload Too Large\r\n')).toBe(true);
+				expect(reply.toLowerCase()).toContain('cache-control: no-store');
+				expect(reply.toLowerCase()).toContain('x-content-type-options: nosniff');
 			}
 			expect(centralRequests).toEqual([]);
 		});

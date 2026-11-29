@@ -228,3 +228,60 @@ it('an unavailable signer answers 503 signing-unavailable', async (): Promise<vo
 	// Assert
 	expect(result).toEqual({ kind: 'refuse', status: 503, reason: 'signing-unavailable' });
 });
+
+it('R-retrysignal: a push-first recovery mint whose signer is held past the deadline answers 503 and releases no token', async (): Promise<void> => {
+	// Arrange: the guard's push met central's 503 and recovery set the organization up; the
+	// signer is still working when the run's deadline fires, and only finishes after it.
+	const deadline = new AbortController();
+	const { promise: signerReleased, resolve: releaseSigner } = Promise.withResolvers<void>();
+	const signatures: string[] = [];
+	const runFleetCall: RunOrganizationFleetCall = async (call) =>
+		runOrganizationFleetCall({
+			deadline: deadline.signal,
+			call,
+			steps: {
+				prepare: (() => {
+					const readiness = [pushMetUnavailable, ready];
+					return async (): Promise<OrganizationFleetCallReadiness> => readiness.shift() ?? heldBack;
+				})(),
+				recover: async () => ({ kind: 'recovered' }),
+			},
+		});
+
+	// Act
+	const minting = mintGuardedPersonLink({
+		decision: authorized({ previousAttempt: 'not-opened' }),
+		runFleetCall,
+		signToken: async () => {
+			signatures.push('started');
+			deadline.abort(new DOMException('Deadline', 'TimeoutError'));
+			await signerReleased;
+			signatures.push('finished');
+			return { kind: 'signed', token: 'token-after-deadline' };
+		},
+	});
+	const result = await Promise.race([
+		minting,
+		new Promise<'still-signing'>((resolve): void => {
+			setImmediate((): void => resolve('still-signing'));
+		}),
+	]);
+	releaseSigner();
+	const settled = await minting;
+
+	// Assert: the run answered at its deadline without waiting for the signer, and the token the
+	// signer produced afterwards was never released.
+	expect(result).toEqual({ kind: 'refuse', status: 503, reason: 'central-link-unavailable' });
+	expect(settled).toEqual(result);
+	expect(signatures).toEqual(['started', 'finished']);
+});
+
+it('D7: a normal first mint is not bounded by the run, so a deadline during its signature still mints', async (): Promise<void> => {
+	// Arrange
+	const mint = scripted({ readiness: [ready], abortWhileSigning: 1 });
+	// Act
+	const result = await mint.run(authorized());
+	// Assert
+	expect(result).toMatchObject({ kind: 'minted', token: 'token-1' });
+	expect(mint.steps).toEqual(['prepare', 'sign:decided-claims']);
+});

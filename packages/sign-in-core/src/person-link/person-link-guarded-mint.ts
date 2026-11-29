@@ -3,6 +3,7 @@ import type {
 	FleetCallRecovery,
 	RunOrganizationFleetCall,
 } from '#sign-in-core/organizations/organization-fleet-call';
+import { withinDeadline } from '#sign-in-core/organizations/within-deadline';
 import {
 	personLinkMintRefusal,
 	type PersonLinkMintDecision,
@@ -36,10 +37,13 @@ export type PersonLinkMintResult =
  * `central-link-unavailable` with nothing signed.
  *
  * The client's own dial to central is the call's first send, which sign-in never sees (D7: the
- * first send is not bounded by the run). A client whose link did not open says so on its next
- * mint, which stands in for central's own 503: the run probes central and, only when central
- * answers that it holds nothing, recovers the organization and mints once inside the run's
- * deadline (WS7, R-retrysignal). Anything short of a recovery mints nothing.
+ * first send is not bounded by the run), so a normal first mint signs unbounded. A client whose
+ * link did not open says so on its next mint, which stands in for central's own 503: the run
+ * probes central and, only when central answers that it holds nothing, recovers the organization
+ * and mints once inside the run's deadline (WS7, R-retrysignal). That holds whichever 503 led to
+ * the recovery, the call's or the guard's push: the recovery mint is signed inside the run, under
+ * its live deadline, and a token signed after the deadline is dropped. Anything short of a
+ * recovery mints nothing.
  */
 export async function mintGuardedPersonLink(props: {
 	readonly decision: PersonLinkMintDecision;
@@ -48,35 +52,44 @@ export async function mintGuardedPersonLink(props: {
 }): Promise<PersonLinkMintResult> {
 	const { decision } = props;
 	if (decision.kind === 'refuse') return decision;
+	const { claims } = decision;
 	const afterUnopenedLink = decision.request.previousAttempt === 'not-opened';
+	async function signUnbounded(): Promise<PersonLinkMintSendAnswer> {
+		const signed = await props.signToken(claims);
+		return signed.kind === 'signed'
+			? { kind: 'minted', token: signed.token }
+			: { kind: 'signing-unavailable' };
+	}
+	/** A recovery mint: answered at the deadline, and its token dropped if signed after it. */
+	async function signWithinDeadline(signal: AbortSignal): Promise<PersonLinkMintSendAnswer> {
+		return withinDeadline(
+			signal,
+			async (): Promise<PersonLinkMintSendAnswer> => {
+				const signed = await signUnbounded();
+				return signal.aborted ? { kind: 'deadline-passed' } : signed;
+			},
+			{ kind: 'deadline-passed' },
+		);
+	}
 	const run = await props.runFleetCall<PersonLinkMintSendAnswer>({
 		organizationId: decision.organizationId,
-		send: async (retry) => {
-			if (retry === null && afterUnopenedLink) return { kind: 'previous-link-not-opened' };
-			const signed = await props.signToken(decision.claims);
-			if (signed.kind === 'unavailable') return { kind: 'signing-unavailable' };
-			// The run already answered at its deadline while this was signed: the token is dropped.
-			if (retry?.signal.aborted === true) return { kind: 'deadline-passed' };
-			return { kind: 'minted', token: signed.token };
+		send: async (attempt) => {
+			switch (attempt.kind) {
+				case 'first':
+					return afterUnopenedLink ? { kind: 'previous-link-not-opened' } : signUnbounded();
+				case 'first-after-push-recovery':
+					// The push's recovery answered the stand-in for the unopened link: mint, in the run.
+					return afterUnopenedLink ? signWithinDeadline(attempt.signal) : signUnbounded();
+				case 'retry':
+					return signWithinDeadline(attempt.signal);
+				default:
+					return attempt satisfies never;
+			}
 		},
 		answeredUnavailable: (answer) => answer.kind === 'previous-link-not-opened',
 		atDeadline: { kind: 'deadline-passed' },
 	});
 	if (run.kind === 'held') return personLinkMintRefusal(503, 'central-link-unavailable');
-	// A push that met central's 503 already recovered the organization before the run's first
-	// send, so the stand-in for the unopened link was answered by that recovery: mint, as the run
-	// sends any first call after it (unbounded, D7).
-	if (run.answer.kind === 'previous-link-not-opened' && recoveredBeforeFirstSend(run.recovery)) {
-		const signed = await props.signToken(decision.claims);
-		return signed.kind === 'signed'
-			? {
-					kind: 'minted',
-					organizationId: decision.organizationId,
-					token: signed.token,
-					recovery: run.recovery,
-				}
-			: personLinkMintRefusal(503, 'signing-unavailable');
-	}
 	switch (run.answer.kind) {
 		case 'minted':
 			return {
@@ -93,12 +106,4 @@ export async function mintGuardedPersonLink(props: {
 		default:
 			return run.answer satisfies never;
 	}
-}
-
-function recoveredBeforeFirstSend(recovery: FleetCallRecovery): boolean {
-	return (
-		recovery.kind === 'attempted' &&
-		recovery.trigger === 'push' &&
-		recovery.afterRecovery?.kind === 'ready'
-	);
 }

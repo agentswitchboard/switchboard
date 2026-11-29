@@ -15,6 +15,7 @@ import {
 	decidePersonLinkClaims,
 	type PersonLinkClaimsRefusal,
 } from '#sign-in-core/organizations/person-link-claims';
+import type { PersonLinkMintBody } from '#sign-in-core/person-link/person-link-mint-body';
 import type { SignInStoreResult } from '#sign-in-core/storage/models/sign-in-database';
 import {
 	organizationIdSchema,
@@ -30,6 +31,7 @@ export type PersonLinkMintRefusalReason =
 	| 'origin-refused'
 	| 'browser-context-refused'
 	| 'content-type-refused'
+	| 'request-too-large'
 	| 'invalid-request'
 	| 'session-required'
 	| 'proof-refused'
@@ -40,7 +42,7 @@ export type PersonLinkMintRefusalReason =
 
 export interface PersonLinkMintRefusal {
 	readonly kind: 'refuse';
-	readonly status: 400 | 401 | 403 | 405 | 415 | 503;
+	readonly status: 400 | 401 | 403 | 405 | 413 | 415 | 503;
 	readonly reason: PersonLinkMintRefusalReason;
 }
 
@@ -110,8 +112,11 @@ export interface PersonLinkMintRequest {
 	/** The path's organization segment, not yet parsed. */
 	readonly organizationSegment: string;
 	readonly headers: Headers;
-	/** The request body parsed as JSON, or `undefined` when it is not JSON at all. */
-	readonly body: unknown;
+	/**
+	 * Reads the body, bounded (person-link-mint-body.ts). The decision calls it at most once, and
+	 * only after every method and header check has passed.
+	 */
+	readonly readBody: () => Promise<PersonLinkMintBody>;
 }
 
 type MintConfiguration = Pick<
@@ -124,8 +129,8 @@ type MintConfiguration = Pick<
  * credential: `/ws/web-token` takes only the browser's session cookie from the issuer's own pages
  * (H3: the exact issuer Origin, a same-origin fetch, a JSON body), and `/ws/cli-token` takes only
  * the CLI's person-fleet token with its DPoP proof, from no browser context at all. Every
- * request-shape refusal comes before any read; the CLI's organization lock comes before the
- * membership read. Returns a result; it never throws for a refusal.
+ * request-shape refusal comes before any read, the body's included; the CLI's organization lock
+ * comes before the membership read. Returns a result; it never throws for a refusal.
  */
 export async function decidePersonLinkMint(props: {
 	readonly request: PersonLinkMintRequest;
@@ -142,7 +147,10 @@ export async function decidePersonLinkMint(props: {
 	if (shape.kind === 'refuse') return shape;
 	if (!isJsonContentType(request.headers.get('content-type')))
 		return personLinkMintRefusal(415, 'content-type-refused');
-	const body = personLinkTokenRequestSchema.safeParse(request.body);
+	const read = await request.readBody();
+	if (read.kind === 'too-large') return personLinkMintRefusal(413, 'request-too-large');
+	if (read.kind === 'not-json') return personLinkMintRefusal(400, 'invalid-request');
+	const body = personLinkTokenRequestSchema.safeParse(read.value);
 	if (!body.success) return personLinkMintRefusal(400, 'invalid-request');
 	const organization = organizationIdSchema.safeParse(request.organizationSegment);
 	if (!organization.success) return personLinkMintRefusal(403, 'organization-refused');
@@ -208,11 +216,12 @@ function webRequestShape(headers: Headers, issuer: string): RequestShape {
 
 /**
  * H3, the CLI mint: no browser context and no cookie. A browser always sends Origin or a
- * `Sec-Fetch-*` header on a cross-site POST, so any of them is refused.
+ * `Sec-Fetch-*` header on a cross-site POST, so Origin and every `Sec-Fetch-*` header, whatever
+ * its case, is refused.
  */
 function cliRequestShape(headers: Headers): RequestShape {
 	if (headers.has('cookie')) return personLinkMintRefusal(401, 'credential-ambiguous');
-	if (headers.has('origin') || headers.has('sec-fetch-site') || headers.has('sec-fetch-mode'))
+	if (headers.has('origin') || hasFetchMetadata(headers))
 		return personLinkMintRefusal(403, 'browser-context-refused');
 	const accessToken = /^DPoP ([^\s,]+)$/u.exec(headers.get('authorization') ?? '')?.[1];
 	const proof = headers.get('dpop');
@@ -221,9 +230,21 @@ function cliRequestShape(headers: Headers): RequestShape {
 	return { kind: 'cli', credential: { accessToken, proof } };
 }
 
-/** `application/json`, with or without parameters; nothing a form or a simple request sends. */
+/** Whether any `Sec-Fetch-*` header is present; `Headers` iterates names lowercased. */
+function hasFetchMetadata(headers: Headers): boolean {
+	for (const [name] of headers) if (name.startsWith('sec-fetch-')) return true;
+	return false;
+}
+
+/**
+ * `application/json`, alone or with well-formed `key=value` parameters (RFC 9110 tokens, or a
+ * quoted value): nothing a form or a simple request sends. A comma is never part of one media
+ * type, and repeated `Content-Type` headers read back comma-joined, so any comma is refused.
+ */
+const jsonContentTypePattern =
+	/^application\/json(?:[ \t]*;[ \t]*[!#$%&'*+.^`|~\w-]+=(?:[!#$%&'*+.^`|~\w-]+|"[^"\\,]*"))*$/iu;
 function isJsonContentType(value: string | null): boolean {
-	return value !== null && /^application\/json\s*(?:;.*)?$/iu.test(value.trim());
+	return value !== null && jsonContentTypePattern.test(value.trim());
 }
 
 async function authenticateBrowser(

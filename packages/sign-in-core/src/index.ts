@@ -58,6 +58,8 @@ export * from '#sign-in-core/person-link/person-link-calls';
 export * from '#sign-in-core/person-link/person-link-token-proof';
 export * from '#sign-in-core/person-link/person-proof-key';
 export * from '#sign-in-core/contracts/person-link-mint';
+export { personLinkMintBodyLimitBytes } from '#sign-in-core/person-link/person-link-mint-body';
+export * from '#sign-in-core/response-release/private-response';
 export {
 	personLinkTokenClaimsSchema,
 	personLinkTokenProfiles,

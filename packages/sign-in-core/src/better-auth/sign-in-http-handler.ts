@@ -56,6 +56,7 @@ import {
 	providerLimitedResponse,
 } from '#sign-in-core/request-limits/sign-in-request-admission';
 import { organizationReadResponse } from '#sign-in-core/response-release/organization-request-errors';
+import { signInUnavailableResponse } from '#sign-in-core/response-release/private-response';
 import {
 	handleSignInRequest,
 	isPublicSignInRoute,
@@ -542,13 +543,7 @@ export function createSignInHttpHandler(
 						method: 'passkey',
 					}),
 				]);
-			return organizationReadResponse(
-				incomingRequest,
-				Response.json(
-					{ error: 'sign-in-unavailable' },
-					{ status: 503, headers: { 'cache-control': 'no-store' } },
-				),
-			);
+			return organizationReadResponse(incomingRequest, signInUnavailableResponse());
 		}
 	}
 }

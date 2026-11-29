@@ -2,6 +2,7 @@ import { normalizeToolPortalOrigin } from '@agent-collaboration/tool-access/cont
 import { z } from 'zod';
 
 import { organizationStatementLifetimeSeconds } from '#sign-in-core/contracts/organization-statement';
+import { isDialableWebSocketAddress } from '#sign-in-core/contracts/person-link-mint';
 import { machineLoginConfigurationSchema } from '#sign-in-core/machine-login/machine-login-contracts';
 
 const loopbackHostnames = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -14,28 +15,36 @@ function isLoopbackHostname(hostname: string): boolean {
 	);
 }
 /**
+ * A host the pages' CSP can name as one exact source: DNS labels of letters, digits and hyphens
+ * (the URL parser has already lowercased and punycoded them), or a bracketed IPv6 address. The URL
+ * standard lets `;`, `,`, `'` and `"` through in a host, and each would end or split a CSP
+ * directive; `*` would be a wildcard (C3 names one exact origin).
+ */
+const cspSafeHostPattern = /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])$/u;
+
+/**
  * Central's person-link origin as a WebSocket origin, serialized exactly as the URL standard does:
- * `wss://host[:port]`, or `ws://` only for a loopback host. No path, query, slash or credentials.
+ * `wss://host[:port]`, or `ws://` only for a loopback host. No path, query, slash or credentials,
+ * and no whitespace, control or CSP-significant character anywhere. A deployed deployment
+ * (`turnstile.kind === 'deployed'`) also refuses `ws://`: see the schema's own check.
  */
 const centralWebSocketOriginSchema = z.string().refine((value: string): boolean => {
+	// The URL parser drops tabs and newlines and trims spaces, so check the raw value first.
+	if (/[\s\p{Cc}]/u.test(value)) return false;
 	let address: URL;
 	try {
 		address = new URL(value);
 	} catch {
 		return false;
 	}
-	const secure =
-		address.protocol === 'wss:' ||
-		(address.protocol === 'ws:' && loopbackHostnames.has(address.hostname));
-	// A `*` parses as a host, but in a CSP source it is a wildcard (C3 names one exact origin).
 	return (
-		secure &&
-		!address.hostname.includes('*') &&
+		isDialableWebSocketAddress(address) &&
+		cspSafeHostPattern.test(address.hostname) &&
 		address.username === '' &&
 		address.password === '' &&
 		address.origin === value
 	);
-}, 'A wss:// origin, or ws:// on a loopback host: no path, query, slash or wildcard');
+}, 'A wss:// origin, or ws:// on a loopback host: no path, query, slash, wildcard or CSP-significant character');
 
 const turnstileSiteSchema = z.strictObject({ siteKey: z.string().min(1) });
 const localSiteVerifyUrlSchema = z.url().refine((value: string): boolean => {
@@ -123,6 +132,17 @@ export const signInConfigurationSchema = z
 				code: 'custom',
 				path: ['turnstile', 'kind'],
 				message: 'Local Turnstile requires a loopback issuer; deployed Turnstile forbids it',
+			});
+		// Cleartext ws:// is for loopback tests; a deployment's people always dial central over TLS.
+		// A string check: this runs even when the origin itself already failed to parse.
+		if (
+			configuration.turnstile.kind === 'deployed' &&
+			!configuration.centralWebSocketOrigin.startsWith('wss://')
+		)
+			context.addIssue({
+				code: 'custom',
+				path: ['centralWebSocketOrigin'],
+				message: 'A deployed deployment needs a wss:// person-link origin',
 			});
 		// A token for one audience must never be accepted by another: every configured audience differs.
 		const audiences = [

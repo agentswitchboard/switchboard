@@ -196,7 +196,8 @@ export type OrganizationAdminOverview =
 
 /**
  * The organization's latest change records (up to 100), then one lookup per distinct workspace a
- * `workspaceCreated` record names. A lookup without a found answer leaves that workspace out.
+ * `workspaceCreated` record names. A lookup central answered without finding the workspace leaves
+ * it out; a lookup with no answer, or one central refused, ends the overview there.
  */
 export async function loadOrganizationAdminOverview(props: {
 	readonly link: OrganizationAdminLink;
@@ -222,6 +223,10 @@ export async function loadOrganizationAdminOverview(props: {
 			{ call: 'lookupOrganizationWorkspace', body: { workspaceId } },
 			props.confirmSecondFactor,
 		);
+		// A link central ended or refused stays ended: one more lookup would mint a new link for
+		// each remaining workspace, so the overview stops at the first.
+		if (found.kind === 'unavailable') return { kind: 'unavailable' };
+		if (found.kind === 'link-refused') return { kind: 'refused', reason: found.reason.kind };
 		if (found.kind === 'answered' && found.answer.result === 'found')
 			workspaces.push(found.answer.workspace);
 	}

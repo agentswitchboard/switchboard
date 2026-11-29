@@ -7,6 +7,7 @@ import type {
 import { epochMillisecondsSchema, uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
 import { fleetPermissionPolicyDigest } from '#sign-in-core/organizations/fleet-permission-policy-digest';
 import type { PersonFleetAuthorizationSnapshot } from '#sign-in-core/organizations/person-fleet-issuance';
+import type { PersonLinkMintBody } from '#sign-in-core/person-link/person-link-mint-body';
 import {
 	decidePersonLinkMint,
 	type PersonLinkBrowserAuthentication,
@@ -53,6 +54,8 @@ interface Observed {
 	readonly reads: string[];
 	readonly browserSessions: number[];
 	readonly cliCredentials: { readonly accessToken: string; readonly proof: string }[];
+	/** One entry per body read: the decision reads it at most once, after every header check. */
+	readonly bodyReads: number[];
 }
 
 async function decide(props: {
@@ -60,12 +63,17 @@ async function decide(props: {
 	readonly method?: string;
 	readonly organizationSegment?: string;
 	readonly headers: Readonly<Record<string, string>>;
+	/** The body's JSON; `undefined` is a body that is not JSON. */
 	readonly body?: unknown;
+	readonly bodyRead?: PersonLinkMintBody;
 	readonly browser?: PersonLinkBrowserAuthentication;
 	readonly cli?: PersonLinkCliAuthentication;
 	readonly snapshot?: SignInStoreResult<PersonFleetAuthorizationSnapshot | null>;
 }): Promise<{ readonly decision: PersonLinkMintDecision; readonly observed: Observed }> {
-	const observed: Observed = { reads: [], browserSessions: [], cliCredentials: [] };
+	const observed: Observed = { reads: [], browserSessions: [], cliCredentials: [], bodyReads: [] };
+	const body = 'body' in props ? props.body : {};
+	const bodyRead: PersonLinkMintBody =
+		props.bodyRead ?? (body === undefined ? { kind: 'not-json' } : { kind: 'json', value: body });
 	const ports: PersonLinkMintPorts = {
 		clock: { now: () => now },
 		ids: { nextId: () => tokenId },
@@ -89,7 +97,10 @@ async function decide(props: {
 			client: props.client,
 			organizationSegment: props.organizationSegment ?? organizationId,
 			headers: new Headers(props.headers),
-			body: 'body' in props ? props.body : {},
+			readBody: async () => {
+				observed.bodyReads.push(1);
+				return bodyRead;
+			},
 		},
 		configuration: {
 			issuer,
@@ -374,11 +385,28 @@ it.each<{ readonly name: string; readonly input: Parameters<typeof decide>[0] }>
 	},
 	{ name: 'cli: a cookie', input: { client: 'cli', headers: { ...cli, cookie: 'c' } } },
 	{ name: 'cli: an Origin', input: { client: 'cli', headers: { ...cli, origin: issuer } } },
+	{ name: 'web: a GET', input: { client: 'web', method: 'GET', headers: browser } },
+	{
+		name: 'web: an Upgrade',
+		input: { client: 'web', headers: { ...browser, upgrade: 'websocket' } },
+	},
+	{
+		name: 'web: another Origin',
+		input: { client: 'web', headers: { ...browser, origin: 'https://evil.example' } },
+	},
+	{
+		name: 'cli: Sec-Fetch-Dest',
+		input: { client: 'cli', headers: { ...cli, 'sec-fetch-dest': 'empty' } },
+	},
+	{
+		name: 'cli: no proof',
+		input: { client: 'cli', headers: { ...json, authorization: 'DPoP t' } },
+	},
 ])(
-	'authenticates, reads and mints nothing for a request refused by its shape: $name',
+	'reads no body, authenticates, reads and mints nothing for a request refused by its shape: $name',
 	async ({ input }): Promise<void> => {
 		const { observed } = await decide(input);
-		expect(observed).toEqual({ reads: [], browserSessions: [], cliCredentials: [] });
+		expect(observed).toEqual({ reads: [], browserSessions: [], cliCredentials: [], bodyReads: [] });
 	},
 );
 
@@ -403,3 +431,87 @@ it('never takes a browser session on the CLI route or a CLI credential on the we
 	const onWeb = await decide({ client: 'web', headers: browser });
 	expect([onCli.observed.browserSessions, onWeb.observed.cliCredentials]).toEqual([[], []]);
 });
+
+it.each(['sec-fetch-dest', 'sec-fetch-user', 'Sec-Fetch-Storage-Access', 'SEC-FETCH-SITE'])(
+	'cli: refuses any Sec-Fetch-* header (%s) as a browser context, before any credential is read',
+	async (header): Promise<void> => {
+		// Act
+		const { decision, observed } = await decide({
+			client: 'cli',
+			headers: { ...cli, [header]: '?1' },
+		});
+
+		// Assert
+		expect(decision).toEqual({ kind: 'refuse', status: 403, reason: 'browser-context-refused' });
+		expect(observed).toEqual({ reads: [], browserSessions: [], cliCredentials: [], bodyReads: [] });
+	},
+);
+
+it.each([
+	'application/json; charset=utf-8, text/plain',
+	'application/json, text/plain',
+	'application/json;',
+	'application/json; charset',
+	'application/json; charset=utf-8;',
+	'application/json; =utf-8',
+	'application/json; charset="utf-8, x"',
+	'application/json garbage',
+])('web: refuses the content type %j with 415', async (contentType): Promise<void> => {
+	// Act
+	const { decision } = await decide({
+		client: 'web',
+		headers: { ...browser, 'content-type': contentType },
+	});
+
+	// Assert
+	expect(decision).toEqual({ kind: 'refuse', status: 415, reason: 'content-type-refused' });
+});
+
+it.each([
+	'application/json',
+	'Application/JSON',
+	'application/json; charset=utf-8',
+	'application/json;charset="utf-8"',
+	'application/json ; charset=UTF-8 ; profile=x',
+])('web: accepts the JSON content type %j', async (contentType): Promise<void> => {
+	// Act
+	const { decision } = await decide({
+		client: 'web',
+		headers: { ...browser, 'content-type': contentType },
+	});
+
+	// Assert
+	expect(decision.kind).toBe('authorized');
+});
+
+it('web: a mint from the exact issuer Origin that names no Sec-Fetch-Site is accepted', async (): Promise<void> => {
+	// Arrange: an older browser, or a non-browser same-origin client, sends no fetch metadata.
+	const { 'sec-fetch-site': _site, ...withoutFetchSite } = browser;
+
+	// Act
+	const { decision } = await decide({ client: 'web', headers: withoutFetchSite });
+
+	// Assert
+	expect(decision.kind).toBe('authorized');
+});
+
+it.each<PersonLinkClient>(['web', 'cli'])(
+	'%s: a body read past the limit is 413 request-too-large, with nothing authenticated or read',
+	async (client): Promise<void> => {
+		// Act
+		const { decision, observed } = await decide({
+			client,
+			headers: client === 'web' ? browser : cli,
+			bodyRead: { kind: 'too-large' },
+		});
+
+		// Assert
+		expect(decision).toEqual({ kind: 'refuse', status: 413, reason: 'request-too-large' });
+		expect(observed).toEqual({
+			reads: [],
+			browserSessions: [],
+			cliCredentials: [],
+			bodyReads: [1],
+		});
+	},
+);
