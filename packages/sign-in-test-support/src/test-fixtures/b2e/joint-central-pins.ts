@@ -13,7 +13,7 @@ import { z } from 'zod';
  * and worker-build recipes. A run refuses other bytes, so its receipt identifies the build exercised.
  */
 export const jointCentralPin = {
-	commit: '783e703e78b232074c1a07bf1ed3f5a092e1c1c4',
+	commit: 'e80632926b0d1bb1400dccaf7f01bec26b107e3b',
 	branch: 'feat/m1-people-without-relay-step2',
 	native: {
 		/** `cargo build --locked -p codex-router-debug-hosts --features signin-test-support`. */
