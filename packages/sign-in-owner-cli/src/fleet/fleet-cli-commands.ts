@@ -188,7 +188,10 @@ export async function runFleetCommand(props: {
 	}
 }
 
-/** Prints one outcome; a refusal by central or the link exits 2, no answer exits 1. */
+/**
+ * Prints one outcome; a refusal by central or the link exits 2, no answer (or an unconfirmed
+ * collision, which the same operation may repeat) exits 1.
+ */
 function report<Name extends PersonLinkCallName>(
 	environment: FleetCliEnvironment,
 	outcome: FleetAdminOutcome<Name>,
@@ -202,6 +205,11 @@ function report<Name extends PersonLinkCallName>(
 			environment.write(fleetAdminCreateWords.created);
 			environment.write(JSON.stringify({ workspace: outcome.workspace }));
 			return 0;
+		case 'name-in-use-unconfirmed':
+			environment.write(
+				`Central could not confirm whether this operation already created the workspace. ${repeat}`,
+			);
+			return 1;
 		case 'link-refused':
 			environment.write(`Central refused the call (${outcome.reason.kind}).`);
 			return 2;

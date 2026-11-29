@@ -28,11 +28,45 @@ export type StartNodeSignInListenerResult =
 	| { readonly kind: 'started'; readonly listener: NodeSignInListener }
 	| { readonly kind: 'unavailable'; readonly reason: 'listener-error' };
 
-async function receiveRequest(props: {
+interface ReceivedRequestHead {
+	readonly url: URL;
+	readonly method: string;
+	readonly headers: Headers;
+}
+
+interface ReceiveRequestProps {
 	readonly request: IncomingMessage;
 	readonly issuer: string;
 	readonly clientAddress: TrustedClientAddress;
-}): Promise<Request | null> {
+}
+
+/** An ordinary request: its head, then its whole body for any method that carries one. */
+async function receiveRequest(props: ReceiveRequestProps): Promise<Request | null> {
+	const head = receiveRequestHead(props);
+	if (head === null) return null;
+	const chunks: Buffer[] = [];
+	for await (const chunk of props.request)
+		chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+	return new Request(head.url, {
+		method: head.method,
+		headers: head.headers,
+		...(['GET', 'HEAD'].includes(head.method) ? {} : { body: Buffer.concat(chunks) }),
+	});
+}
+
+/**
+ * An upgrade request: its head only. Node hands an upgrade's socket over at the end of the head,
+ * so a body it announces is never read; waiting for one would hold the socket for bytes the
+ * client need never send.
+ */
+function receiveUpgradeRequest(props: ReceiveRequestProps): Request | null {
+	const head = receiveRequestHead(props);
+	return head === null
+		? null
+		: new Request(head.url, { method: head.method, headers: head.headers });
+}
+
+function receiveRequestHead(props: ReceiveRequestProps): ReceivedRequestHead | null {
 	const pathname = props.request.url ?? '/';
 	if (!pathname.startsWith('/') || pathname.startsWith('//')) return null;
 	const address = readTrustedClientAddress({
@@ -50,15 +84,11 @@ async function receiveRequest(props: {
 		ipv6Subnet: signInClientIpv6SubnetBits,
 	});
 	if (normalizedAddress !== null) headers.set(trustedSignInClientAddressHeader, normalizedAddress);
-	const chunks: Buffer[] = [];
-	for await (const chunk of props.request)
-		chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-	const method = props.request.method ?? 'GET';
-	return new Request(new URL(pathname, props.issuer), {
-		method,
+	return {
+		url: new URL(pathname, props.issuer),
+		method: props.request.method ?? 'GET',
 		headers,
-		...(['GET', 'HEAD'].includes(method) ? {} : { body: Buffer.concat(chunks) }),
-	});
+	};
 }
 
 async function sendResponse(response: Response, outgoing: ServerResponse): Promise<void> {
@@ -110,7 +140,7 @@ export async function startNodeSignInListener(props: {
 			head,
 		});
 		try {
-			const incoming = await receiveRequest({
+			const incoming = receiveUpgradeRequest({
 				request,
 				issuer: props.issuer,
 				clientAddress: props.clientAddress,

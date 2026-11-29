@@ -192,6 +192,8 @@ function openRawUpgrade(props: {
 	readonly path: string;
 	readonly cookie?: string;
 	readonly earlyBytes?: string;
+	/** More request header lines, as written. */
+	readonly extraHeaders?: readonly string[];
 }): RawClient {
 	const socket = connect(Number(props.address.port), props.address.hostname);
 	let bytes = '';
@@ -218,6 +220,7 @@ function openRawUpgrade(props: {
 			'sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==',
 			'sec-websocket-version: 13',
 			...(props.cookie === undefined ? [] : [`cookie: ${props.cookie}`]),
+			...(props.extraHeaders ?? []),
 			'',
 			'',
 		].join('\r\n') + (props.earlyBytes ?? ''),
@@ -379,6 +382,34 @@ describe('Node person-link upgrade', () => {
 		expect(answer.status).toBe(503);
 		expect(JSON.parse(answer.body)).toEqual({ error: 'central-link-unavailable' });
 	});
+
+	// The test's own deadline bounds the wait: a listener that reads a body never answers.
+	it(
+		'answers an upgrade that announces a body it never sends at once, without reading one',
+		{ timeout: 10_000 },
+		async (): Promise<void> => {
+			// Arrange
+			const central = await startFakeCentral({ kind: 'accept' });
+			cleanups.push(central.close);
+			const { listener, handled } = await startListener(central.socketPath);
+			cleanups.push(listener.close);
+
+			// Act: Content-Length 100, and no body bytes ever follow the head.
+			const client = openRawUpgrade({
+				address: listener.address,
+				path: `/api/fleet/person-link/${organizationId}`,
+				extraHeaders: ['content-length: 100'],
+			});
+			const answered = await client.until('\r\n\r\n');
+
+			// Assert: the handler refused it, and nothing reached central.
+			expect(answered.startsWith('HTTP/1.1 401 ')).toBe(true);
+			expect(answered).toContain('connection: close');
+			expect(handled).toEqual([`/api/fleet/person-link/${organizationId}`]);
+			expect(central.arrivals).toEqual([]);
+			await client.closed;
+		},
+	);
 
 	it('drops any other upgrade without an answer and without running the handler', async (): Promise<void> => {
 		// Arrange

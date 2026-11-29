@@ -438,6 +438,51 @@ it.each([
 	},
 );
 
+it.each([
+	{ ending: 'its link closes', lookup: { kind: 'close', code: personLinkReconnectCloseCode } },
+	{ ending: 'the link refuses it', lookup: { kind: 'refuse', reason: { kind: 'wrongTarget' } } },
+	{
+		ending: 'central refuses it',
+		lookup: { kind: 'answer', body: { result: 'refused', reason: { kind: 'notPermitted' } } },
+	},
+] satisfies readonly { readonly ending: string; readonly lookup: ScriptedReply }[])(
+	'after nameInUse, a lookup that gets no answer because $ending keeps the operation ID for the next create',
+	async ({ lookup }) => {
+		// Arrange: an earlier send may have created this operation's workspace; the lookup that
+		// would tell is interrupted.
+		const central = scriptedCentral({
+			reply: (sent): ScriptedReply => {
+				switch (sent.call) {
+					case 'createOrganizationWorkspace':
+						return { kind: 'answer', body: { result: 'refused', reason: { kind: 'nameInUse' } } };
+					case 'lookupOrganizationWorkspace':
+						return lookup;
+					default:
+						return { kind: 'answer', body: noRecords };
+				}
+			},
+		});
+		await render(central);
+
+		// Act
+		await submitCreate('alpha');
+		await until('the create settled', () => status() !== '');
+		const words = status();
+		await submitCreate('alpha');
+		await until('the second create was sent', () => creates(central).length === 2);
+
+		// Assert: not reported as a name collision, and the same operation goes again.
+		expect(words).toBe(
+			'Central could not confirm whether this request already created the workspace. Try again; it will not create two.',
+		);
+		expect(central.reloads()).toBe(0);
+		expect(creates(central).map((sent) => sent.body['operationId'])).toEqual([
+			firstOperationId,
+			firstOperationId,
+		]);
+	},
+);
+
 it('says a conflict and sends the next create under a fresh operation ID', async () => {
 	// Arrange
 	const central = scriptedCentral({

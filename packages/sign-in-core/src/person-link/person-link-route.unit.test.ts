@@ -7,15 +7,16 @@ import type { PersonFleetAuthorizationSnapshot } from '#sign-in-core/organizatio
 import {
 	decidePersonLinkRoute,
 	type PersonLinkAuthentication,
+	type PersonLinkCliAuthentication,
 	type PersonLinkRouteOutcome,
 	type PersonLinkRoutePorts,
 } from '#sign-in-core/person-link/person-link-route';
 import type { SignInStoreResult } from '#sign-in-core/storage/models/sign-in-database';
-import { personIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+import { organizationIdSchema, personIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 const now = epochMillisecondsSchema.parse(2_208_988_800_000);
 const issuer = 'https://sign-in.example.invalid';
-const organizationId = '019a3dce-2000-7000-8000-000000000001';
+const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-000000000001');
 const caller = {
 	personId: personIdSchema.parse('019a3dce-2000-7000-8000-000000000003'),
 	sessionId: uuid7Schema.parse('019a3dce-2000-7000-8000-000000000005'),
@@ -47,7 +48,7 @@ async function decide(props: {
 	readonly path?: string;
 	readonly headers: Readonly<Record<string, string>>;
 	readonly browser?: PersonLinkAuthentication;
-	readonly cli?: PersonLinkAuthentication;
+	readonly cli?: PersonLinkCliAuthentication;
 	readonly snapshot?: SignInStoreResult<PersonFleetAuthorizationSnapshot | null>;
 	readonly audience?: 'configured' | 'absent';
 }): Promise<{ readonly outcome: PersonLinkRouteOutcome; readonly observed: Observed }> {
@@ -59,7 +60,7 @@ async function decide(props: {
 		authenticateBrowserSession: async () => props.browser ?? { kind: 'authenticated', caller },
 		authenticateCliCredential: async (credential) => {
 			observed.cliCredentials.push(credential);
-			return props.cli ?? { kind: 'authenticated', caller };
+			return props.cli ?? { kind: 'authenticated', caller, organizationId };
 		},
 		readAuthorizationSnapshot: async (_caller, organization) => {
 			observed.reads.push(organization);
@@ -213,6 +214,21 @@ it.each([
 		expect([observed.cliCredentials, observed.reads]).toEqual([[], []]);
 	},
 );
+
+it('refuses a CLI token issued for another organization with 403 before reading any membership', async (): Promise<void> => {
+	// Arrange: the token names organization A; the upgrade asks for B, where the person is also a member.
+	const tokenOrganizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000aa');
+
+	// Act
+	const { outcome, observed } = await decide({
+		headers: cli,
+		cli: { kind: 'authenticated', caller, organizationId: tokenOrganizationId },
+	});
+
+	// Assert
+	expect(outcome).toEqual({ kind: 'refuse', status: 403, reason: 'organization-refused' });
+	expect(observed.reads).toEqual([]);
+});
 
 it('reads nothing for a request refused before authentication', async (): Promise<void> => {
 	const { observed } = await decide({ headers: { ...upgrade, cookie: 'c' } });

@@ -60,6 +60,25 @@ export type PersonLinkAuthentication =
 	| { readonly kind: 'authenticated'; readonly caller: PersonLinkCaller }
 	| { readonly kind: 'refused' }
 	| { readonly kind: 'unavailable' };
+/**
+ * A verified person-fleet token also names the one organization it was issued for: its signed
+ * `organization_id`. It opens that organization's link and no other.
+ */
+export type PersonLinkCliAuthentication =
+	| {
+			readonly kind: 'authenticated';
+			readonly caller: PersonLinkCaller;
+			readonly organizationId: OrganizationId;
+	  }
+	| { readonly kind: 'refused' }
+	| { readonly kind: 'unavailable' };
+/**
+ * Which organizations an authenticated credential may open a link for. A session cookie is the
+ * issuer's own pages, where the URL names the organization; a CLI token is bound to its own.
+ */
+type PersonLinkCredentialScope =
+	| { readonly kind: 'issuer-pages' }
+	| { readonly kind: 'organization'; readonly organizationId: OrganizationId };
 export type PersonLinkSigning =
 	| { readonly kind: 'signed'; readonly token: string }
 	| { readonly kind: 'unavailable' };
@@ -72,7 +91,7 @@ export interface PersonLinkRoutePorts {
 	readonly authenticateCliCredential: (credential: {
 		readonly accessToken: string;
 		readonly proof: string;
-	}) => Promise<PersonLinkAuthentication>;
+	}) => Promise<PersonLinkCliAuthentication>;
 	/** The live membership and fences of the named organization, read in one statement. */
 	readonly readAuthorizationSnapshot: (
 		caller: PersonLinkCaller,
@@ -119,6 +138,13 @@ export async function decidePersonLinkRoute(props: {
 	);
 	if (!organization.success) return personLinkRefusal(403, 'organization-refused');
 	const organizationId = organization.data;
+	// A CLI token opens only the organization it was issued for, whatever else the person may join;
+	// refused here, nothing is read, guarded, signed or forwarded.
+	if (
+		authentication.scope.kind === 'organization' &&
+		authentication.scope.organizationId !== organizationId
+	)
+		return personLinkRefusal(403, 'organization-refused');
 	// S is sampled before the read is dispatched, as the person-fleet issuance requires.
 	const snapshotAt = ports.clock.now();
 	const snapshot = await ports.readAuthorizationSnapshot(authentication.caller, organizationId);
@@ -147,30 +173,38 @@ async function authenticate(props: {
 	readonly issuer: string;
 	readonly ports: PersonLinkRoutePorts;
 }): Promise<
-	{ readonly kind: 'authenticated'; readonly caller: PersonLinkCaller } | PersonLinkRefusal
+	| {
+			readonly kind: 'authenticated';
+			readonly caller: PersonLinkCaller;
+			readonly scope: PersonLinkCredentialScope;
+	  }
+	| PersonLinkRefusal
 > {
 	const { headers } = props.request;
 	const browser = headers.has('cookie');
 	const cli = headers.has('authorization') || headers.has('dpop');
 	if (browser && cli) return personLinkRefusal(401, 'credential-ambiguous');
 	if (!browser && !cli) return personLinkRefusal(401, 'credential-missing');
-	let authentication: PersonLinkAuthentication;
 	if (browser) {
 		// The browser path is the issuer's own pages: any other Origin, or none, is refused.
 		if (headers.get('origin') !== new URL(props.issuer).origin)
 			return personLinkRefusal(403, 'origin-refused');
-		authentication = await props.ports.authenticateBrowserSession();
-		if (authentication.kind === 'refused') return personLinkRefusal(401, 'session-required');
-	} else {
-		const accessToken = /^DPoP ([^\s]+)$/u.exec(headers.get('authorization') ?? '')?.[1];
-		const proof = headers.get('dpop');
-		if (accessToken === undefined || proof === null) return personLinkRefusal(401, 'proof-refused');
-		authentication = await props.ports.authenticateCliCredential({ accessToken, proof });
-		if (authentication.kind === 'refused') return personLinkRefusal(401, 'proof-refused');
+		const session = await props.ports.authenticateBrowserSession();
+		if (session.kind === 'refused') return personLinkRefusal(401, 'session-required');
+		if (session.kind === 'unavailable') return personLinkRefusal(503, 'authorization-unavailable');
+		return { kind: 'authenticated', caller: session.caller, scope: { kind: 'issuer-pages' } };
 	}
-	if (authentication.kind === 'unavailable')
-		return personLinkRefusal(503, 'authorization-unavailable');
-	return authentication;
+	const accessToken = /^DPoP ([^\s]+)$/u.exec(headers.get('authorization') ?? '')?.[1];
+	const proof = headers.get('dpop');
+	if (accessToken === undefined || proof === null) return personLinkRefusal(401, 'proof-refused');
+	const credential = await props.ports.authenticateCliCredential({ accessToken, proof });
+	if (credential.kind === 'refused') return personLinkRefusal(401, 'proof-refused');
+	if (credential.kind === 'unavailable') return personLinkRefusal(503, 'authorization-unavailable');
+	return {
+		kind: 'authenticated',
+		caller: credential.caller,
+		scope: { kind: 'organization', organizationId: credential.organizationId },
+	};
 }
 
 /** A live session that ended is 401; every missing authority is the same silent 403. */

@@ -31,6 +31,12 @@ export type FleetAdminOutcome<Name extends PersonLinkCallName> =
 	 * workspace. Never inferred from the refusal alone.
 	 */
 	| { readonly kind: 'created-earlier'; readonly workspace: OrganizationWorkspace }
+	/**
+	 * Central answered a create `nameInUse`, and the one lookup that tells an earlier send of
+	 * this operation apart got no answer: the same command, with the same operation ID, is safe
+	 * to repeat.
+	 */
+	| { readonly kind: 'name-in-use-unconfirmed' }
 	/** Central refused the call itself, for a reason that does not change on a retry. */
 	| { readonly kind: 'link-refused'; readonly reason: LinkCallRefusal }
 	/** Central asked for a recent second factor the person declined or could not give. */
@@ -108,12 +114,13 @@ async function send<Name extends PersonLinkCallName>(props: {
 export async function runFleetAdminCommand<Name extends PersonLinkCallName>(
 	props: FleetAdminCommandProps<Name>,
 ): Promise<FleetAdminOutcome<Name>> {
-	return sendConfirmingOnce(props);
+	return (await sendConfirmingOnce(props)).outcome;
 }
 
 /**
- * A create, as `runFleetAdminCommand`, plus the one lookup a `nameInUse` answer allows: the
- * workspace at `workspaceId = operationId` under the same name was created by an earlier send.
+ * A create, as `runFleetAdminCommand`, plus the one lookup a `nameInUse` answer allows, with the
+ * credential the create last used: the workspace at `workspaceId = operationId` under the same
+ * name was created by an earlier send. Only a lookup central answered settles a collision.
  */
 export async function runCreateWorkspaceCommand(
 	props: Omit<FleetAdminCommandProps<'createOrganizationWorkspace'>, 'request'> & {
@@ -121,39 +128,56 @@ export async function runCreateWorkspaceCommand(
 	},
 ): Promise<FleetAdminOutcome<'createOrganizationWorkspace'>> {
 	const created = props.body;
-	const outcome = await sendConfirmingOnce({
+	const create = await sendConfirmingOnce({
 		...props,
 		request: { call: 'createOrganizationWorkspace', body: created },
 	});
+	const outcome = create.outcome;
 	if (
 		outcome.kind !== 'answered' ||
 		outcome.answer.result !== 'refused' ||
 		outcome.answer.reason.kind !== 'nameInUse'
 	)
 		return outcome;
-	const lookup = await sendConfirmingOnce({
+	const { outcome: lookup } = await sendConfirmingOnce({
 		...props,
+		session: create.session,
 		request: {
 			call: 'lookupOrganizationWorkspace',
 			body: { workspaceId: created.operationId },
 		},
 	});
-	return lookup.kind === 'answered' &&
-		lookup.answer.result === 'found' &&
-		lookup.answer.workspace.name === created.name
-		? { kind: 'created-earlier', workspace: lookup.answer.workspace }
-		: outcome;
+	if (lookup.kind !== 'answered') return { kind: 'name-in-use-unconfirmed' };
+	switch (lookup.answer.result) {
+		case 'found':
+			return lookup.answer.workspace.name === created.name
+				? { kind: 'created-earlier', workspace: lookup.answer.workspace }
+				: outcome;
+		case 'absent':
+			return outcome;
+		case 'refused':
+			return { kind: 'name-in-use-unconfirmed' };
+		default:
+			return unreachable(lookup.answer);
+	}
+}
+
+/** One call's outcome, and the credential its last send carried (renewed after a step-up). */
+interface ConfirmedSend<Name extends PersonLinkCallName> {
+	readonly outcome: FleetAdminOutcome<Name>;
+	readonly session: FleetCliSession;
 }
 
 async function sendConfirmingOnce<Name extends PersonLinkCallName>(
 	props: FleetAdminCommandProps<Name>,
-): Promise<FleetAdminOutcome<Name>> {
+): Promise<ConfirmedSend<Name>> {
 	const first = await send(props);
-	if (!refusedFor(first, 'secondFactorRequired')) return first;
-	if (!(await props.confirmSecondFactor())) return { kind: 'not-confirmed' };
+	if (!refusedFor(first, 'secondFactorRequired')) return { outcome: first, session: props.session };
+	if (!(await props.confirmSecondFactor()))
+		return { outcome: { kind: 'not-confirmed' }, session: props.session };
 	const renewed = await refreshFleetCli(props);
-	if (renewed === null) return { kind: 'unauthenticated' };
-	return send({ ...props, session: renewed });
+	if (renewed === null) return { outcome: { kind: 'unauthenticated' }, session: props.session };
+	return { outcome: await send({ ...props, session: renewed }), session: renewed };
 }
 
 /** Whether central answered the call itself with a refusal of this kind. */

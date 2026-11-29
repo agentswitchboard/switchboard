@@ -50,6 +50,8 @@ function createOutcomeWords(outcome: CreateWorkspaceOutcome): string {
 			return fleetAdminCreateWords.created;
 		case 'name-in-use':
 			return fleetAdminCreateWords.nameInUse;
+		case 'name-in-use-unconfirmed':
+			return 'Central could not confirm whether this request already created the workspace. Try again; it will not create two.';
 		case 'conflict':
 			return fleetAdminCreateWords.conflict;
 		case 'refused':
@@ -151,8 +153,9 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	const [creating, renderCreating] = React.useState(false);
 	const [stepUpShown, renderStepUp] = React.useState(false);
 	/**
-	 * Kept across retries after no answer; replaced once central answered a create `nameInUse` or
-	 * `conflict`, since a corrected request under the same ID is a conflict by design.
+	 * Kept across retries after no answer, including a `nameInUse` whose follow-up lookup got none;
+	 * replaced once central settled a create `nameInUse` or `conflict`, since a corrected request
+	 * under the same ID is a conflict by design.
 	 */
 	const operationId = React.useRef(props.operationId);
 	const pendingConfirmation = React.useRef<((confirmed: boolean) => void) | null>(null);

@@ -156,3 +156,61 @@ it('a link that fails in transport answers 503 central-link-unavailable and is n
 	expect(result).toEqual({ kind: 'refuse', status: 503, reason: 'central-link-unavailable' });
 	expect(upgrade.steps).toEqual(['prepare', 'sign:decided-claims', 'forward:token-2:no-signal']);
 });
+
+it('a deadline that fires while the retry is being signed answers 503 and forwards nothing', async (): Promise<void> => {
+	// Arrange: central has forgotten the organization; recovery sets it up again, and the run's
+	// deadline fires while the retry's person-link token is being signed.
+	const deadline = new AbortController();
+	const steps: string[] = [];
+	const readiness = [ready, ready];
+	const replies = [new Response(null, { status: 503 })];
+	const runFleetCall: RunOrganizationFleetCall = async (call) =>
+		runOrganizationFleetCall({
+			deadline: deadline.signal,
+			call,
+			steps: {
+				prepare: async () => {
+					steps.push('prepare');
+					return readiness.shift() ?? heldBack;
+				},
+				recover: async () => {
+					steps.push('recover');
+					return { kind: 'recovered' };
+				},
+			},
+		});
+	let signatures = 0;
+
+	// Act
+	const result = await forwardGuardedPersonLink({
+		decision: authorized,
+		runFleetCall,
+		signToken: async () => {
+			signatures += 1;
+			steps.push(`sign:${String(signatures)}`);
+			if (signatures === 2) deadline.abort(new DOMException('Deadline', 'TimeoutError'));
+			return { kind: 'signed', token: `token-${String(signatures)}` };
+		},
+		forward: async ({ token, signal }) => {
+			steps.push(`forward:${token}:${signal === null ? 'no-signal' : 'signal'}`);
+			const reply = replies.shift();
+			if (reply === undefined) throw new Error('Link closed');
+			return reply;
+		},
+	});
+	// The retry's send outlives the run's answer; let it finish before reading its steps.
+	await new Promise<void>((resolve): void => {
+		setImmediate(resolve);
+	});
+
+	// Assert
+	expect(result).toEqual({ kind: 'refuse', status: 503, reason: 'central-link-unavailable' });
+	expect(steps).toEqual([
+		'prepare',
+		'sign:1',
+		'forward:token-1:no-signal',
+		'recover',
+		'prepare',
+		'sign:2',
+	]);
+});

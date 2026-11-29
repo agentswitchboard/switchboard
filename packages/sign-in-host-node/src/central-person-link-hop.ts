@@ -13,8 +13,10 @@ export type CentralPersonLinkHop =
  * Carries the upgrade sign-in built (its method, path and headers, nothing else) to central over
  * the configured socket. On 101 it writes central's status line and headers to the client, joins
  * the sockets and carries any early bytes both ways. A non-101 answer is only its status: central's
- * body never reaches the client. Rejects when central cannot be reached, or when the upgrade's
- * signal aborts before central answers (a fleet-call retry carries its run's deadline there).
+ * body never reaches the client, and the hop ends central's answer and its request at once.
+ * Rejects when central cannot be reached, or when the upgrade's signal aborts before central
+ * answers (a fleet-call retry carries its run's deadline there). An upgrade whose signal already
+ * aborted, or whose client already left while sign-in decided, rejects with no request started.
  */
 export function openCentralPersonLinkHop(props: {
 	readonly socketPath: string;
@@ -23,6 +25,10 @@ export function openCentralPersonLinkHop(props: {
 	readonly clientHead: Buffer;
 }): Promise<CentralPersonLinkHop> {
 	const address = new URL(props.upstream.url);
+	const signal = props.upstream.signal;
+	if (signal.aborted) return Promise.reject(abortReason(signal));
+	if (props.client.destroyed)
+		return Promise.reject(new Error('The client left before the person-link hop'));
 	return new Promise<CentralPersonLinkHop>((resolveHop, rejectHop): void => {
 		const outgoing = sendHttpRequest({
 			socketPath: props.socketPath,
@@ -31,32 +37,30 @@ export function openCentralPersonLinkHop(props: {
 			headers: Object.fromEntries(props.upstream.headers),
 			agent: false,
 		});
+		// First, so any destroy below settles this hop instead of becoming an uncaught error.
+		outgoing.on('error', (error: Error): void => {
+			detach();
+			rejectHop(error);
+		});
 		// A client that leaves before central answers takes the pending hop with it.
-		const abandonHop = (): void => {
+		function abandonHop(): void {
 			outgoing.destroy();
-		};
-		props.client.once('close', abandonHop);
-		const signal = props.upstream.signal;
-		const abortHop = (): void => {
-			props.client.off('close', abandonHop);
-			outgoing.destroy();
-			rejectHop(
-				signal.reason instanceof Error
-					? signal.reason
-					: new Error('The person-link hop was aborted'),
-			);
-		};
-		if (signal.aborted) {
-			abortHop();
-			return;
 		}
+		function abortHop(): void {
+			detach();
+			outgoing.destroy();
+			rejectHop(abortReason(signal));
+		}
+		function detach(): void {
+			signal.removeEventListener('abort', abortHop);
+			props.client.off('close', abandonHop);
+		}
+		props.client.once('close', abandonHop);
 		signal.addEventListener('abort', abortHop, { once: true });
-		const settled = (): void => signal.removeEventListener('abort', abortHop);
 		outgoing.once(
 			'upgrade',
 			(answer: IncomingMessage, central: Duplex, centralHead: Buffer): void => {
-				settled();
-				props.client.off('close', abandonHop);
+				detach();
 				props.client.write(switchingProtocolsHead(answer));
 				if (centralHead.length > 0) props.client.write(centralHead);
 				if (props.clientHead.length > 0) central.write(props.clientHead);
@@ -65,18 +69,20 @@ export function openCentralPersonLinkHop(props: {
 			},
 		);
 		outgoing.once('response', (answer: IncomingMessage): void => {
-			settled();
-			props.client.off('close', abandonHop);
-			answer.resume();
+			detach();
+			// Only the status is needed: an unread or unfinished body never keeps central's socket.
+			answer.destroy();
+			outgoing.destroy();
 			resolveHop({ kind: 'refused', status: answer.statusCode ?? 502 });
-		});
-		outgoing.once('error', (error: Error): void => {
-			settled();
-			props.client.off('close', abandonHop);
-			rejectHop(error);
 		});
 		outgoing.end();
 	});
+}
+
+function abortReason(signal: AbortSignal): Error {
+	return signal.reason instanceof Error
+		? signal.reason
+		: new Error('The person-link hop was aborted');
 }
 
 /** Central's own 101 status line and headers, byte for byte as it sent them. */

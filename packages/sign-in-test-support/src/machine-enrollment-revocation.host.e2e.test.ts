@@ -330,11 +330,12 @@ describe.runIf(jointSelected)(
 				}
 
 				// Act + Assert: sign-in's next refresh learns the end from central and disables the client.
-				// Central refuses enrollmentNotActive. Sign-in releases a 400 without that reason: its
-				// device-response projection admits only device-login refusal reasons (see the hand-back).
+				// Central refuses enrollmentNotActive. Sign-in releases exactly the documented 400
+				// invalid_grant, which the Router's renewal retires its stored enrollment on.
 				const enrollmentEnded = await refresh(tokens.refresh_token);
 				expect(enrollmentEnded.status).toBe(400);
-				await enrollmentEnded.arrayBuffer();
+				expect(await enrollmentEnded.clone().json()).toEqual({ error: 'invalid_grant' });
+				await assertMachineDeviceReplayResponse('refresh-invalid_grant', enrollmentEnded);
 				expect(
 					await harness.database
 						.select({ disabled: oauthClient.disabled })

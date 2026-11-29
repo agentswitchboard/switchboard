@@ -20,6 +20,7 @@ import {
 	decidePersonLinkRoute,
 	personLinkRefusal,
 	type PersonLinkAuthentication,
+	type PersonLinkCliAuthentication,
 	type PersonLinkRefusal,
 } from '#sign-in-core/person-link/person-link-route';
 import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
@@ -79,7 +80,10 @@ export async function respondToPersonLink(props: {
 					return { kind: 'unavailable' };
 				}
 			},
-			async authenticateCliCredential({ accessToken, proof }): Promise<PersonLinkAuthentication> {
+			async authenticateCliCredential({
+				accessToken,
+				proof,
+			}): Promise<PersonLinkCliAuthentication> {
 				// The token is the person-fleet token sign-in issued: its signature against this
 				// deployment's own JWKS, its issuer, the admin audience and its closed profile.
 				let claims;
@@ -121,10 +125,12 @@ export async function respondToPersonLink(props: {
 				}
 				const personId = personIdSchema.safeParse(claims.data.sub);
 				const sessionId = uuid7Schema.safeParse(claims.data.sid);
+				// The token's signed organization travels with the caller: the route opens no other.
 				return personId.success && sessionId.success
 					? {
 							kind: 'authenticated',
 							caller: { personId: personId.data, sessionId: sessionId.data },
+							organizationId: claims.data.organization_id,
 						}
 					: { kind: 'refused' };
 			},

@@ -333,6 +333,66 @@ it.each([
 	},
 );
 
+it.each([
+	{ lookup: { kind: 'closed' } as const, case: 'its link closes before the answer' },
+	{ lookup: { kind: 'not-opened' } as const, case: 'its link never opens' },
+	{
+		lookup: answer({ result: 'refused', reason: { kind: 'notPermitted' } }),
+		case: 'central refuses it',
+	},
+])(
+	'a create answered nameInUse whose lookup gets no answer because $case is unconfirmed, not a collision',
+	async ({ lookup }): Promise<void> => {
+		// Arrange
+		const world = await scenario([nameInUse, lookup]);
+
+		// Act
+		const outcome = await runCreateWorkspaceCommand({
+			target,
+			store: world.store,
+			session: world.session,
+			body: createBody,
+			io: world.io,
+			confirmSecondFactor: async () => true,
+		});
+
+		// Assert: one create and one lookup, and nothing settled the earlier send.
+		expect(outcome).toEqual({ kind: 'name-in-use-unconfirmed' });
+		expect(world.opened.map((link) => sentCall(link).call)).toEqual([
+			'createOrganizationWorkspace',
+			lookup.kind === 'not-opened' ? undefined : 'lookupOrganizationWorkspace',
+		]);
+	},
+);
+
+it('after a step-up, the lookup that follows nameInUse uses the refreshed credential', async (): Promise<void> => {
+	// Arrange
+	const world = await scenario([
+		refusedFactor,
+		nameInUse,
+		answer({ result: 'found', workspace: ownWorkspace }),
+	]);
+
+	// Act
+	const outcome = await runCreateWorkspaceCommand({
+		target,
+		store: world.store,
+		session: world.session,
+		body: createBody,
+		io: world.io,
+		confirmSecondFactor: async () => true,
+	});
+
+	// Assert: the retry and the lookup carry the same refreshed token, never the first one.
+	expect(outcome).toEqual({ kind: 'created-earlier', workspace: ownWorkspace });
+	expect(world.refreshCalls).toEqual(['refresh-1']);
+	const [first, retry, lookup] = world.opened;
+	expect(sentCall(lookup).call).toBe('lookupOrganizationWorkspace');
+	expect(first?.headers['authorization']).toBe('DPoP access-1');
+	expect(retry?.headers['authorization']).not.toBe('DPoP access-1');
+	expect(lookup?.headers['authorization']).toBe(retry?.headers['authorization']);
+});
+
 it('a create answered conflict is reported as is: no lookup, no retry', async (): Promise<void> => {
 	// Arrange
 	const world = await scenario([conflict]);
@@ -438,4 +498,19 @@ it('the CLI prints "Workspace created." and exits 0 when its one lookup finds it
 	expect(JSON.parse(run.lines[1] ?? 'null')).toEqual({ workspace: ownWorkspace });
 	expect(run.exitCode).toBe(0);
 	expect(run.calls).toHaveLength(2);
+});
+
+it('the CLI prints identical-operation retry guidance and exits 1 when the lookup after nameInUse gets no answer', async (): Promise<void> => {
+	// Act
+	const run = await createThroughCli([nameInUse, { kind: 'closed' }]);
+
+	// Assert
+	expect(run.lines).toEqual([
+		`Central could not confirm whether this operation already created the workspace. Repeat the command with --operation-id ${createBody.operationId}; it will not run twice.`,
+	]);
+	expect(run.exitCode).toBe(1);
+	expect(run.calls.map((call) => call.call)).toEqual([
+		'createOrganizationWorkspace',
+		'lookupOrganizationWorkspace',
+	]);
 });

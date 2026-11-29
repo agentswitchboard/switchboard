@@ -231,8 +231,16 @@ export async function loadOrganizationAdminOverview(props: {
 export type CreateWorkspaceOutcome =
 	/** Created now, or by an earlier send of this operation (one lookup found it by name). */
 	| { readonly kind: 'created' }
-	/** Another workspace has the name: the next create needs a fresh operation ID. */
+	/**
+	 * Another workspace has the name (one lookup found nothing at this operation, or another name
+	 * there): the next create needs a fresh operation ID.
+	 */
 	| { readonly kind: 'name-in-use' }
+	/**
+	 * Central answered `nameInUse`, and the lookup that tells an earlier send of this operation
+	 * apart got no answer: the same create, with the same operation ID, is safe to repeat.
+	 */
+	| { readonly kind: 'name-in-use-unconfirmed' }
 	/** This operation ID was used for a different workspace: the next create needs a fresh one. */
 	| { readonly kind: 'conflict' }
 	| { readonly kind: 'refused'; readonly reason: string }
@@ -280,9 +288,18 @@ export async function createOrganizationWorkspace(props: {
 		{ call: 'lookupOrganizationWorkspace', body: { workspaceId: props.body.operationId } },
 		props.confirmSecondFactor,
 	);
-	return own.kind === 'answered' &&
-		own.answer.result === 'found' &&
-		own.answer.workspace.name === props.body.name
-		? { kind: 'created' }
-		: { kind: 'name-in-use' };
+	// Only a lookup central answered settles it; anything else leaves the earlier send open.
+	if (own.kind !== 'answered') return { kind: 'name-in-use-unconfirmed' };
+	switch (own.answer.result) {
+		case 'found':
+			return own.answer.workspace.name === props.body.name
+				? { kind: 'created' }
+				: { kind: 'name-in-use' };
+		case 'absent':
+			return { kind: 'name-in-use' };
+		case 'refused':
+			return { kind: 'name-in-use-unconfirmed' };
+		default:
+			return own.answer satisfies never;
+	}
 }

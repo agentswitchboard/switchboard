@@ -43,6 +43,8 @@ export async function forwardGuardedPersonLink(props: {
 		send: async (retry) => {
 			const signed = await props.signToken(decision.claims);
 			if (signed.kind === 'unavailable') return { kind: 'signing-unavailable' };
+			// The run already answered at its deadline while this was signed: nothing goes to central.
+			if (retry?.signal.aborted === true) return { kind: 'link-unavailable' };
 			try {
 				const response = await props.forward({
 					token: signed.token,

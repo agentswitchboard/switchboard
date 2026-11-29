@@ -124,7 +124,8 @@ const endedMachineClientWireSchema = z.strictObject({
 	enrollmentId: z.uuidv7(),
 	clientId: z.uuidv7(),
 });
-const machineTokenRefusalSchema = z.discriminatedUnion('kind', [
+/** Why central refuses a machine token: the reasons the token contributor's refusal carries. */
+export const machineTokenRefusalSchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('enrollmentNotActive') }),
 	z.strictObject({ kind: z.literal('superseded') }),
 	z.strictObject({ kind: z.literal('wrongClient') }),

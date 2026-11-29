@@ -575,6 +575,91 @@ it('refuses a used CLI proof replayed in its last accepted second, after the sto
 	}
 });
 
+it('refuses a CLI token issued for one organization at another the person also administers: 403, with nothing sent to central and no hop', async (): Promise<void> => {
+	// Arrange: the CLI token names organization A; the owner then creates organization B, where
+	// the same person holds a live owner membership.
+	const fixture = await setupFleetCli(
+		onWorkerd ? { machineLinkStorageWorker: personLinkCentralStandIn() } : {},
+	);
+	fixture.harness.centralProvisioning.replyWith('provisioned');
+	try {
+		const session = await signInFleetCli({
+			target: fixture.target,
+			store: createMemoryProofKeyStore(webSignInCrypto),
+			io: fixture.io,
+		});
+		const created = await peoplePost(
+			fixture.harness,
+			'create',
+			{ name: 'Second organization', slug: 'second-organization' },
+			fixture.cookie,
+		);
+		expect(created.status).toBe(200);
+		const secondOrganizationId = z.object({ id: z.uuidv7() }).parse(await created.json()).id;
+		await fixture.harness.settleDeferredWork();
+		const secondRoute = new URL(
+			`/api/fleet/person-link/${secondOrganizationId}`,
+			fixture.target.issuer,
+		);
+		const peerArrivalsBefore = fixture.harness.centralProvisioning.arrivals.length;
+		const linkArrivalsBefore = onWorkerd
+			? (await personLinkArrivals(fixture.harness.miniflare)).length
+			: 0;
+
+		// Act: a valid token and a fresh proof for B's own URL.
+		const refused = await openPersonLink(fixture, {
+			organizationId: secondOrganizationId,
+			headers: {
+				...upgrade,
+				authorization: `DPoP ${session.accessToken}`,
+				dpop: await signPersonLinkUpgradeProof({
+					key: session.key,
+					htu: secondRoute.toString(),
+					jti: fixture.io.nextId(),
+					issuedAtSeconds: Math.floor(fixture.io.now() / 1000),
+					accessToken: session.accessToken,
+				}),
+			},
+		});
+		const peerArrivalsAfterRefusal = fixture.harness.centralProvisioning.arrivals.length;
+		const linkArrivalsAfterRefusal = onWorkerd
+			? (await personLinkArrivals(fixture.harness.miniflare)).length
+			: 0;
+		// Control: the person's own browser session is admitted at B, through the guard to the hop.
+		const browserAtSecond = await openPersonLink(fixture, {
+			organizationId: secondOrganizationId,
+			headers: {
+				...upgrade,
+				cookie: fixture.cookie,
+				origin: new URL(fixture.target.issuer).origin,
+			},
+		});
+
+		// Assert: refused with nothing sent to central, no guard exchange and no hop or link. The
+		// guard itself only calls central when the organization's stamp or revisions are due; that
+		// a refused upgrade never reaches the guard or the signer is the route and guarded-forward
+		// unit tests' proof.
+		expect(refused).toEqual({ kind: 'refused', status: 403, error: 'organization-refused' });
+		expect(peerArrivalsAfterRefusal).toBe(peerArrivalsBefore);
+		expect(linkArrivalsAfterRefusal).toBe(linkArrivalsBefore);
+		expect(browserAtSecond).toEqual(
+			onWorkerd ? { kind: 'opened', frame: personLinkOpenedFrame } : forwardedToPlainPeer,
+		);
+		// The control's hop is visible where this host carries it: Node to its configured socket
+		// (the plain peer), workerd to the CENTRAL_LINK stand-in.
+		if (onWorkerd)
+			expect(await personLinkArrivals(fixture.harness.miniflare)).toHaveLength(
+				linkArrivalsAfterRefusal + 1,
+			);
+		else
+			expect(fixture.harness.centralProvisioning.arrivals.length).toBeGreaterThan(
+				peerArrivalsAfterRefusal,
+			);
+	} finally {
+		await fixture.harness.close();
+	}
+});
+
 describe.runIf(jointSelected)('C8 part B against real central (B2e)', () => {
 	it('a browser session and a CLI credential each open the link through the host’s real path, and central answers a call on it; a refused Origin never reaches central', async (): Promise<void> => {
 		// Arrange: Node goes edge, listener, fault hop, Tokio central's private socket; workerd
