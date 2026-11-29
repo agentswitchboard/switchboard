@@ -588,6 +588,7 @@ export async function startNodeAuthProofHost(props: {
 		port: 0,
 		issuer: props.issuer,
 		clientAddress: settings.clientAddress,
+		centralSocketPath: settings.centralSocketPath,
 		logging,
 		handle: async (request) =>
 			withNodeProviderNetwork(

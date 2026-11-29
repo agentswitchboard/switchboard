@@ -18,6 +18,7 @@ describe('Node sign-in HTTP transport', () => {
 			port: 0,
 			issuer: 'https://sign-in.invalid',
 			clientAddress: { kind: 'socket-peer' },
+			centralSocketPath: '/nonexistent/central.sock',
 			logging,
 			handle: async (request) => {
 				expect(request.url).toBe('https://sign-in.invalid/api/auth/callback/google?code=canary');
@@ -72,6 +73,7 @@ describe('Node sign-in HTTP transport', () => {
 				port: 0,
 				issuer: 'https://sign-in.invalid',
 				clientAddress: policy,
+				centralSocketPath: '/nonexistent/central.sock',
 				logging,
 				handle: async (request) =>
 					Response.json({ address: request.headers.get('x-sign-in-client-address') }),

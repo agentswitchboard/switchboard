@@ -152,6 +152,7 @@ export async function startNodeSignInHost(props: {
 		port: settings.port,
 		issuer: settings.configuration.issuer,
 		clientAddress: settings.clientAddress,
+		centralSocketPath: settings.centralSocketPath,
 		handle: createSignInHttpHandler(configuration, { deferAfterResponse }),
 		logging,
 	});
