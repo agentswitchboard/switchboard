@@ -1,0 +1,187 @@
+import {
+	isDialablePersonLinkUrl,
+	personLinkSubprotocols,
+	personLinkTokenAnswerSchema,
+	personLinkTokenPath,
+	type PersonLinkTokenAnswer,
+	type PersonLinkTokenRequest,
+} from '#sign-in-core/contracts/person-link-mint';
+import type { PersonLinkConnection } from '#sign-in-core/pages/islands/organization-admin-calls';
+import type { PersonLinkSocketEvent } from '#sign-in-core/person-link/person-link-calls';
+
+/** `WebSocket.OPEN`, fixed by the WHATWG standard; read here so an injected constructor needs no statics. */
+const webSocketOpenState = 1;
+
+/** What the browser link needs from the page, injected so tests script sign-in and central. */
+export interface BrowserPersonLinkPorts {
+	/** The page's own `fetch`: a same-origin POST carries the session cookie and the page's Origin. */
+	readonly fetch: (input: string, init: RequestInit) => Promise<Response>;
+	/** The page's `WebSocket` constructor. */
+	readonly WebSocket: new (url: string, protocols: string[]) => BrowserLinkSocket;
+}
+
+/** The members of a DOM `WebSocket` the link uses, so a test can stand one in structurally. */
+export interface BrowserLinkSocket {
+	readonly readyState: number;
+	send(text: string): void;
+	close(code: number): void;
+	addEventListener(type: 'message', listener: (message: MessageEvent) => void): void;
+	addEventListener(
+		type: 'open' | 'close',
+		listener: (event: CloseEvent | Event) => void,
+		options?: AddEventListenerOptions,
+	): void;
+}
+
+/**
+ * Opens the person link from the browser: mints a web person-link token at sign-in's
+ * `/ws/web-token` (same origin, so the browser sends its session cookie and Origin there and
+ * nowhere else), then dials central's own `/ws/web` from the answer with the token as a
+ * subprotocol entry. Nothing is put in a query and no cookie goes to central. The token is dialled
+ * only at exactly central's `/ws/web` for this organization, over `wss:` (or `ws:` on a loopback
+ * host), with no credentials, query or fragment; a mint answering any other URL is `not-opened`
+ * at once, with no recovery mint.
+ *
+ * A browser does not see a refused upgrade's status, so a link that does not open is reported
+ * on one more mint (`previousAttempt: 'not-opened'`), which lets sign-in recover an organization
+ * central forgot, and dialled once more. A refused mint, or a second link that does not open,
+ * is `not-opened`; nothing retries again (D7: the deadline lives in sign-in's mint).
+ */
+export async function openBrowserPersonLink(props: {
+	readonly organizationId: string;
+	readonly ports: BrowserPersonLinkPorts;
+}): Promise<PersonLinkConnection> {
+	const first = await mintAndDial(props, {});
+	if (first.kind !== 'link-not-opened') return first.connection;
+	const second = await mintAndDial(props, { previousAttempt: 'not-opened' });
+	return second.kind === 'link-not-opened' ? { kind: 'not-opened' } : second.connection;
+}
+
+type MintAndDial =
+	| { readonly kind: 'settled'; readonly connection: PersonLinkConnection }
+	/** The mint answered a token, and the link dialled with it did not open. */
+	| { readonly kind: 'link-not-opened' };
+
+async function mintAndDial(
+	props: { readonly organizationId: string; readonly ports: BrowserPersonLinkPorts },
+	request: PersonLinkTokenRequest,
+): Promise<MintAndDial> {
+	const answer = await mintWebToken(props, request);
+	if (
+		answer === null ||
+		!isDialablePersonLinkUrl({
+			url: answer.url,
+			organizationId: props.organizationId,
+			client: 'web',
+		})
+	)
+		return { kind: 'settled', connection: { kind: 'not-opened' } };
+	const connection = await dialCentral(answer, props.ports);
+	return connection.kind === 'open' ? { kind: 'settled', connection } : { kind: 'link-not-opened' };
+}
+
+async function mintWebToken(
+	props: { readonly organizationId: string; readonly ports: BrowserPersonLinkPorts },
+	request: PersonLinkTokenRequest,
+): Promise<PersonLinkTokenAnswer | null> {
+	try {
+		const response = await props.ports.fetch(
+			personLinkTokenPath({ organizationId: props.organizationId, client: 'web' }),
+			{
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(request),
+			},
+		);
+		if (response.status !== 200) return null;
+		const parsed = personLinkTokenAnswerSchema.safeParse(await response.json());
+		return parsed.success ? parsed.data : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Text frames queue until the call client reads them, and the close is delivered with its code,
+ * then repeated to every later read. One `close` listener is registered before the open is
+ * awaited, so a close dispatched right after the open is kept rather than lost.
+ */
+async function dialCentral(
+	answer: PersonLinkTokenAnswer,
+	ports: BrowserPersonLinkPorts,
+): Promise<PersonLinkConnection> {
+	let socket: BrowserLinkSocket;
+	try {
+		socket = new ports.WebSocket(answer.url, [...personLinkSubprotocols(answer.token)]);
+	} catch {
+		return { kind: 'not-opened' };
+	}
+	const events: PersonLinkSocketEvent[] = [];
+	let closedEvent: PersonLinkSocketEvent | null = null;
+	let waiting: ((event: PersonLinkSocketEvent) => void) | null = null;
+	function deliver(event: PersonLinkSocketEvent): void {
+		if (waiting === null) {
+			events.push(event);
+			return;
+		}
+		const resolve = waiting;
+		waiting = null;
+		resolve(event);
+	}
+	let settleOpening: ((opened: boolean) => void) | undefined;
+	const opening = new Promise<boolean>((resolve): void => {
+		settleOpening = resolve;
+	});
+	let opened = false;
+	socket.addEventListener('message', (message: MessageEvent): void => {
+		if (typeof message.data === 'string') deliver({ kind: 'text', text: message.data });
+	});
+	socket.addEventListener(
+		'open',
+		(): void => {
+			opened = true;
+			settleOpening?.(true);
+		},
+		{ once: true },
+	);
+	socket.addEventListener('close', (closed: CloseEvent | Event): void => {
+		if (!opened) {
+			settleOpening?.(false);
+			return;
+		}
+		closedEvent = { kind: 'closed', code: closed instanceof CloseEvent ? closed.code : 1006 };
+		deliver(closedEvent);
+	});
+	if (!(await opening)) return { kind: 'not-opened' };
+	return {
+		kind: 'open',
+		isOpen: (): boolean => socket.readyState === webSocketOpenState,
+		close: (): void => socket.close(1000),
+		socket: {
+			send: (text: string): void => socket.send(text),
+			next: async (): Promise<PersonLinkSocketEvent> => {
+				const queued = events.shift();
+				if (queued !== undefined) return queued;
+				if (closedEvent !== null) return closedEvent;
+				return new Promise<PersonLinkSocketEvent>((resolve): void => {
+					waiting = resolve;
+				});
+			},
+		},
+	};
+}
+
+/** A UUIDv7 from the browser's clock and randomness: 48-bit milliseconds, version, variant. */
+export function mintBrowserUuidV7(): string {
+	const bytes = crypto.getRandomValues(new Uint8Array(16));
+	let time = Date.now();
+	for (let index = 5; index >= 0; index -= 1) {
+		bytes[index] = time % 256;
+		time = Math.floor(time / 256);
+	}
+	bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x70;
+	bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+	const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}

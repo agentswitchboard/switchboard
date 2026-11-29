@@ -1,5 +1,6 @@
 import ts from 'typescript';
 
+import { importedRouteMatcherOf } from '#sign-in-test-support/fuzz/imported-route-matchers';
 import {
 	isPathname,
 	methodPathPairsOfDeclaration,
@@ -105,6 +106,9 @@ function pathsBehindPredicate(
 	const declaration = resolveDeclaration(call.expression, checker);
 	if (declaration === undefined)
 		return unsupportedRouteForm(call, `an unresolved helper (${call.expression.text})`);
+	// A listed matcher of a path family admits exactly its templates.
+	const matcher = importedRouteMatcherOf(call.expression, declaration);
+	if (matcher !== undefined) return matcher.templates;
 	if (!ts.isFunctionDeclaration(declaration) || declaration.body === undefined)
 		return unsupportedRouteForm(
 			call,

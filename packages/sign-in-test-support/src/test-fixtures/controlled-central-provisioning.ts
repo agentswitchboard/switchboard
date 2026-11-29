@@ -2,15 +2,9 @@ import {
 	authorizationRevisionPushSchema,
 	centralProvisioningRequestSchema,
 	centralStatementDigestRequestSchema,
-	fleetAdminRoutePaths,
 	type AuthorizationRevisionPush,
 } from '@agent-collaboration/sign-in-core';
 import { decodeJwt, decodeProtectedHeader } from 'jose';
-
-import {
-	adminRouteByPath,
-	type ControlledCentralAdmin,
-} from '#sign-in-test-support/test-fixtures/controlled-central-admin';
 
 export type ControlledProvisioningReply =
 	| 'unavailable'
@@ -26,9 +20,7 @@ type ControlledCentralRoute =
 	| '/internal/organization-statement-digest'
 	| '/internal/organization-authorization-revisions'
 	| '/internal/device-login-decisions'
-	| '/internal/machine-token-decisions'
-	| '/organization-admin/v1/revoke-machine-enrollment'
-	| (typeof fleetAdminRoutePaths)[keyof typeof fleetAdminRoutePaths];
+	| '/internal/machine-token-decisions';
 /** acknowledge: apply and ACK; lost-reply: apply, then lose the reply; the rest refuse. */
 export type ControlledPushReply = 'acknowledge' | 'lost-reply' | 'unavailable' | 'conflict';
 export interface CentralPeerArrival {
@@ -80,23 +72,12 @@ export interface ControlledCentralProvisioning {
 	readonly holdStamp: (organizationId: string, stamp: ControlledStoredStamp | null) => void;
 	/**
 	 * WS7: off by default. When on, an organization the peer holds no stamp for gets a bare 503 on
-	 * every admin call and revision push, as pinned central `e847a888` answers an unstamped store
+	 * every revision push, as pinned central `e847a888` answers an unstamped store
 	 * (`organization_unstamped_routes.rs:244-301`).
 	 */
 	readonly refuseUnstampedStores: (enabled: boolean) => void;
-	/**
-	 * R-retrysignal: the admin request after the next one is held unanswered until `releaseHeld`;
-	 * an abort that reaches the peer while it is held is counted.
-	 */
-	readonly holdNextAdminRetry: () => void;
-	readonly waitForHeldAdmin: () => Promise<void>;
-	readonly heldAdminAborts: () => number;
-	/** Resolves once an abort reaches the held admin request (Node: the client closed it). */
-	readonly waitForHeldAdminAbort: () => Promise<void>;
 	/** True once central holds both the organization floor and the person's floor. */
 	readonly hasFloors: (organizationId: string, personId: string) => boolean;
-	/** The admin routes' stand-in; until attached they answer 503, as an unconfigured central. */
-	readonly attachAdmin: (admin: ControlledCentralAdmin) => void;
 	readonly fetch: (request: Request) => Promise<Response>;
 }
 
@@ -121,14 +102,9 @@ export function createControlledCentralProvisioning(
 	const floors = new Map<string, number>();
 	let pushReply: ControlledPushReply = 'acknowledge';
 	const pushWaiters: { readonly count: number; readonly resolve: () => void }[] = [];
-	let admin: ControlledCentralAdmin | null = null;
 	let heldCount = 0;
 	let applySetup = true;
 	let refuseUnstamped = false;
-	let adminArrivalsUntilHold: number | null = null;
-	let heldAdminAbortCount = 0;
-	const heldAdmin = Promise.withResolvers<void>();
-	const heldAdminAborted = Promise.withResolvers<void>();
 	const heldWaiters: { readonly count: number; readonly resolve: () => void }[] = [];
 	const heldReleases: (() => void)[] = [];
 	function floorKey(push: AuthorizationRevisionPush): string {
@@ -184,12 +160,6 @@ export function createControlledCentralProvisioning(
 		refuseUnstampedStores: (enabled: boolean): void => {
 			refuseUnstamped = enabled;
 		},
-		holdNextAdminRetry: (): void => {
-			adminArrivalsUntilHold = 2;
-		},
-		waitForHeldAdmin: async (): Promise<void> => heldAdmin.promise,
-		heldAdminAborts: (): number => heldAdminAbortCount,
-		waitForHeldAdminAbort: async (): Promise<void> => heldAdminAborted.promise,
 		holdStamp: (organizationId: string, stamp: ControlledStoredStamp | null): void => {
 			if (stamp === null) stamps.delete(organizationId);
 			else stamps.set(organizationId, stamp);
@@ -197,25 +167,18 @@ export function createControlledCentralProvisioning(
 		hasFloors: (organizationId: string, personId: string): boolean =>
 			floors.has(`organization/${organizationId}`) &&
 			floors.has(`person/${organizationId}/${personId}`),
-		attachAdmin: (attached: ControlledCentralAdmin): void => {
-			admin = attached;
-		},
 		async fetch(request: Request): Promise<Response> {
 			// Count before dispatch, body parsing or authorization rejection. Unknown paths
 			// and methods are classified rather than retaining arbitrary request values.
 			const pathname = new URL(request.url).pathname;
-			const adminRoute = adminRouteByPath[pathname];
 			const route =
 				pathname === '/internal/organization-provisioning' ||
 				pathname === '/internal/organization-statement-digest' ||
 				pathname === '/internal/organization-authorization-revisions' ||
 				pathname === '/internal/device-login-decisions' ||
-				pathname === '/internal/machine-token-decisions' ||
-				pathname === '/organization-admin/v1/revoke-machine-enrollment'
+				pathname === '/internal/machine-token-decisions'
 					? pathname
-					: adminRoute === undefined
-						? 'other'
-						: fleetAdminRoutePaths[adminRoute];
+					: 'other';
 			arrivals.push({
 				method: request.method === 'POST' ? 'POST' : 'other',
 				path: route,
@@ -225,46 +188,11 @@ export function createControlledCentralProvisioning(
 				return new Response(null, { status: 404 });
 			if (
 				route === '/internal/device-login-decisions' ||
-				route === '/internal/machine-token-decisions' ||
-				route === '/organization-admin/v1/revoke-machine-enrollment'
+				route === '/internal/machine-token-decisions'
 			)
 				return machineDecisions === undefined
 					? new Response(null, { status: 404 })
 					: await machineDecisions(request);
-			if (adminRoute !== undefined && adminArrivalsUntilHold !== null) {
-				adminArrivalsUntilHold -= 1;
-				if (adminArrivalsUntilHold === 0) {
-					adminArrivalsUntilHold = null;
-					request.signal.addEventListener(
-						'abort',
-						(): void => {
-							heldAdminAbortCount += 1;
-							heldAdminAborted.resolve();
-						},
-						{ once: true },
-					);
-					const released = Promise.withResolvers<void>();
-					heldReleases.push(released.resolve);
-					heldAdmin.resolve();
-					await released.promise;
-					return new Response(null, { status: 503 });
-				}
-			}
-			if (adminRoute !== undefined && refuseUnstamped) {
-				const named: unknown = await request
-					.clone()
-					.json()
-					.catch(() => null);
-				const organizationId =
-					named !== null && typeof named === 'object' && 'organizationId' in named
-						? String(named.organizationId)
-						: '';
-				if (!stamps.has(organizationId)) return new Response(null, { status: 503 });
-			}
-			if (adminRoute !== undefined)
-				return admin === null
-					? new Response(null, { status: 503 })
-					: admin.fetch(request, adminRoute);
 			if (request.headers.has('authorization')) return new Response(null, { status: 400 });
 			const acceptedRoute: ControlledCentralRoute = route;
 			const requestBody = await request.text();

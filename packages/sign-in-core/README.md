@@ -41,7 +41,7 @@ The authenticated owner page shows setup state and offers **Try again** while pe
 
 Configuration requires a dedicated `centralIdentityAudience` and explicit `organizationStatementLifetimeSeconds: 10368000` (120 days, owner choice 3f); neither has a default. This policy does not change the lifetime of a person's access token. The server-only `signOrganizationStatement` endpoint uses Better Auth's native EdDSA key and protected `fleet-organization-stamp+jwt` type. It accepts an organization ID and optional predecessor digest, and constructs the closed claims from protected configuration and the injected clock. It exposes no public signing route.
 
-There is no renewal job (owner, 9 Nov). Before each sign-in to Fleet call (the revision drain's push, a forwarded admin request and a relayed CLI request; the relay reads the organization from sign-in's own DPoP token for the guard alone), the server-only `prepareOrganizationFleetCall` endpoint checks the organization's stamp record and renews a stamp with 60 days or fewer left, or one signed by a previous native key. Setup's own provisioning send and the guard's digest read are not guarded.
+There is no renewal job (owner, 9 Nov). Before each sign-in to Fleet call (the revision drain's push, the device-approval page's workspace list and the machine login decisions), the server-only `prepareOrganizationFleetCall` endpoint checks the organization's stamp record and renews a stamp with 60 days or fewer left, or one signed by a previous native key. Setup's own provisioning send and the guard's digest read are not guarded.
 
 The stamp record is server-written organization columns (`additionalFields`, `input: false`, migration `0004_organization_stamp_record`): the confirmed stamp's digest (lowercase hex SHA-256 of the compact statement, central's own rule), expiry and key ID; the sent statement while its answer is unknown; the last renewal time; and unanswered and refused tries, counted apart and never reset, with the last try's time and outcome. Setup reads central's digest right after a `provisioned` answer and records central's facts, never the bytes it sent, because central answers `provisioned` whether it stored those bytes or already held a stamp; an empty record is seeded the same way on first use, and a failed seed counts one unanswered `seed-unavailable` try.
 
@@ -88,15 +88,9 @@ Drains run after any request that committed a fence change (`deferAfterResponse`
 
 ## Organization admin page
 
-`GET /organization-admin` serves the owner's page for B2's admin commands: create a workspace, list the organization's workspaces, and read its change records. The page holds no token or key (owner decision, 8 Nov). Each action posts to a cookie-only route: `/api/auth/organization-admin/{create-workspace,workspace-lookup,change-records}`. Each route refuses an `Authorization` header, another origin and a request without a live session.
+`GET /organization-admin` serves the owner's page for B2's admin commands: create a workspace, look one up, and read the organization's change records. A signed-out browser is sent to `/sign-in`; a person with no current organization to `/owner-ready`. The page is a same-origin island that holds no token or key (owner decision, 8 Nov). Sign-in serves no admin routes of its own.
 
-For every action the server works in that request's memory only:
+The island calls central over the person link, which it dials at central directly; sign-in serves no WebSocket. For each link it POSTs sign-in's same-origin `/api/fleet/organizations/{organization}/ws/web-token` (`browser-person-link.ts`), so the session cookie and the page's Origin go to sign-in and nowhere else. Sign-in answers `{ token, url }`, a 60-second single-use token and central's own `/ws/web` URL, and the island opens `new WebSocket(url, ['switchboard.v1', 'bearer.' + token])`: no query, and no cookie reaches central. A link that does not open is reported on one more mint (`previousAttempt: 'not-opened'`) and dialled once more; nothing else retries. Each admin action is a typed person-link call on that link (`person-link-calls.ts`).
 
-1. It creates a non-extractable ES256 key.
-2. Through this same handler, so every admission and release fence runs, it runs native authorization with the person's cookie and PKCE, then the token exchange with a DPoP proof and no cookie.
-3. It refuses before sending anything if the token names another organization than the body, or is bound to another key.
-4. It signs central's proof `{jti, htm, htu, iat, ath, intent}`. `htu` is `centralPublicOrigin` plus the route; request headers never change it.
-5. It sends `Authorization: DPoP` and the proof over the private link, then drops the key and token. Nothing is stored or returned.
-
-Central's `secondFactorRequired` reaches the page, which runs the existing app-code or recovery-code confirmation and then retries that action once, with the same operation ID and a fresh key. A cancelled or failed confirmation sends nothing. The wire is central's published contract (codex-router `7fb2de88a`), vendored in `contract-fixtures/central-organization-admin/`.
+On `secondFactorRequired` the island runs the existing app-code or recovery-code confirmation, opens a new link (whose token carries the renewed factor) and retries that call once. A cancelled or failed confirmation sends nothing.
 

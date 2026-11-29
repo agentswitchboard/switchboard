@@ -19,7 +19,6 @@ export * from '#sign-in-core/central-link/central-transport';
 export * from '#sign-in-core/central-link/organization-provisioning-client';
 export * from '#sign-in-core/central-link/authorization-revision-push-client';
 export * from '#sign-in-core/central-link/central-link-client';
-export * from '#sign-in-core/central-link/central-link-upgrade';
 export { createMachineLoginDecisionsClient } from '#sign-in-core/central-link/machine-login-decisions-client';
 export * from '#sign-in-core/contracts/organization-statement';
 export * from '#sign-in-core/contracts/organization-membership';
@@ -54,10 +53,19 @@ export type {
 	SynchronizationStatus,
 	PendingAuthorizationRevisions,
 } from '#sign-in-core/storage/authorization-revision-delivery-store';
-export * from '#sign-in-core/central-link/fleet-admin-client';
-export * from '#sign-in-core/central-link/fleet-admin-proof';
 export * from '#sign-in-core/organizations/fleet-admin-create-words';
-export * from '#sign-in-core/organizations/fleet-admin-operation';
+export * from '#sign-in-core/person-link/person-link-calls';
+export * from '#sign-in-core/person-link/person-link-token-proof';
+export * from '#sign-in-core/person-link/person-proof-key';
+export * from '#sign-in-core/contracts/person-link-mint';
+export { personLinkMintBodyLimitBytes } from '#sign-in-core/person-link/person-link-mint-body';
+export * from '#sign-in-core/response-release/private-response';
+export {
+	personLinkTokenClaimsSchema,
+	personLinkTokenProfiles,
+	type PersonLinkClient,
+	type PersonLinkTokenClaims,
+} from '#sign-in-core/contracts/person-link-token';
 export {
 	personFleetTokenBindingSchema,
 	type PersonFleetTokenClaims,

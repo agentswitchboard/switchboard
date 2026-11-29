@@ -15,6 +15,8 @@ import { join } from 'node:path';
  * barrier), or drop the reply to one selected request after central answered it
  * successfully (the lost ACK). It never manufactures an answer. The same control serves the
  * Node pairing's socket proxy and the workerd pairing's fetch hop in front of central's bridge.
+ * The private link carries sign-in's own calls only: people and machines dial central's public
+ * routes, through `public-link-proxy.ts`.
  */
 export type LinkFaultEvent =
 	| {

@@ -76,14 +76,6 @@ function fixture(failure: OrganizationChangePhase | null = null): {
 			centralClient: {
 				readStatementDigest: async () => ({ kind: 'unavailable', reason: 'unavailable' }),
 				pushAuthorizationRevision: async () => ({ kind: 'unknown', reason: 'unavailable' }),
-				sendFleetAdminRequest: async () => ({
-					kind: 'unknown' as const,
-					reason: 'unavailable' as const,
-				}),
-				relayFleetAdminRequest: async () => ({
-					kind: 'unknown' as const,
-					reason: 'unavailable' as const,
-				}),
 				provisionOrganization: async () => ({ kind: 'unknown', reason: 'unavailable' }),
 			},
 		},

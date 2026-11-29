@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { deviceApprovalPageStateSchema } from '#sign-in-core/contracts/device-approval-state';
 import { organizationChoiceSchema } from '#sign-in-core/contracts/organization-membership';
 import { signedInNavigationStateSchema } from '#sign-in-core/contracts/sign-in-navigation';
+import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 /** The server decides each page's state; browser islands only render it. Each
@@ -44,6 +45,14 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 		kind: z.literal('organization-people'),
 		organizationId: organizationIdSchema,
 		organizationName: z.string(),
+	}),
+	z.strictObject({
+		kind: z.literal('organization-admin'),
+		organizationId: organizationIdSchema,
+		organizationName: z.string(),
+		/** The page's first create operation ID; the island mints the next one when central answers. */
+		operationId: uuid7Schema,
+		showPeopleLink: z.boolean(),
 	}),
 	z.strictObject({
 		kind: z.literal('recovery-codes'),

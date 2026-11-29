@@ -1,0 +1,265 @@
+import { z } from 'zod';
+
+/**
+ * The person calls sign-in's pages and command-line client make to central over the C8 person
+ * link. These shapes are written by hand (people-without-relay/D1) and checked against real
+ * central by the host proofs. Each schema is strict, as central's own decoders are: an unknown
+ * field is a protocol violation, never ignored.
+ */
+
+const uuidV7 = z.uuidv7();
+const organizationWorkspaceState = z.enum(['active', 'archiving', 'archived']);
+
+export const organizationWorkspaceSchema = z.strictObject({
+	workspaceId: uuidV7,
+	name: z.string(),
+	description: z.string(),
+	state: organizationWorkspaceState,
+});
+export type OrganizationWorkspace = z.infer<typeof organizationWorkspaceSchema>;
+
+const notPermittedSchema = z.strictObject({ kind: z.literal('notPermitted') });
+const secondFactorRequiredSchema = z.strictObject({
+	kind: z.literal('secondFactorRequired'),
+	withinSeconds: z.number().int().positive(),
+});
+
+const auditChangeOriginSchema = z.discriminatedUnion('kind', [
+	z.strictObject({ kind: z.literal('signInProvisioning') }),
+	z.strictObject({ kind: z.literal('automatic') }),
+	z.strictObject({
+		kind: z.literal('person'),
+		personId: z.string(),
+		permissionChecked: z.string(),
+	}),
+]);
+
+const auditRecordSchema = z.union([
+	z.strictObject({
+		kind: z.literal('machineAllowanceChanged'),
+		id: z.uuid(),
+		requestId: z.string(),
+		origin: auditChangeOriginSchema,
+		machineId: uuidV7,
+		workspaceId: uuidV7,
+		state: z.enum(['active', 'withdrawn']),
+		createdAtMillis: z.number().int(),
+	}),
+	z.strictObject({
+		kind: z.enum([
+			'organizationProvisioned',
+			'stampRenewed',
+			'workspaceCreated',
+			'machineEnrolled',
+			'machineRevoked',
+			'machineExpired',
+		]),
+		id: z.uuid(),
+		requestId: z.string(),
+		origin: auditChangeOriginSchema,
+		targetId: z.string(),
+		createdAtMillis: z.number().int(),
+	}),
+]);
+export type AuditRecord = z.infer<typeof auditRecordSchema>;
+
+/** Each call's request body and central's answer, keyed by central's registered call name. */
+export const personLinkCalls = {
+	listOrganizationWorkspaces: {
+		body: z.strictObject({
+			operationId: uuidV7,
+			after: uuidV7.nullable(),
+			limit: z.number().int().min(1).max(100),
+		}),
+		answer: z.strictObject({
+			workspaces: z.array(organizationWorkspaceSchema),
+			next: uuidV7.nullable(),
+		}),
+	},
+	createOrganizationWorkspace: {
+		body: z.strictObject({
+			operationId: uuidV7,
+			name: z.string(),
+			description: z.string(),
+		}),
+		answer: z.discriminatedUnion('result', [
+			z.strictObject({ result: z.literal('created'), workspace: organizationWorkspaceSchema }),
+			z.strictObject({
+				result: z.literal('refused'),
+				reason: z.discriminatedUnion('kind', [
+					notPermittedSchema,
+					secondFactorRequiredSchema,
+					z.strictObject({ kind: z.literal('nameInUse') }),
+					z.strictObject({ kind: z.literal('conflict') }),
+				]),
+			}),
+		]),
+	},
+	lookupOrganizationWorkspace: {
+		body: z.strictObject({ workspaceId: uuidV7 }),
+		answer: z.discriminatedUnion('result', [
+			z.strictObject({ result: z.literal('found'), workspace: organizationWorkspaceSchema }),
+			z.strictObject({ result: z.literal('absent') }),
+			z.strictObject({ result: z.literal('refused'), reason: notPermittedSchema }),
+		]),
+	},
+	readOrganizationChangeRecords: {
+		body: z.strictObject({
+			after: z.uuid().nullable(),
+			limit: z.number().int().min(1).max(100),
+		}),
+		answer: z.discriminatedUnion('result', [
+			z.strictObject({
+				result: z.literal('records'),
+				records: z.array(auditRecordSchema),
+				next: z.uuid().nullable(),
+			}),
+			z.strictObject({ result: z.literal('refused'), reason: notPermittedSchema }),
+		]),
+	},
+	revokeOrganizationMachineEnrollment: {
+		body: z.strictObject({ operationId: uuidV7, enrollmentId: uuidV7 }),
+		answer: z.discriminatedUnion('result', [
+			z.strictObject({ result: z.literal('revoked') }),
+			z.strictObject({ result: z.literal('notFound') }),
+			z.strictObject({ result: z.literal('alreadyEnded') }),
+			z.strictObject({
+				result: z.literal('refused'),
+				reason: z.discriminatedUnion('kind', [notPermittedSchema, secondFactorRequiredSchema]),
+			}),
+		]),
+	},
+} as const satisfies Record<string, { readonly body: z.ZodType; readonly answer: z.ZodType }>;
+export type PersonLinkCallName = keyof typeof personLinkCalls;
+export type PersonLinkCallBody<Name extends PersonLinkCallName> = z.infer<
+	(typeof personLinkCalls)[Name]['body']
+>;
+export type PersonLinkCallAnswer<Name extends PersonLinkCallName> = z.infer<
+	(typeof personLinkCalls)[Name]['answer']
+>;
+
+/** Why central did not run a call, as central tags it. Only a lapsed authority ends the link. */
+export const linkCallRefusalSchema = z.discriminatedUnion('kind', [
+	z.strictObject({ kind: z.literal('unknownCall') }),
+	z.strictObject({ kind: z.literal('wrongTarget') }),
+	z.strictObject({ kind: z.literal('notPermitted') }),
+	z.strictObject({ kind: z.literal('authorityLapsed'), cause: z.string() }),
+	z.strictObject({ kind: z.literal('sessionProofNotAccepted') }),
+	z.strictObject({ kind: z.literal('centralFault') }),
+]);
+export type LinkCallRefusal = z.infer<typeof linkCallRefusalSchema>;
+
+/** Close code central sends when the person must reconnect with a fresh link token. */
+export const personLinkReconnectCloseCode = 4104;
+
+export type PersonLinkSocketEvent =
+	| { readonly kind: 'text'; readonly text: string }
+	| { readonly kind: 'closed'; readonly code: number };
+
+/** A WebSocket-like port: the browser and Node adapters wrap their own socket in it. */
+export interface PersonLinkSocket {
+	readonly send: (text: string) => void;
+	readonly next: () => Promise<PersonLinkSocketEvent>;
+}
+
+export type PersonLinkCallOutcome<Name extends PersonLinkCallName> =
+	| { readonly kind: 'answered'; readonly answer: PersonLinkCallAnswer<Name> }
+	| { readonly kind: 'refused'; readonly reason: LinkCallRefusal }
+	/** Central closed the link: a new link token is needed before trying again. */
+	| { readonly kind: 'reconnect'; readonly code: number }
+	| { readonly kind: 'protocol-violation'; readonly detail: string };
+
+const replyEnvelopeSchema = z.strictObject({
+	kind: z.literal('centralCallReply'),
+	correlationId: uuidV7,
+	result: z.discriminatedUnion('kind', [
+		z.strictObject({
+			kind: z.literal('answered'),
+			reply: z.strictObject({
+				call: z.string(),
+				envelope: z.strictObject({ target: z.string(), body: z.unknown() }),
+			}),
+		}),
+		z.strictObject({ kind: z.literal('refused'), reason: linkCallRefusalSchema }),
+	]),
+});
+
+/** Encodes one `callCentral` frame for the person's own organization. */
+export function encodePersonLinkCall<Name extends PersonLinkCallName>(props: {
+	readonly call: Name;
+	readonly correlationId: string;
+	readonly organizationId: string;
+	readonly body: PersonLinkCallBody<Name>;
+}): string {
+	const body = personLinkCalls[props.call].body.parse(props.body);
+	return JSON.stringify({
+		kind: 'callCentral',
+		correlationId: props.correlationId,
+		request: { call: props.call, envelope: { target: props.organizationId, body } },
+	});
+}
+
+/**
+ * Sends one call and waits for its correlated reply. Central answers calls on a link in order,
+ * so any other frame before the reply is a protocol violation rather than something to skip.
+ */
+export async function callPersonLink<Name extends PersonLinkCallName>(props: {
+	readonly socket: PersonLinkSocket;
+	readonly call: Name;
+	readonly correlationId: string;
+	readonly organizationId: string;
+	readonly body: PersonLinkCallBody<Name>;
+}): Promise<PersonLinkCallOutcome<Name>> {
+	props.socket.send(encodePersonLinkCall(props));
+	const event = await props.socket.next();
+	if (event.kind === 'closed') return { kind: 'reconnect', code: event.code };
+	return decodePersonLinkReply({
+		call: props.call,
+		correlationId: props.correlationId,
+		organizationId: props.organizationId,
+		text: event.text,
+	});
+}
+
+/** Decodes one reply frame against the call that was sent. */
+export function decodePersonLinkReply<Name extends PersonLinkCallName>(props: {
+	readonly call: Name;
+	readonly correlationId: string;
+	readonly organizationId: string;
+	readonly text: string;
+}): PersonLinkCallOutcome<Name> {
+	let frame: unknown;
+	try {
+		frame = JSON.parse(props.text);
+	} catch {
+		return { kind: 'protocol-violation', detail: 'reply is not JSON' };
+	}
+	const reply = replyEnvelopeSchema.safeParse(frame);
+	if (!reply.success) return { kind: 'protocol-violation', detail: 'reply frame shape' };
+	if (reply.data.correlationId !== props.correlationId)
+		return { kind: 'protocol-violation', detail: 'reply correlation' };
+	const result = reply.data.result;
+	if (result.kind === 'refused') return { kind: 'refused', reason: result.reason };
+	if (result.reply.call !== props.call || result.reply.envelope.target !== props.organizationId)
+		return { kind: 'protocol-violation', detail: 'reply names another call or organization' };
+	const answer = answerSchema(props.call).safeParse(result.reply.envelope.body);
+	if (!answer.success) return { kind: 'protocol-violation', detail: 'answer shape' };
+	return { kind: 'answered', answer: answer.data };
+}
+
+/** Each answer schema indexed by its call, so a generic call narrows to its own answer. */
+const answerSchemas: {
+	readonly [Name in PersonLinkCallName]: z.ZodType<PersonLinkCallAnswer<Name>>;
+} = {
+	listOrganizationWorkspaces: personLinkCalls.listOrganizationWorkspaces.answer,
+	createOrganizationWorkspace: personLinkCalls.createOrganizationWorkspace.answer,
+	lookupOrganizationWorkspace: personLinkCalls.lookupOrganizationWorkspace.answer,
+	readOrganizationChangeRecords: personLinkCalls.readOrganizationChangeRecords.answer,
+	revokeOrganizationMachineEnrollment: personLinkCalls.revokeOrganizationMachineEnrollment.answer,
+};
+
+function answerSchema<Name extends PersonLinkCallName>(
+	call: Name,
+): z.ZodType<PersonLinkCallAnswer<Name>> {
+	return answerSchemas[call];
+}

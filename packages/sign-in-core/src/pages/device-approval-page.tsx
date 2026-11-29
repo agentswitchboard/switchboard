@@ -14,6 +14,8 @@ import { organizationSwitcherButton, SignedInShell } from '#sign-in-core/pages/s
 
 export function renderDeviceApprovalPage(props: {
 	readonly nonce: PageNonce;
+	/** The island lists workspaces over central's `/ws/web`, so the CSP names central (C3). */
+	readonly centralWebSocketOrigin: string;
 	readonly navigation: SignedInNavigationState;
 	readonly device: DeviceApprovalPageState;
 }): Response {
@@ -21,6 +23,7 @@ export function renderDeviceApprovalPage(props: {
 	const document = pageDocument({
 		title: 'Approve a machine login',
 		nonce,
+		centralWebSocketOrigin: props.centralWebSocketOrigin,
 		layout: 'shell',
 		challenge: 'none',
 		scripts: signInPagesIslandScript,
@@ -35,7 +38,7 @@ export function renderDeviceApprovalPage(props: {
 							true,
 						)}
 					>
-						<DeviceApproval state={device} interactive={false} />
+						<DeviceApproval state={device} mode={{ kind: 'fallback' }} />
 					</SignedInShell>
 				}
 			/>

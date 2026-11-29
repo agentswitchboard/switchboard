@@ -2,6 +2,7 @@ export * from '#sign-in-core/better-auth/provider-configuration';
 export * from '#sign-in-core/better-auth/provider-request-state';
 export * from '#sign-in-core/contracts/social-login-provider';
 export * from '#sign-in-core/better-auth/sign-in-http-handler';
+export { signInUnavailableResponse } from '#sign-in-core/response-release/private-response';
 export { readSignInJwksResponse } from '#sign-in-core/better-auth/sign-in-jwks-response';
 export * from '#sign-in-core/better-auth/sign-in-management-binding';
 export * from '#sign-in-core/better-auth/agent-client-management';
@@ -21,4 +22,3 @@ export {
 	machineTokenResponseSchema,
 	type MachineLoginConfiguration,
 } from '#sign-in-core/machine-login/machine-login-contracts';
-export type { PersonLinkForwarder } from '#sign-in-core/better-auth/person-link-route-edge';

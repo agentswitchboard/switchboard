@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
+
 export const signInRequestClassSchema = z.enum([
 	'sign-in',
 	'callback-passkey',
@@ -8,6 +10,7 @@ export const signInRequestClassSchema = z.enum([
 	'device-decision',
 	'device-code-request',
 	'oauth-token',
+	'person-link-token',
 	'service-page',
 	'other',
 ]);
@@ -15,9 +18,11 @@ export type SignInRequestClass = z.infer<typeof signInRequestClassSchema>;
 
 const signInAttemptsLimit = { max: 10, windowSeconds: 60 } as const;
 const authRequestsLimit = { max: 300, windowSeconds: 60 } as const;
+/** H3: a token mint is as costly as a token grant, so it gets the oauth-token rate (30 per 60 s). */
+const personLinkTokensLimit = { max: 30, windowSeconds: 60 } as const;
 
 interface RequestLimitPolicy {
-	readonly binding: 'SIGN_IN_ATTEMPTS' | 'AUTH_REQUESTS';
+	readonly binding: 'SIGN_IN_ATTEMPTS' | 'AUTH_REQUESTS' | 'PERSON_LINK_TOKENS';
 	readonly outer: { readonly max: number; readonly windowSeconds: 60 };
 	readonly provider: { readonly max: number; readonly windowSeconds: number };
 }
@@ -59,6 +64,16 @@ export const signInRequestPolicies = {
 		outer: authRequestsLimit,
 		provider: { max: 30, windowSeconds: 60 },
 	},
+	/**
+	 * Both person-link mint routes share this one bucket per address. Neither reaches the provider
+	 * handler, so the outer counter is the one that limits them: its own binding, at the rate the
+	 * provider gives `oauth-token`.
+	 */
+	'person-link-token': {
+		binding: 'PERSON_LINK_TOKENS',
+		outer: personLinkTokensLimit,
+		provider: personLinkTokensLimit,
+	},
 	'service-page': {
 		binding: 'AUTH_REQUESTS',
 		outer: authRequestsLimit,
@@ -99,6 +114,7 @@ export function classifySignInRequest(pathname: string): SignInRequestClass {
 		return 'device-decision';
 	if (pathname === '/api/auth/device/code') return 'device-code-request';
 	if (pathname === '/api/auth/oauth2/token') return 'oauth-token';
+	if (matchPersonLinkTokenPath(pathname) !== null) return 'person-link-token';
 	if (
 		['/sign-in', '/owner-ready', '/organization-admin', '/api/auth/owner/bootstrap'].includes(
 			pathname,

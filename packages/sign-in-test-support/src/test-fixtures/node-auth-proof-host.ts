@@ -4,6 +4,7 @@ import { Writable } from 'node:stream';
 import {
 	createSignInStore,
 	epochMillisecondsSchema,
+	matchPersonLinkTokenPath,
 	type SignInClock,
 	type SignInDatabase,
 	type SignInObservation,
@@ -22,7 +23,6 @@ import {
 	openNodeSignInDatabase,
 	startNodeSignInListener,
 	type NodeSignInSettings,
-	createCentralUnixTransport,
 } from '@agent-collaboration/sign-in-host-node';
 import { sql } from 'drizzle-orm';
 import { vi } from 'vitest';
@@ -33,7 +33,7 @@ import { handleConfiguredAuthProofTokenRequest } from '#sign-in-test-support/tes
 import {
 	createDeferredWorkTracker,
 	handleAuthorizationDrainProof,
-	proofRenewalDeadlineActive,
+	proofPersonLinkMintDeadlinesActive,
 	withProofRenewalDeadline,
 } from '#sign-in-test-support/test-fixtures/authorization-drain-proof';
 import { handleAuthorizationFenceProof } from '#sign-in-test-support/test-fixtures/authorization-fence-proof';
@@ -564,16 +564,13 @@ export async function startNodeAuthProofHost(props: {
 				}
 			}
 		}
-		// D7 host-path proof: while a renewal barrier is set, relays get the barrier-gated deadline.
-		if (proofRenewalDeadlineActive() && pathname.startsWith('/api/auth/organization-admin/'))
+		// D7 and R-retrysignal on the mint: while a barrier is set, a mint runs the production
+		// handler with the proof's deadline source and its held setup.
+		if (proofPersonLinkMintDeadlinesActive() && matchPersonLinkTokenPath(pathname) !== null)
 			return createSignInHttpHandler(
-				withProofRenewalDeadline(
-					configuration,
-					async (key, event) => {
-						await barrier('hold', 'arrive', key, event);
-					},
-					createCentralUnixTransport(props.centralSocketPath),
-				),
+				withProofRenewalDeadline(configuration, async (key, event) => {
+					await barrier('hold', 'arrive', key, event);
+				}),
 				{ deferAfterResponse },
 			)(request);
 		return createSignInHttpHandler(configuration, { deferAfterResponse })(request);
@@ -590,55 +587,61 @@ export async function startNodeAuthProofHost(props: {
 		clientAddress: settings.clientAddress,
 		logging,
 		handle: async (request) =>
-			withNodeProviderNetwork(
-				props.provider,
-				async () => {
-					const invocationId = z.uuidv7().parse(request.headers.get('x-auth-proof-invocation'));
-					const requestBody = await request.clone().text();
-					let response: Response;
-					try {
-						response = await passkeyReads.run({ failAfterInsert: false }, () => handle(request));
-					} catch (error) {
-						recordNodeProofInvocationFailure(error, {
-							...nodeHttpRequestIdentitySchema.parse({
-								httpMethod: request.method,
-								path: new URL(request.url).pathname,
-							}),
-							invocationId,
-						});
-						// Match the production listener's failure response while retaining
-						// attribution for the failing test invocation as well as successes.
-						response = Response.json(
-							{ error: 'sign-in-unavailable' },
-							{ status: 503, headers: { 'cache-control': 'no-store' } },
-						);
-					}
-					const responseBody = request.method === 'HEAD' ? '' : await response.clone().text();
-					let method: NodeInvocationReceipt['method'] = 'http';
-					if (new URL(request.url).pathname === '/__auth-proof/node-management') {
-						try {
-							const call = nodeManagementBridgeCallSchema.safeParse(JSON.parse(requestBody));
-							method = call.success ? call.data.method : 'invalid-management';
-						} catch {
-							method = 'invalid-management';
-						}
-					}
-					receipts.push({
-						...nodeHttpRequestIdentitySchema.parse({
-							httpMethod: request.method,
-							path: new URL(request.url).pathname,
-						}),
-						invocationId,
-						method,
-						requestHash: await nodeInvocationDigest(requestBody),
-						responseHash: await nodeInvocationDigest(responseBody),
-						status: response.status,
-					});
-					response.headers.set('x-auth-proof-invocation', invocationId);
-					return response;
-				},
-				props.siteVerifyURL === undefined ? [] : [props.siteVerifyURL],
-			),
+			// An upgrade is carried by the harness edge as raw bytes, outside its HTTP receipt ledger:
+			// it names no invocation, and the production handler answers it as an ordinary request.
+			request.headers.has('upgrade') && !request.headers.has('x-auth-proof-invocation')
+				? handle(request)
+				: withNodeProviderNetwork(
+						props.provider,
+						async () => {
+							const invocationId = z.uuidv7().parse(request.headers.get('x-auth-proof-invocation'));
+							const requestBody = await request.clone().text();
+							let response: Response;
+							try {
+								response = await passkeyReads.run({ failAfterInsert: false }, () =>
+									handle(request),
+								);
+							} catch (error) {
+								recordNodeProofInvocationFailure(error, {
+									...nodeHttpRequestIdentitySchema.parse({
+										httpMethod: request.method,
+										path: new URL(request.url).pathname,
+									}),
+									invocationId,
+								});
+								// Match the production listener's failure response while retaining
+								// attribution for the failing test invocation as well as successes.
+								response = Response.json(
+									{ error: 'sign-in-unavailable' },
+									{ status: 503, headers: { 'cache-control': 'no-store' } },
+								);
+							}
+							const responseBody = request.method === 'HEAD' ? '' : await response.clone().text();
+							let method: NodeInvocationReceipt['method'] = 'http';
+							if (new URL(request.url).pathname === '/__auth-proof/node-management') {
+								try {
+									const call = nodeManagementBridgeCallSchema.safeParse(JSON.parse(requestBody));
+									method = call.success ? call.data.method : 'invalid-management';
+								} catch {
+									method = 'invalid-management';
+								}
+							}
+							receipts.push({
+								...nodeHttpRequestIdentitySchema.parse({
+									httpMethod: request.method,
+									path: new URL(request.url).pathname,
+								}),
+								invocationId,
+								method,
+								requestHash: await nodeInvocationDigest(requestBody),
+								responseHash: await nodeInvocationDigest(responseBody),
+								status: response.status,
+							});
+							response.headers.set('x-auth-proof-invocation', invocationId);
+							return response;
+						},
+						props.siteVerifyURL === undefined ? [] : [props.siteVerifyURL],
+					),
 	});
 	if (started.kind !== 'started') {
 		opened.database.close();

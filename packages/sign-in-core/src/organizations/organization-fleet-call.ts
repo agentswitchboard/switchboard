@@ -55,6 +55,19 @@ export async function prepareOrganizationFleetCall(
 	};
 }
 
+/** Which send of a call the run makes, with the run's deadline once a recovery ran in it. */
+export type FleetCallSend =
+	/** The original call over a ready guard: never bounded by the run (D7, Lead 13 Nov). */
+	| { readonly kind: 'first' }
+	/**
+	 * The original call, sent because a push that met central's 503 recovered the organization in
+	 * this run. It is still the first send, so the run does not bound it; anything its caller does
+	 * on the strength of that recovery finishes under `signal`, the run's live deadline.
+	 */
+	| { readonly kind: 'first-after-push-recovery'; readonly signal: AbortSignal }
+	/** The one retry after the call itself met central's 503 and a recovery, bounded by `signal`. */
+	| { readonly kind: 'retry'; readonly signal: AbortSignal };
+
 /** One sign-in to Fleet call, as its caller describes it to the run. */
 export interface OrganizationFleetCall<TAnswer> {
 	readonly organizationId: string;
@@ -62,7 +75,7 @@ export interface OrganizationFleetCall<TAnswer> {
 	 * Sends the original call. The first send is not bounded by the run's deadline (D7, Lead
 	 * 13 Nov); the one retry after a recovery carries it.
 	 */
-	readonly send: (retry: { readonly signal: AbortSignal } | null) => Promise<TAnswer>;
+	readonly send: (attempt: FleetCallSend) => Promise<TAnswer>;
 	/** Whether central itself answered 503, which pinned central also answers when unstamped. */
 	readonly answeredUnavailable: (answer: TAnswer) => boolean;
 	/** The retry's answer if the run's deadline ends it first. */
@@ -126,9 +139,13 @@ export async function runOrganizationFleetCall<TAnswer>(props: {
 		const recovery = await recoverThenPrepare(props.steps, 'push');
 		if (recovery.afterRecovery?.kind !== 'ready')
 			return { kind: 'held', readiness: recovery.afterRecovery ?? readiness, recovery };
-		return { kind: 'sent', answer: await props.call.send(null), recovery };
+		return {
+			kind: 'sent',
+			answer: await props.call.send({ kind: 'first-after-push-recovery', signal: props.deadline }),
+			recovery,
+		};
 	}
-	const original = await props.call.send(null);
+	const original = await props.call.send({ kind: 'first' });
 	if (!props.call.answeredUnavailable(original))
 		return { kind: 'sent', answer: original, recovery: { kind: 'not-needed' } };
 	const recovery = await recoverThenPrepare(props.steps, 'call');
@@ -137,7 +154,7 @@ export async function runOrganizationFleetCall<TAnswer>(props: {
 	const signal = props.deadline;
 	const retried = await withinDeadline(
 		signal,
-		async () => props.call.send({ signal }),
+		async () => props.call.send({ kind: 'retry', signal }),
 		props.call.atDeadline,
 	);
 	return { kind: 'sent', answer: retried, recovery };

@@ -7,7 +7,7 @@ import { z } from 'zod';
 const parseJsonc: (text: string, errors: ParseError[], options: ParseOptions) => unknown = parse;
 const limitBindingSchema = z
 	.object({
-		name: z.enum(['SIGN_IN_ATTEMPTS', 'AUTH_REQUESTS']),
+		name: z.enum(['SIGN_IN_ATTEMPTS', 'AUTH_REQUESTS', 'PERSON_LINK_TOKENS']),
 		namespace_id: z.string().min(1),
 		simple: z.object({ limit: z.number().int().positive(), period: z.literal(60) }),
 	})
@@ -26,6 +26,7 @@ type ProofLimitBinding = z.output<typeof limitBindingSchema>['options'];
 export async function loadProofRateLimitBindings(repositoryRoot: string): Promise<{
 	readonly SIGN_IN_ATTEMPTS: ProofLimitBinding;
 	readonly AUTH_REQUESTS: ProofLimitBinding;
+	readonly PERSON_LINK_TOKENS: ProofLimitBinding;
 }> {
 	const text = await readFile(
 		path.join(repositoryRoot, 'packages/sign-in-host-cloudflare/wrangler.example.jsonc'),
@@ -35,10 +36,17 @@ export async function loadProofRateLimitBindings(repositoryRoot: string): Promis
 	const parsed = parseJsonc(text, errors, { allowTrailingComma: true, disallowComments: false });
 	if (errors.length > 0)
 		throw new Error('The proof rate-limit deployment example is invalid JSONC');
-	const config = z.object({ ratelimits: z.array(limitBindingSchema).length(2) }).parse(parsed);
+	const config = z.object({ ratelimits: z.array(limitBindingSchema).length(3) }).parse(parsed);
 	const attempts = config.ratelimits.find((binding) => binding.name === 'SIGN_IN_ATTEMPTS');
 	const auth = config.ratelimits.find((binding) => binding.name === 'AUTH_REQUESTS');
-	if (attempts === undefined || auth === undefined)
-		throw new Error('The deployment example must provide both rate-limit bindings');
-	return { SIGN_IN_ATTEMPTS: attempts.options, AUTH_REQUESTS: auth.options };
+	const personLinkTokens = config.ratelimits.find(
+		(binding) => binding.name === 'PERSON_LINK_TOKENS',
+	);
+	if (attempts === undefined || auth === undefined || personLinkTokens === undefined)
+		throw new Error('The deployment example must provide all three rate-limit bindings');
+	return {
+		SIGN_IN_ATTEMPTS: attempts.options,
+		AUTH_REQUESTS: auth.options,
+		PERSON_LINK_TOKENS: personLinkTokens.options,
+	};
 }

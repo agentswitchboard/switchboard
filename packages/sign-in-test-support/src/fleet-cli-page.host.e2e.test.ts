@@ -1,5 +1,5 @@
 import {
-	fleetAdminProofKeyThumbprint,
+	personProofKeyThumbprint,
 	organization,
 	signInSchema,
 } from '@agent-collaboration/sign-in-core';
@@ -226,7 +226,7 @@ it.each(['signed-out', 'signed-in', 'owner-ready'] as const)(
 				client_id: target.ownerFleetCliClientId,
 				token_profile: 'person-fleet',
 				organization_id: selectedOrganizationId,
-				cnf: { jkt: await fleetAdminProofKeyThumbprint(webSignInCrypto, session.key) },
+				cnf: { jkt: await personProofKeyThumbprint(webSignInCrypto, session.key) },
 			});
 			expect(await store.load()).toMatchObject({ refreshToken: expect.stringMatching(/.+/u) });
 			if (entry === 'owner-ready')

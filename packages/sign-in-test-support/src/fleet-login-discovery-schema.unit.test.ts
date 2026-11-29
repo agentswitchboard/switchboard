@@ -18,7 +18,7 @@ it('rejects invalid link templates through the published discovery JSON Schema',
 	addFormats(validator);
 	const validate = validator.compile(schema);
 	const client_id = '019a3dce-2000-7000-8000-0000000000a1';
-	const link_url = 'https://sign-in.example.invalid/api/fleet/link/{organization_id}';
+	const link_url = 'https://central.example.invalid/v1/organizations/{organization_id}/link';
 	expect(validate({ client_id, link_url })).toBe(true);
 	for (const invalid of [
 		link_url.replace('https:', 'http:'),

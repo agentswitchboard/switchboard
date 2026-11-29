@@ -30,14 +30,6 @@ it('always enables the native per-address memory limiter independently of produc
 		centralClient: {
 			readStatementDigest: async () => ({ kind: 'unavailable', reason: 'unavailable' }),
 			pushAuthorizationRevision: async () => ({ kind: 'unknown', reason: 'unavailable' }),
-			sendFleetAdminRequest: async () => ({
-				kind: 'unknown' as const,
-				reason: 'unavailable' as const,
-			}),
-			relayFleetAdminRequest: async () => ({
-				kind: 'unknown' as const,
-				reason: 'unavailable' as const,
-			}),
 			provisionOrganization: async () => ({ kind: 'unknown', reason: 'unavailable' }),
 		},
 		log: (): void => undefined,
@@ -51,6 +43,9 @@ it('always enables the native per-address memory limiter independently of produc
 		managementAudience: 'https://portal.invalid/management',
 		centralIdentityAudience: 'https://central.example.invalid/identity',
 		centralAdminAudience: 'https://central.example.invalid/admin',
+		centralWebLinkAudience: 'https://central.example.invalid/ws-web',
+		centralCliLinkAudience: 'https://central.example.invalid/ws-cli',
+		centralWebSocketOrigin: 'wss://central.example.invalid',
 		centralPublicOrigin: 'https://central.example.invalid',
 		adminPageClientId: 'admin-page-local',
 		ownerFleetCliClientId: 'owner-fleet-cli-local',

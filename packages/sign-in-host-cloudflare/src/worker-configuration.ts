@@ -32,6 +32,7 @@ export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpCo
 		requestLimiter: createBindingRequestLimiter({
 			signInAttempts: bindings.SIGN_IN_ATTEMPTS,
 			authRequests: bindings.AUTH_REQUESTS,
+			personLinkTokens: bindings.PERSON_LINK_TOKENS,
 		}),
 		runAtomically: createD1AtomicRunner(bindings.DB),
 		log(observation: SignInObservation): void {

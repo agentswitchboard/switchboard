@@ -1,0 +1,308 @@
+import { afterEach, expect, it } from 'vitest';
+
+import {
+	mintBrowserUuidV7,
+	openBrowserPersonLink,
+	type BrowserPersonLinkPorts,
+} from '#sign-in-core/pages/islands/browser-person-link';
+import { personLinkReconnectCloseCode } from '#sign-in-core/person-link/person-link-calls';
+
+const organizationId = '019a3dce-2000-7000-8000-0000000000a1';
+const centralUrl = `ws://127.0.0.1:9/v1/organizations/${organizationId}/ws/web`;
+
+/** A browser WebSocket the test drives: it opens, receives and closes when told to. */
+class ScriptedWebSocket extends EventTarget {
+	static readonly constructed: ScriptedWebSocket[] = [];
+	readyState = 0;
+	readonly sent: string[] = [];
+	readonly closedWith: number[] = [];
+	constructor(
+		readonly url: string,
+		readonly protocols: string[],
+	) {
+		super();
+		ScriptedWebSocket.constructed.push(this);
+	}
+	send(text: string): void {
+		this.sent.push(text);
+	}
+	close(code: number): void {
+		this.closedWith.push(code);
+	}
+	open(): void {
+		this.readyState = 1;
+		this.dispatchEvent(new Event('open'));
+	}
+	receive(data: unknown): void {
+		this.dispatchEvent(new MessageEvent('message', { data }));
+	}
+	closeFromCentral(code: number): void {
+		this.readyState = 3;
+		this.dispatchEvent(new CloseEvent('close', { code }));
+	}
+}
+
+interface RecordedMint {
+	readonly input: string;
+	readonly init: RequestInit;
+}
+
+/** Sign-in's mint, scripted: each call takes the next answer, and every request is recorded. */
+function scriptedPorts(answers: readonly Response[]): {
+	readonly ports: BrowserPersonLinkPorts;
+	readonly mints: RecordedMint[];
+} {
+	const mints: RecordedMint[] = [];
+	const queue = [...answers];
+	return {
+		mints,
+		ports: {
+			fetch: async (input, init): Promise<Response> => {
+				mints.push({ input, init });
+				const answer = queue.shift();
+				if (answer === undefined) throw new Error('An unscripted mint was sent');
+				return answer;
+			},
+			WebSocket: ScriptedWebSocket,
+		},
+	};
+}
+
+function minted(token: string): Response {
+	return Response.json({ token, url: centralUrl });
+}
+
+/** Lets the link's awaited mint settle and its socket be constructed. */
+async function socketNumber(index: number): Promise<ScriptedWebSocket> {
+	for (let turn = 0; turn < 50; turn += 1) {
+		const socket = ScriptedWebSocket.constructed[index];
+		if (socket !== undefined) return socket;
+		await new Promise<void>((resolve): void => {
+			setImmediate(resolve);
+		});
+	}
+	throw new Error(`Socket ${String(index)} was never constructed`);
+}
+
+afterEach(() => {
+	ScriptedWebSocket.constructed.length = 0;
+});
+
+it('mints at the same-origin web route, then dials central with exactly the two subprotocols', async () => {
+	// Arrange
+	const { ports, mints } = scriptedPorts([minted('header.claims.signature')]);
+
+	// Act
+	const opening = openBrowserPersonLink({ organizationId, ports });
+	const socket = await socketNumber(0);
+	socket.open();
+	const connection = await opening;
+
+	// Assert
+	expect(connection.kind).toBe('open');
+	expect(mints).toEqual([
+		{
+			input: `/api/fleet/organizations/${organizationId}/ws/web-token`,
+			init: {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: { 'content-type': 'application/json' },
+				body: '{}',
+			},
+		},
+	]);
+	expect(socket.url).toBe(centralUrl);
+	expect(new URL(socket.url).search).toBe('');
+	expect(socket.protocols).toEqual(['switchboard.v1', 'bearer.header.claims.signature']);
+});
+
+it('queues text frames in order, then delivers the close code to every later read', async () => {
+	// Arrange
+	const { ports } = scriptedPorts([minted('t')]);
+	const opening = openBrowserPersonLink({ organizationId, ports });
+	const socket = await socketNumber(0);
+	socket.open();
+	const connection = await opening;
+	if (connection.kind !== 'open') throw new Error('The link did not open');
+
+	// Act
+	connection.socket.send('call');
+	socket.receive('first');
+	socket.receive(new ArrayBuffer(1));
+	socket.receive('second');
+	const waiting = connection.socket.next();
+	const reads = [await waiting, await connection.socket.next()];
+	const pending = connection.socket.next();
+	socket.closeFromCentral(personLinkReconnectCloseCode);
+	reads.push(await pending, await connection.socket.next());
+
+	// Assert
+	expect(socket.sent).toEqual(['call']);
+	expect(reads).toEqual([
+		{ kind: 'text', text: 'first' },
+		{ kind: 'text', text: 'second' },
+		{ kind: 'closed', code: personLinkReconnectCloseCode },
+		{ kind: 'closed', code: personLinkReconnectCloseCode },
+	]);
+	expect(connection.isOpen()).toBe(false);
+});
+
+it.each([
+	{ name: 'an extra expiresAt', body: { token: 't', url: centralUrl, expiresAt: 1 } },
+	{ name: 'an extra protocol', body: { token: 't', url: centralUrl, protocol: 'switchboard.v1' } },
+	{ name: 'no url', body: { token: 't' } },
+	{ name: 'an empty token', body: { token: '', url: centralUrl } },
+])('refuses a mint answer with $name and dials nothing', async ({ body }) => {
+	// Arrange
+	const { ports, mints } = scriptedPorts([Response.json(body)]);
+
+	// Act
+	const connection = await openBrowserPersonLink({ organizationId, ports });
+
+	// Assert
+	expect(connection).toEqual({ kind: 'not-opened' });
+	expect(mints).toHaveLength(1);
+	expect(ScriptedWebSocket.constructed).toHaveLength(0);
+});
+
+it.each([401, 403, 429, 503])(
+	'a mint refused %i is not opened, with no dial and no second mint',
+	async (status) => {
+		// Arrange
+		const { ports, mints } = scriptedPorts([Response.json({ error: 'refused' }, { status })]);
+
+		// Act
+		const connection = await openBrowserPersonLink({ organizationId, ports });
+
+		// Assert
+		expect(connection).toEqual({ kind: 'not-opened' });
+		expect(mints).toHaveLength(1);
+		expect(ScriptedWebSocket.constructed).toHaveLength(0);
+	},
+);
+
+it('after a link that does not open, mints once more saying so and dials that token', async () => {
+	// Arrange
+	const { ports, mints } = scriptedPorts([minted('first-token'), minted('second-token')]);
+
+	// Act
+	const opening = openBrowserPersonLink({ organizationId, ports });
+	(await socketNumber(0)).closeFromCentral(1006);
+	const retried = await socketNumber(1);
+	retried.open();
+	const connection = await opening;
+
+	// Assert
+	expect(connection.kind).toBe('open');
+	expect(mints.map((mint) => mint.init.body)).toEqual(['{}', '{"previousAttempt":"not-opened"}']);
+	expect(retried.protocols).toEqual(['switchboard.v1', 'bearer.second-token']);
+});
+
+it('retries only once: a second link that does not open is not opened', async () => {
+	// Arrange
+	const { ports, mints } = scriptedPorts([minted('first-token'), minted('second-token')]);
+
+	// Act
+	const opening = openBrowserPersonLink({ organizationId, ports });
+	(await socketNumber(0)).closeFromCentral(1006);
+	(await socketNumber(1)).closeFromCentral(1006);
+	const connection = await opening;
+
+	// Assert
+	expect(connection).toEqual({ kind: 'not-opened' });
+	expect(mints).toHaveLength(2);
+	expect(ScriptedWebSocket.constructed).toHaveLength(2);
+});
+
+it('closes its own end normally', async () => {
+	// Arrange
+	const { ports } = scriptedPorts([minted('t')]);
+	const opening = openBrowserPersonLink({ organizationId, ports });
+	const socket = await socketNumber(0);
+	socket.open();
+	const connection = await opening;
+	if (connection.kind !== 'open') throw new Error('The link did not open');
+
+	// Act
+	connection.close();
+
+	// Assert
+	expect(socket.closedWith).toEqual([1000]);
+});
+
+it('mints version 7, variant 1 identifiers', () => {
+	// Act
+	const identifier = mintBrowserUuidV7();
+
+	// Assert
+	expect(identifier).toMatch(
+		/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+	);
+});
+
+const centralWebPath = `/v1/organizations/${organizationId}/ws/web`;
+it.each([
+	{ name: 'cleartext ws on a public host', url: `ws://central.example.invalid${centralWebPath}` },
+	{ name: 'an https URL', url: `https://central.example.invalid${centralWebPath}` },
+	{
+		name: "another organization's path",
+		url: 'wss://central.example.invalid/v1/organizations/019a3dce-2000-7000-8000-0000000000ff/ws/web',
+	},
+	{
+		name: 'the CLI surface',
+		url: `wss://central.example.invalid${centralWebPath.slice(0, -3)}cli`,
+	},
+	{ name: 'an extra path segment', url: `wss://central.example.invalid${centralWebPath}/more` },
+	{ name: 'an extra query', url: `wss://central.example.invalid${centralWebPath}?token=leak` },
+	{ name: 'an empty query', url: `wss://central.example.invalid${centralWebPath}?` },
+	{ name: 'a fragment', url: `wss://central.example.invalid${centralWebPath}#x` },
+	{ name: 'credentials', url: `wss://user:pass@central.example.invalid${centralWebPath}` },
+])('a mint answering $name is not dialled, and no recovery mint is sent', async ({ url }) => {
+	// Arrange
+	const { ports, mints } = scriptedPorts([Response.json({ token: 't', url })]);
+
+	// Act
+	const connection = await openBrowserPersonLink({ organizationId, ports });
+
+	// Assert
+	expect(connection).toEqual({ kind: 'not-opened' });
+	expect(mints).toHaveLength(1);
+	expect(ScriptedWebSocket.constructed).toHaveLength(0);
+});
+
+it('dials a wss central at exactly its web route', async () => {
+	// Arrange
+	const url = `wss://central.example.invalid${centralWebPath}`;
+	const { ports } = scriptedPorts([Response.json({ token: 't', url })]);
+
+	// Act
+	const opening = openBrowserPersonLink({ organizationId, ports });
+	const socket = await socketNumber(0);
+	socket.open();
+	const connection = await opening;
+
+	// Assert
+	expect(connection.kind).toBe('open');
+	expect(socket.url).toBe(url);
+});
+
+it('a socket central closes 4104 in the same turn it opens still delivers the close to every read', async () => {
+	// Arrange
+	const { ports } = scriptedPorts([minted('t')]);
+	const opening = openBrowserPersonLink({ organizationId, ports });
+	const socket = await socketNumber(0);
+
+	// Act: open and close dispatch back to back, before the link's awaited open resumes.
+	socket.open();
+	socket.closeFromCentral(personLinkReconnectCloseCode);
+	const connection = await opening;
+	if (connection.kind !== 'open') throw new Error('The link did not open');
+	const reads = [await connection.socket.next(), await connection.socket.next()];
+
+	// Assert
+	expect(reads).toEqual([
+		{ kind: 'closed', code: personLinkReconnectCloseCode },
+		{ kind: 'closed', code: personLinkReconnectCloseCode },
+	]);
+	expect(connection.isOpen()).toBe(false);
+});

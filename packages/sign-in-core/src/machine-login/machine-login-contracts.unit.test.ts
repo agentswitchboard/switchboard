@@ -8,8 +8,6 @@ import {
 	machinePrincipalSchema,
 	machineTokenDecisionSchema,
 	presentedMachineSchema,
-	revokeMachineEnrollmentRequestSchema,
-	revokeMachineEnrollmentResultSchema,
 } from '#sign-in-core/machine-login/machine-login-contracts';
 
 const machineId = '019a61bb-0000-7000-8000-000000000001';
@@ -134,18 +132,6 @@ it.each([
 	).toBe(false);
 });
 
-it('keeps revocation actor and second-factor time out of the request body', (): void => {
-	const body = { organizationId, enrollmentId };
-	expect(revokeMachineEnrollmentRequestSchema.parse(body)).toEqual(body);
-	for (const extra of [{ actor: approver }, { secondFactorAt: 2_208_988_790 }]) {
-		const result = revokeMachineEnrollmentRequestSchema.safeParse({ ...body, ...extra });
-		if (result.success) throw new Error('Accepted request-supplied person authorization');
-		expect(result.error.issues).toContainEqual(
-			expect.objectContaining({ code: 'unrecognized_keys', keys: Object.keys(extra) }),
-		);
-	}
-});
-
 it('admits the exact device approval and the generated conflict reply', (): void => {
 	const approved = { result: 'approved', enrollmentId, label: 'Proof Mac', allowedWorkspaces: [] };
 	const conflict = { result: 'refused', reason: { kind: 'requestConflict' } };
@@ -170,22 +156,4 @@ it('admits the serialized machine grant with an omitted or populated superseded 
 	});
 	expect(machineTokenDecisionSchema.safeParse({ ...grant, superseded: null }).success).toBe(false);
 	expect(machineTokenDecisionSchema.safeParse({ ...grant, note: 'extra' }).success).toBe(false);
-});
-
-it('admits the closed revocation outcome vocabulary', (): void => {
-	for (const outcome of [
-		{ result: 'revoked' },
-		{ result: 'notFound' },
-		{ result: 'alreadyEnded' },
-		{ result: 'refused', reason: 'notPermitted' },
-		{ result: 'refused', reason: 'factorNotRecent' },
-	]) {
-		expect(revokeMachineEnrollmentResultSchema.parse(outcome)).toEqual(outcome);
-	}
-	expect(
-		revokeMachineEnrollmentResultSchema.safeParse({
-			result: 'refused',
-			reason: 'secondFactorRequired',
-		}).success,
-	).toBe(false);
 });

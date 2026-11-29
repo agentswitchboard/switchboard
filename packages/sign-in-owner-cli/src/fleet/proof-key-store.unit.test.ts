@@ -1,6 +1,6 @@
 import * as fs from 'node:fs/promises';
 
-import { fleetAdminProofKeyThumbprint } from '@agent-collaboration/sign-in-core';
+import { personProofKeyThumbprint } from '@agent-collaboration/sign-in-core';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import {
@@ -66,8 +66,8 @@ it('round-trips the key and refresh credential exactly, with the secret only on 
 	// Assert
 	expect(loaded?.refreshToken).toBe('refresh-credential-1');
 	expect(
-		loaded === null ? null : await fleetAdminProofKeyThumbprint(globalThis.crypto, loaded.key),
-	).toBe(await fleetAdminProofKeyThumbprint(globalThis.crypto, key));
+		loaded === null ? null : await personProofKeyThumbprint(globalThis.crypto, loaded.key),
+	).toBe(await personProofKeyThumbprint(globalThis.crypto, key));
 	const value = [...security.items.values()][0] ?? '';
 	const stored = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
 	expect(Object.keys(stored).toSorted()).toEqual(['privateJwk', 'refreshToken']);
@@ -222,8 +222,6 @@ it('a key loaded from the Keychain is saved again with its rotated refresh crede
 	expect(warnings).toEqual([]);
 	expect(following?.refreshToken).toBe('refresh-2');
 	expect(
-		following === null
-			? null
-			: await fleetAdminProofKeyThumbprint(globalThis.crypto, following.key),
-	).toBe(await fleetAdminProofKeyThumbprint(globalThis.crypto, key));
+		following === null ? null : await personProofKeyThumbprint(globalThis.crypto, following.key),
+	).toBe(await personProofKeyThumbprint(globalThis.crypto, key));
 });

@@ -14,7 +14,7 @@ const context: RequestFamilyContext = {
 
 it('generates the registered method and legal fetch transport for each family', () => {
 	const identities = requestFamilies.map(({ route }) => `${route.method} ${route.path}`);
-	expect(identities).toHaveLength(61);
+	expect(identities).toHaveLength(54);
 	expect(new Set(identities).size).toBe(identities.length);
 	for (const family of requestFamilies) {
 		const encodings = new Set<string>();
@@ -69,26 +69,6 @@ it('generates the registered method and legal fetch transport for each family', 
 								expect(body).toEqual({ code: context.backupCode });
 							if (family.route.path === '/api/auth/sign-in/social')
 								expect(request.headers.get('x-captcha-response')).toBe(context.captchaToken);
-						}
-						if (
-							family.route.path === '/api/auth/organization-admin/change-records' &&
-							generated.label === 'json:near-valid:limit'
-						) {
-							expect(JSON.parse(bodyText)).toEqual({
-								organizationId: context.organizationId,
-								after: null,
-								limit: -1,
-							});
-						}
-						if (
-							family.route.path === '/api/auth/organization-admin/change-records' &&
-							generated.label === 'json:wrong-type:limit'
-						) {
-							expect(JSON.parse(bodyText)).toEqual({
-								organizationId: context.organizationId,
-								after: null,
-								limit: null,
-							});
 						}
 						if (family.route.path === '/api/auth/oauth2/token' && generated.label === 'valid') {
 							const form = new URLSearchParams(bodyText);
@@ -145,9 +125,5 @@ it('generates the registered method and legal fetch transport for each family', 
 		else if (family.route.path.startsWith('/api/auth/oauth2/'))
 			expect(labels.has('valid')).toBe(true);
 		else expect(completeLabels.has('json:valid')).toBe(true);
-		if (family.route.path === '/api/auth/organization-admin/change-records') {
-			expect(completeLabels.has('json:near-valid:limit')).toBe(true);
-			expect(completeLabels.has('json:wrong-type:limit')).toBe(true);
-		}
 	}
 });

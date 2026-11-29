@@ -149,14 +149,24 @@ export type PageChallenge = 'turnstile' | 'none';
 
 const turnstileOrigin = 'https://challenges.cloudflare.com';
 
-export function pageContentSecurityPolicy(nonce: string, challenge: PageChallenge): string {
+/**
+ * C3: a page whose island dials central names central's one exact person-link origin
+ * (`wss://<central host>`, or `ws://` on loopback in tests) in `connect-src`, never a scheme
+ * wildcard. Every other page connects only to itself.
+ */
+export function pageContentSecurityPolicy(
+	nonce: string,
+	challenge: PageChallenge,
+	centralWebSocketOrigin: string | null = null,
+): string {
 	const turnstile = challenge === 'turnstile' ? ` ${turnstileOrigin}` : '';
+	const central = centralWebSocketOrigin === null ? '' : ` ${centralWebSocketOrigin}`;
 	return [
 		"default-src 'none'",
 		`script-src 'nonce-${nonce}'${turnstile}`,
 		"style-src 'self'",
 		"img-src 'self' data:",
-		`connect-src 'self'${turnstile}`,
+		`connect-src 'self'${turnstile}${central}`,
 		// The sign-in page frames only Turnstile. Signed-in pages frame only blob:
 		// documents: Better Auth UI prints recovery codes through a blob: text
 		// file in an iframe (owner, 13 Nov: use Better Auth UI as shipped). A blob:
@@ -181,6 +191,8 @@ export function pageDocument(props: {
 	readonly footer?: React.ReactNode | undefined;
 	/** Minted by the response builder that decided to render this page (S1). */
 	readonly nonce: PageNonce;
+	/** Only for a page whose island dials central's person link (C3). */
+	readonly centralWebSocketOrigin?: string;
 }): { readonly html: string; readonly headers: Headers } {
 	const nonce = props.nonce;
 	const headers = new Headers(props.headers);
@@ -188,7 +200,10 @@ export function pageDocument(props: {
 	headers.set('cache-control', 'no-store');
 	headers.set('referrer-policy', 'no-referrer');
 	headers.set('x-content-type-options', 'nosniff');
-	headers.set('content-security-policy', pageContentSecurityPolicy(nonce, props.challenge));
+	headers.set(
+		'content-security-policy',
+		pageContentSecurityPolicy(nonce, props.challenge, props.centralWebSocketOrigin ?? null),
+	);
 	const document = renderToStaticMarkup(
 		<html lang="en" className="dark">
 			<head>

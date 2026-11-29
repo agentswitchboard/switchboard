@@ -2,6 +2,7 @@ import { normalizeToolPortalOrigin } from '@agent-collaboration/tool-access/cont
 import { z } from 'zod';
 
 import { organizationStatementLifetimeSeconds } from '#sign-in-core/contracts/organization-statement';
+import { isDialableWebSocketAddress } from '#sign-in-core/contracts/person-link-mint';
 import { machineLoginConfigurationSchema } from '#sign-in-core/machine-login/machine-login-contracts';
 
 const loopbackHostnames = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -13,6 +14,38 @@ function isLoopbackHostname(hostname: string): boolean {
 		/^127(?:\.\d+){3}$/u.test(normalizedHostname)
 	);
 }
+/**
+ * A host the pages' CSP can name as one exact source: DNS labels of letters, digits and hyphens
+ * (the URL parser has already lowercased and punycoded them), or a bracketed IPv6 address. The URL
+ * standard lets `;`, `,`, `'` and `"` through in a host, and each would end or split a CSP
+ * directive; `*` would be a wildcard (C3 names one exact origin).
+ */
+const cspSafeHostPattern = /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])$/u;
+
+/**
+ * Central's person-link origin as a WebSocket origin, serialized exactly as the URL standard does:
+ * `wss://host[:port]`, or `ws://` only for a loopback host. No path, query, slash or credentials,
+ * and no whitespace, control or CSP-significant character anywhere. A deployed deployment
+ * (`turnstile.kind === 'deployed'`) also refuses `ws://`: see the schema's own check.
+ */
+const centralWebSocketOriginSchema = z.string().refine((value: string): boolean => {
+	// The URL parser drops tabs and newlines and trims spaces, so check the raw value first.
+	if (/[\s\p{Cc}]/u.test(value)) return false;
+	let address: URL;
+	try {
+		address = new URL(value);
+	} catch {
+		return false;
+	}
+	return (
+		isDialableWebSocketAddress(address) &&
+		cspSafeHostPattern.test(address.hostname) &&
+		address.username === '' &&
+		address.password === '' &&
+		address.origin === value
+	);
+}, 'A wss:// origin, or ws:// on a loopback host: no path, query, slash, wildcard or CSP-significant character');
+
 const turnstileSiteSchema = z.strictObject({ siteKey: z.string().min(1) });
 const localSiteVerifyUrlSchema = z.url().refine((value: string): boolean => {
 	const endpoint = new URL(value);
@@ -43,14 +76,16 @@ export const signInConfigurationSchema = z
 		centralIdentityAudience: z.url(),
 		/** Central's admin audience for person-fleet tokens (Lead, 8 Nov): never the stamp audience. */
 		centralAdminAudience: z.url(),
+		/** Central's audience for the person-link token a browser presents on `/ws/web` (CENTRAL_WEB_LINK_AUDIENCE). */
+		centralWebLinkAudience: z.string().min(1),
+		/** Central's audience for the person-link token the owner CLI presents on `/ws/cli` (CENTRAL_CLI_LINK_AUDIENCE). */
+		centralCliLinkAudience: z.string().min(1),
 		/**
-		 * C8 part B: central's audience for the person-link token minted at a person's link upgrade.
-		 * Absent, the person-link route is off: it answers 503 `person-link-not-configured` and mints
-		 * nothing, as central treats an absent audience. The off state is temporary. When delivery 5 is
-		 * deployed and watched, both sign-in and central make the audience required and the off state
-		 * is deleted.
+		 * The origin clients dial central's person links on, exactly: `wss://<central host>`, or
+		 * `ws://` for a loopback host in tests. Sign-in proxies no WebSocket: each mint answers this
+		 * origin's `/v1/organizations/{organization}/ws/{web|cli}`, and the pages' CSP names only it.
 		 */
-		centralPersonLinkAudience: z.url().optional(),
+		centralWebSocketOrigin: centralWebSocketOriginSchema,
 		/** Central's own CENTRAL_PUBLIC_ORIGIN: every admin proof's `htu` is this plus the route. */
 		centralPublicOrigin: z
 			.url()
@@ -98,14 +133,24 @@ export const signInConfigurationSchema = z
 				path: ['turnstile', 'kind'],
 				message: 'Local Turnstile requires a loopback issuer; deployed Turnstile forbids it',
 			});
+		// Cleartext ws:// is for loopback tests; a deployment's people always dial central over TLS.
+		// A string check: this runs even when the origin itself already failed to parse.
+		if (
+			configuration.turnstile.kind === 'deployed' &&
+			!configuration.centralWebSocketOrigin.startsWith('wss://')
+		)
+			context.addIssue({
+				code: 'custom',
+				path: ['centralWebSocketOrigin'],
+				message: 'A deployed deployment needs a wss:// person-link origin',
+			});
 		// A token for one audience must never be accepted by another: every configured audience differs.
 		const audiences = [
 			configuration.managementAudience,
 			configuration.centralIdentityAudience,
 			configuration.centralAdminAudience,
-			...(configuration.centralPersonLinkAudience === undefined
-				? []
-				: [configuration.centralPersonLinkAudience]),
+			configuration.centralWebLinkAudience,
+			configuration.centralCliLinkAudience,
 			...(machineLogin === undefined ? [] : [machineLogin.machineAudience]),
 		];
 		if (new Set(audiences).size !== audiences.length)
@@ -113,7 +158,7 @@ export const signInConfigurationSchema = z
 				code: 'custom',
 				path: ['centralAdminAudience'],
 				message:
-					'The management, stamp, admin, person-link and configured machine audiences must be distinct',
+					'The management, stamp, admin, web link, CLI link and configured machine audiences must be distinct',
 			});
 		// Each system client has its own profile; one ID cannot hold two.
 		if (

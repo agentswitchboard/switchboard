@@ -45,14 +45,6 @@ export async function nativeOrganizationProvisioning(
 						centralClient: {
 							readStatementDigest: async () => ({ kind: 'unavailable', reason: 'unavailable' }),
 							pushAuthorizationRevision: async () => ({ kind: 'unknown', reason: 'unavailable' }),
-							sendFleetAdminRequest: async () => ({
-								kind: 'unknown' as const,
-								reason: 'unavailable' as const,
-							}),
-							relayFleetAdminRequest: async () => ({
-								kind: 'unknown' as const,
-								reason: 'unavailable' as const,
-							}),
 							async provisionOrganization(request) {
 								const row = (
 									await context

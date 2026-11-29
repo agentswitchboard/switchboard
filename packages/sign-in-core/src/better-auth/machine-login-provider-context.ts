@@ -6,7 +6,6 @@ import { z } from 'zod';
 import { checkOrganizationPermission } from '#sign-in-core/better-auth/organization-permission-check';
 import type { ProviderRequestState } from '#sign-in-core/better-auth/provider-request-state';
 import { requireStoredValue } from '#sign-in-core/better-auth/store-result-adapters';
-import type { ListWorkspaces } from '#sign-in-core/central-link/list-workspaces';
 import { uuid7Schema, type SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
 import { normalizeDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import {
@@ -25,7 +24,6 @@ import {
 export interface MachineLoginProviderProps {
 	readonly configuration: MachineLoginConfiguration;
 	readonly decisions: MachineLoginDecisions;
-	readonly listWorkspaces: ListWorkspaces;
 	readonly platform: Pick<SignInPlatform, 'clock' | 'ids'>;
 	readonly openDatabase: SignInDatabaseFactory;
 	readonly store: SignInStore;

@@ -1,0 +1,269 @@
+import {
+	createDpopReplayStore,
+	isDpopProofError,
+	verifyDpopProof,
+	verifyJwsAccessToken,
+	type DpopReplayStore,
+	type VerifiedDpopProof,
+} from '@better-auth/core/oauth2';
+import { z } from 'zod';
+
+import { fleetPermissionsForRole } from '#sign-in-core/better-auth/fleet-permission-policy';
+import type { SignInProvider } from '#sign-in-core/better-auth/provider-configuration';
+import { personSessionPorts } from '#sign-in-core/better-auth/store-result-adapters';
+import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
+import { personFleetTokenClaimsSchema } from '#sign-in-core/contracts/person-fleet-token';
+import {
+	centralPersonLinkUrl,
+	personLinkTokenAnswerSchema,
+	type PersonLinkTokenAnswer,
+} from '#sign-in-core/contracts/person-link-mint';
+import type { PersonLinkClient } from '#sign-in-core/contracts/person-link-token';
+import { uuid7Schema, type SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
+import type { RunOrganizationFleetCall } from '#sign-in-core/organizations/organization-fleet-call';
+import { mintGuardedPersonLink } from '#sign-in-core/person-link/person-link-guarded-mint';
+import { readPersonLinkMintBody } from '#sign-in-core/person-link/person-link-mint-body';
+import {
+	decidePersonLinkMint,
+	type PersonLinkBrowserAuthentication,
+	type PersonLinkCliAuthentication,
+	type PersonLinkMintRefusal,
+} from '#sign-in-core/person-link/person-link-mint-route';
+import { privateResponseHeaders } from '#sign-in-core/response-release/private-response';
+import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
+
+const publishedJwksSchema = z.object({ keys: z.array(z.looseObject({ kty: z.string() })) });
+type PublishedJwks = z.infer<typeof publishedJwksSchema>;
+
+/** Every mint answer, refusal or token, is private to its caller and never sniffed or shared. */
+const personLinkMintHeaders = privateResponseHeaders;
+
+/**
+ * The one algorithm a CLI mint proof may use: the CLI's proof key is ES256 (person-proof-key.ts),
+ * so a proof under any other algorithm is not the CLI's.
+ */
+const personLinkMintProofAlgorithms = ['ES256'] as const;
+
+/**
+ * The host edge of a person-link mint: wires the decision's ports to Better Auth and the store,
+ * runs the organization's guard, signs, and answers the token with central's own route for the
+ * surface. Sign-in never opens, forwards or reads a WebSocket.
+ */
+export async function respondToPersonLinkMint(props: {
+	readonly request: Request;
+	readonly client: PersonLinkClient;
+	readonly organizationSegment: string;
+	readonly configuration: SignInConfiguration;
+	readonly platform: Pick<SignInPlatform, 'clock' | 'ids'>;
+	readonly store: Pick<SignInStore, 'persons' | 'authorizations'>;
+	readonly provider: SignInProvider;
+	/** The organization's fleet-call guard run, which every authorized mint goes through. */
+	readonly runFleetCall: RunOrganizationFleetCall;
+}): Promise<Response> {
+	const { request, configuration, platform } = props;
+	const persons = personSessionPorts(props.store.persons);
+	const decision = await decidePersonLinkMint({
+		request: {
+			method: request.method,
+			client: props.client,
+			organizationSegment: props.organizationSegment,
+			headers: request.headers,
+			readBody: async () => readPersonLinkMintBody(request),
+		},
+		configuration,
+		ports: {
+			clock: platform.clock,
+			ids: platform.ids,
+			permissionsForRole: fleetPermissionsForRole,
+			async authenticateBrowserSession(): Promise<PersonLinkBrowserAuthentication> {
+				try {
+					const current = await props.provider.api.getSession({
+						headers: request.headers,
+						query: { disableCookieCache: true, disableRefresh: true },
+					});
+					if (
+						current === null ||
+						!current.user.emailVerified ||
+						!(await persons.isPersonSessionActive(current.user.id, current.session.id))
+					)
+						return { kind: 'refused' };
+					return {
+						kind: 'authenticated',
+						caller: {
+							personId: personIdSchema.parse(current.user.id),
+							sessionId: uuid7Schema.parse(current.session.id),
+						},
+					};
+				} catch {
+					return { kind: 'unavailable' };
+				}
+			},
+			async authenticateCliCredential({
+				accessToken,
+				proof,
+			}): Promise<PersonLinkCliAuthentication> {
+				// The token is the person-fleet token sign-in issued: its EdDSA signature against this
+				// deployment's own JWKS, its issuer, the admin audience and its closed profile.
+				// This deployment's published keys, read from the provider's own JWKS endpoint; a read
+				// the store cannot answer is sign-in unavailable, never a refused credential.
+				const jwks = observedJwksRead(async () =>
+					publishedJwksSchema.parse(await props.provider.api.getJwks()),
+				);
+				let claims;
+				try {
+					claims = personFleetTokenClaimsSchema.safeParse(
+						await verifyJwsAccessToken(accessToken, {
+							jwksFetch: jwks.read,
+							verifyOptions: {
+								issuer: configuration.issuer,
+								audience: configuration.centralAdminAudience,
+								typ: 'at+jwt',
+								// H2: sign-in signs only Ed25519; no other algorithm is ever accepted.
+								algorithms: ['EdDSA'],
+								currentDate: new Date(platform.clock.now()),
+							},
+						}),
+					);
+				} catch {
+					return jwks.startedWithoutAnswer() ? { kind: 'unavailable' } : { kind: 'refused' };
+				}
+				if (!claims.success) return { kind: 'refused' };
+				try {
+					const context = await props.provider.$context;
+					await verifyPersonLinkMintProof({
+						proof,
+						url: new URL(new URL(request.url).pathname, configuration.issuer).toString(),
+						accessToken,
+						expectedJkt: claims.data.cnf.jkt,
+						nowSeconds: Math.floor(platform.clock.now() / 1000),
+						replayStore: replayStoreCoveringLastAcceptedSecond(
+							createDpopReplayStore(context.internalAdapter),
+						),
+					});
+				} catch (error) {
+					return isDpopProofError(error) ? { kind: 'refused' } : { kind: 'unavailable' };
+				}
+				const personId = personIdSchema.safeParse(claims.data.sub);
+				const sessionId = uuid7Schema.safeParse(claims.data.sid);
+				// The token's signed organization travels with the caller: the route mints for no other.
+				return personId.success && sessionId.success
+					? {
+							kind: 'authenticated',
+							caller: { personId: personId.data, sessionId: sessionId.data },
+							organizationId: claims.data.organization_id,
+						}
+					: { kind: 'refused' };
+			},
+			async readAuthorizationSnapshot(caller, organizationId) {
+				return props.store.authorizations.readPersonFleetSnapshot(
+					caller.personId,
+					caller.sessionId,
+					organizationId,
+				);
+			},
+		},
+	});
+	const result = await mintGuardedPersonLink({
+		decision,
+		runFleetCall: props.runFleetCall,
+		async signToken(claims) {
+			try {
+				const signed = await props.provider.api.signPersonLinkToken({ body: claims });
+				return { kind: 'signed', token: signed.token };
+			} catch {
+				return { kind: 'unavailable' };
+			}
+		},
+	});
+	if (result.kind === 'refuse') return personLinkMintRefusalResponse(result);
+	const answer: PersonLinkTokenAnswer = personLinkTokenAnswerSchema.parse({
+		token: result.token,
+		url: centralPersonLinkUrl({
+			centralWebSocketOrigin: configuration.centralWebSocketOrigin,
+			organizationId: result.organizationId,
+			client: props.client,
+		}),
+	});
+	return Response.json(answer, { status: 200, headers: personLinkMintHeaders });
+}
+
+/**
+ * A CLI mint's proof, by Better Auth's own DPoP check as the token endpoint runs it: this POST and
+ * this route's exact URL, the token's hash and key, a stored one-time `jti`, and only the CLI's
+ * own algorithm (ES256). Rejects with a DPoP proof error when the proof is refused.
+ */
+export async function verifyPersonLinkMintProof(props: {
+	readonly proof: string;
+	readonly url: string;
+	readonly accessToken: string;
+	readonly expectedJkt: string;
+	readonly nowSeconds: number;
+	readonly replayStore: DpopReplayStore;
+}): Promise<VerifiedDpopProof> {
+	return verifyDpopProof({
+		proofJwt: props.proof,
+		method: 'POST',
+		url: props.url,
+		accessToken: props.accessToken,
+		expectedJkt: props.expectedJkt,
+		requireAth: true,
+		nowSeconds: props.nowSeconds,
+		signingAlgorithms: personLinkMintProofAlgorithms,
+		replayStore: props.replayStore,
+	});
+}
+
+/**
+ * A JWKS read the token verifier may start, and whether one it started never answered a key
+ * set: the store failed, timed out or answered something that is not a key set.
+ */
+function observedJwksRead(read: () => Promise<PublishedJwks>): {
+	readonly read: () => Promise<PublishedJwks>;
+	readonly startedWithoutAnswer: () => boolean;
+} {
+	let state: 'not-started' | 'started' | 'answered' = 'not-started';
+	return {
+		read: async (): Promise<PublishedJwks> => {
+			state = 'started';
+			const jwks = await read();
+			state = 'answered';
+			return jwks;
+		},
+		startedWithoutAnswer: (): boolean => state === 'started',
+	};
+}
+
+/**
+ * Keeps every DPoP replay marker one full second past the last instant its proof is accepted.
+ *
+ * Better Auth 1.7.11 accepts a proof through the whole second `iat + maxAge`: it refuses only when
+ * `nowSeconds - iat > proofMaxAgeSeconds` (`@better-auth/core/dist/oauth2/dpop.mjs:171`). But it
+ * reserves the replay marker until `(iat + maxAge) * 1000` ms, the start of that second (`:185`).
+ * Verification cleanup deletes rows by millisecond time (`expiresAt < now`), so during that last
+ * accepted second a used proof's marker can already be gone and the same proof reserved again.
+ *
+ * Remove when upstream aligns acceptance and retention. The defect, its evidence, how to recreate
+ * it and the removal check are in `dpop-replay-window.workaround.md` beside this file.
+ */
+function replayStoreCoveringLastAcceptedSecond(store: DpopReplayStore): DpopReplayStore {
+	return {
+		reserve: (reservation) =>
+			store.reserve({
+				...reservation,
+				expiresAt: new Date(reservation.expiresAt.getTime() + 1000),
+			}),
+	};
+}
+
+function personLinkMintRefusalResponse(refusal: PersonLinkMintRefusal): Response {
+	return Response.json(
+		{ error: refusal.reason },
+		{
+			status: refusal.status,
+			headers: {
+				...personLinkMintHeaders,
+				...(refusal.status === 405 ? { allow: 'POST' } : {}),
+			},
+		},
+	);
+}

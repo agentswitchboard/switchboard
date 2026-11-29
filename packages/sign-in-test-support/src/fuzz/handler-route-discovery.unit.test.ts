@@ -232,27 +232,26 @@ describe('B1 closure: effective method dispatch and unsupported predicate forms'
 		).toThrow(/Unsupported route predicate form/);
 	});
 
-	it('discovers a method the unauthenticated plain probe cannot tell from a refusal (the relay POSTs)', async (): Promise<void> => {
-		// The relay refuses a non-POST and a POST that lacks an origin with the same 403, and only a
-		// well-formed POST reaches its DPoP check (401).
-		const relayLike = async (
+	it('discovers a method the unauthenticated plain probe cannot tell from a refusal (a POST-only route)', async (): Promise<void> => {
+		// The route refuses a non-POST and a POST that lacks an origin with the same 403, and only a
+		// well-formed POST reaches its credential check (401).
+		const postOnlyPath = '/api/auth/example/post-only';
+		const postOnly = async (
 			route: OuterRouteIdentity,
 			init: RequestInit | undefined,
 		): Promise<string> => {
 			const headers = new Headers(init?.headers);
 			if (route.method !== 'POST' || !headers.has('origin') || !headers.has('content-type'))
 				return '403 {"error":"not-allowed"}';
-			return '401 {"error":"dpop-required"}';
+			return '401 {"error":"credential-required"}';
 		};
 		const served = await servedOuterRoutes({
-			classifiedPaths: ['/api/auth/organization-admin/v1/create-workspace'],
-			answer: relayLike,
+			classifiedPaths: [postOnlyPath],
+			answer: postOnly,
 			issuerOrigin: 'https://issuer.example.invalid',
-			isPublicRoute: (pathname) => pathname === '/api/auth/organization-admin/v1/create-workspace',
+			isPublicRoute: (pathname) => pathname === postOnlyPath,
 		});
-		expect(served).toEqual([
-			{ method: 'POST', path: '/api/auth/organization-admin/v1/create-workspace' },
-		]);
+		expect(served).toEqual([{ method: 'POST', path: postOnlyPath }]);
 	});
 });
 

@@ -50,14 +50,6 @@ it('the unarmed Node store decorator preserves production results and stored row
 				kind: 'unknown' as const,
 				reason: 'unavailable' as const,
 			}),
-			sendFleetAdminRequest: async () => ({
-				kind: 'unknown' as const,
-				reason: 'unavailable' as const,
-			}),
-			relayFleetAdminRequest: async () => ({
-				kind: 'unknown' as const,
-				reason: 'unavailable' as const,
-			}),
 			provisionOrganization: async () => ({
 				kind: 'unknown' as const,
 				reason: 'unavailable' as const,

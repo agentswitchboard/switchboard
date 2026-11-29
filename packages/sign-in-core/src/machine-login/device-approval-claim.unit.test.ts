@@ -52,19 +52,17 @@ function centralMayHaveApproved(completion: DeviceApprovalCompletion): boolean {
 	);
 }
 
-function begin(attempt: Uuid7, validated: boolean): DeviceApprovalAction {
-	return { kind: 'begin', selection, validated, attempt };
+function begin(attempt: Uuid7): DeviceApprovalAction {
+	return { kind: 'begin', selection, attempt };
 }
 function finish(attempt: Uuid7, completion: DeviceApprovalCompletion): DeviceApprovalAction {
 	return { kind: 'settle', attempt, completion };
 }
 
-it('starts only a validated selection and clears an attempt that failed before sending', (): void => {
-	expect(transitionDeviceApproval(unclaimed, begin(firstAttempt, false))).toEqual({
-		next: unclaimed,
-		outcome: { kind: 'validate-selection' },
-	});
-	const claim = transitionDeviceApproval(unclaimed, begin(firstAttempt, true)).next;
+it('claims a fresh selection for sending and clears an attempt that failed before sending', (): void => {
+	const started = transitionDeviceApproval(unclaimed, begin(firstAttempt));
+	expect(started.outcome).toEqual({ kind: 'send', selection });
+	const claim = started.next;
 	expect(deviceApprovalClaimSchema.parse(claim)).toEqual({
 		kind: 'claimed',
 		selection,
@@ -83,16 +81,15 @@ it('starts only a validated selection and clears an attempt that failed before s
 });
 
 it('recovers the saved selection and refuses changed inputs without changing the claim', (): void => {
-	const claim = transitionDeviceApproval(unclaimed, begin(firstAttempt, true)).next;
+	const claim = transitionDeviceApproval(unclaimed, begin(firstAttempt)).next;
 	const conflict = transitionDeviceApproval(claim, {
 		kind: 'begin',
 		attempt: retryAttempt,
-		validated: false,
 		selection: { ...selection, allowedWorkspaces: [] },
 	});
 	expect(conflict).toEqual({ next: claim, outcome: { kind: 'selection-conflict' } });
-	expect(transitionDeviceApproval(claim, begin(firstAttempt, false)).next).toBe(claim);
-	const recovered = transitionDeviceApproval(claim, begin(retryAttempt, false));
+	expect(transitionDeviceApproval(claim, begin(firstAttempt)).next).toBe(claim);
+	const recovered = transitionDeviceApproval(claim, begin(retryAttempt));
 	expect(recovered.outcome).toEqual({ kind: 'send', selection });
 	const finished = transitionDeviceApproval(recovered.next, finish(retryAttempt, refused));
 	expect(finished.next).toMatchObject({
@@ -108,7 +105,7 @@ it('retains repeated uncertainty across a definitive refusal and accepts a confi
 	const attempts = [firstAttempt, retryAttempt, enrollmentId];
 	let state: DeviceApprovalState = unclaimed;
 	for (const [index, attempt] of attempts.entries()) {
-		state = transitionDeviceApproval(state, begin(attempt, index === 0)).next;
+		state = transitionDeviceApproval(state, begin(attempt)).next;
 		state = transitionDeviceApproval(state, finish(attempt, index < 2 ? unanswered : refused)).next;
 	}
 	expect(state).toMatchObject({
@@ -120,7 +117,7 @@ it('retains repeated uncertainty across a definitive refusal and accepts a confi
 		},
 	});
 	const finalAttempt = uuid7Schema.parse('019a3dce-2000-7000-8000-000000000085');
-	const recovery = transitionDeviceApproval(state, begin(finalAttempt, false));
+	const recovery = transitionDeviceApproval(state, begin(finalAttempt));
 	expect(transitionDeviceApproval(recovery.next, finish(finalAttempt, approved)).next).toEqual({
 		kind: 'approved',
 		enrollmentId,
@@ -135,7 +132,7 @@ it('retains repeated uncertainty across a definitive refusal and accepts a confi
 it.each(definitiveRefusals)(
 	'releases a lone attempt when Central answers $kind',
 	(reason): void => {
-		const claim = transitionDeviceApproval(unclaimed, begin(firstAttempt, true)).next;
+		const claim = transitionDeviceApproval(unclaimed, begin(firstAttempt)).next;
 		expect(
 			transitionDeviceApproval(
 				claim,
@@ -149,7 +146,7 @@ it.each(definitiveRefusals)(
 );
 
 it('holds a claim when Central reports a request conflict', (): void => {
-	const claim = transitionDeviceApproval(unclaimed, begin(firstAttempt, true)).next;
+	const claim = transitionDeviceApproval(unclaimed, begin(firstAttempt)).next;
 	const finishConflict = finish(firstAttempt, {
 		kind: 'answered',
 		decision: { result: 'refused', reason: { kind: 'requestConflict' } },
@@ -169,7 +166,7 @@ it('keeps a successful denial exclusive of a Central approval across generated a
 			const reason = testCase.draw(generators.sampledFrom([...generatedRefusals, null]));
 			sampledOutcomes.add(reason?.kind ?? 'unanswered');
 			const completion = reason === null ? unanswered : refusedByCentral(reason);
-			const lone = transitionDeviceApproval(unclaimed, begin(firstAttempt, true)).next;
+			const lone = transitionDeviceApproval(unclaimed, begin(firstAttempt)).next;
 			const settled = transitionDeviceApproval(lone, finish(firstAttempt, completion)).next;
 			const denial = transitionDeviceApproval(settled, { kind: 'deny' });
 			expect(denial.outcome.kind === 'denied' && centralMayHaveApproved(completion)).toBe(false);
@@ -200,7 +197,7 @@ it('keeps a successful denial exclusive of a Central approval across generated a
 					continue;
 				}
 				if (command === 'begin') {
-					state = transitionDeviceApproval(state, begin(attempt, true)).next;
+					state = transitionDeviceApproval(state, begin(attempt)).next;
 				} else if (command === 'deny') {
 					const result = transitionDeviceApproval(state, { kind: 'deny' });
 					denied ||= result.outcome.kind === 'denied';

@@ -2,6 +2,7 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { epochMillisecondsSchema } from '@agent-collaboration/sign-in-core';
+import type { MachineLoginConfiguration } from '@agent-collaboration/sign-in-core/better-auth';
 import { Response as WorkerResponse } from 'miniflare';
 import { z } from 'zod';
 
@@ -21,11 +22,16 @@ import {
 	createLinkFaultControl,
 	forwardThroughLinkFault,
 } from '#sign-in-test-support/test-fixtures/b2e/link-fault-proxy';
+import { startPublicLinkProxy } from '#sign-in-test-support/test-fixtures/b2e/public-link-proxy';
 import {
 	controlledSignInClock,
 	controlledSignInIds,
 } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
-import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import {
+	centralCliLinkAudienceFor,
+	centralWebLinkAudienceFor,
+	startLocalAuthHarness,
+} from '#sign-in-test-support/test-fixtures/local-auth-harness';
 
 /**
  * The canonical https JWKS URL central's Workers are configured with. Central's bridge fetches
@@ -96,13 +102,17 @@ async function startCentralBridge(props: {
 /**
  * workerd sign-in and real workerd central (B2e pairing 2). Sign-in runs in the harness's own
  * Miniflare; its CENTRAL binding is the fault hop, which forwards each request's bytes to
- * central's bridge gateway at `/private`. Central runs in its own pinned runtime, started by
- * its own bridge; this fixture reads and moves it only through that bridge's controls.
+ * central's bridge gateway at `/private`. Sign-in has no other binding to central: clients dial
+ * the gateway's `/public`, central's own front door, through the public link proxy. Central runs
+ * in its own pinned runtime, started by its own bridge; this fixture reads and moves it only
+ * through that bridge's controls.
  */
 export async function startJointWorkerd(props: {
 	readonly checkoutDirectory: string;
 	readonly node: string;
 	readonly authenticatorClock: { readonly now: () => number };
+	/** Machine login for the deployment, as the harness takes it; omitted, it is off. */
+	readonly machineLogin?: Omit<MachineLoginConfiguration, 'linkUrlTemplate'>;
 }): Promise<JointFixture> {
 	const checkout = await requireJointCentralCheckout({
 		directory: props.checkoutDirectory,
@@ -123,13 +133,18 @@ export async function startJointWorkerd(props: {
 		control,
 		upstreamOrigin: () => current().readiness.origin,
 	});
+	const publicLink = await startPublicLinkProxy({
+		upstream: () => ({ origin: new URL(current().readiness.origin), pathPrefix: '/public' }),
+	});
 	let harness: Awaited<ReturnType<typeof startLocalAuthHarness>>;
 	try {
 		harness = await startLocalAuthHarness({
+			centralWebSocketOrigin: publicLink.webSocketOrigin,
 			turnstileSecret: 'published-test',
 			authenticatorClock: {
 				now: () => epochMillisecondsSchema.parse(props.authenticatorClock.now()),
 			},
+			...(props.machineLogin === undefined ? {} : { machineLogin: props.machineLogin }),
 			workerdCentral: async (issuer) => {
 				planPath = path.join(scratch, 'signin-plan.json');
 				await writeFile(
@@ -140,6 +155,10 @@ export async function startJointWorkerd(props: {
 							CENTRAL_SIGN_IN_AUDIENCE: `${jointCentralPublicOrigin}/identity`,
 							CENTRAL_SIGN_IN_JWKS_URL: signInKeysUrl,
 							CENTRAL_ADMIN_AUDIENCE: `${jointCentralPublicOrigin}/admin`,
+							CENTRAL_MACHINE_AUDIENCE: `${jointCentralPublicOrigin}/machine`,
+							CENTRAL_WEB_LINK_AUDIENCE: centralWebLinkAudienceFor(issuer),
+							CENTRAL_CLI_LINK_AUDIENCE: centralCliLinkAudienceFor(issuer),
+							CENTRAL_ALLOWED_WEB_ORIGIN: new URL(issuer).origin,
 							CENTRAL_PUBLIC_ORIGIN: jointCentralPublicOrigin,
 							CENTRAL_SIGN_IN_SERVICE_ID: serviceId,
 							...accessPolicy,
@@ -172,12 +191,14 @@ export async function startJointWorkerd(props: {
 			},
 		});
 	} catch (error) {
+		await publicLink.close();
 		await bridge?.close();
 		await rm(scratch, { recursive: true, force: true });
 		throw error;
 	}
 	if (bridge === undefined || planPath === undefined) {
 		await harness.close();
+		await publicLink.close();
 		await rm(scratch, { recursive: true, force: true });
 		throw new Error('The harness never started the joint central bridge');
 	}
@@ -190,6 +211,7 @@ export async function startJointWorkerd(props: {
 		pairing: 'workerd-sign-in-with-workerd-central',
 		harness,
 		link: control,
+		publicLink,
 		serviceId,
 		async restartCentralEmpty(): Promise<void> {
 			// A new bridge process: new storage, the same sign-in plan, the clock set first.
@@ -213,13 +235,13 @@ export async function startJointWorkerd(props: {
 			if (!answer.success || answer.data.setTimeMs !== milliseconds)
 				throw new Error('Central bridge clock was not moved');
 			jointTimeMs = milliseconds;
-			harness.setCentralAdminTime(milliseconds);
 		},
 		async close(): Promise<void> {
 			try {
 				await harness.close();
 			} finally {
 				try {
+					await publicLink.close();
 					await closeBridge();
 				} finally {
 					await rm(scratch, { recursive: true, force: true });

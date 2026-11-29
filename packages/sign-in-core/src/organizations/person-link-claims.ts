@@ -1,7 +1,8 @@
 import {
 	personLinkTokenClaimsSchema,
-	personLinkTokenLifetimeMaximumSeconds,
-	personLinkTokenProfile,
+	personLinkTokenLifetimeSeconds,
+	personLinkTokenProfiles,
+	type PersonLinkClient,
 	type PersonLinkTokenClaims,
 } from '#sign-in-core/contracts/person-link-token';
 import type { Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
@@ -17,16 +18,21 @@ export type PersonLinkClaimsDecision =
 	| { readonly kind: 'refused'; readonly reason: PersonLinkClaimsRefusal };
 
 /**
- * Pure: the person-fleet claim builder's decision, re-profiled for the person-link token. The
- * authorization facts and every refusal are the person-fleet issuance's own; this adds the issuer,
- * the person-link audience, the subject, a 60-second lifetime and the `jti`. The token is never
- * key-bound, so there is no `cnf` (the closed schema refuses one).
+ * Pure: the person-fleet claim builder's decision, re-profiled for one client surface's
+ * person-link token. The authorization facts and every refusal are the person-fleet issuance's
+ * own; this adds the issuer, the surface's audience and `token_profile`, the subject and its
+ * session, a 60-second lifetime and the single-use `jti`. The token is never key-bound, so there
+ * is no `cnf` (the closed schema refuses one).
  */
 export function decidePersonLinkClaims(props: {
 	readonly issuance: Parameters<typeof decidePersonFleetIssuance>[0];
+	readonly client: PersonLinkClient;
 	readonly issuer: string;
+	/** The deployment's central audience for this surface. */
 	readonly audience: string;
 	readonly subject: PersonId;
+	/** The person's live sign-in session the credential names. */
+	readonly sessionId: Uuid7;
 	readonly issuedAtSeconds: number;
 	readonly tokenId: Uuid7;
 }): PersonLinkClaimsDecision {
@@ -34,12 +40,13 @@ export function decidePersonLinkClaims(props: {
 	if (issuance.kind === 'refused') return issuance;
 	const claims = personLinkTokenClaimsSchema.safeParse({
 		...issuance.claims,
-		token_profile: personLinkTokenProfile,
+		token_profile: personLinkTokenProfiles[props.client],
 		iss: props.issuer,
 		aud: props.audience,
 		sub: props.subject,
+		sid: props.sessionId,
 		iat: props.issuedAtSeconds,
-		exp: props.issuedAtSeconds + personLinkTokenLifetimeMaximumSeconds,
+		exp: props.issuedAtSeconds + personLinkTokenLifetimeSeconds,
 		jti: props.tokenId,
 	});
 	return claims.success

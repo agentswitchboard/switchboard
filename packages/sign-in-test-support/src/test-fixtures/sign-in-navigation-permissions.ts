@@ -4,7 +4,6 @@ import type { Route } from 'playwright';
 import { expect } from 'vitest';
 import { z } from 'zod';
 
-import { controlledSignInIds } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { withNativeBrowserCleanup } from '#sign-in-test-support/test-fixtures/native-browser-cleanup';
 import {
 	installOrganizationBrowserCookie,
@@ -99,25 +98,6 @@ export async function observeNavigationPermissions(browser: NavigationBrowser): 
 	);
 	expect(lookup.status).toBe(403);
 	expect(await lookup.json()).toEqual({ kind: 'refused' });
-	await harness.settleDeferredWork();
-	const arrivals = harness.centralAdmin.arrivals.length;
-	const create = await harness.auth('/api/auth/organization-admin/create-workspace', {
-		method: 'POST',
-		headers: { cookie, 'content-type': 'application/json' },
-		body: JSON.stringify({
-			organizationId: organization.id,
-			operationId: controlledSignInIds.nextId(),
-			name: 'Denied workspace',
-			description: '',
-		}),
-	});
-	expect(create.status).toBe(200);
-	expect(await create.json()).toEqual({ result: 'refused', reason: 'notPermitted' });
-	expect(
-		harness.centralAdmin.arrivals.slice(arrivals).map((arrival) => arrival.permissions),
-	).toEqual([[]]);
-	expect(harness.centralAdmin.workspaces).toEqual([]);
-	expect(harness.centralAdmin.changeRecords).toEqual([]);
 	expect(
 		await harness.database.select().from(member).where(eq(member.organizationId, organization.id)),
 	).toEqual(before);

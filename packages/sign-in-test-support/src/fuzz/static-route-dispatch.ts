@@ -1,5 +1,6 @@
 import ts from 'typescript';
 
+import { importedRouteMatcherOf } from '#sign-in-test-support/fuzz/imported-route-matchers';
 import {
 	isPathname,
 	resolveDeclaration,
@@ -110,6 +111,34 @@ function opaqueGuard(expression: ts.Expression, checker: ts.TypeChecker): Guard 
 	return { path: undefined, methods: [] };
 }
 
+/**
+ * `match.kind` where `match` is a listed path-family matcher's answer for the pathname, called in
+ * place or bound to a const: the matcher, so the guard can be decided by running it.
+ */
+function matcherKindSubject(
+	subject: ts.Expression,
+	checker: ts.TypeChecker,
+): ReturnType<typeof importedRouteMatcherOf> {
+	const current = unwrapExpression(subject);
+	if (!ts.isPropertyAccessExpression(current) || current.name.text !== 'kind') return undefined;
+	let call = unwrapExpression(current.expression);
+	if (ts.isIdentifier(call)) {
+		const binding = resolveDeclaration(call, checker);
+		if (
+			binding === undefined ||
+			!ts.isVariableDeclaration(binding) ||
+			!ts.isVariableDeclarationList(binding.parent) ||
+			(binding.parent.flags & ts.NodeFlags.Const) === 0 ||
+			binding.initializer === undefined
+		)
+			return undefined;
+		call = unwrapExpression(binding.initializer);
+	}
+	if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) return undefined;
+	if (!call.arguments.some(isPathname)) return undefined;
+	return importedRouteMatcherOf(call.expression, resolveDeclaration(call.expression, checker));
+}
+
 /** Read a guard as what it says about the path and the method; anything else is opaque. */
 function analyze(
 	expression: ts.Expression,
@@ -164,6 +193,10 @@ function analyze(
 				[current.right, current.left],
 			];
 			for (const [subject, other] of sides) {
+				const matcher = matcherKindSubject(subject, checker);
+				const answerKind = matcher === undefined ? undefined : literalText(other, checker);
+				if (matcher !== undefined && answerKind !== undefined)
+					return { path: (matcher.run(path)?.kind === answerKind) === equality, methods: [] };
 				if (isPathname(subject)) {
 					const literal = literalText(other, checker);
 					if (literal !== undefined) return { path: (literal === path) === equality, methods: [] };

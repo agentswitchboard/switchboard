@@ -13,7 +13,6 @@ import { expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
-import { controlledSignInIds } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
 import {
@@ -57,7 +56,7 @@ it(`people journey on ${signInHost}: every stored UUID is v7 before the member's
 	const harness = await startLocalAuthHarness({ turnstileSecret: 'published-test' });
 	try {
 		// Arrange: the owner signs in, enrols the app (recovery codes), creates the organization
-		// and runs the bootstrap that admin forwarding needs.
+		// and runs the bootstrap.
 		const ownerId = await signInConfirmedPeopleBrowser({ harness, email: ownerEmail });
 		const organizationId = await ensureLocalOwnerOrganization({
 			auth: harness.auth,
@@ -72,22 +71,7 @@ it(`people journey on ${signInHost}: every stored UUID is v7 before the member's
 		await harness.settleDeferredWork();
 		const ownerCookie = harness.cookie();
 
-		// Act: one admin forwarding, an invitation, its acceptance.
-		const forwarded = await harness.auth('/api/auth/organization-admin/create-workspace', {
-			method: 'POST',
-			headers: {
-				'content-type': 'application/json',
-				origin: new URL(harness.issuer).origin,
-				cookie: ownerCookie,
-			},
-			body: JSON.stringify({
-				organizationId,
-				operationId: controlledSignInIds.nextId(),
-				name: 'research',
-				description: '',
-			}),
-		});
-		expect(forwarded.status).toBe(200);
+		// Act: an invitation, its acceptance.
 		const invited = await peoplePost(
 			harness,
 			'invite-member',

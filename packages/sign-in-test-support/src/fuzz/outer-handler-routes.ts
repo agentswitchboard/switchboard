@@ -22,7 +22,10 @@ function isFuzzHostRoute(pathname: string, method: string): boolean {
 	return isPublicSignInRoute(pathname, method, true);
 }
 
-/** The Worker carrier runs before the sign-in core's HTTP route predicate. */
+/**
+ * Any route the Worker entry answers itself, before the sign-in core's HTTP route predicate: a
+ * call to a link carrier like the retired `forwardWorkerMachineLink` (H1). There is none now.
+ */
 export function discoverWorkerOuterRoutes(): readonly OuterRouteIdentity[] {
 	const root = 'packages/sign-in-host-cloudflare';
 	const config = ts.readConfigFile(`${root}/tsconfig.json`, (path) => ts.sys.readFile(path));
@@ -124,7 +127,7 @@ export function actualOuterRoutes(
 /**
  * The request a method is probed with: a well-formed one of its kind (a body-carrying method gets a
  * JSON body, a content type and the issuer's origin), so a route that refuses a plain request the
- * same way for every method (the relay answers 403 to a non-POST and to a POST without an origin)
+ * same way for every method (say, 403 to a non-POST and to a POST without an origin)
  * still answers differently once a real POST of that kind arrives.
  */
 export function outerProbeInit(method: string, issuerOrigin: string): RequestInit {

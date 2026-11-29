@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
-import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
 import { deviceApprovalSelectionSchema } from '#sign-in-core/machine-login/device-approval-claim';
 import { deviceRefusals } from '#sign-in-core/pages/device-approval-copy';
+import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 const reviewFacts = {
 	userCode: z.string(),
@@ -24,7 +24,8 @@ export const deviceApprovalPageStateSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
 		kind: z.literal('review'),
 		...reviewFacts,
-		workspaces: z.array(z.strictObject({ workspaceId: uuid7Schema, name: z.string() })).nullable(),
+		/** The browser lists this organization's workspaces itself, over the person's own link. */
+		organizationId: organizationIdSchema,
 	}),
 	z.strictObject({
 		kind: z.literal('refused'),

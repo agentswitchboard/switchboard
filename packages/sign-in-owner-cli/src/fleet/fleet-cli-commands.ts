@@ -1,20 +1,23 @@
 import { createInterface } from 'node:readline/promises';
 
-import {
-	fleetAdminCreateWords,
-	fleetAdminRequestSchema,
-	type FleetAdminRequest,
-} from '@agent-collaboration/sign-in-core';
+import { fleetAdminCreateWords, type PersonLinkCallName } from '@agent-collaboration/sign-in-core';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
 import { z } from 'zod';
 
 import { requireFleetTarget, type AuthTarget } from '#sign-in-owner-cli/auth-target';
-import { runFleetAdminCommand } from '#sign-in-owner-cli/fleet/fleet-admin-command';
+import {
+	runCreateWorkspaceCommand,
+	runFleetAdminCommand,
+	type FleetAdminCall,
+	type FleetAdminOutcome,
+} from '#sign-in-owner-cli/fleet/fleet-admin-command';
 import {
 	fleetCliSession,
 	signInFleetCli,
 	type FleetCliIo,
 } from '#sign-in-owner-cli/fleet/fleet-credential';
+import { postJsonWithNodeHttp } from '#sign-in-owner-cli/fleet/node-json-post';
+import { openNodePersonLink } from '#sign-in-owner-cli/fleet/person-link-connection';
 import {
 	nodeSecurityCommandRunner,
 	selectProofKeyStore,
@@ -66,6 +69,8 @@ export function nodeFleetCliEnvironment(props: {
 	return {
 		io: {
 			fetch: async (input, init) => fetch(input, init),
+			postJson: postJsonWithNodeHttp,
+			openPersonLink: openNodePersonLink,
 			now: () => capabilities.clock.now(),
 			nextId: () => capabilities.ids.nextId(),
 			crypto: capabilities.crypto,
@@ -101,30 +106,7 @@ export function nodeFleetCliEnvironment(props: {
 	};
 }
 
-function fleetOperation(
-	command: Exclude<FleetCommand, 'fleet-login'>,
-	organizationId: string,
-	options: FleetCommandOptions,
-): FleetAdminRequest {
-	const input =
-		command === 'fleet-create-workspace'
-			? {
-					operation: 'CreateWorkspace',
-					organizationId,
-					operationId: options['operation-id'],
-					name: options.name,
-					description: options.description ?? '',
-				}
-			: command === 'fleet-workspace-lookup'
-				? { operation: 'WorkspaceLookup', organizationId, workspaceId: options['workspace-id'] }
-				: {
-						operation: 'ReadChangeRecords',
-						organizationId,
-						after: options.after ?? null,
-						limit: options.limit === undefined ? 100 : z.coerce.number().parse(options.limit),
-					};
-	return fleetAdminRequestSchema.parse(input);
-}
+const changeRecordLimitSchema = z.coerce.number().int().min(1).max(100);
 
 /** Runs one fleet command; returns the process exit code. No token or key is ever printed. */
 export async function runFleetCommand(props: {
@@ -145,37 +127,94 @@ export async function runFleetCommand(props: {
 		environment.write(`Fleet credential ready (${store.custody}).`);
 		return 0;
 	}
-	const operation = fleetOperation(props.command, target.organizationId, props.options);
 	const session = await fleetCliSession({ target, store, io });
-	const outcome = await runFleetAdminCommand({
+	const command = {
 		target,
 		store,
 		session,
-		operation,
 		io,
-		confirmSecondFactor: async () =>
+		confirmSecondFactor: async (): Promise<boolean> =>
 			environment.confirmSecondFactor(new URL('/owner-ready', target.issuer).toString()),
-	});
+	};
+	const run = async <Name extends PersonLinkCallName>(
+		request: FleetAdminCall<Name>,
+	): Promise<FleetAdminOutcome<Name>> => runFleetAdminCommand({ ...command, request });
+	const options = props.options;
+	switch (props.command) {
+		case 'fleet-create-workspace': {
+			const operationId = z.uuidv7().parse(options['operation-id']);
+			const outcome = await runCreateWorkspaceCommand({
+				...command,
+				body: {
+					operationId,
+					name: z.string().parse(options.name),
+					description: options.description ?? '',
+				},
+			});
+			if (outcome.kind === 'answered' && outcome.answer.result === 'refused') {
+				const reason = outcome.answer.reason.kind;
+				if (reason === 'nameInUse' || reason === 'conflict') {
+					environment.write(fleetAdminCreateWords[reason]);
+					return 2;
+				}
+			}
+			return report(
+				environment,
+				outcome,
+				`Repeat the command with --operation-id ${operationId}; it will not run twice.`,
+			);
+		}
+		case 'fleet-workspace-lookup':
+			return report(
+				environment,
+				await run({
+					call: 'lookupOrganizationWorkspace',
+					body: { workspaceId: z.uuidv7().parse(options['workspace-id']) },
+				}),
+				'Repeat the command.',
+			);
+		case 'fleet-change-records':
+			return report(
+				environment,
+				await run({
+					call: 'readOrganizationChangeRecords',
+					body: {
+						after: options.after ?? null,
+						limit: options.limit === undefined ? 100 : changeRecordLimitSchema.parse(options.limit),
+					},
+				}),
+				'Repeat the command.',
+			);
+		default:
+			return unreachableCommand(props.command);
+	}
+}
+
+/**
+ * Prints one outcome; a refusal by central or the link exits 2, no answer (or an unconfirmed
+ * collision, which the same operation may repeat) exits 1.
+ */
+function report<Name extends PersonLinkCallName>(
+	environment: FleetCliEnvironment,
+	outcome: FleetAdminOutcome<Name>,
+	repeat: string,
+): number {
 	switch (outcome.kind) {
 		case 'answered':
-			if (outcome.result.result === 'refused' && outcome.result.reason === 'nameInUse') {
-				environment.write(fleetAdminCreateWords.nameInUse);
-				return 2;
-			}
-			if (
-				outcome.result.result === 'refused' &&
-				outcome.result.reason === 'conflict' &&
-				operation.operation === 'CreateWorkspace'
-			) {
-				environment.write(fleetAdminCreateWords.conflict);
-				return 2;
-			}
-			environment.write(JSON.stringify(outcome.result));
-			return outcome.result.result === 'refused' ? 2 : 0;
+			environment.write(JSON.stringify(outcome.answer));
+			return 'result' in outcome.answer && outcome.answer.result === 'refused' ? 2 : 0;
 		case 'created-earlier':
 			environment.write(fleetAdminCreateWords.created);
 			environment.write(JSON.stringify({ workspace: outcome.workspace }));
 			return 0;
+		case 'name-in-use-unconfirmed':
+			environment.write(
+				`Central could not confirm whether this operation already created the workspace. ${repeat}`,
+			);
+			return 1;
+		case 'link-refused':
+			environment.write(`Central refused the call (${outcome.reason.kind}).`);
+			return 2;
 		case 'not-confirmed':
 			environment.write('Not confirmed; nothing was retried.');
 			return 2;
@@ -183,11 +222,7 @@ export async function runFleetCommand(props: {
 			environment.write('Central refused the fleet credential; run fleet-login again.');
 			return 1;
 		case 'unknown':
-			environment.write(
-				operation.operation === 'CreateWorkspace'
-					? `Central did not answer. Repeat the command with --operation-id ${operation.operationId}; it will not run twice.`
-					: 'Central did not answer. Repeat the command.',
-			);
+			environment.write(`Central did not answer. ${repeat}`);
 			return 1;
 		default:
 			return unreachableOutcome(outcome);
@@ -196,4 +231,8 @@ export async function runFleetCommand(props: {
 
 function unreachableOutcome(_outcome: never): never {
 	throw new Error('Unknown fleet admin outcome');
+}
+
+function unreachableCommand(_command: never): never {
+	throw new Error('Unknown fleet command');
 }

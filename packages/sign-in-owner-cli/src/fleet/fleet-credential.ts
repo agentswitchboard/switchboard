@@ -1,21 +1,27 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import {
-	fleetAdminProofKeyThumbprint,
+	personProofKeyThumbprint,
 	personFleetTokenBindingSchema,
-	signFleetAdminProof,
-	type FleetAdminProofKey,
+	signTokenEndpointProof,
+	type PersonProofKey,
 	type SignInCrypto,
 } from '@agent-collaboration/sign-in-core';
 import { z } from 'zod';
 
 import type { FleetTarget } from '#sign-in-owner-cli/auth-target';
+import type { PostJson } from '#sign-in-owner-cli/fleet/node-json-post';
+import type { OpenPersonLink } from '#sign-in-owner-cli/fleet/person-link-connection';
 import type { ProofKeyStore } from '#sign-in-owner-cli/fleet/proof-key-store';
 import { authorizeThroughLoopback } from '#sign-in-owner-cli/loopback-authorization';
 
 /** Everything the fleet CLI reaches outside itself, injected so tests run no real clock. */
 export interface FleetCliIo {
 	readonly fetch: (input: URL | string, init?: RequestInit) => Promise<Response>;
+	/** The CLI person-link mint's POST, sent with no browser fetch metadata (see node-json-post.ts). */
+	readonly postJson: PostJson;
+	/** Dials central's `/ws/cli` with the minted token's two subprotocol entries. */
+	readonly openPersonLink: OpenPersonLink;
 	readonly now: () => number;
 	readonly nextId: () => string;
 	readonly crypto: SignInCrypto;
@@ -25,7 +31,7 @@ export interface FleetCliIo {
 /** A person-fleet access token bound to the CLI's key, which also signs every proof. */
 export interface FleetCliSession {
 	readonly accessToken: string;
-	readonly key: FleetAdminProofKey;
+	readonly key: PersonProofKey;
 }
 
 /** The token endpoint said no; `error` is its OAuth error code. */
@@ -56,7 +62,7 @@ function decodePayload(token: string): unknown {
 /** One token-endpoint call with a DPoP proof from `key`; the result must be bound to that key. */
 async function exchangeWithKey(props: {
 	readonly target: FleetTarget;
-	readonly key: FleetAdminProofKey;
+	readonly key: PersonProofKey;
 	readonly io: FleetCliIo;
 	readonly form: Readonly<Record<string, string>>;
 }): Promise<{ readonly accessToken: string; readonly refreshToken: string }> {
@@ -65,7 +71,7 @@ async function exchangeWithKey(props: {
 		method: 'POST',
 		headers: {
 			'content-type': 'application/x-www-form-urlencoded',
-			dpop: await signFleetAdminProof(props.io.crypto, {
+			dpop: await signTokenEndpointProof(props.io.crypto, {
 				key: props.key,
 				htu: tokenEndpoint,
 				requestId: props.io.nextId(),
@@ -88,7 +94,7 @@ async function exchangeWithKey(props: {
 	if (
 		claims.aud !== props.target.centralAdminAudience ||
 		claims.client_id !== props.target.ownerFleetCliClientId ||
-		claims.cnf.jkt !== (await fleetAdminProofKeyThumbprint(props.io.crypto, props.key))
+		claims.cnf.jkt !== (await personProofKeyThumbprint(props.io.crypto, props.key))
 	)
 		throw new Error('Fleet token is not bound to this CLI key');
 	return { accessToken: tokens.access_token, refreshToken: tokens.refresh_token };

@@ -1,6 +1,6 @@
 import {
 	epochMillisecondsSchema,
-	fleetAdminProofKeyThumbprint,
+	personProofKeyThumbprint,
 } from '@agent-collaboration/sign-in-core';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
 import { expect, it } from 'vitest';
@@ -55,20 +55,20 @@ it.skipIf(process.platform !== 'darwin')(
 			expect(
 				afterFirst === null
 					? null
-					: await fleetAdminProofKeyThumbprint(keychainTestCapabilities.crypto, afterFirst.key),
-			).toBe(await fleetAdminProofKeyThumbprint(keychainTestCapabilities.crypto, first));
+					: await personProofKeyThumbprint(keychainTestCapabilities.crypto, afterFirst.key),
+			).toBe(await personProofKeyThumbprint(keychainTestCapabilities.crypto, first));
 			expect(afterOverwrite?.refreshToken).toBe('second-refresh');
 			expect(
 				afterOverwrite === null
 					? null
-					: await fleetAdminProofKeyThumbprint(keychainTestCapabilities.crypto, afterOverwrite.key),
-			).toBe(await fleetAdminProofKeyThumbprint(keychainTestCapabilities.crypto, second));
+					: await personProofKeyThumbprint(keychainTestCapabilities.crypto, afterOverwrite.key),
+			).toBe(await personProofKeyThumbprint(keychainTestCapabilities.crypto, second));
 			expect(afterRotation?.refreshToken).toBe('rotated-refresh');
 			expect(
 				afterRotation === null
 					? null
-					: await fleetAdminProofKeyThumbprint(keychainTestCapabilities.crypto, afterRotation.key),
-			).toBe(await fleetAdminProofKeyThumbprint(keychainTestCapabilities.crypto, second));
+					: await personProofKeyThumbprint(keychainTestCapabilities.crypto, afterRotation.key),
+			).toBe(await personProofKeyThumbprint(keychainTestCapabilities.crypto, second));
 			expect(fromOtherIssuer).toBeNull();
 			expect(await store.load()).toBeNull();
 		} finally {

@@ -296,7 +296,11 @@ export const authHarnessRequestLimitsSchema = z.discriminatedUnion('outerCounter
 	}),
 	requestLimitReceiptFields.extend({
 		outerCounter: z.literal('cloudflare-controlled-binding-stand-in'),
-		proofCase: z.enum(['service-page-exact-budget', 'passkey-exact-budget']),
+		proofCase: z.enum([
+			'service-page-exact-budget',
+			'passkey-exact-budget',
+			'person-link-token-exact-budget',
+		]),
 	}),
 ]);
 export type AuthHarnessRequestLimits = z.infer<typeof authHarnessRequestLimitsSchema>;

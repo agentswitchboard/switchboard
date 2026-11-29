@@ -30,10 +30,6 @@ export const machineLoginFamilies = [
 		true,
 		issuerOrigin,
 	),
-	jsonFamily('/api/auth/organization-admin/revoke-machine-enrollment', (context) => ({
-		organizationId: context.organizationId,
-		enrollmentId: context.machineEnrollmentId,
-	})),
 	formFamily(
 		'/api/auth/oauth2/revoke',
 		(context) => ({

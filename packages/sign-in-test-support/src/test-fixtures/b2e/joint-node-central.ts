@@ -2,6 +2,7 @@ import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import { epochMillisecondsSchema } from '@agent-collaboration/sign-in-core';
+import type { MachineLoginConfiguration } from '@agent-collaboration/sign-in-core/better-auth';
 import { z } from 'zod';
 
 import { requireJointLauncher } from '#sign-in-test-support/test-fixtures/b2e/joint-central-pins';
@@ -14,6 +15,10 @@ import {
 	type LinkFaultProxy,
 } from '#sign-in-test-support/test-fixtures/b2e/link-fault-proxy';
 import {
+	startPublicLinkProxy,
+	type PublicLinkProxy,
+} from '#sign-in-test-support/test-fixtures/b2e/public-link-proxy';
+import {
 	startTokioCentral,
 	type TokioCentral,
 } from '#sign-in-test-support/test-fixtures/b2e/tokio-central-launcher';
@@ -21,7 +26,12 @@ import {
 	controlledSignInClock,
 	controlledSignInIds,
 } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
-import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import {
+	centralCliLinkAudienceFor,
+	centralWebLinkAudienceFor,
+	startLocalAuthHarness,
+} from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import type { NodeCapabilityRecordingOption } from '#sign-in-test-support/test-fixtures/node-auth-proof-host';
 
 const launchedClockSchema = z.looseObject({
 	answer: z.literal('timeSet'),
@@ -36,11 +46,16 @@ export interface JointNodeFixture extends JointFixture {
 /**
  * Node sign-in against real Tokio central over the real 0600 link socket (B2e pairing 1).
  * The only hop between them is the test-only fault proxy, which passes bytes unchanged unless
- * a case arms a hold or a dropped reply.
+ * a case arms a hold or a dropped reply. Clients dial central's own public routes on its loopback
+ * `linkOrigin` through the public link proxy; sign-in only mints their tokens.
  */
 export async function startJointNode(props: {
 	readonly artifactsDirectory: string;
 	readonly authenticatorClock: { readonly now: () => number };
+	/** Machine login for the deployment, as the harness takes it; omitted, it is off. */
+	readonly machineLogin?: Omit<MachineLoginConfiguration, 'linkUrlTemplate'>;
+	/** Test-only (V2): record every crypto, clock, ID and central call of the Node host. */
+	readonly nodeCapabilityRecording?: NodeCapabilityRecordingOption;
 }): Promise<JointNodeFixture> {
 	const artifacts = await requireJointLauncher(props.artifactsDirectory);
 	const root = await mkdtemp('/tmp/2026-11-b2e-central-');
@@ -52,11 +67,22 @@ export async function startJointNode(props: {
 	let jointTimeMs: number = controlledSignInClock.now();
 	let launch: ((root: string, fixedTimeMs: number) => Promise<TokioCentral>) | undefined;
 	let link: LinkFaultProxy | undefined;
+	const publicLink: PublicLinkProxy = await startPublicLinkProxy({
+		upstream: () => {
+			if (central === undefined) throw new Error('The joint central is not running');
+			return { origin: new URL(central.linkOrigin), pathPrefix: '' };
+		},
+	});
 	const harness = await startLocalAuthHarness({
+		centralWebSocketOrigin: publicLink.webSocketOrigin,
 		turnstileSecret: 'published-test',
 		authenticatorClock: {
 			now: () => epochMillisecondsSchema.parse(props.authenticatorClock.now()),
 		},
+		...(props.machineLogin === undefined ? {} : { machineLogin: props.machineLogin }),
+		...(props.nodeCapabilityRecording === undefined
+			? {}
+			: { nodeCapabilityRecording: props.nodeCapabilityRecording }),
 		centralLink: async (issuer) => {
 			launch = async (centralRoot, fixedTimeMs) => {
 				const launched = await startTokioCentral({
@@ -66,6 +92,10 @@ export async function startJointNode(props: {
 					issuer,
 					audience: `${jointCentralPublicOrigin}/identity`,
 					adminAudience: `${jointCentralPublicOrigin}/admin`,
+					machineAudience: `${jointCentralPublicOrigin}/machine`,
+					webLinkAudience: centralWebLinkAudienceFor(issuer),
+					cliLinkAudience: centralCliLinkAudienceFor(issuer),
+					allowedWebOrigin: new URL(issuer).origin,
 					publicOrigin: jointCentralPublicOrigin,
 					jwksUrl: `${issuer}/api/auth/jwks`,
 					serviceId,
@@ -91,12 +121,16 @@ export async function startJointNode(props: {
 			return {
 				socketPath: link.socketPath,
 				async close(): Promise<void> {
+					await publicLink.close();
 					await link?.close();
 					const exitCode = await central?.close();
 					if (exitCode !== 0) throw new Error(`Central launcher exited ${String(exitCode)}`);
 				},
 			};
 		},
+	}).catch(async (error: unknown) => {
+		await publicLink.close();
+		throw error;
 	});
 	if (central === undefined || link === undefined) {
 		await harness.close();
@@ -114,6 +148,7 @@ export async function startJointNode(props: {
 			return current();
 		},
 		link: started.link,
+		publicLink,
 		serviceId,
 		async restartCentralEmpty(): Promise<void> {
 			const exitCode = await current().close();
@@ -139,7 +174,6 @@ export async function startJointNode(props: {
 			if (answer.answer !== 'timeSet')
 				throw new Error(`Central clock was not moved: ${answer.answer}`);
 			jointTimeMs = milliseconds;
-			harness.setCentralAdminTime(milliseconds);
 		},
 		async close(): Promise<void> {
 			try {

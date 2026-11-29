@@ -1,6 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 
 import {
+	matchPersonLinkTokenPath,
+	personLinkMintBodyLimitBytes,
+	privateResponseHeaders,
 	signInClientIpv6SubnetBits,
 	trustedSignInClientAddressHeader,
 } from '@agent-collaboration/sign-in-core';
@@ -21,11 +24,136 @@ export type StartNodeSignInListenerResult =
 	| { readonly kind: 'started'; readonly listener: NodeSignInListener }
 	| { readonly kind: 'unavailable'; readonly reason: 'listener-error' };
 
-async function receiveRequest(props: {
+interface ReceivedRequestHead {
+	readonly url: URL;
+	readonly method: string;
+	readonly headers: Headers;
+}
+
+interface ReceiveRequestProps {
 	readonly request: IncomingMessage;
 	readonly issuer: string;
 	readonly clientAddress: TrustedClientAddress;
-}): Promise<Request | null> {
+}
+
+/**
+ * The most body bytes the listener holds for any request before the shared handler. Sign-in's
+ * own forms and JSON bodies are a few kilobytes; a person-link mint is held to its own 1 KiB.
+ */
+const signInRequestBodyLimitBytes = 1024 * 1024;
+
+/** A request the listener can hand on, or why it answers itself. */
+type ReceivedRequest =
+	| { readonly kind: 'received'; readonly request: Request }
+	/** The head names no path or trusted address the handler can serve. */
+	| { readonly kind: 'invalid' }
+	/** The body was declared, or streamed, past its route's limit; nothing more is read. */
+	| { readonly kind: 'too-large' };
+
+/**
+ * A request: its head, then its body, bounded before anything else sees it. GET and HEAD carry no
+ * body, so any bytes sent with one are discarded unread. Every other method's body is held only
+ * up to its route's limit: a declared `Content-Length` past it is refused from the head, and a
+ * streamed body is refused at the first chunk that crosses it. Rate admission, the CSRF and
+ * credential checks and every route run later, in the shared handler, on a bounded body.
+ */
+async function receiveRequest(props: ReceiveRequestProps): Promise<ReceivedRequest> {
+	const head = receiveRequestHead(props);
+	if (head === null) return { kind: 'invalid' };
+	if (head.method === 'GET' || head.method === 'HEAD') {
+		props.request.resume();
+		return {
+			kind: 'received',
+			request: new Request(head.url, { method: head.method, headers: head.headers }),
+		};
+	}
+	const limit =
+		matchPersonLinkTokenPath(head.url.pathname) === null
+			? signInRequestBodyLimitBytes
+			: personLinkMintBodyLimitBytes;
+	const declared = props.request.headers['content-length'];
+	if (declared !== undefined && Number(declared) > limit) return { kind: 'too-large' };
+	const body = await readBoundedBody(props.request, limit);
+	if (body.kind === 'too-large') return body;
+	return {
+		kind: 'received',
+		request: new Request(head.url, {
+			method: head.method,
+			headers: head.headers,
+			body: body.bytes,
+		}),
+	};
+}
+
+/**
+ * Counts the body's bytes as they stream and stops reading, without buffering more, at the first
+ * chunk past `limit`. A request that fails or closes before its body is whole rejects.
+ */
+function readBoundedBody(
+	request: IncomingMessage,
+	limit: number,
+): Promise<
+	| { readonly kind: 'read'; readonly bytes: Uint8Array<ArrayBuffer> }
+	| { readonly kind: 'too-large' }
+> {
+	return new Promise((resolveBody, rejectBody): void => {
+		const chunks: Buffer[] = [];
+		let received = 0;
+		function stopReading(): void {
+			request.off('data', onData);
+			request.off('end', onEnd);
+			request.off('error', onFailure);
+			request.off('close', onClose);
+		}
+		function onData(chunk: Buffer): void {
+			received += chunk.length;
+			if (received > limit) {
+				stopReading();
+				request.pause();
+				resolveBody({ kind: 'too-large' });
+				return;
+			}
+			chunks.push(chunk);
+		}
+		function onEnd(): void {
+			stopReading();
+			const bytes = new Uint8Array(received);
+			let offset = 0;
+			for (const chunk of chunks) {
+				bytes.set(chunk, offset);
+				offset += chunk.length;
+			}
+			resolveBody({ kind: 'read', bytes });
+		}
+		function onFailure(error: Error): void {
+			stopReading();
+			rejectBody(error);
+		}
+		function onClose(): void {
+			stopReading();
+			rejectBody(new Error('The request closed before its body ended'));
+		}
+		request.on('data', onData);
+		request.once('end', onEnd);
+		request.once('error', onFailure);
+		request.once('close', onClose);
+	});
+}
+
+/** 413 from the listener itself, then the connection is closed: the rest is never read. */
+function refuseOversizedRequest(request: IncomingMessage, outgoing: ServerResponse): void {
+	outgoing
+		.writeHead(413, {
+			...privateResponseHeaders,
+			'content-type': 'application/json',
+			connection: 'close',
+		})
+		.end('{"error":"request-too-large"}', (): void => {
+			request.socket.destroy();
+		});
+}
+
+function receiveRequestHead(props: ReceiveRequestProps): ReceivedRequestHead | null {
 	const pathname = props.request.url ?? '/';
 	if (!pathname.startsWith('/') || pathname.startsWith('//')) return null;
 	const address = readTrustedClientAddress({
@@ -43,15 +171,11 @@ async function receiveRequest(props: {
 		ipv6Subnet: signInClientIpv6SubnetBits,
 	});
 	if (normalizedAddress !== null) headers.set(trustedSignInClientAddressHeader, normalizedAddress);
-	const chunks: Buffer[] = [];
-	for await (const chunk of props.request)
-		chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-	const method = props.request.method ?? 'GET';
-	return new Request(new URL(pathname, props.issuer), {
-		method,
+	return {
+		url: new URL(pathname, props.issuer),
+		method: props.request.method ?? 'GET',
 		headers,
-		...(['GET', 'HEAD'].includes(method) ? {} : { body: Buffer.concat(chunks) }),
-	});
+	};
 }
 
 async function sendResponse(response: Response, outgoing: ServerResponse): Promise<void> {
@@ -81,30 +205,42 @@ export async function startNodeSignInListener(props: {
 	readonly handle: (request: Request) => Promise<Response>;
 	readonly logging: NodeSignInLogging;
 }): Promise<StartNodeSignInListenerResult> {
-	const server = createServer((request, outgoing): void => {
-		void (async (): Promise<void> => {
-			try {
-				const incoming = await receiveRequest({
-					request,
-					issuer: props.issuer,
-					clientAddress: props.clientAddress,
-				});
-				const response =
-					incoming === null
-						? Response.json({ error: 'invalid-request' }, { status: 400 })
-						: await props.handle(incoming);
-				await sendResponse(response, outgoing);
-				props.logging.log({ kind: 'request-completed', status: response.status });
-			} catch {
-				props.logging.log({ kind: 'request-failed', reason: 'transport-error' });
-				if (outgoing.headersSent) outgoing.destroy();
-				else
-					outgoing
-						.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-						.end('{"error":"sign-in-unavailable"}');
-			}
-		})();
-	});
+	// Sign-in serves no WebSocket: clients dial central themselves with a minted token. Node v26
+	// hands a request upgraded only when this callback says so (`_http_server`: `req.upgrade =
+	// method === 'CONNECT' || shouldUpgradeCallback(req)`), so every `Upgrade` request reaches the
+	// shared handler as an ordinary request and gets its HTTP answer, never a 101.
+	const server = createServer(
+		{ shouldUpgradeCallback: (): boolean => false },
+		(request, outgoing): void => {
+			void (async (): Promise<void> => {
+				try {
+					const incoming = await receiveRequest({
+						request,
+						issuer: props.issuer,
+						clientAddress: props.clientAddress,
+					});
+					if (incoming.kind === 'too-large') {
+						refuseOversizedRequest(request, outgoing);
+						props.logging.log({ kind: 'request-completed', status: 413 });
+						return;
+					}
+					const response =
+						incoming.kind === 'invalid'
+							? Response.json({ error: 'invalid-request' }, { status: 400 })
+							: await props.handle(incoming.request);
+					await sendResponse(response, outgoing);
+					props.logging.log({ kind: 'request-completed', status: response.status });
+				} catch {
+					props.logging.log({ kind: 'request-failed', reason: 'transport-error' });
+					if (outgoing.headersSent) outgoing.destroy();
+					else
+						outgoing
+							.writeHead(503, { ...privateResponseHeaders, 'content-type': 'application/json' })
+							.end('{"error":"sign-in-unavailable"}');
+				}
+			})();
+		},
+	);
 	try {
 		await new Promise<void>((resolveListen, rejectListen) => {
 			server.once('error', rejectListen);

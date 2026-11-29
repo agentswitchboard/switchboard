@@ -10,7 +10,9 @@ const configuration = {
 	managementAudience: 'https://portal.example.invalid/management',
 	centralIdentityAudience: 'https://central.example.invalid/identity',
 	centralAdminAudience: 'https://central.example.invalid/admin',
-	centralPersonLinkAudience: 'https://central.example.invalid/person-link',
+	centralWebLinkAudience: 'central-ws-web',
+	centralCliLinkAudience: 'central-ws-cli',
+	centralWebSocketOrigin: 'wss://central.example.invalid',
 	centralPublicOrigin: 'https://central.example.invalid',
 	adminPageClientId: 'admin-page-local',
 	ownerFleetCliClientId: 'owner-fleet-cli-local',
@@ -23,46 +25,133 @@ const configuration = {
 const machineLogin = {
 	routerClientId: '019a3dce-2000-7000-8000-0000000000f1',
 	machineAudience: 'https://central.example.invalid/machine',
-	linkUrlTemplate: 'https://sign-in.example.invalid/api/fleet/link/{organization_id}',
+	linkUrlTemplate: 'https://central.example.invalid/v1/organizations/{organization_id}/link',
 };
+const distinctAudiencesMessage =
+	'The management, stamp, admin, web link, CLI link and configured machine audiences must be distinct';
 
-it('accepts a configuration without the person-link audience: the route is off', (): void => {
+it('accepts both person-link audiences and central person-link origin', (): void => {
 	expect(signInConfigurationSchema.safeParse(configuration).success).toBe(true);
-	const { centralPersonLinkAudience: _offUntilConfigured, ...without } = configuration;
-	const parsed = signInConfigurationSchema.safeParse(without);
-	expect(parsed.success).toBe(true);
-	expect(parsed.data?.centralPersonLinkAudience).toBeUndefined();
 });
 
-it('refuses a person-link audience that is not a URL', (): void => {
+it.each(['centralWebLinkAudience', 'centralCliLinkAudience', 'centralWebSocketOrigin'] as const)(
+	'requires %s: there is no off state',
+	(field): void => {
+		const { [field]: _required, ...without } = configuration;
+		expect(signInConfigurationSchema.safeParse(without).success).toBe(false);
+	},
+);
+
+it('refuses the retired single person-link audience', (): void => {
 	expect(
 		signInConfigurationSchema.safeParse({
 			...configuration,
-			centralPersonLinkAudience: 'person-link',
+			centralPersonLinkAudience: 'https://central.example.invalid/person-link',
 		}).success,
 	).toBe(false);
 });
 
-it.each(['managementAudience', 'centralIdentityAudience', 'centralAdminAudience'] as const)(
-	'refuses a person-link audience equal to %s',
-	(other): void => {
+/** A loopback test deployment: a loopback issuer, which is what local Turnstile requires. */
+const localConfiguration = {
+	...configuration,
+	issuer: 'http://127.0.0.1:9000',
+	turnstile: { kind: 'local', siteKey: '1x00000000000000000000AA' },
+} as const;
+
+it.each(['ws://127.0.0.1:8787', 'ws://localhost:8787', 'ws://[::1]:8787', 'wss://127.0.0.1:8443'])(
+	'accepts the loopback person-link origin %s for a local deployment',
+	(origin): void => {
+		expect(
+			signInConfigurationSchema.safeParse({ ...localConfiguration, centralWebSocketOrigin: origin })
+				.success,
+		).toBe(true);
+	},
+);
+
+it.each([
+	'wss://central.example.invalid:8443',
+	'wss://xn--bcher-kva.example',
+	'wss://[2001:db8::1]',
+])('accepts the person-link origin %s for a deployed deployment', (origin): void => {
+	expect(
+		signInConfigurationSchema.safeParse({ ...configuration, centralWebSocketOrigin: origin })
+			.success,
+	).toBe(true);
+});
+
+it.each(['ws://127.0.0.1:8787', 'ws://localhost:8787', 'ws://[::1]:8787'])(
+	'refuses cleartext %s for a deployed (Turnstile deployed) deployment',
+	(origin): void => {
 		const parsed = signInConfigurationSchema.safeParse({
 			...configuration,
-			centralPersonLinkAudience: configuration[other],
+			centralWebSocketOrigin: origin,
 		});
 		expect(parsed.success).toBe(false);
-		expect(parsed.error?.issues.map((issue) => issue.message)).toContain(
-			'The management, stamp, admin, person-link and configured machine audiences must be distinct',
+		expect(parsed.error?.issues.map((issue) => issue.path.join('.'))).toContain(
+			'centralWebSocketOrigin',
 		);
 	},
 );
 
-it('refuses a person-link audience equal to the configured machine audience', (): void => {
-	const distinct = signInConfigurationSchema.safeParse({ ...configuration, machineLogin });
-	const shared = signInConfigurationSchema.safeParse({
-		...configuration,
-		machineLogin,
-		centralPersonLinkAudience: machineLogin.machineAudience,
-	});
-	expect([distinct.success, shared.success]).toEqual([true, false]);
+it.each([
+	['a semicolon', 'wss://central;script-src.example.invalid'],
+	['a comma', 'wss://central,evil.example.invalid'],
+	['a single quote', "wss://central'unsafe-inline'.example.invalid"],
+	['a double quote', 'wss://central"x.example.invalid'],
+	['a tab, which the URL parser drops', 'wss://cen\ttral.example.invalid'],
+	['a newline, which the URL parser drops', 'wss://cen\ntral.example.invalid'],
+	['a space', 'wss://central example.invalid'],
+	['a control character', 'wss://central\u0001.example.invalid'],
+	['leading whitespace', ' wss://central.example.invalid'],
+])('refuses a person-link origin whose host has %s', (_case, origin): void => {
+	expect(
+		signInConfigurationSchema.safeParse({ ...configuration, centralWebSocketOrigin: origin })
+			.success,
+	).toBe(false);
 });
+
+it.each([
+	['a wss wildcard scheme', 'wss:'],
+	['an https origin', 'https://central.example.invalid'],
+	['plain ws to a public host', 'ws://central.example.invalid'],
+	['a trailing slash', 'wss://central.example.invalid/'],
+	['a path', 'wss://central.example.invalid/v1'],
+	['a query', 'wss://central.example.invalid?x=1'],
+	['an uppercase host', 'wss://Central.example.invalid'],
+	['the default port', 'wss://central.example.invalid:443'],
+	['credentials', 'wss://user@central.example.invalid'],
+	['a wildcard host', 'wss://*.example.invalid'],
+])('refuses a person-link origin with %s', (_case, origin): void => {
+	expect(
+		signInConfigurationSchema.safeParse({ ...configuration, centralWebSocketOrigin: origin })
+			.success,
+	).toBe(false);
+});
+
+it.each([
+	['centralWebLinkAudience', 'managementAudience'],
+	['centralWebLinkAudience', 'centralIdentityAudience'],
+	['centralWebLinkAudience', 'centralAdminAudience'],
+	['centralCliLinkAudience', 'centralAdminAudience'],
+	['centralCliLinkAudience', 'centralWebLinkAudience'],
+] as const)('refuses %s equal to %s', (field, other): void => {
+	const parsed = signInConfigurationSchema.safeParse({
+		...configuration,
+		[field]: configuration[other],
+	});
+	expect(parsed.success).toBe(false);
+	expect(parsed.error?.issues.map((issue) => issue.message)).toContain(distinctAudiencesMessage);
+});
+
+it.each(['centralWebLinkAudience', 'centralCliLinkAudience'] as const)(
+	'refuses %s equal to the configured machine audience',
+	(field): void => {
+		const distinct = signInConfigurationSchema.safeParse({ ...configuration, machineLogin });
+		const shared = signInConfigurationSchema.safeParse({
+			...configuration,
+			machineLogin,
+			[field]: machineLogin.machineAudience,
+		});
+		expect([distinct.success, shared.success]).toEqual([true, false]);
+	},
+);

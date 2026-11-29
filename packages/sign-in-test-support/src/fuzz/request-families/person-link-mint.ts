@@ -1,0 +1,178 @@
+/** Sign-in's two person-link mints: a web token for the browser, a CLI token for the owner CLI. */
+export const personLinkWebMintPath = '/api/fleet/organizations/{organization_id}/ws/web-token';
+export const personLinkCliMintPath = '/api/fleet/organizations/{organization_id}/ws/cli-token';
+
+/*
+ * Every variant is refused before anything is read or minted, so none reaches central: F1's
+ * fault-free lane has no central link. A minted token, and the link central opens with it, are
+ * proven against real central in the B2e suite of person-link.host.e2e.test.ts.
+ */
+const webVariants = [
+	'non-post',
+	'upgrade',
+	'no-cookie',
+	'cli-credential',
+	'no-origin',
+	'other-origin',
+	'cross-site-fetch',
+	'form-content-type',
+	'unknown-body-field',
+] as const;
+const cliVariants = [
+	'non-post',
+	'upgrade',
+	'cookie',
+	'origin',
+	'fetch-site',
+	'fetch-mode',
+	'bearer-scheme',
+	'dpop-without-proof',
+	'no-credential',
+	'form-content-type',
+] as const;
+export type WebMintVariant = (typeof webVariants)[number];
+export type CliMintVariant = (typeof cliVariants)[number];
+
+/** The issuer's hostname on another port: an origin that is not the issuer's exact origin. */
+export function otherOrigin(issuer: string): string {
+	const address = new URL(issuer);
+	return `${address.protocol}//${address.hostname}:${address.port === '1' ? '2' : '1'}`;
+}
+
+export interface GeneratedMintRefusal {
+	readonly pathname: string;
+	readonly init: {
+		readonly method: 'GET' | 'POST';
+		readonly headers: Headers;
+		readonly body: string;
+	};
+	readonly status: 400 | 401 | 403 | 405 | 415;
+	readonly error: string;
+}
+
+const cookie = 'better-auth.session_token=fixture-only-session';
+const dpop = 'DPoP fixture-only-person-fleet-token';
+
+function refusal(props: {
+	readonly path: string;
+	readonly organizationId: string;
+	readonly method?: 'GET' | 'POST';
+	readonly headers: Headers;
+	readonly body?: string;
+	readonly status: GeneratedMintRefusal['status'];
+	readonly error: string;
+}): GeneratedMintRefusal {
+	return {
+		pathname: props.path.replace('{organization_id}', props.organizationId),
+		init: { method: props.method ?? 'POST', headers: props.headers, body: props.body ?? '{}' },
+		status: props.status,
+		error: props.error,
+	};
+}
+
+interface ShapeExtra {
+	readonly method?: 'GET' | 'POST';
+	readonly body?: string;
+}
+
+export const personLinkWebMintFamily = {
+	route: { method: 'POST', path: personLinkWebMintPath },
+	variants: webVariants,
+	generate(organizationId: string, issuer: string, variant: WebMintVariant): GeneratedMintRefusal {
+		const headers = new Headers({
+			cookie,
+			origin: new URL(issuer).origin,
+			'sec-fetch-site': 'same-origin',
+			'content-type': 'application/json',
+		});
+		const shaped = (
+			status: GeneratedMintRefusal['status'],
+			error: string,
+			extra: ShapeExtra = {},
+		): GeneratedMintRefusal =>
+			refusal({ path: personLinkWebMintPath, organizationId, headers, status, error, ...extra });
+		switch (variant) {
+			case 'non-post':
+				return shaped(405, 'method-not-allowed', { method: 'GET', body: '' });
+			case 'upgrade':
+				headers.set('upgrade', 'websocket');
+				return shaped(403, 'upgrade-refused');
+			case 'no-cookie':
+				headers.delete('cookie');
+				return shaped(401, 'credential-missing');
+			case 'cli-credential':
+				headers.set('authorization', dpop);
+				headers.set('dpop', 'fixture-only-proof');
+				return shaped(401, 'credential-ambiguous');
+			case 'no-origin':
+				headers.delete('origin');
+				return shaped(403, 'origin-refused');
+			case 'other-origin':
+				// Same host, another port: not the issuer's exact origin.
+				headers.set('origin', otherOrigin(issuer));
+				return shaped(403, 'origin-refused');
+			case 'cross-site-fetch':
+				headers.set('sec-fetch-site', 'cross-site');
+				return shaped(403, 'origin-refused');
+			case 'form-content-type':
+				headers.set('content-type', 'application/x-www-form-urlencoded');
+				return shaped(415, 'content-type-refused');
+			case 'unknown-body-field':
+				return shaped(400, 'invalid-request', { body: '{"retry":true}' });
+			default:
+				return variant satisfies never;
+		}
+	},
+} as const;
+
+export const personLinkCliMintFamily = {
+	route: { method: 'POST', path: personLinkCliMintPath },
+	variants: cliVariants,
+	generate(organizationId: string, issuer: string, variant: CliMintVariant): GeneratedMintRefusal {
+		const headers = new Headers({
+			authorization: dpop,
+			dpop: 'fixture-only-proof',
+			'content-type': 'application/json',
+		});
+		const shaped = (
+			status: GeneratedMintRefusal['status'],
+			error: string,
+			extra: ShapeExtra = {},
+		): GeneratedMintRefusal =>
+			refusal({ path: personLinkCliMintPath, organizationId, headers, status, error, ...extra });
+		switch (variant) {
+			case 'non-post':
+				return shaped(405, 'method-not-allowed', { method: 'GET', body: '' });
+			case 'upgrade':
+				headers.set('upgrade', 'websocket');
+				return shaped(403, 'upgrade-refused');
+			case 'cookie':
+				headers.set('cookie', cookie);
+				return shaped(401, 'credential-ambiguous');
+			case 'origin':
+				headers.set('origin', new URL(issuer).origin);
+				return shaped(403, 'browser-context-refused');
+			case 'fetch-site':
+				headers.set('sec-fetch-site', 'same-origin');
+				return shaped(403, 'browser-context-refused');
+			case 'fetch-mode':
+				headers.set('sec-fetch-mode', 'cors');
+				return shaped(403, 'browser-context-refused');
+			case 'bearer-scheme':
+				headers.set('authorization', 'Bearer fixture-only-person-fleet-token');
+				return shaped(401, 'proof-refused');
+			case 'dpop-without-proof':
+				headers.delete('dpop');
+				return shaped(401, 'proof-refused');
+			case 'no-credential':
+				headers.delete('authorization');
+				headers.delete('dpop');
+				return shaped(401, 'proof-refused');
+			case 'form-content-type':
+				headers.set('content-type', 'application/x-www-form-urlencoded');
+				return shaped(415, 'content-type-refused');
+			default:
+				return variant satisfies never;
+		}
+	},
+} as const;

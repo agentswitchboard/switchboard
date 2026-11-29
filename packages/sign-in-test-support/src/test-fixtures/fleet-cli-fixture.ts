@@ -1,43 +1,64 @@
 import { createHash } from 'node:crypto';
 
-import { epochMillisecondsSchema, type FleetAdminRequest } from '@agent-collaboration/sign-in-core';
+import { epochMillisecondsSchema } from '@agent-collaboration/sign-in-core';
 import {
+	openNodePersonLink,
+	postJsonWithNodeHttp,
 	requireFleetTarget,
+	type FleetAdminCall,
 	type FleetCliIo,
 	type FleetTarget,
 	type SecurityCommandRunner,
 } from '@agent-collaboration/sign-in-owner-cli';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
-import { createLocalJWKSet } from 'jose';
-import type { WorkerOptions } from 'miniflare';
+import { calculateJwkThumbprint, createLocalJWKSet, decodeProtectedHeader } from 'jose';
 import { expect } from 'vitest';
 import { z } from 'zod';
 
+import type { JointFixture } from '#sign-in-test-support/test-fixtures/b2e/joint-fixture';
+import { startSelectedJoint } from '#sign-in-test-support/test-fixtures/b2e/joint-selection';
 import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
+import type { NodeCapabilityRecordingOption } from '#sign-in-test-support/test-fixtures/node-auth-proof-host';
 import { signInConfirmedPeopleBrowser } from '#sign-in-test-support/test-fixtures/people-browser-login';
 
 export type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
 export const ownerEmail = 'owner@example.invalid';
 export const initialTime = controlledSignInClock.now();
 
+/**
+ * One person link the CLI opened: the mint it posted (its credential kept only as digests and the
+ * proof key's thumbprint) and the dial it made with the answered token (the token's claims only),
+ * so a test can compare links without holding a token.
+ */
+export interface PersonLinkOpening {
+	/** The dial: central's own route. */
+	readonly url: URL;
+	/** The mint the token came from: sign-in's CLI mint route. */
+	readonly mintUrl: URL | null;
+	readonly accessTokenSha256: string | null;
+	readonly proofSha256: string | null;
+	readonly proofJwkThumbprint: string | null;
+	/** The subprotocol entries offered, the bearer shown as `bearer.<token>`. */
+	readonly protocols: readonly string[];
+	readonly bearerClaims: unknown;
+	readonly opened: boolean;
+}
+
 export interface FleetFixture {
 	readonly harness: Harness;
 	readonly target: FleetTarget;
 	readonly cookie: string;
 	readonly io: FleetCliIo;
-	/** Every request the CLI made, with its exact body bytes. */
+	/** Every request the CLI made (its fetches and its mint posts), with its exact body bytes. */
 	readonly sent: { readonly url: URL; readonly headers: Headers; readonly body: string }[];
+	/** Every person link the CLI opened, in order. */
+	readonly links: PersonLinkOpening[];
 	readonly browserVisits: () => number;
 	readonly setTime: (milliseconds: number) => Promise<void>;
 }
 
-/**
- * The owner signs in through the real provider callback and runs the bootstrap; the CLI's
- * "browser" then follows the printed authorization with the owner's cookie and delivers the
- * code to the CLI's real loopback listener. Only the human at the browser is stood in for.
- */
 /**
  * The fleet CLI's injected I/O against a running harness: real fetch to the issuer, every
  * request recorded with its exact body, and a "browser" that follows the printed
@@ -48,15 +69,28 @@ export function fleetCliIoFor(props: {
 	readonly cookie: string;
 	readonly now: () => number;
 	readonly sent: FleetFixture['sent'][number][];
+	readonly links?: PersonLinkOpening[];
 	readonly onBrowserVisit?: () => void;
 }): FleetCliIo {
 	const capabilities = createWebSignInCapabilities({
 		now: () => epochMillisecondsSchema.parse(props.now()),
 	});
+	let lastMint: { readonly url: URL; readonly headers: Headers } | null = null;
 	return {
 		now: props.now,
 		nextId: () => capabilities.ids.nextId(),
 		crypto: capabilities.crypto,
+		async postJson(url, init) {
+			const headers = new Headers(init.headers);
+			props.sent.push({ url: new URL(url), headers, body: init.body });
+			lastMint = { url: new URL(url), headers };
+			return postJsonWithNodeHttp(url, init);
+		},
+		openPersonLink: async (link) => {
+			const connection = await openNodePersonLink(link);
+			props.links?.push(await personLinkOpening(link, lastMint, connection.kind === 'open'));
+			return connection;
+		},
 		async fetch(input, init) {
 			props.sent.push({
 				url: new URL(String(input)),
@@ -80,55 +114,105 @@ export function fleetCliIoFor(props: {
 	};
 }
 
-export async function setupFleetCli(
-	options: {
-		/** workerd only: the Worker sign-in's CENTRAL_LINK binding reaches (C8's stand-in central link). */
-		readonly machineLinkStorageWorker?: WorkerOptions;
-		readonly personLinkAudience?: 'configured' | 'absent';
-	} = {},
-): Promise<FleetFixture> {
+/** One link's credential, kept as digests and the proof key's thumbprint, never the bytes. */
+async function personLinkOpening(
+	link: { readonly url: string; readonly protocols: readonly string[] },
+	mint: { readonly url: URL; readonly headers: Headers } | null,
+	opened: boolean,
+): Promise<PersonLinkOpening> {
+	const accessToken = /^DPoP ([^\s]+)$/u.exec(mint?.headers.get('authorization') ?? '')?.[1];
+	const proof = mint?.headers.get('dpop') ?? null;
+	const jwk = proof === null ? undefined : decodeProtectedHeader(proof).jwk;
+	const bearer = link.protocols.find((entry) => entry.startsWith('bearer.'));
+	return {
+		url: new URL(link.url),
+		mintUrl: mint?.url ?? null,
+		accessTokenSha256: accessToken === undefined ? null : sha256(accessToken),
+		proofSha256: proof === null ? null : sha256(proof),
+		proofJwkThumbprint: jwk === undefined ? null : await calculateJwkThumbprint(jwk, 'sha256'),
+		protocols: link.protocols.map((entry) =>
+			entry.startsWith('bearer.') ? 'bearer.<token>' : entry,
+		),
+		bearerClaims:
+			bearer === undefined
+				? null
+				: z
+						.record(z.string(), z.unknown())
+						.parse(
+							JSON.parse(
+								Buffer.from(
+									bearer.slice('bearer.'.length).split('.')[1] ?? '',
+									'base64url',
+								).toString('utf8'),
+							),
+						),
+		opened,
+	};
+}
+
+/**
+ * The owner signs in through the real provider callback, sets up the organization and runs the
+ * bootstrap on an already started harness; the CLI's I/O then follows printed authorizations
+ * with the owner's cookie.
+ */
+async function prepareFleetOwner(props: {
+	readonly harness: Harness;
+	readonly now: () => number;
+	readonly moveClocks: (milliseconds: number) => Promise<void>;
+}): Promise<FleetFixture> {
+	const { harness } = props;
+	await signInConfirmedPeopleBrowser({ harness, email: ownerEmail });
+	const organizationId = await ensureLocalOwnerOrganization({
+		auth: harness.auth,
+		database: harness.database,
+	});
+	expect(
+		(
+			await harness.auth('/api/auth/owner/bootstrap', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: '{}',
+			})
+		).status,
+	).toBe(200);
+	await harness.settleDeferredWork();
+	const cookie = harness.cookie();
+	const sent: FleetFixture['sent'] = [];
+	const links: PersonLinkOpening[] = [];
+	let visits = 0;
+	const io = fleetCliIoFor({
+		harness,
+		cookie,
+		now: props.now,
+		sent,
+		links,
+		onBrowserVisit: () => {
+			visits += 1;
+		},
+	});
+	return {
+		harness,
+		target: requireFleetTarget({ ...harness.target, organizationId }),
+		cookie,
+		io,
+		sent,
+		links,
+		browserVisits: () => visits,
+		setTime: props.moveClocks,
+	};
+}
+
+export async function setupFleetCli(): Promise<FleetFixture> {
 	let now = initialTime;
 	const harness = await startLocalAuthHarness({
 		turnstileSecret: 'published-test',
 		authenticatorClock: { now: () => epochMillisecondsSchema.parse(now) },
-		...options,
 	});
 	try {
-		await signInConfirmedPeopleBrowser({ harness, email: ownerEmail });
-		const organizationId = await ensureLocalOwnerOrganization({
-			auth: harness.auth,
-			database: harness.database,
-		});
-		expect(
-			(
-				await harness.auth('/api/auth/owner/bootstrap', {
-					method: 'POST',
-					headers: { 'content-type': 'application/json' },
-					body: '{}',
-				})
-			).status,
-		).toBe(200);
-		await harness.settleDeferredWork();
-		const cookie = harness.cookie();
-		const sent: FleetFixture['sent'] = [];
-		let visits = 0;
-		const io = fleetCliIoFor({
+		return await prepareFleetOwner({
 			harness,
-			cookie,
 			now: () => now,
-			sent,
-			onBrowserVisit: () => {
-				visits += 1;
-			},
-		});
-		return {
-			harness,
-			target: requireFleetTarget({ ...harness.target, organizationId }),
-			cookie,
-			io,
-			sent,
-			browserVisits: () => visits,
-			async setTime(milliseconds): Promise<void> {
+			async moveClocks(milliseconds): Promise<void> {
 				const response = await harness.auth('/__auth-proof/set-clock', {
 					method: 'POST',
 					headers: { 'content-type': 'application/json' },
@@ -136,22 +220,59 @@ export async function setupFleetCli(
 				});
 				expect(response.status).toBe(200);
 				now = epochMillisecondsSchema.parse(milliseconds);
-				harness.setCentralAdminTime(milliseconds);
 			},
-		};
+		});
 	} catch (error) {
 		await harness.close();
 		throw error;
 	}
 }
 
-export function createRequest(fixture: FleetFixture, name = 'research'): FleetAdminRequest {
+/** The CLI fixture over a B2e pairing: the selected sign-in host with real central behind it. */
+export interface JointFleetFixture extends FleetFixture {
+	readonly joint: JointFixture;
+}
+
+/**
+ * The same owner and CLI on the B2e pairing this run selected, so every person link reaches real
+ * central. `setTime` moves sign-in's clock and central's together. Close with `joint.close()`.
+ */
+export async function setupJointFleetCli(
+	options: {
+		/** Node only: record the in-process sign-in host's crypto, clock, IDs and central calls. */
+		readonly nodeCapabilityRecording?: NodeCapabilityRecordingOption;
+	} = {},
+): Promise<JointFleetFixture> {
+	let now = initialTime;
+	const joint = await startSelectedJoint({
+		authenticatorClock: { now: () => epochMillisecondsSchema.parse(now) },
+		...(options.nodeCapabilityRecording === undefined
+			? {}
+			: { nodeCapabilityRecording: options.nodeCapabilityRecording }),
+	});
+	try {
+		const fixture = await prepareFleetOwner({
+			harness: joint.harness,
+			now: () => now,
+			async moveClocks(milliseconds): Promise<void> {
+				await joint.setJointTime(milliseconds);
+				now = epochMillisecondsSchema.parse(milliseconds);
+			},
+		});
+		return { ...fixture, joint };
+	} catch (error) {
+		await joint.close();
+		throw error;
+	}
+}
+
+export function createRequest(
+	_fixture: FleetFixture,
+	name = 'research',
+): FleetAdminCall<'createOrganizationWorkspace'> {
 	return {
-		operation: 'CreateWorkspace',
-		organizationId: fixture.target.organizationId,
-		operationId: createWebSignInCapabilities().ids.nextId(),
-		name,
-		description: '',
+		call: 'createOrganizationWorkspace',
+		body: { operationId: createWebSignInCapabilities().ids.nextId(), name, description: '' },
 	};
 }
 export const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');

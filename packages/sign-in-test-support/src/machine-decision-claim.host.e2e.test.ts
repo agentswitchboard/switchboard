@@ -120,7 +120,7 @@ it('holds an approval claim before Central so a competing denial has no effect',
 	}
 });
 
-it('recovers the stored approval after the answer is lost and its workspace is archived', async (): Promise<void> => {
+it('recovers the stored approval after the answer is lost, resending only the original workspace selection', async (): Promise<void> => {
 	const routerClientId = uuid7Schema.parse('019a3dce-2000-7000-8000-000000000096');
 	const machineId = uuid7Schema.parse('019a3dce-2000-7000-8000-000000000097');
 	const enrollmentId = uuid7Schema.parse('019a3dce-2000-7000-8000-000000000098');
@@ -179,12 +179,6 @@ it('recovers the stored approval after the answer is lost and its workspace is a
 			.object({ organization_id: z.uuidv7() })
 			.parse(decodeJwt(await harness.ownerToken()));
 		await harness.settleDeferredWork();
-		const workspace = { workspaceId, name: 'Original workspace', description: '' };
-		harness.centralAdmin.scriptNextAnswer('ListWorkspaces', () => ({
-			result: 'workspaces',
-			workspaces: [{ ...workspace, state: 'active' }],
-			next: null,
-		}));
 		const start = await harness.auth('/api/auth/device/code', {
 			method: 'POST',
 			headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: '' },
@@ -227,11 +221,6 @@ it('recovers the stored approval after the answer is lost and its workspace is a
 		await assertDenyHeld();
 		releaseLostReply.resolve();
 		expect((await first).status).toBe(503);
-		harness.centralAdmin.scriptNextAnswer('ListWorkspaces', () => ({
-			result: 'workspaces',
-			workspaces: [{ ...workspace, state: 'archived' }],
-			next: null,
-		}));
 		await assertDenyHeld();
 		const page = await harness.auth(`/device${query}`);
 		expect(page.status).toBe(200);
@@ -251,9 +240,6 @@ it('recovers the stored approval after the answer is lost and its workspace is a
 			200,
 			{ enrollmentId, label: decision.label, allowedWorkspaces: [workspaceId] },
 		]);
-		expect(
-			harness.centralAdmin.arrivals.filter(({ route }) => route === 'ListWorkspaces'),
-		).toHaveLength(1);
 		expect(submitted).toHaveLength(2);
 		expect(effects).toBe(1);
 		expect((await decide('deny')).status).toBe(409);

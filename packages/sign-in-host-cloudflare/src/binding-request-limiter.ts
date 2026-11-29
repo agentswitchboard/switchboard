@@ -14,13 +14,19 @@ const bindingOutcomeSchema = z.object({ success: z.boolean() });
 export function createBindingRequestLimiter(props: {
 	readonly signInAttempts: WorkerRateLimitBinding;
 	readonly authRequests: WorkerRateLimitBinding;
+	/** Both person-link mints' one bucket, at 30 per 60 seconds. */
+	readonly personLinkTokens: WorkerRateLimitBinding;
 }): SignInRequestLimiter {
+	const bindings = {
+		SIGN_IN_ATTEMPTS: props.signInAttempts,
+		AUTH_REQUESTS: props.authRequests,
+		PERSON_LINK_TOKENS: props.personLinkTokens,
+	} as const;
 	return {
 		async allow(request) {
 			try {
 				const policy = signInRequestPolicies[request.requestClass];
-				const binding =
-					policy.binding === 'SIGN_IN_ATTEMPTS' ? props.signInAttempts : props.authRequests;
+				const binding = bindings[policy.binding];
 				const outcome = bindingOutcomeSchema.safeParse(
 					await binding.limit({ key: `${request.requestClass}:${request.address}` }),
 				);

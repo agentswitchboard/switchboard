@@ -4,16 +4,6 @@ import { decodeJwt, decodeProtectedHeader } from 'jose';
 
 import { respondToDeviceApprovalPage } from '#sign-in-core/better-auth/device-approval-page';
 import { renderFactorFormResponse } from '#sign-in-core/better-auth/factor-enrollment-page';
-import {
-	forwardFleetAdminRequest,
-	forwardMachineEnrollmentRevocation,
-	isFleetAdminForwardingRoute,
-	listWorkspacesForPerson,
-} from '#sign-in-core/better-auth/fleet-admin-forwarding';
-import {
-	isFleetAdminRelayRoute,
-	relayFleetAdminRequest,
-} from '#sign-in-core/better-auth/fleet-admin-relay';
 import { releaseMachineTokenResponse } from '#sign-in-core/better-auth/machine-token-release';
 import {
 	minimalOwnerPage,
@@ -30,10 +20,7 @@ import {
 import { readNativeOrganizationSessionView } from '#sign-in-core/better-auth/organization-read-session';
 import { bootstrapOwnerClient } from '#sign-in-core/better-auth/owner-client-bootstrap';
 import { completePasskeySignIn } from '#sign-in-core/better-auth/passkey-sign-in-completion';
-import {
-	respondToPersonLink,
-	type PersonLinkForwarder,
-} from '#sign-in-core/better-auth/person-link-route-edge';
+import { respondToPersonLinkMint } from '#sign-in-core/better-auth/person-link-mint-edge';
 import {
 	createSignInProvider,
 	type SignInProviderProps,
@@ -55,23 +42,21 @@ import {
 	requireStoredValue,
 } from '#sign-in-core/better-auth/store-result-adapters';
 import type { PersonTokenHeader_Deserialize } from '#sign-in-core/central-link/generated/central-sign-in.gen';
+import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import { isSignedInNavigationPath } from '#sign-in-core/contracts/sign-in-navigation';
 import { parseDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import { guardMachineLoginDecisions } from '#sign-in-core/machine-login/fleet-guarded-machine-decisions';
-import {
-	machineDeviceRequestIsValid,
-	revokeMachineEnrollmentPublicPath,
-} from '#sign-in-core/machine-login/machine-device-requests';
+import { machineDeviceRequestIsValid } from '#sign-in-core/machine-login/machine-device-requests';
 import { fleetLoginDiscoveryResponseSchema } from '#sign-in-core/machine-login/machine-login-contracts';
 import { runAuthorizationRevisionDrain } from '#sign-in-core/organizations/authorization-revision-drainer';
 import type { OrganizationFleetState } from '#sign-in-core/organizations/organization-provisioning';
 import { pageAssetResponse } from '#sign-in-core/pages/page-document';
-import { personLinkPathPrefix } from '#sign-in-core/person-link/person-link-route';
 import {
 	admitSignInRequest,
 	providerLimitedResponse,
 } from '#sign-in-core/request-limits/sign-in-request-admission';
 import { organizationReadResponse } from '#sign-in-core/response-release/organization-request-errors';
+import { signInUnavailableResponse } from '#sign-in-core/response-release/private-response';
 import {
 	handleSignInRequest,
 	isPublicSignInRoute,
@@ -93,15 +78,10 @@ export interface SignInHttpHandlerOptions {
 	readonly deferAfterResponse?: (work: Promise<unknown>) => void;
 }
 
-/** What the host gives one request at its edge: the hop a person's link upgrade takes to central. */
-export interface SignInRequestEdge {
-	readonly forwardPersonLink?: PersonLinkForwarder;
-}
-
 export function createSignInHttpHandler(
 	configurationInput: SignInHttpConfiguration,
 	options: SignInHttpHandlerOptions = {},
-): (request: Request, edge?: SignInRequestEdge) => Promise<Response> {
+): (request: Request) => Promise<Response> {
 	const decisions = configurationInput.machineLoginDecisions;
 	const runFleetCall = createOrganizationFleetCallRunner(configurationInput);
 	const configuration: SignInHttpConfiguration = {
@@ -111,24 +91,14 @@ export function createSignInHttpHandler(
 			: {
 					machineLoginDecisions: guardMachineLoginDecisions({ decisions, runFleetCall }),
 				}),
-		listWorkspaces:
-			configurationInput.listWorkspaces ??
-			(async (request) =>
-				listWorkspacesForPerson({
-					...request,
-					configuration: configurationInput.configuration,
-					platform: configurationInput.platform,
-					signIn: (inner) => respondToSignInRequest(inner, createProviderRequestState()),
-					runFleetCall,
-				})),
 	};
 	const machineLogin = configuration.configuration.machineLogin;
-	return async (incomingRequest: Request, edge: SignInRequestEdge = {}): Promise<Response> => {
+	return async (incomingRequest: Request): Promise<Response> => {
 		const asset = pageAssetResponse(incomingRequest);
 		if (asset !== null) return asset;
 		const state = createProviderRequestState();
 		try {
-			return await respondToSignInRequest(incomingRequest, state, edge);
+			return await respondToSignInRequest(incomingRequest, state);
 		} finally {
 			// r3 section 5: a committed fence change hints a bounded drain once the response is ready;
 			// the periodic drain recovers a lost hint.
@@ -142,12 +112,11 @@ export function createSignInHttpHandler(
 		}
 	};
 	/**
-	 * B2's admin page and its forwarding routes. The forwarder obtains each request's
-	 * person-fleet token through this same handler, so every admission and release fence runs.
+	 * B2's admin page. It holds no token; its island mints a web person-link token per link and
+	 * dials central's `/ws/web` directly.
 	 */
 	async function respondToOrganizationAdmin(
 		request: Request,
-		pathname: string,
 		state: ProviderRequestState,
 	): Promise<Response> {
 		const provider = createSignInProvider({
@@ -177,16 +146,6 @@ export function createSignInHttpHandler(
 					: null;
 			return { personId: current.user.id, activeOrganizationId };
 		};
-		if (isFleetAdminForwardingRoute(pathname))
-			return forwardFleetAdminRequest({
-				request,
-				route: pathname,
-				configuration: configuration.configuration,
-				platform: configuration.platform,
-				hasLiveSession: async () => (await liveSession()) !== null,
-				signIn: (inner) => respondToSignInRequest(inner, createProviderRequestState()),
-				runFleetCall: createOrganizationFleetCallRunner(configuration),
-			});
 		if (request.method !== 'GET') return Response.json({ error: 'not-found' }, { status: 404 });
 		const current = await liveSession();
 		// Built, not `Response.redirect`: hosts add headers to every response.
@@ -222,12 +181,13 @@ export function createSignInHttpHandler(
 			organizationName: membership.organizationName,
 			operationId: configuration.platform.ids.nextId(),
 			showPeopleLink,
+			crypto: configuration.platform.crypto,
+			centralWebSocketOrigin: configuration.configuration.centralWebSocketOrigin,
 		});
 	}
 	async function respondToSignInRequest(
 		incomingRequest: Request,
 		state: ProviderRequestState,
-		edge: SignInRequestEdge = {},
 	): Promise<Response> {
 		const persons = personSessionPorts(configuration.store.persons);
 		let passkeyAuditPending = false;
@@ -264,28 +224,13 @@ export function createSignInHttpHandler(
 					signIn: (inner) => respondToSignInRequest(inner, createProviderRequestState()),
 				});
 			}
-			if (machineLogin !== undefined && url.pathname === revokeMachineEnrollmentPublicPath) {
-				if (!(await machineDeviceRequestIsValid(request, false))) return invalidRequestResponse();
-				return await forwardMachineEnrollmentRevocation({
-					request,
-					configuration: configuration.configuration,
-					platform: configuration.platform,
-					openDatabase: configuration.openDatabase,
-					signIn: (inner) => respondToSignInRequest(inner, createProviderRequestState()),
-					runFleetCall,
-				});
-			}
 			passkeyAuditPending = url.pathname === '/api/auth/passkey/verify-authentication';
-			if (isFleetAdminRelayRoute(url.pathname))
-				return await relayFleetAdminRequest({
+			const personLinkMint = matchPersonLinkTokenPath(url.pathname);
+			if (personLinkMint?.kind === 'mint')
+				return await respondToPersonLinkMint({
 					request,
-					route: url.pathname,
-					platform: configuration.platform,
-					runFleetCall: createOrganizationFleetCallRunner(configuration),
-				});
-			if (url.pathname.startsWith(personLinkPathPrefix))
-				return await respondToPersonLink({
-					request,
+					client: personLinkMint.client,
+					organizationSegment: personLinkMint.organizationSegment,
 					configuration: configuration.configuration,
 					platform: configuration.platform,
 					store: configuration.store,
@@ -294,10 +239,10 @@ export function createSignInHttpHandler(
 						requestState: state,
 						authority: { kind: 'public' },
 					}),
-					forward: edge.forwardPersonLink,
+					runFleetCall,
 				});
-			if (isFleetAdminForwardingRoute(url.pathname) || url.pathname === organizationAdminPagePath)
-				return await respondToOrganizationAdmin(request, url.pathname, state);
+			if (url.pathname === organizationAdminPagePath)
+				return await respondToOrganizationAdmin(request, state);
 			if (isSignedInNavigationPath(url.pathname))
 				return await respondToSignedInNavigation({
 					page: url.pathname,
@@ -598,21 +543,12 @@ export function createSignInHttpHandler(
 						method: 'passkey',
 					}),
 				]);
-			return organizationReadResponse(
-				incomingRequest,
-				Response.json(
-					{ error: 'sign-in-unavailable' },
-					{ status: 503, headers: { 'cache-control': 'no-store' } },
-				),
-			);
+			return organizationReadResponse(incomingRequest, signInUnavailableResponse());
 		}
 	}
 }
 
-/**
- * The handler's generic client-input refusal, as its owner-page forwarding routes give before any
- * effect (`fleet-admin-forwarding.ts`): 400 `invalid-request`, no store, no cookie.
- */
+/** The handler's generic client-input refusal, before any effect: 400 `invalid-request`, no store, no cookie. */
 function invalidRequestResponse(): Response {
 	return Response.json(
 		{ error: 'invalid-request' },

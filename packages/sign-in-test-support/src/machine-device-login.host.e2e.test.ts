@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import {
 	deviceCode,
 	epochMillisecondsSchema,
-	oauthClient,
 	uuid7Schema,
 } from '@agent-collaboration/sign-in-core';
 import {
@@ -38,7 +37,6 @@ const routerClientId = uuid7Schema.parse('019a3dce-2000-7000-8000-0000000000b1')
 const machineId = '019a3dce-2000-7000-8000-0000000000b2';
 const enrollmentId = '019a3dce-2000-7000-8000-0000000000b3';
 const workspaceId = '019a3dce-2000-7000-8000-0000000000b4';
-const archivedWorkspaceId = '019a3dce-2000-7000-8000-0000000000b0';
 const deviceStartSchema = z.strictObject({
 	device_code: z.string(),
 	user_code: z.string(),
@@ -109,8 +107,6 @@ async function confirmAndRetryDenyInBrowser(props: {
 it('matches device-login replay fixtures while approving one machine ID and releasing one redemption', async (): Promise<void> => {
 	const approveBodies: z.infer<typeof decideDeviceLoginSchema>[] = [];
 	const mintBodies: z.infer<typeof decideMachineTokenSchema>[] = [];
-	const revokeBodies: Array<{ readonly organizationId: string; readonly enrollmentId: string }> =
-		[];
 	let authenticatorTime = controlledSignInClock.now();
 	const harness = await startLocalAuthHarness({
 		turnstileSecret: 'published-test',
@@ -122,18 +118,6 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 		async machineDecisions(request): Promise<Response> {
 			const input: unknown = await request.json();
 			const pathname = new URL(request.url).pathname;
-			if (pathname === '/organization-admin/v1/revoke-machine-enrollment') {
-				if (
-					!request.headers.get('authorization')?.startsWith('DPoP ') ||
-					!request.headers.has('dpop')
-				)
-					return new Response(null, { status: 401 });
-				const intent = z
-					.strictObject({ organizationId: z.uuidv7(), enrollmentId: z.uuidv7() })
-					.parse(input);
-				revokeBodies.push(intent);
-				return Response.json({ result: 'revoked' });
-			}
 			if (pathname === '/internal/device-login-decisions') {
 				const approval = decideDeviceLoginSchema.parse(input);
 				approveBodies.push(approval);
@@ -163,36 +147,6 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 			.parse(decodeJwt(await harness.ownerToken()));
 		const organizationId = ownerClaims.organization_id;
 		await harness.settleDeferredWork();
-		function offerDirectory(): void {
-			harness.centralAdmin.scriptNextAnswer('ListWorkspaces', (request) => {
-				expect(request).toMatchObject({ operation: 'ListWorkspaces', limit: 100 });
-				expect(request).not.toHaveProperty('after');
-				return {
-					result: 'workspaces',
-					workspaces: [
-						{
-							workspaceId: archivedWorkspaceId,
-							name: 'Archived workspace',
-							description: '',
-							state: 'archived',
-						},
-					],
-					next: archivedWorkspaceId,
-				};
-			});
-			harness.centralAdmin.scriptNextAnswer('ListWorkspaces', (request) => {
-				expect(request).toMatchObject({
-					operation: 'ListWorkspaces',
-					after: archivedWorkspaceId,
-					limit: 100,
-				});
-				return {
-					result: 'workspaces',
-					workspaces: [{ workspaceId, name: 'Active workspace', description: '', state: 'active' }],
-					next: null,
-				};
-			});
-		}
 		const deviceRequest = {
 			client_id: routerClientId,
 			machine_id: machineId,
@@ -208,10 +162,9 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 			),
 		);
 		expect(discovery.client_id).toBe(routerClientId);
+		// H1: both hosts send a Mac to central's own link; sign-in serves none.
 		expect(discovery.link_url).toBe(
-			harness.signInHost === 'cloudflare'
-				? `https://${new URL(harness.issuer).host}/api/fleet/link/{organization_id}`
-				: 'https://central.example.invalid/v1/organizations/{organization_id}/link',
+			'https://central.example.invalid/v1/organizations/{organization_id}/link',
 		);
 		function pollDevice(issuedDeviceCode: string): Promise<Response> {
 			return harness.auth(
@@ -252,16 +205,14 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 			await pollDevice(pendingCode.device_code),
 		);
 		const pathname = `/device?user_code=${encodeURIComponent(code.user_code)}`;
-		offerDirectory();
 		const page = await harness.auth(pathname);
 		expect(page.status).toBe(200);
 		const html = await page.text();
 		expect(html).toContain('Machines');
 		expect(html).toContain('data-device-page-state="review"');
-		expect(html).toContain(`id="workspace-${workspaceId}"`);
-		expect(html).toContain('Active workspace');
-		expect(html).not.toContain(archivedWorkspaceId);
-		expect(html).not.toContain('Archived workspace');
+		// The page reads the workspaces itself over the person link; sign-in renders none.
+		expect(html).toContain('Loading workspaces');
+		expect(html).not.toContain(`id="workspace-${workspaceId}"`);
 		const [eligible] = await harness.database
 			.select()
 			.from(deviceCode)
@@ -290,29 +241,12 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 		expect(pending).toContain('Proof Mac');
 		expect(pending.includes(code.device_code)).toBe(false);
 		for (const [label] of filtered) expect(pending.includes(label), label).toBe(false);
-		expect(harness.centralAdmin.arrivals).toContainEqual(
-			expect.objectContaining({
-				route: 'ListWorkspaces',
-				organizationId,
-				permissions: expect.arrayContaining(['organization:view']),
-			}),
-		);
 		const decide = (allowedWorkspaces: readonly string[]): Promise<Response> =>
 			harness.auth('/api/auth/machine-login/approve', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json', origin: harness.issuer },
 				body: JSON.stringify({ userCode: code.user_code, allowedWorkspaces }),
 			});
-		offerDirectory();
-		const archived = await decide([archivedWorkspaceId]);
-		expect(archived.status).toBe(403);
-		expect(await archived.json()).toEqual({
-			error: 'access_denied',
-			reason: { kind: 'unknownWorkspace' },
-		});
-		expect(approveBodies).toEqual([]);
-
-		offerDirectory();
 		const approval = await decide([workspaceId]);
 		expect(approval.status).toBe(200);
 		expect(approval.headers.has('set-cookie')).toBe(false);
@@ -327,10 +261,6 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 			machineId,
 			allowedWorkspaces: [workspaceId],
 		});
-
-		expect(
-			harness.centralAdmin.arrivals.filter(({ route }) => route === 'ListWorkspaces'),
-		).toHaveLength(6);
 
 		const polled = await Promise.all([pollDevice(code.device_code), pollDevice(code.device_code)]);
 		const redeemFailures = await Promise.all(
@@ -384,23 +314,6 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 			await refresh('fixture-only-unissued-refresh-token'),
 		);
 		expect(mintBodies).toHaveLength(2);
-		const revoked = await harness.auth('/api/auth/organization-admin/revoke-machine-enrollment', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json', origin: harness.issuer },
-			body: JSON.stringify({ organizationId, enrollmentId }),
-		});
-		expect(revoked.status).toBe(200);
-		expect(await revoked.json()).toEqual({ result: 'revoked' });
-		expect(revokeBodies).toEqual([{ organizationId, enrollmentId }]);
-		expect(
-			await harness.database
-				.select({ disabled: oauthClient.disabled })
-				.from(oauthClient)
-				.where(eq(oauthClient.clientId, enrollmentId)),
-		).toEqual([{ disabled: true }]);
-		const afterRevoke = await refresh(replacement.refresh_token);
-		await assertMachineDeviceReplayResponse('refresh-invalid_client', afterRevoke);
-		expect(mintBodies).toHaveLength(2);
 
 		const later = controlledSignInClock.now() + 901_000;
 		authenticatorTime = epochMillisecondsSchema.parse(later);
@@ -413,7 +326,6 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 				})
 			).status,
 		).toBe(200);
-		harness.setCentralAdminTime(later);
 		const secondStart = await harness.auth('/api/auth/device/code', publicForm(deviceRequest));
 		expect(secondStart.status).toBe(200);
 		const secondCode = deviceStartSchema.parse(await secondStart.json());

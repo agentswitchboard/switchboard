@@ -1,21 +1,8 @@
 import type { ReachableRouteGroup } from '#sign-in-test-support/fuzz/route-classification-types';
 
-export const workerLinkRoutePath = '/api/fleet/link/{organization_id}';
-
-// Transcribed from the machine handlers and permanent host proof.
+// Transcribed from the machine handlers and permanent host proof. A Mac dials central's own link
+// (H1): sign-in serves none.
 export const machineRouteGroups: readonly ReachableRouteGroup[] = [
-	{
-		method: 'GET',
-		paths: [workerLinkRoutePath],
-		exposure: ['machine'],
-		requestParts: ['query'],
-		// Central or the carrier can return 503 during an outage, which the fault-free F1 lane rejects.
-		documentedAnswers: [101, 401, 404, 429],
-		disclosure:
-			'An authorized machine gets its link. A known ended enrollment receives a terminal close.',
-		permittedRefusalEffects: ['none'],
-		evidence: 'worker-machine-link.ts; b3-central-join.host.e2e.test.ts',
-	},
 	{
 		method: 'GET',
 		paths: ['/.well-known/fleet-login'],
@@ -85,17 +72,6 @@ export const machineRouteGroups: readonly ReachableRouteGroup[] = [
 		permittedRefusalEffects: ['none'],
 		evidence:
 			'machine-device-decisions.ts; machine-device-response.ts; machine-decision-claim.host.e2e.test.ts',
-	},
-	{
-		method: 'POST',
-		paths: ['/api/auth/organization-admin/revoke-machine-enrollment'],
-		exposure: ['member', 'owner'],
-		requestParts: ['json'],
-		documentedAnswers: [200, 400, 403, 429],
-		disclosure:
-			'The revocation result or a domain refusal. Only a caller with machine:revoke on that organization can end an enrollment.',
-		permittedRefusalEffects: ['none'],
-		evidence: 'fleet-admin-forwarding.ts; machine-device-login.host.e2e.test.ts',
 	},
 	{
 		method: 'POST',

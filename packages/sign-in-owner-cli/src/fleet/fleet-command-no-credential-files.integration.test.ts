@@ -3,7 +3,7 @@ import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { fleetAdminProofKeyThumbprint } from '@agent-collaboration/sign-in-core';
+import { personProofKeyThumbprint } from '@agent-collaboration/sign-in-core';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import {
@@ -11,6 +11,7 @@ import {
 	type FleetCliEnvironment,
 } from '#sign-in-owner-cli/fleet/fleet-cli-commands';
 import type { FleetCliIo } from '#sign-in-owner-cli/fleet/fleet-credential';
+import type { PersonLinkConnection } from '#sign-in-owner-cli/fleet/person-link-connection';
 import { selectProofKeyStore } from '#sign-in-owner-cli/fleet/proof-key-store';
 import { runOwnerCli } from '#sign-in-owner-cli/owner-cli';
 
@@ -80,7 +81,7 @@ function writeCalls(): readonly string[] {
 	return calls;
 }
 
-/** A stand-in issuer and relay over the CLI's own injected fetch; the loopback listener is real. */
+/** A stand-in issuer, mint and central link over the CLI's own injected ports; the loopback listener is real. */
 function fakeServices(): FleetCliIo {
 	let ids = 0;
 	return {
@@ -109,7 +110,7 @@ function fakeServices(): FleetCliIo {
 						'utf8',
 					),
 				);
-				const thumbprint = await fleetAdminProofKeyThumbprint(globalThis.crypto, {
+				const thumbprint = await personProofKeyThumbprint(globalThis.crypto, {
 					privateKey: undefined as never,
 					publicJwk: header.jwk,
 				});
@@ -121,15 +122,59 @@ function fakeServices(): FleetCliIo {
 					refresh_token: 'refresh-credential',
 				});
 			}
-			return Response.json({
-				result: 'applied',
-				workspace: {
-					workspaceId: '019a3dce-2000-7000-8000-0000000000a1',
-					name: 'research',
-					description: '',
-					state: 'active',
+			throw new Error(`unexpected fetch to ${url.pathname}`);
+		},
+		async postJson(url) {
+			if (new URL(url).pathname !== `/api/fleet/organizations/${organizationId}/ws/cli-token`)
+				throw new Error(`unexpected mint to ${url}`);
+			return {
+				status: 200,
+				body: {
+					token: 'link-token',
+					url: `wss://central.example.invalid/v1/organizations/${organizationId}/ws/cli`,
 				},
-			});
+			};
+		},
+		// Central answers the create over the link; only the minted token's subprotocols reach it.
+		async openPersonLink(): Promise<PersonLinkConnection> {
+			const sent: string[] = [];
+			return {
+				kind: 'open',
+				close: () => {},
+				socket: {
+					send: (text: string): void => {
+						sent.push(text);
+					},
+					next: async () => {
+						const frame = JSON.parse(sent.at(-1) ?? '{}');
+						return {
+							kind: 'text',
+							text: JSON.stringify({
+								kind: 'centralCallReply',
+								correlationId: frame.correlationId,
+								result: {
+									kind: 'answered',
+									reply: {
+										call: 'createOrganizationWorkspace',
+										envelope: {
+											target: organizationId,
+											body: {
+												result: 'created',
+												workspace: {
+													workspaceId: '019a3dce-2000-7000-8000-0000000000a1',
+													name: 'research',
+													description: '',
+													state: 'active',
+												},
+											},
+										},
+									},
+								},
+							}),
+						};
+					},
+				},
+			};
 		},
 	};
 }
@@ -220,7 +265,7 @@ it.each([
 		);
 		// Assert
 		expect(exitCode).toBe(0);
-		expect(JSON.parse(lines.at(-1) ?? 'null')).toMatchObject({ result: 'applied' });
+		expect(JSON.parse(lines.at(-1) ?? 'null')).toMatchObject({ result: 'created' });
 		expect(writeCalls()).toEqual([]);
 		expect(await listing()).toEqual(before);
 		await fsPromises.rm(target.directory, { recursive: true });

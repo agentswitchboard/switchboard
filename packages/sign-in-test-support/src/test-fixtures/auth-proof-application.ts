@@ -1,4 +1,7 @@
-import { epochMillisecondsSchema } from '@agent-collaboration/sign-in-core';
+import {
+	epochMillisecondsSchema,
+	matchPersonLinkTokenPath,
+} from '@agent-collaboration/sign-in-core';
 import { createSignInHttpHandler } from '@agent-collaboration/sign-in-core/better-auth';
 import productionSignInWorker from '@agent-collaboration/sign-in-host-cloudflare';
 import {
@@ -15,7 +18,7 @@ import {
 import { handleAuthProofTokenRequest } from '#sign-in-test-support/test-fixtures/auth-proof-tokens';
 import {
 	handleAuthorizationDrainProof,
-	proofRenewalDeadlineActive,
+	proofPersonLinkMintDeadlinesActive,
 	withProofRenewalDeadline,
 } from '#sign-in-test-support/test-fixtures/authorization-drain-proof';
 import { handleAuthorizationFenceProof } from '#sign-in-test-support/test-fixtures/authorization-fence-proof';
@@ -136,11 +139,12 @@ export async function handleAuthProofRequest(
 			}
 		}
 	}
-	// D7 host-path proof: while a renewal barrier is set, the relay runs the production handler
-	// with the request-local deadline source and the barrier-gated provisioning client.
+
+	// D7 and R-retrysignal on the mint: while a barrier is set, a mint runs the production
+	// handler with the proof's deadline source and its held setup.
 	if (
-		proofRenewalDeadlineActive() &&
-		new URL(request.url).pathname.startsWith('/api/auth/organization-admin/')
+		proofPersonLinkMintDeadlinesActive() &&
+		matchPersonLinkTokenPath(new URL(request.url).pathname) !== null
 	)
 		return createSignInHttpHandler(
 			withProofRenewalDeadline(
@@ -154,7 +158,6 @@ export async function handleAuthProofRequest(
 						event,
 					});
 				},
-				{ fetch: async (link: Request): Promise<Response> => bindings.CENTRAL.fetch(link) },
 			),
 			{ deferAfterResponse: (work: Promise<unknown>): void => context.waitUntil(work) },
 		)(new Request(request, { headers: workerClientAddressHeaders(request.headers) }));

@@ -29,7 +29,21 @@ it.each([
 	['/owner-ready', 'service-page', 100, 10],
 	['/api/auth/owner/bootstrap', 'service-page', 100, 10],
 	['/api/auth/organization/invite-member', 'other', 100, 10],
-	// C8: a person's link is classified as a Mac's link is, in the default class.
+	// H3: both person-link mints share one bucket at the oauth-token rate.
+	[
+		'/api/fleet/organizations/019a3dce-2000-7000-8000-000000000001/ws/web-token',
+		'person-link-token',
+		30,
+		60,
+	],
+	[
+		'/api/fleet/organizations/019a3dce-2000-7000-8000-000000000001/ws/cli-token',
+		'person-link-token',
+		30,
+		60,
+	],
+	['/api/fleet/organizations/not-an-id/ws/other-token', 'person-link-token', 30, 60],
+	// Sign-in serves no link: these retired paths are ordinary unoffered routes.
 	['/api/fleet/link/019a3dce-2000-7000-8000-000000000001', 'other', 100, 10],
 	['/api/fleet/person-link/019a3dce-2000-7000-8000-000000000001', 'other', 100, 10],
 	['/unoffered', 'other', 100, 10],
@@ -41,6 +55,14 @@ it.each([
 		expect(signInRequestPolicies[requestClass].provider).toEqual({ max, windowSeconds });
 	},
 );
+
+it('limits both mints together on their own outer binding, 30 per 60 seconds', () => {
+	expect(signInRequestPolicies['person-link-token']).toEqual({
+		binding: 'PERSON_LINK_TOKENS',
+		outer: { max: 30, windowSeconds: 60 },
+		provider: { max: 30, windowSeconds: 60 },
+	});
+});
 
 it('uses the host-normalized key and one fallback for an absent address', () => {
 	expect(requestLimitAddressKey('192.0.2.9')).toBe('192.0.2.9');

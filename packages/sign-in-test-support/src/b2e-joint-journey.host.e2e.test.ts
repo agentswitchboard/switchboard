@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
 
 import {
+	callPersonLink,
 	epochMillisecondsSchema,
-	fleetAdminRoutePaths,
 	organization,
 	organizationAuthorizationRevisions,
 	personOrganizationAuthorizationRevisions as personFence,
-	type FleetAdminRequest,
+	type PersonLinkCallBody,
+	type PersonLinkCallName,
+	type PersonLinkCallOutcome,
 } from '@agent-collaboration/sign-in-core';
 import {
 	createMemoryProofKeyStore,
@@ -15,6 +17,8 @@ import {
 	runFleetAdminCommand,
 	runFleetCommand,
 	signInFleetCli,
+	type FleetAdminCall,
+	type FleetAdminOutcome,
 	type FleetCliSession,
 	type FleetTarget,
 } from '@agent-collaboration/sign-in-owner-cli';
@@ -37,9 +41,13 @@ import {
 	controlledSignInClock,
 	controlledSignInIds,
 } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
+import {
+	mintCliToken,
+	openDirectPersonLink,
+} from '#sign-in-test-support/test-fixtures/direct-person-link';
 import { fleetCliIoFor } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
-import { openOrganizationAdminPage } from '#sign-in-test-support/test-fixtures/organization-admin-page-driver';
+import { startOrganizationAdminBrowser } from '#sign-in-test-support/test-fixtures/organization-admin-page-driver';
 import {
 	peoplePost,
 	signInConfirmedPeopleBrowser,
@@ -93,6 +101,30 @@ const observationSchema = z.strictObject({
 	),
 	usedRequests: z.array(z.strictObject({ id: z.string() })),
 	workspaces: z.array(z.strictObject({ workspaceId: z.string(), name: z.string() })),
+	machines: z.array(
+		z.strictObject({
+			machineId: z.string(),
+			state: z.enum(['enrolled', 'revoked']),
+			allowedWorkspaces: z.array(z.string()),
+			enrollmentGeneration: z.number(),
+		}),
+	),
+	machineApprovals: z.array(
+		z.strictObject({
+			approvalId: z.string(),
+			requestId: z.string(),
+			machineId: z.string(),
+			state: z.enum(['approved', 'enrolled', 'ended']),
+			endReason: z.enum(['lapsed', 'owner', 'superseded', 'idle']).nullable(),
+			allowedWorkspaces: z.array(z.string()),
+			baseGeneration: z.number(),
+			codeExpiresAt: z.string(),
+			machineClientId: z.string().nullable(),
+			lastGrantAt: z.string().nullable(),
+			endedAt: z.string().nullable(),
+			createdAt: z.string(),
+		}),
+	),
 });
 /** A valid stamp's expiry, as central stored it: a renewal compares real instants, never a default. */
 function stampExpiry(observation: Observation): number {
@@ -229,22 +261,70 @@ async function memberJoins(
 	return { memberId, memberCookie: harness.cookie() };
 }
 
-function adminPost(
+/**
+ * One call on a person link the person opens with their browser credential, as the admin page's
+ * island does: a web mint with the session cookie, then central's /ws/web from the issuer's
+ * Origin, minting once more after a link that did not open. Central's answer, or `not-opened`.
+ */
+async function personCall<Name extends PersonLinkCallName>(
 	owned: Owned,
-	route: 'create-workspace' | 'workspace-lookup' | 'change-records',
-	body: Readonly<Record<string, unknown>>,
 	cookie: string,
-): Promise<Response> {
-	return owned.joint.harness.auth(`/api/auth/organization-admin/${route}`, {
-		method: 'POST',
-		headers: {
-			'content-type': 'application/json',
-			origin: new URL(owned.joint.harness.issuer).origin,
-			cookie,
-		},
-		body: JSON.stringify(body),
+	call: Name,
+	body: PersonLinkCallBody<Name>,
+): Promise<PersonLinkCallOutcome<Name> | { readonly kind: 'not-opened' }> {
+	const { link } = await openDirectPersonLink({
+		issuer: owned.joint.harness.issuer,
+		organizationId: owned.organizationId,
+		credential: { kind: 'web', cookie },
+		nowMilliseconds: owned.now,
+		nextId: () => controlledSignInIds.nextId(),
 	});
+	if (link.kind === 'not-opened') return link;
+	try {
+		return await callPersonLink({
+			socket: link.socket,
+			call,
+			correlationId: controlledSignInIds.nextId(),
+			organizationId: owned.organizationId,
+			body,
+		});
+	} finally {
+		link.close();
+	}
 }
+
+/** The status and body sign-in answers one CLI mint made with the CLI's DPoP credential. */
+async function cliMintAnswer(
+	owned: Owned,
+	session: FleetCliSession,
+): Promise<{ readonly status: number; readonly body: unknown }> {
+	const answer = await mintCliToken({
+		issuer: owned.joint.harness.issuer,
+		organizationId: owned.organizationId,
+		session,
+		nowMilliseconds: owned.now(),
+		nextId: () => controlledSignInIds.nextId(),
+	});
+	return { status: answer.status, body: answer.body };
+}
+
+/** Central's answer to one person-link call; anything else fails the case with what came. */
+function answerOf<TAnswer>(
+	outcome:
+		| { readonly kind: 'answered'; readonly answer: TAnswer }
+		| { readonly kind: 'refused' | 'reconnect' | 'protocol-violation' | 'not-opened' },
+): TAnswer {
+	if (outcome.kind !== 'answered') throw new Error(`No answer: ${JSON.stringify(outcome)}`);
+	return outcome.answer;
+}
+
+/** The person links clients dialled to central's public routes since `from`, by path. */
+function personLinksSince(owned: Owned, from: number): readonly string[] {
+	return owned.joint.publicLink.passages.slice(from).map(({ path }) => path);
+}
+
+/** How many person links clients have dialled to central so far. */
+const personLinkCount = (owned: Owned): number => owned.joint.publicLink.passages.length;
 
 const isPersonPush =
 	(personId: string) =>
@@ -344,7 +424,6 @@ function digestReplyFor(statement: string): {
 /** Each link exchange since `from`, named by route and central's status. */
 function linkSince(owned: Owned, from: number): readonly string[] {
 	const names: Readonly<Record<string, string>> = {
-		[fleetAdminRoutePaths.ReadChangeRecords]: 'admin',
 		'/internal/organization-statement-digest': 'digest',
 		'/internal/organization-provisioning': 'setup',
 		'/internal/organization-authorization-revisions': 'push',
@@ -422,11 +501,6 @@ async function expectRecoveredOnBothSides(owned: Owned): Promise<void> {
 		);
 	}
 }
-
-const isCreateWorkspace = ({ path }: { readonly path: string }): boolean =>
-	path === fleetAdminRoutePaths.CreateWorkspace;
-const isAdminRoute = ({ path }: { readonly path: string }): boolean =>
-	path.startsWith('/organization-admin/');
 
 /** Central's replay window for a create (R31): 24 hours, plus one second. */
 const pastReplayWindowMs = 86_401_000;
@@ -758,94 +832,70 @@ describe.runIf(artifactsDirectory !== null)(
 			}
 		});
 
-		it("admin page: the owner's create, lookup and records apply in central; a member's are refused notPermitted with no effect", async () => {
+		it("browser person link: the owner's create, lookup and records apply in central; a member's are refused notPermitted with no effect", async () => {
 			// Arrange
 			const owned = await ownerReady();
 			try {
 				const operationId = controlledSignInIds.nextId();
-				// Act: the owner, through the cookie-only forwarding routes.
-				const created = await adminPost(
-					owned,
-					'create-workspace',
-					{ organizationId: owned.organizationId, operationId, name: 'research', description: '' },
-					owned.ownerCookie,
+				const linksBefore = personLinkCount(owned);
+				// Act: the owner, on person links opened with the session cookie and Origin.
+				const created = answerOf(
+					await personCall(owned, owned.ownerCookie, 'createOrganizationWorkspace', {
+						operationId,
+						name: 'research',
+						description: '',
+					}),
 				);
-				// Central's verdict first: a refused credential shows as the forwarder's 502 body.
-				const createdBody: unknown = await created.json();
-				expect([created.status, createdBody]).toMatchObject([200, { result: 'applied' }]);
-				const createdResult = z
-					.object({
-						result: z.literal('applied'),
-						workspace: z.object({ workspaceId: z.string() }),
-					})
-					.parse(createdBody);
-				const lookedUp = await adminPost(
-					owned,
-					'workspace-lookup',
-					{
-						organizationId: owned.organizationId,
-						workspaceId: createdResult.workspace.workspaceId,
-					},
-					owned.ownerCookie,
+				if (created.result !== 'created') throw new Error(`Create refused: ${created.reason.kind}`);
+				const lookedUp = answerOf(
+					await personCall(owned, owned.ownerCookie, 'lookupOrganizationWorkspace', {
+						workspaceId: created.workspace.workspaceId,
+					}),
 				);
-				const listed = await adminPost(
-					owned,
-					'change-records',
-					{ organizationId: owned.organizationId, after: null, limit: 100 },
-					owned.ownerCookie,
+				const listed = answerOf(
+					await personCall(owned, owned.ownerCookie, 'readOrganizationChangeRecords', {
+						after: null,
+						limit: 100,
+					}),
 				);
 				const afterOwner = await observe(owned);
 				const { memberCookie } = await memberJoins(owned);
 				const beforeMember = await observe(owned);
-				const memberAnswers = await Promise.all([
-					adminPost(
-						owned,
-						'create-workspace',
-						{
-							organizationId: owned.organizationId,
-							operationId: controlledSignInIds.nextId(),
-							name: 'blocked',
-							description: '',
-						},
-						memberCookie,
-					),
-					adminPost(
-						owned,
-						'workspace-lookup',
-						{
-							organizationId: owned.organizationId,
-							workspaceId: createdResult.workspace.workspaceId,
-						},
-						memberCookie,
-					),
-					adminPost(
-						owned,
-						'change-records',
-						{ organizationId: owned.organizationId, after: null, limit: 10 },
-						memberCookie,
-					),
-				]);
-				const afterMember = await observe(owned);
-				// Assert
-				expect(await lookedUp.json()).toMatchObject({
-					result: 'found',
-					workspace: { workspaceId: createdResult.workspace.workspaceId, name: 'research' },
-				});
-				expect(await listed.json()).toMatchObject({ result: 'records' });
-				expect(afterOwner.workspaces).toContainEqual(
-					expect.objectContaining({
-						workspaceId: createdResult.workspace.workspaceId,
-						name: 'research',
+				const memberAnswers = [
+					await personCall(owned, memberCookie, 'createOrganizationWorkspace', {
+						operationId: controlledSignInIds.nextId(),
+						name: 'blocked',
+						description: '',
 					}),
+					await personCall(owned, memberCookie, 'lookupOrganizationWorkspace', {
+						workspaceId: created.workspace.workspaceId,
+					}),
+					await personCall(owned, memberCookie, 'readOrganizationChangeRecords', {
+						after: null,
+						limit: 10,
+					}),
+				];
+				const afterMember = await observe(owned);
+				// Assert: each call went over its own link to central's person route.
+				expect(personLinksSince(owned, linksBefore)).toEqual(
+					Array.from({ length: 6 }, () => `/v1/organizations/${owned.organizationId}/ws/web`),
 				);
+				expect(created.workspace).toMatchObject({ workspaceId: operationId, name: 'research' });
+				expect(lookedUp).toEqual({ result: 'found', workspace: created.workspace });
+				expect(listed).toMatchObject({ result: 'records' });
+				expect(afterOwner.workspaces).toContainEqual({
+					workspaceId: created.workspace.workspaceId,
+					name: 'research',
+				});
 				expect(afterOwner.records).toContainEqual(
 					expect.objectContaining({ kind: 'workspaceCreated', requestId: operationId }),
 				);
-				expect(
-					await Promise.all(
-						memberAnswers.map(async (answer) => [answer.status, await answer.json()]),
-					),
-				).toEqual(memberAnswers.map(() => [200, { result: 'refused', reason: 'notPermitted' }]));
+				expect(memberAnswers).toEqual(
+					memberAnswers.map(() => ({
+						kind: 'answered',
+						answer: { result: 'refused', reason: { kind: 'notPermitted' } },
+					})),
+				);
 				expect(afterMember.workspaces).toEqual(beforeMember.workspaces);
 				expect(afterMember.records).toEqual(beforeMember.records);
 				expect(afterMember.usedRequests).toEqual(beforeMember.usedRequests);
@@ -854,7 +904,7 @@ describe.runIf(artifactsDirectory !== null)(
 			}
 		});
 
-		it('owner CLI through the relay: create, then a same-key refresh, then lookup, all applied by real central', async () => {
+		it('owner CLI over the person link: create, then a same-key refresh, then lookup, all applied by real central', async () => {
 			// Arrange
 			const owned = await ownerReady();
 			try {
@@ -871,43 +921,40 @@ describe.runIf(artifactsDirectory !== null)(
 				});
 				const store = createMemoryProofKeyStore(webSignInCrypto);
 				const operationId = controlledSignInIds.nextId();
-				const command = (
+				const command = <Name extends PersonLinkCallName>(
 					session: FleetCliSession,
-					operation: FleetAdminRequest,
-				): ReturnType<typeof runFleetAdminCommand> =>
+					request: FleetAdminCall<Name>,
+				): Promise<FleetAdminOutcome<Name>> =>
 					runFleetAdminCommand({
 						target,
 						store,
 						session,
-						operation,
+						request,
 						io,
 						confirmSecondFactor: async () => false,
 					});
+				const linksBefore = personLinkCount(owned);
 				// Act
 				const session = await signInFleetCli({ target, store, io });
 				const created = await command(session, {
-					operation: 'CreateWorkspace',
-					organizationId: owned.organizationId,
-					operationId,
-					name: 'cli-research',
-					description: '',
+					call: 'createOrganizationWorkspace',
+					body: { operationId, name: 'cli-research', description: '' },
 				});
 				const refreshed = await refreshFleetCli({ target, store, io });
 				if (refreshed === null) throw new Error('Refresh refused');
 				const workspaceId =
-					created.kind === 'answered' && created.result.result === 'applied'
-						? created.result.workspace.workspaceId
+					created.kind === 'answered' && created.answer.result === 'created'
+						? created.answer.workspace.workspaceId
 						: '';
 				const lookedUp = await command(refreshed, {
-					operation: 'WorkspaceLookup',
-					organizationId: owned.organizationId,
-					workspaceId,
+					call: 'lookupOrganizationWorkspace',
+					body: { workspaceId },
 				});
 				// Assert
-				expect(created).toMatchObject({ kind: 'answered', result: { result: 'applied' } });
+				expect(created).toMatchObject({ kind: 'answered', answer: { result: 'created' } });
 				expect(lookedUp).toMatchObject({
 					kind: 'answered',
-					result: { result: 'found', workspace: { workspaceId, name: 'cli-research' } },
+					answer: { result: 'found', workspace: { workspaceId, name: 'cli-research' } },
 				});
 				const observed = await observe(owned);
 				expect(observed.records).toContainEqual(
@@ -917,99 +964,108 @@ describe.runIf(artifactsDirectory !== null)(
 						targetId: workspaceId,
 					}),
 				);
-				expect(
-					sent.filter((request) =>
-						request.url.pathname.startsWith('/api/auth/organization-admin/v1/'),
-					),
-				).toHaveLength(2);
+				// Each command opened one link to central's own /ws/cli; its HTTP went only to sign-in's
+				// token endpoint and its CLI mint.
+				expect(personLinksSince(owned, linksBefore)).toEqual([
+					`/v1/organizations/${owned.organizationId}/ws/cli`,
+					`/v1/organizations/${owned.organizationId}/ws/cli`,
+				]);
+				expect(new Set(sent.map((request) => request.url.pathname))).toEqual(
+					new Set([
+						'/api/auth/oauth2/token',
+						`/api/fleet/organizations/${owned.organizationId}/ws/cli-token`,
+					]),
+				);
 			} finally {
 				await owned.joint.close();
 			}
 		});
 
 		it("duplicate name from the admin page: central answers nameInUse, the page's one lookup at its own operation finds nothing, and it shows the nameInUse words; workspaces and records are unchanged", async () => {
-			// Arrange: the owner has created "shared-name" through the API route.
+			// Arrange: the owner has created "shared-name" over their own person link.
 			const owned = await ownerReady();
+			const browser = await startOrganizationAdminBrowser({
+				harness: owned.joint.harness,
+				cookie: owned.ownerCookie,
+			});
 			try {
-				const created = await adminPost(
-					owned,
-					'create-workspace',
-					{
-						organizationId: owned.organizationId,
-						operationId: controlledSignInIds.nextId(),
-						name: 'shared-name',
-						description: '',
-					},
-					owned.ownerCookie,
-				);
-				expect(await created.json()).toMatchObject({ result: 'applied' });
-				const page = await openOrganizationAdminPage({
-					harness: owned.joint.harness,
-					cookie: owned.ownerCookie,
-				});
+				expect(
+					answerOf(
+						await personCall(owned, owned.ownerCookie, 'createOrganizationWorkspace', {
+							operationId: controlledSignInIds.nextId(),
+							name: 'shared-name',
+							description: '',
+						}),
+					),
+				).toMatchObject({ result: 'created' });
+				const page = await browser.openPage();
 				const before = await observe(owned);
-				const replies = owned.joint.link.captureReplies(isCreateWorkspace);
-				// The page's own load looked the existing workspace up; only the submit's requests count.
-				const loadRequests = page.requests.length;
+				// The page's own load looked the existing workspace up; only the submit's calls count.
+				const loadCalls = page.calls.length;
+				const loadAnswers = page.answers.length;
 				// Act: the same name in other case, from another operation.
 				const shown = await page.submitCreate({ name: 'Shared-Name' });
 				const after = await observe(owned);
 				// Assert
 				expect(shown).toBe('A workspace with that name already exists.');
-				expect(replies.map((reply) => [reply.status, reply.body])).toEqual([
-					[200, { result: 'refused', reason: 'nameInUse' }],
-				]);
-				const sent = page.requests
-					.slice(loadRequests)
-					.filter((request) => /\/(create-workspace|workspace-lookup)$/u.test(request.path));
+				const sent = page.calls.slice(loadCalls);
 				const operationId = z.object({ operationId: z.string() }).parse(sent[0]?.body).operationId;
-				expect(sent.map((request) => request.path.split('/').at(-1))).toEqual([
-					'create-workspace',
-					'workspace-lookup',
+				expect(sent).toEqual([
+					{
+						call: 'createOrganizationWorkspace',
+						body: { operationId, name: 'Shared-Name', description: '' },
+					},
+					{ call: 'lookupOrganizationWorkspace', body: { workspaceId: operationId } },
 				]);
-				expect(sent[1]?.body).toEqual({
-					organizationId: owned.organizationId,
-					workspaceId: operationId,
-				});
+				expect(page.answers.slice(loadAnswers)).toEqual([
+					{
+						call: 'createOrganizationWorkspace',
+						body: { result: 'refused', reason: { kind: 'nameInUse' } },
+					},
+					{ call: 'lookupOrganizationWorkspace', body: { result: 'absent' } },
+				]);
 				expect(page.reloads()).toBe(0);
-				// An admitted refusal consumes its proof; the workspace and record sets do not change.
+				// An admitted refusal changes neither the workspace nor the record set.
 				expect(after.workspaces).toEqual(before.workspaces);
 				expect(after.records).toEqual(before.records);
 			} finally {
+				await browser.close();
 				await owned.joint.close();
 			}
 		});
 
-		it('replay within 24 hours: the same create sent again gets byte-identical bytes back, and central holds one workspace and one workspaceCreated record', async () => {
+		it('replay within 24 hours: the same create sent again on a new link gets the same answer back, and central holds one workspace and one workspaceCreated record', async () => {
 			// Arrange
 			const owned = await ownerReady();
 			try {
 				const operationId = controlledSignInIds.nextId();
-				const body = {
-					organizationId: owned.organizationId,
-					operationId,
-					name: 'replayed',
-					description: '',
-				};
-				const replies = owned.joint.link.captureReplies(isCreateWorkspace);
-				// Act: two sends, each with its own fresh credential and proof.
-				const first = await adminPost(owned, 'create-workspace', body, owned.ownerCookie);
+				const body = { operationId, name: 'replayed', description: '' };
+				// Act: two sends, each on its own link with its own person-link token.
+				const first = await personCall(
+					owned,
+					owned.ownerCookie,
+					'createOrganizationWorkspace',
+					body,
+				);
 				await owned.joint.setJointTime(owned.now() + 60_000);
-				const second = await adminPost(owned, 'create-workspace', body, owned.ownerCookie);
-				const answers = [await first.json(), await second.json()];
+				const second = await personCall(
+					owned,
+					owned.ownerCookie,
+					'createOrganizationWorkspace',
+					body,
+				);
 				const observed = await observe(owned);
-				// Assert
-				expect([first.status, second.status]).toEqual([200, 200]);
-				expect(answers[1]).toEqual(answers[0]);
-				expect(replies).toHaveLength(2);
-				expect(replies[0]?.body).toMatchObject({
-					result: 'applied',
-					workspace: { workspaceId: operationId, name: 'replayed' },
+				// Assert: central replayed its own answer; it did not create again.
+				expect(answerOf(first)).toEqual({
+					result: 'created',
+					workspace: {
+						workspaceId: operationId,
+						name: 'replayed',
+						description: '',
+						state: 'active',
+					},
 				});
-				expect([replies[1]?.bodySha256, replies[1]?.bodyLength]).toEqual([
-					replies[0]?.bodySha256,
-					replies[0]?.bodyLength,
-				]);
+				expect(answerOf(second)).toEqual(answerOf(first));
 				expect(workspaceCreatedFor(observed, operationId)).toHaveLength(1);
 				expect(observed.workspaces.filter((workspace) => workspace.name === 'replayed')).toEqual([
 					{ workspaceId: operationId, name: 'replayed' },
@@ -1019,145 +1075,168 @@ describe.runIf(artifactsDirectory !== null)(
 			}
 		});
 
-		it('late retry from the admin page: the first create applies but its reply is lost; past 24 hours the same operation meets nameInUse, one lookup finds its own workspace, and the page reports it created', async () => {
-			// Arrange
+		it('late retry from the admin page: an earlier send of the page operation applied but its answer never reached the page; past 24 hours the same operation meets nameInUse, one lookup finds its own workspace, and the page reports it created', async () => {
+			// Arrange: the page's first create went out and applied; the page saw no answer. A
+			// person-link reply frame cannot be dropped at the link seam (the client dials central directly), so that earlier send is made under the page's own operation.
 			const owned = await ownerReady();
+			const browser = await startOrganizationAdminBrowser({
+				harness: owned.joint.harness,
+				cookie: owned.ownerCookie,
+			});
 			try {
-				const page = await openOrganizationAdminPage({
-					harness: owned.joint.harness,
-					cookie: owned.ownerCookie,
-				});
-				const drop = owned.joint.link.dropReplyOfNext(isCreateWorkspace);
-				const lost = await page.submitCreate({ name: 'late-page' });
-				await drop.dropped;
-				const afterLost = await observe(owned);
+				const page = await browser.openPage();
+				const operationId = await page.servedOperationId();
+				expect(
+					answerOf(
+						await personCall(owned, owned.ownerCookie, 'createOrganizationWorkspace', {
+							operationId,
+							name: 'late-page',
+							description: '',
+						}),
+					),
+				).toMatchObject({ result: 'created' });
+				const afterEarlier = await observe(owned);
 				await owned.joint.setJointTime(owned.now() + pastReplayWindowMs);
 				await confirmOwnerApp(owned);
-				const replies = owned.joint.link.captureReplies(isCreateWorkspace);
-				// Act: the person tries again on the same page.
+				const loadCalls = page.calls.length;
+				// Act: the person tries again on the same page, under the same operation. The link the
+				// page opened a day ago has lapsed with its token, so the first try says unavailable
+				// and the next one goes out on a new link.
+				const lapsed = await page.submitCreate({ name: 'late-page' });
+				const retryCalls = page.calls.length;
+				const retryAnswers = page.answers.length;
 				const shown = await page.submitCreate({ name: 'late-page' });
 				const after = await observe(owned);
 				// Assert
-				expect(lost).toBe('Central is unavailable. Try again.');
+				expect(lapsed).toBe('Central is unavailable. Try again.');
+				expect(page.calls.slice(loadCalls, retryCalls).map(({ call }) => call)).not.toContain(
+					'lookupOrganizationWorkspace',
+				);
 				expect(shown).toBe('Workspace created.');
 				expect(page.reloads()).toBe(1);
-				expect(replies.map((reply) => [reply.status, reply.body])).toEqual([
-					[200, { result: 'refused', reason: 'nameInUse' }],
+				expect(page.calls.slice(retryCalls, retryCalls + 2)).toEqual([
+					{
+						call: 'createOrganizationWorkspace',
+						body: { operationId, name: 'late-page', description: '' },
+					},
+					{ call: 'lookupOrganizationWorkspace', body: { workspaceId: operationId } },
 				]);
-				const sent = page.requests.filter((request) =>
-					/\/(create-workspace|workspace-lookup)$/u.test(request.path),
-				);
-				const operationIds = sent.map((request) =>
-					z
-						.object({ operationId: z.string().optional(), workspaceId: z.string().optional() })
-						.parse(request.body),
-				);
-				expect(sent.map((request) => request.path.split('/').at(-1))).toEqual([
-					'create-workspace',
-					'create-workspace',
-					'workspace-lookup',
+				expect(page.answers.slice(retryAnswers, retryAnswers + 2)).toEqual([
+					{
+						call: 'createOrganizationWorkspace',
+						body: { result: 'refused', reason: { kind: 'nameInUse' } },
+					},
+					{
+						call: 'lookupOrganizationWorkspace',
+						body: {
+							result: 'found',
+							workspace: expect.objectContaining({ workspaceId: operationId, name: 'late-page' }),
+						},
+					},
 				]);
-				expect(operationIds[1]?.operationId).toBe(operationIds[0]?.operationId);
-				expect(operationIds[2]?.workspaceId).toBe(operationIds[0]?.operationId);
-				expect(workspaceCreatedFor(after, operationIds[0]?.operationId ?? '')).toHaveLength(1);
-				expect(after.workspaces).toEqual(afterLost.workspaces);
-				expect(after.records).toEqual(afterLost.records);
+				expect(workspaceCreatedFor(after, operationId)).toHaveLength(1);
+				expect(after.workspaces).toEqual(afterEarlier.workspaces);
+				expect(after.records).toEqual(afterEarlier.records);
 			} finally {
+				await browser.close();
 				await owned.joint.close();
 			}
 		});
 
-		it('late retry from the owner CLI: the first create applies but its reply is lost; past 24 hours the repeated command meets nameInUse, one lookup finds its own workspace, and the CLI prints "Workspace created."', async () => {
-			// Arrange
+		it('late retry from the owner CLI: the command applied once; past 24 hours the repeated command with the same operation meets nameInUse, one lookup finds its own workspace, and the CLI prints "Workspace created."', async () => {
+			// Arrange: the first command applied. Its answer cannot be lost at the link seam (the
+			// client dials central directly), so the CLI's no-answer words are not proven here.
 			const owned = await ownerReady();
 			try {
 				const cli = { store: createMemoryProofKeyStore(webSignInCrypto), sent: [] };
 				const operationId = controlledSignInIds.nextId();
-				const drop = owned.joint.link.dropReplyOfNext(isCreateWorkspace);
-				const lost = await ownerCliCreate(owned, cli, { operationId, name: 'late-cli' });
-				await drop.dropped;
-				const afterLost = await observe(owned);
+				const earlier = await ownerCliCreate(owned, cli, { operationId, name: 'late-cli' });
+				const afterEarlier = await observe(owned);
 				await owned.joint.setJointTime(owned.now() + pastReplayWindowMs);
 				await confirmOwnerApp(owned);
-				const replies = owned.joint.link.captureReplies(isAdminRoute);
-				// Act: the repeat the CLI itself suggested.
+				const linksBefore = personLinkCount(owned);
+				// Act: the same command again, with the same operation ID.
 				const repeated = await ownerCliCreate(owned, cli, { operationId, name: 'late-cli' });
 				const after = await observe(owned);
 				// Assert
-				expect(lost).toEqual({
-					exitCode: 1,
-					lines: [
-						`Central did not answer. Repeat the command with --operation-id ${operationId}; it will not run twice.`,
-					],
+				expect(earlier.exitCode).toBe(0);
+				expect(JSON.parse(earlier.lines[0] ?? 'null')).toMatchObject({
+					result: 'created',
+					workspace: { workspaceId: operationId, name: 'late-cli' },
 				});
 				expect(repeated.exitCode).toBe(0);
 				expect(repeated.lines[0]).toBe('Workspace created.');
 				expect(JSON.parse(repeated.lines[1] ?? 'null')).toMatchObject({
 					workspace: { workspaceId: operationId, name: 'late-cli' },
 				});
-				expect(replies.map((reply) => [reply.status, reply.body])).toEqual([
-					[200, { result: 'refused', reason: 'nameInUse' }],
-					[
-						200,
-						expect.objectContaining({
-							result: 'found',
-							workspace: expect.objectContaining({ workspaceId: operationId }),
-						}),
-					],
-				]);
+				// The create met nameInUse and one lookup found it: no second workspace or record.
+				expect(personLinksSince(owned, linksBefore).length).toBeGreaterThanOrEqual(1);
 				expect(workspaceCreatedFor(after, operationId)).toHaveLength(1);
-				expect(after.workspaces).toEqual(afterLost.workspaces);
-				expect(after.records).toEqual(afterLost.records);
+				expect(after.workspaces).toEqual(afterEarlier.workspaces);
+				expect(after.records).toEqual(afterEarlier.records);
 			} finally {
 				await owned.joint.close();
 			}
 		});
 
-		it('conflict on the admin page: a lost reply keeps the operation; a changed name under it is a conflict with its own words, and the next try applies under a fresh operation', async () => {
-			// Arrange
+		it('conflict on the admin page: an earlier send under the page operation applied unseen; a changed name under it is a conflict with its own words, and the next try applies under a fresh operation', async () => {
+			// Arrange: the page's operation already created "first-name"; the page never heard.
 			const owned = await ownerReady();
+			const browser = await startOrganizationAdminBrowser({
+				harness: owned.joint.harness,
+				cookie: owned.ownerCookie,
+			});
 			try {
-				const page = await openOrganizationAdminPage({
-					harness: owned.joint.harness,
-					cookie: owned.ownerCookie,
-				});
-				const drop = owned.joint.link.dropReplyOfNext(isCreateWorkspace);
-				const lost = await page.submitCreate({ name: 'first-name' });
-				await drop.dropped;
-				const replies = owned.joint.link.captureReplies(isCreateWorkspace);
-				// Act: the person edits the name and tries again, then once more.
+				const page = await browser.openPage();
+				const operationId = await page.servedOperationId();
+				expect(
+					answerOf(
+						await personCall(owned, owned.ownerCookie, 'createOrganizationWorkspace', {
+							operationId,
+							name: 'first-name',
+							description: '',
+						}),
+					),
+				).toMatchObject({ result: 'created' });
+				const loadCalls = page.calls.length;
+				const loadAnswers = page.answers.length;
+				// Act: the person sends another name under the same operation, then once more.
 				const conflicted = await page.submitCreate({ name: 'second-name' });
 				const retried = await page.submitCreate({ name: 'second-name' });
 				const after = await observe(owned);
 				// Assert
-				expect(lost).toBe('Central is unavailable. Try again.');
 				expect(conflicted).toBe(
 					'That request was already used for a different workspace. Try again.',
 				);
 				expect(retried).toBe('Workspace created.');
-				expect(replies.map((reply) => reply.body)).toEqual([
-					{ result: 'refused', reason: 'conflict' },
-					expect.objectContaining({ result: 'applied' }),
-				]);
-				const creates = page.requests
-					.filter((request) => request.path.endsWith('/create-workspace'))
-					.map((request) =>
-						z.object({ operationId: z.string(), name: z.string() }).parse(request.body),
+				const creates = page.calls
+					.slice(loadCalls)
+					.filter(({ call }) => call === 'createOrganizationWorkspace')
+					.map(({ body }) =>
+						z
+							.strictObject({ operationId: z.string(), name: z.string(), description: z.string() })
+							.parse(body),
 					);
-				expect(creates.map((create) => create.name)).toEqual([
-					'first-name',
-					'second-name',
-					'second-name',
+				expect(creates.map((create) => create.name)).toEqual(['second-name', 'second-name']);
+				expect(creates[0]?.operationId).toBe(operationId);
+				expect(creates[1]?.operationId).not.toBe(operationId);
+				expect(
+					page.answers
+						.slice(loadAnswers)
+						.filter(({ call }) => call === 'createOrganizationWorkspace')
+						.map(({ body }) => body),
+				).toEqual([
+					{ result: 'refused', reason: { kind: 'conflict' } },
+					expect.objectContaining({ result: 'created' }),
 				]);
-				expect(creates[1]?.operationId).toBe(creates[0]?.operationId);
-				expect(creates[2]?.operationId).not.toBe(creates[0]?.operationId);
 				expect(after.workspaces.map((workspace) => workspace.name).toSorted()).toEqual([
 					'first-name',
 					'second-name',
 				]);
-				expect(workspaceCreatedFor(after, creates[0]?.operationId ?? '')).toHaveLength(1);
-				expect(workspaceCreatedFor(after, creates[2]?.operationId ?? '')).toHaveLength(1);
+				expect(workspaceCreatedFor(after, operationId)).toHaveLength(1);
+				expect(workspaceCreatedFor(after, creates[1]?.operationId ?? '')).toHaveLength(1);
 			} finally {
+				await browser.close();
 				await owned.joint.close();
 			}
 		});
@@ -1240,11 +1319,10 @@ describe.runIf(artifactsDirectory !== null)(
 			}
 		});
 
-		// Boundary: native fenced sign-out, the real periodic drain and
-		// Rust's refusal. Not the product public sign-out route or its automatic drain hint, which
-		// slice 4 proves at component level.
-		it("revoked token (native fence, real drain, Rust refusal): after the owner's native sign-out, with the hint's push held, the old token's next relay first delivers the revocation through its own guard, so central refuses it refreshRequired with no effect", async () => {
-			// Arrange: the owner's CLI token, admitted by central.
+		// Boundary: native fenced sign-out and the real drain hint. Not the product public sign-out
+		// route, which slice 4 proves at component level.
+		it("revoked token (native fence): after the owner's native sign-out, with the hint's push held, the old CLI credential's next person link is refused by sign-in itself; nothing reaches central, the guard sends nothing, and the held revocation is central's only change", async () => {
+			// Arrange: the owner's CLI credential, admitted by central over the person link.
 			const owned = await ownerReady();
 			try {
 				const io = fleetCliIoFor({
@@ -1264,18 +1342,16 @@ describe.runIf(artifactsDirectory !== null)(
 						target,
 						store,
 						session,
-						operation: {
-							operation: 'ReadChangeRecords',
-							organizationId: owned.organizationId,
-							after: null,
-							limit: 10,
+						request: {
+							call: 'readOrganizationChangeRecords',
+							body: { after: null, limit: 10 },
 						},
 						io,
 						confirmSecondFactor: async () => false,
 					});
 				expect(await readRecords()).toMatchObject({
 					kind: 'answered',
-					result: { result: 'records' },
+					answer: { result: 'records' },
 				});
 				const ownerPairBefore = await pairOf(owned, owned.ownerId);
 				// Act: native sign-out bumps the owner's pair; the hint's own push is held at the link.
@@ -1288,63 +1364,42 @@ describe.runIf(artifactsDirectory !== null)(
 				const hold = owned.joint.link.holdNext(isPersonPush(owned.ownerId));
 				const drained = hintDrain(owned);
 				await hold.entered;
-				const beforeRelay = await observe(owned);
+				const beforeCall = await observe(owned);
 				const eventsBefore = owned.joint.link.events.length;
-				// WS3, Lead Q1 = A: the relay's guard delivers the pending revocation before the call.
+				const linksBefore = personLinkCount(owned);
 				const duringHeldHint = await readRecords();
-				const afterRelay = await observe(owned);
-				const relayEvents = owned.joint.link.events.slice(eventsBefore);
+				const refusal = await cliMintAnswer(owned, session);
+				const afterCall = await observe(owned);
+				const callEvents = owned.joint.link.events.slice(eventsBefore);
 				hold.release();
 				expect((await drained).status).toBe(200);
-				// Assert: the floor, delivered first by the relay's own guard, did the refusing.
-				expect(beforeRelay.personFloors).not.toContainEqual(
-					expect.objectContaining({
-						personId: owned.ownerId,
-						revision: ownerPairBefore.revision + 1,
-					}),
-				);
-				const forwardedPaths = relayEvents
-					.filter((event) => event.kind === 'forwarded')
-					.map((event) => event.path);
-				const revocationIndex = forwardedPaths.indexOf(
-					'/internal/organization-authorization-revisions',
-				);
-				const adminIndex = forwardedPaths.findIndex((path) =>
-					path.startsWith('/organization-admin/'),
-				);
-				expect(revocationIndex).toBeGreaterThanOrEqual(0);
-				expect(adminIndex).toBeGreaterThan(revocationIndex);
-				expect(duringHeldHint).toEqual({
-					kind: 'answered',
-					result: { result: 'refused', reason: 'refreshRequired' },
-				});
+				const afterHint = await observe(owned);
+				// Assert: sign-in refused the mint before the guard; the CLI dialled no link.
+				expect(duringHeldHint).toEqual({ kind: 'unknown' });
+				expect(refusal).toEqual({ status: 401, body: { error: 'session-required' } });
+				expect(personLinksSince(owned, linksBefore)).toEqual([]);
+				expect(callEvents).toEqual([]);
+				expect(afterCall).toEqual(beforeCall);
+				// The held hint push alone carried the revocation, acknowledged once released.
 				expect(await pairOf(owned, owned.ownerId)).toMatchObject({
 					revision: ownerPairBefore.revision + 1,
 					acknowledgedRevision: ownerPairBefore.revision + 1,
 				});
-				expect(afterRelay.personFloors).toContainEqual(
+				expect(afterHint.personFloors).toContainEqual(
 					expect.objectContaining({
 						personId: owned.ownerId,
 						revision: ownerPairBefore.revision + 1,
-						state: 'active',
 					}),
 				);
-				// The refusal itself adds no marker, record or workspace row. Floors are not compared:
-				// the guard delivered the owner's floor above, by design (R-observe qualification).
-				expect(afterRelay.usedRequests).toEqual(beforeRelay.usedRequests);
-				expect(afterRelay.records).toEqual(beforeRelay.records);
-				expect(afterRelay.workspaces).toEqual(beforeRelay.workspaces);
-				// The released hint push replays a floor central already holds: still refused after.
-				expect(await readRecords()).toEqual({
-					kind: 'answered',
-					result: { result: 'refused', reason: 'refreshRequired' },
-				});
+				expect(afterHint.usedRequests).toEqual(beforeCall.usedRequests);
+				expect(afterHint.records).toEqual(beforeCall.records);
+				expect(afterHint.workspaces).toEqual(beforeCall.workspaces);
 			} finally {
 				await owned.joint.close();
 			}
 		});
 
-		it("central restarts empty (WS7 R-notdue, R-floors): the owner's next admin call meets central's 503, sign-in probes none, sets the organization up again, pushes its floors again and the retried call is answered", async () => {
+		it("central restarts empty (WS7 R-notdue, R-floors): the owner's next person link meets central's 503, sign-in probes none, sets the organization up again, pushes its floors again and the retried upgrade is answered", async () => {
 			// Arrange: steady state, provisioned with its floors pushed; the stamp is not due.
 			const owned = await ownerReady();
 			try {
@@ -1354,22 +1409,29 @@ describe.runIf(artifactsDirectory !== null)(
 				expect(pairs).toBeGreaterThan(0);
 				await owned.joint.restartCentralEmpty();
 				const eventsBefore = owned.joint.link.events.length;
-				// Act: an ordinary admin call through sign-in, on the first use after the restart.
-				const listed = await adminPost(
-					owned,
-					'change-records',
-					{ organizationId: owned.organizationId, after: null, limit: 100 },
-					owned.ownerCookie,
-				);
+				// Act: an ordinary call over the person link, the first use after the restart.
+				const linksBefore = personLinkCount(owned);
+				const listed = await personCall(owned, owned.ownerCookie, 'readOrganizationChangeRecords', {
+					after: null,
+					limit: 100,
+				});
 				// Assert: answered on that first use, by the one retry after the recovery.
-				expect([listed.status, await listed.json()]).toMatchObject([200, { result: 'records' }]);
+				expect(answerOf(listed)).toMatchObject({ result: 'records' });
 				expect(linkSince(owned, eventsBefore)).toEqual([
-					'admin:503',
 					'digest:404',
 					'setup:200',
 					'digest:200',
 					...Array.from({ length: 1 + pairs }, () => 'push:200'),
-					'admin:200',
+				]);
+				// Two dials: the first met central's 503 (no stamp); the mint that said so recovered the
+				// organization, and its token's dial was answered.
+				expect(
+					owned.joint.publicLink.passages
+						.slice(linksBefore)
+						.map(({ path, status }) => [path, status]),
+				).toEqual([
+					[`/v1/organizations/${owned.organizationId}/ws/web`, 503],
+					[`/v1/organizations/${owned.organizationId}/ws/web`, 101],
 				]);
 				await expectRecoveredOnBothSides(owned);
 			} finally {
@@ -1401,23 +1463,25 @@ describe.runIf(artifactsDirectory !== null)(
 				);
 				const pairs = (await fenceAcks(owned)).pairs.length;
 				const eventsBefore = owned.joint.link.events.length;
-				// Act: the owner's next admin call.
-				const listed = await adminPost(
-					owned,
-					'change-records',
-					{ organizationId: owned.organizationId, after: null, limit: 100 },
-					owned.ownerCookie,
-				);
+				// Act: the owner's next call over the person link.
+				const linksBefore = personLinkCount(owned);
+				const listed = await personCall(owned, owned.ownerCookie, 'readOrganizationChangeRecords', {
+					after: null,
+					limit: 100,
+				});
 				// Assert: the push met central's 503 first; recovery delivered every floor, the
 				// removal included, before the call went out once.
-				expect([listed.status, await listed.json()]).toMatchObject([200, { result: 'records' }]);
+				expect(answerOf(listed)).toMatchObject({ result: 'records' });
 				expect(linkSince(owned, eventsBefore)).toEqual([
 					'push:503',
 					'digest:404',
 					'setup:200',
 					'digest:200',
 					...Array.from({ length: 1 + pairs }, () => 'push:200'),
-					'admin:200',
+				]);
+				// The call itself went out once, after the recovery delivered every floor.
+				expect(personLinksSince(owned, linksBefore)).toEqual([
+					`/v1/organizations/${owned.organizationId}/ws/web`,
 				]);
 				await expectRecoveredOnBothSides(owned);
 				expect(await synchronization(owned, memberId)).toBe('synced');

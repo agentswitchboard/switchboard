@@ -1,17 +1,17 @@
 import { execFile } from 'node:child_process';
 
 import {
-	createFleetAdminProofKey,
-	exportFleetAdminPrivateJwk,
-	importFleetAdminProofKey,
-	type FleetAdminProofKey,
+	createPersonProofKey,
+	exportPersonProofPrivateJwk,
+	importPersonProofKey,
+	type PersonProofKey,
 	type SignInCrypto,
 } from '@agent-collaboration/sign-in-core';
 import { z } from 'zod';
 
 /** The fleet CLI's key and its key-bound refresh credential (t15e): both or neither. */
 export interface FleetCliCredential {
-	readonly key: FleetAdminProofKey;
+	readonly key: PersonProofKey;
 	readonly refreshToken: string;
 }
 
@@ -22,7 +22,7 @@ export interface FleetCliCredential {
 export interface ProofKeyStore {
 	readonly custody: 'keychain' | 'memory';
 	/** A fresh key this store can keep: extractable only when the Keychain will hold it. */
-	readonly createKey: () => Promise<FleetAdminProofKey>;
+	readonly createKey: () => Promise<PersonProofKey>;
 	readonly load: () => Promise<FleetCliCredential | null>;
 	readonly save: (credential: FleetCliCredential) => Promise<void>;
 	readonly remove: () => Promise<void>;
@@ -32,7 +32,7 @@ export function createMemoryProofKeyStore(crypto: SignInCrypto): ProofKeyStore {
 	let held: FleetCliCredential | null = null;
 	return {
 		custody: 'memory',
-		createKey: async () => createFleetAdminProofKey(crypto),
+		createKey: async () => createPersonProofKey(crypto),
 		load: async () => held,
 		save: async (credential) => {
 			held = credential;
@@ -109,7 +109,7 @@ export function createMacosKeychainProofKeyStore(props: {
 	}
 	return {
 		custody: 'keychain',
-		createKey: async () => createFleetAdminProofKey(props.crypto, { extractable: true }),
+		createKey: async () => createPersonProofKey(props.crypto, { extractable: true }),
 		async load(): Promise<FleetCliCredential | null> {
 			const stored = await readItem();
 			if (stored === null) return null;
@@ -118,7 +118,7 @@ export function createMacosKeychainProofKeyStore(props: {
 			);
 			return {
 				// Extractable: after a refresh this same key is saved again with the rotated credential.
-				key: await importFleetAdminProofKey(props.crypto, value.privateJwk, { extractable: true }),
+				key: await importPersonProofKey(props.crypto, value.privateJwk, { extractable: true }),
 				refreshToken: value.refreshToken,
 			};
 		},
@@ -126,7 +126,7 @@ export function createMacosKeychainProofKeyStore(props: {
 			const value = Buffer.from(
 				JSON.stringify(
 					keychainValueSchema.parse({
-						privateJwk: await exportFleetAdminPrivateJwk(props.crypto, credential.key),
+						privateJwk: await exportPersonProofPrivateJwk(props.crypto, credential.key),
 						refreshToken: credential.refreshToken,
 					}),
 				),

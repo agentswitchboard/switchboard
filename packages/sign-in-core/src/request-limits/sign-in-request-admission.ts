@@ -9,6 +9,10 @@ import {
 	type SignInRequestClass,
 	type RequestLimitResult,
 } from '#sign-in-core/request-limits/request-limit-policy';
+import {
+	privateResponseHeaders,
+	signInUnavailableResponse,
+} from '#sign-in-core/response-release/private-response';
 
 type RequestAdmission =
 	| {
@@ -50,21 +54,15 @@ export async function admitSignInRequest(props: {
 					{
 						status: 429,
 						headers: {
+							...privateResponseHeaders,
 							'retry-after': String(decision.retryAfterSeconds),
-							'cache-control': 'no-store',
 						},
 					},
 				),
 			};
 		case 'unavailable':
 			props.platform.log({ kind: 'request-limit-unavailable', requestClass });
-			return {
-				kind: 'refused',
-				response: Response.json(
-					{ error: 'sign-in-unavailable' },
-					{ status: 503, headers: { 'cache-control': 'no-store' } },
-				),
-			};
+			return { kind: 'refused', response: signInUnavailableResponse() };
 		default:
 			return decision satisfies never;
 	}

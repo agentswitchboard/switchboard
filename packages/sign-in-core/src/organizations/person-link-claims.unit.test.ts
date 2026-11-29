@@ -14,8 +14,10 @@ const organizationId = '019a3dce-2000-7000-8000-000000000001';
 const subjectId = '019a3dce-2000-7000-8000-000000000002';
 const personId = personIdSchema.parse('019a3dce-2000-7000-8000-000000000003');
 const tokenId = uuid7Schema.parse('019a3dce-2000-7000-8000-000000000004');
+const sessionId = uuid7Schema.parse('019a3dce-2000-7000-8000-000000000005');
 const issuer = 'https://sign-in.example.invalid';
-const personLinkAudience = 'https://central.example.invalid/person-link';
+const webAudience = 'central-ws-web';
+const cliAudience = 'central-ws-cli';
 const ownerPermissions: readonly FleetPermission[] = ['workspace:create', 'organization:view'];
 
 function snapshot(
@@ -38,6 +40,7 @@ function snapshot(
 
 function decide(
 	value: PersonFleetAuthorizationSnapshot | null,
+	client: 'web' | 'cli' = 'web',
 ): ReturnType<typeof decidePersonLinkClaims> {
 	return decidePersonLinkClaims({
 		issuance: {
@@ -48,26 +51,29 @@ function decide(
 			permissionsForRole: (role) =>
 				role === 'owner' ? ownerPermissions : role === 'member' ? [] : null,
 		},
+		client,
 		issuer,
-		audience: personLinkAudience,
+		audience: client === 'web' ? webAudience : cliAudience,
 		subject: personId,
+		sessionId,
 		issuedAtSeconds,
 		tokenId,
 	});
 }
 
-it('mints every person-link claim: the person-fleet facts under the person-link profile, audience and a 60 s lifetime', (): void => {
+it('mints every web person-link claim: the person-fleet facts under the web profile, audience, the session and a 60 s lifetime', (): void => {
 	// Expected values: C8 part B's claim list, written out, not derived from the builder.
 	expect(decide(snapshot())).toEqual({
 		kind: 'mint',
 		claims: {
 			iss: issuer,
-			aud: personLinkAudience,
+			aud: webAudience,
 			sub: personId,
+			sid: sessionId,
 			iat: issuedAtSeconds,
 			exp: issuedAtSeconds + 60,
 			jti: tokenId,
-			token_profile: 'person-link',
+			token_profile: 'person-ws-web',
 			organization_id: organizationId,
 			authorization_subject_id: subjectId,
 			person_revision: 3,
@@ -83,13 +89,24 @@ it('mints every person-link claim: the person-fleet facts under the person-link 
 	});
 });
 
-it('carries no cnf, no sid and no factor facts for an unconfirmed session', (): void => {
+it('mints a CLI token under the CLI audience and profile, with the same facts', (): void => {
+	const decided = decide(snapshot(), 'cli');
+	if (decided.kind !== 'mint') throw new Error('Expected a token');
+	expect(decided.claims).toMatchObject({
+		aud: cliAudience,
+		token_profile: 'person-ws-cli',
+		sid: sessionId,
+		jti: tokenId,
+	});
+});
+
+it('carries no cnf and no factor facts for an unconfirmed session', (): void => {
 	const decided = decide(snapshot({ confirmation: { kind: 'unconfirmed' } }));
 	if (decided.kind !== 'mint') throw new Error('Expected a token');
 	const names = Object.keys(decided.claims);
-	for (const absent of ['cnf', 'sid', 'second_factor_at', 'second_factor_method'])
+	for (const absent of ['cnf', 'second_factor_at', 'second_factor_method'])
 		expect(names).not.toContain(absent);
-	expect(decided.claims.exp - decided.claims.iat).toBeLessThanOrEqual(60);
+	expect(decided.claims.exp - decided.claims.iat).toBe(60);
 });
 
 it.each<{ readonly name: string; readonly value: PersonFleetAuthorizationSnapshot | null }>([
@@ -106,7 +123,7 @@ it.each<{ readonly name: string; readonly value: PersonFleetAuthorizationSnapsho
 	expect(decide(value)).toEqual({ kind: 'refused', reason: name });
 });
 
-it('the closed schema refuses cnf, sid, another profile, and a lifetime outside 1 to 60 s', (): void => {
+it('the closed schema refuses cnf, a missing or non-UUIDv7 sid, an aud array, another profile, and a lifetime other than 60 s', (): void => {
 	const decided = decide(snapshot());
 	if (decided.kind !== 'mint') throw new Error('Expected a token');
 	const minted = decided.claims;
@@ -114,10 +131,19 @@ it('the closed schema refuses cnf, sid, another profile, and a lifetime outside 
 	expect(
 		personLinkTokenClaimsSchema.safeParse({ ...minted, cnf: { jkt: 'thumbprint' } }).success,
 	).toBe(false);
-	expect(personLinkTokenClaimsSchema.safeParse({ ...minted, sid: tokenId }).success).toBe(false);
-	expect(
-		personLinkTokenClaimsSchema.safeParse({ ...minted, token_profile: 'person-fleet' }).success,
-	).toBe(false);
+	const { sid: _sid, ...withoutSession } = minted;
+	expect(personLinkTokenClaimsSchema.safeParse(withoutSession).success).toBe(false);
+	expect(personLinkTokenClaimsSchema.safeParse({ ...minted, sid: 'session' }).success).toBe(false);
+	expect(personLinkTokenClaimsSchema.safeParse({ ...minted, aud: [webAudience] }).success).toBe(
+		false,
+	);
+	for (const profile of ['person-fleet', 'person-link'])
+		expect(
+			personLinkTokenClaimsSchema.safeParse({ ...minted, token_profile: profile }).success,
+		).toBe(false);
+	expect(personLinkTokenClaimsSchema.safeParse({ ...minted, exp: minted.iat + 59 }).success).toBe(
+		false,
+	);
 	expect(personLinkTokenClaimsSchema.safeParse({ ...minted, exp: minted.iat + 61 }).success).toBe(
 		false,
 	);
