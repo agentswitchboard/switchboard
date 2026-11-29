@@ -13,7 +13,7 @@ import { z } from 'zod';
  * and worker-build recipes. A run refuses other bytes, so its receipt identifies the build exercised.
  */
 export const jointCentralPin = {
-	commit: 'af284cd4d387120127574be389dfc88f2ca00cfe',
+	commit: '783e703e78b232074c1a07bf1ed3f5a092e1c1c4',
 	branch: 'feat/m1-people-without-relay-step2',
 	native: {
 		/** `cargo build --locked -p codex-router-debug-hosts --features signin-test-support`. */
@@ -23,7 +23,7 @@ export const jointCentralPin = {
 				// Built with the locked Cargo recipe above, then signed for direct execution
 				// using codex-router/scripts/cargo_debug_signing_runner.sh --sign-only.
 				signedForDirectExecution:
-					'e7da446f434c6bef1ccd5aaf6906173a31d10a1601698b612339aea1600bcd80',
+					'df82cbdcd826e0d9df8ee568ddb1b186c012f92d175375c43a70806c45825739',
 			},
 		},
 	},
@@ -36,7 +36,7 @@ export const jointCentralPin = {
 			},
 			centralWasm: {
 				file: 'crates/collaboration-central-cloudflare/build-test-support/index_bg.wasm',
-				sha256: 'df18555419fc9a2ec0f92dab9ace89de303905acc2ff363ef56bb25c1a82264b',
+				sha256: '8dcaab3b4256ed8ca3af2c74166606bfc2d02c395e01991ea3c947e550137998',
 			},
 			linkScript: {
 				file: 'crates/collaboration-central-cloudflare/build-link-test-support/index.js',
@@ -44,7 +44,7 @@ export const jointCentralPin = {
 			},
 			linkWasm: {
 				file: 'crates/collaboration-central-cloudflare/build-link-test-support/index_bg.wasm',
-				sha256: '29c73fd84929a81f42d2483b2b9527583777c7ea127fdf9ac7c51f5375ceba4d',
+				sha256: 'bd976d393783e5fd62fce2bcbb973d70c632fcd6a0e072707d1911b40f80ebcb',
 			},
 		},
 		/** Central's own bridge at the pinned commit; it starts `verification/targets/workerd-storage.ts`. */

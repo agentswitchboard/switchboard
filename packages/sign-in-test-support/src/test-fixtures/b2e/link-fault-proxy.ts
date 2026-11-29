@@ -378,6 +378,14 @@ export async function startLinkFaultProxy(upstreamSocket: string): Promise<LinkF
 		const clientClosed = new Promise<void>((resolveClosed): void => {
 			client.once('close', (): void => resolveClosed());
 		});
+		// The server keeps an upgraded socket half-open (http.Server allowHalfOpen), so a client
+		// that ends before the upgrade is relayed, as sign-in's hop does when its signal aborts, is
+		// only seen as `end`. While held it has left: end this side too, so `close` follows. Once
+		// relayed, the pipe carries the end on to central instead.
+		let relayed = false;
+		client.once('end', (): void => {
+			if (!relayed) client.destroy();
+		});
 		client.on('error', (): void => {
 			client.destroy();
 		});
@@ -392,6 +400,7 @@ export async function startLinkFaultProxy(upstreamSocket: string): Promise<LinkF
 					openUpgrades.delete(client);
 					return;
 				}
+				relayed = true;
 				relayUpgrade({
 					target: { kind: 'socket', path: upstreamSocket },
 					requestHead: receivedUpgradeHead(incoming),
