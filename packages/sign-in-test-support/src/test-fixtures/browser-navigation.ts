@@ -50,3 +50,54 @@ export async function navigateLocalBrowser(
 		request.end();
 	});
 }
+
+/**
+ * Test-only edge relay of one ordinary request with exactly its own header lines. `fetch` always
+ * adds `Sec-Fetch-Mode` (undici's `appendFetchMetadata`), which would turn a CLI request into a
+ * browser context on its way through the edge; Node's HTTP client adds only `content-length`.
+ */
+export async function relayLocalRequestExactly(props: {
+	readonly url: URL;
+	readonly method: string;
+	readonly headers: Readonly<Record<string, string>>;
+	readonly body: Uint8Array | null;
+	readonly connectionOrigin: URL;
+}): Promise<Response> {
+	return new Promise<Response>((resolveResponse, rejectResponse) => {
+		const request = httpRequest(
+			props.url,
+			{
+				method: props.method,
+				hostname: props.connectionOrigin.hostname,
+				port: props.connectionOrigin.port,
+				headers: {
+					...props.headers,
+					...(props.body === null ? {} : { 'content-length': String(props.body.byteLength) }),
+				},
+			},
+			(incoming) => {
+				void (async (): Promise<Response> => {
+					const chunks: Uint8Array[] = [];
+					for await (const chunk of incoming) {
+						if (!Buffer.isBuffer(chunk)) throw new Error('Unexpected relayed body');
+						chunks.push(chunk);
+					}
+					const responseHeaders = new Headers();
+					for (let index = 0; index < incoming.rawHeaders.length; index += 2) {
+						const name = incoming.rawHeaders[index];
+						const value = incoming.rawHeaders[index + 1];
+						if (name !== undefined && value !== undefined) responseHeaders.append(name, value);
+					}
+					if (incoming.statusCode === undefined) throw new Error('Relayed response lacks status');
+					const body = Uint8Array.from(Buffer.concat(chunks));
+					return new Response(body.length === 0 ? null : body, {
+						status: incoming.statusCode,
+						headers: responseHeaders,
+					});
+				})().then(resolveResponse, rejectResponse);
+			},
+		);
+		request.once('error', rejectResponse);
+		request.end(props.body ?? undefined);
+	});
+}

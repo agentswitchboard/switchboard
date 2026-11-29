@@ -1,22 +1,27 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
 
 import {
 	mintBrowserUuidV7,
 	openBrowserPersonLink,
-	personLinkAddress,
+	type BrowserPersonLinkPorts,
 } from '#sign-in-core/pages/islands/browser-person-link';
 import { personLinkReconnectCloseCode } from '#sign-in-core/person-link/person-link-calls';
 
+const organizationId = '019a3dce-2000-7000-8000-0000000000a1';
+const centralUrl = `ws://127.0.0.1:9/v1/organizations/${organizationId}/ws/web`;
+
 /** A browser WebSocket the test drives: it opens, receives and closes when told to. */
 class ScriptedWebSocket extends EventTarget {
-	static readonly OPEN = 1;
-	static readonly opened: ScriptedWebSocket[] = [];
+	static readonly constructed: ScriptedWebSocket[] = [];
 	readyState = 0;
 	readonly sent: string[] = [];
 	readonly closedWith: number[] = [];
-	constructor(readonly url: string) {
+	constructor(
+		readonly url: string,
+		readonly protocols: string[],
+	) {
 		super();
-		ScriptedWebSocket.opened.push(this);
+		ScriptedWebSocket.constructed.push(this);
 	}
 	send(text: string): void {
 		this.sent.push(text);
@@ -25,7 +30,7 @@ class ScriptedWebSocket extends EventTarget {
 		this.closedWith.push(code);
 	}
 	open(): void {
-		this.readyState = ScriptedWebSocket.OPEN;
+		this.readyState = 1;
 		this.dispatchEvent(new Event('open'));
 	}
 	receive(data: unknown): void {
@@ -37,41 +42,88 @@ class ScriptedWebSocket extends EventTarget {
 	}
 }
 
-afterEach(() => {
-	ScriptedWebSocket.opened.length = 0;
-	vi.unstubAllGlobals();
-});
-
-function lastSocket(): ScriptedWebSocket {
-	const socket = ScriptedWebSocket.opened.at(-1);
-	if (socket === undefined) throw new Error('No socket was constructed');
-	return socket;
+interface RecordedMint {
+	readonly input: string;
+	readonly init: RequestInit;
 }
 
-it.each([
-	{ pageOrigin: 'https://sign-in.example.invalid', scheme: 'wss:' },
-	{ pageOrigin: 'http://127.0.0.1:8787', scheme: 'ws:' },
-])('addresses the person link on the page origin over $scheme', ({ pageOrigin, scheme }) => {
+/** Sign-in's mint, scripted: each call takes the next answer, and every request is recorded. */
+function scriptedPorts(answers: readonly Response[]): {
+	readonly ports: BrowserPersonLinkPorts;
+	readonly mints: RecordedMint[];
+} {
+	const mints: RecordedMint[] = [];
+	const queue = [...answers];
+	return {
+		mints,
+		ports: {
+			fetch: async (input, init): Promise<Response> => {
+				mints.push({ input, init });
+				const answer = queue.shift();
+				if (answer === undefined) throw new Error('An unscripted mint was sent');
+				return answer;
+			},
+			WebSocket: ScriptedWebSocket,
+		},
+	};
+}
+
+function minted(token: string): Response {
+	return Response.json({ token, url: centralUrl });
+}
+
+/** Lets the link's awaited mint settle and its socket be constructed. */
+async function socketNumber(index: number): Promise<ScriptedWebSocket> {
+	for (let turn = 0; turn < 50; turn += 1) {
+		const socket = ScriptedWebSocket.constructed[index];
+		if (socket !== undefined) return socket;
+		await new Promise<void>((resolve): void => {
+			setImmediate(resolve);
+		});
+	}
+	throw new Error(`Socket ${String(index)} was never constructed`);
+}
+
+afterEach(() => {
+	ScriptedWebSocket.constructed.length = 0;
+});
+
+it('mints at the same-origin web route, then dials central with exactly the two subprotocols', async () => {
 	// Arrange
-	const organizationId = '019a3dce-2000-7000-8000-0000000000a1';
+	const { ports, mints } = scriptedPorts([minted('header.claims.signature')]);
 
 	// Act
-	const address = new URL(personLinkAddress({ pageOrigin, organizationId }));
+	const opening = openBrowserPersonLink({ organizationId, ports });
+	const socket = await socketNumber(0);
+	socket.open();
+	const connection = await opening;
 
 	// Assert
-	expect(address.protocol).toBe(scheme);
-	expect(address.host).toBe(new URL(pageOrigin).host);
-	expect(address.pathname).toBe(`/api/fleet/person-link/${organizationId}`);
+	expect(connection.kind).toBe('open');
+	expect(mints).toEqual([
+		{
+			input: `/api/fleet/organizations/${organizationId}/ws/web-token`,
+			init: {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: { 'content-type': 'application/json' },
+				body: '{}',
+			},
+		},
+	]);
+	expect(socket.url).toBe(centralUrl);
+	expect(new URL(socket.url).search).toBe('');
+	expect(socket.protocols).toEqual(['switchboard.v1', 'bearer.header.claims.signature']);
 });
 
 it('queues text frames in order, then delivers the close code to every later read', async () => {
 	// Arrange
-	vi.stubGlobal('WebSocket', ScriptedWebSocket);
-	const opening = openBrowserPersonLink('wss://sign-in.example.invalid/api/fleet/person-link/x');
-	lastSocket().open();
+	const { ports } = scriptedPorts([minted('t')]);
+	const opening = openBrowserPersonLink({ organizationId, ports });
+	const socket = await socketNumber(0);
+	socket.open();
 	const connection = await opening;
 	if (connection.kind !== 'open') throw new Error('The link did not open');
-	const socket = lastSocket();
 
 	// Act
 	connection.socket.send('call');
@@ -95,23 +147,79 @@ it('queues text frames in order, then delivers the close code to every later rea
 	expect(connection.isOpen()).toBe(false);
 });
 
-it('reports a refused or unreachable upgrade as not opened', async () => {
+it.each([
+	{ name: 'an extra expiresAt', body: { token: 't', url: centralUrl, expiresAt: 1 } },
+	{ name: 'an extra protocol', body: { token: 't', url: centralUrl, protocol: 'switchboard.v1' } },
+	{ name: 'no url', body: { token: 't' } },
+	{ name: 'an empty token', body: { token: '', url: centralUrl } },
+])('refuses a mint answer with $name and dials nothing', async ({ body }) => {
 	// Arrange
-	vi.stubGlobal('WebSocket', ScriptedWebSocket);
-	const opening = openBrowserPersonLink('wss://sign-in.example.invalid/api/fleet/person-link/x');
+	const { ports, mints } = scriptedPorts([Response.json(body)]);
 
 	// Act
-	lastSocket().closeFromCentral(1006);
+	const connection = await openBrowserPersonLink({ organizationId, ports });
 
 	// Assert
-	expect(await opening).toEqual({ kind: 'not-opened' });
+	expect(connection).toEqual({ kind: 'not-opened' });
+	expect(mints).toHaveLength(1);
+	expect(ScriptedWebSocket.constructed).toHaveLength(0);
+});
+
+it.each([401, 403, 429, 503])(
+	'a mint refused %i is not opened, with no dial and no second mint',
+	async (status) => {
+		// Arrange
+		const { ports, mints } = scriptedPorts([Response.json({ error: 'refused' }, { status })]);
+
+		// Act
+		const connection = await openBrowserPersonLink({ organizationId, ports });
+
+		// Assert
+		expect(connection).toEqual({ kind: 'not-opened' });
+		expect(mints).toHaveLength(1);
+		expect(ScriptedWebSocket.constructed).toHaveLength(0);
+	},
+);
+
+it('after a link that does not open, mints once more saying so and dials that token', async () => {
+	// Arrange
+	const { ports, mints } = scriptedPorts([minted('first-token'), minted('second-token')]);
+
+	// Act
+	const opening = openBrowserPersonLink({ organizationId, ports });
+	(await socketNumber(0)).closeFromCentral(1006);
+	const retried = await socketNumber(1);
+	retried.open();
+	const connection = await opening;
+
+	// Assert
+	expect(connection.kind).toBe('open');
+	expect(mints.map((mint) => mint.init.body)).toEqual(['{}', '{"previousAttempt":"not-opened"}']);
+	expect(retried.protocols).toEqual(['switchboard.v1', 'bearer.second-token']);
+});
+
+it('retries only once: a second link that does not open is not opened', async () => {
+	// Arrange
+	const { ports, mints } = scriptedPorts([minted('first-token'), minted('second-token')]);
+
+	// Act
+	const opening = openBrowserPersonLink({ organizationId, ports });
+	(await socketNumber(0)).closeFromCentral(1006);
+	(await socketNumber(1)).closeFromCentral(1006);
+	const connection = await opening;
+
+	// Assert
+	expect(connection).toEqual({ kind: 'not-opened' });
+	expect(mints).toHaveLength(2);
+	expect(ScriptedWebSocket.constructed).toHaveLength(2);
 });
 
 it('closes its own end normally', async () => {
 	// Arrange
-	vi.stubGlobal('WebSocket', ScriptedWebSocket);
-	const opening = openBrowserPersonLink('wss://sign-in.example.invalid/api/fleet/person-link/x');
-	lastSocket().open();
+	const { ports } = scriptedPorts([minted('t')]);
+	const opening = openBrowserPersonLink({ organizationId, ports });
+	const socket = await socketNumber(0);
+	socket.open();
 	const connection = await opening;
 	if (connection.kind !== 'open') throw new Error('The link did not open');
 
@@ -119,13 +227,15 @@ it('closes its own end normally', async () => {
 	connection.close();
 
 	// Assert
-	expect(lastSocket().closedWith).toEqual([1000]);
+	expect(socket.closedWith).toEqual([1000]);
 });
 
 it('mints version 7, variant 1 identifiers', () => {
 	// Act
-	const minted = mintBrowserUuidV7();
+	const identifier = mintBrowserUuidV7();
 
 	// Assert
-	expect(minted).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+	expect(identifier).toMatch(
+		/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+	);
 });

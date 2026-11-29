@@ -1,5 +1,8 @@
 import { machineRouteGroups } from '#sign-in-test-support/fuzz/machine-route-classification';
-import { personLinkRoutePath } from '#sign-in-test-support/fuzz/request-families/person-link';
+import {
+	personLinkCliMintPath,
+	personLinkWebMintPath,
+} from '#sign-in-test-support/fuzz/request-families/person-link-mint';
 import {
 	documentedAnswersFor,
 	supportedSocialProviders,
@@ -330,17 +333,28 @@ const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 	},
 	...machineRouteGroups,
 	{
-		method: 'GET',
-		paths: [personLinkRoutePath],
-		exposure: ['member', 'owner', 'cli'],
-		requestParts: ['query'],
-		// Labelled like the machine link: central or its binding can return 503 during an outage, which
-		// the fault-free F1 lane rejects. Every other method answers 405 with no effect.
-		documentedAnswers: [101, 401, 403, 405, 429],
+		method: 'POST',
+		paths: [personLinkWebMintPath],
+		exposure: ['member', 'owner'],
+		requestParts: ['json'],
+		// The guard can answer 503 while central is unreachable, which the fault-free F1 lane rejects.
+		// Every other method answers 405 with no effect.
+		documentedAnswers: [200, 400, 401, 403, 405, 415, 429],
 		disclosure:
-			'A member gets a WebSocket to central carrying only a short person-link token. A refusal names no organization fact.',
+			"A member gets a 60-second web person-link token and the URL of central's /ws/web. A refusal names no organization fact.",
 		permittedRefusalEffects: ['none', 'expired-session-cleanup'],
-		evidence: 'person-link-route.ts; person-link-route-edge.ts; person-link.host.e2e.test.ts',
+		evidence: 'person-link-mint-route.ts; person-link-mint-edge.ts; person-link.host.e2e.test.ts',
+	},
+	{
+		method: 'POST',
+		paths: [personLinkCliMintPath],
+		exposure: ['cli'],
+		requestParts: ['json'],
+		documentedAnswers: [200, 400, 401, 403, 405, 415, 429],
+		disclosure:
+			"The owner CLI gets a 60-second CLI person-link token for its own organization and the URL of central's /ws/cli. A refusal names no organization fact.",
+		permittedRefusalEffects: ['none'],
+		evidence: 'person-link-mint-route.ts; person-link-mint-edge.ts; person-link.host.e2e.test.ts',
 	},
 	{
 		method: 'POST',

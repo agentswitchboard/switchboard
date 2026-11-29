@@ -16,6 +16,7 @@ import {
 	signInFleetCli,
 	type FleetCliIo,
 } from '#sign-in-owner-cli/fleet/fleet-credential';
+import { postJsonWithNodeHttp } from '#sign-in-owner-cli/fleet/node-json-post';
 import { openNodePersonLink } from '#sign-in-owner-cli/fleet/person-link-connection';
 import {
 	nodeSecurityCommandRunner,
@@ -68,6 +69,7 @@ export function nodeFleetCliEnvironment(props: {
 	return {
 		io: {
 			fetch: async (input, init) => fetch(input, init),
+			postJson: postJsonWithNodeHttp,
 			openPersonLink: openNodePersonLink,
 			now: () => capabilities.clock.now(),
 			nextId: () => capabilities.ids.nextId(),

@@ -33,7 +33,16 @@ export async function signInPeopleBrowser(props: {
 			callbackURL: new URL('/owner-ready', harness.issuer).toString(),
 		}),
 	});
-	if (!start.ok) throw new Error('People social start refused');
+	if (!start.ok) {
+		// Only the refusal's status, its retry window and its error code: never a body that could carry a credential.
+		const refusal = z
+			.looseObject({ error: z.string().optional(), code: z.string().optional() })
+			.catch({})
+			.parse(await start.json().catch((): null => null));
+		throw new Error(
+			`People social start refused: ${String(start.status)} ${refusal.code ?? refusal.error ?? ''} retry-after=${start.headers.get('retry-after') ?? 'none'}`,
+		);
+	}
 	const location = z.object({ url: z.url() }).parse(await start.json()).url;
 	const callback = harness.providerCallback(
 		provider,

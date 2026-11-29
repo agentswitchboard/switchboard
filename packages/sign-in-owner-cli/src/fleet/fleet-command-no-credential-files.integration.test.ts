@@ -81,7 +81,7 @@ function writeCalls(): readonly string[] {
 	return calls;
 }
 
-/** A stand-in issuer and person link over the CLI's own injected ports; the loopback listener is real. */
+/** A stand-in issuer, mint and central link over the CLI's own injected ports; the loopback listener is real. */
 function fakeServices(): FleetCliIo {
 	let ids = 0;
 	return {
@@ -124,7 +124,18 @@ function fakeServices(): FleetCliIo {
 			}
 			throw new Error(`unexpected fetch to ${url.pathname}`);
 		},
-		// Central answers the create over the person link; no credential crosses it.
+		async postJson(url) {
+			if (new URL(url).pathname !== `/api/fleet/organizations/${organizationId}/ws/cli-token`)
+				throw new Error(`unexpected mint to ${url}`);
+			return {
+				status: 200,
+				body: {
+					token: 'link-token',
+					url: `wss://central.example.invalid/v1/organizations/${organizationId}/ws/cli`,
+				},
+			};
+		},
+		// Central answers the create over the link; only the minted token's subprotocols reach it.
 		async openPersonLink(): Promise<PersonLinkConnection> {
 			const sent: string[] = [];
 			return {

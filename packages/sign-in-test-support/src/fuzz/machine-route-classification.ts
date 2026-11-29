@@ -1,21 +1,8 @@
 import type { ReachableRouteGroup } from '#sign-in-test-support/fuzz/route-classification-types';
 
-export const workerLinkRoutePath = '/api/fleet/link/{organization_id}';
-
-// Transcribed from the machine handlers and permanent host proof.
+// Transcribed from the machine handlers and permanent host proof. A Mac dials central's own link
+// (H1): sign-in serves none.
 export const machineRouteGroups: readonly ReachableRouteGroup[] = [
-	{
-		method: 'GET',
-		paths: [workerLinkRoutePath],
-		exposure: ['machine'],
-		requestParts: ['query'],
-		// Central or the carrier can return 503 during an outage, which the fault-free F1 lane rejects.
-		documentedAnswers: [101, 401, 404, 429],
-		disclosure:
-			'An authorized machine gets its link. A known ended enrollment receives a terminal close.',
-		permittedRefusalEffects: ['none'],
-		evidence: 'worker-machine-link.ts; machine-enrollment-revocation.host.e2e.test.ts',
-	},
 	{
 		method: 'GET',
 		paths: ['/.well-known/fleet-login'],

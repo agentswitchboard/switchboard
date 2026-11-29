@@ -18,7 +18,6 @@ import {
 } from '@agent-collaboration/sign-in-owner-cli';
 import { eq } from 'drizzle-orm';
 import { decodeJwt } from 'jose';
-import type { WebSocket as WorkerWebSocket } from 'miniflare';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -70,12 +69,6 @@ const approvedSchema = z.strictObject({
 	label: z.string(),
 	allowedWorkspaces: z.array(z.uuidv7()),
 });
-const upgradeHeaders = {
-	connection: 'Upgrade',
-	upgrade: 'websocket',
-	'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
-	'sec-websocket-version': '13',
-};
 
 type LinkEvent =
 	| { readonly kind: 'text'; readonly text: string }
@@ -113,22 +106,24 @@ function linkOf(props: {
 	};
 }
 
-/** workerd pairing: the Mac dials sign-in's link route, which carries it to central over CENTRAL_LINK. */
-async function openWorkerdMachineLink(
+/**
+ * The Mac dials central's own `/v1/organizations/{organization}/link` on either pairing (H1: sign-in
+ * carries no link), with its machine token as `Authorization: Bearer` and no Origin. A refused
+ * upgrade's status is not visible to a WebSocket client, so it is reported as 0.
+ */
+async function openCentralMachineLink(
 	joint: JointFixture,
 	organizationId: string,
 	bearer: string,
 ): Promise<MachineLinkAnswer> {
-	const signIn = await joint.harness.miniflare.getWorker('sign-in');
-	const response = await signIn.fetch(
-		new URL(`/api/fleet/link/${organizationId}`, joint.harness.issuer).toString(),
-		{ headers: { ...upgradeHeaders, authorization: `Bearer ${bearer}` } },
-	);
-	const socket: WorkerWebSocket | null = response.webSocket;
-	if (response.status !== 101 || socket === null) {
-		await response.body?.cancel();
-		return { kind: 'refused', status: response.status };
-	}
+	const url = `${joint.publicLink.webSocketOrigin}/v1/organizations/${organizationId}/link`;
+	// Node's WebSocket takes `{ headers }`; the DOM typing names only protocols.
+	const constructed: unknown = Reflect.construct(WebSocket, [
+		url,
+		{ headers: { authorization: `Bearer ${bearer}` } },
+	]);
+	if (!(constructed instanceof WebSocket)) return { kind: 'refused', status: 0 };
+	const socket = constructed;
 	const events: LinkEvent[] = [];
 	const waiters: ((event: LinkEvent) => void)[] = [];
 	const deliver = (event: LinkEvent): void => {
@@ -136,11 +131,17 @@ async function openWorkerdMachineLink(
 		if (waiter === undefined) events.push(event);
 		else waiter(event);
 	};
-	socket.addEventListener('message', (event): void => {
+	socket.addEventListener('message', (event: MessageEvent): void => {
 		if (typeof event.data === 'string') deliver({ kind: 'text', text: event.data });
 	});
-	socket.addEventListener('close', (event): void => deliver({ kind: 'closed', code: event.code }));
-	socket.accept();
+	const opened = await new Promise<boolean>((resolveOpened): void => {
+		socket.addEventListener('open', (): void => resolveOpened(true), { once: true });
+		socket.addEventListener('close', (): void => resolveOpened(false), { once: true });
+	});
+	if (!opened) return { kind: 'refused', status: 0 };
+	socket.addEventListener('close', (event: CloseEvent): void =>
+		deliver({ kind: 'closed', code: event.code }),
+	);
 	return {
 		kind: 'opened',
 		link: linkOf({
@@ -269,11 +270,9 @@ describe.runIf(jointSelected)(
 							refresh_token: refreshToken,
 						}),
 					);
-				// Only workerd central serves a Mac's link to this test: the Tokio launcher listens on its
-				// private sign-in socket alone, which serves the person link but no machine link.
-				const machineLinks = jointHost === 'cloudflare';
+				// Both pairings' central serves the Mac's link on its public routes.
 				const openLink = async (bearer: string): Promise<MachineLinkAnswer> =>
-					openWorkerdMachineLink(joint, organizationId, bearer);
+					openCentralMachineLink(joint, organizationId, bearer);
 
 				// Act + Assert: an enrollment that was approved but never redeemed is not found.
 				expect(await revoke(pending.enrollmentId, declineSecondFactor)).toEqual({
@@ -296,37 +295,33 @@ describe.runIf(jointSelected)(
 				expect(renewed.status).toBe(200);
 				const tokens = machineTokenResponseSchema.parse(await renewed.json());
 				const claims = machineTokenClaimsSchema.parse(decodeJwt(tokens.access_token));
-				if (machineLinks) {
-					const opened = await openLink(tokens.access_token);
-					if (opened.kind !== 'opened')
-						throw new Error(`Machine link refused: ${String(opened.status)}`);
-					link = opened.link;
-					const welcome = welcomeSchema.parse(JSON.parse(await link.nextText()));
-					expect(Date.parse(welcome.effectiveExpiresAt)).toBe(
-						Math.min(claims.exp + machineTokenSkewSeconds, claims.grant_expires_at) * 1000,
-					);
-					link.send('ping');
-					expect(await link.nextText()).toBe('pong');
-				}
+				const opened = await openLink(tokens.access_token);
+				if (opened.kind !== 'opened')
+					throw new Error(`Machine link refused: ${String(opened.status)}`);
+				link = opened.link;
+				const welcome = welcomeSchema.parse(JSON.parse(await link.nextText()));
+				expect(Date.parse(welcome.effectiveExpiresAt)).toBe(
+					Math.min(claims.exp + machineTokenSkewSeconds, claims.grant_expires_at) * 1000,
+				);
+				link.send('ping');
+				expect(await link.nextText()).toBe('pong');
 
 				// Act: the owner confirms the app when central asks, and the CLI's retry revokes.
 				const revoked = await revoke(enrolled.enrollmentId, confirmOwnerApp);
 
 				// Assert: central revoked it and ended the open link; a second revoke finds it ended.
 				expect(revoked).toEqual({ kind: 'answered', answer: { result: 'revoked' } });
-				if (link !== undefined) expect(await link.nextCloseCode()).toBe(revokedLinkCode);
+				expect(await link.nextCloseCode()).toBe(revokedLinkCode);
 				expect(await revoke(enrolled.enrollmentId, confirmOwnerApp)).toEqual({
 					kind: 'answered',
 					answer: { result: 'alreadyEnded' },
 				});
-				if (machineLinks) {
-					const rejoined = await openLink(tokens.access_token);
-					if (rejoined.kind !== 'opened') throw new Error('Expected a terminal machine link');
-					try {
-						expect(await rejoined.link.nextCloseCode()).toBe(revokedLinkCode);
-					} finally {
-						rejoined.link.close();
-					}
+				const rejoined = await openLink(tokens.access_token);
+				if (rejoined.kind !== 'opened') throw new Error('Expected a terminal machine link');
+				try {
+					expect(await rejoined.link.nextCloseCode()).toBe(revokedLinkCode);
+				} finally {
+					rejoined.link.close();
 				}
 
 				// Act + Assert: sign-in's next refresh learns the end from central and disables the client.

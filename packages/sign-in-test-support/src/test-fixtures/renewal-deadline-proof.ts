@@ -6,8 +6,9 @@ type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
 
 /**
  * D7 proof control on either proof host: while a barrier prefix is set, each proof drain, guard
- * run or person-link upgrade holds its renewal send at the `hold` barrier `<prefix>:<organizationId>` and fires
- * its own request-local deadline only once released.
+ * run or person-link mint holds its setup send (a renewal, or a recovery's fresh setup) at the
+ * `hold` barrier `<prefix>:<organizationId>` and fires its own request-local deadline only once
+ * released.
  */
 export async function setRenewalDeadlineBarrier(
 	harness: Harness,
@@ -65,28 +66,4 @@ export async function releaseDeadlineBarrier(
 	expect(
 		(await harness.auth(`/__auth-proof/hold/release?key=${key}`, { method: 'POST' })).status,
 	).toBe(200);
-}
-
-/**
- * WS7 R-retrysignal proof control on the person link: while set, a person-link upgrade's retry
- * (the guard run's second forward) waits at `<prefix>:<organizationId>` and fires the run's
- * deadline once released. Setting it clears earlier observations.
- */
-export async function setRetryDeadlineBarrier(
-	harness: Harness,
-	barrierPrefix: string | null,
-): Promise<void> {
-	const response = await harness.auth('/__auth-proof/retry-deadline', {
-		method: 'POST',
-		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify({ barrierPrefix }),
-	});
-	expect(response.status).toBe(200);
-}
-
-/** Each forward of a person-link upgrade made while the retry barrier was set, and its signal. */
-export async function retrySignalObservations(harness: Harness): Promise<unknown> {
-	const response = await harness.auth('/__auth-proof/retry-signal');
-	expect(response.status).toBe(200);
-	return response.json();
 }

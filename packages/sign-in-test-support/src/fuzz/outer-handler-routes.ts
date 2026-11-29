@@ -22,7 +22,10 @@ function isFuzzHostRoute(pathname: string, method: string): boolean {
 	return isPublicSignInRoute(pathname, method, true);
 }
 
-/** The Worker carrier runs before the sign-in core's HTTP route predicate. */
+/**
+ * Any route the Worker entry answers itself, before the sign-in core's HTTP route predicate: a
+ * call to a link carrier like the retired `forwardWorkerMachineLink` (H1). There is none now.
+ */
 export function discoverWorkerOuterRoutes(): readonly OuterRouteIdentity[] {
 	const root = 'packages/sign-in-host-cloudflare';
 	const config = ts.readConfigFile(`${root}/tsconfig.json`, (path) => ts.sys.readFile(path));

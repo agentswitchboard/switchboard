@@ -28,6 +28,7 @@ async function servedPage(showPeopleLink: boolean): Promise<{
 		operationId,
 		showPeopleLink,
 		crypto: fixedBytesCrypto,
+		centralWebSocketOrigin: 'wss://central.example.invalid',
 	});
 	const page = new DOMParser().parseFromString(await response.clone().text(), 'text/html');
 	return { response, page };
@@ -77,5 +78,15 @@ it('hands the island its state and runs no script but the nonce-gated island boo
 	expect(scripts[0]?.textContent).toContain('mountSignInIslands(document)');
 	expect(page.querySelector('noscript')?.textContent).toBe(
 		"Enable JavaScript to manage this organization's workspaces.",
+	);
+});
+
+it('C3: lets the island connect to itself and central exactly, with no scheme or host wildcard', async () => {
+	// Act
+	const { response } = await servedPage(false);
+
+	// Assert: the whole policy, written out; connect-src names only central's configured origin.
+	expect(response.headers.get('content-security-policy')).toBe(
+		`default-src 'none'; script-src 'nonce-${fixedNonce}'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss://central.example.invalid; frame-src blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
 	);
 });

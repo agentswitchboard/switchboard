@@ -18,13 +18,15 @@ import {
 } from '#sign-in-core/pages/page-document';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
-/** The admin page: its island talks to central over the person link; the server sends no data. */
+/** The admin page: its island dials central's `/ws/web` directly; the server sends no data. */
 export function renderOrganizationAdminPage(props: {
 	readonly organizationId: OrganizationId;
 	readonly organizationName: string;
 	readonly operationId: Uuid7;
 	readonly showPeopleLink: boolean;
 	readonly nonce: PageNonce;
+	/** The one central origin the island's link may connect to (C3). */
+	readonly centralWebSocketOrigin: string;
 }): Response {
 	const peopleLink = props.showPeopleLink ? (
 		<CardDescription>
@@ -61,6 +63,7 @@ export function renderOrganizationAdminPage(props: {
 	const document = pageDocument({
 		title: 'Organization admin',
 		nonce: props.nonce,
+		centralWebSocketOrigin: props.centralWebSocketOrigin,
 		challenge: 'none',
 		scripts: signInPagesIslandScript,
 		children: content,

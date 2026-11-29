@@ -9,7 +9,11 @@ type LimiterProofMode =
 			readonly kind: 'controlled-passkey-window';
 			readonly signInAttempts: AuthWorkerEnv['SIGN_IN_ATTEMPTS'];
 	  }
-	| { readonly kind: 'controlled-window'; readonly authRequests: AuthWorkerEnv['AUTH_REQUESTS'] };
+	| { readonly kind: 'controlled-window'; readonly authRequests: AuthWorkerEnv['AUTH_REQUESTS'] }
+	| {
+			readonly kind: 'controlled-person-link-token-window';
+			readonly personLinkTokens: AuthWorkerEnv['PERSON_LINK_TOKENS'];
+	  };
 let limiterMode: LimiterProofMode = { kind: 'real' };
 
 /** Only service-page counting stands in; other keys keep the supplied real binding. */
@@ -30,7 +34,7 @@ export function createControlledPasskeyBinding(props: {
 function createControlledRequestClassBinding(props: {
 	readonly actualBinding: AuthWorkerEnv['AUTH_REQUESTS'];
 	readonly clock: SignInClock;
-	readonly requestClass: 'service-page' | 'callback-passkey';
+	readonly requestClass: 'service-page' | 'callback-passkey' | 'person-link-token';
 }): AuthWorkerEnv['AUTH_REQUESTS'] {
 	const windows = new Map<string, { readonly expiresAt: number; count: number }>();
 	return {
@@ -74,6 +78,17 @@ export function handleAuthProofLimiterControl(
 		};
 		return Response.json({ kind: 'controlled-window' });
 	}
+	if (pathname === '/__auth-proof/limiter-controlled-person-link-token-window') {
+		limiterMode = {
+			kind: 'controlled-person-link-token-window',
+			personLinkTokens: createControlledRequestClassBinding({
+				actualBinding: bindings.PERSON_LINK_TOKENS,
+				clock,
+				requestClass: 'person-link-token',
+			}),
+		};
+		return Response.json({ kind: 'controlled-person-link-token-window' });
+	}
 	if (pathname === '/__auth-proof/limiter-controlled-passkey-window') {
 		limiterMode = {
 			kind: 'controlled-passkey-window',
@@ -97,13 +112,20 @@ export function authProofRateLimitBindings(bindings: AuthWorkerEnv): AuthWorkerE
 			return { ...bindings, AUTH_REQUESTS: limiterMode.authRequests };
 		case 'controlled-passkey-window':
 			return { ...bindings, SIGN_IN_ATTEMPTS: limiterMode.signInAttempts };
+		case 'controlled-person-link-token-window':
+			return { ...bindings, PERSON_LINK_TOKENS: limiterMode.personLinkTokens };
 		case 'unavailable': {
 			const rejectingBinding = {
 				async limit(): Promise<never> {
 					throw new Error('Injected binding rejection');
 				},
 			};
-			return { ...bindings, SIGN_IN_ATTEMPTS: rejectingBinding, AUTH_REQUESTS: rejectingBinding };
+			return {
+				...bindings,
+				SIGN_IN_ATTEMPTS: rejectingBinding,
+				AUTH_REQUESTS: rejectingBinding,
+				PERSON_LINK_TOKENS: rejectingBinding,
+			};
 		}
 		default:
 			return limiterMode satisfies never;

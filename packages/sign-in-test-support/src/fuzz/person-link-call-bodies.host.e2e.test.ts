@@ -1,12 +1,9 @@
 import {
 	decodePersonLinkReply,
-	personLinkPathPrefix,
-	signPersonLinkUpgradeProof,
 	type PersonLinkSocketEvent,
 } from '@agent-collaboration/sign-in-core';
 import {
 	createMemoryProofKeyStore,
-	openNodePersonLink,
 	signInFleetCli,
 	type FleetCliSession,
 } from '@agent-collaboration/sign-in-owner-cli';
@@ -15,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { useCentralProcessTeardown } from '#sign-in-test-support/test-fixtures/b2e/central-control-process';
 import { jointSelected } from '#sign-in-test-support/test-fixtures/b2e/joint-selection';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
+import { openDirectPersonLink } from '#sign-in-test-support/test-fixtures/direct-person-link';
 import {
 	setupJointFleetCli,
 	type JointFleetFixture,
@@ -37,31 +35,19 @@ type CentralDisposition =
 	| { readonly kind: 'closed'; readonly code: number }
 	| { readonly kind: 'protocol-violation'; readonly detail: string };
 
-/** One fresh person link for the CLI session, through the selected host to real central. */
+/** One fresh person link for the CLI session: minted by the selected host, dialled to real central. */
 async function sendOnFreshLink(props: {
 	readonly fixture: JointFleetFixture;
 	readonly session: FleetCliSession;
 	readonly variant: PersonLinkBodyVariant;
 }): Promise<CentralDisposition> {
 	const { fixture, session, variant } = props;
-	const route = new URL(
-		`${personLinkPathPrefix}${fixture.target.organizationId}`,
-		fixture.target.issuer,
-	);
-	const link = new URL(route);
-	link.protocol = 'ws:';
-	const connection = await openNodePersonLink({
-		url: link.toString(),
-		headers: {
-			authorization: `DPoP ${session.accessToken}`,
-			dpop: await signPersonLinkUpgradeProof(webSignInCrypto, {
-				key: session.key,
-				htu: route.toString(),
-				jti: fixture.io.nextId(),
-				issuedAtSeconds: Math.floor(fixture.io.now() / 1000),
-				accessToken: session.accessToken,
-			}),
-		},
+	const { link: connection } = await openDirectPersonLink({
+		issuer: fixture.target.issuer,
+		organizationId: fixture.target.organizationId,
+		credential: { kind: 'cli', session },
+		nowMilliseconds: fixture.io.now,
+		nextId: fixture.io.nextId,
 	});
 	if (connection.kind !== 'open') throw new Error('The person link did not open');
 	try {

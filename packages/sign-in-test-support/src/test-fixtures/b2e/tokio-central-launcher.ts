@@ -11,7 +11,8 @@ import {
  * Real Tokio central with the sign-in link, from central's test-only launcher (codex-router
  * `crates/codex-router-debug-hosts/src/bin/central_sign_in_launcher.rs`, feature
  * `signin-test-support`). It speaks the shared control protocol; SIGTERM shuts it down and
- * removes the link socket.
+ * removes the link socket. Sign-in reaches only the private socket; people and machines dial
+ * `/ws/web`, `/ws/cli` and `/link` on its loopback TCP `linkOrigin`.
  */
 export interface TokioCentralSettings {
 	readonly launcherPath: string;
@@ -22,11 +23,11 @@ export interface TokioCentralSettings {
 	readonly adminAudience: string;
 	/** The audience of machine access tokens; the launcher requires it. */
 	readonly machineAudience: string;
-	/**
-	 * The audience of sign-in's person-link tokens. The launcher requires it and serves
-	 * `/v1/organizations/{organization}/person-link` on the same private socket.
-	 */
-	readonly personLinkAudience: string;
+	/** The audiences of sign-in's web and CLI person-link tokens, for `/ws/web` and `/ws/cli`. */
+	readonly webLinkAudience: string;
+	readonly cliLinkAudience: string;
+	/** The one browser origin `/ws/web` admits: sign-in's own. */
+	readonly allowedWebOrigin: string;
 	readonly publicOrigin: string;
 	readonly jwksUrl: string;
 	readonly serviceId: string;
@@ -36,11 +37,19 @@ export interface TokioCentralSettings {
 	readonly fixedTimeMs: number;
 }
 
-const readinessSchema = z.strictObject({ baseUrl: z.url(), socket: z.string().min(1) });
+const readinessSchema = z.strictObject({
+	baseUrl: z.url(),
+	socket: z.string().min(1),
+	linkOrigin: z.url().refine((origin) => new URL(origin).hostname === '127.0.0.1', {
+		message: 'central public routes must bind loopback',
+	}),
+});
 
 export interface TokioCentral {
 	readonly baseUrl: string;
 	readonly socket: string;
+	/** `http://127.0.0.1:<port>`: central's public `/ws/web`, `/ws/cli` and `/link`. */
+	readonly linkOrigin: string;
 	readonly setTime: (milliseconds: number) => Promise<CentralAnswer>;
 	readonly observe: (organization: string) => Promise<CentralAnswer>;
 	readonly diagnostics: readonly string[];
@@ -59,7 +68,9 @@ export async function startTokioCentral(settings: TokioCentralSettings): Promise
 			['--audience', settings.audience],
 			['--admin-audience', settings.adminAudience],
 			['--machine-audience', settings.machineAudience],
-			['--person-link-audience', settings.personLinkAudience],
+			['--web-link-audience', settings.webLinkAudience],
+			['--cli-link-audience', settings.cliLinkAudience],
+			['--allowed-web-origin', settings.allowedWebOrigin],
 			['--public-origin', settings.publicOrigin],
 			['--jwks-url', settings.jwksUrl],
 			['--service-id', settings.serviceId],
@@ -77,6 +88,7 @@ export async function startTokioCentral(settings: TokioCentralSettings): Promise
 	return {
 		baseUrl: central.readiness.baseUrl,
 		socket: central.readiness.socket,
+		linkOrigin: central.readiness.linkOrigin,
 		setTime: central.setTime,
 		observe: central.observe,
 		diagnostics: central.diagnostics,

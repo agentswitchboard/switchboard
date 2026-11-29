@@ -1,14 +1,17 @@
 import type { LinkFaultControl } from '#sign-in-test-support/test-fixtures/b2e/link-fault-proxy';
+import type { PublicLinkProxy } from '#sign-in-test-support/test-fixtures/b2e/public-link-proxy';
 import type { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
 
 type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
 
-/** Central's never-dialled public origin: it only forms `htu` and the two audiences. */
+/** Central's never-dialled CENTRAL_PUBLIC_ORIGIN: it only forms `htu` and the stamp audiences. */
 export const jointCentralPublicOrigin = 'https://central.example.invalid';
 
 /**
  * One B2e pairing: accepted sign-in on one host against real central on its matching runtime,
- * joined only by the link fault seam. The journey cases see this and nothing host-specific.
+ * joined only by the private link fault seam. Clients reach central's public routes through the
+ * public link proxy, whose origin sign-in's mints answer. The journey cases see this and nothing
+ * host-specific.
  */
 export interface JointFixture {
 	/** Which pairing ran, for the receipt. */
@@ -16,7 +19,12 @@ export interface JointFixture {
 	readonly harness: Harness;
 	readonly link: Pick<
 		LinkFaultControl,
-		'events' | 'personLinks' | 'holdPersonLink' | 'holdNext' | 'dropReplyOfNext' | 'captureReplies'
+		'events' | 'holdNext' | 'dropReplyOfNext' | 'captureReplies'
+	>;
+	/** Central's public `/ws/web`, `/ws/cli` and `/link`, as clients dial them. */
+	readonly publicLink: Pick<
+		PublicLinkProxy,
+		'webSocketOrigin' | 'httpOrigin' | 'passages' | 'holdNext'
 	>;
 	readonly serviceId: string;
 	/** Central's read-only, one-transaction observation of one organization, unparsed. */

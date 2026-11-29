@@ -162,10 +162,9 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 			),
 		);
 		expect(discovery.client_id).toBe(routerClientId);
+		// H1: both hosts send a Mac to central's own link; sign-in serves none.
 		expect(discovery.link_url).toBe(
-			harness.signInHost === 'cloudflare'
-				? `https://${new URL(harness.issuer).host}/api/fleet/link/{organization_id}`
-				: 'https://central.example.invalid/v1/organizations/{organization_id}/link',
+			'https://central.example.invalid/v1/organizations/{organization_id}/link',
 		);
 		function pollDevice(issuedDeviceCode: string): Promise<Response> {
 			return harness.auth(

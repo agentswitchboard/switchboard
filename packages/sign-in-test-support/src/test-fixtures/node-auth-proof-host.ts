@@ -4,6 +4,7 @@ import { Writable } from 'node:stream';
 import {
 	createSignInStore,
 	epochMillisecondsSchema,
+	matchPersonLinkTokenPath,
 	type SignInClock,
 	type SignInDatabase,
 	type SignInObservation,
@@ -13,7 +14,6 @@ import {
 import {
 	createSignInHttpHandler,
 	createSignInManagementBinding,
-	type PersonLinkForwarder,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import {
@@ -33,7 +33,8 @@ import { handleConfiguredAuthProofTokenRequest } from '#sign-in-test-support/tes
 import {
 	createDeferredWorkTracker,
 	handleAuthorizationDrainProof,
-	withProofPersonLinkDeadlines,
+	proofPersonLinkMintDeadlinesActive,
+	withProofRenewalDeadline,
 } from '#sign-in-test-support/test-fixtures/authorization-drain-proof';
 import { handleAuthorizationFenceProof } from '#sign-in-test-support/test-fixtures/authorization-fence-proof';
 import { captchaObservationDrainPath } from '#sign-in-test-support/test-fixtures/captcha-observation-control';
@@ -563,19 +564,16 @@ export async function startNodeAuthProofHost(props: {
 				}
 			}
 		}
+		// D7 and R-retrysignal on the mint: while a barrier is set, a mint runs the production
+		// handler with the proof's deadline source and its held setup.
+		if (proofPersonLinkMintDeadlinesActive() && matchPersonLinkTokenPath(pathname) !== null)
+			return createSignInHttpHandler(
+				withProofRenewalDeadline(configuration, async (key, event) => {
+					await barrier('hold', 'arrive', key, event);
+				}),
+				{ deferAfterResponse },
+			)(request);
 		return createSignInHttpHandler(configuration, { deferAfterResponse })(request);
-	}
-	function personLinkUpgrade(request: Request, forward: PersonLinkForwarder): Promise<Response> {
-		const proof = withProofPersonLinkDeadlines({
-			production: configuration,
-			arriveAtBarrier: async (key, event) => {
-				await barrier('hold', 'arrive', key, event);
-			},
-			forward,
-		});
-		return createSignInHttpHandler(proof.configuration, { deferAfterResponse })(request, {
-			forwardPersonLink: proof.forward,
-		});
 	}
 	// Mirrors the production host: after-response drain hints are owned and awaited on close.
 	const deferredWork = createDeferredWorkTracker();
@@ -587,14 +585,12 @@ export async function startNodeAuthProofHost(props: {
 		port: 0,
 		issuer: props.issuer,
 		clientAddress: settings.clientAddress,
-		centralSocketPath: settings.centralSocketPath,
 		logging,
-		handle: async (request, edge) =>
-			// A person-link upgrade is carried by the harness edge as raw bytes, outside its HTTP
-			// receipt ledger: it runs the production handler with the listener's own forwarder, under
-			// the proof's deadline source while a D7 or R-retrysignal barrier is set.
-			edge?.forwardPersonLink !== undefined
-				? personLinkUpgrade(request, edge.forwardPersonLink)
+		handle: async (request) =>
+			// An upgrade is carried by the harness edge as raw bytes, outside its HTTP receipt ledger:
+			// it names no invocation, and the production handler answers it as an ordinary request.
+			request.headers.has('upgrade') && !request.headers.has('x-auth-proof-invocation')
+				? handle(request)
 				: withNodeProviderNetwork(
 						props.provider,
 						async () => {

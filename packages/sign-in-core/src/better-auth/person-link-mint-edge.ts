@@ -10,54 +10,65 @@ import { z } from 'zod';
 import { fleetPermissionsForRole } from '#sign-in-core/better-auth/fleet-permission-policy';
 import type { SignInProvider } from '#sign-in-core/better-auth/provider-configuration';
 import { personSessionPorts } from '#sign-in-core/better-auth/store-result-adapters';
-import { centralLinkUpgradeRequest } from '#sign-in-core/central-link/central-link-upgrade';
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import { personFleetTokenClaimsSchema } from '#sign-in-core/contracts/person-fleet-token';
+import {
+	centralPersonLinkUrl,
+	personLinkTokenAnswerSchema,
+	type PersonLinkTokenAnswer,
+} from '#sign-in-core/contracts/person-link-mint';
+import type { PersonLinkClient } from '#sign-in-core/contracts/person-link-token';
 import { uuid7Schema, type SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
 import type { RunOrganizationFleetCall } from '#sign-in-core/organizations/organization-fleet-call';
-import { forwardGuardedPersonLink } from '#sign-in-core/person-link/person-link-guarded-forward';
+import { mintGuardedPersonLink } from '#sign-in-core/person-link/person-link-guarded-mint';
 import {
-	decidePersonLinkRoute,
-	personLinkRefusal,
-	type PersonLinkAuthentication,
+	decidePersonLinkMint,
+	type PersonLinkBrowserAuthentication,
 	type PersonLinkCliAuthentication,
-	type PersonLinkRefusal,
-} from '#sign-in-core/person-link/person-link-route';
+	type PersonLinkMintRefusal,
+} from '#sign-in-core/person-link/person-link-mint-route';
 import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
-
-/**
- * The host's hop to central's link: CENTRAL_LINK on Cloudflare, central's socket on Node. It is
- * given the upgrade sign-in built and returns central's answer, which goes back unchanged.
- */
-export type PersonLinkForwarder = (upstream: Request) => Promise<Response>;
 
 const publishedJwksSchema = z.object({ keys: z.array(z.looseObject({ kty: z.string() })) });
 
+/** Every mint answer, refusal or token, is private to its caller and never sniffed or shared. */
+const personLinkMintHeaders = {
+	'cache-control': 'no-store',
+	'x-content-type-options': 'nosniff',
+} as const;
+
 /**
- * The host edge of C8 part B: wires the decision's ports to Better Auth and the store, turns a
- * refusal into a Response, and forwards an accepted upgrade with only the person-link token.
+ * The host edge of a person-link mint: wires the decision's ports to Better Auth and the store,
+ * runs the organization's guard, signs, and answers the token with central's own route for the
+ * surface. Sign-in never opens, forwards or reads a WebSocket.
  */
-export async function respondToPersonLink(props: {
+export async function respondToPersonLinkMint(props: {
 	readonly request: Request;
+	readonly client: PersonLinkClient;
+	readonly organizationSegment: string;
 	readonly configuration: SignInConfiguration;
 	readonly platform: Pick<SignInPlatform, 'clock' | 'ids'>;
 	readonly store: Pick<SignInStore, 'persons' | 'authorizations'>;
 	readonly provider: SignInProvider;
-	readonly forward: PersonLinkForwarder | undefined;
-	/** The organization's fleet-call guard run, which every accepted upgrade goes through. */
+	/** The organization's fleet-call guard run, which every authorized mint goes through. */
 	readonly runFleetCall: RunOrganizationFleetCall;
 }): Promise<Response> {
 	const { request, configuration, platform } = props;
-	const pathname = new URL(request.url).pathname;
 	const persons = personSessionPorts(props.store.persons);
-	const outcome = await decidePersonLinkRoute({
-		request: { method: request.method, pathname, headers: request.headers },
+	const decision = await decidePersonLinkMint({
+		request: {
+			method: request.method,
+			client: props.client,
+			organizationSegment: props.organizationSegment,
+			headers: request.headers,
+			body: request.method === 'POST' ? await readJsonBody(request) : undefined,
+		},
 		configuration,
 		ports: {
 			clock: platform.clock,
 			ids: platform.ids,
 			permissionsForRole: fleetPermissionsForRole,
-			async authenticateBrowserSession(): Promise<PersonLinkAuthentication> {
+			async authenticateBrowserSession(): Promise<PersonLinkBrowserAuthentication> {
 				try {
 					const current = await props.provider.api.getSession({
 						headers: request.headers,
@@ -84,7 +95,7 @@ export async function respondToPersonLink(props: {
 				accessToken,
 				proof,
 			}): Promise<PersonLinkCliAuthentication> {
-				// The token is the person-fleet token sign-in issued: its signature against this
+				// The token is the person-fleet token sign-in issued: its EdDSA signature against this
 				// deployment's own JWKS, its issuer, the admin audience and its closed profile.
 				let claims;
 				try {
@@ -96,6 +107,8 @@ export async function respondToPersonLink(props: {
 								issuer: configuration.issuer,
 								audience: configuration.centralAdminAudience,
 								typ: 'at+jwt',
+								// H2: sign-in signs only Ed25519; no other algorithm is ever accepted.
+								algorithms: ['EdDSA'],
 								currentDate: new Date(platform.clock.now()),
 							},
 						}),
@@ -104,14 +117,14 @@ export async function respondToPersonLink(props: {
 					return { kind: 'refused' };
 				}
 				if (!claims.success) return { kind: 'refused' };
-				// The proof is Better Auth's own DPoP check, as the token endpoint runs it: this
-				// upgrade's method and URL, the token's hash and key, and a stored one-time `jti`.
+				// The proof is Better Auth's own DPoP check, as the token endpoint runs it: this POST
+				// and this route's exact URL, the token's hash and key, and a stored one-time `jti`.
 				try {
 					const context = await props.provider.$context;
 					await verifyDpopProof({
 						proofJwt: proof,
-						method: 'GET',
-						url: new URL(pathname, configuration.issuer).toString(),
+						method: 'POST',
+						url: new URL(new URL(request.url).pathname, configuration.issuer).toString(),
 						accessToken,
 						expectedJkt: claims.data.cnf.jkt,
 						requireAth: true,
@@ -125,7 +138,7 @@ export async function respondToPersonLink(props: {
 				}
 				const personId = personIdSchema.safeParse(claims.data.sub);
 				const sessionId = uuid7Schema.safeParse(claims.data.sid);
-				// The token's signed organization travels with the caller: the route opens no other.
+				// The token's signed organization travels with the caller: the route mints for no other.
 				return personId.success && sessionId.success
 					? {
 							kind: 'authenticated',
@@ -143,12 +156,8 @@ export async function respondToPersonLink(props: {
 			},
 		},
 	});
-	if (outcome.kind === 'refuse') return personLinkRefusalResponse(outcome);
-	const forward = props.forward;
-	if (forward === undefined)
-		return personLinkRefusalResponse(personLinkRefusal(503, 'central-link-unavailable'));
-	const result = await forwardGuardedPersonLink({
-		decision: outcome,
+	const result = await mintGuardedPersonLink({
+		decision,
 		runFleetCall: props.runFleetCall,
 		async signToken(claims) {
 			try {
@@ -158,18 +167,26 @@ export async function respondToPersonLink(props: {
 				return { kind: 'unavailable' };
 			}
 		},
-		forward: async ({ token, signal }) =>
-			forward(
-				centralLinkUpgradeRequest({
-					principal: 'person',
-					organizationId: outcome.organizationId,
-					authorization: `Bearer ${token}`,
-					handshake: request.headers,
-					signal,
-				}),
-			),
 	});
-	return result.kind === 'forwarded' ? result.response : personLinkRefusalResponse(result);
+	if (result.kind === 'refuse') return personLinkMintRefusalResponse(result);
+	const answer: PersonLinkTokenAnswer = personLinkTokenAnswerSchema.parse({
+		token: result.token,
+		url: centralPersonLinkUrl({
+			centralWebSocketOrigin: configuration.centralWebSocketOrigin,
+			organizationId: result.organizationId,
+			client: props.client,
+		}),
+	});
+	return Response.json(answer, { status: 200, headers: personLinkMintHeaders });
+}
+
+/** The body as JSON, or `undefined` when it is not JSON; the decision refuses either way. */
+async function readJsonBody(request: Request): Promise<unknown> {
+	try {
+		return z.json().parse(JSON.parse(await request.text()));
+	} catch {
+		return undefined;
+	}
 }
 
 /**
@@ -194,14 +211,14 @@ function replayStoreCoveringLastAcceptedSecond(store: DpopReplayStore): DpopRepl
 	};
 }
 
-function personLinkRefusalResponse(refusal: PersonLinkRefusal): Response {
+function personLinkMintRefusalResponse(refusal: PersonLinkMintRefusal): Response {
 	return Response.json(
 		{ error: refusal.reason },
 		{
 			status: refusal.status,
 			headers: {
-				'cache-control': 'no-store',
-				...(refusal.status === 405 ? { allow: 'GET' } : {}),
+				...personLinkMintHeaders,
+				...(refusal.status === 405 ? { allow: 'POST' } : {}),
 			},
 		},
 	);

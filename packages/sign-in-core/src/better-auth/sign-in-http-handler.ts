@@ -20,10 +20,7 @@ import {
 import { readNativeOrganizationSessionView } from '#sign-in-core/better-auth/organization-read-session';
 import { bootstrapOwnerClient } from '#sign-in-core/better-auth/owner-client-bootstrap';
 import { completePasskeySignIn } from '#sign-in-core/better-auth/passkey-sign-in-completion';
-import {
-	respondToPersonLink,
-	type PersonLinkForwarder,
-} from '#sign-in-core/better-auth/person-link-route-edge';
+import { respondToPersonLinkMint } from '#sign-in-core/better-auth/person-link-mint-edge';
 import {
 	createSignInProvider,
 	type SignInProviderProps,
@@ -45,6 +42,7 @@ import {
 	requireStoredValue,
 } from '#sign-in-core/better-auth/store-result-adapters';
 import type { PersonTokenHeader_Deserialize } from '#sign-in-core/central-link/generated/central-sign-in.gen';
+import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import { isSignedInNavigationPath } from '#sign-in-core/contracts/sign-in-navigation';
 import { parseDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import { guardMachineLoginDecisions } from '#sign-in-core/machine-login/fleet-guarded-machine-decisions';
@@ -53,7 +51,6 @@ import { fleetLoginDiscoveryResponseSchema } from '#sign-in-core/machine-login/m
 import { runAuthorizationRevisionDrain } from '#sign-in-core/organizations/authorization-revision-drainer';
 import type { OrganizationFleetState } from '#sign-in-core/organizations/organization-provisioning';
 import { pageAssetResponse } from '#sign-in-core/pages/page-document';
-import { personLinkPathPrefix } from '#sign-in-core/person-link/person-link-route';
 import {
 	admitSignInRequest,
 	providerLimitedResponse,
@@ -80,15 +77,10 @@ export interface SignInHttpHandlerOptions {
 	readonly deferAfterResponse?: (work: Promise<unknown>) => void;
 }
 
-/** What the host gives one request at its edge: the hop a person's link upgrade takes to central. */
-export interface SignInRequestEdge {
-	readonly forwardPersonLink?: PersonLinkForwarder;
-}
-
 export function createSignInHttpHandler(
 	configurationInput: SignInHttpConfiguration,
 	options: SignInHttpHandlerOptions = {},
-): (request: Request, edge?: SignInRequestEdge) => Promise<Response> {
+): (request: Request) => Promise<Response> {
 	const decisions = configurationInput.machineLoginDecisions;
 	const runFleetCall = createOrganizationFleetCallRunner(configurationInput);
 	const configuration: SignInHttpConfiguration = {
@@ -100,12 +92,12 @@ export function createSignInHttpHandler(
 				}),
 	};
 	const machineLogin = configuration.configuration.machineLogin;
-	return async (incomingRequest: Request, edge: SignInRequestEdge = {}): Promise<Response> => {
+	return async (incomingRequest: Request): Promise<Response> => {
 		const asset = pageAssetResponse(incomingRequest);
 		if (asset !== null) return asset;
 		const state = createProviderRequestState();
 		try {
-			return await respondToSignInRequest(incomingRequest, state, edge);
+			return await respondToSignInRequest(incomingRequest, state);
 		} finally {
 			// r3 section 5: a committed fence change hints a bounded drain once the response is ready;
 			// the periodic drain recovers a lost hint.
@@ -119,7 +111,8 @@ export function createSignInHttpHandler(
 		}
 	};
 	/**
-	 * B2's admin page. It holds no token; its island calls central over the person link.
+	 * B2's admin page. It holds no token; its island mints a web person-link token per link and
+	 * dials central's `/ws/web` directly.
 	 */
 	async function respondToOrganizationAdmin(
 		request: Request,
@@ -188,12 +181,12 @@ export function createSignInHttpHandler(
 			operationId: configuration.platform.ids.nextId(),
 			showPeopleLink,
 			crypto: configuration.platform.crypto,
+			centralWebSocketOrigin: configuration.configuration.centralWebSocketOrigin,
 		});
 	}
 	async function respondToSignInRequest(
 		incomingRequest: Request,
 		state: ProviderRequestState,
-		edge: SignInRequestEdge = {},
 	): Promise<Response> {
 		const persons = personSessionPorts(configuration.store.persons);
 		let passkeyAuditPending = false;
@@ -231,9 +224,12 @@ export function createSignInHttpHandler(
 				});
 			}
 			passkeyAuditPending = url.pathname === '/api/auth/passkey/verify-authentication';
-			if (url.pathname.startsWith(personLinkPathPrefix))
-				return await respondToPersonLink({
+			const personLinkMint = matchPersonLinkTokenPath(url.pathname);
+			if (personLinkMint?.kind === 'mint')
+				return await respondToPersonLinkMint({
 					request,
+					client: personLinkMint.client,
+					organizationSegment: personLinkMint.organizationSegment,
 					configuration: configuration.configuration,
 					platform: configuration.platform,
 					store: configuration.store,
@@ -242,7 +238,6 @@ export function createSignInHttpHandler(
 						requestState: state,
 						authority: { kind: 'public' },
 					}),
-					forward: edge.forwardPersonLink,
 					runFleetCall,
 				});
 			if (url.pathname === organizationAdminPagePath)

@@ -15,6 +15,10 @@ import {
 	type LinkFaultProxy,
 } from '#sign-in-test-support/test-fixtures/b2e/link-fault-proxy';
 import {
+	startPublicLinkProxy,
+	type PublicLinkProxy,
+} from '#sign-in-test-support/test-fixtures/b2e/public-link-proxy';
+import {
 	startTokioCentral,
 	type TokioCentral,
 } from '#sign-in-test-support/test-fixtures/b2e/tokio-central-launcher';
@@ -23,7 +27,8 @@ import {
 	controlledSignInIds,
 } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import {
-	personLinkAudienceFor,
+	centralCliLinkAudienceFor,
+	centralWebLinkAudienceFor,
 	startLocalAuthHarness,
 } from '#sign-in-test-support/test-fixtures/local-auth-harness';
 import type { NodeCapabilityRecordingOption } from '#sign-in-test-support/test-fixtures/node-auth-proof-host';
@@ -41,9 +46,8 @@ export interface JointNodeFixture extends JointFixture {
 /**
  * Node sign-in against real Tokio central over the real 0600 link socket (B2e pairing 1).
  * The only hop between them is the test-only fault proxy, which passes bytes unchanged unless
- * a case arms a hold or a dropped reply. Sign-in's listener forwards each person-link upgrade to
- * the same socket (its `centralSocketPath`); the proxy pipes that upgrade's raw bytes through to
- * central's private socket, which serves the person link there too.
+ * a case arms a hold or a dropped reply. Clients dial central's own public routes on its loopback
+ * `linkOrigin` through the public link proxy; sign-in only mints their tokens.
  */
 export async function startJointNode(props: {
 	readonly artifactsDirectory: string;
@@ -63,7 +67,14 @@ export async function startJointNode(props: {
 	let jointTimeMs: number = controlledSignInClock.now();
 	let launch: ((root: string, fixedTimeMs: number) => Promise<TokioCentral>) | undefined;
 	let link: LinkFaultProxy | undefined;
+	const publicLink: PublicLinkProxy = await startPublicLinkProxy({
+		upstream: () => {
+			if (central === undefined) throw new Error('The joint central is not running');
+			return { origin: new URL(central.linkOrigin), pathPrefix: '' };
+		},
+	});
 	const harness = await startLocalAuthHarness({
+		centralWebSocketOrigin: publicLink.webSocketOrigin,
 		turnstileSecret: 'published-test',
 		authenticatorClock: {
 			now: () => epochMillisecondsSchema.parse(props.authenticatorClock.now()),
@@ -82,7 +93,9 @@ export async function startJointNode(props: {
 					audience: `${jointCentralPublicOrigin}/identity`,
 					adminAudience: `${jointCentralPublicOrigin}/admin`,
 					machineAudience: `${jointCentralPublicOrigin}/machine`,
-					personLinkAudience: personLinkAudienceFor(issuer),
+					webLinkAudience: centralWebLinkAudienceFor(issuer),
+					cliLinkAudience: centralCliLinkAudienceFor(issuer),
+					allowedWebOrigin: new URL(issuer).origin,
 					publicOrigin: jointCentralPublicOrigin,
 					jwksUrl: `${issuer}/api/auth/jwks`,
 					serviceId,
@@ -108,12 +121,16 @@ export async function startJointNode(props: {
 			return {
 				socketPath: link.socketPath,
 				async close(): Promise<void> {
+					await publicLink.close();
 					await link?.close();
 					const exitCode = await central?.close();
 					if (exitCode !== 0) throw new Error(`Central launcher exited ${String(exitCode)}`);
 				},
 			};
 		},
+	}).catch(async (error: unknown) => {
+		await publicLink.close();
+		throw error;
 	});
 	if (central === undefined || link === undefined) {
 		await harness.close();
@@ -131,6 +148,7 @@ export async function startJointNode(props: {
 			return current();
 		},
 		link: started.link,
+		publicLink,
 		serviceId,
 		async restartCentralEmpty(): Promise<void> {
 			const exitCode = await current().close();

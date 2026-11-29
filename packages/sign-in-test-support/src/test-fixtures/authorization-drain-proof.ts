@@ -1,7 +1,6 @@
 import { runAuthorizationRevisionDrain } from '@agent-collaboration/sign-in-core';
 import {
 	createOrganizationFleetCallGuard,
-	type PersonLinkForwarder,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { z } from 'zod';
@@ -26,76 +25,14 @@ const synchronizationScopeSchema = z.discriminatedUnion('kind', [
  * guard's deadline race can end the wait. Plain data, so it may cross requests.
  */
 let renewalDeadlineBarrier: string | null = null;
-/**
- * WS7 R-retrysignal proof mode, on the person link. With this prefix set, a person-link upgrade's
- * forwarder is the host's own over an observing wrapper: the first forward passes through; the
- * second (the guard run's retry after a recovery) goes out to the link, then waits at the `hold`
- * barrier `<prefix>:<organizationId>` and fires the run's deadline once released. Each forward's
- * signal state is kept as plain data, readable across requests.
- */
-let retryDeadlineBarrier: string | null = null;
-const retryTransportObservations: {
-	readonly first: string;
-	readonly retry: string;
-	readonly samePath: boolean;
-}[] = [];
-
-/** Whether a person-link upgrade must run under the proof's own deadline source now. */
-export function proofPersonLinkDeadlinesActive(): boolean {
-	return renewalDeadlineBarrier !== null || retryDeadlineBarrier !== null;
-}
-
-function signalState(signal: AbortSignal): string {
-	if (!signal.aborted) return 'not-aborted';
-	const reason: unknown = signal.reason;
-	return `aborted:${reason instanceof Error ? reason.name : 'unnamed'}`;
-}
-
-function linkOrganizationId(upstream: Request): string {
-	return /\/v1\/organizations\/([^/]+)\//u.exec(new URL(upstream.url).pathname)?.[1] ?? '';
-}
 
 /**
- * One person-link upgrade under the proof's deadline modes: the production configuration with a
- * request-local deadline source (and the D7 renewal barrier, if set), and the host's forwarder
- * (observed, with its retry held at the R-retrysignal barrier, if set). Without either mode both
- * are returned unchanged.
+ * Whether a person-link mint must run under the proof's own deadline source now. A mint's guard
+ * run (its renewal, or after an unopened link the recovery's fresh setup) then waits at the
+ * barrier, so the run's D7 deadline ends it (R-retrysignal on the mint).
  */
-export function withProofPersonLinkDeadlines(props: {
-	readonly production: SignInHttpConfiguration;
-	readonly arriveAtBarrier: (key: string, event: unknown) => Promise<void>;
-	readonly forward: PersonLinkForwarder;
-}): { readonly configuration: SignInHttpConfiguration; readonly forward: PersonLinkForwarder } {
-	const retryPrefix = retryDeadlineBarrier;
-	if (!proofPersonLinkDeadlinesActive())
-		return { configuration: props.production, forward: props.forward };
-	const deadlines = createManualDeadlines();
-	const configuration = withProofDeadlines(props.production, props.arriveAtBarrier, deadlines);
-	if (retryPrefix === null) return { configuration, forward: props.forward };
-	let first: Request | null = null;
-	return {
-		configuration,
-		async forward(upstream): Promise<Response> {
-			if (first === null) {
-				first = upstream;
-				return props.forward(upstream);
-			}
-			const firstSent = first;
-			const reply = props.forward(upstream);
-			// The retry's own outcome is the run's to read; an abort here must not go unhandled.
-			reply.catch((): void => undefined);
-			await props.arriveAtBarrier(`${retryPrefix}:${linkOrganizationId(upstream)}`, {
-				point: 'retry-in-flight',
-			});
-			deadlines.fire();
-			retryTransportObservations.push({
-				first: signalState(firstSent.signal),
-				retry: signalState(upstream.signal),
-				samePath: new URL(firstSent.url).pathname === new URL(upstream.url).pathname,
-			});
-			return reply;
-		},
-	};
+export function proofPersonLinkMintDeadlinesActive(): boolean {
+	return renewalDeadlineBarrier !== null;
 }
 
 /**
@@ -158,15 +95,6 @@ export async function handleAuthorizationDrainProof(
 			.parse(await request.json()).barrierPrefix;
 		return Response.json({ barrierPrefix: renewalDeadlineBarrier });
 	}
-	if (pathname === '/__auth-proof/retry-deadline' && request.method === 'POST') {
-		retryDeadlineBarrier = z
-			.strictObject({ barrierPrefix: z.string().min(1).nullable() })
-			.parse(await request.json()).barrierPrefix;
-		retryTransportObservations.length = 0;
-		return Response.json({ barrierPrefix: retryDeadlineBarrier });
-	}
-	if (pathname === '/__auth-proof/retry-signal' && request.method === 'GET')
-		return Response.json({ observations: retryTransportObservations });
 	if (pathname === '/__auth-proof/organization-fleet-call' && request.method === 'POST') {
 		// Exactly the guard run each sign-in to Fleet call makes first (WS3 drain on use).
 		const { organizationId } = z

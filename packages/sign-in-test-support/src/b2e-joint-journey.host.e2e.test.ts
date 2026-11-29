@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { request as sendHttpRequest } from 'node:http';
 
 import {
 	callPersonLink,
@@ -7,15 +6,12 @@ import {
 	organization,
 	organizationAuthorizationRevisions,
 	personOrganizationAuthorizationRevisions as personFence,
-	personLinkPathPrefix,
-	signPersonLinkUpgradeProof,
 	type PersonLinkCallBody,
 	type PersonLinkCallName,
 	type PersonLinkCallOutcome,
 } from '@agent-collaboration/sign-in-core';
 import {
 	createMemoryProofKeyStore,
-	openNodePersonLink,
 	refreshFleetCli,
 	requireFleetTarget,
 	runFleetAdminCommand,
@@ -45,6 +41,10 @@ import {
 	controlledSignInClock,
 	controlledSignInIds,
 } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
+import {
+	mintCliToken,
+	openDirectPersonLink,
+} from '#sign-in-test-support/test-fixtures/direct-person-link';
 import { fleetCliIoFor } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
 import { startOrganizationAdminBrowser } from '#sign-in-test-support/test-fixtures/organization-admin-page-driver';
@@ -262,9 +262,9 @@ async function memberJoins(
 }
 
 /**
- * One call on a person link the person opens with their browser credential: the session cookie
- * and the issuer's own Origin, as the admin page's island opens it. Central's answer, or
- * `not-opened` when sign-in or central refused the upgrade.
+ * One call on a person link the person opens with their browser credential, as the admin page's
+ * island does: a web mint with the session cookie, then central's /ws/web from the issuer's
+ * Origin, minting once more after a link that did not open. Central's answer, or `not-opened`.
  */
 async function personCall<Name extends PersonLinkCallName>(
 	owned: Owned,
@@ -272,12 +272,12 @@ async function personCall<Name extends PersonLinkCallName>(
 	call: Name,
 	body: PersonLinkCallBody<Name>,
 ): Promise<PersonLinkCallOutcome<Name> | { readonly kind: 'not-opened' }> {
-	const { harness } = owned.joint;
-	const address = new URL(`${personLinkPathPrefix}${owned.organizationId}`, harness.issuer);
-	address.protocol = 'ws:';
-	const link = await openNodePersonLink({
-		url: address.toString(),
-		headers: { cookie, origin: new URL(harness.issuer).origin },
+	const { link } = await openDirectPersonLink({
+		issuer: owned.joint.harness.issuer,
+		organizationId: owned.organizationId,
+		credential: { kind: 'web', cookie },
+		nowMilliseconds: owned.now,
+		nextId: () => controlledSignInIds.nextId(),
 	});
 	if (link.kind === 'not-opened') return link;
 	try {
@@ -293,56 +293,19 @@ async function personCall<Name extends PersonLinkCallName>(
 	}
 }
 
-/**
- * The status and body sign-in answers one person-link upgrade made with the CLI's DPoP
- * credential, read by Node's HTTP client: a refused upgrade is a plain HTTP answer.
- */
-async function cliUpgradeStatus(
+/** The status and body sign-in answers one CLI mint made with the CLI's DPoP credential. */
+async function cliMintAnswer(
 	owned: Owned,
 	session: FleetCliSession,
 ): Promise<{ readonly status: number; readonly body: unknown }> {
-	const { harness } = owned.joint;
-	const route = new URL(`${personLinkPathPrefix}${owned.organizationId}`, harness.issuer);
-	const proof = await signPersonLinkUpgradeProof(webSignInCrypto, {
-		key: session.key,
-		htu: route.toString(),
-		jti: controlledSignInIds.nextId(),
-		issuedAtSeconds: Math.floor(owned.now() / 1000),
-		accessToken: session.accessToken,
+	const answer = await mintCliToken({
+		issuer: owned.joint.harness.issuer,
+		organizationId: owned.organizationId,
+		session,
+		nowMilliseconds: owned.now(),
+		nextId: () => controlledSignInIds.nextId(),
 	});
-	return new Promise((resolveAnswer, rejectAnswer): void => {
-		const outgoing = sendHttpRequest({
-			host: route.hostname,
-			port: Number(route.port),
-			path: route.pathname,
-			agent: false,
-			headers: {
-				connection: 'Upgrade',
-				upgrade: 'websocket',
-				'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
-				'sec-websocket-version': '13',
-				authorization: `DPoP ${session.accessToken}`,
-				dpop: proof,
-			},
-		});
-		outgoing.once('upgrade', (_answer, socket): void => {
-			socket.destroy();
-			resolveAnswer({ status: 101, body: null });
-		});
-		outgoing.once('response', (answer): void => {
-			let text = '';
-			answer.setEncoding('utf8');
-			answer.on('data', (chunk: string): void => {
-				text += chunk;
-			});
-			answer.once('end', (): void => {
-				const body: unknown = JSON.parse(text);
-				resolveAnswer({ status: answer.statusCode ?? 0, body });
-			});
-		});
-		outgoing.once('error', rejectAnswer);
-		outgoing.end();
-	});
+	return { status: answer.status, body: answer.body };
 }
 
 /** Central's answer to one person-link call; anything else fails the case with what came. */
@@ -355,10 +318,13 @@ function answerOf<TAnswer>(
 	return outcome.answer;
 }
 
-/** The person-link upgrades that reached central since `from`, by their link path. */
+/** The person links clients dialled to central's public routes since `from`, by path. */
 function personLinksSince(owned: Owned, from: number): readonly string[] {
-	return owned.joint.link.personLinks.slice(from).map(({ path }) => path);
+	return owned.joint.publicLink.passages.slice(from).map(({ path }) => path);
 }
+
+/** How many person links clients have dialled to central so far. */
+const personLinkCount = (owned: Owned): number => owned.joint.publicLink.passages.length;
 
 const isPersonPush =
 	(personId: string) =>
@@ -871,7 +837,7 @@ describe.runIf(artifactsDirectory !== null)(
 			const owned = await ownerReady();
 			try {
 				const operationId = controlledSignInIds.nextId();
-				const linksBefore = owned.joint.link.personLinks.length;
+				const linksBefore = personLinkCount(owned);
 				// Act: the owner, on person links opened with the session cookie and Origin.
 				const created = answerOf(
 					await personCall(owned, owned.ownerCookie, 'createOrganizationWorkspace', {
@@ -912,7 +878,7 @@ describe.runIf(artifactsDirectory !== null)(
 				const afterMember = await observe(owned);
 				// Assert: each call went over its own link to central's person route.
 				expect(personLinksSince(owned, linksBefore)).toEqual(
-					Array.from({ length: 6 }, () => `/v1/organizations/${owned.organizationId}/person-link`),
+					Array.from({ length: 6 }, () => `/v1/organizations/${owned.organizationId}/ws/web`),
 				);
 				expect(created.workspace).toMatchObject({ workspaceId: operationId, name: 'research' });
 				expect(lookedUp).toEqual({ result: 'found', workspace: created.workspace });
@@ -967,7 +933,7 @@ describe.runIf(artifactsDirectory !== null)(
 						io,
 						confirmSecondFactor: async () => false,
 					});
-				const linksBefore = owned.joint.link.personLinks.length;
+				const linksBefore = personLinkCount(owned);
 				// Act
 				const session = await signInFleetCli({ target, store, io });
 				const created = await command(session, {
@@ -998,14 +964,17 @@ describe.runIf(artifactsDirectory !== null)(
 						targetId: workspaceId,
 					}),
 				);
-				// Each command opened one link to central's person route; its HTTP went only to sign-in's
-				// token endpoint.
+				// Each command opened one link to central's own /ws/cli; its HTTP went only to sign-in's
+				// token endpoint and its CLI mint.
 				expect(personLinksSince(owned, linksBefore)).toEqual([
-					`/v1/organizations/${owned.organizationId}/person-link`,
-					`/v1/organizations/${owned.organizationId}/person-link`,
+					`/v1/organizations/${owned.organizationId}/ws/cli`,
+					`/v1/organizations/${owned.organizationId}/ws/cli`,
 				]);
 				expect(new Set(sent.map((request) => request.url.pathname))).toEqual(
-					new Set(['/api/auth/oauth2/token']),
+					new Set([
+						'/api/auth/oauth2/token',
+						`/api/fleet/organizations/${owned.organizationId}/ws/cli-token`,
+					]),
 				);
 			} finally {
 				await owned.joint.close();
@@ -1108,8 +1077,7 @@ describe.runIf(artifactsDirectory !== null)(
 
 		it('late retry from the admin page: an earlier send of the page operation applied but its answer never reached the page; past 24 hours the same operation meets nameInUse, one lookup finds its own workspace, and the page reports it created', async () => {
 			// Arrange: the page's first create went out and applied; the page saw no answer. A
-			// person-link reply frame cannot be dropped at the link seam (the hop pipes the
-			// WebSocket's bytes), so that earlier send is made under the page's own operation.
+			// person-link reply frame cannot be dropped at the link seam (the client dials central directly), so that earlier send is made under the page's own operation.
 			const owned = await ownerReady();
 			const browser = await startOrganizationAdminBrowser({
 				harness: owned.joint.harness,
@@ -1177,7 +1145,7 @@ describe.runIf(artifactsDirectory !== null)(
 
 		it('late retry from the owner CLI: the command applied once; past 24 hours the repeated command with the same operation meets nameInUse, one lookup finds its own workspace, and the CLI prints "Workspace created."', async () => {
 			// Arrange: the first command applied. Its answer cannot be lost at the link seam (the
-			// hop pipes the WebSocket's bytes), so the CLI's no-answer words are not proven here.
+			// client dials central directly), so the CLI's no-answer words are not proven here.
 			const owned = await ownerReady();
 			try {
 				const cli = { store: createMemoryProofKeyStore(webSignInCrypto), sent: [] };
@@ -1186,7 +1154,7 @@ describe.runIf(artifactsDirectory !== null)(
 				const afterEarlier = await observe(owned);
 				await owned.joint.setJointTime(owned.now() + pastReplayWindowMs);
 				await confirmOwnerApp(owned);
-				const linksBefore = owned.joint.link.personLinks.length;
+				const linksBefore = personLinkCount(owned);
 				// Act: the same command again, with the same operation ID.
 				const repeated = await ownerCliCreate(owned, cli, { operationId, name: 'late-cli' });
 				const after = await observe(owned);
@@ -1398,15 +1366,15 @@ describe.runIf(artifactsDirectory !== null)(
 				await hold.entered;
 				const beforeCall = await observe(owned);
 				const eventsBefore = owned.joint.link.events.length;
-				const linksBefore = owned.joint.link.personLinks.length;
+				const linksBefore = personLinkCount(owned);
 				const duringHeldHint = await readRecords();
-				const refusal = await cliUpgradeStatus(owned, session);
+				const refusal = await cliMintAnswer(owned, session);
 				const afterCall = await observe(owned);
 				const callEvents = owned.joint.link.events.slice(eventsBefore);
 				hold.release();
 				expect((await drained).status).toBe(200);
 				const afterHint = await observe(owned);
-				// Assert: sign-in refused the upgrade before the guard; the CLI saw no link open.
+				// Assert: sign-in refused the mint before the guard; the CLI dialled no link.
 				expect(duringHeldHint).toEqual({ kind: 'unknown' });
 				expect(refusal).toEqual({ status: 401, body: { error: 'session-required' } });
 				expect(personLinksSince(owned, linksBefore)).toEqual([]);
@@ -1442,7 +1410,7 @@ describe.runIf(artifactsDirectory !== null)(
 				await owned.joint.restartCentralEmpty();
 				const eventsBefore = owned.joint.link.events.length;
 				// Act: an ordinary call over the person link, the first use after the restart.
-				const linksBefore = owned.joint.link.personLinks.length;
+				const linksBefore = personLinkCount(owned);
 				const listed = await personCall(owned, owned.ownerCookie, 'readOrganizationChangeRecords', {
 					after: null,
 					limit: 100,
@@ -1455,11 +1423,15 @@ describe.runIf(artifactsDirectory !== null)(
 					'digest:200',
 					...Array.from({ length: 1 + pairs }, () => 'push:200'),
 				]);
-				// Two upgrades: the first met central's 503 (no stamp), the retry after recovery was
-				// answered. A refused upgrade leaves no request event; the probe and setup are the proof.
-				expect(personLinksSince(owned, linksBefore)).toEqual([
-					`/v1/organizations/${owned.organizationId}/person-link`,
-					`/v1/organizations/${owned.organizationId}/person-link`,
+				// Two dials: the first met central's 503 (no stamp); the mint that said so recovered the
+				// organization, and its token's dial was answered.
+				expect(
+					owned.joint.publicLink.passages
+						.slice(linksBefore)
+						.map(({ path, status }) => [path, status]),
+				).toEqual([
+					[`/v1/organizations/${owned.organizationId}/ws/web`, 503],
+					[`/v1/organizations/${owned.organizationId}/ws/web`, 101],
 				]);
 				await expectRecoveredOnBothSides(owned);
 			} finally {
@@ -1492,7 +1464,7 @@ describe.runIf(artifactsDirectory !== null)(
 				const pairs = (await fenceAcks(owned)).pairs.length;
 				const eventsBefore = owned.joint.link.events.length;
 				// Act: the owner's next call over the person link.
-				const linksBefore = owned.joint.link.personLinks.length;
+				const linksBefore = personLinkCount(owned);
 				const listed = await personCall(owned, owned.ownerCookie, 'readOrganizationChangeRecords', {
 					after: null,
 					limit: 100,
@@ -1509,7 +1481,7 @@ describe.runIf(artifactsDirectory !== null)(
 				]);
 				// The call itself went out once, after the recovery delivered every floor.
 				expect(personLinksSince(owned, linksBefore)).toEqual([
-					`/v1/organizations/${owned.organizationId}/person-link`,
+					`/v1/organizations/${owned.organizationId}/ws/web`,
 				]);
 				await expectRecoveredOnBothSides(owned);
 				expect(await synchronization(owned, memberId)).toBe('synced');

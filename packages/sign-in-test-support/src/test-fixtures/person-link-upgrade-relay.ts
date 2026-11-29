@@ -42,6 +42,8 @@ export function relayUpgrade(props: {
 	readonly head: Buffer;
 	/** Every socket this relay holds, so its owner can end each one at close. */
 	readonly open: Set<Duplex>;
+	/** Told the far side's status code once its status line arrives; it changes no byte. */
+	readonly onUpstreamStatus?: (status: number) => void;
 }): void {
 	const { client } = props;
 	const upstream =
@@ -56,6 +58,13 @@ export function relayUpgrade(props: {
 		props.open.delete(client);
 		props.open.delete(upstream);
 	};
+	if (props.onUpstreamStatus !== undefined) {
+		const report = props.onUpstreamStatus;
+		upstream.once('data', (chunk: Buffer): void => {
+			const status = /^HTTP\/1\.1 (\d{3})/u.exec(chunk.toString('latin1'))?.[1];
+			if (status !== undefined) report(Number(status));
+		});
+	}
 	upstream.once('connect', (): void => {
 		upstream.write(props.requestHead);
 		if (props.head.length > 0) upstream.write(props.head);

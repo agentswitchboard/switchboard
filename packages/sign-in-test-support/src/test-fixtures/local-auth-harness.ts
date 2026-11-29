@@ -6,6 +6,7 @@ import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 import {
+	matchPersonLinkTokenPath,
 	signInSchema,
 	type SignInClock,
 	type SignInObservation,
@@ -42,7 +43,10 @@ import {
 import { createAuthProofOutbound } from '#sign-in-test-support/test-fixtures/auth-proof-outbound';
 import { recordAuthProofPhase } from '#sign-in-test-support/test-fixtures/auth-proof-phase-recording';
 import { observeAuthProofForwarder } from '#sign-in-test-support/test-fixtures/auth-proof-transport-events';
-import { navigateLocalBrowser } from '#sign-in-test-support/test-fixtures/browser-navigation';
+import {
+	navigateLocalBrowser,
+	relayLocalRequestExactly,
+} from '#sign-in-test-support/test-fixtures/browser-navigation';
 import { createCaptchaObservationCollector } from '#sign-in-test-support/test-fixtures/captcha-observation-collector';
 import { captchaObservationDrainPath } from '#sign-in-test-support/test-fixtures/captcha-observation-control';
 import { closedSiteVerifyEndpoint } from '#sign-in-test-support/test-fixtures/closed-siteverify-endpoint';
@@ -140,21 +144,25 @@ export type WorkerEnvironmentBinding = NonNullable<WorkerOptions['config']['env'
 
 /**
  * B2e workerd only: real central runs in its own pinned runtime, started by its own bridge.
- * This names sign-in's CENTRAL binding, the hop that reaches central's link.
+ * This names sign-in's CENTRAL binding, the hop that reaches central's private routes. Sign-in has
+ * no other binding to central: people and machines dial central's public routes themselves.
  */
 export interface WorkerdCentralRuntime {
 	readonly centralBinding: WorkerEnvironmentBinding;
-	/** Sign-in's CENTRAL_LINK: the hop person-link (and machine-link) upgrades take to central. */
-	readonly centralLinkBinding?: WorkerEnvironmentBinding;
-	readonly privateWorker?: WorkerOptions;
-	readonly storageWorker?: WorkerOptions;
-	readonly observationWorker?: WorkerOptions;
 }
 
-/** The person-link audience for a deployment at `issuer`, as central's own fixtures name it. */
-export function personLinkAudienceFor(issuer: string): string {
-	return `${issuer}/audiences/central-person-link`;
+/** Central's audience for web person-link tokens in a deployment at `issuer`. */
+export function centralWebLinkAudienceFor(issuer: string): string {
+	return `${issuer}/audiences/central-ws-web`;
 }
+
+/** Central's audience for CLI person-link tokens in a deployment at `issuer`. */
+export function centralCliLinkAudienceFor(issuer: string): string {
+	return `${issuer}/audiences/central-ws-cli`;
+}
+
+/** The person-link origin a harness without real central names: never dialled. */
+export const unreachableCentralWebSocketOrigin = 'wss://central.example.invalid';
 
 export async function startLocalAuthHarness(
 	options: {
@@ -175,9 +183,11 @@ export async function startLocalAuthHarness(
 		 */
 		readonly workerdCentral?: (issuer: string) => Promise<WorkerdCentralRuntime>;
 		readonly signInKeysCaller?: WorkerOptions;
-		readonly machineLinkStorageWorker?: WorkerOptions;
-		/** C8 part B: the person-link audience is configured unless a test proves the route's off state. */
-		readonly personLinkAudience?: 'configured' | 'absent';
+		/**
+		 * B2e only: the origin clients dial central's person links on (the public-link proxy in
+		 * front of real central). Omitted, the configuration names one that is never dialled.
+		 */
+		readonly centralWebSocketOrigin?: string;
 		readonly machineLogin?: Omit<MachineLoginConfiguration, 'linkUrlTemplate'>;
 		readonly machineDecisions?: (request: Request) => Promise<Response>;
 		/**
@@ -205,6 +215,8 @@ export async function startLocalAuthHarness(
 		readonly makeLimiterUnavailable: () => Promise<void>;
 		readonly useControlledServicePageWindow: () => Promise<void>;
 		readonly useControlledPasskeyWindow: () => Promise<void>;
+		/** Cloudflare only: the shared mint bucket counts on the injected clock (H3, 30 per 60 s). */
+		readonly useControlledPersonLinkTokenWindow: () => Promise<void>;
 		readonly failNextPasskeyUserRead: () => Promise<void>;
 		readonly failNextPasskeyReleaseCleanup: () => Promise<void>;
 		/** The host's next WebCrypto digest of exactly these bytes rejects (OperationError), once. */
@@ -225,8 +237,11 @@ export async function startLocalAuthHarness(
 		>['transportFailures'];
 		readonly totpAuthenticator: SoftwareTotpAuthenticator;
 		readonly centralProvisioning: ControlledCentralProvisioning;
-		/** The audience sign-in mints person-link tokens for; central must be configured with it. */
-		readonly personLinkAudience: string | undefined;
+		/** The audiences sign-in mints web and CLI person-link tokens for; central is configured with them. */
+		readonly centralWebLinkAudience: string;
+		readonly centralCliLinkAudience: string;
+		/** The origin the mints answer and the admin and device pages' CSP names. */
+		readonly centralWebSocketOrigin: string;
 		/** The production key-change re-sign (B2 rule 6) on either host; renewal itself has no
 		 * trigger, it runs inside each real Fleet call (owner, 9 Nov). */
 		readonly reSignForKeyChange: () => Promise<unknown>;
@@ -382,8 +397,20 @@ export async function startLocalAuthHarness(
 				if (nodeRequest && nodeHost === undefined)
 					throw new Error('Selected Node sign-in host is unavailable');
 				if (invocationId !== null) headers['x-auth-proof-invocation'] = invocationId;
-				const result =
-					nodeRequest && nodeHost !== undefined
+				// A mint goes on with exactly its own header lines: the CLI's must not gain the
+				// Sec-Fetch-Mode that fetch adds, which the CLI mint refuses as a browser context.
+				const exactRelay =
+					!gatewayRequest && !browserNavigation && matchPersonLinkTokenPath(pathnameOnly) !== null;
+				const result = exactRelay
+					? await relayLocalRequestExactly({
+							url: new URL(pathname, issuer),
+							method: request.method ?? 'GET',
+							headers,
+							body: body === '' ? null : new TextEncoder().encode(body),
+							connectionOrigin:
+								nodeRequest && nodeHost !== undefined ? nodeHost.address : await runtime.ready,
+						})
+					: nodeRequest && nodeHost !== undefined
 						? browserNavigation
 							? await navigateLocalBrowser(new URL(pathname, issuer), headers, nodeHost.address)
 							: await fetch(new URL(pathname, nodeHost.address), {
@@ -453,8 +480,9 @@ export async function startLocalAuthHarness(
 			}
 		});
 	});
-	// The edge carries a person's link upgrade to the selected host as raw bytes, after the same
-	// trusted-proxy header rules as every other request; the host decides it and pipes to central.
+	// The edge carries any upgrade to the selected host as raw bytes, after the same trusted-proxy
+	// header rules as every other request. Sign-in serves no WebSocket, so the host answers each one
+	// with an ordinary HTTP refusal; cases read that answer through here.
 	const openUpgrades = new Set<Duplex>();
 	server.on('upgrade', (request: IncomingMessage, client: Duplex, head: Buffer): void => {
 		void (async (): Promise<void> => {
@@ -477,6 +505,8 @@ export async function startLocalAuthHarness(
 			headers['x-auth-proof-client-address'] = browserAddress;
 			if (options.cloudflareClientAddress !== 'absent')
 				headers['cf-connecting-ip'] = browserAddress;
+			// Carried outside the edge's HTTP receipt ledger, so it names no recorded invocation.
+			delete headers['x-auth-proof-invocation'];
 			const target =
 				signInHost === 'node' ? nodeHost?.address : await (await miniflareReady.promise).ready;
 			if (target === undefined) {
@@ -531,13 +561,13 @@ export async function startLocalAuthHarness(
 			? undefined
 			: {
 					...options.machineLogin,
-					linkUrlTemplate:
-						signInHost === 'cloudflare'
-							? `https://${new URL(issuer).host}/api/fleet/link/{organization_id}`
-							: `${centralPublicOrigin}/v1/organizations/{organization_id}/link`,
+					// H1: a Mac dials central's own link on either host; sign-in serves no link.
+					linkUrlTemplate: `${centralPublicOrigin}/v1/organizations/{organization_id}/link`,
 				};
-	const personLinkAudience =
-		options.personLinkAudience === 'absent' ? undefined : personLinkAudienceFor(issuer);
+	const centralWebLinkAudience = centralWebLinkAudienceFor(issuer);
+	const centralCliLinkAudience = centralCliLinkAudienceFor(issuer);
+	const centralWebSocketOrigin =
+		options.centralWebSocketOrigin ?? unreachableCentralWebSocketOrigin;
 	const configuration = {
 		issuer,
 		mode: 'private',
@@ -546,7 +576,9 @@ export async function startLocalAuthHarness(
 		managementAudience,
 		centralIdentityAudience: 'https://central.example.invalid/identity',
 		centralAdminAudience: 'https://central.example.invalid/admin',
-		...(personLinkAudience === undefined ? {} : { centralPersonLinkAudience: personLinkAudience }),
+		centralWebLinkAudience,
+		centralCliLinkAudience,
+		centralWebSocketOrigin,
 		centralPublicOrigin,
 		adminPageClientId: 'admin-page-local',
 		ownerFleetCliClientId: 'owner-fleet-cli-local',
@@ -580,8 +612,6 @@ export async function startLocalAuthHarness(
 			throw error;
 		},
 	);
-	const machineLinkStorageWorker =
-		workerdCentral?.storageWorker ?? options.machineLinkStorageWorker;
 	if (signInHost === 'node') {
 		try {
 			centralUnix =
@@ -730,16 +760,6 @@ export async function startLocalAuthHarness(
 											});
 										},
 									},
-									...(workerdCentral?.centralLinkBinding === undefined
-										? machineLinkStorageWorker === undefined
-											? {}
-											: {
-													CENTRAL_LINK: {
-														type: 'worker',
-														workerName: machineLinkStorageWorker.config.name,
-													},
-												}
-										: { CENTRAL_LINK: workerdCentral.centralLinkBinding }),
 									...proofRateLimitBindings,
 									...textBindings({
 										SIGN_IN_CONFIGURATION: JSON.stringify(configuration),
@@ -758,11 +778,6 @@ export async function startLocalAuthHarness(
 							dev: { outboundService: { type: 'fetcher', handler: outbound.fetch } },
 						},
 						...(options.signInKeysCaller === undefined ? [] : [options.signInKeysCaller]),
-						...(machineLinkStorageWorker === undefined ? [] : [machineLinkStorageWorker]),
-						...(workerdCentral?.privateWorker === undefined ? [] : [workerdCentral.privateWorker]),
-						...(workerdCentral?.observationWorker === undefined
-							? []
-							: [workerdCentral.observationWorker]),
 						...['gateway-one', 'gateway-two'].map((name): WorkerOptions => ({
 							config: {
 								type: 'worker',
@@ -973,7 +988,9 @@ export async function startLocalAuthHarness(
 		miniflare,
 		signInHost,
 		centralProvisioning,
-		personLinkAudience,
+		centralWebLinkAudience,
+		centralCliLinkAudience,
+		centralWebSocketOrigin,
 		totpAuthenticator,
 		database,
 		providerConfiguration: nodeHost?.configuration,
@@ -1056,6 +1073,23 @@ export async function startLocalAuthHarness(
 				...requestLimitIdentity,
 				outerCounter: 'cloudflare-controlled-binding-stand-in',
 				proofCase: 'passkey-exact-budget',
+			};
+			await recordTarget(readiness);
+		},
+		async useControlledPersonLinkTokenWindow(): Promise<void> {
+			// Node already uses the injected clock in its real production counter.
+			if (signInHost === 'node') return;
+			const response = await auth('/__auth-proof/limiter-controlled-person-link-token-window', {
+				method: 'POST',
+			});
+			if (!response.ok) throw new Error('Controlled person-link token window was not armed');
+			z.strictObject({ kind: z.literal('controlled-person-link-token-window') }).parse(
+				await response.json(),
+			);
+			requestLimitIdentity = {
+				...requestLimitIdentity,
+				outerCounter: 'cloudflare-controlled-binding-stand-in',
+				proofCase: 'person-link-token-exact-budget',
 			};
 			await recordTarget(readiness);
 		},

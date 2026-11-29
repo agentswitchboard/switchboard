@@ -32,6 +32,10 @@ export interface OrganizationAdminPageDriver {
 	readonly servedOperationId: () => Promise<string>;
 	/** How many person links the page opened. */
 	readonly links: () => number;
+	/** The URL of every person link the page opened: central's own `/ws/web`, never sign-in. */
+	readonly linkUrls: readonly string[];
+	/** Every web mint the page posted, with sign-in's answer status, in order. */
+	readonly mints: readonly { readonly url: string; readonly status: number }[];
 	readonly changeRecordLines: () => Promise<readonly string[]>;
 	readonly workspaceLines: () => Promise<readonly string[]>;
 	/** How many times the page reloaded itself (it does after a reported creation). */
@@ -87,9 +91,9 @@ async function overviewShown(page: Page): Promise<void> {
 
 /**
  * The served `/organization-admin` page in real Chromium, as a person uses it: the delivered
- * island bundle runs and opens its person links from the page's own origin with the session
- * cookie and Origin, and every answer comes from central through sign-in. Only the person at the
- * keyboard is stood in for.
+ * island bundle mints each person link's web token at sign-in with the session cookie, then
+ * dials central's own `/ws/web` directly (the page's CSP names only that origin), and every
+ * answer comes from central. Only the person at the keyboard is stood in for.
  */
 export async function startOrganizationAdminBrowser(props: {
 	readonly harness: Harness;
@@ -124,8 +128,17 @@ export async function startOrganizationAdminBrowser(props: {
 			let statusWaiter: (() => void) | null = null;
 			let links = 0;
 			let loads = 0;
+			const linkUrls: string[] = [];
+			const mints: { readonly url: string; readonly status: number }[] = [];
+			page.on('response', (answer): void => {
+				if (
+					/\/api\/fleet\/organizations\/[^/]+\/ws\/web-token$/u.test(new URL(answer.url()).pathname)
+				)
+					mints.push({ url: answer.url(), status: answer.status() });
+			});
 			page.on('websocket', (socket: BrowserWebSocket): void => {
 				links += 1;
+				linkUrls.push(socket.url());
 				socket.on('framesent', (frame): void => {
 					if (typeof frame.payload !== 'string') return;
 					const parsed = callFrameSchema.safeParse(JSON.parse(frame.payload));
@@ -171,6 +184,8 @@ export async function startOrganizationAdminBrowser(props: {
 						),
 					).operationId,
 				links: () => links,
+				linkUrls,
+				mints,
 				reloads: () => loads - 1,
 				changeRecordLines: () => page.locator('#change-records li').allTextContents(),
 				workspaceLines: () => page.locator('#workspaces li').allTextContents(),

@@ -1,13 +1,9 @@
 import {
 	callPersonLink,
-	signPersonLinkUpgradeProof,
+	signPersonLinkTokenProof,
 	type PersonLinkCallOutcome,
 } from '@agent-collaboration/sign-in-core';
-import {
-	createMemoryProofKeyStore,
-	openNodePersonLink,
-	signInFleetCli,
-} from '@agent-collaboration/sign-in-owner-cli';
+import { createMemoryProofKeyStore, signInFleetCli } from '@agent-collaboration/sign-in-owner-cli';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -16,15 +12,22 @@ import { jointHost, jointSelected } from '#sign-in-test-support/test-fixtures/b2
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import {
+	dialCentralPersonLink,
+	mintedToken,
+	mintCliToken,
+	mintWebToken,
+	type MintAnswer,
+} from '#sign-in-test-support/test-fixtures/direct-person-link';
+import {
 	setupJointFleetCli,
 	type JointFleetFixture,
 } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
 import { webSignInCrypto } from '#sign-in-test-support/test-fixtures/recording-sign-in-capabilities';
 
-// R30 / U23 (V2) on the person link. The admin forwarding these rows once covered is gone: a
-// person's call now reaches central over the person link, where sign-in authenticates the caller,
-// runs the organization's guard, mints the 60-second person-link token and forwards the upgrade.
-// Against real central (B2e), so central's acceptance of the minted token is part of the proof.
+// R30 / U23 (V2) on the person-link mint. A person's call reaches central over a link the client
+// dials itself, with the 60-second token sign-in minted after authenticating the caller and
+// running the organization's guard. Against real central (B2e), so central's acceptance of the
+// minted token is part of the proof.
 useControlledSignInClock();
 useCentralProcessTeardown();
 
@@ -40,17 +43,15 @@ type LinkCall =
 	| PersonLinkCallOutcome<'listOrganizationWorkspaces'>
 	| { readonly kind: 'not-opened' };
 
-/** One person link with `headers`, and one call on it. */
-async function listOnLink(
-	fixture: JointFleetFixture,
-	headers: Readonly<Record<string, string>>,
-): Promise<LinkCall> {
-	const route = new URL(
-		`/api/fleet/person-link/${fixture.target.organizationId}`,
-		fixture.target.issuer,
-	);
-	route.protocol = 'ws:';
-	const connection = await openNodePersonLink({ url: route.toString(), headers });
+/** One link dialled with a minted token, and one call on it; a refused mint opens nothing. */
+async function listOnLink(fixture: JointFleetFixture, minted: MintAnswer): Promise<LinkCall> {
+	if (minted.status !== 200) return { kind: 'not-opened' };
+	const { token, url } = mintedToken(minted);
+	const connection = await dialCentralPersonLink({
+		token,
+		url,
+		origin: url.endsWith('/ws/web') ? new URL(fixture.target.issuer).origin : null,
+	});
 	if (connection.kind !== 'open') return { kind: 'not-opened' };
 	try {
 		return await callPersonLink({
@@ -77,15 +78,19 @@ describe.runIf(jointSelected && jointHost === 'node')(
 			});
 			try {
 				const before = fixture.harness.capabilityRecords().length;
-				const passagesBefore = fixture.joint.link.personLinks.length;
+				const passagesBefore = fixture.joint.publicLink.passages.length;
 				// Act
-				const answer = await listOnLink(fixture, {
-					cookie: fixture.cookie,
-					origin: new URL(fixture.target.issuer).origin,
-				});
+				const answer = await listOnLink(
+					fixture,
+					await mintWebToken({
+						issuer: fixture.target.issuer,
+						organizationId: fixture.target.organizationId,
+						cookie: fixture.cookie,
+					}),
+				);
 				// Assert: central admitted the minted token and answered on the link.
 				expect(answer).toEqual(answeredEmpty);
-				expect(fixture.joint.link.personLinks).toHaveLength(passagesBefore + 1);
+				expect(fixture.joint.publicLink.passages).toHaveLength(passagesBefore + 1);
 				const records = fixture.harness.capabilityRecords().slice(before);
 				// The token central received: its jti is the one ID the recorded source minted, and its
 				// iat is the core clock's second, 30 s behind the process clock pinned for Better Auth.
@@ -95,7 +100,7 @@ describe.runIf(jointSelected && jointHost === 'node')(
 						iat: z.number(),
 						authorization_snapshot_at_ms: z.number(),
 					})
-					.parse(fixture.joint.link.personLinks.at(-1)?.bearerClaims);
+					.parse(fixture.joint.publicLink.passages.at(-1)?.bearerClaims);
 				expect(records.filter((record) => record.kind === 'id-minted')).toEqual([
 					{ kind: 'id-minted', id: claims.jti },
 				]);
@@ -122,7 +127,7 @@ describe.runIf(jointSelected && jointHost === 'node')(
 );
 
 describe.runIf(jointSelected)('person link against real central (B2e)', () => {
-	it("person link: a WebCrypto failure in the CLI proof's token digest refuses the upgrade 503 and sends nothing to central; the same credential then opens the link", async () => {
+	it("person link: a WebCrypto failure in the CLI proof's token digest refuses the CLI mint 503 with no token and no dial; the same credential then mints and its link opens", async () => {
 		// Arrange: the CLI's proof is signed before the fault is armed, so only sign-in's own
 		// digest of the token (the proof's `ath` check) meets it.
 		const fixture = await setupJointFleetCli();
@@ -133,35 +138,45 @@ describe.runIf(jointSelected)('person link against real central (B2e)', () => {
 				io: fixture.io,
 			});
 			const route = new URL(
-				`/api/fleet/person-link/${fixture.target.organizationId}`,
+				`/api/fleet/organizations/${fixture.target.organizationId}/ws/cli-token`,
 				fixture.target.issuer,
 			);
-			const headersFor = async (): Promise<Record<string, string>> => ({
-				authorization: `DPoP ${session.accessToken}`,
-				dpop: await signPersonLinkUpgradeProof(webSignInCrypto, {
+			const proof = async (): Promise<string> =>
+				signPersonLinkTokenProof(webSignInCrypto, {
 					key: session.key,
 					htu: route.toString(),
 					jti: fixture.io.nextId(),
 					issuedAtSeconds: Math.floor(fixture.io.now() / 1000),
 					accessToken: session.accessToken,
-				}),
-			});
-			const faulted = await headersFor();
-			const retried = await headersFor();
-			const passagesBefore = fixture.joint.link.personLinks.length;
+				});
+			const mint = async (signed: string): Promise<MintAnswer> =>
+				mintCliToken({
+					issuer: fixture.target.issuer,
+					organizationId: fixture.target.organizationId,
+					session,
+					nowMilliseconds: fixture.io.now(),
+					nextId: fixture.io.nextId,
+					proof: signed,
+				});
+			const faulted = await proof();
+			const retried = await proof();
+			const passagesBefore = fixture.joint.publicLink.passages.length;
 			await fixture.harness.failNextWebCryptoDigestOf(
 				new TextEncoder().encode(session.accessToken),
 			);
 			// Act
-			const refused = await listOnLink(fixture, faulted);
-			const passagesAfterFault = fixture.joint.link.personLinks.length;
-			const opened = await listOnLink(fixture, retried);
-			// Assert: the fault fired in sign-in, the upgrade opened nothing and reached no central.
+			const refusedMint = await mint(faulted);
+			const passagesAfterFault = fixture.joint.publicLink.passages.length;
+			const opened = await listOnLink(fixture, await mint(retried));
+			// Assert: the fault fired in sign-in, the mint answered no token and nothing was dialled.
 			expect(await fixture.harness.webCryptoDigestFailureState()).toBe('fired');
-			expect(refused).toEqual({ kind: 'not-opened' });
+			expect({ status: refusedMint.status, body: refusedMint.body }).toEqual({
+				status: 503,
+				body: { error: 'authorization-unavailable' },
+			});
 			expect(passagesAfterFault).toBe(passagesBefore);
 			expect(opened).toEqual(answeredEmpty);
-			expect(fixture.joint.link.personLinks).toHaveLength(passagesBefore + 1);
+			expect(fixture.joint.publicLink.passages).toHaveLength(passagesBefore + 1);
 		} finally {
 			await fixture.joint.close();
 		}

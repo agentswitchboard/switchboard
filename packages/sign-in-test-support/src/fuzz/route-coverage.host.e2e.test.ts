@@ -12,14 +12,13 @@ import {
 	staticServedOuterRoutes,
 } from '#sign-in-test-support/fuzz/outer-handler-routes';
 import { requestFamilies } from '#sign-in-test-support/fuzz/request-families/index';
-import { personLinkFamily } from '#sign-in-test-support/fuzz/request-families/person-link';
-import { workerMachineLinkFamily } from '#sign-in-test-support/fuzz/request-families/worker-machine-link';
+import {
+	personLinkCliMintFamily,
+	personLinkWebMintFamily,
+} from '#sign-in-test-support/fuzz/request-families/person-link-mint';
 import { routeClassification, routeKey } from '#sign-in-test-support/fuzz/route-classification';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
-import {
-	organizationOne,
-	startLocalAuthHarness,
-} from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
 import { installedProviderEndpointInventory } from '#sign-in-test-support/test-fixtures/provider-endpoint-inventory';
 
 useControlledSignInClock();
@@ -131,29 +130,14 @@ it('classifies exactly the installed provider and outer-handler routes, and give
 		.filter((row) => !row.exposure.includes('blocked') && !row.exposure.includes('server-only'))
 		.map(routeKey)
 		.toSorted();
-	const familyKeys = [...requestFamilies, workerMachineLinkFamily, personLinkFamily].map((family) =>
-		routeKey(family.route),
+	const familyKeys = [...requestFamilies, personLinkWebMintFamily, personLinkCliMintFamily].map(
+		(family) => routeKey(family.route),
 	);
 	expect(new Set(familyKeys).size).toBe(familyKeys.length);
 	expect(familyKeys.toSorted()).toEqual(reachableKeys);
 });
 
-it.skipIf(process.env.SIGN_IN_TEST_HOST === 'node')(
-	'refuses the Worker link request family before Central',
-	async (): Promise<void> => {
-		const worker = await harness.miniflare.getWorker('sign-in');
-		const arrivals = harness.centralProvisioning.arrivals.length;
-		await Promise.all(
-			workerMachineLinkFamily.variants.map(async (variant): Promise<void> => {
-				const fixture = workerMachineLinkFamily.generate(organizationOne, variant);
-				const response = await worker.fetch(new URL(fixture.pathname, harness.issuer).toString(), {
-					...fixture.init,
-					headers: Object.fromEntries(fixture.init.headers),
-				});
-				expect(response.status, variant).toBe(fixture.status);
-				await response.body?.cancel();
-			}),
-		);
-		expect(harness.centralProvisioning.arrivals).toHaveLength(arrivals);
-	},
-);
+it('the Worker entry carries no route of its own before sign-in: no machine or person link', () => {
+	// H1: the retired machine-link carrier was the only route the Worker answered itself.
+	expect(discoverWorkerOuterRoutes()).toEqual([]);
+});

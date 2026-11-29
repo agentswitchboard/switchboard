@@ -1,9 +1,9 @@
 import type { PersonLinkSocket, PersonLinkSocketEvent } from '@agent-collaboration/sign-in-core';
 
 /**
- * The CLI's person link: an open socket, or why none opened. A browser-style WebSocket does
- * not expose the refused upgrade's HTTP status, so a refusal and an unreachable sign-in are
- * one outcome; the command treats both as "no answer", which is safe to repeat.
+ * The CLI's person link: an open socket, or why none opened. A WebSocket does not expose a
+ * refused upgrade's HTTP status, so a refusal and an unreachable central are one outcome; the
+ * command treats both as "no answer", which is safe to repeat.
  */
 export type PersonLinkConnection =
 	| {
@@ -13,24 +13,19 @@ export type PersonLinkConnection =
 	  }
 	| { readonly kind: 'not-opened' };
 
+/** Dials central's `/ws/cli` at `url`, offering exactly `protocols` and nothing else. */
 export type OpenPersonLink = (props: {
 	readonly url: string;
-	readonly headers: Readonly<Record<string, string>>;
+	readonly protocols: readonly [string, string];
 }) => Promise<PersonLinkConnection>;
 
 /**
- * Node's WebSocket sends the DPoP credential headers and no Origin, which is how sign-in's C8
- * route tells a command-line client from a browser.
+ * Node's WebSocket (undici) dials central directly with only the two subprotocol entries: no
+ * Origin, no credential header and no query, which is how central's `/ws/cli` tells the owner's
+ * command line from a browser.
  */
 export const openNodePersonLink: OpenPersonLink = async (props) => {
-	// Node's WebSocket takes `{ headers }` as its second argument; the DOM typing in this
-	// package only names protocols, so the Node signature is reached through Reflect.
-	const constructed: unknown = Reflect.construct(WebSocket, [
-		props.url,
-		{ headers: { ...props.headers } },
-	]);
-	if (!(constructed instanceof WebSocket)) return { kind: 'not-opened' };
-	const socket = constructed;
+	const socket = new WebSocket(props.url, [...props.protocols]);
 	const events: PersonLinkSocketEvent[] = [];
 	let waiting: ((event: PersonLinkSocketEvent) => void) | null = null;
 	const deliver = (event: PersonLinkSocketEvent): void => {

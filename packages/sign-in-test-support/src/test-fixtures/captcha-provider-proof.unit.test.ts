@@ -37,8 +37,8 @@ const unusedBindings = {
 	get CENTRAL(): never {
 		throw new Error('Unrelated request inspected central');
 	},
-	get CENTRAL_LINK(): never {
-		throw new Error('Unrelated request inspected the machine link');
+	get PERSON_LINK_TOKENS(): never {
+		throw new Error('Unrelated request inspected PERSON_LINK_TOKENS');
 	},
 } satisfies AuthWorkerEnv;
 

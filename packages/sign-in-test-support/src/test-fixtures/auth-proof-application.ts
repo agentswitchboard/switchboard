@@ -1,4 +1,7 @@
-import { epochMillisecondsSchema, personLinkPathPrefix } from '@agent-collaboration/sign-in-core';
+import {
+	epochMillisecondsSchema,
+	matchPersonLinkTokenPath,
+} from '@agent-collaboration/sign-in-core';
 import { createSignInHttpHandler } from '@agent-collaboration/sign-in-core/better-auth';
 import productionSignInWorker from '@agent-collaboration/sign-in-host-cloudflare';
 import {
@@ -15,8 +18,8 @@ import {
 import { handleAuthProofTokenRequest } from '#sign-in-test-support/test-fixtures/auth-proof-tokens';
 import {
 	handleAuthorizationDrainProof,
-	proofPersonLinkDeadlinesActive,
-	withProofPersonLinkDeadlines,
+	proofPersonLinkMintDeadlinesActive,
+	withProofRenewalDeadline,
 } from '#sign-in-test-support/test-fixtures/authorization-drain-proof';
 import { handleAuthorizationFenceProof } from '#sign-in-test-support/test-fixtures/authorization-fence-proof';
 import { handleCaptchaObservationDrain } from '#sign-in-test-support/test-fixtures/captcha-observation-control';
@@ -137,25 +140,27 @@ export async function handleAuthProofRequest(
 		}
 	}
 
-	// D7 and R-retrysignal on the person link: while a barrier is set, an upgrade runs the
-	// production handler with the proof's deadline source and an observed CENTRAL_LINK forwarder.
+	// D7 and R-retrysignal on the mint: while a barrier is set, a mint runs the production
+	// handler with the proof's deadline source and its held setup.
 	if (
-		proofPersonLinkDeadlinesActive() &&
-		new URL(request.url).pathname.startsWith(personLinkPathPrefix)
-	) {
-		const proof = withProofPersonLinkDeadlines({
-			production: signInWorkerConfiguration({ ...bindings, DB: recordingD1Database(bindings.DB) }),
-			arriveAtBarrier: async (key, event) => {
-				await callAuthProofBarrier({ bindings, channel: 'hold', operation: 'arrive', key, event });
-			},
-			forward: async (upstream) => bindings.CENTRAL_LINK.fetch(upstream),
-		});
-		return createSignInHttpHandler(proof.configuration, {
-			deferAfterResponse: (work: Promise<unknown>): void => context.waitUntil(work),
-		})(new Request(request, { headers: workerClientAddressHeaders(request.headers) }), {
-			forwardPersonLink: proof.forward,
-		});
-	}
+		proofPersonLinkMintDeadlinesActive() &&
+		matchPersonLinkTokenPath(new URL(request.url).pathname) !== null
+	)
+		return createSignInHttpHandler(
+			withProofRenewalDeadline(
+				signInWorkerConfiguration({ ...bindings, DB: recordingD1Database(bindings.DB) }),
+				async (key, event) => {
+					await callAuthProofBarrier({
+						bindings,
+						channel: 'hold',
+						operation: 'arrive',
+						key,
+						event,
+					});
+				},
+			),
+			{ deferAfterResponse: (work: Promise<unknown>): void => context.waitUntil(work) },
+		)(new Request(request, { headers: workerClientAddressHeaders(request.headers) }));
 	const invokeProduction = (): Promise<Response> =>
 		productionSignInWorker.fetch(
 			request,

@@ -374,16 +374,19 @@ export async function observeNavigationComposition(browser: NavigationBrowser): 
 }
 
 /**
- * The menu opens the organization admin page and its island asks central over the person link
- * from the page itself. This harness serves no central person link (the organization-admin B2e
- * journey proves creates against real central), so the island says it has no change records.
+ * The menu opens the organization admin page and its island mints a web person-link token from
+ * the page itself, a same-origin POST, before it dials central. This harness has no central to
+ * dial (the organization-admin B2e journey proves creates against real central), so the island
+ * says it has no change records.
  */
 export async function observeOrganizationAdminFromMenu(browser: NavigationBrowser): Promise<void> {
 	const { proof, harness, organization } = browser;
 	await bootstrapNavigationAdmin(browser);
 	await visitNavigation(browser, '/me');
 	await proof.page.locator('[data-slot="dropdown-menu-trigger"]').click();
-	const link = proof.page.waitForEvent('websocket');
+	const mint = proof.page.waitForRequest((request) =>
+		/\/api\/fleet\/organizations\/[^/]+\/ws\/web-token$/u.test(new URL(request.url()).pathname),
+	);
 	const adminPage = await proof.responseTo('/organization-admin', () =>
 		proof.afterNavigation('/organization-admin', () =>
 			proof.page.getByRole('menuitem', { name: 'Organization admin' }).click(),
@@ -391,11 +394,13 @@ export async function observeOrganizationAdminFromMenu(browser: NavigationBrowse
 	);
 	expect(adminPage.response.status).toBe(200);
 	await proof.page.getByRole('heading', { name: 'Create a workspace' }).waitFor();
-	const linkAddress = new URL((await link).url());
-	expect([linkAddress.protocol, linkAddress.host, linkAddress.pathname]).toEqual([
-		'ws:',
-		new URL(harness.issuer).host,
-		`/api/fleet/person-link/${organization.id}`,
+	const minted = await mint;
+	const mintAddress = new URL(minted.url());
+	expect([minted.method(), mintAddress.origin, mintAddress.pathname, mintAddress.search]).toEqual([
+		'POST',
+		new URL(harness.issuer).origin,
+		`/api/fleet/organizations/${organization.id}/ws/web-token`,
+		'',
 	]);
 	await proof.page.locator('#status').getByText('Change records are unavailable.').waitFor();
 }

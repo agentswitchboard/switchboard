@@ -1,5 +1,6 @@
 import ts from 'typescript';
 
+import { importedRouteMatcherOf } from '#sign-in-test-support/fuzz/imported-route-matchers';
 import {
 	methodPathPairsOfDeclaration,
 	resolveDeclaration,
@@ -14,6 +15,31 @@ interface Environment {
 	readonly pathname: string;
 	readonly method: string;
 	readonly machineLoginEnabled?: boolean;
+}
+
+/**
+ * `matcher(pathname)?.kind` (or `.kind`), where `matcher` is a listed path-family route matcher:
+ * its one argument and the matcher to run. Anything else is not this form.
+ */
+function matcherCallOf(
+	node: ts.Expression,
+	checker: ts.TypeChecker,
+):
+	| {
+			readonly matcher: NonNullable<ReturnType<typeof importedRouteMatcherOf>>;
+			readonly argument: ts.Expression;
+	  }
+	| undefined {
+	if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'kind') return undefined;
+	const call = unwrapExpression(node.expression);
+	if (!ts.isCallExpression(call) || call.arguments.length !== 1) return undefined;
+	const argument = call.arguments[0];
+	if (argument === undefined || !ts.isIdentifier(call.expression)) return undefined;
+	const matcher = importedRouteMatcherOf(
+		call.expression,
+		resolveDeclaration(call.expression, checker),
+	);
+	return matcher === undefined ? undefined : { matcher, argument };
 }
 
 /** Walk every node of a predicate body and refuse any form the evaluator below cannot run. */
@@ -46,6 +72,9 @@ export function assertPredicateIsEvaluable(
 		}
 		if (ts.isPrefixUnaryExpression(current) && current.operator === ts.SyntaxKind.ExclamationToken)
 			return expression(current.operand);
+		// `matcher(pathname)?.kind`: a listed path-family matcher's answer, run for real.
+		const matched = matcherCallOf(current, checker);
+		if (matched !== undefined) return expression(matched.argument);
 		if (ts.isBinaryExpression(current)) {
 			const kind = current.operatorToken.kind;
 			if (
@@ -170,6 +199,9 @@ export function evaluatePredicateStatically(
 			}
 		}
 		if (ts.isPrefixUnaryExpression(current)) return !evaluate(current.operand);
+		const matched = matcherCallOf(current, checker);
+		if (matched !== undefined)
+			return matched.matcher.run(String(evaluate(matched.argument)))?.kind ?? '';
 		if (ts.isBinaryExpression(current)) {
 			const kind = current.operatorToken.kind;
 			if (kind === ts.SyntaxKind.AmpersandAmpersandToken)

@@ -47,22 +47,49 @@ function unsignedToken(claims: Readonly<Record<string, unknown>>): string {
 	return `${part({ alg: 'none' })}.${part(claims)}.`;
 }
 
-/** What central does with the one call made on a link: answer it, or never open the link. */
+/** What central does with the one call made on a dialled link: answer it, or never open the link. */
 type LinkScript =
 	| { readonly kind: 'answer'; readonly body: unknown }
 	| { readonly kind: 'not-opened' }
 	| { readonly kind: 'closed' };
 
-interface OpenedLink {
+/** Central's own `/ws/cli` for the target organization, as sign-in's mint names it. */
+const centralCliUrl = `wss://central.example.invalid/v1/organizations/${target.organizationId}/ws/cli`;
+const cliMintUrl = `https://sign-in.example.invalid/api/fleet/organizations/${target.organizationId}/ws/cli-token`;
+
+/** One POST to sign-in's CLI mint, exactly as the CLI sent it. */
+interface RecordedMint {
 	readonly url: string;
 	readonly headers: Readonly<Record<string, string>>;
+	readonly body: string;
+}
+
+/** One link the CLI dialled at central, and the mint whose token it carried. */
+interface OpenedLink {
+	readonly url: string;
+	readonly protocols: readonly string[];
+	readonly mint: RecordedMint;
 	readonly frames: string[];
 	closed: boolean;
 }
 
-/** A scripted token endpoint and person link; central's answers come from `links`. */
-async function scenario(links: readonly LinkScript[]): Promise<{
+/** Sign-in's mint answer for the nth mint (1-based); a token and central's URL by default. */
+type MintScript = (mint: number) => { readonly status: number; readonly body: unknown };
+const mintedToken: MintScript = (mint) => ({
+	status: 200,
+	body: { token: `link-token-${String(mint)}`, url: centralCliUrl },
+});
+
+/**
+ * A scripted token endpoint, CLI mint and central link: central's answers come from `links`, one
+ * per dialled link, and sign-in's mint answers from `mint`.
+ */
+async function scenario(
+	links: readonly LinkScript[],
+	mint: MintScript = mintedToken,
+): Promise<{
 	readonly io: FleetCliIo;
+	readonly mints: RecordedMint[];
 	readonly opened: OpenedLink[];
 	readonly refreshCalls: string[];
 	readonly store: ReturnType<typeof createMemoryProofKeyStore>;
@@ -75,6 +102,7 @@ async function scenario(links: readonly LinkScript[]): Promise<{
 	const store = createMemoryProofKeyStore(globalThis.crypto);
 	await store.save({ key, refreshToken: 'refresh-1' });
 	const opened: OpenedLink[] = [];
+	const mints: RecordedMint[] = [];
 	const refreshCalls: string[] = [];
 	let ids = 0;
 	const io: FleetCliIo = {
@@ -117,12 +145,18 @@ async function scenario(links: readonly LinkScript[]): Promise<{
 				refresh_token: `refresh-${refreshCalls.length + 1}`,
 			});
 		},
+		async postJson(url, init) {
+			mints.push({ url, headers: init.headers, body: init.body });
+			return mint(mints.length);
+		},
 		async openPersonLink(props): Promise<PersonLinkConnection> {
 			const script = links[opened.length];
-			if (script === undefined) throw new Error('unexpected person link');
+			const lastMint = mints.at(-1);
+			if (script === undefined || lastMint === undefined) throw new Error('unexpected person link');
 			const link: OpenedLink = {
 				url: props.url,
-				headers: props.headers,
+				protocols: props.protocols,
+				mint: lastMint,
 				frames: [],
 				closed: false,
 			};
@@ -159,7 +193,7 @@ async function scenario(links: readonly LinkScript[]): Promise<{
 			};
 		},
 	};
-	return { io, opened, refreshCalls, store, session: { accessToken: 'access-1', key } };
+	return { io, mints, opened, refreshCalls, store, session: { accessToken: 'access-1', key } };
 }
 
 const answer = (body: unknown): LinkScript => ({ kind: 'answer', body });
@@ -177,7 +211,7 @@ function sentCall(link: OpenedLink | undefined): { readonly call: string; readon
 	return { call: frame.request?.call, body: frame.request?.envelope?.body };
 }
 
-it('opens the C8 person link with the DPoP credential, a GET proof bound to it and no Origin', async (): Promise<void> => {
+it('mints at the CLI route with the DPoP credential and a POST proof bound to it, then dials central with only the two subprotocols', async (): Promise<void> => {
 	// Arrange
 	const world = await scenario([created]);
 
@@ -193,25 +227,34 @@ it('opens the C8 person link with the DPoP credential, a GET proof bound to it a
 
 	// Assert
 	const [link] = world.opened;
-	expect(link?.url).toBe(
-		`wss://sign-in.example.invalid/api/fleet/person-link/${target.organizationId}`,
-	);
-	expect(Object.keys(link?.headers ?? {}).sort()).toEqual(['authorization', 'dpop']);
-	expect(link?.headers['authorization']).toBe('DPoP access-1');
-	const proof = decodeJwt(link?.headers['dpop'] ?? '');
-	expect(proof['htm']).toBe('GET');
-	expect(proof['htu']).toBe(
-		`https://sign-in.example.invalid/api/fleet/person-link/${target.organizationId}`,
-	);
+	const [mint] = world.mints;
+	expect(world.mints).toHaveLength(1);
+	expect(mint?.url).toBe(cliMintUrl);
+	// No Origin, cookie or Sec-Fetch-* is ever sent: sign-in's CLI mint refuses a browser context.
+	expect(Object.keys(mint?.headers ?? {}).toSorted()).toEqual([
+		'authorization',
+		'content-type',
+		'dpop',
+	]);
+	expect(mint?.headers['authorization']).toBe('DPoP access-1');
+	expect(mint?.headers['content-type']).toBe('application/json');
+	expect(mint?.body).toBe('{}');
+	const proof = decodeJwt(mint?.headers['dpop'] ?? '');
+	expect(Object.keys(proof).toSorted()).toEqual(['ath', 'htm', 'htu', 'iat', 'jti']);
+	expect(proof['htm']).toBe('POST');
+	expect(proof['htu']).toBe(cliMintUrl);
+	expect(proof['iat']).toBe(2_208_988_800);
 	expect(proof['ath']).toBe(
 		Buffer.from(
 			await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode('access-1')),
 		).toString('base64url'),
 	);
 	expect(proof).not.toHaveProperty('intent');
-	expect(decodeProtectedHeader(link?.headers['dpop'] ?? '')['jwk']).toEqual(
+	expect(decodeProtectedHeader(mint?.headers['dpop'] ?? '')['jwk']).toEqual(
 		world.session.key.publicJwk,
 	);
+	expect(link?.url).toBe(centralCliUrl);
+	expect(link?.protocols).toEqual(['switchboard.v1', 'bearer.link-token-1']);
 	expect(sentCall(link)).toEqual({ call: 'createOrganizationWorkspace', body: createBody });
 	expect(link?.closed).toBe(true);
 });
@@ -245,9 +288,9 @@ it('after a confirmed step-up it refreshes with the same key, opens a new link a
 	const [first, retry] = world.opened;
 	expect(world.opened).toHaveLength(2);
 	expect(sentCall(retry)).toEqual(sentCall(first));
-	expect(retry?.headers['authorization']).not.toBe(first?.headers['authorization']);
-	const firstProof = decodeJwt(first?.headers['dpop'] ?? '');
-	const retryProof = decodeJwt(retry?.headers['dpop'] ?? '');
+	expect(retry?.mint.headers['authorization']).not.toBe(first?.mint.headers['authorization']);
+	const firstProof = decodeJwt(first?.mint.headers['dpop'] ?? '');
+	const retryProof = decodeJwt(retry?.mint.headers['dpop'] ?? '');
 	expect(retryProof['jti']).not.toBe(firstProof['jti']);
 	expect(retryProof['ath']).not.toBe(firstProof['ath']);
 });
@@ -273,11 +316,39 @@ it('a cancelled confirmation refreshes nothing and retries nothing', async (): P
 });
 
 it.each([
-	{ script: { kind: 'not-opened' } as const, case: 'a link that never opened' },
-	{ script: { kind: 'closed' } as const, case: 'a link closed before its answer' },
-])('$case is unknown: no retry and no new operation ID', async ({ script }): Promise<void> => {
+	{
+		scripts: [{ kind: 'not-opened' }, { kind: 'not-opened' }] as const,
+		links: 2,
+		case: 'a link that never opened, twice',
+	},
+	{ scripts: [{ kind: 'closed' }] as const, links: 1, case: 'a link closed before its answer' },
+])(
+	'$case is unknown: no further retry and no new operation ID',
+	async ({ scripts, links }): Promise<void> => {
+		// Arrange
+		const world = await scenario(scripts);
+
+		// Act
+		const outcome = await runFleetAdminCommand({
+			target,
+			store: world.store,
+			session: world.session,
+			request: { call: 'createOrganizationWorkspace', body: createBody },
+			io: world.io,
+			confirmSecondFactor: async () => true,
+		});
+
+		// Assert
+		expect(outcome).toEqual({ kind: 'unknown' });
+		expect(world.opened).toHaveLength(links);
+		expect(world.mints).toHaveLength(links);
+		expect(world.refreshCalls).toEqual([]);
+	},
+);
+
+it('a link that does not open is reported on one more mint, with a fresh proof, and dialled once more', async (): Promise<void> => {
 	// Arrange
-	const world = await scenario([script]);
+	const world = await scenario([{ kind: 'not-opened' }, created]);
 
 	// Act
 	const outcome = await runFleetAdminCommand({
@@ -290,10 +361,76 @@ it.each([
 	});
 
 	// Assert
-	expect(outcome).toEqual({ kind: 'unknown' });
-	expect(world.opened).toHaveLength(1);
-	expect(world.refreshCalls).toEqual([]);
+	expect(outcome).toEqual({
+		kind: 'answered',
+		answer: { result: 'created', workspace: ownWorkspace },
+	});
+	expect(world.mints.map((mint) => mint.body)).toEqual(['{}', '{"previousAttempt":"not-opened"}']);
+	const [firstProof, retryProof] = world.mints.map((mint) => decodeJwt(mint.headers['dpop'] ?? ''));
+	expect(retryProof?.['jti']).not.toBe(firstProof?.['jti']);
+	expect(retryProof?.['htu']).toBe(cliMintUrl);
+	expect(world.opened.map((link) => link.protocols)).toEqual([
+		['switchboard.v1', 'bearer.link-token-1'],
+		['switchboard.v1', 'bearer.link-token-2'],
+	]);
+	expect(sentCall(world.opened[1])).toEqual({
+		call: 'createOrganizationWorkspace',
+		body: createBody,
+	});
 });
+
+it.each([
+	{ case: 'an extra expiresAt', answer: { token: 't', url: centralCliUrl, expiresAt: 1 } },
+	{
+		case: 'an extra protocol',
+		answer: { token: 't', url: centralCliUrl, protocol: 'switchboard.v1' },
+	},
+	{ case: 'no token', answer: { url: centralCliUrl } },
+])(
+	'a mint answer with $case is refused: unknown, nothing dialled',
+	async ({ answer: body }): Promise<void> => {
+		// Arrange
+		const world = await scenario([], () => ({ status: 200, body }));
+
+		// Act
+		const outcome = await runFleetAdminCommand({
+			target,
+			store: world.store,
+			session: world.session,
+			request: { call: 'createOrganizationWorkspace', body: createBody },
+			io: world.io,
+			confirmSecondFactor: async () => true,
+		});
+
+		// Assert
+		expect(outcome).toEqual({ kind: 'unknown' });
+		expect(world.mints).toHaveLength(1);
+		expect(world.opened).toEqual([]);
+	},
+);
+
+it.each([401, 403, 429, 503])(
+	'a mint refused %i is unknown: nothing dialled and no second mint',
+	async (status): Promise<void> => {
+		// Arrange
+		const world = await scenario([], () => ({ status, body: { error: 'refused' } }));
+
+		// Act
+		const outcome = await runFleetAdminCommand({
+			target,
+			store: world.store,
+			session: world.session,
+			request: { call: 'createOrganizationWorkspace', body: createBody },
+			io: world.io,
+			confirmSecondFactor: async () => true,
+		});
+
+		// Assert
+		expect(outcome).toEqual({ kind: 'unknown' });
+		expect(world.mints).toHaveLength(1);
+		expect(world.opened).toEqual([]);
+	},
+);
 
 it.each([
 	{
@@ -335,7 +472,7 @@ it.each([
 
 it.each([
 	{ lookup: { kind: 'closed' } as const, case: 'its link closes before the answer' },
-	{ lookup: { kind: 'not-opened' } as const, case: 'its link never opens' },
+	{ lookup: { kind: 'not-opened' } as const, case: 'its link never opens, on the retry either' },
 	{
 		lookup: answer({ result: 'refused', reason: { kind: 'notPermitted' } }),
 		case: 'central refuses it',
@@ -344,7 +481,9 @@ it.each([
 	'a create answered nameInUse whose lookup gets no answer because $case is unconfirmed, not a collision',
 	async ({ lookup }): Promise<void> => {
 		// Arrange
-		const world = await scenario([nameInUse, lookup]);
+		const world = await scenario(
+			lookup.kind === 'not-opened' ? [nameInUse, lookup, lookup] : [nameInUse, lookup],
+		);
 
 		// Act
 		const outcome = await runCreateWorkspaceCommand({
@@ -358,10 +497,11 @@ it.each([
 
 		// Assert: one create and one lookup, and nothing settled the earlier send.
 		expect(outcome).toEqual({ kind: 'name-in-use-unconfirmed' });
-		expect(world.opened.map((link) => sentCall(link).call)).toEqual([
-			'createOrganizationWorkspace',
-			lookup.kind === 'not-opened' ? undefined : 'lookupOrganizationWorkspace',
-		]);
+		expect(world.opened.map((link) => sentCall(link).call)).toEqual(
+			lookup.kind === 'not-opened'
+				? ['createOrganizationWorkspace', undefined, undefined]
+				: ['createOrganizationWorkspace', 'lookupOrganizationWorkspace'],
+		);
 	},
 );
 
@@ -388,9 +528,9 @@ it('after a step-up, the lookup that follows nameInUse uses the refreshed creden
 	expect(world.refreshCalls).toEqual(['refresh-1']);
 	const [first, retry, lookup] = world.opened;
 	expect(sentCall(lookup).call).toBe('lookupOrganizationWorkspace');
-	expect(first?.headers['authorization']).toBe('DPoP access-1');
-	expect(retry?.headers['authorization']).not.toBe('DPoP access-1');
-	expect(lookup?.headers['authorization']).toBe(retry?.headers['authorization']);
+	expect(first?.mint.headers['authorization']).toBe('DPoP access-1');
+	expect(retry?.mint.headers['authorization']).not.toBe('DPoP access-1');
+	expect(lookup?.mint.headers['authorization']).toBe(retry?.mint.headers['authorization']);
 });
 
 it('a create answered conflict is reported as is: no lookup, no retry', async (): Promise<void> => {

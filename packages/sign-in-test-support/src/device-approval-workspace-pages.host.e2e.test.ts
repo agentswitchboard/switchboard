@@ -69,10 +69,15 @@ describe.runIf(jointSelected)(
 				const target = requireFleetTarget({ ...harness.target, organizationId });
 				const store = createMemoryProofKeyStore(webSignInCrypto);
 				const session = await signInFleetCli({ target, store, io });
+				// Each command mints one CLI token; both mints share one bucket of 30 per minute per
+				// address (H3), so the seeding spreads its commands over addresses, 25 at a time.
+				let commands = 0;
 				const command = async <Name extends PersonLinkCallName>(
 					request: FleetAdminCall<Name>,
-				): Promise<FleetAdminOutcome<Name>> =>
-					runFleetAdminCommand({
+				): Promise<FleetAdminOutcome<Name>> => {
+					harness.useBrowser(`device-pages-cli-${String(Math.floor(commands / 25))}`);
+					commands += 1;
+					return runFleetAdminCommand({
 						target,
 						store,
 						session,
@@ -80,6 +85,7 @@ describe.runIf(jointSelected)(
 						io,
 						confirmSecondFactor: async () => false,
 					});
+				};
 				const ids = createWebSignInCapabilities({
 					now: () => epochMillisecondsSchema.parse(now),
 				}).ids;
@@ -141,6 +147,15 @@ describe.runIf(jointSelected)(
 				});
 
 				// Assert: sign-in renders no list itself; central's pages chain at the 100th row.
+				// C3: the device page's island lists workspaces over central's /ws/web, so its CSP names
+				// central's one exact origin and no wildcard.
+				expect(
+					page.headers
+						.get('content-security-policy')
+						?.split(';')
+						.map((directive) => directive.trim())
+						.find((directive) => directive.startsWith('connect-src ')),
+				).toBe(`connect-src 'self' ${joint.publicLink.webSocketOrigin}`);
 				expect(html).toContain('data-device-page-state="review"');
 				expect(html).toContain('Loading workspaces');
 				for (const { workspaceId } of seeded) expect(html).not.toContain(workspaceId);

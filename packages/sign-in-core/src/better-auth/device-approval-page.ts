@@ -54,6 +54,7 @@ export async function respondToDeviceApprovalPage(props: {
 		if (account === null || active === null) throw new Error('Missing approval navigation');
 		return renderDeviceApprovalPage({
 			nonce,
+			centralWebSocketOrigin: configuration.configuration.centralWebSocketOrigin,
 			navigation: {
 				page: '/device',
 				activeOrganization: active,

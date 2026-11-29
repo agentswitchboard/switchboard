@@ -47,7 +47,6 @@ it('exports bounded host records over OTLP and serves the same response when the
 		port: 0,
 		issuer: 'https://issuer.invalid',
 		clientAddress: { kind: 'socket-peer' },
-		centralSocketPath: '/nonexistent/central.sock',
 		logging,
 		handle: async () => Response.json({ result: 'unchanged' }),
 	});

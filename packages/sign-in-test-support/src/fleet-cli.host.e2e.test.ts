@@ -268,18 +268,30 @@ describe.runIf(jointSelected)('fleet CLI over the person link against real centr
 						record.kind === 'workspaceCreated' && record.requestId === operation.body.operationId,
 				),
 			).toHaveLength(1);
-			// The one link carried this session's token and a proof by the key the token is bound to.
+			// The one link's token was minted at the CLI mint with this session's token and a proof by
+			// the key the token is bound to; the CLI dialled central's own /ws/cli with only the two
+			// subprotocol entries, and the token it offered is a CLI person-link token.
 			const thumbprint = await calculateJwkThumbprint(session.key.publicJwk, 'sha256');
 			expect(fixture.links).toEqual([
 				expect.objectContaining({
 					opened: true,
 					accessTokenSha256: sha256(session.accessToken),
 					proofJwkThumbprint: thumbprint,
+					protocols: ['switchboard.v1', 'bearer.<token>'],
+					bearerClaims: expect.objectContaining({ token_profile: 'person-ws-cli' }),
 				}),
 			]);
-			expect(fixture.links[0]?.url.pathname).toBe(
-				`/api/fleet/person-link/${target.organizationId}`,
+			expect(fixture.links[0]?.mintUrl?.pathname).toBe(
+				`/api/fleet/organizations/${target.organizationId}/ws/cli-token`,
 			);
+			expect(fixture.links[0]?.url.toString()).toBe(
+				`${joint.publicLink.webSocketOrigin}/v1/organizations/${target.organizationId}/ws/cli`,
+			);
+			expect(joint.publicLink.passages.at(-1)).toMatchObject({
+				route: 'cli',
+				origins: [],
+				status: 101,
+			});
 		} finally {
 			await joint.close();
 		}

@@ -6,15 +6,17 @@
 	"compatibility_flags": ["nodejs_compat"],
 	"workers_dev": false,
 	"preview_urls": false,
-	"services": [
-		{ "binding": "CENTRAL", "service": "replace-with-private-central-worker" },
-		{ "binding": "CENTRAL_LINK", "service": "replace-with-central-storage-worker" },
-	],
+	"services": [{ "binding": "CENTRAL", "service": "replace-with-private-central-worker" }],
 	"secrets": { "required": ["TURNSTILE_SECRET_KEY"] },
 	"ratelimits": [
 		// Replace these example namespace IDs with your deployment's IDs.
 		{ "name": "SIGN_IN_ATTEMPTS", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
 		{ "name": "AUTH_REQUESTS", "namespace_id": "1002", "simple": { "limit": 300, "period": 60 } },
+		{
+			"name": "PERSON_LINK_TOKENS",
+			"namespace_id": "1003",
+			"simple": { "limit": 30, "period": 60 },
+		},
 	],
 	"d1_databases": [
 		{
@@ -32,8 +34,13 @@
 		// centralPublicOrigin to exactly central's CENTRAL_PUBLIC_ORIGIN, adminPageClientId to the
 		// admin page client's fixed ID, ownerFleetCliClientId to the fleet CLI client's fixed ID,
 		// and organizationStatementLifetimeSeconds to 10368000 (120 days); neither has a default.
+		// Set centralWebLinkAudience and centralCliLinkAudience to exactly central's
+		// CENTRAL_WEB_LINK_AUDIENCE and CENTRAL_CLI_LINK_AUDIENCE, and centralWebSocketOrigin to
+		// wss://<central host>, the origin people dial central's /ws/web and /ws/cli on. Set
+		// central's CENTRAL_ALLOWED_WEB_ORIGIN to this sign-in issuer's origin.
 		// To enable machine login, include a machineLogin object in SIGN_IN_CONFIGURATION.
-		// Set its linkUrlTemplate to https://<sign-in issuer origin>/api/fleet/link/{organization_id}.
+		// Set its linkUrlTemplate to central's own
+		// https://<central host>/v1/organizations/{organization_id}/link: sign-in serves no link.
 		"SIGN_IN_CONFIGURATION": "replace-with-private-deployment-configuration",
 		"AUTH_SECRET": "replace-with-worker-secret",
 		"GOOGLE_CLIENT_ID": "replace-with-provider-client",

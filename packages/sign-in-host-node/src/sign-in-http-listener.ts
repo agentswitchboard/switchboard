@@ -1,18 +1,11 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import type { Duplex } from 'node:stream';
 
 import {
-	personLinkPathPrefix,
 	signInClientIpv6SubnetBits,
 	trustedSignInClientAddressHeader,
 } from '@agent-collaboration/sign-in-core';
-import type { SignInRequestEdge } from '@agent-collaboration/sign-in-core/better-auth';
 import { getIPFromHeader } from '@better-auth/core/utils/ip';
 
-import {
-	createNodePersonLinkUpgrade,
-	writeRawHttpResponse,
-} from '#sign-in-host-node/person-link-upgrade';
 import type { NodeSignInLogging } from '#sign-in-host-node/sign-in-logging';
 import {
 	readTrustedClientAddress,
@@ -40,7 +33,7 @@ interface ReceiveRequestProps {
 	readonly clientAddress: TrustedClientAddress;
 }
 
-/** An ordinary request: its head, then its whole body for any method that carries one. */
+/** A request: its head, then its whole body for any method that carries one. */
 async function receiveRequest(props: ReceiveRequestProps): Promise<Request | null> {
 	const head = receiveRequestHead(props);
 	if (head === null) return null;
@@ -52,18 +45,6 @@ async function receiveRequest(props: ReceiveRequestProps): Promise<Request | nul
 		headers: head.headers,
 		...(['GET', 'HEAD'].includes(head.method) ? {} : { body: Buffer.concat(chunks) }),
 	});
-}
-
-/**
- * An upgrade request: its head only. Node hands an upgrade's socket over at the end of the head,
- * so a body it announces is never read; waiting for one would hold the socket for bytes the
- * client need never send.
- */
-function receiveUpgradeRequest(props: ReceiveRequestProps): Request | null {
-	const head = receiveRequestHead(props);
-	return head === null
-		? null
-		: new Request(head.url, { method: head.method, headers: head.headers });
 }
 
 function receiveRequestHead(props: ReceiveRequestProps): ReceivedRequestHead | null {
@@ -110,99 +91,45 @@ async function sendResponse(response: Response, outgoing: ServerResponse): Promi
 	outgoing.end();
 }
 
-function signInUnavailableResponse(): Response {
-	return Response.json(
-		{ error: 'sign-in-unavailable' },
-		{ status: 503, headers: { 'cache-control': 'no-store' } },
-	);
-}
-
 export async function startNodeSignInListener(props: {
 	readonly hostname: string;
 	readonly port: number;
 	readonly issuer: string;
 	readonly clientAddress: TrustedClientAddress;
-	/** Central's private Unix socket, where an admitted person-link upgrade is carried. */
-	readonly centralSocketPath: string;
-	readonly handle: (request: Request, edge?: SignInRequestEdge) => Promise<Response>;
+	readonly handle: (request: Request) => Promise<Response>;
 	readonly logging: NodeSignInLogging;
 }): Promise<StartNodeSignInListenerResult> {
-	// Every upgrade socket the listener holds, deciding or piped, so close() can end each one.
-	const upgradeSockets = new Set<Duplex>();
-	async function answerPersonLinkUpgrade(
-		request: IncomingMessage,
-		socket: Duplex,
-		head: Buffer,
-	): Promise<void> {
-		const upgrade = createNodePersonLinkUpgrade({
-			centralSocketPath: props.centralSocketPath,
-			client: socket,
-			head,
-		});
-		try {
-			const incoming = receiveUpgradeRequest({
-				request,
-				issuer: props.issuer,
-				clientAddress: props.clientAddress,
-			});
-			const resolution = upgrade.resolve(
-				incoming === null
-					? Response.json({ error: 'invalid-request' }, { status: 400 })
-					: await props.handle(incoming, { forwardPersonLink: upgrade.forward }),
-			);
-			if (resolution.kind === 'answer') await writeRawHttpResponse(resolution.response, socket);
-			props.logging.log({
-				kind: 'request-completed',
-				status: resolution.kind === 'piped' ? 101 : resolution.response.status,
-			});
-		} catch {
-			props.logging.log({ kind: 'request-failed', reason: 'transport-error' });
-			const resolution = upgrade.resolve(signInUnavailableResponse());
-			if (resolution.kind === 'answer')
-				await writeRawHttpResponse(resolution.response, socket).catch((): void => {
-					socket.destroy();
-				});
-		}
-	}
-	const server = createServer((request, outgoing): void => {
-		void (async (): Promise<void> => {
-			try {
-				const incoming = await receiveRequest({
-					request,
-					issuer: props.issuer,
-					clientAddress: props.clientAddress,
-				});
-				const response =
-					incoming === null
-						? Response.json({ error: 'invalid-request' }, { status: 400 })
-						: await props.handle(incoming);
-				await sendResponse(response, outgoing);
-				props.logging.log({ kind: 'request-completed', status: response.status });
-			} catch {
-				props.logging.log({ kind: 'request-failed', reason: 'transport-error' });
-				if (outgoing.headersSent) outgoing.destroy();
-				else
-					outgoing
-						.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-						.end('{"error":"sign-in-unavailable"}');
-			}
-		})();
-	});
-	// Only a person's link upgrades; any other upgrade is refused by dropping its socket.
-	server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
-		if (!(request.url ?? '').startsWith(personLinkPathPrefix)) {
-			socket.destroy();
-			return;
-		}
-		upgradeSockets.add(socket);
-		socket.once('close', (): void => {
-			upgradeSockets.delete(socket);
-		});
-		socket.on('error', (): void => {
-			socket.destroy();
-		});
-		void answerPersonLinkUpgrade(request, socket, head);
-	});
+	// Sign-in serves no WebSocket: clients dial central themselves with a minted token. Node v26
+	// hands a request upgraded only when this callback says so (`_http_server`: `req.upgrade =
+	// method === 'CONNECT' || shouldUpgradeCallback(req)`), so every `Upgrade` request reaches the
+	// shared handler as an ordinary request and gets its HTTP answer, never a 101.
+	const server = createServer(
+		{ shouldUpgradeCallback: (): boolean => false },
+		(request, outgoing): void => {
+			void (async (): Promise<void> => {
+				try {
+					const incoming = await receiveRequest({
+						request,
+						issuer: props.issuer,
+						clientAddress: props.clientAddress,
+					});
+					const response =
+						incoming === null
+							? Response.json({ error: 'invalid-request' }, { status: 400 })
+							: await props.handle(incoming);
+					await sendResponse(response, outgoing);
+					props.logging.log({ kind: 'request-completed', status: response.status });
+				} catch {
+					props.logging.log({ kind: 'request-failed', reason: 'transport-error' });
+					if (outgoing.headersSent) outgoing.destroy();
+					else
+						outgoing
+							.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+							.end('{"error":"sign-in-unavailable"}');
+				}
+			})();
+		},
+	);
 	try {
 		await new Promise<void>((resolveListen, rejectListen) => {
 			server.once('error', rejectListen);
@@ -225,8 +152,6 @@ export async function startNodeSignInListener(props: {
 							resolveClose();
 						});
 						server.closeAllConnections();
-						// An upgraded socket is no longer the HTTP server's connection to close.
-						for (const socket of upgradeSockets) socket.destroy();
 					});
 					return closing;
 				},

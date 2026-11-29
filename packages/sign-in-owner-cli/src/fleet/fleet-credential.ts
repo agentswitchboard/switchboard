@@ -10,6 +10,7 @@ import {
 import { z } from 'zod';
 
 import type { FleetTarget } from '#sign-in-owner-cli/auth-target';
+import type { PostJson } from '#sign-in-owner-cli/fleet/node-json-post';
 import type { OpenPersonLink } from '#sign-in-owner-cli/fleet/person-link-connection';
 import type { ProofKeyStore } from '#sign-in-owner-cli/fleet/proof-key-store';
 import { authorizeThroughLoopback } from '#sign-in-owner-cli/loopback-authorization';
@@ -17,7 +18,9 @@ import { authorizeThroughLoopback } from '#sign-in-owner-cli/loopback-authorizat
 /** Everything the fleet CLI reaches outside itself, injected so tests run no real clock. */
 export interface FleetCliIo {
 	readonly fetch: (input: URL | string, init?: RequestInit) => Promise<Response>;
-	/** Opens the C8 person link with the CLI's DPoP credential headers. */
+	/** The CLI person-link mint's POST, sent with no browser fetch metadata (see node-json-post.ts). */
+	readonly postJson: PostJson;
+	/** Dials central's `/ws/cli` with the minted token's two subprotocol entries. */
 	readonly openPersonLink: OpenPersonLink;
 	readonly now: () => number;
 	readonly nextId: () => string;

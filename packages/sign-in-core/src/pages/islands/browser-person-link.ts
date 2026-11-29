@@ -1,27 +1,106 @@
+import {
+	personLinkSubprotocols,
+	personLinkTokenAnswerSchema,
+	personLinkTokenPath,
+	type PersonLinkTokenAnswer,
+	type PersonLinkTokenRequest,
+} from '#sign-in-core/contracts/person-link-mint';
 import type { PersonLinkConnection } from '#sign-in-core/pages/islands/organization-admin-calls';
 import type { PersonLinkSocketEvent } from '#sign-in-core/person-link/person-link-calls';
-import { personLinkPathPrefix } from '#sign-in-core/person-link/person-link-route';
 
-/** The person link's same-origin WebSocket address for one organization. */
-export function personLinkAddress(props: {
-	readonly pageOrigin: string;
-	readonly organizationId: string;
-}): string {
-	const address = new URL(`${personLinkPathPrefix}${props.organizationId}`, props.pageOrigin);
-	address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:';
-	return address.toString();
+/** `WebSocket.OPEN`, fixed by the WHATWG standard; read here so an injected constructor needs no statics. */
+const webSocketOpenState = 1;
+
+/** What the browser link needs from the page, injected so tests script sign-in and central. */
+export interface BrowserPersonLinkPorts {
+	/** The page's own `fetch`: a same-origin POST carries the session cookie and the page's Origin. */
+	readonly fetch: (input: string, init: RequestInit) => Promise<Response>;
+	/** The page's `WebSocket` constructor. */
+	readonly WebSocket: new (url: string, protocols: string[]) => BrowserLinkSocket;
+}
+
+/** The members of a DOM `WebSocket` the link uses, so a test can stand one in structurally. */
+export interface BrowserLinkSocket {
+	readonly readyState: number;
+	send(text: string): void;
+	close(code: number): void;
+	addEventListener(type: 'message', listener: (message: MessageEvent) => void): void;
+	addEventListener(
+		type: 'open' | 'close',
+		listener: (event: CloseEvent | Event) => void,
+		options?: AddEventListenerOptions,
+	): void;
 }
 
 /**
- * Opens the person link from the browser. The browser sends the session cookie and the page's
- * Origin on the upgrade itself, which is how sign-in's C8 route authenticates a browser; this
- * code holds no token. Text frames queue until the call client reads them, and the close is
- * delivered with its code, then repeated to every later read.
+ * Opens the person link from the browser: mints a web person-link token at sign-in's
+ * `/ws/web-token` (same origin, so the browser sends its session cookie and Origin there and
+ * nowhere else), then dials central's own `/ws/web` from the answer with the token as a
+ * subprotocol entry. Nothing is put in a query and no cookie goes to central.
+ *
+ * A browser does not see a refused upgrade's status, so a link that does not open is reported
+ * on one more mint (`previousAttempt: 'not-opened'`), which lets sign-in recover an organization
+ * central forgot, and dialled once more. A refused mint, or a second link that does not open,
+ * is `not-opened`; nothing retries again (D7: the deadline lives in sign-in's mint).
  */
-export async function openBrowserPersonLink(address: string): Promise<PersonLinkConnection> {
-	let socket: WebSocket;
+export async function openBrowserPersonLink(props: {
+	readonly organizationId: string;
+	readonly ports: BrowserPersonLinkPorts;
+}): Promise<PersonLinkConnection> {
+	const first = await mintAndDial(props, {});
+	if (first.kind !== 'link-not-opened') return first.connection;
+	const second = await mintAndDial(props, { previousAttempt: 'not-opened' });
+	return second.kind === 'link-not-opened' ? { kind: 'not-opened' } : second.connection;
+}
+
+type MintAndDial =
+	| { readonly kind: 'settled'; readonly connection: PersonLinkConnection }
+	/** The mint answered a token, and the link dialled with it did not open. */
+	| { readonly kind: 'link-not-opened' };
+
+async function mintAndDial(
+	props: { readonly organizationId: string; readonly ports: BrowserPersonLinkPorts },
+	request: PersonLinkTokenRequest,
+): Promise<MintAndDial> {
+	const answer = await mintWebToken(props, request);
+	if (answer === null) return { kind: 'settled', connection: { kind: 'not-opened' } };
+	const connection = await dialCentral(answer, props.ports);
+	return connection.kind === 'open' ? { kind: 'settled', connection } : { kind: 'link-not-opened' };
+}
+
+async function mintWebToken(
+	props: { readonly organizationId: string; readonly ports: BrowserPersonLinkPorts },
+	request: PersonLinkTokenRequest,
+): Promise<PersonLinkTokenAnswer | null> {
 	try {
-		socket = new WebSocket(address);
+		const response = await props.ports.fetch(
+			personLinkTokenPath({ organizationId: props.organizationId, client: 'web' }),
+			{
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(request),
+			},
+		);
+		if (response.status !== 200) return null;
+		const parsed = personLinkTokenAnswerSchema.safeParse(await response.json());
+		return parsed.success ? parsed.data : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Text frames queue until the call client reads them, and the close is delivered with its code,
+ * then repeated to every later read.
+ */
+async function dialCentral(
+	answer: PersonLinkTokenAnswer,
+	ports: BrowserPersonLinkPorts,
+): Promise<PersonLinkConnection> {
+	let socket: BrowserLinkSocket;
+	try {
+		socket = new ports.WebSocket(answer.url, [...personLinkSubprotocols(answer.token)]);
 	} catch {
 		return { kind: 'not-opened' };
 	}
@@ -45,13 +124,13 @@ export async function openBrowserPersonLink(address: string): Promise<PersonLink
 		socket.addEventListener('close', (): void => resolve(false), { once: true });
 	});
 	if (!opened) return { kind: 'not-opened' };
-	socket.addEventListener('close', (closed: CloseEvent): void => {
-		closedEvent = { kind: 'closed', code: closed.code };
+	socket.addEventListener('close', (closed: CloseEvent | Event): void => {
+		closedEvent = { kind: 'closed', code: closed instanceof CloseEvent ? closed.code : 1006 };
 		deliver(closedEvent);
 	});
 	return {
 		kind: 'open',
-		isOpen: (): boolean => socket.readyState === WebSocket.OPEN,
+		isOpen: (): boolean => socket.readyState === webSocketOpenState,
 		close: (): void => socket.close(1000),
 		socket: {
 			send: (text: string): void => socket.send(text),

@@ -16,11 +16,11 @@ export function adminPageRedirectUri(configuration: Pick<SignInConfiguration, 'i
 
 /**
  * The owner page for B2's admin commands: create a workspace, list the organization's
- * workspaces and its change records. It holds no token or key. Its island opens the person's
- * C8 person link with the browser's session cookie and makes each call to central over it. On
- * `secondFactorRequired` it runs the existing app-code or recovery-code confirmation, opens a
- * new link (whose token carries the renewed factor) and retries that one action once; a
- * cancelled or failed confirmation sends nothing.
+ * workspaces and its change records. It holds no long-lived token or key. Its island mints a
+ * web person-link token with the browser's session cookie, dials central's `/ws/web` with it
+ * and makes each call to central over that link. On `secondFactorRequired` it runs the existing
+ * app-code or recovery-code confirmation, opens a new link (whose token carries the renewed
+ * factor) and retries that one action once; a cancelled or failed confirmation sends nothing.
  */
 export function organizationAdminPage(props: {
 	readonly organizationId: OrganizationId;
@@ -35,6 +35,8 @@ export function organizationAdminPage(props: {
 	readonly showPeopleLink: boolean;
 	/** Mints this render's script nonce (S1). */
 	readonly crypto: SignInCrypto;
+	/** Central's person-link origin, the only one the page's CSP lets the island connect to. */
+	readonly centralWebSocketOrigin: string;
 }): Response {
 	return renderOrganizationAdminPage({
 		organizationId: props.organizationId,
@@ -42,5 +44,6 @@ export function organizationAdminPage(props: {
 		operationId: props.operationId,
 		showPeopleLink: props.showPeopleLink,
 		nonce: mintPageNonce(props.crypto),
+		centralWebSocketOrigin: props.centralWebSocketOrigin,
 	});
 }

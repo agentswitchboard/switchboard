@@ -12,5 +12,7 @@ it('uses the R52 deployment limits in the actual local binding definitions', asy
 	expect(bindings).toMatchObject({
 		SIGN_IN_ATTEMPTS: { type: 'rate-limit', simple: { limit: 10, period: 60 } },
 		AUTH_REQUESTS: { type: 'rate-limit', simple: { limit: 300, period: 60 } },
+		// H3: both person-link mints, at the oauth-token rate.
+		PERSON_LINK_TOKENS: { type: 'rate-limit', simple: { limit: 30, period: 60 } },
 	});
 });

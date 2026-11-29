@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { connect } from 'node:net';
 
 import { describe, expect, it, vi, afterAll } from 'vitest';
 
@@ -18,7 +19,6 @@ describe('Node sign-in HTTP transport', () => {
 			port: 0,
 			issuer: 'https://sign-in.invalid',
 			clientAddress: { kind: 'socket-peer' },
-			centralSocketPath: '/nonexistent/central.sock',
 			logging,
 			handle: async (request) => {
 				expect(request.url).toBe('https://sign-in.invalid/api/auth/callback/google?code=canary');
@@ -73,7 +73,6 @@ describe('Node sign-in HTTP transport', () => {
 				port: 0,
 				issuer: 'https://sign-in.invalid',
 				clientAddress: policy,
-				centralSocketPath: '/nonexistent/central.sock',
 				logging,
 				handle: async (request) =>
 					Response.json({ address: request.headers.get('x-sign-in-client-address') }),
@@ -94,4 +93,58 @@ describe('Node sign-in HTTP transport', () => {
 			}
 		},
 	);
+
+	it.each([
+		'/api/fleet/person-link/11111111-1111-7111-8111-111111111111',
+		'/api/fleet/link/11111111-1111-7111-8111-111111111111',
+		'/api/fleet/organizations/11111111-1111-7111-8111-111111111111/ws/web-token',
+	])('hands a WebSocket upgrade of %s to the handler as a plain request: no 101', async (path) => {
+		// Arrange: a handler that records what reached it and refuses it.
+		const handled: { readonly method: string; readonly upgrade: string | null }[] = [];
+		const opened = await startNodeSignInListener({
+			hostname: '127.0.0.1',
+			port: 0,
+			issuer: 'https://sign-in.invalid',
+			clientAddress: { kind: 'socket-peer' },
+			logging,
+			handle: async (request) => {
+				handled.push({ method: request.method, upgrade: request.headers.get('upgrade') });
+				return Response.json({ error: 'not-found' }, { status: 404 });
+			},
+		});
+		if (opened.kind !== 'started') throw new Error('Listener setup failed');
+		try {
+			// Act: a raw upgrade handshake, read until the server answers or closes.
+			const reply = await new Promise<string>((resolveReply, rejectReply): void => {
+				const socket = connect(Number(opened.listener.address.port), '127.0.0.1');
+				let received = '';
+				socket.setEncoding('utf8');
+				socket.on('data', (chunk: string): void => {
+					received += chunk;
+					if (received.includes('\r\n\r\n')) socket.end();
+				});
+				socket.once('close', (): void => resolveReply(received));
+				socket.once('error', rejectReply);
+				socket.write(
+					[
+						`GET ${path} HTTP/1.1`,
+						'Host: sign-in.invalid',
+						'Connection: Upgrade',
+						'Upgrade: websocket',
+						'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+						'Sec-WebSocket-Version: 13',
+						'',
+						'',
+					].join('\r\n'),
+				);
+			});
+
+			// Assert: the handler's own HTTP answer, never a switch of protocols.
+			expect(reply.startsWith('HTTP/1.1 404 Not Found\r\n')).toBe(true);
+			expect(reply).not.toMatch(/^HTTP\/1\.1 101/mu);
+			expect(handled).toEqual([{ method: 'GET', upgrade: 'websocket' }]);
+		} finally {
+			await opened.listener.close();
+		}
+	});
 });

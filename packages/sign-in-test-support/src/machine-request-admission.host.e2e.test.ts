@@ -32,10 +32,8 @@ it('rejects query inputs on every machine POST', async (): Promise<void> => {
 		expect(discovery.headers.get('cache-control')).toBe('no-store');
 		expect(fleetLoginDiscoveryResponseSchema.parse(await discovery.json())).toEqual({
 			client_id: routerClientId,
-			link_url:
-				harness.signInHost === 'cloudflare'
-					? `https://${new URL(harness.issuer).host}/api/fleet/link/{organization_id}`
-					: 'https://central.example.invalid/v1/organizations/{organization_id}/link',
+			// H1: both hosts send a Mac to central's own link.
+			link_url: 'https://central.example.invalid/v1/organizations/{organization_id}/link',
 		});
 		const suppliedLink = await harness.auth(
 			`${discoveryPath}?link_url=https://unrelated.example.invalid`,

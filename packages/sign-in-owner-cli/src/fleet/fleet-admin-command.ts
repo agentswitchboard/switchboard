@@ -1,7 +1,5 @@
 import {
 	callPersonLink,
-	personLinkPathPrefix,
-	signPersonLinkUpgradeProof,
 	type LinkCallRefusal,
 	type OrganizationWorkspace,
 	type PersonLinkCallAnswer,
@@ -10,6 +8,7 @@ import {
 } from '@agent-collaboration/sign-in-core';
 
 import type { FleetTarget } from '#sign-in-owner-cli/auth-target';
+import { openCliPersonLink } from '#sign-in-owner-cli/fleet/cli-person-link-mint';
 import {
 	refreshFleetCli,
 	type FleetCliIo,
@@ -17,7 +16,7 @@ import {
 } from '#sign-in-owner-cli/fleet/fleet-credential';
 import type { ProofKeyStore } from '#sign-in-owner-cli/fleet/proof-key-store';
 
-/** One admin call to central, made over the person's own C8 person link. */
+/** One admin call to central, made over the person's own link to central's `/ws/cli`. */
 export interface FleetAdminCall<Name extends PersonLinkCallName> {
 	readonly call: Name;
 	readonly body: PersonLinkCallBody<Name>;
@@ -61,23 +60,7 @@ async function send<Name extends PersonLinkCallName>(props: {
 	readonly request: FleetAdminCall<Name>;
 	readonly io: FleetCliIo;
 }): Promise<FleetAdminOutcome<Name>> {
-	const route = new URL(
-		`${personLinkPathPrefix}${props.target.organizationId}`,
-		props.target.issuer,
-	);
-	const proof = await signPersonLinkUpgradeProof(props.io.crypto, {
-		key: props.session.key,
-		htu: route.toString(),
-		jti: props.io.nextId(),
-		issuedAtSeconds: Math.floor(props.io.now() / 1000),
-		accessToken: props.session.accessToken,
-	});
-	const link = new URL(route);
-	link.protocol = route.protocol === 'https:' ? 'wss:' : 'ws:';
-	const connection = await props.io.openPersonLink({
-		url: link.toString(),
-		headers: { authorization: `DPoP ${props.session.accessToken}`, dpop: proof },
-	});
+	const connection = await openCliPersonLink(props);
 	if (connection.kind === 'not-opened') return { kind: 'unknown' };
 	try {
 		const outcome = await callPersonLink({

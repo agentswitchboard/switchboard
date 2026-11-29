@@ -33,7 +33,6 @@ import type {
 import {
 	openBrowserPersonLink,
 	mintBrowserUuidV7,
-	personLinkAddress,
 } from '#sign-in-core/pages/islands/browser-person-link';
 import { DeviceApproval } from '#sign-in-core/pages/islands/device-approval';
 import { OrganizationAdmin } from '#sign-in-core/pages/islands/organization-admin';
@@ -97,10 +96,19 @@ const secondFactorVerificationPaths = {
 	recovery: '/api/auth/two-factor/verify-backup-code',
 } as const satisfies Record<SecondFactorCode['factor'], string>;
 
-/** Stable across island renders; each page opens its person link from its own origin. */
+/**
+ * Stable across island renders. Each link mints a web token at the page's own sign-in origin and
+ * dials central's `/ws/web` from the answer.
+ */
 const personLinkCallPorts: PersonLinkCallPorts = {
 	openPersonLink: (organizationId) =>
-		openBrowserPersonLink(personLinkAddress({ pageOrigin: location.origin, organizationId })),
+		openBrowserPersonLink({
+			organizationId,
+			ports: {
+				fetch: (input, init) => fetch(input, init),
+				WebSocket,
+			},
+		}),
 	nextId: mintBrowserUuidV7,
 };
 
