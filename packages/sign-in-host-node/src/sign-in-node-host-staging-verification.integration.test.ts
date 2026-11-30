@@ -1,5 +1,6 @@
 import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { createServer, request as sendHttpRequest } from 'node:http';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
@@ -34,6 +35,8 @@ function stagingHostSettings(props: {
 	readonly entry: 'enabled' | 'omitted';
 	readonly secret?: string;
 	readonly hostname?: string;
+	/** Replaces this suite's loopback issuer and local Turnstile with a deployed Worker's. */
+	readonly workerIssuer?: string;
 }): Record<string, unknown> {
 	return {
 		stateDirectory: props.stateDirectory,
@@ -41,8 +44,12 @@ function stagingHostSettings(props: {
 		port: 0,
 		...(props.hostname === undefined ? {} : { hostname: props.hostname }),
 		configuration: {
-			issuer,
-			turnstile: { kind: 'local', siteKey: 'fixture-site-key' },
+			...(props.workerIssuer === undefined
+				? { issuer, turnstile: { kind: 'local', siteKey: 'fixture-site-key' } }
+				: {
+						issuer: props.workerIssuer,
+						turnstile: { kind: 'deployed', siteKey: 'fixture-site-key' },
+					}),
 			mode: 'private',
 			ownerEmail,
 			toolPortalOrigin: 'https://portal.invalid',
@@ -266,6 +273,118 @@ it('refuses to start a loopback staging issuer on a non-loopback bind', async ()
 	} finally {
 		await rm(stateDirectory, { recursive: true, force: true });
 	}
+});
+
+it('refuses to start the entry for a workers.dev issuer, which only a Cloudflare Worker serves', (): void => {
+	// Arrange: a configuration the shared schema accepts on its own.
+	const settings = stagingHostSettings({
+		stateDirectory: '/state',
+		centralSocketPath: '/state/central.sock',
+		entry: 'enabled',
+		secret: stagingSecret,
+		workerIssuer: 'https://staging-auth.agentswitchboard-staging.workers.dev',
+	});
+
+	// Act
+	const parsed = nodeSignInSettingsSchema.safeParse(settings);
+
+	// Assert
+	expect(parsed.error?.issues).toContainEqual(
+		expect.objectContaining({ path: ['configuration', 'stagingVerificationEntry'] }),
+	);
+	expect(
+		nodeSignInSettingsSchema.safeParse({
+			...settings,
+			configuration: { ...Object(settings['configuration']), stagingVerificationEntry: undefined },
+		}).success,
+	).toBe(true);
+});
+
+it.each([
+	['a Host naming another domain', { host: 'auth.example.com' }],
+	['a Host naming the issuer on another port', { host: 'localhost:9443' }],
+	['X-Forwarded-Host', { 'x-forwarded-host': 'auth.example.com' }],
+	['X-Forwarded-For', { 'x-forwarded-for': '203.0.113.7' }],
+	['X-Forwarded-Proto', { 'x-forwarded-proto': 'https' }],
+	['Forwarded', { forwarded: 'for=203.0.113.7;host=auth.example.com;proto=https' }],
+] as const)(
+	'answers the generic 404 to a request that did not come straight to loopback: %s',
+	async (_case, extra): Promise<void> => {
+		await withHost({ entry: 'enabled', secret: stagingSecret }, async (host, stateDirectory) => {
+			// Act: an otherwise admitted request, with one proxy or ingress trace.
+			const answer = await sendExactly({
+				host,
+				method: 'POST',
+				path: entryPath,
+				headers: {
+					authorization: `Bearer ${stagingSecret}`,
+					'content-type': 'application/json',
+					...extra,
+				},
+				body: '{}',
+			});
+			const direct = await postEntry(host);
+
+			// Assert: the unoffered answer and no session; the same request sent directly is admitted.
+			expect(answer.status).toBe(404);
+			expect(await answer.text()).toBe('{"error":"not-found"}');
+			expect(answer.headers.getSetCookie()).toEqual([]);
+			expect(direct.status).toBe(200);
+			await host.close();
+			expect((await readStoredOwner(stateDirectory)).sessions).toHaveLength(1);
+		});
+	},
+);
+
+it('answers the generic 404 to a request with two Host lines, sent as raw bytes', async (): Promise<void> => {
+	await withHost({ entry: 'enabled', secret: stagingSecret }, async (host): Promise<void> => {
+		// Act: Node's own client refuses to send two Host lines, so these bytes go out by hand.
+		const reply = await new Promise<string>((resolveReply): void => {
+			const socket = connect(Number(host.address.port), host.address.hostname);
+			let received = '';
+			socket.setEncoding('utf8');
+			socket.on('data', (chunk: string): void => {
+				received += chunk;
+			});
+			socket.on('error', (): void => undefined);
+			socket.once('close', (): void => resolveReply(received));
+			socket.end(
+				[
+					`POST ${entryPath} HTTP/1.1`,
+					`Host: ${host.address.host}`,
+					`Host: ${host.address.host}`,
+					`Authorization: Bearer ${stagingSecret}`,
+					'Content-Type: application/json',
+					'Content-Length: 2',
+					'Connection: close',
+					'',
+					'{}',
+				].join('\r\n'),
+			);
+		});
+
+		// Assert: the generic 404 (Node itself accepts the two lines), and never a session.
+		expect(reply.split('\r\n')[0]).toBe('HTTP/1.1 404 Not Found');
+		expect(reply).toContain('{"error":"not-found"}');
+		expect(reply.toLowerCase()).not.toContain('set-cookie');
+	});
+});
+
+it('admits a request whose Host names the configured issuer, as a direct client sends it', async (): Promise<void> => {
+	await withHost({ entry: 'enabled', secret: stagingSecret }, async (host): Promise<void> => {
+		const answer = await sendExactly({
+			host,
+			method: 'POST',
+			path: entryPath,
+			headers: {
+				host: 'localhost:9000',
+				authorization: `Bearer ${stagingSecret}`,
+				'content-type': 'application/json',
+			},
+			body: '{}',
+		});
+		expect(answer.status).toBe(200);
+	});
 });
 
 it('refuses repeated Authorization or Content-Type lines, which Node would otherwise reduce to one', async (): Promise<void> => {

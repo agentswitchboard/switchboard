@@ -59,17 +59,23 @@ export const nodeSignInSettingsSchema = z
 		otlpEndpoint: z.url().optional(),
 	})
 	.superRefine((settings, context): void => {
-		// A loopback staging issuer offers the entry to this machine only: never on a public bind.
+		// The Node host offers the staging verification entry to this machine only: a loopback
+		// issuer on a loopback bind. A *.workers.dev issuer is a Cloudflare Worker's alone.
+		if (settings.configuration.stagingVerificationEntry?.kind !== 'enabled') return;
 		if (
-			settings.configuration.stagingVerificationEntry !== undefined &&
-			URL.canParse(settings.configuration.issuer) &&
-			isStagingVerificationLoopbackIssuer(new URL(settings.configuration.issuer)) &&
-			!isLoopbackListenHost(settings.hostname)
+			!URL.canParse(settings.configuration.issuer) ||
+			!isStagingVerificationLoopbackIssuer(new URL(settings.configuration.issuer))
 		)
 			context.addIssue({
 				code: 'custom',
+				path: ['configuration', 'stagingVerificationEntry'],
+				message: 'The Node host offers the staging verification entry on a loopback issuer only',
+			});
+		if (!isLoopbackListenHost(settings.hostname))
+			context.addIssue({
+				code: 'custom',
 				path: ['hostname'],
-				message: 'A loopback staging verification issuer listens on a loopback host only',
+				message: 'The staging verification entry listens on a loopback host only',
 			});
 	});
 export type NodeSignInSettings = z.infer<typeof nodeSignInSettingsSchema>;

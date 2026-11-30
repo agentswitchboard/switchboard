@@ -203,10 +203,12 @@ function receiveRequestHead(props: ReceiveRequestProps): ReceivedRequestHead | n
 		if (value === undefined || name === trustedSignInClientAddressHeader) continue;
 		for (const item of typeof value === 'string' ? [value] : value) headers.append(name, item);
 	}
+	const issuerUrl = new URL(pathname, props.issuer);
+	const stagingVerificationRequest = issuerUrl.pathname === stagingVerificationOwnerSessionPath;
 	// Node keeps only the first of a repeated Authorization or Content-Type. On the staging
 	// verification entry every line goes on, comma-joined as a Worker sees them, so the shared
 	// decision refuses the ambiguity itself; a host that does not offer it still answers 404.
-	if (new URL(pathname, props.issuer).pathname === stagingVerificationOwnerSessionPath)
+	if (stagingVerificationRequest)
 		for (const name of ['authorization', 'content-type'] as const) {
 			const lines = props.request.headersDistinct[name] ?? [];
 			if (lines.length < 2) continue;
@@ -218,10 +220,43 @@ function receiveRequestHead(props: ReceiveRequestProps): ReceivedRequestHead | n
 	});
 	if (normalizedAddress !== null) headers.set(trustedSignInClientAddressHeader, normalizedAddress);
 	return {
-		url: new URL(pathname, props.issuer),
+		url:
+			stagingVerificationRequest && !reachedDirectlyOnLoopback(props.request, issuerUrl)
+				? new URL(pathname, untrustedIngressOrigin)
+				: issuerUrl,
 		method: props.request.method ?? 'GET',
 		headers,
 	};
+}
+
+/**
+ * The origin a staging verification request is given when it did not come straight to this
+ * loopback listener. It is never a configured issuer, so the shared handler meets it with the
+ * generic 404, exactly as a host that does not offer the entry does.
+ */
+const untrustedIngressOrigin = 'https://untrusted-ingress.invalid';
+const forwardingHeaders = ['forwarded', 'x-forwarded-host', 'x-forwarded-for', 'x-forwarded-proto'];
+
+/**
+ * Whether a request came straight to this listener, not through a proxy: one `Host` line naming
+ * the configured issuer's host or the loopback address this connection actually reached, and no
+ * forwarding header. Only the staging verification entry asks; every other route is unchanged.
+ */
+function reachedDirectlyOnLoopback(request: IncomingMessage, issuer: URL): boolean {
+	if (forwardingHeaders.some((name) => request.headersDistinct[name] !== undefined)) return false;
+	const hostLines = request.headersDistinct.host ?? [];
+	const [host] = hostLines;
+	if (hostLines.length !== 1 || host === undefined) return false;
+	const local = request.socket.localAddress;
+	const port = request.socket.localPort;
+	const directHosts = new Set([issuer.host]);
+	if (
+		port !== undefined &&
+		(local === '127.0.0.1' || local === '::1' || local === '::ffff:127.0.0.1')
+	)
+		for (const name of [local === '::1' ? '[::1]' : '127.0.0.1', 'localhost'])
+			directHosts.add(`${name}:${String(port)}`);
+	return directHosts.has(host.toLowerCase());
 }
 
 async function sendResponse(response: Response, outgoing: ServerResponse): Promise<void> {
