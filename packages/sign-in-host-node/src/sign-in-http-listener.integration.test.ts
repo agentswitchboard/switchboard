@@ -276,6 +276,7 @@ describe('Node sign-in HTTP transport bounds every body before the handler', () 
 				expect(reply.toLowerCase()).toContain('cache-control: no-store');
 				expect(reply.toLowerCase()).toContain('x-content-type-options: nosniff');
 				expect(reply.toLowerCase()).toContain('content-type: application/json');
+				expect(reply.toLowerCase()).toContain('connection: close');
 				expect(reply).toContain('{"error":"content-type-refused"}');
 				expect(listener.handled).toEqual([]);
 			} finally {
@@ -283,6 +284,23 @@ describe('Node sign-in HTTP transport bounds every body before the handler', () 
 			}
 		},
 	);
+
+	it('leaves a mint carrying Upgrade and two Content-Type headers to the handler, whose Upgrade refusal comes first', async () => {
+		// Arrange
+		const listener = await recordingListener();
+		try {
+			// Act: the shared route answers an Upgrade 403 before it reads Content-Type at all.
+			const reply = await rawExchange(listener.address, [
+				`POST ${mintPath} HTTP/1.1\r\nHost: sign-in.invalid\r\nUpgrade: websocket\r\nContent-Type: application/json\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`,
+			]);
+
+			// Assert
+			expect(reply.split('\r\n')[0]).toBe('HTTP/1.1 200 OK');
+			expect(listener.handled).toEqual([{ method: 'POST', path: mintPath, bytes: 2 }]);
+		} finally {
+			await listener.close();
+		}
+	});
 
 	it('passes a mint with one Content-Type: application/json to the handler', async () => {
 		// Arrange

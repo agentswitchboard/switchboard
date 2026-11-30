@@ -68,7 +68,8 @@ const requestTooLarge = {
  * body, so any bytes sent with one are discarded unread. Every other method's body is held only
  * up to its route's limit: a declared `Content-Length` past it is refused from the head, and a
  * streamed body is refused at the first chunk that crosses it. A mint POST that sent more than one
- * `Content-Type` line is refused from the head, as the shared route refuses a repeated type. Rate
+ * `Content-Type` line is refused from the head, as the shared route refuses a repeated type; one
+ * carrying `Upgrade` is left to the route, whose Upgrade refusal comes first. Rate
  * admission, the CSRF and credential checks and every route run later, in the shared handler, on a
  * bounded body.
  */
@@ -90,6 +91,7 @@ async function receiveRequest(props: ReceiveRequestProps): Promise<ReceivedReque
 	if (
 		mintPath?.kind === 'mint' &&
 		head.method === 'POST' &&
+		!head.headers.has('upgrade') &&
 		sentMoreThanOneContentType(props.request)
 	)
 		return { kind: 'refused', refusal: { status: 415, error: 'content-type-refused' } };
