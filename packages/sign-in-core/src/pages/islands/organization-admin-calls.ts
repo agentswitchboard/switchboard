@@ -195,6 +195,8 @@ export type OrganizationAdminOverview =
 	| { readonly kind: 'unavailable' };
 
 const workspaceListingPageLimit = 100;
+/** Defensive upper bound on paginated `listOrganizationWorkspaces` calls per overview load. */
+export const maxWorkspaceListingPages = 100;
 
 type ListedWorkspacesPageResult =
 	| { readonly kind: 'listed'; readonly workspaces: readonly OrganizationWorkspace[] }
@@ -205,28 +207,31 @@ async function listWorkspacePages(props: {
 	readonly link: OrganizationAdminLink;
 	readonly confirmSecondFactor: ConfirmSecondFactor;
 	readonly nextId: () => string;
-	readonly after: string | null;
-	readonly earlier: readonly OrganizationWorkspace[];
 }): Promise<ListedWorkspacesPageResult> {
-	const page: OrganizationAdminCallOutcome<'listOrganizationWorkspaces'> = await props.link.call(
-		{
-			call: 'listOrganizationWorkspaces',
-			body: { operationId: props.nextId(), after: props.after, limit: workspaceListingPageLimit },
-		},
-		props.confirmSecondFactor,
-	);
-	if (page.kind === 'link-refused') return { kind: 'refused', reason: page.reason.kind };
-	if (page.kind !== 'answered') return { kind: 'unavailable' };
-	let previous = props.after;
-	for (const workspace of page.answer.workspaces) {
-		if (previous !== null && workspace.workspaceId <= previous) return { kind: 'unavailable' };
-		previous = workspace.workspaceId;
+	const listed: OrganizationWorkspace[] = [];
+	let after: string | null = null;
+	for (let pageCount = 0; pageCount < maxWorkspaceListingPages; pageCount += 1) {
+		const page: OrganizationAdminCallOutcome<'listOrganizationWorkspaces'> = await props.link.call(
+			{
+				call: 'listOrganizationWorkspaces',
+				body: { operationId: props.nextId(), after, limit: workspaceListingPageLimit },
+			},
+			props.confirmSecondFactor,
+		);
+		if (page.kind === 'link-refused') return { kind: 'refused', reason: page.reason.kind };
+		if (page.kind !== 'answered') return { kind: 'unavailable' };
+		let previous: string | null = after;
+		for (const workspace of page.answer.workspaces) {
+			if (previous !== null && workspace.workspaceId <= previous) return { kind: 'unavailable' };
+			previous = workspace.workspaceId;
+		}
+		listed.push(...page.answer.workspaces);
+		const next: string | null = page.answer.next;
+		if (next === null) return { kind: 'listed', workspaces: listed };
+		if (next !== previous || next === after) return { kind: 'unavailable' };
+		after = next;
 	}
-	const listed = [...props.earlier, ...page.answer.workspaces];
-	const { next } = page.answer;
-	if (next === null) return { kind: 'listed', workspaces: listed };
-	if (next !== previous || next === props.after) return { kind: 'unavailable' };
-	return listWorkspacePages({ ...props, after: next, earlier: listed });
+	return { kind: 'unavailable' };
 }
 
 /**
@@ -250,8 +255,6 @@ export async function loadOrganizationAdminOverview(props: {
 		link: props.link,
 		confirmSecondFactor: props.confirmSecondFactor,
 		nextId: props.nextId,
-		after: null,
-		earlier: [],
 	});
 	if (listed.kind !== 'listed') return listed;
 	return { kind: 'loaded', records: read.answer.records, workspaces: listed.workspaces };

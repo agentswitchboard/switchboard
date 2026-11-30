@@ -69,14 +69,15 @@ export function hasPendingSignInContinuation(url: URL): boolean {
 }
 
 /** The link on the setup page and direct shell requests use the same facts.
- * Read-only navigation requires an enrolled account with an active organization,
- * never an active 15-minute step-up window (mutating actions enforce step-up). */
+ * Read-only navigation requires an enrolled account (`confirmed` or `confirm`) with an active
+ * organization, never an active 15-minute step-up window (mutating actions enforce step-up). */
 export function signedInNavigationMembership(
 	account: SignedInNavigationAccount | null,
 	url: URL,
 ): OrganizationChoice | null {
-	if (account === null || account.factorPage === 'enroll-app' || hasPendingSignInContinuation(url))
-		return null;
+	const enrolled =
+		account !== null && (account.factorPage === 'confirmed' || account.factorPage === 'confirm');
+	if (!enrolled || hasPendingSignInContinuation(url)) return null;
 	return account.activeOrganization;
 }
 

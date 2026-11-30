@@ -9,7 +9,7 @@ const organization = {
 	role: 'owner' as const,
 };
 
-it.each(['confirmed', 'confirm', 'hidden'] as const)(
+it.each(['confirmed', 'confirm'] as const)(
 	'allows read-only /me and /people navigation when factorPage is %s (no 15-minute lockout loop)',
 	(factorPage) => {
 		const account = {
@@ -27,7 +27,7 @@ it.each(['confirmed', 'confirm', 'hidden'] as const)(
 	},
 );
 
-it('still gates initial 2FA enrollment, missing active organization, null account, and pending CLI continuation', () => {
+it('still gates initial 2FA enrollment, hidden factor state, missing active organization, null account, and pending CLI continuation', () => {
 	expect(signedInNavigationMembership(null, new URL('https://sign-in.invalid/me'))).toBeNull();
 	expect(
 		signedInNavigationMembership(
@@ -35,6 +35,17 @@ it('still gates initial 2FA enrollment, missing active organization, null accoun
 				choices: [organization],
 				activeOrganization: organization,
 				factorPage: 'enroll-app',
+				email: 'owner@example.invalid',
+			},
+			new URL('https://sign-in.invalid/me'),
+		),
+	).toBeNull();
+	expect(
+		signedInNavigationMembership(
+			{
+				choices: [organization],
+				activeOrganization: organization,
+				factorPage: 'hidden',
 				email: 'owner@example.invalid',
 			},
 			new URL('https://sign-in.invalid/me'),

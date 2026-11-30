@@ -60,14 +60,14 @@ function scheduleExecutionTimeout(activeId: number): void {
 	executionTimer = setTimeout(() => {
 		executionTimer = null;
 		if (state?.executing !== activeId) return;
-		if (widgetId !== null) {
+		dispatch({ kind: 'widgetFailed', cause: 'timeout' });
+		if (state?.executing === null && widgetId !== null) {
 			try {
 				window.turnstile?.reset(widgetId);
 			} catch {
-				// Best-effort widget reset; timeout still fails the stalled request cleanly.
+				// Best-effort idle widget reset after timeout settled.
 			}
 		}
-		dispatch({ kind: 'widgetFailed', cause: 'timeout' });
 	}, passkeyTurnstileTimeoutMs);
 }
 

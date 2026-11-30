@@ -77,12 +77,12 @@ function StepUpConfirmation(props: StepUpProps): React.ReactElement {
 	);
 	const [error, setError] = React.useState('');
 	const mounted = React.useRef(true);
-	React.useEffect(
-		() => (): void => {
+	React.useEffect(() => {
+		mounted.current = true;
+		return (): void => {
 			mounted.current = false;
-		},
-		[],
-	);
+		};
+	}, []);
 	const verifying = verifyingFactor !== null;
 
 	function submitter(

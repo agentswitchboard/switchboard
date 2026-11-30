@@ -298,9 +298,10 @@ export function createSignInHttpHandler(
 				const account = await readCurrentAccount();
 				if (account === null) return seeOtherPath('/sign-in');
 				const active = account.activeOrganization;
+				const enrolled = account.factorPage === 'confirmed' || account.factorPage === 'confirm';
 				return renderConsentPage({
 					nonce: mintPageNonce(configuration.platform.crypto),
-					hasActiveOrganization: active !== null,
+					hasActiveOrganization: active !== null && enrolled,
 					showOrganizationAdmin: active?.role === 'owner',
 					showPeopleLink:
 						active !== null && organizationChoiceAllows(active.role, organizationPeoplePermission),
@@ -673,8 +674,8 @@ function seeOtherPath(location: string): Response {
 function signedInLandingPath(
 	account: NonNullable<Awaited<ReturnType<typeof readSignedInNavigationAccount>>>,
 ): '/owner-ready' | '/organization-admin' | '/me' {
-	if (account.activeOrganization === null || account.factorPage === 'enroll-app')
-		return '/owner-ready';
+	const enrolled = account.factorPage === 'confirmed' || account.factorPage === 'confirm';
+	if (account.activeOrganization === null || !enrolled) return '/owner-ready';
 	return account.activeOrganization.role === 'owner' ? '/organization-admin' : '/me';
 }
 

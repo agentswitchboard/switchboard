@@ -13,7 +13,7 @@ import {
 	SidebarProvider,
 	SidebarTrigger,
 } from '@agent-collaboration/tool-access-ui/ui/sidebar';
-import { ChevronDown, Laptop, UserRound, UsersRound } from 'lucide-react';
+import { Building2, ChevronDown, Laptop, UserRound, UsersRound } from 'lucide-react';
 import type * as React from 'react';
 
 import {
@@ -113,6 +113,23 @@ export function SignedInShell(props: {
 								</SidebarMenu>
 							</nav>
 						</SidebarGroup>
+						{props.state.showOrganizationAdmin && (
+							<SidebarGroup>
+								<SidebarGroupLabel>Organization</SidebarGroupLabel>
+								<SidebarMenu>
+									<SidebarMenuItem>
+										<SidebarMenuButton
+											render={<a href="/organization-admin" />}
+											aria-current={page === '/organization-admin' ? 'page' : undefined}
+											isActive={page === '/organization-admin'}
+										>
+											<Building2 aria-hidden="true" />
+											<span>Organizations &amp; Workspaces</span>
+										</SidebarMenuButton>
+									</SidebarMenuItem>
+								</SidebarMenu>
+							</SidebarGroup>
+						)}
 						{props.state.showMachines === true && (
 							<SidebarGroup>
 								<SidebarGroupLabel>Machines</SidebarGroupLabel>

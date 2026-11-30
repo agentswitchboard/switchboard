@@ -33,6 +33,7 @@ async function loseBeforeWrite(route: Route): Promise<void> {
 async function expectDestinations(
 	browser: NavigationBrowser,
 	names: readonly string[],
+	options: { readonly showOrganizationAdmin?: boolean } = {},
 ): Promise<void> {
 	const { page } = browser.proof;
 	const links = page.getByRole('navigation', { name: 'Signed-in navigation' }).getByRole('link');
@@ -46,8 +47,16 @@ async function expectDestinations(
 	const sheet = page.getByRole('dialog', { name: 'Sidebar' });
 	await sheet.waitFor();
 	expect(await sheet.locator('[data-slot="sidebar-content"]').count()).toBe(1);
-	expect(await sheet.getByRole('link').allTextContents()).toEqual(names);
+	expect(
+		await sheet
+			.getByRole('navigation', { name: 'Signed-in navigation' })
+			.getByRole('link')
+			.allTextContents(),
+	).toEqual(names);
 	expect(await sheet.getByRole('link', { name: 'Me' }).getAttribute('aria-current')).toBe('page');
+	expect(await sheet.getByRole('link', { name: 'Organizations & Workspaces' }).count()).toBe(
+		options.showOrganizationAdmin === true ? 1 : 0,
+	);
 	await page.keyboard.press('Escape');
 	await sheet.waitFor({ state: 'hidden' });
 	await page.setViewportSize({ width: 1280, height: 844 });
@@ -57,7 +66,7 @@ export async function observeNavigationPermissions(browser: NavigationBrowser): 
 	const { harness, proof, organization } = browser;
 	await bootstrapNavigationAdmin(browser);
 	await visitNavigation(browser, '/me');
-	await expectDestinations(browser, ['Me', 'People']);
+	await expectDestinations(browser, ['Me', 'People'], { showOrganizationAdmin: true });
 	const switcher = proof.page.locator('[data-slot="dropdown-menu-trigger"]');
 	await switcher.click();
 	await proof.page.getByRole('menuitem', { name: 'Organization admin' }).waitFor();

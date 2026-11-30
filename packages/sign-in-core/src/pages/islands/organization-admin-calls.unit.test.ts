@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
 	createOrganizationAdminLink,
 	loadOrganizationAdminOverview,
+	maxWorkspaceListingPages,
 	type PersonLinkConnection,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import {
@@ -220,4 +221,67 @@ it('paginates listOrganizationWorkspaces so workspaces remain listed even when a
 	]);
 	expect(central.listings()).toBe(2);
 	expect(central.opened()).toBe(1);
+});
+
+it('stops and returns unavailable when workspace listing exceeds maxWorkspaceListingPages', async (): Promise<void> => {
+	// Arrange: central keeps returning another valid strictly-increasing page forever.
+	let listings = 0;
+	let open = true;
+	const replies: PersonLinkSocketEvent[] = [];
+	let ids = 0x200;
+	const nextId = (): string => {
+		ids += 1;
+		return `019a3dce-2000-7000-8000-${ids.toString(16).padStart(12, '0')}`;
+	};
+	const link = createOrganizationAdminLink({
+		organizationId,
+		ports: {
+			nextId,
+			openPersonLink: async (): Promise<PersonLinkConnection> => ({
+				kind: 'open',
+				isOpen: () => open,
+				close: (): void => {
+					open = false;
+				},
+				socket: {
+					send: (text: string): void => {
+						const frame = sentFrameSchema.parse(JSON.parse(text));
+						if (frame.request.call === 'readOrganizationChangeRecords') {
+							replies.push(answered(frame.correlationId, frame.request.call, recordsAnswer()));
+							return;
+						}
+						listings += 1;
+						const nextWorkspaceId = `019a3dce-2000-7000-8000-${listings.toString(16).padStart(12, '0')}`;
+						replies.push(
+							answered(frame.correlationId, frame.request.call, {
+								workspaces: [
+									{
+										workspaceId: nextWorkspaceId,
+										name: `ws-${String(listings)}`,
+										description: '',
+										state: 'active',
+									},
+								],
+								next: nextWorkspaceId,
+							}),
+						);
+					},
+					next: async (): Promise<PersonLinkSocketEvent> =>
+						replies.shift() ?? { kind: 'closed', code: 1006 },
+				},
+			}),
+		},
+	});
+
+	// Act
+	const overview = await loadOrganizationAdminOverview({
+		link,
+		confirmSecondFactor: async () => false,
+		nextId,
+	});
+	link.close();
+
+	// Assert
+	expect(overview).toEqual({ kind: 'unavailable' });
+	expect(listings).toBe(maxWorkspaceListingPages);
 });

@@ -178,6 +178,33 @@ it('rejects a stalled widget execution after passkeyTurnstileTimeoutMs, resets t
 	}
 });
 
+it('dispatches timeout before idle reset so a synchronous callback inside reset cannot affect a queued request', async () => {
+	vi.useFakeTimers();
+	try {
+		const first = runner.passkeySignInTurnstileToken();
+		const firstRejection = expect(first).rejects.toThrow('Sign-in verification is unavailable');
+		const second = runner.passkeySignInTurnstileToken();
+		expect(execution).toBe(1);
+
+		// On timeout, reset is called by the next request's resetAndExecute (not pre-dispatch),
+		// so a synchronous error callback during an idle reset cannot kill the second request.
+		let idleResetCount = 0;
+		reset.mockImplementationOnce(() => {
+			// Invoked by resetAndExecute for request #2; does not fail request #2.
+			idleResetCount += 1;
+		});
+
+		await vi.advanceTimersByTimeAsync(runner.passkeyTurnstileTimeoutMs);
+		await firstRejection;
+		expect(idleResetCount).toBe(1);
+		expect(execution).toBe(2);
+		callbacks.callback('second-survives');
+		expect(await second).toBe('second-survives');
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 it('rejects cleanly after passkeyTurnstileTimeoutMs when the Turnstile script never finishes loading', async () => {
 	vi.useFakeTimers();
 	try {
