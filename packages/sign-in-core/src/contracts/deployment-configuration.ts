@@ -46,6 +46,42 @@ const centralWebSocketOriginSchema = z.string().refine((value: string): boolean 
 	);
 }, 'A wss:// origin, or ws:// on a loopback host: no path, query, slash, wildcard or CSP-significant character');
 
+/** The exact loopback hosts a staging verification issuer may name: no `.localhost` or trailing dot. */
+const stagingVerificationLoopbackHostnames = new Set(['localhost', '127.0.0.1', '[::1]']);
+/**
+ * A Cloudflare `*.workers.dev` hostname with one or two DNS labels before the suffix (a Worker,
+ * or a Worker on an account subdomain, as `staging-auth.agentswitchboard-staging.workers.dev`).
+ */
+const workersDevHostnamePattern =
+	/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)?\.workers\.dev$/u;
+
+/**
+ * Where the staging verification entry may be offered: an exact loopback host (local proof), or an
+ * HTTPS `*.workers.dev` Worker hostname on the default port (the staging Worker). Every custom
+ * domain, which is where production lives, is refused, so a production configuration cannot parse
+ * with it. The handler asks this again of the configuration and of every request it would admit.
+ */
+export function isStagingVerificationIssuer(issuer: URL): boolean {
+	if (issuer.username !== '' || issuer.password !== '') return false;
+	if (isStagingVerificationLoopbackIssuer(issuer))
+		return issuer.protocol === 'http:' || issuer.protocol === 'https:';
+	return (
+		issuer.protocol === 'https:' &&
+		issuer.port === '' &&
+		workersDevHostnamePattern.test(issuer.hostname)
+	);
+}
+
+/** A loopback staging issuer: its host must also listen on loopback only. */
+export function isStagingVerificationLoopbackIssuer(issuer: URL): boolean {
+	return stagingVerificationLoopbackHostnames.has(issuer.hostname);
+}
+
+/** Whether a bound listener host is loopback, the only bind a loopback staging issuer allows. */
+export function isLoopbackListenHost(hostname: string): boolean {
+	return ['127.0.0.1', '::1', 'localhost'].includes(hostname);
+}
+
 const turnstileSiteSchema = z.strictObject({ siteKey: z.string().min(1) });
 const localSiteVerifyUrlSchema = z.url().refine((value: string): boolean => {
 	const endpoint = new URL(value);
@@ -123,10 +159,30 @@ export const signInConfigurationSchema = z
 		managementHumanCheck: z
 			.enum(['remembered-login', 'fresh-verified-uv', 'exact-operation-binding'])
 			.default('remembered-login'),
+		/**
+		 * Tier-1 staging only (owner, 29 Nov): offers `POST /api/staging-verification/owner-session`,
+		 * which issues the owner a real session to a holder of the host's separate
+		 * `STAGING_VERIFICATION_SECRET`. Omitted everywhere else; refused on any issuer that is not
+		 * loopback or `*.workers.dev`.
+		 */
+		stagingVerificationEntry: z.strictObject({ kind: z.literal('enabled') }).optional(),
 	})
 	.superRefine((configuration, context): void => {
 		const machineLogin = configuration.machineLogin;
-		const localIssuer = isLoopbackHostname(new URL(configuration.issuer).hostname);
+		// The issuer's own check has already reported a value that is not a URL; nothing below may throw.
+		if (!URL.canParse(configuration.issuer)) return;
+		const issuer = new URL(configuration.issuer);
+		if (
+			configuration.stagingVerificationEntry !== undefined &&
+			!isStagingVerificationIssuer(issuer)
+		)
+			context.addIssue({
+				code: 'custom',
+				path: ['stagingVerificationEntry'],
+				message:
+					'The staging verification entry is offered only on a loopback or https://*.workers.dev issuer',
+			});
+		const localIssuer = isLoopbackHostname(issuer.hostname);
 		if ((configuration.turnstile.kind === 'local') !== localIssuer)
 			context.addIssue({
 				code: 'custom',

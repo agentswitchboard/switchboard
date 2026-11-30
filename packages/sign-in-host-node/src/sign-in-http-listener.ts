@@ -5,6 +5,7 @@ import {
 	personLinkMintBodyLimitBytes,
 	privateResponseHeaders,
 	signInClientIpv6SubnetBits,
+	stagingVerificationOwnerSessionPath,
 	trustedSignInClientAddressHeader,
 } from '@agent-collaboration/sign-in-core';
 import { getIPFromHeader } from '@better-auth/core/utils/ip';
@@ -202,15 +203,78 @@ function receiveRequestHead(props: ReceiveRequestProps): ReceivedRequestHead | n
 		if (value === undefined || name === trustedSignInClientAddressHeader) continue;
 		for (const item of typeof value === 'string' ? [value] : value) headers.append(name, item);
 	}
+	const issuerUrl = new URL(pathname, props.issuer);
+	const stagingVerificationRequest = issuerUrl.pathname === stagingVerificationOwnerSessionPath;
+	// Node keeps only the first of a repeated Authorization or Content-Type. On the staging
+	// verification entry every line goes on, comma-joined as a Worker sees them, so the shared
+	// decision refuses the ambiguity itself; a host that does not offer it still answers 404.
+	if (stagingVerificationRequest)
+		for (const name of ['authorization', 'content-type'] as const) {
+			const lines = props.request.headersDistinct[name] ?? [];
+			if (lines.length < 2) continue;
+			headers.delete(name);
+			for (const line of lines) headers.append(name, line);
+		}
 	const normalizedAddress = getIPFromHeader(address.address, {
 		ipv6Subnet: signInClientIpv6SubnetBits,
 	});
 	if (normalizedAddress !== null) headers.set(trustedSignInClientAddressHeader, normalizedAddress);
 	return {
-		url: new URL(pathname, props.issuer),
+		url: stagingVerificationRequest
+			? directLoopbackRequestUrl(props.request, issuerUrl)
+			: issuerUrl,
 		method: props.request.method ?? 'GET',
 		headers,
 	};
+}
+
+/**
+ * The origin a staging verification request is given when it did not come straight to this
+ * loopback listener. It is never a configured issuer, so the shared handler meets it with the
+ * generic 404, exactly as a host that does not offer the entry does.
+ */
+const untrustedIngressOrigin = 'https://untrusted-ingress.invalid';
+const loopbackSocketAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+/** The characters a `Host` value of a name or address with a port may hold: nothing else parses. */
+const plainHostPattern = /^[a-z0-9.-]+(?::\d{1,5})?$|^\[[0-9a-f:.]+\](?::\d{1,5})?$/iu;
+
+function isProxyHeader(name: string): boolean {
+	return (
+		name === 'forwarded' ||
+		name.startsWith('x-forwarded-') ||
+		name === 'via' ||
+		name === 'x-real-ip' ||
+		name === 'true-client-ip'
+	);
+}
+
+/**
+ * The URL a staging verification request carries into the shared handler. Only a request that
+ * came straight to this listener over loopback (both socket ends loopback, no proxy header, one
+ * plain `Host`) keeps an origin of its own, and that origin is the one its `Host` names on this
+ * plain-HTTP listener: never promoted to the issuer, so the shared handler's own check that it
+ * equals the issuer's origin decides. Every other request gets the untrusted origin. Both URLs
+ * take the already-normalized path and query, so a raw target can never choose the authority.
+ */
+function directLoopbackRequestUrl(request: IncomingMessage, issuerUrl: URL): URL {
+	const derived = new URL(directLoopbackOrigin(request) ?? untrustedIngressOrigin);
+	derived.pathname = issuerUrl.pathname;
+	derived.search = issuerUrl.search;
+	return derived;
+}
+
+function directLoopbackOrigin(request: IncomingMessage): string | null {
+	if (
+		!loopbackSocketAddresses.has(request.socket.localAddress ?? '') ||
+		!loopbackSocketAddresses.has(request.socket.remoteAddress ?? '')
+	)
+		return null;
+	if (Object.keys(request.headersDistinct).some(isProxyHeader)) return null;
+	const hostLines = request.headersDistinct.host ?? [];
+	const [host] = hostLines;
+	if (hostLines.length !== 1 || host === undefined || !plainHostPattern.test(host)) return null;
+	if (!URL.canParse(`http://${host}`)) return null;
+	return new URL(`http://${host}`).origin;
 }
 
 async function sendResponse(response: Response, outgoing: ServerResponse): Promise<void> {

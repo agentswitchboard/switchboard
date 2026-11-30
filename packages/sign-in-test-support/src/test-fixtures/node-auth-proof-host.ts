@@ -119,6 +119,7 @@ export async function startNodeAuthProofHost(props: {
 	readonly barriers: ReturnType<typeof createAuthProofBarrierServer>;
 	readonly provider: (request: Request) => Promise<Response>;
 	readonly turnstileSecret?: string;
+	readonly stagingVerificationSecret?: string;
 	readonly siteVerifyURL?: string;
 	readonly clientAddress?: NodeSignInSettings['clientAddress'];
 	readonly capabilityRecording?: NodeCapabilityRecordingOption;
@@ -222,6 +223,9 @@ export async function startNodeAuthProofHost(props: {
 		...(props.clientAddress === undefined ? {} : { clientAddress: props.clientAddress }),
 		secret: 'test-only-auth-secret-'.repeat(3),
 		...(props.turnstileSecret === undefined ? {} : { turnstileSecretKey: props.turnstileSecret }),
+		...(props.stagingVerificationSecret === undefined
+			? {}
+			: { stagingVerificationSecret: props.stagingVerificationSecret }),
 		google: { clientId: 'fixture-google-client', clientSecret: 'fixture-google-secret' },
 		github: { clientId: 'fixture-github-client', clientSecret: 'fixture-github-secret' },
 	});

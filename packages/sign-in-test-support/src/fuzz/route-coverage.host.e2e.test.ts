@@ -16,7 +16,11 @@ import {
 	personLinkCliMintFamily,
 	personLinkWebMintFamily,
 } from '#sign-in-test-support/fuzz/request-families/person-link-mint';
-import { routeClassification, routeKey } from '#sign-in-test-support/fuzz/route-classification';
+import {
+	routeClassification,
+	routeKey,
+	unofferedDeploymentRoutes,
+} from '#sign-in-test-support/fuzz/route-classification';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
 import { installedProviderEndpointInventory } from '#sign-in-test-support/test-fixtures/provider-endpoint-inventory';
@@ -62,9 +66,19 @@ it('classifies exactly the installed provider and outer-handler routes, and give
 	const predicateAdmitted = new Set(
 		actualOuterRoutes(routeClassification.map((row) => row.path)).map(routeKey),
 	);
+	// A deployment-gated route is classified for the handler's own dispatch, and this host does not
+	// offer it: the predicate never admits it, and the live host answers it the generic 404.
+	const unofferedKeys = new Set(unofferedDeploymentRoutes.map(routeKey));
+	expect(
+		classificationKeys.filter((key) => unofferedKeys.has(key) && predicateAdmitted.has(key)),
+	).toEqual([]);
 	expect(
 		classificationKeys.filter(
-			(key) => !providerKeys.has(key) && !predicateAdmitted.has(key) && !workerKeys.has(key),
+			(key) =>
+				!providerKeys.has(key) &&
+				!predicateAdmitted.has(key) &&
+				!workerKeys.has(key) &&
+				!unofferedKeys.has(key),
 		),
 	).toEqual([]);
 	// Every pair the live outer handler serves is classified, and every classified method of a path
@@ -119,6 +133,18 @@ it('classifies exactly the installed provider and outer-handler routes, and give
 		},
 	});
 	expect(served.map(routeKey).filter((key) => !classified.has(key))).toEqual([]);
+	// The live host answers each deployment-gated route the generic 404. These requests run after
+	// the synchronous source scans above, so no idle keep-alive socket outlives the server's timeout.
+	for (const route of unofferedDeploymentRoutes) {
+		harness.useBrowser(`unoffered-deployment-probe-${routeKey(route)}`);
+		harness.clearBrowserSession();
+		const answer = await harness.auth(route.path, {
+			method: route.method,
+			headers: { 'content-type': 'application/json' },
+			body: '{}',
+		});
+		expect(`${answer.status} ${await answer.text()}`).toBe('404 {"error":"not-found"}');
+	}
 	// One way: a pair the live host serves that the static inventory lacks. A static pair the probe cannot
 	// tell from the reference answer is not a failure.
 	expect(liveServedButNotStatic({ live: served, staticPairs: staticServed })).toEqual([]);

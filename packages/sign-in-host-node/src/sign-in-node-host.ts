@@ -5,6 +5,9 @@ import {
 	createSignInStore,
 	createCentralLinkClient,
 	createMachineLoginDecisionsClient,
+	isLoopbackListenHost,
+	isStagingVerificationLoopbackIssuer,
+	parseStagingVerificationSecret,
 	runAuthorizationRevisionBackfill,
 	signInConfigurationSchema,
 	type SignInClock,
@@ -36,22 +39,48 @@ const providerCredentialsSchema = z.strictObject({
 	clientId: z.string().min(1),
 	clientSecret: z.string().min(1),
 });
-export const nodeSignInSettingsSchema = z.strictObject({
-	stateDirectory: z.string().min(1),
-	centralSocketPath: z
-		.string()
-		.min(1)
-		.refine(isAbsolute, 'Central requires an absolute Unix socket path'),
-	hostname: z.string().min(1).default('127.0.0.1'),
-	port: z.number().int().min(0).max(65535),
-	configuration: signInConfigurationSchema,
-	secret: z.string().min(32),
-	turnstileSecretKey: z.string().min(1).optional(),
-	google: providerCredentialsSchema,
-	github: providerCredentialsSchema,
-	clientAddress: trustedClientAddressSchema.default({ kind: 'socket-peer' }),
-	otlpEndpoint: z.url().optional(),
-});
+export const nodeSignInSettingsSchema = z
+	.strictObject({
+		stateDirectory: z.string().min(1),
+		centralSocketPath: z
+			.string()
+			.min(1)
+			.refine(isAbsolute, 'Central requires an absolute Unix socket path'),
+		hostname: z.string().min(1).default('127.0.0.1'),
+		port: z.number().int().min(0).max(65535),
+		configuration: signInConfigurationSchema,
+		secret: z.string().min(32),
+		turnstileSecretKey: z.string().min(1).optional(),
+		/** Tier-1 staging only: the separate secret the staging verification entry requires. */
+		stagingVerificationSecret: z.string().optional(),
+		google: providerCredentialsSchema,
+		github: providerCredentialsSchema,
+		clientAddress: trustedClientAddressSchema.default({ kind: 'socket-peer' }),
+		otlpEndpoint: z.url().optional(),
+	})
+	.superRefine((settings, context): void => {
+		// The Node host offers the staging verification entry to this machine only: a loopback
+		// issuer on a loopback bind. A *.workers.dev issuer is a Cloudflare Worker's alone.
+		if (settings.configuration.stagingVerificationEntry?.kind !== 'enabled') return;
+		// The listener speaks plain HTTP, so its issuer is plain http:// too.
+		if (
+			!URL.canParse(settings.configuration.issuer) ||
+			!isStagingVerificationLoopbackIssuer(new URL(settings.configuration.issuer)) ||
+			new URL(settings.configuration.issuer).protocol !== 'http:'
+		)
+			context.addIssue({
+				code: 'custom',
+				path: ['configuration', 'stagingVerificationEntry'],
+				message:
+					'The Node host offers the staging verification entry on an http:// loopback issuer only',
+			});
+		if (!isLoopbackListenHost(settings.hostname))
+			context.addIssue({
+				code: 'custom',
+				path: ['hostname'],
+				message: 'The staging verification entry listens on a loopback host only',
+			});
+	});
 export type NodeSignInSettings = z.infer<typeof nodeSignInSettingsSchema>;
 
 export interface NodeSignInHost extends NodeSignInListener {
@@ -97,6 +126,9 @@ export function createNodeSignInConfiguration(props: {
 			props.settings.turnstileSecretKey === undefined
 				? { kind: 'missing' }
 				: { kind: 'configured', secretKey: props.settings.turnstileSecretKey },
+		stagingVerificationSecret: parseStagingVerificationSecret(
+			props.settings.stagingVerificationSecret,
+		),
 		google: props.settings.google,
 		github: props.settings.github,
 	};

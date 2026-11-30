@@ -31,6 +31,18 @@ mise exec node@24.7.0 -- node packages/sign-in-test-support/node_modules/drizzle
 
 The configuration paths resolve from the repository root.
 
+## Staging verification entry (Tier-1 staging only)
+
+`POST /api/staging-verification/owner-session` lets a verification agent on Tier-1 staging get the configured owner a real native session without a browser. It is offered only when every lock holds:
+
+- the configuration sets `stagingVerificationEntry: { kind: 'enabled' }`, which the schema refuses unless the issuer is exactly `localhost`, `127.0.0.1` or `[::1]`, or an `https://` Worker hostname with one or two labels before `.workers.dev` on the default port. A production custom domain cannot parse with it, and the handler asks the same question again;
+- the host has a separate `STAGING_VERIFICATION_SECRET` of at least 32 visible ASCII characters with no comma, not equal to `AUTH_SECRET` (the Worker binding, or the Node host's `stagingVerificationSecret` setting). It is not a required secret in `wrangler.example.jsonc`; a binding of the wrong kind leaves the entry unoffered;
+- the request arrives on the configured issuer's own origin. A Node host with a loopback staging issuer refuses to start on a non-loopback bind.
+
+Otherwise the path is an ordinary unoffered route: the generic 404, counted as `other`. When offered, the outer limiter counts it in its own `staging-verification-entry` bucket on `SIGN_IN_ATTEMPTS` (10 per 60 s) before anything else. The request must be a non-browser `POST` with no `Upgrade`, `Origin`, `Sec-Fetch-*`, cookie or query, exactly one `Authorization: Bearer <secret>` (compared as SHA-256 digests, every byte), exactly `Content-Type: application/json` and the body `{}`. Repeated `Authorization` or `Content-Type` lines are refused on both hosts. Node's `fetch` adds `Sec-Fetch-Mode: cors` and is refused; use `curl` or `node:http`.
+
+An admitted request finds or creates the verified owner person (through Better Auth's internal adapter, whose user gate admits this one extra creation), creates a native session and sets its cookie, and confirms only that session's second factor as `app` (`stampSessionWithoutEnrollment`: an owner with no factor stays never-enrolled). It answers `200 {userId, organizationId}` with `organizationId` the session's active organization (the owner's only membership) or `null`. Nothing else is provisioned: organizations come from the native `organization/create`, whose step-up the fresh confirmation satisfies and which provisions with central as usual. `organizationIds` gates only the tool-portal management binding, not person-link mints or machine approval.
+
 ## Central provisioning
 
 After native organization creation, B2 signs a setup statement for that organization in the native server-only endpoint and sends one plain `POST /internal/organization-provisioning` with `{organizationId, organizationStatement}` through the host-owned link. Only HTTP 200 with the closed `{result:"provisioned"}` reply advances `fleetState` to `ready`. A refusal (403 mismatch, 409 stale, 422 invalid statement), a signing failure, an error, a malformed reply or a lost reply leaves `settingUp`. Nothing retries from a page read, a forwarded request or a background task.

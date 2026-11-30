@@ -70,6 +70,21 @@ export interface SecondFactorRecords {
 			| { readonly kind: 'session-not-live' }
 		>
 	>;
+	/**
+	 * Confirms one live session's second factor and nothing else: unlike `stampSession`, the
+	 * person's first-enrollment time is never set, so a person with no factor stays never-enrolled.
+	 * Only the Tier-1 staging verification entry uses it.
+	 */
+	readonly stampSessionWithoutEnrollment: (request: {
+		readonly personId: PersonId;
+		readonly sessionId: Uuid7;
+		readonly method: SecondFactorMethod;
+	}) => Promise<
+		SignInStoreResult<
+			| { readonly kind: 'stamped'; readonly at: EpochMilliseconds }
+			| { readonly kind: 'session-not-live' }
+		>
+	>;
 	readonly removePasskey: (request: {
 		readonly personId: PersonId;
 		readonly passkeyId: Uuid7;

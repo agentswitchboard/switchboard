@@ -83,7 +83,7 @@ export interface SignInProviderProps {
 	readonly generatedClientId?: string;
 }
 
-type SignInProviderOptions = BetterAuthOptions & {
+export type SignInProviderOptions = BetterAuthOptions & {
 	plugins: [
 		ReturnType<typeof captcha>,
 		ReturnType<typeof captcha>,

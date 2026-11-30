@@ -7,6 +7,7 @@ import {
 	requestLimitAddressKey,
 	signInRequestPolicies,
 	type SignInRequestClass,
+	type SignInRouteOffering,
 	type RequestLimitResult,
 } from '#sign-in-core/request-limits/request-limit-policy';
 import {
@@ -27,8 +28,9 @@ type RequestAdmission =
 export async function admitSignInRequest(props: {
 	readonly request: Request;
 	readonly platform: Pick<SignInPlatform, 'requestLimiter' | 'log'>;
+	readonly offering?: SignInRouteOffering;
 }): Promise<RequestAdmission> {
-	const requestClass = classifySignInRequest(new URL(props.request.url).pathname);
+	const requestClass = classifySignInRequest(new URL(props.request.url).pathname, props.offering);
 	const address = requestLimitAddressKey(
 		props.request.headers.get(trustedSignInClientAddressHeader),
 	);

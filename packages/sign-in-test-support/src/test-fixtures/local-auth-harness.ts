@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
 	matchPersonLinkTokenPath,
+	stagingVerificationOwnerSessionPath,
 	signInSchema,
 	type SignInClock,
 	type SignInObservation,
@@ -195,6 +196,14 @@ export async function startLocalAuthHarness(
 		 * in-process Node sign-in host. Refused on Cloudflare, whose host runs in workerd.
 		 */
 		readonly nodeCapabilityRecording?: NodeCapabilityRecordingOption;
+		/**
+		 * Enables the Tier-1 staging verification entry in the configuration, with the host's
+		 * separate `STAGING_VERIFICATION_SECRET` as this text. A `non-text` value (workerd only) binds
+		 * it as JSON instead, a binding of the wrong kind. Omitted, the entry is not enabled.
+		 */
+		readonly stagingVerificationSecret?:
+			| string
+			| { readonly kind: 'non-text'; readonly value: number };
 	} = {
 		turnstileSecret: 'published-test',
 	},
@@ -399,8 +408,12 @@ export async function startLocalAuthHarness(
 				if (invocationId !== null) headers['x-auth-proof-invocation'] = invocationId;
 				// A mint goes on with exactly its own header lines: the CLI's must not gain the
 				// Sec-Fetch-Mode that fetch adds, which the CLI mint refuses as a browser context.
+				// The staging verification entry refuses any browser context the same way.
 				const exactRelay =
-					!gatewayRequest && !browserNavigation && matchPersonLinkTokenPath(pathnameOnly) !== null;
+					!gatewayRequest &&
+					!browserNavigation &&
+					(matchPersonLinkTokenPath(pathnameOnly) !== null ||
+						pathnameOnly === stagingVerificationOwnerSessionPath);
 				const result = exactRelay
 					? await relayLocalRequestExactly({
 							url: new URL(pathname, issuer),
@@ -588,6 +601,9 @@ export async function startLocalAuthHarness(
 		ownerCliRedirectUri: 'http://127.0.0.1/callback',
 		accessTokenSeconds: 300,
 		...(machineLogin === undefined ? {} : { machineLogin }),
+		...(options.stagingVerificationSecret === undefined
+			? {}
+			: { stagingVerificationEntry: { kind: 'enabled' } }),
 		managementHumanCheck: 'remembered-login',
 		turnstile: {
 			kind: 'local',
@@ -604,6 +620,8 @@ export async function startLocalAuthHarness(
 		throw new Error(
 			'Capability recording wraps the in-process Node host; the Cloudflare host runs in workerd',
 		);
+	if (signInHost === 'node' && typeof options.stagingVerificationSecret === 'object')
+		throw new Error('A non-text staging secret is a Worker binding; Node settings take text');
 	if (signInHost === 'node' && options.workerdCentral !== undefined)
 		throw new Error('A workerd central runtime is for the workerd host; Node uses centralLink');
 	const workerdCentral = await (options.workerdCentral?.(issuer) ?? Promise.resolve(null)).catch(
@@ -648,6 +666,9 @@ export async function startLocalAuthHarness(
 				},
 				...(options.turnstileSecret === 'published-test'
 					? { turnstileSecret: turnstileTestSecret }
+					: {}),
+				...(typeof options.stagingVerificationSecret === 'string'
+					? { stagingVerificationSecret: options.stagingVerificationSecret }
 					: {}),
 				siteVerifyURL,
 			});
@@ -761,12 +782,23 @@ export async function startLocalAuthHarness(
 										},
 									},
 									...proofRateLimitBindings,
+									...(typeof options.stagingVerificationSecret === 'object'
+										? {
+												STAGING_VERIFICATION_SECRET: {
+													type: 'json',
+													value: options.stagingVerificationSecret.value,
+												},
+											}
+										: {}),
 									...textBindings({
 										SIGN_IN_CONFIGURATION: JSON.stringify(configuration),
 										AUTH_PROOF_CONTROL_ORIGIN: issuer,
 										AUTH_SECRET: 'test-only-auth-secret-'.repeat(3),
 										...(options.turnstileSecret === 'published-test'
 											? { TURNSTILE_SECRET_KEY: turnstileTestSecret }
+											: {}),
+										...(typeof options.stagingVerificationSecret === 'string'
+											? { STAGING_VERIFICATION_SECRET: options.stagingVerificationSecret }
 											: {}),
 										GOOGLE_CLIENT_ID: 'fixture-google-client',
 										GOOGLE_CLIENT_SECRET: 'fixture-google-secret',
