@@ -220,10 +220,9 @@ function receiveRequestHead(props: ReceiveRequestProps): ReceivedRequestHead | n
 	});
 	if (normalizedAddress !== null) headers.set(trustedSignInClientAddressHeader, normalizedAddress);
 	return {
-		url:
-			stagingVerificationRequest && !reachedDirectlyOnLoopback(props.request, issuerUrl)
-				? new URL(pathname, untrustedIngressOrigin)
-				: issuerUrl,
+		url: stagingVerificationRequest
+			? directLoopbackRequestUrl(props.request, issuerUrl)
+			: issuerUrl,
 		method: props.request.method ?? 'GET',
 		headers,
 	};
@@ -235,28 +234,47 @@ function receiveRequestHead(props: ReceiveRequestProps): ReceivedRequestHead | n
  * generic 404, exactly as a host that does not offer the entry does.
  */
 const untrustedIngressOrigin = 'https://untrusted-ingress.invalid';
-const forwardingHeaders = ['forwarded', 'x-forwarded-host', 'x-forwarded-for', 'x-forwarded-proto'];
+const loopbackSocketAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+/** The characters a `Host` value of a name or address with a port may hold: nothing else parses. */
+const plainHostPattern = /^[a-z0-9.-]+(?::\d{1,5})?$|^\[[0-9a-f:.]+\](?::\d{1,5})?$/iu;
+
+function isProxyHeader(name: string): boolean {
+	return (
+		name === 'forwarded' ||
+		name.startsWith('x-forwarded-') ||
+		name === 'via' ||
+		name === 'x-real-ip' ||
+		name === 'true-client-ip'
+	);
+}
 
 /**
- * Whether a request came straight to this listener, not through a proxy: one `Host` line naming
- * the configured issuer's host or the loopback address this connection actually reached, and no
- * forwarding header. Only the staging verification entry asks; every other route is unchanged.
+ * The URL a staging verification request carries into the shared handler. Only a request that
+ * came straight to this listener over loopback (both socket ends loopback, no proxy header, one
+ * plain `Host`) keeps an origin of its own, and that origin is the one its `Host` names on this
+ * plain-HTTP listener: never promoted to the issuer, so the shared handler's own check that it
+ * equals the issuer's origin decides. Every other request gets the untrusted origin. Both URLs
+ * take the already-normalized path and query, so a raw target can never choose the authority.
  */
-function reachedDirectlyOnLoopback(request: IncomingMessage, issuer: URL): boolean {
-	if (forwardingHeaders.some((name) => request.headersDistinct[name] !== undefined)) return false;
+function directLoopbackRequestUrl(request: IncomingMessage, issuerUrl: URL): URL {
+	const derived = new URL(directLoopbackOrigin(request) ?? untrustedIngressOrigin);
+	derived.pathname = issuerUrl.pathname;
+	derived.search = issuerUrl.search;
+	return derived;
+}
+
+function directLoopbackOrigin(request: IncomingMessage): string | null {
+	if (
+		!loopbackSocketAddresses.has(request.socket.localAddress ?? '') ||
+		!loopbackSocketAddresses.has(request.socket.remoteAddress ?? '')
+	)
+		return null;
+	if (Object.keys(request.headersDistinct).some(isProxyHeader)) return null;
 	const hostLines = request.headersDistinct.host ?? [];
 	const [host] = hostLines;
-	if (hostLines.length !== 1 || host === undefined) return false;
-	const local = request.socket.localAddress;
-	const port = request.socket.localPort;
-	const directHosts = new Set([issuer.host]);
-	if (
-		port !== undefined &&
-		(local === '127.0.0.1' || local === '::1' || local === '::ffff:127.0.0.1')
-	)
-		for (const name of [local === '::1' ? '[::1]' : '127.0.0.1', 'localhost'])
-			directHosts.add(`${name}:${String(port)}`);
-	return directHosts.has(host.toLowerCase());
+	if (hostLines.length !== 1 || host === undefined || !plainHostPattern.test(host)) return null;
+	if (!URL.canParse(`http://${host}`)) return null;
+	return new URL(`http://${host}`).origin;
 }
 
 async function sendResponse(response: Response, outgoing: ServerResponse): Promise<void> {

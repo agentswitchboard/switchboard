@@ -62,14 +62,17 @@ export const nodeSignInSettingsSchema = z
 		// The Node host offers the staging verification entry to this machine only: a loopback
 		// issuer on a loopback bind. A *.workers.dev issuer is a Cloudflare Worker's alone.
 		if (settings.configuration.stagingVerificationEntry?.kind !== 'enabled') return;
+		// The listener speaks plain HTTP, so its issuer is plain http:// too.
 		if (
 			!URL.canParse(settings.configuration.issuer) ||
-			!isStagingVerificationLoopbackIssuer(new URL(settings.configuration.issuer))
+			!isStagingVerificationLoopbackIssuer(new URL(settings.configuration.issuer)) ||
+			new URL(settings.configuration.issuer).protocol !== 'http:'
 		)
 			context.addIssue({
 				code: 'custom',
 				path: ['configuration', 'stagingVerificationEntry'],
-				message: 'The Node host offers the staging verification entry on a loopback issuer only',
+				message:
+					'The Node host offers the staging verification entry on an http:// loopback issuer only',
 			});
 		if (!isLoopbackListenHost(settings.hostname))
 			context.addIssue({

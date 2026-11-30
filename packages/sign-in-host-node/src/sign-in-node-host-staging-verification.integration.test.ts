@@ -37,6 +37,8 @@ function stagingHostSettings(props: {
 	readonly hostname?: string;
 	/** Replaces this suite's loopback issuer and local Turnstile with a deployed Worker's. */
 	readonly workerIssuer?: string;
+	/** Replaces this suite's loopback issuer, keeping local Turnstile. */
+	readonly issuer?: string;
 }): Record<string, unknown> {
 	return {
 		stateDirectory: props.stateDirectory,
@@ -45,7 +47,10 @@ function stagingHostSettings(props: {
 		...(props.hostname === undefined ? {} : { hostname: props.hostname }),
 		configuration: {
 			...(props.workerIssuer === undefined
-				? { issuer, turnstile: { kind: 'local', siteKey: 'fixture-site-key' } }
+				? {
+						issuer: props.issuer ?? issuer,
+						turnstile: { kind: 'local', siteKey: 'fixture-site-key' },
+					}
 				: {
 						issuer: props.workerIssuer,
 						turnstile: { kind: 'deployed', siteKey: 'fixture-site-key' },
@@ -115,8 +120,12 @@ async function withHost(
 	}
 }
 
+/** The issuer's own host: what a client that dials the configured issuer sends as `Host`. */
+const issuerHost = new URL(issuer).host;
+
 /**
- * One request through the host's real TCP listener with exactly these header lines. Node's `fetch`
+ * One request through the host's real TCP listener with exactly these header lines, naming the
+ * issuer as its `Host` unless a case names another. Node's `fetch`
  * adds `Sec-Fetch-Mode: cors` to every request, which the entry refuses as a browser context, so a
  * staging caller (and this test) uses plain HTTP: `curl`, or `node:http` as here.
  */
@@ -136,7 +145,7 @@ function sendExactly(props: {
 			path: props.path,
 			agent: false,
 			headers: Object.fromEntries(
-				Object.entries(props.headers).map(([name, value]) => [
+				Object.entries({ host: issuerHost, ...props.headers }).map(([name, value]) => [
 					name,
 					typeof value === 'string' ? value : [...value],
 				]),
@@ -275,6 +284,19 @@ it('refuses to start a loopback staging issuer on a non-loopback bind', async ()
 	}
 });
 
+it('refuses to start the entry for an https loopback issuer: the Node listener speaks plain HTTP', (): void => {
+	const settings = stagingHostSettings({
+		stateDirectory: '/state',
+		centralSocketPath: '/state/central.sock',
+		entry: 'enabled',
+		secret: stagingSecret,
+		issuer: 'https://localhost:9000',
+	});
+	expect(nodeSignInSettingsSchema.safeParse(settings).error?.issues).toContainEqual(
+		expect.objectContaining({ path: ['configuration', 'stagingVerificationEntry'] }),
+	);
+});
+
 it('refuses to start the entry for a workers.dev issuer, which only a Cloudflare Worker serves', (): void => {
 	// Arrange: a configuration the shared schema accepts on its own.
 	const settings = stagingHostSettings({
@@ -306,6 +328,9 @@ it.each([
 	['X-Forwarded-Host', { 'x-forwarded-host': 'auth.example.com' }],
 	['X-Forwarded-For', { 'x-forwarded-for': '203.0.113.7' }],
 	['X-Forwarded-Proto', { 'x-forwarded-proto': 'https' }],
+	['X-Forwarded-Port', { 'x-forwarded-port': '443' }],
+	['Via', { via: '1.1 edge.example.com' }],
+	['X-Real-IP', { 'x-real-ip': '203.0.113.7' }],
 	['Forwarded', { forwarded: 'for=203.0.113.7;host=auth.example.com;proto=https' }],
 ] as const)(
 	'answers the generic 404 to a request that did not come straight to loopback: %s',
@@ -369,6 +394,68 @@ it('answers the generic 404 to a request with two Host lines, sent as raw bytes'
 		expect(reply.toLowerCase()).not.toContain('set-cookie');
 	});
 });
+
+it("answers the generic 404 when Host names the connection's own loopback address, not the issuer", async (): Promise<void> => {
+	await withHost({ entry: 'enabled', secret: stagingSecret }, async (host): Promise<void> => {
+		// Act: the address this connection reached, which is not the configured issuer's host.
+		const answer = await sendExactly({
+			host,
+			method: 'POST',
+			path: entryPath,
+			headers: {
+				host: host.address.host,
+				authorization: `Bearer ${stagingSecret}`,
+				'content-type': 'application/json',
+			},
+			body: '{}',
+		});
+
+		// Assert: never promoted to the issuer.
+		expect(host.address.host).not.toBe(issuerHost);
+		expect(answer.status).toBe(404);
+		expect(await answer.text()).toBe('{"error":"not-found"}');
+	});
+});
+
+it.each([
+	['a scheme-relative target', `//localhost:9000${entryPath}`],
+	['an absolute-form target', `http://localhost:9000${entryPath}`],
+])(
+	"refuses %s before any route, with the listener's own invalid-request answer",
+	async (_case, target): Promise<void> => {
+		await withHost({ entry: 'enabled', secret: stagingSecret }, async (host): Promise<void> => {
+			// Act: raw bytes, so the target reaches the listener exactly as written.
+			const reply = await new Promise<string>((resolveReply): void => {
+				const socket = connect(Number(host.address.port), host.address.hostname);
+				let received = '';
+				socket.setEncoding('utf8');
+				socket.on('data', (chunk: string): void => {
+					received += chunk;
+				});
+				socket.on('error', (): void => undefined);
+				socket.once('close', (): void => resolveReply(received));
+				socket.end(
+					[
+						`POST ${target} HTTP/1.1`,
+						'Host: untrusted.example.com',
+						`Authorization: Bearer ${stagingSecret}`,
+						'Content-Type: application/json',
+						'X-Forwarded-Port: 443',
+						'Content-Length: 2',
+						'Connection: close',
+						'',
+						'{}',
+					].join('\r\n'),
+				);
+			});
+
+			// Assert: the listener's path guard refuses it as it refuses any such target.
+			expect(reply.split('\r\n')[0]).toBe('HTTP/1.1 400 Bad Request');
+			expect(reply).toContain('{"error":"invalid-request"}');
+			expect(reply.toLowerCase()).not.toContain('set-cookie');
+		});
+	},
+);
 
 it('admits a request whose Host names the configured issuer, as a direct client sends it', async (): Promise<void> => {
 	await withHost({ entry: 'enabled', secret: stagingSecret }, async (host): Promise<void> => {
