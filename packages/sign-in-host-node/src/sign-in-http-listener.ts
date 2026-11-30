@@ -47,15 +47,31 @@ type ReceivedRequest =
 	| { readonly kind: 'received'; readonly request: Request }
 	/** The head names no path or trusted address the handler can serve. */
 	| { readonly kind: 'invalid' }
-	/** The body was declared, or streamed, past its route's limit; nothing more is read. */
-	| { readonly kind: 'too-large' };
+	/** The listener answers this itself, before the handler; nothing more of the body is read. */
+	| { readonly kind: 'refused'; readonly refusal: ListenerRefusal };
+
+/**
+ * Why the listener refuses a request itself: its body was declared, or streamed, past its route's
+ * limit; or a mint sent more than one `Content-Type` line.
+ */
+type ListenerRefusal =
+	| { readonly status: 413; readonly error: 'request-too-large' }
+	| { readonly status: 415; readonly error: 'content-type-refused' };
+
+const requestTooLarge = {
+	status: 413,
+	error: 'request-too-large',
+} as const satisfies ListenerRefusal;
 
 /**
  * A request: its head, then its body, bounded before anything else sees it. GET and HEAD carry no
  * body, so any bytes sent with one are discarded unread. Every other method's body is held only
  * up to its route's limit: a declared `Content-Length` past it is refused from the head, and a
- * streamed body is refused at the first chunk that crosses it. Rate admission, the CSRF and
- * credential checks and every route run later, in the shared handler, on a bounded body.
+ * streamed body is refused at the first chunk that crosses it. A mint POST that sent more than one
+ * `Content-Type` line is refused from the head, as the shared route refuses a repeated type; one
+ * carrying `Upgrade` is left to the route, whose Upgrade refusal comes first. Rate
+ * admission, the CSRF and credential checks and every route run later, in the shared handler, on a
+ * bounded body.
  */
 async function receiveRequest(props: ReceiveRequestProps): Promise<ReceivedRequest> {
 	const head = receiveRequestHead(props);
@@ -67,14 +83,20 @@ async function receiveRequest(props: ReceiveRequestProps): Promise<ReceivedReque
 			request: new Request(head.url, { method: head.method, headers: head.headers }),
 		};
 	}
-	const limit =
-		matchPersonLinkTokenPath(head.url.pathname) === null
-			? signInRequestBodyLimitBytes
-			: personLinkMintBodyLimitBytes;
+	const mintPath = matchPersonLinkTokenPath(head.url.pathname);
+	const limit = mintPath === null ? signInRequestBodyLimitBytes : personLinkMintBodyLimitBytes;
 	const declared = props.request.headers['content-length'];
-	if (declared !== undefined && Number(declared) > limit) return { kind: 'too-large' };
+	if (declared !== undefined && Number(declared) > limit)
+		return { kind: 'refused', refusal: requestTooLarge };
+	if (
+		mintPath?.kind === 'mint' &&
+		head.method === 'POST' &&
+		!head.headers.has('upgrade') &&
+		sentMoreThanOneContentType(props.request)
+	)
+		return { kind: 'refused', refusal: { status: 415, error: 'content-type-refused' } };
 	const body = await readBoundedBody(props.request, limit);
-	if (body.kind === 'too-large') return body;
+	if (body.kind === 'too-large') return { kind: 'refused', refusal: requestTooLarge };
 	return {
 		kind: 'received',
 		request: new Request(head.url, {
@@ -140,16 +162,29 @@ function readBoundedBody(
 	});
 }
 
-/** 413 from the listener itself, then the connection is closed: the rest is never read. */
-function refuseOversizedRequest(request: IncomingMessage, outgoing: ServerResponse): void {
-	outgoing
-		.writeHead(413, {
+/**
+ * Whether the client sent more than one `Content-Type` line. Node keeps only the first in
+ * `headers`, so a mint built from it would see one JSON type where the client sent two; the shared
+ * route reads a repeated type as comma-joined and refuses it, and this keeps that refusal on Node.
+ */
+function sentMoreThanOneContentType(request: IncomingMessage): boolean {
+	return (request.headersDistinct['content-type']?.length ?? 0) > 1;
+}
+
+/** The listener's own refusal, then the connection is closed: the rest is never read. */
+function refuseUnreadRequest(props: {
+	readonly request: IncomingMessage;
+	readonly outgoing: ServerResponse;
+	readonly refusal: ListenerRefusal;
+}): void {
+	props.outgoing
+		.writeHead(props.refusal.status, {
 			...privateResponseHeaders,
 			'content-type': 'application/json',
 			connection: 'close',
 		})
-		.end('{"error":"request-too-large"}', (): void => {
-			request.socket.destroy();
+		.end(JSON.stringify({ error: props.refusal.error }), (): void => {
+			props.request.socket.destroy();
 		});
 }
 
@@ -219,9 +254,9 @@ export async function startNodeSignInListener(props: {
 						issuer: props.issuer,
 						clientAddress: props.clientAddress,
 					});
-					if (incoming.kind === 'too-large') {
-						refuseOversizedRequest(request, outgoing);
-						props.logging.log({ kind: 'request-completed', status: 413 });
+					if (incoming.kind === 'refused') {
+						refuseUnreadRequest({ request, outgoing, refusal: incoming.refusal });
+						props.logging.log({ kind: 'request-completed', status: incoming.refusal.status });
 						return;
 					}
 					const response =
