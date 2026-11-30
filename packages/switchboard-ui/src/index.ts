@@ -1,4 +1,15 @@
 export {
+	MachineLoginApprovalCard,
+	ProviderApprovalCard,
+	ProviderQuestionCard,
+	UnprovenCallCard,
+	type MachineLoginApprovalCardProps,
+	type MachineLoginWorkspaceChoice,
+	type ProviderApprovalCardProps,
+	type ProviderQuestionCardProps,
+	type UnprovenCallCardProps,
+} from './approvals/approval-cards';
+export {
 	approvalOfferSchema,
 	approvalRequestRecordSchema,
 	approvalRequestStatusSchema,
@@ -29,6 +40,19 @@ export {
 	type TransientOptionStorage,
 } from './approvals/approval-schema';
 export { buildTotpQrDataUri } from './auth/totp-qr';
+export {
+	BrandMark,
+	CeremonyFrame,
+	CeremonyHeader,
+	type CeremonyFrameProps,
+	type CeremonyHeaderProps,
+} from './ceremony/ceremony-frame';
+export { FactorSetupView, type FactorSetupViewProps } from './ceremony/totp-enrollment-card';
+export {
+	SwitchboardShell,
+	type SwitchboardShellAccount,
+	type SwitchboardShellProps,
+} from './shell/switchboard-shell';
 export {
 	DestinationSchema,
 	ProposalPayloadSchema,

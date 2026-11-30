@@ -17,7 +17,7 @@ export function WorkspacesSectionView(props: {
 	return (
 		<div className="flex flex-col gap-4">
 			<div className="flex items-center justify-between gap-2">
-				<h2 className="text-base font-semibold tracking-tight text-foreground">Workspaces</h2>
+				<h2 className="text-xl font-semibold tracking-tight text-foreground">Workspaces</h2>
 				<Button type="button" onClick={props.onOpenCreateWorkspaceSheet}>
 					<PlusIcon className="size-4" />
 					<span>New workspace</span>
@@ -88,7 +88,7 @@ export function WorkspacesSectionView(props: {
 export function PeopleSectionView(props: { readonly passkeyCount: number }): ReactElement {
 	return (
 		<div className="flex flex-col gap-4">
-			<h2 className="text-base font-semibold tracking-tight text-foreground">People</h2>
+			<h2 className="text-xl font-semibold tracking-tight text-foreground">People</h2>
 			<Card className="overflow-hidden p-0">
 				<Table>
 					<TableHeader>
@@ -133,7 +133,7 @@ export function SecuritySectionView(props: {
 	return (
 		<div className="flex flex-col gap-4">
 			<div className="flex items-center justify-between gap-2">
-				<h2 className="text-base font-semibold tracking-tight text-foreground">Security</h2>
+				<h2 className="text-xl font-semibold tracking-tight text-foreground">Security</h2>
 				<Button
 					type="button"
 					onClick={(): void => {

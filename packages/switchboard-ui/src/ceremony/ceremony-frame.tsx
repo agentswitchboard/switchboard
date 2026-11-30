@@ -14,11 +14,13 @@ export function BrandMark(): ReactElement {
 	);
 }
 
-export function CeremonyHeader(props: {
+export interface CeremonyHeaderProps {
 	readonly icon: ReactNode;
 	readonly title: string;
 	readonly description: ReactNode;
-}): ReactElement {
+}
+
+export function CeremonyHeader(props: CeremonyHeaderProps): ReactElement {
 	return (
 		<div className="mt-8 flex items-start gap-3.5">
 			<span className="mt-0.5 grid size-12 shrink-0 place-items-center rounded-xl border border-border bg-input text-primary-text">
@@ -34,12 +36,14 @@ export function CeremonyHeader(props: {
 	);
 }
 
-export function CeremonyFrame(props: {
-	readonly isPhone: boolean;
+export interface CeremonyFrameProps {
+	readonly isPhone?: boolean;
 	readonly wide?: boolean;
 	readonly children: ReactNode;
-}): ReactElement {
-	if (props.isPhone) {
+}
+
+export function CeremonyFrame(props: CeremonyFrameProps): ReactElement {
+	if (props.isPhone === true) {
 		return (
 			<div className="sb-ceremony-surface flex flex-1 flex-col px-6 pt-14 pb-10">
 				<div className="flex flex-1 flex-col">{props.children}</div>
@@ -48,10 +52,10 @@ export function CeremonyFrame(props: {
 	}
 
 	return (
-		<div className="sb-ceremony-surface flex flex-1 flex-col items-center justify-center px-6 py-12">
+		<div className="sb-ceremony-surface flex min-h-screen flex-1 flex-col items-center justify-center px-4 py-8 sm:px-6 sm:py-12">
 			<Card
 				className={cn(
-					'w-full border-border p-9 shadow-2xl',
+					'w-full border-border p-6 shadow-2xl sm:p-9',
 					props.wide === true ? 'max-w-xl' : 'max-w-lg',
 				)}
 			>

@@ -79,7 +79,7 @@ export function SwitchboardGraphCanvas({
 	return (
 		<div
 			className={cn(
-				'sb-topology-canvas h-80 w-full overflow-hidden rounded-lg border border-border-subtle bg-input',
+				'sb-topology-canvas min-h-80 w-full overflow-hidden rounded-lg border border-border-subtle bg-input',
 				className,
 			)}
 		>

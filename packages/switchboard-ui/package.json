@@ -15,9 +15,17 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
 		},
+		"./approvals": {
+			"types": "./dist/approvals.d.ts",
+			"import": "./dist/approvals.js"
+		},
 		"./catalog": {
 			"types": "./dist/catalog.d.ts",
 			"import": "./dist/catalog.js"
+		},
+		"./ceremony": {
+			"types": "./dist/ceremony.d.ts",
+			"import": "./dist/ceremony.js"
 		},
 		"./registry": {
 			"types": "./dist/registry.d.ts",
@@ -26,6 +34,10 @@
 		"./composer": {
 			"types": "./dist/composer.d.ts",
 			"import": "./dist/composer.js"
+		},
+		"./shell": {
+			"types": "./dist/shell.d.ts",
+			"import": "./dist/shell.js"
 		},
 		"./topology": {
 			"types": "./dist/topology.d.ts",

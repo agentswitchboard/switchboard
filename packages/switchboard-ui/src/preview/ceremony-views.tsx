@@ -3,18 +3,17 @@ import {
 	AlertCircleIcon,
 	Building2Icon,
 	CheckIcon,
-	CopyIcon,
 	KeyRoundIcon,
 	Link2Icon,
-	ShieldCheckIcon,
 	SparklesIcon,
 	TerminalIcon,
 	UserIcon,
 } from 'lucide-react';
-import { useMemo, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { toast } from 'sonner';
 
-import { buildTotpQrDataUri } from '../auth/totp-qr';
+import { BrandMark, CeremonyFrame, CeremonyHeader } from '../ceremony/ceremony-frame';
+import { FactorSetupView } from '../ceremony/totp-enrollment-card';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -22,8 +21,6 @@ import { Checkbox } from '../ui/checkbox';
 import { Input } from '../ui/input';
 import { Separator } from '../ui/separator';
 import { Spinner } from '../ui/spinner';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
-import { BrandMark, CeremonyFrame, CeremonyHeader } from './ceremony-frame';
 import type { PrototypeFlow, PrototypeState } from './prototype-state';
 
 export function CeremonyViews(props: {
@@ -43,11 +40,9 @@ export function CeremonyViews(props: {
 	const [showSlugEdit, setShowSlugEdit] = useState(false);
 	const [oauthWorkspaces, setOAuthWorkspaces] = useState(true);
 	const [oauthApprovals, setOAuthApprovals] = useState(false);
-	const [totpCode, setTotpCode] = useState('');
 
 	const totpUri =
 		'otpauth://totp/Switchboard:shravan@agentswitchboard.dev?secret=JBSWY3DPEHPK3PXP&issuer=Switchboard';
-	const qrDataUri = useMemo(() => buildTotpQrDataUri(totpUri), [totpUri]);
 
 	const handlePasskeySignIn = (): void => {
 		setPasskeyLoading(true);
@@ -421,135 +416,28 @@ export function CeremonyViews(props: {
 	}
 
 	return (
-		<CeremonyFrame isPhone={isPhone} wide>
-			<BrandMark />
-			<CeremonyHeader
-				icon={<ShieldCheckIcon className="size-5" />}
-				title="Add a security factor"
-				description="Required for machine enrollments and sensitive fleet changes."
-			/>
-
-			<Tabs
-				value={state.factorTab}
-				onValueChange={(nextValue): void => {
-					if (nextValue === 'passkey' || nextValue === 'totp') {
-						props.onFactorTabChange(nextValue);
-					}
-				}}
-				className="mt-8 flex-1"
-			>
-				<TabsList>
-					<TabsTrigger value="passkey">Passkey</TabsTrigger>
-					<TabsTrigger value="totp">Authenticator App</TabsTrigger>
-				</TabsList>
-
-				<TabsContent value="passkey" className="pt-2">
-					<div className="rounded-lg border border-border-subtle bg-input p-5">
-						<div className="text-sm font-semibold text-foreground">
-							Use 1Password, Touch ID, or a security key
-						</div>
-						<p className="mt-1.5 text-xs text-muted-foreground">
-							Fastest way to sign in and approve machine enrollments without typing codes.
-						</p>
-						<Button
-							type="button"
-							size="lg"
-							className={cn('mt-6 w-full', isPhone ? 'h-11' : '')}
-							onClick={(): void => {
-								props.onFactorEnrolled();
-								toast.success('Passkey added');
-								props.onNavigateFlow('app');
-							}}
-						>
-							<KeyRoundIcon />
-							<span>Add Passkey</span>
-						</Button>
-					</div>
-				</TabsContent>
-
-				<TabsContent value="totp" className="pt-2">
-					<div className={cn('grid gap-5', isPhone ? 'grid-cols-1' : 'grid-cols-2')}>
-						<div className="flex items-center justify-center rounded-lg border border-border bg-qr-canvas p-4">
-							<img src={qrDataUri} alt="Authenticator QR code" className="sb-qr-image size-40" />
-						</div>
-						<div className="flex flex-col gap-4">
-							<div className="flex flex-col gap-1.5">
-								<label
-									htmlFor="setup-key-field"
-									className="text-xs font-medium text-muted-foreground"
-								>
-									Setup key
-								</label>
-								<div className="flex gap-1.5">
-									<Input
-										id="setup-key-field"
-										readOnly
-										value="JBSW Y3DP EHPK 3PXP"
-										className="h-9 font-mono text-xs"
-									/>
-									<Button
-										type="button"
-										variant="secondary"
-										size="icon"
-										aria-label="Copy setup key"
-										onClick={(): void => {
-											toast.success('Setup key copied');
-										}}
-									>
-										<CopyIcon className="size-3.5" />
-									</Button>
-								</div>
-							</div>
-							<div className="flex flex-col gap-1.5">
-								<label
-									htmlFor="totp-code-field"
-									className="text-xs font-medium text-muted-foreground"
-								>
-									6-digit code
-								</label>
-								<Input
-									id="totp-code-field"
-									inputMode="numeric"
-									autoComplete="one-time-code"
-									maxLength={6}
-									placeholder="000 000"
-									value={totpCode}
-									className="font-mono tracking-widest"
-									onChange={(event): void => {
-										setTotpCode(event.target.value.replace(/\D/g, ''));
-									}}
-								/>
-							</div>
-							<a href={totpUri} className="text-xs font-medium text-primary-text hover:underline">
-								Open in authenticator app →
-							</a>
-						</div>
-					</div>
-					<Button
-						type="button"
-						size="lg"
-						className={cn('mt-6 w-full', isPhone ? 'h-11' : '')}
-						onClick={(): void => {
-							props.onFactorEnrolled();
-							toast.success('Authenticator app enabled');
-							props.onNavigateFlow('app');
-						}}
-					>
-						Verify and continue
-					</Button>
-				</TabsContent>
-			</Tabs>
-
-			<Button
-				type="button"
-				variant="ghost"
-				className="mt-3 w-full"
-				onClick={(): void => {
-					props.onNavigateFlow('app');
-				}}
-			>
-				Not now
-			</Button>
-		</CeremonyFrame>
+		<FactorSetupView
+			activeTab={state.factorTab}
+			onTabChange={props.onFactorTabChange}
+			totpUri={totpUri}
+			setupKey="JBSW Y3DP EHPK 3PXP"
+			isPhone={isPhone}
+			onAddPasskey={(): void => {
+				props.onFactorEnrolled();
+				toast.success('Passkey added');
+				props.onNavigateFlow('app');
+			}}
+			onVerifyTotp={(): void => {
+				props.onFactorEnrolled();
+				toast.success('Authenticator app enabled');
+				props.onNavigateFlow('app');
+			}}
+			onCopySetupKey={(): void => {
+				toast.success('Setup key copied');
+			}}
+			onDismiss={(): void => {
+				props.onNavigateFlow('app');
+			}}
+		/>
 	);
 }
