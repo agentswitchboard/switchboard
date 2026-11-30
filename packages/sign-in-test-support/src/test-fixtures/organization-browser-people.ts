@@ -235,16 +235,16 @@ export async function exerciseOrganizationPeople(
 	expect(expected).toHaveLength(101);
 	const beforeReads = await readPeopleTables(context);
 	await page.navigate(`${harness.issuer}/organization-admin`);
-	const peoplePath = `/api/auth/organization/people?organizationId=${context.firstOrganizationId}`;
+	const peoplePath = '/people';
+	const legacyPeoplePath = `/api/auth/organization/people?organizationId=${context.firstOrganizationId}`;
+	const peopleLinkSelector = `[data-slot="card-header"] a[href=${JSON.stringify(peoplePath)}]`;
 	expect(
 		await page.evaluate(
-			`document.querySelector('a[href=${JSON.stringify(peoplePath)}]')?.textContent`,
+			`document.querySelector(${JSON.stringify(peopleLinkSelector)})?.textContent`,
 			z.string(),
 		),
 	).toBe('People');
-	await page.afterNavigation('/api/auth/organization/people', async (): Promise<void> =>
-		page.click(`a[href="${peoplePath}"]`),
-	);
+	await page.afterNavigation('/people', async (): Promise<void> => page.click(peopleLinkSelector));
 	await organizationDomReady(
 		page,
 		`document.querySelectorAll('table[aria-label="Members"] tbody tr').length===50`,
@@ -514,12 +514,12 @@ export async function exerciseOrganizationPeople(
 	await page.navigate(`${harness.issuer}/organization-admin`);
 	expect(
 		await page.evaluate(
-			`document.querySelectorAll('a[href*="/organization/people?"]').length`,
+			`document.querySelectorAll('a[href="/people"], a[href*="/organization/people?"]').length`,
 			z.number(),
 		),
 	).toBe(0);
 	const denied = await page.responseTo('/api/auth/organization/people', () =>
-		page.navigate(`${harness.issuer}${peoplePath}`),
+		page.navigate(`${harness.issuer}${legacyPeoplePath}`),
 	);
 	expect(denied.response.status).toBe(403);
 	expect(

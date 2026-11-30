@@ -257,6 +257,7 @@ function invalidFleetRequests(harness: Harness): readonly InvalidFleetRequest[] 
 it('accepts the exact flat Fleet query on both owner pages', async () => {
 	const harness = await startLocalAuthHarness();
 	try {
+		await signInPeopleBrowser({ harness, email: 'owner@example.invalid' });
 		const authorization = fleetCliAuthorization(harness);
 		const nested = new URLSearchParams({ authorize: authorization.toString() }).toString();
 		await Promise.all(
