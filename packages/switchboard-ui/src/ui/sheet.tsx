@@ -1,0 +1,105 @@
+// Third-party notices: THIRD_PARTY_NOTICES.md#shadcn-ui (repository root).
+import { Dialog as SheetPrimitive } from '@base-ui/react/dialog';
+import { cn } from 'cn';
+import { XIcon } from 'lucide-react';
+import type { ComponentProps, ReactElement } from 'react';
+
+import { Button } from './button';
+
+export function Sheet(props: SheetPrimitive.Root.Props): ReactElement {
+	return <SheetPrimitive.Root data-slot="sheet" {...props} />;
+}
+
+export function SheetTrigger(props: SheetPrimitive.Trigger.Props): ReactElement {
+	return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />;
+}
+
+export function SheetClose(props: SheetPrimitive.Close.Props): ReactElement {
+	return <SheetPrimitive.Close data-slot="sheet-close" {...props} />;
+}
+
+export function SheetContent({
+	className,
+	children,
+	side = 'right',
+	showCloseButton = true,
+	...props
+}: SheetPrimitive.Popup.Props & {
+	readonly side?: 'left' | 'right';
+	readonly showCloseButton?: boolean;
+}): ReactElement {
+	return (
+		<SheetPrimitive.Portal>
+			<SheetPrimitive.Backdrop
+				data-slot="sheet-overlay"
+				className="fixed inset-0 z-50 bg-backdrop backdrop-blur-xs transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0"
+			/>
+			<SheetPrimitive.Popup
+				data-slot="sheet-content"
+				data-side={side}
+				className={cn(
+					'fixed inset-y-0 z-50 flex w-full max-w-md flex-col gap-6 bg-rail p-6 text-foreground shadow-2xl outline-none transition-transform duration-200 ease-out sm:p-7 data-ending-style:opacity-0 data-starting-style:opacity-0',
+					side === 'right'
+						? 'right-0 border-l border-border data-ending-style:translate-x-10 data-starting-style:translate-x-10'
+						: 'left-0 max-w-xs border-r border-border data-ending-style:-translate-x-10 data-starting-style:-translate-x-10',
+					className,
+				)}
+				{...props}
+			>
+				{children}
+				{showCloseButton ? (
+					<SheetPrimitive.Close
+						data-slot="sheet-close"
+						render={<Button variant="ghost" size="icon" className="absolute top-4 right-4" />}
+					>
+						<XIcon />
+						<span className="sr-only">Close</span>
+					</SheetPrimitive.Close>
+				) : null}
+			</SheetPrimitive.Popup>
+		</SheetPrimitive.Portal>
+	);
+}
+
+export function SheetHeader({ className, ...props }: ComponentProps<'div'>): ReactElement {
+	return (
+		<div
+			data-slot="sheet-header"
+			className={cn('flex flex-col gap-1 pr-8', className)}
+			{...props}
+		/>
+	);
+}
+
+export function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props): ReactElement {
+	return (
+		<SheetPrimitive.Title
+			data-slot="sheet-title"
+			className={cn('text-base font-semibold text-foreground', className)}
+			{...props}
+		/>
+	);
+}
+
+export function SheetDescription({
+	className,
+	...props
+}: SheetPrimitive.Description.Props): ReactElement {
+	return (
+		<SheetPrimitive.Description
+			data-slot="sheet-description"
+			className={cn('text-sm text-muted-foreground', className)}
+			{...props}
+		/>
+	);
+}
+
+export function SheetFooter({ className, ...props }: ComponentProps<'div'>): ReactElement {
+	return (
+		<div
+			data-slot="sheet-footer"
+			className={cn('mt-auto flex items-center gap-2 pt-4', className)}
+			{...props}
+		/>
+	);
+}

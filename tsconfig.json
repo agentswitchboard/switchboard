@@ -17,6 +17,7 @@
 		"packages/sign-in-owner-cli/**",
 		"packages/sign-in-test-support/**",
 		"packages/tool-access-ui/**",
+		"packages/switchboard-ui/**",
 		"packages/auth-ui/**"
 	]
 }
