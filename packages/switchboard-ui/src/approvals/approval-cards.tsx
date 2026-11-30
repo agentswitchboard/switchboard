@@ -1,9 +1,11 @@
 import {
 	ChevronDownIcon,
+	ClockIcon,
 	CpuIcon,
 	FolderIcon,
 	HelpCircleIcon,
 	LaptopIcon,
+	LayersIcon,
 	ShieldAlertIcon,
 	TerminalIcon,
 	ZapIcon,
@@ -53,8 +55,14 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 					: 'Declined';
 
 	const allowOptions = request.offer.options.filter((option) => option.effect === 'allow');
-	const primaryAllow = allowOptions[0];
-	const extraAllows = allowOptions.slice(1);
+	const primaryAllow =
+		allowOptions.find((option) => option.lasts.kind === 'thisRequest') ?? allowOptions[0];
+	const timedAllow = allowOptions.find(
+		(option) => option.id !== primaryAllow?.id && option.lasts.kind === 'forDuration',
+	);
+	const extraAllows = allowOptions.filter(
+		(option) => option.id !== primaryAllow?.id && option.id !== timedAllow?.id,
+	);
 	const declineOption = request.offer.options.find((option) => option.effect === 'decline');
 	const abortOption = request.offer.options.find((option) => option.effect === 'abort');
 
@@ -67,7 +75,8 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 						<span>{statusText}</span>
 					</Badge>
 					<Badge variant="neutral" className="font-mono">
-						{request.workspace}
+						<LayersIcon className="size-3 text-faint-foreground" />
+						<span>{request.workspace}</span>
 					</Badge>
 					<Badge variant="neutral" className="font-mono">
 						<CpuIcon className="size-3 text-faint-foreground" />
@@ -120,7 +129,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 					) : null}
 				</div>
 
-				<div className="flex items-center gap-2">
+				<div className="flex flex-wrap items-center justify-end gap-2">
 					{declineOption !== undefined ? (
 						<Button
 							type="button"
@@ -134,6 +143,25 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 							{request.chosenOptionId === declineOption.id
 								? `✓ ${declineOption.label}`
 								: declineOption.label}
+						</Button>
+					) : null}
+
+					{timedAllow !== undefined ? (
+						<Button
+							type="button"
+							size="sm"
+							variant="secondary"
+							disabled={request.status !== 'waiting'}
+							onClick={(): void => {
+								props.onSelectOption(request.requestId, timedAllow.id, timedAllow.effect);
+							}}
+						>
+							<ClockIcon className="size-3.5 text-muted-foreground" />
+							<span>
+								{request.chosenOptionId === timedAllow.id
+									? `✓ ${timedAllow.label}`
+									: timedAllow.label}
+							</span>
 						</Button>
 					) : null}
 
@@ -224,14 +252,15 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 						</span>
 					</Badge>
 					<Badge variant="neutral" className="font-mono">
-						{request.workspace}
+						<LayersIcon className="size-3 text-faint-foreground" />
+						<span>{request.workspace}</span>
 					</Badge>
 					<Badge variant="neutral" className="font-mono">
 						<CpuIcon className="size-3 text-faint-foreground" />
 						<span>{request.machineId}</span>
 					</Badge>
 				</div>
-				<span className="font-mono text-xs text-faint-foreground">{request.requestId}</span>
+				<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
 			</div>
 
 			<div className="flex flex-col gap-1.5">
@@ -262,9 +291,7 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 			) : null}
 
 			<div className="flex items-center justify-between gap-2">
-				<span className="text-xs text-faint-foreground">
-					{request.expiresLabel} · This request only
-				</span>
+				<span className="text-xs text-faint-foreground">This request only</span>
 				<div className="flex items-center gap-2">
 					<Button
 						type="button"
@@ -319,7 +346,8 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 						<span>{request.status === 'waiting' ? 'Question' : request.status}</span>
 					</Badge>
 					<Badge variant="neutral" className="font-mono">
-						{request.workspace}
+						<LayersIcon className="size-3 text-faint-foreground" />
+						<span>{request.workspace}</span>
 					</Badge>
 					<Badge variant="neutral" className="font-mono">
 						<CpuIcon className="size-3 text-faint-foreground" />

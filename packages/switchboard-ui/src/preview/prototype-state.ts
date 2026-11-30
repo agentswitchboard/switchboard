@@ -128,6 +128,12 @@ export function createInitialPrototypeState(): PrototypeState {
 							lasts: { kind: 'thisRequest' },
 						},
 						{
+							id: 6,
+							label: 'Allow for 10 min',
+							effect: 'allow',
+							lasts: { kind: 'forDuration', durationMinutes: 10, kept: 'agentMemory' },
+						},
+						{
 							id: 2,
 							label: 'Allow for session',
 							effect: 'allow',

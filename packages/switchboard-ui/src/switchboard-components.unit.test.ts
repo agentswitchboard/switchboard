@@ -43,6 +43,12 @@ describe('Switchboard UI approval cards', () => {
 				options: [
 					{ id: 1, label: 'Allow once', effect: 'allow', lasts: { kind: 'thisRequest' } },
 					{
+						id: 6,
+						label: 'Allow for 10 min',
+						effect: 'allow',
+						lasts: { kind: 'forDuration', durationMinutes: 10, kept: 'agentMemory' },
+					},
+					{
 						id: 2,
 						label: 'Allow for session',
 						effect: 'allow',
@@ -64,6 +70,9 @@ describe('Switchboard UI approval cards', () => {
 
 		fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
 		expect(onSelectOption).toHaveBeenCalledWith('apr-01', 1, 'allow');
+
+		fireEvent.click(screen.getByRole('button', { name: 'Allow for 10 min' }));
+		expect(onSelectOption).toHaveBeenCalledWith('apr-01', 6, 'allow');
 
 		fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
 		expect(onSelectOption).toHaveBeenCalledWith('apr-01', 4, 'decline');

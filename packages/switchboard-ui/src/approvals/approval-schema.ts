@@ -17,6 +17,11 @@ export type RetainedOptionStorage = z.infer<typeof retainedOptionStorageSchema>;
 
 export const optionLifetimeSchema = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('thisRequest') }),
+	z.object({
+		kind: z.literal('forDuration'),
+		durationMinutes: z.number().int().positive(),
+		kept: transientOptionStorageSchema,
+	}),
 	z.object({ kind: z.literal('thisTurn'), kept: transientOptionStorageSchema }),
 	z.object({ kind: z.literal('thisSession'), kept: transientOptionStorageSchema }),
 	z.object({ kind: z.literal('keptUntilChanged'), kept: retainedOptionStorageSchema }),
@@ -143,6 +148,15 @@ export function formatOptionLifetime(lasts: OptionLifetime): FormattedOptionLife
 	switch (lasts.kind) {
 		case 'thisRequest':
 			return { text: 'This request only', unverified: false, persistent: false };
+		case 'forDuration':
+			return {
+				text:
+					lasts.kept === 'agentMemory'
+						? `For ${String(lasts.durationMinutes)} min · Agent memory`
+						: `For ${String(lasts.durationMinutes)} min`,
+				unverified: false,
+				persistent: false,
+			};
 		case 'thisTurn':
 			return {
 				text: lasts.kept === 'agentMemory' ? 'This turn · Agent memory' : 'This turn',
