@@ -5,13 +5,33 @@
 @layer base {
 	:root {
 		color-scheme: dark;
-		font-family:
-			ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-		background: #0d1015;
-		color: #eceff4;
+		--sb-bg-rail: #191b1f;
+		--sb-bg-canvas: #1c2026;
+		--sb-bg-surface: #20242a;
+		--sb-bg-elevated: #242932;
+		--sb-bg-input: #14181e;
+		--sb-border-subtle: rgba(255, 255, 255, 0.07);
+		--sb-border-default: rgba(255, 255, 255, 0.11);
+		--sb-text-primary: #f3f4f6;
+		--sb-text-secondary: #b8bcc4;
+		--sb-text-faint: #868d9b;
+		--sb-primary: #409cff;
+		--sb-primary-foreground: #0b111a;
+		--sb-primary-text: #89b4fa;
+		--sb-primary-tint: rgba(64, 156, 255, 0.14);
+		--sb-danger: #f38ba8;
+		--sb-danger-tint: rgba(243, 139, 168, 0.12);
+		--sb-danger-border: rgba(243, 139, 168, 0.3);
+		font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+		background: var(--sb-bg-canvas);
+		color: var(--sb-text-primary);
 	}
 	body {
 		@apply min-h-screen antialiased;
+		background:
+			radial-gradient(640px 360px at 50% 0%, rgba(64, 156, 255, 0.05), transparent 72%),
+			var(--sb-bg-canvas);
+		color: var(--sb-text-primary);
 	}
 	button,
 	input,
@@ -19,14 +39,18 @@
 		font: inherit;
 	}
 	:focus-visible {
-		@apply outline-2 outline-offset-4 outline-sky-400;
+		outline: 2px solid var(--sb-primary);
+		outline-offset: 2px;
 	}
 	select {
-		@apply max-w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100;
+		@apply max-w-full rounded-md px-3 py-2 text-sm;
+		border: 1px solid var(--sb-border-default);
+		background: var(--sb-bg-input);
+		color: var(--sb-text-primary);
 	}
 	input[type='checkbox'],
 	input[type='radio'] {
-		accent-color: #7dd3fc;
+		accent-color: var(--sb-primary);
 	}
 	button {
 		cursor: pointer;
@@ -43,9 +67,13 @@
 	}
 	.account-alias-field label {
 		@apply text-sm font-medium;
+		color: var(--sb-text-secondary);
 	}
 	.account-alias-field input {
-		@apply block w-full min-w-0 rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-base text-zinc-100;
+		@apply block w-full min-w-0 rounded-md px-3 py-2 text-base;
+		border: 1px solid var(--sb-border-default);
+		background: var(--sb-bg-input);
+		color: var(--sb-text-primary);
 	}
 	.page-shell.onboarding-shell {
 		@apply max-w-lg justify-center gap-9;
@@ -54,19 +82,30 @@
 		@apply space-y-4;
 	}
 	.google-button {
-		@apply flex w-full items-center justify-center gap-3 rounded-lg border border-zinc-700 bg-zinc-900 px-5 py-3 text-sm font-medium hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-60;
+		@apply flex w-full items-center justify-center gap-3 rounded-lg px-5 py-3 text-sm font-medium disabled:cursor-wait disabled:opacity-60;
+		border: 1px solid var(--sb-border-default);
+		background: var(--sb-bg-elevated);
+		color: var(--sb-text-primary);
+	}
+	.google-button:hover {
+		background: #2b313b;
 	}
 	.google-mark {
-		@apply text-lg font-semibold text-sky-300;
+		@apply text-lg font-semibold;
+		color: var(--sb-primary-text);
 	}
 	.onboarding-hint {
-		@apply text-sm leading-6 text-zinc-400;
+		@apply text-sm leading-6;
+		color: var(--sb-text-secondary);
 	}
 	.onboarding-footer {
-		@apply space-y-3 border-t border-zinc-800 pt-6 text-sm leading-6 text-zinc-400;
+		@apply space-y-3 pt-6 text-sm leading-6;
+		border-top: 1px solid var(--sb-border-subtle);
+		color: var(--sb-text-secondary);
 	}
 	.onboarding-footer a {
 		@apply underline underline-offset-4;
+		color: var(--sb-primary-text);
 	}
 	.page-shell {
 		@apply mx-auto flex min-h-screen w-full max-w-4xl flex-col gap-7 px-5 py-8 sm:px-8 sm:py-12;
@@ -77,16 +116,21 @@
 	}
 	.page-header h1 {
 		@apply text-2xl font-semibold tracking-tight sm:text-3xl;
+		color: var(--sb-text-primary);
 	}
 	.page-header p:not(.eyebrow) {
-		@apply max-w-2xl text-sm leading-6 text-zinc-400;
+		@apply max-w-2xl text-sm leading-6;
+		color: var(--sb-text-secondary);
 	}
 	.eyebrow {
-		@apply text-xs font-medium uppercase tracking-widest text-sky-300;
+		@apply text-xs font-medium uppercase tracking-widest;
+		color: var(--sb-primary-text);
 	}
 	.application-section,
 	.confirmation-panel {
-		@apply mb-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-5;
+		@apply mb-4 rounded-xl p-6;
+		border: 1px solid var(--sb-border-default);
+		background: var(--sb-bg-surface);
 	}
 	.application-heading {
 		@apply mb-6 space-y-2;
@@ -94,18 +138,22 @@
 	.application-heading h2,
 	.confirmation-panel h2 {
 		@apply text-lg font-semibold;
+		color: var(--sb-text-primary);
 	}
 	.application-heading p {
-		@apply text-sm leading-6 text-zinc-400;
+		@apply text-sm leading-6;
+		color: var(--sb-text-secondary);
 	}
 	.permission-fieldset {
 		@apply mb-6 border-0 p-0 last:mb-0;
 	}
 	.permission-fieldset legend {
 		@apply mb-2 font-medium;
+		color: var(--sb-text-primary);
 	}
 	.suggestion-note {
-		@apply mb-3 text-sm text-sky-300;
+		@apply mb-3 text-sm;
+		color: var(--sb-primary-text);
 	}
 	.permission-options {
 		@apply grid grid-cols-3 gap-2;
@@ -117,17 +165,29 @@
 		@apply sr-only;
 	}
 	.permission-option span {
-		@apply flex min-h-11 items-center justify-center rounded-lg border border-zinc-700 px-3 py-2 text-sm font-medium capitalize peer-checked:border-sky-400 peer-checked:bg-sky-950 peer-checked:text-sky-100;
+		@apply flex min-h-11 items-center justify-center rounded-lg px-3 py-2 text-sm font-medium capitalize;
+		border: 1px solid var(--sb-border-default);
+		background: var(--sb-bg-input);
+		color: var(--sb-text-secondary);
+	}
+	.permission-option input:checked + span {
+		border-color: rgba(64, 156, 255, 0.45);
+		background: var(--sb-primary-tint);
+		color: var(--sb-text-primary);
 	}
 	.permission-option input:focus-visible + span {
-		@apply outline-2 outline-offset-2 outline-sky-400;
+		outline: 2px solid var(--sb-primary);
+		outline-offset: 2px;
 	}
 	.permission-option input:checked + span::after {
 		@apply ml-2 font-bold;
 		content: '✓';
 	}
 	.error-summary {
-		@apply rounded-xl border border-red-900 bg-red-950/40 p-5 text-red-200;
+		@apply rounded-xl p-5;
+		border: 1px solid var(--sb-danger-border);
+		background: var(--sb-danger-tint);
+		color: var(--sb-danger);
 	}
 	.error-summary h2 {
 		@apply mb-2 font-semibold;
@@ -140,25 +200,43 @@
 		@apply flex flex-wrap gap-3;
 	}
 	.primary-button {
-		@apply inline-flex min-h-10 items-center justify-center rounded-md bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-950 hover:bg-white;
+		@apply inline-flex min-h-10 items-center justify-center rounded-md px-4 py-2 text-sm font-semibold;
+		background: var(--sb-primary);
+		color: var(--sb-primary-foreground);
+	}
+	.primary-button:hover {
+		filter: brightness(1.06);
 	}
 	.secondary-button {
-		@apply inline-flex min-h-10 items-center justify-center rounded-md border border-zinc-700 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-200 hover:bg-zinc-800;
+		@apply inline-flex min-h-10 items-center justify-center rounded-md px-4 py-2 text-sm font-medium;
+		border: 1px solid var(--sb-border-default);
+		background: var(--sb-bg-elevated);
+		color: var(--sb-text-primary);
+	}
+	.secondary-button:hover {
+		background: #2b313b;
 	}
 	.permission-summary {
-		@apply mb-4 min-h-6 text-sm text-zinc-400;
+		@apply mb-4 min-h-6 text-sm;
+		color: var(--sb-text-secondary);
 	}
 	.progress-list {
-		@apply divide-y divide-zinc-800 rounded-xl border border-zinc-800 bg-zinc-900/60 px-5;
+		@apply divide-y rounded-xl px-5;
+		border: 1px solid var(--sb-border-default);
+		background: var(--sb-bg-surface);
+		border-color: var(--sb-border-default);
 	}
 	.progress-list li {
 		@apply flex items-center justify-between gap-4 py-4;
+		border-color: var(--sb-border-subtle);
 	}
 	.progress-list strong {
-		@apply text-sm capitalize text-sky-300;
+		@apply text-sm capitalize;
+		color: var(--sb-primary-text);
 	}
 	.account-toolbar {
-		@apply flex flex-col gap-6 border-b border-zinc-800 pb-7 sm:flex-row sm:items-start sm:justify-between;
+		@apply flex flex-col gap-6 pb-7 sm:flex-row sm:items-start sm:justify-between;
+		border-bottom: 1px solid var(--sb-border-subtle);
 	}
 	.account-toolbar > div:first-child {
 		@apply space-y-2;
@@ -167,51 +245,67 @@
 		@apply flex shrink-0 flex-col gap-1 text-sm sm:text-right;
 	}
 	.signed-in-person > span {
-		@apply text-xs text-zinc-500;
+		@apply text-xs;
+		color: var(--sb-text-faint);
 	}
 	.signed-in-person strong {
-		@apply font-medium text-zinc-200;
+		@apply font-medium;
+		color: var(--sb-text-primary);
 	}
 	.account-switch {
-		@apply py-1 text-xs text-sky-300 underline-offset-4 hover:underline;
+		@apply py-1 text-xs underline-offset-4 hover:underline;
+		color: var(--sb-primary-text);
 	}
 	.agent-list {
 		@apply grid gap-3;
 	}
 	.agent-card {
-		@apply grid grid-cols-1 gap-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-6;
+		@apply grid grid-cols-1 gap-4 rounded-xl p-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-6;
+		border: 1px solid var(--sb-border-default);
+		background: var(--sb-bg-surface);
 	}
 	.agent-card-heading {
 		@apply flex items-center gap-3;
 	}
 	.agent-card-heading h2 {
-		@apply text-base font-semibold text-zinc-100;
+		@apply text-base font-semibold;
+		color: var(--sb-text-primary);
 	}
 	.agent-card-heading p {
-		@apply mt-1 text-xs text-zinc-400;
+		@apply mt-1 text-xs;
+		color: var(--sb-text-secondary);
 	}
 	.agent-avatar {
-		@apply flex size-10 shrink-0 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800 text-xs font-medium text-zinc-300;
+		@apply flex size-10 shrink-0 items-center justify-center rounded-lg text-xs font-medium;
+		border: 1px solid var(--sb-border-default);
+		background: var(--sb-bg-elevated);
+		color: var(--sb-text-primary);
 	}
 	.agent-connect-form {
 		@apply flex flex-col gap-2 sm:col-start-2 sm:row-start-1 sm:items-end;
 	}
 	.connection-application {
-		@apply text-xs text-zinc-400;
+		@apply text-xs;
+		color: var(--sb-text-secondary);
 	}
 	.application-select {
-		@apply flex flex-col gap-1 text-xs text-zinc-400;
+		@apply flex flex-col gap-1 text-xs;
+		color: var(--sb-text-secondary);
 	}
 	.connected-accounts {
-		@apply col-span-full divide-y divide-zinc-800 border-t border-zinc-800;
+		@apply col-span-full divide-y;
+		border-top: 1px solid var(--sb-border-subtle);
 	}
 	.connected-accounts a {
-		@apply flex flex-wrap items-center justify-between gap-2 py-3 text-sm text-zinc-200 hover:text-white;
+		@apply flex flex-wrap items-center justify-between gap-2 py-3 text-sm;
+		color: var(--sb-text-primary);
 	}
 	.account-link-action {
-		@apply text-xs text-sky-300;
+		@apply text-xs;
+		color: var(--sb-primary-text);
 	}
 	.account-footer-note {
-		@apply text-xs leading-5 text-zinc-500;
+		@apply text-xs leading-5;
+		color: var(--sb-text-faint);
 	}
 }

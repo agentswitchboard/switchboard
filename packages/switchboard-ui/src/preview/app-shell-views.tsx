@@ -1,0 +1,259 @@
+import type { Spec } from '@json-render/core';
+import type { Edge } from '@xyflow/react';
+import { CpuIcon, PlusIcon } from 'lucide-react';
+import { lazy, Suspense, useMemo, useState, type ReactElement } from 'react';
+import { toast } from 'sonner';
+
+import type { OptionEffect } from '../approvals/approval-schema';
+import type { SwitchboardDestination } from '../catalog/switchboard-catalog';
+import { RequestBar } from '../composer/request-bar';
+import { SwitchboardShell } from '../shell/switchboard-shell';
+import type { SwitchboardGraphNode } from '../topology/switchboard-graph-canvas';
+import { Button } from '../ui/button';
+import { Spinner } from '../ui/spinner';
+import {
+	PeopleSectionView,
+	SecuritySectionView,
+	WorkspacesSectionView,
+} from './admin-sections-view';
+import { ApprovalsInboxView } from './approvals-inbox-view';
+import type {
+	MachineFixture,
+	PasskeyFixture,
+	PrototypeFlow,
+	PrototypeState,
+} from './prototype-state';
+
+const LazyGraphCanvas = lazy(async () => {
+	const mod = await import('../topology/switchboard-graph-canvas');
+	return { default: mod.SwitchboardGraphCanvas };
+});
+
+export interface AppShellViewsProps {
+	readonly state: PrototypeState;
+	readonly onRouteChange: (route: SwitchboardDestination) => void;
+	readonly onNavigateFlow: (flow: PrototypeFlow) => void;
+	readonly onOpenMobileNav: () => void;
+	readonly onSpecChange: (spec: Spec | null) => void;
+	readonly onCreateWorkspaceFromProposal: (input: {
+		readonly proposalId: string;
+		readonly name: string;
+		readonly description: string;
+	}) => void;
+	readonly onOpenCreateWorkspaceSheet: () => void;
+	readonly onOpenMachinesDrawer: () => void;
+	readonly onInspectMachine: (machineId: string) => void;
+	readonly onRequestRevokeMachine: (machine: MachineFixture) => void;
+	readonly onRequestRemovePasskey: (passkey: PasskeyFixture) => void;
+	readonly onSelectApprovalOption: (
+		requestId: string,
+		optionId: number,
+		effect: OptionEffect,
+	) => void;
+	readonly onDecideUnprovenCall: (requestId: string, decision: 'allow' | 'decline') => void;
+	readonly onSelectDeviceWorkspace: (workspaceId: string) => void;
+	readonly onDecideDevice: (decision: 'approved' | 'denied') => void;
+	readonly onOpenFactorSetup: (tab: 'passkey' | 'totp') => void;
+}
+
+export function AppShellViews(props: AppShellViewsProps): ReactElement {
+	const { state } = props;
+	const [filterQuery, setFilterQuery] = useState('');
+	const isPhone = state.viewport === 'phone';
+	const pendingCount =
+		state.inboxMode === 'empty'
+			? 0
+			: state.approvalRequests.filter((req) => req.status === 'waiting').length +
+				(state.deviceApproval.status === 'waiting' ? 1 : 0);
+
+	const graphNodes = useMemo<readonly SwitchboardGraphNode[]>(() => {
+		const orgNode: SwitchboardGraphNode = {
+			id: 'org-root',
+			type: 'switchboardCard',
+			position: { x: 16, y: 112 },
+			data: {
+				kindLabel: 'Organization',
+				title: state.organizationName,
+				subtitle: `${String(state.workspaces.length)} workspaces`,
+			},
+		};
+		const wsNodes: SwitchboardGraphNode[] = state.workspaces.slice(0, 2).map((ws, index) => ({
+			id: ws.id,
+			type: 'switchboardCard',
+			position: { x: 250, y: index === 0 ? 40 : 180 },
+			data: {
+				kindLabel: 'Workspace',
+				title: ws.name,
+				subtitle: 'Active workspace',
+			},
+		}));
+		const machineNodes: SwitchboardGraphNode[] = state.machines.map((machine, index) => ({
+			id: machine.id,
+			type: 'switchboardCard',
+			position: { x: 495, y: index === 0 ? 32 : 178 },
+			data: {
+				kindLabel: 'Machine',
+				title: machine.id,
+				subtitle:
+					machine.pendingCount > 0 ? `${String(machine.pendingCount)} pending approval` : 'Idle',
+				statusLabel: machine.state,
+				statusTone: machine.state === 'connected' ? 'positive' : 'destructive',
+				interactive: true,
+			},
+		}));
+		return [orgNode, ...wsNodes, ...machineNodes];
+	}, [state.machines, state.organizationName, state.workspaces]);
+
+	const graphEdges = useMemo<readonly Edge[]>(() => {
+		const edges: Edge[] = [];
+		for (const ws of state.workspaces.slice(0, 2)) {
+			edges.push({ id: `org-${ws.id}`, source: 'org-root', target: ws.id });
+			for (const machine of state.machines) {
+				if (machine.workspaces.includes(ws.name)) {
+					edges.push({
+						id: `${ws.id}-${machine.id}`,
+						source: ws.id,
+						target: machine.id,
+						animated: machine.pendingCount > 0,
+					});
+				}
+			}
+		}
+		return edges;
+	}, [state.machines, state.workspaces]);
+
+	const handleConnectMac = (): void => {
+		if (!state.hasFactor) {
+			props.onOpenFactorSetup('passkey');
+			return;
+		}
+		toast.success('Run `codex-router login` on your Mac to pair it');
+	};
+
+	const handleClarifyChoice = (choiceId: string): void => {
+		if (choiceId === 'enroll') {
+			handleConnectMac();
+			return;
+		}
+		if (choiceId === 'topology') {
+			props.onSpecChange(null);
+			props.onRouteChange('machines');
+			return;
+		}
+		if (choiceId === 'revoke') {
+			const target = state.machines[0];
+			if (target !== undefined) {
+				props.onRequestRevokeMachine(target);
+			}
+		}
+	};
+
+	return (
+		<SwitchboardShell
+			organizationName={state.organizationName}
+			activeRoute={state.appRoute}
+			pendingApprovalCount={pendingCount}
+			account={{ name: 'Shravan', email: 'shravan@agentswitchboard.dev', roleLabel: 'Owner' }}
+			isPhone={isPhone}
+			wideContent={state.appRoute === 'machines'}
+			onSelectRoute={props.onRouteChange}
+			onOpenMobileNav={props.onOpenMobileNav}
+			onSignOut={(): void => {
+				props.onNavigateFlow('signin');
+			}}
+		>
+			<RequestBar
+				organizationName={state.organizationName}
+				pendingApprovalCount={pendingCount}
+				activeSpec={state.activeSpec}
+				query={filterQuery}
+				onQueryChange={setFilterQuery}
+				onSpecChange={props.onSpecChange}
+				onIntentTriggered={(intent): void => {
+					if (intent === 'show-approvals') {
+						props.onRouteChange('approvals');
+					}
+				}}
+				onClarify={handleClarifyChoice}
+				onDiscardProposal={(): void => {
+					props.onSpecChange(null);
+				}}
+				onSubmitWorkspace={props.onCreateWorkspaceFromProposal}
+			/>
+
+			{state.appRoute === 'approvals' ? (
+				<ApprovalsInboxView
+					state={state}
+					isPhone={isPhone}
+					filterQuery={filterQuery}
+					onConnectMac={handleConnectMac}
+					onOpenCreateWorkspaceSheet={props.onOpenCreateWorkspaceSheet}
+					onOpenFactorSetup={props.onOpenFactorSetup}
+					onSelectApprovalOption={props.onSelectApprovalOption}
+					onDecideUnprovenCall={props.onDecideUnprovenCall}
+					onSelectDeviceWorkspace={props.onSelectDeviceWorkspace}
+					onDecideDevice={props.onDecideDevice}
+				/>
+			) : null}
+
+			{state.appRoute === 'workspaces' ? (
+				<WorkspacesSectionView
+					state={state}
+					onOpenCreateWorkspaceSheet={props.onOpenCreateWorkspaceSheet}
+				/>
+			) : null}
+
+			{state.appRoute === 'machines' ? (
+				<div className="flex min-h-0 flex-1 flex-col gap-4">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<h2 className="text-xl font-semibold tracking-tight text-foreground">Machines</h2>
+						<div className="flex items-center gap-2">
+							<Button
+								type="button"
+								variant="secondary"
+								size="sm"
+								onClick={props.onOpenMachinesDrawer}
+							>
+								<CpuIcon className="size-3.5" />
+								<span>Enrolled Machines ({state.machines.length})</span>
+							</Button>
+							<Button type="button" size="sm" onClick={handleConnectMac}>
+								<PlusIcon className="size-3.5" />
+								<span>Enroll Mac</span>
+							</Button>
+						</div>
+					</div>
+
+					<Suspense
+						fallback={
+							<div className="flex min-h-96 flex-1 items-center justify-center gap-2 rounded-lg border border-border-subtle bg-input text-sm text-muted-foreground">
+								<Spinner />
+								<span>Loading topology canvas…</span>
+							</div>
+						}
+					>
+						<LazyGraphCanvas
+							nodes={graphNodes}
+							edges={graphEdges}
+							onSelectNode={props.onInspectMachine}
+							className="h-full min-h-96 flex-1"
+						/>
+					</Suspense>
+				</div>
+			) : null}
+
+			{state.appRoute === 'people' ? (
+				<PeopleSectionView passkeyCount={state.passkeys.length} />
+			) : null}
+
+			{state.appRoute === 'security' ? (
+				<SecuritySectionView
+					isPhone={isPhone}
+					passkeys={state.passkeys}
+					onOpenFactorSetup={props.onOpenFactorSetup}
+					onRequestRemovePasskey={props.onRequestRemovePasskey}
+				/>
+			) : null}
+		</SwitchboardShell>
+	);
+}
