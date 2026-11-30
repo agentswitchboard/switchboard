@@ -23,10 +23,10 @@ export interface CeremonyHeaderProps {
 export function CeremonyHeader(props: CeremonyHeaderProps): ReactElement {
 	return (
 		<div className="mt-8 flex items-start gap-3.5">
-			<span className="mt-0.5 grid size-12 shrink-0 place-items-center rounded-xl border border-border bg-input text-primary-text">
+			<span className="grid size-12 shrink-0 place-items-center rounded-xl border border-border bg-input text-primary-text">
 				{props.icon}
 			</span>
-			<div className="flex min-w-0 flex-col gap-1">
+			<div className="flex min-w-0 flex-col gap-1 pt-0.5">
 				<h1 className="text-xl leading-tight font-semibold tracking-tight text-foreground">
 					{props.title}
 				</h1>

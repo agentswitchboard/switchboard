@@ -71,15 +71,15 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="flex flex-wrap items-center gap-1.5">
 					<Badge variant={statusVariant}>
-						<ShieldAlertIcon className="size-3" />
+						<ShieldAlertIcon className="size-3.5" />
 						<span>{statusText}</span>
 					</Badge>
 					<Badge variant="neutral" className="font-mono">
-						<LayersIcon className="size-3 text-faint-foreground" />
+						<LayersIcon className="size-3.5 text-faint-foreground" />
 						<span>{request.workspace}</span>
 					</Badge>
 					<Badge variant="neutral" className="font-mono">
-						<CpuIcon className="size-3 text-faint-foreground" />
+						<CpuIcon className="size-3.5 text-faint-foreground" />
 						<span>{request.machineId}</span>
 					</Badge>
 				</div>
@@ -242,7 +242,7 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="flex flex-wrap items-center gap-1.5">
 					<Badge variant={statusVariant}>
-						<ZapIcon className="size-3" />
+						<ZapIcon className="size-3.5" />
 						<span>
 							{request.status === 'waiting'
 								? 'Unproven Call'
@@ -252,11 +252,11 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 						</span>
 					</Badge>
 					<Badge variant="neutral" className="font-mono">
-						<LayersIcon className="size-3 text-faint-foreground" />
+						<LayersIcon className="size-3.5 text-faint-foreground" />
 						<span>{request.workspace}</span>
 					</Badge>
 					<Badge variant="neutral" className="font-mono">
-						<CpuIcon className="size-3 text-faint-foreground" />
+						<CpuIcon className="size-3.5 text-faint-foreground" />
 						<span>{request.machineId}</span>
 					</Badge>
 				</div>
@@ -342,15 +342,15 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<div className="flex flex-wrap items-center gap-1.5">
 					<Badge variant={statusVariant}>
-						<HelpCircleIcon className="size-3" />
+						<HelpCircleIcon className="size-3.5" />
 						<span>{request.status === 'waiting' ? 'Question' : request.status}</span>
 					</Badge>
 					<Badge variant="neutral" className="font-mono">
-						<LayersIcon className="size-3 text-faint-foreground" />
+						<LayersIcon className="size-3.5 text-faint-foreground" />
 						<span>{request.workspace}</span>
 					</Badge>
 					<Badge variant="neutral" className="font-mono">
-						<CpuIcon className="size-3 text-faint-foreground" />
+						<CpuIcon className="size-3.5 text-faint-foreground" />
 						<span>{request.machineId}</span>
 					</Badge>
 				</div>
@@ -459,11 +459,11 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 									: 'destructive'
 						}
 					>
-						<LaptopIcon className="size-3" />
+						<LaptopIcon className="size-3.5" />
 						<span>{props.status === 'waiting' ? 'Machine Login' : props.status}</span>
 					</Badge>
 					<Badge variant="neutral" className="font-mono">
-						<CpuIcon className="size-3 text-faint-foreground" />
+						<CpuIcon className="size-3.5 text-faint-foreground" />
 						<span>{props.machineLabel}</span>
 					</Badge>
 				</div>
