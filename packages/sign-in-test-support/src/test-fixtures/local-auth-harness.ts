@@ -197,10 +197,13 @@ export async function startLocalAuthHarness(
 		 */
 		readonly nodeCapabilityRecording?: NodeCapabilityRecordingOption;
 		/**
-		 * Offers the Tier-1 staging verification entry on either host: the configuration enables it
-		 * and the host's separate `STAGING_VERIFICATION_SECRET` is this value. Omitted, it is not.
+		 * Enables the Tier-1 staging verification entry in the configuration, with the host's
+		 * separate `STAGING_VERIFICATION_SECRET` as this text. A `non-text` value (workerd only) binds
+		 * it as JSON instead, a binding of the wrong kind. Omitted, the entry is not enabled.
 		 */
-		readonly stagingVerificationSecret?: string;
+		readonly stagingVerificationSecret?:
+			| string
+			| { readonly kind: 'non-text'; readonly value: number };
 	} = {
 		turnstileSecret: 'published-test',
 	},
@@ -617,6 +620,8 @@ export async function startLocalAuthHarness(
 		throw new Error(
 			'Capability recording wraps the in-process Node host; the Cloudflare host runs in workerd',
 		);
+	if (signInHost === 'node' && typeof options.stagingVerificationSecret === 'object')
+		throw new Error('A non-text staging secret is a Worker binding; Node settings take text');
 	if (signInHost === 'node' && options.workerdCentral !== undefined)
 		throw new Error('A workerd central runtime is for the workerd host; Node uses centralLink');
 	const workerdCentral = await (options.workerdCentral?.(issuer) ?? Promise.resolve(null)).catch(
@@ -662,9 +667,9 @@ export async function startLocalAuthHarness(
 				...(options.turnstileSecret === 'published-test'
 					? { turnstileSecret: turnstileTestSecret }
 					: {}),
-				...(options.stagingVerificationSecret === undefined
-					? {}
-					: { stagingVerificationSecret: options.stagingVerificationSecret }),
+				...(typeof options.stagingVerificationSecret === 'string'
+					? { stagingVerificationSecret: options.stagingVerificationSecret }
+					: {}),
 				siteVerifyURL,
 			});
 		} catch (error) {
@@ -777,6 +782,14 @@ export async function startLocalAuthHarness(
 										},
 									},
 									...proofRateLimitBindings,
+									...(typeof options.stagingVerificationSecret === 'object'
+										? {
+												STAGING_VERIFICATION_SECRET: {
+													type: 'json',
+													value: options.stagingVerificationSecret.value,
+												},
+											}
+										: {}),
 									...textBindings({
 										SIGN_IN_CONFIGURATION: JSON.stringify(configuration),
 										AUTH_PROOF_CONTROL_ORIGIN: issuer,
@@ -784,9 +797,9 @@ export async function startLocalAuthHarness(
 										...(options.turnstileSecret === 'published-test'
 											? { TURNSTILE_SECRET_KEY: turnstileTestSecret }
 											: {}),
-										...(options.stagingVerificationSecret === undefined
-											? {}
-											: { STAGING_VERIFICATION_SECRET: options.stagingVerificationSecret }),
+										...(typeof options.stagingVerificationSecret === 'string'
+											? { STAGING_VERIFICATION_SECRET: options.stagingVerificationSecret }
+											: {}),
 										GOOGLE_CLIENT_ID: 'fixture-google-client',
 										GOOGLE_CLIENT_SECRET: 'fixture-google-secret',
 										GITHUB_CLIENT_ID: 'fixture-github-client',

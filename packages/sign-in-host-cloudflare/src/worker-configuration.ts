@@ -23,8 +23,10 @@ export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpCo
 		.object({ TURNSTILE_SECRET_KEY: z.string().optional() })
 		.parse(bindings).TURNSTILE_SECRET_KEY;
 	// Tier-1 staging only, and never a required secret: production Workers have no such binding.
+	// Read as unknown, so a binding of the wrong kind leaves the entry unoffered instead of failing
+	// every other request.
 	const stagingVerificationSecret = parseStagingVerificationSecret(
-		z.object({ STAGING_VERIFICATION_SECRET: z.string().optional() }).parse(bindings)
+		z.object({ STAGING_VERIFICATION_SECRET: z.unknown().optional() }).parse(bindings)
 			.STAGING_VERIFICATION_SECRET,
 	);
 	const openDatabase: SignInHttpConfiguration['openDatabase'] = () =>

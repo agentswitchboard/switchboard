@@ -5,6 +5,7 @@ import {
 	personLinkMintBodyLimitBytes,
 	privateResponseHeaders,
 	signInClientIpv6SubnetBits,
+	stagingVerificationOwnerSessionPath,
 	trustedSignInClientAddressHeader,
 } from '@agent-collaboration/sign-in-core';
 import { getIPFromHeader } from '@better-auth/core/utils/ip';
@@ -167,6 +168,16 @@ function receiveRequestHead(props: ReceiveRequestProps): ReceivedRequestHead | n
 		if (value === undefined || name === trustedSignInClientAddressHeader) continue;
 		for (const item of typeof value === 'string' ? [value] : value) headers.append(name, item);
 	}
+	// Node keeps only the first of a repeated Authorization or Content-Type. On the staging
+	// verification entry every line goes on, comma-joined as a Worker sees them, so the shared
+	// decision refuses the ambiguity itself; a host that does not offer it still answers 404.
+	if (new URL(pathname, props.issuer).pathname === stagingVerificationOwnerSessionPath)
+		for (const name of ['authorization', 'content-type'] as const) {
+			const lines = props.request.headersDistinct[name] ?? [];
+			if (lines.length < 2) continue;
+			headers.delete(name);
+			for (const line of lines) headers.append(name, line);
+		}
 	const normalizedAddress = getIPFromHeader(address.address, {
 		ipv6Subnet: signInClientIpv6SubnetBits,
 	});

@@ -186,3 +186,34 @@ it('is an ordinary unoffered route on a host without the staging secret', async 
 		await harness.close();
 	}
 });
+
+it.runIf(process.env.SIGN_IN_TEST_HOST !== 'node')(
+	'leaves the entry unoffered when the Worker binding is not text, and serves every other request',
+	async (): Promise<void> => {
+		// Arrange: the entry enabled, but STAGING_VERIFICATION_SECRET bound as JSON.
+		const harness = await startLocalAuthHarness({
+			turnstileSecret: 'published-test',
+			stagingVerificationSecret: { kind: 'non-text', value: 12_345 },
+		});
+		try {
+			// Act
+			const entry = await sendExactly({
+				url: new URL(stagingVerificationOwnerSessionPath, harness.issuer),
+				method: 'POST',
+				headers: { authorization: `Bearer ${stagingSecret}`, 'content-type': 'application/json' },
+				body: '{}',
+			});
+			const keys = await harness.auth('/api/auth/jwks');
+			const signInPage = await harness.auth('/sign-in');
+
+			// Assert: the entry is the generic 404; the Worker's other routes answer as usual.
+			expect(entry.status).toBe(404);
+			expect(entry.body).toEqual({ error: 'not-found' });
+			expect(keys.status).toBe(200);
+			expect(z.object({ keys: z.array(z.unknown()).min(1) }).parse(await keys.json())).toBeTruthy();
+			expect(signInPage.status).toBe(200);
+		} finally {
+			await harness.close();
+		}
+	},
+);

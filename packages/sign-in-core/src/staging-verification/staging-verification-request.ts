@@ -1,10 +1,11 @@
-import { z } from 'zod';
-
-import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
+import {
+	isStagingVerificationIssuer,
+	type SignInConfiguration,
+} from '#sign-in-core/contracts/deployment-configuration';
 import type { SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
-import type {
-	StagingVerificationSecret,
-	StagingVerificationSecretValue,
+import {
+	stagingVerificationBearerPattern,
+	type StagingVerificationSecret,
 } from '#sign-in-core/contracts/staging-verification-secret';
 import { readPersonLinkMintBody } from '#sign-in-core/person-link/person-link-mint-body';
 import { privateResponseHeaders } from '#sign-in-core/response-release/private-response';
@@ -13,22 +14,61 @@ import { privateResponseHeaders } from '#sign-in-core/response-release/private-r
 export const stagingVerificationOwnerSessionPath = '/api/staging-verification/owner-session';
 
 /**
- * Whether this deployment offers the entry. Both locks must hold: the configuration's own
- * `stagingVerificationEntry` (which the schema refuses outside loopback and `*.workers.dev`) and a
- * configured separate secret. Anything else is `not-offered`, and the path is an ordinary
- * unoffered route.
+ * Whether this deployment offers the entry. Every lock must hold: the configuration enables it on
+ * a staging issuer (the schema's own check, asked again here), and the host's separate secret is
+ * configured and is not the auth secret. Anything else is `not-offered`, and the path is an
+ * ordinary unoffered route. The configured secret's digest is computed once, on first use.
  */
 export type StagingVerificationOffering =
 	| { readonly kind: 'not-offered' }
-	| { readonly kind: 'offered'; readonly secret: StagingVerificationSecretValue };
+	| {
+			readonly kind: 'offered';
+			readonly issuerOrigin: string;
+			readonly expectedSecretDigest: () => Promise<Uint8Array>;
+	  };
 
 export function stagingVerificationOffering(props: {
-	readonly entry: SignInConfiguration['stagingVerificationEntry'];
+	readonly configuration: Pick<SignInConfiguration, 'issuer' | 'stagingVerificationEntry'>;
 	readonly secret: StagingVerificationSecret | undefined;
+	/** The host's `AUTH_SECRET`: one value must never serve as both. */
+	readonly authSecret: string;
+	readonly crypto: Pick<SignInCrypto, 'subtle'>;
 }): StagingVerificationOffering {
-	if (props.entry?.kind !== 'enabled' || props.secret?.kind !== 'configured')
+	const { configuration, secret } = props;
+	if (
+		configuration.stagingVerificationEntry?.kind !== 'enabled' ||
+		!URL.canParse(configuration.issuer) ||
+		!isStagingVerificationIssuer(new URL(configuration.issuer)) ||
+		secret?.kind !== 'configured' ||
+		secret.secret === props.authSecret
+	)
 		return { kind: 'not-offered' };
-	return { kind: 'offered', secret: props.secret.secret };
+	let digest: Promise<Uint8Array> | undefined;
+	return {
+		kind: 'offered',
+		issuerOrigin: new URL(configuration.issuer).origin,
+		expectedSecretDigest: (): Promise<Uint8Array> => {
+			digest ??= sha256(props.crypto, secret.secret);
+			return digest;
+		},
+	};
+}
+
+/**
+ * Whether one request is for the offered entry: its path, on the configured issuer's own origin,
+ * which is itself a staging issuer. A request that reached this host under another name (a custom
+ * domain bound to the same Worker) is not, and meets the generic 404 like any unoffered route.
+ */
+export function isStagingVerificationRequest(
+	requestUrl: URL,
+	offering: StagingVerificationOffering,
+): offering is Extract<StagingVerificationOffering, { kind: 'offered' }> {
+	return (
+		offering.kind === 'offered' &&
+		requestUrl.pathname === stagingVerificationOwnerSessionPath &&
+		requestUrl.origin === offering.issuerOrigin &&
+		isStagingVerificationIssuer(requestUrl)
+	);
 }
 
 export type StagingVerificationRefusal =
@@ -49,17 +89,27 @@ function refuse(refusal: StagingVerificationRefusal): StagingVerificationRequest
 	return { kind: 'refused', refusal };
 }
 
-/** The only body the entry takes: an empty JSON object. */
-const stagingVerificationRequestBodySchema = z.strictObject({});
+/** The only body the entry takes: a plain JSON object with no keys, not even `__proto__`. */
+function isEmptyPlainObject(value: unknown): boolean {
+	return (
+		typeof value === 'object' &&
+		value !== null &&
+		!Array.isArray(value) &&
+		Object.getPrototypeOf(value) === Object.prototype &&
+		// JSON has no symbol keys; an own `__proto__` key from JSON.parse is listed here.
+		Object.keys(value).length === 0
+	);
+}
 
 /**
  * Decides one request to the offered entry before any store or provider work: a non-browser
- * POST with no cookie, the bearer secret, and the body `{}`. The credential is checked before the
- * body is read, so an unauthenticated caller's body is never parsed.
+ * POST with no query and no cookie, the bearer secret, and the body `{}`. The credential is
+ * checked before the body is read, so an unauthenticated caller's body is never parsed. A
+ * duplicated `Authorization` or `Content-Type` arrives comma-joined, which neither grammar admits.
  */
 export async function decideStagingVerificationRequest(props: {
 	readonly request: Request;
-	readonly secret: StagingVerificationSecretValue;
+	readonly expectedSecretDigest: () => Promise<Uint8Array>;
 	readonly crypto: Pick<SignInCrypto, 'subtle'>;
 }): Promise<StagingVerificationRequestDecision> {
 	const { request } = props;
@@ -73,40 +123,37 @@ export async function decideStagingVerificationRequest(props: {
 		return refuse({ kind: 'browser-context-refused' });
 	// One credential only: a cookie beside the bearer secret would make the caller ambiguous.
 	if (request.headers.has('cookie')) return refuse({ kind: 'credential-ambiguous' });
-	const presented = /^Bearer ([^\s]+)$/u.exec(request.headers.get('authorization') ?? '')?.[1];
+	// The entry takes no parameters: a query is refused before the credential is looked at.
+	if (request.url.includes('?')) return refuse({ kind: 'invalid-request' });
+	const presented = stagingVerificationBearerPattern.exec(
+		request.headers.get('authorization') ?? '',
+	)?.[1];
 	if (
 		presented === undefined ||
-		!(await secretsMatch({ presented, expected: props.secret, crypto: props.crypto }))
+		!digestsMatch(await sha256(props.crypto, presented), await props.expectedSecretDigest())
 	)
 		return refuse({ kind: 'credential-refused' });
-	if (request.headers.get('content-type')?.trim().toLowerCase() !== 'application/json')
+	if (request.headers.get('content-type') !== 'application/json')
 		return refuse({ kind: 'content-type-refused' });
 	const body = await readPersonLinkMintBody(request);
 	if (body.kind === 'too-large') return refuse({ kind: 'request-too-large' });
-	if (body.kind !== 'json' || !stagingVerificationRequestBodySchema.safeParse(body.value).success)
+	if (body.kind !== 'json' || !isEmptyPlainObject(body.value))
 		return refuse({ kind: 'invalid-request' });
 	return { kind: 'admitted' };
 }
 
+async function sha256(crypto: Pick<SignInCrypto, 'subtle'>, value: string): Promise<Uint8Array> {
+	return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
+}
+
 /**
- * Compares the presented secret with the configured one without revealing where they differ or
- * how long either is: both are hashed to 32 bytes first, then every byte is compared.
+ * Compares two SHA-256 digests without revealing where they differ: always 32 bytes, every byte,
+ * no early exit. The core uses only the host's Web Crypto (R30), which has no timing-safe equal.
  */
-async function secretsMatch(props: {
-	readonly presented: string;
-	readonly expected: StagingVerificationSecretValue;
-	readonly crypto: Pick<SignInCrypto, 'subtle'>;
-}): Promise<boolean> {
-	const encoder = new TextEncoder();
-	const [presentedDigest, expectedDigest] = await Promise.all([
-		props.crypto.subtle.digest('SHA-256', encoder.encode(props.presented)),
-		props.crypto.subtle.digest('SHA-256', encoder.encode(props.expected)),
-	]);
-	const presentedBytes = new Uint8Array(presentedDigest);
-	const expectedBytes = new Uint8Array(expectedDigest);
-	let difference = presentedBytes.byteLength ^ expectedBytes.byteLength;
-	for (let index = 0; index < expectedBytes.byteLength; index += 1)
-		difference |= (presentedBytes[index] ?? 0) ^ (expectedBytes[index] ?? 0);
+function digestsMatch(presented: Uint8Array, expected: Uint8Array): boolean {
+	let difference = presented.byteLength ^ expected.byteLength;
+	for (let index = 0; index < expected.byteLength; index += 1)
+		difference |= (presented[index] ?? 0) ^ (expected[index] ?? 0);
 	return difference === 0;
 }
 

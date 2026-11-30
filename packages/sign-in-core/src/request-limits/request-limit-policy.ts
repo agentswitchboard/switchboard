@@ -98,10 +98,12 @@ export const signInRequestPolicies = {
 } as const satisfies Readonly<Record<SignInRequestClass, RequestLimitPolicy>>;
 
 /**
- * The deployment's offered routes that change classification. A staging verification entry that is
- * not offered is ordinary unoffered traffic, so its path leaves no separate bucket to observe.
+ * What the handler already decided about this request that changes its class. A request that is
+ * not for an offered staging verification entry is ordinary traffic, so its path leaves no
+ * separate bucket to observe.
  */
 export interface SignInRouteOffering {
+	/** This request is for the offered entry, on the configured staging issuer's origin. */
 	readonly stagingVerificationEntry: boolean;
 }
 

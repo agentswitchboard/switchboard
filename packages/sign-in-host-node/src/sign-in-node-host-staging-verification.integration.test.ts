@@ -11,7 +11,11 @@ import { afterAll, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { openNodeSignInDatabase } from '#sign-in-host-node/sign-in-database';
-import { startNodeSignInHost, type NodeSignInHost } from '#sign-in-host-node/sign-in-node-host';
+import {
+	nodeSignInSettingsSchema,
+	startNodeSignInHost,
+	type NodeSignInHost,
+} from '#sign-in-host-node/sign-in-node-host';
 
 vi.useFakeTimers({ toFake: ['Date'] });
 const now = 2_208_988_800_000;
@@ -22,6 +26,54 @@ const issuer = 'http://localhost:9000';
 const ownerEmail = 'owner@example.invalid';
 const stagingSecret = 'staging-verification-secret-'.repeat(2);
 const entryPath = '/api/staging-verification/owner-session';
+
+/** This suite's Node host settings: a loopback issuer, with the entry and secret as each case asks. */
+function stagingHostSettings(props: {
+	readonly stateDirectory: string;
+	readonly centralSocketPath: string;
+	readonly entry: 'enabled' | 'omitted';
+	readonly secret?: string;
+	readonly hostname?: string;
+}): Record<string, unknown> {
+	return {
+		stateDirectory: props.stateDirectory,
+		centralSocketPath: props.centralSocketPath,
+		port: 0,
+		...(props.hostname === undefined ? {} : { hostname: props.hostname }),
+		configuration: {
+			issuer,
+			turnstile: { kind: 'local', siteKey: 'fixture-site-key' },
+			mode: 'private',
+			ownerEmail,
+			toolPortalOrigin: 'https://portal.invalid',
+			managementAudience: 'https://portal.invalid/management',
+			centralIdentityAudience: 'https://central.example.invalid/identity',
+			centralAdminAudience: 'https://central.example.invalid/admin',
+			centralWebLinkAudience: 'https://central.example.invalid/ws-web',
+			centralCliLinkAudience: 'https://central.example.invalid/ws-cli',
+			centralWebSocketOrigin: 'wss://central.example.invalid',
+			centralPublicOrigin: 'https://central.example.invalid',
+			adminPageClientId: 'admin-page-local',
+			ownerFleetCliClientId: 'owner-fleet-cli-local',
+			organizationStatementLifetimeSeconds: 10_368_000,
+			organizationIds: ['11111111-1111-7111-8111-111111111111'],
+			ownerCliClientId: 'owner-cli-local',
+			ownerCliRedirectUri: 'http://127.0.0.1/callback',
+			...(props.entry === 'enabled' ? { stagingVerificationEntry: { kind: 'enabled' } } : {}),
+		},
+		secret: 'test-only-secret-'.repeat(3),
+		...(props.secret === undefined ? {} : { stagingVerificationSecret: props.secret }),
+		google: { clientId: 'google-test', clientSecret: 'google-secret' },
+		github: { clientId: 'github-test', clientSecret: 'github-secret' },
+	};
+}
+
+const silentOutput = (): Writable =>
+	new Writable({
+		write(_chunk, _encoding, callback): void {
+			callback();
+		},
+	});
 
 /** The real Node host, on a fresh state directory, in front of a central that answers 503. */
 async function withHost(
@@ -39,42 +91,9 @@ async function withHost(
 		central.listen(centralSocketPath, resolveListen);
 	});
 	const started = await startNodeSignInHost({
-		settings: {
-			stateDirectory,
-			centralSocketPath,
-			port: 0,
-			configuration: {
-				issuer,
-				turnstile: { kind: 'local', siteKey: 'fixture-site-key' },
-				mode: 'private',
-				ownerEmail,
-				toolPortalOrigin: 'https://portal.invalid',
-				managementAudience: 'https://portal.invalid/management',
-				centralIdentityAudience: 'https://central.example.invalid/identity',
-				centralAdminAudience: 'https://central.example.invalid/admin',
-				centralWebLinkAudience: 'https://central.example.invalid/ws-web',
-				centralCliLinkAudience: 'https://central.example.invalid/ws-cli',
-				centralWebSocketOrigin: 'wss://central.example.invalid',
-				centralPublicOrigin: 'https://central.example.invalid',
-				adminPageClientId: 'admin-page-local',
-				ownerFleetCliClientId: 'owner-fleet-cli-local',
-				organizationStatementLifetimeSeconds: 10_368_000,
-				organizationIds: ['11111111-1111-7111-8111-111111111111'],
-				ownerCliClientId: 'owner-cli-local',
-				ownerCliRedirectUri: 'http://127.0.0.1/callback',
-				...(options.entry === 'enabled' ? { stagingVerificationEntry: { kind: 'enabled' } } : {}),
-			},
-			secret: 'test-only-secret-'.repeat(3),
-			...(options.secret === undefined ? {} : { stagingVerificationSecret: options.secret }),
-			google: { clientId: 'google-test', clientSecret: 'google-secret' },
-			github: { clientId: 'github-test', clientSecret: 'github-secret' },
-		},
+		settings: stagingHostSettings({ stateDirectory, centralSocketPath, ...options }),
 		clock: { now: () => epochMillisecondsSchema.parse(now) },
-		output: new Writable({
-			write(_chunk, _encoding, callback): void {
-				callback();
-			},
-		}),
+		output: silentOutput(),
 	});
 	if (started.kind !== 'started') throw new Error(`Host setup failed: ${started.reason}`);
 	try {
@@ -98,7 +117,8 @@ function sendExactly(props: {
 	readonly host: NodeSignInHost;
 	readonly method: 'GET' | 'POST';
 	readonly path: string;
-	readonly headers: Readonly<Record<string, string>>;
+	/** A list sends that header once per value, as separate lines. */
+	readonly headers: Readonly<Record<string, string | readonly string[]>>;
 	readonly body?: string;
 }): Promise<Response> {
 	return new Promise((resolveAnswer, rejectAnswer): void => {
@@ -108,7 +128,12 @@ function sendExactly(props: {
 			method: props.method,
 			path: props.path,
 			agent: false,
-			headers: props.headers,
+			headers: Object.fromEntries(
+				Object.entries(props.headers).map(([name, value]) => [
+					name,
+					typeof value === 'string' ? value : [...value],
+				]),
+			),
 		});
 		outgoing.once('response', (answer): void => {
 			const chunks: Buffer[] = [];
@@ -153,7 +178,11 @@ function cookieFrom(answer: Response): string {
 
 /** Reads this host's store directly, the way an operator inspects it, after the host has closed it. */
 async function readStoredOwner(stateDirectory: string): Promise<{
-	readonly people: readonly { readonly id: string; readonly emailVerified: boolean }[];
+	readonly people: readonly {
+		readonly id: string;
+		readonly emailVerified: boolean;
+		readonly secondFactorSetAt: number | null;
+	}[];
 	readonly sessions: readonly {
 		readonly id: string;
 		readonly secondFactorAt: number | null;
@@ -165,7 +194,11 @@ async function readStoredOwner(stateDirectory: string): Promise<{
 	try {
 		const database = opened.database.openDatabase();
 		const people = await database
-			.select({ id: user.id, emailVerified: user.emailVerified })
+			.select({
+				id: user.id,
+				emailVerified: user.emailVerified,
+				secondFactorSetAt: user.secondFactorSetAt,
+			})
 			.from(user)
 			.where(eq(user.email, ownerEmail));
 		const sessions = await database
@@ -181,15 +214,18 @@ async function readStoredOwner(stateDirectory: string): Promise<{
 	}
 }
 
-it('is not offered without its separate secret: the generic 404, no person and no session', async (): Promise<void> => {
-	for (const secret of [undefined, 'a'.repeat(31)]) {
-		let stateDirectory = '';
+it.each([
+	['no staging secret', undefined],
+	['a staging secret under 32 characters', 'a'.repeat(31)],
+	['the auth secret as the staging secret', 'test-only-secret-'.repeat(3)],
+])(
+	'is not offered with %s: the generic 404, no person and no session',
+	async (_case, secret): Promise<void> => {
 		await withHost(
 			{ entry: 'enabled', ...(secret === undefined ? {} : { secret }) },
-			async (host, directory): Promise<void> => {
-				stateDirectory = directory;
+			async (host, stateDirectory): Promise<void> => {
 				// Act
-				const answer = await postEntry(host);
+				const answer = await postEntry(host, `Bearer ${secret ?? stagingSecret}`);
 
 				// Assert
 				expect(answer.status).toBe(404);
@@ -199,7 +235,71 @@ it('is not offered without its separate secret: the generic 404, no person and n
 				expect(await readStoredOwner(stateDirectory)).toEqual({ people: [], sessions: [] });
 			},
 		);
+	},
+);
+
+it('refuses to start a loopback staging issuer on a non-loopback bind', async (): Promise<void> => {
+	// Arrange
+	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-11-sign-in-node-staging-bind-'));
+	try {
+		const settings = (hostname: string): Record<string, unknown> =>
+			stagingHostSettings({
+				stateDirectory,
+				centralSocketPath: path.join(stateDirectory, 'central.sock'),
+				entry: 'enabled',
+				secret: stagingSecret,
+				hostname,
+			});
+
+		// Act: the settings parse is the start's first step, before any database or listener.
+		const started = await startNodeSignInHost({
+			settings: settings('0.0.0.0'),
+			output: silentOutput(),
+		});
+
+		// Assert
+		expect(started).toEqual({ kind: 'unavailable', reason: 'invalid-configuration' });
+		for (const hostname of ['127.0.0.1', '::1', 'localhost'])
+			expect(nodeSignInSettingsSchema.safeParse(settings(hostname)).success).toBe(true);
+		for (const hostname of ['0.0.0.0', '::', '192.0.2.10'])
+			expect(nodeSignInSettingsSchema.safeParse(settings(hostname)).success).toBe(false);
+	} finally {
+		await rm(stateDirectory, { recursive: true, force: true });
 	}
+});
+
+it('refuses repeated Authorization or Content-Type lines, which Node would otherwise reduce to one', async (): Promise<void> => {
+	await withHost({ entry: 'enabled', secret: stagingSecret }, async (host, stateDirectory) => {
+		// Act: each header twice, both copies valid on their own.
+		const twoCredentials = await sendExactly({
+			host,
+			method: 'POST',
+			path: entryPath,
+			headers: {
+				authorization: [`Bearer ${stagingSecret}`, `Bearer ${stagingSecret}`],
+				'content-type': 'application/json',
+			},
+			body: '{}',
+		});
+		const twoTypes = await sendExactly({
+			host,
+			method: 'POST',
+			path: entryPath,
+			headers: {
+				authorization: `Bearer ${stagingSecret}`,
+				'content-type': ['application/json', 'application/json'],
+			},
+			body: '{}',
+		});
+
+		// Assert: refused by the shared decision, and nothing was issued.
+		expect(twoCredentials.status).toBe(401);
+		expect(await twoCredentials.json()).toEqual({ error: 'credential-refused' });
+		expect(twoTypes.status).toBe(415);
+		expect(await twoTypes.json()).toEqual({ error: 'content-type-refused' });
+		await host.close();
+		expect(await readStoredOwner(stateDirectory)).toEqual({ people: [], sessions: [] });
+	});
 });
 
 it('is not offered when the configuration omits it, even with the secret configured', async (): Promise<void> => {
@@ -250,7 +350,10 @@ it('issues the configured owner a real native session with a fresh app confirmat
 		// Assert the stored facts: one verified owner, two sessions, each confirmed as 'app' now.
 		await host.close();
 		const stored = await readStoredOwner(stateDirectory);
-		expect(stored.people).toEqual([{ id: firstBody.userId, emailVerified: true }]);
+		// The owner has no factor, so the entry never marks a first enrollment.
+		expect(stored.people).toEqual([
+			{ id: firstBody.userId, emailVerified: true, secondFactorSetAt: null },
+		]);
 		expect(stored.sessions).toHaveLength(2);
 		for (const row of stored.sessions)
 			expect(row).toMatchObject({ secondFactorAt: now, secondFactorMethod: 'app' });
@@ -258,7 +361,7 @@ it('issues the configured owner a real native session with a fresh app confirmat
 });
 
 it('lets the issued session create the organization natively, then answers that organization', async (): Promise<void> => {
-	await withHost({ entry: 'enabled', secret: stagingSecret }, async (host): Promise<void> => {
+	await withHost({ entry: 'enabled', secret: stagingSecret }, async (host, stateDirectory) => {
 		// Arrange
 		const cookie = cookieFrom(await postEntry(host));
 
@@ -278,5 +381,10 @@ it('lets the issued session create the organization natively, then answers that 
 		expect(stagingVerificationOwnerSessionSchema.parse(await again.json()).organizationId).toBe(
 			organization.id,
 		);
+		// The step-up passed on the session's confirmation alone: the owner is still never-enrolled.
+		await host.close();
+		expect((await readStoredOwner(stateDirectory)).people).toEqual([
+			expect.objectContaining({ secondFactorSetAt: null }),
+		]);
 	});
 });

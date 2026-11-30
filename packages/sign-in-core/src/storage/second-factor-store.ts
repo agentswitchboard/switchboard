@@ -1,4 +1,4 @@
-import { and, count, eq, exists, gt, isNull, notExists, or, sql } from 'drizzle-orm';
+import { and, count, eq, exists, gt, isNull, notExists, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { uuid7Schema, type SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
@@ -24,6 +24,23 @@ export function createSecondFactorStore(props: {
 	readonly platform: Pick<SignInPlatform, 'clock' | 'runAtomically'>;
 }): SecondFactorRecords {
 	const database = props.openDatabase;
+	/** The session row, while it is live and its person's address is verified. */
+	function liveSessionOf(
+		request: { readonly personId: string; readonly sessionId: string },
+		at: number,
+	): SQL | undefined {
+		return and(
+			eq(session.id, request.sessionId),
+			eq(session.userId, request.personId),
+			gt(session.expiresAt, new Date(at)),
+			exists(
+				database()
+					.select({ id: user.id })
+					.from(user)
+					.where(and(eq(user.id, request.personId), eq(user.emailVerified, true))),
+			),
+		);
+	}
 	return {
 		async readSession(personId, sessionId) {
 			const now = new Date(props.platform.clock.now());
@@ -70,17 +87,7 @@ export function createSecondFactorStore(props: {
 		async stampSession(request) {
 			try {
 				const at = props.platform.clock.now();
-				const liveSession = and(
-					eq(session.id, request.sessionId),
-					eq(session.userId, request.personId),
-					gt(session.expiresAt, new Date(at)),
-					exists(
-						database()
-							.select({ id: user.id })
-							.from(user)
-							.where(and(eq(user.id, request.personId), eq(user.emailVerified, true))),
-					),
-				);
+				const liveSession = liveSessionOf(request, at);
 				const result = await props.platform.runAtomically([
 					database()
 						.update(session)
@@ -101,6 +108,24 @@ export function createSecondFactorStore(props: {
 				]);
 				if (result.kind === 'failed') return { kind: 'store-unavailable', reason: result.reason };
 				const rows = mutationRowsSchema.safeParse(result.rows[0]);
+				if (!rows.success) return { kind: 'store-unavailable', reason: 'row-unparseable' };
+				return availableStoreValue(
+					rows.data.length === 1 ? { kind: 'stamped', at } : { kind: 'session-not-live' },
+				);
+			} catch (error) {
+				return storeFailure(error);
+			}
+		},
+		async stampSessionWithoutEnrollment(request) {
+			try {
+				const at = props.platform.clock.now();
+				const rows = mutationRowsSchema.safeParse(
+					await database()
+						.update(session)
+						.set({ secondFactorAt: at, secondFactorMethod: request.method })
+						.where(liveSessionOf(request, at))
+						.returning({ id: session.id }),
+				);
 				if (!rows.success) return { kind: 'store-unavailable', reason: 'row-unparseable' };
 				return availableStoreValue(
 					rows.data.length === 1 ? { kind: 'stamped', at } : { kind: 'session-not-live' },

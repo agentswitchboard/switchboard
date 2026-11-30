@@ -5,6 +5,8 @@ import {
 	createSignInStore,
 	createCentralLinkClient,
 	createMachineLoginDecisionsClient,
+	isLoopbackListenHost,
+	isStagingVerificationLoopbackIssuer,
 	parseStagingVerificationSecret,
 	runAuthorizationRevisionBackfill,
 	signInConfigurationSchema,
@@ -37,24 +39,39 @@ const providerCredentialsSchema = z.strictObject({
 	clientId: z.string().min(1),
 	clientSecret: z.string().min(1),
 });
-export const nodeSignInSettingsSchema = z.strictObject({
-	stateDirectory: z.string().min(1),
-	centralSocketPath: z
-		.string()
-		.min(1)
-		.refine(isAbsolute, 'Central requires an absolute Unix socket path'),
-	hostname: z.string().min(1).default('127.0.0.1'),
-	port: z.number().int().min(0).max(65535),
-	configuration: signInConfigurationSchema,
-	secret: z.string().min(32),
-	turnstileSecretKey: z.string().min(1).optional(),
-	/** Tier-1 staging only: the separate secret the staging verification entry requires. */
-	stagingVerificationSecret: z.string().optional(),
-	google: providerCredentialsSchema,
-	github: providerCredentialsSchema,
-	clientAddress: trustedClientAddressSchema.default({ kind: 'socket-peer' }),
-	otlpEndpoint: z.url().optional(),
-});
+export const nodeSignInSettingsSchema = z
+	.strictObject({
+		stateDirectory: z.string().min(1),
+		centralSocketPath: z
+			.string()
+			.min(1)
+			.refine(isAbsolute, 'Central requires an absolute Unix socket path'),
+		hostname: z.string().min(1).default('127.0.0.1'),
+		port: z.number().int().min(0).max(65535),
+		configuration: signInConfigurationSchema,
+		secret: z.string().min(32),
+		turnstileSecretKey: z.string().min(1).optional(),
+		/** Tier-1 staging only: the separate secret the staging verification entry requires. */
+		stagingVerificationSecret: z.string().optional(),
+		google: providerCredentialsSchema,
+		github: providerCredentialsSchema,
+		clientAddress: trustedClientAddressSchema.default({ kind: 'socket-peer' }),
+		otlpEndpoint: z.url().optional(),
+	})
+	.superRefine((settings, context): void => {
+		// A loopback staging issuer offers the entry to this machine only: never on a public bind.
+		if (
+			settings.configuration.stagingVerificationEntry !== undefined &&
+			URL.canParse(settings.configuration.issuer) &&
+			isStagingVerificationLoopbackIssuer(new URL(settings.configuration.issuer)) &&
+			!isLoopbackListenHost(settings.hostname)
+		)
+			context.addIssue({
+				code: 'custom',
+				path: ['hostname'],
+				message: 'A loopback staging verification issuer listens on a loopback host only',
+			});
+	});
 export type NodeSignInSettings = z.infer<typeof nodeSignInSettingsSchema>;
 
 export interface NodeSignInHost extends NodeSignInListener {

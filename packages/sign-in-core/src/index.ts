@@ -1,4 +1,7 @@
 export {
+	isLoopbackListenHost,
+	isStagingVerificationIssuer,
+	isStagingVerificationLoopbackIssuer,
 	signInConfigurationSchema,
 	type SignInConfiguration,
 } from '#sign-in-core/contracts/deployment-configuration';

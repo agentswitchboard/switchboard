@@ -33,8 +33,17 @@ function stagingHandler(props: {
 	readonly secret: StagingVerificationSecret | undefined;
 	/** The class the limiter refuses; every other class is allowed. */
 	readonly limitedClass?: SignInRequestClass;
+	/** The host's `AUTH_SECRET`; a test-only value unless a case makes it the staging secret. */
+	readonly authSecret?: string;
+	/**
+	 * An issuer put in place after the schema has parsed: a configuration that never came through
+	 * the schema, which the handler must refuse on its own.
+	 */
+	readonly issuerAfterParse?: string;
 }): {
-	readonly handle: (init: RequestInit & { readonly path?: string }) => Promise<Response>;
+	readonly handle: (
+		init: RequestInit & { readonly path?: string; readonly url?: string },
+	) => Promise<Response>;
 	readonly storeQueries: () => number;
 	readonly limitedClasses: readonly SignInRequestClass[];
 } {
@@ -71,7 +80,7 @@ function stagingHandler(props: {
 		log: (): void => undefined,
 		crypto: globalThis.crypto,
 	} satisfies SignInPlatform;
-	const configuration = signInConfigurationSchema.parse({
+	const parsedConfiguration = signInConfigurationSchema.parse({
 		issuer,
 		mode: 'private',
 		ownerEmail: 'owner@example.invalid',
@@ -92,6 +101,10 @@ function stagingHandler(props: {
 		turnstile: { kind: 'local', siteKey: 'test-only-site-key' },
 		...(props.entry === 'enabled' ? { stagingVerificationEntry: { kind: 'enabled' } } : {}),
 	});
+	const configuration =
+		props.issuerAfterParse === undefined
+			? parsedConfiguration
+			: { ...parsedConfiguration, issuer: props.issuerAfterParse };
 	const store = createSignInStore({
 		openDatabase: () => database,
 		platform,
@@ -102,7 +115,7 @@ function stagingHandler(props: {
 		store,
 		platform,
 		configuration,
-		secret: 'test-only-provider-secret-'.repeat(3),
+		secret: props.authSecret ?? 'test-only-provider-secret-'.repeat(3),
 		turnstileSecret: { kind: 'missing' },
 		google: { clientId: 'test-google', clientSecret: 'test-only-google-secret' },
 		github: { clientId: 'test-github', clientSecret: 'test-only-github-secret' },
@@ -112,8 +125,8 @@ function stagingHandler(props: {
 	return {
 		storeQueries: () => storeQueries,
 		limitedClasses,
-		handle: async ({ path, ...init }) =>
-			handler(new Request(path === undefined ? entryUrl : `${issuer}${path}`, init)),
+		handle: async ({ path, url, ...init }) =>
+			handler(new Request(url ?? (path === undefined ? entryUrl : `${issuer}${path}`), init)),
 	};
 }
 
@@ -140,6 +153,7 @@ it.each([
 	['the host has no staging secret', 'enabled', undefined],
 	['the host secret is absent', 'enabled', parseStagingVerificationSecret(undefined)],
 	['the host secret is under 32 bytes', 'enabled', parseStagingVerificationSecret('a'.repeat(31))],
+	['the host secret is not text', 'enabled', parseStagingVerificationSecret(123)],
 ] as const)(
 	'is an ordinary unoffered route when %s: the same 404 as any unknown path, counted as other',
 	async (_case, entry, secret): Promise<void> => {
@@ -157,6 +171,45 @@ it.each([
 		expect([...staging.headers]).toEqual([...unknown.headers]);
 		expect(await unknown.text()).toBe('{"error":"not-found"}');
 		expect(host.limitedClasses).toEqual(['other', 'other']);
+		expect(host.storeQueries()).toBe(0);
+	},
+);
+
+it.each([
+	['the staging secret is the auth secret', { authSecret: stagingSecret }, {}],
+	[
+		'a configuration that skipped the schema names a production issuer',
+		{ issuerAfterParse: 'https://auth.getagentswitchboard.com' },
+		{ url: `https://auth.getagentswitchboard.com${stagingVerificationOwnerSessionPath}` },
+	],
+	[
+		'the request reached this host under another loopback origin',
+		{},
+		{ url: `http://localhost:9000${stagingVerificationOwnerSessionPath}` },
+	],
+	[
+		'the request reached this host under a custom domain',
+		{},
+		{ url: `https://auth.getagentswitchboard.com${stagingVerificationOwnerSessionPath}` },
+	],
+] as const)(
+	'is an ordinary unoffered route when %s, even with both locks configured',
+	async (_case, options, target): Promise<void> => {
+		// Arrange
+		const host = stagingHandler({
+			entry: 'enabled',
+			secret: parseStagingVerificationSecret(stagingSecret),
+			...options,
+		});
+
+		// Act
+		const answer = await host.handle({ ...entryRequest({}), ...target });
+
+		// Assert
+		expect(answer.status).toBe(404);
+		expect(await answer.text()).toBe('{"error":"not-found"}');
+		expect(answer.headers.has('set-cookie')).toBe(false);
+		expect(host.limitedClasses).toEqual(['other']);
 		expect(host.storeQueries()).toBe(0);
 	},
 );
@@ -233,6 +286,33 @@ it.each([
 		'invalid-request',
 	],
 	['a JSON array', entryRequest({ body: '[]' }), 400, 'invalid-request'],
+	['an own __proto__ key', entryRequest({ body: '{"__proto__":{}}' }), 400, 'invalid-request'],
+	[
+		'a query string',
+		{ ...entryRequest({}), path: `${stagingVerificationOwnerSessionPath}?x=1` },
+		400,
+		'invalid-request',
+	],
+	[
+		'an empty query',
+		{ ...entryRequest({}), path: `${stagingVerificationOwnerSessionPath}?` },
+		400,
+		'invalid-request',
+	],
+	[
+		'two Authorization lines, joined',
+		entryRequest({
+			headers: { authorization: `Bearer ${stagingSecret}, Bearer ${stagingSecret}` },
+		}),
+		401,
+		'credential-refused',
+	],
+	[
+		'two Content-Type lines, joined',
+		entryRequest({ headers: { 'content-type': 'application/json, application/json' } }),
+		415,
+		'content-type-refused',
+	],
 	['an empty body', entryRequest({ body: '' }), 400, 'invalid-request'],
 	[
 		'a body over 1 KiB',

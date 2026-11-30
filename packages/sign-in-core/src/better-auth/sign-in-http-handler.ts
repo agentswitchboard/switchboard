@@ -68,8 +68,8 @@ import {
 	type SignInResponseReleasePorts,
 } from '#sign-in-core/response-release/sign-in-response-release';
 import {
+	isStagingVerificationRequest,
 	stagingVerificationOffering,
-	stagingVerificationOwnerSessionPath,
 } from '#sign-in-core/staging-verification/staging-verification-request';
 import { readMachineEnrollmentClient } from '#sign-in-core/storage/machine-client-store';
 
@@ -103,8 +103,10 @@ export function createSignInHttpHandler(
 	};
 	const machineLogin = configuration.configuration.machineLogin;
 	const stagingVerification = stagingVerificationOffering({
-		entry: configuration.configuration.stagingVerificationEntry,
+		configuration: configuration.configuration,
 		secret: configuration.stagingVerificationSecret,
+		authSecret: configuration.secret,
+		crypto: configuration.platform.crypto,
 	});
 	return async (incomingRequest: Request): Promise<Response> => {
 		const asset = pageAssetResponse(incomingRequest);
@@ -205,19 +207,21 @@ export function createSignInHttpHandler(
 		const persons = personSessionPorts(configuration.store.persons);
 		let passkeyAuditPending = false;
 		try {
+			// Tier-1 staging only. Not offered, or reached under another origin, this path meets the
+			// same 404 as any unoffered route, counted as ordinary traffic.
+			const stagingRequest = isStagingVerificationRequest(
+				new URL(incomingRequest.url),
+				stagingVerification,
+			);
 			const admission = await admitSignInRequest({
 				request: incomingRequest,
 				platform: configuration.platform,
-				offering: { stagingVerificationEntry: stagingVerification.kind === 'offered' },
+				offering: { stagingVerificationEntry: stagingRequest },
 			});
 			if (admission.kind === 'refused') return admission.response;
 			const request = admission.request;
 			const url = new URL(request.url);
-			// Tier-1 staging only. Not offered, this path meets the same 404 as any unoffered route.
-			if (
-				stagingVerification.kind === 'offered' &&
-				url.pathname === stagingVerificationOwnerSessionPath
-			)
+			if (stagingRequest && stagingVerification.kind === 'offered')
 				return await respondToStagingVerificationEntry({
 					request,
 					offering: stagingVerification,

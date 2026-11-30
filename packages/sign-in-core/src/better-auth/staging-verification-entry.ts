@@ -1,11 +1,11 @@
-import type { BetterAuthOptions } from 'better-auth';
-import { betterAuth } from 'better-auth';
+import { betterAuth, type Auth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthEndpoint } from 'better-auth/api';
 import { setSessionCookie } from 'better-auth/cookies';
 import { z } from 'zod';
 
 import {
 	createSignInProvider,
+	type SignInProviderOptions,
 	type SignInProviderProps,
 } from '#sign-in-core/better-auth/provider-configuration';
 import { requireStoredValue } from '#sign-in-core/better-auth/store-result-adapters';
@@ -54,13 +54,14 @@ export async function respondToStagingVerificationEntry(props: {
 }): Promise<Response> {
 	const decision = await decideStagingVerificationRequest({
 		request: props.request,
-		secret: props.offering.secret,
+		expectedSecretDigest: props.offering.expectedSecretDigest,
 		crypto: props.provider.platform.crypto,
 	});
 	if (decision.kind === 'refused') return stagingVerificationRefusalResponse(decision.refusal);
 	const { issued, cookies } = await issueNativeOwnerSession(props.provider);
 	const stamped = requireStoredValue(
-		await props.provider.store.factors.stampSession({
+		// The session's confirmation only: an owner with no factor stays never-enrolled.
+		await props.provider.store.factors.stampSessionWithoutEnrollment({
 			personId: personIdSchema.parse(issued.personId),
 			sessionId: issued.sessionId,
 			// The token contract carries only app, recovery code or passkey (Lead, 29 Nov: 'app').
@@ -81,6 +82,16 @@ export async function respondToStagingVerificationEntry(props: {
 }
 
 type IssuedOwnerSession = z.infer<typeof issuedOwnerSessionSchema>;
+type IssueOwnerSessionEndpoint = ReturnType<
+	typeof createAuthEndpoint.serverOnly<string, { method: 'POST' }, IssuedOwnerSession>
+>;
+interface StagingVerificationEntryPlugin {
+	readonly id: 'switchboard-staging-verification-entry';
+	readonly endpoints: { readonly issueStagingVerificationOwnerSession: IssueOwnerSessionEndpoint };
+}
+type StagingVerificationProviderOptions = BetterAuthOptions & {
+	plugins: [...SignInProviderOptions['plugins'], StagingVerificationEntryPlugin];
+};
 
 /**
  * Issues the owner's session through the production provider plus one server-only endpoint, which
@@ -105,43 +116,42 @@ async function issueNativeOwnerSession(
 			? undefined
 			: { error: 'not-allowed' };
 	};
-	const provider = betterAuth({
+	const entryPlugin: StagingVerificationEntryPlugin = {
+		id: 'switchboard-staging-verification-entry',
+		endpoints: {
+			issueStagingVerificationOwnerSession: createAuthEndpoint.serverOnly(
+				{ method: 'POST' },
+				async (context): Promise<IssuedOwnerSession> => {
+					const adapter = context.context.internalAdapter;
+					const existing = await adapter.findUserByEmail(ownerEmail);
+					const owner =
+						existing?.user ??
+						(await adapter.createUser(
+							{ email: ownerEmail, name: ownerEmail, emailVerified: true },
+							{ method: stagingVerificationProvisioningMethod },
+						));
+					// An unverified person under the owner's address is not the owner.
+					if (!owner.emailVerified)
+						throw new APIError('FORBIDDEN', { message: 'owner-unverified' });
+					const session = await adapter.createSession(owner.id);
+					await setSessionCookie(context, { session, user: owner });
+					const activeOrganizationId: unknown =
+						'activeOrganizationId' in session ? session.activeOrganizationId : null;
+					return issuedOwnerSessionSchema.parse({
+						personId: owner.id,
+						sessionId: session.id,
+						activeOrganizationId: activeOrganizationId ?? null,
+					});
+				},
+			),
+		},
+	};
+	const options: StagingVerificationProviderOptions = {
 		...base.options,
 		user: { ...base.options.user, validateUserInfo },
-		plugins: [
-			...base.options.plugins,
-			{
-				id: 'switchboard-staging-verification-entry',
-				endpoints: {
-					issueStagingVerificationOwnerSession: createAuthEndpoint.serverOnly(
-						{ method: 'POST' },
-						async (context): Promise<IssuedOwnerSession> => {
-							const adapter = context.context.internalAdapter;
-							const existing = await adapter.findUserByEmail(ownerEmail);
-							const owner =
-								existing?.user ??
-								(await adapter.createUser(
-									{ email: ownerEmail, name: ownerEmail, emailVerified: true },
-									{ method: stagingVerificationProvisioningMethod },
-								));
-							// An unverified person under the owner's address is not the owner.
-							if (!owner.emailVerified)
-								throw new APIError('FORBIDDEN', { message: 'owner-unverified' });
-							const session = await adapter.createSession(owner.id);
-							await setSessionCookie(context, { session, user: owner });
-							const activeOrganizationId: unknown =
-								'activeOrganizationId' in session ? session.activeOrganizationId : null;
-							return issuedOwnerSessionSchema.parse({
-								personId: owner.id,
-								sessionId: session.id,
-								activeOrganizationId: activeOrganizationId ?? null,
-							});
-						},
-					),
-				},
-			},
-		],
-	});
+		plugins: [...base.options.plugins, entryPlugin],
+	};
+	const provider: Auth<StagingVerificationProviderOptions> = betterAuth(options);
 	const { headers, response } = await provider.api.issueStagingVerificationOwnerSession({
 		headers: new Headers(),
 		returnHeaders: true,
