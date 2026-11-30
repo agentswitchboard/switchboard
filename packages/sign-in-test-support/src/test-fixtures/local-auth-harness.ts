@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
 	matchPersonLinkTokenPath,
+	stagingVerificationOwnerSessionPath,
 	signInSchema,
 	type SignInClock,
 	type SignInObservation,
@@ -195,6 +196,11 @@ export async function startLocalAuthHarness(
 		 * in-process Node sign-in host. Refused on Cloudflare, whose host runs in workerd.
 		 */
 		readonly nodeCapabilityRecording?: NodeCapabilityRecordingOption;
+		/**
+		 * Offers the Tier-1 staging verification entry on either host: the configuration enables it
+		 * and the host's separate `STAGING_VERIFICATION_SECRET` is this value. Omitted, it is not.
+		 */
+		readonly stagingVerificationSecret?: string;
 	} = {
 		turnstileSecret: 'published-test',
 	},
@@ -399,8 +405,12 @@ export async function startLocalAuthHarness(
 				if (invocationId !== null) headers['x-auth-proof-invocation'] = invocationId;
 				// A mint goes on with exactly its own header lines: the CLI's must not gain the
 				// Sec-Fetch-Mode that fetch adds, which the CLI mint refuses as a browser context.
+				// The staging verification entry refuses any browser context the same way.
 				const exactRelay =
-					!gatewayRequest && !browserNavigation && matchPersonLinkTokenPath(pathnameOnly) !== null;
+					!gatewayRequest &&
+					!browserNavigation &&
+					(matchPersonLinkTokenPath(pathnameOnly) !== null ||
+						pathnameOnly === stagingVerificationOwnerSessionPath);
 				const result = exactRelay
 					? await relayLocalRequestExactly({
 							url: new URL(pathname, issuer),
@@ -588,6 +598,9 @@ export async function startLocalAuthHarness(
 		ownerCliRedirectUri: 'http://127.0.0.1/callback',
 		accessTokenSeconds: 300,
 		...(machineLogin === undefined ? {} : { machineLogin }),
+		...(options.stagingVerificationSecret === undefined
+			? {}
+			: { stagingVerificationEntry: { kind: 'enabled' } }),
 		managementHumanCheck: 'remembered-login',
 		turnstile: {
 			kind: 'local',
@@ -649,6 +662,9 @@ export async function startLocalAuthHarness(
 				...(options.turnstileSecret === 'published-test'
 					? { turnstileSecret: turnstileTestSecret }
 					: {}),
+				...(options.stagingVerificationSecret === undefined
+					? {}
+					: { stagingVerificationSecret: options.stagingVerificationSecret }),
 				siteVerifyURL,
 			});
 		} catch (error) {
@@ -768,6 +784,9 @@ export async function startLocalAuthHarness(
 										...(options.turnstileSecret === 'published-test'
 											? { TURNSTILE_SECRET_KEY: turnstileTestSecret }
 											: {}),
+										...(options.stagingVerificationSecret === undefined
+											? {}
+											: { STAGING_VERIFICATION_SECRET: options.stagingVerificationSecret }),
 										GOOGLE_CLIENT_ID: 'fixture-google-client',
 										GOOGLE_CLIENT_SECRET: 'fixture-google-secret',
 										GITHUB_CLIENT_ID: 'fixture-github-client',

@@ -5,6 +5,7 @@ import {
 	createSignInStore,
 	createCentralLinkClient,
 	createMachineLoginDecisionsClient,
+	parseStagingVerificationSecret,
 	runAuthorizationRevisionBackfill,
 	signInConfigurationSchema,
 	type SignInClock,
@@ -47,6 +48,8 @@ export const nodeSignInSettingsSchema = z.strictObject({
 	configuration: signInConfigurationSchema,
 	secret: z.string().min(32),
 	turnstileSecretKey: z.string().min(1).optional(),
+	/** Tier-1 staging only: the separate secret the staging verification entry requires. */
+	stagingVerificationSecret: z.string().optional(),
 	google: providerCredentialsSchema,
 	github: providerCredentialsSchema,
 	clientAddress: trustedClientAddressSchema.default({ kind: 'socket-peer' }),
@@ -97,6 +100,9 @@ export function createNodeSignInConfiguration(props: {
 			props.settings.turnstileSecretKey === undefined
 				? { kind: 'missing' }
 				: { kind: 'configured', secretKey: props.settings.turnstileSecretKey },
+		stagingVerificationSecret: parseStagingVerificationSecret(
+			props.settings.stagingVerificationSecret,
+		),
 		google: props.settings.google,
 		github: props.settings.github,
 	};

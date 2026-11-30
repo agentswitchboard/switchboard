@@ -1,0 +1,282 @@
+import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { createServer, request as sendHttpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { Writable } from 'node:stream';
+
+import { epochMillisecondsSchema, session, user } from '@agent-collaboration/sign-in-core';
+import { stagingVerificationOwnerSessionSchema } from '@agent-collaboration/sign-in-core/better-auth';
+import { eq } from 'drizzle-orm';
+import { afterAll, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+
+import { openNodeSignInDatabase } from '#sign-in-host-node/sign-in-database';
+import { startNodeSignInHost, type NodeSignInHost } from '#sign-in-host-node/sign-in-node-host';
+
+vi.useFakeTimers({ toFake: ['Date'] });
+const now = 2_208_988_800_000;
+vi.setSystemTime(now);
+afterAll(() => vi.useRealTimers());
+
+const issuer = 'http://localhost:9000';
+const ownerEmail = 'owner@example.invalid';
+const stagingSecret = 'staging-verification-secret-'.repeat(2);
+const entryPath = '/api/staging-verification/owner-session';
+
+/** The real Node host, on a fresh state directory, in front of a central that answers 503. */
+async function withHost(
+	options: { readonly entry: 'enabled' | 'omitted'; readonly secret?: string },
+	act: (host: NodeSignInHost, stateDirectory: string) => Promise<void>,
+): Promise<void> {
+	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-11-sign-in-node-staging-'));
+	await chmod(stateDirectory, 0o700);
+	const centralSocketPath = path.join(stateDirectory, 'central.sock');
+	const central = createServer((_request, response): void => {
+		response.writeHead(503).end();
+	});
+	await new Promise<void>((resolveListen, rejectListen): void => {
+		central.once('error', rejectListen);
+		central.listen(centralSocketPath, resolveListen);
+	});
+	const started = await startNodeSignInHost({
+		settings: {
+			stateDirectory,
+			centralSocketPath,
+			port: 0,
+			configuration: {
+				issuer,
+				turnstile: { kind: 'local', siteKey: 'fixture-site-key' },
+				mode: 'private',
+				ownerEmail,
+				toolPortalOrigin: 'https://portal.invalid',
+				managementAudience: 'https://portal.invalid/management',
+				centralIdentityAudience: 'https://central.example.invalid/identity',
+				centralAdminAudience: 'https://central.example.invalid/admin',
+				centralWebLinkAudience: 'https://central.example.invalid/ws-web',
+				centralCliLinkAudience: 'https://central.example.invalid/ws-cli',
+				centralWebSocketOrigin: 'wss://central.example.invalid',
+				centralPublicOrigin: 'https://central.example.invalid',
+				adminPageClientId: 'admin-page-local',
+				ownerFleetCliClientId: 'owner-fleet-cli-local',
+				organizationStatementLifetimeSeconds: 10_368_000,
+				organizationIds: ['11111111-1111-7111-8111-111111111111'],
+				ownerCliClientId: 'owner-cli-local',
+				ownerCliRedirectUri: 'http://127.0.0.1/callback',
+				...(options.entry === 'enabled' ? { stagingVerificationEntry: { kind: 'enabled' } } : {}),
+			},
+			secret: 'test-only-secret-'.repeat(3),
+			...(options.secret === undefined ? {} : { stagingVerificationSecret: options.secret }),
+			google: { clientId: 'google-test', clientSecret: 'google-secret' },
+			github: { clientId: 'github-test', clientSecret: 'github-secret' },
+		},
+		clock: { now: () => epochMillisecondsSchema.parse(now) },
+		output: new Writable({
+			write(_chunk, _encoding, callback): void {
+				callback();
+			},
+		}),
+	});
+	if (started.kind !== 'started') throw new Error(`Host setup failed: ${started.reason}`);
+	try {
+		await act(started.host, stateDirectory);
+	} finally {
+		await started.host.close();
+		await new Promise<void>((resolveClose): void => {
+			central.close((): void => resolveClose());
+			central.closeAllConnections();
+		});
+		await rm(stateDirectory, { recursive: true, force: true });
+	}
+}
+
+/**
+ * One request through the host's real TCP listener with exactly these header lines. Node's `fetch`
+ * adds `Sec-Fetch-Mode: cors` to every request, which the entry refuses as a browser context, so a
+ * staging caller (and this test) uses plain HTTP: `curl`, or `node:http` as here.
+ */
+function sendExactly(props: {
+	readonly host: NodeSignInHost;
+	readonly method: 'GET' | 'POST';
+	readonly path: string;
+	readonly headers: Readonly<Record<string, string>>;
+	readonly body?: string;
+}): Promise<Response> {
+	return new Promise((resolveAnswer, rejectAnswer): void => {
+		const outgoing = sendHttpRequest({
+			host: props.host.address.hostname,
+			port: Number(props.host.address.port),
+			method: props.method,
+			path: props.path,
+			agent: false,
+			headers: props.headers,
+		});
+		outgoing.once('response', (answer): void => {
+			const chunks: Buffer[] = [];
+			answer.on('data', (chunk: Buffer): void => {
+				chunks.push(chunk);
+			});
+			answer.once('end', (): void => {
+				const headers = new Headers();
+				for (const [name, value] of Object.entries(answer.headers))
+					for (const item of Array.isArray(value) ? value : value === undefined ? [] : [value])
+						headers.append(name, item);
+				resolveAnswer(
+					new Response(Buffer.concat(chunks), { status: answer.statusCode ?? 0, headers }),
+				);
+			});
+		});
+		outgoing.once('error', rejectAnswer);
+		outgoing.end(props.body);
+	});
+}
+
+function postEntry(
+	host: NodeSignInHost,
+	authorization = `Bearer ${stagingSecret}`,
+): Promise<Response> {
+	return sendExactly({
+		host,
+		method: 'POST',
+		path: entryPath,
+		headers: { authorization, 'content-type': 'application/json' },
+		body: '{}',
+	});
+}
+
+/** The cookie pairs a browser would send back from a response's Set-Cookie lines. */
+function cookieFrom(answer: Response): string {
+	return answer.headers
+		.getSetCookie()
+		.map((line) => line.split(';')[0])
+		.join('; ');
+}
+
+/** Reads this host's store directly, the way an operator inspects it, after the host has closed it. */
+async function readStoredOwner(stateDirectory: string): Promise<{
+	readonly people: readonly { readonly id: string; readonly emailVerified: boolean }[];
+	readonly sessions: readonly {
+		readonly id: string;
+		readonly secondFactorAt: number | null;
+		readonly secondFactorMethod: string | null;
+	}[];
+}> {
+	const opened = await openNodeSignInDatabase({ stateDirectory });
+	if (opened.kind !== 'available') throw new Error('Store did not reopen');
+	try {
+		const database = opened.database.openDatabase();
+		const people = await database
+			.select({ id: user.id, emailVerified: user.emailVerified })
+			.from(user)
+			.where(eq(user.email, ownerEmail));
+		const sessions = await database
+			.select({
+				id: session.id,
+				secondFactorAt: session.secondFactorAt,
+				secondFactorMethod: session.secondFactorMethod,
+			})
+			.from(session);
+		return { people, sessions };
+	} finally {
+		opened.database.close();
+	}
+}
+
+it('is not offered without its separate secret: the generic 404, no person and no session', async (): Promise<void> => {
+	for (const secret of [undefined, 'a'.repeat(31)]) {
+		let stateDirectory = '';
+		await withHost(
+			{ entry: 'enabled', ...(secret === undefined ? {} : { secret }) },
+			async (host, directory): Promise<void> => {
+				stateDirectory = directory;
+				// Act
+				const answer = await postEntry(host);
+
+				// Assert
+				expect(answer.status).toBe(404);
+				expect(await answer.text()).toBe('{"error":"not-found"}');
+				expect(answer.headers.getSetCookie()).toEqual([]);
+				await host.close();
+				expect(await readStoredOwner(stateDirectory)).toEqual({ people: [], sessions: [] });
+			},
+		);
+	}
+});
+
+it('is not offered when the configuration omits it, even with the secret configured', async (): Promise<void> => {
+	await withHost({ entry: 'omitted', secret: stagingSecret }, async (host): Promise<void> => {
+		const answer = await postEntry(host);
+		expect(answer.status).toBe(404);
+		expect(await answer.text()).toBe('{"error":"not-found"}');
+	});
+});
+
+it('issues the configured owner a real native session with a fresh app confirmation, idempotently', async (): Promise<void> => {
+	await withHost({ entry: 'enabled', secret: stagingSecret }, async (host, stateDirectory) => {
+		// Act: a refused secret, then two admitted calls.
+		const refused = await postEntry(host, `Bearer ${'x'.repeat(stagingSecret.length)}`);
+		const first = await postEntry(host);
+		const second = await postEntry(host);
+
+		// Assert: the refusal leaves nothing; each admitted call answers the same owner.
+		expect(refused.status).toBe(401);
+		expect(await refused.json()).toEqual({ error: 'credential-refused' });
+		expect(first.status).toBe(200);
+		expect(first.headers.get('cache-control')).toBe('no-store');
+		expect(first.headers.get('x-content-type-options')).toBe('nosniff');
+		const firstBody = stagingVerificationOwnerSessionSchema.parse(await first.json());
+		const secondBody = stagingVerificationOwnerSessionSchema.parse(await second.json());
+		expect(firstBody.organizationId).toBeNull();
+		expect(secondBody.userId).toBe(firstBody.userId);
+		const cookie = cookieFrom(first);
+		expect(cookie).toMatch(/better-auth\.session_token=/u);
+		expect(cookieFrom(second)).not.toBe(cookie);
+
+		// The cookie is a live native session for the owner, read through the public session route.
+		const current = await sendExactly({
+			host,
+			method: 'GET',
+			path: '/api/auth/get-session',
+			headers: { cookie },
+		});
+		expect(current.status).toBe(200);
+		const read = z
+			.object({
+				user: z.object({ id: z.string(), email: z.string(), emailVerified: z.boolean() }),
+				session: z.object({ token: z.string().optional() }),
+			})
+			.parse(await current.json());
+		expect(read.user).toEqual({ id: firstBody.userId, email: ownerEmail, emailVerified: true });
+
+		// Assert the stored facts: one verified owner, two sessions, each confirmed as 'app' now.
+		await host.close();
+		const stored = await readStoredOwner(stateDirectory);
+		expect(stored.people).toEqual([{ id: firstBody.userId, emailVerified: true }]);
+		expect(stored.sessions).toHaveLength(2);
+		for (const row of stored.sessions)
+			expect(row).toMatchObject({ secondFactorAt: now, secondFactorMethod: 'app' });
+	});
+});
+
+it('lets the issued session create the organization natively, then answers that organization', async (): Promise<void> => {
+	await withHost({ entry: 'enabled', secret: stagingSecret }, async (host): Promise<void> => {
+		// Arrange
+		const cookie = cookieFrom(await postEntry(host));
+
+		// Act: native organization creation, which requires a second factor within 15 minutes.
+		const created = await sendExactly({
+			host,
+			method: 'POST',
+			path: '/api/auth/organization/create',
+			headers: { cookie, origin: issuer, 'content-type': 'application/json' },
+			body: JSON.stringify({ name: 'Staging Verification', slug: 'staging-verification' }),
+		});
+		const again = await postEntry(host);
+
+		// Assert: the step-up passed; the owner's only membership is the next session's active one.
+		expect(created.status).toBe(200);
+		const organization = z.object({ id: z.uuidv7() }).parse(await created.json());
+		expect(stagingVerificationOwnerSessionSchema.parse(await again.json()).organizationId).toBe(
+			organization.id,
+		);
+	});
+});

@@ -3,6 +3,7 @@ import {
 	createSignInStore,
 	createCentralLinkClient,
 	createMachineLoginDecisionsClient,
+	parseStagingVerificationSecret,
 	type SignInObservation,
 } from '@agent-collaboration/sign-in-core';
 import type { SignInHttpConfiguration } from '@agent-collaboration/sign-in-core/better-auth';
@@ -21,6 +22,11 @@ export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpCo
 	const turnstileSecret = z
 		.object({ TURNSTILE_SECRET_KEY: z.string().optional() })
 		.parse(bindings).TURNSTILE_SECRET_KEY;
+	// Tier-1 staging only, and never a required secret: production Workers have no such binding.
+	const stagingVerificationSecret = parseStagingVerificationSecret(
+		z.object({ STAGING_VERIFICATION_SECRET: z.string().optional() }).parse(bindings)
+			.STAGING_VERIFICATION_SECRET,
+	);
 	const openDatabase: SignInHttpConfiguration['openDatabase'] = () =>
 		openSignInDatabase(bindings.DB);
 	const central = {
@@ -54,6 +60,7 @@ export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpCo
 			turnstileSecret === undefined || turnstileSecret.length === 0
 				? { kind: 'missing' }
 				: { kind: 'configured', secretKey: turnstileSecret },
+		stagingVerificationSecret,
 		google: {
 			clientId: z.string().min(1).parse(bindings.GOOGLE_CLIENT_ID),
 			clientSecret: z.string().min(1).parse(bindings.GOOGLE_CLIENT_SECRET),

@@ -583,9 +583,29 @@ const blockedProviderRoutes: readonly RouteClassification[] = blockedProviderGro
 		})),
 );
 
+/**
+ * Outer routes a deployment offers only through its own configuration and a separate host secret
+ * (the Tier-1 staging verification entry). The campaign host offers none of them, so each answers
+ * the generic 404 here, like any unoffered path; its offered behavior is proven by its evidence.
+ */
+export const unofferedDeploymentRoutes: readonly RouteClassification[] = [
+	{
+		method: 'POST',
+		path: '/api/staging-verification/owner-session',
+		exposure: ['blocked'],
+		requestParts: [],
+		documentedAnswers: [404],
+		disclosure: 'Unoffered here: the generic not-found answer, with no session or cookie.',
+		permittedRefusalEffects: ['none'],
+		evidence:
+			'staging-verification-entry.unit.test.ts; sign-in-node-host-staging-verification.integration.test.ts; staging-verification-entry.host.e2e.test.ts',
+	},
+];
+
 export const routeClassification: readonly RouteClassification[] = [
 	...reachableRoutes,
 	...blockedProviderRoutes,
+	...unofferedDeploymentRoutes,
 ];
 
 export function routeKey(route: RouteIdentity): string {

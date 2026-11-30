@@ -46,6 +46,20 @@ const centralWebSocketOriginSchema = z.string().refine((value: string): boolean 
 	);
 }, 'A wss:// origin, or ws:// on a loopback host: no path, query, slash, wildcard or CSP-significant character');
 
+/**
+ * Where the staging verification entry may be offered: a loopback issuer (local proof), or an
+ * HTTPS issuer on a Cloudflare `*.workers.dev` hostname (the staging Worker). Every custom domain,
+ * which is where production lives, is refused, so a production configuration cannot parse with it.
+ */
+function isStagingVerificationIssuer(issuer: URL): boolean {
+	if (isLoopbackHostname(issuer.hostname)) return true;
+	return (
+		issuer.protocol === 'https:' &&
+		issuer.hostname.endsWith('.workers.dev') &&
+		!issuer.hostname.includes('..')
+	);
+}
+
 const turnstileSiteSchema = z.strictObject({ siteKey: z.string().min(1) });
 const localSiteVerifyUrlSchema = z.url().refine((value: string): boolean => {
 	const endpoint = new URL(value);
@@ -123,9 +137,26 @@ export const signInConfigurationSchema = z
 		managementHumanCheck: z
 			.enum(['remembered-login', 'fresh-verified-uv', 'exact-operation-binding'])
 			.default('remembered-login'),
+		/**
+		 * Tier-1 staging only (owner, 29 Nov): offers `POST /api/staging-verification/owner-session`,
+		 * which issues the owner a real session to a holder of the host's separate
+		 * `STAGING_VERIFICATION_SECRET`. Omitted everywhere else; refused on any issuer that is not
+		 * loopback or `*.workers.dev`.
+		 */
+		stagingVerificationEntry: z.strictObject({ kind: z.literal('enabled') }).optional(),
 	})
 	.superRefine((configuration, context): void => {
 		const machineLogin = configuration.machineLogin;
+		if (
+			configuration.stagingVerificationEntry !== undefined &&
+			!isStagingVerificationIssuer(new URL(configuration.issuer))
+		)
+			context.addIssue({
+				code: 'custom',
+				path: ['stagingVerificationEntry'],
+				message:
+					'The staging verification entry is offered only on a loopback or https://*.workers.dev issuer',
+			});
 		const localIssuer = isLoopbackHostname(new URL(configuration.issuer).hostname);
 		if ((configuration.turnstile.kind === 'local') !== localIssuer)
 			context.addIssue({

@@ -60,6 +60,8 @@ export * from '#sign-in-core/person-link/person-proof-key';
 export * from '#sign-in-core/contracts/person-link-mint';
 export { personLinkMintBodyLimitBytes } from '#sign-in-core/person-link/person-link-mint-body';
 export * from '#sign-in-core/response-release/private-response';
+export * from '#sign-in-core/contracts/staging-verification-secret';
+export { stagingVerificationOwnerSessionPath } from '#sign-in-core/staging-verification/staging-verification-request';
 export {
 	personLinkTokenClaimsSchema,
 	personLinkTokenProfiles,

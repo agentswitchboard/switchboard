@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
+import { stagingVerificationOwnerSessionPath } from '#sign-in-core/staging-verification/staging-verification-request';
 
 export const signInRequestClassSchema = z.enum([
 	'sign-in',
@@ -11,6 +12,7 @@ export const signInRequestClassSchema = z.enum([
 	'device-code-request',
 	'oauth-token',
 	'person-link-token',
+	'staging-verification-entry',
 	'service-page',
 	'other',
 ]);
@@ -74,6 +76,15 @@ export const signInRequestPolicies = {
 		outer: personLinkTokensLimit,
 		provider: personLinkTokensLimit,
 	},
+	/**
+	 * Tier-1 staging only: an offered staging verification entry spends the sign-in attempts budget
+	 * in its own bucket. It never reaches the provider handler, so the outer count is its limit.
+	 */
+	'staging-verification-entry': {
+		binding: 'SIGN_IN_ATTEMPTS',
+		outer: signInAttemptsLimit,
+		provider: signInAttemptsLimit,
+	},
 	'service-page': {
 		binding: 'AUTH_REQUESTS',
 		outer: authRequestsLimit,
@@ -86,7 +97,20 @@ export const signInRequestPolicies = {
 	},
 } as const satisfies Readonly<Record<SignInRequestClass, RequestLimitPolicy>>;
 
-export function classifySignInRequest(pathname: string): SignInRequestClass {
+/**
+ * The deployment's offered routes that change classification. A staging verification entry that is
+ * not offered is ordinary unoffered traffic, so its path leaves no separate bucket to observe.
+ */
+export interface SignInRouteOffering {
+	readonly stagingVerificationEntry: boolean;
+}
+
+export function classifySignInRequest(
+	pathname: string,
+	offering: SignInRouteOffering = { stagingVerificationEntry: false },
+): SignInRequestClass {
+	if (offering.stagingVerificationEntry && pathname === stagingVerificationOwnerSessionPath)
+		return 'staging-verification-entry';
 	// A session-gated read of the caller's own passkey records: nothing in it can be guessed, so it
 	// must not spend the sign-in attempts budget. Every passkey ceremony and write stays below.
 	if (pathname === '/api/auth/passkey/list-user-passkeys') return 'other';

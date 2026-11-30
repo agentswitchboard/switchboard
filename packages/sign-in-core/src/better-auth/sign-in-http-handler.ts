@@ -35,6 +35,7 @@ import {
 	respondToSignedInNavigation,
 	signedInNavigationMembership,
 } from '#sign-in-core/better-auth/sign-in-navigation';
+import { respondToStagingVerificationEntry } from '#sign-in-core/better-auth/staging-verification-entry';
 import {
 	agentRegistrationPorts,
 	personSessionPorts,
@@ -44,6 +45,7 @@ import {
 import type { PersonTokenHeader_Deserialize } from '#sign-in-core/central-link/generated/central-sign-in.gen';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import { isSignedInNavigationPath } from '#sign-in-core/contracts/sign-in-navigation';
+import type { StagingVerificationSecret } from '#sign-in-core/contracts/staging-verification-secret';
 import { parseDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import { guardMachineLoginDecisions } from '#sign-in-core/machine-login/fleet-guarded-machine-decisions';
 import { machineDeviceRequestIsValid } from '#sign-in-core/machine-login/machine-device-requests';
@@ -65,12 +67,19 @@ import {
 	accessTokenReleaseClaimsSchema,
 	type SignInResponseReleasePorts,
 } from '#sign-in-core/response-release/sign-in-response-release';
+import {
+	stagingVerificationOffering,
+	stagingVerificationOwnerSessionPath,
+} from '#sign-in-core/staging-verification/staging-verification-request';
 import { readMachineEnrollmentClient } from '#sign-in-core/storage/machine-client-store';
 
 export type SignInHttpConfiguration = Omit<
 	SignInProviderProps,
 	'authority' | 'generatedClientId' | 'requestState' | 'tokenClientId'
->;
+> & {
+	/** The host's separate `STAGING_VERIFICATION_SECRET`; the entry needs it `configured`. */
+	readonly stagingVerificationSecret?: StagingVerificationSecret;
+};
 
 /** Real Better Auth HTTP always returns through the portable release fence. No raw person API is published. */
 export interface SignInHttpHandlerOptions {
@@ -93,6 +102,10 @@ export function createSignInHttpHandler(
 				}),
 	};
 	const machineLogin = configuration.configuration.machineLogin;
+	const stagingVerification = stagingVerificationOffering({
+		entry: configuration.configuration.stagingVerificationEntry,
+		secret: configuration.stagingVerificationSecret,
+	});
 	return async (incomingRequest: Request): Promise<Response> => {
 		const asset = pageAssetResponse(incomingRequest);
 		if (asset !== null) return asset;
@@ -195,10 +208,21 @@ export function createSignInHttpHandler(
 			const admission = await admitSignInRequest({
 				request: incomingRequest,
 				platform: configuration.platform,
+				offering: { stagingVerificationEntry: stagingVerification.kind === 'offered' },
 			});
 			if (admission.kind === 'refused') return admission.response;
 			const request = admission.request;
 			const url = new URL(request.url);
+			// Tier-1 staging only. Not offered, this path meets the same 404 as any unoffered route.
+			if (
+				stagingVerification.kind === 'offered' &&
+				url.pathname === stagingVerificationOwnerSessionPath
+			)
+				return await respondToStagingVerificationEntry({
+					request,
+					offering: stagingVerification,
+					provider: { ...configuration, requestState: state },
+				});
 			if (!isPublicSignInRoute(url.pathname, request.method, machineLogin !== undefined))
 				return Response.json({ error: 'not-found' }, { status: 404 });
 			if (machineLogin !== undefined && url.pathname === '/.well-known/fleet-login') {

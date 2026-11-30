@@ -2,6 +2,10 @@ export * from '#sign-in-core/better-auth/provider-configuration';
 export * from '#sign-in-core/better-auth/provider-request-state';
 export * from '#sign-in-core/contracts/social-login-provider';
 export * from '#sign-in-core/better-auth/sign-in-http-handler';
+export {
+	stagingVerificationOwnerSessionSchema,
+	type StagingVerificationOwnerSession,
+} from '#sign-in-core/better-auth/staging-verification-entry';
 export { signInUnavailableResponse } from '#sign-in-core/response-release/private-response';
 export { readSignInJwksResponse } from '#sign-in-core/better-auth/sign-in-jwks-response';
 export * from '#sign-in-core/better-auth/sign-in-management-binding';
