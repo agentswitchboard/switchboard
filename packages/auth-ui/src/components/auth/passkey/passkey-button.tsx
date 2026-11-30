@@ -3,7 +3,7 @@
 
 // Adapted from Better Auth UI (MIT), better-auth-ui@2b028ec5,
 // examples/start-shadcn-baseui-example/src/components/auth/passkey/passkey-button.tsx.
-// Modified: explicit return type; imports mapped to Switchboard primitives.
+// Modified: explicit return type; imports mapped to Switchboard primitives; respects passkeyPlugin autoFill.
 
 import { Button } from '@agent-collaboration/tool-access-ui/ui/button';
 import { Spinner } from '@agent-collaboration/tool-access-ui/ui/spinner';
@@ -20,6 +20,8 @@ import { useCallback, useMemo, type ReactElement } from 'react';
 export type PasskeyButtonProps = {
 	/** @remarks `AuthView` */
 	view?: AuthView;
+	/** Override the passkey plugin's `autoFill` option for this button. */
+	autoFill?: boolean;
 };
 
 /**
@@ -28,10 +30,13 @@ export type PasskeyButtonProps = {
  * Hidden on the sign-up view where passkey sign-in isn't applicable.
  *
  * @param view - Current auth view. Hides the button on `"signUp"`.
+ * @param autoFill - Override whether WebAuthn conditional UI autofill starts on mount.
  */
-export function PasskeyButton({ view }: PasskeyButtonProps): ReactElement | null {
+export function PasskeyButton({ view, autoFill }: PasskeyButtonProps): ReactElement | null {
 	const { authClient, localization, redirectTo, navigate } = useAuth<PasskeyAuthClient>();
-	const { localization: passkeyLocalization } = useAuthPlugin(passkeyPlugin);
+	const { autoFill: pluginAutoFill, localization: passkeyLocalization } =
+		useAuthPlugin(passkeyPlugin);
+	const autoFillEnabled = autoFill ?? pluginAutoFill;
 	const queryClient = useQueryClient();
 
 	const handleSuccess = useCallback(async () => {
@@ -45,10 +50,9 @@ export function PasskeyButton({ view }: PasskeyButtonProps): ReactElement | null
 
 	const { mutate: signInPasskey, isPending: passkeyPending } = useSignInPasskey(authClient);
 
-	// Surface passkeys in the browser's autofill dropdown on every view where
-	// this button is shown.
+	// Surface passkeys in the browser's autofill dropdown only when autoFill is enabled.
 	usePasskeyAutoFill(authClient, {
-		enabled: view !== 'signUp',
+		enabled: view !== 'signUp' && autoFillEnabled,
 		fetchOptions,
 	});
 

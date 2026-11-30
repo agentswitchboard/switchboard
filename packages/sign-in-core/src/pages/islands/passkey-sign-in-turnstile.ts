@@ -29,13 +29,55 @@ declare global {
 	}
 }
 const unavailableMessage = 'Sign-in verification is unavailable. Reload the page to try again.';
+/** Bounded wait before a stalled Turnstile widget or script load rejects cleanly and unblocks the queue. */
+export const passkeyTurnstileTimeoutMs = 15_000;
 let state: QueueState | null = null;
 let nextRequestId = 0;
 let widgetId: string | null = null;
+let executionTimer: ReturnType<typeof setTimeout> | null = null;
+let loadingTimer: ReturnType<typeof setTimeout> | null = null;
 const pending = new Map<
 	number,
 	{ readonly resolve: (token: string) => void; readonly reject: (reason: Error) => void }
 >();
+
+function clearExecutionTimer(): void {
+	if (executionTimer !== null) {
+		clearTimeout(executionTimer);
+		executionTimer = null;
+	}
+}
+
+function clearLoadingTimer(): void {
+	if (loadingTimer !== null) {
+		clearTimeout(loadingTimer);
+		loadingTimer = null;
+	}
+}
+
+function scheduleExecutionTimeout(activeId: number): void {
+	clearExecutionTimer();
+	executionTimer = setTimeout(() => {
+		executionTimer = null;
+		if (state?.executing !== activeId) return;
+		if (widgetId !== null) {
+			try {
+				window.turnstile?.reset(widgetId);
+			} catch {
+				// Best-effort widget reset; timeout still fails the stalled request cleanly.
+			}
+		}
+		dispatch({ kind: 'widgetFailed', cause: 'timeout' });
+	}, passkeyTurnstileTimeoutMs);
+}
+
+function scheduleLoadingTimeout(): void {
+	if (loadingTimer !== null) return;
+	loadingTimer = setTimeout(() => {
+		loadingTimer = null;
+		if (state?.script === 'loading') dispatch({ kind: 'scriptFailed' });
+	}, passkeyTurnstileTimeoutMs);
+}
 
 function applyEffect(effect: QueueEffect): void {
 	switch (effect.kind) {
@@ -61,6 +103,8 @@ function applyEffect(effect: QueueEffect): void {
 			if (widgetId === null || window.turnstile === undefined) throw new Error(unavailableMessage);
 			window.turnstile.reset(widgetId);
 			window.turnstile.execute(widgetId);
+			if (state?.executing !== null && state?.executing !== undefined)
+				scheduleExecutionTimeout(state.executing);
 			return;
 		case 'resolve':
 			pending.get(effect.id)?.resolve(effect.token);
@@ -76,6 +120,13 @@ function applyEffect(effect: QueueEffect): void {
 }
 function dispatch(event: QueueEvent): void {
 	if (state === null) return;
+	if (event.kind === 'scriptReady' || event.kind === 'scriptFailed') clearLoadingTimer();
+	if (
+		event.kind === 'widgetToken' ||
+		event.kind === 'widgetFailed' ||
+		event.kind === 'scriptFailed'
+	)
+		clearExecutionTimer();
 	const transition = turnstileQueueTransition(state, event);
 	state = transition.state;
 	try {
@@ -85,7 +136,7 @@ function dispatch(event: QueueEvent): void {
 	}
 }
 
-/** Uses only widget callbacks and script events; each challenge gets a fresh token. */
+/** Uses widget callbacks, script events, and a bounded timeout; each challenge gets a fresh token. */
 export function passkeySignInTurnstileToken(): Promise<string> {
 	if (state === null) {
 		state = { script: window.signInTurnstile ?? 'loading', executing: null, waiting: [] };
@@ -96,6 +147,7 @@ export function passkeySignInTurnstileToken(): Promise<string> {
 	return new Promise<string>((resolve, reject) => {
 		pending.set(id, { resolve, reject });
 		dispatch({ kind: 'tokenRequested', id });
+		if (state?.script === 'loading') scheduleLoadingTimeout();
 	});
 }
 

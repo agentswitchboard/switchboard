@@ -1,10 +1,12 @@
 import { requestFamily as authAuthorizationServerFamily } from './auth-authorization-server';
+import { requestFamily as authErrorFamily } from './auth-error';
 import { requestFamily as authOpenidConfigurationFamily } from './auth-openid-configuration';
 import { requestFamily as authorizationServerFamily } from './authorization-server';
 import { requestFamily as callbackGithubFamily } from './callback-github';
 import { requestFamily as callbackGithubPostFamily } from './callback-github-post';
 import { requestFamily as callbackGoogleFamily } from './callback-google';
 import { requestFamily as callbackGooglePostFamily } from './callback-google-post';
+import { requestFamily as consentFamily } from './consent-page';
 import { requestFamily as getSessionFamily } from './get-session';
 import { requestFamily as linkSocialFamily } from './link-social';
 import { requestFamily as listAccountsFamily } from './list-accounts';
@@ -36,6 +38,7 @@ import { requestFamily as passkeyRemoveFamily } from './passkey-remove';
 import { requestFamily as passkeyUpdateFamily } from './passkey-update';
 import { requestFamily as passkeyVerifyRegistrationFamily } from './passkey-verify-registration';
 import { requestFamily as jwksFamily } from './public-jwks';
+import { requestFamily as rootRedirectFamily } from './root-redirect';
 import { requestFamily as shellMeFamily } from './shell-me';
 import { requestFamily as shellPeopleFamily } from './shell-people';
 import { requestFamily as signInFamily } from './sign-in';
@@ -55,8 +58,11 @@ export type {
 } from './request-family';
 
 export const requestFamilies = [
+	rootRedirectFamily,
 	signInFamily,
 	ownerReadyFamily,
+	authErrorFamily,
+	consentFamily,
 	shellMeFamily,
 	shellPeopleFamily,
 	organizationAdminPageFamily,

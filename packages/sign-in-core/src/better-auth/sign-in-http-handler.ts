@@ -17,6 +17,7 @@ import {
 	createOrganizationFleetCallGuard,
 	createOrganizationFleetCallRunner,
 } from '#sign-in-core/better-auth/organization-fleet-call-guard';
+import { organizationChoiceAllows } from '#sign-in-core/better-auth/organization-permission-check';
 import { readNativeOrganizationSessionView } from '#sign-in-core/better-auth/organization-read-session';
 import { bootstrapOwnerClient } from '#sign-in-core/better-auth/owner-client-bootstrap';
 import { completePasskeySignIn } from '#sign-in-core/better-auth/passkey-sign-in-completion';
@@ -43,8 +44,13 @@ import {
 	requireStoredValue,
 } from '#sign-in-core/better-auth/store-result-adapters';
 import type { PersonTokenHeader_Deserialize } from '#sign-in-core/central-link/generated/central-sign-in.gen';
+import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
-import { isSignedInNavigationPath } from '#sign-in-core/contracts/sign-in-navigation';
+import {
+	isSignedInNavigationPath,
+	organizationPeoplePermission,
+	signedInNavigationRoutes,
+} from '#sign-in-core/contracts/sign-in-navigation';
 import type { StagingVerificationSecret } from '#sign-in-core/contracts/staging-verification-secret';
 import { parseDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import { guardMachineLoginDecisions } from '#sign-in-core/machine-login/fleet-guarded-machine-decisions';
@@ -52,6 +58,7 @@ import { machineDeviceRequestIsValid } from '#sign-in-core/machine-login/machine
 import { fleetLoginDiscoveryResponseSchema } from '#sign-in-core/machine-login/machine-login-contracts';
 import { runAuthorizationRevisionDrain } from '#sign-in-core/organizations/authorization-revision-drainer';
 import type { OrganizationFleetState } from '#sign-in-core/organizations/organization-provisioning';
+import { renderAuthErrorPage, renderConsentPage } from '#sign-in-core/pages/auth-error-page';
 import { pageAssetResponse } from '#sign-in-core/pages/page-document';
 import {
 	admitSignInRequest,
@@ -173,9 +180,12 @@ export function createSignInHttpHandler(
 				},
 			});
 		if (current === null) return seeOther('/sign-in');
-		const membership = requireStoredValue(
+		const memberships = requireStoredValue(
 			await configuration.store.organizations.membershipsForPerson(current.personId),
-		).find((candidate) => candidate.organizationId === current.activeOrganizationId);
+		);
+		const membership = memberships.find(
+			(candidate) => candidate.organizationId === current.activeOrganizationId,
+		);
 		if (membership === undefined) return seeOther('/owner-ready');
 		let showPeopleLink = false;
 		try {
@@ -191,11 +201,40 @@ export function createSignInHttpHandler(
 		} catch {
 			// A failed read hides only the link; the People page keeps its own guard.
 		}
+		const choices = memberships
+			.map(({ organizationId, organizationName, role }) => ({
+				organizationId,
+				organizationName,
+				role,
+			}))
+			.toSorted((left, right) => left.organizationId.localeCompare(right.organizationId));
+		const activeChoice = choices.find(
+			(candidate) => candidate.organizationId === membership.organizationId,
+		);
+		if (activeChoice === undefined) return seeOther('/owner-ready');
+		const destinations = signedInNavigationRoutes
+			.filter(
+				(route) =>
+					route.permission === 'person' ||
+					organizationChoiceAllows(membership.role, route.permission),
+			)
+			.map((route) => route.path);
 		return organizationAdminPage({
 			organizationId: membership.organizationId,
 			organizationName: membership.organizationName,
 			operationId: configuration.platform.ids.nextId(),
 			showPeopleLink,
+			navigation: {
+				page: '/organization-admin',
+				activeOrganization: activeChoice,
+				choices,
+				destinations,
+				showOrganizationAdmin: membership.role === 'owner',
+				...(machineLogin !== undefined &&
+				organizationChoiceAllows(membership.role, 'machine:enroll')
+					? { showMachines: true }
+					: {}),
+			},
 			crypto: configuration.platform.crypto,
 			centralWebSocketOrigin: configuration.configuration.centralWebSocketOrigin,
 		});
@@ -229,6 +268,48 @@ export function createSignInHttpHandler(
 				});
 			if (!isPublicSignInRoute(url.pathname, request.method, machineLogin !== undefined))
 				return Response.json({ error: 'not-found' }, { status: 404 });
+			const readCurrentAccount = (): ReturnType<typeof readSignedInNavigationAccount> =>
+				createSignInProvider({
+					...configuration,
+					requestState: state,
+					authority: { kind: 'public' },
+				})
+					.api.getSession({
+						headers: request.headers,
+						query: { disableCookieCache: true, disableRefresh: true },
+					})
+					.then((session) =>
+						readSignedInNavigationAccount({
+							session: readNativeOrganizationSessionView(session),
+							store: configuration.store,
+							clock: configuration.platform.clock,
+						}),
+					);
+			if (request.method === 'GET' && url.pathname === '/') {
+				const account = await readCurrentAccount();
+				return seeOtherPath(account === null ? '/sign-in' : signedInLandingPath(account));
+			}
+			if (request.method === 'GET' && url.pathname === '/api/auth/error')
+				return renderAuthErrorPage({
+					nonce: mintPageNonce(configuration.platform.crypto),
+					error: url.searchParams.get('error'),
+				});
+			if (request.method === 'GET' && url.pathname === '/consent') {
+				const account = await readCurrentAccount();
+				if (account === null) return seeOtherPath('/sign-in');
+				const active = account.activeOrganization;
+				return renderConsentPage({
+					nonce: mintPageNonce(configuration.platform.crypto),
+					hasActiveOrganization: active !== null,
+					showOrganizationAdmin: active?.role === 'owner',
+					showPeopleLink:
+						active !== null && organizationChoiceAllows(active.role, organizationPeoplePermission),
+					showMachinesLink:
+						active !== null &&
+						machineLogin !== undefined &&
+						organizationChoiceAllows(active.role, 'machine:enroll'),
+				});
+			}
 			if (machineLogin !== undefined && url.pathname === '/.well-known/fleet-login') {
 				if (!(await machineDeviceRequestIsValid(request, false))) return invalidRequestResponse();
 				return Response.json(
@@ -333,37 +414,26 @@ export function createSignInHttpHandler(
 					'page',
 				);
 				if (pageContinuation.kind === 'refused') return invalidRequestResponse();
+				if (
+					url.pathname === '/sign-in' &&
+					pageContinuation.kind === 'absent' &&
+					deviceUserCode === null &&
+					!url.searchParams.has('error')
+				) {
+					const existingAccount = await readCurrentAccount();
+					if (existingAccount !== null) return seeOtherPath(signedInLandingPath(existingAccount));
+				}
 				let createOrganization = false;
 				let organizationSetup:
 					| { readonly organizationId: string; readonly state: OrganizationFleetState }
 					| undefined;
-				const account =
-					url.pathname === '/owner-ready'
-						? await readSignedInNavigationAccount({
-								session: readNativeOrganizationSessionView(
-									await createSignInProvider({
-										...configuration,
-										requestState: state,
-										authority: { kind: 'public' },
-									}).api.getSession({
-										headers: request.headers,
-										query: { disableCookieCache: true, disableRefresh: true },
-									}),
-								),
-								store: configuration.store,
-								clock: configuration.platform.clock,
-							})
-						: null;
+				const account = url.pathname === '/owner-ready' ? await readCurrentAccount() : null;
+				if (url.pathname === '/owner-ready' && account === null)
+					return seeOtherPath(`/sign-in${url.search}`);
 				const memberships = account?.choices ?? [];
 				const activeOrganizationId = account?.activeOrganization?.organizationId ?? null;
 				if (deviceUserCode !== null && activeOrganizationId !== null)
-					return new Response(null, {
-						status: 303,
-						headers: {
-							location: `/device?user_code=${encodeURIComponent(deviceUserCode)}`,
-							'cache-control': 'no-store',
-						},
-					});
+					return seeOtherPath(`/device?user_code=${encodeURIComponent(deviceUserCode)}`);
 				const selectionRequired = memberships.length > 0 && activeOrganizationId === null;
 				if (account?.activeOrganization?.role === 'owner') {
 					const organizationId = account.activeOrganization.organizationId;
@@ -375,6 +445,7 @@ export function createSignInHttpHandler(
 				createOrganization =
 					account?.email.toLowerCase() === configuration.configuration.ownerEmail.toLowerCase() &&
 					memberships.length === 0;
+				const navigationMembership = signedInNavigationMembership(account, url);
 				return minimalOwnerPage({
 					crypto: configuration.platform.crypto,
 					memberships,
@@ -382,7 +453,15 @@ export function createSignInHttpHandler(
 					selectionRequired,
 					...(organizationSetup === undefined ? {} : { organizationSetup }),
 					factorPage: account?.factorPage ?? 'hidden',
-					showNavigationLink: signedInNavigationMembership(account, url) !== null,
+					showNavigationLink: navigationMembership !== null,
+					showOrganizationAdmin: navigationMembership?.role === 'owner',
+					showPeopleLink:
+						navigationMembership !== null &&
+						organizationChoiceAllows(navigationMembership.role, organizationPeoplePermission),
+					showMachinesLink:
+						navigationMembership !== null &&
+						machineLogin !== undefined &&
+						organizationChoiceAllows(navigationMembership.role, 'machine:enroll'),
 					noOrganization: account !== null && memberships.length === 0 && !createOrganization,
 					createOrganization,
 					ready: url.pathname === '/owner-ready',
@@ -582,6 +661,21 @@ function invalidRequestResponse(): Response {
 		{ error: 'invalid-request' },
 		{ status: 400, headers: { 'cache-control': 'no-store' } },
 	);
+}
+
+function seeOtherPath(location: string): Response {
+	return new Response(null, {
+		status: 303,
+		headers: { location, 'cache-control': 'no-store' },
+	});
+}
+
+function signedInLandingPath(
+	account: NonNullable<Awaited<ReturnType<typeof readSignedInNavigationAccount>>>,
+): '/owner-ready' | '/organization-admin' | '/me' {
+	if (account.activeOrganization === null || account.factorPage === 'enroll-app')
+		return '/owner-ready';
+	return account.activeOrganization.role === 'owner' ? '/organization-admin' : '/me';
 }
 
 /**

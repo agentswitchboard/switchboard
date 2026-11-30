@@ -68,12 +68,15 @@ export function hasPendingSignInContinuation(url: URL): boolean {
 	return url.searchParams.has('authorize') || url.searchParams.has('client_id');
 }
 
-/** The link on the setup page and direct shell requests use the same facts. */
+/** The link on the setup page and direct shell requests use the same facts.
+ * Read-only navigation requires an enrolled account with an active organization,
+ * never an active 15-minute step-up window (mutating actions enforce step-up). */
 export function signedInNavigationMembership(
 	account: SignedInNavigationAccount | null,
 	url: URL,
 ): OrganizationChoice | null {
-	if (account?.factorPage !== 'confirmed' || hasPendingSignInContinuation(url)) return null;
+	if (account === null || account.factorPage === 'enroll-app' || hasPendingSignInContinuation(url))
+		return null;
 	return account.activeOrganization;
 }
 

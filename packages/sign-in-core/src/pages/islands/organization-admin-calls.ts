@@ -188,20 +188,56 @@ export type OrganizationAdminOverview =
 	| {
 			readonly kind: 'loaded';
 			readonly records: readonly AuditRecord[];
-			/** Each workspace a `workspaceCreated` record names that central still finds. */
+			/** Every workspace in the organization from paginated `listOrganizationWorkspaces`. */
 			readonly workspaces: readonly OrganizationWorkspace[];
 	  }
 	| { readonly kind: 'refused'; readonly reason: string }
 	| { readonly kind: 'unavailable' };
 
+const workspaceListingPageLimit = 100;
+
+type ListedWorkspacesPageResult =
+	| { readonly kind: 'listed'; readonly workspaces: readonly OrganizationWorkspace[] }
+	| { readonly kind: 'refused'; readonly reason: string }
+	| { readonly kind: 'unavailable' };
+
+async function listWorkspacePages(props: {
+	readonly link: OrganizationAdminLink;
+	readonly confirmSecondFactor: ConfirmSecondFactor;
+	readonly nextId: () => string;
+	readonly after: string | null;
+	readonly earlier: readonly OrganizationWorkspace[];
+}): Promise<ListedWorkspacesPageResult> {
+	const page: OrganizationAdminCallOutcome<'listOrganizationWorkspaces'> = await props.link.call(
+		{
+			call: 'listOrganizationWorkspaces',
+			body: { operationId: props.nextId(), after: props.after, limit: workspaceListingPageLimit },
+		},
+		props.confirmSecondFactor,
+	);
+	if (page.kind === 'link-refused') return { kind: 'refused', reason: page.reason.kind };
+	if (page.kind !== 'answered') return { kind: 'unavailable' };
+	let previous = props.after;
+	for (const workspace of page.answer.workspaces) {
+		if (previous !== null && workspace.workspaceId <= previous) return { kind: 'unavailable' };
+		previous = workspace.workspaceId;
+	}
+	const listed = [...props.earlier, ...page.answer.workspaces];
+	const { next } = page.answer;
+	if (next === null) return { kind: 'listed', workspaces: listed };
+	if (next !== previous || next === props.after) return { kind: 'unavailable' };
+	return listWorkspacePages({ ...props, after: next, earlier: listed });
+}
+
 /**
- * The organization's latest change records (up to 100), then one lookup per distinct workspace a
- * `workspaceCreated` record names. A lookup central answered without finding the workspace leaves
- * it out; a lookup with no answer, or one central refused, ends the overview there.
+ * The organization's latest change records (up to 100) and its complete paginated workspace list
+ * via `listOrganizationWorkspaces`. Any refusal or broken link ends the overview immediately so
+ * no per-page re-mint loop can run.
  */
 export async function loadOrganizationAdminOverview(props: {
 	readonly link: OrganizationAdminLink;
 	readonly confirmSecondFactor: ConfirmSecondFactor;
+	readonly nextId: () => string;
 }): Promise<OrganizationAdminOverview> {
 	const read = await props.link.call(
 		{ call: 'readOrganizationChangeRecords', body: { after: null, limit: 100 } },
@@ -210,27 +246,15 @@ export async function loadOrganizationAdminOverview(props: {
 	const reason = refusedReason(read);
 	if (reason !== null) return { kind: 'refused', reason };
 	if (read.kind !== 'answered' || read.answer.result !== 'records') return { kind: 'unavailable' };
-	const records = read.answer.records;
-	const workspaceIds = [
-		...new Set(
-			records.flatMap((record) => (record.kind === 'workspaceCreated' ? [record.targetId] : [])),
-		),
-	];
-	const workspaces: OrganizationWorkspace[] = [];
-	for (const workspaceId of workspaceIds) {
-		// oxlint-disable-next-line no-await-in-loop -- one link answers its calls in order.
-		const found = await props.link.call(
-			{ call: 'lookupOrganizationWorkspace', body: { workspaceId } },
-			props.confirmSecondFactor,
-		);
-		// A link central ended or refused stays ended: one more lookup would mint a new link for
-		// each remaining workspace, so the overview stops at the first.
-		if (found.kind === 'unavailable') return { kind: 'unavailable' };
-		if (found.kind === 'link-refused') return { kind: 'refused', reason: found.reason.kind };
-		if (found.kind === 'answered' && found.answer.result === 'found')
-			workspaces.push(found.answer.workspace);
-	}
-	return { kind: 'loaded', records, workspaces };
+	const listed = await listWorkspacePages({
+		link: props.link,
+		confirmSecondFactor: props.confirmSecondFactor,
+		nextId: props.nextId,
+		after: null,
+		earlier: [],
+	});
+	if (listed.kind !== 'listed') return listed;
+	return { kind: 'loaded', records: read.answer.records, workspaces: listed.workspaces };
 }
 
 export type CreateWorkspaceOutcome =

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { handleSignInRequest } from '#sign-in-core/response-release/sign-in-request-handler';
+import {
+	handleSignInRequest,
+	isPublicSignInRoute,
+} from '#sign-in-core/response-release/sign-in-request-handler';
 import type { SignInResponseReleasePorts } from '#sign-in-core/response-release/sign-in-response-release';
 
 const ports: SignInResponseReleasePorts = {
@@ -57,5 +60,13 @@ describe('public organization lookup validation response', () => {
 		expect(response.headers.get('cache-control')).toBe('no-store');
 		expect(response.headers.getSetCookie()).toEqual(clearingCookies);
 		expect(response.headers.has('content-length')).toBe(false);
+	});
+});
+
+describe('front door and auth error public routes', () => {
+	it.each(['/', '/api/auth/error', '/consent'])('offers %s only for GET requests', (pathname) => {
+		expect(isPublicSignInRoute(pathname, 'GET')).toBe(true);
+		for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
+			expect(isPublicSignInRoute(pathname, method)).toBe(false);
 	});
 });

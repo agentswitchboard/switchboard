@@ -20,27 +20,29 @@ const workspaceIds = [
 ];
 const sentFrameSchema = z.object({
 	correlationId: z.string(),
-	request: z.object({ call: z.string() }),
+	request: z.object({
+		call: z.string(),
+		envelope: z.object({ body: z.record(z.string(), z.unknown()) }),
+	}),
 });
 
-/** What central does with a workspace lookup: close the link 4104, or refuse the call itself. */
-type LookupScript = 'close-4104' | 'refuse-authority-lapsed';
+/** What central does with a workspace listing page: close the link 4104, or refuse the call itself. */
+type ListingScript = 'close-4104' | 'refuse-authority-lapsed' | 'paginated';
 
 /**
- * Central over scripted links: each link answers the change records with one `workspaceCreated`
- * record per workspace, and meets each lookup with `lookup`. Every link opened (each one a mint)
- * and every lookup sent are counted.
+ * Central over scripted links: answers change records, then answers `listOrganizationWorkspaces`
+ * according to `listing`. Every link opened (each one a mint) and every list call sent are counted.
  */
-function scriptedCentral(lookup: LookupScript): {
+function scriptedCentral(listing: ListingScript): {
 	readonly opened: () => number;
-	readonly lookups: () => number;
+	readonly listings: () => number;
 	readonly openPersonLink: () => Promise<PersonLinkConnection>;
 } {
 	let opened = 0;
-	let lookups = 0;
+	let listings = 0;
 	return {
 		opened: () => opened,
-		lookups: () => lookups,
+		listings: () => listings,
 		openPersonLink: async (): Promise<PersonLinkConnection> => {
 			opened += 1;
 			let open = true;
@@ -58,8 +60,49 @@ function scriptedCentral(lookup: LookupScript): {
 							replies.push(answered(frame.correlationId, frame.request.call, recordsAnswer()));
 							return;
 						}
-						lookups += 1;
-						if (lookup === 'close-4104') {
+						if (frame.request.call !== 'listOrganizationWorkspaces')
+							throw new Error(`Unexpected call ${frame.request.call}`);
+						listings += 1;
+						if (listing === 'paginated') {
+							const after = frame.request.envelope.body['after'];
+							if (after === null) {
+								replies.push(
+									answered(frame.correlationId, frame.request.call, {
+										workspaces: [
+											{
+												workspaceId: workspaceIds[0],
+												name: 'alpha',
+												description: '',
+												state: 'active',
+											},
+											{
+												workspaceId: workspaceIds[1],
+												name: 'beta',
+												description: '',
+												state: 'active',
+											},
+										],
+										next: workspaceIds[1],
+									}),
+								);
+								return;
+							}
+							replies.push(
+								answered(frame.correlationId, frame.request.call, {
+									workspaces: [
+										{
+											workspaceId: workspaceIds[2],
+											name: 'older-than-100-audit-records',
+											description: '',
+											state: 'active',
+										},
+									],
+									next: null,
+								}),
+							);
+							return;
+						}
+						if (listing === 'close-4104') {
 							open = false;
 							replies.push({ kind: 'closed', code: personLinkReconnectCloseCode });
 							return;
@@ -85,7 +128,8 @@ function recordsAnswer(): unknown {
 	return {
 		result: 'records',
 		next: null,
-		records: workspaceIds.map((targetId, index) => ({
+		// Intentionally omits workspaceIds[2] to prove workspaces never vanish when older than 100 audit records.
+		records: workspaceIds.slice(0, 2).map((targetId, index) => ({
 			kind: 'workspaceCreated',
 			id: `019a3dce-2000-7000-8000-0000000000c${String(index)}`,
 			requestId: `request-${String(index)}`,
@@ -107,42 +151,73 @@ function answered(correlationId: string, call: string, body: unknown): PersonLin
 	};
 }
 
-function adminLink(
-	central: ReturnType<typeof scriptedCentral>,
-): ReturnType<typeof createOrganizationAdminLink> {
+function adminLink(central: ReturnType<typeof scriptedCentral>): {
+	readonly link: ReturnType<typeof createOrganizationAdminLink>;
+	readonly nextId: () => string;
+} {
 	let ids = 0x100;
-	return createOrganizationAdminLink({
-		organizationId,
-		ports: {
-			openPersonLink: central.openPersonLink,
-			nextId: (): string => {
-				ids += 1;
-				return `019a3dce-2000-7000-8000-000000000${ids.toString(16)}`;
+	const nextId = (): string => {
+		ids += 1;
+		return `019a3dce-2000-7000-8000-000000000${ids.toString(16)}`;
+	};
+	return {
+		nextId,
+		link: createOrganizationAdminLink({
+			organizationId,
+			ports: {
+				openPersonLink: central.openPersonLink,
+				nextId,
 			},
-		},
-	});
+		}),
+	};
 }
 
-it.each<{ readonly lookup: LookupScript; readonly expected: unknown }>([
-	{ lookup: 'close-4104', expected: { kind: 'unavailable' } },
-	{ lookup: 'refuse-authority-lapsed', expected: { kind: 'refused', reason: 'authorityLapsed' } },
+it.each<{ readonly listing: ListingScript; readonly expected: unknown }>([
+	{ listing: 'close-4104', expected: { kind: 'unavailable' } },
+	{ listing: 'refuse-authority-lapsed', expected: { kind: 'refused', reason: 'authorityLapsed' } },
 ])(
-	'a workspace lookup met with $lookup stops the overview at the first failure: no re-mint per workspace',
-	async ({ lookup, expected }): Promise<void> => {
+	'a workspace listing met with $listing stops the overview at the first failure without re-minting',
+	async ({ listing, expected }): Promise<void> => {
 		// Arrange
-		const central = scriptedCentral(lookup);
-		const link = adminLink(central);
+		const central = scriptedCentral(listing);
+		const { link, nextId } = adminLink(central);
 
 		// Act
 		const overview = await loadOrganizationAdminOverview({
 			link,
 			confirmSecondFactor: async () => false,
+			nextId,
 		});
 		link.close();
 
-		// Assert: one link for the records, and the one lookup that failed; nothing after it.
+		// Assert: one link for the records and the single failed listing call.
 		expect(overview).toEqual(expected);
-		expect(central.lookups()).toBe(1);
+		expect(central.listings()).toBe(1);
 		expect(central.opened()).toBe(1);
 	},
 );
+
+it('paginates listOrganizationWorkspaces so workspaces remain listed even when absent from the latest 100 change records', async (): Promise<void> => {
+	// Arrange
+	const central = scriptedCentral('paginated');
+	const { link, nextId } = adminLink(central);
+
+	// Act
+	const overview = await loadOrganizationAdminOverview({
+		link,
+		confirmSecondFactor: async () => false,
+		nextId,
+	});
+	link.close();
+
+	// Assert
+	expect(overview.kind).toBe('loaded');
+	if (overview.kind !== 'loaded') return;
+	expect(overview.workspaces.map((entry) => [entry.workspaceId, entry.name])).toEqual([
+		[workspaceIds[0], 'alpha'],
+		[workspaceIds[1], 'beta'],
+		[workspaceIds[2], 'older-than-100-audit-records'],
+	]);
+	expect(central.listings()).toBe(2);
+	expect(central.opened()).toBe(1);
+});

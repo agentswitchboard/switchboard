@@ -166,10 +166,11 @@ export async function observeNavigationReadiness(browser: NavigationBrowser): Pr
 	});
 	const pending = await signInPeopleBrowser({ harness, email: navigationOwnerEmail });
 	expect(pending).toBe(browser.ownerId);
+	// Enrolled accounts with an active organization can view read-only /me and /people
+	// even when their 15-minute step-up window is not active (mutations still enforce step-up).
 	await runNavigationSteps(['/me', '/people'], async (route): Promise<void> => {
-		const response = await harness.auth(`${route}?stage=setup%20pending`);
-		expect(response.status).toBe(303);
-		expect(response.headers.get('location')).toBe('/owner-ready?stage=setup%20pending');
+		const response = await harness.auth(`${route}?stage=read-only`);
+		expect(response.status).toBe(200);
 	});
 	await installOrganizationBrowserCookie({
 		page: proof,
@@ -178,7 +179,7 @@ export async function observeNavigationReadiness(browser: NavigationBrowser): Pr
 	});
 	await proof.navigate(`${harness.issuer}/owner-ready`);
 	await proof.page.getByRole('heading', { name: 'Confirm your changes' }).waitFor();
-	expect(await proof.page.getByRole('link', { name: 'Go to Me' }).count()).toBe(0);
+	expect(await proof.page.getByRole('link', { name: 'Go to Me' }).count()).toBe(1);
 	await harness.totpAuthenticator.ensureConfirmed(navigationOwnerEmail, harness.auth);
 	await installOrganizationBrowserCookie({
 		page: proof,

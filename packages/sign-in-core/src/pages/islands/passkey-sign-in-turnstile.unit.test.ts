@@ -157,3 +157,41 @@ it('reports local verification refusal in the SDK error body consumed by Better 
 	});
 	expect(execution).toBe(0);
 });
+
+it('rejects a stalled widget execution after passkeyTurnstileTimeoutMs, resets the widget, and unblocks the next request', async () => {
+	vi.useFakeTimers();
+	try {
+		const first = runner.passkeySignInTurnstileToken();
+		const firstRejection = expect(first).rejects.toThrow('Sign-in verification is unavailable');
+		const second = runner.passkeySignInTurnstileToken();
+		expect(execution).toBe(1);
+
+		await vi.advanceTimersByTimeAsync(runner.passkeyTurnstileTimeoutMs);
+		await firstRejection;
+
+		// Queue recovered cleanly and started the second request.
+		expect(execution).toBe(2);
+		callbacks.callback('recovered-token');
+		expect(await second).toBe('recovered-token');
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it('rejects cleanly after passkeyTurnstileTimeoutMs when the Turnstile script never finishes loading', async () => {
+	vi.useFakeTimers();
+	try {
+		window.signInTurnstile = 'loading';
+		const pendingRequest = runner.attachPasskeySignInTurnstile(context());
+		const refusal = expect(pendingRequest).rejects.toMatchObject({
+			status: 503,
+			error: { code: 'SIGN_IN_VERIFICATION_UNAVAILABLE' },
+		});
+		expect(execution).toBe(0);
+
+		await vi.advanceTimersByTimeAsync(runner.passkeyTurnstileTimeoutMs);
+		await refusal;
+	} finally {
+		vi.useRealTimers();
+	}
+});
