@@ -39,7 +39,7 @@ export interface SwitchboardShellProps {
 	readonly onSelectRoute: (route: SwitchboardDestination) => void;
 	readonly onOpenMobileNav?: () => void;
 	readonly onSignOut: () => void;
-	readonly children: ReactNode;
+	readonly children?: ReactNode;
 }
 
 const NAV_ITEMS = [
@@ -65,7 +65,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 			{!isPhone ? (
 				<aside
 					aria-label="Primary navigation"
-					className="flex w-56 shrink-0 flex-col gap-4 border-r border-border-subtle bg-rail px-2.5 py-3"
+					className="sticky top-0 flex h-screen w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-border-subtle bg-rail px-2.5 py-3"
 				>
 					<button
 						type="button"

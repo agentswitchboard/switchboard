@@ -1,26 +1,22 @@
 import { cn } from 'cn';
-import {
-	AlertCircleIcon,
-	Building2Icon,
-	CheckIcon,
-	KeyRoundIcon,
-	Link2Icon,
-	SparklesIcon,
-	TerminalIcon,
-	UserIcon,
-} from 'lucide-react';
+import { CheckIcon, Link2Icon, SparklesIcon } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
 import { toast } from 'sonner';
 
-import { BrandMark, CeremonyFrame, CeremonyHeader } from '../ceremony/ceremony-frame';
-import { FactorSetupView } from '../ceremony/totp-enrollment-card';
+import {
+	BrandMark,
+	CeremonyFrame,
+	CeremonyHeader,
+	CliContinuationView,
+	CreateOrganizationView,
+	FactorSetupView,
+	SignInCardView,
+	type SignInErrorState,
+} from '../ceremony/index';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
-import { Input } from '../ui/input';
-import { Separator } from '../ui/separator';
-import { Spinner } from '../ui/spinner';
 import type { PrototypeFlow, PrototypeState } from './prototype-state';
 
 export function CeremonyViews(props: {
@@ -33,11 +29,7 @@ export function CeremonyViews(props: {
 	const { state } = props;
 	const isPhone = state.viewport === 'phone';
 	const [passkeyLoading, setPasskeyLoading] = useState(false);
-	const [passkeyError, setPasskeyError] = useState<{ title: string; detail: string } | null>(null);
-	const [orgName, setOrgName] = useState(state.organizationName);
-	const [orgSlug, setOrgSlug] = useState(state.organizationName);
-	const [slugCustomized, setSlugCustomized] = useState(false);
-	const [showSlugEdit, setShowSlugEdit] = useState(false);
+	const [passkeyError, setPasskeyError] = useState<SignInErrorState | null>(null);
 	const [oauthWorkspaces, setOAuthWorkspaces] = useState(true);
 	const [oauthApprovals, setOAuthApprovals] = useState(false);
 
@@ -72,153 +64,48 @@ export function CeremonyViews(props: {
 
 	if (state.flow === 'signin') {
 		return (
-			<CeremonyFrame isPhone={isPhone}>
-				<BrandMark />
-				<CeremonyHeader
-					icon={<KeyRoundIcon className="size-5" />}
-					title="Sign in to Switchboard"
-					description="Passkey, GitHub, or Google."
-				/>
-
-				{passkeyError !== null ? (
-					<Alert variant="destructive" className="mt-7">
-						<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
-						<div>
-							<AlertTitle>{passkeyError.title}</AlertTitle>
-							<AlertDescription>{passkeyError.detail}</AlertDescription>
+			<SignInCardView
+				isPhone={isPhone}
+				passkeyPending={passkeyLoading}
+				error={passkeyError}
+				onPasskeySignIn={handlePasskeySignIn}
+				onGitHubSignIn={(): void => {
+					props.onNavigateFlow('firstrun');
+				}}
+				onGoogleSignIn={(): void => {
+					props.onNavigateFlow('firstrun');
+				}}
+				turnstileSlot={
+					state.turnstileVisible ? (
+						<div className="flex items-center justify-between rounded-md border border-border-subtle bg-input px-3.5 py-2.5 text-xs text-muted-foreground">
+							<div className="flex items-center gap-2">
+								<span className="grid size-4 place-items-center rounded-full border border-positive-border bg-positive-tint text-positive">
+									<CheckIcon className="size-3" />
+								</span>
+								<span>Success!</span>
+							</div>
+							<span className="text-faint-foreground">Cloudflare</span>
 						</div>
-					</Alert>
-				) : null}
-
-				<div className="mt-9 flex flex-col gap-3.5">
-					<Button
-						type="button"
-						size="lg"
-						className={cn('w-full', isPhone ? 'h-11' : '')}
-						disabled={passkeyLoading}
-						onClick={handlePasskeySignIn}
-					>
-						{passkeyLoading ? (
-							<>
-								<Spinner />
-								<span>Waiting for passkey…</span>
-							</>
-						) : (
-							<>
-								<KeyRoundIcon />
-								<span>Continue with Passkey</span>
-							</>
-						)}
-					</Button>
-
-					<div className="my-2 flex items-center gap-3 text-xs uppercase tracking-widest text-faint-foreground">
-						<Separator className="flex-1" />
-						<span>or</span>
-						<Separator className="flex-1" />
-					</div>
-
-					<Button
-						type="button"
-						variant="secondary"
-						size="lg"
-						className={cn('w-full', isPhone ? 'h-11' : '')}
-						onClick={(): void => {
-							props.onNavigateFlow('firstrun');
-						}}
-					>
-						Continue with GitHub
-					</Button>
-					<Button
-						type="button"
-						variant="secondary"
-						size="lg"
-						className={cn('w-full', isPhone ? 'h-11' : '')}
-						onClick={(): void => {
-							props.onNavigateFlow('firstrun');
-						}}
-					>
-						Continue with Google
-					</Button>
-				</div>
-
-				{state.turnstileVisible ? (
-					<div
-						className={cn(
-							'flex items-center justify-between rounded-md border border-border-subtle bg-input px-3.5 py-2.5 text-xs text-muted-foreground',
-							isPhone ? 'mt-auto pt-2.5' : 'mt-8',
-						)}
-					>
-						<div className="flex items-center gap-2">
-							<span className="grid size-4 place-items-center rounded-full border border-positive-border bg-positive-tint text-positive">
-								<CheckIcon className="size-3" />
-							</span>
-							<span>Success!</span>
-						</div>
-						<span className="text-faint-foreground">Cloudflare</span>
-					</div>
-				) : null}
-			</CeremonyFrame>
+					) : undefined
+				}
+			/>
 		);
 	}
 
 	if (state.flow === 'cli') {
 		return (
-			<CeremonyFrame isPhone={isPhone}>
-				<BrandMark />
-				<CeremonyHeader
-					icon={<TerminalIcon className="size-5" />}
-					title="Continue to codex-router CLI"
-					description="Authorize your terminal session."
-				/>
-
-				<div className="mt-9 flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
-					<div className="flex items-center justify-between gap-4 px-4 py-3.5">
-						<span className="flex shrink-0 items-center gap-2 text-faint-foreground">
-							<UserIcon className="size-3.5" />
-							<span>Account</span>
-						</span>
-						<span
-							title="shravan@agentswitchboard.dev"
-							className="min-w-0 truncate text-right font-mono text-foreground"
-						>
-							shravan@agentswitchboard.dev
-						</span>
-					</div>
-					<div className="flex items-center justify-between gap-4 px-4 py-3.5">
-						<span className="flex shrink-0 items-center gap-2 text-faint-foreground">
-							<Building2Icon className="size-3.5" />
-							<span>Organization</span>
-						</span>
-						<span className="min-w-0 truncate text-right font-medium text-foreground">
-							{state.organizationName}
-						</span>
-					</div>
-				</div>
-
-				<div className={cn('flex flex-col gap-3', isPhone ? 'mt-auto pt-8' : 'mt-9')}>
-					<Button
-						type="button"
-						size="lg"
-						className={cn('w-full', isPhone ? 'h-11' : '')}
-						onClick={(): void => {
-							toast.success('Session returned to codex-router CLI');
-						}}
-					>
-						<TerminalIcon />
-						<span>Continue to CLI</span>
-					</Button>
-					<Button
-						type="button"
-						variant="ghost"
-						className="w-full"
-						onClick={(): void => {
-							props.onNavigateFlow('app');
-						}}
-					>
-						Open in browser
-					</Button>
-				</div>
-			</CeremonyFrame>
+			<CliContinuationView
+				cliLabel="codex-router CLI"
+				accountEmail="shravan@agentswitchboard.dev"
+				organizationName={state.organizationName}
+				isPhone={isPhone}
+				onContinueToCli={(): void => {
+					toast.success('Session returned to codex-router CLI');
+				}}
+				onOpenInBrowser={(): void => {
+					props.onNavigateFlow('app');
+				}}
+			/>
 		);
 	}
 
@@ -319,99 +206,15 @@ export function CeremonyViews(props: {
 
 	if (state.flow === 'firstrun') {
 		return (
-			<CeremonyFrame isPhone={isPhone}>
-				<BrandMark />
-				<CeremonyHeader
-					icon={<Building2Icon className="size-5" />}
-					title="Create your organization"
-					description="Home for your workspaces, machines, and approvals."
-				/>
-
-				<div className="mt-9 flex flex-1 flex-col gap-5">
-					<div className="flex flex-col gap-2">
-						<label
-							htmlFor="firstrun-org-name"
-							className="text-xs font-medium text-muted-foreground"
-						>
-							Organization name
-						</label>
-						<Input
-							id="firstrun-org-name"
-							value={orgName}
-							placeholder="Acme Engineering"
-							className={isPhone ? 'h-11' : ''}
-							onChange={(event): void => {
-								const nextName = event.target.value;
-								setOrgName(nextName);
-								if (!slugCustomized) {
-									setOrgSlug(
-										nextName
-											.trim()
-											.toLowerCase()
-											.replace(/[^a-z0-9]+/g, '-')
-											.replace(/^-+|-+$/g, ''),
-									);
-								}
-							}}
-						/>
-						<div className="flex items-center justify-between gap-2 pt-0.5 text-xs text-faint-foreground">
-							<span className="min-w-0 truncate font-mono">
-								switchboard.app/{orgSlug || 'your-org'}
-							</span>
-							<button
-								type="button"
-								className="shrink-0 text-primary-text hover:underline"
-								onClick={(): void => {
-									setShowSlugEdit((prev) => !prev);
-								}}
-							>
-								{showSlugEdit ? 'Done' : 'Edit handle'}
-							</button>
-						</div>
-					</div>
-
-					{showSlugEdit ? (
-						<div className="flex flex-col gap-2">
-							<label
-								htmlFor="firstrun-org-slug"
-								className="text-xs font-medium text-muted-foreground"
-							>
-								URL handle
-							</label>
-							<Input
-								id="firstrun-org-slug"
-								className={cn('font-mono', isPhone ? 'h-11' : '')}
-								value={orgSlug}
-								onChange={(event): void => {
-									setSlugCustomized(true);
-									setOrgSlug(
-										event.target.value
-											.toLowerCase()
-											.replace(/[^a-z0-9-]+/g, '')
-											.replace(/^-+/, ''),
-									);
-								}}
-							/>
-						</div>
-					) : null}
-
-					<div className={isPhone ? 'mt-auto pt-8' : 'pt-3'}>
-						<Button
-							type="button"
-							size="lg"
-							className={cn('w-full', isPhone ? 'h-11' : '')}
-							onClick={(): void => {
-								const cleanName = orgName.trim() || 'staging';
-								props.onOrganizationCreated(cleanName);
-								toast.success(`Organization "${cleanName}" created`);
-								props.onNavigateFlow('app');
-							}}
-						>
-							Create organization
-						</Button>
-					</div>
-				</div>
-			</CeremonyFrame>
+			<CreateOrganizationView
+				initialName={state.organizationName}
+				isPhone={isPhone}
+				onSubmit={({ name }): void => {
+					props.onOrganizationCreated(name);
+					toast.success(`Organization "${name}" created`);
+					props.onNavigateFlow('app');
+				}}
+			/>
 		);
 	}
 

@@ -59,7 +59,7 @@ export function PrototypeSidebar(props: PrototypeSidebarProps): ReactElement {
 				variant="secondary"
 				size="sm"
 				onClick={props.onShow}
-				className="fixed bottom-4 left-4 z-50 rounded-full shadow-lg"
+				className="fixed right-4 bottom-4 z-50 rounded-full shadow-lg"
 			>
 				<SlidersHorizontalIcon className="size-3.5" />
 				Prototype Controls

@@ -1,4 +1,16 @@
 export {
+	PeoplePanel,
+	SecurityPanel,
+	WorkspacesPanel,
+	type AuditChangeRow,
+	type PasskeyListItem,
+	type PeoplePanelProps,
+	type PersonMemberRow,
+	type SecurityPanelProps,
+	type WorkspaceListItem,
+	type WorkspacesPanelProps,
+} from './admin/index';
+export {
 	MachineLoginApprovalCard,
 	ProviderApprovalCard,
 	ProviderQuestionCard,
@@ -44,10 +56,35 @@ export {
 	BrandMark,
 	CeremonyFrame,
 	CeremonyHeader,
+	CliContinuationView,
+	CreateOrganizationView,
+	deriveOrganizationSlug,
+	FactorSetupView,
+	SignInCardView,
 	type CeremonyFrameProps,
 	type CeremonyHeaderProps,
-} from './ceremony/ceremony-frame';
-export { FactorSetupView, type FactorSetupViewProps } from './ceremony/totp-enrollment-card';
+	type CliContinuationViewProps,
+	type CreateOrganizationViewProps,
+	type FactorSetupViewProps,
+	type SignInCardViewProps,
+	type SignInErrorState,
+} from './ceremony/index';
+export {
+	listOrganizationMachinesRequestSchema,
+	listOrganizationMachinesResponseSchema,
+	machinePresenceSchema,
+	machineStateFilterSchema,
+	machineStateSchema,
+	machineWorkspaceAllowanceSchema,
+	organizationMachineSummarySchema,
+	type ListOrganizationMachinesRequest,
+	type ListOrganizationMachinesResponse,
+	type MachinePresence,
+	type MachineState,
+	type MachineStateFilter,
+	type MachineWorkspaceAllowance,
+	type OrganizationMachineSummary,
+} from './machines/machine-list-schema';
 export {
 	SwitchboardShell,
 	type SwitchboardShellAccount,

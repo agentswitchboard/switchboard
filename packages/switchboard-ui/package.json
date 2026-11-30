@@ -15,6 +15,10 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
 		},
+		"./admin": {
+			"types": "./dist/admin.d.ts",
+			"import": "./dist/admin.js"
+		},
 		"./approvals": {
 			"types": "./dist/approvals.d.ts",
 			"import": "./dist/approvals.js"
@@ -26,6 +30,10 @@
 		"./ceremony": {
 			"types": "./dist/ceremony.d.ts",
 			"import": "./dist/ceremony.js"
+		},
+		"./machines": {
+			"types": "./dist/machines.d.ts",
+			"import": "./dist/machines.js"
 		},
 		"./registry": {
 			"types": "./dist/registry.d.ts",
