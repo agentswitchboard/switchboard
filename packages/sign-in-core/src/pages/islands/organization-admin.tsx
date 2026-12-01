@@ -299,6 +299,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	const [overview, renderOverview] = React.useState<OverviewView>({ kind: 'loading' });
 	const [creating, renderCreating] = React.useState(false);
 	const [stepUpShown, renderStepUp] = React.useState(false);
+	const [reloadPendingCommit, setReloadPendingCommit] = React.useState(false);
 	const [copiedWorkspaceId, setCopiedWorkspaceId] = React.useState<string | null>(null);
 	/**
 	 * Kept across retries after no answer, including a `nameInUse` whose follow-up lookup got none;
@@ -367,6 +368,11 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		};
 	}, [link, fetchOverview]);
 
+	React.useEffect(() => {
+		if (!reloadPendingCommit) return;
+		ports.reload();
+	}, [reloadPendingCommit, ports]);
+
 	async function submitCreate(form: HTMLFormElement): Promise<void> {
 		const fields = new FormData(form);
 		const name = fields.get('name');
@@ -407,7 +413,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		if (revokesInFlight.current === 0 && reloadAfterRevoke.current) {
 			reloadAfterRevoke.current = false;
 			if (outcome.kind === 'revoked') {
-				ports.reload();
+				setReloadPendingCommit(true);
 				return;
 			}
 			// Keep a non-revoked error/status message visible while refreshing the new workspace.
