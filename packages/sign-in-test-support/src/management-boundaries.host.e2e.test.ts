@@ -422,6 +422,7 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 					// Only these exact method/path pairs are public; all other inventory rows keep 404.
 					const organizationRead = organizationReadMethods.get(route.path) === route.method;
 					const cookieOnlySignOut = route.path === cookieOnlySignOutPath && route.method === 'POST';
+					const authErrorPage = route.path === '/api/auth/error' && route.method === 'GET';
 					let requestPath = route.path;
 					let requestBody: Readonly<Record<string, unknown>> = {
 						client_id: registeredClientId,
@@ -463,6 +464,10 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 						expectedStatus = 403;
 						expectedBody = { error: 'not-allowed' };
 					}
+					if (authErrorPage) {
+						expectedStatus = 200;
+						expectedBody = '';
+					}
 					const response = await harness.authAsBrowser(browserKey, requestPath, {
 						method: route.method,
 						headers: {
@@ -482,7 +487,7 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 					const body: unknown =
 						route.method === 'HEAD'
 							? null
-							: pageRedirect
+							: pageRedirect || authErrorPage
 								? await response.text()
 								: await response.json();
 					expectNoIssuedCredentials(body);
@@ -492,6 +497,11 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 						expect(response.headers.get('cache-control')).toBe('no-store');
 						if (pageRedirect) expect(response.headers.get('location')).toBe('/sign-in');
 					}
+					if (authErrorPage) {
+						expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
+						expect(response.headers.get('cache-control')).toBe('no-store');
+						expect(body).toContain('Back to Sign in');
+					}
 					return {
 						...route,
 						withCookie,
@@ -500,7 +510,7 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 						expectedStatus,
 						exactRefusal:
 							route.method === 'HEAD' ||
-							(organizationRead || cookieOnlySignOut
+							(organizationRead || cookieOnlySignOut || authErrorPage
 								? response.status === expectedStatus
 								: z.strictObject({ error: z.literal('not-found') }).safeParse(body).success),
 					};

@@ -69,11 +69,12 @@ export function hasPendingSignInContinuation(url: URL): boolean {
 }
 
 /** The link on the setup page and direct shell requests use the same facts.
- * Showing a signed-in page requires an enrolled account (`confirmed` or `confirm`) with an active
- * organization, not a recent second factor. Every change those pages offer asks the server for
- * the 15-minute step-up itself: factor and passkey changes, People invites and removals, Central
- * changes, and linking another sign-in provider on `/me`, both when it starts and when the
- * provider returns. */
+ * Read-only navigation requires an enrolled account (`confirmed` or `confirm`) with an active
+ * organization, never an active 15-minute step-up window. Step-up is enforced server-side, not
+ * by this gate, on factor and passkey changes (`requireFactorChange`), organization people
+ * changes (`requireOrganizationStepUp`), Central writes (Central's `secondFactorRequired`), and
+ * linking another sign-in provider on `/me` (`POST /api/auth/link-social` initiation and
+ * `link-account` callback). Only `organization/set-active` does not require step-up. */
 export function signedInNavigationMembership(
 	account: SignedInNavigationAccount | null,
 	url: URL,

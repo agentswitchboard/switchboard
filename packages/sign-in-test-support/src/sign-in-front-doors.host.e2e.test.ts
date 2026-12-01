@@ -65,13 +65,34 @@ it('handles front doors, auth error HTML, consent, signed-in /sign-in redirect, 
 		expect(readyHtml).toContain('/organization-admin');
 		expect(readyHtml).toContain('/people');
 		expect(readyHtml).toContain('/me');
+		expect(readyHtml).toContain('<title>Your account</title>');
 
-		// Expire the 15-minute step-up window on the stored session: read-only /me and /people stay 200.
+		// Expire the 15-minute step-up window on the stored session.
 		await harness.database
 			.update(session)
 			.set({ secondFactorAt: controlledSignInClock.now() - 16 * 60 * 1000 });
+
+		// The lapse took effect on the real session: /owner-ready now asks to confirm the second factor.
+		const readyLapsed = await harness.auth('/owner-ready');
+		expect(readyLapsed.status).toBe(200);
+		expect(await readyLapsed.text()).toContain('<title>Confirm your changes</title>');
+
+		// Read-only /me and /people stay open.
 		expect((await harness.auth('/me')).status).toBe(200);
 		expect((await harness.auth('/people')).status).toBe(200);
+
+		// Factor mutations are still refused until the person confirms a second factor again.
+		const backupCodesLapsed = await harness.auth('/api/auth/two-factor/generate-backup-codes', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: '{}',
+		});
+		expect(backupCodesLapsed.status).toBe(403);
+		expect(await backupCodesLapsed.json()).toMatchObject({ code: 'SECOND_FACTOR_REQUIRED' });
+
+		const addPasskeyLapsed = await harness.auth('/api/auth/passkey/generate-register-options');
+		expect(addPasskeyLapsed.status).toBe(403);
+		expect(await addPasskeyLapsed.json()).toMatchObject({ code: 'SECOND_FACTOR_REQUIRED' });
 	} finally {
 		await harness.close();
 	}

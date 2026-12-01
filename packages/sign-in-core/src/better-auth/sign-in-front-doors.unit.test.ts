@@ -93,7 +93,7 @@ it('renders a clean escaped HTML error page on GET /api/auth/error instead of 40
 	expect(html).toContain('not-allowed');
 });
 
-it('escapes XSS payloads in GET /api/auth/error?error=...', async () => {
+it('neither injects nor echoes non-slug XSS payloads in GET /api/auth/error?error=...', async () => {
 	const handler = createSignedOutHandler();
 	const response = await handler(
 		new Request(
@@ -104,7 +104,11 @@ it('escapes XSS payloads in GET /api/auth/error?error=...', async () => {
 	expect(response.status).toBe(200);
 	const html = await response.text();
 	expect(html).not.toContain('<script>alert(1)</script>');
-	expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+	expect(html).not.toContain('&lt;script&gt;');
+	expect(html).not.toContain('alert(1)');
+	expect(html).not.toContain('<code');
+	expect(html).toContain('Something went wrong while signing you in.');
+	expect(html).toContain('Back to Sign in');
 });
 
 it('redirects signed-out GET /consent to /sign-in instead of returning 404 JSON', async () => {

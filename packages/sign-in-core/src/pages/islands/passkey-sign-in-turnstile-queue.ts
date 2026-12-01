@@ -1,4 +1,8 @@
 export type TokenRequestId = number;
+/** Why a token request was refused: the script failed or the widget reported an error or
+ * expiry (`verification-unavailable`), or this one execution ran out of time
+ * (`verification-timed-out`), after which the queue moves on and a retry can succeed. */
+export type TokenRefusalReason = 'verification-unavailable' | 'verification-timed-out';
 export interface QueueState {
 	readonly script: 'loading' | 'ready' | 'failed';
 	readonly executing: TokenRequestId | null;
@@ -17,7 +21,7 @@ export type QueueEffect =
 	| {
 			readonly kind: 'reject';
 			readonly id: TokenRequestId;
-			readonly reason: 'verification-unavailable';
+			readonly reason: TokenRefusalReason;
 	  };
 interface QueueTransition {
 	readonly state: QueueState;
@@ -67,7 +71,11 @@ export function turnstileQueueTransition(state: QueueState, event: QueueEvent): 
 		case 'widgetFailed':
 			if (state.executing === null) return { state, effects: [] };
 			return startWaitingRequest(state, [
-				{ kind: 'reject', id: state.executing, reason: 'verification-unavailable' },
+				{
+					kind: 'reject',
+					id: state.executing,
+					reason: event.cause === 'timeout' ? 'verification-timed-out' : 'verification-unavailable',
+				},
 			]);
 		default:
 			return event satisfies never;

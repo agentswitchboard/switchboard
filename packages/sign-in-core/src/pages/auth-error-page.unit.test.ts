@@ -25,7 +25,7 @@ it('renders a friendly HTML error page for not-allowed with a Back to Sign in li
 
 	const page = new DOMParser().parseFromString(await response.text(), 'text/html');
 	expect(page.body.textContent).toContain("Sign-in wasn't allowed");
-	expect(page.querySelector('code')?.textContent).toBe('not-allowed');
+	expect(page.querySelector('[data-error-code] code')?.textContent).toBe('not-allowed');
 	const backLink = page.querySelector('a[href="/sign-in"]');
 	expect(backLink?.textContent).toBe('Back to Sign in');
 });
@@ -98,7 +98,29 @@ it('escapes untrusted error query parameters so no XSS markup is injected', asyn
 	const page = new DOMParser().parseFromString(html, 'text/html');
 	expect(page.querySelectorAll('script')).toHaveLength(0);
 	expect(page.querySelectorAll('img')).toHaveLength(0);
-	expect(page.querySelector('code')?.textContent).toBe(xssPayload);
+	expect(page.querySelector('[data-error-code]')).toBeNull();
+	expect(page.body.textContent).not.toContain('alert(');
+});
+
+async function parsedAuthErrorPage(error: string): Promise<Document> {
+	const response = renderAuthErrorPage({ nonce: mintPageNonce(fixedCrypto), error });
+	return new DOMParser().parseFromString(await response.text(), 'text/html');
+}
+
+it('does not echo attacker-chosen prose as an error code, but still shows slug-shaped codes', async () => {
+	const spoofed = await parsedAuthErrorPage('Call support at +1-555-0100 to restore access');
+	expect(spoofed.querySelector('[data-error-code]')).toBeNull();
+	expect(spoofed.body.textContent).not.toContain('Error code');
+	expect(spoofed.body.textContent).not.toContain('555-0100');
+	expect(spoofed.body.textContent).toContain("Sign-in couldn't be completed");
+
+	const overlong = await parsedAuthErrorPage('a'.repeat(65));
+	expect(overlong.querySelector('[data-error-code]')).toBeNull();
+
+	const unknownSlug = await parsedAuthErrorPage('Provider_Error-42');
+	expect(unknownSlug.querySelector('[data-error-code] code')?.textContent).toBe(
+		'Provider_Error-42',
+	);
 });
 
 it('renders a clean consent page with navigation links for signed-in users', async () => {

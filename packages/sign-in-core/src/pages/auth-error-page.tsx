@@ -22,7 +22,8 @@ interface AuthErrorCopy {
 	readonly commandLineRetry: boolean;
 }
 
-const maxDisplayedErrorCodeLength = 64;
+/** Provider and Better Auth error codes are short slugs; anything else is not echoed as a code. */
+const displayableErrorCodePattern = /^[a-z0-9_-]{1,64}$/i;
 const commandLineLogin = 'codex-router central login';
 
 function describeAuthError(errorCode: string | null): AuthErrorCopy {
@@ -80,11 +81,12 @@ function describeAuthError(errorCode: string | null): AuthErrorCopy {
 	}
 }
 
-function normalizeErrorCode(raw: string | null): string | null {
+/** The `?error=` value is attacker-chosen; only a slug-shaped code is shown, so the trusted
+ * sign-in origin never displays arbitrary text as an "Error code". */
+function displayableErrorCode(raw: string | null): string | null {
 	if (raw === null) return null;
 	const trimmed = raw.trim();
-	if (trimmed.length === 0) return null;
-	return trimmed.slice(0, maxDisplayedErrorCodeLength);
+	return displayableErrorCodePattern.test(trimmed) ? trimmed : null;
 }
 
 /** Friendly HTML error page for Better Auth's `/api/auth/error` redirect target. */
@@ -92,7 +94,7 @@ export function renderAuthErrorPage(props: {
 	readonly nonce: PageNonce;
 	readonly error: string | null;
 }): Response {
-	const errorCode = normalizeErrorCode(props.error);
+	const errorCode = displayableErrorCode(props.error);
 	const copy = describeAuthError(errorCode);
 	const content: React.ReactElement = (
 		<Card className="border-border bg-card shadow-xl">
@@ -102,7 +104,10 @@ export function renderAuthErrorPage(props: {
 			</CardHeader>
 			<CardContent className="flex flex-col gap-3">
 				{errorCode !== null && (
-					<p className="rounded-md border border-border-subtle bg-input px-3 py-2 text-xs text-muted-foreground">
+					<p
+						data-error-code
+						className="rounded-md border border-border-subtle bg-input px-3 py-2 text-xs text-muted-foreground"
+					>
 						Error code: <code className="font-mono break-all text-foreground">{errorCode}</code>
 					</p>
 				)}
