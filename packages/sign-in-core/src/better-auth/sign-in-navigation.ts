@@ -69,8 +69,11 @@ export function hasPendingSignInContinuation(url: URL): boolean {
 }
 
 /** The link on the setup page and direct shell requests use the same facts.
- * Read-only navigation requires an enrolled account (`confirmed` or `confirm`) with an active
- * organization, never an active 15-minute step-up window (mutating actions enforce step-up). */
+ * Showing a signed-in page requires an enrolled account (`confirmed` or `confirm`) with an active
+ * organization, not a recent second factor. Every change those pages offer asks the server for
+ * the 15-minute step-up itself: factor and passkey changes, People invites and removals, Central
+ * changes, and linking another sign-in provider on `/me`, both when it starts and when the
+ * provider returns. */
 export function signedInNavigationMembership(
 	account: SignedInNavigationAccount | null,
 	url: URL,

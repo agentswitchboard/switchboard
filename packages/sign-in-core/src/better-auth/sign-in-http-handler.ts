@@ -51,6 +51,7 @@ import {
 	organizationPeoplePermission,
 	signedInNavigationRoutes,
 } from '#sign-in-core/contracts/sign-in-navigation';
+import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
 import type { StagingVerificationSecret } from '#sign-in-core/contracts/staging-verification-secret';
 import { parseDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import { guardMachineLoginDecisions } from '#sign-in-core/machine-login/fleet-guarded-machine-decisions';
@@ -74,11 +75,13 @@ import {
 	accessTokenReleaseClaimsSchema,
 	type SignInResponseReleasePorts,
 } from '#sign-in-core/response-release/sign-in-response-release';
+import { decideRecentSecondFactor } from '#sign-in-core/second-factors/second-factor-step-up';
 import {
 	isStagingVerificationRequest,
 	stagingVerificationOffering,
 } from '#sign-in-core/staging-verification/staging-verification-request';
 import { readMachineEnrollmentClient } from '#sign-in-core/storage/machine-client-store';
+import { personIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 export type SignInHttpConfiguration = Omit<
 	SignInProviderProps,
@@ -514,6 +517,25 @@ export function createSignInHttpHandler(
 					!(await persons.isPersonSessionActive(current.user.id, current.session.id))
 				)
 					return Response.json({ error: 'not-allowed' }, { status: 403 });
+				// Linking another sign-in provider is a credential change: it needs this session's
+				// recent second factor, as every other change on /me does.
+				const factors = requireStoredValue(
+					await configuration.store.factors.readSession(
+						personIdSchema.parse(current.user.id),
+						uuid7Schema.parse(current.session.id),
+					),
+				);
+				if (
+					factors === null ||
+					decideRecentSecondFactor({
+						now: configuration.platform.clock.now(),
+						confirmation: factors.confirmation,
+					}).kind !== 'confirmed'
+				)
+					return Response.json(
+						{ code: 'SECOND_FACTOR_REQUIRED', message: 'secondFactorRequired' },
+						{ status: 403, headers: { 'cache-control': 'no-store' } },
+					);
 			}
 			const agents = agentRegistrationPorts(configuration.store);
 			const ports: SignInResponseReleasePorts = {

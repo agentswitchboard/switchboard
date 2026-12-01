@@ -57,6 +57,7 @@ import {
 	classifySignInRequest,
 	signInRequestPolicies,
 } from '#sign-in-core/request-limits/request-limit-policy';
+import { decideRecentSecondFactor } from '#sign-in-core/second-factors/second-factor-step-up';
 import type { LiveOwnerSession } from '#sign-in-core/storage/models/person-session-records';
 import type { SignInDatabaseFactory } from '#sign-in-core/storage/models/sign-in-database';
 import { personIdSchema } from '#sign-in-core/storage/models/sign-in-store';
@@ -223,6 +224,22 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 						current === null ||
 						current.user.id !== user.id ||
 						!(await persons.isPersonSessionActive(current.user.id, current.session.id))
+					)
+						return { error: 'not-allowed' };
+					// Checked again on return from the provider: a confirmation that lapsed while the
+					// person was away links nothing and records no intent.
+					const factors = requireStoredValue(
+						await props.store.factors.readSession(
+							personIdSchema.parse(current.user.id),
+							uuid7Schema.parse(current.session.id),
+						),
+					);
+					if (
+						factors === null ||
+						decideRecentSecondFactor({
+							now: props.platform.clock.now(),
+							confirmation: factors.confirmation,
+						}).kind !== 'confirmed'
 					)
 						return { error: 'not-allowed' };
 					const change = {

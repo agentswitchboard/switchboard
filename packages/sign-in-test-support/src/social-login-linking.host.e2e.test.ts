@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
+import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
 
@@ -86,6 +87,17 @@ function expectCallbackRefused(response: Response): void {
 	expect(new URL(response.headers.get('location') ?? 'invalid:').searchParams.has('error')).toBe(
 		true,
 	);
+}
+
+/** Ages the stored confirmation past the 15-minute step-up window; the clock itself is fixed. */
+async function lapseStepUp(harness: Harness): Promise<void> {
+	await harness.database
+		.update(session)
+		.set({ secondFactorAt: controlledSignInClock.now() - 16 * 60 * 1000 });
+}
+
+function loginLinkAudit(harness: Harness): Promise<unknown[]> {
+	return harness.database.select().from(signInAudit).where(eq(signInAudit.kind, 'login-linked'));
 }
 
 describe('explicit redirect login linking with real provider and storage', () => {
@@ -277,6 +289,69 @@ describe('explicit redirect login linking with real provider and storage', () =>
 					.from(signInAudit)
 					.where(eq(signInAudit.kind, 'login-linked')),
 			).toEqual([]);
+		} finally {
+			await harness.close();
+		}
+	});
+
+	it('refuses to start a link once the step-up has lapsed, then links after the person confirms again', async () => {
+		const harness = await startLocalAuthHarness();
+		try {
+			await signIn(harness, 'google');
+			await lapseStepUp(harness);
+			const before = await identitySnapshot(harness);
+			const refused = await harness.auth('/api/auth/link-social', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					provider: 'github',
+					callbackURL: new URL('/me', harness.issuer).toString(),
+				}),
+			});
+			expect(refused.status).toBe(403);
+			expect(refused.headers.get('cache-control')).toBe('no-store');
+			expect(await refused.json()).toEqual({
+				code: 'SECOND_FACTOR_REQUIRED',
+				message: 'secondFactorRequired',
+			});
+			expect(await identitySnapshot(harness)).toEqual(before);
+			expect(await loginLinkAudit(harness)).toEqual([]);
+
+			await harness.totpAuthenticator.ensureConfirmed(ownerEmail, harness.auth);
+			const linked = await finishProviderRedirect(
+				harness,
+				'github',
+				await startProviderRedirect(harness, 'github', true),
+			);
+
+			expect(linked.status).toBe(302);
+			expect(new URL(linked.headers.get('location') ?? 'invalid:').searchParams.has('error')).toBe(
+				false,
+			);
+			const accounts = await harness.database.select().from(account);
+			expect(accounts.map((entry) => entry.providerId).toSorted()).toEqual(['github', 'google']);
+			const audit = z
+				.array(z.looseObject({ phase: z.string() }))
+				.parse(await loginLinkAudit(harness));
+			expect(audit.map((entry) => entry.phase).toSorted()).toEqual(['intent', 'outcome']);
+		} finally {
+			await harness.close();
+		}
+	});
+
+	it('refuses the provider callback when the step-up lapsed while the person was away, linking nothing', async () => {
+		const harness = await startLocalAuthHarness();
+		try {
+			await signIn(harness, 'google');
+			const providerUrl = await startProviderRedirect(harness, 'github', true);
+			await lapseStepUp(harness);
+			const before = await identitySnapshot(harness);
+
+			const refused = await finishProviderRedirect(harness, 'github', providerUrl);
+
+			expectCallbackRefused(refused);
+			expect(await identitySnapshot(harness)).toEqual(before);
+			expect(await loginLinkAudit(harness)).toEqual([]);
 		} finally {
 			await harness.close();
 		}
