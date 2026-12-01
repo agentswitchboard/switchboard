@@ -184,7 +184,8 @@ function RevokeMachineEnrollment(props: {
 	readonly confirmSecondFactor: ConfirmSecondFactor;
 	readonly nextId: () => string;
 	readonly say: (words: string) => void;
-	readonly revoked: () => void;
+	readonly onStarted: () => void;
+	readonly onSettled: (outcome: RevokeMachineEnrollmentOutcome) => void;
 	readonly isMounted: () => boolean;
 }): React.ReactElement {
 	const [revoking, setRevoking] = React.useState(false);
@@ -206,6 +207,7 @@ function RevokeMachineEnrollment(props: {
 		}
 		setInvalid(false);
 		setRevoking(true);
+		props.onStarted();
 		const operationId =
 			unanswered.current?.enrollmentId === enrollmentId.data
 				? unanswered.current.operationId
@@ -225,10 +227,8 @@ function RevokeMachineEnrollment(props: {
 			outcome.kind === 'unavailable' ? { enrollmentId: enrollmentId.data, operationId } : null;
 		props.say(revokeOutcomeWords(outcome));
 		setRevoking(false);
-		if (outcome.kind === 'revoked') {
-			form.reset();
-			props.revoked();
-		}
+		if (outcome.kind === 'revoked') form.reset();
+		props.onSettled(outcome);
 	}
 
 	return (
@@ -308,6 +308,9 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	const operationId = React.useRef(props.operationId);
 	/** Every call waiting on the one shown confirmation; its answer settles them all. */
 	const pendingConfirmations = React.useRef<((confirmed: boolean) => void)[]>([]);
+	/** Defers a workspace-create reload until any overlapping machine revoke settles on Central. */
+	const revokesInFlight = React.useRef(0);
+	const reloadAfterRevoke = React.useRef(false);
 	const mounted = React.useRef(true);
 
 	const confirmSecondFactor = React.useCallback(
@@ -389,7 +392,30 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 			operationId.current = ports.nextId();
 		say(createOutcomeWords(outcome));
 		renderCreating(false);
-		if (outcome.kind === 'created') ports.reload();
+		if (outcome.kind === 'created') {
+			if (revokesInFlight.current > 0) reloadAfterRevoke.current = true;
+			else ports.reload();
+		}
+	}
+
+	function handleRevokeStarted(): void {
+		revokesInFlight.current += 1;
+	}
+
+	function handleRevokeSettled(outcome: RevokeMachineEnrollmentOutcome): void {
+		revokesInFlight.current = Math.max(0, revokesInFlight.current - 1);
+		if (revokesInFlight.current === 0 && reloadAfterRevoke.current) {
+			reloadAfterRevoke.current = false;
+			if (outcome.kind === 'revoked') {
+				ports.reload();
+				return;
+			}
+			// Keep a non-revoked error/status message visible while refreshing the new workspace.
+			void fetchOverview().then((read): void => showOverview(read, true));
+			return;
+		}
+		if (outcome.kind === 'revoked')
+			void fetchOverview().then((read): void => showOverview(read, true));
 	}
 
 	const records = overview.kind === 'loaded' ? overview.records : [];
@@ -494,9 +520,8 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 					confirmSecondFactor={confirmSecondFactor}
 					nextId={ports.nextId}
 					say={say}
-					revoked={(): void => {
-						void fetchOverview().then((read): void => showOverview(read, true));
-					}}
+					onStarted={handleRevokeStarted}
+					onSettled={handleRevokeSettled}
 					isMounted={(): boolean => mounted.current}
 				/>
 				<section aria-labelledby="change-records-heading" className="min-w-0">

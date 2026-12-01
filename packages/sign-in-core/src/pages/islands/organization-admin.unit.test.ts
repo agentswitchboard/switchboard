@@ -80,6 +80,8 @@ function scriptedCentral(props: {
 	readonly confirmPasskey?: () => Promise<boolean>;
 	/** Central's replies wait for this, so a test can look at the page mid-load. */
 	readonly repliesHeld?: Promise<void>;
+	/** Holds a specific sent call's reply so a test can observe in-flight overlap ordering. */
+	readonly holdReply?: (call: SentCall) => Promise<void> | undefined;
 }): ScriptedCentral {
 	const sent: SentCall[] = [];
 	const linksClosed: number[] = [];
@@ -94,7 +96,7 @@ function scriptedCentral(props: {
 			linksOpened += 1;
 			const link = linksOpened;
 			let open = true;
-			const replies: PersonLinkSocketEvent[] = [];
+			const replies: { readonly call: SentCall; readonly event: PersonLinkSocketEvent }[] = [];
 			return {
 				kind: 'open',
 				isOpen: (): boolean => open,
@@ -114,30 +116,36 @@ function scriptedCentral(props: {
 						const reply = props.reply(call);
 						if (reply.kind === 'close') {
 							open = false;
-							replies.push({ kind: 'closed', code: reply.code });
+							replies.push({ call, event: { kind: 'closed', code: reply.code } });
 							return;
 						}
 						replies.push({
-							kind: 'text',
-							text: JSON.stringify({
-								kind: 'centralCallReply',
-								correlationId: frame.correlationId,
-								result:
-									reply.kind === 'answer'
-										? {
-												kind: 'answered',
-												reply: {
-													call: frame.request.call,
-													envelope: { target: frame.request.envelope.target, body: reply.body },
-												},
-											}
-										: { kind: 'refused', reason: reply.reason },
-							}),
+							call,
+							event: {
+								kind: 'text',
+								text: JSON.stringify({
+									kind: 'centralCallReply',
+									correlationId: frame.correlationId,
+									result:
+										reply.kind === 'answer'
+											? {
+													kind: 'answered',
+													reply: {
+														call: frame.request.call,
+														envelope: { target: frame.request.envelope.target, body: reply.body },
+													},
+												}
+											: { kind: 'refused', reason: reply.reason },
+								}),
+							},
 						});
 					},
 					next: async (): Promise<PersonLinkSocketEvent> => {
 						await props.repliesHeld;
-						return replies.shift() ?? { kind: 'closed', code: 1006 };
+						const next = replies.shift();
+						if (next === undefined) return { kind: 'closed', code: 1006 };
+						await props.holdReply?.(next.call);
+						return next.event;
 					},
 				},
 			};
@@ -1155,4 +1163,99 @@ it('confirming once for an overlapping create and revoke retries both on a new l
 	expect(revokes(central)[1]?.body).toEqual(revokes(central)[0]?.body);
 	expect(createButton().disabled).toBe(false);
 	expect(revokeButton().disabled).toBe(false);
+});
+
+it('defers the workspace-create reload until a delayed overlapping machine revoke settles as revoked', async () => {
+	// Arrange
+	const revokeReply = Promise.withResolvers<void>();
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply => {
+			if (
+				sent.call !== 'createOrganizationWorkspace' &&
+				sent.call !== 'revokeOrganizationMachineEnrollment'
+			)
+				return overviewDefaultReply(sent);
+			if (sent.link === 1) return { kind: 'answer', body: secondFactorRequired };
+			return sent.call === 'createOrganizationWorkspace'
+				? {
+						kind: 'answer',
+						body: { result: 'created', workspace: workspace(firstOperationId, 'alpha') },
+					}
+				: { kind: 'answer', body: { result: 'revoked' } };
+		},
+		holdReply: (call) =>
+			call.link > 1 && call.call === 'revokeOrganizationMachineEnrollment'
+				? revokeReply.promise
+				: undefined,
+	});
+	await overlapCreateAndRevoke(central);
+
+	// Act: confirm once; create succeeds while revoke is still waiting on Central
+	await submitStepUp('step-up-app', '123456');
+	await until(
+		'create settled while revoke stayed in flight',
+		() => !createButton().disabled && revokes(central).length === 2,
+	);
+	await settleReplies();
+
+	// Assert: no reload yet and link 2 remains open while revoke waits
+	expect(central.reloads()).toBe(0);
+	expect(central.linksClosed).not.toContain(2);
+	expect(revokeButton().disabled).toBe(true);
+
+	// Act: release the held revoke reply
+	await React.act(async (): Promise<void> => {
+		revokeReply.resolve();
+		await Promise.resolve();
+	});
+	await until('revoke settled and deferred reload ran', () => central.reloads() === 1);
+	await settleReplies();
+
+	// Assert: revoke outcome surfaced and both controls settled before reload
+	expect(status()).toBe('Machine enrollment revoked.');
+	expect(revokeButton().disabled).toBe(false);
+	expect(central.reloads()).toBe(1);
+});
+
+it('keeps a non-revoked overlapping machine outcome visible instead of wiping it with a create reload', async () => {
+	// Arrange
+	const revokeReply = Promise.withResolvers<void>();
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply => {
+			if (
+				sent.call !== 'createOrganizationWorkspace' &&
+				sent.call !== 'revokeOrganizationMachineEnrollment'
+			)
+				return overviewDefaultReply(sent);
+			if (sent.link === 1) return { kind: 'answer', body: secondFactorRequired };
+			return sent.call === 'createOrganizationWorkspace'
+				? {
+						kind: 'answer',
+						body: { result: 'created', workspace: workspace(firstOperationId, 'alpha') },
+					}
+				: { kind: 'answer', body: { result: 'notFound' } };
+		},
+		holdReply: (call) =>
+			call.link > 1 && call.call === 'revokeOrganizationMachineEnrollment'
+				? revokeReply.promise
+				: undefined,
+	});
+	await overlapCreateAndRevoke(central);
+
+	// Act
+	await submitStepUp('step-up-app', '123456');
+	await until(
+		'create settled while revoke stayed in flight',
+		() => !createButton().disabled && revokes(central).length === 2,
+	);
+	await React.act(async (): Promise<void> => {
+		revokeReply.resolve();
+		await Promise.resolve();
+	});
+	await until('revoke settled', () => !revokeButton().disabled);
+	await settleReplies();
+
+	// Assert: revoke refusal/notFound stays on screen and overview rereads in place without reloading
+	expect(status()).toBe('No active enrollment matched that ID.');
+	expect(central.reloads()).toBe(0);
 });
