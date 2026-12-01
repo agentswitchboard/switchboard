@@ -42,7 +42,10 @@ function refusingClient(refusal: Error): AuthClient {
 	return client as unknown as AuthClient;
 }
 
-function renderStep(authClient: AuthClient): ReactElement {
+function renderStep(
+	authClient: AuthClient,
+	passkey?: { readonly onConfirmed: () => void; readonly onConfirmPasskey: () => Promise<boolean> },
+): ReactElement {
 	return createElement(
 		AuthProvider,
 		{
@@ -53,7 +56,11 @@ function renderStep(authClient: AuthClient): ReactElement {
 				createElement('a', { href: props.href }, props.children),
 			plugins: [twoFactorPlugin({ allowPasswordless: true })],
 		},
-		createElement(ConfirmSecondFactorStep, { onConfirmed: () => undefined, labels }),
+		createElement(ConfirmSecondFactorStep, {
+			onConfirmed: passkey?.onConfirmed ?? ((): void => undefined),
+			labels,
+			...(passkey === undefined ? {} : { onConfirmPasskey: passkey.onConfirmPasskey }),
+		}),
 		createElement(Toaster),
 	);
 }
@@ -77,6 +84,8 @@ beforeEach(() => {
 			disconnect(): void {}
 		},
 	);
+	// input-otp probes the caret position after focus; jsdom has no layout to answer with.
+	document.elementFromPoint = (): Element | null => null;
 	vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(() => {
@@ -120,4 +129,76 @@ it('shows any other refusal the same way, in its own words', async () => {
 			(node) => node.textContent,
 		),
 	).toEqual(['Too many requests. Try again later.']);
+});
+
+/** While pending, the spinner's own label joins the button's accessible name. */
+const passkeyName = { name: /Confirm with passkey$/ } as const;
+const passkeyFailure = "Passkey confirmation didn't complete. Try again, or use a code instead.";
+const unusedClient = (): AuthClient => refusingClient(betterAuthRefusal(401, 'UNUSED', 'unused'));
+
+it('offers no passkey button when the page gives no passkey confirmation', () => {
+	// Arrange / Act
+	render(renderStep(unusedClient()));
+
+	// Assert
+	expect(screen.queryByRole('button', passkeyName)).toBeNull();
+});
+
+it('confirms with a passkey once the page reports it accepted', async () => {
+	// Arrange
+	const onConfirmed = vi.fn();
+	render(renderStep(unusedClient(), { onConfirmed, onConfirmPasskey: async () => true }));
+
+	// Act
+	fireEvent.click(screen.getByRole('button', passkeyName));
+
+	// Assert
+	await waitFor(() => expect(onConfirmed).toHaveBeenCalledTimes(1));
+	expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+it.each([
+	{ ending: 'reports not confirmed', confirm: async (): Promise<boolean> => false },
+	{
+		ending: 'rejects',
+		confirm: async (): Promise<boolean> => {
+			throw new Error('authenticator gone');
+		},
+	},
+])('shows an inline error and does not confirm when the passkey $ending', async ({ confirm }) => {
+	// Arrange
+	const onConfirmed = vi.fn();
+	render(renderStep(unusedClient(), { onConfirmed, onConfirmPasskey: confirm }));
+
+	// Act
+	fireEvent.click(screen.getByRole('button', passkeyName));
+
+	// Assert
+	await waitFor(() =>
+		expect(document.querySelector('[role="alert"]')?.textContent).toBe(passkeyFailure),
+	);
+	expect(onConfirmed).not.toHaveBeenCalled();
+	expect(screen.getByRole('button', passkeyName)).toHaveProperty('disabled', false);
+});
+
+it('disables the passkey button and the code controls while the passkey confirms', async () => {
+	// Arrange
+	const pending = Promise.withResolvers<boolean>();
+	const onConfirmed = vi.fn();
+	render(renderStep(unusedClient(), { onConfirmed, onConfirmPasskey: () => pending.promise }));
+
+	// Act
+	fireEvent.click(screen.getByRole('button', passkeyName));
+
+	// Assert
+	await waitFor(() =>
+		expect(screen.getByRole('button', passkeyName)).toHaveProperty('disabled', true),
+	);
+	expect(screen.getByRole('button', { name: labels.useRecoveryCode })).toHaveProperty(
+		'disabled',
+		true,
+	);
+	expect(screen.getByRole('button', { name: /Confirm$/ })).toHaveProperty('disabled', true);
+	pending.resolve(true);
+	await waitFor(() => expect(onConfirmed).toHaveBeenCalledTimes(1));
 });

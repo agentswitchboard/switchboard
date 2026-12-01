@@ -1,4 +1,9 @@
 // @vitest-environment jsdom
+import { AuthProvider, passkeyPlugin, twoFactorPlugin } from '@agent-collaboration/auth-ui';
+import { passkeyClient } from '@better-auth/passkey/client';
+import { QueryClient } from '@tanstack/react-query';
+import { twoFactorClient } from 'better-auth/client/plugins';
+import { createAuthClient } from 'better-auth/react';
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -365,5 +370,110 @@ it('lists nothing in the server fallback, which shows the workspaces loading', a
 
 	// Assert
 	expect(pageText()).toContain('Loading workspaces…');
+	expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
 	expect(button('device-approve').disabled).toBe(true);
+});
+
+it('when the decision needs a recent factor, a confirmed passkey resubmits the same decision', async () => {
+	// Arrange: the factor prompt is Better Auth UI's, so it renders under the page's provider.
+	vi.stubGlobal('matchMedia', (query: string): MediaQueryList => ({
+		matches: false,
+		media: query,
+		onchange: null,
+		addListener: (): void => {},
+		removeListener: (): void => {},
+		addEventListener: (): void => {},
+		removeEventListener: (): void => {},
+		dispatchEvent: (): boolean => true,
+	}));
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe(): void {}
+			unobserve(): void {}
+			disconnect(): void {}
+		},
+	);
+	// input-otp probes the caret position after focus; jsdom has no layout to answer with.
+	document.elementFromPoint = (): Element | null => null;
+	const central = scriptedCentral({
+		reply: () => ({ kind: 'answer', body: { workspaces: [], next: null } }),
+	});
+	const approvals: unknown[] = [];
+	vi.stubGlobal(
+		'fetch',
+		async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = input instanceof Request ? input.url : String(input);
+			if (!url.endsWith('/api/auth/machine-login/approve')) return Response.json(null);
+			approvals.push(typeof init?.body === 'string' ? JSON.parse(init.body) : null);
+			return approvals.length === 1
+				? Response.json(
+						{
+							error: 'access_denied',
+							reason: { kind: 'secondFactorRequired', withinSeconds: 900 },
+						},
+						{ status: 403 },
+					)
+				: Response.json({
+						enrollmentId: '019a3dce-2000-7000-8000-0000000000e1',
+						label: 'build-mac',
+						allowedWorkspaces: [],
+					});
+		},
+	);
+	let passkeyConfirmations = 0;
+	const mode: DeviceApprovalMode = {
+		kind: 'interactive',
+		personLink: central.ports,
+		onSessionEnded: (): void => {},
+		confirmPasskey: async (): Promise<boolean> => {
+			passkeyConfirmations += 1;
+			return true;
+		},
+	};
+	await React.act(async (): Promise<void> => {
+		root.render(
+			React.createElement(
+				AuthProvider,
+				{
+					authClient: createAuthClient({ plugins: [twoFactorClient(), passkeyClient()] }),
+					queryClient: new QueryClient(),
+					navigate: (): void => {},
+					Link: (props: { readonly href: string; readonly children?: React.ReactNode }) =>
+						React.createElement('a', { href: props.href }, props.children),
+					plugins: [
+						twoFactorPlugin({ allowPasswordless: true }),
+						passkeyPlugin({ autoFill: false }),
+					],
+				},
+				React.createElement(DeviceApproval, { state: reviewState, mode }),
+			),
+		);
+	});
+	await until('the listing settles', () =>
+		pageText().includes('This organization has no active workspaces.'),
+	);
+
+	// Act
+	await React.act(async (): Promise<void> => {
+		button('device-approve').click();
+	});
+	await until('the factor is asked for', () =>
+		Array.from(document.querySelectorAll('button')).some(
+			(candidate) => candidate.textContent === 'Confirm with passkey',
+		),
+	);
+	await React.act(async (): Promise<void> => {
+		Array.from(document.querySelectorAll('button'))
+			.find((candidate) => candidate.textContent === 'Confirm with passkey')
+			?.click();
+	});
+	await until('the approval is shown', () => pageText().includes('Machine approved'));
+
+	// Assert
+	expect(passkeyConfirmations).toBe(1);
+	expect(approvals).toEqual([
+		{ userCode: 'ABCDEFGH', allowedWorkspaces: [] },
+		{ userCode: 'ABCDEFGH', allowedWorkspaces: [] },
+	]);
 });

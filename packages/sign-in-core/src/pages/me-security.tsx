@@ -14,6 +14,8 @@ import { FactorManagementCards } from '#sign-in-core/pages/factor-management-car
 
 export function MeSecurity(props: {
 	readonly passkeys: React.ReactNode;
+	/** Below the factor cards, so nothing it loads can move them. */
+	readonly linkedAccounts?: React.ReactNode;
 	readonly signOut: React.ReactNode;
 }): React.ReactElement {
 	return (
@@ -23,6 +25,7 @@ export function MeSecurity(props: {
 			</h2>
 			{props.passkeys}
 			<FactorManagementCards resume={null} />
+			{props.linkedAccounts}
 			{props.signOut}
 		</section>
 	);

@@ -34,6 +34,8 @@ export interface PersonLinkCallPorts {
 export interface OrganizationAdminPorts extends PersonLinkCallPorts {
 	/** Sign-in's own app-code or recovery-code confirmation; true once it was accepted. */
 	readonly verifySecondFactor: (factor: SecondFactorCode) => Promise<boolean>;
+	/** Sign-in's passkey confirmation, where the browser offers one; true once it was accepted. */
+	readonly confirmPasskey?: () => Promise<boolean>;
 	readonly reload: () => void;
 }
 
@@ -258,6 +260,54 @@ export async function loadOrganizationAdminOverview(props: {
 	});
 	if (listed.kind !== 'listed') return listed;
 	return { kind: 'loaded', records: read.answer.records, workspaces: listed.workspaces };
+}
+
+export type RevokeMachineEnrollmentOutcome =
+	| { readonly kind: 'revoked' }
+	/** No enrollment with that ID in this organization. */
+	| { readonly kind: 'not-found' }
+	| { readonly kind: 'already-ended' }
+	| { readonly kind: 'refused'; readonly reason: string }
+	| { readonly kind: 'not-confirmed' }
+	/** No answer: the same revoke, with the same operation ID, is safe to repeat. */
+	| { readonly kind: 'unavailable' };
+
+/**
+ * One revoke. On `secondFactorRequired` the link confirms and retries once on a new link, as for
+ * a create; a second `secondFactorRequired` is reported as a refusal.
+ */
+export async function revokeOrganizationMachineEnrollment(props: {
+	readonly link: OrganizationAdminLink;
+	readonly confirmSecondFactor: ConfirmSecondFactor;
+	readonly body: PersonLinkCallBody<'revokeOrganizationMachineEnrollment'>;
+}): Promise<RevokeMachineEnrollmentOutcome> {
+	const revoked = await props.link.call(
+		{ call: 'revokeOrganizationMachineEnrollment', body: props.body },
+		props.confirmSecondFactor,
+	);
+	switch (revoked.kind) {
+		case 'not-confirmed':
+		case 'unavailable':
+			return revoked;
+		case 'link-refused':
+			return { kind: 'refused', reason: revoked.reason.kind };
+		case 'answered':
+			break;
+		default:
+			return revoked satisfies never;
+	}
+	switch (revoked.answer.result) {
+		case 'revoked':
+			return { kind: 'revoked' };
+		case 'notFound':
+			return { kind: 'not-found' };
+		case 'alreadyEnded':
+			return { kind: 'already-ended' };
+		case 'refused':
+			return { kind: 'refused', reason: revoked.answer.reason.kind };
+		default:
+			return revoked.answer satisfies never;
+	}
 }
 
 export type CreateWorkspaceOutcome =

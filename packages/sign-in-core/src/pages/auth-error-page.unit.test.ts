@@ -30,6 +30,61 @@ it('renders a friendly HTML error page for not-allowed with a Back to Sign in li
 	expect(backLink?.textContent).toBe('Back to Sign in');
 });
 
+async function nextSteps(error: string | null): Promise<{
+	readonly heading: string;
+	readonly steps: readonly string[];
+	readonly commands: readonly string[];
+}> {
+	const response = renderAuthErrorPage({ nonce: mintPageNonce(fixedCrypto), error });
+	const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+	const list = page.querySelector('ul[aria-label="What to do next"]');
+	return {
+		heading: page.querySelector('[data-slot="card-title"]')?.textContent ?? '',
+		steps: Array.from(list?.querySelectorAll('li') ?? [], (step) => step.textContent ?? ''),
+		commands: Array.from(list?.querySelectorAll('code') ?? [], (code) => code.textContent ?? ''),
+	};
+}
+
+it.each(['state_mismatch', 'state_not_found', 'invalid_code'])(
+	'explains an expired or cross-session link for %s and tells browser and command-line users how to start over',
+	async (error) => {
+		// Act
+		const { heading, steps, commands } = await nextSteps(error);
+
+		// Assert
+		expect(heading).toBe('Sign-in link expired');
+		expect(steps[0]).toBe('Start again from the sign-in page in this browser.');
+		expect(steps[1]).toContain('Signing in from the command line?');
+		expect(commands).toEqual(['codex-router central login']);
+	},
+);
+
+it('for account_not_linked, says to sign in with the first provider then link under Me → Linked accounts', async () => {
+	// Act
+	const { heading, steps, commands } = await nextSteps('account_not_linked');
+
+	// Assert
+	expect(heading).toBe("This login method isn't linked");
+	expect(steps).toEqual([
+		'Sign in with the provider you used first.',
+		'Then link this provider under Me → Linked accounts, and it will work next time.',
+	]);
+	expect(commands).toEqual([]);
+});
+
+it.each(['not-allowed', 'access_denied', 'signup_disabled'])(
+	'for %s, keeps the invited-account guidance and adds the command-line retry',
+	async (error) => {
+		// Act
+		const { heading, steps, commands } = await nextSteps(error);
+
+		// Assert
+		expect(heading).toBe("Sign-in wasn't allowed");
+		expect(steps[0]).toContain('the account your invitation was sent to');
+		expect(commands).toEqual(['codex-router central login']);
+	},
+);
+
 it('escapes untrusted error query parameters so no XSS markup is injected', async () => {
 	const xssPayload = '<script>alert(1)</script><img src=x onerror=alert(2)>';
 	const response = renderAuthErrorPage({

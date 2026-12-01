@@ -11,6 +11,47 @@ interface OrganizationChoiceBrowser {
 	readonly showRefusal?: () => void;
 }
 
+const organizationSwitchRefusedKey = 'switchboard:org-switch-refused';
+export const organizationSwitchRefusedWords = "That organization isn't available";
+
+/** The tab's session storage, or null where the browser restricts it. */
+export function browserSessionStorage(): Pick<
+	Storage,
+	'getItem' | 'setItem' | 'removeItem'
+> | null {
+	try {
+		return window.sessionStorage;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Remembers a refused switch across the reload every switch ends in, so the next page can say
+ * so. Restricted storage only loses the notice; the switch itself is unaffected.
+ */
+export function rememberOrganizationSwitchRefusal(storage: Pick<Storage, 'setItem'> | null): void {
+	try {
+		storage?.setItem(organizationSwitchRefusedKey, '1');
+	} catch {
+		// Storage full or blocked: the reload still shows the authoritative state.
+	}
+}
+
+/** Reads and clears the remembered refusal: true at most once per refusal. */
+export function takeOrganizationSwitchRefusal(
+	storage: Pick<Storage, 'getItem' | 'removeItem'> | null,
+): boolean {
+	if (storage === null) return false;
+	try {
+		const refused = storage.getItem(organizationSwitchRefusedKey) !== null;
+		storage.removeItem(organizationSwitchRefusedKey);
+		return refused;
+	} catch {
+		return false;
+	}
+}
+
 /** A switch's response cannot establish the stored choice. Every ending reads it back. */
 export async function switchPersonOrganization(
 	organizationId: string,
@@ -39,6 +80,12 @@ export function PersonOrganizationChoice(
 ): React.ReactElement {
 	const [pending, setPending] = React.useState(false);
 	const pendingReference = React.useRef(false);
+	React.useEffect(() => {
+		if (!takeOrganizationSwitchRefusal(browserSessionStorage())) return;
+		// The chooser's status line is the server page's own, outside this island.
+		const status = document.getElementById('status');
+		if (status !== null) status.textContent = organizationSwitchRefusedWords;
+	}, []);
 	function submit(event: React.FormEvent<HTMLFormElement>): void {
 		event.preventDefault();
 		if (pendingReference.current) return;
@@ -49,10 +96,7 @@ export function PersonOrganizationChoice(
 		void switchPersonOrganization(submitter.value, {
 			setActive: setActivePersonOrganization,
 			replace: (): void => location.replace(location.href),
-			showRefusal: (): void => {
-				const status = document.getElementById('status');
-				if (status !== null) status.textContent = "That organization isn't available";
-			},
+			showRefusal: (): void => rememberOrganizationSwitchRefusal(browserSessionStorage()),
 		});
 	}
 	return <OrganizationChooserCard {...props} pending={pending} onSubmit={submit} />;

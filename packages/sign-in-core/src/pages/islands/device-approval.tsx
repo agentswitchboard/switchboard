@@ -15,6 +15,7 @@ import {
 	Field,
 	FieldLabel,
 	Input,
+	Skeleton,
 } from '@agent-collaboration/tool-access-ui/server';
 import { Checkbox } from '@agent-collaboration/tool-access-ui/ui/checkbox';
 import {
@@ -66,6 +67,8 @@ export type DeviceApprovalMode =
 			/** The person's own link to central, which lists the workspaces to pick from. */
 			readonly personLink: PersonLinkCallPorts;
 			readonly onSessionEnded: (path: string) => void;
+			/** Sign-in's passkey confirmation, offered when the decision needs a recent factor. */
+			readonly confirmPasskey?: () => Promise<boolean>;
 	  };
 
 type ReviewState = Extract<DeviceApprovalPageState, { kind: 'review' | 'recovering' }>;
@@ -241,7 +244,8 @@ function ReviewDeviceApproval(props: {
 						}}
 					/>
 				);
-			case 'confirm-again':
+			case 'confirm-again': {
+				const confirmPasskey = mode.kind === 'interactive' ? mode.confirmPasskey : undefined;
 				return (
 					<Card data-device-page-state="confirm-again">
 						<CardHeader>
@@ -263,10 +267,12 @@ function ReviewDeviceApproval(props: {
 								onConfirmed={() => {
 									void submit(decision);
 								}}
+								{...(confirmPasskey === undefined ? {} : { onConfirmPasskey: confirmPasskey })}
 							/>
 						</CardContent>
 					</Card>
 				);
+			}
 			case 'signed-out':
 				return (
 					<Card>
@@ -310,7 +316,7 @@ function ReviewDeviceApproval(props: {
 						Retry approval with the original workspace selection.
 					</p>
 				) : choices.kind === 'loading' ? (
-					<p className="text-sm text-muted-foreground">Loading workspaces…</p>
+					<WorkspaceChoicesPlaceholder />
 				) : choices.kind === 'unavailable' ? (
 					<Alert variant="destructive">
 						<AlertDescription>
@@ -382,6 +388,28 @@ function ReviewDeviceApproval(props: {
 				</Button>
 			</CardFooter>
 		</Card>
+	);
+}
+
+/** The workspace list's own shape, held while the person link lists the workspaces. */
+function WorkspaceChoicesPlaceholder(): ReactElement {
+	return (
+		<div aria-busy="true" className="flex flex-col gap-2">
+			<p className="mb-2 text-xs font-medium text-muted-foreground">
+				Workspaces this machine can use
+			</p>
+			<span className="sr-only">Loading workspaces…</span>
+			{[0, 1].map((row) => (
+				<div
+					key={row}
+					aria-hidden="true"
+					className="flex items-center gap-2 rounded-md border border-border-subtle bg-input px-3.5 py-2.5"
+				>
+					<Skeleton className="size-4 rounded-sm" />
+					<Skeleton className="h-4 w-1/3" />
+				</div>
+			))}
+		</div>
 	);
 }
 

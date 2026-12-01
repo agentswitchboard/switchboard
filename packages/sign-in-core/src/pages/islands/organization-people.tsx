@@ -34,6 +34,15 @@ import {
 	type OrganizationPeopleListRequest,
 	type OrganizationPersonLookupRequest,
 } from '#sign-in-core/contracts/organization-membership';
+import {
+	InvitePerson,
+	RemoveMemberControl,
+	peopleChangeEndingWords,
+	usePeopleChangeStepUp,
+	type MemberRemoval,
+	type OrganizationPeopleManagement,
+	type PeopleChangeEnding,
+} from '#sign-in-core/pages/islands/organization-people-management';
 import { createRequestLifecycle } from '#sign-in-core/pages/islands/request-lifecycle-transitions';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
@@ -61,6 +70,8 @@ type LookupEvent = z.infer<typeof lookupLifecycle.eventSchema>;
 export interface OrganizationPeopleTransport {
 	readonly list: (request: OrganizationPeopleListRequest) => Promise<unknown>;
 	readonly lookup: (request: OrganizationPersonLookupRequest) => Promise<unknown>;
+	/** Inviting and removing people; without it the page only reads. */
+	readonly management?: OrganizationPeopleManagement;
 }
 
 function lookupMessage(state: LookupState): string {
@@ -95,13 +106,24 @@ function lookupMessage(state: LookupState): string {
 	}
 }
 
+/** Placeholder rows shaped like loaded ones, so the table keeps its height when they arrive. */
 function LoadingRows(): React.ReactElement {
 	return (
-		<TableRow>
-			<TableCell colSpan={3}>
-				<Skeleton aria-label="Loading people" className="h-12 w-full" />
-			</TableCell>
-		</TableRow>
+		<>
+			{[0, 1, 2].map((row) => (
+				<TableRow
+					key={row}
+					aria-busy="true"
+					{...(row === 0 ? { 'aria-label': 'Loading people' } : {})}
+				>
+					{[0, 1, 2].map((column) => (
+						<TableCell key={column} className="h-11">
+							<Skeleton className="h-4 w-3/4" />
+						</TableCell>
+					))}
+				</TableRow>
+			))}
+		</>
 	);
 }
 
@@ -166,6 +188,13 @@ function OrganizationPeopleContent(props: {
 	const listReference = React.useRef<ListState>(list);
 	const lookupReference = React.useRef<LookupState>(lookup);
 	const [email, setEmail] = React.useState('');
+	const { management } = props.transport;
+	const { runChange, stepUp } = usePeopleChangeStepUp(management);
+	const [removal, setRemoval] = React.useState<MemberRemoval>({ kind: 'idle' });
+	const [removed, setRemoved] = React.useState<{
+		readonly ending: PeopleChangeEnding;
+		readonly words: string;
+	} | null>(null);
 	const recordDecision = useCommittedPeopleReplyDecisions();
 	const applyList = React.useCallback(
 		(event: ListEvent): ListState | null => {
@@ -267,6 +296,39 @@ function OrganizationPeopleContent(props: {
 		applyLookup({ kind: 'edited' });
 		submitLookup(nextEmail);
 	}
+	/** Rereads the page shown, after a change that may have added or removed someone. */
+	function rereadPage(): void {
+		const shown = listReference.current;
+		const shownOffset =
+			shown.kind === 'pending'
+				? shown.request.offset
+				: shown.kind === 'answered' && shown.reply.kind === 'available'
+					? shown.reply.offset
+					: 0;
+		navigate(shownOffset, null);
+	}
+	async function removeMember(memberEmail: string): Promise<void> {
+		if (management === undefined || removal.kind === 'removing') return;
+		setRemoval({ kind: 'removing', email: memberEmail });
+		setRemoved(null);
+		const ending = await runChange(() =>
+			management.removeMember({
+				organizationId: props.organizationId,
+				memberIdOrEmail: memberEmail,
+			}),
+		);
+		if (!mounted.current) return;
+		setRemoval({ kind: 'idle' });
+		setRemoved({ ending, words: peopleChangeEndingWords(ending, `${memberEmail} was removed.`) });
+		if (ending.kind === 'done') rereadPage();
+	}
+	const mounted = React.useRef(true);
+	React.useEffect(() => {
+		mounted.current = true;
+		return (): void => {
+			mounted.current = false;
+		};
+	}, []);
 	React.useEffect(() => {
 		void readList(listReference.current);
 	}, [readList]);
@@ -300,6 +362,15 @@ function OrganizationPeopleContent(props: {
 				<CardDescription className="break-words">{props.organizationName}</CardDescription>
 			</CardHeader>
 			<CardContent className="flex min-w-0 flex-col gap-6">
+				{stepUp}
+				{management !== undefined && (
+					<InvitePerson
+						organizationId={props.organizationId}
+						management={management}
+						runChange={runChange}
+						invited={rereadPage}
+					/>
+				)}
 				<section aria-labelledby="members-heading" className="min-w-0">
 					<h2 id="members-heading" className="mb-3 text-sm font-medium">
 						Members{page === null ? '' : ` (${page.memberTotal})`}
@@ -358,15 +429,39 @@ function OrganizationPeopleContent(props: {
 											</Button>
 										</TableCell>
 										<TableCell>
-											<Badge variant="secondary">
-												{member.role === 'owner' ? 'Owner' : 'Member'}
-											</Badge>
+											<div className="flex items-center justify-between gap-2">
+												<Badge variant="secondary">
+													{member.role === 'owner' ? 'Owner' : 'Member'}
+												</Badge>
+												{management !== undefined && member.role === 'member' && (
+													<RemoveMemberControl
+														email={member.email}
+														removal={removal}
+														ask={(): void =>
+															setRemoval({ kind: 'confirming', email: member.email })
+														}
+														keep={(): void => setRemoval({ kind: 'idle' })}
+														remove={(): void => {
+															void removeMember(member.email);
+														}}
+													/>
+												)}
+											</div>
 										</TableCell>
 									</TableRow>
 								))
 							)}
 						</TableBody>
 					</Table>
+					{removed !== null && (
+						<p
+							id="remove-member-status"
+							role={removed.ending.kind === 'done' ? 'status' : 'alert'}
+							className={`mt-3 text-sm ${removed.ending.kind === 'done' ? 'text-positive' : 'text-destructive'}`}
+						>
+							{removed.words}
+						</p>
+					)}
 					<div className="mt-3 flex flex-wrap items-center justify-between gap-2">
 						<Button
 							type="button"
