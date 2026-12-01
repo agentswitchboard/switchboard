@@ -33,7 +33,7 @@ export {
 const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 	{
 		method: 'GET',
-		paths: ['/sign-in', '/owner-ready', '/organization-admin'],
+		paths: ['/', '/sign-in', '/owner-ready', '/organization-admin', '/api/auth/error', '/consent'],
 		exposure: ['signed-out', 'member', 'owner'],
 		requestParts: ['query'],
 		documentedAnswers: [200, 303, 429],
@@ -480,7 +480,6 @@ const blockedProviderGroups: readonly {
 			'/api/auth/organization/list-members',
 			'/api/auth/organization/get-active-member-role',
 			'/api/auth/ok',
-			'/api/auth/error',
 		],
 	},
 	{

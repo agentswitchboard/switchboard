@@ -18,7 +18,11 @@ export const switchboardSignOutPath = '/api/auth/switchboard/sign-out';
 export const signOutFailureMessage = "Couldn't sign you out; try again";
 
 export const signedInNavigationStateSchema = z.strictObject({
-	page: z.union([signedInNavigationPathSchema, z.literal('/device')]),
+	page: z.union([
+		signedInNavigationPathSchema,
+		z.literal('/device'),
+		z.literal('/organization-admin'),
+	]),
 	destinations: z.array(signedInNavigationPathSchema).readonly(),
 	activeOrganization: organizationChoiceSchema,
 	choices: z.array(organizationChoiceSchema).readonly(),

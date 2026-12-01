@@ -42,6 +42,9 @@ export interface OwnerPageProps {
 	readonly createOrganization?: boolean;
 	readonly noOrganization?: boolean;
 	readonly showNavigationLink?: boolean;
+	readonly showOrganizationAdmin?: boolean;
+	readonly showPeopleLink?: boolean;
+	readonly showMachinesLink?: boolean;
 	/** The selected organization's Fleet setup, shown to its owner (B2). */
 	readonly organizationSetup?: {
 		readonly organizationId: string;
@@ -304,6 +307,48 @@ function OrganizationSetupCard({
 	);
 }
 
+/** Primary navigation links on the signed-in account page when no CLI continuation is active. */
+function OwnerNavigationLinks(props: OwnerPageProps): React.ReactElement | null {
+	if (props.showNavigationLink !== true) return null;
+	return (
+		<nav aria-label="Account destinations" className="flex w-full flex-col gap-2">
+			{props.showOrganizationAdmin === true && (
+				<Button nativeButton={false} render={<a href="/organization-admin" />} className="w-full">
+					Organizations &amp; Workspaces
+				</Button>
+			)}
+			{props.showPeopleLink === true && (
+				<Button
+					nativeButton={false}
+					variant="outline"
+					render={<a href="/people" />}
+					className="w-full"
+				>
+					People
+				</Button>
+			)}
+			{props.showMachinesLink === true && (
+				<Button
+					nativeButton={false}
+					variant="outline"
+					render={<a href="/device" />}
+					className="w-full"
+				>
+					Approve Device
+				</Button>
+			)}
+			<Button
+				nativeButton={false}
+				variant={props.showOrganizationAdmin === true ? 'outline' : 'default'}
+				render={<a href="/me" />}
+				className="w-full"
+			>
+				Account &amp; Security
+			</Button>
+		</nav>
+	);
+}
+
 export function OwnerPage(props: OwnerPageProps): React.ReactElement {
 	if (!props.ready)
 		return (
@@ -327,9 +372,19 @@ export function OwnerPage(props: OwnerPageProps): React.ReactElement {
 								: "You're signed in."}
 						</CardDescription>
 					</CardHeader>
-					<CardFooter>
-						<ContinueToCli prominence="primary" disabled={false} profile={props.resumeProfile} />
-					</CardFooter>
+					{(props.resume !== null || props.showNavigationLink === true) && (
+						<CardFooter className="flex flex-col gap-2">
+							{props.resume !== null ? (
+								<ContinueToCli
+									prominence="primary"
+									disabled={false}
+									profile={props.resumeProfile}
+								/>
+							) : (
+								<OwnerNavigationLinks {...props} />
+							)}
+						</CardFooter>
+					)}
 				</Card>
 				<PageStatus />
 				<MembershipChoices {...props} />
@@ -391,11 +446,37 @@ export function OwnerPage(props: OwnerPageProps): React.ReactElement {
 export function OwnerPageFooter(props: OwnerPageProps): React.ReactElement | undefined {
 	if (props.showNavigationLink === true)
 		return (
-			<a className="font-medium text-foreground underline-offset-4 hover:underline" href="/me">
-				Go to Me
-			</a>
+			<>
+				{props.showOrganizationAdmin === true && (
+					<a
+						className="font-medium text-foreground underline-offset-4 hover:underline"
+						href="/organization-admin"
+					>
+						Organizations &amp; Workspaces
+					</a>
+				)}
+				{props.showPeopleLink === true && (
+					<a
+						className="font-medium text-foreground underline-offset-4 hover:underline"
+						href="/people"
+					>
+						People
+					</a>
+				)}
+				{props.showMachinesLink === true && (
+					<a
+						className="font-medium text-foreground underline-offset-4 hover:underline"
+						href="/device"
+					>
+						Approve Device
+					</a>
+				)}
+				<a className="font-medium text-foreground underline-offset-4 hover:underline" href="/me">
+					Go to Me
+				</a>
+			</>
 		);
-	if (!props.ready || continueIsThePageTask(props)) return undefined;
+	if (!props.ready || continueIsThePageTask(props) || props.resume === null) return undefined;
 	return (
 		<ContinueToCli
 			prominence="link"

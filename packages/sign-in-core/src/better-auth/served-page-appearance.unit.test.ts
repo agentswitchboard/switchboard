@@ -370,6 +370,32 @@ it('the page policy text is exactly main f3b2b88b, with only the nonce value sub
 	);
 });
 
+const cliResumeUrl =
+	'http://127.0.0.1:3000/api/auth/oauth2/authorize?client_id=owner-cli-local&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback&scope=tool-portal%3Amanagement&resource=https%3A%2F%2Fportal.invalid%2Fmanagement&code_challenge=abc&code_challenge_method=S256';
+
+it('hides Continue to management CLI when resume is null and shows clear navigation links instead', async () => {
+	const response = minimalOwnerPage({
+		crypto: fixedBytesCrypto,
+		ready: true,
+		configuration,
+		resume: null,
+		factorPage: 'confirmed',
+		selectionRequired: false,
+		showNavigationLink: true,
+		showOrganizationAdmin: true,
+		showPeopleLink: true,
+		showMachinesLink: true,
+	});
+	const page = await expectPanelDocument(response);
+	expect(page.querySelector('#owner-sign-in')).toBeNull();
+	expect(page.body.textContent).not.toContain('Continue to management CLI');
+	const hrefs = [...page.querySelectorAll('a')].map((link) => link.getAttribute('href'));
+	expect(hrefs).toContain('/organization-admin');
+	expect(hrefs).toContain('/people');
+	expect(hrefs).toContain('/device');
+	expect(hrefs).toContain('/me');
+});
+
 it('keeps membership choices disabled before mount while enabling the selected CLI continuation', async () => {
 	const memberships = [
 		{
@@ -389,7 +415,7 @@ it('keeps membership choices disabled before mount while enabling the selected C
 				crypto: fixedBytesCrypto,
 				ready: true,
 				configuration,
-				resume: null,
+				resume: cliResumeUrl,
 				factorPage: 'hidden',
 				memberships,
 				activeOrganizationId,
@@ -436,7 +462,7 @@ it('disables the CLI only while a choice is required and keeps a sole membership
 				crypto: fixedBytesCrypto,
 				ready: true,
 				configuration,
-				resume: null,
+				resume: cliResumeUrl,
 				factorPage: 'hidden',
 				memberships: selectionRequired
 					? [membership, { ...membership, organizationId: secondOrganizationId }]
@@ -466,7 +492,7 @@ it.each(['enroll-app', 'confirm'] as const)(
 			crypto: fixedBytesCrypto,
 			ready: true,
 			configuration,
-			resume: null,
+			resume: cliResumeUrl,
 			factorPage,
 			selectionRequired: true,
 			activeOrganizationId: null,

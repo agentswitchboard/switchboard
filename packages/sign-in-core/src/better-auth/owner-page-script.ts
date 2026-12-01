@@ -28,7 +28,7 @@ widgetId=window.turnstile.render(container,{sitekey:container.dataset.sitekey,ac
 callback:(token)=>{captchaState=typeof token==='string'&&token.length>0?{kind:'ready',token}:{kind:'empty'};},
 'expired-callback':()=>{captchaState={kind:'empty'};},
 'error-callback':()=>{captchaState={kind:'empty'};statusElement.textContent='Sign-in verification is unavailable.';}});};}
-form.addEventListener('submit',async(event)=>{event.preventDefault();
+if(form)form.addEventListener('submit',async(event)=>{event.preventDefault();
 if(!ready&&(captchaState.kind!=='ready'||widgetId===null)){statusElement.textContent='Complete sign-in verification first.';return;}
 const headers={'content-type':'application/json'};
 if(!ready){headers['x-captcha-response']=captchaState.token;captchaState={kind:'in-flight'};}
