@@ -33,8 +33,11 @@ it('renders the encoder SVG for exactly the native URI and exposes setup materia
 	});
 	const html = await response.text();
 	expect(html.match(/<svg\b[\s\S]*?<\/svg>/u)?.[0]).toBe(renderSVG(uri));
+	expect(html).toContain('<code id="totp-uri">');
 	expect(html).toContain('<code id="totp-secret">JBSWY3DPEHPK3PXP</code>');
-	expect(html).toContain('otpauth://totp/Test:owner?secret=JBSWY3DPEHPK3PXP&amp;issuer=Test');
+	expect(html).toContain(
+		'href="otpauth://totp/Test:owner?secret=JBSWY3DPEHPK3PXP&amp;issuer=Test"',
+	);
 	expect(html).toContain('saved-code-one');
 	expect(html).not.toContain('<canvas');
 	expect(html).not.toContain('renderSVG(');

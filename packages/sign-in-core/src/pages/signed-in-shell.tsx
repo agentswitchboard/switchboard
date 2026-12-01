@@ -13,7 +13,7 @@ import {
 	SidebarProvider,
 	SidebarTrigger,
 } from '@agent-collaboration/tool-access-ui/ui/sidebar';
-import { Building2, ChevronDown, Laptop, UserRound, UsersRound } from 'lucide-react';
+import { ChevronDown, Laptop, Layers, ShieldCheck, UsersRound } from 'lucide-react';
 import type * as React from 'react';
 
 import {
@@ -44,17 +44,26 @@ export function SignedInShell(props: {
 	const { page, destinations } = props.state;
 	const headerLinkClass = (active: boolean): string =>
 		active
-			? 'font-medium text-foreground underline underline-offset-4'
-			: 'text-muted-foreground transition-colors hover:text-foreground';
+			? 'rounded-md bg-accent px-2.5 py-1 text-sm font-medium text-foreground'
+			: 'rounded-md px-2.5 py-1 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent/45 hover:text-foreground';
+
 	return (
-		<SidebarProvider className="flex-col [--sidebar-width:16rem] [--sidebar-width-icon:3rem]">
-			<header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-3 border-b bg-background px-4">
+		<SidebarProvider className="flex-col bg-background [--sidebar-width:16rem] [--sidebar-width-icon:3rem]">
+			<header className="sticky top-0 z-20 flex h-13 shrink-0 items-center gap-3 border-b border-border-subtle bg-rail px-4">
 				<SidebarTrigger aria-label="Toggle navigation" />
-				<Separator orientation="vertical" className="max-h-4" />
-				<span className="text-sm font-semibold">Switchboard</span>
+				<Separator orientation="vertical" className="max-h-4 bg-border-subtle" />
+				<span className="inline-flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground">
+					<span
+						aria-hidden="true"
+						className="sb-brand-mark grid size-5 place-items-center rounded text-xs font-extrabold text-primary-foreground"
+					>
+						S
+					</span>
+					<span>Switchboard</span>
+				</span>
 				<nav
 					aria-label="Workspace navigation"
-					className="hidden items-center gap-4 pl-2 text-sm md:flex"
+					className="hidden items-center gap-1 pl-2 text-sm md:flex"
 				>
 					{props.state.showOrganizationAdmin && (
 						<a
@@ -86,10 +95,13 @@ export function SignedInShell(props: {
 				</nav>
 				<div className="ml-auto min-w-0">{props.switcher}</div>
 			</header>
-			<div className="flex min-w-0 flex-1">
-				<Sidebar className="top-14 h-[calc(100svh-3.5rem)]">
-					<SidebarContent>
+			<div className="flex min-w-0 flex-1 bg-background">
+				<Sidebar className="top-13 h-[calc(100svh-3.25rem)] border-r border-border-subtle bg-rail">
+					<SidebarContent className="bg-rail px-1.5 py-2">
 						<SidebarGroup>
+							<SidebarGroupLabel className="text-xs font-semibold uppercase tracking-wider text-faint-foreground">
+								Account
+							</SidebarGroupLabel>
 							<nav aria-label="Signed-in navigation">
 								<SidebarMenu>
 									{signedInNavigationRoutes
@@ -102,7 +114,7 @@ export function SignedInShell(props: {
 													isActive={page === route.path}
 												>
 													{route.path === '/me' ? (
-														<UserRound aria-hidden="true" />
+														<ShieldCheck aria-hidden="true" />
 													) : (
 														<UsersRound aria-hidden="true" />
 													)}
@@ -115,7 +127,9 @@ export function SignedInShell(props: {
 						</SidebarGroup>
 						{props.state.showOrganizationAdmin && (
 							<SidebarGroup>
-								<SidebarGroupLabel>Organization</SidebarGroupLabel>
+								<SidebarGroupLabel className="text-xs font-semibold uppercase tracking-wider text-faint-foreground">
+									Organization
+								</SidebarGroupLabel>
 								<SidebarMenu>
 									<SidebarMenuItem>
 										<SidebarMenuButton
@@ -123,7 +137,7 @@ export function SignedInShell(props: {
 											aria-current={page === '/organization-admin' ? 'page' : undefined}
 											isActive={page === '/organization-admin'}
 										>
-											<Building2 aria-hidden="true" />
+											<Layers aria-hidden="true" />
 											<span>Organizations &amp; Workspaces</span>
 										</SidebarMenuButton>
 									</SidebarMenuItem>
@@ -132,7 +146,9 @@ export function SignedInShell(props: {
 						)}
 						{props.state.showMachines === true && (
 							<SidebarGroup>
-								<SidebarGroupLabel>Machines</SidebarGroupLabel>
+								<SidebarGroupLabel className="text-xs font-semibold uppercase tracking-wider text-faint-foreground">
+									Machines
+								</SidebarGroupLabel>
 								<SidebarMenu>
 									<SidebarMenuItem>
 										<SidebarMenuButton
@@ -149,9 +165,11 @@ export function SignedInShell(props: {
 						)}
 					</SidebarContent>
 				</Sidebar>
-				<SidebarInset className="min-w-0">
-					<div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-6 sm:px-6">
-						<h1 className="text-xl font-semibold">{shellHeading(page)}</h1>
+				<SidebarInset className="min-w-0 bg-background">
+					<div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-5 py-6 sm:px-7">
+						<h1 className="text-xl font-semibold tracking-tight text-foreground">
+							{shellHeading(page)}
+						</h1>
 						{props.children}
 					</div>
 				</SidebarInset>
@@ -165,9 +183,14 @@ export function organizationSwitcherButton(
 	disabled = false,
 ): React.ReactElement {
 	return (
-		<Button variant="outline" type="button" disabled={disabled} className="max-w-52">
+		<Button
+			variant="outline"
+			type="button"
+			disabled={disabled}
+			className="max-w-52 border-border-subtle bg-card/60 text-foreground hover:bg-accent"
+		>
 			<span className="truncate">{organizationName}</span>
-			<ChevronDown aria-hidden="true" />
+			<ChevronDown aria-hidden="true" className="text-faint-foreground" />
 		</Button>
 	);
 }

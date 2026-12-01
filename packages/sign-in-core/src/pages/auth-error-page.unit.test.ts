@@ -25,10 +25,65 @@ it('renders a friendly HTML error page for not-allowed with a Back to Sign in li
 
 	const page = new DOMParser().parseFromString(await response.text(), 'text/html');
 	expect(page.body.textContent).toContain("Sign-in wasn't allowed");
-	expect(page.querySelector('code')?.textContent).toBe('not-allowed');
+	expect(page.querySelector('[data-error-code] code')?.textContent).toBe('not-allowed');
 	const backLink = page.querySelector('a[href="/sign-in"]');
 	expect(backLink?.textContent).toBe('Back to Sign in');
 });
+
+async function nextSteps(error: string | null): Promise<{
+	readonly heading: string;
+	readonly steps: readonly string[];
+	readonly commands: readonly string[];
+}> {
+	const response = renderAuthErrorPage({ nonce: mintPageNonce(fixedCrypto), error });
+	const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+	const list = page.querySelector('ul[aria-label="What to do next"]');
+	return {
+		heading: page.querySelector('[data-slot="card-title"]')?.textContent ?? '',
+		steps: Array.from(list?.querySelectorAll('li') ?? [], (step) => step.textContent ?? ''),
+		commands: Array.from(list?.querySelectorAll('kbd') ?? [], (code) => code.textContent ?? ''),
+	};
+}
+
+it.each(['state_mismatch', 'state_not_found', 'invalid_code'])(
+	'explains an expired or cross-session link for %s and tells browser and command-line users how to start over',
+	async (error) => {
+		// Act
+		const { heading, steps, commands } = await nextSteps(error);
+
+		// Assert
+		expect(heading).toBe('Sign-in link expired');
+		expect(steps[0]).toBe('Start again from the sign-in page in this browser.');
+		expect(steps[1]).toContain('Signing in from the command line?');
+		expect(commands).toEqual(['codex-router central login']);
+	},
+);
+
+it('for account_not_linked, says to sign in with the first provider then link under Me → Linked accounts', async () => {
+	// Act
+	const { heading, steps, commands } = await nextSteps('account_not_linked');
+
+	// Assert
+	expect(heading).toBe("This login method isn't linked");
+	expect(steps).toEqual([
+		'Sign in with the provider you used first.',
+		'Then link this provider under Me → Linked accounts, and it will work next time.',
+	]);
+	expect(commands).toEqual([]);
+});
+
+it.each(['not-allowed', 'access_denied', 'signup_disabled'])(
+	'for %s, keeps the invited-account guidance and adds the command-line retry',
+	async (error) => {
+		// Act
+		const { heading, steps, commands } = await nextSteps(error);
+
+		// Assert
+		expect(heading).toBe("Sign-in wasn't allowed");
+		expect(steps[0]).toContain('the account your invitation was sent to');
+		expect(commands).toEqual(['codex-router central login']);
+	},
+);
 
 it('escapes untrusted error query parameters so no XSS markup is injected', async () => {
 	const xssPayload = '<script>alert(1)</script><img src=x onerror=alert(2)>';
@@ -43,7 +98,7 @@ it('escapes untrusted error query parameters so no XSS markup is injected', asyn
 	const page = new DOMParser().parseFromString(html, 'text/html');
 	expect(page.querySelectorAll('script')).toHaveLength(0);
 	expect(page.querySelectorAll('img')).toHaveLength(0);
-	expect(page.querySelector('code')).toBeNull();
+	expect(page.querySelector('[data-error-code]')).toBeNull();
 	expect(page.body.textContent).not.toContain('alert(');
 });
 
@@ -54,16 +109,18 @@ async function parsedAuthErrorPage(error: string): Promise<Document> {
 
 it('does not echo attacker-chosen prose as an error code, but still shows slug-shaped codes', async () => {
 	const spoofed = await parsedAuthErrorPage('Call support at +1-555-0100 to restore access');
-	expect(spoofed.querySelector('code')).toBeNull();
+	expect(spoofed.querySelector('[data-error-code]')).toBeNull();
 	expect(spoofed.body.textContent).not.toContain('Error code');
 	expect(spoofed.body.textContent).not.toContain('555-0100');
 	expect(spoofed.body.textContent).toContain("Sign-in couldn't be completed");
 
 	const overlong = await parsedAuthErrorPage('a'.repeat(65));
-	expect(overlong.querySelector('code')).toBeNull();
+	expect(overlong.querySelector('[data-error-code]')).toBeNull();
 
 	const unknownSlug = await parsedAuthErrorPage('Provider_Error-42');
-	expect(unknownSlug.querySelector('code')?.textContent).toBe('Provider_Error-42');
+	expect(unknownSlug.querySelector('[data-error-code] code')?.textContent).toBe(
+		'Provider_Error-42',
+	);
 });
 
 it('renders a clean consent page with navigation links for signed-in users', async () => {

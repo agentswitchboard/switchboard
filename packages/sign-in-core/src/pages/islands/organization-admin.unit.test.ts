@@ -1,238 +1,32 @@
 // @vitest-environment jsdom
 import * as React from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { z } from 'zod';
+import { expect, it, vi } from 'vitest';
 
 import { fleetAdminCreateWords } from '#sign-in-core/organizations/fleet-admin-create-words';
-import { OrganizationAdmin } from '#sign-in-core/pages/islands/organization-admin';
-import type {
-	OrganizationAdminPorts,
-	PersonLinkConnection,
-	SecondFactorCode,
-} from '#sign-in-core/pages/islands/organization-admin-calls';
 import {
-	personLinkReconnectCloseCode,
-	type PersonLinkSocketEvent,
-} from '#sign-in-core/person-link/person-link-calls';
-import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+	createdAtMillis,
+	creates,
+	element,
+	firstOperationId,
+	listed,
+	noRecords,
+	organizationId,
+	overviewDefaultReply,
+	render,
+	scriptedCentral,
+	secondFactorRequired,
+	status,
+	submitCreate,
+	submitStepUp,
+	timestamp,
+	until,
+	useAdminRoot,
+	workspace,
+	type ScriptedReply,
+} from '#sign-in-core/pages/islands/organization-admin-test-harness';
+import { personLinkReconnectCloseCode } from '#sign-in-core/person-link/person-link-calls';
 
-const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
-const firstOperationId = '019a3dce-2000-7000-8000-0000000000a2';
-const createdAtMillis = Date.UTC(2026, 10, 22, 9, 30);
-const timestamp = new Date(createdAtMillis).toISOString();
-
-let root: Root;
-beforeEach(() => {
-	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-	document.body.replaceChildren();
-	const container = document.createElement('div');
-	document.body.append(container);
-	root = createRoot(container);
-});
-afterEach(async () => {
-	await React.act(async (): Promise<void> => {
-		root.unmount();
-	});
-	vi.unstubAllGlobals();
-});
-
-/** The frame the island sends, as central reads it. */
-const sentFrameSchema = z.strictObject({
-	kind: z.literal('callCentral'),
-	correlationId: z.string(),
-	request: z.strictObject({
-		call: z.string(),
-		envelope: z.strictObject({ target: z.string(), body: z.record(z.string(), z.unknown()) }),
-	}),
-});
-
-interface SentCall {
-	/** Which link carried it, counted from 1 in the order the island opened them. */
-	readonly link: number;
-	readonly call: string;
-	readonly body: Readonly<Record<string, unknown>>;
-}
-
-type ScriptedReply =
-	| { readonly kind: 'answer'; readonly body: unknown }
-	| { readonly kind: 'refuse'; readonly reason: unknown }
-	| { readonly kind: 'close'; readonly code: number };
-
-interface ScriptedCentral {
-	readonly ports: OrganizationAdminPorts;
-	readonly sent: readonly SentCall[];
-	readonly linksOpened: () => number;
-	readonly linksClosed: readonly number[];
-	readonly verified: readonly SecondFactorCode[];
-	readonly reloads: () => number;
-}
-
-/**
- * Central behind a scripted person link: each sent call is answered by `reply`, in order, on the
- * link that carried it. IDs count up as UUIDv7s, so a fresh operation ID is predictable.
- */
-function scriptedCentral(props: {
-	readonly reply: (call: SentCall) => ScriptedReply;
-	readonly linkOpens?: boolean;
-	readonly factorAccepted?: boolean;
-	readonly verifySecondFactor?: (factor: SecondFactorCode) => Promise<boolean>;
-}): ScriptedCentral {
-	const sent: SentCall[] = [];
-	const linksClosed: number[] = [];
-	const verified: SecondFactorCode[] = [];
-	let linksOpened = 0;
-	let reloads = 0;
-	let nextIdNumber = 0x100;
-	const ports: OrganizationAdminPorts = {
-		openPersonLink: async (requested): Promise<PersonLinkConnection> => {
-			if (requested !== organizationId) throw new Error(`Link opened for ${requested}`);
-			if (props.linkOpens === false) return { kind: 'not-opened' };
-			linksOpened += 1;
-			const link = linksOpened;
-			let open = true;
-			const replies: PersonLinkSocketEvent[] = [];
-			return {
-				kind: 'open',
-				isOpen: (): boolean => open,
-				close: (): void => {
-					open = false;
-					linksClosed.push(link);
-				},
-				socket: {
-					send: (text: string): void => {
-						const frame = sentFrameSchema.parse(JSON.parse(text));
-						const call: SentCall = {
-							link,
-							call: frame.request.call,
-							body: frame.request.envelope.body,
-						};
-						sent.push(call);
-						const reply = props.reply(call);
-						if (reply.kind === 'close') {
-							open = false;
-							replies.push({ kind: 'closed', code: reply.code });
-							return;
-						}
-						replies.push({
-							kind: 'text',
-							text: JSON.stringify({
-								kind: 'centralCallReply',
-								correlationId: frame.correlationId,
-								result:
-									reply.kind === 'answer'
-										? {
-												kind: 'answered',
-												reply: {
-													call: frame.request.call,
-													envelope: { target: frame.request.envelope.target, body: reply.body },
-												},
-											}
-										: { kind: 'refused', reason: reply.reason },
-							}),
-						});
-					},
-					next: async (): Promise<PersonLinkSocketEvent> =>
-						replies.shift() ?? { kind: 'closed', code: 1006 },
-				},
-			};
-		},
-		nextId: (): string => {
-			nextIdNumber += 1;
-			return `019a3dce-2000-7000-8000-${nextIdNumber.toString(16).padStart(12, '0')}`;
-		},
-		verifySecondFactor: async (factor: SecondFactorCode): Promise<boolean> => {
-			verified.push(factor);
-			if (props.verifySecondFactor !== undefined) return props.verifySecondFactor(factor);
-			return props.factorAccepted ?? true;
-		},
-		reload: (): void => {
-			reloads += 1;
-		},
-	};
-	return {
-		ports,
-		sent,
-		linksOpened: (): number => linksOpened,
-		linksClosed,
-		verified,
-		reloads: (): number => reloads,
-	};
-}
-
-const noRecords = { result: 'records', records: [], next: null } as const;
-const noWorkspaces = { workspaces: [], next: null } as const;
-function overviewDefaultReply(sent: SentCall): ScriptedReply {
-	return {
-		kind: 'answer',
-		body: sent.call === 'listOrganizationWorkspaces' ? noWorkspaces : noRecords,
-	};
-}
-function workspace(workspaceId: string, name: string): unknown {
-	return { workspaceId, name, description: '', state: 'active' };
-}
-const secondFactorRequired = {
-	result: 'refused',
-	reason: { kind: 'secondFactorRequired', withinSeconds: 300 },
-} as const;
-
-async function render(central: ScriptedCentral, showPeopleLink = false): Promise<void> {
-	await React.act(async (): Promise<void> => {
-		root.render(
-			React.createElement(OrganizationAdmin, {
-				organizationId,
-				organizationName: 'research',
-				operationId: firstOperationId,
-				showPeopleLink,
-				ports: central.ports,
-			}),
-		);
-	});
-}
-
-/** Lets the island's chained replies run, one act-wrapped microtask turn at a time. */
-async function until(description: string, condition: () => boolean): Promise<void> {
-	for (let turn = 0; turn < 200; turn += 1) {
-		if (condition()) return;
-		// oxlint-disable-next-line no-await-in-loop -- each turn lets the next reply settle.
-		await React.act(async (): Promise<void> => {
-			await Promise.resolve();
-		});
-	}
-	throw new Error(`Never happened: ${description}`);
-}
-
-function status(): string {
-	return document.getElementById('status')?.textContent ?? '';
-}
-function listed(id: string): string[] {
-	return Array.from(document.querySelectorAll(`#${id} li`), (entry) => entry.textContent ?? '');
-}
-function element<TElement extends Element>(
-	selector: string,
-	kind: abstract new () => TElement,
-): TElement {
-	const found = document.querySelector(selector);
-	if (!(found instanceof kind)) throw new Error(`Missing ${selector}`);
-	return found;
-}
-async function submitCreate(name: string): Promise<void> {
-	await React.act(async (): Promise<void> => {
-		element('#workspace-name', HTMLInputElement).value = name;
-		element('#workspace-description', HTMLTextAreaElement).value = 'notes';
-		element('#create-workspace', HTMLFormElement).requestSubmit();
-	});
-}
-async function submitStepUp(form: 'step-up-app' | 'step-up-recovery', code: string): Promise<void> {
-	await until('the step-up confirmation is shown', () => document.getElementById(form) !== null);
-	await React.act(async (): Promise<void> => {
-		element(`#${form} input[name="code"]`, HTMLInputElement).value = code;
-		element(`#${form}`, HTMLFormElement).requestSubmit();
-	});
-}
-function creates(central: ScriptedCentral): SentCall[] {
-	return central.sent.filter((sent) => sent.call === 'createOrganizationWorkspace');
-}
+useAdminRoot();
 
 it('lists each change record with its origin, and lists all workspaces with their IDs via listOrganizationWorkspaces', async () => {
 	// Arrange
@@ -702,4 +496,100 @@ it('shows the People link pointing to /people only when the page allows it', asy
 	expect(document.querySelector('a')?.getAttribute('href')).toBe('/people');
 	await render(central, false);
 	expect(document.querySelector('a')).toBeNull();
+});
+
+it('lays each change record out by part, with the readable event and origin as their labels', async () => {
+	// Arrange
+	const records = [
+		{
+			kind: 'machineRevoked',
+			id: '019a3dce-2000-7000-8000-0000000000d4',
+			requestId: 'request-2',
+			createdAtMillis,
+			targetId: '019a3dce-2000-7000-8000-0000000000c2',
+			origin: { kind: 'person', personId: 'person-owner', permissionChecked: 'machine:revoke' },
+		},
+		{
+			kind: 'organizationProvisioned',
+			id: '019a3dce-2000-7000-8000-0000000000d5',
+			requestId: 'request-3',
+			createdAtMillis,
+			targetId: organizationId,
+			origin: { kind: 'signInProvisioning' },
+		},
+	];
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply =>
+			sent.call === 'readOrganizationChangeRecords'
+				? { kind: 'answer', body: { result: 'records', records, next: null } }
+				: overviewDefaultReply(sent),
+	});
+
+	// Act
+	await render(central);
+	await until('the records were listed', () => listed('change-records').length === 2);
+	const lines = Array.from(document.querySelectorAll('#change-records li'), (line) => ({
+		time: line.querySelector('time')?.getAttribute('dateTime'),
+		labels: Array.from(line.querySelectorAll('[title]'), (part) => part.getAttribute('title')),
+	}));
+
+	// Assert
+	expect(lines).toEqual([
+		{
+			time: timestamp,
+			labels: [timestamp, 'Machine revoked', 'Person person-owner · machine:revoke'],
+		},
+		{ time: timestamp, labels: [timestamp, 'Organization provisioned', 'Sign-in provisioning'] },
+	]);
+	expect(listed('change-records')).toEqual([
+		`${timestamp} machineRevoked 019a3dce-2000-7000-8000-0000000000c2 by person-owner (machine:revoke)`,
+		`${timestamp} organizationProvisioned ${organizationId} by sign-in`,
+	]);
+});
+
+it.each([
+	{ clipboard: 'takes the ID', writes: (): Promise<void> => Promise.resolve(), marked: true },
+	{
+		clipboard: 'refuses the write',
+		writes: (): Promise<void> => Promise.reject(new DOMException('denied', 'NotAllowedError')),
+		marked: false,
+	},
+])('marks a workspace ID copied only when the clipboard $clipboard', async ({ writes, marked }) => {
+	// Arrange
+	const written: string[] = [];
+	const answers: Promise<void>[] = [];
+	vi.stubGlobal('navigator', {
+		clipboard: {
+			writeText: (text: string): Promise<void> => {
+				written.push(text);
+				const answer = writes();
+				answers.push(answer);
+				return answer;
+			},
+		},
+	});
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply =>
+			sent.call === 'listOrganizationWorkspaces'
+				? {
+						kind: 'answer',
+						body: { workspaces: [workspace(firstOperationId, 'alpha')], next: null },
+					}
+				: overviewDefaultReply(sent),
+	});
+	await render(central);
+	await until('the workspace was listed', () => listed('workspaces').length === 1);
+	const copy = element(`[aria-label="Copy workspace ID ${firstOperationId}"]`, HTMLButtonElement);
+
+	// Act: click, then let the clipboard's answer and the page's response to it commit.
+	await React.act(async (): Promise<void> => {
+		copy.click();
+	});
+	await React.act(async (): Promise<void> => {
+		await Promise.allSettled(answers);
+	});
+
+	// Assert
+	expect(written).toEqual([firstOperationId]);
+	expect(copy.querySelector('svg')?.classList.contains('lucide-check')).toBe(marked);
 });

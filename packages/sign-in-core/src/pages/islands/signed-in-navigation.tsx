@@ -19,8 +19,16 @@ import {
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import {
+	LinkedAccounts,
+	type LinkedAccountsPorts,
+} from '#sign-in-core/pages/islands/linked-accounts';
+import {
+	browserSessionStorage,
+	organizationSwitchRefusedWords,
+	rememberOrganizationSwitchRefusal,
 	setActivePersonOrganization,
 	switchPersonOrganization,
+	takeOrganizationSwitchRefusal,
 } from '#sign-in-core/pages/islands/person-organization-choice';
 import { MeSecurity, SignOutCard } from '#sign-in-core/pages/me-security';
 import { SignedInShell, organizationSwitcherButton } from '#sign-in-core/pages/signed-in-shell';
@@ -41,6 +49,7 @@ export function OrganizationSwitcher({
 			// A fresh server route resolves both successful switches and lost responses.
 			// The first table entry is person-scoped for every ready membership.
 			replace: (): void => location.assign(signedInNavigationRoutes[0].path),
+			showRefusal: (): void => rememberOrganizationSwitchRefusal(browserSessionStorage()),
 		});
 	}
 
@@ -116,7 +125,13 @@ export function SignedInNavigation(props: {
 	readonly navigation: SignedInNavigationState;
 	readonly passkeys: React.ReactNode;
 	readonly people: React.ReactNode;
+	/** The page's own fetch, navigation and step-up; stable, so the card reads the accounts once. */
+	readonly linkedAccountsPorts: LinkedAccountsPorts;
 }): React.ReactElement {
+	// Read once as the island mounts; the server's fallback never renders this component.
+	const [status] = React.useState((): string =>
+		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : '',
+	);
 	React.useEffect(() => {
 		function revalidate(event: PageTransitionEvent): void {
 			if (event.persisted) location.reload();
@@ -136,9 +151,15 @@ export function SignedInNavigation(props: {
 				aria-live="polite"
 				variant="destructive"
 				className="empty:hidden"
-			/>
+			>
+				{status}
+			</Alert>
 			{props.navigation.page === '/me' ? (
-				<MeSecurity passkeys={props.passkeys} signOut={<SignOut />} />
+				<MeSecurity
+					passkeys={props.passkeys}
+					linkedAccounts={<LinkedAccounts ports={props.linkedAccountsPorts} />}
+					signOut={<SignOut />}
+				/>
 			) : (
 				props.people
 			)}

@@ -51,8 +51,10 @@ if(confirmAgain)confirmAgain.addEventListener('click',()=>location.reload());
 if(organizationForm)organizationForm.addEventListener('submit',async(event)=>{event.preventDefault();
 if(confirmAgain)confirmAgain.hidden=true;
 try{const fields=new FormData(organizationForm);
+const rawName=fields.get('organizationName');const rawSlug=fields.get('organizationSlug');
+const cleanName=typeof rawName==='string'?rawName.trim():'';const cleanSlug=typeof rawSlug==='string'?rawSlug.trim():'';
 const response=await fetch('/api/auth/organization/create',{method:'POST',headers:{'content-type':'application/json'},
-body:JSON.stringify({name:fields.get('organizationName'),slug:fields.get('organizationSlug')})});
+body:JSON.stringify({name:cleanName,slug:cleanSlug})});
 if(!response.ok){const failure=await response.json().catch(()=>null);
 if(failure!==null&&typeof failure==='object'&&failure.code==='SECOND_FACTOR_REQUIRED'){if(confirmAgain)confirmAgain.hidden=false;throw new Error('Your confirmation has expired. Confirm with your app again to create the organization.');}
 throw new Error('Organization creation was refused');}location.reload();

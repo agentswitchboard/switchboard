@@ -119,16 +119,30 @@ export function FactorResponseContent({
 							<figure
 								id="factor-qr"
 								aria-label="Authenticator setup QR code"
-								className="flex justify-center [&_svg]:size-56 [&_svg]:max-w-full"
+								className="flex justify-center rounded-lg border border-border bg-qr-canvas p-4 [&>svg]:size-44"
+								// Server-rendered QR SVG for the setup URI; tested directly by native setup proofs.
 								dangerouslySetInnerHTML={{ __html: renderSVG(content.totpURI) }}
 							/>
 							<Field>
 								<FieldLabel>Setup key</FieldLabel>
-								<code id="totp-secret">{content.secret}</code>
+								<span className="font-mono text-xs text-foreground">
+									<code id="totp-secret">{content.secret}</code>
+								</span>
 							</Field>
+							{/* Only an authenticator's own scheme is offered as a link. */}
+							{content.totpURI.startsWith('otpauth://') && (
+								<a
+									href={content.totpURI}
+									className="text-xs font-medium text-primary-text hover:underline"
+								>
+									Open in authenticator app →
+								</a>
+							)}
 							<details>
-								<summary className="cursor-pointer text-muted-foreground">Setup URI</summary>
-								<p className="mt-2">
+								<summary className="cursor-pointer text-xs text-muted-foreground">
+									Setup URI
+								</summary>
+								<p className="mt-2 font-mono text-xs">
 									<code id="totp-uri">{content.totpURI}</code>
 								</p>
 							</details>
@@ -306,12 +320,13 @@ function ConfirmSecondFactorCard({
 									Use recovery code
 								</Button>
 							</form>
+							{/* The no-script page's passkey button; the island offers its own once mounted. */}
+							<Button type="button" id="confirm-passkey" variant="outline" className="w-full">
+								Confirm with passkey
+							</Button>
 						</div>
 					}
 				/>
-				<Button type="button" id="confirm-passkey" variant="outline" className="w-full">
-					Confirm with passkey
-				</Button>
 			</CardContent>
 		</Card>
 	);

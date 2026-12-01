@@ -13,8 +13,10 @@ import {
 	CardHeader,
 	CardTitle,
 	Field,
+	FieldDescription,
 	FieldLabel,
 	Input,
+	Skeleton,
 } from '@agent-collaboration/tool-access-ui/server';
 import { Checkbox } from '@agent-collaboration/tool-access-ui/ui/checkbox';
 import {
@@ -25,6 +27,7 @@ import {
 	TableHeader,
 	TableRow,
 } from '@agent-collaboration/tool-access-ui/ui/table';
+import { Cpu, Laptop } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 
 import type { DeviceApprovalPageState } from '#sign-in-core/contracts/device-approval-state';
@@ -65,6 +68,8 @@ export type DeviceApprovalMode =
 			/** The person's own link to central, which lists the workspaces to pick from. */
 			readonly personLink: PersonLinkCallPorts;
 			readonly onSessionEnded: (path: string) => void;
+			/** Sign-in's passkey confirmation, offered when the decision needs a recent factor. */
+			readonly confirmPasskey?: () => Promise<boolean>;
 	  };
 
 type ReviewState = Extract<DeviceApprovalPageState, { kind: 'review' | 'recovering' }>;
@@ -240,7 +245,8 @@ function ReviewDeviceApproval(props: {
 						}}
 					/>
 				);
-			case 'confirm-again':
+			case 'confirm-again': {
+				const confirmPasskey = mode.kind === 'interactive' ? mode.confirmPasskey : undefined;
 				return (
 					<Card data-device-page-state="confirm-again">
 						<CardHeader>
@@ -262,10 +268,12 @@ function ReviewDeviceApproval(props: {
 								onConfirmed={() => {
 									void submit(decision);
 								}}
+								{...(confirmPasskey === undefined ? {} : { onConfirmPasskey: confirmPasskey })}
 							/>
 						</CardContent>
 					</Card>
 				);
+			}
 			case 'signed-out':
 				return (
 					<Card>
@@ -278,8 +286,21 @@ function ReviewDeviceApproval(props: {
 	}
 	const disabled = mode.kind !== 'interactive' || phase.kind === 'sending';
 	return (
-		<Card data-device-page-state={state.kind}>
-			<CardHeader>
+		<Card data-device-page-state={state.kind} className="border-border bg-card">
+			<CardHeader className="gap-2.5">
+				<div className="flex flex-wrap items-center gap-1.5">
+					<Badge
+						variant="outline"
+						className="gap-1.5 border-primary/30 bg-primary-tint text-primary-text"
+					>
+						<Laptop aria-hidden="true" className="size-3.5" />
+						<span>Machine Login</span>
+					</Badge>
+					<Badge variant="outline" className="gap-1.5 font-mono">
+						<Cpu aria-hidden="true" className="size-3.5 text-faint-foreground" />
+						<span>{state.machineLabel}</span>
+					</Badge>
+				</div>
 				<CardTitle>
 					{state.kind === 'recovering' ? 'Approval in progress' : 'Check the code on your machine'}
 				</CardTitle>
@@ -288,11 +309,15 @@ function ReviewDeviceApproval(props: {
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="flex flex-col gap-4">
-				<p className="font-mono text-3xl font-semibold">{formatDeviceUserCode(state.userCode)}</p>
+				<p className="rounded-lg border border-border bg-input py-4 text-center font-mono text-2xl font-bold tracking-widest text-foreground tabular-nums">
+					{formatDeviceUserCode(state.userCode)}
+				</p>
 				{state.kind === 'recovering' ? (
-					<p>Retry approval with the original workspace selection.</p>
+					<p className="text-sm text-muted-foreground">
+						Retry approval with the original workspace selection.
+					</p>
 				) : choices.kind === 'loading' ? (
-					<p className="text-sm text-muted-foreground">Loading workspaces…</p>
+					<WorkspaceChoicesPlaceholder />
 				) : choices.kind === 'unavailable' ? (
 					<Alert variant="destructive">
 						<AlertDescription>
@@ -300,14 +325,26 @@ function ReviewDeviceApproval(props: {
 						</AlertDescription>
 					</Alert>
 				) : choices.workspaces.length === 0 ? (
-					<p className="text-sm text-muted-foreground">
-						This organization has no active workspaces.
-					</p>
+					<div className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-input px-3.5 py-3 text-sm text-muted-foreground">
+						<p>This organization has no active workspaces.</p>
+						<a
+							href="/organization-admin"
+							className="text-xs font-medium text-primary-text hover:underline"
+						>
+							Create a workspace in Organizations &amp; Workspaces →
+						</a>
+					</div>
 				) : (
 					<fieldset disabled={disabled} className="flex flex-col gap-2">
-						<legend className="mb-2 text-sm font-medium">Workspaces this machine can use</legend>
+						<legend className="mb-2 text-xs font-medium text-muted-foreground">
+							Workspaces this machine can use
+						</legend>
 						{choices.workspaces.map((workspace) => (
-							<Field key={workspace.workspaceId} orientation="horizontal">
+							<Field
+								key={workspace.workspaceId}
+								orientation="horizontal"
+								className="rounded-md border border-border-subtle bg-input px-3.5 py-2.5 transition-colors hover:border-border"
+							>
 								<Checkbox
 									id={`workspace-${workspace.workspaceId}`}
 									disabled={disabled}
@@ -320,24 +357,23 @@ function ReviewDeviceApproval(props: {
 										)
 									}
 								/>
-								<FieldLabel htmlFor={`workspace-${workspace.workspaceId}`}>
-									{workspace.name}
-								</FieldLabel>
+								{/* The label names the workspace alone; its description sits beside it. */}
+								<div className="flex min-w-0 flex-col gap-0.5">
+									<FieldLabel htmlFor={`workspace-${workspace.workspaceId}`}>
+										{workspace.name}
+									</FieldLabel>
+									{workspace.description.trim().length > 0 && (
+										<FieldDescription className="break-words">
+											{workspace.description}
+										</FieldDescription>
+									)}
+								</div>
 							</Field>
 						))}
 					</fieldset>
 				)}
 			</CardContent>
-			<CardFooter className="gap-2">
-				<Button
-					id="device-approve"
-					disabled={disabled || (state.kind === 'review' && choices.kind !== 'listed')}
-					onClick={() => {
-						void submit('approve');
-					}}
-				>
-					{state.kind === 'recovering' ? 'Retry approval' : 'Approve'}
-				</Button>
+			<CardFooter className="justify-end gap-2">
 				{state.kind === 'review' && (
 					<Button
 						id="device-deny"
@@ -350,8 +386,39 @@ function ReviewDeviceApproval(props: {
 						Deny
 					</Button>
 				)}
+				<Button
+					id="device-approve"
+					disabled={disabled || (state.kind === 'review' && choices.kind !== 'listed')}
+					onClick={() => {
+						void submit('approve');
+					}}
+				>
+					{state.kind === 'recovering' ? 'Retry approval' : 'Approve'}
+				</Button>
 			</CardFooter>
 		</Card>
+	);
+}
+
+/** The workspace list's own shape, held while the person link lists the workspaces. */
+function WorkspaceChoicesPlaceholder(): ReactElement {
+	return (
+		<div aria-busy="true" className="flex flex-col gap-2">
+			<p className="mb-2 text-xs font-medium text-muted-foreground">
+				Workspaces this machine can use
+			</p>
+			<span className="sr-only">Loading workspaces…</span>
+			{[0, 1].map((row) => (
+				<div
+					key={row}
+					aria-hidden="true"
+					className="flex items-center gap-2 rounded-md border border-border-subtle bg-input px-3.5 py-2.5"
+				>
+					<Skeleton className="size-4 rounded-sm" />
+					<Skeleton className="h-4 w-1/3" />
+				</div>
+			))}
+		</div>
 	);
 }
 

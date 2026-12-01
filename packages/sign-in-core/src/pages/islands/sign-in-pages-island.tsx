@@ -35,6 +35,7 @@ import {
 	mintBrowserUuidV7,
 } from '#sign-in-core/pages/islands/browser-person-link';
 import { DeviceApproval } from '#sign-in-core/pages/islands/device-approval';
+import type { LinkedAccountsPorts } from '#sign-in-core/pages/islands/linked-accounts';
 import { OrganizationAdmin } from '#sign-in-core/pages/islands/organization-admin';
 import type {
 	OrganizationAdminPorts,
@@ -45,7 +46,12 @@ import {
 	OrganizationPeople,
 	type OrganizationPeopleTransport,
 } from '#sign-in-core/pages/islands/organization-people';
+import {
+	peopleChangeOutcomeFromResponse,
+	type PeopleChangeOutcome,
+} from '#sign-in-core/pages/islands/organization-people-management';
 import { attachPasskeySignInTurnstile } from '#sign-in-core/pages/islands/passkey-sign-in-turnstile';
+import { confirmBrowserPasskey } from '#sign-in-core/pages/islands/passkey-step-up';
 import { PersonOrganizationChoice } from '#sign-in-core/pages/islands/person-organization-choice';
 import {
 	signInIslandAttribute,
@@ -63,6 +69,37 @@ const authClient = createAuthClient({
 	fetchOptions: { onRequest: attachPasskeySignInTurnstile },
 });
 const queryClient = new QueryClient();
+
+/** Sign-in's own step-up routes; any failure to confirm counts as not confirmed. */
+const secondFactorVerificationPaths = {
+	app: '/api/auth/two-factor/verify-totp',
+	recovery: '/api/auth/two-factor/verify-backup-code',
+} as const satisfies Record<SecondFactorCode['factor'], string>;
+
+async function verifySecondFactor(factor: SecondFactorCode): Promise<boolean> {
+	try {
+		const response = await fetch(secondFactorVerificationPaths[factor.factor], {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ code: factor.code }),
+		});
+		return response.ok;
+	} catch {
+		return false;
+	}
+}
+
+/** One people change on sign-in's organization routes, read as the people page reports it. */
+async function postPeopleChange(path: string, body: unknown): Promise<PeopleChangeOutcome> {
+	const response = await fetch(path, {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify(body),
+	});
+	const answer: unknown = await response.json().catch((): null => null);
+	return peopleChangeOutcomeFromResponse(response.status, answer);
+}
 
 /** Stable across island renders so another island mounting cannot restart a pending read. */
 const organizationPeopleTransport: OrganizationPeopleTransport = {
@@ -90,11 +127,16 @@ const organizationPeopleTransport: OrganizationPeopleTransport = {
 	},
 };
 
-/** Sign-in's own step-up routes; any failure to confirm counts as not confirmed. */
-const secondFactorVerificationPaths = {
-	app: '/api/auth/two-factor/verify-totp',
-	recovery: '/api/auth/two-factor/verify-backup-code',
-} as const satisfies Record<SecondFactorCode['factor'], string>;
+/** An owner's `/people`: the same reads, plus inviting and removing members. */
+const ownerPeopleTransport: OrganizationPeopleTransport = {
+	...organizationPeopleTransport,
+	management: {
+		invite: (request) => postPeopleChange('/api/auth/organization/invite-member', request),
+		removeMember: (request) => postPeopleChange('/api/auth/organization/remove-member', request),
+		verifySecondFactor,
+		confirmPasskey: confirmBrowserPasskey,
+	},
+};
 
 /**
  * Stable across island renders. Each link mints a web token at the page's own sign-in origin and
@@ -114,19 +156,17 @@ const personLinkCallPorts: PersonLinkCallPorts = {
 
 const organizationAdminPorts: OrganizationAdminPorts = {
 	...personLinkCallPorts,
-	verifySecondFactor: async (factor: SecondFactorCode): Promise<boolean> => {
-		try {
-			const response = await fetch(secondFactorVerificationPaths[factor.factor], {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ code: factor.code }),
-			});
-			return response.ok;
-		} catch {
-			return false;
-		}
-	},
+	verifySecondFactor,
+	confirmPasskey: confirmBrowserPasskey,
 	reload: (): void => location.reload(),
+};
+
+/** `/me`'s linked accounts: the same step-up as the admin and People pages. Stable across renders. */
+const linkedAccountsPorts: LinkedAccountsPorts = {
+	fetch: (input, init) => fetch(input, init),
+	assign: (url): void => location.assign(url),
+	verifySecondFactor,
+	confirmPasskey: confirmBrowserPasskey,
 };
 
 /** The sign-in service's audited passkey removal route (not Better Auth's delete). */
@@ -173,7 +213,7 @@ function PagePasskeyManager(): ReactElement {
 function SignInPageContent({ state }: { readonly state: SignInIslandState }): ReactElement {
 	switch (state.kind) {
 		case 'passkey-sign-in':
-			return <PasskeyButton autoFill={false} />;
+			return <PasskeyButton autoFill={false} variant="default" />;
 		case 'second-factor-enrollment':
 			return (
 				<EnableTwoFactorStep
@@ -192,6 +232,7 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 			return (
 				<ConfirmSecondFactorStep
 					onConfirmed={() => location.assign(state.ownerReadyLocation)}
+					onConfirmPasskey={confirmBrowserPasskey}
 					labels={{
 						appCodeDescription:
 							"Enter the code from your authenticator app to confirm it's you before making a change.",
@@ -254,9 +295,12 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 							key={active.organizationId}
 							organizationId={active.organizationId}
 							organizationName={active.organizationName}
-							transport={organizationPeopleTransport}
+							transport={
+								active.role === 'owner' ? ownerPeopleTransport : organizationPeopleTransport
+							}
 						/>
 					}
+					linkedAccountsPorts={linkedAccountsPorts}
 				/>
 			);
 		}
@@ -272,6 +316,7 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 							kind: 'interactive',
 							personLink: personLinkCallPorts,
 							onSessionEnded: (path: string): void => location.assign(path),
+							confirmPasskey: confirmBrowserPasskey,
 						}}
 					/>
 				</SignedInShell>

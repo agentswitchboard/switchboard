@@ -16,17 +16,24 @@ import { pageDocument } from '#sign-in-core/pages/page-document';
 interface AuthErrorCopy {
 	readonly heading: string;
 	readonly description: string;
+	/** What to do next in the browser. */
+	readonly steps: readonly string[];
+	/** Whether starting over from the command line helps: it mints a fresh sign-in link. */
+	readonly commandLineRetry: boolean;
 }
 
 /** Provider and Better Auth error codes are short slugs; anything else is not echoed as a code. */
 const displayableErrorCodePattern = /^[a-z0-9_-]{1,64}$/i;
+const commandLineLogin = 'codex-router central login';
 
 function describeAuthError(errorCode: string | null): AuthErrorCopy {
-	if (errorCode === null)
-		return {
-			heading: "Sign-in couldn't be completed",
-			description: 'Something went wrong while signing you in. Start again from the sign-in page.',
-		};
+	const generic: AuthErrorCopy = {
+		heading: "Sign-in couldn't be completed",
+		description: 'Something went wrong while signing you in.',
+		steps: ['Start again from the sign-in page.'],
+		commandLineRetry: true,
+	};
+	if (errorCode === null) return generic;
 	switch (errorCode) {
 		case 'not-allowed':
 		case 'access_denied':
@@ -35,29 +42,42 @@ function describeAuthError(errorCode: string | null): AuthErrorCopy {
 				heading: "Sign-in wasn't allowed",
 				description:
 					"This account isn't authorized to sign in to Switchboard. Check that you picked the invited Google or GitHub account, or ask an organization owner for an invitation.",
+				steps: [
+					'Sign in again with the account your invitation was sent to, and pick that account when your browser asks.',
+				],
+				commandLineRetry: true,
 			};
 		case 'account_not_linked':
 			return {
 				heading: "This login method isn't linked",
 				description:
-					'Sign in with the provider you originally used for Switchboard before linking another provider to your account.',
+					'Your Switchboard account was set up with a different provider, and this one is not linked to it yet.',
+				steps: [
+					'Sign in with the provider you used first.',
+					'Then link this provider under Me → Linked accounts, and it will work next time.',
+				],
+				commandLineRetry: false,
 			};
 		case 'state_mismatch':
 		case 'state_not_found':
 		case 'invalid_code':
+			return {
+				heading: 'Sign-in link expired',
+				description:
+					'That sign-in link expired, was already used, or was opened in a different browser session from the one that started it.',
+				steps: ['Start again from the sign-in page in this browser.'],
+				commandLineRetry: true,
+			};
 		case 'unable_to_get_user_info':
 		case 'unable_to_create_user':
 			return {
-				heading: 'Sign-in expired or failed',
-				description:
-					"We couldn't finish verifying that sign-in attempt. Start again from the sign-in page.",
+				heading: 'Sign-in failed',
+				description: "We couldn't finish verifying that sign-in attempt with your provider.",
+				steps: ['Start again from the sign-in page.'],
+				commandLineRetry: true,
 			};
 		default:
-			return {
-				heading: "Sign-in couldn't be completed",
-				description:
-					'Something went wrong while signing you in. Start again from the sign-in page.',
-			};
+			return generic;
 	}
 }
 
@@ -77,18 +97,33 @@ export function renderAuthErrorPage(props: {
 	const errorCode = displayableErrorCode(props.error);
 	const copy = describeAuthError(errorCode);
 	const content: React.ReactElement = (
-		<Card>
+		<Card className="border-border bg-card shadow-xl">
 			<CardHeader>
 				<CardTitle>{copy.heading}</CardTitle>
 				<CardDescription>{copy.description}</CardDescription>
 			</CardHeader>
-			{errorCode !== null && (
-				<CardContent>
-					<p className="text-xs text-muted-foreground">
-						Error code: <code className="font-mono break-all">{errorCode}</code>
+			<CardContent className="flex flex-col gap-3">
+				{errorCode !== null && (
+					<p
+						data-error-code
+						className="rounded-md border border-border-subtle bg-input px-3 py-2 text-xs text-muted-foreground"
+					>
+						Error code: <code className="font-mono break-all text-foreground">{errorCode}</code>
 					</p>
-				</CardContent>
-			)}
+				)}
+				<ul aria-label="What to do next" className="flex list-disc flex-col gap-1.5 pl-5 text-sm">
+					{copy.steps.map((step) => (
+						<li key={step}>{step}</li>
+					))}
+					{copy.commandLineRetry && (
+						<li>
+							Signing in from the command line? Run{' '}
+							<kbd className="font-mono text-foreground">{commandLineLogin}</kbd> again in your
+							terminal and use the new link it opens.
+						</li>
+					)}
+				</ul>
+			</CardContent>
 			<CardFooter>
 				<Button nativeButton={false} render={<a href="/sign-in" />} className="w-full">
 					Back to Sign in

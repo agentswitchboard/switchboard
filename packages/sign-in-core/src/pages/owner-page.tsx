@@ -128,19 +128,21 @@ function SignInCard({
 	readonly configuration: SignInConfiguration;
 }): React.ReactElement {
 	return (
-		<Card>
+		<Card className="border-border bg-card shadow-xl">
 			<CardHeader>
-				<CardDescription>Use your invited Google or GitHub account.</CardDescription>
+				<CardTitle>Sign in to Switchboard</CardTitle>
+				<CardDescription>Passkey, GitHub, or Google.</CardDescription>
 			</CardHeader>
 			<form id="owner-sign-in" className="flex flex-col gap-4">
-				<CardContent>
-					<div
-						id="sign-in-captcha"
-						data-sitekey={configuration.turnstile.siteKey}
-						data-action="sign_in_social"
-					/>
-				</CardContent>
-				<CardFooter className="flex flex-col gap-2">
+				<CardContent className="flex flex-col gap-3">
+					<div className="w-full">
+						<IslandRoot state={{ kind: 'passkey-sign-in', continueLocation }} fallback={null} />
+					</div>
+					<div className="my-1 flex items-center gap-3 text-xs uppercase tracking-widest text-faint-foreground">
+						<span className="h-px flex-1 bg-border-subtle" aria-hidden="true" />
+						<span>or</span>
+						<span className="h-px flex-1 bg-border-subtle" aria-hidden="true" />
+					</div>
 					<Button type="submit" value="google" variant="outline" className="w-full">
 						<GoogleIcon aria-hidden="true" data-icon="inline-start" />
 						Continue with Google
@@ -149,11 +151,17 @@ function SignInCard({
 						<GitHubIcon aria-hidden="true" data-icon="inline-start" />
 						Continue with GitHub
 					</Button>
-					<div className="w-full">
-						<IslandRoot state={{ kind: 'passkey-sign-in', continueLocation }} fallback={null} />
-					</div>
+				</CardContent>
+				<CardFooter className="flex flex-col gap-2">
+					<div
+						id="sign-in-captcha"
+						className="w-full"
+						data-sitekey={configuration.turnstile.siteKey}
+						data-action="sign_in_social"
+					/>
 					<div
 						id="sign-in-passkey-captcha"
+						className="w-full"
 						data-sitekey={configuration.turnstile.siteKey}
 						data-action="passkey_sign_in"
 					/>
@@ -165,21 +173,31 @@ function SignInCard({
 
 function CreateOrganizationCard(): React.ReactElement {
 	return (
-		<Card>
+		<Card className="border-border bg-card shadow-xl">
+			<CardHeader>
+				<CardTitle>Create your organization</CardTitle>
+				<CardDescription>Home for your workspaces, machines, and approvals.</CardDescription>
+			</CardHeader>
 			<form id="create-organization" className="flex flex-col gap-4">
 				<CardContent>
 					<FieldGroup>
 						<Field>
-							<FieldLabel htmlFor="organization-name">Name</FieldLabel>
-							<Input id="organization-name" name="organizationName" required />
+							<FieldLabel htmlFor="organization-name">Organization name</FieldLabel>
+							<Input
+								id="organization-name"
+								name="organizationName"
+								placeholder="Acme Engineering"
+								required
+							/>
 						</Field>
 						<Field>
-							<FieldLabel htmlFor="organization-slug">Short name</FieldLabel>
+							<FieldLabel htmlFor="organization-slug">URL handle</FieldLabel>
 							<Input
 								id="organization-slug"
 								name="organizationSlug"
 								pattern="[a-z0-9\-]+"
 								aria-describedby="organization-slug-hint"
+								className="font-mono"
 								required
 							/>
 							<FieldDescription id="organization-slug-hint">

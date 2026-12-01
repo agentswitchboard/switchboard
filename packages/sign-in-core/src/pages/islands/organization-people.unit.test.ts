@@ -3,10 +3,15 @@ import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import type { SecondFactorCode } from '#sign-in-core/pages/islands/organization-admin-calls';
 import {
 	OrganizationPeople,
 	type OrganizationPeopleTransport,
 } from '#sign-in-core/pages/islands/organization-people';
+import {
+	peopleChangeOutcomeFromResponse,
+	type PeopleChangeOutcome,
+} from '#sign-in-core/pages/islands/organization-people-management';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
@@ -202,4 +207,319 @@ it('clears a displayed result as soon as the email changes and refuses invalid i
 	await click('Look up');
 	expect(membershipResult()).toBe('Enter a valid email.');
 	expect(reads).toBe(1);
+});
+
+/** Sign-in's people routes, scripted: each change answers the next outcome in its queue. */
+function managedTransport(script: {
+	readonly invites?: PeopleChangeOutcome[];
+	readonly removals?: PeopleChangeOutcome[];
+	readonly verified?: boolean;
+}): {
+	readonly transport: OrganizationPeopleTransport;
+	readonly listed: number[];
+	readonly lookups: string[];
+	readonly invited: unknown[];
+	readonly removed: unknown[];
+	readonly verified: SecondFactorCode[];
+} {
+	const listed: number[] = [];
+	const lookups: string[] = [];
+	const invited: unknown[] = [];
+	const removed: unknown[] = [];
+	const verified: SecondFactorCode[] = [];
+	const owner = { name: 'Owner person', email: 'owner@example.invalid', role: 'owner' };
+	const member = { name: 'Member person', email: 'member@example.invalid', role: 'member' };
+	return {
+		listed,
+		lookups,
+		invited,
+		removed,
+		verified,
+		transport: {
+			list: async (request): Promise<unknown> => {
+				listed.push(request.offset);
+				return {
+					kind: 'available',
+					members: [owner, member],
+					memberTotal: 2,
+					nextOffset: null,
+					invitations: [],
+				};
+			},
+			lookup: async (request): Promise<unknown> => {
+				lookups.push(request.email);
+				return { kind: 'member', role: 'member' };
+			},
+			management: {
+				invite: async (request): Promise<PeopleChangeOutcome> => {
+					invited.push(request);
+					return script.invites?.shift() ?? { kind: 'done' };
+				},
+				removeMember: async (request): Promise<PeopleChangeOutcome> => {
+					removed.push(request);
+					return script.removals?.shift() ?? { kind: 'done' };
+				},
+				verifySecondFactor: async (factor): Promise<boolean> => {
+					verified.push(factor);
+					return script.verified ?? true;
+				},
+			},
+		},
+	};
+}
+function setInput(selector: string, value: string): void {
+	const input = document.querySelector<HTMLInputElement>(selector);
+	if (input === null) throw new Error(`Missing ${selector}`);
+	Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+async function invite(email: string): Promise<void> {
+	await React.act(async (): Promise<void> => {
+		setInput('#invite-email', email);
+	});
+	await React.act(async (): Promise<void> => {
+		document.querySelector<HTMLFormElement>('#invite-person')?.requestSubmit();
+	});
+}
+/** Lets chained replies run, one act-wrapped microtask turn at a time. */
+async function until(description: string, condition: () => boolean, turns = 100): Promise<void> {
+	if (condition()) return;
+	if (turns === 0) throw new Error(`Never happened: ${description}`);
+	await React.act(async (): Promise<void> => {
+		await Promise.resolve();
+	});
+	await until(description, condition, turns - 1);
+}
+function text(selector: string): string {
+	return document.querySelector(selector)?.textContent ?? '';
+}
+
+it('reads only, with no invite form or remove action, when the page has no management', async () => {
+	// Arrange
+	const { transport } = managedTransport({});
+	const { management: _unused, ...readOnly } = transport;
+
+	// Act
+	await render(readOnly);
+
+	// Assert
+	expect(document.getElementById('invite-person')).toBeNull();
+	expect(document.querySelector('[aria-label^="Remove "]')).toBeNull();
+});
+
+it('invites a person as a member, says so and rereads the people list', async () => {
+	// Arrange
+	const central = managedTransport({});
+	await render(central.transport);
+
+	// Act
+	await invite(' New@Example.invalid ');
+	await until('the invite settled', () => text('#invite-status') !== '');
+
+	// Assert
+	expect(central.invited).toEqual([
+		{ organizationId, email: 'new@example.invalid', role: 'member' },
+	]);
+	expect(text('#invite-status')).toBe('Invitation sent to new@example.invalid.');
+	expect(central.listed).toEqual([0, 0]);
+	expect(document.querySelector<HTMLInputElement>('#invite-email')?.value).toBe('');
+});
+
+it('refuses an invalid invite email inline and sends nothing', async () => {
+	// Arrange
+	const central = managedTransport({});
+	await render(central.transport);
+
+	// Act
+	await invite('not-an-email');
+
+	// Assert
+	expect(central.invited).toEqual([]);
+	expect(document.querySelector('#invite-email')?.getAttribute('aria-invalid')).toBe('true');
+});
+
+it('shows a refused invite inline in readable words and rereads nothing', async () => {
+	// Arrange
+	const central = managedTransport({
+		invites: [{ kind: 'refused', reason: 'USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION' }],
+	});
+	await render(central.transport);
+
+	// Act
+	await invite('again@example.invalid');
+	await until('the invite settled', () => text('#invite-status') !== '');
+
+	// Assert
+	expect(document.querySelector('#invite-status')?.getAttribute('role')).toBe('alert');
+	expect(text('#invite-status')).toBe('That person already has a pending invitation.');
+	expect(central.listed).toEqual([0]);
+});
+
+it('when sign-in needs a recent factor, confirms it and sends the same invite once more', async () => {
+	// Arrange
+	const central = managedTransport({ invites: [{ kind: 'second-factor-required' }] });
+	await render(central.transport);
+
+	// Act
+	await invite('new@example.invalid');
+	await until('the step-up is shown', () => document.getElementById('step-up-app') !== null);
+	await React.act(async (): Promise<void> => {
+		setInput('#step-up-app-code', '123456');
+	});
+	await React.act(async (): Promise<void> => {
+		document.querySelector<HTMLFormElement>('#step-up-app')?.requestSubmit();
+	});
+	await until('the invite settled', () => text('#invite-status') !== '');
+
+	// Assert
+	expect(central.verified).toEqual([{ factor: 'app', code: '123456' }]);
+	expect(central.invited).toHaveLength(2);
+	expect(central.invited[1]).toEqual(central.invited[0]);
+	expect(text('#invite-status')).toBe('Invitation sent to new@example.invalid.');
+	expect(document.getElementById('step-up')).toBeNull();
+});
+
+function inviteButton(): HTMLButtonElement {
+	const found = document.querySelector('#invite-person button[type="submit"]');
+	if (!(found instanceof HTMLButtonElement)) throw new Error('Missing invite button');
+	return found;
+}
+/** An invite and a removal both waiting on the one confirmation sign-in asked for. */
+async function overlapInviteAndRemove(central: ReturnType<typeof managedTransport>): Promise<void> {
+	await render(central.transport);
+	await until('the list loaded', () =>
+		text('[aria-label="Members"]').includes('member@example.invalid'),
+	);
+	await invite('new@example.invalid');
+	await until(
+		'the invite asks for confirmation',
+		() => document.getElementById('step-up') !== null,
+	);
+	await click('Remove member@example.invalid');
+	await click('Remove');
+	await until('the removal was refused too', () => central.removed.length === 1);
+	await until('both are waiting', () => inviteButton().textContent === 'Sending…', 20);
+}
+
+it('cancelling one confirmation shared by an overlapping invite and removal settles both and re-enables both', async () => {
+	// Arrange
+	const central = managedTransport({
+		invites: [{ kind: 'second-factor-required' }],
+		removals: [{ kind: 'second-factor-required' }],
+	});
+	await overlapInviteAndRemove(central);
+
+	// Act
+	await click('Cancel');
+	await until(
+		'both changes settled',
+		() => text('#invite-status') !== '' && text('#remove-member-status') !== '',
+	);
+
+	// Assert
+	expect(document.getElementById('step-up')).toBeNull();
+	expect(text('#invite-status')).toBe('Not confirmed; nothing was changed.');
+	expect(text('#remove-member-status')).toBe('Not confirmed; nothing was changed.');
+	expect(inviteButton().textContent).toBe('Send invite');
+	expect(inviteButton().disabled).toBe(false);
+	expect(button('Remove member@example.invalid').disabled).toBe(false);
+	expect(central.invited).toHaveLength(1);
+	expect(central.removed).toHaveLength(1);
+	expect(central.verified).toEqual([]);
+});
+
+it('confirming once for an overlapping invite and removal sends each once more and settles both', async () => {
+	// Arrange
+	const central = managedTransport({
+		invites: [{ kind: 'second-factor-required' }],
+		removals: [{ kind: 'second-factor-required' }],
+	});
+	await overlapInviteAndRemove(central);
+
+	// Act
+	await React.act(async (): Promise<void> => {
+		setInput('#step-up-app-code', '123456');
+	});
+	await React.act(async (): Promise<void> => {
+		document.querySelector<HTMLFormElement>('#step-up-app')?.requestSubmit();
+	});
+	await until(
+		'both changes settled',
+		() => text('#invite-status') !== '' && text('#remove-member-status') !== '',
+	);
+
+	// Assert
+	expect(central.verified).toEqual([{ factor: 'app', code: '123456' }]);
+	expect(document.getElementById('step-up')).toBeNull();
+	expect(central.invited).toHaveLength(2);
+	expect(central.removed).toHaveLength(2);
+	expect(text('#invite-status')).toBe('Invitation sent to new@example.invalid.');
+	expect(text('#remove-member-status')).toBe('member@example.invalid was removed.');
+	expect(inviteButton().disabled).toBe(false);
+});
+
+it('removes a member only after Remove is confirmed, without looking them up, then rereads the list', async () => {
+	// Arrange
+	const central = managedTransport({});
+	await render(central.transport);
+	await until('the list loaded', () =>
+		text('[aria-label="Members"]').includes('member@example.invalid'),
+	);
+
+	// Act
+	await click('Remove member@example.invalid');
+	const removedBeforeConfirming = central.removed.length;
+	await click('Remove');
+	await until('the removal settled', () => text('#remove-member-status') !== '');
+
+	// Assert
+	expect(removedBeforeConfirming).toBe(0);
+	expect(central.removed).toEqual([{ organizationId, memberIdOrEmail: 'member@example.invalid' }]);
+	expect(central.lookups).toEqual([]);
+	expect(text('#remove-member-status')).toBe('member@example.invalid was removed.');
+	expect(central.listed).toEqual([0, 0]);
+	expect(document.querySelector('[aria-label="Remove owner@example.invalid"]')).toBeNull();
+});
+
+it('keeps the member when Keep is chosen, and shows a refused removal inline', async () => {
+	// Arrange
+	const central = managedTransport({
+		removals: [{ kind: 'refused', reason: 'owner-removal-not-allowed' }],
+	});
+	await render(central.transport);
+	await until('the list loaded', () =>
+		text('[aria-label="Members"]').includes('member@example.invalid'),
+	);
+
+	// Act
+	await click('Remove member@example.invalid');
+	await click('Keep');
+	const removedAfterKeep = central.removed.length;
+	await click('Remove member@example.invalid');
+	await click('Remove');
+	await until('the removal settled', () => text('#remove-member-status') !== '');
+
+	// Assert
+	expect(removedAfterKeep).toBe(0);
+	expect(document.querySelector('#remove-member-status')?.getAttribute('role')).toBe('alert');
+	expect(text('#remove-member-status')).toBe('Owners cannot be removed.');
+	expect(central.listed).toEqual([0]);
+});
+
+it.each([
+	[204, null, { kind: 'done' }],
+	[
+		403,
+		{ code: 'SECOND_FACTOR_REQUIRED', message: 'secondFactorRequired' },
+		{ kind: 'second-factor-required' },
+	],
+	[
+		403,
+		{ message: 'owner-invitation-not-allowed' },
+		{ kind: 'refused', reason: 'owner-invitation-not-allowed' },
+	],
+	[400, 'not json', { kind: 'refused', reason: 'refused' }],
+	[503, { message: 'people-change-intent-unconfirmed' }, { kind: 'unavailable' }],
+] as const)('reads a %i people-change answer', (status, body, outcome) => {
+	expect(peopleChangeOutcomeFromResponse(status, body)).toEqual(outcome);
 });

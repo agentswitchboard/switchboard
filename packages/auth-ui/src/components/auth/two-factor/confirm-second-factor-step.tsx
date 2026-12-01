@@ -1,25 +1,32 @@
 // Third-party notices: THIRD_PARTY_NOTICES.md#better-auth-ui (repository root).
 'use client';
 
-/** Switchboard's confirm-it's-you step before a change: an authenticator code
- * first, a recovery code as the alternative. Composes Better Auth UI's verify
- * hooks, code field and auth form; the server records the confirmation. */
+/** Switchboard's confirm-it's-you step before a change: a passkey where the
+ * page offers one, an authenticator code, or a recovery code as the
+ * alternative. Composes Better Auth UI's verify hooks, code field and auth
+ * form; the server records the confirmation. */
+import { Alert, AlertDescription } from '@agent-collaboration/tool-access-ui/ui/alert';
 import { Button } from '@agent-collaboration/tool-access-ui/ui/button';
+import { Spinner } from '@agent-collaboration/tool-access-ui/ui/spinner';
 import type { TwoFactorAuthClient } from '@better-auth-ui/core/plugins/two-factor';
 import { twoFactorPlugin } from '@better-auth-ui/core/plugins/two-factor';
 import { useAuth, useAuthPlugin } from '@better-auth-ui/react';
 import { useVerifyBackupCode, useVerifyTotp } from '@better-auth-ui/react/plugins/two-factor';
+import { Fingerprint } from 'lucide-react';
 import type * as React from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { submitAuthForm, useAuthForm } from '../auth-form';
 import { OtpField } from '../otp-field';
 
 type ConfirmationMethod = 'app-code' | 'recovery-code';
+type PasskeyConfirmation = 'idle' | 'pending' | 'failed';
 
 export interface ConfirmSecondFactorStepProps {
 	/** Called once the server has accepted the confirmation. */
 	readonly onConfirmed: () => void;
+	/** The page's passkey confirmation; true once the server accepted it. Offered first when given. */
+	readonly onConfirmPasskey?: () => Promise<boolean>;
 	readonly labels: {
 		readonly appCodeDescription: string;
 		readonly confirm: string;
@@ -27,13 +34,29 @@ export interface ConfirmSecondFactorStepProps {
 		readonly recoveryCodeDescription: string;
 		readonly useRecoveryCode: string;
 		readonly useAppCode: string;
+		readonly confirmWithPasskey?: string;
+		readonly passkeyFailed?: string;
 	};
 }
 
+const defaultPasskeyLabels = {
+	confirmWithPasskey: 'Confirm with passkey',
+	passkeyFailed: "Passkey confirmation didn't complete. Try again, or use a code instead.",
+} as const;
+
 export function ConfirmSecondFactorStep({
 	onConfirmed,
+	onConfirmPasskey,
 	labels,
 }: ConfirmSecondFactorStepProps): React.ReactElement {
+	const [passkey, setPasskey] = useState<PasskeyConfirmation>('idle');
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return (): void => {
+			mounted.current = false;
+		};
+	}, []);
 	// The provider is given a client built with twoFactorClient(); Better Auth's
 	// client is a Proxy, so this is a typed contract, not a runtime probe.
 	const { authClient: twoFactorClient } = useAuth<TwoFactorAuthClient>();
@@ -47,7 +70,18 @@ export function ConfirmSecondFactorStep({
 		twoFactorClient,
 		{ onSuccess: onConfirmed },
 	);
-	const isPending = isVerifyingAppCode || isVerifyingRecoveryCode;
+	const isPending = isVerifyingAppCode || isVerifyingRecoveryCode || passkey === 'pending';
+
+	function confirmWithPasskey(confirm: () => Promise<boolean>): void {
+		if (isPending) return;
+		setPasskey('pending');
+		const settle = (confirmed: boolean): void => {
+			if (!mounted.current) return;
+			setPasskey(confirmed ? 'idle' : 'failed');
+			if (confirmed) onConfirmed();
+		};
+		void confirm().then(settle, () => settle(false));
+	}
 
 	const form = useAuthForm({
 		defaultValues: { code: '' },
@@ -63,6 +97,26 @@ export function ConfirmSecondFactorStep({
 	return (
 		<form.AppForm>
 			<form.AuthFormRoot className="flex flex-col gap-4">
+				{onConfirmPasskey !== undefined && (
+					<>
+						<Button
+							type="button"
+							className="w-full"
+							disabled={isPending}
+							onClick={() => confirmWithPasskey(onConfirmPasskey)}
+						>
+							{passkey === 'pending' ? <Spinner /> : <Fingerprint />}
+							{labels.confirmWithPasskey ?? defaultPasskeyLabels.confirmWithPasskey}
+						</Button>
+						{passkey === 'failed' && (
+							<Alert role="alert" variant="destructive">
+								<AlertDescription>
+									{labels.passkeyFailed ?? defaultPasskeyLabels.passkeyFailed}
+								</AlertDescription>
+							</Alert>
+						)}
+					</>
+				)}
 				{method === 'app-code' ? (
 					<>
 						<p className="text-sm text-muted-foreground">{labels.appCodeDescription}</p>

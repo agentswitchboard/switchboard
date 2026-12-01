@@ -3,7 +3,10 @@ import { expect, it } from 'vitest';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { readCurrentBrowserSession } from '#sign-in-test-support/test-fixtures/current-browser-session';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
-import { signInPeopleBrowser } from '#sign-in-test-support/test-fixtures/people-browser-login';
+import {
+	signInConfirmedPeopleBrowser,
+	signInPeopleBrowser,
+} from '#sign-in-test-support/test-fixtures/people-browser-login';
 import { allSignInRowFingerprints } from '#sign-in-test-support/test-fixtures/stored-row-fingerprints';
 
 useControlledSignInClock();
@@ -113,10 +116,11 @@ it('refuses unsupported link-social media types with the native 415 when signed 
 });
 
 it('keeps a real link-social session-store failure unavailable rather than a client refusal', async () => {
-	// Arrange: establish the real provider session before arming a driver read fault.
+	// Arrange: establish the real provider session, with the recent second factor linking needs,
+	// before arming a driver read fault.
 	const harness = await startLocalAuthHarness();
 	try {
-		await signInPeopleBrowser({ harness, email: 'owner@example.invalid' });
+		await signInConfirmedPeopleBrowser({ harness, email: 'owner@example.invalid' });
 		const current = await readCurrentBrowserSession({
 			cookie: harness.cookie(),
 			database: harness.database,

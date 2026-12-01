@@ -46,8 +46,8 @@ export function FactorManagementCards({
 	readonly resume: string | null;
 }): React.ReactElement {
 	return (
-		<>
-			<Card>
+		<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+			<Card className="border-border bg-card">
 				<CardHeader>
 					<CardTitle>Recovery codes</CardTitle>
 					<CardDescription>Replacing them makes your current codes stop working.</CardDescription>
@@ -62,7 +62,7 @@ export function FactorManagementCards({
 					</form>
 				</CardContent>
 			</Card>
-			<Card>
+			<Card className="border-border bg-card">
 				<CardHeader>
 					<CardTitle>Authenticator app</CardTitle>
 					<CardDescription>
@@ -79,6 +79,6 @@ export function FactorManagementCards({
 					</form>
 				</CardContent>
 			</Card>
-		</>
+		</div>
 	);
 }
