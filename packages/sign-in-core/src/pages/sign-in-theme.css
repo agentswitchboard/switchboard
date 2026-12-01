@@ -1,4 +1,6 @@
-/* Switchboard canonical dark-first theme (Agent Studio surface ramp: #191B1F / #1C2026 / #20242A / #409CFF). */
+/* Third-party notices: THIRD_PARTY_NOTICES.md#bridgeweb-theme (repository root). */
+/* Base BridgeWeb tokens preserved for compatibility, overridden with Switchboard's canonical dark-first surface ramp (#191B1F / #1C2026 / #20242A / #409CFF). */
+@import '@agent-collaboration/tool-access-ui/theme.css';
 @import '@agent-collaboration/switchboard-ui/theme.css';
 @import '@agent-collaboration/auth-ui/styles.css';
 
@@ -7,20 +9,43 @@
 @source '../../node_modules/@agent-collaboration/auth-ui/dist/**/*.js';
 @source '../../node_modules/@agent-collaboration/tool-access-ui/dist/**/*.js';
 
-@theme inline {
-	--color-surface: var(--sb-bg-rail);
-	--color-surface-foreground: var(--sb-text-primary);
-	--color-field-background: var(--sb-bg-input);
-	--color-control-fill: var(--sb-bg-elevated);
-	--color-control-hover: var(--sb-control-hover);
-	--color-control-selected-foreground: var(--sb-primary-text);
-	--color-separator: var(--sb-border-subtle);
-	--color-popover-border: var(--sb-border-default);
-	--color-overlay: var(--sb-bg-backdrop);
-	--color-success: var(--sb-positive);
-	--color-sidebar-primary: var(--sb-primary);
-	--color-sidebar-primary-foreground: var(--sb-primary-foreground);
-	--color-sidebar-accent: var(--sb-control-hover);
-	--color-sidebar-accent-foreground: var(--sb-text-primary);
-	--color-sidebar-ring: var(--sb-ring);
+:root,
+.dark {
+	--background: var(--sb-bg-canvas);
+	--foreground: var(--sb-text-primary);
+	--card: var(--sb-bg-surface);
+	--card-foreground: var(--sb-text-primary);
+	--popover: var(--sb-bg-elevated);
+	--popover-foreground: var(--sb-text-primary);
+	--primary: var(--sb-primary);
+	--primary-foreground: var(--sb-primary-foreground);
+	--secondary: var(--sb-bg-elevated);
+	--secondary-foreground: var(--sb-text-primary);
+	--muted: var(--sb-bg-muted);
+	--muted-foreground: var(--sb-text-secondary);
+	--accent: var(--sb-control-hover);
+	--accent-foreground: var(--sb-text-primary);
+	--destructive: var(--sb-danger);
+	--border: var(--sb-border-default);
+	--input: var(--sb-bg-input);
+	--ring: var(--sb-ring);
+	--surface: var(--sb-bg-rail);
+	--surface-foreground: var(--sb-text-primary);
+	--field-background: var(--sb-bg-input);
+	--control-fill: var(--sb-bg-elevated);
+	--control-hover: var(--sb-control-hover);
+	--control-selected-foreground: var(--sb-primary-text);
+	--separator: var(--sb-border-subtle);
+	--popover-border: var(--sb-border-default);
+	--overlay: var(--sb-bg-backdrop);
+	--success: var(--sb-positive);
+	--faint-foreground: var(--sb-text-faint);
+	--sidebar: var(--sb-bg-rail);
+	--sidebar-foreground: var(--sb-text-secondary);
+	--sidebar-primary: var(--sb-primary);
+	--sidebar-primary-foreground: var(--sb-primary-foreground);
+	--sidebar-accent: var(--sb-control-hover);
+	--sidebar-accent-foreground: var(--sb-text-primary);
+	--sidebar-border: var(--sb-border-subtle);
+	--sidebar-ring: var(--sb-ring);
 }

@@ -48,7 +48,7 @@ export function SignedInShell(props: {
 			: 'rounded-md px-2.5 py-1 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent/45 hover:text-foreground';
 
 	return (
-		<SidebarProvider className="flex-col bg-background [--sidebar-width:14.5rem] [--sidebar-width-icon:3rem]">
+		<SidebarProvider className="flex-col bg-background [--sidebar-width:16rem] [--sidebar-width-icon:3rem]">
 			<header className="sticky top-0 z-20 flex h-13 shrink-0 items-center gap-3 border-b border-border-subtle bg-rail px-4">
 				<SidebarTrigger aria-label="Toggle navigation" />
 				<Separator orientation="vertical" className="max-h-4 bg-border-subtle" />
@@ -100,22 +100,10 @@ export function SignedInShell(props: {
 					<SidebarContent className="bg-rail px-1.5 py-2">
 						<SidebarGroup>
 							<SidebarGroupLabel className="text-xs font-semibold uppercase tracking-wider text-faint-foreground">
-								Workspace
+								Account
 							</SidebarGroupLabel>
 							<nav aria-label="Signed-in navigation">
 								<SidebarMenu>
-									{props.state.showOrganizationAdmin && (
-										<SidebarMenuItem>
-											<SidebarMenuButton
-												render={<a href="/organization-admin" />}
-												aria-current={page === '/organization-admin' ? 'page' : undefined}
-												isActive={page === '/organization-admin'}
-											>
-												<Layers aria-hidden="true" />
-												<span>Workspaces</span>
-											</SidebarMenuButton>
-										</SidebarMenuItem>
-									)}
 									{signedInNavigationRoutes
 										.filter((route) => destinations.includes(route.path))
 										.map((route) => (
@@ -137,6 +125,25 @@ export function SignedInShell(props: {
 								</SidebarMenu>
 							</nav>
 						</SidebarGroup>
+						{props.state.showOrganizationAdmin && (
+							<SidebarGroup>
+								<SidebarGroupLabel className="text-xs font-semibold uppercase tracking-wider text-faint-foreground">
+									Organization
+								</SidebarGroupLabel>
+								<SidebarMenu>
+									<SidebarMenuItem>
+										<SidebarMenuButton
+											render={<a href="/organization-admin" />}
+											aria-current={page === '/organization-admin' ? 'page' : undefined}
+											isActive={page === '/organization-admin'}
+										>
+											<Layers aria-hidden="true" />
+											<span>Organizations &amp; Workspaces</span>
+										</SidebarMenuButton>
+									</SidebarMenuItem>
+								</SidebarMenu>
+							</SidebarGroup>
+						)}
 						{props.state.showMachines === true && (
 							<SidebarGroup>
 								<SidebarGroupLabel className="text-xs font-semibold uppercase tracking-wider text-faint-foreground">
