@@ -44,12 +44,38 @@ it.each([false, true])(
 		expect(page.body.textContent).toContain('<script>untrusted()</script>');
 		const link = page.querySelector('a');
 		expect(link?.textContent ?? null).toBe(showPeopleLink ? 'People' : null);
-		if (showPeopleLink)
-			expect(link?.getAttribute('href')).toBe(
-				`/api/auth/organization/people?organizationId=${organizationId}`,
-			);
+		if (showPeopleLink) expect(link?.getAttribute('href')).toBe('/people');
 	},
 );
+
+it('wraps the page in SignedInShell with navigation links when navigation state is supplied', async () => {
+	// Act
+	const response = organizationAdminPage({
+		organizationId,
+		organizationName: 'Research',
+		operationId,
+		showPeopleLink: true,
+		navigation: {
+			page: '/organization-admin',
+			activeOrganization: { organizationId, organizationName: 'Research', role: 'owner' },
+			choices: [{ organizationId, organizationName: 'Research', role: 'owner' }],
+			destinations: ['/me', '/people'],
+			showOrganizationAdmin: true,
+			showMachines: true,
+		},
+		crypto: fixedBytesCrypto,
+		centralWebSocketOrigin: 'wss://central.example.invalid',
+	});
+	const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+
+	// Assert
+	const hrefs = [...page.querySelectorAll('a')].map((link) => link.getAttribute('href'));
+	expect(hrefs).toContain('/organization-admin');
+	expect(hrefs).toContain('/people');
+	expect(hrefs).toContain('/device');
+	expect(hrefs).toContain('/me');
+	expect(hrefs).not.toContain(`/api/auth/organization/people?organizationId=${organizationId}`);
+});
 
 it('hands the island its state and runs no script but the nonce-gated island bootstrap', async () => {
 	// Act

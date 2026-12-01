@@ -110,7 +110,12 @@ describe.runIf(jointSelected)('organization admin page against real central', ()
 			expect(lines).toHaveLength(observed.records.length);
 			expect(lines).toContain(`${line('organizationProvisioned')} by sign-in`);
 			expect(lines).toContain(`${line('workspaceCreated')} by ${owner.ownerId} (workspace:create)`);
-			expect(await page.workspaceLines()).toEqual(['research (active)']);
+			const researchWorkspace = observed.workspaces.find((entry) => entry.name === 'research');
+			if (researchWorkspace === undefined)
+				throw new Error('Central recorded no research workspace');
+			expect(await page.workspaceLines()).toEqual([
+				`research (active)${researchWorkspace.workspaceId}`,
+			]);
 			// The browser's own path: a same-origin POST to the web mint, then central's /ws/web with
 			// the two subprotocol entries and the issuer's Origin, through nothing of sign-in's.
 			const centralWeb = `${owner.joint.publicLink.webSocketOrigin}/v1/organizations/${owner.organizationId}/ws/web`;

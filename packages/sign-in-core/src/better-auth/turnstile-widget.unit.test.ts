@@ -244,25 +244,19 @@ test('owner-ready bootstrap loads no widget and sends no captcha header', async 
 		entered.resolve();
 		return reply.promise;
 	});
-	const page = await mountOwnerPage({ ready: true, fetch });
-	const completed = Promise.withResolvers<void>();
-	const observer = new MutationObserver((): void => completed.resolve());
-	observer.observe(page.status, { childList: true });
-	try {
-		expect(document.getElementById('sign-in-captcha')).toBeNull();
-		expect(document.querySelector('script[src]')).toBeNull();
-		page.form.requestSubmit(page.submitter);
-		await entered.promise;
-		const call = fetch.mock.calls[0];
-		if (call === undefined) throw new Error('Bootstrap request was not sent');
-		expect(call[0]).toBe('/api/auth/owner/bootstrap');
-		expect(new Headers(call[1].headers).has('x-captcha-response')).toBe(false);
-		reply.resolve(Response.json({ kind: 'complete' }));
-		await completed.promise;
-		expect(page.status.textContent).toBe('Owner CLI initialized.');
-		expect(page.render).not.toHaveBeenCalled();
-		expect(page.reset).not.toHaveBeenCalled();
-	} finally {
-		observer.disconnect();
-	}
+	const resume =
+		'http://127.0.0.1:3000/api/auth/oauth2/authorize?client_id=owner-cli-local&response_type=code';
+	const page = await mountOwnerPage({ ready: true, resume, fetch });
+	expect(document.getElementById('sign-in-captcha')).toBeNull();
+	expect(document.querySelector('script[src]')).toBeNull();
+	page.form.requestSubmit(page.submitter);
+	await entered.promise;
+	const call = fetch.mock.calls[0];
+	if (call === undefined) throw new Error('Bootstrap request was not sent');
+	expect(call[0]).toBe('/api/auth/owner/bootstrap');
+	expect(new Headers(call[1].headers).has('x-captcha-response')).toBe(false);
+	reply.resolve(Response.json({ kind: 'complete' }));
+	expect(await page.navigated).toBe(resume);
+	expect(page.render).not.toHaveBeenCalled();
+	expect(page.reset).not.toHaveBeenCalled();
 });

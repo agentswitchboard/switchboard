@@ -76,6 +76,7 @@ function scriptedCentral(props: {
 	readonly reply: (call: SentCall) => ScriptedReply;
 	readonly linkOpens?: boolean;
 	readonly factorAccepted?: boolean;
+	readonly verifySecondFactor?: (factor: SecondFactorCode) => Promise<boolean>;
 }): ScriptedCentral {
 	const sent: SentCall[] = [];
 	const linksClosed: number[] = [];
@@ -142,6 +143,7 @@ function scriptedCentral(props: {
 		},
 		verifySecondFactor: async (factor: SecondFactorCode): Promise<boolean> => {
 			verified.push(factor);
+			if (props.verifySecondFactor !== undefined) return props.verifySecondFactor(factor);
 			return props.factorAccepted ?? true;
 		},
 		reload: (): void => {
@@ -159,6 +161,13 @@ function scriptedCentral(props: {
 }
 
 const noRecords = { result: 'records', records: [], next: null } as const;
+const noWorkspaces = { workspaces: [], next: null } as const;
+function overviewDefaultReply(sent: SentCall): ScriptedReply {
+	return {
+		kind: 'answer',
+		body: sent.call === 'listOrganizationWorkspaces' ? noWorkspaces : noRecords,
+	};
+}
 function workspace(workspaceId: string, name: string): unknown {
 	return { workspaceId, name, description: '', state: 'active' };
 }
@@ -225,10 +234,10 @@ function creates(central: ScriptedCentral): SentCall[] {
 	return central.sent.filter((sent) => sent.call === 'createOrganizationWorkspace');
 }
 
-it('lists each change record with its origin, then each created workspace central still finds', async () => {
+it('lists each change record with its origin, and lists all workspaces with their IDs via listOrganizationWorkspaces', async () => {
 	// Arrange
 	const firstWorkspaceId = '019a3dce-2000-7000-8000-0000000000b1';
-	const goneWorkspaceId = '019a3dce-2000-7000-8000-0000000000b2';
+	const olderWorkspaceId = '019a3dce-2000-7000-8000-0000000000b2';
 	const machineId = '019a3dce-2000-7000-8000-0000000000c1';
 	const base = { requestId: 'request-1', createdAtMillis };
 	const records = [
@@ -255,52 +264,43 @@ it('lists each change record with its origin, then each created workspace centra
 			state: 'active',
 			origin: { kind: 'automatic' },
 		},
-		{
-			...base,
-			kind: 'workspaceCreated',
-			id: '019a3dce-2000-7000-8000-0000000000d4',
-			targetId: goneWorkspaceId,
-			origin: { kind: 'automatic' },
-		},
-		{
-			...base,
-			kind: 'workspaceCreated',
-			id: '019a3dce-2000-7000-8000-0000000000d5',
-			targetId: firstWorkspaceId,
-			origin: { kind: 'automatic' },
-		},
 	];
 	const central = scriptedCentral({
 		reply: (sent): ScriptedReply => {
 			if (sent.call === 'readOrganizationChangeRecords')
 				return { kind: 'answer', body: { result: 'records', records, next: null } };
-			return {
-				kind: 'answer',
-				body:
-					sent.body['workspaceId'] === firstWorkspaceId
-						? { result: 'found', workspace: workspace(firstWorkspaceId, 'alpha') }
-						: { result: 'absent' },
-			};
+			if (sent.call === 'listOrganizationWorkspaces')
+				return {
+					kind: 'answer',
+					body: {
+						workspaces: [
+							workspace(firstWorkspaceId, 'alpha'),
+							workspace(olderWorkspaceId, 'legacy-before-100-records'),
+						],
+						next: null,
+					},
+				};
+			throw new Error(`Unexpected call ${sent.call}`);
 		},
 	});
 
 	// Act
 	await render(central);
-	await until('both lookups were answered', () => listed('workspaces').length === 1);
+	await until('workspaces were listed', () => listed('workspaces').length === 2);
 
 	// Assert
 	expect(listed('change-records')).toEqual([
 		`${timestamp} organizationProvisioned ${organizationId} by sign-in`,
 		`${timestamp} workspaceCreated ${firstWorkspaceId} by person-owner (workspace:create)`,
 		`${timestamp} machineAllowanceChanged ${machineId} ${firstWorkspaceId} (active) automatically in Central`,
-		`${timestamp} workspaceCreated ${goneWorkspaceId} automatically in Central`,
-		`${timestamp} workspaceCreated ${firstWorkspaceId} automatically in Central`,
 	]);
-	expect(listed('workspaces')).toEqual(['alpha (active)']);
-	expect(central.sent).toEqual([
-		{ link: 1, call: 'readOrganizationChangeRecords', body: { after: null, limit: 100 } },
-		{ link: 1, call: 'lookupOrganizationWorkspace', body: { workspaceId: firstWorkspaceId } },
-		{ link: 1, call: 'lookupOrganizationWorkspace', body: { workspaceId: goneWorkspaceId } },
+	expect(listed('workspaces')).toEqual([
+		`alpha (active)${firstWorkspaceId}`,
+		`legacy-before-100-records (active)${olderWorkspaceId}`,
+	]);
+	expect(central.sent.map((sent) => [sent.link, sent.call])).toEqual([
+		[1, 'readOrganizationChangeRecords'],
+		[1, 'listOrganizationWorkspaces'],
 	]);
 	expect(status()).toBe('');
 });
@@ -350,7 +350,7 @@ it('says central is unavailable when no person link opens, and sends nothing', a
 	await until('the load settled', () => status() !== '');
 	const loadWords = status();
 	await submitCreate('alpha');
-	await until('the create settled', () => status() !== loadWords);
+	await until('the create settled', () => status() !== '' && status() !== loadWords);
 
 	// Assert
 	expect(loadWords).toBe('Change records are unavailable.');
@@ -367,7 +367,7 @@ it('creates a workspace under the page operation ID, says so and reloads', async
 						kind: 'answer',
 						body: { result: 'created', workspace: workspace(firstOperationId, 'alpha') },
 					}
-				: { kind: 'answer', body: noRecords },
+				: overviewDefaultReply(sent),
 	});
 	await render(central);
 
@@ -412,7 +412,7 @@ it.each([
 									: { result: 'found', workspace: workspace(firstOperationId, lookup) },
 						};
 					default:
-						return { kind: 'answer', body: noRecords };
+						return overviewDefaultReply(sent);
 				}
 			},
 		});
@@ -458,7 +458,7 @@ it.each([
 					case 'lookupOrganizationWorkspace':
 						return lookup;
 					default:
-						return { kind: 'answer', body: noRecords };
+						return overviewDefaultReply(sent);
 				}
 			},
 		});
@@ -489,7 +489,7 @@ it('says a conflict and sends the next create under a fresh operation ID', async
 		reply: (sent): ScriptedReply =>
 			sent.call === 'createOrganizationWorkspace'
 				? { kind: 'answer', body: { result: 'refused', reason: { kind: 'conflict' } } }
-				: { kind: 'answer', body: noRecords },
+				: overviewDefaultReply(sent),
 	});
 	await render(central);
 
@@ -514,7 +514,7 @@ it.each(['step-up-app', 'step-up-recovery'] as const)(
 		// Arrange
 		const central = scriptedCentral({
 			reply: (sent): ScriptedReply => {
-				if (sent.call !== 'createOrganizationWorkspace') return { kind: 'answer', body: noRecords };
+				if (sent.call !== 'createOrganizationWorkspace') return overviewDefaultReply(sent);
 				return sent.link === 1
 					? { kind: 'answer', body: secondFactorRequired }
 					: {
@@ -552,7 +552,7 @@ it('retries only once: a second secondFactorRequired is reported, not confirmed 
 		reply: (sent): ScriptedReply =>
 			sent.call === 'createOrganizationWorkspace'
 				? { kind: 'answer', body: secondFactorRequired }
-				: { kind: 'answer', body: noRecords },
+				: overviewDefaultReply(sent),
 	});
 	await render(central);
 
@@ -568,48 +568,101 @@ it('retries only once: a second secondFactorRequired is reported, not confirmed 
 	expect(document.getElementById('step-up')).toBeNull();
 });
 
-it.each([
-	{ ending: 'cancelled', factorAccepted: true },
-	{ ending: 'refused by sign-in', factorAccepted: false },
-])(
-	'a $ending confirmation sends nothing more and opens no new link',
-	async ({ ending, factorAccepted }) => {
-		// Arrange
-		const central = scriptedCentral({
-			reply: (sent): ScriptedReply =>
-				sent.call === 'createOrganizationWorkspace'
-					? { kind: 'answer', body: secondFactorRequired }
-					: { kind: 'answer', body: noRecords },
-			factorAccepted,
-		});
-		await render(central);
+it('cancelling step-up confirmation sends nothing more and opens no new link', async () => {
+	// Arrange
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply =>
+			sent.call === 'createOrganizationWorkspace'
+				? { kind: 'answer', body: secondFactorRequired }
+				: overviewDefaultReply(sent),
+	});
+	await render(central);
 
-		// Act
-		await submitCreate('alpha');
-		if (ending === 'cancelled') {
-			await until('the step-up confirmation is shown', () =>
-				Boolean(document.getElementById('step-up-cancel')),
-			);
-			await React.act(async (): Promise<void> => {
-				element('#step-up-cancel', HTMLButtonElement).click();
-			});
-		} else await submitStepUp('step-up-app', '000000');
-		await until('the create settled', () => status() !== '');
+	// Act
+	await submitCreate('alpha');
+	await until('the step-up confirmation is shown', () =>
+		Boolean(document.getElementById('step-up-cancel')),
+	);
+	await React.act(async (): Promise<void> => {
+		element('#step-up-cancel', HTMLButtonElement).click();
+	});
+	await until('the create settled', () => status() !== '');
 
-		// Assert
-		expect(status()).toBe('Not confirmed; nothing was sent.');
-		expect(creates(central)).toHaveLength(1);
-		expect(central.linksOpened()).toBe(1);
-		expect(central.reloads()).toBe(0);
-		expect(document.getElementById('step-up')).toBeNull();
-	},
-);
+	// Assert
+	expect(status()).toBe('Not confirmed; nothing was sent.');
+	expect(creates(central)).toHaveLength(1);
+	expect(central.linksOpened()).toBe(1);
+	expect(central.reloads()).toBe(0);
+	expect(document.getElementById('step-up')).toBeNull();
+});
+
+it('shows visible pending state and inline error feedback in StepUpConfirmation when verification fails', async () => {
+	// Arrange
+	const pendingVerification = Promise.withResolvers<boolean>();
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply =>
+			sent.call === 'createOrganizationWorkspace'
+				? { kind: 'answer', body: secondFactorRequired }
+				: overviewDefaultReply(sent),
+		verifySecondFactor: () => pendingVerification.promise,
+	});
+	await render(central);
+
+	// Act: submit a bad code and observe pending feedback while in flight
+	await submitCreate('alpha');
+	await submitStepUp('step-up-app', '000000');
+	expect(document.getElementById('step-up')?.getAttribute('aria-busy')).toBe('true');
+	expect(element('#step-up-app button', HTMLButtonElement).disabled).toBe(true);
+	expect(element('#step-up-app button', HTMLButtonElement).textContent).toBe('Confirming…');
+
+	// Resolve as refused: prompt stays open with inline error, nothing sent to central
+	await React.act(async (): Promise<void> => {
+		pendingVerification.resolve(false);
+		await Promise.resolve();
+	});
+	await until('step-up error is shown', () => document.getElementById('step-up-error') !== null);
+	expect(document.getElementById('step-up-error')?.textContent).toContain("wasn't accepted");
+	expect(document.getElementById('step-up')).not.toBeNull();
+	expect(creates(central)).toHaveLength(1);
+	expect(central.linksOpened()).toBe(1);
+
+	// Cancel closes the prompt cleanly
+	await React.act(async (): Promise<void> => {
+		element('#step-up-cancel', HTMLButtonElement).click();
+	});
+	await until('cancel settled', () => status() === 'Not confirmed; nothing was sent.');
+	expect(document.getElementById('step-up')).toBeNull();
+});
+
+it('clears a stale error banner immediately when starting the next create submission', async () => {
+	// Arrange: first create fails with closed link, second create triggers step-up so status stays visible while awaiting confirmation
+	let attempt = 0;
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply => {
+			if (sent.call !== 'createOrganizationWorkspace') return overviewDefaultReply(sent);
+			attempt += 1;
+			return attempt === 1
+				? { kind: 'close', code: personLinkReconnectCloseCode }
+				: { kind: 'answer', body: secondFactorRequired };
+		},
+	});
+	await render(central);
+
+	// Act: first create leaves stale error banner
+	await submitCreate('alpha');
+	await until('the first create failed', () => status() === 'Central is unavailable. Try again.');
+
+	// Second create clears stale status before step-up appears
+	await submitCreate('alpha');
+	await until('step-up shown', () => document.getElementById('step-up') !== null);
+	expect(status()).toBe('');
+});
 
 it('after the link closes for a new token, says unavailable and repeats the same operation on a new link', async () => {
 	// Arrange
 	const central = scriptedCentral({
 		reply: (sent): ScriptedReply => {
-			if (sent.call !== 'createOrganizationWorkspace') return { kind: 'answer', body: noRecords };
+			if (sent.call !== 'createOrganizationWorkspace') return overviewDefaultReply(sent);
 			return sent.link === 1
 				? { kind: 'close', code: personLinkReconnectCloseCode }
 				: {
@@ -625,7 +678,7 @@ it('after the link closes for a new token, says unavailable and repeats the same
 	await until('the create settled', () => status() !== '');
 	const words = status();
 	await submitCreate('alpha');
-	await until('the repeated create settled', () => status() !== words);
+	await until('the repeated create settled', () => status() !== '' && status() !== words);
 
 	// Assert
 	expect(words).toBe('Central is unavailable. Try again.');
@@ -636,19 +689,17 @@ it('after the link closes for a new token, says unavailable and repeats the same
 	expect(status()).toBe(fleetAdminCreateWords.created);
 });
 
-it('shows the People link only when the page allows it', async () => {
+it('shows the People link pointing to /people only when the page allows it', async () => {
 	// Arrange
 	const central = scriptedCentral({
-		reply: (): ScriptedReply => ({ kind: 'answer', body: noRecords }),
+		reply: (sent): ScriptedReply => overviewDefaultReply(sent),
 	});
 
 	// Act
 	await render(central, true);
 
 	// Assert
-	expect(document.querySelector('a')?.getAttribute('href')).toBe(
-		`/api/auth/organization/people?organizationId=${organizationId}`,
-	);
+	expect(document.querySelector('a')?.getAttribute('href')).toBe('/people');
 	await render(central, false);
 	expect(document.querySelector('a')).toBeNull();
 });

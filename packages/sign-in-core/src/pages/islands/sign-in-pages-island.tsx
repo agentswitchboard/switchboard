@@ -173,7 +173,7 @@ function PagePasskeyManager(): ReactElement {
 function SignInPageContent({ state }: { readonly state: SignInIslandState }): ReactElement {
 	switch (state.kind) {
 		case 'passkey-sign-in':
-			return <PasskeyButton />;
+			return <PasskeyButton autoFill={false} />;
 		case 'second-factor-enrollment':
 			return (
 				<EnableTwoFactorStep
@@ -220,8 +220,8 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 					transport={organizationPeopleTransport}
 				/>
 			);
-		case 'organization-admin':
-			return (
+		case 'organization-admin': {
+			const admin = (
 				<OrganizationAdmin
 					organizationId={state.organizationId}
 					organizationName={state.organizationName}
@@ -230,6 +230,17 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 					ports={organizationAdminPorts}
 				/>
 			);
+			return state.navigation === undefined ? (
+				admin
+			) : (
+				<SignedInShell
+					state={state.navigation}
+					switcher={<OrganizationSwitcher navigation={state.navigation} />}
+				>
+					{admin}
+				</SignedInShell>
+			);
+		}
 		case 'passkey-management':
 			return <PagePasskeyManager />;
 		case 'signed-in-navigation': {
@@ -357,7 +368,8 @@ export function mountSignInIslands(page: Document): void {
 		if (!parsedState.success) continue;
 		if (
 			parsedState.data.kind === 'signed-in-navigation' ||
-			parsedState.data.kind === 'device-approval'
+			parsedState.data.kind === 'device-approval' ||
+			(parsedState.data.kind === 'organization-admin' && parsedState.data.navigation !== undefined)
 		) {
 			const portal = page.createElement('div');
 			portal.hidden = true;

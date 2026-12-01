@@ -53,6 +53,7 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 		/** The page's first create operation ID; the island mints the next one when central answers. */
 		operationId: uuid7Schema,
 		showPeopleLink: z.boolean(),
+		navigation: signedInNavigationStateSchema.optional(),
 	}),
 	z.strictObject({
 		kind: z.literal('recovery-codes'),

@@ -68,12 +68,19 @@ export function hasPendingSignInContinuation(url: URL): boolean {
 	return url.searchParams.has('authorize') || url.searchParams.has('client_id');
 }
 
-/** The link on the setup page and direct shell requests use the same facts. */
+/** The link on the setup page and direct shell requests use the same facts.
+ * Read-only navigation requires an enrolled account (`confirmed` or `confirm`) with an active
+ * organization, never an active 15-minute step-up window. Step-up is enforced server-side, not
+ * by this gate, on factor and passkey changes (`requireFactorChange`), organization people
+ * changes (`requireOrganizationStepUp`) and Central writes (Central's `secondFactorRequired`).
+ * Not every mutation is step-up guarded: `link-social` and `organization/set-active` are not. */
 export function signedInNavigationMembership(
 	account: SignedInNavigationAccount | null,
 	url: URL,
 ): OrganizationChoice | null {
-	if (account?.factorPage !== 'confirmed' || hasPendingSignInContinuation(url)) return null;
+	const enrolled =
+		account !== null && (account.factorPage === 'confirmed' || account.factorPage === 'confirm');
+	if (!enrolled || hasPendingSignInContinuation(url)) return null;
 	return account.activeOrganization;
 }
 

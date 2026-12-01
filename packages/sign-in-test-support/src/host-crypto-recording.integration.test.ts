@@ -155,7 +155,7 @@ it('page nonce: the served owner page carries the host 16 bytes from one recorde
 	const capabilities = recording();
 	const handler = createSignInHttpHandler(await recordedSignInConfiguration(capabilities));
 	// Act
-	const response = await handler(pageRequest('/owner-ready'));
+	const response = await handler(pageRequest('/sign-in'));
 	// Assert
 	expect(response.status).toBe(200);
 	const nonce = hex(countingBytes(16));
@@ -200,7 +200,7 @@ it('page nonce: a crypto that throws while the page renders gives 503 sign-in-un
 	});
 	const handler = createSignInHttpHandler(await recordedSignInConfiguration(capabilities));
 	// Act
-	const response = await handler(pageRequest('/owner-ready'));
+	const response = await handler(pageRequest('/sign-in'));
 	// Assert
 	expect(response.status).toBe(503);
 	expect(await response.json()).toEqual({ error: 'sign-in-unavailable' });

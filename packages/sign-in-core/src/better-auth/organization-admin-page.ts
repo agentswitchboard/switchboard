@@ -1,5 +1,6 @@
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
+import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import type { SignInCrypto, Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
 import { renderOrganizationAdminPage } from '#sign-in-core/pages/organization-admin-page';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
@@ -33,6 +34,7 @@ export function organizationAdminPage(props: {
 	 */
 	readonly operationId: Uuid7;
 	readonly showPeopleLink: boolean;
+	readonly navigation?: SignedInNavigationState;
 	/** Mints this render's script nonce (S1). */
 	readonly crypto: SignInCrypto;
 	/** Central's person-link origin, the only one the page's CSP lets the island connect to. */
@@ -43,6 +45,7 @@ export function organizationAdminPage(props: {
 		organizationName: props.organizationName,
 		operationId: props.operationId,
 		showPeopleLink: props.showPeopleLink,
+		...(props.navigation === undefined ? {} : { navigation: props.navigation }),
 		nonce: mintPageNonce(props.crypto),
 		centralWebSocketOrigin: props.centralWebSocketOrigin,
 	});

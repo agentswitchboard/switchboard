@@ -30,6 +30,8 @@ export function isPublicSignInRoute(
 	if (pathname === switchboardSignOutPath) return method === 'POST';
 	// A person-link mint; the route itself answers 405 to anything but a POST.
 	if (matchPersonLinkTokenPath(pathname)?.kind === 'mint') return true;
+	if (pathname === '/' || pathname === '/api/auth/error' || pathname === '/consent')
+		return method === 'GET';
 	if (isSignedInNavigationPath(pathname)) return method === 'GET';
 	if (pathname === '/api/auth/link-social') return method === 'POST';
 	// Cookie-bound reads for the sign-in pages' browser components (owner, 12 Nov).

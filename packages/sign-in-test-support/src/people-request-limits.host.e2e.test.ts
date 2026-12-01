@@ -158,7 +158,8 @@ async function firstLimitedPage(props: {
 	const attempt = props.attempt ?? 1;
 	const response = await props.harness.auth('/owner-ready');
 	if (response.status === 429) return { attempt, response };
-	expect(response.status).toBe(200);
+	expect(response.status).toBe(303);
+	expect(response.headers.get('location')).toBe('/sign-in');
 	if (attempt >= 601) throw new Error('The service page never reached its outer limit');
 	// Await the real response event, not a sleep or an injected clock jump.
 	return firstLimitedPage({ harness: props.harness, attempt: attempt + 1 });
@@ -180,8 +181,10 @@ it('people: the service page controlled window refuses exactly request 301 witho
 			requestClass: 'service-page',
 			layer: 'outer',
 		});
-		// R52: the count is per address, so a second address is not limited.
-		expect((await harness.authAsBrowser('second-address', '/owner-ready')).status).toBe(200);
+		// R52: the count is per address, so a second address is not limited (signed-out /owner-ready redirects to /sign-in).
+		const secondAddress = await harness.authAsBrowser('second-address', '/owner-ready');
+		expect(secondAddress.status).toBe(303);
+		expect(secondAddress.headers.get('location')).toBe('/sign-in');
 	} finally {
 		await harness.close();
 	}
@@ -203,7 +206,9 @@ it.runIf((process.env.SIGN_IN_TEST_HOST ?? 'cloudflare') === 'cloudflare')(
 				requestClass: 'service-page',
 				layer: 'outer',
 			});
-			expect((await harness.authAsBrowser('second-address', '/owner-ready')).status).toBe(200);
+			const secondAddress = await harness.authAsBrowser('second-address', '/owner-ready');
+			expect(secondAddress.status).toBe(303);
+			expect(secondAddress.headers.get('location')).toBe('/sign-in');
 		} finally {
 			await harness.close();
 		}

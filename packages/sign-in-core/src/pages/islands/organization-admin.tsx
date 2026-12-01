@@ -70,28 +70,66 @@ interface StepUpProps {
 	readonly finish: (confirmed: boolean) => void;
 }
 
-/** Sign-in's own app-code or recovery-code confirmation; any failure counts as not confirmed. */
+/** Sign-in's own app-code or recovery-code confirmation with pending & inline error feedback. */
 function StepUpConfirmation(props: StepUpProps): React.ReactElement {
+	const [verifyingFactor, setVerifyingFactor] = React.useState<SecondFactorCode['factor'] | null>(
+		null,
+	);
+	const [error, setError] = React.useState('');
+	const mounted = React.useRef(true);
+	React.useEffect(() => {
+		mounted.current = true;
+		return (): void => {
+			mounted.current = false;
+		};
+	}, []);
+	const verifying = verifyingFactor !== null;
+
 	function submitter(
 		factor: SecondFactorCode['factor'],
 	): (event: React.FormEvent<HTMLFormElement>) => void {
 		return (event: React.FormEvent<HTMLFormElement>): void => {
 			event.preventDefault();
+			if (verifying) return;
 			const code = new FormData(event.currentTarget).get('code');
-			void props
-				.verify({ factor, code: typeof code === 'string' ? code : '' })
-				.catch((): boolean => false)
-				.then(props.finish);
+			setError('');
+			setVerifyingFactor(factor);
+			void props.verify({ factor, code: typeof code === 'string' ? code : '' }).then(
+				(confirmed): void => {
+					if (!mounted.current) return;
+					if (confirmed) {
+						props.finish(true);
+						return;
+					}
+					setVerifyingFactor(null);
+					setError("That code wasn't accepted. Check the code and try again, or cancel.");
+				},
+				(): void => {
+					if (!mounted.current) return;
+					setVerifyingFactor(null);
+					setError("Couldn't confirm right now. Try again, or cancel.");
+				},
+			);
 		};
 	}
 	return (
-		<section id="step-up" aria-labelledby="step-up-heading" className="flex flex-col gap-3">
+		<section
+			id="step-up"
+			aria-labelledby="step-up-heading"
+			aria-busy={verifying}
+			className="flex flex-col gap-3"
+		>
 			<h2 id="step-up-heading" className="text-sm font-medium">
 				Confirm it's you
 			</h2>
 			<p className="text-sm text-muted-foreground">
 				Central needs a recent confirmation for this change.
 			</p>
+			{error !== '' && (
+				<p id="step-up-error" role="alert" className="text-sm text-destructive">
+					{error}
+				</p>
+			)}
 			<form id="step-up-app" onSubmit={submitter('app')} className="flex flex-col gap-2">
 				<Field>
 					<FieldLabel htmlFor="step-up-app-code">App code</FieldLabel>
@@ -100,24 +138,34 @@ function StepUpConfirmation(props: StepUpProps): React.ReactElement {
 						name="code"
 						inputMode="numeric"
 						autoComplete="one-time-code"
+						disabled={verifying}
 						required
 					/>
 				</Field>
-				<Button type="submit">Confirm app</Button>
+				<Button type="submit" disabled={verifying}>
+					{verifyingFactor === 'app' ? 'Confirming…' : 'Confirm app'}
+				</Button>
 			</form>
 			<form id="step-up-recovery" onSubmit={submitter('recovery')} className="flex flex-col gap-2">
 				<Field>
 					<FieldLabel htmlFor="step-up-recovery-code">Recovery code</FieldLabel>
-					<Input id="step-up-recovery-code" name="code" autoComplete="off" required />
+					<Input
+						id="step-up-recovery-code"
+						name="code"
+						autoComplete="off"
+						disabled={verifying}
+						required
+					/>
 				</Field>
-				<Button type="submit" variant="outline">
-					Use recovery code
+				<Button type="submit" variant="outline" disabled={verifying}>
+					{verifyingFactor === 'recovery' ? 'Confirming…' : 'Use recovery code'}
 				</Button>
 			</form>
 			<Button
 				type="button"
 				id="step-up-cancel"
 				variant="ghost"
+				disabled={verifying}
 				onClick={(): void => props.finish(false)}
 			>
 				Cancel
@@ -178,7 +226,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 
 	React.useEffect(() => {
 		mounted.current = true;
-		void loadOrganizationAdminOverview({ link, confirmSecondFactor })
+		void loadOrganizationAdminOverview({ link, confirmSecondFactor, nextId: ports.nextId })
 			.catch((): { readonly kind: 'unavailable' } => ({ kind: 'unavailable' }))
 			.then((overview): void => {
 				if (!mounted.current) return;
@@ -203,12 +251,13 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 			pendingConfirmation.current = null;
 			link.close();
 		};
-	}, [link, confirmSecondFactor]);
+	}, [link, confirmSecondFactor, ports.nextId]);
 
 	async function submitCreate(form: HTMLFormElement): Promise<void> {
 		const fields = new FormData(form);
 		const name = fields.get('name');
 		const description = fields.get('description');
+		say('');
 		renderCreating(true);
 		let outcome: CreateWorkspaceOutcome;
 		try {
@@ -238,11 +287,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 				<CardTitle className="break-words">{props.organizationName}</CardTitle>
 				{props.showPeopleLink && (
 					<CardDescription>
-						<a
-							href={`/api/auth/organization/people?organizationId=${encodeURIComponent(props.organizationId)}`}
-						>
-							People
-						</a>
+						<a href="/people">People</a>
 					</CardDescription>
 				)}
 			</CardHeader>
@@ -284,8 +329,14 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 					</h2>
 					<ul id="workspaces" className="flex flex-col gap-1 text-sm">
 						{workspaces.map((workspace) => (
-							<li key={workspace.workspaceId} className="break-words">
-								{`${workspace.name} (${workspace.state})`}
+							<li
+								key={workspace.workspaceId}
+								className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 break-words"
+							>
+								<span>{`${workspace.name} (${workspace.state})`}</span>
+								<code className="font-mono text-xs text-muted-foreground">
+									{workspace.workspaceId}
+								</code>
 							</li>
 						))}
 					</ul>
