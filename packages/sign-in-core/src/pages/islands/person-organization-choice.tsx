@@ -96,7 +96,11 @@ export function PersonOrganizationChoice(
 		void switchPersonOrganization(submitter.value, {
 			setActive: setActivePersonOrganization,
 			replace: (): void => location.replace(location.href),
-			showRefusal: (): void => rememberOrganizationSwitchRefusal(browserSessionStorage()),
+			showRefusal: (): void => {
+				const status = document.getElementById('status');
+				if (status !== null) status.textContent = organizationSwitchRefusedWords;
+				rememberOrganizationSwitchRefusal(browserSessionStorage());
+			},
 		});
 	}
 	return <OrganizationChooserCard {...props} pending={pending} onSubmit={submit} />;

@@ -41,7 +41,7 @@ async function nextSteps(error: string | null): Promise<{
 	return {
 		heading: page.querySelector('[data-slot="card-title"]')?.textContent ?? '',
 		steps: Array.from(list?.querySelectorAll('li') ?? [], (step) => step.textContent ?? ''),
-		commands: Array.from(list?.querySelectorAll('code') ?? [], (code) => code.textContent ?? ''),
+		commands: Array.from(list?.querySelectorAll('kbd') ?? [], (code) => code.textContent ?? ''),
 	};
 }
 

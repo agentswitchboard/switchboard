@@ -119,14 +119,10 @@ export function FactorResponseContent({
 							<figure
 								id="factor-qr"
 								aria-label="Authenticator setup QR code"
-								className="flex justify-center rounded-lg border border-border bg-qr-canvas p-4"
-							>
-								<img
-									src={`data:image/svg+xml;utf8,${encodeURIComponent(renderSVG(content.totpURI, { border: 2 }))}`}
-									alt="Authenticator setup QR code"
-									className="sb-qr-image size-44"
-								/>
-							</figure>
+								className="flex justify-center rounded-lg border border-border bg-qr-canvas p-4 [&>svg]:size-44"
+								// Server-rendered QR SVG for the setup URI; tested directly by native setup proofs.
+								dangerouslySetInnerHTML={{ __html: renderSVG(content.totpURI) }}
+							/>
 							<Field>
 								<FieldLabel>Setup key</FieldLabel>
 								<span className="font-mono text-xs text-foreground">
@@ -146,10 +142,8 @@ export function FactorResponseContent({
 								<summary className="cursor-pointer text-xs text-muted-foreground">
 									Setup URI
 								</summary>
-								<p className="mt-2">
-									<code id="totp-uri" className="font-mono text-xs">
-										{content.totpURI}
-									</code>
+								<p className="mt-2 font-mono text-xs">
+									<code id="totp-uri">{content.totpURI}</code>
 								</p>
 							</details>
 							<p className="text-xs text-muted-foreground">

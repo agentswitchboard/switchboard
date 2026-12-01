@@ -143,13 +143,13 @@ function SignInCard({
 						<span>or</span>
 						<span className="h-px flex-1 bg-border-subtle" aria-hidden="true" />
 					</div>
-					<Button type="submit" value="github" variant="outline" className="w-full">
-						<GitHubIcon aria-hidden="true" data-icon="inline-start" />
-						Continue with GitHub
-					</Button>
 					<Button type="submit" value="google" variant="outline" className="w-full">
 						<GoogleIcon aria-hidden="true" data-icon="inline-start" />
 						Continue with Google
+					</Button>
+					<Button type="submit" value="github" variant="outline" className="w-full">
+						<GitHubIcon aria-hidden="true" data-icon="inline-start" />
+						Continue with GitHub
 					</Button>
 				</CardContent>
 				<CardFooter className="flex flex-col gap-2">

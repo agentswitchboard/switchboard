@@ -32,9 +32,8 @@ it('renders the encoder SVG for exactly the native URI and exposes setup materia
 		response: Response.json({ method: 'totp', totpURI: uri, backupCodes: ['saved-code-one'] }),
 	});
 	const html = await response.text();
-	const encodedQrSvg = html.match(/<img\b[^>]*src="data:image\/svg\+xml;utf8,([^"]+)"/u)?.[1];
-	expect(encodedQrSvg).toBeDefined();
-	expect(decodeURIComponent(encodedQrSvg ?? '')).toBe(renderSVG(uri, { border: 2 }));
+	expect(html.match(/<svg\b[\s\S]*?<\/svg>/u)?.[0]).toBe(renderSVG(uri));
+	expect(html).toContain('<code id="totp-uri">');
 	expect(html).toContain('<code id="totp-secret">JBSWY3DPEHPK3PXP</code>');
 	expect(html).toContain(
 		'href="otpauth://totp/Test:owner?secret=JBSWY3DPEHPK3PXP&amp;issuer=Test"',

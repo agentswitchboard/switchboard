@@ -237,5 +237,5 @@ export async function tabToOrganizationControl(props: {
 		await props.page.page.keyboard.press('Tab');
 		return advance(remaining - 1);
 	}
-	await advance(80);
+	await advance(160);
 }

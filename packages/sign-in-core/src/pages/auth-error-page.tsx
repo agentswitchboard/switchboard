@@ -118,7 +118,7 @@ export function renderAuthErrorPage(props: {
 					{copy.commandLineRetry && (
 						<li>
 							Signing in from the command line? Run{' '}
-							<code className="font-mono text-foreground">{commandLineLogin}</code> again in your
+							<kbd className="font-mono text-foreground">{commandLineLogin}</kbd> again in your
 							terminal and use the new link it opens.
 						</li>
 					)}

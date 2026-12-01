@@ -452,14 +452,18 @@ export async function exerciseOrganizationPeople(
 		},
 		() => closePeoplePublications(page),
 	);
+	// B.5 adds owner Invite and member Remove controls to /people; role-editing stays absent,
+	// and browsing/paginating/looking up still performs zero stored writes (checked below).
 	const layout = await page.evaluate(
-		`({headingCount:document.querySelectorAll('h1').length,overflow:document.documentElement.scrollWidth>innerWidth,dark:document.documentElement.classList.contains('dark')&&matchMedia('(prefers-color-scheme: dark)').matches,roleControls:document.querySelectorAll('select,[role="combobox"]').length,mutations:Array.from(document.querySelectorAll('button,input,select,a')).map(node=>({label:node.getAttribute('aria-label')||node.textContent||'',tag:node.tagName})).filter(item=>/^(Invite|Remove|Change role|Edit role)/i.test(item.label.trim()))})`,
+		`({headingCount:document.querySelectorAll('h1').length,overflow:document.documentElement.scrollWidth>innerWidth,dark:document.documentElement.classList.contains('dark')&&matchMedia('(prefers-color-scheme: dark)').matches,roleControls:document.querySelectorAll('select,[role="combobox"]').length,roleMutations:Array.from(document.querySelectorAll('button,input,select,a')).map(node=>({label:node.getAttribute('aria-label')||node.textContent||'',tag:node.tagName})).filter(item=>/^(Change role|Edit role)/i.test(item.label.trim())),hasInviteForm:document.querySelector('#invite-person')!==null,removeButtons:document.querySelectorAll('button[aria-label^="Remove "]').length})`,
 		z.object({
 			headingCount: z.literal(1),
 			overflow: z.literal(false),
 			dark: z.literal(true),
 			roleControls: z.literal(0),
-			mutations: z.array(z.unknown()).length(0),
+			roleMutations: z.array(z.unknown()).length(0),
+			hasInviteForm: z.literal(true),
+			removeButtons: z.number().int().min(1),
 		}),
 	);
 	expect(layout.headingCount).toBe(1);

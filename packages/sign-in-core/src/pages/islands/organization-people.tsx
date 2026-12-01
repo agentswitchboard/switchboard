@@ -363,14 +363,6 @@ function OrganizationPeopleContent(props: {
 			</CardHeader>
 			<CardContent className="flex min-w-0 flex-col gap-6">
 				{stepUp}
-				{management !== undefined && (
-					<InvitePerson
-						organizationId={props.organizationId}
-						management={management}
-						runChange={runChange}
-						invited={rereadPage}
-					/>
-				)}
 				<section aria-labelledby="members-heading" className="min-w-0">
 					<h2 id="members-heading" className="mb-3 text-sm font-medium">
 						Members{page === null ? '' : ` (${page.memberTotal})`}
@@ -583,6 +575,14 @@ function OrganizationPeopleContent(props: {
 				<div role="status" aria-live="polite" aria-label="Membership result" className="text-sm">
 					{lookupMessage(lookup)}
 				</div>
+				{management !== undefined && (
+					<InvitePerson
+						organizationId={props.organizationId}
+						management={management}
+						runChange={runChange}
+						invited={rereadPage}
+					/>
+				)}
 			</CardContent>
 		</Card>
 	);
