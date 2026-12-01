@@ -75,15 +75,15 @@ export function renderAuthErrorPage(props: {
 	const errorCode = normalizeErrorCode(props.error);
 	const copy = describeAuthError(errorCode);
 	const content: React.ReactElement = (
-		<Card>
+		<Card className="border-border bg-card shadow-xl">
 			<CardHeader>
 				<CardTitle>{copy.heading}</CardTitle>
 				<CardDescription>{copy.description}</CardDescription>
 			</CardHeader>
 			{errorCode !== null && (
 				<CardContent>
-					<p className="text-xs text-muted-foreground">
-						Error code: <code className="font-mono break-all">{errorCode}</code>
+					<p className="rounded-md border border-border-subtle bg-input px-3 py-2 text-xs text-muted-foreground">
+						Error code: <code className="font-mono break-all text-foreground">{errorCode}</code>
 					</p>
 				</CardContent>
 			)}
