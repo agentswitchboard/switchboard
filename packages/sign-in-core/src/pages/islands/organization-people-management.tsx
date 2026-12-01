@@ -114,26 +114,25 @@ export function peopleChangeEndingWords(ending: PeopleChangeEnding, done: string
 /**
  * Runs people changes with sign-in's step-up: on `second-factor-required` it shows the
  * confirmation and, once confirmed, sends the same change once more. Sign-in refused the first
- * before changing anything, so the retry cannot change twice.
+ * before changing anything, so the retry cannot change twice. Changes that overlap share the one
+ * confirmation: its answer settles every change waiting on it.
  */
 export function usePeopleChangeStepUp(management: OrganizationPeopleManagement | undefined): {
 	readonly runChange: (change: () => Promise<PeopleChangeOutcome>) => Promise<PeopleChangeEnding>;
 	readonly stepUp: React.ReactElement | null;
 } {
 	const [shown, setShown] = React.useState(false);
-	const pending = React.useRef<((confirmed: boolean) => void) | null>(null);
+	const waiters = React.useRef<((confirmed: boolean) => void)[]>([]);
 	React.useEffect(
 		() => (): void => {
-			pending.current?.(false);
-			pending.current = null;
+			for (const resolve of waiters.current.splice(0)) resolve(false);
 		},
 		[],
 	);
 	function finish(confirmed: boolean): void {
-		const resolve = pending.current;
-		pending.current = null;
+		const toSettle = waiters.current.splice(0);
 		setShown(false);
-		resolve?.(confirmed);
+		for (const resolve of toSettle) resolve(confirmed);
 	}
 	const runChange = React.useCallback(
 		async (change: () => Promise<PeopleChangeOutcome>): Promise<PeopleChangeEnding> => {
@@ -142,7 +141,7 @@ export function usePeopleChangeStepUp(management: OrganizationPeopleManagement |
 			const first = await attempt();
 			if (first.kind !== 'second-factor-required') return first;
 			const confirmed = await new Promise<boolean>((resolve): void => {
-				pending.current = resolve;
+				waiters.current.push(resolve);
 				setShown(true);
 			});
 			if (!confirmed) return { kind: 'not-confirmed' };

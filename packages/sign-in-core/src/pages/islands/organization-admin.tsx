@@ -306,22 +306,22 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	 * under the same ID is a conflict by design.
 	 */
 	const operationId = React.useRef(props.operationId);
-	const pendingConfirmation = React.useRef<((confirmed: boolean) => void) | null>(null);
+	/** Every call waiting on the one shown confirmation; its answer settles them all. */
+	const pendingConfirmations = React.useRef<((confirmed: boolean) => void)[]>([]);
 	const mounted = React.useRef(true);
 
 	const confirmSecondFactor = React.useCallback(
 		(): Promise<boolean> =>
 			new Promise<boolean>((resolve): void => {
-				pendingConfirmation.current = resolve;
+				pendingConfirmations.current.push(resolve);
 				renderStepUp(true);
 			}),
 		[],
 	);
 	function finishConfirmation(confirmed: boolean): void {
-		const resolve = pendingConfirmation.current;
-		pendingConfirmation.current = null;
+		const toSettle = pendingConfirmations.current.splice(0);
 		renderStepUp(false);
-		resolve?.(confirmed);
+		for (const resolve of toSettle) resolve(confirmed);
 	}
 
 	const fetchOverview = React.useCallback(
@@ -354,11 +354,12 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 
 	React.useEffect(() => {
 		mounted.current = true;
+		// The one list for this component's life: it is drained, never replaced.
+		const waiting = pendingConfirmations.current;
 		void fetchOverview().then((read): void => showOverview(read, false));
 		return (): void => {
 			mounted.current = false;
-			pendingConfirmation.current?.(false);
-			pendingConfirmation.current = null;
+			for (const resolve of waiting.splice(0)) resolve(false);
 			link.close();
 		};
 	}, [link, fetchOverview]);

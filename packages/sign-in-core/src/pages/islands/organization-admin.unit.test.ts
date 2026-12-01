@@ -1064,3 +1064,95 @@ it('shows busy placeholders, not empty lists, until the overview answers', async
 	expect(listedWhileLoading).toBe(0);
 	expect(document.querySelectorAll('[aria-busy="true"]')).toHaveLength(0);
 });
+
+/** Lets every queued reply and its follow-up run, so both changes are waiting on the prompt. */
+async function settleReplies(turns = 30): Promise<void> {
+	if (turns === 0) return;
+	await React.act(async (): Promise<void> => {
+		await Promise.resolve();
+	});
+	await settleReplies(turns - 1);
+}
+function createButton(): HTMLButtonElement {
+	return element('#create-workspace button[type="submit"]', HTMLButtonElement);
+}
+function revokeButton(): HTMLButtonElement {
+	return element('#revoke-machine button[type="submit"]', HTMLButtonElement);
+}
+/** Central refuses both changes on the first link for a stale factor, then accepts them. */
+function overlappingCentral(): ScriptedCentral {
+	return scriptedCentral({
+		reply: (sent): ScriptedReply => {
+			if (
+				sent.call !== 'createOrganizationWorkspace' &&
+				sent.call !== 'revokeOrganizationMachineEnrollment'
+			)
+				return overviewDefaultReply(sent);
+			if (sent.link === 1) return { kind: 'answer', body: secondFactorRequired };
+			return sent.call === 'createOrganizationWorkspace'
+				? {
+						kind: 'answer',
+						body: { result: 'created', workspace: workspace(firstOperationId, 'alpha') },
+					}
+				: { kind: 'answer', body: { result: 'revoked' } };
+		},
+	});
+}
+async function overlapCreateAndRevoke(central: ScriptedCentral): Promise<void> {
+	await render(central);
+	await until('the overview loaded', () => central.sent.length === 2);
+	await submitCreate('alpha');
+	await until(
+		'the create asks for confirmation',
+		() => document.getElementById('step-up') !== null,
+	);
+	await submitRevoke(enrollmentId);
+	await until('the revoke was refused too', () => revokes(central).length === 1);
+	await settleReplies();
+}
+
+it('cancelling one confirmation shared by an overlapping create and revoke settles both and re-enables both forms', async () => {
+	// Arrange
+	const central = overlappingCentral();
+	await overlapCreateAndRevoke(central);
+	const busyBeforeCancel = [createButton().disabled, revokeButton().disabled];
+
+	// Act
+	await React.act(async (): Promise<void> => {
+		element('#step-up-cancel', HTMLButtonElement).click();
+	});
+	await until('both changes settled', () => !createButton().disabled && !revokeButton().disabled);
+
+	// Assert
+	expect(busyBeforeCancel).toEqual([true, true]);
+	expect(document.getElementById('step-up')).toBeNull();
+	expect(status()).toBe('Not confirmed; nothing was sent.');
+	expect(revokeButton().textContent).toBe('Revoke machine');
+	expect(creates(central)).toHaveLength(1);
+	expect(revokes(central)).toHaveLength(1);
+	expect(central.linksOpened()).toBe(1);
+	expect(central.reloads()).toBe(0);
+});
+
+it('confirming once for an overlapping create and revoke retries both on a new link and settles both', async () => {
+	// Arrange
+	const central = overlappingCentral();
+	await overlapCreateAndRevoke(central);
+
+	// Act
+	await submitStepUp('step-up-app', '123456');
+	await until(
+		'both changes settled',
+		() => central.reloads() === 1 && revokes(central).length === 2 && !revokeButton().disabled,
+	);
+	await settleReplies();
+
+	// Assert
+	expect(central.verified).toEqual([{ factor: 'app', code: '123456' }]);
+	expect(document.getElementById('step-up')).toBeNull();
+	expect(creates(central).map((sent) => sent.link)).toEqual([1, 2]);
+	expect(revokes(central).map((sent) => sent.link > 1)).toEqual([false, true]);
+	expect(revokes(central)[1]?.body).toEqual(revokes(central)[0]?.body);
+	expect(createButton().disabled).toBe(false);
+	expect(revokeButton().disabled).toBe(false);
+});

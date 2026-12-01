@@ -379,6 +379,85 @@ it('when sign-in needs a recent factor, confirms it and sends the same invite on
 	expect(document.getElementById('step-up')).toBeNull();
 });
 
+function inviteButton(): HTMLButtonElement {
+	const found = document.querySelector('#invite-person button[type="submit"]');
+	if (!(found instanceof HTMLButtonElement)) throw new Error('Missing invite button');
+	return found;
+}
+/** An invite and a removal both waiting on the one confirmation sign-in asked for. */
+async function overlapInviteAndRemove(central: ReturnType<typeof managedTransport>): Promise<void> {
+	await render(central.transport);
+	await until('the list loaded', () =>
+		text('[aria-label="Members"]').includes('member@example.invalid'),
+	);
+	await invite('new@example.invalid');
+	await until(
+		'the invite asks for confirmation',
+		() => document.getElementById('step-up') !== null,
+	);
+	await click('Remove member@example.invalid');
+	await click('Remove');
+	await until('the removal was refused too', () => central.removed.length === 1);
+	await until('both are waiting', () => inviteButton().textContent === 'Sending…', 20);
+}
+
+it('cancelling one confirmation shared by an overlapping invite and removal settles both and re-enables both', async () => {
+	// Arrange
+	const central = managedTransport({
+		invites: [{ kind: 'second-factor-required' }],
+		removals: [{ kind: 'second-factor-required' }],
+	});
+	await overlapInviteAndRemove(central);
+
+	// Act
+	await click('Cancel');
+	await until(
+		'both changes settled',
+		() => text('#invite-status') !== '' && text('#remove-member-status') !== '',
+	);
+
+	// Assert
+	expect(document.getElementById('step-up')).toBeNull();
+	expect(text('#invite-status')).toBe('Not confirmed; nothing was changed.');
+	expect(text('#remove-member-status')).toBe('Not confirmed; nothing was changed.');
+	expect(inviteButton().textContent).toBe('Send invite');
+	expect(inviteButton().disabled).toBe(false);
+	expect(button('Remove member@example.invalid').disabled).toBe(false);
+	expect(central.invited).toHaveLength(1);
+	expect(central.removed).toHaveLength(1);
+	expect(central.verified).toEqual([]);
+});
+
+it('confirming once for an overlapping invite and removal sends each once more and settles both', async () => {
+	// Arrange
+	const central = managedTransport({
+		invites: [{ kind: 'second-factor-required' }],
+		removals: [{ kind: 'second-factor-required' }],
+	});
+	await overlapInviteAndRemove(central);
+
+	// Act
+	await React.act(async (): Promise<void> => {
+		setInput('#step-up-app-code', '123456');
+	});
+	await React.act(async (): Promise<void> => {
+		document.querySelector<HTMLFormElement>('#step-up-app')?.requestSubmit();
+	});
+	await until(
+		'both changes settled',
+		() => text('#invite-status') !== '' && text('#remove-member-status') !== '',
+	);
+
+	// Assert
+	expect(central.verified).toEqual([{ factor: 'app', code: '123456' }]);
+	expect(document.getElementById('step-up')).toBeNull();
+	expect(central.invited).toHaveLength(2);
+	expect(central.removed).toHaveLength(2);
+	expect(text('#invite-status')).toBe('Invitation sent to new@example.invalid.');
+	expect(text('#remove-member-status')).toBe('member@example.invalid was removed.');
+	expect(inviteButton().disabled).toBe(false);
+});
+
 it('removes a member only after Remove is confirmed, without looking them up, then rereads the list', async () => {
 	// Arrange
 	const central = managedTransport({});
