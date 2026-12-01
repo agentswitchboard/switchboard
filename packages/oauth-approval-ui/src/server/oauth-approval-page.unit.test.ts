@@ -245,7 +245,7 @@ describe('server-rendered OAuth approval page', () => {
 
 	it.each([
 		{ accountLabel: 'Personal Google', kind: 'completed' },
-		{ kind: 'expired', message: 'Start again from Hermes.' },
+		{ kind: 'expired', message: 'Start again from your application.' },
 		{ kind: 'cancelled', message: 'Nothing was changed.' },
 		{ kind: 'failed', message: 'Google authorization failed.' },
 	] as const)('renders terminal $kind state without requiring a form', (model) => {
@@ -255,5 +255,6 @@ describe('server-rendered OAuth approval page', () => {
 		});
 		expect(html).toContain('<!doctype html>');
 		expect(html).not.toContain('name="csrfToken"');
+		expect(html).not.toContain('Hermes');
 	});
 });
