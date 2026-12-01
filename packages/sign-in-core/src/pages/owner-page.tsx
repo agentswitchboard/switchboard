@@ -201,7 +201,7 @@ function CreateOrganizationCard(): React.ReactElement {
 								required
 							/>
 							<FieldDescription id="organization-slug-hint">
-								Auto-filled from your name: lowercase letters, numbers, and hyphens.
+								Used in links: lowercase letters, numbers, hyphens.
 							</FieldDescription>
 						</Field>
 					</FieldGroup>

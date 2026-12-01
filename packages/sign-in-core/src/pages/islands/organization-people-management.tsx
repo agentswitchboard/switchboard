@@ -286,7 +286,7 @@ export function InvitePerson(props: {
 				}}
 			>
 				<Field>
-					<FieldLabel htmlFor="invite-email">Email</FieldLabel>
+					<FieldLabel htmlFor="invite-email">Person to invite</FieldLabel>
 					<InputGroup>
 						<InputGroupInput
 							id="invite-email"

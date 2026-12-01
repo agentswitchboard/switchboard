@@ -10,7 +10,6 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
-	Skeleton,
 	Spinner,
 } from '@agent-collaboration/tool-access-ui/server';
 import * as React from 'react';
@@ -79,7 +78,13 @@ function LinkedAccountRowAction(props: {
 }): React.ReactElement {
 	switch (props.row.kind) {
 		case 'loading':
-			return <Skeleton aria-label={`Checking ${props.name}`} className="h-7 w-24 rounded-md" />;
+			return (
+				<span
+					role="status"
+					aria-label={`Checking ${props.name}`}
+					className="inline-block h-7 w-24 animate-pulse rounded-md bg-muted"
+				/>
+			);
 		case 'connected':
 			return (
 				<Badge variant="outline" className="border-success/50 bg-success/10 text-success">
