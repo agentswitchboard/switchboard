@@ -6,7 +6,7 @@ import type * as React from 'react';
 import { factorFormScript } from '#sign-in-core/better-auth/factor-form-script';
 import type { PageNonce } from '#sign-in-core/contracts/page-nonce';
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
-import { LinkedAccountsFallback } from '#sign-in-core/pages/islands/linked-accounts';
+import { LinkedAccountsFallback } from '#sign-in-core/pages/islands/linked-accounts-card';
 import { MeSecurity, SignOutCard } from '#sign-in-core/pages/me-security';
 import {
 	IslandRoot,

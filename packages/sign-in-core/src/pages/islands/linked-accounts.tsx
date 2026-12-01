@@ -1,150 +1,103 @@
 /** @jsxImportSource react */
-import { GitHubIcon, GoogleIcon } from '@agent-collaboration/auth-ui/icons';
-import {
-	Alert,
-	AlertDescription,
-	Badge,
-	Button,
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-	Spinner,
-} from '@agent-collaboration/tool-access-ui/server';
 import * as React from 'react';
 import { z } from 'zod';
 
-/** The sign-in providers a person can link, in the order the card lists them. */
-const linkableProviders = [
-	{ id: 'github', name: 'GitHub', Icon: GitHubIcon },
-	{ id: 'google', name: 'Google', Icon: GoogleIcon },
-] as const;
-export type LinkableProvider = (typeof linkableProviders)[number]['id'];
-
-/** What one provider row shows. */
-export type LinkedAccountRow =
-	| { readonly kind: 'loading' }
-	| { readonly kind: 'connected' }
-	| { readonly kind: 'linkable'; readonly linking: boolean; readonly disabled: boolean }
-	| { readonly kind: 'unavailable' };
-
-/**
- * The card on `/me`, shared by the server's fallback and the browser island so both have the
- * same height: each row is fixed height whatever it shows.
- */
-export function LinkedAccountsCard(props: {
-	readonly rows: Readonly<Record<LinkableProvider, LinkedAccountRow>>;
-	readonly link?: (provider: LinkableProvider) => void;
-	readonly failure?: string | null;
-}): React.ReactElement {
-	return (
-		<Card className="border-border bg-card">
-			<CardHeader>
-				<CardTitle>
-					<h2>Linked accounts</h2>
-				</CardTitle>
-				<CardDescription>Sign in with any provider linked here.</CardDescription>
-			</CardHeader>
-			<CardContent className="flex flex-col gap-3">
-				<ul aria-label="Linked accounts" className="flex flex-col divide-y divide-border-subtle">
-					{linkableProviders.map(({ id, name, Icon }) => {
-						const row = props.rows[id];
-						return (
-							<li key={id} className="flex h-11 items-center justify-between gap-3">
-								<span className="flex items-center gap-2 text-sm font-medium text-foreground">
-									<Icon aria-hidden="true" className="size-4" />
-									{name}
-								</span>
-								<LinkedAccountRowAction name={name} row={row} link={(): void => props.link?.(id)} />
-							</li>
-						);
-					})}
-				</ul>
-				{props.failure !== undefined && props.failure !== null && (
-					<Alert role="alert" variant="destructive">
-						<AlertDescription>{props.failure}</AlertDescription>
-					</Alert>
-				)}
-			</CardContent>
-		</Card>
-	);
-}
-
-function LinkedAccountRowAction(props: {
-	readonly name: string;
-	readonly row: LinkedAccountRow;
-	readonly link: () => void;
-}): React.ReactElement {
-	switch (props.row.kind) {
-		case 'loading':
-			return (
-				<span
-					role="status"
-					aria-label={`Checking ${props.name}`}
-					className="inline-block h-7 w-24 animate-pulse rounded-md bg-muted"
-				/>
-			);
-		case 'connected':
-			return (
-				<Badge variant="outline" className="border-success/50 bg-success/10 text-success">
-					Connected
-				</Badge>
-			);
-		case 'unavailable':
-			return <span className="text-xs text-muted-foreground">Unavailable</span>;
-		case 'linkable':
-			return (
-				<Button type="button" variant="outline" disabled={props.row.disabled} onClick={props.link}>
-					{props.row.linking && <Spinner />}
-					{`Link ${props.name}`}
-				</Button>
-			);
-		default:
-			return props.row satisfies never;
-	}
-}
-
-const allLoading: Readonly<Record<LinkableProvider, LinkedAccountRow>> = {
-	github: { kind: 'loading' },
-	google: { kind: 'loading' },
-};
-
-/** The server's fallback: the card as the island first renders it. */
-export function LinkedAccountsFallback(): React.ReactElement {
-	return <LinkedAccountsCard rows={allLoading} />;
-}
+import {
+	LinkedAccountsCard,
+	type LinkableProvider,
+	type LinkedAccountRow,
+} from '#sign-in-core/pages/islands/linked-accounts-card';
+import type { SecondFactorCode } from '#sign-in-core/pages/islands/organization-admin-calls';
+import { StepUpConfirmation } from '#sign-in-core/pages/islands/organization-admin-step-up';
 
 /**
  * What the island reads from the browser, injected so tests can stand in for sign-in. The page's
- * island supplies the browser's own; this module also renders on the server, which has none.
+ * island supplies the browser's own.
  */
 export interface LinkedAccountsPorts {
 	readonly fetch: (input: string, init: RequestInit) => Promise<Response>;
 	readonly assign: (url: string) => void;
+	/** Sign-in's app-code or recovery-code confirmation; without it a stale factor ends the link. */
+	readonly verifySecondFactor?: (factor: SecondFactorCode) => Promise<boolean>;
+	readonly confirmPasskey?: () => Promise<boolean>;
 }
 
 /** Better Auth's account list; only the provider of each account matters here. */
 const listedAccountsSchema = z.array(z.object({ providerId: z.string() }));
-const linkRedirectSchema = z.object({ url: z.url() });
+/**
+ * Only a web address is followed: `javascript:` or `data:` would run on this page, not leave it.
+ * Zod matches `protocol` against the scheme without its colon.
+ */
+const linkRedirectSchema = z.object({ url: z.url({ protocol: /^https?$/u }) });
 
 type AccountsView =
 	| { readonly kind: 'loading' }
 	| { readonly kind: 'listed'; readonly providers: ReadonlySet<string> }
 	| { readonly kind: 'unavailable' };
 
+/** A refusal's code, as Better Auth's error body carries it; anything else reads as no code. */
+const linkRefusalSchema = z.object({ code: z.string().optional() }).catch({});
+
+/** What sign-in answered one request to start linking. */
+type LinkStart =
+	| { readonly kind: 'redirect'; readonly url: string }
+	/** Sign-in needs a recent second factor first; nothing was started. */
+	| { readonly kind: 'second-factor-required' }
+	| { readonly kind: 'failed' };
+
 const linkFailure = "Couldn't start linking that account. Try again.";
+const linkNotConfirmed = 'Not confirmed; account linking was cancelled.';
+
+async function startLink(
+	ports: LinkedAccountsPorts,
+	provider: LinkableProvider,
+): Promise<LinkStart> {
+	try {
+		const response = await ports.fetch('/api/auth/link-social', {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ provider, callbackURL: '/me' }),
+		});
+		const body: unknown = await response.json().catch((): null => null);
+		if (response.status === 403 && linkRefusalSchema.parse(body).code === 'SECOND_FACTOR_REQUIRED')
+			return { kind: 'second-factor-required' };
+		const redirect = response.ok ? linkRedirectSchema.safeParse(body) : null;
+		return redirect?.success === true
+			? { kind: 'redirect', url: redirect.data.url }
+			: { kind: 'failed' };
+	} catch {
+		return { kind: 'failed' };
+	}
+}
 
 /**
  * Lists the person's linked sign-in providers and starts linking another. Linking leaves for the
- * provider and comes back to `/me`; sign-in never takes an ID token here.
+ * provider and comes back to `/me`; sign-in never takes an ID token here. When sign-in asks for a
+ * recent second factor, the card shows sign-in's confirmation and, once confirmed, asks once more.
  */
 export function LinkedAccounts(props: { readonly ports: LinkedAccountsPorts }): React.ReactElement {
 	const { ports } = props;
 	const [accounts, setAccounts] = React.useState<AccountsView>({ kind: 'loading' });
 	const [linking, setLinking] = React.useState<LinkableProvider | null>(null);
 	const [failure, setFailure] = React.useState<string | null>(null);
+	const [stepUpShown, setStepUpShown] = React.useState(false);
+	/** The link waiting on the shown confirmation; its answer, or leaving the page, settles it. */
+	const waitingForConfirmation = React.useRef<((confirmed: boolean) => void)[]>([]);
 	const mounted = React.useRef(true);
+
+	React.useEffect(() => {
+		// The one list for this card's life: it is drained, never replaced.
+		const waiting = waitingForConfirmation.current;
+		return (): void => {
+			for (const resolve of waiting.splice(0)) resolve(false);
+		};
+	}, []);
+	function finishConfirmation(confirmed: boolean): void {
+		const toSettle = waitingForConfirmation.current.splice(0);
+		setStepUpShown(false);
+		for (const resolve of toSettle) resolve(confirmed);
+	}
 
 	React.useEffect(() => {
 		mounted.current = true;
@@ -172,27 +125,30 @@ export function LinkedAccounts(props: { readonly ports: LinkedAccountsPorts }): 
 		if (linking !== null) return;
 		setLinking(provider);
 		setFailure(null);
-		let url: string | null = null;
-		try {
-			const response = await ports.fetch('/api/auth/link-social', {
-				method: 'POST',
-				credentials: 'same-origin',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ provider, callbackURL: '/me' }),
+		let started = await startLink(ports, provider);
+		if (started.kind === 'second-factor-required' && ports.verifySecondFactor !== undefined) {
+			if (!mounted.current) return;
+			const confirmed = await new Promise<boolean>((resolve): void => {
+				waitingForConfirmation.current.push(resolve);
+				setStepUpShown(true);
 			});
-			const redirect = response.ok ? linkRedirectSchema.safeParse(await response.json()) : null;
-			url = redirect?.success === true ? redirect.data.url : null;
-		} catch {
-			url = null;
+			if (!mounted.current) return;
+			if (!confirmed) {
+				setLinking(null);
+				setFailure(linkNotConfirmed);
+				return;
+			}
+			// Sign-in refused the first before starting anything, so asking again starts one link.
+			started = await startLink(ports, provider);
 		}
 		if (!mounted.current) return;
-		if (url === null) {
+		if (started.kind !== 'redirect') {
 			setLinking(null);
 			setFailure(linkFailure);
 			return;
 		}
 		// The page is leaving for the provider; the row stays pending until it does.
-		ports.assign(url);
+		ports.assign(started.url);
 	}
 
 	function rowFor(provider: LinkableProvider): LinkedAccountRow {
@@ -214,6 +170,17 @@ export function LinkedAccounts(props: { readonly ports: LinkedAccountsPorts }): 
 			link={(provider): void => {
 				void link(provider);
 			}}
+			stepUp={
+				stepUpShown && ports.verifySecondFactor !== undefined ? (
+					<StepUpConfirmation
+						verify={ports.verifySecondFactor}
+						{...(ports.confirmPasskey === undefined
+							? {}
+							: { confirmPasskey: ports.confirmPasskey })}
+						finish={finishConfirmation}
+					/>
+				) : null
+			}
 			failure={failure}
 		/>
 	);

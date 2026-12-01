@@ -33,12 +33,6 @@ import {
 import { MeSecurity, SignOutCard } from '#sign-in-core/pages/me-security';
 import { SignedInShell, organizationSwitcherButton } from '#sign-in-core/pages/signed-in-shell';
 
-/** The browser's own fetch and navigation, stable so the card reads the accounts once. */
-const browserLinkedAccountsPorts: LinkedAccountsPorts = {
-	fetch: (input, init) => fetch(input, init),
-	assign: (url): void => location.assign(url),
-};
-
 export function OrganizationSwitcher({
 	navigation,
 }: {
@@ -131,8 +125,8 @@ export function SignedInNavigation(props: {
 	readonly navigation: SignedInNavigationState;
 	readonly passkeys: React.ReactNode;
 	readonly people: React.ReactNode;
-	/** Defaults to the browser's own linked-accounts card. */
-	readonly linkedAccounts?: React.ReactNode;
+	/** The page's own fetch, navigation and step-up; stable, so the card reads the accounts once. */
+	readonly linkedAccountsPorts: LinkedAccountsPorts;
 }): React.ReactElement {
 	// Read once as the island mounts; the server's fallback never renders this component.
 	const [status] = React.useState((): string =>
@@ -163,9 +157,7 @@ export function SignedInNavigation(props: {
 			{props.navigation.page === '/me' ? (
 				<MeSecurity
 					passkeys={props.passkeys}
-					linkedAccounts={
-						props.linkedAccounts ?? <LinkedAccounts ports={browserLinkedAccountsPorts} />
-					}
+					linkedAccounts={<LinkedAccounts ports={props.linkedAccountsPorts} />}
 					signOut={<SignOut />}
 				/>
 			) : (

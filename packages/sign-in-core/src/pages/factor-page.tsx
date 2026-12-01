@@ -133,12 +133,15 @@ export function FactorResponseContent({
 									<code id="totp-secret">{content.secret}</code>
 								</span>
 							</Field>
-							<a
-								href={content.totpURI}
-								className="text-xs font-medium text-primary-text hover:underline"
-							>
-								Open in authenticator app →
-							</a>
+							{/* Only an authenticator's own scheme is offered as a link. */}
+							{content.totpURI.startsWith('otpauth://') && (
+								<a
+									href={content.totpURI}
+									className="text-xs font-medium text-primary-text hover:underline"
+								>
+									Open in authenticator app →
+								</a>
+							)}
 							<details>
 								<summary className="cursor-pointer text-xs text-muted-foreground">
 									Setup URI
@@ -323,12 +326,13 @@ function ConfirmSecondFactorCard({
 									Use recovery code
 								</Button>
 							</form>
+							{/* The no-script page's passkey button; the island offers its own once mounted. */}
+							<Button type="button" id="confirm-passkey" variant="outline" className="w-full">
+								Confirm with passkey
+							</Button>
 						</div>
 					}
 				/>
-				<Button type="button" id="confirm-passkey" variant="outline" className="w-full">
-					Confirm with passkey
-				</Button>
 			</CardContent>
 		</Card>
 	);

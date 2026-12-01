@@ -2,9 +2,12 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { FactorControls } from '#sign-in-core/pages/factor-page';
 import { signInIslandAttribute } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
 
@@ -66,6 +69,49 @@ it('mounts the islands of a page a factor form writes into the same window, once
 	expect(document.body.textContent).not.toContain('first-one');
 	// The page's one tree, and so its toaster, lives in the written document.
 	expect(document.querySelectorAll('section[aria-label^="Notifications"]')).toHaveLength(1);
+});
+
+const confirmWithPasskeyButtons = (): HTMLButtonElement[] =>
+	[...document.querySelectorAll('button')].filter(
+		(button) => button.textContent?.trim() === 'Confirm with passkey',
+	);
+
+it('offers exactly one passkey confirmation on the confirm page, before and after the island mounts', async () => {
+	// Arrange: the served confirm card, as the server renders it.
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe(): void {}
+			unobserve(): void {}
+			disconnect(): void {}
+		},
+	);
+	// input-otp probes the caret position after focus; jsdom has no layout to answer with.
+	document.elementFromPoint = (): Element | null => null;
+	const card = renderToStaticMarkup(
+		React.createElement(FactorControls, { state: 'confirm', resume: null }),
+	);
+	document.open();
+	document.write(`<!doctype html><html><head></head><body><main>${card}</main></body></html>`);
+	document.close();
+	const served = confirmWithPasskeyButtons().map((button) => button.id);
+
+	// Act
+	mountSignInIslands(document);
+	await vi.waitFor(() =>
+		expect(document.querySelector('[data-sign-in-island-mounted]')).not.toBeNull(),
+	);
+	// The island's own button carries no ID; wait for it before counting.
+	await vi.waitFor(() =>
+		expect(confirmWithPasskeyButtons().some((button) => button.id !== 'confirm-passkey')).toBe(
+			true,
+		),
+	);
+
+	// Assert: the no-script button is the island's fallback, so the island's own replaces it.
+	expect(served).toEqual(['confirm-passkey']);
+	expect(confirmWithPasskeyButtons()).toHaveLength(1);
+	expect(document.getElementById('confirm-passkey')).toBeNull();
 });
 
 it('switches zod JIT off before the island constructs any schema', async () => {

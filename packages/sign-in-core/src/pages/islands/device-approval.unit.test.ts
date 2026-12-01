@@ -321,6 +321,45 @@ it.each([
 	},
 );
 
+it('shows each workspace description beside its name, keeping the label the name alone', async () => {
+	// Arrange
+	const central = scriptedCentral({
+		reply: () => ({
+			kind: 'answer',
+			body: {
+				workspaces: [
+					{
+						workspaceId: '019a3dce-2000-7000-8000-0000000000b1',
+						name: 'alpha',
+						description: 'Release builds for the web client',
+						state: 'active',
+					},
+					{
+						workspaceId: '019a3dce-2000-7000-8000-0000000000b2',
+						name: 'beta',
+						description: '   ',
+						state: 'active',
+					},
+				],
+				next: null,
+			},
+		}),
+	});
+
+	// Act
+	await render(reviewState, interactive(central));
+	await until('the workspaces are offered', () => offeredWorkspaces().length === 2);
+
+	// Assert
+	expect(offeredWorkspaces()).toEqual(['alpha', 'beta']);
+	expect(
+		Array.from(
+			document.querySelectorAll('fieldset [data-slot="field-description"]'),
+			(description) => description.textContent,
+		),
+	).toEqual(['Release builds for the web client']);
+});
+
 it('lets the person approve with no workspaces when none is active', async () => {
 	// Arrange
 	const central = scriptedCentral({

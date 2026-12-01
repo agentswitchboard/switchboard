@@ -167,7 +167,8 @@ export function EnableTwoFactorStep({
 								</InputGroup>
 							</Field>
 						)}
-						{totpUri !== '' && (
+						{/* Only an authenticator's own scheme is offered as a link. */}
+						{totpUri.startsWith('otpauth://') && (
 							<a
 								href={totpUri}
 								className="self-start text-xs font-medium text-primary-text hover:underline"

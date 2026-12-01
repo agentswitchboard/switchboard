@@ -1,0 +1,257 @@
+/**
+ * Test-only harness for the organization admin island's unit tests: central behind a scripted
+ * person link, the island's own root, and the page actions the tests drive. Never imported by
+ * production code.
+ */
+import * as React from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, vi } from 'vitest';
+import { z } from 'zod';
+
+import { OrganizationAdmin } from '#sign-in-core/pages/islands/organization-admin';
+import type {
+	OrganizationAdminPorts,
+	PersonLinkConnection,
+	SecondFactorCode,
+} from '#sign-in-core/pages/islands/organization-admin-calls';
+import type { PersonLinkSocketEvent } from '#sign-in-core/person-link/person-link-calls';
+import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+
+export const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
+export const firstOperationId = '019a3dce-2000-7000-8000-0000000000a2';
+export const createdAtMillis = Date.UTC(2026, 10, 22, 9, 30);
+export const timestamp = new Date(createdAtMillis).toISOString();
+
+let root: Root;
+/** A fresh root per test in the calling file, unmounted after it. */
+export function useAdminRoot(): void {
+	beforeEach(() => {
+		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+		document.body.replaceChildren();
+		const container = document.createElement('div');
+		document.body.append(container);
+		root = createRoot(container);
+	});
+	afterEach(async () => {
+		await React.act(async (): Promise<void> => {
+			root.unmount();
+		});
+		vi.unstubAllGlobals();
+	});
+}
+
+/** The frame the island sends, as central reads it. */
+const sentFrameSchema = z.strictObject({
+	kind: z.literal('callCentral'),
+	correlationId: z.string(),
+	request: z.strictObject({
+		call: z.string(),
+		envelope: z.strictObject({ target: z.string(), body: z.record(z.string(), z.unknown()) }),
+	}),
+});
+
+export interface SentCall {
+	/** Which link carried it, counted from 1 in the order the island opened them. */
+	readonly link: number;
+	readonly call: string;
+	readonly body: Readonly<Record<string, unknown>>;
+}
+
+export type ScriptedReply =
+	| { readonly kind: 'answer'; readonly body: unknown }
+	| { readonly kind: 'refuse'; readonly reason: unknown }
+	| { readonly kind: 'close'; readonly code: number };
+
+export interface ScriptedCentral {
+	readonly ports: OrganizationAdminPorts;
+	readonly sent: readonly SentCall[];
+	readonly linksOpened: () => number;
+	readonly linksClosed: readonly number[];
+	readonly verified: readonly SecondFactorCode[];
+	readonly reloads: () => number;
+}
+
+/**
+ * Central behind a scripted person link: each sent call is answered by `reply`, in order, on the
+ * link that carried it. IDs count up as UUIDv7s, so a fresh operation ID is predictable.
+ */
+export function scriptedCentral(props: {
+	readonly reply: (call: SentCall) => ScriptedReply;
+	readonly linkOpens?: boolean;
+	readonly factorAccepted?: boolean;
+	readonly verifySecondFactor?: (factor: SecondFactorCode) => Promise<boolean>;
+	readonly confirmPasskey?: () => Promise<boolean>;
+	/** Central's replies wait for this, so a test can look at the page mid-load. */
+	readonly repliesHeld?: Promise<void>;
+	/** Holds a specific sent call's reply so a test can observe in-flight overlap ordering. */
+	readonly holdReply?: (call: SentCall) => Promise<void> | undefined;
+}): ScriptedCentral {
+	const sent: SentCall[] = [];
+	const linksClosed: number[] = [];
+	const verified: SecondFactorCode[] = [];
+	let linksOpened = 0;
+	let reloads = 0;
+	let nextIdNumber = 0x100;
+	const ports: OrganizationAdminPorts = {
+		openPersonLink: async (requested): Promise<PersonLinkConnection> => {
+			if (requested !== organizationId) throw new Error(`Link opened for ${requested}`);
+			if (props.linkOpens === false) return { kind: 'not-opened' };
+			linksOpened += 1;
+			const link = linksOpened;
+			let open = true;
+			const replies: { readonly call: SentCall; readonly event: PersonLinkSocketEvent }[] = [];
+			return {
+				kind: 'open',
+				isOpen: (): boolean => open,
+				close: (): void => {
+					open = false;
+					linksClosed.push(link);
+				},
+				socket: {
+					send: (text: string): void => {
+						const frame = sentFrameSchema.parse(JSON.parse(text));
+						const call: SentCall = {
+							link,
+							call: frame.request.call,
+							body: frame.request.envelope.body,
+						};
+						sent.push(call);
+						const reply = props.reply(call);
+						if (reply.kind === 'close') {
+							open = false;
+							replies.push({ call, event: { kind: 'closed', code: reply.code } });
+							return;
+						}
+						replies.push({
+							call,
+							event: {
+								kind: 'text',
+								text: JSON.stringify({
+									kind: 'centralCallReply',
+									correlationId: frame.correlationId,
+									result:
+										reply.kind === 'answer'
+											? {
+													kind: 'answered',
+													reply: {
+														call: frame.request.call,
+														envelope: { target: frame.request.envelope.target, body: reply.body },
+													},
+												}
+											: { kind: 'refused', reason: reply.reason },
+								}),
+							},
+						});
+					},
+					next: async (): Promise<PersonLinkSocketEvent> => {
+						await props.repliesHeld;
+						const next = replies.shift();
+						if (next === undefined) return { kind: 'closed', code: 1006 };
+						await props.holdReply?.(next.call);
+						return next.event;
+					},
+				},
+			};
+		},
+		nextId: (): string => {
+			nextIdNumber += 1;
+			return `019a3dce-2000-7000-8000-${nextIdNumber.toString(16).padStart(12, '0')}`;
+		},
+		verifySecondFactor: async (factor: SecondFactorCode): Promise<boolean> => {
+			verified.push(factor);
+			if (props.verifySecondFactor !== undefined) return props.verifySecondFactor(factor);
+			return props.factorAccepted ?? true;
+		},
+		reload: (): void => {
+			reloads += 1;
+		},
+		...(props.confirmPasskey === undefined ? {} : { confirmPasskey: props.confirmPasskey }),
+	};
+	return {
+		ports,
+		sent,
+		linksOpened: (): number => linksOpened,
+		linksClosed,
+		verified,
+		reloads: (): number => reloads,
+	};
+}
+
+export const noRecords = { result: 'records', records: [], next: null } as const;
+const noWorkspaces = { workspaces: [], next: null } as const;
+export function overviewDefaultReply(sent: SentCall): ScriptedReply {
+	return {
+		kind: 'answer',
+		body: sent.call === 'listOrganizationWorkspaces' ? noWorkspaces : noRecords,
+	};
+}
+export function workspace(workspaceId: string, name: string): unknown {
+	return { workspaceId, name, description: '', state: 'active' };
+}
+export const secondFactorRequired = {
+	result: 'refused',
+	reason: { kind: 'secondFactorRequired', withinSeconds: 300 },
+} as const;
+
+export async function render(central: ScriptedCentral, showPeopleLink = false): Promise<void> {
+	await React.act(async (): Promise<void> => {
+		root.render(
+			React.createElement(OrganizationAdmin, {
+				organizationId,
+				organizationName: 'research',
+				operationId: firstOperationId,
+				showPeopleLink,
+				ports: central.ports,
+			}),
+		);
+	});
+}
+
+/** Lets the island's chained replies run, one act-wrapped microtask turn at a time. */
+export async function until(
+	description: string,
+	condition: () => boolean,
+	turns = 200,
+): Promise<void> {
+	if (condition()) return;
+	if (turns === 0) throw new Error(`Never happened: ${description}`);
+	await React.act(async (): Promise<void> => {
+		await Promise.resolve();
+	});
+	await until(description, condition, turns - 1);
+}
+
+export function status(): string {
+	return document.getElementById('status')?.textContent ?? '';
+}
+export function listed(id: string): string[] {
+	return Array.from(document.querySelectorAll(`#${id} li`), (entry) => entry.textContent ?? '');
+}
+export function element<TElement extends Element>(
+	selector: string,
+	kind: abstract new () => TElement,
+): TElement {
+	const found = document.querySelector(selector);
+	if (!(found instanceof kind)) throw new Error(`Missing ${selector}`);
+	return found;
+}
+export async function submitCreate(name: string): Promise<void> {
+	await React.act(async (): Promise<void> => {
+		element('#workspace-name', HTMLInputElement).value = name;
+		element('#workspace-description', HTMLTextAreaElement).value = 'notes';
+		element('#create-workspace', HTMLFormElement).requestSubmit();
+	});
+}
+export async function submitStepUp(
+	form: 'step-up-app' | 'step-up-recovery',
+	code: string,
+): Promise<void> {
+	await until('the step-up confirmation is shown', () => document.getElementById(form) !== null);
+	await React.act(async (): Promise<void> => {
+		element(`#${form} input[name="code"]`, HTMLInputElement).value = code;
+		element(`#${form}`, HTMLFormElement).requestSubmit();
+	});
+}
+export function creates(central: ScriptedCentral): SentCall[] {
+	return central.sent.filter((sent) => sent.call === 'createOrganizationWorkspace');
+}

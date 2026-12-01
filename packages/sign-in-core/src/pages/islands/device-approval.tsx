@@ -13,6 +13,7 @@ import {
 	CardHeader,
 	CardTitle,
 	Field,
+	FieldDescription,
 	FieldLabel,
 	Input,
 	Skeleton,
@@ -356,9 +357,17 @@ function ReviewDeviceApproval(props: {
 										)
 									}
 								/>
-								<FieldLabel htmlFor={`workspace-${workspace.workspaceId}`}>
-									{workspace.name}
-								</FieldLabel>
+								{/* The label names the workspace alone; its description sits beside it. */}
+								<div className="flex min-w-0 flex-col gap-0.5">
+									<FieldLabel htmlFor={`workspace-${workspace.workspaceId}`}>
+										{workspace.name}
+									</FieldLabel>
+									{workspace.description.trim().length > 0 && (
+										<FieldDescription className="break-words">
+											{workspace.description}
+										</FieldDescription>
+									)}
+								</div>
 							</Field>
 						))}
 					</fieldset>

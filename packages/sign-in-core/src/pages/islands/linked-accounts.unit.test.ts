@@ -6,9 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import {
 	LinkedAccounts,
-	LinkedAccountsFallback,
 	type LinkedAccountsPorts,
 } from '#sign-in-core/pages/islands/linked-accounts';
+import { LinkedAccountsFallback } from '#sign-in-core/pages/islands/linked-accounts-card';
 
 let root: Root;
 beforeEach(() => {
@@ -201,6 +201,140 @@ it.each([
 	);
 	expect(assigned).toEqual([]);
 	expect(button('Link GitHub').disabled).toBe(false);
+});
+
+it.each(['javascript:alert(1)', 'data:text/html,<script>alert(1)</script>'])(
+	'never follows a redirect to %s',
+	async (url) => {
+		// Arrange
+		const { ports, assigned } = signIn({
+			accounts: linkedGoogle,
+			link: (): Promise<Response> => Promise.resolve(Response.json({ url, redirect: true })),
+		});
+		await render(ports);
+		await until('the accounts are listed', () => rows().some((row) => row.includes('Link GitHub')));
+
+		// Act
+		await React.act(async (): Promise<void> => {
+			button('Link GitHub').click();
+		});
+		await until('the failure is shown', () => document.querySelector('[role="alert"]') !== null);
+
+		// Assert
+		expect(assigned).toEqual([]);
+		expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+			"Couldn't start linking that account. Try again.",
+		);
+	},
+);
+
+/** Sign-in refuses the first link for a stale factor, then answers the provider's address. */
+function staleFactorThenRedirect(): () => Promise<Response> {
+	let asked = 0;
+	return (): Promise<Response> => {
+		asked += 1;
+		return Promise.resolve(
+			asked === 1
+				? Response.json(
+						{ code: 'SECOND_FACTOR_REQUIRED', message: 'secondFactorRequired' },
+						{ status: 403 },
+					)
+				: Response.json({ url: 'https://github.example.invalid/authorize', redirect: true }),
+		);
+	};
+}
+function linkRequests(sent: readonly SentRequest[]): SentRequest[] {
+	return sent.filter((request) => request.path === '/api/auth/link-social');
+}
+async function clickLinkGitHub(): Promise<void> {
+	await until('the accounts are listed', () => rows().some((row) => row.includes('Link GitHub')));
+	await React.act(async (): Promise<void> => {
+		button('Link GitHub').click();
+	});
+	await until('the confirmation is shown', () => document.getElementById('step-up') !== null);
+}
+
+it.each(['app code', 'passkey'] as const)(
+	'when sign-in needs a recent factor, a confirmed %s asks to link once more and leaves for the provider',
+	async (method) => {
+		// Arrange
+		const verified: unknown[] = [];
+		const scripted = signIn({ accounts: linkedGoogle, link: staleFactorThenRedirect() });
+		await render({
+			...scripted.ports,
+			verifySecondFactor: async (factor): Promise<boolean> => {
+				verified.push(factor);
+				return true;
+			},
+			confirmPasskey: async (): Promise<boolean> => {
+				verified.push('passkey');
+				return true;
+			},
+		});
+		await clickLinkGitHub();
+
+		// Act
+		await React.act(async (): Promise<void> => {
+			if (method === 'passkey') {
+				document.querySelector<HTMLButtonElement>('#step-up-passkey')?.click();
+				return;
+			}
+			const code = document.querySelector<HTMLInputElement>('#step-up-app-code');
+			if (code !== null) code.value = '123456';
+			document.querySelector<HTMLFormElement>('#step-up-app')?.requestSubmit();
+		});
+		await until('the page left for the provider', () => scripted.assigned.length === 1);
+
+		// Assert
+		expect(verified).toEqual(
+			method === 'passkey' ? ['passkey'] : [{ factor: 'app', code: '123456' }],
+		);
+		const requests = linkRequests(scripted.sent);
+		expect(requests).toHaveLength(2);
+		expect(requests[1]?.body).toEqual({ provider: 'github', callbackURL: '/me' });
+		expect(scripted.assigned).toEqual(['https://github.example.invalid/authorize']);
+		expect(document.getElementById('step-up')).toBeNull();
+	},
+);
+
+it('cancelling the confirmation asks nothing more and lets the person try again', async () => {
+	// Arrange
+	const scripted = signIn({ accounts: linkedGoogle, link: staleFactorThenRedirect() });
+	await render({ ...scripted.ports, verifySecondFactor: async (): Promise<boolean> => true });
+	await clickLinkGitHub();
+
+	// Act
+	await React.act(async (): Promise<void> => {
+		document.querySelector<HTMLButtonElement>('#step-up-cancel')?.click();
+	});
+	await until('the cancel settled', () => document.querySelector('[role="alert"]') !== null);
+
+	// Assert
+	expect(document.getElementById('step-up')).toBeNull();
+	expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+		'Not confirmed; account linking was cancelled.',
+	);
+	expect(linkRequests(scripted.sent)).toHaveLength(1);
+	expect(scripted.assigned).toEqual([]);
+	expect(button('Link GitHub').disabled).toBe(false);
+});
+
+it('without a way to confirm, a stale factor ends the link with an inline error and no prompt', async () => {
+	// Arrange
+	const scripted = signIn({ accounts: linkedGoogle, link: staleFactorThenRedirect() });
+	await render(scripted.ports);
+	await until('the accounts are listed', () => rows().some((row) => row.includes('Link GitHub')));
+
+	// Act
+	await React.act(async (): Promise<void> => {
+		button('Link GitHub').click();
+	});
+	await until('the failure is shown', () => document.querySelector('[role="alert"]') !== null);
+
+	// Assert
+	expect(document.getElementById('step-up')).toBeNull();
+	expect(linkRequests(scripted.sent)).toHaveLength(1);
+	expect(scripted.assigned).toEqual([]);
 });
 
 it.each([

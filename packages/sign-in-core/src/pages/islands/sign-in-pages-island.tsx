@@ -35,6 +35,7 @@ import {
 	mintBrowserUuidV7,
 } from '#sign-in-core/pages/islands/browser-person-link';
 import { DeviceApproval } from '#sign-in-core/pages/islands/device-approval';
+import type { LinkedAccountsPorts } from '#sign-in-core/pages/islands/linked-accounts';
 import { OrganizationAdmin } from '#sign-in-core/pages/islands/organization-admin';
 import type {
 	OrganizationAdminPorts,
@@ -158,6 +159,14 @@ const organizationAdminPorts: OrganizationAdminPorts = {
 	verifySecondFactor,
 	confirmPasskey: confirmBrowserPasskey,
 	reload: (): void => location.reload(),
+};
+
+/** `/me`'s linked accounts: the same step-up as the admin and People pages. Stable across renders. */
+const linkedAccountsPorts: LinkedAccountsPorts = {
+	fetch: (input, init) => fetch(input, init),
+	assign: (url): void => location.assign(url),
+	verifySecondFactor,
+	confirmPasskey: confirmBrowserPasskey,
 };
 
 /** The sign-in service's audited passkey removal route (not Better Auth's delete). */
@@ -291,6 +300,7 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 							}
 						/>
 					}
+					linkedAccountsPorts={linkedAccountsPorts}
 				/>
 			);
 		}
