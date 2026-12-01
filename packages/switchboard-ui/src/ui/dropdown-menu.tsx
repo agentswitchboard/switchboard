@@ -1,31 +1,83 @@
 // Third-party notices: THIRD_PARTY_NOTICES.md#shadcn-ui (repository root).
 import { Menu as MenuPrimitive } from '@base-ui/react/menu';
+import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from 'cn';
 import type { ComponentProps, ReactElement } from 'react';
 
 export const DropdownMenu = MenuPrimitive.Root;
-export const DropdownMenuTrigger = MenuPrimitive.Trigger;
+
+const dropdownMenuTriggerVariants = cva('', {
+	variants: {
+		variant: {
+			/** Base UI's unstyled trigger, as exported before variants existed. */
+			unstyled: '',
+			/** Bordered rail selector (organization switcher). */
+			'rail-select':
+				'flex cursor-pointer items-center justify-between gap-2 rounded-md border border-border-subtle bg-card/40 px-2.5 py-1.5 text-sm font-medium text-foreground transition-colors outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring',
+			/** Full-width rail row (account menu) that highlights on hover. */
+			row: 'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors outline-none hover:bg-accent/55 focus-visible:ring-2 focus-visible:ring-ring',
+			/** Chevron half of a positive split button (`Allow once | ▾`). */
+			'positive-split':
+				'inline-flex cursor-pointer items-center justify-center px-2 text-positive transition-colors outline-none hover:bg-positive/20 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45',
+		},
+	},
+	defaultVariants: {
+		variant: 'unstyled',
+	},
+});
+
+export type DropdownMenuTriggerProps = MenuPrimitive.Trigger.Props &
+	VariantProps<typeof dropdownMenuTriggerVariants>;
+
+export function DropdownMenuTrigger({
+	className,
+	variant = 'unstyled',
+	...props
+}: DropdownMenuTriggerProps): ReactElement {
+	return (
+		<MenuPrimitive.Trigger
+			data-slot="dropdown-menu-trigger"
+			className={cn(dropdownMenuTriggerVariants({ variant }), className)}
+			{...props}
+		/>
+	);
+}
+
+const dropdownMenuContentVariants = cva(
+	'rounded-lg border border-border-strong bg-popover p-1 text-popover-foreground shadow-xl outline-none',
+	{
+		variants: {
+			width: {
+				default: 'min-w-48',
+				/** Room for a label, a lifetime badge, and a description line per item. */
+				wide: 'min-w-60',
+			},
+		},
+		defaultVariants: {
+			width: 'default',
+		},
+	},
+);
 
 export function DropdownMenuContent({
 	className,
 	side = 'top',
 	align = 'start',
 	sideOffset = 6,
+	width = 'default',
 	...props
-}: MenuPrimitive.Popup.Props & {
-	readonly side?: MenuPrimitive.Positioner.Props['side'];
-	readonly align?: MenuPrimitive.Positioner.Props['align'];
-	readonly sideOffset?: number;
-}): ReactElement {
+}: MenuPrimitive.Popup.Props &
+	VariantProps<typeof dropdownMenuContentVariants> & {
+		readonly side?: MenuPrimitive.Positioner.Props['side'];
+		readonly align?: MenuPrimitive.Positioner.Props['align'];
+		readonly sideOffset?: number;
+	}): ReactElement {
 	return (
 		<MenuPrimitive.Portal>
 			<MenuPrimitive.Positioner side={side} align={align} sideOffset={sideOffset} className="z-50">
 				<MenuPrimitive.Popup
 					data-slot="dropdown-menu-content"
-					className={cn(
-						'min-w-48 rounded-lg border border-border-strong bg-popover p-1 text-popover-foreground shadow-xl outline-none',
-						className,
-					)}
+					className={cn(dropdownMenuContentVariants({ width }), className)}
 					{...props}
 				/>
 			</MenuPrimitive.Positioner>
@@ -33,23 +85,37 @@ export function DropdownMenuContent({
 	);
 }
 
+const dropdownMenuItemVariants = cva(
+	'flex cursor-pointer rounded-md px-2.5 text-xs font-medium outline-none select-none data-highlighted:bg-accent',
+	{
+		variants: {
+			variant: {
+				default: 'text-foreground',
+				destructive: 'text-destructive data-highlighted:bg-destructive-tint',
+			},
+			layout: {
+				inline: 'items-center gap-2 py-1.5',
+				/** Title row above a secondary description line. */
+				stacked: 'flex-col items-start gap-0.5 py-2',
+			},
+		},
+		defaultVariants: {
+			variant: 'default',
+			layout: 'inline',
+		},
+	},
+);
+
 export function DropdownMenuItem({
 	className,
 	variant = 'default',
+	layout = 'inline',
 	...props
-}: MenuPrimitive.Item.Props & {
-	readonly variant?: 'default' | 'destructive';
-}): ReactElement {
+}: MenuPrimitive.Item.Props & VariantProps<typeof dropdownMenuItemVariants>): ReactElement {
 	return (
 		<MenuPrimitive.Item
 			data-slot="dropdown-menu-item"
-			className={cn(
-				'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium outline-none select-none data-highlighted:bg-accent',
-				variant === 'destructive'
-					? 'text-destructive data-highlighted:bg-destructive-tint'
-					: 'text-foreground',
-				className,
-			)}
+			className={cn(dropdownMenuItemVariants({ variant, layout }), className)}
 			{...props}
 		/>
 	);

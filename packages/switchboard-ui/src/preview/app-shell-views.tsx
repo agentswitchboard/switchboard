@@ -4,7 +4,7 @@ import { CpuIcon, PlusIcon } from 'lucide-react';
 import { lazy, Suspense, useMemo, useState, type ReactElement } from 'react';
 import { toast } from 'sonner';
 
-import type { OptionEffect } from '../approvals/approval-schema';
+import type { OptionEffect, UnprovenCallDecision } from '../approvals/approval-schema';
 import type { SwitchboardDestination } from '../catalog/switchboard-catalog';
 import { RequestBar } from '../composer/request-bar';
 import { SwitchboardShell } from '../shell/switchboard-shell';
@@ -50,7 +50,7 @@ export interface AppShellViewsProps {
 		optionId: number,
 		effect: OptionEffect,
 	) => void;
-	readonly onDecideUnprovenCall: (requestId: string, decision: 'allow' | 'decline') => void;
+	readonly onDecideUnprovenCall: (requestId: string, decision: UnprovenCallDecision) => void;
 	readonly onSelectDeviceWorkspace: (workspaceId: string) => void;
 	readonly onDecideDevice: (decision: 'approved' | 'denied') => void;
 	readonly onOpenFactorSetup: (tab: 'passkey' | 'totp') => void;
@@ -179,6 +179,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 					props.onSpecChange(null);
 				}}
 				onSubmitWorkspace={props.onCreateWorkspaceFromProposal}
+				onOpenDestination={props.onRouteChange}
 			/>
 
 			{state.appRoute === 'approvals' ? (

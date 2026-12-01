@@ -53,14 +53,11 @@ export function CeremonyFrame(props: CeremonyFrameProps): ReactElement {
 
 	return (
 		<div className="sb-ceremony-surface flex min-h-screen flex-1 flex-col items-center justify-center px-4 py-8 sm:px-6 sm:py-12">
-			<Card
-				className={cn(
-					'w-full border-border p-6 shadow-2xl sm:p-9',
-					props.wide === true ? 'max-w-xl' : 'max-w-lg',
-				)}
-			>
-				{props.children}
-			</Card>
+			<div className={cn('w-full', props.wide === true ? 'max-w-xl' : 'max-w-lg')}>
+				<Card emphasis="strong" padding="lg" elevation="overlay">
+					{props.children}
+				</Card>
+			</div>
 		</div>
 	);
 }

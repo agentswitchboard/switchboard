@@ -112,15 +112,35 @@ export const approvalRequestStatusSchema = z.enum([
 ]);
 export type ApprovalRequestStatus = z.infer<typeof approvalRequestStatusSchema>;
 
+/**
+ * Who raised the request (approvals/R45). A machine session always names its machine; a
+ * Switchboard bot may act without one, so only that origin allows `machineId: null`. Records
+ * that omit `originKind` are machine sessions.
+ */
+export const approvalRequestOriginSchema = z.union([
+	z.object({
+		originKind: z.literal('machine_session').optional(),
+		machineId: z.string().min(1),
+	}),
+	z.object({
+		originKind: z.literal('switchboard_bot'),
+		machineId: z.string().min(1).nullable(),
+	}),
+]);
+export type ApprovalRequestOrigin = z.infer<typeof approvalRequestOriginSchema>;
+
 const approvalRequestBaseSchema = z.object({
 	requestId: z.string().min(1),
 	workspace: z.string().min(1),
-	machineId: z.string().min(1),
 	expiresLabel: z.string().min(1),
 	status: approvalRequestStatusSchema,
 });
 
-export const approvalRequestRecordSchema = z.discriminatedUnion('kind', [
+/** Decisions a person can make on an unproven session call (R12 Case 1). */
+export const unprovenCallDecisionSchema = z.enum(['allow', 'decline', 'abort']);
+export type UnprovenCallDecision = z.infer<typeof unprovenCallDecisionSchema>;
+
+const approvalRequestKindSchema = z.discriminatedUnion('kind', [
 	approvalRequestBaseSchema.extend({
 		kind: z.literal('providerApproval'),
 		chosenOptionId: z.number().int().positive().optional(),
@@ -132,10 +152,15 @@ export const approvalRequestRecordSchema = z.discriminatedUnion('kind', [
 	}),
 	approvalRequestBaseSchema.extend({
 		kind: z.literal('unprovenCall'),
-		decision: z.enum(['allow', 'decline']).optional(),
+		decision: unprovenCallDecisionSchema.optional(),
 		offer: callOfferSchema,
 	}),
 ]);
+
+export const approvalRequestRecordSchema = z.intersection(
+	approvalRequestKindSchema,
+	approvalRequestOriginSchema,
+);
 export type ApprovalRequestRecord = z.infer<typeof approvalRequestRecordSchema>;
 
 export interface FormattedOptionLifetime {

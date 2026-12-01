@@ -54,15 +54,14 @@ export function CliContinuationView(props: CliContinuationViewProps): ReactEleme
 			<div className={cn('flex flex-col gap-3', isPhone ? 'mt-auto pt-8' : 'mt-9')}>
 				<Button
 					type="button"
-					size="lg"
+					size={isPhone ? 'xl' : 'lg'}
 					disabled={props.pending === true}
-					className={cn('w-full', isPhone ? 'h-11' : '')}
 					onClick={props.onContinueToCli}
 				>
 					{props.pending === true ? <Spinner /> : <TerminalIcon />}
 					<span>{props.pending === true ? 'Authorizing…' : 'Continue to CLI'}</span>
 				</Button>
-				<Button type="button" variant="ghost" className="w-full" onClick={props.onOpenInBrowser}>
+				<Button type="button" variant="ghost" onClick={props.onOpenInBrowser}>
 					Open in browser
 				</Button>
 			</div>

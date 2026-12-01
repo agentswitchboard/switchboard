@@ -29,6 +29,11 @@ export interface SwitchboardShellAccount {
 	readonly roleLabel: string;
 }
 
+export interface SwitchboardShellOrganization {
+	readonly id: string;
+	readonly name: string;
+}
+
 export interface SwitchboardShellProps {
 	readonly organizationName: string;
 	readonly activeRoute: SwitchboardDestination;
@@ -36,6 +41,15 @@ export interface SwitchboardShellProps {
 	readonly account: SwitchboardShellAccount;
 	readonly isPhone?: boolean;
 	readonly wideContent?: boolean;
+	/** Destinations this person may open (R4). Defaults to all five. */
+	readonly visibleRoutes?: readonly SwitchboardDestination[];
+	/**
+	 * Organizations the person can switch between. The organization header becomes a switcher
+	 * menu only when both this and `onSelectOrganization` are supplied; otherwise it is a static
+	 * label.
+	 */
+	readonly organizations?: readonly SwitchboardShellOrganization[];
+	readonly onSelectOrganization?: (organizationId: string) => void;
 	readonly onSelectRoute: (route: SwitchboardDestination) => void;
 	readonly onOpenMobileNav?: () => void;
 	readonly onSignOut: () => void;
@@ -54,11 +68,29 @@ const NAV_ITEMS = [
 	readonly icon: typeof CheckCircle2Icon;
 }[];
 
+function OrganizationHeaderLabel(props: { readonly organizationName: string }): ReactElement {
+	return (
+		<span className="flex min-w-0 items-center gap-2">
+			<span className="sb-brand-mark grid size-5 shrink-0 place-items-center rounded text-xs font-extrabold text-primary-foreground">
+				S
+			</span>
+			<span className="truncate">{props.organizationName}</span>
+		</span>
+	);
+}
+
 export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 	const isPhone = props.isPhone === true;
 	const pendingCount = props.pendingApprovalCount ?? 0;
 	const activeLabel = NAV_ITEMS.find((item) => item.id === props.activeRoute)?.label ?? 'Approvals';
 	const avatarInitial = props.account.name.trim().charAt(0).toUpperCase() || 'S';
+	const visibleRoutes = props.visibleRoutes;
+	const visibleNavItems =
+		visibleRoutes === undefined
+			? NAV_ITEMS
+			: NAV_ITEMS.filter((item) => visibleRoutes.includes(item.id));
+	const organizations = props.organizations;
+	const onSelectOrganization = props.onSelectOrganization;
 
 	return (
 		<div className={cn('flex min-h-full flex-1 bg-background', isPhone ? 'flex-col' : 'flex-row')}>
@@ -67,36 +99,50 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 					aria-label="Primary navigation"
 					className="sticky top-0 flex h-screen w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-border-subtle bg-rail px-2.5 py-3"
 				>
-					<button
-						type="button"
-						className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-card/40 px-2.5 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-accent/50"
-					>
-						<span className="flex min-w-0 items-center gap-2">
-							<span className="sb-brand-mark grid size-5 shrink-0 place-items-center rounded text-xs font-extrabold text-primary-foreground">
-								S
-							</span>
-							<span className="truncate">{props.organizationName}</span>
-						</span>
-						<ChevronDownIcon className="size-3.5 shrink-0 text-faint-foreground" />
-					</button>
+					{organizations !== undefined && onSelectOrganization !== undefined ? (
+						<DropdownMenu>
+							<DropdownMenuTrigger variant="rail-select" aria-label="Switch organization">
+								<OrganizationHeaderLabel organizationName={props.organizationName} />
+								<ChevronDownIcon className="size-3.5 shrink-0 text-faint-foreground" />
+							</DropdownMenuTrigger>
+							<DropdownMenuContent side="bottom" align="start">
+								{organizations.map((organization) => (
+									<DropdownMenuItem
+										key={organization.id}
+										onClick={(): void => {
+											onSelectOrganization(organization.id);
+										}}
+									>
+										<span className="truncate">{organization.name}</span>
+									</DropdownMenuItem>
+								))}
+							</DropdownMenuContent>
+						</DropdownMenu>
+					) : (
+						<div className="flex items-center gap-2 rounded-md border border-border-subtle bg-card/40 px-2.5 py-1.5 text-sm font-medium text-foreground">
+							<OrganizationHeaderLabel organizationName={props.organizationName} />
+						</div>
+					)}
 
 					<div className="flex flex-col gap-1">
 						<span className="px-2.5 text-xs font-semibold uppercase tracking-wider text-faint-foreground">
 							Workspace
 						</span>
 						<nav className="flex flex-col gap-0.5">
-							{NAV_ITEMS.map((item) => {
+							{visibleNavItems.map((item) => {
 								const Icon = item.icon;
+								const isActive = props.activeRoute === item.id;
 								return (
 									<button
 										key={item.id}
 										type="button"
+										aria-current={isActive ? 'page' : undefined}
 										onClick={(): void => {
 											props.onSelectRoute(item.id);
 										}}
 										className={cn(
 											'flex items-center justify-between rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors',
-											props.activeRoute === item.id
+											isActive
 												? 'bg-accent text-foreground'
 												: 'text-muted-foreground hover:bg-accent/45 hover:text-foreground',
 										)}
@@ -116,10 +162,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 
 					<div className="mt-auto border-t border-border-subtle pt-2.5">
 						<DropdownMenu>
-							<DropdownMenuTrigger
-								aria-label="Account menu"
-								className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors outline-none hover:bg-accent/55 focus-visible:ring-2 focus-visible:ring-ring"
-							>
+							<DropdownMenuTrigger variant="row" aria-label="Account menu">
 								<span className="flex min-w-0 items-center gap-2">
 									<span className="grid size-6 shrink-0 place-items-center rounded-full border border-border bg-elevated text-xs font-semibold text-foreground">
 										{avatarInitial}
@@ -174,7 +217,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 					<span className="text-xs text-faint-foreground">{props.organizationName}</span>
 				</header>
 
-				<div
+				<main
 					className={cn(
 						'mx-auto flex w-full flex-1 flex-col gap-5',
 						props.wideContent === true ? 'max-w-7xl' : 'max-w-5xl',
@@ -182,7 +225,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 					)}
 				>
 					{props.children}
-				</div>
+				</main>
 			</div>
 		</div>
 	);

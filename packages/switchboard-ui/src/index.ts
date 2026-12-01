@@ -13,16 +13,20 @@ export {
 export {
 	MachineLoginApprovalCard,
 	ProviderApprovalCard,
-	ProviderQuestionCard,
 	UnprovenCallCard,
 	type MachineLoginApprovalCardProps,
 	type MachineLoginWorkspaceChoice,
 	type ProviderApprovalCardProps,
-	type ProviderQuestionCardProps,
 	type UnprovenCallCardProps,
 } from './approvals/approval-cards';
 export {
+	ProviderQuestionCard,
+	type ProviderQuestionAnswers,
+	type ProviderQuestionCardProps,
+} from './approvals/provider-question-card';
+export {
 	approvalOfferSchema,
+	approvalRequestOriginSchema,
 	approvalRequestRecordSchema,
 	approvalRequestStatusSchema,
 	callOfferSchema,
@@ -36,7 +40,9 @@ export {
 	retainedOptionStorageSchema,
 	sessionCallOperationSchema,
 	transientOptionStorageSchema,
+	unprovenCallDecisionSchema,
 	type ApprovalOffer,
+	type ApprovalRequestOrigin,
 	type ApprovalRequestRecord,
 	type ApprovalRequestStatus,
 	type CallOffer,
@@ -50,6 +56,7 @@ export {
 	type RetainedOptionStorage,
 	type SessionCallOperation,
 	type TransientOptionStorage,
+	type UnprovenCallDecision,
 } from './approvals/approval-schema';
 export { buildTotpQrDataUri } from './auth/totp-qr';
 export {
@@ -88,14 +95,17 @@ export {
 export {
 	SwitchboardShell,
 	type SwitchboardShellAccount,
+	type SwitchboardShellOrganization,
 	type SwitchboardShellProps,
 } from './shell/switchboard-shell';
 export {
 	DestinationSchema,
 	ProposalPayloadSchema,
 	switchboardCatalog,
+	validateSwitchboardSpec,
 	type SwitchboardDestination,
 	type SwitchboardProposalPayload,
+	type SwitchboardSpecValidation,
 } from './catalog/switchboard-catalog';
 export {
 	buildLocalComposedSpec,
@@ -107,6 +117,7 @@ export {
 export {
 	createSwitchboardRegistry,
 	type SwitchboardComposerCallbacks,
+	type SwitchboardRegistry,
 } from './registry/switchboard-registry';
 export { Alert, AlertDescription, AlertTitle } from './ui/alert';
 export {

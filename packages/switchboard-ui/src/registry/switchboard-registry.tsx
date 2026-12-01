@@ -1,8 +1,9 @@
+import type { ActionHandler } from '@json-render/core';
 import { defineRegistry, type ComponentRegistry } from '@json-render/react';
 import { AlertCircleIcon, InfoIcon } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
 
-import { switchboardCatalog } from '../catalog/switchboard-catalog';
+import { switchboardCatalog, type SwitchboardDestination } from '../catalog/switchboard-catalog';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -17,6 +18,14 @@ export interface SwitchboardComposerCallbacks {
 		readonly name: string;
 		readonly description: string;
 	}) => void;
+	/** Receives `navigation.open`'s destination. Without it, that action does nothing. */
+	readonly onOpenDestination?: (destination: SwitchboardDestination) => void;
+}
+
+/** Component renderers for `<Renderer>` and catalog action handlers for `<ActionProvider>`. */
+export interface SwitchboardRegistry {
+	readonly registry: ComponentRegistry;
+	readonly actionHandlers: Readonly<Record<string, ActionHandler>>;
 }
 
 function EditableWorkspaceProposalView(props: {
@@ -95,29 +104,43 @@ function EditableWorkspaceProposalView(props: {
 	);
 }
 
-/** Creates the @json-render/react registry bound exclusively to Switchboard Base UI primitives. */
-export function createSwitchboardRegistry(callbacks: SwitchboardComposerCallbacks): {
-	readonly registry: ComponentRegistry;
-} {
-	const { registry } = defineRegistry(switchboardCatalog, {
+/**
+ * Creates the @json-render/react registry bound exclusively to Switchboard Base UI primitives,
+ * plus the catalog's action handlers for `<ActionProvider handlers>`.
+ *
+ * `SectionStack` emits `close` from its Close button: a spec that binds `on.close` to a catalog
+ * action runs that action; an unbound Close clears the composed view.
+ */
+export function createSwitchboardRegistry(
+	callbacks: SwitchboardComposerCallbacks,
+): SwitchboardRegistry {
+	const { registry, handlers } = defineRegistry(switchboardCatalog, {
 		components: {
-			SectionStack: ({ props, children }): ReactElement => (
-				<section className="sb-composed-surface flex flex-col gap-3.5 rounded-xl border border-primary/30 p-5">
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<div className="flex flex-wrap items-center gap-2">
-							<Badge variant={props.badgeTone}>{props.badgeLabel}</Badge>
-							<h3 className="text-sm font-semibold text-foreground">{props.title}</h3>
+			SectionStack: ({ props, children, on }): ReactElement => {
+				const closeEvent = on('close');
+				return (
+					<section className="sb-composed-surface flex flex-col gap-3.5 rounded-xl border border-primary/30 p-5">
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<div className="flex flex-wrap items-center gap-2">
+								<Badge variant={props.badgeTone}>{props.badgeLabel}</Badge>
+								<h3 className="text-sm font-semibold text-foreground">{props.title}</h3>
+							</div>
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								onClick={closeEvent.bound ? closeEvent.emit : callbacks.onClear}
+							>
+								Close
+							</Button>
 						</div>
-						<Button type="button" variant="ghost" size="sm" onClick={callbacks.onClear}>
-							Close
-						</Button>
-					</div>
-					{props.subtitle !== undefined ? (
-						<p className="text-xs text-muted-foreground">{props.subtitle}</p>
-					) : null}
-					{children}
-				</section>
-			),
+						{props.subtitle !== undefined ? (
+							<p className="text-xs text-muted-foreground">{props.subtitle}</p>
+						) : null}
+						{children}
+					</section>
+				);
+			},
 			ClarifyChoices: ({ props }): ReactElement => (
 				<div className="flex flex-col gap-2.5">
 					<p className="text-xs text-muted-foreground">{props.question}</p>
@@ -181,10 +204,17 @@ export function createSwitchboardRegistry(callbacks: SwitchboardComposerCallback
 					callbacks.onSubmitWorkspace(params);
 				}
 			},
-			'navigation.open': async (): Promise<void> => {
-				callbacks.onClear();
+			'navigation.open': async (params): Promise<void> => {
+				if (params !== undefined) {
+					callbacks.onOpenDestination?.(params.destination);
+				}
 			},
 		},
 	});
-	return { registry };
+	// The handlers never touch @json-render state, so they need neither a setter nor a snapshot.
+	const actionHandlers = handlers(
+		() => undefined,
+		() => ({}),
+	);
+	return { registry, actionHandlers };
 }

@@ -181,7 +181,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 				}}
 			/>
 
-			<main
+			<div
 				className={cn(
 					'flex min-h-screen flex-1 justify-center bg-harness',
 					state.viewport === 'phone' ? 'items-start px-4 py-7' : 'items-stretch',
@@ -269,14 +269,23 @@ export function SwitchboardPrototypeApp(): ReactElement {
 										req.requestId === requestId && req.kind === 'unprovenCall'
 											? {
 													...req,
-													status: decision === 'allow' ? 'decided' : 'declined',
+													status:
+														decision === 'allow'
+															? 'decided'
+															: decision === 'abort'
+																? 'aborted'
+																: 'declined',
 													decision,
 												}
 											: req,
 									),
 								}));
 								toast.success(
-									decision === 'allow' ? 'Session call allowed' : 'Session call declined',
+									decision === 'allow'
+										? 'Session call allowed'
+										: decision === 'abort'
+											? 'Session call aborted'
+											: 'Session call declined',
 								);
 							}}
 							onSelectDeviceWorkspace={(workspaceId): void => {
@@ -316,7 +325,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 						/>
 					)}
 				</div>
-			</main>
+			</div>
 
 			{/* Mobile Navigation Base UI Sheet */}
 			<Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
@@ -339,13 +348,13 @@ export function SwitchboardPrototypeApp(): ReactElement {
 								key={route}
 								type="button"
 								variant={state.appRoute === route ? 'secondary' : 'ghost'}
-								className="justify-start capitalize"
+								align="start"
 								onClick={(): void => {
 									setState((prev) => ({ ...prev, appRoute: route }));
 									setMobileNavOpen(false);
 								}}
 							>
-								{route}
+								<span className="capitalize">{route}</span>
 							</Button>
 						))}
 					</nav>
@@ -386,26 +395,28 @@ export function SwitchboardPrototypeApp(): ReactElement {
 						</div>
 					</div>
 					<SheetFooter>
-						<Button
-							type="button"
-							variant="secondary"
-							className="flex-1"
-							onClick={(): void => {
-								setCreateSheetOpen(false);
-							}}
-						>
-							Cancel
-						</Button>
-						<Button
-							type="button"
-							className="flex-1"
-							onClick={(): void => {
-								appendWorkspace(sheetWsName, sheetWsDesc);
-								setCreateSheetOpen(false);
-							}}
-						>
-							Create workspace
-						</Button>
+						<div className="flex flex-1 flex-col">
+							<Button
+								type="button"
+								variant="secondary"
+								onClick={(): void => {
+									setCreateSheetOpen(false);
+								}}
+							>
+								Cancel
+							</Button>
+						</div>
+						<div className="flex flex-1 flex-col">
+							<Button
+								type="button"
+								onClick={(): void => {
+									appendWorkspace(sheetWsName, sheetWsDesc);
+									setCreateSheetOpen(false);
+								}}
+							>
+								Create workspace
+							</Button>
+						</div>
 					</SheetFooter>
 				</SheetContent>
 			</Sheet>
@@ -474,7 +485,9 @@ export function SwitchboardPrototypeApp(): ReactElement {
 						<>
 							<SheetHeader>
 								<SheetTitle>{inspectedMachine.label}</SheetTitle>
-								<SheetDescription className="font-mono">{inspectedMachine.id}</SheetDescription>
+								<SheetDescription>
+									<span className="font-mono">{inspectedMachine.id}</span>
+								</SheetDescription>
 							</SheetHeader>
 							<div className="flex flex-col gap-2.5 rounded-lg border border-border-subtle bg-input p-4 text-xs">
 								<div className="flex items-center justify-between">
@@ -496,17 +509,18 @@ export function SwitchboardPrototypeApp(): ReactElement {
 								</div>
 							</div>
 							<SheetFooter>
-								<Button
-									type="button"
-									variant="destructive"
-									className="w-full"
-									disabled={inspectedMachine.state === 'revoked'}
-									onClick={(): void => {
-										requestRevokeMachine(inspectedMachine);
-									}}
-								>
-									{inspectedMachine.state === 'revoked' ? 'Revoked' : 'Revoke enrollment…'}
-								</Button>
+								<div className="flex flex-1 flex-col">
+									<Button
+										type="button"
+										variant="destructive"
+										disabled={inspectedMachine.state === 'revoked'}
+										onClick={(): void => {
+											requestRevokeMachine(inspectedMachine);
+										}}
+									>
+										{inspectedMachine.state === 'revoked' ? 'Revoked' : 'Revoke enrollment…'}
+									</Button>
+								</div>
 							</SheetFooter>
 						</>
 					) : null}

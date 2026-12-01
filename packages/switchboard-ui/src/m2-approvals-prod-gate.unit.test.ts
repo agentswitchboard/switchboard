@@ -49,6 +49,7 @@ describe('V2 and V12 static design-system and M2 prod-gate invariants', () => {
 		expect(uiOverride?.rules['shadcn/no-raw-colors']).toBe('error');
 		expect(uiOverride?.rules['shadcn/no-arbitrary-values']).toBe('error');
 		expect(uiOverride?.rules['shadcn/no-inline-styles']).toBe('error');
+		expect(uiOverride?.rules['shadcn/no-restyle']).toBe('error');
 	});
 
 	it('keeps M2 approvals production routes and feature flags absent from sign-in-core per approvals/R14', () => {

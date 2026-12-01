@@ -1,15 +1,54 @@
 // Third-party notices: THIRD_PARTY_NOTICES.md#shadcn-ui (repository root).
+import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from 'cn';
 import type { ComponentProps, ReactElement } from 'react';
 
-export function Card({ className, ...props }: ComponentProps<'div'>): ReactElement {
+const cardVariants = cva(
+	'flex min-w-0 flex-col rounded-lg border text-card-foreground transition-colors',
+	{
+		variants: {
+			/** Border and surface treatment. `selected` marks the chosen card in a set. */
+			emphasis: {
+				subtle: 'border-border-subtle bg-card',
+				strong: 'border-border bg-card',
+				selected: 'border-primary/60 bg-elevated',
+			},
+			/**
+			 * Inner padding. `flush` lets edge-to-edge content (tables) reach the border while the
+			 * rounded corners still clip it.
+			 */
+			padding: {
+				none: '',
+				flush: 'overflow-hidden',
+				md: 'p-5',
+				lg: 'p-6 sm:p-9',
+			},
+			elevation: {
+				none: '',
+				overlay: 'shadow-2xl',
+			},
+		},
+		defaultVariants: {
+			emphasis: 'subtle',
+			padding: 'none',
+			elevation: 'none',
+		},
+	},
+);
+
+export type CardProps = ComponentProps<'div'> & VariantProps<typeof cardVariants>;
+
+export function Card({
+	className,
+	emphasis = 'subtle',
+	padding = 'none',
+	elevation = 'none',
+	...props
+}: CardProps): ReactElement {
 	return (
 		<div
 			data-slot="card"
-			className={cn(
-				'flex min-w-0 flex-col rounded-lg border border-border-subtle bg-card text-card-foreground',
-				className,
-			)}
+			className={cn(cardVariants({ emphasis, padding, elevation, className }))}
 			{...props}
 		/>
 	);

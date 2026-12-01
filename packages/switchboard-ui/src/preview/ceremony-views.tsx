@@ -125,15 +125,17 @@ export function CeremonyViews(props: {
 				/>
 
 				{state.showOAuthHint ? (
-					<Alert variant="info" className="mt-7">
-						<SparklesIcon className="mt-0.5 size-4 shrink-0 text-primary-text" />
-						<div>
-							<AlertTitle>Suggested by agent</AlertTitle>
-							<AlertDescription>
-								Recommended enabling Read workspaces to link issues.
-							</AlertDescription>
-						</div>
-					</Alert>
+					<div className="mt-7">
+						<Alert variant="info">
+							<SparklesIcon className="mt-0.5 size-4 shrink-0 text-primary-text" />
+							<div>
+								<AlertTitle>Suggested by agent</AlertTitle>
+								<AlertDescription>
+									Recommended enabling Read workspaces to link issues.
+								</AlertDescription>
+							</div>
+						</Alert>
+					</div>
 				) : null}
 
 				<div className="mt-8 flex flex-col gap-3">
@@ -178,21 +180,21 @@ export function CeremonyViews(props: {
 				</div>
 
 				<div className={cn('flex gap-3', isPhone ? 'mt-auto pt-8' : 'mt-9')}>
-					<Button
-						type="button"
-						size="lg"
-						className={cn('flex-1', isPhone ? 'h-11' : '')}
-						onClick={(): void => {
-							toast.success('Access approved for Linear');
-						}}
-					>
-						Approve access
-					</Button>
+					<div className="flex flex-1 flex-col">
+						<Button
+							type="button"
+							size={isPhone ? 'xl' : 'lg'}
+							onClick={(): void => {
+								toast.success('Access approved for Linear');
+							}}
+						>
+							Approve access
+						</Button>
+					</div>
 					<Button
 						type="button"
 						variant="secondary"
-						size="lg"
-						className={isPhone ? 'h-11' : ''}
+						size={isPhone ? 'xl' : 'lg'}
 						onClick={(): void => {
 							toast('Authorization cancelled');
 						}}
