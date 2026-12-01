@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import * as React from 'react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { fleetAdminCreateWords } from '#sign-in-core/organizations/fleet-admin-create-words';
 import {
@@ -517,4 +517,58 @@ it('keeps a non-revoked overlapping machine outcome visible instead of wiping it
 	// Assert: revoke refusal/notFound stays on screen and overview rereads in place without reloading
 	expect(status()).toBe('No active enrollment matched that ID.');
 	expect(central.reloads()).toBe(0);
+});
+
+it('clears the copied mark if a repeat workspace-ID copy is rejected before the reset timer fires', async () => {
+	// Arrange
+	const answers: Promise<void>[] = [];
+	let clicks = 0;
+	vi.stubGlobal('navigator', {
+		clipboard: {
+			writeText: (): Promise<void> => {
+				clicks += 1;
+				const answer =
+					clicks === 1
+						? Promise.resolve()
+						: Promise.reject(new DOMException('denied', 'NotAllowedError'));
+				answers.push(answer);
+				return answer;
+			},
+		},
+	});
+	try {
+		const central = scriptedCentral({
+			reply: (sent): ScriptedReply =>
+				sent.call === 'listOrganizationWorkspaces'
+					? {
+							kind: 'answer',
+							body: { workspaces: [workspace(firstOperationId, 'alpha')], next: null },
+						}
+					: overviewDefaultReply(sent),
+		});
+		await render(central);
+		await until('the workspace was listed', () => listed('workspaces').length === 1);
+		const copy = element(`[aria-label="Copy workspace ID ${firstOperationId}"]`, HTMLButtonElement);
+
+		// Act: first copy succeeds, then a repeat copy is rejected before the 1500ms reset fires.
+		await React.act(async (): Promise<void> => {
+			copy.click();
+		});
+		await React.act(async (): Promise<void> => {
+			await Promise.allSettled(answers);
+		});
+		expect(copy.querySelector('svg')?.classList.contains('lucide-check')).toBe(true);
+
+		await React.act(async (): Promise<void> => {
+			copy.click();
+		});
+		await React.act(async (): Promise<void> => {
+			await Promise.allSettled(answers);
+		});
+
+		// Assert: rejected repeat clears the checkmark instead of stranding it indefinitely.
+		expect(copy.querySelector('svg')?.classList.contains('lucide-check')).toBe(false);
+	} finally {
+		vi.unstubAllGlobals();
+	}
 });
