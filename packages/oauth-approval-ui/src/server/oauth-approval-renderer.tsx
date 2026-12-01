@@ -467,7 +467,7 @@ function StatusPage(props: {
 			<header class="page-header">
 				<p class="eyebrow">Complete</p>
 				<h1>{model.accountLabel} is connected</h1>
-				<p>You can return to Hermes.</p>
+				<p>You can return to your application.</p>
 			</header>
 		);
 	}
