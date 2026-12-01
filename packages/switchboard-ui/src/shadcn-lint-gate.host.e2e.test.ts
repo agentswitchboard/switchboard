@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,69 +7,85 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-const rootRequire = createRequire(join(repoRoot, 'package.json'));
+
+/**
+ * Repository files the gate needs, copied verbatim: the real lint config, and the switchboard-ui
+ * files @shadcn/lint reads to recognise `<Button>` as a design-system component (components.json,
+ * the tsconfig alias chain, the Button source with its variants, and the theme tokens).
+ */
+const COPIED_REPOSITORY_FILES = [
+	'.oxlintrc.json',
+	'tsconfig.base.json',
+	'packages/switchboard-ui/components.json',
+	'packages/switchboard-ui/tsconfig.json',
+	'packages/switchboard-ui/src/ui/button.tsx',
+	'packages/switchboard-ui/src/tokens/theme.css',
+] as const;
+
+const PLANTED_DRIFT_PATH = 'packages/switchboard-ui/src/planted-drift.tsx';
+
+const PLANTED_DRIFT_SOURCE = [
+	"import type { ReactElement } from 'react';",
+	'',
+	"import { Button } from './ui/button';",
+	'',
+	'export function PlantedDrift(): ReactElement {',
+	'  return (',
+	'    <div className="bg-blue-500 p-[13px]" style={{ color: "#ff0000" }}>',
+	'      <Button className="rounded-full p-4">drift</Button>',
+	'    </div>',
+	'  );',
+	'}',
+	'',
+].join('\n');
+
+interface OxlintRun {
+	readonly exitCode: number;
+	readonly output: string;
+}
+
+function readProcessOutput(error: object): string {
+	const stdout = 'stdout' in error ? String(error.stdout) : '';
+	const stderr = 'stderr' in error ? String(error.stderr) : '';
+	return `${stdout}${stderr}`;
+}
+
+function runOxlint(cwd: string, targetPath: string): OxlintRun {
+	try {
+		const output = execFileSync(
+			join(repoRoot, 'node_modules/.bin/oxlint'),
+			['-c', '.oxlintrc.json', '-f', 'unix', targetPath],
+			{ cwd, encoding: 'utf8', stdio: 'pipe' },
+		);
+		return { exitCode: 0, output };
+	} catch (error: unknown) {
+		if (typeof error !== 'object' || error === null) {
+			return { exitCode: 1, output: String(error) };
+		}
+		const exitCode = 'status' in error && typeof error.status === 'number' ? error.status : 1;
+		return { exitCode, output: readProcessOutput(error) };
+	}
+}
 
 describe('V2 @shadcn/lint planted-drift rejection gate', () => {
-	it('rejects raw palette colors, arbitrary Tailwind values, and inline styles via oxlint', () => {
+	it('rejects raw colors, arbitrary values, inline styles, and component restyling through the repository .oxlintrc.json', () => {
 		const scratchDir = mkdtempSync(join(tmpdir(), 'switchboard-shadcn-lint-'));
 		try {
-			const shadcnLintPluginPath = rootRequire.resolve('@shadcn/lint');
-			const configPath = join(scratchDir, 'oxlint-drift.json');
-			const probePath = join(scratchDir, 'planted-drift.tsx');
-			writeFileSync(
-				configPath,
-				JSON.stringify({
-					plugins: ['typescript', 'react'],
-					jsPlugins: [shadcnLintPluginPath],
-					rules: {
-						'react/react-in-jsx-scope': 'off',
-						'shadcn/no-raw-colors': 'error',
-						'shadcn/no-arbitrary-values': 'error',
-						'shadcn/no-inline-styles': 'error',
-					},
-				}),
-			);
-			writeFileSync(
-				probePath,
-				[
-					"import type { ReactElement } from 'react';",
-					'export function PlantedDrift(): ReactElement {',
-					'  return (',
-					'    <div className="bg-blue-500 p-[13px]" style={{ color: "#ff0000" }}>',
-					'      drift',
-					'    </div>',
-					'  );',
-					'}',
-					'',
-				].join('\n'),
-			);
-
-			let failedOutput = '';
-			let exitCode = 0;
-			try {
-				execFileSync(join(repoRoot, 'node_modules/.bin/oxlint'), ['-c', configPath, probePath], {
-					cwd: repoRoot,
-					encoding: 'utf8',
-					stdio: 'pipe',
-				});
-			} catch (error: unknown) {
-				if (typeof error === 'object' && error !== null && 'status' in error) {
-					exitCode = typeof error.status === 'number' ? error.status : 1;
-				} else {
-					exitCode = 1;
-				}
-				if (typeof error === 'object' && error !== null && 'stdout' in error) {
-					failedOutput += String(error.stdout);
-				}
-				if (typeof error === 'object' && error !== null && 'stderr' in error) {
-					failedOutput += String(error.stderr);
-				}
+			for (const relativePath of COPIED_REPOSITORY_FILES) {
+				const destination = join(scratchDir, relativePath);
+				mkdirSync(dirname(destination), { recursive: true });
+				cpSync(join(repoRoot, relativePath), destination);
 			}
+			symlinkSync(join(repoRoot, 'node_modules'), join(scratchDir, 'node_modules'), 'dir');
+			writeFileSync(join(scratchDir, PLANTED_DRIFT_PATH), PLANTED_DRIFT_SOURCE);
 
-			expect(exitCode).not.toBe(0);
-			expect(failedOutput).toContain('no-raw-colors');
-			expect(failedOutput).toContain('no-arbitrary-values');
-			expect(failedOutput).toContain('no-inline-styles');
+			const run = runOxlint(scratchDir, PLANTED_DRIFT_PATH);
+
+			expect(run.exitCode, run.output).not.toBe(0);
+			expect(run.output).toContain('shadcn(no-raw-colors)');
+			expect(run.output).toContain('shadcn(no-arbitrary-values)');
+			expect(run.output).toContain('shadcn(no-inline-styles)');
+			expect(run.output).toContain('shadcn(no-restyle)');
 		} finally {
 			rmSync(scratchDir, { recursive: true, force: true });
 		}

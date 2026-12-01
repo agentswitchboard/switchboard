@@ -1,4 +1,3 @@
-import { cn } from 'cn';
 import { AlertCircleIcon, KeyRoundIcon } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 
@@ -26,6 +25,7 @@ export interface SignInCardViewProps {
 
 export function SignInCardView(props: SignInCardViewProps): ReactElement {
 	const isPhone = props.isPhone === true;
+	const actionButtonSize = isPhone ? 'xl' : 'lg';
 	const busy =
 		props.passkeyPending === true ||
 		(props.socialPending !== undefined && props.socialPending !== null);
@@ -40,20 +40,21 @@ export function SignInCardView(props: SignInCardViewProps): ReactElement {
 			/>
 
 			{props.error !== undefined && props.error !== null ? (
-				<Alert variant="destructive" className="mt-7">
-					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
-					<div>
-						<AlertTitle>{props.error.title}</AlertTitle>
-						<AlertDescription>{props.error.detail}</AlertDescription>
-					</div>
-				</Alert>
+				<div className="mt-7">
+					<Alert variant="destructive">
+						<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+						<div>
+							<AlertTitle>{props.error.title}</AlertTitle>
+							<AlertDescription>{props.error.detail}</AlertDescription>
+						</div>
+					</Alert>
+				</div>
 			) : null}
 
 			<div className="mt-9 flex flex-col gap-3.5">
 				<Button
 					type="button"
-					size="lg"
-					className={cn('w-full', isPhone ? 'h-11' : '')}
+					size={actionButtonSize}
 					disabled={busy}
 					onClick={props.onPasskeySignIn}
 				>
@@ -71,16 +72,19 @@ export function SignInCardView(props: SignInCardViewProps): ReactElement {
 				</Button>
 
 				<div className="my-2 flex items-center gap-3 text-xs uppercase tracking-widest text-faint-foreground">
-					<Separator className="flex-1" />
+					<div className="flex-1">
+						<Separator />
+					</div>
 					<span>or</span>
-					<Separator className="flex-1" />
+					<div className="flex-1">
+						<Separator />
+					</div>
 				</div>
 
 				<Button
 					type="button"
 					variant="secondary"
-					size="lg"
-					className={cn('w-full', isPhone ? 'h-11' : '')}
+					size={actionButtonSize}
 					disabled={busy}
 					onClick={props.onGitHubSignIn}
 				>
@@ -90,8 +94,7 @@ export function SignInCardView(props: SignInCardViewProps): ReactElement {
 				<Button
 					type="button"
 					variant="secondary"
-					size="lg"
-					className={cn('w-full', isPhone ? 'h-11' : '')}
+					size={actionButtonSize}
 					disabled={busy}
 					onClick={props.onGoogleSignIn}
 				>

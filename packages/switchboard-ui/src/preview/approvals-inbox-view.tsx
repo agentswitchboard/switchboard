@@ -7,7 +7,7 @@ import {
 	ProviderApprovalCard,
 	UnprovenCallCard,
 } from '../approvals/approval-cards';
-import type { OptionEffect } from '../approvals/approval-schema';
+import type { OptionEffect, UnprovenCallDecision } from '../approvals/approval-schema';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Card } from '../ui/card';
@@ -25,7 +25,7 @@ export interface ApprovalsInboxViewProps {
 		optionId: number,
 		effect: OptionEffect,
 	) => void;
-	readonly onDecideUnprovenCall: (requestId: string, decision: 'allow' | 'decline') => void;
+	readonly onDecideUnprovenCall: (requestId: string, decision: UnprovenCallDecision) => void;
 	readonly onSelectDeviceWorkspace: (workspaceId: string) => void;
 	readonly onDecideDevice: (decision: 'approved' | 'denied') => void;
 }
@@ -35,12 +35,13 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 	const normalizedQuery = filterQuery.trim().toLowerCase();
 	const filteredRequests = state.approvalRequests.filter((req) => {
 		if (normalizedQuery.length === 0) return true;
+		const machineText = req.machineId ?? '';
 		const haystack =
 			req.kind === 'providerApproval'
-				? `${req.requestId} ${req.workspace} ${req.machineId} ${req.offer.title} ${req.offer.description ?? ''} ${req.offer.subject ?? ''}`
+				? `${req.requestId} ${req.workspace} ${machineText} ${req.offer.title} ${req.offer.description ?? ''} ${req.offer.subject ?? ''}`
 				: req.kind === 'unprovenCall'
-					? `${req.requestId} ${req.workspace} ${req.machineId} unproven call ${req.offer.operation.kind === 'startSession' ? `${req.offer.operation.agentProgram} ${req.offer.operation.workingFolder}` : req.offer.operation.sessionId}`
-					: `${req.requestId} ${req.workspace} ${req.machineId} ${req.offer.prompt}`;
+					? `${req.requestId} ${req.workspace} ${machineText} unproven call ${req.offer.operation.kind === 'startSession' ? `${req.offer.operation.agentProgram} ${req.offer.operation.workingFolder}` : req.offer.operation.sessionId}`
+					: `${req.requestId} ${req.workspace} ${machineText} ${req.offer.prompt}`;
 		return haystack.toLowerCase().includes(normalizedQuery);
 	});
 	const showDeviceApproval =
@@ -67,53 +68,55 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 			</div>
 
 			{state.inboxMode === 'empty' ? (
-				<Card className="items-center gap-2 p-7 text-center">
-					<Badge variant="positive" dot>
-						All clear
-					</Badge>
-					<h3 className="mt-1 text-base font-semibold text-foreground">
-						Nothing waiting for your approval
-					</h3>
-					<p className="max-w-md text-sm text-muted-foreground">
-						Machine login requests and agent permissions appear here in real time across your
-						devices.
-					</p>
-					<div
-						className={cn(
-							'mt-3 grid w-full max-w-2xl gap-3 text-left',
-							isPhone ? 'grid-cols-1' : 'grid-cols-3',
-						)}
-					>
-						<button
-							type="button"
-							onClick={props.onOpenCreateWorkspaceSheet}
-							className="rounded-lg border border-border-subtle bg-input p-3.5 text-left transition-colors hover:border-border"
+				<Card>
+					<div className="flex flex-col items-center gap-2 p-7 text-center">
+						<Badge variant="positive" dot>
+							All clear
+						</Badge>
+						<h3 className="mt-1 text-base font-semibold text-foreground">
+							Nothing waiting for your approval
+						</h3>
+						<p className="max-w-md text-sm text-muted-foreground">
+							Machine login requests and agent permissions appear here in real time across your
+							devices.
+						</p>
+						<div
+							className={cn(
+								'mt-3 grid w-full max-w-2xl gap-3 text-left',
+								isPhone ? 'grid-cols-1' : 'grid-cols-3',
+							)}
 						>
-							<div className="text-sm font-semibold text-foreground">Create workspace</div>
-							<div className="mt-0.5 text-xs text-faint-foreground">
-								Organize machines &amp; approvals
-							</div>
-						</button>
-						<button
-							type="button"
-							onClick={props.onConnectMac}
-							className="rounded-lg border border-border-subtle bg-input p-3.5 text-left transition-colors hover:border-border"
-						>
-							<div className="text-sm font-semibold text-foreground">Connect a Mac</div>
-							<div className="mt-0.5 text-xs text-faint-foreground">Enroll your first router</div>
-						</button>
-						<button
-							type="button"
-							onClick={(): void => {
-								props.onOpenFactorSetup('passkey');
-							}}
-							className="rounded-lg border border-border-subtle bg-input p-3.5 text-left transition-colors hover:border-border"
-						>
-							<div className="text-sm font-semibold text-foreground">Add a Passkey</div>
-							<div className="mt-0.5 text-xs text-faint-foreground">
-								Enable 1Password or Touch ID
-							</div>
-						</button>
+							<button
+								type="button"
+								onClick={props.onOpenCreateWorkspaceSheet}
+								className="rounded-lg border border-border-subtle bg-input p-3.5 text-left transition-colors hover:border-border"
+							>
+								<div className="text-sm font-semibold text-foreground">Create workspace</div>
+								<div className="mt-0.5 text-xs text-faint-foreground">
+									Organize machines &amp; approvals
+								</div>
+							</button>
+							<button
+								type="button"
+								onClick={props.onConnectMac}
+								className="rounded-lg border border-border-subtle bg-input p-3.5 text-left transition-colors hover:border-border"
+							>
+								<div className="text-sm font-semibold text-foreground">Connect a Mac</div>
+								<div className="mt-0.5 text-xs text-faint-foreground">Enroll your first router</div>
+							</button>
+							<button
+								type="button"
+								onClick={(): void => {
+									props.onOpenFactorSetup('passkey');
+								}}
+								className="rounded-lg border border-border-subtle bg-input p-3.5 text-left transition-colors hover:border-border"
+							>
+								<div className="text-sm font-semibold text-foreground">Add a Passkey</div>
+								<div className="mt-0.5 text-xs text-faint-foreground">
+									Enable 1Password or Touch ID
+								</div>
+							</button>
+						</div>
 					</div>
 				</Card>
 			) : (
@@ -163,11 +166,13 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 					) : null}
 
 					{filteredRequests.length === 0 && !showDeviceApproval ? (
-						<Card className="items-center gap-1.5 p-6 text-center">
-							<div className="text-sm font-medium text-foreground">No matching approvals</div>
-							<p className="text-xs text-muted-foreground">
-								Press Enter in the bar above to ask Switchboard, or clear the filter.
-							</p>
+						<Card>
+							<div className="flex flex-col items-center gap-1.5 p-6 text-center">
+								<div className="text-sm font-medium text-foreground">No matching approvals</div>
+								<p className="text-xs text-muted-foreground">
+									Press Enter in the bar above to ask Switchboard, or clear the filter.
+								</p>
+							</div>
 						</Card>
 					) : null}
 				</>

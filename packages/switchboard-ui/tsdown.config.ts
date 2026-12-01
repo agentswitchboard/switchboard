@@ -15,7 +15,7 @@ export default defineConfig({
 	entry: {
 		index: 'src/index.ts',
 		admin: 'src/admin/index.ts',
-		approvals: 'src/approvals/approval-cards.tsx',
+		approvals: 'src/approvals/index.ts',
 		catalog: 'src/catalog/switchboard-catalog.ts',
 		ceremony: 'src/ceremony/index.ts',
 		composer: 'src/composer/index.ts',

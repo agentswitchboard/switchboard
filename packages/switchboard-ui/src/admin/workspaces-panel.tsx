@@ -41,7 +41,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 				</Button>
 			</div>
 
-			<Card className="overflow-hidden p-0">
+			<Card padding="flush">
 				<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
 					Active Workspaces ({props.workspaces.length})
 				</div>
@@ -57,8 +57,8 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 					<TableBody>
 						{props.workspaces.map((ws) => (
 							<TableRow key={ws.id}>
-								<TableCell className="font-semibold">{ws.name}</TableCell>
-								<TableCell className="text-muted-foreground">{ws.description}</TableCell>
+								<TableCell weight="semibold">{ws.name}</TableCell>
+								<TableCell tone="muted">{ws.description}</TableCell>
 								<TableCell>
 									<button
 										type="button"
@@ -91,7 +91,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 				</Table>
 			</Card>
 
-			<Card className="overflow-hidden p-0">
+			<Card padding="flush">
 				<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
 					Recent Changes
 				</div>
@@ -108,11 +108,11 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 					<TableBody>
 						{props.audit.map((row) => (
 							<TableRow key={row.id}>
-								<TableCell className="text-faint-foreground">{row.when}</TableCell>
+								<TableCell tone="faint">{row.when}</TableCell>
 								<TableCell>{row.actor}</TableCell>
-								<TableCell className="font-medium">{row.change}</TableCell>
-								<TableCell className="text-muted-foreground">{row.target}</TableCell>
-								<TableCell className="font-mono text-xs text-faint-foreground tabular-nums">
+								<TableCell weight="medium">{row.change}</TableCell>
+								<TableCell tone="muted">{row.target}</TableCell>
+								<TableCell tone="faint" mono>
 									{row.id}
 								</TableCell>
 							</TableRow>

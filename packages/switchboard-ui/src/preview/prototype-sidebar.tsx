@@ -54,16 +54,12 @@ export function PrototypeSidebar(props: PrototypeSidebarProps): ReactElement {
 
 	if (state.sidebarHidden) {
 		return (
-			<Button
-				type="button"
-				variant="secondary"
-				size="sm"
-				onClick={props.onShow}
-				className="fixed right-4 bottom-4 z-50 rounded-full shadow-lg"
-			>
-				<SlidersHorizontalIcon className="size-3.5" />
-				Prototype Controls
-			</Button>
+			<div className="fixed right-4 bottom-4 z-50 flex rounded-full shadow-lg">
+				<Button type="button" variant="secondary" size="sm" shape="pill" onClick={props.onShow}>
+					<SlidersHorizontalIcon className="size-3.5" />
+					Prototype Controls
+				</Button>
+			</div>
 		);
 	}
 
@@ -74,13 +70,7 @@ export function PrototypeSidebar(props: PrototypeSidebarProps): ReactElement {
 		>
 			<div className="flex items-center justify-between border-b border-border-subtle pb-2.5">
 				<span className="font-semibold text-foreground">Prototype Controls</span>
-				<Button
-					type="button"
-					variant="ghost"
-					size="sm"
-					className="h-6 px-2 text-xs"
-					onClick={props.onHide}
-				>
+				<Button type="button" variant="ghost" size="2xs" onClick={props.onHide}>
 					Hide
 				</Button>
 			</div>
@@ -334,13 +324,7 @@ export function PrototypeSidebar(props: PrototypeSidebarProps): ReactElement {
 						</div>
 					</div>
 
-					<Button
-						type="button"
-						variant="secondary"
-						size="sm"
-						className="w-full"
-						onClick={props.onReset}
-					>
+					<Button type="button" variant="secondary" size="sm" onClick={props.onReset}>
 						Reset interactive state
 					</Button>
 				</div>

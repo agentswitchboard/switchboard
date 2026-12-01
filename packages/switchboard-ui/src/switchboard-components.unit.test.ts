@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ActionBinding, Spec } from '@json-render/core';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,10 +9,10 @@ import { WorkspacesPanel } from './admin/workspaces-panel';
 import {
 	MachineLoginApprovalCard,
 	ProviderApprovalCard,
-	ProviderQuestionCard,
 	UnprovenCallCard,
 } from './approvals/approval-cards';
 import type { ApprovalRequestRecord } from './approvals/approval-schema';
+import { ProviderQuestionCard } from './approvals/provider-question-card';
 import { CliContinuationView } from './ceremony/cli-continuation-view';
 import {
 	CreateOrganizationView,
@@ -19,7 +20,7 @@ import {
 } from './ceremony/create-organization-view';
 import { SignInCardView } from './ceremony/sign-in-card-view';
 import { FactorSetupView } from './ceremony/totp-enrollment-card';
-import { RequestBar } from './composer/request-bar';
+import { RequestBar, type RequestBarProps } from './composer/request-bar';
 import { SwitchboardShell } from './shell/switchboard-shell';
 
 afterEach(() => {
@@ -148,9 +149,157 @@ describe('Switchboard UI approval cards', () => {
 
 		render(createElement(ProviderQuestionCard, { request, onSubmit, onDecline }));
 		fireEvent.click(screen.getByRole('button', { name: 'Staging' }));
-		fireEvent.change(screen.getByPlaceholderText('Reason'), { target: { value: 'Dry run' } });
+		// Queried by its visible label: fails if the <label> is not associated with the input.
+		fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Dry run' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Submit answer' }));
 		expect(onSubmit).toHaveBeenCalledWith('qst-01', { 1: '10', 2: 'Dry run' });
+	});
+
+	it('answers boolean fields with Yes/No buttons and holds Submit until every required field is answered', () => {
+		const onSubmit = vi.fn();
+		const request: Extract<ApprovalRequestRecord, { readonly kind: 'providerQuestion' }> = {
+			kind: 'providerQuestion',
+			requestId: 'qst-02',
+			workspace: 'staging',
+			machineId: 'mbp-m4-work',
+			expiresLabel: 'Expires in 29m',
+			status: 'waiting',
+			offer: {
+				prompt: 'Deploy after build?',
+				fields: [
+					{ kind: 'boolean', fieldId: 1, label: 'Deploy', required: true },
+					{ kind: 'text', fieldId: 2, label: 'Ticket', required: true },
+				],
+			},
+		};
+
+		render(createElement(ProviderQuestionCard, { request, onSubmit, onDecline: vi.fn() }));
+
+		const deployGroup = screen.getByRole('group', { name: 'Deploy' });
+		expect(within(deployGroup).queryByRole('textbox')).toBeNull();
+		const submit = screen.getByRole('button', { name: 'Submit answer' });
+		expect(submit.hasAttribute('disabled')).toBe(true);
+
+		fireEvent.click(within(deployGroup).getByRole('button', { name: 'Yes' }));
+		expect(
+			within(deployGroup).getByRole('button', { name: 'Yes' }).getAttribute('aria-pressed'),
+		).toBe('true');
+		fireEvent.change(screen.getByLabelText('Ticket'), { target: { value: '   ' } });
+		expect(submit.hasAttribute('disabled')).toBe(true);
+
+		fireEvent.change(screen.getByLabelText('Ticket'), { target: { value: 'OPS-12' } });
+		expect(submit.hasAttribute('disabled')).toBe(false);
+		fireEvent.click(submit);
+		expect(onSubmit).toHaveBeenCalledWith('qst-02', { 1: 'true', 2: 'OPS-12' });
+	});
+
+	it('labels terminal ProviderQuestionCard states in words instead of raw status enums', () => {
+		const baseRequest: Extract<ApprovalRequestRecord, { readonly kind: 'providerQuestion' }> = {
+			kind: 'providerQuestion',
+			requestId: 'qst-03',
+			workspace: 'staging',
+			machineId: 'mbp-m4-work',
+			expiresLabel: 'Expired',
+			status: 'decided',
+			offer: {
+				prompt: 'Pick one',
+				fields: [{ kind: 'text', fieldId: 1, label: 'Answer', required: false }],
+			},
+		};
+		const { rerender } = render(
+			createElement(ProviderQuestionCard, {
+				request: baseRequest,
+				onSubmit: vi.fn(),
+				onDecline: vi.fn(),
+			}),
+		);
+		expect(screen.getByText('Answered')).toBeTruthy();
+
+		rerender(
+			createElement(ProviderQuestionCard, {
+				request: { ...baseRequest, status: 'timedOut' },
+				onSubmit: vi.fn(),
+				onDecline: vi.fn(),
+			}),
+		);
+		expect(screen.getByText('Timed out')).toBeTruthy();
+		expect(screen.queryByText('timedOut')).toBeNull();
+	});
+
+	it('warns Not verified or Persistent on the primary allow button when no this-request option exists', () => {
+		const request: Extract<ApprovalRequestRecord, { readonly kind: 'providerApproval' }> = {
+			kind: 'providerApproval',
+			requestId: 'apr-02',
+			workspace: 'staging',
+			machineId: 'mac-studio-01',
+			expiresLabel: 'Expires in 58m',
+			status: 'waiting',
+			offer: {
+				title: 'Edit settings.json',
+				options: [
+					{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'notVerified' } },
+					{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+				],
+			},
+		};
+		const { rerender } = render(
+			createElement(ProviderApprovalCard, { request, onSelectOption: vi.fn() }),
+		);
+		const primaryAllow = screen.getByRole('button', { name: /^Allow/ });
+		expect(within(primaryAllow).getByText('Not verified')).toBeTruthy();
+
+		rerender(
+			createElement(ProviderApprovalCard, {
+				request: {
+					...request,
+					offer: {
+						...request.offer,
+						options: [
+							{
+								id: 1,
+								label: 'Always allow',
+								effect: 'allow',
+								lasts: { kind: 'keptUntilChanged', kept: 'agentSettingsFile' },
+							},
+						],
+					},
+				},
+				onSelectOption: vi.fn(),
+			}),
+		);
+		expect(
+			within(screen.getByRole('button', { name: /^Always allow/ })).getByText('Persistent'),
+		).toBeTruthy();
+	});
+
+	it('renders a Switchboard bot request without a machine chip and offers Abort on UnprovenCallCard', () => {
+		const onDecide = vi.fn();
+		const request: Extract<ApprovalRequestRecord, { readonly kind: 'unprovenCall' }> = {
+			kind: 'unprovenCall',
+			requestId: 'unp-02',
+			workspace: 'staging',
+			originKind: 'switchboard_bot',
+			machineId: null,
+			expiresLabel: 'Expires in 14m',
+			status: 'waiting',
+			offer: { operation: { kind: 'endSessionForGood', sessionId: 'ses-9' } },
+		};
+
+		const { container, rerender } = render(createElement(UnprovenCallCard, { request, onDecide }));
+		expect(screen.getByText('staging')).toBeTruthy();
+		expect(container.querySelector('.lucide-cpu')).toBeNull();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Abort' }));
+		expect(onDecide).toHaveBeenCalledWith('unp-02', 'abort');
+
+		rerender(
+			createElement(UnprovenCallCard, {
+				request: { ...request, originKind: 'machine_session', machineId: 'mac-studio-01' },
+				onDecide,
+			}),
+		);
+		expect(container.querySelector('.lucide-cpu')).not.toBeNull();
+		expect(screen.getByText('mac-studio-01')).toBeTruthy();
 	});
 
 	it('switches workspaces and approves or denies on MachineLoginApprovalCard', () => {
@@ -288,6 +437,32 @@ describe('Switchboard UI ceremony views', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Copy setup key' }));
 		expect(onCopySetupKey).toHaveBeenCalledWith('JBSW Y3DP EHPK 3PXP');
 	});
+
+	it('withholds the authenticator link for non-otpauth URIs and Verify until six digits on FactorSetupView', () => {
+		const onVerifyTotp = vi.fn();
+		render(
+			createElement(FactorSetupView, {
+				activeTab: 'totp',
+				onTabChange: vi.fn(),
+				totpUri: '',
+				setupKey: 'JBSW Y3DP EHPK 3PXP',
+				onAddPasskey: vi.fn(),
+				onVerifyTotp,
+			}),
+		);
+
+		expect(screen.queryByRole('link', { name: /Open in authenticator app/ })).toBeNull();
+
+		const verify = screen.getByRole('button', { name: 'Verify and continue' });
+		expect(verify.hasAttribute('disabled')).toBe(true);
+		fireEvent.change(screen.getByLabelText('6-digit code'), { target: { value: '12345' } });
+		expect(verify.hasAttribute('disabled')).toBe(true);
+		fireEvent.click(verify);
+		expect(onVerifyTotp).not.toHaveBeenCalled();
+
+		fireEvent.change(screen.getByLabelText('6-digit code'), { target: { value: '123456' } });
+		expect(verify.hasAttribute('disabled')).toBe(false);
+	});
 });
 
 describe('Switchboard UI admin panels, shell, and request bar', () => {
@@ -414,5 +589,144 @@ describe('Switchboard UI admin panels, shell, and request bar', () => {
 
 		fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
 		expect(onQueryChange).toHaveBeenLastCalledWith('');
+	});
+
+	it('marks the active destination, filters visible routes, and owns the single main landmark in SwitchboardShell', () => {
+		render(
+			createElement(
+				SwitchboardShell,
+				{
+					organizationName: 'staging',
+					activeRoute: 'workspaces',
+					visibleRoutes: ['approvals', 'workspaces'],
+					account: { name: 'Operator', email: 'operator@example.test', roleLabel: 'Member' },
+					onSelectRoute: vi.fn(),
+					onSignOut: vi.fn(),
+				},
+				createElement('div', null, 'Main canvas'),
+			),
+		);
+
+		expect(screen.getByRole('button', { name: 'Workspaces' }).getAttribute('aria-current')).toBe(
+			'page',
+		);
+		expect(screen.getByRole('button', { name: /Approvals/ }).hasAttribute('aria-current')).toBe(
+			false,
+		);
+		expect(screen.queryByRole('button', { name: 'Security' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Machines' })).toBeNull();
+		expect(within(screen.getByRole('main')).getByText('Main canvas')).toBeTruthy();
+		// Without organizations to switch between, the header is a label, not a dead button.
+		expect(screen.queryByRole('button', { name: /staging/ })).toBeNull();
+	});
+
+	it('switches organization from the header menu when organizations are supplied in SwitchboardShell', () => {
+		const onSelectOrganization = vi.fn();
+		render(
+			createElement(SwitchboardShell, {
+				organizationName: 'staging',
+				activeRoute: 'approvals',
+				account: { name: 'Operator', email: 'operator@example.test', roleLabel: 'Owner' },
+				organizations: [
+					{ id: 'org-staging', name: 'staging' },
+					{ id: 'org-prod', name: 'production' },
+				],
+				onSelectOrganization,
+				onSelectRoute: vi.fn(),
+				onSignOut: vi.fn(),
+			}),
+		);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Switch organization' }));
+		fireEvent.click(screen.getByText('production'));
+		expect(onSelectOrganization).toHaveBeenCalledWith('org-prod');
+	});
+});
+
+describe('Switchboard UI RequestBar composed-spec mounting (E2)', () => {
+	function renderRequestBar(
+		activeSpec: Spec,
+		overrides: Partial<Pick<RequestBarProps, 'onOpenDestination'>> = {},
+	): ReturnType<typeof render> {
+		return render(
+			createElement(RequestBar, {
+				organizationName: 'staging',
+				pendingApprovalCount: 0,
+				activeSpec,
+				onSpecChange: vi.fn(),
+				onClarify: vi.fn(),
+				onDiscardProposal: vi.fn(),
+				onSubmitWorkspace: vi.fn(),
+				...overrides,
+			}),
+		);
+	}
+
+	function buildSectionStackSpec(closeBinding: ActionBinding): Spec {
+		return {
+			root: 'stack',
+			elements: {
+				stack: {
+					type: 'SectionStack',
+					props: { badgeLabel: 'Machines', badgeTone: 'accent', title: 'Machine map' },
+					children: [],
+					on: { close: closeBinding },
+				},
+			},
+		};
+	}
+
+	it('renders the fail-closed alert instead of mounting a spec with malformed component props', () => {
+		renderRequestBar({
+			root: 'notice',
+			elements: {
+				notice: {
+					type: 'StatusNotice',
+					props: { tone: 'invalid', title: 'Injected', detail: 'Should never mount' },
+					children: [],
+				},
+			},
+		});
+
+		expect(screen.getByText('Switchboard could not show this response')).toBeTruthy();
+		expect(screen.queryByText('Injected')).toBeNull();
+	});
+
+	it('renders the fail-closed alert instead of mounting a spec bound to an unregistered action', () => {
+		renderRequestBar(buildSectionStackSpec({ action: 'system.deleteEverything' }));
+
+		expect(screen.getByText('Switchboard could not show this response')).toBeTruthy();
+		expect(screen.queryByText('Machine map')).toBeNull();
+	});
+
+	it('dispatches an on-bound navigation.open action to the latest onOpenDestination with its destination', async () => {
+		const firstOnOpenDestination = vi.fn();
+		const latestOnOpenDestination = vi.fn();
+		const spec = buildSectionStackSpec({
+			action: 'navigation.open',
+			params: { destination: 'machines' },
+		});
+		const { rerender } = renderRequestBar(spec, { onOpenDestination: firstOnOpenDestination });
+		expect(screen.getByText('Machine map')).toBeTruthy();
+
+		rerender(
+			createElement(RequestBar, {
+				organizationName: 'staging',
+				pendingApprovalCount: 0,
+				activeSpec: spec,
+				onSpecChange: vi.fn(),
+				onClarify: vi.fn(),
+				onDiscardProposal: vi.fn(),
+				onSubmitWorkspace: vi.fn(),
+				onOpenDestination: latestOnOpenDestination,
+			}),
+		);
+		// The action runs asynchronously; act() flushes it and the provider's loading-state updates.
+		await act(async () => {
+			fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		});
+
+		expect(latestOnOpenDestination).toHaveBeenCalledWith('machines');
+		expect(firstOnOpenDestination).not.toHaveBeenCalled();
 	});
 });

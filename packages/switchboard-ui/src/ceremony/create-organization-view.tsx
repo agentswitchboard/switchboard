@@ -26,6 +26,7 @@ export interface CreateOrganizationViewProps {
 
 export function CreateOrganizationView(props: CreateOrganizationViewProps): ReactElement {
 	const isPhone = props.isPhone === true;
+	const fieldSize = isPhone ? 'lg' : 'default';
 	const [orgName, setOrgName] = useState(props.initialName ?? '');
 	const [orgSlug, setOrgSlug] = useState(deriveOrganizationSlug(props.initialName ?? ''));
 	const [slugCustomized, setSlugCustomized] = useState(false);
@@ -44,13 +45,15 @@ export function CreateOrganizationView(props: CreateOrganizationViewProps): Reac
 			/>
 
 			{props.errorMessage !== undefined && props.errorMessage !== null ? (
-				<Alert variant="destructive" className="mt-7">
-					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
-					<div>
-						<AlertTitle>Could not create organization</AlertTitle>
-						<AlertDescription>{props.errorMessage}</AlertDescription>
-					</div>
-				</Alert>
+				<div className="mt-7">
+					<Alert variant="destructive">
+						<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+						<div>
+							<AlertTitle>Could not create organization</AlertTitle>
+							<AlertDescription>{props.errorMessage}</AlertDescription>
+						</div>
+					</Alert>
+				</div>
 			) : null}
 
 			<form
@@ -71,7 +74,7 @@ export function CreateOrganizationView(props: CreateOrganizationViewProps): Reac
 						required
 						value={orgName}
 						placeholder="Acme Engineering"
-						className={isPhone ? 'h-11' : ''}
+						inputSize={fieldSize}
 						onChange={(event): void => {
 							const nextName = event.target.value;
 							setOrgName(nextName);
@@ -104,7 +107,8 @@ export function CreateOrganizationView(props: CreateOrganizationViewProps): Reac
 						<Input
 							id="sb-org-slug"
 							name="organizationSlug"
-							className={cn('font-mono', isPhone ? 'h-11' : '')}
+							inputSize={fieldSize}
+							typography="mono"
 							value={orgSlug}
 							onChange={(event): void => {
 								setSlugCustomized(true);
@@ -119,12 +123,11 @@ export function CreateOrganizationView(props: CreateOrganizationViewProps): Reac
 					</div>
 				) : null}
 
-				<div className={isPhone ? 'mt-auto pt-8' : 'pt-3'}>
+				<div className={cn('flex flex-col', isPhone ? 'mt-auto pt-8' : 'pt-3')}>
 					<Button
 						type="submit"
-						size="lg"
+						size={isPhone ? 'xl' : 'lg'}
 						disabled={props.pending === true || cleanName.length === 0}
-						className={cn('w-full', isPhone ? 'h-11' : '')}
 					>
 						{props.pending === true ? <Spinner /> : null}
 						<span>{props.pending === true ? 'Creating…' : 'Create organization'}</span>

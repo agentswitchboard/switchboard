@@ -108,7 +108,7 @@
 
 	--sb-text-primary: #f3f4f6;
 	--sb-text-secondary: #b8bcc4;
-	--sb-text-faint: #868d9b;
+	--sb-text-faint: #8d95a5;
 
 	--sb-primary: #409cff;
 	--sb-primary-foreground: #0b111a;
@@ -124,7 +124,7 @@
 	--sb-warning-border: rgba(249, 226, 175, 0.3);
 
 	--sb-danger: #f38ba8;
-	--sb-danger-solid: #d9536f;
+	--sb-danger-solid: #c43856;
 	--sb-danger-foreground: #ffffff;
 	--sb-danger-tint: rgba(243, 139, 168, 0.12);
 	--sb-danger-border: rgba(243, 139, 168, 0.3);

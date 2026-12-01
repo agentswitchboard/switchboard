@@ -71,135 +71,133 @@ export function FontLabView(props: {
 			</header>
 
 			<div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-6">
-				<Card className="gap-2 border-border p-5">
-					<div className="text-sm font-semibold text-foreground">
-						What Agent Studio uses vs. bundled webfont options
+				<Card emphasis="strong" padding="md">
+					<div className="flex flex-col gap-2">
+						<div className="text-sm font-semibold text-foreground">
+							What Agent Studio uses vs. bundled webfont options
+						</div>
+						<p className="text-sm text-muted-foreground">
+							Agent Studio (macOS SwiftUI + BridgeWeb) uses native{' '}
+							<span className="font-mono text-foreground">SF Pro</span> +{' '}
+							<span className="font-mono text-foreground">SF Mono</span> with zero custom webfonts.
+							Compare all four pairings below on identical Switchboard sign-in, approval, device
+							code, and audit rows, or click any pairing to apply it live across every prototype
+							screen.
+						</p>
 					</div>
-					<p className="text-sm text-muted-foreground">
-						Agent Studio (macOS SwiftUI + BridgeWeb) uses native{' '}
-						<span className="font-mono text-foreground">SF Pro</span> +{' '}
-						<span className="font-mono text-foreground">SF Mono</span> with zero custom webfonts.
-						Compare all four pairings below on identical Switchboard sign-in, approval, device code,
-						and audit rows, or click any pairing to apply it live across every prototype screen.
-					</p>
 				</Card>
 
 				<div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
 					{FONT_OPTIONS.map((option) => {
 						const isActive = props.activeFont === option.id;
 						return (
-							<Card
-								key={option.id}
-								className={cn(
-									option.className,
-									'gap-4 p-5 transition-colors',
-									isActive ? 'border-primary/60 bg-elevated' : 'border-border bg-card',
-								)}
-							>
-								<div className="flex items-start justify-between gap-3">
-									<div>
-										<div className="flex items-center gap-2">
-											<h2 className="text-base font-semibold tracking-tight text-foreground">
-												{option.name}
-											</h2>
-											{isActive ? (
-												<Badge variant="positive">
-													<CheckIcon className="size-3" />
-													<span>Active</span>
+							<Card key={option.id} emphasis={isActive ? 'selected' : 'strong'} padding="md">
+								<div className={cn(option.className, 'flex flex-col gap-4')}>
+									<div className="flex items-start justify-between gap-3">
+										<div>
+											<div className="flex items-center gap-2">
+												<h2 className="text-base font-semibold tracking-tight text-foreground">
+													{option.name}
+												</h2>
+												{isActive ? (
+													<Badge variant="positive">
+														<CheckIcon className="size-3" />
+														<span>Active</span>
+													</Badge>
+												) : null}
+											</div>
+											<div className="mt-0.5 font-mono text-xs text-primary-text">
+												{option.pairing}
+											</div>
+										</div>
+										<Button
+											type="button"
+											size="sm"
+											variant={isActive ? 'secondary' : 'default'}
+											onClick={(): void => {
+												props.onSelectFont(option.id);
+											}}
+										>
+											{isActive ? 'Selected' : 'Apply globally'}
+										</Button>
+									</div>
+
+									<p className="text-xs text-muted-foreground">
+										<strong className="text-foreground">{option.origin}.</strong> {option.tradeoff}
+									</p>
+
+									<Separator />
+
+									{/* Identical realistic Switchboard specimen */}
+									<div className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-background p-4">
+										<div className="flex items-center justify-between gap-2">
+											<div className="flex items-center gap-2">
+												<Badge variant="warning" dot>
+													Waiting
 												</Badge>
-											) : null}
+												<Badge variant="neutral" mono>
+													mac-studio-01
+												</Badge>
+											</div>
+											<span className="font-mono text-xs text-faint-foreground tabular-nums">
+												apr-01a22c
+											</span>
 										</div>
-										<div className="mt-0.5 font-mono text-xs text-primary-text">
-											{option.pairing}
+
+										<div>
+											<div className="text-base font-semibold tracking-tight text-foreground">
+												Sign in to Switchboard · Run pnpm build &amp; deploy
+											</div>
+											<p className="mt-0.5 text-sm text-muted-foreground">
+												Claude Code wants to run workspace verification on staging. Nothing executes
+												until you approve.
+											</p>
 										</div>
-									</div>
-									<Button
-										type="button"
-										size="sm"
-										variant={isActive ? 'secondary' : 'default'}
-										onClick={(): void => {
-											props.onSelectFont(option.id);
-										}}
-									>
-										{isActive ? 'Selected' : 'Apply globally'}
-									</Button>
-								</div>
 
-								<p className="text-xs text-muted-foreground">
-									<strong className="text-foreground">{option.origin}.</strong> {option.tradeoff}
-								</p>
-
-								<Separator />
-
-								{/* Identical realistic Switchboard specimen */}
-								<div className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-background p-4">
-									<div className="flex items-center justify-between gap-2">
-										<div className="flex items-center gap-2">
-											<Badge variant="warning" dot>
-												Waiting
-											</Badge>
-											<Badge variant="neutral" className="font-mono">
-												mac-studio-01
-											</Badge>
-										</div>
-										<span className="font-mono text-xs text-faint-foreground tabular-nums">
-											apr-01a22c
-										</span>
-									</div>
-
-									<div>
-										<div className="text-base font-semibold tracking-tight text-foreground">
-											Sign in to Switchboard · Run pnpm build &amp; deploy
-										</div>
-										<p className="mt-0.5 text-sm text-muted-foreground">
-											Claude Code wants to run workspace verification on staging. Nothing executes
-											until you approve.
-										</p>
-									</div>
-
-									<div className="grid grid-cols-2 gap-2.5">
-										<div className="rounded-md border border-border-subtle bg-input px-3 py-2 text-center">
-											<div className="text-xs text-faint-foreground">Device code</div>
-											<div className="mt-0.5 font-mono text-lg font-bold tracking-widest text-foreground tabular-nums">
-												WXYZ-4829
+										<div className="grid grid-cols-2 gap-2.5">
+											<div className="rounded-md border border-border-subtle bg-input px-3 py-2 text-center">
+												<div className="text-xs text-faint-foreground">Device code</div>
+												<div className="mt-0.5 font-mono text-lg font-bold tracking-widest text-foreground tabular-nums">
+													WXYZ-4829
+												</div>
+											</div>
+											<div className="rounded-md border border-border-subtle bg-input px-3 py-2">
+												<div className="text-xs text-faint-foreground">TOTP Setup Key</div>
+												<div className="mt-1 font-mono text-xs font-medium text-foreground tabular-nums">
+													JBSW Y3DP EHPK 3PXP
+												</div>
 											</div>
 										</div>
-										<div className="rounded-md border border-border-subtle bg-input px-3 py-2">
-											<div className="text-xs text-faint-foreground">TOTP Setup Key</div>
-											<div className="mt-1 font-mono text-xs font-medium text-foreground tabular-nums">
-												JBSW Y3DP EHPK 3PXP
-											</div>
+
+										<div className="flex items-center justify-between rounded-md border border-border-subtle bg-input px-3 py-2 text-xs">
+											<span className="font-medium text-foreground">Workspace created</span>
+											<span className="text-muted-foreground">default-test</span>
+											<span className="font-mono text-faint-foreground tabular-nums">
+												01a22bff-012b
+											</span>
 										</div>
-									</div>
 
-									<div className="flex items-center justify-between rounded-md border border-border-subtle bg-input px-3 py-2 text-xs">
-										<span className="font-medium text-foreground">Workspace created</span>
-										<span className="text-muted-foreground">default-test</span>
-										<span className="font-mono text-faint-foreground tabular-nums">
-											01a22bff-012b
-										</span>
-									</div>
-
-									<div className="flex items-center gap-2 pt-1">
-										<Button
-											type="button"
-											size="sm"
-											onClick={(): void => {
-												props.onPreviewInApp(option.id, 'app');
-											}}
-										>
-											View Approvals in this font
-										</Button>
-										<Button
-											type="button"
-											size="sm"
-											variant="secondary"
-											onClick={(): void => {
-												props.onPreviewInApp(option.id, 'signin');
-											}}
-										>
-											View Sign-In
-										</Button>
+										<div className="flex items-center gap-2 pt-1">
+											<Button
+												type="button"
+												size="sm"
+												onClick={(): void => {
+													props.onPreviewInApp(option.id, 'app');
+												}}
+											>
+												View Approvals in this font
+											</Button>
+											<Button
+												type="button"
+												size="sm"
+												variant="secondary"
+												onClick={(): void => {
+													props.onPreviewInApp(option.id, 'signin');
+												}}
+											>
+												View Sign-In
+											</Button>
+										</div>
 									</div>
 								</div>
 							</Card>

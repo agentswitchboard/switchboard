@@ -5,7 +5,7 @@ import { cn } from 'cn';
 import type { ReactElement } from 'react';
 
 const buttonVariants = cva(
-	'inline-flex shrink-0 items-center justify-center gap-2 rounded-md border border-transparent text-sm font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-4',
+	'inline-flex shrink-0 items-center gap-2 rounded-md border border-transparent text-sm font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-4',
 	{
 		variants: {
 			variant: {
@@ -15,6 +15,13 @@ const buttonVariants = cva(
 				outline:
 					'bg-transparent text-foreground border-border hover:bg-accent hover:border-border-strong',
 				ghost: 'bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
+				/** Ghost control whose resting text sits one step quieter (faint) than `ghost`. */
+				'ghost-faint': 'bg-transparent text-faint-foreground hover:bg-accent hover:text-foreground',
+				/** Low-emphasis destructive action (for example "Abort turn") beside tinted buttons. */
+				'ghost-destructive':
+					'bg-transparent text-destructive hover:bg-destructive-tint hover:text-destructive',
+				/** Suggestion chip on the Request Bar: card-tinted surface with a subtle border. */
+				chip: 'bg-card/60 text-muted-foreground border-border-subtle hover:bg-accent hover:text-foreground',
 				destructive:
 					'bg-destructive-tint text-destructive border-destructive-border hover:bg-destructive/20',
 				'destructive-solid':
@@ -24,14 +31,29 @@ const buttonVariants = cva(
 			},
 			size: {
 				default: 'h-9 px-3.5 text-sm',
+				'2xs': 'h-6 px-2 text-xs',
+				xs: 'h-7 px-2.5 text-xs',
 				sm: 'h-8 px-2.5 text-xs',
 				lg: 'h-10 px-4 text-sm',
+				/** Touch-target height used by ceremony actions on phone viewports. */
+				xl: 'h-11 px-4 text-sm',
 				icon: 'size-8 p-0',
+				'icon-xs': 'size-7 p-0',
+			},
+			shape: {
+				default: '',
+				pill: 'rounded-full',
+			},
+			align: {
+				center: 'justify-center',
+				start: 'justify-start',
 			},
 		},
 		defaultVariants: {
 			variant: 'default',
 			size: 'default',
+			shape: 'default',
+			align: 'center',
 		},
 	},
 );
@@ -42,12 +64,14 @@ export function Button({
 	className,
 	variant = 'default',
 	size = 'default',
+	shape = 'default',
+	align = 'center',
 	...props
 }: ButtonProps): ReactElement {
 	return (
 		<ButtonPrimitive
 			data-slot="button"
-			className={cn(buttonVariants({ variant, size, className }))}
+			className={cn(buttonVariants({ variant, size, shape, align, className }))}
 			{...props}
 		/>
 	);

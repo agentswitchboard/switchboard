@@ -15,9 +15,15 @@ const badgeVariants = cva(
 				accent: 'border-primary/30 bg-primary-tint text-primary-text',
 				composer: 'border-composer-border bg-composer-tint text-composer',
 			},
+			/** Monospaced label for identifiers (workspace names, machine IDs). */
+			mono: {
+				true: 'font-mono',
+				false: '',
+			},
 		},
 		defaultVariants: {
 			variant: 'neutral',
+			mono: false,
 		},
 	},
 );
@@ -30,12 +36,13 @@ export type BadgeProps = ComponentProps<'span'> &
 export function Badge({
 	className,
 	variant = 'neutral',
+	mono = false,
 	dot = false,
 	children,
 	...props
 }: BadgeProps): ReactElement {
 	return (
-		<span data-slot="badge" className={cn(badgeVariants({ variant, className }))} {...props}>
+		<span data-slot="badge" className={cn(badgeVariants({ variant, mono, className }))} {...props}>
 			{dot ? <span className="size-1.5 rounded-full bg-current" aria-hidden="true" /> : null}
 			{children}
 		</span>

@@ -48,13 +48,15 @@ export function SheetContent({
 			>
 				{children}
 				{showCloseButton ? (
-					<SheetPrimitive.Close
-						data-slot="sheet-close"
-						render={<Button variant="ghost" size="icon" className="absolute top-4 right-4" />}
-					>
-						<XIcon />
-						<span className="sr-only">Close</span>
-					</SheetPrimitive.Close>
+					<div className="absolute top-4 right-4 flex">
+						<SheetPrimitive.Close
+							data-slot="sheet-close"
+							render={<Button variant="ghost" size="icon" />}
+						>
+							<XIcon />
+							<span className="sr-only">Close</span>
+						</SheetPrimitive.Close>
+					</div>
 				) : null}
 			</SheetPrimitive.Popup>
 		</SheetPrimitive.Portal>

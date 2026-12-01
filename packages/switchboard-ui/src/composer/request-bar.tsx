@@ -1,12 +1,20 @@
-import type { Spec } from '@json-render/core';
-import { ActionProvider, Renderer, StateProvider, VisibilityProvider } from '@json-render/react';
-import { ArrowRightIcon, CommandIcon, XIcon } from 'lucide-react';
+import type { ActionHandler, Spec } from '@json-render/core';
+import {
+	ActionProvider,
+	Renderer,
+	StateProvider,
+	useActions,
+	VisibilityProvider,
+} from '@json-render/react';
+import { AlertCircleIcon, ArrowRightIcon, CommandIcon, XIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
+import { validateSwitchboardSpec } from '../catalog/switchboard-catalog';
 import {
 	createSwitchboardRegistry,
 	type SwitchboardComposerCallbacks,
 } from '../registry/switchboard-registry';
+import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { Button } from '../ui/button';
 import {
 	buildLocalComposedSpec,
@@ -24,6 +32,23 @@ export interface RequestBarProps extends Omit<SwitchboardComposerCallbacks, 'onC
 	readonly onIntentTriggered?: (intent: LocalComposerIntent) => void;
 }
 
+/**
+ * `ActionProvider` keeps the handler map it mounted with. Re-registering each new map through the
+ * provider's own `registerHandler` makes a dispatched action reach the latest callbacks instead of
+ * the props from the first render.
+ */
+function LatestActionHandlers(props: {
+	readonly handlers: Readonly<Record<string, ActionHandler>>;
+}): null {
+	const { registerHandler } = useActions();
+	useEffect(() => {
+		for (const [actionName, handler] of Object.entries(props.handlers)) {
+			registerHandler(actionName, handler);
+		}
+	}, [props.handlers, registerHandler]);
+	return null;
+}
+
 export function RequestBar({
 	organizationName,
 	pendingApprovalCount,
@@ -35,6 +60,7 @@ export function RequestBar({
 	onClarify,
 	onDiscardProposal,
 	onSubmitWorkspace,
+	onOpenDestination,
 }: RequestBarProps): ReactElement {
 	const [internalPrompt, setInternalPrompt] = useState('');
 	const prompt = query ?? internalPrompt;
@@ -64,7 +90,7 @@ export function RequestBar({
 		};
 	}, [setPrompt]);
 
-	const { registry } = useMemo(
+	const composerRegistry = useMemo(
 		() =>
 			createSwitchboardRegistry({
 				onClear: (): void => {
@@ -73,8 +99,13 @@ export function RequestBar({
 				onClarify,
 				onDiscardProposal,
 				onSubmitWorkspace,
+				...(onOpenDestination === undefined ? {} : { onOpenDestination }),
 			}),
-		[onClarify, onDiscardProposal, onSpecChange, onSubmitWorkspace],
+		[onClarify, onDiscardProposal, onOpenDestination, onSpecChange, onSubmitWorkspace],
+	);
+	const activeSpecValidation = useMemo(
+		() => (activeSpec === null ? null : validateSwitchboardSpec(activeSpec)),
+		[activeSpec],
 	);
 
 	const runIntent = (intent: LocalComposerIntent): void => {
@@ -120,17 +151,16 @@ export function RequestBar({
 						<div className="flex items-center gap-1.5">
 							<Button
 								type="button"
-								variant="ghost"
-								size="icon"
+								variant="ghost-faint"
+								size="icon-xs"
 								aria-label="Clear filter"
-								className="size-7 text-faint-foreground hover:text-foreground"
 								onClick={(): void => {
 									setPrompt('');
 								}}
 							>
 								<XIcon className="size-3.5" />
 							</Button>
-							<Button type="button" size="sm" className="h-7 px-2.5 text-xs" onClick={handleSubmit}>
+							<Button type="button" size="xs" onClick={handleSubmit}>
 								<span>Ask</span>
 								<ArrowRightIcon className="size-3" />
 							</Button>
@@ -144,9 +174,9 @@ export function RequestBar({
 				<div className="flex flex-wrap items-center gap-1.5">
 					<Button
 						type="button"
-						variant="ghost"
-						size="sm"
-						className="h-7 rounded-full border border-border-subtle bg-card/60 px-2.5 text-xs"
+						variant="chip"
+						size="xs"
+						shape="pill"
 						onClick={(): void => {
 							runIntent('show-approvals');
 						}}
@@ -155,9 +185,9 @@ export function RequestBar({
 					</Button>
 					<Button
 						type="button"
-						variant="ghost"
-						size="sm"
-						className="h-7 rounded-full border border-border-subtle bg-card/60 px-2.5 text-xs"
+						variant="chip"
+						size="xs"
+						shape="pill"
 						onClick={(): void => {
 							runIntent('propose-workspace');
 						}}
@@ -166,9 +196,9 @@ export function RequestBar({
 					</Button>
 					<Button
 						type="button"
-						variant="ghost"
-						size="sm"
-						className="h-7 rounded-full border border-border-subtle bg-card/60 px-2.5 text-xs"
+						variant="chip"
+						size="xs"
+						shape="pill"
 						onClick={(): void => {
 							runIntent('clarify-machines');
 						}}
@@ -178,14 +208,27 @@ export function RequestBar({
 				</div>
 			</div>
 
-			{activeSpec !== null ? (
+			{activeSpecValidation?.kind === 'valid' ? (
 				<StateProvider initialState={{}}>
 					<VisibilityProvider>
-						<ActionProvider handlers={{}}>
-							<Renderer spec={activeSpec} registry={registry} />
+						<ActionProvider handlers={composerRegistry.actionHandlers}>
+							<LatestActionHandlers handlers={composerRegistry.actionHandlers} />
+							<Renderer spec={activeSpecValidation.spec} registry={composerRegistry.registry} />
 						</ActionProvider>
 					</VisibilityProvider>
 				</StateProvider>
+			) : null}
+			{activeSpecValidation?.kind === 'rejected' ? (
+				<Alert variant="destructive">
+					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+					<div>
+						<AlertTitle>Switchboard could not show this response</AlertTitle>
+						<AlertDescription>
+							The composed view did not match the Switchboard catalog, so nothing from it was
+							rendered.
+						</AlertDescription>
+					</div>
+				</Alert>
 			) : null}
 		</div>
 	);

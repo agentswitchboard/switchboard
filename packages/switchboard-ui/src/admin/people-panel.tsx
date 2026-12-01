@@ -21,7 +21,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 	return (
 		<div className="flex flex-col gap-4">
 			<h2 className="text-xl font-semibold tracking-tight text-foreground">People</h2>
-			<Card className="overflow-hidden p-0">
+			<Card padding="flush">
 				<Table>
 					<TableHeader>
 						<TableRow>
@@ -46,7 +46,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 										{member.statusLabel}
 									</Badge>
 								</TableCell>
-								<TableCell className="text-muted-foreground">{member.securitySummary}</TableCell>
+								<TableCell tone="muted">{member.securitySummary}</TableCell>
 							</TableRow>
 						))}
 					</TableBody>
