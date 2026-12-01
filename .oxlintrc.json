@@ -1,6 +1,7 @@
 {
 	"$schema": "./node_modules/oxlint/configuration_schema.json",
 	"plugins": ["typescript", "unicorn", "oxc", "import", "react"],
+	"jsPlugins": ["@shadcn/lint"],
 	"categories": {
 		"correctness": "error",
 		"suspicious": "warn",
@@ -75,10 +76,20 @@
 			"files": [
 				"packages/auth-ui/src/**/*.tsx",
 				"packages/oauth-approval-ui/src/**/*.tsx",
-				"packages/tool-access-ui/src/**/*.tsx"
+				"packages/tool-access-ui/src/**/*.tsx",
+				"packages/switchboard-ui/src/**/*.tsx"
 			],
 			"rules": {
 				"react/react-in-jsx-scope": "off"
+			}
+		},
+		{
+			"files": ["packages/switchboard-ui/src/**/*.{ts,tsx}"],
+			"rules": {
+				"shadcn/no-raw-colors": "error",
+				"shadcn/no-arbitrary-values": "error",
+				"shadcn/no-inline-styles": "error",
+				"shadcn/no-restyle": "error"
 			}
 		},
 		{

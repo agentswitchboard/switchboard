@@ -1,0 +1,174 @@
+/*
+ * Switchboard UI — Canonical Dark-First Design Tokens
+ * Calibrated directly to Agent Studio's real UI surface ramp (bridge-design-palette.ts):
+ * - Sidebar / Toolbar rail: #191B1F
+ * - Main web canvas:        #1C2026
+ * - Elevated cards:         #20242A & #242932
+ * - Recessed inputs / bar:  #14181E
+ * - Primary accent:         #409CFF (#89B4FA text)
+ * Enforced mechanically via @shadcn/lint inside oxlint (zero raw colors/arbitrary values/inline styles).
+ */
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+@source "../**/*.ts";
+@source "../**/*.tsx";
+
+@theme inline {
+	--font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+	--font-heading: var(--font-sans);
+	--font-mono: 'JetBrains Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+
+	--color-harness: var(--sb-bg-harness);
+	--color-rail: var(--sb-bg-rail);
+	--color-background: var(--sb-bg-canvas);
+	--color-foreground: var(--sb-text-primary);
+
+	--color-card: var(--sb-bg-surface);
+	--color-card-foreground: var(--sb-text-primary);
+	--color-elevated: var(--sb-bg-elevated);
+
+	--color-popover: var(--sb-bg-elevated);
+	--color-popover-foreground: var(--sb-text-primary);
+	--color-backdrop: var(--sb-bg-backdrop);
+	--color-qr-canvas: var(--sb-bg-qr);
+
+	--color-primary: var(--sb-primary);
+	--color-primary-foreground: var(--sb-primary-foreground);
+	--color-primary-text: var(--sb-primary-text);
+	--color-primary-tint: var(--sb-primary-tint);
+
+	--color-secondary: var(--sb-bg-elevated);
+	--color-secondary-foreground: var(--sb-text-primary);
+
+	--color-muted: var(--sb-bg-muted);
+	--color-muted-foreground: var(--sb-text-secondary);
+	--color-faint-foreground: var(--sb-text-faint);
+
+	--color-accent: var(--sb-control-hover);
+	--color-accent-foreground: var(--sb-text-primary);
+	--color-control-active: var(--sb-control-active);
+
+	--color-input: var(--sb-bg-input);
+	--color-border: var(--sb-border-default);
+	--color-border-subtle: var(--sb-border-subtle);
+	--color-border-strong: var(--sb-border-strong);
+	--color-ring: var(--sb-ring);
+
+	--color-positive: var(--sb-positive);
+	--color-positive-tint: var(--sb-positive-tint);
+	--color-positive-border: var(--sb-positive-border);
+
+	--color-warning: var(--sb-warning);
+	--color-warning-tint: var(--sb-warning-tint);
+	--color-warning-border: var(--sb-warning-border);
+
+	--color-destructive: var(--sb-danger);
+	--color-destructive-solid: var(--sb-danger-solid);
+	--color-destructive-foreground: var(--sb-danger-foreground);
+	--color-destructive-tint: var(--sb-danger-tint);
+	--color-destructive-border: var(--sb-danger-border);
+
+	--color-composer: var(--sb-mauve);
+	--color-composer-tint: var(--sb-mauve-tint);
+	--color-composer-border: var(--sb-mauve-border);
+
+	--color-sidebar: var(--sb-bg-rail);
+	--color-sidebar-foreground: var(--sb-text-secondary);
+	--color-sidebar-border: var(--sb-border-subtle);
+
+	--radius-sm: 6px;
+	--radius-md: 8px;
+	--radius-lg: 12px;
+	--radius-xl: 14px;
+}
+
+:root,
+.dark {
+	color-scheme: dark;
+
+	--sb-bg-harness: #0f1115;
+	--sb-bg-rail: #191b1f;
+	--sb-bg-canvas: #1c2026;
+	--sb-bg-surface: #20242a;
+	--sb-bg-elevated: #242932;
+	--sb-bg-input: #14181e;
+	--sb-bg-muted: #171a20;
+	--sb-bg-backdrop: rgba(8, 10, 14, 0.72);
+	--sb-bg-qr: #ffffff;
+
+	--sb-control-hover: #2b313b;
+	--sb-control-active: #343a44;
+
+	--sb-border-subtle: rgba(255, 255, 255, 0.07);
+	--sb-border-default: rgba(255, 255, 255, 0.11);
+	--sb-border-strong: rgba(255, 255, 255, 0.18);
+	--sb-ring: #8f98a8;
+
+	--sb-text-primary: #f3f4f6;
+	--sb-text-secondary: #b8bcc4;
+	--sb-text-faint: #8d95a5;
+
+	--sb-primary: #409cff;
+	--sb-primary-foreground: #0b111a;
+	--sb-primary-text: #89b4fa;
+	--sb-primary-tint: rgba(64, 156, 255, 0.14);
+
+	--sb-positive: #a6e3a1;
+	--sb-positive-tint: rgba(166, 227, 161, 0.12);
+	--sb-positive-border: rgba(166, 227, 161, 0.28);
+
+	--sb-warning: #f9e2af;
+	--sb-warning-tint: rgba(249, 226, 175, 0.12);
+	--sb-warning-border: rgba(249, 226, 175, 0.3);
+
+	--sb-danger: #f38ba8;
+	--sb-danger-solid: #c43856;
+	--sb-danger-foreground: #ffffff;
+	--sb-danger-tint: rgba(243, 139, 168, 0.12);
+	--sb-danger-border: rgba(243, 139, 168, 0.3);
+
+	--sb-mauve: #cba6f7;
+	--sb-mauve-tint: rgba(203, 166, 247, 0.13);
+	--sb-mauve-border: rgba(203, 166, 247, 0.28);
+}
+
+@layer base {
+	* {
+		border-color: var(--sb-border-subtle);
+	}
+	html,
+	body {
+		background-color: var(--sb-bg-canvas);
+		color: var(--sb-text-primary);
+		font-family: var(--font-sans);
+		font-size: 14px;
+		line-height: 1.5;
+	}
+}
+
+.sb-ceremony-surface {
+	background:
+		radial-gradient(640px 360px at 50% 0%, rgba(64, 156, 255, 0.05), transparent 72%),
+		var(--sb-bg-canvas);
+}
+
+.sb-composed-surface {
+	background: linear-gradient(180deg, rgba(64, 156, 255, 0.08), rgba(32, 36, 42, 0.96));
+}
+
+.sb-phone-frame {
+	width: 402px;
+	height: 874px;
+	border-radius: 28px;
+	box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
+}
+
+.sb-brand-mark {
+	background: linear-gradient(135deg, #409cff, #7c8cf8);
+}
+
+.sb-qr-image {
+	image-rendering: pixelated;
+}

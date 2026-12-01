@@ -30,7 +30,7 @@ SOFTWARE.
 
 ## shadcn UI
 
-Source: https://github.com/shadcn-ui/ui; MIT. The exact registry revision used for the copies is unknown. `packages/tool-access-ui/src/components/ui/*.tsx` and `packages/tool-access-ui/src/hooks/use-mobile.ts` use or adapt the `base-mira` Base UI registry components. The synced subset also came through BridgeWeb; see [BridgeWeb theme](#bridgeweb-theme). Imports and component implementations were adapted for this package. The current package declares shadcn 4.22.0, which is not evidence of the copied registry revision. License source: https://github.com/shadcn-ui/ui/blob/main/LICENSE.md.
+Source: https://github.com/shadcn-ui/ui; MIT. The exact registry revision used for the copies is unknown. `packages/tool-access-ui/src/components/ui/*.tsx` and `packages/tool-access-ui/src/hooks/use-mobile.ts` use or adapt the `base-mira` Base UI registry components. The synced subset also came through BridgeWeb; see [BridgeWeb theme](#bridgeweb-theme). Imports and component implementations were adapted for this package. `packages/switchboard-ui/src/ui/*.tsx` adapt the same `base-mira` Base UI registry components to Switchboard's design tokens and variants. Both packages declare shadcn 4.22.0, which is not evidence of the copied registry revision. License source: https://github.com/shadcn-ui/ui/blob/main/LICENSE.md.
 
 MIT License
 
