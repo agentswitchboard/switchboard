@@ -212,21 +212,33 @@ export function pageDocument(props: {
 				<title>{props.title}</title>
 				<link rel="stylesheet" href={signInStylesheetPath} />
 			</head>
-			<body>
+			<body className="bg-background text-foreground antialiased">
 				{props.layout === 'shell' ? (
 					props.children
 				) : (
-					<main className="mx-auto flex min-h-svh w-full max-w-md flex-col justify-center gap-6 px-4 py-10">
-						<header className="flex flex-col items-center gap-1 text-center">
-							<p className="text-sm font-medium text-muted-foreground">Switchboard</p>
-							<h1 className="text-xl font-medium">{props.title}</h1>
-						</header>
-						{props.children}
-						{props.footer !== undefined && (
-							<footer className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-								{props.footer}
-							</footer>
-						)}
+					<main className="sb-ceremony-surface flex min-h-svh w-full flex-col items-center justify-center px-4 py-10 sm:px-6">
+						<div className="flex w-full max-w-lg flex-col gap-6">
+							<header className="flex flex-col gap-3">
+								<div className="inline-flex items-center gap-2.5 text-sm font-semibold tracking-tight text-foreground">
+									<span
+										aria-hidden="true"
+										className="sb-brand-mark grid size-6 place-items-center rounded-md text-xs font-extrabold text-primary-foreground"
+									>
+										S
+									</span>
+									<span>Switchboard</span>
+								</div>
+								<h1 className="text-xl leading-tight font-semibold tracking-tight text-foreground">
+									{props.title}
+								</h1>
+							</header>
+							{props.children}
+							{props.footer !== undefined && (
+								<footer className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
+									{props.footer}
+								</footer>
+							)}
+						</div>
 					</main>
 				)}
 			</body>

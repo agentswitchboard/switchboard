@@ -48,6 +48,7 @@
 	},
 	"dependencies": {
 		"@agent-collaboration/auth-ui": "workspace:*",
+		"@agent-collaboration/switchboard-ui": "workspace:*",
 		"@agent-collaboration/tool-access": "workspace:*",
 		"@agent-collaboration/tool-access-ui": "workspace:*",
 		"@better-auth/core": "1.7.11",

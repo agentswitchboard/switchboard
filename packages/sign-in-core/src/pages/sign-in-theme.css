@@ -1,7 +1,26 @@
-/* Third-party notices: THIRD_PARTY_NOTICES.md#bridgeweb-theme (repository root). */
-@import '@agent-collaboration/tool-access-ui/theme.css';
+/* Switchboard canonical dark-first theme (Agent Studio surface ramp: #191B1F / #1C2026 / #20242A / #409CFF). */
+@import '@agent-collaboration/switchboard-ui/theme.css';
 @import '@agent-collaboration/auth-ui/styles.css';
 
 @source './**/*.tsx';
-@source '../../node_modules/@agent-collaboration/tool-access-ui/dist/**/*.js';
+@source '../../node_modules/@agent-collaboration/switchboard-ui/dist/**/*.js';
 @source '../../node_modules/@agent-collaboration/auth-ui/dist/**/*.js';
+@source '../../node_modules/@agent-collaboration/tool-access-ui/dist/**/*.js';
+
+@theme inline {
+	--color-surface: var(--sb-bg-rail);
+	--color-surface-foreground: var(--sb-text-primary);
+	--color-field-background: var(--sb-bg-input);
+	--color-control-fill: var(--sb-bg-elevated);
+	--color-control-hover: var(--sb-control-hover);
+	--color-control-selected-foreground: var(--sb-primary-text);
+	--color-separator: var(--sb-border-subtle);
+	--color-popover-border: var(--sb-border-default);
+	--color-overlay: var(--sb-bg-backdrop);
+	--color-success: var(--sb-positive);
+	--color-sidebar-primary: var(--sb-primary);
+	--color-sidebar-primary-foreground: var(--sb-primary-foreground);
+	--color-sidebar-accent: var(--sb-control-hover);
+	--color-sidebar-accent-foreground: var(--sb-text-primary);
+	--color-sidebar-ring: var(--sb-ring);
+}

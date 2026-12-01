@@ -17,8 +17,8 @@ export function MeSecurity(props: {
 	readonly signOut: React.ReactNode;
 }): React.ReactElement {
 	return (
-		<section aria-labelledby="security-heading" className="flex flex-col gap-3">
-			<h2 id="security-heading" className="text-sm font-medium">
+		<section aria-labelledby="security-heading" className="flex flex-col gap-4">
+			<h2 id="security-heading" className="text-base font-semibold tracking-tight text-foreground">
 				Security
 			</h2>
 			{props.passkeys}

@@ -101,7 +101,12 @@ export function EnableTwoFactorStep({
 	});
 
 	const totpUri = stage.kind === 'scan' ? stage.totpUri : '';
-	const qrCode = useMemo(() => (totpUri ? createQrCodeSvgData(totpUri) : null), [totpUri]);
+	const qrDataUri = useMemo(() => {
+		if (!totpUri) return null;
+		const qrCode = createQrCodeSvgData(totpUri);
+		const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${String(qrCode.size)} ${String(qrCode.size)}"><path fill="#ffffff" d="M0 0h${String(qrCode.size)}v${String(qrCode.size)}H0z"/><path fill="#000000" d="${qrCode.path}" shape-rendering="crispEdges"/></svg>`;
+		return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+	}, [totpUri]);
 	const setupKey = totpUri ? setupKeyOf(totpUri) : null;
 	const submitLabel =
 		stage.kind === 'start'
@@ -120,16 +125,14 @@ export function EnableTwoFactorStep({
 				{stage.kind === 'scan' && (
 					<div className="flex flex-col items-center gap-4">
 						<p className="self-start text-sm text-muted-foreground">{labels.scanDescription}</p>
-						{qrCode && (
-							<svg
-								role="img"
-								aria-label={twoFactorLocalization.scanQrCode}
-								className="size-44 rounded-md border"
-								viewBox={`0 0 ${qrCode.size} ${qrCode.size}`}
-							>
-								<path fill="white" d={`M0 0h${qrCode.size}v${qrCode.size}H0z`} />
-								<path fill="black" d={qrCode.path} shapeRendering="crispEdges" />
-							</svg>
+						{qrDataUri !== null && (
+							<div className="flex items-center justify-center rounded-lg border border-border bg-qr-canvas p-4">
+								<img
+									src={qrDataUri}
+									alt={twoFactorLocalization.scanQrCode}
+									className="sb-qr-image size-44"
+								/>
+							</div>
 						)}
 						{setupKey && (
 							<Field className="w-full gap-1">
@@ -163,6 +166,14 @@ export function EnableTwoFactorStep({
 									</InputGroupAddon>
 								</InputGroup>
 							</Field>
+						)}
+						{totpUri !== '' && (
+							<a
+								href={totpUri}
+								className="self-start text-xs font-medium text-primary-text hover:underline"
+							>
+								Open in authenticator app →
+							</a>
 						)}
 						<form.AppField name="code">
 							{(field) => (

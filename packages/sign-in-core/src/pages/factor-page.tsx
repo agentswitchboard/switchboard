@@ -119,17 +119,34 @@ export function FactorResponseContent({
 							<figure
 								id="factor-qr"
 								aria-label="Authenticator setup QR code"
-								className="flex justify-center [&_svg]:size-56 [&_svg]:max-w-full"
-								dangerouslySetInnerHTML={{ __html: renderSVG(content.totpURI) }}
-							/>
+								className="flex justify-center rounded-lg border border-border bg-qr-canvas p-4"
+							>
+								<img
+									src={`data:image/svg+xml;utf8,${encodeURIComponent(renderSVG(content.totpURI, { border: 2 }))}`}
+									alt="Authenticator setup QR code"
+									className="sb-qr-image size-44"
+								/>
+							</figure>
 							<Field>
 								<FieldLabel>Setup key</FieldLabel>
-								<code id="totp-secret">{content.secret}</code>
+								<span className="font-mono text-xs text-foreground">
+									<code id="totp-secret">{content.secret}</code>
+								</span>
 							</Field>
+							<a
+								href={content.totpURI}
+								className="text-xs font-medium text-primary-text hover:underline"
+							>
+								Open in authenticator app →
+							</a>
 							<details>
-								<summary className="cursor-pointer text-muted-foreground">Setup URI</summary>
+								<summary className="cursor-pointer text-xs text-muted-foreground">
+									Setup URI
+								</summary>
 								<p className="mt-2">
-									<code id="totp-uri">{content.totpURI}</code>
+									<code id="totp-uri" className="font-mono text-xs">
+										{content.totpURI}
+									</code>
 								</p>
 							</details>
 							<p className="text-xs text-muted-foreground">

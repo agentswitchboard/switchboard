@@ -11,6 +11,7 @@ import {
 	Input,
 } from '@agent-collaboration/tool-access-ui/server';
 import { Textarea } from '@agent-collaboration/tool-access-ui/ui/textarea';
+import { Check, Copy, ShieldCheck } from 'lucide-react';
 import * as React from 'react';
 
 import { fleetAdminCreateWords } from '#sign-in-core/organizations/fleet-admin-create-words';
@@ -117,11 +118,14 @@ function StepUpConfirmation(props: StepUpProps): React.ReactElement {
 			id="step-up"
 			aria-labelledby="step-up-heading"
 			aria-busy={verifying}
-			className="flex flex-col gap-3"
+			className="flex flex-col gap-3 rounded-lg border border-warning-border bg-input p-4"
 		>
-			<h2 id="step-up-heading" className="text-sm font-medium">
-				Confirm it's you
-			</h2>
+			<div className="flex items-center gap-2">
+				<ShieldCheck aria-hidden="true" className="size-4 text-warning" />
+				<h2 id="step-up-heading" className="text-sm font-semibold text-foreground">
+					Confirm it's you
+				</h2>
+			</div>
 			<p className="text-sm text-muted-foreground">
 				Central needs a recent confirmation for this change.
 			</p>
@@ -200,6 +204,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	const [workspaces, renderWorkspaces] = React.useState<readonly OrganizationWorkspace[]>([]);
 	const [creating, renderCreating] = React.useState(false);
 	const [stepUpShown, renderStepUp] = React.useState(false);
+	const [copiedWorkspaceId, setCopiedWorkspaceId] = React.useState<string | null>(null);
 	/**
 	 * Kept across retries after no answer, including a `nameInUse` whose follow-up lookup got none;
 	 * replaced once central settled a create `nameInUse` or `conflict`, since a corrected request
@@ -324,30 +329,57 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 					</form>
 				</section>
 				<section aria-labelledby="workspaces-heading" className="min-w-0">
-					<h2 id="workspaces-heading" className="mb-3 text-sm font-medium">
+					<h2 id="workspaces-heading" className="mb-3 text-sm font-semibold text-foreground">
 						Workspaces
 					</h2>
-					<ul id="workspaces" className="flex flex-col gap-1 text-sm">
+					<ul
+						id="workspaces"
+						className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle bg-input text-sm empty:hidden"
+					>
 						{workspaces.map((workspace) => (
 							<li
 								key={workspace.workspaceId}
-								className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 break-words"
+								className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3.5 py-2.5 break-words"
 							>
-								<span>{`${workspace.name} (${workspace.state})`}</span>
-								<code className="font-mono text-xs text-muted-foreground">
-									{workspace.workspaceId}
-								</code>
+								<span className="font-medium text-foreground">{`${workspace.name} (${workspace.state})`}</span>
+								<button
+									type="button"
+									aria-label={`Copy workspace ID ${workspace.workspaceId}`}
+									title="Copy workspace ID"
+									onClick={(): void => {
+										void navigator.clipboard?.writeText(workspace.workspaceId).catch(() => {});
+										setCopiedWorkspaceId(workspace.workspaceId);
+										window.setTimeout(() => {
+											setCopiedWorkspaceId((prev) =>
+												prev === workspace.workspaceId ? null : prev,
+											);
+										}, 1500);
+									}}
+									className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
+								>
+									<code>{workspace.workspaceId}</code>
+									{copiedWorkspaceId === workspace.workspaceId ? (
+										<Check aria-hidden="true" className="size-3.5 text-positive" />
+									) : (
+										<Copy aria-hidden="true" className="size-3.5" />
+									)}
+								</button>
 							</li>
 						))}
 					</ul>
 				</section>
 				<section aria-labelledby="change-records-heading" className="min-w-0">
-					<h2 id="change-records-heading" className="mb-3 text-sm font-medium">
+					<h2 id="change-records-heading" className="mb-3 text-sm font-semibold text-foreground">
 						Change records
 					</h2>
-					<ul id="change-records" className="flex flex-col gap-1 text-xs break-all">
+					<ul
+						id="change-records"
+						className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle bg-input font-mono text-xs break-all text-muted-foreground empty:hidden"
+					>
 						{records.map((record) => (
-							<li key={record.id}>{describeChangeRecord(record)}</li>
+							<li key={record.id} className="px-3.5 py-2">
+								{describeChangeRecord(record)}
+							</li>
 						))}
 					</ul>
 				</section>

@@ -25,6 +25,7 @@ import {
 	TableHeader,
 	TableRow,
 } from '@agent-collaboration/tool-access-ui/ui/table';
+import { Cpu, Laptop } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 
 import type { DeviceApprovalPageState } from '#sign-in-core/contracts/device-approval-state';
@@ -278,8 +279,21 @@ function ReviewDeviceApproval(props: {
 	}
 	const disabled = mode.kind !== 'interactive' || phase.kind === 'sending';
 	return (
-		<Card data-device-page-state={state.kind}>
-			<CardHeader>
+		<Card data-device-page-state={state.kind} className="border-border bg-card">
+			<CardHeader className="gap-2.5">
+				<div className="flex flex-wrap items-center gap-1.5">
+					<Badge
+						variant="outline"
+						className="gap-1.5 border-primary/30 bg-primary-tint text-primary-text"
+					>
+						<Laptop aria-hidden="true" className="size-3.5" />
+						<span>Machine Login</span>
+					</Badge>
+					<Badge variant="outline" className="gap-1.5 font-mono">
+						<Cpu aria-hidden="true" className="size-3.5 text-faint-foreground" />
+						<span>{state.machineLabel}</span>
+					</Badge>
+				</div>
 				<CardTitle>
 					{state.kind === 'recovering' ? 'Approval in progress' : 'Check the code on your machine'}
 				</CardTitle>
@@ -288,9 +302,13 @@ function ReviewDeviceApproval(props: {
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="flex flex-col gap-4">
-				<p className="font-mono text-3xl font-semibold">{formatDeviceUserCode(state.userCode)}</p>
+				<p className="rounded-lg border border-border bg-input py-4 text-center font-mono text-2xl font-bold tracking-widest text-foreground tabular-nums">
+					{formatDeviceUserCode(state.userCode)}
+				</p>
 				{state.kind === 'recovering' ? (
-					<p>Retry approval with the original workspace selection.</p>
+					<p className="text-sm text-muted-foreground">
+						Retry approval with the original workspace selection.
+					</p>
 				) : choices.kind === 'loading' ? (
 					<p className="text-sm text-muted-foreground">Loading workspaces…</p>
 				) : choices.kind === 'unavailable' ? (
@@ -300,14 +318,26 @@ function ReviewDeviceApproval(props: {
 						</AlertDescription>
 					</Alert>
 				) : choices.workspaces.length === 0 ? (
-					<p className="text-sm text-muted-foreground">
-						This organization has no active workspaces.
-					</p>
+					<div className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-input px-3.5 py-3 text-sm text-muted-foreground">
+						<p>This organization has no active workspaces.</p>
+						<a
+							href="/organization-admin"
+							className="text-xs font-medium text-primary-text hover:underline"
+						>
+							Create a workspace in Organizations &amp; Workspaces →
+						</a>
+					</div>
 				) : (
 					<fieldset disabled={disabled} className="flex flex-col gap-2">
-						<legend className="mb-2 text-sm font-medium">Workspaces this machine can use</legend>
+						<legend className="mb-2 text-xs font-medium text-muted-foreground">
+							Workspaces this machine can use
+						</legend>
 						{choices.workspaces.map((workspace) => (
-							<Field key={workspace.workspaceId} orientation="horizontal">
+							<Field
+								key={workspace.workspaceId}
+								orientation="horizontal"
+								className="rounded-md border border-border-subtle bg-input px-3.5 py-2.5 transition-colors hover:border-border"
+							>
 								<Checkbox
 									id={`workspace-${workspace.workspaceId}`}
 									disabled={disabled}
@@ -328,16 +358,7 @@ function ReviewDeviceApproval(props: {
 					</fieldset>
 				)}
 			</CardContent>
-			<CardFooter className="gap-2">
-				<Button
-					id="device-approve"
-					disabled={disabled || (state.kind === 'review' && choices.kind !== 'listed')}
-					onClick={() => {
-						void submit('approve');
-					}}
-				>
-					{state.kind === 'recovering' ? 'Retry approval' : 'Approve'}
-				</Button>
+			<CardFooter className="justify-end gap-2">
 				{state.kind === 'review' && (
 					<Button
 						id="device-deny"
@@ -350,6 +371,15 @@ function ReviewDeviceApproval(props: {
 						Deny
 					</Button>
 				)}
+				<Button
+					id="device-approve"
+					disabled={disabled || (state.kind === 'review' && choices.kind !== 'listed')}
+					onClick={() => {
+						void submit('approve');
+					}}
+				>
+					{state.kind === 'recovering' ? 'Retry approval' : 'Approve'}
+				</Button>
 			</CardFooter>
 		</Card>
 	);

@@ -245,6 +245,9 @@ importers:
       '@agent-collaboration/auth-ui':
         specifier: workspace:*
         version: link:../auth-ui
+      '@agent-collaboration/switchboard-ui':
+        specifier: workspace:*
+        version: link:../switchboard-ui
       '@agent-collaboration/tool-access':
         specifier: workspace:*
         version: link:../tool-access

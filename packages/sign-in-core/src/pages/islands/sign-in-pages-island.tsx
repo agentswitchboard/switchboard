@@ -173,7 +173,7 @@ function PagePasskeyManager(): ReactElement {
 function SignInPageContent({ state }: { readonly state: SignInIslandState }): ReactElement {
 	switch (state.kind) {
 		case 'passkey-sign-in':
-			return <PasskeyButton autoFill={false} />;
+			return <PasskeyButton autoFill={false} variant="default" />;
 		case 'second-factor-enrollment':
 			return (
 				<EnableTwoFactorStep

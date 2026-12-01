@@ -22,6 +22,8 @@ export type PasskeyButtonProps = {
 	view?: AuthView;
 	/** Override the passkey plugin's `autoFill` option for this button. */
 	autoFill?: boolean;
+	/** Visual button emphasis (defaults to outline; sign-in ceremony uses primary default). */
+	variant?: 'default' | 'outline';
 };
 
 /**
@@ -31,8 +33,13 @@ export type PasskeyButtonProps = {
  *
  * @param view - Current auth view. Hides the button on `"signUp"`.
  * @param autoFill - Override whether WebAuthn conditional UI autofill starts on mount.
+ * @param variant - Visual button variant.
  */
-export function PasskeyButton({ view, autoFill }: PasskeyButtonProps): ReactElement | null {
+export function PasskeyButton({
+	view,
+	autoFill,
+	variant = 'outline',
+}: PasskeyButtonProps): ReactElement | null {
 	const { authClient, localization, redirectTo, navigate } = useAuth<PasskeyAuthClient>();
 	const { autoFill: pluginAutoFill, localization: passkeyLocalization } =
 		useAuthPlugin(passkeyPlugin);
@@ -70,7 +77,7 @@ export function PasskeyButton({ view, autoFill }: PasskeyButtonProps): ReactElem
 	return (
 		<Button
 			type="button"
-			variant="outline"
+			variant={variant}
 			disabled={isPending}
 			className={cn('w-full', isPending && 'pointer-events-none opacity-50')}
 			onClick={() => signInPasskey({ autoFill: false, fetchOptions })}
