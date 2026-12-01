@@ -5,6 +5,7 @@ import {
 	type QueueState,
 	type QueueEvent,
 	type QueueEffect,
+	type TokenRefusalReason,
 } from '#sign-in-core/pages/islands/passkey-sign-in-turnstile-queue';
 
 interface TurnstileWidgetOptions {
@@ -15,7 +16,10 @@ interface TurnstileWidgetOptions {
 	readonly callback: (token: string) => void;
 	readonly 'error-callback': () => void;
 	readonly 'expired-callback': () => void;
+	/** Turnstile's own expiry for an interactive challenge the person did not solve in time. */
 	readonly 'timeout-callback': () => void;
+	readonly 'before-interactive-callback': () => void;
+	readonly 'after-interactive-callback': () => void;
 }
 interface SignInTurnstile {
 	render(container: HTMLElement, options: TurnstileWidgetOptions): string;
@@ -29,13 +33,46 @@ declare global {
 	}
 }
 const unavailableMessage = 'Sign-in verification is unavailable. Reload the page to try again.';
-/** Bounded wait before a stalled Turnstile widget or script load rejects cleanly and unblocks the queue. */
+interface TokenRefusalNotice {
+	readonly code: string;
+	readonly message: string;
+}
+/** What the person sees, and the SDK error code Better Auth UI receives, for each refusal. */
+const tokenRefusals = {
+	'verification-unavailable': {
+		code: 'SIGN_IN_VERIFICATION_UNAVAILABLE',
+		message: unavailableMessage,
+	},
+	// The queue has already moved on, so the next click works without a reload.
+	'verification-timed-out': {
+		code: 'SIGN_IN_VERIFICATION_TIMED_OUT',
+		message: 'Verification took too long. Try again.',
+	},
+} as const satisfies Record<TokenRefusalReason, TokenRefusalNotice>;
+
+class PasskeyTurnstileRefusal extends Error {
+	readonly reason: TokenRefusalReason;
+	constructor(reason: TokenRefusalReason) {
+		super(tokenRefusals[reason].message);
+		this.reason = reason;
+	}
+}
+
+function refusalReasonOf(error: unknown): TokenRefusalReason {
+	return error instanceof PasskeyTurnstileRefusal ? error.reason : 'verification-unavailable';
+}
+
+/** Bounded wait before a stalled Turnstile widget or script load rejects cleanly and unblocks
+ * the queue. It bounds only non-interactive work: while Turnstile shows an interactive challenge
+ * the timer is paused, and Turnstile's own `timeout-callback` decides when that challenge expires. */
 export const passkeyTurnstileTimeoutMs = 15_000;
 let state: QueueState | null = null;
 let nextRequestId = 0;
 let widgetId: string | null = null;
 let executionTimer: ReturnType<typeof setTimeout> | null = null;
 let loadingTimer: ReturnType<typeof setTimeout> | null = null;
+/** The executing request whose interactive challenge is on screen, if any. */
+let interactiveRequestId: number | null = null;
 const pending = new Map<
 	number,
 	{ readonly resolve: (token: string) => void; readonly reject: (reason: Error) => void }
@@ -71,6 +108,21 @@ function scheduleExecutionTimeout(activeId: number): void {
 	}, passkeyTurnstileTimeoutMs);
 }
 
+/** A person may take as long as Turnstile allows to solve an interactive challenge. */
+function pauseExecutionTimeoutForInteraction(): void {
+	const activeId = state?.executing ?? null;
+	if (activeId === null) return;
+	interactiveRequestId = activeId;
+	clearExecutionTimer();
+}
+
+/** Once the challenge is solved, the token should follow promptly; bound that wait again. */
+function resumeExecutionTimeoutAfterInteraction(): void {
+	const activeId = interactiveRequestId;
+	interactiveRequestId = null;
+	if (activeId !== null && state?.executing === activeId) scheduleExecutionTimeout(activeId);
+}
+
 function scheduleLoadingTimeout(): void {
 	if (loadingTimer !== null) return;
 	loadingTimer = setTimeout(() => {
@@ -96,6 +148,8 @@ function applyEffect(effect: QueueEffect): void {
 				'error-callback': () => dispatch({ kind: 'widgetFailed', cause: 'error' }),
 				'expired-callback': () => dispatch({ kind: 'widgetFailed', cause: 'expired' }),
 				'timeout-callback': () => dispatch({ kind: 'widgetFailed', cause: 'timeout' }),
+				'before-interactive-callback': pauseExecutionTimeoutForInteraction,
+				'after-interactive-callback': resumeExecutionTimeoutAfterInteraction,
 			});
 			return;
 		}
@@ -111,7 +165,7 @@ function applyEffect(effect: QueueEffect): void {
 			pending.delete(effect.id);
 			return;
 		case 'reject':
-			pending.get(effect.id)?.reject(new Error(unavailableMessage));
+			pending.get(effect.id)?.reject(new PasskeyTurnstileRefusal(effect.reason));
 			pending.delete(effect.id);
 			return;
 		default:
@@ -162,11 +216,12 @@ export async function attachPasskeySignInTurnstile(
 	let token: string;
 	try {
 		token = await passkeySignInTurnstileToken();
-	} catch {
+	} catch (error: unknown) {
 		// Better Auth UI reads the SDK body; a plain Error becomes its generic passkey notice.
-		throw new BetterFetchError(503, unavailableMessage, {
-			code: 'SIGN_IN_VERIFICATION_UNAVAILABLE',
-			message: unavailableMessage,
+		const refusal = tokenRefusals[refusalReasonOf(error)];
+		throw new BetterFetchError(503, refusal.message, {
+			code: refusal.code,
+			message: refusal.message,
 		});
 	}
 	const headers = new Headers(context.headers);

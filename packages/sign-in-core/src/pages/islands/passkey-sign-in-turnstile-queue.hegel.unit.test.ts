@@ -80,7 +80,13 @@ function modelStep(
 				effects.push(
 					event.kind === 'widgetToken'
 						? { kind: 'resolve', id: model.executing, token: event.token }
-						: { kind: 'reject', id: model.executing, reason: 'verification-unavailable' },
+						: {
+								kind: 'reject',
+								id: model.executing,
+								// A timed-out execution is reported as such; other widget failures as unavailable.
+								reason:
+									event.cause === 'timeout' ? 'verification-timed-out' : 'verification-unavailable',
+							},
 				);
 				startNext();
 			}

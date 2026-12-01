@@ -90,24 +90,25 @@ it('serializes overlapping requests, renders once, and attaches distinct fresh t
 	expect(render).toHaveBeenCalledTimes(1);
 	expect(reset).toHaveBeenCalledTimes(2);
 });
-it.each(['error-callback', 'expired-callback', 'timeout-callback'] as const)(
-	'settles %s and lets the next attempt execute',
-	async (callback) => {
-		const first = runner.passkeySignInTurnstileToken();
-		const rejected = expect(first).rejects.toThrow('Sign-in verification is unavailable');
-		const second = runner.passkeySignInTurnstileToken();
-		const firstOutcome = observeSettlement(first);
-		const secondOutcome = observeSettlement(second);
-		callbacks[callback]();
-		expect(execution).toBe(2);
-		callbacks.callback('next-token');
-		await settleRequestMicrotasks();
-		expect(firstOutcome.read()).toMatchObject({ kind: 'rejected' });
-		expect(secondOutcome.read()).toEqual({ kind: 'resolved', value: 'next-token' });
-		await rejected;
-		expect(await second).toBe('next-token');
-	},
-);
+it.each([
+	['error-callback', 'Sign-in verification is unavailable'],
+	['expired-callback', 'Sign-in verification is unavailable'],
+	['timeout-callback', 'Verification took too long. Try again.'],
+] as const)('settles %s and lets the next attempt execute', async (callback, expectedMessage) => {
+	const first = runner.passkeySignInTurnstileToken();
+	const rejected = expect(first).rejects.toThrow(expectedMessage);
+	const second = runner.passkeySignInTurnstileToken();
+	const firstOutcome = observeSettlement(first);
+	const secondOutcome = observeSettlement(second);
+	callbacks[callback]();
+	expect(execution).toBe(2);
+	callbacks.callback('next-token');
+	await settleRequestMicrotasks();
+	expect(firstOutcome.read()).toMatchObject({ kind: 'rejected' });
+	expect(secondOutcome.read()).toEqual({ kind: 'resolved', value: 'next-token' });
+	await rejected;
+	expect(await second).toBe('next-token');
+});
 it('waits for readiness and rejects all queued and future calls after script failure', async () => {
 	window.signInTurnstile = 'loading';
 	const first = runner.passkeySignInTurnstileToken();
@@ -162,7 +163,7 @@ it('rejects a stalled widget execution after passkeyTurnstileTimeoutMs, resets t
 	vi.useFakeTimers();
 	try {
 		const first = runner.passkeySignInTurnstileToken();
-		const firstRejection = expect(first).rejects.toThrow('Sign-in verification is unavailable');
+		const firstRejection = expect(first).rejects.toThrow('Verification took too long. Try again.');
 		const second = runner.passkeySignInTurnstileToken();
 		expect(execution).toBe(1);
 
@@ -182,7 +183,7 @@ it('dispatches timeout before idle reset so a synchronous callback inside reset 
 	vi.useFakeTimers();
 	try {
 		const first = runner.passkeySignInTurnstileToken();
-		const firstRejection = expect(first).rejects.toThrow('Sign-in verification is unavailable');
+		const firstRejection = expect(first).rejects.toThrow('Verification took too long. Try again.');
 		const second = runner.passkeySignInTurnstileToken();
 		expect(execution).toBe(1);
 
@@ -200,6 +201,87 @@ it('dispatches timeout before idle reset so a synchronous callback inside reset 
 		expect(execution).toBe(2);
 		callbacks.callback('second-survives');
 		expect(await second).toBe('second-survives');
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it('pauses the execution timeout while an interactive challenge is on screen, so a slow person is not cut off', async () => {
+	vi.useFakeTimers();
+	try {
+		const first = runner.passkeySignInTurnstileToken();
+		const firstOutcome = observeSettlement(first);
+		expect(execution).toBe(1);
+
+		callbacks['before-interactive-callback']();
+		await vi.advanceTimersByTimeAsync(runner.passkeyTurnstileTimeoutMs * 3);
+
+		// Still pending, and the widget was not reset under the person (only the initial reset ran).
+		expect(firstOutcome.read()).toEqual({ kind: 'pending' });
+		expect(reset).toHaveBeenCalledTimes(1);
+		callbacks.callback('solved-token');
+		expect(await first).toBe('solved-token');
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it("leaves an unsolved interactive challenge to Turnstile's own timeout-callback and reports it as retryable", async () => {
+	vi.useFakeTimers();
+	try {
+		const first = runner.passkeySignInTurnstileToken();
+		const firstRejection = expect(first).rejects.toThrow('Verification took too long. Try again.');
+		const second = runner.passkeySignInTurnstileToken();
+
+		callbacks['before-interactive-callback']();
+		await vi.advanceTimersByTimeAsync(runner.passkeyTurnstileTimeoutMs * 2);
+		expect(execution).toBe(1);
+		callbacks['timeout-callback']();
+		await firstRejection;
+
+		// The next request runs immediately and is bounded by the execution timeout again.
+		expect(execution).toBe(2);
+		const secondRejection = expect(second).rejects.toThrow('Verification took too long.');
+		await vi.advanceTimersByTimeAsync(runner.passkeyTurnstileTimeoutMs);
+		await secondRejection;
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it('re-arms the execution timeout after the interactive challenge is solved but no token follows', async () => {
+	vi.useFakeTimers();
+	try {
+		const first = runner.passkeySignInTurnstileToken();
+		const firstOutcome = observeSettlement(first);
+		const firstRejection = expect(first).rejects.toThrow('Verification took too long. Try again.');
+
+		callbacks['before-interactive-callback']();
+		await vi.advanceTimersByTimeAsync(runner.passkeyTurnstileTimeoutMs * 2);
+		callbacks['after-interactive-callback']();
+		await vi.advanceTimersByTimeAsync(runner.passkeyTurnstileTimeoutMs - 1);
+		expect(firstOutcome.read()).toEqual({ kind: 'pending' });
+
+		await vi.advanceTimersByTimeAsync(1);
+		await firstRejection;
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it('reports a timed-out execution in the SDK error body with retry copy, not reload copy', async () => {
+	vi.useFakeTimers();
+	try {
+		const pendingRequest = runner.attachPasskeySignInTurnstile(context());
+		const refusal = expect(pendingRequest).rejects.toMatchObject({
+			status: 503,
+			error: {
+				code: 'SIGN_IN_VERIFICATION_TIMED_OUT',
+				message: 'Verification took too long. Try again.',
+			},
+		});
+		await vi.advanceTimersByTimeAsync(runner.passkeyTurnstileTimeoutMs);
+		await refusal;
 	} finally {
 		vi.useRealTimers();
 	}

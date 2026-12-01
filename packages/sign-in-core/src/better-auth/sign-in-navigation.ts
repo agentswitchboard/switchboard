@@ -70,7 +70,10 @@ export function hasPendingSignInContinuation(url: URL): boolean {
 
 /** The link on the setup page and direct shell requests use the same facts.
  * Read-only navigation requires an enrolled account (`confirmed` or `confirm`) with an active
- * organization, never an active 15-minute step-up window (mutating actions enforce step-up). */
+ * organization, never an active 15-minute step-up window. Step-up is enforced server-side, not
+ * by this gate, on factor and passkey changes (`requireFactorChange`), organization people
+ * changes (`requireOrganizationStepUp`) and Central writes (Central's `secondFactorRequired`).
+ * Not every mutation is step-up guarded: `link-social` and `organization/set-active` are not. */
 export function signedInNavigationMembership(
 	account: SignedInNavigationAccount | null,
 	url: URL,

@@ -18,7 +18,8 @@ interface AuthErrorCopy {
 	readonly description: string;
 }
 
-const maxDisplayedErrorCodeLength = 64;
+/** Provider and Better Auth error codes are short slugs; anything else is not echoed as a code. */
+const displayableErrorCodePattern = /^[a-z0-9_-]{1,64}$/i;
 
 function describeAuthError(errorCode: string | null): AuthErrorCopy {
 	if (errorCode === null)
@@ -60,11 +61,12 @@ function describeAuthError(errorCode: string | null): AuthErrorCopy {
 	}
 }
 
-function normalizeErrorCode(raw: string | null): string | null {
+/** The `?error=` value is attacker-chosen; only a slug-shaped code is shown, so the trusted
+ * sign-in origin never displays arbitrary text as an "Error code". */
+function displayableErrorCode(raw: string | null): string | null {
 	if (raw === null) return null;
 	const trimmed = raw.trim();
-	if (trimmed.length === 0) return null;
-	return trimmed.slice(0, maxDisplayedErrorCodeLength);
+	return displayableErrorCodePattern.test(trimmed) ? trimmed : null;
 }
 
 /** Friendly HTML error page for Better Auth's `/api/auth/error` redirect target. */
@@ -72,7 +74,7 @@ export function renderAuthErrorPage(props: {
 	readonly nonce: PageNonce;
 	readonly error: string | null;
 }): Response {
-	const errorCode = normalizeErrorCode(props.error);
+	const errorCode = displayableErrorCode(props.error);
 	const copy = describeAuthError(errorCode);
 	const content: React.ReactElement = (
 		<Card>
