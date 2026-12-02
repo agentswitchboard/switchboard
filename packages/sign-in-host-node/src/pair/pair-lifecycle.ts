@@ -5,6 +5,7 @@ import {
 	type LaunchAgentStatus,
 	type PairService,
 } from '#sign-in-host-node/pair/pair-launch-agents';
+import type { ServeInspection } from '#sign-in-host-node/pair/pair-local-settings';
 import type { PairChild } from '#sign-in-host-node/pair/pair-processes';
 import {
 	changeServe,
@@ -92,15 +93,18 @@ async function waitForReady(props: {
 }
 
 async function cleanUp(effects: readonly (() => Promise<void>)[]): Promise<void> {
-	let failures = 0;
+	const failures: string[] = [];
 	for (const effect of effects.toReversed()) {
 		try {
 			await effect();
-		} catch {
-			failures += 1;
+		} catch (error) {
+			failures.push(error instanceof Error ? error.message : 'Cleanup operation failed.');
 		}
 	}
-	if (failures > 0) throw new Error('Pair cleanup was incomplete. Inspect status before retrying.');
+	if (failures.length > 0)
+		throw new Error(
+			`Pair cleanup was incomplete. ${failures.join(' ')} Inspect status before retrying.`,
+		);
 }
 
 async function claimMappings(props: {
@@ -152,6 +156,7 @@ export async function startBackgroundPair(
 			});
 		}
 		await claimMappings({ pair, mappings, undo, signal });
+		signal.throwIfAborted();
 	} catch (error) {
 		await cleanUp(undo);
 		throw error;
@@ -193,6 +198,7 @@ export async function runForegroundPair(
 			});
 		}
 		await claimMappings({ pair, mappings, undo, signal });
+		signal.throwIfAborted();
 		options.onReady();
 		if (!signal.aborted)
 			await Promise.race([stopping.promise, ...children.map((child) => child.finished)]);
@@ -203,7 +209,10 @@ export async function runForegroundPair(
 	}
 }
 
-export async function stopPair(pair: PairLifecycle): Promise<void> {
+export async function stopPair(
+	pair: PairLifecycle,
+	serveInspection: ServeInspection = 'inspect',
+): Promise<0 | 1> {
 	const { system, services, mappings } = pair;
 	const jobs = await inspectPairAgents(pair);
 	// A different service may use the same local target as this pair's settings.
@@ -217,20 +226,30 @@ export async function stopPair(pair: PairLifecycle): Promise<void> {
 					: null;
 			}),
 		),
-		readServeStatus(system.run, mappings),
+		serveInspection === 'inspect' ? readServeStatus(system.run, mappings) : Promise.resolve(null),
 	]);
 	const [ports, serve] = inspections;
-	const canInspectMappings = ports.status === 'fulfilled' && serve.status === 'fulfilled';
-	if (
-		canInspectMappings &&
-		serve.value.some(
-			(status) =>
-				status.kind === 'own' &&
-				(ports.value.includes(status.target) || reservedPorts.has(status.port)),
+	const conflicts = ports.status === 'fulfilled' ? ports.value : null;
+	const serveMappings = serve.status === 'fulfilled' ? serve.value : null;
+	let failed = conflicts === null || serveMappings === null;
+	if (conflicts !== null && serveMappings !== null) {
+		if (
+			serveMappings.some(
+				(status) =>
+					status.kind === 'own' &&
+					(conflicts.includes(status.target) || reservedPorts.has(status.port)),
+			)
 		)
-	)
-		throw new PairRefusal('An exact HTTPS target is in use by a different local service.');
-	let failed = !canInspectMappings;
+			throw new PairRefusal('An exact HTTPS target is in use by a different local service.');
+		for (const mapping of mappings) {
+			if (conflicts.includes(mapping.target) || reservedPorts.has(mapping.port)) continue;
+			try {
+				await changeServe(system.run, mapping, 'release');
+			} catch {
+				failed = true;
+			}
+		}
+	}
 	for (const service of services.toReversed()) {
 		try {
 			await system.agents.bootout(service);
@@ -238,18 +257,5 @@ export async function stopPair(pair: PairLifecycle): Promise<void> {
 			failed = true;
 		}
 	}
-	for (const mapping of mappings) {
-		if (
-			!canInspectMappings ||
-			ports.value.includes(mapping.target) ||
-			reservedPorts.has(mapping.port)
-		)
-			continue;
-		try {
-			await changeServe(system.run, mapping, 'release');
-		} catch {
-			failed = true;
-		}
-	}
-	if (failed) throw new Error('Pair stop was incomplete. Inspect status before retrying.');
+	return failed ? 1 : 0;
 }

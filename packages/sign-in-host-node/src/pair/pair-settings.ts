@@ -104,10 +104,14 @@ export function resolvePairSettings(props: {
 	const { input, home, machineName } = props;
 	return {
 		...input,
-		root: resolve(input.root ?? join(home, '.switchboard-pair', input.name)),
+		root: resolvePairRoot(input, home),
 		nodeBinary: input.nodeBinary ?? props.nodeBinary,
 		machineName,
 	};
+}
+
+export function resolvePairRoot(input: Pick<PairInput, 'root' | 'name'>, home: string): string {
+	return resolve(input.root ?? join(home, '.switchboard-pair', input.name));
 }
 
 export function mintPairIds(name: string): PairIds {

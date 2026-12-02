@@ -5,7 +5,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { readTailnetName, runPairCommand } from '#sign-in-host-node/pair/pair-commands';
+import { runPairCommand } from '#sign-in-host-node/pair/pair-commands';
 import {
 	assertCompletedSecrets,
 	createPairFileStore,
@@ -15,12 +15,8 @@ import {
 } from '#sign-in-host-node/pair/pair-files';
 import { checkPairHealth, probeWebSocketUpgrade } from '#sign-in-host-node/pair/pair-health';
 import { createLaunchAgents, pairServices } from '#sign-in-host-node/pair/pair-launch-agents';
-import {
-	runForegroundPair,
-	startBackgroundPair,
-	stopPair,
-	type PairLifecycle,
-} from '#sign-in-host-node/pair/pair-lifecycle';
+import { stopPair, type PairLifecycle } from '#sign-in-host-node/pair/pair-lifecycle';
+import { resolveLocalPairSettings } from '#sign-in-host-node/pair/pair-local-settings';
 import {
 	listenerPids,
 	socketExists,
@@ -34,8 +30,8 @@ import {
 	pairPortSchema,
 	PairRefusal,
 	parsePairInput,
-	resolvePairSettings,
 } from '#sign-in-host-node/pair/pair-settings';
+import { runPairStart } from '#sign-in-host-node/pair/pair-start-command';
 
 const usage = `Usage: switchboard-pair <init|start|stop|status|health> [--config pair.jsonc]
   init [--rewrite]
@@ -137,29 +133,27 @@ async function runHealth(
 }
 
 async function runStart(pair: PairLifecycle, foreground: boolean, noServe: boolean): Promise<void> {
-	const controller = new AbortController();
-	const onSignal = (): void => controller.abort();
-	process.on('SIGINT', onSignal);
-	process.on('SIGTERM', onSignal);
-	try {
-		if (foreground) {
-			await runForegroundPair(pair, {
-				noServe,
-				signal: controller.signal,
-				onReady: (): void => {
-					process.stdout.write('Pair ready in foreground.\n');
-				},
-			});
-		} else {
-			await startBackgroundPair(pair, { noServe, signal: controller.signal });
-			process.stdout.write('Pair ready.\n');
-		}
-	} catch (error) {
-		if (!(controller.signal.aborted && error instanceof Error && error.name === 'AbortError'))
-			throw error;
-	} finally {
-		process.off('SIGINT', onSignal);
-		process.off('SIGTERM', onSignal);
+	const result = await runPairStart({
+		pair,
+		foreground,
+		noServe,
+		onReady(): void {
+			process.stdout.write(foreground ? 'Pair ready in foreground.\n' : 'Pair ready.\n');
+		},
+		watchSignals(onSignal): () => void {
+			const onInterrupt = (): void => onSignal('SIGINT');
+			const onTerminate = (): void => onSignal('SIGTERM');
+			process.on('SIGINT', onInterrupt);
+			process.on('SIGTERM', onTerminate);
+			return (): void => {
+				process.off('SIGINT', onInterrupt);
+				process.off('SIGTERM', onTerminate);
+			};
+		},
+	});
+	if (result.kind === 'interrupted') {
+		process.stderr.write('Pair startup was interrupted and rolled back.\n');
+		process.exitCode = result.exitCode;
 	}
 }
 
@@ -176,18 +170,19 @@ async function runLocalPair(args: ReturnType<typeof parsePairArgs>): Promise<voi
 		}),
 	);
 	const needsServe = command === 'start' && options['no-serve'] !== true;
-	const localMachine =
-		input.machineName === undefined || needsServe
-			? await readTailnetName(runPairCommand)
-			: input.machineName;
-	if (needsServe && input.machineName !== undefined && input.machineName !== localMachine)
-		throw new PairRefusal('machineName must match this Mac’s Tailscale DNS name for Serve.');
-	const settings = resolvePairSettings({
+	const mode = needsServe
+		? 'start-with-serve'
+		: command === 'stop' || command === 'status'
+			? 'stop-or-status'
+			: 'local';
+	const { settings, serveInspection } = await resolveLocalPairSettings({
 		input,
 		home,
 		nodeBinary: process.execPath,
-		machineName: localMachine,
+		mode,
+		run: runPairCommand,
 	});
+	const localMachine = settings.machineName;
 	if (command === 'init') {
 		await initializePair({
 			settings,
@@ -242,7 +237,12 @@ async function runLocalPair(args: ReturnType<typeof parsePairArgs>): Promise<voi
 		return;
 	}
 	if (command === 'stop') {
-		await stopPair(pair);
+		const exitCode = await stopPair(pair, serveInspection);
+		if (exitCode === 1) {
+			process.stderr.write('Pair stop was incomplete. Inspect status before retrying.\n');
+			process.exitCode = exitCode;
+			return;
+		}
 		process.stdout.write('Pair stopped.\n');
 		return;
 	}
@@ -254,13 +254,16 @@ async function runLocalPair(args: ReturnType<typeof parsePairArgs>): Promise<voi
 				pids: await listeners(service.port),
 			})),
 		),
-		readServeStatus(runPairCommand, mappings),
+		serveInspection === 'inspect'
+			? readServeStatus(runPairCommand, mappings).catch(() => null)
+			: Promise.resolve(null),
 		readPin(),
 	]);
 	const rpId = pin?.trim() ?? null;
 	const { configHashes } = initialized;
+	const httpsStatus = https ?? mappings.map(({ port }) => ({ kind: 'unavailable' as const, port }));
 	printResult(
-		{ jobs, listeners: tcp, https, rpId, configHashes },
+		{ jobs, listeners: tcp, https: httpsStatus, rpId, configHashes },
 		[
 			...jobs.map((job) =>
 				job.kind === 'loaded'
@@ -270,7 +273,7 @@ async function runLocalPair(args: ReturnType<typeof parsePairArgs>): Promise<voi
 			...tcp.map(
 				({ port, pids }) => `TCP ${port}: ${pids.length > 0 ? pids.join(', ') : 'no listener'}`,
 			),
-			...https.map(
+			...httpsStatus.map(
 				(status) =>
 					`HTTPS ${status.port}: ${status.kind}${status.kind === 'own' ? ` → ${status.target}` : ''}`,
 			),
@@ -280,6 +283,7 @@ async function runLocalPair(args: ReturnType<typeof parsePairArgs>): Promise<voi
 		],
 		options.json === true,
 	);
+	if (https === null) process.exitCode = 1;
 }
 
 async function runPairCli(args: string[]): Promise<void> {

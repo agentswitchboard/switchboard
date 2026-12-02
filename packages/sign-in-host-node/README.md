@@ -36,6 +36,8 @@ Copy the [pair example](examples/pair.jsonc) to a private working directory. Fil
 
 Each local verb defaults to `pair.jsonc` in the current directory. Repeating `init` leaves the files as they are. Stop the pair before editing its settings, then use `init --rewrite` to update derived configs while preserving IDs and secrets. `start` uses two LaunchAgents and tailscale serve. `start --foreground` keeps both child processes attached and stops them on Ctrl-C or SIGTERM. Add `--no-serve` for loopback-only startup. `stop` leaves the pair's files in place.
 
+To change `centralBinary` or `nodeBinary`, stop the pair using the old settings. Delete its two plists, `~/Library/LaunchAgents/dev.switchboard.pair.<name>.central.plist` and `~/Library/LaunchAgents/dev.switchboard.pair.<name>.signin.plist`. Update the binary paths and run `start` to recreate the plists.
+
 `status --json` reports the jobs, listener PIDs, HTTPS mappings, RP ID pin and config digests. `health --json` reports each HTTPS probe and the local pin comparison. To check another Mac, use `health --machine <full DNS name>` with `--https-sign-in` and `--https-central` if it uses custom ports. Remote health probes the public routes with a synthetic organization UUID and omits the local pin check.
 
 The [Sign-in settings](examples/sign-in-host-node.jsonc), [secrets example](examples/sign-in-host-node.secrets.example.json), [Central settings](examples/central-serve.jsonc), and [LaunchAgent templates](examples/launchd/) show the generated configuration boundaries.

@@ -50,34 +50,49 @@ export interface PairChild {
 	readonly stop: () => Promise<void>;
 }
 
+type ChildExit =
+	| { readonly kind: 'exit'; readonly code: number | null; readonly signal: NodeJS.Signals | null }
+	| { readonly kind: 'error' };
+
 export function startPairChild(service: PairService): PairChild {
 	const child = spawn(service.program, service.args, {
 		cwd: service.workingDirectory,
 		stdio: 'inherit',
+		detached: true,
 	});
 	let ended = false;
-	const finished = new Promise<void>((resolve) => {
-		const markExited = (): void => {
+	const exit = new Promise<ChildExit>((resolve) => {
+		const markExited = (outcome: ChildExit): void => {
 			ended = true;
-			resolve();
+			resolve(outcome);
 		};
-		child.once('error', markExited);
-		child.once('exit', markExited);
+		child.once('error', () => markExited({ kind: 'error' }));
+		child.once('exit', (code, signal) => markExited({ kind: 'exit', code, signal }));
 	});
 	return {
 		pid: child.pid,
-		finished,
+		finished: exit.then(() => undefined),
 		exited: () => ended,
 		async stop(): Promise<void> {
-			if (ended || child.pid === undefined) return;
-			child.kill('SIGTERM');
-			const timeout = setTimeout(() => {
-				if (!ended) child.kill('SIGKILL');
-			}, 5000);
+			if (!ended && child.pid !== undefined) child.kill('SIGTERM');
+			const deadline = Promise.withResolvers<'timed-out'>();
+			const timer = setTimeout(() => deadline.resolve('timed-out'), 15_000);
 			try {
-				await finished;
+				const result = await Promise.race([exit, deadline.promise]);
+				if (result === 'timed-out') {
+					child.kill('SIGKILL');
+					throw new Error(
+						`${service.label} did not exit within 15 seconds of SIGTERM. Sent SIGKILL.`,
+					);
+				}
+				if (result.kind === 'error')
+					throw new Error(`${service.label} could not be started or signaled.`);
+				if (result.code !== 0)
+					throw new Error(
+						`${service.label} exited with ${result.signal ?? `code ${result.code}`}.`,
+					);
 			} finally {
-				clearTimeout(timeout);
+				clearTimeout(timer);
 			}
 		},
 	};

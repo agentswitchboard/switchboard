@@ -1,6 +1,14 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import { expect, it } from 'vitest';
 
 import type { RunPairCommand } from '#sign-in-host-node/pair/pair-commands';
+import {
+	createPairFileStore,
+	initializePair,
+	readInitializedPair,
+} from '#sign-in-host-node/pair/pair-files';
 import {
 	createLaunchAgents,
 	pairServices,
@@ -11,8 +19,10 @@ import {
 	stopPair,
 	type PairLifecycle,
 } from '#sign-in-host-node/pair/pair-lifecycle';
+import { resolveLocalPairSettings } from '#sign-in-host-node/pair/pair-local-settings';
 import { pairMappings } from '#sign-in-host-node/pair/pair-serve';
-import type { PairSettings } from '#sign-in-host-node/pair/pair-settings';
+import { parsePairInput, type PairSettings } from '#sign-in-host-node/pair/pair-settings';
+import { runPairStart } from '#sign-in-host-node/pair/pair-start-command';
 
 const settings: PairSettings = {
 	name: 'lab',
@@ -38,10 +48,13 @@ function fakeSystem(
 		readonly mapping?: { readonly port: number; readonly target: string };
 		readonly foreignAgent?: boolean;
 		readonly failClaim?: number;
+		readonly failRelease?: number;
+		readonly pairSettings?: PairSettings;
 	} = {},
 ): { readonly pair: PairLifecycle; readonly mutations: readonly string[][] } {
 	const home = '/Users/test';
-	const services = pairServices(settings, '/switchboard/dist/sign-in-host-node.js');
+	const pairSettings = options.pairSettings ?? settings;
+	const services = pairServices(pairSettings, '/switchboard/dist/sign-in-host-node.js');
 	const running = new Map<string, number>();
 	const mutations: string[][] = [];
 	const serve = new Map<number, string>();
@@ -50,7 +63,7 @@ function fakeSystem(
 
 	const run: PairLifecycle['system']['run'] = (program, args) => {
 		const [command, target, option, proxy] = args;
-		if (program === '/bin/codex-router') return answer(options.badCentral === true ? 1 : 0);
+		if (program === pairSettings.centralBinary) return answer(options.badCentral === true ? 1 : 0);
 		if (program === '/bin/launchctl') {
 			const service = services.find(
 				({ label }) =>
@@ -97,7 +110,7 @@ function fakeSystem(
 						TCP: Object.fromEntries([...serve.keys()].map((port) => [port, { HTTPS: true }])),
 						Web: Object.fromEntries(
 							[...serve].map(([port, destination]) => [
-								`${settings.machineName}:${port}`,
+								`${pairSettings.machineName}:${port}`,
 								{ Handlers: { '/': { Proxy: destination } } },
 							]),
 						),
@@ -105,6 +118,7 @@ function fakeSystem(
 				);
 			mutations.push([...args]);
 			if (target === '--bg' && option === `--https=${options.failClaim}`) return answer(1);
+			if (option === 'off' && target === `--https=${options.failRelease}`) return answer(1);
 			if (target === '--bg' && proxy !== undefined) serve.set(Number(option?.split('=')[1]), proxy);
 			if (option === 'off') serve.delete(Number(target?.split('=')[1]));
 			return answer(0);
@@ -116,7 +130,7 @@ function fakeSystem(
 		mutations,
 		pair: {
 			services,
-			mappings: pairMappings(settings),
+			mappings: pairMappings(pairSettings),
 			socket: '/tmp/lab/central/signin.sock',
 			system: {
 				run,
@@ -161,12 +175,115 @@ it('writes only its two LaunchAgent and Serve commands, with idempotent repeats'
 			'/Users/test/Library/LaunchAgents/dev.switchboard.pair.lab.signin.plist',
 		],
 		['serve', '--bg', '--https=8443', 'http://127.0.0.1:9300'],
-		['bootout', 'gui/501/dev.switchboard.pair.lab.signin'],
-		['bootout', 'gui/501/dev.switchboard.pair.lab.central'],
 		['serve', '--https=443', 'off'],
 		['serve', '--https=8443', 'off'],
+		['bootout', 'gui/501/dev.switchboard.pair.lab.signin'],
+		['bootout', 'gui/501/dev.switchboard.pair.lab.central'],
 	]);
 });
+
+const pairBootouts = [
+	['bootout', 'gui/501/dev.switchboard.pair.lab.signin'],
+	['bootout', 'gui/501/dev.switchboard.pair.lab.central'],
+];
+
+it('stops both agents and returns 1 when Tailscale discovery fails and the initialized pair supplies its name', async (): Promise<void> => {
+	const home = await mkdtemp('/tmp/del08-offline-');
+	try {
+		const initialized = { ...settings, root: join(home, 'pair') };
+		await initializePair({
+			settings: initialized,
+			rewrite: false,
+			files: createPairFileStore(home),
+		});
+		const { machineName, ...input } = initialized;
+		const { pair, mutations } = fakeSystem({ pairSettings: initialized });
+		await startBackgroundPair(pair, start);
+		const beforeStop = mutations.length;
+		const tailscaleCommands: (readonly string[])[] = [];
+		const offline: RunPairCommand = (program, args) => {
+			if (program !== 'tailscale') return pair.system.run(program, args);
+			tailscaleCommands.push(args);
+			return answer(1);
+		};
+
+		const local = await resolveLocalPairSettings({
+			input: parsePairInput(JSON.stringify(input)),
+			home,
+			nodeBinary: initialized.nodeBinary,
+			mode: 'stop-or-status',
+			run: offline,
+		});
+		expect(local.settings.machineName).toBe(machineName);
+		await readInitializedPair(local.settings, home);
+		expect(
+			await stopPair({ ...pair, system: { ...pair.system, run: offline } }, local.serveInspection),
+		).toBe(1);
+		expect(tailscaleCommands).toEqual([['status', '--json']]);
+		expect(mutations.slice(beforeStop)).toEqual(pairBootouts);
+	} finally {
+		await rm(home, { recursive: true, force: true });
+	}
+});
+
+it('continues to boot out the agents after a Serve release fails', async (): Promise<void> => {
+	const { pair, mutations } = fakeSystem({ failRelease: 443 });
+	await startBackgroundPair(pair, start);
+	const beforeStop = mutations.length;
+	expect(await stopPair(pair)).toBe(1);
+	expect(mutations.slice(beforeStop)).toEqual([
+		['serve', '--https=443', 'off'],
+		['serve', '--https=8443', 'off'],
+		...pairBootouts,
+	]);
+});
+
+it.each([
+	['SIGINT', 130],
+	['SIGTERM', 143],
+] as const)(
+	'rolls back an interrupted background start on %s and returns %i',
+	async (signal, exitCode): Promise<void> => {
+		const { pair, mutations } = fakeSystem();
+		const interrupts: { notify?: (observed: typeof signal) => void } = {};
+		const ready: string[] = [];
+		const result = await runPairStart({
+			pair: {
+				...pair,
+				system: {
+					...pair.system,
+					wait({ signal: abort }): Promise<void> {
+						interrupts.notify?.(signal);
+						abort.throwIfAborted();
+						return Promise.reject(new Error('Expected an interrupt'));
+					},
+				},
+			},
+			foreground: false,
+			noServe: true,
+			onReady: () => {
+				ready.push('ready');
+			},
+			watchSignals(onSignal): () => void {
+				interrupts.notify = onSignal;
+				return (): void => {
+					delete interrupts.notify;
+				};
+			},
+		});
+		expect(result).toEqual({ kind: 'interrupted', exitCode });
+		expect(ready).toEqual([]);
+		expect(interrupts.notify).toBeUndefined();
+		expect(mutations).toEqual([
+			[
+				'bootstrap',
+				'gui/501',
+				'/Users/test/Library/LaunchAgents/dev.switchboard.pair.lab.central.plist',
+			],
+			['bootout', 'gui/501/dev.switchboard.pair.lab.central'],
+		]);
+	},
+);
 
 it('refuses a foreign HTTPS mapping on either port before starting or mapping either service', async (): Promise<void> => {
 	const { pair, mutations } = fakeSystem({

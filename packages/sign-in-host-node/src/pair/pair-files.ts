@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 import {
 	derivePairConfigs,
+	machineNameSchema,
 	mintPairIds,
 	pairIdsSchema,
 	pairPaths,
@@ -36,8 +37,14 @@ async function statIfPresent(path: string): Promise<Stats | null> {
 
 async function prospectiveRealPath(path: string): Promise<string> {
 	const entry = await statIfPresent(path);
-	if (entry !== null) return realpath(path);
-	return join(await prospectiveRealPath(dirname(path)), basename(path));
+	if (entry === null) return join(await prospectiveRealPath(dirname(path)), basename(path));
+	try {
+		return await realpath(path);
+	} catch (error) {
+		if (entry.isSymbolicLink() && hasFileError(error, 'ENOENT'))
+			throw new PairRefusal(`Pair path uses a dangling symlink: ${path}.`);
+		throw error;
+	}
 }
 
 function containsPath(parent: string, path: string): boolean {
@@ -147,12 +154,12 @@ export async function initializePair(props: {
 }): Promise<void> {
 	const { settings, rewrite, files } = props;
 	const paths = pairPaths(settings.root);
+	const proposedIds = mintPairIds(settings.name);
+	const proposedConfig = derivePairConfigs(settings, proposedIds);
 	const root = await files.enterRoot(settings);
 	const ids =
-		root === 'created'
-			? mintPairIds(settings.name)
-			: checkPairIds(await files.read(paths.ids), settings.name);
-	const config = derivePairConfigs(settings, ids);
+		root === 'created' ? proposedIds : checkPairIds(await files.read(paths.ids), settings.name);
+	const config = root === 'created' ? proposedConfig : derivePairConfigs(settings, ids);
 	if (root === 'created') await files.write(paths.ids, jsonFile(ids));
 	const priorCentral = await files.read(paths.centralConfig);
 	const priorSignIn = await files.read(paths.signInConfig);
@@ -249,6 +256,25 @@ export interface InitializedPair {
 	readonly ids: PairIds;
 	readonly paths: PairPaths;
 	readonly configHashes: { readonly central: string; readonly signIn: string };
+}
+
+const initializedIssuerSchema = z.looseObject({
+	signIn: z.looseObject({ issuer: z.url({ protocol: /^https$/u }) }),
+});
+
+export async function readInitializedMachineName(root: string, home: string): Promise<string> {
+	const paths = pairPaths(root);
+	await assertSafePairRoot(home, root);
+	await assertPrivateDirectory(root);
+	await assertPrivateDirectory(paths.configDirectory);
+	const contents = await readPrivatePairFile(paths.centralConfig);
+	if (contents === null) throw new PairRefusal('Run init to generate both service configs.');
+	const config = initializedIssuerSchema.safeParse(parsePairJson(contents));
+	if (config.success) {
+		const machine = machineNameSchema.safeParse(new URL(config.data.signIn.issuer).hostname);
+		if (machine.success) return machine.data;
+	}
+	throw new PairRefusal('Expected the initialized Central configuration to name an HTTPS issuer.');
 }
 
 export async function readInitializedPair(

@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 
 import { expect, it } from 'vitest';
 
-import { startPairProcess } from '#sign-in-host-node/test-fixtures/sign-in-pair-process';
+import { startPairProcessGroup } from '#sign-in-host-node/test-fixtures/sign-in-pair-process';
 
 const executable = fileURLToPath(new URL('../../dist/cli/switchboard-pair.js', import.meta.url));
 const execFile = promisify(execFileCallback);
@@ -49,6 +49,18 @@ async function reservePorts(): Promise<readonly number[]> {
 	}
 }
 
+async function listenerProcessGroup(port: number): Promise<string> {
+	const { stdout } = await execFile('/usr/sbin/lsof', [
+		'-nP',
+		`-iTCP:${port}`,
+		'-sTCP:LISTEN',
+		'-Fp',
+	]);
+	const pid = /^p(\d+)$/mu.exec(stdout)?.[1];
+	if (pid === undefined) throw new Error(`No listener on port ${port}.`);
+	return (await execFile('/bin/ps', ['-o', 'pgid=', '-p', pid])).stdout.trim();
+}
+
 it('refuses writing a pair root reached through a symlink to a protected Router folder', async (): Promise<void> => {
 	const temp = await mkdtemp('/tmp/sbp-');
 	try {
@@ -80,7 +92,7 @@ it('refuses writing a pair root reached through a symlink to a protected Router 
 });
 
 it.skipIf(centralBinary === undefined || process.platform !== 'darwin')(
-	'starts real Central and Sign-in in the foreground, applies the proxy rule, and disconnects on SIGTERM',
+	'starts real Central and Sign-in, applies the proxy rule, and closes both cleanly after process-group SIGINT',
 	async (): Promise<void> => {
 		if (centralBinary === undefined) throw new Error('Expected SIGN_IN_PAIR_CENTRAL_BIN.');
 		await access(centralBinary, constants.X_OK);
@@ -90,7 +102,7 @@ it.skipIf(centralBinary === undefined || process.platform !== 'darwin')(
 		const [signIn, central] = await reservePorts();
 		if (signIn === undefined || central === undefined)
 			throw new Error('Expected two assigned ports.');
-		let runner: ReturnType<typeof startPairProcess> | undefined;
+		let runner: ReturnType<typeof startPairProcessGroup> | undefined;
 		try {
 			await writeFile(
 				config,
@@ -128,8 +140,16 @@ it.skipIf(centralBinary === undefined || process.platform !== 'darwin')(
 					github: { clientSecret: 'fixture-github-secret' },
 				}),
 			);
-			runner = startPairProcess(process.execPath, launch);
+			runner = startPairProcessGroup(process.execPath, launch);
 			await runner.waitForLine('Pair ready in foreground.');
+			const [centralGroup, signInGroup] = await Promise.all([
+				listenerProcessGroup(central),
+				listenerProcessGroup(signIn),
+			]);
+			expect(runner.pid).toBeDefined();
+			expect(centralGroup).toMatch(/^\d+$/u);
+			expect(signInGroup).toMatch(/^\d+$/u);
+			expect(new Set([centralGroup, signInGroup, String(runner.pid)]).size).toBe(3);
 			expect((await stat(join(root, 'central/signin.sock'))).isSocket()).toBe(true);
 			const link = `http://127.0.0.1:${central}/v1/organizations/11111111-1111-7111-8111-111111111111/link`;
 			const jwks = `http://127.0.0.1:${signIn}/api/auth/jwks`;
@@ -142,7 +162,10 @@ it.skipIf(centralBinary === undefined || process.platform !== 'darwin')(
 			expect(await forwarded.json()).toMatchObject({
 				keys: [expect.objectContaining({ kty: 'OKP' })],
 			});
-			expect(await runner.stop('SIGTERM')).toEqual({ code: 0, signal: null });
+			// The pair exits 0 only after observing exit 0 from each child.
+			expect(await runner.stop('SIGINT')).toEqual({ code: 0, signal: null });
+			expect(runner.stderrLines.some((line) => line.includes('listener-stopped'))).toBe(true);
+			expect(runner.stdoutLines.some((line) => line.startsWith('central stopped'))).toBe(true);
 			runner = undefined;
 			await expect(fetch(link)).rejects.toThrow();
 			await expect(fetch(jwks)).rejects.toThrow();
@@ -154,5 +177,5 @@ it.skipIf(centralBinary === undefined || process.platform !== 'darwin')(
 			}
 		}
 	},
-	30_000,
+	50_000,
 );
