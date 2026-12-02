@@ -2,7 +2,13 @@ import { authJourneyFiles } from '../../packages/sign-in-test-support/src/test-f
 import { signInVerificationBaseline } from '../../verification/target-baseline';
 import type { TestSelection } from './verification-decisions';
 
-export const flowIds = ['passkey-sign-in', 'organizations', 'cli-sign-in', 'agents'] as const;
+export const flowIds = [
+	'passkey-sign-in',
+	'organizations',
+	'cli-sign-in',
+	'agents',
+	'machine-login',
+] as const;
 export type FlowId = (typeof flowIds)[number];
 const source = 'packages/sign-in-test-support/src/';
 const hostFile = (name: string): string => `${source}${name}.host.e2e.test.ts`;
@@ -29,7 +35,7 @@ export interface Flow {
 	readonly id: FlowId;
 	readonly behavior: string;
 	readonly adoptedSource: string;
-	readonly minimumCommit: typeof signInVerificationBaseline;
+	readonly minimumCommit: string;
 	readonly selections: (host: JourneyHost) => readonly TestSelection[];
 }
 export const flows: readonly Flow[] = [
@@ -128,6 +134,42 @@ export const flows: readonly Flow[] = [
 					'agent: delivered owner CLI registers, links, removes one workspace and retires without printing a credential',
 					'agent: a real O2 W3 token dispatches exactly once under W3 credentials and never at W1 or W2',
 				],
+			},
+		],
+	},
+	{
+		id: 'machine-login',
+		minimumCommit: '1162c9df0ef475eb97287ab4d5071b320734127a',
+		behavior:
+			'Device login exercises browser step-up and denial. HTTP refresh cases and stateful Hegel sequences exercise rotation, replay, faults and revocation on workerd with D1 and Node with SQLite.',
+		adoptedSource:
+			'docs/specs/2026-12-02-machine-refresh-resilience.md; packages/sign-in-core/src/machine-login/machine-login-contracts.ts',
+		selections: () => [
+			{
+				files: [hostFile('machine-device-login')],
+				requiredNames: [
+					'matches device-login replay fixtures while approving one machine ID and releasing one redemption',
+				],
+			},
+			{
+				files: [hostFile('machine-refresh-resilience')],
+				requiredNames: [
+					'V1 tolerates Central two seconds ahead during device redemption and rotation',
+					'V2 preserves the active token on clock, signing and atomic write failures',
+					'V2 preserves the active token when the enrollment classification read fails',
+					'V3 returns the committed successor and signs a fresh JWT after the Router’s 30-second timeout',
+					'V4 converges two overlapping refreshes onto one active successor',
+					'V5a wipes the family when the predecessor is reused after five minutes',
+					'V5b wipes the family when a predecessor is replayed after its successor was spent',
+					'V5c honors Central’s enrollmentNotActive refusal for active and replayed credentials',
+					'V5c honors Central’s superseded refusal for active and replayed credentials',
+					'V5c honors Central’s idleExpired refusal for active and replayed credentials',
+					'V6 issues hour-long machine tokens and retains the person and agent lifetimes',
+				],
+			},
+			{
+				files: [hostFile('machine-refresh-resilience.hegel')],
+				requiredNames: ['preserves machine refresh resilience across generated lifecycles'],
 			},
 		],
 	},

@@ -1,0 +1,603 @@
+import { createHash } from 'node:crypto';
+
+import {
+	epochMillisecondsSchema,
+	oauthClient,
+	oauthRefreshToken,
+	signInSchema,
+	uuid7Schema,
+} from '@agent-collaboration/sign-in-core';
+import {
+	decideDeviceLoginSchema,
+	decideMachineTokenSchema,
+	machineTokenClaimsSchema,
+	machineTokenResponseSchema,
+} from '@agent-collaboration/sign-in-core/better-auth';
+import * as hegel from '@hegeldev/hegel';
+import * as generators from '@hegeldev/hegel/generators';
+import { and, eq, sql } from 'drizzle-orm';
+import { decodeJwt, jwtVerify } from 'jose';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+
+import { boundShrinking, fuzzSettings } from '#sign-in-test-support/fuzz/fuzz-settings';
+import {
+	classifyMachineRefresh,
+	recordMachineRefreshRefusal,
+	recordMachineRefreshRotation,
+	type CentralRevocation,
+	type MachineRefreshAttempt,
+	type MachineRefreshOutcome,
+	type MachineRefreshStateModel,
+	type RetiredMachineRefreshToken,
+} from '#sign-in-test-support/fuzz/machine-refresh-state-model';
+import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
+import {
+	controlledSignInClock,
+	controlledSignInIds,
+} from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
+import { createObservedProofJwks } from '#sign-in-test-support/test-fixtures/jwks-fetch-observation';
+import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+
+useControlledSignInClock();
+
+const routerClientId = uuid7Schema.parse('019a3dce-2000-7000-8000-0000000000f1');
+const machineAudience = 'https://central.example.invalid/machine';
+const tokenPath = '/api/auth/oauth2/token';
+const initialNowSec = Math.floor(controlledSignInClock.now() / 1000);
+const healthyGrant: MachineRefreshAttempt = {
+	skewSec: 0,
+	lifetimeSec: 3600,
+	faultKind: { kind: 'none' },
+};
+const revocationReasons: readonly CentralRevocation[] = [
+	'enrollmentNotActive',
+	'superseded',
+	'idleExpired',
+];
+const unknownToken = 'fixture-only-unissued-refresh-token';
+
+type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
+type RefreshRow = typeof oauthRefreshToken.$inferSelect;
+
+interface SequenceState {
+	model: MachineRefreshStateModel;
+	readonly userId: string;
+	signingKeyId: string;
+}
+
+interface VerifiedTokens {
+	readonly refreshToken: string;
+	readonly signingKeyId: string;
+	readonly userId: string;
+}
+
+let harness: Harness;
+let organizationId: string;
+let ownerCookie: string;
+let nowSec = initialNowSec;
+let centralGrant = healthyGrant;
+let refreshBarrier: (() => Promise<void>) | undefined;
+const machinesByEnrollment = new Map<string, string>();
+const centralRefusals: CentralRevocation[] = [];
+
+async function decideAtCentral(request: Request): Promise<Response> {
+	const input: unknown = await request.json();
+	if (new URL(request.url).pathname === '/internal/device-login-decisions') {
+		const approval = decideDeviceLoginSchema.parse(input);
+		expect(approval.organizationId).toBe(organizationId);
+		const enrollmentId = controlledSignInIds.nextId();
+		machinesByEnrollment.set(enrollmentId, approval.machineId);
+		return Response.json({
+			result: 'approved',
+			enrollmentId,
+			label: approval.label,
+			allowedWorkspaces: approval.allowedWorkspaces,
+		});
+	}
+	const {
+		clientId,
+		enrollmentId,
+		organizationId: decidedOrganization,
+	} = decideMachineTokenSchema.parse(input);
+	const machineId = machinesByEnrollment.get(enrollmentId);
+	if (
+		clientId !== enrollmentId ||
+		decidedOrganization !== organizationId ||
+		machineId === undefined
+	)
+		throw new Error('Unexpected machine decision subject');
+	const { skewSec, lifetimeSec, faultKind } = centralGrant;
+	await refreshBarrier?.();
+	if (faultKind.kind === 'unavailable') return new Response(null, { status: 503 });
+	if (faultKind.kind === 'revoked') {
+		centralRefusals.push(faultKind.reason);
+		return Response.json({ result: 'refuse', reason: { kind: faultKind.reason } });
+	}
+	const decidedAt = nowSec + skewSec;
+	return Response.json({
+		result: 'grant',
+		machineId,
+		enrollmentId,
+		decidedAt,
+		grantExpiresAt: decidedAt + lifetimeSec,
+	});
+}
+
+beforeAll(async () => {
+	harness = await startLocalAuthHarness({
+		turnstileSecret: 'published-test',
+		authenticatorClock: { now: () => epochMillisecondsSchema.parse(nowSec * 1000) },
+		machineLogin: { routerClientId, machineAudience },
+		machineDecisions: decideAtCentral,
+	});
+	harness.centralProvisioning.replyWith('provisioned');
+	harness.centralProvisioning.replyToPushesWith('acknowledge');
+	organizationId = z
+		.object({ organization_id: z.uuidv7() })
+		.parse(decodeJwt(await harness.ownerToken())).organization_id;
+	ownerCookie = harness.cookie();
+	await harness.settleDeferredWork();
+});
+
+afterAll(async () => {
+	await harness?.close();
+});
+
+async function setClock(seconds: number): Promise<void> {
+	const milliseconds = seconds * 1000;
+	const response = await harness.auth('/__auth-proof/set-clock', {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ milliseconds }),
+	});
+	expect(response.status, 'controlled host clock').toBe(200);
+	vi.setSystemTime(milliseconds);
+	nowSec = seconds;
+}
+
+function publicForm(fields: Readonly<Record<string, string>>): RequestInit {
+	return {
+		method: 'POST',
+		headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: '' },
+		body: new URLSearchParams(fields),
+	};
+}
+
+async function verifiedTokens(
+	response: Response,
+	expected: Pick<MachineRefreshStateModel, 'enrollmentId' | 'machineId' | 'nowSec'> & {
+		readonly ttlSec: number;
+	},
+): Promise<VerifiedTokens> {
+	const error = response.ok
+		? undefined
+		: z.object({ error: z.string() }).safeParse(await response.clone().json());
+	expect(response.status, error?.data?.error ?? 'machine token response').toBe(200);
+	expect(response.headers.get('cache-control')).toBe('no-store');
+	const tokens = machineTokenResponseSchema.strict().parse(await response.json());
+	const currentDate = vi.getMockedSystemTime();
+	if (currentDate === null) throw new Error('JWT verification needs the controlled clock');
+	const verified = await jwtVerify(
+		tokens.access_token,
+		createObservedProofJwks(new URL('/api/auth/jwks', harness.issuer)),
+		{ issuer: harness.issuer, audience: machineAudience, algorithms: ['EdDSA'], currentDate },
+	);
+	expect(verified.protectedHeader.typ).toBe('at+jwt');
+	const claims = machineTokenClaimsSchema.parse(verified.payload);
+	expect(claims.principal).toEqual({
+		kind: 'machine',
+		enrollment_id: expected.enrollmentId,
+		machine_id: expected.machineId,
+	});
+	expect(tokens.machine_client_id).toBe(expected.enrollmentId);
+	expect(claims.organization_id).toBe(organizationId);
+	expect(claims.iat).toBe(expected.nowSec);
+	const ttl = claims.exp - claims.iat;
+	expect(ttl).toBeGreaterThanOrEqual(1);
+	expect(ttl).toBeLessThanOrEqual(3600);
+	expect(ttl).toBe(expected.ttlSec);
+	expect(tokens.expires_in).toBe(ttl);
+	expect(tokens.expires_at).toBe(claims.exp);
+	return {
+		refreshToken: tokens.refresh_token,
+		signingKeyId: z.string().parse(verified.protectedHeader.kid),
+		userId: claims.sub,
+	};
+}
+
+async function enrollMachine(): Promise<SequenceState> {
+	const machineId = controlledSignInIds.nextId();
+	const started = await harness.authAsBrowser(
+		machineId,
+		'/api/auth/device/code',
+		publicForm({
+			client_id: routerClientId,
+			machine_id: machineId,
+			machine_label: 'Machine refresh sequence',
+			organization_id: organizationId,
+		}),
+	);
+	expect(started.status, 'start device code').toBe(200);
+	const device = z
+		.object({ device_code: z.string(), user_code: z.string() })
+		.parse(await started.json());
+	const reviewed = await harness.authAsBrowser(
+		machineId,
+		`/device?user_code=${encodeURIComponent(device.user_code)}`,
+		{ headers: { cookie: ownerCookie } },
+	);
+	expect(reviewed.status, 'review device code').toBe(200);
+	expect(await reviewed.text()).toContain('&quot;kind&quot;:&quot;review&quot;');
+	const approved = await harness.authAsBrowser(machineId, '/api/auth/machine-login/approve', {
+		method: 'POST',
+		headers: { 'content-type': 'application/json', origin: harness.issuer, cookie: ownerCookie },
+		body: JSON.stringify({ userCode: device.user_code, allowedWorkspaces: [] }),
+	});
+	expect(approved.status, 'approve device code').toBe(200);
+	const { enrollmentId } = z.object({ enrollmentId: uuid7Schema }).parse(await approved.json());
+	const response = await harness.authAsBrowser(
+		machineId,
+		tokenPath,
+		publicForm({
+			grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+			client_id: routerClientId,
+			device_code: device.device_code,
+		}),
+	);
+	const tokens = await verifiedTokens(response, { enrollmentId, machineId, nowSec, ttlSec: 3600 });
+	return {
+		model: {
+			enrollmentId,
+			machineId,
+			nowSec,
+			activeToken: tokens.refreshToken,
+			retiredTokens: [],
+			clientDisabled: false,
+			familyWiped: false,
+		},
+		userId: tokens.userId,
+		signingKeyId: tokens.signingKeyId,
+	};
+}
+
+function refresh(model: MachineRefreshStateModel, token: string): Promise<Response> {
+	return harness.authAsBrowser(
+		model.machineId,
+		tokenPath,
+		publicForm({
+			grant_type: 'refresh_token',
+			client_id: model.enrollmentId,
+			refresh_token: token,
+		}),
+	);
+}
+
+async function requireRefusal(
+	response: Response,
+	error: 'invalid_grant' | 'invalid_client',
+): Promise<void> {
+	expect(response.status, error).toBe(400);
+	expect(await response.json()).toEqual({ error });
+}
+
+function digest(token: string): string {
+	return createHash('sha256').update(token).digest('base64url');
+}
+
+function assertRetiredRow(rows: readonly RefreshRow[], retired: RetiredMachineRefreshToken): void {
+	const row = rows.find((candidate) => candidate.token === digest(retired.token));
+	expect(row?.revoked?.getTime(), 'predecessor revoked on commit').toBe(
+		retired.rotatedAtSec * 1000,
+	);
+	expect(row?.rotatedAt?.getTime(), 'predecessor rotated on commit').toBe(
+		retired.rotatedAtSec * 1000,
+	);
+	expect(row?.rotationReplayExpiresAt?.getTime(), '300-second replay window').toBe(
+		(retired.rotatedAtSec + 300) * 1000,
+	);
+	expect(Boolean(row?.rotationReplayResponse), 'committed replay envelope').toBe(true);
+}
+
+async function assertStoredFamily({ model, userId }: SequenceState): Promise<void> {
+	const rows = await harness.database
+		.select()
+		.from(oauthRefreshToken)
+		.where(
+			and(eq(oauthRefreshToken.clientId, model.enrollmentId), eq(oauthRefreshToken.userId, userId)),
+		);
+	const clients = await harness.database
+		.select({ disabled: oauthClient.disabled })
+		.from(oauthClient)
+		.where(eq(oauthClient.clientId, model.enrollmentId));
+	expect(clients).toEqual([{ disabled: model.clientDisabled }]);
+	if (model.familyWiped) {
+		expect(rows).toHaveLength(0);
+		return;
+	}
+	expect(rows).toHaveLength(model.retiredTokens.length + 1);
+	const active = rows.filter((row) => row.revoked === null);
+	expect(active).toHaveLength(1);
+	expect(
+		model.activeToken !== null && active[0]?.token === digest(model.activeToken),
+		'committed active credential matches model',
+	).toBe(true);
+	for (const retired of model.retiredTokens) assertRetiredRow(rows, retired);
+}
+
+async function withInjectedFault(
+	state: SequenceState,
+	token: string,
+	fault: MachineRefreshAttempt['faultKind'],
+): Promise<Response> {
+	switch (fault.kind) {
+		case 'classification':
+			await harness.database.run(sql`ALTER TABLE oauthClient RENAME TO oauthClient_hegel_hidden`);
+			try {
+				return await refresh(state.model, token);
+			} finally {
+				await harness.database.run(sql`ALTER TABLE oauthClient_hegel_hidden RENAME TO oauthClient`);
+			}
+		case 'commit':
+			await harness.database.run(sql`CREATE TRIGGER hegel_fail_machine_refresh_insert
+				BEFORE INSERT ON oauthRefreshToken
+				BEGIN SELECT RAISE(ABORT, 'forced successor insert failure'); END`);
+			try {
+				return await refresh(state.model, token);
+			} finally {
+				await harness.database.run(sql`DROP TRIGGER hegel_fail_machine_refresh_insert`);
+			}
+		case 'signing': {
+			const { jwks } = signInSchema;
+			const key = eq(jwks.id, state.signingKeyId);
+			const [original] = await harness.database
+				.select({ privateKey: jwks.privateKey })
+				.from(jwks)
+				.where(key);
+			if (original === undefined) throw new Error('Issued machine signing key is missing');
+			await harness.database.update(jwks).set({ privateKey: 'malformed-test-key' }).where(key);
+			try {
+				return await refresh(state.model, token);
+			} finally {
+				await harness.database.update(jwks).set(original).where(key);
+			}
+		}
+		case 'none':
+		case 'revoked':
+		case 'unavailable':
+			return refresh(state.model, token);
+	}
+	return fault satisfies never;
+}
+
+async function checkRefreshOutcome(
+	state: SequenceState,
+	token: string,
+	outcome: MachineRefreshOutcome,
+	response: Response,
+): Promise<void> {
+	switch (outcome.kind) {
+		case 'rotate':
+		case 'converge': {
+			const tokens = await verifiedTokens(response, { ...state.model, ttlSec: outcome.ttlSec });
+			expect(tokens.userId).toBe(state.userId);
+			state.signingKeyId = tokens.signingKeyId;
+			if (outcome.kind === 'converge') {
+				expect(
+					tokens.refreshToken === outcome.successorToken,
+					'replay returns the committed successor',
+				).toBe(true);
+			} else {
+				expect(tokens.refreshToken !== token, 'rotation changes the credential').toBe(true);
+				state.model = recordMachineRefreshRotation(state.model, token, tokens.refreshToken);
+			}
+			return;
+		}
+		case 'retry':
+			expect(response.status, 'machine refresh must remain retryable').toBe(503);
+			expect(response.headers.get('retry-after')).toBe('5');
+			expect(response.headers.get('cache-control')).toBe('no-store');
+			expect(await response.json()).toEqual({ error: 'temporarily_unavailable' });
+			return;
+		case 'unknown-token':
+		case 'disabled-client':
+			await requireRefusal(
+				response,
+				outcome.kind === 'disabled-client' ? 'invalid_client' : 'invalid_grant',
+			);
+			return;
+		case 'reuse':
+		case 'revoked': {
+			const previousActive = activeToken(state);
+			await requireRefusal(response, 'invalid_grant');
+			if (outcome.kind === 'revoked') {
+				// V5c projects a flat public OAuth error. Central supplies the specific reason.
+				expect(centralRefusals).toEqual([outcome.reason]);
+			}
+			state.model = recordMachineRefreshRefusal(
+				state.model,
+				outcome.kind === 'reuse' ? 'wipe' : outcome.wipeFamily ? 'disable-and-wipe' : 'disable',
+			);
+			await assertStoredFamily(state);
+			await runRefresh(state, previousActive, healthyGrant);
+		}
+	}
+}
+
+async function runRefresh(
+	state: SequenceState,
+	token: string,
+	attempt: MachineRefreshAttempt,
+): Promise<void> {
+	const outcome = classifyMachineRefresh(state.model, token, attempt);
+	centralGrant = attempt;
+	centralRefusals.length = 0;
+	try {
+		const response = await withInjectedFault(state, token, attempt.faultKind);
+		await checkRefreshOutcome(state, token, outcome, response);
+	} finally {
+		centralGrant = healthyGrant;
+	}
+}
+
+function activeToken(state: SequenceState): string {
+	if (state.model.activeToken === null) throw new Error('Sequence has no active machine token');
+	return state.model.activeToken;
+}
+
+function isLive(state: SequenceState): boolean {
+	return !state.model.clientDisabled && !state.model.familyWiped;
+}
+
+async function raceRefreshes(state: SequenceState): Promise<void> {
+	const predecessor = activeToken(state);
+	const release = Promise.withResolvers<void>();
+	let arrivals = 0;
+	refreshBarrier = async (): Promise<void> => {
+		arrivals += 1;
+		if (arrivals === 2) release.resolve();
+		await release.promise;
+	};
+	try {
+		// An early response releases its peer so a missed Central arrival fails explicitly.
+		const [left, right] = await Promise.all([
+			refresh(state.model, predecessor).finally(release.resolve),
+			refresh(state.model, predecessor).finally(release.resolve),
+		]);
+		expect(arrivals).toBe(2);
+		const winner = await verifiedTokens(left, { ...state.model, ttlSec: 3600 });
+		const peer = await verifiedTokens(right, { ...state.model, ttlSec: 3600 });
+		expect(winner.userId).toBe(state.userId);
+		expect(peer.userId).toBe(state.userId);
+		expect(winner.refreshToken !== predecessor, 'race rotates the credential').toBe(true);
+		expect(
+			peer.refreshToken === winner.refreshToken,
+			'both racers receive one committed successor',
+		).toBe(true);
+		state.model = recordMachineRefreshRotation(state.model, predecessor, winner.refreshToken);
+		state.signingKeyId = winner.signingKeyId;
+	} finally {
+		refreshBarrier = undefined;
+		release.resolve();
+	}
+}
+
+const replayGrants = [
+	healthyGrant,
+	{ ...healthyGrant, skewSec: 2 },
+	{ ...healthyGrant, skewSec: 10 },
+	{ ...healthyGrant, faultKind: { kind: 'unavailable' } },
+] satisfies readonly MachineRefreshAttempt[];
+
+const machine: hegel.stateful.StateMachine<SequenceState> = {
+	rules: {
+		'advance-clock': async (testCase, state): Promise<void> => {
+			const delta = testCase.draw(
+				generators.sampledFrom([0, 1, 5, 30, 35, 150, 299, 300, 301, 3600]),
+			);
+			await setClock(state.model.nowSec + delta);
+			state.model = { ...state.model, nowSec };
+		},
+		'refresh-normal': async (testCase, state): Promise<void> => {
+			testCase.assume(isLive(state));
+			const lifetimeSec = testCase.draw(generators.sampledFrom([60, 300, 1800, 3600]));
+			await runRefresh(state, activeToken(state), { ...healthyGrant, lifetimeSec });
+		},
+		'refresh-clock-skew': async (testCase, state): Promise<void> => {
+			testCase.assume(isLive(state));
+			const skewSec = testCase.draw(
+				generators.sampledFrom([-70, -61, -60, -10, -5, -1, 0, 1, 2, 5, 6, 10]),
+			);
+			const lifetimeSec = testCase.draw(generators.sampledFrom([60, 3600]));
+			await runRefresh(state, activeToken(state), { ...healthyGrant, lifetimeSec, skewSec });
+		},
+		'refresh-dropped-response': async (testCase, state): Promise<void> => {
+			testCase.assume(isLive(state));
+			// The oracle sees the committed successor. The caller can still present the retired input.
+			await runRefresh(state, activeToken(state), healthyGrant);
+		},
+		'replay-retired-token': async (testCase, state): Promise<void> => {
+			testCase.assume(isLive(state) && state.model.retiredTokens.length > 0);
+			const retired = testCase.draw(generators.sampledFrom(state.model.retiredTokens));
+			const attempt = testCase.draw(generators.sampledFrom(replayGrants));
+			await runRefresh(state, retired.token, attempt);
+		},
+		'concurrent-refresh-race': async (testCase, state): Promise<void> => {
+			testCase.assume(isLive(state));
+			await raceRefreshes(state);
+		},
+		'pre-classification-db-fault': async (testCase, state): Promise<void> => {
+			testCase.assume(isLive(state));
+			await runRefresh(state, activeToken(state), {
+				...healthyGrant,
+				faultKind: { kind: 'classification' },
+			});
+		},
+		'commit-time-db-fault': async (testCase, state): Promise<void> => {
+			testCase.assume(isLive(state));
+			await runRefresh(state, activeToken(state), {
+				...healthyGrant,
+				faultKind: { kind: 'commit' },
+			});
+		},
+		'signing-fault': async (testCase, state): Promise<void> => {
+			testCase.assume(isLive(state));
+			await runRefresh(state, activeToken(state), {
+				...healthyGrant,
+				faultKind: { kind: 'signing' },
+			});
+		},
+		'central-unavailable': async (testCase, state): Promise<void> => {
+			testCase.assume(isLive(state));
+			await runRefresh(state, activeToken(state), {
+				...healthyGrant,
+				faultKind: { kind: 'unavailable' },
+			});
+		},
+		'central-revocation': async (testCase, state): Promise<void> => {
+			testCase.assume(isLive(state));
+			const active = activeToken(state);
+			const replayable = state.model.retiredTokens.filter(
+				(retired) =>
+					retired.successorToken === active && state.model.nowSec - retired.rotatedAtSec <= 300,
+			);
+			const token = testCase.draw(
+				generators.sampledFrom([active, ...replayable.map((retired) => retired.token)]),
+			);
+			const reason = testCase.draw(generators.sampledFrom(revocationReasons));
+			await runRefresh(state, token, { ...healthyGrant, faultKind: { kind: 'revoked', reason } });
+		},
+		'unknown-token-refusal': async (testCase, state): Promise<void> => {
+			testCase.assume(isLive(state));
+			await runRefresh(state, unknownToken, healthyGrant);
+		},
+		're-enroll-if-ended': async (testCase, state): Promise<void> => {
+			testCase.assume(!isLive(state));
+			const enrolled = await enrollMachine();
+			await assertStoredFamily(state);
+			expect(enrolled.model.enrollmentId).not.toBe(state.model.enrollmentId);
+			expect(enrolled.model.machineId).not.toBe(state.model.machineId);
+			state.model = enrolled.model;
+			state.signingKeyId = enrolled.signingKeyId;
+			expect(enrolled.userId).toBe(state.userId);
+		},
+	},
+	invariants: {
+		'refresh-family-matches-model': {
+			alwaysCheck: true,
+			check: async (_testCase, state): Promise<void> => assertStoredFamily(state),
+		},
+	},
+};
+
+it('preserves machine refresh resilience across generated lifecycles', async (): Promise<void> => {
+	await hegel.testAsync(
+		boundShrinking(async (testCase): Promise<void> => {
+			await setClock(initialNowSec);
+			machinesByEnrollment.clear();
+			const state = await enrollMachine();
+			await hegel.stateful.runAsync(testCase, machine, state, { stepCount: 12 });
+		}),
+		fuzzSettings(25),
+	);
+});
