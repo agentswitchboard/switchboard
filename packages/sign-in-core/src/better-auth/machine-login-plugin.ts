@@ -20,6 +20,7 @@ import {
 	machineDeviceRecordSchema,
 	type MachineLoginProviderProps,
 } from '#sign-in-core/better-auth/machine-login-provider-context';
+import { handleAtomicMachineRefresh } from '#sign-in-core/better-auth/machine-refresh-rotation';
 import { contributeMachineTokenClaims } from '#sign-in-core/better-auth/machine-token-contributor';
 import { providerMachineExtensionFields } from '#sign-in-core/better-auth/provider-machine-extension-fields';
 import { machineDeviceFields } from '#sign-in-core/machine-login/machine-device-requests';
@@ -159,6 +160,13 @@ export function createMachineLoginPlugin(login: MachineLoginProviderProps): Bett
 		},
 		hooks: {
 			before: [
+				{
+					matcher: (context) => context.path === '/oauth2/token',
+					handler: createAuthMiddleware(async (context) => {
+						const response = await handleAtomicMachineRefresh(context, login);
+						return response === undefined ? undefined : context.json(response);
+					}),
+				},
 				{
 					matcher: (context) => context.path === '/device',
 					handler: createAuthMiddleware(async (context) => {

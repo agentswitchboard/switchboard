@@ -78,6 +78,36 @@ export function findForbiddenComposerProxyImports(source: string): readonly stri
 	return violations;
 }
 
+const FORBIDDEN_M2_APPROVALS_TOKENS = [
+	'M2ApprovalsInboxView',
+	'm2DecideCallRequest',
+	'providerApproval',
+	'providerQuestion',
+	'unprovenCall',
+	'ProviderApprovalCard',
+	'ProviderQuestionCard',
+	'UnprovenCallCard',
+	'/api/approvals',
+	'ENABLE_M2_APPROVALS',
+] as const;
+
+const FORBIDDEN_M2_FEATURE_FLAG_PATTERN =
+	/\b(?:ENABLE_|FEATURE_|FLAG_)?M2_APPROVALS(?:_[A-Z0-9]+)?\b|\bm2Approvals(?:Enabled|Flag|Feature)\b/u;
+
+export function findForbiddenM2ApprovalsTokens(source: string): readonly string[] {
+	const hits: string[] = [];
+	for (const token of FORBIDDEN_M2_APPROVALS_TOKENS) {
+		if (source.includes(token)) {
+			hits.push(token);
+		}
+	}
+	const flagMatch = FORBIDDEN_M2_FEATURE_FLAG_PATTERN.exec(source);
+	if (flagMatch !== null && !hits.includes(flagMatch[0])) {
+		hits.push(flagMatch[0]);
+	}
+	return hits;
+}
+
 const REQUIRED_SHADCN_SCOPES = [
 	'packages/switchboard-ui/src/**/*.{ts,tsx}',
 	'packages/switchboard-genui/src/**/*.{ts,tsx}',
@@ -214,24 +244,50 @@ describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 pro
 		}
 	});
 
-	it('keeps M2 approvals provider/question/unproven-call UI and feature flags absent from sign-in-core per approvals/R14', () => {
+	it('keeps M2 approvals routes, components, and feature flags absent from sign-in-core per approvals/R14', () => {
+		// Planted-violation falsifier checks: prove the gate fails on M2 routes, mounts, calls, or flags.
+		expect(findForbiddenM2ApprovalsTokens("app.get('/api/approvals', handleApprovals);")).toContain(
+			'/api/approvals',
+		);
+		expect(findForbiddenM2ApprovalsTokens('return <M2ApprovalsInboxView />;')).toContain(
+			'M2ApprovalsInboxView',
+		);
+		expect(
+			findForbiddenM2ApprovalsTokens('const parsed = m2DecideCallRequestSchema.parse(x);'),
+		).toContain('m2DecideCallRequest');
+		expect(findForbiddenM2ApprovalsTokens("const kind = 'providerApproval';")).toContain(
+			'providerApproval',
+		);
+		expect(findForbiddenM2ApprovalsTokens("const kind = 'providerQuestion';")).toContain(
+			'providerQuestion',
+		);
+		expect(findForbiddenM2ApprovalsTokens("const kind = 'unprovenCall';")).toContain(
+			'unprovenCall',
+		);
+		expect(findForbiddenM2ApprovalsTokens('if (process.env.ENABLE_M2_APPROVALS) {}')).toContain(
+			'ENABLE_M2_APPROVALS',
+		);
+		expect(findForbiddenM2ApprovalsTokens('if (config.FEATURE_M2_APPROVALS_PREVIEW) {}')).toContain(
+			'FEATURE_M2_APPROVALS_PREVIEW',
+		);
+		expect(findForbiddenM2ApprovalsTokens('if (flags.m2ApprovalsEnabled) {}')).toContain(
+			'm2ApprovalsEnabled',
+		);
+		expect(
+			findForbiddenM2ApprovalsTokens(
+				'return <ApprovalsHomeView organizationName="staging" canApproveMachines pendingLogins={[]} />;',
+			),
+		).toEqual([]);
+
 		const signInSrc = join(repoRoot, 'packages/sign-in-core/src');
 		const files = walkSourceFiles(signInSrc);
 		expect(files.length).toBeGreaterThan(10);
-		const forbiddenM2 = [
-			'ENABLE_M2_APPROVALS',
-			'ProviderApprovalCard',
-			'ProviderQuestionCard',
-			'UnprovenCallCard',
-			'/api/approvals',
-		];
 		for (const file of files) {
 			const contents = readFileSync(file, 'utf8');
-			for (const token of forbiddenM2) {
-				expect(contents, `${file} must not expose M2 approvals token ${token}`).not.toContain(
-					token,
-				);
-			}
+			expect(
+				findForbiddenM2ApprovalsTokens(contents),
+				`${file} must not expose M2 approvals routes, components, or feature flags before approvals/R14`,
+			).toEqual([]);
 		}
 	});
 

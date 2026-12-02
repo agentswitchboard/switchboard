@@ -86,7 +86,9 @@ describe('Switchboard auth-ui schemas and catalog', () => {
 		const parsed = approvalRequestRecordSchema.safeParse({
 			kind: 'providerApproval',
 			requestId: 'apr-01a22c',
+			workspaceId: 'ws-staging',
 			workspace: 'staging',
+			originKind: 'machine_session',
 			machineId: 'mac-studio-01',
 			expiresLabel: 'Expires in 58m',
 			status: 'waiting',
@@ -114,10 +116,11 @@ describe('Switchboard auth-ui schemas and catalog', () => {
 		).toBe(true);
 	});
 
-	it('accepts a machine-less Switchboard bot origin and abort decisions, but never a machine session without a machine', () => {
+	it('accepts a machine-less Switchboard bot origin and abort decisions, but never a machine session without a machine or omitted originKind', () => {
 		const unprovenCall = {
 			kind: 'unprovenCall',
 			requestId: 'unp-01',
+			workspaceId: 'ws-staging',
 			workspace: 'staging',
 			expiresLabel: 'Expires in 14m',
 			status: 'aborted',
@@ -133,9 +136,16 @@ describe('Switchboard auth-ui schemas and catalog', () => {
 			}).success,
 		).toBe(true);
 		expect(
+			approvalRequestRecordSchema.safeParse({
+				...unprovenCall,
+				originKind: 'machine_session',
+				machineId: 'mac-studio-01',
+			}).success,
+		).toBe(true);
+		expect(
 			approvalRequestRecordSchema.safeParse({ ...unprovenCall, machineId: 'mac-studio-01' })
 				.success,
-		).toBe(true);
+		).toBe(false);
 		expect(
 			approvalRequestRecordSchema.safeParse({ ...unprovenCall, machineId: null }).success,
 		).toBe(false);
@@ -250,7 +260,9 @@ describe('Switchboard auth-ui approval cards', () => {
 		const request: Extract<ApprovalRequestRecord, { readonly kind: 'providerApproval' }> = {
 			kind: 'providerApproval',
 			requestId: 'apr-01',
+			workspaceId: 'ws-staging',
 			workspace: 'staging',
+			originKind: 'machine_session',
 			machineId: 'mac-studio-01',
 			expiresLabel: 'Expires in 58m',
 			status: 'waiting',
@@ -308,7 +320,9 @@ describe('Switchboard auth-ui approval cards', () => {
 		const request: Extract<ApprovalRequestRecord, { readonly kind: 'unprovenCall' }> = {
 			kind: 'unprovenCall',
 			requestId: 'unp-01',
+			workspaceId: 'ws-staging',
 			workspace: 'staging',
+			originKind: 'machine_session',
 			machineId: 'mac-studio-01',
 			expiresLabel: 'Expires in 14m',
 			status: 'waiting',
@@ -336,7 +350,9 @@ describe('Switchboard auth-ui approval cards', () => {
 		const request: Extract<ApprovalRequestRecord, { readonly kind: 'providerQuestion' }> = {
 			kind: 'providerQuestion',
 			requestId: 'qst-01',
+			workspaceId: 'ws-staging',
 			workspace: 'staging',
+			originKind: 'machine_session',
 			machineId: 'mbp-m4-work',
 			expiresLabel: 'Expires in 29m',
 			status: 'waiting',
@@ -376,7 +392,9 @@ describe('Switchboard auth-ui approval cards', () => {
 		const request: Extract<ApprovalRequestRecord, { readonly kind: 'providerQuestion' }> = {
 			kind: 'providerQuestion',
 			requestId: 'qst-02',
+			workspaceId: 'ws-staging',
 			workspace: 'staging',
+			originKind: 'machine_session',
 			machineId: 'mbp-m4-work',
 			expiresLabel: 'Expires in 29m',
 			status: 'waiting',
@@ -413,7 +431,9 @@ describe('Switchboard auth-ui approval cards', () => {
 		const baseRequest: Extract<ApprovalRequestRecord, { readonly kind: 'providerQuestion' }> = {
 			kind: 'providerQuestion',
 			requestId: 'qst-03',
+			workspaceId: 'ws-staging',
 			workspace: 'staging',
+			originKind: 'machine_session',
 			machineId: 'mbp-m4-work',
 			expiresLabel: 'Expired',
 			status: 'decided',
@@ -446,7 +466,9 @@ describe('Switchboard auth-ui approval cards', () => {
 		const request: Extract<ApprovalRequestRecord, { readonly kind: 'providerApproval' }> = {
 			kind: 'providerApproval',
 			requestId: 'apr-02',
+			workspaceId: 'ws-staging',
 			workspace: 'staging',
+			originKind: 'machine_session',
 			machineId: 'mac-studio-01',
 			expiresLabel: 'Expires in 58m',
 			status: 'waiting',
@@ -493,6 +515,7 @@ describe('Switchboard auth-ui approval cards', () => {
 		const request: Extract<ApprovalRequestRecord, { readonly kind: 'unprovenCall' }> = {
 			kind: 'unprovenCall',
 			requestId: 'unp-02',
+			workspaceId: 'ws-staging',
 			workspace: 'staging',
 			originKind: 'switchboard_bot',
 			machineId: null,

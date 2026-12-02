@@ -356,6 +356,9 @@ importers:
         specifier: 4.4.3
         version: 4.4.3
     devDependencies:
+      '@hegeldev/hegel':
+        specifier: 0.4.10
+        version: 0.4.10
       '@types/better-sqlite3':
         specifier: 9.6.0
         version: 9.6.0
@@ -436,6 +439,12 @@ importers:
         specifier: 4.4.3
         version: 4.4.3
     devDependencies:
+      '@agent-collaboration/switchboard-auth-ui':
+        specifier: workspace:*
+        version: link:../switchboard-auth-ui
+      '@agent-collaboration/switchboard-ui':
+        specifier: workspace:*
+        version: link:../switchboard-ui
       '@better-auth/utils':
         specifier: 0.5.0
         version: 0.5.0
@@ -451,6 +460,12 @@ importers:
       '@types/better-sqlite3':
         specifier: 9.6.0
         version: 9.6.0
+      '@types/react':
+        specifier: 19.3.0
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.0)
       ajv:
         specifier: 8.18.0
         version: 8.18.0
@@ -472,6 +487,12 @@ importers:
       playwright:
         specifier: 1.61.1
         version: 1.61.1
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
       typescript:
         specifier: 6.0.3
         version: 6.0.3

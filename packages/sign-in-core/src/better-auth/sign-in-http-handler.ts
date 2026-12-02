@@ -73,6 +73,7 @@ import {
 	admitSignInRequest,
 	providerLimitedResponse,
 } from '#sign-in-core/request-limits/sign-in-request-admission';
+import { temporarilyUnavailableMachineTokenResponse } from '#sign-in-core/response-release/machine-device-response';
 import { organizationReadResponse } from '#sign-in-core/response-release/organization-request-errors';
 import { signInUnavailableResponse } from '#sign-in-core/response-release/private-response';
 import {
@@ -276,6 +277,7 @@ export function createSignInHttpHandler(
 	): Promise<Response> {
 		const persons = personSessionPorts(configuration.store.persons);
 		let passkeyAuditPending = false;
+		let machineToken = false;
 		try {
 			// Tier-1 staging only. Not offered, or reached under another origin, this path meets the
 			// same 404 as any unoffered route, counted as ordinary traffic.
@@ -523,16 +525,18 @@ export function createSignInHttpHandler(
 			const tokenClientId =
 				body?.get('client_id') ?? basicClientId(request.headers.get('authorization'));
 			const grant = body?.get('grant_type');
-			const machineToken =
-				machineLogin !== undefined &&
-				(grant === DEVICE_CODE_GRANT_TYPE ||
-					(grant === 'refresh_token' &&
-						tokenClientId !== undefined &&
-						tokenClientId !== null &&
+			if (machineLogin !== undefined && body !== undefined) {
+				machineToken = grant === DEVICE_CODE_GRANT_TYPE;
+				if (grant === 'refresh_token' && tokenClientId !== undefined && tokenClientId !== null) {
+					// A lookup failure for a machine candidate must still get the machine retry response.
+					machineToken = tokenClientId !== configuration.configuration.ownerFleetCliClientId;
+					machineToken =
 						(await readMachineEnrollmentClient({
 							openDatabase: configuration.openDatabase,
 							clientId: tokenClientId,
-						})) !== null));
+						})) !== null;
+				}
+			}
 			if (
 				machineToken &&
 				(!request.headers
@@ -714,7 +718,9 @@ export function createSignInHttpHandler(
 						method: 'passkey',
 					}),
 				]);
-			return organizationReadResponse(incomingRequest, signInUnavailableResponse());
+			return machineToken
+				? temporarilyUnavailableMachineTokenResponse()
+				: organizationReadResponse(incomingRequest, signInUnavailableResponse());
 		}
 	}
 }

@@ -1,0 +1,10 @@
+{
+	"name": "work-pair",
+	// Defaults: root ~/.switchboard-pair/<name>, machineName from Tailscale,
+	// nodeBinary from the running Node, and ports 9200/9300 behind HTTPS 443/8443.
+	"centralBinary": "/absolute/path/to/codex-router",
+	"ownerEmail": "owner@example.invalid",
+	"google": { "clientId": "replace-with-google-client-id" },
+	"github": { "clientId": "replace-with-github-client-id" },
+	"turnstileSiteKey": "replace-with-site-key",
+}

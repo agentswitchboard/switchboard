@@ -1,6 +1,7 @@
 import {
 	SwitchboardRequestBar,
 	type OptionEffect,
+	type ProviderQuestionAnswers,
 	type UnprovenCallDecision,
 } from '@agent-collaboration/switchboard-auth-ui';
 import {
@@ -55,6 +56,9 @@ export interface AppShellViewsProps {
 		optionId: number,
 		effect: OptionEffect,
 	) => void;
+	readonly onSubmitQuestion: (requestId: string, values: ProviderQuestionAnswers) => void;
+	readonly onDeclineQuestion: (requestId: string) => void;
+	readonly onAbortQuestion: (requestId: string) => void;
 	readonly onDecideUnprovenCall: (requestId: string, decision: UnprovenCallDecision) => void;
 	readonly onSelectDeviceWorkspace: (workspaceId: string) => void;
 	readonly onDecideDevice: (decision: 'approved' | 'denied') => void;
@@ -196,6 +200,9 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 					onOpenCreateWorkspaceSheet={props.onOpenCreateWorkspaceSheet}
 					onOpenFactorSetup={props.onOpenFactorSetup}
 					onSelectApprovalOption={props.onSelectApprovalOption}
+					onSubmitQuestion={props.onSubmitQuestion}
+					onDeclineQuestion={props.onDeclineQuestion}
+					onAbortQuestion={props.onAbortQuestion}
 					onDecideUnprovenCall={props.onDecideUnprovenCall}
 					onSelectDeviceWorkspace={props.onSelectDeviceWorkspace}
 					onDecideDevice={props.onDecideDevice}

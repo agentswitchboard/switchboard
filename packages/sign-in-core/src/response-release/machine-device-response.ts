@@ -7,6 +7,7 @@ import {
 	machineLabelSchema,
 	machineTokenRefusalSchema,
 } from '#sign-in-core/machine-login/machine-login-contracts';
+import { MACHINE_TEMPORARY_UNAVAILABLE_RETRY_AFTER_SECONDS } from '#sign-in-core/machine-login/machine-token-policy';
 
 const machineTokenPath = '/api/auth/oauth2/token';
 
@@ -61,6 +62,8 @@ export async function projectMachineDeviceResponse(
 	pathname: string,
 	response: Response,
 ): Promise<Response> {
+	if (pathname === machineTokenPath && response.status >= 500)
+		return temporarilyUnavailableMachineTokenResponse(response);
 	const headers = machineResponseHeaders(response);
 	if (!response.ok)
 		return Response.json(await releasedMachineError(pathname, response), {
@@ -98,11 +101,19 @@ async function releasedMachineError(
 	return parsed.success ? parsed.data : fallback;
 }
 
+export function temporarilyUnavailableMachineTokenResponse(response?: Response): Response {
+	const headers = machineResponseHeaders(response);
+	if (!headers.has('retry-after'))
+		headers.set('retry-after', String(MACHINE_TEMPORARY_UNAVAILABLE_RETRY_AFTER_SECONDS));
+	return Response.json({ error: 'temporarily_unavailable' }, { status: 503, headers });
+}
+
 /** Only protocol cache and retry headers cross from the native handler. */
-export function machineResponseHeaders(response: Response): Headers {
+export function machineResponseHeaders(response?: Response): Headers {
 	const headers = new Headers({ 'cache-control': 'no-store', pragma: 'no-cache' });
-	const retry = response.headers.get('retry-after');
-	if (retry !== null && /^\d+$/u.test(retry)) headers.set('retry-after', retry);
+	const retry = response?.headers.get('retry-after');
+	if (retry !== undefined && retry !== null && /^\d+$/u.test(retry))
+		headers.set('retry-after', retry);
 	return headers;
 }
 
