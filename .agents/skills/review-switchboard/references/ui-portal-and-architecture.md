@@ -17,7 +17,8 @@ Keep each responsibility in its current owning package (AGENTS.md; `.cursor/rule
 | `switchboard-ui-demo` (private) | The prototype app and its demo state | Being imported by a production package |
 | `agent-portal-sdk` | Portable contracts (`src/portable-contracts/`), the source of the generated Python contracts | Hand-maintained duplicates in Python |
 | `config-contracts` | Config compiler and Zod schemas (`src/oauth-config-examples.integration.test.ts`) | Runtime host bindings |
-| `tool-access`, `tool-engine`, `tool-host-core`, `tool-host-node`, `tool-host-cloudflare`, `tool-access-ui` (legacy) | Tool dispatch and the hosted MCP proxy with injected ports (`tool-access-ui` is legacy and banned from new UI layers) | Packed-closure regressions (`scripts/verify-tool-*-closure.ts`); new dependencies on `tool-access-ui` |
+| `tool-access`, `tool-engine`, `tool-host-core`, `tool-host-node`, `tool-host-cloudflare` | Tool dispatch and the hosted MCP proxy with injected ports | Packed-closure regressions (`scripts/verify-tool-*-closure.ts`) |
+| `tool-access-ui` (legacy) | Legacy React admin panel and its injected view port (`packages/tool-access-ui/README.md`) | Host, credential, storage or authorization work; being imported by new UI layers (`switchboard-ui`, `switchboard-genui`, `switchboard-auth-ui`, `oauth-approval-ui`, enforced by `ui-architecture-gates.unit.test.ts`) |
 | `oauth-broker`, `oauth-broker-contracts`, `oauth-approval-ui` | The OAuth broker, its contracts and the approval UI | `hono/jsx`, `react-dom/server`, `node:fs` or the legacy `tool-access-ui` in `oauth-approval-ui` |
 
 Check:

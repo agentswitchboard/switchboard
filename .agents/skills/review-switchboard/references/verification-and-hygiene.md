@@ -71,7 +71,7 @@ In `packages/sign-in-test-support/src/fuzz/request-campaign.ts`, a reduced `SIGN
   - "Machine login" stays open for the future B3 refusal of protected operations after revocation. With `3600s` machine access tokens, revocation is not immediate.
 
   Closing either needs the shipped behavior and its journey proof in the same change.
-- **Driver changes re-qualify.** A change to `qualified-edits.json`, `verification/security-checks.ts`, `scripts/verify-auth/verification-assertion-anchor.ts` or a guarded test re-runs the affected controls' red and restore. Missing ancestry or changed patch sites must fail, never be skipped quietly.
+- **Driver and baseline changes re-qualify.** A change to `verification/qualified-edits.json`, `verification/security-checks.ts`, `scripts/verify-auth/verification-assertion-anchor.ts` or a guarded test re-runs the affected controls' red and restore. A change to `verification/target-baseline.ts` affects cold-start admission for **both** the four local journeys (`pnpm verify:sign-in --commit <sha>`) and security controls (`scripts/verify-auth/security-checks.ts`) and requires verifying both. Missing ancestry or changed patch sites must fail, never be skipped quietly.
 - **Reports stay private.** Credentials, response bodies, screenshots and raw logs stay outside Git. The safe JSON report holds no cookies, tokens, keys or provider bodies.
 
 ## 4. Public-repo hygiene

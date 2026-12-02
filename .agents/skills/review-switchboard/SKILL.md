@@ -22,7 +22,7 @@ This skill supplies the repository-specific criteria for reviewing a `switchboar
 
 ## Workflow
 
-1. **List the surface.** Run `git diff --name-only <merge-base>..<target>`, then match every changed path to its row in `REVIEW.md` (using the fallback row for any other path so zero paths go silently unchecked).
+1. **List the surface.** Run `git diff --no-renames --name-only <merge-base>..<target>` (`--no-renames` emits both old and new paths on a cross-package move so the source package's lenses and gates are never dropped), then match every changed path to its row in `REVIEW.md` (using the fallback row for any other path so zero paths go silently unchecked).
 2. **Load only the references the surface needs — from `<merge-base>` (`git show <merge-base>:.agents/skills/review-switchboard/references/<file>`):**
 
    | Changed surface | Load |
