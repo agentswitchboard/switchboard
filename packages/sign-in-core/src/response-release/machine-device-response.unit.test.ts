@@ -90,3 +90,24 @@ it('keeps the token endpoint closed to a reason central never gives', async (): 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toEqual({ error: 'invalid_request' });
 });
+
+it.each([
+	{ status: 500, hint: '', retry: '5' },
+	{ status: 502, hint: 'later', retry: '5' },
+	{ status: 503, hint: '12', retry: '12' },
+])(
+	'projects provider $status as a machine retry with Retry-After $retry',
+	async ({ status, hint, retry }): Promise<void> => {
+		const provider = Response.json(
+			{ error: 'invalid_grant', access_token: 'fixture-only' },
+			{ status, headers: { 'retry-after': hint, 'set-cookie': 'fixture=session' } },
+		);
+		const response = await projectMachineDeviceResponse('/api/auth/oauth2/token', provider);
+		expect(response.status).toBe(503);
+		expect(response.headers.get('retry-after')).toBe(retry);
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		expect(response.headers.get('pragma')).toBe('no-cache');
+		expect(response.headers.has('set-cookie')).toBe(false);
+		expect(await response.json()).toEqual({ error: 'temporarily_unavailable' });
+	},
+);

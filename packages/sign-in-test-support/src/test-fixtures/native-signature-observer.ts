@@ -11,6 +11,7 @@ export interface SignedAgentProjection {
 interface SigningInvocation {
 	readonly clientId: string;
 	projection: SignedAgentProjection | null;
+	readonly afterSigning?: () => void;
 }
 const invocations = new AsyncLocalStorage<SigningInvocation>();
 const nativeSign = crypto.subtle.sign.bind(crypto.subtle);
@@ -56,7 +57,10 @@ crypto.subtle.sign = async (
 	const invocation = invocations.getStore();
 	if (invocation !== undefined) {
 		const projection = projectSigningInput(parameters[2], invocation.clientId);
-		if (projection !== null) invocation.projection = projection;
+		if (projection !== null && invocation.projection === null) {
+			invocation.projection = projection;
+			invocation.afterSigning?.();
+		}
 	}
 	return signature;
 };
@@ -64,8 +68,12 @@ crypto.subtle.sign = async (
 export function withNativeSigningObservation<TValue>(
 	clientId: string,
 	operation: () => Promise<TValue>,
+	afterSigning?: () => void,
 ): Promise<TValue> {
-	return invocations.run({ clientId, projection: null }, operation);
+	return invocations.run(
+		{ clientId, projection: null, ...(afterSigning === undefined ? {} : { afterSigning }) },
+		operation,
+	);
 }
 
 export function requireSignedAgentProjection(clientId: string): SignedAgentProjection {
