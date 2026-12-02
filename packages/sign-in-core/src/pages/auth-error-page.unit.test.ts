@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest';
+import * as React from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import type { SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
 import { renderAuthErrorPage, renderConsentPage } from '#sign-in-core/pages/auth-error-page';
+import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
 
 const fixedCrypto: SignInCrypto = {
 	getRandomValues: (bytes) => {
@@ -12,6 +14,27 @@ const fixedCrypto: SignInCrypto = {
 	},
 	subtle: globalThis.crypto.subtle,
 };
+
+async function mountServedResponse(response: Response): Promise<{ readonly html: string }> {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	const html = await response.clone().text();
+	document.open();
+	document.write(html);
+	document.close();
+	await React.act(async () => {
+		mountSignInIslands(document);
+		await Promise.resolve();
+	});
+	await vi.waitFor(() => {
+		expect(document.querySelector('[data-sign-in-island-mounted]')).not.toBeNull();
+	});
+	return { html };
+}
+
+afterEach(() => {
+	document.body.replaceChildren();
+	vi.unstubAllGlobals();
+});
 
 it('renders a friendly HTML error page for not-allowed with a Back to Sign in link and strict security headers', async () => {
 	const response = renderAuthErrorPage({
@@ -22,11 +45,14 @@ it('renders a friendly HTML error page for not-allowed with a Back to Sign in li
 	expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
 	expect(response.headers.get('cache-control')).toBe('no-store');
 	expect(response.headers.get('content-security-policy')).toContain("default-src 'none'");
+	expect(response.headers.get('content-security-policy')).toContain("font-src 'self'");
 
-	const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-	expect(page.body.textContent).toContain("Sign-in wasn't allowed");
-	expect(page.querySelector('[data-error-code] code')?.textContent).toBe('not-allowed');
-	const backLink = page.querySelector('a[href="/sign-in"]');
+	await mountServedResponse(response);
+	expect(document.querySelector('[data-sb-frame="ceremony-frame"]')).not.toBeNull();
+	expect(document.querySelector('[data-sb-view="auth-error"]')).not.toBeNull();
+	expect(document.body.textContent).toContain("Sign-in wasn't allowed");
+	expect(document.querySelector('[data-error-code] code')?.textContent).toBe('not-allowed');
+	const backLink = document.querySelector('a[href="/sign-in"]');
 	expect(backLink?.textContent).toBe('Back to Sign in');
 });
 
@@ -36,10 +62,10 @@ async function nextSteps(error: string | null): Promise<{
 	readonly commands: readonly string[];
 }> {
 	const response = renderAuthErrorPage({ nonce: mintPageNonce(fixedCrypto), error });
-	const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-	const list = page.querySelector('ul[aria-label="What to do next"]');
+	await mountServedResponse(response);
+	const list = document.querySelector('ul[aria-label="What to do next"]');
 	return {
-		heading: page.querySelector('[data-slot="card-title"]')?.textContent ?? '',
+		heading: document.querySelector('h1')?.textContent ?? '',
 		steps: Array.from(list?.querySelectorAll('li') ?? [], (step) => step.textContent ?? ''),
 		commands: Array.from(list?.querySelectorAll('kbd') ?? [], (code) => code.textContent ?? ''),
 	};
@@ -59,7 +85,7 @@ it.each(['state_mismatch', 'state_not_found', 'invalid_code'])(
 	},
 );
 
-it('for account_not_linked, says to sign in with the first provider then link under Me → Linked accounts', async () => {
+it('for account_not_linked, says to sign in with the first provider then link under Security → Linked accounts', async () => {
 	// Act
 	const { heading, steps, commands } = await nextSteps('account_not_linked');
 
@@ -67,7 +93,7 @@ it('for account_not_linked, says to sign in with the first provider then link un
 	expect(heading).toBe("This login method isn't linked");
 	expect(steps).toEqual([
 		'Sign in with the provider you used first.',
-		'Then link this provider under Me → Linked accounts, and it will work next time.',
+		'Then link this provider under Security → Linked accounts, and it will work next time.',
 	]);
 	expect(commands).toEqual([]);
 });
@@ -91,36 +117,42 @@ it('escapes untrusted error query parameters so no XSS markup is injected', asyn
 		nonce: mintPageNonce(fixedCrypto),
 		error: xssPayload,
 	});
-	const html = await response.text();
+	const { html } = await mountServedResponse(response);
 	expect(html).not.toContain('<script>alert(1)</script>');
 	expect(html).not.toContain('<img src=x');
 
-	const page = new DOMParser().parseFromString(html, 'text/html');
-	expect(page.querySelectorAll('script')).toHaveLength(0);
-	expect(page.querySelectorAll('img')).toHaveLength(0);
-	expect(page.querySelector('[data-error-code]')).toBeNull();
-	expect(page.body.textContent).not.toContain('alert(');
+	expect(document.querySelectorAll('img')).toHaveLength(0);
+	expect(document.querySelector('[data-error-code]')).toBeNull();
+	expect(document.body.textContent).not.toContain('alert(');
 });
 
-async function parsedAuthErrorPage(error: string): Promise<Document> {
-	const response = renderAuthErrorPage({ nonce: mintPageNonce(fixedCrypto), error });
-	return new DOMParser().parseFromString(await response.text(), 'text/html');
-}
-
 it('does not echo attacker-chosen prose as an error code, but still shows slug-shaped codes', async () => {
-	const spoofed = await parsedAuthErrorPage('Call support at +1-555-0100 to restore access');
-	expect(spoofed.querySelector('[data-error-code]')).toBeNull();
-	expect(spoofed.body.textContent).not.toContain('Error code');
-	expect(spoofed.body.textContent).not.toContain('555-0100');
-	expect(spoofed.body.textContent).toContain("Sign-in couldn't be completed");
-
-	const overlong = await parsedAuthErrorPage('a'.repeat(65));
-	expect(overlong.querySelector('[data-error-code]')).toBeNull();
-
-	const unknownSlug = await parsedAuthErrorPage('Provider_Error-42');
-	expect(unknownSlug.querySelector('[data-error-code] code')?.textContent).toBe(
-		'Provider_Error-42',
+	await mountServedResponse(
+		renderAuthErrorPage({
+			nonce: mintPageNonce(fixedCrypto),
+			error: 'Call support at +1-555-0100 to restore access',
+		}),
 	);
+	expect(document.querySelector('[data-error-code]')).toBeNull();
+	expect(document.body.textContent).not.toContain('Error code');
+	expect(document.body.textContent).not.toContain('555-0100');
+	expect(document.body.textContent).toContain("Sign-in couldn't be completed");
+
+	await mountServedResponse(
+		renderAuthErrorPage({
+			nonce: mintPageNonce(fixedCrypto),
+			error: 'a'.repeat(65),
+		}),
+	);
+	expect(document.querySelector('[data-error-code]')).toBeNull();
+
+	await mountServedResponse(
+		renderAuthErrorPage({
+			nonce: mintPageNonce(fixedCrypto),
+			error: 'Provider_Error-42',
+		}),
+	);
+	expect(document.querySelector('[data-error-code] code')?.textContent).toBe('Provider_Error-42');
 });
 
 it('renders a clean consent page with navigation links for signed-in users', async () => {
@@ -134,7 +166,8 @@ it('renders a clean consent page with navigation links for signed-in users', asy
 	expect(response.status).toBe(200);
 	expect(response.headers.get('cache-control')).toBe('no-store');
 
-	const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-	const hrefs = [...page.querySelectorAll('a')].map((link) => link.getAttribute('href'));
-	expect(hrefs).toEqual(['/organization-admin', '/people', '/device', '/me']);
+	await mountServedResponse(response);
+	expect(document.querySelector('[data-sb-view="consent-notice"]')).not.toBeNull();
+	const hrefs = [...document.querySelectorAll('a')].map((link) => link.getAttribute('href'));
+	expect(hrefs).toEqual(['/approvals', '/organization-admin', '/people', '/device', '/me']);
 });

@@ -1,52 +1,26 @@
 /** @jsxImportSource react */
-import {
-	Badge,
-	Button,
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-	Empty,
-	EmptyDescription,
-	Field,
-	FieldDescription,
-	FieldLabel,
-	InputGroup,
-	InputGroupInput,
-	Skeleton,
-	Table,
-	TableBody,
-	TableCell,
-	TableHead,
-	TableHeader,
-	TableRow,
-} from '@agent-collaboration/tool-access-ui/server';
+import { PeoplePanel, type MemberRemovalState } from '@agent-collaboration/switchboard-auth-ui';
 import * as React from 'react';
 import { z } from 'zod';
 
 import {
-	organizationPeopleListRequestSchema,
 	organizationPeopleListReplySchema,
-	organizationPersonLookupRequestSchema,
+	organizationPeopleListRequestSchema,
 	organizationPersonLookupReplySchema,
+	organizationPersonLookupRequestSchema,
 	PEOPLE_PAGE_SIZE,
 	type OrganizationPeopleListRequest,
 	type OrganizationPersonLookupRequest,
 } from '#sign-in-core/contracts/organization-membership';
 import {
-	InvitePerson,
-	RemoveMemberControl,
 	peopleChangeEndingWords,
 	usePeopleChangeStepUp,
-	type MemberRemoval,
 	type OrganizationPeopleManagement,
 	type PeopleChangeEnding,
 } from '#sign-in-core/pages/islands/organization-people-management';
 import { createRequestLifecycle } from '#sign-in-core/pages/islands/request-lifecycle-transitions';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
-// Local paging metadata travels with the lifecycle; it is never sent to the endpoint.
 const listRequestSchema = organizationPeopleListRequestSchema.extend({
 	knownTotal: z.number().int().nonnegative().nullable(),
 });
@@ -66,6 +40,8 @@ type ListState = z.infer<typeof listLifecycle.stateSchema>;
 type ListEvent = z.infer<typeof listLifecycle.eventSchema>;
 type LookupState = z.infer<typeof lookupLifecycle.stateSchema>;
 type LookupEvent = z.infer<typeof lookupLifecycle.eventSchema>;
+
+const inviteEmailSchema = organizationPersonLookupRequestSchema.shape.email;
 
 export interface OrganizationPeopleTransport {
 	readonly list: (request: OrganizationPeopleListRequest) => Promise<unknown>;
@@ -106,34 +82,12 @@ function lookupMessage(state: LookupState): string {
 	}
 }
 
-/** Placeholder rows shaped like loaded ones, so the table keeps its height when they arrive. */
-function LoadingRows(): React.ReactElement {
-	return (
-		<>
-			{[0, 1, 2].map((row) => (
-				<TableRow
-					key={row}
-					aria-busy="true"
-					{...(row === 0 ? { 'aria-label': 'Loading people' } : {})}
-				>
-					{[0, 1, 2].map((column) => (
-						<TableCell key={column} className="h-11">
-							<Skeleton className="h-4 w-3/4" />
-						</TableCell>
-					))}
-				</TableRow>
-			))}
-		</>
-	);
-}
-
 interface PeopleReplyDecision {
 	readonly operation: 'lookup' | 'list';
 	readonly generation: number;
 	readonly outcome: 'applied' | 'discarded-as-stale';
 }
 
-/** Publish every decision after the render commits, even if React batches two replies. */
 function useCommittedPeopleReplyDecisions(): (decision: PeopleReplyDecision) => void {
 	const pending = React.useRef<
 		{ readonly sequence: number; readonly decision: PeopleReplyDecision }[]
@@ -161,8 +115,6 @@ function useCommittedPeopleReplyDecisions(): (decision: PeopleReplyDecision) => 
 	}, []);
 }
 
-/** Read-only table structure follows Better Auth UI's people tables at 2b028ec5;
- * independently composed with Switchboard's shared shadcn components. */
 function OrganizationPeopleContent(props: {
 	readonly organizationId: OrganizationId;
 	readonly organizationName: string;
@@ -188,14 +140,22 @@ function OrganizationPeopleContent(props: {
 	const listReference = React.useRef<ListState>(list);
 	const lookupReference = React.useRef<LookupState>(lookup);
 	const [email, setEmail] = React.useState('');
+	const [inviteEmail, setInviteEmail] = React.useState('');
+	const [inviteSending, setInviteSending] = React.useState(false);
+	const [inviteInvalid, setInviteInvalid] = React.useState(false);
+	const [inviteResult, setInviteResult] = React.useState<{
+		readonly tone: 'positive' | 'destructive';
+		readonly message: string;
+	} | null>(null);
 	const { management } = props.transport;
 	const { runChange, stepUp } = usePeopleChangeStepUp(management);
-	const [removal, setRemoval] = React.useState<MemberRemoval>({ kind: 'idle' });
+	const [removal, setRemoval] = React.useState<MemberRemovalState>({ kind: 'idle' });
 	const [removed, setRemoved] = React.useState<{
 		readonly ending: PeopleChangeEnding;
 		readonly words: string;
 	} | null>(null);
 	const recordDecision = useCommittedPeopleReplyDecisions();
+
 	const applyList = React.useCallback(
 		(event: ListEvent): ListState | null => {
 			const result = listLifecycle.transition(listReference.current, event, {});
@@ -216,6 +176,7 @@ function OrganizationPeopleContent(props: {
 		},
 		[recordDecision],
 	);
+
 	const applyLookup = React.useCallback(
 		(event: LookupEvent): LookupState | null => {
 			const result = lookupLifecycle.transition(lookupReference.current, event, {});
@@ -236,6 +197,7 @@ function OrganizationPeopleContent(props: {
 		},
 		[recordDecision],
 	);
+
 	const readList = React.useCallback(
 		async (pending: ListState): Promise<void> => {
 			if (pending.kind !== 'pending') return;
@@ -257,6 +219,7 @@ function OrganizationPeopleContent(props: {
 		},
 		[props.transport, applyList],
 	);
+
 	function navigate(offset: number, knownTotal: number | null): void {
 		const pending = applyList({
 			kind: 'navigated',
@@ -268,6 +231,7 @@ function OrganizationPeopleContent(props: {
 		});
 		if (pending !== null) void readList(pending);
 	}
+
 	async function readLookup(pending: LookupState): Promise<void> {
 		if (pending.kind !== 'pending') return;
 		try {
@@ -279,6 +243,7 @@ function OrganizationPeopleContent(props: {
 			applyLookup({ kind: 'failed', generation: pending.generation });
 		}
 	}
+
 	function submitLookup(nextEmail: string): void {
 		const request = organizationPersonLookupRequestSchema.safeParse({
 			organizationId: props.organizationId,
@@ -291,12 +256,13 @@ function OrganizationPeopleContent(props: {
 		);
 		if (pending !== null) void readLookup(pending);
 	}
+
 	function pickEmail(nextEmail: string): void {
 		setEmail(nextEmail);
 		applyLookup({ kind: 'edited' });
 		submitLookup(nextEmail);
 	}
-	/** Rereads the page shown, after a change that may have added or removed someone. */
+
 	function rereadPage(): void {
 		const shown = listReference.current;
 		const shownOffset =
@@ -307,7 +273,8 @@ function OrganizationPeopleContent(props: {
 					: 0;
 		navigate(shownOffset, null);
 	}
-	async function removeMember(memberEmail: string): Promise<void> {
+
+	async function handleRemoveMember(memberEmail: string): Promise<void> {
 		if (management === undefined || removal.kind === 'removing') return;
 		setRemoval({ kind: 'removing', email: memberEmail });
 		setRemoved(null);
@@ -322,6 +289,36 @@ function OrganizationPeopleContent(props: {
 		setRemoved({ ending, words: peopleChangeEndingWords(ending, `${memberEmail} was removed.`) });
 		if (ending.kind === 'done') rereadPage();
 	}
+
+	async function handleInviteSubmit(): Promise<void> {
+		if (management === undefined || inviteSending) return;
+		const parsed = inviteEmailSchema.safeParse(inviteEmail);
+		setInviteResult(null);
+		if (!parsed.success) {
+			setInviteInvalid(true);
+			return;
+		}
+		setInviteInvalid(false);
+		setInviteSending(true);
+		const ending = await runChange(() =>
+			management.invite({
+				organizationId: props.organizationId,
+				email: parsed.data,
+				role: 'member',
+			}),
+		);
+		if (!mounted.current) return;
+		setInviteSending(false);
+		setInviteResult({
+			tone: ending.kind === 'done' ? 'positive' : 'destructive',
+			message: peopleChangeEndingWords(ending, `Invitation sent to ${parsed.data}.`),
+		});
+		if (ending.kind === 'done') {
+			setInviteEmail('');
+			rereadPage();
+		}
+	}
+
 	const mounted = React.useRef(true);
 	React.useEffect(() => {
 		mounted.current = true;
@@ -355,236 +352,93 @@ function OrganizationPeopleContent(props: {
 		(knownTotal !== null && offset + PEOPLE_PAGE_SIZE < knownTotal
 			? offset + PEOPLE_PAGE_SIZE
 			: null);
+	const membersErrorMessage =
+		list.kind === 'refused'
+			? 'People list refused.'
+			: list.kind === 'unavailable'
+				? 'People list unavailable. Try again.'
+				: null;
+
 	return (
-		<Card className="min-w-0">
-			<CardHeader>
-				<CardTitle>People</CardTitle>
-				<CardDescription className="break-words">{props.organizationName}</CardDescription>
-			</CardHeader>
-			<CardContent className="flex min-w-0 flex-col gap-6">
-				{stepUp}
-				<section aria-labelledby="members-heading" className="min-w-0">
-					<h2 id="members-heading" className="mb-3 text-sm font-medium">
-						Members{page === null ? '' : ` (${page.memberTotal})`}
-					</h2>
-					<Table aria-label="Members">
-						<TableHeader>
-							<TableRow>
-								<TableHead>Name</TableHead>
-								<TableHead>Email</TableHead>
-								<TableHead>Role</TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{list.kind === 'pending' ? (
-								<LoadingRows />
-							) : page === null ? (
-								<TableRow>
-									<TableCell colSpan={3}>
-										<Empty>
-											<EmptyDescription>
-												{list.kind === 'refused'
-													? 'People list refused.'
-													: list.kind === 'unavailable'
-														? 'People list unavailable. Try again.'
-														: 'Loading people…'}
-											</EmptyDescription>
-										</Empty>
-									</TableCell>
-								</TableRow>
-							) : page.members.length === 0 ? (
-								<TableRow>
-									<TableCell colSpan={3}>
-										<Empty>
-											<EmptyDescription>No members on this page.</EmptyDescription>
-										</Empty>
-									</TableCell>
-								</TableRow>
-							) : (
-								page.members.map((member) => (
-									<TableRow key={member.email} onClick={(): void => pickEmail(member.email)}>
-										<TableCell className="max-w-32 whitespace-normal break-words">
-											{member.name}
-										</TableCell>
-										<TableCell className="whitespace-normal">
-											<Button
-												type="button"
-												variant="link"
-												className="h-auto max-w-full px-0 text-left whitespace-normal break-all"
-												aria-label={`Look up ${member.email}`}
-												onClick={(event: React.MouseEvent<HTMLButtonElement>): void => {
-													event.stopPropagation();
-													pickEmail(member.email);
-												}}
-											>
-												{member.email}
-											</Button>
-										</TableCell>
-										<TableCell>
-											<div className="flex items-center justify-between gap-2">
-												<Badge variant="secondary">
-													{member.role === 'owner' ? 'Owner' : 'Member'}
-												</Badge>
-												{management !== undefined && member.role === 'member' && (
-													<RemoveMemberControl
-														email={member.email}
-														removal={removal}
-														ask={(): void =>
-															setRemoval({ kind: 'confirming', email: member.email })
-														}
-														keep={(): void => setRemoval({ kind: 'idle' })}
-														remove={(): void => {
-															void removeMember(member.email);
-														}}
-													/>
-												)}
-											</div>
-										</TableCell>
-									</TableRow>
-								))
-							)}
-						</TableBody>
-					</Table>
-					{removed !== null && (
-						<p
-							id="remove-member-status"
-							role={removed.ending.kind === 'done' ? 'status' : 'alert'}
-							className={`mt-3 text-sm ${removed.ending.kind === 'done' ? 'text-positive' : 'text-destructive'}`}
-						>
-							{removed.words}
-						</p>
-					)}
-					<div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-						<Button
-							type="button"
-							variant="outline"
-							disabled={offset === 0}
-							onClick={(): void => navigate(Math.max(0, offset - PEOPLE_PAGE_SIZE), knownTotal)}
-						>
-							Previous
-						</Button>
-						<span className="text-xs text-muted-foreground">
-							Page {Math.floor(offset / PEOPLE_PAGE_SIZE) + 1}
-						</span>
-						<Button
-							type="button"
-							variant="outline"
-							disabled={nextOffset === null}
-							onClick={(): void => {
-								if (nextOffset !== null) navigate(nextOffset, knownTotal);
-							}}
-						>
-							Next
-						</Button>
-					</div>
-					<p className="mt-2 text-xs text-muted-foreground">
-						People who join or leave between pages may be skipped or shown twice.
-					</p>
-				</section>
-				<section aria-labelledby="invitations-heading" className="min-w-0">
-					<h2 id="invitations-heading" className="mb-3 text-sm font-medium">
-						Invitations
-					</h2>
-					<Table aria-label="Invitations">
-						<TableHeader>
-							<TableRow>
-								<TableHead>Email</TableHead>
-								<TableHead>Role</TableHead>
-								<TableHead>Status</TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{list.kind === 'pending' ? (
-								<LoadingRows />
-							) : page === null ? (
-								<TableRow>
-									<TableCell colSpan={3}>Invitations unavailable.</TableCell>
-								</TableRow>
-							) : page.invitations.length === 0 ? (
-								<TableRow>
-									<TableCell colSpan={3}>
-										<Empty>
-											<EmptyDescription>No pending invitations.</EmptyDescription>
-										</Empty>
-									</TableCell>
-								</TableRow>
-							) : (
-								page.invitations.map((invitation) => (
-									<TableRow
-										key={invitation.email}
-										onClick={(): void => pickEmail(invitation.email)}
-									>
-										<TableCell className="whitespace-normal">
-											<Button
-												type="button"
-												variant="link"
-												className="h-auto max-w-full px-0 text-left whitespace-normal break-all"
-												aria-label={`Look up ${invitation.email}`}
-												onClick={(event: React.MouseEvent<HTMLButtonElement>): void => {
-													event.stopPropagation();
-													pickEmail(invitation.email);
-												}}
-											>
-												{invitation.email}
-											</Button>
-										</TableCell>
-										<TableCell>
-											<Badge variant="secondary">
-												{invitation.role === 'owner' ? 'Owner' : 'Member'}
-											</Badge>
-										</TableCell>
-										<TableCell>Invited</TableCell>
-									</TableRow>
-								))
-							)}
-						</TableBody>
-					</Table>
-				</section>
-				<form
-					noValidate
-					onSubmit={(event: React.FormEvent<HTMLFormElement>): void => {
-						event.preventDefault();
-						submitLookup(email);
-					}}
-					className="flex flex-col gap-3"
-				>
-					<Field>
-						<FieldLabel htmlFor="membership-email">Email</FieldLabel>
-						<InputGroup>
-							<InputGroupInput
-								id="membership-email"
-								type="email"
-								value={email}
-								autoComplete="off"
-								aria-invalid={lookup.kind === 'invalid'}
-								aria-describedby="membership-email-help"
-								onChange={(event: React.ChangeEvent<HTMLInputElement>): void => {
-									setEmail(event.target.value);
-									applyLookup({ kind: 'edited' });
-								}}
-							/>
-						</InputGroup>
-						<FieldDescription id="membership-email-help">
-							Look up one person's membership in this organization.
-						</FieldDescription>
-					</Field>
-					<Button type="submit" disabled={lookup.kind === 'pending'}>
-						Look up
-					</Button>
-				</form>
-				<div role="status" aria-live="polite" aria-label="Membership result" className="text-sm">
-					{lookupMessage(lookup)}
-				</div>
-				{management !== undefined && (
-					<InvitePerson
-						organizationId={props.organizationId}
-						management={management}
-						runChange={runChange}
-						invited={rereadPage}
-					/>
-				)}
-			</CardContent>
-		</Card>
+		<PeoplePanel
+			organizationName={props.organizationName}
+			membersLoading={list.kind === 'pending'}
+			membersErrorMessage={membersErrorMessage}
+			members={(page?.members ?? []).map((member) => ({
+				id: member.email,
+				name: member.name,
+				email: member.email,
+				roleLabel: member.role === 'owner' ? 'Owner' : 'Member',
+				removable: management !== undefined && member.role === 'member',
+			}))}
+			memberTotal={page?.memberTotal ?? null}
+			invitations={(page?.invitations ?? []).map((invitation) => ({
+				email: invitation.email,
+				roleLabel: invitation.role === 'owner' ? 'Owner' : 'Member',
+			}))}
+			invitationsUnavailable={list.kind !== 'pending' && page === null}
+			pagination={{
+				pageNumber: Math.floor(offset / PEOPLE_PAGE_SIZE) + 1,
+				canPrevious: offset > 0,
+				canNext: nextOffset !== null,
+				onPrevious: (): void => {
+					navigate(Math.max(0, offset - PEOPLE_PAGE_SIZE), knownTotal);
+				},
+				onNext: (): void => {
+					if (nextOffset !== null) navigate(nextOffset, knownTotal);
+				},
+			}}
+			lookup={{
+				email,
+				invalid: lookup.kind === 'invalid',
+				pending: lookup.kind === 'pending',
+				resultMessage: lookupMessage(lookup),
+				onEmailChange: (next): void => {
+					setEmail(next);
+					applyLookup({ kind: 'edited' });
+				},
+				onSubmit: (): void => {
+					submitLookup(email);
+				},
+			}}
+			onLookupEmail={pickEmail}
+			removal={removal}
+			removeStatus={
+				removed === null
+					? null
+					: {
+							tone: removed.ending.kind === 'done' ? 'positive' : 'destructive',
+							message: removed.words,
+						}
+			}
+			onAskRemoveMember={(memberEmail): void => {
+				setRemoval({ kind: 'confirming', email: memberEmail });
+			}}
+			onKeepMember={(): void => {
+				setRemoval({ kind: 'idle' });
+			}}
+			onConfirmRemoveMember={(memberEmail): void => {
+				void handleRemoveMember(memberEmail);
+			}}
+			stepUpSlot={stepUp}
+			{...(management === undefined
+				? {}
+				: {
+						invite: {
+							email: inviteEmail,
+							sending: inviteSending,
+							invalid: inviteInvalid,
+							status: inviteResult,
+							onEmailChange: (next): void => {
+								setInviteEmail(next);
+								setInviteInvalid(false);
+							},
+							onSubmit: (): void => {
+								void handleInviteSubmit();
+							},
+						},
+					})}
+		/>
 	);
 }
 

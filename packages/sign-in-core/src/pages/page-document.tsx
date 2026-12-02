@@ -1,30 +1,44 @@
-/** @jsxImportSource react */
-import { Alert, Button } from '@agent-collaboration/tool-access-ui/server';
-import { CircleCheck, CircleDot, Circle } from 'lucide-react';
-import * as React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server.browser';
-
 import type { PageNonce } from '#sign-in-core/contracts/page-nonce';
 import {
 	signInIslandAttribute,
 	type SignInIslandState,
 } from '#sign-in-core/pages/islands/sign-in-island-state';
 import {
+	interFontBase64,
+	interFontPath,
+	jetbrainsMonoFontBase64,
+	jetbrainsMonoFontPath,
 	signInPagesIsland,
 	signInPagesIslandPath,
 	signInStylesheet,
 	signInStylesheetPath,
 } from '#sign-in-page-assets';
 
-/** Fingerprinted page assets, served from memory on both hosts. */
-const pageAssets: ReadonlyMap<string, { readonly body: string; readonly contentType: string }> =
-	new Map([
-		[signInStylesheetPath, { body: signInStylesheet, contentType: 'text/css; charset=utf-8' }],
-		[
-			signInPagesIslandPath,
-			{ body: signInPagesIsland, contentType: 'text/javascript; charset=utf-8' },
-		],
-	]);
+function decodeBase64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+	const binary = atob(base64);
+	const bytes = new Uint8Array(binary.length);
+	for (let index = 0; index < binary.length; index += 1) {
+		bytes[index] = binary.charCodeAt(index);
+	}
+	return bytes;
+}
+
+const interFontBytes = decodeBase64ToBytes(interFontBase64);
+const jetbrainsMonoFontBytes = decodeBase64ToBytes(jetbrainsMonoFontBase64);
+
+/** Fingerprinted page assets (CSS, JS, self-hosted .woff2 fonts), served from memory on both hosts. */
+const pageAssets: ReadonlyMap<
+	string,
+	{ readonly body: string | Uint8Array<ArrayBuffer>; readonly contentType: string }
+> = new Map([
+	[signInStylesheetPath, { body: signInStylesheet, contentType: 'text/css; charset=utf-8' }],
+	[
+		signInPagesIslandPath,
+		{ body: signInPagesIsland, contentType: 'text/javascript; charset=utf-8' },
+	],
+	[interFontPath, { body: interFontBytes, contentType: 'font/woff2' }],
+	[jetbrainsMonoFontPath, { body: jetbrainsMonoFontBytes, contentType: 'font/woff2' }],
+]);
 
 export function pageAssetResponse(request: Request): Response | null {
 	const asset = pageAssets.get(new URL(request.url).pathname);
@@ -38,43 +52,16 @@ export function pageAssetResponse(request: Request): Response | null {
 	});
 }
 
-/** Mounts the sign-in pages' islands; the page's nonce is added by
- * pageDocument and carries to the bundle import. An inline module runs on
- * every page, including one a factor form writes, while the bundle is
- * evaluated once per window, so the page calls the mount itself. */
+/** Mounts the sign-in client SPA; the page's nonce is injected by pageDocument. */
 export const signInPagesIslandScript = `<script type="module">import { mountSignInIslands } from ${JSON.stringify(signInPagesIslandPath)}; mountSignInIslands(document);</script>`;
 
-/** The island replaces `fallback` (the native, no-script form) when it mounts. */
-export function IslandRoot(props: {
-	readonly state: SignInIslandState;
-	readonly fallback: React.ReactNode;
-}): React.ReactElement {
-	return (
-		<div {...{ [signInIslandAttribute]: '' }} data-island-state={JSON.stringify(props.state)}>
-			{props.fallback}
-		</div>
-	);
-}
-
-export function PageStatus(): React.ReactElement {
-	// Status messages are errors unless a controller marks one as information.
-	return (
-		<Alert
-			id="status"
-			role="status"
-			aria-live="polite"
-			variant="destructive"
-			className="empty:hidden data-[tone=info]:text-card-foreground"
-		/>
-	);
-}
-
-export function PageBackLink({ href }: { readonly href: string }): React.ReactElement {
-	return (
-		<Button variant="link" nativeButton={false} render={<a href={href} />}>
-			Back to your sign-in
-		</Button>
-	);
+export function escapeHtml(value: string): string {
+	return value
+		.replaceAll('&', '&amp;')
+		.replaceAll('<', '&lt;')
+		.replaceAll('>', '&gt;')
+		.replaceAll('"', '&quot;')
+		.replaceAll("'", '&#39;');
 }
 
 export type SetupStepStatus = 'done' | 'current' | 'upcoming';
@@ -84,63 +71,6 @@ export interface SetupStep {
 	readonly status: SetupStepStatus;
 	/** Shown under an upcoming step: what has to happen first. */
 	readonly note?: string;
-}
-
-function SetupStepMarker({ status }: { readonly status: SetupStepStatus }): React.ReactElement {
-	switch (status) {
-		case 'done':
-			return <CircleCheck aria-hidden="true" className="size-4 text-primary" />;
-		case 'current':
-			return <CircleDot aria-hidden="true" className="size-4 text-primary" />;
-		case 'upcoming':
-			return <Circle aria-hidden="true" className="size-4 text-muted-foreground" />;
-		default:
-			return status satisfies never;
-	}
-}
-
-const setupStepStatusLabel: Readonly<Record<SetupStepStatus, string>> = {
-	done: 'Done',
-	current: 'Current step',
-	upcoming: 'Upcoming',
-};
-
-/** Steps in order; only the current one is active, later ones show what they wait for. */
-export function SetupSteps({
-	steps,
-}: {
-	readonly steps: readonly SetupStep[];
-}): React.ReactElement {
-	return (
-		<ol aria-label="Setup steps" className="flex flex-col gap-3">
-			{steps.map((step) => (
-				<li
-					key={step.title}
-					aria-current={step.status === 'current' ? 'step' : undefined}
-					className="flex gap-3"
-				>
-					<span className="mt-0.5">
-						<SetupStepMarker status={step.status} />
-					</span>
-					<div className="flex flex-col gap-0.5">
-						<h2
-							className={
-								step.status === 'upcoming'
-									? 'text-sm text-muted-foreground'
-									: 'text-sm font-medium text-foreground'
-							}
-						>
-							{step.title}
-						</h2>
-						<span className="sr-only">{setupStepStatusLabel[step.status]}</span>
-						{step.status === 'upcoming' && step.note !== undefined && (
-							<p className="text-xs text-muted-foreground">{step.note}</p>
-						)}
-					</div>
-				</li>
-			))}
-		</ol>
-	);
 }
 
 /** Which third-party challenge a page may load. Only the sign-in page runs
@@ -153,6 +83,7 @@ const turnstileOrigin = 'https://challenges.cloudflare.com';
  * C3: a page whose island dials central names central's one exact person-link origin
  * (`wss://<central host>`, or `ws://` on loopback in tests) in `connect-src`, never a scheme
  * wildcard. Every other page connects only to itself.
+ * Self-hosted Inter and JetBrains Mono `.woff2` fonts are served under `font-src 'self'`.
  */
 export function pageContentSecurityPolicy(
 	nonce: string,
@@ -165,12 +96,11 @@ export function pageContentSecurityPolicy(
 		"default-src 'none'",
 		`script-src 'nonce-${nonce}'${turnstile}`,
 		"style-src 'self'",
+		"font-src 'self'",
 		"img-src 'self' data:",
 		`connect-src 'self'${turnstile}${central}`,
 		// The sign-in page frames only Turnstile. Signed-in pages frame only blob:
-		// documents: Better Auth UI prints recovery codes through a blob: text
-		// file in an iframe (owner, 13 Nov: use Better Auth UI as shipped). A blob:
-		// document inherits this policy, so its scripts stay nonce-gated.
+		// documents for printing recovery codes. A blob: document inherits this policy.
 		`frame-src ${challenge === 'turnstile' ? turnstileOrigin : 'blob:'}`,
 		"base-uri 'none'",
 		"form-action 'self'",
@@ -178,17 +108,17 @@ export function pageContentSecurityPolicy(
 	].join('; ');
 }
 
-/** All executable fragments are owned form controllers or the nonce-loaded
- * pages island; user values enter JSX as text. */
+/**
+ * Zero-SSR static HTML shell (D7, D13).
+ * Emits only the minimal static document + HTML-escaped bootstrap JSON for the client React SPA.
+ * Never imports any server-side React renderer or UI component library.
+ */
 export function pageDocument(props: {
 	readonly title: string;
-	readonly layout?: 'shell';
-	readonly children: React.ReactNode;
-	readonly scripts: string;
+	readonly state: SignInIslandState;
+	readonly scripts?: string;
 	readonly challenge: PageChallenge;
 	readonly headers?: Headers;
-	/** Secondary actions, shown as quiet links under the page's one task. */
-	readonly footer?: React.ReactNode | undefined;
 	/** Minted by the response builder that decided to render this page (S1). */
 	readonly nonce: PageNonce;
 	/** Only for a page whose island dials central's person link (C3). */
@@ -204,49 +134,26 @@ export function pageDocument(props: {
 		'content-security-policy',
 		pageContentSecurityPolicy(nonce, props.challenge, props.centralWebSocketOrigin ?? null),
 	);
-	const document = renderToStaticMarkup(
-		<html lang="en" className="dark">
-			<head>
-				<meta charSet="utf-8" />
-				<meta name="viewport" content="width=device-width, initial-scale=1" />
-				<title>{props.title}</title>
-				<link rel="stylesheet" href={signInStylesheetPath} />
-			</head>
-			<body className="bg-background text-foreground antialiased">
-				{props.layout === 'shell' ? (
-					props.children
-				) : (
-					<main className="sb-ceremony-surface flex min-h-svh w-full flex-col items-center justify-center px-4 py-10 sm:px-6">
-						<div className="flex w-full max-w-lg flex-col gap-6">
-							<header className="flex flex-col gap-3">
-								<div className="inline-flex items-center gap-2.5 text-sm font-semibold tracking-tight text-foreground">
-									<span
-										aria-hidden="true"
-										className="sb-brand-mark grid size-6 place-items-center rounded-md text-xs font-extrabold text-primary-foreground"
-									>
-										S
-									</span>
-									<span>Switchboard</span>
-								</div>
-								<h1 className="text-xl leading-tight font-semibold tracking-tight text-foreground">
-									{props.title}
-								</h1>
-							</header>
-							{props.children}
-							{props.footer !== undefined && (
-								<footer className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
-									{props.footer}
-								</footer>
-							)}
-						</div>
-					</main>
-				)}
-			</body>
-		</html>,
+	const serializedState = escapeHtml(JSON.stringify(props.state));
+	const allScripts = `${signInPagesIslandScript}${props.scripts ?? ''}`.replaceAll(
+		'<script',
+		`<script nonce="${nonce}"`,
 	);
-	const scripts = props.scripts.replaceAll('<script', `<script nonce="${nonce}"`);
-	return {
-		html: '<!doctype html>' + document.replace('</body>', () => `${scripts}</body>`),
-		headers,
-	};
+	const html = [
+		'<!doctype html>',
+		'<html lang="en" class="dark">',
+		'<head>',
+		'<meta charset="utf-8" />',
+		'<meta name="viewport" content="width=device-width, initial-scale=1" />',
+		`<title>${escapeHtml(props.title)}</title>`,
+		`<link rel="stylesheet" href="${escapeHtml(signInStylesheetPath)}" />`,
+		'</head>',
+		'<body class="bg-background text-foreground antialiased">',
+		`<div id="switchboard-root" ${signInIslandAttribute}="" data-island-state="${serializedState}"></div>`,
+		'<noscript>Enable JavaScript to use Switchboard.</noscript>',
+		allScripts,
+		'</body>',
+		'</html>',
+	].join('');
+	return { html, headers };
 }

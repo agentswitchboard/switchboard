@@ -68,6 +68,7 @@ export async function respondToDeviceApprovalPage(props: {
 					.map((route) => route.path),
 				showOrganizationAdmin: active.role === 'owner',
 				showMachines: permitted,
+				accountEmail: account.email,
 			},
 			device,
 		});

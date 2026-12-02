@@ -1,5 +1,3 @@
-import { createContext, Script } from 'node:vm';
-
 import { organization } from '@agent-collaboration/sign-in-core';
 import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from 'jose';
 import { expect, it } from 'vitest';
@@ -7,8 +5,8 @@ import { z } from 'zod';
 
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
-import { createIsolatedPageDom } from '#sign-in-test-support/test-fixtures/isolated-page-dom';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import { mountIsolatedSignInDom } from '#sign-in-test-support/test-fixtures/mount-isolated-sign-in-dom';
 import {
 	peoplePost,
 	signInConfirmedPeopleBrowser,
@@ -54,10 +52,20 @@ it('people: an unconfirmed organization stays setting up and the owner page offe
 		expect(page.status).toBe(200);
 		expect(refreshed.status).toBe(200);
 		const html = await page.text();
-		expect(html).toContain('Switchboard hasn&#x27;t finished setting up your organization yet.');
-		expect(html).toContain('Try again');
-		expect(html).toContain('retry-organization-provisioning');
 		expect(html).toContain(organizationId);
+		const mounted = await mountIsolatedSignInDom({
+			html,
+			url: new URL('/owner-ready', harness.issuer).toString(),
+		});
+		try {
+			expect(mounted.document.getElementById('organization-setup-state')?.textContent).toContain(
+				"Switchboard hasn't finished setting up your organization yet.",
+			);
+			const retryButton = mounted.document.getElementById('retry-organization-provisioning');
+			expect(retryButton?.textContent).toBe('Try again');
+		} finally {
+			await mounted.close();
+		}
 		expect(
 			await harness.database
 				.select({ id: organization.id, state: organization.fleetState })
@@ -154,59 +162,14 @@ it('people: a lost provisioning reply stays pending and the delivered Try again 
 		expect(
 			await harness.database.select({ state: organization.fleetState }).from(organization),
 		).toEqual([{ state: 'settingUp' }]);
-		const response = await harness.auth('/owner-ready');
+		const delivered = await deliveredOwnerPage(harness);
 		expect(sentOrganizations(harness)).toEqual([organizationId]);
-		const dom = createIsolatedPageDom(
-			await response.text(),
-			new URL('/owner-ready', harness.issuer).toString(),
-		);
-		const { document } = dom.window;
-		const changed = Promise.withResolvers<void>();
-		const observer = new dom.window.MutationObserver((): void => changed.resolve());
-		const state = document.getElementById('organization-setup-state');
-		if (state === null) throw new Error('Served setup state is missing');
-		observer.observe(state, { subtree: true, childList: true, characterData: true });
-		const pending: Promise<Response>[] = [];
 		try {
-			const context = createContext({
-				document,
-				window: {},
-				FormData: dom.window.FormData,
-				HTMLFormElement: dom.window.HTMLFormElement,
-				fetch(path: string, init?: RequestInit): Promise<Response> {
-					const request = harness.auth(path, init);
-					pending.push(request);
-					return request;
-				},
-				location: {
-					assign: (): never => {
-						throw new Error('Retry must not navigate away');
-					},
-					reload: (): never => {
-						throw new Error('Retry must not silently navigate');
-					},
-				},
-				Uint8Array,
-				atob,
-				btoa,
-				Error,
-			});
-			// Classic inline controllers only: the island bootstrap is an inline module
-			// this harness does not run, as it never ran the island bundle.
-			for (const script of document.scripts)
-				if (!script.src && script.type !== 'module')
-					new Script(script.textContent).runInContext(context);
-			const form = document.getElementById('retry-organization-provisioning');
-			if (!(form instanceof dom.window.HTMLFormElement))
-				throw new Error('Served retry form is missing');
-			const button = form.querySelector('button');
-			if (!(button instanceof dom.window.HTMLButtonElement))
-				throw new Error('Served Try again is missing');
 			harness.centralProvisioning.replyWith('provisioned');
-			form.requestSubmit(button);
-			await changed.promise;
-			await Promise.all(pending);
-			expect(state.textContent).toBe('Ready');
+			await delivered.retryAndSettle();
+			expect(delivered.document.getElementById('organization-setup-state')?.textContent).toBe(
+				'Ready',
+			);
 			expect(sentOrganizations(harness)).toEqual([organizationId, organizationId]);
 			expect(
 				await harness.database.select({ state: organization.fleetState }).from(organization),
@@ -214,8 +177,7 @@ it('people: a lost provisioning reply stays pending and the delivered Try again 
 			await harness.auth('/owner-ready');
 			expect(harness.centralProvisioning.sends).toHaveLength(2);
 		} finally {
-			observer.disconnect();
-			dom.window.close();
+			await delivered.close();
 		}
 	} finally {
 		await harness.close();
@@ -312,70 +274,64 @@ it('people: every central refusal or uncertain answer leaves the organization se
 	}
 });
 
-/** Serves the owner page and runs its delivered classic controllers; only
+/** Serves the owner page and mounts its delivered island; only
  * the browser's fetch and navigation are controlled. */
 async function deliveredOwnerPage(harness: Harness): Promise<{
 	readonly document: Document;
 	readonly retryAndSettle: () => Promise<void>;
-	/** Waits for every request the page started (its controllers fetch on load), then closes. */
+	/** Waits for every request the page started, then closes. */
 	readonly close: () => Promise<void>;
 }> {
 	const response = await harness.auth('/owner-ready');
 	expect(response.status).toBe(200);
-	const dom = createIsolatedPageDom(
-		await response.text(),
-		new URL('/owner-ready', harness.issuer).toString(),
-	);
-	const { document } = dom.window;
+	const pageUrl = new URL('/owner-ready', harness.issuer).toString();
 	const pending: Promise<Response>[] = [];
-	const context = createContext({
-		document,
-		window: {},
-		FormData: dom.window.FormData,
-		HTMLFormElement: dom.window.HTMLFormElement,
-		fetch(path: string, init?: RequestInit): Promise<Response> {
-			const request = harness.auth(path, init);
+	const mounted = await mountIsolatedSignInDom({
+		html: await response.text(),
+		url: pageUrl,
+		fetch: (input, init): Promise<Response> => {
+			const url =
+				typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+			const request = harness.auth(url, init);
 			pending.push(request);
 			return request;
 		},
 		location: {
+			href: pageUrl,
 			assign: (): never => {
 				throw new Error('Retry must not navigate away');
+			},
+			replace: (): never => {
+				throw new Error('Retry must not silently navigate');
 			},
 			reload: (): never => {
 				throw new Error('Retry must not silently navigate');
 			},
 		},
-		Uint8Array,
-		atob,
-		btoa,
-		Error,
 	});
-	for (const script of document.scripts)
-		if (!script.src && script.type !== 'module')
-			new Script(script.textContent).runInContext(context);
+	const { document } = mounted;
 	return {
 		document,
 		async retryAndSettle(): Promise<void> {
 			const state = document.getElementById('organization-setup-state');
-			const form = document.getElementById('retry-organization-provisioning');
-			const button = form?.querySelector('button');
-			if (state === null || !(form instanceof dom.window.HTMLFormElement) || !button)
+			const button = document.getElementById('retry-organization-provisioning');
+			if (state === null || !(button instanceof mounted.dom.window.HTMLButtonElement))
 				throw new Error('Served Fleet setup retry is missing');
 			const changed = Promise.withResolvers<void>();
-			const observer = new dom.window.MutationObserver((): void => changed.resolve());
+			const observer = new mounted.dom.window.MutationObserver((): void => changed.resolve());
 			observer.observe(state, { subtree: true, childList: true, characterData: true });
 			try {
-				form.requestSubmit(button);
+				button.click();
 				await changed.promise;
 				await Promise.all(pending);
+				await mounted.flush();
 			} finally {
 				observer.disconnect();
 			}
 		},
 		async close(): Promise<void> {
 			await Promise.allSettled(pending);
-			dom.window.close();
+			await mounted.close();
 		},
 	};
 }
@@ -395,7 +351,7 @@ it('people: in the sign-in shell, a Try again central cannot confirm says so in 
 			expect(document.getElementById('organization-setup-state')?.textContent).toBe(
 				"Switchboard still hasn't finished setting up your organization. Try again shortly.",
 			);
-			const button = document.querySelector('#retry-organization-provisioning button');
+			const button = document.getElementById('retry-organization-provisioning');
 			expect(button?.textContent).toBe('Try again');
 			expect(button?.hasAttribute('disabled')).toBe(false);
 			expect(

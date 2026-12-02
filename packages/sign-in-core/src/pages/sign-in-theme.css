@@ -1,51 +1,28 @@
-/* Third-party notices: THIRD_PARTY_NOTICES.md#bridgeweb-theme (repository root). */
-/* Base BridgeWeb tokens preserved for compatibility, overridden with Switchboard's canonical dark-first surface ramp (#191B1F / #1C2026 / #20242A / #409CFF). */
-@import '@agent-collaboration/tool-access-ui/theme.css';
+/*
+ * Switchboard Sign-In Stylesheet
+ * Canonical Agent Studio dark-first tokens + self-hosted variable Inter & JetBrains Mono fonts.
+ * Placeholders __SB_FONT_INTER__ and __SB_FONT_JETBRAINS_MONO__ are substituted with
+ * content-addressed /assets/fonts/*.woff2 paths by scripts/embed-page-assets.ts.
+ */
 @import '@agent-collaboration/switchboard-ui/theme.css';
-@import '@agent-collaboration/auth-ui/styles.css';
 
 @source './**/*.tsx';
+@source './**/*.ts';
 @source '../../node_modules/@agent-collaboration/switchboard-ui/dist/**/*.js';
-@source '../../node_modules/@agent-collaboration/auth-ui/dist/**/*.js';
-@source '../../node_modules/@agent-collaboration/tool-access-ui/dist/**/*.js';
+@source '../../node_modules/@agent-collaboration/switchboard-auth-ui/dist/**/*.js';
 
-:root,
-.dark {
-	--background: var(--sb-bg-canvas);
-	--foreground: var(--sb-text-primary);
-	--card: var(--sb-bg-surface);
-	--card-foreground: var(--sb-text-primary);
-	--popover: var(--sb-bg-elevated);
-	--popover-foreground: var(--sb-text-primary);
-	--primary: var(--sb-primary);
-	--primary-foreground: var(--sb-primary-foreground);
-	--secondary: var(--sb-bg-elevated);
-	--secondary-foreground: var(--sb-text-primary);
-	--muted: var(--sb-bg-muted);
-	--muted-foreground: var(--sb-text-secondary);
-	--accent: var(--sb-control-hover);
-	--accent-foreground: var(--sb-text-primary);
-	--destructive: var(--sb-danger);
-	--border: var(--sb-border-default);
-	--input: var(--sb-bg-input);
-	--ring: var(--sb-ring);
-	--surface: var(--sb-bg-rail);
-	--surface-foreground: var(--sb-text-primary);
-	--field-background: var(--sb-bg-input);
-	--control-fill: var(--sb-bg-elevated);
-	--control-hover: var(--sb-control-hover);
-	--control-selected-foreground: var(--sb-primary-text);
-	--separator: var(--sb-border-subtle);
-	--popover-border: var(--sb-border-default);
-	--overlay: var(--sb-bg-backdrop);
-	--success: var(--sb-positive);
-	--faint-foreground: var(--sb-text-faint);
-	--sidebar: var(--sb-bg-rail);
-	--sidebar-foreground: var(--sb-text-secondary);
-	--sidebar-primary: var(--sb-primary);
-	--sidebar-primary-foreground: var(--sb-primary-foreground);
-	--sidebar-accent: var(--sb-control-hover);
-	--sidebar-accent-foreground: var(--sb-text-primary);
-	--sidebar-border: var(--sb-border-subtle);
-	--sidebar-ring: var(--sb-ring);
+@font-face {
+	font-family: 'Inter';
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url('__SB_FONT_INTER__') format('woff2');
+}
+
+@font-face {
+	font-family: 'JetBrains Mono';
+	font-style: normal;
+	font-weight: 100 800;
+	font-display: swap;
+	src: url('__SB_FONT_JETBRAINS_MONO__') format('woff2');
 }

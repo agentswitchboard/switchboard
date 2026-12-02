@@ -136,10 +136,8 @@ it('still reloads after a refusal when the browser restricts storage', async () 
 it("shows the remembered refusal in the chooser's status on mount, then forgets it", async () => {
 	// Arrange
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-	const status = document.createElement('p');
-	status.id = 'status';
 	const container = document.createElement('div');
-	document.body.append(status, container);
+	document.body.append(container);
 	const choices = [
 		{
 			organizationId: organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1'),
@@ -149,7 +147,6 @@ it("shows the remembered refusal in the chooser's status on mount, then forgets 
 	];
 	rememberOrganizationSwitchRefusal(window.sessionStorage);
 	const firstRoot = createRoot(container);
-	const secondRoot = createRoot(container);
 	try {
 		// Act: the page after the refused switch's reload, then the page after the next reload.
 		await React.act(async (): Promise<void> => {
@@ -157,22 +154,25 @@ it("shows the remembered refusal in the chooser's status on mount, then forgets 
 				React.createElement(PersonOrganizationChoice, { activeOrganizationId: null, choices }),
 			);
 		});
-		const shown = status.textContent;
+		const shown = container.querySelector('#status')?.textContent ?? '';
 		await React.act(async (): Promise<void> => firstRoot.unmount());
-		status.textContent = '';
-		await React.act(async (): Promise<void> => {
-			secondRoot.render(
-				React.createElement(PersonOrganizationChoice, { activeOrganizationId: null, choices }),
-			);
-		});
 
-		// Assert
-		expect(shown).toBe(organizationSwitchRefusedWords);
-		expect(status.textContent).toBe('');
+		const secondRoot = createRoot(container);
+		try {
+			await React.act(async (): Promise<void> => {
+				secondRoot.render(
+					React.createElement(PersonOrganizationChoice, { activeOrganizationId: null, choices }),
+				);
+			});
+
+			// Assert
+			expect(shown).toContain(organizationSwitchRefusedWords);
+			expect(container.querySelector('#status')?.textContent ?? '').toBe('');
+		} finally {
+			await React.act(async (): Promise<void> => secondRoot.unmount());
+		}
 	} finally {
-		await React.act(async (): Promise<void> => secondRoot.unmount());
 		window.sessionStorage.clear();
-		status.remove();
 		container.remove();
 		vi.unstubAllGlobals();
 	}

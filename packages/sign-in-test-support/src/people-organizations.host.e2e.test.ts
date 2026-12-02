@@ -49,7 +49,9 @@ it.each(['google', 'github'] as const)(
 			expect(await harness.database.select().from(member)).toEqual([]);
 			const page = await harness.auth('/owner-ready');
 			expect(page.status).toBe(200);
-			expect(await page.text()).toContain('/api/auth/organization/create');
+			const html = await page.text();
+			expect(html).toContain('&quot;createOrganization&quot;:true');
+			expect(html).toContain('&quot;factorPage&quot;:&quot;confirmed&quot;');
 			const created = await peoplePost(harness, 'create', {
 				name: 'Owner organization',
 				slug: 'owner',

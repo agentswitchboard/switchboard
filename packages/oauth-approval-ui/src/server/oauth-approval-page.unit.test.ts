@@ -1,12 +1,16 @@
+// @vitest-environment jsdom
+import { act } from 'react';
 import { describe, expect, it } from 'vitest';
 
+import { mountOAuthConsentApp } from '../browser/entry.js';
 import { oauthApprovalPageModelSchema } from '../contracts.js';
-import { renderOAuthApprovalPage } from './index.js';
+import { loadOAuthApprovalAssetBundle, renderOAuthApprovalPage } from './index.js';
 
 const assets = {
 	assetBasePath: '/oauth/assets',
 	javascriptAssetName: 'oauth.0123456789abcdef.js',
 	stylesheetAssetName: 'oauth.0123456789abcdef.css',
+	nonce: 'test-nonce-0123456789abcdef',
 } as const;
 
 const gmailApplication = {
@@ -36,7 +40,28 @@ const gmailApplication = {
 	],
 };
 
-describe('server-rendered OAuth approval page', () => {
+function mountHtml(html: string): HTMLElement {
+	const parsed = new DOMParser().parseFromString(html, 'text/html');
+	document.documentElement.innerHTML = parsed.documentElement.innerHTML;
+	act(() => {
+		expect(mountOAuthConsentApp(document)).toBe(true);
+	});
+	return document.body;
+}
+
+describe('Zero-SSR OAuth approval page + Switchboard client consent app (R3/V3)', () => {
+	it('loads memory-embedded CSS, JS, and self-hosted .woff2 fonts from loadOAuthApprovalAssetBundle', async () => {
+		const bundle = await loadOAuthApprovalAssetBundle();
+		const cssBytes = bundle.files[bundle.manifest.css];
+		const jsBytes = bundle.files[bundle.manifest.javascript];
+		expect(ArrayBuffer.isView(cssBytes)).toBe(true);
+		expect(cssBytes?.byteLength).toBeGreaterThan(100);
+		expect(ArrayBuffer.isView(jsBytes)).toBe(true);
+		expect(jsBytes?.byteLength).toBeGreaterThan(100);
+		const fontFiles = Object.keys(bundle.files).filter((key) => key.endsWith('.woff2'));
+		expect(fontFiles.length).toBeGreaterThanOrEqual(2);
+	});
+
 	it.each([
 		{
 			label: 'initial Off',
@@ -70,41 +95,40 @@ describe('server-rendered OAuth approval page', () => {
 			checkedWrite: true,
 			summary: '1 permission group selected across 1 application.',
 		},
-	])(
-		'renders $label without relying on JavaScript for default selections or the summary',
-		(scenario) => {
-			// Arrange
-			const model = oauthApprovalPageModelSchema.parse({
-				agentId: 'sun',
-				ownerLabel: 'Personal Google',
-				kind: 'permission-selection',
-				applications: [
-					{
-						...gmailApplication,
-						selectedGroupIds: scenario.selectedGroupIds,
-						selectionMode: scenario.selectionMode,
-					},
-				],
-			});
-			// Act
-			const html = renderOAuthApprovalPage({
-				...assets,
-				csrfToken: 'c'.repeat(43),
-				formAction: '/oauth/permissions',
-				model,
-			});
-			const readInput = html.match(/<input[^>]*value="gmail.read"[^>]*>/u)?.[0];
-			const writeInput = html.match(/<input[^>]*value="gmail.write"[^>]*>/u)?.[0];
-			// Assert
-			expect(readInput).toBeDefined();
-			expect(writeInput).toBeDefined();
-			expect(readInput?.includes('checked')).toBe(scenario.checkedRead);
-			expect(writeInput?.includes('checked')).toBe(scenario.checkedWrite);
-			expect(html).toContain(scenario.summary);
-		},
-	);
+	])('mounts $label with exact default selections and live summary', (scenario) => {
+		const model = oauthApprovalPageModelSchema.parse({
+			agentId: 'sun',
+			ownerLabel: 'Personal Google',
+			kind: 'permission-selection',
+			applications: [
+				{
+					...gmailApplication,
+					selectedGroupIds: scenario.selectedGroupIds,
+					selectionMode: scenario.selectionMode,
+				},
+			],
+		});
+		const html = renderOAuthApprovalPage({
+			...assets,
+			csrfToken: 'c'.repeat(43),
+			formAction: '/oauth/permissions',
+			model,
+		});
+		expect(html).toContain(`nonce="${assets.nonce}"`);
+		const body = mountHtml(html);
+		expect(body.querySelector('[data-sb-frame="ceremony-frame"]')).not.toBeNull();
+		expect(body.querySelector('[data-sb-view="oauth-consent"]')).not.toBeNull();
 
-	it('renders semantic native permission controls and labels Hermes suggestions as advisory', () => {
+		const readInput = body.querySelector<HTMLInputElement>('input[value="gmail.read"]');
+		const writeInput = body.querySelector<HTMLInputElement>('input[value="gmail.write"]');
+		expect(readInput?.checked).toBe(scenario.checkedRead);
+		expect(writeInput?.checked).toBe(scenario.checkedWrite);
+		expect(body.querySelector('[data-permission-summary]')?.textContent).toContain(
+			scenario.summary,
+		);
+	});
+
+	it('renders semantic permission controls and labels agent suggestions as advisory without legacy Hermes copy', () => {
 		const html = renderOAuthApprovalPage({
 			...assets,
 			cancelAction: '/oauth/transactions/transaction/cancel',
@@ -117,20 +141,21 @@ describe('server-rendered OAuth approval page', () => {
 				kind: 'permission-selection',
 			}),
 		});
-
-		expect(html).toContain('<fieldset');
-		expect(html).toContain('<legend>gmail</legend>');
-		expect(html).toContain('Agent suggestions are advisory. You decide.');
-		expect(html).toContain('Includes reading, drafting and sending email.');
-		expect(html).toContain('Recommended');
-		expect(html).toContain('Custom');
-		expect(html).toContain('type="checkbox"');
-		expect(html).toContain('type="radio"');
-		expect(html).toContain('class="peer"');
-		expect(html).toContain('name="csrfToken"');
-		expect(html).toContain('method="post"');
 		expect(html).not.toContain('accessToken');
 		expect(html).not.toContain('oauthState');
+		expect(html).not.toContain('Hermes');
+
+		const body = mountHtml(html);
+		expect(body.querySelector('fieldset')).not.toBeNull();
+		expect(body.textContent).toContain('gmail');
+		expect(body.textContent).toContain('Agent suggestions are advisory. You decide.');
+		expect(body.textContent).toContain('Includes reading, drafting and sending email.');
+		expect(body.textContent).toContain('Recommended');
+		expect(body.textContent).toContain('Custom');
+		expect(body.querySelector('input[type="checkbox"]')).not.toBeNull();
+		expect(body.querySelector('input[type="radio"]')).not.toBeNull();
+		expect(body.querySelector('input[name="csrfToken"]')).not.toBeNull();
+		expect(body.querySelector('form[method="post"]')).not.toBeNull();
 	});
 
 	it('escapes account labels and renders errors through an alert summary', () => {
@@ -152,15 +177,16 @@ describe('server-rendered OAuth approval page', () => {
 				kind: 'permission-selection',
 			}),
 		});
-		expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
 		expect(html).not.toContain('<script>alert(1)</script>');
-		expect(html).toContain('role="alert"');
-		expect(html).toContain('tabindex="-1"');
-		expect(html).toContain('autofocus');
-		expect(html).toContain('aria-describedby="permission-error-gmail-app-gmail"');
+		const body = mountHtml(html);
+		expect(body.textContent).toContain('<script>alert(1)</script>');
+		expect(body.querySelector('#permission-error-summary[role="alert"]')).not.toBeNull();
+		expect(
+			body.querySelector('[aria-describedby="permission-error-gmail-app-gmail"]'),
+		).not.toBeNull();
 	});
 
-	it('renders progress and partial retry as native HTTPS navigation', () => {
+	it('renders progress and partial retry with HTTPS navigation and CSRF POST forms', () => {
 		const progressHtml = renderOAuthApprovalPage({
 			...assets,
 			cancelAction: '/oauth/transactions/progress-id/cancel',
@@ -174,6 +200,15 @@ describe('server-rendered OAuth approval page', () => {
 				kind: 'application-progress',
 			}),
 		});
+		const progressBody = mountHtml(progressHtml);
+		expect(
+			progressBody.querySelector('a[href="https://accounts.google.test/authorize-next"]'),
+		).not.toBeNull();
+		expect(
+			progressBody.querySelector('form[action="/oauth/transactions/progress-id/cancel"]'),
+		).not.toBeNull();
+		expect(progressBody.querySelector('input[name="csrfToken"]')).not.toBeNull();
+
 		const partialHtml = renderOAuthApprovalPage({
 			...assets,
 			cancelAction: '/oauth/transactions/retry-id/cancel',
@@ -185,44 +220,17 @@ describe('server-rendered OAuth approval page', () => {
 				retryable: ['Workspace'],
 			}),
 		});
-
-		expect(progressHtml).toContain('Continue to Google');
-		expect(progressHtml).toContain('https://accounts.google.test/authorize-next');
-		expect(progressHtml).toContain('/oauth/transactions/progress-id/cancel');
-		expect(partialHtml).toContain('Retry Google authorization');
-		expect(partialHtml).toContain('/oauth/completions/retry-id/retry');
-		expect(partialHtml).toContain('/oauth/transactions/retry-id/cancel');
-		expect(partialHtml).toContain('method="post"');
-		expect(progressHtml).toContain('name="csrfToken"');
+		const partialBody = mountHtml(partialHtml);
+		expect(
+			partialBody.querySelector('form[action="/oauth/completions/retry-id/retry"]'),
+		).not.toBeNull();
+		expect(partialBody.textContent).toContain('Retry Google authorization');
 	});
 
-	it('renders account confirmation and cancellation as native form actions', () => {
+	it('renders account confirmation, explicit before/after diff, and alias input', () => {
 		const html = renderOAuthApprovalPage({
 			...assets,
 			cancelAction: '/oauth/completions/completion-id/cancel',
-			csrfToken: 'c'.repeat(43),
-			formAction: '/oauth/completions/completion-id/confirm',
-			model: oauthApprovalPageModelSchema.parse({
-				accountLabel: 'human@example.test',
-				applicationLabel: 'Gmail',
-				grantedPermissionLabels: ['Gmail messages'],
-				kind: 'account-confirmation',
-			}),
-		});
-
-		expect(html).toContain('/oauth/completions/completion-id/confirm');
-		expect(html).toContain('/oauth/completions/completion-id/cancel');
-		expect(html).toContain('Confirm this account');
-		expect(html).toContain('name="accountAlias"');
-		expect(html).toContain('class="account-alias-field"');
-		expect(html).toContain('value="human@example.test"');
-		expect(html).toContain('Cancel');
-		expect(html).toContain('method="post"');
-	});
-
-	it('renders an explicit before and after permission diff for reauthorization', () => {
-		const html = renderOAuthApprovalPage({
-			...assets,
 			csrfToken: 'c'.repeat(43),
 			formAction: '/oauth/completions/completion-id/confirm',
 			model: oauthApprovalPageModelSchema.parse({
@@ -233,14 +241,18 @@ describe('server-rendered OAuth approval page', () => {
 				kind: 'account-confirmation',
 			}),
 		});
-
-		expect(html).toContain('Permission changes');
-		expect(html).toContain('Before');
-		expect(html).toContain('After');
-		expect(html).toContain('Added');
-		expect(html).toContain('Write Gmail');
-		expect(html).toContain('Removed');
-		expect(html).toContain('Read calendars');
+		const body = mountHtml(html);
+		expect(
+			body.querySelector('form[action="/oauth/completions/completion-id/confirm"]'),
+		).not.toBeNull();
+		expect(body.querySelector<HTMLInputElement>('input[name="accountAlias"]')?.value).toBe(
+			'human@example.test',
+		);
+		expect(body.textContent).toContain('Permission changes');
+		expect(body.textContent).toContain('Before');
+		expect(body.textContent).toContain('After');
+		expect(body.textContent).toContain('Write Gmail');
+		expect(body.textContent).toContain('Read calendars');
 	});
 
 	it.each([
@@ -254,7 +266,8 @@ describe('server-rendered OAuth approval page', () => {
 			model: oauthApprovalPageModelSchema.parse(model),
 		});
 		expect(html).toContain('<!doctype html>');
-		expect(html).not.toContain('name="csrfToken"');
-		expect(html).not.toContain('Hermes');
+		const body = mountHtml(html);
+		expect(body.querySelector('input[name="csrfToken"]')).toBeNull();
+		expect(body.textContent).not.toContain('Hermes');
 	});
 });

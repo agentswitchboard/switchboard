@@ -119,12 +119,14 @@ export async function withNavigationBrowser(
 
 export async function visitNavigation(
 	browser: NavigationBrowser,
-	route: '/me' | '/people',
+	route: '/approvals' | '/me' | '/people',
 ): Promise<void> {
 	const response = await browser.proof.page.goto(`${browser.harness.issuer}${route}`);
 	expect(response?.status()).toBe(200);
 	await browser.proof.page
-		.locator('[data-sign-in-island-mounted] [data-slot="dropdown-menu-trigger"]')
+		.locator(
+			'[data-sign-in-island-mounted] [data-sb-frame="switchboard-shell"] [data-slot="dropdown-menu-trigger"][aria-label="Switch organization"]',
+		)
 		.waitFor();
 	expect(new URL(browser.proof.page.url()).pathname).toBe(route);
 }

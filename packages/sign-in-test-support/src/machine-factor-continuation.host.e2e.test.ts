@@ -2,9 +2,9 @@ import { uuid7Schema } from '@agent-collaboration/sign-in-core';
 import { expect, it } from 'vitest';
 
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
-import { createIsolatedPageDom } from '#sign-in-test-support/test-fixtures/isolated-page-dom';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
+import { mountIsolatedSignInDom } from '#sign-in-test-support/test-fixtures/mount-isolated-sign-in-dom';
 import {
 	peoplePost,
 	signInPeopleBrowser,
@@ -35,22 +35,30 @@ it('returns a fresh owner to the checked device continuation after native factor
 		await signInPeopleBrowser({ harness, email: ownerEmail });
 		const setup = await harness.auth(ownerReady);
 		expect(setup.status).toBe(200);
-		expect(await setup.text()).toContain(`action="${enrollmentAction}"`);
+		const setupHtml = await setup.text();
+		expect(setupHtml).toContain('&quot;deviceUserCode&quot;:&quot;ABCDEFGH&quot;');
+		expect(setupHtml).toContain('&quot;factorPage&quot;:&quot;enroll-app&quot;');
 		const enrollment = await submit(enrollmentAction, { method: 'totp' });
 		expect(enrollment.status).toBe(200);
 		const html = await enrollment.text();
-		expect(html).toContain(`action="${confirmAction}"`);
-		const dom = createIsolatedPageDom(html, new URL(enrollmentAction, harness.issuer).href);
+		expect(html).toContain('&quot;kind&quot;:&quot;factor-enrollment&quot;');
+		expect(html).toContain(
+			'&quot;ownerReadyLocation&quot;:&quot;/owner-ready?device=ABCDEFGH&quot;',
+		);
+		const mounted = await mountIsolatedSignInDom({
+			html,
+			url: new URL(enrollmentAction, harness.issuer).href,
+		});
 		try {
 			harness.totpAuthenticator.observeEnrollment(ownerEmail, {
 				method: 'totp',
-				totpURI: dom.window.document.querySelector('#totp-uri')?.textContent ?? null,
-				backupCodes: [...dom.window.document.querySelectorAll('ul code')].map(
+				totpURI: mounted.document.querySelector('#totp-uri')?.textContent ?? null,
+				backupCodes: [...mounted.document.querySelectorAll('ul code')].map(
 					(entry) => entry.textContent,
 				),
 			});
 		} finally {
-			dom.window.close();
+			await mounted.close();
 		}
 		const confirmation = await submit(confirmAction, {
 			code: await harness.totpAuthenticator.currentCode(ownerEmail),

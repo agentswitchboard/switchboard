@@ -1,0 +1,524 @@
+import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
+import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import {
+	Table,
+	TableBody,
+	TableCell,
+	TableHead,
+	TableHeader,
+	TableRow,
+} from '@agent-collaboration/switchboard-ui/ui/table';
+import { UserMinusIcon } from 'lucide-react';
+import type { MouseEvent, ReactElement, ReactNode } from 'react';
+
+export interface PersonMemberRow {
+	readonly id: string;
+	readonly name: string;
+	readonly email: string;
+	readonly roleLabel: string;
+	readonly statusLabel?: string;
+	readonly securitySummary?: string;
+	readonly removable?: boolean;
+}
+
+export interface PersonInvitationRow {
+	readonly email: string;
+	readonly roleLabel: string;
+}
+
+export type MemberRemovalState =
+	| { readonly kind: 'idle' }
+	| { readonly kind: 'confirming'; readonly email: string }
+	| { readonly kind: 'removing'; readonly email: string };
+
+export interface PeoplePaginationProps {
+	readonly pageNumber: number;
+	readonly canPrevious: boolean;
+	readonly canNext: boolean;
+	readonly onPrevious: () => void;
+	readonly onNext: () => void;
+}
+
+export interface PeopleLookupProps {
+	readonly email: string;
+	readonly invalid: boolean;
+	readonly pending: boolean;
+	readonly resultMessage: string;
+	readonly onEmailChange: (email: string) => void;
+	readonly onSubmit: () => void;
+}
+
+export interface PeopleInviteProps {
+	readonly email: string;
+	readonly invalid: boolean;
+	readonly sending: boolean;
+	readonly status: { readonly tone: 'positive' | 'destructive'; readonly message: string } | null;
+	readonly onEmailChange: (email: string) => void;
+	readonly onSubmit: () => void;
+}
+
+export interface PeoplePanelProps {
+	readonly organizationName?: string;
+	readonly memberTotal?: number | null;
+	readonly members: readonly PersonMemberRow[];
+	readonly membersLoading?: boolean;
+	readonly membersErrorMessage?: string | null;
+	readonly invitations?: readonly PersonInvitationRow[];
+	readonly invitationsUnavailable?: boolean;
+	readonly pagination?: PeoplePaginationProps;
+	readonly lookup?: PeopleLookupProps;
+	readonly invite?: PeopleInviteProps;
+	readonly removal?: MemberRemovalState;
+	readonly removeStatus?: {
+		readonly tone: 'positive' | 'destructive';
+		readonly message: string;
+	} | null;
+	readonly stepUpSlot?: ReactNode;
+	readonly onLookupEmail?: (email: string) => void;
+	readonly onAskRemoveMember?: (email: string) => void;
+	readonly onKeepMember?: () => void;
+	readonly onConfirmRemoveMember?: (email: string) => void;
+}
+
+function PeopleLoadingRows(props: { readonly columns: number }): ReactElement {
+	return (
+		<>
+			{[0, 1, 2].map((row) => (
+				<TableRow
+					key={row}
+					aria-busy="true"
+					{...(row === 0 ? { 'aria-label': 'Loading people' } : {})}
+				>
+					{Array.from({ length: props.columns }, (_, column) => (
+						<TableCell key={column}>
+							<Skeleton size="sm" />
+						</TableCell>
+					))}
+				</TableRow>
+			))}
+		</>
+	);
+}
+
+function stopRowPropagation(event: MouseEvent<HTMLElement>): void {
+	event.stopPropagation();
+}
+
+export function PeoplePanel(props: PeoplePanelProps): ReactElement {
+	const hasExtendedColumns = props.members.some(
+		(member) => member.statusLabel !== undefined || member.securitySummary !== undefined,
+	);
+	const memberColumnCount = hasExtendedColumns ? 4 : 3;
+
+	return (
+		<div data-sb-view="people" className="flex flex-col gap-5">
+			<div className="flex flex-col gap-0.5">
+				<h1 className="text-xl font-semibold tracking-tight text-foreground">People</h1>
+				{props.organizationName !== undefined ? (
+					<p className="text-xs break-words text-muted-foreground">{props.organizationName}</p>
+				) : null}
+			</div>
+
+			{props.stepUpSlot}
+
+			<Card padding="flush">
+				<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
+					Members
+					{props.memberTotal !== undefined && props.memberTotal !== null
+						? ` (${props.memberTotal})`
+						: ''}
+				</div>
+				<Table aria-label="Members">
+					<TableHeader>
+						<TableRow>
+							{hasExtendedColumns ? (
+								<>
+									<TableHead>Person</TableHead>
+									<TableHead>Role</TableHead>
+									<TableHead>Status</TableHead>
+									<TableHead>Security</TableHead>
+								</>
+							) : (
+								<>
+									<TableHead>Name</TableHead>
+									<TableHead>Email</TableHead>
+									<TableHead>Role</TableHead>
+								</>
+							)}
+						</TableRow>
+					</TableHeader>
+					<TableBody>
+						{props.membersLoading === true ? (
+							<PeopleLoadingRows columns={memberColumnCount} />
+						) : props.membersErrorMessage !== undefined && props.membersErrorMessage !== null ? (
+							<TableRow>
+								<TableCell colSpan={memberColumnCount} tone="muted">
+									{props.membersErrorMessage}
+								</TableCell>
+							</TableRow>
+						) : props.members.length === 0 ? (
+							<TableRow>
+								<TableCell colSpan={memberColumnCount} tone="muted">
+									No members on this page.
+								</TableCell>
+							</TableRow>
+						) : (
+							props.members.map((member) => {
+								const removal = props.removal ?? { kind: 'idle' };
+								const thisRow = removal.kind !== 'idle' && removal.email === member.email;
+								const confirmingRemove = thisRow && removal.kind === 'confirming';
+								const removing = thisRow && removal.kind === 'removing';
+
+								const removeControl =
+									member.removable === true && props.onAskRemoveMember !== undefined ? (
+										confirmingRemove ? (
+											<span className="flex items-center gap-1" onClick={stopRowPropagation}>
+												<Button
+													type="button"
+													size="xs"
+													variant="destructive"
+													onClick={(): void => {
+														props.onConfirmRemoveMember?.(member.email);
+													}}
+												>
+													Remove
+												</Button>
+												<Button
+													type="button"
+													size="xs"
+													variant="ghost"
+													onClick={(): void => {
+														props.onKeepMember?.();
+													}}
+												>
+													Keep
+												</Button>
+											</span>
+										) : (
+											<Button
+												type="button"
+												size="icon-xs"
+												variant="ghost"
+												aria-label={`Remove ${member.email}`}
+												title="Remove from organization"
+												disabled={removal.kind === 'removing'}
+												onClick={(event): void => {
+													event.stopPropagation();
+													props.onAskRemoveMember?.(member.email);
+												}}
+											>
+												{removing ? (
+													<Spinner />
+												) : (
+													<UserMinusIcon className="size-3.5" aria-hidden="true" />
+												)}
+											</Button>
+										)
+									) : null;
+
+								const emailCell =
+									props.onLookupEmail !== undefined ? (
+										<button
+											type="button"
+											aria-label={`Look up ${member.email}`}
+											onClick={(event): void => {
+												event.stopPropagation();
+												props.onLookupEmail?.(member.email);
+											}}
+											className="cursor-pointer break-all text-left font-mono text-xs text-primary-text hover:underline"
+										>
+											{member.email}
+										</button>
+									) : (
+										<span className="break-all font-mono text-xs text-faint-foreground">
+											{member.email}
+										</span>
+									);
+
+								if (hasExtendedColumns) {
+									return (
+										<TableRow
+											key={member.id}
+											onClick={(): void => {
+												props.onLookupEmail?.(member.email);
+											}}
+										>
+											<TableCell>
+												<div className="font-semibold text-foreground">{member.name}</div>
+												<div>{emailCell}</div>
+											</TableCell>
+											<TableCell>
+												<Badge variant="accent">{member.roleLabel}</Badge>
+											</TableCell>
+											<TableCell>
+												<Badge variant="positive" dot>
+													{member.statusLabel ?? 'Active'}
+												</Badge>
+											</TableCell>
+											<TableCell tone="muted">
+												<div className="flex items-center justify-between gap-2">
+													<span>{member.securitySummary ?? ''}</span>
+													{removeControl}
+												</div>
+											</TableCell>
+										</TableRow>
+									);
+								}
+
+								return (
+									<TableRow
+										key={member.id}
+										onClick={(): void => {
+											props.onLookupEmail?.(member.email);
+										}}
+									>
+										<TableCell weight="medium">{member.name}</TableCell>
+										<TableCell>{emailCell}</TableCell>
+										<TableCell>
+											<div className="flex items-center justify-between gap-2">
+												<Badge variant="accent">{member.roleLabel}</Badge>
+												{removeControl}
+											</div>
+										</TableCell>
+									</TableRow>
+								);
+							})
+						)}
+					</TableBody>
+				</Table>
+
+				{props.removeStatus !== undefined && props.removeStatus !== null ? (
+					<div className="border-t border-border-subtle px-4 py-3">
+						<p
+							id="remove-member-status"
+							role={props.removeStatus.tone === 'positive' ? 'status' : 'alert'}
+							className={
+								props.removeStatus.tone === 'positive'
+									? 'text-xs text-positive'
+									: 'text-xs text-destructive'
+							}
+						>
+							{props.removeStatus.message}
+						</p>
+					</div>
+				) : null}
+
+				{props.pagination !== undefined ? (
+					<div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle px-4 py-3">
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							disabled={!props.pagination.canPrevious}
+							onClick={props.pagination.onPrevious}
+						>
+							Previous
+						</Button>
+						<span className="text-xs text-muted-foreground">
+							Page {props.pagination.pageNumber}
+						</span>
+						<Button
+							type="button"
+							variant="secondary"
+							size="sm"
+							disabled={!props.pagination.canNext}
+							onClick={props.pagination.onNext}
+						>
+							Next
+						</Button>
+					</div>
+				) : null}
+			</Card>
+
+			{props.invitations !== undefined ? (
+				<Card padding="flush">
+					<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
+						Invitations
+					</div>
+					<Table aria-label="Invitations">
+						<TableHeader>
+							<TableRow>
+								<TableHead>Email</TableHead>
+								<TableHead>Role</TableHead>
+								<TableHead>Status</TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{props.membersLoading === true ? (
+								<PeopleLoadingRows columns={3} />
+							) : props.invitationsUnavailable === true ? (
+								<TableRow>
+									<TableCell colSpan={3} tone="muted">
+										Invitations unavailable.
+									</TableCell>
+								</TableRow>
+							) : props.invitations.length === 0 ? (
+								<TableRow>
+									<TableCell colSpan={3} tone="muted">
+										No pending invitations.
+									</TableCell>
+								</TableRow>
+							) : (
+								props.invitations.map((invitation) => (
+									<TableRow
+										key={invitation.email}
+										onClick={(): void => {
+											props.onLookupEmail?.(invitation.email);
+										}}
+									>
+										<TableCell>
+											{props.onLookupEmail !== undefined ? (
+												<button
+													type="button"
+													aria-label={`Look up ${invitation.email}`}
+													onClick={(event): void => {
+														event.stopPropagation();
+														props.onLookupEmail?.(invitation.email);
+													}}
+													className="cursor-pointer break-all text-left font-mono text-xs text-primary-text hover:underline"
+												>
+													{invitation.email}
+												</button>
+											) : (
+												<span className="font-mono text-xs text-foreground">
+													{invitation.email}
+												</span>
+											)}
+										</TableCell>
+										<TableCell>
+											<Badge variant="accent">{invitation.roleLabel}</Badge>
+										</TableCell>
+										<TableCell>
+											<Badge variant="warning">Invited</Badge>
+										</TableCell>
+									</TableRow>
+								))
+							)}
+						</TableBody>
+					</Table>
+				</Card>
+			) : null}
+
+			{props.lookup !== undefined || props.invite !== undefined ? (
+				<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+					{props.lookup !== undefined ? (
+						<Card padding="md">
+							<form
+								noValidate
+								className="flex flex-col gap-3"
+								onSubmit={(event): void => {
+									event.preventDefault();
+									props.lookup?.onSubmit();
+								}}
+							>
+								<div className="flex flex-col gap-1.5">
+									<label
+										htmlFor="membership-email"
+										className="text-xs font-medium text-muted-foreground"
+									>
+										Email
+									</label>
+									<Input
+										id="membership-email"
+										type="email"
+										value={props.lookup.email}
+										autoComplete="off"
+										aria-invalid={props.lookup.invalid}
+										aria-describedby="membership-email-help"
+										onChange={(event): void => {
+											props.lookup?.onEmailChange(event.target.value);
+										}}
+									/>
+									<p id="membership-email-help" className="text-xs text-muted-foreground">
+										Look up one person's membership in this organization.
+									</p>
+								</div>
+								<div className="flex">
+									<Button type="submit" variant="secondary" disabled={props.lookup.pending}>
+										Look up
+									</Button>
+								</div>
+								<div
+									role="status"
+									aria-live="polite"
+									aria-label="Membership result"
+									className="text-xs text-foreground"
+								>
+									{props.lookup.resultMessage}
+								</div>
+							</form>
+						</Card>
+					) : null}
+
+					{props.invite !== undefined ? (
+						<Card padding="md">
+							<section aria-labelledby="invite-heading" className="flex flex-col gap-3">
+								<h2 id="invite-heading" className="text-sm font-semibold text-foreground">
+									Invite a person
+								</h2>
+								<form
+									id="invite-person"
+									noValidate
+									className="flex flex-col gap-3"
+									onSubmit={(event): void => {
+										event.preventDefault();
+										props.invite?.onSubmit();
+									}}
+								>
+									<div className="flex flex-col gap-1.5">
+										<label
+											htmlFor="invite-email"
+											className="text-xs font-medium text-muted-foreground"
+										>
+											Person to invite
+										</label>
+										<Input
+											id="invite-email"
+											type="email"
+											value={props.invite.email}
+											autoComplete="off"
+											disabled={props.invite.sending}
+											aria-invalid={props.invite.invalid}
+											aria-describedby="invite-email-help"
+											onChange={(event): void => {
+												props.invite?.onEmailChange(event.target.value);
+											}}
+										/>
+										<p id="invite-email-help" className="text-xs text-muted-foreground">
+											{props.invite.invalid
+												? 'Enter a valid email.'
+												: 'They join as a member once they sign in with this email.'}
+										</p>
+									</div>
+									<div className="flex">
+										<Button type="submit" disabled={props.invite.sending}>
+											{props.invite.sending ? <Spinner /> : null}
+											<span>{props.invite.sending ? 'Sending…' : 'Send invite'}</span>
+										</Button>
+									</div>
+								</form>
+								{props.invite.status !== null ? (
+									<p
+										id="invite-status"
+										role={props.invite.status.tone === 'positive' ? 'status' : 'alert'}
+										className={
+											props.invite.status.tone === 'positive'
+												? 'text-xs text-positive'
+												: 'text-xs text-destructive'
+										}
+									>
+										{props.invite.status.message}
+									</p>
+								) : null}
+							</section>
+						</Card>
+					) : null}
+				</div>
+			) : null}
+		</div>
+	);
+}

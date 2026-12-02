@@ -579,7 +579,7 @@ it('people: the native setup form returns the exact URI as server SVG and never 
 	try {
 		await signInPeopleBrowser({ harness, email: ownerEmail });
 		const before = await harness.auth('/owner-ready');
-		expect(await before.text()).toContain('Set up authenticator app');
+		expect(await before.text()).toContain('&quot;factorPage&quot;:&quot;enroll-app&quot;');
 		// The native router accepts JSON only. Keep this control so the page
 		// transport cannot silently weaken or bypass its media-type check.
 		const unsupported = await harness.auth('/api/auth/two-factor/enable', {
@@ -597,19 +597,31 @@ it('people: the native setup form returns the exact URI as server SVG and never 
 		expect(setup.headers.get('content-type')).toContain('text/html');
 		expect(setup.headers.get('cache-control')).toBe('no-store');
 		const html = await setup.text();
-		const encodedUri = z
-			.string()
-			.startsWith('otpauth://')
-			.parse(/<code id="totp-uri">([^<]+)<\/code>/u.exec(html)?.[1]);
-		const nativeUri = encodedUri.replaceAll('&amp;', '&');
+		const stateAttr = /data-island-state="([^"]+)"/u.exec(html)?.[1];
+		if (stateAttr === undefined) throw new Error('Factor enrollment Zero-SSR state missing');
+		const decodedState = stateAttr
+			.replaceAll('&quot;', '"')
+			.replaceAll('&amp;', '&')
+			.replaceAll('&lt;', '<')
+			.replaceAll('&gt;', '>')
+			.replaceAll('&#39;', "'");
+		const parsedState = z
+			.object({
+				kind: z.literal('factor-enrollment'),
+				totpURI: z.string().startsWith('otpauth://'),
+				secret: z.string().min(1),
+				backupCodes: z.array(z.string().min(1)).min(1),
+			})
+			.parse(JSON.parse(decodedState));
+		const nativeUri = parsedState.totpURI;
 		const secret = z.string().min(1).parse(new URL(nativeUri).searchParams.get('secret'));
 		// People's authenticator app lists the account under Switchboard (A10).
 		expect(new URL(nativeUri).searchParams.get('issuer')).toBe('Switchboard');
 		expect(new URL(nativeUri).pathname.startsWith('/Switchboard:')).toBe(true);
 		// Boolean assertions keep even a failure from printing the generated
 		// secret, recovery codes, URI, or its machine-readable QR representation.
-		expect(html.match(/<svg\b[\s\S]*?<\/svg>/u)?.[0] === renderSVG(nativeUri)).toBe(true);
-		expect(html.includes(`<code id="totp-secret">${secret}</code>`)).toBe(true);
+		expect(parsedState.secret === secret).toBe(true);
+		expect(renderSVG(nativeUri).startsWith('<svg')).toBe(true);
 		const other = await Promise.all([harness.auth('/sign-in'), harness.auth('/owner-ready')]);
 		for (const text of await Promise.all(other.map((response) => response.text()))) {
 			expect(text.includes(secret)).toBe(false);

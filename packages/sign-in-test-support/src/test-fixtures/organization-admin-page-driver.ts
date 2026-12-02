@@ -84,8 +84,9 @@ const statusObserverScript = `(() => {
 async function overviewShown(page: Page): Promise<void> {
 	await page.waitForFunction(
 		() =>
-			document.querySelector('#change-records li') !== null ||
-			(document.getElementById('status')?.textContent ?? '') !== '',
+			document.querySelector('[data-sb-view="workspaces"]') !== null &&
+			(document.querySelector('#change-records tr[data-change-record-row]') !== null ||
+				(document.getElementById('status')?.textContent ?? '') !== ''),
 	);
 }
 
@@ -187,9 +188,27 @@ export async function startOrganizationAdminBrowser(props: {
 				linkUrls,
 				mints,
 				reloads: () => loads - 1,
-				changeRecordLines: () => page.locator('#change-records li').allTextContents(),
-				workspaceLines: () => page.locator('#workspaces li').allTextContents(),
+				changeRecordLines: () =>
+					page
+						.locator('#change-records tr[data-change-record-row]')
+						.evaluateAll((rows) =>
+							rows.map((row) => row.getAttribute('data-change-record-line') ?? ''),
+						),
+				workspaceLines: () =>
+					page.locator('#workspaces tr[data-workspace-row]').evaluateAll((rows) =>
+						rows.map((row) => {
+							const cells = row.querySelectorAll('td');
+							const name = cells[0]?.textContent?.trim() ?? '';
+							const id = cells[2]?.querySelector('code')?.textContent?.trim() ?? '';
+							const state = cells[3]?.textContent?.trim() ?? '';
+							return `${name} (${state})${id}`;
+						}),
+					),
 				async submitCreate(fields): Promise<string> {
+					if ((await page.locator('#create-workspace').count()) === 0) {
+						await page.getByRole('button', { name: 'New workspace', exact: true }).click();
+						await page.locator('#workspace-name').waitFor();
+					}
 					await page.locator('#workspace-name').fill(fields.name);
 					await page.locator('#workspace-description').fill(fields.description ?? '');
 					const reported = new Promise<void>((resolveReported): void => {

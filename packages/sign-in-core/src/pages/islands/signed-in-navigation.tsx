@@ -1,27 +1,25 @@
 /** @jsxImportSource react */
-import { Alert } from '@agent-collaboration/tool-access-ui/ui/alert';
+import { ApprovalsHomeView } from '@agent-collaboration/switchboard-auth-ui';
 import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuGroup,
-	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuRadioGroup,
-	DropdownMenuRadioItem,
-	DropdownMenuSeparator,
-	DropdownMenuTrigger,
-} from '@agent-collaboration/tool-access-ui/ui/dropdown-menu';
+	Alert,
+	AlertDescription,
+	SwitchboardShell,
+	toast,
+	type SwitchboardDestination,
+} from '@agent-collaboration/switchboard-ui';
 import * as React from 'react';
 
 import {
-	signedInNavigationRoutes,
 	signOutFailureMessage,
+	switchboardSignOutPath,
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
+import type { LinkedAccountsPorts } from '#sign-in-core/pages/islands/linked-accounts';
 import {
-	LinkedAccounts,
-	type LinkedAccountsPorts,
-} from '#sign-in-core/pages/islands/linked-accounts';
+	LiveSecurityView,
+	type PasskeyManagementPorts,
+	type PasskeyMutationResult,
+} from '#sign-in-core/pages/islands/live-security-view';
 import {
 	browserSessionStorage,
 	organizationSwitchRefusedWords,
@@ -30,108 +28,44 @@ import {
 	switchPersonOrganization,
 	takeOrganizationSwitchRefusal,
 } from '#sign-in-core/pages/islands/person-organization-choice';
-import { MeSecurity, SignOutCard } from '#sign-in-core/pages/me-security';
-import { SignedInShell, organizationSwitcherButton } from '#sign-in-core/pages/signed-in-shell';
 
-export function OrganizationSwitcher({
-	navigation,
-}: {
-	readonly navigation: SignedInNavigationState;
-}): React.ReactElement {
-	const pending = React.useRef(false);
-	const [switching, setSwitching] = React.useState(false);
-	function switchOrganization(organizationId: string): void {
-		if (pending.current || organizationId === navigation.activeOrganization.organizationId) return;
-		pending.current = true;
-		setSwitching(true);
-		void switchPersonOrganization(organizationId, {
-			setActive: setActivePersonOrganization,
-			// A fresh server route resolves both successful switches and lost responses.
-			// The first table entry is person-scoped for every ready membership.
-			replace: (): void => location.assign(signedInNavigationRoutes[0].path),
-			showRefusal: (): void => rememberOrganizationSwitchRefusal(browserSessionStorage()),
-		});
+export { LiveSecurityView, type PasskeyManagementPorts, type PasskeyMutationResult };
+
+function routeForPage(page: SignedInNavigationState['page']): SwitchboardDestination {
+	switch (page) {
+		case '/approvals':
+		case '/device':
+			return 'approvals';
+		case '/organization-admin':
+			return 'workspaces';
+		case '/people':
+			return 'people';
+		case '/me':
+			return 'security';
+		default:
+			return page satisfies never;
 	}
-
-	return (
-		<DropdownMenu>
-			<DropdownMenuTrigger
-				render={organizationSwitcherButton(
-					navigation.activeOrganization.organizationName,
-					switching,
-				)}
-			/>
-			<DropdownMenuContent align="end" className="min-w-48">
-				<DropdownMenuGroup>
-					<DropdownMenuLabel>Switch organization</DropdownMenuLabel>
-					<DropdownMenuRadioGroup
-						value={navigation.activeOrganization.organizationId}
-						onValueChange={switchOrganization}
-					>
-						{navigation.choices.map((choice) => (
-							<DropdownMenuRadioItem key={choice.organizationId} value={choice.organizationId}>
-								<span className="min-w-0 break-words">{choice.organizationName}</span>
-								<span className="ml-auto text-muted-foreground">
-									{choice.role === 'owner' ? 'Owner' : 'Member'}
-								</span>
-							</DropdownMenuRadioItem>
-						))}
-					</DropdownMenuRadioGroup>
-				</DropdownMenuGroup>
-				{navigation.showOrganizationAdmin && (
-					<>
-						<DropdownMenuSeparator />
-						<DropdownMenuItem render={<a href="/organization-admin" />}>
-							Organization admin
-						</DropdownMenuItem>
-					</>
-				)}
-			</DropdownMenuContent>
-		</DropdownMenu>
-	);
 }
 
-function SignOut(): React.ReactElement {
-	const [state, setState] = React.useState<'ready' | 'pending' | 'failed'>('ready');
-	const pending = React.useRef(false);
-	function submit(event: React.FormEvent<HTMLFormElement>): void {
-		event.preventDefault();
-		if (pending.current) return;
-		pending.current = true;
-		setState('pending');
-		void fetch(event.currentTarget.action, { method: 'POST', redirect: 'manual' })
-			.then((response): void => {
-				if (response.type !== 'opaqueredirect') throw new Error(signOutFailureMessage);
-				location.replace('/sign-in');
-			})
-			.catch((): void => {
-				pending.current = false;
-				setState('failed');
-			});
-	}
-	return (
-		<>
-			<SignOutCard busy={state === 'pending'} onSubmit={submit} />
-			{state === 'failed' && (
-				<Alert role="alert" variant="destructive">
-					{signOutFailureMessage}
-				</Alert>
-			)}
-		</>
-	);
-}
+const LIVE_ROUTE_HREFS: Readonly<Partial<Record<SwitchboardDestination, string>>> = {
+	approvals: '/approvals',
+	workspaces: '/organization-admin',
+	people: '/people',
+	security: '/me',
+};
 
-export function SignedInNavigation(props: {
+export function LiveSwitchboardShell(props: {
 	readonly navigation: SignedInNavigationState;
-	readonly passkeys: React.ReactNode;
-	readonly people: React.ReactNode;
-	/** The page's own fetch, navigation and step-up; stable, so the card reads the accounts once. */
-	readonly linkedAccountsPorts: LinkedAccountsPorts;
+	readonly children: React.ReactNode;
 }): React.ReactElement {
-	// Read once as the island mounts; the server's fallback never renders this component.
+	const { navigation } = props;
 	const [status] = React.useState((): string =>
 		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : '',
 	);
+	const [signOutError, setSignOutError] = React.useState<string | null>(null);
+	const switchingRef = React.useRef(false);
+	const signOutPendingRef = React.useRef(false);
+
 	React.useEffect(() => {
 		function revalidate(event: PageTransitionEvent): void {
 			if (event.persisted) location.reload();
@@ -140,29 +74,107 @@ export function SignedInNavigation(props: {
 		return (): void => window.removeEventListener('pageshow', revalidate);
 	}, []);
 
+	const visibleRoutes: SwitchboardDestination[] = ['approvals'];
+	if (navigation.showOrganizationAdmin) visibleRoutes.push('workspaces');
+	if (navigation.destinations.includes('/people')) visibleRoutes.push('people');
+	if (navigation.destinations.includes('/me')) visibleRoutes.push('security');
+
+	function handleSelectOrganization(organizationId: string): void {
+		if (switchingRef.current || organizationId === navigation.activeOrganization.organizationId) {
+			return;
+		}
+		switchingRef.current = true;
+		void switchPersonOrganization(organizationId, {
+			setActive: setActivePersonOrganization,
+			replace: (): void => location.assign('/approvals'),
+			showRefusal: (): void => rememberOrganizationSwitchRefusal(browserSessionStorage()),
+		});
+	}
+
+	function handleSignOut(): void {
+		if (signOutPendingRef.current) return;
+		signOutPendingRef.current = true;
+		setSignOutError(null);
+		void fetch(switchboardSignOutPath, { method: 'POST', redirect: 'manual' })
+			.then((response): void => {
+				if (response.type !== 'opaqueredirect') throw new Error(signOutFailureMessage);
+				location.replace('/sign-in');
+			})
+			.catch((): void => {
+				signOutPendingRef.current = false;
+				setSignOutError(signOutFailureMessage);
+				toast.error(signOutFailureMessage);
+			});
+	}
+
+	const accountEmail = navigation.accountEmail ?? '';
+	const accountName = accountEmail.includes('@')
+		? (accountEmail.split('@')[0] ?? 'Account')
+		: 'Account';
+	const bannerText = status.length > 0 ? status : (signOutError ?? '');
+
 	return (
-		<SignedInShell
-			state={props.navigation}
-			switcher={<OrganizationSwitcher navigation={props.navigation} />}
+		<SwitchboardShell
+			organizationName={navigation.activeOrganization.organizationName}
+			activeRoute={routeForPage(navigation.page)}
+			visibleRoutes={visibleRoutes}
+			routeHrefs={LIVE_ROUTE_HREFS}
+			pendingApprovalCount={navigation.pendingDevices?.length ?? 0}
+			account={{
+				name: accountName,
+				email: accountEmail,
+				roleLabel: navigation.activeOrganization.role === 'owner' ? 'Owner' : 'Member',
+			}}
+			organizations={navigation.choices.map((choice) => ({
+				id: choice.organizationId,
+				name: choice.organizationName,
+				roleLabel: choice.role === 'owner' ? 'Owner' : 'Member',
+			}))}
+			activeOrganizationId={navigation.activeOrganization.organizationId}
+			onSelectOrganization={handleSelectOrganization}
+			onSelectRoute={(route): void => {
+				const href = LIVE_ROUTE_HREFS[route];
+				if (href !== undefined) location.assign(href);
+			}}
+			onSignOut={handleSignOut}
+			banner={
+				<div id="status" role="status" aria-live="polite" className="empty:hidden">
+					{bannerText.length > 0 ? (
+						<Alert variant="destructive">
+							<AlertDescription>{bannerText}</AlertDescription>
+						</Alert>
+					) : null}
+				</div>
+			}
 		>
-			<Alert
-				id="status"
-				role="status"
-				aria-live="polite"
-				variant="destructive"
-				className="empty:hidden"
-			>
-				{status}
-			</Alert>
-			{props.navigation.page === '/me' ? (
-				<MeSecurity
-					passkeys={props.passkeys}
-					linkedAccounts={<LinkedAccounts ports={props.linkedAccountsPorts} />}
-					signOut={<SignOut />}
+			{props.children}
+		</SwitchboardShell>
+	);
+}
+
+export function SignedInNavigation(props: {
+	readonly navigation: SignedInNavigationState;
+	readonly passkeyPorts: PasskeyManagementPorts;
+	readonly people: React.ReactNode;
+	readonly linkedAccountsPorts: LinkedAccountsPorts;
+}): React.ReactElement {
+	const { navigation } = props;
+	return (
+		<LiveSwitchboardShell navigation={navigation}>
+			{navigation.page === '/approvals' ? (
+				<ApprovalsHomeView
+					organizationName={navigation.activeOrganization.organizationName}
+					canApproveMachines={navigation.showMachines === true}
+					pendingLogins={navigation.pendingDevices ?? []}
+				/>
+			) : navigation.page === '/me' ? (
+				<LiveSecurityView
+					passkeyPorts={props.passkeyPorts}
+					linkedAccountsPorts={props.linkedAccountsPorts}
 				/>
 			) : (
 				props.people
 			)}
-		</SignedInShell>
+		</LiveSwitchboardShell>
 	);
 }

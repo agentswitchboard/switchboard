@@ -14,13 +14,7 @@ const uiEntries = Object.fromEntries(
 export default defineConfig({
 	entry: {
 		index: 'src/index.ts',
-		admin: 'src/admin/index.ts',
-		approvals: 'src/approvals/index.ts',
-		catalog: 'src/catalog/switchboard-catalog.ts',
 		ceremony: 'src/ceremony/index.ts',
-		composer: 'src/composer/index.ts',
-		machines: 'src/machines/machine-list-schema.ts',
-		registry: 'src/registry/switchboard-registry.tsx',
 		shell: 'src/shell/switchboard-shell.tsx',
 		topology: 'src/topology/switchboard-graph-canvas.tsx',
 		...uiEntries,

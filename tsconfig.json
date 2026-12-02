@@ -17,7 +17,10 @@
 		"packages/sign-in-owner-cli/**",
 		"packages/sign-in-test-support/**",
 		"packages/tool-access-ui/**",
+		"packages/oauth-approval-ui/**",
 		"packages/switchboard-ui/**",
-		"packages/auth-ui/**"
+		"packages/switchboard-genui/**",
+		"packages/switchboard-auth-ui/**",
+		"packages/switchboard-ui-demo/**"
 	]
 }

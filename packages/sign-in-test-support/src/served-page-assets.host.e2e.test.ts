@@ -21,12 +21,21 @@ it('serves the sign-in stylesheet through the production host with panel tokens,
 		expect(stylesheet.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
 		expect(stylesheet.headers.get('x-content-type-options')).toBe('nosniff');
 		const css = await stylesheet.text();
-		// These values are the owner-approved canonical Tool Portal palette, not a generated oracle.
-		expect(css).toContain('--palette-neutral-n2:#1c2026');
-		expect(css).toContain('--palette-surface-card:#272c34');
+		// Canonical Switchboard palette tokens (D14 / V1).
+		expect(css).toContain('--sb-bg-rail:#191b1f');
+		expect(css).toContain('--sb-bg-canvas:#1c2026');
+		expect(css).toContain('--sb-bg-surface:#20242a');
 		expect(css).toContain('.bg-primary');
 		expect(css).toContain('.rounded-md');
 		expect(css).not.toMatch(/@import\b|url\(["']?https?:/u);
+		const fontMatch = /url\((\/assets\/[^)]+\.woff2)\)/u.exec(css);
+		if (fontMatch?.[1] === undefined)
+			throw new Error('The served stylesheet has no self-hosted woff2 font');
+		const font = await harness.auth(fontMatch[1]);
+		expect(font.status).toBe(200);
+		expect(font.headers.get('content-type')).toBe('font/woff2');
+		expect(font.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+		expect(font.headers.get('x-content-type-options')).toBe('nosniff');
 		const head = await harness.auth(stylesheetPath, { method: 'HEAD' });
 		expect(head.status).toBe(200);
 		expect(head.headers.get('content-type')).toBe(stylesheet.headers.get('content-type'));

@@ -82,7 +82,7 @@ async function chooseOrganization(
 	expect(response.response.status).toBe(200);
 	await organizationDomReady(
 		context.page,
-		`!!document.querySelector('[data-sign-in-island-mounted] #choose-organization') && document.querySelector('h1')?.textContent!=='Choose your organization'`,
+		`!!document.querySelector('[data-sign-in-island-mounted]') && document.querySelector('h1')?.textContent!=='Choose your organization'`,
 	);
 	expect((await currentSession(context)).activeOrganizationId).toBe(organizationId);
 }
@@ -139,11 +139,11 @@ export async function exerciseOrganizationChooser(
 			await page.navigate(ownerReady.toString());
 			await organizationDomReady(
 				page,
-				`document.querySelector('h1')?.textContent==='Choose your organization' && !!document.querySelector('[data-sign-in-island-mounted] #choose-organization button')`,
+				`document.querySelector('h1')?.textContent==='Choose your organization' && !!document.querySelector('[data-sb-frame="ceremony-frame"]') && !!document.querySelector('[data-sb-view="organization-chooser"]') && !!document.querySelector('[data-sign-in-island-mounted] #choose-organization button')`,
 			);
 			expect(
 				await page.evaluate(
-					`!!document.querySelector(${JSON.stringify(continueButton)})?.disabled`,
+					`document.querySelector(${JSON.stringify(continueButton)}) === null || !!document.querySelector(${JSON.stringify(continueButton)})?.disabled`,
 					z.boolean(),
 				),
 			).toBe(true);

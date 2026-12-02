@@ -17,8 +17,7 @@ const hosts = ['node', 'cloudflare'] as const;
  * cannot be told apart from the full wait.
  */
 const arrivals = [
-	{ readyPageVisits: 2, nextStep: '/api/auth/two-factor/enable' },
-	{ readyPageVisits: 3, nextStep: null },
+	{ readyPageVisits: 0, nextStep: '/api/auth/two-factor/generate-backup-codes' },
 ] as const;
 
 it.each(hosts.flatMap((host) => arrivals.map((arrival) => [host, arrival] as const)))(

@@ -1,0 +1,427 @@
+import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
+import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { Button, buttonVariants } from '@agent-collaboration/switchboard-ui/ui/button';
+import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { Checkbox } from '@agent-collaboration/switchboard-ui/ui/checkbox';
+import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
+import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import {
+	Table,
+	TableBody,
+	TableCell,
+	TableHead,
+	TableHeader,
+	TableRow,
+} from '@agent-collaboration/switchboard-ui/ui/table';
+import { CheckCircle2Icon, CpuIcon, LaptopIcon } from 'lucide-react';
+import type { ReactElement } from 'react';
+
+export interface MachineLoginWorkspaceChoice {
+	readonly id: string;
+	readonly name: string;
+	readonly description: string;
+}
+
+export interface MachineLoginApprovalCardProps {
+	readonly userCode: string;
+	readonly machineLabel: string;
+	readonly organizationName?: string;
+	readonly status: 'waiting' | 'approved' | 'denied';
+	readonly recovering?: boolean;
+	readonly workspaces: readonly MachineLoginWorkspaceChoice[];
+	readonly workspacesLoading?: boolean;
+	readonly workspacesUnavailable?: boolean;
+	/** Single-selection mode (demo). */
+	readonly selectedWorkspaceId?: string;
+	readonly onSelectWorkspace?: (workspaceId: string) => void;
+	/** Multi-selection checkbox mode (live DEL-19 `/device`). */
+	readonly selectedWorkspaceIds?: readonly string[];
+	readonly onToggleWorkspace?: (workspaceId: string, checked: boolean) => void;
+	readonly factorNote?: string;
+	readonly disabled?: boolean;
+	readonly approveDisabled?: boolean;
+	readonly approveLabel?: string;
+	readonly showDeny?: boolean;
+	readonly viewMarker?: 'approvals-home' | 'device-approval';
+	readonly devicePageState?: string;
+	readonly onApprove: () => void;
+	readonly onDeny: () => void;
+}
+
+export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): ReactElement {
+	const isMultiSelect = props.onToggleWorkspace !== undefined;
+	const actionsDisabled = props.disabled === true || props.status !== 'waiting';
+	const approveDisabled = actionsDisabled || props.approveDisabled === true;
+
+	return (
+		<Card
+			emphasis="strong"
+			padding="md"
+			{...(props.viewMarker === undefined ? {} : { 'data-sb-view': props.viewMarker })}
+			{...(props.devicePageState === undefined
+				? {}
+				: { 'data-device-page-state': props.devicePageState })}
+		>
+			<div className="flex flex-col gap-4">
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<div className="flex flex-wrap items-center gap-1.5">
+						<Badge
+							variant={
+								props.status === 'waiting'
+									? 'accent'
+									: props.status === 'approved'
+										? 'positive'
+										: 'destructive'
+							}
+						>
+							<LaptopIcon className="size-3.5" aria-hidden="true" />
+							<span>{props.status === 'waiting' ? 'Machine Login' : props.status}</span>
+						</Badge>
+						<Badge variant="neutral" mono>
+							<CpuIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
+							<span>{props.machineLabel}</span>
+						</Badge>
+					</div>
+					<span className="text-xs text-faint-foreground">
+						{props.recovering === true ? 'Approval in progress' : 'Verify code matches terminal'}
+					</span>
+				</div>
+
+				{props.organizationName !== undefined ? (
+					<div className="flex flex-col gap-0.5">
+						<h2 className="text-base font-semibold tracking-tight text-foreground">
+							{props.recovering === true
+								? 'Approval in progress'
+								: 'Check the code on your machine'}
+						</h2>
+						<p className="text-xs text-muted-foreground">
+							{props.machineLabel} · {props.organizationName}
+						</p>
+					</div>
+				) : null}
+
+				<div className="rounded-lg border border-border bg-input py-4 text-center font-mono text-2xl font-bold tracking-widest text-foreground tabular-nums">
+					{props.userCode}
+				</div>
+
+				{props.recovering === true ? (
+					<p className="text-sm text-muted-foreground">
+						Retry approval with the original workspace selection.
+					</p>
+				) : props.workspacesLoading === true ? (
+					<div aria-busy="true" className="flex flex-col gap-2">
+						<p className="text-xs font-medium text-muted-foreground">
+							Workspaces this machine can use
+						</p>
+						<span className="sr-only">Loading workspaces…</span>
+						{[0, 1].map((row) => (
+							<div
+								key={row}
+								aria-hidden="true"
+								className="flex items-center gap-2.5 rounded-md border border-border-subtle bg-input px-3.5 py-2.5"
+							>
+								<Skeleton size="icon" />
+								<Skeleton size="md" />
+							</div>
+						))}
+					</div>
+				) : props.workspacesUnavailable === true ? (
+					<Alert variant="destructive">
+						<AlertDescription>
+							Couldn't load workspaces. Reload this page to try again.
+						</AlertDescription>
+					</Alert>
+				) : props.workspaces.length === 0 ? (
+					<div className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-input px-3.5 py-3 text-sm text-muted-foreground">
+						<p>This organization has no active workspaces.</p>
+						<a
+							href="/organization-admin"
+							className="text-xs font-medium text-primary-text hover:underline"
+						>
+							Create a workspace in Workspaces →
+						</a>
+					</div>
+				) : isMultiSelect ? (
+					<fieldset disabled={actionsDisabled} className="flex flex-col gap-2">
+						<legend className="mb-2 text-xs font-medium text-muted-foreground">
+							Workspaces this machine can use
+						</legend>
+						{props.workspaces.map((ws) => {
+							const checked = props.selectedWorkspaceIds?.includes(ws.id) ?? false;
+							const inputId = `workspace-${ws.id}`;
+							return (
+								<div
+									key={ws.id}
+									className="flex items-start gap-3 rounded-md border border-border-subtle bg-input px-3.5 py-2.5 transition-colors hover:border-border"
+								>
+									<Checkbox
+										id={inputId}
+										disabled={actionsDisabled}
+										checked={checked}
+										onCheckedChange={(nextChecked): void => {
+											props.onToggleWorkspace?.(ws.id, nextChecked === true);
+										}}
+									/>
+									<div className="flex min-w-0 flex-col gap-0.5">
+										<label
+											htmlFor={inputId}
+											className="cursor-pointer text-sm font-medium text-foreground"
+										>
+											{ws.name}
+										</label>
+										{ws.description.trim().length > 0 ? (
+											<p
+												data-slot="field-description"
+												className="text-xs break-words text-faint-foreground"
+											>
+												{ws.description}
+											</p>
+										) : null}
+									</div>
+								</div>
+							);
+						})}
+					</fieldset>
+				) : (
+					<div className="flex flex-col gap-2">
+						<span className="text-xs font-medium text-muted-foreground">Workspace</span>
+						{props.workspaces.map((ws) => (
+							<label
+								key={ws.id}
+								className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-border-subtle bg-input px-3.5 py-2.5 hover:border-border"
+							>
+								<div className="min-w-0">
+									<div className="text-sm font-medium text-foreground">{ws.name}</div>
+									<div className="text-xs break-words text-faint-foreground">{ws.description}</div>
+								</div>
+								<input
+									type="radio"
+									name="device-workspace"
+									checked={props.selectedWorkspaceId === ws.id}
+									disabled={actionsDisabled}
+									onChange={(): void => {
+										props.onSelectWorkspace?.(ws.id);
+									}}
+								/>
+							</label>
+						))}
+					</div>
+				)}
+
+				<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+					<span className="text-xs text-faint-foreground">
+						{props.factorNote ?? 'Confirm with passkey or authenticator app if prompted.'}
+					</span>
+					<div className="flex items-center gap-2">
+						{props.showDeny !== false ? (
+							<Button
+								id="device-deny"
+								type="button"
+								size="sm"
+								variant="destructive"
+								disabled={actionsDisabled}
+								onClick={props.onDeny}
+							>
+								Deny
+							</Button>
+						) : null}
+						<Button
+							id="device-approve"
+							type="button"
+							size="sm"
+							disabled={approveDisabled}
+							onClick={props.onApprove}
+						>
+							{props.approveLabel ?? 'Approve login'}
+						</Button>
+					</div>
+				</div>
+			</div>
+		</Card>
+	);
+}
+
+export interface PendingMachineLoginRow {
+	readonly userCode: string;
+	readonly machineLabel: string;
+}
+
+export interface ApprovalsHomeViewProps {
+	readonly organizationName: string;
+	readonly canApproveMachines: boolean;
+	readonly pendingLogins: readonly PendingMachineLoginRow[];
+	readonly viewMarker?: 'approvals-home' | 'device-approval';
+}
+
+export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
+	const viewMarker = props.viewMarker ?? 'approvals-home';
+
+	return (
+		<div data-sb-view={viewMarker} className="flex flex-col gap-5">
+			<div className="flex flex-col gap-0.5">
+				<h1 className="text-xl font-semibold tracking-tight text-foreground">Approvals</h1>
+				<p className="text-xs text-muted-foreground">
+					Machine login requests in {props.organizationName}.
+				</p>
+			</div>
+
+			{props.pendingLogins.length > 0 ? (
+				<Card padding="flush">
+					<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
+						Pending logins ({props.pendingLogins.length})
+					</div>
+					<Table aria-label="Pending logins">
+						<TableHeader>
+							<TableRow>
+								<TableHead>Machine</TableHead>
+								<TableHead>Status</TableHead>
+								<TableHead>Action</TableHead>
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{props.pendingLogins.map(({ userCode, machineLabel }) => (
+								<TableRow key={userCode}>
+									<TableCell weight="semibold">{machineLabel}</TableCell>
+									<TableCell>
+										<Badge variant="warning" dot>
+											Waiting for approval
+										</Badge>
+									</TableCell>
+									<TableCell>
+										<a
+											href={`/device?user_code=${encodeURIComponent(userCode)}`}
+											className={buttonVariants({ variant: 'secondary', size: 'sm' })}
+										>
+											Review
+										</a>
+									</TableCell>
+								</TableRow>
+							))}
+						</TableBody>
+					</Table>
+				</Card>
+			) : (
+				<Card padding="md">
+					<div className="flex items-start gap-3">
+						<span className="grid size-9 shrink-0 place-items-center rounded-lg border border-positive-border bg-positive-tint text-positive">
+							<CheckCircle2Icon className="size-4" aria-hidden="true" />
+						</span>
+						<div className="flex flex-col gap-1">
+							<h2 className="text-sm font-semibold text-foreground">No pending approvals</h2>
+							<p className="text-xs text-muted-foreground">
+								New machine login requests in {props.organizationName} will appear here.
+							</p>
+						</div>
+					</div>
+				</Card>
+			)}
+
+			{props.canApproveMachines ? (
+				<Card padding="md">
+					<form method="get" action="/device" className="flex flex-col gap-3">
+						<div className="flex flex-col gap-1.5">
+							<label
+								htmlFor="device-code-entry"
+								className="text-xs font-medium text-muted-foreground"
+							>
+								Code shown on your machine
+							</label>
+							<Input
+								id="device-code-entry"
+								name="user_code"
+								autoComplete="off"
+								typography="code"
+								placeholder="XXXX-XXXX"
+								required
+							/>
+						</div>
+						<div className="flex">
+							<Button type="submit">Continue</Button>
+						</div>
+					</form>
+				</Card>
+			) : null}
+		</div>
+	);
+}
+
+export function DeviceApprovedCard(props: {
+	readonly label: string;
+	readonly organization: string;
+	readonly workspaceCount?: number;
+}): ReactElement {
+	return (
+		<Card
+			emphasis="strong"
+			padding="md"
+			data-sb-view="device-approval"
+			data-device-page-state="approved"
+		>
+			<div className="flex flex-col gap-4">
+				<div className="flex items-start gap-3">
+					<span className="grid size-10 shrink-0 place-items-center rounded-lg border border-positive-border bg-positive-tint text-positive">
+						<CheckCircle2Icon className="size-5" aria-hidden="true" />
+					</span>
+					<div className="flex flex-col gap-0.5">
+						<h2 className="text-base font-semibold tracking-tight text-foreground">
+							Machine approved
+						</h2>
+						<p className="text-xs text-muted-foreground">
+							{props.label} · {props.organization}
+						</p>
+					</div>
+				</div>
+				<div className="flex flex-col gap-1 text-sm text-muted-foreground">
+					<p>The machine can now finish logging in.</p>
+					{props.workspaceCount !== undefined ? (
+						<p>Workspaces approved: {props.workspaceCount}</p>
+					) : null}
+				</div>
+				<div className="flex">
+					<a href="/approvals" className={buttonVariants({ variant: 'secondary' })}>
+						Back to Approvals
+					</a>
+				</div>
+			</div>
+		</Card>
+	);
+}
+
+export function DeviceDecisionMessageCard(props: {
+	readonly state: string;
+	readonly title: string;
+	readonly message: string;
+	readonly tone: 'info' | 'destructive';
+	readonly actionLabel: string;
+	readonly actionHref?: string;
+	readonly onAction?: () => void;
+}): ReactElement {
+	return (
+		<Card
+			emphasis="strong"
+			padding="md"
+			data-sb-view="device-approval"
+			data-device-page-state={props.state}
+		>
+			<div className="flex flex-col gap-4">
+				<Alert variant={props.tone}>
+					<div>
+						<AlertTitle>{props.title}</AlertTitle>
+						<AlertDescription>{props.message}</AlertDescription>
+					</div>
+				</Alert>
+				<div className="flex">
+					{props.onAction !== undefined ? (
+						<Button type="button" onClick={props.onAction}>
+							{props.actionLabel}
+						</Button>
+					) : (
+						<a href={props.actionHref ?? '/device'} className={buttonVariants()}>
+							{props.actionLabel}
+						</a>
+					)}
+				</div>
+			</div>
+		</Card>
+	);
+}

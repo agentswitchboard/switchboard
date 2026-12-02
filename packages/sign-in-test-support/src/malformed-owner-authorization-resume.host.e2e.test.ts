@@ -3,8 +3,8 @@ import { createSignInHttpHandler } from '@agent-collaboration/sign-in-core/bette
 import { expect, it } from 'vitest';
 
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
-import { createIsolatedPageDom } from '#sign-in-test-support/test-fixtures/isolated-page-dom';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import { mountIsolatedSignInDom } from '#sign-in-test-support/test-fixtures/mount-isolated-sign-in-dom';
 import {
 	signInConfirmedPeopleBrowser,
 	signInPeopleBrowser,
@@ -265,8 +265,18 @@ it('accepts the exact flat Fleet query on both owner pages', async () => {
 				const response = await harness.auth(path, init);
 				expect(response.status).toBe(200);
 				const html = await response.text();
-				expect(html).toContain('data-fleet-cli-continuation');
 				expect(html).toContain(nested);
+				const mounted = await mountIsolatedSignInDom({
+					html,
+					url: new URL(path, harness.issuer).toString(),
+				});
+				try {
+					expect(
+						mounted.document.querySelector('[data-fleet-cli-continuation]')?.textContent,
+					).toContain('codex-router CLI');
+				} finally {
+					await mounted.close();
+				}
 			}),
 		);
 	} finally {
@@ -323,15 +333,18 @@ it('preserves the Fleet notice and return link on a native factor rate limit', a
 			requestClass: 'second-factor-code',
 			layer: 'provider',
 		});
-		const dom = createIsolatedPageDom(await limited.text(), harness.issuer);
+		const mounted = await mountIsolatedSignInDom({
+			html: await limited.text(),
+			url: new URL(`/api/auth/two-factor/verify-backup-code?${query}`, harness.issuer).toString(),
+		});
 		try {
-			const { document } = dom.window;
+			const { document } = mounted;
 			const destination = document.querySelector('a[href^="/owner-ready"]')?.getAttribute('href');
 			expect(destination).toBe(`/owner-ready?${query}`);
 			const notice = document.querySelector('[data-fleet-cli-continuation]')?.textContent ?? '';
 			expect(notice).toContain('codex-router CLI');
 		} finally {
-			dom.window.close();
+			await mounted.close();
 		}
 	} finally {
 		await harness.close();

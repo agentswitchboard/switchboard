@@ -3,8 +3,7 @@ import { z } from 'zod';
 import type { NativeAwaitObserver } from '#sign-in-test-support/test-fixtures/native-browser-progress';
 import type { PlaywrightBrowserPage } from '#sign-in-test-support/test-fixtures/playwright-browser';
 
-const mountedErrorToast =
-	'[data-sonner-toast][data-type="error"][data-visible="true"][data-mounted="true"][data-removed="false"]';
+const mountedErrorToast = '[data-slot="toast-item"][role="alert"]';
 
 /** The native refusal retains the same challenge, response, notice and signed-out assertions. */
 export async function observeNativePasskeyNoUserVerification(props: {
@@ -33,7 +32,7 @@ export async function observeNativePasskeyNoUserVerification(props: {
 	} = props;
 	await observeAwait('no-UV: sign-in page', () => signInPage(issuer + '/sign-in'));
 	await observeAwait('no-UV: no existing notice before the attempt', () =>
-		page.evaluate("document.querySelector('[data-sonner-toast]')===null", z.literal(true)),
+		page.evaluate('document.querySelector(\'[data-slot="toast-item"]\')===null', z.literal(true)),
 	);
 	await observeAwait('no-UV: set bad-UV response bit', () =>
 		page.protocol.send('WebAuthn.setResponseOverrideBits', { authenticatorId, isBadUV: true }),
@@ -56,15 +55,14 @@ export async function observeNativePasskeyNoUserVerification(props: {
 	await observeAwait('no-UV: visible refusal message', async (): Promise<void> => {
 		page.recordAwait('no-UV: refusal title after toast entry');
 		const notice = page.page
-			.locator(`${mountedErrorToast} [data-title]`)
+			.locator(`${mountedErrorToast} span`)
 			.filter({ hasText: /^user-verification-required$/u });
 		if ((await notice.count()) !== 1)
 			throw new Error('No-UV refusal title was missing or ambiguous');
 		const visible = await notice.evaluate(
 			async (title) => {
-				const toast = title.closest('[data-sonner-toast]');
+				const toast = title.closest('[data-slot="toast-item"]');
 				if (toast === null) return false;
-				// Sonner's mounted state starts the toast's entry transitions.
 				await Promise.all(toast.getAnimations().map((animation) => animation.finished));
 				return title.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 			},

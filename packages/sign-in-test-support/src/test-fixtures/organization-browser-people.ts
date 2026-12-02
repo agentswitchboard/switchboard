@@ -235,9 +235,10 @@ export async function exerciseOrganizationPeople(
 	expect(expected).toHaveLength(101);
 	const beforeReads = await readPeopleTables(context);
 	await page.navigate(`${harness.issuer}/organization-admin`);
+	await organizationDomReady(page, `!!document.querySelector('[data-sb-view="workspaces"]')`);
 	const peoplePath = '/people';
 	const legacyPeoplePath = `/api/auth/organization/people?organizationId=${context.firstOrganizationId}`;
-	const peopleLinkSelector = `[data-slot="card-header"] a[href=${JSON.stringify(peoplePath)}]`;
+	const peopleLinkSelector = `[data-sb-view="workspaces"] a[href=${JSON.stringify(peoplePath)}]`;
 	expect(
 		await page.evaluate(
 			`document.querySelector(${JSON.stringify(peopleLinkSelector)})?.textContent`,
@@ -516,6 +517,7 @@ export async function exerciseOrganizationPeople(
 		cookie: harness.cookie(),
 	});
 	await page.navigate(`${harness.issuer}/organization-admin`);
+	await organizationDomReady(page, `!!document.querySelector('[data-sb-view="workspaces"]')`);
 	expect(
 		await page.evaluate(
 			`document.querySelectorAll('a[href="/people"], a[href*="/organization/people?"]').length`,

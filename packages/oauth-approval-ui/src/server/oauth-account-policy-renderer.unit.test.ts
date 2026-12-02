@@ -1,15 +1,33 @@
+// @vitest-environment jsdom
+import { act } from 'react';
 import { describe, expect, it } from 'vitest';
 
+import { mountOAuthConsentApp } from '../browser/entry.js';
 import {
 	oauthAccountPolicyPageSchema,
 	renderOAuthAccountPolicyPage,
 	renderOAuthOwnerIndex,
 } from './oauth-account-policy-renderer.js';
 
+const shellAssets = {
+	stylesheet: 'oauth.0123456789abcdef.css',
+	javascriptAssetName: 'oauth.0123456789abcdef.js',
+	nonce: 'test-nonce-0123456789abcdef',
+} as const;
+
+function mountHtml(html: string): HTMLElement {
+	const parsed = new DOMParser().parseFromString(html, 'text/html');
+	document.documentElement.innerHTML = parsed.documentElement.innerHTML;
+	act(() => {
+		expect(mountOAuthConsentApp(document)).toBe(true);
+	});
+	return document.body;
+}
+
 describe('owner index presentation', () => {
 	it('retains application selection only when there is a real choice and escapes identity text', () => {
 		const html = renderOAuthOwnerIndex({
-			stylesheet: 'oauth.0123456789abcdef.css',
+			...shellAssets,
 			model: {
 				signedInEmail: '<script>not markup</script>',
 				csrfToken: 'n'.repeat(43),
@@ -25,28 +43,32 @@ describe('owner index presentation', () => {
 				],
 			},
 		});
-		expect(html).toContain('<select name="applicationId">');
-		expect(html).toContain('1 connection');
-		expect(html).toContain('Work Gmail');
-		expect(html).toContain('Manage access');
 		expect(html).not.toContain('<script>not markup</script>');
-		expect(html).toContain('&lt;script&gt;');
+		const body = mountHtml(html);
+		expect(body.querySelector('select[name="applicationId"]')).not.toBeNull();
+		expect(body.textContent).toContain('1 connection');
+		expect(body.textContent).toContain('Work Gmail');
+		expect(body.textContent).toContain('Manage access');
+		expect(body.textContent).toContain('<script>not markup</script>');
 	});
+
 	it('does not render a broken connect form when no application is enabled', () => {
 		const html = renderOAuthOwnerIndex({
-			stylesheet: 'oauth.0123456789abcdef.css',
+			...shellAssets,
 			model: {
 				signedInEmail: 'member@example.test',
 				csrfToken: 'n'.repeat(43),
 				agents: [{ agentId: 'sun', accounts: [], applications: [] }],
 			},
 		});
-		expect(html).toContain('No Google applications are enabled');
-		expect(html).not.toContain('action="/oauth/agents/sun/connect"');
+		const body = mountHtml(html);
+		expect(body.textContent).toContain('No Google applications are enabled');
+		expect(body.querySelector('form[action="/oauth/agents/sun/connect"]')).toBeNull();
 	});
+
 	it('shows verified identity, connection status and a direct single-application action', () => {
 		const html = renderOAuthOwnerIndex({
-			stylesheet: 'oauth.0123456789abcdef.css',
+			...shellAssets,
 			model: {
 				signedInEmail: 'member@example.test',
 				csrfToken: 'n'.repeat(43),
@@ -59,14 +81,17 @@ describe('owner index presentation', () => {
 				],
 			},
 		});
-		expect(html).toContain('Signed in as');
-		expect(html).toContain('member@example.test');
-		expect(html).toContain('Switch account');
-		expect(html).toContain('No accounts connected');
-		expect(html).not.toContain('<select');
-		expect(html).toContain('name="applicationId" value="gmail-app"');
-		expect(html).toContain('action="/oauth/agents/sun/connect"');
-		expect(html).toContain('Connect Google account');
+		const body = mountHtml(html);
+		expect(body.textContent).toContain('Signed in as');
+		expect(body.textContent).toContain('member@example.test');
+		expect(body.textContent).toContain('Switch account');
+		expect(body.textContent).toContain('No accounts connected');
+		expect(body.querySelector('select')).toBeNull();
+		expect(body.querySelector<HTMLInputElement>('input[name="applicationId"]')?.value).toBe(
+			'gmail-app',
+		);
+		expect(body.querySelector('form[action="/oauth/agents/sun/connect"]')).not.toBeNull();
+		expect(body.textContent).toContain('Connect Google account');
 	});
 });
 
@@ -78,7 +103,6 @@ describe('account-policy form authority', () => {
 	])(
 		'hides policy submit controls for $canEdit/$state/$preview even with stale form metadata',
 		(scenario) => {
-			// Arrange
 			const services = { gmail: { read: { kind: 'inherit' }, write: { kind: 'inherit' } } };
 			const model = oauthAccountPolicyPageSchema.parse({
 				agentId: 'ember',
@@ -100,15 +124,14 @@ describe('account-policy form authority', () => {
 				connectionActions: [],
 				...(scenario.preview ? { after: services } : {}),
 			});
-			// Act
 			const html = renderOAuthAccountPolicyPage({
 				model,
-				stylesheet: 'oauth.0123456789abcdef.css',
+				...shellAssets,
 			});
-			// Assert
-			expect(html).not.toContain('Preview changes');
-			expect(html).not.toContain('Confirm this account policy');
-			expect(html).not.toContain('<select');
+			const body = mountHtml(html);
+			expect(body.textContent).not.toContain('Preview changes');
+			expect(body.textContent).not.toContain('Confirm this account policy');
+			expect(body.querySelector('select')).toBeNull();
 		},
 	);
 });

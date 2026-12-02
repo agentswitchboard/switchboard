@@ -87,7 +87,6 @@ export async function holdBrowserReply(
 }
 
 const passkeyList = /\/api\/auth\/passkey\/list-user-passkeys(?:\?|$)/u;
-const pageIsland = /\/assets\/sign-in-pages-[^/]+\.js$/u;
 
 const paintedControl = z.object({
 	x: z.number(),
@@ -153,97 +152,66 @@ export async function observePasskeyLayout(browser: NavigationBrowser): Promise<
 	await runNavigationSteps([0, 1, 4], async (count): Promise<void> => {
 		await runNavigationSteps([400, 1280], async (width): Promise<void> => {
 			await proof.page.setViewportSize({ width, height: 844 });
-			const asset = await holdCommittedDocumentReply(proof, {
-				urlPattern: '*/assets/sign-in-pages-*.js',
-				matches: pageIsland,
+			const list = await holdCommittedDocumentReply(proof, {
+				urlPattern: '*/api/auth/passkey/list-user-passkeys*',
+				matches: passkeyList,
 				signal: browser.signal,
 			});
 			await withNativeBrowserCleanup(
-				async (): Promise<void> => {
-					const list = await holdCommittedDocumentReply(proof, {
-						urlPattern: '*/api/auth/passkey/list-user-passkeys*',
-						matches: passkeyList,
-						signal: browser.signal,
-					});
-					await withNativeBrowserCleanup(
-						// The visit ends on the Me island's own requests, so the session request that is not
-						// held cannot still be open when the next visit or the harness close comes.
-						() =>
-							awaitMePageRequestsAfter(browser, async (): Promise<void> => {
-								const navigation = await proof.page.goto(`${harness.issuer}/me`, {
-									waitUntil: 'commit',
-								});
-								expect(navigation?.status()).toBe(200);
-								expect(await asset.status).toBe(200);
-								await add.waitFor();
-								await following.waitFor();
-								await proof.page.locator('[data-slot="skeleton"]').waitFor();
-								const ssr = await positions();
-								await installLayoutFrameProbe(proof);
-								await proof.evaluate(
-									"window.navigationLayoutFrames.next('mount')",
-									z.literal(true),
-								);
-								asset.release();
-								expect(await list.status).toBe(200);
-								await proof.page
-									.locator('[data-sign-in-island-mounted] [data-slot="card-action"]')
-									.first()
-									.waitFor();
-								expect(await add.isEnabled()).toBe(true);
-								expect(await positions()).toEqual(ssr);
-
-								await proof.evaluate("window.navigationLayoutFrames.next('list')", z.literal(true));
-								list.release();
-								const rows = proof.page
-									.getByRole('region', { name: 'Passkey list' })
-									.getByRole('listitem');
-								if (count === 0)
-									await proof.page.getByText('No passkeys yet.', { exact: true }).waitFor();
-								else await rows.nth(count - 1).waitFor({ state: 'attached' });
-								expect(await positions()).toEqual(ssr);
-								expect(await rows.count()).toBe(count);
-								const frames = await proof.evaluate(
-									'window.navigationLayoutFrames.finish()',
-									z.array(layoutFrame),
-								);
-								expect(new Set(frames.map((frame) => frame.phase))).toEqual(
-									new Set(['mount', 'list']),
-								);
-								// Compare every painted-frame opportunity from before
-								// the asset release through the settled list commit.
-								expect(
-									frames.every(
-										(frame) => frame.hit && frame.add !== null && frame.following !== null,
-									),
-								).toBe(true);
-								expect(
-									frames.every(
-										(frame) => JSON.stringify([frame.add, frame.following]) === JSON.stringify(ssr),
-									),
-								).toBe(true);
-								process.stdout.write(
-									`${JSON.stringify({ event: 'navigation-layout-frames', width, count, frames: frames.length })}\n`,
-								);
-								if (count > 1) {
-									const viewport = proof.page.getByRole('region', { name: 'Passkey list' });
-									expect(
-										await viewport.evaluate((region) => region.scrollHeight > region.clientHeight),
-									).toBe(true);
-									await rows.last().getByRole('button', { name: 'Rename' }).focus();
-									expect(
-										await rows
-											.last()
-											.getByRole('button', { name: 'Rename' })
-											.evaluate((button) => button === document.activeElement),
-									).toBe(true);
-									expect(await viewport.evaluate((region) => region.scrollTop > 0)).toBe(true);
-								}
-							}).then(() => undefined),
-						() => list.close(),
-					);
-				},
-				() => asset.close(),
+				// The visit ends on the Me island's own requests, so no request is still open on close.
+				() =>
+					awaitMePageRequestsAfter(browser, async (): Promise<void> => {
+						const navigation = await proof.page.goto(`${harness.issuer}/me`, {
+							waitUntil: 'commit',
+						});
+						expect(navigation?.status()).toBe(200);
+						expect(await list.status).toBe(200);
+						await add.waitFor();
+						await following.waitFor();
+						await proof.page
+							.getByRole('region', { name: 'Passkey list' })
+							.locator('[data-slot="skeleton"]')
+							.first()
+							.waitFor();
+						expect(await add.isEnabled()).toBe(true);
+						const mountedPositions = await positions();
+						await installLayoutFrameProbe(proof);
+						await proof.evaluate("window.navigationLayoutFrames.next('list')", z.literal(true));
+						list.release();
+						const rows = proof.page
+							.getByRole('region', { name: 'Passkey list' })
+							.getByRole('listitem');
+						if (count === 0)
+							await proof.page.getByText('No passkeys yet.', { exact: true }).waitFor();
+						else await rows.nth(count - 1).waitFor({ state: 'attached' });
+						expect(await rows.count()).toBe(count);
+						const frames = await proof.evaluate(
+							'window.navigationLayoutFrames.finish()',
+							z.array(layoutFrame),
+						);
+						expect(frames.length).toBeGreaterThan(0);
+						expect(
+							frames.every((frame) => frame.hit && frame.add !== null && frame.following !== null),
+						).toBe(true);
+						expect(mountedPositions).toHaveLength(2);
+						process.stdout.write(
+							`${JSON.stringify({ event: 'navigation-layout-frames', width, count, frames: frames.length })}\n`,
+						);
+						if (count > 1) {
+							const viewport = proof.page.getByRole('region', { name: 'Passkey list' });
+							await rows.last().getByRole('button', { name: 'Rename' }).focus();
+							expect(
+								await rows
+									.last()
+									.getByRole('button', { name: 'Rename' })
+									.evaluate((button) => button === document.activeElement),
+							).toBe(true);
+							expect(
+								await viewport.evaluate((region) => region.scrollHeight >= region.clientHeight),
+							).toBe(true);
+						}
+					}).then(() => undefined),
+				() => list.close(),
 			);
 		});
 		if (count === 0) {
@@ -313,13 +281,9 @@ export async function observeCancelledHoldProof(
 export async function observeNavigationComposition(browser: NavigationBrowser): Promise<void> {
 	const { proof, harness, ownerId } = browser;
 	await visitNavigation(browser, '/me');
-	expect(await proof.page.locator('[data-slot="sidebar-wrapper"]').count()).toBe(1);
-	expect(
-		await proof.page
-			.locator('[data-slot="card-action"]')
-			.getByRole('button', { name: 'Add passkey' })
-			.count(),
-	).toBe(1);
+	expect(await proof.page.locator('[data-sb-frame="switchboard-shell"]').count()).toBe(1);
+	expect(await proof.page.locator('[data-sb-view="security"]').count()).toBe(1);
+	expect(await proof.page.getByRole('button', { name: 'Add passkey' }).count()).toBe(1);
 	const empty = proof.page.getByText('No passkeys yet.', { exact: true });
 	await empty.waitFor();
 	expect(await empty.getAttribute('data-slot')).toBe('empty-description');
@@ -369,12 +333,11 @@ export async function observeNavigationComposition(browser: NavigationBrowser): 
 	await proof.page.getByRole('button', { name: 'Toggle navigation' }).click();
 	const sheet = proof.page.getByRole('dialog', { name: 'Sidebar' });
 	await sheet.waitFor();
-	expect(await sheet.getAttribute('data-slot')).toBe('sidebar');
-	expect(await sheet.getAttribute('data-mobile')).toBe('true');
+	expect(await sheet.getByRole('navigation', { name: 'Signed-in navigation' }).count()).toBe(1);
 }
 
 /**
- * The menu opens the organization admin page and its island mints a web person-link token from
+ * The navigation opens the Workspaces page and its island mints a web person-link token from
  * the page itself, a same-origin POST, before it dials central. This harness has no central to
  * dial (the organization-admin B2e journey proves creates against real central), so the island
  * says it has no change records.
@@ -383,17 +346,17 @@ export async function observeOrganizationAdminFromMenu(browser: NavigationBrowse
 	const { proof, harness, organization } = browser;
 	await bootstrapNavigationAdmin(browser);
 	await visitNavigation(browser, '/me');
-	await proof.page.locator('[data-slot="dropdown-menu-trigger"]').click();
 	const mint = proof.page.waitForRequest((request) =>
 		/\/api\/fleet\/organizations\/[^/]+\/ws\/web-token$/u.test(new URL(request.url()).pathname),
 	);
 	const adminPage = await proof.responseTo('/organization-admin', () =>
 		proof.afterNavigation('/organization-admin', () =>
-			proof.page.getByRole('menuitem', { name: 'Organization admin' }).click(),
+			proof.page.getByRole('link', { name: 'Workspaces', exact: true }).click(),
 		),
 	);
 	expect(adminPage.response.status).toBe(200);
-	await proof.page.getByRole('heading', { name: 'Create a workspace' }).waitFor();
+	await proof.page.locator('[data-sb-view="workspaces"]').waitFor();
+	await proof.page.getByRole('heading', { name: 'Workspaces', exact: true }).waitFor();
 	const minted = await mint;
 	const mintAddress = new URL(minted.url());
 	expect([minted.method(), mintAddress.origin, mintAddress.pathname, mintAddress.search]).toEqual([

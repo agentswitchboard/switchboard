@@ -225,6 +225,21 @@ export function status(): string {
 	return document.getElementById('status')?.textContent ?? '';
 }
 export function listed(id: string): string[] {
+	if (id === 'workspaces') {
+		return Array.from(document.querySelectorAll('#workspaces tr[data-workspace-row]'), (row) => {
+			const cells = row.querySelectorAll('td');
+			const name = cells[0]?.textContent?.trim() ?? '';
+			const workspaceId = cells[2]?.querySelector('code')?.textContent?.trim() ?? '';
+			const state = cells[3]?.textContent?.trim() ?? '';
+			return `${name} (${state})${workspaceId}`;
+		});
+	}
+	if (id === 'change-records') {
+		return Array.from(
+			document.querySelectorAll('#change-records tr[data-change-record-row]'),
+			(row) => row.getAttribute('data-change-record-line') ?? '',
+		);
+	}
 	return Array.from(document.querySelectorAll(`#${id} li`), (entry) => entry.textContent ?? '');
 }
 export function element<TElement extends Element>(
@@ -236,6 +251,15 @@ export function element<TElement extends Element>(
 	return found;
 }
 export async function submitCreate(name: string): Promise<void> {
+	if (document.querySelector('#create-workspace') === null) {
+		const trigger = Array.from(document.querySelectorAll('button')).find((button) =>
+			/new workspace/iu.test(button.textContent ?? ''),
+		);
+		if (trigger === undefined) throw new Error('Missing New workspace trigger button');
+		await React.act(async (): Promise<void> => {
+			trigger.click();
+		});
+	}
 	await React.act(async (): Promise<void> => {
 		element('#workspace-name', HTMLInputElement).value = name;
 		element('#workspace-description', HTMLTextAreaElement).value = 'notes';

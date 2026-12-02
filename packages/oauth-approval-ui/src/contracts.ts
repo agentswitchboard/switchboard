@@ -1,4 +1,8 @@
 import {
+	googleAccountPolicySnapshotSchema,
+	googleServiceEffectsSchema,
+	googleServicePolicyDefaultsSchema,
+	oauthAccountActivityAvailabilitySchema,
 	oauthApplicationIdSchema,
 	oauthServiceIdSchema,
 } from '@agent-collaboration/oauth-broker-contracts';
@@ -121,3 +125,138 @@ export const oauthApprovalAssetManifestSchema = z
 	})
 	.strict();
 export type OAuthApprovalAssetManifest = z.infer<typeof oauthApprovalAssetManifestSchema>;
+
+const labelSchema = z.string().min(1).max(320);
+const localPathSchema = z
+	.string()
+	.regex(/^\/oauth\/[A-Za-z0-9/_?=.%:-]+$/u)
+	.max(2048);
+const csrfSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
+
+export const oauthAccountPolicyPageSchema = z
+	.object({
+		agentId: labelSchema,
+		accountAlias: labelSchema,
+		applicationLabel: labelSchema,
+		ownerLabel: labelSchema,
+		activities: z
+			.array(
+				z
+					.object({
+						operationId: z.string().min(1).max(128),
+						availability: oauthAccountActivityAvailabilitySchema,
+					})
+					.strict(),
+			)
+			.max(512)
+			.readonly(),
+		services: googleAccountPolicySnapshotSchema.shape.services,
+		after: googleAccountPolicySnapshotSchema.shape.services.optional(),
+		defaults: googleServicePolicyDefaultsSchema,
+		maximums: googleServiceEffectsSchema,
+		state: z.enum(['active', 'applying']),
+		canEdit: z.boolean(),
+		configRevision: z.string().min(1).max(256),
+		overrideRevision: z.number().int().positive(),
+		formAction: localPathSchema.optional(),
+		csrfToken: csrfSchema.optional(),
+		history: z
+			.array(
+				z
+					.object({
+						kind: labelSchema,
+						timestampMs: z.number().int().nonnegative(),
+						oldRevision: z.number().int().positive(),
+						newRevision: z.number().int().positive(),
+					})
+					.strict(),
+			)
+			.max(100)
+			.readonly(),
+		connectionActions: z
+			.array(z.object({ label: labelSchema, action: localPathSchema }).strict())
+			.max(3)
+			.readonly(),
+		navigationCsrf: csrfSchema,
+	})
+	.strict();
+export type OAuthAccountPolicyPage = z.infer<typeof oauthAccountPolicyPageSchema>;
+
+export const oauthOwnerIndexModelSchema = z
+	.object({
+		signedInEmail: labelSchema,
+		agents: z
+			.array(
+				z
+					.object({
+						agentId: labelSchema,
+						accounts: z
+							.array(z.object({ accountAlias: labelSchema, href: localPathSchema }).strict())
+							.readonly(),
+						applications: z
+							.array(z.object({ applicationId: labelSchema, label: labelSchema }).strict())
+							.readonly(),
+					})
+					.strict(),
+			)
+			.readonly(),
+		csrfToken: csrfSchema,
+	})
+	.strict();
+export type OAuthOwnerIndexModel = z.infer<typeof oauthOwnerIndexModelSchema>;
+
+export const oauthWaitingForAccessModelSchema = z
+	.object({
+		emailAddress: z.email().optional(),
+	})
+	.strict();
+export type OAuthWaitingForAccessModel = z.infer<typeof oauthWaitingForAccessModelSchema>;
+
+export const oauthShellNonceSchema = z.string().regex(/^[A-Za-z0-9+/=_-]{16,128}$/u);
+
+export const oauthShellAssetPropsSchema = z
+	.object({
+		assetBasePath: z.string().startsWith('/').max(512).default('/oauth/assets'),
+		stylesheetAssetName: z.string().regex(/^oauth\.[a-f0-9]{16}\.css$/u),
+		javascriptAssetName: z.string().regex(/^oauth\.[a-f0-9]{16}\.js$/u),
+		nonce: oauthShellNonceSchema,
+	})
+	.strict();
+export type OAuthShellAssetProps = z.infer<typeof oauthShellAssetPropsSchema>;
+
+export const oauthClientBootstrapSchema = z.discriminatedUnion('page', [
+	z
+		.object({
+			page: z.literal('approval'),
+			model: oauthApprovalPageModelSchema,
+			cancelAction: z.string().startsWith('/').max(1_024).optional(),
+			continueUrl: z
+				.url()
+				.refine((value) => new URL(value).protocol === 'https:', {
+					message: 'OAuth continuation URLs must use HTTPS.',
+				})
+				.optional(),
+			csrfToken: z.string().min(32).max(512).optional(),
+			formAction: z.string().startsWith('/').max(1_024).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			page: z.literal('account-policy'),
+			model: oauthAccountPolicyPageSchema,
+		})
+		.strict(),
+	z
+		.object({
+			page: z.literal('owner-index'),
+			model: oauthOwnerIndexModelSchema,
+		})
+		.strict(),
+	z
+		.object({
+			page: z.literal('waiting-for-access'),
+			model: oauthWaitingForAccessModelSchema,
+		})
+		.strict(),
+]);
+export type OAuthClientBootstrap = z.infer<typeof oauthClientBootstrapSchema>;

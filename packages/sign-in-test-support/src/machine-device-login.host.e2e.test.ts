@@ -93,7 +93,7 @@ async function confirmAndRetryDenyInBrowser(props: {
 				(response) => new URL(response.url()).pathname === '/api/auth/two-factor/verify-totp',
 			);
 			await browser.page
-				.locator('input[name="code"]')
+				.locator('#step-up-app input[name="code"]')
 				.fill(await harness.totpAuthenticator.currentCode('owner@example.invalid'));
 			expect((await factor).status()).toBe(200);
 			expect((await retriedDeny).status()).toBe(200);
@@ -208,11 +208,11 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 		const page = await harness.auth(pathname);
 		expect(page.status).toBe(200);
 		const html = await page.text();
-		expect(html).toContain('Machines');
-		expect(html).toContain('data-device-page-state="review"');
+		expect(html).toContain('&quot;kind&quot;:&quot;device-approval&quot;');
+		expect(html).toContain('&quot;kind&quot;:&quot;review&quot;');
 		// The page reads the workspaces itself over the person link; sign-in renders none.
-		expect(html).toContain('Loading workspaces');
 		expect(html).not.toContain(`id="workspace-${workspaceId}"`);
+		expect(html).not.toContain(workspaceId);
 		const [eligible] = await harness.database
 			.select()
 			.from(deviceCode)
@@ -237,7 +237,8 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 			})),
 		);
 		const pending = await (await harness.auth('/device')).text();
-		expect(pending).toContain('Waiting for approval');
+		expect(pending).toContain('&quot;kind&quot;:&quot;enter&quot;');
+		expect(pending).toContain('&quot;pending&quot;:');
 		expect(pending).toContain('Proof Mac');
 		expect(pending.includes(code.device_code)).toBe(false);
 		for (const [label] of filtered) expect(pending.includes(label), label).toBe(false);

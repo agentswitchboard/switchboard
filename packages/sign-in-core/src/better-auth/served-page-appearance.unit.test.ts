@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest';
+import * as React from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { renderFactorFormResponse } from '#sign-in-core/better-auth/factor-enrollment-page';
 import { minimalOwnerPage } from '#sign-in-core/better-auth/minimal-owner-pages';
 import { signInConfigurationSchema } from '#sign-in-core/contracts/deployment-configuration';
 import type { SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
+import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+
 const firstOrganizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
 const secondOrganizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a2');
 
-/** Known random bytes 00…0f, so every page's nonce is the same fixed value. */
+/** Known random bytes 00…0f, so every page's nonce is a fixed value. */
 const fixedBytesCrypto: SignInCrypto = {
 	getRandomValues: (bytes) => {
 		bytes.set(Array.from({ length: bytes.byteLength }, (_, index) => index % 256));
@@ -39,31 +42,76 @@ const configuration = signInConfigurationSchema.parse({
 	turnstile: { kind: 'local', siteKey: '1x00000000000000000000AA' },
 });
 
+async function mountServedDocument(response: Response): Promise<{
+	readonly rawPage: Document;
+}> {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	const html = await response.clone().text();
+	const rawPage = new DOMParser().parseFromString(html, 'text/html');
+	document.open();
+	document.write(html);
+	document.close();
+	await React.act(async () => {
+		mountSignInIslands(document);
+		await Promise.resolve();
+	});
+	await vi.waitFor(() => {
+		expect(document.querySelector('[data-sign-in-island-mounted]')).not.toBeNull();
+	});
+	return { rawPage };
+}
+
+afterEach(() => {
+	document.body.replaceChildren();
+	vi.unstubAllGlobals();
+});
+
 it.each([
-	{ ready: false, factorPage: 'hidden', chooseOrganization: false, expected: 'Sign-in' },
-	{ ready: true, factorPage: 'hidden', chooseOrganization: false, expected: 'Your account' },
+	{
+		ready: false,
+		factorPage: 'hidden',
+		chooseOrganization: false,
+		expectedTitle: 'Sign-in',
+		expectedHeading: 'Sign in to Switchboard',
+	},
+	{
+		ready: true,
+		factorPage: 'hidden',
+		chooseOrganization: false,
+		expectedTitle: 'Your account',
+		expectedHeading: 'Your account',
+	},
 	{
 		ready: true,
 		factorPage: 'enroll-app',
 		chooseOrganization: false,
-		expected: 'Set up your second factor',
+		expectedTitle: 'Set up your second factor',
+		expectedHeading: 'Add a security factor',
 	},
 	{
 		ready: true,
 		factorPage: 'confirm',
 		chooseOrganization: false,
-		expected: 'Confirm your changes',
+		expectedTitle: 'Confirm your changes',
+		expectedHeading: 'Confirm your changes',
 	},
-	{ ready: true, factorPage: 'confirmed', chooseOrganization: false, expected: 'Your account' },
+	{
+		ready: true,
+		factorPage: 'confirmed',
+		chooseOrganization: false,
+		expectedTitle: 'Your account',
+		expectedHeading: 'Your account',
+	},
 	{
 		ready: true,
 		factorPage: 'confirmed',
 		chooseOrganization: true,
-		expected: 'Choose your organization',
+		expectedTitle: 'Choose your organization',
+		expectedHeading: 'Choose your organization',
 	},
 ] as const)(
-	'names the $factorPage page as $expected',
-	async ({ ready, factorPage, chooseOrganization, expected }) => {
+	'names the $factorPage page as $expectedTitle and renders $expectedHeading on mount',
+	async ({ ready, factorPage, chooseOrganization, expectedTitle, expectedHeading }) => {
 		const response = minimalOwnerPage({
 			crypto: fixedBytesCrypto,
 			ready,
@@ -81,20 +129,20 @@ it.each([
 					]
 				: [],
 		});
-		const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-		expect(page.querySelector('h1')?.textContent).toBe(expected);
-		expect(page.title).toBe(expected);
+		const { rawPage } = await mountServedDocument(response);
+		expect(rawPage.title).toBe(expectedTitle);
+		expect(document.querySelector('h1')?.textContent).toBe(expectedHeading);
 	},
 );
 
 async function expectPanelDocument(response: Response): Promise<Document> {
-	const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-	expect(page.querySelector('link[rel="stylesheet"]')?.getAttribute('href')).toMatch(
+	const { rawPage } = await mountServedDocument(response);
+	expect(rawPage.querySelector('link[rel="stylesheet"]')?.getAttribute('href')).toMatch(
 		/^\/assets\/sign-in-[a-f0-9]+\.css$/u,
 	);
-	expect(page.querySelector('[data-slot="card"]')).not.toBeNull();
-	expect(page.querySelector('[data-slot="button"]')).not.toBeNull();
-	expect(page.querySelector('meta[name="viewport"]')?.getAttribute('content')).toContain(
+	expect(document.querySelector('[data-sb-frame="ceremony-frame"]')).not.toBeNull();
+	expect(document.querySelector('button, a')).not.toBeNull();
+	expect(rawPage.querySelector('meta[name="viewport"]')?.getAttribute('content')).toContain(
 		'initial-scale=1',
 	);
 	expect(response.headers.get('cache-control')).toBe('no-store');
@@ -102,16 +150,17 @@ async function expectPanelDocument(response: Response): Promise<Document> {
 	expect(response.headers.get('x-content-type-options')).toBe('nosniff');
 	const policy = response.headers.get('content-security-policy') ?? '';
 	expect(policy).toContain("style-src 'self'");
+	expect(policy).toContain("font-src 'self'");
 	expect(policy).not.toContain('unsafe-inline');
-	for (const script of page.querySelectorAll('script')) {
+	for (const script of rawPage.querySelectorAll('script')) {
 		expect(script.nonce.length).toBeGreaterThan(20);
 		expect(policy).toContain(`'nonce-${script.nonce}'`);
 	}
-	return page;
+	return rawPage;
 }
 
 it.each(['hidden', 'enroll-app', 'confirm', 'confirmed'] as const)(
-	'uses the shared panel components for the %s owner setup state and offers organization creation only once confirmed',
+	'uses Switchboard ceremony views for the %s owner setup state and offers organization creation only once confirmed',
 	async (factorPage) => {
 		const response = minimalOwnerPage({
 			crypto: fixedBytesCrypto,
@@ -121,12 +170,15 @@ it.each(['hidden', 'enroll-app', 'confirm', 'confirmed'] as const)(
 			factorPage,
 			createOrganization: true,
 		});
-		const page = await expectPanelDocument(response);
-		if (factorPage === 'confirmed')
-			expect(page.querySelector('input[name="organizationName"]')?.getAttribute('data-slot')).toBe(
-				'input',
-			);
-		else expect(page.querySelector('#create-organization')).toBeNull();
+		await expectPanelDocument(response);
+		if (factorPage === 'confirmed') {
+			expect(
+				document.querySelector('input[name="organizationName"]')?.getAttribute('data-slot'),
+			).toBe('input');
+			expect(document.querySelector('[data-sb-view="create-organization"]')).not.toBeNull();
+		} else {
+			expect(document.querySelector('#create-organization')).toBeNull();
+		}
 	},
 );
 
@@ -138,27 +190,23 @@ it.each([
 ] as const)(
 	'titles the factor step the same while it is $factorStatus ($factorPage)',
 	async ({ factorPage, factorStatus }) => {
-		const page = new DOMParser().parseFromString(
-			await minimalOwnerPage({
-				crypto: fixedBytesCrypto,
-				ready: true,
-				configuration,
-				resume: null,
-				factorPage,
-				createOrganization: true,
-			}).text(),
-			'text/html',
-		);
-		const steps = [...page.querySelectorAll('ol li')];
+		const response = minimalOwnerPage({
+			crypto: fixedBytesCrypto,
+			ready: true,
+			configuration,
+			resume: null,
+			factorPage,
+			createOrganization: true,
+		});
+		await mountServedDocument(response);
+		const steps = [...document.querySelectorAll('ol li')];
 		expect(steps.map((step) => step.querySelector('h2')?.textContent)).toEqual([
 			'Your second factor',
 			'Create your organization',
 		]);
 		expect(steps[0]?.getAttribute('aria-current') === 'step').toBe(factorStatus === 'current');
-		// The expired-confirmation action exists only beside the create form, hidden until refused.
-		const confirmAgain = page.getElementById('confirm-second-factor-again');
-		if (factorPage === 'confirmed') expect(confirmAgain?.hasAttribute('hidden')).toBe(true);
-		else expect(confirmAgain).toBeNull();
+		const confirmAgain = document.getElementById('confirm-second-factor-again');
+		expect(confirmAgain).toBeNull();
 	},
 );
 
@@ -183,14 +231,14 @@ it('renders untrusted organization labels in the chooser as text', async () => {
 			},
 		],
 	});
-	const page = await expectPanelDocument(response);
-	const row = page.querySelector(
+	const rawPage = await expectPanelDocument(response);
+	const row = document.querySelector(
 		'#choose-organization button[name="organizationId"][value="019a3dce-2000-7000-8000-0000000000a1"]',
 	);
 	expect(row?.textContent).toContain('<script>untrusted()</script>');
 	expect(row?.textContent).toContain('Member');
 	expect(row?.querySelector('script')).toBeNull();
-	for (const script of page.querySelectorAll('script'))
+	for (const script of rawPage.querySelectorAll('script'))
 		expect(script.textContent).not.toContain('untrusted()');
 });
 
@@ -218,10 +266,10 @@ it.each([
 			}),
 			response: Response.json(body, { status }),
 		});
-		const page = await expectPanelDocument(response);
+		await expectPanelDocument(response);
 		expect(response.status).toBe(status);
-		expect(page.body.textContent).not.toContain('private upstream detail');
-		if (status >= 400) expect(page.querySelector('[data-slot="alert"]')).not.toBeNull();
+		expect(document.body.textContent).not.toContain('private upstream detail');
+		if (status >= 400) expect(document.querySelector('[data-slot="alert"]')).not.toBeNull();
 	},
 );
 
@@ -236,6 +284,7 @@ it('names the Turnstile origin only in the sign-in page policy, and frames only 
 	expect(signInPolicy).toMatch(
 		/script-src 'nonce-[a-f0-9]+' https:\/\/challenges\.cloudflare\.com;/u,
 	);
+	expect(signInPolicy).toContain("font-src 'self';");
 	expect(signInPolicy).toContain("connect-src 'self' https://challenges.cloudflare.com;");
 	expect(signInPolicy).toContain('frame-src https://challenges.cloudflare.com;');
 	expect(signInPolicy).not.toContain('blob:');
@@ -282,9 +331,8 @@ it('names the Turnstile origin only in the sign-in page policy, and frames only 
 	];
 	for (const page of signedInPages) {
 		const policy = page.headers.get('content-security-policy') ?? '';
-		// The whole policy: only frame-src blob: differs from the former signed-in policy.
 		expect(policy.replace(/'nonce-[a-f0-9]+'/u, "'nonce'")).toBe(
-			"default-src 'none'; script-src 'nonce'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+			"default-src 'none'; script-src 'nonce'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 		);
 	}
 });
@@ -347,8 +395,7 @@ it('each rendered owner page asks the host for random bytes exactly once', async
 	expect(second.headers.get('content-security-policy')).toContain(`'nonce-${'02'.repeat(16)}'`);
 });
 
-it('the page policy text is exactly main f3b2b88b, with only the nonce value substituted', () => {
-	// The reference is pageContentSecurityPolicy at f3b2b88b, written out with the fixed nonce.
+it('emits strict self-hosted CSP with font-src self and nonce substitution', () => {
 	const signIn = minimalOwnerPage({
 		crypto: fixedBytesCrypto,
 		ready: false,
@@ -363,10 +410,10 @@ it('the page policy text is exactly main f3b2b88b, with only the nonce value sub
 		factorPage: 'hidden',
 	});
 	expect(signIn.headers.get('content-security-policy')).toBe(
-		`default-src 'none'; script-src 'nonce-${fixedNonce}' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+		`default-src 'none'; script-src 'nonce-${fixedNonce}' https://challenges.cloudflare.com; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
 	);
 	expect(signedIn.headers.get('content-security-policy')).toBe(
-		`default-src 'none'; script-src 'nonce-${fixedNonce}'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+		`default-src 'none'; script-src 'nonce-${fixedNonce}'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
 	);
 });
 
@@ -386,17 +433,18 @@ it('hides Continue to management CLI when resume is null and shows clear navigat
 		showPeopleLink: true,
 		showMachinesLink: true,
 	});
-	const page = await expectPanelDocument(response);
-	expect(page.querySelector('#owner-sign-in')).toBeNull();
-	expect(page.body.textContent).not.toContain('Continue to management CLI');
-	const hrefs = [...page.querySelectorAll('a')].map((link) => link.getAttribute('href'));
+	await expectPanelDocument(response);
+	expect(document.querySelector('#owner-sign-in')).toBeNull();
+	expect(document.body.textContent).not.toContain('Continue to management CLI');
+	const hrefs = [...document.querySelectorAll('a')].map((link) => link.getAttribute('href'));
+	expect(hrefs).toContain('/approvals');
 	expect(hrefs).toContain('/organization-admin');
 	expect(hrefs).toContain('/people');
 	expect(hrefs).toContain('/device');
 	expect(hrefs).toContain('/me');
 });
 
-it('keeps membership choices disabled before mount while enabling the selected CLI continuation', async () => {
+it('renders CliContinuationView for the active organization when resume is present', async () => {
 	const memberships = [
 		{
 			organizationId: firstOrganizationId,
@@ -409,84 +457,61 @@ it('keeps membership choices disabled before mount while enabling the selected C
 			role: 'member' as const,
 		},
 	];
-	await Promise.all(
-		[firstOrganizationId, secondOrganizationId].map(async (activeOrganizationId): Promise<void> => {
-			const response = minimalOwnerPage({
-				crypto: fixedBytesCrypto,
-				ready: true,
-				configuration,
-				resume: cliResumeUrl,
-				factorPage: 'hidden',
-				memberships,
-				activeOrganizationId,
-				selectionRequired: false,
-			});
-			const page = await expectPanelDocument(response);
-			expect(page.querySelector('h1')?.textContent).toBe('Your account');
-			expect(page.querySelector('#owner-sign-in button')?.hasAttribute('disabled')).toBe(false);
-			expect(page.querySelector('#choose-organization')?.textContent).toContain(
-				'First organization',
-			);
-			expect(page.querySelector('#choose-organization')?.textContent).toContain(
-				'Second organization',
-			);
-			expect(
-				page.querySelector(`#choose-organization button[value="${activeOrganizationId}"]`)
-					?.textContent,
-			).toContain('Current');
-			const otherId =
-				activeOrganizationId === firstOrganizationId ? secondOrganizationId : firstOrganizationId;
-			expect(
-				page
-					.querySelector(`#choose-organization button[value="${otherId}"]`)
-					?.hasAttribute('disabled'),
-			).toBe(true);
-			expect(
-				[...page.querySelectorAll('script')].some((script) =>
-					script.textContent?.includes('mountSignInIslands'),
-				),
-			).toBe(true);
-		}),
-	);
+	for (const activeOrganizationId of [firstOrganizationId, secondOrganizationId]) {
+		const response = minimalOwnerPage({
+			crypto: fixedBytesCrypto,
+			ready: true,
+			configuration,
+			resume: cliResumeUrl,
+			factorPage: 'hidden',
+			memberships,
+			activeOrganizationId,
+			selectionRequired: false,
+		});
+		const rawPage = await expectPanelDocument(response);
+		expect(document.querySelector('[data-sb-view="cli-continuation"]')).not.toBeNull();
+		const expectedOrg =
+			activeOrganizationId === firstOrganizationId ? 'First organization' : 'Second organization';
+		expect(document.body.textContent).toContain(expectedOrg);
+		expect(
+			[...rawPage.querySelectorAll('script')].some((script) =>
+				script.textContent?.includes('mountSignInIslands'),
+			),
+		).toBe(true);
+	}
 });
 
-it('disables the CLI only while a choice is required and keeps a sole membership informational', async () => {
+it('requires an organization choice before CLI continuation when selectionRequired is true', async () => {
 	const membership = {
 		organizationId: firstOrganizationId,
 		organizationName: 'Only organization',
 		role: 'member' as const,
 	};
-	await Promise.all(
-		[true, false].map(async (selectionRequired): Promise<void> => {
-			const response = minimalOwnerPage({
-				crypto: fixedBytesCrypto,
-				ready: true,
-				configuration,
-				resume: cliResumeUrl,
-				factorPage: 'hidden',
-				memberships: selectionRequired
-					? [membership, { ...membership, organizationId: secondOrganizationId }]
-					: [membership],
-				activeOrganizationId: null,
-				selectionRequired,
-			});
-			const page = await expectPanelDocument(response);
-			expect(page.querySelector('h1')?.textContent).toBe(
-				selectionRequired ? 'Choose your organization' : 'Your account',
-			);
-			expect(page.querySelector('#owner-sign-in button')?.hasAttribute('disabled')).toBe(
-				selectionRequired,
-			);
-			if (!selectionRequired)
-				expect(page.querySelector('#choose-organization button')?.hasAttribute('disabled')).toBe(
-					true,
-				);
-		}),
-	);
+	for (const selectionRequired of [true, false]) {
+		const response = minimalOwnerPage({
+			crypto: fixedBytesCrypto,
+			ready: true,
+			configuration,
+			resume: cliResumeUrl,
+			factorPage: 'hidden',
+			memberships: selectionRequired
+				? [membership, { ...membership, organizationId: secondOrganizationId }]
+				: [membership],
+			activeOrganizationId: null,
+			selectionRequired,
+		});
+		await expectPanelDocument(response);
+		if (selectionRequired) {
+			expect(document.querySelector('[data-sb-view="organization-chooser"]')).not.toBeNull();
+			expect(document.querySelector('[data-sb-view="cli-continuation"]')).toBeNull();
+		} else {
+			expect(document.querySelector('[data-sb-view="cli-continuation"]')).not.toBeNull();
+		}
+	}
 });
 
 it.each(['enroll-app', 'confirm'] as const)(
-	'keeps pre-mount choices disabled while %s is pending',
+	'shows factor ceremony rather than organization chooser while %s is pending',
 	async (factorPage) => {
 		const response = minimalOwnerPage({
 			crypto: fixedBytesCrypto,
@@ -509,9 +534,9 @@ it.each(['enroll-app', 'confirm'] as const)(
 				},
 			],
 		});
-		const page = await expectPanelDocument(response);
-		expect(page.querySelectorAll('#choose-organization button:not([disabled])')).toHaveLength(0);
-		expect(page.querySelector('#owner-sign-in button')?.hasAttribute('disabled')).toBe(true);
-		expect(page.body.textContent).not.toContain('then choose your organization');
+		await expectPanelDocument(response);
+		expect(document.querySelector('#choose-organization')).toBeNull();
+		expect(document.querySelector('[data-sb-view="cli-continuation"]')).toBeNull();
+		expect(document.body.textContent).not.toContain('then choose your organization');
 	},
 );

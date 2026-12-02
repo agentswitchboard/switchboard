@@ -34,9 +34,10 @@ const buttonVariants = cva(
 				'2xs': 'h-6 px-2 text-xs',
 				xs: 'h-7 px-2.5 text-xs',
 				sm: 'h-8 px-2.5 text-xs',
-				lg: 'h-10 px-4 text-sm',
-				/** Touch-target height used by ceremony actions on phone viewports. */
-				xl: 'h-11 px-4 text-sm',
+				/** Ceremony CTA height: 3rem = 42px at the 14px root font-size (>=40px). */
+				lg: 'h-12 px-4 text-sm',
+				/** Touch-target height used by ceremony actions on phone viewports (3.25rem = 45.5px at 14px root). */
+				xl: 'h-13 px-4 text-sm',
 				icon: 'size-8 p-0',
 				'icon-xs': 'size-7 p-0',
 			},
