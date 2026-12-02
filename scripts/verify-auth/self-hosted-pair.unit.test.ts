@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import {
 	diffRouterSnapshots,
 	evaluateJourneyOutcome,
+	pairStatusOutputSchema,
 	parseJsoncObject,
 	parseRouterProcesses,
 	parseScriptArgs,
@@ -194,13 +195,13 @@ it('validates running and stopped status contracts and fails on unowned or misma
 	};
 	expect(validateRunningStatus(unowned, topology).join('\n')).toContain('owned=true');
 
-	const foreignServe: PairStatusOutput = {
+	const foreignServe = pairStatusOutputSchema.parse({
 		...running,
 		https: [
-			{ kind: 'foreign', port: 443, detail: 'other service' },
+			{ kind: 'foreign', port: 443, targets: ['http://127.0.0.1:9999'] },
 			{ kind: 'own', port: 8443, target: 'http://127.0.0.1:9300' },
 		],
-	};
+	});
 	expect(validateRunningStatus(foreignServe, topology).join('\n')).toContain(
 		'Expected HTTPS port 443 to be own',
 	);

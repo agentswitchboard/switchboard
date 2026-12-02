@@ -123,7 +123,7 @@ export const pairStatusOutputSchema = z.object({
 			z.object({
 				kind: z.literal('foreign'),
 				port: z.number().int().min(1).max(65535),
-				detail: z.string(),
+				targets: z.array(z.string()),
 			}),
 			z.object({
 				kind: z.literal('unavailable'),

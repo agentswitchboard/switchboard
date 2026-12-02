@@ -23,6 +23,6 @@ The permanent tests start the harness and establish readiness with a usable JWKS
 | Staging sign-in | Open until BG staging | [BG staging observations](references/staging.md) |
 | Machine login | Future B3 protected-operation refusal after revocation | Open |
 
-`pnpm verify:sign-in --commit <sha>` runs the four local journeys. Each entry accepts `--help`; a journey can run on its own with `pnpm exec tsx scripts/verify-auth/<journey>.ts --commit <sha>`. Each browser case has a named host where it uses the real HTTP harness. Input-only fixture cases use Chromium without a server.
+`pnpm verify:sign-in --commit <sha>` runs the four local journeys. Each entry accepts `--help`; the four local fixture journeys run individually with `pnpm exec tsx scripts/verify-auth/<journey>.ts --commit <sha>`, while `scripts/verify-auth/self-hosted-pair.ts` takes `--config`, `--central-bin` and `--evidence-dir` (see [self-hosted pair](references/self-hosted-pair.md) or `--help`). Each browser case has a named host where it uses the real HTTP harness. Input-only fixture cases use Chromium without a server.
 
 Read the private report for the target commit and build, actual test identities and counts, verdict and assertion, applicable restore result, and the post-close snapshot of processes whose arguments identify the run. Inspect the retained logs for failures. Keep credentials, response bodies and screenshots private. Software fixtures cover local behavior. The deployed settings, real provider identity, physical authenticators and hosted limits have separate proof.
