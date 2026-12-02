@@ -44,6 +44,14 @@ import {
 	requireStoredValue,
 } from '#sign-in-core/better-auth/store-result-adapters';
 import type { PersonTokenHeader_Deserialize } from '#sign-in-core/central-link/generated/central-sign-in.gen';
+import {
+	createPerUserComposeRateLimiter,
+	respondToUiComposeRequest,
+	uiComposePath,
+	type ComposeRateLimitChecker,
+	type ComposeRateLimitPolicy,
+	type ComposerProxyTarget,
+} from '#sign-in-core/composer-edge/sign-in-compose-route';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import {
@@ -91,10 +99,24 @@ export type SignInHttpConfiguration = Omit<
 	readonly stagingVerificationSecret?: StagingVerificationSecret;
 };
 
+export {
+	createPerUserComposeRateLimiter,
+	uiComposePath,
+	type ComposeRateLimitChecker,
+	type ComposeRateLimitPolicy,
+	type ComposerProxyTarget,
+};
+
 /** Real Better Auth HTTP always returns through the portable release fence. No raw person API is published. */
 export interface SignInHttpHandlerOptions {
 	/** The host keeps work alive past the response: `waitUntil` on Workers, tracked on Node. */
 	readonly deferAfterResponse?: (work: Promise<unknown>) => void;
+	/** Optional stateless composer proxy upstream for same-origin `POST /api/ui/compose`. */
+	readonly composerProxy?: ComposerProxyTarget | undefined;
+	/** Optional per-user sliding-window rate limit for `POST /api/ui/compose` (default 20 / 60s). */
+	readonly composeRateLimit?: ComposeRateLimitPolicy | undefined;
+	/** Optional externally scoped compose rate-limit checker (e.g. Cloudflare binding or isolate-scoped limiter). */
+	readonly checkComposeRateLimit?: ComposeRateLimitChecker | undefined;
 }
 
 export function createSignInHttpHandler(
@@ -112,6 +134,12 @@ export function createSignInHttpHandler(
 				}),
 	};
 	const machineLogin = configuration.configuration.machineLogin;
+	const checkComposeRateLimit =
+		options.checkComposeRateLimit ??
+		createPerUserComposeRateLimiter({
+			clock: configuration.platform.clock,
+			...(options.composeRateLimit === undefined ? {} : options.composeRateLimit),
+		});
 	const stagingVerification = stagingVerificationOffering({
 		configuration: configuration.configuration,
 		secret: configuration.stagingVerificationSecret,
@@ -269,8 +297,6 @@ export function createSignInHttpHandler(
 					offering: stagingVerification,
 					provider: { ...configuration, requestState: state },
 				});
-			if (!isPublicSignInRoute(url.pathname, request.method, machineLogin !== undefined))
-				return Response.json({ error: 'not-found' }, { status: 404 });
 			const readCurrentAccount = (): ReturnType<typeof readSignedInNavigationAccount> =>
 				createSignInProvider({
 					...configuration,
@@ -288,6 +314,15 @@ export function createSignInHttpHandler(
 							clock: configuration.platform.clock,
 						}),
 					);
+			if (url.pathname === uiComposePath)
+				return await respondToUiComposeRequest({
+					request,
+					readAccount: readCurrentAccount,
+					checkRateLimit: checkComposeRateLimit,
+					...(options.composerProxy === undefined ? {} : { composerProxy: options.composerProxy }),
+				});
+			if (!isPublicSignInRoute(url.pathname, request.method, machineLogin !== undefined))
+				return Response.json({ error: 'not-found' }, { status: 404 });
 			if (request.method === 'GET' && url.pathname === '/') {
 				const account = await readCurrentAccount();
 				return seeOtherPath(account === null ? '/sign-in' : signedInLandingPath(account));

@@ -71,10 +71,23 @@ export {
 } from './approvals/index';
 export { buildTotpQrDataUri } from './auth/totp-qr';
 export {
+	CLOSED_SWITCHBOARD_ACTION_NAMES,
+	ComposerDestinationSchema,
+	ComposerProxyRequestSchema,
+	ComposerViewerRoleSchema,
 	DestinationSchema,
+	isClosedSwitchboardActionName,
+	KnownPasskeySummarySchema,
+	KnownWorkspaceSummarySchema,
 	ProposalPayloadSchema,
 	switchboardCatalog,
 	validateSwitchboardSpec,
+	type ClosedSwitchboardActionName,
+	type ComposerDestination,
+	type ComposerProxyRequest,
+	type ComposerViewerRole,
+	type KnownPasskeySummary,
+	type KnownWorkspaceSummary,
 	type SwitchboardDestination,
 	type SwitchboardProposalPayload,
 	type SwitchboardSpecValidation,
@@ -122,7 +135,15 @@ export {
 	type StepUpConfirmationViewProps,
 	type StepUpPendingMethod,
 } from './ceremony/index';
-export { SwitchboardRequestBar, type SwitchboardRequestBarProps } from './composer/index';
+export {
+	matchAuthFastSearchHit,
+	SwitchboardRequestBar,
+	SwitchboardRequestBarPanel,
+	type AuthFastSearchContext,
+	type AuthFastSearchHit,
+	type SwitchboardRequestBarPanelProps,
+	type SwitchboardRequestBarProps,
+} from './composer/index';
 export { GitHubIcon, GoogleIcon } from './icons/index';
 export {
 	listOrganizationMachinesRequestSchema,
@@ -142,6 +163,7 @@ export {
 } from './machines/machine-list-schema';
 export {
 	createSwitchboardRegistry,
+	type ComposerApprovalSummaryItem,
 	type SwitchboardComposerCallbacks,
 	type SwitchboardRegistry,
 } from './registry/switchboard-registry';

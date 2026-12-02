@@ -58,6 +58,8 @@ const factorRefusedMessage =
 export function LiveSecurityView(props: {
 	readonly passkeyPorts: PasskeyManagementPorts;
 	readonly linkedAccountsPorts: LinkedAccountsPorts;
+	readonly onPasskeysChanged?: (passkeys: readonly PasskeyListItem[]) => void;
+	readonly refreshVersion?: number;
 }): React.ReactElement {
 	const [passkeys, setPasskeys] = React.useState<readonly PasskeyListItem[]>([]);
 	const [passkeysLoading, setPasskeysLoading] = React.useState(true);
@@ -92,6 +94,7 @@ export function LiveSecurityView(props: {
 		for (const resolve of toSettle) resolve(confirmed);
 	}
 
+	const onPasskeysChanged = props.onPasskeysChanged;
 	const reloadPasskeys = React.useCallback(async (): Promise<void> => {
 		setPasskeysLoading(true);
 		setPasskeyListError(null);
@@ -99,6 +102,7 @@ export function LiveSecurityView(props: {
 			const items = await props.passkeyPorts.list();
 			if (!mounted.current) return;
 			setPasskeys(items);
+			onPasskeysChanged?.(items);
 			setPasskeyListError(null);
 			setPasskeysLoading(false);
 		} catch {
@@ -106,7 +110,7 @@ export function LiveSecurityView(props: {
 			setPasskeysLoading(false);
 			setPasskeyListError('Passkeys are unavailable.');
 		}
-	}, [props.passkeyPorts]);
+	}, [onPasskeysChanged, props.passkeyPorts]);
 
 	React.useEffect(() => {
 		mounted.current = true;
@@ -116,6 +120,7 @@ export function LiveSecurityView(props: {
 			(items): void => {
 				if (!active) return;
 				setPasskeys(items);
+				onPasskeysChanged?.(items);
 				setPasskeyListError(null);
 				setPasskeysLoading(false);
 			},
@@ -130,7 +135,32 @@ export function LiveSecurityView(props: {
 			mounted.current = false;
 			for (const resolve of waiting.splice(0)) resolve(false);
 		};
-	}, [props.passkeyPorts]);
+	}, [onPasskeysChanged, props.passkeyPorts]);
+
+	const refreshVersion = props.refreshVersion;
+	React.useEffect(() => {
+		if (refreshVersion === undefined || refreshVersion <= 0) {
+			return;
+		}
+		let active = true;
+		void props.passkeyPorts.list().then(
+			(items): void => {
+				if (!active) return;
+				setPasskeys(items);
+				onPasskeysChanged?.(items);
+				setPasskeyListError(null);
+				setPasskeysLoading(false);
+			},
+			(): void => {
+				if (!active) return;
+				setPasskeysLoading(false);
+				setPasskeyListError('Passkeys are unavailable.');
+			},
+		);
+		return (): void => {
+			active = false;
+		};
+	}, [onPasskeysChanged, props.passkeyPorts, refreshVersion]);
 
 	async function postFactorWithStepUp(path: string, body: unknown): Promise<Response | null> {
 		const send = (): Promise<Response> =>

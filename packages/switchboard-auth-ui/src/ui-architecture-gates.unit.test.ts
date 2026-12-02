@@ -53,6 +53,31 @@ export function findForgedMarkersInSource(source: string): boolean {
 	return forgedMarkerPattern.test(source);
 }
 
+const moduleSpecifierPattern =
+	/(?:(?:import|export)\s+(?:[^'"]*?\s+from\s+)?|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/gu;
+
+const FORBIDDEN_COMPOSER_PROXY_SPECIFIER_PATTERNS: readonly RegExp[] = [
+	/(?:^|\/|-)jwks(?:\.|\/|$|-)/iu,
+	/(?:^|\/|-)c8(?:\.|\/|$|-)/iu,
+	/(?:^|\/)auth(?:\.[a-z0-9]+|\/|$)/iu,
+	/(?:better-auth|drizzle-orm|sign-in-core|tool-access-ui|person-link)/iu,
+];
+
+export function findForbiddenComposerProxyImports(source: string): readonly string[] {
+	const code = stripComments(source);
+	const violations: string[] = [];
+	for (const match of code.matchAll(moduleSpecifierPattern)) {
+		const specifier = match[1];
+		if (specifier === undefined) {
+			continue;
+		}
+		if (FORBIDDEN_COMPOSER_PROXY_SPECIFIER_PATTERNS.some((pattern) => pattern.test(specifier))) {
+			violations.push(specifier);
+		}
+	}
+	return violations;
+}
+
 const REQUIRED_SHADCN_SCOPES = [
 	'packages/switchboard-ui/src/**/*.{ts,tsx}',
 	'packages/switchboard-genui/src/**/*.{ts,tsx}',
@@ -206,6 +231,54 @@ describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 pro
 				expect(contents, `${file} must not expose M2 approvals token ${token}`).not.toContain(
 					token,
 				);
+			}
+		}
+	});
+
+	it('enforces V10 zero-auth isolation boundary on packages/composer-proxy/src', () => {
+		// Planted-violation falsifier checks: prove the static import detector catches auth/c8/jwks leaks.
+		expect(findForbiddenComposerProxyImports("import { mint } from './c8.js';")).toEqual([
+			'./c8.js',
+		]);
+		expect(findForbiddenComposerProxyImports("import { verify } from './jwks.js';")).toEqual([
+			'./jwks.js',
+		]);
+		expect(findForbiddenComposerProxyImports("import { getSession } from 'auth';")).toEqual([
+			'auth',
+		]);
+		expect(findForbiddenComposerProxyImports("import { session } from './auth.js';")).toEqual([
+			'./auth.js',
+		]);
+		expect(
+			findForbiddenComposerProxyImports(
+				"import { switchboardCatalog } from '@agent-collaboration/switchboard-auth-ui/catalog';",
+			),
+		).toEqual([]);
+
+		const proxySrc = join(repoRoot, 'packages/composer-proxy/src');
+		const files = walkSourceFiles(proxySrc);
+		expect(files.length).toBeGreaterThanOrEqual(3);
+		const forbiddenProxyTokens = [
+			'better-auth',
+			'@better-auth',
+			'drizzle-orm',
+			'sign-in-core',
+			'SignInJwks',
+			legacyToolAccessUiPackage,
+			'tool-access-ui',
+			'person-link',
+		];
+		for (const file of files) {
+			const contents = stripComments(readFileSync(file, 'utf8'));
+			expect(
+				findForbiddenComposerProxyImports(contents),
+				`${file} must not import auth, jwks, or c8 modules in stateless composer-proxy`,
+			).toEqual([]);
+			for (const token of forbiddenProxyTokens) {
+				expect(
+					contents,
+					`${file} must not import or reference ${token} in stateless composer-proxy`,
+				).not.toContain(token);
 			}
 		}
 	});

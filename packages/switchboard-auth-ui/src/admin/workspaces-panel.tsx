@@ -82,6 +82,10 @@ export interface WorkspacesPanelProps {
 	/** Built-in right Sheet creation handler for live `/organization-admin`. */
 	readonly createSheetOpen?: boolean;
 	readonly onCreateSheetOpenChange?: (open: boolean) => void;
+	readonly workspaceNameValue?: string;
+	readonly onWorkspaceNameChange?: (value: string) => void;
+	readonly workspaceDescriptionValue?: string;
+	readonly onWorkspaceDescriptionChange?: (value: string) => void;
 	readonly creatingWorkspace?: boolean;
 	readonly onCreateWorkspace?: (input: {
 		readonly name: string;
@@ -150,10 +154,20 @@ function AuditLoadingRows(): ReactElement {
 export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 	const [internalCopiedId, setInternalCopiedId] = useState<string | null>(null);
 	const [internalSheetOpen, setInternalSheetOpen] = useState(false);
-	const [workspaceName, setWorkspaceName] = useState('');
-	const [workspaceDescription, setWorkspaceDescription] = useState('');
+	const [internalWorkspaceName, setInternalWorkspaceName] = useState('');
+	const [internalWorkspaceDescription, setInternalWorkspaceDescription] = useState('');
 	const [internalEnrollmentId, setInternalEnrollmentId] = useState('');
 	const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+
+	const workspaceName =
+		props.workspaceNameValue !== undefined ? props.workspaceNameValue : internalWorkspaceName;
+	const setWorkspaceName = props.onWorkspaceNameChange ?? setInternalWorkspaceName;
+	const workspaceDescription =
+		props.workspaceDescriptionValue !== undefined
+			? props.workspaceDescriptionValue
+			: internalWorkspaceDescription;
+	const setWorkspaceDescription =
+		props.onWorkspaceDescriptionChange ?? setInternalWorkspaceDescription;
 
 	const enrollmentId =
 		props.machineRevoke?.value !== undefined ? props.machineRevoke.value : internalEnrollmentId;

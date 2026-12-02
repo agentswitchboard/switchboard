@@ -1,0 +1,108 @@
+import { ComposerProxyRequestSchema } from '@agent-collaboration/switchboard-auth-ui/catalog';
+import { z } from 'zod';
+
+import {
+	openValidatedPatchStreamFromUpstream,
+	type ComposerProxyEnv,
+	type FetchLike,
+} from './upstream-client.js';
+
+z.config({ jitless: true });
+
+export interface ComposerProxyHandlerDeps {
+	readonly fetchImpl?: FetchLike;
+}
+
+function jsonErrorResponse(
+	status: number,
+	code: string,
+	message: string,
+	extraHeaders?: Readonly<Record<string, string>>,
+): Response {
+	const headers = new Headers(extraHeaders);
+	headers.set('content-type', 'application/json; charset=utf-8');
+	headers.set('cache-control', 'no-store');
+	return new Response(JSON.stringify({ error: { code, message } }), {
+		status,
+		headers,
+	});
+}
+
+/**
+ * Portable stateless handler for `POST /compose`.
+ * Holds zero session, database, signing key, or user credential authority.
+ * Streams validated RFC 6902 JSONL (`application/x-ndjson`) progressively as lines arrive.
+ */
+export async function handleComposerProxyRequest(
+	request: Request,
+	env: ComposerProxyEnv,
+	deps: ComposerProxyHandlerDeps = {},
+): Promise<Response> {
+	const url = new URL(request.url);
+	if (url.pathname !== '/compose') {
+		return jsonErrorResponse(404, 'not-found', 'Composer proxy only serves POST /compose.');
+	}
+	if (request.method !== 'POST') {
+		return jsonErrorResponse(405, 'method-not-allowed', 'Use POST /compose.', {
+			allow: 'POST',
+		});
+	}
+
+	let rawBody: unknown;
+	try {
+		rawBody = await request.json();
+	} catch {
+		return jsonErrorResponse(400, 'invalid-json', 'Request body must be valid JSON.');
+	}
+
+	const parsed = ComposerProxyRequestSchema.safeParse(rawBody);
+	if (!parsed.success) {
+		return jsonErrorResponse(
+			400,
+			'invalid-request',
+			parsed.error.issues
+				.map((issue) => `${issue.path.join('.') || 'body'}: ${issue.message}`)
+				.join('; '),
+		);
+	}
+
+	const apiKey = env.OPENROUTER_API_KEY?.trim() ?? '';
+	if (apiKey.length === 0) {
+		return jsonErrorResponse(
+			503,
+			'upstream-not-configured',
+			'OPENROUTER_API_KEY is not configured for composer-proxy.',
+		);
+	}
+
+	const opened = await openValidatedPatchStreamFromUpstream({
+		request: parsed.data,
+		env,
+		...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
+		signal: request.signal,
+	});
+
+	if (!opened.ok) {
+		return jsonErrorResponse(opened.status, opened.code, opened.message);
+	}
+
+	return new Response(opened.stream, {
+		status: 200,
+		headers: {
+			'content-type': 'application/x-ndjson; charset=utf-8',
+			'cache-control': 'no-store',
+		},
+	});
+}
+
+export interface ComposerProxyWorker {
+	readonly fetch: (request: Request, env: ComposerProxyEnv) => Promise<Response>;
+}
+
+const composerProxyWorker: ComposerProxyWorker = {
+	async fetch(request: Request, env: ComposerProxyEnv): Promise<Response> {
+		return await handleComposerProxyRequest(request, env);
+	},
+};
+
+export default composerProxyWorker;

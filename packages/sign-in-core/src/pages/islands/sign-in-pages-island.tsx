@@ -5,6 +5,7 @@
 import '#sign-in-core/pages/islands/zod-without-jit';
 import {
 	DeviceApprovalFrame,
+	type KnownWorkspaceSummary,
 	type PasskeyListItem,
 	type SignInErrorState,
 } from '@agent-collaboration/switchboard-auth-ui';
@@ -12,6 +13,7 @@ import { CeremonyFrame, toast, ToastRegion } from '@agent-collaboration/switchbo
 import { passkeyClient } from '@better-auth/passkey/client';
 import { twoFactorClient } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
+import * as React from 'react';
 import type { ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
@@ -27,7 +29,12 @@ import {
 } from '#sign-in-core/pages/islands/browser-person-link';
 import { DeviceApproval } from '#sign-in-core/pages/islands/device-approval';
 import type { LinkedAccountsPorts } from '#sign-in-core/pages/islands/linked-accounts';
-import { OrganizationAdmin } from '#sign-in-core/pages/islands/organization-admin';
+import {
+	buildCleanedCreateWorkspaceUrl,
+	OrganizationAdmin,
+	readCreateWorkspaceDraftFromSearch,
+	type CreateWorkspaceDraftInput,
+} from '#sign-in-core/pages/islands/organization-admin';
 import type {
 	OrganizationAdminPorts,
 	PersonLinkCallPorts,
@@ -64,6 +71,7 @@ import {
 	type PasskeyManagementPorts,
 	type PasskeyMutationResult,
 } from '#sign-in-core/pages/islands/signed-in-navigation';
+import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 
 const authClient = createAuthClient({
 	plugins: [twoFactorClient(), passkeyClient()],
@@ -241,6 +249,90 @@ async function runPasskeySignIn(continueLocation: string): Promise<SignInErrorSt
 	}
 }
 
+function OrganizationAdminShellRoute(props: {
+	readonly state: Extract<SignInIslandState, { readonly kind: 'organization-admin' }>;
+}): ReactElement {
+	const { state } = props;
+	const [initialDraft] = React.useState<CreateWorkspaceDraftInput | null>(() =>
+		typeof window === 'undefined'
+			? null
+			: readCreateWorkspaceDraftFromSearch(window.location.search),
+	);
+	const [createSheetOpen, setCreateSheetOpen] = React.useState(() => initialDraft !== null);
+	const [workspaceName, setWorkspaceName] = React.useState(() => initialDraft?.name ?? '');
+	const [workspaceDescription, setWorkspaceDescription] = React.useState(
+		() => initialDraft?.description ?? '',
+	);
+	const [knownWorkspaces, setKnownWorkspaces] = React.useState<readonly KnownWorkspaceSummary[]>(
+		[],
+	);
+
+	React.useEffect(() => {
+		if (
+			typeof window === 'undefined' ||
+			readCreateWorkspaceDraftFromSearch(window.location.search) === null
+		) {
+			return;
+		}
+		window.history.replaceState(
+			window.history.state,
+			'',
+			buildCleanedCreateWorkspaceUrl(window.location),
+		);
+	}, []);
+
+	const handleCommitCreateWorkspace = React.useCallback(
+		(input: { readonly name: string; readonly description: string }): void => {
+			setWorkspaceName(input.name);
+			setWorkspaceDescription(input.description);
+			setCreateSheetOpen(true);
+		},
+		[],
+	);
+
+	const handleWorkspacesChanged = React.useCallback(
+		(items: readonly OrganizationWorkspace[]): void => {
+			setKnownWorkspaces(
+				items.map((item) => ({
+					id: item.workspaceId,
+					name: item.name,
+				})),
+			);
+		},
+		[],
+	);
+
+	const admin = (
+		<OrganizationAdmin
+			organizationId={state.organizationId}
+			organizationName={state.organizationName}
+			operationId={state.operationId}
+			showPeopleLink={state.showPeopleLink}
+			ports={organizationAdminPorts}
+			createDraft={{
+				open: createSheetOpen,
+				name: workspaceName,
+				description: workspaceDescription,
+				onOpenChange: setCreateSheetOpen,
+				onNameChange: setWorkspaceName,
+				onDescriptionChange: setWorkspaceDescription,
+			}}
+			onWorkspacesChanged={handleWorkspacesChanged}
+		/>
+	);
+	return state.navigation === undefined ? (
+		<CeremonyFrame wide>{admin}</CeremonyFrame>
+	) : (
+		<LiveSwitchboardShell
+			navigation={state.navigation}
+			knownWorkspaces={knownWorkspaces}
+			onCommitCreateWorkspace={handleCommitCreateWorkspace}
+		>
+			{admin}
+		</LiveSwitchboardShell>
+	);
+}
+
 function SignInPageContent({ state }: { readonly state: SignInIslandState }): ReactElement {
 	switch (state.kind) {
 		case 'sign-in':
@@ -285,22 +377,8 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 					/>
 				</CeremonyFrame>
 			);
-		case 'organization-admin': {
-			const admin = (
-				<OrganizationAdmin
-					organizationId={state.organizationId}
-					organizationName={state.organizationName}
-					operationId={state.operationId}
-					showPeopleLink={state.showPeopleLink}
-					ports={organizationAdminPorts}
-				/>
-			);
-			return state.navigation === undefined ? (
-				<CeremonyFrame wide>{admin}</CeremonyFrame>
-			) : (
-				<LiveSwitchboardShell navigation={state.navigation}>{admin}</LiveSwitchboardShell>
-			);
-		}
+		case 'organization-admin':
+			return <OrganizationAdminShellRoute state={state} />;
 		case 'signed-in-navigation': {
 			const active = state.navigation.activeOrganization;
 			return (

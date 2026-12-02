@@ -46,17 +46,25 @@ afterEach(() => {
 describe('Switchboard auth-ui schemas and catalog', () => {
 	it('generates a prompt-cacheable @json-render catalog under Zod v4 jitless', () => {
 		const prompt = switchboardCatalog.prompt();
-		expect(prompt).toContain('EditableWorkspaceProposal');
+		expect(prompt).toContain('EditableProposalCard');
 		expect(prompt).toContain('ClarifyChoices');
-		expect(prompt).toContain('proposal.submitWorkspace');
+		expect(prompt).toContain('DataTable');
+		expect(prompt).toContain('ApprovalSummaryList');
+		expect(prompt).toContain('proposal.submit');
 	});
 
-	it('validates only the closed 3-kind EditableProposal union', () => {
+	it('validates only the closed DEL-UI-3 2-kind EditableProposal union', () => {
 		expect(
 			ProposalPayloadSchema.safeParse({
 				proposalKind: 'createWorkspace',
 				name: 'staging',
 				description: 'Staging runs',
+			}).success,
+		).toBe(true);
+		expect(
+			ProposalPayloadSchema.safeParse({
+				proposalKind: 'removePasskey',
+				passkeyId: 'pk-1',
 			}).success,
 		).toBe(true);
 		expect(
@@ -199,7 +207,7 @@ describe('E2 validateSwitchboardSpec pre-mount gate', () => {
 				elements: {
 					stack: {
 						type: 'SectionStack',
-						props: { badgeLabel: 'B', badgeTone: 'accent', title: 'T' },
+						props: { title: 'T' },
 						on: { close: { action: 'system.deleteEverything' } },
 					},
 				},
@@ -212,7 +220,7 @@ describe('E2 validateSwitchboardSpec pre-mount gate', () => {
 				elements: {
 					stack: {
 						type: 'SectionStack',
-						props: { badgeLabel: 'B', badgeTone: 'accent', title: 'T' },
+						props: { title: 'T' },
 						on: { close: { action: 'navigation.open', params: { destination: 'billing' } } },
 					},
 				},
@@ -225,7 +233,7 @@ describe('E2 validateSwitchboardSpec pre-mount gate', () => {
 				elements: {
 					stack: {
 						type: 'SectionStack',
-						props: { badgeLabel: 'B', badgeTone: 'accent', title: 'T' },
+						props: { title: 'T' },
 						watch: { '/anything': { action: 'system.exfiltrate' } },
 					},
 				},
@@ -778,7 +786,7 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 describe('SwitchboardRequestBar composed-spec mounting (E2)', () => {
 	function renderRequestBar(
 		activeSpec: Spec,
-		overrides: Partial<Pick<SwitchboardRequestBarProps, 'onOpenDestination'>> = {},
+		overrides: Partial<Pick<SwitchboardRequestBarProps, 'onOpenDestination' | 'onSpecChange'>> = {},
 	): ReturnType<typeof render> {
 		return render(
 			createElement(SwitchboardRequestBar, {
@@ -800,7 +808,7 @@ describe('SwitchboardRequestBar composed-spec mounting (E2)', () => {
 			elements: {
 				stack: {
 					type: 'SectionStack',
-					props: { badgeLabel: 'Machines', badgeTone: 'accent', title: 'Machine map' },
+					props: { title: 'Security settings' },
 					children: [],
 					on: { close: closeBinding },
 				},
@@ -828,36 +836,45 @@ describe('SwitchboardRequestBar composed-spec mounting (E2)', () => {
 		renderRequestBar(buildSectionStackSpec({ action: 'system.deleteEverything' }));
 
 		expect(screen.getByText('Switchboard could not show this response')).toBeTruthy();
-		expect(screen.queryByText('Machine map')).toBeNull();
+		expect(screen.queryByText('Security settings')).toBeNull();
 	});
 
-	it('dispatches an on-bound navigation.open action to the latest onOpenDestination with its destination', async () => {
-		const firstOnOpenDestination = vi.fn();
-		const latestOnOpenDestination = vi.fn();
+	it('dispatches an on-bound composer.clear action to the latest onSpecChange callback after rerender and rejects non-clear close bindings', async () => {
+		renderRequestBar(
+			buildSectionStackSpec({
+				action: 'navigation.open',
+				params: { destination: 'security' },
+			}),
+		);
+		expect(screen.getByText('Switchboard could not show this response')).toBeTruthy();
+		cleanup();
+
+		const firstOnSpecChange = vi.fn();
+		const latestOnSpecChange = vi.fn();
 		const spec = buildSectionStackSpec({
-			action: 'navigation.open',
-			params: { destination: 'machines' },
+			action: 'composer.clear',
+			params: {},
 		});
-		const { rerender } = renderRequestBar(spec, { onOpenDestination: firstOnOpenDestination });
-		expect(screen.getByText('Machine map')).toBeTruthy();
+		const { rerender } = renderRequestBar(spec, { onSpecChange: firstOnSpecChange });
+		expect(screen.getByText('Security settings')).toBeTruthy();
 
 		rerender(
 			createElement(SwitchboardRequestBar, {
 				organizationName: 'staging',
 				pendingApprovalCount: 0,
 				activeSpec: spec,
-				onSpecChange: vi.fn(),
+				onSpecChange: latestOnSpecChange,
 				onClarify: vi.fn(),
 				onDiscardProposal: vi.fn(),
 				onSubmitWorkspace: vi.fn(),
-				onOpenDestination: latestOnOpenDestination,
+				onOpenDestination: vi.fn(),
 			}),
 		);
 		await act(async () => {
 			fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 		});
 
-		expect(latestOnOpenDestination).toHaveBeenCalledWith('machines');
-		expect(firstOnOpenDestination).not.toHaveBeenCalled();
+		expect(latestOnSpecChange).toHaveBeenCalledWith(null);
+		expect(firstOnSpecChange).not.toHaveBeenCalled();
 	});
 });

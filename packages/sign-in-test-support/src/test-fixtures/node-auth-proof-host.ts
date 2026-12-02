@@ -14,6 +14,7 @@ import {
 import {
 	createSignInHttpHandler,
 	createSignInManagementBinding,
+	type ComposerProxyTarget,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import {
@@ -123,6 +124,7 @@ export async function startNodeAuthProofHost(props: {
 	readonly siteVerifyURL?: string;
 	readonly clientAddress?: NodeSignInSettings['clientAddress'];
 	readonly capabilityRecording?: NodeCapabilityRecordingOption;
+	readonly composerProxy?: ComposerProxyTarget;
 }): Promise<NodeAuthProofHost> {
 	const passkeyReleaseFailure = createPasskeyReleaseFailure();
 	let failNextPasskeyUserRead = false;
@@ -577,7 +579,10 @@ export async function startNodeAuthProofHost(props: {
 				}),
 				{ deferAfterResponse },
 			)(request);
-		return createSignInHttpHandler(configuration, { deferAfterResponse })(request);
+		return createSignInHttpHandler(configuration, {
+			deferAfterResponse,
+			...(props.composerProxy === undefined ? {} : { composerProxy: props.composerProxy }),
+		})(request);
 	}
 	// Mirrors the production host: after-response drain hints are owned and awaited on close.
 	const deferredWork = createDeferredWorkTracker();
