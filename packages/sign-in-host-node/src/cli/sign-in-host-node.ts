@@ -1,0 +1,115 @@
+#!/usr/bin/env node
+import process from 'node:process';
+import { PassThrough } from 'node:stream';
+import { parseArgs } from 'node:util';
+
+import { z } from 'zod';
+
+import {
+	loadSignInSettings,
+	signInIssuePaths,
+	type SignInDiagnosticPaths,
+} from '#sign-in-host-node/cli/load-sign-in-settings';
+import {
+	nodeSignInSettingsSchema,
+	startNodeSignInHost,
+	type NodeSignInHost,
+} from '#sign-in-host-node/sign-in-node-host';
+
+function writeFailure(error: string, paths: SignInDiagnosticPaths, exitCode: 1 | 2): void {
+	process.stderr.write(`${JSON.stringify({ error, paths })}\n`, (): never =>
+		process.exit(exitCode),
+	);
+}
+
+function parseConfigPath(args: readonly string[]): string | undefined {
+	const [command, ...options] = args;
+	if (command !== 'serve') return undefined;
+	try {
+		const parsed = parseArgs({
+			args: options,
+			options: { config: { type: 'string' } },
+			tokens: true,
+		});
+		return parsed.tokens.length === 1 && parsed.values.config !== ''
+			? parsed.values.config
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function rejectedSettingsPaths(settings: unknown): SignInDiagnosticPaths {
+	try {
+		const parsed = nodeSignInSettingsSchema.safeParse(settings);
+		return parsed.success ? [] : signInIssuePaths(parsed.error);
+	} catch (error) {
+		return error instanceof z.ZodError ? signInIssuePaths(error) : [];
+	}
+}
+
+async function runSignInHost(args: readonly string[]): Promise<void> {
+	const configPath = parseConfigPath(args);
+	if (configPath === undefined) return writeFailure('invalid-arguments', [], 2);
+
+	let host: NodeSignInHost | undefined;
+	let stopping = false;
+	// Keep startup logs private until a listener exists. A failed start emits just its diagnostic.
+	const startupOutput = new PassThrough();
+	function removeSignalHandlers(): void {
+		process.off('SIGTERM', onSignal);
+		process.off('SIGINT', onSignal);
+	}
+	async function closeHost(startedHost: NodeSignInHost): Promise<void> {
+		try {
+			await startedHost.close();
+			await new Promise<void>((resolve) => {
+				process.stdout.write('', (): void => resolve());
+			});
+			await new Promise<void>((resolve) => {
+				process.stderr.write('', (): void => resolve());
+			});
+			process.exit(0);
+		} catch {
+			writeFailure('listener-error', [], 1);
+		} finally {
+			removeSignalHandlers();
+		}
+	}
+	function onSignal(): void {
+		if (stopping) process.exit(1);
+		stopping = true;
+		if (host !== undefined) void closeHost(host);
+	}
+	process.on('SIGTERM', onSignal);
+	process.on('SIGINT', onSignal);
+	try {
+		const loaded = await loadSignInSettings(configPath);
+		if (loaded.kind === 'refused') return writeFailure(loaded.error, loaded.paths, 2);
+		const started = await startNodeSignInHost({ settings: loaded.settings, output: startupOutput });
+		if (started.kind === 'unavailable') {
+			const reason = started.reason;
+			if (reason === 'database-error' || reason === 'listener-error')
+				return writeFailure(reason, [], 1);
+			const paths =
+				reason === 'invalid-configuration' ? rejectedSettingsPaths(loaded.settings) : [];
+			return writeFailure(reason, paths, 2);
+		}
+		host = started.host;
+		startupOutput.pipe(process.stderr, { end: false });
+		if (stopping) return await closeHost(host);
+		const socketPath = String(loaded.centralSocketPath)
+			.replaceAll('\r', '\\r')
+			.replaceAll('\n', '\\n');
+		process.stdout.write(
+			`sign-in listening: ${host.address.origin} (central socket ${socketPath})\n`,
+		);
+	} finally {
+		if (host === undefined) {
+			startupOutput.destroy();
+			removeSignalHandlers();
+		}
+	}
+}
+
+void runSignInHost(process.argv.slice(2)).catch((): void => writeFailure('listener-error', [], 1));

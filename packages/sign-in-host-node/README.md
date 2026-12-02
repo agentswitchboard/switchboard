@@ -2,6 +2,49 @@
 
 Runs the existing sign-in core and Better Auth boundary on Node 24 with an HTTP listener and a `better-sqlite3` file. The host applies the core's checked-in Drizzle migrations before serving. Each store read opens a fresh Drizzle view; fixed statement groups run in an immediate SQLite transaction.
 
+## Run the Tokio pair on one Mac
+
+Run the Node host and Central under the same macOS login. Tailscale Serve terminates TLS for both loopback listeners. People get a link token from Sign-in and dial Central directly.
+
+```text
+Browser / owner CLI ── HTTPS :443 ── Tailscale Serve ──► Sign-in :9200
+Browser / owner CLI ── WSS :8443 ──── Tailscale Serve ──► Central :9300 (/ws/web or /ws/cli)
+Router ─────────────── HTTPS/WSS :8443 ─ Tailscale Serve ► Central :9300 (/link)
+Sign-in ────────────── private Unix socket ────────────► Central <root>/signin.sock
+Central ────────────── loopback HTTP ──────────────────► Sign-in :9200 (/api/auth/jwks)
+```
+
+Copy the [Sign-in settings](examples/sign-in-host-node.jsonc), [secrets example](examples/sign-in-host-node.secrets.example.json), and [Central settings](examples/central-serve.jsonc). Replace the sample hostnames, IDs, client values, and absolute paths. Keep the filled secrets JSON outside the repository, owned by the service user, with mode `0600`. Create Central's state directory under that same user with mode `0700`. Use a short path that fits macOS's Unix socket address limit. Sign-in checks the directory before opening its database. Central can create the socket after Sign-in starts.
+
+| Sign-in setting | Central `signIn` setting | Value on one Mac |
+| --- | --- | --- |
+| `configuration.issuer` | `issuer`, `allowedWebOrigin` | `https://<machine>.<tailnet>.ts.net` |
+| `configuration.centralPublicOrigin` | `publicOrigin` | `https://<machine>.<tailnet>.ts.net:8443` |
+| `configuration.centralWebSocketOrigin` | | `wss://<machine>.<tailnet>.ts.net:8443` |
+| `configuration.centralIdentityAudience`, `configuration.centralAdminAudience` | `audience`, `adminAudience` | Distinct values, matched exactly across the pair |
+| `configuration.centralWebLinkAudience`, `configuration.centralCliLinkAudience` | `webLinkAudience`, `cliLinkAudience` | Distinct values, matched exactly across the pair |
+| `configuration.machineLogin.machineAudience` | `machineAudience` | Match exactly |
+| `configuration.machineLogin.linkUrlTemplate` | | `<publicOrigin>/v1/organizations/{organization_id}/link` |
+| | `jwksUrl` | `http://127.0.0.1:9200/api/auth/jwks` |
+| `centralSocketPath` | Top-level `root` | `<root>/signin.sock` |
+
+Set the Google and GitHub OAuth redirect URIs to `https://<machine>.<tailnet>.ts.net/api/auth/callback/google` and `https://<machine>.<tailnet>.ts.net/api/auth/callback/github`. Configure a deployed Turnstile widget for the same hostname and place its secret in the private file.
+
+The first start pins the issuer hostname in `stateDirectory/passkey-relying-party-id`. Reuse the same machine and tailnet name on later starts. Delete the pin file only when deliberately changing the hostname and re-registering passkeys. Every passkey registered under the previous RP ID will be stranded.
+
+Start the services with `codex-router central serve --config /absolute/path/to/central-serve.jsonc` and `sign-in-host-node serve --config /absolute/path/to/sign-in-host-node.jsonc`. The Sign-in runner reports the bound address on stdout. Startup failures return one JSON diagnostic to stderr with an error kind and field paths. Configuration refusals exit `2`. Database and listener failures exit `1`. `SIGTERM` or `SIGINT` closes the host and exits `0` after a clean shutdown.
+
+For supervision, use the two [LaunchAgent templates](examples/launchd/) as the same login user. Replace the binary, config and log paths with absolute paths, create both log directories under `~/Library/Logs/`, and install the templates under that user's `~/Library/LaunchAgents/`. Keep credentials in the secrets file.
+
+Publish the loopback listeners to the tailnet:
+
+```sh
+tailscale serve --bg --https=443 http://127.0.0.1:9200
+tailscale serve --bg --https=8443 http://127.0.0.1:9300
+```
+
+Configure Sign-in with `clientAddress: { kind: 'trusted-proxy', peers: ['127.0.0.1', '::1'], header: 'x-forwarded-for' }`. Tailscale Serve sets `X-Forwarded-For` to the tailnet source address. Keep the listener on loopback, with local access limited to the users and processes you trust to supply that header. [Tailscale Serve source](https://github.com/tailscale/tailscale/blob/main/ipn/ipnlocal/serve.go#L1172-L1180)
+
 `startNodeSignInHost({ settings })` validates the settings and returns `started` with the listener address, internal management capability and `close()`, or an `unavailable` result. Settings require `centralSocketPath`, an absolute path to central’s Unix socket in the deployment-owned private directory (0700). The link opens no TCP connection; a logical request URL never chooses its destination. Central must be running on the same machine.
 
 The listener serves no WebSocket. It upgrades no request, so a request that asks to upgrade reaches the shared handler as an ordinary request and gets its HTTP answer. A person's browser or owner CLI posts to `/api/fleet/organizations/{organization}/ws/web-token` or `/ws/cli-token`; the handler runs the organization's Fleet-call guard over central's socket and answers a 60-second person-link token with central's own `/ws/web` or `/ws/cli` URL, which the client dials directly.
