@@ -126,6 +126,8 @@ function approvalFixture(decision: DeviceLoginDecision): {
 	);
 	const login: MachineLoginProviderProps = {
 		configuration: machineLogin,
+		issuer,
+		secret: 'test-only-machine-decision-secret-'.repeat(3),
 		decisions: {
 			decideDeviceLogin,
 			decideMachineToken: async () => ({ kind: 'unavailable', reason: 'unavailable' }),

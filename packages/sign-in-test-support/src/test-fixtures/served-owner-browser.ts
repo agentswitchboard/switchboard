@@ -237,16 +237,13 @@ export function createServedOwnerBrowser(props: {
 		});
 		observer.observe(document.body, { childList: true, subtree: true, characterData: true });
 
-		async function drainRequests(): Promise<void> {
-			let settled = 0;
-			while (settled < requests.length) {
-				const batch = requests.slice(settled);
-				settled = requests.length;
-				// oxlint-disable-next-line no-await-in-loop
-				await Promise.allSettled(batch);
-				// oxlint-disable-next-line no-await-in-loop
-				await mounted.flush();
-			}
+		async function drainRequests(settled = 0): Promise<void> {
+			if (settled >= requests.length) return;
+			const batch = requests.slice(settled);
+			const nextSettled = requests.length;
+			await Promise.allSettled(batch);
+			await mounted.flush();
+			await drainRequests(nextSettled);
 		}
 
 		async function assertNoPrematureAction(): Promise<void> {

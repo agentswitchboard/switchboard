@@ -5,6 +5,10 @@ import {
 	machineEnrollmentMetadataSchema,
 	parseMachineEnrollmentMetadata,
 } from '#sign-in-core/machine-login/machine-login-contracts';
+import {
+	MACHINE_ACCESS_TOKEN_TTL_SECONDS,
+	MACHINE_REFRESH_TOKEN_TTL_SECONDS,
+} from '#sign-in-core/machine-login/machine-token-policy';
 import type { SignInDatabaseFactory } from '#sign-in-core/storage/models/sign-in-database';
 import {
 	oauthClient,
@@ -138,8 +142,8 @@ export async function createMachineEnrollmentClient(
 			id: props.ids.nextId(),
 			identifier: props.machineAudience,
 			name: 'Fleet machine connection',
-			accessTokenTtl: 3600,
-			refreshTokenTtl: 2_592_000,
+			accessTokenTtl: MACHINE_ACCESS_TOKEN_TTL_SECONDS,
+			refreshTokenTtl: MACHINE_REFRESH_TOKEN_TTL_SECONDS,
 			allowedScopes: JSON.stringify(['offline_access']),
 			createdAt,
 			updatedAt: createdAt,

@@ -24,7 +24,9 @@ import {
 export interface MachineLoginProviderProps {
 	readonly configuration: MachineLoginConfiguration;
 	readonly decisions: MachineLoginDecisions;
-	readonly platform: Pick<SignInPlatform, 'clock' | 'ids'>;
+	readonly platform: Pick<SignInPlatform, 'clock' | 'ids' | 'crypto' | 'runAtomically'>;
+	readonly issuer: string;
+	readonly secret: string;
 	readonly openDatabase: SignInDatabaseFactory;
 	readonly store: SignInStore;
 	readonly requestState: ProviderRequestState;

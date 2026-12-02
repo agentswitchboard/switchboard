@@ -1,4 +1,4 @@
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import {
@@ -11,22 +11,77 @@ import {
 	ChevronDownIcon,
 	ClockIcon,
 	FolderIcon,
+	HashIcon,
 	ShieldAlertIcon,
 	TerminalIcon,
 	ZapIcon,
 } from 'lucide-react';
 import type { ReactElement } from 'react';
 
-import { ApprovalOriginBadges, OptionLifetimeWarningBadge } from './approval-request-badges';
+import {
+	ApprovalOriginBadges,
+	OptionLifetimeBadge,
+	OptionLifetimeWarningBadge,
+} from './approval-request-badges';
 import {
 	formatOptionLifetime,
+	isTerminalApprovalStatus,
 	type ApprovalRequestRecord,
+	type ApprovalRequestStatus,
 	type OptionEffect,
 	type UnprovenCallDecision,
 } from './approval-schema';
 
 type ProviderApprovalRecord = Extract<ApprovalRequestRecord, { readonly kind: 'providerApproval' }>;
 type UnprovenCallRecord = Extract<ApprovalRequestRecord, { readonly kind: 'unprovenCall' }>;
+
+function assertNever(value: never): never {
+	throw new Error(`Unhandled approval status: ${JSON.stringify(value)}`);
+}
+
+function formatApprovalStatusVariant(
+	status: ApprovalRequestStatus,
+): NonNullable<BadgeProps['variant']> {
+	switch (status) {
+		case 'waiting':
+			return 'warning';
+		case 'decided':
+			return 'positive';
+		case 'denied':
+		case 'declined':
+		case 'aborted':
+			return 'destructive';
+		case 'expired':
+		case 'timedOut':
+		case 'cancelled':
+			return 'neutral';
+		default:
+			return assertNever(status);
+	}
+}
+
+function formatProviderApprovalStatusLabel(status: ApprovalRequestStatus): string {
+	switch (status) {
+		case 'waiting':
+			return 'Tool Approval';
+		case 'decided':
+			return 'Allowed';
+		case 'denied':
+			return 'Denied';
+		case 'declined':
+			return 'Declined';
+		case 'aborted':
+			return 'Aborted';
+		case 'expired':
+			return 'Expired';
+		case 'timedOut':
+			return 'Timed out';
+		case 'cancelled':
+			return 'Cancelled';
+		default:
+			return assertNever(status);
+	}
+}
 
 export interface ProviderApprovalCardProps {
 	readonly request: ProviderApprovalRecord;
@@ -35,20 +90,9 @@ export interface ProviderApprovalCardProps {
 
 export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactElement {
 	const { request } = props;
-	const statusVariant =
-		request.status === 'waiting'
-			? 'warning'
-			: request.status === 'decided'
-				? 'positive'
-				: 'destructive';
-	const statusText =
-		request.status === 'waiting'
-			? 'Tool Approval'
-			: request.status === 'decided'
-				? 'Allowed'
-				: request.status === 'aborted'
-					? 'Aborted'
-					: 'Declined';
+	const isTerminal = isTerminalApprovalStatus(request.status);
+	const statusVariant = formatApprovalStatusVariant(request.status);
+	const statusText = formatProviderApprovalStatusLabel(request.status);
 
 	const allowOptions = request.offer.options.filter((option) => option.effect === 'allow');
 	const primaryAllow =
@@ -62,16 +106,31 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 	const declineOption = request.offer.options.find((option) => option.effect === 'decline');
 	const abortOption = request.offer.options.find((option) => option.effect === 'abort');
 
+	const handleSelect = (optionId: number, effect: OptionEffect): void => {
+		if (isTerminal) return;
+		props.onSelectOption(request.requestId, optionId, effect);
+	};
+
 	return (
-		<Card emphasis="strong" padding="md">
+		<Card
+			emphasis="strong"
+			padding="md"
+			data-sb-approval-card={request.requestId}
+			data-sb-approval-kind="providerApproval"
+			data-sb-approval-status={request.status}
+		>
 			<div className="flex flex-col gap-3.5">
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<div className="flex flex-wrap items-center gap-1.5">
 						<Badge variant={statusVariant}>
-							<ShieldAlertIcon className="size-3.5" />
+							<ShieldAlertIcon className="size-3.5" aria-hidden="true" />
 							<span>{statusText}</span>
 						</Badge>
-						<ApprovalOriginBadges workspace={request.workspace} machineId={request.machineId} />
+						<ApprovalOriginBadges
+							workspace={request.workspace}
+							originKind={request.originKind}
+							machineId={request.machineId}
+						/>
 					</div>
 					<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
 				</div>
@@ -89,13 +148,37 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 					<div className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
 						<div className="flex items-center justify-between gap-4 px-3.5 py-2.5">
 							<span className="flex shrink-0 items-center gap-2 text-faint-foreground">
-								<TerminalIcon className="size-3.5" />
+								<TerminalIcon className="size-3.5" aria-hidden="true" />
 								<span>Command</span>
 							</span>
 							<span className="min-w-0 truncate text-right font-mono text-foreground">
 								{request.offer.subject}
 							</span>
 						</div>
+					</div>
+				) : null}
+
+				{extraAllows.length > 0 ? (
+					<div className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-input/60 px-3 py-2 text-xs">
+						<span className="font-medium text-faint-foreground">Additional allow scopes</span>
+						<div className="flex flex-col gap-1.5">
+							{extraAllows.map((option) => (
+								<div
+									key={option.id}
+									className="flex flex-wrap items-center justify-between gap-2 text-xs"
+								>
+									<span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+										<span className="font-mono text-faint-foreground">#{option.id}</span>
+										<span className="truncate">{formatOptionLifetime(option.lasts).text}</span>
+									</span>
+									<OptionLifetimeWarningBadge lasts={option.lasts} />
+								</div>
+							))}
+						</div>
+					</div>
+				) : primaryAllow !== undefined ? (
+					<div className="flex flex-wrap items-center gap-1.5">
+						<OptionLifetimeBadge lasts={primaryAllow.lasts} />
 					</div>
 				) : null}
 
@@ -106,14 +189,19 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								type="button"
 								size="sm"
 								variant="ghost-destructive"
-								disabled={request.status !== 'waiting'}
+								disabled={isTerminal}
 								onClick={(): void => {
-									props.onSelectOption(request.requestId, abortOption.id, abortOption.effect);
+									handleSelect(abortOption.id, abortOption.effect);
 								}}
 							>
-								{request.chosenOptionId === abortOption.id
-									? `✓ ${abortOption.label}`
-									: abortOption.label}
+								<span aria-hidden="true" className="font-mono text-xs opacity-75">
+									#{abortOption.id}
+								</span>
+								<span>
+									{request.chosenOptionId === abortOption.id
+										? `✓ ${abortOption.label}`
+										: abortOption.label}
+								</span>
 							</Button>
 						) : null}
 					</div>
@@ -124,14 +212,19 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								type="button"
 								size="sm"
 								variant="destructive"
-								disabled={request.status !== 'waiting'}
+								disabled={isTerminal}
 								onClick={(): void => {
-									props.onSelectOption(request.requestId, declineOption.id, declineOption.effect);
+									handleSelect(declineOption.id, declineOption.effect);
 								}}
 							>
-								{request.chosenOptionId === declineOption.id
-									? `✓ ${declineOption.label}`
-									: declineOption.label}
+								<span aria-hidden="true" className="font-mono text-xs opacity-75">
+									#{declineOption.id}
+								</span>
+								<span>
+									{request.chosenOptionId === declineOption.id
+										? `✓ ${declineOption.label}`
+										: declineOption.label}
+								</span>
 							</Button>
 						) : null}
 
@@ -140,12 +233,15 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								type="button"
 								size="sm"
 								variant="secondary"
-								disabled={request.status !== 'waiting'}
+								disabled={isTerminal}
 								onClick={(): void => {
-									props.onSelectOption(request.requestId, timedAllow.id, timedAllow.effect);
+									handleSelect(timedAllow.id, timedAllow.effect);
 								}}
 							>
-								<ClockIcon className="size-3.5 text-muted-foreground" />
+								<ClockIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+								<span aria-hidden="true" className="font-mono text-xs text-faint-foreground">
+									#{timedAllow.id}
+								</span>
 								<span>
 									{request.chosenOptionId === timedAllow.id
 										? `✓ ${timedAllow.label}`
@@ -159,12 +255,15 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 							<div className="inline-flex h-8 items-stretch divide-x divide-positive-border overflow-hidden rounded-md border border-positive-border bg-positive-tint">
 								<button
 									type="button"
-									disabled={request.status !== 'waiting'}
+									disabled={isTerminal}
 									onClick={(): void => {
-										props.onSelectOption(request.requestId, primaryAllow.id, primaryAllow.effect);
+										handleSelect(primaryAllow.id, primaryAllow.effect);
 									}}
 									className="inline-flex cursor-pointer items-center gap-1.5 px-3 text-xs font-semibold text-positive transition-colors outline-none hover:bg-positive/20 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45"
 								>
+									<span aria-hidden="true" className="font-mono text-xs opacity-80">
+										#{primaryAllow.id}
+									</span>
 									<span>
 										{request.chosenOptionId === primaryAllow.id
 											? `✓ ${primaryAllow.label}`
@@ -176,10 +275,10 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 									<DropdownMenu>
 										<DropdownMenuTrigger
 											variant="positive-split"
-											disabled={request.status !== 'waiting'}
+											disabled={isTerminal}
 											aria-label="More allow scopes"
 										>
-											<ChevronDownIcon className="size-3.5" />
+											<ChevronDownIcon className="size-3.5" aria-hidden="true" />
 										</DropdownMenuTrigger>
 										<DropdownMenuContent side="bottom" align="end" width="wide">
 											{extraAllows.map((option) => (
@@ -187,11 +286,19 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 													key={option.id}
 													layout="stacked"
 													onClick={(): void => {
-														props.onSelectOption(request.requestId, option.id, option.effect);
+														handleSelect(option.id, option.effect);
 													}}
 												>
 													<div className="flex w-full items-center justify-between gap-2">
-														<span className="font-medium text-foreground">{option.label}</span>
+														<span className="flex items-center gap-1.5 font-medium text-foreground">
+															<span
+																aria-hidden="true"
+																className="font-mono text-xs text-faint-foreground"
+															>
+																#{option.id}
+															</span>
+															<span>{option.label}</span>
+														</span>
 														<OptionLifetimeWarningBadge lasts={option.lasts} />
 													</div>
 													<span className="text-xs text-faint-foreground">
@@ -217,36 +324,61 @@ export interface UnprovenCallCardProps {
 }
 
 function formatUnprovenCallStatusLabel(request: UnprovenCallRecord): string {
-	if (request.status === 'waiting') {
-		return 'Unproven Call';
+	switch (request.status) {
+		case 'waiting':
+			return 'Unproven Call';
+		case 'decided':
+			if (request.decision === 'abort') return 'Aborted';
+			if (request.decision === 'decline') return 'Declined';
+			return 'Allowed';
+		case 'denied':
+			return 'Denied';
+		case 'declined':
+			return 'Declined';
+		case 'aborted':
+			return 'Aborted';
+		case 'expired':
+			return 'Expired';
+		case 'timedOut':
+			return 'Timed out';
+		case 'cancelled':
+			return 'Cancelled';
+		default:
+			return assertNever(request.status);
 	}
-	if (request.status === 'aborted' || request.decision === 'abort') {
-		return 'Aborted';
-	}
-	return request.decision === 'allow' ? 'Allowed' : 'Declined';
 }
 
 export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 	const { request } = props;
 	const op = request.offer.operation;
-	const isWaiting = request.status === 'waiting';
-	const statusVariant =
-		request.status === 'waiting'
-			? 'warning'
-			: request.status === 'decided'
-				? 'positive'
-				: 'destructive';
+	const isTerminal = isTerminalApprovalStatus(request.status);
+	const statusVariant = formatApprovalStatusVariant(request.status);
+
+	const handleDecide = (decision: UnprovenCallDecision): void => {
+		if (isTerminal) return;
+		props.onDecide(request.requestId, decision);
+	};
 
 	return (
-		<Card emphasis="strong" padding="md">
+		<Card
+			emphasis="strong"
+			padding="md"
+			data-sb-approval-card={request.requestId}
+			data-sb-approval-kind="unprovenCall"
+			data-sb-approval-status={request.status}
+		>
 			<div className="flex flex-col gap-4">
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<div className="flex flex-wrap items-center gap-1.5">
 						<Badge variant={statusVariant}>
-							<ZapIcon className="size-3.5" />
+							<ZapIcon className="size-3.5" aria-hidden="true" />
 							<span>{formatUnprovenCallStatusLabel(request)}</span>
 						</Badge>
-						<ApprovalOriginBadges workspace={request.workspace} machineId={request.machineId} />
+						<ApprovalOriginBadges
+							workspace={request.workspace}
+							originKind={request.originKind}
+							machineId={request.machineId}
+						/>
 					</div>
 					<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
 				</div>
@@ -264,7 +396,7 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 					<div className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
 						<div className="flex items-center justify-between gap-4 px-3.5 py-2.5">
 							<span className="flex shrink-0 items-center gap-2 text-faint-foreground">
-								<FolderIcon className="size-3.5" />
+								<FolderIcon className="size-3.5" aria-hidden="true" />
 								<span>Folder</span>
 							</span>
 							<span className="min-w-0 truncate text-right font-mono text-foreground">
@@ -276,18 +408,30 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 							<span className="font-mono text-foreground">{op.mode}</span>
 						</div>
 					</div>
-				) : null}
+				) : (
+					<div className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
+						<div className="flex items-center justify-between gap-4 px-3.5 py-2.5">
+							<span className="flex shrink-0 items-center gap-2 text-faint-foreground">
+								<HashIcon className="size-3.5" aria-hidden="true" />
+								<span>Session</span>
+							</span>
+							<span className="min-w-0 truncate text-right font-mono text-foreground">
+								{op.sessionId}
+							</span>
+						</div>
+					</div>
+				)}
 
-				<div className="flex items-center justify-between gap-2">
+				<div className="flex flex-wrap items-center justify-between gap-2">
 					<span className="text-xs text-faint-foreground">This request only</span>
-					<div className="flex items-center gap-2">
+					<div className="flex flex-wrap items-center gap-2">
 						<Button
 							type="button"
 							size="sm"
 							variant="ghost-destructive"
-							disabled={!isWaiting}
+							disabled={isTerminal}
 							onClick={(): void => {
-								props.onDecide(request.requestId, 'abort');
+								handleDecide('abort');
 							}}
 						>
 							Abort
@@ -296,9 +440,9 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 							type="button"
 							size="sm"
 							variant="destructive"
-							disabled={!isWaiting}
+							disabled={isTerminal}
 							onClick={(): void => {
-								props.onDecide(request.requestId, 'decline');
+								handleDecide('decline');
 							}}
 						>
 							Decline
@@ -307,9 +451,9 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 							type="button"
 							size="sm"
 							variant="positive"
-							disabled={!isWaiting}
+							disabled={isTerminal}
 							onClick={(): void => {
-								props.onDecide(request.requestId, 'allow');
+								handleDecide('allow');
 							}}
 						>
 							Allow

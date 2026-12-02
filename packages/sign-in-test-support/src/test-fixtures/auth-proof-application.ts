@@ -32,6 +32,7 @@ import type { DatabaseReadHold } from '#sign-in-test-support/test-fixtures/datab
 import { handleFleetAdminClientProof } from '#sign-in-test-support/test-fixtures/fleet-admin-client-proof';
 import { readFleetSnapshotProbe } from '#sign-in-test-support/test-fixtures/fleet-snapshot-proof';
 import { handleIntrospectionClientFixture } from '#sign-in-test-support/test-fixtures/introspection-client-fixture';
+import { readMachineRefreshSigningProbe } from '#sign-in-test-support/test-fixtures/machine-refresh-signing-clock';
 import { withNativeSigningObservation } from '#sign-in-test-support/test-fixtures/native-signature-observer';
 import { handleOrganizationKeyChangeProofRequest } from '#sign-in-test-support/test-fixtures/organization-key-change-proof';
 import { readOrganizationReadProbe } from '#sign-in-test-support/test-fixtures/organization-read-proof';
@@ -111,8 +112,22 @@ export async function handleAuthProofRequest(
 			clock: { now: readControlledWorkerTime, advance: setControlledWorkerTime },
 		};
 	const url = new URL(request.url);
+	const invokeProduction = (): Promise<Response> =>
+		productionSignInWorker.fetch(
+			request,
+			{
+				...bindings,
+				DB: recordingD1Database(bindings.DB, hold),
+			},
+			context,
+		);
 	if (url.pathname === '/api/auth/oauth2/token' && request.method === 'POST') {
 		const body = new URLSearchParams(await request.clone().text());
+		const refresh = readMachineRefreshSigningProbe(request, body);
+		if (refresh !== null)
+			return withNativeSigningObservation(refresh.clientId, invokeProduction, () => {
+				setControlledWorkerTime(readControlledWorkerTime() + refresh.milliseconds);
+			});
 		if (body.get('grant_type') === 'client_credentials') {
 			let clientId = body.get('client_id');
 			if (clientId === null) {
@@ -161,15 +176,6 @@ export async function handleAuthProofRequest(
 			),
 			{ deferAfterResponse: (work: Promise<unknown>): void => context.waitUntil(work) },
 		)(new Request(request, { headers: workerClientAddressHeaders(request.headers) }));
-	const invokeProduction = (): Promise<Response> =>
-		productionSignInWorker.fetch(
-			request,
-			{
-				...bindings,
-				DB: recordingD1Database(bindings.DB, hold),
-			},
-			context,
-		);
 	return hold.kind === 'token'
 		? withNativeSigningObservation(hold.clientId, invokeProduction)
 		: invokeProduction();

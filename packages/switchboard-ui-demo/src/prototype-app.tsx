@@ -88,6 +88,20 @@ export function SwitchboardPrototypeApp(): ReactElement {
 		toast.success(`Workspace "${cleanName}" created`);
 	};
 
+	const setQuestionStatus = (
+		requestId: string,
+		status: 'decided' | 'declined' | 'aborted',
+		message: string,
+	): void => {
+		setState((prev) => ({
+			...prev,
+			approvalRequests: prev.approvalRequests.map((req) =>
+				req.requestId === requestId && req.kind === 'providerQuestion' ? { ...req, status } : req,
+			),
+		}));
+		toast.success(message);
+	};
+
 	const requestRevokeMachine = (machine: MachineFixture): void => {
 		setInspectedMachineId(null);
 		setConfirmDialog({
@@ -260,6 +274,19 @@ export function SwitchboardPrototypeApp(): ReactElement {
 											? 'Turn aborted'
 											: 'Request declined',
 								);
+							}}
+							onSubmitQuestion={(requestId, values): void => {
+								setQuestionStatus(
+									requestId,
+									'decided',
+									`Submitted question response (${String(Object.keys(values).length)} fields)`,
+								);
+							}}
+							onDeclineQuestion={(requestId): void => {
+								setQuestionStatus(requestId, 'declined', 'Question declined');
+							}}
+							onAbortQuestion={(requestId): void => {
+								setQuestionStatus(requestId, 'aborted', 'Question aborted');
 							}}
 							onDecideUnprovenCall={(requestId, decision): void => {
 								setState((prev) => ({

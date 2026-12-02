@@ -106,32 +106,42 @@ export type CallOffer = z.infer<typeof callOfferSchema>;
 export const approvalRequestStatusSchema = z.enum([
 	'waiting',
 	'decided',
+	'denied',
 	'declined',
 	'aborted',
+	'expired',
 	'timedOut',
+	'cancelled',
 ]);
 export type ApprovalRequestStatus = z.infer<typeof approvalRequestStatusSchema>;
 
+export function isTerminalApprovalStatus(status: ApprovalRequestStatus): boolean {
+	return status !== 'waiting';
+}
+
 /**
- * Who raised the request (approvals/R45). A machine session always names its machine; a
- * Switchboard bot may act without one, so only that origin allows `machineId: null`. Records
- * that omit `originKind` are machine sessions.
+ * Canonical M2 approval provenance matching `program-design.html` (R12 / approvals/R45):
+ * `originKind` is required (never implicit); `machine_session` requires a non-null `machineId`,
+ * while `switchboard_bot` allows `machineId: null`.
  */
-export const approvalRequestOriginSchema = z.union([
+export const m2ApprovalProvenanceSchema = z.discriminatedUnion('originKind', [
 	z.object({
-		originKind: z.literal('machine_session').optional(),
+		workspaceId: z.string().min(1),
+		workspace: z.string().min(1),
+		originKind: z.literal('machine_session'),
 		machineId: z.string().min(1),
 	}),
 	z.object({
+		workspaceId: z.string().min(1),
+		workspace: z.string().min(1),
 		originKind: z.literal('switchboard_bot'),
 		machineId: z.string().min(1).nullable(),
 	}),
 ]);
-export type ApprovalRequestOrigin = z.infer<typeof approvalRequestOriginSchema>;
+export type M2ApprovalProvenance = z.infer<typeof m2ApprovalProvenanceSchema>;
 
 const approvalRequestBaseSchema = z.object({
 	requestId: z.string().min(1),
-	workspace: z.string().min(1),
 	expiresLabel: z.string().min(1),
 	status: approvalRequestStatusSchema,
 });
@@ -139,6 +149,37 @@ const approvalRequestBaseSchema = z.object({
 /** Decisions a person can make on an unproven session call (R12 Case 1). */
 export const unprovenCallDecisionSchema = z.enum(['allow', 'decline', 'abort']);
 export type UnprovenCallDecision = z.infer<typeof unprovenCallDecisionSchema>;
+
+/** Typed M2 decision payload dispatched on one-tap clicks (R12 / V12, zero 2FA step-up). */
+export const m2DecideAnswerSchema = z.union([
+	z.strictObject({
+		kind: z.literal('providerApproval'),
+		optionId: z.number().int().positive(),
+		effect: optionEffectSchema,
+	}),
+	z.strictObject({
+		kind: z.literal('providerQuestion'),
+		decision: z.literal('submit'),
+		values: z.record(z.string().min(1), z.string()),
+	}),
+	z.strictObject({
+		kind: z.literal('providerQuestion'),
+		decision: z.enum(['decline', 'abort']),
+	}),
+	z.strictObject({
+		kind: z.literal('unprovenCall'),
+		decision: unprovenCallDecisionSchema,
+	}),
+]);
+export type M2DecideAnswer = z.infer<typeof m2DecideAnswerSchema>;
+
+export const m2DecideCallRequestSchema = z.strictObject({
+	organizationId: z.string().min(1),
+	requestId: z.string().min(1),
+	operationId: z.string().min(1),
+	answer: m2DecideAnswerSchema,
+});
+export type M2DecideCallRequest = z.infer<typeof m2DecideCallRequestSchema>;
 
 const approvalRequestKindSchema = z.discriminatedUnion('kind', [
 	approvalRequestBaseSchema.extend({
@@ -159,7 +200,7 @@ const approvalRequestKindSchema = z.discriminatedUnion('kind', [
 
 export const approvalRequestRecordSchema = z.intersection(
 	approvalRequestKindSchema,
-	approvalRequestOriginSchema,
+	m2ApprovalProvenanceSchema,
 );
 export type ApprovalRequestRecord = z.infer<typeof approvalRequestRecordSchema>;
 
