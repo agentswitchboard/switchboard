@@ -54,6 +54,7 @@ import {
 } from '#sign-in-test-support/test-fixtures/fleet-snapshot-proof';
 import { handleIntrospectionClientFixture } from '#sign-in-test-support/test-fixtures/introspection-client-fixture';
 import { createClockFreeProofJwksFetch } from '#sign-in-test-support/test-fixtures/jwks-fetch-observation';
+import { readMachineRefreshSigningProbe } from '#sign-in-test-support/test-fixtures/machine-refresh-signing-clock';
 import {
 	requireSignedAgentProjection,
 	withNativeSigningObservation,
@@ -545,6 +546,15 @@ export async function startNodeAuthProofHost(props: {
 		if (negative !== null) return negative;
 		if (pathname === '/api/auth/oauth2/token' && request.method === 'POST') {
 			const body = new URLSearchParams(await request.clone().text());
+			const refresh = readMachineRefreshSigningProbe(request, body);
+			if (refresh !== null)
+				return withNativeSigningObservation(
+					refresh.clientId,
+					() => createSignInHttpHandler(configuration, { deferAfterResponse })(request),
+					() => {
+						setControlledTime(milliseconds + refresh.milliseconds);
+					},
+				);
 			let clientId = body.get('client_id');
 			if (clientId === null) {
 				const basic = request.headers.get('authorization')?.match(/^Basic ([^\s]+)$/iu)?.[1];

@@ -54,6 +54,10 @@ import {
 	type MachineLoginDecisions,
 } from '#sign-in-core/machine-login/machine-login-contracts';
 import {
+	MACHINE_ACCESS_TOKEN_TTL_SECONDS,
+	MACHINE_REFRESH_TOKEN_TTL_SECONDS,
+} from '#sign-in-core/machine-login/machine-token-policy';
+import {
 	classifySignInRequest,
 	signInRequestPolicies,
 } from '#sign-in-core/request-limits/request-limit-policy';
@@ -112,6 +116,7 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 	const agents = agentRegistrationPorts(props.store);
 	const workspaces = workspaceResourcePorts(props.store);
 	const machineLogin = props.configuration.machineLogin;
+	const scopeLifetime = `${String(props.configuration.accessTokenSeconds)}s`;
 	// One value for the passkey plugin and the registration boundary that recomputes its verification.
 	const passkeyRelyingParty = {
 		origin: props.configuration.issuer,
@@ -431,16 +436,24 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 				allowDynamicClientRegistration: false,
 				cachedTrustedClients: new Set<string>(),
 				enforcePerClientResources: true,
-				accessTokenExpiresIn: props.configuration.accessTokenSeconds,
+				accessTokenExpiresIn:
+					machineLogin === undefined
+						? props.configuration.accessTokenSeconds
+						: MACHINE_ACCESS_TOKEN_TTL_SECONDS,
 				m2mAccessTokenExpiresIn: props.configuration.accessTokenSeconds,
+				scopeExpirations: {
+					'tool-portal:agent': scopeLifetime,
+					'tool-portal:management': scopeLifetime,
+					'fleet:admin': scopeLifetime,
+				},
 				resources: [
 					...(machineLogin === undefined
 						? []
 						: [
 								{
 									identifier: machineLogin.machineAudience,
-									accessTokenTtl: 3600,
-									refreshTokenTtl: 2_592_000,
+									accessTokenTtl: MACHINE_ACCESS_TOKEN_TTL_SECONDS,
+									refreshTokenTtl: MACHINE_REFRESH_TOKEN_TTL_SECONDS,
 									allowedScopes: ['offline_access'],
 								},
 							]),
@@ -580,6 +593,8 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 						openDatabase: props.openDatabase,
 						store: props.store,
 						platform: props.platform,
+						issuer: props.configuration.issuer,
+						secret: props.secret,
 						requestState: props.requestState,
 						providerOptions: () => provider.options.plugins[3].options,
 					}),
