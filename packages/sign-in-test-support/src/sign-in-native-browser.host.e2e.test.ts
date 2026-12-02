@@ -13,7 +13,13 @@ import {
 } from '#sign-in-test-support/test-fixtures/playwright-browser';
 
 const hosts = ['node', 'cloudflare'] as const;
-const passkeyCases = ['journey', 'no-user-verification', 'cli-login', 'script-failure'] as const;
+const passkeyCases = [
+	'journey',
+	'no-user-verification',
+	'cli-login',
+	'script-failure',
+	'turnstile-off',
+] as const;
 useControlledSignInClock();
 
 it.each(hosts)('F native Better Auth factor and owner pages on %s', async (host): Promise<void> => {

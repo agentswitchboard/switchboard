@@ -135,6 +135,7 @@ test.each([
 	'https://m_.t.ts.net',
 	`https://${'a'.repeat(64)}.t.ts.net`,
 	'https://worker.workers.dev:8443',
+	'https://workers.dev',
 	'https://a.b.c.workers.dev',
 	'https://worker.workers.dev.evil.com',
 	'https://m.t.ts.net.example.com',
@@ -177,15 +178,21 @@ test('the off variant has no site key or siteverify override', () => {
 	).toBe(false);
 });
 
-test('Turnstile off still requires wss for a non-loopback issuer', () => {
+test.each(['https://m.t.ts.net', 'https://worker.workers.dev'])(
+	'Turnstile off still requires wss for %s',
+	(issuer) => {
+		expect(
+			signInConfigurationSchema.safeParse({
+				...turnstileOff,
+				issuer,
+				centralWebSocketOrigin: 'ws://127.0.0.1:9000',
+			}).error?.issues,
+		).toEqual([expect.objectContaining({ path: ['centralWebSocketOrigin'] })]);
+	},
+);
+
+test('Turnstile off accepts ws for a loopback issuer', () => {
 	const centralWebSocketOrigin = 'ws://127.0.0.1:9000';
-	expect(
-		signInConfigurationSchema.safeParse({
-			...turnstileOff,
-			issuer: 'https://m.t.ts.net',
-			centralWebSocketOrigin,
-		}).error?.issues,
-	).toEqual([expect.objectContaining({ path: ['centralWebSocketOrigin'] })]);
 	expect(
 		signInConfigurationSchema.safeParse({
 			...turnstileOff,

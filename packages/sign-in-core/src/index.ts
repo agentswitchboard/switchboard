@@ -1,5 +1,6 @@
 export {
 	isLoopbackListenHost,
+	isStagingHostIssuer,
 	isStagingVerificationIssuer,
 	isStagingVerificationLoopbackIssuer,
 	signInConfigurationSchema,

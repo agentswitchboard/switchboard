@@ -226,6 +226,21 @@ test('owner page renders only the dark-theme social widget before a passkey clic
 	expect(document.body.textContent).toContain('Complete sign-in verification first.');
 });
 
+test('a hand-built configuration cannot render Turnstile off on a non-staging issuer', () => {
+	expect(() =>
+		minimalOwnerPage({
+			crypto: fixedBytesCrypto,
+			ready: false,
+			configuration: {
+				...configuration,
+				issuer: 'https://auth.example.invalid',
+				turnstile: { kind: 'disabled-for-staging' },
+			},
+			resume: null,
+		}),
+	).toThrow('Turnstile can be disabled only on a staging issuer');
+});
+
 test('the staging page projects Turnstile off and starts social sign-in without a widget or token', async () => {
 	const providerUrl = 'https://provider.example.invalid/authorize';
 	const fetch = vi.fn(async (_pathname: string, _init: RequestInit): Promise<Response> =>

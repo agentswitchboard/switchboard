@@ -26,11 +26,10 @@ const configuration = {
 
 const labelAlphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const labelEdge = generators.text({ alphabet: labelAlphabet, minSize: 1, maxSize: 1 });
-const dnsLabel = generators.tuples(
-	labelEdge,
-	generators.text({ alphabet: labelAlphabet + '-', maxSize: 61 }),
-	labelEdge,
-);
+const multiCharacterLabel = generators
+	.tuples(labelEdge, generators.text({ alphabet: labelAlphabet + '-', maxSize: 61 }), labelEdge)
+	.map((parts) => parts.join(''));
+const dnsLabel = generators.oneOf(labelEdge, multiCharacterLabel);
 const settings = { testCases: 200, derandomize: true, database: hegel.Database.disabled };
 
 test('Hegel: configurations generated inside each staging host class parse', () => {
@@ -38,10 +37,10 @@ test('Hegel: configurations generated inside each staging host class parse', () 
 		const host = trial.draw(generators.sampledFrom(['localhost', '127.0.0.1', '[::1]']));
 		const scheme = trial.draw(generators.sampledFrom(['http', 'https']));
 		const port = trial.draw(generators.integers({ minValue: 1, maxValue: 65_535 }));
-		const worker = trial.draw(dnsLabel).join('');
-		const account = trial.draw(dnsLabel).join('');
-		const tailnet = trial.draw(dnsLabel).join('');
-		const machine = trial.draw(dnsLabel).join('');
+		const worker = trial.draw(dnsLabel);
+		const account = trial.draw(dnsLabel);
+		const tailnet = trial.draw(dnsLabel);
+		const machine = trial.draw(dnsLabel);
 		for (const issuer of [
 			`${scheme}://${host}:${port}`,
 			`https://${worker}.workers.dev`,
@@ -64,7 +63,8 @@ test('Hegel: configurations generated outside the staging host classes are refus
 		const suffix = trial.draw(
 			generators.text({ alphabet: 'abcdefghijklmnopqrstuvwxyz', minSize: 1, maxSize: 20 }),
 		);
-		const extraPort = trial.draw(generators.integers({ minValue: 444, maxValue: 65_535 }));
+		const lowPort = trial.draw(generators.integers({ minValue: 1, maxValue: 442 }));
+		const highPort = trial.draw(generators.integers({ minValue: 444, maxValue: 65_535 }));
 		for (const issuer of [
 			`https://${prefix}.example.invalid`,
 			`https://localhost.${prefix}.invalid`,
@@ -78,7 +78,8 @@ test('Hegel: configurations generated outside the staging host classes are refus
 			`https://${prefix}.${suffix}.ts.nët`,
 			`https://${prefix}.wörkers.dev`,
 			`https://${prefix}.${suffix}.ts.net.münchen`,
-			`https://${prefix}.workers.dev:${extraPort}`,
+			`https://${prefix}.workers.dev:${lowPort}`,
+			`https://${prefix}.workers.dev:${highPort}`,
 		]) {
 			const parsed = signInConfigurationSchema.safeParse({ ...configuration, issuer });
 			expect(parsed.error?.issues, issuer).toEqual([

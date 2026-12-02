@@ -1,4 +1,5 @@
 import { ownerPageScript } from '#sign-in-core/better-auth/owner-page-script';
+import { isStagingHostIssuer } from '#sign-in-core/contracts/deployment-configuration';
 import type { PageNonce } from '#sign-in-core/contracts/page-nonce';
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { ownerPageTitle, type OwnerPageProps } from '#sign-in-core/pages/owner-page';
@@ -6,11 +7,14 @@ import { pageDocument } from '#sign-in-core/pages/page-document';
 
 export function renderOwnerPage(props: OwnerPageProps & { readonly nonce: PageNonce }): Response {
 	const { nonce, ...pageProps } = props;
-	const callback = new URL('/owner-ready', props.configuration.issuer);
+	const issuer = new URL(props.configuration.issuer);
+	const turnstile = props.configuration.turnstile;
+	if (turnstile.kind === 'disabled-for-staging' && !isStagingHostIssuer(issuer))
+		throw new Error('Turnstile can be disabled only on a staging issuer');
+	const callback = new URL('/owner-ready', issuer);
 	if (props.resume !== null) callback.searchParams.set('authorize', props.resume);
 	if (props.deviceUserCode !== undefined) callback.searchParams.set('device', props.deviceUserCode);
 	const continueLocation = callback.pathname + callback.search;
-	const turnstile = props.configuration.turnstile;
 	const showTurnstile = !props.ready && turnstile.kind !== 'disabled-for-staging';
 
 	const state: SignInIslandState = !props.ready
