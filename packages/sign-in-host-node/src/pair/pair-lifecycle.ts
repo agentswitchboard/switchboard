@@ -58,14 +58,9 @@ async function preflightStart(
 	]) {
 		if (reservedPorts.has(port)) throw new PairRefusal(`Port ${port} is reserved for the Router.`);
 	}
-	const ports = new Set([
-		...services.map((service) => service.port),
-		...mappings.map(({ port }) => port),
-	]);
 	await Promise.all(
-		[...ports].map(async (port): Promise<void> => {
-			const serviceIndex = services.findIndex((service) => service.port === port);
-			if ((await system.listeners(port)).some((pid) => pid !== launchedPid(jobs[serviceIndex])))
+		services.map(async ({ port }, index): Promise<void> => {
+			if ((await system.listeners(port)).some((pid) => pid !== launchedPid(jobs[index])))
 				throw new PairRefusal(`Local port ${port} already has a different listener.`);
 		}),
 	);

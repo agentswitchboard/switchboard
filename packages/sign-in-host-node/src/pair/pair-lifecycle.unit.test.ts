@@ -179,6 +179,25 @@ it('refuses a foreign HTTPS mapping on either port before starting or mapping ei
 	expect(mutations).toEqual([]);
 });
 
+it('starts both services when an unrelated loopback listener uses the Tailscale HTTPS port', async (): Promise<void> => {
+	const { pair, mutations } = fakeSystem({ foreignPort: 443 });
+	await startBackgroundPair(pair, start);
+	expect(mutations).toEqual([
+		[
+			'bootstrap',
+			'gui/501',
+			'/Users/test/Library/LaunchAgents/dev.switchboard.pair.lab.central.plist',
+		],
+		[
+			'bootstrap',
+			'gui/501',
+			'/Users/test/Library/LaunchAgents/dev.switchboard.pair.lab.signin.plist',
+		],
+		['serve', '--bg', '--https=443', 'http://127.0.0.1:9200'],
+		['serve', '--bg', '--https=8443', 'http://127.0.0.1:9300'],
+	]);
+});
+
 it('refuses a different listener, a reserved port, and a central binary that lacks the command', async (): Promise<void> => {
 	const collision = fakeSystem({ foreignPort: 9300 });
 	await expect(startBackgroundPair(collision.pair, start)).rejects.toThrow(

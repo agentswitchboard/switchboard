@@ -105,6 +105,33 @@ it('rejects unknown keys, duplicate listener ports and invalid machine names', (
 	).toThrow(/machineName/u);
 });
 
+it('keeps a non-default Sign-in HTTPS port and omits the default Central HTTPS port', (): void => {
+	const input = parsePairInput(
+		JSON.stringify({ ...config, ports: { httpsSignIn: 9443, httpsCentral: 443 } }),
+	);
+	const settings = resolvePairSettings({
+		input,
+		home: '/Users/test',
+		nodeBinary: '/bin/node',
+		machineName: 'lab.tailnet.ts.net',
+	});
+	expect(derivePairConfigs(settings, ids)).toMatchObject({
+		central: {
+			signIn: {
+				issuer: 'https://lab.tailnet.ts.net:9443',
+				publicOrigin: 'https://lab.tailnet.ts.net',
+			},
+		},
+		signIn: {
+			configuration: {
+				issuer: 'https://lab.tailnet.ts.net:9443',
+				centralPublicOrigin: 'https://lab.tailnet.ts.net',
+				centralWebSocketOrigin: 'wss://lab.tailnet.ts.net',
+			},
+		},
+	});
+});
+
 it('normalizes a Tailscale DNS name and requires HTTPS certificate domains', (): void => {
 	const self = { DNSName: 'LAB.tailnet.ts.net.' };
 	expect(
