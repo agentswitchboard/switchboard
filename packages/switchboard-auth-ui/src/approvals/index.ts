@@ -5,6 +5,12 @@ export {
 	type UnprovenCallCardProps,
 } from './approval-cards';
 export {
+	ApprovalOriginBadges,
+	OptionLifetimeBadge,
+	OptionLifetimeWarningBadge,
+	type ApprovalOriginBadgesProps,
+} from './approval-request-badges';
+export {
 	ApprovalsHomeView,
 	DeviceApprovedCard,
 	DeviceDecisionMessageCard,
@@ -16,11 +22,14 @@ export {
 } from './device-approval-cards';
 export {
 	approvalOfferSchema,
-	approvalRequestOriginSchema,
 	approvalRequestRecordSchema,
 	approvalRequestStatusSchema,
 	callOfferSchema,
 	formatOptionLifetime,
+	isTerminalApprovalStatus,
+	m2ApprovalProvenanceSchema,
+	m2DecideAnswerSchema,
+	m2DecideCallRequestSchema,
 	offeredOptionSchema,
 	optionEffectSchema,
 	optionLifetimeSchema,
@@ -32,11 +41,13 @@ export {
 	transientOptionStorageSchema,
 	unprovenCallDecisionSchema,
 	type ApprovalOffer,
-	type ApprovalRequestOrigin,
 	type ApprovalRequestRecord,
 	type ApprovalRequestStatus,
 	type CallOffer,
 	type FormattedOptionLifetime,
+	type M2ApprovalProvenance,
+	type M2DecideAnswer,
+	type M2DecideCallRequest,
 	type OfferedOption,
 	type OptionEffect,
 	type OptionLifetime,
@@ -48,6 +59,11 @@ export {
 	type TransientOptionStorage,
 	type UnprovenCallDecision,
 } from './approval-schema';
+export {
+	M2ApprovalsInboxView,
+	type M2ApprovalsInboxViewProps,
+	type M2ApprovalsStatusFilter,
+} from './m2-approvals-inbox-view';
 export {
 	ProviderQuestionCard,
 	type ProviderQuestionAnswers,

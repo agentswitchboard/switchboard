@@ -7,6 +7,6 @@
 		"lib": ["ES2024", "DOM", "DOM.Iterable"],
 		"types": ["node", "../sign-in-host-cloudflare/worker-configuration.gen.d.ts"]
 	},
-	"include": ["src/**/*.ts"],
+	"include": ["src/**/*.ts", "src/**/*.tsx"],
 	"exclude": ["dist"]
 }
