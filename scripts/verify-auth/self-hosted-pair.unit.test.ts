@@ -30,7 +30,6 @@ const topology: ExpectedPairTopology = {
 
 function makeSnapshot(): RouterSnapshot {
 	return {
-		capturedAt: '2026-12-02T15:00:00.000Z',
 		processes: [
 			{
 				pid: 2353,

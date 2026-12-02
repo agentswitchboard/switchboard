@@ -54,7 +54,6 @@ export interface RouterFolderEntry {
 }
 
 export interface RouterSnapshot {
-	readonly capturedAt: string;
 	readonly processes: readonly RouterProcessEntry[];
 	readonly listeners: readonly PortListenerEntry[];
 	readonly folders: readonly RouterFolderEntry[];
@@ -643,7 +642,6 @@ async function captureRouterSnapshot(homeDir: string, pairRoot: string): Promise
 		}),
 	);
 	return {
-		capturedAt: new Date().toISOString(),
 		processes: parseRouterProcesses(psOutput, pairRoot),
 		listeners,
 		folders,
