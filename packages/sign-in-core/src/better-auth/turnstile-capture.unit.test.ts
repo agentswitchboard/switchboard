@@ -13,6 +13,7 @@ interface ControlledHook {
 	readonly entered: PromiseWithResolvers<void>;
 }
 type CaptchaContext = Parameters<ReturnType<typeof nativeCaptchaFactory>['onRequest']>[1];
+type NativeCaptchaPlugin = ReturnType<typeof nativeCaptchaFactory>;
 
 const hookControls = vi.hoisted(() => new Map<string, ControlledHook>());
 const frozenLogTimestamp = '2030-01-01T00:00:00.000Z';
@@ -98,17 +99,47 @@ function controlledRefusal(
 	};
 }
 
-function observedSetup(
-	events: SignInObservation[],
-): ReturnType<typeof createTurnstileProviderOptions> {
-	return createTurnstileProviderOptions({
+function observedSetup(events: SignInObservation[]): {
+	readonly logger: ReturnType<typeof createTurnstileProviderOptions>['logger'];
+	readonly plugins: readonly [NativeCaptchaPlugin, NativeCaptchaPlugin];
+} {
+	const setup = createTurnstileProviderOptions({
 		configuration,
 		secret: { kind: 'configured', secretKey: '1x0000000000000000000000000000000AA' },
 		log(observation: SignInObservation): void {
 			events.push(observation);
 		},
 	});
+	if (setup.plugins.length !== 2) throw new Error('Expected both deployed captcha plugins');
+	return { logger: setup.logger, plugins: setup.plugins };
 }
+
+test('staging Turnstile off keeps native logging silent and installs no captcha plugins', () => {
+	const log = vi.fn();
+	const setup = createTurnstileProviderOptions({
+		configuration: {
+			...configuration,
+			issuer: 'https://m.t.ts.net',
+			turnstile: { kind: 'disabled-for-staging' },
+		},
+		secret: { kind: 'missing' },
+		log,
+	});
+	expect(setup.plugins).toEqual([]);
+	expect(setup.logger.log).toBeTypeOf('function');
+	setup.logger.log?.('error', 'synthetic provider message');
+	expect(log).not.toHaveBeenCalled();
+});
+
+test('the provider refuses a hand-built configuration with Turnstile off on a custom issuer', () => {
+	expect(() =>
+		createTurnstileProviderOptions({
+			configuration: { ...configuration, turnstile: { kind: 'disabled-for-staging' } },
+			secret: { kind: 'missing' },
+			log: vi.fn(),
+		}),
+	).toThrow('Turnstile can be disabled only on a staging issuer');
+});
 
 async function createCaptureContext(
 	setup: ReturnType<typeof createTurnstileProviderOptions>,

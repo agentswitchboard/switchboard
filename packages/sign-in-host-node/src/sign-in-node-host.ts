@@ -63,6 +63,15 @@ export const nodeSignInSettingsSchema = z
 		otlpEndpoint: z.url().optional(),
 	})
 	.superRefine((settings, context): void => {
+		if (
+			settings.configuration.turnstile.kind === 'disabled-for-staging' &&
+			settings.turnstileSecretKey !== undefined
+		)
+			context.addIssue({
+				code: 'custom',
+				path: ['turnstileSecretKey'],
+				message: 'Remove the Turnstile secret when Turnstile is disabled for staging',
+			});
 		// The Node host offers the staging verification entry to this machine only: a loopback
 		// issuer on a loopback bind. A *.workers.dev issuer is a Cloudflare Worker's alone.
 		if (settings.configuration.stagingVerificationEntry?.kind !== 'enabled') return;

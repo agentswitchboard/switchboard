@@ -4,7 +4,6 @@ import { getOAuthProviderApi, oauthProvider } from '@better-auth/oauth-provider'
 import { passkey } from '@better-auth/passkey';
 import { betterAuth, type Auth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
-import type { captcha } from 'better-auth/plugins/captcha';
 import { jwt } from 'better-auth/plugins/jwt';
 import { twoFactor } from 'better-auth/plugins/two-factor';
 
@@ -90,8 +89,7 @@ export interface SignInProviderProps {
 
 export type SignInProviderOptions = BetterAuthOptions & {
 	plugins: [
-		ReturnType<typeof captcha>,
-		ReturnType<typeof captcha>,
+		...ReturnType<typeof createTurnstileProviderOptions>['plugins'],
 		ReturnType<typeof jwt>,
 		ReturnType<typeof oauthProvider>,
 		ReturnType<typeof passkey>,
@@ -154,6 +152,120 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 			return false;
 		return (await persons.readOwnerSession(userId, sessionId)) !== null;
 	}
+	const oauthProviderPlugin = oauthProvider({
+		extensions: [
+			{
+				claims: {
+					accessToken: async (input): Promise<Record<string, unknown>> => {
+						if (
+							machineLogin !== undefined &&
+							parseMachineEnrollmentMetadata(input.metadata) !== null
+						)
+							return {};
+						return personAccessTokenClaims(input, {
+							configuration: props.configuration,
+							store: props.store,
+							clock: props.platform.clock,
+						});
+					},
+				},
+			},
+		],
+		loginPage: '/sign-in',
+		consentPage: '/consent',
+		// Refresh exists only for the fleet CLI client's grants (t15e); the release fence
+		// lets a refresh credential out for no other client or profile.
+		grantTypes: ['authorization_code', 'client_credentials', 'refresh_token'],
+		scopes: ['tool-portal:agent', 'tool-portal:management', 'fleet:admin', 'offline_access'],
+		allowDynamicClientRegistration: false,
+		cachedTrustedClients: new Set<string>(),
+		enforcePerClientResources: true,
+		accessTokenExpiresIn:
+			machineLogin === undefined
+				? props.configuration.accessTokenSeconds
+				: MACHINE_ACCESS_TOKEN_TTL_SECONDS,
+		m2mAccessTokenExpiresIn: props.configuration.accessTokenSeconds,
+		scopeExpirations: {
+			'tool-portal:agent': scopeLifetime,
+			'tool-portal:management': scopeLifetime,
+			'fleet:admin': scopeLifetime,
+		},
+		resources: [
+			...(machineLogin === undefined
+				? []
+				: [
+						{
+							identifier: machineLogin.machineAudience,
+							accessTokenTtl: MACHINE_ACCESS_TOKEN_TTL_SECONDS,
+							refreshTokenTtl: MACHINE_REFRESH_TOKEN_TTL_SECONDS,
+							allowedScopes: ['offline_access'],
+						},
+					]),
+			{
+				identifier: props.configuration.managementAudience,
+				accessTokenTtl: props.configuration.accessTokenSeconds,
+				allowedScopes: ['tool-portal:management'],
+			},
+			// Person-fleet tokens are always key-bound: central verifies the DPoP proof itself.
+			{
+				identifier: props.configuration.centralAdminAudience,
+				accessTokenTtl: props.configuration.accessTokenSeconds,
+				// Better Auth stores a refresh row with the scopes this list admits; without
+				// offline_access a refresh could not rotate (t15e). Central ignores `scope`.
+				allowedScopes: ['fleet:admin', 'offline_access'],
+				dpopBoundAccessTokensRequired: true,
+			},
+		],
+		generateClientId: () => props.generatedClientId ?? props.platform.ids.nextId(),
+		clientPrivileges: async ({ user, session }) => ownerPrivilege(user?.id, session?.id),
+		resourcePrivileges: async ({ user, session }) => ownerPrivilege(user?.id, session?.id),
+		async customAccessTokenClaims({ user, metadata, resources }): Promise<Record<string, unknown>> {
+			if (machineLogin !== undefined && parseMachineEnrollmentMetadata(metadata) !== null)
+				return {};
+			if (user !== undefined && user !== null) {
+				const requestedWorkspaces = await Promise.all(
+					(resources ?? []).map((identifier: string) => workspaces.read(identifier)),
+				);
+				if (requestedWorkspaces.some((resource) => resource !== null))
+					throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
+				if (!(await persons.ensurePersonActive(user.id)))
+					throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
+				return {};
+			}
+			const registration = agentRegistrationMetadataSchema.safeParse(metadata);
+			if (!registration.success || props.tokenClientId === undefined)
+				throw new APIError('BAD_REQUEST', { error: 'invalid_client' });
+			const current = await agents.read(props.tokenClientId);
+			if (
+				current === null ||
+				current.disabled ||
+				!current.registrationComplete ||
+				current.metadata.organizationId !== registration.data.organizationId
+			)
+				throw new APIError('BAD_REQUEST', { error: 'invalid_client' });
+			if (resources?.length !== 1) throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
+			const identifier = resources[0];
+			if (identifier === undefined || !current.resourceIds.includes(identifier))
+				throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
+			const resource = await workspaces.read(identifier);
+			if (
+				resource === null ||
+				!workspaceResourceHasIssuancePolicy(resource) ||
+				resource.metadata.organizationId !== current.metadata.organizationId
+			)
+				throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
+			return {
+				organization_id: current.metadata.organizationId,
+				workspace_id: resource.metadata.workspaceId,
+			};
+		},
+		customTokenResponseFields: ({ metadata }): Record<string, unknown> => {
+			const enrollment = parseMachineEnrollmentMetadata(metadata);
+			return enrollment === null || machineLogin === undefined
+				? {}
+				: { machine_client_id: enrollment.enrollmentId };
+		},
+	});
 	const options: SignInProviderOptions = {
 		rateLimit: {
 			enabled: true,
@@ -280,7 +392,7 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 					if (machineLogin !== undefined && context.path === '/oauth2/revoke')
 						await refuseMachineRevocation({
 							context,
-							provider: getOAuthProviderApi(context, provider.options.plugins[3].options),
+							provider: getOAuthProviderApi(context, oauthProviderPlugin.options),
 							routerClientId: machineLogin.routerClientId,
 							openDatabase: props.openDatabase,
 						});
@@ -408,125 +520,7 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 		plugins: [
 			...turnstile.plugins,
 			jwt(signInJwtOptions(props.configuration)),
-			oauthProvider({
-				extensions: [
-					{
-						claims: {
-							accessToken: async (input): Promise<Record<string, unknown>> => {
-								if (
-									machineLogin !== undefined &&
-									parseMachineEnrollmentMetadata(input.metadata) !== null
-								)
-									return {};
-								return personAccessTokenClaims(input, {
-									configuration: props.configuration,
-									store: props.store,
-									clock: props.platform.clock,
-								});
-							},
-						},
-					},
-				],
-				loginPage: '/sign-in',
-				consentPage: '/consent',
-				// Refresh exists only for the fleet CLI client's grants (t15e); the release fence
-				// lets a refresh credential out for no other client or profile.
-				grantTypes: ['authorization_code', 'client_credentials', 'refresh_token'],
-				scopes: ['tool-portal:agent', 'tool-portal:management', 'fleet:admin', 'offline_access'],
-				allowDynamicClientRegistration: false,
-				cachedTrustedClients: new Set<string>(),
-				enforcePerClientResources: true,
-				accessTokenExpiresIn:
-					machineLogin === undefined
-						? props.configuration.accessTokenSeconds
-						: MACHINE_ACCESS_TOKEN_TTL_SECONDS,
-				m2mAccessTokenExpiresIn: props.configuration.accessTokenSeconds,
-				scopeExpirations: {
-					'tool-portal:agent': scopeLifetime,
-					'tool-portal:management': scopeLifetime,
-					'fleet:admin': scopeLifetime,
-				},
-				resources: [
-					...(machineLogin === undefined
-						? []
-						: [
-								{
-									identifier: machineLogin.machineAudience,
-									accessTokenTtl: MACHINE_ACCESS_TOKEN_TTL_SECONDS,
-									refreshTokenTtl: MACHINE_REFRESH_TOKEN_TTL_SECONDS,
-									allowedScopes: ['offline_access'],
-								},
-							]),
-					{
-						identifier: props.configuration.managementAudience,
-						accessTokenTtl: props.configuration.accessTokenSeconds,
-						allowedScopes: ['tool-portal:management'],
-					},
-					// Person-fleet tokens are always key-bound: central verifies the DPoP proof itself.
-					{
-						identifier: props.configuration.centralAdminAudience,
-						accessTokenTtl: props.configuration.accessTokenSeconds,
-						// Better Auth stores a refresh row with the scopes this list admits; without
-						// offline_access a refresh could not rotate (t15e). Central ignores `scope`.
-						allowedScopes: ['fleet:admin', 'offline_access'],
-						dpopBoundAccessTokensRequired: true,
-					},
-				],
-				generateClientId: () => props.generatedClientId ?? props.platform.ids.nextId(),
-				clientPrivileges: async ({ user, session }) => ownerPrivilege(user?.id, session?.id),
-				resourcePrivileges: async ({ user, session }) => ownerPrivilege(user?.id, session?.id),
-				async customAccessTokenClaims({
-					user,
-					metadata,
-					resources,
-				}): Promise<Record<string, unknown>> {
-					if (machineLogin !== undefined && parseMachineEnrollmentMetadata(metadata) !== null)
-						return {};
-					if (user !== undefined && user !== null) {
-						const requestedWorkspaces = await Promise.all(
-							(resources ?? []).map((identifier: string) => workspaces.read(identifier)),
-						);
-						if (requestedWorkspaces.some((resource) => resource !== null))
-							throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
-						if (!(await persons.ensurePersonActive(user.id)))
-							throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
-						return {};
-					}
-					const registration = agentRegistrationMetadataSchema.safeParse(metadata);
-					if (!registration.success || props.tokenClientId === undefined)
-						throw new APIError('BAD_REQUEST', { error: 'invalid_client' });
-					const current = await agents.read(props.tokenClientId);
-					if (
-						current === null ||
-						current.disabled ||
-						!current.registrationComplete ||
-						current.metadata.organizationId !== registration.data.organizationId
-					)
-						throw new APIError('BAD_REQUEST', { error: 'invalid_client' });
-					if (resources?.length !== 1)
-						throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
-					const identifier = resources[0];
-					if (identifier === undefined || !current.resourceIds.includes(identifier))
-						throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
-					const resource = await workspaces.read(identifier);
-					if (
-						resource === null ||
-						!workspaceResourceHasIssuancePolicy(resource) ||
-						resource.metadata.organizationId !== current.metadata.organizationId
-					)
-						throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
-					return {
-						organization_id: current.metadata.organizationId,
-						workspace_id: resource.metadata.workspaceId,
-					};
-				},
-				customTokenResponseFields: ({ metadata }): Record<string, unknown> => {
-					const enrollment = parseMachineEnrollmentMetadata(metadata);
-					return enrollment === null || machineLogin === undefined
-						? {}
-						: { machine_client_id: enrollment.enrollmentId };
-				},
-			}),
+			oauthProviderPlugin,
 			passkey({
 				rpID: passkeyRelyingParty.rpId,
 				origin: passkeyRelyingParty.origin,
@@ -596,7 +590,7 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 						issuer: props.configuration.issuer,
 						secret: props.secret,
 						requestState: props.requestState,
-						providerOptions: () => provider.options.plugins[3].options,
+						providerOptions: () => oauthProviderPlugin.options,
 					}),
 		],
 	};

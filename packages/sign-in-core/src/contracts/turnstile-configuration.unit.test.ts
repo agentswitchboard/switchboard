@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 
-import { signInConfigurationSchema } from '#sign-in-core/contracts/deployment-configuration';
+import {
+	isStagingHostIssuer,
+	signInConfigurationSchema,
+} from '#sign-in-core/contracts/deployment-configuration';
 
 const configuration = {
 	issuer: 'https://sign-in.example.invalid',
@@ -95,7 +98,110 @@ test('Turnstile accepts a local verifier and refuses an external override', () =
 	).toBe(false);
 });
 
-test('Turnstile is mandatory and has no no-captcha configuration fallback', () => {
+test('Turnstile must be configured explicitly', () => {
 	const { turnstile: _turnstile, ...withoutCaptcha } = configuration;
 	expect(signInConfigurationSchema.safeParse(withoutCaptcha).success).toBe(false);
+});
+
+const turnstileOff = { ...configuration, turnstile: { kind: 'disabled-for-staging' } };
+
+test.each([
+	'http://localhost:3000',
+	'https://127.0.0.1:9443',
+	'http://[::1]:3000',
+	'https://worker.workers.dev:443',
+	'https://worker.account.workers.dev',
+	'https://m.t.ts.net:9443',
+	'https://münchen.tailnet.ts.net',
+])('Turnstile can be switched off for staging issuer %s', (issuer): void => {
+	expect(isStagingHostIssuer(new URL(issuer))).toBe(true);
+	expect(signInConfigurationSchema.parse({ ...turnstileOff, issuer }).turnstile).toEqual({
+		kind: 'disabled-for-staging',
+	});
+});
+
+test.each([
+	'https://auth.example.invalid',
+	'https://localhost.evil.com',
+	'http://127.0.0.2:3000',
+	'http://app.localhost',
+	'https://localhost.',
+	'https://m.t.ts.net.',
+	'https://ts.net',
+	'https://tailnet.ts.net',
+	'https://a.b.c.ts.net',
+	'https://-m.t.ts.net',
+	'https://m.t-.ts.net',
+	'https://m_.t.ts.net',
+	`https://${'a'.repeat(64)}.t.ts.net`,
+	'https://worker.workers.dev:8443',
+	'https://a.b.c.workers.dev',
+	'https://worker.workers.dev.evil.com',
+	'https://m.t.ts.net.example.com',
+	'https://m.t.ts.nët',
+	'http://m.t.ts.net',
+	'http://worker.workers.dev',
+	'ftp://localhost',
+	'https://user:password@m.t.ts.net',
+	'https://user@worker.workers.dev',
+])('Turnstile cannot be switched off for issuer %s', (issuer): void => {
+	expect(isStagingHostIssuer(new URL(issuer))).toBe(false);
+	const parsed = signInConfigurationSchema.safeParse({ ...turnstileOff, issuer });
+	expect(parsed.error?.issues).toEqual([
+		expect.objectContaining({
+			path: ['turnstile', 'kind'],
+			message:
+				'Turnstile can be disabled only on a loopback, *.workers.dev or *.ts.net staging issuer',
+		}),
+	]);
+});
+
+test('the off variant has no site key or siteverify override', () => {
+	const issuer = 'https://m.t.ts.net';
+	expect(
+		signInConfigurationSchema.safeParse({
+			...turnstileOff,
+			issuer,
+			turnstile: { ...turnstileOff.turnstile, siteKey: 'test-only' },
+		}).success,
+	).toBe(false);
+	expect(
+		signInConfigurationSchema.safeParse({
+			...turnstileOff,
+			issuer,
+			turnstile: {
+				...turnstileOff.turnstile,
+				siteVerifyURLOverride: 'http://localhost:1234/verify',
+			},
+		}).success,
+	).toBe(false);
+});
+
+test('Turnstile off still requires wss for a non-loopback issuer', () => {
+	const centralWebSocketOrigin = 'ws://127.0.0.1:9000';
+	expect(
+		signInConfigurationSchema.safeParse({
+			...turnstileOff,
+			issuer: 'https://m.t.ts.net',
+			centralWebSocketOrigin,
+		}).error?.issues,
+	).toEqual([expect.objectContaining({ path: ['centralWebSocketOrigin'] })]);
+	expect(
+		signInConfigurationSchema.safeParse({
+			...turnstileOff,
+			issuer: 'http://127.0.0.1:3000',
+			centralWebSocketOrigin,
+		}).success,
+	).toBe(true);
+});
+
+test('the staging verification entry is still refused on tailnet issuers', () => {
+	const result = signInConfigurationSchema.safeParse({
+		...turnstileOff,
+		issuer: 'https://m.t.ts.net',
+		stagingVerificationEntry: { kind: 'enabled' },
+	});
+	expect(result.error?.issues).toEqual([
+		expect.objectContaining({ path: ['stagingVerificationEntry'] }),
+	]);
 });
