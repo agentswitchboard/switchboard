@@ -1,7 +1,7 @@
 {
 	"extends": "./tsconfig.json",
 	"compilerOptions": {
-		"rootDir": "./src",
+		"rootDir": ".",
 		"outDir": "./dist",
 		"declaration": true,
 		"declarationMap": true,
@@ -11,5 +11,6 @@
 			"@agent-collaboration/oauth-broker-contracts": ["../oauth-broker-contracts/dist/index.d.ts"]
 		}
 	},
-	"exclude": ["src/**/*.test.ts", "src/browser/**"]
+	"include": ["src/**/*.ts", "__generated__/**/*.d.ts"],
+	"exclude": ["src/**/*.test.ts", "src/browser/**", "scripts/**"]
 }

@@ -159,6 +159,14 @@ async function submitRevoke(id: string): Promise<void> {
 		element('#revoke-enrollment-id', HTMLInputElement).value = id;
 		element('#revoke-machine', HTMLFormElement).requestSubmit();
 	});
+	const confirmButton = Array.from(
+		document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
+	).find((button) => button.textContent?.trim() === 'Revoke machine');
+	if (confirmButton !== undefined) {
+		await React.act(async (): Promise<void> => {
+			confirmButton.click();
+		});
+	}
 }
 function revokeAnswering(answer: ScriptedReply): (sent: SentCall) => ScriptedReply {
 	return (sent: SentCall): ScriptedReply =>
@@ -420,7 +428,7 @@ it('confirming once for an overlapping create and revoke retries both on a new l
 	expect(creates(central).map((sent) => sent.link)).toEqual([1, 2]);
 	expect(revokes(central).map((sent) => sent.link > 1)).toEqual([false, true]);
 	expect(revokes(central)[1]?.body).toEqual(revokes(central)[0]?.body);
-	expect(createButton().disabled).toBe(false);
+	expect(document.querySelector('#create-workspace')).toBeNull();
 	expect(revokeButton().disabled).toBe(false);
 });
 
@@ -453,7 +461,7 @@ it('defers the workspace-create reload until a delayed overlapping machine revok
 	await submitStepUp('step-up-app', '123456');
 	await until(
 		'create settled while revoke stayed in flight',
-		() => !createButton().disabled && revokes(central).length === 2,
+		() => document.querySelector('#create-workspace') === null && revokes(central).length === 2,
 	);
 	await settleReplies();
 
@@ -505,7 +513,7 @@ it('keeps a non-revoked overlapping machine outcome visible instead of wiping it
 	await submitStepUp('step-up-app', '123456');
 	await until(
 		'create settled while revoke stayed in flight',
-		() => !createButton().disabled && revokes(central).length === 2,
+		() => document.querySelector('#create-workspace') === null && revokes(central).length === 2,
 	);
 	await React.act(async (): Promise<void> => {
 		revokeReply.resolve();

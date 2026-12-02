@@ -1,38 +1,29 @@
 /** @jsxImportSource react */
-/** Browser entry for the sign-in pages: Better Auth UI components rendered
- * into the server's island roots. The server-rendered native controls inside
- * each root stay as the no-script fallback; Better Auth's endpoints still
- * decide every effect. */
+/** Browser entry for all Switchboard sign-in pages (Zero-SSR client SPA on switchboard-ui
+ * and switchboard-auth-ui). Better Auth's endpoints still decide every effect. */
 // First: no schema may be constructed before zod's JIT is switched off.
 import '#sign-in-core/pages/islands/zod-without-jit';
 import {
-	AuthProvider,
-	BackupCodes,
-	ConfirmSecondFactorStep,
-	EnableTwoFactorStep,
-	PasskeyManager,
-	PasskeyButton,
-	passkeyPlugin,
-	twoFactorPlugin,
-} from '@agent-collaboration/auth-ui';
-import { Button } from '@agent-collaboration/tool-access-ui/ui/button';
-import { Card, CardContent } from '@agent-collaboration/tool-access-ui/ui/card';
-import { Toaster } from '@agent-collaboration/tool-access-ui/ui/sonner';
+	DeviceApprovalFrame,
+	type PasskeyListItem,
+	type SignInErrorState,
+} from '@agent-collaboration/switchboard-auth-ui';
+import { CeremonyFrame, toast, ToastRegion } from '@agent-collaboration/switchboard-ui';
 import { passkeyClient } from '@better-auth/passkey/client';
-import { QueryClient } from '@tanstack/react-query';
 import { twoFactorClient } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
-import { useLayoutEffect, type ReactElement, type ReactNode } from 'react';
+import type { ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
+import { z } from 'zod';
 
 import type {
 	OrganizationPeopleListRequest,
 	OrganizationPersonLookupRequest,
 } from '#sign-in-core/contracts/organization-membership';
 import {
-	openBrowserPersonLink,
 	mintBrowserUuidV7,
+	openBrowserPersonLink,
 } from '#sign-in-core/pages/islands/browser-person-link';
 import { DeviceApproval } from '#sign-in-core/pages/islands/device-approval';
 import type { LinkedAccountsPorts } from '#sign-in-core/pages/islands/linked-accounts';
@@ -50,27 +41,35 @@ import {
 	peopleChangeOutcomeFromResponse,
 	type PeopleChangeOutcome,
 } from '#sign-in-core/pages/islands/organization-people-management';
+import {
+	AuthErrorRouteView,
+	ConsentNoticeRouteView,
+	DeviceSignInRouteView,
+	FactorEnrollmentRouteView,
+	FactorRefusalRouteView,
+	OwnerReadyRouteView,
+	RecoveryCodesRouteView,
+	SignInRouteView,
+} from '#sign-in-core/pages/islands/owner-ceremonies';
 import { attachPasskeySignInTurnstile } from '#sign-in-core/pages/islands/passkey-sign-in-turnstile';
 import { confirmBrowserPasskey } from '#sign-in-core/pages/islands/passkey-step-up';
-import { PersonOrganizationChoice } from '#sign-in-core/pages/islands/person-organization-choice';
 import {
 	signInIslandAttribute,
 	signInIslandStateSchema,
 	type SignInIslandState,
 } from '#sign-in-core/pages/islands/sign-in-island-state';
 import {
-	OrganizationSwitcher,
+	LiveSwitchboardShell,
 	SignedInNavigation,
+	type PasskeyManagementPorts,
+	type PasskeyMutationResult,
 } from '#sign-in-core/pages/islands/signed-in-navigation';
-import { SignedInShell } from '#sign-in-core/pages/signed-in-shell';
 
 const authClient = createAuthClient({
 	plugins: [twoFactorClient(), passkeyClient()],
 	fetchOptions: { onRequest: attachPasskeySignInTurnstile },
 });
-const queryClient = new QueryClient();
 
-/** Sign-in's own step-up routes; any failure to confirm counts as not confirmed. */
 const secondFactorVerificationPaths = {
 	app: '/api/auth/two-factor/verify-totp',
 	recovery: '/api/auth/two-factor/verify-backup-code',
@@ -89,7 +88,6 @@ async function verifySecondFactor(factor: SecondFactorCode): Promise<boolean> {
 	}
 }
 
-/** One people change on sign-in's organization routes, read as the people page reports it. */
 async function postPeopleChange(path: string, body: unknown): Promise<PeopleChangeOutcome> {
 	const response = await fetch(path, {
 		method: 'POST',
@@ -101,7 +99,6 @@ async function postPeopleChange(path: string, body: unknown): Promise<PeopleChan
 	return peopleChangeOutcomeFromResponse(response.status, answer);
 }
 
-/** Stable across island renders so another island mounting cannot restart a pending read. */
 const organizationPeopleTransport: OrganizationPeopleTransport = {
 	list: async (request: OrganizationPeopleListRequest): Promise<unknown> => {
 		let reply: unknown;
@@ -127,7 +124,6 @@ const organizationPeopleTransport: OrganizationPeopleTransport = {
 	},
 };
 
-/** An owner's `/people`: the same reads, plus inviting and removing members. */
 const ownerPeopleTransport: OrganizationPeopleTransport = {
 	...organizationPeopleTransport,
 	management: {
@@ -138,10 +134,6 @@ const ownerPeopleTransport: OrganizationPeopleTransport = {
 	},
 };
 
-/**
- * Stable across island renders. Each link mints a web token at the page's own sign-in origin and
- * dials central's `/ws/web` from the answer.
- */
 const personLinkCallPorts: PersonLinkCallPorts = {
 	openPersonLink: (organizationId) =>
 		openBrowserPersonLink({
@@ -161,7 +153,6 @@ const organizationAdminPorts: OrganizationAdminPorts = {
 	reload: (): void => location.reload(),
 };
 
-/** `/me`'s linked accounts: the same step-up as the admin and People pages. Stable across renders. */
 const linkedAccountsPorts: LinkedAccountsPorts = {
 	fetch: (input, init) => fetch(input, init),
 	assign: (url): void => location.assign(url),
@@ -169,97 +160,130 @@ const linkedAccountsPorts: LinkedAccountsPorts = {
 	confirmPasskey: confirmBrowserPasskey,
 };
 
-/** The sign-in service's audited passkey removal route (not Better Auth's delete). */
-async function removePasskey(passkeyId: string): Promise<void> {
-	const result = await authClient.$fetch('/passkey/remove', {
-		method: 'POST',
-		body: { id: passkeyId },
-	});
-	if (result.error !== null) throw new Error('Passkey removal was refused');
+const listedPasskeysSchema = z.array(
+	z.object({
+		id: z.string(),
+		name: z.string().nullable().optional(),
+		createdAt: z.union([z.string(), z.date()]).nullable().optional(),
+	}),
+);
+
+function formatPasskeyDate(value: string | Date | null | undefined): string {
+	if (value === null || value === undefined) return 'Added';
+	const date = value instanceof Date ? value : new Date(value);
+	if (Number.isNaN(date.getTime())) return 'Added';
+	return `Added ${date.toISOString().slice(0, 10)}`;
 }
 
-function NavigationLink(props: {
-	readonly href: string;
-	readonly className?: string;
-	readonly children?: ReactNode;
-}): ReactElement {
-	return (
-		<a href={props.href} className={props.className}>
-			{props.children}
-		</a>
-	);
+function passkeyResultFromError(error: { readonly status?: number } | null): PasskeyMutationResult {
+	if (error === null) return true;
+	return error.status === 403 ? 'step-up-required' : false;
 }
 
-function PagePasskeyManager(): ReactElement {
-	return (
-		<PasskeyManager
-			removePasskey={removePasskey}
-			labels={{
-				empty: 'No passkeys yet.',
-				add: 'Add passkey',
-				rename: 'Rename',
-				save: 'Save',
-				cancel: 'Cancel',
-				remove: 'Remove',
-				name: 'Passkey name',
-				unnamed: 'Passkey',
-				failed:
-					"That passkey change didn't complete. If it was cancelled, try again; if it needs a recent confirmation, confirm with your app first.",
-			}}
-		/>
-	);
+const passkeyManagementPorts: PasskeyManagementPorts = {
+	list: async (): Promise<readonly PasskeyListItem[]> => {
+		const response = await fetch('/api/auth/passkey/list-user-passkeys', {
+			method: 'GET',
+			credentials: 'same-origin',
+		});
+		if (!response.ok) throw new Error('Passkeys unavailable.');
+		const parsed = listedPasskeysSchema.parse(await response.json());
+		return parsed.map((entry) => ({
+			id: entry.id,
+			name:
+				entry.name !== null && entry.name !== undefined && entry.name.trim().length > 0
+					? entry.name
+					: 'Passkey',
+			created: formatPasskeyDate(entry.createdAt),
+			lastUsed: 'Passkey credential',
+		}));
+	},
+	add: async (): Promise<PasskeyMutationResult> => {
+		const result = await authClient.passkey.addPasskey({ name: 'My passkey' });
+		return passkeyResultFromError(result.error);
+	},
+	rename: async (passkeyId: string, name: string): Promise<PasskeyMutationResult> => {
+		const result = await authClient.$fetch('/passkey/update-passkey', {
+			method: 'POST',
+			body: { id: passkeyId, name },
+		});
+		return passkeyResultFromError(result.error);
+	},
+	remove: async (passkeyId: string): Promise<PasskeyMutationResult> => {
+		const result = await authClient.$fetch('/passkey/remove', {
+			method: 'POST',
+			body: { id: passkeyId },
+		});
+		return passkeyResultFromError(result.error);
+	},
+};
+
+async function runPasskeySignIn(continueLocation: string): Promise<SignInErrorState | null> {
+	try {
+		const result = await authClient.signIn.passkey({ autoFill: false });
+		if (result.error !== null) {
+			const message = result.error.message ?? 'Passkey sign-in did not complete.';
+			toast.error(message);
+			return {
+				title: 'Passkey sign-in failed',
+				detail: message,
+			};
+		}
+		location.assign(continueLocation);
+		return null;
+	} catch (error: unknown) {
+		const detail = error instanceof Error ? error.message : 'Passkey sign-in unavailable.';
+		toast.error(detail);
+		return {
+			title: 'Passkey sign-in failed',
+			detail,
+		};
+	}
 }
 
 function SignInPageContent({ state }: { readonly state: SignInIslandState }): ReactElement {
 	switch (state.kind) {
-		case 'passkey-sign-in':
-			return <PasskeyButton autoFill={false} variant="default" />;
-		case 'second-factor-enrollment':
+		case 'sign-in':
+			return <SignInRouteView state={state} onPasskeySignIn={runPasskeySignIn} />;
+		case 'owner-ready':
 			return (
-				<EnableTwoFactorStep
-					onFinished={() => location.assign(state.ownerReadyLocation)}
-					labels={{
-						start: 'Set up authenticator app',
-						startDescription:
-							'Use an authenticator app on your phone. You will scan a code, enter the six digits it shows, then save your recovery codes.',
-						scanDescription: 'Scan this with your authenticator app, then enter the code it shows.',
-						verify: 'Confirm app',
-						savedCodes: "I've saved my recovery codes",
-					}}
-				/>
-			);
-		case 'second-factor-confirmation':
-			return (
-				<ConfirmSecondFactorStep
-					onConfirmed={() => location.assign(state.ownerReadyLocation)}
+				<OwnerReadyRouteView
+					state={state}
+					onAddPasskey={async (): Promise<boolean> => (await passkeyManagementPorts.add()) === true}
 					onConfirmPasskey={confirmBrowserPasskey}
-					labels={{
-						appCodeDescription:
-							"Enter the code from your authenticator app to confirm it's you before making a change.",
-						confirm: 'Confirm',
-						recoveryCode: 'Recovery code',
-						recoveryCodeDescription:
-							'Enter one of the recovery codes you saved when you set up your app. Each code works once.',
-						useRecoveryCode: 'Use a recovery code instead',
-						useAppCode: 'Use your authenticator app instead',
-					}}
+					onVerifyAppCode={(code): Promise<boolean> => verifySecondFactor({ factor: 'app', code })}
+					onVerifyRecoveryCode={(code): Promise<boolean> =>
+						verifySecondFactor({ factor: 'recovery', code })
+					}
 				/>
 			);
-		case 'person-organization-choice':
+		case 'factor-enrollment':
 			return (
-				<PersonOrganizationChoice
-					choices={state.choices}
-					activeOrganizationId={state.activeOrganizationId}
+				<FactorEnrollmentRouteView
+					state={state}
+					onVerifyAppCode={(code): Promise<boolean> => verifySecondFactor({ factor: 'app', code })}
 				/>
 			);
+		case 'recovery-codes':
+			return <RecoveryCodesRouteView state={state} />;
+		case 'factor-refusal':
+			return <FactorRefusalRouteView state={state} />;
+		case 'device-sign-in':
+			return <DeviceSignInRouteView state={state} />;
+		case 'auth-error':
+			return <AuthErrorRouteView state={state} />;
+		case 'consent-notice':
+			return <ConsentNoticeRouteView state={state} />;
 		case 'organization-people':
 			return (
-				<OrganizationPeople
-					key={state.organizationId}
-					organizationId={state.organizationId}
-					organizationName={state.organizationName}
-					transport={organizationPeopleTransport}
-				/>
+				<CeremonyFrame wide>
+					<OrganizationPeople
+						key={state.organizationId}
+						organizationId={state.organizationId}
+						organizationName={state.organizationName}
+						transport={organizationPeopleTransport}
+					/>
+				</CeremonyFrame>
 			);
 		case 'organization-admin': {
 			const admin = (
@@ -272,24 +296,17 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 				/>
 			);
 			return state.navigation === undefined ? (
-				admin
+				<CeremonyFrame wide>{admin}</CeremonyFrame>
 			) : (
-				<SignedInShell
-					state={state.navigation}
-					switcher={<OrganizationSwitcher navigation={state.navigation} />}
-				>
-					{admin}
-				</SignedInShell>
+				<LiveSwitchboardShell navigation={state.navigation}>{admin}</LiveSwitchboardShell>
 			);
 		}
-		case 'passkey-management':
-			return <PagePasskeyManager />;
 		case 'signed-in-navigation': {
 			const active = state.navigation.activeOrganization;
 			return (
 				<SignedInNavigation
 					navigation={state.navigation}
-					passkeys={<PagePasskeyManager />}
+					passkeyPorts={passkeyManagementPorts}
 					people={
 						<OrganizationPeople
 							key={active.organizationId}
@@ -306,31 +323,22 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 		}
 		case 'device-approval':
 			return (
-				<SignedInShell
-					state={state.navigation}
-					switcher={<OrganizationSwitcher navigation={state.navigation} />}
-				>
+				<DeviceApprovalFrame>
 					<DeviceApproval
 						state={state.device}
+						organizationName={state.navigation.activeOrganization.organizationName}
 						mode={{
 							kind: 'interactive',
 							personLink: personLinkCallPorts,
 							onSessionEnded: (path: string): void => location.assign(path),
 							confirmPasskey: confirmBrowserPasskey,
+							verifyAppCode: (code): Promise<boolean> =>
+								verifySecondFactor({ factor: 'app', code }),
+							verifyRecoveryCode: (code): Promise<boolean> =>
+								verifySecondFactor({ factor: 'recovery', code }),
 						}}
 					/>
-				</SignedInShell>
-			);
-		case 'recovery-codes':
-			return (
-				<Card>
-					<CardContent className="flex flex-col gap-4">
-						<BackupCodes codes={[...state.codes]} />
-						<Button className="w-full" onClick={() => location.assign(state.ownerReadyLocation)}>
-							I've saved my recovery codes
-						</Button>
-					</CardContent>
-				</Card>
+				</DeviceApprovalFrame>
 			);
 		default: {
 			const unhandled = state satisfies never;
@@ -339,48 +347,11 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 	}
 }
 
-function IslandProviders({
-	children,
-	continueLocation,
-}: {
-	readonly children: ReactNode;
-	readonly continueLocation: string;
-}): ReactElement {
-	return (
-		<AuthProvider
-			authClient={authClient}
-			queryClient={queryClient}
-			navigate={({ to }) => location.assign(to)}
-			Link={NavigationLink}
-			plugins={[twoFactorPlugin({ allowPasswordless: true }), passkeyPlugin({ autoFill: false })]}
-			redirectTo={continueLocation}
-		>
-			{children}
-		</AuthProvider>
-	);
-}
-
 interface MountedIsland {
 	readonly root: HTMLElement;
-	readonly portal: HTMLElement;
 	readonly state: SignInIslandState;
 }
 
-function CommittedSignInIsland({ island }: { readonly island: MountedIsland }): ReactElement {
-	useLayoutEffect(() => {
-		if (island.portal === island.root) return;
-		// Swap the shell only once its interactive controls have committed.
-		// The hidden portal and the server fallback cannot both be painted.
-		island.root.replaceChildren(island.portal);
-		island.portal.removeAttribute('hidden');
-		island.root.setAttribute(mountedIslandAttribute, '');
-	}, [island]);
-	return <SignInPageContent state={island.state} />;
-}
-
-/** The React tree of the document currently shown. A factor form replaces the
- * page with document.write, which keeps this window and so this module: its
- * old container is then gone, and the next mount starts a new tree. */
 let pageTree: {
 	readonly container: HTMLElement;
 	readonly reactRoot: Root;
@@ -389,12 +360,7 @@ let pageTree: {
 
 const mountedIslandAttribute = 'data-sign-in-island-mounted';
 
-/** Mounts the page's island roots. Each page calls it from its inline module
- * bootstrap, including a page a factor form writes: the bundle is evaluated
- * once per window, so mounting cannot be an import side effect. Idempotent: a
- * root already mounted is skipped. One tree per page, with each root a portal
- * under one auth provider, so one ErrorToaster watches the shared query
- * client and a failure is toasted at most once. */
+/** Mounts the page's client SPA roots idempotently with a single React tree + ToastRegion. */
 export function mountSignInIslands(page: Document): void {
 	if (pageTree !== null && !pageTree.container.isConnected) {
 		pageTree.reactRoot.unmount();
@@ -405,26 +371,16 @@ export function mountSignInIslands(page: Document): void {
 		if (
 			root.hasAttribute(mountedIslandAttribute) ||
 			pageTree?.islands.some((island) => island.root === root)
-		)
+		) {
 			continue;
+		}
 		const parsedState = signInIslandStateSchema.safeParse(
 			JSON.parse(root.dataset['islandState'] ?? 'null'),
 		);
 		if (!parsedState.success) continue;
-		if (
-			parsedState.data.kind === 'signed-in-navigation' ||
-			parsedState.data.kind === 'device-approval' ||
-			(parsedState.data.kind === 'organization-admin' && parsedState.data.navigation !== undefined)
-		) {
-			const portal = page.createElement('div');
-			portal.hidden = true;
-			root.append(portal);
-			added.push({ root, portal, state: parsedState.data });
-		} else {
-			root.replaceChildren();
-			root.setAttribute(mountedIslandAttribute, '');
-			added.push({ root, portal: root, state: parsedState.data });
-		}
+		root.replaceChildren();
+		root.setAttribute(mountedIslandAttribute, '');
+		added.push({ root, state: parsedState.data });
 	}
 	if (added.length === 0) return;
 	if (pageTree === null) {
@@ -433,19 +389,12 @@ export function mountSignInIslands(page: Document): void {
 		pageTree = { container, reactRoot: createRoot(container), islands: [] };
 	}
 	pageTree.islands.push(...added);
-	const passkeyState = pageTree.islands.find(
-		(island) => island.state.kind === 'passkey-sign-in',
-	)?.state;
 	pageTree.reactRoot.render(
-		<IslandProviders
-			continueLocation={
-				passkeyState?.kind === 'passkey-sign-in' ? passkeyState.continueLocation : '/owner-ready'
-			}
-		>
+		<>
 			{pageTree.islands.map((island, index) =>
-				createPortal(<CommittedSignInIsland island={island} />, island.portal, String(index)),
+				createPortal(<SignInPageContent state={island.state} />, island.root, String(index)),
 			)}
-			<Toaster />
-		</IslandProviders>,
+			<ToastRegion />
+		</>,
 	);
 }

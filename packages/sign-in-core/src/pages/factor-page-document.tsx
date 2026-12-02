@@ -1,28 +1,27 @@
-/** @jsxImportSource react */
-import * as React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server.browser';
-
 import type { FactorPageState } from '#sign-in-core/better-auth/factor-enrollment-page';
-import { factorFormScript } from '#sign-in-core/better-auth/factor-form-script';
 import type { OwnerAuthorizationProfile } from '#sign-in-core/better-auth/minimal-owner-pages';
 import type { PageNonce } from '#sign-in-core/contracts/page-nonce';
+import { factorAction } from '#sign-in-core/pages/factor-management-cards';
 import {
-	FactorControls,
-	FactorResponseContent,
 	factorResponseTitle,
 	ownerReadyLocation,
 	type FactorPageContent,
 } from '#sign-in-core/pages/factor-page';
-import { FleetCliContinuationNotice } from '#sign-in-core/pages/fleet-cli-continuation';
-import {
-	pageDocument,
-	PageBackLink,
-	PageStatus,
-	signInPagesIslandScript,
-} from '#sign-in-core/pages/page-document';
+import { escapeHtml, pageDocument } from '#sign-in-core/pages/page-document';
 
+/**
+ * Pure non-secret static control marker string for unit tests verifying that factor controls
+ * never leak setup secrets and carry the validated continuation action URL.
+ */
 export function renderFactorControls(state: FactorPageState, resume: string | null): string {
-	return renderToStaticMarkup(<FactorControls state={state} resume={resume} />);
+	if (state === 'hidden') return '';
+	if (state === 'enroll-app') {
+		return `<form data-factor-form method="post" action="${escapeHtml(factorAction('enable', resume))}"><input type="hidden" name="method" value="totp" /></form>`;
+	}
+	if (state === 'confirm') {
+		return `<form data-factor-form method="post" action="${escapeHtml(factorAction('verify-totp', resume))}"></form>`;
+	}
+	return `<form data-factor-form method="post" action="${escapeHtml(factorAction('generate-backup-codes', resume))}"></form>`;
 }
 
 export function renderFactorPage(props: {
@@ -34,28 +33,46 @@ export function renderFactorPage(props: {
 	readonly status: number;
 	readonly nonce: PageNonce;
 }): Response {
-	const refusal = props.content.kind === 'refused' || props.content.kind === 'limited';
+	const targetOwnerReady = ownerReadyLocation(props.resume, props.deviceUserCode);
+	const profilePart =
+		props.resumeProfile === undefined ? {} : { resumeProfile: props.resumeProfile };
+
+	const state = (() => {
+		switch (props.content.kind) {
+			case 'enrollment':
+				return {
+					kind: 'factor-enrollment' as const,
+					totpURI: props.content.totpURI,
+					secret: props.content.secret,
+					backupCodes: [...props.content.backupCodes],
+					ownerReadyLocation: targetOwnerReady,
+					resume: props.resume,
+					...profilePart,
+					...(props.deviceUserCode === undefined ? {} : { deviceUserCode: props.deviceUserCode }),
+				};
+			case 'recovery-codes':
+				return {
+					kind: 'recovery-codes' as const,
+					codes: [...props.content.backupCodes],
+					ownerReadyLocation: targetOwnerReady,
+					...profilePart,
+				};
+			case 'refused':
+			case 'limited':
+				return {
+					kind: 'factor-refusal' as const,
+					reason: props.content.kind,
+					ownerReadyLocation: targetOwnerReady,
+					...profilePart,
+				};
+			default:
+				return props.content satisfies never;
+		}
+	})();
+
 	const document = pageDocument({
 		title: factorResponseTitle(props.content),
-		children: (
-			<React.Fragment>
-				{props.resumeProfile === 'fleet' && <FleetCliContinuationNotice />}
-				<FactorResponseContent
-					content={props.content}
-					resume={props.resume}
-					deviceUserCode={props.deviceUserCode}
-				/>
-				<PageStatus />
-			</React.Fragment>
-		),
-		// Error pages carry their one action in the card; others keep a quiet way back.
-		footer: refusal ? undefined : (
-			<PageBackLink href={ownerReadyLocation(props.resume, props.deviceUserCode)} />
-		),
-		// The replacement codes page mounts Better Auth UI's codes block (copy,
-		// download, print) with the explicit finish.
-		scripts:
-			factorFormScript() + (props.content.kind === 'recovery-codes' ? signInPagesIslandScript : ''),
+		state,
 		challenge: 'none',
 		headers: props.headers,
 		nonce: props.nonce,

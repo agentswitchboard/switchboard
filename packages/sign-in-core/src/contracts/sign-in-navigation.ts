@@ -4,7 +4,8 @@ import { organizationChoiceSchema } from '#sign-in-core/contracts/organization-m
 
 export const organizationPeoplePermission = 'organization:view';
 export const signedInNavigationRoutes = [
-	{ path: '/me', label: 'Me', permission: 'person' },
+	{ path: '/approvals', label: 'Approvals', permission: 'person' },
+	{ path: '/me', label: 'Security', permission: 'person' },
 	{ path: '/people', label: 'People', permission: organizationPeoplePermission },
 ] as const;
 export const signedInNavigationPathSchema = z.enum(
@@ -17,6 +18,12 @@ export function isSignedInNavigationPath(pathname: string): pathname is SignedIn
 export const switchboardSignOutPath = '/api/auth/switchboard/sign-out';
 export const signOutFailureMessage = "Couldn't sign you out; try again";
 
+export const pendingApprovalDeviceSchema = z.strictObject({
+	userCode: z.string(),
+	machineLabel: z.string(),
+});
+export type PendingApprovalDevice = z.infer<typeof pendingApprovalDeviceSchema>;
+
 export const signedInNavigationStateSchema = z.strictObject({
 	page: z.union([
 		signedInNavigationPathSchema,
@@ -28,5 +35,7 @@ export const signedInNavigationStateSchema = z.strictObject({
 	choices: z.array(organizationChoiceSchema).readonly(),
 	showOrganizationAdmin: z.boolean(),
 	showMachines: z.boolean().optional(),
+	accountEmail: z.string().optional(),
+	pendingDevices: z.array(pendingApprovalDeviceSchema).readonly().optional(),
 });
 export type SignedInNavigationState = z.infer<typeof signedInNavigationStateSchema>;

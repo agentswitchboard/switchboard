@@ -30,33 +30,46 @@ async function loseBeforeWrite(route: Route): Promise<void> {
 	await route.abort('connectionclosed');
 }
 
+const orgSwitcherSelector = '[data-slot="dropdown-menu-trigger"][aria-label="Switch organization"]';
+
 async function expectDestinations(
 	browser: NavigationBrowser,
 	names: readonly string[],
-	options: { readonly showOrganizationAdmin?: boolean } = {},
+	options: {
+		readonly showOrganizationAdmin?: boolean;
+		readonly active?: { readonly name: string; readonly href: string };
+	} = {},
 ): Promise<void> {
 	const { page } = browser.proof;
+	const active = options.active ?? { name: 'Security', href: '/me' };
+	expect(await page.locator('[data-sb-frame="switchboard-shell"]').count()).toBe(1);
 	const links = page.getByRole('navigation', { name: 'Signed-in navigation' }).getByRole('link');
 	await links.first().waitFor();
 	expect(await links.allTextContents()).toEqual(names);
-	expect(await links.first().getAttribute('aria-current')).toBe('page');
-	expect(await links.first().getAttribute('href')).toBe('/me');
+	expect(
+		await page.getByRole('link', { name: active.name, exact: true }).getAttribute('aria-current'),
+	).toBe('page');
+	expect(
+		await page.getByRole('link', { name: active.name, exact: true }).getAttribute('href'),
+	).toBe(active.href);
 
 	await page.setViewportSize({ width: 400, height: 844 });
 	await page.getByRole('button', { name: 'Toggle navigation' }).click();
 	const sheet = page.getByRole('dialog', { name: 'Sidebar' });
 	await sheet.waitFor();
-	expect(await sheet.locator('[data-slot="sidebar-content"]').count()).toBe(1);
 	expect(
 		await sheet
 			.getByRole('navigation', { name: 'Signed-in navigation' })
 			.getByRole('link')
 			.allTextContents(),
 	).toEqual(names);
-	expect(await sheet.getByRole('link', { name: 'Me' }).getAttribute('aria-current')).toBe('page');
-	expect(await sheet.getByRole('link', { name: 'Organizations & Workspaces' }).count()).toBe(
+	expect(await sheet.getByRole('link', { name: active.name }).getAttribute('aria-current')).toBe(
+		'page',
+	);
+	expect(await sheet.getByRole('link', { name: 'Workspaces' }).count()).toBe(
 		options.showOrganizationAdmin === true ? 1 : 0,
 	);
+	expect(await sheet.getByRole('link', { name: 'Machines' }).count()).toBe(0);
 	await page.keyboard.press('Escape');
 	await sheet.waitFor({ state: 'hidden' });
 	await page.setViewportSize({ width: 1280, height: 844 });
@@ -66,19 +79,23 @@ export async function observeNavigationPermissions(browser: NavigationBrowser): 
 	const { harness, proof, organization } = browser;
 	await bootstrapNavigationAdmin(browser);
 	await visitNavigation(browser, '/me');
-	await expectDestinations(browser, ['Me', 'People'], { showOrganizationAdmin: true });
-	const switcher = proof.page.locator('[data-slot="dropdown-menu-trigger"]');
+	await expectDestinations(browser, ['Approvals', 'Workspaces', 'People', 'Security'], {
+		showOrganizationAdmin: true,
+	});
+	const switcher = proof.page.locator(orgSwitcherSelector);
 	await switcher.click();
-	await proof.page.getByRole('menuitem', { name: 'Organization admin' }).waitFor();
+	await proof.page.getByRole('menuitemradio').first().waitFor();
+	await proof.page.keyboard.press('Escape');
 
 	const cookie = await createNavigationMember(browser);
 	await installOrganizationBrowserCookie({ page: proof, issuer: harness.issuer, cookie });
 	await visitNavigation(browser, '/me');
 	expect(await readActiveOrganization(browser)).toBe(organization.id);
-	await expectDestinations(browser, ['Me']);
+	await expectDestinations(browser, ['Approvals', 'Security']);
 	await switcher.click();
 	await proof.page.getByRole('menuitemradio').first().waitFor();
-	expect(await proof.page.getByRole('menuitem', { name: 'Organization admin' }).count()).toBe(0);
+	expect(await proof.page.getByRole('link', { name: 'Workspaces' }).count()).toBe(0);
+	await proof.page.keyboard.press('Escape');
 
 	const before = await harness.database
 		.select()
@@ -125,9 +142,7 @@ export async function observePeopleInShell(browser: NavigationBrowser): Promise<
 		await proof.afterNavigation('/people', () =>
 			proof.page.getByRole('link', { name: 'People', exact: true }).click(),
 		);
-		await proof.page
-			.locator('[data-sign-in-island-mounted] [data-slot="dropdown-menu-trigger"]')
-			.waitFor();
+		await proof.page.locator(`[data-sign-in-island-mounted] ${orgSwitcherSelector}`).waitFor();
 		expect(await proof.page.getByRole('table', { name: 'Members' }).count()).toBe(1);
 	});
 	expect(listResponse.response.status).toBe(200);
@@ -141,9 +156,7 @@ export async function observePeopleInShell(browser: NavigationBrowser): Promise<
 		.getByRole('table', { name: 'Members' })
 		.getByRole('button', { name: `Look up ${navigationMemberEmail}` })
 		.waitFor();
-	expect(await proof.page.locator('[data-slot="dropdown-menu-trigger"]').textContent()).toBe(
-		organization.name,
-	);
+	expect(await proof.page.locator(orgSwitcherSelector).textContent()).toContain(organization.name);
 	await proof.page.getByRole('textbox', { name: 'Email' }).fill(navigationMemberEmail);
 	const lookedUp = await proof.responseTo(peopleLookupPath, async (): Promise<void> =>
 		proof.page.getByRole('button', { name: 'Look up', exact: true }).click(),
@@ -194,13 +207,18 @@ export async function observeActiveOrganizationPermissions(
 	).toBe(200);
 	await visitNavigation(browser, '/people');
 	await proof.page.getByRole('table', { name: 'Members' }).waitFor();
-	await proof.afterNavigation('/me', () => chooseFromMenu(browser, memberOrganizationName));
-	await proof.page.getByRole('button', { name: memberOrganizationName, exact: true }).waitFor();
+	await proof.afterNavigation('/approvals', () => chooseFromMenu(browser, memberOrganizationName));
+	await proof.page
+		.locator(orgSwitcherSelector)
+		.filter({ hasText: memberOrganizationName })
+		.waitFor();
 	expect(await readActiveOrganization(browser)).toBe(memberOrganizationId);
-	await expectDestinations(browser, ['Me']);
-	await proof.page.locator('[data-slot="dropdown-menu-trigger"]').click();
+	await expectDestinations(browser, ['Approvals', 'Security'], {
+		active: { name: 'Approvals', href: '/approvals' },
+	});
+	await proof.page.locator(orgSwitcherSelector).click();
 	await proof.page.getByRole('menuitemradio').first().waitFor();
-	expect(await proof.page.getByRole('menuitem', { name: 'Organization admin' }).count()).toBe(0);
+	expect(await proof.page.getByRole('link', { name: 'Workspaces' }).count()).toBe(0);
 	await proof.page.keyboard.press('Escape');
 
 	// Back must request a fresh /people and refuse the preceding owner view.
@@ -240,14 +258,14 @@ export async function observeActiveOrganizationPermissions(
 }
 
 async function chooseFromMenu(browser: NavigationBrowser, name: string): Promise<void> {
-	await browser.proof.page.locator('[data-slot="dropdown-menu-trigger"]').click();
+	await browser.proof.page.locator(orgSwitcherSelector).click();
 	await browser.proof.page.getByRole('menuitemradio', { name: new RegExp(name, 'u') }).click();
 }
 
 async function switchWithHeldReply(props: {
 	readonly browser: NavigationBrowser;
 	readonly replies: OrganizationBrowserResponses;
-	readonly destination: '/me' | undefined;
+	readonly destination: '/approvals' | undefined;
 	readonly choose: () => Promise<void>;
 	readonly expectedStatus: 200 | 403;
 	readonly expectedChoice: string | null;
@@ -270,7 +288,7 @@ async function switchWithHeldReply(props: {
 				if (
 					event.type !== 'Document' ||
 					url.origin !== browser.harness.issuer ||
-					url.pathname !== '/me'
+					url.pathname !== '/approvals'
 				)
 					return;
 				order.push('destination-request');
@@ -344,17 +362,17 @@ export async function observeNavigationSwitch(browser: NavigationBrowser): Promi
 				await switchWithHeldReply({
 					browser,
 					replies,
-					destination: '/me',
+					destination: '/approvals',
 					choose: () => chooseFromMenu(browser, secondName),
 					expectedStatus: 200,
 					expectedChoice: secondId,
 					loseReply,
 				});
-				await proof.page.getByRole('button', { name: secondName, exact: true }).waitFor();
+				await proof.page.locator(orgSwitcherSelector).filter({ hasText: secondName }).waitFor();
 				expect(await readActiveOrganization(browser)).toBe(secondId);
 				if (!loseReply) {
 					await proof.page.goBack();
-					await proof.page.getByRole('button', { name: secondName, exact: true }).waitFor();
+					await proof.page.locator(orgSwitcherSelector).filter({ hasText: secondName }).waitFor();
 					expect(new URL(proof.page.url()).pathname).toBe('/people');
 				}
 				expect(
@@ -373,10 +391,9 @@ export async function observeNavigationSwitch(browser: NavigationBrowser): Promi
 			// Playwright disables BFCache by default. Observe the real Back above,
 			// then drive the already-mounted page's persisted-restoration handler.
 			await visitNavigation(browser, '/people');
-			const oldOrganization = proof.page.getByRole('button', {
-				name: organization.name,
-				exact: true,
-			});
+			const oldOrganization = proof.page
+				.locator(orgSwitcherSelector)
+				.filter({ hasText: organization.name });
 			expect(await oldOrganization.isVisible()).toBe(true);
 			expect(
 				(await peoplePost(harness, 'set-active', { organizationId: secondId }, ownerCookie)).status,
@@ -394,7 +411,7 @@ export async function observeNavigationSwitch(browser: NavigationBrowser): Promi
 				),
 			);
 			expect(restored.response.status).toBe(200);
-			await proof.page.getByRole('button', { name: secondName, exact: true }).waitFor();
+			await proof.page.locator(orgSwitcherSelector).filter({ hasText: secondName }).waitFor();
 			expect(await readActiveOrganization(browser)).toBe(secondId);
 			expect(await oldOrganization.count()).toBe(0);
 			expect(
@@ -408,8 +425,11 @@ export async function observeNavigationSwitch(browser: NavigationBrowser): Promi
 			await replies.close();
 			await proof.page.route(`**${switchPath}`, loseBeforeWrite);
 			try {
-				await proof.afterNavigation('/me', () => chooseFromMenu(browser, secondName));
-				await proof.page.getByRole('button', { name: organization.name, exact: true }).waitFor();
+				await proof.afterNavigation('/approvals', () => chooseFromMenu(browser, secondName));
+				await proof.page
+					.locator(orgSwitcherSelector)
+					.filter({ hasText: organization.name })
+					.waitFor();
 				expect(await readActiveOrganization(browser)).toBe(organization.id);
 			} finally {
 				await proof.page.unroute(`**${switchPath}`, loseBeforeWrite);
@@ -418,7 +438,7 @@ export async function observeNavigationSwitch(browser: NavigationBrowser): Promi
 
 			await runNavigationSteps([false, true], async (loseReply): Promise<void> => {
 				await visitNavigation(browser, '/me');
-				await proof.page.locator('[data-slot="dropdown-menu-trigger"]').click();
+				await proof.page.locator(orgSwitcherSelector).click();
 				await harness.database.delete(member).where(eq(member.id, secondMembership.id));
 				await switchWithHeldReply({
 					browser,
@@ -436,13 +456,16 @@ export async function observeNavigationSwitch(browser: NavigationBrowser): Promi
 				expect(await choice.isEnabled()).toBe(true);
 				expect(await proof.page.locator('#choose-organization button').count()).toBe(1);
 				await proof.afterNavigation('/owner-ready', () => choice.click());
-				await proof.page.getByRole('link', { name: 'Go to Me' }).click();
-				await proof.page.getByRole('button', { name: organization.name, exact: true }).waitFor();
+				await proof.page.getByRole('link', { name: 'Security' }).click();
+				await proof.page
+					.locator(orgSwitcherSelector)
+					.filter({ hasText: organization.name })
+					.waitFor();
 				expect(await readActiveOrganization(browser)).toBe(organization.id);
 				await harness.database.insert(member).values(secondMembership);
 			});
 			await visitNavigation(browser, '/me');
-			await proof.page.locator('[data-slot="dropdown-menu-trigger"]').click();
+			await proof.page.locator(orgSwitcherSelector).click();
 			await harness.database.delete(member).where(eq(member.userId, ownerId));
 			await switchWithHeldReply({
 				browser,

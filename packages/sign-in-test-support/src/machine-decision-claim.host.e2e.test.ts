@@ -225,10 +225,28 @@ it('recovers the stored approval after the answer is lost, resending only the or
 		const page = await harness.auth(`/device${query}`);
 		expect(page.status).toBe(200);
 		const html = await page.text();
-		expect(html).toContain('data-device-page-state="recovering"');
-		expect(html).toContain('Approval in progress');
-		expect(html).toContain('Retry approval');
-		expect(html).not.toContain('Workspaces this machine can use');
+		const stateAttr = /data-island-state="([^"]+)"/u.exec(html)?.[1];
+		if (stateAttr === undefined) throw new Error('Device approval Zero-SSR island state missing');
+		const parsedState = z
+			.object({
+				kind: z.literal('device-approval'),
+				device: z.object({
+					kind: z.literal('recovering'),
+					userCode: z.string(),
+					allowedWorkspaces: z.array(z.string()),
+				}),
+			})
+			.parse(
+				JSON.parse(
+					stateAttr
+						.replaceAll('&quot;', '"')
+						.replaceAll('&amp;', '&')
+						.replaceAll('&lt;', '<')
+						.replaceAll('&gt;', '>')
+						.replaceAll('&#39;', "'"),
+				),
+			);
+		expect(parsedState.device.allowedWorkspaces).toEqual([workspaceId]);
 		const changed = await decide('approve', []);
 		expect([changed.status, await changed.json()]).toEqual([
 			409,

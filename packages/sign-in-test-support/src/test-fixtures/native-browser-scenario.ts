@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { epochMillisecondsSchema } from '@agent-collaboration/sign-in-core';
@@ -50,17 +50,22 @@ export async function observeNativeFactorBrowser(
 		path.join(tmpdir(), `${datePrefix}-sign-in-native-browser-${host}-`),
 	);
 	// Compare served bytes with the actual build inputs embedded by sign-in-core, not the HTTP response itself.
-	const [stylesheet, island] = await Promise.all([
-		readFile(path.join(root, 'packages/sign-in-core/__generated__/sign-in.css')),
-		readFile(
-			path.join(root, 'packages/sign-in-core/__generated__/islands/sign-in-pages-island.js'),
-		),
-	]);
-	const stylesheetHash = digest(stylesheet);
-	const islandHash = digest(island);
+	const builtAssets = z
+		.object({
+			signInStylesheetPath: z.string(),
+			signInStylesheet: z.string(),
+			signInPagesIslandPath: z.string(),
+			signInPagesIsland: z.string(),
+		})
+		.parse(
+			await import(
+				pathToFileURL(path.join(root, 'packages/sign-in-core/__generated__/sign-in-page-assets.js'))
+					.href
+			),
+		);
 	const expectedAssets: Readonly<Record<string, string>> = {
-		[`/assets/sign-in-${stylesheetHash.slice(0, 16)}.css`]: stylesheetHash,
-		[`/assets/sign-in-pages-${islandHash.slice(0, 16)}.js`]: islandHash,
+		[builtAssets.signInStylesheetPath]: digest(builtAssets.signInStylesheet),
+		[builtAssets.signInPagesIslandPath]: digest(builtAssets.signInPagesIsland),
 	};
 	process.stdout.write(
 		JSON.stringify({ event: 'native-browser-evidence', host, sourceRevision, evidence }) + '\n',
@@ -182,7 +187,11 @@ export async function observeNativeFactorBrowser(
 		);
 		await activeBrowser.navigate(callback.toString());
 		await activeBrowser.readyWhen(
-			`location.pathname==='/owner-ready' && !document.querySelector('[data-sign-in-island] [data-factor-form]') && [...document.querySelectorAll('[data-sign-in-island] button')].some(node=>node.textContent.includes('Set up authenticator app'))`,
+			`location.pathname==='/owner-ready' && !!document.querySelector('[data-sb-frame="ceremony-frame"]') && !!document.querySelector('[data-sb-view="factor-setup"]') && [...document.querySelectorAll('[role="tab"]')].some(node=>node.textContent.includes('Authenticator App'))`,
+		);
+		await activeBrowser.click('[role="tab"]', 'Authenticator App');
+		await activeBrowser.readyWhen(
+			`[...document.querySelectorAll('[data-sign-in-island] button')].some(node=>node.textContent.includes('Set up authenticator app'))`,
 		);
 		await passed(activeStep, {
 			existingSessionSetup:
@@ -224,9 +233,7 @@ export async function observeNativeFactorBrowser(
 		const uri = new URL(enrollment.totpURI);
 		if (uri.searchParams.get('issuer') !== 'Switchboard')
 			throw new Error('Native authenticator issuer is not Switchboard');
-		await activeBrowser.readyWhen(
-			`document.querySelectorAll('[data-slot="input-otp-slot"]').length===6`,
-		);
+		await activeBrowser.readyWhen(`document.querySelectorAll('[data-slot="otp-slot"]').length===6`);
 		const firstVerification = await activeBrowser.responseTo(
 			'/api/auth/two-factor/verify-totp',
 			async (): Promise<void> =>
@@ -251,7 +258,7 @@ export async function observeNativeFactorBrowser(
 			activeBrowser.click('[data-sign-in-island] button', "I've saved my recovery codes"),
 		);
 		await activeBrowser.readyWhen(
-			`location.pathname==='/owner-ready' && !!document.querySelector('#create-organization')`,
+			`location.pathname==='/owner-ready' && !!document.querySelector('[data-sb-view="create-organization"]') && !!document.querySelector('#create-organization')`,
 		);
 		await passed(
 			activeStep,
@@ -271,7 +278,7 @@ export async function observeNativeFactorBrowser(
 		if (moved.status !== 200) throw new Error('Existing clock control refused');
 		await activeBrowser.navigate(activeHarness.issuer + '/owner-ready');
 		await activeBrowser.readyWhen(
-			`document.querySelectorAll('[data-slot="input-otp-slot"]').length===6 && !document.querySelector('[data-sign-in-island] [data-factor-form]') && !document.querySelector('#create-organization')`,
+			`!!document.querySelector('[data-sb-view="step-up-confirmation"]') && document.querySelectorAll('[data-slot="otp-slot"]').length===6 && !document.querySelector('#create-organization')`,
 		);
 		await passed(activeStep, {
 			controlledAdvanceMilliseconds: 16 * 60_000,
@@ -293,7 +300,7 @@ export async function observeNativeFactorBrowser(
 		);
 		if (wrongCode === undefined) throw new Error('No deterministic wrong code available');
 		await activeBrowser.evaluate(
-			`(()=>{if(document.querySelector('[data-sonner-toast]'))throw new Error('Unexpected toast before wrong-code submission');window.nativeProofToastElements=new Set();new MutationObserver(()=>{document.querySelectorAll('[data-sonner-toast]').forEach(node=>window.nativeProofToastElements.add(node));}).observe(document.body,{childList:true,subtree:true});return true;})()`,
+			`(()=>{if(document.querySelector('[data-slot="toast-item"]'))throw new Error('Unexpected toast before wrong-code submission');window.nativeProofToastElements=new Set();new MutationObserver(()=>{document.querySelectorAll('[data-slot="toast-item"]').forEach(node=>window.nativeProofToastElements.add(node));}).observe(document.body,{childList:true,subtree:true});return true;})()`,
 			z.literal(true),
 		);
 		const wrong = await activeBrowser.responseTo(
@@ -305,10 +312,10 @@ export async function observeNativeFactorBrowser(
 			throw new Error('Wrong native code did not receive a refusal');
 		// Owner decision C2=B (WS10): Better Auth's words inline and in exactly one toast.
 		await activeBrowser.readyWhen(
-			`document.querySelector('[data-sign-in-island] form [data-slot="field-error"]')?.textContent==='Invalid code' && !!document.querySelector('[data-sonner-toast]') && !document.querySelector('[data-sign-in-island] [aria-busy="true"]')`,
+			`document.querySelector('[data-sign-in-island] [data-slot="field-error"]')?.textContent==='Invalid code' && !!document.querySelector('[data-slot="toast-item"]') && !document.querySelector('[data-sign-in-island] [aria-busy="true"]')`,
 		);
 		const refusal = await activeBrowser.evaluate(
-			`({inlineMessage:document.querySelector('[data-sign-in-island] form [data-slot="field-error"]')?.textContent,toastCount:window.nativeProofToastElements.size,toasts:[...document.querySelectorAll('[data-sonner-toast]')].map(node=>node.textContent)})`,
+			`({inlineMessage:document.querySelector('[data-sign-in-island] [data-slot="field-error"]')?.textContent,toastCount:window.nativeProofToastElements.size,toasts:[...document.querySelectorAll('[data-slot="toast-item"]')].map(node=>node.textContent)})`,
 			z.strictObject({
 				inlineMessage: z.literal('Invalid code'),
 				toastCount: z.literal(1),
@@ -350,22 +357,26 @@ export async function observeNativeFactorBrowser(
 		);
 		if (created.response.status !== 200) throw new Error('Native organization creation refused');
 		await activeBrowser.readyWhen(
-			`!!document.querySelector('#security-heading') && document.querySelector('h1')?.textContent==='Your account' && !document.querySelector('#create-organization')`,
+			`document.querySelector('h1')?.textContent==='Your account' && !document.querySelector('#create-organization') && !!document.querySelector('a[href="/me"]')`,
+		);
+		await activeBrowser.navigate(activeHarness.issuer + '/me');
+		await activeBrowser.readyWhen(
+			`location.pathname==='/me' && !!document.querySelector('[data-sb-frame="switchboard-shell"]') && !!document.querySelector('[data-sb-view="security"]')`,
 		);
 		await passed(activeStep, { nativeStatus: 200, accountSecurityVisible: true }, true);
 		activeStep = 'replacement-codes';
 		const replacement = await activeBrowser.responseTo(
 			'/api/auth/two-factor/generate-backup-codes',
 			async (): Promise<void> =>
-				activeBrowser.click('form[data-factor-form] button', 'Replace recovery codes'),
+				activeBrowser.click('[data-sign-in-island] button', 'Replace recovery codes'),
 		);
 		if (replacement.response.status !== 200)
 			throw new Error('Native recovery-code replacement refused');
 		await activeBrowser.readyWhen(
-			`document.querySelector('h1')?.textContent==='New recovery codes' && ['Copy to clipboard','Download .txt','Print',"I've saved my recovery codes"].every(label=>[...document.querySelectorAll('[data-sign-in-island] button')].some(node=>node.textContent.trim()===label))`,
+			`document.querySelector('h1')?.textContent==='Save your recovery codes' && ['Copy','Download','Print',"I've saved my recovery codes"].every(label=>[...document.querySelectorAll('[data-sign-in-island] button')].some(node=>node.textContent.trim()===label))`,
 		);
 		const replacementCodes = await activeBrowser.evaluate(
-			`JSON.parse(document.querySelector('[data-sign-in-island]').dataset.islandState).codes`,
+			`[...document.querySelectorAll('[data-sb-view="recovery-codes"] li')].map(node=>node.textContent?.trim()??'').filter(Boolean)`,
 			z.array(z.string()).min(1),
 		);
 		if (replacementCodes.some((code) => enrollment.backupCodes.includes(code)))
@@ -376,13 +387,11 @@ export async function observeNativeFactorBrowser(
 			reusedOriginalCodes: false,
 		});
 		activeStep = 'replacement-finish';
-		await activeBrowser.afterNavigation('/owner-ready', async (): Promise<void> =>
-			activeBrowser.click('[data-sign-in-island] button', "I've saved my recovery codes"),
-		);
+		await activeBrowser.click('[data-sign-in-island] button', "I've saved my recovery codes");
 		await activeBrowser.readyWhen(
-			`location.pathname==='/owner-ready' && document.querySelector('h1')?.textContent==='Your account'`,
+			`location.pathname==='/me' && !!document.querySelector('[data-sb-view="security"]')`,
 		);
-		await passed(activeStep, { nextPage: 'account' }, true);
+		await passed(activeStep, { nextPage: 'security' }, true);
 		activeStep = 'session-read-no-token';
 		const sessionRead = await activeBrowser.evaluate(
 			`fetch('/api/auth/get-session',{credentials:'include'}).then(async response=>{const data=await response.json();const containsToken=value=>!!value&&typeof value==='object'&&Object.entries(value).some(([key,item])=>key==='token'||containsToken(item));return {status:response.status,hasSession:typeof data?.session?.id==='string',containsToken:containsToken(data)};})`,

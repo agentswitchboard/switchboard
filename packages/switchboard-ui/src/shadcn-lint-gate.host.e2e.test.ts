@@ -23,6 +23,7 @@ const COPIED_REPOSITORY_FILES = [
 ] as const;
 
 const PLANTED_DRIFT_PATH = 'packages/switchboard-ui/src/planted-drift.tsx';
+const SIGN_IN_PLANTED_DRIFT_PATH = 'packages/sign-in-core/src/pages/planted-drift.tsx';
 
 const PLANTED_DRIFT_SOURCE = [
 	"import type { ReactElement } from 'react';",
@@ -33,6 +34,19 @@ const PLANTED_DRIFT_SOURCE = [
 	'  return (',
 	'    <div className="bg-blue-500 p-[13px]" style={{ color: "#ff0000" }}>',
 	'      <Button className="rounded-full p-4">drift</Button>',
+	'    </div>',
+	'  );',
+	'}',
+	'',
+].join('\n');
+
+const SIGN_IN_PLANTED_DRIFT_SOURCE = [
+	"import type { ReactElement } from 'react';",
+	'',
+	'export function PlantedSignInDrift(): ReactElement {',
+	'  return (',
+	'    <div className="bg-blue-500 p-[13px]" style={{ color: "#ff0000" }}>',
+	'      drift',
 	'    </div>',
 	'  );',
 	'}',
@@ -86,6 +100,14 @@ describe('V2 @shadcn/lint planted-drift rejection gate', () => {
 			expect(run.output).toContain('shadcn(no-arbitrary-values)');
 			expect(run.output).toContain('shadcn(no-inline-styles)');
 			expect(run.output).toContain('shadcn(no-restyle)');
+
+			mkdirSync(dirname(join(scratchDir, SIGN_IN_PLANTED_DRIFT_PATH)), { recursive: true });
+			writeFileSync(join(scratchDir, SIGN_IN_PLANTED_DRIFT_PATH), SIGN_IN_PLANTED_DRIFT_SOURCE);
+			const signInRun = runOxlint(scratchDir, SIGN_IN_PLANTED_DRIFT_PATH);
+			expect(signInRun.exitCode, signInRun.output).not.toBe(0);
+			expect(signInRun.output).toContain('shadcn(no-raw-colors)');
+			expect(signInRun.output).toContain('shadcn(no-arbitrary-values)');
+			expect(signInRun.output).toContain('shadcn(no-inline-styles)');
 		} finally {
 			rmSync(scratchDir, { recursive: true, force: true });
 		}

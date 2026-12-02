@@ -2,9 +2,12 @@
 import { Menu as MenuPrimitive } from '@base-ui/react/menu';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from 'cn';
+import { CheckIcon } from 'lucide-react';
 import type { ComponentProps, ReactElement } from 'react';
 
 export const DropdownMenu = MenuPrimitive.Root;
+export const DropdownMenuGroup = MenuPrimitive.Group;
+export const DropdownMenuRadioGroup = MenuPrimitive.RadioGroup;
 
 const dropdownMenuTriggerVariants = cva('', {
 	variants: {
@@ -118,6 +121,44 @@ export function DropdownMenuItem({
 			className={cn(dropdownMenuItemVariants({ variant, layout }), className)}
 			{...props}
 		/>
+	);
+}
+
+export function DropdownMenuLabel({
+	className,
+	...props
+}: MenuPrimitive.GroupLabel.Props): ReactElement {
+	return (
+		<MenuPrimitive.GroupLabel
+			data-slot="dropdown-menu-label"
+			className={cn(
+				'px-2.5 py-1.5 text-xs font-semibold uppercase tracking-wider text-faint-foreground',
+				className,
+			)}
+			{...props}
+		/>
+	);
+}
+
+export function DropdownMenuRadioItem({
+	className,
+	children,
+	...props
+}: MenuPrimitive.RadioItem.Props): ReactElement {
+	return (
+		<MenuPrimitive.RadioItem
+			data-slot="dropdown-menu-radio-item"
+			className={cn(
+				'flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-foreground outline-none select-none data-highlighted:bg-accent',
+				className,
+			)}
+			{...props}
+		>
+			<span className="flex min-w-0 flex-1 items-center gap-2">{children}</span>
+			<MenuPrimitive.RadioItemIndicator className="shrink-0 text-primary-text">
+				<CheckIcon className="size-3.5" aria-hidden="true" />
+			</MenuPrimitive.RadioItemIndicator>
+		</MenuPrimitive.RadioItem>
 	);
 }
 

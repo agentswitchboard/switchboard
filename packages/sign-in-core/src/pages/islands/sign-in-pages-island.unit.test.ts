@@ -2,28 +2,52 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import * as React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { FactorControls } from '#sign-in-core/pages/factor-page';
 import { signInIslandAttribute } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
 
-/** A served recovery-codes page: one island root over its no-script list. */
+/** A served Zero-SSR recovery-codes page: one island root carrying JSON state. */
 function recoveryCodesPage(codes: readonly string[]): string {
 	const state = JSON.stringify({
 		kind: 'recovery-codes',
 		codes,
 		ownerReadyLocation: '/owner-ready',
 	});
-	return `<!doctype html><html><head></head><body><main><h1>New recovery codes</h1><div ${signInIslandAttribute}="" data-island-state='${state}'><ul>${codes.map((code) => `<li><code>${code}</code></li>`).join('')}</ul></div></main></body></html>`;
+	return `<!doctype html><html><head></head><body><main><div ${signInIslandAttribute}="" data-island-state='${state}'></div></main></body></html>`;
+}
+
+/** A served Zero-SSR confirm-step page: one owner-ready island in confirm factorPage state. */
+function confirmStepPage(): string {
+	const state = JSON.stringify({
+		kind: 'owner-ready',
+		callback: 'http://127.0.0.1:3000/owner-ready',
+		continueLocation: '/owner-ready',
+		resume: null,
+		resumeProfile: 'management',
+		factorPage: 'confirm',
+		createOrganization: false,
+		memberships: [],
+		activeOrganizationId: null,
+		selectionRequired: false,
+		noOrganization: false,
+		showNavigationLink: false,
+		showOrganizationAdmin: false,
+		showPeopleLink: false,
+		showMachinesLink: false,
+	});
+	return `<!doctype html><html><head></head><body><main><div ${signInIslandAttribute}="" data-island-state='${state}'></div></main></body></html>`;
 }
 
 const savedCodesButtons = (): HTMLButtonElement[] =>
 	[...document.querySelectorAll('button')].filter((button) =>
 		/saved my recovery codes/iu.test(button.textContent ?? ''),
+	);
+
+const confirmWithPasskeyButtons = (): HTMLButtonElement[] =>
+	[...document.querySelectorAll('button')].filter(
+		(button) => button.textContent?.trim() === 'Confirm with passkey',
 	);
 
 beforeEach(() => {
@@ -39,6 +63,11 @@ beforeEach(() => {
 	}));
 });
 
+afterEach(() => {
+	document.body.replaceChildren();
+	vi.unstubAllGlobals();
+});
+
 it('mounts the islands of a page a factor form writes into the same window, once per root', async () => {
 	// A first page mounts as it loads.
 	document.open();
@@ -46,7 +75,7 @@ it('mounts the islands of a page a factor form writes into the same window, once
 	document.close();
 	mountSignInIslands(document);
 	await vi.waitFor(() => expect(savedCodesButtons()).toHaveLength(1));
-	expect(document.querySelector(`[${signInIslandAttribute}] ul code`)).toBeNull();
+	expect(document.body.textContent).toContain('first-one');
 
 	// Its bootstrap may run again; a mounted root is left as it is, not mounted twice.
 	const [mountedFinish] = savedCodesButtons();
@@ -60,58 +89,31 @@ it('mounts the islands of a page a factor form writes into the same window, once
 	document.open();
 	document.write(recoveryCodesPage(['second-one', 'second-two']));
 	document.close();
-	expect(document.querySelector(`[${signInIslandAttribute}] ul code`)?.textContent).toBe(
-		'second-one',
-	);
 	mountSignInIslands(document);
 	await vi.waitFor(() => expect(savedCodesButtons()).toHaveLength(1));
 	expect(document.body.textContent).toContain('second-one');
 	expect(document.body.textContent).not.toContain('first-one');
-	// The page's one tree, and so its toaster, lives in the written document.
-	expect(document.querySelectorAll('section[aria-label^="Notifications"]')).toHaveLength(1);
+	// The page's one tree, and so its Switchboard ToastRegion, lives in the written document.
+	expect(document.querySelectorAll('[data-slot="toast-region"]')).toHaveLength(1);
 });
 
-const confirmWithPasskeyButtons = (): HTMLButtonElement[] =>
-	[...document.querySelectorAll('button')].filter(
-		(button) => button.textContent?.trim() === 'Confirm with passkey',
-	);
-
-it('offers exactly one passkey confirmation on the confirm page, before and after the island mounts', async () => {
-	// Arrange: the served confirm card, as the server renders it.
-	vi.stubGlobal(
-		'ResizeObserver',
-		class {
-			observe(): void {}
-			unobserve(): void {}
-			disconnect(): void {}
-		},
-	);
-	// input-otp probes the caret position after focus; jsdom has no layout to answer with.
-	document.elementFromPoint = (): Element | null => null;
-	const card = renderToStaticMarkup(
-		React.createElement(FactorControls, { state: 'confirm', resume: null }),
-	);
+it('offers exactly one passkey confirmation on the confirm page after the Zero-SSR island mounts', async () => {
+	// Arrange: the served Zero-SSR confirm shell.
 	document.open();
-	document.write(`<!doctype html><html><head></head><body><main>${card}</main></body></html>`);
+	document.write(confirmStepPage());
 	document.close();
-	const served = confirmWithPasskeyButtons().map((button) => button.id);
 
 	// Act
 	mountSignInIslands(document);
 	await vi.waitFor(() =>
 		expect(document.querySelector('[data-sign-in-island-mounted]')).not.toBeNull(),
 	);
-	// The island's own button carries no ID; wait for it before counting.
-	await vi.waitFor(() =>
-		expect(confirmWithPasskeyButtons().some((button) => button.id !== 'confirm-passkey')).toBe(
-			true,
-		),
-	);
+	await vi.waitFor(() => expect(confirmWithPasskeyButtons()).toHaveLength(1));
 
-	// Assert: the no-script button is the island's fallback, so the island's own replaces it.
-	expect(served).toEqual(['confirm-passkey']);
+	// Assert
+	expect(document.querySelector('[data-sb-frame="ceremony-frame"]')).not.toBeNull();
+	expect(document.querySelector('[data-sb-view="step-up-confirmation"]')).not.toBeNull();
 	expect(confirmWithPasskeyButtons()).toHaveLength(1);
-	expect(document.getElementById('confirm-passkey')).toBeNull();
 });
 
 it('switches zod JIT off before the island constructs any schema', async () => {
@@ -127,3 +129,134 @@ it('switches zod JIT off before the island constructs any schema', async () => {
 	expect(firstImport).toBe("import '#sign-in-core/pages/islands/zod-without-jit';");
 	expect(z.config().jitless).toBe(true);
 });
+
+it('mounts the signed-in /device approval island inside CeremonyFrame rather than SwitchboardShell', async () => {
+	const state = JSON.stringify({
+		kind: 'device-approval',
+		navigation: {
+			page: '/device',
+			destinations: ['/approvals', '/me', '/people'],
+			activeOrganization: {
+				organizationId: '019f0000-0000-7000-8000-000000000001',
+				organizationName: 'Acme Corp',
+				role: 'owner',
+			},
+			choices: [
+				{
+					organizationId: '019f0000-0000-7000-8000-000000000001',
+					organizationName: 'Acme Corp',
+					role: 'owner',
+				},
+			],
+			showOrganizationAdmin: true,
+			accountEmail: 'owner@example.invalid',
+		},
+		device: {
+			kind: 'refused',
+			refusal: 'expired',
+			userCode: 'ABCD1234',
+		},
+	});
+	document.open();
+	document.write(
+		`<!doctype html><html><head></head><body><main><div ${signInIslandAttribute}="" data-island-state='${state}'></div></main></body></html>`,
+	);
+	document.close();
+
+	mountSignInIslands(document);
+	await vi.waitFor(() =>
+		expect(document.querySelector('[data-sign-in-island-mounted]')).not.toBeNull(),
+	);
+	await vi.waitFor(() =>
+		expect(document.querySelector('[data-sb-frame="ceremony-frame"]')).not.toBeNull(),
+	);
+
+	expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).toBeNull();
+	expect(document.querySelector('[data-sb-view="device-approval"]')).not.toBeNull();
+});
+
+it.each<{
+	readonly name: string;
+	readonly state: Record<string, unknown>;
+	readonly expectedView: string;
+	readonly extraViews?: readonly string[];
+}>([
+	{
+		name: 'owner-ready',
+		state: {
+			kind: 'owner-ready',
+			callback: 'http://127.0.0.1:3000/owner-ready',
+			continueLocation: '/owner-ready',
+			resume: null,
+			resumeProfile: 'management',
+			factorPage: 'confirmed',
+			createOrganization: false,
+			selectionRequired: false,
+			noOrganization: false,
+			memberships: [],
+			activeOrganizationId: '019f0000-0000-7000-8000-000000000001',
+			showNavigationLink: true,
+			showOrganizationAdmin: true,
+			showPeopleLink: true,
+			showMachinesLink: true,
+			organizationSetup: {
+				organizationId: '019f0000-0000-7000-8000-000000000001',
+				state: 'settingUp',
+			},
+		},
+		expectedView: 'owner-ready',
+		extraViews: ['fleet-setup-retry'],
+	},
+	{
+		name: 'factor-refusal',
+		state: {
+			kind: 'factor-refusal',
+			reason: 'refused',
+			ownerReadyLocation: '/owner-ready',
+		},
+		expectedView: 'factor-refusal',
+	},
+	{
+		name: 'device-sign-in',
+		state: {
+			kind: 'device-sign-in',
+			signInLocation: '/sign-in?device=ABCD1234',
+		},
+		expectedView: 'device-sign-in',
+	},
+	{
+		name: 'organization-people',
+		state: {
+			kind: 'organization-people',
+			organizationId: '019f0000-0000-7000-8000-000000000001',
+			organizationName: 'Acme Corp',
+		},
+		expectedView: 'people',
+	},
+])(
+	'renders $name inside ceremony-frame with explicit data-sb-view="$expectedView" (F8, F10)',
+	async ({ name, state, expectedView, extraViews }) => {
+		document.open();
+		document.write(
+			`<!doctype html><html><head></head><body><main><div ${signInIslandAttribute}="" data-island-state='${JSON.stringify(state)}'></div></main></body></html>`,
+		);
+		document.close();
+		mountSignInIslands(document);
+		await vi.waitFor(() =>
+			expect(
+				document.querySelector('[data-sb-frame="ceremony-frame"]'),
+				`${name} must render inside ceremony-frame`,
+			).not.toBeNull(),
+		);
+		expect(
+			document.querySelector(`[data-sb-view="${expectedView}"]`),
+			`${name} must render data-sb-view="${expectedView}"`,
+		).not.toBeNull();
+		for (const extraView of extraViews ?? []) {
+			expect(
+				document.querySelector(`[data-sb-view="${extraView}"]`),
+				`${name} must render data-sb-view="${extraView}"`,
+			).not.toBeNull();
+		}
+	},
+);

@@ -74,17 +74,26 @@
 	"overrides": [
 		{
 			"files": [
-				"packages/auth-ui/src/**/*.tsx",
 				"packages/oauth-approval-ui/src/**/*.tsx",
 				"packages/tool-access-ui/src/**/*.tsx",
-				"packages/switchboard-ui/src/**/*.tsx"
+				"packages/switchboard-ui/src/**/*.tsx",
+				"packages/switchboard-genui/src/**/*.tsx",
+				"packages/switchboard-auth-ui/src/**/*.tsx",
+				"packages/switchboard-ui-demo/src/**/*.tsx",
+				"packages/sign-in-core/src/pages/**/*.tsx"
 			],
 			"rules": {
 				"react/react-in-jsx-scope": "off"
 			}
 		},
 		{
-			"files": ["packages/switchboard-ui/src/**/*.{ts,tsx}"],
+			"files": [
+				"packages/switchboard-ui/src/**/*.{ts,tsx}",
+				"packages/switchboard-genui/src/**/*.{ts,tsx}",
+				"packages/switchboard-auth-ui/src/**/*.{ts,tsx}",
+				"packages/oauth-approval-ui/src/**/*.{ts,tsx}",
+				"packages/sign-in-core/src/pages/**/*.{ts,tsx}"
+			],
 			"rules": {
 				"shadcn/no-raw-colors": "error",
 				"shadcn/no-arbitrary-values": "error",

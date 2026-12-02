@@ -369,6 +369,12 @@ export function createSignInHttpHandler(
 					store: configuration.store,
 					platform: configuration.platform,
 					machineLoginEnabled: machineLogin !== undefined,
+					...(url.pathname === '/approvals' && machineLogin !== undefined
+						? {
+								routerClientId: machineLogin.routerClientId,
+								openDatabase: configuration.openDatabase,
+							}
+						: {}),
 				});
 			const factorRoute = url.pathname.startsWith('/api/auth/two-factor/');
 			const ownerPage =
@@ -695,10 +701,10 @@ function seeOtherPath(location: string): Response {
 
 function signedInLandingPath(
 	account: NonNullable<Awaited<ReturnType<typeof readSignedInNavigationAccount>>>,
-): '/owner-ready' | '/organization-admin' | '/me' {
+): '/owner-ready' | '/approvals' {
 	const enrolled = account.factorPage === 'confirmed' || account.factorPage === 'confirm';
 	if (account.activeOrganization === null || !enrolled) return '/owner-ready';
-	return account.activeOrganization.role === 'owner' ? '/organization-admin' : '/me';
+	return '/approvals';
 }
 
 /**

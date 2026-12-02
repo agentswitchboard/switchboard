@@ -1,24 +1,28 @@
-import { permissionSelectionSummary } from '../permission-selection-summary.js';
+// First: no schema may be constructed before zod's JIT is switched off.
+import './zod-without-jit.js';
+import { ToastRegion } from '@agent-collaboration/switchboard-ui';
+import { createRoot } from 'react-dom/client';
 
-for (const form of document.querySelectorAll<HTMLFormElement>('form[data-permission-selector]')) {
-	const summaryRoot = form.querySelector<HTMLElement>('[data-permission-summary]');
-	if (summaryRoot === null) continue;
-	const renderSummary = (): void => {
-		const groupCounts = [
-			...form.querySelectorAll<HTMLElement>('[data-permission-application]'),
-		].map((application) => {
-			const mode = application.querySelector<HTMLInputElement>(
-				'input[type="radio"]:checked',
-			)?.value;
-			if (mode !== 'recommended' && mode !== 'custom') return 0;
-			return [...application.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].filter(
-				(input) =>
-					!input.disabled &&
-					(mode === 'recommended' ? input.dataset.recommended === 'true' : input.checked),
-			).length;
-		});
-		summaryRoot.textContent = permissionSelectionSummary(groupCounts);
-	};
-	form.addEventListener('change', renderSummary);
-	renderSummary();
+import { oauthClientBootstrapSchema } from '../contracts.js';
+import { oauthBootstrapAttribute } from '../shell/oauth-html-shell.js';
+import { OAuthConsentApp } from './oauth-consent-app.js';
+
+export function mountOAuthConsentApp(doc: Document = document): boolean {
+	const rootElement = doc.querySelector<HTMLElement>(`[${oauthBootstrapAttribute}]`);
+	if (rootElement === null) return false;
+	const raw = rootElement.getAttribute(oauthBootstrapAttribute);
+	if (raw === null) return false;
+	const parsed = oauthClientBootstrapSchema.safeParse(JSON.parse(raw));
+	if (!parsed.success) return false;
+	createRoot(rootElement).render(
+		<>
+			<OAuthConsentApp bootstrap={parsed.data} />
+			<ToastRegion />
+		</>,
+	);
+	return true;
+}
+
+if (typeof document !== 'undefined' && document.getElementById('oauth-root') !== null) {
+	mountOAuthConsentApp(document);
 }

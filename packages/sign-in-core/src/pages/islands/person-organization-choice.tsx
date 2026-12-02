@@ -1,9 +1,9 @@
+/** @jsxImportSource react */
+import { OrganizationChooserView } from '@agent-collaboration/switchboard-auth-ui';
 import * as React from 'react';
 
-import {
-	OrganizationChooserCard,
-	type OrganizationChooserCardProps,
-} from '#sign-in-core/pages/person-organization-choice';
+import type { OrganizationChoice } from '#sign-in-core/contracts/organization-membership';
+import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 interface OrganizationChoiceBrowser {
 	readonly setActive: (organizationId: string) => Promise<{ readonly ok: boolean }>;
@@ -75,33 +75,45 @@ export function setActivePersonOrganization(organizationId: string): Promise<Res
 	});
 }
 
-export function PersonOrganizationChoice(
-	props: Pick<OrganizationChooserCardProps, 'choices' | 'activeOrganizationId'>,
-): React.ReactElement {
+export function PersonOrganizationChoice(props: {
+	readonly choices: readonly OrganizationChoice[];
+	readonly activeOrganizationId: OrganizationId | null;
+	readonly embedded?: boolean;
+	readonly footerSlot?: React.ReactNode;
+}): React.ReactElement {
 	const [pending, setPending] = React.useState(false);
+	const [error, setError] = React.useState<string | null>(() =>
+		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : null,
+	);
 	const pendingReference = React.useRef(false);
-	React.useEffect(() => {
-		if (!takeOrganizationSwitchRefusal(browserSessionStorage())) return;
-		// The chooser's status line is the server page's own, outside this island.
-		const status = document.getElementById('status');
-		if (status !== null) status.textContent = organizationSwitchRefusedWords;
-	}, []);
-	function submit(event: React.FormEvent<HTMLFormElement>): void {
-		event.preventDefault();
+
+	function handleChoose(organizationId: string): void {
 		if (pendingReference.current) return;
-		const submitter = event.nativeEvent instanceof SubmitEvent ? event.nativeEvent.submitter : null;
-		if (!(submitter instanceof HTMLButtonElement) || submitter.value.length === 0) return;
 		pendingReference.current = true;
 		setPending(true);
-		void switchPersonOrganization(submitter.value, {
+		void switchPersonOrganization(organizationId, {
 			setActive: setActivePersonOrganization,
 			replace: (): void => location.replace(location.href),
 			showRefusal: (): void => {
-				const status = document.getElementById('status');
-				if (status !== null) status.textContent = organizationSwitchRefusedWords;
+				setError(organizationSwitchRefusedWords);
 				rememberOrganizationSwitchRefusal(browserSessionStorage());
 			},
 		});
 	}
-	return <OrganizationChooserCard {...props} pending={pending} onSubmit={submit} />;
+
+	return (
+		<OrganizationChooserView
+			choices={props.choices.map((choice) => ({
+				organizationId: choice.organizationId,
+				organizationName: choice.organizationName,
+				role: choice.role,
+			}))}
+			activeOrganizationId={props.activeOrganizationId}
+			embedded={props.embedded === true}
+			pending={pending}
+			errorMessage={error}
+			{...(props.footerSlot === undefined ? {} : { footer: props.footerSlot })}
+			onSelectOrganization={handleChoose}
+		/>
+	);
 }

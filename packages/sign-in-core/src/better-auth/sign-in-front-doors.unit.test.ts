@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import {
 	createSignInHttpHandler,
@@ -11,6 +12,7 @@ import {
 	uuid7Schema,
 	type SignInPlatform,
 } from '#sign-in-core/contracts/sign-in-platform';
+import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
 import { signInSchema } from '#sign-in-core/storage/sign-in-schema';
 import { createSignInStore } from '#sign-in-core/storage/sign-in-store';
 
@@ -73,6 +75,10 @@ function createSignedOutHandler(): (request: Request) => Promise<Response> {
 	return createSignInHttpHandler(httpConfiguration);
 }
 
+afterEach(() => {
+	document.body.replaceChildren();
+});
+
 it('redirects signed-out GET / to /sign-in instead of returning 404 JSON', async () => {
 	const handler = createSignedOutHandler();
 	const response = await handler(new Request(`${issuer}/`, { method: 'GET' }));
@@ -89,8 +95,15 @@ it('renders a clean escaped HTML error page on GET /api/auth/error instead of 40
 	expect(response.status).toBe(200);
 	expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
 	const html = await response.text();
-	expect(html).toContain('Back to Sign in');
-	expect(html).toContain('not-allowed');
+	document.open();
+	document.write(html);
+	document.close();
+	mountSignInIslands(document);
+	await vi.waitFor(() => {
+		expect(document.querySelector('[data-sb-view="auth-error"]')).not.toBeNull();
+	});
+	expect(document.body.textContent).toContain('Back to Sign in');
+	expect(document.body.textContent).toContain('not-allowed');
 });
 
 it('neither injects nor echoes non-slug XSS payloads in GET /api/auth/error?error=...', async () => {
@@ -106,9 +119,16 @@ it('neither injects nor echoes non-slug XSS payloads in GET /api/auth/error?erro
 	expect(html).not.toContain('<script>alert(1)</script>');
 	expect(html).not.toContain('&lt;script&gt;');
 	expect(html).not.toContain('alert(1)');
-	expect(html).not.toContain('<code');
-	expect(html).toContain('Something went wrong while signing you in.');
-	expect(html).toContain('Back to Sign in');
+	document.open();
+	document.write(html);
+	document.close();
+	mountSignInIslands(document);
+	await vi.waitFor(() => {
+		expect(document.querySelector('[data-sb-view="auth-error"]')).not.toBeNull();
+	});
+	expect(document.querySelector('code')).toBeNull();
+	expect(document.body.textContent).toContain('Something went wrong while signing you in.');
+	expect(document.body.textContent).toContain('Back to Sign in');
 });
 
 it('redirects signed-out GET /consent to /sign-in instead of returning 404 JSON', async () => {

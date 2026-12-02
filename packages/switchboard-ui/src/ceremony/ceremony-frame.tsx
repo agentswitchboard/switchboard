@@ -1,18 +1,10 @@
 import { cn } from 'cn';
 import type { ReactElement, ReactNode } from 'react';
 
+import { BrandMark } from '../ui/brand-mark';
 import { Card } from '../ui/card';
 
-export function BrandMark(): ReactElement {
-	return (
-		<div className="inline-flex items-center gap-2.5 text-sm font-semibold tracking-tight text-foreground">
-			<span className="sb-brand-mark grid size-6 place-items-center rounded-md text-xs font-extrabold text-primary-foreground">
-				S
-			</span>
-			<span>Switchboard</span>
-		</div>
-	);
-}
+export { BrandMark };
 
 export interface CeremonyHeaderProps {
 	readonly icon: ReactNode;
@@ -45,19 +37,25 @@ export interface CeremonyFrameProps {
 export function CeremonyFrame(props: CeremonyFrameProps): ReactElement {
 	if (props.isPhone === true) {
 		return (
-			<div className="sb-ceremony-surface flex flex-1 flex-col px-6 pt-14 pb-10">
+			<main
+				data-sb-frame="ceremony-frame"
+				className="sb-ceremony-surface flex flex-1 flex-col px-6 pt-14 pb-10"
+			>
 				<div className="flex flex-1 flex-col">{props.children}</div>
-			</div>
+			</main>
 		);
 	}
 
 	return (
-		<div className="sb-ceremony-surface flex min-h-screen flex-1 flex-col items-center justify-center px-4 py-8 sm:px-6 sm:py-12">
+		<main
+			data-sb-frame="ceremony-frame"
+			className="sb-ceremony-surface flex min-h-screen flex-1 flex-col items-center justify-center px-4 py-8 sm:px-6 sm:py-12"
+		>
 			<div className={cn('w-full', props.wide === true ? 'max-w-xl' : 'max-w-lg')}>
 				<Card emphasis="strong" padding="lg" elevation="overlay">
 					{props.children}
 				</Card>
 			</div>
-		</div>
+		</main>
 	);
 }

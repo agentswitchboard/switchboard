@@ -100,7 +100,7 @@ export async function holdMePasskeyListDuring(
 			.waitForResponse(
 				(candidate) =>
 					candidate.request().method() === 'GET' &&
-					new URL(candidate.url()).pathname === '/api/auth/get-session' &&
+					new URL(candidate.url()).pathname === '/api/auth/list-accounts' &&
 					new URL(candidate.request().frame().url()).pathname === '/me',
 				{ timeout: 0 },
 			)

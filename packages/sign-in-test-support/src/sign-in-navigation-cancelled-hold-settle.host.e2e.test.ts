@@ -8,7 +8,7 @@ import { observeCancelledHoldProof } from '#sign-in-test-support/test-fixtures/s
 useControlledSignInClock();
 
 const hosts = ['node', 'cloudflare'] as const;
-const sessionPath = '/api/auth/get-session';
+const sessionPath = '/api/auth/list-accounts';
 
 it.each(hosts)(
 	'sign-in navigation N8 cancelled-hold navigation is not over while its Me document session request is held, and returns once it is released on %s',

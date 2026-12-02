@@ -8,6 +8,7 @@ import { expect, it } from 'vitest';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { ownerEmail, setupFleetCli } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import { mountIsolatedSignInDom } from '#sign-in-test-support/test-fixtures/mount-isolated-sign-in-dom';
 import { loginThroughNativeOwnerCli } from '#sign-in-test-support/test-fixtures/native-cli-proof';
 import {
 	createServedOwnerBrowser,
@@ -30,7 +31,15 @@ it('people: the management link shows provider sign-in with a live cookie and ow
 					async browser(printedUrl): Promise<readonly string[]> {
 						const signIn = await harness.auth(printedUrl, { headers: navigationHeaders });
 						expect(signIn.status).toBe(200);
-						expect(await signIn.text()).toContain('Continue with Google');
+						const mountedSignIn = await mountIsolatedSignInDom({
+							html: await signIn.text(),
+							url: printedUrl,
+						});
+						try {
+							expect(mountedSignIn.document.body.textContent).toContain('Continue with Google');
+						} finally {
+							await mountedSignIn.close();
+						}
 						const ready = new URL(printedUrl);
 						ready.pathname = '/owner-ready';
 						return createServedOwnerBrowser({
@@ -51,7 +60,7 @@ it('people: the management link shows provider sign-in with a live cookie and ow
 				}),
 			),
 		);
-		expect(requests).toEqual(['/api/auth/passkey/list-user-passkeys', '/api/auth/owner/bootstrap']);
+		expect(requests).toEqual(['/api/auth/owner/bootstrap']);
 		expect(claims.organization_id).toBe(target.organizationId);
 	} finally {
 		await harness.close();

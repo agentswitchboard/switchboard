@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { organizationAdminPage } from '#sign-in-core/better-auth/organization-admin-page';
 import { uuid7Schema, type SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
 import { signInIslandStateSchema } from '#sign-in-core/pages/islands/sign-in-island-state';
+import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 /** Known random bytes 00…0f, so the page's nonce is a fixed value. */
@@ -22,6 +23,10 @@ async function servedPage(showPeopleLink: boolean): Promise<{
 	readonly response: Response;
 	readonly page: Document;
 }> {
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ error: 'unavailable' }, { status: 503 })),
+	);
 	const response = organizationAdminPage({
 		organizationId,
 		organizationName: '<script>untrusted()</script>',
@@ -30,26 +35,43 @@ async function servedPage(showPeopleLink: boolean): Promise<{
 		crypto: fixedBytesCrypto,
 		centralWebSocketOrigin: 'wss://central.example.invalid',
 	});
-	const page = new DOMParser().parseFromString(await response.clone().text(), 'text/html');
+	const html = await response.clone().text();
+	const page = new DOMParser().parseFromString(html, 'text/html');
+	document.open();
+	document.write(html);
+	document.close();
+	mountSignInIslands(document);
+	await vi.waitFor(() => {
+		expect(document.querySelector('[data-sb-view="workspaces"]')).not.toBeNull();
+	});
 	return { response, page };
 }
+
+afterEach(() => {
+	document.body.replaceChildren();
+	vi.unstubAllGlobals();
+});
 
 it.each([false, true])(
 	'renders the owner-only People link only when permission is %s',
 	async (showPeopleLink) => {
 		// Act
-		const { page } = await servedPage(showPeopleLink);
+		await servedPage(showPeopleLink);
 
 		// Assert
-		expect(page.body.textContent).toContain('<script>untrusted()</script>');
-		const link = page.querySelector('a');
+		expect(document.body.textContent).toContain('<script>untrusted()</script>');
+		const link = document.querySelector('a');
 		expect(link?.textContent ?? null).toBe(showPeopleLink ? 'People' : null);
 		if (showPeopleLink) expect(link?.getAttribute('href')).toBe('/people');
 	},
 );
 
-it('wraps the page in SignedInShell with navigation links when navigation state is supplied', async () => {
+it('wraps the page in SwitchboardShell with navigation links when navigation state is supplied', async () => {
 	// Act
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ error: 'unavailable' }, { status: 503 })),
+	);
 	const response = organizationAdminPage({
 		organizationId,
 		organizationName: 'Research',
@@ -59,20 +81,27 @@ it('wraps the page in SignedInShell with navigation links when navigation state 
 			page: '/organization-admin',
 			activeOrganization: { organizationId, organizationName: 'Research', role: 'owner' },
 			choices: [{ organizationId, organizationName: 'Research', role: 'owner' }],
-			destinations: ['/me', '/people'],
+			destinations: ['/approvals', '/me', '/people'],
 			showOrganizationAdmin: true,
 			showMachines: true,
 		},
 		crypto: fixedBytesCrypto,
 		centralWebSocketOrigin: 'wss://central.example.invalid',
 	});
-	const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+	document.open();
+	document.write(await response.text());
+	document.close();
+	mountSignInIslands(document);
+	await vi.waitFor(() => {
+		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).not.toBeNull();
+		expect(document.querySelector('[data-sb-view="workspaces"]')).not.toBeNull();
+	});
 
 	// Assert
-	const hrefs = [...page.querySelectorAll('a')].map((link) => link.getAttribute('href'));
+	const hrefs = [...document.querySelectorAll('a')].map((link) => link.getAttribute('href'));
+	expect(hrefs).toContain('/approvals');
 	expect(hrefs).toContain('/organization-admin');
 	expect(hrefs).toContain('/people');
-	expect(hrefs).toContain('/device');
 	expect(hrefs).toContain('/me');
 	expect(hrefs).not.toContain(`/api/auth/organization/people?organizationId=${organizationId}`);
 });
@@ -102,9 +131,7 @@ it('hands the island its state and runs no script but the nonce-gated island boo
 		['module', fixedNonce],
 	]);
 	expect(scripts[0]?.textContent).toContain('mountSignInIslands(document)');
-	expect(page.querySelector('noscript')?.textContent).toBe(
-		"Enable JavaScript to manage this organization's workspaces.",
-	);
+	expect(page.querySelector('noscript')?.textContent).toBe('Enable JavaScript to use Switchboard.');
 });
 
 it('C3: lets the island connect to itself and central exactly, with no scheme or host wildcard', async () => {
@@ -113,6 +140,6 @@ it('C3: lets the island connect to itself and central exactly, with no scheme or
 
 	// Assert: the whole policy, written out; connect-src names only central's configured origin.
 	expect(response.headers.get('content-security-policy')).toBe(
-		`default-src 'none'; script-src 'nonce-${fixedNonce}'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss://central.example.invalid; frame-src blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+		`default-src 'none'; script-src 'nonce-${fixedNonce}'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' wss://central.example.invalid; frame-src blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
 	);
 });

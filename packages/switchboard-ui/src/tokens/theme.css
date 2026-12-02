@@ -78,6 +78,11 @@
 	--color-sidebar-foreground: var(--sb-text-secondary);
 	--color-sidebar-border: var(--sb-border-subtle);
 
+	--color-brand-google-red: var(--sb-brand-google-red);
+	--color-brand-google-yellow: var(--sb-brand-google-yellow);
+	--color-brand-google-blue: var(--sb-brand-google-blue);
+	--color-brand-google-green: var(--sb-brand-google-green);
+
 	--radius-sm: 6px;
 	--radius-md: 8px;
 	--radius-lg: 12px;
@@ -132,6 +137,11 @@
 	--sb-mauve: #cba6f7;
 	--sb-mauve-tint: rgba(203, 166, 247, 0.13);
 	--sb-mauve-border: rgba(203, 166, 247, 0.28);
+
+	--sb-brand-google-red: #f44336;
+	--sb-brand-google-yellow: #ffc107;
+	--sb-brand-google-blue: #448aff;
+	--sb-brand-google-green: #43a047;
 }
 
 @layer base {

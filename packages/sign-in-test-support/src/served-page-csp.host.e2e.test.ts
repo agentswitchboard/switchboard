@@ -20,7 +20,7 @@ it('names Turnstile only in the sign-in page policy; signed-in pages frame only 
 			/script-src 'nonce-[a-f0-9]+' https:\/\/challenges\.cloudflare\.com;/u,
 		);
 		expect(signInPolicy.replace(/'nonce-[a-f0-9]+'/u, "'nonce'")).toBe(
-			`default-src 'none'; script-src 'nonce' https://${turnstileOrigin}; style-src 'self'; img-src 'self' data:; connect-src 'self' https://${turnstileOrigin}; frame-src https://${turnstileOrigin}; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+			`default-src 'none'; script-src 'nonce' https://${turnstileOrigin}; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://${turnstileOrigin}; frame-src https://${turnstileOrigin}; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
 		);
 		expect(await signIn.text()).toContain(`https://${turnstileOrigin}/turnstile/v0/api.js`);
 
@@ -36,7 +36,7 @@ it('names Turnstile only in the sign-in page policy; signed-in pages frame only 
 		for (const page of [ownerReady, factorPage]) {
 			const policy = page.headers.get('content-security-policy') ?? '';
 			expect(policy.replace(/'nonce-[a-f0-9]+'/u, "'nonce'")).toBe(
-				"default-src 'none'; script-src 'nonce'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+				"default-src 'none'; script-src 'nonce'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 			);
 			expect(await page.text()).not.toContain(turnstileOrigin);
 		}

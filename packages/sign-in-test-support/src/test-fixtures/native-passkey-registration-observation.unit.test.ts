@@ -15,8 +15,8 @@ import {
 } from '#sign-in-test-support/test-fixtures/native-passkey-registration-observation';
 import type { PlaywrightBrowserPage } from '#sign-in-test-support/test-fixtures/playwright-browser';
 
-// The served fallback contract is factor-page.tsx's Add button inside IslandRoot.
-const fallbackMarkup = `<h1 id="security-heading">Security</h1><div id="status"></div><div data-sign-in-island data-island-state='{"kind":"passkey-management"}'><button id="add-passkey" type="button">Add passkey</button></div>`;
+// The served fallback contract for Security (/me) passkey management.
+const fallbackMarkup = `<div data-sb-view="security"><h1 id="security-heading">Security</h1><div id="status"></div><div data-sign-in-island data-island-state='{"kind":"signed-in-navigation","navigation":{"page":"/me"}}'><button id="add-passkey" type="button">Add passkey</button></div></div>`;
 
 it('rejects server fallback and mount-without-controls before accepting the committed enabled control', () => {
 	const dom = createIsolatedPageDom(fallbackMarkup, 'http://localhost/owner-ready');

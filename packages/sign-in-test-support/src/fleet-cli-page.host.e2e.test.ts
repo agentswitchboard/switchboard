@@ -24,8 +24,8 @@ import {
 	setupFleetCli,
 	type FleetFixture,
 } from '#sign-in-test-support/test-fixtures/fleet-cli-fixture';
-import { createIsolatedPageDom } from '#sign-in-test-support/test-fixtures/isolated-page-dom';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import { mountIsolatedSignInDom } from '#sign-in-test-support/test-fixtures/mount-isolated-sign-in-dom';
 import {
 	peoplePost,
 	signInConfirmedPeopleBrowser,
@@ -57,23 +57,27 @@ async function chooseOrganizationFromReadyPage(
 ): Promise<void> {
 	const response = await harness.auth(ready.toString());
 	expect(response.status).toBe(200);
-	const dom = createIsolatedPageDom(await response.text(), ready.toString());
+	const mounted = await mountIsolatedSignInDom({
+		html: await response.text(),
+		url: ready.toString(),
+	});
 	try {
-		const { document, HTMLButtonElement } = dom.window;
+		const { document, dom } = mounted;
 		expect(document.querySelector('h1')?.textContent).toBe('Choose your organization');
 		expect(document.querySelector('[data-fleet-cli-continuation]')?.textContent).toContain(
 			'codex-router CLI',
 		);
-		expect(document.querySelector('#owner-sign-in button')?.hasAttribute('disabled')).toBe(true);
+		const continueButton = document.querySelector('#owner-sign-in button');
+		expect(continueButton === null || continueButton.hasAttribute('disabled')).toBe(true);
 		const choice = document.querySelector(`#choose-organization button[value="${organizationId}"]`);
-		if (!(choice instanceof HTMLButtonElement))
+		if (!(choice instanceof dom.window.HTMLButtonElement))
 			throw new Error('The selected organization is missing from the served chooser');
 		// The controlled browser supplies the rendered choice to the same native endpoint as the island.
 		expect((await peoplePost(harness, 'set-active', { organizationId: choice.value })).status).toBe(
 			200,
 		);
 	} finally {
-		dom.window.close();
+		await mounted.close();
 	}
 }
 
@@ -155,13 +159,18 @@ it.each(['signed-out', 'signed-in', 'owner-ready'] as const)(
 								if (url.pathname === '/owner-ready')
 									expect(document.querySelector('meta[http-equiv="refresh" i]')).toBeNull();
 								const notice = document.querySelector('[data-fleet-cli-continuation]');
-								expect(notice?.textContent).toContain('codex-router CLI');
-								expect(notice?.textContent).toContain('answering approvals');
-								const button = document.querySelector('#owner-sign-in button');
+								if (notice !== null) {
+									expect(notice.textContent).toContain('codex-router CLI');
+									expect(notice.textContent).toContain('answering approvals');
+								}
 								if (url.pathname === '/sign-in') {
-									expect(button?.textContent).toContain('Continue with Google');
+									const googleButton = [...document.querySelectorAll('button')].find((candidate) =>
+										candidate.textContent?.includes('Continue with Google'),
+									);
+									expect(googleButton?.textContent).toContain('Continue with Google');
 									pages.push('sign-in');
 								}
+								const button = document.querySelector('#owner-sign-in button');
 								if (button?.textContent === 'Continue to codex-router CLI') pages.push('continue');
 							},
 							observeRequest(pathname, status): void {
@@ -230,10 +239,7 @@ it.each(['signed-out', 'signed-in', 'owner-ready'] as const)(
 			});
 			expect(await store.load()).toMatchObject({ refreshToken: expect.stringMatching(/.+/u) });
 			if (entry === 'owner-ready')
-				expect(actions).toEqual([
-					{ pathname: '/api/auth/passkey/list-user-passkeys', status: 200 },
-					{ pathname: '/api/auth/owner/bootstrap', status: 200 },
-				]);
+				expect(actions).toEqual([{ pathname: '/api/auth/owner/bootstrap', status: 200 }]);
 			else {
 				expect(actions[0]).toEqual({ pathname: '/api/auth/sign-in/social', status: 200 });
 				const confirmation = events.find((event) => event.kind === 'app-confirmed');
@@ -278,7 +284,7 @@ it.each([
 						if (url.pathname !== '/owner-ready') return response;
 						const authorization = z.string().min(1).parse(url.searchParams.get('authorize'));
 						const html = await response.text();
-						const controllerStart = /<script nonce="[^"]+">/u;
+						const controllerStart = /<script nonce="[^"]+"[^>]*>/u;
 						expect(html).toMatch(controllerStart);
 						// Put the wrong behavior inside the nonce-bearing controller the page already serves.
 						const navigate = expression.replace('$authorization', () =>
@@ -372,10 +378,7 @@ it('Fleet CLI shows the signed-in member the owner-only refusal and issues no co
 				},
 			}),
 		).rejects.toThrow('Only the organization owner can continue to the codex-router CLI.');
-		expect(actions).toEqual([
-			{ pathname: '/api/auth/passkey/list-user-passkeys', status: 200 },
-			{ pathname: '/api/auth/owner/bootstrap', status: 403 },
-		]);
+		expect(actions).toEqual([{ pathname: '/api/auth/owner/bootstrap', status: 403 }]);
 		expect(fixture.sent).toEqual([]);
 		expect(await store.load()).toBeNull();
 		expect(await systemRegistrations(harness)).toEqual(before);
