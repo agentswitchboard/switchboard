@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
 import { lstat, mkdir, open, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -104,7 +104,7 @@ export async function readPrivatePairFile(path: string): Promise<string | null> 
 }
 
 async function writePairFile(path: string, contents: string): Promise<void> {
-	const temporary = join(dirname(path), `.${randomUUID()}.tmp`);
+	const temporary = join(dirname(path), `.${randomBytes(16).toString('hex')}.tmp`);
 	try {
 		await writeFile(temporary, contents, { mode: 0o600, flag: 'wx' });
 		await rename(temporary, path);

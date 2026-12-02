@@ -233,7 +233,7 @@ async function runLocalPair(args: ReturnType<typeof parsePairArgs>): Promise<voi
 			listeners,
 			socketExists,
 			wait: waitForService,
-			spawn: startPairChild,
+			startChild: startPairChild,
 		},
 	};
 	if (command === 'start') {

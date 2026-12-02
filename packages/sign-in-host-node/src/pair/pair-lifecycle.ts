@@ -26,7 +26,7 @@ export interface PairLifecycleSystem {
 		readonly label: string;
 		readonly signal: AbortSignal;
 	}) => Promise<void>;
-	readonly spawn: (service: PairService) => PairChild;
+	readonly startChild: (service: PairService) => PairChild;
 }
 
 export interface PairLifecycle {
@@ -183,7 +183,7 @@ export async function runForegroundPair(
 	try {
 		for (const service of services) {
 			signal.throwIfAborted();
-			const child = system.spawn(service);
+			const child = system.startChild(service);
 			children.push(child);
 			undo.push(child.stop);
 			await waitForReady({

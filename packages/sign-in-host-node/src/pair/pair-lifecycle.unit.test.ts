@@ -131,7 +131,7 @@ function fakeSystem(
 				async wait({ ready }): Promise<void> {
 					if (!(await ready())) throw new Error('Fake listener was not ready');
 				},
-				spawn(): never {
+				startChild(): never {
 					throw new Error('Unexpected child spawn');
 				},
 			},
