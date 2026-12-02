@@ -1,0 +1,220 @@
+import { execFile } from 'node:child_process';
+import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+import { afterEach, beforeEach, expect, it } from 'vitest';
+
+import {
+	signInRunnerExecutable,
+	startPairProcess,
+	type ProcessExit,
+} from '#sign-in-host-node/test-fixtures/sign-in-pair-process';
+import {
+	fixtureSecrets,
+	signInRunnerSettings,
+} from '#sign-in-host-node/test-fixtures/sign-in-runner-settings';
+
+let root: string;
+let config: string;
+let secretsFile: string;
+const runner = fileURLToPath(signInRunnerExecutable);
+
+async function writeSettings(settings: ReturnType<typeof signInRunnerSettings>): Promise<void> {
+	await writeFile(config, JSON.stringify({ ...settings, secretsFile }));
+}
+
+beforeEach(async (): Promise<void> => {
+	root = await mkdtemp(join(tmpdir(), 'signin-runner-'));
+	config = join(root, 'sign-in.jsonc');
+	secretsFile = join(root, 'secrets.json');
+	await writeFile(secretsFile, JSON.stringify(fixtureSecrets), { mode: 0o600 });
+	await writeSettings(signInRunnerSettings({ root }));
+});
+
+afterEach(async (): Promise<void> => {
+	await rm(root, { recursive: true, force: true });
+});
+
+async function expectFailure(
+	error: string,
+	paths: readonly (readonly string[])[],
+	exitCode = 2,
+	args: readonly string[] = ['serve', '--config', config],
+): Promise<void> {
+	const result = await new Promise<{
+		readonly code: unknown;
+		readonly stdout: string;
+		readonly stderr: string;
+	}>((resolve, reject) => {
+		execFile(
+			process.execPath,
+			[runner, ...args],
+			{ timeout: 8_000, killSignal: 'SIGKILL' },
+			(failure, stdout, stderr): void => {
+				if (failure?.killed === true)
+					return reject(new Error('Runner failed to exit before its deadline'));
+				resolve({ code: failure?.code ?? 0, stdout, stderr });
+			},
+		);
+	});
+	// Check before comparing the diagnostic, so assertion output cannot print a planted secret.
+	expect(result.stdout.includes(fixtureSecrets.secret)).toBe(false);
+	expect(result.stderr.includes(fixtureSecrets.secret)).toBe(false);
+	expect(result).toEqual({
+		code: exitCode,
+		stdout: '',
+		stderr: `${JSON.stringify({ error, paths })}\n`,
+	});
+}
+
+it('reports usage, loader and host schema failures with redacted diagnostics and exit 2', async (): Promise<void> => {
+	await expectFailure('invalid-arguments', [], 2, [fixtureSecrets.secret]);
+	await writeFile(config, `{ "port": "${fixtureSecrets.secret}"`);
+	await expectFailure('config-file-refused', []);
+	await writeFile(config, JSON.stringify({ secret: fixtureSecrets.secret, secretsFile }));
+	await expectFailure('config-contains-secret', [['secret']]);
+	await writeSettings(signInRunnerSettings({ root }));
+	await chmod(secretsFile, 0o644);
+	await expectFailure('secrets-file-refused', []);
+	await chmod(secretsFile, 0o600);
+	await writeFile(secretsFile, JSON.stringify({ ...fixtureSecrets, extra: fixtureSecrets.secret }));
+	await expectFailure('secrets-file-refused', [[]]);
+	await writeFile(secretsFile, JSON.stringify(fixtureSecrets));
+	await writeFile(
+		config,
+		JSON.stringify({ ...signInRunnerSettings({ root }), secretsFile, port: fixtureSecrets.secret }),
+	);
+	await expectFailure('invalid-configuration', [['port']]);
+	const settings = signInRunnerSettings({ root });
+	await writeSettings({
+		...settings,
+		configuration: {
+			...settings.configuration,
+			toolPortalOrigin: `https://portal.example.invalid/${fixtureSecrets.secret}`,
+		},
+	});
+	await expectFailure('invalid-configuration', []);
+});
+
+it('refuses symlinked and FIFO secrets files without blocking', async (): Promise<void> => {
+	const settings = signInRunnerSettings({ root });
+	const linkedSecrets = join(root, 'linked-secrets.json');
+	await symlink(secretsFile, linkedSecrets);
+	await writeFile(config, JSON.stringify({ ...settings, secretsFile: linkedSecrets }));
+	await expectFailure('secrets-file-refused', []);
+
+	const fifoSecrets = join(root, 'fifo-secrets.json');
+	await promisify(execFile)('mkfifo', ['-m', '600', fifoSecrets], {
+		timeout: 8_000,
+		killSignal: 'SIGKILL',
+	});
+	await writeFile(config, JSON.stringify({ ...settings, secretsFile: fifoSecrets }));
+	await expectFailure('secrets-file-refused', []);
+});
+
+it('maps the startup guards to exit 2 and storage and listener failures to exit 1', async (): Promise<void> => {
+	const settings = signInRunnerSettings({ root });
+	await writeSettings({ ...settings, centralSocketPath: join(root, 'missing', 'signin.sock') });
+	await expectFailure('central-socket-directory-refused', []);
+	await writeFile(settings.stateDirectory, 'not a directory');
+	await writeSettings(settings);
+	await expectFailure('database-error', [], 1);
+	await rm(settings.stateDirectory);
+
+	const occupied = createServer();
+	await new Promise<void>((resolve, reject) => {
+		occupied.once('error', reject);
+		occupied.listen(0, '127.0.0.1', resolve);
+	});
+	try {
+		const address = occupied.address();
+		if (address === null || typeof address === 'string') throw new Error('Expected a TCP listener');
+		await writeSettings({ ...settings, port: address.port });
+		await expectFailure('listener-error', [], 1);
+	} finally {
+		await new Promise<void>((resolve) => {
+			occupied.close((): void => resolve());
+		});
+	}
+	await writeSettings(signInRunnerSettings({ root, issuer: 'http://localhost:9000' }));
+	await expectFailure('passkey-relying-party-changed', []);
+});
+
+it.each(['SIGTERM', 'SIGINT'] as const)(
+	'runs the built executable and closes on %s',
+	async (signal): Promise<void> => {
+		const child = startPairProcess(runner, ['serve', '--config', config]);
+		try {
+			const ready = await child.waitForLine('sign-in listening: ');
+			expect(ready).toMatch(
+				/^sign-in listening: http:\/\/127\.0\.0\.1:\d+ \(central socket .+\)$/u,
+			);
+			expect(ready.includes(fixtureSecrets.secret)).toBe(false);
+		} finally {
+			expect(await child.stop(signal)).toEqual({ code: 0, signal: null });
+		}
+	},
+);
+
+it('exits 1 on a second signal while close awaits the final telemetry export', async (): Promise<void> => {
+	const shutdownExport = Promise.withResolvers<void>();
+	const collector = createHttpServer((request, response): void => {
+		request.setEncoding('utf8');
+		let body = '';
+		request.on('data', (chunk: string): void => {
+			body += chunk;
+		});
+		request.once('end', (): void => {
+			if (
+				request.method === 'POST' &&
+				request.url === '/v1/logs' &&
+				body.includes('listener-stopped')
+			) {
+				// This export is emitted inside close(). Withhold its response until the child exits.
+				shutdownExport.resolve();
+				return;
+			}
+			response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+		});
+	});
+	await new Promise<void>((resolve, reject) => {
+		collector.once('error', reject);
+		collector.listen(0, '127.0.0.1', resolve);
+	});
+	let child: ReturnType<typeof startPairProcess> | undefined;
+	let firstStop: Promise<ProcessExit> | undefined;
+	try {
+		const address = collector.address();
+		if (address === null || typeof address === 'string') throw new Error('Collector did not bind');
+		await writeSettings({
+			...signInRunnerSettings({ root }),
+			otlpEndpoint: `http://127.0.0.1:${address.port}`,
+		});
+		child = startPairProcess(runner, ['serve', '--config', config], {
+			PATH: process.env.PATH,
+			OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: 'http/json',
+			OTEL_EXPORTER_OTLP_LOGS_COMPRESSION: 'none',
+		});
+		await child.waitForLine('sign-in listening: ');
+		firstStop = child.stop('SIGTERM');
+		await Promise.race([
+			shutdownExport.promise,
+			firstStop.then(({ code, signal }): never => {
+				throw new Error(`Runner exited (${code ?? signal}) before exporting listener-stopped`);
+			}),
+		]);
+
+		expect(await child.stop('SIGINT')).toEqual({ code: 1, signal: null });
+	} finally {
+		await new Promise<void>((resolve) => {
+			collector.close((): void => resolve());
+			collector.closeAllConnections();
+		});
+		await (firstStop ?? child?.stop());
+	}
+});

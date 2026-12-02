@@ -33,6 +33,10 @@ import {
 	type NodeSignInListener,
 } from '#sign-in-host-node/sign-in-http-listener';
 import { createNodeSignInLogging } from '#sign-in-host-node/sign-in-logging';
+import {
+	isPrivateCentralSocketDirectory,
+	pinPasskeyRelyingPartyId,
+} from '#sign-in-host-node/sign-in-startup-guards';
 import { trustedClientAddressSchema } from '#sign-in-host-node/trusted-client-address';
 
 const providerCredentialsSchema = z.strictObject({
@@ -91,7 +95,12 @@ export type StartNodeSignInHostResult =
 	| { readonly kind: 'started'; readonly host: NodeSignInHost }
 	| {
 			readonly kind: 'unavailable';
-			readonly reason: 'invalid-configuration' | 'database-error' | 'listener-error';
+			readonly reason:
+				| 'invalid-configuration'
+				| 'database-error'
+				| 'listener-error'
+				| 'central-socket-directory-refused'
+				| 'passkey-relying-party-changed';
 	  };
 
 export function createNodeSignInConfiguration(props: {
@@ -140,7 +149,13 @@ export async function startNodeSignInHost(props: {
 	readonly deadlines?: SignInDeadlines;
 	readonly output?: Writable;
 }): Promise<StartNodeSignInHostResult> {
-	const parsed = nodeSignInSettingsSchema.safeParse(props.settings);
+	let parsed: ReturnType<typeof nodeSignInSettingsSchema.safeParse>;
+	try {
+		parsed = nodeSignInSettingsSchema.safeParse(props.settings);
+	} catch {
+		// The deployment schema's tool portal origin transform can throw while normalizing input.
+		return { kind: 'unavailable', reason: 'invalid-configuration' };
+	}
 	if (!parsed.success) return { kind: 'unavailable', reason: 'invalid-configuration' };
 	const settings = parsed.data;
 	const endpoint = z
@@ -148,6 +163,14 @@ export async function startNodeSignInHost(props: {
 		.optional()
 		.safeParse(settings.otlpEndpoint ?? process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
 	if (!endpoint.success) return { kind: 'unavailable', reason: 'invalid-configuration' };
+	if (!(await isPrivateCentralSocketDirectory(settings.centralSocketPath)))
+		return { kind: 'unavailable', reason: 'central-socket-directory-refused' };
+	try {
+		if (!(await pinPasskeyRelyingPartyId(settings.stateDirectory, settings.configuration.issuer)))
+			return { kind: 'unavailable', reason: 'passkey-relying-party-changed' };
+	} catch {
+		return { kind: 'unavailable', reason: 'database-error' };
+	}
 	const opened = await openNodeSignInDatabase({ stateDirectory: settings.stateDirectory });
 	if (opened.kind === 'unavailable') return opened;
 	const clock = props.clock ?? createWebSignInCapabilities().clock;

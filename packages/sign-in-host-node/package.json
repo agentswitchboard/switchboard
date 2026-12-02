@@ -8,6 +8,9 @@
 		"url": "git+https://github.com/agent-collaboration/switchboard.git",
 		"directory": "packages/sign-in-host-node"
 	},
+	"bin": {
+		"sign-in-host-node": "./dist/cli/sign-in-host-node.js"
+	},
 	"files": [
 		"dist"
 	],
@@ -36,6 +39,7 @@
 		"@logtape/otel": "2.3.0",
 		"better-sqlite3": "13.0.3",
 		"drizzle-orm": "0.45.2",
+		"jsonc-parser": "3.3.1",
 		"zod": "4.4.3"
 	},
 	"devDependencies": {

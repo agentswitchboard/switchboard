@@ -1,0 +1,17 @@
+{
+	"listen": "127.0.0.1:9300",
+	// Sign-in's centralSocketPath is <root>/signin.sock. Create root with mode 0700.
+	"root": "/absolute/path/to/central-state",
+	"signIn": {
+		"issuer": "https://machine.example-tailnet.ts.net",
+		"allowedWebOrigin": "https://machine.example-tailnet.ts.net",
+		"publicOrigin": "https://machine.example-tailnet.ts.net:8443",
+		"audience": "https://central.example.invalid/stamp",
+		"adminAudience": "https://central.example.invalid/admin",
+		"webLinkAudience": "https://central.example.invalid/web-link",
+		"cliLinkAudience": "https://central.example.invalid/cli-link",
+		"machineAudience": "https://central.example.invalid/machine",
+		"jwksUrl": "http://127.0.0.1:9200/api/auth/jwks",
+		"serviceId": "33333333-3333-7333-8333-333333333333",
+	},
+}
