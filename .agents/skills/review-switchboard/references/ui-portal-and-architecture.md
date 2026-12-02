@@ -1,6 +1,6 @@
 # UI, portal and architecture
 
-Load this reference when a change touches `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/tool-*/**`, `packages/oauth-*/**`, `python/**`, `pnpm-lock.yaml`, a `package.json` or a `tsconfig*.json`.
+Load this reference (from `<merge-base>`) when a change touches `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/config-contracts/**`, `packages/tool-*/**` (including legacy `tool-access-ui`), `packages/oauth-*/**`, `python/**`, `pnpm-lock.yaml`, a `package.json` or a `tsconfig*.json`.
 
 ## 1. Package ownership
 
@@ -16,7 +16,8 @@ Keep each responsibility in its current owning package (AGENTS.md; `.cursor/rule
 | `switchboard-ui` (Layer 1), `switchboard-genui` (Layer 2), `switchboard-auth-ui` (Layer 3A, presentation only) | Design system, generative UI, auth and approvals views | The dependencies forbidden by `ui-architecture-gates.unit.test.ts` (below) |
 | `switchboard-ui-demo` (private) | The prototype app and its demo state | Being imported by a production package |
 | `agent-portal-sdk` | Portable contracts (`src/portable-contracts/`), the source of the generated Python contracts | Hand-maintained duplicates in Python |
-| `tool-access`, `tool-engine`, `tool-host-core`, `tool-host-node`, `tool-host-cloudflare` | Tool dispatch and the hosted MCP proxy with injected ports | Packed-closure regressions (`scripts/verify-tool-*-closure.ts`) |
+| `config-contracts` | Config compiler and Zod schemas (`src/oauth-config-examples.integration.test.ts`) | Runtime host bindings |
+| `tool-access`, `tool-engine`, `tool-host-core`, `tool-host-node`, `tool-host-cloudflare`, `tool-access-ui` (legacy) | Tool dispatch and the hosted MCP proxy with injected ports (`tool-access-ui` is legacy and banned from new UI layers) | Packed-closure regressions (`scripts/verify-tool-*-closure.ts`); new dependencies on `tool-access-ui` |
 | `oauth-broker`, `oauth-broker-contracts`, `oauth-approval-ui` | The OAuth broker, its contracts and the approval UI | `hono/jsx`, `react-dom/server`, `node:fs` or the legacy `tool-access-ui` in `oauth-approval-ui` |
 
 Check:

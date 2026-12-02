@@ -1,6 +1,6 @@
 # Dual host, machine login and fail-closed staging
 
-Load this reference when a change touches `packages/sign-in-core/**`, `packages/sign-in-host-cloudflare/**`, `packages/sign-in-host-node/**` or a Wrangler template. Every item names the source to open on the target revision.
+Load this reference (from `<merge-base>`) when a change touches `packages/sign-in-core/**` (other than `src/pages/**`), `packages/sign-in-host-cloudflare/**`, `packages/sign-in-host-node/**`, `packages/sign-in-owner-cli/**`, `packages/sign-in-platform-web/**` or a Wrangler template. Every item names the source to open on `<target>`.
 
 ## 1. Dual-host parity: workerd + D1 vs Node + SQLite
 
@@ -15,21 +15,21 @@ One shared handler in `packages/sign-in-core` serves two hosts, and each host in
 
 Check:
 
-- **Clock injection.** Each new time decision reads `platform.clock.now()`, which returns epoch milliseconds, and converts it with `Math.floor(ms / 1000)` where seconds are compared. Core may not read the real clock at all. The `portal-architecture` audit (`scripts/audit-portal-architecture.ts`) allows `Date` only as `new Date(value)`. Better Auth internals that use their own `new Date()` must not decide machine-token outcomes; that is why `handleAtomicMachineRefresh` replaces the stock refresh grant for machine clients.
+- **Clock injection.** Each new time decision reads `platform.clock.now()`, which returns epoch milliseconds, and converts it with `Math.floor(ms / 1000)` where seconds are compared. Sign-in **server-core** (`packages/sign-in-core/src` server modules, S6) may not read the real clock or ambient runtime globals; the AST/type-checker audit (`scripts/audit-portal-architecture.ts`) allows `Date` only as `new Date(value)` (locally declared bindings such as a parameter named `crypto` are distinct from ambient globals). Better Auth internals that use their own `new Date()` must not decide machine-token outcomes; that is why `handleAtomicMachineRefresh` replaces the stock refresh grant for machine clients.
 - **Atomics without transactions.** `packages/sign-in-core/src/better-auth/authorization-fenced-adapter.ts` builds the stock Drizzle adapter with `transaction: false` and routes every fenced member, organization and session write through `createAuthorizationFenceMutations`.
   - A new multi-statement write is one `AtomicStatementGroup` passed to `platform.runAtomically`.
   - `{ kind: 'failed', reason: 'database-error' }` maps to an unavailable answer, never to a refusal.
   - A read-then-write sequence or a second `runAtomically` call for one logical change is Blocking.
 - **Race convergence.** Concurrency is decided in SQL, not by reading first. `commitMachineRefreshRotation` (`packages/sign-in-core/src/storage/machine-refresh-store.ts`) updates `WHERE id = ? AND revoked IS NULL`, then conditionally inserts with `INSERT ... SELECT` keyed on that update. A change that turns this into an unconditional insert, or that inspects rows outside the batch, can leave two active successors.
 - **D1 sessions.** Database access goes through the injected `openDatabase` factory, so `withSession('first-primary')` stays in force (`sign-in-database.unit.test.ts` expects `['first-primary', 'first-primary']`). Reaching the raw `DB` binding directly drops read-after-write consistency.
-- **Node listener refusals.** `packages/sign-in-host-node/src/sign-in-http-listener.ts` enforces pre-route bounds in a fixed precedence order before handing a request to the shared handler:
-  1. Oversized declared `Content-Length` past the route limit → `413 request-too-large` (runs first, before any header check).
+- **Node listener refusals.** `packages/sign-in-host-node/src/sign-in-http-listener.ts` (`receiveRequest` / `receiveRequestHead`) constructs and validates the request head first and bypasses body handling for `GET` and `HEAD`. In the **body-bearing branch** (after head validation, before handing the request to the shared handler), it enforces pre-route bounds in fixed precedence order:
+  1. Oversized declared `Content-Length` past the route limit → `413 request-too-large` (runs first in the body-bearing branch).
   2. `Upgrade` exemption: a mint `POST` carrying `Upgrade` bypasses the listener's repeated-`Content-Type` refusal so it reaches the shared route (`403 upgrade-refused` in `person-link/person-link-mint-route.ts` and `staging-verification/staging-verification-request.ts`), unless refused by the body limit. `shouldUpgradeCallback: () => false` ensures Node never answers `101`.
   3. Repeated mint `POST` `Content-Type` (`(request.headersDistinct['content-type']?.length ?? 0) > 1`, when `!head.headers.has('upgrade')`) → `415 content-type-refused`. Node's `headers` keeps only the first line, so reading it would see one JSON type where the client sent two.
   4. Streamed-body limit (`readBoundedBody`) → `413 request-too-large` before the shared handler runs.
   - On the staging verification entry, repeated `Authorization` or `Content-Type` lines are comma-joined the way a Worker sees them, so the shared decision refuses the ambiguity.
   - Once past the listener, `person-link/person-link-mint-route.ts` applies its own route ordering (method `405` → `Upgrade` `403` → request shape → `Content-Type` `415` → body).
-  - A new header read on Node that uses `headers` where a repeat matters, or a change to either the listener's pre-route precedence or the mint route's ordering, is a parity finding.
+  - A new header read on Node that uses `headers` where a repeat matters, or a change to either the body-bearing pre-route precedence or the mint route's ordering, is a parity finding.
 - **Startup guards.** `packages/sign-in-host-node/src/sign-in-node-host.ts` parses `nodeSignInSettingsSchema` (a `z.strictObject`, `hostname` defaulting to `127.0.0.1`), and its `superRefine` refuses the staging entry unless the issuer is an `http://` loopback issuer *and* the bind is a loopback host. Weakening either check is Blocking.
 - **Wrangler public templates.** Keep the two templates distinct:
   - `packages/sign-in-host-cloudflare/wrangler.example.jsonc` carries synthetic placeholders only: `"database_name": "replace-with-sign-in-database"`, placeholder `database_id` `00000000-0000-4000-8000-000000000000`, example Worker name `agent-sign-in-example` and a documented test Turnstile site key.
@@ -37,7 +37,11 @@ Check:
   - A real account ID, D1 database name or ID, route, zone or deployed Worker name in a tracked file is Blocking. Deployment-specific `wrangler.jsonc` files are not matched by `.gitignore`, so keeping them untracked is an active review check.
   - Secrets live in `.dev.vars` (ignored by Git) or the platform's secret store, never in `vars`.
 
-Proof: the affected dual-host `packages/sign-in-test-support` suites (`startLocalAuthHarness` / `SIGN_IN_TEST_HOST`), run with both `SIGN_IN_TEST_HOST=cloudflare` and `SIGN_IN_TEST_HOST=node`. `local-auth-harness.ts` defaults to `cloudflare` when the variable is unset, so CI alone proves one host. Storage-level properties use `storage-cases/dual-storage-test-host.ts` with both legs, `better-sqlite3` and `d1-workerd`. (Standalone loopback fixture suites that bind their own local HTTP server and ignore `SIGN_IN_TEST_HOST` do not require two legs.)
+Proof: match host receipts to what the suite actually executes and what the PR claims (`local-auth-harness.ts` resolves `options.host` before `SIGN_IN_TEST_HOST` and defaults to `cloudflare`):
+- **Env-selectable dual-host suites** (`startLocalAuthHarness` without a pinned `options.host`, e.g., `machine-refresh-resilience.host.e2e.test.ts`, `people-passkey-page.host.e2e.test.ts`): run twice (`SIGN_IN_TEST_HOST=cloudflare` and `SIGN_IN_TEST_HOST=node`); CI runs only the `cloudflare` default.
+- **Fixed-host suites** (pinning `options.host`, e.g., `sign-in-jwks-entry.host.e2e.test.ts` pinning `cloudflare` for a Worker service binding): re-running with `SIGN_IN_TEST_HOST=node` still runs Cloudflare; accept only for that host-specific claim and never count it as Node proof.
+- **Self-parameterized dual-leg suites** (explicitly running both `better-sqlite3` and `d1-workerd` in one run — via `storage-cases/dual-storage-test-host.ts` such as `device-redemption.hegel.host.e2e.test.ts` or via an explicit loop such as `fuzz/organization-sequences.host.e2e.test.ts` + `fuzz/organization-sequence-host.ts`): run once and confirm both observed legs.
+- **Standalone loopback fixtures** (binding their own HTTP server and ignoring `SIGN_IN_TEST_HOST`, e.g., `m2-approvals-fixture.host.e2e.test.ts`): run once.
 
 ## 2. Machine refresh resilience
 
@@ -56,20 +60,20 @@ The `30s` timeout belongs to the Router's machine-enrollment client, not to this
 
 Check:
 
-- **Transient faults map to `503`.** `machineTokenUnavailableError()` (`better-auth/machine-token-contributor.ts`) is the only answer for:
+- **Transient faults map to `503` (machine-classified requests only).** For machine-classified requests on `/api/auth/oauth2/token` (`device_code` and non-owner-CLI `refresh_token` grants), `machineTokenUnavailableError()` (`better-auth/machine-token-contributor.ts`) is the required released answer for:
   - Central being unavailable or giving an unparsable decision;
   - an enrollment mismatch;
   - a decision that fails `isMachineDecisionCurrent`;
   - signing, encryption, storage and release-fence faults.
 
-  `handleAtomicMachineRefresh` turns any error that is not an `APIError` into the same `503`. A new path that throws `invalid_grant`, `invalid_client` or a bare error class for one of these faults is Blocking: the Router treats `(400, invalid_grant)` as terminal.
-- **Pre-classification guard.** `better-auth/sign-in-http-handler.ts` marks `/api/auth/oauth2/token` device-code grants, and refresh grants from clients other than `ownerFleetCliClientId`, as machine candidates *before* awaiting `readMachineEnrollmentClient`. A storage fault during that lookup still returns `temporarilyUnavailableMachineTokenResponse()`: `503`, `Cache-Control: no-store`, `Pragma: no-cache`, `Retry-After: 5`. Moving the flag after the await brings back `503 sign-in-unavailable`, which the client does not retry cleanly.
+  Grade internal errors by their **released HTTP response and persisted family state**: `handleAtomicMachineRefresh` (`better-auth/machine-refresh-rotation.ts`) catches non-`APIError` faults and maps them to `machineTokenUnavailableError()`. An internal helper throwing before that boundary catch is not by itself a defect; a path is Blocking when a transient or internal fault escapes as terminal `400 invalid_grant`, `400 invalid_client`, or `503 sign-in-unavailable` for a machine-classified request, or corrupts rotation state.
+- **Pre-classification guard & intentional owner-CLI control.** `better-auth/sign-in-http-handler.ts` marks `/api/auth/oauth2/token` device-code grants, and refresh grants from clients other than `ownerFleetCliClientId`, as machine candidates *before* awaiting `readMachineEnrollmentClient`. A storage fault during that lookup returns `temporarilyUnavailableMachineTokenResponse()`: `503`, `Cache-Control: no-store`, `Pragma: no-cache`, `Retry-After: 5`. Moving the flag after the await brings back `503 sign-in-unavailable` for machine clients, which the Router does not retry cleanly. Conversely, the `ownerFleetCliClientId` control intentionally stays non-machine and returns ordinary `503 sign-in-unavailable` (verified by V2 in `machine-refresh-resilience.host.e2e.test.ts`); do not flag that control as a finding.
 - **Error projection.** `response-release/machine-device-response.ts` normalizes any `status >= 500` on the token path to `503 temporarily_unavailable`, preserves a valid numeric upstream `retry-after` or defaults to `5`, and sends only protocol cache and retry headers (`machineResponseHeaders`).
 - **Atomic rotation and a single active successor.** In `better-auth/machine-refresh-rotation.ts`:
-  - Central is consulted and the response is signed and pre-validated (`validateMachineTokenReleaseCandidate`) *before* `commitMachineRefreshRotation`.
+  - Central is consulted and the response is signed and pre-validated (`validateMachineTokenReleaseCandidate`) *before* `commitMachineRefreshRotation` mutates refresh-family rotation state.
   - `failed` maps to `503`, and the predecessor stays active.
   - `lost-race` re-reads the predecessor and pairs its already-signed, pre-validated JWT with the winner's committed successor `refresh_token` (whereas a later replay in Branch A signs a fresh JWT after consulting Central).
-  - Any path that mutates storage before signing, or that can commit a successor without retiring the predecessor in the same batch, is Blocking.
+  - Any path that mutates **refresh-family rotation state** (retiring the predecessor, recording replay, inserting a successor) before signing/pre-validation, or that can commit a successor without retiring the predecessor in the same batch, is Blocking. Independently authorized Central-directed client disable writes (`disableMachineEnrollmentClient` / `onRefused` in `machine-token-contributor.ts`, called before preparation) are distinct from rotation state and are intentional.
 - **Replay and reuse.** `readMachineRefreshReplay` returns the stored successor token only inside the replay window, and only while that successor is still active and unexpired. Otherwise:
   - reuse calls `invalidateMachineRefreshFamily` (one atomic delete of the access and refresh rows for `(clientId, userId)`) and returns `400 invalid_grant`;
   - an envelope whose organization or enrollment does not match returns `503` without a wipe.
@@ -87,8 +91,15 @@ Proof: `packages/sign-in-test-support/src/machine-refresh-resilience.host.e2e.te
   - an `https:` `*.workers.dev` hostname with one or two DNS labels before the suffix, on the default port only.
 
   Credentials in the URL are refused. Every custom domain, which is where production lives, is refused, so a production configuration that enables `stagingVerificationEntry` fails to parse.
-- **The question is asked at every layer.** The schema asks it, `staging-verification-request.ts` asks it again of the configuration and of each request URL, and the Node host requires a loopback issuer on a loopback bind (`isStagingVerificationLoopbackIssuer`, `isLoopbackListenHost`). On Node, a staging-entry request that did not come straight over loopback (both socket ends loopback, no proxy header, one plain `Host`) is given the origin `https://untrusted-ingress.invalid`, so it gets the generic `404`.
-- **Rule for any staging-only option.** This covers the staging verification entry and any future staging-only Turnstile-disabled mode or `*.ts.net` staging host. The option must fail closed on production and custom domains, at configuration parse *and* at request time, on both hosts. Widening `isStagingVerificationIssuer`, adding a hostname pattern, or making Turnstile optional on a non-loopback issuer needs explicit owner approval cited in the PR. Without it the change is Blocking.
+- **Fail-closed locks at every layer.** Beyond `isStagingVerificationIssuer`, `packages/sign-in-core/src/staging-verification/staging-verification-request.ts` and the Node host enforce three more independent locks:
+  1. **Distinct staging credential (`stagingVerificationOffering`):** the entry is offered only when an independently configured staging verification credential is present AND strictly distinct from `AUTH_SECRET` (`secret.secret !== props.authSecret`). A missing or reused credential keeps the route unoffered.
+  2. **Configured-issuer origin equality (`isStagingVerificationRequest`):** the incoming request must match `requestUrl.origin === offering.issuerOrigin` in addition to `isStagingVerificationIssuer(requestUrl)`. A request arriving on a different origin that also passes `isStagingVerificationIssuer` must fail closed as unoffered.
+  3. **Node loopback bind & direct ingress:** the Node host requires a loopback issuer on a loopback bind (`isStagingVerificationLoopbackIssuer`, `isLoopbackListenHost`). On Node, a staging-entry request that did not come straight over loopback (both socket ends loopback, no proxy header, one plain `Host`) is given the origin `https://untrusted-ingress.invalid`, so it gets the generic `404`.
+- **Rule for any staging-only option.** This covers the staging verification entry and any future staging-only Turnstile-disabled mode or `*.ts.net` staging host. The option must fail closed on production and custom domains, at configuration parse *and* at request time, on both hosts. Widening `isStagingVerificationIssuer`, weakening the distinct-credential or origin-equality locks, adding a hostname pattern, or making Turnstile optional on a non-loopback issuer needs explicit owner approval cited in the PR. Without it the change is Blocking.
 - **Turnstile stays coupled to the issuer.** `turnstile.kind: 'local'` requires a loopback issuer, and `'deployed'` forbids one. A deployed configuration also requires a `wss://` `centralWebSocketOrigin`.
 
-Proof: schema unit tests for each new accepted and refused issuer form, including a custom-domain refusal; the Node listener integration tests for the ingress rule; and the staging journey's open status in `verify-auth` stays as it is until BG staging exists.
+Proof:
+- `packages/sign-in-core/src/contracts/staging-verification-configuration.unit.test.ts` (schema tests for accepted and refused issuer forms, including custom-domain refusals);
+- `packages/sign-in-core/src/better-auth/staging-verification-entry.unit.test.ts` (missing/reused credentials and mismatched staging-eligible origins returning the generic unoffered response with no session);
+- `packages/sign-in-host-node/src/sign-in-node-host-staging-verification.integration.test.ts` (Node listener loopback-ingress and bind rules);
+- and the staging journey's open status in `verify-auth` stays as it is until BG staging exists.

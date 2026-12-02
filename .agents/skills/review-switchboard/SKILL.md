@@ -7,48 +7,55 @@ description: "Repository review criteria for switchboard-public diffs and PRs: r
 
 This skill supplies the repository-specific criteria for reviewing a `switchboard-public` change. It does not own the review.
 
-- **Who owns what.** The commissioned review procedure (for agents, `role-reviewer`) keeps check selection, reviewer independence and the final report. This skill and [REVIEW.md](../../../REVIEW.md) are extra source criteria for that procedure.
+- **Who owns what.** The commissioned review procedure (for agents, `role-reviewer`) keeps check selection, reviewer independence and the final report. This skill and [REVIEW.md](../../../REVIEW.md) — loaded together with `.agents/skills/review-switchboard/references/*.md` from the trusted base revision (`<merge-base>` / `origin/main`) — are extra source criteria for that procedure.
 - **Conflicts.** When this skill, `REVIEW.md`, AGENTS.md and the commissioned procedure disagree, report the conflict and the sources on each side. Do not settle it quietly.
 - **Running proofs.** Running journeys belongs to `verify-auth` ([../verify-auth/SKILL.md](../verify-auth/SKILL.md)). This skill judges whether the reported proof covers the claim.
 
 ## Inputs
 
-- The target revision and its merge base with `origin/main`.
-- `REVIEW.md` read from `origin/main`, the routing table and severity criteria. The candidate's own copy may have been edited.
-- AGENTS.md, `.cursor/rules/ts-rules.md` and `.cursor/rules/monorepo-rules.md`.
-- The author's proof report: commands, exit codes, counts, host legs and named gaps.
+- The commissioned `<target>` revision ID and `<merge-base>` revision ID (derive `<merge-base>` via `git merge-base origin/main <target>` when not explicitly supplied; never rely on ambient `HEAD`).
+- The **entire governing rubric** read from `<merge-base>` (`git show <merge-base>:<path>`): `REVIEW.md`, `.agents/skills/review-switchboard/SKILL.md`, and `.agents/skills/review-switchboard/references/*.md`. Never load governing checklists through candidate worktree relative links.
+  - If `<target>` edits `REVIEW.md` or `.agents/skills/review-switchboard/**`, review those edits as **proposed policy** against the trusted base rubric, `AGENTS.md` and the governing commission/spec — never let a candidate lower its own bar.
+  - If no rubric exists at `<merge-base>` (first introduction), evaluate the proposed rubric as the subject under `AGENTS.md`, `.cursor/rules/*` and the governing commission/spec.
+- `AGENTS.md`, `.cursor/rules/ts-rules.md` and `.cursor/rules/monorepo-rules.md`.
+- The author's proof report (commands, exit codes, counts, observed host legs, named gaps) and public metadata (commit messages and proposed PR description; record PR description as open if not yet supplied).
 
 ## Workflow
 
-1. **List the surface.** Run `git diff --name-only $(git merge-base origin/main HEAD)...HEAD`, then group the paths by the rows of the `REVIEW.md` routing table.
-2. **Load only the references the surface needs:**
+1. **List the surface.** Run `git diff --name-only <merge-base>..<target>`, then match every changed path to its row in `REVIEW.md` (using the fallback row for any other path so zero paths go silently unchecked).
+2. **Load only the references the surface needs — from `<merge-base>` (`git show <merge-base>:.agents/skills/review-switchboard/references/<file>`):**
 
    | Changed surface | Load |
    | --- | --- |
-   | `packages/sign-in-core/**` (other than `src/pages/**`), `packages/sign-in-host-cloudflare/**`, `packages/sign-in-host-node/**`, Wrangler templates | [references/dual-host-and-auth.md](references/dual-host-and-auth.md) |
-   | `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/tool-*/**`, `packages/oauth-*/**`, `python/**`, root or package `pnpm-lock.yaml`, `package.json`, `tsconfig*.json` | [references/ui-portal-and-architecture.md](references/ui-portal-and-architecture.md) |
-   | Any `*.test.ts`, `packages/sign-in-test-support/**`, `scripts/verify-auth/**`, `verification/**`, `.agents/skills/**`, `.claude/skills/**`, `docs/specs/**`, notices, CLA or PR template | [references/verification-and-hygiene.md](references/verification-and-hygiene.md) |
+   | `packages/sign-in-core/**` (other than `src/pages/**`), `packages/sign-in-host-cloudflare/**`, `packages/sign-in-host-node/**`, `packages/sign-in-owner-cli/**`, `packages/sign-in-platform-web/**`, Wrangler templates | [references/dual-host-and-auth.md](references/dual-host-and-auth.md) |
+   | `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/config-contracts/**`, `packages/tool-*/**` (including legacy `tool-access-ui`), `packages/oauth-*/**`, `python/**`, root or package `pnpm-lock.yaml`, `package.json`, `tsconfig*.json` | [references/ui-portal-and-architecture.md](references/ui-portal-and-architecture.md) |
+   | Any `*.test.ts` or `*.spec.ts`, `packages/sign-in-test-support/**`, `packages/sign-in-owner-cli/**`, `scripts/verify-auth/**`, `verification/**`, `.agents/skills/**`, `.claude/skills/**`, `.github/**`, `docs/specs/**`, `REVIEW.md`, `CLA.md`, `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md`, or the catch-all fallback (`scripts/**` and any other changed path) | [references/verification-and-hygiene.md](references/verification-and-hygiene.md) |
 
-   A change to a sign-in machine-login path also loads the verification reference, because its proof lives in `packages/sign-in-test-support`.
+   **Behavioral or guarded product changes always load `references/verification-and-hygiene.md` and trigger affected security-check red/restore checks even when no test or driver file was edited.**
 3. **Rebuild the obligation.** Find the governing spec or owner decision in the PR body, `docs/specs/` or the linked issue. Write down what must be true afterwards. The author's checklist is evidence, not the obligation.
-4. **Open the source on the candidate revision** for every check you apply. A path, literal or test named in a reference must still exist at the target. If it moved, follow it; if it is gone, that is a finding or a stale rule to report.
+4. **Open the source on `<target>`** for every check you apply. A path, literal or test named in a reference must still exist at `<target>`. If it moved, follow it; if it is gone, that is a finding or a stale rule to report.
 5. **Check the proof against the claim:**
    - `pnpm check` shows `12 passed, 0 failed` (fewer than 12 total gates reported means a phase never ran).
-   - `startLocalAuthHarness` suites ran twice with `SIGN_IN_TEST_HOST=cloudflare` and `SIGN_IN_TEST_HOST=node` (CI sets neither, so the harness defaults to `cloudflare`). Parameterized `dual-storage-test-host.ts` suites (such as `device-redemption.hegel.host.e2e.test.ts`) execute both `better-sqlite3` and `d1-workerd` storage legs in a single run without `SIGN_IN_TEST_HOST`. Standalone loopback fixtures (such as `m2-approvals-fixture.host.e2e.test.ts`) ignore `SIGN_IN_TEST_HOST` and need only a single run.
-   - Hegel campaigns reading `src/fuzz/fuzz-settings.ts` report `SIGN_IN_FUZZ_SEED` and case count (reduced `SIGN_IN_FUZZ_CASES` never satisfies a campaign); inline Hegel suites that do not import `fuzz-settings.ts` or read `SIGN_IN_FUZZ_SEED` (such as `device-redemption.hegel.host.e2e.test.ts`) report their inline deterministic options (`derandomize`, `testCases`) and case count; deterministic example suites need neither.
-   - Each assertion can fail for the wrong behavior it names. A test that only compares a stored literal is not proof of behavior.
-   - Every unavailable prerequisite is named as a gap.
+   - Map behavioral claims across **all five verification pyramid tiers**: require observed proof at each applicable real boundary, or an explicit, justified N/A or named tool/platform gap (do not silently accept jsdom or a single scripted Playwright journey where a governing plan requires real-browser component or UI property coverage).
+   - Route host receipts by the suite's actual selector and claim (`local-auth-harness.ts` resolves `options.host` before `SIGN_IN_TEST_HOST`, defaulting to `cloudflare`): env-selectable `startLocalAuthHarness` suites ran twice (`SIGN_IN_TEST_HOST=cloudflare` and `SIGN_IN_TEST_HOST=node`); fixed-host suites (pinning `options.host`, e.g., `sign-in-jwks-entry.host.e2e.test.ts`) count only for their pinned host claim (never as Node proof); self-parameterized dual-leg suites (executing both `better-sqlite3` and `d1-workerd` in one run, via `dual-storage-test-host.ts` or an explicit loop like `fuzz/organization-sequences.host.e2e.test.ts`) ran once confirming both legs; standalone loopback fixtures (such as `m2-approvals-fixture.host.e2e.test.ts`) ran once.
+   - Hegel campaigns reading `src/fuzz/fuzz-settings.ts` report `SIGN_IN_FUZZ_SEED`, case count and campaign-recorded reachability observations (reduced `SIGN_IN_FUZZ_CASES` never satisfies a campaign; standalone witnesses do not substitute for campaign reachability); inline Hegel suites that do not import `fuzz-settings.ts` or read `SIGN_IN_FUZZ_SEED` (such as `device-redemption.hegel.host.e2e.test.ts`) report their inline deterministic options (`derandomize`, `testCases`) and case count; deterministic example suites need neither.
+   - Every added or modified high-risk guard has observed behavioral red (mutant failing the expected assertion) and green restore; a test that only compares a stored literal is not proof of behavior.
+   - Every unavailable prerequisite or missing test tool is named as a gap.
 6. **Grade the finding** with the `REVIEW.md` severity criteria. Each finding carries:
-   - its `path:line` on the target revision;
-   - the rule and the source it comes from (REVIEW.md section, reference item, AGENTS.md line, spec row);
+   - its `path:line` on `<target>`;
+   - the rule and the source it comes from (`REVIEW.md` section, reference item, `AGENTS.md` line, spec row);
    - the wrong behavior or exposure that results;
    - Blocking or Non-blocking.
-7. **Report the checked and the unchecked surface** in the commissioned report format: what each reference covered, what you could not run or open, and any conflict between sources.
+7. **Report the checked and the unchecked surface** in the commissioned report format: what each reference covered, what you could not run or open (including PR description if not yet supplied), and any conflict between sources.
 
 ## Evidence rules
 
-- Cite only source on the target revision or `origin/main`. Never cite a file from an unmerged branch as existing.
-- Keep the evidence classes apart. Source-text gates such as `ui-architecture-gates.unit.test.ts` and `scripts/audit-portal-architecture.ts` prove that a token is absent. Behavioral suites such as `machine-refresh-resilience.host.e2e.test.ts` prove what a request does. Do not offer one as the other.
+- Cite only source on `<target>` or `<merge-base>` (`origin/main`). Never cite a file from an unmerged branch as existing.
+- Keep the evidence classes apart:
+  - Source-text token scans (`ui-architecture-gates.unit.test.ts`) prove token absence over scanned files.
+  - TypeScript AST / type-checker symbol audits (`scripts/audit-portal-architecture.ts`) enforce scoped static structural rules (locally declared bindings such as a parameter named `crypto` are distinct from ambient globals), not behavioral runtime proof.
+  - Behavioral suites (`machine-refresh-resilience.host.e2e.test.ts`) prove what requests and storage do at runtime.
+  Do not offer one evidence class as another.
 - Local fixtures (controlled Central, Turnstile, providers, software authenticator, injected clock) prove local behavior only. Hosted Cloudflare, real providers and physical authenticators need separate proof (`verify-auth`, "staging" reference).
 - Keep review scratch, logs and receipts outside Git. Quote no secrets, tokens, cookies, account identifiers or local paths in findings.
 
@@ -69,7 +76,7 @@ This skill supplies the repository-specific criteria for reviewing a `switchboar
 ## Not this skill's job
 
 - Editing the candidate to make a check pass. Report the finding instead.
-- Choosing which proof tiers a delivery needs overall. That belongs to the Lead and the governing spec; this skill only checks that the reported proof covers the stated claim.
+- Choosing which proof tiers a delivery needs overall (that belongs to the Lead and the governing spec); this skill audits that every applicable tier of the five-tier pyramid has observed proof or an explicit, justified N/A or named tool/platform gap.
 - Accepting the delivery.
 
 ## Completion
