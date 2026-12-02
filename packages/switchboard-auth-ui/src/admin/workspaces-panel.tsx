@@ -1,0 +1,550 @@
+import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from '@agent-collaboration/switchboard-ui/ui/alert-dialog';
+import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
+import {
+	Sheet,
+	SheetContent,
+	SheetDescription,
+	SheetFooter,
+	SheetHeader,
+	SheetTitle,
+} from '@agent-collaboration/switchboard-ui/ui/sheet';
+import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import {
+	Table,
+	TableBody,
+	TableCell,
+	TableHead,
+	TableHeader,
+	TableRow,
+} from '@agent-collaboration/switchboard-ui/ui/table';
+import { Textarea } from '@agent-collaboration/switchboard-ui/ui/textarea';
+import { AlertCircleIcon, CheckIcon, CopyIcon, PlusIcon, ShieldAlertIcon } from 'lucide-react';
+import { useState, type ReactElement, type ReactNode } from 'react';
+
+export interface WorkspaceListItem {
+	readonly id: string;
+	readonly name: string;
+	readonly description: string;
+	readonly status: string;
+}
+
+export interface AuditChangeRow {
+	readonly id: string;
+	readonly when: string;
+	readonly actor: string;
+	readonly actorTitle?: string;
+	readonly change: string;
+	readonly changeTitle?: string;
+	readonly target: string;
+	/** Optional full canonical line for change-record proofs and tooltips. */
+	readonly fullLine?: string;
+}
+
+export interface MachineRevokeControlProps {
+	readonly value?: string;
+	readonly onValueChange?: (value: string) => void;
+	readonly revoking?: boolean;
+	readonly invalid?: boolean;
+	readonly onClearInvalid?: () => void;
+	/** When `requireConfirmation` is true, asks via AlertDialog before calling `onSubmit`. */
+	readonly requireConfirmation?: boolean;
+	/** Optional validator; when false, skips confirmation so `onSubmit` surfaces the inline error. */
+	readonly validate?: (enrollmentId: string) => boolean;
+	readonly onSubmit: (enrollmentId: string) => void;
+}
+
+export interface WorkspacesPanelProps {
+	readonly organizationName?: string;
+	readonly showPeopleLink?: boolean;
+	readonly workspaces: readonly WorkspaceListItem[];
+	readonly audit: readonly AuditChangeRow[];
+	readonly loading?: boolean;
+	readonly statusMessage?: string | null;
+	readonly statusTone?: 'info' | 'destructive';
+	readonly copiedWorkspaceId?: string | null;
+	readonly stepUpSlot?: ReactNode;
+	/** Demo/external sheet trigger callback. */
+	readonly onNewWorkspace?: () => void;
+	/** Built-in right Sheet creation handler for live `/organization-admin`. */
+	readonly createSheetOpen?: boolean;
+	readonly onCreateSheetOpenChange?: (open: boolean) => void;
+	readonly creatingWorkspace?: boolean;
+	readonly onCreateWorkspace?: (input: {
+		readonly name: string;
+		readonly description: string;
+	}) => void;
+	/** Typed UUIDv7 enrollment revoke section (live `/organization-admin` until D9). */
+	readonly machineRevoke?: MachineRevokeControlProps;
+	readonly onCopyWorkspaceId?: (workspaceId: string) => void;
+}
+
+function WorkspaceLoadingRows(): ReactElement {
+	return (
+		<>
+			{[0, 1].map((row) => (
+				<TableRow
+					key={row}
+					{...(row === 0 ? { 'aria-busy': true, 'aria-label': 'Loading workspaces' } : {})}
+				>
+					<TableCell>
+						<Skeleton size="sm" />
+					</TableCell>
+					<TableCell>
+						<Skeleton size="md" />
+					</TableCell>
+					<TableCell>
+						<Skeleton size="sm" />
+					</TableCell>
+					<TableCell>
+						<Skeleton size="badge" />
+					</TableCell>
+				</TableRow>
+			))}
+		</>
+	);
+}
+
+function AuditLoadingRows(): ReactElement {
+	return (
+		<>
+			{[0, 1].map((row) => (
+				<TableRow
+					key={row}
+					{...(row === 0 ? { 'aria-busy': true, 'aria-label': 'Loading change records' } : {})}
+				>
+					<TableCell>
+						<Skeleton size="sm" />
+					</TableCell>
+					<TableCell>
+						<Skeleton size="sm" />
+					</TableCell>
+					<TableCell>
+						<Skeleton size="sm" />
+					</TableCell>
+					<TableCell>
+						<Skeleton size="md" />
+					</TableCell>
+					<TableCell>
+						<Skeleton size="sm" />
+					</TableCell>
+				</TableRow>
+			))}
+		</>
+	);
+}
+
+export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
+	const [internalCopiedId, setInternalCopiedId] = useState<string | null>(null);
+	const [internalSheetOpen, setInternalSheetOpen] = useState(false);
+	const [workspaceName, setWorkspaceName] = useState('');
+	const [workspaceDescription, setWorkspaceDescription] = useState('');
+	const [internalEnrollmentId, setInternalEnrollmentId] = useState('');
+	const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+
+	const enrollmentId =
+		props.machineRevoke?.value !== undefined ? props.machineRevoke.value : internalEnrollmentId;
+	const setEnrollmentId = (nextValue: string): void => {
+		if (props.machineRevoke?.onValueChange !== undefined) {
+			props.machineRevoke.onValueChange(nextValue);
+			return;
+		}
+		setInternalEnrollmentId(nextValue);
+	};
+
+	const copiedId =
+		props.copiedWorkspaceId !== undefined ? props.copiedWorkspaceId : internalCopiedId;
+	const sheetOpen = props.createSheetOpen !== undefined ? props.createSheetOpen : internalSheetOpen;
+	const setSheetOpen = props.onCreateSheetOpenChange ?? setInternalSheetOpen;
+
+	const handleNewWorkspaceClick = (): void => {
+		if (props.onCreateWorkspace !== undefined) {
+			setSheetOpen(true);
+			return;
+		}
+		props.onNewWorkspace?.();
+	};
+
+	const handleCopy = (workspaceId: string): void => {
+		if (props.copiedWorkspaceId === undefined) {
+			setInternalCopiedId(workspaceId);
+			window.setTimeout(() => {
+				setInternalCopiedId((prev) => (prev === workspaceId ? null : prev));
+			}, 1500);
+		}
+		props.onCopyWorkspaceId?.(workspaceId);
+	};
+
+	return (
+		<div data-sb-view="workspaces" className="flex flex-col gap-5">
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex min-w-0 flex-col gap-0.5">
+					<h1 className="text-xl font-semibold tracking-tight text-foreground">Workspaces</h1>
+					{props.organizationName !== undefined ? (
+						<div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+							<span className="break-words">{props.organizationName}</span>
+							{props.showPeopleLink === true ? (
+								<a href="/people" className="font-medium text-primary-text hover:underline">
+									People
+								</a>
+							) : null}
+						</div>
+					) : null}
+				</div>
+				<Button type="button" onClick={handleNewWorkspaceClick}>
+					<PlusIcon className="size-4" aria-hidden="true" />
+					<span>New workspace</span>
+				</Button>
+			</div>
+
+			{props.statusMessage !== undefined &&
+			props.statusMessage !== null &&
+			props.statusMessage.length > 0 ? (
+				<Alert
+					id="status"
+					role="status"
+					aria-live="polite"
+					variant={props.statusTone === 'info' ? 'info' : 'destructive'}
+				>
+					{props.statusTone === 'info' ? null : (
+						<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+					)}
+					<AlertDescription>{props.statusMessage}</AlertDescription>
+				</Alert>
+			) : (
+				<p id="status" role="status" aria-live="polite" className="sr-only" />
+			)}
+
+			{sheetOpen ? null : props.stepUpSlot}
+
+			<Card padding="flush">
+				<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
+					Active Workspaces ({props.workspaces.length})
+				</div>
+				<Table id="workspaces" aria-label="Workspaces">
+					<TableHeader>
+						<TableRow>
+							<TableHead>Name</TableHead>
+							<TableHead>Description</TableHead>
+							<TableHead>ID</TableHead>
+							<TableHead>Status</TableHead>
+						</TableRow>
+					</TableHeader>
+					<TableBody>
+						{props.loading === true ? (
+							<WorkspaceLoadingRows />
+						) : props.workspaces.length === 0 ? (
+							<TableRow>
+								<TableCell colSpan={4} tone="muted">
+									No active workspaces yet.
+								</TableCell>
+							</TableRow>
+						) : (
+							props.workspaces.map((ws) => (
+								<TableRow key={ws.id} data-workspace-row={ws.id}>
+									<TableCell weight="semibold">{ws.name}</TableCell>
+									<TableCell tone="muted">{ws.description}</TableCell>
+									<TableCell>
+										<button
+											type="button"
+											aria-label={`Copy workspace ID ${ws.id}`}
+											title="Copy workspace ID"
+											onClick={(): void => {
+												handleCopy(ws.id);
+											}}
+											className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
+										>
+											<code>{ws.id}</code>
+											{copiedId === ws.id ? (
+												<CheckIcon className="size-3 text-positive" aria-hidden="true" />
+											) : (
+												<CopyIcon className="size-3" aria-hidden="true" />
+											)}
+										</button>
+									</TableCell>
+									<TableCell>
+										<Badge variant="positive" dot>
+											{ws.status}
+										</Badge>
+									</TableCell>
+								</TableRow>
+							))
+						)}
+					</TableBody>
+				</Table>
+			</Card>
+
+			{props.machineRevoke !== undefined ? (
+				<Card padding="md">
+					<section aria-labelledby="revoke-machine-heading" className="flex min-w-0 flex-col gap-3">
+						<div className="flex items-center gap-2">
+							<ShieldAlertIcon className="size-4 text-destructive" aria-hidden="true" />
+							<h2 id="revoke-machine-heading" className="text-sm font-semibold text-foreground">
+								Revoke a machine enrollment
+							</h2>
+						</div>
+						<form
+							id="revoke-machine"
+							noValidate
+							className="flex flex-col gap-3"
+							onSubmit={(event): void => {
+								event.preventDefault();
+								const raw = new FormData(event.currentTarget).get('enrollmentId');
+								const candidate = typeof raw === 'string' ? raw.trim() : enrollmentId.trim();
+								if (
+									props.machineRevoke?.requireConfirmation === true &&
+									candidate.length > 0 &&
+									(props.machineRevoke.validate === undefined ||
+										props.machineRevoke.validate(candidate))
+								) {
+									setConfirmRevokeId(candidate);
+									return;
+								}
+								props.machineRevoke?.onSubmit(candidate);
+							}}
+						>
+							<div className="flex flex-col gap-1.5">
+								<label
+									htmlFor="revoke-enrollment-id"
+									className="text-xs font-medium text-muted-foreground"
+								>
+									Enrollment ID
+								</label>
+								<Input
+									id="revoke-enrollment-id"
+									name="enrollmentId"
+									autoComplete="off"
+									spellCheck={false}
+									typography="mono"
+									placeholder="019a3dce-..."
+									value={enrollmentId}
+									aria-invalid={props.machineRevoke.invalid === true}
+									aria-describedby="revoke-enrollment-id-help"
+									disabled={props.machineRevoke.revoking === true}
+									onChange={(event): void => {
+										setEnrollmentId(event.target.value);
+										props.machineRevoke?.onClearInvalid?.();
+									}}
+									required
+								/>
+								<p id="revoke-enrollment-id-help" className="text-xs text-muted-foreground">
+									{props.machineRevoke.invalid === true
+										? 'Enter the enrollment ID exactly as shown in its change record.'
+										: 'The machine stops working in this organization once central revokes it.'}
+								</p>
+							</div>
+							<div className="flex">
+								<Button
+									type="submit"
+									variant="destructive"
+									disabled={props.machineRevoke.revoking === true}
+								>
+									{props.machineRevoke.revoking === true ? <Spinner /> : null}
+									<span>
+										{props.machineRevoke.revoking === true ? 'Revoking…' : 'Revoke machine'}
+									</span>
+								</Button>
+							</div>
+						</form>
+					</section>
+				</Card>
+			) : null}
+
+			<Card padding="flush">
+				<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
+					Recent Changes
+				</div>
+				<Table id="change-records" aria-label="Change records">
+					<TableHeader>
+						<TableRow>
+							<TableHead>When</TableHead>
+							<TableHead>Actor</TableHead>
+							<TableHead>Change</TableHead>
+							<TableHead>Target</TableHead>
+							<TableHead>ID</TableHead>
+						</TableRow>
+					</TableHeader>
+					<TableBody>
+						{props.loading === true ? (
+							<AuditLoadingRows />
+						) : props.audit.length === 0 ? (
+							<TableRow>
+								<TableCell colSpan={5} tone="muted">
+									No change records yet.
+								</TableCell>
+							</TableRow>
+						) : (
+							props.audit.map((row) => (
+								<TableRow
+									key={row.id}
+									data-change-record-row=""
+									data-change-record-line={row.fullLine}
+								>
+									<TableCell tone="faint" mono>
+										<time dateTime={row.when} title={row.when}>
+											{row.when}
+										</time>
+									</TableCell>
+									<TableCell>
+										{row.actorTitle !== undefined ? (
+											<span title={row.actorTitle}>{row.actor}</span>
+										) : (
+											row.actor
+										)}
+									</TableCell>
+									<TableCell weight="medium">
+										{row.changeTitle !== undefined ? (
+											<span title={row.changeTitle}>{row.change}</span>
+										) : (
+											row.change
+										)}
+									</TableCell>
+									<TableCell tone="muted">{row.target}</TableCell>
+									<TableCell tone="faint" mono>
+										{row.id}
+									</TableCell>
+								</TableRow>
+							))
+						)}
+					</TableBody>
+				</Table>
+			</Card>
+
+			{props.onCreateWorkspace !== undefined ? (
+				<Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+					<SheetContent side="right">
+						<SheetHeader>
+							<SheetTitle>Create a workspace</SheetTitle>
+							<SheetDescription>Organize machines, policies, and approvals.</SheetDescription>
+						</SheetHeader>
+						<div className="flex flex-1 flex-col gap-4 overflow-y-auto">
+							{props.stepUpSlot}
+							<form
+								id="create-workspace"
+								className="flex flex-1 flex-col gap-4"
+								onSubmit={(event): void => {
+									event.preventDefault();
+									const fields = new FormData(event.currentTarget);
+									const rawName = fields.get('name');
+									const rawDescription = fields.get('description');
+									props.onCreateWorkspace?.({
+										name: typeof rawName === 'string' ? rawName : workspaceName,
+										description:
+											typeof rawDescription === 'string' ? rawDescription : workspaceDescription,
+									});
+								}}
+							>
+								<div className="flex flex-col gap-1.5">
+									<label
+										htmlFor="workspace-name"
+										className="text-xs font-medium text-muted-foreground"
+									>
+										Name
+									</label>
+									<Input
+										id="workspace-name"
+										name="name"
+										maxLength={256}
+										required
+										value={workspaceName}
+										disabled={props.creatingWorkspace === true}
+										onChange={(event): void => {
+											setWorkspaceName(event.target.value);
+										}}
+									/>
+								</div>
+								<div className="flex flex-col gap-1.5">
+									<label
+										htmlFor="workspace-description"
+										className="text-xs font-medium text-muted-foreground"
+									>
+										Description
+									</label>
+									<Textarea
+										id="workspace-description"
+										name="description"
+										maxLength={2048}
+										value={workspaceDescription}
+										disabled={props.creatingWorkspace === true}
+										onChange={(event): void => {
+											setWorkspaceDescription(event.target.value);
+										}}
+									/>
+								</div>
+								<SheetFooter>
+									<div className="flex flex-1 flex-col">
+										<Button
+											type="button"
+											variant="secondary"
+											disabled={props.creatingWorkspace === true}
+											onClick={(): void => {
+												setSheetOpen(false);
+											}}
+										>
+											Cancel
+										</Button>
+									</div>
+									<div className="flex flex-1 flex-col">
+										<Button type="submit" disabled={props.creatingWorkspace === true}>
+											{props.creatingWorkspace === true ? <Spinner /> : null}
+											<span>Create workspace</span>
+										</Button>
+									</div>
+								</SheetFooter>
+							</form>
+						</div>
+					</SheetContent>
+				</Sheet>
+			) : null}
+
+			<AlertDialog
+				open={confirmRevokeId !== null}
+				onOpenChange={(open): void => {
+					if (!open) {
+						setConfirmRevokeId(null);
+					}
+				}}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Revoke machine enrollment?</AlertDialogTitle>
+						<AlertDialogDescription>
+							This disconnects the machine and revokes its workspace access in this organization.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					{confirmRevokeId !== null ? (
+						<div className="rounded-lg border border-border-subtle bg-input px-3.5 py-2.5 font-mono text-xs text-foreground">
+							{confirmRevokeId}
+						</div>
+					) : null}
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogAction
+							onClick={(): void => {
+								if (confirmRevokeId !== null) {
+									props.machineRevoke?.onSubmit(confirmRevokeId);
+									setConfirmRevokeId(null);
+								}
+							}}
+						>
+							Revoke machine
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+		</div>
+	);
+}

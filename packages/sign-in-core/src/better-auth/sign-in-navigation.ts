@@ -6,6 +6,7 @@ import type { OrganizationChoice } from '#sign-in-core/contracts/organization-me
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import {
 	signedInNavigationRoutes,
+	type PendingApprovalDevice,
 	type SignedInNavigationPath,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
@@ -15,6 +16,8 @@ import {
 } from '#sign-in-core/organizations/person-organization-context';
 import { renderSignedInNavigationPage } from '#sign-in-core/pages/signed-in-navigation-page';
 import { decideRecentSecondFactor } from '#sign-in-core/second-factors/second-factor-step-up';
+import { listPendingDeviceCodesForApprover } from '#sign-in-core/storage/device-code-store';
+import type { SignInDatabaseFactory } from '#sign-in-core/storage/models/sign-in-database';
 import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
 
 interface SignedInNavigationAccount {
@@ -22,6 +25,7 @@ interface SignedInNavigationAccount {
 	readonly activeOrganization: OrganizationChoice | null;
 	readonly factorPage: FactorPageState;
 	readonly email: string;
+	readonly userId: string;
 }
 
 export async function readSignedInNavigationAccount(props: {
@@ -61,6 +65,7 @@ export async function readSignedInNavigationAccount(props: {
 			) ?? null,
 		factorPage,
 		email: session.value.user.email,
+		userId: session.value.user.id,
 	};
 }
 
@@ -97,6 +102,8 @@ export async function respondToSignedInNavigation(props: {
 	readonly store: SignInStore;
 	readonly platform: SignInPlatform;
 	readonly machineLoginEnabled?: boolean;
+	readonly routerClientId?: string;
+	readonly openDatabase?: SignInDatabaseFactory;
 }): Promise<Response> {
 	if (props.headers.has('authorization'))
 		return Response.json(
@@ -124,6 +131,26 @@ export async function respondToSignedInNavigation(props: {
 			{ kind: 'refused' },
 			{ status: 403, headers: { 'cache-control': 'no-store' } },
 		);
+
+	const canEnrollMachines =
+		props.machineLoginEnabled === true &&
+		organizationChoiceAllows(activeOrganization.role, 'machine:enroll');
+	let pendingDevices: readonly PendingApprovalDevice[] | undefined;
+	if (
+		props.page === '/approvals' &&
+		canEnrollMachines &&
+		props.openDatabase !== undefined &&
+		props.routerClientId !== undefined
+	) {
+		pendingDevices = await listPendingDeviceCodesForApprover({
+			openDatabase: props.openDatabase,
+			organizationId: activeOrganization.organizationId,
+			approver: account.userId,
+			routerClientId: props.routerClientId,
+			now: props.platform.clock.now(),
+		});
+	}
+
 	return renderSignedInNavigationPage({
 		nonce: mintPageNonce(props.platform.crypto),
 		state: {
@@ -132,10 +159,9 @@ export async function respondToSignedInNavigation(props: {
 			choices: account.choices,
 			destinations,
 			showOrganizationAdmin: activeOrganization.role === 'owner',
-			...(props.machineLoginEnabled === true &&
-			organizationChoiceAllows(activeOrganization.role, 'machine:enroll')
-				? { showMachines: true }
-				: {}),
+			accountEmail: account.email,
+			...(canEnrollMachines ? { showMachines: true } : {}),
+			...(pendingDevices === undefined ? {} : { pendingDevices }),
 		},
 	});
 }

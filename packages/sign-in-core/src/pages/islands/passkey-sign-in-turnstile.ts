@@ -13,6 +13,7 @@ interface TurnstileWidgetOptions {
 	readonly action: 'passkey_sign_in';
 	readonly execution: 'execute';
 	readonly appearance: 'interaction-only';
+	readonly theme: 'dark';
 	readonly callback: (token: string) => void;
 	readonly 'error-callback': () => void;
 	readonly 'expired-callback': () => void;
@@ -144,6 +145,7 @@ function applyEffect(effect: QueueEffect): void {
 				action: 'passkey_sign_in',
 				execution: 'execute',
 				appearance: 'interaction-only',
+				theme: 'dark',
 				callback: (token) => dispatch({ kind: 'widgetToken', token }),
 				'error-callback': () => dispatch({ kind: 'widgetFailed', cause: 'error' }),
 				'expired-callback': () => dispatch({ kind: 'widgetFailed', cause: 'expired' }),

@@ -279,6 +279,12 @@ export async function observeNativePasskeyBrowser(
 				target.providerCallback('google', new URL(started.body.url), email, true).toString(),
 			),
 		);
+		await observeAwait('enrollment: app tab readiness', () =>
+			page.readyWhen(
+				"[...document.querySelectorAll('[role=\"tab\"]')].some(tab=>tab.textContent.includes('Authenticator App'))",
+			),
+		);
+		await page.click('[role="tab"]', 'Authenticator App');
 		await observeAwait('enrollment: setup button readiness', () =>
 			page.readyWhen(
 				"[...document.querySelectorAll('[data-sign-in-island] button')].some(button=>button.textContent.includes('Set up authenticator app'))",
@@ -302,7 +308,7 @@ export async function observeNativePasskeyBrowser(
 			);
 		target.totpAuthenticator.observeEnrollment(email, enrollment);
 		await observeAwait('enrollment: OTP input readiness', () =>
-			page.readyWhen('document.querySelectorAll(\'[data-slot="input-otp-slot"]\').length===6'),
+			page.readyWhen('document.querySelectorAll(\'[data-slot="otp-slot"]\').length===6'),
 		);
 		const confirmed = await observeAwait('enrollment: OTP verify response', () =>
 			page.responseTo('/api/auth/two-factor/verify-totp', async () =>
@@ -329,11 +335,7 @@ export async function observeNativePasskeyBrowser(
 			page.readyWhen("!!document.querySelector('#create-organization')"),
 		);
 		await observeAwait('organization: name input', () =>
-			page.enter('input[name="organizationName"]', 'Passkey browser organization'),
-		);
-		// The destination's passkey list can reply before the navigation await returns.
-		const initialListResponse = page.armGetResponse(
-			`${target.issuer}/api/auth/passkey/list-user-passkeys`,
+			page.page.locator('input[name="organizationName"]').fill('Passkey browser organization'),
 		);
 		const organization = await observeAwait('organization: creation response and navigation', () =>
 			page.responseTo('/api/auth/organization/create', () =>
@@ -344,9 +346,14 @@ export async function observeNativePasskeyBrowser(
 		);
 		if (organization.response.status !== 200)
 			throw new Error('Native organization creation refused');
+		// The /me Security page loads the passkey list immediately on mount.
+		const initialListResponse = page.armGetResponse(
+			`${target.issuer}/api/auth/passkey/list-user-passkeys`,
+		);
+		await observeAwait('registration: navigate to /me', () => page.navigate(`${target.issuer}/me`));
 		await observeAwait('registration: document controls present', () =>
 			page.readyWhen(
-				"!!document.querySelector('#security-heading') && [...document.querySelectorAll('[data-sign-in-island] button')].some(button=>button.textContent.trim()==='Add passkey')",
+				"!!document.querySelector('[data-sb-view=\"security\"]') && [...document.querySelectorAll('[data-sign-in-island] button')].some(button=>button.textContent.trim()==='Add passkey')",
 			),
 		);
 		activeStep = 'native-passkey-registration';
@@ -405,9 +412,8 @@ export async function observeNativePasskeyBrowser(
 			const before = challengeCount;
 			await observeAwait('passkey sign-in: navigation', () => page.navigate(url));
 			await observeAwait('passkey sign-in: island and captcha assertion', () =>
-				page.evaluate(
-					"(()=>{const roots=[...document.querySelectorAll('[data-sign-in-island]')];return roots.some(root=>JSON.parse(root.dataset.islandState).kind==='passkey-sign-in')&&!!document.querySelector('#sign-in-passkey-captcha');})()",
-					z.literal(true),
+				page.readyWhen(
+					"(()=>{const roots=[...document.querySelectorAll('[data-sign-in-island]')];return roots.some(root=>JSON.parse(root.dataset.islandState).kind==='sign-in')&&!!document.querySelector('[data-sb-frame=\"ceremony-frame\"]')&&!!document.querySelector('[data-sb-view=\"sign-in-card\"]')&&!!document.querySelector('#sign-in-passkey-captcha');})()",
 				),
 			);
 			await observeAwait('passkey sign-in: button readiness', () =>
@@ -425,7 +431,7 @@ export async function observeNativePasskeyBrowser(
 				throw new Error('Click-only page load sent a passkey challenge');
 			const edges = await observeAwait('passkey sign-in: button alignment measurement', () =>
 				page.evaluate(
-					"[...document.querySelectorAll('#owner-sign-in button')].map(button=>button.getBoundingClientRect().left)",
+					'[...document.querySelectorAll(\'[data-sb-view="sign-in-card"] button\')].map(button=>button.getBoundingClientRect().left)',
 					z.array(z.number()).min(3),
 				),
 			);
@@ -654,7 +660,7 @@ export async function observeNativePasskeyBrowser(
 				await page.readyWhen("window.signInTurnstile==='failed'");
 				const before = challengeCount;
 				const notice = page.evaluate(
-					`new Promise((resolve,reject)=>{const inspect=()=>{const toast=document.querySelector('[data-sonner-toast]');if(toast?.textContent?.trim())resolve(toast.textContent.trim());};const observer=new MutationObserver(inspect);observer.observe(document.body,{childList:true,subtree:true,characterData:true});window.cancelPasskeyNoticeObservation=()=>{observer.disconnect();reject(new Error('Notice observation cancelled'));};inspect();})`,
+					`new Promise((resolve,reject)=>{const inspect=()=>{const toast=document.querySelector('[data-slot="toast-item"]');if(toast?.textContent?.trim())resolve(toast.textContent.trim());};const observer=new MutationObserver(inspect);observer.observe(document.body,{childList:true,subtree:true,characterData:true});window.cancelPasskeyNoticeObservation=()=>{observer.disconnect();reject(new Error('Notice observation cancelled'));};inspect();})`,
 					z.string(),
 				);
 				void notice.catch(() => undefined);

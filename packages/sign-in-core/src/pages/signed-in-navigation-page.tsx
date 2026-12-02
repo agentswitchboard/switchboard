@@ -1,63 +1,22 @@
-/** @jsxImportSource react */
-import { PasskeyListSkeleton, PasskeyManagementCard } from '@agent-collaboration/auth-ui';
-import { Button, Card, CardContent, Skeleton } from '@agent-collaboration/tool-access-ui/server';
-import type * as React from 'react';
-
-import { factorFormScript } from '#sign-in-core/better-auth/factor-form-script';
 import type { PageNonce } from '#sign-in-core/contracts/page-nonce';
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
-import { LinkedAccountsFallback } from '#sign-in-core/pages/islands/linked-accounts-card';
-import { MeSecurity, SignOutCard } from '#sign-in-core/pages/me-security';
-import {
-	IslandRoot,
-	PageStatus,
-	pageDocument,
-	signInPagesIslandScript,
-} from '#sign-in-core/pages/page-document';
-import { SignedInShell, organizationSwitcherButton } from '#sign-in-core/pages/signed-in-shell';
+import { pageDocument } from '#sign-in-core/pages/page-document';
 
-function SignedInNavigationFallback({
-	state,
-}: {
-	readonly state: SignedInNavigationState;
-}): React.ReactElement {
-	return (
-		<SignedInShell
-			state={state}
-			switcher={organizationSwitcherButton(state.activeOrganization.organizationName, true)}
-		>
-			<PageStatus />
-			{state.page === '/me' ? (
-				<MeSecurity
-					passkeys={
-						<PasskeyManagementCard
-							addAction={
-								<Button
-									type="button"
-									variant="outline"
-									disabled
-									className="disabled:pointer-events-auto"
-								>
-									Add passkey
-								</Button>
-							}
-						>
-							<PasskeyListSkeleton />
-						</PasskeyManagementCard>
-					}
-					linkedAccounts={<LinkedAccountsFallback />}
-					signOut={<SignOutCard />}
-				/>
-			) : (
-				<Card>
-					<CardContent>
-						<Skeleton className="h-16 w-full" />
-						<noscript>Enable JavaScript to read this organization's people.</noscript>
-					</CardContent>
-				</Card>
-			)}
-		</SignedInShell>
-	);
+function signedInNavigationTitle(page: SignedInNavigationState['page']): string {
+	switch (page) {
+		case '/approvals':
+			return 'Approvals';
+		case '/me':
+			return 'Security';
+		case '/people':
+			return 'People';
+		case '/organization-admin':
+			return 'Workspaces';
+		case '/device':
+			return 'Approve a machine login';
+		default:
+			return page satisfies never;
+	}
 }
 
 export function renderSignedInNavigationPage(props: {
@@ -65,17 +24,10 @@ export function renderSignedInNavigationPage(props: {
 	readonly state: SignedInNavigationState;
 }): Response {
 	const document = pageDocument({
-		title: props.state.page === '/me' ? 'Me' : 'People',
+		title: signedInNavigationTitle(props.state.page),
+		state: { kind: 'signed-in-navigation', navigation: props.state },
 		nonce: props.nonce,
-		layout: 'shell',
 		challenge: 'none',
-		scripts: factorFormScript() + signInPagesIslandScript,
-		children: (
-			<IslandRoot
-				state={{ kind: 'signed-in-navigation', navigation: props.state }}
-				fallback={<SignedInNavigationFallback state={props.state} />}
-			/>
-		),
 	});
 	return new Response(document.html, { headers: document.headers });
 }

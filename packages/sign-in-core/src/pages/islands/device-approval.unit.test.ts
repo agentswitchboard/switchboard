@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-import { AuthProvider, passkeyPlugin, twoFactorPlugin } from '@agent-collaboration/auth-ui';
-import { passkeyClient } from '@better-auth/passkey/client';
-import { QueryClient } from '@tanstack/react-query';
-import { twoFactorClient } from 'better-auth/client/plugins';
-import { createAuthClient } from 'better-auth/react';
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -470,25 +465,7 @@ it('when the decision needs a recent factor, a confirmed passkey resubmits the s
 			return true;
 		},
 	};
-	await React.act(async (): Promise<void> => {
-		root.render(
-			React.createElement(
-				AuthProvider,
-				{
-					authClient: createAuthClient({ plugins: [twoFactorClient(), passkeyClient()] }),
-					queryClient: new QueryClient(),
-					navigate: (): void => {},
-					Link: (props: { readonly href: string; readonly children?: React.ReactNode }) =>
-						React.createElement('a', { href: props.href }, props.children),
-					plugins: [
-						twoFactorPlugin({ allowPasswordless: true }),
-						passkeyPlugin({ autoFill: false }),
-					],
-				},
-				React.createElement(DeviceApproval, { state: reviewState, mode }),
-			),
-		);
-	});
+	await render(reviewState, mode);
 	await until('the listing settles', () =>
 		pageText().includes('This organization has no active workspaces.'),
 	);

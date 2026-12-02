@@ -54,11 +54,14 @@ export async function observeFreshOwnerEnrollment(browser: FreshNavigationBrowse
 		cookie: initialCookie,
 	});
 	await proof.navigate(`${harness.issuer}/owner-ready`);
+	const appTab = proof.page.getByRole('tab', { name: 'Authenticator App' });
+	await appTab.waitFor();
+	await appTab.click();
 	const start = proof.page
 		.locator('[data-sign-in-island-mounted]')
 		.getByRole('button', { name: 'Set up authenticator app' });
 	await start.waitFor();
-	expect(await proof.page.getByRole('link', { name: 'Go to Me' }).count()).toBe(0);
+	expect(await proof.page.getByRole('link', { name: 'Security' }).count()).toBe(0);
 	const enrollment = await proof.responseTo('/api/auth/two-factor/enable', () => start.click());
 	expect(enrollment.response.status).toBe(200);
 	harness.totpAuthenticator.observeEnrollment(
@@ -79,13 +82,13 @@ export async function observeFreshOwnerEnrollment(browser: FreshNavigationBrowse
 	);
 	const enrolledCookie = await organizationBrowserCookie(proof, harness.issuer);
 	await expectSetupRedirects(enrolledCookie);
-	expect(await proof.page.getByRole('link', { name: 'Go to Me' }).count()).toBe(0);
-	await proof.page.locator('#organization-name').fill('First shell organization');
+	expect(await proof.page.getByRole('link', { name: 'Security' }).count()).toBe(0);
+	await proof.page.locator('input[name="organizationName"]').fill('First shell organization');
 	await proof.afterNavigation('/owner-ready', () =>
 		proof.page.getByRole('button', { name: 'Create organization' }).click(),
 	);
-	await proof.page.getByRole('link', { name: 'Go to Me' }).click();
-	await proof.page.getByRole('heading', { name: 'Me', exact: true }).waitFor();
+	await proof.page.getByRole('link', { name: 'Security' }).click();
+	await proof.page.getByRole('heading', { name: 'Security', exact: true }).waitFor();
 	const readyCookie = await organizationBrowserCookie(proof, harness.issuer);
 	const ready = await readCurrentBrowserSession({
 		cookie: readyCookie,
@@ -179,7 +182,7 @@ export async function observeNavigationReadiness(browser: NavigationBrowser): Pr
 	});
 	await proof.navigate(`${harness.issuer}/owner-ready`);
 	await proof.page.getByRole('heading', { name: 'Confirm your changes' }).waitFor();
-	expect(await proof.page.getByRole('link', { name: 'Go to Me' }).count()).toBe(1);
+	expect(await proof.page.getByRole('link', { name: 'Security' }).count()).toBe(1);
 	await harness.totpAuthenticator.ensureConfirmed(navigationOwnerEmail, harness.auth);
 	await installOrganizationBrowserCookie({
 		page: proof,
@@ -193,7 +196,7 @@ export async function observeNavigationReadiness(browser: NavigationBrowser): Pr
 /** The requests the Me page's island must see end before the page is at rest. */
 const mePageTerminalRequestPaths = [
 	'/api/auth/passkey/list-user-passkeys',
-	'/api/auth/get-session',
+	'/api/auth/list-accounts',
 ] as const;
 
 async function rejectWhenAborted<TValue>(
@@ -285,14 +288,14 @@ export function followReadyLinkToMe(
 ): Promise<ReadonlyMap<string, MePageRequestOutcome>> {
 	const { proof } = browser;
 	return awaitMePageRequestsAfter(browser, async (): Promise<void> => {
-		await proof.page.getByRole('link', { name: 'Go to Me' }).click();
-		await proof.page.getByRole('heading', { name: 'Me', exact: true }).waitFor();
+		await proof.page.getByRole('link', { name: 'Security' }).click();
+		await proof.page.getByRole('heading', { name: 'Security', exact: true }).waitFor();
 	});
 }
 
 export async function observeNavigationCliContinuation(browser: NavigationBrowser): Promise<void> {
 	const { harness, proof, ownerCookie, signal } = browser;
-	await visitNavigation(browser, '/me');
+	await awaitMePageRequestsAfter(browser, () => visitNavigation(browser, '/me'));
 	let deliveredCallback = false;
 	await loginThroughNativeOwnerCli({
 		target: harness.target,
@@ -316,7 +319,7 @@ export async function observeNavigationCliContinuation(browser: NavigationBrowse
 			});
 			await proof.navigate(`${harness.issuer}/people${authorize.search}`);
 			expect(new URL(proof.page.url()).pathname).toBe('/owner-ready');
-			expect(await proof.page.getByRole('link', { name: 'Go to Me' }).count()).toBe(0);
+			expect(await proof.page.getByRole('link', { name: 'Security' }).count()).toBe(0);
 			const callback = proof.page.waitForRequest((request): boolean => {
 				const url = new URL(request.url());
 				return (
@@ -343,17 +346,15 @@ export async function observeNavigationFactors(browser: NavigationBrowser): Prom
 		harness.database.select().from(twoFactor).where(eq(twoFactor.userId, ownerId));
 	const original = (await rows())[0];
 	if (original === undefined) throw new Error('Original app missing');
-	await visitNavigation(browser, '/me');
+	await awaitMePageRequestsAfter(browser, () => visitNavigation(browser, '/me'));
 	const recovery = await proof.responseTo('/api/auth/two-factor/generate-backup-codes', () =>
 		proof.page.getByRole('button', { name: 'Replace recovery codes' }).click(),
 	);
 	expect(recovery.response.status).toBe(200);
-	await proof.page.getByRole('heading', { name: 'New recovery codes' }).waitFor();
+	await proof.page.getByRole('heading', { name: 'Save your recovery codes' }).waitFor();
 	expect((await rows())[0]?.backupCodes !== original.backupCodes).toBe(true);
-	await proof.afterNavigation('/owner-ready', () =>
-		proof.page.getByRole('button', { name: "I've saved my recovery codes" }).click(),
-	);
-	await followReadyLinkToMe(browser);
+	await proof.page.getByRole('button', { name: "I've saved my recovery codes" }).click();
+	await proof.page.getByRole('heading', { name: 'Security', exact: true }).waitFor();
 
 	await proof.addVirtualAuthenticator();
 	const registration = await proof.responseTo('/api/auth/passkey/verify-registration', () =>
@@ -366,15 +367,17 @@ export async function observeNavigationFactors(browser: NavigationBrowser): Prom
 			.from(passkey)
 			.where(eq(passkey.userId, ownerId)),
 	).toHaveLength(1);
-	await proof.afterNavigation('/owner-ready', () =>
+	const removeApp = await proof.responseTo('/api/auth/two-factor/remove-app', () =>
 		proof.page.getByRole('button', { name: 'Remove app before replacing it' }).click(),
 	);
+	expect(removeApp.response.status).toBe(200);
 	expect(await rows()).toEqual([]);
-	await followReadyLinkToMe(browser);
+
 	const enrollment = await proof.responseTo('/api/auth/two-factor/enable', () =>
-		proof.page.getByRole('button', { name: 'Set up replacement app' }).click(),
+		proof.page.getByRole('button', { name: 'Set up app' }).click(),
 	);
 	expect(enrollment.response.status).toBe(200);
+	await proof.page.locator('#totp-uri').waitFor({ state: 'attached' });
 	const totpURI = await proof.page.locator('#totp-uri').textContent();
 	const backupCodes = await proof.page.locator('ul code').allTextContents();
 	harness.totpAuthenticator.observeEnrollment(navigationOwnerEmail, {
@@ -382,12 +385,14 @@ export async function observeNavigationFactors(browser: NavigationBrowser): Prom
 		totpURI,
 		backupCodes,
 	});
-	await proof.page
-		.getByRole('textbox', { name: 'App code' })
-		.fill(await harness.totpAuthenticator.currentCode(navigationOwnerEmail));
-	await proof.afterNavigation('/owner-ready', () =>
-		proof.page.getByRole('button', { name: 'Confirm app', exact: true }).click(),
+	const verified = await proof.responseTo('/api/auth/two-factor/verify-totp', async () =>
+		proof.enter(
+			'input[autocomplete="one-time-code"]',
+			await harness.totpAuthenticator.currentCode(navigationOwnerEmail),
+		),
 	);
+	expect(verified.response.status).toBe(200);
+	await proof.page.getByRole('button', { name: "I've saved my recovery codes" }).click();
+	await proof.page.getByRole('heading', { name: 'Security', exact: true }).waitFor();
 	expect((await rows())[0]?.verified).toBe(true);
-	await followReadyLinkToMe(browser);
 }

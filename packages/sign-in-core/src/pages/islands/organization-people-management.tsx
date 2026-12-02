@@ -1,18 +1,7 @@
 /** @jsxImportSource react */
-import {
-	Button,
-	Field,
-	FieldDescription,
-	FieldLabel,
-	InputGroup,
-	InputGroupInput,
-	Spinner,
-} from '@agent-collaboration/tool-access-ui/server';
-import { UserMinus } from 'lucide-react';
 import * as React from 'react';
 import { z } from 'zod';
 
-import { organizationPersonLookupRequestSchema } from '#sign-in-core/contracts/organization-membership';
 import type { SecondFactorCode } from '#sign-in-core/pages/islands/organization-admin-calls';
 import { StepUpConfirmation } from '#sign-in-core/pages/islands/organization-admin-step-up';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
@@ -113,9 +102,7 @@ export function peopleChangeEndingWords(ending: PeopleChangeEnding, done: string
 
 /**
  * Runs people changes with sign-in's step-up: on `second-factor-required` it shows the
- * confirmation and, once confirmed, sends the same change once more. Sign-in refused the first
- * before changing anything, so the retry cannot change twice. Changes that overlap share the one
- * confirmation: its answer settles every change waiting on it.
+ * confirmation and, once confirmed, sends the same change once more.
  */
 export function usePeopleChangeStepUp(management: OrganizationPeopleManagement | undefined): {
 	readonly runChange: (change: () => Promise<PeopleChangeOutcome>) => Promise<PeopleChangeEnding>;
@@ -162,165 +149,4 @@ export function usePeopleChangeStepUp(management: OrganizationPeopleManagement |
 				/>
 			) : null,
 	};
-}
-
-/** A member row's remove action: asked once, then sent. One removal runs at a time. */
-export type MemberRemoval =
-	| { readonly kind: 'idle' }
-	| { readonly kind: 'confirming'; readonly email: string }
-	| { readonly kind: 'removing'; readonly email: string };
-
-/** Clicks inside a row's action stay there, so the row's own lookup does not run. */
-function stopRowLookup(event: React.MouseEvent<HTMLElement>): void {
-	event.stopPropagation();
-}
-
-/**
- * A member row's remove action, kept inside the Role cell: an icon until asked, then Remove or
- * Keep. Clicks stay in the cell, so the row's own lookup does not run.
- */
-export function RemoveMemberControl(props: {
-	readonly email: string;
-	readonly removal: MemberRemoval;
-	readonly ask: () => void;
-	readonly keep: () => void;
-	readonly remove: () => void;
-}): React.ReactElement {
-	const thisRow = props.removal.kind !== 'idle' && props.removal.email === props.email;
-	if (thisRow && props.removal.kind === 'confirming')
-		return (
-			<span className="flex items-center gap-1" onClick={stopRowLookup}>
-				<Button type="button" size="sm" variant="destructive" onClick={props.remove}>
-					Remove
-				</Button>
-				<Button type="button" size="sm" variant="ghost" onClick={props.keep}>
-					Keep
-				</Button>
-			</span>
-		);
-	const removing = thisRow && props.removal.kind === 'removing';
-	return (
-		<Button
-			type="button"
-			size="icon-sm"
-			variant="ghost"
-			aria-label={`Remove ${props.email}`}
-			title="Remove from organization"
-			disabled={props.removal.kind === 'removing'}
-			onClick={(event: React.MouseEvent<HTMLButtonElement>): void => {
-				event.stopPropagation();
-				props.ask();
-			}}
-		>
-			{removing ? <Spinner /> : <UserMinus aria-hidden="true" />}
-		</Button>
-	);
-}
-
-const inviteEmailSchema = organizationPersonLookupRequestSchema.shape.email;
-
-/** Invites one person as a member; a sent invitation rereads the people list. */
-export function InvitePerson(props: {
-	readonly organizationId: OrganizationId;
-	readonly management: OrganizationPeopleManagement;
-	readonly runChange: (change: () => Promise<PeopleChangeOutcome>) => Promise<PeopleChangeEnding>;
-	readonly invited: () => void;
-}): React.ReactElement {
-	const [email, setEmail] = React.useState('');
-	const [sending, setSending] = React.useState(false);
-	const [invalid, setInvalid] = React.useState(false);
-	const [result, setResult] = React.useState<{
-		readonly ending: PeopleChangeEnding;
-		readonly words: string;
-	} | null>(null);
-	const mounted = React.useRef(true);
-	React.useEffect(() => {
-		mounted.current = true;
-		return (): void => {
-			mounted.current = false;
-		};
-	}, []);
-
-	async function submit(): Promise<void> {
-		if (sending) return;
-		const parsed = inviteEmailSchema.safeParse(email);
-		setResult(null);
-		if (!parsed.success) {
-			setInvalid(true);
-			return;
-		}
-		setInvalid(false);
-		setSending(true);
-		const ending = await props.runChange(() =>
-			props.management.invite({
-				organizationId: props.organizationId,
-				email: parsed.data,
-				role: 'member',
-			}),
-		);
-		if (!mounted.current) return;
-		setSending(false);
-		setResult({
-			ending,
-			words: peopleChangeEndingWords(ending, `Invitation sent to ${parsed.data}.`),
-		});
-		if (ending.kind === 'done') {
-			setEmail('');
-			props.invited();
-		}
-	}
-
-	return (
-		<section aria-labelledby="invite-heading" className="flex min-w-0 flex-col gap-3">
-			<h2 id="invite-heading" className="text-sm font-medium">
-				Invite a person
-			</h2>
-			<form
-				id="invite-person"
-				noValidate
-				className="flex flex-col gap-3"
-				onSubmit={(event: React.FormEvent<HTMLFormElement>): void => {
-					event.preventDefault();
-					void submit();
-				}}
-			>
-				<Field>
-					<FieldLabel htmlFor="invite-email">Person to invite</FieldLabel>
-					<InputGroup>
-						<InputGroupInput
-							id="invite-email"
-							type="email"
-							value={email}
-							autoComplete="off"
-							disabled={sending}
-							aria-invalid={invalid}
-							aria-describedby="invite-email-help"
-							onChange={(event: React.ChangeEvent<HTMLInputElement>): void => {
-								setEmail(event.target.value);
-								setInvalid(false);
-							}}
-						/>
-					</InputGroup>
-					<FieldDescription id="invite-email-help">
-						{invalid
-							? 'Enter a valid email.'
-							: 'They join as a member once they sign in with this email.'}
-					</FieldDescription>
-				</Field>
-				<Button type="submit" disabled={sending}>
-					{sending ? 'Sending…' : 'Send invite'}
-				</Button>
-			</form>
-			{result !== null &&
-				(result.ending.kind === 'done' ? (
-					<p id="invite-status" role="status" className="text-sm text-positive">
-						{result.words}
-					</p>
-				) : (
-					<p id="invite-status" role="alert" className="text-sm text-destructive">
-						{result.words}
-					</p>
-				))}
-		</section>
-	);
 }

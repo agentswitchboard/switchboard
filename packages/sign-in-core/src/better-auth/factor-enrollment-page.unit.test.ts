@@ -1,11 +1,14 @@
+// @vitest-environment jsdom
+import * as React from 'react';
 import { renderSVG } from 'uqr';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import {
 	factorPageControls,
 	renderFactorFormResponse,
 } from '#sign-in-core/better-auth/factor-enrollment-page';
 import type { SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
+import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
 
 /** Known random bytes 00…0f, so every page's nonce is the same fixed value. */
 const fixedBytesCrypto: SignInCrypto = {
@@ -24,7 +27,26 @@ function formRequest(path: string): Request {
 	});
 }
 
-it('renders the encoder SVG for exactly the native URI and exposes setup material only in the no-store setup response', async () => {
+async function mountServedHtml(html: string): Promise<void> {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	document.open();
+	document.write(html);
+	document.close();
+	await React.act(async () => {
+		mountSignInIslands(document);
+		await Promise.resolve();
+	});
+	await vi.waitFor(() => {
+		expect(document.querySelector('[data-sb-view="factor-setup"]')).not.toBeNull();
+	});
+}
+
+afterEach(() => {
+	document.body.replaceChildren();
+	vi.unstubAllGlobals();
+});
+
+it('renders the encoder SVG as a data-URI <img> for exactly the native URI and exposes setup material only in the no-store setup response', async () => {
 	// Expected bytes come from the admitted encoder, not from our page renderer.
 	const response = await renderFactorFormResponse({
 		crypto: fixedBytesCrypto,
@@ -32,17 +54,35 @@ it('renders the encoder SVG for exactly the native URI and exposes setup materia
 		response: Response.json({ method: 'totp', totpURI: uri, backupCodes: ['saved-code-one'] }),
 	});
 	const html = await response.text();
-	expect(html.match(/<svg\b[\s\S]*?<\/svg>/u)?.[0]).toBe(renderSVG(uri));
-	expect(html).toContain('<code id="totp-uri">');
-	expect(html).toContain('<code id="totp-secret">JBSWY3DPEHPK3PXP</code>');
-	expect(html).toContain(
-		'href="otpauth://totp/Test:owner?secret=JBSWY3DPEHPK3PXP&amp;issuer=Test"',
-	);
-	expect(html).toContain('saved-code-one');
 	expect(html).not.toContain('<canvas');
 	expect(html).not.toContain('renderSVG(');
 	expect(response.headers.get('cache-control')).toBe('no-store');
 	expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+
+	await mountServedHtml(html);
+
+	const qrImage = document.querySelector('#factor-qr img');
+	const qrSrc = qrImage?.getAttribute('src') ?? '';
+	expect(qrSrc.startsWith('data:image/svg+xml;utf8,')).toBe(true);
+	expect(decodeURIComponent(qrSrc.slice('data:image/svg+xml;utf8,'.length))).toBe(
+		renderSVG(uri, {
+			border: 2,
+			ecc: 'M',
+			pixelSize: 8,
+			whiteColor: '#FFFFFF',
+			blackColor: '#111418',
+		}),
+	);
+	expect(document.getElementById('totp-uri')?.textContent).toBe(uri);
+	expect(document.getElementById('totp-secret')?.textContent).toBe('JBSWY3DPEHPK3PXP');
+	expect(
+		Array.from(document.querySelectorAll('a'), (anchor) => anchor.getAttribute('href')),
+	).toContain(uri);
+	expect(document.body.textContent).toContain('saved-code-one');
+	expect(document.querySelector('canvas')).toBeNull();
+	expect(document.querySelector('[data-sb-frame="ceremony-frame"]')).not.toBeNull();
+	expect(document.querySelector('[data-sb-view="factor-setup"]')).not.toBeNull();
+
 	for (const state of ['hidden', 'enroll-app', 'confirm', 'confirmed'] as const) {
 		expect(factorPageControls(state)).not.toContain('JBSWY3DPEHPK3PXP');
 		expect(factorPageControls(state)).not.toContain('saved-code-one');
@@ -92,9 +132,6 @@ it('carries the validated pending authorization through setup, confirmation and 
 	const resume =
 		'https://sign-in.invalid/api/auth/oauth2/authorize?client_id=owner-cli&response_type=code&scope=tool-portal%3Amanagement&resource=https%3A%2F%2Fportal.invalid%2Fmanagement&code_challenge_method=S256&code_challenge=test&redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback';
 	const query = `?authorize=${encodeURIComponent(resume)}`;
-	expect(factorPageControls('enroll-app', resume)).toContain(
-		`action="/api/auth/two-factor/enable${query}"`,
-	);
 	const setup = await renderFactorFormResponse({
 		crypto: fixedBytesCrypto,
 		request: formRequest('enable'),
@@ -102,8 +139,11 @@ it('carries the validated pending authorization through setup, confirmation and 
 		response: Response.json({ method: 'totp', totpURI: uri, backupCodes: ['saved-code-one'] }),
 	});
 	const html = await setup.text();
-	expect(html).toContain(`action="/api/auth/two-factor/verify-totp${query}"`);
-	expect(html).toContain(`href="/owner-ready${query}"`);
+	await mountServedHtml(html);
+
+	const backLink = document.querySelector(`a[href="/owner-ready${query}"]`);
+	expect(backLink).not.toBeNull();
+
 	const confirmed = await renderFactorFormResponse({
 		crypto: fixedBytesCrypto,
 		request: formRequest('verify-totp'),

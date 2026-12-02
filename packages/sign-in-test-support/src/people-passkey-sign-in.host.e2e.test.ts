@@ -399,12 +399,27 @@ it('people: the public sign-in page carries the passkey island, action and nonce
 				);
 				expect(page.status).toBe(200);
 				const html = await page.text();
-				expect(html).toContain('passkey-sign-in');
-				expect(html).toContain('id="sign-in-passkey-captcha"');
-				expect(html).toContain('data-action="passkey_sign_in"');
+				const stateAttr = /data-island-state="([^"]+)"/u.exec(html)?.[1];
+				if (stateAttr === undefined) throw new Error('Sign-in Zero-SSR island state missing');
+				const parsedState = z
+					.object({
+						kind: z.literal('sign-in'),
+						siteKey: z.string().min(1),
+						continueLocation: z.string(),
+					})
+					.parse(
+						JSON.parse(
+							stateAttr
+								.replaceAll('&quot;', '"')
+								.replaceAll('&amp;', '&')
+								.replaceAll('&lt;', '<')
+								.replaceAll('&gt;', '>')
+								.replaceAll('&#39;', "'"),
+						),
+					);
 				const expected =
 					'/owner-ready' + (resume === null ? '' : `?authorize=${encodeURIComponent(resume)}`);
-				expect(html).toContain(expected.replaceAll('&', '&amp;'));
+				expect(parsedState.continueLocation).toBe(expected);
 				expect(html).toMatch(
 					/<script[^>]*nonce="[^"]+"[^>]*type="module"|<script[^>]*type="module"[^>]*nonce="[^"]+"/u,
 				);

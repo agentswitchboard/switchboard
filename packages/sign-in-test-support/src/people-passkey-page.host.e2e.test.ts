@@ -1,5 +1,3 @@
-import { createContext, Script } from 'node:vm';
-
 import { passkey } from '@agent-collaboration/sign-in-core';
 import { eq } from 'drizzle-orm';
 import { expect, it } from 'vitest';
@@ -7,8 +5,8 @@ import { z } from 'zod';
 
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { readCurrentBrowserSession } from '#sign-in-test-support/test-fixtures/current-browser-session';
-import { createIsolatedPageDom } from '#sign-in-test-support/test-fixtures/isolated-page-dom';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import { mountIsolatedSignInDom } from '#sign-in-test-support/test-fixtures/mount-isolated-sign-in-dom';
 import {
 	peoplePost,
 	signInConfirmedPeopleBrowser,
@@ -29,7 +27,11 @@ type RegistrationCredential = BrowserCredential & {
 	readonly response: Pick<
 		AuthenticatorAttestationResponse,
 		'clientDataJSON' | 'attestationObject' | 'getTransports'
-	>;
+	> & {
+		readonly getPublicKey: () => null;
+		readonly getPublicKeyAlgorithm: () => number;
+		readonly getAuthenticatorData: () => ArrayBuffer;
+	};
 };
 type AssertionCredential = BrowserCredential & {
 	readonly response: Pick<
@@ -42,30 +44,24 @@ function decodedBytes(value: string): ArrayBuffer {
 	return Uint8Array.from(Buffer.from(value, 'base64url')).buffer;
 }
 
-/** Only navigator.credentials is controlled. The delivered DOM/controller,
+const bufferSourceSchema = z
+	.union([z.instanceof(Uint8Array), z.instanceof(ArrayBuffer)])
+	.transform((value): Uint8Array => (value instanceof Uint8Array ? value : new Uint8Array(value)));
+
+/** Only navigator.credentials is controlled. The delivered DOM/island,
  * binary serialization, HTTP handlers, native verifier and database stay real. */
 async function runPageCeremony(props: {
 	readonly harness: Harness;
 	readonly authenticator: SoftwarePasskeyAuthenticator;
 	readonly action: 'add-passkey' | 'confirm-passkey';
 }): Promise<void> {
-	const page = await props.harness.auth('/owner-ready');
+	const routePath = props.action === 'add-passkey' ? '/me' : '/owner-ready';
+	const page = await props.harness.auth(routePath);
 	expect(page.status).toBe(200);
-	const dom = createIsolatedPageDom(await page.text(), props.harness.issuer + '/owner-ready');
-	const document = dom.window.document;
-	const controller = [...document.scripts].find((script) =>
-		script.textContent.includes('navigator.credentials.create'),
-	);
-	const button = document.getElementById(props.action);
-	const status = document.getElementById('status');
-	if (controller === undefined || button === null || status === null)
-		throw new Error('Delivered owner page has no passkey ceremony controls');
+	const pageUrl = new URL(routePath, props.harness.issuer).toString();
+	const expectedVerifyPath =
+		'/api/auth/passkey/' + (props.action === 'add-passkey' ? 'verify-registration' : 'confirm');
 	const completion = Promise.withResolvers<void>();
-	const observer = new dom.window.MutationObserver(() => {
-		if (status.textContent !== '')
-			completion.reject(new Error('Passkey controller refused ceremony'));
-	});
-	observer.observe(status, { childList: true, subtree: true, characterData: true });
 	const requests: Promise<Response>[] = [];
 	const responses: { readonly path: string; readonly status: number }[] = [];
 	const credentials = {
@@ -73,8 +69,8 @@ async function runPageCeremony(props: {
 			const options = z
 				.object({
 					publicKey: z.object({
-						challenge: z.instanceof(Uint8Array),
-						user: z.object({ id: z.instanceof(Uint8Array) }),
+						challenge: bufferSourceSchema,
+						user: z.object({ id: bufferSourceSchema }),
 						// The browser's passkey prompt names Switchboard (A10).
 						rp: z.object({ id: z.string().min(1), name: z.literal('Switchboard') }),
 						authenticatorSelection: z.object({ userVerification: z.literal('required') }),
@@ -99,6 +95,9 @@ async function runPageCeremony(props: {
 					clientDataJSON: decodedBytes(wire.response.clientDataJSON),
 					attestationObject: decodedBytes(wire.response.attestationObject),
 					getTransports: () => ['usb'],
+					getPublicKey: () => null,
+					getPublicKeyAlgorithm: () => -7,
+					getAuthenticatorData: () => new ArrayBuffer(0),
 				},
 			};
 		},
@@ -106,10 +105,10 @@ async function runPageCeremony(props: {
 			const options = z
 				.object({
 					publicKey: z.object({
-						challenge: z.instanceof(Uint8Array),
+						challenge: bufferSourceSchema,
 						rpId: z.string().min(1),
 						userVerification: z.literal('required'),
-						allowCredentials: z.array(z.object({ id: z.instanceof(Uint8Array) })).length(1),
+						allowCredentials: z.array(z.object({ id: bufferSourceSchema })).length(1),
 					}),
 				})
 				.parse(input).publicKey;
@@ -121,52 +120,82 @@ async function runPageCeremony(props: {
 				rpId: options.rpId,
 				origin: props.harness.issuer,
 			});
-			return {
-				id: wire.id,
-				rawId: decodedBytes(wire.rawId),
-				type: wire.type,
-				authenticatorAttachment: 'cross-platform',
-				getClientExtensionResults: () => ({}),
-				response: {
+			const assertionResponse: AssertionCredential['response'] = Object.assign(
+				Object.create(AuthenticatorAssertionResponse.prototype),
+				{
 					clientDataJSON: decodedBytes(wire.response.clientDataJSON),
 					authenticatorData: decodedBytes(wire.response.authenticatorData),
 					signature: decodedBytes(wire.response.signature),
 					userHandle: null,
 				},
-			};
+			);
+			const credential: AssertionCredential = Object.assign(
+				Object.create(PublicKeyCredential.prototype),
+				{
+					id: wire.id,
+					rawId: decodedBytes(wire.rawId),
+					type: wire.type,
+					authenticatorAttachment: 'cross-platform',
+					getClientExtensionResults: () => ({}),
+					response: assertionResponse,
+				},
+			);
+			return credential;
 		},
 	};
+	const mounted = await mountIsolatedSignInDom({
+		html: await page.text(),
+		url: pageUrl,
+		credentials,
+		location: {
+			href: pageUrl,
+			assign: (): void => completion.resolve(),
+			replace: (): void => completion.resolve(),
+			reload: (): void => completion.resolve(),
+		},
+		fetch(input, init): Promise<Response> {
+			const rawUrl =
+				typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+			const pathname = new URL(rawUrl, pageUrl).pathname;
+			const request = props.harness.auth(rawUrl, init).then((response) => {
+				responses.push({ path: pathname, status: response.status });
+				if (pathname === expectedVerifyPath && response.status === 200) {
+					completion.resolve();
+				}
+				return response;
+			});
+			requests.push(request);
+			return request;
+		},
+	});
 	try {
-		new Script(controller.textContent).runInContext(
-			createContext({
-				document,
-				navigator: { credentials },
-				fetch(path: string, init?: RequestInit): Promise<Response> {
-					const request = props.harness.auth(path, init).then((response) => {
-						responses.push({ path, status: response.status });
-						return response;
-					});
-					requests.push(request);
-					return request;
-				},
-				location: { reload: () => completion.resolve() },
-				atob,
-				btoa,
-				Uint8Array,
-				Error,
-			}),
-		);
+		await Promise.all(requests);
+		await mounted.flush();
+		const button =
+			props.action === 'add-passkey'
+				? [...mounted.document.querySelectorAll('button')].find(
+						(candidate) => candidate.textContent?.trim() === 'Add passkey',
+					)
+				: mounted.document.getElementById('step-up-passkey');
+		if (!(button instanceof mounted.dom.window.HTMLButtonElement))
+			throw new Error('Delivered page has no passkey ceremony control');
 		button.click();
 		await completion.promise;
-		await Promise.all(requests);
+		let drained = 0;
+		while (drained < requests.length) {
+			const batch = requests.slice(drained);
+			drained = requests.length;
+			// oxlint-disable-next-line no-await-in-loop
+			await Promise.allSettled(batch);
+			// oxlint-disable-next-line no-await-in-loop
+			await mounted.flush();
+		}
 		expect(responses).toContainEqual({
-			path:
-				'/api/auth/passkey/' + (props.action === 'add-passkey' ? 'verify-registration' : 'confirm'),
+			path: expectedVerifyPath,
 			status: 200,
 		});
 	} finally {
-		observer.disconnect();
-		dom.window.close();
+		await mounted.close();
 	}
 }
 

@@ -1,0 +1,212 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+z.config({ jitless: true });
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+
+const oxlintConfigSchema = z.object({
+	jsPlugins: z.array(z.string()),
+	overrides: z.array(
+		z.object({
+			files: z.array(z.string()),
+			rules: z.record(z.string(), z.unknown()),
+		}),
+	),
+});
+
+function walkSourceFiles(dir: string): string[] {
+	const results: string[] = [];
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const fullPath = join(dir, entry.name);
+		if (entry.isDirectory()) {
+			if (
+				entry.name === 'node_modules' ||
+				entry.name === 'dist' ||
+				entry.name === '__generated__'
+			) {
+				continue;
+			}
+			results.push(...walkSourceFiles(fullPath));
+		} else if (
+			(entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) &&
+			!entry.name.includes('.test.') &&
+			!entry.name.includes('-test-harness.')
+		) {
+			results.push(fullPath);
+		}
+	}
+	return results;
+}
+
+function stripComments(source: string): string {
+	return source.replace(/\/\*[\s\S]*?\*\//gu, '').replace(/\/\/[^\n]*/gu, '');
+}
+
+const forgedMarkerPattern = /\bdata-sb-(?:frame|view)\b/u;
+
+export function findForgedMarkersInSource(source: string): boolean {
+	return forgedMarkerPattern.test(source);
+}
+
+const REQUIRED_SHADCN_SCOPES = [
+	'packages/switchboard-ui/src/**/*.{ts,tsx}',
+	'packages/switchboard-genui/src/**/*.{ts,tsx}',
+	'packages/switchboard-auth-ui/src/**/*.{ts,tsx}',
+	'packages/oauth-approval-ui/src/**/*.{ts,tsx}',
+	'packages/sign-in-core/src/pages/**/*.{ts,tsx}',
+] as const;
+
+describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 prod gates', () => {
+	it('enforces @shadcn/lint drift rules as errors on all 5 UI scopes in .oxlintrc.json', () => {
+		const raw = readFileSync(join(repoRoot, '.oxlintrc.json'), 'utf8');
+		const config = oxlintConfigSchema.parse(JSON.parse(raw));
+		expect(config.jsPlugins).toContain('@shadcn/lint');
+		const uiOverride = config.overrides.find((override) =>
+			override.files.includes('packages/switchboard-ui/src/**/*.{ts,tsx}'),
+		);
+		expect(uiOverride).toBeDefined();
+		for (const scope of REQUIRED_SHADCN_SCOPES) {
+			expect(uiOverride?.files).toContain(scope);
+		}
+		expect(uiOverride?.rules['shadcn/no-raw-colors']).toBe('error');
+		expect(uiOverride?.rules['shadcn/no-arbitrary-values']).toBe('error');
+		expect(uiOverride?.rules['shadcn/no-inline-styles']).toBe('error');
+		expect(uiOverride?.rules['shadcn/no-restyle']).toBe('error');
+	});
+
+	const legacyToolAccessUiPackage = ['@agent-collaboration', 'tool-access-ui'].join('/');
+	const legacyBetterAuthUiPackage = ['@better-auth-ui', 'react'].join('/');
+
+	it('enforces Layer 1 switchboard-ui directional boundary (zero domain, genui, auth, or legacy deps)', () => {
+		const files = walkSourceFiles(join(repoRoot, 'packages/switchboard-ui/src'));
+		expect(files.length).toBeGreaterThan(5);
+		const forbidden = [
+			'@agent-collaboration/switchboard-genui',
+			'@agent-collaboration/switchboard-auth-ui',
+			'@agent-collaboration/sign-in-core',
+			legacyToolAccessUiPackage,
+			'@agent-collaboration/oauth-approval-ui',
+			'@json-render/',
+			'@better-auth',
+			'sonner',
+			'input-otp',
+		];
+		for (const file of files) {
+			const contents = readFileSync(file, 'utf8');
+			for (const token of forbidden) {
+				expect(contents, `${file} must not reference ${token}`).not.toContain(token);
+			}
+		}
+	});
+
+	it('enforces Layer 2 switchboard-genui directional boundary', () => {
+		const files = walkSourceFiles(join(repoRoot, 'packages/switchboard-genui/src'));
+		expect(files.length).toBeGreaterThan(2);
+		const forbidden = [
+			'@agent-collaboration/switchboard-auth-ui',
+			'@agent-collaboration/sign-in-core',
+			legacyToolAccessUiPackage,
+			'@agent-collaboration/tool-host-',
+			'@better-auth',
+		];
+		for (const file of files) {
+			const contents = readFileSync(file, 'utf8');
+			for (const token of forbidden) {
+				expect(contents, `${file} must not reference ${token}`).not.toContain(token);
+			}
+		}
+	});
+
+	it('enforces Layer 3A switchboard-auth-ui pure presentational boundary (zero better-auth, tool-access-ui, sign-in-core, or browser network/storage globals)', () => {
+		const files = walkSourceFiles(join(repoRoot, 'packages/switchboard-auth-ui/src'));
+		expect(files.length).toBeGreaterThan(10);
+		const forbidden = [
+			legacyToolAccessUiPackage,
+			legacyBetterAuthUiPackage,
+			'better-auth',
+			'@agent-collaboration/sign-in-core',
+			'fetch(',
+			'XMLHttpRequest',
+			'localStorage',
+			'document.cookie',
+		];
+		for (const file of files) {
+			const contents = stripComments(readFileSync(file, 'utf8'));
+			for (const token of forbidden) {
+				expect(contents, `${file} must not reference ${token}`).not.toContain(token);
+			}
+		}
+	});
+
+	it('enforces oauth-approval-ui Zero-SSR Switchboard boundary (zero hono/jsx, node:fs, tool-access-ui, or legacy copy)', () => {
+		const files = walkSourceFiles(join(repoRoot, 'packages/oauth-approval-ui/src'));
+		expect(files.length).toBeGreaterThan(4);
+		const forbiddenCode = [legacyToolAccessUiPackage, 'hono/jsx', 'react-dom/server', 'node:fs'];
+		const forbiddenCopy = ['Hermes', 'household administrator'];
+		for (const file of files) {
+			const raw = readFileSync(file, 'utf8');
+			const code = stripComments(raw);
+			for (const token of forbiddenCode) {
+				expect(code, `${file} must not import or use ${token}`).not.toContain(token);
+			}
+			for (const token of forbiddenCopy) {
+				expect(raw, `${file} must not contain legacy copy ${token}`).not.toContain(token);
+			}
+		}
+	});
+
+	it('enforces sign-in-core/src/pages Zero-SSR boundary and bans forged data-sb-frame / data-sb-view markers', () => {
+		// Planted-forgery falsifier check: prove the scanner catches forged markers.
+		expect(
+			findForgedMarkersInSource(
+				'<div data-sb-frame="ceremony-frame" data-sb-view="sign-in-card" />',
+			),
+		).toBe(true);
+		expect(findForgedMarkersInSource('<SignInCardView />')).toBe(false);
+
+		const files = walkSourceFiles(join(repoRoot, 'packages/sign-in-core/src/pages'));
+		expect(files.length).toBeGreaterThan(10);
+		const forbidden = [
+			legacyToolAccessUiPackage,
+			'@agent-collaboration/auth-ui',
+			'react-dom/server',
+			'sonner',
+		];
+		for (const file of files) {
+			const contents = stripComments(readFileSync(file, 'utf8'));
+			for (const token of forbidden) {
+				expect(contents, `${file} must not reference ${token}`).not.toContain(token);
+			}
+			expect(
+				findForgedMarkersInSource(contents),
+				`${file} must not forge literal data-sb-frame or data-sb-view markers`,
+			).toBe(false);
+		}
+	});
+
+	it('keeps M2 approvals provider/question/unproven-call UI and feature flags absent from sign-in-core per approvals/R14', () => {
+		const signInSrc = join(repoRoot, 'packages/sign-in-core/src');
+		const files = walkSourceFiles(signInSrc);
+		expect(files.length).toBeGreaterThan(10);
+		const forbiddenM2 = [
+			'ENABLE_M2_APPROVALS',
+			'ProviderApprovalCard',
+			'ProviderQuestionCard',
+			'UnprovenCallCard',
+			'/api/approvals',
+		];
+		for (const file of files) {
+			const contents = readFileSync(file, 'utf8');
+			for (const token of forbiddenM2) {
+				expect(contents, `${file} must not expose M2 approvals token ${token}`).not.toContain(
+					token,
+				);
+			}
+		}
+	});
+});

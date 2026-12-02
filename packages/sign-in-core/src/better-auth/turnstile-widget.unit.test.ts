@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import { createContext, Script } from 'node:vm';
-
-import { expect, test, vi } from 'vitest';
+import * as React from 'react';
+import { afterEach, expect, test, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
 import {
@@ -10,6 +9,7 @@ import {
 } from '#sign-in-core/better-auth/minimal-owner-pages';
 import { signInConfigurationSchema } from '#sign-in-core/contracts/deployment-configuration';
 import type { SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
+import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
 
 /** Known random bytes 00…0f, so every page's nonce is the same fixed value. */
 const fixedBytesCrypto: SignInCrypto = {
@@ -23,15 +23,15 @@ const fixedBytesCrypto: SignInCrypto = {
 interface WidgetOptions {
 	readonly sitekey: string;
 	readonly action: string;
+	readonly size: string;
+	readonly theme: string;
 	readonly callback: (token: string) => void;
 	readonly 'expired-callback': () => void;
 	readonly 'error-callback': () => void;
 }
 
 interface MountedOwnerPage {
-	readonly form: HTMLFormElement;
-	readonly submitter: HTMLButtonElement;
-	readonly status: HTMLElement;
+	readonly clickPrimaryAction: () => Promise<void>;
 	readonly render: Mock<(container: HTMLElement, options: WidgetOptions) => string>;
 	readonly reset: Mock<(widgetId: string) => void>;
 	readonly navigate: Mock<(url: string) => void>;
@@ -61,31 +61,21 @@ const configuration = signInConfigurationSchema.parse({
 	turnstile: { kind: 'local', siteKey: '1x00000000000000000000AA' },
 });
 
+afterEach(() => {
+	document.body.replaceChildren();
+	Reflect.deleteProperty(window, 'turnstile');
+	Reflect.deleteProperty(window, 'signInTurnstile');
+	vi.unstubAllGlobals();
+});
+
 async function mountOwnerPage(props: {
 	readonly ready: boolean;
 	readonly resume?: string;
 	readonly fetch: (pathname: string, init: RequestInit) => Promise<Response>;
 }): Promise<MountedOwnerPage> {
-	const page = minimalOwnerPage({
-		crypto: fixedBytesCrypto,
-		ready: props.ready,
-		configuration,
-		resume: props.resume ?? null,
-	});
-	const parsed = new DOMParser().parseFromString(await page.text(), 'text/html');
-	document.body.innerHTML = parsed.body.innerHTML;
-	const script = parsed.querySelector('script:not([src])')?.textContent;
-	if (script === null || script === undefined)
-		throw new Error('Owner page has no controller script');
-	const form = document.querySelector('form');
-	const submitter = document.querySelector('button');
-	const status = document.getElementById('status');
-	if (
-		!(form instanceof HTMLFormElement) ||
-		!(submitter instanceof HTMLButtonElement) ||
-		status === null
-	)
-		throw new Error('Owner page form is incomplete');
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	vi.stubGlobal('fetch', props.fetch);
+
 	let widgetOptions: WidgetOptions | undefined;
 	const resetCompleted = Promise.withResolvers<void>();
 	const render = vi.fn((_container: HTMLElement, options: WidgetOptions): string => {
@@ -95,25 +85,54 @@ async function mountOwnerPage(props: {
 	const reset = vi.fn((_widgetId: string): void => resetCompleted.resolve());
 	const navigated = Promise.withResolvers<string>();
 	const navigate = vi.fn((url: string): void => navigated.resolve(url));
-	const pageEvents = new EventTarget();
-	const context = createContext({
-		document,
-		window: {
-			turnstile: { render, reset },
-			addEventListener: pageEvents.addEventListener.bind(pageEvents),
-			dispatchEvent: pageEvents.dispatchEvent.bind(pageEvents),
-		},
-		fetch: props.fetch,
-		location: { assign: navigate },
-		Error,
-		Event,
+	vi.stubGlobal('location', {
+		assign: navigate,
+		replace: navigate,
+		reload: vi.fn(),
+		href: 'http://127.0.0.1:3000/sign-in',
+		origin: 'http://127.0.0.1:3000',
+		pathname: '/sign-in',
+		search: '',
 	});
-	new Script(script).runInContext(context);
-	if (!props.ready) new Script('window.onSignInTurnstileReady()').runInContext(context);
+	Reflect.set(window, 'turnstile', { render, reset });
+	Reflect.set(window, 'signInTurnstile', 'ready');
+
+	const page = minimalOwnerPage({
+		crypto: fixedBytesCrypto,
+		ready: props.ready,
+		configuration,
+		resume: props.resume ?? null,
+	});
+	document.open();
+	document.write(await page.text());
+	document.close();
+
+	await React.act(async () => {
+		mountSignInIslands(document);
+		await Promise.resolve();
+	});
+	await vi.waitFor(() => {
+		expect(document.querySelector('[data-sign-in-island-mounted]')).not.toBeNull();
+	});
+
+	const clickPrimaryAction = async (): Promise<void> => {
+		const buttons = [...document.querySelectorAll('button')];
+		const target = props.ready
+			? buttons.find((button) => /Continue to/iu.test(button.textContent ?? ''))
+			: buttons.find((button) => /GitHub/iu.test(button.textContent ?? ''));
+		if (target === undefined) {
+			throw new Error(
+				`Missing expected button (ready=${String(props.ready)}); buttons=${buttons.map((b) => b.textContent).join(', ')}`,
+			);
+		}
+		await React.act(async () => {
+			target.click();
+			await Promise.resolve();
+		});
+	};
+
 	return {
-		form,
-		submitter,
-		status,
+		clickPrimaryAction,
 		render,
 		reset,
 		navigate,
@@ -154,13 +173,13 @@ test.each([
 			resume,
 			fetch: async (): Promise<Response> => Response.json({ kind: 'complete' }),
 		});
-		page.form.requestSubmit(page.submitter);
+		await page.clickPrimaryAction();
 		expect(await page.navigated).toBe(resume);
 		expect(page.navigate).toHaveBeenCalledExactlyOnceWith(resume);
 	},
 );
 
-test('owner page renders only the social widget before a passkey click', async () => {
+test('owner page renders only the dark-theme social widget before a passkey click', async () => {
 	const fetch = vi.fn(async (): Promise<Response> => Response.json({}));
 	const page = await mountOwnerPage({ ready: false, fetch });
 	const container = document.getElementById('sign-in-captcha');
@@ -176,14 +195,15 @@ test('owner page renders only the social widget before a passkey click', async (
 			sitekey: '1x00000000000000000000AA',
 			action: 'sign_in_social',
 			size: 'flexible',
+			theme: 'dark',
 		}),
 	);
 	expect(document.getElementById('sign-in-turnstile-script')?.getAttribute('src')).toBe(
 		'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onSignInTurnstileReady&render=explicit',
 	);
-	page.form.requestSubmit(page.submitter);
+	await page.clickPrimaryAction();
 	expect(fetch).not.toHaveBeenCalled();
-	expect(page.status.textContent).toBe('Complete sign-in verification first.');
+	expect(document.body.textContent).toContain('Complete sign-in verification first.');
 });
 
 test('owner social submission forwards the widget token once and resets only after completion', async () => {
@@ -195,20 +215,22 @@ test('owner social submission forwards the widget token once and resets only aft
 	});
 	const page = await mountOwnerPage({ ready: false, fetch });
 	page.issueToken('first-widget-token');
-	page.form.requestSubmit(page.submitter);
+	await page.clickPrimaryAction();
 	await entered.promise;
-	page.form.requestSubmit(page.submitter);
+	await page.clickPrimaryAction();
 	expect(fetch).toHaveBeenCalledTimes(1);
 	expect(page.reset).not.toHaveBeenCalled();
 	const call = fetch.mock.calls[0];
 	if (call === undefined) throw new Error('Social request was not sent');
 	expect(call[0]).toBe('/api/auth/sign-in/social');
 	expect(new Headers(call[1].headers).get('x-captcha-response')).toBe('first-widget-token');
-	reply.resolve(Response.json({ url: 'https://provider.example.invalid/authorize' }));
-	await page.resetCompleted;
+	await React.act(async () => {
+		reply.resolve(Response.json({ url: 'https://provider.example.invalid/authorize' }));
+		await page.resetCompleted;
+	});
 	expect(page.navigate).toHaveBeenCalledWith('https://provider.example.invalid/authorize');
 	expect(page.reset).toHaveBeenCalledExactlyOnceWith('social-widget');
-	page.form.requestSubmit(page.submitter);
+	await page.clickPrimaryAction();
 	expect(fetch).toHaveBeenCalledTimes(1);
 });
 
@@ -223,16 +245,18 @@ test.each(['http-refusal', 'network-failure'])(
 		});
 		const page = await mountOwnerPage({ ready: false, fetch });
 		page.issueToken('failed-widget-token');
-		page.form.requestSubmit(page.submitter);
+		await page.clickPrimaryAction();
 		await entered.promise;
-		if (failure === 'http-refusal')
-			reply.resolve(Response.json({ code: 'VERIFICATION_FAILED' }, { status: 403 }));
-		else reply.reject(new Error('Controlled verification transport failed'));
-		await page.resetCompleted;
+		await React.act(async () => {
+			if (failure === 'http-refusal')
+				reply.resolve(Response.json({ code: 'VERIFICATION_FAILED' }, { status: 403 }));
+			else reply.reject(new Error('Controlled verification transport failed'));
+			await page.resetCompleted;
+		});
 		expect(page.reset).toHaveBeenCalledExactlyOnceWith('social-widget');
 		expect(page.navigate).not.toHaveBeenCalled();
-		expect(page.status.textContent?.length).toBeGreaterThan(0);
-		page.form.requestSubmit(page.submitter);
+		expect(document.querySelector('[role="alert"]')?.textContent?.length).toBeGreaterThan(0);
+		await page.clickPrimaryAction();
 		expect(fetch).toHaveBeenCalledTimes(1);
 	},
 );
@@ -249,14 +273,91 @@ test('owner-ready bootstrap loads no widget and sends no captcha header', async 
 	const page = await mountOwnerPage({ ready: true, resume, fetch });
 	expect(document.getElementById('sign-in-captcha')).toBeNull();
 	expect(document.querySelector('script[src]')).toBeNull();
-	page.form.requestSubmit(page.submitter);
+	await page.clickPrimaryAction();
 	await entered.promise;
 	const call = fetch.mock.calls[0];
 	if (call === undefined) throw new Error('Bootstrap request was not sent');
 	expect(call[0]).toBe('/api/auth/owner/bootstrap');
 	expect(new Headers(call[1].headers).has('x-captcha-response')).toBe(false);
-	reply.resolve(Response.json({ kind: 'complete' }));
+	await React.act(async () => {
+		reply.resolve(Response.json({ kind: 'complete' }));
+		await Promise.resolve();
+	});
 	expect(await page.navigated).toBe(resume);
 	expect(page.render).not.toHaveBeenCalled();
 	expect(page.reset).not.toHaveBeenCalled();
+});
+
+test('renders Turnstile exactly once whether sign-in-turnstile-ready fires before or after mount and resets on submit (F9)', async () => {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json({ code: 'VERIFICATION_FAILED' }, { status: 403 })),
+	);
+
+	// Case A: ready fires AFTER mount (plus a repeated ready event)
+	let widgetOptions: WidgetOptions | undefined;
+	const renderAfter = vi.fn((_container: HTMLElement, options: WidgetOptions): string => {
+		widgetOptions = options;
+		return 'widget-after';
+	});
+	const resetAfter = vi.fn();
+	Reflect.set(window, 'turnstile', { render: renderAfter, reset: resetAfter });
+	Reflect.set(window, 'signInTurnstile', 'loading');
+
+	const served = minimalOwnerPage({
+		crypto: fixedBytesCrypto,
+		ready: false,
+		configuration,
+		resume: null,
+	});
+	const html = await served.text();
+	expect(html).not.toContain('window.turnstile.render(');
+
+	document.open();
+	document.write(html);
+	document.close();
+	await React.act(async () => {
+		mountSignInIslands(document);
+		await Promise.resolve();
+	});
+	await vi.waitFor(() => {
+		expect(document.querySelector('[data-sign-in-island-mounted]')).not.toBeNull();
+	});
+	expect(renderAfter).toHaveBeenCalledTimes(0);
+
+	await React.act(async () => {
+		Reflect.set(window, 'signInTurnstile', 'ready');
+		window.dispatchEvent(new Event('sign-in-turnstile-ready'));
+		window.dispatchEvent(new Event('sign-in-turnstile-ready'));
+	});
+	expect(renderAfter).toHaveBeenCalledTimes(1);
+	widgetOptions?.callback('tok-after');
+	const githubAfter = [...document.querySelectorAll('button')].find((button) =>
+		/GitHub/iu.test(button.textContent ?? ''),
+	);
+	await React.act(async () => {
+		githubAfter?.click();
+		await Promise.resolve();
+	});
+	await vi.waitFor(() => {
+		expect(resetAfter).toHaveBeenCalledExactlyOnceWith('widget-after');
+	});
+
+	// Case B: ready fires BEFORE mount (plus an extra ready event after mount)
+	const renderBefore = vi.fn((): string => 'widget-before');
+	const resetBefore = vi.fn();
+	Reflect.set(window, 'turnstile', { render: renderBefore, reset: resetBefore });
+	Reflect.set(window, 'signInTurnstile', 'ready');
+	document.open();
+	document.write(html);
+	document.close();
+	await React.act(async () => {
+		mountSignInIslands(document);
+		await Promise.resolve();
+	});
+	await React.act(async () => {
+		window.dispatchEvent(new Event('sign-in-turnstile-ready'));
+	});
+	expect(renderBefore).toHaveBeenCalledTimes(1);
 });

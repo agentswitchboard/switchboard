@@ -1,35 +1,9 @@
-/** @jsxImportSource react */
-
-import { GitHubIcon, GoogleIcon } from '@agent-collaboration/auth-ui/icons';
-import {
-	Button,
-	Card,
-	CardContent,
-	CardDescription,
-	CardFooter,
-	CardHeader,
-	CardTitle,
-	Field,
-	FieldDescription,
-	FieldGroup,
-	FieldLabel,
-	Input,
-} from '@agent-collaboration/tool-access-ui/server';
-import * as React from 'react';
-
 import type { FactorPageState } from '#sign-in-core/better-auth/factor-enrollment-page';
 import type { OwnerAuthorizationProfile } from '#sign-in-core/better-auth/minimal-owner-pages';
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import type { OrganizationChoice } from '#sign-in-core/contracts/organization-membership';
 import type { OrganizationFleetState } from '#sign-in-core/organizations/organization-provisioning';
-import { FactorControls } from '#sign-in-core/pages/factor-page';
-import {
-	IslandRoot,
-	PageStatus,
-	SetupSteps,
-	type SetupStep,
-} from '#sign-in-core/pages/page-document';
-import { OrganizationChooserCard } from '#sign-in-core/pages/person-organization-choice';
+import type { SetupStep } from '#sign-in-core/pages/page-document';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 export interface OwnerPageProps {
@@ -56,23 +30,20 @@ export interface OwnerPageProps {
 	readonly activeOrganizationId?: OrganizationId | null;
 }
 
-/** What the signed-in page still asks about organizations. The server decides:
- * an owner with no organization creates one; a member of several chooses one. */
-type OrganizationTask = 'create' | 'choose' | 'none';
+export type OrganizationTask = 'create' | 'choose' | 'none';
 
-function organizationTaskOf(props: OwnerPageProps): OrganizationTask {
+export function organizationTaskOf(props: {
+	readonly selectionRequired: boolean;
+	readonly createOrganization?: boolean;
+}): OrganizationTask {
 	if (props.selectionRequired) return 'choose';
 	return props.createOrganization === true ? 'create' : 'none';
 }
 
-function factorStepPending(factorPage: FactorPageState): boolean {
+export function factorStepPending(factorPage: FactorPageState): boolean {
 	return factorPage === 'enroll-app' || factorPage === 'confirm';
 }
 
-/** One flow, in order: the second factor, then the organization step. The
- * same two steps, with the same titles, from start to finish: the factor step
- * is current until the person's second factor is confirmed, then done. The
- * organization step opens only after that. */
 export function signInFlowSteps(
 	factorPage: FactorPageState,
 	organizationTask: Exclude<OrganizationTask, 'none'>,
@@ -97,8 +68,12 @@ export function signInFlowSteps(
 	];
 }
 
-/** The page heading names the page's current task (or the flow it belongs to). */
-export function ownerPageTitle(props: OwnerPageProps): string {
+export function ownerPageTitle(props: {
+	readonly ready: boolean;
+	readonly factorPage?: FactorPageState;
+	readonly selectionRequired: boolean;
+	readonly createOrganization?: boolean;
+}): string {
 	if (!props.ready) return 'Sign-in';
 	const factorPage = props.factorPage ?? 'hidden';
 	const organizationTask = organizationTaskOf(props);
@@ -120,386 +95,5 @@ export function ownerPageTitle(props: OwnerPageProps): string {
 	}
 }
 
-function SignInCard({
-	configuration,
-	continueLocation,
-}: {
-	readonly continueLocation: string;
-	readonly configuration: SignInConfiguration;
-}): React.ReactElement {
-	return (
-		<Card className="border-border bg-card shadow-xl">
-			<CardHeader>
-				<CardTitle>Sign in to Switchboard</CardTitle>
-				<CardDescription>Passkey, GitHub, or Google.</CardDescription>
-			</CardHeader>
-			<form id="owner-sign-in" className="flex flex-col gap-4">
-				<CardContent className="flex flex-col gap-3">
-					<div className="w-full">
-						<IslandRoot state={{ kind: 'passkey-sign-in', continueLocation }} fallback={null} />
-					</div>
-					<div className="my-1 flex items-center gap-3 text-xs uppercase tracking-widest text-faint-foreground">
-						<span className="h-px flex-1 bg-border-subtle" aria-hidden="true" />
-						<span>or</span>
-						<span className="h-px flex-1 bg-border-subtle" aria-hidden="true" />
-					</div>
-					<Button type="submit" value="google" variant="outline" className="w-full">
-						<GoogleIcon aria-hidden="true" data-icon="inline-start" />
-						Continue with Google
-					</Button>
-					<Button type="submit" value="github" variant="outline" className="w-full">
-						<GitHubIcon aria-hidden="true" data-icon="inline-start" />
-						Continue with GitHub
-					</Button>
-				</CardContent>
-				<CardFooter className="flex flex-col gap-2">
-					<div
-						id="sign-in-captcha"
-						className="w-full"
-						data-sitekey={configuration.turnstile.siteKey}
-						data-action="sign_in_social"
-					/>
-					<div
-						id="sign-in-passkey-captcha"
-						className="w-full"
-						data-sitekey={configuration.turnstile.siteKey}
-						data-action="passkey_sign_in"
-					/>
-				</CardFooter>
-			</form>
-		</Card>
-	);
-}
-
-function CreateOrganizationCard(): React.ReactElement {
-	return (
-		<Card className="border-border bg-card shadow-xl">
-			<CardHeader>
-				<CardTitle>Create your organization</CardTitle>
-				<CardDescription>Home for your workspaces, machines, and approvals.</CardDescription>
-			</CardHeader>
-			<form id="create-organization" className="flex flex-col gap-4">
-				<CardContent>
-					<FieldGroup>
-						<Field>
-							<FieldLabel htmlFor="organization-name">Organization name</FieldLabel>
-							<Input
-								id="organization-name"
-								name="organizationName"
-								placeholder="Acme Engineering"
-								required
-							/>
-						</Field>
-						<Field>
-							<FieldLabel htmlFor="organization-slug">URL handle</FieldLabel>
-							<Input
-								id="organization-slug"
-								name="organizationSlug"
-								pattern="[a-z0-9\-]+"
-								aria-describedby="organization-slug-hint"
-								className="font-mono"
-								required
-							/>
-							<FieldDescription id="organization-slug-hint">
-								Used in links: lowercase letters, numbers, hyphens.
-							</FieldDescription>
-						</Field>
-					</FieldGroup>
-				</CardContent>
-				<CardFooter>
-					<Button type="submit" className="w-full">
-						Create organization
-					</Button>
-				</CardFooter>
-			</form>
-		</Card>
-	);
-}
-
-/** The one action when creating the organization is refused because the
- * second-factor confirmation has expired. Hidden until the page controller
- * reveals it; reloading the page returns the person to the confirm step. */
-function ConfirmSecondFactorAgain(): React.ReactElement {
-	return (
-		<Button
-			id="confirm-second-factor-again"
-			type="button"
-			variant="outline"
-			className="w-full"
-			hidden
-		>
-			Confirm again
-		</Button>
-	);
-}
-
-function MembershipChoices(props: OwnerPageProps): React.ReactElement | null {
-	if ((props.memberships?.length ?? 0) === 0) return null;
-	const choices = props.memberships ?? [];
-	const activeOrganizationId = props.activeOrganizationId ?? null;
-	return (
-		<IslandRoot
-			state={{ kind: 'person-organization-choice', choices, activeOrganizationId }}
-			fallback={
-				<OrganizationChooserCard
-					choices={choices}
-					activeOrganizationId={activeOrganizationId}
-					pending
-				/>
-			}
-		/>
-	);
-}
-
-/** The signed-in page's continuation to the requested CLI. It is the primary
- * action only on the plain account page; elsewhere it is a quiet footer link. */
-function ContinueToCli(props: {
-	readonly prominence: 'primary' | 'link';
-	readonly disabled: boolean;
-	readonly profile: OwnerAuthorizationProfile | undefined;
-}): React.ReactElement {
-	return (
-		<form
-			id="owner-sign-in"
-			className={props.prominence === 'primary' ? 'flex w-full flex-col' : undefined}
-		>
-			<Button
-				type="submit"
-				disabled={props.disabled}
-				variant={props.prominence === 'primary' ? 'default' : 'link'}
-				className={props.prominence === 'primary' ? 'w-full' : 'text-muted-foreground'}
-			>
-				{props.profile === 'fleet' ? 'Continue to codex-router CLI' : 'Continue to management CLI'}
-			</Button>
-		</form>
-	);
-}
-
-/** Continuing to the CLI is the page's one task once nothing is left to set
- * up: no organization to choose, and no factor or organization step pending. */
-function continueIsThePageTask(props: OwnerPageProps): boolean {
-	const factorPage = props.factorPage ?? 'hidden';
-	return (
-		props.ready &&
-		!props.selectionRequired &&
-		(factorPage === 'hidden' || (factorPage === 'confirmed' && props.createOrganization !== true))
-	);
-}
-
-/** B2's Fleet setup status for the selected organization, in one message.
- * Pending: what is happening and what to do, with Try again; the page
- * controller retries and rewrites the same message (Ready removes the form).
- * Ready: the message alone. The ids are the controller's and the tests'
- * contract. */
 export const organizationSetupPendingMessage =
 	"Switchboard hasn't finished setting up your organization yet. If this doesn't change, try again.";
-
-function OrganizationSetupCard({
-	setup,
-}: {
-	readonly setup: NonNullable<OwnerPageProps['organizationSetup']>;
-}): React.ReactElement {
-	const ready = setup.state === 'ready';
-	return (
-		<Card data-organization-id={setup.organizationId}>
-			<CardHeader>
-				<CardTitle>Fleet setup</CardTitle>
-				<CardDescription id="organization-setup-state">
-					{ready ? 'Ready' : organizationSetupPendingMessage}
-				</CardDescription>
-			</CardHeader>
-			{!ready && (
-				<CardFooter>
-					<form
-						id="retry-organization-provisioning"
-						data-organization-id={setup.organizationId}
-						className="flex w-full flex-col"
-					>
-						<Button type="submit" variant="outline" className="w-full">
-							Try again
-						</Button>
-					</form>
-				</CardFooter>
-			)}
-		</Card>
-	);
-}
-
-/** Primary navigation links on the signed-in account page when no CLI continuation is active. */
-function OwnerNavigationLinks(props: OwnerPageProps): React.ReactElement | null {
-	if (props.showNavigationLink !== true) return null;
-	return (
-		<nav aria-label="Account destinations" className="flex w-full flex-col gap-2">
-			{props.showOrganizationAdmin === true && (
-				<Button nativeButton={false} render={<a href="/organization-admin" />} className="w-full">
-					Organizations &amp; Workspaces
-				</Button>
-			)}
-			{props.showPeopleLink === true && (
-				<Button
-					nativeButton={false}
-					variant="outline"
-					render={<a href="/people" />}
-					className="w-full"
-				>
-					People
-				</Button>
-			)}
-			{props.showMachinesLink === true && (
-				<Button
-					nativeButton={false}
-					variant="outline"
-					render={<a href="/device" />}
-					className="w-full"
-				>
-					Approve Device
-				</Button>
-			)}
-			<Button
-				nativeButton={false}
-				variant={props.showOrganizationAdmin === true ? 'outline' : 'default'}
-				render={<a href="/me" />}
-				className="w-full"
-			>
-				Account &amp; Security
-			</Button>
-		</nav>
-	);
-}
-
-export function OwnerPage(props: OwnerPageProps): React.ReactElement {
-	if (!props.ready)
-		return (
-			<>
-				<SignInCard
-					configuration={props.configuration}
-					continueLocation={props.continueLocation ?? '/owner-ready'}
-				/>
-				<PageStatus />
-			</>
-		);
-	const factorPage = props.factorPage ?? 'hidden';
-	if (continueIsThePageTask(props))
-		return (
-			<>
-				<Card>
-					<CardHeader>
-						<CardDescription>
-							{props.noOrganization === true
-								? 'You do not belong to an organization.'
-								: "You're signed in."}
-						</CardDescription>
-					</CardHeader>
-					{(props.resume !== null || props.showNavigationLink === true) && (
-						<CardFooter className="flex flex-col gap-2">
-							{props.resume !== null ? (
-								<ContinueToCli
-									prominence="primary"
-									disabled={false}
-									profile={props.resumeProfile}
-								/>
-							) : (
-								<OwnerNavigationLinks {...props} />
-							)}
-						</CardFooter>
-					)}
-				</Card>
-				<PageStatus />
-				<MembershipChoices {...props} />
-				{props.organizationSetup !== undefined && (
-					<OrganizationSetupCard setup={props.organizationSetup} />
-				)}
-				{factorPage === 'confirmed' && (
-					<FactorControls
-						state={factorPage}
-						resume={props.resume}
-						deviceUserCode={props.deviceUserCode}
-					/>
-				)}
-			</>
-		);
-	const organizationTask = organizationTaskOf(props);
-	const factorPending = factorStepPending(factorPage);
-	const steps =
-		organizationTask !== 'none' &&
-		factorPage !== 'hidden' &&
-		!(organizationTask === 'choose' && factorPending)
-			? signInFlowSteps(factorPage, organizationTask)
-			: undefined;
-	let currentTask: React.ReactElement;
-	if (factorPending)
-		currentTask = (
-			<FactorControls
-				state={factorPage}
-				resume={props.resume}
-				deviceUserCode={props.deviceUserCode}
-			/>
-		);
-	else if (organizationTask === 'choose') currentTask = <MembershipChoices {...props} />;
-	else if (organizationTask === 'create') currentTask = <CreateOrganizationCard />;
-	else
-		currentTask = (
-			<FactorControls
-				state={factorPage}
-				resume={props.resume}
-				deviceUserCode={props.deviceUserCode}
-			/>
-		);
-	const creatingOrganization = !factorPending && organizationTask === 'create';
-	return (
-		<>
-			{steps !== undefined && <SetupSteps steps={steps} />}
-			{currentTask}
-			{(organizationTask !== 'choose' || factorPending) && <MembershipChoices {...props} />}
-			<PageStatus />
-			{creatingOrganization && <ConfirmSecondFactorAgain />}
-			{props.organizationSetup !== undefined && (
-				<OrganizationSetupCard setup={props.organizationSetup} />
-			)}
-		</>
-	);
-}
-
-/** Secondary actions under the page's one task. */
-export function OwnerPageFooter(props: OwnerPageProps): React.ReactElement | undefined {
-	if (props.showNavigationLink === true)
-		return (
-			<>
-				{props.showOrganizationAdmin === true && (
-					<a
-						className="font-medium text-foreground underline-offset-4 hover:underline"
-						href="/organization-admin"
-					>
-						Organizations &amp; Workspaces
-					</a>
-				)}
-				{props.showPeopleLink === true && (
-					<a
-						className="font-medium text-foreground underline-offset-4 hover:underline"
-						href="/people"
-					>
-						People
-					</a>
-				)}
-				{props.showMachinesLink === true && (
-					<a
-						className="font-medium text-foreground underline-offset-4 hover:underline"
-						href="/device"
-					>
-						Approve Device
-					</a>
-				)}
-				<a className="font-medium text-foreground underline-offset-4 hover:underline" href="/me">
-					Go to Me
-				</a>
-			</>
-		);
-	if (!props.ready || continueIsThePageTask(props) || props.resume === null) return undefined;
-	return (
-		<ContinueToCli
-			prominence="link"
-			disabled={props.selectionRequired}
-			profile={props.resumeProfile}
-		/>
-	);
-}

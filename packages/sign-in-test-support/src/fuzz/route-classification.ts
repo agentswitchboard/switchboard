@@ -43,7 +43,7 @@ const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 	},
 	{
 		method: 'GET',
-		paths: ['/me'],
+		paths: ['/approvals', '/me'],
 		exposure: ['signed-out', 'member', 'owner'],
 		requestParts: ['query'],
 		// Signed-in shell pages (sign-in-navigation.ts:92-122): the page for a person with a current

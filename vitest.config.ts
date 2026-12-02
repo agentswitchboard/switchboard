@@ -36,7 +36,6 @@ loadDotEnvLocal();
 export default defineConfig({
 	resolve: {
 		alias: {
-			'@auth-ui': repoPath('packages/auth-ui/src'),
 			'@tool-access-ui': repoPath('packages/tool-access-ui/src'),
 			'@agent-collaboration/tool-engine/standalone-tool-portal': repoPath(
 				'packages/tool-engine/src/standalone-tool-portal/index.ts',

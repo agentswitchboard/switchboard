@@ -4,7 +4,7 @@ This inventory covers copied material in the repository source. The root [LICENS
 
 ## Better Auth UI
 
-Source: https://github.com/daveyplate/better-auth-ui/tree/2b028ec5256d6f04879c1a6a1d83822ac23e896f (gitHead `2b028ec5256d6f04879c1a6a1d83822ac23e896f`). Retained and adapted in `packages/auth-ui/src/components/`, `packages/auth-ui/src/lib/`, `packages/auth-ui/src/index.ts` (adapted example) and `packages/auth-ui/src/icons.ts`. Components and imports were adapted for this repository and its Base UI primitives. Non-test source files carry an inline notice. License source: https://github.com/daveyplate/better-auth-ui/blob/2b028ec5256d6f04879c1a6a1d83822ac23e896f/LICENSE.
+Source: https://github.com/daveyplate/better-auth-ui/tree/2b028ec5256d6f04879c1a6a1d83822ac23e896f (gitHead `2b028ec5256d6f04879c1a6a1d83822ac23e896f`). Official GitHub and Google SVG brand marks are retained and adapted in `packages/switchboard-auth-ui/src/icons/github.tsx` and `packages/switchboard-auth-ui/src/icons/google.tsx`. Non-test source files carry an inline notice. License source: https://github.com/daveyplate/better-auth-ui/blob/2b028ec5256d6f04879c1a6a1d83822ac23e896f/LICENSE.
 
 MIT License
 
@@ -54,31 +54,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## input-otp
+## Self-hosted variable fonts (Inter and JetBrains Mono)
 
-Source: https://github.com/guilhermerodz/input-otp/tree/3daad8fc88c9a041dbce98e97185efd65b3d87de; version 1.5.0, gitHead `3daad8fc88c9a041dbce98e97185efd65b3d87de`. `packages/auth-ui/src/auth-ui.css` contains adapted input-otp styles. License source: https://github.com/guilhermerodz/input-otp/blob/3daad8fc88c9a041dbce98e97185efd65b3d87de/LICENSE.
+`packages/switchboard-ui` bundles Latin variable `.woff2` font files from `@fontsource-variable/inter` (5.3.0) and `@fontsource-variable/jetbrains-mono` (5.3.0) during build (`packages/switchboard-ui/scripts/copy-fonts.ts`), which are in turn embedded into memory-served static assets in `packages/sign-in-core` and `packages/oauth-approval-ui`.
 
-MIT License
+- **Inter** — Source: https://github.com/rsms/inter (via `@fontsource-variable/inter` 5.3.0). Licensed under the SIL Open Font License 1.1 (OFL-1.1). Copyright (c) 2016–2024 The Inter Project Authors.
+- **JetBrains Mono** — Source: https://github.com/JetBrains/JetBrainsMono (via `@fontsource-variable/jetbrains-mono` 5.3.0). Licensed under the SIL Open Font License 1.1 (OFL-1.1). Copyright (c) 2020 JetBrains s.r.o.
 
-Copyright (c) 2024 Guilherme Rodz
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Both font families are licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org/open-font-license-official-text/.
 
 ## Cloudflare runtime
 

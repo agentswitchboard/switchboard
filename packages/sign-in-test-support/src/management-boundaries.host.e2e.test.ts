@@ -500,7 +500,8 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 					if (authErrorPage) {
 						expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
 						expect(response.headers.get('cache-control')).toBe('no-store');
-						expect(body).toContain('Back to Sign in');
+						expect(body).toContain('data-sign-in-island');
+						expect(body).toContain('&quot;kind&quot;:&quot;auth-error&quot;');
 					}
 					return {
 						...route,

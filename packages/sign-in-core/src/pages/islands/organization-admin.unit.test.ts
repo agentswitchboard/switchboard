@@ -528,18 +528,21 @@ it('lays each change record out by part, with the readable event and origin as t
 	// Act
 	await render(central);
 	await until('the records were listed', () => listed('change-records').length === 2);
-	const lines = Array.from(document.querySelectorAll('#change-records li'), (line) => ({
-		time: line.querySelector('time')?.getAttribute('dateTime'),
-		labels: Array.from(line.querySelectorAll('[title]'), (part) => part.getAttribute('title')),
-	}));
+	const lines = Array.from(
+		document.querySelectorAll('#change-records tr[data-change-record-row]'),
+		(line) => ({
+			time: line.querySelector('time')?.getAttribute('dateTime'),
+			labels: Array.from(line.querySelectorAll('[title]'), (part) => part.getAttribute('title')),
+		}),
+	);
 
 	// Assert
 	expect(lines).toEqual([
 		{
 			time: timestamp,
-			labels: [timestamp, 'Machine revoked', 'Person person-owner · machine:revoke'],
+			labels: [timestamp, 'Person person-owner · machine:revoke', 'Machine revoked'],
 		},
-		{ time: timestamp, labels: [timestamp, 'Organization provisioned', 'Sign-in provisioning'] },
+		{ time: timestamp, labels: [timestamp, 'Sign-in provisioning', 'Organization provisioned'] },
 	]);
 	expect(listed('change-records')).toEqual([
 		`${timestamp} machineRevoked 019a3dce-2000-7000-8000-0000000000c2 by person-owner (machine:revoke)`,

@@ -34,20 +34,21 @@ it('handles front doors, auth error HTML, consent, signed-in /sign-in redirect, 
 		expect(errorPage.status).toBe(200);
 		expect(errorPage.headers.get('content-type')).toBe('text/html; charset=utf-8');
 		const errorHtml = await errorPage.text();
-		expect(errorHtml).toContain('Back to Sign in');
+		expect(errorHtml).toContain('data-sign-in-island');
+		expect(errorHtml).toContain('&quot;kind&quot;:&quot;auth-error&quot;');
 		expect(errorHtml).toContain('not-allowed');
 
-		// Signed-in owner with an active organization.
+		// Signed-in owner with an active organization lands on /approvals (D12).
 		await signInConfirmedPeopleBrowser({ harness, email: ownerEmail });
 		await ensureLocalOwnerOrganization({ auth: harness.auth, database: harness.database });
 
 		const rootSignedIn = await harness.auth('/');
 		expect(rootSignedIn.status).toBe(303);
-		expect(rootSignedIn.headers.get('location')).toBe('/organization-admin');
+		expect(rootSignedIn.headers.get('location')).toBe('/approvals');
 
 		const signInSignedIn = await harness.auth('/sign-in');
 		expect(signInSignedIn.status).toBe(303);
-		expect(signInSignedIn.headers.get('location')).toBe('/organization-admin');
+		expect(signInSignedIn.headers.get('location')).toBe('/approvals');
 
 		// Active error query on /sign-in does not redirect loop.
 		const signInWithError = await harness.auth('/sign-in?error=not-allowed');
@@ -55,16 +56,18 @@ it('handles front doors, auth error HTML, consent, signed-in /sign-in redirect, 
 
 		const consentSignedIn = await harness.auth('/consent');
 		expect(consentSignedIn.status).toBe(200);
-		expect(await consentSignedIn.text()).toContain('/organization-admin');
+		const consentHtml = await consentSignedIn.text();
+		expect(consentHtml).toContain('&quot;kind&quot;:&quot;consent-notice&quot;');
+		expect(consentHtml).toContain('&quot;showOrganizationAdmin&quot;:true');
 
-		// /owner-ready without CLI resume hides Continue to management CLI and exposes navigation links.
+		// /owner-ready without CLI resume hides Continue to management CLI and exposes navigation state.
 		const readySignedIn = await harness.auth('/owner-ready');
 		expect(readySignedIn.status).toBe(200);
 		const readyHtml = await readySignedIn.text();
 		expect(readyHtml).not.toContain('Continue to management CLI');
-		expect(readyHtml).toContain('/organization-admin');
-		expect(readyHtml).toContain('/people');
-		expect(readyHtml).toContain('/me');
+		expect(readyHtml).toContain('&quot;resume&quot;:null');
+		expect(readyHtml).toContain('&quot;showOrganizationAdmin&quot;:true');
+		expect(readyHtml).toContain('&quot;showPeopleLink&quot;:true');
 		expect(readyHtml).toContain('<title>Your account</title>');
 
 		// Expire the 15-minute step-up window on the stored session.

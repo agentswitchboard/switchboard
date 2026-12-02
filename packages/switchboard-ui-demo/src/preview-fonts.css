@@ -1,0 +1,43 @@
+@import '@agent-collaboration/switchboard-ui/theme.css';
+@import '@agent-collaboration/switchboard-ui/topology.css';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
+
+@source "./**/*.ts";
+@source "./**/*.tsx";
+@source "../../switchboard-genui/src/**/*.ts";
+@source "../../switchboard-genui/src/**/*.tsx";
+@source "../../switchboard-auth-ui/src/**/*.ts";
+@source "../../switchboard-auth-ui/src/**/*.tsx";
+
+/*
+ * Preview-only typography comparison presets for the live workbench.
+ * Not bundled into the production @agent-collaboration/switchboard-ui library CSS.
+ */
+.sb-font-native {
+	--font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+	--font-heading: var(--font-sans);
+	--font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	font-family: var(--font-sans);
+}
+
+.sb-font-inter {
+	--font-sans: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+	--font-heading: var(--font-sans);
+	--font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+	font-family: var(--font-sans);
+}
+
+.sb-font-geist {
+	--font-sans: 'Geist', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+	--font-heading: var(--font-sans);
+	--font-mono: 'Geist Mono', 'SF Mono', ui-monospace, monospace;
+	font-family: var(--font-sans);
+}
+
+.sb-font-plex {
+	--font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+	--font-heading: var(--font-sans);
+	--font-mono: 'IBM Plex Mono', 'SF Mono', ui-monospace, monospace;
+	font-family: var(--font-sans);
+}

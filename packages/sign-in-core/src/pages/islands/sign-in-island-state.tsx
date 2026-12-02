@@ -16,17 +16,65 @@ const sameOriginPathSchema = z
 	.startsWith('/')
 	.refine((path) => !path.startsWith('//'));
 
+const resumeProfileSchema = z.enum(['management', 'fleet']);
+
+const factorPageStateSchema = z.enum(['hidden', 'enroll-app', 'confirm', 'confirmed']);
+
+const organizationSetupSchema = z.strictObject({
+	organizationId: z.string(),
+	state: z.enum(['settingUp', 'ready']),
+});
+
 export const signInIslandStateSchema = z.discriminatedUnion('kind', [
-	z.strictObject({ kind: z.literal('passkey-sign-in'), continueLocation: sameOriginPathSchema }),
 	z.strictObject({
-		kind: z.literal('second-factor-enrollment'),
-		ownerReadyLocation: sameOriginPathSchema,
+		kind: z.literal('sign-in'),
+		siteKey: z.string(),
+		callback: z.string(),
+		continueLocation: sameOriginPathSchema,
+		resumeProfile: resumeProfileSchema.optional(),
 	}),
 	z.strictObject({
-		kind: z.literal('second-factor-confirmation'),
-		ownerReadyLocation: sameOriginPathSchema,
+		kind: z.literal('owner-ready'),
+		callback: z.string(),
+		continueLocation: sameOriginPathSchema,
+		resume: z.string().nullable(),
+		resumeProfile: resumeProfileSchema.optional(),
+		deviceUserCode: z.string().optional(),
+		createOrganization: z.boolean(),
+		noOrganization: z.boolean(),
+		showNavigationLink: z.boolean(),
+		showOrganizationAdmin: z.boolean(),
+		showPeopleLink: z.boolean(),
+		showMachinesLink: z.boolean(),
+		organizationSetup: organizationSetupSchema.optional(),
+		factorPage: factorPageStateSchema,
+		memberships: z.array(organizationChoiceSchema).readonly(),
+		selectionRequired: z.boolean(),
+		activeOrganizationId: organizationIdSchema.nullable(),
+		accountEmail: z.string().optional(),
 	}),
-	z.strictObject({ kind: z.literal('passkey-management') }),
+	z.strictObject({
+		kind: z.literal('factor-enrollment'),
+		totpURI: z.string().startsWith('otpauth://totp/'),
+		secret: z.string().min(1),
+		backupCodes: z.array(z.string().min(1)).min(1),
+		ownerReadyLocation: sameOriginPathSchema,
+		resume: z.string().nullable(),
+		resumeProfile: resumeProfileSchema.optional(),
+		deviceUserCode: z.string().optional(),
+	}),
+	z.strictObject({
+		kind: z.literal('recovery-codes'),
+		codes: z.array(z.string().min(1)).min(1),
+		ownerReadyLocation: sameOriginPathSchema,
+		resumeProfile: resumeProfileSchema.optional(),
+	}),
+	z.strictObject({
+		kind: z.literal('factor-refusal'),
+		reason: z.enum(['refused', 'limited']),
+		ownerReadyLocation: sameOriginPathSchema,
+		resumeProfile: resumeProfileSchema.optional(),
+	}),
 	z.strictObject({
 		kind: z.literal('signed-in-navigation'),
 		navigation: signedInNavigationStateSchema,
@@ -37,9 +85,8 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 		device: deviceApprovalPageStateSchema,
 	}),
 	z.strictObject({
-		kind: z.literal('person-organization-choice'),
-		choices: z.array(organizationChoiceSchema).readonly(),
-		activeOrganizationId: organizationIdSchema.nullable(),
+		kind: z.literal('device-sign-in'),
+		signInLocation: sameOriginPathSchema,
 	}),
 	z.strictObject({
 		kind: z.literal('organization-people'),
@@ -56,9 +103,15 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 		navigation: signedInNavigationStateSchema.optional(),
 	}),
 	z.strictObject({
-		kind: z.literal('recovery-codes'),
-		codes: z.array(z.string().min(1)).min(1),
-		ownerReadyLocation: sameOriginPathSchema,
+		kind: z.literal('auth-error'),
+		errorCode: z.string().nullable(),
+	}),
+	z.strictObject({
+		kind: z.literal('consent-notice'),
+		hasActiveOrganization: z.boolean(),
+		showOrganizationAdmin: z.boolean(),
+		showPeopleLink: z.boolean(),
+		showMachinesLink: z.boolean(),
 	}),
 ]);
 export type SignInIslandState = z.infer<typeof signInIslandStateSchema>;
