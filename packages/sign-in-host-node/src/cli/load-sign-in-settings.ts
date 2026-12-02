@@ -76,6 +76,35 @@ async function readPrivateSecretsFile(filePath: string): Promise<unknown> {
 	}
 }
 
+interface SecretsPathSegment {
+	readonly key: string | number;
+	readonly parent: SecretsPathSegment | null;
+}
+
+function findOwnPrototypeKeyPath(input: unknown): readonly (string | number)[] | undefined {
+	const pending: { readonly value: unknown; readonly path: SecretsPathSegment | null }[] = [
+		{ value: input, path: null },
+	];
+	while (pending.length !== 0) {
+		const current = pending.pop();
+		if (current === undefined || typeof current.value !== 'object' || current.value === null)
+			continue;
+		if (Object.hasOwn(current.value, '__proto__')) {
+			const path: (string | number)[] = ['__proto__'];
+			for (let segment = current.path; segment !== null; segment = segment.parent) {
+				path.push(segment.key);
+			}
+			return path.toReversed();
+		}
+		const entries: [string, unknown][] = Object.entries(current.value);
+		const isArray = Array.isArray(current.value);
+		for (const [key, value] of entries) {
+			pending.push({ value, path: { key: isArray ? Number(key) : key, parent: current.path } });
+		}
+	}
+	return undefined;
+}
+
 function mergeProviderSecrets(
 	config: unknown,
 	secrets: z.infer<typeof providerSecretsSchema> | undefined,
@@ -108,6 +137,10 @@ export async function loadSignInSettings(filePath: string): Promise<SettingsLoad
 	} catch {
 		return { kind: 'refused', error: 'secrets-file-refused', paths: [] };
 	}
+	// Reject the own key before object parsing can discard it.
+	const prototypeKeyPath = findOwnPrototypeKeyPath(rawSecrets);
+	if (prototypeKeyPath !== undefined)
+		return { kind: 'refused', error: 'secrets-file-refused', paths: [prototypeKeyPath] };
 	const secrets = secretsFileSchema.safeParse(rawSecrets);
 	if (!secrets.success)
 		return {

@@ -1,9 +1,9 @@
-import { link, mkdir, mkdtemp, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 export async function isPrivateCentralSocketDirectory(socketPath: string): Promise<boolean> {
 	try {
-		const directory = await stat(dirname(socketPath));
+		const directory = await lstat(dirname(socketPath));
 		return (
 			directory.isDirectory() &&
 			directory.uid === process.getuid?.() &&

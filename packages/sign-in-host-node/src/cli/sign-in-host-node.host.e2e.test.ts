@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
@@ -53,7 +54,7 @@ async function expectFailure(
 		execFile(
 			process.execPath,
 			[runner, ...args],
-			{ timeout: 8_000 },
+			{ timeout: 8_000, killSignal: 'SIGKILL' },
 			(failure, stdout, stderr): void => {
 				if (failure?.killed === true)
 					return reject(new Error('Runner failed to exit before its deadline'));
@@ -98,6 +99,22 @@ it('reports usage, loader and host schema failures with redacted diagnostics and
 		},
 	});
 	await expectFailure('invalid-configuration', []);
+});
+
+it('refuses symlinked and FIFO secrets files without blocking', async (): Promise<void> => {
+	const settings = signInRunnerSettings({ root });
+	const linkedSecrets = join(root, 'linked-secrets.json');
+	await symlink(secretsFile, linkedSecrets);
+	await writeFile(config, JSON.stringify({ ...settings, secretsFile: linkedSecrets }));
+	await expectFailure('secrets-file-refused', []);
+
+	const fifoSecrets = join(root, 'fifo-secrets.json');
+	await promisify(execFile)('mkfifo', ['-m', '600', fifoSecrets], {
+		timeout: 8_000,
+		killSignal: 'SIGKILL',
+	});
+	await writeFile(config, JSON.stringify({ ...settings, secretsFile: fifoSecrets }));
+	await expectFailure('secrets-file-refused', []);
 });
 
 it('maps the startup guards to exit 2 and storage and listener failures to exit 1', async (): Promise<void> => {

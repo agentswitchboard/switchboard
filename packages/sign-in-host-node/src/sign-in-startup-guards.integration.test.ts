@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -52,6 +52,33 @@ it('refuses a missing, shared, or other uid socket directory before writing stat
 	vi.spyOn(process, 'getuid').mockReturnValue(uid + 1);
 	expect(await startFixture(settings)).toEqual(refusal);
 	await expect(stat(settings.stateDirectory)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('refuses a symlinked socket directory whose private target is accepted directly', async (): Promise<void> => {
+	const sharedDirectory = join(root, 'shared');
+	await mkdir(sharedDirectory);
+	await chmod(sharedDirectory, 0o755);
+	const privateDirectory = join(sharedDirectory, 'private');
+	await mkdir(privateDirectory, { mode: 0o700 });
+	const linkedDirectory = join(sharedDirectory, 'linked');
+	await symlink(privateDirectory, linkedDirectory, 'dir');
+	const settings = signInRunnerSettings({ root });
+
+	const direct = await startFixture({
+		...settings,
+		centralSocketPath: join(privateDirectory, 'signin.sock'),
+	});
+	if (direct.kind !== 'started')
+		throw new Error(`Direct private directory refused: ${direct.reason}`);
+	await direct.host.close();
+
+	const linked = await startFixture({
+		...settings,
+		centralSocketPath: join(linkedDirectory, 'signin.sock'),
+	});
+	if (linked.kind === 'started') await linked.host.close();
+	expect(linked.kind).toBe('unavailable');
+	if (linked.kind === 'unavailable') expect(linked.reason).toBe('central-socket-directory-refused');
 });
 
 it('pins the hostname, allows another port on that host and refuses a new hostname without touching the database', async (): Promise<void> => {

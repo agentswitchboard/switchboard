@@ -331,7 +331,7 @@ describe.skipIf(centralBinary === undefined)(
 
 					const machineId = nextPairId();
 					const device = await requestDevice(issuer, organizationId, machineId);
-					async function review(userCode: string): Promise<void> {
+					async function readDevicePageState(userCode: string): Promise<unknown> {
 						const page = await pairHttp(
 							new URL(`/device?user_code=${encodeURIComponent(userCode)}`, issuer),
 							{ headers: { cookie } },
@@ -342,7 +342,7 @@ describe.skipIf(centralBinary === undefined)(
 						if (encodedState === undefined)
 							throw new Error('Device approval island state is missing');
 						// Decode ampersands last so a literal entity in the JSON stays literal.
-						const state: unknown = JSON.parse(
+						return JSON.parse(
 							encodedState
 								.replaceAll('&lt;', '<')
 								.replaceAll('&gt;', '>')
@@ -350,6 +350,8 @@ describe.skipIf(centralBinary === undefined)(
 								.replaceAll('&#39;', "'")
 								.replaceAll('&amp;', '&'),
 						);
+					}
+					async function review(userCode: string): Promise<void> {
 						z.object({
 							kind: z.literal('device-approval'),
 							device: z.object({
@@ -358,7 +360,7 @@ describe.skipIf(centralBinary === undefined)(
 								organizationId: z.literal(organizationId),
 								machineLabel: z.literal('Proof Mac'),
 							}),
-						}).parse(state);
+						}).parse(await readDevicePageState(userCode));
 					}
 					const approve = (
 						userCode: string,
@@ -386,11 +388,13 @@ describe.skipIf(centralBinary === undefined)(
 					expect(snapshotCentralMachineRows(root, organizationId)).toEqual(before);
 
 					const tokenPath = '/api/auth/oauth2/token';
-					const minted = await pairDeviceForm(issuer, tokenPath, {
-						grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
-						client_id: routerClientId,
-						device_code: device.device_code,
-					});
+					const pollDeviceGrant = (deviceCode: string): ReturnType<typeof pairDeviceForm> =>
+						pairDeviceForm(issuer, tokenPath, {
+							grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+							client_id: routerClientId,
+							device_code: deviceCode,
+						});
+					const minted = await pollDeviceGrant(device.device_code);
 					expect(minted.status, 'device token granted').toBe(200);
 					const tokens = machineTokenResponseSchema.parse(JSON.parse(minted.body));
 					const expectedClaims = {
@@ -420,6 +424,20 @@ describe.skipIf(centralBinary === undefined)(
 					const unavailable = await approve(pending.user_code, [workspaceId]);
 					expect(unavailable.status, 'device approval without Central').toBe(503);
 					expect(JSON.parse(unavailable.body)).toMatchObject({ error: 'temporarily_unavailable' });
+					z.object({
+						kind: z.literal('device-approval'),
+						device: z.object({
+							kind: z.literal('recovering'),
+							userCode: z.literal(pending.user_code),
+							machineLabel: z.literal('Proof Mac'),
+							allowedWorkspaces: z.tuple([z.literal(workspaceId)]),
+						}),
+					}).parse(await readDevicePageState(pending.user_code));
+					const pendingGrant = await pollDeviceGrant(pending.device_code);
+					expect(pendingGrant.status, 'device grant without recorded approval').toBe(400);
+					const pendingGrantBody: unknown = JSON.parse(pendingGrant.body);
+					expect(pendingGrantBody).toMatchObject({ error: 'authorization_pending' });
+					expect(pendingGrantBody).not.toHaveProperty('access_token');
 				},
 			);
 		}, 60_000);

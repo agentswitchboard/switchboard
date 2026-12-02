@@ -105,6 +105,48 @@ it('refuses malformed JSON, unknown secret keys, and public subfields', async ()
 	});
 });
 
+it.each([
+	{
+		location: 'the secrets root',
+		body: { ...fixtureSecrets, ['__proto__']: fixtureSecrets.secret },
+		path: ['__proto__'],
+	},
+	{
+		location: 'a provider',
+		body: {
+			...fixtureSecrets,
+			google: { ...fixtureSecrets.google, ['__proto__']: fixtureSecrets.secret },
+		},
+		path: ['google', '__proto__'],
+	},
+	{
+		location: 'an object in a nested array',
+		body: {
+			...fixtureSecrets,
+			google: { clientSecret: [{ ['__proto__']: fixtureSecrets.secret }] },
+		},
+		path: ['google', 'clientSecret', 0, '__proto__'],
+	},
+])('refuses an own __proto__ key in $location', async ({ body, path }): Promise<void> => {
+	await writeFile(secretsFile, JSON.stringify(body));
+	const result = await loadSignInSettings(configPath);
+	expect(result.kind).toBe('refused');
+	expect(JSON.stringify(result).includes(fixtureSecrets.secret)).toBe(false);
+	expect(result).toEqual({ kind: 'refused', error: 'secrets-file-refused', paths: [path] });
+});
+
+it('refuses an own __proto__ key in the plain config', async (): Promise<void> => {
+	await writeFile(
+		configPath,
+		JSON.stringify({ secretsFile, ['__proto__']: fixtureSecrets.secret }),
+	);
+	expect(await loadSignInSettings(configPath)).toEqual({
+		kind: 'refused',
+		error: 'config-contains-secret',
+		paths: [[]],
+	});
+});
+
 it('refuses 0644, a foreign uid, and a directory', async (): Promise<void> => {
 	const refusal = { kind: 'refused', error: 'secrets-file-refused', paths: [] };
 	await chmod(secretsFile, 0o644);
