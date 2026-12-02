@@ -1,6 +1,6 @@
 # Verification and public-repo hygiene
 
-Load this reference when a change touches any test, `packages/sign-in-test-support/**`, `scripts/verify-auth/**`, `verification/**`, `.agents/skills/**`, `.claude/skills/**`, `THIRD_PARTY_NOTICES.md`, `CLA.md`, `CONTRIBUTING.md` or `.github/PULL_REQUEST_TEMPLATE.md`. Also load it when a sign-in behavior claim depends on proof that lives in those places.
+Load this reference when a change touches any test, `packages/sign-in-test-support/**`, `scripts/verify-auth/**`, `verification/**`, `.agents/skills/**`, `.claude/skills/**`, `docs/specs/**`, `THIRD_PARTY_NOTICES.md`, `CLA.md`, `CONTRIBUTING.md` or `.github/PULL_REQUEST_TEMPLATE.md`. Also load it when a sign-in behavior claim depends on proof that lives in those places.
 
 ## 1. The five-tier verification pyramid
 
@@ -14,13 +14,13 @@ Map each behavioral claim in the PR to the lowest tier that can catch its wrong 
 | 4. Real Chromium UI | Served pages, native input, CSP-bound islands | Playwright `1.61.1` in `sign-in-test-support`, for example `m2-approvals-fixture.host.e2e.test.ts` and `native-browser-click.host.e2e.test.ts` | `pnpm test:e2e:host` |
 | 5. Living journeys | The target commit cold-started in a private checkout (frozen install, build) and driven end to end | `scripts/verify-auth/*.ts` through `pnpm verify:sign-in --commit <sha>` and `.agents/skills/verify-auth/SKILL.md` | Outside CI, with a private report |
 
-What this base does not have: `@vitest/browser` and Bombadil are not dependencies. The fuzz README lists Bombadil coverage as not established. Adding either is a new dependency and needs maintainer review. Until then, tier 1 runs under the `unit` project and tier 4 runs under Playwright.
+What this base does not have: `@vitest/browser` and Bombadil are not dependencies. The fuzz README lists Bombadil coverage as not established. Adding either changes the test toolchain and manifests, so it requires manifest–lockfile review and agreement on any workspace test-config change. Until then, tier 1 runs under the `unit` project and tier 4 runs under Playwright.
 
 Check:
 
-- **Test taxonomy.** Test names follow `scripts/audit-test-taxonomy.ts`: `.unit.test.ts`, `.unit.spec.ts`, `.integration.test.ts`, `.host.e2e.test.ts` or `.deployed.e2e.test.ts`. `.smoke.test.ts` and `.llm.integration.test.ts` are forbidden. Integration tests never wait on wall-clock time.
+- **Test taxonomy.** Test names follow the 9 allowed suffixes in `scripts/audit-test-taxonomy.ts`: `.unit.test.ts`, `.unit.spec.ts`, `.integration.test.ts`, `.host.e2e.test.ts`, `.deployed.e2e.test.ts`, `.vm.e2e.test.ts`, `.hermes.e2e.test.ts`, `.secrets.e2e.test.ts` or `.llm.e2e.test.ts`. `.smoke.test.ts` and `.llm.integration.test.ts` are forbidden. Integration tests never wait on wall-clock time.
 - **No real time (S7).** Sign-in tests, `packages/sign-in-test-support/src/` and `scripts/verify-auth/` never read `Date.now`, a zero-argument `Date`, `performance` or real timers. Time comes from the controlled clock: `test-fixtures/controlled-node-test-clock.ts`, and the harness `/__auth-proof/set-clock` route for host suites. Every wait ends on an event. A hang-guard timeout is a finding, not a fix.
-- **Both host legs.** A host claim needs both `SIGN_IN_TEST_HOST=cloudflare` and `SIGN_IN_TEST_HOST=node`. CI runs only the default, `cloudflare`. A skipped platform case is an explicit proof gap (CONTRIBUTING.md).
+- **Both host legs.** Dual-host suites (`startLocalAuthHarness` / `SIGN_IN_TEST_HOST` or `dual-storage-test-host.ts`) need both `SIGN_IN_TEST_HOST=cloudflare` and `SIGN_IN_TEST_HOST=node` (or both storage legs `better-sqlite3` and `d1-workerd`). CI runs only the default, `cloudflare`. Standalone loopback fixtures that bind their own local HTTP server and ignore `SIGN_IN_TEST_HOST` (such as `m2-approvals-fixture.host.e2e.test.ts`) need only a single run. A skipped platform case is an explicit proof gap (CONTRIBUTING.md).
 - **Local proof stays local.** Local fixtures (controlled Central, Turnstile, providers and software authenticator) prove local behavior only. Deployed CSP, limiters, real providers and physical authenticators need their own observations (`verify-auth` staging reference).
 
 ## 2. Hegel campaigns, rule starvation and mutation sensitivity
@@ -37,7 +37,7 @@ Other Hegel suites set the same deterministic options inline. Check that a new c
 - drop `derandomize`;
 - mask a slow generator with a broader health-check suppression.
 
-A reduced `SIGN_IN_FUZZ_CASES` run prints `F1-reduced-run` and does not satisfy the campaign. The author must report the seed and the case count.
+In `packages/sign-in-test-support/src/fuzz/request-campaign.ts`, a reduced `SIGN_IN_FUZZ_CASES` run emits an `F1-reduced-run` record; regardless of whether a campaign emits that record, a reduced `SIGN_IN_FUZZ_CASES` run never satisfies any Hegel campaign. For Hegel suites (`*.hegel.*.test.ts` and `src/fuzz/**`), the author must report the seed and the case count (not applicable to deterministic example suites).
 
 **Rule starvation in stateful machines.** In a `hegel.stateful.StateMachine`, each step draws one rule. A rule whose draws need a non-empty `hegel.stateful.Pool`, or a state that the other rules rarely build, can run in almost no cases, or reach only its refusal branch. Rule-subset ("swarm") selection reaches deeper states but raises this risk for each individual rule. For each added or changed rule, ask for evidence that it reaches its *accepting* branch at the configured `stepCount` and case count. Case notes, an outcome count or a targeted example all qualify. Adding rules to an existing machine dilutes every other rule's frequency; check that the old properties are still exercised.
 
@@ -73,7 +73,7 @@ A reduced `SIGN_IN_FUZZ_CASES` run prints `F1-reduced-run` and does not satisfy 
   ```
 
   - Blocking: local paths, credential references, keys, Cloudflare account IDs, production D1 names or IDs, real deployed hostnames, real machine names, personal data, and internal agent or session identifiers.
-  - Synthetic UUIDv7 fixtures and the all-zero template ID are fine.
+  - Synthetic UUIDv7 fixtures and the placeholder template `database_id` (`00000000-0000-4000-8000-000000000000`) are fine.
 - **CLA.** The "Contributor License Agreement" section of `.github/PULL_REQUEST_TEMPLATE.md` stays verbatim (`CLA.md`, "How to Sign"; CONTRIBUTING.md). A PR body with that section removed or edited, or a diff to `CLA.md` without the maintainer, is Blocking.
 - **Notices.** Copied or adapted source gets an entry in `THIRD_PARTY_NOTICES.md`, in the form of the existing Better Auth UI entry: the source at a pinned commit, the license text, the adapted files, and an inline notice in non-test files. AI-generated or copied code needs provenance (AGENTS.md "Boundaries").
 - **Skill symlinks.** `.claude/skills/<name>` is a relative symlink, `../../.agents/skills/<name>`, the same form as `.claude/skills/verify-auth`. Check it:
@@ -84,5 +84,5 @@ A reduced `SIGN_IN_FUZZ_CASES` run prints `F1-reduced-run` and does not satisfy 
   ```
 
   An absolute target, a target outside the repository, or a copied directory instead of a link is a finding.
-- **Skill files.** The frontmatter `name` matches the folder, and the `description` is a quoted trigger sentence. Examples are synthetic. A path, package, script or literal a skill cites must exist on `origin/main`; a citation to an unmerged branch is a finding.
+- **Skill files.** The frontmatter `name` matches the folder, and the `description` is a quoted trigger sentence. Examples are synthetic. Every pre-existing path, package, script or literal a skill cites must exist on `origin/main` (and self-references must resolve at `HEAD`); a citation to an unmerged branch is a finding.
 - **Runtime leftovers.** `tmp/`, `dist/`, `.dev.vars`, `.env` and `.env.local` stay out of Git (`.gitignore`), and runtime evidence and screenshots go to private storage (AGENTS.md "Boundaries"). Original material is `AGPL-3.0-only` (`LICENSE`).

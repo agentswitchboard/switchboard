@@ -52,7 +52,7 @@ Every file path, package name, script name, and contract literal cited in `REVIE
   - `packages/sign-in-core/src/better-auth/machine-refresh-rotation.ts` and `packages/sign-in-core/src/storage/machine-refresh-store.ts` (pre-commit signing/validation, single atomic `platform.runAtomically` retire+replay+conditional `INSERT ... SELECT`, concurrent convergence, `300s` replay with live Central check, atomic family wipe on reuse)
   - `packages/sign-in-core/src/better-auth/sign-in-http-handler.ts` (pre-classification machine candidate guard so DB faults emit `503 temporarily_unavailable` + `Retry-After: 5` + `Cache-Control: no-store`, never `503 sign-in-unavailable` or `400 invalid_grant`)
   - `packages/sign-in-core/src/response-release/machine-device-response.ts` (flat public `400 {"error":"invalid_grant"}` on V5c refusal without leaking internal Central reasons; `5xx` normalized to `503 temporarily_unavailable`)
-  - `packages/sign-in-core/src/contracts/deployment-configuration.ts` and `packages/sign-in-core/src/staging-verification/staging-verification-request.ts` (`isStagingVerificationIssuer`: currently exact loopback or 1-/2-label HTTPS `*.workers.dev` on default port; never widen `isStagingVerificationIssuer` or admit any staging-only option such as Turnstile-off or `*.ts.net` on custom/production domains without explicit owner approval)
+  - `packages/sign-in-core/src/contracts/deployment-configuration.ts` and `packages/sign-in-core/src/staging-verification/staging-verification-request.ts` (`isStagingVerificationIssuer`: currently exact loopback on any port, or 1-/2-label HTTPS `*.workers.dev` on the default port; never widen `isStagingVerificationIssuer` or admit any staging-only option such as Turnstile-off or `*.ts.net` on custom/production domains without explicit owner approval)
 - **UI, portal & architecture boundaries:**
   - `packages/sign-in-core/src/pages/page-document.tsx` (`pageContentSecurityPolicy` — strict nonce CSP, `https://challenges.cloudflare.com` only on `challenge === 'turnstile'`, exact `centralWebSocketOrigin`, zero-SSR static HTML shell)
   - `packages/switchboard-auth-ui/src/ui-architecture-gates.unit.test.ts` (forged `data-sb-frame`/`data-sb-view` guard, approvals/R14 isolation keeping M2 approvals routes/components/flags out of `sign-in-core`)
@@ -67,8 +67,8 @@ Every file path, package name, script name, and contract literal cited in `REVIE
 
 ## 3. Verification Criteria
 
-1. Every cited file path, package name, script name, and contract literal exists on `origin/main` (`93fd6088`) and matches source truth.
+1. Every cited pre-existing file path, package name, script name, and contract literal matches `origin/main` (`93fd6088`) verbatim, and every head self-reference (`REVIEW.md`, `.agents/skills/review-switchboard/**`, `.claude/skills/review-switchboard`) resolves at `HEAD`.
 2. `.claude/skills/review-switchboard` is a relative symlink `../../.agents/skills/review-switchboard` resolving strictly inside the repo.
 3. `pnpm install --frozen-lockfile && pnpm check` passes `12/12` (exit `0`).
-4. Public-redaction grep across the full diff returns zero matches (no local paths, secrets, `op://` refs, Cloudflare account UUIDs, production D1 names, or private machine IDs).
-5. Dry-run effectiveness proof against at least 2 real historical commits (`1162c9d` PR #37 and `93fd608` PR #38) demonstrating the rules route directly to real invariants without false-positive noise.
+4. Public-redaction grep across the full diff returns zero actionable disclosures (no local paths, secrets, live `op://` vault refs, Cloudflare account UUIDs, production D1 names, or private machine IDs), with any generic policy-wording hits explicitly classified.
+5. Dry-run effectiveness proof against at least 2 real historical commits (`1162c9d` PR #37 and `93fd608` PR #38) demonstrating the rules route every changed path cleanly to real invariants without false-positive noise or unsatisfiable proof demands.

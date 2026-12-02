@@ -1,6 +1,6 @@
 # UI, portal and architecture
 
-Load this reference when a change touches `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-auth-ui/**`, `packages/agent-portal-sdk/**`, `packages/tool-*/**`, `packages/oauth-*/**`, `python/**`, a `package.json` or a tsconfig.
+Load this reference when a change touches `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/tool-*/**`, `packages/oauth-*/**`, `python/**`, `pnpm-lock.yaml`, a `package.json` or a `tsconfig*.json`.
 
 ## 1. Package ownership
 
@@ -32,7 +32,7 @@ Check:
 2. `cli-architecture`, `package-versions`, `zod-version`, `test-taxonomy`, `portal-architecture`, `portal-exports` (`--packed-access --packed-engine --packed-host-node`), `portal-contracts` (`--check-clean`), `lint`, `format`
 3. `type-aware-lint`, `typecheck`
 
-A valid report shows `check gate: 12 passed, 0 failed`. Fewer lines means a phase never ran. The gates do not run the unit, integration, host or Python lanes; those are separate commands in AGENTS.md.
+A valid report shows `check gate: 12 passed, 0 failed`. Fewer than 12 total gates reported (`passed + failed < 12`) means a phase never ran (for example, `11 passed, 1 failed` ran all three phases). The gates do not run the unit, integration, host or Python lanes; those are separate commands in AGENTS.md.
 
 Gaps the gates leave:
 
@@ -57,13 +57,14 @@ Gaps the gates leave:
 
 - **Layer 1 (`switchboard-ui`).** No `switchboard-genui`, `switchboard-auth-ui`, `sign-in-core`, `oauth-approval-ui`, `@json-render/`, `@better-auth`, `sonner`, `input-otp` or legacy `tool-access-ui`.
 - **Layer 2 (`switchboard-genui`).** No `switchboard-auth-ui`, `sign-in-core`, `@agent-collaboration/tool-host-`, `@better-auth` or legacy `tool-access-ui`.
-- **Layer 3A (`switchboard-auth-ui`).** No `better-auth`, `@better-auth-ui/react`, `sign-in-core`, `fetch(`, `XMLHttpRequest`, `localStorage` or `document.cookie`. Data arrives through props only.
+- **Layer 3A (`switchboard-auth-ui`).** No `@agent-collaboration/tool-access-ui`, `@better-auth-ui/react`, `better-auth`, `@agent-collaboration/sign-in-core`, `fetch(`, `XMLHttpRequest`, `localStorage` or `document.cookie`. Data arrives through props only.
+- **`oauth-approval-ui` Zero-SSR & legacy copy.** No `@agent-collaboration/tool-access-ui`, `hono/jsx`, `react-dom/server` or `node:fs` in code, and no legacy copy `Hermes` or `household administrator` anywhere in source (including comments).
 - **`@shadcn/lint`.** `shadcn/no-raw-colors`, `no-arbitrary-values`, `no-inline-styles` and `no-restyle` are `error` across all five UI scopes in `.oxlintrc.json`.
-- **R14.** `packages/sign-in-core/src` contains none of the M2 approvals tokens: `M2ApprovalsInboxView`, `m2DecideCallRequest`, `providerApproval`, `providerQuestion`, `unprovenCall`, the card components, `/api/approvals`, or any `M2_APPROVALS` / `m2Approvals*` flag.
+- **R14.** `packages/sign-in-core/src` contains none of the 10 M2 approvals literal tokens (`M2ApprovalsInboxView`, `m2DecideCallRequest`, `providerApproval`, `providerQuestion`, `unprovenCall`, `ProviderApprovalCard`, `ProviderQuestionCard`, `UnprovenCallCard`, `/api/approvals`, `ENABLE_M2_APPROVALS`), nor any identifier matching `/(?:ENABLE_|FEATURE_|FLAG_)?M2_APPROVALS(?:_[A-Z0-9]+)?/` or `m2Approvals(?:Enabled|Flag|Feature)` (exact suffixes `Enabled`, `Flag`, `Feature`).
 
 What the gates cannot see:
 
-- They are source-text checks. They skip files containing `.test.` or `-test-harness.`, and only some of them strip comments. A token split across strings, a re-export through another package, or a dynamic import passes the gate.
+- They are source-text checks. A dynamic `import(...)` containing a forbidden literal still fails the applicable text gate, whereas a token split across strings, a re-export through another package, or code placed in excluded `.test.` / `-test-harness.` files evades it (and comment stripping varies by layer).
 - Read the import graph of the changed files yourself. Gate evasion is Blocking even when the gate is green.
 - Changing the gate's token lists or scopes is a contract change and needs the owner's agreement.
 
@@ -82,7 +83,7 @@ These come from `.cursor/rules/ts-rules.md` and AGENTS.md "Standards":
 - Explicit parameter and return types. Use an interface or props object for more than three parameters. `readonly` for data that does not change.
 - Boundary types come from Zod schemas (`z.infer`, `.pick`, `.omit`, `.extend`). Parse at the boundary with `safeParse` and map a failure to the documented refusal. Never pass unparsed input inward.
 - Use discriminated unions for outcomes. The result style `{ kind: ... }` is the house idiom; for example, `AtomicRunOutcome` and the `StartNodeSignInHostResult` union in `sign-in-node-host.ts`.
-- `zod` stays at `4.4.3` (`scripts/check-zod-version.ts`). `provider-zod` imports stay limited to the Better Auth device field declarations (`scripts/provider-zod-boundary.unit.test.ts`).
+- `check:zod` (`scripts/check-zod-version.ts`) bans `zod@3.x` resolution in `pnpm-lock.yaml` and bans `zod-to-json-schema` imports/dependencies (use `z.toJSONSchema()`); it does not assert an exact `4.4.3` pin. Workspace manifests currently declare `4.4.3` or `^4.4.3`, and `packages/sign-in-core/package.json` declares `"provider-zod": "npm:zod@4.6.5"`, whose imports stay limited to the Better Auth device field declarations (`scripts/provider-zod-boundary.unit.test.ts`).
 - Descriptive file and folder names (no `util.ts` or `helpers.ts`). Keep existing import aliases (`#sign-in-core/...`) and test placement.
 
 ## 7. Portal contracts and the Python SDK boundary

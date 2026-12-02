@@ -26,15 +26,16 @@ This skill supplies the repository-specific criteria for reviewing a `switchboar
    | Changed surface | Load |
    | --- | --- |
    | `packages/sign-in-core/**` (other than `src/pages/**`), `packages/sign-in-host-cloudflare/**`, `packages/sign-in-host-node/**`, Wrangler templates | [references/dual-host-and-auth.md](references/dual-host-and-auth.md) |
-   | `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-genui/**`, `packages/agent-portal-sdk/**`, `packages/tool-*/**`, `packages/oauth-*/**`, `python/**`, any `package.json` or tsconfig | [references/ui-portal-and-architecture.md](references/ui-portal-and-architecture.md) |
-   | Any `*.test.ts`, `packages/sign-in-test-support/**`, `scripts/verify-auth/**`, `verification/**`, `.agents/skills/**`, `.claude/skills/**`, notices, CLA or PR template | [references/verification-and-hygiene.md](references/verification-and-hygiene.md) |
+   | `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/tool-*/**`, `packages/oauth-*/**`, `python/**`, root or package `pnpm-lock.yaml`, `package.json`, `tsconfig*.json` | [references/ui-portal-and-architecture.md](references/ui-portal-and-architecture.md) |
+   | Any `*.test.ts`, `packages/sign-in-test-support/**`, `scripts/verify-auth/**`, `verification/**`, `.agents/skills/**`, `.claude/skills/**`, `docs/specs/**`, notices, CLA or PR template | [references/verification-and-hygiene.md](references/verification-and-hygiene.md) |
 
    A change to a sign-in machine-login path also loads the verification reference, because its proof lives in `packages/sign-in-test-support`.
 3. **Rebuild the obligation.** Find the governing spec or owner decision in the PR body, `docs/specs/` or the linked issue. Write down what must be true afterwards. The author's checklist is evidence, not the obligation.
 4. **Open the source on the candidate revision** for every check you apply. A path, literal or test named in a reference must still exist at the target. If it moved, follow it; if it is gone, that is a finding or a stale rule to report.
 5. **Check the proof against the claim:**
-   - `pnpm check` shows `12 passed`.
-   - The host suites ran with both `SIGN_IN_TEST_HOST=cloudflare` and `SIGN_IN_TEST_HOST=node`. CI sets neither, so the harness defaults to `cloudflare`.
+   - `pnpm check` shows `12 passed, 0 failed` (fewer than 12 total gates reported means a phase never ran).
+   - Dual-host suites (`startLocalAuthHarness` / `SIGN_IN_TEST_HOST` or `dual-storage-test-host.ts`) ran with both `SIGN_IN_TEST_HOST=cloudflare` and `SIGN_IN_TEST_HOST=node` (or both storage legs). CI sets neither, so the harness defaults to `cloudflare`. Standalone loopback fixtures (such as `m2-approvals-fixture.host.e2e.test.ts`) do not use `SIGN_IN_TEST_HOST` and need only a single run.
+   - Hegel suites (`*.hegel.*.test.ts`, `src/fuzz/**`) report `SIGN_IN_FUZZ_SEED` and case count; deterministic example suites do not.
    - Each assertion can fail for the wrong behavior it names. A test that only compares a stored literal is not proof of behavior.
    - Every unavailable prerequisite is named as a gap.
 6. **Grade the finding** with the `REVIEW.md` severity criteria. Each finding carries:
