@@ -337,10 +337,28 @@ describe.skipIf(centralBinary === undefined)(
 							{ headers: { cookie } },
 						);
 						expect(page.status).toBe(200);
-						expect(
-							page.body.includes('data-device-page-state="review"'),
-							'device page shows review',
-						).toBe(true);
+						const islandRoot = /<div(?=\s)[^>]*\sid="switchboard-root"[^>]*>/u.exec(page.body)?.[0];
+						const encodedState = /\sdata-island-state="([^"]*)"/u.exec(islandRoot ?? '')?.[1];
+						if (encodedState === undefined)
+							throw new Error('Device approval island state is missing');
+						// Decode ampersands last so a literal entity in the JSON stays literal.
+						const state: unknown = JSON.parse(
+							encodedState
+								.replaceAll('&lt;', '<')
+								.replaceAll('&gt;', '>')
+								.replaceAll('&quot;', '"')
+								.replaceAll('&#39;', "'")
+								.replaceAll('&amp;', '&'),
+						);
+						z.object({
+							kind: z.literal('device-approval'),
+							device: z.object({
+								kind: z.literal('review'),
+								userCode: z.literal(userCode),
+								organizationId: z.literal(organizationId),
+								machineLabel: z.literal('Proof Mac'),
+							}),
+						}).parse(state);
 					}
 					const approve = (
 						userCode: string,
