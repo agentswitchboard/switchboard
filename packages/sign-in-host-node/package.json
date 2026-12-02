@@ -44,6 +44,7 @@
 		"zod": "4.4.3"
 	},
 	"devDependencies": {
+		"@hegeldev/hegel": "0.4.10",
 		"@types/better-sqlite3": "9.6.0"
 	}
 }
