@@ -38,7 +38,7 @@
 
 ## 2. Ground-Truth Anchor Contract (Must Match `origin/main` @ `93fd6088`)
 
-Every file path, package name, script name, and contract literal cited in `REVIEW.md` and `.agents/skills/review-switchboard/**` MUST genuinely exist on `origin/main` (`93fd6088f90c7e32db356ace96c56c69fedc9027`) — never cite unmerged branch files as already present:
+Every pre-existing file path, package name, script name, and contract literal cited in `REVIEW.md` and `.agents/skills/review-switchboard/**` MUST genuinely exist on `origin/main` (`93fd6088f90c7e32db356ace96c56c69fedc9027`), and every head self-reference (`REVIEW.md`, `.agents/skills/review-switchboard/**`, `.claude/skills/review-switchboard`) MUST resolve at `HEAD` — never cite unmerged branch files as already present:
 
 - **Dual-host & runtime boundaries:**
   - `packages/sign-in-core/src/better-auth/authorization-fenced-adapter.ts` (interactive transactions disabled on D1; use `platform.runAtomically`)
