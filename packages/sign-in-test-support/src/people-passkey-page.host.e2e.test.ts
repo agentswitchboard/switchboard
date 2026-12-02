@@ -181,15 +181,15 @@ async function runPageCeremony(props: {
 			throw new Error('Delivered page has no passkey ceremony control');
 		button.click();
 		await completion.promise;
-		let drained = 0;
-		while (drained < requests.length) {
+		async function drainRequests(drained = 0): Promise<void> {
+			if (drained >= requests.length) return;
 			const batch = requests.slice(drained);
-			drained = requests.length;
-			// oxlint-disable-next-line no-await-in-loop
+			const nextDrained = requests.length;
 			await Promise.allSettled(batch);
-			// oxlint-disable-next-line no-await-in-loop
 			await mounted.flush();
+			await drainRequests(nextDrained);
 		}
+		await drainRequests();
 		expect(responses).toContainEqual({
 			path: expectedVerifyPath,
 			status: 200,

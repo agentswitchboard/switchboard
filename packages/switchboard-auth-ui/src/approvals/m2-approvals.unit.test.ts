@@ -1,0 +1,632 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createElement } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import {
+	approvalRequestRecordSchema,
+	isTerminalApprovalStatus,
+	m2ApprovalProvenanceSchema,
+	m2DecideCallRequestSchema,
+	type ApprovalRequestRecord,
+	type ApprovalRequestStatus,
+	type M2DecideCallRequest,
+} from './approval-schema';
+import { M2ApprovalsInboxView } from './m2-approvals-inbox-view';
+
+afterEach(() => {
+	cleanup();
+});
+
+const TERMINAL_STATUSES = [
+	'decided',
+	'denied',
+	'declined',
+	'aborted',
+	'expired',
+	'timedOut',
+	'cancelled',
+] as const satisfies readonly ApprovalRequestStatus[];
+
+function buildFixtureRequests(): readonly ApprovalRequestRecord[] {
+	return [
+		{
+			kind: 'providerApproval',
+			requestId: 'apr-m2-01',
+			workspaceId: 'ws-staging',
+			workspace: 'staging',
+			originKind: 'machine_session',
+			machineId: 'mac-studio-01',
+			expiresLabel: 'Expires in 45m',
+			status: 'waiting',
+			offer: {
+				title: 'Run database migration script',
+				description: 'Applies staging schema update.',
+				subject: 'pnpm --filter @agent-collaboration/sign-in-core build',
+				options: [
+					{ id: 1, label: 'Allow once', effect: 'allow', lasts: { kind: 'thisRequest' } },
+					{
+						id: 2,
+						label: 'Always allow builds',
+						effect: 'allow',
+						lasts: { kind: 'keptUntilChanged', kept: 'agentRulesFile' },
+					},
+					{
+						id: 3,
+						label: 'Allow (adapter scope)',
+						effect: 'allow',
+						lasts: { kind: 'notVerified' },
+					},
+					{ id: 4, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+					{
+						id: 5,
+						label: 'Abort turn',
+						effect: 'abort',
+						lasts: { kind: 'thisTurn', kept: 'nowhere' },
+					},
+				],
+			},
+		},
+		{
+			kind: 'providerQuestion',
+			requestId: 'qst-m2-02',
+			workspaceId: 'ws-staging',
+			workspace: 'staging',
+			originKind: 'switchboard_bot',
+			machineId: null,
+			expiresLabel: 'Expires in 25m',
+			status: 'waiting',
+			offer: {
+				prompt: 'Configure release verification parameters',
+				fields: [
+					{
+						kind: 'text',
+						fieldId: 1,
+						label: 'Release note',
+						description: 'Recorded on the staging verification log.',
+						required: true,
+					},
+					{
+						kind: 'boolean',
+						fieldId: 2,
+						label: 'Notify channel',
+						description: 'Posts a summary once verification completes.',
+						required: true,
+					},
+					{
+						kind: 'singleChoice',
+						fieldId: 3,
+						label: 'Target lane',
+						description: 'Choose which staging lane runs first.',
+						required: true,
+						options: [
+							{ optionId: 1, label: 'Canary' },
+							{ optionId: 2, label: 'Full' },
+						],
+					},
+				],
+			},
+		},
+		{
+			kind: 'unprovenCall',
+			requestId: 'unp-m2-03',
+			workspaceId: 'ws-staging',
+			workspace: 'staging',
+			originKind: 'machine_session',
+			machineId: 'mac-studio-01',
+			expiresLabel: 'Expires in 15m',
+			status: 'waiting',
+			offer: {
+				operation: {
+					kind: 'startSession',
+					agentProgram: 'claude',
+					workingFolder: '/Users/dev/switchboard',
+					mode: 'default',
+					workFolders: ['/Users/dev/switchboard'],
+				},
+			},
+		},
+		{
+			kind: 'unprovenCall',
+			requestId: 'unp-m2-04',
+			workspaceId: 'ws-prod',
+			workspace: 'production-ops',
+			originKind: 'switchboard_bot',
+			machineId: null,
+			expiresLabel: 'Expires in 10m',
+			status: 'waiting',
+			offer: {
+				operation: {
+					kind: 'endSessionForGood',
+					sessionId: 'ses-01a22c99',
+				},
+			},
+		},
+	];
+}
+
+describe('M2 approvals schemas and provenance rules (R12 / V12)', () => {
+	it('accepts switchboard_bot with machineId: null and rejects machine_session with machineId: null or omitted originKind', () => {
+		expect(
+			m2ApprovalProvenanceSchema.safeParse({
+				workspaceId: 'ws-staging',
+				workspace: 'staging',
+				originKind: 'switchboard_bot',
+				machineId: null,
+			}).success,
+		).toBe(true);
+		expect(
+			m2ApprovalProvenanceSchema.safeParse({
+				workspaceId: 'ws-staging',
+				workspace: 'staging',
+				originKind: 'switchboard_bot',
+				machineId: 'mac-studio-01',
+			}).success,
+		).toBe(true);
+		expect(
+			m2ApprovalProvenanceSchema.safeParse({
+				workspaceId: 'ws-staging',
+				workspace: 'staging',
+				originKind: 'machine_session',
+				machineId: 'mac-studio-01',
+			}).success,
+		).toBe(true);
+		expect(
+			m2ApprovalProvenanceSchema.safeParse({
+				workspaceId: 'ws-staging',
+				workspace: 'staging',
+				originKind: 'machine_session',
+				machineId: null,
+			}).success,
+		).toBe(false);
+
+		const fixtures = buildFixtureRequests();
+		for (const fixture of fixtures) {
+			expect(approvalRequestRecordSchema.safeParse(fixture).success).toBe(true);
+		}
+
+		// Direct approvalRequestRecordSchema negative assertions (F1):
+		const baseRecord = fixtures[2];
+		if (baseRecord === undefined) {
+			throw new Error('Expected unprovenCall fixture');
+		}
+		// (a) machine_session with machineId: null is REJECTED
+		expect(
+			approvalRequestRecordSchema.safeParse({
+				...baseRecord,
+				originKind: 'machine_session',
+				machineId: null,
+			}).success,
+		).toBe(false);
+		// (b) omitted originKind is REJECTED (no implicit default)
+		const { originKind: _omitted, ...withoutOriginKind } = baseRecord;
+		expect(approvalRequestRecordSchema.safeParse(withoutOriginKind).success).toBe(false);
+	});
+
+	it('classifies waiting vs all terminal statuses via isTerminalApprovalStatus', () => {
+		expect(isTerminalApprovalStatus('waiting')).toBe(false);
+		for (const status of TERMINAL_STATUSES) {
+			expect(isTerminalApprovalStatus(status), status).toBe(true);
+		}
+	});
+
+	it('validates all M2DecideCallRequest answer variants and rejects malformed payloads', () => {
+		expect(
+			m2DecideCallRequestSchema.safeParse({
+				organizationId: 'org-1',
+				requestId: 'apr-1',
+				operationId: 'op-1',
+				answer: { kind: 'providerApproval', optionId: 1, effect: 'allow' },
+			}).success,
+		).toBe(true);
+		expect(
+			m2DecideCallRequestSchema.safeParse({
+				organizationId: 'org-1',
+				requestId: 'qst-1',
+				operationId: 'op-2',
+				answer: { kind: 'providerQuestion', decision: 'submit', values: { '1': 'ready' } },
+			}).success,
+		).toBe(true);
+		expect(
+			m2DecideCallRequestSchema.safeParse({
+				organizationId: 'org-1',
+				requestId: 'qst-1',
+				operationId: 'op-3',
+				answer: { kind: 'providerQuestion', decision: 'abort' },
+			}).success,
+		).toBe(true);
+		expect(
+			m2DecideCallRequestSchema.safeParse({
+				organizationId: 'org-1',
+				requestId: 'unp-1',
+				operationId: 'op-4',
+				answer: { kind: 'unprovenCall', decision: 'decline' },
+			}).success,
+		).toBe(true);
+
+		expect(
+			m2DecideCallRequestSchema.safeParse({
+				organizationId: '',
+				requestId: 'apr-1',
+				operationId: 'op-1',
+				answer: { kind: 'providerApproval', optionId: 1, effect: 'allow' },
+			}).success,
+		).toBe(false);
+		expect(
+			m2DecideCallRequestSchema.safeParse({
+				organizationId: 'org-1',
+				requestId: 'apr-1',
+				operationId: 'op-1',
+				answer: { kind: 'providerApproval', optionId: 0, effect: 'allow' },
+			}).success,
+		).toBe(false);
+		expect(
+			m2DecideCallRequestSchema.safeParse({
+				organizationId: 'org-1',
+				requestId: 'qst-1',
+				operationId: 'op-2',
+				answer: { kind: 'providerQuestion', decision: 'submit' },
+			}).success,
+		).toBe(false);
+	});
+
+	it('strictly rejects unknown top-level keys and unknown answer keys in m2DecideCallRequestSchema', () => {
+		// Unknown top-level key
+		expect(
+			m2DecideCallRequestSchema.safeParse({
+				organizationId: 'org-1',
+				requestId: 'apr-1',
+				operationId: 'op-1',
+				answer: { kind: 'providerApproval', optionId: 1, effect: 'allow' },
+				extraTopLevelKey: 'unexpected',
+			}).success,
+		).toBe(false);
+
+		// Unknown key inside providerApproval answer
+		expect(
+			m2DecideCallRequestSchema.safeParse({
+				organizationId: 'org-1',
+				requestId: 'apr-1',
+				operationId: 'op-1',
+				answer: { kind: 'providerApproval', optionId: 1, effect: 'allow', unexpected: true },
+			}).success,
+		).toBe(false);
+
+		// Unknown key inside providerQuestion submit answer
+		expect(
+			m2DecideCallRequestSchema.safeParse({
+				organizationId: 'org-1',
+				requestId: 'qst-1',
+				operationId: 'op-2',
+				answer: {
+					kind: 'providerQuestion',
+					decision: 'submit',
+					values: { '1': 'ready' },
+					unexpected: 'extra',
+				},
+			}).success,
+		).toBe(false);
+
+		// Unknown key inside providerQuestion decline / abort answers
+		expect(
+			m2DecideCallRequestSchema.safeParse({
+				organizationId: 'org-1',
+				requestId: 'qst-1',
+				operationId: 'op-3',
+				answer: {
+					kind: 'providerQuestion',
+					decision: 'decline',
+					values: { '1': 'must-not-be-allowed' },
+				},
+			}).success,
+		).toBe(false);
+		expect(
+			m2DecideCallRequestSchema.safeParse({
+				organizationId: 'org-1',
+				requestId: 'qst-1',
+				operationId: 'op-4',
+				answer: { kind: 'providerQuestion', decision: 'abort', extra: 1 },
+			}).success,
+		).toBe(false);
+
+		// Unknown key inside unprovenCall answer
+		expect(
+			m2DecideCallRequestSchema.safeParse({
+				organizationId: 'org-1',
+				requestId: 'unp-1',
+				operationId: 'op-5',
+				answer: { kind: 'unprovenCall', decision: 'allow', extra: 'nope' },
+			}).success,
+		).toBe(false);
+	});
+});
+
+function requireCard(container: HTMLElement, requestId: string): HTMLElement {
+	const element = container.querySelector(`[data-sb-approval-card="${requestId}"]`);
+	if (!(element instanceof HTMLElement)) {
+		throw new Error(`Expected approval card ${requestId} to be rendered`);
+	}
+	return element;
+}
+
+describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal locking', () => {
+	it('renders all 3 raise kinds, numbered options/fields, descriptions, warning badges, and bot provenance without null text', () => {
+		const { container } = render(
+			createElement(M2ApprovalsInboxView, {
+				organizationId: 'org-staging',
+				organizationName: 'staging',
+				requests: buildFixtureRequests(),
+				nextOperationId: () => 'op-fixed',
+				onDecide: vi.fn(),
+			}),
+		);
+
+		expect(container.querySelector('[data-sb-view="m2-approvals-inbox"]')).not.toBeNull();
+		expect(screen.getByText('4 waiting')).toBeTruthy();
+
+		// Provider approval: numbered options + Persistent & Not verified badges
+		const approvalCard = requireCard(container, 'apr-m2-01');
+		expect(within(approvalCard).getByText('#1')).toBeTruthy();
+		expect(within(approvalCard).getByText('#2')).toBeTruthy();
+		expect(within(approvalCard).getByText('#3')).toBeTruthy();
+		expect(within(approvalCard).getByText('#4')).toBeTruthy();
+		expect(within(approvalCard).getByText('#5')).toBeTruthy();
+		expect(within(approvalCard).getByText('Persistent')).toBeTruthy();
+		expect(within(approvalCard).getByText('Not verified')).toBeTruthy();
+		expect(within(approvalCard).getByText('Kept until changed · Rules file')).toBeTruthy();
+		expect(within(approvalCard).getByText('Duration unverified by adapter')).toBeTruthy();
+
+		// Provider question from switchboard_bot (machineId: null)
+		const questionCard = requireCard(container, 'qst-m2-02');
+		const qScope = within(questionCard);
+		expect(qScope.getByText('Switchboard bot')).toBeTruthy();
+		expect(questionCard.querySelector('.lucide-cpu')).toBeNull();
+		expect(questionCard.textContent).not.toMatch(/\bnull\b/u);
+		expect(qScope.getByText('Recorded on the staging verification log.')).toBeTruthy();
+		expect(qScope.getByText('Posts a summary once verification completes.')).toBeTruthy();
+		expect(qScope.getByText('Choose which staging lane runs first.')).toBeTruthy();
+
+		// Visible small-integer field numbers (#1, #2, #3) beside every question field label
+		const releaseNoteRow = qScope.getByText('Release note').parentElement;
+		const notifyChannelRow = qScope.getByText('Notify channel').parentElement;
+		const targetLaneRow = qScope.getByText('Target lane').parentElement;
+		expect(releaseNoteRow).toBeInstanceOf(HTMLElement);
+		expect(notifyChannelRow).toBeInstanceOf(HTMLElement);
+		expect(targetLaneRow).toBeInstanceOf(HTMLElement);
+		if (
+			releaseNoteRow instanceof HTMLElement &&
+			notifyChannelRow instanceof HTMLElement &&
+			targetLaneRow instanceof HTMLElement
+		) {
+			expect(within(releaseNoteRow).getByText('#1')).toBeTruthy();
+			expect(within(notifyChannelRow).getByText('#2')).toBeTruthy();
+			expect(within(targetLaneRow).getByText('#3')).toBeTruthy();
+		}
+
+		// Visible small-integer choice option numbers (#1, #2) inside singleChoice option buttons
+		const targetLaneGroup = qScope.getByRole('group', { name: 'Target lane' });
+		const canaryButton = within(targetLaneGroup).getByRole('button', { name: 'Canary' });
+		const fullButton = within(targetLaneGroup).getByRole('button', { name: 'Full' });
+		expect(within(canaryButton).getByText('#1')).toBeTruthy();
+		expect(within(fullButton).getByText('#2')).toBeTruthy();
+
+		// Both unprovenCall operations
+		const startSessionCard = requireCard(container, 'unp-m2-03');
+		expect(within(startSessionCard).getByText('Start claude session')).toBeTruthy();
+		expect(within(startSessionCard).getByText('/Users/dev/switchboard')).toBeTruthy();
+
+		const endSessionCard = requireCard(container, 'unp-m2-04');
+		expect(within(endSessionCard).getByText('End session')).toBeTruthy();
+		expect(within(endSessionCard).getByText('ses-01a22c99')).toBeTruthy();
+		expect(within(endSessionCard).getByText('Switchboard bot')).toBeTruthy();
+		expect(endSessionCard.textContent).not.toMatch(/\bnull\b/u);
+		expect(endSessionCard.querySelectorAll('[data-sb-origin]')).toHaveLength(1);
+		expect(endSessionCard.querySelector('[data-sb-origin]')?.getAttribute('data-sb-origin')).toBe(
+			'switchboard_bot',
+		);
+		expect(endSessionCard.querySelector('[data-sb-machine-id]')).toBeNull();
+	});
+
+	it('emits a single data-sb-origin and data-sb-machine-id when a switchboard_bot also names a machine', () => {
+		const botWithMachine: ApprovalRequestRecord = {
+			kind: 'unprovenCall',
+			requestId: 'unp-m2-bot-mac',
+			workspaceId: 'ws-staging',
+			workspace: 'staging',
+			originKind: 'switchboard_bot',
+			machineId: 'mac-studio-01',
+			expiresLabel: 'Expires in 10m',
+			status: 'waiting',
+			offer: { operation: { kind: 'endSessionForGood', sessionId: 'ses-bot-1' } },
+		};
+		const { container } = render(
+			createElement(M2ApprovalsInboxView, {
+				organizationId: 'org-staging',
+				organizationName: 'staging',
+				requests: [botWithMachine],
+				nextOperationId: () => 'op-bot',
+				onDecide: vi.fn(),
+			}),
+		);
+		const card = requireCard(container, 'unp-m2-bot-mac');
+		const originNodes = card.querySelectorAll('[data-sb-origin]');
+		expect(originNodes).toHaveLength(1);
+		expect(originNodes[0]?.getAttribute('data-sb-origin')).toBe('switchboard_bot');
+		expect(card.querySelector('[data-sb-machine-id]')?.getAttribute('data-sb-machine-id')).toBe(
+			'mac-studio-01',
+		);
+	});
+
+	it('dispatches exact validated M2DecideCallRequest payloads with zero 2FA step-up dialog', () => {
+		const recorded: M2DecideCallRequest[] = [];
+		let opCounter = 0;
+
+		const { container } = render(
+			createElement(M2ApprovalsInboxView, {
+				organizationId: 'org-staging',
+				organizationName: 'staging',
+				requests: buildFixtureRequests(),
+				nextOperationId: () => {
+					opCounter += 1;
+					return `op-00${String(opCounter)}`;
+				},
+				onDecide: (payload) => {
+					recorded.push(payload);
+				},
+			}),
+		);
+
+		// 1. Tap primary allow on providerApproval
+		const approvalCard = requireCard(container, 'apr-m2-01');
+		fireEvent.click(within(approvalCard).getByRole('button', { name: 'Allow once' }));
+
+		// 2. Fill numbered fields + submit providerQuestion
+		const questionCard = requireCard(container, 'qst-m2-02');
+		const qScope = within(questionCard);
+		fireEvent.change(qScope.getByLabelText('Release note'), {
+			target: { value: 'DEL-UI-4 green' },
+		});
+		fireEvent.click(
+			within(qScope.getByRole('group', { name: 'Notify channel' })).getByRole('button', {
+				name: 'Yes',
+			}),
+		);
+		fireEvent.click(
+			within(qScope.getByRole('group', { name: 'Target lane' })).getByRole('button', {
+				name: 'Canary',
+			}),
+		);
+		fireEvent.click(qScope.getByRole('button', { name: 'Submit answer' }));
+
+		// 3. Tap Abort on providerQuestion as well
+		fireEvent.click(qScope.getByRole('button', { name: 'Abort' }));
+
+		// 4. Tap Allow on unprovenCall
+		const unprovenCard = requireCard(container, 'unp-m2-03');
+		fireEvent.click(within(unprovenCard).getByRole('button', { name: 'Allow' }));
+
+		// Zero 2FA step-up dialog rendered
+		expect(container.querySelector('[data-sb-view="step-up-confirmation"]')).toBeNull();
+		expect(container.querySelector('#step-up')).toBeNull();
+		expect(screen.queryByText(/Confirm with passkey/i)).toBeNull();
+
+		expect(recorded).toEqual([
+			{
+				organizationId: 'org-staging',
+				requestId: 'apr-m2-01',
+				operationId: 'op-001',
+				answer: { kind: 'providerApproval', optionId: 1, effect: 'allow' },
+			},
+			{
+				organizationId: 'org-staging',
+				requestId: 'qst-m2-02',
+				operationId: 'op-002',
+				answer: {
+					kind: 'providerQuestion',
+					decision: 'submit',
+					values: { '1': 'DEL-UI-4 green', '2': 'true', '3': '1' },
+				},
+			},
+			{
+				organizationId: 'org-staging',
+				requestId: 'qst-m2-02',
+				operationId: 'op-003',
+				answer: { kind: 'providerQuestion', decision: 'abort' },
+			},
+			{
+				organizationId: 'org-staging',
+				requestId: 'unp-m2-03',
+				operationId: 'op-004',
+				answer: { kind: 'unprovenCall', decision: 'allow' },
+			},
+		]);
+	});
+
+	it.each(TERMINAL_STATUSES)(
+		'permanently locks all action buttons and inputs when status is %s',
+		(terminalStatus) => {
+			const onDecide = vi.fn();
+			const terminalRequests = buildFixtureRequests()
+				.slice(0, 3)
+				.map((record) => ({
+					...record,
+					status: terminalStatus,
+				}));
+
+			const { container } = render(
+				createElement(M2ApprovalsInboxView, {
+					organizationId: 'org-staging',
+					organizationName: 'staging',
+					requests: terminalRequests,
+					nextOperationId: () => 'op-unused',
+					onDecide,
+				}),
+			);
+
+			expect(screen.getByText('All clear')).toBeTruthy();
+
+			for (const record of terminalRequests) {
+				const card = requireCard(container, record.requestId);
+				const buttons = card.querySelectorAll('button');
+				expect(buttons.length).toBeGreaterThan(0);
+				for (const button of buttons) {
+					expect(button.disabled, `${record.kind}:${terminalStatus}`).toBe(true);
+					fireEvent.click(button);
+				}
+				const inputs = card.querySelectorAll('input');
+				for (const input of inputs) {
+					expect(input.disabled, `${record.kind}:${terminalStatus}`).toBe(true);
+				}
+			}
+
+			expect(onDecide).not.toHaveBeenCalled();
+		},
+	);
+
+	it('filters by status and workspace and displays empty state cleanly', () => {
+		const fixtures = buildFixtureRequests();
+		const lastFixture = fixtures[3];
+		if (lastFixture === undefined) {
+			throw new Error('Expected 4 fixture requests');
+		}
+		const requests: readonly ApprovalRequestRecord[] = [
+			...fixtures.slice(0, 2),
+			{
+				...lastFixture,
+				status: 'expired',
+			},
+		];
+
+		const { container, rerender } = render(
+			createElement(M2ApprovalsInboxView, {
+				organizationId: 'org-staging',
+				organizationName: 'staging',
+				requests,
+				nextOperationId: () => 'op-filter',
+				onDecide: vi.fn(),
+			}),
+		);
+
+		expect(container.querySelectorAll('[data-sb-approval-card]').length).toBe(3);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Waiting (2)' }));
+		expect(container.querySelectorAll('[data-sb-approval-card]').length).toBe(2);
+
+		fireEvent.click(screen.getByRole('button', { name: 'production-ops' }));
+		expect(screen.getByText('No matching approvals')).toBeTruthy();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+		expect(container.querySelectorAll('[data-sb-approval-card]').length).toBe(3);
+
+		rerender(
+			createElement(M2ApprovalsInboxView, {
+				organizationId: 'org-staging',
+				organizationName: 'staging',
+				requests: [],
+				nextOperationId: () => 'op-empty',
+				onDecide: vi.fn(),
+			}),
+		);
+		expect(screen.getByText('No pending approvals')).toBeTruthy();
+	});
+});

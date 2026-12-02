@@ -1,8 +1,10 @@
 import {
 	MachineLoginApprovalCard,
 	ProviderApprovalCard,
+	ProviderQuestionCard,
 	UnprovenCallCard,
 	type OptionEffect,
+	type ProviderQuestionAnswers,
 	type UnprovenCallDecision,
 } from '@agent-collaboration/switchboard-auth-ui';
 import { Badge, Button, Card } from '@agent-collaboration/switchboard-ui';
@@ -24,6 +26,9 @@ export interface ApprovalsInboxViewProps {
 		optionId: number,
 		effect: OptionEffect,
 	) => void;
+	readonly onSubmitQuestion: (requestId: string, values: ProviderQuestionAnswers) => void;
+	readonly onDeclineQuestion: (requestId: string) => void;
+	readonly onAbortQuestion: (requestId: string) => void;
 	readonly onDecideUnprovenCall: (requestId: string, decision: UnprovenCallDecision) => void;
 	readonly onSelectDeviceWorkspace: (workspaceId: string) => void;
 	readonly onDecideDevice: (decision: 'approved' | 'denied') => void;
@@ -127,6 +132,17 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 									key={req.requestId}
 									request={req}
 									onSelectOption={props.onSelectApprovalOption}
+								/>
+							);
+						}
+						if (req.kind === 'providerQuestion') {
+							return (
+								<ProviderQuestionCard
+									key={req.requestId}
+									request={req}
+									onSubmit={props.onSubmitQuestion}
+									onDecline={props.onDeclineQuestion}
+									onAbort={props.onAbortQuestion}
 								/>
 							);
 						}
