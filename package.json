@@ -43,6 +43,7 @@
 		"test:e2e:host": "vitest run --config vitest.config.ts --project e2e-host",
 		"test:e2e": "tsx scripts/run-e2e-proof-lanes.ts",
 		"verify:sign-in": "tsx scripts/verify-auth/verify-auth.ts",
+		"verify:sign-in:deployed": "tsx scripts/verify-auth/deployed-smoke.ts",
 		"test:watch": "vitest"
 	},
 	"devDependencies": {

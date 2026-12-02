@@ -40,6 +40,9 @@ Thumbs.db
 .env.local
 .env.*.local
 .dev.vars
+.dev.vars.*
+packages/sign-in-host-cloudflare/wrangler.jsonc
+packages/sign-in-host-cloudflare/wrangler.toml
 system.json
 
 # Test / Coverage
