@@ -11,7 +11,7 @@
 		"webLinkAudience": "https://central.example.invalid/web-link",
 		"cliLinkAudience": "https://central.example.invalid/cli-link",
 		"machineAudience": "https://central.example.invalid/machine",
-		"jwksUrl": "http://127.0.0.1:9200/api/auth/jwks",
+		"jwksUrl": "https://machine.example-tailnet.ts.net/api/auth/jwks",
 		"serviceId": "33333333-3333-7333-8333-333333333333",
 	},
 }

@@ -9,7 +9,8 @@
 		"directory": "packages/sign-in-host-node"
 	},
 	"bin": {
-		"sign-in-host-node": "./dist/cli/sign-in-host-node.js"
+		"sign-in-host-node": "./dist/cli/sign-in-host-node.js",
+		"switchboard-pair": "./dist/cli/switchboard-pair.js"
 	},
 	"files": [
 		"dist"
