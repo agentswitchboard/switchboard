@@ -101,6 +101,32 @@ it('reports usage, loader and host schema failures with redacted diagnostics and
 	await expectFailure('invalid-configuration', []);
 });
 
+it('refuses Turnstile off on a production-shaped issuer at load', async (): Promise<void> => {
+	const settings = signInRunnerSettings({ root });
+	await writeSettings({
+		...settings,
+		configuration: {
+			...settings.configuration,
+			issuer: 'https://auth.example.invalid',
+			turnstile: { kind: 'disabled-for-staging' },
+		},
+	});
+	await expectFailure('invalid-configuration', [['configuration', 'turnstile', 'kind']]);
+});
+
+it('refuses a configured Turnstile secret alongside the off mode at load', async (): Promise<void> => {
+	const settings = signInRunnerSettings({ root });
+	await writeSettings({
+		...settings,
+		configuration: { ...settings.configuration, turnstile: { kind: 'disabled-for-staging' } },
+	});
+	await writeFile(
+		secretsFile,
+		JSON.stringify({ ...fixtureSecrets, turnstileSecretKey: 'test-only-secret' }),
+	);
+	await expectFailure('invalid-configuration', [['turnstileSecretKey']]);
+});
+
 it('refuses symlinked and FIFO secrets files without blocking', async (): Promise<void> => {
 	const settings = signInRunnerSettings({ root });
 	const linkedSecrets = join(root, 'linked-secrets.json');
