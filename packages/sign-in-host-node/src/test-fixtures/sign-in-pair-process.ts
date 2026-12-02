@@ -8,11 +8,15 @@ export interface ProcessExit {
 
 interface PairProcess {
 	readonly waitForLine: (prefix: string) => Promise<string>;
-	readonly stop: () => Promise<ProcessExit>;
+	readonly stop: (signal?: 'SIGTERM' | 'SIGINT') => Promise<ProcessExit>;
 }
 
-export function startPairProcess(executable: string, args: readonly string[]): PairProcess {
-	const child = spawn(executable, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+export function startPairProcess(
+	executable: string,
+	args: readonly string[],
+	env: NodeJS.ProcessEnv = process.env,
+): PairProcess {
+	const child = spawn(executable, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
 	const lines: string[] = [];
 	const stdout = createInterface({ input: child.stdout });
 	stdout.on('line', (line: string): void => {
@@ -59,13 +63,13 @@ export function startPairProcess(executable: string, args: readonly string[]): P
 				);
 			});
 		},
-		async stop(): Promise<ProcessExit> {
+		async stop(signal = 'SIGTERM'): Promise<ProcessExit> {
 			const deadline = AbortSignal.timeout(5_000);
 			function forceStop(): void {
 				child.kill('SIGKILL');
 			}
 			deadline.addEventListener('abort', forceStop, { once: true });
-			child.kill('SIGTERM');
+			child.kill(signal);
 			try {
 				return await ended;
 			} finally {

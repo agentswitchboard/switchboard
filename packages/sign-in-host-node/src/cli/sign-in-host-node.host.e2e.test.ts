@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +11,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import {
 	signInRunnerExecutable,
 	startPairProcess,
+	type ProcessExit,
 } from '#sign-in-host-node/test-fixtures/sign-in-pair-process';
 import {
 	fixtureSecrets,
@@ -126,13 +128,76 @@ it('maps the startup guards to exit 2 and storage and listener failures to exit 
 	await expectFailure('passkey-relying-party-changed', []);
 });
 
-it('runs the built executable and closes on SIGTERM', async (): Promise<void> => {
-	const child = startPairProcess(runner, ['serve', '--config', config]);
+it.each(['SIGTERM', 'SIGINT'] as const)(
+	'runs the built executable and closes on %s',
+	async (signal): Promise<void> => {
+		const child = startPairProcess(runner, ['serve', '--config', config]);
+		try {
+			const ready = await child.waitForLine('sign-in listening: ');
+			expect(ready).toMatch(
+				/^sign-in listening: http:\/\/127\.0\.0\.1:\d+ \(central socket .+\)$/u,
+			);
+			expect(ready.includes(fixtureSecrets.secret)).toBe(false);
+		} finally {
+			expect(await child.stop(signal)).toEqual({ code: 0, signal: null });
+		}
+	},
+);
+
+it('exits 1 on a second signal while close awaits the final telemetry export', async (): Promise<void> => {
+	const shutdownExport = Promise.withResolvers<void>();
+	const collector = createHttpServer((request, response): void => {
+		request.setEncoding('utf8');
+		let body = '';
+		request.on('data', (chunk: string): void => {
+			body += chunk;
+		});
+		request.once('end', (): void => {
+			if (
+				request.method === 'POST' &&
+				request.url === '/v1/logs' &&
+				body.includes('listener-stopped')
+			) {
+				// This export is emitted inside close(). Withhold its response until the child exits.
+				shutdownExport.resolve();
+				return;
+			}
+			response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+		});
+	});
+	await new Promise<void>((resolve, reject) => {
+		collector.once('error', reject);
+		collector.listen(0, '127.0.0.1', resolve);
+	});
+	let child: ReturnType<typeof startPairProcess> | undefined;
+	let firstStop: Promise<ProcessExit> | undefined;
 	try {
-		const ready = await child.waitForLine('sign-in listening: ');
-		expect(ready).toMatch(/^sign-in listening: http:\/\/127\.0\.0\.1:\d+ \(central socket .+\)$/u);
-		expect(ready.includes(fixtureSecrets.secret)).toBe(false);
+		const address = collector.address();
+		if (address === null || typeof address === 'string') throw new Error('Collector did not bind');
+		await writeSettings({
+			...signInRunnerSettings({ root }),
+			otlpEndpoint: `http://127.0.0.1:${address.port}`,
+		});
+		child = startPairProcess(runner, ['serve', '--config', config], {
+			PATH: process.env.PATH,
+			OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: 'http/json',
+			OTEL_EXPORTER_OTLP_LOGS_COMPRESSION: 'none',
+		});
+		await child.waitForLine('sign-in listening: ');
+		firstStop = child.stop('SIGTERM');
+		await Promise.race([
+			shutdownExport.promise,
+			firstStop.then(({ code, signal }): never => {
+				throw new Error(`Runner exited (${code ?? signal}) before exporting listener-stopped`);
+			}),
+		]);
+
+		expect(await child.stop('SIGINT')).toEqual({ code: 1, signal: null });
 	} finally {
-		expect(await child.stop()).toEqual({ code: 0, signal: null });
+		await new Promise<void>((resolve) => {
+			collector.close((): void => resolve());
+			collector.closeAllConnections();
+		});
+		await (firstStop ?? child?.stop());
 	}
 });

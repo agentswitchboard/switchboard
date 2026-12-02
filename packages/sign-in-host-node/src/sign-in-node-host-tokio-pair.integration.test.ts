@@ -245,19 +245,6 @@ function snapshotCentralMachineRows(root: string, organizationId: string): unkno
 	}
 }
 
-/** The label is bound at code creation and cannot be changed by the approval form. */
-function setFixtureDeviceLabel(stateDirectory: string, deviceCode: string, label: string): void {
-	const database = new Database(join(stateDirectory, 'sign-in.sqlite'), { fileMustExist: true });
-	try {
-		const updated = database
-			.prepare('UPDATE deviceCode SET machineLabel = ? WHERE deviceCode = ?')
-			.run(label, deviceCode);
-		expect(updated.changes).toBe(1);
-	} finally {
-		database.close();
-	}
-}
-
 function readMachineClaims(token: string): z.infer<typeof machineTokenClaimsSchema> {
 	const payload = token.split('.')[1];
 	if (payload === undefined) throw new Error('Machine grant did not return a JWT');
@@ -320,7 +307,7 @@ describe.skipIf(centralBinary === undefined)(
 			);
 		}, 60_000);
 
-		it('approves and refreshes a real machine grant, refuses a changed-label replay, and fails closed without the socket', async (): Promise<void> => {
+		it('approves and refreshes a machine grant, refuses a repeat with changed bound fields, and fails closed without the socket', async (): Promise<void> => {
 			await withTokioPair(
 				centralBinary,
 				async ({ root, settings, linkUrlTemplate, stopCentral }): Promise<void> => {
@@ -355,13 +342,16 @@ describe.skipIf(centralBinary === undefined)(
 							'device page shows review',
 						).toBe(true);
 					}
-					const approve = (userCode: string): ReturnType<typeof pairOwnerJson> =>
+					const approve = (
+						userCode: string,
+						allowedWorkspaces: readonly string[],
+					): ReturnType<typeof pairOwnerJson> =>
 						pairOwnerJson(issuer, cookie, '/api/auth/machine-login/approve', {
 							userCode,
-							allowedWorkspaces: [workspaceId],
+							allowedWorkspaces,
 						});
 					await review(device.user_code);
-					const approved = await approve(device.user_code);
+					const approved = await approve(device.user_code, [workspaceId]);
 					expect(approved.status, 'Central device approval').toBe(200);
 					const grant = z
 						.object({
@@ -372,12 +362,10 @@ describe.skipIf(centralBinary === undefined)(
 						.parse(JSON.parse(approved.body));
 
 					const before = snapshotCentralMachineRows(root, organizationId);
-					setFixtureDeviceLabel(settings.stateDirectory, device.device_code, 'Changed label');
-					const conflict = await approve(device.user_code);
-					expect(conflict.status, 'changed label on the same request').toBe(409);
+					const conflict = await approve(device.user_code, []);
+					expect(conflict.status, 'changed workspaces on the same approval request').toBe(409);
 					expect(JSON.parse(conflict.body)).toMatchObject({ reason: { kind: 'requestConflict' } });
 					expect(snapshotCentralMachineRows(root, organizationId)).toEqual(before);
-					setFixtureDeviceLabel(settings.stateDirectory, device.device_code, 'Proof Mac');
 
 					const tokenPath = '/api/auth/oauth2/token';
 					const minted = await pairDeviceForm(issuer, tokenPath, {
@@ -411,7 +399,7 @@ describe.skipIf(centralBinary === undefined)(
 					await review(pending.user_code);
 					await stopCentral();
 					await expect(stat(settings.centralSocketPath)).rejects.toMatchObject({ code: 'ENOENT' });
-					const unavailable = await approve(pending.user_code);
+					const unavailable = await approve(pending.user_code, [workspaceId]);
 					expect(unavailable.status, 'device approval without Central').toBe(503);
 					expect(JSON.parse(unavailable.body)).toMatchObject({ error: 'temporarily_unavailable' });
 				},
