@@ -1,6 +1,6 @@
 ---
 name: verify-auth
-description: "Verify Switchboard's passkey, organization, CLI and agent sign-in journeys on Node and workerd. Use for changes to those flows, the B2 evidence routes or a guard's sensitivity check."
+description: "Verify Switchboard's passkey, organization, CLI, agent and self-hosted pair sign-in journeys on Node and workerd. Use for changes to those flows, switchboard-pair, the B2 evidence routes or a guard's sensitivity check."
 ---
 
 # Verify Switchboard sign-in
@@ -17,6 +17,7 @@ The permanent tests start the harness and establish readiness with a usable JWKS
 | Organizations | Choice, switching, People or checked membership reads change | `scripts/verify-auth/organizations.ts` · [organizations](references/organizations.md) |
 | CLI sign-in | Bootstrap, Continue, trusted click or keyboard activation changes | `scripts/verify-auth/cli-sign-in.ts` · [CLI sign-in](references/cli-sign-in.md) |
 | Agents | Registration, workspace binding or credential use changes | `scripts/verify-auth/agents.ts` · [agents](references/agents.md) |
+| Self-hosted pair, one command | `switchboard-pair`, LaunchAgent, Tailscale Serve or pair health changes | `scripts/verify-auth/self-hosted-pair.ts` · [self-hosted pair](references/self-hosted-pair.md) |
 | B2 organization and revision fence | Statement, key retention or fence behavior changes | `pnpm verify:sign-in organization` or `revision-fence` with a private `--target-file` · [organization statements](references/organization-statements.md), [revision fences](references/revision-fences.md) |
 | Security checks | A guarded path, its test, oracle or driver changes | `scripts/verify-auth/security-checks.ts` · [scope and exact red/restore rule](references/security-checks.md) |
 | Staging sign-in | Open until BG staging | [BG staging observations](references/staging.md) |
