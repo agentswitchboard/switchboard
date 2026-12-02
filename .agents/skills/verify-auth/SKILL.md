@@ -20,7 +20,8 @@ The permanent tests start the harness and establish readiness with a usable JWKS
 | B2 organization and revision fence | Statement, key retention or fence behavior changes | `pnpm verify:sign-in organization` or `revision-fence` with a private `--target-file` · [organization statements](references/organization-statements.md), [revision fences](references/revision-fences.md) |
 | Security checks | A guarded path, its test, oracle or driver changes | `scripts/verify-auth/security-checks.ts` · [scope and exact red/restore rule](references/security-checks.md) |
 | Staging sign-in | Open until BG staging | [BG staging observations](references/staging.md) |
-| Machine login | Device login, machine refresh rotation, clock skew, fault handling or revocation changes | `scripts/verify-auth/machine-login.ts` · [machine login](references/machine-login.md) |
+| Machine login | Device login, machine refresh rotation, clock skew, fault handling or revocation-refresh refusal changes | `scripts/verify-auth/machine-login.ts` · [machine login](references/machine-login.md) |
+| Machine revocation (B3) | Refusal of protected operations presenting an unexpired machine access token (up to 3600 s) after Central revocation | Open (owned by Central B3) |
 
 `pnpm verify:sign-in --commit <sha>` runs the five local journeys. Each entry accepts `--help`; a journey can run on its own with `pnpm exec tsx scripts/verify-auth/<journey>.ts --commit <sha>`. Each browser case has a named host where it uses the real HTTP harness. Input-only fixture cases use Chromium without a server.
 

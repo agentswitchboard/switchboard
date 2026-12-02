@@ -20,7 +20,12 @@ import { decodeJwt, jwtVerify } from 'jose';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { boundShrinking, fuzzSettings } from '#sign-in-test-support/fuzz/fuzz-settings';
+import {
+	boundShrinking,
+	fuzzCasesOverride,
+	fuzzSettings,
+	fuzzSettingsExact,
+} from '#sign-in-test-support/fuzz/fuzz-settings';
 import {
 	classifyMachineRefresh,
 	recordMachineRefreshRefusal,
@@ -60,10 +65,46 @@ const unknownToken = 'fixture-only-unissued-refresh-token';
 type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
 type RefreshRow = typeof oauthRefreshToken.$inferSelect;
 
+const emptyCoverage = {
+	inWindowAfter30s: 0,
+	exact300sConverge: 0,
+	outOfWindowActiveReuse: 0,
+	spentSuccessorReuse: 0,
+	concurrentRace: 0,
+	preClassificationFault: 0,
+	commitFault: 0,
+	signingFault: 0,
+	centralUnavailable: 0,
+	activeRevocation: 0,
+	replayRevocation: 0,
+	skewPlus5Pass: 0,
+	skewPlus6Retry: 0,
+	skewMinus60Pass: 0,
+	skewMinus61Retry: 0,
+};
+type SequenceCoverage = typeof emptyCoverage;
+
+const retryFaultCoverage = {
+	none: undefined,
+	classification: 'preClassificationFault',
+	commit: 'commitFault',
+	signing: 'signingFault',
+	unavailable: 'centralUnavailable',
+	revoked: undefined,
+} satisfies Record<MachineRefreshAttempt['faultKind']['kind'], keyof SequenceCoverage | undefined>;
+
+const activeSkewBoundaries = [
+	{ skewSec: 5, outcome: 'rotate', bucket: 'skewPlus5Pass' },
+	{ skewSec: 6, outcome: 'retry', bucket: 'skewPlus6Retry' },
+	{ skewSec: -60, outcome: 'rotate', bucket: 'skewMinus60Pass' },
+	{ skewSec: -61, outcome: 'retry', bucket: 'skewMinus61Retry' },
+] as const;
+
 interface SequenceState {
 	model: MachineRefreshStateModel;
 	readonly userId: string;
 	signingKeyId: string;
+	readonly coverage: SequenceCoverage;
 }
 
 interface VerifiedTokens {
@@ -156,6 +197,11 @@ async function setClock(seconds: number): Promise<void> {
 	nowSec = seconds;
 }
 
+async function advanceClock(state: SequenceState, seconds: number): Promise<void> {
+	await setClock(state.model.nowSec + seconds);
+	state.model = { ...state.model, nowSec };
+}
+
 function publicForm(fields: Readonly<Record<string, string>>): RequestInit {
 	return {
 		method: 'POST',
@@ -206,7 +252,7 @@ async function verifiedTokens(
 	};
 }
 
-async function enrollMachine(): Promise<SequenceState> {
+async function enrollMachine(coverage: SequenceCoverage): Promise<SequenceState> {
 	const machineId = controlledSignInIds.nextId();
 	const started = await harness.authAsBrowser(
 		machineId,
@@ -258,7 +304,14 @@ async function enrollMachine(): Promise<SequenceState> {
 		},
 		userId: tokens.userId,
 		signingKeyId: tokens.signingKeyId,
+		coverage,
 	};
+}
+
+async function initializeSequence(coverage: SequenceCoverage): Promise<SequenceState> {
+	await setClock(initialNowSec);
+	machinesByEnrollment.clear();
+	return enrollMachine(coverage);
 }
 
 function refresh(model: MachineRefreshStateModel, token: string): Promise<Response> {
@@ -428,16 +481,75 @@ async function runRefresh(
 	state: SequenceState,
 	token: string,
 	attempt: MachineRefreshAttempt,
-): Promise<void> {
+): Promise<MachineRefreshOutcome> {
+	const presentedActive = state.model.activeToken === token;
 	const outcome = classifyMachineRefresh(state.model, token, attempt);
 	centralGrant = attempt;
 	centralRefusals.length = 0;
 	try {
 		const response = await withInjectedFault(state, token, attempt.faultKind);
 		await checkRefreshOutcome(state, token, outcome, response);
+		const coverage = state.coverage;
+		if (outcome.kind === 'revoked') {
+			coverage[outcome.wipeFamily ? 'replayRevocation' : 'activeRevocation'] += 1;
+		}
+		const faultBucket = retryFaultCoverage[attempt.faultKind.kind];
+		if (outcome.kind === 'retry' && faultBucket !== undefined) coverage[faultBucket] += 1;
+		if (presentedActive && attempt.faultKind.kind === 'none') {
+			const boundary = activeSkewBoundaries.find(
+				(entry) => entry.skewSec === attempt.skewSec && entry.outcome === outcome.kind,
+			);
+			if (boundary !== undefined) coverage[boundary.bucket] += 1;
+		}
+		return outcome;
 	} finally {
 		centralGrant = healthyGrant;
 	}
+}
+
+async function replayRetiredToken(
+	state: SequenceState,
+	retired: RetiredMachineRefreshToken,
+	attempt: MachineRefreshAttempt,
+): Promise<void> {
+	const age = state.model.nowSec - retired.rotatedAtSec;
+	const hasActiveSuccessor = retired.successorToken === state.model.activeToken;
+	const outcome = await runRefresh(state, retired.token, attempt);
+	if (outcome.kind === 'converge') {
+		if (age > 30 && age < 300) state.coverage.inWindowAfter30s += 1;
+		if (age === 300) state.coverage.exact300sConverge += 1;
+	}
+	if (outcome.kind === 'reuse') {
+		if (age > 300 && hasActiveSuccessor) state.coverage.outOfWindowActiveReuse += 1;
+		if (age <= 300 && !hasActiveSuccessor) state.coverage.spentSuccessorReuse += 1;
+	}
+}
+
+async function rotateForReplay(state: SequenceState): Promise<RetiredMachineRefreshToken> {
+	const predecessor = activeToken(state);
+	await runRefresh(state, predecessor, healthyGrant);
+	await assertStoredFamily(state);
+	const retired = state.model.retiredTokens.at(-1);
+	if (retired?.token !== predecessor)
+		throw new Error('Rotation did not retire the presented token');
+	return retired;
+}
+
+async function replayDroppedResponse(
+	state: SequenceState,
+	delay: number,
+	attempt: MachineRefreshAttempt,
+): Promise<void> {
+	const retired = await rotateForReplay(state);
+	await advanceClock(state, delay);
+	await replayRetiredToken(state, retired, attempt);
+}
+
+async function replaySpentSuccessor(state: SequenceState, delay: number): Promise<void> {
+	const retired = await rotateForReplay(state);
+	await rotateForReplay(state);
+	await advanceClock(state, delay);
+	await replayRetiredToken(state, retired, healthyGrant);
 }
 
 function activeToken(state: SequenceState): string {
@@ -476,6 +588,7 @@ async function raceRefreshes(state: SequenceState): Promise<void> {
 		).toBe(true);
 		state.model = recordMachineRefreshRotation(state.model, predecessor, winner.refreshToken);
 		state.signingKeyId = winner.signingKeyId;
+		state.coverage.concurrentRace += 1;
 	} finally {
 		refreshBarrier = undefined;
 		release.resolve();
@@ -489,14 +602,23 @@ const replayGrants = [
 	{ ...healthyGrant, faultKind: { kind: 'unavailable' } },
 ] satisfies readonly MachineRefreshAttempt[];
 
+function revocationAttempt(reason: CentralRevocation): MachineRefreshAttempt {
+	return { ...healthyGrant, faultKind: { kind: 'revoked', reason } };
+}
+
+function drawReplayAttempt(testCase: hegel.TestCase): MachineRefreshAttempt {
+	const mode = testCase.draw(generators.sampledFrom([...replayGrants, 'revoke'] as const));
+	if (mode !== 'revoke') return mode;
+	return revocationAttempt(testCase.draw(generators.sampledFrom(revocationReasons)));
+}
+
 const machine: hegel.stateful.StateMachine<SequenceState> = {
 	rules: {
 		'advance-clock': async (testCase, state): Promise<void> => {
 			const delta = testCase.draw(
 				generators.sampledFrom([0, 1, 5, 30, 35, 150, 299, 300, 301, 3600]),
 			);
-			await setClock(state.model.nowSec + delta);
-			state.model = { ...state.model, nowSec };
+			await advanceClock(state, delta);
 		},
 		'refresh-normal': async (testCase, state): Promise<void> => {
 			testCase.assume(isLive(state));
@@ -511,16 +633,20 @@ const machine: hegel.stateful.StateMachine<SequenceState> = {
 			const lifetimeSec = testCase.draw(generators.sampledFrom([60, 3600]));
 			await runRefresh(state, activeToken(state), { ...healthyGrant, lifetimeSec, skewSec });
 		},
-		'refresh-dropped-response': async (testCase, state): Promise<void> => {
+		'dropped-response-replay': async (testCase, state): Promise<void> => {
 			testCase.assume(isLive(state));
-			// The oracle sees the committed successor. The caller can still present the retired input.
-			await runRefresh(state, activeToken(state), healthyGrant);
+			const delay = testCase.draw(generators.sampledFrom([0, 31, 35, 150, 299, 300, 301, 3600]));
+			await replayDroppedResponse(state, delay, drawReplayAttempt(testCase));
+		},
+		'replay-spent-successor': async (testCase, state): Promise<void> => {
+			testCase.assume(isLive(state));
+			const delay = testCase.draw(generators.sampledFrom([0, 35, 300]));
+			await replaySpentSuccessor(state, delay);
 		},
 		'replay-retired-token': async (testCase, state): Promise<void> => {
 			testCase.assume(isLive(state) && state.model.retiredTokens.length > 0);
 			const retired = testCase.draw(generators.sampledFrom(state.model.retiredTokens));
-			const attempt = testCase.draw(generators.sampledFrom(replayGrants));
-			await runRefresh(state, retired.token, attempt);
+			await replayRetiredToken(state, retired, drawReplayAttempt(testCase));
 		},
 		'concurrent-refresh-race': async (testCase, state): Promise<void> => {
 			testCase.assume(isLive(state));
@@ -565,7 +691,7 @@ const machine: hegel.stateful.StateMachine<SequenceState> = {
 				generators.sampledFrom([active, ...replayable.map((retired) => retired.token)]),
 			);
 			const reason = testCase.draw(generators.sampledFrom(revocationReasons));
-			await runRefresh(state, token, { ...healthyGrant, faultKind: { kind: 'revoked', reason } });
+			await runRefresh(state, token, revocationAttempt(reason));
 		},
 		'unknown-token-refusal': async (testCase, state): Promise<void> => {
 			testCase.assume(isLive(state));
@@ -573,7 +699,7 @@ const machine: hegel.stateful.StateMachine<SequenceState> = {
 		},
 		're-enroll-if-ended': async (testCase, state): Promise<void> => {
 			testCase.assume(!isLive(state));
-			const enrolled = await enrollMachine();
+			const enrolled = await enrollMachine(state.coverage);
 			await assertStoredFamily(state);
 			expect(enrolled.model.enrollmentId).not.toBe(state.model.enrollmentId);
 			expect(enrolled.model.machineId).not.toBe(state.model.machineId);
@@ -590,14 +716,67 @@ const machine: hegel.stateful.StateMachine<SequenceState> = {
 	},
 };
 
+async function exerciseRequiredCoverage(
+	coverage: SequenceCoverage,
+	note: (message: string) => void,
+): Promise<void> {
+	const active = await initializeSequence(coverage);
+	for (const kind of ['classification', 'commit', 'signing', 'unavailable'] as const) {
+		note(`active refresh with ${kind} fault`);
+		await runRefresh(active, activeToken(active), { ...healthyGrant, faultKind: { kind } });
+		await assertStoredFamily(active);
+	}
+	for (const { skewSec } of activeSkewBoundaries) {
+		note(`active refresh with Central skew ${skewSec}s`);
+		await runRefresh(active, activeToken(active), { ...healthyGrant, skewSec });
+		await assertStoredFamily(active);
+	}
+	note('concurrent refresh race');
+	await raceRefreshes(active);
+	await assertStoredFamily(active);
+	note('active credential revocation');
+	await runRefresh(active, activeToken(active), revocationAttempt('enrollmentNotActive'));
+
+	const dropped = await initializeSequence(coverage);
+	for (const delay of [35, 300, 301]) {
+		note(`dropped-response replay after ${delay}s with an active successor`);
+		await replayDroppedResponse(dropped, delay, healthyGrant);
+		await assertStoredFamily(dropped);
+	}
+	note('spent-successor replay at 300s');
+	await replaySpentSuccessor(await initializeSequence(coverage), 300);
+	note('retired credential revocation within the replay window');
+	await replayDroppedResponse(
+		await initializeSequence(coverage),
+		35,
+		revocationAttempt('superseded'),
+	);
+}
+
 it('preserves machine refresh resilience across generated lifecycles', async (): Promise<void> => {
+	const coverage = { ...emptyCoverage };
 	await hegel.testAsync(
 		boundShrinking(async (testCase): Promise<void> => {
-			await setClock(initialNowSec);
-			machinesByEnrollment.clear();
-			const state = await enrollMachine();
+			const state = await initializeSequence(coverage);
 			await hegel.stateful.runAsync(testCase, machine, state, { stepCount: 12 });
 		}),
 		fuzzSettings(25),
 	);
+	if (fuzzCasesOverride === undefined || fuzzCasesOverride >= 25) {
+		// Hegel's swarm can omit a rule or a boundary draw. Pin the required paths in one
+		// additional case, using the same HTTP actions and oracles as the generated lifecycles.
+		await hegel.testAsync(
+			boundShrinking(async (_testCase, note): Promise<void> => {
+				await exerciseRequiredCoverage(coverage, note);
+			}),
+			fuzzSettingsExact(1),
+		);
+		const missing = Object.entries(coverage)
+			.filter(([, count]) => count < 1)
+			.map(([bucket]) => bucket);
+		expect(
+			missing,
+			'Required machine-refresh coverage buckets with no completed observation',
+		).toEqual([]);
+	}
 });
