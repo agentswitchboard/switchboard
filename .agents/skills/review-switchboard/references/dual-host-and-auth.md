@@ -1,0 +1,90 @@
+# Dual host, machine login and fail-closed staging
+
+Load this reference when a change touches `packages/sign-in-core/**`, `packages/sign-in-host-cloudflare/**`, `packages/sign-in-host-node/**` or a Wrangler template. Every item names the source to open on the target revision.
+
+## 1. Dual-host parity: workerd + D1 vs Node + SQLite
+
+One shared handler in `packages/sign-in-core` serves two hosts, and each host injects a `SignInPlatform` (`packages/sign-in-core/src/contracts/sign-in-platform.ts`):
+
+| Concern | workerd + D1 | Node + SQLite |
+| --- | --- | --- |
+| Host package | `packages/sign-in-host-cloudflare` | `packages/sign-in-host-node` |
+| Atomic writes | `createD1AtomicRunner` (`src/sign-in-database.ts`) | `connection.transaction(...).immediate()` (`src/sign-in-database.ts`) |
+| Read consistency | `binding.withSession('first-primary')` | One local connection |
+| HTTP ingress | The Worker `Request` | `startNodeSignInListener` (`src/sign-in-http-listener.ts`) |
+
+Check:
+
+- **Clock injection.** Each new time decision reads `platform.clock.now()`, which returns epoch milliseconds, and converts it with `Math.floor(ms / 1000)` where seconds are compared. Core may not read the real clock at all. The `portal-architecture` audit (`scripts/audit-portal-architecture.ts`) allows `Date` only as `new Date(value)`. Better Auth internals that use their own `new Date()` must not decide machine-token outcomes; that is why `handleAtomicMachineRefresh` replaces the stock refresh grant for machine clients.
+- **Atomics without transactions.** `packages/sign-in-core/src/better-auth/authorization-fenced-adapter.ts` builds the stock Drizzle adapter with `transaction: false` and routes every fenced member, organization and session write through `createAuthorizationFenceMutations`.
+  - A new multi-statement write is one `AtomicStatementGroup` passed to `platform.runAtomically`.
+  - `{ kind: 'failed', reason: 'database-error' }` maps to an unavailable answer, never to a refusal.
+  - A read-then-write sequence or a second `runAtomically` call for one logical change is Blocking.
+- **Race convergence.** Concurrency is decided in SQL, not by reading first. `commitMachineRefreshRotation` (`packages/sign-in-core/src/storage/machine-refresh-store.ts`) updates `WHERE id = ? AND revoked IS NULL`, then conditionally inserts with `INSERT ... SELECT` keyed on that update. A change that turns this into an unconditional insert, or that inspects rows outside the batch, can leave two active successors.
+- **D1 sessions.** Database access goes through the injected `openDatabase` factory, so `withSession('first-primary')` stays in force (`sign-in-database.unit.test.ts` expects `['first-primary', 'first-primary']`). Reaching the raw `DB` binding directly drops read-after-write consistency.
+- **Node listener refusals.** `packages/sign-in-host-node/src/sign-in-http-listener.ts` keeps Node's answers identical to the Worker's:
+  - A declared or streamed body past the route limit gets `413 request-too-large`.
+  - A person-link mint `POST` with more than one `Content-Type` line (`headersDistinct['content-type'].length > 1`) and no `Upgrade` gets `415 content-type-refused`. Node's `headers` keeps only the first line, so reading it would see one JSON type where the client sent two.
+  - A request with `Upgrade` is passed to the shared route, which refuses it first with `403 upgrade-refused` (`person-link/person-link-mint-route.ts`, `staging-verification/staging-verification-request.ts`). `shouldUpgradeCallback: () => false` means Node never answers `101`.
+  - On the staging verification entry, repeated `Authorization` or `Content-Type` lines are comma-joined the way a Worker sees them, so the shared decision refuses the ambiguity.
+  - A new header read on Node that uses `headers` where a repeat matters, or a change to the mint's refusal order (method `405` → `Upgrade` `403` → request shape → `Content-Type` `415` → body), is a parity finding.
+- **Startup guards.** `packages/sign-in-host-node/src/sign-in-node-host.ts` parses `nodeSignInSettingsSchema` (a `z.strictObject`, `hostname` defaulting to `127.0.0.1`), and its `superRefine` refuses the staging entry unless the issuer is an `http://` loopback issuer *and* the bind is a loopback host. Weakening either check is Blocking.
+- **Wrangler public templates.** `packages/sign-in-host-cloudflare/wrangler.example.jsonc` and `packages/tool-host-cloudflare/wrangler.example.jsonc` carry synthetic placeholders only: `"database_name": "replace-with-sign-in-database"`, the all-zero `database_id`, example Worker names and a documented test Turnstile site key.
+  - A real account ID, D1 database name or ID, route, zone or deployed Worker name in a tracked file is Blocking.
+  - Secrets live in `.dev.vars` (ignored by Git) or the platform's secret store, never in `vars`.
+
+Proof: the affected `packages/sign-in-test-support` suites, run with both `SIGN_IN_TEST_HOST=cloudflare` and `SIGN_IN_TEST_HOST=node`. `local-auth-harness.ts` defaults to `cloudflare` when the variable is unset, so CI alone proves one host. Storage-level properties use `storage-cases/dual-storage-test-host.ts` with both legs, `better-sqlite3` and `d1-workerd`.
+
+## 2. Machine refresh resilience
+
+The governing spec is `docs/specs/2026-12-02-machine-refresh-resilience.md`, and the constants are in `packages/sign-in-core/src/machine-login/machine-token-policy.ts`:
+
+| Constant | Value | Review question |
+| --- | --- | --- |
+| `MACHINE_TOKEN_CLOCK_SKEW_SECONDS` | `5` | Does every future-time check (`decidedAt`, `iat`) allow `+5s`, and no more? |
+| `MACHINE_TOKEN_REDEMPTION_WINDOW_SECONDS` | `60` | Is a decision older than `60s` refused as unavailable, not as invalid? |
+| `MACHINE_ACCESS_TOKEN_TTL_SECONDS` | `3600` | Is `exp - iat` at most `3600` and at most `grantExpiresAt`? |
+| `MACHINE_REFRESH_TOKEN_TTL_SECONDS` | `2_592_000` | Is the successor's expiry `iat` plus 30 days? |
+| `MACHINE_REFRESH_REPLAY_WINDOW_SECONDS` | `300` | Does the replay window still clearly exceed the Router's `30s` token-request timeout? |
+| `MACHINE_TEMPORARY_UNAVAILABLE_RETRY_AFTER_SECONDS` | `5` | Does every `503` carry a numeric `Retry-After`? |
+
+The `30s` timeout belongs to the Router's machine-enrollment client, not to this repository. It is named in the spec and in the V3 test title. If the replay window shrinks, or the client timeout grows, so that the window stops clearly exceeding the timeout, a stalled response wipes a healthy family. That is Blocking.
+
+Check:
+
+- **Transient faults map to `503`.** `machineTokenUnavailableError()` (`better-auth/machine-token-contributor.ts`) is the only answer for:
+  - Central being unavailable or giving an unparsable decision;
+  - an enrollment mismatch;
+  - a decision that fails `isMachineDecisionCurrent`;
+  - signing, encryption, storage and release-fence faults.
+
+  `handleAtomicMachineRefresh` turns any error that is not an `APIError` into the same `503`. A new path that throws `invalid_grant`, `invalid_client` or a bare error class for one of these faults is Blocking: the Router treats `(400, invalid_grant)` as terminal.
+- **Pre-classification guard.** `better-auth/sign-in-http-handler.ts` marks `/api/auth/oauth2/token` device-code grants, and refresh grants from clients other than `ownerFleetCliClientId`, as machine candidates *before* awaiting `readMachineEnrollmentClient`. A storage fault during that lookup still returns `temporarilyUnavailableMachineTokenResponse()`: `503`, `Cache-Control: no-store`, `Pragma: no-cache`, `Retry-After: 5`. Moving the flag after the await brings back `503 sign-in-unavailable`, which the client does not retry cleanly.
+- **Error projection.** `response-release/machine-device-response.ts` normalizes any `status >= 500` on the token path to `503 temporarily_unavailable`, keeps only a numeric `retry-after` and sends only protocol cache and retry headers (`machineResponseHeaders`).
+- **Atomic rotation and a single active successor.** In `better-auth/machine-refresh-rotation.ts`:
+  - Central is consulted and the response is signed and pre-validated (`validateMachineTokenReleaseCandidate`) *before* `commitMachineRefreshRotation`.
+  - `failed` maps to `503`, and the predecessor stays active.
+  - `lost-race` re-reads the predecessor and returns the winner's committed successor with a freshly signed JWT.
+  - Any path that mutates storage before signing, or that can commit a successor without retiring the predecessor in the same batch, is Blocking.
+- **Replay and reuse.** `readMachineRefreshReplay` returns the stored successor token only inside the replay window, and only while that successor is still active and unexpired. Otherwise:
+  - reuse calls `invalidateMachineRefreshFamily` (one atomic delete of the access and refresh rows for `(clientId, userId)`) and returns `400 invalid_grant`;
+  - an envelope whose organization or enrollment does not match returns `503` without a wipe.
+- **Central's live check on replay.** A replay inside the window still calls `decideAndValidateMachineGrant` with `onRefused: invalidateFamily`. A revoked enrollment cannot recover its successor through a retry.
+- **Flat V5c refusal.** A Central `refuse` disables the client for `enrollmentNotActive`, `superseded` and `idleExpired`, and throws `invalid_grant` with an internal `reason`. `releasedMachineError` releases only `{ error }` on the token path, so the public body is exactly `{"error":"invalid_grant"}`. A later refresh with the disabled client returns `400 invalid_client`. Leaking `reason`, or any Central detail, into the token response is Blocking.
+- **TTL separation (V6).** `better-auth/provider-configuration.ts` sets `accessTokenExpiresIn` to `MACHINE_ACCESS_TOKEN_TTL_SECONDS` only when `machineLogin` is configured. `m2mAccessTokenExpiresIn` and the person and agent `scopeExpirations` stay at `accessTokenSeconds`, which the schema caps at `300`. A change that lifts person or agent tokens above `300`, or clamps machine tokens back to `300`, is Blocking.
+- **The 3600s window and the open B3 surface.** A machine access token can stay valid for up to `3600s` after Central revokes the enrollment. Refusing a protected operation after revocation is future B3 work, and `.agents/skills/verify-auth/SKILL.md` lists it as an Open "Machine login" journey. A PR must not describe revocation as immediate, and must not close that row, unless it ships and proves the B3 refusal.
+
+Proof: `packages/sign-in-test-support/src/machine-refresh-resilience.host.e2e.test.ts` oracles V1–V6 (V3 advances the controlled clock `35s`, V5a advances it `301s`, V4 races two refreshes with `Promise.all`) on both host legs, plus the unit suites beside each edited module (`machine-token-policy.unit.test.ts`, `machine-refresh-rotation.unit.test.ts`, `machine-token-release.unit.test.ts`, `machine-device-response.unit.test.ts`).
+
+## 3. Fail-closed staging options
+
+- **`isStagingVerificationIssuer`** (`packages/sign-in-core/src/contracts/deployment-configuration.ts`) admits only two kinds of issuer:
+  - an exact loopback host (`localhost`, `127.0.0.1` or `[::1]`, with no `.localhost` suffix or trailing dot) over `http:` or `https:`;
+  - an `https:` `*.workers.dev` hostname with one or two DNS labels before the suffix, on the default port.
+
+  Credentials in the URL are refused. Every custom domain, which is where production lives, is refused, so a production configuration that enables `stagingVerificationEntry` fails to parse.
+- **The question is asked at every layer.** The schema asks it, `staging-verification-request.ts` asks it again of the configuration and of each request URL, and the Node host requires a loopback issuer on a loopback bind (`isStagingVerificationLoopbackIssuer`, `isLoopbackListenHost`). On Node, a staging-entry request that did not come straight over loopback (both socket ends loopback, no proxy header, one plain `Host`) is given the origin `https://untrusted-ingress.invalid`, so it gets the generic `404`.
+- **Rule for any staging-only option.** This covers the staging verification entry and any future staging-only Turnstile-disabled mode or `*.ts.net` staging host. The option must fail closed on production and custom domains, at configuration parse *and* at request time, on both hosts. Widening `isStagingVerificationIssuer`, adding a hostname pattern, or making Turnstile optional on a non-loopback issuer needs explicit owner approval cited in the PR. Without it the change is Blocking.
+- **Turnstile stays coupled to the issuer.** `turnstile.kind: 'local'` requires a loopback issuer, and `'deployed'` forbids one. A deployed configuration also requires a `wss://` `centralWebSocketOrigin`.
+
+Proof: schema unit tests for each new accepted and refused issuer form, including a custom-domain refusal; the Node listener integration tests for the ingress rule; and the staging journey's open status in `verify-auth` stays as it is until BG staging exists.

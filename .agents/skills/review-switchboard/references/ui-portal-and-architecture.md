@@ -1,0 +1,94 @@
+# UI, portal and architecture
+
+Load this reference when a change touches `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-auth-ui/**`, `packages/agent-portal-sdk/**`, `packages/tool-*/**`, `packages/oauth-*/**`, `python/**`, a `package.json` or a tsconfig.
+
+## 1. Package ownership
+
+Keep each responsibility in its current owning package (AGENTS.md; `.cursor/rules/monorepo-rules.md`). A new wrapper layer, or logic moved across these lines, needs an agreed ownership change.
+
+| Package (`@agent-collaboration/...`) | Owns | Must not take on |
+| --- | --- | --- |
+| `sign-in-core` | Portable sign-in rules, contracts, the SQLite schema and `drizzle/` migrations, the zero-SSR pages, and the `./better-auth` subpath | Node, Cloudflare, SQLite drivers or host packages (README; `portal-architecture` audit, U23) |
+| `sign-in-platform-web` | The Web API clock, identifier and crypto adapters (`createWebSignInCapabilities`) | Sign-in rules |
+| `sign-in-host-cloudflare`, `sign-in-host-node` | Runtime adapters: bindings, listener, startup guards | Sign-in decisions that the other host would not share |
+| `sign-in-owner-cli` | The owner CLI | A server-side rule |
+| `sign-in-test-support` (private) | Harnesses, fixtures and host and Hegel suites | Production imports |
+| `switchboard-ui` (Layer 1), `switchboard-genui` (Layer 2), `switchboard-auth-ui` (Layer 3A, presentation only) | Design system, generative UI, auth and approvals views | The dependencies forbidden by `ui-architecture-gates.unit.test.ts` (below) |
+| `switchboard-ui-demo` (private) | The prototype app and its demo state | Being imported by a production package |
+| `agent-portal-sdk` | Portable contracts (`src/portable-contracts/`), the source of the generated Python contracts | Hand-maintained duplicates in Python |
+| `tool-access`, `tool-engine`, `tool-host-core`, `tool-host-node`, `tool-host-cloudflare` | Tool dispatch and the hosted MCP proxy with injected ports | Packed-closure regressions (`scripts/verify-tool-*-closure.ts`) |
+| `oauth-broker`, `oauth-broker-contracts`, `oauth-approval-ui` | The OAuth broker, its contracts and the approval UI | `hono/jsx`, `react-dom/server`, `node:fs` or the legacy `tool-access-ui` in `oauth-approval-ui` |
+
+Check:
+
+- **Agreement-gated changes.** Changes to a tsconfig, Python tooling, public contracts, persisted formats or ownership need explicit agreement (monorepo rules). A new runtime dependency needs maintainer review (AGENTS.md "Boundaries"). Point to the agreement, or raise the finding.
+- **Migrations start from empty.** A new `packages/sign-in-core/drizzle/` migration only has to apply to an empty store. Any step that reads, converts or carries old stored data breaks the AGENTS.md clean-start rule. That is Blocking.
+
+## 2. `pnpm check`: all 12 gates
+
+`scripts/run-check-gate.ts` runs three phases in order, and the run stops after any phase that has a failure:
+
+1. `build`
+2. `cli-architecture`, `package-versions`, `zod-version`, `test-taxonomy`, `portal-architecture`, `portal-exports` (`--packed-access --packed-engine --packed-host-node`), `portal-contracts` (`--check-clean`), `lint`, `format`
+3. `type-aware-lint`, `typecheck`
+
+A valid report shows `check gate: 12 passed, 0 failed`. Fewer lines means a phase never ran. The gates do not run the unit, integration, host or Python lanes; those are separate commands in AGENTS.md.
+
+Gaps the gates leave:
+
+- `.oxlintrc.json` sets `typescript/no-explicit-any` and `typescript/no-non-null-assertion` to `error`. The `typescript/no-unsafe-*` rules are only `warn`, and test files turn `typescript/no-unsafe-type-assertion` off. A green lint therefore does not prove there are no unchecked casts. Read the diff for `as`.
+- A new `overrides` entry, or a rule level relaxed in `.oxlintrc.json`, is a suppression by configuration. It is a finding unless it was agreed.
+
+## 3. Zero-SSR pages and CSP parity
+
+- **Static shell only.** `pageDocument` (`packages/sign-in-core/src/pages/page-document.tsx`) emits a static shell, escaped bootstrap JSON and nonce'd module scripts. Nothing in `src/pages` imports `react-dom/server`, `sonner` or the legacy UI packages, or writes literal `data-sb-frame` / `data-sb-view` markers. `ui-architecture-gates.unit.test.ts` scans for these and plants a forged marker to prove the scanner can fail.
+- **The CSP comes from one function.** `pageContentSecurityPolicy(nonce, challenge, centralWebSocketOrigin)`:
+  - starts from `default-src 'none'` with a `script-src 'nonce-…'` source;
+  - adds `https://challenges.cloudflare.com` to `script-src`, `connect-src` and `frame-src` only when `challenge === 'turnstile'`; every other page frames only `blob:`;
+  - adds the one exact `centralWebSocketOrigin` to `connect-src`, and only for a page whose island dials Central's person link;
+  - keeps `base-uri 'none'`, `form-action 'self'` and `frame-ancestors 'none'`.
+
+  Any of these is Blocking: a wildcard source, `'unsafe-inline'`, a Turnstile origin on a signed-in page, a second CSP built by hand, or a `centralWebSocketOrigin` that is not the schema-checked origin. The origin must be `wss://`, or `ws://` on loopback only.
+- **Parity.** Both hosts serve the same `pageDocument` headers (`cache-control: no-store`, `referrer-policy: no-referrer`, `x-content-type-options: nosniff`). A host that adds or rewrites a page header is a parity finding. Deployed CSP still needs separate observation; see `verify-auth`'s staging reference.
+
+## 4. Approvals/R14 isolation and the UI layer gates
+
+`packages/switchboard-auth-ui/src/ui-architecture-gates.unit.test.ts` enforces these:
+
+- **Layer 1 (`switchboard-ui`).** No `switchboard-genui`, `switchboard-auth-ui`, `sign-in-core`, `oauth-approval-ui`, `@json-render/`, `@better-auth`, `sonner`, `input-otp` or legacy `tool-access-ui`.
+- **Layer 2 (`switchboard-genui`).** No `switchboard-auth-ui`, `sign-in-core`, `@agent-collaboration/tool-host-`, `@better-auth` or legacy `tool-access-ui`.
+- **Layer 3A (`switchboard-auth-ui`).** No `better-auth`, `@better-auth-ui/react`, `sign-in-core`, `fetch(`, `XMLHttpRequest`, `localStorage` or `document.cookie`. Data arrives through props only.
+- **`@shadcn/lint`.** `shadcn/no-raw-colors`, `no-arbitrary-values`, `no-inline-styles` and `no-restyle` are `error` across all five UI scopes in `.oxlintrc.json`.
+- **R14.** `packages/sign-in-core/src` contains none of the M2 approvals tokens: `M2ApprovalsInboxView`, `m2DecideCallRequest`, `providerApproval`, `providerQuestion`, `unprovenCall`, the card components, `/api/approvals`, or any `M2_APPROVALS` / `m2Approvals*` flag.
+
+What the gates cannot see:
+
+- They are source-text checks. They skip files containing `.test.` or `-test-harness.`, and only some of them strip comments. A token split across strings, a re-export through another package, or a dynamic import passes the gate.
+- Read the import graph of the changed files yourself. Gate evasion is Blocking even when the gate is green.
+- Changing the gate's token lists or scopes is a contract change and needs the owner's agreement.
+
+## 5. No mock data standing in for an API error
+
+- **Layer 3A stays dumb.** Approval and auth views render what the caller passes. Each view takes a discriminated `kind` and handles it exhaustively; `m2-approvals-inbox-view.tsx` throws on an unhandled request kind.
+- **Unavailable is not empty.** The caller that owns the data must keep "unavailable" apart from "empty". `sign-in-core` stores return `store-unavailable` separately from an absent value (README), and island ports return refused or `not-opened` (`pages/islands/organization-admin-calls.ts`). Rendering a failed or refused read as the empty state ("No pending approvals"), as cached data or as fixture data is Blocking.
+- **Fixtures stay in test and demo code.** Fixture data lives in `packages/sign-in-test-support/src/test-fixtures/` (for example `m2-approvals-fixture-app.tsx`) and in `packages/switchboard-ui-demo/src/prototype-state.ts`. A production package importing either, or a runtime `if (!data) return fixtures` fallback, is Blocking.
+- **Contract literals are fixed.** A view or schema change must not quietly rename a public protocol literal (AGENTS.md "Boundaries"). `approval-schema.ts` holds the approvals vocabulary; a change there needs the matching producer contract.
+
+## 6. Strict TypeScript and Zod
+
+These come from `.cursor/rules/ts-rules.md` and AGENTS.md "Standards":
+
+- No `any`, no unchecked `as`, no non-null `!`, and no new `oxlint-disable` or `@ts-expect-error` added to pass a check. Prefer `satisfies`.
+- Explicit parameter and return types. Use an interface or props object for more than three parameters. `readonly` for data that does not change.
+- Boundary types come from Zod schemas (`z.infer`, `.pick`, `.omit`, `.extend`). Parse at the boundary with `safeParse` and map a failure to the documented refusal. Never pass unparsed input inward.
+- Use discriminated unions for outcomes. The result style `{ kind: ... }` is the house idiom; for example, `AtomicRunOutcome` and the `StartNodeSignInHostResult` union in `sign-in-node-host.ts`.
+- `zod` stays at `4.4.3` (`scripts/check-zod-version.ts`). `provider-zod` imports stay limited to the Better Auth device field declarations (`scripts/provider-zod-boundary.unit.test.ts`).
+- Descriptive file and folder names (no `util.ts` or `helpers.ts`). Keep existing import aliases (`#sign-in-core/...`) and test placement.
+
+## 7. Portal contracts and the Python SDK boundary
+
+- **One source for the Python contracts.** `python/agent-vm-agent-portal-sdk/src/agent_vm_agent_portal_sdk/contracts.py` and `packages/agent-portal-sdk/portable-contract-schema-manifest.json` are generated by `pnpm generate:portal-contracts` from `packages/agent-portal-sdk/src/portable-contracts/` and `scripts/templates/portal-contracts/contracts.py.template`. A hand edit to either generated file is Blocking; `portal-contracts --check-clean` detects drift.
+- **Parity is proven in Python.** A changed portable contract needs `pnpm python:test:host`, which includes `tests/test_contract_parity.py`, and the regenerated artifacts in the same diff.
+- **The workspace shape is fixed.** `python/agent-vm-agent-portal-sdk` is the only package under `python/`. The workspace pulls in every `python/*` member (`pyproject.toml`), so a new directory there is a new package root and needs agreement (monorepo rules). New Python dependencies need maintainer review, and `uv.lock` must change with them (`pnpm python:sync` uses `--locked`).
+- **Python checks.** `pnpm python:fmt:check`, `pnpm python:lint` (ruff), `pnpm python:typecheck` (`ty`, all rules `error`), and `pnpm python:test:host`.
+- **Versions move together.** Publishable npm packages and the Python package share one version (`scripts/check-package-version-sync.sh`). A version bump in one place only fails `package-versions`.
