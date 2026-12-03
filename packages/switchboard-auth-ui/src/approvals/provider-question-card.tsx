@@ -2,7 +2,7 @@ import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/b
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
-import { HelpCircleIcon } from 'lucide-react';
+import { HelpCircleIcon, OctagonXIcon, SendIcon, XIcon } from 'lucide-react';
 import { useId, useState, type ReactElement } from 'react';
 
 import { ApprovalOriginBadges } from './approval-request-badges';
@@ -239,7 +239,8 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 									props.onAbort?.(request.requestId);
 								}}
 							>
-								Abort
+								<OctagonXIcon className="size-3.5" aria-hidden="true" />
+								<span>Abort</span>
 							</Button>
 						) : null}
 						<Button
@@ -252,7 +253,8 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 								props.onDecline(request.requestId);
 							}}
 						>
-							Decline
+							<XIcon className="size-3.5" aria-hidden="true" />
+							<span>Decline</span>
 						</Button>
 						<Button
 							type="button"
@@ -263,7 +265,8 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 								props.onSubmit(request.requestId, answers);
 							}}
 						>
-							Submit answer
+							<SendIcon className="size-3.5" aria-hidden="true" />
+							<span>Submit answer</span>
 						</Button>
 					</div>
 				</div>

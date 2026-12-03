@@ -16,7 +16,7 @@ import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { OtpInput } from '@agent-collaboration/switchboard-ui/ui/otp-input';
 import { Separator } from '@agent-collaboration/switchboard-ui/ui/separator';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
-import { AlertCircleIcon, FingerprintIcon, ShieldCheckIcon } from 'lucide-react';
+import { AlertCircleIcon, FingerprintIcon, KeyRoundIcon, ShieldCheckIcon } from 'lucide-react';
 import { useState, type ReactElement, type ReactNode } from 'react';
 
 import { SetupSteps, type SetupStepItem } from './setup-steps';
@@ -134,7 +134,11 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 				</div>
 				<div className="flex flex-col">
 					<Button type="submit" variant={showPasskey ? 'secondary' : 'default'} disabled={busy}>
-						{props.pendingMethod === 'app' ? <Spinner /> : null}
+						{props.pendingMethod === 'app' ? (
+							<Spinner />
+						) : (
+							<ShieldCheckIcon className="size-4" aria-hidden="true" />
+						)}
 						<span>{props.pendingMethod === 'app' ? 'Confirming…' : 'Confirm app'}</span>
 					</Button>
 				</div>
@@ -174,7 +178,11 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 				</div>
 				<div className="flex flex-col">
 					<Button type="submit" variant="secondary" disabled={busy}>
-						{props.pendingMethod === 'recovery' ? <Spinner /> : null}
+						{props.pendingMethod === 'recovery' ? (
+							<Spinner />
+						) : (
+							<KeyRoundIcon className="size-4" aria-hidden="true" />
+						)}
 						<span>{props.pendingMethod === 'recovery' ? 'Confirming…' : 'Use recovery code'}</span>
 					</Button>
 				</div>

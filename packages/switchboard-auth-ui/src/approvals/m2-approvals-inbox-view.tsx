@@ -1,7 +1,7 @@
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
-import { CheckCircle2Icon, LayersIcon } from 'lucide-react';
+import { CheckCircle2Icon, LayersIcon, RotateCcwIcon } from 'lucide-react';
 import { useMemo, useState, type ReactElement } from 'react';
 
 import { ProviderApprovalCard, UnprovenCallCard } from './approval-cards';
@@ -318,7 +318,8 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 									setWorkspace(ALL_WORKSPACES_VALUE);
 								}}
 							>
-								Clear filters
+								<RotateCcwIcon className="size-3.5" aria-hidden="true" />
+								<span>Clear filters</span>
 							</Button>
 						) : null}
 					</div>

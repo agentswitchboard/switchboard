@@ -7,7 +7,13 @@ import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switch
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import { cn } from 'cn';
-import { AlertCircleIcon, Building2Icon, TerminalIcon, UserIcon } from 'lucide-react';
+import {
+	AlertCircleIcon,
+	Building2Icon,
+	ExternalLinkIcon,
+	TerminalIcon,
+	UserIcon,
+} from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 
 export interface CliContinuationViewProps {
@@ -129,7 +135,8 @@ export function CliContinuationView(props: CliContinuationViewProps): ReactEleme
 					</Button>
 					{props.onOpenInBrowser !== undefined ? (
 						<Button type="button" variant="ghost" onClick={props.onOpenInBrowser}>
-							Open in browser
+							<ExternalLinkIcon className="size-4" aria-hidden="true" />
+							<span>Open in browser</span>
 						</Button>
 					) : null}
 				</form>

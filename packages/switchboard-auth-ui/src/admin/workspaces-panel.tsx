@@ -32,7 +32,14 @@ import {
 	TableRow,
 } from '@agent-collaboration/switchboard-ui/ui/table';
 import { Textarea } from '@agent-collaboration/switchboard-ui/ui/textarea';
-import { AlertCircleIcon, CheckIcon, CopyIcon, PlusIcon, ShieldAlertIcon } from 'lucide-react';
+import {
+	AlertCircleIcon,
+	CheckIcon,
+	CopyIcon,
+	PlusIcon,
+	ShieldAlertIcon,
+	ShieldOffIcon,
+} from 'lucide-react';
 import { useState, type ReactElement, type ReactNode } from 'react';
 
 import { formatShortId } from './format-short-id';
@@ -107,55 +114,25 @@ export interface WorkspacesPanelProps {
 	readonly onCopyWorkspaceId?: (workspaceId: string) => void;
 }
 
-function WorkspaceLoadingRows(): ReactElement {
-	return (
-		<>
-			{[0, 1].map((row) => (
-				<TableRow
-					key={row}
-					{...(row === 0 ? { 'aria-busy': true, 'aria-label': 'Loading workspaces' } : {})}
-				>
-					<TableCell>
-						<Skeleton size="sm" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="md" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="sm" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="badge" />
-					</TableCell>
-				</TableRow>
-			))}
-		</>
-	);
-}
+const WORKSPACE_LOADING_CELLS = ['sm', 'md', 'sm', 'badge'] as const;
+const AUDIT_LOADING_CELLS = ['sm', 'sm', 'sm', 'md', 'sm'] as const;
 
-function AuditLoadingRows(): ReactElement {
+function TableLoadingRows(props: {
+	readonly label: string;
+	readonly cells: readonly ('sm' | 'md' | 'badge')[];
+}): ReactElement {
 	return (
 		<>
 			{[0, 1].map((row) => (
 				<TableRow
 					key={row}
-					{...(row === 0 ? { 'aria-busy': true, 'aria-label': 'Loading change records' } : {})}
+					{...(row === 0 ? { 'aria-busy': true, 'aria-label': props.label } : {})}
 				>
-					<TableCell>
-						<Skeleton size="sm" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="sm" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="sm" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="md" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="sm" />
-					</TableCell>
+					{props.cells.map((size, index) => (
+						<TableCell key={index}>
+							<Skeleton size={size} />
+						</TableCell>
+					))}
 				</TableRow>
 			))}
 		</>
@@ -270,7 +247,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 					</TableHeader>
 					<TableBody>
 						{props.loading === true ? (
-							<WorkspaceLoadingRows />
+							<TableLoadingRows label="Loading workspaces" cells={WORKSPACE_LOADING_CELLS} />
 						) : props.workspaces.length === 0 ? (
 							<TableRow>
 								<TableCell colSpan={4} tone="muted">
@@ -377,7 +354,11 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 									variant="destructive"
 									disabled={props.machineRevoke.revoking === true}
 								>
-									{props.machineRevoke.revoking === true ? <Spinner /> : null}
+									{props.machineRevoke.revoking === true ? (
+										<Spinner />
+									) : (
+										<ShieldOffIcon className="size-4" aria-hidden="true" />
+									)}
 									<span>
 										{props.machineRevoke.revoking === true ? 'Revoking…' : 'Revoke machine'}
 									</span>
@@ -404,7 +385,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 					</TableHeader>
 					<TableBody>
 						{props.loading === true ? (
-							<AuditLoadingRows />
+							<TableLoadingRows label="Loading change records" cells={AUDIT_LOADING_CELLS} />
 						) : props.audit.length === 0 ? (
 							<TableRow>
 								<TableCell colSpan={5} tone="muted">
@@ -543,7 +524,11 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 									</div>
 									<div className="flex flex-1 flex-col">
 										<Button type="submit" disabled={props.creatingWorkspace === true}>
-											{props.creatingWorkspace === true ? <Spinner /> : null}
+											{props.creatingWorkspace === true ? (
+												<Spinner />
+											) : (
+												<PlusIcon className="size-4" aria-hidden="true" />
+											)}
 											<span>Create workspace</span>
 										</Button>
 									</div>

@@ -13,7 +13,14 @@ import {
 	TableHeader,
 	TableRow,
 } from '@agent-collaboration/switchboard-ui/ui/table';
-import { CheckCircle2Icon, CpuIcon, LaptopIcon } from 'lucide-react';
+import {
+	ArrowRightIcon,
+	CheckCircle2Icon,
+	CheckIcon,
+	CpuIcon,
+	LaptopIcon,
+	XIcon,
+} from 'lucide-react';
 import type { ReactElement } from 'react';
 
 export interface MachineLoginWorkspaceChoice {
@@ -222,7 +229,8 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 								disabled={actionsDisabled}
 								onClick={props.onDeny}
 							>
-								Deny
+								<XIcon className="size-4" aria-hidden="true" />
+								<span>Deny</span>
 							</Button>
 						) : null}
 						<Button
@@ -232,7 +240,8 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 							disabled={approveDisabled}
 							onClick={props.onApprove}
 						>
-							{props.approveLabel ?? 'Approve login'}
+							<CheckIcon className="size-4" aria-hidden="true" />
+							<span>{props.approveLabel ?? 'Approve login'}</span>
 						</Button>
 					</div>
 				</div>
@@ -336,7 +345,10 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 							/>
 						</div>
 						<div className="flex">
-							<Button type="submit">Continue</Button>
+							<Button type="submit">
+								<span>Continue</span>
+								<ArrowRightIcon className="size-4" aria-hidden="true" />
+							</Button>
 						</div>
 					</form>
 				</Card>

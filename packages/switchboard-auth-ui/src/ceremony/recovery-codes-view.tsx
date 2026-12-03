@@ -128,7 +128,8 @@ export function RecoveryCodesView(props: RecoveryCodesViewProps): ReactElement {
 
 				<div className="mt-8 flex flex-col">
 					<Button type="button" size={isPhone ? 'xl' : 'lg'} onClick={props.onContinue}>
-						{props.continueLabel ?? "I've saved my recovery codes"}
+						<CheckIcon className="size-4" aria-hidden="true" />
+						<span>{props.continueLabel ?? "I've saved my recovery codes"}</span>
 					</Button>
 				</div>
 			</div>

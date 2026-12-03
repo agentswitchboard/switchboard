@@ -15,7 +15,13 @@ import {
 	TabsTrigger,
 } from '@agent-collaboration/switchboard-ui/ui/tabs';
 import { cn } from 'cn';
-import { CheckIcon, CopyIcon, FingerprintIcon, ShieldCheckIcon } from 'lucide-react';
+import {
+	CheckIcon,
+	CopyIcon,
+	FingerprintIcon,
+	ShieldCheckIcon,
+	SmartphoneIcon,
+} from 'lucide-react';
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 
 import { buildTotpQrDataUri } from '../auth/totp-qr';
@@ -168,7 +174,11 @@ export function FactorSetupView(props: FactorSetupViewProps): ReactElement {
 						props.onVerifyTotp(totpCode);
 					}}
 				>
-					{props.totpPending === true ? <Spinner /> : null}
+					{props.totpPending === true ? (
+						<Spinner />
+					) : (
+						<CheckIcon className="size-4" aria-hidden="true" />
+					)}
 					<span>{props.totpPending === true ? 'Verifying…' : 'Verify and continue'}</span>
 				</Button>
 			</div>
@@ -188,7 +198,11 @@ export function FactorSetupView(props: FactorSetupViewProps): ReactElement {
 						disabled={props.totpStarting === true || props.onStartTotp === undefined}
 						onClick={props.onStartTotp}
 					>
-						{props.totpStarting === true ? <Spinner /> : null}
+						{props.totpStarting === true ? (
+							<Spinner />
+						) : (
+							<SmartphoneIcon className="size-4" aria-hidden="true" />
+						)}
 						<span>
 							{props.totpStarting === true ? 'Starting setup…' : 'Set up authenticator app'}
 						</span>

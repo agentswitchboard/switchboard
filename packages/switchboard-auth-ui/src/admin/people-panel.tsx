@@ -12,7 +12,13 @@ import {
 	TableHeader,
 	TableRow,
 } from '@agent-collaboration/switchboard-ui/ui/table';
-import { UserMinusIcon } from 'lucide-react';
+import {
+	ChevronLeftIcon,
+	ChevronRightIcon,
+	SearchIcon,
+	SendIcon,
+	UserMinusIcon,
+} from 'lucide-react';
 import type { MouseEvent, ReactElement, ReactNode } from 'react';
 
 export interface PersonMemberRow {
@@ -185,7 +191,8 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 														props.onConfirmRemoveMember?.(member.email);
 													}}
 												>
-													Remove
+													<UserMinusIcon className="size-3.5" aria-hidden="true" />
+													<span>Remove</span>
 												</Button>
 												<Button
 													type="button"
@@ -317,7 +324,8 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 							disabled={!props.pagination.canPrevious}
 							onClick={props.pagination.onPrevious}
 						>
-							Previous
+							<ChevronLeftIcon className="size-3.5" aria-hidden="true" />
+							<span>Previous</span>
 						</Button>
 						<span className="text-xs text-muted-foreground">
 							Page {props.pagination.pageNumber}
@@ -329,7 +337,8 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 							disabled={!props.pagination.canNext}
 							onClick={props.pagination.onNext}
 						>
-							Next
+							<span>Next</span>
+							<ChevronRightIcon className="size-3.5" aria-hidden="true" />
 						</Button>
 					</div>
 				) : null}
@@ -444,7 +453,12 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 									</div>
 									<div className="flex">
 										<Button type="submit" variant="secondary" disabled={props.lookup.pending}>
-											Look up
+											{props.lookup.pending ? (
+												<Spinner />
+											) : (
+												<SearchIcon className="size-4" aria-hidden="true" />
+											)}
+											<span>Look up</span>
 										</Button>
 									</div>
 									<div
@@ -502,7 +516,11 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 									</div>
 									<div className="flex">
 										<Button type="submit" disabled={props.invite.sending}>
-											{props.invite.sending ? <Spinner /> : null}
+											{props.invite.sending ? (
+												<Spinner />
+											) : (
+												<SendIcon className="size-4" aria-hidden="true" />
+											)}
 											<span>{props.invite.sending ? 'Sending…' : 'Send invite'}</span>
 										</Button>
 									</div>
