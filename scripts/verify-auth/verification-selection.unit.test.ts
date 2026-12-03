@@ -5,8 +5,8 @@ import { resolveVerificationSelection } from './verification-cli';
 import { decideTestRun, testReportSchema } from './verification-decisions';
 import { selectSecurityTests } from './verification-runner';
 
-// The adopted single-baseline coverage table, independent of the producer lists.
-const journeys = ['passkey-sign-in', 'organizations', 'cli-sign-in', 'agents'];
+// The adopted coverage table, independent of the producer lists.
+const journeys = ['passkey-sign-in', 'organizations', 'cli-sign-in', 'agents', 'machine-login'];
 const controls = [
 	'V5',
 	'F1',
@@ -24,10 +24,16 @@ const controls = [
 	'stale-reply',
 ];
 
-it('defaults the aggregate to the adopted four journeys', (): void => {
+it('defaults the aggregate to the adopted five journeys', (): void => {
 	expect(
 		resolveVerificationSelection({ journey: 'all', flows: undefined, checks: undefined }),
 	).toEqual({ flows: journeys, checks: [] });
+});
+
+it('selects machine login alone without security checks', (): void => {
+	expect(
+		resolveVerificationSelection({ journey: 'machine-login', flows: undefined, checks: undefined }),
+	).toEqual({ flows: ['machine-login'], checks: [] });
 });
 
 it('keeps all journeys for the approved journey-only aggregate and all checks for the security entry', (): void => {
