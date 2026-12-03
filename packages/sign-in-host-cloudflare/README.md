@@ -10,6 +10,8 @@ The Worker serves no WebSocket and has no binding to central's public link. A pe
 
 Use [wrangler.example.jsonc](wrangler.example.jsonc) as the Wrangler 4 deployment template (`staging` and `production` environments, Worker observability logs enabled). Private `wrangler.jsonc` files live in the private ops repo and never in `switchboard-public`; root `.gitignore` blocks accidental local `wrangler.jsonc`, `wrangler.toml`, and `.dev.vars.*` copies while keeping `wrangler.example.jsonc` tracked. All four secrets (`TURNSTILE_SECRET_KEY`, `AUTH_SECRET`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_SECRET`) are declared in `secrets.required` and supplied via `wrangler secret put` (never in plaintext `vars`). The entrypoint is the built `dist/index.js`; its migrations directory points to the core's checked-in generated migrations.
 
+Production keeps `workers_dev` and `preview_urls` off and omits both `stagingVerificationEntry` and `STAGING_VERIFICATION_SECRET`. Worker configuration refuses any supplied staging secret on `getagentswitchboard.com`, `getagentswitchboard.dev` and their subdomains, even when the entry is omitted.
+
 The `SIGN_IN_CONFIGURATION` JSON includes the public Turnstile site key in its `turnstile` object (`kind: 'deployed'` for a private-stack or production hostname). A missing `TURNSTILE_SECRET_KEY` leaves the captcha plugins registered and fails protected starts closed. Local proof uses only Cloudflare's published dummy keys and a loopback siteverify stand-in.
 
 When enabling machine login, set `machineLogin.linkUrlTemplate` in that JSON to central's own `https://<central host>/v1/organizations/{organization_id}/link`. Keep the literal organization placeholder. `GET /.well-known/fleet-login` publishes this configured template as `link_url`.

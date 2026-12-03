@@ -1,13 +1,13 @@
 ---
 name: verify-auth
-description: "Verify Switchboard's passkey, organization, CLI, agent, self-hosted pair and deployed smoke sign-in journeys on Node, workerd and hosted Cloudflare deployments. Use for changes to those flows, switchboard-pair, post-deploy verification, the B2 evidence routes or a guard's sensitivity check."
+description: "Verify Switchboard's passkey, organization, CLI, agent, machine-login, self-hosted pair and deployed smoke sign-in journeys on Node, workerd and hosted Cloudflare deployments. Use for changes to those flows, switchboard-pair, post-deploy verification, the B2 evidence routes or a guard's sensitivity check."
 ---
 
 # Verify Switchboard sign-in
 
 The local harness serves Switchboard over HTTP on Node with SQLite or workerd with D1. It uses controlled identity providers, Turnstile, authenticators and Central. Browser cases use a fresh Playwright Chromium context, and owner CLI cases use private temporary caches.
 
-Run from the repository root with Node 24.7.0, the pnpm version in `package.json`, and a locally available target commit containing the journey. Install the runner with `pnpm install --frozen-lockfile`. The four journey scripts check out the target in a private directory, install its locked dependencies and build it. Browser journeys install the target's pinned Chromium bundle. Agents need no browser.
+Run from the repository root with Node 24.7.0, the pnpm version in `package.json`, and a locally available target commit containing the journey. Install the runner with `pnpm install --frozen-lockfile`. The five journey scripts check out the target in a private directory, install its locked dependencies and build it. Browser journeys install the target's pinned Chromium bundle. Agents need no browser.
 
 The permanent tests start the harness and establish readiness with a usable JWKS, the original native CLI callback or a confirmed session and its stored effects. On a live harness, `GET /api/auth/jwks` must return 200 with a usable key.
 
@@ -21,9 +21,10 @@ The permanent tests start the harness and establish readiness with a usable JWKS
 | B2 organization and revision fence | Statement, key retention or fence behavior changes | `pnpm verify:sign-in organization` or `revision-fence` with a private `--target-file` · [organization statements](references/organization-statements.md), [revision fences](references/revision-fences.md) |
 | Security checks | A guarded path, its test, oracle or driver changes | `scripts/verify-auth/security-checks.ts` · [scope and exact red/restore rule](references/security-checks.md) |
 | Deployed sign-in smoke | After a Cloudflare or hosted sign-in deploy, or when public routes, CSP, assets, error page or JWKS change | `scripts/verify-auth/deployed-smoke.ts` · [deployed smoke](references/deployed-smoke.md) |
-| Staging sign-in | Open until BG staging | [BG staging observations](references/staging.md) |
-| Machine login | Future B3 protected-operation refusal after revocation | Open |
+| Staging sign-in | The live journey stays open until BG staging. Run the local owner-session entry checks when staging issuer, proxy ingress or production-secret guards change | Open (live) · [staging sign-in and local owner-session entry](references/staging.md) |
+| Machine login | Device login, machine refresh rotation, clock skew, fault handling or revocation-refresh refusal changes | `scripts/verify-auth/machine-login.ts` · [machine login](references/machine-login.md) |
+| Machine revocation (B3) | Refusal of protected operations presenting an unexpired machine access token (up to 3600 s) after Central revocation | Open (owned by Central B3) |
 
-`pnpm verify:sign-in --commit <sha>` runs the four local journeys. Each entry accepts `--help`; the four local fixture journeys run individually with `pnpm exec tsx scripts/verify-auth/<journey>.ts --commit <sha>`, `scripts/verify-auth/self-hosted-pair.ts` takes `--config`, `--central-bin` and `--evidence-dir` (see [self-hosted pair](references/self-hosted-pair.md) or `--help`), and read-only post-deploy smoke runs with `pnpm verify:sign-in:deployed --origin <https://...>` (see [deployed smoke](references/deployed-smoke.md)). Each browser case has a named host where it uses the real HTTP harness. Input-only fixture cases use Chromium without a server.
+`pnpm verify:sign-in --commit <sha>` runs the five local journeys. Each entry accepts `--help`; the five local fixture journeys run individually with `pnpm exec tsx scripts/verify-auth/<journey>.ts --commit <sha>`, `scripts/verify-auth/self-hosted-pair.ts` takes `--config`, `--central-bin` and `--evidence-dir` (see [self-hosted pair](references/self-hosted-pair.md) or `--help`), and read-only post-deploy smoke runs with `pnpm verify:sign-in:deployed --origin <https://...>` (see [deployed smoke](references/deployed-smoke.md)). Each browser case has a named host where it uses the real HTTP harness. Input-only fixture cases use Chromium without a server.
 
 Read the private report for the target commit and build, actual test identities and counts, verdict and assertion, applicable restore result, and the post-close snapshot of processes whose arguments identify the run. Inspect the retained logs for failures. Keep credentials, response bodies and screenshots private. Software fixtures cover local behavior. The deployed settings, real provider identity, physical authenticators and hosted limits have separate proof.

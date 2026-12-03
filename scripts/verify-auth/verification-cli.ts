@@ -73,15 +73,15 @@ Success: ${outcome}
 Usage: pnpm exec tsx scripts/verify-auth/${journey === 'all' ? 'verify-auth' : journey}.ts --commit <commit> [--flows <comma-separated>] [--checks <comma-separated>]
 
 Makes a fresh temporary checkout, installs the frozen lockfile, builds, and runs the selected permanent tests on cloudflare and node.
-Passkey, organizations and CLI include delivered real Chrome journeys; agents use CLI/HTTP/Gateway; HTTP and pure assertions remain labelled as such.
+Passkey, organizations, CLI and machine device login include real Chromium cases. Agents use CLI/HTTP/Gateway.
+Machine refresh includes HTTP, real D1/SQLite storage and stateful Hegel tests on both hosts.
 Security checks apply exact qualified edits, require the named assertion red, restore the entire source, rebuild and require green on both hosts.
 Prints commit, actual test names/counts, result/assertion, exact restore and remaining processes with run paths in their argument lists. JSON report survives cleanup. Raw logs are kept privately only on failure.
 Never uses Keychain, never edits the invoking checkout, never pushes, and introduces no timers or sleeps.
 
 Use a commit containing the current test inventory. Public main ${signInVerificationBaseline} is the shared capability baseline.
-The aggregate defaults to all four journeys. Use the security-checks entry for sensitivity checks.
+The aggregate defaults to all five journeys. Use the security-checks entry for sensitivity checks.
 B2 routes: pnpm verify:sign-in organization|revision-fence --target-file <file>.
-Machine login is future coverage, not a passing skipped journey.
 Browser journeys install the target lockfile’s Chromium bundle through Playwright. Agents require no browser.
 Each entry accepts --flows/--checks overrides; 'none' selects no entries of that kind. Missing tests, unknown selection, setup failure, unrelated red or unfinished cleanup exits nonzero.
 No every-receipt ready or artifact-inventory admission. Permanent tests own their real readiness and semantic assertions.

@@ -281,10 +281,7 @@ export function createSignInHttpHandler(
 		try {
 			// Tier-1 staging only. Not offered, or reached under another origin, this path meets the
 			// same 404 as any unoffered route, counted as ordinary traffic.
-			const stagingRequest = isStagingVerificationRequest(
-				new URL(incomingRequest.url),
-				stagingVerification,
-			);
+			const stagingRequest = isStagingVerificationRequest(incomingRequest, stagingVerification);
 			const admission = await admitSignInRequest({
 				request: incomingRequest,
 				platform: configuration.platform,

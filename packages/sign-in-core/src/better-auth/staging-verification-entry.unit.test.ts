@@ -1,10 +1,11 @@
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import {
 	createSignInHttpHandler,
 	type SignInHttpConfiguration,
 } from '#sign-in-core/better-auth/sign-in-http-handler';
+import { respondToStagingVerificationEntry } from '#sign-in-core/better-auth/staging-verification-entry';
 import { signInConfigurationSchema } from '#sign-in-core/contracts/deployment-configuration';
 import {
 	epochMillisecondsSchema,
@@ -46,6 +47,7 @@ function stagingHandler(props: {
 	) => Promise<Response>;
 	readonly storeQueries: () => number;
 	readonly limitedClasses: readonly SignInRequestClass[];
+	readonly provider: SignInHttpConfiguration;
 } {
 	let storeQueries = 0;
 	const limitedClasses: SignInRequestClass[] = [];
@@ -125,6 +127,7 @@ function stagingHandler(props: {
 	return {
 		storeQueries: () => storeQueries,
 		limitedClasses,
+		provider: httpConfiguration,
 		handle: async ({ path, url, ...init }) =>
 			handler(new Request(url ?? (path === undefined ? entryUrl : `${issuer}${path}`), init)),
 	};
@@ -152,6 +155,7 @@ it.each([
 	['the configuration omits the entry', 'omitted', parseStagingVerificationSecret(stagingSecret)],
 	['the host has no staging secret', 'enabled', undefined],
 	['the host secret is absent', 'enabled', parseStagingVerificationSecret(undefined)],
+	['the host secret is empty', 'enabled', parseStagingVerificationSecret('')],
 	['the host secret is under 32 bytes', 'enabled', parseStagingVerificationSecret('a'.repeat(31))],
 	['the host secret is not text', 'enabled', parseStagingVerificationSecret(123)],
 ] as const)(
@@ -192,6 +196,16 @@ it.each([
 		{},
 		{ url: `https://auth.getagentswitchboard.com${stagingVerificationOwnerSessionPath}` },
 	],
+	[
+		'a cached offering did not preserve the configured issuer spelling',
+		{ issuerAfterParse: 'http://LOCALHOST:9000' },
+		{ url: `http://localhost:9000${stagingVerificationOwnerSessionPath}` },
+	],
+	[
+		'Host disagrees with the request URL authority',
+		{},
+		entryRequest({ headers: { host: 'auth.getagentswitchboard.com' } }),
+	],
 ] as const)(
 	'is an ordinary unoffered route when %s, even with both locks configured',
 	async (_case, options, target): Promise<void> => {
@@ -211,6 +225,65 @@ it.each([
 		expect(answer.headers.has('set-cookie')).toBe(false);
 		expect(host.limitedClasses).toEqual(['other']);
 		expect(host.storeQueries()).toBe(0);
+	},
+);
+
+function unexpectedStagingCrypto(): never {
+	throw new Error('Origin refusal must precede crypto');
+}
+
+it.each([
+	['production issuer', 'https://auth.getagentswitchboard.dev', issuer, entryUrl, {}],
+	['noncanonical issuer', 'http://127.1:9000', issuer, entryUrl, {}],
+	['offering for a different staging issuer', 'http://localhost:9000', issuer, entryUrl, {}],
+	[
+		'foreign request origin',
+		issuer,
+		issuer,
+		'http://localhost:9000' + stagingVerificationOwnerSessionPath,
+		{},
+	],
+	['another request path', issuer, issuer, issuer + '/api/other', {}],
+	['request fragment', issuer, issuer, entryUrl + '#', {}],
+	['mismatched Host', issuer, issuer, entryUrl, { host: '127.0.0.1:9001' }],
+] as const)(
+	'refuses %s at the effect boundary even when called with an offered entry',
+	async (_case, configuredIssuer, issuerOrigin, url, headers): Promise<void> => {
+		const fixture = stagingHandler({
+			entry: 'enabled',
+			secret: parseStagingVerificationSecret(stagingSecret),
+			issuerAfterParse: configuredIssuer,
+		});
+		const expectedSecretDigest = vi.fn(async (): Promise<Uint8Array> => new Uint8Array(32));
+		const digest = vi.fn(async (): Promise<ArrayBuffer> => new ArrayBuffer(32));
+		const { provider } = fixture;
+		const answer = await respondToStagingVerificationEntry({
+			request: new Request(url, entryRequest({ headers })),
+			offering: { kind: 'offered', issuerOrigin, expectedSecretDigest },
+			provider: {
+				...provider,
+				platform: {
+					...provider.platform,
+					crypto: {
+						getRandomValues: unexpectedStagingCrypto,
+						subtle: {
+							digest,
+							generateKey: unexpectedStagingCrypto,
+							exportKey: unexpectedStagingCrypto,
+							importKey: unexpectedStagingCrypto,
+							sign: unexpectedStagingCrypto,
+						},
+					},
+				},
+			},
+		});
+
+		expect(answer.status).toBe(404);
+		expect(await answer.json()).toEqual({ error: 'not-found' });
+		expect(answer.headers.has('set-cookie')).toBe(false);
+		expect(digest).not.toHaveBeenCalled();
+		expect(expectedSecretDigest).not.toHaveBeenCalled();
+		expect(fixture.storeQueries()).toBe(0);
 	},
 );
 

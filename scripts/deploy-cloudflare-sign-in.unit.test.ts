@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { expect, it } from 'vitest';
+import { z } from 'zod';
 
 import {
 	buildCloudflareDeployPlan,
@@ -21,6 +22,28 @@ const exampleConfigPath = path.join(
 	fakeRepoRoot,
 	'packages/sign-in-host-cloudflare/wrangler.example.jsonc',
 );
+
+it('keeps the default and production Worker template private and free of staging entry settings', async (): Promise<void> => {
+	const template = new URL(
+		'../packages/sign-in-host-cloudflare/wrangler.example.jsonc',
+		import.meta.url,
+	);
+	const config = await readFile(template, 'utf8');
+	const bindingSection = z.object({
+		workers_dev: z.literal(false),
+		preview_urls: z.literal(false),
+		secrets: z.object({ required: z.array(z.string()) }),
+		vars: z.looseObject({ SIGN_IN_CONFIGURATION: z.string() }),
+	});
+	const parsed = bindingSection
+		.extend({ env: z.object({ production: bindingSection }) })
+		.parse(JSON.parse(resolveExternalWranglerConfig(config, path.dirname(exampleConfigPath))));
+	for (const section of [parsed, parsed.env.production]) {
+		expect(section.secrets.required).not.toContain('STAGING_VERIFICATION_SECRET');
+		expect(section.vars).not.toHaveProperty('STAGING_VERIFICATION_SECRET');
+		expect(section.vars.SIGN_IN_CONFIGURATION).not.toContain('stagingVerificationEntry');
+	}
+});
 
 it('builds a full deploy plan with build, remote migrations, deploy, and smoke origin', (): void => {
 	const plan = buildCloudflareDeployPlan({
