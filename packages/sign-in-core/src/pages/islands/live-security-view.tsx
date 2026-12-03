@@ -4,6 +4,7 @@ import {
 	RecoveryCodesView,
 	SecurityPanel,
 	type PasskeyListItem,
+	type TotpStatus,
 } from '@agent-collaboration/switchboard-auth-ui';
 import { Alert, AlertDescription, toast } from '@agent-collaboration/switchboard-ui';
 import * as React from 'react';
@@ -77,7 +78,7 @@ export function LiveSecurityView(props: {
 	const [passkeyListError, setPasskeyListError] = React.useState<string | null>(null);
 	const [passkeyBusy, setPasskeyBusy] = React.useState(false);
 	const [passkeyError, setPasskeyError] = React.useState<string | null>(null);
-	const [totpState, setTotpState] = React.useState<boolean | undefined>(undefined);
+	const [totpStatus, setTotpStatus] = React.useState<TotpStatus>('loading');
 	const [factorModal, setFactorModal] = React.useState<FactorModalState>({ kind: 'none' });
 	const [factorStatus, setFactorStatus] = React.useState<string | null>(null);
 	const [factorNeedsOwnerReadyFallback, setFactorNeedsOwnerReadyFallback] = React.useState(false);
@@ -145,19 +146,19 @@ export function LiveSecurityView(props: {
 			method: 'GET',
 			credentials: 'same-origin',
 		})
-			.then(async (response): Promise<boolean | undefined> => {
-				if (!response.ok) return undefined;
+			.then(async (response): Promise<TotpStatus> => {
+				if (!response.ok) return 'unavailable';
 				const parsed = sessionTotpStatusSchema.safeParse(
 					await response.json().catch((): null => null),
 				);
-				if (!parsed.success) return undefined;
-				return typeof parsed.data?.user?.twoFactorEnabled === 'boolean'
-					? parsed.data.user.twoFactorEnabled
-					: undefined;
+				if (!parsed.success || typeof parsed.data?.user?.twoFactorEnabled !== 'boolean') {
+					return 'unavailable';
+				}
+				return parsed.data.user.twoFactorEnabled ? 'enrolled' : 'unenrolled';
 			})
-			.catch((): undefined => undefined)
-			.then((enabled): void => {
-				if (active) setTotpState(enabled);
+			.catch((): TotpStatus => 'unavailable')
+			.then((nextStatus): void => {
+				if (active) setTotpStatus(nextStatus);
 			});
 		return (): void => {
 			active = false;
@@ -339,7 +340,7 @@ export function LiveSecurityView(props: {
 				toast.error('Invalid code');
 				return;
 			}
-			setTotpState(true);
+			setTotpStatus('enrolled');
 			toast.success('Authenticator app updated');
 			setFactorModal((current) =>
 				current.kind === 'totp-setup'
@@ -366,7 +367,7 @@ export function LiveSecurityView(props: {
 				setFactorStatus(factorRefusedMessage);
 				return;
 			}
-			setTotpState(false);
+			setTotpStatus('unenrolled');
 			toast.success('Authenticator app removed');
 		} catch {
 			if (mounted.current) setFactorStatus('Authenticator removal is unavailable.');
@@ -478,7 +479,7 @@ export function LiveSecurityView(props: {
 				onRetryPasskeys={(): void => {
 					void reloadPasskeys();
 				}}
-				{...(totpState === undefined ? {} : { totpEnabled: totpState })}
+				totpStatus={totpStatus}
 				stepUpSlot={
 					stepUpShown && verifySecondFactor !== undefined ? (
 						<StepUpConfirmation
@@ -495,10 +496,14 @@ export function LiveSecurityView(props: {
 				onRemovePasskey={(passkey): void => {
 					void handleRemovePasskey(passkey);
 				}}
-				onSetupTotp={(): void => {
-					void handleStartReplacementTotp();
-				}}
-				{...(totpState === true
+				{...(totpStatus === 'enrolled' || totpStatus === 'unenrolled'
+					? {
+							onSetupTotp: (): void => {
+								void handleStartReplacementTotp();
+							},
+						}
+					: {})}
+				{...(totpStatus === 'enrolled'
 					? {
 							onRemoveApp: (): void => {
 								void handleRemoveApp();

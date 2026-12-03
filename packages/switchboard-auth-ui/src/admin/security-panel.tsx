@@ -143,6 +143,8 @@ export function LinkedAccountsSection(props: LinkedAccountsSectionProps): ReactE
 	);
 }
 
+export type TotpStatus = 'loading' | 'enrolled' | 'unenrolled' | 'unavailable';
+
 export interface SecurityPanelProps {
 	readonly isPhone?: boolean;
 	readonly passkeys: readonly PasskeyListItem[];
@@ -151,7 +153,7 @@ export interface SecurityPanelProps {
 	readonly passkeyBusy?: boolean;
 	readonly passkeyErrorMessage?: string | null;
 	readonly onRetryPasskeys?: () => void;
-	readonly totpEnabled?: boolean;
+	readonly totpStatus?: TotpStatus;
 	readonly recoveryCodesRemaining?: number;
 	readonly stepUpSlot?: ReactNode;
 	readonly linkedAccounts?: LinkedAccountsSectionProps;
@@ -169,6 +171,7 @@ export interface SecurityPanelProps {
 
 export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 	const isPhone = props.isPhone === true;
+	const totpStatus: TotpStatus = props.totpStatus ?? 'unenrolled';
 	const passkeyRegionRef = useRef<HTMLDivElement | null>(null);
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [draftName, setDraftName] = useState('');
@@ -406,41 +409,58 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 					<div className="flex flex-col gap-3">
 						<div className="flex items-center justify-between gap-2">
 							<h2 className="text-sm font-semibold text-foreground">Authenticator App</h2>
-							<Badge variant={props.totpEnabled === true ? 'positive' : 'neutral'}>
-								{props.totpEnabled === true ? 'Enabled' : 'Optional'}
-							</Badge>
+							{totpStatus === 'loading' ? (
+								<span role="status" aria-label="Checking authenticator status">
+									<Skeleton size="badge" />
+								</span>
+							) : totpStatus === 'enrolled' ? (
+								<Badge variant="positive">Enabled</Badge>
+							) : totpStatus === 'unavailable' ? (
+								<Badge variant="neutral">Status unavailable</Badge>
+							) : (
+								<Badge variant="neutral">Optional</Badge>
+							)}
 						</div>
 						<p className="text-xs text-muted-foreground">
-							Add a TOTP authenticator app as an additional verification method.
+							{totpStatus === 'unavailable'
+								? 'Authenticator status is temporarily unavailable. Refresh to try again.'
+								: 'Add a TOTP authenticator app as an additional verification method.'}
 						</p>
-						<div className="flex flex-wrap gap-2">
-							{props.totpEnabled === true ? (
-								<>
-									{props.onSetupTotp !== undefined ? (
-										<Button type="button" variant="secondary" size="sm" onClick={props.onSetupTotp}>
-											<SmartphoneIcon className="size-3.5" aria-hidden="true" />
-											<span>Replace app</span>
-										</Button>
-									) : null}
-									{props.onRemoveApp !== undefined ? (
-										<Button
-											type="button"
-											variant="destructive"
-											size="sm"
-											onClick={props.onRemoveApp}
-										>
-											<Trash2Icon className="size-3.5" aria-hidden="true" />
-											<span>Remove</span>
-										</Button>
-									) : null}
-								</>
-							) : props.onSetupTotp !== undefined ? (
-								<Button type="button" variant="secondary" size="sm" onClick={props.onSetupTotp}>
-									<SmartphoneIcon className="size-3.5" aria-hidden="true" />
-									<span>Set up app</span>
-								</Button>
-							) : null}
-						</div>
+						{totpStatus === 'enrolled' || totpStatus === 'unenrolled' ? (
+							<div className="flex flex-wrap gap-2">
+								{totpStatus === 'enrolled' ? (
+									<>
+										{props.onSetupTotp !== undefined ? (
+											<Button
+												type="button"
+												variant="secondary"
+												size="sm"
+												onClick={props.onSetupTotp}
+											>
+												<SmartphoneIcon className="size-3.5" aria-hidden="true" />
+												<span>Replace app</span>
+											</Button>
+										) : null}
+										{props.onRemoveApp !== undefined ? (
+											<Button
+												type="button"
+												variant="destructive"
+												size="sm"
+												onClick={props.onRemoveApp}
+											>
+												<Trash2Icon className="size-3.5" aria-hidden="true" />
+												<span>Remove</span>
+											</Button>
+										) : null}
+									</>
+								) : props.onSetupTotp !== undefined ? (
+									<Button type="button" variant="secondary" size="sm" onClick={props.onSetupTotp}>
+										<SmartphoneIcon className="size-3.5" aria-hidden="true" />
+										<span>Set up app</span>
+									</Button>
+								) : null}
+							</div>
+						) : null}
 					</div>
 				</Card>
 

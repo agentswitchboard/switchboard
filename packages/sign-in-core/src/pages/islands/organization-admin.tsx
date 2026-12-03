@@ -54,6 +54,11 @@ function formatAuditTime(createdAtMillis: number): string {
 	return auditDateFormatter.format(date);
 }
 
+function formatShortId(id: string): string {
+	const trimmed = id.trim();
+	return trimmed.length > 12 ? `…${trimmed.slice(-8)}` : trimmed;
+}
+
 function resolveAuditActor(
 	origin: AuditRecord['origin'],
 	viewerPersonId: string | undefined,
@@ -68,7 +73,7 @@ function resolveAuditActor(
 		return { actor: 'You', actorResolved: true };
 	}
 	return {
-		actor: origin.personId.length > 10 ? `${origin.personId.slice(0, 8)}…` : origin.personId,
+		actor: formatShortId(origin.personId),
 		actorResolved: false,
 	};
 }

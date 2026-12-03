@@ -432,13 +432,14 @@ export function createSwitchboardRegistry(
 					}
 					return true;
 				});
+				const trimmedWorkspaceId = props.workspaceId?.trim();
 				const workspaceLabel =
-					props.workspaceId === undefined
+					trimmedWorkspaceId === undefined
 						? undefined
-						: (callbacks.knownWorkspaces?.find((ws) => ws.id === props.workspaceId)?.name ??
-							(props.workspaceId.length > 12
-								? `${props.workspaceId.slice(0, 8)}…`
-								: props.workspaceId));
+						: (callbacks.knownWorkspaces?.find((ws) => ws.id === trimmedWorkspaceId)?.name ??
+							(trimmedWorkspaceId.length > 12
+								? `…${trimmedWorkspaceId.slice(-8)}`
+								: trimmedWorkspaceId));
 				return (
 					<div className="flex flex-col gap-2">
 						<div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -447,7 +448,9 @@ export function createSwitchboardRegistry(
 								<strong className="text-foreground">
 									{props.filter === 'machine-login' ? 'Machine login' : 'All requests'}
 								</strong>
-								{workspaceLabel === undefined ? '' : ` · workspace ${workspaceLabel}`}
+								{workspaceLabel === undefined ? null : (
+									<span title={trimmedWorkspaceId}>{` · workspace ${workspaceLabel}`}</span>
+								)}
 							</span>
 							<Badge variant={matching.length > 0 ? 'warning' : 'neutral'}>
 								{String(matching.length)} pending

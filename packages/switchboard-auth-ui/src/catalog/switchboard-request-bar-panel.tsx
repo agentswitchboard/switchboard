@@ -231,12 +231,9 @@ export function SwitchboardRequestBarPanel({
 		(
 			payload: Extract<SwitchboardProposalPayload, { readonly proposalKind: 'createWorkspace' }>,
 		): void => {
-			const execute = async (): Promise<void> => {
+			void (async (): Promise<void> => {
 				try {
-					await onCommitCreateWorkspace({
-						name: payload.name,
-						description: payload.description,
-					});
+					await onCommitCreateWorkspace({ name: payload.name, description: payload.description });
 					updateScopedPanel((current) => ({
 						...current,
 						proposalState: reduceProposalState(current.proposalState, { kind: 'settled' }).state,
@@ -255,8 +252,7 @@ export function SwitchboardRequestBarPanel({
 						}).state,
 					}));
 				}
-			};
-			void execute();
+			})();
 		},
 		[dismissStream, onCommitCreateWorkspace, updateScopedPanel],
 	);
@@ -538,11 +534,16 @@ export function SwitchboardRequestBarPanel({
 			: null;
 
 	const activeDraftSpec = proposalState.kind !== 'none' ? activeProposalSpec : null;
+	const activeSpecComposed =
+		(stream.phase === 'ready' || stream.phase === 'clarified') &&
+		displayedSpec !== null &&
+		displayedSpec === stream.spec;
 
 	return (
 		<>
 			<RequestBar
 				activeSpec={displayedSpec}
+				activeSpecComposed={activeSpecComposed}
 				activeDraftSpec={activeDraftSpec}
 				validateSpec={validateSwitchboardSpec}
 				registry={composerRegistry.registry}
