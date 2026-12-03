@@ -763,7 +763,7 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 		rerender(
 			createElement(SecurityPanel, {
 				passkeys: [passkey],
-				totpEnabled: true,
+				totpStatus: 'enrolled',
 				recoveryCodesRemaining: 8,
 				onAddPasskey: vi.fn(),
 				onRemovePasskey,

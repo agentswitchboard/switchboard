@@ -523,6 +523,11 @@ export async function exerciseOrganizationPeople(
 	});
 	await page.navigate(`${harness.issuer}/organization-admin`);
 	await organizationDomReady(page, `!!document.querySelector('[data-sb-view="workspaces"]')`);
+	await page.click('button[aria-label="Toggle navigation"]');
+	await organizationDomReady(
+		page,
+		`!!document.querySelector('[role="dialog"] nav[aria-label="Signed-in navigation"]')`,
+	);
 	expect(
 		await page.evaluate(
 			`document.querySelectorAll('a[href="/people"], a[href*="/organization/people?"]').length`,

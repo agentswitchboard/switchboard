@@ -54,6 +54,7 @@ export interface RequestBarProps {
 	readonly query?: string;
 	readonly onQueryChange?: (nextQuery: string) => void;
 	readonly onSubmitPrompt: (prompt: string) => void;
+	readonly activeSpecComposed?: boolean;
 	readonly streamPhase?: ComposerStreamPhase;
 	readonly streamError?: ComposerStreamError | null;
 	readonly onRetryStream?: () => void;
@@ -92,6 +93,7 @@ export function RequestBar({
 	query,
 	onQueryChange,
 	onSubmitPrompt,
+	activeSpecComposed,
 	streamPhase = 'idle',
 	streamError = null,
 	onRetryStream,
@@ -152,8 +154,11 @@ export function RequestBar({
 	const isStreaming = streamPhase === 'streaming';
 	const hasActiveComposed =
 		activeSpecValidation?.kind === 'valid' || activeDraftValidation?.kind === 'valid';
-	const showComposedBadge =
+	const hasSubmittedView =
 		hasActiveComposed && !isStreaming && (!hasText || trimmedPrompt === lastSubmittedPrompt);
+	const isStreamedResult =
+		activeSpecComposed ?? (streamPhase === 'ready' || streamPhase === 'clarified');
+	const showComposedBadge = hasSubmittedView && isStreamedResult;
 
 	return (
 		<div
@@ -214,10 +219,12 @@ export function RequestBar({
 								>
 									<XIcon className="size-3.5" aria-hidden="true" />
 								</Button>
-								<Button type="button" variant="secondary" size="xs" onClick={handleSubmit}>
-									<CornerDownLeftIcon className="size-3" aria-hidden="true" />
-									<span>Ask</span>
-								</Button>
+								{hasSubmittedView ? null : (
+									<Button type="button" variant="secondary" size="xs" onClick={handleSubmit}>
+										<CornerDownLeftIcon className="size-3" aria-hidden="true" />
+										<span>Ask</span>
+									</Button>
+								)}
 							</>
 						) : (
 							<kbd className="hidden h-7 items-center rounded-md border border-border-subtle bg-accent/55 px-2 font-mono text-xs text-faint-foreground sm:inline-flex">

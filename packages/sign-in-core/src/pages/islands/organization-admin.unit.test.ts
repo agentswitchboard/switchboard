@@ -626,9 +626,10 @@ it.each([
 	expect(copy.querySelector('svg')?.classList.contains('lucide-check')).toBe(marked);
 });
 
-it('resolves audit Actor column via real loadViewerPersonId (/api/auth/get-session) to You or truncated mono ID and fails soft on 503/rejection', async () => {
+it('resolves audit Actor column via real loadViewerPersonId (/api/auth/get-session) to You or distinct suffix-truncated mono IDs and fails soft on 503/rejection', async () => {
 	const ownerPersonId = '019a3dce-2000-7000-8000-000000000001';
-	const otherPersonId = '019a3dce-2000-7000-8000-000000000099';
+	const otherPersonIdA = '019a3dce-2000-7000-8000-000000000099';
+	const otherPersonIdB = '019a3dce-2000-7000-8000-0000000000ab';
 	const base = { requestId: 'request-actor', createdAtMillis, targetId: organizationId };
 	const records = [
 		{
@@ -641,7 +642,13 @@ it('resolves audit Actor column via real loadViewerPersonId (/api/auth/get-sessi
 			...base,
 			kind: 'machineRevoked',
 			id: '019a3dce-2000-7000-8000-0000000000e2',
-			origin: { kind: 'person', personId: otherPersonId, permissionChecked: 'machine:revoke' },
+			origin: { kind: 'person', personId: otherPersonIdA, permissionChecked: 'machine:revoke' },
+		},
+		{
+			...base,
+			kind: 'machineRevoked',
+			id: '019a3dce-2000-7000-8000-0000000000e3',
+			origin: { kind: 'person', personId: otherPersonIdB, permissionChecked: 'machine:revoke' },
 		},
 	];
 	const requestedUrls: string[] = [];
@@ -688,8 +695,10 @@ it('resolves audit Actor column via real loadViewerPersonId (/api/auth/get-sessi
 	);
 	expect(actors).toEqual([
 		{ text: 'You', title: `Person ${ownerPersonId} · workspace:create`, isMono: false },
-		{ text: '019a3dce…', title: `Person ${otherPersonId} · machine:revoke`, isMono: true },
+		{ text: '…00000099', title: `Person ${otherPersonIdA} · machine:revoke`, isMono: true },
+		{ text: '…000000ab', title: `Person ${otherPersonIdB} · machine:revoke`, isMono: true },
 	]);
+	expect(actors[1]?.text).not.toBe(actors[2]?.text);
 
 	// Fail-soft checks: HTTP 503 and rejected fetch both resolve to undefined without throwing.
 	const unavailable = await loadViewerPersonId(

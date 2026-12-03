@@ -107,6 +107,7 @@ function buildSanitizedOutboundRequest(
 		method: 'POST',
 		headers: outboundHeaders,
 		body: serializedBody,
+		redirect: 'manual',
 		signal,
 	});
 }
@@ -115,12 +116,14 @@ function buildSanitizedOutboundRequest(
  * Same-origin `POST /api/ui/compose` edge forwarder shared by Cloudflare (Service Binding)
  * and Node hosts (R10 / M10):
  * 1. Authenticates session (`401` with 0 upstream calls if signed out).
- * 2. Enforces rate limit (`429` + `Retry-After` with 0 upstream calls if limited).
- * 3. Strictly validates request JSON via `ComposerProxyRequestSchema` (`400` with 0 upstream calls).
- * 4. Builds a fresh outbound `Request` carrying ONLY `Content-Type: application/json`,
+ * 2. Requires `Content-Type: application/json` (`415` before consuming rate-limit quota).
+ * 3. Enforces rate limit (`429` + `Retry-After` with 0 upstream calls if limited).
+ * 4. Strictly validates request JSON via `ComposerProxyRequestSchema` (`400` with 0 upstream calls).
+ * 5. Builds a fresh outbound `Request` carrying ONLY `Content-Type: application/json`,
  *    `Accept: application/x-ndjson`, and the serialized validated JSON body — ZERO `Cookie`,
  *    ZERO `Authorization`, and ZERO forwarded inbound client headers.
- * 5. Streams the `application/x-ndjson` response back with `Cache-Control: no-store`.
+ * 6. Clamps unexpected upstream statuses (including `3xx` redirects) to flat `502` and
+ *    streams `2xx` `application/x-ndjson` responses back with `Cache-Control: no-store`.
  */
 export async function forwardComposeRequest(
 	options: ForwardComposeRequestOptions,
@@ -136,14 +139,6 @@ export async function forwardComposeRequest(
 		return jsonEdgeError(401, 'unauthenticated', 'Sign in before using the Request Bar composer.');
 	}
 
-	const rateLimit = await options.checkRateLimit(options.request, session);
-	if (!rateLimit.allowed) {
-		const retryAfter = Math.max(1, Math.ceil(rateLimit.retryAfterSeconds));
-		return jsonEdgeError(429, 'rate-limited', 'Too many composer requests. Try again shortly.', {
-			'retry-after': String(retryAfter),
-		});
-	}
-
 	const contentType =
 		options.request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
 	if (contentType !== 'application/json') {
@@ -152,6 +147,14 @@ export async function forwardComposeRequest(
 			'unsupported-media-type',
 			'Composer requests must use Content-Type: application/json.',
 		);
+	}
+
+	const rateLimit = await options.checkRateLimit(options.request, session);
+	if (!rateLimit.allowed) {
+		const retryAfter = Math.max(1, Math.ceil(rateLimit.retryAfterSeconds));
+		return jsonEdgeError(429, 'rate-limited', 'Too many composer requests. Try again shortly.', {
+			'retry-after': String(retryAfter),
+		});
 	}
 
 	let rawBody: unknown;
@@ -198,10 +201,21 @@ export async function forwardComposeRequest(
 		);
 	}
 
-	if (!upstreamResponse.ok) {
+	if (upstreamResponse.status < 200 || upstreamResponse.status >= 300) {
+		if (upstreamResponse.status < 400) {
+			await upstreamResponse.body?.cancel().catch((): undefined => undefined);
+			return jsonEdgeError(
+				502,
+				'upstream-http-error',
+				`Composer upstream returned unexpected HTTP ${String(upstreamResponse.status)}.`,
+			);
+		}
 		const rawUpstreamError: unknown = await upstreamResponse.json().catch((): null => null);
 		const normalized = readNormalizedUpstreamError(rawUpstreamError);
-		const retryAfter = upstreamResponse.headers.get('retry-after');
+		const retryAfter =
+			upstreamResponse.status === 429 || upstreamResponse.status === 503
+				? upstreamResponse.headers.get('retry-after')
+				: null;
 		return jsonEdgeError(
 			upstreamResponse.status,
 			normalized.code,

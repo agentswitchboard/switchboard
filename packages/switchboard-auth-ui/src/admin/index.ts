@@ -16,6 +16,7 @@ export {
 	type LinkedAccountsSectionProps,
 	type PasskeyListItem,
 	type SecurityPanelProps,
+	type TotpStatus,
 } from './security-panel';
 export {
 	WorkspacesPanel,

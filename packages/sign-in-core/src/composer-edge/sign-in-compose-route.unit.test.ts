@@ -135,6 +135,7 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		expect(response.status).toBe(200);
 		expect(response.headers.get('cache-control')).toBe('no-store');
 		expect(captured).toHaveLength(1);
+		expect(captured[0]?.redirect).toBe('manual');
 		expect(captured[0]?.headers.get('cookie')).toBeNull();
 		expect(captured[0]?.headers.get('authorization')).toBeNull();
 		expect(await response.text()).toBe(ndjson);
@@ -269,5 +270,129 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 				typeof parsed === 'object' && parsed !== null ? Object.keys(parsed).sort() : [],
 			).toEqual(['error', 'message']);
 		}
+	});
+
+	it('rejects repeated non-JSON 415 calls without consuming the authenticated user rate-limit quota', async () => {
+		const checkRateLimit = createPerUserComposeRateLimiter({
+			clock: { now: () => 1_000_000 },
+			limit: 2,
+			windowMs: 60_000,
+		});
+		const upstreamFetch = vi.fn(
+			async () =>
+				new Response('{"op":"add","path":"/root","value":"stack"}\n', {
+					status: 200,
+					headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+				}),
+		);
+		const readAccount = async (): Promise<{
+			readonly userId: string;
+			readonly activeOrganization: { readonly organizationId: string };
+		}> => ({
+			userId: 'person-415',
+			activeOrganization: { organizationId: 'org-1' },
+		});
+
+		for (let attempt = 0; attempt < 5; attempt += 1) {
+			const rejected = await respondToUiComposeRequest({
+				request: new Request('https://auth.example.invalid/api/ui/compose', {
+					method: 'POST',
+					headers: { 'content-type': 'text/plain' },
+					body: JSON.stringify(VALID_BODY),
+				}),
+				readAccount,
+				checkRateLimit,
+				composerProxy: { kind: 'service-binding', service: { fetch: upstreamFetch } },
+			});
+			expect(rejected.status).toBe(415);
+			expect(await rejected.json()).toEqual({
+				error: 'unsupported-media-type',
+				message: 'Composer requests must use Content-Type: application/json.',
+			});
+		}
+		expect(upstreamFetch).not.toHaveBeenCalled();
+
+		// Full quota (2 calls) remains available for valid JSON requests.
+		for (let attempt = 0; attempt < 2; attempt += 1) {
+			const ok = await respondToUiComposeRequest({
+				request: new Request('https://auth.example.invalid/api/ui/compose', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify(VALID_BODY),
+				}),
+				readAccount,
+				checkRateLimit,
+				composerProxy: { kind: 'service-binding', service: { fetch: upstreamFetch } },
+			});
+			expect(ok.status).toBe(200);
+		}
+		expect(upstreamFetch).toHaveBeenCalledTimes(2);
+
+		const third = await respondToUiComposeRequest({
+			request: new Request('https://auth.example.invalid/api/ui/compose', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(VALID_BODY),
+			}),
+			readAccount,
+			checkRateLimit,
+			composerProxy: { kind: 'service-binding', service: { fetch: upstreamFetch } },
+		});
+		expect(third.status).toBe(429);
+		expect(upstreamFetch).toHaveBeenCalledTimes(2);
+	});
+
+	it('clamps upstream 3xx redirects from COMPOSER_PROXY to flat 502 upstream-http-error without leaking Location or Retry-After', async () => {
+		const captured: Request[] = [];
+		let bodyCancelled = false;
+		const redirectBody = new ReadableStream<Uint8Array>({
+			cancel(): void {
+				bodyCancelled = true;
+			},
+		});
+		const response = await respondToUiComposeRequest({
+			request: new Request('https://auth.example.invalid/api/ui/compose', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(VALID_BODY),
+			}),
+			readAccount: async () => ({
+				userId: 'person-1',
+				activeOrganization: { organizationId: 'org-1' },
+			}),
+			checkRateLimit: () => ({ allowed: true }),
+			composerProxy: {
+				kind: 'service-binding',
+				service: {
+					fetch: async (outbound) => {
+						captured.push(outbound);
+						return new Response(redirectBody, {
+							status: 302,
+							headers: {
+								location: 'https://redirect.example.invalid/secret',
+								'retry-after': '12',
+							},
+						});
+					},
+				},
+			},
+		});
+
+		expect(captured).toHaveLength(1);
+		expect(captured[0]?.redirect).toBe('manual');
+		expect(bodyCancelled).toBe(true);
+		expect(response.status).toBe(502);
+		expect(response.headers.get('location')).toBeNull();
+		expect(response.headers.get('retry-after')).toBeNull();
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		expect(response.headers.get('content-type')).toContain('application/json');
+		const parsed: unknown = await response.json();
+		expect(parsed).toEqual({
+			error: 'upstream-http-error',
+			message: 'Composer upstream returned unexpected HTTP 302.',
+		});
+		expect(typeof parsed === 'object' && parsed !== null ? Object.keys(parsed).sort() : []).toEqual(
+			['error', 'message'],
+		);
 	});
 });
