@@ -11,7 +11,7 @@ Bind a screenshot of sign-in to the deployed build and observed session. Read th
 
 ## Local staging owner-session entry
 
-For changes to `POST /api/staging-verification/owner-session`, its issuer allowlist, Node Tailscale Serve ingress checks or production-secret refusals, run the permanent local fixture drivers from the repository root after `pnpm install --frozen-lockfile && pnpm build`.
+For changes to `POST /api/staging-verification/owner-session`, its issuer allowlist, Node Tailscale Serve ingress checks or production-secret refusals, run the permanent local fixture suites from the repository root after `pnpm install --frozen-lockfile && pnpm build`.
 
 1. **Real Node TCP listener and trusted Tailscale Serve ingress** (direct HTTP loopback, synthetic Serve HTTPS tailnet headers on default and custom ports, raw duplicate/conflicting headers, unlisted loopback peer forwarding both external and self IP, and zero denied session effects).
 
