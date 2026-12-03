@@ -17,19 +17,24 @@ export function buildLocalComposedSpec(
 					stack: {
 						type: 'SectionStack',
 						props: {
-							badgeLabel: 'Approvals',
-							badgeTone: 'positive',
 							title: `${String(context.pendingApprovalCount)} pending approval${context.pendingApprovalCount === 1 ? '' : 's'} in ${context.organizationName}`,
 							subtitle: 'Review and decide each pending request below.',
 						},
-						children: ['notice'],
+						children: ['summary', 'notice'],
+					},
+					summary: {
+						type: 'ApprovalSummaryList',
+						props: {
+							filter: 'all',
+						},
+						children: [],
 					},
 					notice: {
 						type: 'StatusNotice',
 						props: {
 							tone: 'info',
 							title: 'Showing pending requests',
-							detail: 'Machine logins and agent permission requests update below in real time.',
+							detail: 'Machine logins and pending approval requests update below in real time.',
 						},
 						children: [],
 					},
@@ -42,20 +47,21 @@ export function buildLocalComposedSpec(
 					stack: {
 						type: 'SectionStack',
 						props: {
-							badgeLabel: 'Draft',
-							badgeTone: 'composer',
 							title: `Create workspace in ${context.organizationName}`,
 							subtitle: 'Edit any field before creating.',
 						},
 						children: ['proposal'],
 					},
 					proposal: {
-						type: 'EditableWorkspaceProposal',
+						type: 'EditableProposalCard',
 						props: {
-							proposalId: 'prop-create-workspace',
-							organizationName: context.organizationName,
-							initialName: 'staging-mac',
-							initialDescription: 'Dedicated workspace for Mac Studio autonomous runs',
+							mode: 'propose',
+							payload: {
+								proposalKind: 'createWorkspace',
+								name: 'staging-mac',
+								description: 'Dedicated workspace for Mac Studio autonomous runs',
+							},
+							advisoryTitle: `Create workspace in ${context.organizationName}`,
 							confirmLabel: 'Create workspace',
 						},
 						children: [],
@@ -69,9 +75,7 @@ export function buildLocalComposedSpec(
 					stack: {
 						type: 'SectionStack',
 						props: {
-							badgeLabel: 'Machines',
-							badgeTone: 'accent',
-							title: 'What would you like to do with your machines?',
+							title: 'What would you like to do with your Switchboard account?',
 						},
 						children: ['choices'],
 					},
@@ -80,9 +84,18 @@ export function buildLocalComposedSpec(
 						props: {
 							question: 'Choose an action:',
 							choices: [
-								{ id: 'enroll', label: 'Enroll a new Mac', tone: 'secondary' },
-								{ id: 'topology', label: 'View machine map', tone: 'secondary' },
-								{ id: 'revoke', label: 'Revoke mac-studio-01', tone: 'destructive' },
+								{
+									label: 'Review pending approvals',
+									refinedPrompt: 'Show pending approvals',
+								},
+								{
+									label: 'Create a workspace',
+									refinedPrompt: 'Create a new workspace',
+								},
+								{
+									label: 'Open security settings',
+									refinedPrompt: 'Open security settings',
+								},
 							],
 						},
 						children: [],

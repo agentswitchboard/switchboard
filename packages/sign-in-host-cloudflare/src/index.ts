@@ -6,11 +6,15 @@ import {
 	createSignInManagementBinding,
 	readSignInJwksResponse,
 	signInUnavailableResponse,
+	type ComposerProxyTarget,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 
 import { workerClientAddressHeaders } from '#sign-in-host-cloudflare/worker-client-address';
+import { resolveWorkerComposeRateLimit } from '#sign-in-host-cloudflare/worker-compose-rate-limit';
 import { signInWorkerConfiguration } from '#sign-in-host-cloudflare/worker-configuration';
+
+export { resolveWorkerComposeRateLimit };
 
 /** Only the named service binding can reach agent management; the public fetch handler exposes no RPC route. */
 export class AgentClientManagement extends WorkerEntrypoint<AuthWorkerEnv> {
@@ -79,6 +83,28 @@ export class SignInJwks extends WorkerEntrypoint<AuthWorkerEnv> {
 	}
 }
 
+function isComposerProxyBinding(
+	value: unknown,
+): value is { readonly fetch: (request: Request) => Promise<Response> } {
+	return (
+		typeof value === 'object' &&
+		value !== null &&
+		'fetch' in value &&
+		typeof value.fetch === 'function'
+	);
+}
+
+function optionalComposerProxyTarget(bindings: AuthWorkerEnv): ComposerProxyTarget | undefined {
+	const candidate: unknown = Reflect.get(bindings, 'COMPOSER_PROXY');
+	if (!isComposerProxyBinding(candidate)) return undefined;
+	return {
+		kind: 'service-binding',
+		service: {
+			fetch: (request: Request): Promise<Response> => candidate.fetch(request),
+		},
+	};
+}
+
 export default {
 	async fetch(
 		request: Request,
@@ -86,10 +112,14 @@ export default {
 		context: Pick<ExecutionContext, 'waitUntil'>,
 	): Promise<Response> {
 		try {
+			const composerProxy = optionalComposerProxyTarget(bindings);
+			const checkComposeRateLimit = resolveWorkerComposeRateLimit(bindings);
 			// Sign-in serves no WebSocket: people and machines dial central's own routes directly.
 			return await createSignInHttpHandler(signInWorkerConfiguration(bindings), {
 				// A committed fence change drains after the response; a lost hint drains on the next Fleet call.
 				deferAfterResponse: (work: Promise<unknown>): void => context.waitUntil(work),
+				composerProxy,
+				checkComposeRateLimit,
 			})(new Request(request, { headers: workerClientAddressHeaders(request.headers) }));
 		} catch {
 			return signInUnavailableResponse();

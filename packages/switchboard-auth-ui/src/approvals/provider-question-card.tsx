@@ -162,10 +162,12 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 							return (
 								<div key={field.fieldId} className="flex flex-col gap-1.5">
 									<div className="flex flex-col gap-0.5">
-										<div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-											<span className="font-mono text-faint-foreground">#{field.fieldId}</span>
-											<label htmlFor={fieldElementId}>{field.label}</label>
-										</div>
+										<label
+											htmlFor={fieldElementId}
+											className="text-xs font-medium text-muted-foreground"
+										>
+											{field.label}
+										</label>
 										{field.description !== undefined ? (
 											<p className="text-xs text-faint-foreground">{field.description}</p>
 										) : null}
@@ -187,10 +189,9 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 						return (
 							<div key={field.fieldId} className="flex flex-col gap-1.5">
 								<div className="flex flex-col gap-0.5">
-									<div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-										<span className="font-mono text-faint-foreground">#{field.fieldId}</span>
-										<span id={labelElementId}>{field.label}</span>
-									</div>
+									<span id={labelElementId} className="text-xs font-medium text-muted-foreground">
+										{field.label}
+									</span>
 									{field.description !== undefined ? (
 										<p className="text-xs text-faint-foreground">{field.description}</p>
 									) : null}
@@ -205,16 +206,16 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 												size="sm"
 												variant={isSelected ? 'positive' : 'secondary'}
 												aria-pressed={isSelected}
+												aria-keyshortcuts={
+													choice.optionNumber === undefined
+														? undefined
+														: String(choice.optionNumber)
+												}
 												disabled={isTerminal}
 												onClick={(): void => {
 													setAnswer(field.fieldId, choice.value);
 												}}
 											>
-												{choice.optionNumber !== undefined ? (
-													<span aria-hidden="true" className="font-mono text-xs opacity-75">
-														#{choice.optionNumber}
-													</span>
-												) : null}
 												<span>{choice.label}</span>
 											</Button>
 										);
@@ -225,8 +226,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 					})}
 				</div>
 
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<span className="font-mono text-xs text-faint-foreground">{request.requestId}</span>
+				<div className="flex flex-wrap items-center justify-end gap-2">
 					<div className="flex flex-wrap items-center gap-2">
 						{props.onAbort !== undefined ? (
 							<Button

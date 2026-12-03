@@ -45,13 +45,22 @@ export interface WorkspaceListItem {
 export interface AuditChangeRow {
 	readonly id: string;
 	readonly when: string;
+	readonly whenIso?: string;
 	readonly actor: string;
 	readonly actorTitle?: string;
+	readonly actorResolved?: boolean;
 	readonly change: string;
 	readonly changeTitle?: string;
 	readonly target: string;
+	readonly targetTitle?: string;
 	/** Optional full canonical line for change-record proofs and tooltips. */
 	readonly fullLine?: string;
+}
+
+function formatAuditChangeLabel(value: string): string {
+	if (value.includes(' ') || value.length === 0) return value;
+	const spaced = value.replace(/([a-z0-9])([A-Z])/gu, '$1 $2').toLowerCase();
+	return `${spaced.slice(0, 1).toUpperCase()}${spaced.slice(1)}`;
 }
 
 export interface MachineRevokeControlProps {
@@ -82,6 +91,10 @@ export interface WorkspacesPanelProps {
 	/** Built-in right Sheet creation handler for live `/organization-admin`. */
 	readonly createSheetOpen?: boolean;
 	readonly onCreateSheetOpenChange?: (open: boolean) => void;
+	readonly workspaceNameValue?: string;
+	readonly onWorkspaceNameChange?: (value: string) => void;
+	readonly workspaceDescriptionValue?: string;
+	readonly onWorkspaceDescriptionChange?: (value: string) => void;
 	readonly creatingWorkspace?: boolean;
 	readonly onCreateWorkspace?: (input: {
 		readonly name: string;
@@ -150,10 +163,20 @@ function AuditLoadingRows(): ReactElement {
 export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 	const [internalCopiedId, setInternalCopiedId] = useState<string | null>(null);
 	const [internalSheetOpen, setInternalSheetOpen] = useState(false);
-	const [workspaceName, setWorkspaceName] = useState('');
-	const [workspaceDescription, setWorkspaceDescription] = useState('');
+	const [internalWorkspaceName, setInternalWorkspaceName] = useState('');
+	const [internalWorkspaceDescription, setInternalWorkspaceDescription] = useState('');
 	const [internalEnrollmentId, setInternalEnrollmentId] = useState('');
 	const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+
+	const workspaceName =
+		props.workspaceNameValue !== undefined ? props.workspaceNameValue : internalWorkspaceName;
+	const setWorkspaceName = props.onWorkspaceNameChange ?? setInternalWorkspaceName;
+	const workspaceDescription =
+		props.workspaceDescriptionValue !== undefined
+			? props.workspaceDescriptionValue
+			: internalWorkspaceDescription;
+	const setWorkspaceDescription =
+		props.onWorkspaceDescriptionChange ?? setInternalWorkspaceDescription;
 
 	const enrollmentId =
 		props.machineRevoke?.value !== undefined ? props.machineRevoke.value : internalEnrollmentId;
@@ -267,11 +290,13 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 											}}
 											className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
 										>
-											<code>{ws.id}</code>
+											<code title={ws.id} className="max-w-28 truncate">
+												{ws.id}
+											</code>
 											{copiedId === ws.id ? (
-												<CheckIcon className="size-3 text-positive" aria-hidden="true" />
+												<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
 											) : (
-												<CopyIcon className="size-3" aria-hidden="true" />
+												<CopyIcon className="size-3 shrink-0" aria-hidden="true" />
 											)}
 										</button>
 									</TableCell>
@@ -394,27 +419,47 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 									data-change-record-line={row.fullLine}
 								>
 									<TableCell tone="faint" mono>
-										<time dateTime={row.when} title={row.when}>
+										<time dateTime={row.whenIso ?? row.when} title={row.whenIso ?? row.when}>
 											{row.when}
 										</time>
 									</TableCell>
-									<TableCell>
-										{row.actorTitle !== undefined ? (
-											<span title={row.actorTitle}>{row.actor}</span>
-										) : (
-											row.actor
-										)}
+									<TableCell mono={row.actorResolved === false}>
+										<span title={row.actorTitle} className="block max-w-36 truncate">
+											{row.actor}
+										</span>
 									</TableCell>
 									<TableCell weight="medium">
 										{row.changeTitle !== undefined ? (
-											<span title={row.changeTitle}>{row.change}</span>
+											<span title={row.changeTitle}>{formatAuditChangeLabel(row.change)}</span>
 										) : (
-											row.change
+											formatAuditChangeLabel(row.change)
 										)}
 									</TableCell>
-									<TableCell tone="muted">{row.target}</TableCell>
+									<TableCell
+										tone="muted"
+										mono={row.targetTitle === undefined || row.targetTitle === row.target}
+									>
+										<span title={row.targetTitle ?? row.target} className="block max-w-36 truncate">
+											{row.target}
+										</span>
+									</TableCell>
 									<TableCell tone="faint" mono>
-										{row.id}
+										<button
+											type="button"
+											aria-label={`Copy change record ID ${row.id}`}
+											title={row.id}
+											onClick={(): void => {
+												handleCopy(row.id);
+											}}
+											className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
+										>
+											<code className="max-w-24 truncate">{row.id}</code>
+											{copiedId === row.id ? (
+												<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
+											) : (
+												<CopyIcon className="size-3 shrink-0" aria-hidden="true" />
+											)}
+										</button>
 									</TableCell>
 								</TableRow>
 							))

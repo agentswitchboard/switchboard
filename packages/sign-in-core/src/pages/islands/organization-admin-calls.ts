@@ -36,6 +36,8 @@ export interface OrganizationAdminPorts extends PersonLinkCallPorts {
 	readonly verifySecondFactor: (factor: SecondFactorCode) => Promise<boolean>;
 	/** Sign-in's passkey confirmation, where the browser offers one; true once it was accepted. */
 	readonly confirmPasskey?: () => Promise<boolean>;
+	/** Optional best-effort read of the current viewer's person ID for audit-row labels. */
+	readonly loadViewerPersonId?: () => Promise<string | undefined>;
 	readonly reload: () => void;
 }
 

@@ -81,18 +81,20 @@ export function CliContinuationView(props: CliContinuationViewProps): ReactEleme
 				)}
 
 				<div className="mt-9 flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
-					<div className="flex items-center justify-between gap-4 px-4 py-3.5">
-						<span className="flex shrink-0 items-center gap-2 text-faint-foreground">
-							<UserIcon className="size-3.5" aria-hidden="true" />
-							<span>Account</span>
-						</span>
-						<span
-							title={props.accountEmail}
-							className="min-w-0 truncate text-right font-mono text-foreground"
-						>
-							{props.accountEmail}
-						</span>
-					</div>
+					{props.accountEmail.trim().length > 0 ? (
+						<div className="flex items-center justify-between gap-4 px-4 py-3.5">
+							<span className="flex shrink-0 items-center gap-2 text-faint-foreground">
+								<UserIcon className="size-3.5" aria-hidden="true" />
+								<span>Account</span>
+							</span>
+							<span
+								title={props.accountEmail}
+								className="min-w-0 truncate text-right font-mono text-foreground"
+							>
+								{props.accountEmail}
+							</span>
+						</div>
+					) : null}
 					<div
 						data-organization-id={props.organizationId ?? undefined}
 						className="flex items-center justify-between gap-4 px-4 py-3.5"

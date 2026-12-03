@@ -50,6 +50,7 @@ import { requestFamily as twoFactorGenerateBackupCodesFamily } from './two-facto
 import { requestFamily as twoFactorRemoveAppFamily } from './two-factor-remove-app';
 import { requestFamily as twoFactorVerifyBackupCodeFamily } from './two-factor-verify-backup-code';
 import { requestFamily as twoFactorVerifyTotpFamily } from './two-factor-verify-totp';
+import { requestFamily as uiComposeFamily } from './ui-compose';
 
 export type {
 	GeneratedRequest,
@@ -110,5 +111,6 @@ export const requestFamilies = [
 	oauth2IntrospectFamily,
 	oauth2TokenFamily,
 	switchboardSignOutFamily,
+	uiComposeFamily,
 	...machineLoginFamilies,
 ] as const;

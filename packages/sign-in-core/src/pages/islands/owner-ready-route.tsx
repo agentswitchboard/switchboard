@@ -11,6 +11,7 @@ import {
 	type StepUpPendingMethod,
 } from '@agent-collaboration/switchboard-auth-ui';
 import { buttonVariants, toast } from '@agent-collaboration/switchboard-ui';
+import { ArrowLeftIcon } from 'lucide-react';
 import * as React from 'react';
 import { z } from 'zod';
 
@@ -385,8 +386,9 @@ export function OwnerReadyRouteView(props: {
 						{fleetBanner}
 						{state.showNavigationLink ? (
 							<div className="flex flex-col">
-								<a href="/me" className={buttonVariants({ variant: 'secondary' })}>
-									Security
+								<a href="/me" className={buttonVariants({ variant: 'ghost' })}>
+									<ArrowLeftIcon className="size-3.5" aria-hidden="true" />
+									<span>Security</span>
 								</a>
 							</div>
 						) : null}

@@ -81,6 +81,7 @@ export function scriptedCentral(props: {
 	readonly factorAccepted?: boolean;
 	readonly verifySecondFactor?: (factor: SecondFactorCode) => Promise<boolean>;
 	readonly confirmPasskey?: () => Promise<boolean>;
+	readonly loadViewerPersonId?: OrganizationAdminPorts['loadViewerPersonId'];
 	/** Central's replies wait for this, so a test can look at the page mid-load. */
 	readonly repliesHeld?: Promise<void>;
 	/** Holds a specific sent call's reply so a test can observe in-flight overlap ordering. */
@@ -166,6 +167,9 @@ export function scriptedCentral(props: {
 			reloads += 1;
 		},
 		...(props.confirmPasskey === undefined ? {} : { confirmPasskey: props.confirmPasskey }),
+		...(props.loadViewerPersonId === undefined
+			? {}
+			: { loadViewerPersonId: props.loadViewerPersonId }),
 	};
 	return {
 		ports,

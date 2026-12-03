@@ -1,5 +1,10 @@
 /** @jsxImportSource react */
-import { ApprovalsHomeView } from '@agent-collaboration/switchboard-auth-ui';
+import {
+	ApprovalsHomeView,
+	type KnownPasskeySummary,
+	type KnownWorkspaceSummary,
+	type PasskeyListItem,
+} from '@agent-collaboration/switchboard-auth-ui';
 import {
 	Alert,
 	AlertDescription,
@@ -15,6 +20,7 @@ import {
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import type { LinkedAccountsPorts } from '#sign-in-core/pages/islands/linked-accounts';
+import { LiveRequestBar } from '#sign-in-core/pages/islands/live-request-bar';
 import {
 	LiveSecurityView,
 	type PasskeyManagementPorts,
@@ -57,6 +63,13 @@ const LIVE_ROUTE_HREFS: Readonly<Partial<Record<SwitchboardDestination, string>>
 export function LiveSwitchboardShell(props: {
 	readonly navigation: SignedInNavigationState;
 	readonly children: React.ReactNode;
+	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
+	readonly knownPasskeys?: readonly KnownPasskeySummary[];
+	readonly onCommitCreateWorkspace?: (input: {
+		readonly name: string;
+		readonly description: string;
+	}) => Promise<void> | void;
+	readonly onCommitRemovePasskey?: (passkey: KnownPasskeySummary) => Promise<void> | void;
 }): React.ReactElement {
 	const { navigation } = props;
 	const [status] = React.useState((): string =>
@@ -147,6 +160,17 @@ export function LiveSwitchboardShell(props: {
 				</div>
 			}
 		>
+			<LiveRequestBar
+				navigation={navigation}
+				{...(props.knownWorkspaces === undefined ? {} : { knownWorkspaces: props.knownWorkspaces })}
+				{...(props.knownPasskeys === undefined ? {} : { knownPasskeys: props.knownPasskeys })}
+				{...(props.onCommitCreateWorkspace === undefined
+					? {}
+					: { onCommitCreateWorkspace: props.onCommitCreateWorkspace })}
+				{...(props.onCommitRemovePasskey === undefined
+					? {}
+					: { onCommitRemovePasskey: props.onCommitRemovePasskey })}
+			/>
 			{props.children}
 		</SwitchboardShell>
 	);
@@ -158,9 +182,49 @@ export function SignedInNavigation(props: {
 	readonly people: React.ReactNode;
 	readonly linkedAccountsPorts: LinkedAccountsPorts;
 }): React.ReactElement {
-	const { navigation } = props;
+	const { navigation, passkeyPorts } = props;
+	const [loadedPasskeys, setLoadedPasskeys] = React.useState<readonly KnownPasskeySummary[]>([]);
+	const [passkeyRefreshVersion, setPasskeyRefreshVersion] = React.useState(0);
+
+	const handlePasskeysChanged = React.useCallback((items: readonly PasskeyListItem[]): void => {
+		setLoadedPasskeys(
+			items.map((item) => ({
+				id: item.id,
+				label: item.name,
+			})),
+		);
+	}, []);
+
+	const handleCommitRemovePasskey = React.useCallback(
+		async (passkey: KnownPasskeySummary): Promise<void> => {
+			const result = await passkeyPorts.remove(passkey.id);
+			if (result !== true) {
+				throw new Error(
+					result === 'step-up-required'
+						? 'Confirm your recent passkey or authenticator factor in Security before removing this passkey.'
+						: 'Passkey removal did not complete. Please retry.',
+				);
+			}
+			// Drop the removed key optimistically and unconditionally trigger LiveSecurityView refresh
+			// BEFORE any follow-up list() call so a transient list() error never leaves a stale key.
+			setLoadedPasskeys((prev) => prev.filter((item) => item.id !== passkey.id));
+			setPasskeyRefreshVersion((version) => version + 1);
+			try {
+				const refreshed = await passkeyPorts.list();
+				setLoadedPasskeys(refreshed.map((item) => ({ id: item.id, label: item.name })));
+			} catch {
+				// LiveSecurityView reloads via passkeyRefreshVersion and surfaces its own error state if list still fails.
+			}
+		},
+		[passkeyPorts],
+	);
+
 	return (
-		<LiveSwitchboardShell navigation={navigation}>
+		<LiveSwitchboardShell
+			navigation={navigation}
+			knownPasskeys={loadedPasskeys}
+			onCommitRemovePasskey={handleCommitRemovePasskey}
+		>
 			{navigation.page === '/approvals' ? (
 				<ApprovalsHomeView
 					organizationName={navigation.activeOrganization.organizationName}
@@ -169,8 +233,10 @@ export function SignedInNavigation(props: {
 				/>
 			) : navigation.page === '/me' ? (
 				<LiveSecurityView
-					passkeyPorts={props.passkeyPorts}
+					passkeyPorts={passkeyPorts}
 					linkedAccountsPorts={props.linkedAccountsPorts}
+					onPasskeysChanged={handlePasskeysChanged}
+					refreshVersion={passkeyRefreshVersion}
 				/>
 			) : (
 				props.people

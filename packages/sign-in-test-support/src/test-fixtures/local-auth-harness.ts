@@ -14,6 +14,7 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import type { SignInDatabase } from '@agent-collaboration/sign-in-core';
 import type {
+	ComposerProxyTarget,
 	SignInHttpConfiguration,
 	MachineLoginConfiguration,
 	createSignInManagementBinding,
@@ -200,6 +201,8 @@ export async function startLocalAuthHarness(
 		 * in-process Node sign-in host. Refused on Cloudflare, whose host runs in workerd.
 		 */
 		readonly nodeCapabilityRecording?: NodeCapabilityRecordingOption;
+		/** Optional stateless composer proxy target wired into `POST /api/ui/compose` on Cloudflare and Node hosts. */
+		readonly composerProxy?: ComposerProxyTarget;
 		/**
 		 * Enables the Tier-1 staging verification entry in the configuration, with the host's
 		 * separate `STAGING_VERIFICATION_SECRET` as this text. A `non-text` value (workerd only) binds
@@ -672,6 +675,7 @@ export async function startLocalAuthHarness(
 				...(options.nodeCapabilityRecording === undefined
 					? {}
 					: { capabilityRecording: options.nodeCapabilityRecording }),
+				...(options.composerProxy === undefined ? {} : { composerProxy: options.composerProxy }),
 				provider: async (request: Request): Promise<Response> => {
 					const response = await outbound.fetch(
 						new WorkerRequest(request.url, {
@@ -803,6 +807,34 @@ export async function startLocalAuthHarness(
 											});
 										},
 									},
+									...(options.composerProxy === undefined
+										? {}
+										: {
+												COMPOSER_PROXY: {
+													type: 'fetcher' as const,
+													handler: async (incoming: WorkerRequest): Promise<WorkerResponse> => {
+														const proxy = options.composerProxy;
+														if (proxy === undefined) {
+															return new WorkerResponse(null, { status: 503 });
+														}
+														const outbound = new Request(incoming.url, {
+															method: incoming.method,
+															headers: Object.fromEntries(incoming.headers),
+															...(['GET', 'HEAD'].includes(incoming.method)
+																? {}
+																: { body: await incoming.arrayBuffer() }),
+														});
+														const response =
+															proxy.kind === 'service-binding'
+																? await proxy.service.fetch(outbound)
+																: await proxy.fetchImpl(outbound);
+														return new WorkerResponse(await response.arrayBuffer(), {
+															status: response.status,
+															headers: Object.fromEntries(response.headers),
+														});
+													},
+												},
+											}),
 									...proofRateLimitBindings,
 									...(typeof options.stagingVerificationSecret === 'object'
 										? {
