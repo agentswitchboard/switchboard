@@ -6,7 +6,9 @@ import {
 	createCentralLinkClient,
 	createMachineLoginDecisionsClient,
 	isLoopbackListenHost,
+	isProductionSignInIssuer,
 	isStagingVerificationLoopbackIssuer,
+	isStagingVerificationTailnetIssuer,
 	parseStagingVerificationSecret,
 	runAuthorizationRevisionBackfill,
 	signInConfigurationSchema,
@@ -37,7 +39,10 @@ import {
 	isPrivateCentralSocketDirectory,
 	pinPasskeyRelyingPartyId,
 } from '#sign-in-host-node/sign-in-startup-guards';
-import { trustedClientAddressSchema } from '#sign-in-host-node/trusted-client-address';
+import {
+	isTailscaleServeClientAddressPolicy,
+	trustedClientAddressSchema,
+} from '#sign-in-host-node/trusted-client-address';
 
 const providerCredentialsSchema = z.strictObject({
 	clientId: z.string().min(1),
@@ -72,20 +77,31 @@ export const nodeSignInSettingsSchema = z
 				path: ['turnstileSecretKey'],
 				message: 'Remove the Turnstile secret when Turnstile is disabled for staging',
 			});
-		// The Node host offers the staging verification entry to this machine only: a loopback
-		// issuer on a loopback bind. A *.workers.dev issuer is a Cloudflare Worker's alone.
+		if (!URL.canParse(settings.configuration.issuer)) return;
+		const issuer = new URL(settings.configuration.issuer);
+		if (isProductionSignInIssuer(issuer) && settings.stagingVerificationSecret !== undefined)
+			context.addIssue({
+				code: 'custom',
+				path: ['stagingVerificationSecret'],
+				message: 'Remove the staging verification secret from the production host',
+			});
 		if (settings.configuration.stagingVerificationEntry?.kind !== 'enabled') return;
-		// The listener speaks plain HTTP, so its issuer is plain http:// too.
-		if (
-			!URL.canParse(settings.configuration.issuer) ||
-			!isStagingVerificationLoopbackIssuer(new URL(settings.configuration.issuer)) ||
-			new URL(settings.configuration.issuer).protocol !== 'http:'
-		)
+		const tailnetIssuer = isStagingVerificationTailnetIssuer(issuer);
+		const directLoopback =
+			issuer.protocol === 'http:' && isStagingVerificationLoopbackIssuer(issuer);
+		if (!directLoopback && !tailnetIssuer)
 			context.addIssue({
 				code: 'custom',
 				path: ['configuration', 'stagingVerificationEntry'],
 				message:
-					'The Node host offers the staging verification entry on an http:// loopback issuer only',
+					'The Node staging verification entry requires direct HTTP loopback or HTTPS Tailscale Serve',
+			});
+		if (tailnetIssuer && !isTailscaleServeClientAddressPolicy(settings.clientAddress))
+			context.addIssue({
+				code: 'custom',
+				path: ['clientAddress'],
+				message:
+					'The tailnet staging verification entry requires a trusted loopback X-Forwarded-For proxy',
 			});
 		if (!isLoopbackListenHost(settings.hostname))
 			context.addIssue({

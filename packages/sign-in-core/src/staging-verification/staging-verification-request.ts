@@ -37,8 +37,7 @@ export function stagingVerificationOffering(props: {
 	const { configuration, secret } = props;
 	if (
 		configuration.stagingVerificationEntry?.kind !== 'enabled' ||
-		!URL.canParse(configuration.issuer) ||
-		!isStagingVerificationIssuer(new URL(configuration.issuer)) ||
+		!isStagingVerificationIssuer(configuration.issuer) ||
 		secret?.kind !== 'configured' ||
 		secret.secret === props.authSecret
 	)
@@ -46,7 +45,7 @@ export function stagingVerificationOffering(props: {
 	let digest: Promise<Uint8Array> | undefined;
 	return {
 		kind: 'offered',
-		issuerOrigin: new URL(configuration.issuer).origin,
+		issuerOrigin: configuration.issuer,
 		expectedSecretDigest: (): Promise<Uint8Array> => {
 			digest ??= sha256(props.crypto, secret.secret);
 			return digest;
@@ -60,14 +59,18 @@ export function stagingVerificationOffering(props: {
  * domain bound to the same Worker) is not, and meets the generic 404 like any unoffered route.
  */
 export function isStagingVerificationRequest(
-	requestUrl: URL,
+	request: Request,
 	offering: StagingVerificationOffering,
 ): offering is Extract<StagingVerificationOffering, { kind: 'offered' }> {
+	const requestUrl = new URL(request.url);
+	const host = request.headers.get('host');
 	return (
 		offering.kind === 'offered' &&
 		requestUrl.pathname === stagingVerificationOwnerSessionPath &&
 		requestUrl.origin === offering.issuerOrigin &&
-		isStagingVerificationIssuer(requestUrl)
+		isStagingVerificationIssuer(requestUrl.origin) &&
+		!requestUrl.href.includes('#') &&
+		(host === null || host === requestUrl.host)
 	);
 }
 

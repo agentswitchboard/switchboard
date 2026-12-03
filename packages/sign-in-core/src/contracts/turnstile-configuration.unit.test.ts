@@ -202,13 +202,12 @@ test('Turnstile off accepts ws for a loopback issuer', () => {
 	).toBe(true);
 });
 
-test('the staging verification entry is still refused on tailnet issuers', () => {
-	const result = signInConfigurationSchema.safeParse({
+test('D17 allows a canonical tailnet issuer to enable both staging settings', () => {
+	const parsed = signInConfigurationSchema.parse({
 		...turnstileOff,
 		issuer: 'https://m.t.ts.net',
 		stagingVerificationEntry: { kind: 'enabled' },
 	});
-	expect(result.error?.issues).toEqual([
-		expect.objectContaining({ path: ['stagingVerificationEntry'] }),
-	]);
+	expect(parsed.turnstile).toEqual({ kind: 'disabled-for-staging' });
+	expect(parsed.stagingVerificationEntry).toEqual({ kind: 'enabled' });
 });

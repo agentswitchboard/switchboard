@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 
 import {
+	isLoopbackListenHost,
+	isStagingVerificationTailnetIssuer,
 	matchPersonLinkTokenPath,
 	personLinkMintBodyLimitBytes,
 	privateResponseHeaders,
@@ -12,7 +14,10 @@ import { getIPFromHeader } from '@better-auth/core/utils/ip';
 
 import type { NodeSignInLogging } from '#sign-in-host-node/sign-in-logging';
 import {
+	isLoopbackSocketAddress,
+	isTailscaleServeClientAddressPolicy,
 	readTrustedClientAddress,
+	type ClientAddressResult,
 	type TrustedClientAddress,
 } from '#sign-in-host-node/trusted-client-address';
 
@@ -34,6 +39,7 @@ interface ReceivedRequestHead {
 interface ReceiveRequestProps {
 	readonly request: IncomingMessage;
 	readonly issuer: string;
+	readonly listenHost: string;
 	readonly clientAddress: TrustedClientAddress;
 }
 
@@ -190,21 +196,26 @@ function refuseUnreadRequest(props: {
 }
 
 function receiveRequestHead(props: ReceiveRequestProps): ReceivedRequestHead | null {
-	const pathname = props.request.url ?? '/';
-	if (!pathname.startsWith('/') || pathname.startsWith('//')) return null;
+	const target = props.request.url ?? '/';
+	if (!target.startsWith('/') || target.startsWith('//')) return null;
+	const issuerUrl = new URL(target, props.issuer);
+	const stagingVerificationRequest = issuerUrl.pathname === stagingVerificationOwnerSessionPath;
+	const configuredIssuer = stagingVerificationRequest ? new URL(props.issuer) : undefined;
+	const tailnetIssuer =
+		configuredIssuer !== undefined && isStagingVerificationTailnetIssuer(configuredIssuer)
+			? configuredIssuer
+			: undefined;
 	const address = readTrustedClientAddress({
 		peerAddress: props.request.socket.remoteAddress,
 		headers: props.request.headers,
 		policy: props.clientAddress,
 	});
-	if (address.kind === 'unavailable') return null;
+	if (address.kind === 'unavailable' && tailnetIssuer === undefined) return null;
 	const headers = new Headers();
 	for (const [name, value] of Object.entries(props.request.headers)) {
 		if (value === undefined || name === trustedSignInClientAddressHeader) continue;
 		for (const item of typeof value === 'string' ? [value] : value) headers.append(name, item);
 	}
-	const issuerUrl = new URL(pathname, props.issuer);
-	const stagingVerificationRequest = issuerUrl.pathname === stagingVerificationOwnerSessionPath;
 	// Node keeps only the first of a repeated Authorization or Content-Type. On the staging
 	// verification entry every line goes on, comma-joined as a Worker sees them, so the shared
 	// decision refuses the ambiguity itself; a host that does not offer it still answers 404.
@@ -215,13 +226,19 @@ function receiveRequestHead(props: ReceiveRequestProps): ReceivedRequestHead | n
 			headers.delete(name);
 			for (const line of lines) headers.append(name, line);
 		}
-	const normalizedAddress = getIPFromHeader(address.address, {
-		ipv6Subnet: signInClientIpv6SubnetBits,
-	});
+	const normalizedAddress =
+		address.kind === 'available'
+			? getIPFromHeader(address.address, { ipv6Subnet: signInClientIpv6SubnetBits })
+			: null;
 	if (normalizedAddress !== null) headers.set(trustedSignInClientAddressHeader, normalizedAddress);
+	const stagingOrigin = !stagingVerificationRequest
+		? null
+		: tailnetIssuer === undefined
+			? directLoopbackOrigin(props.request)
+			: tailscaleServeOrigin(props, tailnetIssuer, address);
 	return {
 		url: stagingVerificationRequest
-			? directLoopbackRequestUrl(props.request, issuerUrl)
+			? stagingVerificationRequestUrl(stagingOrigin, issuerUrl, target)
 			: issuerUrl,
 		method: props.request.method ?? 'GET',
 		headers,
@@ -234,7 +251,6 @@ function receiveRequestHead(props: ReceiveRequestProps): ReceivedRequestHead | n
  * generic 404, exactly as a host that does not offer the entry does.
  */
 const untrustedIngressOrigin = 'https://untrusted-ingress.invalid';
-const loopbackSocketAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 /** The characters a `Host` value of a name or address with a port may hold: nothing else parses. */
 const plainHostPattern = /^[a-z0-9.-]+(?::\d{1,5})?$|^\[[0-9a-f:.]+\](?::\d{1,5})?$/iu;
 
@@ -249,24 +265,23 @@ function isProxyHeader(name: string): boolean {
 }
 
 /**
- * The URL a staging verification request carries into the shared handler. Only a request that
- * came straight to this listener over loopback (both socket ends loopback, no proxy header, one
- * plain `Host`) keeps an origin of its own, and that origin is the one its `Host` names on this
- * plain-HTTP listener: never promoted to the issuer, so the shared handler's own check that it
- * equals the issuer's origin decides. Every other request gets the untrusted origin. Both URLs
- * take the already-normalized path and query, so a raw target can never choose the authority.
+ * The staging entry takes its origin from the listener's ingress checks. Carry the target's
+ * path and query, including empty delimiters, without letting the target set an authority.
  */
-function directLoopbackRequestUrl(request: IncomingMessage, issuerUrl: URL): URL {
-	const derived = new URL(directLoopbackOrigin(request) ?? untrustedIngressOrigin);
+function stagingVerificationRequestUrl(origin: string | null, issuerUrl: URL, target: string): URL {
+	const derived = new URL(origin ?? untrustedIngressOrigin);
 	derived.pathname = issuerUrl.pathname;
-	derived.search = issuerUrl.search;
+	const [targetBeforeFragment] = target.split('#', 1);
+	derived.search = issuerUrl.search || (targetBeforeFragment?.includes('?') ? '?' : '');
+	derived.hash = issuerUrl.hash || (target.includes('#') ? '#' : '');
 	return derived;
 }
 
+/** Direct HTTP derives its origin from a single Host on a local socket with no proxy headers. */
 function directLoopbackOrigin(request: IncomingMessage): string | null {
 	if (
-		!loopbackSocketAddresses.has(request.socket.localAddress ?? '') ||
-		!loopbackSocketAddresses.has(request.socket.remoteAddress ?? '')
+		!isLoopbackSocketAddress(request.socket.localAddress) ||
+		!isLoopbackSocketAddress(request.socket.remoteAddress)
 	)
 		return null;
 	if (Object.keys(request.headersDistinct).some(isProxyHeader)) return null;
@@ -275,6 +290,42 @@ function directLoopbackOrigin(request: IncomingMessage): string | null {
 	if (hostLines.length !== 1 || host === undefined || !plainHostPattern.test(host)) return null;
 	if (!URL.canParse(`http://${host}`)) return null;
 	return new URL(`http://${host}`).origin;
+}
+
+/** TCP-backed Tailscale Serve supplies these fields after terminating tailnet TLS. */
+function tailscaleServeOrigin(
+	{ request, listenHost, clientAddress }: ReceiveRequestProps,
+	issuer: URL,
+	address: ClientAddressResult,
+): string | null {
+	const peer = request.socket.remoteAddress;
+	if (
+		!isLoopbackListenHost(listenHost) ||
+		!isLoopbackSocketAddress(request.socket.localAddress) ||
+		!isLoopbackSocketAddress(peer) ||
+		!isTailscaleServeClientAddressPolicy(clientAddress) ||
+		!clientAddress.peers.includes(peer) ||
+		address.kind !== 'available'
+	)
+		return null;
+	const distinct = request.headersDistinct;
+	const host = distinct.host?.[0];
+	const proto = distinct['x-forwarded-proto']?.[0];
+	if (
+		distinct.host?.length !== 1 ||
+		host !== issuer.host ||
+		distinct['x-forwarded-host']?.length !== 1 ||
+		distinct['x-forwarded-host'][0] !== host ||
+		distinct['x-forwarded-proto']?.length !== 1 ||
+		proto !== 'https' ||
+		distinct['x-forwarded-for']?.length !== 1 ||
+		distinct['x-forwarded-for'][0] !== address.address ||
+		distinct.forwarded !== undefined ||
+		distinct.via !== undefined ||
+		distinct['x-forwarded-port'] !== undefined
+	)
+		return null;
+	return `${proto}://${host}`;
 }
 
 async function sendResponse(response: Response, outgoing: ServerResponse): Promise<void> {
@@ -316,6 +367,7 @@ export async function startNodeSignInListener(props: {
 					const incoming = await receiveRequest({
 						request,
 						issuer: props.issuer,
+						listenHost: props.hostname,
 						clientAddress: props.clientAddress,
 					});
 					if (incoming.kind === 'refused') {

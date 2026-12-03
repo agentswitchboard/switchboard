@@ -21,7 +21,7 @@ The permanent tests start the harness and establish readiness with a usable JWKS
 | B2 organization and revision fence | Statement, key retention or fence behavior changes | `pnpm verify:sign-in organization` or `revision-fence` with a private `--target-file` · [organization statements](references/organization-statements.md), [revision fences](references/revision-fences.md) |
 | Security checks | A guarded path, its test, oracle or driver changes | `scripts/verify-auth/security-checks.ts` · [scope and exact red/restore rule](references/security-checks.md) |
 | Deployed sign-in smoke | After a Cloudflare or hosted sign-in deploy, or when public routes, CSP, assets, error page or JWKS change | `scripts/verify-auth/deployed-smoke.ts` · [deployed smoke](references/deployed-smoke.md) |
-| Staging sign-in | Open until BG staging | [BG staging observations](references/staging.md) |
+| Staging sign-in | The live journey stays open until BG staging. Run the local owner-session entry checks when staging issuer, proxy ingress or production-secret guards change | Open (live) · [staging sign-in and local owner-session entry](references/staging.md) |
 | Machine login | Device login, machine refresh rotation, clock skew, fault handling or revocation-refresh refusal changes | `scripts/verify-auth/machine-login.ts` · [machine login](references/machine-login.md) |
 | Machine revocation (B3) | Refusal of protected operations presenting an unexpired machine access token (up to 3600 s) after Central revocation | Open (owned by Central B3) |
 
