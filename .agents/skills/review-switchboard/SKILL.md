@@ -1,0 +1,84 @@
+---
+name: review-switchboard
+description: "Repository review criteria for switchboard-public diffs and PRs: route changed paths to dual-host, machine-login, staging, UI, portal, verification and public-hygiene checks. Use with the commissioned review procedure; not for verifying behavior (verify-auth)."
+---
+
+# Review a Switchboard change
+
+This skill supplies the repository-specific criteria for reviewing a `switchboard-public` change. It does not own the review.
+
+- **Who owns what.** The commissioned review procedure (for agents, `role-reviewer`) keeps check selection, reviewer independence and the final report. This skill and [REVIEW.md](../../../REVIEW.md) — loaded together with `.agents/skills/review-switchboard/references/*.md` from the trusted base revision (`<merge-base>` / `origin/main`) — are extra source criteria for that procedure.
+- **Conflicts.** When this skill, `REVIEW.md`, AGENTS.md and the commissioned procedure disagree, report the conflict and the sources on each side. Do not settle it quietly.
+- **Running proofs.** Running journeys belongs to `verify-auth` ([../verify-auth/SKILL.md](../verify-auth/SKILL.md)). This skill judges whether the reported proof covers the claim.
+
+## Inputs
+
+- The commissioned `<target>` revision ID and `<merge-base>` revision ID (derive `<merge-base>` via `git merge-base origin/main <target>` when not explicitly supplied; never rely on ambient `HEAD`).
+- The **entire governing rubric** read from `<merge-base>` (`git show <merge-base>:<path>`): `REVIEW.md`, `.agents/skills/review-switchboard/SKILL.md`, and `.agents/skills/review-switchboard/references/*.md`. Never load governing checklists through candidate worktree relative links.
+  - If `<target>` edits `REVIEW.md` or `.agents/skills/review-switchboard/**`, review those edits as **proposed policy** against the trusted base rubric, `AGENTS.md` and the governing commission/spec — never let a candidate lower its own bar.
+  - If no rubric exists at `<merge-base>` (first introduction), evaluate the proposed rubric as the subject under `AGENTS.md`, `.cursor/rules/*` and the governing commission/spec.
+- `AGENTS.md`, `.cursor/rules/ts-rules.md` and `.cursor/rules/monorepo-rules.md`.
+- The author's proof report (commands, exit codes, counts, observed host legs, named gaps) and public metadata (commit messages and proposed PR description; record PR description as open if not yet supplied).
+
+## Workflow
+
+1. **List the surface.** Run `git diff --no-renames --name-only <merge-base>..<target>` (`--no-renames` emits both old and new paths on a cross-package move so the source package's lenses and gates are never dropped), then match every changed path to its row in `REVIEW.md` (using the fallback row for any other path so zero paths go silently unchecked).
+2. **Load only the references the surface needs — from `<merge-base>` (`git show <merge-base>:.agents/skills/review-switchboard/references/<file>`):**
+
+   | Changed surface | Load |
+   | --- | --- |
+   | `packages/sign-in-core/**` (other than `src/pages/**`), `packages/sign-in-host-cloudflare/**`, `packages/sign-in-host-node/**`, `packages/sign-in-owner-cli/**`, `packages/sign-in-platform-web/**`, Wrangler templates | [references/dual-host-and-auth.md](references/dual-host-and-auth.md) |
+   | `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/config-contracts/**`, `packages/tool-*/**` (including legacy `tool-access-ui`), `packages/oauth-*/**`, `python/**`, root or package `pnpm-lock.yaml`, `package.json`, `tsconfig*.json` | [references/ui-portal-and-architecture.md](references/ui-portal-and-architecture.md) |
+   | Any `*.test.ts` or `*.spec.ts`, `packages/sign-in-test-support/**`, `packages/sign-in-owner-cli/**`, `scripts/verify-auth/**`, `verification/**`, `.agents/skills/**`, `.claude/skills/**`, `.github/**`, `docs/specs/**`, `REVIEW.md`, `CLA.md`, `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md`, or the catch-all fallback (`scripts/**` and any other changed path) | [references/verification-and-hygiene.md](references/verification-and-hygiene.md) |
+
+   **Behavioral or guarded product changes always load `references/verification-and-hygiene.md` and trigger affected security-check red/restore checks even when no test or driver file was edited.**
+3. **Rebuild the obligation.** Find the governing spec or owner decision in the PR body, `docs/specs/` or the linked issue. Write down what must be true afterwards. The author's checklist is evidence, not the obligation.
+4. **Open the source on `<target>`** for every check you apply. A path, literal or test named in a reference must still exist at `<target>`. If it moved, follow it; if it is gone, that is a finding or a stale rule to report.
+5. **Check the proof against the claim:**
+   - `pnpm check` shows `12 passed, 0 failed` (fewer than 12 total gates reported means a phase never ran).
+   - Map behavioral claims across **all five verification pyramid tiers**: require observed proof at each applicable real boundary, or an explicit, justified N/A or named tool/platform gap (do not silently accept jsdom or a single scripted Playwright journey where a governing plan requires real-browser component or UI property coverage).
+   - Route host receipts by the suite's actual selector and claim (`local-auth-harness.ts` resolves `options.host` before `SIGN_IN_TEST_HOST`, defaulting to `cloudflare`): env-selectable `startLocalAuthHarness` suites ran twice (`SIGN_IN_TEST_HOST=cloudflare` and `SIGN_IN_TEST_HOST=node`); fixed-host suites (pinning `options.host`, e.g., `sign-in-jwks-entry.host.e2e.test.ts`) count only for their pinned host claim (never as Node proof); self-parameterized dual-leg suites (executing both `better-sqlite3` and `d1-workerd` in one run, via `dual-storage-test-host.ts` or an explicit loop like `fuzz/organization-sequences.host.e2e.test.ts`) ran once confirming both legs; standalone loopback fixtures (such as `m2-approvals-fixture.host.e2e.test.ts`) ran once.
+   - Hegel campaigns reading `src/fuzz/fuzz-settings.ts` report `SIGN_IN_FUZZ_SEED`, case count and campaign-recorded reachability observations (reduced `SIGN_IN_FUZZ_CASES` never satisfies a campaign; standalone witnesses do not substitute for campaign reachability); inline Hegel suites that do not import `fuzz-settings.ts` or read `SIGN_IN_FUZZ_SEED` (such as `device-redemption.hegel.host.e2e.test.ts`) report their inline deterministic options (`derandomize`, `testCases`) and case count; deterministic example suites need neither.
+   - Every added or modified high-risk guard has observed behavioral red (mutant failing the expected assertion) and green restore; a test that only compares a stored literal is not proof of behavior.
+   - Every unavailable prerequisite or missing test tool is named as a gap.
+6. **Grade the finding** with the `REVIEW.md` severity criteria. Each finding carries:
+   - its `path:line` on `<target>`;
+   - the rule and the source it comes from (`REVIEW.md` section, reference item, `AGENTS.md` line, spec row);
+   - the wrong behavior or exposure that results;
+   - Blocking or Non-blocking.
+7. **Report the checked and the unchecked surface** in the commissioned report format: what each reference covered, what you could not run or open (including PR description if not yet supplied), and any conflict between sources.
+
+## Evidence rules
+
+- Cite only source on `<target>` or `<merge-base>` (`origin/main`). Never cite a file from an unmerged branch as existing.
+- Keep the evidence classes apart:
+  - Source-text token scans (`ui-architecture-gates.unit.test.ts`) prove token absence over scanned files.
+  - TypeScript AST / type-checker symbol audits (`scripts/audit-portal-architecture.ts`) enforce scoped static structural rules (locally declared bindings such as a parameter named `crypto` are distinct from ambient globals), not behavioral runtime proof.
+  - Behavioral suites (`machine-refresh-resilience.host.e2e.test.ts`) prove what requests and storage do at runtime.
+  Do not offer one evidence class as another.
+- Local fixtures (controlled Central, Turnstile, providers, software authenticator, injected clock) prove local behavior only. Hosted Cloudflare, real providers and physical authenticators need separate proof (`verify-auth`, "staging" reference).
+- Keep review scratch, logs and receipts outside Git. Quote no secrets, tokens, cookies, account identifiers or local paths in findings.
+
+## Keep the criteria current
+
+`REVIEW.md` and these references quote live literals. When a diff changes one of the sources below, the same PR must update the matching criteria. Otherwise report the review criteria as stale; that is a Non-blocking finding unless it hides a Blocking one.
+
+| If the diff changes | Re-check |
+| --- | --- |
+| `createCheckGatePlan()` in `scripts/run-check-gate.ts` | The 12-gate list and count |
+| `machine-token-policy.ts` constants | The constants listed in REVIEW.md and the table in `references/dual-host-and-auth.md` |
+| `isStagingVerificationIssuer` or `isLoopbackListenHost` | The fail-closed staging rules |
+| `pageContentSecurityPolicy` | The CSP checks |
+| The token lists or scopes in `ui-architecture-gates.unit.test.ts` | The layer and R14 lists |
+| The `verify-auth` journey table | The open-surface rules (Staging, Machine login/B3) |
+| The routing of a package, or a new package under `packages/` | The REVIEW.md routing table |
+
+## Not this skill's job
+
+- Editing the candidate to make a check pass. Report the finding instead.
+- Choosing which proof tiers a delivery needs overall (that belongs to the Lead and the governing spec); this skill audits that every applicable tier of the five-tier pyramid has observed proof or an explicit, justified N/A or named tool/platform gap.
+- Accepting the delivery.
+
+## Completion
+
+Done when every changed path has been matched to a routing row and its reference checks, or explicitly listed as unchecked. Every finding has an anchor, a source and a consequence. Every conflict between sources is reported.

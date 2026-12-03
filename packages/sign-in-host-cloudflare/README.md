@@ -8,9 +8,9 @@ The deployment also requires the `CENTRAL` service binding to the private centra
 
 The Worker serves no WebSocket and has no binding to central's public link. A person's browser or owner CLI posts to sign-in's `/api/fleet/organizations/{organization}/ws/web-token` or `/ws/cli-token`, which mints a 60-second person-link token after the organization's Fleet-call guard, and then dials central's own `/v1/organizations/{organization}/ws/web` or `/ws/cli` with it. An enrolled machine dials central's `/v1/organizations/{organization}/link` itself. Private Fleet HTTP calls go through `CENTRAL`.
 
-Use [wrangler.example.jsonc](wrangler.example.jsonc) as the deployment template. Replace its database and configuration placeholders, and supply private secrets through the deployment's existing Worker-secret process. The entrypoint is the built `dist/index.js`; its migrations directory points to the core's checked-in generated migrations.
+Use [wrangler.example.jsonc](wrangler.example.jsonc) as the Wrangler 4 deployment template (`staging` and `production` environments, Worker observability logs enabled). Private `wrangler.jsonc` files live in the private ops repo and never in `switchboard-public`; root `.gitignore` blocks accidental local `wrangler.jsonc`, `wrangler.toml`, and `.dev.vars.*` copies while keeping `wrangler.example.jsonc` tracked. All four secrets (`TURNSTILE_SECRET_KEY`, `AUTH_SECRET`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_SECRET`) are declared in `secrets.required` and supplied via `wrangler secret put` (never in plaintext `vars`). The entrypoint is the built `dist/index.js`; its migrations directory points to the core's checked-in generated migrations.
 
-The `SIGN_IN_CONFIGURATION` JSON includes the public Turnstile site key in its `turnstile` object (`kind: 'deployed'` for a private-stack or production hostname). The `TURNSTILE_SECRET_KEY` binding is declared by name under `secrets.required`; its actual value is supplied by the deployment owner at the private-stack cut. A missing secret leaves the captcha plugins registered and fails protected starts closed. Local proof uses only Cloudflare's published dummy keys and a loopback siteverify stand-in.
+The `SIGN_IN_CONFIGURATION` JSON includes the public Turnstile site key in its `turnstile` object (`kind: 'deployed'` for a private-stack or production hostname). A missing `TURNSTILE_SECRET_KEY` leaves the captcha plugins registered and fails protected starts closed. Local proof uses only Cloudflare's published dummy keys and a loopback siteverify stand-in.
 
 When enabling machine login, set `machineLogin.linkUrlTemplate` in that JSON to central's own `https://<central host>/v1/organizations/{organization_id}/link`. Keep the literal organization placeholder. `GET /.well-known/fleet-login` publishes this configured template as `link_url`.
 
@@ -28,5 +28,16 @@ mise exec node@24.7.0 -- pnpm --filter @agent-collaboration/sign-in-host-cloudfl
 ```
 
 Wrangler owns migration application on D1. The initial migration initializes a fresh database. Generated binding declarations are checked by the package's `types:check` script.
+
+Repeatable deploys run from the monorepo root against a private `wrangler.jsonc` outside this repository, and standalone read-only post-deploy smoke runs against any deployed origin:
+
+```sh
+pnpm exec tsx scripts/deploy-cloudflare-sign-in.ts \
+  --config /private/ops/wrangler.jsonc \
+  --env staging \
+  --smoke-origin https://auth.staging.example.invalid
+
+pnpm verify:sign-in:deployed --origin https://auth.staging.example.invalid
+```
 
 **Undeployed, owner decision pending: authorization-revision backfill.** Right after each deploy of the sign-in Worker, call `backfillAuthorizationRevisions()` once on the `AgentClientManagement` entrypoint through its service binding. It has no HTTP route. It gives organizations and memberships that predate the revision tables their fences, and a second call adds nothing. There is no cron: a fenced write on rows that predate the tables backfills their organization and retries once (see sign-in-core's README).

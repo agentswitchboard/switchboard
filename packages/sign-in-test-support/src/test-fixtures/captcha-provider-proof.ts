@@ -15,6 +15,8 @@ import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { captcha, type CloudflareTurnstileOptions } from 'better-auth/plugins/captcha';
 import { z } from 'zod';
 
+import { turnstileTestSiteKey } from '#sign-in-test-support/test-fixtures/turnstile-test-keys';
+
 const captchaControlFields = {
 	mode: z.enum(['provider', 'native-hook', 'observed-hook', 'configuration']).default('provider'),
 	provider: z.enum(['google', 'unconfigured']).default('google'),
@@ -80,7 +82,7 @@ export async function handleConfiguredCaptchaProviderProof(
 			? signInConfigurationSchema.parse({
 					...host.configuration,
 					issuer: 'https://deployed-sign-in.example.invalid',
-					turnstile: { kind: 'deployed', siteKey: host.configuration.turnstile.siteKey },
+					turnstile: { kind: 'deployed', siteKey: turnstileTestSiteKey },
 				})
 			: host.configuration;
 	const observations: SignInObservation[] = [];

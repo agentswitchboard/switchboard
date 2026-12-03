@@ -57,6 +57,7 @@ import {
 	signInIslandAttribute,
 	signInIslandStateSchema,
 	type SignInIslandState,
+	type SignInTurnstile,
 } from '#sign-in-core/pages/islands/sign-in-island-state';
 import {
 	LiveSwitchboardShell,
@@ -67,7 +68,6 @@ import {
 
 const authClient = createAuthClient({
 	plugins: [twoFactorClient(), passkeyClient()],
-	fetchOptions: { onRequest: attachPasskeySignInTurnstile },
 });
 
 const secondFactorVerificationPaths = {
@@ -218,9 +218,19 @@ const passkeyManagementPorts: PasskeyManagementPorts = {
 	},
 };
 
-async function runPasskeySignIn(continueLocation: string): Promise<SignInErrorState | null> {
+async function runPasskeySignIn(
+	continueLocation: string,
+	turnstileMode: SignInTurnstile['kind'],
+): Promise<SignInErrorState | null> {
 	try {
-		const result = await authClient.signIn.passkey({ autoFill: false });
+		// The SDK applies per-call fetch options only to verification, after the options GET.
+		const signInClient = createAuthClient({
+			plugins: [twoFactorClient(), passkeyClient()],
+			fetchOptions: {
+				onRequest: (context) => attachPasskeySignInTurnstile(context, turnstileMode),
+			},
+		});
+		const result = await signInClient.signIn.passkey({ autoFill: false });
 		if (result.error !== null) {
 			const message = result.error.message ?? 'Passkey sign-in did not complete.';
 			toast.error(message);
@@ -244,7 +254,14 @@ async function runPasskeySignIn(continueLocation: string): Promise<SignInErrorSt
 function SignInPageContent({ state }: { readonly state: SignInIslandState }): ReactElement {
 	switch (state.kind) {
 		case 'sign-in':
-			return <SignInRouteView state={state} onPasskeySignIn={runPasskeySignIn} />;
+			return (
+				<SignInRouteView
+					state={state}
+					onPasskeySignIn={(continueLocation) =>
+						runPasskeySignIn(continueLocation, state.turnstile.kind)
+					}
+				/>
+			);
 		case 'owner-ready':
 			return (
 				<OwnerReadyRouteView

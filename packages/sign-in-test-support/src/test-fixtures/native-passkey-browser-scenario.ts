@@ -40,7 +40,12 @@ import { nativeNetworkResponseSchema } from '#sign-in-test-support/test-fixtures
 import { prepareProofBundles } from '#sign-in-test-support/test-fixtures/proof-bundle-artifacts';
 const execute = promisify(execFile);
 const email = 'owner@example.invalid';
-type PasskeyBrowserRun = 'journey' | 'no-user-verification' | 'cli-login' | 'script-failure';
+type PasskeyBrowserRun =
+	| 'journey'
+	| 'no-user-verification'
+	| 'cli-login'
+	| 'script-failure'
+	| 'turnstile-off';
 
 export const passkeyCliCancellationReason = 'S1 proof cancelled the missing CLI response';
 
@@ -51,6 +56,7 @@ export async function observeNativePasskeyBrowser(
 	scenarioSignal: AbortSignal,
 	cancelCliWait = false,
 ): Promise<void> {
+	const turnstileOff = kind === 'turnstile-off';
 	const root = fileURLToPath(new URL('../../../../', import.meta.url));
 	const sourceRevision = (await execute('git', ['rev-parse', 'HEAD'], { cwd: root })).stdout.trim();
 	const prefix = new Date(controlledSignInClock.now()).toISOString().slice(0, 7);
@@ -155,7 +161,8 @@ export async function observeNativePasskeyBrowser(
 			'setup: auth harness and Node listener startup',
 			() =>
 				startLocalAuthHarness({
-					turnstileSecret: 'published-test',
+					turnstileSecret: turnstileOff ? 'missing' : 'published-test',
+					...(turnstileOff ? { turnstile: { kind: 'disabled-for-staging' } } : {}),
 					host,
 					issuerHostname: 'localhost',
 				}),
@@ -217,9 +224,11 @@ export async function observeNativePasskeyBrowser(
 		});
 		let scriptShouldFail = false;
 		let scriptFailure: Error | null = null;
+		let turnstileScriptRequests = 0;
 		await page.page.route(
 			'https://challenges.cloudflare.com/turnstile/v0/api.js*',
 			async (route) => {
+				turnstileScriptRequests += 1;
 				const tokens = Array.from({ length: 8 }, () =>
 					target.turnstile.issueToken({
 						action: 'passkey_sign_in',
@@ -263,14 +272,21 @@ export async function observeNativePasskeyBrowser(
 		await observeAwait('social session: first sign-in navigation', () =>
 			page.navigate(target.issuer + '/sign-in'),
 		);
-		const captcha = target.turnstile.issueToken({
-			action: 'sign_in_social',
-			hostname: new URL(target.issuer).hostname,
-			verdict: 'accepted',
-		});
+		const socialHeaders = {
+			'content-type': 'application/json',
+			...(turnstileOff
+				? {}
+				: {
+						'x-captcha-response': target.turnstile.issueToken({
+							action: 'sign_in_social',
+							hostname: new URL(target.issuer).hostname,
+							verdict: 'accepted',
+						}),
+					}),
+		};
 		const started = await observeAwait('social session: social-start fetch and JSON', () =>
 			page.evaluate(
-				`fetch('/api/auth/sign-in/social',{method:'POST',headers:{'content-type':'application/json','x-captcha-response':${JSON.stringify(captcha)}},body:JSON.stringify({provider:'google',callbackURL:location.origin+'/owner-ready'})}).then(async response=>({status:response.status,body:await response.json()}))`,
+				`fetch('/api/auth/sign-in/social',{method:'POST',headers:${JSON.stringify(socialHeaders)},body:JSON.stringify({provider:'google',callbackURL:location.origin+'/owner-ready'})}).then(async response=>({status:response.status,body:await response.json()}))`,
 				z.object({ status: z.literal(200), body: z.object({ url: z.url() }) }),
 			),
 		);
@@ -413,7 +429,7 @@ export async function observeNativePasskeyBrowser(
 			await observeAwait('passkey sign-in: navigation', () => page.navigate(url));
 			await observeAwait('passkey sign-in: island and captcha assertion', () =>
 				page.readyWhen(
-					"(()=>{const roots=[...document.querySelectorAll('[data-sign-in-island]')];return roots.some(root=>JSON.parse(root.dataset.islandState).kind==='sign-in')&&!!document.querySelector('[data-sb-frame=\"ceremony-frame\"]')&&!!document.querySelector('[data-sb-view=\"sign-in-card\"]')&&!!document.querySelector('#sign-in-passkey-captcha');})()",
+					`(()=>{const roots=[...document.querySelectorAll('[data-sign-in-island]')];return roots.some(root=>JSON.parse(root.dataset.islandState).kind==='sign-in')&&!!document.querySelector('[data-sb-frame="ceremony-frame"]')&&!!document.querySelector('[data-sb-view="sign-in-card"]')&&(!!document.querySelector('#sign-in-passkey-captcha')===${String(!turnstileOff)});})()`,
 				),
 			);
 			await observeAwait('passkey sign-in: button readiness', () =>
@@ -439,6 +455,45 @@ export async function observeNativePasskeyBrowser(
 				throw new Error('Passkey/social buttons are not aligned at400px');
 		}
 		switch (kind) {
+			case 'turnstile-off': {
+				await signInPage(target.issuer + '/sign-in');
+				const challenge = page.armGetResponse(
+					target.issuer + '/api/auth/passkey/generate-authenticate-options',
+				);
+				const refusal = page.page
+					.locator('[data-sb-view="sign-in-card"]')
+					.getByText('Passkey sign-in failed', { exact: true })
+					.waitFor({ state: 'visible', timeout: 0 })
+					.then((): never => {
+						throw new Error(
+							'Passkey sign-in was refused before reaching owner-ready with Turnstile off',
+						);
+					});
+				const verified = await Promise.race([
+					page.responseTo('/api/auth/passkey/verify-authentication', () =>
+						page.afterNavigation('/owner-ready', () =>
+							page.click('[data-sign-in-island] button', 'Continue with Passkey'),
+						),
+					),
+					refusal,
+				]);
+				const challengeResponse = await challenge;
+				const captchaHeader = await challengeResponse.request().headerValue('x-captcha-response');
+				if (challengeResponse.status() !== 200 || captchaHeader !== null)
+					throw new Error('Passkey challenge did not succeed without a captcha header');
+				if (turnstileScriptRequests !== 0)
+					throw new Error('Passkey sign-in requested a Turnstile script in off mode');
+				if (verified.response.status !== 200)
+					throw new Error('Native virtual passkey sign-in failed with Turnstile off');
+				await passed(activeStep, {
+					challengeStatus: challengeResponse.status(),
+					captchaHeader,
+					turnstileScriptRequests,
+					verificationStatus: verified.response.status,
+					navigatedTo: '/owner-ready',
+				});
+				break;
+			}
 			case 'journey': {
 				await signInPage(target.issuer + '/sign-in');
 				const verified = await page.responseTo('/api/auth/passkey/verify-authentication', () =>
