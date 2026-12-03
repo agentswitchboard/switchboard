@@ -8,7 +8,11 @@ import {
 	type DiscoveredHandlerRoutes,
 	type OuterRouteIdentity,
 } from '#sign-in-test-support/fuzz/handler-route-discovery';
-import { resolveDeclaration } from '#sign-in-test-support/fuzz/route-ast';
+import {
+	isPathname,
+	resolveDeclaration,
+	unwrapExpression,
+} from '#sign-in-test-support/fuzz/route-ast';
 import { staticMethodsForPath } from '#sign-in-test-support/fuzz/static-route-dispatch';
 
 const outerHandlerFiles = [
@@ -17,9 +21,110 @@ const outerHandlerFiles = [
 	'packages/sign-in-core/src/response-release/machine-device-response.ts',
 ] as const;
 
+function stringLiteralValue(
+	expression: ts.Expression,
+	checker: ts.TypeChecker,
+): string | undefined {
+	const current = unwrapExpression(expression);
+	if (ts.isStringLiteral(current) || ts.isNoSubstitutionTemplateLiteral(current))
+		return current.text;
+	if (ts.isIdentifier(current)) {
+		const declaration = resolveDeclaration(current, checker);
+		if (
+			declaration !== undefined &&
+			ts.isVariableDeclaration(declaration) &&
+			declaration.initializer !== undefined
+		) {
+			const initializer = unwrapExpression(declaration.initializer);
+			if (ts.isStringLiteral(initializer) || ts.isNoSubstitutionTemplateLiteral(initializer))
+				return initializer.text;
+		}
+	}
+	return undefined;
+}
+
+function containsRoutePredicateCall(node: ts.Node): boolean {
+	if (
+		ts.isCallExpression(node) &&
+		ts.isIdentifier(node.expression) &&
+		node.expression.text === 'isPublicSignInRoute'
+	)
+		return true;
+	return (
+		ts.forEachChild(node, (child) => (containsRoutePredicateCall(child) ? true : undefined)) ===
+		true
+	);
+}
+
+/**
+ * Literal paths dispatched directly by the outer responder before `isPublicSignInRoute` (for
+ * example `POST /api/ui/compose`, whose method guard is read by `staticMethodsForPath`). Walking
+ * stops at `isPublicSignInRoute` so deployment-gated routes remain excluded.
+ */
+function discoverPrePredicateOuterPaths(): ReadonlySet<string> {
+	const { responder, checker } = discoverOuterResponder();
+	const body = responder.body;
+	const paths = new Set<string>();
+	if (body === undefined || !ts.isBlock(body)) return paths;
+
+	function collectPathGuards(expression: ts.Expression): void {
+		const current = unwrapExpression(expression);
+		if (
+			ts.isBinaryExpression(current) &&
+			current.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+		) {
+			for (const [subject, other] of [
+				[current.left, current.right],
+				[current.right, current.left],
+			] as const) {
+				if (isPathname(subject)) {
+					const literal = stringLiteralValue(other, checker);
+					if (literal !== undefined) paths.add(literal);
+				}
+			}
+			return;
+		}
+		if (
+			ts.isBinaryExpression(current) &&
+			(current.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+				current.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+		) {
+			collectPathGuards(current.left);
+			collectPathGuards(current.right);
+		}
+	}
+
+	function walk(statements: readonly ts.Statement[]): boolean {
+		for (const statement of statements) {
+			if (ts.isBlock(statement)) {
+				if (walk(statement.statements)) return true;
+				continue;
+			}
+			if (ts.isTryStatement(statement)) {
+				if (walk(statement.tryBlock.statements)) return true;
+				continue;
+			}
+			if (containsRoutePredicateCall(statement)) return true;
+			if (ts.isIfStatement(statement)) {
+				collectPathGuards(statement.expression);
+			}
+		}
+		return false;
+	}
+
+	walk(body.statements);
+	return paths;
+}
+
+let cachedPrePredicateOuterPaths: ReadonlySet<string> | undefined;
+function prePredicateOuterPaths(): ReadonlySet<string> {
+	cachedPrePredicateOuterPaths ??= discoverPrePredicateOuterPaths();
+	return cachedPrePredicateOuterPaths;
+}
+
 /** The host route inventory uses the same enabled machine configuration as the request campaign. */
 function isFuzzHostRoute(pathname: string, method: string): boolean {
-	return isPublicSignInRoute(pathname, method, true);
+	return isPublicSignInRoute(pathname, method, true) || prePredicateOuterPaths().has(pathname);
 }
 
 /**

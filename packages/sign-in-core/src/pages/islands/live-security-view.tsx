@@ -37,6 +37,17 @@ const backupCodesReplySchema = z.object({
 	backupCodes: z.array(z.string().min(1)).min(1),
 });
 
+const sessionTotpStatusSchema = z
+	.object({
+		user: z
+			.object({
+				twoFactorEnabled: z.boolean().nullable().optional(),
+			})
+			.nullable()
+			.optional(),
+	})
+	.nullable();
+
 type FactorModalState =
 	| { readonly kind: 'none' }
 	| {
@@ -130,12 +141,30 @@ export function LiveSecurityView(props: {
 				setPasskeyListError('Passkeys are unavailable.');
 			},
 		);
+		void requestFetch('/api/auth/get-session', {
+			method: 'GET',
+			credentials: 'same-origin',
+		})
+			.then(async (response): Promise<boolean | undefined> => {
+				if (!response.ok) return undefined;
+				const parsed = sessionTotpStatusSchema.safeParse(
+					await response.json().catch((): null => null),
+				);
+				if (!parsed.success) return undefined;
+				return typeof parsed.data?.user?.twoFactorEnabled === 'boolean'
+					? parsed.data.user.twoFactorEnabled
+					: undefined;
+			})
+			.catch((): undefined => undefined)
+			.then((enabled): void => {
+				if (active) setTotpState(enabled);
+			});
 		return (): void => {
 			active = false;
 			mounted.current = false;
 			for (const resolve of waiting.splice(0)) resolve(false);
 		};
-	}, [onPasskeysChanged, props.passkeyPorts]);
+	}, [onPasskeysChanged, props.passkeyPorts, requestFetch]);
 
 	const refreshVersion = props.refreshVersion;
 	React.useEffect(() => {
@@ -469,13 +498,13 @@ export function LiveSecurityView(props: {
 				onSetupTotp={(): void => {
 					void handleStartReplacementTotp();
 				}}
-				{...(totpState === false
-					? {}
-					: {
+				{...(totpState === true
+					? {
 							onRemoveApp: (): void => {
 								void handleRemoveApp();
 							},
-						})}
+						}
+					: {})}
 				onRegenerateRecoveryCodes={(): void => {
 					void handleRegenerateCodes();
 				}}

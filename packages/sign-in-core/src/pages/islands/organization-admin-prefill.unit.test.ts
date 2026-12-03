@@ -176,9 +176,9 @@ describe('workspace draft commit & /organization-admin query prefill', () => {
 			});
 		}
 
-		const descInput = document.querySelector('input[id^="proposal-desc-"]');
-		expect(descInput instanceof HTMLInputElement).toBe(true);
-		if (descInput instanceof HTMLInputElement) {
+		const descInput = document.querySelector('textarea[id^="proposal-desc-"]');
+		expect(descInput instanceof HTMLTextAreaElement).toBe(true);
+		if (descInput instanceof HTMLTextAreaElement) {
 			await act(async () => {
 				setControlValue(descInput, 'Production cluster policies');
 				await Promise.resolve();
@@ -233,9 +233,9 @@ describe('workspace draft commit & /organization-admin query prefill', () => {
 				await Promise.resolve();
 			});
 		}
-		const descInput2 = document.querySelector('input[id^="proposal-desc-"]');
-		expect(descInput2 instanceof HTMLInputElement).toBe(true);
-		if (descInput2 instanceof HTMLInputElement) {
+		const descInput2 = document.querySelector('textarea[id^="proposal-desc-"]');
+		expect(descInput2 instanceof HTMLTextAreaElement).toBe(true);
+		if (descInput2 instanceof HTMLTextAreaElement) {
 			await act(async () => {
 				setControlValue(descInput2, 'Dev sandbox');
 				await Promise.resolve();

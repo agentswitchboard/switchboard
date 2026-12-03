@@ -3,6 +3,7 @@ import {
 	decideDeviceLoginSchema,
 	decideMachineTokenSchema,
 	machineTokenResponseSchema,
+	type ComposerProxyTarget,
 	type MachineLoginConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { z } from 'zod';
@@ -23,6 +24,7 @@ export const fuzzMachineLogin: Omit<MachineLoginConfiguration, 'linkUrlTemplate'
 export function createFuzzMachineOptions(): {
 	readonly machineLogin: typeof fuzzMachineLogin;
 	readonly machineDecisions: (request: Request) => Promise<Response>;
+	readonly composerProxy: ComposerProxyTarget;
 	readonly turnstileSecret: 'published-test';
 } {
 	// Each harness owns its synthetic decisions. Every case uses a newly issued enrollment ID.
@@ -30,6 +32,33 @@ export function createFuzzMachineOptions(): {
 		string,
 		{ readonly machineId: string; readonly organizationId: string }
 	>();
+	const composerProxy: ComposerProxyTarget = {
+		kind: 'service-binding',
+		service: {
+			fetch: async (): Promise<Response> =>
+				new Response(
+					`${[
+						JSON.stringify({ op: 'add', path: '/root', value: 'stack' }),
+						JSON.stringify({
+							op: 'add',
+							path: '/elements/stack',
+							value: {
+								type: 'SectionStack',
+								props: { title: 'Pending approvals', subtitle: 'Fuzz composer response.' },
+								children: [],
+							},
+						}),
+					].join('\n')}\n`,
+					{
+						status: 200,
+						headers: {
+							'content-type': 'application/x-ndjson; charset=utf-8',
+							'cache-control': 'no-store',
+						},
+					},
+				),
+		},
+	};
 	async function machineDecisions(request: Request): Promise<Response> {
 		const path = new URL(request.url).pathname;
 		const input: unknown = await request.json();
@@ -60,7 +89,12 @@ export function createFuzzMachineOptions(): {
 			grantExpiresAt: now + 3600,
 		});
 	}
-	return { machineLogin: fuzzMachineLogin, machineDecisions, turnstileSecret: 'published-test' };
+	return {
+		machineLogin: fuzzMachineLogin,
+		machineDecisions,
+		composerProxy,
+		turnstileSecret: 'published-test',
+	};
 }
 
 const verifiedCodeRoutes = new Set([

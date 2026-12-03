@@ -48,6 +48,7 @@ export interface TrustedDestructiveConfirmDialogProps<TTarget extends TrustedDes
 	readonly defaultConsequence: string;
 	readonly confirmActionLabel: string;
 	readonly cancelActionLabel?: string;
+	readonly targetIdLabel?: string;
 	readonly submitting?: boolean;
 	readonly onCancel: () => void;
 	readonly onConfirm: (target: TTarget) => void;
@@ -66,6 +67,7 @@ export function TrustedDestructiveConfirmDialog<TTarget extends TrustedDestructi
 	defaultConsequence,
 	confirmActionLabel,
 	cancelActionLabel = 'Cancel',
+	targetIdLabel = 'Target ID',
 	submitting = false,
 	onCancel,
 	onConfirm,
@@ -98,7 +100,7 @@ export function TrustedDestructiveConfirmDialog<TTarget extends TrustedDestructi
 							<span className="font-semibold text-foreground">{resolution.target.displayName}</span>
 						</div>
 						<div className="flex flex-col gap-0.5">
-							<span className="text-xs font-medium text-muted-foreground">Canonical ID</span>
+							<span className="text-xs font-medium text-muted-foreground">{targetIdLabel}</span>
 							<code className="font-mono text-xs text-foreground">{resolution.target.id}</code>
 						</div>
 					</div>

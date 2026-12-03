@@ -24,6 +24,7 @@ import {
 	workspace,
 	type ScriptedReply,
 } from '#sign-in-core/pages/islands/organization-admin-test-harness';
+import { loadViewerPersonId } from '#sign-in-core/pages/islands/sign-in-pages-island';
 import { personLinkReconnectCloseCode } from '#sign-in-core/person-link/person-link-calls';
 
 useAdminRoot();
@@ -87,6 +88,19 @@ it('lists each change record with its origin, and lists all workspaces with thei
 		`${timestamp} organizationProvisioned ${organizationId} by sign-in`,
 		`${timestamp} workspaceCreated ${firstWorkspaceId} by person-owner (workspace:create)`,
 		`${timestamp} machineAllowanceChanged ${machineId} ${firstWorkspaceId} (active) automatically in Central`,
+	]);
+	const visibleTargets = Array.from(
+		document.querySelectorAll('#change-records tr[data-change-record-row]'),
+		(row) => {
+			const cell = row.querySelectorAll('td')[3];
+			const span = cell?.querySelector('span');
+			return { text: span?.textContent ?? '', title: span?.getAttribute('title') ?? '' };
+		},
+	);
+	expect(visibleTargets).toEqual([
+		{ text: 'research', title: organizationId },
+		{ text: 'alpha', title: firstWorkspaceId },
+		{ text: `${machineId} · alpha (active)`, title: `${machineId} ${firstWorkspaceId} (active)` },
 	]);
 	expect(listed('workspaces')).toEqual([
 		`alpha (active)${firstWorkspaceId}`,
@@ -540,9 +554,24 @@ it('lays each change record out by part, with the readable event and origin as t
 	expect(lines).toEqual([
 		{
 			time: timestamp,
-			labels: [timestamp, 'Person person-owner · machine:revoke', 'Machine revoked'],
+			labels: [
+				timestamp,
+				'Person person-owner · machine:revoke',
+				'Machine revoked',
+				'019a3dce-2000-7000-8000-0000000000c2',
+				'019a3dce-2000-7000-8000-0000000000d4',
+			],
 		},
-		{ time: timestamp, labels: [timestamp, 'Sign-in provisioning', 'Organization provisioned'] },
+		{
+			time: timestamp,
+			labels: [
+				timestamp,
+				'Sign-in provisioning',
+				'Organization provisioned',
+				organizationId,
+				'019a3dce-2000-7000-8000-0000000000d5',
+			],
+		},
 	]);
 	expect(listed('change-records')).toEqual([
 		`${timestamp} machineRevoked 019a3dce-2000-7000-8000-0000000000c2 by person-owner (machine:revoke)`,
@@ -595,4 +624,80 @@ it.each([
 	// Assert
 	expect(written).toEqual([firstOperationId]);
 	expect(copy.querySelector('svg')?.classList.contains('lucide-check')).toBe(marked);
+});
+
+it('resolves audit Actor column via real loadViewerPersonId (/api/auth/get-session) to You or truncated mono ID and fails soft on 503/rejection', async () => {
+	const ownerPersonId = '019a3dce-2000-7000-8000-000000000001';
+	const otherPersonId = '019a3dce-2000-7000-8000-000000000099';
+	const base = { requestId: 'request-actor', createdAtMillis, targetId: organizationId };
+	const records = [
+		{
+			...base,
+			kind: 'workspaceCreated',
+			id: '019a3dce-2000-7000-8000-0000000000e1',
+			origin: { kind: 'person', personId: ownerPersonId, permissionChecked: 'workspace:create' },
+		},
+		{
+			...base,
+			kind: 'machineRevoked',
+			id: '019a3dce-2000-7000-8000-0000000000e2',
+			origin: { kind: 'person', personId: otherPersonId, permissionChecked: 'machine:revoke' },
+		},
+	];
+	const requestedUrls: string[] = [];
+	const sessionFetch: typeof fetch = async (input) => {
+		requestedUrls.push(
+			typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+		);
+		return new Response(
+			JSON.stringify({
+				session: { id: 'sess-1', userId: ownerPersonId },
+				user: { id: ownerPersonId, email: 'owner@example.invalid', name: 'Owner' },
+			}),
+			{ status: 200, headers: { 'content-type': 'application/json' } },
+		);
+	};
+	const central = scriptedCentral({
+		loadViewerPersonId: () => loadViewerPersonId(sessionFetch),
+		reply: (sent): ScriptedReply =>
+			sent.call === 'readOrganizationChangeRecords'
+				? { kind: 'answer', body: { result: 'records', records, next: null } }
+				: overviewDefaultReply(sent),
+	});
+
+	await render(central);
+	await until('viewer person ID resolved', () => {
+		const firstActorCell = document.querySelector(
+			'#change-records tr[data-change-record-row] td:nth-child(2)',
+		);
+		return firstActorCell?.textContent === 'You';
+	});
+
+	expect(requestedUrls).toEqual(['/api/auth/get-session']);
+	const actors = Array.from(
+		document.querySelectorAll('#change-records tr[data-change-record-row]'),
+		(row) => {
+			const cell = row.querySelectorAll('td')[1];
+			const span = cell?.querySelector('span');
+			return {
+				text: span?.textContent ?? '',
+				title: span?.getAttribute('title') ?? '',
+				isMono: cell?.className.includes('font-mono') ?? false,
+			};
+		},
+	);
+	expect(actors).toEqual([
+		{ text: 'You', title: `Person ${ownerPersonId} · workspace:create`, isMono: false },
+		{ text: '019a3dce…', title: `Person ${otherPersonId} · machine:revoke`, isMono: true },
+	]);
+
+	// Fail-soft checks: HTTP 503 and rejected fetch both resolve to undefined without throwing.
+	const unavailable = await loadViewerPersonId(
+		async () => new Response(JSON.stringify({ error: 'unavailable' }), { status: 503 }),
+	);
+	expect(unavailable).toBeUndefined();
+	const rejected = await loadViewerPersonId(async () => {
+		throw new Error('network down');
+	});
+	expect(rejected).toBeUndefined();
 });

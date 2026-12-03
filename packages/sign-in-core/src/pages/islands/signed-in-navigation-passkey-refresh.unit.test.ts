@@ -77,13 +77,13 @@ describe('SignedInNavigation /me passkey refresh after Request Bar removal (F6)'
 			id: 'pk-1',
 			name: 'YubiKey 5C Primary',
 			created: 'Added 2030-01-01',
-			lastUsed: 'Passkey credential',
+			lastUsed: '',
 		};
 		const secondKey: PasskeyListItem = {
 			id: 'pk-2',
 			name: 'MacBook Touch ID',
 			created: 'Added 2030-01-01',
-			lastUsed: 'Passkey credential',
+			lastUsed: '',
 		};
 		const initialKeys: readonly PasskeyListItem[] = [firstKey, secondKey];
 		const remainingKeys: readonly PasskeyListItem[] = [secondKey];

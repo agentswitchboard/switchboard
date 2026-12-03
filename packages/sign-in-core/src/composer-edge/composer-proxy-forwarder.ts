@@ -51,10 +51,47 @@ function jsonEdgeError(
 	const headers = new Headers(extraHeaders);
 	headers.set('content-type', 'application/json; charset=utf-8');
 	headers.set('cache-control', 'no-store');
-	return new Response(JSON.stringify({ error: { code, message } }), {
+	return new Response(JSON.stringify({ error: code, message }), {
 		status,
 		headers,
 	});
+}
+
+function readNormalizedUpstreamError(raw: unknown): {
+	readonly code: string;
+	readonly message: string;
+} {
+	const fallbackCode = 'upstream-compose-error';
+	const fallbackMessage = 'Composer upstream request failed.';
+	if (typeof raw !== 'object' || raw === null) {
+		return { code: fallbackCode, message: fallbackMessage };
+	}
+	const rawError = 'error' in raw ? raw.error : undefined;
+	const rawMessage = 'message' in raw ? raw.message : undefined;
+	if (typeof rawError === 'string' && rawError.trim().length > 0) {
+		return {
+			code: rawError.trim(),
+			message:
+				typeof rawMessage === 'string' && rawMessage.trim().length > 0
+					? rawMessage.trim()
+					: fallbackMessage,
+		};
+	}
+	if (typeof rawError === 'object' && rawError !== null) {
+		const nestedCode = 'code' in rawError ? rawError.code : undefined;
+		const nestedMessage = 'message' in rawError ? rawError.message : undefined;
+		return {
+			code:
+				typeof nestedCode === 'string' && nestedCode.trim().length > 0
+					? nestedCode.trim()
+					: fallbackCode,
+			message:
+				typeof nestedMessage === 'string' && nestedMessage.trim().length > 0
+					? nestedMessage.trim()
+					: fallbackMessage,
+		};
+	}
+	return { code: fallbackCode, message: fallbackMessage };
 }
 
 function buildSanitizedOutboundRequest(
@@ -107,6 +144,16 @@ export async function forwardComposeRequest(
 		});
 	}
 
+	const contentType =
+		options.request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
+	if (contentType !== 'application/json') {
+		return jsonEdgeError(
+			415,
+			'unsupported-media-type',
+			'Composer requests must use Content-Type: application/json.',
+		);
+	}
+
 	let rawBody: unknown;
 	try {
 		rawBody = await options.request.json();
@@ -151,15 +198,21 @@ export async function forwardComposeRequest(
 		);
 	}
 
+	if (!upstreamResponse.ok) {
+		const rawUpstreamError: unknown = await upstreamResponse.json().catch((): null => null);
+		const normalized = readNormalizedUpstreamError(rawUpstreamError);
+		const retryAfter = upstreamResponse.headers.get('retry-after');
+		return jsonEdgeError(
+			upstreamResponse.status,
+			normalized.code,
+			normalized.message,
+			retryAfter === null ? undefined : { 'retry-after': retryAfter },
+		);
+	}
+
 	const responseHeaders = new Headers();
 	const upstreamContentType = upstreamResponse.headers.get('content-type');
-	responseHeaders.set(
-		'content-type',
-		upstreamContentType ??
-			(upstreamResponse.ok
-				? 'application/x-ndjson; charset=utf-8'
-				: 'application/json; charset=utf-8'),
-	);
+	responseHeaders.set('content-type', upstreamContentType ?? 'application/x-ndjson; charset=utf-8');
 	responseHeaders.set('cache-control', 'no-store');
 
 	return new Response(upstreamResponse.body, {

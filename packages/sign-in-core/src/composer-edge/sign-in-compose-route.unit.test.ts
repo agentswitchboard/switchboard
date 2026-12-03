@@ -33,6 +33,10 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		});
 		expect(methodResponse.status).toBe(405);
 		expect(methodResponse.headers.get('allow')).toBe('POST');
+		expect(await methodResponse.json()).toEqual({
+			error: 'method-not-allowed',
+			message: 'Use POST /api/ui/compose.',
+		});
 		expect(upstreamFetch).not.toHaveBeenCalled();
 
 		const signedOutResponse = await respondToUiComposeRequest({
@@ -46,6 +50,30 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 			composerProxy: { kind: 'service-binding', service: { fetch: upstreamFetch } },
 		});
 		expect(signedOutResponse.status).toBe(401);
+		expect(await signedOutResponse.json()).toEqual({
+			error: 'unauthenticated',
+			message: 'Sign in before using the Request Bar composer.',
+		});
+		expect(upstreamFetch).not.toHaveBeenCalled();
+
+		const wrongContentType = await respondToUiComposeRequest({
+			request: new Request('https://auth.example.invalid/api/ui/compose', {
+				method: 'POST',
+				headers: { 'content-type': 'text/plain' },
+				body: JSON.stringify(VALID_BODY),
+			}),
+			readAccount: async () => ({
+				userId: 'person-1',
+				activeOrganization: { organizationId: 'org-1' },
+			}),
+			checkRateLimit,
+			composerProxy: { kind: 'service-binding', service: { fetch: upstreamFetch } },
+		});
+		expect(wrongContentType.status).toBe(415);
+		expect(await wrongContentType.json()).toEqual({
+			error: 'unsupported-media-type',
+			message: 'Composer requests must use Content-Type: application/json.',
+		});
 		expect(upstreamFetch).not.toHaveBeenCalled();
 	});
 
@@ -65,7 +93,10 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		});
 		expect(response.status).toBe(503);
 		const payload: unknown = await response.json();
-		expect(payload).toMatchObject({ error: { code: 'composer-proxy-unavailable' } });
+		expect(payload).toEqual({
+			error: 'composer-proxy-unavailable',
+			message: 'Composer proxy is not configured on this host.',
+		});
 	});
 
 	it('strips Cookie and Authorization headers and streams NDJSON when authenticated', async () => {
@@ -159,5 +190,84 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		clockMs = 1_060_000;
 		expect((await sendForUser('person-a')).status).toBe(200);
 		expect(upstreamFetch).toHaveBeenCalledTimes(4);
+	});
+
+	it('normalizes non-2xx upstream composer responses (nested JSON, flat JSON, or plain text) into flat { error, message }', async () => {
+		const upstreamCases: readonly {
+			readonly status: number;
+			readonly body: string;
+			readonly headers?: Record<string, string>;
+			readonly expectedError: string;
+			readonly expectedMessage: string;
+			readonly expectedRetryAfter: string | null;
+		}[] = [
+			{
+				status: 503,
+				body: JSON.stringify({
+					error: { code: 'upstream-not-configured', message: 'Missing API key.' },
+				}),
+				headers: { 'content-type': 'application/json', 'retry-after': '15' },
+				expectedError: 'upstream-not-configured',
+				expectedMessage: 'Missing API key.',
+				expectedRetryAfter: '15',
+			},
+			{
+				status: 502,
+				body: JSON.stringify({
+					error: 'upstream-invalid-output',
+					message: 'Upstream model emitted invalid stream.',
+				}),
+				headers: { 'content-type': 'application/json' },
+				expectedError: 'upstream-invalid-output',
+				expectedMessage: 'Upstream model emitted invalid stream.',
+				expectedRetryAfter: null,
+			},
+			{
+				status: 502,
+				body: '<html>502 Bad Gateway</html>',
+				headers: { 'content-type': 'text/html' },
+				expectedError: 'upstream-compose-error',
+				expectedMessage: 'Composer upstream request failed.',
+				expectedRetryAfter: null,
+			},
+		];
+
+		for (const testCase of upstreamCases) {
+			const response = await respondToUiComposeRequest({
+				request: new Request('https://auth.example.invalid/api/ui/compose', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify(VALID_BODY),
+				}),
+				readAccount: async () => ({
+					userId: 'person-1',
+					activeOrganization: { organizationId: 'org-1' },
+				}),
+				checkRateLimit: () => ({ allowed: true }),
+				composerProxy: {
+					kind: 'service-binding',
+					service: {
+						fetch: async () =>
+							new Response(testCase.body, {
+								status: testCase.status,
+								headers: testCase.headers,
+							}),
+					},
+				},
+			});
+
+			expect(response.status).toBe(testCase.status);
+			expect(response.headers.get('content-type')).toContain('application/json');
+			expect(response.headers.get('cache-control')).toBe('no-store');
+			expect(response.headers.get('retry-after')).toBe(testCase.expectedRetryAfter);
+			const parsed: unknown = await response.json();
+			expect(parsed).toEqual({
+				error: testCase.expectedError,
+				message: testCase.expectedMessage,
+			});
+			expect(
+				typeof parsed === 'object' && parsed !== null ? Object.keys(parsed).sort() : [],
+			).toEqual(['error', 'message']);
+		}
 	});
 });

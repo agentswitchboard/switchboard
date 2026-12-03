@@ -154,10 +154,31 @@ const personLinkCallPorts: PersonLinkCallPorts = {
 	nextId: mintBrowserUuidV7,
 };
 
+const viewerSessionSchema = z.object({
+	user: z.object({ id: z.string().min(1) }).optional(),
+});
+
+export async function loadViewerPersonId(
+	fetchImpl: typeof fetch = fetch,
+): Promise<string | undefined> {
+	try {
+		const response = await fetchImpl('/api/auth/get-session', {
+			method: 'GET',
+			credentials: 'same-origin',
+		});
+		if (!response.ok) return undefined;
+		const parsed = viewerSessionSchema.safeParse(await response.json().catch((): null => null));
+		return parsed.success ? parsed.data.user?.id : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 const organizationAdminPorts: OrganizationAdminPorts = {
 	...personLinkCallPorts,
 	verifySecondFactor,
 	confirmPasskey: confirmBrowserPasskey,
+	loadViewerPersonId: () => loadViewerPersonId(),
 	reload: (): void => location.reload(),
 };
 
@@ -176,16 +197,28 @@ const listedPasskeysSchema = z.array(
 	}),
 );
 
+const passkeyDateFormatter = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' });
+
 function formatPasskeyDate(value: string | Date | null | undefined): string {
-	if (value === null || value === undefined) return 'Added';
+	if (value === null || value === undefined) return '';
 	const date = value instanceof Date ? value : new Date(value);
-	if (Number.isNaN(date.getTime())) return 'Added';
-	return `Added ${date.toISOString().slice(0, 10)}`;
+	if (Number.isNaN(date.getTime())) return '';
+	return `Added ${passkeyDateFormatter.format(date)}`;
 }
 
 function passkeyResultFromError(error: { readonly status?: number } | null): PasskeyMutationResult {
 	if (error === null) return true;
 	return error.status === 403 ? 'step-up-required' : false;
+}
+
+export function defaultPasskeyName(userAgent: string): string {
+	if (/iPhone/i.test(userAgent)) return 'iPhone Passkey';
+	if (/iPad/i.test(userAgent)) return 'iPad Passkey';
+	if (/Android/i.test(userAgent)) return 'Android Passkey';
+	if (/Macintosh|Mac OS/i.test(userAgent)) return 'Mac Passkey';
+	if (/Windows/i.test(userAgent)) return 'Windows Passkey';
+	if (/Linux/i.test(userAgent)) return 'Linux Passkey';
+	return 'Device Passkey';
 }
 
 const passkeyManagementPorts: PasskeyManagementPorts = {
@@ -203,11 +236,12 @@ const passkeyManagementPorts: PasskeyManagementPorts = {
 					? entry.name
 					: 'Passkey',
 			created: formatPasskeyDate(entry.createdAt),
-			lastUsed: 'Passkey credential',
+			lastUsed: '',
 		}));
 	},
 	add: async (): Promise<PasskeyMutationResult> => {
-		const result = await authClient.passkey.addPasskey({ name: 'My passkey' });
+		const name = defaultPasskeyName(typeof navigator === 'undefined' ? '' : navigator.userAgent);
+		const result = await authClient.passkey.addPasskey({ name });
 		return passkeyResultFromError(result.error);
 	},
 	rename: async (passkeyId: string, name: string): Promise<PasskeyMutationResult> => {
@@ -317,7 +351,7 @@ function OrganizationAdminShellRoute(props: {
 			organizationId={state.organizationId}
 			organizationName={state.organizationName}
 			operationId={state.operationId}
-			showPeopleLink={state.showPeopleLink}
+			showPeopleLink={state.showPeopleLink && state.navigation === undefined}
 			ports={organizationAdminPorts}
 			createDraft={{
 				open: createSheetOpen,

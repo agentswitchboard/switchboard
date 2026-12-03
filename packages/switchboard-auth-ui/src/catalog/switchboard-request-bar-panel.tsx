@@ -9,6 +9,7 @@ import {
 	type TrustedDestructiveTarget,
 } from '@agent-collaboration/switchboard-genui';
 import type { Spec } from '@json-render/core';
+import { CheckCircle2Icon, FolderPlusIcon, ShieldCheckIcon } from 'lucide-react';
 import { useCallback, useMemo, useState, type ReactElement } from 'react';
 
 import {
@@ -80,8 +81,22 @@ export interface SwitchboardRequestBarPanelProps {
 	readonly streamTimer?: ComposerTimerAdapter;
 }
 
-function defaultCreateSubmissionId(): string {
-	return globalThis.crypto.randomUUID();
+const QUICK_CHIP_SPECS = [
+	{ id: 'show-approvals', label: 'Approvals', prompt: 'pending approvals' },
+	{ id: 'propose-workspace', label: 'New workspace', prompt: 'create workspace' },
+	{ id: 'open-security', label: 'Security', prompt: 'security' },
+] as const;
+
+function chipIconFor(id: (typeof QUICK_CHIP_SPECS)[number]['id']): ReactElement {
+	if (id === 'show-approvals') return <CheckCircle2Icon className="size-3.5" aria-hidden="true" />;
+	if (id === 'propose-workspace') return <FolderPlusIcon className="size-3.5" aria-hidden="true" />;
+	return <ShieldCheckIcon className="size-3.5" aria-hidden="true" />;
+}
+
+function proposalBadgeFor(
+	proposal: { readonly destructive: boolean } | null,
+): 'proposal' | 'destructive' | null {
+	return proposal === null ? null : proposal.destructive ? 'destructive' : 'proposal';
 }
 
 /**
@@ -105,7 +120,7 @@ export function SwitchboardRequestBarPanel({
 	onOpenDestination,
 	onCommitCreateWorkspace,
 	onCommitRemovePasskey,
-	createSubmissionId = defaultCreateSubmissionId,
+	createSubmissionId = (): string => globalThis.crypto.randomUUID(),
 	streamTimeoutMs,
 	streamTimer,
 }: SwitchboardRequestBarPanelProps): ReactElement {
@@ -404,9 +419,7 @@ export function SwitchboardRequestBarPanel({
 
 	const sharedRegistryCallbacks = useMemo(
 		() => ({
-			onClarify: (refinedPrompt: string): void => {
-				submitStreamPrompt(refinedPrompt);
-			},
+			onClarify: submitStreamPrompt,
 			onDiscardProposal: handleDiscardProposal,
 			onSubmitProposal: handleSubmitProposal,
 			onUpdateProposalPayload: (payload: SwitchboardProposalPayload): void => {
@@ -419,6 +432,8 @@ export function SwitchboardRequestBarPanel({
 				}));
 			},
 			...(onOpenDestination === undefined ? {} : { onOpenDestination }),
+			organizationName,
+			knownWorkspaces,
 			knownPasskeys,
 			pendingApprovals,
 			activeProposalPayload: proposalState.kind === 'none' ? null : proposalState.proposal.payload,
@@ -429,7 +444,9 @@ export function SwitchboardRequestBarPanel({
 			handleDiscardProposal,
 			handleSubmitProposal,
 			knownPasskeys,
+			knownWorkspaces,
 			onOpenDestination,
+			organizationName,
 			pendingApprovals,
 			proposalState,
 			submitStreamPrompt,
@@ -437,29 +454,38 @@ export function SwitchboardRequestBarPanel({
 		],
 	);
 
+	const displayedSpec = activeSpecOverride ?? stream.spec;
+	const displayedProposalBadge = proposalBadgeFor(
+		displayedSpec === null ? null : extractProposalFromSpec(displayedSpec),
+	);
+	const draftProposalBadge = proposalBadgeFor(
+		proposalState.kind === 'none' ? null : proposalState.proposal,
+	);
+
 	const composerRegistry = useMemo(
 		() =>
 			createSwitchboardRegistry({
 				...sharedRegistryCallbacks,
+				proposalBadge: displayedProposalBadge,
 				onClear: (): void => {
 					const hasSeparateShowView =
 						activeProposalSpec !== null && activeSpecOverride !== activeProposalSpec;
-					if (hasSeparateShowView) {
-						updateScopedPanel((current) => ({
-							...current,
-							activeSpecOverride: current.activeProposalSpec,
-							draftBlockedNotice: null,
-						}));
-						dismissStream();
-						return;
-					}
-					updateScopedPanel((current) => ({
-						...current,
-						proposalState: reduceProposalState(current.proposalState, { kind: 'discard' }).state,
-						activeProposalSpec: null,
-						activeSpecOverride: null,
-						draftBlockedNotice: null,
-					}));
+					updateScopedPanel((current) =>
+						hasSeparateShowView
+							? {
+									...current,
+									activeSpecOverride: current.activeProposalSpec,
+									draftBlockedNotice: null,
+								}
+							: {
+									...current,
+									proposalState: reduceProposalState(current.proposalState, { kind: 'discard' })
+										.state,
+									activeProposalSpec: null,
+									activeSpecOverride: null,
+									draftBlockedNotice: null,
+								},
+					);
 					dismissStream();
 				},
 			}),
@@ -467,6 +493,7 @@ export function SwitchboardRequestBarPanel({
 			activeProposalSpec,
 			activeSpecOverride,
 			dismissStream,
+			displayedProposalBadge,
 			sharedRegistryCallbacks,
 			updateScopedPanel,
 		],
@@ -476,35 +503,20 @@ export function SwitchboardRequestBarPanel({
 		() =>
 			createSwitchboardRegistry({
 				...sharedRegistryCallbacks,
+				proposalBadge: draftProposalBadge,
 				onClear: handleDiscardProposal,
 			}),
-		[handleDiscardProposal, sharedRegistryCallbacks],
+		[draftProposalBadge, handleDiscardProposal, sharedRegistryCallbacks],
 	);
 
 	const quickChips = useMemo(
-		() => [
-			{
-				id: 'show-approvals',
-				label: 'Pending approvals',
-				onSelect: (): void => {
-					handleSubmitPrompt('pending approvals');
-				},
-			},
-			{
-				id: 'propose-workspace',
-				label: 'Create workspace',
-				onSelect: (): void => {
-					handleSubmitPrompt('create workspace');
-				},
-			},
-			{
-				id: 'open-security',
-				label: 'Security & passkeys',
-				onSelect: (): void => {
-					handleSubmitPrompt('security');
-				},
-			},
-		],
+		() =>
+			QUICK_CHIP_SPECS.map((chip) => ({
+				id: chip.id,
+				label: chip.label,
+				icon: chipIconFor(chip.id),
+				onSelect: (): void => handleSubmitPrompt(chip.prompt),
+			})),
 		[handleSubmitPrompt],
 	);
 
@@ -525,7 +537,6 @@ export function SwitchboardRequestBarPanel({
 			? proposalState.proposal.payload.passkeyId
 			: null;
 
-	const displayedSpec = activeSpecOverride ?? stream.spec;
 	const activeDraftSpec = proposalState.kind !== 'none' ? activeProposalSpec : null;
 
 	return (
@@ -570,6 +581,7 @@ export function SwitchboardRequestBarPanel({
 				actionHeading="Remove passkey"
 				defaultConsequence="Removing this passkey immediately revokes it for sign-in and cannot be undone."
 				confirmActionLabel="Remove passkey"
+				targetIdLabel="Passkey ID"
 				submitting={proposalState.kind === 'submitting'}
 				onCancel={(): void => {
 					updateScopedPanel((current) => ({

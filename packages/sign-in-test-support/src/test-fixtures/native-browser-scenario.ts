@@ -365,10 +365,11 @@ export async function observeNativeFactorBrowser(
 		);
 		await passed(activeStep, { nativeStatus: 200, accountSecurityVisible: true }, true);
 		activeStep = 'replacement-codes';
+		await activeBrowser.click('[data-sign-in-island] button', 'Regenerate codes');
+		await activeBrowser.readyWhen(`!!document.querySelector('[role="alertdialog"]')`);
 		const replacement = await activeBrowser.responseTo(
 			'/api/auth/two-factor/generate-backup-codes',
-			async (): Promise<void> =>
-				activeBrowser.click('[data-sign-in-island] button', 'Replace recovery codes'),
+			async (): Promise<void> => activeBrowser.click('[role="alertdialog"] button', 'Regenerate'),
 		);
 		if (replacement.response.status !== 200)
 			throw new Error('Native recovery-code replacement refused');

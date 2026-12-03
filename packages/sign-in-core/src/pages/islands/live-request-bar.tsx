@@ -49,17 +49,20 @@ function composerDestinationForPage(page: SignedInNavigationState['page']): Comp
 async function readComposeErrorMessage(response: Response): Promise<string> {
 	try {
 		const raw: unknown = await response.json();
-		if (
-			typeof raw === 'object' &&
-			raw !== null &&
-			'error' in raw &&
-			typeof raw.error === 'object' &&
-			raw.error !== null &&
-			'message' in raw.error &&
-			typeof raw.error.message === 'string' &&
-			raw.error.message.trim().length > 0
-		) {
-			return raw.error.message;
+		if (typeof raw === 'object' && raw !== null) {
+			if ('message' in raw && typeof raw.message === 'string' && raw.message.trim().length > 0) {
+				return raw.message;
+			}
+			if (
+				'error' in raw &&
+				typeof raw.error === 'object' &&
+				raw.error !== null &&
+				'message' in raw.error &&
+				typeof raw.error.message === 'string' &&
+				raw.error.message.trim().length > 0
+			) {
+				return raw.error.message;
+			}
 		}
 	} catch {
 		// Fall back to HTTP status description below.

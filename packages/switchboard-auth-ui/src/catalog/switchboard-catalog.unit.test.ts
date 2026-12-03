@@ -231,7 +231,7 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, max-1 draft, and adve
 		expect(onComposeStream).toHaveBeenCalledTimes(2);
 
 		// Local quick chip remains usable at all times.
-		fireEvent.click(screen.getByRole('button', { name: 'Pending approvals' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Approvals' }));
 		expect(screen.getByText('Approve mac-studio-01 login')).toBeTruthy();
 	});
 
@@ -396,8 +396,9 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, max-1 draft, and adve
 		fireEvent.keyDown(input, { key: 'Enter' });
 		expect(readInputValue(screen.getByLabelText('Workspace name'))).toBe('foo');
 
-		// Click the SectionStack Close button (not Discard).
-		fireEvent.click(screen.getByRole('button', { name: /^Close$/u }));
+		// Proposals expose Discard as their single exit (no duplicate Close button).
+		expect(screen.queryByRole('button', { name: /^Close$/u })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: /^Discard$/u }));
 		expect(screen.queryByLabelText('Workspace name')).toBeNull();
 
 		// Opening a new draft immediately succeeds rather than hitting an invisible blocking draft.
@@ -505,9 +506,9 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, max-1 draft, and adve
 		expect(screen.getByText('Approve mac-studio-01 login')).toBeTruthy();
 		expect(readInputValue(screen.getByLabelText('Workspace name'))).toBe('foo');
 
-		// Close on the Show view closes only Show and preserves draft foo.
+		// Close on the read-only Show view closes only Show and preserves draft foo (which uses Discard).
 		const closeButtons = screen.getAllByRole('button', { name: /^Close$/u });
-		expect(closeButtons).toHaveLength(2);
+		expect(closeButtons).toHaveLength(1);
 		const showCloseButton = closeButtons[0];
 		expect(showCloseButton).toBeDefined();
 		if (showCloseButton !== undefined) {
@@ -516,8 +517,8 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, max-1 draft, and adve
 		expect(screen.queryByText('Approve mac-studio-01 login')).toBeNull();
 		expect(readInputValue(screen.getByLabelText('Workspace name'))).toBe('foo');
 
-		// Close on draft foo discards it so a new draft bar opens cleanly.
-		fireEvent.click(screen.getByRole('button', { name: /^Close$/u }));
+		// Discard on draft foo discards it so a new draft bar opens cleanly.
+		fireEvent.click(screen.getByRole('button', { name: /^Discard$/u }));
 		expect(screen.queryByLabelText('Workspace name')).toBeNull();
 
 		fireEvent.change(input, { target: { value: 'create workspace bar' } });
@@ -589,7 +590,7 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, max-1 draft, and adve
 		expect(streamState.signal?.aborted).toBe(true);
 		// (b) Prior-org spec and active draft clear immediately.
 		expect(screen.queryByLabelText('Workspace name')).toBeNull();
-		expect(screen.queryByText('Create workspace in Org One')).toBeNull();
+		expect(screen.queryByText('Review proposed change · Create workspace')).toBeNull();
 
 		// (c) Pushing late chunks on the aborted stream never renders prior-org labels.
 		await act(async () => {
@@ -628,7 +629,7 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, max-1 draft, and adve
 			}),
 		);
 		expect(screen.queryByLabelText('Workspace name')).toBeNull();
-		expect(screen.queryByText('Create workspace in Org One')).toBeNull();
+		expect(screen.queryByText('Review proposed change · Create workspace')).toBeNull();
 		expect(screen.queryByText('LEAKED ORG ONE TITLE')).toBeNull();
 	});
 
@@ -751,5 +752,62 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, max-1 draft, and adve
 				label: 'YubiKey 5C Primary',
 			});
 		});
+	});
+
+	it('resolves ApprovalSummaryList workspaceId to known workspace name and truncates unknown long IDs', async () => {
+		const unknownWorkspaceId = '019a3dce-2000-7000-8000-000000000099';
+		let callCount = 0;
+		const onComposeStream = vi.fn(async () => {
+			callCount += 1;
+			const workspaceId = callCount === 1 ? 'ws-1' : unknownWorkspaceId;
+			return linesToStream([
+				JSON.stringify({ op: 'add', path: '/root', value: 'stack' }),
+				JSON.stringify({
+					op: 'add',
+					path: '/elements/stack',
+					value: {
+						type: 'SectionStack',
+						props: { title: 'Filtered approvals' },
+						children: ['list'],
+					},
+				}),
+				JSON.stringify({
+					op: 'add',
+					path: '/elements/list',
+					value: {
+						type: 'ApprovalSummaryList',
+						props: { filter: 'machine-login', workspaceId },
+						children: [],
+					},
+				}),
+			]);
+		});
+
+		render(
+			createElement(SwitchboardRequestBarPanel, {
+				...baseContext,
+				knownWorkspaces: [{ id: 'ws-1', name: 'staging' }],
+				onComposeStream,
+				onCommitCreateWorkspace: vi.fn(),
+				onCommitRemovePasskey: vi.fn(),
+			}),
+		);
+
+		const input = screen.getByLabelText('Request Bar');
+		fireEvent.change(input, { target: { value: 'show machine logins in staging' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+
+		await waitFor(() => {
+			expect(screen.getByText(/workspace staging/u)).toBeTruthy();
+		});
+		expect(screen.queryByText(/workspace ws-1/u)).toBeNull();
+
+		fireEvent.change(input, { target: { value: 'show machine logins in unknown workspace' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+
+		await waitFor(() => {
+			expect(screen.getByText(/workspace 019a3dce…/u)).toBeTruthy();
+		});
+		expect(screen.queryByText(new RegExp(unknownWorkspaceId, 'u'))).toBeNull();
 	});
 });

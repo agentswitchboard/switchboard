@@ -63,6 +63,9 @@ function defaultLinkedAccountsPorts(
 			if (input === '/api/auth/list-accounts') {
 				return new Response(JSON.stringify([{ providerId: 'github' }]), { status: 200 });
 			}
+			if (input === '/api/auth/get-session') {
+				return new Response(JSON.stringify({ user: { twoFactorEnabled: true } }), { status: 200 });
+			}
 			return new Response(JSON.stringify({}), { status: 200 });
 		},
 		assign: vi.fn(),
@@ -71,11 +74,14 @@ function defaultLinkedAccountsPorts(
 	};
 }
 
-it('does not fabricate Authenticator Enabled initially, transitions to Optional on removal, and Enabled after replacement verify (F4)', async () => {
+it('reads real TOTP status from get-session, transitions to Optional on removal, and Enabled after setup verify (S1/F4)', async () => {
 	const linkedPorts = defaultLinkedAccountsPorts({
 		fetch: async (input) => {
 			if (input === '/api/auth/list-accounts') {
 				return new Response(JSON.stringify([]), { status: 200 });
+			}
+			if (input === '/api/auth/get-session') {
+				return new Response(JSON.stringify({ user: { twoFactorEnabled: true } }), { status: 200 });
 			}
 			if (input === '/api/auth/two-factor/remove-app') {
 				return new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -105,18 +111,20 @@ it('does not fabricate Authenticator Enabled initially, transitions to Optional 
 		);
 	});
 
-	// Initial render must not claim "Enabled".
-	expect(document.body.textContent).not.toContain('Enabled');
-	expect(buttonByText('Remove app before replacing it')).toBeDefined();
+	await vi.waitFor(() => {
+		expect(document.body.textContent).toContain('Enabled');
+	});
+	expect(buttonByText('Replace app')).toBeDefined();
+	expect(buttonByText('Remove')).toBeDefined();
 
-	// Removing app transitions to "Optional" and replaces remove button with "Set up app".
+	// Removing app transitions to "Optional" and replaces enrolled buttons with "Set up app".
 	await React.act(async () => {
-		buttonByText('Remove app before replacing it')?.click();
+		buttonByText('Remove')?.click();
 	});
 	await vi.waitFor(() => {
 		expect(document.body.textContent).toContain('Optional');
 	});
-	expect(buttonByText('Remove app before replacing it')).toBeUndefined();
+	expect(buttonByText('Replace app')).toBeUndefined();
 	expect(buttonByText('Set up app')).toBeDefined();
 
 	// Starting setup + verifying code transitions to "Enabled".
@@ -147,7 +155,7 @@ it('does not fabricate Authenticator Enabled initially, transitions to Optional 
 it.each([
 	{
 		name: 'replace-app',
-		button: 'Set up replacement app',
+		button: 'Replace app',
 		path: '/api/auth/two-factor/enable',
 		okBody: {
 			totpURI: 'otpauth://totp/Switchboard:owner@example.invalid?secret=JBSWY3DPEHPK3PXP',
@@ -157,27 +165,33 @@ it.each([
 	},
 	{
 		name: 'remove-app',
-		button: 'Remove app before replacing it',
+		button: 'Remove',
 		path: '/api/auth/two-factor/remove-app',
 		okBody: { ok: true },
 		settledText: 'Optional',
 	},
 	{
 		name: 'regenerate-codes',
-		button: 'Replace recovery codes',
+		button: 'Regenerate codes',
+		confirmButton: 'Regenerate',
 		path: '/api/auth/two-factor/generate-backup-codes',
 		okBody: { backupCodes: ['fresh-recovery-code'] },
 		settledText: 'fresh-recovery-code',
 	},
 ])(
 	'opens inline StepUpConfirmation on 403 for $name and retries once after confirming (F5)',
-	async ({ button, path, okBody, settledText }) => {
+	async ({ button, confirmButton, path, okBody, settledText }) => {
 		let calls = 0;
 		const verified: { readonly factor: string; readonly code: string }[] = [];
 		const linkedPorts = defaultLinkedAccountsPorts({
 			fetch: async (input) => {
 				if (input === '/api/auth/list-accounts') {
 					return new Response(JSON.stringify([]), { status: 200 });
+				}
+				if (input === '/api/auth/get-session') {
+					return new Response(JSON.stringify({ user: { twoFactorEnabled: true } }), {
+						status: 200,
+					});
 				}
 				if (input === path) {
 					calls += 1;
@@ -205,9 +219,21 @@ it.each([
 			);
 		});
 
+		await vi.waitFor(() => {
+			expect(buttonByText(button)).toBeDefined();
+		});
 		await React.act(async () => {
 			buttonByText(button)?.click();
 		});
+		if (confirmButton !== undefined) {
+			await vi.waitFor(() => {
+				expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+				expect(buttonByText(confirmButton)).toBeDefined();
+			});
+			await React.act(async () => {
+				buttonByText(confirmButton)?.click();
+			});
+		}
 		await vi.waitFor(() => {
 			expect(document.getElementById('step-up')).not.toBeNull();
 		});
@@ -237,6 +263,9 @@ it('cancelling inline StepUpConfirmation settles cleanly without retrying (F5)',
 			if (input === '/api/auth/list-accounts') {
 				return new Response(JSON.stringify([]), { status: 200 });
 			}
+			if (input === '/api/auth/get-session') {
+				return new Response(JSON.stringify({ user: { twoFactorEnabled: true } }), { status: 200 });
+			}
 			if (input === '/api/auth/two-factor/remove-app') {
 				calls += 1;
 				return new Response(JSON.stringify({ code: 'SECOND_FACTOR_REQUIRED' }), { status: 403 });
@@ -254,8 +283,11 @@ it('cancelling inline StepUpConfirmation settles cleanly without retrying (F5)',
 		);
 	});
 
+	await vi.waitFor(() => {
+		expect(buttonByText('Remove')).toBeDefined();
+	});
 	await React.act(async () => {
-		buttonByText('Remove app before replacing it')?.click();
+		buttonByText('Remove')?.click();
 	});
 	await vi.waitFor(() => {
 		expect(document.getElementById('step-up-cancel')).not.toBeNull();
@@ -309,4 +341,131 @@ it('prompts inline StepUpConfirmation and retries once when adding a passkey req
 		expect(addCalls).toBe(2);
 	});
 	expect(document.getElementById('step-up')).toBeNull();
+});
+
+it('fails closed and clears Enabled TOTP state when a subsequent get-session recheck returns 503', async () => {
+	const initialPorts = defaultLinkedAccountsPorts({
+		fetch: async (input) => {
+			if (input === '/api/auth/list-accounts') {
+				return new Response(JSON.stringify([]), { status: 200 });
+			}
+			if (input === '/api/auth/get-session') {
+				return new Response(JSON.stringify({ user: { twoFactorEnabled: true } }), { status: 200 });
+			}
+			return new Response(JSON.stringify({}), { status: 200 });
+		},
+	});
+
+	await React.act(async () => {
+		root?.render(
+			React.createElement(LiveSecurityView, {
+				passkeyPorts: defaultPasskeyPorts(),
+				linkedAccountsPorts: initialPorts,
+			}),
+		);
+	});
+
+	await vi.waitFor(() => {
+		expect(document.body.textContent).toContain('Enabled');
+	});
+	expect(buttonByText('Replace app')).toBeDefined();
+	expect(buttonByText('Remove')).toBeDefined();
+
+	const failingRecheckPorts = defaultLinkedAccountsPorts({
+		fetch: async (input) => {
+			if (input === '/api/auth/list-accounts') {
+				return new Response(JSON.stringify([]), { status: 200 });
+			}
+			if (input === '/api/auth/get-session') {
+				return new Response(JSON.stringify({ error: 'unavailable' }), { status: 503 });
+			}
+			return new Response(JSON.stringify({}), { status: 200 });
+		},
+	});
+
+	await React.act(async () => {
+		root?.render(
+			React.createElement(LiveSecurityView, {
+				passkeyPorts: defaultPasskeyPorts(),
+				linkedAccountsPorts: failingRecheckPorts,
+			}),
+		);
+	});
+
+	await vi.waitFor(() => {
+		expect(buttonByText('Replace app')).toBeUndefined();
+		expect(buttonByText('Remove')).toBeUndefined();
+	});
+	expect(document.body.textContent).not.toContain('Enabled');
+	expect(document.body.textContent).toContain('Optional');
+	expect(buttonByText('Set up app')).toBeDefined();
+});
+
+it('requires AlertDialog confirmation before regenerating recovery codes: Cancel makes 0 requests, Regenerate proceeds', async () => {
+	let regenerateCalls = 0;
+	const linkedPorts = defaultLinkedAccountsPorts({
+		fetch: async (input) => {
+			if (input === '/api/auth/list-accounts') {
+				return new Response(JSON.stringify([]), { status: 200 });
+			}
+			if (input === '/api/auth/get-session') {
+				return new Response(JSON.stringify({ user: { twoFactorEnabled: true } }), { status: 200 });
+			}
+			if (input === '/api/auth/two-factor/generate-backup-codes') {
+				regenerateCalls += 1;
+				return new Response(JSON.stringify({ backupCodes: ['confirmed-code-1'] }), { status: 200 });
+			}
+			return new Response(JSON.stringify({}), { status: 200 });
+		},
+	});
+
+	await React.act(async () => {
+		root?.render(
+			React.createElement(LiveSecurityView, {
+				passkeyPorts: defaultPasskeyPorts(),
+				linkedAccountsPorts: linkedPorts,
+			}),
+		);
+	});
+
+	await vi.waitFor(() => {
+		expect(buttonByText('Regenerate codes')).toBeDefined();
+	});
+	expect(buttonByText('Regenerate codes')?.getAttribute('title')).toBeNull();
+
+	// Open AlertDialog and click Cancel -> zero network calls.
+	await React.act(async () => {
+		buttonByText('Regenerate codes')?.click();
+	});
+	await vi.waitFor(() => {
+		expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+	});
+	expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+		'Regenerate recovery codes?',
+	);
+	expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+		'Your current codes will stop working once new ones are generated.',
+	);
+	await React.act(async () => {
+		buttonByText('Cancel')?.click();
+	});
+	await vi.waitFor(() => {
+		expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+	});
+	expect(regenerateCalls).toBe(0);
+
+	// Re-open AlertDialog and click Regenerate -> calls generate-backup-codes once.
+	await React.act(async () => {
+		buttonByText('Regenerate codes')?.click();
+	});
+	await vi.waitFor(() => {
+		expect(buttonByText('Regenerate')).toBeDefined();
+	});
+	await React.act(async () => {
+		buttonByText('Regenerate')?.click();
+	});
+	await vi.waitFor(() => {
+		expect(regenerateCalls).toBe(1);
+		expect(document.body.textContent).toContain('confirmed-code-1');
+	});
 });

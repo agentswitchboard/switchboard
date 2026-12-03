@@ -122,7 +122,7 @@ async function installLayoutFrameProbe(proof: NavigationBrowser['proof']): Promi
 			const target=box(add);
 			const hit=target!==null && add.contains(document.elementFromPoint(
 				target.x+target.width/2, target.y+target.height/2));
-			frames.push({phase,add:target,following:box(control('Replace recovery codes')),hit});
+			frames.push({phase,add:target,following:box(control('Regenerate codes')),hit});
 			requestAnimationFrame(sample);
 		}
 		window.navigationLayoutFrames={
@@ -140,7 +140,7 @@ export async function observePasskeyLayout(browser: NavigationBrowser): Promise<
 	const { proof, harness } = browser;
 	await proof.addVirtualAuthenticator();
 	const add = proof.page.getByRole('button', { name: 'Add passkey', exact: true });
-	const following = proof.page.getByRole('button', { name: 'Replace recovery codes', exact: true });
+	const following = proof.page.getByRole('button', { name: 'Regenerate codes', exact: true });
 	async function positions(): Promise<readonly object[]> {
 		expect(await add.count()).toBe(1);
 		const addBox = await add.boundingBox();

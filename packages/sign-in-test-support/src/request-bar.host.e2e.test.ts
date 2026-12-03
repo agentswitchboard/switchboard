@@ -163,8 +163,7 @@ async function startMockComposerUpstream(): Promise<MockComposerUpstream> {
 					value: {
 						type: 'SectionStack',
 						props: {
-							title: 'Streamed organization summary',
-							subtitle: 'Composed over RFC 6902 NDJSON.',
+							title: 'Organization summary',
 						},
 						children: ['clarify'],
 					},
@@ -384,9 +383,7 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				// 3. Tier-1 JSONL streaming & cookie-stripping.
 				await requestInput.fill('summarize our organization workflow options');
 				await requestInput.press('Enter');
-				await desktopProof.page
-					.getByText('Streamed organization summary', { exact: true })
-					.waitFor();
+				await desktopProof.page.getByText('Organization summary', { exact: true }).waitFor();
 				await desktopProof.page.getByRole('button', { name: 'Inspect approvals' }).waitFor();
 				expect(upstream.calls).toHaveLength(1);
 				expect(upstream.calls[0]?.headers.cookie).toBeUndefined();
@@ -466,9 +463,7 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 					.waitFor();
 				await desktopProof.page.getByRole('button', { name: 'Retry' }).waitFor();
 				// Local quick chip remains interactive.
-				await desktopProof.page
-					.getByRole('button', { name: 'Create workspace', exact: true })
-					.click();
+				await desktopProof.page.getByRole('button', { name: 'New workspace', exact: true }).click();
 				await desktopProof.page.getByLabel('Workspace name').waitFor();
 
 				expect(await desktopTrackers.cspViolations()).toBe(0);
@@ -501,10 +496,28 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				expect(phoneNav?.status()).toBe(200);
 				await phoneProof.page.locator('[data-sb-view="request-bar"]').waitFor();
 				const overflow = await phoneProof.evaluate(
-					'({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth })',
-					z.object({ scrollWidth: z.number(), innerWidth: z.number() }),
+					`(() => {
+						const chipButtons = Array.from(
+							document.querySelectorAll('[data-sb-request-bar-chips] button'),
+						);
+						const tops = chipButtons.map((button) => Math.round(button.getBoundingClientRect().top));
+						return {
+							scrollWidth: document.documentElement.scrollWidth,
+							innerWidth: window.innerWidth,
+							chipCount: chipButtons.length,
+							chipRowCount: new Set(tops).size,
+						};
+					})()`,
+					z.object({
+						scrollWidth: z.number(),
+						innerWidth: z.number(),
+						chipCount: z.number(),
+						chipRowCount: z.number(),
+					}),
 				);
 				expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
+				expect(overflow.chipCount).toBe(3);
+				expect(overflow.chipRowCount).toBe(1);
 				await maybeCaptureScreenshot(phoneProof, 'phone-request-bar.png');
 				expect(await phoneTrackers.cspViolations()).toBe(0);
 				expect(phoneTrackers.pageErrors).toEqual([]);

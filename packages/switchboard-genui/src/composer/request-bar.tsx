@@ -1,4 +1,5 @@
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
+import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import type { ActionHandler, Spec } from '@json-render/core';
@@ -10,8 +11,22 @@ import {
 	VisibilityProvider,
 	type ComponentRegistry,
 } from '@json-render/react';
-import { AlertCircleIcon, ArrowRightIcon, CommandIcon, RotateCwIcon, XIcon } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+	AlertCircleIcon,
+	CommandIcon,
+	CornerDownLeftIcon,
+	RotateCwIcon,
+	XIcon,
+} from 'lucide-react';
+import {
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactElement,
+	type ReactNode,
+} from 'react';
 
 import type { ComposerStreamError, ComposerStreamPhase } from './stream-compiler';
 
@@ -22,6 +37,7 @@ export type SpecValidationResult =
 export interface RequestBarQuickChip {
 	readonly id: string;
 	readonly label: string;
+	readonly icon?: ReactNode;
 	readonly onSelect: () => void;
 }
 
@@ -84,6 +100,7 @@ export function RequestBar({
 	onDismissDraftBlockedNotice,
 }: RequestBarProps): ReactElement {
 	const [internalPrompt, setInternalPrompt] = useState('');
+	const [lastSubmittedPrompt, setLastSubmittedPrompt] = useState<string | null>(null);
 	const prompt = query ?? internalPrompt;
 	const setPrompt = useCallback(
 		(next: string): void => {
@@ -126,11 +143,17 @@ export function RequestBar({
 	const draftRegistry = activeDraftRegistry ?? registry;
 
 	const handleSubmit = (): void => {
+		setLastSubmittedPrompt(prompt.trim());
 		onSubmitPrompt(prompt);
 	};
 
-	const hasText = prompt.trim().length > 0;
+	const trimmedPrompt = prompt.trim();
+	const hasText = trimmedPrompt.length > 0;
 	const isStreaming = streamPhase === 'streaming';
+	const hasActiveComposed =
+		activeSpecValidation?.kind === 'valid' || activeDraftValidation?.kind === 'valid';
+	const showComposedBadge =
+		hasActiveComposed && !isStreaming && (!hasText || trimmedPrompt === lastSubmittedPrompt);
 
 	return (
 		<div
@@ -158,42 +181,64 @@ export function RequestBar({
 						aria-label="Request Bar"
 						className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-faint-foreground"
 					/>
-					{hasText ? (
-						<div className="flex items-center gap-1.5">
-							<Button
-								type="button"
-								variant="ghost-faint"
-								size="icon-xs"
-								aria-label="Clear filter"
-								onClick={(): void => {
-									setPrompt('');
-								}}
-							>
-								<XIcon className="size-3.5" />
-							</Button>
-							<Button type="button" size="xs" onClick={handleSubmit}>
-								<span>Ask</span>
-								<ArrowRightIcon className="size-3" />
-							</Button>
-						</div>
-					) : (
-						<kbd className="hidden h-7 items-center rounded-md border border-border-subtle bg-accent/55 px-2 font-mono text-xs text-faint-foreground sm:inline-flex">
-							⌘K
-						</kbd>
-					)}
+					<div className="flex shrink-0 items-center gap-1.5">
+						{showComposedBadge ? (
+							<>
+								<Badge variant="composer">Composed</Badge>
+								{hasText ? (
+									<Button
+										type="button"
+										variant="ghost-faint"
+										size="icon-xs"
+										aria-label="Clear filter"
+										onClick={(): void => {
+											setPrompt('');
+											setLastSubmittedPrompt(null);
+										}}
+									>
+										<XIcon className="size-3.5" aria-hidden="true" />
+									</Button>
+								) : null}
+							</>
+						) : hasText ? (
+							<>
+								<Button
+									type="button"
+									variant="ghost-faint"
+									size="icon-xs"
+									aria-label="Clear filter"
+									onClick={(): void => {
+										setPrompt('');
+										setLastSubmittedPrompt(null);
+									}}
+								>
+									<XIcon className="size-3.5" aria-hidden="true" />
+								</Button>
+								<Button type="button" variant="secondary" size="xs" onClick={handleSubmit}>
+									<CornerDownLeftIcon className="size-3" aria-hidden="true" />
+									<span>Ask</span>
+								</Button>
+							</>
+						) : (
+							<kbd className="hidden h-7 items-center rounded-md border border-border-subtle bg-accent/55 px-2 font-mono text-xs text-faint-foreground sm:inline-flex">
+								⌘K
+							</kbd>
+						)}
+					</div>
 				</div>
 				{quickChips.length > 0 ? (
-					<div className="flex flex-wrap items-center gap-1.5">
+					<div data-sb-request-bar-chips="" className="flex flex-wrap items-center gap-1.5">
 						{quickChips.map((chip) => (
 							<Button
 								key={chip.id}
 								type="button"
 								variant="chip"
-								size="xs"
+								size="2xs"
 								shape="pill"
 								onClick={chip.onSelect}
 							>
-								{chip.label}
+								{chip.icon ?? null}
+								<span>{chip.label}</span>
 							</Button>
 						))}
 					</div>
@@ -211,7 +256,8 @@ export function RequestBar({
 					</div>
 					{onDismissStream === undefined ? null : (
 						<Button type="button" variant="ghost" size="xs" onClick={onDismissStream}>
-							Cancel
+							<XIcon className="size-3" aria-hidden="true" />
+							<span>Cancel</span>
 						</Button>
 					)}
 				</div>
@@ -219,7 +265,7 @@ export function RequestBar({
 
 			{draftBlockedNotice !== null && draftBlockedNotice.length > 0 ? (
 				<Alert variant="warning">
-					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-warning" />
+					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
 					<div className="flex flex-1 flex-wrap items-center justify-between gap-2">
 						<div>
 							<AlertTitle>Active draft preserved</AlertTitle>
@@ -227,7 +273,8 @@ export function RequestBar({
 						</div>
 						{onDismissDraftBlockedNotice === undefined ? null : (
 							<Button type="button" variant="ghost" size="xs" onClick={onDismissDraftBlockedNotice}>
-								Dismiss
+								<XIcon className="size-3" aria-hidden="true" />
+								<span>Dismiss</span>
 							</Button>
 						)}
 					</div>
@@ -236,7 +283,7 @@ export function RequestBar({
 
 			{streamError !== null ? (
 				<Alert variant="warning">
-					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-warning" />
+					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
 					<div className="flex flex-1 flex-wrap items-start justify-between gap-3">
 						<div>
 							<AlertTitle>Switchboard could not compose that request</AlertTitle>
@@ -247,13 +294,14 @@ export function RequestBar({
 						<div className="flex items-center gap-1.5">
 							{streamError.retryable && onRetryStream !== undefined ? (
 								<Button type="button" variant="secondary" size="xs" onClick={onRetryStream}>
-									<RotateCwIcon className="size-3" />
+									<RotateCwIcon className="size-3" aria-hidden="true" />
 									<span>Retry</span>
 								</Button>
 							) : null}
 							{onDismissStream === undefined ? null : (
 								<Button type="button" variant="ghost" size="xs" onClick={onDismissStream}>
-									Dismiss
+									<XIcon className="size-3" aria-hidden="true" />
+									<span>Dismiss</span>
 								</Button>
 							)}
 						</div>
@@ -297,13 +345,14 @@ export function RequestBar({
 						<div className="flex items-center gap-1.5">
 							{onRetryStream === undefined ? null : (
 								<Button type="button" variant="secondary" size="xs" onClick={onRetryStream}>
-									<RotateCwIcon className="size-3" />
+									<RotateCwIcon className="size-3" aria-hidden="true" />
 									<span>Retry</span>
 								</Button>
 							)}
 							{onDismissStream === undefined ? null : (
 								<Button type="button" variant="ghost" size="xs" onClick={onDismissStream}>
-									Dismiss
+									<XIcon className="size-3" aria-hidden="true" />
+									<span>Dismiss</span>
 								</Button>
 							)}
 						</div>

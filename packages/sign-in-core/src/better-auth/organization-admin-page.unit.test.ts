@@ -4,7 +4,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { organizationAdminPage } from '#sign-in-core/better-auth/organization-admin-page';
 import { uuid7Schema, type SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
 import { signInIslandStateSchema } from '#sign-in-core/pages/islands/sign-in-island-state';
-import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
+import {
+	defaultPasskeyName,
+	mountSignInIslands,
+} from '#sign-in-core/pages/islands/sign-in-pages-island';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 /** Known random bytes 00…0f, so the page's nonce is a fixed value. */
@@ -104,6 +107,38 @@ it('wraps the page in SwitchboardShell with navigation links when navigation sta
 	expect(hrefs).toContain('/people');
 	expect(hrefs).toContain('/me');
 	expect(hrefs).not.toContain(`/api/auth/organization/people?organizationId=${organizationId}`);
+	// Inside SwitchboardShell, the duplicate inline People link inside the workspaces header is suppressed.
+	expect(document.querySelector('[data-sb-view="workspaces"] a[href="/people"]')).toBeNull();
+});
+
+it('derives platform-specific default passkey names from navigator userAgent', () => {
+	expect(
+		defaultPasskeyName(
+			'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
+		),
+	).toBe('iPhone Passkey');
+	expect(
+		defaultPasskeyName('Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15'),
+	).toBe('iPad Passkey');
+	expect(
+		defaultPasskeyName(
+			'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0',
+		),
+	).toBe('Mac Passkey');
+	expect(
+		defaultPasskeyName(
+			'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile',
+		),
+	).toBe('Android Passkey');
+	expect(
+		defaultPasskeyName(
+			'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0',
+		),
+	).toBe('Windows Passkey');
+	expect(
+		defaultPasskeyName('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0'),
+	).toBe('Linux Passkey');
+	expect(defaultPasskeyName('')).toBe('Device Passkey');
 });
 
 it('hands the island its state and runs no script but the nonce-gated island bootstrap', async () => {

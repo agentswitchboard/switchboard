@@ -162,17 +162,24 @@ function buildDestinationSpec(
 
 function buildProposalSpec(
 	proposal: EditableProposal<SwitchboardProposalPayload>,
-	subtitle: string,
+	subtitle: string | undefined,
+	sectionTitle?: string,
 ): Spec {
-	const safeTitle = truncateComposerText(proposal.advisoryTitle, MAX_COMPOSER_LABEL_LENGTH);
+	const safeAdvisoryTitle = truncateComposerText(proposal.advisoryTitle, MAX_COMPOSER_LABEL_LENGTH);
+	const safeSectionTitle = truncateComposerText(
+		sectionTitle ?? proposal.advisoryTitle,
+		MAX_COMPOSER_TITLE_LENGTH,
+	);
 	return {
 		root: 'stack',
 		elements: {
 			stack: {
 				type: 'SectionStack',
 				props: {
-					title: safeTitle,
-					subtitle: truncateComposerText(subtitle, MAX_COMPOSER_SUBTITLE_LENGTH),
+					title: safeSectionTitle,
+					...(subtitle === undefined
+						? {}
+						: { subtitle: truncateComposerText(subtitle, MAX_COMPOSER_SUBTITLE_LENGTH) }),
 				},
 				children: ['proposal'],
 			},
@@ -181,7 +188,7 @@ function buildProposalSpec(
 				props: {
 					mode: 'propose',
 					payload: proposal.payload,
-					advisoryTitle: safeTitle,
+					advisoryTitle: safeAdvisoryTitle,
 					confirmLabel: proposal.confirmLabel,
 				},
 				children: [],
@@ -231,7 +238,7 @@ export function matchAuthFastSearchHit(
 		return {
 			kind: 'proposal',
 			proposal,
-			spec: buildProposalSpec(proposal, 'Edit fields below before creating the workspace.'),
+			spec: buildProposalSpec(proposal, undefined, 'Review proposed change · Create workspace'),
 		};
 	}
 

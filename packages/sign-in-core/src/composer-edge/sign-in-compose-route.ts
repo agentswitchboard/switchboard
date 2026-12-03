@@ -79,7 +79,7 @@ function jsonComposeError(
 	const headers = new Headers(extraHeaders);
 	headers.set('content-type', 'application/json; charset=utf-8');
 	headers.set('cache-control', 'no-store');
-	return new Response(JSON.stringify({ error: { code, message } }), {
+	return new Response(JSON.stringify({ error: code, message }), {
 		status,
 		headers,
 	});

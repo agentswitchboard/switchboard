@@ -145,6 +145,15 @@ describe('packages/composer-proxy stateless worker & progressive upstream valida
 			{},
 		);
 		expect(missingKey.status).toBe(503);
+		const missingKeyBody: unknown = await missingKey.json();
+		expect(missingKeyBody).toEqual({
+			error: 'upstream-not-configured',
+			message: expect.any(String),
+		});
+		expect(Object.keys(z.record(z.string(), z.string()).parse(missingKeyBody)).sort()).toEqual([
+			'error',
+			'message',
+		]);
 	});
 
 	it('streams validated RFC 6902 JSONL lines progressively before upstream SSE closes', async () => {
@@ -230,6 +239,15 @@ describe('packages/composer-proxy stateless worker & progressive upstream valida
 			{ fetchImpl: proseFetch },
 		);
 		expect(proseResponse.status).toBe(502);
+		const proseBody: unknown = await proseResponse.json();
+		expect(proseBody).toEqual({
+			error: 'prose-rejected',
+			message: expect.any(String),
+		});
+		expect(Object.keys(z.record(z.string(), z.string()).parse(proseBody)).sort()).toEqual([
+			'error',
+			'message',
+		]);
 
 		const badSpecs: readonly (readonly string[])[] = [
 			[

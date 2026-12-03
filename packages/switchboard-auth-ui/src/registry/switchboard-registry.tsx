@@ -14,15 +14,26 @@ import {
 	TableHeader,
 	TableRow,
 } from '@agent-collaboration/switchboard-ui/ui/table';
+import { Textarea } from '@agent-collaboration/switchboard-ui/ui/textarea';
 import type { ActionHandler } from '@json-render/core';
 import { defineRegistry, type ComponentRegistry } from '@json-render/react';
-import { AlertCircleIcon, AlertTriangleIcon, InfoIcon } from 'lucide-react';
+import {
+	AlertCircleIcon,
+	AlertTriangleIcon,
+	ArrowUpRightIcon,
+	FolderPlusIcon,
+	InfoIcon,
+	KeyRoundIcon,
+	Trash2Icon,
+	XIcon,
+} from 'lucide-react';
 import { useState, type ReactElement } from 'react';
 
 import {
 	switchboardCatalog,
 	type ComposerDestination,
 	type KnownPasskeySummary,
+	type KnownWorkspaceSummary,
 	type SwitchboardProposalPayload,
 } from '../catalog/switchboard-catalog';
 
@@ -49,8 +60,14 @@ export interface SwitchboardComposerCallbacks {
 	readonly onOpenDestination?: (destination: ComposerDestination) => void;
 	/** Trusted passkey records from client state; used to resolve `removePasskey` strictly by ID. */
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
+	/** Trusted workspace records from client state; used to display friendly workspace names. */
+	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
 	/** Pending approvals rendered by `ApprovalSummaryList`. */
 	readonly pendingApprovals?: readonly ComposerApprovalSummaryItem[];
+	/** Active organization name for concise proposal metadata lines. */
+	readonly organizationName?: string;
+	/** When rendering a proposal surface, swaps SectionStack's Close icon for a clean badge. */
+	readonly proposalBadge?: 'proposal' | 'destructive' | null;
 	/** Active proposal state when managed externally (e.g. preserving edits across retryable failures). */
 	readonly activeProposalPayload?: SwitchboardProposalPayload | null;
 	readonly activeProposalError?: string | null;
@@ -68,6 +85,7 @@ function CreateWorkspaceProposalFields(props: {
 	readonly initialDescription: string;
 	readonly advisoryTitle: string;
 	readonly confirmLabel: string;
+	readonly organizationName?: string;
 	readonly errorMessage: string | null;
 	readonly submitting: boolean;
 	readonly onUpdate?: (payload: SwitchboardProposalPayload) => void;
@@ -83,21 +101,17 @@ function CreateWorkspaceProposalFields(props: {
 	const [description, setDescription] = useState(props.initialDescription);
 
 	return (
-		<div className="flex flex-col gap-4 rounded-lg border border-border-subtle bg-card/60 p-4">
-			<div className="flex items-center justify-between gap-2">
-				<span className="text-sm font-medium text-foreground">{props.advisoryTitle}</span>
-				<Badge variant="composer">Draft</Badge>
-			</div>
+		<div className="flex flex-col gap-3.5">
 			{props.errorMessage === null ? null : (
 				<Alert variant="warning">
-					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-warning" />
+					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
 					<div>
 						<AlertTitle>Could not submit proposal</AlertTitle>
 						<AlertDescription>{props.errorMessage}</AlertDescription>
 					</div>
 				</Alert>
 			)}
-			<div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+			<div className="flex flex-col gap-3">
 				<div className="flex flex-col gap-1.5">
 					<label
 						htmlFor={`proposal-name-${props.proposalId}`}
@@ -126,8 +140,9 @@ function CreateWorkspaceProposalFields(props: {
 					>
 						Description
 					</label>
-					<Input
+					<Textarea
 						id={`proposal-desc-${props.proposalId}`}
+						rows={2}
 						value={description}
 						onChange={(event): void => {
 							const nextDescription = event.target.value;
@@ -141,16 +156,22 @@ function CreateWorkspaceProposalFields(props: {
 					/>
 				</div>
 			</div>
+			<p className="text-xs text-faint-foreground">
+				{props.organizationName !== undefined && props.organizationName.trim().length > 0
+					? `Organization: ${props.organizationName} · Requires 2FA confirmation`
+					: 'Requires 2FA confirmation'}
+			</p>
 			<div className="flex items-center justify-end gap-2">
 				<Button
 					type="button"
-					variant="secondary"
+					variant="outline"
 					disabled={props.submitting}
 					onClick={(): void => {
 						props.onDiscard(props.proposalId);
 					}}
 				>
-					Discard
+					<XIcon className="size-3.5" aria-hidden="true" />
+					<span>Discard</span>
 				</Button>
 				<Button
 					type="button"
@@ -168,7 +189,8 @@ function CreateWorkspaceProposalFields(props: {
 						});
 					}}
 				>
-					{props.confirmLabel}
+					<FolderPlusIcon className="size-3.5" aria-hidden="true" />
+					<span>{props.confirmLabel}</span>
 				</Button>
 			</div>
 		</div>
@@ -197,14 +219,10 @@ function RemovePasskeyProposalCard(props: {
 	const resolved = resolveTrustedTargetById(props.passkeyId, trustedTargets);
 
 	return (
-		<div className="flex flex-col gap-4 rounded-lg border border-destructive/40 bg-card/60 p-4">
-			<div className="flex items-center justify-between gap-2">
-				<span className="text-sm font-medium text-foreground">Remove passkey</span>
-				<Badge variant="destructive">Destructive</Badge>
-			</div>
+		<div className="flex flex-col gap-3.5">
 			{props.errorMessage === null ? null : (
 				<Alert variant="warning">
-					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-warning" />
+					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
 					<div>
 						<AlertTitle>Could not remove passkey</AlertTitle>
 						<AlertDescription>{props.errorMessage}</AlertDescription>
@@ -212,13 +230,19 @@ function RemovePasskeyProposalCard(props: {
 				</Alert>
 			)}
 			{resolved.found ? (
-				<div className="flex flex-col gap-1 rounded-md border border-border-subtle bg-muted/40 p-3 text-sm">
-					<span className="font-medium text-foreground">{resolved.target.displayName}</span>
-					<code className="font-mono text-xs text-muted-foreground">{resolved.target.id}</code>
+				<div className="flex items-center gap-2.5 rounded-md border border-border-subtle bg-muted/40 p-3 text-sm">
+					<KeyRoundIcon className="size-4 shrink-0 text-destructive" aria-hidden="true" />
+					<div className="flex min-w-0 flex-col gap-0.5">
+						<span className="font-medium text-foreground">{resolved.target.displayName}</span>
+						<code className="font-mono text-xs text-muted-foreground">{resolved.target.id}</code>
+					</div>
 				</div>
 			) : (
 				<Alert variant="destructive">
-					<AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+					<AlertTriangleIcon
+						className="mt-0.5 size-4 shrink-0 text-destructive"
+						aria-hidden="true"
+					/>
 					<div>
 						<AlertTitle>Passkey not found in trusted account records</AlertTitle>
 						<AlertDescription>
@@ -230,13 +254,14 @@ function RemovePasskeyProposalCard(props: {
 			<div className="flex items-center justify-end gap-2">
 				<Button
 					type="button"
-					variant="secondary"
+					variant="outline"
 					disabled={props.submitting}
 					onClick={(): void => {
 						props.onDiscard(props.proposalId);
 					}}
 				>
-					Discard
+					<XIcon className="size-3.5" aria-hidden="true" />
+					<span>Discard</span>
 				</Button>
 				<Button
 					type="button"
@@ -257,7 +282,8 @@ function RemovePasskeyProposalCard(props: {
 						});
 					}}
 				>
-					{props.confirmLabel}
+					<Trash2Icon className="size-3.5" aria-hidden="true" />
+					<span>{props.confirmLabel}</span>
 				</Button>
 			</div>
 		</div>
@@ -280,14 +306,21 @@ export function createSwitchboardRegistry(
 					<section className="sb-composed-surface flex flex-col gap-3.5 rounded-xl border border-primary/30 p-5">
 						<div className="flex flex-wrap items-center justify-between gap-2">
 							<h3 className="text-sm font-semibold text-foreground">{props.title}</h3>
-							<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								onClick={closeEvent.bound ? closeEvent.emit : callbacks.onClear}
-							>
-								Close
-							</Button>
+							{callbacks.proposalBadge === 'proposal' ? (
+								<Badge variant="composer">Proposal</Badge>
+							) : callbacks.proposalBadge === 'destructive' ? (
+								<Badge variant="destructive">Destructive</Badge>
+							) : (
+								<Button
+									type="button"
+									variant="ghost-faint"
+									size="icon-xs"
+									aria-label="Close"
+									onClick={closeEvent.bound ? closeEvent.emit : callbacks.onClear}
+								>
+									<XIcon className="size-3.5" aria-hidden="true" />
+								</Button>
+							)}
 						</div>
 						{props.subtitle !== undefined ? (
 							<p className="text-xs text-muted-foreground">{props.subtitle}</p>
@@ -299,18 +332,20 @@ export function createSwitchboardRegistry(
 			ClarifyChoices: ({ props }): ReactElement => (
 				<div className="flex flex-col gap-2.5">
 					<p className="text-xs text-muted-foreground">{props.question}</p>
-					<div className="flex flex-wrap gap-2">
+					<div className="flex flex-wrap gap-1.5">
 						{props.choices.map((choice) => (
 							<Button
 								key={`${choice.label}:${choice.refinedPrompt}`}
 								type="button"
-								variant="secondary"
-								size="sm"
+								variant="chip"
+								shape="pill"
+								size="xs"
 								onClick={(): void => {
 									callbacks.onClarify(choice.refinedPrompt);
 								}}
 							>
-								{choice.label}
+								<ArrowUpRightIcon className="size-3" aria-hidden="true" />
+								<span>{choice.label}</span>
 							</Button>
 						))}
 					</div>
@@ -361,6 +396,9 @@ export function createSwitchboardRegistry(
 							initialDescription={effectivePayload.description}
 							advisoryTitle={props.advisoryTitle}
 							confirmLabel={props.confirmLabel}
+							{...(callbacks.organizationName === undefined
+								? {}
+								: { organizationName: callbacks.organizationName })}
 							errorMessage={activeError}
 							submitting={submitting}
 							{...(callbacks.onUpdateProposalPayload === undefined
@@ -394,12 +432,22 @@ export function createSwitchboardRegistry(
 					}
 					return true;
 				});
+				const workspaceLabel =
+					props.workspaceId === undefined
+						? undefined
+						: (callbacks.knownWorkspaces?.find((ws) => ws.id === props.workspaceId)?.name ??
+							(props.workspaceId.length > 12
+								? `${props.workspaceId.slice(0, 8)}…`
+								: props.workspaceId));
 				return (
 					<div className="flex flex-col gap-2">
 						<div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
 							<span>
-								Filter: <strong className="text-foreground">{props.filter}</strong>
-								{props.workspaceId === undefined ? '' : ` · workspace ${props.workspaceId}`}
+								Filter:{' '}
+								<strong className="text-foreground">
+									{props.filter === 'machine-login' ? 'Machine login' : 'All requests'}
+								</strong>
+								{workspaceLabel === undefined ? '' : ` · workspace ${workspaceLabel}`}
 							</span>
 							<Badge variant={matching.length > 0 ? 'warning' : 'neutral'}>
 								{String(matching.length)} pending
@@ -422,7 +470,9 @@ export function createSwitchboardRegistry(
 												<span className="text-xs text-muted-foreground">{item.subtitle}</span>
 											)}
 										</div>
-										<Badge variant="accent">{item.kind}</Badge>
+										<Badge variant="accent">
+											{item.kind === 'machine-login' ? 'Machine login' : item.kind}
+										</Badge>
 									</li>
 								))}
 							</ul>

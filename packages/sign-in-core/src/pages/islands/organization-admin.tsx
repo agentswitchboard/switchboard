@@ -43,8 +43,39 @@ function eventLabelFor(kind: AuditRecord['kind']): string {
 	}
 }
 
+const auditDateFormatter = new Intl.DateTimeFormat('en-US', {
+	dateStyle: 'medium',
+	timeStyle: 'short',
+});
+
+function formatAuditTime(createdAtMillis: number): string {
+	const date = new Date(createdAtMillis);
+	if (Number.isNaN(date.getTime())) return '';
+	return auditDateFormatter.format(date);
+}
+
+function resolveAuditActor(
+	origin: AuditRecord['origin'],
+	viewerPersonId: string | undefined,
+): { readonly actor: string; readonly actorResolved: boolean } {
+	if (origin.kind === 'automatic') {
+		return { actor: 'Central (automatic)', actorResolved: true };
+	}
+	if (origin.kind === 'signInProvisioning') {
+		return { actor: 'Sign-in provisioning', actorResolved: true };
+	}
+	if (viewerPersonId !== undefined && origin.personId === viewerPersonId) {
+		return { actor: 'You', actorResolved: true };
+	}
+	return {
+		actor: origin.personId.length > 10 ? `${origin.personId.slice(0, 8)}…` : origin.personId,
+		actorResolved: false,
+	};
+}
+
 function changeRecordParts(record: AuditRecord): {
 	readonly time: string;
+	readonly displayTime: string;
 	readonly actor: string;
 	readonly actorLabel: string;
 	readonly eventLabel: string;
@@ -53,9 +84,10 @@ function changeRecordParts(record: AuditRecord): {
 } {
 	return {
 		time: new Date(record.createdAtMillis).toISOString(),
+		displayTime: formatAuditTime(record.createdAtMillis),
 		actor:
 			record.origin.kind === 'person'
-				? `${record.origin.personId} (${record.origin.permissionChecked})`
+				? record.origin.personId
 				: record.origin.kind === 'automatic'
 					? 'Central (automatic)'
 					: 'Sign-in provisioning',
@@ -223,6 +255,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	const [stepUpShown, renderStepUp] = React.useState(false);
 	const [reloadPendingCommit, setReloadPendingCommit] = React.useState(false);
 	const [copiedWorkspaceId, setCopiedWorkspaceId] = React.useState<string | null>(null);
+	const [viewerPersonId, setViewerPersonId] = React.useState<string | undefined>(undefined);
 
 	const operationId = React.useRef(props.operationId);
 	const pendingConfirmations = React.useRef<((confirmed: boolean) => void)[]>([]);
@@ -294,6 +327,20 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 			link.close();
 		};
 	}, [link, fetchOverview, showOverview]);
+
+	React.useEffect(() => {
+		const loadViewer = ports.loadViewerPersonId;
+		if (loadViewer === undefined) return;
+		let cancelled = false;
+		void loadViewer()
+			.then((personId): void => {
+				if (!cancelled) setViewerPersonId(personId);
+			})
+			.catch((): void => {});
+		return (): void => {
+			cancelled = true;
+		};
+	}, [ports.loadViewerPersonId]);
 
 	React.useEffect(() => {
 		if (!reloadPendingCommit) return;
@@ -441,16 +488,28 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	const workspaces: readonly OrganizationWorkspace[] =
 		overview.kind === 'loaded' ? overview.workspaces : [];
 
+	const workspaceNameById = new Map(
+		workspaces.map((workspace) => [workspace.workspaceId, workspace.name]),
+	);
 	const auditRows: readonly AuditChangeRow[] = records.map((record) => {
 		const parts = changeRecordParts(record);
+		const resolvedActor = resolveAuditActor(record.origin, viewerPersonId);
+		const target =
+			record.kind === 'machineAllowanceChanged'
+				? `${record.machineId} · ${workspaceNameById.get(record.workspaceId) ?? record.workspaceId} (${record.state})`
+				: (workspaceNameById.get(record.targetId) ??
+					(record.targetId === props.organizationId ? props.organizationName : record.targetId));
 		return {
 			id: record.id,
-			when: parts.time,
-			actor: parts.actor,
+			when: parts.displayTime,
+			whenIso: parts.time,
+			actor: resolvedActor.actor,
 			actorTitle: parts.actorLabel,
-			change: record.kind,
+			actorResolved: resolvedActor.actorResolved,
+			change: parts.eventLabel,
 			changeTitle: parts.eventLabel,
-			target: parts.subject,
+			target,
+			targetTitle: parts.subject,
 			fullLine: describeChangeRecord(record),
 		};
 	});
