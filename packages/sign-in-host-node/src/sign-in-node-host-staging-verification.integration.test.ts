@@ -17,6 +17,7 @@ import {
 	startNodeSignInHost,
 	type NodeSignInHost,
 } from '#sign-in-host-node/sign-in-node-host';
+import type { TrustedClientAddress } from '#sign-in-host-node/trusted-client-address';
 
 vi.useFakeTimers({ toFake: ['Date'] });
 const now = 2_208_988_800_000;
@@ -27,6 +28,19 @@ const issuer = 'http://localhost:9000';
 const ownerEmail = 'owner@example.invalid';
 const stagingSecret = 'staging-verification-secret-'.repeat(2);
 const entryPath = '/api/staging-verification/owner-session';
+const tailnetIssuer = 'https://staging-mac.proof-tailnet.ts.net:8443';
+const tailnetAuthority = new URL(tailnetIssuer).host;
+const servePolicy = {
+	kind: 'trusted-proxy',
+	peers: ['127.0.0.1', '::1'],
+	header: 'x-forwarded-for',
+} satisfies TrustedClientAddress;
+const serveHeaders = {
+	host: tailnetAuthority,
+	'x-forwarded-host': tailnetAuthority,
+	'x-forwarded-proto': 'https',
+	'x-forwarded-for': '100.64.0.9',
+};
 
 /** This suite's Node host settings: a loopback issuer, with the entry and secret as each case asks. */
 function stagingHostSettings(props: {
@@ -35,24 +49,26 @@ function stagingHostSettings(props: {
 	readonly entry: 'enabled' | 'omitted';
 	readonly secret?: string;
 	readonly hostname?: string;
-	/** Replaces this suite's loopback issuer and local Turnstile with a deployed Worker's. */
-	readonly workerIssuer?: string;
+	/** Replaces the loopback issuer and selects deployed Turnstile. */
+	readonly deployedIssuer?: string;
 	/** Replaces this suite's loopback issuer, keeping local Turnstile. */
 	readonly issuer?: string;
+	readonly clientAddress?: TrustedClientAddress;
 }): Record<string, unknown> {
 	return {
 		stateDirectory: props.stateDirectory,
 		centralSocketPath: props.centralSocketPath,
 		port: 0,
 		...(props.hostname === undefined ? {} : { hostname: props.hostname }),
+		...(props.clientAddress === undefined ? {} : { clientAddress: props.clientAddress }),
 		configuration: {
-			...(props.workerIssuer === undefined
+			...(props.deployedIssuer === undefined
 				? {
 						issuer: props.issuer ?? issuer,
 						turnstile: { kind: 'local', siteKey: 'fixture-site-key' },
 					}
 				: {
-						issuer: props.workerIssuer,
+						issuer: props.deployedIssuer,
 						turnstile: { kind: 'deployed', siteKey: 'fixture-site-key' },
 					}),
 			mode: 'private',
@@ -89,7 +105,7 @@ const silentOutput = (): Writable =>
 
 /** The real Node host, on a fresh state directory, in front of a central that answers 503. */
 async function withHost(
-	options: { readonly entry: 'enabled' | 'omitted'; readonly secret?: string },
+	options: Omit<Parameters<typeof stagingHostSettings>[0], 'stateDirectory' | 'centralSocketPath'>,
 	act: (host: NodeSignInHost, stateDirectory: string) => Promise<void>,
 ): Promise<void> {
 	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-11-sign-in-node-staging-'));
@@ -304,7 +320,7 @@ it('refuses to start the entry for a workers.dev issuer, which only a Cloudflare
 		centralSocketPath: '/state/central.sock',
 		entry: 'enabled',
 		secret: stagingSecret,
-		workerIssuer: 'https://staging-auth.agentswitchboard-staging.workers.dev',
+		deployedIssuer: 'https://staging-auth.agentswitchboard-staging.workers.dev',
 	});
 
 	// Act
@@ -320,6 +336,188 @@ it('refuses to start the entry for a workers.dev issuer, which only a Cloudflare
 			configuration: { ...Object(settings['configuration']), stagingVerificationEntry: undefined },
 		}).success,
 	).toBe(true);
+});
+
+it('requires a loopback bind and the Serve client-address policy for tailnet entry', (): void => {
+	const settings = stagingHostSettings({
+		stateDirectory: '/state',
+		centralSocketPath: '/state/central.sock',
+		entry: 'enabled',
+		secret: stagingSecret,
+		deployedIssuer: tailnetIssuer,
+		clientAddress: servePolicy,
+	});
+
+	expect(nodeSignInSettingsSchema.safeParse(settings).success).toBe(true);
+	expect(
+		nodeSignInSettingsSchema.safeParse({ ...settings, hostname: '0.0.0.0' }).error?.issues,
+	).toContainEqual(expect.objectContaining({ path: ['hostname'] }));
+	for (const clientAddress of [
+		{ kind: 'socket-peer' },
+		{ ...servePolicy, header: 'x-real-ip' },
+		{ ...servePolicy, peers: ['192.0.2.9'] },
+	]) {
+		expect(
+			nodeSignInSettingsSchema.safeParse({ ...settings, clientAddress }).error?.issues,
+		).toContainEqual(expect.objectContaining({ path: ['clientAddress'] }));
+	}
+});
+
+const tailnetHostOptions = {
+	entry: 'enabled',
+	secret: stagingSecret,
+	deployedIssuer: tailnetIssuer,
+	clientAddress: servePolicy,
+} as const;
+
+it.each([
+	[tailnetIssuer, '100.64.0.9'],
+	['https://staging-mac.proof-tailnet.ts.net', 'fd7a:115c:a1e0::9'],
+])(
+	'issues a native owner session at %s through the real listener for Serve client %s',
+	async (configuredIssuer, client): Promise<void> => {
+		const authority = new URL(configuredIssuer).host;
+		await withHost(
+			{ ...tailnetHostOptions, deployedIssuer: configuredIssuer },
+			async (host, stateDirectory): Promise<void> => {
+				const answer = await sendExactly({
+					host,
+					method: 'POST',
+					path: entryPath,
+					headers: {
+						...serveHeaders,
+						host: authority,
+						'x-forwarded-host': authority,
+						'x-forwarded-for': client,
+						authorization: `Bearer ${stagingSecret}`,
+						'content-type': 'application/json',
+					},
+					body: '{}',
+				});
+
+				expect(answer.status).toBe(200);
+				expect(answer.headers.getSetCookie()).toHaveLength(1);
+				const issued = stagingVerificationOwnerSessionSchema.parse(await answer.json());
+				await host.close();
+				const stored = await readStoredOwner(stateDirectory);
+				expect(stored.people).toEqual([
+					{ id: issued.userId, emailVerified: true, secondFactorSetAt: null },
+				]);
+				expect(stored.sessions).toEqual([
+					expect.objectContaining({ secondFactorAt: now, secondFactorMethod: 'app' }),
+				]);
+			},
+		);
+	},
+);
+
+function postRawTailnetEntry(
+	host: NodeSignInHost,
+	headerLines: readonly string[],
+	target = entryPath,
+): Promise<string> {
+	return new Promise((resolveReply, rejectReply): void => {
+		const socket = connect(Number(host.address.port), host.address.hostname);
+		let reply = '';
+		socket.setEncoding('utf8');
+		socket.on('data', (chunk: string): void => {
+			reply += chunk;
+		});
+		socket.once('error', rejectReply);
+		socket.once('close', (): void => resolveReply(reply));
+		// HTTP/1.0 lets a missing Host reach the route instead of Node's HTTP/1.1 parser guard.
+		socket.end(
+			[
+				`POST ${target} HTTP/1.0`,
+				...headerLines,
+				`Authorization: Bearer ${stagingSecret}`,
+				'Content-Type: application/json',
+				'Content-Length: 2',
+				'Connection: close',
+				'',
+				'{}',
+			].join('\r\n'),
+		);
+	});
+}
+
+it('refuses absent, duplicated and conflicting Serve ingress evidence with zero session effects', async (): Promise<void> => {
+	await withHost(tailnetHostOptions, async (host, stateDirectory): Promise<void> => {
+		const hostLine = `Host: ${tailnetAuthority}`;
+		const forwardedHost = `X-Forwarded-Host: ${tailnetAuthority}`;
+		const proto = 'X-Forwarded-Proto: https';
+		const client = 'X-Forwarded-For: 100.64.0.9';
+		const validHeaders = [hostLine, forwardedHost, proto, client];
+		const withoutOne = validHeaders.map((missing) =>
+			validHeaders.filter((line) => line !== missing),
+		);
+		const repeated = validHeaders.map((line) => [...validHeaders, line]);
+
+		const deniedHeaders = [
+			...withoutOne,
+			...repeated,
+			[hostLine],
+			['Host: auth.getagentswitchboard.com', forwardedHost, proto, client],
+			['Host: staging-mac.proof-tailnet.ts.net', forwardedHost, proto, client],
+			['Host: STAGING-mac.proof-tailnet.ts.net:8443', forwardedHost, proto, client],
+			[hostLine, 'X-Forwarded-Host: staging-mac.proof-tailnet.ts.net', proto, client],
+			[hostLine, `X-Forwarded-Host: ${tailnetAuthority}, ${tailnetAuthority}`, proto, client],
+			[hostLine, forwardedHost, 'X-Forwarded-Proto: http', client],
+			[hostLine, forwardedHost, 'X-Forwarded-Proto: https, https', client],
+			[hostLine, forwardedHost, 'X-Forwarded-Proto: HTTPS', client],
+			[hostLine, forwardedHost, proto, 'X-Forwarded-For: missing-address'],
+			[hostLine, forwardedHost, proto, 'X-Forwarded-For: 100.64.0.9, 100.64.0.8'],
+			[...validHeaders, 'Forwarded: host=auth.getagentswitchboard.com;proto=http'],
+			[...validHeaders, 'Via: 1.1 unrelated-proxy.example.invalid'],
+			[...validHeaders, 'X-Forwarded-Port: 443'],
+		];
+		const deniedReplies = await Promise.all(
+			deniedHeaders.map((headers) => postRawTailnetEntry(host, headers)),
+		);
+		for (const [index, reply] of deniedReplies.entries()) {
+			expect(reply.split('\r\n')[0], `ingress case ${index}`).toMatch(
+				/^HTTP\/1\.[01] 404 Not Found$/u,
+			);
+			expect(reply).toContain('{"error":"not-found"}');
+			expect(reply.toLowerCase()).not.toContain('set-cookie');
+		}
+		const queryReplies = await Promise.all(
+			['?', '?extra=1'].map((query) =>
+				postRawTailnetEntry(host, validHeaders, `${entryPath}${query}`),
+			),
+		);
+		for (const reply of queryReplies) {
+			expect(reply.split('\r\n')[0]).toMatch(/^HTTP\/1\.[01] 400 Bad Request$/u);
+			expect(reply).toContain('{"error":"invalid-request"}');
+			expect(reply.toLowerCase()).not.toContain('set-cookie');
+		}
+		await host.close();
+		expect(await readStoredOwner(stateDirectory)).toEqual({ people: [], sessions: [] });
+	});
+});
+
+it('refuses Serve headers from a loopback socket peer outside the explicit proxy list', async (): Promise<void> => {
+	await withHost(
+		{ ...tailnetHostOptions, clientAddress: { ...servePolicy, peers: ['::1'] } },
+		async (host, stateDirectory): Promise<void> => {
+			const answer = await sendExactly({
+				host,
+				method: 'POST',
+				path: entryPath,
+				headers: {
+					...serveHeaders,
+					authorization: `Bearer ${stagingSecret}`,
+					'content-type': 'application/json',
+				},
+				body: '{}',
+			});
+			expect(answer.status).toBe(404);
+			expect(await answer.json()).toEqual({ error: 'not-found' });
+			expect(answer.headers.has('set-cookie')).toBe(false);
+			await host.close();
+			expect(await readStoredOwner(stateDirectory)).toEqual({ people: [], sessions: [] });
+		},
+	);
 });
 
 it.each([

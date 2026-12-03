@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { loadSignInSettings } from '#sign-in-host-node/cli/load-sign-in-settings';
+import { nodeSignInSettingsSchema } from '#sign-in-host-node/sign-in-node-host';
 import {
 	fixtureSecrets,
 	settingsWithFixtureSecrets,
@@ -42,6 +43,46 @@ it('accepts comments and a trailing comma, and supplies the merged settings', as
 		centralSocketPath: settings.centralSocketPath,
 	});
 });
+
+it.each([
+	'https://getagentswitchboard.com',
+	'https://auth.getagentswitchboard.com',
+	'https://getagentswitchboard.dev',
+	'https://auth.getagentswitchboard.dev',
+])(
+	'refuses a staging verification secret from the private file on %s',
+	async (issuer): Promise<void> => {
+		const settings = signInRunnerSettings({ root: directory, issuer });
+		await writeFile(
+			configPath,
+			JSON.stringify({
+				...settings,
+				configuration: {
+					...settings.configuration,
+					turnstile: { kind: 'deployed', siteKey: 'fixture-site-key' },
+				},
+				secretsFile,
+			}),
+		);
+		const { stagingVerificationSecret, ...productionSecrets } = fixtureSecrets;
+		await writeFile(secretsFile, JSON.stringify(productionSecrets));
+		const ordinary = await loadSignInSettings(configPath);
+		if (ordinary.kind !== 'loaded') throw new Error('Expected production settings to load');
+		const parsed = nodeSignInSettingsSchema.parse(ordinary.settings);
+		expect(parsed.configuration.stagingVerificationEntry).toBeUndefined();
+		expect(parsed.stagingVerificationSecret).toBeUndefined();
+
+		await writeFile(secretsFile, JSON.stringify(fixtureSecrets));
+		const contaminated = await loadSignInSettings(configPath);
+		if (contaminated.kind !== 'loaded')
+			throw new Error('Expected the actual file settings to reach validation');
+		const rejected = nodeSignInSettingsSchema.safeParse(contaminated.settings);
+		expect(rejected.error?.issues).toEqual([
+			expect.objectContaining({ path: ['stagingVerificationSecret'] }),
+		]);
+		expect(rejected.error?.message.includes(stagingVerificationSecret)).toBe(false);
+	},
+);
 
 it('refuses malformed JSONC and a relative secrets path without echoing values', async (): Promise<void> => {
 	await writeFile(configPath, `{ "port": "${fixtureSecrets.secret}"`);
