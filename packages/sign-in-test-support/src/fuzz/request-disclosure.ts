@@ -39,7 +39,18 @@ export async function observeRequestAnswer(response: Response): Promise<Observed
 	// (to-response.mjs:58–67), so an empty refusal or redirect carries no JSON to parse. An empty
 	// success claiming JSON is still malformed.
 	const bodyless = text === '' && response.status >= 300;
-	if (!bodyless && response.headers.get('content-type')?.includes('json')) {
+	const contentType = response.headers.get('content-type') ?? '';
+	if (!bodyless && contentType.includes('x-ndjson')) {
+		try {
+			body = text
+				.split('\n')
+				.map((line) => line.trim())
+				.filter((line) => line.length > 0)
+				.map((line): unknown => JSON.parse(line));
+		} catch {
+			throw new Error('S2 documented-answer: response claims NDJSON but is malformed');
+		}
+	} else if (!bodyless && contentType.includes('json')) {
 		try {
 			body = JSON.parse(text);
 		} catch {

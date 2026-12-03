@@ -197,6 +197,7 @@ export async function observeNavigationReadiness(browser: NavigationBrowser): Pr
 const mePageTerminalRequestPaths = [
 	'/api/auth/passkey/list-user-passkeys',
 	'/api/auth/list-accounts',
+	'/api/auth/get-session',
 ] as const;
 
 async function rejectWhenAborted<TValue>(
@@ -347,8 +348,11 @@ export async function observeNavigationFactors(browser: NavigationBrowser): Prom
 	const original = (await rows())[0];
 	if (original === undefined) throw new Error('Original app missing');
 	await awaitMePageRequestsAfter(browser, () => visitNavigation(browser, '/me'));
+	await proof.page.getByRole('button', { name: 'Regenerate codes' }).click();
+	const regenerateDialog = proof.page.getByRole('alertdialog');
+	await regenerateDialog.waitFor();
 	const recovery = await proof.responseTo('/api/auth/two-factor/generate-backup-codes', () =>
-		proof.page.getByRole('button', { name: 'Replace recovery codes' }).click(),
+		regenerateDialog.getByRole('button', { name: 'Regenerate', exact: true }).click(),
 	);
 	expect(recovery.response.status).toBe(200);
 	await proof.page.getByRole('heading', { name: 'Save your recovery codes' }).waitFor();
@@ -368,7 +372,10 @@ export async function observeNavigationFactors(browser: NavigationBrowser): Prom
 			.where(eq(passkey.userId, ownerId)),
 	).toHaveLength(1);
 	const removeApp = await proof.responseTo('/api/auth/two-factor/remove-app', () =>
-		proof.page.getByRole('button', { name: 'Remove app before replacing it' }).click(),
+		proof.page
+			.locator('[data-slot="card"]', { hasText: 'Authenticator App' })
+			.getByRole('button', { name: 'Remove', exact: true })
+			.click(),
 	);
 	expect(removeApp.response.status).toBe(200);
 	expect(await rows()).toEqual([]);

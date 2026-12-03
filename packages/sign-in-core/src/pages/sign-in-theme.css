@@ -10,6 +10,7 @@
 @source './**/*.ts';
 @source '../../node_modules/@agent-collaboration/switchboard-ui/dist/**/*.js';
 @source '../../node_modules/@agent-collaboration/switchboard-auth-ui/dist/**/*.js';
+@source '../../../switchboard-genui/dist/**/*.js';
 
 @font-face {
 	font-family: 'Inter';

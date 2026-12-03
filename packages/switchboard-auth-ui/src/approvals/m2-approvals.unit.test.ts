@@ -364,13 +364,24 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		expect(container.querySelector('[data-sb-view="m2-approvals-inbox"]')).not.toBeNull();
 		expect(screen.getByText('4 waiting')).toBeTruthy();
 
-		// Provider approval: numbered options + Persistent & Not verified badges
+		// Provider approval: keyboard shortcuts via aria-keyshortcuts (no raw #N prefixes) + Persistent & Not verified badges
 		const approvalCard = requireCard(container, 'apr-m2-01');
-		expect(within(approvalCard).getByText('#1')).toBeTruthy();
-		expect(within(approvalCard).getByText('#2')).toBeTruthy();
-		expect(within(approvalCard).getByText('#3')).toBeTruthy();
-		expect(within(approvalCard).getByText('#4')).toBeTruthy();
-		expect(within(approvalCard).getByText('#5')).toBeTruthy();
+		expect(
+			within(approvalCard)
+				.getByRole('button', { name: 'Allow once' })
+				.getAttribute('aria-keyshortcuts'),
+		).toBe('1');
+		expect(
+			within(approvalCard)
+				.getByRole('button', { name: 'Decline' })
+				.getAttribute('aria-keyshortcuts'),
+		).toBe('4');
+		expect(
+			within(approvalCard)
+				.getByRole('button', { name: 'Abort turn' })
+				.getAttribute('aria-keyshortcuts'),
+		).toBe('5');
+		expect(within(approvalCard).queryByText('#1')).toBeNull();
 		expect(within(approvalCard).getByText('Persistent')).toBeTruthy();
 		expect(within(approvalCard).getByText('Not verified')).toBeTruthy();
 		expect(within(approvalCard).getByText('Kept until changed · Rules file')).toBeTruthy();
@@ -386,29 +397,19 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		expect(qScope.getByText('Posts a summary once verification completes.')).toBeTruthy();
 		expect(qScope.getByText('Choose which staging lane runs first.')).toBeTruthy();
 
-		// Visible small-integer field numbers (#1, #2, #3) beside every question field label
-		const releaseNoteRow = qScope.getByText('Release note').parentElement;
-		const notifyChannelRow = qScope.getByText('Notify channel').parentElement;
-		const targetLaneRow = qScope.getByText('Target lane').parentElement;
-		expect(releaseNoteRow).toBeInstanceOf(HTMLElement);
-		expect(notifyChannelRow).toBeInstanceOf(HTMLElement);
-		expect(targetLaneRow).toBeInstanceOf(HTMLElement);
-		if (
-			releaseNoteRow instanceof HTMLElement &&
-			notifyChannelRow instanceof HTMLElement &&
-			targetLaneRow instanceof HTMLElement
-		) {
-			expect(within(releaseNoteRow).getByText('#1')).toBeTruthy();
-			expect(within(notifyChannelRow).getByText('#2')).toBeTruthy();
-			expect(within(targetLaneRow).getByText('#3')).toBeTruthy();
-		}
+		// Clean question labels without raw #1/#2/#3 prefixes; singleChoice buttons carry aria-keyshortcuts
+		expect(qScope.queryByText('#1')).toBeNull();
+		expect(qScope.queryByText('#2')).toBeNull();
+		expect(qScope.queryByText('#3')).toBeNull();
+		expect(qScope.getByText('Release note')).toBeTruthy();
+		expect(qScope.getByText('Notify channel')).toBeTruthy();
+		expect(qScope.getByText('Target lane')).toBeTruthy();
 
-		// Visible small-integer choice option numbers (#1, #2) inside singleChoice option buttons
 		const targetLaneGroup = qScope.getByRole('group', { name: 'Target lane' });
 		const canaryButton = within(targetLaneGroup).getByRole('button', { name: 'Canary' });
 		const fullButton = within(targetLaneGroup).getByRole('button', { name: 'Full' });
-		expect(within(canaryButton).getByText('#1')).toBeTruthy();
-		expect(within(fullButton).getByText('#2')).toBeTruthy();
+		expect(canaryButton.getAttribute('aria-keyshortcuts')).toBe('1');
+		expect(fullButton.getAttribute('aria-keyshortcuts')).toBe('2');
 
 		// Both unprovenCall operations
 		const startSessionCard = requireCard(container, 'unp-m2-03');

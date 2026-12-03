@@ -298,20 +298,28 @@ describe('V12 Lane C M2 Approvals Playwright fixture harness', () => {
 				expect(layoutMetrics.loadedFonts).toContain('Inter');
 				expect(layoutMetrics.loadedFonts).toContain('JetBrains Mono');
 
-				// Provider approval card: numbered options #1..#4 + Persistent + Not verified
+				// Provider approval card: clean labels with aria-keyshortcuts (no raw #N prefixes) + Persistent + Not verified
 				const approvalCard = page.locator('[data-sb-approval-card="apr-m2-fix-1"]');
-				expect(await approvalCard.getByText('#1', { exact: true }).first().isVisible()).toBe(true);
-				expect(await approvalCard.getByText('#2', { exact: true }).first().isVisible()).toBe(true);
-				expect(await approvalCard.getByText('#3', { exact: true }).first().isVisible()).toBe(true);
-				expect(await approvalCard.getByText('#4', { exact: true }).first().isVisible()).toBe(true);
+				expect(
+					await approvalCard
+						.getByRole('button', { name: 'Allow once' })
+						.getAttribute('aria-keyshortcuts'),
+				).toBe('1');
+				expect(
+					await approvalCard
+						.getByRole('button', { name: 'Decline' })
+						.getAttribute('aria-keyshortcuts'),
+				).toBe('4');
+				expect(await approvalCard.getByText('#1', { exact: true }).count()).toBe(0);
 				expect(await approvalCard.getByText('Persistent').isVisible()).toBe(true);
 				expect(await approvalCard.getByText('Not verified').isVisible()).toBe(true);
 
-				// Switchboard bot provenance (machineId: null) -> explicit badge, zero "null" text
+				// Switchboard bot provenance (machineId: null) -> explicit badge, zero "null" text, no raw requestId in footer
 				const questionCard = page.locator('[data-sb-approval-card="qst-m2-fix-2"]');
 				expect(await questionCard.getByText('Switchboard bot').isVisible()).toBe(true);
 				expect(await questionCard.locator('.lucide-cpu').count()).toBe(0);
 				expect(await questionCard.innerText()).not.toMatch(/\bnull\b/u);
+				expect(await questionCard.innerText()).not.toContain('qst-m2-fix-2');
 
 				// Terminal locked card: every action button is disabled before any click
 				const terminalCard = page.locator('[data-sb-approval-card="apr-m2-fix-4"]');

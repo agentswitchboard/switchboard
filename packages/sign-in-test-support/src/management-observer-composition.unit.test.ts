@@ -25,19 +25,27 @@ it('production Worker composes only the ordinary HTTP and named management facto
 			ts.isIdentifier(node.expression) &&
 			['createSignInManagementBinding', 'createSignInHttpHandler'].includes(node.expression.text)
 		) {
-			// The HTTP handler's only admitted second argument is the after-response hook literal.
+			// The HTTP handler's only admitted second-argument keys are `deferAfterResponse`, `composerProxy`, and `checkComposeRateLimit` (never an observer).
+			const admittedHttpOptionNames = new Set([
+				'deferAfterResponse',
+				'composerProxy',
+				'checkComposeRateLimit',
+			]);
 			const options = node.arguments[1];
-			const onlyAfterResponseHook =
+			const onlyAdmittedHttpOptions =
 				node.expression.text === 'createSignInHttpHandler' &&
 				options !== undefined &&
 				ts.isObjectLiteralExpression(options) &&
-				options.properties.length === 1 &&
-				options.properties[0]?.name !== undefined &&
-				ts.isIdentifier(options.properties[0].name) &&
-				options.properties[0].name.text === 'deferAfterResponse';
+				options.properties.length > 0 &&
+				options.properties.every(
+					(property) =>
+						(ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
+						ts.isIdentifier(property.name) &&
+						admittedHttpOptionNames.has(property.name.text),
+				);
 			calls.push({
 				factory: node.expression.text,
-				argumentCount: node.arguments.length - (onlyAfterResponseHook ? 1 : 0),
+				argumentCount: node.arguments.length - (onlyAdmittedHttpOptions ? 1 : 0),
 			});
 		}
 		ts.forEachChild(node, visit);

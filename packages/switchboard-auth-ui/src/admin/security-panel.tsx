@@ -1,4 +1,14 @@
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from '@agent-collaboration/switchboard-ui/ui/alert-dialog';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
@@ -6,7 +16,18 @@ import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import { cn } from 'cn';
-import { PlusIcon } from 'lucide-react';
+import {
+	CheckIcon,
+	KeyRoundIcon,
+	Link2Icon,
+	LogOutIcon,
+	PencilIcon,
+	PlusIcon,
+	RotateCwIcon,
+	SmartphoneIcon,
+	Trash2Icon,
+	XIcon,
+} from 'lucide-react';
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import { GitHubIcon, GoogleIcon } from '../icons/index';
@@ -57,19 +78,27 @@ function LinkedAccountRowAction(props: {
 				</Badge>
 			);
 		case 'unavailable':
-			return <span className="text-xs text-muted-foreground">Unavailable</span>;
+			return <Badge variant="neutral">Unavailable</Badge>;
 		case 'linkable':
 			return (
-				<Button
-					type="button"
-					variant="secondary"
-					size="sm"
-					disabled={props.row.disabled}
-					onClick={props.onLink}
-				>
-					{props.row.linking ? <Spinner /> : null}
-					<span>{`Link ${props.name}`}</span>
-				</Button>
+				<div className="flex items-center gap-2">
+					<Button
+						type="button"
+						variant="ghost"
+						size="xs"
+						aria-label={`Link ${props.name}`}
+						disabled={props.row.disabled}
+						onClick={props.onLink}
+					>
+						{props.row.linking ? (
+							<Spinner />
+						) : (
+							<Link2Icon className="size-3.5" aria-hidden="true" />
+						)}
+						<span>Link</span>
+					</Button>
+					<Badge variant="neutral">Not linked</Badge>
+				</div>
 			);
 		default:
 			return props.row satisfies never;
@@ -145,6 +174,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 	const [draftName, setDraftName] = useState('');
 	const [renameError, setRenameError] = useState<string | null>(null);
 	const [savingRename, setSavingRename] = useState(false);
+	const [confirmRegenerateOpen, setConfirmRegenerateOpen] = useState(false);
 
 	const startRename = (passkey: PasskeyListItem): void => {
 		setEditingId(passkey.id);
@@ -248,7 +278,8 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 												props.onRetryPasskeys?.();
 											}}
 										>
-											Retry
+											<RotateCwIcon className="size-3.5" aria-hidden="true" />
+											<span>Retry</span>
 										</Button>
 									) : null}
 								</div>
@@ -265,6 +296,9 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 								{props.passkeys.map((passkey) => {
 									const isEditing = editingId === passkey.id;
 									const errorId = `passkey-rename-error-${passkey.id}`;
+									const passkeyMeta = [passkey.created, passkey.lastUsed]
+										.filter(Boolean)
+										.join(' · ');
 									return (
 										<li
 											key={passkey.id}
@@ -292,7 +326,8 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 														/>
 														<div className="flex items-center gap-1.5">
 															<Button type="submit" size="sm" disabled={savingRename}>
-																Save
+																<CheckIcon className="size-3.5" aria-hidden="true" />
+																<span>Save</span>
 															</Button>
 															<Button
 																type="button"
@@ -301,7 +336,8 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 																disabled={savingRename}
 																onClick={cancelRename}
 															>
-																Cancel
+																<XIcon className="size-3.5" aria-hidden="true" />
+																<span>Cancel</span>
 															</Button>
 														</div>
 													</div>
@@ -322,22 +358,23 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 														<div className="truncate text-sm font-medium text-foreground">
 															{passkey.name}
 														</div>
-														<div className="text-xs text-faint-foreground">
-															{[passkey.created, passkey.lastUsed].filter(Boolean).join(' · ')}
-														</div>
+														{passkeyMeta.length > 0 ? (
+															<div className="text-xs text-faint-foreground">{passkeyMeta}</div>
+														) : null}
 													</div>
 													<div className="flex shrink-0 items-center gap-1.5">
 														{props.onRenamePasskey !== undefined ? (
 															<Button
 																type="button"
-																variant="secondary"
+																variant="ghost"
 																size="sm"
 																disabled={props.passkeyBusy === true}
 																onClick={(): void => {
 																	startRename(passkey);
 																}}
 															>
-																Rename
+																<PencilIcon className="size-3.5" aria-hidden="true" />
+																<span>Rename</span>
 															</Button>
 														) : null}
 														<Button
@@ -349,7 +386,8 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 																props.onRemovePasskey(passkey);
 															}}
 														>
-															Remove
+															<Trash2Icon className="size-3.5" aria-hidden="true" />
+															<span>Remove</span>
 														</Button>
 													</div>
 												</div>
@@ -368,28 +406,38 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 					<div className="flex flex-col gap-3">
 						<div className="flex items-center justify-between gap-2">
 							<h2 className="text-sm font-semibold text-foreground">Authenticator App</h2>
-							{props.totpEnabled !== undefined ? (
-								<Badge variant={props.totpEnabled ? 'positive' : 'neutral'}>
-									{props.totpEnabled ? 'Enabled' : 'Optional'}
-								</Badge>
-							) : null}
+							<Badge variant={props.totpEnabled === true ? 'positive' : 'neutral'}>
+								{props.totpEnabled === true ? 'Enabled' : 'Optional'}
+							</Badge>
 						</div>
 						<p className="text-xs text-muted-foreground">
 							Add a TOTP authenticator app as an additional verification method.
 						</p>
 						<div className="flex flex-wrap gap-2">
-							{props.onRemoveApp !== undefined ? (
-								<Button type="button" variant="secondary" size="sm" onClick={props.onRemoveApp}>
-									Remove app before replacing it
-								</Button>
-							) : null}
-							{props.onSetupTotp !== undefined ? (
+							{props.totpEnabled === true ? (
+								<>
+									{props.onSetupTotp !== undefined ? (
+										<Button type="button" variant="secondary" size="sm" onClick={props.onSetupTotp}>
+											<SmartphoneIcon className="size-3.5" aria-hidden="true" />
+											<span>Replace app</span>
+										</Button>
+									) : null}
+									{props.onRemoveApp !== undefined ? (
+										<Button
+											type="button"
+											variant="destructive"
+											size="sm"
+											onClick={props.onRemoveApp}
+										>
+											<Trash2Icon className="size-3.5" aria-hidden="true" />
+											<span>Remove</span>
+										</Button>
+									) : null}
+								</>
+							) : props.onSetupTotp !== undefined ? (
 								<Button type="button" variant="secondary" size="sm" onClick={props.onSetupTotp}>
-									{props.onRemoveApp !== undefined
-										? 'Set up replacement app'
-										: props.totpEnabled === true
-											? 'Manage app'
-											: 'Set up app'}
+									<SmartphoneIcon className="size-3.5" aria-hidden="true" />
+									<span>Set up app</span>
 								</Button>
 							) : null}
 						</div>
@@ -405,7 +453,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 							) : null}
 						</div>
 						<p className="text-xs text-muted-foreground">
-							Replacing them makes your current codes stop working.
+							One-time backup codes if you lose access to your devices.
 						</p>
 						{props.onRegenerateRecoveryCodes !== undefined ? (
 							<div>
@@ -413,9 +461,12 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 									type="button"
 									variant="secondary"
 									size="sm"
-									onClick={props.onRegenerateRecoveryCodes}
+									onClick={(): void => {
+										setConfirmRegenerateOpen(true);
+									}}
 								>
-									Replace recovery codes
+									<KeyRoundIcon className="size-3.5" aria-hidden="true" />
+									<span>Regenerate codes</span>
 								</Button>
 							</div>
 						) : null}
@@ -443,7 +494,11 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 							disabled={props.signOutBusy === true}
 							onClick={props.onSignOut}
 						>
-							{props.signOutBusy === true ? <Spinner /> : null}
+							{props.signOutBusy === true ? (
+								<Spinner />
+							) : (
+								<LogOutIcon className="size-3.5" aria-hidden="true" />
+							)}
 							<span>Sign out</span>
 						</Button>
 					</div>
@@ -457,6 +512,29 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 						</div>
 					) : null}
 				</Card>
+			) : null}
+			{props.onRegenerateRecoveryCodes !== undefined ? (
+				<AlertDialog open={confirmRegenerateOpen} onOpenChange={setConfirmRegenerateOpen}>
+					<AlertDialogContent>
+						<AlertDialogHeader>
+							<AlertDialogTitle>Regenerate recovery codes?</AlertDialogTitle>
+							<AlertDialogDescription>
+								Your current codes will stop working once new ones are generated.
+							</AlertDialogDescription>
+						</AlertDialogHeader>
+						<AlertDialogFooter>
+							<AlertDialogCancel>Cancel</AlertDialogCancel>
+							<AlertDialogAction
+								onClick={(): void => {
+									setConfirmRegenerateOpen(false);
+									props.onRegenerateRecoveryCodes?.();
+								}}
+							>
+								Regenerate
+							</AlertDialogAction>
+						</AlertDialogFooter>
+					</AlertDialogContent>
+				</AlertDialog>
 			) : null}
 		</div>
 	);

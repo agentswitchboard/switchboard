@@ -168,7 +168,6 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 									className="flex flex-wrap items-center justify-between gap-2 text-xs"
 								>
 									<span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-										<span className="font-mono text-faint-foreground">#{option.id}</span>
 										<span className="truncate">{formatOptionLifetime(option.lasts).text}</span>
 									</span>
 									<OptionLifetimeWarningBadge lasts={option.lasts} />
@@ -189,14 +188,12 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								type="button"
 								size="sm"
 								variant="ghost-destructive"
+								aria-keyshortcuts={String(abortOption.id)}
 								disabled={isTerminal}
 								onClick={(): void => {
 									handleSelect(abortOption.id, abortOption.effect);
 								}}
 							>
-								<span aria-hidden="true" className="font-mono text-xs opacity-75">
-									#{abortOption.id}
-								</span>
 								<span>
 									{request.chosenOptionId === abortOption.id
 										? `✓ ${abortOption.label}`
@@ -212,14 +209,12 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								type="button"
 								size="sm"
 								variant="destructive"
+								aria-keyshortcuts={String(declineOption.id)}
 								disabled={isTerminal}
 								onClick={(): void => {
 									handleSelect(declineOption.id, declineOption.effect);
 								}}
 							>
-								<span aria-hidden="true" className="font-mono text-xs opacity-75">
-									#{declineOption.id}
-								</span>
 								<span>
 									{request.chosenOptionId === declineOption.id
 										? `✓ ${declineOption.label}`
@@ -233,15 +228,13 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								type="button"
 								size="sm"
 								variant="secondary"
+								aria-keyshortcuts={String(timedAllow.id)}
 								disabled={isTerminal}
 								onClick={(): void => {
 									handleSelect(timedAllow.id, timedAllow.effect);
 								}}
 							>
 								<ClockIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-								<span aria-hidden="true" className="font-mono text-xs text-faint-foreground">
-									#{timedAllow.id}
-								</span>
 								<span>
 									{request.chosenOptionId === timedAllow.id
 										? `✓ ${timedAllow.label}`
@@ -255,15 +248,13 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 							<div className="inline-flex h-8 items-stretch divide-x divide-positive-border overflow-hidden rounded-md border border-positive-border bg-positive-tint">
 								<button
 									type="button"
+									aria-keyshortcuts={String(primaryAllow.id)}
 									disabled={isTerminal}
 									onClick={(): void => {
 										handleSelect(primaryAllow.id, primaryAllow.effect);
 									}}
 									className="inline-flex cursor-pointer items-center gap-1.5 px-3 text-xs font-semibold text-positive transition-colors outline-none hover:bg-positive/20 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45"
 								>
-									<span aria-hidden="true" className="font-mono text-xs opacity-80">
-										#{primaryAllow.id}
-									</span>
 									<span>
 										{request.chosenOptionId === primaryAllow.id
 											? `✓ ${primaryAllow.label}`
@@ -285,20 +276,13 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 												<DropdownMenuItem
 													key={option.id}
 													layout="stacked"
+													aria-keyshortcuts={String(option.id)}
 													onClick={(): void => {
 														handleSelect(option.id, option.effect);
 													}}
 												>
 													<div className="flex w-full items-center justify-between gap-2">
-														<span className="flex items-center gap-1.5 font-medium text-foreground">
-															<span
-																aria-hidden="true"
-																className="font-mono text-xs text-faint-foreground"
-															>
-																#{option.id}
-															</span>
-															<span>{option.label}</span>
-														</span>
+														<span className="font-medium text-foreground">{option.label}</span>
 														<OptionLifetimeWarningBadge lasts={option.lasts} />
 													</div>
 													<span className="text-xs text-faint-foreground">

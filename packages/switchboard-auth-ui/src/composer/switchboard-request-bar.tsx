@@ -7,13 +7,10 @@ import {
 import type { Spec } from '@json-render/core';
 import { useCallback, useMemo, type ReactElement } from 'react';
 
-import { validateSwitchboardSpec } from '../catalog/switchboard-catalog';
-import {
-	createSwitchboardRegistry,
-	type SwitchboardComposerCallbacks,
-} from '../registry/switchboard-registry';
+import { validateSwitchboardSpec, type ComposerDestination } from '../catalog/switchboard-catalog';
+import { createSwitchboardRegistry } from '../registry/switchboard-registry';
 
-export interface SwitchboardRequestBarProps extends Omit<SwitchboardComposerCallbacks, 'onClear'> {
+export interface SwitchboardRequestBarProps {
 	readonly organizationName: string;
 	readonly pendingApprovalCount: number;
 	readonly activeSpec: Spec | null;
@@ -21,6 +18,14 @@ export interface SwitchboardRequestBarProps extends Omit<SwitchboardComposerCall
 	readonly onQueryChange?: (nextQuery: string) => void;
 	readonly onSpecChange: (spec: Spec | null) => void;
 	readonly onIntentTriggered?: (intent: LocalComposerIntent) => void;
+	readonly onClarify: (refinedPrompt: string) => void;
+	readonly onDiscardProposal: (proposalId: string) => void;
+	readonly onSubmitWorkspace: (input: {
+		readonly proposalId: string;
+		readonly name: string;
+		readonly description: string;
+	}) => void;
+	readonly onOpenDestination?: (destination: ComposerDestination) => void;
 }
 
 export function SwitchboardRequestBar({
@@ -44,7 +49,15 @@ export function SwitchboardRequestBar({
 				},
 				onClarify,
 				onDiscardProposal,
-				onSubmitWorkspace,
+				onSubmitProposal: (input): void => {
+					if (input.payload.proposalKind === 'createWorkspace') {
+						onSubmitWorkspace({
+							proposalId: input.proposalId,
+							name: input.payload.name,
+							description: input.payload.description,
+						});
+					}
+				},
 				...(onOpenDestination === undefined ? {} : { onOpenDestination }),
 			}),
 		[onClarify, onDiscardProposal, onOpenDestination, onSpecChange, onSubmitWorkspace],
@@ -81,7 +94,7 @@ export function SwitchboardRequestBar({
 			},
 			{
 				id: 'clarify-machines',
-				label: 'Connect a Mac',
+				label: 'Quick actions',
 				onSelect: (): void => {
 					runIntent('clarify-machines');
 				},

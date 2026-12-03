@@ -238,7 +238,12 @@ export async function exerciseOrganizationPeople(
 	await organizationDomReady(page, `!!document.querySelector('[data-sb-view="workspaces"]')`);
 	const peoplePath = '/people';
 	const legacyPeoplePath = `/api/auth/organization/people?organizationId=${context.firstOrganizationId}`;
-	const peopleLinkSelector = `[data-sb-view="workspaces"] a[href=${JSON.stringify(peoplePath)}]`;
+	await page.click('button[aria-label="Toggle navigation"]');
+	const peopleLinkSelector = `[role="dialog"] nav[aria-label="Signed-in navigation"] a[href=${JSON.stringify(peoplePath)}]`;
+	await organizationDomReady(
+		page,
+		`!!document.querySelector(${JSON.stringify(peopleLinkSelector)})`,
+	);
 	expect(
 		await page.evaluate(
 			`document.querySelector(${JSON.stringify(peopleLinkSelector)})?.textContent`,

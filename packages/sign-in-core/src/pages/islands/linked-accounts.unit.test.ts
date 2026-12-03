@@ -93,7 +93,8 @@ function rows(): string[] {
 }
 function button(label: string): HTMLButtonElement {
 	const found = Array.from(document.querySelectorAll('button')).find(
-		(candidate) => candidate.textContent === label,
+		(candidate) =>
+			candidate.getAttribute('aria-label') === label || candidate.textContent === label,
 	);
 	if (found === undefined) throw new Error(`Missing button: ${label}`);
 	return found;
@@ -143,14 +144,14 @@ it('shows a linked provider as connected and offers to link the other', async ()
 	await until('the accounts are listed', () => rows().some((row) => row.includes('Connected')));
 
 	// Assert
-	expect(rows()).toEqual(['GitHubLink GitHub', 'GoogleConnected']);
+	expect(rows()).toEqual(['GitHubLinkNot linked', 'GoogleConnected']);
 });
 
 it('starts linking with the provider and a /me callback, never an ID token, then leaves for the provider', async () => {
 	// Arrange
 	const { ports, sent, assigned } = signIn({ accounts: linkedGoogle });
 	await render(ports);
-	await until('the accounts are listed', () => rows().some((row) => row.includes('Link GitHub')));
+	await until('the accounts are listed', () => rows().some((row) => row.includes('Not linked')));
 
 	// Act
 	await React.act(async (): Promise<void> => {
@@ -187,7 +188,7 @@ it.each([
 	// Arrange
 	const { ports, assigned } = signIn({ accounts: linkedGoogle, link });
 	await render(ports);
-	await until('the accounts are listed', () => rows().some((row) => row.includes('Link GitHub')));
+	await until('the accounts are listed', () => rows().some((row) => row.includes('Not linked')));
 
 	// Act
 	await React.act(async (): Promise<void> => {
@@ -212,7 +213,7 @@ it.each(['javascript:alert(1)', 'data:text/html,<script>alert(1)</script>'])(
 			link: (): Promise<Response> => Promise.resolve(Response.json({ url, redirect: true })),
 		});
 		await render(ports);
-		await until('the accounts are listed', () => rows().some((row) => row.includes('Link GitHub')));
+		await until('the accounts are listed', () => rows().some((row) => row.includes('Not linked')));
 
 		// Act
 		await React.act(async (): Promise<void> => {
@@ -247,7 +248,7 @@ function linkRequests(sent: readonly SentRequest[]): SentRequest[] {
 	return sent.filter((request) => request.path === '/api/auth/link-social');
 }
 async function clickLinkGitHub(): Promise<void> {
-	await until('the accounts are listed', () => rows().some((row) => row.includes('Link GitHub')));
+	await until('the accounts are listed', () => rows().some((row) => row.includes('Not linked')));
 	await React.act(async (): Promise<void> => {
 		button('Link GitHub').click();
 	});
@@ -323,7 +324,7 @@ it('without a way to confirm, a stale factor ends the link with an inline error 
 	// Arrange
 	const scripted = signIn({ accounts: linkedGoogle, link: staleFactorThenRedirect() });
 	await render(scripted.ports);
-	await until('the accounts are listed', () => rows().some((row) => row.includes('Link GitHub')));
+	await until('the accounts are listed', () => rows().some((row) => row.includes('Not linked')));
 
 	// Act
 	await React.act(async (): Promise<void> => {

@@ -43,8 +43,39 @@ function eventLabelFor(kind: AuditRecord['kind']): string {
 	}
 }
 
+const auditDateFormatter = new Intl.DateTimeFormat('en-US', {
+	dateStyle: 'medium',
+	timeStyle: 'short',
+});
+
+function formatAuditTime(createdAtMillis: number): string {
+	const date = new Date(createdAtMillis);
+	if (Number.isNaN(date.getTime())) return '';
+	return auditDateFormatter.format(date);
+}
+
+function resolveAuditActor(
+	origin: AuditRecord['origin'],
+	viewerPersonId: string | undefined,
+): { readonly actor: string; readonly actorResolved: boolean } {
+	if (origin.kind === 'automatic') {
+		return { actor: 'Central (automatic)', actorResolved: true };
+	}
+	if (origin.kind === 'signInProvisioning') {
+		return { actor: 'Sign-in provisioning', actorResolved: true };
+	}
+	if (viewerPersonId !== undefined && origin.personId === viewerPersonId) {
+		return { actor: 'You', actorResolved: true };
+	}
+	return {
+		actor: origin.personId.length > 10 ? `${origin.personId.slice(0, 8)}…` : origin.personId,
+		actorResolved: false,
+	};
+}
+
 function changeRecordParts(record: AuditRecord): {
 	readonly time: string;
+	readonly displayTime: string;
 	readonly actor: string;
 	readonly actorLabel: string;
 	readonly eventLabel: string;
@@ -53,9 +84,10 @@ function changeRecordParts(record: AuditRecord): {
 } {
 	return {
 		time: new Date(record.createdAtMillis).toISOString(),
+		displayTime: formatAuditTime(record.createdAtMillis),
 		actor:
 			record.origin.kind === 'person'
-				? `${record.origin.personId} (${record.origin.permissionChecked})`
+				? record.origin.personId
 				: record.origin.kind === 'automatic'
 					? 'Central (automatic)'
 					: 'Sign-in provisioning',
@@ -129,6 +161,46 @@ type OverviewView = { readonly kind: 'loading' } | OrganizationAdminOverview;
 
 const enrollmentIdSchema = z.uuidv7();
 
+export interface CreateWorkspaceDraftInput {
+	readonly name: string;
+	readonly description: string;
+}
+
+export interface CreateWorkspaceDraftControl {
+	readonly open: boolean;
+	readonly name: string;
+	readonly description: string;
+	readonly onOpenChange: (open: boolean) => void;
+	readonly onNameChange: (value: string) => void;
+	readonly onDescriptionChange: (value: string) => void;
+}
+
+export function readCreateWorkspaceDraftFromSearch(
+	search: string,
+): CreateWorkspaceDraftInput | null {
+	const params = new URLSearchParams(search);
+	const name = params.get('createWorkspace')?.trim() ?? '';
+	if (name.length === 0) {
+		return null;
+	}
+	return {
+		name,
+		description: params.get('createWorkspaceDescription') ?? '',
+	};
+}
+
+export function buildCleanedCreateWorkspaceUrl(loc: {
+	readonly pathname: string;
+	readonly search: string;
+	readonly hash: string;
+}): string {
+	const params = new URLSearchParams(loc.search);
+	params.delete('createWorkspace');
+	params.delete('createWorkspaceDescription');
+	const nextSearch = params.toString();
+	return `${loc.pathname}${nextSearch.length > 0 ? `?${nextSearch}` : ''}${loc.hash}`;
+}
+
 export interface OrganizationAdminProps {
 	readonly organizationId: OrganizationId;
 	readonly organizationName: string;
@@ -136,6 +208,8 @@ export interface OrganizationAdminProps {
 	readonly operationId: string;
 	readonly showPeopleLink: boolean;
 	readonly ports: OrganizationAdminPorts;
+	readonly createDraft?: CreateWorkspaceDraftControl;
+	readonly onWorkspacesChanged?: (workspaces: readonly OrganizationWorkspace[]) => void;
 }
 
 /**
@@ -143,14 +217,37 @@ export interface OrganizationAdminProps {
  * records and workspaces, create a workspace via the right Sheet, and revoke a machine enrollment.
  */
 function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactElement {
-	const { ports } = props;
+	const { ports, createDraft, onWorkspacesChanged } = props;
 	const [link] = React.useState<OrganizationAdminLink>(() =>
 		createOrganizationAdminLink({ organizationId: props.organizationId, ports }),
 	);
 	const [status, say] = React.useState('');
 	const [statusTone, setStatusTone] = React.useState<'info' | 'destructive'>('info');
 	const [overview, renderOverview] = React.useState<OverviewView>({ kind: 'loading' });
-	const [createSheetOpen, setCreateSheetOpen] = React.useState(false);
+	const [internalDraft] = React.useState<CreateWorkspaceDraftInput | null>(() =>
+		createDraft !== undefined || typeof window === 'undefined'
+			? null
+			: readCreateWorkspaceDraftFromSearch(window.location.search),
+	);
+	const [internalCreateSheetOpen, setInternalCreateSheetOpen] = React.useState(
+		() => internalDraft !== null,
+	);
+	const [internalWorkspaceName, setInternalWorkspaceName] = React.useState(
+		() => internalDraft?.name ?? '',
+	);
+	const [internalWorkspaceDescription, setInternalWorkspaceDescription] = React.useState(
+		() => internalDraft?.description ?? '',
+	);
+	const createSheetOpen = createDraft !== undefined ? createDraft.open : internalCreateSheetOpen;
+	const setCreateSheetOpen =
+		createDraft !== undefined ? createDraft.onOpenChange : setInternalCreateSheetOpen;
+	const workspaceName = createDraft !== undefined ? createDraft.name : internalWorkspaceName;
+	const setWorkspaceName =
+		createDraft !== undefined ? createDraft.onNameChange : setInternalWorkspaceName;
+	const workspaceDescription =
+		createDraft !== undefined ? createDraft.description : internalWorkspaceDescription;
+	const setWorkspaceDescription =
+		createDraft !== undefined ? createDraft.onDescriptionChange : setInternalWorkspaceDescription;
 	const [creating, renderCreating] = React.useState(false);
 	const [revoking, setRevoking] = React.useState(false);
 	const [revokeInvalid, setRevokeInvalid] = React.useState(false);
@@ -158,6 +255,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	const [stepUpShown, renderStepUp] = React.useState(false);
 	const [reloadPendingCommit, setReloadPendingCommit] = React.useState(false);
 	const [copiedWorkspaceId, setCopiedWorkspaceId] = React.useState<string | null>(null);
+	const [viewerPersonId, setViewerPersonId] = React.useState<string | undefined>(undefined);
 
 	const operationId = React.useRef(props.operationId);
 	const pendingConfirmations = React.useRef<((confirmed: boolean) => void)[]>([]);
@@ -196,24 +294,28 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		[link, confirmSecondFactor, ports.nextId],
 	);
 
-	function showOverview(read: OrganizationAdminOverview, reread: boolean): void {
-		if (!mounted.current || (reread && read.kind !== 'loaded')) return;
-		renderOverview(read);
-		switch (read.kind) {
-			case 'loaded':
-				return;
-			case 'refused':
-				setStatusTone('destructive');
-				say(`Central refused: ${read.reason}`);
-				return;
-			case 'unavailable':
-				setStatusTone('destructive');
-				say('Change records are unavailable.');
-				return;
-			default:
-				read satisfies never;
-		}
-	}
+	const showOverview = React.useCallback(
+		(read: OrganizationAdminOverview, reread: boolean): void => {
+			if (!mounted.current || (reread && read.kind !== 'loaded')) return;
+			renderOverview(read);
+			switch (read.kind) {
+				case 'loaded':
+					onWorkspacesChanged?.(read.workspaces);
+					return;
+				case 'refused':
+					setStatusTone('destructive');
+					say(`Central refused: ${read.reason}`);
+					return;
+				case 'unavailable':
+					setStatusTone('destructive');
+					say('Change records are unavailable.');
+					return;
+				default:
+					read satisfies never;
+			}
+		},
+		[onWorkspacesChanged],
+	);
 
 	React.useEffect(() => {
 		mounted.current = true;
@@ -224,12 +326,41 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 			for (const resolve of waiting.splice(0)) resolve(false);
 			link.close();
 		};
-	}, [link, fetchOverview]);
+	}, [link, fetchOverview, showOverview]);
+
+	React.useEffect(() => {
+		const loadViewer = ports.loadViewerPersonId;
+		if (loadViewer === undefined) return;
+		let cancelled = false;
+		void loadViewer()
+			.then((personId): void => {
+				if (!cancelled) setViewerPersonId(personId);
+			})
+			.catch((): void => {});
+		return (): void => {
+			cancelled = true;
+		};
+	}, [ports.loadViewerPersonId]);
 
 	React.useEffect(() => {
 		if (!reloadPendingCommit) return;
 		ports.reload();
 	}, [reloadPendingCommit, ports]);
+
+	React.useEffect(() => {
+		if (
+			createDraft !== undefined ||
+			typeof window === 'undefined' ||
+			readCreateWorkspaceDraftFromSearch(window.location.search) === null
+		) {
+			return;
+		}
+		window.history.replaceState(
+			window.history.state,
+			'',
+			buildCleanedCreateWorkspaceUrl(window.location),
+		);
+	}, [createDraft]);
 
 	React.useEffect(() => {
 		const reset = copyReset.current;
@@ -357,16 +488,28 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	const workspaces: readonly OrganizationWorkspace[] =
 		overview.kind === 'loaded' ? overview.workspaces : [];
 
+	const workspaceNameById = new Map(
+		workspaces.map((workspace) => [workspace.workspaceId, workspace.name]),
+	);
 	const auditRows: readonly AuditChangeRow[] = records.map((record) => {
 		const parts = changeRecordParts(record);
+		const resolvedActor = resolveAuditActor(record.origin, viewerPersonId);
+		const target =
+			record.kind === 'machineAllowanceChanged'
+				? `${record.machineId} · ${workspaceNameById.get(record.workspaceId) ?? record.workspaceId} (${record.state})`
+				: (workspaceNameById.get(record.targetId) ??
+					(record.targetId === props.organizationId ? props.organizationName : record.targetId));
 		return {
 			id: record.id,
-			when: parts.time,
-			actor: parts.actor,
+			when: parts.displayTime,
+			whenIso: parts.time,
+			actor: resolvedActor.actor,
 			actorTitle: parts.actorLabel,
-			change: record.kind,
+			actorResolved: resolvedActor.actorResolved,
+			change: parts.eventLabel,
 			changeTitle: parts.eventLabel,
-			target: parts.subject,
+			target,
+			targetTitle: parts.subject,
 			fullLine: describeChangeRecord(record),
 		};
 	});
@@ -399,6 +542,10 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 			audit={auditRows}
 			createSheetOpen={createSheetOpen}
 			onCreateSheetOpenChange={handleCreateSheetOpenChange}
+			workspaceNameValue={workspaceName}
+			onWorkspaceNameChange={setWorkspaceName}
+			workspaceDescriptionValue={workspaceDescription}
+			onWorkspaceDescriptionChange={setWorkspaceDescription}
 			creatingWorkspace={creating}
 			onCreateWorkspace={(input): void => {
 				void handleCreateWorkspace(input);

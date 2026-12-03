@@ -307,7 +307,8 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 					</div>
 				) : null}
 
-				{props.pagination !== undefined ? (
+				{props.pagination !== undefined &&
+				(props.pagination.canPrevious || props.pagination.canNext) ? (
 					<div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle px-4 py-3">
 						<Button
 							type="button"
@@ -407,50 +408,55 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 				<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
 					{props.lookup !== undefined ? (
 						<Card padding="md">
-							<form
-								noValidate
-								className="flex flex-col gap-3"
-								onSubmit={(event): void => {
-									event.preventDefault();
-									props.lookup?.onSubmit();
-								}}
-							>
-								<div className="flex flex-col gap-1.5">
-									<label
-										htmlFor="membership-email"
-										className="text-xs font-medium text-muted-foreground"
-									>
-										Email
-									</label>
-									<Input
-										id="membership-email"
-										type="email"
-										value={props.lookup.email}
-										autoComplete="off"
-										aria-invalid={props.lookup.invalid}
-										aria-describedby="membership-email-help"
-										onChange={(event): void => {
-											props.lookup?.onEmailChange(event.target.value);
-										}}
-									/>
-									<p id="membership-email-help" className="text-xs text-muted-foreground">
-										Look up one person's membership in this organization.
-									</p>
-								</div>
-								<div className="flex">
-									<Button type="submit" variant="secondary" disabled={props.lookup.pending}>
-										Look up
-									</Button>
-								</div>
-								<div
-									role="status"
-									aria-live="polite"
-									aria-label="Membership result"
-									className="text-xs text-foreground"
+							<section aria-labelledby="lookup-heading" className="flex flex-col gap-3">
+								<h2 id="lookup-heading" className="text-sm font-semibold text-foreground">
+									Look up a person
+								</h2>
+								<form
+									noValidate
+									className="flex flex-col gap-3"
+									onSubmit={(event): void => {
+										event.preventDefault();
+										props.lookup?.onSubmit();
+									}}
 								>
-									{props.lookup.resultMessage}
-								</div>
-							</form>
+									<div className="flex flex-col gap-1.5">
+										<label
+											htmlFor="membership-email"
+											className="text-xs font-medium text-muted-foreground"
+										>
+											Email
+										</label>
+										<Input
+											id="membership-email"
+											type="email"
+											value={props.lookup.email}
+											autoComplete="off"
+											aria-invalid={props.lookup.invalid}
+											aria-describedby="membership-email-help"
+											onChange={(event): void => {
+												props.lookup?.onEmailChange(event.target.value);
+											}}
+										/>
+										<p id="membership-email-help" className="text-xs text-muted-foreground">
+											Look up one person's membership in this organization.
+										</p>
+									</div>
+									<div className="flex">
+										<Button type="submit" variant="secondary" disabled={props.lookup.pending}>
+											Look up
+										</Button>
+									</div>
+									<div
+										role="status"
+										aria-live="polite"
+										aria-label="Membership result"
+										className="text-xs text-foreground"
+									>
+										{props.lookup.resultMessage}
+									</div>
+								</form>
+							</section>
 						</Card>
 					) : null}
 

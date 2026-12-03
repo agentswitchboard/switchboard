@@ -5,6 +5,7 @@
 import '#sign-in-core/pages/islands/zod-without-jit';
 import {
 	DeviceApprovalFrame,
+	type KnownWorkspaceSummary,
 	type PasskeyListItem,
 	type SignInErrorState,
 } from '@agent-collaboration/switchboard-auth-ui';
@@ -12,6 +13,7 @@ import { CeremonyFrame, toast, ToastRegion } from '@agent-collaboration/switchbo
 import { passkeyClient } from '@better-auth/passkey/client';
 import { twoFactorClient } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
+import * as React from 'react';
 import type { ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
@@ -27,7 +29,12 @@ import {
 } from '#sign-in-core/pages/islands/browser-person-link';
 import { DeviceApproval } from '#sign-in-core/pages/islands/device-approval';
 import type { LinkedAccountsPorts } from '#sign-in-core/pages/islands/linked-accounts';
-import { OrganizationAdmin } from '#sign-in-core/pages/islands/organization-admin';
+import {
+	buildCleanedCreateWorkspaceUrl,
+	OrganizationAdmin,
+	readCreateWorkspaceDraftFromSearch,
+	type CreateWorkspaceDraftInput,
+} from '#sign-in-core/pages/islands/organization-admin';
 import type {
 	OrganizationAdminPorts,
 	PersonLinkCallPorts,
@@ -65,6 +72,7 @@ import {
 	type PasskeyManagementPorts,
 	type PasskeyMutationResult,
 } from '#sign-in-core/pages/islands/signed-in-navigation';
+import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 
 const authClient = createAuthClient({
 	plugins: [twoFactorClient(), passkeyClient()],
@@ -146,10 +154,31 @@ const personLinkCallPorts: PersonLinkCallPorts = {
 	nextId: mintBrowserUuidV7,
 };
 
+const viewerSessionSchema = z.object({
+	user: z.object({ id: z.string().min(1) }).optional(),
+});
+
+export async function loadViewerPersonId(
+	fetchImpl: typeof fetch = fetch,
+): Promise<string | undefined> {
+	try {
+		const response = await fetchImpl('/api/auth/get-session', {
+			method: 'GET',
+			credentials: 'same-origin',
+		});
+		if (!response.ok) return undefined;
+		const parsed = viewerSessionSchema.safeParse(await response.json().catch((): null => null));
+		return parsed.success ? parsed.data.user?.id : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 const organizationAdminPorts: OrganizationAdminPorts = {
 	...personLinkCallPorts,
 	verifySecondFactor,
 	confirmPasskey: confirmBrowserPasskey,
+	loadViewerPersonId: () => loadViewerPersonId(),
 	reload: (): void => location.reload(),
 };
 
@@ -168,16 +197,28 @@ const listedPasskeysSchema = z.array(
 	}),
 );
 
+const passkeyDateFormatter = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' });
+
 function formatPasskeyDate(value: string | Date | null | undefined): string {
-	if (value === null || value === undefined) return 'Added';
+	if (value === null || value === undefined) return '';
 	const date = value instanceof Date ? value : new Date(value);
-	if (Number.isNaN(date.getTime())) return 'Added';
-	return `Added ${date.toISOString().slice(0, 10)}`;
+	if (Number.isNaN(date.getTime())) return '';
+	return `Added ${passkeyDateFormatter.format(date)}`;
 }
 
 function passkeyResultFromError(error: { readonly status?: number } | null): PasskeyMutationResult {
 	if (error === null) return true;
 	return error.status === 403 ? 'step-up-required' : false;
+}
+
+export function defaultPasskeyName(userAgent: string): string {
+	if (/iPhone/i.test(userAgent)) return 'iPhone Passkey';
+	if (/iPad/i.test(userAgent)) return 'iPad Passkey';
+	if (/Android/i.test(userAgent)) return 'Android Passkey';
+	if (/Macintosh|Mac OS/i.test(userAgent)) return 'Mac Passkey';
+	if (/Windows/i.test(userAgent)) return 'Windows Passkey';
+	if (/Linux/i.test(userAgent)) return 'Linux Passkey';
+	return 'Device Passkey';
 }
 
 const passkeyManagementPorts: PasskeyManagementPorts = {
@@ -195,11 +236,12 @@ const passkeyManagementPorts: PasskeyManagementPorts = {
 					? entry.name
 					: 'Passkey',
 			created: formatPasskeyDate(entry.createdAt),
-			lastUsed: 'Passkey credential',
+			lastUsed: '',
 		}));
 	},
 	add: async (): Promise<PasskeyMutationResult> => {
-		const result = await authClient.passkey.addPasskey({ name: 'My passkey' });
+		const name = defaultPasskeyName(typeof navigator === 'undefined' ? '' : navigator.userAgent);
+		const result = await authClient.passkey.addPasskey({ name });
 		return passkeyResultFromError(result.error);
 	},
 	rename: async (passkeyId: string, name: string): Promise<PasskeyMutationResult> => {
@@ -249,6 +291,90 @@ async function runPasskeySignIn(
 			detail,
 		};
 	}
+}
+
+function OrganizationAdminShellRoute(props: {
+	readonly state: Extract<SignInIslandState, { readonly kind: 'organization-admin' }>;
+}): ReactElement {
+	const { state } = props;
+	const [initialDraft] = React.useState<CreateWorkspaceDraftInput | null>(() =>
+		typeof window === 'undefined'
+			? null
+			: readCreateWorkspaceDraftFromSearch(window.location.search),
+	);
+	const [createSheetOpen, setCreateSheetOpen] = React.useState(() => initialDraft !== null);
+	const [workspaceName, setWorkspaceName] = React.useState(() => initialDraft?.name ?? '');
+	const [workspaceDescription, setWorkspaceDescription] = React.useState(
+		() => initialDraft?.description ?? '',
+	);
+	const [knownWorkspaces, setKnownWorkspaces] = React.useState<readonly KnownWorkspaceSummary[]>(
+		[],
+	);
+
+	React.useEffect(() => {
+		if (
+			typeof window === 'undefined' ||
+			readCreateWorkspaceDraftFromSearch(window.location.search) === null
+		) {
+			return;
+		}
+		window.history.replaceState(
+			window.history.state,
+			'',
+			buildCleanedCreateWorkspaceUrl(window.location),
+		);
+	}, []);
+
+	const handleCommitCreateWorkspace = React.useCallback(
+		(input: { readonly name: string; readonly description: string }): void => {
+			setWorkspaceName(input.name);
+			setWorkspaceDescription(input.description);
+			setCreateSheetOpen(true);
+		},
+		[],
+	);
+
+	const handleWorkspacesChanged = React.useCallback(
+		(items: readonly OrganizationWorkspace[]): void => {
+			setKnownWorkspaces(
+				items.map((item) => ({
+					id: item.workspaceId,
+					name: item.name,
+				})),
+			);
+		},
+		[],
+	);
+
+	const admin = (
+		<OrganizationAdmin
+			organizationId={state.organizationId}
+			organizationName={state.organizationName}
+			operationId={state.operationId}
+			showPeopleLink={state.showPeopleLink && state.navigation === undefined}
+			ports={organizationAdminPorts}
+			createDraft={{
+				open: createSheetOpen,
+				name: workspaceName,
+				description: workspaceDescription,
+				onOpenChange: setCreateSheetOpen,
+				onNameChange: setWorkspaceName,
+				onDescriptionChange: setWorkspaceDescription,
+			}}
+			onWorkspacesChanged={handleWorkspacesChanged}
+		/>
+	);
+	return state.navigation === undefined ? (
+		<CeremonyFrame wide>{admin}</CeremonyFrame>
+	) : (
+		<LiveSwitchboardShell
+			navigation={state.navigation}
+			knownWorkspaces={knownWorkspaces}
+			onCommitCreateWorkspace={handleCommitCreateWorkspace}
+		>
+			{admin}
+		</LiveSwitchboardShell>
+	);
 }
 
 function SignInPageContent({ state }: { readonly state: SignInIslandState }): ReactElement {
@@ -302,22 +428,8 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 					/>
 				</CeremonyFrame>
 			);
-		case 'organization-admin': {
-			const admin = (
-				<OrganizationAdmin
-					organizationId={state.organizationId}
-					organizationName={state.organizationName}
-					operationId={state.operationId}
-					showPeopleLink={state.showPeopleLink}
-					ports={organizationAdminPorts}
-				/>
-			);
-			return state.navigation === undefined ? (
-				<CeremonyFrame wide>{admin}</CeremonyFrame>
-			) : (
-				<LiveSwitchboardShell navigation={state.navigation}>{admin}</LiveSwitchboardShell>
-			);
-		}
+		case 'organization-admin':
+			return <OrganizationAdminShellRoute state={state} />;
 		case 'signed-in-navigation': {
 			const active = state.navigation.activeOrganization;
 			return (
