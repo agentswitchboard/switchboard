@@ -496,29 +496,39 @@ it('refuses absent, duplicated and conflicting Serve ingress evidence with zero 
 	});
 });
 
-it('refuses Serve headers from a loopback socket peer outside the explicit proxy list', async (): Promise<void> => {
-	await withHost(
-		{ ...tailnetHostOptions, clientAddress: { ...servePolicy, peers: ['::1'] } },
-		async (host, stateDirectory): Promise<void> => {
-			const answer = await sendExactly({
-				host,
-				method: 'POST',
-				path: entryPath,
-				headers: {
-					...serveHeaders,
-					authorization: `Bearer ${stagingSecret}`,
-					'content-type': 'application/json',
-				},
-				body: '{}',
-			});
-			expect(answer.status).toBe(404);
-			expect(await answer.json()).toEqual({ error: 'not-found' });
-			expect(answer.headers.has('set-cookie')).toBe(false);
-			await host.close();
-			expect(await readStoredOwner(stateDirectory)).toEqual({ people: [], sessions: [] });
-		},
-	);
-});
+// Forwarding the socket peer's own address matches the address fallback. Only peer membership
+// then distinguishes this request from trusted Serve ingress.
+it.each([serveHeaders['x-forwarded-for'], '127.0.0.1'])(
+	'refuses Serve headers from an unlisted loopback socket peer forwarding %s',
+	async (forwardedAddress): Promise<void> => {
+		await withHost(
+			{
+				...tailnetHostOptions,
+				hostname: '127.0.0.1',
+				clientAddress: { ...servePolicy, peers: ['::1'] },
+			},
+			async (host, stateDirectory): Promise<void> => {
+				const answer = await sendExactly({
+					host,
+					method: 'POST',
+					path: entryPath,
+					headers: {
+						...serveHeaders,
+						'x-forwarded-for': forwardedAddress,
+						authorization: `Bearer ${stagingSecret}`,
+						'content-type': 'application/json',
+					},
+					body: '{}',
+				});
+				expect(answer.status).toBe(404);
+				expect(await answer.json()).toEqual({ error: 'not-found' });
+				expect(answer.headers.has('set-cookie')).toBe(false);
+				await host.close();
+				expect(await readStoredOwner(stateDirectory)).toEqual({ people: [], sessions: [] });
+			},
+		);
+	},
+);
 
 it.each([
 	['a Host naming another domain', { host: 'auth.example.com' }],
