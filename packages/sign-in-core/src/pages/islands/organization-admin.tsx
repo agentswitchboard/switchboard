@@ -1,5 +1,9 @@
 /** @jsxImportSource react */
-import { WorkspacesPanel, type AuditChangeRow } from '@agent-collaboration/switchboard-auth-ui';
+import {
+	formatShortId,
+	WorkspacesPanel,
+	type AuditChangeRow,
+} from '@agent-collaboration/switchboard-auth-ui';
 import * as React from 'react';
 import { z } from 'zod';
 
@@ -52,11 +56,6 @@ function formatAuditTime(createdAtMillis: number): string {
 	const date = new Date(createdAtMillis);
 	if (Number.isNaN(date.getTime())) return '';
 	return auditDateFormatter.format(date);
-}
-
-function formatShortId(id: string): string {
-	const trimmed = id.trim();
-	return trimmed.length > 12 ? `…${trimmed.slice(-8)}` : trimmed;
 }
 
 function resolveAuditActor(

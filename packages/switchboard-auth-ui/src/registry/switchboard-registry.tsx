@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
 
+import { formatShortId } from '../admin/format-short-id';
 import {
 	switchboardCatalog,
 	type ComposerDestination,
@@ -437,9 +438,7 @@ export function createSwitchboardRegistry(
 					trimmedWorkspaceId === undefined
 						? undefined
 						: (callbacks.knownWorkspaces?.find((ws) => ws.id === trimmedWorkspaceId)?.name ??
-							(trimmedWorkspaceId.length > 12
-								? `…${trimmedWorkspaceId.slice(-8)}`
-								: trimmedWorkspaceId));
+							formatShortId(trimmedWorkspaceId));
 				return (
 					<div className="flex flex-col gap-2">
 						<div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">

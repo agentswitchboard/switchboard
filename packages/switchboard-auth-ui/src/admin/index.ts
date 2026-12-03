@@ -1,3 +1,4 @@
+export { formatShortId } from './format-short-id';
 export {
 	PeoplePanel,
 	type MemberRemovalState,

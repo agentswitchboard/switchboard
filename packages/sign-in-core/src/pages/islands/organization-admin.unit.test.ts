@@ -103,8 +103,31 @@ it('lists each change record with its origin, and lists all workspaces with thei
 		{ text: `${machineId} · alpha (active)`, title: `${machineId} ${firstWorkspaceId} (active)` },
 	]);
 	expect(listed('workspaces')).toEqual([
-		`alpha (active)${firstWorkspaceId}`,
-		`legacy-before-100-records (active)${olderWorkspaceId}`,
+		'alpha (active)…000000b1',
+		'legacy-before-100-records (active)…000000b2',
+	]);
+	const workspaceRowIds = Array.from(
+		document.querySelectorAll('#workspaces tr[data-workspace-row]'),
+		(row) => ({
+			rowAttr: row.getAttribute('data-workspace-row') ?? '',
+			codeTitle: row.querySelectorAll('td')[2]?.querySelector('code')?.getAttribute('title') ?? '',
+		}),
+	);
+	expect(workspaceRowIds).toEqual([
+		{ rowAttr: firstWorkspaceId, codeTitle: firstWorkspaceId },
+		{ rowAttr: olderWorkspaceId, codeTitle: olderWorkspaceId },
+	]);
+	const changeRecordIds = Array.from(
+		document.querySelectorAll('#change-records tr[data-change-record-row]'),
+		(row) => {
+			const code = row.querySelectorAll('td')[4]?.querySelector('code');
+			return { text: code?.textContent ?? '', title: code?.getAttribute('title') ?? '' };
+		},
+	);
+	expect(changeRecordIds).toEqual([
+		{ text: '…000000d1', title: '019a3dce-2000-7000-8000-0000000000d1' },
+		{ text: '…000000d2', title: '019a3dce-2000-7000-8000-0000000000d2' },
+		{ text: '…000000d3', title: '019a3dce-2000-7000-8000-0000000000d3' },
 	]);
 	expect(central.sent.map((sent) => [sent.link, sent.call])).toEqual([
 		[1, 'readOrganizationChangeRecords'],

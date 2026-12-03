@@ -715,15 +715,21 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 			createElement(WorkspacesPanel, {
 				workspaces: [
 					{
-						id: '01a22c-default',
+						id: '019a3dce-2000-7000-8000-0000000000b1',
 						name: 'default-test',
 						description: 'Primary staging workspace',
+						status: 'Active',
+					},
+					{
+						id: '019a3dce-2000-7000-8000-0000000000b2',
+						name: 'canary-test',
+						description: 'Canary staging workspace',
 						status: 'Active',
 					},
 				],
 				audit: [
 					{
-						id: 'aud-01',
+						id: '019a3dce-2000-7000-8000-0000000000d1',
 						when: '2m ago',
 						actor: 'operator@example.test',
 						change: 'Created workspace',
@@ -735,8 +741,21 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 			}),
 		);
 
-		fireEvent.click(screen.getByTitle('Copy workspace ID'));
-		expect(onCopyWorkspaceId).toHaveBeenCalledWith('01a22c-default');
+		expect(screen.getByText('…000000b1').getAttribute('title')).toBe(
+			'019a3dce-2000-7000-8000-0000000000b1',
+		);
+		expect(screen.getByText('…000000b2').getAttribute('title')).toBe(
+			'019a3dce-2000-7000-8000-0000000000b2',
+		);
+		expect(screen.getByText('…000000d1').getAttribute('title')).toBe(
+			'019a3dce-2000-7000-8000-0000000000d1',
+		);
+		fireEvent.click(
+			screen.getByRole('button', {
+				name: 'Copy workspace ID 019a3dce-2000-7000-8000-0000000000b1',
+			}),
+		);
+		expect(onCopyWorkspaceId).toHaveBeenCalledWith('019a3dce-2000-7000-8000-0000000000b1');
 		fireEvent.click(screen.getByRole('button', { name: 'New workspace' }));
 		expect(onNewWorkspace).toHaveBeenCalledOnce();
 	});
