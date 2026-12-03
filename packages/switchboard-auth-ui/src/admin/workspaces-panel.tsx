@@ -35,6 +35,8 @@ import { Textarea } from '@agent-collaboration/switchboard-ui/ui/textarea';
 import { AlertCircleIcon, CheckIcon, CopyIcon, PlusIcon, ShieldAlertIcon } from 'lucide-react';
 import { useState, type ReactElement, type ReactNode } from 'react';
 
+import { formatShortId } from './format-short-id';
+
 export interface WorkspaceListItem {
 	readonly id: string;
 	readonly name: string;
@@ -290,9 +292,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 											}}
 											className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
 										>
-											<code title={ws.id} className="max-w-28 truncate">
-												{ws.id}
-											</code>
+											<code title={ws.id}>{formatShortId(ws.id)}</code>
 											{copiedId === ws.id ? (
 												<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
 											) : (
@@ -447,13 +447,12 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 										<button
 											type="button"
 											aria-label={`Copy change record ID ${row.id}`}
-											title={row.id}
 											onClick={(): void => {
 												handleCopy(row.id);
 											}}
 											className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
 										>
-											<code className="max-w-24 truncate">{row.id}</code>
+											<code title={row.id}>{formatShortId(row.id)}</code>
 											{copiedId === row.id ? (
 												<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
 											) : (

@@ -1,4 +1,5 @@
 export {
+	formatShortId,
 	LinkedAccountsSection,
 	PeoplePanel,
 	SecurityPanel,
