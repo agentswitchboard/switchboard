@@ -2,7 +2,10 @@ import type { BetterAuthOptions } from 'better-auth';
 import { captcha, type CloudflareTurnstileOptions } from 'better-auth/plugins/captcha';
 import { z } from 'zod';
 
-import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
+import {
+	isStagingHostIssuer,
+	type SignInConfiguration,
+} from '#sign-in-core/contracts/deployment-configuration';
 import type {
 	CaptchaRefusalReason,
 	TurnstileAction,
@@ -32,7 +35,7 @@ const nativeWarningSchema = z.object({
 
 interface TurnstileProviderOptions {
 	readonly logger: ProviderLogger;
-	readonly plugins: readonly [NativeCaptchaPlugin, NativeCaptchaPlugin];
+	readonly plugins: readonly [] | readonly [NativeCaptchaPlugin, NativeCaptchaPlugin];
 }
 
 /** The factory is request-owned, like the surrounding provider. Native captcha
@@ -70,10 +73,16 @@ export function createTurnstileProviderOptions(props: {
 			// Drop every native message and detail: neither can enter telemetry.
 		},
 	};
+	const issuer = new URL(props.configuration.issuer);
+	if (props.configuration.turnstile.kind === 'disabled-for-staging') {
+		if (!isStagingHostIssuer(issuer))
+			throw new Error('Turnstile can be disabled only on a staging issuer');
+		return { logger, plugins: [] };
+	}
 	const sharedOptions = {
 		provider: 'cloudflare-turnstile',
 		secretKey: props.secret.kind === 'configured' ? props.secret.secretKey : '',
-		allowedHostnames: [new URL(props.configuration.issuer).hostname],
+		allowedHostnames: [issuer.hostname],
 		...(props.configuration.turnstile.kind === 'local' &&
 		props.configuration.turnstile.siteVerifyURLOverride !== undefined
 			? { siteVerifyURLOverride: props.configuration.turnstile.siteVerifyURLOverride }

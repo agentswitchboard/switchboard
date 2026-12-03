@@ -28,6 +28,7 @@ import {
 	peoplePost,
 } from '#sign-in-test-support/test-fixtures/people-browser-login';
 import { createSoftwarePasskeyAuthenticator } from '#sign-in-test-support/test-fixtures/software-passkey-authenticator';
+import { turnstileTestSiteKey } from '#sign-in-test-support/test-fixtures/turnstile-test-keys';
 
 useControlledSignInClock();
 type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
@@ -392,39 +393,47 @@ it('people: the public sign-in page carries the passkey island, action and nonce
 			code_challenge: 'test-only-challenge',
 			redirect_uri: harness.target.ownerCliRedirectUri,
 		}).toString();
-		await Promise.all(
-			[null, authorization.toString()].map(async (resume): Promise<void> => {
+		// Drain both requests before an assertion can enter teardown.
+		const pages = await Promise.allSettled(
+			[null, authorization.toString()].map(async (resume) => {
 				const page = await harness.auth(
 					'/sign-in' + (resume === null ? '' : `?authorize=${encodeURIComponent(resume)}`),
 				);
-				expect(page.status).toBe(200);
-				const html = await page.text();
-				const stateAttr = /data-island-state="([^"]+)"/u.exec(html)?.[1];
-				if (stateAttr === undefined) throw new Error('Sign-in Zero-SSR island state missing');
-				const parsedState = z
-					.object({
-						kind: z.literal('sign-in'),
-						siteKey: z.string().min(1),
-						continueLocation: z.string(),
-					})
-					.parse(
-						JSON.parse(
-							stateAttr
-								.replaceAll('&quot;', '"')
-								.replaceAll('&amp;', '&')
-								.replaceAll('&lt;', '<')
-								.replaceAll('&gt;', '>')
-								.replaceAll('&#39;', "'"),
-						),
-					);
-				const expected =
-					'/owner-ready' + (resume === null ? '' : `?authorize=${encodeURIComponent(resume)}`);
-				expect(parsedState.continueLocation).toBe(expected);
-				expect(html).toMatch(
-					/<script[^>]*nonce="[^"]+"[^>]*type="module"|<script[^>]*type="module"[^>]*nonce="[^"]+"/u,
-				);
+				return { resume, status: page.status, html: await page.text() };
 			}),
 		);
+		for (const page of pages) {
+			if (page.status === 'rejected') throw page.reason;
+			const { resume, status, html } = page.value;
+			expect(status).toBe(200);
+			const stateAttr = /data-island-state="([^"]+)"/u.exec(html)?.[1];
+			if (stateAttr === undefined) throw new Error('Sign-in Zero-SSR island state missing');
+			const parsedState = z
+				.object({
+					kind: z.literal('sign-in'),
+					turnstile: z.object({
+						kind: z.literal('widget'),
+						siteKey: z.literal(turnstileTestSiteKey),
+					}),
+					continueLocation: z.string(),
+				})
+				.parse(
+					JSON.parse(
+						stateAttr
+							.replaceAll('&quot;', '"')
+							.replaceAll('&amp;', '&')
+							.replaceAll('&lt;', '<')
+							.replaceAll('&gt;', '>')
+							.replaceAll('&#39;', "'"),
+					),
+				);
+			const expected =
+				'/owner-ready' + (resume === null ? '' : `?authorize=${encodeURIComponent(resume)}`);
+			expect(parsedState.continueLocation).toBe(expected);
+			expect(html).toMatch(
+				/<script[^>]*nonce="[^"]+"[^>]*type="module"|<script[^>]*type="module"[^>]*nonce="[^"]+"/u,
+			);
+		}
 	} finally {
 		await harness.close();
 	}

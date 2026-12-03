@@ -39,7 +39,14 @@ export function createOrganizationProofProvider(props: {
 	const properties = { ...storageProviderProperties(props.context, props.organizationId), store };
 	const base = createSignInProvider({ ...properties, authority: { kind: 'public' } });
 	if (props.wrapBeforeRemove !== undefined) {
-		const hooks = base.options.plugins[5].options.organizationHooks;
+		type OrganizationPlugin = Extract<
+			(typeof base.options.plugins)[number],
+			{ id: 'organization' }
+		>;
+		const organizationPlugin = base.options.plugins.find(
+			(plugin): plugin is OrganizationPlugin => plugin.id === 'organization',
+		);
+		const hooks = organizationPlugin?.options.organizationHooks;
 		const productionHook = hooks?.beforeRemoveMember;
 		if (hooks === undefined || productionHook === undefined)
 			throw new Error('Production owner-removal hook absent');

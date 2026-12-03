@@ -50,6 +50,7 @@ export function SignInRouteView(props: {
 	readonly onPasskeySignIn: (continueLocation: string) => Promise<SignInErrorState | null>;
 }): React.ReactElement {
 	const { state } = props;
+	const widgetSiteKey = state.turnstile.kind === 'widget' ? state.turnstile.siteKey : null;
 	const [passkeyPending, setPasskeyPending] = React.useState(false);
 	const [socialPending, setSocialPending] = React.useState(false);
 	const [error, setError] = React.useState<SignInErrorState | null>(null);
@@ -58,6 +59,8 @@ export function SignInRouteView(props: {
 	const captchaTokenRef = React.useRef<string | null>(null);
 
 	React.useEffect(() => {
+		if (widgetSiteKey === null) return;
+		const siteKey = widgetSiteKey;
 		function mountTurnstile(): void {
 			const container = captchaRef.current;
 			if (
@@ -71,7 +74,7 @@ export function SignInRouteView(props: {
 			if (turnstile === null) return;
 			container.dataset['rendered'] = '1';
 			widgetIdRef.current = turnstile.render(container, {
-				sitekey: state.siteKey,
+				sitekey: siteKey,
 				action: 'sign_in_social',
 				size: 'flexible',
 				theme: 'dark',
@@ -126,7 +129,7 @@ export function SignInRouteView(props: {
 			window.removeEventListener('sign-in-turnstile-expired', handleExternalExpired);
 			window.removeEventListener('sign-in-turnstile-error', handleFailed);
 		};
-	}, [state.siteKey]);
+	}, [widgetSiteKey]);
 
 	async function handlePasskey(): Promise<void> {
 		if (passkeyPending || socialPending) return;
@@ -144,8 +147,8 @@ export function SignInRouteView(props: {
 
 	async function handleSocial(provider: 'github' | 'google'): Promise<void> {
 		if (passkeyPending || socialPending) return;
-		const token = captchaTokenRef.current;
-		if (token === null) {
+		const token = widgetSiteKey === null ? null : captchaTokenRef.current;
+		if (widgetSiteKey !== null && token === null) {
 			setError({
 				title: 'Complete sign-in verification first.',
 				detail: 'Wait for the Cloudflare check below to finish, then try again.',
@@ -160,7 +163,7 @@ export function SignInRouteView(props: {
 				method: 'POST',
 				headers: {
 					'content-type': 'application/json',
-					'x-captcha-response': token,
+					...(token === null ? {} : { 'x-captcha-response': token }),
 				},
 				body: JSON.stringify({ provider, callbackURL: state.callback }),
 			});
@@ -208,28 +211,34 @@ export function SignInRouteView(props: {
 				void handleSocial('google');
 			}}
 			turnstileSlot={
-				<div className="flex flex-col gap-2">
-					{state.resumeProfile === 'fleet' ? (
-						<p className="text-xs text-muted-foreground" data-fleet-cli-continuation="">
-							You’re signing in to the codex-router CLI. It can use your Fleet permissions for the
-							selected organization, including managing workspaces and answering approvals as the
-							owner.
-						</p>
-					) : null}
-					<div
-						ref={captchaRef}
-						id="sign-in-captcha"
-						className="w-full"
-						data-sitekey={state.siteKey}
-						data-action="sign_in_social"
-					/>
-					<div
-						id="sign-in-passkey-captcha"
-						className="w-full"
-						data-sitekey={state.siteKey}
-						data-action="passkey_sign_in"
-					/>
-				</div>
+				widgetSiteKey === null && state.resumeProfile !== 'fleet' ? undefined : (
+					<div className="flex flex-col gap-2">
+						{state.resumeProfile === 'fleet' ? (
+							<p className="text-xs text-muted-foreground" data-fleet-cli-continuation="">
+								You’re signing in to the codex-router CLI. It can use your Fleet permissions for the
+								selected organization, including managing workspaces and answering approvals as the
+								owner.
+							</p>
+						) : null}
+						{widgetSiteKey === null ? null : (
+							<>
+								<div
+									ref={captchaRef}
+									id="sign-in-captcha"
+									className="w-full"
+									data-sitekey={widgetSiteKey}
+									data-action="sign_in_social"
+								/>
+								<div
+									id="sign-in-passkey-captcha"
+									className="w-full"
+									data-sitekey={widgetSiteKey}
+									data-action="passkey_sign_in"
+								/>
+							</>
+						)}
+					</div>
+				)
 			}
 		/>
 	);
