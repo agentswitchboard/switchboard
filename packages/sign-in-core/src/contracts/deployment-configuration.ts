@@ -25,8 +25,8 @@ const cspSafeHostPattern = /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])$/u;
 /**
  * Central's person-link origin as a WebSocket origin, serialized exactly as the URL standard does:
  * `wss://host[:port]`, or `ws://` only for a loopback host. No path, query, slash or credentials,
- * and no whitespace, control or CSP-significant character anywhere. A deployed deployment
- * (`turnstile.kind === 'deployed'`) also refuses `ws://`: see the schema's own check.
+ * and no whitespace, control or CSP-significant character anywhere. Non-loopback issuers
+ * require `wss://`: see the deployment schema's own check.
  */
 const centralWebSocketOriginSchema = z.string().refine((value: string): boolean => {
 	// The URL parser drops tabs and newlines and trims spaces, so check the raw value first.
@@ -77,6 +77,20 @@ export function isStagingVerificationLoopbackIssuer(issuer: URL): boolean {
 	return stagingVerificationLoopbackHostnames.has(issuer.hostname);
 }
 
+const tailnetMachineHostnamePattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net$/u;
+
+export function isStagingHostIssuer(issuer: URL): boolean {
+	if (issuer.username !== '' || issuer.password !== '' || issuer.hostname.endsWith('.'))
+		return false;
+	if (isStagingVerificationLoopbackIssuer(issuer))
+		return issuer.protocol === 'http:' || issuer.protocol === 'https:';
+	return (
+		issuer.protocol === 'https:' &&
+		((issuer.port === '' && workersDevHostnamePattern.test(issuer.hostname)) ||
+			tailnetMachineHostnamePattern.test(issuer.hostname))
+	);
+}
+
 /** Whether a bound listener host is loopback, the only bind a loopback staging issuer allows. */
 export function isLoopbackListenHost(hostname: string): boolean {
 	return ['127.0.0.1', '::1', 'localhost'].includes(hostname);
@@ -100,6 +114,7 @@ const turnstileConfigurationSchema = z.discriminatedUnion('kind', [
 		siteVerifyURLOverride: localSiteVerifyUrlSchema.optional(),
 	}),
 	turnstileSiteSchema.extend({ kind: z.literal('deployed') }),
+	z.strictObject({ kind: z.literal('disabled-for-staging') }),
 ]);
 
 export const signInConfigurationSchema = z
@@ -183,7 +198,15 @@ export const signInConfigurationSchema = z
 					'The staging verification entry is offered only on a loopback or https://*.workers.dev issuer',
 			});
 		const localIssuer = isLoopbackHostname(issuer.hostname);
-		if ((configuration.turnstile.kind === 'local') !== localIssuer)
+		const turnstileKind = configuration.turnstile.kind;
+		if (turnstileKind === 'disabled-for-staging' && !isStagingHostIssuer(issuer))
+			context.addIssue({
+				code: 'custom',
+				path: ['turnstile', 'kind'],
+				message:
+					'Turnstile can be disabled only on a loopback, *.workers.dev or *.ts.net staging issuer',
+			});
+		if (turnstileKind !== 'disabled-for-staging' && (turnstileKind === 'local') !== localIssuer)
 			context.addIssue({
 				code: 'custom',
 				path: ['turnstile', 'kind'],
@@ -192,7 +215,9 @@ export const signInConfigurationSchema = z
 		// Cleartext ws:// is for loopback tests; a deployment's people always dial central over TLS.
 		// A string check: this runs even when the origin itself already failed to parse.
 		if (
-			configuration.turnstile.kind === 'deployed' &&
+			(turnstileKind === 'deployed' ||
+				(turnstileKind === 'disabled-for-staging' &&
+					!isStagingVerificationLoopbackIssuer(issuer))) &&
 			!configuration.centralWebSocketOrigin.startsWith('wss://')
 		)
 			context.addIssue({

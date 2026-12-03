@@ -7,6 +7,7 @@ import {
 	type QueueEffect,
 	type TokenRefusalReason,
 } from '#sign-in-core/pages/islands/passkey-sign-in-turnstile-queue';
+import type { SignInTurnstile as SignInTurnstileMode } from '#sign-in-core/pages/islands/sign-in-island-state';
 
 interface TurnstileWidgetOptions {
 	readonly sitekey: string;
@@ -209,10 +210,12 @@ export function passkeySignInTurnstileToken(): Promise<string> {
 
 export async function attachPasskeySignInTurnstile(
 	context: RequestContext,
+	turnstileMode: SignInTurnstileMode['kind'],
 ): Promise<RequestContext> {
 	if (
+		turnstileMode === 'disabled-for-staging' ||
 		new URL(context.url, location.origin).pathname !==
-		'/api/auth/passkey/generate-authenticate-options'
+			'/api/auth/passkey/generate-authenticate-options'
 	)
 		return context;
 	let token: string;
