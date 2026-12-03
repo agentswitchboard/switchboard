@@ -1,24 +1,34 @@
 import { ownerPageScript } from '#sign-in-core/better-auth/owner-page-script';
+import { isStagingHostIssuer } from '#sign-in-core/contracts/deployment-configuration';
 import type { PageNonce } from '#sign-in-core/contracts/page-nonce';
+import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { ownerPageTitle, type OwnerPageProps } from '#sign-in-core/pages/owner-page';
 import { pageDocument } from '#sign-in-core/pages/page-document';
 
 export function renderOwnerPage(props: OwnerPageProps & { readonly nonce: PageNonce }): Response {
 	const { nonce, ...pageProps } = props;
-	const callback = new URL('/owner-ready', props.configuration.issuer);
+	const issuer = new URL(props.configuration.issuer);
+	const turnstile = props.configuration.turnstile;
+	if (turnstile.kind === 'disabled-for-staging' && !isStagingHostIssuer(issuer))
+		throw new Error('Turnstile can be disabled only on a staging issuer');
+	const callback = new URL('/owner-ready', issuer);
 	if (props.resume !== null) callback.searchParams.set('authorize', props.resume);
 	if (props.deviceUserCode !== undefined) callback.searchParams.set('device', props.deviceUserCode);
 	const continueLocation = callback.pathname + callback.search;
+	const showTurnstile = !props.ready && turnstile.kind !== 'disabled-for-staging';
 
-	const state = !props.ready
-		? ({
+	const state: SignInIslandState = !props.ready
+		? {
 				kind: 'sign-in',
-				siteKey: props.configuration.turnstile.siteKey,
+				turnstile:
+					turnstile.kind === 'disabled-for-staging'
+						? turnstile
+						: { kind: 'widget', siteKey: turnstile.siteKey },
 				callback: callback.toString(),
 				continueLocation,
 				...(props.resumeProfile === undefined ? {} : { resumeProfile: props.resumeProfile }),
-			} as const)
-		: ({
+			}
+		: {
 				kind: 'owner-ready',
 				callback: callback.toString(),
 				continueLocation,
@@ -38,24 +48,22 @@ export function renderOwnerPage(props: OwnerPageProps & { readonly nonce: PageNo
 				memberships: props.memberships ?? [],
 				selectionRequired: props.selectionRequired === true,
 				activeOrganizationId: props.activeOrganizationId ?? null,
-			} as const);
+			};
 
 	const document = pageDocument({
 		title: ownerPageTitle(pageProps),
 		state,
 		nonce,
-		// Turnstile gates only the sign-in page; signed-in pages load no third party.
-		challenge: props.ready ? 'none' : 'turnstile',
-		scripts:
-			ownerPageScript({
-				ready: props.ready,
-				callback: callback.toString(),
-				resume: props.resume,
-				profile: props.resumeProfile,
-			}) +
-			(props.ready
-				? ''
-				: '<script id="sign-in-turnstile-script" src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onSignInTurnstileReady&amp;render=explicit" async defer></script>'),
+		challenge: showTurnstile ? 'turnstile' : 'none',
+		scripts: showTurnstile
+			? ownerPageScript({
+					ready: props.ready,
+					callback: callback.toString(),
+					resume: props.resume,
+					profile: props.resumeProfile,
+				}) +
+				'<script id="sign-in-turnstile-script" src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onSignInTurnstileReady&amp;render=explicit" async defer></script>'
+			: '',
 	});
 	return new Response(document.html, { headers: document.headers });
 }

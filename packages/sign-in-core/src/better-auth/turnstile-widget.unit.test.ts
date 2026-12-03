@@ -7,8 +7,12 @@ import {
 	minimalOwnerPage,
 	ownerAuthorizationResume,
 } from '#sign-in-core/better-auth/minimal-owner-pages';
-import { signInConfigurationSchema } from '#sign-in-core/contracts/deployment-configuration';
+import {
+	signInConfigurationSchema,
+	type SignInConfiguration,
+} from '#sign-in-core/contracts/deployment-configuration';
 import type { SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
+import { signInIslandStateSchema } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
 
 /** Known random bytes 00…0f, so every page's nonce is the same fixed value. */
@@ -31,6 +35,7 @@ interface WidgetOptions {
 }
 
 interface MountedOwnerPage {
+	readonly response: Response;
 	readonly clickPrimaryAction: () => Promise<void>;
 	readonly render: Mock<(container: HTMLElement, options: WidgetOptions) => string>;
 	readonly reset: Mock<(widgetId: string) => void>;
@@ -71,6 +76,7 @@ afterEach(() => {
 async function mountOwnerPage(props: {
 	readonly ready: boolean;
 	readonly resume?: string;
+	readonly turnstile?: SignInConfiguration['turnstile'];
 	readonly fetch: (pathname: string, init: RequestInit) => Promise<Response>;
 }): Promise<MountedOwnerPage> {
 	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -100,7 +106,7 @@ async function mountOwnerPage(props: {
 	const page = minimalOwnerPage({
 		crypto: fixedBytesCrypto,
 		ready: props.ready,
-		configuration,
+		configuration: { ...configuration, turnstile: props.turnstile ?? configuration.turnstile },
 		resume: props.resume ?? null,
 	});
 	document.open();
@@ -132,6 +138,7 @@ async function mountOwnerPage(props: {
 	};
 
 	return {
+		response: page,
 		clickPrimaryAction,
 		render,
 		reset,
@@ -182,6 +189,19 @@ test.each([
 test('owner page renders only the dark-theme social widget before a passkey click', async () => {
 	const fetch = vi.fn(async (): Promise<Response> => Response.json({}));
 	const page = await mountOwnerPage({ ready: false, fetch });
+	expect(page.response.headers.get('content-security-policy')).toContain(
+		'https://challenges.cloudflare.com',
+	);
+	expect(
+		signInIslandStateSchema.parse(
+			JSON.parse(
+				document.querySelector('[data-island-state]')?.getAttribute('data-island-state') ?? 'null',
+			),
+		),
+	).toMatchObject({
+		kind: 'sign-in',
+		turnstile: { kind: 'widget', siteKey: '1x00000000000000000000AA' },
+	});
 	const container = document.getElementById('sign-in-captcha');
 	expect(container?.getAttribute('data-sitekey')).toBe('1x00000000000000000000AA');
 	expect(container?.getAttribute('data-action')).toBe('sign_in_social');
@@ -204,6 +224,61 @@ test('owner page renders only the dark-theme social widget before a passkey clic
 	await page.clickPrimaryAction();
 	expect(fetch).not.toHaveBeenCalled();
 	expect(document.body.textContent).toContain('Complete sign-in verification first.');
+});
+
+test('a hand-built configuration cannot render Turnstile off on a non-staging issuer', () => {
+	expect(() =>
+		minimalOwnerPage({
+			crypto: fixedBytesCrypto,
+			ready: false,
+			configuration: {
+				...configuration,
+				issuer: 'https://auth.example.invalid',
+				turnstile: { kind: 'disabled-for-staging' },
+			},
+			resume: null,
+		}),
+	).toThrow('Turnstile can be disabled only on a staging issuer');
+});
+
+test('the staging page projects Turnstile off and starts social sign-in without a widget or token', async () => {
+	const providerUrl = 'https://provider.example.invalid/authorize';
+	const fetch = vi.fn(async (_pathname: string, _init: RequestInit): Promise<Response> =>
+		Response.json({ url: providerUrl }),
+	);
+	const page = await mountOwnerPage({
+		ready: false,
+		turnstile: { kind: 'disabled-for-staging' },
+		fetch,
+	});
+
+	const policy = page.response.headers.get('content-security-policy');
+	expect(policy).toBeTruthy();
+	expect(policy).not.toContain('https://challenges.cloudflare.com');
+	expect(
+		signInIslandStateSchema.parse(
+			JSON.parse(
+				document.querySelector('[data-island-state]')?.getAttribute('data-island-state') ?? 'null',
+			),
+		),
+	).toMatchObject({
+		kind: 'sign-in',
+		turnstile: { kind: 'disabled-for-staging' },
+	});
+	expect(document.getElementById('sign-in-turnstile-script')).toBeNull();
+	expect(document.getElementById('sign-in-captcha')).toBeNull();
+	expect(document.getElementById('sign-in-passkey-captcha')).toBeNull();
+	expect(document.querySelector('script')?.textContent).not.toContain('onSignInTurnstileReady');
+	window.dispatchEvent(new Event('sign-in-turnstile-failed'));
+	expect(page.render).not.toHaveBeenCalled();
+
+	await page.clickPrimaryAction();
+	expect(fetch).toHaveBeenCalledTimes(1);
+	const call = fetch.mock.calls[0];
+	if (call === undefined) throw new Error('Social request was not sent');
+	expect(call[0]).toBe('/api/auth/sign-in/social');
+	expect(new Headers(call[1].headers).has('x-captcha-response')).toBe(false);
+	expect(page.navigate).toHaveBeenCalledExactlyOnceWith(providerUrl);
 });
 
 test('owner social submission forwards the widget token once and resets only after completion', async () => {
