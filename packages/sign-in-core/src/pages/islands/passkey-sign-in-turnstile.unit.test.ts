@@ -68,12 +68,19 @@ beforeEach(async () => {
 });
 it('leaves other requests untouched', async () => {
 	const request = context('/api/auth/get-session');
-	expect(await runner.attachPasskeySignInTurnstile(request)).toBe(request);
+	expect(await runner.attachPasskeySignInTurnstile(request, 'widget')).toBe(request);
 	expect(execution).toBe(0);
 });
+it('leaves passkey options requests untouched when staging Turnstile is off', async () => {
+	const request = context();
+	expect(await runner.attachPasskeySignInTurnstile(request, 'disabled-for-staging')).toBe(request);
+	expect(render).not.toHaveBeenCalled();
+	expect(execute).not.toHaveBeenCalled();
+	expect(window.addEventListener).not.toHaveBeenCalled();
+});
 it('serializes overlapping requests, renders once, and attaches distinct fresh tokens', async () => {
-	const first = runner.attachPasskeySignInTurnstile(context());
-	const second = runner.attachPasskeySignInTurnstile(context());
+	const first = runner.attachPasskeySignInTurnstile(context(), 'widget');
+	const second = runner.attachPasskeySignInTurnstile(context(), 'widget');
 	const firstOutcome = observeSettlement(first);
 	const secondOutcome = observeSettlement(second);
 	expect(execution).toBe(1);
@@ -149,7 +156,7 @@ it('rejects a pending loading attempt on the failure event without waiting', asy
 
 it('reports local verification refusal in the SDK error body consumed by Better Auth UI', async () => {
 	window.signInTurnstile = 'failed';
-	await expect(runner.attachPasskeySignInTurnstile(context())).rejects.toMatchObject({
+	await expect(runner.attachPasskeySignInTurnstile(context(), 'widget')).rejects.toMatchObject({
 		status: 503,
 		error: {
 			code: 'SIGN_IN_VERIFICATION_UNAVAILABLE',
@@ -272,7 +279,7 @@ it('re-arms the execution timeout after the interactive challenge is solved but 
 it('reports a timed-out execution in the SDK error body with retry copy, not reload copy', async () => {
 	vi.useFakeTimers();
 	try {
-		const pendingRequest = runner.attachPasskeySignInTurnstile(context());
+		const pendingRequest = runner.attachPasskeySignInTurnstile(context(), 'widget');
 		const refusal = expect(pendingRequest).rejects.toMatchObject({
 			status: 503,
 			error: {
@@ -291,7 +298,7 @@ it('rejects cleanly after passkeyTurnstileTimeoutMs when the Turnstile script ne
 	vi.useFakeTimers();
 	try {
 		window.signInTurnstile = 'loading';
-		const pendingRequest = runner.attachPasskeySignInTurnstile(context());
+		const pendingRequest = runner.attachPasskeySignInTurnstile(context(), 'widget');
 		const refusal = expect(pendingRequest).rejects.toMatchObject({
 			status: 503,
 			error: { code: 'SIGN_IN_VERIFICATION_UNAVAILABLE' },

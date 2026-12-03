@@ -25,10 +25,16 @@ const organizationSetupSchema = z.strictObject({
 	state: z.enum(['settingUp', 'ready']),
 });
 
+const signInTurnstileSchema = z.discriminatedUnion('kind', [
+	z.strictObject({ kind: z.literal('widget'), siteKey: z.string() }),
+	z.strictObject({ kind: z.literal('disabled-for-staging') }),
+]);
+export type SignInTurnstile = z.infer<typeof signInTurnstileSchema>;
+
 export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
 		kind: z.literal('sign-in'),
-		siteKey: z.string(),
+		turnstile: signInTurnstileSchema,
 		callback: z.string(),
 		continueLocation: sameOriginPathSchema,
 		resumeProfile: resumeProfileSchema.optional(),

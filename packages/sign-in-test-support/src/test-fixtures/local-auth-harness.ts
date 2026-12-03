@@ -169,6 +169,10 @@ export const unreachableCentralWebSocketOrigin = 'wss://central.example.invalid'
 export async function startLocalAuthHarness(
 	options: {
 		readonly turnstileSecret: 'published-test' | 'missing';
+		/** Optional configured issuer, distinct from the local transport used by the harness. */
+		readonly turnstile?:
+			| { readonly kind: 'disabled-for-staging'; readonly issuer?: string }
+			| { readonly kind: 'deployed'; readonly issuer: string };
 		readonly host?: 'cloudflare' | 'node';
 		readonly issuerHostname?: 'localhost';
 		readonly siteVerify?: 'stand-in' | 'connection-refused';
@@ -417,6 +421,12 @@ export async function startLocalAuthHarness(
 					!browserNavigation &&
 					(matchPersonLinkTokenPath(pathnameOnly) !== null ||
 						pathnameOnly === stagingVerificationOwnerSessionPath);
+				const workerFetch = {
+					method: request.method ?? 'GET',
+					headers,
+					...forwardedBody,
+					redirect: 'manual' as const,
+				};
 				const result = exactRelay
 					? await relayLocalRequestExactly({
 							url: new URL(pathname, issuer),
@@ -437,14 +447,19 @@ export async function startLocalAuthHarness(
 								})
 						: browserNavigation
 							? await navigateLocalBrowser(new URL(pathname, issuer), headers, await runtime.ready)
-							: await (
-									await runtime.getWorker(gatewayRequest ? 'gateway-one' : 'sign-in')
-								).fetch(`${issuer}${pathname}`, {
-									method: request.method ?? 'GET',
-									headers,
-									...forwardedBody,
-									redirect: 'manual',
-								});
+							: !gatewayRequest && workerPublicIssuer !== null
+								? await runtime.dispatchFetch(new URL(pathname, workerPublicIssuer), {
+										...workerFetch,
+										// Keep foreign Origin values intact so the Worker can refuse them.
+										headers: {
+											...headers,
+											host: workerPublicIssuer.host,
+											...(headers.origin === issuer ? { origin: workerPublicIssuer.origin } : {}),
+										},
+									})
+								: await (
+										await runtime.getWorker(gatewayRequest ? 'gateway-one' : 'sign-in')
+									).fetch(`${issuer}${pathname}`, workerFetch);
 				transport.headersReceived(result.status);
 				if (!gatewayRequest) browserAddresses.rememberResponse(result.headers, browserAddress);
 				if (invocationId !== null) {
@@ -585,7 +600,7 @@ export async function startLocalAuthHarness(
 	const centralWebSocketOrigin =
 		options.centralWebSocketOrigin ?? unreachableCentralWebSocketOrigin;
 	const configuration = {
-		issuer,
+		issuer: options.turnstile?.issuer ?? issuer,
 		mode: 'private',
 		ownerEmail: 'owner@example.invalid',
 		toolPortalOrigin,
@@ -608,12 +623,19 @@ export async function startLocalAuthHarness(
 			? {}
 			: { stagingVerificationEntry: { kind: 'enabled' } }),
 		managementHumanCheck: 'remembered-login',
-		turnstile: {
-			kind: 'local',
-			siteKey: turnstileTestSiteKey,
-			siteVerifyURLOverride: siteVerifyURL,
-		},
+		turnstile:
+			options.turnstile?.kind === 'disabled-for-staging'
+				? { kind: 'disabled-for-staging' }
+				: options.turnstile?.kind === 'deployed'
+					? { kind: 'deployed', siteKey: turnstileTestSiteKey }
+					: { kind: 'local', siteKey: turnstileTestSiteKey, siteVerifyURLOverride: siteVerifyURL },
 	};
+	// Miniflare's service-binding proxy rejects non-loopback origins before dispatch.
+	// Opt-in public issuers use its HTTP entry instead, where sign-in is the default Worker.
+	const workerPublicIssuer =
+		signInHost === 'cloudflare' && configuration.issuer !== issuer
+			? new URL(configuration.issuer)
+			: null;
 	const nodeArtifacts = signInHost === 'node' ? await loadNodeProofArtifacts(root) : null;
 	if (signInHost === 'cloudflare' && options.centralLink !== undefined)
 		throw new Error(
@@ -643,7 +665,7 @@ export async function startLocalAuthHarness(
 				runtimeDirectory,
 				centralSocketPath: centralUnix.socketPath,
 				configuration,
-				issuer,
+				issuer: configuration.issuer,
 				clientAddress: {
 					kind: 'trusted-proxy',
 					peers: ['127.0.0.1', '::1', '::ffff:127.0.0.1'],
