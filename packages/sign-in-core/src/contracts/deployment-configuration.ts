@@ -55,20 +55,51 @@ const stagingVerificationLoopbackHostnames = new Set(['localhost', '127.0.0.1', 
 const workersDevHostnamePattern =
 	/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)?\.workers\.dev$/u;
 
-/**
- * Where the staging verification entry may be offered: an exact loopback host (local proof), or an
- * HTTPS `*.workers.dev` Worker hostname on the default port (the staging Worker). Every custom
- * domain, which is where production lives, is refused, so a production configuration cannot parse
- * with it. The handler asks this again of the configuration and of every request it would admit.
- */
-export function isStagingVerificationIssuer(issuer: URL): boolean {
-	if (issuer.username !== '' || issuer.password !== '') return false;
-	if (isStagingVerificationLoopbackIssuer(issuer))
-		return issuer.protocol === 'http:' || issuer.protocol === 'https:';
+const tailnetMachineHostnamePattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net$/u;
+const productionSignInDomains = ['getagentswitchboard.com', 'getagentswitchboard.dev'];
+
+export function isProductionSignInIssuer(issuer: URL): boolean {
+	const hostname = issuer.hostname.replace(/\.$/u, '');
+	return productionSignInDomains.some(
+		(domain) => hostname === domain || hostname.endsWith(`.${domain}`),
+	);
+}
+
+function hasPunycodeLabel(hostname: string): boolean {
+	return hostname.split('.').some((label) => label.startsWith('xn--'));
+}
+
+/** The entry's HTTPS Tailscale host class, with the same label and port policy as Turnstile. */
+export function isStagingVerificationTailnetIssuer(issuer: URL): boolean {
 	return (
 		issuer.protocol === 'https:' &&
-		issuer.port === '' &&
-		workersDevHostnamePattern.test(issuer.hostname)
+		tailnetMachineHostnamePattern.test(issuer.hostname) &&
+		!hasPunycodeLabel(issuer.hostname)
+	);
+}
+
+/**
+ * The staging entry accepts a canonical origin on exact loopback, an HTTPS Worker on its
+ * default port, or an HTTPS tailnet machine. Pass configured text here before URL normalization
+ * can hide another spelling. A URL object can establish only its already-normalized form.
+ */
+export function isStagingVerificationIssuer(input: string | URL): boolean {
+	if (typeof input === 'string' && !URL.canParse(input)) return false;
+	const issuer = typeof input === 'string' ? new URL(input) : input;
+	if (
+		(typeof input === 'string' && issuer.origin !== input) ||
+		(issuer.protocol !== 'https:' && issuer.protocol !== 'http:') ||
+		issuer.href !== `${issuer.origin}/` ||
+		isProductionSignInIssuer(issuer)
+	)
+		return false;
+	if (isStagingVerificationLoopbackIssuer(issuer)) return true;
+	return (
+		isStagingVerificationTailnetIssuer(issuer) ||
+		(issuer.protocol === 'https:' &&
+			issuer.port === '' &&
+			workersDevHostnamePattern.test(issuer.hostname) &&
+			!hasPunycodeLabel(issuer.hostname))
 	);
 }
 
@@ -76,8 +107,6 @@ export function isStagingVerificationIssuer(issuer: URL): boolean {
 export function isStagingVerificationLoopbackIssuer(issuer: URL): boolean {
 	return stagingVerificationLoopbackHostnames.has(issuer.hostname);
 }
-
-const tailnetMachineHostnamePattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net$/u;
 
 export function isStagingHostIssuer(issuer: URL): boolean {
 	if (issuer.username !== '' || issuer.password !== '' || issuer.hostname.endsWith('.'))
@@ -119,7 +148,8 @@ const turnstileConfigurationSchema = z.discriminatedUnion('kind', [
 
 export const signInConfigurationSchema = z
 	.strictObject({
-		issuer: z.url(),
+		// z.url() trims its output. Keep the original spelling until the entry's check.
+		issuer: z.string().refine((value) => URL.canParse(value.trim()), 'Invalid URL'),
 		mode: z.literal('private'),
 		ownerEmail: z.email().transform((email) => email.toLowerCase()),
 		toolPortalOrigin: z.string().transform(normalizeToolPortalOrigin),
@@ -177,25 +207,25 @@ export const signInConfigurationSchema = z
 		/**
 		 * Tier-1 staging only (owner, 29 Nov): offers `POST /api/staging-verification/owner-session`,
 		 * which issues the owner a real session to a holder of the host's separate
-		 * `STAGING_VERIFICATION_SECRET`. Omitted everywhere else; refused on any issuer that is not
-		 * loopback or `*.workers.dev`.
+		 * `STAGING_VERIFICATION_SECRET`. Allowed only on a canonical staging verification origin.
 		 */
 		stagingVerificationEntry: z.strictObject({ kind: z.literal('enabled') }).optional(),
 	})
 	.superRefine((configuration, context): void => {
 		const machineLogin = configuration.machineLogin;
 		// The issuer's own check has already reported a value that is not a URL; nothing below may throw.
-		if (!URL.canParse(configuration.issuer)) return;
-		const issuer = new URL(configuration.issuer);
+		const issuerText = configuration.issuer.trim();
+		if (!URL.canParse(issuerText)) return;
+		const issuer = new URL(issuerText);
 		if (
 			configuration.stagingVerificationEntry !== undefined &&
-			!isStagingVerificationIssuer(issuer)
+			!isStagingVerificationIssuer(configuration.issuer)
 		)
 			context.addIssue({
 				code: 'custom',
 				path: ['stagingVerificationEntry'],
 				message:
-					'The staging verification entry is offered only on a loopback or https://*.workers.dev issuer',
+					'The staging verification entry requires a canonical loopback, HTTPS workers.dev or HTTPS tailnet origin',
 			});
 		const localIssuer = isLoopbackHostname(issuer.hostname);
 		const turnstileKind = configuration.turnstile.kind;
@@ -256,5 +286,6 @@ export const signInConfigurationSchema = z
 				message:
 					'The management CLI, admin page, fleet CLI and configured device client need distinct IDs',
 			});
-	});
+	})
+	.overwrite((configuration) => ({ ...configuration, issuer: configuration.issuer.trim() }));
 export type SignInConfiguration = z.infer<typeof signInConfigurationSchema>;

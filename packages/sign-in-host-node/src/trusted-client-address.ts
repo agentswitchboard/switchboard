@@ -17,6 +17,22 @@ export const trustedClientAddressSchema = z.discriminatedUnion('kind', [
 ]);
 export type TrustedClientAddress = z.infer<typeof trustedClientAddressSchema>;
 
+const loopbackSocketAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+export function isLoopbackSocketAddress(address: string | undefined): address is string {
+	return address !== undefined && loopbackSocketAddresses.has(address);
+}
+
+export function isTailscaleServeClientAddressPolicy(
+	policy: TrustedClientAddress,
+): policy is Extract<TrustedClientAddress, { kind: 'trusted-proxy' }> {
+	return (
+		policy.kind === 'trusted-proxy' &&
+		policy.header === 'x-forwarded-for' &&
+		policy.peers.some(isLoopbackSocketAddress)
+	);
+}
+
 export type ClientAddressResult =
 	| { readonly kind: 'available'; readonly address: string }
 	| { readonly kind: 'unavailable' };

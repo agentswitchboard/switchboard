@@ -1,8 +1,10 @@
 export {
 	isLoopbackListenHost,
+	isProductionSignInIssuer,
 	isStagingHostIssuer,
 	isStagingVerificationIssuer,
 	isStagingVerificationLoopbackIssuer,
+	isStagingVerificationTailnetIssuer,
 	signInConfigurationSchema,
 	type SignInConfiguration,
 } from '#sign-in-core/contracts/deployment-configuration';

@@ -9,10 +9,12 @@ import {
 	type SignInProviderProps,
 } from '#sign-in-core/better-auth/provider-configuration';
 import { requireStoredValue } from '#sign-in-core/better-auth/store-result-adapters';
+import { isStagingVerificationIssuer } from '#sign-in-core/contracts/deployment-configuration';
 import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
 import { privateResponseHeaders } from '#sign-in-core/response-release/private-response';
 import {
 	decideStagingVerificationRequest,
+	isStagingVerificationRequest,
 	stagingVerificationRefusalResponse,
 	type StagingVerificationOffering,
 } from '#sign-in-core/staging-verification/staging-verification-request';
@@ -52,6 +54,13 @@ export async function respondToStagingVerificationEntry(props: {
 	readonly offering: Extract<StagingVerificationOffering, { kind: 'offered' }>;
 	readonly provider: Omit<SignInProviderProps, 'authority'>;
 }): Promise<Response> {
+	const issuer = props.provider.configuration.issuer;
+	if (
+		!isStagingVerificationIssuer(issuer) ||
+		issuer !== props.offering.issuerOrigin ||
+		!isStagingVerificationRequest(props.request, props.offering)
+	)
+		return Response.json({ error: 'not-found' }, { status: 404 });
 	const decision = await decideStagingVerificationRequest({
 		request: props.request,
 		expectedSecretDigest: props.offering.expectedSecretDigest,

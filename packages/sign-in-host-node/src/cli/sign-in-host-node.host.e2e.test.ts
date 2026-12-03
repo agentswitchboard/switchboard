@@ -114,6 +114,33 @@ it('refuses Turnstile off on a production-shaped issuer at load', async (): Prom
 	await expectFailure('invalid-configuration', [['configuration', 'turnstile', 'kind']]);
 });
 
+const accidentalSecrets = [
+	['a valid secret', fixtureSecrets.stagingVerificationSecret],
+	['an empty secret', ''],
+	['a short secret', 'short-fixture'],
+	['a non-text secret', 123],
+] as const;
+
+it.each(
+	['https://auth.getagentswitchboard.com', 'https://auth.getagentswitchboard.dev'].flatMap(
+		(issuer) => accidentalSecrets.map(([label, supplied]) => [label, issuer, supplied] as const),
+	),
+)(
+	'refuses %s at CLI startup on %s without the entry enabled',
+	async (_case, issuer, stagingVerificationSecret): Promise<void> => {
+		const settings = signInRunnerSettings({ root, issuer });
+		await writeSettings({
+			...settings,
+			configuration: {
+				...settings.configuration,
+				turnstile: { kind: 'deployed', siteKey: 'fixture-site-key' },
+			},
+		});
+		await writeFile(secretsFile, JSON.stringify({ ...fixtureSecrets, stagingVerificationSecret }));
+		await expectFailure('invalid-configuration', [['stagingVerificationSecret']]);
+	},
+);
+
 it('refuses a configured Turnstile secret alongside the off mode at load', async (): Promise<void> => {
 	const settings = signInRunnerSettings({ root });
 	await writeSettings({

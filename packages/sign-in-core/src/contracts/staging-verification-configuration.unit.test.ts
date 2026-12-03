@@ -1,6 +1,11 @@
+import * as hegel from '@hegeldev/hegel';
+import * as generators from '@hegeldev/hegel/generators';
 import { expect, it } from 'vitest';
 
-import { signInConfigurationSchema } from '#sign-in-core/contracts/deployment-configuration';
+import {
+	isStagingVerificationIssuer,
+	signInConfigurationSchema,
+} from '#sign-in-core/contracts/deployment-configuration';
 import { parseStagingVerificationSecret } from '#sign-in-core/contracts/staging-verification-secret';
 
 /** A deployed configuration on `issuer`, the shape every production deployment parses. */
@@ -34,11 +39,13 @@ function localConfiguration(issuer: string): Record<string, unknown> {
 }
 const enabled = { stagingVerificationEntry: { kind: 'enabled' } } as const;
 const stagingIssueMessage =
-	'The staging verification entry is offered only on a loopback or https://*.workers.dev issuer';
+	'The staging verification entry requires a canonical loopback, HTTPS workers.dev or HTTPS tailnet origin';
 
 it.each([
 	'https://auth.getagentswitchboard.com',
 	'https://auth.getagentswitchboard.dev',
+	'https://getagentswitchboard.com',
+	'https://getagentswitchboard.dev',
 	'https://sign-in.example.invalid',
 	// Look-alikes of the staging suffix are custom domains too.
 	'https://workers.dev',
@@ -52,6 +59,36 @@ it.each([
 	'https://-staging.workers.dev',
 	'https://staging-.workers.dev',
 	'https://owner:secret@staging-auth.agentswitchboard-staging.workers.dev',
+	'https://staging.workers.dev:443',
+	'https://STAGING.workers.dev',
+	'https://%73taging.workers.dev',
+	'https://staging.workers.dev.',
+	'https://xn--bcher-kva.workers.dev',
+	'https://staging.xn--bcher-kva.workers.dev',
+	'https://bücher.workers.dev',
+	'https://a.ts.net',
+	'https://a.b.c.ts.net',
+	'https://a.b.ts.net.',
+	'https://A.b.ts.net',
+	'https://%61.b.ts.net',
+	'https://a%2eb.ts.net',
+	'https://ａ.b.ts.net',
+	'https://xn--bcher-kva.b.ts.net',
+	'https://a.xn--bcher-kva.ts.net',
+	'https://a.b.ts.net:0443',
+	'http://a.b.ts.net',
+	'https://a.b.ts.net@auth.getagentswitchboard.com',
+	'https://@a.b.ts.net',
+	'https://a.b.ts.net?',
+	'https://a.b.ts.net?q=1',
+	'https://a.b.ts.net#',
+	'https://a.b.ts.net#fragment',
+	'https://a.b.ts.net/',
+	'https://a.b.ts.net/path',
+	'https:a.b.ts.net',
+	'https:///a.b.ts.net',
+	' https://a.b.ts.net',
+	'https://a.b.ts.net\t',
 ])('refuses the staging verification entry on the deployed issuer %s', (issuer): void => {
 	// Act
 	const parsed = signInConfigurationSchema.safeParse({
@@ -71,6 +108,9 @@ it.each([
 	'http://staging.localhost:9000',
 	'http://localhost.:9000',
 	'http://127.0.0.2:9000',
+	'http://LOCALHOST:9000',
+	'http://127.1:9000',
+	'http://[0:0:0:0:0:0:0:1]:9000',
 ])('refuses the staging verification entry on the loopback-like issuer %s', (issuer): void => {
 	const parsed = signInConfigurationSchema.safeParse({ ...localConfiguration(issuer), ...enabled });
 	expect(parsed.error?.issues).toContainEqual(
@@ -103,6 +143,8 @@ it.each([{}, enabled])(
 it.each([
 	['https://staging-auth.agentswitchboard-staging.workers.dev', deployedConfiguration],
 	['https://staging-auth.workers.dev', deployedConfiguration],
+	['https://staging-mac.proof-tailnet.ts.net', deployedConfiguration],
+	['https://staging-mac.proof-tailnet.ts.net:8443', deployedConfiguration],
 	['http://127.0.0.1:9000', localConfiguration],
 	['http://localhost:9000', localConfiguration],
 	['http://[::1]:9000', localConfiguration],
@@ -124,6 +166,19 @@ it('leaves the entry absent by default, and refuses any other entry shape', (): 
 				stagingVerificationEntry: entry,
 			}).success,
 		).toBe(false);
+});
+
+it('checks the normalized form when given a URL object', (): void => {
+	expect(isStagingVerificationIssuer(new URL('https://a.b.ts.net:8443'))).toBe(true);
+	for (const url of [
+		'https://a.b.ts.net?',
+		'https://a.b.ts.net#',
+		'https://user@a.b.ts.net',
+		'https://xn--bcher-kva.b.ts.net',
+		'https://a.b.ts.net/other',
+		'https://auth.getagentswitchboard.dev',
+	])
+		expect(isStagingVerificationIssuer(new URL(url)), url).toBe(false);
 });
 
 it('configures the staging secret only from 32 or more visible ASCII characters with no comma', (): void => {
@@ -160,3 +215,45 @@ it.each([123, true, { secret: 'a'.repeat(32) }, null])(
 		});
 	},
 );
+
+function offersStagingEntry(issuer: string): boolean {
+	return signInConfigurationSchema.safeParse({ ...deployedConfiguration(issuer), ...enabled })
+		.success;
+}
+
+it('Hegel: only canonical staging origins in the generated host families offer the entry', () => {
+	hegel.test(
+		(trial) => {
+			const machine = trial.draw(
+				generators.text({ alphabet: 'abcdefghijklmnopqrstuvwxyz', minSize: 1, maxSize: 63 }),
+			);
+			const domain = trial.draw(
+				generators.text({
+					alphabet: 'abcdefghijklmnopqrstuvwxyz0123456789',
+					minSize: 1,
+					maxSize: 63,
+				}),
+			);
+			const port = trial.draw(generators.integers({ minValue: 444, maxValue: 65_535 }));
+			const tailnet = `https://${machine}.${domain}.ts.net:${port}`;
+			const worker = `https://${machine}.${domain}.workers.dev`;
+			expect(offersStagingEntry(tailnet), tailnet).toBe(true);
+			expect(offersStagingEntry(worker), worker).toBe(true);
+			for (const spelling of [
+				`https://${machine}.ts.net:${port}`,
+				`https://${machine}.extra.${domain}.ts.net:${port}`,
+				`https://${machine}.${domain}.ts.net.:${port}`,
+				`https://${machine.toUpperCase()}.${domain}.ts.net:${port}`,
+				`http://${machine}.${domain}.ts.net:${port}`,
+				`${worker}:${port}`,
+				`${tailnet}?`,
+				`${worker}#`,
+				`https://${machine}.${domain}.getagentswitchboard.com`,
+				`https://${machine}.${domain}.getagentswitchboard.dev`,
+			]) {
+				expect(offersStagingEntry(spelling), spelling).toBe(false);
+			}
+		},
+		{ testCases: 200, derandomize: true, database: hegel.Database.disabled },
+	);
+});
