@@ -15,7 +15,7 @@ afterEach((): void => {
 	vi.useRealTimers();
 });
 
-describe('ToastRegion action contract and timer pause/resume', () => {
+describe('ToastRegion action contract, focus restoration, and timer pause/resume', () => {
 	it('keeps 1-arg toast calls compatible and auto-dismisses after 4000ms without injecting style tags', () => {
 		render(createElement(ToastRegion));
 
@@ -44,9 +44,20 @@ describe('ToastRegion action contract and timer pause/resume', () => {
 		expect(screen.queryByText('Copied ID')).toBeNull();
 	});
 
-	it('renders ToastAction button, invokes onClick, and dismisses the toast on click', () => {
+	it('restores focus to the prior non-toast control when activating a focused ToastAction whose callback does not move focus', () => {
 		const onUndo = vi.fn();
-		render(createElement(ToastRegion));
+		render(
+			createElement(
+				'div',
+				null,
+				createElement('button', { type: 'button' }, 'Archive workspace'),
+				createElement(ToastRegion),
+			),
+		);
+
+		const triggerButton = screen.getByRole('button', { name: 'Archive workspace' });
+		triggerButton.focus();
+		expect(document.activeElement).toBe(triggerButton);
 
 		act((): void => {
 			toast.success('Workspace archived', {
@@ -58,11 +69,98 @@ describe('ToastRegion action contract and timer pause/resume', () => {
 		});
 
 		const actionButton = screen.getByRole('button', { name: 'Undo' });
-		expect(actionButton).toBeTruthy();
+		actionButton.focus();
+		expect(document.activeElement).toBe(actionButton);
+
+		// Activate the focused button (mirrors keyboard Enter/Space activation while focus stays on actionButton).
 		fireEvent.click(actionButton);
 
 		expect(onUndo).toHaveBeenCalledOnce();
 		expect(screen.queryByText('Workspace archived')).toBeNull();
+		expect(document.activeElement).toBe(triggerButton);
+		expect(document.activeElement).not.toBe(document.body);
+	});
+
+	it('preserves focus on a target control when ToastAction onClick moves focus there', () => {
+		render(
+			createElement(
+				'div',
+				null,
+				createElement('button', { type: 'button' }, 'Create workspace'),
+				createElement('input', { type: 'text', 'aria-label': 'Workspace filter' }),
+				createElement(ToastRegion),
+			),
+		);
+
+		const triggerButton = screen.getByRole('button', { name: 'Create workspace' });
+		const targetInput = screen.getByLabelText('Workspace filter');
+		triggerButton.focus();
+
+		const onView = vi.fn((): void => {
+			targetInput.focus();
+		});
+
+		act((): void => {
+			toast.success('Workspace created', {
+				action: {
+					label: 'View',
+					onClick: onView,
+				},
+			});
+		});
+
+		const actionButton = screen.getByRole('button', { name: 'View' });
+		actionButton.focus();
+		expect(document.activeElement).toBe(actionButton);
+
+		fireEvent.click(actionButton);
+
+		expect(onView).toHaveBeenCalledOnce();
+		expect(screen.queryByText('Workspace created')).toBeNull();
+		expect(document.activeElement).toBe(targetInput);
+	});
+
+	it('restores focus to a remaining toast button or prior non-toast control when dismissing a focused toast', () => {
+		render(
+			createElement(
+				'div',
+				null,
+				createElement('button', { type: 'button' }, 'Refresh list'),
+				createElement(ToastRegion),
+			),
+		);
+
+		const triggerButton = screen.getByRole('button', { name: 'Refresh list' });
+		triggerButton.focus();
+
+		act((): void => {
+			toast.info('First notice');
+			toast.info('Second notice', {
+				action: {
+					label: 'Inspect',
+					onClick: vi.fn(),
+				},
+			});
+		});
+
+		const dismissButtons = screen.getAllByRole('button', { name: 'Dismiss notification' });
+		const firstDismiss = dismissButtons[0];
+		if (firstDismiss === undefined) {
+			throw new Error('Expected first dismiss button to be rendered');
+		}
+		firstDismiss.focus();
+		expect(document.activeElement).toBe(firstDismiss);
+
+		fireEvent.click(firstDismiss);
+		expect(screen.queryByText('First notice')).toBeNull();
+		expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Inspect' }));
+
+		// Dismissing the last focused toast returns focus to the prior non-toast control.
+		const lastDismiss = screen.getByRole('button', { name: 'Dismiss notification' });
+		lastDismiss.focus();
+		fireEvent.click(lastDismiss);
+		expect(screen.queryByText('Second notice')).toBeNull();
+		expect(document.activeElement).toBe(triggerButton);
 	});
 
 	it('pauses auto-dismiss on mouse hover and resumes for the exact remaining duration on leave', () => {
@@ -105,8 +203,15 @@ describe('ToastRegion action contract and timer pause/resume', () => {
 		expect(screen.queryByText('Workspace created')).toBeNull();
 	});
 
-	it('pauses auto-dismiss while focus stays within the toast and resumes on blur outside', () => {
-		render(createElement(ToastRegion));
+	it('pauses auto-dismiss across real focus transfer between controls inside the toast without resetting elapsed time', () => {
+		render(
+			createElement(
+				'div',
+				null,
+				createElement('button', { type: 'button' }, 'Outside control'),
+				createElement(ToastRegion),
+			),
+		);
 
 		act((): void => {
 			toast.success('Passkey renamed', {
@@ -118,6 +223,7 @@ describe('ToastRegion action contract and timer pause/resume', () => {
 			});
 		});
 
+		const outsideButton = screen.getByRole('button', { name: 'Outside control' });
 		const actionButton = screen.getByRole('button', { name: 'View' });
 		const dismissButton = screen.getByRole('button', { name: 'Dismiss notification' });
 
@@ -127,23 +233,22 @@ describe('ToastRegion action contract and timer pause/resume', () => {
 		});
 		expect(screen.getByText('Passkey renamed')).toBeTruthy();
 
-		// Focus action button inside toast -> pauses countdown.
-		fireEvent.focus(actionButton);
+		// Real DOM focus onto action button inside toast -> pauses countdown.
+		actionButton.focus();
 		act((): void => {
 			vi.advanceTimersByTime(10000);
 		});
 		expect(screen.getByText('Passkey renamed')).toBeTruthy();
 
-		// Moving focus to the dismiss button inside the same toast keeps it paused.
-		fireEvent.blur(actionButton, { relatedTarget: dismissButton });
-		fireEvent.focus(dismissButton);
+		// Real DOM focus transfer to the dismiss button inside the same toast stays paused and does not reset elapsed time.
+		dismissButton.focus();
 		act((): void => {
 			vi.advanceTimersByTime(10000);
 		});
 		expect(screen.getByText('Passkey renamed')).toBeTruthy();
 
-		// Blurring outside the toast resumes for the remaining 3500ms.
-		fireEvent.blur(dismissButton, { relatedTarget: document.body });
+		// Real DOM focus transfer outside the toast resumes for the exact remaining 3500ms.
+		outsideButton.focus();
 		act((): void => {
 			vi.advanceTimersByTime(3499);
 		});
@@ -155,8 +260,15 @@ describe('ToastRegion action contract and timer pause/resume', () => {
 		expect(screen.queryByText('Passkey renamed')).toBeNull();
 	});
 
-	it('stays paused when both hovered and focused until both pointer and focus leave', () => {
-		render(createElement(ToastRegion));
+	it('stays paused when hovered and focused in mouseleave-first order until focus also leaves', () => {
+		render(
+			createElement(
+				'div',
+				null,
+				createElement('button', { type: 'button' }, 'Outside control'),
+				createElement(ToastRegion),
+			),
+		);
 
 		act((): void => {
 			toast.error('Could not save', {
@@ -168,6 +280,7 @@ describe('ToastRegion action contract and timer pause/resume', () => {
 			});
 		});
 
+		const outsideButton = screen.getByRole('button', { name: 'Outside control' });
 		const toastElement = screen.getByRole('alert');
 		const actionButton = screen.getByRole('button', { name: 'Retry' });
 
@@ -175,9 +288,9 @@ describe('ToastRegion action contract and timer pause/resume', () => {
 			vi.advanceTimersByTime(1000);
 		});
 		fireEvent.mouseEnter(toastElement);
-		fireEvent.focus(actionButton);
+		actionButton.focus();
 
-		// Leaving with mouse while still focused must keep timer paused.
+		// Leaving with mouse while still focused keeps timer paused.
 		fireEvent.mouseLeave(toastElement);
 		act((): void => {
 			vi.advanceTimersByTime(10000);
@@ -185,7 +298,7 @@ describe('ToastRegion action contract and timer pause/resume', () => {
 		expect(screen.getByText('Could not save')).toBeTruthy();
 
 		// Blurring outside resumes remaining 2000ms.
-		fireEvent.blur(actionButton, { relatedTarget: document.body });
+		outsideButton.focus();
 		act((): void => {
 			vi.advanceTimersByTime(1999);
 		});
@@ -195,5 +308,55 @@ describe('ToastRegion action contract and timer pause/resume', () => {
 			vi.advanceTimersByTime(1);
 		});
 		expect(screen.queryByText('Could not save')).toBeNull();
+	});
+
+	it('stays paused when hovered and focused in blur-first order until pointer also leaves', () => {
+		render(
+			createElement(
+				'div',
+				null,
+				createElement('button', { type: 'button' }, 'Outside control'),
+				createElement(ToastRegion),
+			),
+		);
+
+		act((): void => {
+			toast.error('Sync delayed', {
+				durationMs: 3000,
+				action: {
+					label: 'Retry',
+					onClick: vi.fn(),
+				},
+			});
+		});
+
+		const outsideButton = screen.getByRole('button', { name: 'Outside control' });
+		const toastElement = screen.getByRole('alert');
+		const actionButton = screen.getByRole('button', { name: 'Retry' });
+
+		act((): void => {
+			vi.advanceTimersByTime(1000);
+		});
+		actionButton.focus();
+		fireEvent.mouseEnter(toastElement);
+
+		// Blurring outside while pointer still hovers keeps timer paused.
+		outsideButton.focus();
+		act((): void => {
+			vi.advanceTimersByTime(10000);
+		});
+		expect(screen.getByText('Sync delayed')).toBeTruthy();
+
+		// Pointer leaving resumes remaining 2000ms.
+		fireEvent.mouseLeave(toastElement);
+		act((): void => {
+			vi.advanceTimersByTime(1999);
+		});
+		expect(screen.getByText('Sync delayed')).toBeTruthy();
+
+		act((): void => {
+			vi.advanceTimersByTime(1);
+		});
+		expect(screen.queryByText('Sync delayed')).toBeNull();
 	});
 });

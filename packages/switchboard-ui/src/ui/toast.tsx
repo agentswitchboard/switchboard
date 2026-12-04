@@ -1,6 +1,6 @@
 import { cn } from 'cn';
 import { AlertCircleIcon, CheckCircle2Icon, InfoIcon, XIcon } from 'lucide-react';
-import { useEffect, useSyncExternalStore, type FocusEvent, type ReactElement } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type FocusEvent, type ReactElement } from 'react';
 
 import { Button } from './button';
 
@@ -203,31 +203,96 @@ function handleToastBlur(id: string, event: FocusEvent<HTMLDivElement>): void {
 	}
 }
 
+function findRemainingToastButton(
+	region: HTMLElement | null,
+	dismissingToast: Element | null,
+): HTMLElement | null {
+	if (region === null) {
+		return null;
+	}
+	const buttons = region.querySelectorAll<HTMLElement>('button:not([disabled])');
+	for (const button of buttons) {
+		if (dismissingToast === null || !dismissingToast.contains(button)) {
+			return button;
+		}
+	}
+	return null;
+}
+
+function restoreFocusBeforeDismiss(
+	triggerButton: HTMLButtonElement,
+	region: HTMLElement | null,
+	previousFocus: HTMLElement | null,
+): void {
+	if (document.activeElement !== triggerButton) {
+		return;
+	}
+	const dismissingToast = triggerButton.closest('[data-slot="toast-item"]');
+	const nextToastButton = findRemainingToastButton(region, dismissingToast);
+	if (nextToastButton !== null) {
+		nextToastButton.focus();
+		return;
+	}
+	if (
+		previousFocus !== null &&
+		previousFocus.isConnected &&
+		(region === null || !region.contains(previousFocus))
+	) {
+		previousFocus.focus();
+		return;
+	}
+	region?.focus();
+}
+
 /**
  * Pure Tailwind accessible toast region with zero runtime `<style>` injection
  * (safe under strict `style-src 'self'` CSP).
  */
 export function ToastRegion(): ReactElement {
 	const { items, dismiss } = useToast();
+	const regionRef = useRef<HTMLElement | null>(null);
+	const previousFocusRef = useRef<HTMLElement | null>(null);
 
-	useEffect(
-		() => (): void => {
+	useEffect((): (() => void) => {
+		const handleDocumentFocusIn = (event: globalThis.FocusEvent): void => {
+			const region = regionRef.current;
+			if (
+				event.target instanceof HTMLElement &&
+				(region === null || !region.contains(event.target))
+			) {
+				previousFocusRef.current = event.target;
+			}
+		};
+		document.addEventListener('focusin', handleDocumentFocusIn);
+		return (): void => {
+			document.removeEventListener('focusin', handleDocumentFocusIn);
 			for (const state of timers.values()) {
 				if (state.timer !== null) {
 					clearTimeout(state.timer);
 				}
 			}
 			timers.clear();
-		},
-		[],
-	);
+		};
+	}, []);
+
+	const handleRegionFocus = (event: FocusEvent<HTMLElement>): void => {
+		if (
+			event.relatedTarget instanceof HTMLElement &&
+			!event.currentTarget.contains(event.relatedTarget)
+		) {
+			previousFocusRef.current = event.relatedTarget;
+		}
+	};
 
 	return (
 		<section
+			ref={regionRef}
+			tabIndex={-1}
 			aria-label="Notifications"
 			aria-live="polite"
 			data-slot="toast-region"
-			className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-full max-w-sm flex-col gap-2"
+			onFocus={handleRegionFocus}
+			className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-full max-w-sm flex-col gap-2 outline-none"
 		>
 			{items.map((item) => (
 				<div
@@ -274,8 +339,14 @@ export function ToastRegion(): ReactElement {
 								type="button"
 								variant="outline"
 								size="xs"
-								onClick={(): void => {
+								onClick={(event): void => {
+									const actionButton = event.currentTarget;
 									item.action?.onClick();
+									restoreFocusBeforeDismiss(
+										actionButton,
+										regionRef.current,
+										previousFocusRef.current,
+									);
 									dismiss(item.id);
 								}}
 							>
@@ -285,7 +356,13 @@ export function ToastRegion(): ReactElement {
 						<button
 							type="button"
 							aria-label="Dismiss notification"
-							onClick={(): void => {
+							onClick={(event): void => {
+								const dismissButton = event.currentTarget;
+								restoreFocusBeforeDismiss(
+									dismissButton,
+									regionRef.current,
+									previousFocusRef.current,
+								);
 								dismiss(item.id);
 							}}
 							className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"

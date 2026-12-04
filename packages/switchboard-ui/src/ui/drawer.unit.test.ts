@@ -133,13 +133,31 @@ function renderSampleDrawer(options: {
 	);
 }
 
-function DirectionProbe(): ReactElement {
+function ResponsiveDrawerHarness(): ReactElement {
 	const direction = useResponsiveDrawerDirection();
-	return createElement('output', { 'data-testid': 'drawer-direction' }, direction);
+	return createElement(
+		Drawer,
+		{ open: true, direction },
+		createElement(
+			DrawerContent,
+			{ size: 'md' },
+			createElement(
+				DrawerHeader,
+				null,
+				createElement(DrawerTitle, null, 'Responsive inspector'),
+				createElement(DrawerDescription, null, 'Adapts edge and swipe axis on resize.'),
+			),
+			createElement(
+				DrawerBody,
+				null,
+				createElement('output', { 'data-testid': 'drawer-direction' }, direction),
+			),
+		),
+	);
 }
 
 describe('Base UI Drawer primitive', () => {
-	it('renders right-side drawer with header, description, body, footer, and close control', () => {
+	it('renders right-side drawer with unified data-direction and swipe-direction, slots, and zero <style> injection', () => {
 		const onOpenChange = vi.fn();
 		renderSampleDrawer({ open: true, direction: 'right', onOpenChange });
 
@@ -160,7 +178,7 @@ describe('Base UI Drawer primitive', () => {
 		expect(onOpenChange).toHaveBeenCalledWith(false, expect.anything());
 	});
 
-	it('renders bottom drawer with drag handle, rounded top corners, and swipeDirection down', () => {
+	it('renders bottom drawer with unified data-direction="bottom" and data-swipe-direction="down", handle, and zero <style> injection', () => {
 		renderSampleDrawer({ open: true, direction: 'bottom' });
 
 		const content = document.querySelector('[data-slot="drawer-content"]');
@@ -175,6 +193,7 @@ describe('Base UI Drawer primitive', () => {
 		const handle = document.querySelector('[data-slot="drawer-handle"]');
 		expect(handle).not.toBeNull();
 		expect(handle?.getAttribute('aria-hidden')).toBe('true');
+		expect(document.querySelectorAll('style').length).toBe(0);
 	});
 
 	it.each([
@@ -203,23 +222,39 @@ describe('Base UI Drawer primitive', () => {
 		expect(screen.queryByText('Staging workspace')).toBeNull();
 	});
 
-	it('resolves responsive drawer direction from matchMedia("(min-width: 768px)") and updates on viewport change', () => {
+	it('flips both data-direction and data-swipe-direction together when matchMedia("(min-width: 768px)") changes while open', () => {
 		const mediaMock = installMatchMediaMock(true);
 
 		try {
-			render(createElement(DirectionProbe));
+			render(createElement(ResponsiveDrawerHarness));
 			expect(mediaMock.matchMediaSpy).toHaveBeenCalledWith('(min-width: 768px)');
 			expect(screen.getByTestId('drawer-direction').textContent).toBe('right');
+
+			const desktopContent = document.querySelector('[data-slot="drawer-content"]');
+			expect(desktopContent?.getAttribute('data-direction')).toBe('right');
+			expect(desktopContent?.getAttribute('data-swipe-direction')).toBe('right');
+			expect(desktopContent?.className.split(/\s+/u)).toContain('max-w-lg');
+			expect(document.querySelector('[data-slot="drawer-handle"]')).toBeNull();
 
 			act((): void => {
 				mediaMock.setMatches(false);
 			});
 			expect(screen.getByTestId('drawer-direction').textContent).toBe('bottom');
+			const mobileContent = document.querySelector('[data-slot="drawer-content"]');
+			expect(mobileContent?.getAttribute('data-direction')).toBe('bottom');
+			expect(mobileContent?.getAttribute('data-swipe-direction')).toBe('down');
+			expect(mobileContent?.className.split(/\s+/u)).toContain('rounded-t-xl');
+			expect(document.querySelector('[data-slot="drawer-handle"]')).not.toBeNull();
 
 			act((): void => {
 				mediaMock.setMatches(true);
 			});
 			expect(screen.getByTestId('drawer-direction').textContent).toBe('right');
+			const restoredDesktopContent = document.querySelector('[data-slot="drawer-content"]');
+			expect(restoredDesktopContent?.getAttribute('data-direction')).toBe('right');
+			expect(restoredDesktopContent?.getAttribute('data-swipe-direction')).toBe('right');
+			expect(document.querySelector('[data-slot="drawer-handle"]')).toBeNull();
+			expect(document.querySelectorAll('style').length).toBe(0);
 		} finally {
 			mediaMock.restore();
 		}

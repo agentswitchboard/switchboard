@@ -1,6 +1,6 @@
-// Third-party notices: THIRD_PARTY_NOTICES.md#shadcn-ui (repository root).
+// Switchboard Base UI Drawer wrapper (@base-ui/react/drawer); follows Switchboard shadcn slot conventions (THIRD_PARTY_NOTICES.md#shadcn-ui).
 import { Drawer as DrawerPrimitive } from '@base-ui/react/drawer';
-import { cva, type VariantProps } from 'class-variance-authority';
+import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import { XIcon } from 'lucide-react';
 import {
@@ -90,20 +90,30 @@ export function useResponsiveDrawerDirection(): DrawerDirection {
 	);
 }
 
-export type DrawerProps = Omit<DrawerPrimitive.Root.Props, 'swipeDirection'> & {
+export type DrawerProps = Omit<
+	DrawerPrimitive.Root.Props,
+	| 'modal'
+	| 'swipeDirection'
+	| 'snapPoints'
+	| 'snapPoint'
+	| 'activeSnapPoint'
+	| 'defaultSnapPoint'
+	| 'onSnapPointChange'
+	| 'snapToSequentialPoints'
+> & {
 	readonly direction?: DrawerDirection | undefined;
-	readonly swipeDirection?: DrawerPrimitive.Root.Props['swipeDirection'];
 };
 
-export function Drawer({
-	direction = 'right',
-	swipeDirection,
-	...props
-}: DrawerProps): ReactElement {
-	const resolvedSwipeDirection = swipeDirection ?? (direction === 'bottom' ? 'down' : 'right');
+export function Drawer({ direction = 'right', ...props }: DrawerProps): ReactElement {
+	const swipeDirection = direction === 'bottom' ? 'down' : 'right';
 	return (
 		<DrawerDirectionContext value={direction}>
-			<DrawerPrimitive.Root data-slot="drawer" swipeDirection={resolvedSwipeDirection} {...props} />
+			<DrawerPrimitive.Root
+				data-slot="drawer"
+				modal={true}
+				swipeDirection={swipeDirection}
+				{...props}
+			/>
 		</DrawerDirectionContext>
 	);
 }
@@ -138,40 +148,36 @@ export function DrawerBackdrop({
 
 export const DrawerOverlay = DrawerBackdrop;
 
-export type DrawerContentProps = DrawerPrimitive.Popup.Props &
-	VariantProps<typeof drawerContentVariants> & {
-		readonly direction?: DrawerDirection | undefined;
-		readonly size?: DrawerSize | undefined;
-		readonly showCloseButton?: boolean | undefined;
-		readonly showHandle?: boolean | undefined;
-	};
+export type DrawerContentProps = DrawerPrimitive.Popup.Props & {
+	readonly size?: DrawerSize | undefined;
+	readonly showCloseButton?: boolean | undefined;
+	readonly showHandle?: boolean | undefined;
+};
 
 export function DrawerContent({
 	className,
 	children,
-	direction,
 	size = 'md',
 	showCloseButton = true,
 	showHandle,
 	...props
 }: DrawerContentProps): ReactElement {
-	const contextDirection = useContext(DrawerDirectionContext);
-	const resolvedDirection = direction ?? contextDirection;
-	const shouldShowHandle = showHandle ?? resolvedDirection === 'bottom';
+	const direction = useContext(DrawerDirectionContext);
+	const shouldShowHandle = showHandle ?? direction === 'bottom';
 
 	return (
 		<DrawerPortal>
 			<DrawerBackdrop />
 			<DrawerPrimitive.Viewport
 				data-slot="drawer-viewport"
-				data-direction={resolvedDirection}
-				className={cn(drawerViewportVariants({ direction: resolvedDirection }))}
+				data-direction={direction}
+				className={cn(drawerViewportVariants({ direction }))}
 			>
 				<DrawerPrimitive.Popup
 					data-slot="drawer-content"
-					data-direction={resolvedDirection}
+					data-direction={direction}
 					data-size={size}
-					className={cn(drawerContentVariants({ direction: resolvedDirection, size }), className)}
+					className={cn(drawerContentVariants({ direction, size }), className)}
 					{...props}
 				>
 					{shouldShowHandle ? (
@@ -209,7 +215,7 @@ export function DrawerHeader({ className, ...props }: ComponentProps<'div'>): Re
 		<div
 			data-slot="drawer-header"
 			className={cn(
-				'flex shrink-0 flex-col gap-1 border-b border-border-subtle px-6 pt-5 pb-4 pr-12',
+				'flex shrink-0 flex-col gap-1 border-b border-border-subtle px-6 pt-5 pr-12 pb-4',
 				className,
 			)}
 			{...props}
