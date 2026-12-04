@@ -4,14 +4,15 @@ import path from 'node:path';
 
 import { requestLimitObservationSchema } from '@agent-collaboration/sign-in-core';
 import { requirePrivateRuntimePath } from '@agent-collaboration/sign-in-owner-cli';
-import { build, version as esbuildVersion, type Plugin } from 'esbuild';
+import { build, version as esbuildVersion, type Loader, type Plugin } from 'esbuild';
 import { z } from 'zod';
 
 import {
 	createProofBundleCache,
+	createProofBundleLookupMemo,
 	type CompiledProofBundle,
 	type ProofBundleCacheRequest,
-	type ProofBundleFileHashes,
+	type ProofBundleLookupMemo,
 } from '#sign-in-test-support/test-fixtures/proof-bundle-cache';
 import { proofStartupModuleSource } from '#sign-in-test-support/test-fixtures/worker-module-manifest';
 
@@ -188,50 +189,120 @@ const baseWorkerBuildOptions = {
 } as const;
 
 const productionTsconfigRaw = { compilerOptions: {} } as const;
+const observedFileLoadPluginName = 'record-observed-file-loads';
 
-const workerBuildSignatures: Readonly<Record<'production' | 'proof', string>> = {
+function loaderForFileExtension(filePath: string): Loader | undefined {
+	switch (path.extname(filePath).toLowerCase()) {
+		case '.ts':
+		case '.mts':
+		case '.cts':
+			return 'ts';
+		case '.tsx':
+			return 'tsx';
+		case '.js':
+		case '.mjs':
+		case '.cjs':
+			return 'js';
+		case '.jsx':
+			return 'jsx';
+		case '.json':
+			return 'json';
+		case '.css':
+			return 'css';
+		default:
+			return undefined;
+	}
+}
+
+function createObservedFileLoadPlugin(props: {
+	readonly observedInputDigests: Map<string, string>;
+	readonly onAfterFileLoad?: ((filePath: string) => Promise<void> | void) | undefined;
+}): Plugin {
+	return {
+		name: observedFileLoadPluginName,
+		setup(bundler): void {
+			bundler.onLoad({ filter: new RegExp('.*'), namespace: 'file' }, async (args) => {
+				const bytes = await readFile(args.path);
+				const resolvedPath = path.resolve(args.path);
+				props.observedInputDigests.set(
+					resolvedPath,
+					createHash('sha256').update(bytes).digest('hex'),
+				);
+				await props.onAfterFileLoad?.(resolvedPath);
+				const loader = loaderForFileExtension(args.path);
+				if (loader === undefined) return undefined;
+				return {
+					contents: bytes,
+					loader,
+					resolveDir: path.dirname(args.path),
+				};
+			});
+		},
+	};
+}
+
+export const workerBuildSignatures: Readonly<Record<'production' | 'proof', string>> = {
 	production: proofDigest(
 		JSON.stringify({
 			esbuildVersion,
 			options: { ...baseWorkerBuildOptions, tsconfigRaw: productionTsconfigRaw },
+			plugins: [{ name: observedFileLoadPluginName }],
 		}),
 	),
 	proof: proofDigest(
 		JSON.stringify({
 			esbuildVersion,
 			options: baseWorkerBuildOptions,
-			plugins: [{ name: frozenProductionHosts.name, routes: frozenProductionHostRoutes }],
+			plugins: [
+				{ name: frozenProductionHosts.name, routes: frozenProductionHostRoutes },
+				{ name: observedFileLoadPluginName },
+			],
 		}),
 	),
 };
 
-async function compileWorkerBundle(request: ProofBundleCacheRequest): Promise<CompiledProofBundle> {
-	const result = await build({
-		absWorkingDir: request.root,
-		entryPoints: [request.entry],
-		bundle: baseWorkerBuildOptions.bundle,
-		write: false,
-		metafile: true,
-		format: baseWorkerBuildOptions.format,
-		platform: baseWorkerBuildOptions.platform,
-		target: baseWorkerBuildOptions.target,
-		conditions: [...baseWorkerBuildOptions.conditions],
-		mainFields: [...baseWorkerBuildOptions.mainFields],
-		external: [...baseWorkerBuildOptions.external],
-		logLevel: baseWorkerBuildOptions.logLevel,
-		...(request.kind === 'production'
-			? { tsconfigRaw: { compilerOptions: { ...productionTsconfigRaw.compilerOptions } } }
-			: { plugins: [frozenProductionHosts] }),
-	});
-	const output = result.outputFiles[0];
-	if (output === undefined) throw new Error('Worker bundle is empty');
-	return {
-		code: output.text,
-		inputPaths: Object.keys(result.metafile.inputs),
+export function createWorkerBundleCompiler(
+	options: {
+		readonly onAfterFileLoad?: ((filePath: string) => Promise<void> | void) | undefined;
+	} = {},
+): (request: ProofBundleCacheRequest) => Promise<CompiledProofBundle> {
+	return async (request: ProofBundleCacheRequest): Promise<CompiledProofBundle> => {
+		const observedInputDigests = new Map<string, string>();
+		const observedLoadsPlugin = createObservedFileLoadPlugin({
+			observedInputDigests,
+			onAfterFileLoad: options.onAfterFileLoad,
+		});
+		const result = await build({
+			absWorkingDir: request.root,
+			entryPoints: [request.entry],
+			bundle: baseWorkerBuildOptions.bundle,
+			write: false,
+			metafile: true,
+			format: baseWorkerBuildOptions.format,
+			platform: baseWorkerBuildOptions.platform,
+			target: baseWorkerBuildOptions.target,
+			conditions: [...baseWorkerBuildOptions.conditions],
+			mainFields: [...baseWorkerBuildOptions.mainFields],
+			external: [...baseWorkerBuildOptions.external],
+			logLevel: baseWorkerBuildOptions.logLevel,
+			...(request.kind === 'production'
+				? {
+						tsconfigRaw: { compilerOptions: { ...productionTsconfigRaw.compilerOptions } },
+						plugins: [observedLoadsPlugin],
+					}
+				: { plugins: [frozenProductionHosts, observedLoadsPlugin] }),
+		});
+		const output = result.outputFiles[0];
+		if (output === undefined) throw new Error('Worker bundle is empty');
+		return {
+			code: output.text,
+			inputPaths: Object.keys(result.metafile.inputs),
+			observedInputDigests: Object.fromEntries(observedInputDigests),
+		};
 	};
 }
 
-const proofBundleCache = createProofBundleCache({ compile: compileWorkerBundle });
+const proofBundleCache = createProofBundleCache({ compile: createWorkerBundleCompiler() });
 
 /** Production bytes come only from the workspace build; no test module, clock shim,
  * source-path alias or test plugin participates in this bundle. */
@@ -248,7 +319,7 @@ async function bundleWorker(props: {
 	readonly root: string;
 	readonly entry: string;
 	readonly kind: 'production' | 'proof';
-	readonly fileHashes?: ProofBundleFileHashes | undefined;
+	readonly lookupMemo?: ProofBundleLookupMemo | undefined;
 }): Promise<string> {
 	return proofBundleCache.getOrCompile(
 		{
@@ -257,28 +328,28 @@ async function bundleWorker(props: {
 			kind: props.kind,
 			buildSignature: workerBuildSignatures[props.kind],
 		},
-		props.fileHashes === undefined ? undefined : { fileHashes: props.fileHashes },
+		props.lookupMemo === undefined ? undefined : { lookupMemo: props.lookupMemo },
 	);
 }
 async function buildProofModules(root: string): Promise<ProofWorkerModules> {
-	const fileHashes: ProofBundleFileHashes = new Map();
+	const lookupMemo = createProofBundleLookupMemo();
 	const [auth, gateway, productionAuth, productionGateway, signingObserver, clock] =
 		await Promise.all([
-			bundleWorker({ root, entry: proofEntries.auth, kind: 'proof', fileHashes }),
-			bundleWorker({ root, entry: proofEntries.gateway, kind: 'proof', fileHashes }),
-			bundleWorker({ root, entry: productionEntries.auth, kind: 'production', fileHashes }),
-			bundleWorker({ root, entry: productionEntries.gateway, kind: 'production', fileHashes }),
+			bundleWorker({ root, entry: proofEntries.auth, kind: 'proof', lookupMemo }),
+			bundleWorker({ root, entry: proofEntries.gateway, kind: 'proof', lookupMemo }),
+			bundleWorker({ root, entry: productionEntries.auth, kind: 'production', lookupMemo }),
+			bundleWorker({ root, entry: productionEntries.gateway, kind: 'production', lookupMemo }),
 			bundleWorker({
 				root,
 				entry: 'packages/sign-in-test-support/src/test-fixtures/native-signature-observer.ts',
 				kind: 'production',
-				fileHashes,
+				lookupMemo,
 			}),
 			bundleWorker({
 				root,
 				entry: 'packages/sign-in-test-support/src/test-fixtures/controlled-worker-date.ts',
 				kind: 'production',
-				fileHashes,
+				lookupMemo,
 			}),
 		]);
 	return {
