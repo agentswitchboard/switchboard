@@ -186,6 +186,11 @@ export default defineConfig({
 							'packages/sign-in-test-support/src/test-fixtures/e2e-host-proof-bundles-global-setup.ts',
 						),
 					],
+					setupFiles: [
+						repoPath(
+							'packages/sign-in-test-support/src/test-fixtures/e2e-host-proof-bundles-setup-file.ts',
+						),
+					],
 					testTimeout: 900_000,
 					hookTimeout: 300_000,
 					maxWorkers: '50%',

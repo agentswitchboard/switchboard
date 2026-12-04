@@ -3,10 +3,27 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import {
-	prebuiltProofBundleManifestEnvVar,
-	preparePrebuiltProofBundles,
-} from '#sign-in-test-support/test-fixtures/proof-bundle-artifacts';
+import type { TestProject } from 'vitest/node';
+
+import { preparePrebuiltProofBundles } from '#sign-in-test-support/test-fixtures/proof-bundle-artifacts';
+
+export const e2eHostPrebuiltProofBundlesProvideKey =
+	'e2eHostPrebuiltProofBundlesManifestPath' as const;
+
+declare module 'vitest' {
+	export interface ProvidedContext {
+		e2eHostPrebuiltProofBundlesManifestPath: string | undefined;
+	}
+}
+
+export interface E2eHostProofBundlesProject {
+	readonly config: { readonly watch?: boolean };
+	readonly globalConfig: { readonly watch?: boolean };
+	readonly provide: (
+		key: typeof e2eHostPrebuiltProofBundlesProvideKey,
+		value: string | undefined,
+	) => void;
+}
 
 const defaultRepositoryRoot = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
@@ -19,15 +36,17 @@ export function createE2eHostProofBundlesGlobalSetup(
 		readonly parentTempDir?: string;
 		readonly prepare?: typeof preparePrebuiltProofBundles;
 	} = {},
-): () => Promise<() => Promise<void>> {
+): (project: E2eHostProofBundlesProject) => Promise<() => Promise<void>> {
 	const repositoryRoot = options.repositoryRoot ?? defaultRepositoryRoot;
 	const prepare = options.prepare ?? preparePrebuiltProofBundles;
 
-	return async (): Promise<() => Promise<void>> => {
+	return async (project: E2eHostProofBundlesProject): Promise<() => Promise<void>> => {
 		if (
-			process.env.AUTH_PROOF_MANIFEST_FILE !== undefined ||
-			process.env[prebuiltProofBundleManifestEnvVar] !== undefined
+			project.config.watch !== false ||
+			project.globalConfig.watch !== false ||
+			process.env.AUTH_PROOF_MANIFEST_FILE !== undefined
 		) {
+			project.provide(e2eHostPrebuiltProofBundlesProvideKey, undefined);
 			return async (): Promise<void> => undefined;
 		}
 		const tempDir = await mkdtemp(
@@ -41,13 +60,16 @@ export function createE2eHostProofBundlesGlobalSetup(
 			await rm(tempDir, { recursive: true, force: true });
 			throw error;
 		}
-		process.env[prebuiltProofBundleManifestEnvVar] = manifestPath;
+		project.provide(e2eHostPrebuiltProofBundlesProvideKey, manifestPath);
 		return async (): Promise<void> => {
-			if (process.env[prebuiltProofBundleManifestEnvVar] === manifestPath)
-				delete process.env[prebuiltProofBundleManifestEnvVar];
+			project.provide(e2eHostPrebuiltProofBundlesProvideKey, undefined);
 			await rm(tempDir, { recursive: true, force: true });
 		};
 	};
 }
 
-export const setup: () => Promise<() => Promise<void>> = createE2eHostProofBundlesGlobalSetup();
+const runDefaultSetup = createE2eHostProofBundlesGlobalSetup();
+
+export async function setup(project: TestProject): Promise<() => Promise<void>> {
+	return runDefaultSetup(project);
+}

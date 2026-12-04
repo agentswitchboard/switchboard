@@ -9,7 +9,15 @@ import { z } from 'zod';
 
 import { proofStartupModuleSource } from '#sign-in-test-support/test-fixtures/worker-module-manifest';
 
-export const prebuiltProofBundleManifestEnvVar = 'AUTH_PROOF_PREBUILT_MANIFEST_FILE';
+let registeredPrebuiltProofBundleManifestFile: string | null = null;
+
+export function registerPrebuiltProofBundleManifest(manifestFile: string | null): void {
+	registeredPrebuiltProofBundleManifestFile = manifestFile;
+}
+
+export function getRegisteredPrebuiltProofBundleManifest(): string | null {
+	return registeredPrebuiltProofBundleManifestFile;
+}
 
 const proofEntries = {
 	auth: 'packages/sign-in-test-support/src/test-fixtures/auth-proof-entrypoint.ts',
@@ -307,8 +315,8 @@ export async function loadProofBundles(
 		);
 		return { ...(await loadVerifiedProofManifest(root, identity)), identity };
 	}
-	const prebuiltManifestFile = process.env[prebuiltProofBundleManifestEnvVar];
-	if (prebuiltManifestFile !== undefined) {
+	const prebuiltManifestFile = registeredPrebuiltProofBundleManifestFile;
+	if (prebuiltManifestFile !== null) {
 		const prebuilt = prebuiltProofBundleManifestSchema.parse(
 			JSON.parse(
 				await readFile(await requirePrivateRuntimePath(prebuiltManifestFile, true), 'utf8'),
