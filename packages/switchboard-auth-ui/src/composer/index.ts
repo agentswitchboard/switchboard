@@ -1,3 +1,4 @@
+export { buildLocalComposedView } from '../catalog/auth-fast-search';
 export {
 	matchAuthFastSearchHit,
 	SwitchboardRequestBarPanel,

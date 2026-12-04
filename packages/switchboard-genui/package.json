@@ -2,7 +2,7 @@
 	"name": "@agent-collaboration/switchboard-genui",
 	"version": "0.0.153",
 	"private": true,
-	"description": "Shared Switchboard generative UI runtime (@json-render, RequestBar, Tier-0 fast-search, and generic max-1 EditableProposal state machine).",
+	"description": "Shared Switchboard generative UI runtime (typed NDJSON stream compiler, RequestBar, DetailDrawerHost, Tier-0 fast-search, and generic max-1 EditableProposal state machine).",
 	"license": "AGPL-3.0-only",
 	"type": "module",
 	"main": "./dist/index.js",
@@ -24,8 +24,6 @@
 	},
 	"dependencies": {
 		"@agent-collaboration/switchboard-ui": "workspace:*",
-		"@json-render/core": "0.23.2",
-		"@json-render/react": "0.23.2",
 		"cn": "0.5.0",
 		"lucide-react": "1.59.0",
 		"zod": "4.4.3"

@@ -1,4 +1,3 @@
-import { createSpecStreamCompiler, type Spec } from '@json-render/core';
 import { z } from 'zod';
 
 z.config({ jitless: true });
@@ -16,7 +15,7 @@ export type ComposerStreamErrorCode =
 	| 'timeout'
 	| 'http-error'
 	| 'malformed-json'
-	| 'invalid-patch'
+	| 'invalid-frame'
 	| 'validation-rejected'
 	| 'empty-stream'
 	| 'stream-error';
@@ -28,8 +27,8 @@ export interface ComposerStreamError {
 	readonly issues?: readonly string[];
 }
 
-export type ComposerSpecValidationResult =
-	| { readonly kind: 'valid'; readonly spec: Spec }
+export type ComposerViewValidationResult<TView> =
+	| { readonly kind: 'valid'; readonly view: TView }
 	| { readonly kind: 'rejected'; readonly issues: readonly string[] };
 
 /**
@@ -51,69 +50,15 @@ export const defaultComposerTimerAdapter: ComposerTimerAdapter = {
 	},
 };
 
-const FORBIDDEN_POINTER_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
-const ALLOWED_ROOT_SEGMENTS = new Set(['root', 'elements', 'state']);
-
-function isSafeSpecPointer(pointer: string): boolean {
-	if (!pointer.startsWith('/') || pointer.length < 2) {
-		return false;
-	}
-	const segments = pointer.slice(1).split('/');
-	const firstSegment = segments[0];
-	if (firstSegment === undefined || !ALLOWED_ROOT_SEGMENTS.has(firstSegment)) {
-		return false;
-	}
-	return segments.every((segment) => {
-		const decoded = segment.replace(/~1/gu, '/').replace(/~0/gu, '~');
-		return !FORBIDDEN_POINTER_SEGMENTS.has(decoded);
-	});
-}
-
-const jsonPointerSchema = z
-	.string()
-	.min(2)
-	.refine(isSafeSpecPointer, 'JSON pointer must target /root, /elements, or /state safely');
-
-const jsonPatchLineSchema = z.discriminatedUnion('op', [
-	z.strictObject({
-		op: z.literal('add'),
-		path: jsonPointerSchema,
-		value: z.unknown(),
-	}),
-	z.strictObject({
-		op: z.literal('replace'),
-		path: jsonPointerSchema,
-		value: z.unknown(),
-	}),
-	z.strictObject({
-		op: z.literal('remove'),
-		path: jsonPointerSchema,
-	}),
-	z.strictObject({
-		op: z.literal('move'),
-		from: jsonPointerSchema,
-		path: jsonPointerSchema,
-	}),
-	z.strictObject({
-		op: z.literal('copy'),
-		from: jsonPointerSchema,
-		path: jsonPointerSchema,
-	}),
-	z.strictObject({
-		op: z.literal('test'),
-		path: jsonPointerSchema,
-		value: z.unknown(),
-	}),
-]);
-
-export type StrictJsonPatchLine = z.infer<typeof jsonPatchLineSchema>;
-
-export type ParsedJsonPatchLine =
+export type ParsedNdjsonFrame<TFrame> =
 	| { readonly kind: 'empty' }
-	| { readonly kind: 'patch'; readonly patch: StrictJsonPatchLine; readonly rawLine: string }
+	| { readonly kind: 'frame'; readonly frame: TFrame; readonly rawLine: string }
 	| { readonly kind: 'error'; readonly error: ComposerStreamError };
 
-export function parseStrictJsonPatchLine(rawLine: string): ParsedJsonPatchLine {
+export function parseStrictNdjsonFrame<TFrame>(
+	rawLine: string,
+	frameSchema: z.ZodType<TFrame>,
+): ParsedNdjsonFrame<TFrame> {
 	const trimmed = rawLine.trim();
 	if (trimmed.length === 0) {
 		return { kind: 'empty' };
@@ -131,144 +76,176 @@ export function parseStrictJsonPatchLine(rawLine: string): ParsedJsonPatchLine {
 			},
 		};
 	}
-	const validated = jsonPatchLineSchema.safeParse(parsed);
+	const validated = frameSchema.safeParse(parsed);
 	if (!validated.success) {
 		return {
 			kind: 'error',
 			error: {
-				code: 'invalid-patch',
-				message: 'Received an invalid RFC 6902 patch frame from the composer stream.',
+				code: 'invalid-frame',
+				message: 'Received an invalid NDJSON frame from the composer stream.',
 				retryable: true,
 				issues: validated.error.issues.map((issue) => issue.message),
 			},
 		};
 	}
-	return { kind: 'patch', patch: validated.data, rawLine: trimmed };
+	return { kind: 'frame', frame: validated.data, rawLine: trimmed };
 }
 
-export type StreamPushResult =
-	| { readonly ok: true; readonly appliedCount: number; readonly spec: Spec }
+export type FrameApplyResult<TView> =
+	| {
+			readonly ok: true;
+			readonly partialView: TView | null;
+			readonly complete?: boolean;
+	  }
 	| { readonly ok: false; readonly error: ComposerStreamError };
 
-export interface ValidatedJsonlStreamCompiler {
-	readonly pushChunk: (chunk: string) => StreamPushResult;
-	readonly finish: (
-		validateSpec: (candidate: unknown) => ComposerSpecValidationResult,
-	) =>
-		| { readonly kind: 'complete'; readonly spec: Spec; readonly patchCount: number }
-		| { readonly kind: 'error'; readonly error: ComposerStreamError };
-	readonly getPatchCount: () => number;
-	readonly getResult: () => Spec;
+export interface NdjsonStreamAssembler<TView, TFrame> {
+	readonly applyFrame: (frame: TFrame) => FrameApplyResult<TView>;
+	readonly buildFinalCandidate: () => unknown;
+	readonly isDone: () => boolean;
 }
 
-export function createValidatedJsonlStreamCompiler(
-	initialSpec?: Spec,
-): ValidatedJsonlStreamCompiler {
-	const compiler = createSpecStreamCompiler<Spec>(
-		initialSpec === undefined ? { root: '', elements: {} } : structuredClone(initialSpec),
-	);
-	let lineBuffer = '';
-	let totalPatches = 0;
+export interface CreateValidatedNdjsonStreamCompilerOptions<TView, TFrame> {
+	readonly frameSchema: z.ZodType<TFrame>;
+	readonly createAssembler: () => NdjsonStreamAssembler<TView, TFrame>;
+	readonly requireDoneFrame?: boolean;
+}
 
-	const applyLine = (rawLine: string): ComposerStreamError | null => {
-		const parsed = parseStrictJsonPatchLine(rawLine);
+export type StreamPushResult<TView> =
+	| {
+			readonly ok: true;
+			readonly appliedCount: number;
+			readonly partialViews: readonly TView[];
+			readonly latestPartialView: TView | null;
+	  }
+	| { readonly ok: false; readonly error: ComposerStreamError };
+
+export type StreamFinishResult<TView> =
+	| { readonly kind: 'complete'; readonly view: TView; readonly frameCount: number }
+	| { readonly kind: 'error'; readonly error: ComposerStreamError };
+
+export interface ValidatedNdjsonStreamCompiler<TView> {
+	readonly pushChunk: (chunk: string) => StreamPushResult<TView>;
+	readonly finish: (
+		validateView: (candidate: unknown) => ComposerViewValidationResult<TView>,
+	) => StreamFinishResult<TView>;
+	readonly getFrameCount: () => number;
+	readonly getLatestPartialView: () => TView | null;
+}
+
+export function createValidatedNdjsonStreamCompiler<TView, TFrame>(
+	options: CreateValidatedNdjsonStreamCompilerOptions<TView, TFrame>,
+): ValidatedNdjsonStreamCompiler<TView> {
+	const assembler = options.createAssembler();
+	const requireDoneFrame = options.requireDoneFrame ?? true;
+	let lineBuffer = '';
+	let totalFrames = 0;
+	let latestPartialView: TView | null = null;
+
+	const applyLine = (rawLine: string, emittedPartials: TView[]): ComposerStreamError | null => {
+		const parsed = parseStrictNdjsonFrame(rawLine, options.frameSchema);
 		if (parsed.kind === 'empty') {
 			return null;
 		}
 		if (parsed.kind === 'error') {
 			return parsed.error;
 		}
-		try {
-			const before = compiler.getPatches().length;
-			compiler.push(`${parsed.rawLine}\n`);
-			const after = compiler.getPatches().length;
-			if (after <= before) {
-				return {
-					code: 'invalid-patch',
-					message: 'Composer stream patch could not be applied.',
-					retryable: true,
-				};
-			}
-			totalPatches += 1;
-			return null;
-		} catch (error) {
-			return {
-				code: 'invalid-patch',
-				message:
-					error instanceof Error ? error.message : 'Failed to apply composer stream JSON patch.',
-				retryable: true,
-			};
+		const applied = assembler.applyFrame(parsed.frame);
+		if (!applied.ok) {
+			return applied.error;
 		}
+		totalFrames += 1;
+		if (applied.partialView !== null) {
+			latestPartialView = applied.partialView;
+			emittedPartials.push(applied.partialView);
+		}
+		return null;
 	};
 
 	return {
-		pushChunk: (chunk: string): StreamPushResult => {
+		pushChunk: (chunk: string): StreamPushResult<TView> => {
 			lineBuffer += chunk;
 			const lines = lineBuffer.split(/\r?\n/u);
 			lineBuffer = lines.pop() ?? '';
-			const startPatches = totalPatches;
+			const startFrames = totalFrames;
+			const partialViews: TView[] = [];
 			for (const line of lines) {
-				const error = applyLine(line);
+				const error = applyLine(line, partialViews);
 				if (error !== null) {
 					return { ok: false, error };
 				}
 			}
 			return {
 				ok: true,
-				appliedCount: totalPatches - startPatches,
-				spec: compiler.getResult(),
+				appliedCount: totalFrames - startFrames,
+				partialViews,
+				latestPartialView,
 			};
 		},
-		finish: (validateSpec) => {
+		finish: (validateView): StreamFinishResult<TView> => {
 			if (lineBuffer.trim().length > 0) {
-				const trailingError = applyLine(lineBuffer);
+				const trailingPartials: TView[] = [];
+				const trailingError = applyLine(lineBuffer, trailingPartials);
 				lineBuffer = '';
 				if (trailingError !== null) {
 					return { kind: 'error', error: trailingError };
 				}
 			}
-			if (totalPatches === 0) {
+			if (totalFrames === 0) {
 				return {
 					kind: 'error',
 					error: {
 						code: 'empty-stream',
-						message: 'Composer stream ended without producing any UI patches.',
+						message: 'Composer stream ended without producing any frames.',
 						retryable: true,
 					},
 				};
 			}
-			const validation = validateSpec(compiler.getResult());
+			if (requireDoneFrame && !assembler.isDone()) {
+				return {
+					kind: 'error',
+					error: {
+						code: 'invalid-frame',
+						message: 'Composer stream ended before a terminal done frame arrived.',
+						retryable: true,
+					},
+				};
+			}
+			const validation = validateView(assembler.buildFinalCandidate());
 			if (validation.kind === 'rejected') {
 				return {
 					kind: 'error',
 					error: {
 						code: 'validation-rejected',
-						message: 'The streamed view did not match the Switchboard catalog.',
+						message: 'The streamed view did not match the Switchboard schema.',
 						retryable: true,
 						issues: validation.issues,
 					},
 				};
 			}
-			return { kind: 'complete', spec: validation.spec, patchCount: totalPatches };
+			return { kind: 'complete', view: validation.view, frameCount: totalFrames };
 		},
-		getPatchCount: () => totalPatches,
-		getResult: () => compiler.getResult(),
+		getFrameCount: () => totalFrames,
+		getLatestPartialView: () => latestPartialView,
 	};
 }
 
 export type ComposerStreamSource = ReadableStream<Uint8Array> | AsyncIterable<string | Uint8Array>;
 
-export interface ConsumeComposerJsonlStreamOptions {
+export interface ConsumeComposerNdjsonStreamOptions<TView, TFrame> {
 	readonly stream: ComposerStreamSource;
-	readonly validateSpec: (candidate: unknown) => ComposerSpecValidationResult;
+	readonly frameSchema: z.ZodType<TFrame>;
+	readonly createAssembler: () => NdjsonStreamAssembler<TView, TFrame>;
+	readonly validateView: (candidate: unknown) => ComposerViewValidationResult<TView>;
+	readonly requireDoneFrame?: boolean;
 	readonly signal?: AbortSignal;
 	readonly timeoutMs?: number;
 	readonly timer?: ComposerTimerAdapter;
-	readonly onProgress?: (spec: Spec) => void;
+	readonly onProgress?: (partialView: TView) => void;
 }
 
-export type ConsumeComposerJsonlStreamResult =
-	| { readonly kind: 'complete'; readonly spec: Spec; readonly patchCount: number }
+export type ConsumeComposerNdjsonStreamResult<TView> =
+	| { readonly kind: 'complete'; readonly view: TView; readonly frameCount: number }
 	| { readonly kind: 'aborted' }
 	| { readonly kind: 'error'; readonly error: ComposerStreamError };
 
@@ -314,7 +291,7 @@ function createChunkIterator(source: ComposerStreamSource): ChunkIterator {
 	};
 }
 
-function buildTimeoutResult(timeoutMs: number): ConsumeComposerJsonlStreamResult {
+function buildTimeoutResult<TView>(timeoutMs: number): ConsumeComposerNdjsonStreamResult<TView> {
 	return {
 		kind: 'error',
 		error: {
@@ -325,9 +302,9 @@ function buildTimeoutResult(timeoutMs: number): ConsumeComposerJsonlStreamResult
 	};
 }
 
-export async function consumeComposerJsonlStream(
-	options: ConsumeComposerJsonlStreamOptions,
-): Promise<ConsumeComposerJsonlStreamResult> {
+export async function consumeComposerNdjsonStream<TView, TFrame>(
+	options: ConsumeComposerNdjsonStreamOptions<TView, TFrame>,
+): Promise<ConsumeComposerNdjsonStreamResult<TView>> {
 	const timeoutMs = options.timeoutMs ?? DEFAULT_COMPOSER_STREAM_TIMEOUT_MS;
 	const timer = options.timer ?? defaultComposerTimerAdapter;
 	const iterator = createChunkIterator(options.stream);
@@ -359,10 +336,28 @@ export async function consumeComposerJsonlStream(
 		void iterator.cancel();
 	}, timeoutMs);
 
-	const compiler = createValidatedJsonlStreamCompiler();
+	const compiler = createValidatedNdjsonStreamCompiler({
+		frameSchema: options.frameSchema,
+		createAssembler: options.createAssembler,
+		...(options.requireDoneFrame === undefined
+			? {}
+			: { requireDoneFrame: options.requireDoneFrame }),
+	});
 	const decoder = new TextDecoder();
 
-	const consumeChunks = async (): Promise<ConsumeComposerJsonlStreamResult | null> => {
+	const emitPartials = (partialViews: readonly TView[]): void => {
+		if (aborted || timedOut || isSignalAborted() || options.onProgress === undefined) {
+			return;
+		}
+		for (const candidate of partialViews) {
+			const validated = options.validateView(candidate);
+			if (validated.kind === 'valid') {
+				options.onProgress(validated.view);
+			}
+		}
+	};
+
+	const consumeChunks = async (): Promise<ConsumeComposerNdjsonStreamResult<TView> | null> => {
 		if (aborted || isSignalAborted()) {
 			return { kind: 'aborted' };
 		}
@@ -393,11 +388,8 @@ export async function consumeComposerJsonlStream(
 			await iterator.cancel();
 			return { kind: 'error', error: pushed.error };
 		}
-		if (pushed.appliedCount > 0 && !aborted && !timedOut && !isSignalAborted()) {
-			const candidateValidation = options.validateSpec(pushed.spec);
-			if (candidateValidation.kind === 'valid') {
-				options.onProgress?.(candidateValidation.spec);
-			}
+		if (pushed.partialViews.length > 0) {
+			emitPartials(pushed.partialViews);
 		}
 
 		return await consumeChunks();
@@ -422,9 +414,12 @@ export async function consumeComposerJsonlStream(
 			if (!pushedTail.ok) {
 				return { kind: 'error', error: pushedTail.error };
 			}
+			if (pushedTail.partialViews.length > 0) {
+				emitPartials(pushedTail.partialViews);
+			}
 		}
 
-		return compiler.finish(options.validateSpec);
+		return compiler.finish(options.validateView);
 	} catch (error) {
 		if (aborted || isSignalAborted()) {
 			return { kind: 'aborted' };
@@ -444,11 +439,4 @@ export async function consumeComposerJsonlStream(
 		cancelTimeout();
 		options.signal?.removeEventListener('abort', onExternalAbort);
 	}
-}
-
-export function defaultClassifyComposerSpecPhase(spec: Spec): 'ready' | 'clarified' {
-	const hasClarify = Object.values(spec.elements).some(
-		(element) => element.type === 'ClarifyChoices',
-	);
-	return hasClarify ? 'clarified' : 'ready';
 }

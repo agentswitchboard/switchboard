@@ -1,38 +1,31 @@
 export {
-	buildLocalComposedSpec,
-	matchPromptToLocalIntent,
-	type LocalComposerIntent,
-} from './local-fast-search';
+	DetailDrawerHost,
+	type DetailDrawerEscalateAction,
+	type DetailDrawerHostProps,
+} from './detail-drawer-host';
+export { matchPromptToLocalIntent, type LocalComposerIntent } from './local-fast-search';
+export { RequestBar, type RequestBarProps, type RequestBarQuickChip } from './request-bar';
 export {
-	RequestBar,
-	type RequestBarProps,
-	type RequestBarQuickChip,
-	type SpecValidationResult,
-} from './request-bar';
-export {
-	consumeComposerJsonlStream,
-	createValidatedJsonlStreamCompiler,
+	consumeComposerNdjsonStream,
+	createValidatedNdjsonStreamCompiler,
 	DEFAULT_COMPOSER_STREAM_TIMEOUT_MS,
-	defaultClassifyComposerSpecPhase,
-	parseStrictJsonPatchLine,
-	type ComposerSpecValidationResult,
+	parseStrictNdjsonFrame,
 	type ComposerStreamError,
 	type ComposerStreamErrorCode,
 	type ComposerStreamPhase,
 	type ComposerStreamSource,
 	type ComposerTimerAdapter,
-	type ConsumeComposerJsonlStreamOptions,
-	type ConsumeComposerJsonlStreamResult,
-	type ParsedJsonPatchLine,
+	type ComposerViewValidationResult,
+	type ConsumeComposerNdjsonStreamOptions,
+	type ConsumeComposerNdjsonStreamResult,
+	type CreateValidatedNdjsonStreamCompilerOptions,
+	type FrameApplyResult,
+	type NdjsonStreamAssembler,
+	type ParsedNdjsonFrame,
+	type StreamFinishResult,
 	type StreamPushResult,
-	type StrictJsonPatchLine,
-	type ValidatedJsonlStreamCompiler,
+	type ValidatedNdjsonStreamCompiler,
 } from './stream-compiler';
-export {
-	useComposerStream,
-	type UseComposerStreamOptions,
-	type UseComposerStreamState,
-} from './use-composer-stream';
 export {
 	resolveTrustedTargetById,
 	TrustedDestructiveConfirmDialog,
@@ -40,3 +33,8 @@ export {
 	type TrustedDestructiveTarget,
 	type TrustedTargetResolution,
 } from './trusted-destructive-dialog';
+export {
+	useComposerStream,
+	type UseComposerStreamOptions,
+	type UseComposerStreamState,
+} from './use-composer-stream';

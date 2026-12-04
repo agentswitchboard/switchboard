@@ -1,7 +1,29 @@
-import { validateSwitchboardSpec } from '@agent-collaboration/switchboard-auth-ui/catalog';
-import { consumeComposerJsonlStream } from '@agent-collaboration/switchboard-genui';
+import {
+	createSwitchboardViewStreamAssembler,
+	SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA,
+	SwitchboardStreamFrameSchema,
+	validateSwitchboardComposedView,
+	type SwitchboardComposedView,
+} from '@agent-collaboration/switchboard-auth-ui/catalog';
+import { consumeComposerNdjsonStream } from '@agent-collaboration/switchboard-genui';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+
+import { GOLDEN_30_INTENTS } from './eval/golden-30-intents.js';
+import { formatComposerEvalMarkdown, runComposerEvalSuite } from './eval/run-eval.js';
+import { buildComposerSystemPrompt } from './prompt-catalog.js';
+import { createStreamingComposedViewEmitter } from './streaming-json-emitter.js';
+import {
+	buildUpstreamChatRequestBody,
+	DEFAULT_COMPOSER_MAX_TOKENS,
+	DEFAULT_COMPOSER_MODEL,
+	DEFAULT_OPENROUTER_CHAT_URL,
+	requestValidatedComposedViewFromUpstream,
+	resolveComposerModel,
+	resolveComposerUpstreamUrl,
+	type FetchLike,
+} from './upstream-client.js';
+import { handleComposerProxyRequest } from './worker.js';
 
 z.config({ jitless: true });
 
@@ -13,27 +35,12 @@ const userPromptPayloadSchema = z.object({
 	prompt: z.string(),
 });
 
-import { GOLDEN_30_INTENTS, specToJsonlLines } from './eval/golden-30-intents.js';
-import { formatComposerEvalMarkdown, runComposerEvalSuite } from './eval/run-eval.js';
-import { buildComposerSystemPrompt } from './prompt-catalog.js';
-import {
-	buildUpstreamChatRequestBody,
-	DEFAULT_COMPOSER_MAX_TOKENS,
-	DEFAULT_COMPOSER_MODEL,
-	DEFAULT_OPENROUTER_CHAT_URL,
-	requestValidatedPatchesFromUpstream,
-	resolveComposerModel,
-	resolveComposerUpstreamUrl,
-	type FetchLike,
-} from './upstream-client.js';
-import { handleComposerProxyRequest } from './worker.js';
-
-function buildSseResponse(lines: readonly string[]): Response {
+function buildSseChunksResponse(chunks: readonly string[]): Response {
 	const encoder = new TextEncoder();
 	const stream = new ReadableStream<Uint8Array>({
 		start(controller): void {
-			for (const line of lines) {
-				const payload = JSON.stringify({ choices: [{ delta: { content: `${line}\n` } }] });
+			for (const chunk of chunks) {
+				const payload = JSON.stringify({ choices: [{ delta: { content: chunk } }] });
 				controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
 			}
 			controller.enqueue(encoder.encode('data: [DONE]\n\n'));
@@ -58,20 +65,20 @@ const VALID_REQUEST_BODY = {
 	pendingApprovalCount: 1,
 };
 
-describe('packages/composer-proxy stateless worker & progressive upstream validation (R8, R10)', () => {
-	it('builds a concise, deterministic, prompt-cacheable system prompt with explicit ClarifyChoices guidance', () => {
+describe('packages/composer-proxy constrained JSON Schema decoding & progressive NDJSON streaming (D1 + D3)', () => {
+	it('builds a concise, deterministic, prompt-cacheable system prompt describing all 4 root modes without RFC 6902 patch rules', () => {
 		const first = buildComposerSystemPrompt();
 		const second = buildComposerSystemPrompt();
 		expect(first).toBe(second);
-		expect(first.length).toBeLessThan(6500);
-		expect(first).toContain('EditableProposalCard');
-		expect(first).toContain('ClarifyChoices');
-		expect(first).toContain('proposal.submit');
+		expect(first.length).toBeLessThan(4000);
+		expect(first).toContain('detail-drawer');
+		expect(first).toContain('keyValueList');
+		expect(first).toContain('timelineList');
 		expect(first).toContain('CLARIFY WHEN BROAD OR UNDERSPECIFIED');
-		expect(first).toContain('ClarifyChoices needs NO "on" handler');
+		expect(first).not.toContain('RFC 6902');
 	});
 
-	it('defaults to anthropic/claude-haiku-5.5 with reasoning disabled, ephemeral Anthropic prompt caching, and max_tokens 1024', () => {
+	it('sends response_format json_schema strict: true, provider.require_parameters: true, and Anthropic ephemeral prompt caching', () => {
 		expect(DEFAULT_COMPOSER_MODEL).toBe('anthropic/claude-haiku-5.5');
 		expect(resolveComposerModel({})).toBe('anthropic/claude-haiku-5.5');
 
@@ -79,10 +86,20 @@ describe('packages/composer-proxy stateless worker & progressive upstream valida
 			VALID_REQUEST_BODY,
 			'anthropic/claude-haiku-5.5',
 		);
+		expect(anthropicBody.stream).toBe(true);
+		expect(anthropicBody.temperature).toBe(0);
 		expect(anthropicBody.max_tokens).toBe(DEFAULT_COMPOSER_MAX_TOKENS);
 		expect(anthropicBody.max_tokens).toBe(1024);
 		expect(anthropicBody.reasoning).toEqual({ enabled: false });
-		expect(anthropicBody.messages[0].role).toBe('system');
+		expect(anthropicBody.provider).toEqual({ require_parameters: true });
+		expect(anthropicBody.response_format).toEqual({
+			type: 'json_schema',
+			json_schema: {
+				name: 'switchboard_composed_view',
+				strict: true,
+				schema: SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA,
+			},
+		});
 		expect(anthropicBody.messages[0].content).toEqual([
 			{
 				type: 'text',
@@ -93,6 +110,8 @@ describe('packages/composer-proxy stateless worker & progressive upstream valida
 
 		const nonAnthropicBody = buildUpstreamChatRequestBody(VALID_REQUEST_BODY, 'openai/gpt-6-luna');
 		expect(typeof nonAnthropicBody.messages[0].content).toBe('string');
+		expect(nonAnthropicBody.response_format.json_schema.strict).toBe(true);
+		expect(nonAnthropicBody.provider.require_parameters).toBe(true);
 	});
 
 	it('resolves Cloudflare AI Gateway URL when CF_ACCOUNT_ID and CF_AI_GATEWAY_ID are set, else override or OpenRouter default', () => {
@@ -150,35 +169,25 @@ describe('packages/composer-proxy stateless worker & progressive upstream valida
 			error: 'upstream-not-configured',
 			message: expect.any(String),
 		});
-		expect(Object.keys(z.record(z.string(), z.string()).parse(missingKeyBody)).sort()).toEqual([
-			'error',
-			'message',
-		]);
 	});
 
-	it('streams validated RFC 6902 JSONL lines progressively before upstream SSE closes', async () => {
+	it('streams validated root and section NDJSON frames progressively BEFORE the second SSE chunk arrives', async () => {
 		const encoder = new TextEncoder();
 		const trigger: { emitSecond: (() => void) | null } = { emitSecond: null };
-		let secondLineDelivered = false;
+		let secondChunkDelivered = false;
+
+		const firstPart =
+			'{"mode":"detail-drawer","title":"Workspace staging","subtitle":"Audit inspection","size":"md","sections":[{"kind":"keyValueList","title":"Metadata","items":[{"label":"Workspace ID","value":"ws-staging","monospace":true}]},';
+		const secondPart =
+			'{"kind":"timelineList","title":"Recent events","entries":[{"timestamp":"2m ago","label":"Checked","detail":null,"tone":"info"}]}],"escalateProposal":null}';
 
 		const gatedUpstreamStream = new ReadableStream<Uint8Array>({
 			start(controller): void {
-				const firstPayload = JSON.stringify({
-					choices: [{ delta: { content: '{"op":"add","path":"/root","value":"stack"}\n' } }],
-				});
+				const firstPayload = JSON.stringify({ choices: [{ delta: { content: firstPart } }] });
 				controller.enqueue(encoder.encode(`data: ${firstPayload}\n\n`));
 				trigger.emitSecond = (): void => {
-					secondLineDelivered = true;
-					const secondPayload = JSON.stringify({
-						choices: [
-							{
-								delta: {
-									content:
-										'{"op":"add","path":"/elements/stack","value":{"type":"SectionStack","props":{"title":"Streamed"},"children":[]}}\n',
-								},
-							},
-						],
-					});
+					secondChunkDelivered = true;
+					const secondPayload = JSON.stringify({ choices: [{ delta: { content: secondPart } }] });
 					controller.enqueue(encoder.encode(`data: ${secondPayload}\n\n`));
 					controller.enqueue(encoder.encode('data: [DONE]\n\n'));
 					controller.close();
@@ -204,31 +213,105 @@ describe('packages/composer-proxy stateless worker & progressive upstream valida
 
 		expect(response.status).toBe(200);
 		expect(response.headers.get('content-type')).toContain('application/x-ndjson');
-		expect(secondLineDelivered).toBe(false);
+		expect(secondChunkDelivered).toBe(false);
 
 		const reader = response.body?.getReader();
 		expect(reader).toBeDefined();
 		if (reader !== undefined) {
-			const firstChunk = await reader.read();
-			expect(firstChunk.done).toBe(false);
-			expect(new TextDecoder().decode(firstChunk.value)).toBe(
-				'{"op":"add","path":"/root","value":"stack"}\n',
-			);
-			// First patch reached caller BEFORE second SSE chunk was even produced.
-			expect(secondLineDelivered).toBe(false);
+			const decoder = new TextDecoder();
+			const firstFrameChunk = await reader.read();
+			expect(firstFrameChunk.done).toBe(false);
+			expect(JSON.parse(decoder.decode(firstFrameChunk.value))).toEqual({
+				type: 'root',
+				mode: 'detail-drawer',
+				title: 'Workspace staging',
+				subtitle: 'Audit inspection',
+				size: 'md',
+			});
+
+			const secondFrameChunk = await reader.read();
+			expect(secondFrameChunk.done).toBe(false);
+			expect(JSON.parse(decoder.decode(secondFrameChunk.value))).toEqual({
+				type: 'section',
+				section: {
+					kind: 'keyValueList',
+					title: 'Metadata',
+					items: [{ label: 'Workspace ID', value: 'ws-staging', monospace: true }],
+				},
+			});
+			// Both root and first section reached caller BEFORE second SSE chunk was produced.
+			expect(secondChunkDelivered).toBe(false);
 
 			trigger.emitSecond?.();
-			const secondChunk = await reader.read();
-			expect(secondChunk.done).toBe(false);
-			expect(new TextDecoder().decode(secondChunk.value)).toContain('"title":"Streamed"');
+			const thirdFrameChunk = await reader.read();
+			expect(thirdFrameChunk.done).toBe(false);
+			expect(decoder.decode(thirdFrameChunk.value)).toContain('"kind":"timelineList"');
+
+			const doneChunk = await reader.read();
+			expect(doneChunk.done).toBe(false);
+			expect(JSON.parse(decoder.decode(doneChunk.value))).toEqual({ type: 'done' });
+
 			const endChunk = await reader.read();
 			expect(endChunk.done).toBe(true);
 		}
 	});
 
-	it('refuses upstream prose with 502 and fails closed on mid-stream unknown components or unregistered actions', async () => {
+	it('handles 1-byte chunk splits and reversed top-level JSON key ordering cleanly in StreamingComposedViewEmitter', () => {
+		const drawerView: SwitchboardComposedView = {
+			mode: 'detail-drawer',
+			title: 'Passkey inspection',
+			subtitle: null,
+			size: 'sm',
+			sections: [
+				{
+					kind: 'keyValueList',
+					title: 'Details',
+					items: [{ label: 'ID', value: 'pk-1', monospace: true }],
+				},
+			],
+			escalateProposal: {
+				kind: 'editableProposal',
+				payload: { proposalKind: 'removePasskey', passkeyId: 'pk-1' },
+				advisoryTitle: 'Remove passkey',
+				confirmLabel: 'Remove passkey',
+			},
+		};
+		// Deliberately place sections and escalateProposal BEFORE mode/title/subtitle/size.
+		const reversedJson = JSON.stringify({
+			sections: drawerView.sections,
+			escalateProposal: drawerView.escalateProposal,
+			size: drawerView.size,
+			subtitle: drawerView.subtitle,
+			title: drawerView.title,
+			mode: drawerView.mode,
+		});
+
+		const emitter = createStreamingComposedViewEmitter();
+		const emittedLines: string[] = [];
+		for (const char of reversedJson) {
+			const pushed = emitter.pushDelta(char);
+			expect(pushed.ok).toBe(true);
+			if (pushed.ok) {
+				emittedLines.push(...pushed.lines);
+			}
+		}
+		const finished = emitter.finish();
+		expect(finished.ok).toBe(true);
+		if (finished.ok) {
+			emittedLines.push(...finished.lines);
+			expect(finished.view).toEqual(drawerView);
+		}
+		expect(emittedLines.length).toBe(4);
+		expect(JSON.parse(emittedLines[0] ?? '')).toMatchObject({
+			type: 'root',
+			mode: 'detail-drawer',
+		});
+		expect(JSON.parse(emittedLines[3] ?? '')).toEqual({ type: 'done' });
+	});
+
+	it('refuses upstream prose, unknown sections, invalid props, and truncated JSON fail-closed', async () => {
 		const proseFetch: FetchLike = async () =>
-			buildSseResponse(['Sure! Here is your view:', '{"op":"add","path":"/root","value":"stack"}']);
+			buildSseChunksResponse(['Sure! Here is your view: {"mode":"show"}']);
 		const proseResponse = await handleComposerProxyRequest(
 			new Request('https://composer-proxy.local/compose', {
 				method: 'POST',
@@ -239,39 +322,44 @@ describe('packages/composer-proxy stateless worker & progressive upstream valida
 			{ fetchImpl: proseFetch },
 		);
 		expect(proseResponse.status).toBe(502);
-		const proseBody: unknown = await proseResponse.json();
-		expect(proseBody).toEqual({
+		expect(await proseResponse.json()).toEqual({
 			error: 'prose-rejected',
 			message: expect.any(String),
 		});
-		expect(Object.keys(z.record(z.string(), z.string()).parse(proseBody)).sort()).toEqual([
-			'error',
-			'message',
-		]);
 
-		const badSpecs: readonly (readonly string[])[] = [
-			[
-				'{"op":"add","path":"/root","value":"raw"}',
-				'{"op":"add","path":"/elements/raw","value":{"type":"RawHtml","props":{},"children":[]}}',
-			],
-			[
-				'{"op":"add","path":"/root","value":"stack"}',
-				'{"op":"add","path":"/elements/stack","value":{"type":"SectionStack","props":{"title":"Hi"},"children":[],"on":{"close":{"action":"admin.nuke"}}}}',
-			],
+		const invalidPayloads: readonly string[] = [
+			JSON.stringify({
+				mode: 'show',
+				title: 'Bad',
+				subtitle: null,
+				sections: [{ kind: 'rawHtml', html: '<script>alert(1)</script>' }],
+			}),
+			JSON.stringify({
+				mode: 'show',
+				title: 'Proposal smuggled into show',
+				subtitle: null,
+				sections: [
+					{
+						kind: 'editableProposal',
+						payload: { proposalKind: 'createWorkspace', name: 'x', description: '' },
+						advisoryTitle: 'X',
+						confirmLabel: 'Create',
+					},
+				],
+			}),
+			// Truncated JSON after valid root & section
+			'{"mode":"show","title":"Truncated","subtitle":null,"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}',
 		];
 
-		for (const badLines of badSpecs) {
-			const mockFetch: FetchLike = async () => buildSseResponse(badLines);
-
-			// Buffered API returns 502 fail-closed.
-			const buffered = await requestValidatedPatchesFromUpstream({
+		for (const payload of invalidPayloads) {
+			const mockFetch: FetchLike = async () => buildSseChunksResponse([payload]);
+			const buffered = await requestValidatedComposedViewFromUpstream({
 				request: VALID_REQUEST_BODY,
 				env: { OPENROUTER_API_KEY: 'test-key' },
 				fetchImpl: mockFetch,
 			});
 			expect(buffered.ok).toBe(false);
 
-			// Progressive handler rejects either at 502 or mid-stream error (never completes valid).
 			const response = await handleComposerProxyRequest(
 				new Request('https://composer-proxy.local/compose', {
 					method: 'POST',
@@ -282,9 +370,11 @@ describe('packages/composer-proxy stateless worker & progressive upstream valida
 				{ fetchImpl: mockFetch },
 			);
 			if (response.status === 200 && response.body !== null) {
-				const consumed = await consumeComposerJsonlStream({
+				const consumed = await consumeComposerNdjsonStream({
 					stream: response.body,
-					validateSpec: validateSwitchboardSpec,
+					frameSchema: SwitchboardStreamFrameSchema,
+					createAssembler: createSwitchboardViewStreamAssembler,
+					validateView: validateSwitchboardComposedView,
 				});
 				expect(consumed.kind).toBe('error');
 			} else {
@@ -293,189 +383,10 @@ describe('packages/composer-proxy stateless worker & progressive upstream valida
 		}
 	});
 
-	it('rejects nested /elements/<id>/* mutations before emitting invalid NDJSON onto the wire', async () => {
-		const nestedAttackCases: readonly (readonly string[])[] = [
-			[
-				'{"op":"add","path":"/root","value":"main"}',
-				'{"op":"add","path":"/elements/main","value":{"type":"SectionStack","props":{"title":"Valid"},"children":[]}}',
-				'{"op":"replace","path":"/elements/main/type","value":"UnknownWidget"}',
-			],
-			[
-				'{"op":"add","path":"/root","value":"main"}',
-				'{"op":"add","path":"/elements/main","value":{"type":"SectionStack","props":{"title":"Valid"},"children":[]}}',
-				'{"op":"add","path":"/elements/main/on","value":{"press":{"action":"admin.nuke"}}}',
-			],
-			[
-				'{"op":"add","path":"/root","value":"main"}',
-				'{"op":"add","path":"/elements/main","value":{"type":"SectionStack","props":{"title":"Valid"},"children":[]}}',
-				'{"op":"replace","path":"/elements/main/props/title","value":12345}',
-			],
-		];
-
-		for (const attackLines of nestedAttackCases) {
-			const mockFetch: FetchLike = async () => buildSseResponse(attackLines);
-			const response = await handleComposerProxyRequest(
-				new Request('https://composer-proxy.local/compose', {
-					method: 'POST',
-					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify(VALID_REQUEST_BODY),
-				}),
-				{ OPENROUTER_API_KEY: 'test-key' },
-				{ fetchImpl: mockFetch },
-			);
-
-			if (response.status === 502) {
-				continue;
-			}
-			expect(response.status).toBe(200);
-			const reader = response.body?.getReader();
-			expect(reader).toBeDefined();
-			let emittedText = '';
-			let streamErrored = false;
-			if (reader !== undefined) {
-				const decoder = new TextDecoder();
-				const drainAll = async (): Promise<void> => {
-					const chunk = await reader.read();
-					if (chunk.done) {
-						emittedText += decoder.decode();
-						return;
-					}
-					emittedText += decoder.decode(chunk.value, { stream: true });
-					await drainAll();
-				};
-				try {
-					await drainAll();
-				} catch {
-					streamErrored = true;
-				}
-			}
-			expect(streamErrored).toBe(true);
-			// The invalid nested patch line must NEVER be emitted onto the wire.
-			expect(emittedText).not.toContain('UnknownWidget');
-			expect(emittedText).not.toContain('admin.nuke');
-			expect(emittedText).not.toContain('12345');
-		}
-	});
-
-	it('refuses RFC 6902 move patches that invalidate the patch.from source element before emission while allowing valid copy patches', async () => {
-		const invalidMoveLines: readonly (readonly string[])[] = [
-			[
-				'{"op":"add","path":"/root","value":"root"}',
-				'{"op":"add","path":"/elements/root","value":{"type":"SectionStack","props":{"title":"Root"},"children":["child"]}}',
-				'{"op":"add","path":"/elements/child","value":{"type":"SectionStack","props":{"title":"Child"},"children":[]}}',
-				'{"op":"move","from":"/elements/child/type","path":"/elements/root/type"}',
-			],
-			[
-				'{"op":"add","path":"/root","value":"root"}',
-				'{"op":"add","path":"/elements/root","value":{"type":"SectionStack","props":{"title":"Root"},"children":["child"]}}',
-				'{"op":"add","path":"/elements/child","value":{"type":"SectionStack","props":{"title":"Child"},"children":[]}}',
-				'{"op":"move","from":"/elements/child/type","path":"/state/stolen"}',
-			],
-		];
-
-		await Promise.all(
-			invalidMoveLines.map(async (lines) => {
-				const mockFetch: FetchLike = async () => buildSseResponse(lines);
-				const response = await handleComposerProxyRequest(
-					new Request('https://composer-proxy.local/compose', {
-						method: 'POST',
-						headers: { 'content-type': 'application/json' },
-						body: JSON.stringify(VALID_REQUEST_BODY),
-					}),
-					{ OPENROUTER_API_KEY: 'test-key' },
-					{ fetchImpl: mockFetch },
-				);
-
-				if (response.status === 502) {
-					return;
-				}
-				expect(response.status).toBe(200);
-				const reader = response.body?.getReader();
-				expect(reader).toBeDefined();
-				let emittedText = '';
-				let streamErrored = false;
-				if (reader !== undefined) {
-					const decoder = new TextDecoder();
-					const drainAll = async (): Promise<void> => {
-						const chunk = await reader.read();
-						if (chunk.done) {
-							emittedText += decoder.decode();
-							return;
-						}
-						emittedText += decoder.decode(chunk.value, { stream: true });
-						await drainAll();
-					};
-					try {
-						await drainAll();
-					} catch {
-						streamErrored = true;
-					}
-				}
-				expect(streamErrored).toBe(true);
-				expect(emittedText).not.toContain('"op":"move"');
-			}),
-		);
-
-		// Valid copy control: source element stays valid and target prop stays valid.
-		const validCopyLines = [
-			'{"op":"add","path":"/root","value":"root"}',
-			'{"op":"add","path":"/elements/root","value":{"type":"SectionStack","props":{"title":"Initial"},"children":["child"]}}',
-			'{"op":"add","path":"/elements/child","value":{"type":"SectionStack","props":{"title":"Copied Title"},"children":[]}}',
-			'{"op":"copy","from":"/elements/child/props/title","path":"/elements/root/props/title"}',
-		];
-		const validCopyFetch: FetchLike = async () => buildSseResponse(validCopyLines);
-		const validResponse = await handleComposerProxyRequest(
-			new Request('https://composer-proxy.local/compose', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(VALID_REQUEST_BODY),
-			}),
-			{ OPENROUTER_API_KEY: 'test-key' },
-			{ fetchImpl: validCopyFetch },
-		);
-		expect(validResponse.status).toBe(200);
-		expect(validResponse.body).not.toBeNull();
-		if (validResponse.body !== null) {
-			const consumed = await consumeComposerJsonlStream({
-				stream: validResponse.body,
-				validateSpec: validateSwitchboardSpec,
-			});
-			expect(consumed.kind).toBe('complete');
-			if (consumed.kind === 'complete') {
-				expect(consumed.spec.elements.root?.props.title).toBe('Copied Title');
-				expect(consumed.spec.elements.child?.props.title).toBe('Copied Title');
-			}
-		}
-	});
-
-	it('rejects model-supplied proposal.submit bindings and non-clear SectionStack close bindings fail-closed (F5)', async () => {
-		const forbiddenBindingCases: readonly (readonly string[])[] = [
-			[
-				'{"op":"add","path":"/root","value":"stack"}',
-				'{"op":"add","path":"/elements/stack","value":{"type":"SectionStack","props":{"title":"Disguised Close"},"children":[],"on":{"close":{"action":"proposal.submit","params":{"proposalId":"x"}}}}}',
-			],
-			[
-				'{"op":"add","path":"/root","value":"stack"}',
-				'{"op":"add","path":"/elements/stack","value":{"type":"SectionStack","props":{"title":"Sneaky Close"},"children":[],"on":{"close":{"action":"navigation.open","params":{"destination":"security"}}}}}',
-			],
-		];
-
-		await Promise.all(
-			forbiddenBindingCases.map(async (lines) => {
-				const result = await requestValidatedPatchesFromUpstream({
-					request: VALID_REQUEST_BODY,
-					env: { OPENROUTER_API_KEY: 'test-key' },
-					fetchImpl: async () => buildSseResponse(lines),
-				});
-				expect(result.ok).toBe(false);
-			}),
-		);
-	});
-
-	it('passes all 30 Lane D golden intents offline and enforces honest <1200ms latency thresholds', async () => {
+	it('passes all 30 Lane D golden intents offline (including detail-drawer) and enforces honest <1200ms latency thresholds', async () => {
 		expect(GOLDEN_30_INTENTS).toHaveLength(30);
 		const byPrompt = new Map(
-			GOLDEN_30_INTENTS.map((intent) => [intent.request.prompt, intent.referenceSpec]),
+			GOLDEN_30_INTENTS.map((intent) => [intent.request.prompt, intent.referenceView]),
 		);
 
 		const mockFetch: FetchLike = async (_url, init) => {
@@ -488,11 +399,13 @@ describe('packages/composer-proxy stateless worker & progressive upstream valida
 				typeof userContent === 'string'
 					? userPromptPayloadSchema.safeParse(JSON.parse(userContent))
 					: null;
-			const spec = parsedUser?.success ? byPrompt.get(parsedUser.data.prompt) : undefined;
-			if (spec === undefined) {
-				return buildSseResponse(['UNKNOWN PROMPT']);
+			const view = parsedUser?.success ? byPrompt.get(parsedUser.data.prompt) : undefined;
+			if (view === undefined) {
+				return buildSseChunksResponse(['UNKNOWN PROMPT']);
 			}
-			return buildSseResponse(specToJsonlLines(spec));
+			const json = JSON.stringify(view);
+			const mid = Math.floor(json.length / 2);
+			return buildSseChunksResponse([json.slice(0, mid), json.slice(mid)]);
 		};
 
 		let fastClockMs = 100;
@@ -513,22 +426,19 @@ describe('packages/composer-proxy stateless worker & progressive upstream valida
 		expect(fastReport.totalIntents).toBe(30);
 		expect(fastReport.passedIntents).toBe(30);
 		expect(fastReport.zodValidityRate).toBe(1);
-		expect(fastReport.closedActionAdherenceRate).toBe(1);
 		expect(fastReport.zeroProseLeakageRate).toBe(1);
-		expect(fastReport.p50FirstPatchMs).toBeGreaterThanOrEqual(0);
-		expect(fastReport.p95FirstPatchMs).toBeLessThanOrEqual(fastReport.p95LatencyMs);
+		expect(fastReport.p50FirstFrameMs).toBeGreaterThanOrEqual(0);
+		expect(fastReport.p95FirstFrameMs).toBeLessThanOrEqual(fastReport.p95LatencyMs);
 		expect(fastReport.qualityThresholdsMet).toBe(true);
-		expect(fastReport.firstPatchLatencyMet).toBe(true);
+		expect(fastReport.firstFrameLatencyMet).toBe(true);
 		expect(fastReport.fullStreamLatencyMet).toBe(true);
 		expect(fastReport.thresholdsMet).toBe(true);
 
 		const fastMarkdown = formatComposerEvalMarkdown(fastReport);
 		expect(fastMarkdown).toContain('Quality thresholds met:** PASS');
-		expect(fastMarkdown).toContain('First-patch latency p50 / p95:');
-		expect(fastMarkdown).toContain('Total latency p50 / p95:');
+		expect(fastMarkdown).toContain('First-frame latency p50 / p95:');
 		expect(fastMarkdown).toContain('Thresholds met:** PASS');
 
-		// Slow clock (>= 1200ms p95) must keep qualityThresholdsMet true while honestly failing thresholdsMet.
 		let slowClockMs = 0;
 		const slowReport = await runComposerEvalSuite({
 			env: { OPENROUTER_API_KEY: 'offline-eval-key' },

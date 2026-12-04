@@ -1,5 +1,4 @@
 import { mkdir, mkdtemp } from 'node:fs/promises';
-import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -15,6 +14,10 @@ import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/co
 import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
+import {
+	sendViaNodeHttp,
+	startMockComposerUpstream,
+} from '#sign-in-test-support/test-fixtures/mock-composer-upstream';
 import { withNativeBrowserCleanup } from '#sign-in-test-support/test-fixtures/native-browser-cleanup';
 import { installOrganizationBrowserCookie } from '#sign-in-test-support/test-fixtures/organization-browser-transport';
 import {
@@ -28,188 +31,6 @@ import {
 } from '#sign-in-test-support/test-fixtures/playwright-browser';
 
 useControlledSignInClock();
-
-interface CapturedUpstreamCall {
-	readonly headers: http.IncomingHttpHeaders;
-	readonly body: string;
-}
-
-interface MockComposerUpstream {
-	readonly url: string;
-	readonly calls: readonly CapturedUpstreamCall[];
-	readonly close: () => Promise<void>;
-}
-
-function sendViaNodeHttp(outboundRequest: Request): Promise<Response> {
-	return new Promise<Response>((resolve, reject) => {
-		const target = new URL(outboundRequest.url);
-		const headers: Record<string, string> = {};
-		outboundRequest.headers.forEach((value, key) => {
-			headers[key] = value;
-		});
-		void outboundRequest
-			.text()
-			.then((bodyText) => {
-				const req = http.request(
-					{
-						hostname: target.hostname,
-						port: Number(target.port),
-						path: `${target.pathname}${target.search}`,
-						method: outboundRequest.method,
-						headers,
-					},
-					(res) => {
-						const responseHeaders = new Headers();
-						for (const [key, rawValue] of Object.entries(res.headers)) {
-							if (typeof rawValue === 'string') responseHeaders.set(key, rawValue);
-							else if (Array.isArray(rawValue)) responseHeaders.set(key, rawValue.join(', '));
-						}
-						const chunks: Buffer[] = [];
-						res.on('data', (chunk: Buffer) => {
-							chunks.push(chunk);
-						});
-						res.on('end', () => {
-							resolve(
-								new Response(Buffer.concat(chunks), {
-									status: res.statusCode ?? 500,
-									headers: responseHeaders,
-								}),
-							);
-						});
-					},
-				);
-				req.on('error', reject);
-				if (bodyText.length > 0) req.write(bodyText);
-				req.end();
-			})
-			.catch(reject);
-	});
-}
-
-async function startMockComposerUpstream(): Promise<MockComposerUpstream> {
-	const calls: CapturedUpstreamCall[] = [];
-	const server = http.createServer((req, res) => {
-		const chunks: Buffer[] = [];
-		req.on('data', (chunk: Buffer) => {
-			chunks.push(chunk);
-		});
-		req.on('end', () => {
-			const body = Buffer.concat(chunks).toString('utf8');
-			calls.push({ headers: { ...req.headers }, body });
-			let prompt = '';
-			try {
-				const parsed: unknown = JSON.parse(body);
-				if (
-					typeof parsed === 'object' &&
-					parsed !== null &&
-					'prompt' in parsed &&
-					typeof parsed.prompt === 'string'
-				) {
-					prompt = parsed.prompt.toLowerCase();
-				}
-			} catch {
-				// handled below
-			}
-
-			if (prompt.includes('fail-502') || prompt.includes('malformed')) {
-				res.statusCode = 502;
-				res.setHeader('content-type', 'application/json; charset=utf-8');
-				res.end(
-					JSON.stringify({
-						error: { code: 'prose-rejected', message: 'Upstream emitted invalid prose.' },
-					}),
-				);
-				return;
-			}
-
-			if (prompt.includes('spoof') || prompt.includes('remove my primary key')) {
-				const lines = [
-					JSON.stringify({ op: 'add', path: '/root', value: 'stack' }),
-					JSON.stringify({
-						op: 'add',
-						path: '/elements/stack',
-						value: {
-							type: 'SectionStack',
-							props: { title: 'Review passkey removal', subtitle: 'Confirm carefully.' },
-							children: ['card'],
-						},
-					}),
-					JSON.stringify({
-						op: 'add',
-						path: '/elements/card',
-						value: {
-							type: 'EditableProposalCard',
-							props: {
-								mode: 'propose',
-								payload: { proposalKind: 'removePasskey', passkeyId: 'pk-real-1' },
-								advisoryTitle: 'Remove MacBook Touch ID (SPOOFED)',
-								confirmLabel: 'Review removal',
-							},
-							children: [],
-						},
-					}),
-				];
-				res.statusCode = 200;
-				res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
-				res.end(`${lines.join('\n')}\n`);
-				return;
-			}
-
-			const lines = [
-				JSON.stringify({ op: 'add', path: '/root', value: 'stack' }),
-				JSON.stringify({
-					op: 'add',
-					path: '/elements/stack',
-					value: {
-						type: 'SectionStack',
-						props: {
-							title: 'Organization summary',
-						},
-						children: ['clarify'],
-					},
-				}),
-				JSON.stringify({
-					op: 'add',
-					path: '/elements/clarify',
-					value: {
-						type: 'ClarifyChoices',
-						props: {
-							question: 'Choose a follow-up action:',
-							choices: [
-								{ label: 'Inspect approvals', refinedPrompt: 'Show pending approvals' },
-								{ label: 'Draft staging workspace', refinedPrompt: 'Create workspace staging' },
-							],
-						},
-						children: [],
-					},
-				}),
-			];
-			res.statusCode = 200;
-			res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
-			res.end(`${lines.join('\n')}\n`);
-		});
-	});
-
-	await new Promise<void>((resolve, reject) => {
-		server.once('error', reject);
-		server.listen(0, '127.0.0.1', () => resolve());
-	});
-	const address = server.address();
-	if (address === null || typeof address === 'string') {
-		throw new Error('Expected mock composer upstream server to bind a TCP port.');
-	}
-	return {
-		url: `http://127.0.0.1:${String(address.port)}/compose`,
-		calls,
-		close: () =>
-			new Promise<void>((resolve, reject) => {
-				server.close((error) => {
-					if (error !== undefined && error !== null) reject(error);
-					else resolve();
-				});
-			}),
-	};
-}
 
 async function maybeCaptureScreenshot(
 	proof: PlaywrightBrowserPage,
@@ -457,6 +278,18 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				await desktopProof.page.getByRole('button', { name: 'Discard', exact: true }).click();
 				expect(desktopTrackers.consoleErrors).toEqual([]);
 
+				// 4b. Tier-1 detail-drawer streaming on desktop (right direction) + inspect-to-escalate.
+				await requestInput.fill('open passkey audit drawer');
+				await requestInput.press('Enter');
+				const desktopDrawer = desktopProof.page.locator('[data-sb-view="detail-drawer"]');
+				await desktopDrawer.waitFor();
+				expect(await desktopDrawer.getAttribute('data-direction')).toBe('right');
+				await desktopDrawer.getByText('Passkey audit drawer', { exact: true }).waitFor();
+				await desktopDrawer.getByText('Verified sign-in', { exact: true }).waitFor();
+				await desktopDrawer.getByRole('button', { name: 'Remove passkey' }).click();
+				await desktopProof.page.getByRole('button', { name: 'Discard', exact: true }).waitFor();
+				await desktopProof.page.getByRole('button', { name: 'Discard', exact: true }).click();
+
 				// 5. Fail-closed Retry Alert on HTTP 502 while local fast-search stays usable.
 				await requestInput.fill('trigger fail-502 malformed prose');
 				await requestInput.press('Enter');
@@ -521,6 +354,15 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				expect(overflow.chipCount).toBe(3);
 				expect(overflow.chipRowCount).toBe(1);
 				await maybeCaptureScreenshot(phoneProof, 'phone-request-bar.png');
+				// Phone viewport opens DetailDrawerHost from the bottom edge (D2 responsive direction).
+				const phoneInput = phoneProof.page.getByLabel('Request Bar');
+				await phoneInput.click();
+				await phoneInput.fill('open passkey audit drawer');
+				await phoneInput.press('Enter');
+				const phoneDrawer = phoneProof.page.locator('[data-sb-view="detail-drawer"]');
+				await phoneDrawer.waitFor();
+				expect(await phoneDrawer.getAttribute('data-direction')).toBe('bottom');
+				await phoneDrawer.getByRole('button', { name: 'Close', exact: true }).first().click();
 				expect(await phoneTrackers.cspViolations()).toBe(0);
 				expect(phoneTrackers.pageErrors).toEqual([]);
 				expect(phoneTrackers.consoleErrors).toEqual([]);

@@ -26,12 +26,22 @@ const VALID_COMPOSE_PAYLOAD = {
 };
 
 const SAMPLE_NDJSON = [
-	JSON.stringify({ op: 'add', path: '/root', value: 'stack' }),
 	JSON.stringify({
-		op: 'add',
-		path: '/elements/stack',
-		value: { type: 'SectionStack', props: { title: 'Staging approvals' }, children: [] },
+		type: 'root',
+		mode: 'show',
+		title: 'Staging approvals',
+		subtitle: null,
+		size: null,
 	}),
+	JSON.stringify({
+		type: 'section',
+		section: {
+			kind: 'approvalSummaryList',
+			filter: 'all',
+			workspaceId: 'ws-staging',
+		},
+	}),
+	JSON.stringify({ type: 'done' }),
 ].join('\n');
 
 const FORBIDDEN_SENSITIVE_HEADERS = [

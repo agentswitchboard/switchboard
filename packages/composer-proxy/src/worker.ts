@@ -2,7 +2,7 @@ import { ComposerProxyRequestSchema } from '@agent-collaboration/switchboard-aut
 import { z } from 'zod';
 
 import {
-	openValidatedPatchStreamFromUpstream,
+	openValidatedComposerStreamFromUpstream,
 	type ComposerProxyEnv,
 	type FetchLike,
 } from './upstream-client.js';
@@ -31,7 +31,7 @@ function jsonErrorResponse(
 /**
  * Portable stateless handler for `POST /compose`.
  * Holds zero session, database, signing key, or user credential authority.
- * Streams validated RFC 6902 JSONL (`application/x-ndjson`) progressively as lines arrive.
+ * Streams validated typed NDJSON frames (`application/x-ndjson`) progressively as sections arrive.
  */
 export async function handleComposerProxyRequest(
 	request: Request,
@@ -75,7 +75,7 @@ export async function handleComposerProxyRequest(
 		);
 	}
 
-	const opened = await openValidatedPatchStreamFromUpstream({
+	const opened = await openValidatedComposerStreamFromUpstream({
 		request: parsed.data,
 		env,
 		...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),

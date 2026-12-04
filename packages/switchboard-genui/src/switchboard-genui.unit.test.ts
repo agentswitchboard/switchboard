@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
-import { createSpecStreamCompiler, type Spec } from '@json-render/core';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createElement, type ReactElement } from 'react';
+import { createElement, useState, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
-import {
-	buildLocalComposedSpec,
-	matchPromptToLocalIntent,
-	type LocalComposerIntent,
-} from './composer/local-fast-search';
+import { DetailDrawerHost } from './composer/detail-drawer-host';
+import { matchPromptToLocalIntent } from './composer/local-fast-search';
 import { RequestBar } from './composer/request-bar';
-import type { ComposerTimerAdapter } from './composer/stream-compiler';
+import {
+	createValidatedNdjsonStreamCompiler,
+	type ComposerTimerAdapter,
+	type ComposerViewValidationResult,
+	type NdjsonStreamAssembler,
+} from './composer/stream-compiler';
 import {
 	resolveTrustedTargetById,
 	TrustedDestructiveConfirmDialog,
@@ -19,39 +21,71 @@ import {
 import { useComposerStream } from './composer/use-composer-stream';
 import { reduceProposalState, transitionProposalState } from './proposal-state';
 
+z.config({ jitless: true });
+
 afterEach(() => {
 	cleanup();
 });
 
+const simpleViewSchema = z.strictObject({
+	title: z.string().min(1),
+});
+
+type SimpleView = z.infer<typeof simpleViewSchema>;
+
+const simpleFrameSchema = z.discriminatedUnion('type', [
+	z.strictObject({ type: z.literal('root'), title: z.string().min(1) }),
+	z.strictObject({ type: z.literal('done') }),
+]);
+
+type SimpleFrame = z.infer<typeof simpleFrameSchema>;
+
+function createSimpleAssembler(): NdjsonStreamAssembler<SimpleView, SimpleFrame> {
+	let title: string | null = null;
+	let done = false;
+	return {
+		applyFrame: (frame) => {
+			if (frame.type === 'root') {
+				title = frame.title;
+				return { ok: true, partialView: { title } };
+			}
+			done = true;
+			return { ok: true, partialView: null, complete: true };
+		},
+		buildFinalCandidate: () => (title === null ? null : { title }),
+		isDone: () => done,
+	};
+}
+
+function validateSimpleView(candidate: unknown): ComposerViewValidationResult<SimpleView> {
+	const parsed = simpleViewSchema.safeParse(candidate);
+	return parsed.success
+		? { kind: 'valid', view: parsed.data }
+		: { kind: 'rejected', issues: parsed.error.issues.map((issue) => issue.message) };
+}
+
 describe('packages/switchboard-genui', () => {
-	it('compiles streamed RFC 6902 JSONL patches into a valid Spec', () => {
-		const compiler = createSpecStreamCompiler<Spec>();
-		compiler.push('{"op":"add","path":"/root","value":"stack"}\n');
-		compiler.push(
-			'{"op":"add","path":"/elements/stack","value":{"type":"SectionStack","props":{"title":"Create workspace"},"children":[]}}\n',
-		);
-		const spec = compiler.getResult();
-		expect(spec.root).toBe('stack');
-		expect(Object.keys(spec.elements)).toEqual(['stack']);
+	it('compiles streamed typed NDJSON frames into a validated view', () => {
+		const compiler = createValidatedNdjsonStreamCompiler({
+			frameSchema: simpleFrameSchema,
+			createAssembler: createSimpleAssembler,
+		});
+		const first = compiler.pushChunk('{"type":"root","title":"Create workspace"}\n');
+		expect(first.ok).toBe(true);
+		const second = compiler.pushChunk('{"type":"done"}\n');
+		expect(second.ok).toBe(true);
+		const finished = compiler.finish(validateSimpleView);
+		expect(finished).toEqual({
+			kind: 'complete',
+			view: { title: 'Create workspace' },
+			frameCount: 2,
+		});
 	});
 
 	it('resolves Tier-0 local fast-search intents without a network call', () => {
 		expect(matchPromptToLocalIntent('Create staging workspace')).toBe('propose-workspace');
 		expect(matchPromptToLocalIntent('Connect my Mac Studio')).toBe('clarify-machines');
 		expect(matchPromptToLocalIntent('What needs approval?')).toBe('show-approvals');
-
-		const intents: readonly LocalComposerIntent[] = [
-			'show-approvals',
-			'propose-workspace',
-			'clarify-machines',
-		];
-		for (const intent of intents) {
-			const spec = buildLocalComposedSpec(intent, {
-				organizationName: 'staging',
-				pendingApprovalCount: 2,
-			});
-			expect(spec.root).toBe('stack');
-		}
 	});
 
 	it('enforces the generic max-1 EditableProposal state transitions and blocks overlapping opens', () => {
@@ -96,6 +130,92 @@ describe('packages/switchboard-genui', () => {
 
 		const cleared = transitionProposalState(retryable, { kind: 'org-switch' });
 		expect(cleared.kind).toBe('none');
+	});
+
+	it('enforces DetailDrawerHost max-1 stack replacement, clean dismiss, and escalation handoff (D2)', () => {
+		interface DrawerItem {
+			readonly id: string;
+			readonly title: string;
+			readonly detail: string;
+			readonly canEscalate: boolean;
+		}
+		const onEscalate = vi.fn();
+
+		function DrawerHostHarness(): ReactElement {
+			const [activeItem, setActiveItem] = useState<DrawerItem | null>(null);
+			return createElement(
+				'div',
+				null,
+				createElement(
+					'button',
+					{
+						type: 'button',
+						onClick: (): void => {
+							setActiveItem({
+								id: 'ws-1',
+								title: 'Workspace staging',
+								detail: 'Staging inspection body',
+								canEscalate: false,
+							});
+						},
+					},
+					'Open First',
+				),
+				createElement(
+					'button',
+					{
+						type: 'button',
+						onClick: (): void => {
+							setActiveItem({
+								id: 'pk-1',
+								title: 'Passkey YubiKey 5C',
+								detail: 'Hardware key inspection body',
+								canEscalate: true,
+							});
+						},
+					},
+					'Open Second',
+				),
+				createElement(DetailDrawerHost<DrawerItem>, {
+					activeItem,
+					getTitle: (item) => item.title,
+					getDescription: (item) => item.id,
+					renderBody: (item) => createElement('p', null, item.detail),
+					getEscalateAction: (item) =>
+						item.canEscalate
+							? {
+									label: 'Remove passkey',
+									destructive: true,
+									onEscalate: (): void => {
+										onEscalate(item.id);
+									},
+								}
+							: null,
+					onClose: (): void => {
+						setActiveItem(null);
+					},
+				}),
+			);
+		}
+
+		render(createElement(DrawerHostHarness));
+		expect(document.querySelectorAll('[data-sb-view="detail-drawer"]')).toHaveLength(0);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Open First' }));
+		expect(document.querySelectorAll('[data-sb-view="detail-drawer"]')).toHaveLength(1);
+		expect(screen.getByText('Workspace staging')).toBeTruthy();
+		expect(screen.getByText('Staging inspection body')).toBeTruthy();
+
+		// Opening a second drawer replaces the active one (max-1 drawer invariant).
+		fireEvent.click(screen.getByRole('button', { name: 'Open Second', hidden: true }));
+		expect(document.querySelectorAll('[data-sb-view="detail-drawer"]')).toHaveLength(1);
+		expect(screen.queryByText('Workspace staging')).toBeNull();
+		expect(screen.getByText('Passkey YubiKey 5C')).toBeTruthy();
+
+		// Escalating closes the drawer and invokes the handoff callback.
+		fireEvent.click(screen.getByRole('button', { name: 'Remove passkey' }));
+		expect(onEscalate).toHaveBeenCalledWith('pk-1');
+		expect(document.querySelectorAll('[data-sb-view="detail-drawer"]')).toHaveLength(0);
 	});
 
 	it('resolves destructive AlertDialog targets strictly from trusted client state by ID and fails closed when absent', () => {
@@ -179,15 +299,12 @@ describe('packages/switchboard-genui', () => {
 			},
 		);
 
-		const acceptMockSpec = (): { readonly kind: 'valid'; readonly spec: Spec } => ({
-			kind: 'valid',
-			spec: { root: 'stack', elements: {} },
-		});
-
 		function PreHeadersTimeoutHarness(): ReactElement {
 			const stream = useComposerStream({
 				orgKey: 'org-1',
-				validateSpec: acceptMockSpec,
+				frameSchema: simpleFrameSchema,
+				createAssembler: createSimpleAssembler,
+				validateView: validateSimpleView,
 				openStream,
 				timer: fakeTimer,
 			});
@@ -196,11 +313,10 @@ describe('packages/switchboard-genui', () => {
 				null,
 				createElement('span', { 'data-testid': 'phase' }, stream.phase),
 				createElement('span', { 'data-testid': 'error-code' }, stream.error?.code ?? 'none'),
-				createElement(RequestBar, {
-					activeSpec: stream.spec,
-					validateSpec: acceptMockSpec,
-					registry: {},
-					actionHandlers: {},
+				createElement(RequestBar<SimpleView>, {
+					activeView: stream.view,
+					validateView: validateSimpleView,
+					renderView: (view) => createElement('div', null, view.title),
 					query: 'summarize pending approvals',
 					onQueryChange: vi.fn(),
 					onSubmitPrompt: (prompt: string) => {

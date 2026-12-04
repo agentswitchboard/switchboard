@@ -1,63 +1,78 @@
-import type { Spec } from '@json-render/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { z } from 'zod';
 
 import {
-	consumeComposerJsonlStream,
+	consumeComposerNdjsonStream,
 	DEFAULT_COMPOSER_STREAM_TIMEOUT_MS,
 	defaultComposerTimerAdapter,
-	defaultClassifyComposerSpecPhase,
-	type ComposerSpecValidationResult,
 	type ComposerStreamError,
 	type ComposerStreamPhase,
 	type ComposerStreamSource,
 	type ComposerTimerAdapter,
+	type ComposerViewValidationResult,
+	type NdjsonStreamAssembler,
 } from './stream-compiler';
 
-export interface UseComposerStreamOptions {
+export interface UseComposerStreamOptions<TView, TFrame> {
 	readonly orgKey: string;
-	readonly validateSpec: (candidate: unknown) => ComposerSpecValidationResult;
+	readonly frameSchema: z.ZodType<TFrame>;
+	readonly createAssembler: () => NdjsonStreamAssembler<TView, TFrame>;
+	readonly validateView: (candidate: unknown) => ComposerViewValidationResult<TView>;
 	readonly openStream: (prompt: string, signal: AbortSignal) => Promise<ComposerStreamSource>;
-	readonly classifySpecPhase?: (spec: Spec) => 'ready' | 'clarified';
-	readonly onSpecComplete?: (spec: Spec) => void;
+	readonly classifyViewPhase?: (view: TView) => 'ready' | 'clarified';
+	readonly onViewProgress?: (view: TView) => void;
+	readonly onViewComplete?: (view: TView) => void;
 	readonly timeoutMs?: number;
 	readonly timer?: ComposerTimerAdapter;
 }
 
-export interface UseComposerStreamState {
+export interface UseComposerStreamState<TView> {
 	readonly phase: ComposerStreamPhase;
-	readonly spec: Spec | null;
+	readonly view: TView | null;
 	readonly error: ComposerStreamError | null;
 	readonly lastPrompt: string | null;
-	readonly setLocalSpec: (spec: Spec) => void;
+	readonly setLocalView: (view: TView) => void;
 	readonly submitPrompt: (prompt: string) => void;
 	readonly retry: () => void;
 	readonly dismiss: () => void;
 }
 
-interface ScopedStreamState {
+interface ScopedStreamState<TView> {
 	readonly orgKey: string;
 	readonly phase: ComposerStreamPhase;
-	readonly spec: Spec | null;
+	readonly view: TView | null;
 	readonly error: ComposerStreamError | null;
 	readonly lastPrompt: string | null;
 }
 
-function createIdleStreamState(orgKey: string): ScopedStreamState {
+function createIdleStreamState<TView>(orgKey: string): ScopedStreamState<TView> {
 	return {
 		orgKey,
 		phase: 'idle',
-		spec: null,
+		view: null,
 		error: null,
 		lastPrompt: null,
 	};
 }
 
-export function useComposerStream(options: UseComposerStreamOptions): UseComposerStreamState {
-	const { orgKey, validateSpec, openStream, classifySpecPhase, onSpecComplete, timeoutMs, timer } =
-		options;
+export function useComposerStream<TView, TFrame>(
+	options: UseComposerStreamOptions<TView, TFrame>,
+): UseComposerStreamState<TView> {
+	const {
+		orgKey,
+		frameSchema,
+		createAssembler,
+		validateView,
+		openStream,
+		classifyViewPhase,
+		onViewProgress,
+		onViewComplete,
+		timeoutMs,
+		timer,
+	} = options;
 
-	const [scopedState, setScopedState] = useState<ScopedStreamState>(() =>
-		createIdleStreamState(orgKey),
+	const [scopedState, setScopedState] = useState<ScopedStreamState<TView>>(() =>
+		createIdleStreamState<TView>(orgKey),
 	);
 
 	const controllerRef = useRef<AbortController | null>(null);
@@ -84,27 +99,28 @@ export function useComposerStream(options: UseComposerStreamOptions): UseCompose
 	);
 
 	if (scopedState.orgKey !== orgKey) {
-		setScopedState(createIdleStreamState(orgKey));
+		setScopedState(createIdleStreamState<TView>(orgKey));
 	}
-	const activeState = scopedState.orgKey === orgKey ? scopedState : createIdleStreamState(orgKey);
+	const activeState =
+		scopedState.orgKey === orgKey ? scopedState : createIdleStreamState<TView>(orgKey);
 
 	const dismiss = useCallback((): void => {
 		cancelActive();
-		setScopedState(createIdleStreamState(orgKey));
+		setScopedState(createIdleStreamState<TView>(orgKey));
 	}, [cancelActive, orgKey]);
 
-	const setLocalSpec = useCallback(
-		(candidate: Spec): void => {
+	const setLocalView = useCallback(
+		(candidate: TView): void => {
 			cancelActive();
-			const validated = validateSpec(candidate);
+			const validated = validateView(candidate);
 			if (validated.kind === 'rejected') {
 				setScopedState({
 					orgKey,
 					phase: 'invalid-fallback',
-					spec: null,
+					view: null,
 					error: {
 						code: 'validation-rejected',
-						message: 'The local view did not match the Switchboard catalog.',
+						message: 'The local view did not match the Switchboard schema.',
 						retryable: false,
 						issues: validated.issues,
 					},
@@ -115,12 +131,12 @@ export function useComposerStream(options: UseComposerStreamOptions): UseCompose
 			setScopedState({
 				orgKey,
 				phase: 'local-ready',
-				spec: validated.spec,
+				view: validated.view,
 				error: null,
 				lastPrompt: null,
 			});
 		},
-		[cancelActive, orgKey, validateSpec],
+		[cancelActive, orgKey, validateView],
 	);
 
 	const submitPrompt = useCallback(
@@ -137,7 +153,7 @@ export function useComposerStream(options: UseComposerStreamOptions): UseCompose
 			setScopedState((prev) => ({
 				orgKey,
 				phase: 'streaming',
-				spec: prev.orgKey === orgKey ? prev.spec : null,
+				view: prev.orgKey === orgKey ? prev.view : null,
 				error: null,
 				lastPrompt: trimmed,
 			}));
@@ -173,7 +189,7 @@ export function useComposerStream(options: UseComposerStreamOptions): UseCompose
 				setScopedState({
 					orgKey,
 					phase: 'invalid-fallback',
-					spec: null,
+					view: null,
 					error: {
 						code: 'timeout',
 						message: `Composer stream timed out after ${String(effectiveTimeoutMs)}ms.`,
@@ -202,17 +218,20 @@ export function useComposerStream(options: UseComposerStreamOptions): UseCompose
 					if (controller.signal.aborted) {
 						return;
 					}
-					const consumed = await consumeComposerJsonlStream({
+					const consumed = await consumeComposerNdjsonStream({
 						stream: openOutcome.stream,
-						validateSpec,
+						frameSchema,
+						createAssembler,
+						validateView,
 						signal: controller.signal,
 						timeoutMs: effectiveTimeoutMs,
 						timer: noOpTimer,
-						onProgress: (progressSpec) => {
+						onProgress: (progressView) => {
 							if (generationRef.current === generation && !controller.signal.aborted) {
 								setScopedState((prev) =>
-									prev.orgKey === orgKey ? { ...prev, spec: progressSpec } : prev,
+									prev.orgKey === orgKey ? { ...prev, view: progressView } : prev,
 								);
+								onViewProgress?.(progressView);
 							}
 						},
 					});
@@ -230,21 +249,21 @@ export function useComposerStream(options: UseComposerStreamOptions): UseCompose
 						setScopedState({
 							orgKey,
 							phase: 'invalid-fallback',
-							spec: null,
+							view: null,
 							error: consumed.error,
 							lastPrompt: trimmed,
 						});
 						return;
 					}
-					const classify = classifySpecPhase ?? defaultClassifyComposerSpecPhase;
+					const phase = classifyViewPhase?.(consumed.view) ?? 'ready';
 					setScopedState({
 						orgKey,
-						phase: classify(consumed.spec),
-						spec: consumed.spec,
+						phase,
+						view: consumed.view,
 						error: null,
 						lastPrompt: trimmed,
 					});
-					onSpecComplete?.(consumed.spec);
+					onViewComplete?.(consumed.view);
 				} catch (caughtError) {
 					if (generationRef.current !== generation) {
 						return;
@@ -259,7 +278,7 @@ export function useComposerStream(options: UseComposerStreamOptions): UseCompose
 					setScopedState({
 						orgKey,
 						phase: 'invalid-fallback',
-						spec: null,
+						view: null,
 						error: {
 							code: 'http-error',
 							message:
@@ -281,13 +300,16 @@ export function useComposerStream(options: UseComposerStreamOptions): UseCompose
 		},
 		[
 			cancelActive,
-			classifySpecPhase,
-			onSpecComplete,
+			classifyViewPhase,
+			createAssembler,
+			frameSchema,
+			onViewComplete,
+			onViewProgress,
 			openStream,
 			orgKey,
 			timeoutMs,
 			timer,
-			validateSpec,
+			validateView,
 		],
 	);
 
@@ -299,10 +321,10 @@ export function useComposerStream(options: UseComposerStreamOptions): UseCompose
 
 	return {
 		phase: activeState.phase,
-		spec: activeState.spec,
+		view: activeState.view,
 		error: activeState.error,
 		lastPrompt: activeState.lastPrompt,
-		setLocalSpec,
+		setLocalView,
 		submitPrompt,
 		retry,
 		dismiss,

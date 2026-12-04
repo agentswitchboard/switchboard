@@ -26,7 +26,6 @@
 	"dependencies": {
 		"@agent-collaboration/switchboard-auth-ui": "workspace:*",
 		"@agent-collaboration/switchboard-genui": "workspace:*",
-		"@json-render/core": "0.23.2",
 		"zod": "4.4.3"
 	},
 	"devDependencies": {

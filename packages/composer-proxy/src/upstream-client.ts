@@ -1,17 +1,20 @@
 import {
-	validateSwitchboardSpec,
+	createSwitchboardViewStreamAssembler,
+	SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA,
+	SwitchboardStreamFrameSchema,
+	validateSwitchboardComposedView,
 	type ComposerProxyRequest,
+	type SwitchboardComposedView,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
-import { createValidatedJsonlStreamCompiler } from '@agent-collaboration/switchboard-genui';
-import type { Spec } from '@json-render/core';
+import { createValidatedNdjsonStreamCompiler } from '@agent-collaboration/switchboard-genui';
 import { z } from 'zod';
 
+import { buildComposerSystemPrompt, buildComposerUserPrompt } from './prompt-catalog.js';
 import {
-	applyValidatedPatchLine,
+	createStreamingComposedViewEmitter,
 	type UpstreamComposeFailure,
 	type UpstreamErrorCode,
-} from './patch-frame-validator.js';
-import { buildComposerSystemPrompt, buildComposerUserPrompt } from './prompt-catalog.js';
+} from './streaming-json-emitter.js';
 
 export type { UpstreamComposeFailure, UpstreamErrorCode };
 
@@ -79,7 +82,7 @@ export type UpstreamComposeResult =
 	| {
 			readonly ok: true;
 			readonly lines: readonly string[];
-			readonly spec: Spec;
+			readonly view: SwitchboardComposedView;
 	  }
 	| UpstreamComposeFailure;
 
@@ -129,12 +132,23 @@ export type UpstreamChatMessage =
 			readonly content: string;
 	  };
 
+export interface UpstreamChatResponseFormat {
+	readonly type: 'json_schema';
+	readonly json_schema: {
+		readonly name: 'switchboard_composed_view';
+		readonly strict: true;
+		readonly schema: Readonly<Record<string, unknown>>;
+	};
+}
+
 export interface UpstreamChatRequestBody {
 	readonly model: string;
 	readonly stream: true;
 	readonly temperature: 0;
 	readonly max_tokens: number;
 	readonly reasoning: { readonly enabled: false };
+	readonly response_format: UpstreamChatResponseFormat;
+	readonly provider: { readonly require_parameters: true };
 	readonly messages: readonly [
 		Extract<UpstreamChatMessage, { readonly role: 'system' }>,
 		Extract<UpstreamChatMessage, { readonly role: 'user' }>,
@@ -170,6 +184,15 @@ export function buildUpstreamChatRequestBody(
 		temperature: 0,
 		max_tokens: DEFAULT_COMPOSER_MAX_TOKENS,
 		reasoning: { enabled: false },
+		response_format: {
+			type: 'json_schema',
+			json_schema: {
+				name: 'switchboard_composed_view',
+				strict: true,
+				schema: SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA,
+			},
+		},
+		provider: { require_parameters: true },
 		messages: [
 			systemMessage,
 			{
@@ -180,7 +203,7 @@ export function buildUpstreamChatRequestBody(
 	};
 }
 
-export interface RequestValidatedPatchesOptions {
+export interface RequestValidatedComposerOptions {
 	readonly request: ComposerProxyRequest;
 	readonly env: ComposerProxyEnv;
 	readonly fetchImpl?: FetchLike;
@@ -188,7 +211,7 @@ export interface RequestValidatedPatchesOptions {
 }
 
 async function fetchUpstreamResponse(
-	options: RequestValidatedPatchesOptions,
+	options: RequestValidatedComposerOptions,
 ): Promise<{ readonly ok: true; readonly response: Response } | UpstreamComposeFailure> {
 	const apiKey = options.env.OPENROUTER_API_KEY?.trim() ?? '';
 	const upstreamUrl = resolveComposerUpstreamUrl(options.env);
@@ -243,7 +266,7 @@ interface ContentDeltaSource {
 
 function createContentDeltaSource(response: Response): ContentDeltaSource {
 	const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
-	if (contentType.includes('application/json') || contentType.includes('application/x-ndjson')) {
+	if (contentType.includes('application/json')) {
 		let delivered = false;
 		return {
 			nextDelta: async (): Promise<string | null> => {
@@ -252,10 +275,7 @@ function createContentDeltaSource(response: Response): ContentDeltaSource {
 				}
 				delivered = true;
 				const rawBody = await response.text();
-				if (contentType.includes('application/json')) {
-					return extractContentFromOpenAiJson(rawBody) ?? '';
-				}
-				return rawBody;
+				return extractContentFromOpenAiJson(rawBody) ?? '';
 			},
 			cancel: async (): Promise<void> => {},
 		};
@@ -332,13 +352,13 @@ function createContentDeltaSource(response: Response): ContentDeltaSource {
 }
 
 /**
- * Opens a progressive RFC 6902 JSONL `ReadableStream<Uint8Array>` from OpenRouter SSE.
- * Validates each newline-terminated line incrementally before emitting it, returns HTTP 502
- * metadata if an error or prose occurs before the first valid line is emitted, and validates
- * the final compiled spec against `validateSwitchboardSpec` before closing the stream.
+ * Opens a progressive typed NDJSON `ReadableStream<Uint8Array>` (`root` -> `section`... -> `escalate`? -> `done`)
+ * from an upstream constrained-JSON SSE response. Fails closed with HTTP 502 metadata if prose or
+ * invalid JSON occurs before the first frame is emitted, and validates the complete assembled object
+ * against `SwitchboardComposedViewSchema` before emitting `{"type":"done"}\n`.
  */
-export async function openValidatedPatchStreamFromUpstream(
-	options: RequestValidatedPatchesOptions,
+export async function openValidatedComposerStreamFromUpstream(
+	options: RequestValidatedComposerOptions,
 ): Promise<UpstreamStreamOpenResult> {
 	const fetched = await fetchUpstreamResponse(options);
 	if (!fetched.ok) {
@@ -346,41 +366,32 @@ export async function openValidatedPatchStreamFromUpstream(
 	}
 
 	const source = createContentDeltaSource(fetched.response);
-	const compiler = createValidatedJsonlStreamCompiler();
-	const pendingValidatedLines: string[] = [];
-	let contentBuffer = '';
+	const emitter = createStreamingComposedViewEmitter();
+	const pendingLines: string[] = [];
 	let sourceExhausted = false;
-
-	const drainAvailableLines = (flushTrailing: boolean): UpstreamComposeFailure | null => {
-		const rawLines = contentBuffer.split(/\r?\n/u);
-		contentBuffer = flushTrailing ? '' : (rawLines.pop() ?? '');
-		for (const rawLine of rawLines) {
-			const applied = applyValidatedPatchLine(compiler, rawLine);
-			if ('ok' in applied) {
-				return applied;
-			}
-			if (applied.kind === 'line') {
-				pendingValidatedLines.push(applied.line);
-			}
-		}
-		return null;
-	};
+	let finishedStream = false;
 
 	const readUntilReadyOrEnd = async (): Promise<UpstreamComposeFailure | null> => {
-		if (pendingValidatedLines.length > 0 || sourceExhausted) {
+		if (pendingLines.length > 0 || sourceExhausted) {
 			return null;
 		}
 		const delta = await source.nextDelta();
 		if (delta === null) {
 			sourceExhausted = true;
-			return drainAvailableLines(true);
+			const finalResult = emitter.finish();
+			if (!finalResult.ok) {
+				return finalResult;
+			}
+			finishedStream = true;
+			pendingLines.push(...finalResult.lines);
+			return null;
 		}
-		contentBuffer += delta;
-		const failure = drainAvailableLines(false);
-		if (failure !== null) {
-			return failure;
+		const pushed = emitter.pushDelta(delta);
+		if (!pushed.ok) {
+			return pushed;
 		}
-		if (pendingValidatedLines.length > 0) {
+		if (pushed.lines.length > 0) {
+			pendingLines.push(...pushed.lines);
 			return null;
 		}
 		return await readUntilReadyOrEnd();
@@ -391,7 +402,7 @@ export async function openValidatedPatchStreamFromUpstream(
 		await source.cancel();
 		return initialFailure;
 	}
-	if (pendingValidatedLines.length === 0) {
+	if (pendingLines.length === 0) {
 		await source.cancel();
 		return {
 			ok: false,
@@ -401,23 +412,10 @@ export async function openValidatedPatchStreamFromUpstream(
 		};
 	}
 
-	if (sourceExhausted) {
-		const finished = compiler.finish(validateSwitchboardSpec);
-		if (finished.kind === 'error') {
-			return {
-				ok: false,
-				status: 502,
-				code: finished.error.code === 'empty-stream' ? 'upstream-empty' : 'spec-rejected',
-				message: finished.error.message,
-				...(finished.error.issues === undefined ? {} : { issues: finished.error.issues }),
-			};
-		}
-	}
-
 	const encoder = new TextEncoder();
 	const stream = new ReadableStream<Uint8Array>({
 		async pull(controller): Promise<void> {
-			if (pendingValidatedLines.length === 0 && !sourceExhausted) {
+			if (pendingLines.length === 0 && !sourceExhausted) {
 				const stepFailure = await readUntilReadyOrEnd();
 				if (stepFailure !== null) {
 					await source.cancel();
@@ -426,16 +424,25 @@ export async function openValidatedPatchStreamFromUpstream(
 				}
 			}
 
-			const nextLine = pendingValidatedLines.shift();
+			const nextLine = pendingLines.shift();
 			if (nextLine !== undefined) {
 				controller.enqueue(encoder.encode(`${nextLine}\n`));
 				return;
 			}
 
-			const finished = compiler.finish(validateSwitchboardSpec);
-			if (finished.kind === 'error') {
-				controller.error(new Error(finished.error.message));
-				return;
+			if (!finishedStream) {
+				const finalResult = emitter.finish();
+				if (!finalResult.ok) {
+					controller.error(new Error(finalResult.message));
+					return;
+				}
+				finishedStream = true;
+				pendingLines.push(...finalResult.lines);
+				const finalLine = pendingLines.shift();
+				if (finalLine !== undefined) {
+					controller.enqueue(encoder.encode(`${finalLine}\n`));
+					return;
+				}
 			}
 			controller.close();
 		},
@@ -448,17 +455,20 @@ export async function openValidatedPatchStreamFromUpstream(
 }
 
 /**
- * Buffered helper returning all validated RFC 6902 JSONL lines and the compiled `Spec`.
+ * Buffered helper returning all validated typed NDJSON lines and the assembled `SwitchboardComposedView`.
  */
-export async function requestValidatedPatchesFromUpstream(
-	options: RequestValidatedPatchesOptions,
+export async function requestValidatedComposedViewFromUpstream(
+	options: RequestValidatedComposerOptions,
 ): Promise<UpstreamComposeResult> {
-	const opened = await openValidatedPatchStreamFromUpstream(options);
+	const opened = await openValidatedComposerStreamFromUpstream(options);
 	if (!opened.ok) {
 		return opened;
 	}
 
-	const compiler = createValidatedJsonlStreamCompiler();
+	const compiler = createValidatedNdjsonStreamCompiler({
+		frameSchema: SwitchboardStreamFrameSchema,
+		createAssembler: createSwitchboardViewStreamAssembler,
+	});
 	const reader = opened.stream.getReader();
 	const decoder = new TextDecoder();
 	const lines: string[] = [];
@@ -474,7 +484,10 @@ export async function requestValidatedPatchesFromUpstream(
 			if (trimmed.length === 0) {
 				continue;
 			}
-			compiler.pushChunk(`${trimmed}\n`);
+			const pushed = compiler.pushChunk(`${trimmed}\n`);
+			if (!pushed.ok) {
+				throw new Error(pushed.error.message);
+			}
 			lines.push(trimmed);
 		}
 		await readAll();
@@ -486,23 +499,23 @@ export async function requestValidatedPatchesFromUpstream(
 		return {
 			ok: false,
 			status: 502,
-			code: 'spec-rejected',
+			code: 'view-rejected',
 			message: error instanceof Error ? error.message : 'Stream validation failed.',
 		};
 	} finally {
 		reader.releaseLock();
 	}
 
-	const finished = compiler.finish(validateSwitchboardSpec);
+	const finished = compiler.finish(validateSwitchboardComposedView);
 	if (finished.kind === 'error') {
 		return {
 			ok: false,
 			status: 502,
-			code: finished.error.code === 'empty-stream' ? 'upstream-empty' : 'spec-rejected',
+			code: finished.error.code === 'empty-stream' ? 'upstream-empty' : 'view-rejected',
 			message: finished.error.message,
 			...(finished.error.issues === undefined ? {} : { issues: finished.error.issues }),
 		};
 	}
 
-	return { ok: true, lines, spec: finished.spec };
+	return { ok: true, lines, view: finished.view };
 }
