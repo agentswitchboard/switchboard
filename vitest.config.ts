@@ -180,6 +180,12 @@ export default defineConfig({
 				test: {
 					name: 'e2e-host',
 					include: ['packages/**/*.host.e2e.test.ts'],
+					globalSetup: [
+						repoPath('scripts/test-workspace-global-setup.ts'),
+						repoPath(
+							'packages/sign-in-test-support/src/test-fixtures/e2e-host-proof-bundles-global-setup.ts',
+						),
+					],
 					testTimeout: 900_000,
 					hookTimeout: 300_000,
 					maxWorkers: '50%',

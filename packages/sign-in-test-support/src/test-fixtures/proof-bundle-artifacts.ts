@@ -1,20 +1,15 @@
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { requestLimitObservationSchema } from '@agent-collaboration/sign-in-core';
 import { requirePrivateRuntimePath } from '@agent-collaboration/sign-in-owner-cli';
-import { build, version as esbuildVersion, type Loader, type Plugin } from 'esbuild';
+import { build, type Plugin } from 'esbuild';
 import { z } from 'zod';
 
-import {
-	createProofBundleCache,
-	createProofBundleLookupMemo,
-	type CompiledProofBundle,
-	type ProofBundleCacheRequest,
-	type ProofBundleLookupMemo,
-} from '#sign-in-test-support/test-fixtures/proof-bundle-cache';
 import { proofStartupModuleSource } from '#sign-in-test-support/test-fixtures/worker-module-manifest';
+
+export const prebuiltProofBundleManifestEnvVar = 'AUTH_PROOF_PREBUILT_MANIFEST_FILE';
 
 const proofEntries = {
 	auth: 'packages/sign-in-test-support/src/test-fixtures/auth-proof-entrypoint.ts',
@@ -56,6 +51,10 @@ export const proofBundleManifestSchema = z.strictObject({
 	clientSource: z.string().length(64),
 });
 export type ProofBundleManifest = z.infer<typeof proofBundleManifestSchema>;
+const prebuiltProofBundleManifestSchema = z.strictObject({
+	repositoryRoot: z.string().min(1),
+	manifest: proofBundleManifestSchema,
+});
 
 export function proofDigest(contents: string): string {
 	return createHash('sha256').update(contents).digest('hex');
@@ -144,165 +143,33 @@ export async function proofSourceIdentities(
 	};
 }
 
-const frozenProductionHostRoutes = [
-	{
-		filter: '^#sign-in-test-support/test-fixtures/controlled-worker-date$',
-		target: './controlled-date.mjs',
-	},
-	{
-		filter: '^#sign-in-test-support/test-fixtures/native-signature-observer$',
-		target: './native-signature-observer.mjs',
-	},
-	{
-		filter: '^@agent-collaboration/sign-in-host-cloudflare$',
-		target: './production-auth.mjs',
-	},
-	{
-		filter: '^#worker-host/(?:index|durable-workspace-authority/workspace-authority)$',
-		target: './production-gateway.mjs',
-	},
-] as const;
-
 const frozenProductionHosts: Plugin = {
 	name: 'frozen-production-host-modules',
 	setup(bundler): void {
-		for (const route of frozenProductionHostRoutes) {
-			bundler.onResolve({ filter: new RegExp(route.filter) }, () => ({
-				path: route.target,
+		bundler.onResolve(
+			{ filter: new RegExp('^#sign-in-test-support/test-fixtures/controlled-worker-date$') },
+			() => ({ path: './controlled-date.mjs', external: true }),
+		);
+		bundler.onResolve(
+			{ filter: new RegExp('^#sign-in-test-support/test-fixtures/native-signature-observer$') },
+			() => ({ path: './native-signature-observer.mjs', external: true }),
+		);
+		bundler.onResolve(
+			{
+				filter: new RegExp(
+					'^(?:@agent-collaboration/sign-in-host-cloudflare|#worker-host/(?:index|durable-workspace-authority/workspace-authority))$',
+				),
+			},
+			(request) => ({
+				path:
+					request.path === '@agent-collaboration/sign-in-host-cloudflare'
+						? './production-auth.mjs'
+						: './production-gateway.mjs',
 				external: true,
-			}));
-		}
+			}),
+		);
 	},
 };
-
-const baseWorkerBuildOptions = {
-	bundle: true,
-	write: false,
-	metafile: true,
-	format: 'esm',
-	platform: 'neutral',
-	target: 'es2022',
-	conditions: ['workerd', 'worker', 'browser'],
-	mainFields: ['module', 'main'],
-	external: ['cloudflare:workers', 'node:*'],
-	logLevel: 'silent',
-} as const;
-
-const productionTsconfigRaw = { compilerOptions: {} } as const;
-const observedFileLoadPluginName = 'record-observed-file-loads';
-
-function loaderForFileExtension(filePath: string): Loader | undefined {
-	switch (path.extname(filePath).toLowerCase()) {
-		case '.ts':
-		case '.mts':
-		case '.cts':
-			return 'ts';
-		case '.tsx':
-			return 'tsx';
-		case '.js':
-		case '.mjs':
-		case '.cjs':
-			return 'js';
-		case '.jsx':
-			return 'jsx';
-		case '.json':
-			return 'json';
-		case '.css':
-			return 'css';
-		default:
-			return undefined;
-	}
-}
-
-function createObservedFileLoadPlugin(props: {
-	readonly observedInputDigests: Map<string, string>;
-	readonly onAfterFileLoad?: ((filePath: string) => Promise<void> | void) | undefined;
-}): Plugin {
-	return {
-		name: observedFileLoadPluginName,
-		setup(bundler): void {
-			bundler.onLoad({ filter: new RegExp('.*'), namespace: 'file' }, async (args) => {
-				const bytes = await readFile(args.path);
-				const resolvedPath = path.resolve(args.path);
-				props.observedInputDigests.set(
-					resolvedPath,
-					createHash('sha256').update(bytes).digest('hex'),
-				);
-				await props.onAfterFileLoad?.(resolvedPath);
-				const loader = loaderForFileExtension(args.path);
-				if (loader === undefined) return undefined;
-				return {
-					contents: bytes,
-					loader,
-					resolveDir: path.dirname(args.path),
-				};
-			});
-		},
-	};
-}
-
-export const workerBuildSignatures: Readonly<Record<'production' | 'proof', string>> = {
-	production: proofDigest(
-		JSON.stringify({
-			esbuildVersion,
-			options: { ...baseWorkerBuildOptions, tsconfigRaw: productionTsconfigRaw },
-			plugins: [{ name: observedFileLoadPluginName }],
-		}),
-	),
-	proof: proofDigest(
-		JSON.stringify({
-			esbuildVersion,
-			options: baseWorkerBuildOptions,
-			plugins: [
-				{ name: frozenProductionHosts.name, routes: frozenProductionHostRoutes },
-				{ name: observedFileLoadPluginName },
-			],
-		}),
-	),
-};
-
-export function createWorkerBundleCompiler(
-	options: {
-		readonly onAfterFileLoad?: ((filePath: string) => Promise<void> | void) | undefined;
-	} = {},
-): (request: ProofBundleCacheRequest) => Promise<CompiledProofBundle> {
-	return async (request: ProofBundleCacheRequest): Promise<CompiledProofBundle> => {
-		const observedInputDigests = new Map<string, string>();
-		const observedLoadsPlugin = createObservedFileLoadPlugin({
-			observedInputDigests,
-			onAfterFileLoad: options.onAfterFileLoad,
-		});
-		const result = await build({
-			absWorkingDir: request.root,
-			entryPoints: [request.entry],
-			bundle: baseWorkerBuildOptions.bundle,
-			write: false,
-			metafile: true,
-			format: baseWorkerBuildOptions.format,
-			platform: baseWorkerBuildOptions.platform,
-			target: baseWorkerBuildOptions.target,
-			conditions: [...baseWorkerBuildOptions.conditions],
-			mainFields: [...baseWorkerBuildOptions.mainFields],
-			external: [...baseWorkerBuildOptions.external],
-			logLevel: baseWorkerBuildOptions.logLevel,
-			...(request.kind === 'production'
-				? {
-						tsconfigRaw: { compilerOptions: { ...productionTsconfigRaw.compilerOptions } },
-						plugins: [observedLoadsPlugin],
-					}
-				: { plugins: [frozenProductionHosts, observedLoadsPlugin] }),
-		});
-		const output = result.outputFiles[0];
-		if (output === undefined) throw new Error('Worker bundle is empty');
-		return {
-			code: output.text,
-			inputPaths: Object.keys(result.metafile.inputs),
-			observedInputDigests: Object.fromEntries(observedInputDigests),
-		};
-	};
-}
-
-const proofBundleCache = createProofBundleCache({ compile: createWorkerBundleCompiler() });
 
 /** Production bytes come only from the workspace build; no test module, clock shim,
  * source-path alias or test plugin participates in this bundle. */
@@ -319,37 +186,43 @@ async function bundleWorker(props: {
 	readonly root: string;
 	readonly entry: string;
 	readonly kind: 'production' | 'proof';
-	readonly lookupMemo?: ProofBundleLookupMemo | undefined;
 }): Promise<string> {
-	return proofBundleCache.getOrCompile(
-		{
-			root: props.root,
-			entry: props.entry,
-			kind: props.kind,
-			buildSignature: workerBuildSignatures[props.kind],
-		},
-		props.lookupMemo === undefined ? undefined : { lookupMemo: props.lookupMemo },
-	);
+	const result = await build({
+		absWorkingDir: props.root,
+		entryPoints: [props.entry],
+		bundle: true,
+		write: false,
+		format: 'esm',
+		platform: 'neutral',
+		target: 'es2022',
+		conditions: ['workerd', 'worker', 'browser'],
+		mainFields: ['module', 'main'],
+		external: ['cloudflare:workers', 'node:*'],
+		logLevel: 'silent',
+		...(props.kind === 'production'
+			? { tsconfigRaw: { compilerOptions: {} } }
+			: { plugins: [frozenProductionHosts] }),
+	});
+	const output = result.outputFiles[0];
+	if (output === undefined) throw new Error('Worker bundle is empty');
+	return output.text;
 }
 async function buildProofModules(root: string): Promise<ProofWorkerModules> {
-	const lookupMemo = createProofBundleLookupMemo();
 	const [auth, gateway, productionAuth, productionGateway, signingObserver, clock] =
 		await Promise.all([
-			bundleWorker({ root, entry: proofEntries.auth, kind: 'proof', lookupMemo }),
-			bundleWorker({ root, entry: proofEntries.gateway, kind: 'proof', lookupMemo }),
-			bundleWorker({ root, entry: productionEntries.auth, kind: 'production', lookupMemo }),
-			bundleWorker({ root, entry: productionEntries.gateway, kind: 'production', lookupMemo }),
+			bundleWorker({ root, entry: proofEntries.auth, kind: 'proof' }),
+			bundleWorker({ root, entry: proofEntries.gateway, kind: 'proof' }),
+			bundleProductionWorker(root, 'auth'),
+			bundleProductionWorker(root, 'gateway'),
 			bundleWorker({
 				root,
 				entry: 'packages/sign-in-test-support/src/test-fixtures/native-signature-observer.ts',
 				kind: 'production',
-				lookupMemo,
 			}),
 			bundleWorker({
 				root,
 				entry: 'packages/sign-in-test-support/src/test-fixtures/controlled-worker-date.ts',
 				kind: 'production',
-				lookupMemo,
 			}),
 		]);
 	return {
@@ -382,32 +255,74 @@ export async function prepareProofBundles(
 	});
 }
 
-export async function loadProofBundles(
+async function loadVerifiedProofManifest(
 	root: string,
-): Promise<ProofWorkerModules & { readonly identity: ProofBundleManifest | null }> {
-	const manifestFile = process.env.AUTH_PROOF_MANIFEST_FILE;
-	if (manifestFile === undefined) return { ...(await buildProofModules(root)), identity: null };
-	const identity = proofBundleManifestSchema.parse(
-		JSON.parse(await readFile(await requirePrivateRuntimePath(manifestFile, true), 'utf8')),
-	);
+	manifest: ProofBundleManifest,
+): Promise<ProofWorkerModules> {
 	const actualSources = await proofSourceIdentities(root);
 	if (
-		actualSources.configurationSource !== identity.configurationSource ||
-		actualSources.clientSource !== identity.clientSource
+		actualSources.configurationSource !== manifest.configurationSource ||
+		actualSources.clientSource !== manifest.clientSource
 	)
 		throw new Error('Proof fixture source differs from the declared configuration/client');
 	const entries = await Promise.all(
 		proofArtifactNames.map(async (name) => {
 			const contents = await readFile(
-				await requirePrivateRuntimePath(identity[name].file, true),
+				await requirePrivateRuntimePath(manifest[name].file, true),
 				'utf8',
 			);
-			if (proofDigest(contents) !== identity[name].sha256)
+			if (proofDigest(contents) !== manifest[name].sha256)
 				throw new Error('Executed proof module differs from its declared artifact');
 			return [name, contents] as const;
 		}),
 	);
-	return { ...proofWorkerModulesSchema.parse(Object.fromEntries(entries)), identity };
+	return proofWorkerModulesSchema.parse(Object.fromEntries(entries));
+}
+
+export async function preparePrebuiltProofBundles(
+	root: string,
+	directory: string,
+): Promise<string> {
+	const manifestPath = await requirePrivateRuntimePath(
+		path.join(directory, 'prebuilt-manifest.json'),
+		false,
+	);
+	const manifest = await prepareProofBundles(root, directory);
+	const repositoryRoot = await realpath(root);
+	await writeFile(
+		manifestPath,
+		JSON.stringify(prebuiltProofBundleManifestSchema.parse({ repositoryRoot, manifest })),
+		{ mode: 0o600, flag: 'wx' },
+	);
+	return manifestPath;
+}
+
+export async function loadProofBundles(
+	root: string,
+): Promise<ProofWorkerModules & { readonly identity: ProofBundleManifest | null }> {
+	const manifestFile = process.env.AUTH_PROOF_MANIFEST_FILE;
+	if (manifestFile !== undefined) {
+		const identity = proofBundleManifestSchema.parse(
+			JSON.parse(await readFile(await requirePrivateRuntimePath(manifestFile, true), 'utf8')),
+		);
+		return { ...(await loadVerifiedProofManifest(root, identity)), identity };
+	}
+	const prebuiltManifestFile = process.env[prebuiltProofBundleManifestEnvVar];
+	if (prebuiltManifestFile !== undefined) {
+		const prebuilt = prebuiltProofBundleManifestSchema.parse(
+			JSON.parse(
+				await readFile(await requirePrivateRuntimePath(prebuiltManifestFile, true), 'utf8'),
+			),
+		);
+		const [actualRoot, declaredRoot] = await Promise.all([
+			realpath(root),
+			realpath(prebuilt.repositoryRoot).catch(() => null),
+		]);
+		if (declaredRoot === null || actualRoot !== declaredRoot)
+			return { ...(await buildProofModules(root)), identity: null };
+		return { ...(await loadVerifiedProofManifest(root, prebuilt.manifest)), identity: null };
+	}
+	return { ...(await buildProofModules(root)), identity: null };
 }
 
 export const authHarnessReadinessSchema = z.discriminatedUnion('ready', [

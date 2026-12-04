@@ -228,6 +228,7 @@ async function test(
 	};
 	// Ordinary permanent tests own their harness and assertions. No per-receipt wrapper admission.
 	delete env.AUTH_PROOF_MANIFEST_FILE;
+	delete env.AUTH_PROOF_PREBUILT_MANIFEST_FILE;
 	delete env.AUTH_PROOF_NODE_MANIFEST_FILE;
 	delete env.AUTH_TEST_TARGET;
 	const selectionArgs = [
