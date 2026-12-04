@@ -1,4 +1,5 @@
-import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
+import { lstat, readdir, readFile, readlink, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -45,18 +46,44 @@ export interface WriteDurationManifestResult {
 	readonly outPath: string;
 }
 
-export async function resolveCanonicalPath(targetPath: string): Promise<string> {
+async function followSymlinkChain(currentPath: string, visited: Set<string>): Promise<string> {
+	const resolved = path.resolve(currentPath);
+	if (visited.has(resolved)) {
+		throw new Error(`Symlink loop detected while resolving path: ${resolved}`);
+	}
+	visited.add(resolved);
+
+	let info: Stats;
+	try {
+		info = await lstat(resolved);
+	} catch {
+		return resolved;
+	}
+	if (!info.isSymbolicLink()) {
+		return resolved;
+	}
+
+	const linkTarget = await readlink(resolved);
+	const nextPath = path.resolve(path.dirname(resolved), linkTarget);
+	return await followSymlinkChain(nextPath, visited);
+}
+
+async function canonicalizeExistingAncestor(targetPath: string): Promise<string> {
 	const resolved = path.resolve(targetPath);
 	try {
 		return await realpath(resolved);
 	} catch {
-		try {
-			const canonicalParent = await realpath(path.dirname(resolved));
-			return path.join(canonicalParent, path.basename(resolved));
-		} catch {
+		const parent = path.dirname(resolved);
+		if (parent === resolved) {
 			return resolved;
 		}
+		return path.join(await canonicalizeExistingAncestor(parent), path.basename(resolved));
 	}
+}
+
+export async function resolveCanonicalPath(targetPath: string): Promise<string> {
+	const finalTarget = await followSymlinkChain(targetPath, new Set<string>());
+	return await canonicalizeExistingAncestor(finalTarget);
 }
 
 export function normalizeReportFilePath(filePath: string, rootPath: string): string {
@@ -262,7 +289,9 @@ export async function writeDurationManifest(
 	options: WriteDurationManifestOptions,
 ): Promise<WriteDurationManifestResult> {
 	const rootPath = options.rootPath ?? repositoryRoot;
-	const targetDefaultManifest = options.defaultManifestPath ?? defaultManifestPath;
+	const targetDefaultManifest =
+		options.defaultManifestPath ??
+		path.join(rootPath, 'scripts', 'vitest', 'e2e-host-file-durations.json');
 	const reportFiles = await collectReportFiles(options.inputs);
 	if (reportFiles.length === 0) {
 		throw new Error('No Vitest JSON report files found in the provided paths.');
