@@ -18,6 +18,7 @@ import {
 	signOutPath,
 	visitNavigation,
 	type NavigationBrowser,
+	type NavigationSession,
 } from '#sign-in-test-support/test-fixtures/sign-in-navigation-browser';
 
 function signedBrowserToken(cookie: string): string | null {
@@ -25,7 +26,7 @@ function signedBrowserToken(cookie: string): string | null {
 }
 
 async function sessionRow(
-	browser: NavigationBrowser,
+	browser: NavigationSession,
 	id: string,
 ): Promise<{ readonly id: string; readonly token: string }> {
 	const rows = await browser.harness.database
@@ -35,7 +36,7 @@ async function sessionRow(
 	return z.object({ id: z.uuidv7(), token: z.string().min(1) }).parse(rows[0]);
 }
 
-async function readRetainedRevision(browser: NavigationBrowser): Promise<number> {
+async function readRetainedRevision(browser: NavigationSession): Promise<number> {
 	const rows = await browser.harness.database
 		.select({ revision: personOrganizationAuthorizationRevisions.revision })
 		.from(personOrganizationAuthorizationRevisions)
@@ -48,7 +49,7 @@ async function readRetainedRevision(browser: NavigationBrowser): Promise<number>
 	return z.object({ revision: z.number().int() }).parse(rows[0]).revision;
 }
 
-export async function observeExpiredShellEntry(browser: NavigationBrowser): Promise<void> {
+export async function observeExpiredShellEntry(browser: NavigationSession): Promise<void> {
 	const { harness, ownerCookie } = browser;
 	const current = await readCurrentBrowserSession({
 		cookie: ownerCookie,
@@ -75,7 +76,7 @@ export async function observeExpiredShellEntry(browser: NavigationBrowser): Prom
 	});
 }
 
-export async function observeInvalidShellCookie(browser: NavigationBrowser): Promise<void> {
+export async function observeInvalidShellCookie(browser: NavigationSession): Promise<void> {
 	const { harness, ownerCookie } = browser;
 	const current = await readCurrentBrowserSession({
 		cookie: ownerCookie,
@@ -115,7 +116,7 @@ export async function observeInvalidShellCookie(browser: NavigationBrowser): Pro
 	});
 }
 
-export async function observeEndpointSignOutOrigin(browser: NavigationBrowser): Promise<void> {
+export async function observeEndpointSignOutOrigin(browser: NavigationSession): Promise<void> {
 	const { harness, ownerCookie } = browser;
 	const current = await readCurrentBrowserSession({
 		cookie: ownerCookie,
@@ -177,7 +178,7 @@ function changedSignature(cookie: string): string {
 	);
 }
 
-export async function observeExpiredAndInvalidSignOut(browser: NavigationBrowser): Promise<void> {
+export async function observeExpiredAndInvalidSignOut(browser: NavigationSession): Promise<void> {
 	const { harness, ownerCookie } = browser;
 	const current = await readCurrentBrowserSession({
 		cookie: ownerCookie,

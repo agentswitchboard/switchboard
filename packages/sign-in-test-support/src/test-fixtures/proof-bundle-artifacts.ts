@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { requestLimitObservationSchema } from '@agent-collaboration/sign-in-core';
@@ -8,6 +8,16 @@ import { build, type Plugin } from 'esbuild';
 import { z } from 'zod';
 
 import { proofStartupModuleSource } from '#sign-in-test-support/test-fixtures/worker-module-manifest';
+
+let registeredPrebuiltProofBundleManifestFile: string | null = null;
+
+export function registerPrebuiltProofBundleManifest(manifestFile: string | null): void {
+	registeredPrebuiltProofBundleManifestFile = manifestFile;
+}
+
+export function getRegisteredPrebuiltProofBundleManifest(): string | null {
+	return registeredPrebuiltProofBundleManifestFile;
+}
 
 const proofEntries = {
 	auth: 'packages/sign-in-test-support/src/test-fixtures/auth-proof-entrypoint.ts',
@@ -49,6 +59,10 @@ export const proofBundleManifestSchema = z.strictObject({
 	clientSource: z.string().length(64),
 });
 export type ProofBundleManifest = z.infer<typeof proofBundleManifestSchema>;
+const prebuiltProofBundleManifestSchema = z.strictObject({
+	repositoryRoot: z.string().min(1),
+	manifest: proofBundleManifestSchema,
+});
 
 export function proofDigest(contents: string): string {
 	return createHash('sha256').update(contents).digest('hex');
@@ -249,32 +263,74 @@ export async function prepareProofBundles(
 	});
 }
 
-export async function loadProofBundles(
+async function loadVerifiedProofManifest(
 	root: string,
-): Promise<ProofWorkerModules & { readonly identity: ProofBundleManifest | null }> {
-	const manifestFile = process.env.AUTH_PROOF_MANIFEST_FILE;
-	if (manifestFile === undefined) return { ...(await buildProofModules(root)), identity: null };
-	const identity = proofBundleManifestSchema.parse(
-		JSON.parse(await readFile(await requirePrivateRuntimePath(manifestFile, true), 'utf8')),
-	);
+	manifest: ProofBundleManifest,
+): Promise<ProofWorkerModules> {
 	const actualSources = await proofSourceIdentities(root);
 	if (
-		actualSources.configurationSource !== identity.configurationSource ||
-		actualSources.clientSource !== identity.clientSource
+		actualSources.configurationSource !== manifest.configurationSource ||
+		actualSources.clientSource !== manifest.clientSource
 	)
 		throw new Error('Proof fixture source differs from the declared configuration/client');
 	const entries = await Promise.all(
 		proofArtifactNames.map(async (name) => {
 			const contents = await readFile(
-				await requirePrivateRuntimePath(identity[name].file, true),
+				await requirePrivateRuntimePath(manifest[name].file, true),
 				'utf8',
 			);
-			if (proofDigest(contents) !== identity[name].sha256)
+			if (proofDigest(contents) !== manifest[name].sha256)
 				throw new Error('Executed proof module differs from its declared artifact');
 			return [name, contents] as const;
 		}),
 	);
-	return { ...proofWorkerModulesSchema.parse(Object.fromEntries(entries)), identity };
+	return proofWorkerModulesSchema.parse(Object.fromEntries(entries));
+}
+
+export async function preparePrebuiltProofBundles(
+	root: string,
+	directory: string,
+): Promise<string> {
+	const manifestPath = await requirePrivateRuntimePath(
+		path.join(directory, 'prebuilt-manifest.json'),
+		false,
+	);
+	const manifest = await prepareProofBundles(root, directory);
+	const repositoryRoot = await realpath(root);
+	await writeFile(
+		manifestPath,
+		JSON.stringify(prebuiltProofBundleManifestSchema.parse({ repositoryRoot, manifest })),
+		{ mode: 0o600, flag: 'wx' },
+	);
+	return manifestPath;
+}
+
+export async function loadProofBundles(
+	root: string,
+): Promise<ProofWorkerModules & { readonly identity: ProofBundleManifest | null }> {
+	const manifestFile = process.env.AUTH_PROOF_MANIFEST_FILE;
+	if (manifestFile !== undefined) {
+		const identity = proofBundleManifestSchema.parse(
+			JSON.parse(await readFile(await requirePrivateRuntimePath(manifestFile, true), 'utf8')),
+		);
+		return { ...(await loadVerifiedProofManifest(root, identity)), identity };
+	}
+	const prebuiltManifestFile = registeredPrebuiltProofBundleManifestFile;
+	if (prebuiltManifestFile !== null) {
+		const prebuilt = prebuiltProofBundleManifestSchema.parse(
+			JSON.parse(
+				await readFile(await requirePrivateRuntimePath(prebuiltManifestFile, true), 'utf8'),
+			),
+		);
+		const [actualRoot, declaredRoot] = await Promise.all([
+			realpath(root),
+			realpath(prebuilt.repositoryRoot).catch(() => null),
+		]);
+		if (declaredRoot === null || actualRoot !== declaredRoot)
+			return { ...(await buildProofModules(root)), identity: null };
+		return { ...(await loadVerifiedProofManifest(root, prebuilt.manifest)), identity: null };
+	}
+	return { ...(await buildProofModules(root)), identity: null };
 }
 
 export const authHarnessReadinessSchema = z.discriminatedUnion('ready', [

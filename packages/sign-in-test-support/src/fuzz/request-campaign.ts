@@ -73,6 +73,13 @@ export async function runRequestGroup(props: {
 	 * a randomly selected variant without a deep run.
 	 */
 	readonly randomCasesOnly?: number | undefined;
+	/**
+	 * Run only one named scheduled variant at its original plan index and seed offset, so a driver
+	 * test can reach a planted failure without walking earlier variants.
+	 */
+	readonly scheduledVariant?: string | undefined;
+	/** Override the shrink-replay cap for a driver proof; omitted, the campaign uses `maximumShrinkReplays`. */
+	readonly maximumShrinkReplays?: number | undefined;
 	/** Called when a case starts executing, whatever its result: the replay count is not the result's. */
 	readonly onCaseExecuted?: (() => void) | undefined;
 }): Promise<{ readonly executedCases: number }> {
@@ -231,9 +238,14 @@ export async function runRequestGroup(props: {
 		readonly seedOffset: number;
 	}): Promise<void> => {
 		await hegel.testAsync(
-			boundShrinking(async (testCase, note): Promise<void> => {
-				await runCase(testCase, note, { stepIndex: cases.stepIndex, offset: cases.seedOffset });
-			}),
+			boundShrinking(
+				async (testCase, note): Promise<void> => {
+					await runCase(testCase, note, { stepIndex: cases.stepIndex, offset: cases.seedOffset });
+				},
+				props.maximumShrinkReplays === undefined
+					? {}
+					: { maximumReplays: props.maximumShrinkReplays },
+			),
 			fuzzSettingsExact(cases.cases, cases.seedOffset),
 		);
 	};
@@ -290,6 +302,13 @@ export async function runRequestGroup(props: {
 			cases: props.randomCasesOnly,
 			seedOffset: expectedPlanKeys.length,
 		});
+		return { executedCases: caseNumber };
+	}
+	if (props.scheduledVariant !== undefined) {
+		const stepIndex = expectedPlanKeys.indexOf(props.scheduledVariant);
+		if (stepIndex < 0)
+			throw new Error(`The scheduled variant ${props.scheduledVariant} is not planned`);
+		await runCases({ stepIndex, cases: 1, seedOffset: stepIndex });
 		return { executedCases: caseNumber };
 	}
 	// The first case also reads the plan from the real context; it is the first variant family.
