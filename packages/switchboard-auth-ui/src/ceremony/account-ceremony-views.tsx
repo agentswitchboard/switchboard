@@ -6,7 +6,7 @@ import {
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Button, buttonVariants } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
-import { ShieldCheckIcon } from 'lucide-react';
+import { RefreshCwIcon, ShieldCheckIcon } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 
 export interface OwnerReadyDestination {
@@ -92,7 +92,8 @@ export function FleetSetupRetryView(props: FleetSetupRetryViewProps): ReactEleme
 							disabled={props.retrying === true}
 							onClick={props.onRetry}
 						>
-							Try again
+							<RefreshCwIcon className="size-4" aria-hidden="true" />
+							<span>Try again</span>
 						</Button>
 					</div>
 				) : null}

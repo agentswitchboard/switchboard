@@ -1,4 +1,5 @@
 import { epochMillisecondsSchema, signInSchema } from '@agent-collaboration/sign-in-core';
+import { formatShortId } from '@agent-collaboration/switchboard-auth-ui';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -114,7 +115,7 @@ describe.runIf(jointSelected)('organization admin page against real central', ()
 			if (researchWorkspace === undefined)
 				throw new Error('Central recorded no research workspace');
 			expect(await page.workspaceLines()).toEqual([
-				`research (active)${researchWorkspace.workspaceId}`,
+				`research (active)${formatShortId(researchWorkspace.workspaceId)}`,
 			]);
 			// The browser's own path: a same-origin POST to the web mint, then central's /ws/web with
 			// the two subprotocol entries and the issuer's Origin, through nothing of sign-in's.

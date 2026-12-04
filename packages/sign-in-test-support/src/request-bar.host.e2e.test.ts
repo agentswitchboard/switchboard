@@ -376,6 +376,7 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				expect(await desktopProof.page.getByLabel('Workspace name').inputValue()).toBe(
 					'alpha-local',
 				);
+				expect(await desktopProof.page.getByText('Composed', { exact: true }).count()).toBe(0);
 				expect(upstream.calls).toHaveLength(0);
 				await maybeCaptureScreenshot(desktopProof, 'desktop-tier0.png');
 				await desktopProof.page.getByRole('button', { name: 'Discard', exact: true }).click();
@@ -385,6 +386,7 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				await requestInput.press('Enter');
 				await desktopProof.page.getByText('Organization summary', { exact: true }).waitFor();
 				await desktopProof.page.getByRole('button', { name: 'Inspect approvals' }).waitFor();
+				expect(await desktopProof.page.getByText('Composed', { exact: true }).count()).toBe(1);
 				expect(upstream.calls).toHaveLength(1);
 				expect(upstream.calls[0]?.headers.cookie).toBeUndefined();
 				expect(upstream.calls[0]?.headers.authorization).toBeUndefined();

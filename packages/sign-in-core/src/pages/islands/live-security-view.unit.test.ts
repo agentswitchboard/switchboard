@@ -343,7 +343,110 @@ it('prompts inline StepUpConfirmation and retries once when adding a passkey req
 	expect(document.getElementById('step-up')).toBeNull();
 });
 
-it('fails closed and clears Enabled TOTP state when a subsequent get-session recheck returns 503', async () => {
+it('omits Optional and Enabled while loading get-session, then renders Optional + Set up app when unenrolled', async () => {
+	const pendingSession = Promise.withResolvers<Response>();
+	const linkedPorts = defaultLinkedAccountsPorts({
+		fetch: async (input) => {
+			if (input === '/api/auth/list-accounts') {
+				return new Response(JSON.stringify([]), { status: 200 });
+			}
+			if (input === '/api/auth/get-session') {
+				return pendingSession.promise;
+			}
+			return new Response(JSON.stringify({}), { status: 200 });
+		},
+	});
+
+	await React.act(async () => {
+		root?.render(
+			React.createElement(LiveSecurityView, {
+				passkeyPorts: defaultPasskeyPorts(),
+				linkedAccountsPorts: linkedPorts,
+			}),
+		);
+	});
+
+	// While get-session is in flight, neither Optional nor Enabled nor Status unavailable flashes.
+	expect(document.body.textContent).not.toContain('Optional');
+	expect(document.body.textContent).not.toContain('Enabled');
+	expect(document.body.textContent).not.toContain('Status unavailable');
+	expect(buttonByText('Replace app')).toBeUndefined();
+	expect(buttonByText('Remove')).toBeUndefined();
+	expect(buttonByText('Set up app')).toBeUndefined();
+
+	await React.act(async () => {
+		pendingSession.resolve(
+			new Response(JSON.stringify({ user: { twoFactorEnabled: false } }), { status: 200 }),
+		);
+		await Promise.resolve();
+	});
+
+	await vi.waitFor(() => {
+		expect(document.body.textContent).toContain('Optional');
+	});
+	expect(document.body.textContent).not.toContain('Enabled');
+	expect(document.body.textContent).not.toContain('Status unavailable');
+	expect(buttonByText('Set up app')).toBeDefined();
+	expect(buttonByText('Replace app')).toBeUndefined();
+	expect(buttonByText('Remove')).toBeUndefined();
+});
+
+it.each([
+	{
+		name: 'HTTP 503 response',
+		respond: async (): Promise<Response> =>
+			new Response(JSON.stringify({ error: 'unavailable' }), { status: 503 }),
+	},
+	{
+		name: 'rejected network fetch',
+		respond: async (): Promise<Response> => {
+			throw new Error('network down');
+		},
+	},
+	{
+		name: 'malformed/missing twoFactorEnabled payload',
+		respond: async (): Promise<Response> =>
+			new Response(JSON.stringify({ user: {} }), { status: 200 }),
+	},
+])(
+	'renders Status unavailable fail-closed (never Enabled or Optional) when get-session has $name',
+	async ({ respond }) => {
+		const linkedPorts = defaultLinkedAccountsPorts({
+			fetch: async (input) => {
+				if (input === '/api/auth/list-accounts') {
+					return new Response(JSON.stringify([]), { status: 200 });
+				}
+				if (input === '/api/auth/get-session') {
+					return respond();
+				}
+				return new Response(JSON.stringify({}), { status: 200 });
+			},
+		});
+
+		await React.act(async () => {
+			root?.render(
+				React.createElement(LiveSecurityView, {
+					passkeyPorts: defaultPasskeyPorts(),
+					linkedAccountsPorts: linkedPorts,
+				}),
+			);
+		});
+
+		await vi.waitFor(() => {
+			expect(document.body.textContent).toContain('Status unavailable');
+		});
+		expect(document.body.textContent).toContain(
+			'Authenticator status is temporarily unavailable. Refresh to try again.',
+		);
+		expect(document.body.textContent).not.toContain('Enabled');
+		expect(document.body.textContent).not.toContain('Optional');
+		expect(buttonByText('Replace app')).toBeUndefined();
+		expect(buttonByText('Remove')).toBeUndefined();
+		expect(buttonByText('Set up app')).toBeUndefined();
+	},
+);
+
+it('fails closed to Status unavailable (removing Enabled, Replace app, Remove, and not flashing Optional) when a subsequent get-session recheck returns 503', async () => {
 	const initialPorts = defaultLinkedAccountsPorts({
 		fetch: async (input) => {
 			if (input === '/api/auth/list-accounts') {
@@ -393,12 +496,16 @@ it('fails closed and clears Enabled TOTP state when a subsequent get-session rec
 	});
 
 	await vi.waitFor(() => {
-		expect(buttonByText('Replace app')).toBeUndefined();
-		expect(buttonByText('Remove')).toBeUndefined();
+		expect(document.body.textContent).toContain('Status unavailable');
 	});
+	expect(document.body.textContent).toContain(
+		'Authenticator status is temporarily unavailable. Refresh to try again.',
+	);
+	expect(buttonByText('Replace app')).toBeUndefined();
+	expect(buttonByText('Remove')).toBeUndefined();
+	expect(buttonByText('Set up app')).toBeUndefined();
 	expect(document.body.textContent).not.toContain('Enabled');
-	expect(document.body.textContent).toContain('Optional');
-	expect(buttonByText('Set up app')).toBeDefined();
+	expect(document.body.textContent).not.toContain('Optional');
 });
 
 it('requires AlertDialog confirmation before regenerating recovery codes: Cancel makes 0 requests, Regenerate proceeds', async () => {

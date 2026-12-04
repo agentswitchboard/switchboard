@@ -103,8 +103,31 @@ it('lists each change record with its origin, and lists all workspaces with thei
 		{ text: `${machineId} · alpha (active)`, title: `${machineId} ${firstWorkspaceId} (active)` },
 	]);
 	expect(listed('workspaces')).toEqual([
-		`alpha (active)${firstWorkspaceId}`,
-		`legacy-before-100-records (active)${olderWorkspaceId}`,
+		'alpha (active)…000000b1',
+		'legacy-before-100-records (active)…000000b2',
+	]);
+	const workspaceRowIds = Array.from(
+		document.querySelectorAll('#workspaces tr[data-workspace-row]'),
+		(row) => ({
+			rowAttr: row.getAttribute('data-workspace-row') ?? '',
+			codeTitle: row.querySelectorAll('td')[2]?.querySelector('code')?.getAttribute('title') ?? '',
+		}),
+	);
+	expect(workspaceRowIds).toEqual([
+		{ rowAttr: firstWorkspaceId, codeTitle: firstWorkspaceId },
+		{ rowAttr: olderWorkspaceId, codeTitle: olderWorkspaceId },
+	]);
+	const changeRecordIds = Array.from(
+		document.querySelectorAll('#change-records tr[data-change-record-row]'),
+		(row) => {
+			const code = row.querySelectorAll('td')[4]?.querySelector('code');
+			return { text: code?.textContent ?? '', title: code?.getAttribute('title') ?? '' };
+		},
+	);
+	expect(changeRecordIds).toEqual([
+		{ text: '…000000d1', title: '019a3dce-2000-7000-8000-0000000000d1' },
+		{ text: '…000000d2', title: '019a3dce-2000-7000-8000-0000000000d2' },
+		{ text: '…000000d3', title: '019a3dce-2000-7000-8000-0000000000d3' },
 	]);
 	expect(central.sent.map((sent) => [sent.link, sent.call])).toEqual([
 		[1, 'readOrganizationChangeRecords'],
@@ -626,9 +649,10 @@ it.each([
 	expect(copy.querySelector('svg')?.classList.contains('lucide-check')).toBe(marked);
 });
 
-it('resolves audit Actor column via real loadViewerPersonId (/api/auth/get-session) to You or truncated mono ID and fails soft on 503/rejection', async () => {
+it('resolves audit Actor column via real loadViewerPersonId (/api/auth/get-session) to You or distinct suffix-truncated mono IDs and fails soft on 503/rejection', async () => {
 	const ownerPersonId = '019a3dce-2000-7000-8000-000000000001';
-	const otherPersonId = '019a3dce-2000-7000-8000-000000000099';
+	const otherPersonIdA = '019a3dce-2000-7000-8000-000000000099';
+	const otherPersonIdB = '019a3dce-2000-7000-8000-0000000000ab';
 	const base = { requestId: 'request-actor', createdAtMillis, targetId: organizationId };
 	const records = [
 		{
@@ -641,7 +665,13 @@ it('resolves audit Actor column via real loadViewerPersonId (/api/auth/get-sessi
 			...base,
 			kind: 'machineRevoked',
 			id: '019a3dce-2000-7000-8000-0000000000e2',
-			origin: { kind: 'person', personId: otherPersonId, permissionChecked: 'machine:revoke' },
+			origin: { kind: 'person', personId: otherPersonIdA, permissionChecked: 'machine:revoke' },
+		},
+		{
+			...base,
+			kind: 'machineRevoked',
+			id: '019a3dce-2000-7000-8000-0000000000e3',
+			origin: { kind: 'person', personId: otherPersonIdB, permissionChecked: 'machine:revoke' },
 		},
 	];
 	const requestedUrls: string[] = [];
@@ -688,8 +718,10 @@ it('resolves audit Actor column via real loadViewerPersonId (/api/auth/get-sessi
 	);
 	expect(actors).toEqual([
 		{ text: 'You', title: `Person ${ownerPersonId} · workspace:create`, isMono: false },
-		{ text: '019a3dce…', title: `Person ${otherPersonId} · machine:revoke`, isMono: true },
+		{ text: '…00000099', title: `Person ${otherPersonIdA} · machine:revoke`, isMono: true },
+		{ text: '…000000ab', title: `Person ${otherPersonIdB} · machine:revoke`, isMono: true },
 	]);
+	expect(actors[1]?.text).not.toBe(actors[2]?.text);
 
 	// Fail-soft checks: HTTP 503 and rejected fetch both resolve to undefined without throwing.
 	const unavailable = await loadViewerPersonId(

@@ -1,3 +1,4 @@
+export { formatShortId } from './format-short-id';
 export {
 	PeoplePanel,
 	type MemberRemovalState,
@@ -16,6 +17,7 @@ export {
 	type LinkedAccountsSectionProps,
 	type PasskeyListItem,
 	type SecurityPanelProps,
+	type TotpStatus,
 } from './security-panel';
 export {
 	WorkspacesPanel,

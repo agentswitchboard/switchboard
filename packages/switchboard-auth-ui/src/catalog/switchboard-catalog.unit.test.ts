@@ -167,6 +167,9 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, max-1 draft, and adve
 		expect(onOpenDestination).toHaveBeenCalledWith('security');
 		expect(screen.getByText('Registered passkeys')).toBeTruthy();
 		expect(screen.getByText('YubiKey 5C Primary')).toBeTruthy();
+		// Tier-0 local hit shows the clear button, NOT the Tier-1 "Composed" badge.
+		expect(screen.queryByText('Composed')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Clear filter' })).toBeTruthy();
 	});
 
 	it('streams Tier-1 Clarify choices, triggers retryable failure alert on malformed patch, and keeps local fast-search usable', async () => {
@@ -222,17 +225,19 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, max-1 draft, and adve
 			expect(screen.getByText('Switchboard could not compose that request')).toBeTruthy();
 		});
 
-		// Retry button replays the last prompt and renders 2 clickable Clarify choices.
+		// Retry button replays the last prompt and renders 2 clickable Clarify choices with Composed badge.
 		fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		await waitFor(() => {
 			expect(screen.getByRole('button', { name: 'Show staging approvals' })).toBeTruthy();
 			expect(screen.getByRole('button', { name: 'Create a staging workspace' })).toBeTruthy();
 		});
+		expect(screen.getByText('Composed')).toBeTruthy();
 		expect(onComposeStream).toHaveBeenCalledTimes(2);
 
-		// Local quick chip remains usable at all times.
+		// Local quick chip remains usable at all times and omits the Tier-1 Composed badge.
 		fireEvent.click(screen.getByRole('button', { name: 'Approvals' }));
 		expect(screen.getByText('Approve mac-studio-01 login')).toBeTruthy();
+		expect(screen.queryByText('Composed')).toBeNull();
 	});
 
 	it('blocks an overlapping second Propose draft while preserving the first draft until discarded (R9)', async () => {
@@ -754,12 +759,14 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, max-1 draft, and adve
 		});
 	});
 
-	it('resolves ApprovalSummaryList workspaceId to known workspace name and truncates unknown long IDs', async () => {
-		const unknownWorkspaceId = '019a3dce-2000-7000-8000-000000000099';
+	it('resolves ApprovalSummaryList workspaceId to known workspace name and suffix-truncates unknown UUIDv7 IDs distinctly', async () => {
+		const unknownWorkspaceIdA = '019a3dce-2000-7000-8000-000000000099';
+		const unknownWorkspaceIdB = '019a3dce-2000-7000-8000-0000000000ab';
+		const workspaceIds = ['ws-1', unknownWorkspaceIdA, unknownWorkspaceIdB] as const;
 		let callCount = 0;
 		const onComposeStream = vi.fn(async () => {
+			const workspaceId = workspaceIds[callCount] ?? unknownWorkspaceIdB;
 			callCount += 1;
-			const workspaceId = callCount === 1 ? 'ws-1' : unknownWorkspaceId;
 			return linesToStream([
 				JSON.stringify({ op: 'add', path: '/root', value: 'stack' }),
 				JSON.stringify({
@@ -802,12 +809,27 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, max-1 draft, and adve
 		});
 		expect(screen.queryByText(/workspace ws-1/u)).toBeNull();
 
-		fireEvent.change(input, { target: { value: 'show machine logins in unknown workspace' } });
+		fireEvent.change(input, { target: { value: 'show machine logins in unknown workspace A' } });
 		fireEvent.keyDown(input, { key: 'Enter' });
 
 		await waitFor(() => {
-			expect(screen.getByText(/workspace 019a3dce…/u)).toBeTruthy();
+			expect(screen.getByText(/workspace …00000099/u)).toBeTruthy();
 		});
-		expect(screen.queryByText(new RegExp(unknownWorkspaceId, 'u'))).toBeNull();
+		expect(screen.getByText(/workspace …00000099/u).getAttribute('title')).toBe(
+			unknownWorkspaceIdA,
+		);
+		expect(screen.queryByText(new RegExp(unknownWorkspaceIdA, 'u'))).toBeNull();
+
+		fireEvent.change(input, { target: { value: 'show machine logins in unknown workspace B' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+
+		await waitFor(() => {
+			expect(screen.getByText(/workspace …000000ab/u)).toBeTruthy();
+		});
+		expect(screen.getByText(/workspace …000000ab/u).getAttribute('title')).toBe(
+			unknownWorkspaceIdB,
+		);
+		expect(screen.queryByText(/workspace …00000099/u)).toBeNull();
+		expect(screen.queryByText(new RegExp(unknownWorkspaceIdB, 'u'))).toBeNull();
 	});
 });

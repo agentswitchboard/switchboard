@@ -8,7 +8,7 @@ import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import { cn } from 'cn';
-import { AlertCircleIcon, Building2Icon } from 'lucide-react';
+import { AlertCircleIcon, Building2Icon, PlusIcon, ShieldCheckIcon } from 'lucide-react';
 import { useState, type ReactElement, type ReactNode } from 'react';
 
 import { SetupSteps, type SetupStepItem } from './setup-steps';
@@ -152,7 +152,11 @@ export function CreateOrganizationView(props: CreateOrganizationViewProps): Reac
 							size={isPhone ? 'xl' : 'lg'}
 							disabled={props.pending === true || cleanName.length === 0}
 						>
-							{props.pending === true ? <Spinner /> : null}
+							{props.pending === true ? (
+								<Spinner />
+							) : (
+								<PlusIcon className="size-4" aria-hidden="true" />
+							)}
 							<span>{props.pending === true ? 'Creating…' : 'Create organization'}</span>
 						</Button>
 						{props.showConfirmAgain === true && props.onConfirmAgain !== undefined ? (
@@ -163,7 +167,8 @@ export function CreateOrganizationView(props: CreateOrganizationViewProps): Reac
 								size={isPhone ? 'xl' : 'lg'}
 								onClick={props.onConfirmAgain}
 							>
-								Confirm again
+								<ShieldCheckIcon className="size-4" aria-hidden="true" />
+								<span>Confirm again</span>
 							</Button>
 						) : null}
 					</div>

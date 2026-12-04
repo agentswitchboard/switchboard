@@ -8,12 +8,15 @@ import {
 	DropdownMenuTrigger,
 } from '@agent-collaboration/switchboard-ui/ui/dropdown-menu';
 import {
+	CheckIcon,
 	ChevronDownIcon,
 	ClockIcon,
 	FolderIcon,
 	HashIcon,
+	OctagonXIcon,
 	ShieldAlertIcon,
 	TerminalIcon,
+	XIcon,
 	ZapIcon,
 } from 'lucide-react';
 import type { ReactElement } from 'react';
@@ -194,6 +197,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 									handleSelect(abortOption.id, abortOption.effect);
 								}}
 							>
+								<OctagonXIcon className="size-3.5" aria-hidden="true" />
 								<span>
 									{request.chosenOptionId === abortOption.id
 										? `✓ ${abortOption.label}`
@@ -215,6 +219,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 									handleSelect(declineOption.id, declineOption.effect);
 								}}
 							>
+								<XIcon className="size-3.5" aria-hidden="true" />
 								<span>
 									{request.chosenOptionId === declineOption.id
 										? `✓ ${declineOption.label}`
@@ -255,11 +260,8 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 									}}
 									className="inline-flex cursor-pointer items-center gap-1.5 px-3 text-xs font-semibold text-positive transition-colors outline-none hover:bg-positive/20 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45"
 								>
-									<span>
-										{request.chosenOptionId === primaryAllow.id
-											? `✓ ${primaryAllow.label}`
-											: primaryAllow.label}
-									</span>
+									<CheckIcon className="size-3.5" aria-hidden="true" />
+									<span>{primaryAllow.label}</span>
 									<OptionLifetimeWarningBadge lasts={primaryAllow.lasts} />
 								</button>
 								{extraAllows.length > 0 ? (
@@ -418,7 +420,8 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 								handleDecide('abort');
 							}}
 						>
-							Abort
+							<OctagonXIcon className="size-3.5" aria-hidden="true" />
+							<span>Abort</span>
 						</Button>
 						<Button
 							type="button"
@@ -429,7 +432,8 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 								handleDecide('decline');
 							}}
 						>
-							Decline
+							<XIcon className="size-3.5" aria-hidden="true" />
+							<span>Decline</span>
 						</Button>
 						<Button
 							type="button"
@@ -440,7 +444,8 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 								handleDecide('allow');
 							}}
 						>
-							Allow
+							<CheckIcon className="size-3.5" aria-hidden="true" />
+							<span>Allow</span>
 						</Button>
 					</div>
 				</div>

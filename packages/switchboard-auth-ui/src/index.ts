@@ -1,4 +1,5 @@
 export {
+	formatShortId,
 	LinkedAccountsSection,
 	PeoplePanel,
 	SecurityPanel,
@@ -17,6 +18,7 @@ export {
 	type PersonInvitationRow,
 	type PersonMemberRow,
 	type SecurityPanelProps,
+	type TotpStatus,
 	type WorkspaceListItem,
 	type WorkspacesPanelProps,
 } from './admin/index';

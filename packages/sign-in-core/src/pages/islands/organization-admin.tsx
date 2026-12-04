@@ -1,5 +1,9 @@
 /** @jsxImportSource react */
-import { WorkspacesPanel, type AuditChangeRow } from '@agent-collaboration/switchboard-auth-ui';
+import {
+	formatShortId,
+	WorkspacesPanel,
+	type AuditChangeRow,
+} from '@agent-collaboration/switchboard-auth-ui';
 import * as React from 'react';
 import { z } from 'zod';
 
@@ -68,7 +72,7 @@ function resolveAuditActor(
 		return { actor: 'You', actorResolved: true };
 	}
 	return {
-		actor: origin.personId.length > 10 ? `${origin.personId.slice(0, 8)}…` : origin.personId,
+		actor: formatShortId(origin.personId),
 		actorResolved: false,
 	};
 }

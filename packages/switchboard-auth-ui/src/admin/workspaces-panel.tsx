@@ -32,8 +32,17 @@ import {
 	TableRow,
 } from '@agent-collaboration/switchboard-ui/ui/table';
 import { Textarea } from '@agent-collaboration/switchboard-ui/ui/textarea';
-import { AlertCircleIcon, CheckIcon, CopyIcon, PlusIcon, ShieldAlertIcon } from 'lucide-react';
+import {
+	AlertCircleIcon,
+	CheckIcon,
+	CopyIcon,
+	PlusIcon,
+	ShieldAlertIcon,
+	ShieldOffIcon,
+} from 'lucide-react';
 import { useState, type ReactElement, type ReactNode } from 'react';
+
+import { formatShortId } from './format-short-id';
 
 export interface WorkspaceListItem {
 	readonly id: string;
@@ -105,55 +114,25 @@ export interface WorkspacesPanelProps {
 	readonly onCopyWorkspaceId?: (workspaceId: string) => void;
 }
 
-function WorkspaceLoadingRows(): ReactElement {
-	return (
-		<>
-			{[0, 1].map((row) => (
-				<TableRow
-					key={row}
-					{...(row === 0 ? { 'aria-busy': true, 'aria-label': 'Loading workspaces' } : {})}
-				>
-					<TableCell>
-						<Skeleton size="sm" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="md" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="sm" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="badge" />
-					</TableCell>
-				</TableRow>
-			))}
-		</>
-	);
-}
+const WORKSPACE_LOADING_CELLS = ['sm', 'md', 'sm', 'badge'] as const;
+const AUDIT_LOADING_CELLS = ['sm', 'sm', 'sm', 'md', 'sm'] as const;
 
-function AuditLoadingRows(): ReactElement {
+function TableLoadingRows(props: {
+	readonly label: string;
+	readonly cells: readonly ('sm' | 'md' | 'badge')[];
+}): ReactElement {
 	return (
 		<>
 			{[0, 1].map((row) => (
 				<TableRow
 					key={row}
-					{...(row === 0 ? { 'aria-busy': true, 'aria-label': 'Loading change records' } : {})}
+					{...(row === 0 ? { 'aria-busy': true, 'aria-label': props.label } : {})}
 				>
-					<TableCell>
-						<Skeleton size="sm" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="sm" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="sm" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="md" />
-					</TableCell>
-					<TableCell>
-						<Skeleton size="sm" />
-					</TableCell>
+					{props.cells.map((size, index) => (
+						<TableCell key={index}>
+							<Skeleton size={size} />
+						</TableCell>
+					))}
 				</TableRow>
 			))}
 		</>
@@ -268,7 +247,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 					</TableHeader>
 					<TableBody>
 						{props.loading === true ? (
-							<WorkspaceLoadingRows />
+							<TableLoadingRows label="Loading workspaces" cells={WORKSPACE_LOADING_CELLS} />
 						) : props.workspaces.length === 0 ? (
 							<TableRow>
 								<TableCell colSpan={4} tone="muted">
@@ -290,9 +269,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 											}}
 											className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
 										>
-											<code title={ws.id} className="max-w-28 truncate">
-												{ws.id}
-											</code>
+											<code title={ws.id}>{formatShortId(ws.id)}</code>
 											{copiedId === ws.id ? (
 												<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
 											) : (
@@ -377,7 +354,11 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 									variant="destructive"
 									disabled={props.machineRevoke.revoking === true}
 								>
-									{props.machineRevoke.revoking === true ? <Spinner /> : null}
+									{props.machineRevoke.revoking === true ? (
+										<Spinner />
+									) : (
+										<ShieldOffIcon className="size-4" aria-hidden="true" />
+									)}
 									<span>
 										{props.machineRevoke.revoking === true ? 'Revoking…' : 'Revoke machine'}
 									</span>
@@ -404,7 +385,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 					</TableHeader>
 					<TableBody>
 						{props.loading === true ? (
-							<AuditLoadingRows />
+							<TableLoadingRows label="Loading change records" cells={AUDIT_LOADING_CELLS} />
 						) : props.audit.length === 0 ? (
 							<TableRow>
 								<TableCell colSpan={5} tone="muted">
@@ -447,13 +428,12 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 										<button
 											type="button"
 											aria-label={`Copy change record ID ${row.id}`}
-											title={row.id}
 											onClick={(): void => {
 												handleCopy(row.id);
 											}}
 											className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
 										>
-											<code className="max-w-24 truncate">{row.id}</code>
+											<code title={row.id}>{formatShortId(row.id)}</code>
 											{copiedId === row.id ? (
 												<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
 											) : (
@@ -544,7 +524,11 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 									</div>
 									<div className="flex flex-1 flex-col">
 										<Button type="submit" disabled={props.creatingWorkspace === true}>
-											{props.creatingWorkspace === true ? <Spinner /> : null}
+											{props.creatingWorkspace === true ? (
+												<Spinner />
+											) : (
+												<PlusIcon className="size-4" aria-hidden="true" />
+											)}
 											<span>Create workspace</span>
 										</Button>
 									</div>
