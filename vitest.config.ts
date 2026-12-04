@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 import { defineConfig } from 'vitest/config';
 
+import { DurationBalancedSequencer } from './scripts/vitest/duration-balanced-sequencer.ts';
+
 const repositoryRoot = path.dirname(fileURLToPath(import.meta.url));
 
 function repoPath(relativePath: string): string {
@@ -112,6 +114,9 @@ export default defineConfig({
 		pool: 'forks',
 		fileParallelism: true,
 		maxWorkers: '75%',
+		sequence: {
+			sequencer: DurationBalancedSequencer,
+		},
 		exclude: ['**/node_modules/**'],
 		tags: [
 			{

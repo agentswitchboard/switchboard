@@ -41,6 +41,7 @@
 		"test:unit": "pnpm test:taxonomy && vitest run --config vitest.config.ts --project unit",
 		"test:integration": "vitest run --config vitest.config.ts --project integration",
 		"test:e2e:host": "vitest run --config vitest.config.ts --project e2e-host",
+		"test:e2e:durations": "tsx scripts/update-e2e-host-durations.ts",
 		"test:e2e": "tsx scripts/run-e2e-proof-lanes.ts",
 		"verify:sign-in": "tsx scripts/verify-auth/verify-auth.ts",
 		"verify:sign-in:deployed": "tsx scripts/verify-auth/deployed-smoke.ts",

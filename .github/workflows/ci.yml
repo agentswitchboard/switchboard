@@ -9,69 +9,81 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-push-{0}-{1}', github.ref, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validation:
     name: Validation
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
-      - parallel:
-          - name: Set up Node workspace
-            uses: ./.github/actions/setup-agent-vm
-            with:
-              build: 'false'
-
-          - name: Set up Python workspace
-            uses: ./.github/actions/setup-python-workspace
-
-      - name: Quality checks
-        run: pnpm check
-
-      - parallel:
-          - name: Unit tests
-            run: pnpm test:unit
-
-          - name: Integration tests
-            run: pnpm test:integration
-
-          - name: Host Python tests
-            run: pnpm python:test:host
-
-  e2e-host:
-    name: E2E (${{ matrix.lane }})
-    runs-on: ubuntu-latest
-    env:
-      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
-    strategy:
-      fail-fast: false
-      matrix:
-        lane:
-          - host
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Set up system packages
-        id: system-packages
+      - name: Set up Python workspace
+        id: setup-python
         background: true
-        uses: ./.github/actions/setup-system-packages
+        uses: ./.github/actions/setup-python-workspace
 
       - name: Set up Node workspace
         uses: ./.github/actions/setup-agent-vm
         with:
           build: 'false'
 
+      - wait: setup-python
+
+      - name: Host Python tests
+        id: python-tests
+        background: true
+        run: pnpm python:test:host
+
+      - name: Quality checks
+        run: pnpm check
+
+      - wait: python-tests
+
+      - name: Integration tests
+        id: integration-tests
+        background: true
+        run: pnpm test:integration
+
+      - name: Unit tests
+        run: pnpm test:unit
+
+      - wait-all:
+
+  e2e-host:
+    name: E2E (host ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
       - name: Restore Chromium
+        id: restore-chromium
+        background: true
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/ms-playwright
           key: ${{ runner.os }}-playwright-1.61.1-chromium-headless-shell
 
-      - wait: system-packages
+      - name: Set up Node workspace
+        uses: ./.github/actions/setup-agent-vm
+        with:
+          build: 'false'
+
+      - wait: restore-chromium
 
       - name: Install Chromium for Playwright
         id: chromium
@@ -81,23 +93,34 @@ jobs:
       - name: Build workspace
         run: pnpm build
 
-      - wait-all:
+      - wait: chromium
 
       - name: Record browser version
-        run: |
-          pnpm --filter ./packages/sign-in-test-support exec playwright --version
-          pnpm exec vitest run --project e2e-host packages/sign-in-test-support/src/native-browser-click.host.e2e.test.ts -t '^dispatches real native input to a stable selected control$' --maxWorkers=1
+        run: pnpm --filter ./packages/sign-in-test-support exec playwright --version
 
-      - name: Run E2E lane
+      - name: Run E2E shard
         env:
           AGENT_VM_E2E_SKIP_WORKSPACE_BUILD: '1'
-        run: pnpm run test:e2e:${{ matrix.lane }}
+        run: >-
+          pnpm exec vitest run --config vitest.config.ts --project e2e-host
+          --shard=${{ matrix.shard }}/3
+          --reporter=default --reporter=json
+          --outputFile.json=${{ runner.temp }}/e2e-host-shard-${{ matrix.shard }}.json
+
+      - name: Upload shard timing report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-host-timings-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-host-shard-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload browser failure summaries
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sign-in-browser-failures
+          name: sign-in-browser-failures-${{ matrix.shard }}
           path: ${{ runner.temp }}/switchboard-browser-failures/*.txt
           if-no-files-found: ignore
 
@@ -108,6 +131,7 @@ jobs:
       - validation
       - e2e-host
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require every CI lane to pass
         env:
