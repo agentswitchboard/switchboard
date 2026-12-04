@@ -796,6 +796,53 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 		expect(onRemovePasskey).toHaveBeenCalledWith(passkey);
 	});
 
+	it('renders aria-hidden SVG confirm icons on SecurityPanel Regenerate and WorkspacesPanel Revoke machine AlertDialogAction buttons', () => {
+		const onRegenerateRecoveryCodes = vi.fn();
+		render(
+			createElement(SecurityPanel, {
+				passkeys: [],
+				totpStatus: 'enrolled',
+				recoveryCodesRemaining: 6,
+				onAddPasskey: vi.fn(),
+				onRemovePasskey: vi.fn(),
+				onSetupTotp: vi.fn(),
+				onRegenerateRecoveryCodes,
+			}),
+		);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Regenerate codes' }));
+		const regenerateConfirm = screen.getByRole('button', { name: 'Regenerate' });
+		expect(regenerateConfirm.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+		fireEvent.click(regenerateConfirm);
+		expect(onRegenerateRecoveryCodes).toHaveBeenCalledOnce();
+		cleanup();
+
+		const onSubmitRevoke = vi.fn();
+		render(
+			createElement(WorkspacesPanel, {
+				workspaces: [],
+				audit: [],
+				onNewWorkspace: vi.fn(),
+				onCopyWorkspaceId: vi.fn(),
+				machineRevoke: {
+					requireConfirmation: true,
+					onSubmit: onSubmitRevoke,
+				},
+			}),
+		);
+
+		fireEvent.change(screen.getByLabelText('Enrollment ID'), {
+			target: { value: '019a3dce-2000-7000-8000-0000000000e1' },
+		});
+		fireEvent.click(screen.getByRole('button', { name: 'Revoke machine' }));
+
+		const dialog = screen.getByRole('alertdialog');
+		const revokeConfirm = within(dialog).getByRole('button', { name: 'Revoke machine' });
+		expect(revokeConfirm.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+		fireEvent.click(revokeConfirm);
+		expect(onSubmitRevoke).toHaveBeenCalledWith('019a3dce-2000-7000-8000-0000000000e1');
+	});
+
 	it('filters locally on every keystroke and composes local spec on Enter in SwitchboardRequestBar', () => {
 		const onQueryChange = vi.fn();
 		const onSpecChange = vi.fn();

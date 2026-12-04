@@ -4,7 +4,12 @@ import { defineConfig } from 'tsdown';
 
 const uiEntries = Object.fromEntries(
 	readdirSync(new URL('./src/ui/', import.meta.url))
-		.filter((fileName) => fileName.endsWith('.tsx'))
+		.filter(
+			(fileName) =>
+				fileName.endsWith('.tsx') &&
+				!fileName.endsWith('.test.tsx') &&
+				!fileName.endsWith('.spec.tsx'),
+		)
 		.map((fileName) => {
 			const primitiveName = fileName.slice(0, -'.tsx'.length);
 			return [`ui/${primitiveName}`, `src/ui/${fileName}`];
