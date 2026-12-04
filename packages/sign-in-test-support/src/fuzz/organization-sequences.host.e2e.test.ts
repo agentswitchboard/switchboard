@@ -1,6 +1,6 @@
 import * as hegel from '@hegeldev/hegel';
 import * as generators from '@hegeldev/hegel/generators';
-import { expect, it, vi } from 'vitest';
+import { afterAll, expect, it, vi } from 'vitest';
 
 import { boundShrinking, fuzzSeed, fuzzSettings } from '#sign-in-test-support/fuzz/fuzz-settings';
 import { assertOrganizationInvariants } from '#sign-in-test-support/fuzz/organization-invariants';
@@ -12,7 +12,7 @@ import {
 	type OrganizationProjection,
 } from '#sign-in-test-support/fuzz/organization-model';
 import {
-	createOrganizationSequenceHost,
+	createSharedOrganizationSequenceHost,
 	type OrganizationSequenceHost,
 } from '#sign-in-test-support/fuzz/organization-sequence-host';
 import { storageCaseOwnerEmail } from '#sign-in-test-support/storage-cases/storage-case-context';
@@ -213,32 +213,41 @@ async function initializeSequence(
 	return state;
 }
 
+const sharedHosts = {
+	'better-sqlite3': createSharedOrganizationSequenceHost({
+		leg: 'better-sqlite3',
+		setNativeTime: (milliseconds): void => {
+			vi.setSystemTime(milliseconds);
+		},
+	}),
+	'd1-workerd': createSharedOrganizationSequenceHost({
+		leg: 'd1-workerd',
+		setNativeTime: (milliseconds): void => {
+			vi.setSystemTime(milliseconds);
+		},
+	}),
+} as const;
+
+afterAll(async (): Promise<void> => {
+	await Promise.all(Object.values(sharedHosts).map(async (lease) => lease.close()));
+});
+
 for (const leg of ['better-sqlite3', 'd1-workerd'] as const) {
 	it(`S3 organization sequences preserve provider policy and stored invariants on ${leg}`, async (): Promise<void> => {
 		vi.useFakeTimers({ toFake: ['Date'] });
 		vi.setSystemTime(initialSignInTestTime);
-		let host: OrganizationSequenceHost | undefined;
 		try {
-			host = await createOrganizationSequenceHost({
-				leg,
-				setNativeTime: (milliseconds): void => {
-					vi.setSystemTime(milliseconds);
-				},
+			await sharedHosts[leg].withHost(async (currentHost): Promise<void> => {
+				await hegel.testAsync(
+					boundShrinking(async (testCase): Promise<void> => {
+						const state = await initializeSequence(testCase, currentHost);
+						await hegel.stateful.runAsync(testCase, machine, state, { stepCount: 50 });
+					}),
+					fuzzSettings(100),
+				);
 			});
-			const currentHost = host;
-			await hegel.testAsync(
-				boundShrinking(async (testCase): Promise<void> => {
-					const state = await initializeSequence(testCase, currentHost);
-					await hegel.stateful.runAsync(testCase, machine, state, { stepCount: 50 });
-				}),
-				fuzzSettings(100),
-			);
 		} finally {
-			try {
-				await host?.close();
-			} finally {
-				vi.useRealTimers();
-			}
+			vi.useRealTimers();
 		}
 	});
 }
@@ -401,25 +410,15 @@ for (const leg of ['better-sqlite3', 'd1-workerd'] as const) {
 		it(`S3 ${name} on ${leg}`, async (): Promise<void> => {
 			vi.useFakeTimers({ toFake: ['Date'] });
 			vi.setSystemTime(initialSignInTestTime);
-			let host: OrganizationSequenceHost | undefined;
 			try {
-				host = await createOrganizationSequenceHost({
-					leg,
-					setNativeTime: (milliseconds): void => {
-						vi.setSystemTime(milliseconds);
-					},
+				await sharedHosts[leg].withHost(async (currentHost): Promise<void> => {
+					await hegel.testAsync(async (testCase): Promise<void> => {
+						const state = await initializeSequence(testCase, currentHost);
+						await witness(state);
+					}, fuzzSettings(1));
 				});
-				const currentHost = host;
-				await hegel.testAsync(async (testCase): Promise<void> => {
-					const state = await initializeSequence(testCase, currentHost);
-					await witness(state);
-				}, fuzzSettings(1));
 			} finally {
-				try {
-					await host?.close();
-				} finally {
-					vi.useRealTimers();
-				}
+				vi.useRealTimers();
 			}
 		});
 	}

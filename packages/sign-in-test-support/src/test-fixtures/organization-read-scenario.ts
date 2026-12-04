@@ -16,6 +16,10 @@ import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
 import { organizationReadProbeHeader } from '#sign-in-test-support/test-fixtures/organization-read-proof';
 import {
+	buildSharedOrganizationReadScenarioLease,
+	type SharedOrganizationReadScenarioLease,
+} from '#sign-in-test-support/test-fixtures/organization-read-scenario-lease';
+import {
 	peoplePost,
 	signInConfirmedPeopleBrowser,
 } from '#sign-in-test-support/test-fixtures/people-browser-login';
@@ -78,6 +82,13 @@ export async function createOrganizationReadScenario(): Promise<OrganizationRead
 		await harness.close();
 		throw error;
 	}
+}
+
+export type { SharedOrganizationReadScenarioLease };
+
+/** Serial per-file reset-qualified lease for clean People read scenarios. */
+export function createSharedOrganizationReadScenarioLease(): SharedOrganizationReadScenarioLease {
+	return buildSharedOrganizationReadScenarioLease(createOrganizationReadScenario);
 }
 
 export async function inviteOrganizationReadPerson(props: {
@@ -394,7 +405,8 @@ export async function expectOrganizationReadRace(props: {
 	} finally {
 		await barrier('release');
 		await Promise.allSettled([pending]);
-		await setOrganizationReadClock(harness, controlledSignInClock.now());
+		if (revocation === 'expired')
+			await setOrganizationReadClock(harness, controlledSignInClock.now());
 	}
 }
 

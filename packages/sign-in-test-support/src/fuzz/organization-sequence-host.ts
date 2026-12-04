@@ -30,8 +30,40 @@ import {
 
 export interface OrganizationSequenceHost {
 	readonly reset: () => Promise<OrganizationProjection>;
+	readonly clear: () => Promise<void>;
 	readonly execute: (operation: OrganizationOperation) => Promise<OrganizationReceipt>;
 	readonly close: () => Promise<void>;
+}
+
+export interface SharedOrganizationSequenceHost {
+	/** Run one test sequentially on the leg's shared host, verifying empty baseline on release and discarding on failure. */
+	readonly withHost: <Result>(
+		work: (host: OrganizationSequenceHost) => Promise<Result>,
+	) => Promise<Result>;
+	readonly close: () => Promise<void>;
+}
+
+let cachedWorkerApplicationText: string | undefined;
+
+async function loadOrganizationSequenceWorkerBundle(repositoryRoot: string): Promise<string> {
+	if (cachedWorkerApplicationText !== undefined) return cachedWorkerApplicationText;
+	const bundled = await build({
+		absWorkingDir: repositoryRoot,
+		entryPoints: ['packages/sign-in-test-support/src/fuzz/organization-sequence-worker.ts'],
+		bundle: true,
+		write: false,
+		format: 'esm',
+		platform: 'neutral',
+		target: 'es2022',
+		conditions: ['workerd', 'worker', 'browser'],
+		mainFields: ['module', 'main'],
+		external: ['cloudflare:workers', 'node:*'],
+		logLevel: 'silent',
+	});
+	const application = bundled.outputFiles[0];
+	if (application === undefined) throw new Error('Organization sequence Worker bundle is empty');
+	cachedWorkerApplicationText = application.text;
+	return cachedWorkerApplicationText;
 }
 
 /** Extends the established dual-storage fixture with an isolated new command entry,
@@ -65,21 +97,7 @@ export async function createOrganizationSequenceHost(props: {
 		repositoryRoot,
 		runtimeDirectory: root,
 	});
-	const bundled = await build({
-		absWorkingDir: repositoryRoot,
-		entryPoints: ['packages/sign-in-test-support/src/fuzz/organization-sequence-worker.ts'],
-		bundle: true,
-		write: false,
-		format: 'esm',
-		platform: 'neutral',
-		target: 'es2022',
-		conditions: ['workerd', 'worker', 'browser'],
-		mainFields: ['module', 'main'],
-		external: ['cloudflare:workers', 'node:*'],
-		logLevel: 'silent',
-	});
-	const application = bundled.outputFiles[0];
-	if (application === undefined) throw new Error('Organization sequence Worker bundle is empty');
+	const applicationText = await loadOrganizationSequenceWorkerBundle(repositoryRoot);
 	const configuration = {
 		issuer: 'https://storage-sign-in.invalid',
 		mode: 'private',
@@ -128,7 +146,7 @@ export async function createOrganizationSequenceHost(props: {
 					manifest: clockedWorkerManifest({
 						kind: 'storage-proof',
 						startup: proofStartupModuleSource,
-						application: application.text,
+						application: applicationText,
 						clock,
 					}),
 					compatibilityDate: '2026-08-15',
@@ -148,6 +166,7 @@ export async function createOrganizationSequenceHost(props: {
 	async function send(
 		command:
 			| { readonly kind: 'reset' }
+			| { readonly kind: 'clear' }
 			| { readonly kind: 'execute'; readonly operation: OrganizationOperation },
 	): Promise<unknown> {
 		const response = await worker.fetch('https://organization-sequences.invalid/', {
@@ -167,8 +186,70 @@ export async function createOrganizationSequenceHost(props: {
 	return {
 		reset: async (): Promise<OrganizationProjection> =>
 			organizationProjectionSchema.parse(await send({ kind: 'reset' })),
+		clear: async (): Promise<void> => {
+			await send({ kind: 'clear' });
+		},
 		execute: async (operation: OrganizationOperation): Promise<OrganizationReceipt> =>
 			organizationReceiptSchema.parse(await send({ kind: 'execute', operation })),
 		close: (): Promise<void> => miniflare.dispose(),
+	};
+}
+
+/**
+ * Serial per-leg lease for `organization-sequences.host.e2e.test.ts`: boots one real
+ * `better-sqlite3` or `d1-workerd` storage host per leg across the campaign and witnesses,
+ * wipes and verifies an empty baseline + initial clock between tests, and discards on failure.
+ */
+export function createSharedOrganizationSequenceHost(props: {
+	readonly leg: StorageTestLeg;
+	readonly setNativeTime: (milliseconds: number) => void;
+}): SharedOrganizationSequenceHost {
+	let current: OrganizationSequenceHost | undefined;
+	let leased = false;
+
+	async function discard(): Promise<void> {
+		const previous = current;
+		current = undefined;
+		leased = false;
+		await previous?.close();
+	}
+
+	async function release(
+		activeHost: OrganizationSequenceHost,
+		outcome: 'passed' | 'failed',
+	): Promise<void> {
+		leased = false;
+		if (outcome === 'failed') {
+			await discard();
+			return;
+		}
+		try {
+			await activeHost.clear();
+		} catch (error) {
+			await discard();
+			throw error;
+		}
+	}
+
+	async function withHost<Result>(
+		work: (host: OrganizationSequenceHost) => Promise<Result>,
+	): Promise<Result> {
+		if (leased) throw new Error(`S3 shared host for ${props.leg} is already checked out`);
+		if (current === undefined) current = await createOrganizationSequenceHost(props);
+		const activeHost = current;
+		leased = true;
+		let outcome: 'passed' | 'failed' = 'failed';
+		try {
+			const result = await work(activeHost);
+			outcome = 'passed';
+			return result;
+		} finally {
+			await release(activeHost, outcome);
+		}
+	}
+
+	return {
+		withHost,
+		close: discard,
 	};
 }
