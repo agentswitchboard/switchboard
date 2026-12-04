@@ -62,7 +62,15 @@ const classification = routeClassification.find(
 	(row) => family !== undefined && routeKey(row) === routeKey(family.route),
 );
 
-it('replays a failed host case from its printed evidence and fails the same named property', async () => {
+const callbackBoundaryVariant = 'json|callbackURL|boundary';
+const malformedVariant = 'malformed|-|valid';
+
+function throwUndefinedReason(): never {
+	const reason: unknown = undefined;
+	throw reason;
+}
+
+it('replays a failed scheduled host case, counts reproduced and undefined failures, and regains a healthy lane', async () => {
 	if (family === undefined || classification === undefined)
 		throw new Error('the social sign-in family is missing');
 	const group = {
@@ -72,15 +80,20 @@ it('replays a failed host case from its printed evidence and fails the same name
 	} as const;
 	const failedBodies: string[] = [];
 	const replayedBodies: string[] = [];
-	// 1. The failing run: the campaign group with the planted failure. Its error message is the print.
+	let failedHarness: unknown;
+	// 1. The failing run: target the failing scheduled variant directly at its original plan offset
+	//    with bounded driver shrinking so its error message carries the full scheduled print.
 	const printed = await lanes
-		.run('signed-out', async (harness) =>
-			runRequestGroup({
+		.run('signed-out', async (harness) => {
+			failedHarness = harness;
+			return runRequestGroup({
 				...group,
 				harness,
 				observeAnswer: plantServerError(failedBodies, 'callbackURL'),
-			}),
-		)
+				scheduledVariant: callbackBoundaryVariant,
+				maximumShrinkReplays: 1,
+			});
+		})
 		.then(
 			() => {
 				throw new Error('the planted failure did not fail the campaign group');
@@ -91,39 +104,81 @@ it('replays a failed host case from its printed evidence and fails the same name
 	// The print carries the whole identity: seed, offset, route, caller, variant and the draws.
 	const replay = parseFailureReplay(printed);
 	expect(replay.seed).toBeTypeOf('number');
-	// The coverage pass runs variant family n at seed offset n: the first boundary variant is not the first.
+	// The coverage pass runs variant family n at seed offset n: the callbackURL boundary is not the first.
 	expect(replay.offset).toBeGreaterThan(0);
 	expect(replay.route).toBe(routeKey(family.route));
 	expect(replay.caller).toBe('signed-out');
-	expect(replay.variant.endsWith('|callbackURL|boundary')).toBe(true);
+	expect(replay.variant).toBe(callbackBoundaryVariant);
 	expect(replay.mode).toBe('scheduled');
 	expect(replay.evidence.complete).toBe(true);
 	// One draw, the drawn length: the latest executed failure (the shrink is bounded, so not the minimum).
 	expect(replay.evidence.draws).toHaveLength(1);
 	expect(replay.evidence.draws[0]).toBeGreaterThan(plantedMinimumLength);
-	// 2. The replay, from that print alone, with the same stub: the same named property fails.
-	const replayed = await lanes
-		.run('signed-out', async (harness) =>
-			runRequestGroup({
-				...group,
-				harness,
-				observeAnswer: plantServerError(replayedBodies, 'callbackURL'),
-				replay,
-			}),
-		)
-		.then(
-			() => {
-				throw new Error('the replay of the printed failure did not fail');
-			},
-			(error: unknown) => (error instanceof Error ? error.message : String(error)),
-		);
+	// 2. The red replay, from that print alone through the group entry: the same named property fails
+	//    with exact body reconstruction, counted as executed once and without a zero-case error.
+	const receipt: ReplayReceipt = { executedCases: 0 };
+	const replayed = await runCampaignGroup({
+		lanes,
+		family,
+		caller: 'signed-out',
+		replay,
+		receipt,
+		observeAnswer: plantServerError(replayedBodies, 'callbackURL'),
+	}).then(
+		() => {
+			throw new Error('the replay of the printed failure did not fail');
+		},
+		(error: unknown) => (error instanceof Error ? error.message : String(error)),
+	);
 	expect(replayed).toContain(namedProperty);
+	expect(replayed).not.toMatch(/executed \d+ cases/u);
+	expect(receipt.executedCases).toBe(1);
+	expect(() => {
+		assertReplayExecutedExactlyOnce(replay, receipt);
+	}).not.toThrow();
 	// The replay sent exactly the request of the latest executed failure: the printed draws, not new ones.
 	expect(replayedBodies).toEqual([failedBodies.at(-1)]);
 	expect(failedBodies.at(-1)).toBeDefined();
-	// 3. Without the planted failure the same printed case passes: the failure was the plant's, and the
-	// replay really ran the printed case against the real host.
-	await lanes.run('signed-out', async (harness) => runRequestGroup({ ...group, harness, replay }));
+	// 3. A rejection that carries undefined is a failure of the case, not a passed replay.
+	const undefinedReceipt: ReplayReceipt = { executedCases: 0 };
+	const outcome = await runCampaignGroup({
+		lanes,
+		family,
+		caller: 'signed-out',
+		replay,
+		receipt: undefinedReceipt,
+		observeAnswer: (): ObservedRequestAnswer => throwUndefinedReason(),
+	}).then(
+		() => 'resolved',
+		(error: unknown) =>
+			error === undefined ? 'rejected with undefined' : 'rejected with an error',
+	);
+	expect(outcome).toBe('rejected with undefined');
+	expect(undefinedReceipt.executedCases).toBe(1);
+	// 4. Without the planted failure the same printed case passes on a fresh healthy lane: failed
+	//    runs discarded their host, the failure was the plant's, and replay really hit the host.
+	let greenHarness: unknown;
+	await expect(
+		lanes.run('signed-out', async (harness) => {
+			greenHarness = harness;
+			return runRequestGroup({ ...group, harness, replay });
+		}),
+	).resolves.toEqual({ executedCases: 1 });
+	expect(greenHarness).toBeDefined();
+	expect(greenHarness).not.toBe(failedHarness);
+	// 5. A replay whose group does not run executes nothing, and the count says so.
+	const idleReceipt: ReplayReceipt = { executedCases: 0 };
+	await runCampaignGroup({
+		lanes,
+		family,
+		caller: 'member',
+		replay,
+		receipt: idleReceipt,
+	});
+	expect(idleReceipt.executedCases).toBe(0);
+	expect(() => {
+		assertReplayExecutedExactlyOnce(replay, idleReceipt);
+	}).toThrow(/executed 0 cases, not exactly one/u);
 }, 600_000);
 
 /**
@@ -142,6 +197,8 @@ it('the host campaign fails a permitted caller that got a credential-free 200 fo
 				caller: 'signed-out',
 				classification,
 				harness,
+				scheduledVariant: malformedVariant,
+				maximumShrinkReplays: 1,
 				observeAnswer: (answer, request) => {
 					if (request.variant.encoding !== 'malformed') return answer;
 					seen.push(request.label);
@@ -185,6 +242,7 @@ it('replays a randomly selected string-boundary variant from its printed variant
 				harness,
 				observeAnswer: plantServerError(failedBodies),
 				randomCasesOnly: 60,
+				maximumShrinkReplays: 1,
 			}),
 		)
 		.then(
@@ -234,85 +292,4 @@ it('replays a randomly selected string-boundary variant from its printed variant
 			runRequestGroup({ ...group, harness, replay: { ...replay, variant: otherVariant } }),
 		),
 	).rejects.toThrow(/misaligned/u);
-}, 900_000);
-
-/**
- * The replay count through the group entry the host file uses. A replay that reproduces its failure
- * fails with that case's own deciding error, and the case still counts as executed (the count is not
- * the result's); a rejection carrying undefined is a failure, not a pass; a replay whose group never
- * runs is told apart by its zero count.
- */
-it('counts a reproduced failure as executed and reports its own error, and treats an undefined rejection as a failure', async () => {
-	if (family === undefined || classification === undefined)
-		throw new Error('the social sign-in family is missing');
-	const printed = await lanes
-		.run('signed-out', async (harness) =>
-			runRequestGroup({
-				family,
-				caller: 'signed-out',
-				classification,
-				harness,
-				observeAnswer: plantServerError([], 'callbackURL'),
-			}),
-		)
-		.then(
-			() => {
-				throw new Error('the planted failure did not fail the campaign group');
-			},
-			(error: unknown) => (error instanceof Error ? error.message : String(error)),
-		);
-	const replay = parseFailureReplay(printed);
-	// 1. The reproduced failure, through the group entry: the case's property, no zero-case error.
-	const receipt: ReplayReceipt = { executedCases: 0 };
-	const reproduced = await runCampaignGroup({
-		lanes,
-		family,
-		caller: 'signed-out',
-		replay,
-		receipt,
-		observeAnswer: plantServerError([], 'callbackURL'),
-	}).then(
-		() => {
-			throw new Error('the reproduced failure did not fail the group');
-		},
-		(error: unknown) => (error instanceof Error ? error.message : String(error)),
-	);
-	expect(reproduced).toContain(namedProperty);
-	expect(reproduced).not.toMatch(/executed \d+ cases/u);
-	expect(receipt.executedCases).toBe(1);
-	expect(() => {
-		assertReplayExecutedExactlyOnce(replay, receipt);
-	}).not.toThrow();
-	// 2. A rejection that carries undefined is a failure of the case, not a passed replay.
-	const undefinedReceipt: ReplayReceipt = { executedCases: 0 };
-	const outcome = await runCampaignGroup({
-		lanes,
-		family,
-		caller: 'signed-out',
-		replay,
-		receipt: undefinedReceipt,
-		observeAnswer: () => {
-			// eslint-disable-next-line no-throw-literal
-			throw undefined;
-		},
-	}).then(
-		() => 'resolved',
-		(error: unknown) =>
-			error === undefined ? 'rejected with undefined' : 'rejected with an error',
-	);
-	expect(outcome).toBe('rejected with undefined');
-	expect(undefinedReceipt.executedCases).toBe(1);
-	// 3. A replay whose group does not run executes nothing, and the count says so.
-	const idleReceipt: ReplayReceipt = { executedCases: 0 };
-	await runCampaignGroup({
-		lanes,
-		family,
-		caller: 'member',
-		replay,
-		receipt: idleReceipt,
-	});
-	expect(idleReceipt.executedCases).toBe(0);
-	expect(() => {
-		assertReplayExecutedExactlyOnce(replay, idleReceipt);
-	}).toThrow(/executed 0 cases, not exactly one/u);
 }, 900_000);

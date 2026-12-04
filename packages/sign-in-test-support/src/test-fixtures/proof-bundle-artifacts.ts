@@ -4,9 +4,15 @@ import path from 'node:path';
 
 import { requestLimitObservationSchema } from '@agent-collaboration/sign-in-core';
 import { requirePrivateRuntimePath } from '@agent-collaboration/sign-in-owner-cli';
-import { build, type Plugin } from 'esbuild';
+import { build, version as esbuildVersion, type Plugin } from 'esbuild';
 import { z } from 'zod';
 
+import {
+	createProofBundleCache,
+	type CompiledProofBundle,
+	type ProofBundleCacheRequest,
+	type ProofBundleFileHashes,
+} from '#sign-in-test-support/test-fixtures/proof-bundle-cache';
 import { proofStartupModuleSource } from '#sign-in-test-support/test-fixtures/worker-module-manifest';
 
 const proofEntries = {
@@ -165,6 +171,52 @@ const frozenProductionHosts: Plugin = {
 	},
 };
 
+const workerBuildSignature = proofDigest(
+	JSON.stringify({
+		esbuildVersion,
+		format: 'esm',
+		platform: 'neutral',
+		target: 'es2022',
+		conditions: ['workerd', 'worker', 'browser'],
+		mainFields: ['module', 'main'],
+		external: ['cloudflare:workers', 'node:*'],
+		frozenProductionHostAliases: [
+			'./controlled-date.mjs',
+			'./native-signature-observer.mjs',
+			'./production-auth.mjs',
+			'./production-gateway.mjs',
+		],
+	}),
+);
+
+async function compileWorkerBundle(request: ProofBundleCacheRequest): Promise<CompiledProofBundle> {
+	const result = await build({
+		absWorkingDir: request.root,
+		entryPoints: [request.entry],
+		bundle: true,
+		write: false,
+		metafile: true,
+		format: 'esm',
+		platform: 'neutral',
+		target: 'es2022',
+		conditions: ['workerd', 'worker', 'browser'],
+		mainFields: ['module', 'main'],
+		external: ['cloudflare:workers', 'node:*'],
+		logLevel: 'silent',
+		...(request.kind === 'production'
+			? { tsconfigRaw: { compilerOptions: {} } }
+			: { plugins: [frozenProductionHosts] }),
+	});
+	const output = result.outputFiles[0];
+	if (output === undefined) throw new Error('Worker bundle is empty');
+	return {
+		code: output.text,
+		inputPaths: Object.keys(result.metafile.inputs),
+	};
+}
+
+const proofBundleCache = createProofBundleCache({ compile: compileWorkerBundle });
+
 /** Production bytes come only from the workspace build; no test module, clock shim,
  * source-path alias or test plugin participates in this bundle. */
 export async function bundleProductionWorker(
@@ -180,43 +232,37 @@ async function bundleWorker(props: {
 	readonly root: string;
 	readonly entry: string;
 	readonly kind: 'production' | 'proof';
+	readonly fileHashes?: ProofBundleFileHashes | undefined;
 }): Promise<string> {
-	const result = await build({
-		absWorkingDir: props.root,
-		entryPoints: [props.entry],
-		bundle: true,
-		write: false,
-		format: 'esm',
-		platform: 'neutral',
-		target: 'es2022',
-		conditions: ['workerd', 'worker', 'browser'],
-		mainFields: ['module', 'main'],
-		external: ['cloudflare:workers', 'node:*'],
-		logLevel: 'silent',
-		...(props.kind === 'production'
-			? { tsconfigRaw: { compilerOptions: {} } }
-			: { plugins: [frozenProductionHosts] }),
-	});
-	const output = result.outputFiles[0];
-	if (output === undefined) throw new Error('Worker bundle is empty');
-	return output.text;
+	return proofBundleCache.getOrCompile(
+		{
+			root: props.root,
+			entry: props.entry,
+			kind: props.kind,
+			buildSignature: workerBuildSignature,
+		},
+		props.fileHashes === undefined ? undefined : { fileHashes: props.fileHashes },
+	);
 }
 async function buildProofModules(root: string): Promise<ProofWorkerModules> {
+	const fileHashes: ProofBundleFileHashes = new Map();
 	const [auth, gateway, productionAuth, productionGateway, signingObserver, clock] =
 		await Promise.all([
-			bundleWorker({ root, entry: proofEntries.auth, kind: 'proof' }),
-			bundleWorker({ root, entry: proofEntries.gateway, kind: 'proof' }),
-			bundleProductionWorker(root, 'auth'),
-			bundleProductionWorker(root, 'gateway'),
+			bundleWorker({ root, entry: proofEntries.auth, kind: 'proof', fileHashes }),
+			bundleWorker({ root, entry: proofEntries.gateway, kind: 'proof', fileHashes }),
+			bundleWorker({ root, entry: productionEntries.auth, kind: 'production', fileHashes }),
+			bundleWorker({ root, entry: productionEntries.gateway, kind: 'production', fileHashes }),
 			bundleWorker({
 				root,
 				entry: 'packages/sign-in-test-support/src/test-fixtures/native-signature-observer.ts',
 				kind: 'production',
+				fileHashes,
 			}),
 			bundleWorker({
 				root,
 				entry: 'packages/sign-in-test-support/src/test-fixtures/controlled-worker-date.ts',
 				kind: 'production',
+				fileHashes,
 			}),
 		]);
 	return {

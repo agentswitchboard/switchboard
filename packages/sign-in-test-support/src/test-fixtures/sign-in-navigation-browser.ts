@@ -38,16 +38,64 @@ export interface FreshNavigationBrowser {
 	/** Closes the harness once; later callers, including this fixture's cleanup, get the same outcome. */
 	readonly closeHarness: () => Promise<void>;
 }
-export interface NavigationBrowser extends FreshNavigationBrowser {
+export interface NavigationSession {
+	readonly harness: Awaited<ReturnType<typeof startLocalAuthHarness>>;
 	readonly organization: { readonly id: string; readonly name: string };
 	readonly ownerCookie: string;
 	readonly ownerId: string;
+	/** Closes the harness once; later callers, including this fixture's cleanup, get the same outcome. */
+	readonly closeHarness: () => Promise<void>;
 }
+export interface NavigationBrowser extends FreshNavigationBrowser, NavigationSession {}
 
 interface NavigationBrowserRun<TBrowser> {
 	readonly host: NavigationHost;
 	readonly signal: AbortSignal;
 	readonly exercise: (browser: TBrowser) => Promise<void>;
+}
+
+async function setupNavigationOwnerSession(
+	harness: Awaited<ReturnType<typeof startLocalAuthHarness>>,
+): Promise<{
+	readonly organization: { readonly id: string; readonly name: string };
+	readonly ownerCookie: string;
+	readonly ownerId: string;
+}> {
+	const ownerId = await signInConfirmedPeopleBrowser({ harness, email: navigationOwnerEmail });
+	const organizationId = await ensureLocalOwnerOrganization(harness);
+	expect((await peoplePost(harness, 'set-active', { organizationId })).status).toBe(200);
+	const organization = z
+		.object({ id: z.uuidv7(), name: z.string() })
+		.parse(
+			(
+				await harness.database
+					.select({ id: organizationTable.id, name: organizationTable.name })
+					.from(organizationTable)
+					.where(eq(organizationTable.id, organizationId))
+			)[0],
+		);
+	await harness.settleDeferredWork();
+	const ownerCookie = harness.cookie();
+	return { organization, ownerCookie, ownerId };
+}
+
+/** Real Node or Cloudflare auth harness with a confirmed owner session, without launching Chromium. */
+export async function withNavigationHost(props: {
+	readonly host: NavigationHost;
+	readonly exercise: (session: NavigationSession) => Promise<void>;
+}): Promise<void> {
+	const harness = await startLocalAuthHarness({
+		host: props.host,
+		turnstileSecret: 'published-test',
+		issuerHostname: 'localhost',
+	});
+	let closing: Promise<void> | undefined;
+	const closeHarness = (): Promise<void> => (closing ??= harness.close());
+	await withNativeBrowserCleanup(async (): Promise<void> => {
+		expect(harness.signInHost).toBe(props.host);
+		const ownerSession = await setupNavigationOwnerSession(harness);
+		await props.exercise({ harness, closeHarness, ...ownerSession });
+	}, closeHarness);
 }
 
 export async function withFreshNavigationBrowser(
@@ -92,27 +140,13 @@ export async function withNavigationBrowser(
 		signal: props.signal,
 		exercise: async (browser): Promise<void> => {
 			const { harness, proof } = browser;
-			const ownerId = await signInConfirmedPeopleBrowser({ harness, email: navigationOwnerEmail });
-			const organizationId = await ensureLocalOwnerOrganization(harness);
-			expect((await peoplePost(harness, 'set-active', { organizationId })).status).toBe(200);
-			const organization = z
-				.object({ id: z.uuidv7(), name: z.string() })
-				.parse(
-					(
-						await harness.database
-							.select({ id: organizationTable.id, name: organizationTable.name })
-							.from(organizationTable)
-							.where(eq(organizationTable.id, organizationId))
-					)[0],
-				);
-			await harness.settleDeferredWork();
-			const ownerCookie = harness.cookie();
+			const ownerSession = await setupNavigationOwnerSession(harness);
 			await installOrganizationBrowserCookie({
 				page: proof,
 				issuer: harness.issuer,
-				cookie: ownerCookie,
+				cookie: ownerSession.ownerCookie,
 			});
-			await props.exercise({ ...browser, organization, ownerCookie, ownerId });
+			await props.exercise({ ...browser, ...ownerSession });
 		},
 	});
 }
