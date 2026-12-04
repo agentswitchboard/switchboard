@@ -128,7 +128,8 @@ export function TrustedDestructiveConfirmDialog<TTarget extends TrustedDestructi
 							}
 						}}
 					>
-						{confirmActionLabel}
+						<AlertTriangleIcon aria-hidden="true" />
+						<span>{confirmActionLabel}</span>
 					</AlertDialogAction>
 				</AlertDialogFooter>
 			</AlertDialogContent>
