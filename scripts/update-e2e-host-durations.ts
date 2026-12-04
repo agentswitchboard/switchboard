@@ -1,5 +1,4 @@
-import type { Stats } from 'node:fs';
-import { lstat, readdir, readFile, readlink, realpath, stat, writeFile } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -35,7 +34,6 @@ export interface BuildDurationManifestOptions {
 export interface WriteDurationManifestOptions {
 	readonly inputs: readonly string[];
 	readonly outPath: string;
-	readonly defaultManifestPath?: string;
 	readonly rootPath?: string;
 	readonly expectedTestFiles?: readonly string[];
 }
@@ -44,46 +42,6 @@ export interface WriteDurationManifestResult {
 	readonly fileCount: number;
 	readonly reportCount: number;
 	readonly outPath: string;
-}
-
-async function followSymlinkChain(currentPath: string, visited: Set<string>): Promise<string> {
-	const resolved = path.resolve(currentPath);
-	if (visited.has(resolved)) {
-		throw new Error(`Symlink loop detected while resolving path: ${resolved}`);
-	}
-	visited.add(resolved);
-
-	let info: Stats;
-	try {
-		info = await lstat(resolved);
-	} catch {
-		return resolved;
-	}
-	if (!info.isSymbolicLink()) {
-		return resolved;
-	}
-
-	const linkTarget = await readlink(resolved);
-	const nextPath = path.resolve(path.dirname(resolved), linkTarget);
-	return await followSymlinkChain(nextPath, visited);
-}
-
-async function canonicalizeExistingAncestor(targetPath: string): Promise<string> {
-	const resolved = path.resolve(targetPath);
-	try {
-		return await realpath(resolved);
-	} catch {
-		const parent = path.dirname(resolved);
-		if (parent === resolved) {
-			return resolved;
-		}
-		return path.join(await canonicalizeExistingAncestor(parent), path.basename(resolved));
-	}
-}
-
-export async function resolveCanonicalPath(targetPath: string): Promise<string> {
-	const finalTarget = await followSymlinkChain(targetPath, new Set<string>());
-	return await canonicalizeExistingAncestor(finalTarget);
 }
 
 export function normalizeReportFilePath(filePath: string, rootPath: string): string {
@@ -289,26 +247,17 @@ export async function writeDurationManifest(
 	options: WriteDurationManifestOptions,
 ): Promise<WriteDurationManifestResult> {
 	const rootPath = options.rootPath ?? repositoryRoot;
-	const targetDefaultManifest =
-		options.defaultManifestPath ??
-		path.join(rootPath, 'scripts', 'vitest', 'e2e-host-file-durations.json');
 	const reportFiles = await collectReportFiles(options.inputs);
 	if (reportFiles.length === 0) {
 		throw new Error('No Vitest JSON report files found in the provided paths.');
 	}
 
-	const [canonicalOutputPath, canonicalDefaultPath] = await Promise.all([
-		resolveCanonicalPath(options.outPath),
-		resolveCanonicalPath(targetDefaultManifest),
-	]);
-	const expectedTestFiles =
-		canonicalOutputPath === canonicalDefaultPath
-			? (options.expectedTestFiles ?? (await discoverHostE2eTestFiles(rootPath)))
-			: options.expectedTestFiles;
+	// Unconditionally enforce full host E2E test coverage regardless of destination path or symlinks.
+	const expectedTestFiles = options.expectedTestFiles ?? (await discoverHostE2eTestFiles(rootPath));
 
 	const manifest = await buildDurationManifestFromReports(reportFiles, {
 		rootPath,
-		...(expectedTestFiles === undefined ? {} : { expectedTestFiles }),
+		expectedTestFiles,
 	});
 	const fileCount = Object.keys(manifest).length;
 	const serialized = `${JSON.stringify(manifest, null, '\t')}\n`;

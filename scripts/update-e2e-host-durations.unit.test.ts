@@ -17,7 +17,6 @@ import {
 	buildDurationManifestFromReports,
 	collectReportFiles,
 	normalizeReportFilePath,
-	resolveCanonicalPath,
 	writeDurationManifest,
 } from './update-e2e-host-durations.ts';
 
@@ -184,7 +183,7 @@ describe('update-e2e-host-durations', () => {
 		expect(collected).toEqual([await realpath(validReport)]);
 	});
 
-	it('rejects partial overwrite via existing and dangling --out symlinks to the default manifest without expectedTestFiles override', async () => {
+	it('enforces complete host E2E coverage unconditionally across direct, symlink, dangling symlink, and custom --out destinations', async () => {
 		// Arrange: temporary repository with 2 discoverable host E2E files and a 1-file passing report.
 		const tempRepo = await createTempDir();
 		const packagesSrcDir = path.join(tempRepo, 'packages', 'sign-in-test-support', 'src');
@@ -197,7 +196,9 @@ describe('update-e2e-host-durations', () => {
 		const defaultManifest = path.join(manifestDir, 'e2e-host-file-durations.json');
 		const existingOutSymlink = path.join(tempRepo, 'out-existing-link.json');
 		const danglingOutSymlink = path.join(tempRepo, 'out-dangling-link.json');
+		const customOutPath = path.join(tempRepo, 'custom-manifest.json');
 		const oneFileReport = path.join(tempRepo, 'shard-1.json');
+		const twoFileReport = path.join(tempRepo, 'all-shards.json');
 		const originalContent =
 			'{\n\t"packages/sign-in-test-support/src/original.host.e2e.test.ts": 99.9\n}\n';
 
@@ -216,40 +217,87 @@ describe('update-e2e-host-durations', () => {
 				]),
 				'utf8',
 			),
+			writeFile(
+				twoFileReport,
+				makeReportJson([
+					{
+						name: hostFileA,
+						startTime: 0,
+						endTime: 15000,
+					},
+					{
+						name: hostFileB,
+						startTime: 0,
+						endTime: 22500,
+					},
+				]),
+				'utf8',
+			),
 		]);
 		await symlink(defaultManifest, existingOutSymlink);
 
-		// Act / Assert (a): symlink pointing to existing default manifest rejects and preserves bytes.
-		expect(await resolveCanonicalPath(existingOutSymlink)).toBe(
-			await resolveCanonicalPath(defaultManifest),
-		);
+		const expectedPartialError =
+			/Refusing partial duration manifest overwrite: missing 1 of 2 host E2E test file\(s\): packages\/sign-in-test-support\/src\/b\.host\.e2e\.test\.ts/u;
+
+		// Act / Assert (a): existing default manifest (direct + symlink) rejects and preserves bytes.
+		await expect(
+			writeDurationManifest({
+				inputs: [oneFileReport],
+				outPath: defaultManifest,
+				rootPath: tempRepo,
+			}),
+		).rejects.toThrow(expectedPartialError);
 		await expect(
 			writeDurationManifest({
 				inputs: [oneFileReport],
 				outPath: existingOutSymlink,
 				rootPath: tempRepo,
 			}),
-		).rejects.toThrow(
-			/Refusing partial duration manifest overwrite: missing 1 of 2 host E2E test file\(s\): packages\/sign-in-test-support\/src\/b\.host\.e2e\.test\.ts/u,
-		);
+		).rejects.toThrow(expectedPartialError);
 		expect(await readFile(defaultManifest, 'utf8')).toBe(originalContent);
 
-		// Act / Assert (b): dangling symlink pointing to missing default manifest rejects and does not create it.
+		// Act / Assert (b): missing default manifest (direct, dangling symlink, custom --out) rejects and leaves target absent.
 		await rm(defaultManifest);
 		await symlink(defaultManifest, danglingOutSymlink);
-		expect(await resolveCanonicalPath(danglingOutSymlink)).toBe(
-			await resolveCanonicalPath(defaultManifest),
-		);
+		await expect(
+			writeDurationManifest({
+				inputs: [oneFileReport],
+				outPath: defaultManifest,
+				rootPath: tempRepo,
+			}),
+		).rejects.toThrow(expectedPartialError);
 		await expect(
 			writeDurationManifest({
 				inputs: [oneFileReport],
 				outPath: danglingOutSymlink,
 				rootPath: tempRepo,
 			}),
-		).rejects.toThrow(
-			/Refusing partial duration manifest overwrite: missing 1 of 2 host E2E test file\(s\): packages\/sign-in-test-support\/src\/b\.host\.e2e\.test\.ts/u,
-		);
+		).rejects.toThrow(expectedPartialError);
+		await expect(
+			writeDurationManifest({
+				inputs: [oneFileReport],
+				outPath: customOutPath,
+				rootPath: tempRepo,
+			}),
+		).rejects.toThrow(expectedPartialError);
 		await expect(access(defaultManifest)).rejects.toThrow();
+		await expect(access(customOutPath)).rejects.toThrow();
+
+		// Act / Assert (c): complete 2-file report writes cleanly to custom --out.
+		const result = await writeDurationManifest({
+			inputs: [twoFileReport],
+			outPath: customOutPath,
+			rootPath: tempRepo,
+		});
+		expect(result).toEqual({
+			fileCount: 2,
+			reportCount: 1,
+			outPath: customOutPath,
+		});
+		expect(JSON.parse(await readFile(customOutPath, 'utf8'))).toEqual({
+			'packages/sign-in-test-support/src/a.host.e2e.test.ts': 15,
+			'packages/sign-in-test-support/src/b.host.e2e.test.ts': 22.5,
+		});
 	});
 
 	it('rejects failed Vitest reports and non-passed test file statuses', async () => {
