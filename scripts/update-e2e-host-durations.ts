@@ -1,13 +1,15 @@
-import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { z } from 'zod';
 
 const vitestJsonReportSchema = z.object({
+	success: z.boolean(),
 	testResults: z.array(
 		z.object({
 			name: z.string().min(1),
+			status: z.string().min(1),
 			startTime: z.number().finite(),
 			endTime: z.number().finite(),
 		}),
@@ -23,6 +25,11 @@ const defaultManifestPath = path.join(
 );
 
 const repoDirectoryRoots = ['packages/', 'scripts/'] as const;
+
+export interface BuildDurationManifestOptions {
+	readonly rootPath?: string;
+	readonly expectedTestFiles?: readonly string[];
+}
 
 export function normalizeReportFilePath(filePath: string, rootPath: string): string {
 	const posixPath = filePath.split(path.sep).join('/');
@@ -59,6 +66,16 @@ async function collectJsonFilesInDirectory(directoryPath: string): Promise<reado
 			if (entry.isDirectory()) {
 				return await collectJsonFilesInDirectory(entryPath);
 			}
+			if (entry.isSymbolicLink()) {
+				const targetInfo = await stat(entryPath);
+				if (targetInfo.isDirectory()) {
+					return await collectJsonFilesInDirectory(entryPath);
+				}
+				if (targetInfo.isFile() && entry.name.endsWith('.json')) {
+					return [entryPath];
+				}
+				return [];
+			}
 			if (entry.isFile() && entry.name.endsWith('.json')) {
 				return [entryPath];
 			}
@@ -81,29 +98,102 @@ export async function collectReportFiles(
 			return await collectJsonFilesInDirectory(resolved);
 		}),
 	);
-	return groups.flat().toSorted((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+	const realPaths = await Promise.all(
+		groups.flat().map(async (candidatePath) => await realpath(candidatePath)),
+	);
+	return [...new Set(realPaths)].toSorted((left, right) =>
+		left < right ? -1 : left > right ? 1 : 0,
+	);
+}
+
+async function collectHostE2eFilesInDirectory(
+	directoryPath: string,
+	rootPath: string,
+): Promise<readonly string[]> {
+	const entries = await readdir(directoryPath, { withFileTypes: true });
+	const nestedGroups = await Promise.all(
+		entries.map(async (entry): Promise<readonly string[]> => {
+			const entryPath = path.join(directoryPath, entry.name);
+			if (entry.isDirectory()) {
+				if (entry.name === 'node_modules' || entry.name === 'dist') {
+					return [];
+				}
+				return await collectHostE2eFilesInDirectory(entryPath, rootPath);
+			}
+			if (entry.isFile() && entry.name.endsWith('.host.e2e.test.ts')) {
+				return [path.relative(rootPath, entryPath).split(path.sep).join('/')];
+			}
+			return [];
+		}),
+	);
+	return nestedGroups.flat();
+}
+
+export async function discoverHostE2eTestFiles(
+	rootPath: string = repositoryRoot,
+): Promise<readonly string[]> {
+	const packagesDir = path.join(rootPath, 'packages');
+	const discovered = await collectHostE2eFilesInDirectory(packagesDir, rootPath);
+	return discovered.toSorted((left, right) => (left < right ? -1 : left > right ? 1 : 0));
 }
 
 export async function buildDurationManifestFromReports(
 	reportFiles: readonly string[],
-	rootPath: string = repositoryRoot,
+	options: BuildDurationManifestOptions = {},
 ): Promise<Readonly<Record<string, number>>> {
-	const reports = await Promise.all(
-		reportFiles.map(async (reportFile) => {
+	const rootPath = options.rootPath ?? repositoryRoot;
+	const deduplicatedFiles = [
+		...new Set(await Promise.all(reportFiles.map(async (filePath) => await realpath(filePath)))),
+	].toSorted((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+
+	const loadedReports = await Promise.all(
+		deduplicatedFiles.map(async (reportFile) => {
 			const rawContent = await readFile(reportFile, 'utf8');
 			const parsed: unknown = JSON.parse(rawContent);
-			return vitestJsonReportSchema.parse(parsed);
+			const report = vitestJsonReportSchema.parse(parsed);
+			return { reportFile, report };
 		}),
 	);
 
 	const millisecondsByFile = new Map<string, number>();
-	for (const report of reports) {
+	const sourceReportByFile = new Map<string, string>();
+
+	for (const { reportFile, report } of loadedReports) {
+		if (!report.success) {
+			throw new Error(`Refusing to seed durations from failed Vitest report: ${reportFile}`);
+		}
+		if (report.testResults.length === 0) {
+			throw new Error(`Refusing to seed durations from empty Vitest report: ${reportFile}`);
+		}
 		for (const testResult of report.testResults) {
+			if (testResult.status !== 'passed') {
+				throw new Error(
+					`Refusing to seed durations from non-passed test file ${testResult.name} (status=${testResult.status}) in ${reportFile}`,
+				);
+			}
 			const relativePath = normalizeReportFilePath(testResult.name, rootPath);
+			const existingReport = sourceReportByFile.get(relativePath);
+			if (existingReport !== undefined) {
+				throw new Error(
+					`Duplicate test file timing entry for ${relativePath} across reports: ${existingReport} and ${reportFile}`,
+				);
+			}
+			sourceReportByFile.set(relativePath, reportFile);
 			const durationMs = Math.max(0, testResult.endTime - testResult.startTime);
-			millisecondsByFile.set(
-				relativePath,
-				(millisecondsByFile.get(relativePath) ?? 0) + durationMs,
+			millisecondsByFile.set(relativePath, durationMs);
+		}
+	}
+
+	if (options.expectedTestFiles !== undefined) {
+		const missingFiles = options.expectedTestFiles
+			.filter((expectedFile) => !millisecondsByFile.has(expectedFile))
+			.toSorted((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+		if (missingFiles.length > 0) {
+			const preview = missingFiles.slice(0, 10).join(', ');
+			const remainder =
+				missingFiles.length > 10 ? ` (+${String(missingFiles.length - 10)} more)` : '';
+			throw new Error(
+				`Refusing partial duration manifest overwrite: missing ${String(missingFiles.length)} of ${String(options.expectedTestFiles.length)} host E2E test file(s): ${preview}${remainder}`,
 			);
 		}
 	}
@@ -162,7 +252,15 @@ async function main(): Promise<void> {
 		throw new Error('No Vitest JSON report files found in the provided paths.');
 	}
 
-	const manifest = await buildDurationManifestFromReports(reportFiles, repositoryRoot);
+	const expectedTestFiles =
+		path.resolve(outPath) === path.resolve(defaultManifestPath)
+			? await discoverHostE2eTestFiles(repositoryRoot)
+			: undefined;
+
+	const manifest = await buildDurationManifestFromReports(reportFiles, {
+		rootPath: repositoryRoot,
+		...(expectedTestFiles === undefined ? {} : { expectedTestFiles }),
+	});
 	const fileCount = Object.keys(manifest).length;
 	const serialized = `${JSON.stringify(manifest, null, '\t')}\n`;
 	await writeFile(outPath, serialized, 'utf8');

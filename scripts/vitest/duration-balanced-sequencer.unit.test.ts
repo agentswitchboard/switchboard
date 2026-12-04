@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import { BaseSequencer, createVitest } from 'vitest/node';
 
 import {
 	assignFilesToShards,
 	DEFAULT_FILE_DURATION_SECONDS,
+	DurationBalancedSequencer,
 	loadE2eHostDurationManifest,
 	normalizeRepoRelativePath,
+	type FileDurationManifest,
 } from './duration-balanced-sequencer.ts';
+
+class ThrowingManifestSequencer extends DurationBalancedSequencer {
+	protected override loadManifest(): FileDurationManifest {
+		throw new Error('Duration manifest must not be loaded for non-e2e-host runs');
+	}
+}
 
 describe('duration-balanced Vitest sequencer', () => {
 	it('partitions all files into pairwise disjoint shards whose union equals the input', () => {
@@ -92,15 +101,27 @@ describe('duration-balanced Vitest sequencer', () => {
 		expect(shards.flat().toSorted()).toEqual(unknownFiles.toSorted());
 	});
 
+	it('distributes all-zero weight files evenly across shards using file-count tie-breaking', () => {
+		// Arrange
+		const zeroWeightFiles = Array.from(
+			{ length: 10 },
+			(_, index) => `packages/zero/file-${String(index).padStart(2, '0')}.host.e2e.test.ts`,
+		);
+		const zeroWeights = Object.fromEntries(zeroWeightFiles.map((filePath) => [filePath, 0]));
+
+		// Act
+		const shards = assignFilesToShards(zeroWeightFiles, zeroWeights, 3, 0);
+
+		// Assert
+		expect(shards.map((shard) => shard.length)).toEqual([4, 3, 3]);
+		expect(shards.flat().toSorted()).toEqual(zeroWeightFiles.toSorted());
+	});
+
 	it('satisfies the LPT balance bound (max load <= ideal + largest item)', () => {
 		// Arrange
 		const manifest = loadE2eHostDurationManifest();
-		const tailFiles = Array.from(
-			{ length: 89 },
-			(_, index) => `packages/tail/file-${String(index).padStart(3, '0')}.host.e2e.test.ts`,
-		);
-		const allFiles = [...Object.keys(manifest), ...tailFiles];
-		const shardCount = 8;
+		const allFiles = Object.keys(manifest);
+		const shardCount = 3;
 
 		// Act
 		const shards = assignFilesToShards(allFiles, manifest, shardCount);
@@ -156,6 +177,119 @@ describe('duration-balanced Vitest sequencer', () => {
 			'packages/s/unlisted.host.e2e.test.ts',
 			'packages/s/small.host.e2e.test.ts',
 		]);
+	});
+
+	it('delegates non-e2e-host and empty runs directly to BaseSequencer without reading the duration manifest', async () => {
+		// Arrange
+		const vitest = await createVitest('test', {
+			config: false,
+			root: process.cwd(),
+			watch: false,
+			shard: '1/3',
+			projects: [
+				{
+					test: {
+						name: 'unit',
+						include: ['scripts/*.unit.test.ts', 'scripts/vitest/*.unit.test.ts'],
+					},
+				},
+				{
+					test: {
+						name: 'e2e-host',
+						include: [
+							'packages/sign-in-test-support/src/fuzz/route-requests-part-1.host.e2e.test.ts',
+						],
+					},
+				},
+			],
+		});
+
+		try {
+			const allSpecs = await vitest.globTestSpecifications();
+			const unitSpecs = allSpecs.filter((spec) => spec.project.name === 'unit');
+			expect(unitSpecs.length).toBeGreaterThan(0);
+
+			const throwingSequencer = new ThrowingManifestSequencer(vitest);
+			const baseSequencer = new BaseSequencer(vitest);
+
+			// Act / Assert: unit-only, mixed-project, and empty runs never load the E2E manifest
+			// and match BaseSequencer exactly.
+			expect(await throwingSequencer.shard(unitSpecs)).toEqual(
+				await baseSequencer.shard(unitSpecs),
+			);
+			expect(await throwingSequencer.sort(unitSpecs)).toEqual(await baseSequencer.sort(unitSpecs));
+			expect(await throwingSequencer.shard(allSpecs)).toEqual(await baseSequencer.shard(allSpecs));
+			expect(await throwingSequencer.sort(allSpecs)).toEqual(await baseSequencer.sort(allSpecs));
+			expect(await throwingSequencer.shard([])).toEqual([]);
+			expect(await throwingSequencer.sort([])).toEqual([]);
+		} finally {
+			await vitest.close();
+		}
+	});
+
+	it('partitions real e2e-host specs across 3 shards with zero duplicates and heaviest-first sorting', async () => {
+		// Arrange
+		const manifest = loadE2eHostDurationManifest();
+		const root = process.cwd();
+		const seenPaths = new Set<string>();
+		let discoveredCount = 0;
+
+		// Act
+		const shardRuns = await Promise.all(
+			[1, 2, 3].map(async (shardIndex) => {
+				const vitest = await createVitest('test', {
+					config: false,
+					root,
+					watch: false,
+					shard: `${String(shardIndex)}/3`,
+					projects: [
+						{
+							test: {
+								name: 'e2e-host',
+								include: ['packages/**/*.host.e2e.test.ts'],
+							},
+						},
+					],
+				});
+				try {
+					const specs = await vitest.globTestSpecifications();
+					const sequencer = new DurationBalancedSequencer(vitest);
+					const sharded = await sequencer.shard(specs);
+					const sorted = await sequencer.sort(sharded);
+					return {
+						discoveredCount: specs.length,
+						paths: sorted.map((spec) => normalizeRepoRelativePath(root, spec.moduleId)),
+					};
+				} finally {
+					await vitest.close();
+				}
+			}),
+		);
+
+		// Assert
+		for (const shardRun of shardRuns) {
+			discoveredCount = shardRun.discoveredCount;
+			expect(shardRun.paths.length).toBeGreaterThan(0);
+			for (let index = 0; index < shardRun.paths.length; index += 1) {
+				const relativePath = shardRun.paths[index];
+				if (relativePath === undefined) {
+					continue;
+				}
+				expect(seenPaths.has(relativePath)).toBe(false);
+				seenPaths.add(relativePath);
+
+				const previousPath = shardRun.paths[index - 1];
+				if (previousPath !== undefined) {
+					const previousWeight = manifest[previousPath] ?? DEFAULT_FILE_DURATION_SECONDS;
+					const currentWeight = manifest[relativePath] ?? DEFAULT_FILE_DURATION_SECONDS;
+					expect(previousWeight).toBeGreaterThanOrEqual(currentWeight);
+				}
+			}
+		}
+
+		// Assert
+		expect(discoveredCount).toBeGreaterThan(0);
+		expect(seenPaths.size).toBe(discoveredCount);
 	});
 
 	it('normalizes absolute and relative paths to POSIX repo-relative keys', () => {

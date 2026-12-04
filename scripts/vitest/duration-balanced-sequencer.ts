@@ -5,6 +5,7 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node';
 import { z } from 'zod';
 
 export const DEFAULT_FILE_DURATION_SECONDS = 10;
+export const E2E_HOST_PROJECT_NAME = 'e2e-host';
 
 const durationManifestSchema = z.record(z.string(), z.number().finite().nonnegative());
 
@@ -49,6 +50,10 @@ function resolveFileWeight(
 	return defaultWeightSeconds;
 }
 
+function isE2eHostOnlyRun(files: readonly TestSpecification[]): boolean {
+	return files.length > 0 && files.every((spec) => spec.project.name === E2E_HOST_PROJECT_NAME);
+}
+
 export function assignFilesToShards(
 	files: readonly string[],
 	weightsByPath: FileDurationManifest,
@@ -81,12 +86,17 @@ export function assignFilesToShards(
 
 	for (const filePath of sortedFiles) {
 		let targetBinIndex = 0;
-		let targetBinLoad = bins[0]?.load ?? 0;
 		for (let binIndex = 1; binIndex < bins.length; binIndex += 1) {
 			const candidateBin = bins[binIndex];
-			if (candidateBin !== undefined && candidateBin.load < targetBinLoad) {
+			const currentBest = bins[targetBinIndex];
+			if (
+				candidateBin !== undefined &&
+				currentBest !== undefined &&
+				(candidateBin.load < currentBest.load ||
+					(candidateBin.load === currentBest.load &&
+						candidateBin.files.length < currentBest.files.length))
+			) {
 				targetBinIndex = binIndex;
-				targetBinLoad = candidateBin.load;
 			}
 		}
 		const targetBin = bins[targetBinIndex];
@@ -100,7 +110,15 @@ export function assignFilesToShards(
 }
 
 export class DurationBalancedSequencer extends BaseSequencer {
+	protected loadManifest(): FileDurationManifest {
+		return loadE2eHostDurationManifest();
+	}
+
 	override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
+		if (!isE2eHostOnlyRun(files)) {
+			return await super.shard(files);
+		}
+
 		const shardConfig = this.ctx.config.shard;
 		if (shardConfig === undefined) {
 			return files;
@@ -117,7 +135,7 @@ export class DurationBalancedSequencer extends BaseSequencer {
 			);
 		}
 
-		const weightsByPath = loadE2eHostDurationManifest();
+		const weightsByPath = this.loadManifest();
 		const root = this.ctx.config.root;
 		const specsByPath = new Map<string, TestSpecification[]>();
 		const relativePaths: string[] = [];
@@ -148,7 +166,11 @@ export class DurationBalancedSequencer extends BaseSequencer {
 	}
 
 	override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
-		const weightsByPath = loadE2eHostDurationManifest();
+		if (!isE2eHostOnlyRun(files)) {
+			return await super.sort(files);
+		}
+
+		const weightsByPath = this.loadManifest();
 		const root = this.ctx.config.root;
 		const hasManifestWeight = files.some((spec) => {
 			const relativePath = normalizeRepoRelativePath(root, spec.moduleId);

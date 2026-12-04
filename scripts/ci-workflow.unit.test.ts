@@ -30,8 +30,28 @@ function parseTopLevelJobIds(workflow: string): readonly string[] {
 		.filter((jobId): jobId is string => jobId !== undefined);
 }
 
+function extractMatrixKeys(hostSection: string): readonly string[] {
+	const matrixStart = hostSection.indexOf('      matrix:\n');
+	expect(matrixStart, 'missing matrix block').toBeGreaterThan(-1);
+	const afterMatrix = hostSection.slice(matrixStart + '      matrix:\n'.length);
+	const keys: string[] = [];
+	for (const line of afterMatrix.split('\n')) {
+		if (line.trim().length === 0) {
+			continue;
+		}
+		if (!line.startsWith('        ')) {
+			break;
+		}
+		const keyMatch = /^        ([a-zA-Z0-9_-]+):/u.exec(line);
+		if (keyMatch?.[1] !== undefined) {
+			keys.push(keyMatch[1]);
+		}
+	}
+	return keys;
+}
+
 function parseE2eMatrixShards(hostSection: string): readonly number[] {
-	const match = /^\s+shard:\s*\[([^\]]+)\]/mu.exec(hostSection);
+	const match = /^        shard:\s*\[([^\]]+)\]/mu.exec(hostSection);
 	expect(match, 'missing matrix.shard list').not.toBeNull();
 	const rawList = match?.[1] ?? '';
 	return rawList
@@ -40,16 +60,80 @@ function parseE2eMatrixShards(hostSection: string): readonly number[] {
 		.filter((value) => Number.isInteger(value));
 }
 
+function extractStepBlocks(jobSection: string): readonly string[] {
+	const stepsIndex = jobSection.indexOf('    steps:\n');
+	expect(stepsIndex, 'missing steps block').toBeGreaterThan(-1);
+	const stepsBody = jobSection.slice(stepsIndex + '    steps:\n'.length);
+	const blocks: string[] = [];
+	let currentLines: string[] = [];
+
+	for (const line of stepsBody.split('\n')) {
+		if (line.startsWith('      - ')) {
+			if (currentLines.length > 0) {
+				blocks.push(currentLines.join('\n'));
+			}
+			currentLines = [line];
+		} else if (currentLines.length > 0) {
+			currentLines.push(line);
+		}
+	}
+	if (currentLines.length > 0) {
+		blocks.push(currentLines.join('\n'));
+	}
+	return blocks;
+}
+
+function assertNoConditionalWaitSteps(jobSection: string, jobId: string): void {
+	const waitSteps = extractStepBlocks(jobSection).filter((block) =>
+		/^      - wait(?:-all)?:/u.test(block),
+	);
+	expect(waitSteps.length, `${jobId} must contain explicit wait steps`).toBeGreaterThan(0);
+	for (const waitStep of waitSteps) {
+		expect(waitStep, `${jobId} wait step must not carry an if condition`).not.toMatch(/^\s+if:/mu);
+	}
+}
+
+function evaluateCheckGateResults(
+	aggregateSection: string,
+	laneResults: Readonly<Record<string, string>>,
+): boolean {
+	const resultsBlockMatch = /results=\(([\s\S]*?)\n\s+\)/u.exec(aggregateSection);
+	expect(resultsBlockMatch, 'missing results array in check job').not.toBeNull();
+	const rawEntries = [
+		...(resultsBlockMatch?.[1] ?? '').matchAll(/"([a-z0-9-]+)=\$\{([A-Z0-9_]+)\}"/gu),
+	];
+	expect(rawEntries.map(([, laneName]) => laneName)).toEqual(['validation', 'e2e-host']);
+
+	// Verify the exact rejection guard is present in the shell loop.
+	expect(aggregateSection).toContain('set -euo pipefail');
+	expect(aggregateSection).toContain('for result in "${results[@]}"; do');
+	expect(aggregateSection).toContain('if [[ "${result##*=}" != success ]]; then');
+	expect(aggregateSection).toContain('exit 1');
+
+	for (const [, laneName, envVarName] of rawEntries) {
+		if (laneName === undefined || envVarName === undefined) {
+			return false;
+		}
+		expect(aggregateSection).toContain(`${envVarName}: \${{ needs.${laneName}.result }}`);
+		if (laneResults[laneName] !== 'success') {
+			return false;
+		}
+	}
+	return true;
+}
+
 describe('Switchboard CI workflow topology', () => {
-	it('cancels superseded PR runs without cancelling pushes to main', async () => {
+	it('cancels superseded PR runs without evicting pending or running pushes to main', async () => {
 		const workflow = await readRepositoryFile('.github/workflows/ci.yml');
 		expect(workflow.match(/branches: \[main\]/gu)).toHaveLength(2);
 		expect(workflow).toContain('concurrency:');
-		expect(workflow).toContain('group: ci-${{ github.event.pull_request.number || github.ref }}');
+		expect(workflow).toContain(
+			"group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-push-{0}-{1}', github.ref, github.run_id) }}",
+		);
 		expect(workflow).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
 	});
 
-	it('runs a single validation job using a step-level background/wait/wait-all DAG', async () => {
+	it('runs a single validation job using an unconditional step-level background/wait/wait-all DAG', async () => {
 		const workflow = await readRepositoryFile('.github/workflows/ci.yml');
 		expect(workflow).not.toMatch(/^\s+validation-(?:static|unit|integration):/mu);
 		const validation = sliceJobSection(workflow, 'validation', 'e2e-host');
@@ -96,16 +180,18 @@ describe('Switchboard CI workflow topology', () => {
 		expect(validation).toContain('        id: setup-python\n        background: true');
 		expect(validation).toContain('        id: python-tests\n        background: true');
 		expect(validation).toContain('        id: integration-tests\n        background: true');
+		assertNoConditionalWaitSteps(validation, 'validation');
 		expect(validation).not.toMatch(/continue-on-error|--exclude|--retry/u);
 	});
 
-	it('shards e2e-host across 3 runners with step-level background/wait DAG and per-shard artifacts', async () => {
+	it('shards e2e-host across 3 runners on a single shard matrix axis with unconditional wait steps', async () => {
 		const workflow = await readRepositoryFile('.github/workflows/ci.yml');
 		const host = sliceJobSection(workflow, 'e2e-host', 'check');
 
 		expect(host).toContain('name: E2E (host ${{ matrix.shard }}/3)');
 		expect(host).toContain('timeout-minutes: 35');
 		expect(host).toContain('fail-fast: false');
+		expect(extractMatrixKeys(host)).toEqual(['shard']);
 		expect(parseE2eMatrixShards(host)).toEqual([1, 2, 3]);
 		expect(host).not.toMatch(/host-docker|vm-mediation/u);
 		expect(host).toContain('uses: ./.github/actions/setup-agent-vm');
@@ -136,6 +222,7 @@ describe('Switchboard CI workflow topology', () => {
 
 		expect(host).toContain('        id: restore-chromium\n        background: true');
 		expect(host).toContain('        id: chromium\n        background: true');
+		assertNoConditionalWaitSteps(host, 'e2e-host');
 		expect(host).toContain(
 			'pnpm --filter ./packages/sign-in-test-support exec playwright install --with-deps --only-shell chromium',
 		);
@@ -167,13 +254,14 @@ describe('Switchboard CI workflow topology', () => {
 		expect(jobIds).toEqual(['validation', 'e2e-host', 'check']);
 
 		const host = sliceJobSection(workflow, 'e2e-host', 'check');
+		expect(extractMatrixKeys(host)).toEqual(['shard']);
 		const shardCount = parseE2eMatrixShards(host).length;
 		const totalContainers = 1 + shardCount + 1;
 		expect(shardCount).toBe(3);
 		expect(totalContainers).toBeLessThanOrEqual(5);
 	});
 
-	it('requires validation and e2e-host to succeed behind one aggregate check', async () => {
+	it('requires validation and e2e-host to succeed behind one aggregate check and rejects failure, cancelled, or skipped', async () => {
 		const workflow = await readRepositoryFile('.github/workflows/ci.yml');
 		const aggregate = sliceJobSection(workflow, 'check');
 
@@ -183,11 +271,22 @@ describe('Switchboard CI workflow topology', () => {
 		for (const job of ['validation', 'e2e-host']) {
 			expect(aggregate).toContain(`      - ${job}`);
 		}
+		expect(aggregate).toContain('VALIDATION_RESULT: ${{ needs.validation.result }}');
+		expect(aggregate).toContain('E2E_HOST_RESULT: ${{ needs.e2e-host.result }}');
 		expect(aggregate).toContain('validation=${VALIDATION_RESULT}');
 		expect(aggregate).toContain('e2e-host=${E2E_HOST_RESULT}');
-		expect(aggregate).toContain('if [[ "${result##*=}" != success ]]');
-		expect(aggregate).toContain('exit 1');
 		expect(workflow).not.toMatch(/e2e-image-cache:|e2e-vm:|python:test:hermes|test:e2e:inventory/u);
+
+		const outcomes = ['success', 'failure', 'cancelled', 'skipped'] as const;
+		for (const validationOutcome of outcomes) {
+			for (const hostOutcome of outcomes) {
+				const passed = evaluateCheckGateResults(aggregate, {
+					validation: validationOutcome,
+					'e2e-host': hostOutcome,
+				});
+				expect(passed).toBe(validationOutcome === 'success' && hostOutcome === 'success');
+			}
+		}
 	});
 
 	it('retains no release workflow, privileged permissions or publishing step', async () => {
