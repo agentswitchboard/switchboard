@@ -36,6 +36,7 @@ export interface SoftwareTotpAuthenticator {
 	readonly confirmApp: (email: string, auth: PersonAuthRequest) => Promise<Response>;
 	readonly ensureConfirmed: (email: string, auth: PersonAuthRequest) => Promise<void>;
 	readonly currentCode: (email: string) => Promise<string>;
+	readonly codesInWindow: (email: string, windowSteps?: number) => Promise<readonly string[]>;
 	readonly recoveryCode: (email: string, index?: number) => string;
 	readonly recoveryCodeCount: (email: string) => number;
 	readonly snapshotEnrolledApps: () => SoftwareTotpSnapshot;
@@ -64,6 +65,16 @@ export function createSoftwareTotpAuthenticator(
 		return createOTP(app.secret, { digits: app.digits, period: app.periodSeconds }).hotp(
 			Math.floor(clock.now() / (app.periodSeconds * 1000)),
 		);
+	}
+	async function codesInWindow(email: string, windowSteps = 1): Promise<readonly string[]> {
+		const app = requireApp(email);
+		const currentStep = Math.floor(clock.now() / (app.periodSeconds * 1000));
+		const otp = createOTP(app.secret, { digits: app.digits, period: app.periodSeconds });
+		const codes: string[] = [];
+		for (let offset = -windowSteps; offset <= windowSteps; offset += 1) {
+			codes.push(await otp.hotp(currentStep + offset));
+		}
+		return codes;
 	}
 	function observeEnrollment(email: string, value: unknown): void {
 		const setup = setupSchema.parse(value);
@@ -107,6 +118,7 @@ export function createSoftwareTotpAuthenticator(
 		enrollApp,
 		confirmApp,
 		currentCode,
+		codesInWindow,
 		async ensureConfirmed(email, auth): Promise<void> {
 			if (!appsByEmail.has(email.toLowerCase()) && !(await enrollApp(email, auth)).ok)
 				throw new Error('Native app enrollment refused');
