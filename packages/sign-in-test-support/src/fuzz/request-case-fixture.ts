@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 
-import { invitation, organization, passkey, verification } from '@agent-collaboration/sign-in-core';
+import {
+	epochMillisecondsSchema,
+	invitation,
+	organization,
+	passkey,
+	verification,
+	type SignInClock,
+} from '@agent-collaboration/sign-in-core';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 
@@ -11,9 +18,12 @@ import {
 } from '#sign-in-test-support/fuzz/machine-login-fixture';
 import type { RequestFamilyContext } from '#sign-in-test-support/fuzz/request-families/index';
 import {
+	captureRequestStorageRestoreSql,
 	readRequestStorageRowCounts,
+	wipeAndRestoreRequestStorage,
 	wipeRequestStorage,
 } from '#sign-in-test-support/fuzz/request-storage-snapshot';
+import type { ControlledCentralStateSnapshot } from '#sign-in-test-support/test-fixtures/controlled-central-provisioning';
 import {
 	controlledSignInClock,
 	controlledSignInIds,
@@ -30,7 +40,10 @@ import {
 	signInConfirmedPeopleBrowser,
 } from '#sign-in-test-support/test-fixtures/people-browser-login';
 import { createSoftwarePasskeyAuthenticator } from '#sign-in-test-support/test-fixtures/software-passkey-authenticator';
-import { createSoftwareTotpAuthenticator } from '#sign-in-test-support/test-fixtures/software-totp-authenticator';
+import {
+	createSoftwareTotpAuthenticator,
+	type SoftwareTotpSnapshot,
+} from '#sign-in-test-support/test-fixtures/software-totp-authenticator';
 
 export type RequestCaller = 'signed-out' | 'member' | 'owner';
 export type RequestHarness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
@@ -58,10 +71,46 @@ async function requireId(response: Response): Promise<string> {
 	return z.object({ id: z.uuidv7() }).parse(await response.json()).id;
 }
 
-/** Empty every table and the cookie jar, then prove the baseline is empty (S2 fresh-case baseline). */
+interface NativeRequestBaseline {
+	readonly capturedClockMs: number;
+	readonly capturedHostClockMs: number;
+	readonly restoreSql: string;
+	readonly rowCounts: Readonly<Record<string, number>>;
+	readonly totpSnapshot: SoftwareTotpSnapshot;
+	readonly centralState: ControlledCentralStateSnapshot;
+	readonly ownerId: string;
+	readonly memberId: string;
+	readonly organizationId: string;
+	readonly foreignOrganizationId: string;
+	readonly memberlessOrganizationId: string;
+	readonly pendingInvitation: string;
+	readonly ownerCookie: string;
+	readonly memberCookie: string;
+}
+
+const nativeBaselineByHarness = new WeakMap<RequestHarness, NativeRequestBaseline>();
+
+function assertBaselineRowCountsMatch(
+	actual: Readonly<Record<string, number>>,
+	expected: Readonly<Record<string, number>>,
+): void {
+	const actualKeys = Object.keys(actual);
+	const expectedKeys = Object.keys(expected);
+	if (actualKeys.length !== expectedKeys.length)
+		throw new Error('S2 restored-baseline: table inventory drifted');
+	for (const table of expectedKeys) {
+		if (actual[table] !== expected[table])
+			throw new Error(
+				`S2 restored-baseline: row count drift in ${table} (expected ${String(expected[table])}, got ${String(actual[table])})`,
+			);
+	}
+}
+
+/** Empty every table, controlled Central peer state and the cookie jar, then prove storage is empty. */
 export async function resetRequestHarness(harness: RequestHarness): Promise<void> {
 	await harness.settleDeferredWork();
 	await wipeRequestStorage(harness.database);
+	harness.centralProvisioning.resetPeerState();
 	harness.clearBrowserSession();
 	for (const [table, count] of Object.entries(
 		await readRequestStorageRowCounts(harness.database),
@@ -77,14 +126,37 @@ export async function createRequestCaseFixture(props: {
 	readonly path: string;
 	readonly existingHarness?: Harness;
 	readonly machineRefreshVariant?: boolean;
+	readonly forceColdBaseline?: boolean;
 }): Promise<RequestCaseFixture> {
 	const ownedHarness =
 		props.existingHarness ?? (await startLocalAuthHarness(createFuzzMachineOptions()));
+	// Production Cloudflare Worker `defaultWorkerComposeRateLimiter` keys on authenticated `userId`
+	// (20 req/60s at isolate scope). Authenticated `/api/ui/compose` cases always build a fresh cold
+	// native baseline without reading or overwriting `nativeBaselineByHarness` so each case gets a
+	// fresh real person ID and an independent 20-request composer quota.
+	const requiresColdComposeIdentities =
+		props.path === '/api/ui/compose' && props.caller !== 'signed-out';
+	const canReuseBaseline =
+		props.existingHarness !== undefined &&
+		props.forceColdBaseline !== true &&
+		!requiresColdComposeIdentities;
+	const currentClockMs = controlledSignInClock.now();
+	const currentHostClockMs = ownedHarness.currentHostClockMs();
+	const existingBaseline = canReuseBaseline ? nativeBaselineByHarness.get(ownedHarness) : undefined;
+	const activeBaseline =
+		existingBaseline !== undefined &&
+		existingBaseline.capturedClockMs === currentClockMs &&
+		existingBaseline.capturedHostClockMs === currentHostClockMs
+			? existingBaseline
+			: undefined;
+	const caseClock: SignInClock = {
+		now: () => epochMillisecondsSchema.parse(ownedHarness.currentHostClockMs()),
+	};
 	const caseId = controlledSignInIds.nextId();
 	let browserKey = `${caseId}:setup`;
 	const harness: Harness = {
 		...ownedHarness,
-		totpAuthenticator: createSoftwareTotpAuthenticator(controlledSignInClock),
+		totpAuthenticator: createSoftwareTotpAuthenticator(caseClock, activeBaseline?.totpSnapshot),
 		useBrowser: (key): void => {
 			browserKey = `${caseId}:${key}`;
 			ownedHarness.useBrowser(browserKey);
@@ -93,54 +165,113 @@ export async function createRequestCaseFixture(props: {
 			ownedHarness.authAsBrowser(browserKey, pathname, init),
 	};
 	try {
-		if (props.existingHarness !== undefined) await resetRequestHarness(harness);
 		const ownerEmail = 'owner@example.invalid';
 		const memberEmail = 'fuzz-member@example.invalid';
 		const foreignEmail = 'fuzz-foreign@example.invalid';
-		const ownerId = await signInConfirmedPeopleBrowser({ harness, email: ownerEmail });
-		const organizationId = await ensureLocalOwnerOrganization(harness);
-		const foreignOrganizationId = await requireId(
-			await peoplePost(harness, 'create', { name: 'Other organization', slug: 'fuzz-other' }),
-		);
-		const pendingMember = await requireId(
-			await peoplePost(harness, 'invite-member', {
+		let ownerId: string;
+		let memberId: string;
+		let organizationId: string;
+		let foreignOrganizationId: string;
+		let memberlessOrganizationId: string;
+		let pendingInvitation: string;
+		let ownerCookie: string;
+		let memberCookie: string;
+		if (activeBaseline !== undefined) {
+			try {
+				await harness.settleDeferredWork();
+				harness.clearBrowserSession();
+				await wipeAndRestoreRequestStorage(harness.database, activeBaseline.restoreSql);
+				ownedHarness.centralProvisioning.restorePeerState(activeBaseline.centralState);
+				assertBaselineRowCountsMatch(
+					await readRequestStorageRowCounts(harness.database),
+					activeBaseline.rowCounts,
+				);
+				if (harness.cookie() !== '') throw new Error('S2 restored-baseline: retained cookie');
+			} catch (error) {
+				// Quarantine the cached baseline so no retry or shrink attempt can reuse suspect state.
+				nativeBaselineByHarness.delete(ownedHarness);
+				throw error;
+			}
+			({
+				ownerId,
+				memberId,
 				organizationId,
-				email: memberEmail,
-				role: 'member',
-			}),
-		);
-		await requireId(
-			await peoplePost(harness, 'invite-member', {
-				organizationId: foreignOrganizationId,
-				email: foreignEmail,
-				role: 'member',
-			}),
-		);
-		const ownerCookie = harness.cookie();
-		const memberId = await signInConfirmedPeopleBrowser({ harness, email: memberEmail });
-		const accepted = await peoplePost(harness, 'accept-invitation', {
-			invitationId: pendingMember,
-		});
-		if (!accepted.ok) throw new Error('F1 fixture native invitation acceptance refused');
-		const memberCookie = harness.cookie();
-		// Sign-in admits only the owner and invited people, and only an owner may create an
-		// organization, so a memberless organization is seeded: no caller belongs to it.
-		const memberlessOrganizationId = controlledSignInIds.nextId();
-		await harness.database.insert(organization).values({
-			id: memberlessOrganizationId,
-			name: 'Memberless organization',
-			slug: 'fuzz-memberless',
-			createdAt: new Date(controlledSignInClock.now()),
-		});
-		harness.useBrowser(ownerEmail);
-		const pendingInvitation = await requireId(
-			await peoplePost(
-				harness,
-				'invite-member',
-				{ organizationId: foreignOrganizationId, email: memberEmail, role: 'member' },
+				foreignOrganizationId,
+				memberlessOrganizationId,
+				pendingInvitation,
 				ownerCookie,
-			),
-		);
+				memberCookie,
+			} = activeBaseline);
+		} else {
+			if (canReuseBaseline && existingBaseline !== undefined)
+				nativeBaselineByHarness.delete(ownedHarness);
+			if (props.existingHarness !== undefined) await resetRequestHarness(harness);
+			ownerId = await signInConfirmedPeopleBrowser({ harness, email: ownerEmail });
+			organizationId = await ensureLocalOwnerOrganization(harness);
+			foreignOrganizationId = await requireId(
+				await peoplePost(harness, 'create', { name: 'Other organization', slug: 'fuzz-other' }),
+			);
+			const pendingMember = await requireId(
+				await peoplePost(harness, 'invite-member', {
+					organizationId,
+					email: memberEmail,
+					role: 'member',
+				}),
+			);
+			await requireId(
+				await peoplePost(harness, 'invite-member', {
+					organizationId: foreignOrganizationId,
+					email: foreignEmail,
+					role: 'member',
+				}),
+			);
+			ownerCookie = harness.cookie();
+			memberId = await signInConfirmedPeopleBrowser({ harness, email: memberEmail });
+			const accepted = await peoplePost(harness, 'accept-invitation', {
+				invitationId: pendingMember,
+			});
+			if (!accepted.ok) throw new Error('F1 fixture native invitation acceptance refused');
+			memberCookie = harness.cookie();
+			// Sign-in admits only the owner and invited people, and only an owner may create an
+			// organization, so a memberless organization is seeded: no caller belongs to it.
+			memberlessOrganizationId = controlledSignInIds.nextId();
+			await harness.database.insert(organization).values({
+				id: memberlessOrganizationId,
+				name: 'Memberless organization',
+				slug: 'fuzz-memberless',
+				createdAt: new Date(caseClock.now()),
+			});
+			harness.useBrowser(ownerEmail);
+			pendingInvitation = await requireId(
+				await peoplePost(
+					harness,
+					'invite-member',
+					{ organizationId: foreignOrganizationId, email: memberEmail, role: 'member' },
+					ownerCookie,
+				),
+			);
+			await harness.settleDeferredWork();
+			harness.clearBrowserSession();
+			if (canReuseBaseline) {
+				const captured = await captureRequestStorageRestoreSql(harness.database);
+				nativeBaselineByHarness.set(ownedHarness, {
+					capturedClockMs: controlledSignInClock.now(),
+					capturedHostClockMs: ownedHarness.currentHostClockMs(),
+					restoreSql: captured.restoreSql,
+					rowCounts: captured.rowCounts,
+					totpSnapshot: harness.totpAuthenticator.snapshotEnrolledApps(),
+					centralState: ownedHarness.centralProvisioning.snapshotPeerState(),
+					ownerId,
+					memberId,
+					organizationId,
+					foreignOrganizationId,
+					memberlessOrganizationId,
+					pendingInvitation,
+					ownerCookie,
+					memberCookie,
+				});
+			}
+		}
 		const callerEmail = props.caller === 'member' ? memberEmail : ownerEmail;
 		harness.useBrowser(callerEmail);
 		let cookie =

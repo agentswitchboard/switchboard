@@ -22,25 +22,22 @@ property, shrunk draws and safe case notes. Hegel has no shrink limit, so after 
 `F1-case-start` and `F1-case-end` records to measure case duration without adding
 a wall clock to the assertions.
 
-One request harness serves one caller lane (Node) or one file (workerd) and is shared by its groups. Before each case it waits
-for deferred work, deletes only that harness's synthetic sign-in rows in the
-existing reverse-schema order, checks every table is empty, and clears the cookie
-jar. Native setup then obtains fresh sessions, organizations and challenges.
-Each case gets a new software authenticator and browser/address namespace.
-Exact snapshots bracket the request; no seeded snapshot is restored.
+One request harness serves one caller lane (Node) or one file (workerd) and is shared by its groups. The first case on a shared harness waits for deferred work, wipes storage and controlled Central peer state, verifies every table and the cookie jar are empty, runs full native setup (owner/member social sign-in + TOTP confirmation, organizations, invitations, deferred-work settlement), and captures a harness-bound baseline snapshot (`WeakMap<RequestHarness, NativeRequestBaseline>`) of SQLite `INSERT` statements, exact table row counts, controlled Central peer state (`stamps`, `floors`, reply/setup modes), and an opaque software TOTP snapshot. Later cases on that harness settle deferred work, clear cookies, atomically wipe-and-restore SQLite in FK order, restore Central peer state, verify row counts and an empty cookie jar, hydrate an isolated software TOTP authenticator, and still execute every per-case step live (`set-active`, cryptographic `get-session`, per-route machine/passkey/OAuth2/callback ceremonies, fresh per-case `caseId` browser transport addresses, and full before/after storage snapshots). Authenticated `/api/ui/compose` cases always build a fresh cold native baseline (never reading or overwriting the cache) so each case receives fresh person IDs and an independent 20-request composer quota on the workerd isolate. Any fixture or host clock change (`POST /__auth-proof/set-clock`) invalidates the cached baseline and rebuilds natively; a failed restore quarantines the cache and a failed group discards the harness.
 
 The following fixture state has process lifetime:
 
-- Central provisioning stamps/floors, admin ledgers and observation arrays remain
-  in their existing stand-in instances. Every case uses newly issued organization,
-  person, session and operation identifiers; prior keys are never reused. Deferred
-  work finishes before SQL reset. This is local consumer proof, not central CAS
-  or isolation proof.
+- Central provisioning observation arrays (`exchanges`, `arrivals`, `pushes`, `sends`,
+  `digestReads`) remain append-only and are sliced per request window; behavior-bearing
+  peer state (`stamps`, `floors`, reply/setup modes) is snapshotted and restored with
+  each harness baseline and cleared on `resetRequestHarness`. Deferred work finishes
+  before every reset or restore. This is local consumer proof, not central CAS or
+  isolation proof.
 - The external provider's issued-code registry, Turnstile issued-token registry,
   browser/address map and native rate-limit counters remain in memory. Each case
-  obtains new one-use codes/tokens and browser addresses. Old keys cannot authorize
-  the next case. A rate-limited generated request still has to satisfy its row's
-  documented answer and refusal-effect checks.
+  obtains new one-use codes/tokens and fresh `caseId`-namespaced browser addresses,
+  and authenticated `/api/ui/compose` cases obtain fresh person IDs for the isolate's
+  user-keyed composer limiter. A rate-limited generated request still has to satisfy
+  its row's documented answer and refusal-effect checks.
 - Gateway Durable Object storage and the upstream effect ledger are not reset.
   Sign-in request families never call the Gateway; no workspace admission is
   claimed here. The harness declares no KV namespace.

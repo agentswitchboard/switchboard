@@ -1,16 +1,96 @@
 import { createHash } from 'node:crypto';
 
 import { signInSchema, type SignInDatabase } from '@agent-collaboration/sign-in-core';
-import { getTableColumns, sql, type SQL } from 'drizzle-orm';
-import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { getTableColumns, getTableName, sql, type SQL } from 'drizzle-orm';
+import { getTableConfig, type SQLiteColumn, type SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { z } from 'zod';
 
 import { storedRowProjection } from '#sign-in-test-support/test-fixtures/stored-row-projection';
 
 export type StoredRow = Readonly<Record<string, unknown>>;
 export type RequestStorageSnapshot = Readonly<Record<string, readonly StoredRow[]>>;
+export type SignInSchemaTableKey = keyof typeof signInSchema;
+
+export interface CapturedRequestStorageRestore {
+	readonly restoreSql: string;
+	readonly rowCounts: Readonly<Record<string, number>>;
+}
 
 const signInTables = Object.entries(signInSchema);
+const signInTableNames: readonly string[] = signInTables.map(([name]) => name);
+const signInTableByKey = new Map<string, SQLiteTable>(signInTables);
+
+/**
+ * Explicit parent-before-child FK topological order covering every table in `signInSchema`.
+ * Restores insert in this order; wipes delete in the reverse order (child-before-parent).
+ */
+export const signInSchemaRestoreOrder = [
+	'user',
+	'organization',
+	'oauthResource',
+	'verification',
+	'jwks',
+	'oauthClientAssertion',
+	'deviceCode',
+	'signInAudit',
+	'organizationAuthorizationRevisions',
+	'personOrganizationAuthorizationRevisions',
+	'session',
+	'account',
+	'twoFactor',
+	'passkey',
+	'member',
+	'invitation',
+	'oauthClient',
+	'oauthClientResource',
+	'oauthConsent',
+	'oauthRefreshToken',
+	'oauthAccessToken',
+] as const satisfies readonly SignInSchemaTableKey[];
+
+/**
+ * Validate that a restore order matches `Object.keys(signInSchema)` with zero missing, extra,
+ * or duplicate keys, and satisfies every foreign-key dependency parent-before-child.
+ */
+export function assertValidSignInSchemaRestoreOrder(order: readonly string[]): void {
+	const seenKeys = new Set<string>();
+	const duplicates: string[] = [];
+	for (const key of order) {
+		if (seenKeys.has(key)) duplicates.push(key);
+		seenKeys.add(key);
+	}
+	if (duplicates.length > 0)
+		throw new Error(`signInSchemaRestoreOrder contains duplicate keys: ${duplicates.join(', ')}`);
+
+	const schemaKeys = new Set(Object.keys(signInSchema));
+	const missing = [...schemaKeys].filter((key) => !seenKeys.has(key));
+	const extra = [...seenKeys].filter((key) => !schemaKeys.has(key));
+	if (missing.length > 0 || extra.length > 0)
+		throw new Error(
+			`signInSchemaRestoreOrder drifted from signInSchema (missing: [${missing.join(', ')}], extra: [${extra.join(', ')}])`,
+		);
+
+	const restoredTables = new Set<SQLiteTable>();
+	for (const key of order) {
+		const table = signInTableByKey.get(key);
+		if (table === undefined)
+			throw new Error(`signInSchemaRestoreOrder references unknown table key: ${key}`);
+		for (const foreignKey of getTableConfig(table).foreignKeys) {
+			const parentTable = foreignKey.reference().foreignTable;
+			if (parentTable !== table && !restoredTables.has(parentTable))
+				throw new Error(
+					`signInSchemaRestoreOrder places child ${key} before parent ${getTableName(parentTable)}`,
+				);
+		}
+		restoredTables.add(table);
+	}
+}
+
+assertValidSignInSchemaRestoreOrder(signInSchemaRestoreOrder);
+
+const signInRestoreTables: readonly (readonly [SignInSchemaTableKey, SQLiteTable])[] =
+	signInSchemaRestoreOrder.map((name) => [name, signInSchema[name]] as const);
+const signInRestoreTableNames: readonly string[] = signInRestoreTables.map(([name]) => name);
 
 /** One sorted row list per table: the snapshot shape every assertion compares. */
 function sortedRows(rows: readonly StoredRow[]): readonly StoredRow[] {
@@ -51,11 +131,12 @@ function nonBlobColumns(table: SQLiteTable): SQLiteColumn[] {
 async function readTableKeyedRow(
 	database: SignInDatabase,
 	statement: SQL,
+	tableNames: readonly string[],
 ): Promise<Readonly<Record<string, unknown>>> {
 	const rows: unknown = await database.all(statement);
 	const first = z.array(z.unknown()).parse(rows)[0];
 	if (Array.isArray(first))
-		return Object.fromEntries(signInTables.map(([name], index) => [name, first[index]]));
+		return Object.fromEntries(tableNames.map((name, index) => [name, first[index]]));
 	return z.record(z.string(), z.unknown()).parse(first);
 }
 
@@ -75,7 +156,7 @@ export async function readRequestStorageSnapshot(
 		),
 		sql`, `,
 	)}`;
-	const row = await readTableKeyedRow(database, statement);
+	const row = await readTableKeyedRow(database, statement, signInTableNames);
 	return Object.fromEntries(
 		signInTables.map(([name, table]) => {
 			const columns = nonBlobColumns(table);
@@ -102,10 +183,95 @@ export async function readRequestStorageRowCounts(
 		),
 		sql`, `,
 	)}`;
-	const row = await readTableKeyedRow(database, statement);
+	const row = await readTableKeyedRow(database, statement, signInTableNames);
 	return Object.fromEntries(
 		signInTables.map(([name]) => [name, z.number().int().nonnegative().parse(row[name])] as const),
 	);
+}
+
+function quoteSqlIdentifier(identifier: string): string {
+	return `"${identifier.replaceAll('"', '""')}"`;
+}
+
+function quotedSqlLiteralExpression(column: SQLiteColumn): SQL {
+	// SQLite `quote(col)` preserves NULL, INTEGER, REAL and single-quoted TEXT exactly (for non-NUL
+	// TEXT; embedded NUL bytes are rejected upfront by `assertNoEmbeddedNulTextColumns`).
+	// Replacing LF/CR with SQLite `char(10)`/`char(13)` concatenation keeps every generated INSERT
+	// strictly single-line (safe for D1 `exec()` line splitting and per-statement fallback splitting).
+	return sql`replace(replace(quote(${column}), char(10), '''||char(10)||'''), char(13), '''||char(13)||''')`;
+}
+
+function sqlStringLiteral(value: string): SQL {
+	return sql.raw(`'${value.replaceAll("'", "''")}'`);
+}
+
+/**
+ * SQLite `quote()` truncates TEXT at embedded NUL bytes (`char(0)`). Reject any stored TEXT value
+ * containing an embedded NUL before generating restore SQL, naming only `table.column`.
+ */
+async function assertNoEmbeddedNulTextColumns(database: SignInDatabase): Promise<void> {
+	const statement = sql`select ${sql.join(
+		signInRestoreTables.map(([name, table]) => {
+			const checks = nonBlobColumns(table).map(
+				(column) =>
+					sql`case when exists(select 1 from ${table} where typeof(${column}) = 'text' and instr(${column}, char(0)) > 0) then ${sqlStringLiteral(column.name)} end`,
+			);
+			return sql`coalesce(${sql.join([...checks, sql`null`], sql`, `)}) as ${sql.identifier(name)}`;
+		}),
+		sql`, `,
+	)}`;
+	const row = await readTableKeyedRow(database, statement, signInRestoreTableNames);
+	for (const [name] of signInRestoreTables) {
+		const offendingColumn = row[name];
+		if (typeof offendingColumn === 'string' && offendingColumn.length > 0)
+			throw new Error(
+				`Storage restore capture refused: embedded NUL byte in ${name}.${offendingColumn}`,
+			);
+	}
+}
+
+/**
+ * Capture every existing row across all `signInSchema` tables in parent-before-child FK order as
+ * exact, type-preserving SQLite `INSERT` statements using SQLite's native `quote(col)`.
+ */
+export async function captureRequestStorageRestoreSql(
+	database: SignInDatabase,
+): Promise<CapturedRequestStorageRestore> {
+	await assertNoEmbeddedNulTextColumns(database);
+	const statement = sql`select ${sql.join(
+		signInRestoreTables.map(
+			([name, table]) =>
+				sql`(select json_group_array(json_array(${sql.join(
+					nonBlobColumns(table).map(quotedSqlLiteralExpression),
+					sql`, `,
+				)})) from ${table}) as ${sql.identifier(name)}`,
+		),
+		sql`, `,
+	)}`;
+	const row = await readTableKeyedRow(database, statement, signInRestoreTableNames);
+	const rowCounts = await readRequestStorageRowCounts(database);
+	const insertStatements: string[] = [];
+	for (const [name, table] of signInRestoreTables) {
+		const columns = nonBlobColumns(table);
+		const rawRows = z.array(z.array(z.string())).parse(JSON.parse(z.string().parse(row[name])));
+		if (rawRows.length !== rowCounts[name])
+			throw new Error(
+				`Storage restore capture drift for ${name}: captured ${String(rawRows.length)} rows, counted ${String(rowCounts[name])}`,
+			);
+		if (rawRows.length === 0) continue;
+		const sqlTableName = quoteSqlIdentifier(getTableName(table));
+		const sqlColumns = columns.map((column) => quoteSqlIdentifier(column.name)).join(', ');
+		for (const values of rawRows) {
+			if (values.length !== columns.length)
+				throw new Error(
+					`Storage restore capture column count mismatch for ${name}: expected ${String(columns.length)}, got ${String(values.length)}`,
+				);
+			insertStatements.push(
+				`INSERT INTO ${sqlTableName} (${sqlColumns}) VALUES (${values.join(', ')});`,
+			);
+		}
+	}
+	return { restoreSql: insertStatements.join('\n'), rowCounts };
 }
 
 function hasExec(client: unknown): client is { exec: (statements: string) => unknown } {
@@ -116,23 +282,103 @@ const sqlClientSchema = z.object({
 	exec: z.custom<(statements: string) => unknown>((value) => typeof value === 'function'),
 });
 
+function hasTransactionalExec(client: unknown): client is {
+	exec: (statements: string) => unknown;
+	transaction: (fn: () => void) => () => void;
+} {
+	return sqlTransactionClientSchema.safeParse(client).success;
+}
+
+const sqlTransactionClientSchema = z.object({
+	exec: z.custom<(statements: string) => unknown>((value) => typeof value === 'function'),
+	transaction: z.custom<(fn: () => void) => () => void>((value) => typeof value === 'function'),
+});
+
+const reverseRestoreTables: readonly SQLiteTable[] = signInRestoreTables
+	.toReversed()
+	.map(([, table]) => table);
+
+function buildWipeAndRestoreScript(database: SignInDatabase, restoreSql: string): string {
+	const deleteStatements = reverseRestoreTables.map(
+		(table) => `${database.delete(table).toSQL().sql};`,
+	);
+	return [...deleteStatements, restoreSql].filter((part) => part.trim() !== '').join('\n');
+}
+
 /**
- * Delete every row of every table, in the reverse of the schema's order. Where the driver exposes
- * `exec` (D1, better-sqlite3), one call runs all Drizzle-rendered `DELETE`s: about 5 ms instead of about 225 ms for
- * 21 statements; better-sqlite3 has it too. A driver without `exec` deletes table by table. Test
- * harness only: host code never runs `exec`
+ * Delete every row of every table, in reverse FK order (child-before-parent). Where the driver
+ * exposes `exec` (D1, better-sqlite3), one call runs all Drizzle-rendered `DELETE`s: about 5 ms
+ * instead of about 225 ms for 21 statements; better-sqlite3 has it too. A driver without `exec`
+ * deletes table by table. Test harness only: host code never runs `exec`
  * (openSignInDatabase forbids it), which is why this lives in test support.
  */
 export async function wipeRequestStorage(database: SignInDatabase): Promise<void> {
-	const tables = signInTables.toReversed().map(([, table]) => table);
 	const client: unknown = Reflect.get(database, '$client');
 	if (hasExec(client)) {
 		// Called on the driver itself: a parsed copy would lose its `this`.
 		// D1's exec is asynchronous (better-sqlite3's is not): wait, or the next read races it.
-		await client.exec(tables.map((table) => database.delete(table).toSQL().sql).join('; '));
+		await client.exec(
+			reverseRestoreTables.map((table) => `${database.delete(table).toSQL().sql};`).join('\n'),
+		);
 		return;
 	}
-	for (const table of tables) await database.delete(table);
+	for (const table of reverseRestoreTables) await database.delete(table);
+}
+
+/**
+ * Wipe every table in reverse FK order (child-before-parent) and restore the captured SQLite
+ * statements in parent-before-child order. Atomic via `client.transaction` on better-sqlite3,
+ * D1's internal transaction on `client.exec`, and `BEGIN IMMEDIATE`/`COMMIT`/`ROLLBACK` on the
+ * statement fallback. Failure diagnostics are sanitized so raw SQL and row values never leak.
+ */
+export async function wipeAndRestoreRequestStorage(
+	database: SignInDatabase,
+	restoreSql: string,
+): Promise<void> {
+	const client: unknown = Reflect.get(database, '$client');
+	if (hasTransactionalExec(client)) {
+		const script = buildWipeAndRestoreScript(database, restoreSql);
+		try {
+			const runAtomic = client.transaction(() => {
+				client.exec(script);
+			});
+			runAtomic();
+			return;
+		} catch {
+			throw new Error('S2 storage restore failed during exec');
+		}
+	}
+	if (hasExec(client)) {
+		const script = buildWipeAndRestoreScript(database, restoreSql);
+		try {
+			await client.exec(script);
+			return;
+		} catch {
+			throw new Error('S2 storage restore failed during exec');
+		}
+	}
+	const statements = restoreSql
+		.split('\n')
+		.map((line) => line.trim())
+		.filter((line) => line !== '');
+	let inTransaction = false;
+	try {
+		await database.run(sql.raw('BEGIN IMMEDIATE'));
+		inTransaction = true;
+		for (const table of reverseRestoreTables) await database.delete(table);
+		for (const statement of statements) await database.run(sql.raw(statement));
+		await database.run(sql.raw('COMMIT'));
+		inTransaction = false;
+	} catch {
+		if (inTransaction) {
+			try {
+				await database.run(sql.raw('ROLLBACK'));
+			} catch {
+				// Ignore rollback failure and report the sanitized restore failure below.
+			}
+		}
+		throw new Error('S2 storage restore failed during statement restore');
+	}
 }
 
 export function rowBytes(row: StoredRow): string {

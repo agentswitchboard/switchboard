@@ -15,21 +15,46 @@ interface AppEntry {
 	readonly periodSeconds: number;
 	readonly recoveryCodes: readonly string[];
 }
+export interface SoftwareTotpSnapshot {
+	readonly kind: 'software-totp-snapshot';
+}
+const snapshotEntries = new WeakMap<
+	SoftwareTotpSnapshot,
+	readonly (readonly [string, AppEntry])[]
+>();
+function cloneAppEntry(entry: AppEntry): AppEntry {
+	return {
+		secret: entry.secret,
+		digits: entry.digits,
+		periodSeconds: entry.periodSeconds,
+		recoveryCodes: [...entry.recoveryCodes],
+	};
+}
 export interface SoftwareTotpAuthenticator {
 	readonly observeEnrollment: (email: string, value: unknown) => void;
 	readonly enrollApp: (email: string, auth: PersonAuthRequest) => Promise<Response>;
 	readonly confirmApp: (email: string, auth: PersonAuthRequest) => Promise<Response>;
 	readonly ensureConfirmed: (email: string, auth: PersonAuthRequest) => Promise<void>;
 	readonly currentCode: (email: string) => Promise<string>;
+	readonly codesInWindow: (email: string, windowSteps?: number) => Promise<readonly string[]>;
 	readonly recoveryCode: (email: string, index?: number) => string;
 	readonly recoveryCodeCount: (email: string) => number;
+	readonly snapshotEnrolledApps: () => SoftwareTotpSnapshot;
 }
 
 /** A controlled external authenticator, owned by one harness. It learns the
  * secret only from the native one-time setup response and retains it in memory.
  * It never reads the sign-in DB, decrypts a server row, or prints credential data. */
-export function createSoftwareTotpAuthenticator(clock: SignInClock): SoftwareTotpAuthenticator {
+export function createSoftwareTotpAuthenticator(
+	clock: SignInClock,
+	initialSnapshot?: SoftwareTotpSnapshot,
+): SoftwareTotpAuthenticator {
 	const appsByEmail = new Map<string, AppEntry>();
+	if (initialSnapshot !== undefined) {
+		const entries = snapshotEntries.get(initialSnapshot);
+		if (entries === undefined) throw new Error('Unknown software authenticator snapshot');
+		for (const [email, entry] of entries) appsByEmail.set(email, cloneAppEntry(entry));
+	}
 	function requireApp(email: string): AppEntry {
 		const app = appsByEmail.get(email.toLowerCase());
 		if (app === undefined) throw new Error('Software authenticator has no enrolled app');
@@ -40,6 +65,16 @@ export function createSoftwareTotpAuthenticator(clock: SignInClock): SoftwareTot
 		return createOTP(app.secret, { digits: app.digits, period: app.periodSeconds }).hotp(
 			Math.floor(clock.now() / (app.periodSeconds * 1000)),
 		);
+	}
+	async function codesInWindow(email: string, windowSteps = 1): Promise<readonly string[]> {
+		const app = requireApp(email);
+		const currentStep = Math.floor(clock.now() / (app.periodSeconds * 1000));
+		const otp = createOTP(app.secret, { digits: app.digits, period: app.periodSeconds });
+		const codes: string[] = [];
+		for (let offset = -windowSteps; offset <= windowSteps; offset += 1) {
+			codes.push(await otp.hotp(currentStep + offset));
+		}
+		return codes;
 	}
 	function observeEnrollment(email: string, value: unknown): void {
 		const setup = setupSchema.parse(value);
@@ -83,6 +118,7 @@ export function createSoftwareTotpAuthenticator(clock: SignInClock): SoftwareTot
 		enrollApp,
 		confirmApp,
 		currentCode,
+		codesInWindow,
 		async ensureConfirmed(email, auth): Promise<void> {
 			if (!appsByEmail.has(email.toLowerCase()) && !(await enrollApp(email, auth)).ok)
 				throw new Error('Native app enrollment refused');
@@ -95,5 +131,13 @@ export function createSoftwareTotpAuthenticator(clock: SignInClock): SoftwareTot
 			return recovery;
 		},
 		recoveryCodeCount: (email) => requireApp(email).recoveryCodes.length,
+		snapshotEnrolledApps(): SoftwareTotpSnapshot {
+			const token: SoftwareTotpSnapshot = Object.freeze({ kind: 'software-totp-snapshot' });
+			snapshotEntries.set(
+				token,
+				[...appsByEmail.entries()].map(([email, entry]) => [email, cloneAppEntry(entry)] as const),
+			);
+			return token;
+		},
 	};
 }

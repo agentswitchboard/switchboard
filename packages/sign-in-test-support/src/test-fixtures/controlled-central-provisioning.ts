@@ -46,6 +46,22 @@ export interface CentralPeerExchange {
 		| { readonly kind: 'answered'; readonly status: number; readonly body: string }
 		| { readonly kind: 'lost-reply' };
 }
+export interface ControlledCentralStateSnapshot {
+	readonly kind: 'controlled-central-state-snapshot';
+}
+interface ControlledCentralPeerState {
+	readonly stamps: readonly (readonly [string, ControlledStoredStamp])[];
+	readonly floors: readonly (readonly [string, number])[];
+	readonly reply: ControlledProvisioningReply;
+	readonly pushReply: ControlledPushReply;
+	readonly applySetup: boolean;
+	readonly refuseUnstamped: boolean;
+}
+const centralStateSnapshots = new WeakMap<
+	ControlledCentralStateSnapshot,
+	ControlledCentralPeerState
+>();
+
 export interface ControlledCentralProvisioning {
 	readonly exchanges: readonly CentralPeerExchange[];
 	readonly arrivals: readonly CentralPeerArrival[];
@@ -78,6 +94,12 @@ export interface ControlledCentralProvisioning {
 	readonly refuseUnstampedStores: (enabled: boolean) => void;
 	/** True once central holds both the organization floor and the person's floor. */
 	readonly hasFloors: (organizationId: string, personId: string) => boolean;
+	/** Capture an opaque immutable snapshot of stamps, floors and reply configuration. */
+	readonly snapshotPeerState: () => ControlledCentralStateSnapshot;
+	/** Restore stamps, floors and reply configuration from a prior snapshot. */
+	readonly restorePeerState: (snapshot: ControlledCentralStateSnapshot) => void;
+	/** Clear retained stamps and monotonic floors while keeping configured reply modes intact. */
+	readonly resetPeerState: () => void;
 	readonly fetch: (request: Request) => Promise<Response>;
 }
 
@@ -167,6 +189,38 @@ export function createControlledCentralProvisioning(
 		hasFloors: (organizationId: string, personId: string): boolean =>
 			floors.has(`organization/${organizationId}`) &&
 			floors.has(`person/${organizationId}/${personId}`),
+		snapshotPeerState: (): ControlledCentralStateSnapshot => {
+			const token: ControlledCentralStateSnapshot = Object.freeze({
+				kind: 'controlled-central-state-snapshot',
+			});
+			centralStateSnapshots.set(token, {
+				stamps: [...stamps.entries()].map(
+					([organizationId, stamp]) => [organizationId, { ...stamp }] as const,
+				),
+				floors: [...floors.entries()].map(([key, revision]) => [key, revision] as const),
+				reply,
+				pushReply,
+				applySetup,
+				refuseUnstamped,
+			});
+			return token;
+		},
+		restorePeerState: (snapshot: ControlledCentralStateSnapshot): void => {
+			const state = centralStateSnapshots.get(snapshot);
+			if (state === undefined) throw new Error('Unknown controlled central state snapshot');
+			stamps.clear();
+			for (const [organizationId, stamp] of state.stamps) stamps.set(organizationId, { ...stamp });
+			floors.clear();
+			for (const [key, revision] of state.floors) floors.set(key, revision);
+			reply = state.reply;
+			pushReply = state.pushReply;
+			applySetup = state.applySetup;
+			refuseUnstamped = state.refuseUnstamped;
+		},
+		resetPeerState: (): void => {
+			stamps.clear();
+			floors.clear();
+		},
 		async fetch(request: Request): Promise<Response> {
 			// Count before dispatch, body parsing or authorization rejection. Unknown paths
 			// and methods are classified rather than retaining arbitrary request values.
