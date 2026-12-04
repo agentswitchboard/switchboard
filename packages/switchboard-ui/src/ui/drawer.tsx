@@ -90,30 +90,53 @@ export function useResponsiveDrawerDirection(): DrawerDirection {
 	);
 }
 
-export type DrawerProps = Omit<
+export type DrawerProps = Pick<
 	DrawerPrimitive.Root.Props,
-	| 'modal'
-	| 'swipeDirection'
-	| 'snapPoints'
-	| 'snapPoint'
-	| 'activeSnapPoint'
-	| 'defaultSnapPoint'
-	| 'onSnapPointChange'
-	| 'snapToSequentialPoints'
+	| 'open'
+	| 'defaultOpen'
+	| 'onOpenChange'
+	| 'onOpenChangeComplete'
+	| 'disablePointerDismissal'
+	| 'actionsRef'
+	| 'handle'
+	| 'triggerId'
+	| 'defaultTriggerId'
+	| 'children'
 > & {
 	readonly direction?: DrawerDirection | undefined;
 };
 
-export function Drawer({ direction = 'right', ...props }: DrawerProps): ReactElement {
-	const swipeDirection = direction === 'bottom' ? 'down' : 'right';
+export function Drawer({
+	direction = 'right',
+	open,
+	defaultOpen,
+	onOpenChange,
+	onOpenChangeComplete,
+	disablePointerDismissal,
+	actionsRef,
+	handle,
+	triggerId,
+	defaultTriggerId,
+	children,
+}: DrawerProps): ReactElement {
+	const resolvedSwipeDirection = direction === 'bottom' ? 'down' : 'right';
 	return (
 		<DrawerDirectionContext value={direction}>
 			<DrawerPrimitive.Root
-				data-slot="drawer"
+				open={open}
+				defaultOpen={defaultOpen}
+				onOpenChange={onOpenChange}
+				onOpenChangeComplete={onOpenChangeComplete}
+				disablePointerDismissal={disablePointerDismissal}
+				actionsRef={actionsRef}
+				handle={handle}
+				triggerId={triggerId}
+				defaultTriggerId={defaultTriggerId}
 				modal={true}
-				swipeDirection={swipeDirection}
-				{...props}
-			/>
+				swipeDirection={resolvedSwipeDirection}
+			>
+				{children}
+			</DrawerPrimitive.Root>
 		</DrawerDirectionContext>
 	);
 }

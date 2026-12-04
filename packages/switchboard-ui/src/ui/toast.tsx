@@ -219,6 +219,14 @@ function findRemainingToastButton(
 	return null;
 }
 
+function tryFocusElement(candidate: HTMLElement | null): boolean {
+	if (candidate === null || !candidate.isConnected) {
+		return false;
+	}
+	candidate.focus();
+	return document.activeElement === candidate;
+}
+
 function restoreFocusBeforeDismiss(
 	triggerButton: HTMLButtonElement,
 	region: HTMLElement | null,
@@ -229,19 +237,17 @@ function restoreFocusBeforeDismiss(
 	}
 	const dismissingToast = triggerButton.closest('[data-slot="toast-item"]');
 	const nextToastButton = findRemainingToastButton(region, dismissingToast);
-	if (nextToastButton !== null) {
-		nextToastButton.focus();
+	if (tryFocusElement(nextToastButton)) {
 		return;
 	}
 	if (
 		previousFocus !== null &&
-		previousFocus.isConnected &&
-		(region === null || !region.contains(previousFocus))
+		(region === null || !region.contains(previousFocus)) &&
+		tryFocusElement(previousFocus)
 	) {
-		previousFocus.focus();
 		return;
 	}
-	region?.focus();
+	tryFocusElement(region);
 }
 
 /**

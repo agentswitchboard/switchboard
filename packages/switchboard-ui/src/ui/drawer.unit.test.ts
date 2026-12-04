@@ -17,6 +17,7 @@ import {
 	DrawerTrigger,
 	useResponsiveDrawerDirection,
 	type DrawerDirection,
+	type DrawerProps,
 	type DrawerSize,
 } from './drawer';
 
@@ -258,5 +259,42 @@ describe('Base UI Drawer primitive', () => {
 		} finally {
 			mediaMock.restore();
 		}
+	});
+
+	it('ignores unsupported runtime modal, swipeDirection, and snapPoints keys in a typed Drawer props spread', () => {
+		const spreadOptions: DrawerProps & {
+			readonly modal: boolean;
+			readonly swipeDirection: 'right';
+			readonly snapPoints: number[];
+		} = {
+			defaultOpen: true,
+			direction: 'bottom',
+			modal: false,
+			swipeDirection: 'right',
+			snapPoints: [0.5],
+		};
+
+		render(
+			createElement(
+				Drawer,
+				spreadOptions,
+				createElement(
+					DrawerContent,
+					null,
+					createElement(
+						DrawerHeader,
+						null,
+						createElement(DrawerTitle, null, 'Spread regression'),
+						createElement(DrawerDescription, null, 'Allowlisted root props only.'),
+					),
+				),
+			),
+		);
+
+		const content = document.querySelector('[data-slot="drawer-content"]');
+		expect(content).not.toBeNull();
+		expect(content?.getAttribute('data-direction')).toBe('bottom');
+		expect(content?.getAttribute('data-swipe-direction')).toBe('down');
+		expect(document.querySelector('[role="presentation"][data-base-ui-inert]')).not.toBeNull();
 	});
 });

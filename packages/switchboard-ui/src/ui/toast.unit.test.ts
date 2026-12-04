@@ -81,6 +81,50 @@ describe('ToastRegion action contract, focus restoration, and timer pause/resume
 		expect(document.activeElement).not.toBe(document.body);
 	});
 
+	it('falls back to the ToastRegion landmark when the prior non-toast control becomes disabled before action activation', () => {
+		const onUndo = vi.fn();
+		render(
+			createElement(
+				'div',
+				null,
+				createElement('button', { type: 'button' }, 'Archive workspace'),
+				createElement(ToastRegion),
+			),
+		);
+
+		const triggerButton = screen.getByRole('button', { name: 'Archive workspace' });
+		expect(triggerButton instanceof HTMLButtonElement).toBe(true);
+		triggerButton.focus();
+		expect(document.activeElement).toBe(triggerButton);
+
+		act((): void => {
+			toast.success('Workspace archived', {
+				action: {
+					label: 'Undo',
+					onClick: onUndo,
+				},
+			});
+		});
+
+		const actionButton = screen.getByRole('button', { name: 'Undo' });
+		actionButton.focus();
+		expect(document.activeElement).toBe(actionButton);
+
+		// Simulate the origin button becoming disabled while the toast is open.
+		if (triggerButton instanceof HTMLButtonElement) {
+			triggerButton.disabled = true;
+		}
+
+		fireEvent.click(actionButton);
+
+		expect(onUndo).toHaveBeenCalledOnce();
+		expect(screen.queryByText('Workspace archived')).toBeNull();
+		const toastRegion = document.querySelector('[data-slot="toast-region"]');
+		expect(toastRegion).not.toBeNull();
+		expect(document.activeElement).toBe(toastRegion);
+		expect(document.activeElement).not.toBe(document.body);
+	});
+
 	it('preserves focus on a target control when ToastAction onClick moves focus there', () => {
 		render(
 			createElement(
