@@ -73,6 +73,11 @@ function throwUndefinedReason(): never {
 it('replays a failed scheduled host case, counts reproduced and undefined failures, and regains a healthy lane', async () => {
 	if (family === undefined || classification === undefined)
 		throw new Error('the social sign-in family is missing');
+	const expectedCallbackBoundaryOffset = family
+		.variantSteps(syntheticRequestFamilyContext)
+		.map(variantKey)
+		.indexOf(callbackBoundaryVariant);
+	expect(expectedCallbackBoundaryOffset).toBeGreaterThan(0);
 	const group = {
 		family,
 		caller: 'signed-out',
@@ -104,8 +109,8 @@ it('replays a failed scheduled host case, counts reproduced and undefined failur
 	// The print carries the whole identity: seed, offset, route, caller, variant and the draws.
 	const replay = parseFailureReplay(printed);
 	expect(replay.seed).toBeTypeOf('number');
-	// The coverage pass runs variant family n at seed offset n: the callbackURL boundary is not the first.
-	expect(replay.offset).toBeGreaterThan(0);
+	// The coverage pass runs variant family n at seed offset n: targeting a variant keeps its exact plan offset.
+	expect(replay.offset).toBe(expectedCallbackBoundaryOffset);
 	expect(replay.route).toBe(routeKey(family.route));
 	expect(replay.caller).toBe('signed-out');
 	expect(replay.variant).toBe(callbackBoundaryVariant);

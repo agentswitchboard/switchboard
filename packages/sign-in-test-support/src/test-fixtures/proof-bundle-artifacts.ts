@@ -143,68 +143,84 @@ export async function proofSourceIdentities(
 	};
 }
 
+const frozenProductionHostRoutes = [
+	{
+		filter: '^#sign-in-test-support/test-fixtures/controlled-worker-date$',
+		target: './controlled-date.mjs',
+	},
+	{
+		filter: '^#sign-in-test-support/test-fixtures/native-signature-observer$',
+		target: './native-signature-observer.mjs',
+	},
+	{
+		filter: '^@agent-collaboration/sign-in-host-cloudflare$',
+		target: './production-auth.mjs',
+	},
+	{
+		filter: '^#worker-host/(?:index|durable-workspace-authority/workspace-authority)$',
+		target: './production-gateway.mjs',
+	},
+] as const;
+
 const frozenProductionHosts: Plugin = {
 	name: 'frozen-production-host-modules',
 	setup(bundler): void {
-		bundler.onResolve(
-			{ filter: new RegExp('^#sign-in-test-support/test-fixtures/controlled-worker-date$') },
-			() => ({ path: './controlled-date.mjs', external: true }),
-		);
-		bundler.onResolve(
-			{ filter: new RegExp('^#sign-in-test-support/test-fixtures/native-signature-observer$') },
-			() => ({ path: './native-signature-observer.mjs', external: true }),
-		);
-		bundler.onResolve(
-			{
-				filter: new RegExp(
-					'^(?:@agent-collaboration/sign-in-host-cloudflare|#worker-host/(?:index|durable-workspace-authority/workspace-authority))$',
-				),
-			},
-			(request) => ({
-				path:
-					request.path === '@agent-collaboration/sign-in-host-cloudflare'
-						? './production-auth.mjs'
-						: './production-gateway.mjs',
+		for (const route of frozenProductionHostRoutes) {
+			bundler.onResolve({ filter: new RegExp(route.filter) }, () => ({
+				path: route.target,
 				external: true,
-			}),
-		);
+			}));
+		}
 	},
 };
 
-const workerBuildSignature = proofDigest(
-	JSON.stringify({
-		esbuildVersion,
-		format: 'esm',
-		platform: 'neutral',
-		target: 'es2022',
-		conditions: ['workerd', 'worker', 'browser'],
-		mainFields: ['module', 'main'],
-		external: ['cloudflare:workers', 'node:*'],
-		frozenProductionHostAliases: [
-			'./controlled-date.mjs',
-			'./native-signature-observer.mjs',
-			'./production-auth.mjs',
-			'./production-gateway.mjs',
-		],
-	}),
-);
+const baseWorkerBuildOptions = {
+	bundle: true,
+	write: false,
+	metafile: true,
+	format: 'esm',
+	platform: 'neutral',
+	target: 'es2022',
+	conditions: ['workerd', 'worker', 'browser'],
+	mainFields: ['module', 'main'],
+	external: ['cloudflare:workers', 'node:*'],
+	logLevel: 'silent',
+} as const;
+
+const productionTsconfigRaw = { compilerOptions: {} } as const;
+
+const workerBuildSignatures: Readonly<Record<'production' | 'proof', string>> = {
+	production: proofDigest(
+		JSON.stringify({
+			esbuildVersion,
+			options: { ...baseWorkerBuildOptions, tsconfigRaw: productionTsconfigRaw },
+		}),
+	),
+	proof: proofDigest(
+		JSON.stringify({
+			esbuildVersion,
+			options: baseWorkerBuildOptions,
+			plugins: [{ name: frozenProductionHosts.name, routes: frozenProductionHostRoutes }],
+		}),
+	),
+};
 
 async function compileWorkerBundle(request: ProofBundleCacheRequest): Promise<CompiledProofBundle> {
 	const result = await build({
 		absWorkingDir: request.root,
 		entryPoints: [request.entry],
-		bundle: true,
+		bundle: baseWorkerBuildOptions.bundle,
 		write: false,
 		metafile: true,
-		format: 'esm',
-		platform: 'neutral',
-		target: 'es2022',
-		conditions: ['workerd', 'worker', 'browser'],
-		mainFields: ['module', 'main'],
-		external: ['cloudflare:workers', 'node:*'],
-		logLevel: 'silent',
+		format: baseWorkerBuildOptions.format,
+		platform: baseWorkerBuildOptions.platform,
+		target: baseWorkerBuildOptions.target,
+		conditions: [...baseWorkerBuildOptions.conditions],
+		mainFields: [...baseWorkerBuildOptions.mainFields],
+		external: [...baseWorkerBuildOptions.external],
+		logLevel: baseWorkerBuildOptions.logLevel,
 		...(request.kind === 'production'
-			? { tsconfigRaw: { compilerOptions: {} } }
+			? { tsconfigRaw: { compilerOptions: { ...productionTsconfigRaw.compilerOptions } } }
 			: { plugins: [frozenProductionHosts] }),
 	});
 	const output = result.outputFiles[0];
@@ -239,7 +255,7 @@ async function bundleWorker(props: {
 			root: props.root,
 			entry: props.entry,
 			kind: props.kind,
-			buildSignature: workerBuildSignature,
+			buildSignature: workerBuildSignatures[props.kind],
 		},
 		props.fileHashes === undefined ? undefined : { fileHashes: props.fileHashes },
 	);
