@@ -15,6 +15,7 @@ import {
 	createSharedOrganizationSequenceHost,
 	type OrganizationSequenceHost,
 } from '#sign-in-test-support/fuzz/organization-sequence-host';
+import { expectOrganizationSequenceHostIsolation } from '#sign-in-test-support/fuzz/organization-sequence-isolation-proof';
 import { storageCaseOwnerEmail } from '#sign-in-test-support/storage-cases/storage-case-context';
 import { initialSignInTestTime } from '#sign-in-test-support/test-fixtures/controlled-sign-in-time';
 
@@ -422,4 +423,7 @@ for (const leg of ['better-sqlite3', 'd1-workerd'] as const) {
 			}
 		});
 	}
+	it(`S3 shared host resets execution state to cold parity and disposes on reset, clear, or abort failure on ${leg}`, async (): Promise<void> => {
+		await expectOrganizationSequenceHostIsolation(leg);
+	});
 }

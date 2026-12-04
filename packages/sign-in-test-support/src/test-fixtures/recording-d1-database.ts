@@ -70,6 +70,7 @@ export async function handleDatabaseProofControl(request: Request): Promise<Resp
 		.discriminatedUnion('kind', [
 			z.strictObject({ kind: z.literal('fault'), fault: databaseFaultSchema.nullable() }),
 			z.strictObject({ kind: z.literal('observe-organization-reads') }),
+			z.strictObject({ kind: z.literal('reset-proof-state') }),
 			z.strictObject({
 				kind: z.literal('observe-disable'),
 				clientId: z.string(),
@@ -81,6 +82,15 @@ export async function handleDatabaseProofControl(request: Request): Promise<Resp
 	else if (control.kind === 'observe-organization-reads') {
 		organizationReads.lookup = 0;
 		organizationReads.list = 0;
+	} else if (control.kind === 'reset-proof-state') {
+		activeFault = null;
+		observedClient = null;
+		disabledWrites.length = 0;
+		driverFailures.length = 0;
+		organizationReads.lookup = 0;
+		organizationReads.list = 0;
+		failNextPasskeyUserRead = false;
+		lastSessionInsert = null;
 	} else {
 		observedClient = control;
 		disabledWrites.length = 0;

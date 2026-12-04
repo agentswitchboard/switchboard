@@ -17,6 +17,7 @@ import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixture
 import { organizationReadProbeHeader } from '#sign-in-test-support/test-fixtures/organization-read-proof';
 import {
 	buildSharedOrganizationReadScenarioLease,
+	type OrganizationReadLeaseOptions,
 	type SharedOrganizationReadScenarioLease,
 } from '#sign-in-test-support/test-fixtures/organization-read-scenario-lease';
 import {
@@ -84,11 +85,13 @@ export async function createOrganizationReadScenario(): Promise<OrganizationRead
 	}
 }
 
-export type { SharedOrganizationReadScenarioLease };
+export type { OrganizationReadLeaseOptions, SharedOrganizationReadScenarioLease };
 
 /** Serial per-file reset-qualified lease for clean People read scenarios. */
-export function createSharedOrganizationReadScenarioLease(): SharedOrganizationReadScenarioLease {
-	return buildSharedOrganizationReadScenarioLease(createOrganizationReadScenario);
+export function createSharedOrganizationReadScenarioLease(
+	options?: OrganizationReadLeaseOptions,
+): SharedOrganizationReadScenarioLease {
+	return buildSharedOrganizationReadScenarioLease(createOrganizationReadScenario, options);
 }
 
 export async function inviteOrganizationReadPerson(props: {

@@ -402,7 +402,9 @@ export function createOrganizationRuntime(props: {
 	}
 	async function clear(): Promise<void> {
 		await resetStorageCase(context);
+		context.resetExecutionState();
 		setTime(initialSignInTestTime);
+		requestNumber = 0;
 		cookies.clear();
 		peopleByEmail.clear();
 		for (const [table, count] of Object.entries(
@@ -412,11 +414,14 @@ export function createOrganizationRuntime(props: {
 		}
 		if (context.platform.clock.now() !== initialSignInTestTime)
 			throw new Error('S3 host clear did not restore initial clock');
+		if (context.issuedIds.length !== 0) throw new Error('S3 host clear did not clear issued IDs');
 	}
 	return {
 		async reset(): Promise<OrganizationProjection> {
 			await resetStorageCase(context);
+			context.resetExecutionState();
 			setTime(initialSignInTestTime);
+			requestNumber = 0;
 			cookies.clear();
 			peopleByEmail.clear();
 			const people = await Promise.all(

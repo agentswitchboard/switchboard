@@ -2,13 +2,10 @@ import { invitation, member, user } from '@agent-collaboration/sign-in-core';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, expect, it } from 'vitest';
 
-import {
-	readRequestStorageSnapshot,
-	snapshotDigest,
-} from '#sign-in-test-support/fuzz/request-storage-snapshot';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { expectOrganizationReadBearerRefusals } from '#sign-in-test-support/test-fixtures/organization-read-bearer-scenario';
+import { expectPeopleReadLeaseIsolationAndParity } from '#sign-in-test-support/test-fixtures/organization-read-lease-isolation-proof';
 import {
 	createOrganizationReadScenario,
 	createSharedOrganizationReadScenarioLease,
@@ -274,108 +271,41 @@ it('people: native organization reads stay 404 for an owner and a member while a
 	await scenarioLease.withScenario(async (scenario): Promise<void> => {
 		const { harness } = scenario;
 		const joined = await joinOrganizationReadPerson({ scenario, email: 'member@example.invalid' });
+		const memberBrowserAddress = harness.browserAddress();
+		const observedAddresses = { owner: new Set<string>(), member: new Set<string>() };
 		await runOrganizationReadCases(
-			[scenario.ownerCookie, joined.cookie].flatMap((cookie) =>
+			(
+				[
+					['owner', scenario.ownerCookie],
+					['member', joined.cookie],
+				] as const
+			).flatMap(([actor, cookie]) =>
 				['list', 'get-full-organization', 'list-members', 'list-invitations'].map((route) => ({
+					actor,
 					cookie,
 					route,
 				})),
 			),
-			async ({ cookie, route }): Promise<void> => {
+			async ({ actor, cookie, route }): Promise<void> => {
 				const before = await allSignInRowFingerprints(harness);
 				const response = await harness.auth(
 					`/api/auth/organization/${route}?organizationId=${scenario.organizationId}`,
 					{ headers: { cookie } },
 				);
+				const forwardedAddress = harness.lastForwardedClientAddress();
+				if (forwardedAddress === null) throw new Error('Expected forwarded browser address');
+				observedAddresses[actor].add(forwardedAddress);
 				expect(response.status).toBe(404);
 				expect(await response.json()).toEqual({ error: 'not-found' });
 				expect(await allSignInRowFingerprints(harness)).toEqual(before);
 			},
 		);
+		expect([...observedAddresses.member]).toEqual([memberBrowserAddress]);
+		expect([...observedAddresses.owner]).toHaveLength(1);
+		expect([...observedAddresses.owner]).not.toEqual([memberBrowserAddress]);
 	});
 });
 
-it('people: shared organization read lease erases storage mutations and spent browser quotas and discards on failure or clock drift', async (): Promise<void> => {
-	const isolatedLease = createSharedOrganizationReadScenarioLease();
-	try {
-		let baselineDigest = '';
-		let firstIssuer = '';
-		let firstOwnerId = '';
-
-		await isolatedLease.withScenario(async (scenario): Promise<void> => {
-			firstIssuer = scenario.harness.issuer;
-			firstOwnerId = scenario.ownerId;
-			expect(scenario.harness.cookie()).toBe('');
-			baselineDigest = snapshotDigest(await readRequestStorageSnapshot(scenario.harness.database));
-
-			await scenario.harness.database
-				.update(user)
-				.set({ image: 'mutated-lease-canary' })
-				.where(eq(user.id, scenario.ownerId));
-			await seedOrganizationReadMember({ scenario, index: 1 });
-			await seedOrganizationReadInvitation({ scenario, email: 'leaked-invite@example.invalid' });
-			await joinOrganizationReadPerson({ scenario, email: 'leaked-member@example.invalid' });
-
-			// Exhaust the live sign-in quota for this logical browser key to prove per-case address isolation.
-			scenario.harness.useBrowser('quota-spender');
-			const spendQuota = async (attempt: number): Promise<number> => {
-				if (attempt > 40) return 0;
-				const response = await scenario.harness.auth('/api/auth/sign-in/social', {
-					method: 'POST',
-					headers: { 'content-type': 'application/json' },
-					body: '{}',
-				});
-				if (response.status === 429) return attempt;
-				return spendQuota(attempt + 1);
-			};
-			expect(await spendQuota(1)).toBeGreaterThan(0);
-			expect(snapshotDigest(await readRequestStorageSnapshot(scenario.harness.database))).not.toBe(
-				baselineDigest,
-			);
-		});
-
-		await isolatedLease.withScenario(async (scenario): Promise<void> => {
-			expect(scenario.harness.issuer).toBe(firstIssuer);
-			expect(scenario.ownerId).toBe(firstOwnerId);
-			expect(scenario.harness.cookie()).toBe('');
-			expect(snapshotDigest(await readRequestStorageSnapshot(scenario.harness.database))).toBe(
-				baselineDigest,
-			);
-			// Same logical browser key must get a fresh per-case address and not inherit the spent 429 quota.
-			scenario.harness.useBrowser('quota-spender');
-			const freshBrowserResponse = await scenario.harness.auth('/api/auth/sign-in/social', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: '{}',
-			});
-			expect(freshBrowserResponse.status).not.toBe(429);
-			expect(await scenario.harness.totpAuthenticator.currentCode('owner@example.invalid')).toMatch(
-				/^\d{6}$/u,
-			);
-			// Moving the host clock inside a leased case must force discard on release.
-			await setOrganizationReadClock(scenario.harness, controlledSignInClock.now() + 60_000);
-		});
-
-		let secondIssuer = '';
-		let secondOwnerId = '';
-		await expect(
-			isolatedLease.withScenario(async (scenario): Promise<void> => {
-				secondIssuer = scenario.harness.issuer;
-				secondOwnerId = scenario.ownerId;
-				expect(secondIssuer).not.toBe(firstIssuer);
-				expect(secondOwnerId).not.toBe(firstOwnerId);
-				expect(scenario.harness.currentHostClockMs()).toBe(controlledSignInClock.now());
-				throw new Error('forced leased case failure');
-			}),
-		).rejects.toThrow('forced leased case failure');
-
-		await isolatedLease.withScenario(async (scenario): Promise<void> => {
-			expect(scenario.harness.issuer).not.toBe(secondIssuer);
-			expect(scenario.ownerId).not.toBe(secondOwnerId);
-			const response = await requestOrganizationRead({ scenario, kind: 'list' });
-			expect(response.status).toBe(200);
-		});
-	} finally {
-		await isolatedLease.close();
-	}
+it('people: shared organization read lease preserves cookie routing, resets fixture state with cold-vs-warm parity, and discards on failure, clock drift, or aborted hold', async (): Promise<void> => {
+	await expectPeopleReadLeaseIsolationAndParity();
 });

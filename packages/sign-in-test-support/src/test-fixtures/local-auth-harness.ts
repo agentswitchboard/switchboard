@@ -70,7 +70,10 @@ import {
 	createDatabaseProofControls,
 	type DatabaseProofControls,
 } from '#sign-in-test-support/test-fixtures/database-proof-controls';
-import { createExternalSocialProviderProtocol } from '#sign-in-test-support/test-fixtures/external-social-provider-protocol';
+import {
+	createExternalSocialProviderProtocol,
+	type SocialProviderProtocolSnapshot,
+} from '#sign-in-test-support/test-fixtures/external-social-provider-protocol';
 import { retainJwksFetchStructuredLog } from '#sign-in-test-support/test-fixtures/jwks-fetch-observation';
 import { createLocalAuthBrowser } from '#sign-in-test-support/test-fixtures/local-auth-browser';
 import {
@@ -110,7 +113,11 @@ import {
 	relayUpgrade,
 	upgradeRequestHead,
 } from '#sign-in-test-support/test-fixtures/person-link-upgrade-relay';
-import { createProofBrowserAddresses } from '#sign-in-test-support/test-fixtures/proof-browser-addresses';
+import {
+	createProofBrowserAddresses,
+	type ProofBrowserAddressMapCounts,
+	type ProofBrowserAddressReset,
+} from '#sign-in-test-support/test-fixtures/proof-browser-addresses';
 import {
 	loadProofBundles,
 	proofModuleHashes,
@@ -265,17 +272,27 @@ export async function startLocalAuthHarness(
 		readonly fireCron: (cron: string) => Promise<void>;
 		/** Resolves once every after-response task the sign-in host deferred has finished. */
 		readonly settleDeferredWork: () => Promise<void>;
+		/** Count of tracked deferred after-response jobs that rejected as of the latest settle. */
+		readonly deferredWorkRejectedCount: () => number;
+		/** Resets proof-driver counters, faults and observations on the active sign-in host. */
+		readonly resetDatabaseProofState: () => Promise<void>;
 		/** The harness host's current clock in epoch ms, updated when POST /__auth-proof/set-clock succeeds. */
 		readonly currentHostClockMs: () => number;
 		readonly cookie: () => string;
 		readonly useBrowser: (browserKey: string) => void;
 		readonly browserAddress: () => string;
+		readonly resetBrowserAddresses: (options?: ProofBrowserAddressReset) => void;
+		readonly browserAddressMapCounts: () => ProofBrowserAddressMapCounts;
+		readonly lastForwardedClientAddress: () => string | null;
 		readonly authAsBrowser: (
 			browserKey: string,
 			pathname: string,
 			init?: RequestInit,
 		) => Promise<Response>;
 		readonly clearBrowserSession: () => void;
+		readonly googleExchanges: () => number;
+		readonly snapshotSocialProviders: () => SocialProviderProtocolSnapshot;
+		readonly restoreSocialProviders: (snapshot: SocialProviderProtocolSnapshot) => void;
 		readonly providerCallback: (
 			provider: SocialLoginProvider,
 			url: URL,
@@ -323,6 +340,8 @@ export async function startLocalAuthHarness(
 	const forwarderLifecycle = createAuthProofForwarderLifecycle();
 	const httpResponseHolds = createAuthProofHttpResponseHolds();
 	let hostClockMs: number | null = null;
+	let lastForwardedClientAddress: string | null = null;
+	let lastDeferredWorkRejectedCount = 0;
 	const server = createServer((request, response) => {
 		void forwarderLifecycle.trackRequest(async (): Promise<void> => {
 			const transportRequestId = controlledSignInIds.nextId();
@@ -399,6 +418,8 @@ export async function startLocalAuthHarness(
 				delete headers['cf-connecting-ip'];
 				if (!gatewayRequest) {
 					headers['x-auth-proof-client-address'] = browserAddress;
+					if (!pathnameOnly.startsWith('/__auth-proof/'))
+						lastForwardedClientAddress = browserAddress;
 					if (options.cloudflareClientAddress !== 'absent')
 						headers['cf-connecting-ip'] = browserAddress;
 				}
@@ -1225,13 +1246,37 @@ export async function startLocalAuthHarness(
 		async settleDeferredWork(): Promise<void> {
 			const response = await auth('/__auth-proof/deferred-work');
 			if (!response.ok) throw new Error('Deferred work did not settle');
+			lastDeferredWorkRejectedCount = z
+				.strictObject({
+					kind: z.literal('settled'),
+					rejectedCount: z.number().int().nonnegative(),
+				})
+				.parse(await response.json()).rejectedCount;
+		},
+		deferredWorkRejectedCount: (): number => lastDeferredWorkRejectedCount,
+		async resetDatabaseProofState(): Promise<void> {
+			const response = await auth('/__auth-proof/database-control', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ kind: 'reset-proof-state' }),
+			});
+			if (!response.ok) throw new Error('Proof database state reset refused');
 		},
 		currentHostClockMs: (): number => hostClockMs ?? controlledSignInClock.now(),
 		cookie: browser.cookie,
 		useBrowser: browserAddresses.useBrowser,
 		browserAddress: browserAddresses.current,
+		resetBrowserAddresses: (resetOptions?: ProofBrowserAddressReset): void => {
+			browserAddresses.reset(resetOptions);
+			lastForwardedClientAddress = null;
+		},
+		browserAddressMapCounts: browserAddresses.mapCounts,
+		lastForwardedClientAddress: (): string | null => lastForwardedClientAddress,
 		authAsBrowser,
 		clearBrowserSession: browser.clear,
+		googleExchanges: providers.google.exchanges,
+		snapshotSocialProviders: providers.snapshotState,
+		restoreSocialProviders: providers.restoreState,
 		providerCallback: providers.authorize,
 		managementHolds: proofBarriers.managementHolds,
 		httpResponseHolds,

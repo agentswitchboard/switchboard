@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
+import { onTestFinished } from 'vitest';
 import { z } from 'zod';
 
 import {
@@ -29,14 +30,24 @@ import {
 } from '#sign-in-test-support/test-fixtures/worker-module-manifest';
 
 export interface OrganizationSequenceHost {
+	readonly hostId: string;
 	readonly reset: () => Promise<OrganizationProjection>;
 	readonly clear: () => Promise<void>;
 	readonly execute: (operation: OrganizationOperation) => Promise<OrganizationReceipt>;
 	readonly close: () => Promise<void>;
 }
 
+export interface SharedOrganizationSequenceHostOptions {
+	readonly leg: StorageTestLeg;
+	readonly setNativeTime: (milliseconds: number) => void;
+	/** Test-only hook invoked before `reset()` on the backing host to prove immediate invalidation during shrinking. */
+	readonly beforeReset?: () => Promise<void> | void;
+	/** Test-only hook invoked before `clear()` on release to prove disposal after a clear failure. */
+	readonly beforeClear?: () => Promise<void> | void;
+}
+
 export interface SharedOrganizationSequenceHost {
-	/** Run one test sequentially on the leg's shared host, verifying empty baseline on release and discarding on failure. */
+	/** Run one test sequentially on the leg's shared host, verifying empty baseline on release and discarding on failure or abort. */
 	readonly withHost: <Result>(
 		work: (host: OrganizationSequenceHost) => Promise<Result>,
 	) => Promise<Result>;
@@ -44,6 +55,12 @@ export interface SharedOrganizationSequenceHost {
 }
 
 let cachedWorkerApplicationText: string | undefined;
+let nextHostSequence = 0;
+
+function allocateHostId(leg: StorageTestLeg): string {
+	nextHostSequence += 1;
+	return `s3-${leg}-${String(nextHostSequence)}`;
+}
 
 async function loadOrganizationSequenceWorkerBundle(repositoryRoot: string): Promise<string> {
 	if (cachedWorkerApplicationText !== undefined) return cachedWorkerApplicationText;
@@ -87,6 +104,7 @@ export async function createOrganizationSequenceHost(props: {
 			setNativeTime: props.setNativeTime,
 		});
 		return {
+			hostId: allocateHostId(props.leg),
 			...runtime,
 			close: async (): Promise<void> => {
 				opened.close();
@@ -184,6 +202,7 @@ export async function createOrganizationSequenceHost(props: {
 		return result.value;
 	}
 	return {
+		hostId: allocateHostId(props.leg),
 		reset: async (): Promise<OrganizationProjection> =>
 			organizationProjectionSchema.parse(await send({ kind: 'reset' })),
 		clear: async (): Promise<void> => {
@@ -195,61 +214,160 @@ export async function createOrganizationSequenceHost(props: {
 	};
 }
 
+interface ActiveSequenceCheckout {
+	readonly id: symbol;
+	readonly host: OrganizationSequenceHost;
+}
+
 /**
  * Serial per-leg lease for `organization-sequences.host.e2e.test.ts`: boots one real
  * `better-sqlite3` or `d1-workerd` storage host per leg across the campaign and witnesses,
- * wipes and verifies an empty baseline + initial clock between tests, and discards on failure.
+ * resets DB + request/ID execution state and verifies an empty baseline + initial clock between
+ * tests, keeps checkout locked until async cleanup finishes, immediately invalidates the backing
+ * host if `reset()` or `clear()` fails (preventing shrink replays on a poisoned host), and ties
+ * unsettled checkouts to Vitest `onTestFinished` + forced re-acquire discard.
  */
-export function createSharedOrganizationSequenceHost(props: {
-	readonly leg: StorageTestLeg;
-	readonly setNativeTime: (milliseconds: number) => void;
-}): SharedOrganizationSequenceHost {
+export function createSharedOrganizationSequenceHost(
+	props: SharedOrganizationSequenceHostOptions,
+): SharedOrganizationSequenceHost {
 	let current: OrganizationSequenceHost | undefined;
-	let leased = false;
+	let checkout: ActiveSequenceCheckout | null = null;
+	let pendingCleanup: Promise<void> = Promise.resolve();
 
-	async function discard(): Promise<void> {
+	function runSerializedCleanup(work: () => Promise<void>): Promise<void> {
+		const next = pendingCleanup.catch(() => undefined).then(work);
+		pendingCleanup = next.catch(() => undefined);
+		return next;
+	}
+
+	async function closeRetainedHost(): Promise<void> {
 		const previous = current;
 		current = undefined;
-		leased = false;
 		await previous?.close();
 	}
 
-	async function release(
+	function forceDiscardCheckout(expectedCheckoutId?: symbol): Promise<void> {
+		return runSerializedCleanup(async (): Promise<void> => {
+			if (expectedCheckoutId !== undefined && checkout?.id !== expectedCheckoutId) return;
+			try {
+				await closeRetainedHost();
+			} finally {
+				if (expectedCheckoutId === undefined || checkout?.id === expectedCheckoutId)
+					checkout = null;
+			}
+		});
+	}
+
+	function registerTestCleanup(checkoutId: symbol): void {
+		try {
+			onTestFinished(async (): Promise<void> => {
+				if (checkout?.id === checkoutId) await forceDiscardCheckout(checkoutId);
+			});
+		} catch {
+			// Outside a Vitest test context; re-acquire and close() still enforce disposal.
+		}
+	}
+
+	function releaseCheckout(
+		expectedCheckoutId: symbol,
 		activeHost: OrganizationSequenceHost,
 		outcome: 'passed' | 'failed',
 	): Promise<void> {
-		leased = false;
-		if (outcome === 'failed') {
-			await discard();
-			return;
-		}
-		try {
-			await activeHost.clear();
-		} catch (error) {
-			await discard();
-			throw error;
-		}
+		return runSerializedCleanup(async (): Promise<void> => {
+			if (checkout?.id !== expectedCheckoutId) return;
+			try {
+				if (outcome === 'failed' || current !== activeHost) {
+					await closeRetainedHost();
+					return;
+				}
+				try {
+					await props.beforeClear?.();
+					await activeHost.clear();
+				} catch (error) {
+					await closeRetainedHost();
+					throw error;
+				}
+			} finally {
+				if (checkout?.id === expectedCheckoutId) checkout = null;
+			}
+		});
 	}
 
 	async function withHost<Result>(
 		work: (host: OrganizationSequenceHost) => Promise<Result>,
 	): Promise<Result> {
-		if (leased) throw new Error(`S3 shared host for ${props.leg} is already checked out`);
-		if (current === undefined) current = await createOrganizationSequenceHost(props);
-		const activeHost = current;
-		leased = true;
+		await pendingCleanup;
+		if (checkout !== null) await forceDiscardCheckout(checkout.id);
+		if (current === undefined) {
+			current = await createOrganizationSequenceHost({
+				leg: props.leg,
+				setNativeTime: props.setNativeTime,
+			});
+		}
+		const backingHost = current;
+		const checkoutId = Symbol(`s3-host-checkout-${props.leg}`);
+		checkout = { id: checkoutId, host: backingHost };
+		registerTestCleanup(checkoutId);
+
+		let invalidated = false;
+		let fatalInfrastructureError: unknown = null;
+
+		async function invalidateOnInfrastructureFailure(error: unknown): Promise<void> {
+			if (fatalInfrastructureError === null) fatalInfrastructureError = error;
+			invalidated = true;
+			await forceDiscardCheckout(checkoutId);
+		}
+
+		function assertUsable(): void {
+			if (!invalidated && checkout?.id === checkoutId && current === backingHost) return;
+			if (fatalInfrastructureError instanceof Error) throw fatalInfrastructureError;
+			throw new Error(`S3 host for ${props.leg} was invalidated; refusing reuse`);
+		}
+
+		const guardedHost: OrganizationSequenceHost = {
+			hostId: backingHost.hostId,
+			async reset(): Promise<OrganizationProjection> {
+				assertUsable();
+				try {
+					await props.beforeReset?.();
+					return await backingHost.reset();
+				} catch (error) {
+					await invalidateOnInfrastructureFailure(error);
+					throw error;
+				}
+			},
+			async clear(): Promise<void> {
+				assertUsable();
+				try {
+					await props.beforeClear?.();
+					await backingHost.clear();
+				} catch (error) {
+					await invalidateOnInfrastructureFailure(error);
+					throw error;
+				}
+			},
+			async execute(operation: OrganizationOperation): Promise<OrganizationReceipt> {
+				assertUsable();
+				return backingHost.execute(operation);
+			},
+			close: (): Promise<void> => forceDiscardCheckout(checkoutId),
+		};
+
 		let outcome: 'passed' | 'failed' = 'failed';
 		try {
-			const result = await work(activeHost);
-			outcome = 'passed';
+			const result = await work(guardedHost);
+			outcome = invalidated ? 'failed' : 'passed';
 			return result;
+		} catch (error) {
+			if (fatalInfrastructureError !== null) throw fatalInfrastructureError;
+			throw error;
 		} finally {
-			await release(activeHost, outcome);
+			await releaseCheckout(checkoutId, backingHost, outcome);
 		}
 	}
 
 	return {
 		withHost,
-		close: discard,
+		close: (): Promise<void> => forceDiscardCheckout(),
 	};
 }

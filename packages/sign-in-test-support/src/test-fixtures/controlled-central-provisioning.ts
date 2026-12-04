@@ -50,6 +50,12 @@ export interface ControlledCentralStateSnapshot {
 	readonly kind: 'controlled-central-state-snapshot';
 }
 interface ControlledCentralPeerState {
+	readonly sends: readonly ControlledProvisioningSend[];
+	readonly exchanges: readonly CentralPeerExchange[];
+	readonly digestReads: readonly string[];
+	readonly arrivals: readonly CentralPeerArrival[];
+	readonly pushes: readonly AuthorizationRevisionPush[];
+	readonly heldCount: number;
 	readonly stamps: readonly (readonly [string, ControlledStoredStamp])[];
 	readonly floors: readonly (readonly [string, number])[];
 	readonly reply: ControlledProvisioningReply;
@@ -194,6 +200,15 @@ export function createControlledCentralProvisioning(
 				kind: 'controlled-central-state-snapshot',
 			});
 			centralStateSnapshots.set(token, {
+				sends: sends.map((entry) => ({ ...entry })),
+				exchanges: exchanges.map((entry) => ({
+					...entry,
+					response: { ...entry.response },
+				})),
+				digestReads: [...digestReads],
+				arrivals: arrivals.map((entry) => ({ ...entry })),
+				pushes: pushes.map((entry) => ({ ...entry })),
+				heldCount,
 				stamps: [...stamps.entries()].map(
 					([organizationId, stamp]) => [organizationId, { ...stamp }] as const,
 				),
@@ -208,6 +223,19 @@ export function createControlledCentralProvisioning(
 		restorePeerState: (snapshot: ControlledCentralStateSnapshot): void => {
 			const state = centralStateSnapshots.get(snapshot);
 			if (state === undefined) throw new Error('Unknown controlled central state snapshot');
+			for (const release of heldReleases.splice(0)) release();
+			pushWaiters.length = 0;
+			heldWaiters.length = 0;
+			sends.splice(0, sends.length, ...state.sends.map((entry) => ({ ...entry })));
+			exchanges.splice(
+				0,
+				exchanges.length,
+				...state.exchanges.map((entry) => ({ ...entry, response: { ...entry.response } })),
+			);
+			digestReads.splice(0, digestReads.length, ...state.digestReads);
+			arrivals.splice(0, arrivals.length, ...state.arrivals.map((entry) => ({ ...entry })));
+			pushes.splice(0, pushes.length, ...state.pushes.map((entry) => ({ ...entry })));
+			heldCount = state.heldCount;
 			stamps.clear();
 			for (const [organizationId, stamp] of state.stamps) stamps.set(organizationId, { ...stamp });
 			floors.clear();
