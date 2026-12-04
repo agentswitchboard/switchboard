@@ -21,6 +21,7 @@ import {
 	snapshotDigest,
 	wipeAndRestoreRequestStorage,
 } from '#sign-in-test-support/fuzz/request-storage-snapshot';
+import { createControlledCentralProvisioning } from '#sign-in-test-support/test-fixtures/controlled-central-provisioning';
 import { createSoftwareTotpAuthenticator } from '#sign-in-test-support/test-fixtures/software-totp-authenticator';
 
 const migrationsFolder = path.resolve(
@@ -327,5 +328,180 @@ describe('request-storage-snapshot restore helpers', () => {
 		expect(() =>
 			createSoftwareTotpAuthenticator(clock, { kind: 'software-totp-snapshot' }),
 		).toThrow(/Unknown software authenticator snapshot/u);
+	});
+
+	it('rejects SQLite TEXT containing embedded NUL bytes instead of silently truncating', async () => {
+		const { sqlite, database } = openMigratedMemoryDatabase();
+		try {
+			sqlite.exec(
+				`INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES ('0195f000-0000-7000-8000-000000000101', CAST(X'616C706861006F6D656761' AS TEXT), 'nul@example.invalid', 1, 1893456000000, 1893456000000);`,
+			);
+			const stored = sqlite
+				.prepare<[], { readonly kind: string; readonly rawHex: string }>(
+					`SELECT typeof("name") AS kind, hex("name") AS rawHex FROM "user" WHERE "id" = '0195f000-0000-7000-8000-000000000101'`,
+				)
+				.get();
+			expect(stored).toEqual({ kind: 'text', rawHex: '616C706861006F6D656761' });
+
+			await expect(captureRequestStorageRestoreSql(database)).rejects.toThrow(
+				/Storage restore capture refused: embedded NUL byte in user\.name/u,
+			);
+		} finally {
+			sqlite.close();
+		}
+	});
+
+	it('rolls back atomically and sanitizes error diagnostics when restore fails on exec or fallback paths', async () => {
+		const { sqlite, database } = openMigratedMemoryDatabase();
+		try {
+			await seedComplexRelationalWorld(database);
+			await database.insert(signInSchema.verification).values({
+				id: '0195f000-0000-7000-8000-000000000998',
+				identifier: 'pre-existing-survivor',
+				value: '{"keep":true}',
+				expiresAt: new Date(1_893_456_999_000),
+				createdAt: new Date(1_893_456_000_000),
+				updatedAt: new Date(1_893_456_000_000),
+			});
+			const beforeSnapshot = await readRequestStorageSnapshot(database);
+			const secretCanary = 'SYNTHETIC_SECRET_CANARY_9f8e7d6c';
+			const failingRestoreSql = [
+				`INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES ('0195f000-0000-7000-8000-000000000201', '${secretCanary}', 'ok@example.invalid', 1, 1893456000000, 1893456000000);`,
+				`INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES ('0195f000-0000-7000-8000-000000000201', '${secretCanary}', 'dup@example.invalid', 1, 1893456000000, 1893456000000);`,
+			].join('\n');
+
+			const assertSanitizedFailure = (caught: unknown, expectedMessage: string): void => {
+				expect(caught).toBeInstanceOf(Error);
+				if (!(caught instanceof Error)) throw new Error('Expected Error instance');
+				expect(caught.message).toBe(expectedMessage);
+				expect(caught.cause).toBeUndefined();
+				expect(caught.message).not.toContain(secretCanary);
+				expect(caught.message).not.toContain('INSERT INTO');
+				expect(caught.stack ?? '').not.toContain(secretCanary);
+				expect(JSON.stringify(caught)).not.toContain(secretCanary);
+			};
+
+			// 1) Atomic rollback + sanitized error on better-sqlite3 exec + transaction path.
+			let execError: unknown;
+			try {
+				await wipeAndRestoreRequestStorage(database, failingRestoreSql);
+			} catch (error) {
+				execError = error;
+			}
+			assertSanitizedFailure(execError, 'S2 storage restore failed during exec');
+			expect(await readRequestStorageSnapshot(database)).toStrictEqual(beforeSnapshot);
+			expect(sqlite.pragma('foreign_key_check')).toEqual([]);
+
+			// 2) Atomic rollback + sanitized error on non-exec fallback path.
+			const databaseWithoutExec = new Proxy(database, {
+				get(target, property, receiver): unknown {
+					if (property === '$client') return undefined;
+					return Reflect.get(target, property, receiver);
+				},
+			});
+			let fallbackError: unknown;
+			try {
+				await wipeAndRestoreRequestStorage(databaseWithoutExec, failingRestoreSql);
+			} catch (error) {
+				fallbackError = error;
+			}
+			assertSanitizedFailure(fallbackError, 'S2 storage restore failed during statement restore');
+			expect(await readRequestStorageSnapshot(database)).toStrictEqual(beforeSnapshot);
+			expect(sqlite.pragma('foreign_key_check')).toEqual([]);
+		} finally {
+			sqlite.close();
+		}
+	});
+
+	it('snapshots, restores, and resets controlled Central peer stamps, floors, and reply configuration', async () => {
+		const central = createControlledCentralProvisioning();
+		const orgId = '0195f000-0000-7000-8000-000000000301';
+		const personId = '0195f000-0000-7000-8000-000000000302';
+		const pushUrl = 'http://central.invalid/internal/organization-authorization-revisions';
+		const digestUrl = 'http://central.invalid/internal/organization-statement-digest';
+		const postJson = async (url: string, body: unknown): Promise<Response> =>
+			central.fetch(
+				new Request(url, {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify(body),
+				}),
+			);
+
+		central.replyWith('provisioned');
+		central.holdStamp(orgId, {
+			digest: 'a'.repeat(64),
+			expiresAt: 1_900_000_000,
+			signingKeyId: 'kid-1',
+		});
+		expect(
+			(
+				await postJson(pushUrl, {
+					kind: 'organization',
+					organizationId: orgId,
+					revision: 1,
+					state: 'active',
+					permissionPolicyDigest: 'b'.repeat(64),
+				})
+			).status,
+		).toBe(200);
+		expect(
+			await (
+				await postJson(pushUrl, {
+					kind: 'person',
+					organizationId: orgId,
+					personId,
+					subjectId: personId,
+					revision: 1,
+					state: 'active',
+				})
+			).json(),
+		).toEqual({ acknowledgedRevision: 1 });
+
+		const snapshot = central.snapshotPeerState();
+		expect(JSON.stringify(snapshot)).toBe('{"kind":"controlled-central-state-snapshot"}');
+
+		// Advance floor to revision 2, mutate reply modes, and remove stamp.
+		expect(
+			await (
+				await postJson(pushUrl, {
+					kind: 'person',
+					organizationId: orgId,
+					personId,
+					subjectId: personId,
+					revision: 2,
+					state: 'inactive',
+				})
+			).json(),
+		).toEqual({ acknowledgedRevision: 2 });
+		central.holdStamp(orgId, null);
+		central.replyToPushesWith('unavailable');
+		central.refuseUnstampedStores(true);
+
+		// Restore snapshot: floor rewinds to 1, stamp and reply modes return.
+		central.restorePeerState(snapshot);
+		expect((await postJson(digestUrl, { organizationId: orgId })).status).toBe(200);
+		expect(
+			await (
+				await postJson(pushUrl, {
+					kind: 'person',
+					organizationId: orgId,
+					personId,
+					subjectId: personId,
+					revision: 1,
+					state: 'active',
+				})
+			).json(),
+		).toEqual({ acknowledgedRevision: 1 });
+
+		// resetPeerState clears stamps and floors while preserving reply modes.
+		central.resetPeerState();
+		expect(central.hasFloors(orgId, personId)).toBe(false);
+		expect((await postJson(digestUrl, { organizationId: orgId })).status).toBe(404);
+
+		// Forged snapshot handle is refused.
+		expect(() => central.restorePeerState({ kind: 'controlled-central-state-snapshot' })).toThrow(
+			/Unknown controlled central state snapshot/u,
+		);
 	});
 });

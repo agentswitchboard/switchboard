@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 
-import { invitation, organization, passkey, verification } from '@agent-collaboration/sign-in-core';
+import {
+	epochMillisecondsSchema,
+	invitation,
+	organization,
+	passkey,
+	verification,
+	type SignInClock,
+} from '@agent-collaboration/sign-in-core';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 
@@ -16,6 +23,7 @@ import {
 	wipeAndRestoreRequestStorage,
 	wipeRequestStorage,
 } from '#sign-in-test-support/fuzz/request-storage-snapshot';
+import type { ControlledCentralStateSnapshot } from '#sign-in-test-support/test-fixtures/controlled-central-provisioning';
 import {
 	controlledSignInClock,
 	controlledSignInIds,
@@ -65,9 +73,11 @@ async function requireId(response: Response): Promise<string> {
 
 interface NativeRequestBaseline {
 	readonly capturedClockMs: number;
+	readonly capturedHostClockMs: number;
 	readonly restoreSql: string;
 	readonly rowCounts: Readonly<Record<string, number>>;
 	readonly totpSnapshot: SoftwareTotpSnapshot;
+	readonly centralState: ControlledCentralStateSnapshot;
 	readonly ownerId: string;
 	readonly memberId: string;
 	readonly organizationId: string;
@@ -96,10 +106,11 @@ function assertBaselineRowCountsMatch(
 	}
 }
 
-/** Empty every table and the cookie jar, then prove the baseline is empty (S2 fresh-case baseline). */
+/** Empty every table, controlled Central peer state and the cookie jar, then prove storage is empty. */
 export async function resetRequestHarness(harness: RequestHarness): Promise<void> {
 	await harness.settleDeferredWork();
 	await wipeRequestStorage(harness.database);
+	harness.centralProvisioning.resetPeerState();
 	harness.clearBrowserSession();
 	for (const [table, count] of Object.entries(
 		await readRequestStorageRowCounts(harness.database),
@@ -119,21 +130,33 @@ export async function createRequestCaseFixture(props: {
 }): Promise<RequestCaseFixture> {
 	const ownedHarness =
 		props.existingHarness ?? (await startLocalAuthHarness(createFuzzMachineOptions()));
-	const canReuseBaseline = props.existingHarness !== undefined && props.forceColdBaseline !== true;
+	// Production Cloudflare Worker `defaultWorkerComposeRateLimiter` keys on authenticated `userId`
+	// (20 req/60s at isolate scope). Authenticated `/api/ui/compose` cases always build a fresh cold
+	// native baseline without reading or overwriting `nativeBaselineByHarness` so each case gets a
+	// fresh real person ID and an independent 20-request composer quota.
+	const requiresColdComposeIdentities =
+		props.path === '/api/ui/compose' && props.caller !== 'signed-out';
+	const canReuseBaseline =
+		props.existingHarness !== undefined &&
+		props.forceColdBaseline !== true &&
+		!requiresColdComposeIdentities;
+	const currentClockMs = controlledSignInClock.now();
+	const currentHostClockMs = ownedHarness.currentHostClockMs();
 	const existingBaseline = canReuseBaseline ? nativeBaselineByHarness.get(ownedHarness) : undefined;
 	const activeBaseline =
 		existingBaseline !== undefined &&
-		existingBaseline.capturedClockMs === controlledSignInClock.now()
+		existingBaseline.capturedClockMs === currentClockMs &&
+		existingBaseline.capturedHostClockMs === currentHostClockMs
 			? existingBaseline
 			: undefined;
+	const caseClock: SignInClock = {
+		now: () => epochMillisecondsSchema.parse(ownedHarness.currentHostClockMs()),
+	};
 	const caseId = controlledSignInIds.nextId();
 	let browserKey = `${caseId}:setup`;
 	const harness: Harness = {
 		...ownedHarness,
-		totpAuthenticator: createSoftwareTotpAuthenticator(
-			controlledSignInClock,
-			activeBaseline?.totpSnapshot,
-		),
+		totpAuthenticator: createSoftwareTotpAuthenticator(caseClock, activeBaseline?.totpSnapshot),
 		useBrowser: (key): void => {
 			browserKey = `${caseId}:${key}`;
 			ownedHarness.useBrowser(browserKey);
@@ -154,14 +177,21 @@ export async function createRequestCaseFixture(props: {
 		let ownerCookie: string;
 		let memberCookie: string;
 		if (activeBaseline !== undefined) {
-			await harness.settleDeferredWork();
-			harness.clearBrowserSession();
-			await wipeAndRestoreRequestStorage(harness.database, activeBaseline.restoreSql);
-			assertBaselineRowCountsMatch(
-				await readRequestStorageRowCounts(harness.database),
-				activeBaseline.rowCounts,
-			);
-			if (harness.cookie() !== '') throw new Error('S2 restored-baseline: retained cookie');
+			try {
+				await harness.settleDeferredWork();
+				harness.clearBrowserSession();
+				await wipeAndRestoreRequestStorage(harness.database, activeBaseline.restoreSql);
+				ownedHarness.centralProvisioning.restorePeerState(activeBaseline.centralState);
+				assertBaselineRowCountsMatch(
+					await readRequestStorageRowCounts(harness.database),
+					activeBaseline.rowCounts,
+				);
+				if (harness.cookie() !== '') throw new Error('S2 restored-baseline: retained cookie');
+			} catch (error) {
+				// Quarantine the cached baseline so no retry or shrink attempt can reuse suspect state.
+				nativeBaselineByHarness.delete(ownedHarness);
+				throw error;
+			}
 			({
 				ownerId,
 				memberId,
@@ -209,7 +239,7 @@ export async function createRequestCaseFixture(props: {
 				id: memberlessOrganizationId,
 				name: 'Memberless organization',
 				slug: 'fuzz-memberless',
-				createdAt: new Date(controlledSignInClock.now()),
+				createdAt: new Date(caseClock.now()),
 			});
 			harness.useBrowser(ownerEmail);
 			pendingInvitation = await requireId(
@@ -226,9 +256,11 @@ export async function createRequestCaseFixture(props: {
 				const captured = await captureRequestStorageRestoreSql(harness.database);
 				nativeBaselineByHarness.set(ownedHarness, {
 					capturedClockMs: controlledSignInClock.now(),
+					capturedHostClockMs: ownedHarness.currentHostClockMs(),
 					restoreSql: captured.restoreSql,
 					rowCounts: captured.rowCounts,
 					totpSnapshot: harness.totpAuthenticator.snapshotEnrolledApps(),
+					centralState: ownedHarness.centralProvisioning.snapshotPeerState(),
 					ownerId,
 					memberId,
 					organizationId,

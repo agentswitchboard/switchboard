@@ -265,6 +265,8 @@ export async function startLocalAuthHarness(
 		readonly fireCron: (cron: string) => Promise<void>;
 		/** Resolves once every after-response task the sign-in host deferred has finished. */
 		readonly settleDeferredWork: () => Promise<void>;
+		/** The harness host's current clock in epoch ms, updated when POST /__auth-proof/set-clock succeeds. */
+		readonly currentHostClockMs: () => number;
 		readonly cookie: () => string;
 		readonly useBrowser: (browserKey: string) => void;
 		readonly browserAddress: () => string;
@@ -320,6 +322,7 @@ export async function startLocalAuthHarness(
 	const proofBarriers = createAuthProofBarrierServer();
 	const forwarderLifecycle = createAuthProofForwarderLifecycle();
 	const httpResponseHolds = createAuthProofHttpResponseHolds();
+	let hostClockMs: number | null = null;
 	const server = createServer((request, response) => {
 		void forwarderLifecycle.trackRequest(async (): Promise<void> => {
 			const transportRequestId = controlledSignInIds.nextId();
@@ -486,6 +489,16 @@ export async function startLocalAuthHarness(
 					...(cookies.length === 0 ? {} : { 'set-cookie': cookies }),
 				});
 				const outgoingBody = Buffer.from(await result.arrayBuffer());
+				if (
+					!gatewayRequest &&
+					requestIdentity.httpMethod === 'POST' &&
+					pathnameOnly === '/__auth-proof/set-clock' &&
+					result.status === 200
+				) {
+					hostClockMs = z
+						.strictObject({ controlledMilliseconds: z.number().int().nonnegative() })
+						.parse(JSON.parse(outgoingBody.toString('utf8'))).controlledMilliseconds;
+				}
 				transport.bodyRead(result.status);
 				await httpResponseHolds.send({
 					pathname: pathnameOnly,
@@ -1213,6 +1226,7 @@ export async function startLocalAuthHarness(
 			const response = await auth('/__auth-proof/deferred-work');
 			if (!response.ok) throw new Error('Deferred work did not settle');
 		},
+		currentHostClockMs: (): number => hostClockMs ?? controlledSignInClock.now(),
 		cookie: browser.cookie,
 		useBrowser: browserAddresses.useBrowser,
 		browserAddress: browserAddresses.current,

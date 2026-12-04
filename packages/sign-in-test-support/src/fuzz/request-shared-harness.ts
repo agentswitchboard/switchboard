@@ -7,20 +7,27 @@ import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local
 
 /**
  * One host serves every route/caller group of a file, so the per-group host start (about 3.4 s
- * on both hosts) is paid once. Isolation stays per case: each case resets storage, asserts an
- * empty baseline and cookie jar, and uses its own browser address (`createRequestCaseFixture`).
+ * on both hosts) is paid once. Isolation stays per case: the first case on a harness runs native
+ * setup and captures a harness-bound baseline snapshot; later cases restore SQLite and Central
+ * peer state atomically, verify row counts and an empty cookie jar, hydrate a cloned TOTP
+ * authenticator, and run live `set-active`, `get-session`, per-route ceremonies and a fresh
+ * browser address (`createRequestCaseFixture`).
  *
- * Reset between groups (what the shared host carries over, and why each item is safe):
- * - storage: every table is emptied and the baseline re-read (`resetRequestHarness`);
- * - browser cookie jar: cleared with the same call;
- * - deferred work: settled before the reset so no write lands in the next group;
- * - request limiters: keyed by `class:address`, and each case's browser has a fresh address, so
- *   a spent quota cannot reach the next case (proved in request-shared-harness.host.e2e.test.ts);
- * - id source, clock: monotonic / fixed for the file; this file never moves the clock (the
- *   clock-moving permitted-refusals test keeps its own host);
- * - TOTP/passkey/OAuth state: stored rows (wiped) or created per case (fresh authenticators).
- * A group that throws, or a failed reset or health probe, closes this host; the next group
- * starts a fresh one.
+ * Isolation boundary (what the shared host carries over, and how each item is isolated):
+ * - storage: atomically wiped in reverse FK order and restored from that harness's natively-created
+ *   baseline SQL (or wiped empty on `resetRequestHarness`), with row-count verification;
+ * - controlled Central peer: `stamps`, `floors` and reply/setup modes are snapshotted and restored
+ *   alongside SQLite (and cleared on `resetRequestHarness`); observation arrays are sliced per request;
+ * - browser cookie jar: cleared before every restore/setup and verified empty;
+ * - deferred work: settled before every reset or restore so no write lands in the next case;
+ * - request limiters: address-keyed limiters use fresh per-case `caseId` browser addresses; user-keyed
+ *   `/api/ui/compose` limiters on workerd always build a cold native baseline with fresh person IDs;
+ * - id source, clock: monotonic IDs; any fixture clock or host `POST /__auth-proof/set-clock` change
+ *   invalidates the harness baseline and rebuilds natively;
+ * - TOTP/passkey/OAuth state: TOTP is hydrated from an opaque cloned snapshot per case; passkey,
+ *   OAuth2, machine and callback ceremonies run fresh per case.
+ * A failed restore quarantines the cached baseline; a group that throws, or a failed reset or
+ * health probe, closes and discards this host so the next group starts a fresh one.
  */
 export interface SharedRequestHarness {
 	readonly acquire: () => Promise<RequestHarness>;
