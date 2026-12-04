@@ -93,6 +93,24 @@ function assertNoConditionalWaitSteps(jobSection: string, jobId: string): void {
 	}
 }
 
+function extractRunBlockScript(jobSection: string): string {
+	const marker = '        run: |\n';
+	const startIndex = jobSection.indexOf(marker);
+	expect(startIndex, 'missing run: | block').toBeGreaterThan(-1);
+	const body = jobSection.slice(startIndex + marker.length);
+	const lines: string[] = [];
+	for (const line of body.split('\n')) {
+		if (line.length === 0) {
+			continue;
+		}
+		if (!line.startsWith('          ')) {
+			break;
+		}
+		lines.push(line.slice('          '.length));
+	}
+	return lines.join('\n');
+}
+
 function evaluateCheckGateResults(
 	aggregateSection: string,
 	laneResults: Readonly<Record<string, string>>,
@@ -104,11 +122,23 @@ function evaluateCheckGateResults(
 	];
 	expect(rawEntries.map(([, laneName]) => laneName)).toEqual(['validation', 'e2e-host']);
 
-	// Verify the exact rejection guard is present in the shell loop.
-	expect(aggregateSection).toContain('set -euo pipefail');
-	expect(aggregateSection).toContain('for result in "${results[@]}"; do');
-	expect(aggregateSection).toContain('if [[ "${result##*=}" != success ]]; then');
-	expect(aggregateSection).toContain('exit 1');
+	// Pin the exact extracted Bash script body so no syntax, quoting, or exit-status drift can slip in.
+	expect(extractRunBlockScript(aggregateSection)).toBe(
+		[
+			'set -euo pipefail',
+			'results=(',
+			'  "validation=${VALIDATION_RESULT}"',
+			'  "e2e-host=${E2E_HOST_RESULT}"',
+			')',
+			'printf \'%s\\n\' "${results[@]}"',
+			'for result in "${results[@]}"; do',
+			'  if [[ "${result##*=}" != success ]]; then',
+			'    echo "CI lane did not pass: ${result}" >&2',
+			'    exit 1',
+			'  fi',
+			'done',
+		].join('\n'),
+	);
 
 	for (const [, laneName, envVarName] of rawEntries) {
 		if (laneName === undefined || envVarName === undefined) {
@@ -275,6 +305,7 @@ describe('Switchboard CI workflow topology', () => {
 		expect(aggregate).toContain('E2E_HOST_RESULT: ${{ needs.e2e-host.result }}');
 		expect(aggregate).toContain('validation=${VALIDATION_RESULT}');
 		expect(aggregate).toContain('e2e-host=${E2E_HOST_RESULT}');
+		expect(aggregate).not.toMatch(/continue-on-error/u);
 		expect(workflow).not.toMatch(/e2e-image-cache:|e2e-vm:|python:test:hermes|test:e2e:inventory/u);
 
 		const outcomes = ['success', 'failure', 'cancelled', 'skipped'] as const;

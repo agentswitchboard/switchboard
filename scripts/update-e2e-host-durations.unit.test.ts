@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -8,6 +8,8 @@ import {
 	buildDurationManifestFromReports,
 	collectReportFiles,
 	normalizeReportFilePath,
+	resolveCanonicalPath,
+	writeDurationManifest,
 } from './update-e2e-host-durations.ts';
 
 interface ReportEntryInput {
@@ -138,6 +140,85 @@ describe('update-e2e-host-durations', () => {
 		expect(manifest).toEqual({
 			'packages/sign-in-test-support/src/agent-issuer.host.e2e.test.ts': 42,
 		});
+	});
+
+	it('avoids symlink cycles and skips broken or non-JSON symlinks during recursive directory walk', async () => {
+		// Arrange
+		const tempRoot = await createTempDir();
+		const nestedDir = path.join(tempRoot, 'shard-dir');
+		await mkdir(nestedDir, { recursive: true });
+		const validReport = path.join(nestedDir, 'valid.json');
+		const nonJsonFile = path.join(nestedDir, 'readme.txt');
+		await Promise.all([
+			writeFile(
+				validReport,
+				makeReportJson([
+					{
+						name: '/repo/root/packages/sign-in-test-support/src/a.host.e2e.test.ts',
+						startTime: 0,
+						endTime: 1000,
+					},
+				]),
+				'utf8',
+			),
+			writeFile(nonJsonFile, 'hello', 'utf8'),
+		]);
+
+		await symlink(tempRoot, path.join(nestedDir, 'cycle-to-root'));
+		await symlink(path.join(tempRoot, 'does-not-exist.json'), path.join(nestedDir, 'broken.json'));
+		await symlink(nonJsonFile, path.join(nestedDir, 'linked-readme.txt'));
+
+		// Act
+		const collected = await collectReportFiles([tempRoot]);
+
+		// Assert
+		expect(collected).toEqual([await realpath(validReport)]);
+	});
+
+	it('rejects partial overwrite through an --out symlink to the default manifest and preserves original bytes', async () => {
+		// Arrange
+		const tempRoot = await createTempDir();
+		const defaultManifest = path.join(tempRoot, 'e2e-host-file-durations.json');
+		const outSymlink = path.join(tempRoot, 'out-link.json');
+		const oneFileReport = path.join(tempRoot, 'shard-1.json');
+		const originalContent =
+			'{\n\t"packages/sign-in-test-support/src/original.host.e2e.test.ts": 99.9\n}\n';
+
+		await Promise.all([
+			writeFile(defaultManifest, originalContent, 'utf8'),
+			writeFile(
+				oneFileReport,
+				makeReportJson([
+					{
+						name: '/repo/root/packages/sign-in-test-support/src/a.host.e2e.test.ts',
+						startTime: 0,
+						endTime: 15000,
+					},
+				]),
+				'utf8',
+			),
+		]);
+		await symlink(defaultManifest, outSymlink);
+
+		// Act / Assert
+		expect(await resolveCanonicalPath(outSymlink)).toBe(
+			await resolveCanonicalPath(defaultManifest),
+		);
+		await expect(
+			writeDurationManifest({
+				inputs: [oneFileReport],
+				outPath: outSymlink,
+				defaultManifestPath: defaultManifest,
+				rootPath: '/repo/root',
+				expectedTestFiles: [
+					'packages/sign-in-test-support/src/a.host.e2e.test.ts',
+					'packages/sign-in-test-support/src/b.host.e2e.test.ts',
+				],
+			}),
+		).rejects.toThrow(/Refusing partial duration manifest overwrite: missing 1 of 2/u);
+
+		// Original manifest content must remain untouched byte-for-byte.
+		expect(await readFile(defaultManifest, 'utf8')).toBe(originalContent);
 	});
 
 	it('rejects failed Vitest reports and non-passed test file statuses', async () => {

@@ -17,7 +17,7 @@ const vitestJsonReportSchema = z.object({
 });
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const defaultManifestPath = path.join(
+export const defaultManifestPath = path.join(
 	repositoryRoot,
 	'scripts',
 	'vitest',
@@ -29,6 +29,34 @@ const repoDirectoryRoots = ['packages/', 'scripts/'] as const;
 export interface BuildDurationManifestOptions {
 	readonly rootPath?: string;
 	readonly expectedTestFiles?: readonly string[];
+}
+
+export interface WriteDurationManifestOptions {
+	readonly inputs: readonly string[];
+	readonly outPath: string;
+	readonly defaultManifestPath?: string;
+	readonly rootPath?: string;
+	readonly expectedTestFiles?: readonly string[];
+}
+
+export interface WriteDurationManifestResult {
+	readonly fileCount: number;
+	readonly reportCount: number;
+	readonly outPath: string;
+}
+
+export async function resolveCanonicalPath(targetPath: string): Promise<string> {
+	const resolved = path.resolve(targetPath);
+	try {
+		return await realpath(resolved);
+	} catch {
+		try {
+			const canonicalParent = await realpath(path.dirname(resolved));
+			return path.join(canonicalParent, path.basename(resolved));
+		} catch {
+			return resolved;
+		}
+	}
 }
 
 export function normalizeReportFilePath(filePath: string, rootPath: string): string {
@@ -58,21 +86,40 @@ export function roundDurationSeconds(milliseconds: number): number {
 	return Math.round(seconds * 10) / 10;
 }
 
-async function collectJsonFilesInDirectory(directoryPath: string): Promise<readonly string[]> {
+async function collectJsonFilesInDirectory(
+	directoryPath: string,
+	visitedDirectories: Set<string>,
+): Promise<readonly string[]> {
+	let canonicalDir: string;
+	try {
+		canonicalDir = await realpath(directoryPath);
+	} catch {
+		return [];
+	}
+	if (visitedDirectories.has(canonicalDir)) {
+		return [];
+	}
+	visitedDirectories.add(canonicalDir);
+
 	const entries = await readdir(directoryPath, { withFileTypes: true });
 	const nestedGroups = await Promise.all(
 		entries.map(async (entry): Promise<readonly string[]> => {
 			const entryPath = path.join(directoryPath, entry.name);
 			if (entry.isDirectory()) {
-				return await collectJsonFilesInDirectory(entryPath);
+				return await collectJsonFilesInDirectory(entryPath, visitedDirectories);
 			}
 			if (entry.isSymbolicLink()) {
-				const targetInfo = await stat(entryPath);
-				if (targetInfo.isDirectory()) {
-					return await collectJsonFilesInDirectory(entryPath);
-				}
-				if (targetInfo.isFile() && entry.name.endsWith('.json')) {
-					return [entryPath];
+				try {
+					const targetInfo = await stat(entryPath);
+					if (targetInfo.isDirectory()) {
+						return await collectJsonFilesInDirectory(entryPath, visitedDirectories);
+					}
+					if (targetInfo.isFile() && entry.name.endsWith('.json')) {
+						return [entryPath];
+					}
+				} catch {
+					// Gracefully skip broken symlinks inside downloaded report trees.
+					return [];
 				}
 				return [];
 			}
@@ -88,6 +135,7 @@ async function collectJsonFilesInDirectory(directoryPath: string): Promise<reado
 export async function collectReportFiles(
 	inputPaths: readonly string[],
 ): Promise<readonly string[]> {
+	const visitedDirectories = new Set<string>();
 	const groups = await Promise.all(
 		inputPaths.map(async (inputPath): Promise<readonly string[]> => {
 			const resolved = path.resolve(inputPath);
@@ -95,7 +143,7 @@ export async function collectReportFiles(
 			if (!info.isDirectory()) {
 				return [resolved];
 			}
-			return await collectJsonFilesInDirectory(resolved);
+			return await collectJsonFilesInDirectory(resolved, visitedDirectories);
 		}),
 	);
 	const realPaths = await Promise.all(
@@ -210,6 +258,35 @@ export async function buildDurationManifestFromReports(
 	return Object.fromEntries(sortedEntries);
 }
 
+export async function writeDurationManifest(
+	options: WriteDurationManifestOptions,
+): Promise<WriteDurationManifestResult> {
+	const rootPath = options.rootPath ?? repositoryRoot;
+	const targetDefaultManifest = options.defaultManifestPath ?? defaultManifestPath;
+	const reportFiles = await collectReportFiles(options.inputs);
+	if (reportFiles.length === 0) {
+		throw new Error('No Vitest JSON report files found in the provided paths.');
+	}
+
+	const [canonicalOutputPath, canonicalDefaultPath] = await Promise.all([
+		resolveCanonicalPath(options.outPath),
+		resolveCanonicalPath(targetDefaultManifest),
+	]);
+	const expectedTestFiles =
+		canonicalOutputPath === canonicalDefaultPath
+			? (options.expectedTestFiles ?? (await discoverHostE2eTestFiles(rootPath)))
+			: options.expectedTestFiles;
+
+	const manifest = await buildDurationManifestFromReports(reportFiles, {
+		rootPath,
+		...(expectedTestFiles === undefined ? {} : { expectedTestFiles }),
+	});
+	const fileCount = Object.keys(manifest).length;
+	const serialized = `${JSON.stringify(manifest, null, '\t')}\n`;
+	await writeFile(options.outPath, serialized, 'utf8');
+	return { fileCount, reportCount: reportFiles.length, outPath: options.outPath };
+}
+
 interface ParsedArgs {
 	readonly outPath: string;
 	readonly inputs: readonly string[];
@@ -247,25 +324,9 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
 
 async function main(): Promise<void> {
 	const { outPath, inputs } = parseArgs(process.argv.slice(2));
-	const reportFiles = await collectReportFiles(inputs);
-	if (reportFiles.length === 0) {
-		throw new Error('No Vitest JSON report files found in the provided paths.');
-	}
-
-	const expectedTestFiles =
-		path.resolve(outPath) === path.resolve(defaultManifestPath)
-			? await discoverHostE2eTestFiles(repositoryRoot)
-			: undefined;
-
-	const manifest = await buildDurationManifestFromReports(reportFiles, {
-		rootPath: repositoryRoot,
-		...(expectedTestFiles === undefined ? {} : { expectedTestFiles }),
-	});
-	const fileCount = Object.keys(manifest).length;
-	const serialized = `${JSON.stringify(manifest, null, '\t')}\n`;
-	await writeFile(outPath, serialized, 'utf8');
+	const result = await writeDurationManifest({ inputs, outPath });
 	process.stdout.write(
-		`Wrote ${String(fileCount)} file durations from ${String(reportFiles.length)} report(s) to ${path.relative(repositoryRoot, outPath)}\n`,
+		`Wrote ${String(result.fileCount)} file durations from ${String(result.reportCount)} report(s) to ${path.relative(repositoryRoot, result.outPath)}\n`,
 	);
 }
 

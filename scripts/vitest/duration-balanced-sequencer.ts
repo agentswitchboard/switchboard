@@ -50,7 +50,7 @@ function resolveFileWeight(
 	return defaultWeightSeconds;
 }
 
-function isE2eHostOnlyRun(files: readonly TestSpecification[]): boolean {
+function isHostE2eOnlySelection(files: readonly TestSpecification[]): boolean {
 	return files.length > 0 && files.every((spec) => spec.project.name === E2E_HOST_PROJECT_NAME);
 }
 
@@ -110,12 +110,16 @@ export function assignFilesToShards(
 }
 
 export class DurationBalancedSequencer extends BaseSequencer {
+	private delegatedShardToBase = false;
+
 	protected loadManifest(): FileDurationManifest {
 		return loadE2eHostDurationManifest();
 	}
 
 	override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
-		if (!isE2eHostOnlyRun(files)) {
+		const shouldDelegate = !isHostE2eOnlySelection(files);
+		this.delegatedShardToBase = shouldDelegate;
+		if (shouldDelegate) {
 			return await super.shard(files);
 		}
 
@@ -166,7 +170,7 @@ export class DurationBalancedSequencer extends BaseSequencer {
 	}
 
 	override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
-		if (!isE2eHostOnlyRun(files)) {
+		if (this.delegatedShardToBase || !isHostE2eOnlySelection(files)) {
 			return await super.sort(files);
 		}
 

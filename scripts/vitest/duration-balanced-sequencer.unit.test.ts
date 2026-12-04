@@ -227,6 +227,57 @@ describe('duration-balanced Vitest sequencer', () => {
 		}
 	});
 
+	it('preserves mixed-project delegation from shard() into sort() even when a shard slice contains only e2e-host specs', async () => {
+		// Arrange: 1 unit spec + 1 e2e-host spec across 2 shards guarantees one shard slice
+		// handed to sort() contains solely [hostSpec].
+		const root = process.cwd();
+		const shardObservations = await Promise.all(
+			[1, 2].map(async (shardIndex) => {
+				const vitest = await createVitest('test', {
+					config: false,
+					root,
+					watch: false,
+					shard: `${String(shardIndex)}/2`,
+					projects: [
+						{
+							test: {
+								name: 'unit',
+								include: ['scripts/ci-workflow.unit.test.ts'],
+							},
+						},
+						{
+							test: {
+								name: 'e2e-host',
+								include: [
+									'packages/sign-in-test-support/src/fuzz/route-requests-part-1.host.e2e.test.ts',
+								],
+							},
+						},
+					],
+				});
+				try {
+					const mixedSpecs = await vitest.globTestSpecifications();
+					expect(mixedSpecs).toHaveLength(2);
+					const throwingSequencer = new ThrowingManifestSequencer(vitest);
+					const baseSequencer = new BaseSequencer(vitest);
+
+					const sharded = await throwingSequencer.shard(mixedSpecs);
+					const sorted = await throwingSequencer.sort(sharded);
+					const expectedSharded = await baseSequencer.shard(mixedSpecs);
+					const expectedSorted = await baseSequencer.sort(expectedSharded);
+					expect(sorted).toEqual(expectedSorted);
+					return sorted.map((spec) => spec.project.name);
+				} finally {
+					await vitest.close();
+				}
+			}),
+		);
+
+		// Assert: one shard slice contained only ['e2e-host'] and still delegated sort() to BaseSequencer.
+		expect(shardObservations).toContainEqual(['e2e-host']);
+		expect(shardObservations).toContainEqual(['unit']);
+	});
+
 	it('partitions real e2e-host specs across 3 shards with zero duplicates and heaviest-first sorting', async () => {
 		// Arrange
 		const manifest = loadE2eHostDurationManifest();
