@@ -206,7 +206,12 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				await requestInput.fill('summarize our organization workflow options');
 				await requestInput.press('Enter');
 				await desktopProof.page.getByText('Organization summary', { exact: true }).waitFor();
-				await desktopProof.page.getByRole('button', { name: 'Inspect approvals' }).waitFor();
+				// Clarify choices render as structured entity rows: target title + action button.
+				const approvalsChoiceRow = desktopProof.page.locator('[data-sb-clarify-target="approval"]');
+				await approvalsChoiceRow.waitFor();
+				expect(await approvalsChoiceRow.textContent()).toContain('Pending approvals');
+				await approvalsChoiceRow.getByRole('button', { name: 'Inspect', exact: true }).waitFor();
+				expect(await desktopProof.page.locator('.lucide-arrow-up-right').count()).toBe(0);
 				expect(await desktopProof.page.getByText('Composed', { exact: true }).count()).toBe(1);
 				expect(upstream.calls).toHaveLength(1);
 				expect(upstream.calls[0]?.headers.cookie).toBeUndefined();

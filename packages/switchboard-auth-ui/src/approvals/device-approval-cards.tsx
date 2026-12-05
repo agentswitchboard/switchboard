@@ -219,7 +219,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 					<span className="text-xs text-faint-foreground">
 						{props.factorNote ?? 'Confirm with passkey or authenticator app if prompted.'}
 					</span>
-					<div className="flex items-center gap-2">
+					<div className="ml-auto flex items-center justify-end gap-2">
 						{props.showDeny !== false ? (
 							<Button
 								id="device-deny"

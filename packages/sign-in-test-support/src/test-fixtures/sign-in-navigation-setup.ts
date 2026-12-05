@@ -348,9 +348,16 @@ export async function observeNavigationFactors(browser: NavigationBrowser): Prom
 	const original = (await rows())[0];
 	if (original === undefined) throw new Error('Original app missing');
 	await awaitMePageRequestsAfter(browser, () => visitNavigation(browser, '/me'));
+	// Two-stage confirmation: tap 1 only arms the button; tap 2 opens the repercussions dialog.
 	await proof.page.getByRole('button', { name: 'Regenerate codes' }).click();
+	await proof.page.getByRole('button', { name: 'Confirm regenerate', exact: true }).waitFor();
+	expect(await proof.page.getByRole('alertdialog').count()).toBe(0);
+	await proof.page.getByRole('button', { name: 'Confirm regenerate', exact: true }).click();
 	const regenerateDialog = proof.page.getByRole('alertdialog');
 	await regenerateDialog.waitFor();
+	expect(await regenerateDialog.textContent()).toContain(
+		'Your current recovery codes will stop working as soon as new codes are generated.',
+	);
 	const recovery = await proof.responseTo('/api/auth/two-factor/generate-backup-codes', () =>
 		regenerateDialog.getByRole('button', { name: 'Regenerate', exact: true }).click(),
 	);
@@ -371,11 +378,25 @@ export async function observeNavigationFactors(browser: NavigationBrowser): Prom
 			.from(passkey)
 			.where(eq(passkey.userId, ownerId)),
 	).toHaveLength(1);
+	const authenticatorCard = proof.page.locator('[data-slot="card"]', {
+		hasText: 'Authenticator App',
+	});
+	await authenticatorCard.getByRole('button', { name: 'Remove', exact: true }).click();
+	const armedRemoveApp = authenticatorCard.getByRole('button', {
+		name: 'Confirm remove',
+		exact: true,
+	});
+	await armedRemoveApp.waitFor();
+	expect(await proof.page.getByRole('alertdialog').count()).toBe(0);
+	await armedRemoveApp.click();
+	const removeAppDialog = proof.page.getByRole('alertdialog');
+	await removeAppDialog.waitFor();
+	expect(await removeAppDialog.textContent()).toContain(
+		'Two-factor codes from your authenticator app will stop working immediately',
+	);
+	expect(await rows()).toHaveLength(1);
 	const removeApp = await proof.responseTo('/api/auth/two-factor/remove-app', () =>
-		proof.page
-			.locator('[data-slot="card"]', { hasText: 'Authenticator App' })
-			.getByRole('button', { name: 'Remove', exact: true })
-			.click(),
+		removeAppDialog.getByRole('button', { name: 'Remove app', exact: true }).click(),
 	);
 	expect(removeApp.response.status).toBe(200);
 	expect(await rows()).toEqual([]);

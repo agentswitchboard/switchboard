@@ -1,17 +1,8 @@
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
-import {
-	AlertDialog,
-	AlertDialogAction,
-	AlertDialogCancel,
-	AlertDialogContent,
-	AlertDialogDescription,
-	AlertDialogFooter,
-	AlertDialogHeader,
-	AlertDialogTitle,
-} from '@agent-collaboration/switchboard-ui/ui/alert-dialog';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { ConfirmedDestructiveButton } from '@agent-collaboration/switchboard-ui/ui/confirmed-destructive-button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
@@ -25,7 +16,6 @@ import {
 	PlusIcon,
 	RotateCwIcon,
 	SmartphoneIcon,
-	Trash2Icon,
 	XIcon,
 } from 'lucide-react';
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
@@ -177,7 +167,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 	const [draftName, setDraftName] = useState('');
 	const [renameError, setRenameError] = useState<string | null>(null);
 	const [savingRename, setSavingRename] = useState(false);
-	const [confirmRegenerateOpen, setConfirmRegenerateOpen] = useState(false);
+	const isOnlyPasskey = props.passkeys.length <= 1;
 
 	const startRename = (passkey: PasskeyListItem): void => {
 		setEditingId(passkey.id);
@@ -216,8 +206,22 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 
 	return (
 		<div data-sb-view="security" className="flex flex-col gap-5">
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<h1 className="text-xl font-semibold tracking-tight text-foreground">Security</h1>
+			<div
+				className={cn(
+					'flex flex-wrap items-center gap-2',
+					isPhone ? 'justify-end' : 'justify-end sm:justify-between',
+				)}
+			>
+				{/* One accessible <h1> stays in the DOM; phones hide it visually (the shell already titles the page). */}
+				<h1
+					className={
+						isPhone
+							? 'sr-only'
+							: 'sr-only text-xl font-semibold tracking-tight text-foreground sm:not-sr-only'
+					}
+				>
+					Security
+				</h1>
 				<Button type="button" disabled={props.passkeyBusy === true} onClick={props.onAddPasskey}>
 					{props.passkeyBusy === true ? (
 						<Spinner />
@@ -306,7 +310,12 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 										<li
 											key={passkey.id}
 											data-slot="item"
-											className="flex flex-col gap-2 py-3 first:pt-1 last:pb-0"
+											className={cn(
+												'flex flex-col gap-2 py-3',
+												// Phone keeps full row padding so the scrolling list never clips the
+												// first/last row's 44px hit targets.
+												isPhone ? '' : 'sm:first:pt-1 sm:last:pb-0',
+											)}
 										>
 											{isEditing ? (
 												<form
@@ -357,41 +366,78 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 												</form>
 											) : (
 												<div className="flex items-center justify-between gap-3">
-													<div className="min-w-0">
+													<div className="min-w-0 flex-1">
 														<div className="truncate text-sm font-medium text-foreground">
 															{passkey.name}
 														</div>
 														{passkeyMeta.length > 0 ? (
-															<div className="text-xs text-faint-foreground">{passkeyMeta}</div>
+															<div className="truncate text-xs text-faint-foreground">
+																{passkeyMeta}
+															</div>
 														) : null}
 													</div>
-													<div className="flex shrink-0 items-center gap-1.5">
+													{/* Phone: 28px icon controls 17.5px apart keep their 44px hit targets distinct. */}
+													<div
+														className={cn(
+															'flex shrink-0 items-center',
+															isPhone ? 'gap-5' : 'gap-5 sm:gap-1.5',
+														)}
+													>
 														{props.onRenamePasskey !== undefined ? (
 															<Button
 																type="button"
 																variant="ghost"
-																size="sm"
+																size={isPhone ? 'icon' : 'sm'}
+																className="sb-phone-hitbox"
+																aria-label={isPhone ? `Rename ${passkey.name}` : undefined}
 																disabled={props.passkeyBusy === true}
 																onClick={(): void => {
 																	startRename(passkey);
 																}}
 															>
 																<PencilIcon className="size-3.5" aria-hidden="true" />
-																<span>Rename</span>
+																{isPhone ? null : (
+																	<span className="sr-only sm:not-sr-only">Rename</span>
+																)}
 															</Button>
 														) : null}
-														<Button
-															type="button"
-															variant="destructive"
-															size="sm"
+														<ConfirmedDestructiveButton
+															label="Remove"
+															armedLabel="Confirm remove"
+															iconOnly={isPhone}
+															phoneIconOnly={!isPhone}
+															className="sb-phone-hitbox"
 															disabled={props.passkeyBusy === true}
-															onClick={(): void => {
+															dialogTitle={`Remove passkey "${passkey.name}"?`}
+															dialogDescription="You will no longer be able to sign in or confirm owner actions with this passkey."
+															dialogDetails={
+																<>
+																	<div className="rounded-lg border border-border-subtle bg-input px-3.5 py-2.5">
+																		<div className="truncate text-sm font-medium text-foreground">
+																			{passkey.name}
+																		</div>
+																		{passkeyMeta.length > 0 ? (
+																			<div className="truncate text-xs text-faint-foreground">
+																				{passkeyMeta}
+																			</div>
+																		) : null}
+																	</div>
+																	{isOnlyPasskey ? (
+																		<Alert variant="warning">
+																			<AlertDescription>
+																				This is your only passkey. Removing it leaves you without
+																				passkey sign-in until you add another passkey or confirm
+																				with another factor.
+																			</AlertDescription>
+																		</Alert>
+																	) : null}
+																</>
+															}
+															dialogConfirmLabel="Remove passkey"
+															onConfirm={(): void => {
 																props.onRemovePasskey(passkey);
 															}}
-														>
-															<Trash2Icon className="size-3.5" aria-hidden="true" />
-															<span>Remove</span>
-														</Button>
+														/>
 													</div>
 												</div>
 											)}
@@ -427,7 +473,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 								: 'Add a TOTP authenticator app as an additional verification method.'}
 						</p>
 						{totpStatus === 'enrolled' || totpStatus === 'unenrolled' ? (
-							<div className="flex flex-wrap gap-2">
+							<div className="flex flex-wrap items-center justify-end gap-2">
 								{totpStatus === 'enrolled' ? (
 									<>
 										{props.onSetupTotp !== undefined ? (
@@ -442,15 +488,28 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 											</Button>
 										) : null}
 										{props.onRemoveApp !== undefined ? (
-											<Button
-												type="button"
-												variant="destructive"
-												size="sm"
-												onClick={props.onRemoveApp}
-											>
-												<Trash2Icon className="size-3.5" aria-hidden="true" />
-												<span>Remove</span>
-											</Button>
+											<ConfirmedDestructiveButton
+												label="Remove"
+												armedLabel="Confirm remove"
+												iconOnly
+												className="sb-phone-hitbox"
+												dialogTitle="Remove authenticator app?"
+												dialogDescription="Two-factor codes from your authenticator app will stop working immediately for sign-in and sensitive owner actions."
+												{...(props.passkeys.length === 0
+													? {
+															dialogDetails: (
+																<Alert variant="warning">
+																	<AlertDescription>
+																		You currently have no passkeys registered; removing your
+																		authenticator app leaves only recovery codes.
+																	</AlertDescription>
+																</Alert>
+															),
+														}
+													: {})}
+												dialogConfirmLabel="Remove app"
+												onConfirm={props.onRemoveApp}
+											/>
 										) : null}
 									</>
 								) : props.onSetupTotp !== undefined ? (
@@ -476,18 +535,20 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 							One-time backup codes if you lose access to your devices.
 						</p>
 						{props.onRegenerateRecoveryCodes !== undefined ? (
-							<div>
-								<Button
-									type="button"
+							<div className="flex justify-end">
+								<ConfirmedDestructiveButton
 									variant="secondary"
-									size="sm"
-									onClick={(): void => {
-										setConfirmRegenerateOpen(true);
-									}}
-								>
-									<KeyRoundIcon className="size-3.5" aria-hidden="true" />
-									<span>Regenerate codes</span>
-								</Button>
+									armedVariant="destructive"
+									icon={<KeyRoundIcon className="size-3.5" aria-hidden="true" />}
+									armedIcon={<RotateCwIcon className="size-3.5" aria-hidden="true" />}
+									label="Regenerate codes"
+									armedLabel="Confirm regenerate"
+									dialogTitle="Regenerate recovery codes?"
+									dialogDescription="Your current recovery codes will stop working as soon as new codes are generated. Save the new codes immediately — shown once."
+									dialogConfirmLabel="Regenerate"
+									dialogConfirmIcon={<RotateCwIcon aria-hidden="true" />}
+									onConfirm={props.onRegenerateRecoveryCodes}
+								/>
 							</div>
 						) : null}
 					</div>
@@ -511,6 +572,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 							type="button"
 							variant="secondary"
 							size="sm"
+							className="ml-auto"
 							disabled={props.signOutBusy === true}
 							onClick={props.onSignOut}
 						>
@@ -532,30 +594,6 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 						</div>
 					) : null}
 				</Card>
-			) : null}
-			{props.onRegenerateRecoveryCodes !== undefined ? (
-				<AlertDialog open={confirmRegenerateOpen} onOpenChange={setConfirmRegenerateOpen}>
-					<AlertDialogContent>
-						<AlertDialogHeader>
-							<AlertDialogTitle>Regenerate recovery codes?</AlertDialogTitle>
-							<AlertDialogDescription>
-								Your current codes will stop working once new ones are generated.
-							</AlertDialogDescription>
-						</AlertDialogHeader>
-						<AlertDialogFooter>
-							<AlertDialogCancel>Cancel</AlertDialogCancel>
-							<AlertDialogAction
-								onClick={(): void => {
-									setConfirmRegenerateOpen(false);
-									props.onRegenerateRecoveryCodes?.();
-								}}
-							>
-								<RotateCwIcon aria-hidden="true" />
-								<span>Regenerate</span>
-							</AlertDialogAction>
-						</AlertDialogFooter>
-					</AlertDialogContent>
-				</AlertDialog>
 			) : null}
 		</div>
 	);

@@ -36,6 +36,7 @@ import {
 	SwitchboardRequestBar,
 	type SwitchboardRequestBarProps,
 } from './composer/switchboard-request-bar';
+import { SwitchboardComposedViewRenderer } from './registry/switchboard-registry';
 
 afterEach(() => {
 	cleanup();
@@ -841,8 +842,160 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 		);
 		expect(screen.getByText('1Password Passkey')).toBeTruthy();
 		expect(screen.getByText('8 remaining')).toBeTruthy();
-		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		const passkeyList = screen.getByRole('region', { name: 'Passkey list' });
+		fireEvent.click(within(passkeyList).getByRole('button', { name: 'Remove' }));
+		expect(onRemovePasskey).not.toHaveBeenCalled();
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		fireEvent.click(within(passkeyList).getByRole('button', { name: 'Confirm remove' }));
+		expect(onRemovePasskey).not.toHaveBeenCalled();
+		const dialog = screen.getByRole('alertdialog');
+		expect(dialog.textContent).toContain('Remove passkey "1Password Passkey"?');
+		expect(dialog.textContent).toContain(
+			'You will no longer be able to sign in or confirm owner actions with this passkey.',
+		);
+		expect(dialog.textContent).toContain('This is your only passkey.');
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove passkey' }));
+		expect(onRemovePasskey).toHaveBeenCalledOnce();
 		expect(onRemovePasskey).toHaveBeenCalledWith(passkey);
+	});
+
+	it('requires the two-stage confirmation before removing the authenticator app', () => {
+		const onRemoveApp = vi.fn();
+		render(
+			createElement(SecurityPanel, {
+				isPhone: true,
+				passkeys: [],
+				totpStatus: 'enrolled',
+				onAddPasskey: vi.fn(),
+				onRemovePasskey: vi.fn(),
+				onSetupTotp: vi.fn(),
+				onRemoveApp,
+			}),
+		);
+
+		expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+		expect(screen.getByRole('heading', { level: 1 }).className).toContain('sr-only');
+
+		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		expect(onRemoveApp).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
+		expect(onRemoveApp).not.toHaveBeenCalled();
+		const dialog = screen.getByRole('alertdialog');
+		expect(dialog.textContent).toContain('Two-factor codes from your authenticator app');
+		expect(dialog.textContent).toContain('You currently have no passkeys registered');
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove app' }));
+		expect(onRemoveApp).toHaveBeenCalledOnce();
+	});
+
+	it('renders clarify choices and approval summaries as structured entity rows with no arrow icons', () => {
+		const onClarify = vi.fn();
+		const callbacks = {
+			onClear: vi.fn(),
+			onClarify,
+			onDiscardProposal: vi.fn(),
+			onSubmitProposal: vi.fn(),
+			knownWorkspaces: [{ id: 'ws-staging', name: 'staging' }],
+			pendingApprovals: [
+				{
+					id: 'apr-1',
+					kind: 'machine-login' as const,
+					title: 'mac-studio-01',
+					workspaceId: 'ws-staging',
+				},
+			],
+		};
+		const { container, rerender } = render(
+			createElement(SwitchboardComposedViewRenderer, {
+				view: {
+					mode: 'clarify',
+					title: 'Which passkey?',
+					subtitle: null,
+					clarify: {
+						kind: 'clarifyChoices',
+						question: 'Pick one:',
+						choices: [
+							{
+								targetKind: 'passkey',
+								targetTitle: 'YubiKey 5C',
+								targetSubtitle: 'pk-yubikey-01',
+								actionLabel: 'Remove',
+								destructive: true,
+								refinedPrompt: 'Remove passkey pk-yubikey-01',
+							},
+							{
+								targetKind: 'passkey',
+								targetTitle: 'MacBook Touch ID',
+								targetSubtitle: null,
+								actionLabel: 'Inspect',
+								destructive: false,
+								refinedPrompt: 'Inspect passkey pk-laptop-02',
+							},
+						],
+					},
+				},
+				callbacks,
+			}),
+		);
+
+		const removeAction = screen.getByRole('button', { name: 'Remove' });
+		expect(removeAction.className).toContain('text-destructive');
+		expect(removeAction.querySelector('svg.lucide-trash-2')).not.toBeNull();
+		const inspectAction = screen.getByRole('button', { name: 'Inspect' });
+		expect(inspectAction.className).not.toContain('text-destructive');
+		expect(inspectAction.querySelector('svg.lucide-trash-2')).toBeNull();
+		expect(
+			container.querySelectorAll('[data-sb-clarify-target="passkey"] .lucide-key-round'),
+		).toHaveLength(2);
+		expect(container.querySelector('.lucide-arrow-up-right')).toBeNull();
+		fireEvent.click(inspectAction);
+		expect(onClarify).toHaveBeenCalledWith('Inspect passkey pk-laptop-02');
+
+		rerender(
+			createElement(SwitchboardComposedViewRenderer, {
+				view: {
+					mode: 'show',
+					title: 'Pending approvals',
+					subtitle: null,
+					sections: [{ kind: 'approvalSummaryList', filter: 'all', workspaceId: null }],
+				},
+				callbacks,
+			}),
+		);
+		const approvalRow = screen.getByText('mac-studio-01').closest('li');
+		expect(approvalRow?.textContent).toContain('Workspace staging');
+		expect(approvalRow?.textContent).not.toContain('ws-staging');
+		expect(approvalRow?.querySelector('.lucide-laptop')).not.toBeNull();
+		expect(container.querySelector('.lucide-arrow-up-right')).toBeNull();
+	});
+
+	it('renders compact phone passkey actions named by passkey and keeps sign out one press', () => {
+		const onSignOut = vi.fn();
+		render(
+			createElement(SecurityPanel, {
+				isPhone: true,
+				passkeys: [
+					{ id: 'pk-1', name: 'Laptop', created: 'Added today', lastUsed: '' },
+					{ id: 'pk-2', name: 'Phone', created: 'Added today', lastUsed: '' },
+				],
+				onAddPasskey: vi.fn(),
+				onRenamePasskey: vi.fn(),
+				onRemovePasskey: vi.fn(),
+				onSignOut,
+			}),
+		);
+
+		const renameLaptop = screen.getByRole('button', { name: 'Rename Laptop' });
+		expect(renameLaptop.textContent).toBe('');
+		expect(renameLaptop.className).toContain('sb-phone-hitbox');
+		const removeButtons = within(screen.getByRole('region', { name: 'Passkey list' })).getAllByRole(
+			'button',
+			{ name: 'Remove' },
+		);
+		expect(removeButtons).toHaveLength(2);
+		expect(removeButtons[0]?.textContent).toBe('');
+
+		fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+		expect(onSignOut).toHaveBeenCalledOnce();
 	});
 
 	it('filters locally on every keystroke and composes local view on Enter in SwitchboardRequestBar', () => {

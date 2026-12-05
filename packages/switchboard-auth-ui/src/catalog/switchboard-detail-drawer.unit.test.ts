@@ -292,7 +292,8 @@ describe('SwitchboardRequestBarPanel DetailDrawerHost integration (D1 + D2)', ()
 		);
 		// Wait a tick and verify NO proposal button is rendered before `done`.
 		await waitFor(() => {
-			expect(screen.getByText(/Composing view/i)).toBeTruthy();
+			expect(screen.getByRole('status').textContent).toContain('Checking passkeys & approvals…');
+			expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
 		});
 		expect(screen.queryByRole('button', { name: 'Create workspace' })).toBeNull();
 

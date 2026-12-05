@@ -1,4 +1,6 @@
 import type {
+	ClarifyChoice,
+	ClarifyTargetKind,
 	ComposerProxyRequest,
 	EditableProposalSection,
 	SwitchboardComposedView,
@@ -134,10 +136,27 @@ export function proposeRemovePasskeyView(
 	};
 }
 
+export function clarifyChoice(
+	targetKind: ClarifyTargetKind,
+	targetTitle: string,
+	actionLabel: string,
+	refinedPrompt: string,
+	options: { readonly targetSubtitle?: string; readonly destructive?: boolean } = {},
+): ClarifyChoice {
+	return {
+		targetKind,
+		targetTitle,
+		targetSubtitle: options.targetSubtitle ?? null,
+		actionLabel,
+		destructive: options.destructive ?? false,
+		refinedPrompt,
+	};
+}
+
 export function clarifyView(
 	title: string,
 	question: string,
-	choices: readonly { readonly label: string; readonly refinedPrompt: string }[],
+	choices: readonly ClarifyChoice[],
 ): SwitchboardComposedView {
 	return {
 		mode: 'clarify',
