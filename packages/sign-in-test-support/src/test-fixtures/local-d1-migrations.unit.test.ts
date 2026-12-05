@@ -1,9 +1,9 @@
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
-import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
@@ -85,7 +85,7 @@ async function createSyntheticD1Repository(): Promise<SyntheticD1Repository> {
 	);
 
 	const seedSqlitePath = path.join(repoRoot, 'seed.sqlite');
-	const seedDb = new Database(seedSqlitePath);
+	const seedDb = new DatabaseSync(seedSqlitePath);
 	try {
 		seedDb.exec(
 			"CREATE TABLE items (id TEXT PRIMARY KEY, label TEXT NOT NULL); INSERT INTO items (id, label) VALUES ('seed', 'initial');",
@@ -297,22 +297,26 @@ describe('applyLocalSignInMigrations', (): void => {
 				'db.sqlite',
 			);
 
-			const dbA = new Database(sqlitePathA);
+			const dbA = new DatabaseSync(sqlitePathA);
 			try {
 				dbA.exec("INSERT INTO items (id, label) VALUES ('caller-a', 'mutated-only-in-a');");
 			} finally {
 				dbA.close();
 			}
 
-			const dbB = new Database(sqlitePathB, { readonly: true });
-			const dbTemplate = new Database(templateSqlitePath, { readonly: true });
+			const dbB = new DatabaseSync(sqlitePathB, { readOnly: true });
+			const dbTemplate = new DatabaseSync(templateSqlitePath, { readOnly: true });
 			try {
-				expect(dbB.prepare('SELECT id, label FROM items ORDER BY id').all()).toEqual([
-					{ id: 'seed', label: 'initial' },
-				]);
-				expect(dbTemplate.prepare('SELECT id, label FROM items ORDER BY id').all()).toEqual([
-					{ id: 'seed', label: 'initial' },
-				]);
+				const rowsB = dbB
+					.prepare('SELECT id, label FROM items ORDER BY id')
+					.all()
+					.map((row) => ({ ...row }));
+				const rowsTemplate = dbTemplate
+					.prepare('SELECT id, label FROM items ORDER BY id')
+					.all()
+					.map((row) => ({ ...row }));
+				expect(rowsB).toEqual([{ id: 'seed', label: 'initial' }]);
+				expect(rowsTemplate).toEqual([{ id: 'seed', label: 'initial' }]);
 			} finally {
 				dbB.close();
 				dbTemplate.close();

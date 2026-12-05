@@ -70,7 +70,12 @@ function runMigrationChild(props: {
 		}
 
 		function terminateChild(): void {
-			if (!child.killed && child.exitCode === null && child.signalCode === null) {
+			if (
+				child.pid !== undefined &&
+				!child.killed &&
+				child.exitCode === null &&
+				child.signalCode === null
+			) {
 				child.kill('SIGTERM');
 			}
 		}
