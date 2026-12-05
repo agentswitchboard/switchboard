@@ -1,5 +1,16 @@
 import { createHash } from 'node:crypto';
-import { chmod, cp, lstat, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import {
+	chmod,
+	cp,
+	lstat,
+	mkdtemp,
+	readdir,
+	readFile,
+	rename,
+	rm,
+	writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 
 import { z } from 'zod';
@@ -11,7 +22,11 @@ import {
 	runLiveLocalSignInMigrations,
 	writeLocalSignInWranglerConfig,
 } from '#sign-in-test-support/test-fixtures/local-d1-migration-process';
-import { StartupAbortedError } from '#sign-in-test-support/test-fixtures/startup-abort-race';
+import {
+	normalizeUnknownError,
+	StartupAbortedError,
+	StartupCleanupError,
+} from '#sign-in-test-support/test-fixtures/startup-abort-race';
 
 const wranglerPackageJsonSchema = z.object({
 	version: z.string().min(1),
@@ -38,6 +53,17 @@ export interface LocalD1MigrationInputDigest {
 	readonly inputDigest: string;
 	readonly wranglerVersion: string;
 	readonly migrationFiles: readonly string[];
+}
+
+export interface PrebuiltLocalD1TemplateCopyHooks {
+	/** Test-only hook invoked after manifest verification and before staging copy begins. */
+	readonly beforeStageCopy?: () => Promise<void> | void;
+	/** Test-only hook invoked after staging copy finishes and before staged verification/publish. */
+	readonly afterStageCopy?: (stagingStateDirectory: string) => Promise<void> | void;
+	/** Test-only hook invoked after atomic publish to persistRoot and before cleanup finishes. */
+	readonly afterPublish?: () => Promise<void> | void;
+	/** Test-only path removal seam for proving fail-closed rollback error propagation. */
+	readonly removePath?: (targetPath: string) => Promise<void>;
 }
 
 let registeredPrebuiltLocalD1TemplateManifestPath: string | null = null;
@@ -305,11 +331,31 @@ async function loadVerifiedTemplate(props: {
 	return { manifest, logBytes };
 }
 
+async function runRollbackRemovals(
+	paths: readonly string[],
+	removePath: (targetPath: string) => Promise<void>,
+	index = 0,
+	collected: readonly Error[] = [],
+): Promise<readonly Error[]> {
+	const targetPath = paths[index];
+	if (targetPath === undefined) return collected;
+	try {
+		await removePath(targetPath);
+		return await runRollbackRemovals(paths, removePath, index + 1, collected);
+	} catch (error) {
+		return await runRollbackRemovals(paths, removePath, index + 1, [
+			...collected,
+			normalizeUnknownError(error),
+		]);
+	}
+}
+
 export async function tryCopyPrebuiltLocalD1Template(props: {
 	readonly repositoryRoot: string;
 	readonly runtimeDirectory: string;
 	readonly persistRoot: string;
 	readonly signal?: AbortSignal;
+	readonly hooks?: PrebuiltLocalD1TemplateCopyHooks;
 }): Promise<boolean> {
 	if (props.signal?.aborted) throw new StartupAbortedError(localD1MigrationAbortMessage);
 	const manifestPath = resolveTemplateManifestPath();
@@ -327,22 +373,79 @@ export async function tryCopyPrebuiltLocalD1Template(props: {
 	if (props.signal?.aborted) throw new StartupAbortedError(localD1MigrationAbortMessage);
 	if (verified === null) return false;
 
+	await props.hooks?.beforeStageCopy?.();
+	if (props.signal?.aborted) throw new StartupAbortedError(localD1MigrationAbortMessage);
+
+	const removePath =
+		props.hooks?.removePath ??
+		((targetPath: string): Promise<void> => rm(targetPath, { recursive: true, force: true }));
 	const logDestination = path.join(props.runtimeDirectory, 'migration-apply.log');
+	let stagingParent: string | null = null;
+	let publishedPersistRoot = false;
+	let logWriteAttempted = false;
+
 	try {
-		await cp(verified.manifest.stateDirectory, props.persistRoot, {
+		stagingParent = await mkdtemp(path.join(props.runtimeDirectory, '.d1-state-stage-'));
+		await chmod(stagingParent, 0o700);
+		const stagingStateDirectory = path.join(stagingParent, 'state');
+
+		await cp(verified.manifest.stateDirectory, stagingStateDirectory, {
 			recursive: true,
 			force: false,
 			errorOnExist: true,
+			dereference: false,
+			verbatimSymlinks: true,
 		});
-		await enforcePrivateDirectoryPermissions(props.persistRoot);
-		await writeFile(logDestination, verified.logBytes, { mode: 0o600 });
+		await props.hooks?.afterStageCopy?.(stagingStateDirectory);
 		if (props.signal?.aborted) {
 			throw new StartupAbortedError(localD1MigrationAbortMessage);
 		}
+
+		// Re-verify the caller-owned staged copy before publishing to eliminate source TOCTOU.
+		const stagedStateFiles = await collectDirectoryFileHashes(stagingStateDirectory);
+		if (!matchesStateFilesExact(verified.manifest.stateFiles, stagedStateFiles)) {
+			throw new Error('Staged local D1 template copy failed content verification');
+		}
+		await enforcePrivateDirectoryPermissions(stagingStateDirectory);
+		if (props.signal?.aborted) {
+			throw new StartupAbortedError(localD1MigrationAbortMessage);
+		}
+
+		await rename(stagingStateDirectory, props.persistRoot);
+		publishedPersistRoot = true;
+		logWriteAttempted = true;
+		await writeFile(logDestination, verified.logBytes, { mode: 0o600 });
+		await props.hooks?.afterPublish?.();
+		if (props.signal?.aborted) {
+			throw new StartupAbortedError(localD1MigrationAbortMessage);
+		}
+		await removePath(stagingParent);
+		stagingParent = null;
 		return true;
 	} catch (error) {
-		await rm(props.persistRoot, { recursive: true, force: true }).catch(() => undefined);
-		await rm(logDestination, { force: true }).catch(() => undefined);
+		const pathsToRemove: string[] = [];
+		if (logWriteAttempted) pathsToRemove.push(logDestination);
+		if (publishedPersistRoot) pathsToRemove.push(props.persistRoot);
+		if (stagingParent !== null) pathsToRemove.push(stagingParent);
+
+		const cleanupErrors = await runRollbackRemovals(pathsToRemove, removePath);
+		if (cleanupErrors.length > 0) {
+			throw new StartupCleanupError('Local D1 template rollback failed', cleanupErrors, error);
+		}
+		const lingeringPaths = [
+			...(existsSync(props.persistRoot) ? [props.persistRoot] : []),
+			...(logWriteAttempted && existsSync(logDestination) ? [logDestination] : []),
+			...(stagingParent !== null && existsSync(stagingParent) ? [stagingParent] : []),
+		];
+		if (lingeringPaths.length > 0) {
+			throw new StartupCleanupError(
+				'Local D1 template rollback left artifacts behind',
+				lingeringPaths.map(
+					(lingeringPath) => new Error(`Artifact still exists after rollback: ${lingeringPath}`),
+				),
+				error,
+			);
+		}
 		if (error instanceof StartupAbortedError) throw error;
 		return false;
 	}

@@ -9,8 +9,14 @@ import {
 	writeLocalSignInWranglerConfig,
 	type MigrationCommandOverride,
 } from '#sign-in-test-support/test-fixtures/local-d1-migration-process';
-import { tryCopyPrebuiltLocalD1Template } from '#sign-in-test-support/test-fixtures/local-d1-migration-template';
-import { StartupAbortedError } from '#sign-in-test-support/test-fixtures/startup-abort-race';
+import {
+	tryCopyPrebuiltLocalD1Template,
+	type PrebuiltLocalD1TemplateCopyHooks,
+} from '#sign-in-test-support/test-fixtures/local-d1-migration-template';
+import {
+	StartupAbortedError,
+	StartupCleanupError,
+} from '#sign-in-test-support/test-fixtures/startup-abort-race';
 
 export { localSignInCompatibilityDate, localSignInDatabaseId, type MigrationCommandOverride };
 
@@ -79,6 +85,7 @@ export async function applyLocalSignInMigrations(props: {
 	readonly migrationCommandOverride?: MigrationCommandOverride;
 	readonly onProcessSpawned?: (pid: number) => void;
 	readonly bypassTemplate?: boolean;
+	readonly templateCopyHooks?: PrebuiltLocalD1TemplateCopyHooks;
 }): Promise<string> {
 	if (props.signal?.aborted) throw new StartupAbortedError(localD1MigrationAbortMessage);
 	const persistRoot = path.join(props.runtimeDirectory, 'state');
@@ -107,6 +114,7 @@ export async function applyLocalSignInMigrations(props: {
 			runtimeDirectory: props.runtimeDirectory,
 			persistRoot,
 			...(props.signal === undefined ? {} : { signal: props.signal }),
+			...(props.templateCopyHooks === undefined ? {} : { hooks: props.templateCopyHooks }),
 		});
 		if (copied) {
 			emitLocalD1MigrationTrace({
@@ -115,6 +123,13 @@ export async function applyLocalSignInMigrations(props: {
 				reason: 'verified-template',
 			});
 			return path.join(persistRoot, 'v3');
+		}
+		if (existsSync(persistRoot)) {
+			throw new StartupCleanupError(
+				'Refusing live D1 migration fallback into contaminated persistRoot',
+				[new Error(`Destination unexpectedly exists before live fallback: ${persistRoot}`)],
+				new Error('Local D1 template copy did not leave a clean destination'),
+			);
 		}
 		liveReason = 'template-unavailable-or-invalid';
 	} else {

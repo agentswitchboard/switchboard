@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,6 +12,10 @@ import {
 	registerPrebuiltLocalD1TemplateManifest,
 } from '#sign-in-test-support/test-fixtures/local-d1-migration-template';
 import { applyLocalSignInMigrations } from '#sign-in-test-support/test-fixtures/local-d1-migrations';
+import {
+	StartupAbortedError,
+	StartupCleanupError,
+} from '#sign-in-test-support/test-fixtures/startup-abort-race';
 
 const temporaryDirectories: string[] = [];
 
@@ -329,6 +334,246 @@ describe('local D1 template fail-closed edge cases and trace events', (): void =
 				{ event: 'local-d1-migration', mode: 'live-wrangler', reason: 'command-override' },
 				{ event: 'local-d1-migration', mode: 'live-wrangler', reason: 'spawn-callback' },
 			]);
+		});
+	});
+
+	it('rejects TOCTOU source mutations and symlink injections occurring between verification and copy', async (): Promise<void> => {
+		await withIsolatedTemplateAndTraceEnv(async (): Promise<void> => {
+			const synth = await createSyntheticD1Repository();
+			const templateDir = await makeTempDirectory('2026-12-d1-toctou-content-');
+			const manifestPath = await preparePrebuiltLocalD1Template(synth.repoRoot, templateDir);
+			registerPrebuiltLocalD1TemplateManifest(manifestPath);
+			expect(await synth.readInvocationCount()).toBe(1);
+
+			const templateSqlitePath = path.join(
+				templateDir,
+				'state',
+				'v3',
+				'd1',
+				'miniflare-D1DatabaseObject',
+				'db.sqlite',
+			);
+			process.env.SWITCHBOARD_D1_TEMPLATE_TRACE = '1';
+			const runtimeAfterContentTamper = await makeTempDirectory('2026-12-d1-toctou-run-');
+			const lines = await captureStdoutLines(async (): Promise<void> => {
+				await applyLocalSignInMigrations({
+					repositoryRoot: synth.repoRoot,
+					runtimeDirectory: runtimeAfterContentTamper,
+					templateCopyHooks: {
+						beforeStageCopy(): void {
+							const tamperedDb = new DatabaseSync(templateSqlitePath);
+							try {
+								tamperedDb.exec(
+									"INSERT INTO items (id, label) VALUES ('poisoned', 'toctou-tampered');",
+								);
+							} finally {
+								tamperedDb.close();
+							}
+						},
+					},
+				});
+			});
+
+			expect(await synth.readInvocationCount()).toBe(2);
+			expect(lines.map(parseJsonLine)).toEqual([
+				{
+					event: 'local-d1-migration',
+					mode: 'live-wrangler',
+					reason: 'template-unavailable-or-invalid',
+				},
+			]);
+			expect(
+				(await readdir(runtimeAfterContentTamper)).filter((name) =>
+					name.startsWith('.d1-state-stage-'),
+				),
+			).toEqual([]);
+
+			const callerDb = new DatabaseSync(
+				path.join(
+					runtimeAfterContentTamper,
+					'state',
+					'v3',
+					'd1',
+					'miniflare-D1DatabaseObject',
+					'db.sqlite',
+				),
+				{ readOnly: true },
+			);
+			try {
+				const rows = callerDb
+					.prepare('SELECT id, label FROM items ORDER BY id')
+					.all()
+					.map((row) => ({ ...row }));
+				expect(rows).toEqual([{ id: 'seed', label: 'initial' }]);
+			} finally {
+				callerDb.close();
+			}
+
+			// Case 2: Symlink injected into source stateDirectory after initial verification is caught on staged copy.
+			const symlinkTemplateDir = await makeTempDirectory('2026-12-d1-toctou-symlink-');
+			const symlinkManifestPath = await preparePrebuiltLocalD1Template(
+				synth.repoRoot,
+				symlinkTemplateDir,
+			);
+			registerPrebuiltLocalD1TemplateManifest(symlinkManifestPath);
+			expect(await synth.readInvocationCount()).toBe(3);
+
+			const externalFile = path.join(symlinkTemplateDir, 'external-secret.txt');
+			await writeFile(externalFile, 'outside-boundary', 'utf8');
+			const runtimeAfterSymlinkTamper = await makeTempDirectory('2026-12-d1-toctou-sym-run-');
+			const symlinkLines = await captureStdoutLines(async (): Promise<void> => {
+				await applyLocalSignInMigrations({
+					repositoryRoot: synth.repoRoot,
+					runtimeDirectory: runtimeAfterSymlinkTamper,
+					templateCopyHooks: {
+						async beforeStageCopy(): Promise<void> {
+							await symlink(
+								externalFile,
+								path.join(symlinkTemplateDir, 'state', 'injected-link.txt'),
+							);
+						},
+					},
+				});
+			});
+
+			expect(await synth.readInvocationCount()).toBe(4);
+			expect(symlinkLines.map(parseJsonLine)).toEqual([
+				{
+					event: 'local-d1-migration',
+					mode: 'live-wrangler',
+					reason: 'template-unavailable-or-invalid',
+				},
+			]);
+			expect(existsSync(path.join(runtimeAfterSymlinkTamper, 'state', 'injected-link.txt'))).toBe(
+				false,
+			);
+			expect(
+				(await readdir(runtimeAfterSymlinkTamper)).filter((name) =>
+					name.startsWith('.d1-state-stage-'),
+				),
+			).toEqual([]);
+		});
+	});
+
+	it('fails closed with StartupCleanupError and never falls back to live Wrangler when rollback fails or leaves artifacts', async (): Promise<void> => {
+		await withIsolatedTemplateAndTraceEnv(async (): Promise<void> => {
+			const synth = await createSyntheticD1Repository();
+			const templateDir = await makeTempDirectory('2026-12-d1-rollback-fail-');
+			const manifestPath = await preparePrebuiltLocalD1Template(synth.repoRoot, templateDir);
+			registerPrebuiltLocalD1TemplateManifest(manifestPath);
+			expect(await synth.readInvocationCount()).toBe(1);
+
+			// Case 1: Mid-staging failure + throwing rollback removal throws StartupCleanupError without live fallback.
+			const stageFailRuntime = await makeTempDirectory('2026-12-d1-stage-fail-run-');
+			let caughtStageError: unknown;
+			try {
+				await applyLocalSignInMigrations({
+					repositoryRoot: synth.repoRoot,
+					runtimeDirectory: stageFailRuntime,
+					templateCopyHooks: {
+						afterStageCopy(): void {
+							throw new Error('simulated stage verification failure');
+						},
+						removePath(): Promise<void> {
+							return Promise.reject(new Error('EACCES removing stage directory'));
+						},
+					},
+				});
+			} catch (error) {
+				caughtStageError = error;
+			}
+			expect(caughtStageError).toBeInstanceOf(StartupCleanupError);
+			if (caughtStageError instanceof StartupCleanupError) {
+				expect(caughtStageError.primaryError).toBeInstanceOf(Error);
+				expect(caughtStageError.cleanupErrors.map((err) => err.message)).toEqual([
+					'EACCES removing stage directory',
+				]);
+			}
+			expect(await synth.readInvocationCount()).toBe(1);
+			expect(existsSync(path.join(stageFailRuntime, 'state'))).toBe(false);
+
+			// Case 2: Post-publish failure + no-op removal leaving persistRoot behind throws StartupCleanupError without live fallback.
+			const publishFailRuntime = await makeTempDirectory('2026-12-d1-publish-fail-run-');
+			let caughtPublishError: unknown;
+			try {
+				await applyLocalSignInMigrations({
+					repositoryRoot: synth.repoRoot,
+					runtimeDirectory: publishFailRuntime,
+					templateCopyHooks: {
+						afterPublish(): void {
+							throw new Error('simulated post-publish failure');
+						},
+						removePath(): Promise<void> {
+							return Promise.resolve();
+						},
+					},
+				});
+			} catch (error) {
+				caughtPublishError = error;
+			}
+			expect(caughtPublishError).toBeInstanceOf(StartupCleanupError);
+			if (caughtPublishError instanceof StartupCleanupError) {
+				expect(
+					caughtPublishError.cleanupErrors.some((err) =>
+						err.message.includes(path.join(publishFailRuntime, 'state')),
+					),
+				).toBe(true);
+			}
+			expect(await synth.readInvocationCount()).toBe(1);
+		});
+	});
+
+	it('aborts cleanly with StartupAbortedError and zero residue when aborted mid-copy or post-publish', async (): Promise<void> => {
+		await withIsolatedTemplateAndTraceEnv(async (): Promise<void> => {
+			const synth = await createSyntheticD1Repository();
+			const templateDir = await makeTempDirectory('2026-12-d1-abort-copy-');
+			const manifestPath = await preparePrebuiltLocalD1Template(synth.repoRoot, templateDir);
+			registerPrebuiltLocalD1TemplateManifest(manifestPath);
+			expect(await synth.readInvocationCount()).toBe(1);
+
+			// Case 1: Abort during staged copy before publish.
+			const stageAbortController = new AbortController();
+			const stageAbortRuntime = await makeTempDirectory('2026-12-d1-abort-stage-run-');
+			await expect(
+				applyLocalSignInMigrations({
+					repositoryRoot: synth.repoRoot,
+					runtimeDirectory: stageAbortRuntime,
+					signal: stageAbortController.signal,
+					templateCopyHooks: {
+						afterStageCopy(): void {
+							stageAbortController.abort();
+						},
+					},
+				}),
+			).rejects.toThrow(StartupAbortedError);
+			expect(existsSync(path.join(stageAbortRuntime, 'state'))).toBe(false);
+			expect(existsSync(path.join(stageAbortRuntime, 'migration-apply.log'))).toBe(false);
+			expect(
+				(await readdir(stageAbortRuntime)).filter((name) => name.startsWith('.d1-state-stage-')),
+			).toEqual([]);
+			expect(await synth.readInvocationCount()).toBe(1);
+
+			// Case 2: Abort after publish cleans up persistRoot, migration-apply.log, and staging dir completely.
+			const publishAbortController = new AbortController();
+			const publishAbortRuntime = await makeTempDirectory('2026-12-d1-abort-pub-run-');
+			await expect(
+				applyLocalSignInMigrations({
+					repositoryRoot: synth.repoRoot,
+					runtimeDirectory: publishAbortRuntime,
+					signal: publishAbortController.signal,
+					templateCopyHooks: {
+						afterPublish(): void {
+							publishAbortController.abort();
+						},
+					},
+				}),
+			).rejects.toThrow(StartupAbortedError);
+			expect(existsSync(path.join(publishAbortRuntime, 'state'))).toBe(false);
+			expect(existsSync(path.join(publishAbortRuntime, 'migration-apply.log'))).toBe(false);
+			expect(
+				(await readdir(publishAbortRuntime)).filter((name) => name.startsWith('.d1-state-stage-')),
+			).toEqual([]);
+			expect(await synth.readInvocationCount()).toBe(1);
 		});
 	});
 });
