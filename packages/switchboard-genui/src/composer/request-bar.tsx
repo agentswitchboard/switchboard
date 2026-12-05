@@ -2,15 +2,6 @@ import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switch
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
-import type { ActionHandler, Spec } from '@json-render/core';
-import {
-	ActionProvider,
-	Renderer,
-	StateProvider,
-	useActions,
-	VisibilityProvider,
-	type ComponentRegistry,
-} from '@json-render/react';
 import {
 	AlertCircleIcon,
 	CommandIcon,
@@ -28,11 +19,11 @@ import {
 	type ReactNode,
 } from 'react';
 
-import type { ComposerStreamError, ComposerStreamPhase } from './stream-compiler';
-
-export type SpecValidationResult =
-	| { readonly kind: 'valid'; readonly spec: Spec }
-	| { readonly kind: 'rejected'; readonly issues: readonly string[] };
+import type {
+	ComposerStreamError,
+	ComposerStreamPhase,
+	ComposerViewValidationResult,
+} from './stream-compiler';
 
 export interface RequestBarQuickChip {
 	readonly id: string;
@@ -41,20 +32,18 @@ export interface RequestBarQuickChip {
 	readonly onSelect: () => void;
 }
 
-export interface RequestBarProps {
-	readonly activeSpec: Spec | null;
-	readonly activeDraftSpec?: Spec | null;
-	readonly validateSpec: (candidate: unknown) => SpecValidationResult;
-	readonly registry: ComponentRegistry;
-	readonly activeDraftRegistry?: ComponentRegistry;
-	readonly actionHandlers: Readonly<Record<string, ActionHandler>>;
-	readonly activeDraftActionHandlers?: Readonly<Record<string, ActionHandler>>;
+export interface RequestBarProps<TView> {
+	readonly activeView: TView | null;
+	readonly activeDraftView?: TView | null;
+	readonly validateView: (candidate: unknown) => ComposerViewValidationResult<TView>;
+	readonly renderView: (view: TView) => ReactNode;
+	readonly renderDraftView?: (view: TView) => ReactNode;
 	readonly quickChips?: readonly RequestBarQuickChip[];
 	readonly placeholder?: string;
 	readonly query?: string;
 	readonly onQueryChange?: (nextQuery: string) => void;
 	readonly onSubmitPrompt: (prompt: string) => void;
-	readonly activeSpecComposed?: boolean;
+	readonly activeViewComposed?: boolean;
 	readonly streamPhase?: ComposerStreamPhase;
 	readonly streamError?: ComposerStreamError | null;
 	readonly onRetryStream?: () => void;
@@ -63,44 +52,25 @@ export interface RequestBarProps {
 	readonly onDismissDraftBlockedNotice?: () => void;
 }
 
-/**
- * `ActionProvider` keeps the handler map it mounted with. Re-registering each new map through the
- * provider's own `registerHandler` makes a dispatched action reach the latest callbacks instead of
- * the props from the first render.
- */
-function LatestActionHandlers(props: {
-	readonly handlers: Readonly<Record<string, ActionHandler>>;
-}): null {
-	const { registerHandler } = useActions();
-	useEffect(() => {
-		for (const [actionName, handler] of Object.entries(props.handlers)) {
-			registerHandler(actionName, handler);
-		}
-	}, [props.handlers, registerHandler]);
-	return null;
-}
-
-export function RequestBar({
-	activeSpec,
-	activeDraftSpec = null,
-	validateSpec,
-	registry,
-	activeDraftRegistry,
-	actionHandlers,
-	activeDraftActionHandlers,
+export function RequestBar<TView>({
+	activeView,
+	activeDraftView = null,
+	validateView,
+	renderView,
+	renderDraftView,
 	quickChips = [],
 	placeholder = 'Filter or ask Switchboard…',
 	query,
 	onQueryChange,
 	onSubmitPrompt,
-	activeSpecComposed,
+	activeViewComposed,
 	streamPhase = 'idle',
 	streamError = null,
 	onRetryStream,
 	onDismissStream,
 	draftBlockedNotice = null,
 	onDismissDraftBlockedNotice,
-}: RequestBarProps): ReactElement {
+}: RequestBarProps<TView>): ReactElement {
 	const [internalPrompt, setInternalPrompt] = useState('');
 	const [lastSubmittedPrompt, setLastSubmittedPrompt] = useState<string | null>(null);
 	const prompt = query ?? internalPrompt;
@@ -130,19 +100,17 @@ export function RequestBar({
 		};
 	}, [setPrompt]);
 
-	const activeSpecValidation = useMemo(
-		() => (activeSpec === null ? null : validateSpec(activeSpec)),
-		[activeSpec, validateSpec],
+	const activeViewValidation = useMemo(
+		() => (activeView === null ? null : validateView(activeView)),
+		[activeView, validateView],
 	);
 
-	const separateDraftSpec =
-		activeDraftSpec !== null && activeDraftSpec !== activeSpec ? activeDraftSpec : null;
+	const separateDraftView =
+		activeDraftView !== null && activeDraftView !== activeView ? activeDraftView : null;
 	const activeDraftValidation = useMemo(
-		() => (separateDraftSpec === null ? null : validateSpec(separateDraftSpec)),
-		[separateDraftSpec, validateSpec],
+		() => (separateDraftView === null ? null : validateView(separateDraftView)),
+		[separateDraftView, validateView],
 	);
-	const draftHandlers = activeDraftActionHandlers ?? actionHandlers;
-	const draftRegistry = activeDraftRegistry ?? registry;
 
 	const handleSubmit = (): void => {
 		setLastSubmittedPrompt(prompt.trim());
@@ -153,12 +121,13 @@ export function RequestBar({
 	const hasText = trimmedPrompt.length > 0;
 	const isStreaming = streamPhase === 'streaming';
 	const hasActiveComposed =
-		activeSpecValidation?.kind === 'valid' || activeDraftValidation?.kind === 'valid';
+		activeViewValidation?.kind === 'valid' || activeDraftValidation?.kind === 'valid';
 	const hasSubmittedView =
 		hasActiveComposed && !isStreaming && (!hasText || trimmedPrompt === lastSubmittedPrompt);
 	const isStreamedResult =
-		activeSpecComposed ?? (streamPhase === 'ready' || streamPhase === 'clarified');
+		activeViewComposed ?? (streamPhase === 'ready' || streamPhase === 'clarified');
 	const showComposedBadge = hasSubmittedView && isStreamedResult;
+	const draftRenderer = renderDraftView ?? renderView;
 
 	return (
 		<div
@@ -316,36 +285,18 @@ export function RequestBar({
 				</Alert>
 			) : null}
 
-			{activeSpecValidation?.kind === 'valid' ? (
-				<StateProvider initialState={{}}>
-					<VisibilityProvider>
-						<ActionProvider handlers={actionHandlers}>
-							<LatestActionHandlers handlers={actionHandlers} />
-							<Renderer spec={activeSpecValidation.spec} registry={registry} />
-						</ActionProvider>
-					</VisibilityProvider>
-				</StateProvider>
-			) : null}
+			{activeViewValidation?.kind === 'valid' ? renderView(activeViewValidation.view) : null}
 			{activeDraftValidation?.kind === 'valid' ? (
-				<div data-sb-draft-panel="active">
-					<StateProvider initialState={{}}>
-						<VisibilityProvider>
-							<ActionProvider handlers={draftHandlers}>
-								<LatestActionHandlers handlers={draftHandlers} />
-								<Renderer spec={activeDraftValidation.spec} registry={draftRegistry} />
-							</ActionProvider>
-						</VisibilityProvider>
-					</StateProvider>
-				</div>
+				<div data-sb-draft-panel="active">{draftRenderer(activeDraftValidation.view)}</div>
 			) : null}
-			{activeSpecValidation?.kind === 'rejected' ? (
+			{activeViewValidation?.kind === 'rejected' ? (
 				<Alert variant="warning">
-					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-warning" />
+					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
 					<div className="flex flex-1 flex-wrap items-start justify-between gap-3">
 						<div>
 							<AlertTitle>Switchboard could not show this response</AlertTitle>
 							<AlertDescription>
-								The composed view did not match the Switchboard catalog, so nothing from it was
+								The composed view did not match the Switchboard schema, so nothing from it was
 								rendered.
 							</AlertDescription>
 						</div>

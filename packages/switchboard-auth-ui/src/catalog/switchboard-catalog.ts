@@ -1,275 +1,106 @@
-import type { SwitchboardDestination } from '@agent-collaboration/switchboard-ui/shell';
-import { defineCatalog, type Spec } from '@json-render/core';
-import { schema } from '@json-render/react/schema';
+import type {
+	ComposerViewValidationResult,
+	FrameApplyResult,
+	NdjsonStreamAssembler,
+} from '@agent-collaboration/switchboard-genui';
 import { z } from 'zod';
+
+import {
+	DetailDrawerSizeSchema,
+	EditableProposalSectionSchema,
+	SwitchboardComposedViewSchema,
+	SwitchboardSectionSchema,
+	type ClarifyChoicesSection,
+	type EditableProposalSection,
+	type SwitchboardComposedView,
+	type SwitchboardProgressiveView,
+	type SwitchboardReadOnlySection,
+	type SwitchboardSection,
+} from './switchboard-view-schemas';
 
 z.config({ jitless: true });
 
-export const DestinationSchema: z.ZodType<SwitchboardDestination> = z.enum([
-	'approvals',
-	'workspaces',
-	'machines',
-	'people',
-	'security',
-]);
-
-export type { SwitchboardDestination };
-
-/**
- * Live DEL-UI-3 destinations reachable through the Request Bar composer.
- * `machines` is added in DEL-UI-5 once D9 opens.
- */
-export const ComposerDestinationSchema = z.enum(['approvals', 'workspaces', 'people', 'security']);
-
-export type ComposerDestination = z.infer<typeof ComposerDestinationSchema>;
-
-export const ComposerViewerRoleSchema = z.enum(['owner', 'member']);
-export type ComposerViewerRole = z.infer<typeof ComposerViewerRoleSchema>;
-
-export const KnownWorkspaceSummarySchema = z.strictObject({
-	id: z.string().min(1).max(128),
-	name: z.string().max(120),
-});
-
-export type KnownWorkspaceSummary = z.infer<typeof KnownWorkspaceSummarySchema>;
-
-export const KnownPasskeySummarySchema = z.strictObject({
-	id: z.string().min(1).max(256),
-	label: z.string().max(120),
-});
-
-export type KnownPasskeySummary = z.infer<typeof KnownPasskeySummarySchema>;
-
-/**
- * Non-secret UI context forwarded by `POST /api/ui/compose` to the stateless composer proxy.
- * Strictly rejects unknown keys so callers cannot accidentally smuggle credentials or cookies.
- */
-export const ComposerProxyRequestSchema = z.strictObject({
-	submissionId: z.string().uuid(),
-	prompt: z.string().trim().min(1).max(600),
-	destination: ComposerDestinationSchema,
-	organizationName: z.string().max(120),
-	viewerRole: ComposerViewerRoleSchema,
-	activeProposalKind: z.enum(['createWorkspace', 'removePasskey']).nullable(),
-	knownWorkspaces: z.array(KnownWorkspaceSummarySchema).max(50),
-	knownPasskeys: z.array(KnownPasskeySummarySchema).max(50),
-	pendingApprovalCount: z.number().int().min(0),
-});
-
-export type ComposerProxyRequest = z.infer<typeof ComposerProxyRequestSchema>;
-
-export const MAX_COMPOSER_CONTEXT_ITEMS = 50;
-export const MAX_COMPOSER_LABEL_LENGTH = 120;
-export const MAX_COMPOSER_TABLE_ROWS = 50;
-export const MAX_COMPOSER_TITLE_LENGTH = 160;
-export const MAX_COMPOSER_SUBTITLE_LENGTH = 240;
-export const MAX_COMPOSER_PROMPT_LENGTH = 600;
-
-export function truncateComposerText(value: string, maxLength: number): string {
-	return value.length <= maxLength ? value : value.slice(0, maxLength);
-}
-
-export function clampComposerContext(input: {
-	readonly organizationName: string;
-	readonly knownWorkspaces: readonly KnownWorkspaceSummary[];
-	readonly knownPasskeys: readonly KnownPasskeySummary[];
-	readonly pendingApprovalCount: number;
-}): {
-	readonly organizationName: string;
-	readonly knownWorkspaces: readonly KnownWorkspaceSummary[];
-	readonly knownPasskeys: readonly KnownPasskeySummary[];
-	readonly pendingApprovalCount: number;
-} {
-	return {
-		organizationName: truncateComposerText(input.organizationName, MAX_COMPOSER_LABEL_LENGTH),
-		knownWorkspaces: input.knownWorkspaces.slice(0, MAX_COMPOSER_CONTEXT_ITEMS).map((ws) => ({
-			id: truncateComposerText(ws.id, 128),
-			name: truncateComposerText(ws.name, MAX_COMPOSER_LABEL_LENGTH),
-		})),
-		knownPasskeys: input.knownPasskeys.slice(0, MAX_COMPOSER_CONTEXT_ITEMS).map((pk) => ({
-			id: truncateComposerText(pk.id, 256),
-			label: truncateComposerText(pk.label, MAX_COMPOSER_LABEL_LENGTH),
-		})),
-		pendingApprovalCount: Math.max(0, Math.floor(input.pendingApprovalCount)),
-	};
-}
+export {
+	ALLOWED_PROVIDER_ENVELOPE_KEYS,
+	composeViewToProviderEnvelope,
+	normalizeProviderEnvelopeToComposedView,
+	normalizeProviderProposalToSection,
+	projectStrictProviderJsonSchema,
+	SWITCHBOARD_PROVIDER_JSON_SCHEMA,
+	SwitchboardProviderEnvelopeSchema,
+	SwitchboardProviderProposalSchema,
+	type ProviderProposalNormalizationResult,
+	type SwitchboardProviderEnvelope,
+	type SwitchboardProviderProposal,
+} from './provider-envelope';
+export {
+	ApprovalSummaryListSectionSchema,
+	clampComposerContext,
+	ClarifyChoiceSchema,
+	ClarifyChoicesSectionSchema,
+	ComposerDestinationSchema,
+	ComposerProxyRequestSchema,
+	ComposerViewerRoleSchema,
+	DataTableSectionSchema,
+	DestinationSchema,
+	DetailDrawerSizeSchema,
+	EditableProposalSectionSchema,
+	KeyValueItemSchema,
+	KeyValueListSectionSchema,
+	KnownPasskeySummarySchema,
+	KnownWorkspaceSummarySchema,
+	MAX_COMPOSER_CONTEXT_ITEMS,
+	MAX_COMPOSER_KEY_VALUE_LENGTH,
+	MAX_COMPOSER_LABEL_LENGTH,
+	MAX_COMPOSER_PROMPT_LENGTH,
+	MAX_COMPOSER_SUBTITLE_LENGTH,
+	MAX_COMPOSER_TABLE_ROWS,
+	MAX_COMPOSER_TITLE_LENGTH,
+	ProposalPayloadSchema,
+	StatusNoticeSectionSchema,
+	SwitchboardClarifyViewSchema,
+	SwitchboardComposedViewSchema,
+	SwitchboardDetailDrawerViewSchema,
+	SwitchboardProposeViewSchema,
+	SwitchboardReadOnlySectionSchema,
+	SwitchboardSectionSchema,
+	SwitchboardShowViewSchema,
+	TimelineEntrySchema,
+	TimelineListSectionSchema,
+	truncateComposerText,
+	type ApprovalSummaryListSection,
+	type ClarifyChoicesSection,
+	type ComposerDestination,
+	type ComposerProxyRequest,
+	type ComposerViewerRole,
+	type DataTableSection,
+	type DetailDrawerSize,
+	type EditableProposalSection,
+	type KeyValueListSection,
+	type KnownPasskeySummary,
+	type KnownWorkspaceSummary,
+	type StatusNoticeSection,
+	type SwitchboardClarifyView,
+	type SwitchboardComposedView,
+	type SwitchboardDestination,
+	type SwitchboardDetailDrawerView,
+	type SwitchboardProgressiveView,
+	type SwitchboardProposalPayload,
+	type SwitchboardProposeView,
+	type SwitchboardReadOnlySection,
+	type SwitchboardSection,
+	type SwitchboardShowView,
+	type TimelineListSection,
+} from './switchboard-view-schemas';
 
 /**
- * Closed DEL-UI-3 editable proposal union (E4).
- * `revokeMachine` is added in DEL-UI-5 once D9 opens.
+ * Cached Draft-07 JSON Schema emitted from the canonical `SwitchboardComposedViewSchema`.
  */
-export const ProposalPayloadSchema = z.discriminatedUnion('proposalKind', [
-	z.strictObject({
-		proposalKind: z.literal('createWorkspace'),
-		name: z.string().max(120),
-		description: z.string().max(500),
-	}),
-	z.strictObject({
-		proposalKind: z.literal('removePasskey'),
-		passkeyId: z.string().min(1).max(256),
-	}),
-]);
+export const SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA: Readonly<Record<string, unknown>> =
+	z.toJSONSchema(SwitchboardComposedViewSchema, { target: 'draft-7' });
 
-export type SwitchboardProposalPayload = z.infer<typeof ProposalPayloadSchema>;
-
-export const CLOSED_SWITCHBOARD_ACTION_NAMES = [
-	'composer.clarify',
-	'composer.clear',
-	'proposal.discard',
-	'proposal.submit',
-	'navigation.open',
-] as const;
-
-export type ClosedSwitchboardActionName = (typeof CLOSED_SWITCHBOARD_ACTION_NAMES)[number];
-
-const closedActionNameSet: ReadonlySet<string> = new Set(CLOSED_SWITCHBOARD_ACTION_NAMES);
-
-export function isClosedSwitchboardActionName(name: string): name is ClosedSwitchboardActionName {
-	return closedActionNameSet.has(name);
-}
-
-/**
- * Closed Switchboard @json-render catalog (Zod v4 jitless).
- * Every component prop object and action param object uses `z.strictObject` so unknown keys
- * fail closed instead of being silently stripped.
- */
-export const switchboardCatalog = defineCatalog(schema, {
-	components: {
-		SectionStack: {
-			props: z.strictObject({
-				title: z.string().min(1).max(160),
-				subtitle: z.string().max(240).optional(),
-			}),
-			slots: ['default'],
-			description:
-				'Top-level layout container grouping composed sections with a heading and optional subtitle.',
-		},
-		ClarifyChoices: {
-			props: z.strictObject({
-				question: z.string().min(1).max(200),
-				choices: z
-					.array(
-						z.strictObject({
-							label: z.string().min(1).max(80),
-							refinedPrompt: z.string().min(1).max(600),
-						}),
-					)
-					.min(2)
-					.max(4),
-			}),
-			description:
-				'Renders 2 to 4 clickable disambiguation choices when the user request is ambiguous.',
-		},
-		DataTable: {
-			props: z.strictObject({
-				title: z.string().min(1).max(160),
-				columns: z.array(z.string().min(1).max(60)).min(1).max(6),
-				rows: z.array(z.array(z.string().max(240)).max(6)).max(50),
-				emptyMessage: z.string().min(1).max(200),
-			}),
-			description: 'Read-only tabular summary for workspaces, passkeys, people, or filtered items.',
-		},
-		EditableProposalCard: {
-			props: z.strictObject({
-				mode: z.literal('propose'),
-				payload: ProposalPayloadSchema,
-				advisoryTitle: z.string().min(1).max(120),
-				confirmLabel: z.string().min(1).max(60),
-			}),
-			description:
-				'Editable mutation proposal card for createWorkspace or removePasskey. Mutations require explicit human click.',
-		},
-		ApprovalSummaryList: {
-			props: z.strictObject({
-				filter: z.enum(['all', 'machine-login']),
-				workspaceId: z.string().min(1).max(128).optional(),
-			}),
-			description: 'Read-only filtered summary of pending approvals in the active organization.',
-		},
-		StatusNotice: {
-			props: z.strictObject({
-				tone: z.enum(['info', 'warning', 'destructive']),
-				title: z.string().min(1).max(120),
-				detail: z.string().min(1).max(400),
-			}),
-			description: 'Compact non-chat status notice conveying read-only guidance or alerts.',
-		},
-	},
-	actions: {
-		'composer.clarify': {
-			params: z.strictObject({
-				refinedPrompt: z.string().min(1).max(600),
-			}),
-			description: 'Resubmits a clarified prompt selected by the user.',
-		},
-		'composer.clear': {
-			params: z.strictObject({}),
-			description: 'Dismisses the active composed view.',
-		},
-		'proposal.discard': {
-			params: z.strictObject({
-				proposalId: z.string().min(1).max(128),
-			}),
-			description: 'Discards the active editable proposal draft.',
-		},
-		'proposal.submit': {
-			params: z.strictObject({
-				proposalId: z.string().min(1).max(128),
-			}),
-			description: 'Submits the active proposal (opening trusted confirmation if destructive).',
-		},
-		'navigation.open': {
-			params: z.strictObject({
-				destination: ComposerDestinationSchema,
-			}),
-			description: 'Navigates to one of the four signed-in destinations.',
-		},
-	},
-});
-
-const componentPropSchemas: ReadonlyMap<string, z.ZodType> = new Map(
-	Object.entries(switchboardCatalog.data.components).map(([componentType, definition]) => [
-		componentType,
-		definition.props,
-	]),
-);
-
-const actionParamSchemas: ReadonlyMap<string, z.ZodType> = new Map(
-	Object.entries(switchboardCatalog.data.actions).map(([actionName, definition]) => [
-		actionName,
-		definition.params,
-	]),
-);
-
-const specActionBindingSchema = z.strictObject({
-	action: z.string().min(1),
-	params: z.record(z.string(), z.unknown()).exactOptional(),
-});
-
-const specEventBindingsSchema = z.record(
-	z.string(),
-	z.union([specActionBindingSchema, z.array(specActionBindingSchema)]),
-);
-
-const specElementSchema = z.strictObject({
-	type: z.string().min(1),
-	props: z.record(z.string(), z.unknown()),
-	children: z.array(z.string()).exactOptional(),
-	on: specEventBindingsSchema.exactOptional(),
-	watch: specEventBindingsSchema.exactOptional(),
-});
-
-const specEnvelopeSchema = z.strictObject({
-	root: z.string().min(1),
-	elements: z.record(z.string(), specElementSchema),
-});
-
-type SpecActionBinding = z.infer<typeof specActionBindingSchema>;
-type SpecEventBindings = z.infer<typeof specEventBindingsSchema>;
-
-export type SwitchboardSpecValidation =
-	| { readonly kind: 'valid'; readonly spec: Spec }
-	| { readonly kind: 'rejected'; readonly issues: readonly string[] };
+export type SwitchboardComposedViewValidation =
+	ComposerViewValidationResult<SwitchboardComposedView>;
 
 function describeZodIssues(location: string, error: z.ZodError): readonly string[] {
 	return error.issues.map((issue) => {
@@ -278,90 +109,317 @@ function describeZodIssues(location: string, error: z.ZodError): readonly string
 	});
 }
 
-function listBindings(bindings: SpecEventBindings | undefined): readonly {
-	readonly eventName: string;
-	readonly binding: SpecActionBinding;
-}[] {
-	if (bindings === undefined) {
-		return [];
+export function validateSwitchboardComposedView(
+	candidate: unknown,
+): SwitchboardComposedViewValidation {
+	const parsed = SwitchboardComposedViewSchema.safeParse(candidate);
+	if (!parsed.success) {
+		return { kind: 'rejected', issues: describeZodIssues('view', parsed.error) };
 	}
-	return Object.entries(bindings).flatMap(([eventName, bound]) =>
-		(Array.isArray(bound) ? bound : [bound]).map((binding) => ({ eventName, binding })),
-	);
+	return { kind: 'valid', view: parsed.data };
 }
 
-function validateActionBinding(
-	componentType: string,
-	eventName: string,
-	location: string,
-	binding: SpecActionBinding,
-): readonly string[] {
-	const paramSchema = actionParamSchemas.get(binding.action);
-	if (paramSchema === undefined) {
-		return [`${location}: action "${binding.action}" is not in the Switchboard catalog`];
-	}
-	if (binding.action === 'proposal.submit') {
-		return [
-			`${location}: action "proposal.submit" cannot be bound in model-supplied event handlers`,
-		];
-	}
-	if (
-		componentType === 'SectionStack' &&
-		eventName === 'close' &&
-		binding.action !== 'composer.clear'
-	) {
-		return [`${location}: SectionStack "close" event may only bind "composer.clear"`];
-	}
-	const parsedParams = paramSchema.safeParse(binding.params ?? {});
-	return parsedParams.success ? [] : describeZodIssues(`${location}.params`, parsedParams.error);
+/**
+ * Typed NDJSON streaming wire protocol (`application/x-ndjson`) emitted by composer-proxy
+ * and consumed progressively by `switchboard-genui`.
+ * Canonical frame order: `root` -> `section`* -> (`escalate`?) -> `done`.
+ */
+export const SwitchboardStreamRootFrameSchema = z.strictObject({
+	type: z.literal('root'),
+	mode: z.enum(['show', 'clarify', 'propose', 'detail-drawer']),
+	title: z.string().min(1).max(160),
+	subtitle: z.string().max(240).nullable(),
+	size: DetailDrawerSizeSchema.nullable(),
+});
+
+export const SwitchboardStreamSectionFrameSchema = z.strictObject({
+	type: z.literal('section'),
+	section: SwitchboardSectionSchema,
+});
+
+export const SwitchboardStreamEscalateFrameSchema = z.strictObject({
+	type: z.literal('escalate'),
+	proposal: EditableProposalSectionSchema,
+});
+
+export const SwitchboardStreamDoneFrameSchema = z.strictObject({
+	type: z.literal('done'),
+});
+
+export const SwitchboardStreamFrameSchema = z.discriminatedUnion('type', [
+	SwitchboardStreamRootFrameSchema,
+	SwitchboardStreamSectionFrameSchema,
+	SwitchboardStreamEscalateFrameSchema,
+	SwitchboardStreamDoneFrameSchema,
+]);
+
+export type SwitchboardStreamRootFrame = z.infer<typeof SwitchboardStreamRootFrameSchema>;
+export type SwitchboardStreamSectionFrame = z.infer<typeof SwitchboardStreamSectionFrameSchema>;
+export type SwitchboardStreamEscalateFrame = z.infer<typeof SwitchboardStreamEscalateFrameSchema>;
+export type SwitchboardStreamDoneFrame = z.infer<typeof SwitchboardStreamDoneFrameSchema>;
+export type SwitchboardStreamFrame = z.infer<typeof SwitchboardStreamFrameSchema>;
+
+function isReadOnlySection(section: SwitchboardSection): section is SwitchboardReadOnlySection {
+	return section.kind !== 'clarifyChoices' && section.kind !== 'editableProposal';
 }
 
-export function validateSwitchboardSpec(candidate: unknown): SwitchboardSpecValidation {
-	const envelope = specEnvelopeSchema.safeParse(candidate);
-	if (!envelope.success) {
-		return { kind: 'rejected', issues: describeZodIssues('spec', envelope.error) };
-	}
-	const { root, elements } = envelope.data;
-	const issues: string[] = [];
-	if (!Object.hasOwn(elements, root)) {
-		issues.push(`spec.root: element "${root}" does not exist`);
-	}
-	for (const [elementKey, element] of Object.entries(elements)) {
-		const location = `spec.elements.${elementKey}`;
-		const propSchema = componentPropSchemas.get(element.type);
-		if (propSchema === undefined) {
-			issues.push(
-				`${location}.type: component "${element.type}" is not in the Switchboard catalog`,
-			);
-		} else {
-			const parsedProps = propSchema.safeParse(element.props);
-			if (!parsedProps.success) {
-				issues.push(...describeZodIssues(`${location}.props`, parsedProps.error));
+function invalidFrameError(message: string): FrameApplyResult<SwitchboardProgressiveView> {
+	return {
+		ok: false,
+		error: {
+			code: 'invalid-frame',
+			message,
+			retryable: true,
+		},
+	};
+}
+
+/**
+ * Canonical Switchboard NDJSON stream assembler:
+ * - Enforces strict frame order (`root` -> `section`* -> `escalate`? -> `done`).
+ * - Emits read-only progressive previews ONLY (`show` sections, and `detail-drawer` header
+ *   on frame 1 followed by read-only sections with `escalateProposal: null`).
+ * - Never exposes actionable `propose`, `clarify`, or `escalateProposal` until `done` + final
+ *   validation complete (P1-1, P1-3, P2-1).
+ */
+export function createSwitchboardViewStreamAssembler(): NdjsonStreamAssembler<
+	SwitchboardComposedView,
+	SwitchboardStreamFrame,
+	SwitchboardProgressiveView
+> {
+	let root: SwitchboardStreamRootFrame | null = null;
+	const readOnlySections: SwitchboardReadOnlySection[] = [];
+	let clarify: ClarifyChoicesSection | null = null;
+	let proposal: EditableProposalSection | null = null;
+	let escalateProposal: EditableProposalSection | null = null;
+	let done = false;
+
+	const buildProgressiveReadOnlyView = (): SwitchboardProgressiveView | null => {
+		if (root === null) {
+			return null;
+		}
+		if (root.mode === 'show') {
+			if (readOnlySections.length === 0) return null;
+			return {
+				mode: 'show',
+				title: root.title,
+				subtitle: root.subtitle,
+				sections: [...readOnlySections],
+			};
+		}
+		if (root.mode === 'detail-drawer' && root.size !== null) {
+			return {
+				mode: 'detail-drawer',
+				title: root.title,
+				subtitle: root.subtitle,
+				size: root.size,
+				sections: [...readOnlySections],
+				escalateProposal: null,
+			};
+		}
+		return null;
+	};
+
+	const buildFinalCandidate = (): SwitchboardComposedView | null => {
+		if (root === null) {
+			return null;
+		}
+		switch (root.mode) {
+			case 'show':
+				if (readOnlySections.length === 0) return null;
+				return {
+					mode: 'show',
+					title: root.title,
+					subtitle: root.subtitle,
+					sections: [...readOnlySections],
+				};
+			case 'clarify':
+				if (clarify === null) return null;
+				return {
+					mode: 'clarify',
+					title: root.title,
+					subtitle: root.subtitle,
+					clarify,
+				};
+			case 'propose':
+				if (proposal === null) return null;
+				return {
+					mode: 'propose',
+					title: root.title,
+					subtitle: root.subtitle,
+					proposal,
+				};
+			case 'detail-drawer':
+				if (root.size === null || readOnlySections.length === 0) return null;
+				return {
+					mode: 'detail-drawer',
+					title: root.title,
+					subtitle: root.subtitle,
+					size: root.size,
+					sections: [...readOnlySections],
+					escalateProposal,
+				};
+			default: {
+				const exhaustive: never = root.mode;
+				return exhaustive;
 			}
 		}
-		for (const childKey of element.children ?? []) {
-			if (!Object.hasOwn(elements, childKey)) {
-				issues.push(`${location}.children: element "${childKey}" does not exist`);
+	};
+
+	return {
+		applyFrame: (frame): FrameApplyResult<SwitchboardProgressiveView> => {
+			if (done) {
+				return invalidFrameError('Received a stream frame after the terminal done frame.');
 			}
-		}
-		for (const { eventName, binding } of listBindings(element.on)) {
-			issues.push(
-				...validateActionBinding(element.type, eventName, `${location}.on.${eventName}`, binding),
-			);
-		}
-		for (const { eventName, binding } of listBindings(element.watch)) {
-			issues.push(
-				...validateActionBinding(
-					element.type,
-					eventName,
-					`${location}.watch.${eventName}`,
-					binding,
-				),
-			);
+			switch (frame.type) {
+				case 'root': {
+					if (root !== null) {
+						return invalidFrameError('Received duplicate root frame.');
+					}
+					if (frame.mode === 'detail-drawer' && frame.size === null) {
+						return invalidFrameError('Detail-drawer root frame must declare a drawer size.');
+					}
+					if (frame.mode !== 'detail-drawer' && frame.size !== null) {
+						return invalidFrameError('Non-drawer root frame must set size to null.');
+					}
+					root = frame;
+					// Open detail-drawer shell immediately on frame 1 in read-only loading state (P2-1).
+					return { ok: true, partialView: buildProgressiveReadOnlyView() };
+				}
+				case 'section': {
+					if (root === null) {
+						return invalidFrameError('Received section frame before root frame.');
+					}
+					if (escalateProposal !== null) {
+						return invalidFrameError('Received section frame after escalate frame.');
+					}
+					switch (root.mode) {
+						case 'show':
+						case 'detail-drawer': {
+							if (!isReadOnlySection(frame.section)) {
+								return invalidFrameError(
+									`Section "${frame.section.kind}" is not allowed in "${root.mode}" mode.`,
+								);
+							}
+							if (readOnlySections.length >= 6) {
+								return invalidFrameError('Exceeded maximum of 6 sections per composed view.');
+							}
+							readOnlySections.push(frame.section);
+							return { ok: true, partialView: buildProgressiveReadOnlyView() };
+						}
+						case 'clarify': {
+							if (frame.section.kind !== 'clarifyChoices') {
+								return invalidFrameError(
+									`Clarify mode only accepts "clarifyChoices" sections, got "${frame.section.kind}".`,
+								);
+							}
+							if (clarify !== null) {
+								return invalidFrameError(
+									'Clarify mode accepts at most one clarifyChoices section.',
+								);
+							}
+							clarify = frame.section;
+							return { ok: true, partialView: null };
+						}
+						case 'propose': {
+							if (frame.section.kind !== 'editableProposal') {
+								return invalidFrameError(
+									`Propose mode only accepts "editableProposal" sections, got "${frame.section.kind}".`,
+								);
+							}
+							if (proposal !== null) {
+								return invalidFrameError(
+									'Propose mode accepts at most one editableProposal section.',
+								);
+							}
+							proposal = frame.section;
+							// Hold proposal actions until terminal done + final validation (P1-1).
+							return { ok: true, partialView: null };
+						}
+						default: {
+							const exhaustiveMode: never = root.mode;
+							return invalidFrameError(`Unsupported mode: ${String(exhaustiveMode)}`);
+						}
+					}
+				}
+				case 'escalate': {
+					if (root === null || root.mode !== 'detail-drawer') {
+						return invalidFrameError('Escalate frame is only valid in detail-drawer mode.');
+					}
+					if (readOnlySections.length === 0) {
+						return invalidFrameError('Escalate frame must follow at least one drawer section.');
+					}
+					if (escalateProposal !== null) {
+						return invalidFrameError('Received duplicate escalate frame.');
+					}
+					escalateProposal = frame.proposal;
+					// Hold escalation action until terminal done + final validation (P1-1).
+					return { ok: true, partialView: null };
+				}
+				case 'done': {
+					if (root === null) {
+						return invalidFrameError('Received done frame before root frame.');
+					}
+					done = true;
+					return { ok: true, partialView: null, complete: true };
+				}
+				default: {
+					const exhaustiveFrame: never = frame;
+					return invalidFrameError(`Unexpected stream frame: ${String(exhaustiveFrame)}`);
+				}
+			}
+		},
+		buildFinalCandidate: (): unknown => buildFinalCandidate(),
+		isDone: (): boolean => done,
+	};
+}
+
+export function serializeSwitchboardViewToFrames(
+	view: SwitchboardComposedView,
+): readonly SwitchboardStreamFrame[] {
+	switch (view.mode) {
+		case 'show':
+			return [
+				{ type: 'root', mode: 'show', title: view.title, subtitle: view.subtitle, size: null },
+				...view.sections.map((section): SwitchboardStreamSectionFrame => ({
+					type: 'section',
+					section,
+				})),
+				{ type: 'done' },
+			];
+		case 'clarify':
+			return [
+				{ type: 'root', mode: 'clarify', title: view.title, subtitle: view.subtitle, size: null },
+				{ type: 'section', section: view.clarify },
+				{ type: 'done' },
+			];
+		case 'propose':
+			return [
+				{ type: 'root', mode: 'propose', title: view.title, subtitle: view.subtitle, size: null },
+				{ type: 'section', section: view.proposal },
+				{ type: 'done' },
+			];
+		case 'detail-drawer':
+			return [
+				{
+					type: 'root',
+					mode: 'detail-drawer',
+					title: view.title,
+					subtitle: view.subtitle,
+					size: view.size,
+				},
+				...view.sections.map((section): SwitchboardStreamSectionFrame => ({
+					type: 'section',
+					section,
+				})),
+				...(view.escalateProposal === null
+					? []
+					: ([{ type: 'escalate', proposal: view.escalateProposal }] as const)),
+				{ type: 'done' },
+			];
+		default: {
+			const exhaustive: never = view;
+			return exhaustive;
 		}
 	}
-	if (issues.length > 0) {
-		return { kind: 'rejected', issues };
-	}
-	return { kind: 'valid', spec: { root, elements } };
 }

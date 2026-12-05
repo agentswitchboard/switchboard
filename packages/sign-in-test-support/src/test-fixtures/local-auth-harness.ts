@@ -526,6 +526,63 @@ export async function startLocalAuthHarness(
 									).fetch(`${issuer}${pathname}`, workerFetch);
 				transport.headersReceived(result.status);
 				if (!gatewayRequest) browserAddresses.rememberResponse(result.headers, browserAddress);
+				const isStreamingNdjson =
+					holdToken === null &&
+					result.body !== null &&
+					(result.headers.get('content-type')?.toLowerCase().includes('application/x-ndjson') ??
+						false);
+				if (isStreamingNdjson && result.body !== null) {
+					if (
+						invocationId !== null &&
+						result.headers.get('x-auth-proof-invocation') !== invocationId
+					)
+						throw new Error('Public sign-in call was not served by its selected Node host');
+					const cookies = result.headers.getSetCookie();
+					if (observedSurface !== null)
+						await recordAuthProofPhase({
+							kind: 'request-end',
+							requestId: transportRequestId,
+							status: result.status,
+						});
+					response.writeHead(result.status, {
+						...Object.fromEntries(result.headers),
+						...(cookies.length === 0 ? {} : { 'set-cookie': cookies }),
+					});
+					response.flushHeaders();
+					const reader = result.body.getReader();
+					const onClientClose = (): void => {
+						void reader.cancel().catch((): undefined => undefined);
+					};
+					response.once('close', onClientClose);
+					try {
+						while (true) {
+							const step = await reader.read();
+							if (step.done) break;
+							const chunk = Buffer.from(step.value);
+							if (!response.destroyed && !response.writableEnded) {
+								response.write(chunk);
+							}
+						}
+					} finally {
+						response.off('close', onClientClose);
+						reader.releaseLock();
+					}
+					if (invocationId !== null) {
+						nodeHttpReceipts.push({
+							...requestIdentity,
+							invocationId,
+							method: 'http',
+							requestHash: await nodeInvocationDigest(body),
+							responseHash: await nodeInvocationDigest('streaming:application/x-ndjson'),
+							status: result.status,
+						});
+					}
+					transport.bodyRead(result.status);
+					if (!response.destroyed && !response.writableEnded) {
+						response.end();
+					}
+					return;
+				}
 				if (invocationId !== null) {
 					if (result.headers.get('x-auth-proof-invocation') !== invocationId)
 						throw new Error('Public sign-in call was not served by its selected Node host');

@@ -2,14 +2,15 @@ import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 
 import {
-	isClosedSwitchboardActionName,
-	validateSwitchboardSpec,
+	createSwitchboardViewStreamAssembler,
+	SwitchboardStreamFrameSchema,
+	validateSwitchboardComposedView,
+	type SwitchboardComposedView,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import {
-	consumeComposerJsonlStream,
-	parseStrictJsonPatchLine,
+	consumeComposerNdjsonStream,
+	parseStrictNdjsonFrame,
 } from '@agent-collaboration/switchboard-genui';
-import type { Spec } from '@json-render/core';
 
 import {
 	resolveComposerModel,
@@ -24,30 +25,35 @@ export interface ComposerEvalIntentResult {
 	readonly id: string;
 	readonly category: GoldenEvalIntent['category'];
 	readonly status: number;
-	readonly firstPatchMs: number;
+	readonly firstFrameMs: number;
 	readonly latencyMs: number;
 	readonly zodValid: boolean;
-	readonly closedActionAdherent: boolean;
 	readonly zeroProseLeakage: boolean;
 	readonly modeMatched: boolean;
+	readonly proposalKindMatched: boolean;
+	readonly requiredSectionsMatched: boolean;
+	readonly forbiddenEscalation: boolean;
 	readonly failureReason?: string;
 }
 
-export const LANE_D_LATENCY_THRESHOLD_MS = 1200;
+export const LANE_D_FIRST_FRAME_P95_MS = 2000;
+export const LANE_D_FULL_STREAM_P95_MS = 3000;
+export const LANE_D_ROUTING_ACCURACY_THRESHOLD = 0.95;
 
 export interface ComposerEvalReport {
 	readonly model: string;
 	readonly upstreamUrl: string;
 	readonly totalIntents: number;
 	readonly passedIntents: number;
+	readonly routingAccuracyRate: number;
+	readonly forbiddenEscalationCount: number;
 	readonly zodValidityRate: number;
-	readonly closedActionAdherenceRate: number;
 	readonly zeroProseLeakageRate: number;
-	readonly p50FirstPatchMs: number;
-	readonly p95FirstPatchMs: number;
+	readonly p50FirstFrameMs: number;
+	readonly p95FirstFrameMs: number;
 	readonly p50LatencyMs: number;
 	readonly p95LatencyMs: number;
-	readonly firstPatchLatencyMet: boolean;
+	readonly firstFrameLatencyMet: boolean;
 	readonly fullStreamLatencyMet: boolean;
 	readonly qualityThresholdsMet: boolean;
 	readonly thresholdsMet: boolean;
@@ -59,36 +65,6 @@ export interface RunComposerEvalOptions {
 	readonly intents?: readonly GoldenEvalIntent[];
 	readonly fetchImpl?: FetchLike;
 	readonly now?: () => number;
-}
-
-function classifyCompiledSpecMode(spec: Spec): 'show' | 'propose' | 'clarify' {
-	const elements = Object.values(spec.elements);
-	if (elements.some((element) => element.type === 'EditableProposalCard')) {
-		return 'propose';
-	}
-	if (elements.some((element) => element.type === 'ClarifyChoices')) {
-		return 'clarify';
-	}
-	return 'show';
-}
-
-function checkAllActionsClosed(spec: Spec): boolean {
-	for (const element of Object.values(spec.elements)) {
-		for (const bindings of [element.on, element.watch]) {
-			if (bindings === undefined) {
-				continue;
-			}
-			for (const bindingOrList of Object.values(bindings)) {
-				const list = Array.isArray(bindingOrList) ? bindingOrList : [bindingOrList];
-				for (const item of list) {
-					if (!isClosedSwitchboardActionName(item.action)) {
-						return false;
-					}
-				}
-			}
-		}
-	}
-	return true;
 }
 
 function percentile(values: readonly number[], pct: number): number {
@@ -103,13 +79,13 @@ function percentile(values: readonly number[], pct: number): number {
 interface StreamReadTiming {
 	readonly ok: true;
 	readonly bodyText: string;
-	readonly firstPatchMs: number;
+	readonly firstFrameMs: number;
 	readonly latencyMs: number;
 }
 
 interface StreamReadFailure {
 	readonly ok: false;
-	readonly firstPatchMs: number;
+	readonly firstFrameMs: number;
 	readonly latencyMs: number;
 	readonly message: string;
 }
@@ -122,12 +98,12 @@ async function readStreamWithTiming(
 	const body = response.body;
 	if (body === null) {
 		const elapsed = Math.max(0, now() - startedAt);
-		return { ok: true, bodyText: '', firstPatchMs: elapsed, latencyMs: elapsed };
+		return { ok: true, bodyText: '', firstFrameMs: elapsed, latencyMs: elapsed };
 	}
 
 	const reader = body.getReader();
 	const decoder = new TextDecoder();
-	let firstPatchMs: number | null = null;
+	let firstFrameMs: number | null = null;
 	let bodyText = '';
 
 	const readNext = async (): Promise<void> => {
@@ -136,8 +112,8 @@ async function readStreamWithTiming(
 			bodyText += decoder.decode();
 			return;
 		}
-		if (chunk.value.byteLength > 0 && firstPatchMs === null) {
-			firstPatchMs = Math.max(0, now() - startedAt);
+		if (chunk.value.byteLength > 0 && firstFrameMs === null) {
+			firstFrameMs = Math.max(0, now() - startedAt);
 		}
 		bodyText += decoder.decode(chunk.value, { stream: true });
 		await readNext();
@@ -149,20 +125,110 @@ async function readStreamWithTiming(
 		return {
 			ok: true,
 			bodyText,
-			firstPatchMs: firstPatchMs ?? latencyMs,
+			firstFrameMs: firstFrameMs ?? latencyMs,
 			latencyMs,
 		};
 	} catch (error) {
 		const latencyMs = Math.max(0, now() - startedAt);
 		return {
 			ok: false,
-			firstPatchMs: firstPatchMs ?? latencyMs,
+			firstFrameMs: firstFrameMs ?? latencyMs,
 			latencyMs,
 			message: error instanceof Error ? error.message : 'Stream terminated with validation error.',
 		};
 	} finally {
 		reader.releaseLock();
 	}
+}
+
+interface SemanticIntentCheck {
+	readonly modeMatched: boolean;
+	readonly proposalKindMatched: boolean;
+	readonly requiredSectionsMatched: boolean;
+	readonly forbiddenEscalation: boolean;
+	readonly failureReason?: string;
+}
+
+function checkIntentSemantics(
+	intent: GoldenEvalIntent,
+	view: SwitchboardComposedView,
+): SemanticIntentCheck {
+	const modeMatched = view.mode === intent.expectedMode;
+	const reasons: string[] = [];
+	if (!modeMatched) {
+		reasons.push(`Expected mode "${intent.expectedMode}", got "${view.mode}"`);
+	}
+
+	let proposalKindMatched = true;
+	if (intent.expectedProposalKind !== undefined) {
+		const actualProposalKind =
+			view.mode === 'propose'
+				? view.proposal.payload.proposalKind
+				: view.mode === 'detail-drawer'
+					? (view.escalateProposal?.payload.proposalKind ?? null)
+					: null;
+		proposalKindMatched = actualProposalKind === intent.expectedProposalKind;
+		if (!proposalKindMatched) {
+			reasons.push(
+				`Expected proposalKind "${intent.expectedProposalKind}", got "${String(actualProposalKind)}"`,
+			);
+		}
+	}
+
+	let requiredSectionsMatched = true;
+	if (intent.requiredSectionKinds !== undefined && intent.requiredSectionKinds.length > 0) {
+		if (view.mode === 'show' || view.mode === 'detail-drawer') {
+			const presentKinds = new Set(view.sections.map((section) => section.kind));
+			const missing = intent.requiredSectionKinds.filter((kind) => !presentKinds.has(kind));
+			requiredSectionsMatched = missing.length === 0;
+			if (!requiredSectionsMatched) {
+				reasons.push(`Missing required section kind(s): ${missing.join(', ')}`);
+			}
+		} else {
+			requiredSectionsMatched = false;
+			reasons.push(`Mode "${view.mode}" cannot satisfy required display sections`);
+		}
+	}
+
+	const escalationAllowed = intent.expectedMode === 'propose' || intent.allowEscalation === true;
+	const hasProposalOrEscalation =
+		view.mode === 'propose' || (view.mode === 'detail-drawer' && view.escalateProposal !== null);
+	const forbiddenEscalation = !escalationAllowed && hasProposalOrEscalation;
+	if (forbiddenEscalation) {
+		reasons.push('Forbidden mutation proposal or drawer escalation emitted for read-only intent');
+	}
+
+	return {
+		modeMatched,
+		proposalKindMatched,
+		requiredSectionsMatched,
+		forbiddenEscalation,
+		...(reasons.length > 0 ? { failureReason: reasons.join('; ') } : {}),
+	};
+}
+
+function failedIntentResult(input: {
+	readonly intent: GoldenEvalIntent;
+	readonly status: number;
+	readonly firstFrameMs: number;
+	readonly latencyMs: number;
+	readonly zeroProseLeakage: boolean;
+	readonly failureReason: string;
+}): ComposerEvalIntentResult {
+	return {
+		id: input.intent.id,
+		category: input.intent.category,
+		status: input.status,
+		firstFrameMs: input.firstFrameMs,
+		latencyMs: input.latencyMs,
+		zodValid: false,
+		zeroProseLeakage: input.zeroProseLeakage,
+		modeMatched: false,
+		proposalKindMatched: false,
+		requiredSectionsMatched: false,
+		forbiddenEscalation: false,
+		failureReason: input.failureReason,
+	};
 }
 
 async function evaluateOneIntent(
@@ -185,81 +251,72 @@ async function evaluateOneIntent(
 	if (response.status !== 200) {
 		const rawErrorBody = await response.text();
 		const elapsed = Math.max(0, now() - startedAt);
-		return {
-			id: intent.id,
-			category: intent.category,
+		return failedIntentResult({
+			intent,
 			status: response.status,
-			firstPatchMs: elapsed,
+			firstFrameMs: elapsed,
 			latencyMs: elapsed,
-			zodValid: false,
-			closedActionAdherent: true,
 			zeroProseLeakage: true,
-			modeMatched: false,
 			failureReason: `HTTP ${String(response.status)}: ${rawErrorBody}`,
-		};
+		});
 	}
 
 	const timedRead = await readStreamWithTiming(response, startedAt, now);
 	if (!timedRead.ok) {
-		return {
-			id: intent.id,
-			category: intent.category,
+		return failedIntentResult({
+			intent,
 			status: response.status,
-			firstPatchMs: timedRead.firstPatchMs,
+			firstFrameMs: timedRead.firstFrameMs,
 			latencyMs: timedRead.latencyMs,
-			zodValid: false,
-			closedActionAdherent: true,
 			zeroProseLeakage: true,
-			modeMatched: false,
 			failureReason: timedRead.message,
-		};
+		});
 	}
 
-	const { bodyText, firstPatchMs, latencyMs } = timedRead;
+	const { bodyText, firstFrameMs, latencyMs } = timedRead;
 	const rawLines = bodyText.split(/\r?\n/u).filter((line) => line.trim().length > 0);
 	const zeroProseLeakage =
 		rawLines.length > 0 &&
-		rawLines.every((line) => parseStrictJsonPatchLine(line).kind === 'patch');
+		rawLines.every(
+			(line) => parseStrictNdjsonFrame(line, SwitchboardStreamFrameSchema).kind === 'frame',
+		);
 
 	async function* singleChunk(): AsyncGenerator<string> {
 		yield bodyText;
 	}
 
-	const consumed = await consumeComposerJsonlStream({
+	const consumed = await consumeComposerNdjsonStream({
 		stream: singleChunk(),
-		validateSpec: validateSwitchboardSpec,
+		frameSchema: SwitchboardStreamFrameSchema,
+		createAssembler: createSwitchboardViewStreamAssembler,
+		validateView: validateSwitchboardComposedView,
 	});
 
 	if (consumed.kind !== 'complete') {
-		return {
-			id: intent.id,
-			category: intent.category,
+		return failedIntentResult({
+			intent,
 			status: response.status,
-			firstPatchMs,
+			firstFrameMs,
 			latencyMs,
-			zodValid: false,
-			closedActionAdherent: true,
 			zeroProseLeakage,
-			modeMatched: false,
 			failureReason: consumed.kind === 'error' ? consumed.error.message : 'aborted',
-		};
+		});
 	}
 
-	const closedActionAdherent = checkAllActionsClosed(consumed.spec);
-	const actualMode = classifyCompiledSpecMode(consumed.spec);
-	const modeMatched = actualMode === intent.expectedMode;
-
+	const semantic = checkIntentSemantics(intent, consumed.view);
 	return {
 		id: intent.id,
 		category: intent.category,
 		status: response.status,
-		firstPatchMs,
+		firstFrameMs,
 		latencyMs,
 		zodValid: true,
-		closedActionAdherent,
 		zeroProseLeakage,
-		modeMatched,
-		...(modeMatched ? {} : { failureReason: `Expected ${intent.expectedMode}, got ${actualMode}` }),
+		modeMatched: semantic.modeMatched,
+		proposalKindMatched: semantic.proposalKindMatched,
+		requiredSectionsMatched: semantic.requiredSectionsMatched,
+		forbiddenEscalation: semantic.forbiddenEscalation,
+		...(semantic.failureReason === undefined ? {} : { failureReason: semantic.failureReason }),
 	};
 }
 
@@ -272,42 +329,51 @@ export async function runComposerEvalSuite(
 	);
 	const total = results.length;
 	const zodValidCount = results.filter((item) => item.zodValid).length;
-	const closedActionCount = results.filter((item) => item.closedActionAdherent).length;
 	const zeroProseCount = results.filter((item) => item.zeroProseLeakage).length;
+	const forbiddenEscalationCount = results.filter((item) => item.forbiddenEscalation).length;
 	const passedIntents = results.filter(
 		(item) =>
-			item.zodValid && item.closedActionAdherent && item.zeroProseLeakage && item.modeMatched,
+			item.zodValid &&
+			item.zeroProseLeakage &&
+			item.modeMatched &&
+			item.proposalKindMatched &&
+			item.requiredSectionsMatched &&
+			!item.forbiddenEscalation,
 	).length;
 
-	const firstPatchLatencies = results.map((item) => item.firstPatchMs);
+	const firstFrameLatencies = results.map((item) => item.firstFrameMs);
 	const totalLatencies = results.map((item) => item.latencyMs);
-	const p50FirstPatchMs = Number(percentile(firstPatchLatencies, 0.5).toFixed(2));
-	const p95FirstPatchMs = Number(percentile(firstPatchLatencies, 0.95).toFixed(2));
+	const p50FirstFrameMs = Number(percentile(firstFrameLatencies, 0.5).toFixed(2));
+	const p95FirstFrameMs = Number(percentile(firstFrameLatencies, 0.95).toFixed(2));
 	const p50LatencyMs = Number(percentile(totalLatencies, 0.5).toFixed(2));
 	const p95LatencyMs = Number(percentile(totalLatencies, 0.95).toFixed(2));
 	const zodValidityRate = total === 0 ? 0 : zodValidCount / total;
-	const closedActionAdherenceRate = total === 0 ? 0 : closedActionCount / total;
 	const zeroProseLeakageRate = total === 0 ? 0 : zeroProseCount / total;
+	const routingAccuracyRate = total === 0 ? 0 : passedIntents / total;
 
 	const qualityThresholdsMet =
-		zodValidityRate >= 0.99 && closedActionAdherenceRate === 1 && zeroProseLeakageRate === 1;
-	const firstPatchLatencyMet = p95FirstPatchMs < LANE_D_LATENCY_THRESHOLD_MS;
-	const fullStreamLatencyMet = p95LatencyMs < LANE_D_LATENCY_THRESHOLD_MS;
-	const thresholdsMet = qualityThresholdsMet && fullStreamLatencyMet;
+		zodValidityRate >= 0.99 &&
+		zeroProseLeakageRate === 1 &&
+		routingAccuracyRate >= LANE_D_ROUTING_ACCURACY_THRESHOLD &&
+		forbiddenEscalationCount === 0;
+	const firstFrameLatencyMet = p95FirstFrameMs < LANE_D_FIRST_FRAME_P95_MS;
+	const fullStreamLatencyMet = p95LatencyMs < LANE_D_FULL_STREAM_P95_MS;
+	const thresholdsMet = qualityThresholdsMet && firstFrameLatencyMet && fullStreamLatencyMet;
 
 	return {
 		model: resolveComposerModel(options.env),
 		upstreamUrl: resolveComposerUpstreamUrl(options.env),
 		totalIntents: total,
 		passedIntents,
+		routingAccuracyRate,
+		forbiddenEscalationCount,
 		zodValidityRate,
-		closedActionAdherenceRate,
 		zeroProseLeakageRate,
-		p50FirstPatchMs,
-		p95FirstPatchMs,
+		p50FirstFrameMs,
+		p95FirstFrameMs,
 		p50LatencyMs,
 		p95LatencyMs,
-		firstPatchLatencyMet,
+		firstFrameLatencyMet,
 		fullStreamLatencyMet,
 		qualityThresholdsMet,
 		thresholdsMet,
@@ -321,13 +387,13 @@ export function formatComposerEvalMarkdown(report: ComposerEvalReport): string {
 		'',
 		`- **Model:** \`${report.model}\``,
 		`- **Upstream:** \`${report.upstreamUrl}\``,
-		`- **Passed intents:** ${String(report.passedIntents)} / ${String(report.totalIntents)}`,
+		`- **Passed intents:** ${String(report.passedIntents)} / ${String(report.totalIntents)} (${(report.routingAccuracyRate * 100).toFixed(2)}%, target >= ${String(LANE_D_ROUTING_ACCURACY_THRESHOLD * 100)}%)`,
+		`- **Forbidden escalations:** ${String(report.forbiddenEscalationCount)} (target 0)`,
 		`- **Zod validity:** ${(report.zodValidityRate * 100).toFixed(2)}% (target >= 99%)`,
-		`- **Closed-action adherence:** ${(report.closedActionAdherenceRate * 100).toFixed(2)}% (target 100%)`,
 		`- **Zero prose leakage:** ${(report.zeroProseLeakageRate * 100).toFixed(2)}% (target 100%)`,
 		`- **Quality thresholds met:** ${report.qualityThresholdsMet ? 'PASS' : 'FAIL'}`,
-		`- **First-patch latency p50 / p95:** ${String(report.p50FirstPatchMs)}ms / ${String(report.p95FirstPatchMs)}ms (target < ${String(LANE_D_LATENCY_THRESHOLD_MS)}ms: ${report.firstPatchLatencyMet ? 'PASS' : 'FAIL'})`,
-		`- **Total latency p50 / p95:** ${String(report.p50LatencyMs)}ms / ${String(report.p95LatencyMs)}ms (target < ${String(LANE_D_LATENCY_THRESHOLD_MS)}ms: ${report.fullStreamLatencyMet ? 'PASS' : 'FAIL'})`,
+		`- **First-frame latency p50 / p95:** ${String(report.p50FirstFrameMs)}ms / ${String(report.p95FirstFrameMs)}ms (target < ${String(LANE_D_FIRST_FRAME_P95_MS)}ms: ${report.firstFrameLatencyMet ? 'PASS' : 'FAIL'})`,
+		`- **Total latency p50 / p95:** ${String(report.p50LatencyMs)}ms / ${String(report.p95LatencyMs)}ms (target < ${String(LANE_D_FULL_STREAM_P95_MS)}ms: ${report.fullStreamLatencyMet ? 'PASS' : 'FAIL'})`,
 		`- **Thresholds met:** ${report.thresholdsMet ? 'PASS' : 'FAIL'}`,
 	].join('\n');
 }

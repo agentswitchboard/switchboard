@@ -1,15 +1,16 @@
 import * as hegel from '@hegeldev/hegel';
 import * as generators from '@hegeldev/hegel/generators';
-import type { Spec } from '@json-render/core';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import {
-	consumeComposerJsonlStream,
-	createValidatedJsonlStreamCompiler,
-	parseStrictJsonPatchLine,
-	type ComposerSpecValidationResult,
+	consumeComposerNdjsonStream,
+	createValidatedNdjsonStreamCompiler,
+	parseStrictNdjsonFrame,
 	type ComposerTimerAdapter,
+	type ComposerViewValidationResult,
+	type FrameApplyResult,
+	type NdjsonStreamAssembler,
 } from './stream-compiler';
 
 z.config({ jitless: true });
@@ -21,29 +22,146 @@ const hegelSettings = {
 	database: hegel.Database.disabled,
 };
 
-const testElementSchema = z.object({
-	type: z.enum(['SectionStack', 'StatusNotice', 'ClarifyChoices']),
-	props: z.record(z.string(), z.unknown()),
-	children: z.array(z.string()).exactOptional(),
+const testSectionSchema = z.discriminatedUnion('kind', [
+	z.strictObject({
+		kind: z.literal('notice'),
+		title: z.string().min(1),
+		detail: z.string().min(1),
+	}),
+	z.strictObject({
+		kind: z.literal('keyValue'),
+		label: z.string().min(1),
+		value: z.string().min(1),
+	}),
+]);
+
+const testViewSchema = z.strictObject({
+	mode: z.enum(['show', 'detail-drawer']),
+	title: z.string().min(1),
+	sections: z.array(testSectionSchema).min(1),
 });
 
-const testSpecSchema = z.object({
-	root: z.string().min(1),
-	elements: z.record(z.string(), testElementSchema),
-});
+type TestView = z.infer<typeof testViewSchema>;
+type TestSection = z.infer<typeof testSectionSchema>;
 
-function strictTestSpecValidator(candidate: unknown): ComposerSpecValidationResult {
-	const parsed = testSpecSchema.safeParse(candidate);
+const testFrameSchema = z.discriminatedUnion('type', [
+	z.strictObject({
+		type: z.literal('root'),
+		mode: z.enum(['show', 'detail-drawer']),
+		title: z.string().min(1),
+	}),
+	z.strictObject({
+		type: z.literal('section'),
+		section: testSectionSchema,
+	}),
+	z.strictObject({
+		type: z.literal('done'),
+	}),
+]);
+
+type TestFrame = z.infer<typeof testFrameSchema>;
+
+function createTestAssembler(): NdjsonStreamAssembler<TestView, TestFrame> {
+	let root: Extract<TestFrame, { readonly type: 'root' }> | null = null;
+	const sections: TestSection[] = [];
+	let done = false;
+
+	return {
+		applyFrame: (frame): FrameApplyResult<TestView> => {
+			if (done) {
+				return {
+					ok: false,
+					error: {
+						code: 'invalid-frame',
+						message: 'Received frame after terminal done frame.',
+						retryable: true,
+					},
+				};
+			}
+			switch (frame.type) {
+				case 'root': {
+					if (root !== null) {
+						return {
+							ok: false,
+							error: {
+								code: 'invalid-frame',
+								message: 'Duplicate root frame.',
+								retryable: true,
+							},
+						};
+					}
+					root = frame;
+					return { ok: true, partialView: null };
+				}
+				case 'section': {
+					if (root === null) {
+						return {
+							ok: false,
+							error: {
+								code: 'invalid-frame',
+								message: 'Section frame arrived before root frame.',
+								retryable: true,
+							},
+						};
+					}
+					sections.push(frame.section);
+					return {
+						ok: true,
+						partialView: {
+							mode: root.mode,
+							title: root.title,
+							sections: [...sections],
+						},
+					};
+				}
+				case 'done': {
+					if (root === null) {
+						return {
+							ok: false,
+							error: {
+								code: 'invalid-frame',
+								message: 'Done frame arrived before root frame.',
+								retryable: true,
+							},
+						};
+					}
+					done = true;
+					return { ok: true, partialView: null, complete: true };
+				}
+				default: {
+					const exhaustive: never = frame;
+					return {
+						ok: false,
+						error: {
+							code: 'invalid-frame',
+							message: `Unexpected frame: ${String(exhaustive)}`,
+							retryable: true,
+						},
+					};
+				}
+			}
+		},
+		buildFinalCandidate: (): unknown =>
+			root === null
+				? null
+				: {
+						mode: root.mode,
+						title: root.title,
+						sections: [...sections],
+					},
+		isDone: (): boolean => done,
+	};
+}
+
+function strictTestViewValidator(candidate: unknown): ComposerViewValidationResult<TestView> {
+	const parsed = testViewSchema.safeParse(candidate);
 	if (!parsed.success) {
 		return {
 			kind: 'rejected',
 			issues: parsed.error.issues.map((issue) => issue.message),
 		};
 	}
-	if (!Object.hasOwn(parsed.data.elements, parsed.data.root)) {
-		return { kind: 'rejected', issues: ['spec.root missing from elements'] };
-	}
-	return { kind: 'valid', spec: parsed.data };
+	return { kind: 'valid', view: parsed.data };
 }
 
 function makeFakeTimer(): {
@@ -72,8 +190,8 @@ function makeFakeTimer(): {
 	};
 }
 
-describe('Tier 2 Hegel PBT: RFC 6902 JSONL stream compiler fail-closed invariants (R8)', () => {
-	it('fails closed with zero uncaught exceptions on random malformed JSONL frames and prose', () => {
+describe('Tier 2 Hegel PBT: typed NDJSON stream compiler fail-closed invariants (D3)', () => {
+	it('fails closed with zero uncaught exceptions on random malformed NDJSON lines and prose', () => {
 		hegel.test((tc) => {
 			const malformedLine = tc.draw(
 				generators.oneOf(
@@ -84,25 +202,21 @@ describe('Tier 2 Hegel PBT: RFC 6902 JSONL stream compiler fail-closed invariant
 					}),
 					generators.sampledFrom([
 						'Sure! Here is your UI:',
-						'{"op":"add","path":"/root"',
+						'{"type":"root","mode":"show"',
 						'[]',
 						'42',
 						'"just a string"',
-						'{"op":"eval","path":"/root","value":"x"}',
-						'{"op":"add","path":"/__proto__/polluted","value":true}',
-						'{"op":"add","path":"/elements/a/constructor","value":"bad"}',
-						'{"op":"add","path":"/unknownRoot","value":1}',
-						'{"op":"add","path":"/root","value":"a","extra":1}',
+						'{"op":"add","path":"/root","value":"stack"}',
+						'{"type":"root","mode":"show","title":"A","extra":1}',
+						'{"type":"section","section":{"kind":"rawHtml","html":"<script>"}}',
+						'{"type":"unknown"}',
 					] as const),
 				),
 			);
 
-			const parsed = parseStrictJsonPatchLine(malformedLine);
-			if (parsed.kind === 'patch') {
-				expect(parsed.patch.path.startsWith('/')).toBe(true);
-				expect(parsed.patch.path).not.toContain('__proto__');
-				expect(parsed.patch.path).not.toContain('constructor');
-				expect(parsed.patch.path).not.toContain('prototype');
+			const parsed = parseStrictNdjsonFrame(malformedLine, testFrameSchema);
+			if (parsed.kind === 'frame') {
+				expect(['root', 'section', 'done']).toContain(parsed.frame.type);
 				return;
 			}
 			if (parsed.kind === 'error') {
@@ -111,51 +225,98 @@ describe('Tier 2 Hegel PBT: RFC 6902 JSONL stream compiler fail-closed invariant
 		}, hegelSettings);
 	});
 
-	it('rejects mixed valid/invalid streams and unknown component types fail-closed across arbitrary chunk splits', () => {
+	it('rejects out-of-order frames, unknown sections, trailing prose, truncation, and empty streams across arbitrary chunk splits', () => {
 		hegel.test((tc) => {
-			const unknownType = tc.draw(
-				generators.sampledFrom([
-					'RawHtml',
-					'ScriptTag',
-					'DangerouslySetInnerHtml',
-					'AdminBackdoor',
-					'ChatBubble',
-				] as const),
-			);
 			const corruptionMode = tc.draw(
 				generators.sampledFrom([
-					'unknown-component',
+					'section-before-root',
+					'duplicate-root',
+					'frame-after-done',
+					'unknown-section',
 					'trailing-prose',
-					'invalid-op',
-					'prototype-path',
+					'truncated-no-done',
+					'zero-sections',
 				] as const),
 			);
 
-			const lines: string[] = [
-				JSON.stringify({ op: 'add', path: '/root', value: 'stack' }),
-				JSON.stringify({
-					op: 'add',
-					path: '/elements/stack',
-					value: {
-						type: corruptionMode === 'unknown-component' ? unknownType : 'SectionStack',
-						props: { title: 'Approvals' },
-						children: [],
-					},
-				}),
-			];
-			if (corruptionMode === 'trailing-prose') {
-				lines.push('Let me know if you need anything else!');
-			} else if (corruptionMode === 'invalid-op') {
-				lines.push(JSON.stringify({ op: 'merge', path: '/root', value: 'stack' }));
-			} else if (corruptionMode === 'prototype-path') {
-				lines.push(JSON.stringify({ op: 'add', path: '/elements/__proto__/injected', value: 'x' }));
+			const lines: string[] = [];
+			switch (corruptionMode) {
+				case 'section-before-root':
+					lines.push(
+						JSON.stringify({
+							type: 'section',
+							section: { kind: 'notice', title: 'Oops', detail: 'Before root' },
+						}),
+						JSON.stringify({ type: 'root', mode: 'show', title: 'Late root' }),
+						JSON.stringify({ type: 'done' }),
+					);
+					break;
+				case 'duplicate-root':
+					lines.push(
+						JSON.stringify({ type: 'root', mode: 'show', title: 'First' }),
+						JSON.stringify({ type: 'root', mode: 'show', title: 'Second' }),
+						JSON.stringify({ type: 'done' }),
+					);
+					break;
+				case 'frame-after-done':
+					lines.push(
+						JSON.stringify({ type: 'root', mode: 'show', title: 'Ok' }),
+						JSON.stringify({
+							type: 'section',
+							section: { kind: 'notice', title: 'A', detail: 'B' },
+						}),
+						JSON.stringify({ type: 'done' }),
+						JSON.stringify({
+							type: 'section',
+							section: { kind: 'notice', title: 'Late', detail: 'C' },
+						}),
+					);
+					break;
+				case 'unknown-section':
+					lines.push(
+						JSON.stringify({ type: 'root', mode: 'show', title: 'Bad section' }),
+						JSON.stringify({
+							type: 'section',
+							section: { kind: 'rawHtml', html: '<img src=x>' },
+						}),
+						JSON.stringify({ type: 'done' }),
+					);
+					break;
+				case 'trailing-prose':
+					lines.push(
+						JSON.stringify({ type: 'root', mode: 'show', title: 'Approvals' }),
+						JSON.stringify({
+							type: 'section',
+							section: { kind: 'notice', title: 'A', detail: 'B' },
+						}),
+						'Let me know if you need anything else!',
+					);
+					break;
+				case 'truncated-no-done':
+					lines.push(
+						JSON.stringify({ type: 'root', mode: 'show', title: 'Truncated' }),
+						JSON.stringify({
+							type: 'section',
+							section: { kind: 'notice', title: 'A', detail: 'B' },
+						}),
+					);
+					break;
+				case 'zero-sections':
+					lines.push(
+						JSON.stringify({ type: 'root', mode: 'show', title: 'Empty' }),
+						JSON.stringify({ type: 'done' }),
+					);
+					break;
 			}
 
 			const payload = `${lines.join('\n')}\n`;
 			const splitAt = tc.draw(
 				generators.integers({ minValue: 1, maxValue: Math.max(1, payload.length - 1) }),
 			);
-			const compiler = createValidatedJsonlStreamCompiler();
+			const compiler = createValidatedNdjsonStreamCompiler({
+				frameSchema: testFrameSchema,
+				createAssembler: createTestAssembler,
+			});
 			const first = compiler.pushChunk(payload.slice(0, splitAt));
 			if (!first.ok) {
 				expect(first.error.retryable).toBe(true);
@@ -166,7 +327,7 @@ describe('Tier 2 Hegel PBT: RFC 6902 JSONL stream compiler fail-closed invariant
 				expect(second.error.retryable).toBe(true);
 				return;
 			}
-			const finished = compiler.finish(strictTestSpecValidator);
+			const finished = compiler.finish(strictTestViewValidator);
 			expect(finished.kind).toBe('error');
 			if (finished.kind === 'error') {
 				expect(finished.error.retryable).toBe(true);
@@ -174,27 +335,18 @@ describe('Tier 2 Hegel PBT: RFC 6902 JSONL stream compiler fail-closed invariant
 		}, hegelSettings);
 	});
 
-	it('compiles valid RFC 6902 JSONL streams identically regardless of arbitrary chunk boundaries', async () => {
+	it('compiles valid typed NDJSON streams identically regardless of arbitrary chunk boundaries and emits progressive partial views', async () => {
 		const validLines = [
-			JSON.stringify({ op: 'add', path: '/root', value: 'stack' }),
+			JSON.stringify({ type: 'root', mode: 'detail-drawer', title: 'Workspace staging' }),
 			JSON.stringify({
-				op: 'add',
-				path: '/elements/stack',
-				value: {
-					type: 'SectionStack',
-					props: { title: 'Pending approvals' },
-					children: ['notice'],
-				},
+				type: 'section',
+				section: { kind: 'keyValue', label: 'Workspace ID', value: 'ws-staging' },
 			}),
 			JSON.stringify({
-				op: 'add',
-				path: '/elements/notice',
-				value: {
-					type: 'StatusNotice',
-					props: { tone: 'info', title: 'All clear', detail: 'Zero pending items.' },
-					children: [],
-				},
+				type: 'section',
+				section: { kind: 'notice', title: 'All clear', detail: 'Zero pending items.' },
 			}),
+			JSON.stringify({ type: 'done' }),
 		];
 		const fullText = `${validLines.join('\n')}\n`;
 		const encoder = new TextEncoder();
@@ -207,47 +359,72 @@ describe('Tier 2 Hegel PBT: RFC 6902 JSONL stream compiler fail-closed invariant
 
 		for (const chunkSize of [1, 7, 31, fullText.length]) {
 			const timer = makeFakeTimer();
-			const result = await consumeComposerJsonlStream({
+			const progressSectionCounts: number[] = [];
+			const result = await consumeComposerNdjsonStream({
 				stream: chunkedStream(chunkSize),
-				validateSpec: strictTestSpecValidator,
+				frameSchema: testFrameSchema,
+				createAssembler: createTestAssembler,
+				validateView: strictTestViewValidator,
 				timer: timer.adapter,
+				onProgress: (partialView) => {
+					progressSectionCounts.push(partialView.sections.length);
+				},
 			});
 			expect(result.kind).toBe('complete');
 			if (result.kind === 'complete') {
-				expect(result.spec.root).toBe('stack');
-				expect(result.patchCount).toBe(3);
+				expect(result.view.mode).toBe('detail-drawer');
+				expect(result.view.sections).toHaveLength(2);
+				expect(result.frameCount).toBe(4);
 			}
+			expect(progressSectionCounts).toEqual([1, 2]);
 			expect(timer.activeCount()).toBe(0);
+		}
+
+		// Empty stream fails closed with empty-stream error code.
+		async function* emptyStream(): AsyncGenerator<string> {
+			yield '   \n\n';
+		}
+		const emptyResult = await consumeComposerNdjsonStream({
+			stream: emptyStream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+		});
+		expect(emptyResult.kind).toBe('error');
+		if (emptyResult.kind === 'error') {
+			expect(emptyResult.error.code).toBe('empty-stream');
 		}
 	});
 
 	it('cancels immediately on AbortSignal and timeout using an injected clock with zero late emissions', async () => {
-		const progressEmissions: Spec[] = [];
+		const progressEmissions: TestView[] = [];
 		const abortController = new AbortController();
 		const releaseGate = {
 			release: (): void => {},
 		};
 
 		async function* gatedStream(): AsyncGenerator<string> {
-			yield `${JSON.stringify({ op: 'add', path: '/root', value: 'stack' })}\n`;
+			yield `${JSON.stringify({ type: 'root', mode: 'show', title: 'Late' })}\n`;
 			await new Promise<void>((resolve) => {
 				releaseGate.release = resolve;
 			});
 			yield `${JSON.stringify({
-				op: 'add',
-				path: '/elements/stack',
-				value: { type: 'SectionStack', props: { title: 'Late' }, children: [] },
+				type: 'section',
+				section: { kind: 'notice', title: 'Late', detail: 'Should never emit' },
 			})}\n`;
+			yield `${JSON.stringify({ type: 'done' })}\n`;
 		}
 
 		const abortTimer = makeFakeTimer();
-		const abortPromise = consumeComposerJsonlStream({
+		const abortPromise = consumeComposerNdjsonStream({
 			stream: gatedStream(),
-			validateSpec: strictTestSpecValidator,
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
 			signal: abortController.signal,
 			timer: abortTimer.adapter,
-			onProgress: (spec) => {
-				progressEmissions.push(spec);
+			onProgress: (view) => {
+				progressEmissions.push(view);
 			},
 		});
 		abortController.abort();
@@ -264,9 +441,11 @@ describe('Tier 2 Hegel PBT: RFC 6902 JSONL stream compiler fail-closed invariant
 			});
 			yield '';
 		}
-		const timeoutPromise = consumeComposerJsonlStream({
+		const timeoutPromise = consumeComposerNdjsonStream({
 			stream: stalledStream(),
-			validateSpec: strictTestSpecValidator,
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
 			timeoutMs: 5000,
 			timer: timeoutTimer.adapter,
 		});
@@ -278,5 +457,182 @@ describe('Tier 2 Hegel PBT: RFC 6902 JSONL stream compiler fail-closed invariant
 			expect(timeoutResult.error.retryable).toBe(true);
 		}
 		expect(timeoutTimer.activeCount()).toBe(0);
+	});
+
+	it('enforces line, stream, frame, depth, and duplicate-key budgets on complete and unterminated payloads (P1-5)', async () => {
+		// Unterminated line exceeding maxLineBytes fails BEFORE any newline arrives.
+		async function* unterminatedLineStream(): AsyncGenerator<string> {
+			yield '{"type":"root","mode":"show","title":"';
+			yield 'a'.repeat(120);
+		}
+		const lineBudgetResult = await consumeComposerNdjsonStream({
+			stream: unterminatedLineStream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+			budgets: { maxLineBytes: 96 },
+		});
+		expect(lineBudgetResult.kind).toBe('error');
+		if (lineBudgetResult.kind === 'error') {
+			expect(lineBudgetResult.error.code).toBe('budget-exceeded');
+		}
+
+		// Complete line exceeding maxLineBytes fails closed.
+		async function* oversizedCompleteLineStream(): AsyncGenerator<string> {
+			yield `${JSON.stringify({ type: 'root', mode: 'show', title: 'x'.repeat(120) })}\n`;
+			yield `${JSON.stringify({ type: 'done' })}\n`;
+		}
+		const completeLineBudget = await consumeComposerNdjsonStream({
+			stream: oversizedCompleteLineStream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+			budgets: { maxLineBytes: 96 },
+		});
+		expect(completeLineBudget.kind).toBe('error');
+		if (completeLineBudget.kind === 'error') {
+			expect(completeLineBudget.error.code).toBe('budget-exceeded');
+		}
+
+		// Unterminated stream exceeding maxStreamBytes fails closed.
+		async function* oversizedTotalStream(): AsyncGenerator<string> {
+			yield `${JSON.stringify({ type: 'root', mode: 'show', title: 'Ok' })}\n`;
+			yield `${JSON.stringify({ type: 'section', section: { kind: 'notice', title: 'A', detail: 'b'.repeat(80) } })}\n`;
+			yield 'still-streaming-without-newline'.repeat(4);
+		}
+		const streamBudgetResult = await consumeComposerNdjsonStream({
+			stream: oversizedTotalStream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+			budgets: { maxStreamBytes: 180 },
+		});
+		expect(streamBudgetResult.kind).toBe('error');
+		if (streamBudgetResult.kind === 'error') {
+			expect(streamBudgetResult.error.code).toBe('budget-exceeded');
+		}
+
+		// Frame count budget fails closed.
+		async function* tooManyFramesStream(): AsyncGenerator<string> {
+			yield `${JSON.stringify({ type: 'root', mode: 'show', title: 'Ok' })}\n`;
+			yield `${JSON.stringify({ type: 'section', section: { kind: 'notice', title: '1', detail: 'a' } })}\n`;
+			yield `${JSON.stringify({ type: 'section', section: { kind: 'notice', title: '2', detail: 'b' } })}\n`;
+			yield `${JSON.stringify({ type: 'done' })}\n`;
+		}
+		const frameBudgetResult = await consumeComposerNdjsonStream({
+			stream: tooManyFramesStream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+			budgets: { maxFrames: 3 },
+		});
+		expect(frameBudgetResult.kind).toBe('error');
+		if (frameBudgetResult.kind === 'error') {
+			expect(frameBudgetResult.error.code).toBe('budget-exceeded');
+		}
+
+		// Duplicate JSON keys inside a frame line fail closed before JSON.parse.
+		const dupLine = parseStrictNdjsonFrame(
+			'{"type":"root","mode":"show","title":"First","title":"Spoofed"}',
+			testFrameSchema,
+		);
+		expect(dupLine.kind).toBe('error');
+		if (dupLine.kind === 'error') {
+			expect(dupLine.error.code).toBe('invalid-frame');
+		}
+
+		// Excess JSON nesting depth inside a frame fails closed with budget-exceeded.
+		const deepLine = parseStrictNdjsonFrame('{"a":[[[[[[1]]]]]]}', testFrameSchema, {
+			maxNestingDepth: 4,
+		});
+		expect(deepLine.kind).toBe('error');
+		if (deepLine.kind === 'error') {
+			expect(deepLine.error.code).toBe('budget-exceeded');
+		}
+	});
+
+	it('preserves multi-byte UTF-8 characters and escaped quotes/newlines across 1-byte chunk boundaries', async () => {
+		const validLines = [
+			JSON.stringify({
+				type: 'root',
+				mode: 'show',
+				title: '日本語 "quoted"\nline 🚀',
+			}),
+			JSON.stringify({
+				type: 'section',
+				section: {
+					kind: 'notice',
+					title: 'Café \\\\ "test"',
+					detail: 'Line1\nLine2 — 🔐',
+				},
+			}),
+			JSON.stringify({ type: 'done' }),
+		];
+		const bytes = new TextEncoder().encode(`${validLines.join('\n')}\n`);
+		async function* singleByteStream(): AsyncGenerator<Uint8Array> {
+			for (let offset = 0; offset < bytes.byteLength; offset += 1) {
+				yield bytes.slice(offset, offset + 1);
+			}
+		}
+
+		const result = await consumeComposerNdjsonStream({
+			stream: singleByteStream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+		});
+		expect(result.kind).toBe('complete');
+		if (result.kind === 'complete') {
+			expect(result.view.title).toBe('日本語 "quoted"\nline 🚀');
+			expect(result.view.sections[0]).toEqual({
+				kind: 'notice',
+				title: 'Café \\\\ "test"',
+				detail: 'Line1\nLine2 — 🔐',
+			});
+		}
+	});
+
+	it('fails closed on invalid UTF-8 byte sequences instead of silently inserting U+FFFD (R2 P2-2)', async () => {
+		const encoder = new TextEncoder();
+		async function* invalidUtf8Stream(): AsyncGenerator<Uint8Array> {
+			const prefix = encoder.encode('{"type":"root","mode":"show","title":"Bad ');
+			const invalid = new Uint8Array([0xff, 0xfe]);
+			const suffix = encoder.encode('"}\n{"type":"done"}\n');
+			const combined = new Uint8Array(prefix.byteLength + invalid.byteLength + suffix.byteLength);
+			combined.set(prefix, 0);
+			combined.set(invalid, prefix.byteLength);
+			combined.set(suffix, prefix.byteLength + invalid.byteLength);
+			yield combined;
+		}
+		const invalidResult = await consumeComposerNdjsonStream({
+			stream: invalidUtf8Stream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+		});
+		expect(invalidResult.kind).toBe('error');
+		if (invalidResult.kind === 'error') {
+			expect(invalidResult.error.code).toBe('malformed-json');
+		}
+
+		// Truncated trailing UTF-8 multibyte sequence at EOF also fails closed.
+		async function* truncatedUtf8Stream(): AsyncGenerator<Uint8Array> {
+			const prefix = encoder.encode('{"type":"root","mode":"show","title":"Ok"}\n');
+			const truncatedLead = new Uint8Array([0xf0, 0x9f]);
+			const combined = new Uint8Array(prefix.byteLength + truncatedLead.byteLength);
+			combined.set(prefix, 0);
+			combined.set(truncatedLead, prefix.byteLength);
+			yield combined;
+		}
+		const truncatedResult = await consumeComposerNdjsonStream({
+			stream: truncatedUtf8Stream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+		});
+		expect(truncatedResult.kind).toBe('error');
+		if (truncatedResult.kind === 'error') {
+			expect(truncatedResult.error.code).toBe('malformed-json');
+		}
 	});
 });

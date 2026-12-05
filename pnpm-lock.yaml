@@ -93,9 +93,6 @@ importers:
       '@agent-collaboration/switchboard-genui':
         specifier: workspace:*
         version: link:../switchboard-genui
-      '@json-render/core':
-        specifier: 0.23.2
-        version: 0.23.2(zod@4.4.3)
       zod:
         specifier: 4.4.3
         version: 4.4.3
@@ -514,12 +511,6 @@ importers:
       '@agent-collaboration/switchboard-ui':
         specifier: workspace:*
         version: link:../switchboard-ui
-      '@json-render/core':
-        specifier: 0.23.2
-        version: 0.23.2(zod@4.4.3)
-      '@json-render/react':
-        specifier: 0.23.2
-        version: 0.23.2(react@19.3.1)(zod@4.4.3)
       cn:
         specifier: 0.5.0
         version: 0.5.0
@@ -563,12 +554,6 @@ importers:
       '@agent-collaboration/switchboard-ui':
         specifier: workspace:*
         version: link:../switchboard-ui
-      '@json-render/core':
-        specifier: 0.23.2
-        version: 0.23.2(zod@4.4.3)
-      '@json-render/react':
-        specifier: 0.23.2
-        version: 0.23.2(react@19.3.1)(zod@4.4.3)
       cn:
         specifier: 0.5.0
         version: 0.5.0
@@ -685,9 +670,6 @@ importers:
       '@fontsource-variable/jetbrains-mono':
         specifier: 5.3.0
         version: 5.3.0
-      '@json-render/core':
-        specifier: 0.23.2
-        version: 0.23.2(zod@4.6.5)
       '@xyflow/react':
         specifier: 13.0.3
         version: 13.0.3(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
@@ -2403,16 +2385,6 @@ packages:
 
   '@jsdevtools/ono@7.1.3':
     resolution: {integrity: sha512-4JQNk+3mVzK3xh2rqd6RB4J46qUR19azEHBneZyTZM+c456qOrbbM/5xcR8huNCCcbVt7+UmizG6GuUvPvKUYg==}
-
-  '@json-render/core@0.23.2':
-    resolution: {integrity: sha512-2BRXjS2uWLLmlPnlw9kvtCYJFSmnYqBhUyqf6dx7MheKhedGoz80rf4s0XTdGDVue2MLwnFqpcamcEnHi1HLeQ==}
-    peerDependencies:
-      zod: ^4.0.0
-
-  '@json-render/react@0.23.2':
-    resolution: {integrity: sha512-DzHB+UekHk5acxjFU2+qleFhCncOmYLEZXXQT6D3hlE0PsJ/kKEb2be0WfwqFJ0ypDC0DQmnKp3/pQDlW64oAQ==}
-    peerDependencies:
-      react: ^19.2.3
 
   '@koromix/koffi-android-arm64@3.3.3':
     resolution: {integrity: sha512-c8iDq/mPXkgQmrmZ6SpqWIVF3ZnJEpjVQswzKzbrCSdr68pmSY/cNj1t4qvv32T8nNjW71/hB+E8Rq1+vVpmQg==}
@@ -7555,21 +7527,6 @@ snapshots:
   '@js-sdsl/ordered-map@4.4.2': {}
 
   '@jsdevtools/ono@7.1.3': {}
-
-  '@json-render/core@0.23.2(zod@4.4.3)':
-    dependencies:
-      zod: 4.4.3
-
-  '@json-render/core@0.23.2(zod@4.6.5)':
-    dependencies:
-      zod: 4.6.5
-
-  '@json-render/react@0.23.2(react@19.3.1)(zod@4.4.3)':
-    dependencies:
-      '@json-render/core': 0.23.2(zod@4.4.3)
-      react: 19.3.1
-    transitivePeerDependencies:
-      - zod
 
   '@koromix/koffi-android-arm64@3.3.3':
     optional: true

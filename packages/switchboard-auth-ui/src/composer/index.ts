@@ -1,4 +1,10 @@
 export {
+	consumeComposerNdjsonStream,
+	createValidatedNdjsonStreamCompiler,
+	parseStrictNdjsonFrame,
+} from '@agent-collaboration/switchboard-genui';
+export { buildLocalComposedView } from '../catalog/auth-fast-search';
+export {
 	matchAuthFastSearchHit,
 	SwitchboardRequestBarPanel,
 	type AuthFastSearchContext,

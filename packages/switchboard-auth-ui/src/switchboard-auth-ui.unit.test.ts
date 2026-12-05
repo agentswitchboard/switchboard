@@ -1,9 +1,5 @@
 // @vitest-environment jsdom
-import {
-	buildLocalComposedSpec,
-	type LocalComposerIntent,
-} from '@agent-collaboration/switchboard-genui';
-import type { ActionBinding, Spec } from '@json-render/core';
+import { RequestBar, type LocalComposerIntent } from '@agent-collaboration/switchboard-genui';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -22,10 +18,12 @@ import {
 } from './approvals/index';
 import { ProviderQuestionCard } from './approvals/provider-question-card';
 import { buildTotpQrDataUri } from './auth/totp-qr';
+import { buildLocalComposedView } from './catalog/auth-fast-search';
 import {
 	ProposalPayloadSchema,
-	switchboardCatalog,
-	validateSwitchboardSpec,
+	SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA,
+	validateSwitchboardComposedView,
+	type SwitchboardComposedView,
 } from './catalog/switchboard-catalog';
 import { CliContinuationView } from './ceremony/cli-continuation-view';
 import {
@@ -43,14 +41,45 @@ afterEach(() => {
 	cleanup();
 });
 
+function assertStrictJsonSchemaObjects(node: unknown, path = '$'): void {
+	if (typeof node !== 'object' || node === null) {
+		return;
+	}
+	if (Array.isArray(node)) {
+		for (let i = 0; i < node.length; i += 1) {
+			assertStrictJsonSchemaObjects(node[i], `${path}[${String(i)}]`);
+		}
+		return;
+	}
+	const record = Object.fromEntries(Object.entries(node));
+	if (
+		record.type === 'object' &&
+		typeof record.properties === 'object' &&
+		record.properties !== null
+	) {
+		expect(record.additionalProperties, `${path} must set additionalProperties: false`).toBe(false);
+		const propKeys = Object.keys(record.properties).sort();
+		const requiredKeys = Array.isArray(record.required) ? record.required.map(String).sort() : [];
+		expect(requiredKeys, `${path} must require every property for strict decoding`).toEqual(
+			propKeys,
+		);
+	}
+	for (const [key, value] of Object.entries(record)) {
+		assertStrictJsonSchemaObjects(value, `${path}.${key}`);
+	}
+}
+
 describe('Switchboard auth-ui schemas and catalog', () => {
-	it('generates a prompt-cacheable @json-render catalog under Zod v4 jitless', () => {
-		const prompt = switchboardCatalog.prompt();
-		expect(prompt).toContain('EditableProposalCard');
-		expect(prompt).toContain('ClarifyChoices');
-		expect(prompt).toContain('DataTable');
-		expect(prompt).toContain('ApprovalSummaryList');
-		expect(prompt).toContain('proposal.submit');
+	it('emits a strict Draft-07 JSON Schema under Zod v4 jitless with additionalProperties: false and all keys required', () => {
+		expect(SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA.$schema).toBe(
+			'http://json-schema.org/draft-07/schema#',
+		);
+		assertStrictJsonSchemaObjects(SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA);
+		const serialized = JSON.stringify(SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA);
+		expect(serialized).toContain('detail-drawer');
+		expect(serialized).toContain('keyValueList');
+		expect(serialized).toContain('timelineList');
+		expect(serialized).toContain('editableProposal');
 	});
 
 	it('validates only the closed DEL-UI-3 2-kind EditableProposal union', () => {
@@ -159,98 +188,118 @@ describe('Switchboard auth-ui schemas and catalog', () => {
 	});
 });
 
-describe('E2 validateSwitchboardSpec pre-mount gate', () => {
+describe('D3 validateSwitchboardComposedView pre-mount gate', () => {
 	it.each<LocalComposerIntent>(['show-approvals', 'propose-workspace', 'clarify-machines'])(
-		'accepts the locally composed %s spec',
+		'accepts the locally composed %s view',
 		(intent) => {
-			const spec = buildLocalComposedSpec(intent, {
+			const view = buildLocalComposedView(intent, {
 				organizationName: 'staging',
 				pendingApprovalCount: 2,
 			});
-			expect(validateSwitchboardSpec(spec)).toEqual({ kind: 'valid', spec });
+			expect(validateSwitchboardComposedView(view)).toEqual({ kind: 'valid', view });
 		},
 	);
 
+	it('accepts a detail-drawer view with keyValueList, timelineList, and optional escalateProposal', () => {
+		const drawerView: SwitchboardComposedView = {
+			mode: 'detail-drawer',
+			title: 'Workspace staging',
+			subtitle: 'Inspection details',
+			size: 'md',
+			sections: [
+				{
+					kind: 'keyValueList',
+					title: 'Metadata',
+					items: [{ label: 'Workspace ID', value: 'ws-staging', monospace: true }],
+				},
+				{
+					kind: 'timelineList',
+					title: 'Recent events',
+					entries: [
+						{
+							timestamp: '2m ago',
+							label: 'Workspace created',
+							detail: 'Created by owner',
+							tone: 'info',
+						},
+					],
+				},
+			],
+			escalateProposal: null,
+		};
+		expect(validateSwitchboardComposedView(drawerView)).toEqual({
+			kind: 'valid',
+			view: drawerView,
+		});
+	});
+
 	it.each<readonly [string, unknown]>([
 		[
-			'an out-of-catalog enum prop',
+			'an out-of-catalog enum tone',
 			{
-				root: 'notice',
-				elements: {
-					notice: {
-						type: 'StatusNotice',
-						props: { tone: 'invalid', title: 'T', detail: 'D' },
-						children: [],
-					},
-				},
+				mode: 'show',
+				title: 'T',
+				subtitle: null,
+				sections: [{ kind: 'statusNotice', tone: 'invalid', title: 'T', detail: 'D' }],
 			},
 		],
 		[
-			'an unknown prop key',
+			'an unknown property on a section',
 			{
-				root: 'notice',
-				elements: {
-					notice: {
-						type: 'StatusNotice',
-						props: { tone: 'info', title: 'T', detail: 'D', html: '<img onerror>' },
-					},
-				},
+				mode: 'show',
+				title: 'T',
+				subtitle: null,
+				sections: [
+					{ kind: 'statusNotice', tone: 'info', title: 'T', detail: 'D', html: '<img onerror>' },
+				],
 			},
 		],
 		[
-			'an unregistered component',
-			{ root: 'raw', elements: { raw: { type: 'RawHtml', props: {} } } },
-		],
-		[
-			'a root that names no element',
+			'an unregistered section kind',
 			{
-				root: 'missing',
-				elements: {
-					notice: { type: 'StatusNotice', props: { tone: 'info', title: 'T', detail: 'D' } },
-				},
+				mode: 'show',
+				title: 'T',
+				subtitle: null,
+				sections: [{ kind: 'rawHtml', html: '<script>' }],
 			},
 		],
 		[
-			'an unregistered action name',
+			'a legacy graph envelope',
 			{
 				root: 'stack',
 				elements: {
-					stack: {
-						type: 'SectionStack',
-						props: { title: 'T' },
-						on: { close: { action: 'system.deleteEverything' } },
-					},
+					stack: { type: 'SectionStack', props: { title: 'T' }, children: [] },
 				},
 			},
 		],
 		[
-			'catalog action params that fail their schema',
+			'an editableProposal embedded inside show sections',
 			{
-				root: 'stack',
-				elements: {
-					stack: {
-						type: 'SectionStack',
-						props: { title: 'T' },
-						on: { close: { action: 'navigation.open', params: { destination: 'billing' } } },
+				mode: 'show',
+				title: 'T',
+				subtitle: null,
+				sections: [
+					{
+						kind: 'editableProposal',
+						payload: { proposalKind: 'createWorkspace', name: 'x', description: '' },
+						advisoryTitle: 'X',
+						confirmLabel: 'Create',
 					},
-				},
+				],
 			},
 		],
 		[
-			'a watch binding to an unregistered action',
+			'a detail-drawer missing size',
 			{
-				root: 'stack',
-				elements: {
-					stack: {
-						type: 'SectionStack',
-						props: { title: 'T' },
-						watch: { '/anything': { action: 'system.exfiltrate' } },
-					},
-				},
+				mode: 'detail-drawer',
+				title: 'T',
+				subtitle: null,
+				sections: [{ kind: 'statusNotice', tone: 'info', title: 'T', detail: 'D' }],
+				escalateProposal: null,
 			},
 		],
 	])('rejects %s', (_label, candidate) => {
-		expect(validateSwitchboardSpec(candidate).kind).toBe('rejected');
+		expect(validateSwitchboardComposedView(candidate).kind).toBe('rejected');
 	});
 });
 
@@ -796,17 +845,17 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 		expect(onRemovePasskey).toHaveBeenCalledWith(passkey);
 	});
 
-	it('filters locally on every keystroke and composes local spec on Enter in SwitchboardRequestBar', () => {
+	it('filters locally on every keystroke and composes local view on Enter in SwitchboardRequestBar', () => {
 		const onQueryChange = vi.fn();
-		const onSpecChange = vi.fn();
+		const onViewChange = vi.fn();
 
 		render(
 			createElement(SwitchboardRequestBar, {
 				organizationName: 'staging',
 				pendingApprovalCount: 2,
-				activeSpec: null,
+				activeView: null,
 				onQueryChange,
-				onSpecChange,
+				onViewChange,
 				onClarify: vi.fn(),
 				onDiscardProposal: vi.fn(),
 				onSubmitWorkspace: vi.fn(),
@@ -818,24 +867,24 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 		expect(onQueryChange).toHaveBeenCalledWith('pnpm');
 
 		fireEvent.keyDown(input, { key: 'Enter' });
-		expect(onSpecChange).toHaveBeenCalledTimes(1);
+		expect(onViewChange).toHaveBeenCalledTimes(1);
 
 		fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
 		expect(onQueryChange).toHaveBeenLastCalledWith('');
 	});
 });
 
-describe('SwitchboardRequestBar composed-spec mounting (E2)', () => {
+describe('SwitchboardRequestBar composed-view mounting (D1 + D3)', () => {
 	function renderRequestBar(
-		activeSpec: Spec,
-		overrides: Partial<Pick<SwitchboardRequestBarProps, 'onOpenDestination' | 'onSpecChange'>> = {},
+		activeView: SwitchboardComposedView,
+		overrides: Partial<Pick<SwitchboardRequestBarProps, 'onOpenDestination' | 'onViewChange'>> = {},
 	): ReturnType<typeof render> {
 		return render(
 			createElement(SwitchboardRequestBar, {
 				organizationName: 'staging',
 				pendingApprovalCount: 0,
-				activeSpec,
-				onSpecChange: vi.fn(),
+				activeView,
+				onViewChange: vi.fn(),
 				onClarify: vi.fn(),
 				onDiscardProposal: vi.fn(),
 				onSubmitWorkspace: vi.fn(),
@@ -844,68 +893,51 @@ describe('SwitchboardRequestBar composed-spec mounting (E2)', () => {
 		);
 	}
 
-	function buildSectionStackSpec(closeBinding: ActionBinding): Spec {
-		return {
-			root: 'stack',
-			elements: {
-				stack: {
-					type: 'SectionStack',
-					props: { title: 'Security settings' },
-					children: [],
-					on: { close: closeBinding },
-				},
-			},
+	it('renders the fail-closed alert instead of mounting a malformed composed view', () => {
+		const malformed: unknown = {
+			mode: 'show',
+			title: 'Injected',
+			subtitle: null,
+			sections: [{ kind: 'statusNotice', tone: 'invalid', title: 'Injected', detail: 'Bad' }],
 		};
-	}
-
-	it('renders the fail-closed alert instead of mounting a spec with malformed component props', () => {
-		renderRequestBar({
-			root: 'notice',
-			elements: {
-				notice: {
-					type: 'StatusNotice',
-					props: { tone: 'invalid', title: 'Injected', detail: 'Should never mount' },
-					children: [],
-				},
-			},
-		});
+		render(
+			createElement(RequestBar<unknown>, {
+				activeView: malformed,
+				validateView: validateSwitchboardComposedView,
+				renderView: () => createElement('div', null, 'Injected'),
+				onSubmitPrompt: vi.fn(),
+			}),
+		);
 
 		expect(screen.getByText('Switchboard could not show this response')).toBeTruthy();
 		expect(screen.queryByText('Injected')).toBeNull();
 	});
 
-	it('renders the fail-closed alert instead of mounting a spec bound to an unregistered action', () => {
-		renderRequestBar(buildSectionStackSpec({ action: 'system.deleteEverything' }));
-
-		expect(screen.getByText('Switchboard could not show this response')).toBeTruthy();
-		expect(screen.queryByText('Security settings')).toBeNull();
-	});
-
-	it('dispatches an on-bound composer.clear action to the latest onSpecChange callback after rerender and rejects non-clear close bindings', async () => {
-		renderRequestBar(
-			buildSectionStackSpec({
-				action: 'navigation.open',
-				params: { destination: 'security' },
-			}),
-		);
-		expect(screen.getByText('Switchboard could not show this response')).toBeTruthy();
-		cleanup();
-
-		const firstOnSpecChange = vi.fn();
-		const latestOnSpecChange = vi.fn();
-		const spec = buildSectionStackSpec({
-			action: 'composer.clear',
-			params: {},
-		});
-		const { rerender } = renderRequestBar(spec, { onSpecChange: firstOnSpecChange });
+	it('dispatches Close to the latest onViewChange callback after rerender and mounts detail-drawer views inside DetailDrawerHost', async () => {
+		const firstOnViewChange = vi.fn();
+		const latestOnViewChange = vi.fn();
+		const showView: SwitchboardComposedView = {
+			mode: 'show',
+			title: 'Security settings',
+			subtitle: null,
+			sections: [
+				{
+					kind: 'statusNotice',
+					tone: 'info',
+					title: 'All clear',
+					detail: 'Your security factors are healthy.',
+				},
+			],
+		};
+		const { rerender } = renderRequestBar(showView, { onViewChange: firstOnViewChange });
 		expect(screen.getByText('Security settings')).toBeTruthy();
 
 		rerender(
 			createElement(SwitchboardRequestBar, {
 				organizationName: 'staging',
 				pendingApprovalCount: 0,
-				activeSpec: spec,
-				onSpecChange: latestOnSpecChange,
+				activeView: showView,
+				onViewChange: latestOnViewChange,
 				onClarify: vi.fn(),
 				onDiscardProposal: vi.fn(),
 				onSubmitWorkspace: vi.fn(),
@@ -916,7 +948,36 @@ describe('SwitchboardRequestBar composed-spec mounting (E2)', () => {
 			fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 		});
 
-		expect(latestOnSpecChange).toHaveBeenCalledWith(null);
-		expect(firstOnSpecChange).not.toHaveBeenCalled();
+		expect(latestOnViewChange).toHaveBeenCalledWith(null);
+		expect(firstOnViewChange).not.toHaveBeenCalled();
+
+		const drawerView: SwitchboardComposedView = {
+			mode: 'detail-drawer',
+			title: 'Inspect staging',
+			subtitle: 'Read-only metadata',
+			size: 'md',
+			sections: [
+				{
+					kind: 'keyValueList',
+					title: 'Metadata',
+					items: [{ label: 'ID', value: 'ws-staging', monospace: true }],
+				},
+			],
+			escalateProposal: null,
+		};
+		rerender(
+			createElement(SwitchboardRequestBar, {
+				organizationName: 'staging',
+				pendingApprovalCount: 0,
+				activeView: drawerView,
+				onViewChange: latestOnViewChange,
+				onClarify: vi.fn(),
+				onDiscardProposal: vi.fn(),
+				onSubmitWorkspace: vi.fn(),
+			}),
+		);
+		expect(document.querySelectorAll('[data-sb-view="detail-drawer"]')).toHaveLength(1);
+		expect(screen.getByText('Inspect staging')).toBeTruthy();
+		expect(screen.getByText('ws-staging')).toBeTruthy();
 	});
 });
