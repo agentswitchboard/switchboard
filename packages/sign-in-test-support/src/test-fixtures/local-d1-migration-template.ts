@@ -420,7 +420,12 @@ export async function tryCopyPrebuiltLocalD1Template(props: {
 			throw new StartupAbortedError(localD1MigrationAbortMessage);
 		}
 		await removePath(stagingParent);
-		stagingParent = null;
+		if (!existsSync(stagingParent)) {
+			stagingParent = null;
+		}
+		if (props.signal?.aborted) {
+			throw new StartupAbortedError(localD1MigrationAbortMessage);
+		}
 		return true;
 	} catch (error) {
 		const pathsToRemove: string[] = [];

@@ -10,6 +10,7 @@ import {
 	prebuiltD1TemplateManifestSchema,
 	preparePrebuiltLocalD1Template,
 	registerPrebuiltLocalD1TemplateManifest,
+	type PrebuiltLocalD1TemplateCopyHooks,
 } from '#sign-in-test-support/test-fixtures/local-d1-migration-template';
 import { applyLocalSignInMigrations } from '#sign-in-test-support/test-fixtures/local-d1-migrations';
 import {
@@ -25,6 +26,14 @@ async function makeTempDirectory(prefix: string): Promise<string> {
 	return directory;
 }
 
+function restoreEnvVar(name: string, value: string | undefined): void {
+	if (value === undefined) {
+		delete process.env[name];
+	} else {
+		process.env[name] = value;
+	}
+}
+
 async function withIsolatedTemplateAndTraceEnv(work: () => Promise<void>): Promise<void> {
 	const previousManifestEnv = process.env.SWITCHBOARD_D1_TEMPLATE_MANIFEST_FILE;
 	const previousDisableEnv = process.env.SWITCHBOARD_DISABLE_D1_TEMPLATE;
@@ -37,22 +46,18 @@ async function withIsolatedTemplateAndTraceEnv(work: () => Promise<void>): Promi
 		await work();
 	} finally {
 		registerPrebuiltLocalD1TemplateManifest(null);
-		if (previousManifestEnv === undefined) {
-			delete process.env.SWITCHBOARD_D1_TEMPLATE_MANIFEST_FILE;
-		} else {
-			process.env.SWITCHBOARD_D1_TEMPLATE_MANIFEST_FILE = previousManifestEnv;
-		}
-		if (previousDisableEnv === undefined) {
-			delete process.env.SWITCHBOARD_DISABLE_D1_TEMPLATE;
-		} else {
-			process.env.SWITCHBOARD_DISABLE_D1_TEMPLATE = previousDisableEnv;
-		}
-		if (previousTraceEnv === undefined) {
-			delete process.env.SWITCHBOARD_D1_TEMPLATE_TRACE;
-		} else {
-			process.env.SWITCHBOARD_D1_TEMPLATE_TRACE = previousTraceEnv;
-		}
+		restoreEnvVar('SWITCHBOARD_D1_TEMPLATE_MANIFEST_FILE', previousManifestEnv);
+		restoreEnvVar('SWITCHBOARD_DISABLE_D1_TEMPLATE', previousDisableEnv);
+		restoreEnvVar('SWITCHBOARD_D1_TEMPLATE_TRACE', previousTraceEnv);
 	}
+}
+
+function sqliteDbPath(runtimeOrTemplateDir: string): string {
+	return path.join(runtimeOrTemplateDir, 'state/v3/d1/miniflare-D1DatabaseObject/db.sqlite');
+}
+
+async function listStageDirs(directory: string): Promise<readonly string[]> {
+	return (await readdir(directory)).filter((name) => name.startsWith('.d1-state-stage-'));
 }
 
 interface SyntheticD1Repository {
@@ -345,14 +350,7 @@ describe('local D1 template fail-closed edge cases and trace events', (): void =
 			registerPrebuiltLocalD1TemplateManifest(manifestPath);
 			expect(await synth.readInvocationCount()).toBe(1);
 
-			const templateSqlitePath = path.join(
-				templateDir,
-				'state',
-				'v3',
-				'd1',
-				'miniflare-D1DatabaseObject',
-				'db.sqlite',
-			);
+			const templateSqlitePath = sqliteDbPath(templateDir);
 			process.env.SWITCHBOARD_D1_TEMPLATE_TRACE = '1';
 			const runtimeAfterContentTamper = await makeTempDirectory('2026-12-d1-toctou-run-');
 			const lines = await captureStdoutLines(async (): Promise<void> => {
@@ -382,23 +380,11 @@ describe('local D1 template fail-closed edge cases and trace events', (): void =
 					reason: 'template-unavailable-or-invalid',
 				},
 			]);
-			expect(
-				(await readdir(runtimeAfterContentTamper)).filter((name) =>
-					name.startsWith('.d1-state-stage-'),
-				),
-			).toEqual([]);
+			expect(await listStageDirs(runtimeAfterContentTamper)).toEqual([]);
 
-			const callerDb = new DatabaseSync(
-				path.join(
-					runtimeAfterContentTamper,
-					'state',
-					'v3',
-					'd1',
-					'miniflare-D1DatabaseObject',
-					'db.sqlite',
-				),
-				{ readOnly: true },
-			);
+			const callerDb = new DatabaseSync(sqliteDbPath(runtimeAfterContentTamper), {
+				readOnly: true,
+			});
 			try {
 				const rows = callerDb
 					.prepare('SELECT id, label FROM items ORDER BY id')
@@ -447,11 +433,7 @@ describe('local D1 template fail-closed edge cases and trace events', (): void =
 			expect(existsSync(path.join(runtimeAfterSymlinkTamper, 'state', 'injected-link.txt'))).toBe(
 				false,
 			);
-			expect(
-				(await readdir(runtimeAfterSymlinkTamper)).filter((name) =>
-					name.startsWith('.d1-state-stage-'),
-				),
-			).toEqual([]);
+			expect(await listStageDirs(runtimeAfterSymlinkTamper)).toEqual([]);
 		});
 	});
 
@@ -523,7 +505,7 @@ describe('local D1 template fail-closed edge cases and trace events', (): void =
 		});
 	});
 
-	it('aborts cleanly with StartupAbortedError and zero residue when aborted mid-copy or post-publish', async (): Promise<void> => {
+	it('aborts cleanly with StartupAbortedError and zero residue when aborted mid-copy, post-publish, or during final cleanup', async (): Promise<void> => {
 		await withIsolatedTemplateAndTraceEnv(async (): Promise<void> => {
 			const synth = await createSyntheticD1Repository();
 			const templateDir = await makeTempDirectory('2026-12-d1-abort-copy-');
@@ -531,49 +513,67 @@ describe('local D1 template fail-closed edge cases and trace events', (): void =
 			registerPrebuiltLocalD1TemplateManifest(manifestPath);
 			expect(await synth.readInvocationCount()).toBe(1);
 
+			async function assertCleanAbort(props: {
+				readonly prefix: string;
+				readonly signal: AbortSignal;
+				readonly templateCopyHooks: PrebuiltLocalD1TemplateCopyHooks;
+			}): Promise<void> {
+				const runtimeDir = await makeTempDirectory(props.prefix);
+				await expect(
+					applyLocalSignInMigrations({
+						repositoryRoot: synth.repoRoot,
+						runtimeDirectory: runtimeDir,
+						signal: props.signal,
+						templateCopyHooks: props.templateCopyHooks,
+					}),
+				).rejects.toThrow(StartupAbortedError);
+				expect(existsSync(path.join(runtimeDir, 'state'))).toBe(false);
+				expect(existsSync(path.join(runtimeDir, 'migration-apply.log'))).toBe(false);
+				expect(await listStageDirs(runtimeDir)).toEqual([]);
+				expect(await synth.readInvocationCount()).toBe(1);
+			}
+
 			// Case 1: Abort during staged copy before publish.
 			const stageAbortController = new AbortController();
-			const stageAbortRuntime = await makeTempDirectory('2026-12-d1-abort-stage-run-');
-			await expect(
-				applyLocalSignInMigrations({
-					repositoryRoot: synth.repoRoot,
-					runtimeDirectory: stageAbortRuntime,
-					signal: stageAbortController.signal,
-					templateCopyHooks: {
-						afterStageCopy(): void {
-							stageAbortController.abort();
-						},
+			await assertCleanAbort({
+				prefix: '2026-12-d1-abort-stage-run-',
+				signal: stageAbortController.signal,
+				templateCopyHooks: {
+					afterStageCopy(): void {
+						stageAbortController.abort();
 					},
-				}),
-			).rejects.toThrow(StartupAbortedError);
-			expect(existsSync(path.join(stageAbortRuntime, 'state'))).toBe(false);
-			expect(existsSync(path.join(stageAbortRuntime, 'migration-apply.log'))).toBe(false);
-			expect(
-				(await readdir(stageAbortRuntime)).filter((name) => name.startsWith('.d1-state-stage-')),
-			).toEqual([]);
-			expect(await synth.readInvocationCount()).toBe(1);
+				},
+			});
 
-			// Case 2: Abort after publish cleans up persistRoot, migration-apply.log, and staging dir completely.
+			// Case 2: Abort after publish cleans up persistRoot, migration-apply.log, and staging dir.
 			const publishAbortController = new AbortController();
-			const publishAbortRuntime = await makeTempDirectory('2026-12-d1-abort-pub-run-');
-			await expect(
-				applyLocalSignInMigrations({
-					repositoryRoot: synth.repoRoot,
-					runtimeDirectory: publishAbortRuntime,
-					signal: publishAbortController.signal,
-					templateCopyHooks: {
-						afterPublish(): void {
-							publishAbortController.abort();
-						},
+			await assertCleanAbort({
+				prefix: '2026-12-d1-abort-pub-run-',
+				signal: publishAbortController.signal,
+				templateCopyHooks: {
+					afterPublish(): void {
+						publishAbortController.abort();
 					},
-				}),
-			).rejects.toThrow(StartupAbortedError);
-			expect(existsSync(path.join(publishAbortRuntime, 'state'))).toBe(false);
-			expect(existsSync(path.join(publishAbortRuntime, 'migration-apply.log'))).toBe(false);
-			expect(
-				(await readdir(publishAbortRuntime)).filter((name) => name.startsWith('.d1-state-stage-')),
-			).toEqual([]);
-			expect(await synth.readInvocationCount()).toBe(1);
+				},
+			});
+
+			// Case 3: Abort during final staging-parent removal rolls back published state and log.
+			const cleanupAbortController = new AbortController();
+			let abortedOnStagingRemoval = false;
+			await assertCleanAbort({
+				prefix: '2026-12-d1-abort-clean-run-',
+				signal: cleanupAbortController.signal,
+				templateCopyHooks: {
+					async removePath(targetPath: string): Promise<void> {
+						await rm(targetPath, { recursive: true, force: true });
+						if (path.basename(targetPath).startsWith('.d1-state-stage-')) {
+							abortedOnStagingRemoval = true;
+							cleanupAbortController.abort();
+						}
+					},
+				},
+			});
+			expect(abortedOnStagingRemoval).toBe(true);
 		});
 	});
 });
