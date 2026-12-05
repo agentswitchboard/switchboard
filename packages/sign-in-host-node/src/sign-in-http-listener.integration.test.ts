@@ -342,22 +342,40 @@ describe('Node sign-in HTTP transport bounds every body before the handler', () 
 	});
 });
 
-/** Records every listener event and settles once the request is logged as completed or failed. */
+/**
+ * Records every listener event. `requestSettled` settles on the first request logged as completed
+ * or failed; `requestsSettled(count)` once `count` requests have been.
+ */
 function recordingLogging(): {
 	readonly logging: NodeSignInLogging;
 	readonly events: readonly NodeSignInLogEvent[];
 	readonly requestSettled: Promise<NodeSignInLogEvent>;
+	readonly requestsSettled: (count: number) => Promise<readonly NodeSignInLogEvent[]>;
 } {
 	const events: NodeSignInLogEvent[] = [];
+	const settledEvents: NodeSignInLogEvent[] = [];
 	const requestSettled = Promise.withResolvers<NodeSignInLogEvent>();
+	const settledWaiters: {
+		readonly count: number;
+		readonly resolve: (settled: readonly NodeSignInLogEvent[]) => void;
+	}[] = [];
 	return {
 		events,
 		requestSettled: requestSettled.promise,
+		requestsSettled: (count): Promise<readonly NodeSignInLogEvent[]> => {
+			if (settledEvents.length >= count) return Promise.resolve([...settledEvents]);
+			const waiter = Promise.withResolvers<readonly NodeSignInLogEvent[]>();
+			settledWaiters.push({ count, resolve: waiter.resolve });
+			return waiter.promise;
+		},
 		logging: {
 			log: (event): void => {
 				events.push(event);
-				if (event.kind === 'request-completed' || event.kind === 'request-failed')
-					requestSettled.resolve(event);
+				if (event.kind !== 'request-completed' && event.kind !== 'request-failed') return;
+				settledEvents.push(event);
+				requestSettled.resolve(event);
+				for (const waiter of settledWaiters)
+					if (settledEvents.length >= waiter.count) waiter.resolve([...settledEvents]);
 			},
 			close: async (): Promise<void> => {},
 		},
@@ -481,6 +499,96 @@ describe('Node sign-in HTTP transport propagates a client disconnect to the hand
 			await expect(opened.listener.close()).resolves.toBeUndefined();
 		} finally {
 			answerBarrier.resolve();
+			await opened.listener.close();
+		}
+	});
+
+	it('aborts a queued pipelined request.signal and cancels its open stream when the client disconnects during an earlier request', async () => {
+		// Arrange: request 1 is held at a barrier; pipelined request 2 answers with an open stream,
+		// so Node queues request 2's response without a socket behind request 1.
+		const firstEntered = Promise.withResolvers<void>();
+		const firstBarrier = Promise.withResolvers<void>();
+		const firstAborted = Promise.withResolvers<void>();
+		const secondEntered = Promise.withResolvers<void>();
+		const secondAborted = Promise.withResolvers<void>();
+		const secondStreamCancelled = Promise.withResolvers<void>();
+		const recorder = recordingLogging();
+		const opened = await startNodeSignInListener({
+			hostname: '127.0.0.1',
+			port: 0,
+			issuer: 'https://sign-in.invalid',
+			clientAddress: { kind: 'socket-peer' },
+			logging: recorder.logging,
+			handle: async (request) => {
+				if (new URL(request.url).pathname === '/api/ui/compose-1') {
+					request.signal.addEventListener('abort', (): void => firstAborted.resolve(), {
+						once: true,
+					});
+					firstEntered.resolve();
+					await firstBarrier.promise;
+					return Response.json({ answered: 'too-late' });
+				}
+				request.signal.addEventListener('abort', (): void => secondAborted.resolve(), {
+					once: true,
+				});
+				secondEntered.resolve();
+				return new Response(
+					new ReadableStream<Uint8Array>({
+						start(controller): void {
+							controller.enqueue(new TextEncoder().encode('queued-chunk\n'));
+						},
+						cancel(): void {
+							secondStreamCancelled.resolve();
+						},
+					}),
+					{ status: 200, headers: { 'content-type': 'application/x-ndjson' } },
+				);
+			},
+		});
+		if (opened.kind !== 'started') throw new Error('Listener setup failed');
+		try {
+			// Act: two requests back-to-back on one TCP socket; once both handlers hold them, drop
+			// the connection while request 1 is still held.
+			const socket = connect(Number(opened.listener.address.port), '127.0.0.1');
+			let received = '';
+			socket.setEncoding('utf8');
+			socket.on('data', (chunk: string): void => {
+				received += chunk;
+			});
+			socket.on('error', (): void => undefined);
+			socket.write(
+				'GET /api/ui/compose-1 HTTP/1.1\r\nHost: sign-in.invalid\r\n\r\n' +
+					'GET /api/ui/compose-2 HTTP/1.1\r\nHost: sign-in.invalid\r\n\r\n',
+			);
+			await Promise.all([firstEntered.promise, secondEntered.promise]);
+			socket.destroy();
+			await Promise.all([
+				firstAborted.promise,
+				secondAborted.promise,
+				secondStreamCancelled.promise,
+			]);
+			// Request 1 is still held here, so at most request 2 can have settled yet.
+			const settledWhileFirstHeld = recorder.events.filter(
+				(event) => event.kind === 'request-completed' || event.kind === 'request-failed',
+			).length;
+			firstBarrier.resolve();
+			const settled = await recorder.requestsSettled(2);
+
+			// Assert: both signals aborted while request 1 was held, nothing reached the client,
+			// and neither request was logged as a transport failure.
+			expect(settledWhileFirstHeld).toBeLessThan(2);
+			expect(received).toBe('');
+			expect(settled).toEqual([
+				{ kind: 'request-completed', status: 200 },
+				{ kind: 'request-completed', status: 200 },
+			]);
+			expect(recorder.events).not.toContainEqual({
+				kind: 'request-failed',
+				reason: 'transport-error',
+			});
+			await expect(opened.listener.close()).resolves.toBeUndefined();
+		} finally {
+			firstBarrier.resolve();
 			await opened.listener.close();
 		}
 	});

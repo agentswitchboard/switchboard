@@ -385,7 +385,7 @@ async function writeResponseBody(
 			}
 			if (signal.aborted || outgoing.destroyed) break;
 			if (!outgoing.write(chunk.value) && !signal.aborted && !outgoing.destroyed)
-				await waitUntilWritableOrClosed(outgoing);
+				await waitUntilWritableOrClosed(outgoing, signal);
 		}
 	} finally {
 		signal.removeEventListener('abort', cancelOnAbort);
@@ -396,17 +396,21 @@ async function writeResponseBody(
 }
 
 /**
- * Waits out backpressure: resolves on `drain` or on `close` (the write loop then sees the closed
- * response and stops), rejects on `error`. Every listener it adds is removed when it settles.
+ * Waits out backpressure: resolves on `drain`, on `close`, or on the client-disconnect `signal`
+ * (the write loop then sees it and stops), and rejects on `error`. The signal matters for a queued
+ * pipelined response, which has no socket and so never drains or closes on its own. Every listener
+ * it adds is removed when it settles.
  */
-function waitUntilWritableOrClosed(outgoing: ServerResponse): Promise<void> {
+function waitUntilWritableOrClosed(outgoing: ServerResponse, signal: AbortSignal): Promise<void> {
+	if (signal.aborted) return Promise.resolve();
 	return new Promise<void>((resolveWritable, rejectWritable): void => {
 		function stopWaiting(): void {
-			outgoing.off('drain', onDrain);
+			outgoing.off('drain', onWritableOrClosed);
 			outgoing.off('error', onError);
-			outgoing.off('close', onClose);
+			outgoing.off('close', onWritableOrClosed);
+			signal.removeEventListener('abort', onWritableOrClosed);
 		}
-		function onDrain(): void {
+		function onWritableOrClosed(): void {
 			stopWaiting();
 			resolveWritable();
 		}
@@ -414,13 +418,10 @@ function waitUntilWritableOrClosed(outgoing: ServerResponse): Promise<void> {
 			stopWaiting();
 			rejectWritable(error);
 		}
-		function onClose(): void {
-			stopWaiting();
-			resolveWritable();
-		}
-		outgoing.once('drain', onDrain);
+		outgoing.once('drain', onWritableOrClosed);
 		outgoing.once('error', onError);
-		outgoing.once('close', onClose);
+		outgoing.once('close', onWritableOrClosed);
+		signal.addEventListener('abort', onWritableOrClosed, { once: true });
 	});
 }
 
@@ -439,13 +440,18 @@ export async function startNodeSignInListener(props: {
 	const server = createServer(
 		{ shouldUpgradeCallback: (): boolean => false },
 		(request, outgoing): void => {
-			// The response closing before it finished means the client is gone: abort the handler's
-			// `request.signal` and stop any body still streaming to it.
+			// The response or its socket closing before the response finished means the client is gone:
+			// abort the handler's `request.signal` and stop any body still streaming to it. The socket
+			// hook matters for a pipelined request: Node queues its response without a socket, so that
+			// response emits no `close` when the client drops the connection during an earlier one.
+			const socket = request.socket;
 			const requestAbort = new AbortController();
+			if (socket.destroyed) requestAbort.abort();
 			const abortOnClientClose = (): void => {
 				if (!outgoing.writableFinished) requestAbort.abort();
 			};
 			outgoing.once('close', abortOnClientClose);
+			socket.once('close', abortOnClientClose);
 			void (async (): Promise<void> => {
 				try {
 					const incoming = await receiveRequest({
@@ -481,6 +487,7 @@ export async function startNodeSignInListener(props: {
 							.end('{"error":"sign-in-unavailable"}');
 				} finally {
 					outgoing.off('close', abortOnClientClose);
+					socket.off('close', abortOnClientClose);
 				}
 			})();
 		},
