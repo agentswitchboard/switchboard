@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ComposerTimerAdapter } from '@agent-collaboration/switchboard-genui';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,42 +21,46 @@ async function* viewToStream(view: SwitchboardComposedView): AsyncGenerator<stri
 }
 
 interface ControlledLineStream {
-	readonly stream: AsyncGenerator<string>;
+	readonly stream: ReadableStream<Uint8Array>;
 	readonly push: (line: string) => void;
 	readonly close: () => void;
+	readonly cancelled: Promise<void>;
 }
 
-function createControlledLineStream(): ControlledLineStream {
-	const queue: string[] = [];
-	let closed = false;
-	let notify: (() => void) | null = null;
+const utf8Encoder = new TextEncoder();
 
-	async function* generator(): AsyncGenerator<string> {
-		while (!closed || queue.length > 0) {
-			if (queue.length === 0) {
-				await new Promise<void>((resolve) => {
-					notify = resolve;
-				});
-				notify = null;
-				continue;
-			}
-			const next = queue.shift();
-			if (next !== undefined) {
-				yield `${next}\n`;
-			}
-		}
-	}
+function createControlledLineStream(): ControlledLineStream {
+	let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+	let closedOrCancelled = false;
+	let resolveCancelled: (() => void) | null = null;
+	const cancelled = new Promise<void>((resolve) => {
+		resolveCancelled = resolve;
+	});
+
+	const stream = new ReadableStream<Uint8Array>({
+		start(controller): void {
+			controllerRef = controller;
+		},
+		cancel(): void {
+			closedOrCancelled = true;
+			resolveCancelled?.();
+		},
+	});
 
 	return {
-		stream: generator(),
+		stream,
 		push: (line: string): void => {
-			queue.push(line);
-			notify?.();
+			if (!closedOrCancelled) {
+				controllerRef?.enqueue(utf8Encoder.encode(`${line}\n`));
+			}
 		},
 		close: (): void => {
-			closed = true;
-			notify?.();
+			if (!closedOrCancelled) {
+				closedOrCancelled = true;
+				controllerRef?.close();
+			}
 		},
+		cancelled,
 	};
 }
 
@@ -489,10 +493,16 @@ describe('SwitchboardRequestBarPanel DetailDrawerHost integration (D1 + D2)', ()
 		await waitFor(() => {
 			expect(screen.getByText('Dismissible drawer')).toBeTruthy();
 		});
-		fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		// R2 P2-1: Disambiguate Close inside the drawer element and await stream cancellation before asserting no-reopen.
+		const drawerEl = document.querySelector<HTMLElement>('[data-sb-view="detail-drawer"]');
+		expect(drawerEl).not.toBeNull();
+		if (drawerEl !== null) {
+			fireEvent.click(within(drawerEl).getByRole('button', { name: 'Close' }));
+		}
 		await waitFor(() => {
 			expect(screen.queryByText('Dismissible drawer')).toBeNull();
 		});
+		await closeableDrawerStream.cancelled;
 		// Late frames MUST NOT reopen the dismissed drawer.
 		closeableDrawerStream.push(
 			JSON.stringify({
@@ -506,6 +516,7 @@ describe('SwitchboardRequestBarPanel DetailDrawerHost integration (D1 + D2)', ()
 		);
 		closeableDrawerStream.push(JSON.stringify({ type: 'done' }));
 		closeableDrawerStream.close();
+		await Promise.resolve();
 		expect(screen.queryByText('Dismissible drawer')).toBeNull();
 		expect(screen.queryByText('Should stay closed')).toBeNull();
 
@@ -561,5 +572,206 @@ describe('SwitchboardRequestBarPanel DetailDrawerHost integration (D1 + D2)', ()
 		);
 		expect(screen.queryByText('Workspace: staging')).toBeNull();
 		expect(document.querySelectorAll('[data-sb-view="detail-drawer"]')).toHaveLength(0);
+	});
+
+	it('preserves active draft edits when closing a progressive inline summary, clears stream-loading drawer on commit, and never mounts a rejected completed proposal beside an active draft (R2 P1-1 + R2 P1-2)', async () => {
+		const progressiveShowStream = createControlledLineStream();
+		const rejectedProposalStream = createControlledLineStream();
+		const commitDrawerStream = createControlledLineStream();
+		let streamCall = 0;
+		const onComposeStream = vi.fn(async () => {
+			streamCall += 1;
+			if (streamCall === 1) return progressiveShowStream.stream;
+			if (streamCall === 2) return rejectedProposalStream.stream;
+			return commitDrawerStream.stream;
+		});
+
+		const commitGate: { resolve: (() => void) | null } = { resolve: null };
+		const onCommitCreateWorkspace = vi.fn(
+			async () =>
+				await new Promise<void>((resolve) => {
+					commitGate.resolve = resolve;
+				}),
+		);
+
+		render(
+			createElement(SwitchboardRequestBarPanel, {
+				...baseContext,
+				onComposeStream,
+				onCommitCreateWorkspace,
+				onCommitRemovePasskey: vi.fn(),
+			}),
+		);
+
+		const input = screen.getByLabelText('Request Bar');
+
+		// 1) R2 P1-1 (Draft loss): Open workspace draft + edit fields, start a progressive inline `show`
+		//    stream, and click Close on that progressive inline summary -> draft + edits MUST survive.
+		fireEvent.change(input, { target: { value: 'create workspace alpha-draft' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		const nameInput = screen.getByLabelText('Workspace name');
+		const descInput = screen.getByLabelText('Description');
+		expect(nameInput).toBeInstanceOf(HTMLInputElement);
+		expect(descInput).toBeInstanceOf(HTMLTextAreaElement);
+		fireEvent.change(nameInput, { target: { value: 'alpha-edited' } });
+		fireEvent.change(descInput, { target: { value: 'Custom owner edits' } });
+
+		fireEvent.change(input, { target: { value: 'summarize policies while drafting' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => {
+			expect(onComposeStream).toHaveBeenCalledTimes(1);
+		});
+		progressiveShowStream.push(
+			JSON.stringify({
+				type: 'root',
+				mode: 'show',
+				title: 'Progressive policy check',
+				subtitle: null,
+				size: null,
+			}),
+		);
+		progressiveShowStream.push(
+			JSON.stringify({
+				type: 'section',
+				section: {
+					kind: 'statusNotice',
+					tone: 'info',
+					title: 'Temporary inline preview',
+					detail: 'Read-only preview above active draft.',
+				},
+			}),
+		);
+		await waitFor(() => {
+			expect(screen.getByText('Temporary inline preview')).toBeTruthy();
+		});
+		const previewSection = screen.getByText('Progressive policy check').closest('section');
+		expect(previewSection).not.toBeNull();
+		if (previewSection !== null) {
+			fireEvent.click(within(previewSection).getByRole('button', { name: 'Close' }));
+		}
+		await progressiveShowStream.cancelled;
+		await waitFor(() => {
+			expect(screen.queryByText('Temporary inline preview')).toBeNull();
+		});
+		// Active draft AND its edits MUST remain intact!
+		const preservedNameAfterPreview = screen.getByLabelText('Workspace name');
+		const preservedDescAfterPreview = screen.getByLabelText('Description');
+		expect(
+			preservedNameAfterPreview instanceof HTMLInputElement ? preservedNameAfterPreview.value : '',
+		).toBe('alpha-edited');
+		expect(
+			preservedDescAfterPreview instanceof HTMLTextAreaElement
+				? preservedDescAfterPreview.value
+				: '',
+		).toBe('Custom owner edits');
+
+		// 2) R2 P1-2 (Rejected completed proposal after intervening read-only fast-search):
+		//    Display a read-only fast-search result while draft is active, then stream a second `propose` ->
+		//    ONLY ONE editable form renders, edits are preserved, and zero controls from the rejected proposal appear.
+		fireEvent.change(input, { target: { value: 'pending approvals' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		expect(screen.getByText('1 pending approval in Sunstack')).toBeTruthy();
+
+		fireEvent.change(input, { target: { value: 'draft second conflicting workspace' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => {
+			expect(onComposeStream).toHaveBeenCalledTimes(2);
+		});
+		rejectedProposalStream.push(
+			JSON.stringify({
+				type: 'root',
+				mode: 'propose',
+				title: 'Rejected second proposal',
+				subtitle: 'Should never mount',
+				size: null,
+			}),
+		);
+		rejectedProposalStream.push(
+			JSON.stringify({
+				type: 'section',
+				section: {
+					kind: 'editableProposal',
+					payload: {
+						proposalKind: 'createWorkspace',
+						name: 'rejected-ws',
+						description: 'Must not appear',
+					},
+					advisoryTitle: 'Create rejected-ws',
+					confirmLabel: 'Submit Rejected Proposal',
+				},
+			}),
+		);
+		rejectedProposalStream.push(JSON.stringify({ type: 'done' }));
+		rejectedProposalStream.close();
+
+		await waitFor(() => {
+			expect(
+				screen.getByText('Finish or discard the active draft before opening another proposal.'),
+			).toBeTruthy();
+		});
+		// Strictly ONE editable workspace form, preserving original edits, zero rejected controls/labels.
+		expect(screen.getAllByLabelText('Workspace name')).toHaveLength(1);
+		const preservedNameAfterReject = screen.getByLabelText('Workspace name');
+		const preservedDescAfterReject = screen.getByLabelText('Description');
+		expect(
+			preservedNameAfterReject instanceof HTMLInputElement ? preservedNameAfterReject.value : '',
+		).toBe('alpha-edited');
+		expect(
+			preservedDescAfterReject instanceof HTMLTextAreaElement ? preservedDescAfterReject.value : '',
+		).toBe('Custom owner edits');
+		expect(screen.queryByText('Rejected second proposal')).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Submit Rejected Proposal' })).toBeNull();
+
+		// 3) R2 P1-1 (Stranded loading drawer on commit): Submit the active workspace draft while commit
+		//    stays pending, open a `stream-loading` drawer, then settle commit -> drawer clears immediately
+		//    and late frames never reopen it.
+		fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
+		await waitFor(() => {
+			expect(onCommitCreateWorkspace).toHaveBeenCalledWith({
+				name: 'alpha-edited',
+				description: 'Custom owner edits',
+			});
+		});
+
+		fireEvent.change(input, { target: { value: 'open drawer while commit in flight' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => {
+			expect(onComposeStream).toHaveBeenCalledTimes(3);
+		});
+		commitDrawerStream.push(
+			JSON.stringify({
+				type: 'root',
+				mode: 'detail-drawer',
+				title: 'In-flight loading drawer',
+				subtitle: null,
+				size: 'sm',
+			}),
+		);
+		await waitFor(() => {
+			expect(screen.getByText('In-flight loading drawer')).toBeTruthy();
+		});
+
+		// Settle the commit -> both the active draft and the stream-loading drawer MUST clear cleanly!
+		commitGate.resolve?.();
+		await commitDrawerStream.cancelled;
+		await waitFor(() => {
+			expect(screen.queryByText('In-flight loading drawer')).toBeNull();
+			expect(document.querySelectorAll('[data-sb-view="detail-drawer"]')).toHaveLength(0);
+		});
+		commitDrawerStream.push(
+			JSON.stringify({
+				type: 'section',
+				section: {
+					kind: 'keyValueList',
+					title: 'Late commit drawer section',
+					items: [{ label: 'Late', value: 'Never mounts', monospace: false }],
+				},
+			}),
+		);
+		commitDrawerStream.push(JSON.stringify({ type: 'done' }));
+		commitDrawerStream.close();
+		await Promise.resolve();
+		expect(screen.queryByText('In-flight loading drawer')).toBeNull();
+		expect(screen.queryByText('Never mounts')).toBeNull();
 	});
 });

@@ -591,4 +591,48 @@ describe('Tier 2 Hegel PBT: typed NDJSON stream compiler fail-closed invariants 
 			});
 		}
 	});
+
+	it('fails closed on invalid UTF-8 byte sequences instead of silently inserting U+FFFD (R2 P2-2)', async () => {
+		const encoder = new TextEncoder();
+		async function* invalidUtf8Stream(): AsyncGenerator<Uint8Array> {
+			const prefix = encoder.encode('{"type":"root","mode":"show","title":"Bad ');
+			const invalid = new Uint8Array([0xff, 0xfe]);
+			const suffix = encoder.encode('"}\n{"type":"done"}\n');
+			const combined = new Uint8Array(prefix.byteLength + invalid.byteLength + suffix.byteLength);
+			combined.set(prefix, 0);
+			combined.set(invalid, prefix.byteLength);
+			combined.set(suffix, prefix.byteLength + invalid.byteLength);
+			yield combined;
+		}
+		const invalidResult = await consumeComposerNdjsonStream({
+			stream: invalidUtf8Stream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+		});
+		expect(invalidResult.kind).toBe('error');
+		if (invalidResult.kind === 'error') {
+			expect(invalidResult.error.code).toBe('malformed-json');
+		}
+
+		// Truncated trailing UTF-8 multibyte sequence at EOF also fails closed.
+		async function* truncatedUtf8Stream(): AsyncGenerator<Uint8Array> {
+			const prefix = encoder.encode('{"type":"root","mode":"show","title":"Ok"}\n');
+			const truncatedLead = new Uint8Array([0xf0, 0x9f]);
+			const combined = new Uint8Array(prefix.byteLength + truncatedLead.byteLength);
+			combined.set(prefix, 0);
+			combined.set(truncatedLead, prefix.byteLength);
+			yield combined;
+		}
+		const truncatedResult = await consumeComposerNdjsonStream({
+			stream: truncatedUtf8Stream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+		});
+		expect(truncatedResult.kind).toBe('error');
+		if (truncatedResult.kind === 'error') {
+			expect(truncatedResult.error.code).toBe('malformed-json');
+		}
+	});
 });

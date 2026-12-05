@@ -226,6 +226,185 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 		expect(malformedSseResult.ok).toBe(false);
 	});
 
+	it('rejects empty finish_reason, content after finish_reason "stop", and conflicting finish_reason after "stop", while allowing trailing empty metadata before [DONE] (R2 P1-3)', async () => {
+		const validJson = JSON.stringify(composeViewToProviderEnvelope(VALID_SHOW_VIEW));
+		const splitAt = Math.floor(validJson.length / 2);
+
+		// 1) Non-empty delta.content arriving AFTER finish_reason: "stop" fails closed even if it completes JSON.
+		const contentAfterStopFetch: FetchLike = async () =>
+			new Response(
+				encodeSse([
+					`data: ${JSON.stringify({ choices: [{ delta: { content: validJson.slice(0, splitAt) }, finish_reason: 'stop' }] })}\n\n`,
+					`data: ${JSON.stringify({ choices: [{ delta: { content: validJson.slice(splitAt) } }] })}\n\n`,
+					'data: [DONE]\n\n',
+				]),
+				{ status: 200, headers: { 'content-type': 'text/event-stream' } },
+			);
+		const contentAfterStop = await requestValidatedComposedViewFromUpstream({
+			request: VALID_REQUEST,
+			env: { OPENROUTER_API_KEY: 'test-key' },
+			fetchImpl: contentAfterStopFetch,
+		});
+		expect(contentAfterStop.ok).toBe(false);
+		if (!contentAfterStop.ok) {
+			expect(contentAfterStop.code).toBe('upstream-incomplete');
+		}
+
+		// 2) Explicitly empty finish_reason: "" followed by [DONE] fails closed.
+		const emptyFinishReasonFetch: FetchLike = async () =>
+			new Response(
+				encodeSse([
+					`data: ${JSON.stringify({ choices: [{ delta: { content: validJson }, finish_reason: '' }] })}\n\n`,
+					'data: [DONE]\n\n',
+				]),
+				{ status: 200, headers: { 'content-type': 'text/event-stream' } },
+			);
+		const emptyFinishReason = await requestValidatedComposedViewFromUpstream({
+			request: VALID_REQUEST,
+			env: { OPENROUTER_API_KEY: 'test-key' },
+			fetchImpl: emptyFinishReasonFetch,
+		});
+		expect(emptyFinishReason.ok).toBe(false);
+		if (!emptyFinishReason.ok) {
+			expect(emptyFinishReason.code).toBe('upstream-incomplete');
+		}
+
+		// 3) Conflicting/duplicate finish_reason after "stop" fails closed.
+		const conflictingFinishFetch: FetchLike = async () =>
+			new Response(
+				encodeSse([
+					`data: ${JSON.stringify({ choices: [{ delta: { content: validJson }, finish_reason: 'stop' }] })}\n\n`,
+					`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`,
+					'data: [DONE]\n\n',
+				]),
+				{ status: 200, headers: { 'content-type': 'text/event-stream' } },
+			);
+		const conflictingFinish = await requestValidatedComposedViewFromUpstream({
+			request: VALID_REQUEST,
+			env: { OPENROUTER_API_KEY: 'test-key' },
+			fetchImpl: conflictingFinishFetch,
+		});
+		expect(conflictingFinish.ok).toBe(false);
+		if (!conflictingFinish.ok) {
+			expect(conflictingFinish.code).toBe('upstream-incomplete');
+		}
+
+		// 4) Trailing empty usage/metadata chunk after "stop" followed by [DONE] succeeds cleanly.
+		const trailingMetadataFetch: FetchLike = async () =>
+			new Response(
+				encodeSse([
+					`data: ${JSON.stringify({ choices: [{ delta: { content: validJson }, finish_reason: 'stop' }] })}\n\n`,
+					`data: ${JSON.stringify({ choices: [], usage: { total_tokens: 42 } })}\n\n`,
+					'data: [DONE]\n\n',
+				]),
+				{ status: 200, headers: { 'content-type': 'text/event-stream' } },
+			);
+		const trailingMetadata = await requestValidatedComposedViewFromUpstream({
+			request: VALID_REQUEST,
+			env: { OPENROUTER_API_KEY: 'test-key' },
+			fetchImpl: trailingMetadataFetch,
+		});
+		expect(trailingMetadata.ok).toBe(true);
+	});
+
+	it('rejects malformed UTF-8 bytes in upstream SSE and JSON fallback readers while preserving split multibyte UTF-8 (R2 P2-2)', async () => {
+		const encoder = new TextEncoder();
+
+		// 1) Invalid UTF-8 bytes inside upstream SSE payload fail closed (never replaced with U+FFFD).
+		const badUtf8Sse = new ReadableStream<Uint8Array>({
+			start(controller): void {
+				const prefix = encoder.encode('data: {"choices":[{"delta":{"content":"');
+				const invalidBytes = new Uint8Array([0xff, 0xfe]);
+				const suffix = encoder.encode('"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+				const combined = new Uint8Array(
+					prefix.byteLength + invalidBytes.byteLength + suffix.byteLength,
+				);
+				combined.set(prefix, 0);
+				combined.set(invalidBytes, prefix.byteLength);
+				combined.set(suffix, prefix.byteLength + invalidBytes.byteLength);
+				controller.enqueue(combined);
+				controller.close();
+			},
+		});
+		const badSseResult = await requestValidatedComposedViewFromUpstream({
+			request: VALID_REQUEST,
+			env: { OPENROUTER_API_KEY: 'test-key' },
+			fetchImpl: async () =>
+				new Response(badUtf8Sse, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+		});
+		expect(badSseResult.ok).toBe(false);
+		if (!badSseResult.ok) {
+			expect(badSseResult.code).toBe('invalid-json');
+		}
+
+		// 2) Invalid UTF-8 bytes inside upstream application/json fallback fail closed.
+		const badUtf8Json = new ReadableStream<Uint8Array>({
+			start(controller): void {
+				const prefix = encoder.encode('{"choices":[{"message":{"content":"');
+				const invalidBytes = new Uint8Array([0xff, 0xfe]);
+				const suffix = encoder.encode('"}}]}');
+				const combined = new Uint8Array(
+					prefix.byteLength + invalidBytes.byteLength + suffix.byteLength,
+				);
+				combined.set(prefix, 0);
+				combined.set(invalidBytes, prefix.byteLength);
+				combined.set(suffix, prefix.byteLength + invalidBytes.byteLength);
+				controller.enqueue(combined);
+				controller.close();
+			},
+		});
+		const badJsonResult = await requestValidatedComposedViewFromUpstream({
+			request: VALID_REQUEST,
+			env: { OPENROUTER_API_KEY: 'test-key' },
+			fetchImpl: async () =>
+				new Response(badUtf8Json, { status: 200, headers: { 'content-type': 'application/json' } }),
+		});
+		expect(badJsonResult.ok).toBe(false);
+		if (!badJsonResult.ok) {
+			expect(badJsonResult.code).toBe('invalid-json');
+		}
+
+		// 3) Valid 4-byte UTF-8 emoji split mid-codepoint across two SSE byte chunks passes cleanly.
+		const emojiView: SwitchboardComposedView = {
+			mode: 'show',
+			title: 'Security 🔐 check',
+			subtitle: null,
+			sections: [{ kind: 'statusNotice', tone: 'info', title: 'OK 🔐', detail: 'Verified' }],
+		};
+		const fullSseBytes = encoder.encode(
+			`data: ${JSON.stringify({
+				choices: [
+					{
+						delta: { content: JSON.stringify(composeViewToProviderEnvelope(emojiView)) },
+						finish_reason: 'stop',
+					},
+				],
+			})}\n\ndata: [DONE]\n\n`,
+		);
+		const emojiLeadIndex = fullSseBytes.findIndex((byte) => byte === 0xf0);
+		expect(emojiLeadIndex).toBeGreaterThan(0);
+		const splitEmojiSse = new ReadableStream<Uint8Array>({
+			start(controller): void {
+				controller.enqueue(fullSseBytes.slice(0, emojiLeadIndex + 2));
+				controller.enqueue(fullSseBytes.slice(emojiLeadIndex + 2));
+				controller.close();
+			},
+		});
+		const splitEmojiResult = await requestValidatedComposedViewFromUpstream({
+			request: VALID_REQUEST,
+			env: { OPENROUTER_API_KEY: 'test-key' },
+			fetchImpl: async () =>
+				new Response(splitEmojiSse, {
+					status: 200,
+					headers: { 'content-type': 'text/event-stream' },
+				}),
+		});
+		expect(splitEmojiResult.ok).toBe(true);
+		if (splitEmojiResult.ok) {
+			expect(splitEmojiResult.view).toEqual(emojiView);
+		}
+	});
+
 	it('enforces transport response/line budgets and emitter byte/depth/queued-frame budgets on complete and unterminated payloads (P1-5)', async () => {
 		const encoder = new TextEncoder();
 

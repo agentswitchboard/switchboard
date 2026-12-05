@@ -443,7 +443,7 @@ export async function consumeComposerNdjsonStream<TView, TFrame, TPartial = TVie
 			: { requireDoneFrame: options.requireDoneFrame }),
 		...(options.budgets === undefined ? {} : { budgets: options.budgets }),
 	});
-	const decoder = new TextDecoder();
+	const decoder = new TextDecoder('utf-8', { fatal: true });
 
 	const emitPartials = (partialViews: readonly TPartial[]): void => {
 		if (aborted || timedOut || isSignalAborted() || options.onProgress === undefined) {
@@ -478,8 +478,21 @@ export async function consumeComposerNdjsonStream<TView, TFrame, TPartial = TVie
 		}
 
 		const rawChunk = outcome.result.value;
-		const decodedChunk =
-			typeof rawChunk === 'string' ? rawChunk : decoder.decode(rawChunk, { stream: true });
+		let decodedChunk: string;
+		try {
+			decodedChunk =
+				typeof rawChunk === 'string' ? rawChunk : decoder.decode(rawChunk, { stream: true });
+		} catch {
+			await iterator.cancel();
+			return {
+				kind: 'error',
+				error: {
+					code: 'malformed-json',
+					message: 'Composer NDJSON stream contained invalid UTF-8 bytes.',
+					retryable: true,
+				},
+			};
+		}
 		const pushed = compiler.pushChunk(decodedChunk);
 		if (!pushed.ok) {
 			await iterator.cancel();
@@ -505,7 +518,19 @@ export async function consumeComposerNdjsonStream<TView, TFrame, TPartial = TVie
 			return buildTimeoutResult(timeoutMs);
 		}
 
-		const tail = decoder.decode();
+		let tail: string;
+		try {
+			tail = decoder.decode();
+		} catch {
+			return {
+				kind: 'error',
+				error: {
+					code: 'malformed-json',
+					message: 'Composer NDJSON stream ended with invalid UTF-8 bytes.',
+					retryable: true,
+				},
+			};
+		}
 		if (tail.length > 0) {
 			const pushedTail = compiler.pushChunk(tail);
 			if (!pushedTail.ok) {

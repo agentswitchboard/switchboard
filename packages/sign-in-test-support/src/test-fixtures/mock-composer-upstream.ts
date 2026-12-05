@@ -9,6 +9,7 @@ export interface MockComposerUpstream {
 	readonly url: string;
 	readonly calls: readonly CapturedUpstreamCall[];
 	readonly releaseNextGate: () => void;
+	readonly waitForGatedCloseSettlement: () => Promise<'client-closed' | 'late-written'>;
 	readonly close: () => Promise<void>;
 }
 
@@ -95,6 +96,13 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 	const calls: CapturedUpstreamCall[] = [];
 	const pendingGates: (() => void)[] = [];
 	const activeResponses = new Set<http.ServerResponse>();
+	let resolveGatedCloseSettlement: ((outcome: 'client-closed' | 'late-written') => void) | null =
+		null;
+	let gatedCloseSettlementPromise: Promise<'client-closed' | 'late-written'> = new Promise(
+		(resolve) => {
+			resolveGatedCloseSettlement = resolve;
+		},
+	);
 
 	const waitForGate = (): Promise<void> =>
 		new Promise<void>((resolve) => {
@@ -191,6 +199,20 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 			}
 
 			if (prompt.includes('gated close drawer')) {
+				gatedCloseSettlementPromise = new Promise<'client-closed' | 'late-written'>((resolve) => {
+					resolveGatedCloseSettlement = resolve;
+				});
+				let settled = false;
+				const settle = (outcome: 'client-closed' | 'late-written'): void => {
+					if (settled) return;
+					settled = true;
+					resolveGatedCloseSettlement?.(outcome);
+				};
+				res.once('close', () => {
+					if (!res.writableEnded) {
+						settle('client-closed');
+					}
+				});
 				res.statusCode = 200;
 				res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
 				res.setHeader('cache-control', 'no-store');
@@ -205,18 +227,23 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 					})}\n`,
 				);
 				void waitForGate().then(() => {
-					if (!res.writableEnded && !res.destroyed) {
-						res.end(
-							`${JSON.stringify({
-								type: 'section',
-								section: {
-									kind: 'keyValueList',
-									title: 'Late metadata',
-									items: [{ label: 'Status', value: 'Late arrival', monospace: false }],
-								},
-							})}\n${JSON.stringify({ type: 'done' })}\n`,
-						);
+					if (res.writableEnded || res.destroyed) {
+						settle('client-closed');
+						return;
 					}
+					res.end(
+						`${JSON.stringify({
+							type: 'section',
+							section: {
+								kind: 'keyValueList',
+								title: 'Late metadata',
+								items: [{ label: 'Status', value: 'Late arrival', monospace: false }],
+							},
+						})}\n${JSON.stringify({ type: 'done' })}\n`,
+						() => {
+							settle('late-written');
+						},
+					);
 				});
 				return;
 			}
@@ -338,6 +365,7 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 		url: `http://127.0.0.1:${String(address.port)}/compose`,
 		calls,
 		releaseNextGate,
+		waitForGatedCloseSettlement: () => gatedCloseSettlementPromise,
 		close: () =>
 			new Promise<void>((resolve, reject) => {
 				while (pendingGates.length > 0) {

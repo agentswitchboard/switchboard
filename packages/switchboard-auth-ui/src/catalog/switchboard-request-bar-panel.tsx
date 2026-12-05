@@ -21,10 +21,13 @@ import {
 } from './auth-fast-search';
 import { buildRequestBarQuickChips, RequestBarOverlays } from './request-bar-overlays';
 import {
+	applyCommittedProposalSettlement,
 	applyCompletedStreamView,
 	applyDrawerEscalation,
 	applyFastSearchHit,
+	applyInlineClear,
 	applyProgressiveStreamView,
+	applyProposalDiscard,
 	buildTrustedPasskeyTargets,
 	classifySwitchboardViewPhase,
 	clearStreamOwnedDrawer,
@@ -231,12 +234,7 @@ export function SwitchboardRequestBarPanel({
 			void (async (): Promise<void> => {
 				try {
 					await onCommitCreateWorkspace({ name: payload.name, description: payload.description });
-					updateScopedPanel((current) => ({
-						...current,
-						proposalState: reduceProposalState(current.proposalState, { kind: 'settled' }).state,
-						activeProposalView: null,
-						activeViewOverride: null,
-					}));
+					updateScopedPanel(applyCommittedProposalSettlement);
 					dismissStream();
 				} catch (error) {
 					const reason =
@@ -308,12 +306,7 @@ export function SwitchboardRequestBarPanel({
 			void (async (): Promise<void> => {
 				try {
 					await onCommitRemovePasskey(matchedPasskey);
-					updateScopedPanel((current) => ({
-						...current,
-						proposalState: reduceProposalState(current.proposalState, { kind: 'settled' }).state,
-						activeProposalView: null,
-						activeViewOverride: null,
-					}));
+					updateScopedPanel(applyCommittedProposalSettlement);
 					dismissStream();
 				} catch (error) {
 					const reason =
@@ -332,19 +325,10 @@ export function SwitchboardRequestBarPanel({
 	);
 
 	const handleDiscardProposal = useCallback((): void => {
-		updateScopedPanel((current) => {
-			const showingProposalOnly =
-				current.activeProposalView === null ||
-				current.activeViewOverride === current.activeProposalView;
-			return {
-				...current,
-				proposalState: reduceProposalState(current.proposalState, { kind: 'discard' }).state,
-				activeProposalView: null,
-				draftBlockedNotice: null,
-				activeViewOverride: showingProposalOnly ? null : current.activeViewOverride,
-			};
-		});
-		if (activeProposalView === null || activeViewOverride === activeProposalView) {
+		const willDismissStream =
+			activeProposalView === null || activeViewOverride === activeProposalView;
+		updateScopedPanel(applyProposalDiscard);
+		if (willDismissStream) {
 			dismissStream();
 		}
 	}, [activeProposalView, activeViewOverride, dismissStream, updateScopedPanel]);
@@ -447,19 +431,28 @@ export function SwitchboardRequestBarPanel({
 	);
 
 	// While streaming, expose ONLY read-only progressive `show` views inline (P1-1 + P2-1).
-	const progressiveInlineShowView: SwitchboardComposedView | null =
-		stream.phase === 'streaming' &&
-		stream.partialView?.mode === 'show' &&
-		stream.partialView.sections.length > 0
-			? {
-					mode: 'show',
-					title: stream.partialView.title,
-					subtitle: stream.partialView.subtitle,
-					sections: [...stream.partialView.sections],
-				}
-			: null;
+	const progressiveInlineShowView = useMemo<SwitchboardComposedView | null>(
+		() =>
+			stream.phase === 'streaming' &&
+			stream.partialView?.mode === 'show' &&
+			stream.partialView.sections.length > 0
+				? {
+						mode: 'show',
+						title: stream.partialView.title,
+						subtitle: stream.partialView.subtitle,
+						sections: [...stream.partialView.sections],
+					}
+				: null,
+		[stream.partialView, stream.phase],
+	);
 
-	const rawDisplayedView = progressiveInlineShowView ?? activeViewOverride ?? stream.view;
+	// Completed proposals mount ONLY when admitted by the reducer into `activeViewOverride`/`activeProposalView` (R2 P1-2).
+	const admissibleStreamFallback =
+		stream.view !== null && stream.view.mode !== 'propose' && stream.view.mode !== 'detail-drawer'
+			? stream.view
+			: null;
+	const rawDisplayedView =
+		progressiveInlineShowView ?? activeViewOverride ?? admissibleStreamFallback;
 	const inlineDisplayedView = rawDisplayedView?.mode === 'detail-drawer' ? null : rawDisplayedView;
 	const displayedProposalBadge = proposalBadgeFor(
 		inlineDisplayedView === null ? null : extractProposalFromView(inlineDisplayedView),
@@ -473,32 +466,19 @@ export function SwitchboardRequestBarPanel({
 			...sharedCallbacks,
 			proposalBadge: displayedProposalBadge,
 			onClear: (): void => {
-				const hasSeparateShowView =
-					activeProposalView !== null && activeViewOverride !== activeProposalView;
-				updateScopedPanel((current) =>
-					hasSeparateShowView
-						? {
-								...clearStreamOwnedDrawer(current),
-								activeViewOverride: current.activeProposalView,
-								draftBlockedNotice: null,
-							}
-						: {
-								...clearStreamOwnedDrawer(current),
-								proposalState: reduceProposalState(current.proposalState, { kind: 'discard' })
-									.state,
-								activeProposalView: null,
-								activeViewOverride: null,
-								draftBlockedNotice: null,
-							},
-				);
+				const closingNonDraftSurface =
+					activeProposalView !== null &&
+					(progressiveInlineShowView !== null || inlineDisplayedView !== activeProposalView);
+				updateScopedPanel((current) => applyInlineClear(current, closingNonDraftSurface));
 				dismissStream();
 			},
 		}),
 		[
 			activeProposalView,
-			activeViewOverride,
 			dismissStream,
 			displayedProposalBadge,
+			inlineDisplayedView,
+			progressiveInlineShowView,
 			sharedCallbacks,
 			updateScopedPanel,
 		],

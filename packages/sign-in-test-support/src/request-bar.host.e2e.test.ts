@@ -349,8 +349,19 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 					const active = document.activeElement;
 					return active !== null && active.getAttribute('aria-label') === 'Request Bar';
 				});
-				// Release late upstream frames -> drawer MUST NOT reopen.
+				// Release late upstream frames and await causal boundary (server observes client abort
+				// or flushes late write) plus two animation frames in Chromium before asserting no-reopen (R2 P2-1).
 				upstream.releaseNextGate();
+				const closeOutcome = await upstream.waitForGatedCloseSettlement();
+				expect(['client-closed', 'late-written']).toContain(closeOutcome);
+				await desktopProof.page.evaluate(
+					() =>
+						new Promise<void>((resolve) => {
+							requestAnimationFrame(() => {
+								requestAnimationFrame(() => resolve());
+							});
+						}),
+				);
 				expect(await desktopProof.page.locator('[data-sb-view="detail-drawer"]').count()).toBe(0);
 				expect(await desktopProof.page.getByText('Late arrival').count()).toBe(0);
 

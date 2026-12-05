@@ -130,6 +130,7 @@ export function applyCompletedStreamView(
 	if (reduced.blockedByActiveProposal) {
 		return {
 			...current,
+			activeViewOverride: current.activeProposalView,
 			draftBlockedNotice:
 				reduced.blockedReason ??
 				'Finish or discard the active draft before opening another proposal.',
@@ -156,6 +157,58 @@ export function clearStreamOwnedDrawer(current: ScopedPanelState): ScopedPanelSt
 		return { ...current, activeDetailDrawer: { kind: 'none' } };
 	}
 	return current;
+}
+
+/**
+ * Settles a committed workspace/passkey proposal and clears any stream-owned drawer in one
+ * atomic transition (R2 P1-1).
+ */
+export function applyCommittedProposalSettlement(current: ScopedPanelState): ScopedPanelState {
+	return {
+		...clearStreamOwnedDrawer(current),
+		proposalState: reduceProposalState(current.proposalState, { kind: 'settled' }).state,
+		activeProposalView: null,
+		activeViewOverride: null,
+		draftBlockedNotice: null,
+	};
+}
+
+/**
+ * Handles inline Close based on the actual displayed surface (R2 P1-1): closing a progressive
+ * or read-only inline view clears only the stream surface and preserves any active draft.
+ */
+export function applyInlineClear(
+	current: ScopedPanelState,
+	closingNonDraftSurface: boolean,
+): ScopedPanelState {
+	if (closingNonDraftSurface) {
+		return {
+			...clearStreamOwnedDrawer(current),
+			activeViewOverride: current.activeProposalView,
+			draftBlockedNotice: null,
+		};
+	}
+	return {
+		...clearStreamOwnedDrawer(current),
+		proposalState: reduceProposalState(current.proposalState, { kind: 'discard' }).state,
+		activeProposalView: null,
+		activeViewOverride: null,
+		draftBlockedNotice: null,
+	};
+}
+
+export function applyProposalDiscard(current: ScopedPanelState): ScopedPanelState {
+	const showingProposalOnly =
+		current.activeProposalView === null ||
+		current.activeViewOverride === current.activeProposalView;
+	const base = showingProposalOnly ? clearStreamOwnedDrawer(current) : current;
+	return {
+		...base,
+		proposalState: reduceProposalState(current.proposalState, { kind: 'discard' }).state,
+		activeProposalView: null,
+		draftBlockedNotice: null,
+		activeViewOverride: showingProposalOnly ? null : current.activeViewOverride,
+	};
 }
 
 export function applyDrawerEscalation(

@@ -93,10 +93,14 @@ function parseOpenAiPayloadJson(rawJson: string): ParsedSseEvent {
 		return makeTransportFailure('upstream-http-error', formatUpstreamError(result.data.error));
 	}
 	const choice = result.data.choices?.[0];
-	const finishReason =
-		typeof choice?.finish_reason === 'string' && choice.finish_reason.length > 0
-			? choice.finish_reason
-			: null;
+	const rawFinishReason = choice?.finish_reason;
+	if (typeof rawFinishReason === 'string' && rawFinishReason.trim().length === 0) {
+		return makeTransportFailure(
+			'upstream-incomplete',
+			'Upstream LLM terminated with an empty finish_reason.',
+		);
+	}
+	const finishReason = typeof rawFinishReason === 'string' ? rawFinishReason : null;
 	if (finishReason !== null && finishReason !== 'stop') {
 		return makeTransportFailure(
 			'upstream-incomplete',
@@ -123,7 +127,7 @@ async function readBoundedResponseText(
 		return { ok: true, text: '' };
 	}
 	const reader = body.getReader();
-	const decoder = new TextDecoder();
+	const decoder = new TextDecoder('utf-8', { fatal: true });
 	let totalBytes = 0;
 	let text = '';
 
@@ -132,7 +136,15 @@ async function readBoundedResponseText(
 	> => {
 		const chunk = await reader.read();
 		if (chunk.done) {
-			text += decoder.decode();
+			try {
+				text += decoder.decode();
+			} catch {
+				reader.releaseLock();
+				return makeTransportFailure(
+					'invalid-json',
+					'Upstream JSON response contained invalid UTF-8 bytes.',
+				);
+			}
 			reader.releaseLock();
 			return { ok: true, text };
 		}
@@ -144,7 +156,15 @@ async function readBoundedResponseText(
 				`Upstream response exceeded ${String(maxBytes)} byte budget.`,
 			);
 		}
-		text += decoder.decode(chunk.value, { stream: true });
+		try {
+			text += decoder.decode(chunk.value, { stream: true });
+		} catch {
+			await reader.cancel().catch(() => {});
+			return makeTransportFailure(
+				'invalid-json',
+				'Upstream JSON response contained invalid UTF-8 bytes.',
+			);
+		}
 		return await readNext();
 	};
 
@@ -205,7 +225,7 @@ export function createContentDeltaSource(
 	}
 
 	const reader = body.getReader();
-	const decoder = new TextDecoder();
+	const decoder = new TextDecoder('utf-8', { fatal: true });
 	let sseBuffer = '';
 	let totalBytes = 0;
 	let readerClosed = false;
@@ -254,10 +274,25 @@ export function createContentDeltaSource(
 			if ('ok' in parsed) {
 				return parsed;
 			}
+			if (sawStopFinishReason) {
+				if (parsed.content.length > 0) {
+					return makeTransportFailure(
+						'upstream-incomplete',
+						'Upstream LLM emitted content after terminal finish_reason "stop".',
+					);
+				}
+				if (parsed.finishReason !== null) {
+					return makeTransportFailure(
+						'upstream-incomplete',
+						'Upstream LLM emitted conflicting finish_reason after terminal "stop".',
+					);
+				}
+				continue;
+			}
+			deltaText += parsed.content;
 			if (parsed.finishReason === 'stop') {
 				sawStopFinishReason = true;
 			}
-			deltaText += parsed.content;
 		}
 		return { deltaText };
 	};
@@ -276,7 +311,15 @@ export function createContentDeltaSource(
 		if (chunk.done) {
 			readerClosed = true;
 			reader.releaseLock();
-			const remaining = decoder.decode();
+			let remaining: string;
+			try {
+				remaining = decoder.decode();
+			} catch {
+				return makeTransportFailure(
+					'invalid-json',
+					'Upstream SSE stream ended with invalid UTF-8 bytes.',
+				);
+			}
 			sseBuffer += remaining;
 			const finalLines = sseBuffer.length > 0 ? sseBuffer.split(/\r?\n/u) : [];
 			sseBuffer = '';
@@ -307,7 +350,15 @@ export function createContentDeltaSource(
 			);
 		}
 
-		sseBuffer += decoder.decode(chunk.value, { stream: true });
+		try {
+			sseBuffer += decoder.decode(chunk.value, { stream: true });
+		} catch {
+			await cancelReader();
+			return makeTransportFailure(
+				'invalid-json',
+				'Upstream SSE stream contained invalid UTF-8 bytes.',
+			);
+		}
 		const lines = sseBuffer.split(/\r?\n/u);
 		sseBuffer = lines.pop() ?? '';
 		if (utf8Encoder.encode(sseBuffer).byteLength > maxSseLineBytes) {
