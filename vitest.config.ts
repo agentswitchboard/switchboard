@@ -185,10 +185,16 @@ export default defineConfig({
 						repoPath(
 							'packages/sign-in-test-support/src/test-fixtures/e2e-host-proof-bundles-global-setup.ts',
 						),
+						repoPath(
+							'packages/sign-in-test-support/src/test-fixtures/e2e-host-d1-template-global-setup.ts',
+						),
 					],
 					setupFiles: [
 						repoPath(
 							'packages/sign-in-test-support/src/test-fixtures/e2e-host-proof-bundles-setup-file.ts',
+						),
+						repoPath(
+							'packages/sign-in-test-support/src/test-fixtures/e2e-host-d1-template-setup-file.ts',
 						),
 					],
 					testTimeout: 900_000,

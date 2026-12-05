@@ -90,7 +90,18 @@ jobs:
         background: true
         run: pnpm --filter ./packages/sign-in-test-support exec playwright install --with-deps --only-shell chromium
 
+      - name: Restore workspace build
+        id: restore-build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            packages/*/dist
+            packages/oauth-approval-ui/__generated__
+            packages/sign-in-core/__generated__
+          key: ${{ runner.os }}-node24.7.0-workspace-build-${{ hashFiles('package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', 'tsconfig*.json', 'packages/**', '!packages/**/node_modules/**') }}
+
       - name: Build workspace
+        if: steps.restore-build.outputs.cache-hit != 'true'
         run: pnpm build
 
       - wait: chromium
