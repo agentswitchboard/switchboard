@@ -22,7 +22,14 @@ export {
 } from './device-approval-cards';
 export {
 	approvalOfferSchema,
+	approvalProvenanceSchema,
 	approvalRequestRecordSchema,
+	multiChoiceAnswerSeparator,
+	multiChoiceSelectionBounds,
+	readMultiChoiceAnswer,
+	unattributedApprovalProvenanceSchema,
+	type ApprovalProvenance,
+	type UnattributedApprovalProvenance,
 	approvalRequestStatusSchema,
 	callOfferSchema,
 	formatOptionLifetime,
@@ -65,7 +72,10 @@ export {
 	type M2ApprovalsStatusFilter,
 } from './m2-approvals-inbox-view';
 export {
+	isQuestionNumberSpelling,
 	ProviderQuestionCard,
+	readQuestionFieldAnswerState,
 	type ProviderQuestionAnswers,
 	type ProviderQuestionCardProps,
+	type QuestionFieldAnswerState,
 } from './provider-question-card';

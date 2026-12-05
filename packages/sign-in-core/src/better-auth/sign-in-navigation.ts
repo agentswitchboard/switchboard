@@ -90,6 +90,18 @@ export function signedInNavigationMembership(
 	return account.activeOrganization;
 }
 
+/**
+ * The central origin a signed-in page's CSP may name (C3): only `/approvals`, whose island lists
+ * and decides central's approvals over the person link. `/me`, `/people` and the rest connect only
+ * to sign-in itself.
+ */
+export function signedInNavigationCentralOrigin(
+	page: SignedInNavigationPath,
+	centralWebSocketOrigin: string | undefined,
+): string | undefined {
+	return page === '/approvals' ? centralWebSocketOrigin : undefined;
+}
+
 function redirectToSignInStep(location: string): Response {
 	return new Response(null, { status: 303, headers: { location, 'cache-control': 'no-store' } });
 }
@@ -104,6 +116,8 @@ export async function respondToSignedInNavigation(props: {
 	readonly machineLoginEnabled?: boolean;
 	readonly routerClientId?: string;
 	readonly openDatabase?: SignInDatabaseFactory;
+	/** Central's person-link origin; named in the CSP of `/approvals` alone. */
+	readonly centralWebSocketOrigin?: string;
 }): Promise<Response> {
 	if (props.headers.has('authorization'))
 		return Response.json(
@@ -151,8 +165,13 @@ export async function respondToSignedInNavigation(props: {
 		});
 	}
 
+	const centralWebSocketOrigin = signedInNavigationCentralOrigin(
+		props.page,
+		props.centralWebSocketOrigin,
+	);
 	return renderSignedInNavigationPage({
 		nonce: mintPageNonce(props.platform.crypto),
+		...(centralWebSocketOrigin === undefined ? {} : { centralWebSocketOrigin }),
 		state: {
 			page: props.page,
 			activeOrganization,

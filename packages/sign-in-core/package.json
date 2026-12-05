@@ -22,6 +22,7 @@
 		"#sign-in-core/pages/islands/passkey-sign-in-turnstile": "./src/pages/islands/passkey-sign-in-turnstile.ts",
 		"#sign-in-core/pages/islands/passkey-sign-in-turnstile-queue": "./src/pages/islands/passkey-sign-in-turnstile-queue.ts",
 		"#sign-in-core/pages/islands/organization-admin-calls": "./src/pages/islands/organization-admin-calls.ts",
+		"#sign-in-core/pages/islands/person-approvals-calls": "./src/pages/islands/person-approvals-calls.ts",
 		"#sign-in-core/pages/islands/browser-person-link": "./src/pages/islands/browser-person-link.ts",
 		"#sign-in-core/pages/islands/passkey-step-up": "./src/pages/islands/passkey-step-up.ts",
 		"#sign-in-core/pages/islands/device-approval-workspaces": "./src/pages/islands/device-approval-workspaces.ts"

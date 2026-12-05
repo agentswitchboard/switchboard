@@ -282,15 +282,37 @@ describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 pro
 			),
 		).toEqual([]);
 
+		// Release 1 Live Browser /approvals explicitly owns the live Central person-link approval
+		// schemas, call adapter, and /approvals island; no other sign-in-core module may leak
+		// approval UI or feature flags, and no sign-in-core module may add an /api/approvals relay.
+		const release1ApprovalsModules = new Set([
+			'person-link/person-approval-wire.ts',
+			'pages/islands/person-approvals-calls.ts',
+			'pages/islands/live-approvals-view.tsx',
+		]);
 		const signInSrc = join(repoRoot, 'packages/sign-in-core/src');
 		const files = walkSourceFiles(signInSrc);
 		expect(files.length).toBeGreaterThan(10);
 		for (const file of files) {
 			const contents = readFileSync(file, 'utf8');
-			expect(
-				findForbiddenM2ApprovalsTokens(contents),
-				`${file} must not expose M2 approvals routes, components, or feature flags before approvals/R14`,
-			).toEqual([]);
+			const relativePath = file.slice(signInSrc.length + 1).replaceAll('\\', '/');
+			const hits = findForbiddenM2ApprovalsTokens(contents);
+			if (release1ApprovalsModules.has(relativePath)) {
+				expect(
+					hits.filter(
+						(token) =>
+							token === '/api/approvals' ||
+							token === 'ENABLE_M2_APPROVALS' ||
+							FORBIDDEN_M2_FEATURE_FLAG_PATTERN.test(token),
+					),
+					`${file} must never add an /api/approvals relay or M2 feature flag`,
+				).toEqual([]);
+			} else {
+				expect(
+					hits,
+					`${file} must not expose M2 approvals routes, components, or feature flags outside Release 1 /approvals modules`,
+				).toEqual([]);
+			}
 		}
 	});
 

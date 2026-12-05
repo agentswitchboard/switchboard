@@ -41,9 +41,9 @@ export function sendViaNodeHttp(outboundRequest: Request): Promise<Response> {
 							if (typeof rawValue === 'string') responseHeaders.set(key, rawValue);
 							else if (Array.isArray(rawValue)) responseHeaders.set(key, rawValue.join(', '));
 						}
+						let closed = false;
 						const bodyStream = new ReadableStream<Uint8Array>({
 							start(controller): void {
-								let closed = false;
 								const safeClose = (): void => {
 									if (closed) return;
 									closed = true;
@@ -64,6 +64,7 @@ export function sendViaNodeHttp(outboundRequest: Request): Promise<Response> {
 								res.on('error', safeError);
 							},
 							cancel(): void {
+								closed = true;
 								res.destroy();
 								req.destroy();
 							},

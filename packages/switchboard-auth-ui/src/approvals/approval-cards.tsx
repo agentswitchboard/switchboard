@@ -89,11 +89,14 @@ function formatProviderApprovalStatusLabel(status: ApprovalRequestStatus): strin
 export interface ProviderApprovalCardProps {
 	readonly request: ProviderApprovalRecord;
 	readonly onSelectOption: (requestId: string, optionId: number, effect: OptionEffect) => void;
+	/** True while a decision for this request is in flight: every action is disabled. */
+	readonly busy?: boolean;
 }
 
 export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactElement {
 	const { request } = props;
 	const isTerminal = isTerminalApprovalStatus(request.status);
+	const isLocked = isTerminal || props.busy === true;
 	const statusVariant = formatApprovalStatusVariant(request.status);
 	const statusText = formatProviderApprovalStatusLabel(request.status);
 
@@ -110,7 +113,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 	const abortOption = request.offer.options.find((option) => option.effect === 'abort');
 
 	const handleSelect = (optionId: number, effect: OptionEffect): void => {
-		if (isTerminal) return;
+		if (isLocked) return;
 		props.onSelectOption(request.requestId, optionId, effect);
 	};
 
@@ -192,7 +195,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								size="sm"
 								variant="ghost-destructive"
 								aria-keyshortcuts={String(abortOption.id)}
-								disabled={isTerminal}
+								disabled={isLocked}
 								onClick={(): void => {
 									handleSelect(abortOption.id, abortOption.effect);
 								}}
@@ -214,7 +217,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								size="sm"
 								variant="destructive"
 								aria-keyshortcuts={String(declineOption.id)}
-								disabled={isTerminal}
+								disabled={isLocked}
 								onClick={(): void => {
 									handleSelect(declineOption.id, declineOption.effect);
 								}}
@@ -234,7 +237,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								size="sm"
 								variant="secondary"
 								aria-keyshortcuts={String(timedAllow.id)}
-								disabled={isTerminal}
+								disabled={isLocked}
 								onClick={(): void => {
 									handleSelect(timedAllow.id, timedAllow.effect);
 								}}
@@ -254,7 +257,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								<button
 									type="button"
 									aria-keyshortcuts={String(primaryAllow.id)}
-									disabled={isTerminal}
+									disabled={isLocked}
 									onClick={(): void => {
 										handleSelect(primaryAllow.id, primaryAllow.effect);
 									}}
@@ -268,7 +271,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 									<DropdownMenu>
 										<DropdownMenuTrigger
 											variant="positive-split"
-											disabled={isTerminal}
+											disabled={isLocked}
 											aria-label="More allow scopes"
 										>
 											<ChevronDownIcon className="size-3.5" aria-hidden="true" />
@@ -307,6 +310,13 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 export interface UnprovenCallCardProps {
 	readonly request: UnprovenCallRecord;
 	readonly onDecide: (requestId: string, decision: UnprovenCallDecision) => void;
+	/**
+	 * Offers Abort beside Allow and Decline (default `true`). Central's unproven calls offer only
+	 * Allow and Decline, so its live inbox passes `false`.
+	 */
+	readonly allowAbort?: boolean;
+	/** True while a decision for this request is in flight: every action is disabled. */
+	readonly busy?: boolean;
 }
 
 function formatUnprovenCallStatusLabel(request: UnprovenCallRecord): string {
@@ -316,6 +326,8 @@ function formatUnprovenCallStatusLabel(request: UnprovenCallRecord): string {
 		case 'decided':
 			if (request.decision === 'abort') return 'Aborted';
 			if (request.decision === 'decline') return 'Declined';
+			// Someone else decided and the reader is not told which way.
+			if (request.decision === undefined) return 'Decided';
 			return 'Allowed';
 		case 'denied':
 			return 'Denied';
@@ -338,10 +350,11 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 	const { request } = props;
 	const op = request.offer.operation;
 	const isTerminal = isTerminalApprovalStatus(request.status);
+	const isLocked = isTerminal || props.busy === true;
 	const statusVariant = formatApprovalStatusVariant(request.status);
 
 	const handleDecide = (decision: UnprovenCallDecision): void => {
-		if (isTerminal) return;
+		if (isLocked) return;
 		props.onDecide(request.requestId, decision);
 	};
 
@@ -411,23 +424,25 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<span className="text-xs text-faint-foreground">This request only</span>
 					<div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-						<Button
-							type="button"
-							size="sm"
-							variant="ghost-destructive"
-							disabled={isTerminal}
-							onClick={(): void => {
-								handleDecide('abort');
-							}}
-						>
-							<OctagonXIcon className="size-3.5" aria-hidden="true" />
-							<span>Abort</span>
-						</Button>
+						{props.allowAbort === false ? null : (
+							<Button
+								type="button"
+								size="sm"
+								variant="ghost-destructive"
+								disabled={isLocked}
+								onClick={(): void => {
+									handleDecide('abort');
+								}}
+							>
+								<OctagonXIcon className="size-3.5" aria-hidden="true" />
+								<span>Abort</span>
+							</Button>
+						)}
 						<Button
 							type="button"
 							size="sm"
 							variant="destructive"
-							disabled={isTerminal}
+							disabled={isLocked}
 							onClick={(): void => {
 								handleDecide('decline');
 							}}
@@ -439,7 +454,7 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 							type="button"
 							size="sm"
 							variant="positive"
-							disabled={isTerminal}
+							disabled={isLocked}
 							onClick={(): void => {
 								handleDecide('allow');
 							}}

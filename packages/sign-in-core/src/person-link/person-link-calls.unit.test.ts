@@ -1,10 +1,14 @@
-import { expect, it } from 'vitest';
+import { readFile } from 'node:fs/promises';
+
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import {
 	callPersonLink,
 	decodePersonLinkReply,
 	encodePersonLinkCall,
 	personLinkReconnectCloseCode,
+	type PersonLinkCallName,
 	type PersonLinkSocket,
 	type PersonLinkSocketEvent,
 } from '#sign-in-core/person-link/person-link-calls';
@@ -164,6 +168,327 @@ it('refuses to encode a body central would reject', () => {
 			correlationId,
 			organizationId,
 			body: { operationId, after: null, limit: 101 },
+		}),
+	).toThrow();
+});
+
+/** Central's own reply vectors, each the exact JSON text its serializer writes. */
+const approvalVectorsSchema = z.strictObject({
+	ApprovalListReply: z.array(z.string()).length(3),
+	ApprovalReadReply: z.array(z.string()).length(4),
+	ApprovalDecideReply: z.array(z.string()).length(8),
+});
+type ApprovalVectorFamily = keyof z.infer<typeof approvalVectorsSchema>;
+type ApprovalCallName = Extract<
+	PersonLinkCallName,
+	'listPersonApprovals' | 'readPersonApproval' | 'decidePersonApproval'
+>;
+
+async function approvalVectors(): Promise<z.infer<typeof approvalVectorsSchema>> {
+	const file = new URL(
+		'../../contract-fixtures/central-approval-person/approval-person-reply-vectors.json',
+		import.meta.url,
+	);
+	return approvalVectorsSchema.parse(JSON.parse(await readFile(file, 'utf8')));
+}
+
+function decodeApprovalAnswer(
+	call: ApprovalCallName,
+	body: unknown,
+): ReturnType<typeof decodePersonLinkReply> {
+	return decodePersonLinkReply({ call, correlationId, organizationId, text: reply(call, body) });
+}
+
+const requestId = '019a3dce-2000-7000-8000-000000000002';
+const personId = '019a3dce-2000-7000-8000-000000000005';
+const approvalWindow = { raisedAt: '2026-11-23T12:00:00Z', deadline: '2026-11-23T13:00:00.007Z' };
+
+/** A provider approval this person decided, with every option lifetime central names. */
+const providerApprovalView = {
+	kind: 'providerApproval',
+	requestId,
+	offer: {
+		title: 'Run the migration',
+		description: null,
+		subject: 'pnpm db:migrate',
+		options: [
+			{ id: 1, label: 'Allow once', effect: 'allow', lasts: { kind: 'thisRequest' } },
+			{
+				id: 2,
+				label: 'Allow this turn',
+				effect: 'allow',
+				lasts: { kind: 'thisTurn', kept: 'nowhere' },
+			},
+			{
+				id: 3,
+				label: 'Allow this session',
+				effect: 'allow',
+				lasts: { kind: 'thisSession', kept: 'agentMemory' },
+			},
+			{
+				id: 4,
+				label: 'Always allow',
+				effect: 'allow',
+				lasts: { kind: 'keptUntilChanged', kept: 'agentSettingsFile' },
+			},
+			{ id: 5, label: 'Decline', effect: 'decline', lasts: { kind: 'notVerified' } },
+			{ id: 6, label: 'Stop', effect: 'abort', lasts: { kind: 'thisRequest' } },
+		],
+	},
+	state: {
+		kind: 'ended',
+		ending: { kind: 'giver', decision: { by: { kind: 'person', personId }, answer: 2 } },
+		endedAt: '2026-11-23T12:15:00.007Z',
+		delivery: { kind: 'receivedByHolder' },
+	},
+	window: approvalWindow,
+};
+
+/** A waiting provider question with each of central's five field kinds. */
+const providerQuestionView = {
+	kind: 'providerQuestion',
+	requestId,
+	offer: {
+		prompt: 'Configure the release',
+		fields: [
+			{ kind: 'text', fieldId: 1, label: 'Notes', description: null, required: false },
+			{ kind: 'number', fieldId: 2, label: 'Replicas', description: 'How many', required: true },
+			{ kind: 'boolean', fieldId: 3, label: 'Dry run', description: null, required: true },
+			{
+				kind: 'singleChoice',
+				fieldId: 4,
+				label: 'Region',
+				description: null,
+				required: true,
+				options: [
+					{ optionId: 1, label: 'East' },
+					{ optionId: 2, label: 'West' },
+				],
+			},
+			{
+				kind: 'multiChoice',
+				fieldId: 5,
+				label: 'Targets',
+				description: null,
+				required: false,
+				selection: {
+					options: [
+						{ optionId: 1, label: 'Web' },
+						{ optionId: 2, label: 'Worker' },
+						{ optionId: 3, label: 'Cron' },
+					],
+					min: 1,
+					max: null,
+				},
+			},
+		],
+	},
+	state: { kind: 'waiting', status: 'passedOn' },
+	window: approvalWindow,
+};
+
+describe("central's person approval reply vectors", () => {
+	it.each<{ readonly family: ApprovalVectorFamily; readonly call: ApprovalCallName }>([
+		{ family: 'ApprovalListReply', call: 'listPersonApprovals' },
+		{ family: 'ApprovalReadReply', call: 'readPersonApproval' },
+		{ family: 'ApprovalDecideReply', call: 'decidePersonApproval' },
+	])(
+		'decodes every $family vector as the $call answer, field for field',
+		async ({ family, call }) => {
+			// Arrange
+			const vectors = (await approvalVectors())[family];
+
+			// Act
+			const decoded = vectors.map((text) => decodeApprovalAnswer(call, JSON.parse(text)));
+
+			// Assert: nothing is dropped, renamed or defaulted on the way in.
+			expect(decoded).toStrictEqual(
+				vectors.map((text): unknown => ({ kind: 'answered', answer: JSON.parse(text) })),
+			);
+		},
+	);
+
+	it('pins all fifteen vectors, both timestamp spellings and every decide reply kind', async () => {
+		// Act
+		const vectors = await approvalVectors();
+		const decideKinds = vectors.ApprovalDecideReply.map(
+			(text) => z.object({ kind: z.string() }).parse(JSON.parse(text)).kind,
+		);
+
+		// Assert
+		expect(
+			vectors.ApprovalListReply.length +
+				vectors.ApprovalReadReply.length +
+				vectors.ApprovalDecideReply.length,
+		).toBe(15);
+		expect(vectors.ApprovalListReply.some((text) => text.includes('T13:00:00Z'))).toBe(true);
+		expect(vectors.ApprovalListReply.some((text) => text.includes('T13:00:00.007Z'))).toBe(true);
+		expect(new Set(decideKinds)).toStrictEqual(
+			new Set([
+				'savedDecision',
+				'alreadyDecided',
+				'tooLate',
+				'invalid',
+				'notVisible',
+				'operationConflict',
+			]),
+		);
+	});
+});
+
+it('decodes a decided provider approval and a waiting five-field provider question view', () => {
+	// Act
+	const approval = decodeApprovalAnswer('readPersonApproval', {
+		kind: 'request',
+		view: providerApprovalView,
+	});
+	const question = decodeApprovalAnswer('readPersonApproval', {
+		kind: 'request',
+		view: providerQuestionView,
+	});
+
+	// Assert
+	expect(approval).toStrictEqual({
+		kind: 'answered',
+		answer: { kind: 'request', view: providerApprovalView },
+	});
+	expect(question).toStrictEqual({
+		kind: 'answered',
+		answer: { kind: 'request', view: providerQuestionView },
+	});
+});
+
+it.each<{ readonly name: string; readonly call: ApprovalCallName; readonly body: unknown }>([
+	{
+		name: 'an unknown field on a list page',
+		call: 'listPersonApprovals',
+		body: { kind: 'page', items: [], next: null, total: 0 },
+	},
+	{
+		name: 'a list page without its required null cursor',
+		call: 'listPersonApprovals',
+		body: { kind: 'page', items: [] },
+	},
+	{
+		name: 'a summary timestamp without an offset',
+		call: 'listPersonApprovals',
+		body: {
+			kind: 'page',
+			next: null,
+			items: [
+				{
+					requestId,
+					kind: 'unprovenCall',
+					state: { kind: 'waiting' },
+					raisedAt: '2026-11-23T12:00:00',
+					deadline: '2026-11-23T13:00:00Z',
+				},
+			],
+		},
+	},
+	{
+		name: 'a parked call waiting with a provider status',
+		call: 'readPersonApproval',
+		body: {
+			kind: 'request',
+			view: {
+				kind: 'unprovenCall',
+				requestId,
+				offer: { operation: { kind: 'endSessionForGood', sessionId: personId } },
+				state: { kind: 'waiting', status: 'pending' },
+				window: approvalWindow,
+			},
+		},
+	},
+	{
+		name: 'a provider approval waiting without its status',
+		call: 'readPersonApproval',
+		body: { kind: 'request', view: { ...providerApprovalView, state: { kind: 'waiting' } } },
+	},
+	{
+		name: 'an unknown field on a question field',
+		call: 'readPersonApproval',
+		body: {
+			kind: 'request',
+			view: {
+				...providerQuestionView,
+				offer: {
+					prompt: 'Configure',
+					fields: [
+						{
+							kind: 'text',
+							fieldId: 1,
+							label: 'Notes',
+							description: null,
+							required: false,
+							placeholder: 'Anything else',
+						},
+					],
+				},
+			},
+		},
+	},
+	{
+		name: 'an unknown field on notVisible',
+		call: 'readPersonApproval',
+		body: { kind: 'notVisible', reason: 'hidden' },
+	},
+	{
+		name: 'an unknown field on tooLate',
+		call: 'decidePersonApproval',
+		body: { kind: 'tooLate', at: approvalWindow.deadline },
+	},
+	{
+		name: 'an invalid reason central does not name',
+		call: 'decidePersonApproval',
+		body: { kind: 'invalid', reason: { kind: 'invalidAnswer', reason: { kind: 'tooLong' } } },
+	},
+	{
+		name: 'an abort decision on an unproven call',
+		call: 'decidePersonApproval',
+		body: {
+			kind: 'savedDecision',
+			decision: {
+				by: { kind: 'person', personId },
+				answer: { kind: 'unprovenCall', decision: 'abort' },
+			},
+		},
+	},
+])('refuses $name as a protocol violation', ({ call, body }) => {
+	// Act and Assert
+	expect(decodeApprovalAnswer(call, body)).toStrictEqual({
+		kind: 'protocol-violation',
+		detail: 'answer shape',
+	});
+});
+
+it('encodes a one-tap decision exactly and refuses an option outside 1 to 16', () => {
+	// Act
+	const frame = encodePersonLinkCall({
+		call: 'decidePersonApproval',
+		correlationId,
+		organizationId,
+		body: { requestId, operationId, answer: { kind: 'approval', optionId: 2 } },
+	});
+
+	// Assert
+	expect(JSON.parse(frame)).toStrictEqual({
+		kind: 'callCentral',
+		correlationId,
+		request: {
+			call: 'decidePersonApproval',
+			envelope: {
+				target: organizationId,
+				body: { requestId, operationId, answer: { kind: 'approval', optionId: 2 } },
+			},
+		},
+	});
+	expect(() =>
+		encodePersonLinkCall({
+			call: 'decidePersonApproval',
+			correlationId,
+			organizationId,
+			body: { requestId, operationId, answer: { kind: 'approval', optionId: 17 } },
 		}),
 	).toThrow();
 });
