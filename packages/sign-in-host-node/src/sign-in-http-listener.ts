@@ -41,6 +41,11 @@ interface ReceiveRequestProps {
 	readonly issuer: string;
 	readonly listenHost: string;
 	readonly clientAddress: TrustedClientAddress;
+	/**
+	 * Aborts when the client disconnects before the response finished; the handler sees it as
+	 * `request.signal`.
+	 */
+	readonly signal: AbortSignal;
 }
 
 /**
@@ -87,7 +92,11 @@ async function receiveRequest(props: ReceiveRequestProps): Promise<ReceivedReque
 		props.request.resume();
 		return {
 			kind: 'received',
-			request: new Request(head.url, { method: head.method, headers: head.headers }),
+			request: new Request(head.url, {
+				method: head.method,
+				headers: head.headers,
+				signal: props.signal,
+			}),
 		};
 	}
 	const mintPath = matchPersonLinkTokenPath(head.url.pathname);
@@ -110,6 +119,7 @@ async function receiveRequest(props: ReceiveRequestProps): Promise<ReceivedReque
 			method: head.method,
 			headers: head.headers,
 			body: body.bytes,
+			signal: props.signal,
 		}),
 	};
 }
@@ -328,7 +338,20 @@ function tailscaleServeOrigin(
 	return `${proto}://${host}`;
 }
 
-async function sendResponse(response: Response, outgoing: ServerResponse): Promise<void> {
+/**
+ * Writes the handler's answer. A client that disconnected before the head is never written to:
+ * the body is cancelled so its producer stops. One that disconnects mid-body cancels the body at
+ * once, even while a read is pending, and the response is left unended on the closed socket.
+ */
+async function sendResponse(
+	response: Response,
+	outgoing: ServerResponse,
+	signal: AbortSignal,
+): Promise<void> {
+	if (signal.aborted || outgoing.destroyed) {
+		void response.body?.cancel().catch((): undefined => undefined);
+		return;
+	}
 	const headers = Object.fromEntries(response.headers);
 	const cookies = response.headers.getSetCookie();
 	delete headers['set-cookie'];
@@ -336,15 +359,69 @@ async function sendResponse(response: Response, outgoing: ServerResponse): Promi
 		...headers,
 		...(cookies.length === 0 ? {} : { 'set-cookie': cookies }),
 	});
-	if (response.body !== null)
-		for await (const chunk of response.body) {
-			if (!outgoing.write(chunk))
-				await new Promise<void>((resolveDrain, rejectDrain) => {
-					outgoing.once('drain', resolveDrain);
-					outgoing.once('error', rejectDrain);
-				});
+	if (response.body !== null) await writeResponseBody(response.body, outgoing, signal);
+	if (!signal.aborted && !outgoing.destroyed && !outgoing.writableEnded) outgoing.end();
+}
+
+/** Streams the body with backpressure, stopping and cancelling it as soon as the client is gone. */
+async function writeResponseBody(
+	body: NonNullable<Response['body']>,
+	outgoing: ServerResponse,
+	signal: AbortSignal,
+): Promise<void> {
+	const reader = body.getReader();
+	let bodyEnded = false;
+	// Settles a pending read at once on disconnect and runs the producer's cancel().
+	const cancelOnAbort = (): void => {
+		void reader.cancel().catch((): undefined => undefined);
+	};
+	signal.addEventListener('abort', cancelOnAbort, { once: true });
+	try {
+		while (!signal.aborted && !outgoing.destroyed) {
+			const chunk = await reader.read();
+			if (chunk.done) {
+				bodyEnded = true;
+				break;
+			}
+			if (signal.aborted || outgoing.destroyed) break;
+			if (!outgoing.write(chunk.value) && !signal.aborted && !outgoing.destroyed)
+				await waitUntilWritableOrClosed(outgoing);
 		}
-	outgoing.end();
+	} finally {
+		signal.removeEventListener('abort', cancelOnAbort);
+		if (!bodyEnded && (signal.aborted || outgoing.destroyed))
+			void reader.cancel().catch((): undefined => undefined);
+		reader.releaseLock();
+	}
+}
+
+/**
+ * Waits out backpressure: resolves on `drain` or on `close` (the write loop then sees the closed
+ * response and stops), rejects on `error`. Every listener it adds is removed when it settles.
+ */
+function waitUntilWritableOrClosed(outgoing: ServerResponse): Promise<void> {
+	return new Promise<void>((resolveWritable, rejectWritable): void => {
+		function stopWaiting(): void {
+			outgoing.off('drain', onDrain);
+			outgoing.off('error', onError);
+			outgoing.off('close', onClose);
+		}
+		function onDrain(): void {
+			stopWaiting();
+			resolveWritable();
+		}
+		function onError(error: Error): void {
+			stopWaiting();
+			rejectWritable(error);
+		}
+		function onClose(): void {
+			stopWaiting();
+			resolveWritable();
+		}
+		outgoing.once('drain', onDrain);
+		outgoing.once('error', onError);
+		outgoing.once('close', onClose);
+	});
 }
 
 export async function startNodeSignInListener(props: {
@@ -362,6 +439,13 @@ export async function startNodeSignInListener(props: {
 	const server = createServer(
 		{ shouldUpgradeCallback: (): boolean => false },
 		(request, outgoing): void => {
+			// The response closing before it finished means the client is gone: abort the handler's
+			// `request.signal` and stop any body still streaming to it.
+			const requestAbort = new AbortController();
+			const abortOnClientClose = (): void => {
+				if (!outgoing.writableFinished) requestAbort.abort();
+			};
+			outgoing.once('close', abortOnClientClose);
 			void (async (): Promise<void> => {
 				try {
 					const incoming = await receiveRequest({
@@ -369,6 +453,7 @@ export async function startNodeSignInListener(props: {
 						issuer: props.issuer,
 						listenHost: props.hostname,
 						clientAddress: props.clientAddress,
+						signal: requestAbort.signal,
 					});
 					if (incoming.kind === 'refused') {
 						refuseUnreadRequest({ request, outgoing, refusal: incoming.refusal });
@@ -379,15 +464,23 @@ export async function startNodeSignInListener(props: {
 						incoming.kind === 'invalid'
 							? Response.json({ error: 'invalid-request' }, { status: 400 })
 							: await props.handle(incoming.request);
-					await sendResponse(response, outgoing);
+					await sendResponse(response, outgoing, requestAbort.signal);
 					props.logging.log({ kind: 'request-completed', status: response.status });
 				} catch {
+					// A failure caused by the client leaving (a body cut short, a handler that stopped on
+					// `request.signal`) is not a transport fault, and there is no one left to answer.
+					if (requestAbort.signal.aborted || outgoing.destroyed) {
+						outgoing.destroy();
+						return;
+					}
 					props.logging.log({ kind: 'request-failed', reason: 'transport-error' });
 					if (outgoing.headersSent) outgoing.destroy();
 					else
 						outgoing
 							.writeHead(503, { ...privateResponseHeaders, 'content-type': 'application/json' })
 							.end('{"error":"sign-in-unavailable"}');
+				} finally {
+					outgoing.off('close', abortOnClientClose);
 				}
 			})();
 		},

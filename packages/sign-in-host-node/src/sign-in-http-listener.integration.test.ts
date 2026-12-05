@@ -4,6 +4,7 @@ import { connect } from 'node:net';
 import { describe, expect, it, vi, afterAll } from 'vitest';
 
 import { startNodeSignInListener } from '#sign-in-host-node/sign-in-http-listener';
+import type { NodeSignInLogEvent, NodeSignInLogging } from '#sign-in-host-node/sign-in-logging';
 import type { TrustedClientAddress } from '#sign-in-host-node/trusted-client-address';
 
 vi.useFakeTimers({ toFake: ['Date'] });
@@ -337,6 +338,150 @@ describe('Node sign-in HTTP transport bounds every body before the handler', () 
 			]);
 		} finally {
 			await listener.close();
+		}
+	});
+});
+
+/** Records every listener event and settles once the request is logged as completed or failed. */
+function recordingLogging(): {
+	readonly logging: NodeSignInLogging;
+	readonly events: readonly NodeSignInLogEvent[];
+	readonly requestSettled: Promise<NodeSignInLogEvent>;
+} {
+	const events: NodeSignInLogEvent[] = [];
+	const requestSettled = Promise.withResolvers<NodeSignInLogEvent>();
+	return {
+		events,
+		requestSettled: requestSettled.promise,
+		logging: {
+			log: (event): void => {
+				events.push(event);
+				if (event.kind === 'request-completed' || event.kind === 'request-failed')
+					requestSettled.resolve(event);
+			},
+			close: async (): Promise<void> => {},
+		},
+	};
+}
+
+const streamingRequestHead = 'GET /api/ui/compose HTTP/1.1\r\nHost: sign-in.invalid\r\n\r\n';
+
+describe('Node sign-in HTTP transport propagates a client disconnect to the handler', () => {
+	it('cancels the open response stream and aborts request.signal when the client disconnects mid-stream', async () => {
+		// Arrange: a 200 stream that sends one chunk and then stays open until cancelled.
+		const upstreamCancelled = Promise.withResolvers<void>();
+		const requestAborted = Promise.withResolvers<void>();
+		let upstreamCancelledBeforeDisconnect = false;
+		let upstreamOpen = true;
+		const recorder = recordingLogging();
+		const opened = await startNodeSignInListener({
+			hostname: '127.0.0.1',
+			port: 0,
+			issuer: 'https://sign-in.invalid',
+			clientAddress: { kind: 'socket-peer' },
+			logging: recorder.logging,
+			handle: async (request) => {
+				request.signal.addEventListener('abort', (): void => requestAborted.resolve(), {
+					once: true,
+				});
+				return new Response(
+					new ReadableStream<Uint8Array>({
+						start(controller): void {
+							controller.enqueue(new TextEncoder().encode('chunk-1\n'));
+						},
+						cancel(): void {
+							upstreamOpen = false;
+							upstreamCancelled.resolve();
+						},
+					}),
+					{ status: 200, headers: { 'content-type': 'application/x-ndjson' } },
+				);
+			},
+		});
+		if (opened.kind !== 'started') throw new Error('Listener setup failed');
+		try {
+			// Act: read chunk 1 over real TCP, then drop the connection while the stream is open.
+			const firstReply = await new Promise<string>((resolveReply, rejectReply): void => {
+				const socket = connect(Number(opened.listener.address.port), '127.0.0.1');
+				let received = '';
+				socket.setEncoding('utf8');
+				socket.on('data', (chunk: string): void => {
+					received += chunk;
+					if (!received.includes('chunk-1')) return;
+					upstreamCancelledBeforeDisconnect = !upstreamOpen;
+					socket.destroy();
+					resolveReply(received);
+				});
+				socket.once('error', rejectReply);
+				socket.write(streamingRequestHead);
+			});
+			await Promise.all([upstreamCancelled.promise, requestAborted.promise]);
+			const settled = await recorder.requestSettled;
+
+			// Assert: both the producer and the handler's signal saw the disconnect; no 503 or failure.
+			expect(firstReply.startsWith('HTTP/1.1 200 OK\r\n')).toBe(true);
+			expect(firstReply).toContain('chunk-1');
+			expect(upstreamCancelledBeforeDisconnect).toBe(false);
+			expect(settled).toEqual({ kind: 'request-completed', status: 200 });
+			expect(recorder.events).not.toContainEqual({
+				kind: 'request-failed',
+				reason: 'transport-error',
+			});
+			await expect(opened.listener.close()).resolves.toBeUndefined();
+		} finally {
+			await opened.listener.close();
+		}
+	});
+
+	it('aborts request.signal when the client disconnects before the response head', async () => {
+		// Arrange: a handler held at a barrier before it answers.
+		const handlerEntered = Promise.withResolvers<void>();
+		const answerBarrier = Promise.withResolvers<void>();
+		const requestAborted = Promise.withResolvers<void>();
+		const recorder = recordingLogging();
+		const opened = await startNodeSignInListener({
+			hostname: '127.0.0.1',
+			port: 0,
+			issuer: 'https://sign-in.invalid',
+			clientAddress: { kind: 'socket-peer' },
+			logging: recorder.logging,
+			handle: async (request) => {
+				request.signal.addEventListener('abort', (): void => requestAborted.resolve(), {
+					once: true,
+				});
+				handlerEntered.resolve();
+				await answerBarrier.promise;
+				return Response.json({ answered: 'too-late' });
+			},
+		});
+		if (opened.kind !== 'started') throw new Error('Listener setup failed');
+		try {
+			// Act: send the head, wait until the handler holds it, then drop the connection.
+			const socket = connect(Number(opened.listener.address.port), '127.0.0.1');
+			let received = '';
+			socket.setEncoding('utf8');
+			socket.on('data', (chunk: string): void => {
+				received += chunk;
+			});
+			socket.on('error', (): void => undefined);
+			socket.write(streamingRequestHead);
+			await handlerEntered.promise;
+			socket.destroy();
+			await requestAborted.promise;
+			answerBarrier.resolve();
+			const settled = await recorder.requestSettled;
+
+			// Assert: the handler saw the abort, nothing reached the client, and no 503 or failure.
+			expect(received).toBe('');
+			expect(settled).toEqual({ kind: 'request-completed', status: 200 });
+			expect(recorder.events).not.toContainEqual({
+				kind: 'request-failed',
+				reason: 'transport-error',
+			});
+			await expect(opened.listener.close()).resolves.toBeUndefined();
+		} finally {
+			answerBarrier.resolve();
+			await opened.listener.close();
 		}
 	});
 });
