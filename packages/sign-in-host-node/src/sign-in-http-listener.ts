@@ -12,6 +12,10 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import { getIPFromHeader } from '@better-auth/core/utils/ip';
 
+import {
+	createSocketCloseRegistry,
+	watchClientDisconnect,
+} from '#sign-in-host-node/client-disconnect-watch';
 import type { NodeSignInLogging } from '#sign-in-host-node/sign-in-logging';
 import {
 	isLoopbackSocketAddress,
@@ -437,21 +441,19 @@ export async function startNodeSignInListener(props: {
 	// hands a request upgraded only when this callback says so (`_http_server`: `req.upgrade =
 	// method === 'CONNECT' || shouldUpgradeCallback(req)`), so every `Upgrade` request reaches the
 	// shared handler as an ordinary request and gets its HTTP answer, never a 101.
+	const registerSocketClose = createSocketCloseRegistry();
 	const server = createServer(
 		{ shouldUpgradeCallback: (): boolean => false },
 		(request, outgoing): void => {
-			// The response or its socket closing before the response finished means the client is gone:
-			// abort the handler's `request.signal` and stop any body still streaming to it. The socket
-			// hook matters for a pipelined request: Node queues its response without a socket, so that
-			// response emits no `close` when the client drops the connection during an earlier one.
-			const socket = request.socket;
+			// A client gone before its response finished aborts the handler's `request.signal` and
+			// stops any body still streaming to it.
 			const requestAbort = new AbortController();
-			if (socket.destroyed) requestAbort.abort();
-			const abortOnClientClose = (): void => {
-				if (!outgoing.writableFinished) requestAbort.abort();
-			};
-			outgoing.once('close', abortOnClientClose);
-			socket.once('close', abortOnClientClose);
+			const releaseDisconnectWatch = watchClientDisconnect({
+				outgoing,
+				socket: request.socket,
+				registerSocketClose,
+				onDisconnect: (): void => requestAbort.abort(),
+			});
 			void (async (): Promise<void> => {
 				try {
 					const incoming = await receiveRequest({
@@ -475,19 +477,21 @@ export async function startNodeSignInListener(props: {
 				} catch {
 					// A failure caused by the client leaving (a body cut short, a handler that stopped on
 					// `request.signal`) is not a transport fault, and there is no one left to answer.
+					// A destroyed response, even a queued one that never emits `close`, releases its watch
+					// here; the 503 releases on `finish`, or on disconnect if the client leaves first.
 					if (requestAbort.signal.aborted || outgoing.destroyed) {
 						outgoing.destroy();
+						releaseDisconnectWatch();
 						return;
 					}
 					props.logging.log({ kind: 'request-failed', reason: 'transport-error' });
-					if (outgoing.headersSent) outgoing.destroy();
-					else
+					if (outgoing.headersSent) {
+						outgoing.destroy();
+						releaseDisconnectWatch();
+					} else
 						outgoing
 							.writeHead(503, { ...privateResponseHeaders, 'content-type': 'application/json' })
 							.end('{"error":"sign-in-unavailable"}');
-				} finally {
-					outgoing.off('close', abortOnClientClose);
-					socket.off('close', abortOnClientClose);
 				}
 			})();
 		},
