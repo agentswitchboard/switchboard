@@ -71,6 +71,8 @@ async function spendSignInSocialQuota(
 export async function expectPeopleReadLeaseIsolationAndParity(): Promise<void> {
 	let failNextWarmRestore = false;
 	let failNextClose = false;
+	let preReadyStallEntered: PromiseWithResolvers<void> | null = null;
+	let preReadySignalAborted: PromiseWithResolvers<void> | null = null;
 	let postAllocColdStall: ControlledStallGate | null = null;
 	let stalledAllocatedIssuer = '';
 	let watchClosedIssuer = '';
@@ -86,6 +88,24 @@ export async function expectPeopleReadLeaseIsolationAndParity(): Promise<void> {
 	}
 
 	const isolatedLease = createSharedOrganizationReadScenarioLease({
+		async beforeStartupReady(signal): Promise<void> {
+			if (preReadyStallEntered === null) return;
+			const entered = preReadyStallEntered;
+			const aborted = preReadySignalAborted;
+			preReadyStallEntered = null;
+			preReadySignalAborted = null;
+			expect(signal.aborted).toBe(false);
+			signal.addEventListener(
+				'abort',
+				() => {
+					aborted?.resolve();
+				},
+				{ once: true },
+			);
+			entered.resolve();
+			// Intentionally never manually released: only startupSignal cancellation unwinds this hold.
+			await new Promise<void>(() => undefined);
+		},
 		async afterHarnessCreated(harness): Promise<void> {
 			if (postAllocColdStall === null) return;
 			const gate = postAllocColdStall;
@@ -415,6 +435,36 @@ export async function expectPeopleReadLeaseIsolationAndParity(): Promise<void> {
 		// Confirm replacement host remains warm and intact, and clean stalls close with zero errors.
 		await isolatedLease.withScenario(async (scenario): Promise<void> => {
 			expect(scenario.harness.issuer).toBe(afterReleaseStallIssuer);
+			expect((await requestOrganizationRead({ scenario, kind: 'list' })).status).toBe(200);
+		});
+		await isolatedLease.close();
+
+		// R4-P1-1: cold boot stalled AFTER listener + Miniflare/Node allocation and BEFORE readiness
+		// must cancel via startupSignal without any manual gate release, close its allocated resources,
+		// keep the replacement reusable, and allow lease.close() to settle cleanly.
+		const preReadyEntered = Promise.withResolvers<void>();
+		const preReadyAborted = Promise.withResolvers<void>();
+		preReadyStallEntered = preReadyEntered;
+		preReadySignalAborted = preReadyAborted;
+		const preReadyOutcome = isolatedLease
+			.withScenario(async (): Promise<void> => {
+				throw new Error('Aborted pre-readiness cold boot must never execute callback');
+			})
+			.then(
+				() => 'resolved' as const,
+				() => 'rejected' as const,
+			);
+		await preReadyEntered.promise;
+
+		let afterPreReadyIssuer = '';
+		await isolatedLease.withScenario(async (scenario): Promise<void> => {
+			afterPreReadyIssuer = scenario.harness.issuer;
+			expect((await requestOrganizationRead({ scenario, kind: 'list' })).status).toBe(200);
+		});
+		await preReadyAborted.promise;
+		expect(await preReadyOutcome).toBe('rejected');
+		await isolatedLease.withScenario(async (scenario): Promise<void> => {
+			expect(scenario.harness.issuer).toBe(afterPreReadyIssuer);
 			expect((await requestOrganizationRead({ scenario, kind: 'list' })).status).toBe(200);
 		});
 		await isolatedLease.close();

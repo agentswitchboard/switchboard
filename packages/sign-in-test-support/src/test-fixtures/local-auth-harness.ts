@@ -132,6 +132,7 @@ import {
 	createSoftwareTotpAuthenticator,
 	type SoftwareTotpAuthenticator,
 } from '#sign-in-test-support/test-fixtures/software-totp-authenticator';
+import { raceWithAbortSignal } from '#sign-in-test-support/test-fixtures/startup-abort-race';
 import {
 	turnstileTestSecret,
 	turnstileTestSiteKey,
@@ -218,6 +219,10 @@ export async function startLocalAuthHarness(
 		readonly stagingVerificationSecret?:
 			| string
 			| { readonly kind: 'non-text'; readonly value: number };
+		/** Optional signal that aborts startup and closes allocated listeners/runtimes before readiness completes. */
+		readonly startupSignal?: AbortSignal;
+		/** Test-only hook invoked after listeners/Miniflare are allocated and before `miniflare.ready` completes. */
+		readonly beforeStartupReady?: (signal: AbortSignal) => Promise<void>;
 	} = {
 		turnstileSecret: 'published-test',
 	},
@@ -313,6 +318,7 @@ export async function startLocalAuthHarness(
 		readonly close: () => Promise<void>;
 	}
 > {
+	if (options.startupSignal?.aborted) throw new Error('Local auth harness startup aborted');
 	const root = fileURLToPath(new URL('../../../../', import.meta.url));
 	const proofRateLimitBindings = await loadProofRateLimitBindings(root);
 	const signInHost = z
@@ -606,6 +612,10 @@ export async function startLocalAuthHarness(
 		server.once('error', rejectListen);
 		server.listen(0, '127.0.0.1', resolveListen);
 	});
+	if (options.startupSignal?.aborted) {
+		await closeServers();
+		throw new Error('Local auth harness startup aborted');
+	}
 	const address = server.address();
 	if (address === null || typeof address === 'string')
 		throw new Error('Local auth listener unavailable');
@@ -736,6 +746,14 @@ export async function startLocalAuthHarness(
 			await closeServers();
 			throw error;
 		}
+	}
+	if (options.startupSignal?.aborted) {
+		try {
+			await nodeHost?.close();
+		} finally {
+			await closeServers();
+		}
+		throw new Error('Local auth harness startup aborted');
 	}
 	const outbound = createAuthProofOutbound({
 		issuer,
@@ -933,21 +951,47 @@ export async function startLocalAuthHarness(
 				}),
 		)
 		.catch(async (error: unknown) => {
-			await closeServers();
+			try {
+				await nodeHost?.close();
+			} finally {
+				await closeServers();
+			}
 			throw error;
 		});
 	miniflareReady.resolve(miniflare);
+	void miniflare.ready.catch((): void => undefined);
 	const database = await (async (): Promise<SignInDatabase> => {
-		await miniflare.ready;
+		const startupAbortMessage = 'Local auth harness startup aborted';
+		if (options.beforeStartupReady !== undefined) {
+			const signal = options.startupSignal ?? new AbortController().signal;
+			await raceWithAbortSignal(
+				options.beforeStartupReady(signal),
+				options.startupSignal,
+				startupAbortMessage,
+			);
+		}
+		await raceWithAbortSignal(miniflare.ready, options.startupSignal, startupAbortMessage);
 		return (
 			nodeHost?.database ??
-			drizzle(await miniflare.getD1Database('DB', 'sign-in'), { schema: signInSchema })
+			drizzle(
+				await raceWithAbortSignal(
+					miniflare.getD1Database('DB', 'sign-in'),
+					options.startupSignal,
+					startupAbortMessage,
+				),
+				{ schema: signInSchema },
+			)
 		);
 	})().catch(async (error: unknown) => {
 		try {
+			// Call miniflare.dispose() directly without awaiting miniflare.ready so Miniflare aborts startup immediately.
 			await miniflare.dispose();
 		} finally {
-			await closeServers();
+			try {
+				await nodeHost?.close();
+			} finally {
+				await closeServers();
+			}
 		}
 		throw error;
 	});

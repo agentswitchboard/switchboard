@@ -49,6 +49,10 @@ export function runOrganizationReadCases<TCase>(
 }
 
 export interface CreateOrganizationReadScenarioOptions {
+	/** Optional abort signal to cancel harness startup and close allocated listeners/runtimes before readiness completes. */
+	readonly startupSignal?: AbortSignal;
+	/** Test-only hook invoked after listeners and Miniflare are allocated and before readiness completes. */
+	readonly beforeStartupReady?: (signal: AbortSignal) => Promise<void>;
 	/** Invoked immediately after the real harness (listener + host runtime) is created, before scenario setup. */
 	readonly onHarnessCreated?: (harness: OrganizationReadHarness) => void;
 	/** Test-only hook invoked after `onHarnessCreated` so isolation proofs can stall post-allocation setup. */
@@ -59,7 +63,13 @@ export interface CreateOrganizationReadScenarioOptions {
 export async function createOrganizationReadScenario(
 	options?: CreateOrganizationReadScenarioOptions,
 ): Promise<OrganizationReadScenario> {
-	const rawHarness = await startLocalAuthHarness();
+	const rawHarness = await startLocalAuthHarness({
+		turnstileSecret: 'published-test',
+		...(options?.startupSignal === undefined ? {} : { startupSignal: options.startupSignal }),
+		...(options?.beforeStartupReady === undefined
+			? {}
+			: { beforeStartupReady: options.beforeStartupReady }),
+	});
 	let closePromise: Promise<void> | undefined;
 	const closeOnce = (): Promise<void> => {
 		closePromise ??= rawHarness.close();

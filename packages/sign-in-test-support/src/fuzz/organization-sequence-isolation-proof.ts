@@ -109,6 +109,8 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 	let failNextReset = false;
 	let failNextClose = false;
 	let resetHookAttempts = 0;
+	let preReadyStallEntered: PromiseWithResolvers<void> | null = null;
+	let preReadySignalAborted: PromiseWithResolvers<void> | null = null;
 	let postAllocColdStall: ControlledStallGate | null = null;
 	let watchedCloseCompleted: PromiseWithResolvers<void> | null = null;
 	let clearStall: ControlledStallGate | null = null;
@@ -124,6 +126,24 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 		leg,
 		setNativeTime: (milliseconds): void => {
 			vi.setSystemTime(milliseconds);
+		},
+		async beforeReady(signal): Promise<void> {
+			if (preReadyStallEntered === null) return;
+			const entered = preReadyStallEntered;
+			const aborted = preReadySignalAborted;
+			preReadyStallEntered = null;
+			preReadySignalAborted = null;
+			expect(signal.aborted).toBe(false);
+			signal.addEventListener(
+				'abort',
+				() => {
+					aborted?.resolve();
+				},
+				{ once: true },
+			);
+			entered.resolve();
+			// Intentionally never manually released: only startupSignal abort + direct miniflare.dispose() unwind this hold.
+			await new Promise<void>(() => undefined);
 		},
 		async afterResourceAllocated(): Promise<void> {
 			if (postAllocColdStall === null) return;
@@ -320,6 +340,43 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 		// Confirm the replacement host stays warm and intact, and closing produces zero close errors.
 		await lease.withHost(async (host): Promise<void> => {
 			expect(host.hostId).toBe(afterStalledReleaseHostId);
+			const projection = await host.reset();
+			expect(projection.people).toHaveLength(3);
+		});
+		await lease.close();
+
+		// 7b. R4-P1-1: cold boot stalled AFTER SQLite/Miniflare allocation and BEFORE readiness completes
+		// must cancel via startupSignal and dispose directly without awaiting readiness or manually releasing
+		// the hold, keep the replacement reusable, and let lease.close() settle cleanly.
+		const preReadyEntered = Promise.withResolvers<void>();
+		const preReadyAborted = Promise.withResolvers<void>();
+		const abandonedPreReadyClosed = Promise.withResolvers<void>();
+		watchedCloseCompleted = abandonedPreReadyClosed;
+		preReadyStallEntered = preReadyEntered;
+		preReadySignalAborted = preReadyAborted;
+		const preReadyOutcome = lease
+			.withHost(async (): Promise<void> => {
+				throw new Error('Aborted pre-readiness S3 cold boot must never execute callback');
+			})
+			.then(
+				() => 'resolved' as const,
+				() => 'rejected' as const,
+			);
+		await preReadyEntered.promise;
+
+		let afterPreReadyHostId = '';
+		await lease.withHost(async (host): Promise<void> => {
+			afterPreReadyHostId = host.hostId;
+			const projection = await host.reset();
+			expect(projection.people).toHaveLength(3);
+		});
+		await preReadyAborted.promise;
+		await abandonedPreReadyClosed.promise;
+		watchedCloseCompleted = null;
+		expect(await preReadyOutcome).toBe('rejected');
+
+		await lease.withHost(async (host): Promise<void> => {
+			expect(host.hostId).toBe(afterPreReadyHostId);
 			const projection = await host.reset();
 			expect(projection.people).toHaveLength(3);
 		});

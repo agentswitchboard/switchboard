@@ -1,4 +1,4 @@
-import { mkdtemp, realpath } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,7 @@ import {
 	applyLocalSignInMigrations,
 	localSignInDatabaseId,
 } from '#sign-in-test-support/test-fixtures/local-d1-migrations';
+import { raceWithAbortSignal } from '#sign-in-test-support/test-fixtures/startup-abort-race';
 import { turnstileTestSiteKey } from '#sign-in-test-support/test-fixtures/turnstile-test-keys';
 import {
 	clockedWorkerManifest,
@@ -42,6 +43,8 @@ export interface SharedOrganizationSequenceHostOptions {
 	readonly setNativeTime: (milliseconds: number) => void;
 	/** Test-only hook invoked during acquisition before reusing or booting the backing host. */
 	readonly beforeAcquire?: () => Promise<void> | void;
+	/** Test-only hook invoked after SQLite/Miniflare is allocated and before readiness completes. */
+	readonly beforeReady?: (signal: AbortSignal) => Promise<void>;
 	/** Test-only hook invoked after SQLite/Miniflare is allocated and registered, before host creation returns. */
 	readonly afterResourceAllocated?: () => Promise<void> | void;
 	/** Test-only hook invoked before `reset()` on the backing host to prove immediate invalidation during shrinking. */
@@ -96,9 +99,13 @@ async function loadOrganizationSequenceWorkerBundle(repositoryRoot: string): Pro
 export async function createOrganizationSequenceHost(props: {
 	readonly leg: StorageTestLeg;
 	readonly setNativeTime: (milliseconds: number) => void;
+	readonly startupSignal?: AbortSignal;
+	readonly beforeReady?: (signal: AbortSignal) => Promise<void>;
 	readonly onResourceAllocated?: (closeResource: () => Promise<void>) => void;
 	readonly afterResourceAllocated?: () => Promise<void> | void;
 }): Promise<OrganizationSequenceHost> {
+	const abortedMessage = `S3 host for ${props.leg}: startup aborted before ready`;
+	if (props.startupSignal?.aborted) throw new Error(abortedMessage);
 	const repositoryRoot = fileURLToPath(new URL('../../../../', import.meta.url));
 	const root = await realpath(
 		await mkdtemp(path.join(tmpdir(), '2026-11-organization-sequences-')),
@@ -111,13 +118,22 @@ export async function createOrganizationSequenceHost(props: {
 		});
 		let closePromise: Promise<void> | undefined;
 		const closeOnce = (): Promise<void> => {
-			closePromise ??= Promise.resolve().then(() => {
-				opened.close();
-			});
+			closePromise ??= (async (): Promise<void> => {
+				try {
+					opened.close();
+				} finally {
+					await rm(root, { recursive: true, force: true }).catch((): void => undefined);
+				}
+			})();
 			return closePromise;
 		};
 		try {
 			props.onResourceAllocated?.(closeOnce);
+			if (props.beforeReady !== undefined) {
+				const signal = props.startupSignal ?? new AbortController().signal;
+				await raceWithAbortSignal(props.beforeReady(signal), props.startupSignal, abortedMessage);
+			}
+			if (props.startupSignal?.aborted) throw new Error(abortedMessage);
 			await props.afterResourceAllocated?.();
 			const runtime = createOrganizationRuntime({
 				context: opened.context,
@@ -138,6 +154,10 @@ export async function createOrganizationSequenceHost(props: {
 		runtimeDirectory: root,
 	});
 	const applicationText = await loadOrganizationSequenceWorkerBundle(repositoryRoot);
+	if (props.startupSignal?.aborted) {
+		await rm(root, { recursive: true, force: true }).catch((): void => undefined);
+		throw new Error(abortedMessage);
+	}
 	const configuration = {
 		issuer: 'https://storage-sign-in.invalid',
 		mode: 'private',
@@ -201,19 +221,34 @@ export async function createOrganizationSequenceHost(props: {
 			},
 		],
 	});
+	void miniflare.ready.catch((): void => undefined);
 	let disposePromise: Promise<void> | undefined;
 	const disposeOnce = (): Promise<void> => {
-		disposePromise ??= miniflare.ready
-			.catch((): void => undefined)
-			.then((): Promise<void> => miniflare.dispose());
+		// Call miniflare.dispose() directly without awaiting miniflare.ready so Miniflare's own
+		// startup AbortController cancels immediately even if readiness is stalled.
+		disposePromise ??= (async (): Promise<void> => {
+			try {
+				await miniflare.dispose();
+			} finally {
+				await rm(root, { recursive: true, force: true }).catch((): void => undefined);
+			}
+		})();
 		return disposePromise;
 	};
 	let worker: Awaited<ReturnType<Miniflare['getWorker']>>;
 	try {
 		props.onResourceAllocated?.(disposeOnce);
-		await miniflare.ready;
+		if (props.beforeReady !== undefined) {
+			const signal = props.startupSignal ?? new AbortController().signal;
+			await raceWithAbortSignal(props.beforeReady(signal), props.startupSignal, abortedMessage);
+		}
+		await raceWithAbortSignal(miniflare.ready, props.startupSignal, abortedMessage);
 		await props.afterResourceAllocated?.();
-		worker = await miniflare.getWorker('organization-sequences');
+		worker = await raceWithAbortSignal(
+			miniflare.getWorker('organization-sequences'),
+			props.startupSignal,
+			abortedMessage,
+		);
 	} catch (error) {
 		await disposeOnce();
 		throw error;
@@ -257,6 +292,7 @@ function normalizeSequenceError(error: unknown): Error {
 
 interface SequenceSlot {
 	readonly generation: number;
+	readonly startupAbort: AbortController;
 	state: 'acquiring' | 'checked-out' | 'releasing' | 'idle' | 'detached';
 	host: OrganizationSequenceHost | undefined;
 	abortClose: (() => Promise<void>) | undefined;
@@ -336,6 +372,7 @@ export function createSharedOrganizationSequenceHost(
 	function detachSlot(entry: SequenceSlot): Promise<void> {
 		if (currentSlot === entry) currentSlot = null;
 		entry.state = 'detached';
+		entry.startupAbort.abort();
 		const ownedHost = entry.host;
 		const ownedAbortClose = entry.abortClose;
 		entry.host = undefined;
@@ -418,6 +455,7 @@ export function createSharedOrganizationSequenceHost(
 		nextGeneration += 1;
 		const entry: SequenceSlot = {
 			generation: nextGeneration,
+			startupAbort: new AbortController(),
 			state: 'acquiring',
 			host: reusedHost,
 			abortClose: undefined,
@@ -434,6 +472,8 @@ export function createSharedOrganizationSequenceHost(
 					createOrganizationSequenceHost({
 						leg: props.leg,
 						setNativeTime: props.setNativeTime,
+						startupSignal: entry.startupAbort.signal,
+						...(props.beforeReady === undefined ? {} : { beforeReady: props.beforeReady }),
 						onResourceAllocated(closeResource): void {
 							if (currentSlot !== entry || entry.state !== 'acquiring') {
 								void trackDisposal(closeWithHook(closeResource));

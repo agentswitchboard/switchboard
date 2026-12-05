@@ -41,6 +41,7 @@ interface CapturedOrganizationReadBaseline {
 
 interface OrganizationReadSlot {
 	readonly generation: number;
+	readonly startupAbort: AbortController;
 	state: 'acquiring' | 'checked-out' | 'releasing' | 'idle' | 'detached';
 	harness: OrganizationReadHarness | undefined;
 	baseline: CapturedOrganizationReadBaseline | undefined;
@@ -50,6 +51,8 @@ interface OrganizationReadSlot {
 export interface OrganizationReadLeaseOptions {
 	/** Test-only hook invoked during cold acquisition before booting a new scenario. */
 	readonly beforeAcquire?: () => Promise<void> | void;
+	/** Test-only hook invoked after listeners and Miniflare are allocated and before readiness completes. */
+	readonly beforeStartupReady?: (signal: AbortSignal) => Promise<void>;
 	/** Test-only hook invoked after a cold harness is allocated and registered, before setup runs. */
 	readonly afterHarnessCreated?: (harness: OrganizationReadHarness) => Promise<void> | void;
 	/** Test-only hook invoked before a warm restore runs so isolation tests can inject failures or stalls. */
@@ -228,6 +231,7 @@ export function buildSharedOrganizationReadScenarioLease(
 	function detachSlot(entry: OrganizationReadSlot): Promise<void> {
 		if (currentSlot === entry) currentSlot = null;
 		entry.state = 'detached';
+		entry.startupAbort.abort();
 		const ownedHarness = entry.harness;
 		entry.harness = undefined;
 		entry.baseline = undefined;
@@ -291,6 +295,7 @@ export function buildSharedOrganizationReadScenarioLease(
 		nextGeneration += 1;
 		const entry: OrganizationReadSlot = {
 			generation: nextGeneration,
+			startupAbort: new AbortController(),
 			state: 'acquiring',
 			harness: reusedHarness,
 			baseline: reusedBaseline,
@@ -305,6 +310,10 @@ export function buildSharedOrganizationReadScenarioLease(
 				assertAcquiring(entry);
 				const created = await trackAcquisition(
 					createScenario({
+						startupSignal: entry.startupAbort.signal,
+						...(options?.beforeStartupReady === undefined
+							? {}
+							: { beforeStartupReady: options.beforeStartupReady }),
 						onHarnessCreated(allocated): void {
 							if (currentSlot !== entry || entry.state !== 'acquiring') {
 								void trackDisposal(closeOwnedHarness(allocated));
