@@ -98,7 +98,7 @@ jobs:
             packages/*/dist
             packages/oauth-approval-ui/__generated__
             packages/sign-in-core/__generated__
-          key: ${{ runner.os }}-node24.7.0-workspace-build-${{ hashFiles('package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', 'tsconfig*.json', 'packages/**') }}
+          key: ${{ runner.os }}-node24.7.0-workspace-build-${{ hashFiles('package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', 'tsconfig*.json', 'packages/**', '!packages/**/node_modules/**') }}
 
       - name: Build workspace
         if: steps.restore-build.outputs.cache-hit != 'true'

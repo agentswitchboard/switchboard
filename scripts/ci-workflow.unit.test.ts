@@ -265,7 +265,7 @@ describe('Switchboard CI workflow topology', () => {
 		expect(restoreBuildBlock).toContain('packages/oauth-approval-ui/__generated__');
 		expect(restoreBuildBlock).toContain('packages/sign-in-core/__generated__');
 		expect(restoreBuildBlock).toContain(
-			"          key: ${{ runner.os }}-node24.7.0-workspace-build-${{ hashFiles('package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', 'tsconfig*.json', 'packages/**') }}",
+			"          key: ${{ runner.os }}-node24.7.0-workspace-build-${{ hashFiles('package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', 'tsconfig*.json', 'packages/**', '!packages/**/node_modules/**') }}",
 		);
 		expect(restoreBuildBlock).not.toContain('restore-keys:');
 
