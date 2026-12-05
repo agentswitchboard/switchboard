@@ -16,10 +16,15 @@ type ProviderRequest = Pick<Request, 'url' | 'method' | 'text'> & {
 export function createGithubOAuthProtocol(): {
 	readonly authorize: (url: URL, email: string, verified: boolean) => URL;
 	readonly respond: (request: ProviderRequest) => Promise<Response>;
+	readonly resetState: () => void;
 } {
 	const codes = new Map<string, ProviderCode>();
 	const tokens = new Map<string, ProviderIdentity>();
 	return {
+		resetState(): void {
+			codes.clear();
+			tokens.clear();
+		},
 		authorize(url: URL, email: string, verified: boolean): URL {
 			if (url.origin !== 'https://github.com' || url.pathname !== '/login/oauth/authorize')
 				throw new Error('Unexpected GitHub authorization protocol');

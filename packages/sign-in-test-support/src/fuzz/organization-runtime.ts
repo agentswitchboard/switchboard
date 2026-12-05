@@ -20,7 +20,11 @@ import {
 	type OrganizationReceipt,
 } from '#sign-in-test-support/fuzz/organization-model';
 import { assertOrganizationRefusalEffects } from '#sign-in-test-support/fuzz/organization-refusal-effects';
-import { readRequestStorageSnapshot } from '#sign-in-test-support/fuzz/request-storage-snapshot';
+import {
+	readRequestStorageRowCounts,
+	readRequestStorageSnapshot,
+	type RequestStorageSnapshot,
+} from '#sign-in-test-support/fuzz/request-storage-snapshot';
 import { createOrganizationProofProvider } from '#sign-in-test-support/storage-cases/organization-provider-proof';
 import {
 	storageCaseOwnerEmail,
@@ -35,8 +39,40 @@ import { initialSignInTestTime } from '#sign-in-test-support/test-fixtures/contr
 
 export interface OrganizationRuntime {
 	readonly reset: () => Promise<OrganizationProjection>;
+	readonly clear: () => Promise<void>;
 	readonly execute: (operation: OrganizationOperation) => Promise<OrganizationReceipt>;
 }
+
+const snapshotPeopleSchema = z.array(z.object({ id: z.string(), email: z.string() }));
+const snapshotOrganizationsSchema = z.array(z.object({ id: z.string() }));
+const snapshotMembershipsSchema = z.array(
+	z.object({ organizationId: z.string(), userId: z.string(), role: z.string() }),
+);
+const snapshotInvitationsSchema = z.array(
+	z.object({
+		id: z.string(),
+		organizationId: z.string(),
+		email: z.string(),
+		status: z.string(),
+		expiresAt: z.number().int(),
+	}),
+);
+const snapshotSessionsSchema = z.array(
+	z.object({
+		id: z.string(),
+		userId: z.string(),
+		activeOrganizationId: z.string().nullable(),
+		expiresAt: z.number().int(),
+	}),
+);
+const snapshotFencesSchema = z.array(
+	z.object({
+		organization_id: z.string(),
+		person_id: z.string(),
+		revision: z.number().int(),
+		state: z.string(),
+	}),
+);
 
 /** Only initial people are seeded. Every sequence mutation uses native provider routes or
  * the production person-session service; the raw database is used for readback only. */
@@ -49,9 +85,56 @@ export function createOrganizationRuntime(props: {
 	const peopleByEmail = new Map<string, string>();
 	let requestNumber = 0;
 	const fixtureOrganizationId = uuid7Schema.parse('019a3dce-2000-7000-8000-0000000000f1');
+	const fixtureIssuer = storageProviderProperties(context, fixtureOrganizationId).configuration
+		.issuer;
 	function setTime(milliseconds: number): void {
 		context.setTime(milliseconds);
 		props.setNativeTime(milliseconds);
+	}
+	function resolveInvitationPersonId(email: string): string {
+		const personId = peopleByEmail.get(email);
+		if (personId === undefined) throw new Error('Sequence invitation targets an unseeded person');
+		return personId;
+	}
+	function projectFromSnapshot(snapshot: RequestStorageSnapshot): OrganizationProjection {
+		const people = snapshotPeopleSchema.parse(snapshot.user ?? []);
+		const organizations = snapshotOrganizationsSchema.parse(snapshot.organization ?? []);
+		const memberships = snapshotMembershipsSchema.parse(snapshot.member ?? []).map((row) => ({
+			organizationId: row.organizationId,
+			personId: row.userId,
+			role: row.role,
+		}));
+		const invites = snapshotInvitationsSchema.parse(snapshot.invitation ?? []).map((invite) => ({
+			id: invite.id,
+			organizationId: invite.organizationId,
+			personId: resolveInvitationPersonId(invite.email),
+			state: invite.status,
+			expiresAt: invite.expiresAt,
+		}));
+		const sessions = snapshotSessionsSchema.parse(snapshot.session ?? []).map((current) => ({
+			id: current.id,
+			personId: current.userId,
+			organizationId: current.activeOrganizationId,
+			expiresAt: current.expiresAt,
+		}));
+		const fences = snapshotFencesSchema
+			.parse(snapshot.personOrganizationAuthorizationRevisions ?? [])
+			.map((fence) => ({
+				organizationId: fence.organization_id,
+				personId: fence.person_id,
+				revision: fence.revision,
+				state: fence.state,
+			}));
+		return canonicalOrganizationProjection(
+			organizationProjectionSchema.parse({
+				people,
+				organizations,
+				memberships,
+				fences,
+				invitations: invites,
+				sessions,
+			}),
+		);
 	}
 	async function project(): Promise<OrganizationProjection> {
 		const database = context.openDatabase();
@@ -97,18 +180,13 @@ export function createOrganizationRuntime(props: {
 				organizations,
 				memberships,
 				fences,
-				invitations: invites.map((invite) => {
-					const personId = peopleByEmail.get(invite.email);
-					if (personId === undefined)
-						throw new Error('Sequence invitation targets an unseeded person');
-					return {
-						id: invite.id,
-						organizationId: invite.organizationId,
-						personId,
-						state: invite.state,
-						expiresAt: invite.expiresAt.getTime(),
-					};
-				}),
+				invitations: invites.map((invite) => ({
+					id: invite.id,
+					organizationId: invite.organizationId,
+					personId: resolveInvitationPersonId(invite.email),
+					state: invite.state,
+					expiresAt: invite.expiresAt.getTime(),
+				})),
 				sessions: sessions.map((current) => ({
 					id: current.id,
 					personId: current.personId,
@@ -127,16 +205,15 @@ export function createOrganizationRuntime(props: {
 			context,
 			organizationId: fixtureOrganizationId,
 		});
-		const issuer = storageProviderProperties(context, fixtureOrganizationId).configuration.issuer;
 		// Storage properties are independent of abuse budgets. Give each synthetic request
 		// its own trusted fixture client rather than depending on a limiter window.
 		requestNumber += 1;
 		const clientAddress = `10.${Math.floor(requestNumber / 65_536) % 256}.${Math.floor(requestNumber / 256) % 256}.${requestNumber % 256}`;
 		return provider.handler(
-			new Request(`${issuer}/api/auth/${requestProps.path}`, {
+			new Request(`${fixtureIssuer}/api/auth/${requestProps.path}`, {
 				method: requestProps.body === undefined ? 'GET' : 'POST',
 				headers: {
-					origin: issuer,
+					origin: fixtureIssuer,
 					[trustedSignInClientAddressHeader]: clientAddress,
 					'content-type': 'application/json',
 					cookie:
@@ -301,13 +378,21 @@ export function createOrganizationRuntime(props: {
 			default:
 				return operation satisfies never;
 		}
-		if (!response.ok)
+		if (!response.ok) {
+			const after = await readRequestStorageSnapshot(context.openDatabase());
 			assertOrganizationRefusalEffects({
 				operation,
 				before,
-				after: await readRequestStorageSnapshot(context.openDatabase()),
+				after,
 				now: context.platform.clock.now(),
 			});
+			return {
+				status: response.status,
+				created,
+				now: context.platform.clock.now(),
+				projection: projectFromSnapshot(after),
+			};
+		}
 		return {
 			status: response.status,
 			created,
@@ -315,10 +400,28 @@ export function createOrganizationRuntime(props: {
 			projection: await project(),
 		};
 	}
+	async function clear(): Promise<void> {
+		await resetStorageCase(context);
+		context.resetExecutionState();
+		setTime(initialSignInTestTime);
+		requestNumber = 0;
+		cookies.clear();
+		peopleByEmail.clear();
+		for (const [table, count] of Object.entries(
+			await readRequestStorageRowCounts(context.openDatabase()),
+		)) {
+			if (count !== 0) throw new Error(`S3 host clear retained rows in ${table}`);
+		}
+		if (context.platform.clock.now() !== initialSignInTestTime)
+			throw new Error('S3 host clear did not restore initial clock');
+		if (context.issuedIds.length !== 0) throw new Error('S3 host clear did not clear issued IDs');
+	}
 	return {
 		async reset(): Promise<OrganizationProjection> {
 			await resetStorageCase(context);
+			context.resetExecutionState();
 			setTime(initialSignInTestTime);
+			requestNumber = 0;
 			cookies.clear();
 			peopleByEmail.clear();
 			const people = await Promise.all(
@@ -334,6 +437,7 @@ export function createOrganizationRuntime(props: {
 			for (const [email, personId] of people) peopleByEmail.set(email, personId);
 			return project();
 		},
+		clear,
 		execute,
 	};
 }

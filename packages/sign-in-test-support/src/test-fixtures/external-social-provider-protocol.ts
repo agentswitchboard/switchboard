@@ -2,7 +2,14 @@ import type { SocialLoginProvider } from '@agent-collaboration/sign-in-core/bett
 import { Response as WorkerResponse, type V4FetchHandler } from 'miniflare';
 
 import { createGithubOAuthProtocol } from '#sign-in-test-support/test-fixtures/github-oauth-protocol';
-import { createGoogleOAuthProtocol } from '#sign-in-test-support/test-fixtures/google-oauth-protocol';
+import {
+	createGoogleOAuthProtocol,
+	type GoogleOAuthProtocolSnapshot,
+} from '#sign-in-test-support/test-fixtures/google-oauth-protocol';
+
+export interface SocialProviderProtocolSnapshot {
+	readonly google: GoogleOAuthProtocolSnapshot;
+}
 
 export async function createExternalSocialProviderProtocol(): Promise<{
 	readonly google: Awaited<ReturnType<typeof createGoogleOAuthProtocol>>;
@@ -14,6 +21,8 @@ export async function createExternalSocialProviderProtocol(): Promise<{
 	) => URL;
 	readonly respond: (request: Request) => Promise<Response>;
 	readonly fetch: V4FetchHandler;
+	readonly snapshotState: () => SocialProviderProtocolSnapshot;
+	readonly restoreState: (snapshot: SocialProviderProtocolSnapshot) => void;
 }> {
 	const google = await createGoogleOAuthProtocol();
 	const github = createGithubOAuthProtocol();
@@ -27,6 +36,13 @@ export async function createExternalSocialProviderProtocol(): Promise<{
 		authorize: (provider, url, email, verified) =>
 			(provider === 'google' ? google : github).authorize(url, email, verified),
 		respond,
+		snapshotState: (): SocialProviderProtocolSnapshot => ({
+			google: google.snapshotState(),
+		}),
+		restoreState(snapshot: SocialProviderProtocolSnapshot): void {
+			google.restoreState(snapshot.google);
+			github.resetState();
+		},
 		async fetch(request): Promise<WorkerResponse> {
 			const response = await respond(request);
 			return new WorkerResponse(await response.arrayBuffer(), {

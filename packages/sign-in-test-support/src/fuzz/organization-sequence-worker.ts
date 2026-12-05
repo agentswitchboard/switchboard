@@ -16,6 +16,7 @@ declare global {
 
 const commandSchema = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('reset') }),
+	z.object({ kind: z.literal('clear') }),
 	z.object({ kind: z.literal('execute'), operation: organizationOperationSchema }),
 ]);
 let runtime: OrganizationRuntime | undefined;
@@ -40,6 +41,9 @@ export default {
 			switch (command.kind) {
 				case 'reset':
 					return Response.json({ kind: 'result', value: await runtime.reset() });
+				case 'clear':
+					await runtime.clear();
+					return Response.json({ kind: 'result', value: null });
 				case 'execute':
 					return Response.json({ kind: 'result', value: await runtime.execute(command.operation) });
 				default:

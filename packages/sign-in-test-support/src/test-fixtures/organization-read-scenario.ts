@@ -13,8 +13,14 @@ import {
 	expectExpiredSessionCleanup,
 } from '#sign-in-test-support/test-fixtures/expired-session-cleanup-proof';
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import type { MigrationCommandOverride } from '#sign-in-test-support/test-fixtures/local-d1-migrations';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
 import { organizationReadProbeHeader } from '#sign-in-test-support/test-fixtures/organization-read-proof';
+import {
+	buildSharedOrganizationReadScenarioLease,
+	type OrganizationReadLeaseOptions,
+	type SharedOrganizationReadScenarioLease,
+} from '#sign-in-test-support/test-fixtures/organization-read-scenario-lease';
 import {
 	peoplePost,
 	signInConfirmedPeopleBrowser,
@@ -43,10 +49,55 @@ export function runOrganizationReadCases<TCase>(
 	}, Promise.resolve());
 }
 
+export interface CreateOrganizationReadScenarioOptions {
+	/** Optional abort signal to cancel harness startup and close allocated listeners/runtimes before readiness completes. */
+	readonly startupSignal?: AbortSignal;
+	/** Test-only hook invoked after listeners and Miniflare are allocated and before readiness completes. */
+	readonly beforeStartupReady?: (signal: AbortSignal) => Promise<void>;
+	/** Test-only hook invoked during failed/aborted startup cleanup so witnesses can inject cleanup failures. */
+	readonly beforeStartupCleanup?: () => Promise<void>;
+	/** Test-only migration command override for deterministic child-process stall proofs. */
+	readonly migrationCommandOverride?: MigrationCommandOverride;
+	/** Test-only callback fired once the local D1 migration child process spawns. */
+	readonly onMigrationSpawned?: (pid: number) => void;
+	/** Invoked immediately after the real harness (listener + host runtime) is created, before scenario setup. */
+	readonly onHarnessCreated?: (harness: OrganizationReadHarness) => void;
+	/** Test-only hook invoked after `onHarnessCreated` so isolation proofs can stall post-allocation setup. */
+	readonly afterHarnessCreated?: () => Promise<void> | void;
+}
+
 /** Real social sign-in, factor confirmation and native organization creation. */
-export async function createOrganizationReadScenario(): Promise<OrganizationReadScenario> {
-	const harness = await startLocalAuthHarness();
+export async function createOrganizationReadScenario(
+	options?: CreateOrganizationReadScenarioOptions,
+): Promise<OrganizationReadScenario> {
+	const rawHarness = await startLocalAuthHarness({
+		turnstileSecret: 'published-test',
+		...(options?.startupSignal === undefined ? {} : { startupSignal: options.startupSignal }),
+		...(options?.beforeStartupReady === undefined
+			? {}
+			: { beforeStartupReady: options.beforeStartupReady }),
+		...(options?.beforeStartupCleanup === undefined
+			? {}
+			: { beforeStartupCleanup: options.beforeStartupCleanup }),
+		...(options?.migrationCommandOverride === undefined
+			? {}
+			: { migrationCommandOverride: options.migrationCommandOverride }),
+		...(options?.onMigrationSpawned === undefined
+			? {}
+			: { onMigrationSpawned: options.onMigrationSpawned }),
+	});
+	let closePromise: Promise<void> | undefined;
+	const closeOnce = (): Promise<void> => {
+		closePromise ??= rawHarness.close();
+		return closePromise;
+	};
+	const harness: OrganizationReadHarness = {
+		...rawHarness,
+		close: closeOnce,
+	};
 	try {
+		options?.onHarnessCreated?.(harness);
+		await options?.afterHarnessCreated?.();
 		harness.centralProvisioning.replyWith('provisioned');
 		const ownerId = await signInConfirmedPeopleBrowser({ harness, email: 'owner@example.invalid' });
 		const organizationId = await ensureLocalOwnerOrganization({
@@ -78,6 +129,15 @@ export async function createOrganizationReadScenario(): Promise<OrganizationRead
 		await harness.close();
 		throw error;
 	}
+}
+
+export type { OrganizationReadLeaseOptions, SharedOrganizationReadScenarioLease };
+
+/** Serial per-file reset-qualified lease for clean People read scenarios. */
+export function createSharedOrganizationReadScenarioLease(
+	options?: OrganizationReadLeaseOptions,
+): SharedOrganizationReadScenarioLease {
+	return buildSharedOrganizationReadScenarioLease(createOrganizationReadScenario, options);
 }
 
 export async function inviteOrganizationReadPerson(props: {
@@ -394,7 +454,8 @@ export async function expectOrganizationReadRace(props: {
 	} finally {
 		await barrier('release');
 		await Promise.allSettled([pending]);
-		await setOrganizationReadClock(harness, controlledSignInClock.now());
+		if (revocation === 'expired')
+			await setOrganizationReadClock(harness, controlledSignInClock.now());
 	}
 }
 

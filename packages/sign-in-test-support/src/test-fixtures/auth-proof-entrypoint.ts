@@ -19,7 +19,7 @@ export default {
 	): Promise<Response> {
 		if (new URL(request.url).pathname === '/__auth-proof/deferred-work') {
 			await deferredWork.settled();
-			return Response.json({ kind: 'settled' });
+			return Response.json({ kind: 'settled', rejectedCount: deferredWork.rejectedCount() });
 		}
 		return (
 			(await handleAuthProofClockControl(request)) ??

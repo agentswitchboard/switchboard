@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -70,7 +70,10 @@ import {
 	createDatabaseProofControls,
 	type DatabaseProofControls,
 } from '#sign-in-test-support/test-fixtures/database-proof-controls';
-import { createExternalSocialProviderProtocol } from '#sign-in-test-support/test-fixtures/external-social-provider-protocol';
+import {
+	createExternalSocialProviderProtocol,
+	type SocialProviderProtocolSnapshot,
+} from '#sign-in-test-support/test-fixtures/external-social-provider-protocol';
 import { retainJwksFetchStructuredLog } from '#sign-in-test-support/test-fixtures/jwks-fetch-observation';
 import { createLocalAuthBrowser } from '#sign-in-test-support/test-fixtures/local-auth-browser';
 import {
@@ -90,6 +93,7 @@ import { recordLocalAuthTransportFailure } from '#sign-in-test-support/test-fixt
 import {
 	applyLocalSignInMigrations,
 	localSignInDatabaseId,
+	type MigrationCommandOverride,
 } from '#sign-in-test-support/test-fixtures/local-d1-migrations';
 import { loginLocalPerson } from '#sign-in-test-support/test-fixtures/local-person-login';
 import type { NativeOwnerCliProfile } from '#sign-in-test-support/test-fixtures/native-owner-cli-profile';
@@ -110,7 +114,11 @@ import {
 	relayUpgrade,
 	upgradeRequestHead,
 } from '#sign-in-test-support/test-fixtures/person-link-upgrade-relay';
-import { createProofBrowserAddresses } from '#sign-in-test-support/test-fixtures/proof-browser-addresses';
+import {
+	createProofBrowserAddresses,
+	type ProofBrowserAddressMapCounts,
+	type ProofBrowserAddressReset,
+} from '#sign-in-test-support/test-fixtures/proof-browser-addresses';
 import {
 	loadProofBundles,
 	proofModuleHashes,
@@ -125,6 +133,11 @@ import {
 	createSoftwareTotpAuthenticator,
 	type SoftwareTotpAuthenticator,
 } from '#sign-in-test-support/test-fixtures/software-totp-authenticator';
+import {
+	raceWithAbortSignal,
+	runStartupCleanup,
+	StartupAbortedError,
+} from '#sign-in-test-support/test-fixtures/startup-abort-race';
 import {
 	turnstileTestSecret,
 	turnstileTestSiteKey,
@@ -211,6 +224,16 @@ export async function startLocalAuthHarness(
 		readonly stagingVerificationSecret?:
 			| string
 			| { readonly kind: 'non-text'; readonly value: number };
+		/** Optional signal that aborts startup and closes allocated listeners/runtimes before readiness completes. */
+		readonly startupSignal?: AbortSignal;
+		/** Test-only hook invoked after listeners/Miniflare are allocated and before `miniflare.ready` completes. */
+		readonly beforeStartupReady?: (signal: AbortSignal) => Promise<void>;
+		/** Test-only hook invoked during failed/aborted startup cleanup so witnesses can inject cleanup failures. */
+		readonly beforeStartupCleanup?: () => Promise<void>;
+		/** Test-only migration command override for deterministic child-process stall proofs. */
+		readonly migrationCommandOverride?: MigrationCommandOverride;
+		/** Test-only callback fired once the local D1 migration child process spawns. */
+		readonly onMigrationSpawned?: (pid: number) => void;
 	} = {
 		turnstileSecret: 'published-test',
 	},
@@ -265,17 +288,27 @@ export async function startLocalAuthHarness(
 		readonly fireCron: (cron: string) => Promise<void>;
 		/** Resolves once every after-response task the sign-in host deferred has finished. */
 		readonly settleDeferredWork: () => Promise<void>;
+		/** Count of tracked deferred after-response jobs that rejected as of the latest settle. */
+		readonly deferredWorkRejectedCount: () => number;
+		/** Resets proof-driver counters, faults and observations on the active sign-in host. */
+		readonly resetDatabaseProofState: () => Promise<void>;
 		/** The harness host's current clock in epoch ms, updated when POST /__auth-proof/set-clock succeeds. */
 		readonly currentHostClockMs: () => number;
 		readonly cookie: () => string;
 		readonly useBrowser: (browserKey: string) => void;
 		readonly browserAddress: () => string;
+		readonly resetBrowserAddresses: (options?: ProofBrowserAddressReset) => void;
+		readonly browserAddressMapCounts: () => ProofBrowserAddressMapCounts;
+		readonly lastForwardedClientAddress: () => string | null;
 		readonly authAsBrowser: (
 			browserKey: string,
 			pathname: string,
 			init?: RequestInit,
 		) => Promise<Response>;
 		readonly clearBrowserSession: () => void;
+		readonly googleExchanges: () => number;
+		readonly snapshotSocialProviders: () => SocialProviderProtocolSnapshot;
+		readonly restoreSocialProviders: (snapshot: SocialProviderProtocolSnapshot) => void;
 		readonly providerCallback: (
 			provider: SocialLoginProvider,
 			url: URL,
@@ -296,6 +329,8 @@ export async function startLocalAuthHarness(
 		readonly close: () => Promise<void>;
 	}
 > {
+	const startupAbortMessage = 'Local auth harness startup aborted';
+	if (options.startupSignal?.aborted) throw new StartupAbortedError(startupAbortMessage);
 	const root = fileURLToPath(new URL('../../../../', import.meta.url));
 	const proofRateLimitBindings = await loadProofRateLimitBindings(root);
 	const signInHost = z
@@ -306,10 +341,32 @@ export async function startLocalAuthHarness(
 	let nodeHost: NodeAuthProofHost | undefined;
 	const nodeHttpReceipts: NodeInvocationReceipt[] = [];
 	const runtimeDirectory = await mkdtemp(path.join(tmpdir(), '2026-10-auth-s1-'));
-	const resourcePersistencePath = await applyLocalSignInMigrations({
-		repositoryRoot: root,
-		runtimeDirectory,
-	});
+	const cleanupRuntimeDirectory = (): Promise<void> =>
+		rm(runtimeDirectory, { recursive: true, force: true });
+	const resourcePersistencePath = await (async (): Promise<string> => {
+		const migrated = await applyLocalSignInMigrations({
+			repositoryRoot: root,
+			runtimeDirectory,
+			...(options.startupSignal === undefined ? {} : { signal: options.startupSignal }),
+			...(options.migrationCommandOverride === undefined
+				? {}
+				: { migrationCommandOverride: options.migrationCommandOverride }),
+			...(options.onMigrationSpawned === undefined
+				? {}
+				: { onProcessSpawned: options.onMigrationSpawned }),
+		});
+		if (options.startupSignal?.aborted) throw new StartupAbortedError(startupAbortMessage);
+		return migrated;
+	})().catch((error: unknown): Promise<never> =>
+		runStartupCleanup(
+			[
+				...(options.beforeStartupCleanup === undefined ? [] : [options.beforeStartupCleanup]),
+				cleanupRuntimeDirectory,
+			],
+			error,
+			'Local auth harness startup cleanup failed',
+		),
+	);
 	const providers = await createExternalSocialProviderProtocol();
 	const totpAuthenticator = createSoftwareTotpAuthenticator(
 		options.authenticatorClock ?? controlledSignInClock,
@@ -323,6 +380,8 @@ export async function startLocalAuthHarness(
 	const forwarderLifecycle = createAuthProofForwarderLifecycle();
 	const httpResponseHolds = createAuthProofHttpResponseHolds();
 	let hostClockMs: number | null = null;
+	let lastForwardedClientAddress: string | null = null;
+	let lastDeferredWorkRejectedCount = 0;
 	const server = createServer((request, response) => {
 		void forwarderLifecycle.trackRequest(async (): Promise<void> => {
 			const transportRequestId = controlledSignInIds.nextId();
@@ -399,6 +458,8 @@ export async function startLocalAuthHarness(
 				delete headers['cf-connecting-ip'];
 				if (!gatewayRequest) {
 					headers['x-auth-proof-client-address'] = browserAddress;
+					if (!pathnameOnly.startsWith('/__auth-proof/'))
+						lastForwardedClientAddress = browserAddress;
 					if (options.cloudflareClientAddress !== 'absent')
 						headers['cf-connecting-ip'] = browserAddress;
 				}
@@ -581,10 +642,29 @@ export async function startLocalAuthHarness(
 		await upstream.close();
 		await centralUnix?.close();
 	}
+	function cleanupStartupFailure(
+		primaryError: unknown,
+		allocatedMiniflare?: Miniflare,
+	): Promise<never> {
+		const steps: (() => Promise<void>)[] = [
+			...(options.beforeStartupCleanup === undefined ? [] : [options.beforeStartupCleanup]),
+			...(allocatedMiniflare === undefined
+				? []
+				: [(): Promise<void> => allocatedMiniflare.dispose()]),
+			...(nodeHost === undefined
+				? []
+				: [(): Promise<void> => nodeHost?.close() ?? Promise.resolve()]),
+			closeServers,
+			cleanupRuntimeDirectory,
+		];
+		return runStartupCleanup(steps, primaryError, 'Local auth harness startup cleanup failed');
+	}
 	await new Promise<void>((resolveListen, rejectListen) => {
 		server.once('error', rejectListen);
 		server.listen(0, '127.0.0.1', resolveListen);
 	});
+	if (options.startupSignal?.aborted)
+		return cleanupStartupFailure(new StartupAbortedError(startupAbortMessage));
 	const address = server.address();
 	if (address === null || typeof address === 'string')
 		throw new Error('Local auth listener unavailable');
@@ -712,10 +792,11 @@ export async function startLocalAuthHarness(
 				siteVerifyURL,
 			});
 		} catch (error) {
-			await closeServers();
-			throw error;
+			return cleanupStartupFailure(error);
 		}
 	}
+	if (options.startupSignal?.aborted)
+		return cleanupStartupFailure(new StartupAbortedError(startupAbortMessage));
 	const outbound = createAuthProofOutbound({
 		issuer,
 		upstreamOrigin: upstream.url,
@@ -911,25 +992,31 @@ export async function startLocalAuthHarness(
 					],
 				}),
 		)
-		.catch(async (error: unknown) => {
-			await closeServers();
-			throw error;
-		});
+		.catch((error: unknown): Promise<never> => cleanupStartupFailure(error));
 	miniflareReady.resolve(miniflare);
+	void miniflare.ready.catch((): void => undefined);
 	const database = await (async (): Promise<SignInDatabase> => {
-		await miniflare.ready;
+		if (options.beforeStartupReady !== undefined) {
+			const signal = options.startupSignal ?? new AbortController().signal;
+			await raceWithAbortSignal(
+				options.beforeStartupReady(signal),
+				options.startupSignal,
+				startupAbortMessage,
+			);
+		}
+		await raceWithAbortSignal(miniflare.ready, options.startupSignal, startupAbortMessage);
 		return (
 			nodeHost?.database ??
-			drizzle(await miniflare.getD1Database('DB', 'sign-in'), { schema: signInSchema })
+			drizzle(
+				await raceWithAbortSignal(
+					miniflare.getD1Database('DB', 'sign-in'),
+					options.startupSignal,
+					startupAbortMessage,
+				),
+				{ schema: signInSchema },
+			)
 		);
-	})().catch(async (error: unknown) => {
-		try {
-			await miniflare.dispose();
-		} finally {
-			await closeServers();
-		}
-		throw error;
-	});
+	})().catch((error: unknown): Promise<never> => cleanupStartupFailure(error, miniflare));
 	let readiness: AuthHarnessReadiness = { ready: false, readinessEvent: 'none' };
 	let requestLimitIdentity: AuthHarnessRequestLimits = {
 		outerCounter: signInHost === 'node' ? 'node-fixed-window' : 'cloudflare-real-binding',
@@ -1225,13 +1312,37 @@ export async function startLocalAuthHarness(
 		async settleDeferredWork(): Promise<void> {
 			const response = await auth('/__auth-proof/deferred-work');
 			if (!response.ok) throw new Error('Deferred work did not settle');
+			lastDeferredWorkRejectedCount = z
+				.strictObject({
+					kind: z.literal('settled'),
+					rejectedCount: z.number().int().nonnegative(),
+				})
+				.parse(await response.json()).rejectedCount;
+		},
+		deferredWorkRejectedCount: (): number => lastDeferredWorkRejectedCount,
+		async resetDatabaseProofState(): Promise<void> {
+			const response = await auth('/__auth-proof/database-control', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ kind: 'reset-proof-state' }),
+			});
+			if (!response.ok) throw new Error('Proof database state reset refused');
 		},
 		currentHostClockMs: (): number => hostClockMs ?? controlledSignInClock.now(),
 		cookie: browser.cookie,
 		useBrowser: browserAddresses.useBrowser,
 		browserAddress: browserAddresses.current,
+		resetBrowserAddresses: (resetOptions?: ProofBrowserAddressReset): void => {
+			browserAddresses.reset(resetOptions);
+			lastForwardedClientAddress = null;
+		},
+		browserAddressMapCounts: browserAddresses.mapCounts,
+		lastForwardedClientAddress: (): string | null => lastForwardedClientAddress,
 		authAsBrowser,
 		clearBrowserSession: browser.clear,
+		googleExchanges: providers.google.exchanges,
+		snapshotSocialProviders: providers.snapshotState,
+		restoreSocialProviders: providers.restoreState,
 		providerCallback: providers.authorize,
 		managementHolds: proofBarriers.managementHolds,
 		httpResponseHolds,

@@ -26,12 +26,36 @@ interface TurnstileVerificationControl {
 	readonly release: () => void;
 }
 
+export interface ControlledTurnstileStateSnapshot {
+	readonly kind: 'controlled-turnstile-state-snapshot';
+}
+
+interface ControlledTurnstilePeerState {
+	readonly issuedTokens: readonly (readonly [string, IssuedTurnstileToken])[];
+	readonly spentTokens: readonly string[];
+	readonly observedRequests: readonly TurnstileVerificationRequest[];
+	readonly issuedCount: number;
+	readonly responseMode: 'normal' | 'error';
+}
+
+const turnstileStateSnapshots = new WeakMap<
+	ControlledTurnstileStateSnapshot,
+	ControlledTurnstilePeerState
+>();
+
 export interface ControlledTurnstileProtocol {
 	readonly issueToken: (props: IssuedTurnstileToken) => string;
 	readonly holdToken: (token: string) => TurnstileVerificationControl;
 	readonly failResponses: () => void;
 	readonly requests: () => readonly TurnstileVerificationRequest[];
-	readonly fetch: V4FetchHandler;
+	/** Capture an opaque immutable snapshot of Turnstile counter, tokens, spent set, history and mode. */
+	readonly snapshotState: () => ControlledTurnstileStateSnapshot;
+	/** Restore Turnstile counter, tokens, spent set, history and mode from a prior snapshot. */
+	readonly restoreState: (snapshot: ControlledTurnstileStateSnapshot) => void;
+	readonly fetch: (
+		request: Parameters<V4FetchHandler>[0],
+		mf?: Parameters<V4FetchHandler>[1],
+	) => Promise<WorkerResponse>;
 }
 
 /** Models only the external verifier. The real captcha plugin sends and checks
@@ -42,11 +66,14 @@ export function createControlledTurnstileProtocol(): ControlledTurnstileProtocol
 	const verificationHolds = new Map<string, VerificationHold>();
 	const observedRequests: TurnstileVerificationRequest[] = [];
 	let issuedCount = 0;
+	// Strictly monotonic across restoreState() calls so reissuing after restore can never resurrect a stale token string.
+	let tokenGeneration = 0;
 	let responseMode: 'normal' | 'error' = 'normal';
 	return {
 		issueToken(props: IssuedTurnstileToken): string {
 			issuedCount += 1;
-			const token = `controlled-turnstile-token-${issuedCount}`;
+			tokenGeneration += 1;
+			const token = `controlled-turnstile-token-${tokenGeneration}-${issuedCount}`;
 			issuedTokens.set(token, props);
 			return token;
 		},
@@ -65,6 +92,39 @@ export function createControlledTurnstileProtocol(): ControlledTurnstileProtocol
 			return observedRequests.map(
 				(request: TurnstileVerificationRequest): TurnstileVerificationRequest => ({ ...request }),
 			);
+		},
+		snapshotState(): ControlledTurnstileStateSnapshot {
+			const token: ControlledTurnstileStateSnapshot = Object.freeze({
+				kind: 'controlled-turnstile-state-snapshot',
+			});
+			turnstileStateSnapshots.set(token, {
+				issuedTokens: [...issuedTokens.entries()].map(
+					([issuedToken, metadata]) => [issuedToken, { ...metadata }] as const,
+				),
+				spentTokens: [...spentTokens],
+				observedRequests: observedRequests.map((entry) => ({ ...entry })),
+				issuedCount,
+				responseMode,
+			});
+			return token;
+		},
+		restoreState(snapshot: ControlledTurnstileStateSnapshot): void {
+			const state = turnstileStateSnapshots.get(snapshot);
+			if (state === undefined) throw new Error('Unknown controlled turnstile state snapshot');
+			for (const hold of verificationHolds.values()) hold.released.resolve();
+			verificationHolds.clear();
+			issuedTokens.clear();
+			for (const [issuedToken, metadata] of state.issuedTokens)
+				issuedTokens.set(issuedToken, { ...metadata });
+			spentTokens.clear();
+			for (const spentToken of state.spentTokens) spentTokens.add(spentToken);
+			observedRequests.splice(
+				0,
+				observedRequests.length,
+				...state.observedRequests.map((entry) => ({ ...entry })),
+			);
+			issuedCount = state.issuedCount;
+			responseMode = state.responseMode;
 		},
 		async fetch(request: Parameters<V4FetchHandler>[0]): Promise<WorkerResponse> {
 			if (request.method !== 'POST')
