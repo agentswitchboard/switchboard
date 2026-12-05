@@ -25,7 +25,7 @@ export function createSocketCloseRegistry(): RegisterSocketClose {
 			const callbacks = new Set<() => void>();
 			const onClose = (): void => {
 				subscriptions.delete(socket);
-				for (const callback of [...callbacks]) callback();
+				for (const callback of callbacks) callback();
 				callbacks.clear();
 			};
 			subscription = { callbacks, onClose };
