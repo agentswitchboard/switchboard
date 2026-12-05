@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { buildLocalComposedView } from './auth-fast-search';
 import {
 	ComposerProxyRequestSchema,
 	composeViewToProviderEnvelope,
@@ -16,7 +17,7 @@ import {
 	type SwitchboardComposedView,
 } from './switchboard-catalog';
 import { matchAuthFastSearchHit } from './switchboard-request-bar-panel';
-import { ClarifyChoiceSchema } from './switchboard-view-schemas';
+import { ClarifyChoiceSchema, SwitchboardComposedViewSchema } from './switchboard-view-schemas';
 
 describe('ClarifyChoiceSchema structured entity rows', () => {
 	const validChoice = {
@@ -46,6 +47,26 @@ describe('ClarifyChoiceSchema structured entity rows', () => {
 			false,
 		);
 		expect(ClarifyChoiceSchema.safeParse({ ...validChoice, extra: 'x' }).success).toBe(false);
+	});
+
+	it('keeps the local clarify view valid when it embeds a 110-character organization name', () => {
+		const organizationName = `Org-${'x'.repeat(106)}`;
+		expect(organizationName).toHaveLength(110);
+
+		const view = buildLocalComposedView('clarify-machines', {
+			organizationName,
+			pendingApprovalCount: 12,
+		});
+
+		expect(SwitchboardComposedViewSchema.safeParse(view).success).toBe(true);
+		expect(validateSwitchboardComposedView(view).kind).toBe('valid');
+		if (view.mode !== 'clarify') {
+			throw new Error('expected a clarify view');
+		}
+		for (const choice of view.clarify.choices) {
+			expect((choice.targetSubtitle ?? '').length).toBeLessThanOrEqual(120);
+		}
+		expect(view.clarify.choices[0]?.targetSubtitle?.startsWith('12 waiting in Org-')).toBe(true);
 	});
 
 	it('requires every clarify choice field in the strict provider grammar', () => {

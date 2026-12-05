@@ -60,6 +60,8 @@ function resolveRestingSize(
 export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProps): ReactElement {
 	const [phase, setPhase] = useState<ConfirmedDestructivePhase>('idle');
 	const buttonRef = useRef<HTMLButtonElement | null>(null);
+	// True once the open dialog's confirm has fired; reset each time the dialog is (re)opened.
+	const confirmConsumedRef = useRef(true);
 	const disabled = props.disabled === true;
 
 	// Disarm synchronously when the action becomes unavailable (render-time state adjustment).
@@ -123,7 +125,12 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 				}}
 				onClick={(): void => {
 					if (disabled) return;
-					setPhase((current) => (current === 'idle' ? 'armed' : 'dialog'));
+					if (phase === 'idle') {
+						setPhase('armed');
+						return;
+					}
+					confirmConsumedRef.current = false;
+					setPhase('dialog');
 				}}
 			>
 				{isArmed ? (props.armedIcon ?? icon) : icon}
@@ -154,7 +161,12 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 					<AlertDialogFooter>
 						<AlertDialogCancel>Cancel</AlertDialogCancel>
 						<AlertDialogAction
+							disabled={phase !== 'dialog'}
 							onClick={(): void => {
+								// Synchronous guard: a second press before re-render, or during the dialog's
+								// exit transition, never confirms twice.
+								if (confirmConsumedRef.current) return;
+								confirmConsumedRef.current = true;
 								setPhase('idle');
 								props.onConfirm();
 							}}

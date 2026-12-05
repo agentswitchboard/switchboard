@@ -210,7 +210,9 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				const approvalsChoiceRow = desktopProof.page.locator('[data-sb-clarify-target="approval"]');
 				await approvalsChoiceRow.waitFor();
 				expect(await approvalsChoiceRow.textContent()).toContain('Pending approvals');
-				await approvalsChoiceRow.getByRole('button', { name: 'Inspect', exact: true }).waitFor();
+				await approvalsChoiceRow
+					.getByRole('button', { name: 'Inspect Pending approvals', exact: true })
+					.waitFor();
 				expect(await desktopProof.page.locator('.lucide-arrow-up-right').count()).toBe(0);
 				expect(await desktopProof.page.getByText('Composed', { exact: true }).count()).toBe(1);
 				expect(upstream.calls).toHaveLength(1);

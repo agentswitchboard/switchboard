@@ -937,10 +937,12 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 			}),
 		);
 
-		const removeAction = screen.getByRole('button', { name: 'Remove' });
+		const removeAction = screen.getByRole('button', { name: 'Remove YubiKey 5C' });
+		expect(removeAction.textContent).toBe('Remove');
 		expect(removeAction.className).toContain('text-destructive');
 		expect(removeAction.querySelector('svg.lucide-trash-2')).not.toBeNull();
-		const inspectAction = screen.getByRole('button', { name: 'Inspect' });
+		const inspectAction = screen.getByRole('button', { name: 'Inspect MacBook Touch ID' });
+		expect(inspectAction.textContent).toBe('Inspect');
 		expect(inspectAction.className).not.toContain('text-destructive');
 		expect(inspectAction.querySelector('svg.lucide-trash-2')).toBeNull();
 		expect(
@@ -966,6 +968,53 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 		expect(approvalRow?.textContent).not.toContain('ws-staging');
 		expect(approvalRow?.querySelector('.lucide-laptop')).not.toBeNull();
 		expect(container.querySelector('.lucide-arrow-up-right')).toBeNull();
+	});
+
+	it('gives same-verb clarify actions distinct accessible names that carry their target', () => {
+		const onClarify = vi.fn();
+		render(
+			createElement(SwitchboardComposedViewRenderer, {
+				view: {
+					mode: 'clarify',
+					title: 'Which passkey should be removed?',
+					subtitle: null,
+					clarify: {
+						kind: 'clarifyChoices',
+						question: 'Select a passkey to draft removal:',
+						choices: [
+							{
+								targetKind: 'passkey',
+								targetTitle: 'YubiKey 5C Primary',
+								targetSubtitle: 'pk-yubikey-01',
+								actionLabel: 'Remove',
+								destructive: true,
+								refinedPrompt: 'Remove passkey pk-yubikey-01',
+							},
+							{
+								targetKind: 'passkey',
+								targetTitle: 'MacBook Touch ID',
+								targetSubtitle: 'pk-laptop-02',
+								actionLabel: 'Remove',
+								destructive: true,
+								refinedPrompt: 'Remove passkey pk-laptop-02',
+							},
+						],
+					},
+				},
+				callbacks: {
+					onClear: vi.fn(),
+					onClarify,
+					onDiscardProposal: vi.fn(),
+					onSubmitProposal: vi.fn(),
+				},
+			}),
+		);
+
+		expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Remove MacBook Touch ID' }));
+		expect(onClarify).toHaveBeenCalledWith('Remove passkey pk-laptop-02');
+		fireEvent.click(screen.getByRole('button', { name: 'Remove YubiKey 5C Primary' }));
+		expect(onClarify).toHaveBeenLastCalledWith('Remove passkey pk-yubikey-01');
 	});
 
 	it('renders compact phone passkey actions named by passkey and keeps sign out one press', () => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createElement, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -78,6 +78,33 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Remove passkey' }));
 		expect(onConfirm).toHaveBeenCalledOnce();
 		expect(confirmButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
+	});
+
+	it('confirms exactly once when the dialog action is pressed twice before the dialog closes', () => {
+		const { onConfirm } = renderConfirmButton();
+		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
+		const confirmAction = within(screen.getByRole('alertdialog')).getByRole('button', {
+			name: 'Remove passkey',
+		});
+
+		// Both presses land before React re-renders (the dialog is still mounted, as during its
+		// exit transition), so only a synchronous guard can stop the second confirm.
+		act((): void => {
+			confirmAction.click();
+			confirmAction.click();
+		});
+
+		expect(onConfirm).toHaveBeenCalledOnce();
+		expect(confirmButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
+
+		// Re-opening the dialog allows exactly one more confirm.
+		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
+		fireEvent.click(
+			within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove passkey' }),
+		);
+		expect(onConfirm).toHaveBeenCalledTimes(2);
 	});
 
 	it('cancelling the dialog returns to idle without confirming', () => {

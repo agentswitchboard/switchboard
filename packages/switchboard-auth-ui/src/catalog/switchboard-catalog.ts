@@ -50,6 +50,7 @@ export {
 	KeyValueListSectionSchema,
 	KnownPasskeySummarySchema,
 	KnownWorkspaceSummarySchema,
+	MAX_CLARIFY_SUBTITLE_LENGTH,
 	MAX_COMPOSER_CONTEXT_ITEMS,
 	MAX_COMPOSER_KEY_VALUE_LENGTH,
 	MAX_COMPOSER_LABEL_LENGTH,

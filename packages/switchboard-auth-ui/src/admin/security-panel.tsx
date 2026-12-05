@@ -260,7 +260,12 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 						tabIndex={-1}
 						role="region"
 						aria-label="Passkey list"
-						className="max-h-64 min-h-14 overflow-y-auto outline-none"
+						className={cn(
+							'max-h-64 min-h-14 overflow-y-auto outline-none',
+							// Phone: inline-end room so the rightmost control's centred 44px hit target
+							// (8px past a 28px button) is not clipped by this scroller.
+							isPhone ? 'pe-3' : 'pe-3 sm:pe-0',
+						)}
 					>
 						<span role="status" className="sr-only">
 							{props.passkeysLoading === true ? 'Loading passkeys…' : ''}

@@ -63,6 +63,8 @@ export const MAX_COMPOSER_TITLE_LENGTH = 160;
 export const MAX_COMPOSER_SUBTITLE_LENGTH = 240;
 export const MAX_COMPOSER_KEY_VALUE_LENGTH = 240;
 export const MAX_COMPOSER_PROMPT_LENGTH = 600;
+/** Upper bound for a clarify choice's muted `targetSubtitle` line. */
+export const MAX_CLARIFY_SUBTITLE_LENGTH = 120;
 
 export function truncateComposerText(value: string, maxLength: number): string {
 	return value.length <= maxLength ? value : value.slice(0, maxLength);
@@ -132,7 +134,7 @@ export const ClarifyTargetKindSchema = z.enum([
 export const ClarifyChoiceSchema = z.strictObject({
 	targetKind: ClarifyTargetKindSchema,
 	targetTitle: z.string().min(1).max(80),
-	targetSubtitle: z.string().max(120).nullable(),
+	targetSubtitle: z.string().max(MAX_CLARIFY_SUBTITLE_LENGTH).nullable(),
 	actionLabel: z.string().min(1).max(32),
 	destructive: z.boolean(),
 	refinedPrompt: z.string().min(1).max(600),

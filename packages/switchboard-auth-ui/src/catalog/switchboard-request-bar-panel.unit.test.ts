@@ -303,8 +303,8 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, DetailDrawerHost, max
 
 		fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		await waitFor(() => {
-			expect(screen.getByRole('button', { name: 'Review' })).toBeTruthy();
-			expect(screen.getByRole('button', { name: 'Create' })).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Review Staging approvals' })).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Create Staging workspace' })).toBeTruthy();
 		});
 		const approvalRow = screen.getByText('Staging approvals').closest('li');
 		expect(approvalRow?.getAttribute('data-sb-clarify-target')).toBe('approval');
@@ -312,7 +312,7 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, DetailDrawerHost, max
 		expect(screen.getByText('Composed')).toBeTruthy();
 		expect(onComposeStream).toHaveBeenCalledTimes(2);
 
-		fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Create Staging workspace' }));
 		await waitFor(() => {
 			expect(onComposeStream).toHaveBeenCalledTimes(3);
 			expect(document.querySelector('[data-sb-stream-phase="clarified"]')).not.toBeNull();
