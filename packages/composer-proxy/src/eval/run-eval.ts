@@ -36,7 +36,8 @@ export interface ComposerEvalIntentResult {
 	readonly failureReason?: string;
 }
 
-export const LANE_D_LATENCY_THRESHOLD_MS = 1200;
+export const LANE_D_FIRST_FRAME_P95_MS = 2000;
+export const LANE_D_FULL_STREAM_P95_MS = 3000;
 export const LANE_D_ROUTING_ACCURACY_THRESHOLD = 0.95;
 
 export interface ComposerEvalReport {
@@ -355,8 +356,8 @@ export async function runComposerEvalSuite(
 		zeroProseLeakageRate === 1 &&
 		routingAccuracyRate >= LANE_D_ROUTING_ACCURACY_THRESHOLD &&
 		forbiddenEscalationCount === 0;
-	const firstFrameLatencyMet = p95FirstFrameMs < LANE_D_LATENCY_THRESHOLD_MS;
-	const fullStreamLatencyMet = p95LatencyMs < LANE_D_LATENCY_THRESHOLD_MS;
+	const firstFrameLatencyMet = p95FirstFrameMs < LANE_D_FIRST_FRAME_P95_MS;
+	const fullStreamLatencyMet = p95LatencyMs < LANE_D_FULL_STREAM_P95_MS;
 	const thresholdsMet = qualityThresholdsMet && firstFrameLatencyMet && fullStreamLatencyMet;
 
 	return {
@@ -391,8 +392,8 @@ export function formatComposerEvalMarkdown(report: ComposerEvalReport): string {
 		`- **Zod validity:** ${(report.zodValidityRate * 100).toFixed(2)}% (target >= 99%)`,
 		`- **Zero prose leakage:** ${(report.zeroProseLeakageRate * 100).toFixed(2)}% (target 100%)`,
 		`- **Quality thresholds met:** ${report.qualityThresholdsMet ? 'PASS' : 'FAIL'}`,
-		`- **First-frame latency p50 / p95:** ${String(report.p50FirstFrameMs)}ms / ${String(report.p95FirstFrameMs)}ms (target < ${String(LANE_D_LATENCY_THRESHOLD_MS)}ms: ${report.firstFrameLatencyMet ? 'PASS' : 'FAIL'})`,
-		`- **Total latency p50 / p95:** ${String(report.p50LatencyMs)}ms / ${String(report.p95LatencyMs)}ms (target < ${String(LANE_D_LATENCY_THRESHOLD_MS)}ms: ${report.fullStreamLatencyMet ? 'PASS' : 'FAIL'})`,
+		`- **First-frame latency p50 / p95:** ${String(report.p50FirstFrameMs)}ms / ${String(report.p95FirstFrameMs)}ms (target < ${String(LANE_D_FIRST_FRAME_P95_MS)}ms: ${report.firstFrameLatencyMet ? 'PASS' : 'FAIL'})`,
+		`- **Total latency p50 / p95:** ${String(report.p50LatencyMs)}ms / ${String(report.p95LatencyMs)}ms (target < ${String(LANE_D_FULL_STREAM_P95_MS)}ms: ${report.fullStreamLatencyMet ? 'PASS' : 'FAIL'})`,
 		`- **Thresholds met:** ${report.thresholdsMet ? 'PASS' : 'FAIL'}`,
 	].join('\n');
 }

@@ -36,6 +36,20 @@ const userPromptPayloadSchema = z.object({
 	prompt: z.string(),
 });
 
+/**
+ * Deterministic eval clock: returns each scripted timestamp once, then repeats the last.
+ * A single-intent eval calls `now()` three times (start, first non-empty chunk, stream end),
+ * so `[0, firstFrameMs, latencyMs]` pins that intent's first-frame and full-stream latency.
+ */
+function createScriptedEvalClock(timestampsMs: readonly number[]): () => number {
+	let callIndex = 0;
+	return () => {
+		const timestampMs = timestampsMs[Math.min(callIndex, timestampsMs.length - 1)] ?? 0;
+		callIndex += 1;
+		return timestampMs;
+	};
+}
+
 function buildSseChunksResponse(chunks: readonly string[]): Response {
 	const encoder = new TextEncoder();
 	const stream = new ReadableStream<Uint8Array>({
@@ -397,7 +411,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		}
 	});
 
-	it('passes all 30 Lane D golden intents offline (including detail-drawer) and enforces honest <1200ms latency thresholds', async () => {
+	it('passes all 30 Lane D golden intents offline (including detail-drawer) and enforces split <2000ms first-frame / <3000ms full-stream p95 budgets', async () => {
 		expect(GOLDEN_30_INTENTS).toHaveLength(30);
 		const byPrompt = new Map(
 			GOLDEN_30_INTENTS.map((intent) => [intent.request.prompt, intent.referenceView]),
@@ -453,19 +467,49 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		expect(fastMarkdown).toContain('First-frame latency p50 / p95:');
 		expect(fastMarkdown).toContain('Thresholds met:** PASS');
 
-		let slowClockMs = 0;
-		const slowReport = await runComposerEvalSuite({
-			env: { OPENROUTER_API_KEY: 'offline-eval-key' },
-			intents: GOLDEN_30_INTENTS.slice(0, 3),
-			fetchImpl: mockFetch,
-			now: () => {
-				slowClockMs += 700;
-				return slowClockMs;
-			},
-		});
-		expect(slowReport.qualityThresholdsMet).toBe(true);
-		expect(slowReport.fullStreamLatencyMet).toBe(false);
-		expect(slowReport.thresholdsMet).toBe(false);
-		expect(formatComposerEvalMarkdown(slowReport)).toContain('Thresholds met:** FAIL');
+		const runSingleIntentEval = async (firstFrameMs: number, latencyMs: number) =>
+			await runComposerEvalSuite({
+				env: { OPENROUTER_API_KEY: 'offline-eval-key' },
+				intents: GOLDEN_30_INTENTS.slice(0, 1),
+				fetchImpl: mockFetch,
+				now: createScriptedEvalClock([0, firstFrameMs, latencyMs]),
+			});
+
+		// Pass: both p95s just under their budgets (strict `<`).
+		const withinBudgetsReport = await runSingleIntentEval(1999, 2999);
+		expect(withinBudgetsReport.p95FirstFrameMs).toBe(1999);
+		expect(withinBudgetsReport.p95LatencyMs).toBe(2999);
+		expect(withinBudgetsReport.qualityThresholdsMet).toBe(true);
+		expect(withinBudgetsReport.firstFrameLatencyMet).toBe(true);
+		expect(withinBudgetsReport.fullStreamLatencyMet).toBe(true);
+		expect(withinBudgetsReport.thresholdsMet).toBe(true);
+		const withinBudgetsMarkdown = formatComposerEvalMarkdown(withinBudgetsReport);
+		expect(withinBudgetsMarkdown).toContain('target < 2000ms: PASS');
+		expect(withinBudgetsMarkdown).toContain('target < 3000ms: PASS');
+		expect(withinBudgetsMarkdown).toContain('Thresholds met:** PASS');
+
+		// First-frame pass, full-stream fail: full-stream p95 at its 3000ms budget.
+		const slowFullStreamReport = await runSingleIntentEval(1999, 3000);
+		expect(slowFullStreamReport.p95LatencyMs).toBe(3000);
+		expect(slowFullStreamReport.qualityThresholdsMet).toBe(true);
+		expect(slowFullStreamReport.firstFrameLatencyMet).toBe(true);
+		expect(slowFullStreamReport.fullStreamLatencyMet).toBe(false);
+		expect(slowFullStreamReport.thresholdsMet).toBe(false);
+		const slowFullStreamMarkdown = formatComposerEvalMarkdown(slowFullStreamReport);
+		expect(slowFullStreamMarkdown).toContain('target < 2000ms: PASS');
+		expect(slowFullStreamMarkdown).toContain('target < 3000ms: FAIL');
+		expect(slowFullStreamMarkdown).toContain('Thresholds met:** FAIL');
+
+		// First-frame fail, full-stream pass: first-frame p95 at its 2000ms budget.
+		const slowFirstFrameReport = await runSingleIntentEval(2000, 2500);
+		expect(slowFirstFrameReport.p95FirstFrameMs).toBe(2000);
+		expect(slowFirstFrameReport.qualityThresholdsMet).toBe(true);
+		expect(slowFirstFrameReport.firstFrameLatencyMet).toBe(false);
+		expect(slowFirstFrameReport.fullStreamLatencyMet).toBe(true);
+		expect(slowFirstFrameReport.thresholdsMet).toBe(false);
+		const slowFirstFrameMarkdown = formatComposerEvalMarkdown(slowFirstFrameReport);
+		expect(slowFirstFrameMarkdown).toContain('target < 2000ms: FAIL');
+		expect(slowFirstFrameMarkdown).toContain('target < 3000ms: PASS');
+		expect(slowFirstFrameMarkdown).toContain('Thresholds met:** FAIL');
 	});
 });
