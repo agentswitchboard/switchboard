@@ -162,3 +162,50 @@ it('an older Refresh that lands after a decision cannot bring the request back t
 	expect(cardStatus(approvalId)).toBe('waiting');
 	expect(waitingCounts.at(-1)).toBe(1);
 });
+
+it('an older Refresh cannot restore a request after a follow-up read returns notVisible', async () => {
+	// Arrange: Refresh reads callId while waiting (held), then decide returns savedDecision and
+	// the follow-up read returns notVisible before Refresh finishes reading the second request.
+	const heldRead = Promise.withResolvers<ScriptedReply>();
+	let callReads = 0;
+	const central = standInCentral({
+		views: [waitingCall, providerApprovalView],
+		read: (requestId) => {
+			if (requestId !== callId) return undefined;
+			callReads += 1;
+			if (callReads === 1) return undefined;
+			if (callReads === 2) {
+				const waitingSnapshot = readReply(central.views, callId);
+				return { kind: 'held', release: heldRead.promise.then(() => waitingSnapshot) };
+			}
+			return { kind: 'answer', body: { kind: 'notVisible' } };
+		},
+		decide: () => ({ kind: 'answer', body: savedAllow }),
+	});
+	const waitingCounts: number[] = [];
+	await renderLiveApprovals({ ports: central.ports, waitingCounts });
+	await vi.waitFor(() => {
+		expect(pageButton('Refresh')?.disabled).toBe(false);
+		expect(cardButton(callId, 'Allow')?.disabled).toBe(false);
+	});
+
+	// Act: Refresh holds the older waiting read; decide succeeds and follow-up read returns
+	// notVisible; then the older Refresh finishes.
+	await click(pageButton('Refresh'));
+	await vi.waitFor(() => {
+		expect(callReads).toBe(2);
+	});
+	await click(cardButton(callId, 'Allow'));
+	await React.act(async () => {
+		heldRead.resolve({ kind: 'close' });
+		await heldRead.promise;
+	});
+
+	// Assert: the newer notVisible result wins over the older Refresh snapshot; the card stays gone.
+	await vi.waitFor(() => {
+		expect(pageButton('Refresh')?.disabled).toBe(false);
+		expect(cardStatus(callId)).toBeUndefined();
+	});
+	expect(cardStatus(approvalId)).toBe('waiting');
+	expect(waitingCounts.at(-1)).toBe(1);
+});

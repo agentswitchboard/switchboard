@@ -182,6 +182,9 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		const read = await readPersonApprovalView({ link, requestId });
 		if (linkRef.current !== link) return 'superseded';
 		if (read.kind !== 'visible' && read.kind !== 'not-visible') return 'unread';
+		if (read.kind === 'not-visible') {
+			setSettlements((current) => new Map(current).set(requestId, { kind: 'gone' }));
+		}
 		setCentral((current) => {
 			if (current.kind !== 'loaded') return current;
 			return {
