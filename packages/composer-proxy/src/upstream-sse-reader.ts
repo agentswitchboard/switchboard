@@ -281,7 +281,7 @@ export function createContentDeltaSource(
 						'Upstream LLM emitted content after terminal finish_reason "stop".',
 					);
 				}
-				if (parsed.finishReason !== null) {
+				if (parsed.finishReason !== null && parsed.finishReason !== 'stop') {
 					return makeTransportFailure(
 						'upstream-incomplete',
 						'Upstream LLM emitted conflicting finish_reason after terminal "stop".',

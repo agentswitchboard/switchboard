@@ -226,7 +226,7 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 		expect(malformedSseResult.ok).toBe(false);
 	});
 
-	it('rejects empty finish_reason, content after finish_reason "stop", and conflicting finish_reason after "stop", while allowing trailing empty metadata before [DONE] (R2 P1-3)', async () => {
+	it('rejects empty finish_reason, content after finish_reason "stop", and conflicting finish_reason after "stop", while allowing idempotent "stop" and trailing empty metadata before [DONE] (R2 P1-3)', async () => {
 		const validJson = JSON.stringify(composeViewToProviderEnvelope(VALID_SHOW_VIEW));
 		const splitAt = Math.floor(validJson.length / 2);
 
@@ -269,25 +269,48 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 			expect(emptyFinishReason.code).toBe('upstream-incomplete');
 		}
 
-		// 3) Conflicting/duplicate finish_reason after "stop" fails closed.
-		const conflictingFinishFetch: FetchLike = async () =>
+		// 3) Conflicting finish_reason after "stop" fails closed.
+		for (const conflictingReason of ['length', '']) {
+			const conflictingFinishFetch: FetchLike = async () =>
+				new Response(
+					encodeSse([
+						`data: ${JSON.stringify({ choices: [{ delta: { content: validJson }, finish_reason: 'stop' }] })}\n\n`,
+						`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: conflictingReason }] })}\n\n`,
+						'data: [DONE]\n\n',
+					]),
+					{ status: 200, headers: { 'content-type': 'text/event-stream' } },
+				);
+			const conflictingFinish = await requestValidatedComposedViewFromUpstream({
+				request: VALID_REQUEST,
+				env: { OPENROUTER_API_KEY: 'test-key' },
+				fetchImpl: conflictingFinishFetch,
+			});
+			expect(conflictingFinish.ok).toBe(false);
+			if (!conflictingFinish.ok) {
+				expect(conflictingFinish.code).toBe('upstream-incomplete');
+			}
+		}
+
+		// 3b) OpenRouter repeats finish_reason "stop" with empty content on its trailing usage chunk.
+		const idempotentStopUsageFetch: FetchLike = async () =>
 			new Response(
 				encodeSse([
-					`data: ${JSON.stringify({ choices: [{ delta: { content: validJson }, finish_reason: 'stop' }] })}\n\n`,
-					`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`,
+					`data: ${JSON.stringify({ choices: [{ delta: { content: validJson }, finish_reason: null }] })}\n\n`,
+					`data: ${JSON.stringify({ choices: [{ delta: { content: '' }, finish_reason: 'stop' }] })}\n\n`,
+					`data: ${JSON.stringify({
+						choices: [{ delta: { content: '' }, finish_reason: 'stop' }],
+						usage: { prompt_tokens: 120, completion_tokens: 80, total_tokens: 200 },
+					})}\n\n`,
 					'data: [DONE]\n\n',
 				]),
 				{ status: 200, headers: { 'content-type': 'text/event-stream' } },
 			);
-		const conflictingFinish = await requestValidatedComposedViewFromUpstream({
+		const idempotentStopUsage = await requestValidatedComposedViewFromUpstream({
 			request: VALID_REQUEST,
 			env: { OPENROUTER_API_KEY: 'test-key' },
-			fetchImpl: conflictingFinishFetch,
+			fetchImpl: idempotentStopUsageFetch,
 		});
-		expect(conflictingFinish.ok).toBe(false);
-		if (!conflictingFinish.ok) {
-			expect(conflictingFinish.code).toBe('upstream-incomplete');
-		}
+		expect(idempotentStopUsage.ok).toBe(true);
 
 		// 4) Trailing empty usage/metadata chunk after "stop" followed by [DONE] succeeds cleanly.
 		const trailingMetadataFetch: FetchLike = async () =>
