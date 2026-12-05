@@ -231,11 +231,12 @@ describe('Switchboard CI workflow topology', () => {
 
 		// Step-level DAG ordering:
 		// restore-chromium (bg) || setup-agent-vm -> wait: restore-chromium
-		// -> chromium (bg) || pnpm build -> wait: chromium -> playwright --version -> Run E2E shard
+		// -> chromium (bg) || (restore-build -> conditional pnpm build) -> wait: chromium -> playwright --version -> Run E2E shard
 		const restoreChromium = host.indexOf('      - name: Restore Chromium');
 		const setupNode = host.indexOf('      - name: Set up Node workspace');
 		const waitRestoreChromium = host.indexOf('      - wait: restore-chromium');
 		const chromiumInstall = host.indexOf('      - name: Install Chromium for Playwright');
+		const restoreBuild = host.indexOf('      - name: Restore workspace build');
 		const buildWorkspace = host.indexOf('      - name: Build workspace');
 		const waitChromium = host.indexOf('      - wait: chromium');
 		const recordVersion = host.indexOf('      - name: Record browser version');
@@ -245,10 +246,35 @@ describe('Switchboard CI workflow topology', () => {
 		expect(setupNode).toBeGreaterThan(restoreChromium);
 		expect(waitRestoreChromium).toBeGreaterThan(setupNode);
 		expect(chromiumInstall).toBeGreaterThan(waitRestoreChromium);
-		expect(buildWorkspace).toBeGreaterThan(chromiumInstall);
+		expect(restoreBuild).toBeGreaterThan(chromiumInstall);
+		expect(buildWorkspace).toBeGreaterThan(restoreBuild);
 		expect(waitChromium).toBeGreaterThan(buildWorkspace);
 		expect(recordVersion).toBeGreaterThan(waitChromium);
 		expect(runShard).toBeGreaterThan(recordVersion);
+
+		const stepBlocks = extractStepBlocks(host);
+		const restoreBuildBlock = stepBlocks.find((block) =>
+			block.startsWith('      - name: Restore workspace build\n'),
+		);
+		expect(restoreBuildBlock, 'missing Restore workspace build step').toBeDefined();
+		expect(restoreBuildBlock).toContain('        id: restore-build');
+		expect(restoreBuildBlock).toContain(
+			'        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4',
+		);
+		expect(restoreBuildBlock).toContain('packages/*/dist');
+		expect(restoreBuildBlock).toContain('packages/oauth-approval-ui/__generated__');
+		expect(restoreBuildBlock).toContain('packages/sign-in-core/__generated__');
+		expect(restoreBuildBlock).toContain(
+			'key: ${{ runner.os }}-node24.7.0-workspace-build-${{ hashFiles(',
+		);
+		expect(restoreBuildBlock).not.toContain('restore-keys:');
+
+		const buildWorkspaceBlock = stepBlocks.find((block) =>
+			block.startsWith('      - name: Build workspace\n'),
+		);
+		expect(buildWorkspaceBlock, 'missing Build workspace step').toBeDefined();
+		expect(buildWorkspaceBlock).toContain("if: steps.restore-build.outputs.cache-hit != 'true'");
+		expect(buildWorkspaceBlock).toContain('run: pnpm build');
 
 		expect(host).toContain('        id: restore-chromium\n        background: true');
 		expect(host).toContain('        id: chromium\n        background: true');
