@@ -11,11 +11,23 @@ import {
 	TableRow,
 } from '@agent-collaboration/switchboard-ui/ui/table';
 import { cn } from 'cn';
-import { AlertCircleIcon, ArrowUpRightIcon, InfoIcon, XIcon } from 'lucide-react';
+import {
+	AlertCircleIcon,
+	CompassIcon,
+	InfoIcon,
+	KeyRoundIcon,
+	LaptopIcon,
+	LayersIcon,
+	ShieldAlertIcon,
+	ShieldCheckIcon,
+	Trash2Icon,
+	XIcon,
+} from 'lucide-react';
 import type { ReactElement } from 'react';
 
 import { formatShortId } from '../admin/format-short-id';
 import type {
+	ClarifyTargetKind,
 	ComposerDestination,
 	KnownPasskeySummary,
 	KnownWorkspaceSummary,
@@ -60,11 +72,74 @@ export interface SwitchboardComposerCallbacks {
 	readonly activeProposalPayload?: SwitchboardProposalPayload | null;
 	readonly activeProposalError?: string | null;
 	readonly activeProposalSubmitting?: boolean;
+	/**
+	 * Client-owned call to action rendered right-aligned under an inline `show` view, for example
+	 * `Open Approvals page` after a destination quick chip. Never supplied by the model.
+	 */
+	readonly footerAction?: ComposedSurfaceFooterAction | null;
+}
+
+export interface ComposedSurfaceFooterAction {
+	readonly label: string;
+	readonly onSelect: () => void;
 }
 
 export interface SwitchboardSectionRendererProps {
 	readonly section: SwitchboardSection;
 	readonly callbacks: SwitchboardComposerCallbacks;
+}
+
+/** Framed 32px icon box shared by structured entity rows (clarify choices, approval summaries). */
+function EntityIconBox(props: { readonly children: ReactElement }): ReactElement {
+	return (
+		<span
+			aria-hidden="true"
+			className="grid size-8 shrink-0 place-items-center rounded-lg border border-border bg-elevated text-primary-text"
+		>
+			{props.children}
+		</span>
+	);
+}
+
+function ClarifyTargetIcon(props: { readonly targetKind: ClarifyTargetKind }): ReactElement {
+	switch (props.targetKind) {
+		case 'passkey':
+			return <KeyRoundIcon className="size-4" aria-hidden="true" />;
+		case 'device':
+			return <LaptopIcon className="size-4" aria-hidden="true" />;
+		case 'workspace':
+			return <LayersIcon className="size-4" aria-hidden="true" />;
+		case 'approval':
+			return <ShieldCheckIcon className="size-4" aria-hidden="true" />;
+		case 'security':
+			return <ShieldAlertIcon className="size-4" aria-hidden="true" />;
+		case 'general':
+			return <CompassIcon className="size-4" aria-hidden="true" />;
+		default: {
+			const exhaustive: never = props.targetKind;
+			return exhaustive;
+		}
+	}
+}
+
+/**
+ * Secondary line for an approval summary row: the caller's subtitle, otherwise the friendly
+ * workspace name (never a raw workspace slug or full ID).
+ */
+function describeApprovalSummaryItem(
+	item: ComposerApprovalSummaryItem,
+	knownWorkspaces: readonly KnownWorkspaceSummary[] | undefined,
+): string | null {
+	if (item.subtitle !== undefined && item.subtitle.trim().length > 0) {
+		return item.subtitle;
+	}
+	const workspaceId = item.workspaceId?.trim();
+	if (workspaceId === undefined || workspaceId.length === 0) {
+		return null;
+	}
+	const workspaceName =
+		knownWorkspaces?.find((ws) => ws.id === workspaceId)?.name ?? formatShortId(workspaceId);
+	return `Workspace ${workspaceName}`;
 }
 
 const TIMELINE_DOT_CLASS: Readonly<Record<'neutral' | 'info' | 'warning' | 'destructive', string>> =
@@ -94,23 +169,46 @@ export function SwitchboardSectionRenderer({
 			return (
 				<div className="flex flex-col gap-2.5">
 					<p className="text-xs text-muted-foreground">{section.question}</p>
-					<div className="flex flex-wrap gap-1.5">
+					<ul className="flex flex-col gap-2">
 						{section.choices.map((choice) => (
-							<Button
-								key={`${choice.label}:${choice.refinedPrompt}`}
-								type="button"
-								variant="chip"
-								shape="pill"
-								size="xs"
-								onClick={(): void => {
-									callbacks.onClarify(choice.refinedPrompt);
-								}}
+							<li
+								key={`${choice.targetKind}:${choice.targetTitle}:${choice.refinedPrompt}`}
+								data-sb-clarify-target={choice.targetKind}
+								className="flex items-center gap-3 rounded-lg border border-border-subtle bg-card/50 px-3.5 py-2.5"
 							>
-								<ArrowUpRightIcon className="size-3" aria-hidden="true" />
-								<span>{choice.label}</span>
-							</Button>
+								<EntityIconBox>
+									<ClarifyTargetIcon targetKind={choice.targetKind} />
+								</EntityIconBox>
+								<div className="flex min-w-0 flex-1 flex-col">
+									<span className="truncate text-sm font-semibold text-foreground">
+										{choice.targetTitle}
+									</span>
+									{choice.targetSubtitle !== null && choice.targetSubtitle.trim().length > 0 ? (
+										<span className="truncate text-xs text-faint-foreground">
+											{choice.targetSubtitle}
+										</span>
+									) : null}
+								</div>
+								<Button
+									type="button"
+									variant={choice.destructive ? 'destructive' : 'outline'}
+									size="sm"
+									className="sb-phone-hitbox"
+									// Short visible verb; the accessible name keeps the target so screen
+									// readers can tell "Remove YubiKey…" from "Remove MacBook…".
+									aria-label={`${choice.actionLabel} ${choice.targetTitle}`}
+									onClick={(): void => {
+										callbacks.onClarify(choice.refinedPrompt);
+									}}
+								>
+									{choice.destructive ? (
+										<Trash2Icon className="size-3.5" aria-hidden="true" />
+									) : null}
+									<span>{choice.actionLabel}</span>
+								</Button>
+							</li>
 						))}
-					</div>
+					</ul>
 				</div>
 			);
 
@@ -226,22 +324,28 @@ export function SwitchboardSectionRenderer({
 						</p>
 					) : (
 						<ul className="flex flex-col gap-2">
-							{matching.map((item) => (
-								<li
-									key={item.id}
-									className="flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-card/50 px-3.5 py-2.5 text-sm"
-								>
-									<div className="flex flex-col gap-0.5">
-										<span className="font-medium text-foreground">{item.title}</span>
-										{item.subtitle === undefined ? null : (
-											<span className="text-xs text-muted-foreground">{item.subtitle}</span>
-										)}
-									</div>
-									<Badge variant="accent">
-										{item.kind === 'machine-login' ? 'Machine login' : item.kind}
-									</Badge>
-								</li>
-							))}
+							{matching.map((item) => {
+								const subtext = describeApprovalSummaryItem(item, callbacks.knownWorkspaces);
+								return (
+									<li
+										key={item.id}
+										className="flex items-center gap-3 rounded-lg border border-border-subtle bg-card/50 px-3.5 py-2.5"
+									>
+										<EntityIconBox>
+											<LaptopIcon className="size-4" aria-hidden="true" />
+										</EntityIconBox>
+										<div className="flex min-w-0 flex-1 flex-col">
+											<span className="truncate text-sm font-semibold text-foreground">
+												{item.title}
+											</span>
+											{subtext === null ? null : (
+												<span className="truncate text-xs text-faint-foreground">{subtext}</span>
+											)}
+										</div>
+										<Badge variant="accent">Machine login</Badge>
+									</li>
+								);
+							})}
 						</ul>
 					)}
 				</div>
@@ -396,10 +500,12 @@ function ComposedSurfaceFrame(props: {
 	readonly subtitle: string | null;
 	readonly proposalBadge: 'proposal' | 'destructive' | null | undefined;
 	readonly onClear: () => void;
+	readonly footerAction?: ComposedSurfaceFooterAction | null;
 	readonly children: ReactElement | readonly ReactElement[];
 }): ReactElement {
+	const footerAction = props.footerAction ?? null;
 	return (
-		<section className="sb-composed-surface flex flex-col gap-3.5 rounded-xl border border-primary/30 p-5">
+		<section className="sb-composed-surface sb-fade-in flex flex-col gap-3.5 rounded-xl border border-primary/30 p-5">
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<h3 className="text-sm font-semibold text-foreground">{props.title}</h3>
 				{props.proposalBadge === 'proposal' ? (
@@ -422,6 +528,13 @@ function ComposedSurfaceFrame(props: {
 				<p className="text-xs text-muted-foreground">{props.subtitle}</p>
 			) : null}
 			{props.children}
+			{footerAction === null ? null : (
+				<div className="flex justify-end border-t border-border-subtle pt-3">
+					<Button type="button" size="sm" onClick={footerAction.onSelect}>
+						<span>{footerAction.label}</span>
+					</Button>
+				</div>
+			)}
 		</section>
 	);
 }
@@ -438,6 +551,7 @@ export function SwitchboardComposedViewRenderer({
 					subtitle={view.subtitle}
 					proposalBadge={null}
 					onClear={callbacks.onClear}
+					footerAction={callbacks.footerAction ?? null}
 				>
 					{view.sections.map((section, index) => (
 						<SwitchboardSectionRenderer

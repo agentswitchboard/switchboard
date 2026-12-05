@@ -27,6 +27,11 @@ export {
 export { Badge, badgeVariants, type BadgeProps } from './ui/badge';
 export { Button, buttonVariants, type ButtonProps } from './ui/button';
 export {
+	ConfirmedDestructiveButton,
+	type ConfirmedDestructiveButtonProps,
+	type ConfirmedDestructivePhase,
+} from './ui/confirmed-destructive-button';
+export {
 	Card,
 	CardContent,
 	CardDescription,

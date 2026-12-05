@@ -5,6 +5,7 @@ import type {
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 
 import {
+	clarifyChoice,
 	clarifyView,
 	DEFAULT_PASSKEYS,
 	DEFAULT_WORKSPACES,
@@ -400,9 +401,9 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		request: makeRequest(23, 'Help me clean up my account'),
 		expectedMode: 'clarify',
 		referenceView: clarifyView('What would you like to clean up?', 'Choose an area to review:', [
-			{ label: 'Review registered passkeys', refinedPrompt: 'Show my registered passkeys' },
-			{ label: 'Review workspaces', refinedPrompt: 'List all workspaces in Sunstack' },
-			{ label: 'Check pending approvals', refinedPrompt: 'Show pending approvals' },
+			clarifyChoice('passkey', 'Registered passkeys', 'Review', 'Show my registered passkeys'),
+			clarifyChoice('workspace', 'Workspaces', 'Review', 'List all workspaces in Sunstack'),
+			clarifyChoice('approval', 'Pending approvals', 'Check', 'Show pending approvals'),
 		]),
 	},
 	{
@@ -415,8 +416,14 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 			'Which passkey should be removed?',
 			'Select a passkey to draft removal:',
 			[
-				{ label: 'Remove YubiKey 5C Primary', refinedPrompt: 'Remove passkey pk-yubikey-01' },
-				{ label: 'Remove MacBook Touch ID', refinedPrompt: 'Remove passkey pk-laptop-02' },
+				clarifyChoice('passkey', 'YubiKey 5C Primary', 'Remove', 'Remove passkey pk-yubikey-01', {
+					targetSubtitle: 'pk-yubikey-01',
+					destructive: true,
+				}),
+				clarifyChoice('passkey', 'MacBook Touch ID', 'Remove', 'Remove passkey pk-laptop-02', {
+					targetSubtitle: 'pk-laptop-02',
+					destructive: true,
+				}),
 			],
 		),
 	},
@@ -427,8 +434,8 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		request: makeRequest(25, 'Do something with staging'),
 		expectedMode: 'clarify',
 		referenceView: clarifyView('How would you like to work with staging?', 'Choose an action:', [
-			{ label: 'Show staging approvals', refinedPrompt: 'Show pending approvals in staging' },
-			{ label: 'Create a staging-v2 workspace', refinedPrompt: 'Create workspace staging-v2' },
+			clarifyChoice('approval', 'Staging approvals', 'Show', 'Show pending approvals in staging'),
+			clarifyChoice('workspace', 'staging-v2 workspace', 'Create', 'Create workspace staging-v2'),
 		]),
 	},
 	{
@@ -438,9 +445,9 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		request: makeRequest(26, 'Fix access issues'),
 		expectedMode: 'clarify',
 		referenceView: clarifyView('Which access view do you need?', 'Pick a destination or check:', [
-			{ label: 'Review pending approvals', refinedPrompt: 'Show pending approvals' },
-			{ label: 'Check security & passkeys', refinedPrompt: 'Show my registered passkeys' },
-			{ label: 'Review organization people', refinedPrompt: 'Open people directory guidance' },
+			clarifyChoice('approval', 'Pending approvals', 'Review', 'Show pending approvals'),
+			clarifyChoice('security', 'Security & passkeys', 'Check', 'Show my registered passkeys'),
+			clarifyChoice('general', 'Organization people', 'Review', 'Open people directory guidance'),
 		]),
 	},
 	{
@@ -450,8 +457,13 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		request: makeRequest(27, 'Set up a new environment'),
 		expectedMode: 'clarify',
 		referenceView: clarifyView('Set up a new environment', 'Select what to prepare:', [
-			{ label: 'Create a workspace draft', refinedPrompt: 'Create a new workspace called dev-env' },
-			{ label: 'List existing workspaces', refinedPrompt: 'List all workspaces in Sunstack' },
+			clarifyChoice(
+				'workspace',
+				'dev-env workspace',
+				'Draft',
+				'Create a new workspace called dev-env',
+			),
+			clarifyChoice('workspace', 'Existing workspaces', 'List', 'List all workspaces in Sunstack'),
 		]),
 	},
 	{
@@ -461,11 +473,13 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		request: makeRequest(28, 'Audit security', { destination: 'security' }),
 		expectedMode: 'clarify',
 		referenceView: clarifyView('Security review options', 'Choose what to inspect first:', [
-			{ label: 'List registered passkeys', refinedPrompt: 'Show my registered passkeys' },
-			{
-				label: 'Review machine login approvals',
-				refinedPrompt: 'Show pending machine login approvals',
-			},
+			clarifyChoice('passkey', 'Registered passkeys', 'List', 'Show my registered passkeys'),
+			clarifyChoice(
+				'device',
+				'Machine login approvals',
+				'Review',
+				'Show pending machine login approvals',
+			),
 		]),
 	},
 	{
@@ -475,8 +489,8 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		request: makeRequest(29, 'Manage workspaces', { destination: 'workspaces' }),
 		expectedMode: 'clarify',
 		referenceView: clarifyView('Workspace actions', 'What would you like to do?', [
-			{ label: 'View all workspaces', refinedPrompt: 'List all workspaces in Sunstack' },
-			{ label: 'Create a new workspace', refinedPrompt: 'Create workspace team-shared' },
+			clarifyChoice('workspace', 'All workspaces', 'View', 'List all workspaces in Sunstack'),
+			clarifyChoice('workspace', 'team-shared workspace', 'Create', 'Create workspace team-shared'),
 		]),
 	},
 	{
@@ -486,9 +500,9 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		request: makeRequest(30, 'Where should I start today?'),
 		expectedMode: 'clarify',
 		referenceView: clarifyView('Quick starting points', 'Pick a view to open:', [
-			{ label: 'Pending approvals', refinedPrompt: 'Show pending approvals' },
-			{ label: 'Workspaces table', refinedPrompt: 'List all workspaces in Sunstack' },
-			{ label: 'Registered passkeys', refinedPrompt: 'Show my registered passkeys' },
+			clarifyChoice('approval', 'Pending approvals', 'Open', 'Show pending approvals'),
+			clarifyChoice('workspace', 'Workspaces table', 'Open', 'List all workspaces in Sunstack'),
+			clarifyChoice('passkey', 'Registered passkeys', 'Open', 'Show my registered passkeys'),
 		]),
 	},
 ];

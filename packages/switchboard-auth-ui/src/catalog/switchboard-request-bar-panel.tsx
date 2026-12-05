@@ -6,10 +6,20 @@ import {
 	type ComposerTimerAdapter,
 	type TrustedDestructiveTarget,
 } from '@agent-collaboration/switchboard-genui';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactElement,
+	type ReactNode,
+} from 'react';
 
 import {
 	SwitchboardComposedViewRenderer,
+	type ComposedSurfaceFooterAction,
 	type ComposerApprovalSummaryItem,
 	type SwitchboardComposerCallbacks,
 } from '../registry/switchboard-registry';
@@ -20,6 +30,7 @@ import {
 	type AuthFastSearchHit,
 } from './auth-fast-search';
 import { buildRequestBarQuickChips, RequestBarOverlays } from './request-bar-overlays';
+import { RequestBarPageStage } from './request-bar-page-stage';
 import {
 	applyCommittedProposalSettlement,
 	applyCompletedStreamView,
@@ -28,12 +39,14 @@ import {
 	applyInlineClear,
 	applyProgressiveStreamView,
 	applyProposalDiscard,
+	applyReturnToPage,
 	buildTrustedPasskeyTargets,
 	classifySwitchboardViewPhase,
 	clearStreamOwnedDrawer,
 	createInitialPanelState,
 	preparePanelForNewStream,
 	proposalBadgeFor,
+	resolveInlineDestinationCta,
 	type ScopedPanelState,
 } from './request-bar-panel-state';
 import {
@@ -81,6 +94,28 @@ export interface SwitchboardRequestBarPanelProps {
 	readonly createSubmissionId?: () => string;
 	readonly streamTimeoutMs?: number;
 	readonly streamTimer?: ComposerTimerAdapter;
+	/** Phone layout hint forwarded to the Request Bar. */
+	readonly isPhone?: boolean;
+	/** Observes Request Bar engagement (the page beneath is dimmed while engaged). */
+	readonly onEngagedChange?: (engaged: boolean) => void;
+	/**
+	 * Page content rendered beneath the Request Bar. While engaged it is dimmed, blurred and inert,
+	 * and a click on it (or Escape) returns to the page.
+	 */
+	readonly pageContent?: ReactNode;
+}
+
+const OPEN_MODAL_SURFACE_SELECTOR = '[role="dialog"], [role="alertdialog"]';
+
+const COMPOSER_DESTINATION_PAGE_NAMES: Readonly<Record<ComposerDestination, string>> = {
+	approvals: 'Approvals',
+	workspaces: 'Workspaces',
+	people: 'People',
+	security: 'Security',
+};
+
+function composerDestinationPageName(destination: ComposerDestination): string {
+	return COMPOSER_DESTINATION_PAGE_NAMES[destination];
 }
 
 /**
@@ -108,6 +143,9 @@ export function SwitchboardRequestBarPanel({
 	createSubmissionId = (): string => globalThis.crypto.randomUUID(),
 	streamTimeoutMs,
 	streamTimer,
+	isPhone,
+	onEngagedChange,
+	pageContent,
 }: SwitchboardRequestBarPanelProps): ReactElement {
 	const [scopedPanel, setScopedPanel] = useState<ScopedPanelState>(() =>
 		createInitialPanelState(orgKey),
@@ -384,9 +422,7 @@ export function SwitchboardRequestBarPanel({
 				startStreamPrompt(rawPrompt);
 				return;
 			}
-			if (hit.kind === 'destination') {
-				onOpenDestination?.(hit.destination);
-			}
+			// Destination hits preview inline; navigation waits for the explicit `Open … page` CTA.
 			const applied = applyFastSearchHit(activePanel, hit);
 			updateScopedPanel(() => applied.nextState);
 			if (applied.dismissStream) {
@@ -400,7 +436,6 @@ export function SwitchboardRequestBarPanel({
 			dismissStream,
 			knownPasskeys,
 			knownWorkspaces,
-			onOpenDestination,
 			organizationName,
 			pendingApprovalCount,
 			setLocalView,
@@ -477,10 +512,25 @@ export function SwitchboardRequestBarPanel({
 		proposalState.kind === 'none' ? null : proposalState.proposal,
 	);
 
+	const inlineCtaDestination = resolveInlineDestinationCta(activePanel, inlineDisplayedView);
+	const footerAction = useMemo<ComposedSurfaceFooterAction | null>(
+		() =>
+			inlineCtaDestination === null || onOpenDestination === undefined
+				? null
+				: {
+						label: `Open ${composerDestinationPageName(inlineCtaDestination)} page`,
+						onSelect: (): void => {
+							onOpenDestination(inlineCtaDestination);
+						},
+					},
+		[inlineCtaDestination, onOpenDestination],
+	);
+
 	const mainCallbacks: SwitchboardComposerCallbacks = useMemo(
 		() => ({
 			...sharedCallbacks,
 			proposalBadge: displayedProposalBadge,
+			footerAction,
 			onClear: (): void => {
 				const closingNonDraftSurface =
 					activeProposalView !== null &&
@@ -493,6 +543,7 @@ export function SwitchboardRequestBarPanel({
 			activeProposalView,
 			dismissStream,
 			displayedProposalBadge,
+			footerAction,
 			inlineDisplayedView,
 			progressiveInlineShowView,
 			sharedCallbacks,
@@ -529,6 +580,62 @@ export function SwitchboardRequestBarPanel({
 		inlineDisplayedView !== null &&
 		inlineDisplayedView === stream.view;
 
+	const handleDismissStream = useCallback((): void => {
+		updateScopedPanel((current) => ({
+			...clearStreamOwnedDrawer(current),
+			activeViewOverride: current.activeProposalView,
+			draftBlockedNotice: null,
+		}));
+		dismissStream();
+	}, [dismissStream, updateScopedPanel]);
+
+	const handleReturnToPage = useCallback((): void => {
+		updateScopedPanel(applyReturnToPage);
+		dismissStream();
+	}, [dismissStream, updateScopedPanel]);
+
+	// Engaged: the Request Bar owns attention (streaming, a mounted inline view or draft, an error
+	// or notice). The page beneath dims and a click on it, or Escape, returns to the page. A draft
+	// the person already returned from stays open and preserved without dimming the page again.
+	const barHasAttention =
+		stream.phase === 'streaming' ||
+		inlineDisplayedView !== null ||
+		activeDraftView !== null ||
+		stream.error !== null ||
+		draftBlockedNotice !== null;
+	const showsOnlyReturnedDraft =
+		stream.phase !== 'streaming' &&
+		stream.error === null &&
+		draftBlockedNotice === null &&
+		activePanel.pageReturnedDraftView !== null &&
+		inlineDisplayedView === activePanel.pageReturnedDraftView &&
+		(activeDraftView === null || activeDraftView === activePanel.pageReturnedDraftView);
+	const engaged = barHasAttention && !showsOnlyReturnedDraft;
+
+	useEffect((): void => {
+		onEngagedChange?.(engaged);
+	}, [engaged, onEngagedChange]);
+
+	useEffect((): (() => void) | undefined => {
+		if (!engaged) {
+			return undefined;
+		}
+		const handleKeyDown = (event: KeyboardEvent): void => {
+			if (event.key !== 'Escape' || event.defaultPrevented) {
+				return;
+			}
+			// An open drawer or dialog owns Escape (DetailDrawerHost abort + focus restore, AlertDialog).
+			if (document.querySelector(OPEN_MODAL_SURFACE_SELECTOR) !== null) {
+				return;
+			}
+			handleReturnToPage();
+		};
+		window.addEventListener('keydown', handleKeyDown);
+		return (): void => {
+			window.removeEventListener('keydown', handleKeyDown);
+		};
+	}, [engaged, handleReturnToPage]);
+
 	return (
 		<>
 			<RequestBar<SwitchboardComposedView>
@@ -550,14 +657,8 @@ export function SwitchboardRequestBarPanel({
 				streamPhase={stream.phase}
 				streamError={stream.error}
 				onRetryStream={handleRetryStream}
-				onDismissStream={(): void => {
-					updateScopedPanel((current) => ({
-						...clearStreamOwnedDrawer(current),
-						activeViewOverride: current.activeProposalView,
-						draftBlockedNotice: null,
-					}));
-					dismissStream();
-				}}
+				onDismissStream={handleDismissStream}
+				{...(isPhone === undefined ? {} : { isPhone })}
 				draftBlockedNotice={draftBlockedNotice}
 				onDismissDraftBlockedNotice={(): void => {
 					updateScopedPanel((current) => ({ ...current, draftBlockedNotice: null }));
@@ -582,6 +683,12 @@ export function SwitchboardRequestBarPanel({
 				}}
 				onConfirmDestructive={handleConfirmDestructive}
 			/>
+
+			{pageContent === undefined ? null : (
+				<RequestBarPageStage engaged={engaged} onReturnToPage={handleReturnToPage}>
+					{pageContent}
+				</RequestBarPageStage>
+			)}
 		</>
 	);
 }

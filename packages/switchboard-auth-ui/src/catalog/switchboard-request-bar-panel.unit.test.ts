@@ -25,6 +25,15 @@ afterEach(() => {
 	cleanup();
 });
 
+function stage(): Element | null {
+	return document.querySelector('[data-sb-page-stage]');
+}
+
+/** The element wrapping the page content inside the stage (carries `inert` while engaged). */
+function pageContentWrapper(): Element | null {
+	return screen.getByRole('button', { name: 'Page action', hidden: true }).parentElement;
+}
+
 async function* linesToStream(lines: readonly string[]): AsyncGenerator<string> {
 	for (const line of lines) {
 		yield `${line}\n`;
@@ -101,16 +110,147 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, DetailDrawerHost, max
 		fireEvent.keyDown(input, { key: 'Enter' });
 
 		expect(onComposeStream).not.toHaveBeenCalled();
-		expect(onOpenDestination).toHaveBeenCalledWith('security');
+		// Option A: the destination previews inline with no navigation until the explicit CTA.
+		expect(onOpenDestination).not.toHaveBeenCalled();
 		expect(screen.getByText('Registered passkeys')).toBeTruthy();
 		expect(screen.getByText('YubiKey 5C Primary')).toBeTruthy();
 		expect(screen.queryByText('Composed')).toBeNull();
 		expect(screen.getByRole('button', { name: 'Clear filter' })).toBeTruthy();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Open Security page' }));
+		expect(onOpenDestination).toHaveBeenCalledOnce();
+		expect(onOpenDestination).toHaveBeenCalledWith('security');
+	});
+
+	it('drops the destination CTA once a non-destination view replaces the preview', () => {
+		const onOpenDestination = vi.fn();
+		render(
+			createElement(SwitchboardRequestBarPanel, {
+				...baseContext,
+				onComposeStream: vi.fn(),
+				onOpenDestination,
+				onCommitCreateWorkspace: vi.fn(),
+				onCommitRemovePasskey: vi.fn(),
+			}),
+		);
+
+		const input = screen.getByLabelText('Request Bar');
+		fireEvent.change(input, { target: { value: 'approvals' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		expect(screen.getByRole('button', { name: 'Open Approvals page' })).toBeTruthy();
+
+		fireEvent.change(input, { target: { value: 'staging' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		expect(screen.getByText('Workspace: staging')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /^Open .* page$/u })).toBeNull();
+		expect(onOpenDestination).not.toHaveBeenCalled();
+	});
+
+	it('returns control to the page from an open draft on backdrop click or Escape while preserving the draft until Discard', () => {
+		const onEngagedChange = vi.fn();
+		render(
+			createElement(SwitchboardRequestBarPanel, {
+				...baseContext,
+				onComposeStream: vi.fn(),
+				onCommitCreateWorkspace: vi.fn(),
+				onCommitRemovePasskey: vi.fn(),
+				onEngagedChange,
+				pageContent: createElement('button', { type: 'button' }, 'Page action'),
+			}),
+		);
+		const input = screen.getByLabelText('Request Bar');
+
+		// Open a draft and edit it: the bar engages and the page goes inert.
+		fireEvent.change(input, { target: { value: 'create workspace keep-me' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		fireEvent.change(screen.getByLabelText('Workspace name'), {
+			target: { value: 'keep-me-edited' },
+		});
+		expect(stage()?.getAttribute('data-sb-page-stage')).toBe('engaged');
+		expect(pageContentWrapper()?.hasAttribute('inert')).toBe(true);
+
+		// Backdrop click returns to the page; the draft stays with its edits.
+		const backdrop = document.querySelector('[data-sb-page-backdrop]');
+		expect(backdrop).not.toBeNull();
+		if (backdrop !== null) {
+			fireEvent.click(backdrop);
+		}
+		expect(stage()?.getAttribute('data-sb-page-stage')).toBe('idle');
+		expect(pageContentWrapper()?.hasAttribute('inert')).toBe(false);
+		expect(onEngagedChange).toHaveBeenLastCalledWith(false);
+		expect(readInputValue(screen.getByLabelText('Workspace name'))).toBe('keep-me-edited');
+
+		// A new inline view re-engages; Escape clears it and returns to the page, draft intact.
+		fireEvent.change(input, { target: { value: 'approvals' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		expect(stage()?.getAttribute('data-sb-page-stage')).toBe('engaged');
+		expect(screen.getByText('Approve mac-studio-01 login')).toBeTruthy();
+		fireEvent.keyDown(document.body, { key: 'Escape' });
+		expect(stage()?.getAttribute('data-sb-page-stage')).toBe('idle');
+		expect(screen.queryByText('Approve mac-studio-01 login')).toBeNull();
+		expect(readInputValue(screen.getByLabelText('Workspace name'))).toBe('keep-me-edited');
+
+		// Only an explicit Discard removes the draft.
+		fireEvent.click(screen.getByRole('button', { name: /^Discard$/u }));
+		expect(screen.queryByLabelText('Workspace name')).toBeNull();
+		expect(stage()?.getAttribute('data-sb-page-stage')).toBe('idle');
+	});
+
+	it('dims the page while engaged and returns to it on backdrop click or Escape, but not while a dialog is open', () => {
+		const onEngagedChange = vi.fn();
+		render(
+			createElement(SwitchboardRequestBarPanel, {
+				...baseContext,
+				onComposeStream: vi.fn(),
+				onCommitCreateWorkspace: vi.fn(),
+				onCommitRemovePasskey: vi.fn(),
+				onEngagedChange,
+				pageContent: createElement('button', { type: 'button' }, 'Page action'),
+			}),
+		);
+
+		expect(stage()?.getAttribute('data-sb-page-stage')).toBe('idle');
+		expect(onEngagedChange).toHaveBeenLastCalledWith(false);
+
+		const input = screen.getByLabelText('Request Bar');
+		fireEvent.change(input, { target: { value: 'approvals' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		expect(stage()?.getAttribute('data-sb-page-stage')).toBe('engaged');
+		expect(onEngagedChange).toHaveBeenLastCalledWith(true);
+		expect(
+			screen.getByRole('button', { name: 'Click dimmed page or press Esc to return' }),
+		).toBeTruthy();
+
+		const backdrop = document.querySelector('[data-sb-page-backdrop]');
+		expect(backdrop).not.toBeNull();
+		if (backdrop !== null) {
+			fireEvent.click(backdrop);
+		}
+		expect(stage()?.getAttribute('data-sb-page-stage')).toBe('idle');
+		expect(screen.queryByText('Approve mac-studio-01 login')).toBeNull();
+
+		fireEvent.change(input, { target: { value: 'approvals' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		expect(stage()?.getAttribute('data-sb-page-stage')).toBe('engaged');
+
+		const openDialog = document.createElement('div');
+		openDialog.setAttribute('role', 'dialog');
+		document.body.append(openDialog);
+		try {
+			fireEvent.keyDown(document.body, { key: 'Escape' });
+			expect(stage()?.getAttribute('data-sb-page-stage')).toBe('engaged');
+		} finally {
+			openDialog.remove();
+		}
+
+		fireEvent.keyDown(document.body, { key: 'Escape' });
+		expect(stage()?.getAttribute('data-sb-page-stage')).toBe('idle');
+		expect(onEngagedChange).toHaveBeenLastCalledWith(false);
 	});
 
 	it('streams Tier-1 Clarify choices, triggers retryable failure alert on malformed frame, and keeps local fast-search usable', async () => {
 		let callCount = 0;
-		const onComposeStream = vi.fn(async () => {
+		const onComposeStream = vi.fn(async (_request: ComposerProxyRequest) => {
 			callCount += 1;
 			if (callCount === 1) {
 				return linesToStream(['NOT JSON PROSE LEAK']);
@@ -123,8 +263,22 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, DetailDrawerHost, max
 					kind: 'clarifyChoices',
 					question: 'Which action did you mean?',
 					choices: [
-						{ label: 'Show staging approvals', refinedPrompt: 'Show approvals for staging' },
-						{ label: 'Create a staging workspace', refinedPrompt: 'Create workspace staging' },
+						{
+							targetKind: 'approval',
+							targetTitle: 'Staging approvals',
+							targetSubtitle: '1 waiting',
+							actionLabel: 'Review',
+							destructive: false,
+							refinedPrompt: 'Show approvals for staging',
+						},
+						{
+							targetKind: 'workspace',
+							targetTitle: 'Staging workspace',
+							targetSubtitle: null,
+							actionLabel: 'Create',
+							destructive: false,
+							refinedPrompt: 'Create workspace staging',
+						},
 					],
 				},
 			});
@@ -149,11 +303,21 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, DetailDrawerHost, max
 
 		fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		await waitFor(() => {
-			expect(screen.getByRole('button', { name: 'Show staging approvals' })).toBeTruthy();
-			expect(screen.getByRole('button', { name: 'Create a staging workspace' })).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Review Staging approvals' })).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Create Staging workspace' })).toBeTruthy();
 		});
+		const approvalRow = screen.getByText('Staging approvals').closest('li');
+		expect(approvalRow?.getAttribute('data-sb-clarify-target')).toBe('approval');
+		expect(approvalRow?.textContent).toContain('1 waiting');
 		expect(screen.getByText('Composed')).toBeTruthy();
 		expect(onComposeStream).toHaveBeenCalledTimes(2);
+
+		fireEvent.click(screen.getByRole('button', { name: 'Create Staging workspace' }));
+		await waitFor(() => {
+			expect(onComposeStream).toHaveBeenCalledTimes(3);
+			expect(document.querySelector('[data-sb-stream-phase="clarified"]')).not.toBeNull();
+		});
+		expect(onComposeStream.mock.calls[2]?.[0].prompt).toBe('Create workspace staging');
 
 		fireEvent.click(screen.getByRole('button', { name: 'Approvals' }));
 		expect(screen.getByText('Approve mac-studio-01 login')).toBeTruthy();

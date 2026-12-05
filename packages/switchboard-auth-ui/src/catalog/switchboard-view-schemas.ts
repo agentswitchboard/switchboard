@@ -63,6 +63,8 @@ export const MAX_COMPOSER_TITLE_LENGTH = 160;
 export const MAX_COMPOSER_SUBTITLE_LENGTH = 240;
 export const MAX_COMPOSER_KEY_VALUE_LENGTH = 240;
 export const MAX_COMPOSER_PROMPT_LENGTH = 600;
+/** Upper bound for a clarify choice's muted `targetSubtitle` line. */
+export const MAX_CLARIFY_SUBTITLE_LENGTH = 120;
 
 export function truncateComposerText(value: string, maxLength: number): string {
 	return value.length <= maxLength ? value : value.slice(0, maxLength);
@@ -115,8 +117,26 @@ export type SwitchboardProposalPayload = z.infer<typeof ProposalPayloadSchema>;
  * Canonical Zod v4 section schemas for constrained JSON decoding (D3).
  * Every object uses `z.strictObject` and `.nullable()` (never `.optional()`).
  */
+/** Entity kind a clarify choice acts on; selects the row's icon. */
+export const ClarifyTargetKindSchema = z.enum([
+	'passkey',
+	'device',
+	'workspace',
+	'approval',
+	'security',
+	'general',
+]);
+
+/**
+ * One clarify choice rendered as a structured entity row: the target it acts on, the action,
+ * and whether that action removes or revokes something (`destructive`).
+ */
 export const ClarifyChoiceSchema = z.strictObject({
-	label: z.string().min(1).max(80),
+	targetKind: ClarifyTargetKindSchema,
+	targetTitle: z.string().min(1).max(80),
+	targetSubtitle: z.string().max(MAX_CLARIFY_SUBTITLE_LENGTH).nullable(),
+	actionLabel: z.string().min(1).max(32),
+	destructive: z.boolean(),
 	refinedPrompt: z.string().min(1).max(600),
 });
 
@@ -197,6 +217,8 @@ export const SwitchboardSectionSchema = z.discriminatedUnion('kind', [
 	TimelineListSectionSchema,
 ]);
 
+export type ClarifyTargetKind = z.infer<typeof ClarifyTargetKindSchema>;
+export type ClarifyChoice = z.infer<typeof ClarifyChoiceSchema>;
 export type ClarifyChoicesSection = z.infer<typeof ClarifyChoicesSectionSchema>;
 export type DataTableSection = z.infer<typeof DataTableSectionSchema>;
 export type EditableProposalSection = z.infer<typeof EditableProposalSectionSchema>;

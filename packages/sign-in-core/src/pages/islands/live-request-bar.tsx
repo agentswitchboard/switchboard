@@ -21,6 +21,10 @@ export interface LiveRequestBarProps {
 		readonly description: string;
 	}) => Promise<void> | void;
 	readonly onCommitRemovePasskey?: (passkey: KnownPasskeySummary) => Promise<void> | void;
+	/** Observes Request Bar engagement (page dimmed while the bar owns attention). */
+	readonly onEngagedChange?: (engaged: boolean) => void;
+	/** The signed-in page beneath the bar; dimmed and click-to-return while the bar is engaged. */
+	readonly children?: React.ReactNode;
 }
 
 const LIVE_COMPOSER_HREFS: Readonly<Record<ComposerDestination, string>> = {
@@ -83,6 +87,8 @@ export function LiveRequestBar({
 	onNavigate,
 	onCommitCreateWorkspace,
 	onCommitRemovePasskey,
+	onEngagedChange,
+	children,
 }: LiveRequestBarProps): React.ReactElement {
 	const navigate = React.useCallback(
 		(href: string): void => {
@@ -179,6 +185,8 @@ export function LiveRequestBar({
 			onOpenDestination={handleOpenDestination}
 			onCommitCreateWorkspace={handleCommitCreateWorkspace}
 			onCommitRemovePasskey={handleCommitRemovePasskey}
+			{...(onEngagedChange === undefined ? {} : { onEngagedChange })}
+			{...(children === undefined ? {} : { pageContent: children })}
 		/>
 	);
 }

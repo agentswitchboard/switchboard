@@ -9,7 +9,9 @@ const buttonVariants = cva(
 	{
 		variants: {
 			variant: {
-				default: 'bg-primary text-primary-foreground font-semibold hover:bg-primary/90',
+				/** Solid primary call to action: white text on the solid blue token (WCAG AA). */
+				default:
+					'bg-primary-solid text-primary-solid-foreground font-semibold hover:bg-primary-solid/90',
 				secondary:
 					'bg-elevated text-foreground border-border hover:bg-accent hover:border-border-strong',
 				outline:

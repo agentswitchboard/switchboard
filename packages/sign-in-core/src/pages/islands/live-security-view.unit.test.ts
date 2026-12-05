@@ -37,6 +37,43 @@ function buttonByText(label: string): HTMLButtonElement | undefined {
 	);
 }
 
+/** Matches a button by accessible name: its `aria-label` when present, otherwise its text. */
+function buttonByName(name: string): HTMLButtonElement | undefined {
+	return Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
+		(button) => (button.getAttribute('aria-label') ?? button.textContent?.trim()) === name,
+	);
+}
+
+/**
+ * Drives the two-stage destructive confirmation: tap 1 arms, tap 2 opens the repercussions
+ * dialog, and only the dialog action confirms. Asserts no request is made before the final tap.
+ */
+async function confirmTwoStage(input: {
+	readonly restingName: string;
+	readonly armedName: string;
+	readonly dialogConfirm: string;
+	readonly requestCount: () => number;
+}): Promise<void> {
+	const before = input.requestCount();
+	await React.act(async () => {
+		buttonByName(input.restingName)?.click();
+	});
+	expect(buttonByName(input.armedName)).toBeDefined();
+	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+	expect(input.requestCount()).toBe(before);
+	await React.act(async () => {
+		buttonByName(input.armedName)?.click();
+	});
+	await vi.waitFor(() => {
+		expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+		expect(buttonByText(input.dialogConfirm)).toBeDefined();
+	});
+	expect(input.requestCount()).toBe(before);
+	await React.act(async () => {
+		buttonByText(input.dialogConfirm)?.click();
+	});
+}
+
 function setInputValue(input: HTMLInputElement, value: string): void {
 	const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
 	descriptor?.set?.call(input, value);
@@ -75,6 +112,7 @@ function defaultLinkedAccountsPorts(
 }
 
 it('reads real TOTP status from get-session, transitions to Optional on removal, and Enabled after setup verify (S1/F4)', async () => {
+	let removeAppCalls = 0;
 	const linkedPorts = defaultLinkedAccountsPorts({
 		fetch: async (input) => {
 			if (input === '/api/auth/list-accounts') {
@@ -84,6 +122,7 @@ it('reads real TOTP status from get-session, transitions to Optional on removal,
 				return new Response(JSON.stringify({ user: { twoFactorEnabled: true } }), { status: 200 });
 			}
 			if (input === '/api/auth/two-factor/remove-app') {
+				removeAppCalls += 1;
 				return new Response(JSON.stringify({ ok: true }), { status: 200 });
 			}
 			if (input === '/api/auth/two-factor/enable') {
@@ -115,15 +154,19 @@ it('reads real TOTP status from get-session, transitions to Optional on removal,
 		expect(document.body.textContent).toContain('Enabled');
 	});
 	expect(buttonByText('Replace app')).toBeDefined();
-	expect(buttonByText('Remove')).toBeDefined();
+	expect(buttonByName('Remove')).toBeDefined();
 
-	// Removing app transitions to "Optional" and replaces enrolled buttons with "Set up app".
-	await React.act(async () => {
-		buttonByText('Remove')?.click();
+	// Removing app (two-stage confirmation) transitions to "Optional" and shows "Set up app".
+	await confirmTwoStage({
+		restingName: 'Remove',
+		armedName: 'Confirm remove',
+		dialogConfirm: 'Remove app',
+		requestCount: () => removeAppCalls,
 	});
 	await vi.waitFor(() => {
 		expect(document.body.textContent).toContain('Optional');
 	});
+	expect(removeAppCalls).toBe(1);
 	expect(buttonByText('Replace app')).toBeUndefined();
 	expect(buttonByText('Set up app')).toBeDefined();
 
@@ -166,6 +209,8 @@ it.each([
 	{
 		name: 'remove-app',
 		button: 'Remove',
+		armedButton: 'Confirm remove',
+		confirmButton: 'Remove app',
 		path: '/api/auth/two-factor/remove-app',
 		okBody: { ok: true },
 		settledText: 'Optional',
@@ -173,6 +218,7 @@ it.each([
 	{
 		name: 'regenerate-codes',
 		button: 'Regenerate codes',
+		armedButton: 'Confirm regenerate',
 		confirmButton: 'Regenerate',
 		path: '/api/auth/two-factor/generate-backup-codes',
 		okBody: { backupCodes: ['fresh-recovery-code'] },
@@ -180,7 +226,7 @@ it.each([
 	},
 ])(
 	'opens inline StepUpConfirmation on 403 for $name and retries once after confirming (F5)',
-	async ({ button, confirmButton, path, okBody, settledText }) => {
+	async ({ button, armedButton, confirmButton, path, okBody, settledText }) => {
 		let calls = 0;
 		const verified: { readonly factor: string; readonly code: string }[] = [];
 		const linkedPorts = defaultLinkedAccountsPorts({
@@ -220,18 +266,18 @@ it.each([
 		});
 
 		await vi.waitFor(() => {
-			expect(buttonByText(button)).toBeDefined();
+			expect(buttonByName(button)).toBeDefined();
 		});
-		await React.act(async () => {
-			buttonByText(button)?.click();
-		});
-		if (confirmButton !== undefined) {
-			await vi.waitFor(() => {
-				expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
-				expect(buttonByText(confirmButton)).toBeDefined();
-			});
+		if (armedButton === undefined || confirmButton === undefined) {
 			await React.act(async () => {
-				buttonByText(confirmButton)?.click();
+				buttonByName(button)?.click();
+			});
+		} else {
+			await confirmTwoStage({
+				restingName: button,
+				armedName: armedButton,
+				dialogConfirm: confirmButton,
+				requestCount: () => calls,
 			});
 		}
 		await vi.waitFor(() => {
@@ -284,10 +330,13 @@ it('cancelling inline StepUpConfirmation settles cleanly without retrying (F5)',
 	});
 
 	await vi.waitFor(() => {
-		expect(buttonByText('Remove')).toBeDefined();
+		expect(buttonByName('Remove')).toBeDefined();
 	});
-	await React.act(async () => {
-		buttonByText('Remove')?.click();
+	await confirmTwoStage({
+		restingName: 'Remove',
+		armedName: 'Confirm remove',
+		dialogConfirm: 'Remove app',
+		requestCount: () => calls,
 	});
 	await vi.waitFor(() => {
 		expect(document.getElementById('step-up-cancel')).not.toBeNull();
@@ -371,7 +420,7 @@ it('omits Optional and Enabled while loading get-session, then renders Optional 
 	expect(document.body.textContent).not.toContain('Enabled');
 	expect(document.body.textContent).not.toContain('Status unavailable');
 	expect(buttonByText('Replace app')).toBeUndefined();
-	expect(buttonByText('Remove')).toBeUndefined();
+	expect(buttonByName('Remove')).toBeUndefined();
 	expect(buttonByText('Set up app')).toBeUndefined();
 
 	await React.act(async () => {
@@ -388,7 +437,7 @@ it('omits Optional and Enabled while loading get-session, then renders Optional 
 	expect(document.body.textContent).not.toContain('Status unavailable');
 	expect(buttonByText('Set up app')).toBeDefined();
 	expect(buttonByText('Replace app')).toBeUndefined();
-	expect(buttonByText('Remove')).toBeUndefined();
+	expect(buttonByName('Remove')).toBeUndefined();
 });
 
 it.each([
@@ -441,7 +490,7 @@ it.each([
 		expect(document.body.textContent).not.toContain('Enabled');
 		expect(document.body.textContent).not.toContain('Optional');
 		expect(buttonByText('Replace app')).toBeUndefined();
-		expect(buttonByText('Remove')).toBeUndefined();
+		expect(buttonByName('Remove')).toBeUndefined();
 		expect(buttonByText('Set up app')).toBeUndefined();
 	},
 );
@@ -472,7 +521,7 @@ it('fails closed to Status unavailable (removing Enabled, Replace app, Remove, a
 		expect(document.body.textContent).toContain('Enabled');
 	});
 	expect(buttonByText('Replace app')).toBeDefined();
-	expect(buttonByText('Remove')).toBeDefined();
+	expect(buttonByName('Remove')).toBeDefined();
 
 	const failingRecheckPorts = defaultLinkedAccountsPorts({
 		fetch: async (input) => {
@@ -502,7 +551,7 @@ it('fails closed to Status unavailable (removing Enabled, Replace app, Remove, a
 		'Authenticator status is temporarily unavailable. Refresh to try again.',
 	);
 	expect(buttonByText('Replace app')).toBeUndefined();
-	expect(buttonByText('Remove')).toBeUndefined();
+	expect(buttonByName('Remove')).toBeUndefined();
 	expect(buttonByText('Set up app')).toBeUndefined();
 	expect(document.body.textContent).not.toContain('Enabled');
 	expect(document.body.textContent).not.toContain('Optional');
@@ -540,9 +589,15 @@ it('requires AlertDialog confirmation before regenerating recovery codes: Cancel
 	});
 	expect(buttonByText('Regenerate codes')?.getAttribute('title')).toBeNull();
 
-	// Open AlertDialog and click Cancel -> zero network calls.
+	// Tap 1 arms only; tap 2 opens the AlertDialog; Cancel -> zero network calls.
 	await React.act(async () => {
 		buttonByText('Regenerate codes')?.click();
+	});
+	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+	expect(buttonByText('Confirm regenerate')).toBeDefined();
+	expect(regenerateCalls).toBe(0);
+	await React.act(async () => {
+		buttonByText('Confirm regenerate')?.click();
 	});
 	await vi.waitFor(() => {
 		expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
@@ -551,7 +606,7 @@ it('requires AlertDialog confirmation before regenerating recovery codes: Cancel
 		'Regenerate recovery codes?',
 	);
 	expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
-		'Your current codes will stop working once new ones are generated.',
+		'Your current recovery codes will stop working as soon as new codes are generated.',
 	);
 	await React.act(async () => {
 		buttonByText('Cancel')?.click();
@@ -561,15 +616,12 @@ it('requires AlertDialog confirmation before regenerating recovery codes: Cancel
 	});
 	expect(regenerateCalls).toBe(0);
 
-	// Re-open AlertDialog and click Regenerate -> calls generate-backup-codes once.
-	await React.act(async () => {
-		buttonByText('Regenerate codes')?.click();
-	});
-	await vi.waitFor(() => {
-		expect(buttonByText('Regenerate')).toBeDefined();
-	});
-	await React.act(async () => {
-		buttonByText('Regenerate')?.click();
+	// Re-arm, open the AlertDialog and click Regenerate -> calls generate-backup-codes once.
+	await confirmTwoStage({
+		restingName: 'Regenerate codes',
+		armedName: 'Confirm regenerate',
+		dialogConfirm: 'Regenerate',
+		requestCount: () => regenerateCalls,
 	});
 	await vi.waitFor(() => {
 		expect(regenerateCalls).toBe(1);
