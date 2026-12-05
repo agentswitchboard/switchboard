@@ -1,6 +1,20 @@
 import type { SignInIdSource } from '@agent-collaboration/sign-in-core';
 import { getSessionCookie } from 'better-auth/cookies';
 
+export interface ProofBrowserAddressReset {
+	readonly currentBrowserKey?: string;
+	readonly sessions?: readonly {
+		readonly cookie: string;
+		readonly browserKey: string;
+	}[];
+}
+
+export interface ProofBrowserAddressMapCounts {
+	readonly browsers: number;
+	readonly transports: number;
+	readonly sessions: number;
+}
+
 /** External transport facts only, never authentication. A browser keeps its
  * address across requests and sessions; explicit old-cookie requests keep that
  * browser's address too. Nothing rotates an address to escape a quota. */
@@ -10,6 +24,8 @@ export function createProofBrowserAddresses(ids: SignInIdSource): {
 	readonly transportFor: (browserKey: string) => string;
 	readonly forCookie: (cookie: string | undefined, transportToken?: string) => string;
 	readonly rememberResponse: (headers: Pick<Headers, 'getSetCookie'>, address: string) => void;
+	readonly reset: (options?: ProofBrowserAddressReset) => void;
+	readonly mapCounts: () => ProofBrowserAddressMapCounts;
 } {
 	const browsers = new Map<string, { readonly address: string; readonly transportToken: string }>();
 	const transports = new Map<string, string>();
@@ -55,5 +71,22 @@ export function createProofBrowserAddresses(ids: SignInIdSource): {
 			const signedCookie = getSessionCookie(new Headers({ cookie }));
 			if (signedCookie !== null) sessions.set(signedCookie, address);
 		},
+		reset(options = {}): void {
+			browsers.clear();
+			transports.clear();
+			sessions.clear();
+			for (const entry of options.sessions ?? []) {
+				const signedCookie = getSessionCookie(new Headers({ cookie: entry.cookie }));
+				if (signedCookie === null)
+					throw new Error('Proof browser reset requires a signed session cookie');
+				sessions.set(signedCookie, addressFor(entry.browserKey));
+			}
+			current = addressFor(options.currentBrowserKey ?? 'default-browser');
+		},
+		mapCounts: (): ProofBrowserAddressMapCounts => ({
+			browsers: browsers.size,
+			transports: transports.size,
+			sessions: sessions.size,
+		}),
 	};
 }

@@ -1,12 +1,14 @@
 import { invitation, member, user } from '@agent-collaboration/sign-in-core';
 import { and, eq } from 'drizzle-orm';
-import { expect, it } from 'vitest';
+import { afterAll, expect, it } from 'vitest';
 
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { expectOrganizationReadBearerRefusals } from '#sign-in-test-support/test-fixtures/organization-read-bearer-scenario';
+import { expectPeopleReadLeaseIsolationAndParity } from '#sign-in-test-support/test-fixtures/organization-read-lease-isolation-proof';
 import {
 	createOrganizationReadScenario,
+	createSharedOrganizationReadScenarioLease,
 	expectOrganizationReadRace,
 	expectOrganizationReadRefusal,
 	expectUnchangedOrganizationRead,
@@ -22,6 +24,9 @@ import { allSignInRowFingerprints } from '#sign-in-test-support/test-fixtures/st
 
 useControlledSignInClock();
 
+const scenarioLease = createSharedOrganizationReadScenarioLease();
+afterAll(async (): Promise<void> => scenarioLease.close());
+
 it('people: people-list refuses real Person, agent and Fleet-session bearer credentials before reading a member page', async (): Promise<void> => {
 	const scenario = await createOrganizationReadScenario();
 	try {
@@ -32,9 +37,8 @@ it('people: people-list refuses real Person, agent and Fleet-session bearer cred
 });
 
 it('people: owner people-list returns exactly 51 own-organization members over two ordered pages and only pending unexpired nonmember invitations', async (): Promise<void> => {
-	const scenario = await createOrganizationReadScenario();
-	const { harness } = scenario;
-	try {
+	await scenarioLease.withScenario(async (scenario): Promise<void> => {
+		const { harness } = scenario;
 		const [owner] = await harness.database
 			.select({ name: user.name, email: user.email })
 			.from(user)
@@ -117,40 +121,49 @@ it('people: owner people-list returns exactly 51 own-organization members over t
 			])
 				expect(body).not.toContain(forbidden);
 		});
-	} finally {
-		await harness.close();
-	}
+	});
 });
 
 it.each(['member', 'foreign-owner', 'removed-owner', 'ended', 'expired', 'signed-out'] as const)(
 	'people: people-list refuses %s before the member page query with no listed fields',
 	async (refusal): Promise<void> => {
-		const scenario = await createOrganizationReadScenario();
-		try {
-			await expectOrganizationReadRefusal({ scenario, kind: 'list', refusal });
-		} finally {
-			await setOrganizationReadClock(scenario.harness, controlledSignInClock.now());
-			await scenario.harness.close();
+		if (refusal === 'expired') {
+			const scenario = await createOrganizationReadScenario();
+			try {
+				await expectOrganizationReadRefusal({ scenario, kind: 'list', refusal });
+			} finally {
+				await setOrganizationReadClock(scenario.harness, controlledSignInClock.now());
+				await scenario.harness.close();
+			}
+			return;
 		}
+		await scenarioLease.withScenario(async (scenario): Promise<void> => {
+			await expectOrganizationReadRefusal({ scenario, kind: 'list', refusal });
+		});
 	},
 );
 
 it.each(['ended', 'expired', 'organization-changed', 'permission-lost'] as const)(
 	'people: people-list discards the real held member page after the owners session is %s',
 	async (revocation): Promise<void> => {
-		const scenario = await createOrganizationReadScenario();
-		try {
-			await expectOrganizationReadRace({ scenario, kind: 'list', revocation });
-		} finally {
-			await scenario.harness.close();
+		if (revocation === 'expired') {
+			const scenario = await createOrganizationReadScenario();
+			try {
+				await expectOrganizationReadRace({ scenario, kind: 'list', revocation });
+			} finally {
+				await scenario.harness.close();
+			}
+			return;
 		}
+		await scenarioLease.withScenario(async (scenario): Promise<void> => {
+			await expectOrganizationReadRace({ scenario, kind: 'list', revocation });
+		});
 	},
 );
 
 it('people: invalid people-list queries return one generic 400 before any member page query', async (): Promise<void> => {
-	const scenario = await createOrganizationReadScenario();
-	const { harness } = scenario;
-	try {
+	await scenarioLease.withScenario(async (scenario): Promise<void> => {
+		const { harness } = scenario;
 		await runOrganizationReadCases(
 			[
 				`organizationId=${scenario.organizationId}&offset=0&extra=1`,
@@ -172,9 +185,7 @@ it('people: invalid people-list queries return one generic 400 before any member
 				expect(await organizationReadCounts(harness)).toEqual(before);
 			},
 		);
-	} finally {
-		await harness.close();
-	}
+	});
 });
 
 it.each([
@@ -187,9 +198,8 @@ it.each([
 ] as const)(
 	'people: people-list reports unavailable for malformed stored %s rather than a shortened list',
 	async (malformed): Promise<void> => {
-		const scenario = await createOrganizationReadScenario();
-		const { harness } = scenario;
-		try {
+		await scenarioLease.withScenario(async (scenario): Promise<void> => {
+			const { harness } = scenario;
 			if (malformed === 'member-role' || malformed === 'member-email') {
 				const seeded = await seedOrganizationReadMember({ scenario, index: 1 });
 				if (malformed === 'member-email')
@@ -228,9 +238,7 @@ it.each([
 				status: 503,
 				body: { kind: 'unavailable' },
 			});
-		} finally {
-			await harness.close();
-		}
+		});
 	},
 );
 
@@ -260,29 +268,44 @@ it.each(['people-members', 'people-count', 'people-invitations'] as const)(
 );
 
 it('people: native organization reads stay 404 for an owner and a member while all stored rows remain unchanged', async (): Promise<void> => {
-	const scenario = await createOrganizationReadScenario();
-	const { harness } = scenario;
-	try {
+	await scenarioLease.withScenario(async (scenario): Promise<void> => {
+		const { harness } = scenario;
 		const joined = await joinOrganizationReadPerson({ scenario, email: 'member@example.invalid' });
+		const memberBrowserAddress = harness.browserAddress();
+		const observedAddresses = { owner: new Set<string>(), member: new Set<string>() };
 		await runOrganizationReadCases(
-			[scenario.ownerCookie, joined.cookie].flatMap((cookie) =>
+			(
+				[
+					['owner', scenario.ownerCookie],
+					['member', joined.cookie],
+				] as const
+			).flatMap(([actor, cookie]) =>
 				['list', 'get-full-organization', 'list-members', 'list-invitations'].map((route) => ({
+					actor,
 					cookie,
 					route,
 				})),
 			),
-			async ({ cookie, route }): Promise<void> => {
+			async ({ actor, cookie, route }): Promise<void> => {
 				const before = await allSignInRowFingerprints(harness);
 				const response = await harness.auth(
 					`/api/auth/organization/${route}?organizationId=${scenario.organizationId}`,
 					{ headers: { cookie } },
 				);
+				const forwardedAddress = harness.lastForwardedClientAddress();
+				if (forwardedAddress === null) throw new Error('Expected forwarded browser address');
+				observedAddresses[actor].add(forwardedAddress);
 				expect(response.status).toBe(404);
 				expect(await response.json()).toEqual({ error: 'not-found' });
 				expect(await allSignInRowFingerprints(harness)).toEqual(before);
 			},
 		);
-	} finally {
-		await harness.close();
-	}
+		expect([...observedAddresses.member]).toEqual([memberBrowserAddress]);
+		expect([...observedAddresses.owner]).toHaveLength(1);
+		expect([...observedAddresses.owner]).not.toEqual([memberBrowserAddress]);
+	});
+});
+
+it('people: shared organization read lease preserves cookie routing, resets fixture state with cold-vs-warm parity, and discards on failure, clock drift, or aborted hold', async (): Promise<void> => {
+	await expectPeopleReadLeaseIsolationAndParity();
 });

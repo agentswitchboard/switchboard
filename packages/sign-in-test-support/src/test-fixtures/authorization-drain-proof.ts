@@ -125,12 +125,16 @@ export async function handleAuthorizationDrainProof(
 export function createDeferredWorkTracker(): {
 	readonly track: (work: Promise<unknown>) => Promise<unknown>;
 	readonly settled: () => Promise<void>;
+	readonly rejectedCount: () => number;
 } {
 	const pending = new Set<Promise<unknown>>();
+	let rejected = 0;
 	return {
 		track(work: Promise<unknown>): Promise<unknown> {
 			const owned = work
-				.catch((): void => undefined)
+				.catch((): void => {
+					rejected += 1;
+				})
 				.finally((): void => {
 					pending.delete(owned);
 				});
@@ -140,5 +144,6 @@ export function createDeferredWorkTracker(): {
 		async settled(): Promise<void> {
 			while (pending.size > 0) await Promise.all(pending);
 		},
+		rejectedCount: (): number => rejected,
 	};
 }

@@ -60,6 +60,8 @@ export interface StorageCaseContext {
 	readonly interleavedWrite: () => Promise<ReadInterleavingOutcome>;
 	/** Leg wiring: called by each leg's driver hook once that driver read's rows are back. */
 	readonly startReadInterleaving: (query: string) => Promise<void> | null;
+	/** Reset per-test execution counters, ID sequence/history, hooks and clock state for host reuse. */
+	readonly resetExecutionState: () => void;
 }
 
 export function createStorageCaseContext(props: {
@@ -163,6 +165,17 @@ export function createStorageCaseContext(props: {
 			armedInterleaving = null;
 			startedInterleaving = interleaving.write();
 			return startedInterleaving;
+		},
+		resetExecutionState: () => {
+			openCount = 0;
+			sequence = 0;
+			clockReads = 0;
+			controlledTime = epochMillisecondsSchema.parse(storageCaseTime);
+			fault = null;
+			beforeAtomic = null;
+			armedInterleaving = null;
+			startedInterleaving = null;
+			issuedIds.length = 0;
 		},
 	};
 }

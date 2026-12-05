@@ -12,12 +12,18 @@ interface ProviderCode {
 	readonly verified: boolean;
 }
 
+export interface GoogleOAuthProtocolSnapshot {
+	readonly exchanges: number;
+}
+
 /** Only the external Google protocol is controlled. Better Auth's own provider/router/database stay real. */
 export async function createGoogleOAuthProtocol(): Promise<{
 	readonly authorize: (url: URL, email?: string, verified?: boolean) => URL;
 	readonly fetch: V4FetchHandler;
 	readonly respond: (request: Pick<Request, 'url' | 'method' | 'text'>) => Promise<Response>;
 	readonly exchanges: () => number;
+	readonly snapshotState: () => GoogleOAuthProtocolSnapshot;
+	readonly restoreState: (snapshot: GoogleOAuthProtocolSnapshot) => void;
 }> {
 	const keys = await generateKeyPair('RS256');
 	const publicKey = {
@@ -90,6 +96,11 @@ export async function createGoogleOAuthProtocol(): Promise<{
 	}
 	return {
 		exchanges: () => exchanges,
+		snapshotState: (): GoogleOAuthProtocolSnapshot => ({ exchanges }),
+		restoreState(snapshot: GoogleOAuthProtocolSnapshot): void {
+			codes.clear();
+			exchanges = snapshot.exchanges;
+		},
 		authorize,
 		respond,
 		async fetch(request): Promise<WorkerResponse> {

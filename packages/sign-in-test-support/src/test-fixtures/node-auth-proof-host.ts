@@ -464,7 +464,7 @@ export async function startNodeAuthProofHost(props: {
 		if (authorizationDrain !== null) return authorizationDrain;
 		if (new URL(request.url).pathname === '/__auth-proof/deferred-work') {
 			await deferredWork.settled();
-			return Response.json({ kind: 'settled' });
+			return Response.json({ kind: 'settled', rejectedCount: deferredWork.rejectedCount() });
 		}
 		const pathname = new URL(request.url).pathname;
 		const releaseFailureControl = passkeyReleaseFailure.control(request);
@@ -525,6 +525,7 @@ export async function startNodeAuthProofHost(props: {
 				.discriminatedUnion('kind', [
 					z.strictObject({ kind: z.literal('fault'), fault: databaseFaultSchema.nullable() }),
 					z.strictObject({ kind: z.literal('observe-organization-reads') }),
+					z.strictObject({ kind: z.literal('reset-proof-state') }),
 					z.strictObject({
 						kind: z.literal('observe-disable'),
 						clientId: z.string(),
@@ -536,6 +537,14 @@ export async function startNodeAuthProofHost(props: {
 			else if (control.kind === 'observe-organization-reads') {
 				organizationReads.lookup = 0;
 				organizationReads.list = 0;
+			} else if (control.kind === 'reset-proof-state') {
+				fault = null;
+				observed = null;
+				disabledWrites.length = 0;
+				organizationReads.lookup = 0;
+				organizationReads.list = 0;
+				failNextPasskeyUserRead = false;
+				lastSessionInsert = null;
 			} else {
 				observed = control;
 				disabledWrites.length = 0;

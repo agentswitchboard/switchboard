@@ -1,6 +1,6 @@
 import { invitation, member, session } from '@agent-collaboration/sign-in-core';
 import { and, eq } from 'drizzle-orm';
-import { expect, it } from 'vitest';
+import { afterAll, expect, it } from 'vitest';
 
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
@@ -11,6 +11,7 @@ import {
 import { expectOrganizationReadBearerRefusals } from '#sign-in-test-support/test-fixtures/organization-read-bearer-scenario';
 import {
 	createOrganizationReadScenario,
+	createSharedOrganizationReadScenarioLease,
 	expectOrganizationReadRace,
 	expectOrganizationReadRefusal,
 	expectUnchangedOrganizationRead,
@@ -27,6 +28,9 @@ import { allSignInRowFingerprints } from '#sign-in-test-support/test-fixtures/st
 
 useControlledSignInClock();
 
+const scenarioLease = createSharedOrganizationReadScenarioLease();
+afterAll(async (): Promise<void> => scenarioLease.close());
+
 it('people: lookup refuses real Person, agent and Fleet-session bearer credentials before reading facts', async (): Promise<void> => {
 	const scenario = await createOrganizationReadScenario();
 	try {
@@ -37,9 +41,8 @@ it('people: lookup refuses real Person, agent and Fleet-session bearer credentia
 });
 
 it('people: lookup returns exact owner, member and invited answers; membership wins and invitation histories are fully read', async (): Promise<void> => {
-	const scenario = await createOrganizationReadScenario();
-	const { harness } = scenario;
-	try {
+	await scenarioLease.withScenario(async (scenario): Promise<void> => {
+		const { harness } = scenario;
 		await joinOrganizationReadPerson({ scenario, email: 'member@example.invalid' });
 		await seedOrganizationReadInvitation({ scenario, email: 'member@example.invalid' });
 		await inviteOrganizationReadPerson({ scenario, email: 'pending@example.invalid' });
@@ -100,15 +103,12 @@ it('people: lookup returns exact owner, member and invited answers; membership w
 				});
 			},
 		);
-	} finally {
-		await harness.close();
-	}
+	});
 });
 
 it('people: lookup treats expiry equality, cancelled, rejected and accepted-but-removed invitations as not-member', async (): Promise<void> => {
-	const scenario = await createOrganizationReadScenario();
-	const { harness } = scenario;
-	try {
+	await scenarioLease.withScenario(async (scenario): Promise<void> => {
+		const { harness } = scenario;
 		await seedOrganizationReadInvitation({
 			scenario,
 			email: 'equal@example.invalid',
@@ -174,15 +174,12 @@ it('people: lookup treats expiry equality, cancelled, rejected and accepted-but-
 				});
 			},
 		);
-	} finally {
-		await harness.close();
-	}
+	});
 });
 
 it('people: lookup of someone only elsewhere and someone with no account has byte-identical bodies and no writes', async (): Promise<void> => {
-	const scenario = await createOrganizationReadScenario();
-	const { harness } = scenario;
-	try {
+	await scenarioLease.withScenario(async (scenario): Promise<void> => {
+		const { harness } = scenario;
 		await joinOrganizationReadPerson({
 			scenario,
 			email: 'elsewhere@example.invalid',
@@ -209,15 +206,12 @@ it('people: lookup of someone only elsewhere and someone with no account has byt
 			body: { kind: 'not-member' },
 		});
 		expect(elsewhere).toBe(absent);
-	} finally {
-		await harness.close();
-	}
+	});
 });
 
 it('people: malformed lookup bodies and content types get one generic 400 before any subject read', async (): Promise<void> => {
-	const scenario = await createOrganizationReadScenario();
-	const { harness } = scenario;
-	try {
+	await scenarioLease.withScenario(async (scenario): Promise<void> => {
+		const { harness } = scenario;
 		await runOrganizationReadCases(
 			[
 				[
@@ -268,9 +262,7 @@ it('people: malformed lookup bodies and content types get one generic 400 before
 				expect(await organizationReadCounts(harness)).toEqual(before);
 			},
 		);
-	} finally {
-		await harness.close();
-	}
+	});
 });
 
 it.each(['invalid-email', 'extra-field'] as const)(
@@ -330,9 +322,8 @@ it.each(['invalid-email', 'extra-field'] as const)(
 it.each(['status', 'expiry', 'member-role'] as const)(
 	'people: lookup fails closed on malformed stored %s without shortening the facts or writing',
 	async (malformed): Promise<void> => {
-		const scenario = await createOrganizationReadScenario();
-		const { harness } = scenario;
-		try {
+		await scenarioLease.withScenario(async (scenario): Promise<void> => {
+			const { harness } = scenario;
 			const email =
 				malformed === 'member-role' ? 'owner@example.invalid' : 'malformed@example.invalid';
 			if (malformed === 'member-role')
@@ -366,34 +357,44 @@ it.each(['status', 'expiry', 'member-role'] as const)(
 				status: 503,
 				body: { kind: 'unavailable' },
 			});
-		} finally {
-			await harness.close();
-		}
+		});
 	},
 );
 
 it.each(['member', 'foreign-owner', 'removed-owner', 'ended', 'expired', 'signed-out'] as const)(
 	'people: lookup refuses %s before a facts query and releases no subject fields',
 	async (refusal): Promise<void> => {
-		const scenario = await createOrganizationReadScenario();
-		try {
-			await expectOrganizationReadRefusal({ scenario, kind: 'lookup', refusal });
-		} finally {
-			await setOrganizationReadClock(scenario.harness, controlledSignInClock.now());
-			await scenario.harness.close();
+		if (refusal === 'expired') {
+			const scenario = await createOrganizationReadScenario();
+			try {
+				await expectOrganizationReadRefusal({ scenario, kind: 'lookup', refusal });
+			} finally {
+				await setOrganizationReadClock(scenario.harness, controlledSignInClock.now());
+				await scenario.harness.close();
+			}
+			return;
 		}
+		await scenarioLease.withScenario(async (scenario): Promise<void> => {
+			await expectOrganizationReadRefusal({ scenario, kind: 'lookup', refusal });
+		});
 	},
 );
 
 it.each(['ended', 'expired', 'organization-changed', 'permission-lost'] as const)(
 	'people: lookup discards real held facts after the owners session is %s',
 	async (revocation): Promise<void> => {
-		const scenario = await createOrganizationReadScenario();
-		try {
-			await expectOrganizationReadRace({ scenario, kind: 'lookup', revocation });
-		} finally {
-			await scenario.harness.close();
+		if (revocation === 'expired') {
+			const scenario = await createOrganizationReadScenario();
+			try {
+				await expectOrganizationReadRace({ scenario, kind: 'lookup', revocation });
+			} finally {
+				await scenario.harness.close();
+			}
+			return;
 		}
+		await scenarioLease.withScenario(async (scenario): Promise<void> => {
+			await expectOrganizationReadRace({ scenario, kind: 'lookup', revocation });
+		});
 	},
 );
 
@@ -445,9 +446,8 @@ it.each(['session', 'permission', 'facts', 'invitations'] as const)(
 );
 
 it('people: lookup accepts an old confirmation without renewing it while invite still requires a fresh confirmation', async (): Promise<void> => {
-	const scenario = await createOrganizationReadScenario();
-	const { harness } = scenario;
-	try {
+	await scenarioLease.withScenario(async (scenario): Promise<void> => {
+		const { harness } = scenario;
 		await harness.database
 			.update(session)
 			.set({ secondFactorAt: controlledSignInClock.now() - 86_400_000 })
@@ -471,7 +471,5 @@ it('people: lookup accepts an old confirmation without renewing it while invite 
 		);
 		expect(refused.status).toBe(403);
 		expect(await allSignInRowFingerprints(harness)).toEqual(before);
-	} finally {
-		await harness.close();
-	}
+	});
 });

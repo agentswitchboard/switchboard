@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 
+import { createDeferredWorkTracker } from '#sign-in-test-support/test-fixtures/authorization-drain-proof';
 import { createControlledCentralProvisioning } from '#sign-in-test-support/test-fixtures/controlled-central-provisioning';
 
 it('counts all peer arrivals before rejecting wrong methods, paths, bodies and authorization', async (): Promise<void> => {
@@ -116,4 +117,42 @@ it('retains revision push bytes and the peer ACK or lost-reply marker', async ()
 			response: { kind: 'lost-reply' },
 		},
 	]);
+});
+
+it('restorePeerState rewinds pushes, exchanges, sends, arrivals and digestReads to the captured snapshot', async (): Promise<void> => {
+	const peer = createControlledCentralProvisioning();
+	const orgId = '019a3dce-2000-7000-8000-000000000001';
+	const pushRequest = (revision: number): Request =>
+		new Request('http://central.invalid/internal/organization-authorization-revisions', {
+			method: 'POST',
+			body: JSON.stringify({
+				kind: 'organization',
+				organizationId: orgId,
+				revision,
+				state: 'active',
+				permissionPolicyDigest: 'd'.repeat(64),
+			}),
+		});
+	expect((await peer.fetch(pushRequest(1))).status).toBe(200);
+	const snapshot = peer.snapshotPeerState();
+	expect(peer.pushes).toHaveLength(1);
+	expect(peer.exchanges).toHaveLength(1);
+
+	expect((await peer.fetch(pushRequest(2))).status).toBe(200);
+	expect(peer.pushes).toHaveLength(2);
+	expect(peer.exchanges).toHaveLength(2);
+
+	peer.restorePeerState(snapshot);
+	expect(peer.pushes).toHaveLength(1);
+	expect(peer.exchanges).toHaveLength(1);
+	expect(peer.arrivals).toHaveLength(1);
+});
+
+it('deferred work tracker records rejected tracked jobs while still settling cleanly', async (): Promise<void> => {
+	const tracker = createDeferredWorkTracker();
+	expect(tracker.rejectedCount()).toBe(0);
+	void tracker.track(Promise.resolve('ok'));
+	void tracker.track(Promise.reject(new Error('deferred failure')));
+	await tracker.settled();
+	expect(tracker.rejectedCount()).toBe(1);
 });
