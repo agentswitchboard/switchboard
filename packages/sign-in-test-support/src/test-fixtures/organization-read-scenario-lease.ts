@@ -10,6 +10,7 @@ import type { ControlledCentralStateSnapshot } from '#sign-in-test-support/test-
 import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import type { ControlledTurnstileStateSnapshot } from '#sign-in-test-support/test-fixtures/controlled-turnstile-protocol';
 import type { SocialProviderProtocolSnapshot } from '#sign-in-test-support/test-fixtures/external-social-provider-protocol';
+import type { MigrationCommandOverride } from '#sign-in-test-support/test-fixtures/local-d1-migrations';
 import type {
 	CreateOrganizationReadScenarioOptions,
 	OrganizationReadHarness,
@@ -19,6 +20,10 @@ import {
 	createSoftwareTotpAuthenticator,
 	type SoftwareTotpSnapshot,
 } from '#sign-in-test-support/test-fixtures/software-totp-authenticator';
+import {
+	normalizeUnknownError,
+	StartupCleanupError,
+} from '#sign-in-test-support/test-fixtures/startup-abort-race';
 
 const baselineOwnerEmail = 'owner@example.invalid';
 
@@ -53,6 +58,14 @@ export interface OrganizationReadLeaseOptions {
 	readonly beforeAcquire?: () => Promise<void> | void;
 	/** Test-only hook invoked after listeners and Miniflare are allocated and before readiness completes. */
 	readonly beforeStartupReady?: (signal: AbortSignal) => Promise<void>;
+	/** Test-only hook invoked during failed/aborted startup cleanup so witnesses can inject cleanup failures. */
+	readonly beforeStartupCleanup?: () => Promise<void>;
+	/** Test-only migration command override (or per-attempt factory) for deterministic child-process stall proofs. */
+	readonly migrationCommandOverride?:
+		| MigrationCommandOverride
+		| (() => MigrationCommandOverride | undefined);
+	/** Test-only callback fired once the local D1 migration child process spawns. */
+	readonly onMigrationSpawned?: (pid: number) => void;
 	/** Test-only hook invoked after a cold harness is allocated and registered, before setup runs. */
 	readonly afterHarnessCreated?: (harness: OrganizationReadHarness) => Promise<void> | void;
 	/** Test-only hook invoked before a warm restore runs so isolation tests can inject failures or stalls. */
@@ -145,10 +158,6 @@ function deferredWorkRejected(
 	return harness.deferredWorkRejectedCount() !== baseline.capturedDeferredRejectedCount;
 }
 
-function normalizeError(error: unknown): Error {
-	return error instanceof Error ? error : new Error(String(error));
-}
-
 /**
  * Serial per-file lease for clean, reset-qualified People read scenarios.
  *
@@ -193,7 +202,7 @@ export function buildSharedOrganizationReadScenarioLease(
 	function trackDisposal(closeWork: Promise<void>): Promise<void> {
 		const tracked = closeWork
 			.catch((error: unknown): void => {
-				unexpectedCloseErrors.push(normalizeError(error));
+				unexpectedCloseErrors.push(normalizeUnknownError(error));
 			})
 			.finally((): void => {
 				pendingDisposals.delete(tracked);
@@ -206,7 +215,9 @@ export function buildSharedOrganizationReadScenarioLease(
 		const tracked = work
 			.then(
 				(): void => undefined,
-				(): void => undefined,
+				(error: unknown): void => {
+					if (error instanceof StartupCleanupError) unexpectedCloseErrors.push(error);
+				},
 			)
 			.finally((): void => {
 				pendingAcquisitions.delete(tracked);
@@ -246,6 +257,7 @@ export function buildSharedOrganizationReadScenarioLease(
 			onTestFinished(async (): Promise<void> => {
 				if (currentSlot === entry && entry.state !== 'idle') {
 					await detachSlot(entry);
+					await drainPendingWork();
 					throwRecordedCloseErrors();
 				}
 			});
@@ -308,12 +320,25 @@ export function buildSharedOrganizationReadScenarioLease(
 			try {
 				await options?.beforeAcquire?.();
 				assertAcquiring(entry);
+				const resolvedMigrationOverride =
+					typeof options?.migrationCommandOverride === 'function'
+						? options.migrationCommandOverride()
+						: options?.migrationCommandOverride;
 				const created = await trackAcquisition(
 					createScenario({
 						startupSignal: entry.startupAbort.signal,
 						...(options?.beforeStartupReady === undefined
 							? {}
 							: { beforeStartupReady: options.beforeStartupReady }),
+						...(options?.beforeStartupCleanup === undefined
+							? {}
+							: { beforeStartupCleanup: options.beforeStartupCleanup }),
+						...(resolvedMigrationOverride === undefined
+							? {}
+							: { migrationCommandOverride: resolvedMigrationOverride }),
+						...(options?.onMigrationSpawned === undefined
+							? {}
+							: { onMigrationSpawned: options.onMigrationSpawned }),
 						onHarnessCreated(allocated): void {
 							if (currentSlot !== entry || entry.state !== 'acquiring') {
 								void trackDisposal(closeOwnedHarness(allocated));

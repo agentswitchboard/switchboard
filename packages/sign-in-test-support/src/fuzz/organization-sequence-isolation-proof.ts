@@ -1,3 +1,5 @@
+import { rm } from 'node:fs/promises';
+
 import * as hegel from '@hegeldev/hegel';
 import { expect, vi } from 'vitest';
 
@@ -14,6 +16,12 @@ import {
 import type { StorageTestLeg } from '#sign-in-test-support/storage-cases/dual-storage-test-host';
 import { storageCaseOwnerEmail } from '#sign-in-test-support/storage-cases/storage-case-context';
 import { initialSignInTestTime } from '#sign-in-test-support/test-fixtures/controlled-sign-in-time';
+import type { MigrationCommandOverride } from '#sign-in-test-support/test-fixtures/local-d1-migrations';
+import {
+	isProcessAlive,
+	StartupAbortedError,
+	StartupCleanupError,
+} from '#sign-in-test-support/test-fixtures/startup-abort-race';
 
 interface ParityRunResult {
 	readonly initial: OrganizationProjection;
@@ -108,9 +116,12 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 	let failNextClear = false;
 	let failNextReset = false;
 	let failNextClose = false;
+	let failNextRemoveDir = false;
 	let resetHookAttempts = 0;
 	let preReadyStallEntered: PromiseWithResolvers<void> | null = null;
 	let preReadySignalAborted: PromiseWithResolvers<void> | null = null;
+	let nextMigrationOverride: MigrationCommandOverride | undefined;
+	let migrationSpawned: PromiseWithResolvers<number> | null = null;
 	let postAllocColdStall: ControlledStallGate | null = null;
 	let watchedCloseCompleted: PromiseWithResolvers<void> | null = null;
 	let clearStall: ControlledStallGate | null = null;
@@ -144,6 +155,23 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 			entered.resolve();
 			// Intentionally never manually released: only startupSignal abort + direct miniflare.dispose() unwind this hold.
 			await new Promise<void>(() => undefined);
+		},
+		migrationCommandOverride(): MigrationCommandOverride | undefined {
+			const override = nextMigrationOverride;
+			nextMigrationOverride = undefined;
+			return override;
+		},
+		onMigrationSpawned(pid): void {
+			const waiter = migrationSpawned;
+			migrationSpawned = null;
+			waiter?.resolve(pid);
+		},
+		async removeDirectory(dirPath): Promise<void> {
+			await rm(dirPath, { recursive: true, force: true });
+			if (failNextRemoveDir) {
+				failNextRemoveDir = false;
+				throw new Error('Injected S3 root removal failure');
+			}
 		},
 		async afterResourceAllocated(): Promise<void> {
 			if (postAllocColdStall === null) return;
@@ -345,9 +373,9 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 		});
 		await lease.close();
 
-		// 7b. R4-P1-1: cold boot stalled AFTER SQLite/Miniflare allocation and BEFORE readiness completes
-		// must cancel via startupSignal and dispose directly without awaiting readiness or manually releasing
-		// the hold, keep the replacement reusable, and let lease.close() settle cleanly.
+		// 7b. R4-P1-1 / R5-P1-1: cold boot stalled AFTER SQLite/Miniflare allocation and BEFORE readiness
+		// must cancel via startupSignal with StartupAbortedError, dispose directly without awaiting readiness
+		// or manually releasing the hold, keep the replacement reusable, and let lease.close() settle cleanly.
 		const preReadyEntered = Promise.withResolvers<void>();
 		const preReadyAborted = Promise.withResolvers<void>();
 		const abandonedPreReadyClosed = Promise.withResolvers<void>();
@@ -359,8 +387,8 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 				throw new Error('Aborted pre-readiness S3 cold boot must never execute callback');
 			})
 			.then(
-				() => 'resolved' as const,
-				() => 'rejected' as const,
+				() => ({ kind: 'resolved' as const }),
+				(error: unknown) => ({ kind: 'rejected' as const, error }),
 			);
 		await preReadyEntered.promise;
 
@@ -373,7 +401,10 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 		await preReadyAborted.promise;
 		await abandonedPreReadyClosed.promise;
 		watchedCloseCompleted = null;
-		expect(await preReadyOutcome).toBe('rejected');
+		const preReadyResult = await preReadyOutcome;
+		expect(preReadyResult.kind).toBe('rejected');
+		if (preReadyResult.kind === 'rejected')
+			expect(preReadyResult.error).toBeInstanceOf(StartupAbortedError);
 
 		await lease.withHost(async (host): Promise<void> => {
 			expect(host.hostId).toBe(afterPreReadyHostId);
@@ -381,6 +412,83 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 			expect(projection.people).toHaveLength(3);
 		});
 		await lease.close();
+
+		if (leg === 'd1-workerd') {
+			// 7c. R5-P1-2: stalled local D1 migration child process on workerd receives SIGTERM and exits
+			// (ESRCH) before StartupAbortedError settles; replacement workerd host succeeds and stays reusable.
+			const spawnedWaiter = Promise.withResolvers<number>();
+			migrationSpawned = spawnedWaiter;
+			nextMigrationOverride = {
+				file: process.execPath,
+				args: ['-e', 'setInterval(() => {}, 60000)'],
+			};
+			const stalledMigOutcome = lease
+				.withHost(async (): Promise<void> => {
+					throw new Error('Aborted workerd migration must never execute callback');
+				})
+				.then(
+					() => ({ kind: 'resolved' as const }),
+					(error: unknown) => ({ kind: 'rejected' as const, error }),
+				);
+			const stalledPid = await spawnedWaiter.promise;
+			expect(isProcessAlive(stalledPid)).toBe(true);
+
+			let afterMigAbortHostId = '';
+			await lease.withHost(async (host): Promise<void> => {
+				afterMigAbortHostId = host.hostId;
+				const projection = await host.reset();
+				expect(projection.people).toHaveLength(3);
+			});
+			const migAbortResult = await stalledMigOutcome;
+			expect(migAbortResult.kind).toBe('rejected');
+			if (migAbortResult.kind === 'rejected')
+				expect(migAbortResult.error).toBeInstanceOf(StartupAbortedError);
+			expect(isProcessAlive(stalledPid)).toBe(false);
+
+			await lease.withHost(async (host): Promise<void> => {
+				expect(host.hostId).toBe(afterMigAbortHostId);
+				const projection = await host.reset();
+				expect(projection.people).toHaveLength(3);
+			});
+			await lease.close();
+
+			// 7d. R5-P1-1: directory removal failure during early migration abort propagates StartupCleanupError.
+			const cleanupSpawned = Promise.withResolvers<number>();
+			migrationSpawned = cleanupSpawned;
+			nextMigrationOverride = {
+				file: process.execPath,
+				args: ['-e', 'setInterval(() => {}, 60000)'],
+			};
+			failNextRemoveDir = true;
+			const earlyCleanupOutcome = lease
+				.withHost(async (): Promise<void> => {
+					throw new Error('Aborted early cleanup boot must never execute callback');
+				})
+				.then(
+					() => ({ kind: 'resolved' as const }),
+					(error: unknown) => ({ kind: 'rejected' as const, error }),
+				);
+			const cleanupPid = await cleanupSpawned.promise;
+			expect(isProcessAlive(cleanupPid)).toBe(true);
+
+			await lease.withHost(async (host): Promise<void> => {
+				const projection = await host.reset();
+				expect(projection.people).toHaveLength(3);
+			});
+			const earlyCleanupResult = await earlyCleanupOutcome;
+			expect(earlyCleanupResult.kind).toBe('rejected');
+			if (earlyCleanupResult.kind === 'rejected')
+				expect(earlyCleanupResult.error).toBeInstanceOf(StartupCleanupError);
+			expect(isProcessAlive(cleanupPid)).toBe(false);
+			let earlyCloseErr: unknown;
+			try {
+				await lease.close();
+			} catch (error) {
+				earlyCloseErr = error;
+			}
+			expect(earlyCloseErr).toBeInstanceOf(StartupCleanupError);
+			expect(String(earlyCloseErr)).toContain('Injected S3 root removal failure');
+		}
 
 		// 8. R3-P1-2: unexpected close() failure during background forced detach must NOT block replacement
 		// AND must be surfaced loudly (never swallowed) at lease teardown.
@@ -407,6 +515,14 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 		closeErrorClearGate.release.resolve();
 		expect(await failedCloseCheckout).toBe('resolved');
 		await expect(lease.close()).rejects.toThrow('Injected S3 host close failure');
+
+		// 9. R5-P1-1: temp-directory removal failure during host close must propagate out of lease.close().
+		await lease.withHost(async (host): Promise<void> => {
+			const projection = await host.reset();
+			expect(projection.people).toHaveLength(3);
+		});
+		failNextRemoveDir = true;
+		await expect(lease.close()).rejects.toThrow('Injected S3 root removal failure');
 	} finally {
 		for (const gate of activeGates) gate.release.resolve();
 		try {

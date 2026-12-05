@@ -16,19 +16,21 @@ import {
 	type OrganizationReceipt,
 } from '#sign-in-test-support/fuzz/organization-model';
 import { createOrganizationRuntime } from '#sign-in-test-support/fuzz/organization-runtime';
+import { buildOrganizationSequenceMiniflareOptions } from '#sign-in-test-support/fuzz/organization-sequence-worker-config';
 import type { StorageTestLeg } from '#sign-in-test-support/storage-cases/dual-storage-test-host';
 import { openSqliteStorageTestHost } from '#sign-in-test-support/storage-cases/sqlite-storage-test-host';
-import { initialSignInTestTime } from '#sign-in-test-support/test-fixtures/controlled-sign-in-time';
 import {
 	applyLocalSignInMigrations,
-	localSignInDatabaseId,
+	type MigrationCommandOverride,
 } from '#sign-in-test-support/test-fixtures/local-d1-migrations';
-import { raceWithAbortSignal } from '#sign-in-test-support/test-fixtures/startup-abort-race';
-import { turnstileTestSiteKey } from '#sign-in-test-support/test-fixtures/turnstile-test-keys';
 import {
-	clockedWorkerManifest,
-	proofStartupModuleSource,
-} from '#sign-in-test-support/test-fixtures/worker-module-manifest';
+	closeAndRemoveDirectory,
+	normalizeUnknownError,
+	raceWithAbortSignal,
+	runStartupCleanup,
+	StartupAbortedError,
+	StartupCleanupError,
+} from '#sign-in-test-support/test-fixtures/startup-abort-race';
 
 export interface OrganizationSequenceHost {
 	readonly hostId: string;
@@ -45,6 +47,14 @@ export interface SharedOrganizationSequenceHostOptions {
 	readonly beforeAcquire?: () => Promise<void> | void;
 	/** Test-only hook invoked after SQLite/Miniflare is allocated and before readiness completes. */
 	readonly beforeReady?: (signal: AbortSignal) => Promise<void>;
+	/** Test-only migration command override (or per-attempt factory) for workerd child-process stall proofs. */
+	readonly migrationCommandOverride?:
+		| MigrationCommandOverride
+		| (() => MigrationCommandOverride | undefined);
+	/** Test-only callback fired once the local D1 migration child process spawns. */
+	readonly onMigrationSpawned?: (pid: number) => void;
+	/** Test-only temp directory remover seam for proving directory cleanup error propagation. */
+	readonly removeDirectory?: (dirPath: string) => Promise<void>;
 	/** Test-only hook invoked after SQLite/Miniflare is allocated and registered, before host creation returns. */
 	readonly afterResourceAllocated?: () => Promise<void> | void;
 	/** Test-only hook invoked before `reset()` on the backing host to prove immediate invalidation during shrinking. */
@@ -101,30 +111,39 @@ export async function createOrganizationSequenceHost(props: {
 	readonly setNativeTime: (milliseconds: number) => void;
 	readonly startupSignal?: AbortSignal;
 	readonly beforeReady?: (signal: AbortSignal) => Promise<void>;
+	readonly migrationCommandOverride?: MigrationCommandOverride;
+	readonly onMigrationSpawned?: (pid: number) => void;
+	readonly removeDirectory?: (dirPath: string) => Promise<void>;
 	readonly onResourceAllocated?: (closeResource: () => Promise<void>) => void;
 	readonly afterResourceAllocated?: () => Promise<void> | void;
 }): Promise<OrganizationSequenceHost> {
 	const abortedMessage = `S3 host for ${props.leg}: startup aborted before ready`;
-	if (props.startupSignal?.aborted) throw new Error(abortedMessage);
+	if (props.startupSignal?.aborted) throw new StartupAbortedError(abortedMessage);
 	const repositoryRoot = fileURLToPath(new URL('../../../../', import.meta.url));
 	const root = await realpath(
 		await mkdtemp(path.join(tmpdir(), '2026-11-organization-sequences-')),
 	);
+	const removeRoot = (): Promise<void> =>
+		props.removeDirectory !== undefined
+			? props.removeDirectory(root)
+			: rm(root, { recursive: true, force: true });
 	if (props.leg === 'better-sqlite3') {
 		const opened = await openSqliteStorageTestHost({
 			databaseFile: path.join(root, 'sign-in.sqlite'),
 			migrationsFolder: path.join(repositoryRoot, 'packages/sign-in-core/drizzle'),
 			migrateBeforeServing: true,
-		});
+		}).catch((error: unknown): Promise<never> =>
+			runStartupCleanup([removeRoot], error, `S3 host (${props.leg}) startup cleanup failed`),
+		);
 		let closePromise: Promise<void> | undefined;
 		const closeOnce = (): Promise<void> => {
-			closePromise ??= (async (): Promise<void> => {
-				try {
+			closePromise ??= closeAndRemoveDirectory({
+				close: () => {
 					opened.close();
-				} finally {
-					await rm(root, { recursive: true, force: true }).catch((): void => undefined);
-				}
-			})();
+				},
+				removeDirectory: removeRoot,
+				bothFailedLabel: `S3 host (${props.leg}) close and temp-dir cleanup both failed`,
+			});
 			return closePromise;
 		};
 		try {
@@ -133,7 +152,7 @@ export async function createOrganizationSequenceHost(props: {
 				const signal = props.startupSignal ?? new AbortController().signal;
 				await raceWithAbortSignal(props.beforeReady(signal), props.startupSignal, abortedMessage);
 			}
-			if (props.startupSignal?.aborted) throw new Error(abortedMessage);
+			if (props.startupSignal?.aborted) throw new StartupAbortedError(abortedMessage);
 			await props.afterResourceAllocated?.();
 			const runtime = createOrganizationRuntime({
 				context: opened.context,
@@ -145,94 +164,46 @@ export async function createOrganizationSequenceHost(props: {
 				close: closeOnce,
 			};
 		} catch (error) {
-			await closeOnce();
-			throw error;
+			return runStartupCleanup([closeOnce], error, `S3 host (${props.leg}) startup cleanup failed`);
 		}
 	}
-	const persistencePath = await applyLocalSignInMigrations({
-		repositoryRoot,
-		runtimeDirectory: root,
-	});
-	const applicationText = await loadOrganizationSequenceWorkerBundle(repositoryRoot);
-	if (props.startupSignal?.aborted) {
-		await rm(root, { recursive: true, force: true }).catch((): void => undefined);
-		throw new Error(abortedMessage);
+	let persistencePath: string;
+	let applicationText: string;
+	try {
+		persistencePath = await applyLocalSignInMigrations({
+			repositoryRoot,
+			runtimeDirectory: root,
+			...(props.startupSignal === undefined ? {} : { signal: props.startupSignal }),
+			...(props.migrationCommandOverride === undefined
+				? {}
+				: { migrationCommandOverride: props.migrationCommandOverride }),
+			...(props.onMigrationSpawned === undefined
+				? {}
+				: { onProcessSpawned: props.onMigrationSpawned }),
+		});
+		if (props.startupSignal?.aborted) throw new StartupAbortedError(abortedMessage);
+		applicationText = await loadOrganizationSequenceWorkerBundle(repositoryRoot);
+		if (props.startupSignal?.aborted) throw new StartupAbortedError(abortedMessage);
+	} catch (error) {
+		return runStartupCleanup(
+			[removeRoot],
+			error,
+			`S3 host (${props.leg}) early startup cleanup failed`,
+		);
 	}
-	const configuration = {
-		issuer: 'https://storage-sign-in.invalid',
-		mode: 'private',
-		ownerEmail: 'storage-owner@example.invalid',
-		toolPortalOrigin: 'https://storage-portal.invalid',
-		managementAudience: 'https://storage-portal.invalid/management',
-		centralIdentityAudience: 'https://central.example.invalid/identity',
-		centralAdminAudience: 'https://central.example.invalid/admin',
-		centralWebLinkAudience: 'https://central.example.invalid/ws-web',
-		centralCliLinkAudience: 'https://central.example.invalid/ws-cli',
-		centralWebSocketOrigin: 'wss://central.example.invalid',
-		centralPublicOrigin: 'https://central.example.invalid',
-		adminPageClientId: 'admin-page-local',
-		ownerFleetCliClientId: 'owner-fleet-cli-local',
-		organizationStatementLifetimeSeconds: 10_368_000,
-		organizationIds: ['11111111-1111-7111-8111-111111111111'],
-		ownerCliClientId: 'storage-owner-cli',
-		ownerCliRedirectUri: 'http://127.0.0.1/callback',
-		accessTokenSeconds: 300,
-		managementHumanCheck: 'remembered-login',
-		turnstile: { kind: 'deployed', siteKey: turnstileTestSiteKey },
-	};
-	const textBindings = {
-		SIGN_IN_CONFIGURATION: JSON.stringify(configuration),
-		AUTH_SECRET: 'test-only-sequence-secret-'.repeat(3),
-		GOOGLE_CLIENT_ID: 'fixture-google',
-		GOOGLE_CLIENT_SECRET: 'fixture-google-secret',
-		GITHUB_CLIENT_ID: 'fixture-github',
-		GITHUB_CLIENT_SECRET: 'fixture-github-secret',
-	};
-	const clock = `globalThis.organizationFuzzTime = ${initialSignInTestTime};
-	globalThis.Date = new Proxy(Date, {
-		apply(target) { return Reflect.construct(target, [globalThis.organizationFuzzTime]).toString(); },
-		construct(target, args) { return Reflect.construct(target, args.length === 0 ? [globalThis.organizationFuzzTime] : args); },
-		get(target, key, receiver) { return key === 'now' ? () => globalThis.organizationFuzzTime : Reflect.get(target, key, receiver); }
-	});`;
-	const miniflare = new Miniflare({
-		resourcePersistencePath: persistencePath,
-		telemetry: { enabled: false },
-		logRequests: false,
-		workers: [
-			{
-				config: {
-					type: 'worker',
-					name: 'organization-sequences',
-					manifest: clockedWorkerManifest({
-						kind: 'storage-proof',
-						startup: proofStartupModuleSource,
-						application: applicationText,
-						clock,
-					}),
-					compatibilityDate: '2026-08-15',
-					compatibilityFlags: ['nodejs_compat'],
-					env: {
-						DB: { type: 'd1', id: localSignInDatabaseId },
-						...Object.fromEntries(
-							Object.entries(textBindings).map(([key, value]) => [key, { type: 'text', value }]),
-						),
-					},
-				},
-			},
-		],
-	});
+	const miniflare = new Miniflare(
+		buildOrganizationSequenceMiniflareOptions({ persistencePath, applicationText }),
+	);
 	void miniflare.ready.catch((): void => undefined);
 	let disposePromise: Promise<void> | undefined;
 	const disposeOnce = (): Promise<void> => {
 		// Call miniflare.dispose() directly without awaiting miniflare.ready so Miniflare's own
 		// startup AbortController cancels immediately even if readiness is stalled.
-		disposePromise ??= (async (): Promise<void> => {
-			try {
-				await miniflare.dispose();
-			} finally {
-				await rm(root, { recursive: true, force: true }).catch((): void => undefined);
-			}
-		})();
+		disposePromise ??= closeAndRemoveDirectory({
+			close: () => miniflare.dispose(),
+			removeDirectory: removeRoot,
+			bothFailedLabel: `S3 host (${props.leg}) Miniflare dispose and temp-dir cleanup both failed`,
+		});
 		return disposePromise;
 	};
 	let worker: Awaited<ReturnType<Miniflare['getWorker']>>;
@@ -250,8 +221,7 @@ export async function createOrganizationSequenceHost(props: {
 			abortedMessage,
 		);
 	} catch (error) {
-		await disposeOnce();
-		throw error;
+		return runStartupCleanup([disposeOnce], error, `S3 host (${props.leg}) startup cleanup failed`);
 	}
 	async function send(
 		command:
@@ -284,10 +254,6 @@ export async function createOrganizationSequenceHost(props: {
 			organizationReceiptSchema.parse(await send({ kind: 'execute', operation })),
 		close: disposeOnce,
 	};
-}
-
-function normalizeSequenceError(error: unknown): Error {
-	return error instanceof Error ? error : new Error(String(error));
 }
 
 interface SequenceSlot {
@@ -334,7 +300,7 @@ export function createSharedOrganizationSequenceHost(
 	function trackDisposal(closeWork: Promise<void>): Promise<void> {
 		const tracked = closeWork
 			.catch((error: unknown): void => {
-				unexpectedCloseErrors.push(normalizeSequenceError(error));
+				unexpectedCloseErrors.push(normalizeUnknownError(error));
 			})
 			.finally((): void => {
 				pendingDisposals.delete(tracked);
@@ -343,11 +309,14 @@ export function createSharedOrganizationSequenceHost(
 		return tracked;
 	}
 
-	function trackAcquisition<Result>(work: Promise<Result>): Promise<Result> {
+	function trackAcquisition<Result>(entry: SequenceSlot, work: Promise<Result>): Promise<Result> {
 		const tracked = work
 			.then(
 				(): void => undefined,
-				(): void => undefined,
+				(error: unknown): void => {
+					if (error instanceof StartupCleanupError && entry.disposalPromise === undefined)
+						unexpectedCloseErrors.push(error);
+				},
 			)
 			.finally((): void => {
 				pendingAcquisitions.delete(tracked);
@@ -390,6 +359,7 @@ export function createSharedOrganizationSequenceHost(
 			onTestFinished(async (): Promise<void> => {
 				if (currentSlot === entry && entry.state !== 'idle') {
 					await detachSlot(entry);
+					await drainPendingWork();
 					throwRecordedCloseErrors();
 				}
 			});
@@ -468,12 +438,26 @@ export function createSharedOrganizationSequenceHost(
 			await props.beforeAcquire?.();
 			assertAcquiring(entry);
 			if (entry.host === undefined) {
+				const resolvedMigrationOverride =
+					typeof props.migrationCommandOverride === 'function'
+						? props.migrationCommandOverride()
+						: props.migrationCommandOverride;
 				const created = await trackAcquisition(
+					entry,
 					createOrganizationSequenceHost({
 						leg: props.leg,
 						setNativeTime: props.setNativeTime,
 						startupSignal: entry.startupAbort.signal,
 						...(props.beforeReady === undefined ? {} : { beforeReady: props.beforeReady }),
+						...(resolvedMigrationOverride === undefined
+							? {}
+							: { migrationCommandOverride: resolvedMigrationOverride }),
+						...(props.onMigrationSpawned === undefined
+							? {}
+							: { onMigrationSpawned: props.onMigrationSpawned }),
+						...(props.removeDirectory === undefined
+							? {}
+							: { removeDirectory: props.removeDirectory }),
 						onResourceAllocated(closeResource): void {
 							if (currentSlot !== entry || entry.state !== 'acquiring') {
 								void trackDisposal(closeWithHook(closeResource));

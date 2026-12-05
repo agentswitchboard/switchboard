@@ -10,6 +10,7 @@ import {
 	controlledSignInClock,
 	controlledSignInIds,
 } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
+import { expectPeopleReadLeaseStartupCancellationAndCleanup } from '#sign-in-test-support/test-fixtures/organization-read-lease-startup-proof';
 import { organizationReadProbeHeader } from '#sign-in-test-support/test-fixtures/organization-read-proof';
 import {
 	createOrganizationReadScenario,
@@ -71,8 +72,6 @@ async function spendSignInSocialQuota(
 export async function expectPeopleReadLeaseIsolationAndParity(): Promise<void> {
 	let failNextWarmRestore = false;
 	let failNextClose = false;
-	let preReadyStallEntered: PromiseWithResolvers<void> | null = null;
-	let preReadySignalAborted: PromiseWithResolvers<void> | null = null;
 	let postAllocColdStall: ControlledStallGate | null = null;
 	let stalledAllocatedIssuer = '';
 	let watchClosedIssuer = '';
@@ -88,24 +87,6 @@ export async function expectPeopleReadLeaseIsolationAndParity(): Promise<void> {
 	}
 
 	const isolatedLease = createSharedOrganizationReadScenarioLease({
-		async beforeStartupReady(signal): Promise<void> {
-			if (preReadyStallEntered === null) return;
-			const entered = preReadyStallEntered;
-			const aborted = preReadySignalAborted;
-			preReadyStallEntered = null;
-			preReadySignalAborted = null;
-			expect(signal.aborted).toBe(false);
-			signal.addEventListener(
-				'abort',
-				() => {
-					aborted?.resolve();
-				},
-				{ once: true },
-			);
-			entered.resolve();
-			// Intentionally never manually released: only startupSignal cancellation unwinds this hold.
-			await new Promise<void>(() => undefined);
-		},
 		async afterHarnessCreated(harness): Promise<void> {
 			if (postAllocColdStall === null) return;
 			const gate = postAllocColdStall;
@@ -439,35 +420,8 @@ export async function expectPeopleReadLeaseIsolationAndParity(): Promise<void> {
 		});
 		await isolatedLease.close();
 
-		// R4-P1-1: cold boot stalled AFTER listener + Miniflare/Node allocation and BEFORE readiness
-		// must cancel via startupSignal without any manual gate release, close its allocated resources,
-		// keep the replacement reusable, and allow lease.close() to settle cleanly.
-		const preReadyEntered = Promise.withResolvers<void>();
-		const preReadyAborted = Promise.withResolvers<void>();
-		preReadyStallEntered = preReadyEntered;
-		preReadySignalAborted = preReadyAborted;
-		const preReadyOutcome = isolatedLease
-			.withScenario(async (): Promise<void> => {
-				throw new Error('Aborted pre-readiness cold boot must never execute callback');
-			})
-			.then(
-				() => 'resolved' as const,
-				() => 'rejected' as const,
-			);
-		await preReadyEntered.promise;
-
-		let afterPreReadyIssuer = '';
-		await isolatedLease.withScenario(async (scenario): Promise<void> => {
-			afterPreReadyIssuer = scenario.harness.issuer;
-			expect((await requestOrganizationRead({ scenario, kind: 'list' })).status).toBe(200);
-		});
-		await preReadyAborted.promise;
-		expect(await preReadyOutcome).toBe('rejected');
-		await isolatedLease.withScenario(async (scenario): Promise<void> => {
-			expect(scenario.harness.issuer).toBe(afterPreReadyIssuer);
-			expect((await requestOrganizationRead({ scenario, kind: 'list' })).status).toBe(200);
-		});
-		await isolatedLease.close();
+		// R4-P1-1 / R5-P1-1 / R5-P1-2: pre-readiness abort, startup cleanup failure propagation, and stalled migration child join.
+		await expectPeopleReadLeaseStartupCancellationAndCleanup();
 
 		// R3-P1-2 (real held-GET abort): real GET reaches barrier, forced detach lets replacement run
 		// non-blockingly AND preserves the real harness's `AuthProofCloseError: pendingAtClose` at teardown.
