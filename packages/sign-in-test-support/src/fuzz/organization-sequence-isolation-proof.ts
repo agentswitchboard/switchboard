@@ -76,6 +76,18 @@ async function runDeterministicSequence(
 	return { initial, receipts };
 }
 
+interface ControlledStallGate {
+	readonly entered: PromiseWithResolvers<void>;
+	readonly release: PromiseWithResolvers<void>;
+}
+
+function createControlledStallGate(): ControlledStallGate {
+	return {
+		entered: Promise.withResolvers<void>(),
+		release: Promise.withResolvers<void>(),
+	};
+}
+
 /**
  * Qualification proof for `createSharedOrganizationSequenceHost` on a storage leg:
  * - Warm checkout after a polluted sequence matches a separately booted cold host on exact seeded
@@ -83,7 +95,8 @@ async function runDeterministicSequence(
  * - Injected `clear()` failure disposes the backing host and hands the next caller a fresh host (P1-3, P1-4);
  * - Injected `reset()` failure during a Hegel campaign invalidates the backing host immediately so
  *   zero shrink replays touch the poisoned host, and the next caller gets a fresh host (P1-4);
- * - An abandoned/unsettled checkout does not strand subsequent checkouts (P1-4).
+ * - An abandoned checkout, stalled acquisition, or stalled release is detached non-blockingly so the
+ *   next caller immediately gets a clean replacement host and late settlement never clobbers it (P1-4, R2-P1-2).
  */
 export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLeg): Promise<void> {
 	vi.useFakeTimers({ toFake: ['Date'] });
@@ -92,11 +105,20 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 	let failNextClear = false;
 	let failNextReset = false;
 	let resetHookAttempts = 0;
+	let acquireStall: ControlledStallGate | null = null;
+	let clearStall: ControlledStallGate | null = null;
 
 	const lease = createSharedOrganizationSequenceHost({
 		leg,
 		setNativeTime: (milliseconds): void => {
 			vi.setSystemTime(milliseconds);
+		},
+		async beforeAcquire(): Promise<void> {
+			if (acquireStall === null) return;
+			const gate = acquireStall;
+			acquireStall = null;
+			gate.entered.resolve();
+			await gate.release.promise;
 		},
 		beforeReset(): void {
 			if (failNextReset) {
@@ -105,7 +127,14 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 				throw new Error('Injected S3 reset failure');
 			}
 		},
-		beforeClear(): void {
+		async beforeClear(): Promise<void> {
+			if (clearStall !== null) {
+				const gate = clearStall;
+				clearStall = null;
+				gate.entered.resolve();
+				await gate.release.promise;
+				return;
+			}
 			if (failNextClear) {
 				failNextClear = false;
 				throw new Error('Injected S3 clear failure');
@@ -194,13 +223,71 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 		const abandonedHostId = await enteredAbandoned.promise;
 		expect(abandonedHostId).toBe(afterResetFailureHostId);
 
+		let afterAbandonedHostId = '';
 		await lease.withHost(async (host): Promise<void> => {
-			expect(host.hostId).not.toBe(abandonedHostId);
+			afterAbandonedHostId = host.hostId;
+			expect(afterAbandonedHostId).not.toBe(abandonedHostId);
 			const projection = await host.reset();
 			expect(projection.people).toHaveLength(3);
 		});
 		releaseAbandoned.resolve();
 		expect(await abandonedOutcome).toEqual({ kind: 'settled' });
+
+		// 6. R2-P1-2: stalled acquisition must be detached non-blockingly and late settlement must not clobber replacement.
+		const stalledAcquireGate = createControlledStallGate();
+		acquireStall = stalledAcquireGate;
+		const stalledAcquireOutcome = lease
+			.withHost(async (): Promise<void> => {
+				throw new Error('Superseded S3 acquisition must never execute callback');
+			})
+			.then(
+				() => 'resolved' as const,
+				() => 'rejected' as const,
+			);
+		await stalledAcquireGate.entered.promise;
+
+		let afterStalledAcquireHostId = '';
+		await lease.withHost(async (host): Promise<void> => {
+			afterStalledAcquireHostId = host.hostId;
+			expect(afterStalledAcquireHostId).not.toBe(afterAbandonedHostId);
+			const projection = await host.reset();
+			expect(projection.people).toHaveLength(3);
+		});
+		stalledAcquireGate.release.resolve();
+		expect(await stalledAcquireOutcome).toBe('rejected');
+
+		// 7. R2-P1-2: stalled release must be detached non-blockingly and late settlement must not clobber replacement.
+		const stalledClearGate = createControlledStallGate();
+		clearStall = stalledClearGate;
+		let stalledReleaseHostId = '';
+		const stalledReleaseOutcome = lease
+			.withHost(async (host): Promise<void> => {
+				expect(host.hostId).toBe(afterStalledAcquireHostId);
+				stalledReleaseHostId = host.hostId;
+				await host.reset();
+			})
+			.then(
+				() => 'resolved' as const,
+				() => 'rejected' as const,
+			);
+		await stalledClearGate.entered.promise;
+
+		let afterStalledReleaseHostId = '';
+		await lease.withHost(async (host): Promise<void> => {
+			afterStalledReleaseHostId = host.hostId;
+			expect(afterStalledReleaseHostId).not.toBe(stalledReleaseHostId);
+			const projection = await host.reset();
+			expect(projection.people).toHaveLength(3);
+		});
+		stalledClearGate.release.resolve();
+		expect(await stalledReleaseOutcome).toBe('resolved');
+
+		// Confirm the replacement host stays warm and intact after late-settling release completed.
+		await lease.withHost(async (host): Promise<void> => {
+			expect(host.hostId).toBe(afterStalledReleaseHostId);
+			const projection = await host.reset();
+			expect(projection.people).toHaveLength(3);
+		});
 	} finally {
 		try {
 			await coldHost?.close();

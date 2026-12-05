@@ -40,9 +40,11 @@ export interface OrganizationSequenceHost {
 export interface SharedOrganizationSequenceHostOptions {
 	readonly leg: StorageTestLeg;
 	readonly setNativeTime: (milliseconds: number) => void;
+	/** Test-only hook invoked during acquisition before reusing or booting the backing host. */
+	readonly beforeAcquire?: () => Promise<void> | void;
 	/** Test-only hook invoked before `reset()` on the backing host to prove immediate invalidation during shrinking. */
 	readonly beforeReset?: () => Promise<void> | void;
-	/** Test-only hook invoked before `clear()` on release to prove disposal after a clear failure. */
+	/** Test-only hook invoked before `clear()` on release to prove disposal or stall recovery. */
 	readonly beforeClear?: () => Promise<void> | void;
 }
 
@@ -214,100 +216,148 @@ export async function createOrganizationSequenceHost(props: {
 	};
 }
 
-interface ActiveSequenceCheckout {
-	readonly id: symbol;
-	readonly host: OrganizationSequenceHost;
+interface SequenceSlot {
+	readonly generation: number;
+	state: 'acquiring' | 'checked-out' | 'releasing' | 'idle' | 'detached';
+	host: OrganizationSequenceHost | undefined;
+	disposalPromise: Promise<void> | undefined;
 }
 
 /**
  * Serial per-leg lease for `organization-sequences.host.e2e.test.ts`: boots one real
  * `better-sqlite3` or `d1-workerd` storage host per leg across the campaign and witnesses,
  * resets DB + request/ID execution state and verifies an empty baseline + initial clock between
- * tests, keeps checkout locked until async cleanup finishes, immediately invalidates the backing
- * host if `reset()` or `clear()` fails (preventing shrink replays on a poisoned host), and ties
- * unsettled checkouts to Vitest `onTestFinished` + forced re-acquire discard.
+ * tests, establishes generation-guarded slot ownership and Vitest `onTestFinished` cleanup
+ * synchronously before awaiting acquisition, detaches stalled acquisitions/releases non-blockingly
+ * so late-settling operations cannot block or clobber a replacement host, and immediately
+ * invalidates the backing host if `reset()` or `clear()` fails (preventing shrink replays on a
+ * poisoned host).
  */
 export function createSharedOrganizationSequenceHost(
 	props: SharedOrganizationSequenceHostOptions,
 ): SharedOrganizationSequenceHost {
-	let current: OrganizationSequenceHost | undefined;
-	let checkout: ActiveSequenceCheckout | null = null;
-	let pendingCleanup: Promise<void> = Promise.resolve();
+	let currentSlot: SequenceSlot | null = null;
+	let nextGeneration = 0;
+	const pendingDisposals = new Set<Promise<void>>();
 
-	function runSerializedCleanup(work: () => Promise<void>): Promise<void> {
-		const next = pendingCleanup.catch(() => undefined).then(work);
-		pendingCleanup = next.catch(() => undefined);
-		return next;
+	function trackDisposal(closeWork: Promise<void>): Promise<void> {
+		const tracked = closeWork
+			.catch(() => undefined)
+			.finally(() => {
+				pendingDisposals.delete(tracked);
+			});
+		pendingDisposals.add(tracked);
+		return tracked;
 	}
 
-	async function closeRetainedHost(): Promise<void> {
-		const previous = current;
-		current = undefined;
-		await previous?.close();
+	function detachSlot(entry: SequenceSlot): Promise<void> {
+		if (currentSlot === entry) currentSlot = null;
+		entry.state = 'detached';
+		const ownedHost = entry.host;
+		entry.host = undefined;
+		if (entry.disposalPromise !== undefined) return entry.disposalPromise;
+		if (ownedHost === undefined) return Promise.resolve();
+		entry.disposalPromise = trackDisposal(ownedHost.close());
+		return entry.disposalPromise;
 	}
 
-	function forceDiscardCheckout(expectedCheckoutId?: symbol): Promise<void> {
-		return runSerializedCleanup(async (): Promise<void> => {
-			if (expectedCheckoutId !== undefined && checkout?.id !== expectedCheckoutId) return;
-			try {
-				await closeRetainedHost();
-			} finally {
-				if (expectedCheckoutId === undefined || checkout?.id === expectedCheckoutId)
-					checkout = null;
-			}
-		});
-	}
-
-	function registerTestCleanup(checkoutId: symbol): void {
+	function registerTestCleanup(entry: SequenceSlot): void {
 		try {
 			onTestFinished(async (): Promise<void> => {
-				if (checkout?.id === checkoutId) await forceDiscardCheckout(checkoutId);
+				if (currentSlot === entry && entry.state !== 'idle') await detachSlot(entry);
 			});
 		} catch {
 			// Outside a Vitest test context; re-acquire and close() still enforce disposal.
 		}
 	}
 
-	function releaseCheckout(
-		expectedCheckoutId: symbol,
+	function assertAcquiring(entry: SequenceSlot): void {
+		if (currentSlot !== entry || entry.state !== 'acquiring')
+			throw new Error(`S3 host for ${props.leg}: checkout was superseded during acquisition`);
+	}
+
+	async function drainPendingDisposals(): Promise<void> {
+		if (pendingDisposals.size === 0) return;
+		await Promise.allSettled(pendingDisposals);
+		if (pendingDisposals.size > 0) await drainPendingDisposals();
+	}
+
+	async function releaseSlot(
+		entry: SequenceSlot,
 		activeHost: OrganizationSequenceHost,
 		outcome: 'passed' | 'failed',
 	): Promise<void> {
-		return runSerializedCleanup(async (): Promise<void> => {
-			if (checkout?.id !== expectedCheckoutId) return;
-			try {
-				if (outcome === 'failed' || current !== activeHost) {
-					await closeRetainedHost();
-					return;
-				}
-				try {
-					await props.beforeClear?.();
-					await activeHost.clear();
-				} catch (error) {
-					await closeRetainedHost();
-					throw error;
-				}
-			} finally {
-				if (checkout?.id === expectedCheckoutId) checkout = null;
+		if (currentSlot !== entry || entry.state !== 'checked-out') return;
+		entry.state = 'releasing';
+		if (outcome === 'failed' || entry.host !== activeHost) {
+			await detachSlot(entry);
+			return;
+		}
+		try {
+			await props.beforeClear?.();
+			if (currentSlot !== entry || entry.state !== 'releasing') return;
+			await activeHost.clear();
+			if (currentSlot !== entry || entry.state !== 'releasing') return;
+			entry.state = 'idle';
+		} catch (error) {
+			if (currentSlot === entry && entry.state === 'releasing') {
+				await detachSlot(entry);
+				throw error;
 			}
-		});
+		}
 	}
 
 	async function withHost<Result>(
 		work: (host: OrganizationSequenceHost) => Promise<Result>,
 	): Promise<Result> {
-		await pendingCleanup;
-		if (checkout !== null) await forceDiscardCheckout(checkout.id);
-		if (current === undefined) {
-			current = await createOrganizationSequenceHost({
-				leg: props.leg,
-				setNativeTime: props.setNativeTime,
-			});
+		let reusedHost: OrganizationSequenceHost | undefined;
+		if (currentSlot !== null) {
+			const previous = currentSlot;
+			if (previous.state === 'idle' && previous.host !== undefined) {
+				reusedHost = previous.host;
+				previous.host = undefined;
+				previous.state = 'detached';
+				currentSlot = null;
+			} else {
+				// Non-blocking forced detach: stalled acquire/release/callback never blocks next checkout.
+				void detachSlot(previous);
+			}
 		}
-		const backingHost = current;
-		const checkoutId = Symbol(`s3-host-checkout-${props.leg}`);
-		checkout = { id: checkoutId, host: backingHost };
-		registerTestCleanup(checkoutId);
+
+		nextGeneration += 1;
+		const entry: SequenceSlot = {
+			generation: nextGeneration,
+			state: 'acquiring',
+			host: reusedHost,
+			disposalPromise: undefined,
+		};
+		currentSlot = entry;
+		registerTestCleanup(entry);
+
+		try {
+			await props.beforeAcquire?.();
+			assertAcquiring(entry);
+			if (entry.host === undefined) {
+				const created = await createOrganizationSequenceHost({
+					leg: props.leg,
+					setNativeTime: props.setNativeTime,
+				});
+				if (currentSlot !== entry || entry.state !== 'acquiring') {
+					await trackDisposal(created.close());
+					throw new Error(`S3 host for ${props.leg}: checkout was superseded during acquisition`);
+				}
+				entry.host = created;
+			}
+		} catch (error) {
+			await detachSlot(entry);
+			throw error;
+		}
+
+		assertAcquiring(entry);
+		const backingHost = entry.host;
+		if (backingHost === undefined)
+			throw new Error(`S3 host for ${props.leg}: missing backing host after acquisition`);
+		entry.state = 'checked-out';
 
 		let invalidated = false;
 		let fatalInfrastructureError: unknown = null;
@@ -315,11 +365,17 @@ export function createSharedOrganizationSequenceHost(
 		async function invalidateOnInfrastructureFailure(error: unknown): Promise<void> {
 			if (fatalInfrastructureError === null) fatalInfrastructureError = error;
 			invalidated = true;
-			await forceDiscardCheckout(checkoutId);
+			await detachSlot(entry);
 		}
 
 		function assertUsable(): void {
-			if (!invalidated && checkout?.id === checkoutId && current === backingHost) return;
+			if (
+				!invalidated &&
+				currentSlot === entry &&
+				entry.state === 'checked-out' &&
+				entry.host === backingHost
+			)
+				return;
 			if (fatalInfrastructureError instanceof Error) throw fatalInfrastructureError;
 			throw new Error(`S3 host for ${props.leg} was invalidated; refusing reuse`);
 		}
@@ -350,7 +406,7 @@ export function createSharedOrganizationSequenceHost(
 				assertUsable();
 				return backingHost.execute(operation);
 			},
-			close: (): Promise<void> => forceDiscardCheckout(checkoutId),
+			close: (): Promise<void> => detachSlot(entry),
 		};
 
 		let outcome: 'passed' | 'failed' = 'failed';
@@ -362,12 +418,17 @@ export function createSharedOrganizationSequenceHost(
 			if (fatalInfrastructureError !== null) throw fatalInfrastructureError;
 			throw error;
 		} finally {
-			await releaseCheckout(checkoutId, backingHost, outcome);
+			await releaseSlot(entry, backingHost, outcome);
 		}
+	}
+
+	async function closeLease(): Promise<void> {
+		if (currentSlot !== null) void detachSlot(currentSlot);
+		await drainPendingDisposals();
 	}
 
 	return {
 		withHost,
-		close: (): Promise<void> => forceDiscardCheckout(),
+		close: closeLease,
 	};
 }

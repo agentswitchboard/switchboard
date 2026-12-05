@@ -8,6 +8,7 @@ import {
 } from '#sign-in-test-support/fuzz/request-storage-snapshot';
 import type { ControlledCentralStateSnapshot } from '#sign-in-test-support/test-fixtures/controlled-central-provisioning';
 import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
+import type { ControlledTurnstileStateSnapshot } from '#sign-in-test-support/test-fixtures/controlled-turnstile-protocol';
 import type { SocialProviderProtocolSnapshot } from '#sign-in-test-support/test-fixtures/external-social-provider-protocol';
 import type {
 	OrganizationReadHarness,
@@ -25,6 +26,7 @@ interface CapturedOrganizationReadBaseline {
 	readonly rowCounts: Readonly<Record<string, number>>;
 	readonly centralState: ControlledCentralStateSnapshot;
 	readonly socialProvidersState: SocialProviderProtocolSnapshot;
+	readonly turnstileState: ControlledTurnstileStateSnapshot;
 	readonly totpSnapshot: SoftwareTotpSnapshot;
 	readonly ownerId: string;
 	readonly ownerCookie: string;
@@ -36,19 +38,21 @@ interface CapturedOrganizationReadBaseline {
 	readonly capturedDeferredRejectedCount: number;
 }
 
-interface ActiveOrganizationReadLease {
-	readonly harness: OrganizationReadHarness;
-	readonly baseline: CapturedOrganizationReadBaseline;
-}
-
-interface ActiveCheckout {
-	readonly id: symbol;
-	readonly harness: OrganizationReadHarness;
+interface OrganizationReadSlot {
+	readonly generation: number;
+	state: 'acquiring' | 'checked-out' | 'releasing' | 'idle' | 'detached';
+	harness: OrganizationReadHarness | undefined;
+	baseline: CapturedOrganizationReadBaseline | undefined;
+	disposalPromise: Promise<void> | undefined;
 }
 
 export interface OrganizationReadLeaseOptions {
-	/** Test-only hook invoked before a warm restore runs so isolation tests can inject reset failures. */
+	/** Test-only hook invoked during cold acquisition before booting a new scenario. */
+	readonly beforeAcquire?: () => Promise<void> | void;
+	/** Test-only hook invoked before a warm restore runs so isolation tests can inject failures or stalls. */
 	readonly beforeWarmRestore?: () => Promise<void> | void;
+	/** Test-only hook invoked during release before deferred work settlement so isolation tests can inject stalls. */
+	readonly beforeRelease?: () => Promise<void> | void;
 }
 
 export interface SharedOrganizationReadScenarioLease {
@@ -114,6 +118,23 @@ function wrapLeasedHarness(
 	};
 }
 
+function clockMoved(
+	harness: OrganizationReadHarness,
+	baseline: CapturedOrganizationReadBaseline,
+): boolean {
+	return (
+		harness.currentHostClockMs() !== baseline.capturedHostClockMs ||
+		controlledSignInClock.now() !== baseline.capturedClockMs
+	);
+}
+
+function deferredWorkRejected(
+	harness: OrganizationReadHarness,
+	baseline: CapturedOrganizationReadBaseline,
+): boolean {
+	return harness.deferredWorkRejectedCount() !== baseline.capturedDeferredRejectedCount;
+}
+
 /**
  * Serial per-file lease for clean, reset-qualified People read scenarios.
  *
@@ -121,147 +142,191 @@ function wrapLeasedHarness(
  * - Boots one real `startLocalAuthHarness()` and runs the full native `createScenario()` setup once.
  * - Restores SQLite atomically via `wipeAndRestoreRequestStorage` + row-count verification, resets
  *   SQL proof counters/observations on both hosts, restores Central stamps/floors/histories/modes,
- *   restores controlled Google/GitHub OAuth peer state, and resets browser-address & signed-session
- *   maps with a fresh per-case owner address bound to `ownerCookie` (preserving cookie-to-browser
- *   routing when additional actors sign in).
- * - Keeps checkout locked until async cleanup/disposal completes, tracks deferred work rejections,
- *   and ties unsettled checkouts to Vitest `onTestFinished` + forced re-acquire discard so timed-out
- *   or aborted holds never strand subsequent tests.
+ *   restores controlled Google/GitHub OAuth peer state and Turnstile peer state, and resets
+ *   browser-address & signed-session maps with a fresh per-case owner address bound to `ownerCookie`
+ *   (preserving cookie-to-browser routing when additional actors sign in).
+ * - Establishes generation-guarded slot ownership and Vitest `onTestFinished` cleanup synchronously
+ *   before awaiting async acquisition, and detaches stalled acquisitions/releases non-blockingly so
+ *   a hung callback, warm restore, or release can neither block nor clobber a replacement host.
  * - Fault-injecting, gateway/DO-mutating, and clock-moving cases remain strictly cold.
  */
 export function buildSharedOrganizationReadScenarioLease(
 	createScenario: () => Promise<OrganizationReadScenario>,
 	options?: OrganizationReadLeaseOptions,
 ): SharedOrganizationReadScenarioLease {
-	let active: ActiveOrganizationReadLease | undefined;
-	let checkout: ActiveCheckout | null = null;
-	let pendingCleanup: Promise<void> = Promise.resolve();
+	let currentSlot: OrganizationReadSlot | null = null;
+	let nextGeneration = 0;
+	const pendingDisposals = new Set<Promise<void>>();
 
-	function clockMoved(current: ActiveOrganizationReadLease): boolean {
-		return (
-			current.harness.currentHostClockMs() !== current.baseline.capturedHostClockMs ||
-			controlledSignInClock.now() !== current.baseline.capturedClockMs
-		);
+	function trackDisposal(closeWork: Promise<void>): Promise<void> {
+		const tracked = closeWork
+			.catch(() => undefined)
+			.finally(() => {
+				pendingDisposals.delete(tracked);
+			});
+		pendingDisposals.add(tracked);
+		return tracked;
 	}
 
-	function deferredWorkRejected(current: ActiveOrganizationReadLease): boolean {
-		return (
-			current.harness.deferredWorkRejectedCount() !== current.baseline.capturedDeferredRejectedCount
-		);
+	function detachSlot(entry: OrganizationReadSlot): Promise<void> {
+		if (currentSlot === entry) currentSlot = null;
+		entry.state = 'detached';
+		const ownedHarness = entry.harness;
+		entry.harness = undefined;
+		entry.baseline = undefined;
+		if (entry.disposalPromise !== undefined) return entry.disposalPromise;
+		if (ownedHarness === undefined) return Promise.resolve();
+		entry.disposalPromise = trackDisposal(ownedHarness.close());
+		return entry.disposalPromise;
 	}
 
-	function runSerializedCleanup(work: () => Promise<void>): Promise<void> {
-		const next = pendingCleanup.catch(() => undefined).then(work);
-		pendingCleanup = next.catch(() => undefined);
-		return next;
-	}
-
-	async function closeRetainedHarness(): Promise<void> {
-		const previous = active;
-		active = undefined;
-		await previous?.harness.close();
-	}
-
-	function forceDiscardCheckout(expectedCheckoutId?: symbol): Promise<void> {
-		return runSerializedCleanup(async (): Promise<void> => {
-			if (expectedCheckoutId !== undefined && checkout?.id !== expectedCheckoutId) return;
-			try {
-				await closeRetainedHarness();
-			} finally {
-				if (expectedCheckoutId === undefined || checkout?.id === expectedCheckoutId)
-					checkout = null;
-			}
-		});
-	}
-
-	function registerTestCleanup(checkoutId: symbol): void {
+	function registerTestCleanup(entry: OrganizationReadSlot): void {
 		try {
 			onTestFinished(async (): Promise<void> => {
-				if (checkout?.id === checkoutId) await forceDiscardCheckout(checkoutId);
+				if (currentSlot === entry && entry.state !== 'idle') await detachSlot(entry);
 			});
 		} catch {
 			// Outside a Vitest test context (e.g. standalone unit helper); re-acquire and close() still guard disposal.
 		}
 	}
 
-	async function acquireWithToken(): Promise<{
-		readonly scenario: OrganizationReadScenario;
-		readonly checkoutId: symbol;
-	}> {
-		await pendingCleanup;
-		if (checkout !== null) await forceDiscardCheckout(checkout.id);
-		if (active !== undefined && (clockMoved(active) || deferredWorkRejected(active)))
-			await forceDiscardCheckout();
+	function assertAcquiring(entry: OrganizationReadSlot): void {
+		if (currentSlot !== entry || entry.state !== 'acquiring')
+			throw new Error('Organization read lease: checkout was superseded during acquisition');
+	}
 
-		if (active === undefined) {
-			const created = await createScenario();
+	async function drainPendingDisposals(): Promise<void> {
+		if (pendingDisposals.size === 0) return;
+		await Promise.allSettled(pendingDisposals);
+		if (pendingDisposals.size > 0) await drainPendingDisposals();
+	}
+
+	async function acquireWithSlot(): Promise<{
+		readonly scenario: OrganizationReadScenario;
+		readonly slot: OrganizationReadSlot;
+	}> {
+		let reusedHarness: OrganizationReadHarness | undefined;
+		let reusedBaseline: CapturedOrganizationReadBaseline | undefined;
+		if (currentSlot !== null) {
+			const previous = currentSlot;
+			if (
+				previous.state === 'idle' &&
+				previous.harness !== undefined &&
+				previous.baseline !== undefined &&
+				!clockMoved(previous.harness, previous.baseline) &&
+				!deferredWorkRejected(previous.harness, previous.baseline)
+			) {
+				reusedHarness = previous.harness;
+				reusedBaseline = previous.baseline;
+				previous.harness = undefined;
+				previous.baseline = undefined;
+				previous.state = 'detached';
+				currentSlot = null;
+			} else {
+				// Non-blocking forced detach: stalled acquire/release/callback never blocks next checkout.
+				void detachSlot(previous);
+			}
+		}
+
+		nextGeneration += 1;
+		const entry: OrganizationReadSlot = {
+			generation: nextGeneration,
+			state: 'acquiring',
+			harness: reusedHarness,
+			baseline: reusedBaseline,
+			disposalPromise: undefined,
+		};
+		currentSlot = entry;
+		registerTestCleanup(entry);
+
+		if (entry.harness === undefined || entry.baseline === undefined) {
 			try {
+				await options?.beforeAcquire?.();
+				assertAcquiring(entry);
+				const created = await createScenario();
+				if (currentSlot !== entry || entry.state !== 'acquiring') {
+					await trackDisposal(created.harness.close());
+					throw new Error('Organization read lease: checkout was superseded during acquisition');
+				}
+				entry.harness = created.harness;
 				await created.harness.settleDeferredWork();
+				assertAcquiring(entry);
 				if (created.harness.deferredWorkRejectedCount() !== 0)
 					throw new Error('Organization read lease: deferred work rejected during setup');
 				await created.harness.resetDatabaseProofState();
+				assertAcquiring(entry);
 				const captured = await captureRequestStorageRestoreSql(created.harness.database);
+				assertAcquiring(entry);
 				const centralState = created.harness.centralProvisioning.snapshotPeerState();
 				const socialProvidersState = created.harness.snapshotSocialProviders();
+				const turnstileState = created.harness.turnstile.snapshotState();
 				const totpSnapshot = created.harness.totpAuthenticator.snapshotEnrolledApps();
 				created.harness.clearBrowserSession();
 				if (created.harness.cookie() !== '')
 					throw new Error('Organization read lease: retained browser cookie after setup');
 				bindBaselineBrowserTransport(created.harness, created.ownerCookie);
-				active = {
-					harness: created.harness,
-					baseline: {
-						restoreSql: captured.restoreSql,
-						rowCounts: captured.rowCounts,
-						centralState,
-						socialProvidersState,
-						totpSnapshot,
-						ownerId: created.ownerId,
-						ownerCookie: created.ownerCookie,
-						ownerSessionId: created.ownerSessionId,
-						organizationId: created.organizationId,
-						otherOrganizationId: created.otherOrganizationId,
-						capturedClockMs: controlledSignInClock.now(),
-						capturedHostClockMs: created.harness.currentHostClockMs(),
-						capturedDeferredRejectedCount: created.harness.deferredWorkRejectedCount(),
-					},
+				entry.baseline = {
+					restoreSql: captured.restoreSql,
+					rowCounts: captured.rowCounts,
+					centralState,
+					socialProvidersState,
+					turnstileState,
+					totpSnapshot,
+					ownerId: created.ownerId,
+					ownerCookie: created.ownerCookie,
+					ownerSessionId: created.ownerSessionId,
+					organizationId: created.organizationId,
+					otherOrganizationId: created.otherOrganizationId,
+					capturedClockMs: controlledSignInClock.now(),
+					capturedHostClockMs: created.harness.currentHostClockMs(),
+					capturedDeferredRejectedCount: created.harness.deferredWorkRejectedCount(),
 				};
 			} catch (error) {
-				await created.harness.close();
+				await detachSlot(entry);
 				throw error;
 			}
 		} else {
+			const warmHarness = entry.harness;
+			const warmBaseline = entry.baseline;
 			try {
 				await options?.beforeWarmRestore?.();
-				await active.harness.settleDeferredWork();
-				if (deferredWorkRejected(active))
+				assertAcquiring(entry);
+				await warmHarness.settleDeferredWork();
+				assertAcquiring(entry);
+				if (deferredWorkRejected(warmHarness, warmBaseline))
 					throw new Error('Organization read lease: deferred work rejected prior to restore');
-				active.harness.clearBrowserSession();
-				await wipeAndRestoreRequestStorage(active.harness.database, active.baseline.restoreSql);
+				warmHarness.clearBrowserSession();
+				await wipeAndRestoreRequestStorage(warmHarness.database, warmBaseline.restoreSql);
+				assertAcquiring(entry);
 				assertOrganizationReadBaselineRowCounts(
-					await readRequestStorageRowCounts(active.harness.database),
-					active.baseline.rowCounts,
+					await readRequestStorageRowCounts(warmHarness.database),
+					warmBaseline.rowCounts,
 				);
-				await active.harness.resetDatabaseProofState();
-				active.harness.centralProvisioning.restorePeerState(active.baseline.centralState);
-				active.harness.restoreSocialProviders(active.baseline.socialProvidersState);
-				bindBaselineBrowserTransport(active.harness, active.baseline.ownerCookie);
-				if (active.harness.cookie() !== '')
+				assertAcquiring(entry);
+				await warmHarness.resetDatabaseProofState();
+				assertAcquiring(entry);
+				warmHarness.centralProvisioning.restorePeerState(warmBaseline.centralState);
+				warmHarness.restoreSocialProviders(warmBaseline.socialProvidersState);
+				warmHarness.turnstile.restoreState(warmBaseline.turnstileState);
+				bindBaselineBrowserTransport(warmHarness, warmBaseline.ownerCookie);
+				if (warmHarness.cookie() !== '')
 					throw new Error('Organization read lease: retained browser cookie');
-				if (clockMoved(active))
+				if (clockMoved(warmHarness, warmBaseline))
 					throw new Error('Organization read lease: host clock changed during restore');
 			} catch (error) {
-				await closeRetainedHarness();
+				await detachSlot(entry);
 				throw error;
 			}
 		}
 
-		const checkoutId = Symbol('organization-read-lease-checkout');
-		const { baseline, harness } = active;
-		checkout = { id: checkoutId, harness };
-		registerTestCleanup(checkoutId);
+		assertAcquiring(entry);
+		const harness = entry.harness;
+		const baseline = entry.baseline;
+		if (harness === undefined || baseline === undefined)
+			throw new Error('Organization read lease: missing baseline after acquisition');
+		entry.state = 'checked-out';
 		return {
-			checkoutId,
+			slot: entry,
 			scenario: {
 				harness: wrapLeasedHarness(harness, baseline.totpSnapshot),
 				ownerId: baseline.ownerId,
@@ -273,58 +338,72 @@ export function buildSharedOrganizationReadScenarioLease(
 		};
 	}
 
-	function releaseCheckout(
-		expectedCheckoutId: symbol | undefined,
+	async function releaseSlot(
+		expectedSlot: OrganizationReadSlot | undefined,
 		outcome: 'passed' | 'failed',
 	): Promise<void> {
-		return runSerializedCleanup(async (): Promise<void> => {
-			if (checkout === null) return;
-			if (expectedCheckoutId !== undefined && checkout.id !== expectedCheckoutId) return;
-			const current = active;
-			try {
-				if (current === undefined) return;
-				if (outcome === 'failed' || clockMoved(current) || deferredWorkRejected(current)) {
-					await closeRetainedHarness();
-					return;
-				}
-				try {
-					await current.harness.settleDeferredWork();
-					current.harness.clearBrowserSession();
-					if (clockMoved(current) || deferredWorkRejected(current)) {
-						await closeRetainedHarness();
-						return;
-					}
-					if (current.harness.cookie() !== '')
-						throw new Error('Organization read lease: retained browser cookie on release');
-				} catch (error) {
-					await closeRetainedHarness();
-					throw error;
-				}
-			} finally {
-				if (expectedCheckoutId === undefined || checkout?.id === expectedCheckoutId)
-					checkout = null;
+		const target = expectedSlot ?? currentSlot;
+		if (target === null || currentSlot !== target || target.state !== 'checked-out') return;
+		target.state = 'releasing';
+		const ownedHarness = target.harness;
+		const ownedBaseline = target.baseline;
+		if (
+			ownedHarness === undefined ||
+			ownedBaseline === undefined ||
+			outcome === 'failed' ||
+			clockMoved(ownedHarness, ownedBaseline) ||
+			deferredWorkRejected(ownedHarness, ownedBaseline)
+		) {
+			await detachSlot(target);
+			return;
+		}
+		try {
+			await options?.beforeRelease?.();
+			if (currentSlot !== target || target.state !== 'releasing') return;
+			await ownedHarness.settleDeferredWork();
+			if (currentSlot !== target || target.state !== 'releasing') return;
+			ownedHarness.clearBrowserSession();
+			if (
+				clockMoved(ownedHarness, ownedBaseline) ||
+				deferredWorkRejected(ownedHarness, ownedBaseline)
+			) {
+				await detachSlot(target);
+				return;
 			}
-		});
+			if (ownedHarness.cookie() !== '')
+				throw new Error('Organization read lease: retained browser cookie on release');
+			target.state = 'idle';
+		} catch (error) {
+			if (currentSlot === target && target.state === 'releasing') {
+				await detachSlot(target);
+				throw error;
+			}
+		}
 	}
 
 	async function withScenario<Result>(
 		work: (scenario: OrganizationReadScenario) => Promise<Result>,
 	): Promise<Result> {
-		const { scenario, checkoutId } = await acquireWithToken();
+		const { scenario, slot } = await acquireWithSlot();
 		let outcome: 'passed' | 'failed' = 'failed';
 		try {
 			const result = await work(scenario);
 			outcome = 'passed';
 			return result;
 		} finally {
-			await releaseCheckout(checkoutId, outcome);
+			await releaseSlot(slot, outcome);
 		}
+	}
+
+	async function closeLease(): Promise<void> {
+		if (currentSlot !== null) void detachSlot(currentSlot);
+		await drainPendingDisposals();
 	}
 
 	return {
 		withScenario,
-		acquire: async (): Promise<OrganizationReadScenario> => (await acquireWithToken()).scenario,
-		release: (outcome: 'passed' | 'failed'): Promise<void> => releaseCheckout(undefined, outcome),
-		close: (): Promise<void> => forceDiscardCheckout(),
+		acquire: async (): Promise<OrganizationReadScenario> => (await acquireWithSlot()).scenario,
+		release: (outcome: 'passed' | 'failed'): Promise<void> => releaseSlot(undefined, outcome),
+		close: closeLease,
 	};
 }
