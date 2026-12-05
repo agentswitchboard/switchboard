@@ -2,6 +2,7 @@ import type { EditableProposal, LocalComposerIntent } from '@agent-collaboration
 
 import {
 	clampComposerContext,
+	MAX_CLARIFY_SUBTITLE_LENGTH,
 	MAX_COMPOSER_KEY_VALUE_LENGTH,
 	MAX_COMPOSER_LABEL_LENGTH,
 	MAX_COMPOSER_SUBTITLE_LENGTH,
@@ -419,6 +420,17 @@ export function extractProposalFromView(
 	return buildEditableProposalFromSection(view.proposal);
 }
 
+/**
+ * Bounds a locally generated clarify `targetSubtitle` to `ClarifyChoiceSchema`'s limit, so local
+ * Clarify views always validate even when they embed a long organization name.
+ */
+export function truncateClarifySubtitle(
+	value: string,
+	maxLength: number = MAX_CLARIFY_SUBTITLE_LENGTH,
+): string {
+	return truncateComposerText(value, maxLength);
+}
+
 export function buildLocalComposedView(
 	intent: LocalComposerIntent,
 	context: {
@@ -472,15 +484,31 @@ export function buildLocalComposedView(
 					question: 'Choose an action:',
 					choices: [
 						{
-							label: 'Review pending approvals',
+							targetKind: 'approval',
+							targetTitle: 'Pending approvals',
+							targetSubtitle: truncateClarifySubtitle(
+								`${String(context.pendingApprovalCount)} waiting in ${context.organizationName}`,
+							),
+							actionLabel: 'Review',
+							destructive: false,
 							refinedPrompt: 'Show pending approvals',
 						},
 						{
-							label: 'Create a workspace',
+							targetKind: 'workspace',
+							targetTitle: 'New workspace',
+							targetSubtitle: null,
+							actionLabel: 'Create',
+							destructive: false,
 							refinedPrompt: 'Create a new workspace',
 						},
 						{
-							label: 'Open security settings',
+							targetKind: 'security',
+							targetTitle: 'Security settings',
+							targetSubtitle: truncateClarifySubtitle(
+								'Passkeys, authenticator app, recovery codes',
+							),
+							actionLabel: 'Open',
+							destructive: false,
 							refinedPrompt: 'Open security settings',
 						},
 					],

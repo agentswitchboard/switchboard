@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { buildLocalComposedView } from './auth-fast-search';
 import {
 	ComposerProxyRequestSchema,
 	composeViewToProviderEnvelope,
@@ -16,6 +17,73 @@ import {
 	type SwitchboardComposedView,
 } from './switchboard-catalog';
 import { matchAuthFastSearchHit } from './switchboard-request-bar-panel';
+import { ClarifyChoiceSchema, SwitchboardComposedViewSchema } from './switchboard-view-schemas';
+
+describe('ClarifyChoiceSchema structured entity rows', () => {
+	const validChoice = {
+		targetKind: 'passkey',
+		targetTitle: 'YubiKey 5C Primary',
+		targetSubtitle: null,
+		actionLabel: 'Remove',
+		destructive: true,
+		refinedPrompt: 'Remove passkey pk-yubikey-01',
+	} as const;
+
+	it('accepts a complete entity row with a null subtitle', () => {
+		expect(ClarifyChoiceSchema.safeParse(validChoice).success).toBe(true);
+	});
+
+	it('rejects the retired { label, refinedPrompt } chip shape', () => {
+		expect(
+			ClarifyChoiceSchema.safeParse({ label: 'Remove YubiKey', refinedPrompt: 'Remove it' })
+				.success,
+		).toBe(false);
+	});
+
+	it('rejects a missing targetSubtitle (nullable, never optional) and unknown target kinds', () => {
+		const { targetSubtitle: _omitted, ...withoutSubtitle } = validChoice;
+		expect(ClarifyChoiceSchema.safeParse(withoutSubtitle).success).toBe(false);
+		expect(ClarifyChoiceSchema.safeParse({ ...validChoice, targetKind: 'machine' }).success).toBe(
+			false,
+		);
+		expect(ClarifyChoiceSchema.safeParse({ ...validChoice, extra: 'x' }).success).toBe(false);
+	});
+
+	it('keeps the local clarify view valid when it embeds a 110-character organization name', () => {
+		const organizationName = `Org-${'x'.repeat(106)}`;
+		expect(organizationName).toHaveLength(110);
+
+		const view = buildLocalComposedView('clarify-machines', {
+			organizationName,
+			pendingApprovalCount: 12,
+		});
+
+		expect(SwitchboardComposedViewSchema.safeParse(view).success).toBe(true);
+		expect(validateSwitchboardComposedView(view).kind).toBe('valid');
+		if (view.mode !== 'clarify') {
+			throw new Error('expected a clarify view');
+		}
+		for (const choice of view.clarify.choices) {
+			expect((choice.targetSubtitle ?? '').length).toBeLessThanOrEqual(120);
+		}
+		expect(view.clarify.choices[0]?.targetSubtitle?.startsWith('12 waiting in Org-')).toBe(true);
+	});
+
+	it('requires every clarify choice field in the strict provider grammar', () => {
+		const serialized = JSON.stringify(SWITCHBOARD_PROVIDER_JSON_SCHEMA);
+		for (const field of [
+			'targetKind',
+			'targetTitle',
+			'targetSubtitle',
+			'actionLabel',
+			'destructive',
+			'refinedPrompt',
+		]) {
+			expect(serialized).toContain(`"${field}"`);
+		}
+		expect(serialized).not.toContain('"label","refinedPrompt"');
+	});
+});
 
 function walkStrictSchemaObjects(node: unknown, path = '$'): void {
 	if (typeof node !== 'object' || node === null) {
@@ -246,8 +314,22 @@ describe('Switchboard constrained Zod v4 catalog, JSON Schema, and stream frames
 					kind: 'clarifyChoices',
 					question: 'What next?',
 					choices: [
-						{ label: 'Show approvals', refinedPrompt: 'Show pending approvals' },
-						{ label: 'Create workspace', refinedPrompt: 'Create workspace qa' },
+						{
+							targetKind: 'approval',
+							targetTitle: 'Pending approvals',
+							targetSubtitle: null,
+							actionLabel: 'Show',
+							destructive: false,
+							refinedPrompt: 'Show pending approvals',
+						},
+						{
+							targetKind: 'workspace',
+							targetTitle: 'qa workspace',
+							targetSubtitle: 'QA runs',
+							actionLabel: 'Create',
+							destructive: false,
+							refinedPrompt: 'Create workspace qa',
+						},
 					],
 				},
 			},

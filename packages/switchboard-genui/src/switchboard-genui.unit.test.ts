@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 import { DetailDrawerHost } from './composer/detail-drawer-host';
 import { matchPromptToLocalIntent } from './composer/local-fast-search';
-import { RequestBar } from './composer/request-bar';
+import { RequestBar, type RequestBarProps } from './composer/request-bar';
 import {
 	createValidatedNdjsonStreamCompiler,
 	type ComposerTimerAdapter,
@@ -63,6 +63,89 @@ function validateSimpleView(candidate: unknown): ComposerViewValidationResult<Si
 		? { kind: 'valid', view: parsed.data }
 		: { kind: 'rejected', issues: parsed.error.issues.map((issue) => issue.message) };
 }
+
+describe('RequestBar focus, in-bar streaming shelf and phone polish', () => {
+	function renderBar(
+		overrides: Partial<RequestBarProps<SimpleView>> = {},
+	): ReturnType<typeof render> {
+		return render(
+			createElement(RequestBar<SimpleView>, {
+				activeView: null,
+				validateView: validateSimpleView,
+				renderView: (view: SimpleView): ReactElement => createElement('p', null, view.title),
+				onSubmitPrompt: vi.fn(),
+				...overrides,
+			}),
+		);
+	}
+
+	it('focuses the input on mount unless opted out', () => {
+		renderBar();
+		expect(document.activeElement).toBe(screen.getByLabelText('Request Bar'));
+		cleanup();
+
+		renderBar({ autoFocusOnMount: false });
+		expect(document.activeElement).not.toBe(screen.getByLabelText('Request Bar'));
+	});
+
+	it('focuses the input on a press inside the bar box but not on its controls', () => {
+		const onSelect = vi.fn();
+		renderBar({
+			autoFocusOnMount: false,
+			quickChips: [{ id: 'approvals', label: 'Approvals', onSelect }],
+		});
+		const input = screen.getByLabelText('Request Bar');
+		const box = document.querySelector('[data-sb-request-bar-box]');
+		expect(box).not.toBeNull();
+
+		const chip = screen.getByRole('button', { name: 'Approvals' });
+		const chipPress = fireEvent.mouseDown(chip);
+		expect(chipPress).toBe(true);
+		expect(document.activeElement).not.toBe(input);
+
+		if (box !== null) {
+			const boxPress = fireEvent.mouseDown(box);
+			expect(boxPress).toBe(false);
+		}
+		expect(document.activeElement).toBe(input);
+	});
+
+	it('streams inside the bar: Cancel replaces Ask/Clear, keeps the prompt, refocuses the input', () => {
+		const onDismissStream = vi.fn();
+		renderBar({
+			autoFocusOnMount: false,
+			query: 'audit passkeys',
+			streamPhase: 'streaming',
+			streamingStatusLabel: 'Reading passkeys…',
+			onDismissStream,
+		});
+		const input = screen.getByLabelText('Request Bar');
+
+		expect(screen.queryByRole('button', { name: 'Ask' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Clear filter' })).toBeNull();
+		expect(screen.getByRole('status').textContent).toBe('Reading passkeys…');
+		expect(screen.getByRole('status').closest('[data-sb-request-bar-box]')).not.toBeNull();
+		expect(document.querySelector('.sb-bar-shelf')?.getAttribute('data-open')).toBe('true');
+		expect(document.querySelector('.sb-bar-beam')).not.toBeNull();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		expect(onDismissStream).toHaveBeenCalledOnce();
+		expect(input instanceof HTMLInputElement ? input.value : '').toBe('audit passkeys');
+		expect(document.activeElement).toBe(input);
+	});
+
+	it('closes the shelf and drops the beam when idle, and hides ⌘K on phones', () => {
+		renderBar({ autoFocusOnMount: false });
+		expect(document.querySelector('.sb-bar-shelf')?.getAttribute('data-open')).toBe('false');
+		expect(document.querySelector('.sb-bar-beam')).toBeNull();
+		expect(screen.queryByRole('status')).toBeNull();
+		expect(screen.getByText('⌘K')).toBeTruthy();
+		cleanup();
+
+		renderBar({ autoFocusOnMount: false, isPhone: true });
+		expect(screen.queryByText('⌘K')).toBeNull();
+	});
+});
 
 describe('packages/switchboard-genui', () => {
 	it('compiles streamed typed NDJSON frames into a validated view', () => {

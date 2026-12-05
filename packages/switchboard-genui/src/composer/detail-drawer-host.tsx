@@ -10,7 +10,7 @@ import {
 	useResponsiveDrawerDirection,
 	type DrawerSize,
 } from '@agent-collaboration/switchboard-ui/ui/drawer';
-import { ArrowUpRightIcon, Trash2Icon, XIcon } from 'lucide-react';
+import { ShieldCheckIcon, Trash2Icon, XIcon } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 
 export interface DetailDrawerEscalateAction {
@@ -94,7 +94,7 @@ export function DetailDrawerHost<TItem>({
 										{escalateAction.destructive === true ? (
 											<Trash2Icon className="size-3.5" aria-hidden="true" />
 										) : (
-											<ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
+											<ShieldCheckIcon className="size-3.5" aria-hidden="true" />
 										)}
 										<span>{escalateAction.label}</span>
 									</Button>

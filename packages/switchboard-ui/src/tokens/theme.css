@@ -38,6 +38,8 @@
 	--color-primary-foreground: var(--sb-primary-foreground);
 	--color-primary-text: var(--sb-primary-text);
 	--color-primary-tint: var(--sb-primary-tint);
+	--color-primary-solid: var(--sb-primary-solid);
+	--color-primary-solid-foreground: var(--sb-primary-solid-foreground);
 
 	--color-secondary: var(--sb-bg-elevated);
 	--color-secondary-foreground: var(--sb-text-primary);
@@ -119,6 +121,8 @@
 	--sb-primary-foreground: #0b111a;
 	--sb-primary-text: #89b4fa;
 	--sb-primary-tint: rgba(64, 156, 255, 0.14);
+	--sb-primary-solid: #2563eb;
+	--sb-primary-solid-foreground: #ffffff;
 
 	--sb-positive: #a6e3a1;
 	--sb-positive-tint: rgba(166, 227, 161, 0.12);
@@ -181,4 +185,154 @@
 
 .sb-qr-image {
 	image-rendering: pixelated;
+}
+
+/*
+ * Phone tap hitbox: keeps compact phone controls visually small while centring a pointer target
+ * of at least 44px x 44px on them (independent of the 14px root font-size). Applies below the
+ * `sm` breakpoint or inside any `[data-sb-phone='true']` phone frame. Neighbouring hitbox controls
+ * need enough gap that their 44px targets stay distinct.
+ */
+.sb-phone-hitbox {
+	position: relative;
+}
+
+@media (max-width: 639px) {
+	.sb-phone-hitbox::after {
+		content: '';
+		position: absolute;
+		top: 50%;
+		left: 50%;
+		transform: translate(-50%, -50%);
+		min-width: 44px;
+		min-height: 44px;
+		width: 100%;
+		height: 100%;
+	}
+}
+
+[data-sb-phone='true'] .sb-phone-hitbox::after {
+	content: '';
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	transform: translate(-50%, -50%);
+	min-width: 44px;
+	min-height: 44px;
+	width: 100%;
+	height: 100%;
+}
+
+/* Request Bar quick-chip row: one horizontally scrollable row without a visible scrollbar. */
+.sb-chips-scroll {
+	scrollbar-width: none;
+	-webkit-overflow-scrolling: touch;
+}
+
+/* Phone chip row is 44px tall so `overflow-x: auto` never clips the chips' 44px hit targets. */
+@media (max-width: 639px) {
+	.sb-chips-scroll {
+		min-height: 44px;
+		align-items: center;
+	}
+}
+
+[data-sb-phone='true'] .sb-chips-scroll {
+	min-height: 44px;
+	align-items: center;
+}
+
+.sb-chips-scroll::-webkit-scrollbar {
+	display: none;
+}
+
+/* Request Bar streaming beam: a 2px mauve shimmer sweeping along the inside bottom edge. */
+.sb-bar-beam {
+	position: absolute;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	height: 2px;
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.sb-bar-beam::before {
+	content: '';
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 40%;
+	background: linear-gradient(90deg, transparent, var(--sb-mauve), transparent);
+	animation: sb-bar-beam-sweep 1.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes sb-bar-beam-sweep {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(250%);
+	}
+}
+
+/* Request Bar in-bar Cancel pill shown while a view streams (composer mauve). */
+.sb-bar-cancel {
+	border-color: var(--sb-mauve-border);
+	background-color: var(--sb-mauve-tint);
+	color: var(--sb-mauve);
+}
+
+.sb-bar-cancel:hover {
+	border-color: var(--sb-mauve);
+	background-color: var(--sb-mauve-tint);
+	color: var(--sb-text-primary);
+}
+
+/* Request Bar status shelf: slides open inside the bar card while a view streams. */
+.sb-bar-shelf {
+	display: grid;
+	grid-template-rows: 0fr;
+	transition: grid-template-rows 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sb-bar-shelf[data-open='true'] {
+	grid-template-rows: 1fr;
+}
+
+.sb-bar-shelf-inner {
+	min-height: 0;
+	overflow: hidden;
+}
+
+/* Result cards fade in under the Request Bar (opacity only; no slide or scale). */
+.sb-fade-in {
+	animation: sb-fade-in 190ms ease-out both;
+}
+
+@keyframes sb-fade-in {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.sb-bar-beam::before {
+		animation: none;
+		left: 0;
+		width: 100%;
+		background: var(--sb-mauve-border);
+	}
+
+	.sb-bar-shelf {
+		transition: none;
+	}
+
+	.sb-fade-in {
+		animation: none;
+	}
 }

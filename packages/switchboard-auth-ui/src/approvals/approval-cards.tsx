@@ -410,7 +410,7 @@ export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
 
 				<div className="flex flex-wrap items-center justify-between gap-2">
 					<span className="text-xs text-faint-foreground">This request only</span>
-					<div className="flex flex-wrap items-center gap-2">
+					<div className="ml-auto flex flex-wrap items-center justify-end gap-2">
 						<Button
 							type="button"
 							size="sm"

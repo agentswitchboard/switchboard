@@ -12,6 +12,7 @@ import {
 } from './auth-fast-search';
 import {
 	validateSwitchboardComposedView,
+	type ComposerDestination,
 	type DetailDrawerSize,
 	type EditableProposalSection,
 	type KnownPasskeySummary,
@@ -40,6 +41,16 @@ export type ActiveDetailDrawerState =
 			readonly view: SwitchboardDetailDrawerView;
 	  };
 
+/**
+ * Client-owned `Open … page` call to action for an inline destination preview. Paired with the
+ * exact view object it was created for, so it only renders while that preview is displayed and
+ * disappears on its own when any later transition replaces the inline view.
+ */
+export interface InlineDestinationCta {
+	readonly destination: ComposerDestination;
+	readonly view: SwitchboardComposedView;
+}
+
 export interface ScopedPanelState {
 	readonly orgKey: string;
 	readonly proposalState: ProposalState<SwitchboardProposalPayload>;
@@ -47,6 +58,14 @@ export interface ScopedPanelState {
 	readonly activeDetailDrawer: ActiveDetailDrawerState;
 	readonly draftBlockedNotice: string | null;
 	readonly activeViewOverride: SwitchboardComposedView | null;
+	readonly inlineDestinationCta: InlineDestinationCta | null;
+	/**
+	 * The open draft view the person returned to the page from (backdrop click or Escape). While
+	 * that same draft is the only thing the bar shows, the page stays interactive and the draft
+	 * stays preserved. Any new view, stream, error, notice or draft re-engages the bar on its own,
+	 * because the displayed view no longer matches this one.
+	 */
+	readonly pageReturnedDraftView: SwitchboardComposedView | null;
 }
 
 export function createInitialPanelState(orgKey: string): ScopedPanelState {
@@ -57,7 +76,33 @@ export function createInitialPanelState(orgKey: string): ScopedPanelState {
 		activeDetailDrawer: { kind: 'none' },
 		draftBlockedNotice: null,
 		activeViewOverride: null,
+		inlineDestinationCta: null,
+		pageReturnedDraftView: null,
 	};
+}
+
+/**
+ * Returns attention to the page: clears every non-draft surface (stream-owned drawer, inline view,
+ * notice) and remembers the open draft, if any, so the page un-dims while the draft is preserved.
+ */
+export function applyReturnToPage(current: ScopedPanelState): ScopedPanelState {
+	return {
+		...clearStreamOwnedDrawer(current),
+		activeViewOverride: current.activeProposalView,
+		draftBlockedNotice: null,
+		pageReturnedDraftView: current.activeProposalView,
+	};
+}
+
+/** The destination CTA to render for `displayedView`, or null when it belongs to another view. */
+export function resolveInlineDestinationCta(
+	state: ScopedPanelState,
+	displayedView: SwitchboardComposedView | null,
+): ComposerDestination | null {
+	const cta = state.inlineDestinationCta;
+	return cta !== null && displayedView !== null && cta.view === displayedView
+		? cta.destination
+		: null;
 }
 
 export function proposalBadgeFor(
@@ -317,7 +362,12 @@ export function applyFastSearchHit(
 		};
 	}
 	return {
-		nextState: { ...current, activeViewOverride: hit.view },
+		nextState: {
+			...current,
+			activeViewOverride: hit.view,
+			inlineDestinationCta:
+				hit.kind === 'destination' ? { destination: hit.destination, view: hit.view } : null,
+		},
 		localView: hit.view,
 		dismissStream: false,
 	};

@@ -2,11 +2,13 @@ import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switch
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import { cn } from 'cn';
 import {
 	AlertCircleIcon,
 	CommandIcon,
 	CornerDownLeftIcon,
 	RotateCwIcon,
+	SparklesIcon,
 	XIcon,
 } from 'lucide-react';
 import {
@@ -50,6 +52,18 @@ export interface RequestBarProps<TView> {
 	readonly onDismissStream?: () => void;
 	readonly draftBlockedNotice?: string | null;
 	readonly onDismissDraftBlockedNotice?: () => void;
+	/** Focus the input when the bar mounts (default `true`). */
+	readonly autoFocusOnMount?: boolean;
+	/** Phone layout: hides the `⌘K` hint regardless of viewport width. */
+	readonly isPhone?: boolean;
+	/** Single-line status shown in the in-bar shelf while a view streams. */
+	readonly streamingStatusLabel?: string;
+}
+
+const REQUEST_BAR_INTERACTIVE_SELECTOR = 'button, a, input, textarea, select, [role="button"]';
+
+function isInsideInteractiveControl(target: EventTarget | null): boolean {
+	return target instanceof Element && target.closest(REQUEST_BAR_INTERACTIVE_SELECTOR) !== null;
 }
 
 export function RequestBar<TView>({
@@ -70,6 +84,9 @@ export function RequestBar<TView>({
 	onDismissStream,
 	draftBlockedNotice = null,
 	onDismissDraftBlockedNotice,
+	autoFocusOnMount = true,
+	isPhone = false,
+	streamingStatusLabel,
 }: RequestBarProps<TView>): ReactElement {
 	const [internalPrompt, setInternalPrompt] = useState('');
 	const [lastSubmittedPrompt, setLastSubmittedPrompt] = useState<string | null>(null);
@@ -82,6 +99,13 @@ export function RequestBar<TView>({
 		[onQueryChange],
 	);
 	const inputRef = useRef<HTMLInputElement | null>(null);
+	const autoFocusOnMountRef = useRef(autoFocusOnMount);
+
+	useEffect((): void => {
+		if (autoFocusOnMountRef.current) {
+			inputRef.current?.focus({ preventScroll: true });
+		}
+	}, []);
 
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent): void => {
@@ -135,7 +159,22 @@ export function RequestBar<TView>({
 			data-sb-stream-phase={streamPhase}
 			className="flex flex-col gap-4"
 		>
-			<div className="flex flex-col gap-2.5 rounded-xl border border-border bg-input p-3 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
+			<div
+				data-sb-request-bar-box=""
+				className={cn(
+					'sb-request-bar-box relative flex cursor-text flex-col gap-2.5 overflow-hidden rounded-xl border bg-input p-3',
+					isStreaming
+						? 'border-composer-border ring-2 ring-composer/15'
+						: 'border-border focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20',
+				)}
+				onMouseDown={(event): void => {
+					if (isInsideInteractiveControl(event.target)) {
+						return;
+					}
+					event.preventDefault();
+					inputRef.current?.focus();
+				}}
+			>
 				<div className="flex items-center gap-2.5">
 					<CommandIcon className="size-4 shrink-0 text-primary-text" aria-hidden="true" />
 					<input
@@ -156,7 +195,27 @@ export function RequestBar<TView>({
 						className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-faint-foreground"
 					/>
 					<div className="flex shrink-0 items-center gap-1.5">
-						{showComposedBadge ? (
+						{isStreaming ? (
+							onDismissStream === undefined ? null : (
+								<Button
+									type="button"
+									variant="outline"
+									shape="pill"
+									size="xs"
+									className="sb-bar-cancel"
+									onClick={(): void => {
+										onDismissStream();
+										inputRef.current?.focus();
+									}}
+								>
+									{/* Decorative: the shelf below owns the streaming status announcement. */}
+									<span aria-hidden="true" className="inline-flex">
+										<Spinner />
+									</span>
+									<span>Cancel</span>
+								</Button>
+							)
+						) : showComposedBadge ? (
 							<>
 								<Badge variant="composer">Composed</Badge>
 								{hasText ? (
@@ -195,7 +254,7 @@ export function RequestBar<TView>({
 									</Button>
 								)}
 							</>
-						) : (
+						) : isPhone ? null : (
 							<kbd className="hidden h-7 items-center rounded-md border border-border-subtle bg-accent/55 px-2 font-mono text-xs text-faint-foreground sm:inline-flex">
 								⌘K
 							</kbd>
@@ -203,7 +262,10 @@ export function RequestBar<TView>({
 					</div>
 				</div>
 				{quickChips.length > 0 ? (
-					<div data-sb-request-bar-chips="" className="flex flex-wrap items-center gap-1.5">
+					<div
+						data-sb-request-bar-chips=""
+						className="sb-chips-scroll flex flex-nowrap items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible"
+					>
 						{quickChips.map((chip) => (
 							<Button
 								key={chip.id}
@@ -211,6 +273,7 @@ export function RequestBar<TView>({
 								variant="chip"
 								size="2xs"
 								shape="pill"
+								className="sb-phone-hitbox shrink-0"
 								onClick={chip.onSelect}
 							>
 								{chip.icon ?? null}
@@ -219,25 +282,23 @@ export function RequestBar<TView>({
 						))}
 					</div>
 				) : null}
-			</div>
-
-			{isStreaming ? (
-				<div
-					role="status"
-					className="flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground"
-				>
-					<div className="flex items-center gap-2">
-						<Spinner />
-						<span>Composing view…</span>
+				<div className="sb-bar-shelf" data-open={isStreaming ? 'true' : 'false'}>
+					<div className="sb-bar-shelf-inner">
+						{isStreaming ? (
+							<div
+								role="status"
+								className="flex items-center gap-2 border-t border-border-subtle pt-2.5 text-xs text-muted-foreground"
+							>
+								<SparklesIcon className="size-3.5 shrink-0 text-composer" aria-hidden="true" />
+								<span className="truncate">
+									{streamingStatusLabel ?? 'Checking passkeys & approvals…'}
+								</span>
+							</div>
+						) : null}
 					</div>
-					{onDismissStream === undefined ? null : (
-						<Button type="button" variant="ghost" size="xs" onClick={onDismissStream}>
-							<XIcon className="size-3" aria-hidden="true" />
-							<span>Cancel</span>
-						</Button>
-					)}
 				</div>
-			) : null}
+				{isStreaming ? <div aria-hidden="true" className="sb-bar-beam" /> : null}
+			</div>
 
 			{draftBlockedNotice !== null && draftBlockedNotice.length > 0 ? (
 				<Alert variant="warning">

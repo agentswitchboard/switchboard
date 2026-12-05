@@ -170,8 +170,9 @@ export function LiveSwitchboardShell(props: {
 				{...(props.onCommitRemovePasskey === undefined
 					? {}
 					: { onCommitRemovePasskey: props.onCommitRemovePasskey })}
-			/>
-			{props.children}
+			>
+				{props.children}
+			</LiveRequestBar>
 		</SwitchboardShell>
 	);
 }

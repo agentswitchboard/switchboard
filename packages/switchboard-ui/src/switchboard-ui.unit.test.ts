@@ -112,6 +112,7 @@ const TEXT_CONTRAST_PAIRS: readonly ContrastPair[] = [
 		surface,
 	})),
 	{ foreground: '--sb-primary-foreground', surface: '--sb-primary' },
+	{ foreground: '--sb-primary-solid-foreground', surface: '--sb-primary-solid' },
 	{ foreground: '--sb-danger-foreground', surface: '--sb-danger-solid' },
 	...(['--sb-bg-surface', '--sb-bg-elevated'] as const).flatMap((surface): ContrastPair[] => [
 		{ foreground: '--sb-primary-text', surface, tint: '--sb-primary-tint' },
@@ -141,7 +142,30 @@ describe('V1 design tokens and WCAG AA contrast (R1)', () => {
 		expect(readToken('--sb-bg-elevated')).toBe('#242932');
 		expect(readToken('--sb-bg-input')).toBe('#14181e');
 		expect(readToken('--sb-primary')).toBe('#409cff');
+		expect(readToken('--sb-primary-foreground')).toBe('#0b111a');
+		expect(readToken('--sb-primary-solid')).toBe('#2563eb');
+		expect(readToken('--sb-primary-solid-foreground')).toBe('#ffffff');
 		expect(css.toLowerCase()).not.toContain('#282c34');
+	});
+
+	it('centres a >=44px x 44px phone hit target on every .sb-phone-hitbox rule and keeps the chip row 44px tall', () => {
+		const hitboxRules = [...css.matchAll(/\.sb-phone-hitbox::after\s*\{([^}]*)\}/gu)].map(
+			(match) => match[1] ?? '',
+		);
+		expect(hitboxRules).toHaveLength(2);
+		for (const rule of hitboxRules) {
+			expect(rule).toContain('min-width: 44px;');
+			expect(rule).toContain('min-height: 44px;');
+			expect(rule).toContain('transform: translate(-50%, -50%);');
+			expect(rule).not.toContain('inset:');
+		}
+		const chipRowRules = [...css.matchAll(/\.sb-chips-scroll\s*\{([^}]*)\}/gu)]
+			.map((match) => match[1] ?? '')
+			.filter((rule) => rule.includes('min-height'));
+		expect(chipRowRules).toHaveLength(2);
+		for (const rule of chipRowRules) {
+			expect(rule).toContain('min-height: 44px;');
+		}
 	});
 
 	it('computes WCAG contrast correctly for the reference pair (white on black is 21:1)', () => {
@@ -266,6 +290,14 @@ describe('CSP-safe OtpInput and ToastRegion primitives', () => {
 
 		fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
 		expect(screen.queryByText('Workspace created')).toBeNull();
+	});
+
+	it('renders the default primary button on the solid blue token with white text', () => {
+		const defaultClasses = buttonVariants({}).split(/\s+/u);
+		expect(defaultClasses).toContain('bg-primary-solid');
+		expect(defaultClasses).toContain('text-primary-solid-foreground');
+		expect(defaultClasses).not.toContain('bg-primary');
+		expect(defaultClasses).not.toContain('text-primary-foreground');
 	});
 
 	it('sizes ceremony lg and xl buttons to >=40px and >=44px at the 14px root font-size', () => {

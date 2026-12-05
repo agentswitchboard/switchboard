@@ -26,7 +26,12 @@ describe('Admin AlertDialogAction confirm icons', () => {
 		);
 
 		fireEvent.click(screen.getByRole('button', { name: 'Regenerate codes' }));
-		const regenerateConfirm = screen.getByRole('button', { name: 'Regenerate' });
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Confirm regenerate' }));
+		expect(onRegenerateRecoveryCodes).not.toHaveBeenCalled();
+		const dialog = screen.getByRole('alertdialog');
+		expect(dialog.textContent).toContain('Your current recovery codes will stop working');
+		const regenerateConfirm = within(dialog).getByRole('button', { name: 'Regenerate' });
 		expect(regenerateConfirm.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
 		expect(
 			regenerateConfirm.querySelector('svg.lucide-rotate-cw[aria-hidden="true"]'),

@@ -29,6 +29,10 @@ import {
 	runProofBrowserScenario,
 	type PlaywrightBrowserPage,
 } from '#sign-in-test-support/test-fixtures/playwright-browser';
+import {
+	proveDesktopRequestBarUx,
+	provePhoneSecurityUx,
+} from '#sign-in-test-support/test-fixtures/request-bar-ux-geometry-proofs';
 
 useControlledSignInClock();
 
@@ -92,6 +96,8 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 
 		let desktopProof: PlaywrightBrowserPage | undefined;
 		let phoneProof: PlaywrightBrowserPage | undefined;
+		let desktop1280Proof: PlaywrightBrowserPage | undefined;
+		let phone390Proof: PlaywrightBrowserPage | undefined;
 
 		await withNativeBrowserCleanup(
 			async () => {
@@ -206,7 +212,14 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				await requestInput.fill('summarize our organization workflow options');
 				await requestInput.press('Enter');
 				await desktopProof.page.getByText('Organization summary', { exact: true }).waitFor();
-				await desktopProof.page.getByRole('button', { name: 'Inspect approvals' }).waitFor();
+				// Clarify choices render as structured entity rows: target title + action button.
+				const approvalsChoiceRow = desktopProof.page.locator('[data-sb-clarify-target="approval"]');
+				await approvalsChoiceRow.waitFor();
+				expect(await approvalsChoiceRow.textContent()).toContain('Pending approvals');
+				await approvalsChoiceRow
+					.getByRole('button', { name: 'Inspect Pending approvals', exact: true })
+					.waitFor();
+				expect(await desktopProof.page.locator('.lucide-arrow-up-right').count()).toBe(0);
 				expect(await desktopProof.page.getByText('Composed', { exact: true }).count()).toBe(1);
 				expect(upstream.calls).toHaveLength(1);
 				expect(upstream.calls[0]?.headers.cookie).toBeUndefined();
@@ -449,12 +462,65 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				expect(await phoneTrackers.cspViolations()).toBe(0);
 				expect(phoneTrackers.pageErrors).toEqual([]);
 				expect(phoneTrackers.consoleErrors).toEqual([]);
+
+				// --- REQUEST BAR UX GEOMETRY: DESKTOP (1280x840) on Security ---
+				desktop1280Proof = await launchProofBrowser({
+					evidence,
+					origin: harness.issuer,
+					width: 1280,
+					colorScheme: 'dark',
+					scenarioSignal: signal,
+				});
+				await desktop1280Proof.page.setViewportSize({ width: 1280, height: 840 });
+				desktop1280Proof.page.setDefaultTimeout(10_000);
+				const desktop1280Trackers = await attachCspAndErrorTrackers(desktop1280Proof);
+				await installOrganizationBrowserCookie({
+					page: desktop1280Proof,
+					issuer: harness.issuer,
+					cookie: ownerCookie,
+				});
+				await proveDesktopRequestBarUx({
+					proof: desktop1280Proof,
+					issuer: harness.issuer,
+					upstream,
+					capture: maybeCaptureScreenshot,
+				});
+				expect(await desktop1280Trackers.cspViolations()).toBe(0);
+				expect(desktop1280Trackers.pageErrors).toEqual([]);
+				expect(desktop1280Trackers.consoleErrors).toEqual([]);
+
+				// --- REQUEST BAR UX GEOMETRY: PHONE (390x844) on Security ---
+				phone390Proof = await launchProofBrowser({
+					evidence,
+					origin: harness.issuer,
+					width: 390,
+					colorScheme: 'dark',
+					scenarioSignal: signal,
+				});
+				await phone390Proof.page.setViewportSize({ width: 390, height: 844 });
+				phone390Proof.page.setDefaultTimeout(10_000);
+				const phone390Trackers = await attachCspAndErrorTrackers(phone390Proof);
+				await installOrganizationBrowserCookie({
+					page: phone390Proof,
+					issuer: harness.issuer,
+					cookie: ownerCookie,
+				});
+				await provePhoneSecurityUx({
+					proof: phone390Proof,
+					issuer: harness.issuer,
+					capture: maybeCaptureScreenshot,
+				});
+				expect(await phone390Trackers.cspViolations()).toBe(0);
+				expect(phone390Trackers.pageErrors).toEqual([]);
+				expect(phone390Trackers.consoleErrors).toEqual([]);
 			},
 			async () => {
 				await withNativeBrowserCleanup(
 					async () => {
 						await desktopProof?.close();
 						await phoneProof?.close();
+						await desktop1280Proof?.close();
+						await phone390Proof?.close();
 					},
 					async () => {
 						await harness.close();
