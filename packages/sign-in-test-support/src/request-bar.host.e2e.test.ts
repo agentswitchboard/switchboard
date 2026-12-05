@@ -342,6 +342,10 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				await requestInput.press('Enter');
 				await desktopDrawer.waitFor();
 				await desktopDrawer.getByText('Dismissible live drawer', { exact: true }).waitFor();
+				// Arm before Escape so the abort of the live mid-stream compose fetch cannot be missed.
+				const abortedComposeRequest = desktopProof.page.waitForEvent('requestfailed', (request) =>
+					request.url().includes('/api/ui/compose'),
+				);
 				await desktopProof.page.keyboard.press('Escape');
 				await desktopDrawer.waitFor({ state: 'detached' });
 				// Focus restored cleanly to the triggering Request Bar input.
@@ -349,8 +353,12 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 					const active = document.activeElement;
 					return active !== null && active.getAttribute('aria-label') === 'Request Bar';
 				});
-				// Release late upstream frames and await causal boundary (server observes client abort
-				// or flushes late write) plus two animation frames in Chromium before asserting no-reopen (R2 P2-1).
+				// Causal boundary in Chromium's network stack (R3 P2-1): Escape aborted the live compose
+				// fetch while the late-frame gate is still held, so no late frame can have arrived yet.
+				const failedComposeRequest = await abortedComposeRequest;
+				expect(failedComposeRequest.failure()?.errorText).toContain('ERR_ABORTED');
+				// Only now release the late frames; await upstream settlement so the Node listener drains
+				// without hanging teardown (the host does not yet cancel its upstream body on client close).
 				upstream.releaseNextGate();
 				const closeOutcome = await upstream.waitForGatedCloseSettlement();
 				expect(['client-closed', 'late-written']).toContain(closeOutcome);
