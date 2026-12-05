@@ -248,6 +248,40 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 				return;
 			}
 
+			if (prompt.includes('gated show')) {
+				// Holds a read-only `show` stream open after its root frame (no sections yet), so a
+				// browser proof can observe the in-bar streaming shelf and Cancel before any result.
+				res.statusCode = 200;
+				res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
+				res.setHeader('cache-control', 'no-store');
+				res.flushHeaders();
+				res.write(
+					`${JSON.stringify({
+						type: 'root',
+						mode: 'show',
+						title: 'Held show stream',
+						subtitle: null,
+						size: null,
+					})}\n`,
+				);
+				void waitForGate().then(() => {
+					if (!res.writableEnded && !res.destroyed) {
+						res.end(
+							`${JSON.stringify({
+								type: 'section',
+								section: {
+									kind: 'statusNotice',
+									tone: 'info',
+									title: 'Released show section',
+									detail: 'Written only after the hold is released.',
+								},
+							})}\n${JSON.stringify({ type: 'done' })}\n`,
+						);
+					}
+				});
+				return;
+			}
+
 			if (prompt.includes('spoof') || prompt.includes('remove my primary key')) {
 				const lines = [
 					JSON.stringify({
