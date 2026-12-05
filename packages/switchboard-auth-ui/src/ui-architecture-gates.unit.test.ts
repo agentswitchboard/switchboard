@@ -136,6 +136,7 @@ describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 pro
 
 	const legacyToolAccessUiPackage = ['@agent-collaboration', 'tool-access-ui'].join('/');
 	const legacyBetterAuthUiPackage = ['@better-auth-ui', 'react'].join('/');
+	const legacyJsonRenderPackage = ['@json', 'render/'].join('-');
 
 	it('enforces Layer 1 switchboard-ui directional boundary (zero domain, genui, auth, or legacy deps)', () => {
 		const files = walkSourceFiles(join(repoRoot, 'packages/switchboard-ui/src'));
@@ -146,7 +147,7 @@ describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 pro
 			'@agent-collaboration/sign-in-core',
 			legacyToolAccessUiPackage,
 			'@agent-collaboration/oauth-approval-ui',
-			'@json-render/',
+			legacyJsonRenderPackage,
 			'@better-auth',
 			'sonner',
 			'input-otp',
@@ -166,6 +167,7 @@ describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 pro
 			'@agent-collaboration/switchboard-auth-ui',
 			'@agent-collaboration/sign-in-core',
 			legacyToolAccessUiPackage,
+			legacyJsonRenderPackage,
 			'@agent-collaboration/tool-host-',
 			'@better-auth',
 		];
@@ -183,6 +185,7 @@ describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 pro
 		const forbidden = [
 			legacyToolAccessUiPackage,
 			legacyBetterAuthUiPackage,
+			legacyJsonRenderPackage,
 			'better-auth',
 			'@agent-collaboration/sign-in-core',
 			'fetch(',
@@ -307,7 +310,7 @@ describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 pro
 		]);
 		expect(
 			findForbiddenComposerProxyImports(
-				"import { switchboardCatalog } from '@agent-collaboration/switchboard-auth-ui/catalog';",
+				"import { SwitchboardComposedViewSchema } from '@agent-collaboration/switchboard-auth-ui/catalog';",
 			),
 		).toEqual([]);
 
@@ -321,6 +324,7 @@ describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 pro
 			'sign-in-core',
 			'SignInJwks',
 			legacyToolAccessUiPackage,
+			legacyJsonRenderPackage,
 			'tool-access-ui',
 			'person-link',
 		];

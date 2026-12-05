@@ -57,7 +57,7 @@ Gaps the gates leave:
 
 `packages/switchboard-auth-ui/src/ui-architecture-gates.unit.test.ts` enforces these:
 
-- **Layer 1 (`switchboard-ui`).** No `switchboard-genui`, `switchboard-auth-ui`, `sign-in-core`, `oauth-approval-ui`, `@json-render/`, `@better-auth`, `sonner`, `input-otp` or legacy `tool-access-ui`.
+- **Layer 1 (`switchboard-ui`).** No `switchboard-genui`, `switchboard-auth-ui`, `sign-in-core`, `oauth-approval-ui`, `@better-auth`, `sonner`, `input-otp` or legacy `tool-access-ui`.
 - **Layer 2 (`switchboard-genui`).** No `switchboard-auth-ui`, `sign-in-core`, `@agent-collaboration/tool-host-`, `@better-auth` or legacy `tool-access-ui`.
 - **Layer 3A (`switchboard-auth-ui`).** No `@agent-collaboration/tool-access-ui`, `@better-auth-ui/react`, `better-auth`, `@agent-collaboration/sign-in-core`, `fetch(`, `XMLHttpRequest`, `localStorage` or `document.cookie`. Data arrives through props only.
 - **`oauth-approval-ui` Zero-SSR & legacy copy.** No `@agent-collaboration/tool-access-ui`, `hono/jsx`, `react-dom/server` or `node:fs` in code, and no legacy copy `Hermes` or `household administrator` anywhere in source (including comments).

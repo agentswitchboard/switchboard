@@ -72,8 +72,9 @@ async function readComposeErrorMessage(response: Response): Promise<string> {
 
 /**
  * Live browser Request Bar mounted inside `LiveSwitchboardShell` across signed-in destinations.
- * Streams validated RFC 6902 JSONL from same-origin `POST /api/ui/compose` with `AbortSignal`
- * cancellation on organization switches and routes closed actions to trusted handlers only.
+ * Streams validated typed NDJSON (`root`/`section`/`escalate`/`done`) from same-origin
+ * `POST /api/ui/compose` with `AbortSignal` cancellation on organization switches and routes
+ * `detail-drawer` views into `DetailDrawerHost` and proposals to trusted handlers only.
  */
 export function LiveRequestBar({
 	navigation,

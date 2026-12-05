@@ -644,6 +644,33 @@ export async function startNodeAuthProofHost(props: {
 									{ status: 503, headers: { 'cache-control': 'no-store' } },
 								);
 							}
+							const isStreamingNdjson =
+								request.method !== 'HEAD' &&
+								response.body !== null &&
+								(response.headers
+									.get('content-type')
+									?.toLowerCase()
+									.includes('application/x-ndjson') ??
+									false);
+							if (isStreamingNdjson && response.body !== null) {
+								receipts.push({
+									...nodeHttpRequestIdentitySchema.parse({
+										httpMethod: request.method,
+										path: new URL(request.url).pathname,
+									}),
+									invocationId,
+									method: 'http',
+									requestHash: await nodeInvocationDigest(requestBody),
+									responseHash: await nodeInvocationDigest('streaming:application/x-ndjson'),
+									status: response.status,
+								});
+								const streamingHeaders = new Headers(response.headers);
+								streamingHeaders.set('x-auth-proof-invocation', invocationId);
+								return new Response(response.body, {
+									status: response.status,
+									headers: streamingHeaders,
+								});
+							}
 							const responseBody = request.method === 'HEAD' ? '' : await response.clone().text();
 							let method: NodeInvocationReceipt['method'] = 'http';
 							if (new URL(request.url).pathname === '/__auth-proof/node-management') {

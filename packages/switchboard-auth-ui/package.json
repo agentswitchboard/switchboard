@@ -53,8 +53,6 @@
 	"dependencies": {
 		"@agent-collaboration/switchboard-genui": "workspace:*",
 		"@agent-collaboration/switchboard-ui": "workspace:*",
-		"@json-render/core": "0.23.2",
-		"@json-render/react": "0.23.2",
 		"cn": "0.5.0",
 		"lucide-react": "1.59.0",
 		"uqr": "0.1.3",

@@ -38,16 +38,22 @@ export function createFuzzMachineOptions(): {
 			fetch: async (): Promise<Response> =>
 				new Response(
 					`${[
-						JSON.stringify({ op: 'add', path: '/root', value: 'stack' }),
 						JSON.stringify({
-							op: 'add',
-							path: '/elements/stack',
-							value: {
-								type: 'SectionStack',
-								props: { title: 'Pending approvals', subtitle: 'Fuzz composer response.' },
-								children: [],
+							type: 'root',
+							mode: 'show',
+							title: 'Pending approvals',
+							subtitle: 'Fuzz composer response.',
+							size: null,
+						}),
+						JSON.stringify({
+							type: 'section',
+							section: {
+								kind: 'approvalSummaryList',
+								filter: 'all',
+								workspaceId: null,
 							},
 						}),
+						JSON.stringify({ type: 'done' }),
 					].join('\n')}\n`,
 					{
 						status: 200,
