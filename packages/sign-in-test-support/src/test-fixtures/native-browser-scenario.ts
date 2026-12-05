@@ -366,6 +366,10 @@ export async function observeNativeFactorBrowser(
 		await passed(activeStep, { nativeStatus: 200, accountSecurityVisible: true }, true);
 		activeStep = 'replacement-codes';
 		await activeBrowser.click('[data-sign-in-island] button', 'Regenerate codes');
+		await activeBrowser.readyWhen(
+			`[...document.querySelectorAll('[data-sign-in-island] button')].some(node=>node.textContent?.trim()==='Confirm regenerate')`,
+		);
+		await activeBrowser.click('[data-sign-in-island] button', 'Confirm regenerate');
 		await activeBrowser.readyWhen(`!!document.querySelector('[role="alertdialog"]')`);
 		const replacement = await activeBrowser.responseTo(
 			'/api/auth/two-factor/generate-backup-codes',
