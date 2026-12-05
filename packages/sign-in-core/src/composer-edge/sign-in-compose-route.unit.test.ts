@@ -101,7 +101,8 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 
 	it('strips Cookie and Authorization headers and streams NDJSON when authenticated', async () => {
 		const captured: Request[] = [];
-		const ndjson = '{"op":"add","path":"/root","value":"stack"}\n';
+		const ndjson =
+			'{"type":"root","mode":"show","title":"Approvals","subtitle":null,"size":null}\n{"type":"done"}\n';
 		const checkRateLimit = createPerUserComposeRateLimiter({ clock: { now: () => 1_000_000 } });
 		const response = await respondToUiComposeRequest({
 			request: new Request('https://auth.example.invalid/api/ui/compose', {
@@ -151,10 +152,13 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		});
 		const upstreamFetch = vi.fn(
 			async () =>
-				new Response('{"op":"add","path":"/root","value":"stack"}\n', {
-					status: 200,
-					headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
-				}),
+				new Response(
+					'{"type":"root","mode":"show","title":"Approvals","subtitle":null,"size":null}\n{"type":"done"}\n',
+					{
+						status: 200,
+						headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+					},
+				),
 		);
 		const sendForUser = async (userId: string): Promise<Response> =>
 			await respondToUiComposeRequest({
@@ -280,10 +284,13 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		});
 		const upstreamFetch = vi.fn(
 			async () =>
-				new Response('{"op":"add","path":"/root","value":"stack"}\n', {
-					status: 200,
-					headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
-				}),
+				new Response(
+					'{"type":"root","mode":"show","title":"Approvals","subtitle":null,"size":null}\n{"type":"done"}\n',
+					{
+						status: 200,
+						headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+					},
+				),
 		);
 		const readAccount = async (): Promise<{
 			readonly userId: string;

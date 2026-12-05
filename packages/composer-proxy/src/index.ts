@@ -12,22 +12,43 @@ export {
 } from './eval/run-eval.js';
 export { buildComposerSystemPrompt, buildComposerUserPrompt } from './prompt-catalog.js';
 export {
+	createStreamingComposedViewEmitter,
+	MAX_QUEUED_EMITTER_FRAMES,
+	MAX_UPSTREAM_JSON_BYTES,
+	type EmitterFinishResult,
+	type EmitterPushResult,
+	type StreamingComposedViewEmitter,
+	type StreamingEmitterBudgets,
+	type UpstreamComposeFailure,
+	type UpstreamErrorCode,
+} from './streaming-json-emitter.js';
+export {
 	buildUpstreamChatRequestBody,
 	DEFAULT_COMPOSER_MAX_TOKENS,
 	DEFAULT_COMPOSER_MODEL,
 	DEFAULT_OPENROUTER_CHAT_URL,
-	openValidatedPatchStreamFromUpstream,
-	requestValidatedPatchesFromUpstream,
+	openValidatedComposerStreamFromUpstream,
+	requestValidatedComposedViewFromUpstream,
 	resolveComposerModel,
 	resolveComposerUpstreamUrl,
 	type ComposerProxyEnv,
 	type FetchLike,
-	type RequestValidatedPatchesOptions,
-	type UpstreamComposeFailure,
+	type RequestValidatedComposerOptions,
+	type UpstreamChatMessage,
+	type UpstreamChatRequestBody,
+	type UpstreamChatResponseFormat,
 	type UpstreamComposeResult,
-	type UpstreamErrorCode,
 	type UpstreamStreamOpenResult,
+	type UpstreamSystemPromptTextBlock,
 } from './upstream-client.js';
+export {
+	createContentDeltaSource,
+	MAX_SSE_LINE_BYTES,
+	MAX_UPSTREAM_RESPONSE_BYTES,
+	type ContentDeltaSource,
+	type UpstreamReadStep,
+	type UpstreamTransportBudgets,
+} from './upstream-sse-reader.js';
 export {
 	default as composerProxyWorker,
 	handleComposerProxyRequest,

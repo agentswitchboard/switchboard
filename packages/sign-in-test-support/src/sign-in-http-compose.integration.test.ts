@@ -113,8 +113,9 @@ describe('createSignInHttpHandler POST /api/ui/compose edge wiring (R10)', () =>
 		const { configuration, database } = await createTestSignInConfig();
 		const captured: Request[] = [];
 		const sampleNdjson = [
-			'{"op":"add","path":"/root","value":"stack"}',
-			'{"op":"add","path":"/elements/stack","value":{"type":"SectionStack","props":{"title":"Approvals"},"children":[]}}',
+			'{"type":"root","mode":"show","title":"Approvals","subtitle":null,"size":null}',
+			'{"type":"section","section":{"kind":"approvalSummaryList","filter":"all","workspaceId":null}}',
+			'{"type":"done"}',
 		].join('\n');
 
 		const handler = createSignInHttpHandler(configuration, {
@@ -257,10 +258,13 @@ describe('createSignInHttpHandler POST /api/ui/compose edge wiring (R10)', () =>
 		};
 		const upstreamFetch = vi.fn(
 			async () =>
-				new Response('{"op":"add","path":"/root","value":"stack"}\n', {
-					status: 200,
-					headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
-				}),
+				new Response(
+					'{"type":"root","mode":"show","title":"Approvals","subtitle":null,"size":null}\n{"type":"done"}\n',
+					{
+						status: 200,
+						headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+					},
+				),
 		);
 		const handler = createSignInHttpHandler(clockedConfiguration, {
 			composerProxy: { kind: 'service-binding', service: { fetch: upstreamFetch } },

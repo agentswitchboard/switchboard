@@ -2,6 +2,7 @@ import {
 	SwitchboardRequestBar,
 	type OptionEffect,
 	type ProviderQuestionAnswers,
+	type SwitchboardComposedView,
 	type UnprovenCallDecision,
 } from '@agent-collaboration/switchboard-auth-ui';
 import {
@@ -12,7 +13,6 @@ import {
 	type SwitchboardDestination,
 } from '@agent-collaboration/switchboard-ui';
 import type { SwitchboardGraphNode } from '@agent-collaboration/switchboard-ui/topology';
-import type { Spec } from '@json-render/core';
 import type { Edge } from '@xyflow/react';
 import { CpuIcon, PlusIcon } from 'lucide-react';
 import { lazy, Suspense, useMemo, useState, type ReactElement } from 'react';
@@ -40,7 +40,7 @@ export interface AppShellViewsProps {
 	readonly onRouteChange: (route: SwitchboardDestination) => void;
 	readonly onNavigateFlow: (flow: PrototypeFlow) => void;
 	readonly onOpenMobileNav: () => void;
-	readonly onSpecChange: (spec: Spec | null) => void;
+	readonly onViewChange: (view: SwitchboardComposedView | null) => void;
 	readonly onCreateWorkspaceFromProposal: (input: {
 		readonly proposalId: string;
 		readonly name: string;
@@ -145,7 +145,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			return;
 		}
 		if (choiceId === 'topology') {
-			props.onSpecChange(null);
+			props.onViewChange(null);
 			props.onRouteChange('machines');
 			return;
 		}
@@ -174,10 +174,10 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			<SwitchboardRequestBar
 				organizationName={state.organizationName}
 				pendingApprovalCount={pendingCount}
-				activeSpec={state.activeSpec}
+				activeView={state.activeView}
 				query={filterQuery}
 				onQueryChange={setFilterQuery}
-				onSpecChange={props.onSpecChange}
+				onViewChange={props.onViewChange}
 				onIntentTriggered={(intent): void => {
 					if (intent === 'show-approvals') {
 						props.onRouteChange('approvals');
@@ -185,7 +185,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 				}}
 				onClarify={handleClarifyChoice}
 				onDiscardProposal={(): void => {
-					props.onSpecChange(null);
+					props.onViewChange(null);
 				}}
 				onSubmitWorkspace={props.onCreateWorkspaceFromProposal}
 				onOpenDestination={props.onRouteChange}

@@ -1,6 +1,8 @@
-import type { ApprovalRequestRecord } from '@agent-collaboration/switchboard-auth-ui';
+import type {
+	ApprovalRequestRecord,
+	SwitchboardComposedView,
+} from '@agent-collaboration/switchboard-auth-ui';
 import type { SwitchboardDestination } from '@agent-collaboration/switchboard-ui';
-import type { Spec } from '@json-render/core';
 
 export type PrototypeFlow = 'fonts' | 'signin' | 'cli' | 'oauth' | 'firstrun' | 'stepup' | 'app';
 export type FontPreset = 'native' | 'geist' | 'inter' | 'plex';
@@ -68,7 +70,7 @@ export interface PrototypeState {
 	readonly factorTab: 'passkey' | 'totp';
 	readonly organizationName: string;
 	readonly appRoute: SwitchboardDestination;
-	readonly activeSpec: Spec | null;
+	readonly activeView: SwitchboardComposedView | null;
 	readonly approvalRequests: readonly ApprovalRequestRecord[];
 	readonly deviceApproval: DeviceApprovalFixture;
 	readonly workspaces: readonly WorkspaceFixture[];
@@ -106,7 +108,7 @@ export function createInitialPrototypeState(): PrototypeState {
 		factorTab: 'passkey',
 		organizationName: 'staging',
 		appRoute: 'approvals',
-		activeSpec: null,
+		activeView: null,
 		approvalRequests: [
 			{
 				kind: 'providerApproval',

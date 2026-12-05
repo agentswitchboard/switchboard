@@ -1,22 +1,35 @@
 import {
-	buildLocalComposedSpec,
+	DetailDrawerHost,
 	matchPromptToLocalIntent,
 	RequestBar,
 	type LocalComposerIntent,
 } from '@agent-collaboration/switchboard-genui';
-import type { Spec } from '@json-render/core';
 import { useCallback, useMemo, type ReactElement } from 'react';
 
-import { validateSwitchboardSpec, type ComposerDestination } from '../catalog/switchboard-catalog';
-import { createSwitchboardRegistry } from '../registry/switchboard-registry';
+import {
+	buildLocalComposedView,
+	buildProposalView,
+	buildEditableProposalFromSection,
+} from '../catalog/auth-fast-search';
+import {
+	validateSwitchboardComposedView,
+	type ComposerDestination,
+	type SwitchboardComposedView,
+	type SwitchboardDetailDrawerView,
+} from '../catalog/switchboard-catalog';
+import {
+	SwitchboardComposedViewRenderer,
+	SwitchboardDetailDrawerRenderer,
+	type SwitchboardComposerCallbacks,
+} from '../registry/switchboard-registry';
 
 export interface SwitchboardRequestBarProps {
 	readonly organizationName: string;
 	readonly pendingApprovalCount: number;
-	readonly activeSpec: Spec | null;
+	readonly activeView: SwitchboardComposedView | null;
 	readonly query?: string;
 	readonly onQueryChange?: (nextQuery: string) => void;
-	readonly onSpecChange: (spec: Spec | null) => void;
+	readonly onViewChange: (view: SwitchboardComposedView | null) => void;
 	readonly onIntentTriggered?: (intent: LocalComposerIntent) => void;
 	readonly onClarify: (refinedPrompt: string) => void;
 	readonly onDiscardProposal: (proposalId: string) => void;
@@ -31,49 +44,48 @@ export interface SwitchboardRequestBarProps {
 export function SwitchboardRequestBar({
 	organizationName,
 	pendingApprovalCount,
-	activeSpec,
+	activeView,
 	query,
 	onQueryChange,
-	onSpecChange,
+	onViewChange,
 	onIntentTriggered,
 	onClarify,
 	onDiscardProposal,
 	onSubmitWorkspace,
 	onOpenDestination,
 }: SwitchboardRequestBarProps): ReactElement {
-	const composerRegistry = useMemo(
-		() =>
-			createSwitchboardRegistry({
-				onClear: (): void => {
-					onSpecChange(null);
-				},
-				onClarify,
-				onDiscardProposal,
-				onSubmitProposal: (input): void => {
-					if (input.payload.proposalKind === 'createWorkspace') {
-						onSubmitWorkspace({
-							proposalId: input.proposalId,
-							name: input.payload.name,
-							description: input.payload.description,
-						});
-					}
-				},
-				...(onOpenDestination === undefined ? {} : { onOpenDestination }),
-			}),
-		[onClarify, onDiscardProposal, onOpenDestination, onSpecChange, onSubmitWorkspace],
+	const callbacks: SwitchboardComposerCallbacks = useMemo(
+		() => ({
+			onClear: (): void => {
+				onViewChange(null);
+			},
+			onClarify,
+			onDiscardProposal,
+			onSubmitProposal: (input): void => {
+				if (input.payload.proposalKind === 'createWorkspace') {
+					onSubmitWorkspace({
+						proposalId: input.proposalId,
+						name: input.payload.name,
+						description: input.payload.description,
+					});
+				}
+			},
+			...(onOpenDestination === undefined ? {} : { onOpenDestination }),
+		}),
+		[onClarify, onDiscardProposal, onOpenDestination, onSubmitWorkspace, onViewChange],
 	);
 
 	const runIntent = useCallback(
 		(intent: LocalComposerIntent): void => {
 			onIntentTriggered?.(intent);
-			onSpecChange(
-				buildLocalComposedSpec(intent, {
+			onViewChange(
+				buildLocalComposedView(intent, {
 					organizationName,
 					pendingApprovalCount,
 				}),
 			);
 		},
-		[onIntentTriggered, onSpecChange, organizationName, pendingApprovalCount],
+		[onIntentTriggered, onViewChange, organizationName, pendingApprovalCount],
 	);
 
 	const quickChips = useMemo(
@@ -103,19 +115,59 @@ export function SwitchboardRequestBar({
 		[runIntent],
 	);
 
+	const validatedActive = useMemo(
+		() => (activeView === null ? null : validateSwitchboardComposedView(activeView)),
+		[activeView],
+	);
+	const activeDrawer: SwitchboardDetailDrawerView | null =
+		validatedActive?.kind === 'valid' && validatedActive.view.mode === 'detail-drawer'
+			? validatedActive.view
+			: null;
+	const inlineView = activeDrawer === null ? activeView : null;
+
 	return (
-		<RequestBar
-			activeSpec={activeSpec}
-			validateSpec={validateSwitchboardSpec}
-			registry={composerRegistry.registry}
-			actionHandlers={composerRegistry.actionHandlers}
-			quickChips={quickChips}
-			placeholder="Filter approvals or ask Switchboard…"
-			{...(query === undefined ? {} : { query })}
-			{...(onQueryChange === undefined ? {} : { onQueryChange })}
-			onSubmitPrompt={(prompt): void => {
-				runIntent(matchPromptToLocalIntent(prompt));
-			}}
-		/>
+		<>
+			<RequestBar<SwitchboardComposedView>
+				activeView={inlineView}
+				validateView={validateSwitchboardComposedView}
+				renderView={(view) => <SwitchboardComposedViewRenderer view={view} callbacks={callbacks} />}
+				quickChips={quickChips}
+				placeholder="Filter approvals or ask Switchboard…"
+				{...(query === undefined ? {} : { query })}
+				{...(onQueryChange === undefined ? {} : { onQueryChange })}
+				onSubmitPrompt={(prompt): void => {
+					runIntent(matchPromptToLocalIntent(prompt));
+				}}
+			/>
+			<DetailDrawerHost<SwitchboardDetailDrawerView>
+				activeItem={activeDrawer}
+				getTitle={(drawerView) => drawerView.title}
+				getDescription={(drawerView) => drawerView.subtitle}
+				getSize={(drawerView) => drawerView.size}
+				renderBody={(drawerView) => (
+					<SwitchboardDetailDrawerRenderer view={drawerView} callbacks={callbacks} />
+				)}
+				getEscalateAction={(drawerView) =>
+					drawerView.escalateProposal === null
+						? null
+						: {
+								label: drawerView.escalateProposal.confirmLabel,
+								destructive: drawerView.escalateProposal.payload.proposalKind === 'removePasskey',
+								onEscalate: (): void => {
+									if (drawerView.escalateProposal !== null) {
+										const proposal = buildEditableProposalFromSection(
+											drawerView.escalateProposal,
+											'drawer-escalate',
+										);
+										onViewChange(buildProposalView(proposal, null));
+									}
+								},
+							}
+				}
+				onClose={(): void => {
+					onViewChange(null);
+				}}
+			/>
+		</>
 	);
 }
