@@ -115,7 +115,9 @@ it('wraps the page in SwitchboardShell with navigation links when navigation sta
 	// The signed-in account reaches the shell: the island state carries the email, and the sidebar
 	// account badge shows the name derived from it, not the 'Account' fallback.
 	const islandState = signInIslandStateSchema.parse(
-		JSON.parse(served.querySelector('[data-sign-in-island]')?.getAttribute('data-island-state') ?? ''),
+		JSON.parse(
+			served.querySelector('[data-sign-in-island]')?.getAttribute('data-island-state') ?? '',
+		),
 	);
 	expect(islandState).toMatchObject({ navigation: { accountEmail: 'owner@example.invalid' } });
 	const accountBadge = document.querySelector(
