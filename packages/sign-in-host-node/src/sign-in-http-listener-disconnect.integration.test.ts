@@ -257,6 +257,72 @@ describe('Node sign-in HTTP transport propagates a client disconnect to the hand
 		await expect(listener.close()).resolves.toBeUndefined();
 	});
 
+	it('wakes a queued pipelined response parked on backpressure drain when the client disconnects', async () => {
+		// Arrange: `/held` waits at a barrier; pipelined `/queued` writes a chunk larger than Node's
+		// 16 KiB ServerResponse high-water mark so `outgoing.write()` returns `false` and parks
+		// `writeResponseBody` inside `waitUntilWritableOrClosed` with no socket attached to drain it.
+		const heldEntered = Promise.withResolvers<void>();
+		const heldAborted = Promise.withResolvers<void>();
+		const barrier = heldBarrier();
+		const queuedEntered = Promise.withResolvers<void>();
+		const queuedFirstPullCompleted = Promise.withResolvers<void>();
+		const queuedAborted = Promise.withResolvers<void>();
+		const queuedStreamCancelled = Promise.withResolvers<void>();
+		let pullCount = 0;
+		const oversizedChunk = new Uint8Array(64 * 1024).fill(0x61);
+		const { listener, recorder } = await startDisconnectListener(
+			heldThenOther({
+				heldEntered,
+				heldAborted,
+				barrier,
+				answerOther: (request) => {
+					resolveOnAbort(request.signal, queuedAborted);
+					queuedEntered.resolve();
+					return new Response(
+						new ReadableStream<Uint8Array>(
+							{
+								pull(controller): void {
+									pullCount += 1;
+									controller.enqueue(oversizedChunk);
+									if (pullCount === 1) queuedFirstPullCompleted.resolve();
+								},
+								cancel(): void {
+									queuedStreamCancelled.resolve();
+								},
+							},
+							{ highWaterMark: 0 },
+						),
+						{ status: 200, headers: { 'content-type': 'application/octet-stream' } },
+					);
+				},
+			}),
+		);
+
+		// Act: send both requests, wait until `/queued` has delivered its oversized chunk into
+		// `outgoing.write()` (parking on backpressure without requesting a second pull), then drop
+		// the socket without a `drain`.
+		const client = openRawClient(listener.address, pipelinedGets(['/held', '/queued']));
+		await Promise.all([
+			heldEntered.promise,
+			queuedEntered.promise,
+			queuedFirstPullCompleted.promise,
+		]);
+		await new Promise<void>((resolveImmediate) => {
+			setImmediate(resolveImmediate);
+		});
+		client.socket.destroy();
+		await Promise.all([heldAborted.promise, queuedAborted.promise, queuedStreamCancelled.promise]);
+		barrier.resolve();
+		const settled = await recorder.requestsSettled(2);
+
+		// Assert: the backpressure wait woke on abort without a `drain`, settled cleanly, and closed.
+		expect(pullCount).toBe(1);
+		expect(client.received()).toBe('');
+		expect(settled).toEqual([completed200, completed200]);
+		expect(recorder.events).not.toContainEqual(transportFailure);
+		await expect(listener.close()).resolves.toBeUndefined();
+	});
+
 	it('still aborts a queued request.signal when the client disconnects after its finite response ended but before it was flushed', async () => {
 		// Arrange: `/held` waits at a barrier; pipelined `/queued` answers a finite JSON body at
 		// once, so its response is ended but still buffered behind the held one, not finished.
