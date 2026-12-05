@@ -467,7 +467,10 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		expect(fastMarkdown).toContain('First-frame latency p50 / p95:');
 		expect(fastMarkdown).toContain('Thresholds met:** PASS');
 
-		const runSingleIntentEval = async (firstFrameMs: number, latencyMs: number) =>
+		const runSingleIntentEval = async (
+			firstFrameMs: number,
+			latencyMs: number,
+		): ReturnType<typeof runComposerEvalSuite> =>
 			await runComposerEvalSuite({
 				env: { OPENROUTER_API_KEY: 'offline-eval-key' },
 				intents: GOLDEN_30_INTENTS.slice(0, 1),
