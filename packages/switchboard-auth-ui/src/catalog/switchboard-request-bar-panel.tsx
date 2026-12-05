@@ -6,7 +6,7 @@ import {
 	type ComposerTimerAdapter,
 	type TrustedDestructiveTarget,
 } from '@agent-collaboration/switchboard-genui';
-import { useCallback, useMemo, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
 import {
 	SwitchboardComposedViewRenderer,
@@ -116,6 +116,12 @@ export function SwitchboardRequestBarPanel({
 	if (scopedPanel.orgKey !== orgKey) {
 		setScopedPanel(createInitialPanelState(orgKey));
 	}
+	// Latest rendered org: delayed commit settlements compare against it so an old org's
+	// commit never settles or dismisses the stream of the org switched to in place (R3 P2-2).
+	const currentOrgKeyRef = useRef(orgKey);
+	useEffect(() => {
+		currentOrgKeyRef.current = orgKey;
+	}, [orgKey]);
 	const activePanel = scopedPanel.orgKey === orgKey ? scopedPanel : createInitialPanelState(orgKey);
 	const {
 		proposalState,
@@ -231,12 +237,15 @@ export function SwitchboardRequestBarPanel({
 		(
 			payload: Extract<SwitchboardProposalPayload, { readonly proposalKind: 'createWorkspace' }>,
 		): void => {
+			const submittedOrgKey = orgKey;
 			void (async (): Promise<void> => {
 				try {
 					await onCommitCreateWorkspace({ name: payload.name, description: payload.description });
+					if (currentOrgKeyRef.current !== submittedOrgKey) return;
 					updateScopedPanel(applyCommittedProposalSettlement);
 					dismissStream();
 				} catch (error) {
+					if (currentOrgKeyRef.current !== submittedOrgKey) return;
 					const reason =
 						error instanceof Error ? error.message : 'Workspace creation failed. Please retry.';
 					updateScopedPanel((current) => ({
@@ -249,7 +258,7 @@ export function SwitchboardRequestBarPanel({
 				}
 			})();
 		},
-		[dismissStream, onCommitCreateWorkspace, updateScopedPanel],
+		[dismissStream, onCommitCreateWorkspace, orgKey, updateScopedPanel],
 	);
 
 	const handleSubmitProposal = useCallback(
@@ -303,12 +312,15 @@ export function SwitchboardRequestBarPanel({
 				}));
 				return;
 			}
+			const submittedOrgKey = orgKey;
 			void (async (): Promise<void> => {
 				try {
 					await onCommitRemovePasskey(matchedPasskey);
+					if (currentOrgKeyRef.current !== submittedOrgKey) return;
 					updateScopedPanel(applyCommittedProposalSettlement);
 					dismissStream();
 				} catch (error) {
+					if (currentOrgKeyRef.current !== submittedOrgKey) return;
 					const reason =
 						error instanceof Error ? error.message : 'Passkey removal failed. Please retry.';
 					updateScopedPanel((current) => ({
@@ -321,7 +333,7 @@ export function SwitchboardRequestBarPanel({
 				}
 			})();
 		},
-		[dismissStream, knownPasskeys, onCommitRemovePasskey, updateScopedPanel],
+		[dismissStream, knownPasskeys, onCommitRemovePasskey, orgKey, updateScopedPanel],
 	);
 
 	const handleDiscardProposal = useCallback((): void => {

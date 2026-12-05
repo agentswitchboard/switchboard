@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { createElement } from 'react';
+import { createElement, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -35,6 +35,23 @@ function viewToStream(view: SwitchboardComposedView): AsyncGenerator<string> {
 	return linesToStream(
 		serializeSwitchboardViewToFrames(view).map((frame) => JSON.stringify(frame)),
 	);
+}
+
+/** Commit promise the test settles explicitly, so settlement order is deterministic. */
+function createDeferredCommit(): {
+	readonly promise: Promise<void>;
+	readonly resolve: () => void;
+	readonly reject: (error: Error) => void;
+} {
+	let resolve: () => void = () => undefined;
+	let reject: (error: Error) => void = () => undefined;
+	const promise = new Promise<void>((innerResolve, innerReject) => {
+		resolve = (): void => {
+			innerResolve();
+		};
+		reject = innerReject;
+	});
+	return { promise, resolve, reject };
 }
 
 describe('SwitchboardRequestBarPanel two-tier Request Bar, DetailDrawerHost, max-1 draft, and adversarial AlertDialog', () => {
@@ -365,6 +382,74 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, DetailDrawerHost, max
 		});
 		expect(screen.queryByText('LEAKED ORG ONE TITLE')).toBeNull();
 	});
+
+	it.each(['resolve', 'reject'] as const)(
+		'ignores an org-a workspace commit settling (%s) after an in-place switch to org-b, keeping org-b draft edits and live stream (R3 P2-2)',
+		async (settlement) => {
+			const commit = createDeferredCommit();
+			const onCommitCreateWorkspace = vi.fn(() => commit.promise);
+			const encoder = new TextEncoder();
+			const orgBStream: { signal: AbortSignal | null } = { signal: null };
+			const onComposeStream = vi.fn(async (_request: ComposerProxyRequest, signal: AbortSignal) => {
+				orgBStream.signal = signal;
+				return new ReadableStream<Uint8Array>({
+					start(controller): void {
+						controller.enqueue(
+							encoder.encode(
+								`${JSON.stringify({ type: 'root', mode: 'show', title: 'Org B live', subtitle: null, size: null })}\n`,
+							),
+						);
+					},
+				});
+			});
+			const panelForOrg = (orgKey: string): ReactElement =>
+				createElement(SwitchboardRequestBarPanel, {
+					...baseContext,
+					orgKey,
+					onComposeStream,
+					onCommitCreateWorkspace,
+					onCommitRemovePasskey: vi.fn(),
+				});
+
+			// org-a: submit a workspace commit that stays pending.
+			const { rerender } = render(panelForOrg('org-a'));
+			const input = screen.getByLabelText('Request Bar');
+			fireEvent.change(input, { target: { value: 'create workspace org-a-ws' } });
+			fireEvent.keyDown(input, { key: 'Enter' });
+			fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
+			expect(onCommitCreateWorkspace).toHaveBeenCalledWith({ name: 'org-a-ws', description: '' });
+
+			// In-place switch to org-b: open + edit a new draft, then start a live org-b stream.
+			rerender(panelForOrg('org-b'));
+			fireEvent.change(input, { target: { value: 'create workspace org-b-ws' } });
+			fireEvent.keyDown(input, { key: 'Enter' });
+			fireEvent.change(screen.getByLabelText('Workspace name'), {
+				target: { value: 'org-b-edited' },
+			});
+			fireEvent.change(input, { target: { value: 'summarize org b telemetry' } });
+			fireEvent.keyDown(input, { key: 'Enter' });
+			await waitFor(() => {
+				expect(onComposeStream).toHaveBeenCalledTimes(1);
+			});
+
+			// Settle org-a's stale commit; the panel's continuation runs before this await resumes.
+			await act(async () => {
+				if (settlement === 'resolve') {
+					commit.resolve();
+				} else {
+					commit.reject(new Error('Late org-a commit failure'));
+				}
+				await commit.promise.catch(() => undefined);
+				await Promise.resolve();
+			});
+
+			expect(readInputValue(screen.getByLabelText('Workspace name'))).toBe('org-b-edited');
+			expect(screen.queryByText('Could not submit proposal')).toBeNull();
+			expect(screen.queryByText('Late org-a commit failure')).toBeNull();
+			expect(orgBStream.signal?.aborted).toBe(false);
+			expect(onComposeStream).toHaveBeenCalledTimes(1);
+		},
+	);
 
 	it('renders ONLY trusted client passkey label and canonical ID in AlertDialog even when LLM advisoryTitle spoofs another passkey (V9)', async () => {
 		const onCommitRemovePasskey = vi.fn();
