@@ -81,12 +81,13 @@ function formatQuestionStatusVariant(
 	}
 }
 
-function formatQuestionStatusLabel(status: ApprovalRequestStatus): string {
-	switch (status) {
+function formatQuestionStatusLabel(request: ProviderQuestionRecord): string {
+	switch (request.status) {
 		case 'waiting':
 			return 'Question';
 		case 'decided':
-			return 'Answered';
+			// Someone else decided and the reader is not told the answer.
+			return request.answerWithheld === true ? 'Decided' : 'Answered';
 		case 'denied':
 			return 'Denied';
 		case 'declined':
@@ -100,7 +101,7 @@ function formatQuestionStatusLabel(status: ApprovalRequestStatus): string {
 		case 'cancelled':
 			return 'Cancelled';
 		default:
-			return assertNever(status);
+			return assertNever(request.status);
 	}
 }
 
@@ -332,7 +333,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 					<div className="flex flex-wrap items-center gap-1.5">
 						<Badge variant={statusVariant}>
 							<HelpCircleIcon className="size-3.5" aria-hidden="true" />
-							<span>{formatQuestionStatusLabel(request.status)}</span>
+							<span>{formatQuestionStatusLabel(request)}</span>
 						</Badge>
 						<ApprovalOriginBadges
 							workspace={request.workspace}

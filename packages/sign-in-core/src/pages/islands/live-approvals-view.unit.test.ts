@@ -1,297 +1,30 @@
 // @vitest-environment jsdom
 import * as React from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import {
-	decisionOutcomeWords,
-	LiveApprovalsView,
-} from '#sign-in-core/pages/islands/live-approvals-view';
-import type {
-	PersonLinkCallPorts,
-	PersonLinkConnection,
-} from '#sign-in-core/pages/islands/organization-admin-calls';
-import type {
-	PersonLinkSocketEvent,
-	WireApprovalRequestView,
-} from '#sign-in-core/person-link/person-link-calls';
-import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+	approvalId,
+	callId,
+	card,
+	cardButton,
+	click,
+	endedCallId,
+	pageButton,
+	personId,
+	providerApprovalView,
+	renderLiveApprovals,
+	standInCentral,
+	statusWords,
+	timedOutCall,
+	unprovenCallView,
+	useLiveApprovalsRoot,
+	waitingCall,
+	type ScriptedReply,
+} from '#sign-in-core/pages/islands/live-approvals-test-harness';
+import { decisionOutcomeWords } from '#sign-in-core/pages/islands/live-approvals-view';
 
-const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
-const approvalId = '019a3dce-2000-7000-8000-0000000000d1';
-const callId = '019a3dce-2000-7000-8000-0000000000d2';
-const endedCallId = '019a3dce-2000-7000-8000-0000000000d3';
-const personId = '019a3dce-2000-7000-8000-0000000000f1';
-const approvalWindow = { raisedAt: '2026-11-23T11:30:00Z', deadline: '2026-11-23T13:00:00Z' };
-const fixedNow = (): number => Date.parse('2026-11-23T12:00:00Z');
-
-const sentFrameSchema = z.object({
-	correlationId: z.string(),
-	request: z.object({
-		call: z.string(),
-		envelope: z.object({ body: z.record(z.string(), z.unknown()) }),
-	}),
-});
-
-interface SentCall {
-	readonly call: string;
-	readonly body: Readonly<Record<string, unknown>>;
-}
-
-/** What the stand-in central does with one call; `held` answers once the test releases it. */
-type ScriptedReply =
-	| { readonly kind: 'answer'; readonly body: unknown }
-	| { readonly kind: 'refuse'; readonly reason: unknown }
-	| { readonly kind: 'close' }
-	| { readonly kind: 'held'; readonly release: Promise<ScriptedReply> };
-
-/** Replies in arrival order; a read before a reply arrives waits for it. */
-function replyQueue(): {
-	readonly push: (event: PersonLinkSocketEvent) => void;
-	readonly next: () => Promise<PersonLinkSocketEvent>;
-} {
-	const ready: PersonLinkSocketEvent[] = [];
-	const readers: ((event: PersonLinkSocketEvent) => void)[] = [];
-	return {
-		push: (event): void => {
-			const reader = readers.shift();
-			if (reader === undefined) ready.push(event);
-			else reader(event);
-		},
-		next: async (): Promise<PersonLinkSocketEvent> => {
-			const event = ready.shift();
-			if (event !== undefined) return event;
-			return new Promise((resolve) => {
-				readers.push(resolve);
-			});
-		},
-	};
-}
-
-/**
- * A stand-in for central's person approval calls behind real person-link frames. It holds the
- * person's views; list and read answer from them, and `decide` answers each decision.
- */
-function standInCentral(props: {
-	readonly views: readonly WireApprovalRequestView[];
-	readonly list?: () => ScriptedReply | undefined;
-	readonly decide?: (body: Readonly<Record<string, unknown>>) => ScriptedReply;
-}): {
-	readonly ports: PersonLinkCallPorts;
-	readonly calls: readonly SentCall[];
-	readonly views: Map<string, WireApprovalRequestView>;
-	readonly decisions: () => readonly Readonly<Record<string, unknown>>[];
-} {
-	const calls: SentCall[] = [];
-	const views = new Map(props.views.map((view) => [view.requestId, view]));
-	let ids = 0x100;
-	function answerCall(sent: SentCall): ScriptedReply {
-		switch (sent.call) {
-			case 'listPersonApprovals': {
-				const scripted = props.list?.();
-				if (scripted !== undefined) return scripted;
-				const items = [...views.values()].map((view) => ({
-					requestId: view.requestId,
-					kind: view.kind,
-					state:
-						view.state.kind === 'waiting'
-							? { kind: 'waiting' }
-							: { kind: 'ended', ending: 'decided' },
-					raisedAt: view.window.raisedAt,
-					deadline: view.window.deadline,
-				}));
-				return { kind: 'answer', body: { kind: 'page', items, next: null } };
-			}
-			case 'readPersonApproval': {
-				const view = views.get(String(sent.body['requestId']));
-				return {
-					kind: 'answer',
-					body: view === undefined ? { kind: 'notVisible' } : { kind: 'request', view },
-				};
-			}
-			case 'decidePersonApproval':
-				return props.decide?.(sent.body) ?? { kind: 'answer', body: { kind: 'tooLate' } };
-			default:
-				throw new Error(`Unexpected call ${sent.call}`);
-		}
-	}
-	const ports: PersonLinkCallPorts = {
-		nextId: (): string => {
-			ids += 1;
-			return `019a3dce-2000-7000-8000-${ids.toString(16).padStart(12, '0')}`;
-		},
-		openPersonLink: async (): Promise<PersonLinkConnection> => {
-			let open = true;
-			const replies = replyQueue();
-			function deliver(correlationId: string, call: string, scripted: ScriptedReply): void {
-				if (scripted.kind === 'held') {
-					void scripted.release.then((released) => {
-						deliver(correlationId, call, released);
-					});
-					return;
-				}
-				if (scripted.kind === 'close') {
-					open = false;
-					replies.push({ kind: 'closed', code: 4104 });
-					return;
-				}
-				replies.push({
-					kind: 'text',
-					text: JSON.stringify({
-						kind: 'centralCallReply',
-						correlationId,
-						result:
-							scripted.kind === 'answer'
-								? {
-										kind: 'answered',
-										reply: { call, envelope: { target: organizationId, body: scripted.body } },
-									}
-								: { kind: 'refused', reason: scripted.reason },
-					}),
-				});
-			}
-			return {
-				kind: 'open',
-				isOpen: () => open,
-				close: (): void => {
-					open = false;
-				},
-				socket: {
-					send: (text: string): void => {
-						const frame = sentFrameSchema.parse(JSON.parse(text));
-						const sent = { call: frame.request.call, body: frame.request.envelope.body };
-						calls.push(sent);
-						deliver(frame.correlationId, sent.call, answerCall(sent));
-					},
-					next: replies.next,
-				},
-			};
-		},
-	};
-	return {
-		ports,
-		calls,
-		views,
-		decisions: () =>
-			calls.filter((sent) => sent.call === 'decidePersonApproval').map((sent) => sent.body),
-	};
-}
-
-const providerApprovalView: WireApprovalRequestView = {
-	kind: 'providerApproval',
-	requestId: approvalId,
-	offer: {
-		title: 'Run the migration',
-		description: null,
-		subject: 'pnpm db:migrate',
-		options: [
-			{ id: 1, label: 'Allow once', effect: 'allow', lasts: { kind: 'thisRequest' } },
-			{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
-		],
-	},
-	state: { kind: 'waiting', status: 'pending' },
-	window: approvalWindow,
-};
-
-function unprovenCallView(
-	requestId: string,
-	state: Extract<WireApprovalRequestView, { readonly kind: 'unprovenCall' }>['state'],
-): WireApprovalRequestView {
-	return {
-		kind: 'unprovenCall',
-		requestId,
-		offer: {
-			operation: {
-				kind: 'startSession',
-				agentProgram: 'claude',
-				workingFolder: '/work/app',
-				mode: 'review',
-				workFolders: ['/work/app'],
-			},
-		},
-		state,
-		window: approvalWindow,
-	};
-}
-
-const waitingCall = unprovenCallView(callId, { kind: 'waiting' });
-const timedOutCall = unprovenCallView(endedCallId, {
-	kind: 'ended',
-	ending: { kind: 'timedOut' },
-	endedAt: approvalWindow.deadline,
-	delivery: { kind: 'owed' },
-});
-
-let host: HTMLDivElement | null = null;
-let root: Root | null = null;
-
-beforeEach(() => {
-	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-	host = document.createElement('div');
-	document.body.append(host);
-	root = createRoot(host);
-});
-
-afterEach(async () => {
-	if (root !== null) {
-		await React.act(async () => {
-			root?.unmount();
-		});
-		root = null;
-	}
-	host?.remove();
-	host = null;
-	vi.unstubAllGlobals();
-});
-
-async function renderLiveApprovals(props: {
-	readonly ports: PersonLinkCallPorts;
-	readonly canApproveMachines?: boolean;
-	readonly waitingCounts?: number[];
-}): Promise<void> {
-	const waitingCounts = props.waitingCounts;
-	await React.act(async () => {
-		root?.render(
-			React.createElement(LiveApprovalsView, {
-				organizationId,
-				organizationName: 'Research',
-				personLink: props.ports,
-				canApproveMachines: props.canApproveMachines ?? true,
-				pendingLogins: [{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' }],
-				now: fixedNow,
-				...(waitingCounts === undefined
-					? {}
-					: {
-							onWaitingCountChange: (count: number): void => {
-								waitingCounts.push(count);
-							},
-						}),
-			}),
-		);
-	});
-}
-
-function card(requestId: string): HTMLElement | null {
-	return document.querySelector<HTMLElement>(`[data-sb-approval-card="${requestId}"]`);
-}
-
-function cardButton(requestId: string, label: string): HTMLButtonElement | undefined {
-	return Array.from(card(requestId)?.querySelectorAll<HTMLButtonElement>('button') ?? []).find(
-		(button) => button.textContent?.trim() === label,
-	);
-}
-
-function statusWords(): string {
-	return document.querySelector('[data-sb-live-approvals-status]')?.textContent?.trim() ?? '';
-}
-
-async function click(button: HTMLButtonElement | undefined): Promise<void> {
-	expect(button).toBeDefined();
-	await React.act(async () => {
-		button?.click();
-	});
-}
+useLiveApprovalsRoot();
 
 it("renders central's approvals above the machine logins, without Abort, and counts the waiting ones", async () => {
 	// Arrange
@@ -485,9 +218,7 @@ it('says approvals are unavailable when central does not answer, and Refresh loa
 	expect(card(callId)).toBeNull();
 
 	// Act
-	const refresh = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
-		(button) => button.textContent?.trim() === 'Refresh',
-	);
+	const refresh = pageButton('Refresh');
 	await vi.waitFor(() => {
 		expect(refresh?.disabled).toBe(false);
 	});

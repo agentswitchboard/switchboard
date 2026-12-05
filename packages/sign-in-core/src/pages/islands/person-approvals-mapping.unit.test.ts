@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
 	mapM2DecideAnswerToWireAnswer,
 	mapWireRequestViewToApprovalRecord,
+	settleApprovalRecord,
+	settlementOfDecision,
 } from '#sign-in-core/pages/islands/person-approvals-calls';
 import {
 	wireApprovalRequestViewSchema,
@@ -150,28 +152,46 @@ describe('mapWireRequestViewToApprovalRecord', () => {
 		expect(record).toMatchObject({ status, chosenOptionId: answer, expiresLabel: 'Ended' });
 	});
 
-	it.each<{ readonly ending: unknown; readonly status: string }>([
-		{ ending: { kind: 'decided', by: { kind: 'session', session: sessionId } }, status: 'decided' },
-		{ ending: { kind: 'cancelled', reason: { kind: 'requesterGone' } }, status: 'cancelled' },
-		{ ending: { kind: 'timedOut' }, status: 'timedOut' },
-	])('maps another destination’s standing to $status', ({ ending, status }) => {
-		// Arrange
-		const ended = parseView({
-			...providerQuestionView,
-			state: {
+	it.each<{ readonly ending: unknown; readonly status: string; readonly withheld: boolean }>([
+		{
+			ending: { kind: 'decided', by: { kind: 'session', session: sessionId } },
+			status: 'decided',
+			withheld: true,
+		},
+		{
+			ending: { kind: 'cancelled', reason: { kind: 'requesterGone' } },
+			status: 'cancelled',
+			withheld: false,
+		},
+		{ ending: { kind: 'timedOut' }, status: 'timedOut', withheld: false },
+	])(
+		'maps another destination’s standing to $status, withholding the answer: $withheld',
+		({ ending, status, withheld }) => {
+			// Arrange
+			const standing = {
 				kind: 'ended',
 				ending: { kind: 'standing', ending },
 				endedAt: '2026-11-23T12:15:00Z',
 				delivery: { kind: 'closedWithoutReceipt' },
-			},
-		});
+			};
 
-		// Act
-		const record = mapWireRequestViewToApprovalRecord(ended, nowMs);
+			// Act
+			const question = mapWireRequestViewToApprovalRecord(
+				parseView({ ...providerQuestionView, state: standing }),
+				nowMs,
+			);
+			const approval = mapWireRequestViewToApprovalRecord(
+				parseView({ ...providerApprovalView, state: standing }),
+				nowMs,
+			);
 
-		// Assert
-		expect(record).toMatchObject({ kind: 'providerQuestion', status, expiresLabel: 'Ended' });
-	});
+			// Assert: a decision made elsewhere names no option and claims no answer.
+			expect(question).toMatchObject({ kind: 'providerQuestion', status, expiresLabel: 'Ended' });
+			expect('answerWithheld' in question && question.answerWithheld === true).toBe(withheld);
+			expect(approval).toMatchObject({ kind: 'providerApproval', status, expiresLabel: 'Ended' });
+			expect(approval).not.toHaveProperty('chosenOptionId');
+		},
+	);
 
 	it('maps all five question fields, dropping null descriptions and naming an unlabelled field', () => {
 		// Act
@@ -379,5 +399,111 @@ describe('mapM2DecideAnswerToWireAnswer', () => {
 				providerApprovalView,
 			),
 		).toBeNull();
+	});
+});
+
+describe('settlementOfDecision and settleApprovalRecord', () => {
+	const approval = mapWireRequestViewToApprovalRecord(providerApprovalView, nowMs);
+	const question = mapWireRequestViewToApprovalRecord(providerQuestionView, nowMs);
+	const call = mapWireRequestViewToApprovalRecord(unprovenCallView(requestIds[2]), nowMs);
+	const by = { kind: 'person', personId } as const;
+
+	it('settles only on an answer central gave about the request itself', () => {
+		// Act and Assert
+		expect(
+			settlementOfDecision({
+				kind: 'savedDecision',
+				decision: { by, answer: { kind: 'approval', optionId: 1 } },
+			}),
+		).toStrictEqual({ kind: 'saved', answer: { kind: 'approval', optionId: 1 } });
+		expect(
+			settlementOfDecision({ kind: 'alreadyDecided', by, at: '2026-11-23T12:15:00Z' }),
+		).toStrictEqual({ kind: 'decided-elsewhere' });
+		expect(settlementOfDecision({ kind: 'tooLate' })).toStrictEqual({ kind: 'ended' });
+		expect(settlementOfDecision({ kind: 'notVisible' })).toStrictEqual({ kind: 'gone' });
+		for (const open of [
+			{ kind: 'operationConflict' },
+			{ kind: 'unavailable' },
+			{ kind: 'not-permitted' },
+			{ kind: 'invalid', reason: { kind: 'invalidAnswer', reason: { kind: 'wrongKind' } } },
+		] as const)
+			expect(settlementOfDecision(open), open.kind).toBeNull();
+	});
+
+	it("records this person's saved answer as they gave it", () => {
+		// Act and Assert
+		expect(
+			settleApprovalRecord(approval, {
+				kind: 'saved',
+				answer: { kind: 'approval', optionId: 3 },
+			}),
+		).toMatchObject({ status: 'aborted', chosenOptionId: 3, expiresLabel: 'Ended' });
+		expect(
+			settleApprovalRecord(approval, {
+				kind: 'saved',
+				answer: { kind: 'approval', optionId: 1 },
+			}),
+		).toMatchObject({ status: 'decided', chosenOptionId: 1 });
+		const answered = settleApprovalRecord(question, {
+			kind: 'saved',
+			answer: { kind: 'question', answer: { kind: 'answered', fields: [] } },
+		});
+		expect(answered).toMatchObject({ status: 'decided' });
+		expect(answered).not.toHaveProperty('answerWithheld');
+		expect(
+			settleApprovalRecord(question, {
+				kind: 'saved',
+				answer: { kind: 'question', answer: { kind: 'declined' } },
+			}),
+		).toMatchObject({ status: 'declined' });
+		expect(
+			settleApprovalRecord(call, {
+				kind: 'saved',
+				answer: { kind: 'unprovenCall', decision: 'decline' },
+			}),
+		).toMatchObject({ status: 'declined', decision: 'decline' });
+	});
+
+	it('records a decision made elsewhere as decided, naming no option and claiming no answer', () => {
+		// Act
+		const settled = [approval, question, call].map((record) =>
+			settleApprovalRecord(record, { kind: 'decided-elsewhere' }),
+		);
+
+		// Assert
+		for (const record of settled) {
+			expect(record).toMatchObject({ status: 'decided', expiresLabel: 'Ended' });
+			expect(record).not.toHaveProperty('chosenOptionId');
+			expect(record).not.toHaveProperty('decision');
+		}
+		expect(settled[1]).toMatchObject({ kind: 'providerQuestion', answerWithheld: true });
+	});
+
+	it('marks a request that ended first as expired, and leaves one central already ended as it is', () => {
+		// Arrange
+		const timedOut = mapWireRequestViewToApprovalRecord(
+			parseView({
+				...unprovenCallView(requestIds[2]),
+				state: {
+					kind: 'ended',
+					ending: { kind: 'timedOut' },
+					endedAt: '2026-11-23T13:00:00Z',
+					delivery: { kind: 'owed' },
+				},
+			}),
+			nowMs,
+		);
+
+		// Act and Assert
+		expect(settleApprovalRecord(call, { kind: 'ended' })).toMatchObject({
+			status: 'expired',
+			expiresLabel: 'Ended',
+		});
+		expect(
+			settleApprovalRecord(timedOut, {
+				kind: 'saved',
+				answer: { kind: 'unprovenCall', decision: 'allow' },
+			}),
+		).toStrictEqual(timedOut);
 	});
 });

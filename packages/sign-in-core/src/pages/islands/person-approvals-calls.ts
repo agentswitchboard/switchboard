@@ -134,6 +134,113 @@ export async function submitPersonApprovalDecision(props: {
 	return decided.kind === 'answered' ? decided.answer : failureOf(decided);
 }
 
+/**
+ * What the page knows about a request from central's answer to its own decision, ahead of
+ * central's next read of it. It only ever moves a waiting request on, so a read or a refresh that
+ * central answered before the decision cannot bring the request back to waiting.
+ */
+export type PersonApprovalSettlement =
+	/** Central saved this person's answer. */
+	| { readonly kind: 'saved'; readonly answer: WireApprovalAnswer }
+	/** An earlier decision won; central does not say what it was. */
+	| { readonly kind: 'decided-elsewhere' }
+	/** The request ended before the decision arrived. */
+	| { readonly kind: 'ended' }
+	/** The request is no longer visible to this person. */
+	| { readonly kind: 'gone' };
+
+/** The settlement central's answer to a decision establishes; null leaves the request open. */
+export function settlementOfDecision(
+	outcome: PersonApprovalDecisionOutcome,
+): PersonApprovalSettlement | null {
+	switch (outcome.kind) {
+		case 'savedDecision':
+			return { kind: 'saved', answer: outcome.decision.answer };
+		case 'alreadyDecided':
+			return { kind: 'decided-elsewhere' };
+		case 'tooLate':
+			return { kind: 'ended' };
+		case 'notVisible':
+			return { kind: 'gone' };
+		case 'invalid':
+		case 'operationConflict':
+		case 'not-permitted':
+		case 'unavailable':
+			return null;
+		default:
+			return outcome satisfies never;
+	}
+}
+
+const settledExpiresLabel = 'Ended';
+
+function statusOfEffect(effect: 'allow' | 'decline' | 'abort' | undefined): ApprovalRequestStatus {
+	return effect === 'decline' ? 'declined' : effect === 'abort' ? 'aborted' : 'decided';
+}
+
+/** Decided by someone else, with the answer withheld from this reader. */
+function decidedElsewhereRecord(record: ApprovalRequestRecord): ApprovalRequestRecord {
+	return record.kind === 'providerQuestion'
+		? { ...record, status: 'decided', answerWithheld: true, expiresLabel: settledExpiresLabel }
+		: { ...record, status: 'decided', expiresLabel: settledExpiresLabel };
+}
+
+function savedRecord(
+	record: ApprovalRequestRecord,
+	answer: WireApprovalAnswer,
+): ApprovalRequestRecord {
+	switch (record.kind) {
+		case 'providerApproval': {
+			if (answer.kind !== 'approval') return decidedElsewhereRecord(record);
+			const effect = record.offer.options.find((option) => option.id === answer.optionId)?.effect;
+			return {
+				...record,
+				chosenOptionId: answer.optionId,
+				status: statusOfEffect(effect),
+				expiresLabel: settledExpiresLabel,
+			};
+		}
+		case 'providerQuestion':
+			if (answer.kind !== 'question') return decidedElsewhereRecord(record);
+			return {
+				...record,
+				status: answer.answer.kind === 'declined' ? 'declined' : 'decided',
+				expiresLabel: settledExpiresLabel,
+			};
+		case 'unprovenCall':
+			if (answer.kind !== 'unprovenCall') return decidedElsewhereRecord(record);
+			return {
+				...record,
+				decision: answer.decision,
+				status: answer.decision === 'allow' ? 'decided' : 'declined',
+				expiresLabel: settledExpiresLabel,
+			};
+		default:
+			return record satisfies never;
+	}
+}
+
+/**
+ * The inbox record once a settlement applies. Central's own ended view is the authority, so only
+ * a record central still shows as waiting changes. A `gone` request is dropped by the caller.
+ */
+export function settleApprovalRecord(
+	record: ApprovalRequestRecord,
+	settlement: Exclude<PersonApprovalSettlement, { readonly kind: 'gone' }>,
+): ApprovalRequestRecord {
+	if (record.status !== 'waiting') return record;
+	switch (settlement.kind) {
+		case 'saved':
+			return savedRecord(record, settlement.answer);
+		case 'decided-elsewhere':
+			return decidedElsewhereRecord(record);
+		case 'ended':
+			return { ...record, status: 'expired', expiresLabel: settledExpiresLabel };
+		default:
+			return settlement satisfies never;
+	}
+}
+
 function nonEmpty(text: string | null): string | undefined {
 	return text === null || text.trim().length === 0 ? undefined : text;
 }
@@ -228,8 +335,7 @@ export function mapWireRequestViewToApprovalRecord(
 				if (ending.kind === 'standing') status = standingStatus(ending.ending);
 				else {
 					chosenOptionId = ending.decision.answer;
-					const effect = options.find((option) => option.id === chosenOptionId)?.effect;
-					status = effect === 'decline' ? 'declined' : effect === 'abort' ? 'aborted' : 'decided';
+					status = statusOfEffect(options.find((option) => option.id === chosenOptionId)?.effect);
 				}
 			}
 			const description = nonEmpty(view.offer.description);
@@ -250,8 +356,11 @@ export function mapWireRequestViewToApprovalRecord(
 		}
 		case 'providerQuestion': {
 			let status: ApprovalRequestStatus = 'waiting';
+			// Another destination's decision is shown only as decided: central withholds its answer.
+			let answerWithheld = false;
 			if (view.state.kind === 'ended') {
 				const ending = view.state.ending;
+				answerWithheld = ending.kind === 'standing' && ending.ending.kind === 'decided';
 				status =
 					ending.kind === 'standing'
 						? standingStatus(ending.ending)
@@ -264,6 +373,7 @@ export function mapWireRequestViewToApprovalRecord(
 				requestId: view.requestId,
 				expiresLabel,
 				status,
+				...(answerWithheld ? { answerWithheld: true } : {}),
 				offer: {
 					prompt: nonEmpty(view.offer.prompt) ?? 'Question',
 					fields: view.offer.fields.map(mapQuestionField),

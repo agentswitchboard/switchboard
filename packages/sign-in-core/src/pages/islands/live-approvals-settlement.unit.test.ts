@@ -1,0 +1,164 @@
+// @vitest-environment jsdom
+import * as React from 'react';
+import { expect, it, vi } from 'vitest';
+
+import {
+	approvalId,
+	callId,
+	card,
+	cardButton,
+	cardStatus,
+	click,
+	pageButton,
+	personId,
+	providerApprovalView,
+	readReply,
+	renderLiveApprovals,
+	standInCentral,
+	statusWords,
+	unprovenCallView,
+	useLiveApprovalsRoot,
+	waitingCall,
+	type ScriptedReply,
+} from '#sign-in-core/pages/islands/live-approvals-test-harness';
+import { unreadAfterDecisionNotice } from '#sign-in-core/pages/islands/live-approvals-view';
+import type { ApprovalDecideReply } from '#sign-in-core/person-link/person-link-calls';
+
+useLiveApprovalsRoot();
+
+const centralFault: ScriptedReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+const savedAllow: ApprovalDecideReply = {
+	kind: 'savedDecision',
+	decision: {
+		by: { kind: 'person', personId },
+		answer: { kind: 'unprovenCall', decision: 'allow' },
+	},
+};
+
+it.each<{
+	readonly outcome: ApprovalDecideReply;
+	/** The card's status afterwards, or null when the card is gone. */
+	readonly status: string | null;
+	readonly label: string | null;
+}>([
+	{ outcome: savedAllow, status: 'decided', label: 'Allowed' },
+	{
+		outcome: {
+			kind: 'alreadyDecided',
+			by: { kind: 'person', personId },
+			at: '2026-11-23T12:01:00Z',
+		},
+		status: 'decided',
+		label: 'Decided',
+	},
+	{ outcome: { kind: 'tooLate' }, status: 'expired', label: 'Expired' },
+	{ outcome: { kind: 'notVisible' }, status: null, label: null },
+])(
+	'after $outcome.kind, a failed follow-up read leaves the card settled and says so',
+	async ({ outcome, status, label }) => {
+		// Arrange: every read after the decision fails, so only the decision's answer is known.
+		let decided = false;
+		const central = standInCentral({
+			views: [waitingCall],
+			read: () => (decided ? centralFault : undefined),
+			decide: () => {
+				decided = true;
+				return { kind: 'answer', body: outcome };
+			},
+		});
+		const waitingCounts: number[] = [];
+		await renderLiveApprovals({ ports: central.ports, waitingCounts });
+		await vi.waitFor(() => {
+			expect(cardButton(callId, 'Allow')?.disabled).toBe(false);
+		});
+
+		// Act
+		await click(cardButton(callId, 'Allow'));
+
+		// Assert
+		await vi.waitFor(() => {
+			expect(statusWords()).toBe(unreadAfterDecisionNotice(outcome));
+		});
+		expect(central.calls.at(-1)).toStrictEqual({
+			call: 'readPersonApproval',
+			body: { requestId: callId },
+		});
+		expect(cardStatus(callId) ?? null).toBe(status);
+		if (label !== null) {
+			expect(card(callId)?.textContent).toContain(label);
+			expect(cardButton(callId, 'Allow')?.disabled).toBe(true);
+			expect(cardButton(callId, 'Decline')?.disabled).toBe(true);
+		}
+		expect(waitingCounts.at(-1)).toBe(0);
+		expect(central.decisions()).toHaveLength(1);
+	},
+);
+
+it('an older Refresh that lands after a decision cannot bring the request back to waiting', async () => {
+	// Arrange: the Refresh reads the call while it is still waiting and that reply is held; the
+	// decision is sent behind it; the read after the decision fails.
+	const heldRead = Promise.withResolvers<ScriptedReply>();
+	let callReads = 0;
+	const central = standInCentral({
+		views: [waitingCall, providerApprovalView],
+		read: (requestId) => {
+			if (requestId !== callId) return undefined;
+			callReads += 1;
+			if (callReads === 1) return undefined;
+			if (callReads === 2) {
+				const waitingSnapshot = readReply(central.views, callId);
+				return { kind: 'held', release: heldRead.promise.then(() => waitingSnapshot) };
+			}
+			return centralFault;
+		},
+		decide: () => {
+			central.views.set(
+				callId,
+				unprovenCallView(callId, {
+					kind: 'ended',
+					ending: { kind: 'giver', decision: 'allow', personId },
+					endedAt: '2026-11-23T12:01:00Z',
+					delivery: { kind: 'owed' },
+				}),
+			);
+			return { kind: 'answer', body: savedAllow };
+		},
+	});
+	const waitingCounts: number[] = [];
+	await renderLiveApprovals({ ports: central.ports, waitingCounts });
+	await vi.waitFor(() => {
+		expect(pageButton('Refresh')?.disabled).toBe(false);
+		expect(cardButton(callId, 'Allow')?.disabled).toBe(false);
+	});
+
+	// Act: Refresh, decide while its read of the call is held, then let the stale read through.
+	await click(pageButton('Refresh'));
+	await vi.waitFor(() => {
+		expect(callReads).toBe(2);
+	});
+	await click(cardButton(callId, 'Allow'));
+	await React.act(async () => {
+		heldRead.resolve({ kind: 'close' });
+		await heldRead.promise;
+	});
+
+	// Assert: the waiting snapshot was read before the decision and applied after it.
+	await vi.waitFor(() => {
+		expect(statusWords()).toBe(unreadAfterDecisionNotice(savedAllow));
+		expect(pageButton('Refresh')?.disabled).toBe(false);
+	});
+	expect(central.calls.map((sent) => sent.call)).toStrictEqual([
+		'listPersonApprovals',
+		'readPersonApproval',
+		'readPersonApproval',
+		'listPersonApprovals',
+		'readPersonApproval',
+		'decidePersonApproval',
+		'readPersonApproval',
+		'readPersonApproval',
+	]);
+	expect(cardStatus(callId)).toBe('decided');
+	expect(cardButton(callId, 'Allow')?.disabled).toBe(true);
+	expect(cardStatus(approvalId)).toBe('waiting');
+	expect(waitingCounts.at(-1)).toBe(1);
+});

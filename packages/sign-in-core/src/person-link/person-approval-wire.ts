@@ -14,6 +14,15 @@ const centralTime = z.iso.datetime({ offset: true });
 const offeredOptionId = z.number().int().min(1).max(16);
 /** `QuestionFieldId`: an ordinal from 1 to 32. */
 const questionFieldId = z.number().int().min(1).max(32);
+/**
+ * `QuestionNumber`: an optional `-`, an integer part without leading zeros, an optional fraction,
+ * at most 40 characters, and never `-0`. No exponent, sign `+`, bare point or `NaN`.
+ */
+const questionNumberSchema = z
+	.string()
+	.max(40)
+	.regex(/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/u)
+	.refine((spelling) => spelling !== '-0', { message: 'QuestionNumber is never -0' });
 
 export const wireRequestKindSchema = z.enum([
 	'providerApproval',
@@ -132,7 +141,7 @@ export const wireQuestionAnswerValueSchema = z.discriminatedUnion('kind', [
 	}),
 	z.strictObject({ kind: z.literal('text'), value: z.string() }),
 	/** `QuestionNumber`: the exact decimal spelling, carried as a string. */
-	z.strictObject({ kind: z.literal('number'), value: z.string().min(1).max(40) }),
+	z.strictObject({ kind: z.literal('number'), value: questionNumberSchema }),
 	z.strictObject({ kind: z.literal('boolean'), value: z.boolean() }),
 ]);
 export type WireQuestionAnswerValue = z.infer<typeof wireQuestionAnswerValueSchema>;

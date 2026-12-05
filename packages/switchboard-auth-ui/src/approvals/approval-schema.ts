@@ -247,6 +247,11 @@ const approvalRequestKindSchema = z.discriminatedUnion('kind', [
 	}),
 	approvalRequestBaseSchema.extend({
 		kind: z.literal('providerQuestion'),
+		/**
+		 * Present when the question was decided by someone else and the answer is not shown to this
+		 * reader: the card says it was decided, never that it was answered.
+		 */
+		answerWithheld: z.literal(true).optional(),
 		offer: questionOfferSchema,
 	}),
 	approvalRequestBaseSchema.extend({

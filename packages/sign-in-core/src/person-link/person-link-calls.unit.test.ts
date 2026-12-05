@@ -492,3 +492,68 @@ it('encodes a one-tap decision exactly and refuses an option outside 1 to 16', (
 		}),
 	).toThrow();
 });
+
+it.each(['NaN', '1e3', '-0', '01', '1.', '.5', '1'.repeat(41)])(
+	'refuses invalid QuestionNumber spelling %s on both encode and decode',
+	(badNumber) => {
+		const answer = {
+			kind: 'question' as const,
+			answer: {
+				kind: 'answered' as const,
+				fields: [{ fieldId: 1, value: { kind: 'number' as const, value: badNumber } }],
+			},
+		};
+		expect(() =>
+			encodePersonLinkCall({
+				call: 'decidePersonApproval',
+				correlationId,
+				organizationId,
+				body: { requestId, operationId, answer },
+			}),
+		).toThrow();
+		expect(
+			decodeApprovalAnswer('decidePersonApproval', {
+				kind: 'savedDecision',
+				decision: { by: { kind: 'person', personId }, answer },
+			}),
+		).toStrictEqual({
+			kind: 'protocol-violation',
+			detail: 'answer shape',
+		});
+	},
+);
+
+it.each(['0', '-42.5', '100', '0.007'])(
+	'accepts valid QuestionNumber decimal spelling %s on both encode and decode',
+	(validNumber) => {
+		const answer = {
+			kind: 'question' as const,
+			answer: {
+				kind: 'answered' as const,
+				fields: [{ fieldId: 1, value: { kind: 'number' as const, value: validNumber } }],
+			},
+		};
+		const encoded = encodePersonLinkCall({
+			call: 'decidePersonApproval',
+			correlationId,
+			organizationId,
+			body: { requestId, operationId, answer },
+		});
+		expect(JSON.parse(encoded)).toMatchObject({
+			kind: 'callCentral',
+			request: { call: 'decidePersonApproval' },
+		});
+		expect(
+			decodeApprovalAnswer('decidePersonApproval', {
+				kind: 'savedDecision',
+				decision: { by: { kind: 'person', personId }, answer },
+			}),
+		).toStrictEqual({
+			kind: 'answered',
+			answer: {
+				kind: 'savedDecision',
+				decision: { by: { kind: 'person', personId }, answer },
+			},
+		});
+	},
+);

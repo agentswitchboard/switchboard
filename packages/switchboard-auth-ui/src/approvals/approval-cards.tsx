@@ -63,12 +63,30 @@ function formatApprovalStatusVariant(
 	}
 }
 
-function formatProviderApprovalStatusLabel(status: ApprovalRequestStatus): string {
+/** How a decided approval reads: by the chosen option's effect, or only "Decided" when unknown. */
+function formatDecidedApprovalLabel(request: ProviderApprovalRecord): string {
+	const chosen = request.offer.options.find((option) => option.id === request.chosenOptionId);
+	// Someone else decided and the reader is not told which option.
+	if (chosen === undefined) return 'Decided';
+	switch (chosen.effect) {
+		case 'allow':
+			return 'Allowed';
+		case 'decline':
+			return 'Declined';
+		case 'abort':
+			return 'Aborted';
+		default:
+			return assertNever(chosen.effect);
+	}
+}
+
+function formatProviderApprovalStatusLabel(request: ProviderApprovalRecord): string {
+	const status = request.status;
 	switch (status) {
 		case 'waiting':
 			return 'Tool Approval';
 		case 'decided':
-			return 'Allowed';
+			return formatDecidedApprovalLabel(request);
 		case 'denied':
 			return 'Denied';
 		case 'declined':
@@ -98,7 +116,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 	const isTerminal = isTerminalApprovalStatus(request.status);
 	const isLocked = isTerminal || props.busy === true;
 	const statusVariant = formatApprovalStatusVariant(request.status);
-	const statusText = formatProviderApprovalStatusLabel(request.status);
+	const statusText = formatProviderApprovalStatusLabel(request);
 
 	const allowOptions = request.offer.options.filter((option) => option.effect === 'allow');
 	const primaryAllow =

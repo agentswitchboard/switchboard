@@ -274,10 +274,15 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 				expect(trackers.pageErrors).toEqual([]);
 				expect(trackers.consoleErrors).toEqual([]);
 
-				// Assert 3: a page that dials nothing names only itself.
+				// Assert 3: pages that dial nothing name only themselves.
 				const security = await proof.page.goto(`${harness.issuer}/me`);
 				expect(security?.status()).toBe(200);
 				expect(connectSource(security?.headers()['content-security-policy'])).toBe(
+					"connect-src 'self'",
+				);
+				const people = await proof.page.goto(`${harness.issuer}/people`);
+				expect(people?.status()).toBe(200);
+				expect(connectSource(people?.headers()['content-security-policy'])).toBe(
 					"connect-src 'self'",
 				);
 			},

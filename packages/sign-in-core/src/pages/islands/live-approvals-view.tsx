@@ -19,8 +19,11 @@ import {
 	mapM2DecideAnswerToWireAnswer,
 	mapWireRequestViewToApprovalRecord,
 	readPersonApprovalView,
+	settleApprovalRecord,
+	settlementOfDecision,
 	submitPersonApprovalDecision,
 	type PersonApprovalDecisionOutcome,
+	type PersonApprovalSettlement,
 } from '#sign-in-core/pages/islands/person-approvals-calls';
 import type { WireApprovalRequestView } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
@@ -52,6 +55,13 @@ interface RetainedDecision {
 
 const notPermittedWords = 'You do not have permission to decide approvals in this organization.';
 const unavailableWords = 'Approvals are unavailable right now. Refresh to try again.';
+const unreadAfterDecisionWords =
+	'Its latest state could not be read from central. Refresh to try again.';
+
+/** What the person is told when central answered a decision but the request could not be read. */
+export function unreadAfterDecisionNotice(outcome: PersonApprovalDecisionOutcome): string {
+	return `${decisionOutcomeWords(outcome) ?? 'Your decision was saved.'} ${unreadAfterDecisionWords}`;
+}
 
 /** What the person is told about central's answer to their decision, if anything. */
 export function decisionOutcomeWords(outcome: PersonApprovalDecisionOutcome): string | null {
@@ -94,6 +104,11 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 	const [refreshing, setRefreshing] = React.useState(true);
 	const [notice, setNotice] = React.useState<string | null>(null);
 	const [busyRequestIds, setBusyRequestIds] = React.useState<ReadonlySet<string>>(new Set());
+	// Each request central answered a decision for: it never shows as waiting again, whatever order
+	// later reads and refreshes arrive in.
+	const [settlements, setSettlements] = React.useState<
+		ReadonlyMap<string, PersonApprovalSettlement>
+	>(new Map());
 	const linkRef = React.useRef<OrganizationAdminLink | null>(null);
 	const loadGeneration = React.useRef(0);
 	const retainedDecisions = React.useRef(new Map<string, RetainedDecision>());
@@ -106,6 +121,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		setRefreshing(true);
 		setNotice(null);
 		setBusyRequestIds(new Set());
+		setSettlements(new Map());
 	}
 
 	/** Loads central's approvals on `link`; the caller marks the view as refreshing first. */
@@ -129,23 +145,43 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		};
 	}, [organizationId, personLink, reload]);
 
-	const views = central.kind === 'loaded' ? central.views : null;
-	const waitingCount =
-		views === null ? 0 : views.filter((view) => view.state.kind === 'waiting').length;
+	const views = React.useMemo(
+		() =>
+			central.kind === 'loaded'
+				? central.views.filter((view) => settlements.get(view.requestId)?.kind !== 'gone')
+				: null,
+		[central, settlements],
+	);
+
+	const records = React.useMemo(
+		() =>
+			views === null
+				? []
+				: views.map((view) => {
+						const record = mapWireRequestViewToApprovalRecord(view, now());
+						const settlement = settlements.get(view.requestId);
+						return settlement === undefined || settlement.kind === 'gone'
+							? record
+							: settleApprovalRecord(record, settlement);
+					}),
+		[views, settlements, now],
+	);
+	const waitingCount = records.filter((record) => record.status === 'waiting').length;
 	React.useEffect(() => {
 		onWaitingCountChange?.(waitingCount);
 	}, [waitingCount, onWaitingCountChange]);
 
-	const records = React.useMemo(
-		() =>
-			views === null ? [] : views.map((view) => mapWireRequestViewToApprovalRecord(view, now())),
-		[views, now],
-	);
-
-	async function rereadRequest(link: OrganizationAdminLink, requestId: string): Promise<void> {
+	/**
+	 * Reads one request's current view into the list: `unread` when central gave no view, and
+	 * `superseded` when the page moved to another link meanwhile.
+	 */
+	async function rereadRequest(
+		link: OrganizationAdminLink,
+		requestId: string,
+	): Promise<'read' | 'unread' | 'superseded'> {
 		const read = await readPersonApprovalView({ link, requestId });
-		if (linkRef.current !== link) return;
-		if (read.kind !== 'visible' && read.kind !== 'not-visible') return;
+		if (linkRef.current !== link) return 'superseded';
+		if (read.kind !== 'visible' && read.kind !== 'not-visible') return 'unread';
 		setCentral((current) => {
 			if (current.kind !== 'loaded') return current;
 			return {
@@ -156,6 +192,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 						: current.views.filter((view) => view.requestId !== requestId),
 			};
 		});
+		return 'read';
 	}
 
 	async function decide(request: M2DecideCallRequest): Promise<void> {
@@ -186,21 +223,13 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		setBusyRequestIds((current) => withoutRequest(current, request.requestId));
 		if (outcome.kind !== 'unavailable') retainedDecisions.current.delete(request.requestId);
 		setNotice(decisionOutcomeWords(outcome));
-		switch (outcome.kind) {
-			case 'savedDecision':
-			case 'alreadyDecided':
-			case 'tooLate':
-			case 'notVisible':
-				await rereadRequest(link, request.requestId);
-				return;
-			case 'invalid':
-			case 'operationConflict':
-			case 'not-permitted':
-			case 'unavailable':
-				return;
-			default:
-				return outcome satisfies never;
-		}
+		const settlement = settlementOfDecision(outcome);
+		if (settlement === null) return;
+		// Settle the request now, before central's fresh view arrives, so it cannot be decided again
+		// if that read fails or an older refresh lands after it.
+		setSettlements((current) => new Map(current).set(request.requestId, settlement));
+		if ((await rereadRequest(link, request.requestId)) === 'unread')
+			setNotice(unreadAfterDecisionNotice(outcome));
 	}
 
 	const showMachineLogins = props.canApproveMachines || props.pendingLogins.length > 0;

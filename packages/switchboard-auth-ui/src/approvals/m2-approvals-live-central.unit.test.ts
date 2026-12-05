@@ -193,6 +193,56 @@ describe('Number and multiple-choice question fields', () => {
 	});
 });
 
+describe('Decided requests whose answer the reader may not see', () => {
+	function renderOne(record: ApprovalRequestRecord): HTMLElement {
+		const { container } = render(
+			createElement(M2ApprovalsInboxView, {
+				organizationId: 'org-live',
+				organizationName: 'Live',
+				requests: [record],
+				nextOperationId: () => 'op-decided',
+				onDecide: () => undefined,
+			}),
+		);
+		return requireCard(container, record.requestId);
+	}
+
+	it('labels an approval by its chosen option, and only "Decided" when no option is known', () => {
+		// Arrange
+		const [approval] = buildUnattributedRequests();
+		if (approval?.kind !== 'providerApproval') throw new Error('Expected an approval fixture');
+
+		// Act
+		const withheld = renderOne({ ...approval, status: 'decided' });
+		const allowed = renderOne({
+			...approval,
+			requestId: 'live-apr-allowed',
+			status: 'decided',
+			chosenOptionId: 1,
+		});
+
+		// Assert
+		expect(within(withheld).getByText('Decided')).toBeTruthy();
+		expect(within(withheld).queryByText('Allowed')).toBeNull();
+		expect(within(allowed).getByText('Allowed')).toBeTruthy();
+	});
+
+	it('labels a question decided elsewhere "Decided", and only an answer it knows "Answered"', () => {
+		// Arrange
+		const [, question] = buildUnattributedRequests();
+		if (question?.kind !== 'providerQuestion') throw new Error('Expected a question fixture');
+
+		// Act
+		const withheld = renderOne({ ...question, status: 'decided', answerWithheld: true });
+		const answered = renderOne({ ...question, requestId: 'live-qst-answered', status: 'decided' });
+
+		// Assert
+		expect(within(withheld).getByText('Decided')).toBeTruthy();
+		expect(within(withheld).queryByText('Answered')).toBeNull();
+		expect(within(answered).getByText('Answered')).toBeTruthy();
+	});
+});
+
 describe('Live inbox controls', () => {
 	it('omits Abort when allowAbort is false and disables only the busy cards', () => {
 		// Act
