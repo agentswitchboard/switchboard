@@ -569,7 +569,8 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 								}
 							}}
 						>
-							Revoke machine
+							<ShieldOffIcon aria-hidden="true" />
+							<span>Revoke machine</span>
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>

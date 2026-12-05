@@ -135,6 +135,7 @@ describe('packages/switchboard-genui', () => {
 		const confirmButton = screen.getByRole('button', { name: 'Remove passkey' });
 		expect(confirmButton instanceof HTMLButtonElement).toBe(true);
 		expect(confirmButton instanceof HTMLButtonElement && confirmButton.disabled).toBe(false);
+		expect(confirmButton.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
 		fireEvent.click(confirmButton);
 		expect(onConfirm).toHaveBeenCalledWith(trustedPasskeys[0]);
 

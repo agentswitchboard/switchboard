@@ -37,6 +37,26 @@ export {
 } from './ui/card';
 export { Checkbox } from './ui/checkbox';
 export {
+	Drawer,
+	DrawerBackdrop,
+	DrawerBody,
+	DrawerClose,
+	DrawerContent,
+	drawerContentVariants,
+	DrawerDescription,
+	DrawerFooter,
+	DrawerHeader,
+	DrawerOverlay,
+	DrawerPortal,
+	DrawerTitle,
+	DrawerTrigger,
+	useResponsiveDrawerDirection,
+	type DrawerContentProps,
+	type DrawerDirection,
+	type DrawerProps,
+	type DrawerSize,
+} from './ui/drawer';
+export {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuGroup,
@@ -80,7 +100,9 @@ export {
 	toast,
 	ToastRegion,
 	useToast,
+	type ToastAction,
 	type ToastApi,
 	type ToastItem,
+	type ToastOptions,
 	type ToastTone,
 } from './ui/toast';

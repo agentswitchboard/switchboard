@@ -550,7 +550,8 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 									props.onRegenerateRecoveryCodes?.();
 								}}
 							>
-								Regenerate
+								<RotateCwIcon aria-hidden="true" />
+								<span>Regenerate</span>
 							</AlertDialogAction>
 						</AlertDialogFooter>
 					</AlertDialogContent>
