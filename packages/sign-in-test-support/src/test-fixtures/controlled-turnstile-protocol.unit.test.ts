@@ -47,13 +47,26 @@ it('snapshots and restores Turnstile token counter, tokens, spent set, request h
 	turnstile.restoreState(snapshot);
 	expect(turnstile.requests()).toHaveLength(1);
 
-	// Leaked post-snapshot token must now be unknown and refused (with normal 200 JSON error-codes, not 503).
+	// Issuing a fresh token after restore must NOT reuse or resurrect the prior-case token string.
+	const freshToken = turnstile.issueToken({
+		action: 'sign_in_social',
+		hostname: 'auth.example.invalid',
+		verdict: 'accepted',
+	});
+	expect(freshToken).not.toBe(leakedToken);
+
+	// Even AFTER freshToken is issued, the prior-case unspent token must remain unknown and refused (200 JSON, not 503).
 	const leakedVerify = await turnstile.fetch(makeSiteVerifyRequest(leakedToken));
 	expect(leakedVerify.status).toBe(200);
 	expect(await leakedVerify.json()).toEqual({
 		success: false,
 		'error-codes': ['invalid-input-response'],
 	});
+
+	// The freshly issued token must succeed.
+	const freshVerify = await turnstile.fetch(makeSiteVerifyRequest(freshToken));
+	expect(freshVerify.status).toBe(200);
+	expect(await freshVerify.json()).toMatchObject({ success: true });
 
 	// Baseline unspent token must be usable again after restore; baseline spent token remains spent.
 	const restoredUnspentVerify = await turnstile.fetch(makeSiteVerifyRequest(baselineUnspent));
@@ -63,14 +76,6 @@ it('snapshots and restores Turnstile token counter, tokens, spent set, request h
 		success: false,
 		'error-codes': ['timeout-or-duplicate'],
 	});
-
-	// Issuing a new token must rewind to the baseline sequence number (same token string as leakedToken).
-	const reissued = turnstile.issueToken({
-		action: 'sign_in_social',
-		hostname: 'auth.example.invalid',
-		verdict: 'accepted',
-	});
-	expect(reissued).toBe(leakedToken);
 
 	// Forged snapshot objects must be rejected.
 	expect(() => {

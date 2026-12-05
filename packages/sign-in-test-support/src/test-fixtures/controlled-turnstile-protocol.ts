@@ -66,11 +66,14 @@ export function createControlledTurnstileProtocol(): ControlledTurnstileProtocol
 	const verificationHolds = new Map<string, VerificationHold>();
 	const observedRequests: TurnstileVerificationRequest[] = [];
 	let issuedCount = 0;
+	// Strictly monotonic across restoreState() calls so reissuing after restore can never resurrect a stale token string.
+	let tokenGeneration = 0;
 	let responseMode: 'normal' | 'error' = 'normal';
 	return {
 		issueToken(props: IssuedTurnstileToken): string {
 			issuedCount += 1;
-			const token = `controlled-turnstile-token-${issuedCount}`;
+			tokenGeneration += 1;
+			const token = `controlled-turnstile-token-${tokenGeneration}-${issuedCount}`;
 			issuedTokens.set(token, props);
 			return token;
 		},

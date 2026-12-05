@@ -11,6 +11,7 @@ import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/contr
 import type { ControlledTurnstileStateSnapshot } from '#sign-in-test-support/test-fixtures/controlled-turnstile-protocol';
 import type { SocialProviderProtocolSnapshot } from '#sign-in-test-support/test-fixtures/external-social-provider-protocol';
 import type {
+	CreateOrganizationReadScenarioOptions,
 	OrganizationReadHarness,
 	OrganizationReadScenario,
 } from '#sign-in-test-support/test-fixtures/organization-read-scenario';
@@ -49,10 +50,16 @@ interface OrganizationReadSlot {
 export interface OrganizationReadLeaseOptions {
 	/** Test-only hook invoked during cold acquisition before booting a new scenario. */
 	readonly beforeAcquire?: () => Promise<void> | void;
+	/** Test-only hook invoked after a cold harness is allocated and registered, before setup runs. */
+	readonly afterHarnessCreated?: (harness: OrganizationReadHarness) => Promise<void> | void;
 	/** Test-only hook invoked before a warm restore runs so isolation tests can inject failures or stalls. */
 	readonly beforeWarmRestore?: () => Promise<void> | void;
 	/** Test-only hook invoked during release before deferred work settlement so isolation tests can inject stalls. */
 	readonly beforeRelease?: () => Promise<void> | void;
+	/** Test-only hook invoked when closing an owned harness so isolation tests can inject unexpected close errors. */
+	readonly beforeClose?: (harness: OrganizationReadHarness) => Promise<void> | void;
+	/** Test-only hook invoked right after `harness.close()` settles so isolation tests can observe disposal completion. */
+	readonly afterClose?: (harness: OrganizationReadHarness) => void;
 }
 
 export interface SharedOrganizationReadScenarioLease {
@@ -135,6 +142,10 @@ function deferredWorkRejected(
 	return harness.deferredWorkRejectedCount() !== baseline.capturedDeferredRejectedCount;
 }
 
+function normalizeError(error: unknown): Error {
+	return error instanceof Error ? error : new Error(String(error));
+}
+
 /**
  * Serial per-file lease for clean, reset-qualified People read scenarios.
  *
@@ -146,26 +157,72 @@ function deferredWorkRejected(
  *   browser-address & signed-session maps with a fresh per-case owner address bound to `ownerCookie`
  *   (preserving cookie-to-browser routing when additional actors sign in).
  * - Establishes generation-guarded slot ownership and Vitest `onTestFinished` cleanup synchronously
- *   before awaiting async acquisition, and detaches stalled acquisitions/releases non-blockingly so
- *   a hung callback, warm restore, or release can neither block nor clobber a replacement host.
+ *   before awaiting async acquisition, registers allocated harness handles immediately upon creation
+ *   so post-allocation stalls are closed right away on detach, tracks in-flight cold boots and
+ *   disposals for `close()`, detaches stalled acquisitions/releases non-blockingly, and retains
+ *   unexpected `close()` rejections so teardown never silently swallows them.
  * - Fault-injecting, gateway/DO-mutating, and clock-moving cases remain strictly cold.
  */
 export function buildSharedOrganizationReadScenarioLease(
-	createScenario: () => Promise<OrganizationReadScenario>,
+	createScenario: (
+		options?: CreateOrganizationReadScenarioOptions,
+	) => Promise<OrganizationReadScenario>,
 	options?: OrganizationReadLeaseOptions,
 ): SharedOrganizationReadScenarioLease {
 	let currentSlot: OrganizationReadSlot | null = null;
 	let nextGeneration = 0;
+	const pendingAcquisitions = new Set<Promise<void>>();
 	const pendingDisposals = new Set<Promise<void>>();
+	const unexpectedCloseErrors: Error[] = [];
+
+	async function closeOwnedHarness(harness: OrganizationReadHarness): Promise<void> {
+		let closeHookError: unknown = null;
+		try {
+			await options?.beforeClose?.(harness);
+		} catch (error) {
+			closeHookError = error;
+		}
+		await harness.close();
+		options?.afterClose?.(harness);
+		if (closeHookError !== null) throw closeHookError;
+	}
 
 	function trackDisposal(closeWork: Promise<void>): Promise<void> {
 		const tracked = closeWork
-			.catch(() => undefined)
-			.finally(() => {
+			.catch((error: unknown): void => {
+				unexpectedCloseErrors.push(normalizeError(error));
+			})
+			.finally((): void => {
 				pendingDisposals.delete(tracked);
 			});
 		pendingDisposals.add(tracked);
 		return tracked;
+	}
+
+	function trackAcquisition<Result>(work: Promise<Result>): Promise<Result> {
+		const tracked = work
+			.then(
+				(): void => undefined,
+				(): void => undefined,
+			)
+			.finally((): void => {
+				pendingAcquisitions.delete(tracked);
+			});
+		pendingAcquisitions.add(tracked);
+		return work;
+	}
+
+	function throwRecordedCloseErrors(): void {
+		if (unexpectedCloseErrors.length === 0) return;
+		const recorded = unexpectedCloseErrors.splice(0, unexpectedCloseErrors.length);
+		if (recorded.length === 1) {
+			const single = recorded[0];
+			if (single !== undefined) throw single;
+		}
+		throw new AggregateError(
+			recorded,
+			`Organization read lease teardown recorded ${String(recorded.length)} unexpected close errors`,
+		);
 	}
 
 	function detachSlot(entry: OrganizationReadSlot): Promise<void> {
@@ -176,14 +233,17 @@ export function buildSharedOrganizationReadScenarioLease(
 		entry.baseline = undefined;
 		if (entry.disposalPromise !== undefined) return entry.disposalPromise;
 		if (ownedHarness === undefined) return Promise.resolve();
-		entry.disposalPromise = trackDisposal(ownedHarness.close());
+		entry.disposalPromise = trackDisposal(closeOwnedHarness(ownedHarness));
 		return entry.disposalPromise;
 	}
 
 	function registerTestCleanup(entry: OrganizationReadSlot): void {
 		try {
 			onTestFinished(async (): Promise<void> => {
-				if (currentSlot === entry && entry.state !== 'idle') await detachSlot(entry);
+				if (currentSlot === entry && entry.state !== 'idle') {
+					await detachSlot(entry);
+					throwRecordedCloseErrors();
+				}
 			});
 		} catch {
 			// Outside a Vitest test context (e.g. standalone unit helper); re-acquire and close() still guard disposal.
@@ -195,10 +255,10 @@ export function buildSharedOrganizationReadScenarioLease(
 			throw new Error('Organization read lease: checkout was superseded during acquisition');
 	}
 
-	async function drainPendingDisposals(): Promise<void> {
-		if (pendingDisposals.size === 0) return;
-		await Promise.allSettled(pendingDisposals);
-		if (pendingDisposals.size > 0) await drainPendingDisposals();
+	async function drainPendingWork(): Promise<void> {
+		if (pendingAcquisitions.size === 0 && pendingDisposals.size === 0) return;
+		await Promise.allSettled([...pendingAcquisitions, ...pendingDisposals]);
+		if (pendingAcquisitions.size > 0 || pendingDisposals.size > 0) await drainPendingWork();
 	}
 
 	async function acquireWithSlot(): Promise<{
@@ -243,9 +303,26 @@ export function buildSharedOrganizationReadScenarioLease(
 			try {
 				await options?.beforeAcquire?.();
 				assertAcquiring(entry);
-				const created = await createScenario();
+				const created = await trackAcquisition(
+					createScenario({
+						onHarnessCreated(allocated): void {
+							if (currentSlot !== entry || entry.state !== 'acquiring') {
+								void trackDisposal(closeOwnedHarness(allocated));
+								throw new Error(
+									'Organization read lease: checkout was superseded during acquisition',
+								);
+							}
+							entry.harness = allocated;
+						},
+						async afterHarnessCreated(): Promise<void> {
+							const allocated = entry.harness;
+							if (allocated !== undefined) await options?.afterHarnessCreated?.(allocated);
+							assertAcquiring(entry);
+						},
+					}),
+				);
 				if (currentSlot !== entry || entry.state !== 'acquiring') {
-					await trackDisposal(created.harness.close());
+					await trackDisposal(closeOwnedHarness(created.harness));
 					throw new Error('Organization read lease: checkout was superseded during acquisition');
 				}
 				entry.harness = created.harness;
@@ -397,7 +474,8 @@ export function buildSharedOrganizationReadScenarioLease(
 
 	async function closeLease(): Promise<void> {
 		if (currentSlot !== null) void detachSlot(currentSlot);
-		await drainPendingDisposals();
+		await drainPendingWork();
+		throwRecordedCloseErrors();
 	}
 
 	return {

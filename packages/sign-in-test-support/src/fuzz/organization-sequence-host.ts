@@ -42,10 +42,16 @@ export interface SharedOrganizationSequenceHostOptions {
 	readonly setNativeTime: (milliseconds: number) => void;
 	/** Test-only hook invoked during acquisition before reusing or booting the backing host. */
 	readonly beforeAcquire?: () => Promise<void> | void;
+	/** Test-only hook invoked after SQLite/Miniflare is allocated and registered, before host creation returns. */
+	readonly afterResourceAllocated?: () => Promise<void> | void;
 	/** Test-only hook invoked before `reset()` on the backing host to prove immediate invalidation during shrinking. */
 	readonly beforeReset?: () => Promise<void> | void;
 	/** Test-only hook invoked before `clear()` on release to prove disposal or stall recovery. */
 	readonly beforeClear?: () => Promise<void> | void;
+	/** Test-only hook invoked when closing a host so isolation tests can inject unexpected close errors. */
+	readonly beforeClose?: () => Promise<void> | void;
+	/** Test-only hook invoked right after the backing host's close settles so isolation tests can observe disposal. */
+	readonly afterClose?: () => void;
 }
 
 export interface SharedOrganizationSequenceHost {
@@ -90,6 +96,8 @@ async function loadOrganizationSequenceWorkerBundle(repositoryRoot: string): Pro
 export async function createOrganizationSequenceHost(props: {
 	readonly leg: StorageTestLeg;
 	readonly setNativeTime: (milliseconds: number) => void;
+	readonly onResourceAllocated?: (closeResource: () => Promise<void>) => void;
+	readonly afterResourceAllocated?: () => Promise<void> | void;
 }): Promise<OrganizationSequenceHost> {
 	const repositoryRoot = fileURLToPath(new URL('../../../../', import.meta.url));
 	const root = await realpath(
@@ -101,17 +109,29 @@ export async function createOrganizationSequenceHost(props: {
 			migrationsFolder: path.join(repositoryRoot, 'packages/sign-in-core/drizzle'),
 			migrateBeforeServing: true,
 		});
-		const runtime = createOrganizationRuntime({
-			context: opened.context,
-			setNativeTime: props.setNativeTime,
-		});
-		return {
-			hostId: allocateHostId(props.leg),
-			...runtime,
-			close: async (): Promise<void> => {
+		let closePromise: Promise<void> | undefined;
+		const closeOnce = (): Promise<void> => {
+			closePromise ??= Promise.resolve().then(() => {
 				opened.close();
-			},
+			});
+			return closePromise;
 		};
+		try {
+			props.onResourceAllocated?.(closeOnce);
+			await props.afterResourceAllocated?.();
+			const runtime = createOrganizationRuntime({
+				context: opened.context,
+				setNativeTime: props.setNativeTime,
+			});
+			return {
+				hostId: allocateHostId(props.leg),
+				...runtime,
+				close: closeOnce,
+			};
+		} catch (error) {
+			await closeOnce();
+			throw error;
+		}
 	}
 	const persistencePath = await applyLocalSignInMigrations({
 		repositoryRoot,
@@ -181,8 +201,23 @@ export async function createOrganizationSequenceHost(props: {
 			},
 		],
 	});
-	await miniflare.ready;
-	const worker = await miniflare.getWorker('organization-sequences');
+	let disposePromise: Promise<void> | undefined;
+	const disposeOnce = (): Promise<void> => {
+		disposePromise ??= miniflare.ready
+			.catch((): void => undefined)
+			.then((): Promise<void> => miniflare.dispose());
+		return disposePromise;
+	};
+	let worker: Awaited<ReturnType<Miniflare['getWorker']>>;
+	try {
+		props.onResourceAllocated?.(disposeOnce);
+		await miniflare.ready;
+		await props.afterResourceAllocated?.();
+		worker = await miniflare.getWorker('organization-sequences');
+	} catch (error) {
+		await disposeOnce();
+		throw error;
+	}
 	async function send(
 		command:
 			| { readonly kind: 'reset' }
@@ -212,14 +247,19 @@ export async function createOrganizationSequenceHost(props: {
 		},
 		execute: async (operation: OrganizationOperation): Promise<OrganizationReceipt> =>
 			organizationReceiptSchema.parse(await send({ kind: 'execute', operation })),
-		close: (): Promise<void> => miniflare.dispose(),
+		close: disposeOnce,
 	};
+}
+
+function normalizeSequenceError(error: unknown): Error {
+	return error instanceof Error ? error : new Error(String(error));
 }
 
 interface SequenceSlot {
 	readonly generation: number;
 	state: 'acquiring' | 'checked-out' | 'releasing' | 'idle' | 'detached';
 	host: OrganizationSequenceHost | undefined;
+	abortClose: (() => Promise<void>) | undefined;
 	disposalPromise: Promise<void> | undefined;
 }
 
@@ -228,43 +268,93 @@ interface SequenceSlot {
  * `better-sqlite3` or `d1-workerd` storage host per leg across the campaign and witnesses,
  * resets DB + request/ID execution state and verifies an empty baseline + initial clock between
  * tests, establishes generation-guarded slot ownership and Vitest `onTestFinished` cleanup
- * synchronously before awaiting acquisition, detaches stalled acquisitions/releases non-blockingly
- * so late-settling operations cannot block or clobber a replacement host, and immediately
- * invalidates the backing host if `reset()` or `clear()` fails (preventing shrink replays on a
- * poisoned host).
+ * synchronously before awaiting acquisition, registers allocated resource teardown handles right
+ * at allocation so post-allocation stalls are closed immediately on detach, tracks in-flight cold
+ * boots and disposals for `close()`, detaches stalled acquisitions/releases non-blockingly, retains
+ * unexpected `close()` rejections instead of suppressing them, and immediately invalidates the
+ * backing host if `reset()` or `clear()` fails (preventing shrink replays on a poisoned host).
  */
 export function createSharedOrganizationSequenceHost(
 	props: SharedOrganizationSequenceHostOptions,
 ): SharedOrganizationSequenceHost {
 	let currentSlot: SequenceSlot | null = null;
 	let nextGeneration = 0;
+	const pendingAcquisitions = new Set<Promise<void>>();
 	const pendingDisposals = new Set<Promise<void>>();
+	const unexpectedCloseErrors: Error[] = [];
+
+	async function closeWithHook(closeResource: () => Promise<void>): Promise<void> {
+		let closeHookError: unknown = null;
+		try {
+			await props.beforeClose?.();
+		} catch (error) {
+			closeHookError = error;
+		}
+		await closeResource();
+		props.afterClose?.();
+		if (closeHookError !== null) throw closeHookError;
+	}
 
 	function trackDisposal(closeWork: Promise<void>): Promise<void> {
 		const tracked = closeWork
-			.catch(() => undefined)
-			.finally(() => {
+			.catch((error: unknown): void => {
+				unexpectedCloseErrors.push(normalizeSequenceError(error));
+			})
+			.finally((): void => {
 				pendingDisposals.delete(tracked);
 			});
 		pendingDisposals.add(tracked);
 		return tracked;
 	}
 
+	function trackAcquisition<Result>(work: Promise<Result>): Promise<Result> {
+		const tracked = work
+			.then(
+				(): void => undefined,
+				(): void => undefined,
+			)
+			.finally((): void => {
+				pendingAcquisitions.delete(tracked);
+			});
+		pendingAcquisitions.add(tracked);
+		return work;
+	}
+
+	function throwRecordedCloseErrors(): void {
+		if (unexpectedCloseErrors.length === 0) return;
+		const recorded = unexpectedCloseErrors.splice(0, unexpectedCloseErrors.length);
+		if (recorded.length === 1) {
+			const single = recorded[0];
+			if (single !== undefined) throw single;
+		}
+		throw new AggregateError(
+			recorded,
+			`S3 host lease for ${props.leg} recorded ${String(recorded.length)} unexpected close errors`,
+		);
+	}
+
 	function detachSlot(entry: SequenceSlot): Promise<void> {
 		if (currentSlot === entry) currentSlot = null;
 		entry.state = 'detached';
 		const ownedHost = entry.host;
+		const ownedAbortClose = entry.abortClose;
 		entry.host = undefined;
+		entry.abortClose = undefined;
 		if (entry.disposalPromise !== undefined) return entry.disposalPromise;
-		if (ownedHost === undefined) return Promise.resolve();
-		entry.disposalPromise = trackDisposal(ownedHost.close());
+		const closeFn =
+			ownedHost !== undefined ? (): Promise<void> => ownedHost.close() : ownedAbortClose;
+		if (closeFn === undefined) return Promise.resolve();
+		entry.disposalPromise = trackDisposal(closeWithHook(closeFn));
 		return entry.disposalPromise;
 	}
 
 	function registerTestCleanup(entry: SequenceSlot): void {
 		try {
 			onTestFinished(async (): Promise<void> => {
-				if (currentSlot === entry && entry.state !== 'idle') await detachSlot(entry);
+				if (currentSlot === entry && entry.state !== 'idle') {
+					await detachSlot(entry);
+					throwRecordedCloseErrors();
+				}
 			});
 		} catch {
 			// Outside a Vitest test context; re-acquire and close() still enforce disposal.
@@ -276,10 +366,10 @@ export function createSharedOrganizationSequenceHost(
 			throw new Error(`S3 host for ${props.leg}: checkout was superseded during acquisition`);
 	}
 
-	async function drainPendingDisposals(): Promise<void> {
-		if (pendingDisposals.size === 0) return;
-		await Promise.allSettled(pendingDisposals);
-		if (pendingDisposals.size > 0) await drainPendingDisposals();
+	async function drainPendingWork(): Promise<void> {
+		if (pendingAcquisitions.size === 0 && pendingDisposals.size === 0) return;
+		await Promise.allSettled([...pendingAcquisitions, ...pendingDisposals]);
+		if (pendingAcquisitions.size > 0 || pendingDisposals.size > 0) await drainPendingWork();
 	}
 
 	async function releaseSlot(
@@ -316,6 +406,7 @@ export function createSharedOrganizationSequenceHost(
 			if (previous.state === 'idle' && previous.host !== undefined) {
 				reusedHost = previous.host;
 				previous.host = undefined;
+				previous.abortClose = undefined;
 				previous.state = 'detached';
 				currentSlot = null;
 			} else {
@@ -329,6 +420,7 @@ export function createSharedOrganizationSequenceHost(
 			generation: nextGeneration,
 			state: 'acquiring',
 			host: reusedHost,
+			abortClose: undefined,
 			disposalPromise: undefined,
 		};
 		currentSlot = entry;
@@ -338,15 +430,31 @@ export function createSharedOrganizationSequenceHost(
 			await props.beforeAcquire?.();
 			assertAcquiring(entry);
 			if (entry.host === undefined) {
-				const created = await createOrganizationSequenceHost({
-					leg: props.leg,
-					setNativeTime: props.setNativeTime,
-				});
+				const created = await trackAcquisition(
+					createOrganizationSequenceHost({
+						leg: props.leg,
+						setNativeTime: props.setNativeTime,
+						onResourceAllocated(closeResource): void {
+							if (currentSlot !== entry || entry.state !== 'acquiring') {
+								void trackDisposal(closeWithHook(closeResource));
+								throw new Error(
+									`S3 host for ${props.leg}: checkout was superseded during acquisition`,
+								);
+							}
+							entry.abortClose = closeResource;
+						},
+						async afterResourceAllocated(): Promise<void> {
+							await props.afterResourceAllocated?.();
+							assertAcquiring(entry);
+						},
+					}),
+				);
 				if (currentSlot !== entry || entry.state !== 'acquiring') {
-					await trackDisposal(created.close());
+					await trackDisposal(closeWithHook(() => created.close()));
 					throw new Error(`S3 host for ${props.leg}: checkout was superseded during acquisition`);
 				}
 				entry.host = created;
+				entry.abortClose = created.close;
 			}
 		} catch (error) {
 			await detachSlot(entry);
@@ -424,7 +532,8 @@ export function createSharedOrganizationSequenceHost(
 
 	async function closeLease(): Promise<void> {
 		if (currentSlot !== null) void detachSlot(currentSlot);
-		await drainPendingDisposals();
+		await drainPendingWork();
+		throwRecordedCloseErrors();
 	}
 
 	return {

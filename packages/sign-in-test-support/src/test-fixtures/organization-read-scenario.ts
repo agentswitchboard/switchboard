@@ -48,10 +48,30 @@ export function runOrganizationReadCases<TCase>(
 	}, Promise.resolve());
 }
 
+export interface CreateOrganizationReadScenarioOptions {
+	/** Invoked immediately after the real harness (listener + host runtime) is created, before scenario setup. */
+	readonly onHarnessCreated?: (harness: OrganizationReadHarness) => void;
+	/** Test-only hook invoked after `onHarnessCreated` so isolation proofs can stall post-allocation setup. */
+	readonly afterHarnessCreated?: () => Promise<void> | void;
+}
+
 /** Real social sign-in, factor confirmation and native organization creation. */
-export async function createOrganizationReadScenario(): Promise<OrganizationReadScenario> {
-	const harness = await startLocalAuthHarness();
+export async function createOrganizationReadScenario(
+	options?: CreateOrganizationReadScenarioOptions,
+): Promise<OrganizationReadScenario> {
+	const rawHarness = await startLocalAuthHarness();
+	let closePromise: Promise<void> | undefined;
+	const closeOnce = (): Promise<void> => {
+		closePromise ??= rawHarness.close();
+		return closePromise;
+	};
+	const harness: OrganizationReadHarness = {
+		...rawHarness,
+		close: closeOnce,
+	};
 	try {
+		options?.onHarnessCreated?.(harness);
+		await options?.afterHarnessCreated?.();
 		harness.centralProvisioning.replyWith('provisioned');
 		const ownerId = await signInConfirmedPeopleBrowser({ harness, email: 'owner@example.invalid' });
 		const organizationId = await ensureLocalOwnerOrganization({

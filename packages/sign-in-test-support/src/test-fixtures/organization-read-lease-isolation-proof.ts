@@ -57,25 +57,41 @@ async function spendSignInSocialQuota(
  * Dual-host qualification proof for `createSharedOrganizationReadScenarioLease`:
  * - Preserves cookie-to-browser routing when a second actor signs in (P1-1);
  * - Resets SQLite rows, SQL proof counters, Central push/exchange histories, Google OAuth
- *   exchanges, Turnstile verification history/tokens/counter, browser-address/session maps,
- *   and browser quotas between warm checkouts (P1-2, R2-P1-1);
+ *   exchanges, Turnstile verification history/tokens/mode without resurrecting prior-case
+ *   token strings on reissuance, browser-address/session maps, and browser quotas between
+ *   warm checkouts (P1-2, R2-P1-1, R3-P1-1);
  * - Matches a separately booted cold scenario on a real `people-list` read (P1-2);
  * - Discards and replaces the backing host on injected reset failure, host clock drift, thrown
- *   case error, real held-read aborts, stalled cold/warm acquisition, and stalled release —
- *   without blocking the next caller or allowing late-settling work to clobber the replacement
- *   host (P1-2, P1-4, R2-P1-2).
+ *   case error, real held-read aborts, post-allocation cold-boot stalls, warm-restore stalls,
+ *   and release stalls — closing allocated resources immediately without blocking the next
+ *   caller or letting late-settling work clobber the replacement host (P1-2, P1-4, R2-P1-2, R3-P1-3);
+ * - Distinguishes expected abort cleanup (zero close errors) from unexpected `close()` failures
+ *   and surfaces unexpected close failures at lease teardown instead of swallowing them (R3-P1-2).
  */
 export async function expectPeopleReadLeaseIsolationAndParity(): Promise<void> {
 	let failNextWarmRestore = false;
-	let coldAcquireStall: ControlledStallGate | null = null;
+	let failNextClose = false;
+	let postAllocColdStall: ControlledStallGate | null = null;
+	let stalledAllocatedIssuer = '';
+	let watchClosedIssuer = '';
+	let watchedCloseCompleted: PromiseWithResolvers<void> | null = null;
 	let warmRestoreStall: ControlledStallGate | null = null;
 	let releaseStall: ControlledStallGate | null = null;
+	const activeGates: ControlledStallGate[] = [];
+
+	function registerStallGate(): ControlledStallGate {
+		const gate = createControlledStallGate();
+		activeGates.push(gate);
+		return gate;
+	}
 
 	const isolatedLease = createSharedOrganizationReadScenarioLease({
-		async beforeAcquire(): Promise<void> {
-			if (coldAcquireStall === null) return;
-			const gate = coldAcquireStall;
-			coldAcquireStall = null;
+		async afterHarnessCreated(harness): Promise<void> {
+			if (postAllocColdStall === null) return;
+			const gate = postAllocColdStall;
+			postAllocColdStall = null;
+			stalledAllocatedIssuer = harness.issuer;
+			watchClosedIssuer = harness.issuer;
 			gate.entered.resolve();
 			await gate.release.promise;
 		},
@@ -98,6 +114,18 @@ export async function expectPeopleReadLeaseIsolationAndParity(): Promise<void> {
 			releaseStall = null;
 			gate.entered.resolve();
 			await gate.release.promise;
+		},
+		beforeClose(): void {
+			if (failNextClose) {
+				failNextClose = false;
+				throw new Error('Injected People lease close failure');
+			}
+		},
+		afterClose(harness): void {
+			if (watchClosedIssuer !== '' && harness.issuer === watchClosedIssuer) {
+				watchClosedIssuer = '';
+				watchedCloseCompleted?.resolve();
+			}
 		},
 	});
 	try {
@@ -212,27 +240,44 @@ export async function expectPeopleReadLeaseIsolationAndParity(): Promise<void> {
 				sessions: 1,
 			});
 
-			// R2-P1-1: prior-case unspent Turnstile token must be refused, and sequence counter must rewind to baseline.
+			// Perform clean warm read before Turnstile/quota probes for exact cold-vs-warm parity.
+			const warmResponse = await requestOrganizationRead({ scenario, kind: 'list' });
+			warmListStatus = warmResponse.status;
+			warmListCacheControl = warmResponse.headers.get('cache-control');
+			warmListBody = await warmResponse.json();
+
+			// R3-P1-1: issue a fresh token FIRST, assert it does not resurrect the prior-case token string,
+			// verify the prior-case unspent token is STILL refused (403) afterward, and verify the fresh token succeeds (200).
+			const freshTurnstileToken = scenario.harness.turnstile.issueToken({
+				action: 'sign_in_social',
+				hostname: new URL(scenario.harness.issuer).hostname,
+				verdict: 'accepted',
+			});
+			expect(freshTurnstileToken).not.toBe(leakedUnspentTurnstileToken);
+			const socialBody = JSON.stringify({
+				provider: 'google',
+				callbackURL: new URL('/owner-ready', scenario.harness.issuer).toString(),
+			});
 			const leakedTokenResponse = await scenario.harness.auth('/api/auth/sign-in/social', {
 				method: 'POST',
 				headers: {
 					'content-type': 'application/json',
 					'x-captcha-response': leakedUnspentTurnstileToken,
 				},
-				body: JSON.stringify({
-					provider: 'google',
-					callbackURL: new URL('/owner-ready', scenario.harness.issuer).toString(),
-				}),
+				body: socialBody,
 			});
 			expect(leakedTokenResponse.status).toBe(403);
 			expect(await leakedTokenResponse.json()).toMatchObject({ code: 'VERIFICATION_FAILED' });
-			expect(
-				scenario.harness.turnstile.issueToken({
-					action: 'sign_in_social',
-					hostname: new URL(scenario.harness.issuer).hostname,
-					verdict: 'accepted',
-				}),
-			).toBe(leakedUnspentTurnstileToken);
+
+			const freshTokenResponse = await scenario.harness.auth('/api/auth/sign-in/social', {
+				method: 'POST',
+				headers: {
+					'content-type': 'application/json',
+					'x-captcha-response': freshTurnstileToken,
+				},
+				body: socialBody,
+			});
+			expect(freshTokenResponse.status).toBe(200);
 
 			// Same logical browser key must get a fresh address and exact 400 (not 429 or unrelated error).
 			scenario.harness.useBrowser('quota-spender');
@@ -245,11 +290,6 @@ export async function expectPeopleReadLeaseIsolationAndParity(): Promise<void> {
 			expect(await scenario.harness.totpAuthenticator.currentCode('owner@example.invalid')).toMatch(
 				/^\d{6}$/u,
 			);
-
-			const warmResponse = await requestOrganizationRead({ scenario, kind: 'list' });
-			warmListStatus = warmResponse.status;
-			warmListCacheControl = warmResponse.headers.get('cache-control');
-			warmListBody = await warmResponse.json();
 		});
 
 		// Cold-vs-warm parity check on a separately booted cold scenario.
@@ -296,78 +336,38 @@ export async function expectPeopleReadLeaseIsolationAndParity(): Promise<void> {
 			}),
 		).rejects.toThrow('forced leased case failure');
 
-		// R2-P1-2 (cold): stalled cold acquisition must be detached non-blockingly and never clobber replacement.
-		const stalledColdGate = createControlledStallGate();
-		coldAcquireStall = stalledColdGate;
+		// R3-P1-3: cold boot stalled AFTER real harness allocation (listener + Worker/Node host)
+		// must close that allocated harness immediately on detach, let replacement proceed, and never clobber it.
+		const stalledColdGate = registerStallGate();
+		const abandonedColdClosed = Promise.withResolvers<void>();
+		watchedCloseCompleted = abandonedColdClosed;
+		postAllocColdStall = stalledColdGate;
 		const stalledColdOutcome = isolatedLease
 			.withScenario(async (): Promise<void> => {
-				throw new Error('Superseded cold acquisition must never execute callback');
+				throw new Error('Superseded post-allocation cold boot must never execute callback');
 			})
 			.then(
 				() => 'resolved' as const,
 				() => 'rejected' as const,
 			);
 		await stalledColdGate.entered.promise;
+		expect(stalledAllocatedIssuer).not.toBe('');
+		expect(stalledAllocatedIssuer).not.toBe(afterClockDriftIssuer);
 
 		let afterColdStallIssuer = '';
 		await isolatedLease.withScenario(async (scenario): Promise<void> => {
 			afterColdStallIssuer = scenario.harness.issuer;
-			expect(afterColdStallIssuer).not.toBe(afterClockDriftIssuer);
+			expect(afterColdStallIssuer).not.toBe(stalledAllocatedIssuer);
 			expect((await requestOrganizationRead({ scenario, kind: 'list' })).status).toBe(200);
 		});
+		// Prove the abandoned allocated harness actually closed upon detachment before unblocking the stale boot.
+		await abandonedColdClosed.promise;
+		watchedCloseCompleted = null;
 		stalledColdGate.release.resolve();
 		expect(await stalledColdOutcome).toBe('rejected');
 
-		// Verify late-settling cold acquisition did not clobber the replacement host, then trigger a real held-GET abort.
-		const holdEntered = Promise.withResolvers<string>();
-		let pendingHeldRead: Promise<void> = Promise.resolve();
-		const abortedOutcome = isolatedLease
-			.withScenario(async (scenario): Promise<void> => {
-				expect(scenario.harness.issuer).toBe(afterColdStallIssuer);
-				const key = controlledSignInIds.nextId();
-				expect(
-					(await scenario.harness.auth(`/__auth-proof/hold/arm?key=${key}`, { method: 'POST' }))
-						.status,
-				).toBe(200);
-				pendingHeldRead = requestOrganizationRead({
-					scenario,
-					kind: 'list',
-					headers: {
-						[organizationReadProbeHeader]: JSON.stringify({
-							kind: 'list',
-							organizationId: scenario.organizationId,
-							key,
-						}),
-					},
-				}).then(
-					() => undefined,
-					() => undefined,
-				);
-				const entered = await scenario.harness.auth(`/__auth-proof/hold/entered?key=${key}`);
-				expect(await entered.json()).toEqual({ point: 'organization-read', kind: 'list' });
-				holdEntered.resolve(scenario.harness.issuer);
-				// Remains suspended on the real held GET until forced disposal closes the abandoned harness.
-				await pendingHeldRead;
-			})
-			.then(
-				() => ({ kind: 'settled' as const }),
-				() => ({ kind: 'settled' as const }),
-			);
-		const stuckIssuer = await holdEntered.promise;
-		expect(stuckIssuer).toBe(afterColdStallIssuer);
-
-		let afterHoldAbortIssuer = '';
-		await isolatedLease.withScenario(async (scenario): Promise<void> => {
-			afterHoldAbortIssuer = scenario.harness.issuer;
-			expect(afterHoldAbortIssuer).not.toBe(stuckIssuer);
-			const response = await requestOrganizationRead({ scenario, kind: 'list' });
-			expect(response.status).toBe(200);
-		});
-		await pendingHeldRead;
-		expect(await abortedOutcome).toEqual({ kind: 'settled' });
-
 		// R2-P1-2 (warm): stalled warm acquisition must be detached non-blockingly and never clobber replacement.
-		const stalledWarmGate = createControlledStallGate();
+		const stalledWarmGate = registerStallGate();
 		warmRestoreStall = stalledWarmGate;
 		const stalledWarmOutcome = isolatedLease
 			.withScenario(async (): Promise<void> => {
@@ -382,14 +382,14 @@ export async function expectPeopleReadLeaseIsolationAndParity(): Promise<void> {
 		let afterWarmStallIssuer = '';
 		await isolatedLease.withScenario(async (scenario): Promise<void> => {
 			afterWarmStallIssuer = scenario.harness.issuer;
-			expect(afterWarmStallIssuer).not.toBe(afterHoldAbortIssuer);
+			expect(afterWarmStallIssuer).not.toBe(afterColdStallIssuer);
 			expect((await requestOrganizationRead({ scenario, kind: 'list' })).status).toBe(200);
 		});
 		stalledWarmGate.release.resolve();
 		expect(await stalledWarmOutcome).toBe('rejected');
 
 		// R2-P1-2 (release): stalled release must be detached non-blockingly and late settlement must not clobber replacement.
-		const stalledReleaseGate = createControlledStallGate();
+		const stalledReleaseGate = registerStallGate();
 		releaseStall = stalledReleaseGate;
 		let stalledReleaseIssuer = '';
 		const stalledReleaseOutcome = isolatedLease
@@ -412,12 +412,89 @@ export async function expectPeopleReadLeaseIsolationAndParity(): Promise<void> {
 		stalledReleaseGate.release.resolve();
 		expect(await stalledReleaseOutcome).toBe('resolved');
 
-		// Confirm replacement host remains warm and intact after late-settling release completed.
+		// Confirm replacement host remains warm and intact, and clean stalls close with zero errors.
 		await isolatedLease.withScenario(async (scenario): Promise<void> => {
 			expect(scenario.harness.issuer).toBe(afterReleaseStallIssuer);
 			expect((await requestOrganizationRead({ scenario, kind: 'list' })).status).toBe(200);
 		});
+		await isolatedLease.close();
+
+		// R3-P1-2 (real held-GET abort): real GET reaches barrier, forced detach lets replacement run
+		// non-blockingly AND preserves the real harness's `AuthProofCloseError: pendingAtClose` at teardown.
+		const holdEntered = Promise.withResolvers<string>();
+		let pendingHeldRead: Promise<'aborted-fetch' | 'responded'> = Promise.resolve('responded');
+		const abortedOutcome = isolatedLease
+			.withScenario(async (scenario): Promise<'expected-abort'> => {
+				const key = controlledSignInIds.nextId();
+				expect(
+					(await scenario.harness.auth(`/__auth-proof/hold/arm?key=${key}`, { method: 'POST' }))
+						.status,
+				).toBe(200);
+				pendingHeldRead = requestOrganizationRead({
+					scenario,
+					kind: 'list',
+					headers: {
+						[organizationReadProbeHeader]: JSON.stringify({
+							kind: 'list',
+							organizationId: scenario.organizationId,
+							key,
+						}),
+					},
+				}).then(
+					() => 'responded' as const,
+					() => 'aborted-fetch' as const,
+				);
+				const entered = await scenario.harness.auth(`/__auth-proof/hold/entered?key=${key}`);
+				expect(await entered.json()).toEqual({ point: 'organization-read', kind: 'list' });
+				holdEntered.resolve(scenario.harness.issuer);
+				// Remains suspended on the real held GET until forced disposal closes the abandoned harness.
+				await pendingHeldRead;
+				return 'expected-abort';
+			})
+			.then(
+				(result) => result,
+				(error: unknown) => `unexpected-rejection:${String(error)}`,
+			);
+		const stuckIssuer = await holdEntered.promise;
+
+		await isolatedLease.withScenario(async (scenario): Promise<void> => {
+			expect(scenario.harness.issuer).not.toBe(stuckIssuer);
+			const response = await requestOrganizationRead({ scenario, kind: 'list' });
+			expect(response.status).toBe(200);
+		});
+		await pendingHeldRead;
+		expect(await abortedOutcome).toBe('expected-abort');
+		await expect(isolatedLease.close()).rejects.toThrow(
+			process.env.SIGN_IN_TEST_HOST === 'node'
+				? 'Node invocation receipts differ from initiating calls'
+				: 'Local auth proof close failed: pendingAtClose',
+		);
+
+		// R3-P1-2 (injected close error): unexpected close() failure during background forced detach
+		// must NOT block replacement AND must be surfaced (never swallowed) at lease teardown.
+		const closeErrorStallGate = registerStallGate();
+		releaseStall = closeErrorStallGate;
+		let failedCloseIssuer = '';
+		const failedCloseCheckout = isolatedLease
+			.withScenario(async (scenario): Promise<void> => {
+				failedCloseIssuer = scenario.harness.issuer;
+			})
+			.then(
+				() => 'resolved' as const,
+				() => 'rejected' as const,
+			);
+		await closeErrorStallGate.entered.promise;
+
+		failNextClose = true;
+		await isolatedLease.withScenario(async (scenario): Promise<void> => {
+			expect(scenario.harness.issuer).not.toBe(failedCloseIssuer);
+			expect((await requestOrganizationRead({ scenario, kind: 'list' })).status).toBe(200);
+		});
+		closeErrorStallGate.release.resolve();
+		expect(await failedCloseCheckout).toBe('resolved');
+		await expect(isolatedLease.close()).rejects.toThrow('Injected People lease close failure');
 	} finally {
+		for (const gate of activeGates) gate.release.resolve();
 		await isolatedLease.close();
 	}
 }

@@ -95,8 +95,11 @@ function createControlledStallGate(): ControlledStallGate {
  * - Injected `clear()` failure disposes the backing host and hands the next caller a fresh host (P1-3, P1-4);
  * - Injected `reset()` failure during a Hegel campaign invalidates the backing host immediately so
  *   zero shrink replays touch the poisoned host, and the next caller gets a fresh host (P1-4);
- * - An abandoned checkout, stalled acquisition, or stalled release is detached non-blockingly so the
- *   next caller immediately gets a clean replacement host and late settlement never clobbers it (P1-4, R2-P1-2).
+ * - An abandoned checkout, post-allocation cold-boot stall, or stalled release is detached
+ *   non-blockingly, closes the allocated resource immediately, lets the next caller proceed on a
+ *   clean replacement host, and never lets late settlement clobber it (P1-4, R2-P1-2, R3-P1-3);
+ * - Expected abort teardown produces zero close errors while an unexpected `close()` failure is
+ *   surfaced loudly by `lease.close()` instead of being swallowed (R3-P1-2).
  */
 export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLeg): Promise<void> {
 	vi.useFakeTimers({ toFake: ['Date'] });
@@ -104,19 +107,28 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 
 	let failNextClear = false;
 	let failNextReset = false;
+	let failNextClose = false;
 	let resetHookAttempts = 0;
-	let acquireStall: ControlledStallGate | null = null;
+	let postAllocColdStall: ControlledStallGate | null = null;
+	let watchedCloseCompleted: PromiseWithResolvers<void> | null = null;
 	let clearStall: ControlledStallGate | null = null;
+	const activeGates: ControlledStallGate[] = [];
+
+	function registerStallGate(): ControlledStallGate {
+		const gate = createControlledStallGate();
+		activeGates.push(gate);
+		return gate;
+	}
 
 	const lease = createSharedOrganizationSequenceHost({
 		leg,
 		setNativeTime: (milliseconds): void => {
 			vi.setSystemTime(milliseconds);
 		},
-		async beforeAcquire(): Promise<void> {
-			if (acquireStall === null) return;
-			const gate = acquireStall;
-			acquireStall = null;
+		async afterResourceAllocated(): Promise<void> {
+			if (postAllocColdStall === null) return;
+			const gate = postAllocColdStall;
+			postAllocColdStall = null;
 			gate.entered.resolve();
 			await gate.release.promise;
 		},
@@ -138,6 +150,19 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 			if (failNextClear) {
 				failNextClear = false;
 				throw new Error('Injected S3 clear failure');
+			}
+		},
+		beforeClose(): void {
+			if (failNextClose) {
+				failNextClose = false;
+				throw new Error('Injected S3 host close failure');
+			}
+		},
+		afterClose(): void {
+			if (watchedCloseCompleted !== null) {
+				const pending = watchedCloseCompleted;
+				watchedCloseCompleted = null;
+				pending.resolve();
 			}
 		},
 	});
@@ -208,17 +233,18 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 			await host.reset();
 		});
 
-		// 5. An unsettled/aborted checkout must be forcibly discarded on next checkout instead of stranding callers.
+		// 5. Expected-abort checkout: unsettled callback is forcibly detached without close errors.
 		const enteredAbandoned = Promise.withResolvers<string>();
 		const releaseAbandoned = Promise.withResolvers<void>();
 		const abandonedOutcome = lease
-			.withHost(async (host): Promise<void> => {
+			.withHost(async (host): Promise<'expected-abort'> => {
 				enteredAbandoned.resolve(host.hostId);
 				await releaseAbandoned.promise;
+				return 'expected-abort';
 			})
 			.then(
-				() => ({ kind: 'settled' as const }),
-				() => ({ kind: 'settled' as const }),
+				(result) => result,
+				(error: unknown) => `unexpected-rejection:${String(error)}`,
 			);
 		const abandonedHostId = await enteredAbandoned.promise;
 		expect(abandonedHostId).toBe(afterResetFailureHostId);
@@ -231,38 +257,47 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 			expect(projection.people).toHaveLength(3);
 		});
 		releaseAbandoned.resolve();
-		expect(await abandonedOutcome).toEqual({ kind: 'settled' });
+		expect(await abandonedOutcome).toBe('expected-abort');
 
-		// 6. R2-P1-2: stalled acquisition must be detached non-blockingly and late settlement must not clobber replacement.
-		const stalledAcquireGate = createControlledStallGate();
-		acquireStall = stalledAcquireGate;
-		const stalledAcquireOutcome = lease
+		// Close cleanly to prove expected abort produced zero close errors and leave slot empty for cold boot test.
+		await lease.close();
+
+		// 6. R3-P1-3: cold boot stalled AFTER SQLite/Miniflare allocation must close that allocated
+		// resource immediately on detach, let replacement proceed, and never clobber replacement.
+		const stalledColdGate = registerStallGate();
+		const abandonedColdClosed = Promise.withResolvers<void>();
+		watchedCloseCompleted = abandonedColdClosed;
+		postAllocColdStall = stalledColdGate;
+		const stalledColdOutcome = lease
 			.withHost(async (): Promise<void> => {
-				throw new Error('Superseded S3 acquisition must never execute callback');
+				throw new Error('Superseded post-allocation S3 cold boot must never execute callback');
 			})
 			.then(
 				() => 'resolved' as const,
 				() => 'rejected' as const,
 			);
-		await stalledAcquireGate.entered.promise;
+		await stalledColdGate.entered.promise;
 
-		let afterStalledAcquireHostId = '';
+		let afterStalledColdHostId = '';
 		await lease.withHost(async (host): Promise<void> => {
-			afterStalledAcquireHostId = host.hostId;
-			expect(afterStalledAcquireHostId).not.toBe(afterAbandonedHostId);
+			afterStalledColdHostId = host.hostId;
+			expect(afterStalledColdHostId).not.toBe(afterAbandonedHostId);
 			const projection = await host.reset();
 			expect(projection.people).toHaveLength(3);
 		});
-		stalledAcquireGate.release.resolve();
-		expect(await stalledAcquireOutcome).toBe('rejected');
+		// Prove the abandoned allocated SQLite/Miniflare actually closed on detach before unblocking the stale boot.
+		await abandonedColdClosed.promise;
+		watchedCloseCompleted = null;
+		stalledColdGate.release.resolve();
+		expect(await stalledColdOutcome).toBe('rejected');
 
 		// 7. R2-P1-2: stalled release must be detached non-blockingly and late settlement must not clobber replacement.
-		const stalledClearGate = createControlledStallGate();
+		const stalledClearGate = registerStallGate();
 		clearStall = stalledClearGate;
 		let stalledReleaseHostId = '';
 		const stalledReleaseOutcome = lease
 			.withHost(async (host): Promise<void> => {
-				expect(host.hostId).toBe(afterStalledAcquireHostId);
+				expect(host.hostId).toBe(afterStalledColdHostId);
 				stalledReleaseHostId = host.hostId;
 				await host.reset();
 			})
@@ -282,13 +317,41 @@ export async function expectOrganizationSequenceHostIsolation(leg: StorageTestLe
 		stalledClearGate.release.resolve();
 		expect(await stalledReleaseOutcome).toBe('resolved');
 
-		// Confirm the replacement host stays warm and intact after late-settling release completed.
+		// Confirm the replacement host stays warm and intact, and closing produces zero close errors.
 		await lease.withHost(async (host): Promise<void> => {
 			expect(host.hostId).toBe(afterStalledReleaseHostId);
 			const projection = await host.reset();
 			expect(projection.people).toHaveLength(3);
 		});
+		await lease.close();
+
+		// 8. R3-P1-2: unexpected close() failure during background forced detach must NOT block replacement
+		// AND must be surfaced loudly (never swallowed) at lease teardown.
+		const closeErrorClearGate = registerStallGate();
+		clearStall = closeErrorClearGate;
+		let failedCloseHostId = '';
+		const failedCloseCheckout = lease
+			.withHost(async (host): Promise<void> => {
+				failedCloseHostId = host.hostId;
+				await host.reset();
+			})
+			.then(
+				() => 'resolved' as const,
+				() => 'rejected' as const,
+			);
+		await closeErrorClearGate.entered.promise;
+
+		failNextClose = true;
+		await lease.withHost(async (host): Promise<void> => {
+			expect(host.hostId).not.toBe(failedCloseHostId);
+			const projection = await host.reset();
+			expect(projection.people).toHaveLength(3);
+		});
+		closeErrorClearGate.release.resolve();
+		expect(await failedCloseCheckout).toBe('resolved');
+		await expect(lease.close()).rejects.toThrow('Injected S3 host close failure');
 	} finally {
+		for (const gate of activeGates) gate.release.resolve();
 		try {
 			await coldHost?.close();
 			await lease.close();
