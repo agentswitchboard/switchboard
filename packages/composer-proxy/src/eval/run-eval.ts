@@ -5,6 +5,7 @@ import {
 	createSwitchboardViewStreamAssembler,
 	SwitchboardStreamFrameSchema,
 	validateSwitchboardComposedView,
+	type SwitchboardComposedView,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import {
 	consumeComposerNdjsonStream,
@@ -29,16 +30,22 @@ export interface ComposerEvalIntentResult {
 	readonly zodValid: boolean;
 	readonly zeroProseLeakage: boolean;
 	readonly modeMatched: boolean;
+	readonly proposalKindMatched: boolean;
+	readonly requiredSectionsMatched: boolean;
+	readonly forbiddenEscalation: boolean;
 	readonly failureReason?: string;
 }
 
 export const LANE_D_LATENCY_THRESHOLD_MS = 1200;
+export const LANE_D_ROUTING_ACCURACY_THRESHOLD = 0.95;
 
 export interface ComposerEvalReport {
 	readonly model: string;
 	readonly upstreamUrl: string;
 	readonly totalIntents: number;
 	readonly passedIntents: number;
+	readonly routingAccuracyRate: number;
+	readonly forbiddenEscalationCount: number;
 	readonly zodValidityRate: number;
 	readonly zeroProseLeakageRate: number;
 	readonly p50FirstFrameMs: number;
@@ -133,6 +140,96 @@ async function readStreamWithTiming(
 	}
 }
 
+interface SemanticIntentCheck {
+	readonly modeMatched: boolean;
+	readonly proposalKindMatched: boolean;
+	readonly requiredSectionsMatched: boolean;
+	readonly forbiddenEscalation: boolean;
+	readonly failureReason?: string;
+}
+
+function checkIntentSemantics(
+	intent: GoldenEvalIntent,
+	view: SwitchboardComposedView,
+): SemanticIntentCheck {
+	const modeMatched = view.mode === intent.expectedMode;
+	const reasons: string[] = [];
+	if (!modeMatched) {
+		reasons.push(`Expected mode "${intent.expectedMode}", got "${view.mode}"`);
+	}
+
+	let proposalKindMatched = true;
+	if (intent.expectedProposalKind !== undefined) {
+		const actualProposalKind =
+			view.mode === 'propose'
+				? view.proposal.payload.proposalKind
+				: view.mode === 'detail-drawer'
+					? (view.escalateProposal?.payload.proposalKind ?? null)
+					: null;
+		proposalKindMatched = actualProposalKind === intent.expectedProposalKind;
+		if (!proposalKindMatched) {
+			reasons.push(
+				`Expected proposalKind "${intent.expectedProposalKind}", got "${String(actualProposalKind)}"`,
+			);
+		}
+	}
+
+	let requiredSectionsMatched = true;
+	if (intent.requiredSectionKinds !== undefined && intent.requiredSectionKinds.length > 0) {
+		if (view.mode === 'show' || view.mode === 'detail-drawer') {
+			const presentKinds = new Set(view.sections.map((section) => section.kind));
+			const missing = intent.requiredSectionKinds.filter((kind) => !presentKinds.has(kind));
+			requiredSectionsMatched = missing.length === 0;
+			if (!requiredSectionsMatched) {
+				reasons.push(`Missing required section kind(s): ${missing.join(', ')}`);
+			}
+		} else {
+			requiredSectionsMatched = false;
+			reasons.push(`Mode "${view.mode}" cannot satisfy required display sections`);
+		}
+	}
+
+	const escalationAllowed = intent.expectedMode === 'propose' || intent.allowEscalation === true;
+	const hasProposalOrEscalation =
+		view.mode === 'propose' || (view.mode === 'detail-drawer' && view.escalateProposal !== null);
+	const forbiddenEscalation = !escalationAllowed && hasProposalOrEscalation;
+	if (forbiddenEscalation) {
+		reasons.push('Forbidden mutation proposal or drawer escalation emitted for read-only intent');
+	}
+
+	return {
+		modeMatched,
+		proposalKindMatched,
+		requiredSectionsMatched,
+		forbiddenEscalation,
+		...(reasons.length > 0 ? { failureReason: reasons.join('; ') } : {}),
+	};
+}
+
+function failedIntentResult(input: {
+	readonly intent: GoldenEvalIntent;
+	readonly status: number;
+	readonly firstFrameMs: number;
+	readonly latencyMs: number;
+	readonly zeroProseLeakage: boolean;
+	readonly failureReason: string;
+}): ComposerEvalIntentResult {
+	return {
+		id: input.intent.id,
+		category: input.intent.category,
+		status: input.status,
+		firstFrameMs: input.firstFrameMs,
+		latencyMs: input.latencyMs,
+		zodValid: false,
+		zeroProseLeakage: input.zeroProseLeakage,
+		modeMatched: false,
+		proposalKindMatched: false,
+		requiredSectionsMatched: false,
+		forbiddenEscalation: false,
+		failureReason: input.failureReason,
+	};
+}
+
 async function evaluateOneIntent(
 	intent: GoldenEvalIntent,
 	options: RunComposerEvalOptions,
@@ -153,32 +250,26 @@ async function evaluateOneIntent(
 	if (response.status !== 200) {
 		const rawErrorBody = await response.text();
 		const elapsed = Math.max(0, now() - startedAt);
-		return {
-			id: intent.id,
-			category: intent.category,
+		return failedIntentResult({
+			intent,
 			status: response.status,
 			firstFrameMs: elapsed,
 			latencyMs: elapsed,
-			zodValid: false,
 			zeroProseLeakage: true,
-			modeMatched: false,
 			failureReason: `HTTP ${String(response.status)}: ${rawErrorBody}`,
-		};
+		});
 	}
 
 	const timedRead = await readStreamWithTiming(response, startedAt, now);
 	if (!timedRead.ok) {
-		return {
-			id: intent.id,
-			category: intent.category,
+		return failedIntentResult({
+			intent,
 			status: response.status,
 			firstFrameMs: timedRead.firstFrameMs,
 			latencyMs: timedRead.latencyMs,
-			zodValid: false,
 			zeroProseLeakage: true,
-			modeMatched: false,
 			failureReason: timedRead.message,
-		};
+		});
 	}
 
 	const { bodyText, firstFrameMs, latencyMs } = timedRead;
@@ -201,22 +292,17 @@ async function evaluateOneIntent(
 	});
 
 	if (consumed.kind !== 'complete') {
-		return {
-			id: intent.id,
-			category: intent.category,
+		return failedIntentResult({
+			intent,
 			status: response.status,
 			firstFrameMs,
 			latencyMs,
-			zodValid: false,
 			zeroProseLeakage,
-			modeMatched: false,
 			failureReason: consumed.kind === 'error' ? consumed.error.message : 'aborted',
-		};
+		});
 	}
 
-	const actualMode = consumed.view.mode;
-	const modeMatched = actualMode === intent.expectedMode;
-
+	const semantic = checkIntentSemantics(intent, consumed.view);
 	return {
 		id: intent.id,
 		category: intent.category,
@@ -225,8 +311,11 @@ async function evaluateOneIntent(
 		latencyMs,
 		zodValid: true,
 		zeroProseLeakage,
-		modeMatched,
-		...(modeMatched ? {} : { failureReason: `Expected ${intent.expectedMode}, got ${actualMode}` }),
+		modeMatched: semantic.modeMatched,
+		proposalKindMatched: semantic.proposalKindMatched,
+		requiredSectionsMatched: semantic.requiredSectionsMatched,
+		forbiddenEscalation: semantic.forbiddenEscalation,
+		...(semantic.failureReason === undefined ? {} : { failureReason: semantic.failureReason }),
 	};
 }
 
@@ -240,8 +329,15 @@ export async function runComposerEvalSuite(
 	const total = results.length;
 	const zodValidCount = results.filter((item) => item.zodValid).length;
 	const zeroProseCount = results.filter((item) => item.zeroProseLeakage).length;
+	const forbiddenEscalationCount = results.filter((item) => item.forbiddenEscalation).length;
 	const passedIntents = results.filter(
-		(item) => item.zodValid && item.zeroProseLeakage && item.modeMatched,
+		(item) =>
+			item.zodValid &&
+			item.zeroProseLeakage &&
+			item.modeMatched &&
+			item.proposalKindMatched &&
+			item.requiredSectionsMatched &&
+			!item.forbiddenEscalation,
 	).length;
 
 	const firstFrameLatencies = results.map((item) => item.firstFrameMs);
@@ -252,17 +348,24 @@ export async function runComposerEvalSuite(
 	const p95LatencyMs = Number(percentile(totalLatencies, 0.95).toFixed(2));
 	const zodValidityRate = total === 0 ? 0 : zodValidCount / total;
 	const zeroProseLeakageRate = total === 0 ? 0 : zeroProseCount / total;
+	const routingAccuracyRate = total === 0 ? 0 : passedIntents / total;
 
-	const qualityThresholdsMet = zodValidityRate >= 0.99 && zeroProseLeakageRate === 1;
+	const qualityThresholdsMet =
+		zodValidityRate >= 0.99 &&
+		zeroProseLeakageRate === 1 &&
+		routingAccuracyRate >= LANE_D_ROUTING_ACCURACY_THRESHOLD &&
+		forbiddenEscalationCount === 0;
 	const firstFrameLatencyMet = p95FirstFrameMs < LANE_D_LATENCY_THRESHOLD_MS;
 	const fullStreamLatencyMet = p95LatencyMs < LANE_D_LATENCY_THRESHOLD_MS;
-	const thresholdsMet = qualityThresholdsMet && fullStreamLatencyMet;
+	const thresholdsMet = qualityThresholdsMet && firstFrameLatencyMet && fullStreamLatencyMet;
 
 	return {
 		model: resolveComposerModel(options.env),
 		upstreamUrl: resolveComposerUpstreamUrl(options.env),
 		totalIntents: total,
 		passedIntents,
+		routingAccuracyRate,
+		forbiddenEscalationCount,
 		zodValidityRate,
 		zeroProseLeakageRate,
 		p50FirstFrameMs,
@@ -283,7 +386,8 @@ export function formatComposerEvalMarkdown(report: ComposerEvalReport): string {
 		'',
 		`- **Model:** \`${report.model}\``,
 		`- **Upstream:** \`${report.upstreamUrl}\``,
-		`- **Passed intents:** ${String(report.passedIntents)} / ${String(report.totalIntents)}`,
+		`- **Passed intents:** ${String(report.passedIntents)} / ${String(report.totalIntents)} (${(report.routingAccuracyRate * 100).toFixed(2)}%, target >= ${String(LANE_D_ROUTING_ACCURACY_THRESHOLD * 100)}%)`,
+		`- **Forbidden escalations:** ${String(report.forbiddenEscalationCount)} (target 0)`,
 		`- **Zod validity:** ${(report.zodValidityRate * 100).toFixed(2)}% (target >= 99%)`,
 		`- **Zero prose leakage:** ${(report.zeroProseLeakageRate * 100).toFixed(2)}% (target 100%)`,
 		`- **Quality thresholds met:** ${report.qualityThresholdsMet ? 'PASS' : 'FAIL'}`,

@@ -1,6 +1,6 @@
 import {
 	createSwitchboardViewStreamAssembler,
-	SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA,
+	SWITCHBOARD_PROVIDER_JSON_SCHEMA,
 	SwitchboardStreamFrameSchema,
 	validateSwitchboardComposedView,
 	type ComposerProxyRequest,
@@ -12,9 +12,11 @@ import { z } from 'zod';
 import { buildComposerSystemPrompt, buildComposerUserPrompt } from './prompt-catalog.js';
 import {
 	createStreamingComposedViewEmitter,
+	type StreamingEmitterBudgets,
 	type UpstreamComposeFailure,
 	type UpstreamErrorCode,
 } from './streaming-json-emitter.js';
+import { createContentDeltaSource, type UpstreamTransportBudgets } from './upstream-sse-reader.js';
 
 export type { UpstreamComposeFailure, UpstreamErrorCode };
 
@@ -34,25 +36,6 @@ export interface ComposerProxyEnv {
 }
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
-
-const openAiSseChunkSchema = z.object({
-	choices: z
-		.array(
-			z.object({
-				delta: z
-					.object({
-						content: z.string().nullable().optional(),
-					})
-					.optional(),
-				message: z
-					.object({
-						content: z.string().nullable().optional(),
-					})
-					.optional(),
-			}),
-		)
-		.optional(),
-});
 
 /**
  * Resolves the OpenAI-compatible upstream URL per D6:
@@ -93,29 +76,6 @@ export type UpstreamStreamOpenResult =
 	  }
 	| UpstreamComposeFailure;
 
-function extractContentFromOpenAiJson(rawJson: string): string | null {
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(rawJson);
-	} catch {
-		return null;
-	}
-	const result = openAiSseChunkSchema.safeParse(parsed);
-	if (!result.success) {
-		return null;
-	}
-	const choice = result.data.choices?.[0];
-	const deltaContent = choice?.delta?.content;
-	if (typeof deltaContent === 'string') {
-		return deltaContent;
-	}
-	const messageContent = choice?.message?.content;
-	if (typeof messageContent === 'string') {
-		return messageContent;
-	}
-	return '';
-}
-
 export interface UpstreamSystemPromptTextBlock {
 	readonly type: 'text';
 	readonly text: string;
@@ -144,7 +104,7 @@ export interface UpstreamChatResponseFormat {
 export interface UpstreamChatRequestBody {
 	readonly model: string;
 	readonly stream: true;
-	readonly temperature: 0;
+	readonly temperature?: 0;
 	readonly max_tokens: number;
 	readonly reasoning: { readonly enabled: false };
 	readonly response_format: UpstreamChatResponseFormat;
@@ -160,9 +120,8 @@ export function buildUpstreamChatRequestBody(
 	model: string,
 ): UpstreamChatRequestBody {
 	const systemPrompt = buildComposerSystemPrompt();
-	const systemMessage: Extract<UpstreamChatMessage, { readonly role: 'system' }> = model.startsWith(
-		'anthropic/',
-	)
+	const isAnthropicModel = model.startsWith('anthropic/');
+	const systemMessage: Extract<UpstreamChatMessage, { readonly role: 'system' }> = isAnthropicModel
 		? {
 				role: 'system',
 				content: [
@@ -181,7 +140,9 @@ export function buildUpstreamChatRequestBody(
 	return {
 		model,
 		stream: true,
-		temperature: 0,
+		// Omit `temperature` for Anthropic models because OpenRouter `anthropic/claude-haiku-5.5`
+		// does not advertise `temperature` in `supported_parameters` under `require_parameters: true`.
+		...(isAnthropicModel ? {} : { temperature: 0 as const }),
 		max_tokens: DEFAULT_COMPOSER_MAX_TOKENS,
 		reasoning: { enabled: false },
 		response_format: {
@@ -189,7 +150,7 @@ export function buildUpstreamChatRequestBody(
 			json_schema: {
 				name: 'switchboard_composed_view',
 				strict: true,
-				schema: SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA,
+				schema: SWITCHBOARD_PROVIDER_JSON_SCHEMA,
 			},
 		},
 		provider: { require_parameters: true },
@@ -208,6 +169,8 @@ export interface RequestValidatedComposerOptions {
 	readonly env: ComposerProxyEnv;
 	readonly fetchImpl?: FetchLike;
 	readonly signal?: AbortSignal;
+	readonly transportBudgets?: UpstreamTransportBudgets;
+	readonly emitterBudgets?: StreamingEmitterBudgets;
 }
 
 async function fetchUpstreamResponse(
@@ -259,103 +222,11 @@ async function fetchUpstreamResponse(
 	return { ok: true, response: upstreamResponse };
 }
 
-interface ContentDeltaSource {
-	readonly nextDelta: () => Promise<string | null>;
-	readonly cancel: () => Promise<void>;
-}
-
-function createContentDeltaSource(response: Response): ContentDeltaSource {
-	const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
-	if (contentType.includes('application/json')) {
-		let delivered = false;
-		return {
-			nextDelta: async (): Promise<string | null> => {
-				if (delivered) {
-					return null;
-				}
-				delivered = true;
-				const rawBody = await response.text();
-				return extractContentFromOpenAiJson(rawBody) ?? '';
-			},
-			cancel: async (): Promise<void> => {},
-		};
-	}
-
-	const body = response.body;
-	if (body === null) {
-		return {
-			nextDelta: async (): Promise<string | null> => null,
-			cancel: async (): Promise<void> => {},
-		};
-	}
-
-	const reader = body.getReader();
-	const decoder = new TextDecoder();
-	let sseBuffer = '';
-	let done = false;
-
-	const extractSseDelta = (text: string, flush: boolean): string => {
-		sseBuffer += text;
-		const lines = sseBuffer.split(/\r?\n/u);
-		sseBuffer = flush ? '' : (lines.pop() ?? '');
-		let deltaText = '';
-		for (const line of lines) {
-			const trimmed = line.trim();
-			if (!trimmed.startsWith('data:')) {
-				continue;
-			}
-			const payload = trimmed.slice('data:'.length).trim();
-			if (payload.length === 0 || payload === '[DONE]') {
-				continue;
-			}
-			const delta = extractContentFromOpenAiJson(payload);
-			if (delta !== null) {
-				deltaText += delta;
-			}
-		}
-		return deltaText;
-	};
-
-	const readNextNonEmptyDelta = async (): Promise<string | null> => {
-		if (done) {
-			return null;
-		}
-		const chunk = await reader.read();
-		if (chunk.done) {
-			done = true;
-			reader.releaseLock();
-			const remaining = decoder.decode();
-			const flushed = extractSseDelta(remaining, true);
-			return flushed.length > 0 ? flushed : null;
-		}
-		const decoded = decoder.decode(chunk.value, { stream: true });
-		const delta = extractSseDelta(decoded, false);
-		if (delta.length > 0) {
-			return delta;
-		}
-		return await readNextNonEmptyDelta();
-	};
-
-	return {
-		nextDelta: readNextNonEmptyDelta,
-		cancel: async (): Promise<void> => {
-			if (!done) {
-				done = true;
-				try {
-					await reader.cancel();
-				} catch {
-					// Reader already closed.
-				}
-			}
-		},
-	};
-}
-
 /**
- * Opens a progressive typed NDJSON `ReadableStream<Uint8Array>` (`root` -> `section`... -> `escalate`? -> `done`)
- * from an upstream constrained-JSON SSE response. Fails closed with HTTP 502 metadata if prose or
- * invalid JSON occurs before the first frame is emitted, and validates the complete assembled object
- * against `SwitchboardComposedViewSchema` before emitting `{"type":"done"}\n`.
+ * Opens a progressive typed NDJSON `ReadableStream<Uint8Array>` (`root` -> `section`* -> `escalate`? -> `done`)
+ * from an upstream constrained-JSON SSE response. Requires explicit upstream terminal completion
+ * (`[DONE]` or `finish_reason: "stop"`), enforces transport & scanner budgets, fails closed with
+ * HTTP 502 metadata before first byte, and verifies canonical deep equality before emitting `done`.
  */
 export async function openValidatedComposerStreamFromUpstream(
 	options: RequestValidatedComposerOptions,
@@ -365,19 +236,22 @@ export async function openValidatedComposerStreamFromUpstream(
 		return fetched;
 	}
 
-	const source = createContentDeltaSource(fetched.response);
-	const emitter = createStreamingComposedViewEmitter();
+	const source = createContentDeltaSource(fetched.response, options.transportBudgets);
+	const emitter = createStreamingComposedViewEmitter(options.emitterBudgets);
 	const pendingLines: string[] = [];
-	let sourceExhausted = false;
+	let sourceCompleted = false;
 	let finishedStream = false;
 
 	const readUntilReadyOrEnd = async (): Promise<UpstreamComposeFailure | null> => {
-		if (pendingLines.length > 0 || sourceExhausted) {
+		if (pendingLines.length > 0 || sourceCompleted) {
 			return null;
 		}
-		const delta = await source.nextDelta();
-		if (delta === null) {
-			sourceExhausted = true;
+		const step = await source.nextStep();
+		if ('ok' in step) {
+			return step;
+		}
+		if (step.kind === 'complete') {
+			sourceCompleted = true;
 			const finalResult = emitter.finish();
 			if (!finalResult.ok) {
 				return finalResult;
@@ -386,7 +260,7 @@ export async function openValidatedComposerStreamFromUpstream(
 			pendingLines.push(...finalResult.lines);
 			return null;
 		}
-		const pushed = emitter.pushDelta(delta);
+		const pushed = emitter.pushDelta(step.text);
 		if (!pushed.ok) {
 			return pushed;
 		}
@@ -413,13 +287,24 @@ export async function openValidatedComposerStreamFromUpstream(
 	}
 
 	const encoder = new TextEncoder();
+	class UpstreamStreamFailureError extends Error {
+		readonly code: UpstreamComposeFailure['code'];
+		readonly issues: readonly string[] | undefined;
+
+		constructor(failure: UpstreamComposeFailure) {
+			super(failure.message);
+			this.code = failure.code;
+			this.issues = failure.issues;
+		}
+	}
+
 	const stream = new ReadableStream<Uint8Array>({
 		async pull(controller): Promise<void> {
-			if (pendingLines.length === 0 && !sourceExhausted) {
+			if (pendingLines.length === 0 && !sourceCompleted) {
 				const stepFailure = await readUntilReadyOrEnd();
 				if (stepFailure !== null) {
 					await source.cancel();
-					controller.error(new Error(stepFailure.message));
+					controller.error(new UpstreamStreamFailureError(stepFailure));
 					return;
 				}
 			}
@@ -433,7 +318,7 @@ export async function openValidatedComposerStreamFromUpstream(
 			if (!finishedStream) {
 				const finalResult = emitter.finish();
 				if (!finalResult.ok) {
-					controller.error(new Error(finalResult.message));
+					controller.error(new UpstreamStreamFailureError(finalResult));
 					return;
 				}
 				finishedStream = true;
@@ -496,10 +381,23 @@ export async function requestValidatedComposedViewFromUpstream(
 	try {
 		await readAll();
 	} catch (error) {
+		const structuredCode =
+			error instanceof Error &&
+			'code' in error &&
+			typeof error.code === 'string' &&
+			(error.code === 'upstream-http-error' ||
+				error.code === 'upstream-empty' ||
+				error.code === 'upstream-incomplete' ||
+				error.code === 'prose-rejected' ||
+				error.code === 'invalid-json' ||
+				error.code === 'budget-exceeded' ||
+				error.code === 'view-rejected')
+				? error.code
+				: 'view-rejected';
 		return {
 			ok: false,
 			status: 502,
-			code: 'view-rejected',
+			code: structuredCode,
 			message: error instanceof Error ? error.message : 'Stream validation failed.',
 		};
 	} finally {

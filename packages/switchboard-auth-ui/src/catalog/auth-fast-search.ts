@@ -2,6 +2,7 @@ import type { EditableProposal, LocalComposerIntent } from '@agent-collaboration
 
 import {
 	clampComposerContext,
+	MAX_COMPOSER_KEY_VALUE_LENGTH,
 	MAX_COMPOSER_LABEL_LENGTH,
 	MAX_COMPOSER_SUBTITLE_LENGTH,
 	MAX_COMPOSER_TABLE_ROWS,
@@ -157,7 +158,8 @@ function buildPasskeyInspectDrawer(
 	organizationName: string,
 ): SwitchboardDetailDrawerView {
 	const safeLabel = truncateComposerText(passkey.label, MAX_COMPOSER_LABEL_LENGTH);
-	const safeId = truncateComposerText(passkey.id, 256);
+	const displayId = truncateComposerText(passkey.id, MAX_COMPOSER_KEY_VALUE_LENGTH);
+	const trustedId = truncateComposerText(passkey.id, 256);
 	const safeOrg = truncateComposerText(organizationName, MAX_COMPOSER_LABEL_LENGTH);
 	return {
 		mode: 'detail-drawer',
@@ -170,7 +172,7 @@ function buildPasskeyInspectDrawer(
 				title: 'Passkey details',
 				items: [
 					{ label: 'Label', value: safeLabel, monospace: false },
-					{ label: 'Passkey ID', value: safeId, monospace: true },
+					{ label: 'Passkey ID', value: displayId, monospace: true },
 					{ label: 'Organization', value: safeOrg, monospace: false },
 				],
 			},
@@ -179,7 +181,7 @@ function buildPasskeyInspectDrawer(
 			kind: 'editableProposal',
 			payload: {
 				proposalKind: 'removePasskey',
-				passkeyId: safeId,
+				passkeyId: trustedId,
 			},
 			advisoryTitle: truncateComposerText(`Remove passkey ${safeLabel}`, MAX_COMPOSER_LABEL_LENGTH),
 			confirmLabel: 'Remove passkey',

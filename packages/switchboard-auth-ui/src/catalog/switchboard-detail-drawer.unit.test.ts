@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ComposerTimerAdapter } from '@agent-collaboration/switchboard-genui';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +18,70 @@ async function* viewToStream(view: SwitchboardComposedView): AsyncGenerator<stri
 	for (const frame of serializeSwitchboardViewToFrames(view)) {
 		yield `${JSON.stringify(frame)}\n`;
 	}
+}
+
+interface ControlledLineStream {
+	readonly stream: AsyncGenerator<string>;
+	readonly push: (line: string) => void;
+	readonly close: () => void;
+}
+
+function createControlledLineStream(): ControlledLineStream {
+	const queue: string[] = [];
+	let closed = false;
+	let notify: (() => void) | null = null;
+
+	async function* generator(): AsyncGenerator<string> {
+		while (!closed || queue.length > 0) {
+			if (queue.length === 0) {
+				await new Promise<void>((resolve) => {
+					notify = resolve;
+				});
+				notify = null;
+				continue;
+			}
+			const next = queue.shift();
+			if (next !== undefined) {
+				yield `${next}\n`;
+			}
+		}
+	}
+
+	return {
+		stream: generator(),
+		push: (line: string): void => {
+			queue.push(line);
+			notify?.();
+		},
+		close: (): void => {
+			closed = true;
+			notify?.();
+		},
+	};
+}
+
+function makeFakeTimer(): {
+	readonly adapter: ComposerTimerAdapter;
+	readonly fireAll: () => void;
+} {
+	const callbacks = new Set<() => void>();
+	return {
+		adapter: {
+			scheduleTimeout: (callback) => {
+				callbacks.add(callback);
+				return (): void => {
+					callbacks.delete(callback);
+				};
+			},
+		},
+		fireAll: (): void => {
+			const pending = Array.from(callbacks);
+			callbacks.clear();
+			for (const cb of pending) {
+				cb();
+			}
+		},
+	};
 }
 
 describe('SwitchboardRequestBarPanel DetailDrawerHost integration (D1 + D2)', () => {
@@ -169,5 +234,332 @@ describe('SwitchboardRequestBarPanel DetailDrawerHost integration (D1 + D2)', ()
 		});
 		expect(screen.queryByText('Workspace staging audit')).toBeNull();
 		expect(document.querySelectorAll('[data-sb-view="detail-drawer"]')).toHaveLength(1);
+	});
+
+	it('holds propose and detail-drawer escalation actions strictly read-only until done passes final validation (P1-1 + P2-1)', async () => {
+		const proposalStream = createControlledLineStream();
+		const drawerStream = createControlledLineStream();
+		const malformedDrawerStream = createControlledLineStream();
+		let streamCall = 0;
+		const onComposeStream = vi.fn(async () => {
+			streamCall += 1;
+			if (streamCall === 1) return proposalStream.stream;
+			if (streamCall === 2) return drawerStream.stream;
+			return malformedDrawerStream.stream;
+		});
+		const onCommitCreateWorkspace = vi.fn();
+
+		render(
+			createElement(SwitchboardRequestBarPanel, {
+				...baseContext,
+				onComposeStream,
+				onCommitCreateWorkspace,
+				onCommitRemovePasskey: vi.fn(),
+			}),
+		);
+
+		const input = screen.getByLabelText('Request Bar');
+		// 1) Streamed `propose` MUST NOT render actionable buttons until `done` arrives.
+		fireEvent.change(input, { target: { value: 'draft workspace qa-runners' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+
+		await waitFor(() => {
+			expect(onComposeStream).toHaveBeenCalledTimes(1);
+		});
+		proposalStream.push(
+			JSON.stringify({
+				type: 'root',
+				mode: 'propose',
+				title: 'Create workspace qa-runners',
+				subtitle: null,
+				size: null,
+			}),
+		);
+		proposalStream.push(
+			JSON.stringify({
+				type: 'section',
+				section: {
+					kind: 'editableProposal',
+					payload: { proposalKind: 'createWorkspace', name: 'qa-runners', description: 'QA' },
+					advisoryTitle: 'Create workspace qa-runners',
+					confirmLabel: 'Create workspace',
+				},
+			}),
+		);
+		// Wait a tick and verify NO proposal button is rendered before `done`.
+		await waitFor(() => {
+			expect(screen.getByText(/Composing view/i)).toBeTruthy();
+		});
+		expect(screen.queryByRole('button', { name: 'Create workspace' })).toBeNull();
+
+		// Now release `done` -> proposal becomes actionable.
+		proposalStream.push(JSON.stringify({ type: 'done' }));
+		proposalStream.close();
+		await waitFor(() => {
+			expect(screen.getByRole('button', { name: 'Create workspace' })).toBeTruthy();
+		});
+		fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+
+		// 2) Streamed `detail-drawer` opens header-only on frame 1 (P2-1), paints read-only sections,
+		//    and withholds `escalate` button until `done` passes final validation (P1-1).
+		fireEvent.change(input, { target: { value: 'audit yubikey passkey before removing' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => {
+			expect(onComposeStream).toHaveBeenCalledTimes(2);
+		});
+
+		drawerStream.push(
+			JSON.stringify({
+				type: 'root',
+				mode: 'detail-drawer',
+				title: 'Passkey audit',
+				subtitle: 'Streaming inspection',
+				size: 'md',
+			}),
+		);
+		await waitFor(() => {
+			expect(screen.getByText('Passkey audit')).toBeTruthy();
+			expect(screen.getByText('Loading details…')).toBeTruthy();
+		});
+		expect(screen.queryByRole('button', { name: 'Remove passkey' })).toBeNull();
+
+		drawerStream.push(
+			JSON.stringify({
+				type: 'section',
+				section: {
+					kind: 'keyValueList',
+					title: 'Metadata',
+					items: [{ label: 'Passkey ID', value: 'pk-real-x', monospace: true }],
+				},
+			}),
+		);
+		await waitFor(() => {
+			expect(screen.getByText('pk-real-x')).toBeTruthy();
+			expect(screen.getByText('Completing inspection…')).toBeTruthy();
+		});
+
+		// Emit `escalate` while holding back `done`: escalation action MUST remain absent.
+		drawerStream.push(
+			JSON.stringify({
+				type: 'escalate',
+				proposal: {
+					kind: 'editableProposal',
+					payload: { proposalKind: 'removePasskey', passkeyId: 'pk-real-x' },
+					advisoryTitle: 'Remove passkey YubiKey 5C Primary',
+					confirmLabel: 'Remove passkey',
+				},
+			}),
+		);
+		expect(screen.queryByRole('button', { name: 'Remove passkey' })).toBeNull();
+
+		// Release `done` -> escalation button appears.
+		drawerStream.push(JSON.stringify({ type: 'done' }));
+		drawerStream.close();
+		await waitFor(() => {
+			expect(screen.getByRole('button', { name: 'Remove passkey' })).toBeTruthy();
+		});
+
+		// 3) Malformed tail after `escalate` NEVER exposes the action and clears the stream-owned drawer (P1-1 + P1-2).
+		fireEvent.change(input, { target: { value: 'audit passkey with broken tail' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => {
+			expect(onComposeStream).toHaveBeenCalledTimes(3);
+		});
+		malformedDrawerStream.push(
+			JSON.stringify({
+				type: 'root',
+				mode: 'detail-drawer',
+				title: 'Broken audit',
+				subtitle: null,
+				size: 'md',
+			}),
+		);
+		malformedDrawerStream.push(
+			JSON.stringify({
+				type: 'section',
+				section: {
+					kind: 'keyValueList',
+					title: 'Meta',
+					items: [{ label: 'ID', value: 'pk-real-x', monospace: true }],
+				},
+			}),
+		);
+		malformedDrawerStream.push(
+			JSON.stringify({
+				type: 'escalate',
+				proposal: {
+					kind: 'editableProposal',
+					payload: { proposalKind: 'removePasskey', passkeyId: 'pk-real-x' },
+					advisoryTitle: 'Remove',
+					confirmLabel: 'Remove passkey',
+				},
+			}),
+		);
+		await waitFor(() => {
+			expect(screen.getByText('Broken audit')).toBeTruthy();
+		});
+		expect(screen.queryByRole('button', { name: 'Remove passkey' })).toBeNull();
+
+		malformedDrawerStream.push('not valid json tail');
+		malformedDrawerStream.close();
+		await waitFor(() => {
+			expect(screen.queryByText('Broken audit')).toBeNull();
+			expect(document.querySelectorAll('[data-sb-view="detail-drawer"]')).toHaveLength(0);
+		});
+		expect(screen.queryByRole('button', { name: 'Remove passkey' })).toBeNull();
+	});
+
+	it('retires stream on mid-stream drawer close, clears stream drawer on timeout while preserving active draft, clears stale inline override, and unmounts mounted drawer on org switch (P1-2 + P2-1)', async () => {
+		const showStream = createControlledLineStream();
+		const closeableDrawerStream = createControlledLineStream();
+		const stalledDrawerStream = createControlledLineStream();
+		let streamIndex = 0;
+		const onComposeStream = vi.fn(async () => {
+			streamIndex += 1;
+			if (streamIndex === 1) return showStream.stream;
+			if (streamIndex === 2) return closeableDrawerStream.stream;
+			return stalledDrawerStream.stream;
+		});
+		const timer = makeFakeTimer();
+
+		const { rerender } = render(
+			createElement(SwitchboardRequestBarPanel, {
+				...baseContext,
+				onComposeStream,
+				onCommitCreateWorkspace: vi.fn(),
+				onCommitRemovePasskey: vi.fn(),
+				streamTimeoutMs: 5000,
+				streamTimer: timer.adapter,
+			}),
+		);
+
+		const input = screen.getByLabelText('Request Bar');
+
+		// P2-1: Open a Tier-0 read-only `show` view, then start a Tier-1 `show` stream and verify progressive paint is NOT suppressed by stale `activeViewOverride`.
+		fireEvent.change(input, { target: { value: 'pending approvals' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		expect(screen.getByText('1 pending approval in Sunstack')).toBeTruthy();
+
+		fireEvent.change(input, { target: { value: 'summarize workspace policies' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => {
+			expect(onComposeStream).toHaveBeenCalledTimes(1);
+		});
+		showStream.push(
+			JSON.stringify({
+				type: 'root',
+				mode: 'show',
+				title: 'Live policy summary',
+				subtitle: null,
+				size: null,
+			}),
+		);
+		showStream.push(
+			JSON.stringify({
+				type: 'section',
+				section: {
+					kind: 'statusNotice',
+					tone: 'info',
+					title: 'Progressive section 1',
+					detail: 'Painted before done.',
+				},
+			}),
+		);
+		await waitFor(() => {
+			expect(screen.getByText('Progressive section 1')).toBeTruthy();
+		});
+		showStream.push(JSON.stringify({ type: 'done' }));
+		showStream.close();
+
+		// P1-2: Closing a streaming drawer retires the stream so late frames never reopen it.
+		fireEvent.change(input, { target: { value: 'stream drawer to close early' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => {
+			expect(onComposeStream).toHaveBeenCalledTimes(2);
+		});
+		closeableDrawerStream.push(
+			JSON.stringify({
+				type: 'root',
+				mode: 'detail-drawer',
+				title: 'Dismissible drawer',
+				subtitle: null,
+				size: 'sm',
+			}),
+		);
+		await waitFor(() => {
+			expect(screen.getByText('Dismissible drawer')).toBeTruthy();
+		});
+		fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		await waitFor(() => {
+			expect(screen.queryByText('Dismissible drawer')).toBeNull();
+		});
+		// Late frames MUST NOT reopen the dismissed drawer.
+		closeableDrawerStream.push(
+			JSON.stringify({
+				type: 'section',
+				section: {
+					kind: 'keyValueList',
+					title: 'Late section',
+					items: [{ label: 'Late', value: 'Should stay closed', monospace: false }],
+				},
+			}),
+		);
+		closeableDrawerStream.push(JSON.stringify({ type: 'done' }));
+		closeableDrawerStream.close();
+		expect(screen.queryByText('Dismissible drawer')).toBeNull();
+		expect(screen.queryByText('Should stay closed')).toBeNull();
+
+		// P1-2: Open an active createWorkspace draft, start a streaming drawer that times out -> drawer clears while draft stays intact.
+		fireEvent.change(input, { target: { value: 'create workspace' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => {
+			expect(screen.getByRole('button', { name: 'Create workspace' })).toBeTruthy();
+		});
+
+		fireEvent.change(input, { target: { value: 'stalled drawer inspection' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => {
+			expect(onComposeStream).toHaveBeenCalledTimes(3);
+		});
+		stalledDrawerStream.push(
+			JSON.stringify({
+				type: 'root',
+				mode: 'detail-drawer',
+				title: 'Stalled drawer',
+				subtitle: null,
+				size: 'md',
+			}),
+		);
+		await waitFor(() => {
+			expect(screen.getByText('Stalled drawer')).toBeTruthy();
+		});
+		timer.fireAll();
+		await waitFor(() => {
+			expect(screen.queryByText('Stalled drawer')).toBeNull();
+		});
+		// Active trusted draft survives stream timeout.
+		expect(screen.getByRole('button', { name: 'Create workspace' })).toBeTruthy();
+		stalledDrawerStream.close();
+
+		// P1-2: Org switch unmounts a genuinely mounted detail-drawer.
+		fireEvent.change(input, { target: { value: 'inspect staging' } });
+		fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => {
+			expect(screen.getByText('Workspace: staging')).toBeTruthy();
+		});
+		rerender(
+			createElement(SwitchboardRequestBarPanel, {
+				...baseContext,
+				orgKey: 'org-2',
+				organizationName: 'Other Org',
+				onComposeStream,
+				onCommitCreateWorkspace: vi.fn(),
+				onCommitRemovePasskey: vi.fn(),
+				streamTimeoutMs: 5000,
+				streamTimer: timer.adapter,
+			}),
+		);
+		expect(screen.queryByText('Workspace: staging')).toBeNull();
+		expect(document.querySelectorAll('[data-sb-view="detail-drawer"]')).toHaveLength(0);
 	});
 });

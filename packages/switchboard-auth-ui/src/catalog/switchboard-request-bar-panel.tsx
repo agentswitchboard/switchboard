@@ -1,19 +1,15 @@
 import {
-	DetailDrawerHost,
 	reduceProposalState,
 	RequestBar,
-	TrustedDestructiveConfirmDialog,
 	useComposerStream,
 	type ComposerStreamSource,
 	type ComposerTimerAdapter,
 	type TrustedDestructiveTarget,
 } from '@agent-collaboration/switchboard-genui';
-import { CheckCircle2Icon, FolderPlusIcon, ShieldCheckIcon } from 'lucide-react';
 import { useCallback, useMemo, useState, type ReactElement } from 'react';
 
 import {
 	SwitchboardComposedViewRenderer,
-	SwitchboardDetailDrawerRenderer,
 	type ComposerApprovalSummaryItem,
 	type SwitchboardComposerCallbacks,
 } from '../registry/switchboard-registry';
@@ -23,13 +19,17 @@ import {
 	type AuthFastSearchContext,
 	type AuthFastSearchHit,
 } from './auth-fast-search';
+import { buildRequestBarQuickChips, RequestBarOverlays } from './request-bar-overlays';
 import {
 	applyCompletedStreamView,
 	applyDrawerEscalation,
 	applyFastSearchHit,
+	applyProgressiveStreamView,
 	buildTrustedPasskeyTargets,
 	classifySwitchboardViewPhase,
+	clearStreamOwnedDrawer,
 	createInitialPanelState,
+	preparePanelForNewStream,
 	proposalBadgeFor,
 	type ScopedPanelState,
 } from './request-bar-panel-state';
@@ -47,7 +47,7 @@ import {
 	type KnownPasskeySummary,
 	type KnownWorkspaceSummary,
 	type SwitchboardComposedView,
-	type SwitchboardDetailDrawerView,
+	type SwitchboardProgressiveView,
 	type SwitchboardProposalPayload,
 	type SwitchboardStreamFrame,
 } from './switchboard-catalog';
@@ -80,24 +80,12 @@ export interface SwitchboardRequestBarPanelProps {
 	readonly streamTimer?: ComposerTimerAdapter;
 }
 
-const QUICK_CHIP_SPECS = [
-	{ id: 'show-approvals', label: 'Approvals', prompt: 'pending approvals' },
-	{ id: 'propose-workspace', label: 'New workspace', prompt: 'create workspace' },
-	{ id: 'open-security', label: 'Security', prompt: 'security' },
-] as const;
-
-function chipIconFor(id: (typeof QUICK_CHIP_SPECS)[number]['id']): ReactElement {
-	if (id === 'show-approvals') return <CheckCircle2Icon className="size-3.5" aria-hidden="true" />;
-	if (id === 'propose-workspace') return <FolderPlusIcon className="size-3.5" aria-hidden="true" />;
-	return <ShieldCheckIcon className="size-3.5" aria-hidden="true" />;
-}
-
 /**
  * Pure Layer 3A Switchboard Auth Request Bar panel (zero direct network/storage globals).
  * Combines 0ms Tier-0 fast-search, Tier-1 validated typed NDJSON streaming via injected
  * `onComposeStream`, exhaustive TypeScript rendering, max-1 `DetailDrawerHost` with
- * inspect-to-escalate handoff, max-1 active proposal guard, and trusted-ID destructive
- * `AlertDialog` confirmation for `removePasskey`.
+ * read-only progressive streaming + post-validation inspect-to-escalate handoff, max-1 active
+ * proposal guard, and trusted-ID destructive `AlertDialog` confirmation for `removePasskey`.
  */
 export function SwitchboardRequestBarPanel({
 	orgKey,
@@ -182,10 +170,8 @@ export function SwitchboardRequestBarPanel({
 	);
 
 	const handleStreamViewProgress = useCallback(
-		(partialView: SwitchboardComposedView): void => {
-			if (partialView.mode === 'detail-drawer') {
-				updateScopedPanel((current) => ({ ...current, activeDetailDrawer: partialView }));
-			}
+		(partialView: SwitchboardProgressiveView): void => {
+			updateScopedPanel((current) => applyProgressiveStreamView(current, partialView));
 		},
 		[updateScopedPanel],
 	);
@@ -197,7 +183,15 @@ export function SwitchboardRequestBarPanel({
 		[updateScopedPanel],
 	);
 
-	const stream = useComposerStream<SwitchboardComposedView, SwitchboardStreamFrame>({
+	const handleStreamViewError = useCallback((): void => {
+		updateScopedPanel((current) => clearStreamOwnedDrawer(current));
+	}, [updateScopedPanel]);
+
+	const stream = useComposerStream<
+		SwitchboardComposedView,
+		SwitchboardStreamFrame,
+		SwitchboardProgressiveView
+	>({
 		orgKey,
 		frameSchema: SwitchboardStreamFrameSchema,
 		createAssembler: createSwitchboardViewStreamAssembler,
@@ -206,6 +200,7 @@ export function SwitchboardRequestBarPanel({
 		classifyViewPhase: classifySwitchboardViewPhase,
 		onViewProgress: handleStreamViewProgress,
 		onViewComplete: handleStreamViewComplete,
+		onViewError: handleStreamViewError,
 		...(streamTimeoutMs === undefined ? {} : { timeoutMs: streamTimeoutMs }),
 		...(streamTimer === undefined ? {} : { timer: streamTimer }),
 	});
@@ -213,8 +208,21 @@ export function SwitchboardRequestBarPanel({
 		dismiss: dismissStream,
 		retry: retryStream,
 		setLocalView,
-		submitPrompt: submitStreamPrompt,
+		submitPrompt: submitStreamPromptRaw,
 	} = stream;
+
+	const startStreamPrompt = useCallback(
+		(prompt: string): void => {
+			updateScopedPanel((current) => preparePanelForNewStream(current));
+			submitStreamPromptRaw(prompt);
+		},
+		[submitStreamPromptRaw, updateScopedPanel],
+	);
+
+	const handleRetryStream = useCallback((): void => {
+		updateScopedPanel((current) => preparePanelForNewStream(current));
+		retryStream();
+	}, [retryStream, updateScopedPanel]);
 
 	const runCreateWorkspaceCommit = useCallback(
 		(
@@ -352,6 +360,18 @@ export function SwitchboardRequestBarPanel({
 		[activePanel, setLocalView, updateScopedPanel],
 	);
 
+	const handleCloseDrawer = useCallback((): void => {
+		const isStreamOwned =
+			activeDetailDrawer.kind === 'stream-loading' || activeDetailDrawer.kind === 'stream-ready';
+		updateScopedPanel((current) => ({
+			...current,
+			activeDetailDrawer: { kind: 'none' },
+		}));
+		if (isStreamOwned) {
+			dismissStream();
+		}
+	}, [activeDetailDrawer.kind, dismissStream, updateScopedPanel]);
+
 	const handleSubmitPrompt = useCallback(
 		(rawPrompt: string): void => {
 			const hit = matchAuthFastSearchHit(rawPrompt, {
@@ -361,7 +381,7 @@ export function SwitchboardRequestBarPanel({
 				pendingApprovalCount,
 			});
 			if (hit === null) {
-				submitStreamPrompt(rawPrompt);
+				startStreamPrompt(rawPrompt);
 				return;
 			}
 			if (hit.kind === 'destination') {
@@ -384,14 +404,14 @@ export function SwitchboardRequestBarPanel({
 			organizationName,
 			pendingApprovalCount,
 			setLocalView,
-			submitStreamPrompt,
+			startStreamPrompt,
 			updateScopedPanel,
 		],
 	);
 
 	const sharedCallbacks = useMemo(
 		() => ({
-			onClarify: submitStreamPrompt,
+			onClarify: startStreamPrompt,
 			onDiscardProposal: handleDiscardProposal,
 			onSubmitProposal: handleSubmitProposal,
 			onUpdateProposalPayload: (payload: SwitchboardProposalPayload): void => {
@@ -421,12 +441,25 @@ export function SwitchboardRequestBarPanel({
 			organizationName,
 			pendingApprovals,
 			proposalState,
-			submitStreamPrompt,
+			startStreamPrompt,
 			updateScopedPanel,
 		],
 	);
 
-	const rawDisplayedView = activeViewOverride ?? stream.view;
+	// While streaming, expose ONLY read-only progressive `show` views inline (P1-1 + P2-1).
+	const progressiveInlineShowView: SwitchboardComposedView | null =
+		stream.phase === 'streaming' &&
+		stream.partialView?.mode === 'show' &&
+		stream.partialView.sections.length > 0
+			? {
+					mode: 'show',
+					title: stream.partialView.title,
+					subtitle: stream.partialView.subtitle,
+					sections: [...stream.partialView.sections],
+				}
+			: null;
+
+	const rawDisplayedView = progressiveInlineShowView ?? activeViewOverride ?? stream.view;
 	const inlineDisplayedView = rawDisplayedView?.mode === 'detail-drawer' ? null : rawDisplayedView;
 	const displayedProposalBadge = proposalBadgeFor(
 		inlineDisplayedView === null ? null : extractProposalFromView(inlineDisplayedView),
@@ -445,12 +478,12 @@ export function SwitchboardRequestBarPanel({
 				updateScopedPanel((current) =>
 					hasSeparateShowView
 						? {
-								...current,
+								...clearStreamOwnedDrawer(current),
 								activeViewOverride: current.activeProposalView,
 								draftBlockedNotice: null,
 							}
 						: {
-								...current,
+								...clearStreamOwnedDrawer(current),
 								proposalState: reduceProposalState(current.proposalState, { kind: 'discard' })
 									.state,
 								activeProposalView: null,
@@ -481,15 +514,7 @@ export function SwitchboardRequestBarPanel({
 	);
 
 	const quickChips = useMemo(
-		() =>
-			QUICK_CHIP_SPECS.map((chip) => ({
-				id: chip.id,
-				label: chip.label,
-				icon: chipIconFor(chip.id),
-				onSelect: (): void => {
-					handleSubmitPrompt(chip.prompt);
-				},
-			})),
+		() => buildRequestBarQuickChips(handleSubmitPrompt),
 		[handleSubmitPrompt],
 	);
 
@@ -528,10 +553,10 @@ export function SwitchboardRequestBarPanel({
 				onSubmitPrompt={handleSubmitPrompt}
 				streamPhase={stream.phase}
 				streamError={stream.error}
-				onRetryStream={retryStream}
+				onRetryStream={handleRetryStream}
 				onDismissStream={(): void => {
 					updateScopedPanel((current) => ({
-						...current,
+						...clearStreamOwnedDrawer(current),
 						activeViewOverride: current.activeProposalView,
 						draftBlockedNotice: null,
 					}));
@@ -543,42 +568,15 @@ export function SwitchboardRequestBarPanel({
 				}}
 			/>
 
-			<DetailDrawerHost<SwitchboardDetailDrawerView>
-				activeItem={activeDetailDrawer}
-				getTitle={(drawerView) => drawerView.title}
-				getDescription={(drawerView) => drawerView.subtitle}
-				getSize={(drawerView) => drawerView.size}
-				renderBody={(drawerView) => (
-					<SwitchboardDetailDrawerRenderer view={drawerView} callbacks={mainCallbacks} />
-				)}
-				getEscalateAction={(drawerView) =>
-					drawerView.escalateProposal === null
-						? null
-						: {
-								label: drawerView.escalateProposal.confirmLabel,
-								destructive: drawerView.escalateProposal.payload.proposalKind === 'removePasskey',
-								onEscalate: (): void => {
-									if (drawerView.escalateProposal !== null) {
-										handleEscalateFromDrawer(drawerView.escalateProposal);
-									}
-								},
-							}
-				}
-				onClose={(): void => {
-					updateScopedPanel((current) => ({ ...current, activeDetailDrawer: null }));
-				}}
-			/>
-
-			<TrustedDestructiveConfirmDialog
-				open={confirmingPasskeyId !== null}
-				targetId={confirmingPasskeyId}
-				trustedTargets={trustedPasskeyTargets}
-				actionHeading="Remove passkey"
-				defaultConsequence="Removing this passkey immediately revokes it for sign-in and cannot be undone."
-				confirmActionLabel="Remove passkey"
-				targetIdLabel="Passkey ID"
-				submitting={proposalState.kind === 'submitting'}
-				onCancel={(): void => {
+			<RequestBarOverlays
+				activeDetailDrawer={activeDetailDrawer}
+				mainCallbacks={mainCallbacks}
+				onEscalateFromDrawer={handleEscalateFromDrawer}
+				onCloseDrawer={handleCloseDrawer}
+				confirmingPasskeyId={confirmingPasskeyId}
+				trustedPasskeyTargets={trustedPasskeyTargets}
+				proposalSubmitting={proposalState.kind === 'submitting'}
+				onCancelDestructive={(): void => {
 					updateScopedPanel((current) => ({
 						...current,
 						proposalState: reduceProposalState(current.proposalState, {
@@ -586,7 +584,7 @@ export function SwitchboardRequestBarPanel({
 						}).state,
 					}));
 				}}
-				onConfirm={handleConfirmDestructive}
+				onConfirmDestructive={handleConfirmDestructive}
 			/>
 		</>
 	);

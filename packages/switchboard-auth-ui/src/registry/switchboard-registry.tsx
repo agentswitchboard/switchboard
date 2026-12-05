@@ -1,6 +1,7 @@
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import {
 	Table,
 	TableBody,
@@ -21,6 +22,7 @@ import type {
 	SwitchboardComposedView,
 	SwitchboardDetailDrawerView,
 	SwitchboardProposalPayload,
+	SwitchboardReadOnlySection,
 	SwitchboardSection,
 } from '../catalog/switchboard-catalog';
 import {
@@ -327,6 +329,39 @@ export function SwitchboardSectionRenderer({
 			return exhaustive;
 		}
 	}
+}
+
+export interface SwitchboardProgressiveDrawerBodyProps {
+	readonly sections: readonly SwitchboardReadOnlySection[];
+	readonly callbacks: SwitchboardComposerCallbacks;
+}
+
+/**
+ * Read-only progressive body mounted inside `DetailDrawerHost` while a drawer stream is
+ * still in flight (header-only loading state on frame 1, followed by read-only sections).
+ */
+export function SwitchboardProgressiveDrawerBody({
+	sections,
+	callbacks,
+}: SwitchboardProgressiveDrawerBodyProps): ReactElement {
+	return (
+		<div className="flex flex-col gap-4">
+			{sections.map((section, index) => (
+				<SwitchboardSectionRenderer
+					key={`${section.kind}-${String(index)}`}
+					section={section}
+					callbacks={callbacks}
+				/>
+			))}
+			<div
+				role="status"
+				className="flex items-center gap-2 rounded-lg border border-border-subtle bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground"
+			>
+				<Spinner />
+				<span>{sections.length === 0 ? 'Loading details…' : 'Completing inspection…'}</span>
+			</div>
+		</div>
+	);
 }
 
 export interface SwitchboardDetailDrawerRendererProps {

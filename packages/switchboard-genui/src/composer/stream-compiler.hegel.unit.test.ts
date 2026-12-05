@@ -458,4 +458,137 @@ describe('Tier 2 Hegel PBT: typed NDJSON stream compiler fail-closed invariants 
 		}
 		expect(timeoutTimer.activeCount()).toBe(0);
 	});
+
+	it('enforces line, stream, frame, depth, and duplicate-key budgets on complete and unterminated payloads (P1-5)', async () => {
+		// Unterminated line exceeding maxLineBytes fails BEFORE any newline arrives.
+		async function* unterminatedLineStream(): AsyncGenerator<string> {
+			yield '{"type":"root","mode":"show","title":"';
+			yield 'a'.repeat(120);
+		}
+		const lineBudgetResult = await consumeComposerNdjsonStream({
+			stream: unterminatedLineStream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+			budgets: { maxLineBytes: 96 },
+		});
+		expect(lineBudgetResult.kind).toBe('error');
+		if (lineBudgetResult.kind === 'error') {
+			expect(lineBudgetResult.error.code).toBe('budget-exceeded');
+		}
+
+		// Complete line exceeding maxLineBytes fails closed.
+		async function* oversizedCompleteLineStream(): AsyncGenerator<string> {
+			yield `${JSON.stringify({ type: 'root', mode: 'show', title: 'x'.repeat(120) })}\n`;
+			yield `${JSON.stringify({ type: 'done' })}\n`;
+		}
+		const completeLineBudget = await consumeComposerNdjsonStream({
+			stream: oversizedCompleteLineStream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+			budgets: { maxLineBytes: 96 },
+		});
+		expect(completeLineBudget.kind).toBe('error');
+		if (completeLineBudget.kind === 'error') {
+			expect(completeLineBudget.error.code).toBe('budget-exceeded');
+		}
+
+		// Unterminated stream exceeding maxStreamBytes fails closed.
+		async function* oversizedTotalStream(): AsyncGenerator<string> {
+			yield `${JSON.stringify({ type: 'root', mode: 'show', title: 'Ok' })}\n`;
+			yield `${JSON.stringify({ type: 'section', section: { kind: 'notice', title: 'A', detail: 'b'.repeat(80) } })}\n`;
+			yield 'still-streaming-without-newline'.repeat(4);
+		}
+		const streamBudgetResult = await consumeComposerNdjsonStream({
+			stream: oversizedTotalStream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+			budgets: { maxStreamBytes: 180 },
+		});
+		expect(streamBudgetResult.kind).toBe('error');
+		if (streamBudgetResult.kind === 'error') {
+			expect(streamBudgetResult.error.code).toBe('budget-exceeded');
+		}
+
+		// Frame count budget fails closed.
+		async function* tooManyFramesStream(): AsyncGenerator<string> {
+			yield `${JSON.stringify({ type: 'root', mode: 'show', title: 'Ok' })}\n`;
+			yield `${JSON.stringify({ type: 'section', section: { kind: 'notice', title: '1', detail: 'a' } })}\n`;
+			yield `${JSON.stringify({ type: 'section', section: { kind: 'notice', title: '2', detail: 'b' } })}\n`;
+			yield `${JSON.stringify({ type: 'done' })}\n`;
+		}
+		const frameBudgetResult = await consumeComposerNdjsonStream({
+			stream: tooManyFramesStream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+			budgets: { maxFrames: 3 },
+		});
+		expect(frameBudgetResult.kind).toBe('error');
+		if (frameBudgetResult.kind === 'error') {
+			expect(frameBudgetResult.error.code).toBe('budget-exceeded');
+		}
+
+		// Duplicate JSON keys inside a frame line fail closed before JSON.parse.
+		const dupLine = parseStrictNdjsonFrame(
+			'{"type":"root","mode":"show","title":"First","title":"Spoofed"}',
+			testFrameSchema,
+		);
+		expect(dupLine.kind).toBe('error');
+		if (dupLine.kind === 'error') {
+			expect(dupLine.error.code).toBe('invalid-frame');
+		}
+
+		// Excess JSON nesting depth inside a frame fails closed with budget-exceeded.
+		const deepLine = parseStrictNdjsonFrame('{"a":[[[[[[1]]]]]]}', testFrameSchema, {
+			maxNestingDepth: 4,
+		});
+		expect(deepLine.kind).toBe('error');
+		if (deepLine.kind === 'error') {
+			expect(deepLine.error.code).toBe('budget-exceeded');
+		}
+	});
+
+	it('preserves multi-byte UTF-8 characters and escaped quotes/newlines across 1-byte chunk boundaries', async () => {
+		const validLines = [
+			JSON.stringify({
+				type: 'root',
+				mode: 'show',
+				title: '日本語 "quoted"\nline 🚀',
+			}),
+			JSON.stringify({
+				type: 'section',
+				section: {
+					kind: 'notice',
+					title: 'Café \\\\ "test"',
+					detail: 'Line1\nLine2 — 🔐',
+				},
+			}),
+			JSON.stringify({ type: 'done' }),
+		];
+		const bytes = new TextEncoder().encode(`${validLines.join('\n')}\n`);
+		async function* singleByteStream(): AsyncGenerator<Uint8Array> {
+			for (let offset = 0; offset < bytes.byteLength; offset += 1) {
+				yield bytes.slice(offset, offset + 1);
+			}
+		}
+
+		const result = await consumeComposerNdjsonStream({
+			stream: singleByteStream(),
+			frameSchema: testFrameSchema,
+			createAssembler: createTestAssembler,
+			validateView: strictTestViewValidator,
+		});
+		expect(result.kind).toBe('complete');
+		if (result.kind === 'complete') {
+			expect(result.view.title).toBe('日本語 "quoted"\nline 🚀');
+			expect(result.view.sections[0]).toEqual({
+				kind: 'notice',
+				title: 'Café \\\\ "test"',
+				detail: 'Line1\nLine2 — 🔐',
+			});
+		}
+	});
 });

@@ -10,19 +10,41 @@ import {
 	extractProposalFromView,
 	type AuthFastSearchHit,
 } from './auth-fast-search';
-import type {
-	EditableProposalSection,
-	KnownPasskeySummary,
-	SwitchboardComposedView,
-	SwitchboardDetailDrawerView,
-	SwitchboardProposalPayload,
+import {
+	validateSwitchboardComposedView,
+	type DetailDrawerSize,
+	type EditableProposalSection,
+	type KnownPasskeySummary,
+	type SwitchboardComposedView,
+	type SwitchboardDetailDrawerView,
+	type SwitchboardProgressiveView,
+	type SwitchboardProposalPayload,
+	type SwitchboardReadOnlySection,
 } from './switchboard-catalog';
+
+export type ActiveDetailDrawerState =
+	| { readonly kind: 'none' }
+	| {
+			readonly kind: 'local';
+			readonly view: SwitchboardDetailDrawerView;
+	  }
+	| {
+			readonly kind: 'stream-loading';
+			readonly title: string;
+			readonly subtitle: string | null;
+			readonly size: DetailDrawerSize;
+			readonly sections: readonly SwitchboardReadOnlySection[];
+	  }
+	| {
+			readonly kind: 'stream-ready';
+			readonly view: SwitchboardDetailDrawerView;
+	  };
 
 export interface ScopedPanelState {
 	readonly orgKey: string;
 	readonly proposalState: ProposalState<SwitchboardProposalPayload>;
 	readonly activeProposalView: SwitchboardComposedView | null;
-	readonly activeDetailDrawer: SwitchboardDetailDrawerView | null;
+	readonly activeDetailDrawer: ActiveDetailDrawerState;
 	readonly draftBlockedNotice: string | null;
 	readonly activeViewOverride: SwitchboardComposedView | null;
 }
@@ -32,7 +54,7 @@ export function createInitialPanelState(orgKey: string): ScopedPanelState {
 		orgKey,
 		proposalState: { kind: 'none' },
 		activeProposalView: null,
-		activeDetailDrawer: null,
+		activeDetailDrawer: { kind: 'none' },
 		draftBlockedNotice: null,
 		activeViewOverride: null,
 	};
@@ -48,12 +70,54 @@ export function classifySwitchboardViewPhase(view: SwitchboardComposedView): 're
 	return view.mode === 'clarify' ? 'clarified' : 'ready';
 }
 
+/**
+ * Prepares panel state when a new Tier-1 stream starts:
+ * - Clears any stale non-draft inline `activeViewOverride` so progressive read-only `show`
+ *   results paint immediately (P2-1).
+ * - Clears any prior stream-owned drawer while preserving any active trusted proposal draft.
+ */
+export function preparePanelForNewStream(current: ScopedPanelState): ScopedPanelState {
+	const keepsDraftOverride =
+		current.activeProposalView !== null &&
+		current.activeViewOverride === current.activeProposalView;
+	const clearsDrawer =
+		current.activeDetailDrawer.kind === 'stream-loading' ||
+		current.activeDetailDrawer.kind === 'stream-ready';
+	return {
+		...current,
+		activeViewOverride: keepsDraftOverride ? current.activeProposalView : null,
+		activeDetailDrawer: clearsDrawer ? { kind: 'none' } : current.activeDetailDrawer,
+	};
+}
+
+export function applyProgressiveStreamView(
+	current: ScopedPanelState,
+	partial: SwitchboardProgressiveView,
+): ScopedPanelState {
+	if (partial.mode === 'detail-drawer') {
+		return {
+			...current,
+			activeDetailDrawer: {
+				kind: 'stream-loading',
+				title: partial.title,
+				subtitle: partial.subtitle,
+				size: partial.size,
+				sections: partial.sections,
+			},
+		};
+	}
+	return current;
+}
+
 export function applyCompletedStreamView(
 	current: ScopedPanelState,
 	completedView: SwitchboardComposedView,
 ): ScopedPanelState {
 	if (completedView.mode === 'detail-drawer') {
-		return { ...current, activeDetailDrawer: completedView };
+		return {
+			...current,
+			activeDetailDrawer: { kind: 'stream-ready', view: completedView },
+		};
 	}
 	const incomingProposal = extractProposalFromView(completedView);
 	if (incomingProposal === null) {
@@ -80,6 +144,20 @@ export function applyCompletedStreamView(
 	};
 }
 
+/**
+ * Clears any stream-owned drawer when a stream fails, times out, or is dismissed (P1-2),
+ * while explicitly preserving an active trusted proposal draft.
+ */
+export function clearStreamOwnedDrawer(current: ScopedPanelState): ScopedPanelState {
+	if (
+		current.activeDetailDrawer.kind === 'stream-loading' ||
+		current.activeDetailDrawer.kind === 'stream-ready'
+	) {
+		return { ...current, activeDetailDrawer: { kind: 'none' } };
+	}
+	return current;
+}
+
 export function applyDrawerEscalation(
 	current: ScopedPanelState,
 	section: EditableProposalSection,
@@ -99,7 +177,7 @@ export function applyDrawerEscalation(
 		return {
 			nextState: {
 				...current,
-				activeDetailDrawer: null,
+				activeDetailDrawer: { kind: 'none' },
 				draftBlockedNotice:
 					reduced.blockedReason ??
 					'Finish or discard the active draft before opening another proposal.',
@@ -110,7 +188,7 @@ export function applyDrawerEscalation(
 	return {
 		nextState: {
 			...current,
-			activeDetailDrawer: null,
+			activeDetailDrawer: { kind: 'none' },
 			proposalState: reduced.state,
 			activeProposalView: proposalView,
 			draftBlockedNotice: null,
@@ -139,8 +217,19 @@ export function applyFastSearchHit(
 	readonly dismissStream: boolean;
 } {
 	if (hit.kind === 'detail-drawer') {
+		const validated = validateSwitchboardComposedView(hit.view);
+		if (validated.kind !== 'valid' || validated.view.mode !== 'detail-drawer') {
+			return {
+				nextState: { ...current, activeDetailDrawer: { kind: 'none' } },
+				localView: null,
+				dismissStream: true,
+			};
+		}
 		return {
-			nextState: { ...current, activeDetailDrawer: hit.view },
+			nextState: {
+				...current,
+				activeDetailDrawer: { kind: 'local', view: validated.view },
+			},
 			localView: null,
 			dismissStream: true,
 		};

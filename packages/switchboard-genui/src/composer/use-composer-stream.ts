@@ -11,24 +11,28 @@ import {
 	type ComposerTimerAdapter,
 	type ComposerViewValidationResult,
 	type NdjsonStreamAssembler,
+	type NdjsonStreamBudgets,
 } from './stream-compiler';
 
-export interface UseComposerStreamOptions<TView, TFrame> {
+export interface UseComposerStreamOptions<TView, TFrame, TPartial = TView> {
 	readonly orgKey: string;
 	readonly frameSchema: z.ZodType<TFrame>;
-	readonly createAssembler: () => NdjsonStreamAssembler<TView, TFrame>;
+	readonly createAssembler: () => NdjsonStreamAssembler<TView, TFrame, TPartial>;
 	readonly validateView: (candidate: unknown) => ComposerViewValidationResult<TView>;
 	readonly openStream: (prompt: string, signal: AbortSignal) => Promise<ComposerStreamSource>;
 	readonly classifyViewPhase?: (view: TView) => 'ready' | 'clarified';
-	readonly onViewProgress?: (view: TView) => void;
+	readonly onViewProgress?: (partial: TPartial) => void;
 	readonly onViewComplete?: (view: TView) => void;
+	readonly onViewError?: (error: ComposerStreamError) => void;
+	readonly budgets?: NdjsonStreamBudgets;
 	readonly timeoutMs?: number;
 	readonly timer?: ComposerTimerAdapter;
 }
 
-export interface UseComposerStreamState<TView> {
+export interface UseComposerStreamState<TView, TPartial = TView> {
 	readonly phase: ComposerStreamPhase;
 	readonly view: TView | null;
+	readonly partialView: TPartial | null;
 	readonly error: ComposerStreamError | null;
 	readonly lastPrompt: string | null;
 	readonly setLocalView: (view: TView) => void;
@@ -37,27 +41,31 @@ export interface UseComposerStreamState<TView> {
 	readonly dismiss: () => void;
 }
 
-interface ScopedStreamState<TView> {
+interface ScopedStreamState<TView, TPartial> {
 	readonly orgKey: string;
 	readonly phase: ComposerStreamPhase;
 	readonly view: TView | null;
+	readonly partialView: TPartial | null;
 	readonly error: ComposerStreamError | null;
 	readonly lastPrompt: string | null;
 }
 
-function createIdleStreamState<TView>(orgKey: string): ScopedStreamState<TView> {
+function createIdleStreamState<TView, TPartial>(
+	orgKey: string,
+): ScopedStreamState<TView, TPartial> {
 	return {
 		orgKey,
 		phase: 'idle',
 		view: null,
+		partialView: null,
 		error: null,
 		lastPrompt: null,
 	};
 }
 
-export function useComposerStream<TView, TFrame>(
-	options: UseComposerStreamOptions<TView, TFrame>,
-): UseComposerStreamState<TView> {
+export function useComposerStream<TView, TFrame, TPartial = TView>(
+	options: UseComposerStreamOptions<TView, TFrame, TPartial>,
+): UseComposerStreamState<TView, TPartial> {
 	const {
 		orgKey,
 		frameSchema,
@@ -67,12 +75,14 @@ export function useComposerStream<TView, TFrame>(
 		classifyViewPhase,
 		onViewProgress,
 		onViewComplete,
+		onViewError,
+		budgets,
 		timeoutMs,
 		timer,
 	} = options;
 
-	const [scopedState, setScopedState] = useState<ScopedStreamState<TView>>(() =>
-		createIdleStreamState<TView>(orgKey),
+	const [scopedState, setScopedState] = useState<ScopedStreamState<TView, TPartial>>(() =>
+		createIdleStreamState<TView, TPartial>(orgKey),
 	);
 
 	const controllerRef = useRef<AbortController | null>(null);
@@ -99,14 +109,14 @@ export function useComposerStream<TView, TFrame>(
 	);
 
 	if (scopedState.orgKey !== orgKey) {
-		setScopedState(createIdleStreamState<TView>(orgKey));
+		setScopedState(createIdleStreamState<TView, TPartial>(orgKey));
 	}
 	const activeState =
-		scopedState.orgKey === orgKey ? scopedState : createIdleStreamState<TView>(orgKey);
+		scopedState.orgKey === orgKey ? scopedState : createIdleStreamState<TView, TPartial>(orgKey);
 
 	const dismiss = useCallback((): void => {
 		cancelActive();
-		setScopedState(createIdleStreamState<TView>(orgKey));
+		setScopedState(createIdleStreamState<TView, TPartial>(orgKey));
 	}, [cancelActive, orgKey]);
 
 	const setLocalView = useCallback(
@@ -114,29 +124,33 @@ export function useComposerStream<TView, TFrame>(
 			cancelActive();
 			const validated = validateView(candidate);
 			if (validated.kind === 'rejected') {
+				const validationError: ComposerStreamError = {
+					code: 'validation-rejected',
+					message: 'The local view did not match the Switchboard schema.',
+					retryable: false,
+					issues: validated.issues,
+				};
 				setScopedState({
 					orgKey,
 					phase: 'invalid-fallback',
 					view: null,
-					error: {
-						code: 'validation-rejected',
-						message: 'The local view did not match the Switchboard schema.',
-						retryable: false,
-						issues: validated.issues,
-					},
+					partialView: null,
+					error: validationError,
 					lastPrompt: null,
 				});
+				onViewError?.(validationError);
 				return;
 			}
 			setScopedState({
 				orgKey,
 				phase: 'local-ready',
 				view: validated.view,
+				partialView: null,
 				error: null,
 				lastPrompt: null,
 			});
 		},
-		[cancelActive, orgKey, validateView],
+		[cancelActive, onViewError, orgKey, validateView],
 	);
 
 	const submitPrompt = useCallback(
@@ -150,13 +164,14 @@ export function useComposerStream<TView, TFrame>(
 			const controller = new AbortController();
 			controllerRef.current = controller;
 
-			setScopedState((prev) => ({
+			setScopedState({
 				orgKey,
 				phase: 'streaming',
-				view: prev.orgKey === orgKey ? prev.view : null,
+				view: null,
+				partialView: null,
 				error: null,
 				lastPrompt: trimmed,
-			}));
+			});
 
 			const effectiveTimeoutMs = timeoutMs ?? DEFAULT_COMPOSER_STREAM_TIMEOUT_MS;
 			const activeTimer = timer ?? defaultComposerTimerAdapter;
@@ -182,7 +197,7 @@ export function useComposerStream<TView, TFrame>(
 				scheduleTimeout: () => (): void => {},
 			};
 
-			const transitionToTimeoutFallback = (): void => {
+			const transitionToError = (streamError: ComposerStreamError): void => {
 				if (generationRef.current !== generation) {
 					return;
 				}
@@ -190,12 +205,18 @@ export function useComposerStream<TView, TFrame>(
 					orgKey,
 					phase: 'invalid-fallback',
 					view: null,
-					error: {
-						code: 'timeout',
-						message: `Composer stream timed out after ${String(effectiveTimeoutMs)}ms.`,
-						retryable: true,
-					},
+					partialView: null,
+					error: streamError,
 					lastPrompt: trimmed,
+				});
+				onViewError?.(streamError);
+			};
+
+			const transitionToTimeoutFallback = (): void => {
+				transitionToError({
+					code: 'timeout',
+					message: `Composer stream timed out after ${String(effectiveTimeoutMs)}ms.`,
+					retryable: true,
 				});
 			};
 
@@ -223,13 +244,14 @@ export function useComposerStream<TView, TFrame>(
 						frameSchema,
 						createAssembler,
 						validateView,
+						...(budgets === undefined ? {} : { budgets }),
 						signal: controller.signal,
 						timeoutMs: effectiveTimeoutMs,
 						timer: noOpTimer,
 						onProgress: (progressView) => {
 							if (generationRef.current === generation && !controller.signal.aborted) {
 								setScopedState((prev) =>
-									prev.orgKey === orgKey ? { ...prev, view: progressView } : prev,
+									prev.orgKey === orgKey ? { ...prev, partialView: progressView } : prev,
 								);
 								onViewProgress?.(progressView);
 							}
@@ -246,13 +268,7 @@ export function useComposerStream<TView, TFrame>(
 						return;
 					}
 					if (consumed.kind === 'error') {
-						setScopedState({
-							orgKey,
-							phase: 'invalid-fallback',
-							view: null,
-							error: consumed.error,
-							lastPrompt: trimmed,
-						});
+						transitionToError(consumed.error);
 						return;
 					}
 					const phase = classifyViewPhase?.(consumed.view) ?? 'ready';
@@ -260,6 +276,7 @@ export function useComposerStream<TView, TFrame>(
 						orgKey,
 						phase,
 						view: consumed.view,
+						partialView: null,
 						error: null,
 						lastPrompt: trimmed,
 					});
@@ -275,19 +292,13 @@ export function useComposerStream<TView, TFrame>(
 					if (controller.signal.aborted) {
 						return;
 					}
-					setScopedState({
-						orgKey,
-						phase: 'invalid-fallback',
-						view: null,
-						error: {
-							code: 'http-error',
-							message:
-								caughtError instanceof Error
-									? caughtError.message
-									: 'Composer request failed before streaming began.',
-							retryable: true,
-						},
-						lastPrompt: trimmed,
+					transitionToError({
+						code: 'http-error',
+						message:
+							caughtError instanceof Error
+								? caughtError.message
+								: 'Composer request failed before streaming began.',
+						retryable: true,
 					});
 				} finally {
 					cancelTimeout();
@@ -299,11 +310,13 @@ export function useComposerStream<TView, TFrame>(
 			void run();
 		},
 		[
+			budgets,
 			cancelActive,
 			classifyViewPhase,
 			createAssembler,
 			frameSchema,
 			onViewComplete,
+			onViewError,
 			onViewProgress,
 			openStream,
 			orgKey,
@@ -322,6 +335,7 @@ export function useComposerStream<TView, TFrame>(
 	return {
 		phase: activeState.phase,
 		view: activeState.view,
+		partialView: activeState.partialView,
 		error: activeState.error,
 		lastPrompt: activeState.lastPrompt,
 		setLocalView,

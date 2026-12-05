@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { checkJsonObjectKeysAndDepth, DEFAULT_MAX_JSON_NESTING_DEPTH } from './json-guard';
+
 z.config({ jitless: true });
 
 export type ComposerStreamPhase =
@@ -18,6 +20,7 @@ export type ComposerStreamErrorCode =
 	| 'invalid-frame'
 	| 'validation-rejected'
 	| 'empty-stream'
+	| 'budget-exceeded'
 	| 'stream-error';
 
 export interface ComposerStreamError {
@@ -40,6 +43,16 @@ export interface ComposerTimerAdapter {
 }
 
 export const DEFAULT_COMPOSER_STREAM_TIMEOUT_MS = 5000;
+export const DEFAULT_MAX_NDJSON_LINE_BYTES = 64 * 1024;
+export const DEFAULT_MAX_NDJSON_STREAM_BYTES = 512 * 1024;
+export const DEFAULT_MAX_NDJSON_FRAMES = 64;
+
+export interface NdjsonStreamBudgets {
+	readonly maxLineBytes?: number;
+	readonly maxStreamBytes?: number;
+	readonly maxFrames?: number;
+	readonly maxNestingDepth?: number;
+}
 
 export const defaultComposerTimerAdapter: ComposerTimerAdapter = {
 	scheduleTimeout: (callback, ms) => {
@@ -55,13 +68,59 @@ export type ParsedNdjsonFrame<TFrame> =
 	| { readonly kind: 'frame'; readonly frame: TFrame; readonly rawLine: string }
 	| { readonly kind: 'error'; readonly error: ComposerStreamError };
 
+const utf8Encoder = new TextEncoder();
+
 export function parseStrictNdjsonFrame<TFrame>(
 	rawLine: string,
 	frameSchema: z.ZodType<TFrame>,
+	options: { readonly maxLineBytes?: number; readonly maxNestingDepth?: number } = {},
 ): ParsedNdjsonFrame<TFrame> {
+	const maxLineBytes = options.maxLineBytes ?? DEFAULT_MAX_NDJSON_LINE_BYTES;
+	const maxNestingDepth = options.maxNestingDepth ?? DEFAULT_MAX_JSON_NESTING_DEPTH;
+	if (utf8Encoder.encode(rawLine).byteLength > maxLineBytes) {
+		return {
+			kind: 'error',
+			error: {
+				code: 'budget-exceeded',
+				message: `Composer stream frame exceeded ${String(maxLineBytes)} byte limit.`,
+				retryable: true,
+			},
+		};
+	}
 	const trimmed = rawLine.trim();
 	if (trimmed.length === 0) {
 		return { kind: 'empty' };
+	}
+	const structureCheck = checkJsonObjectKeysAndDepth(trimmed, maxNestingDepth);
+	if (!structureCheck.ok) {
+		if (structureCheck.reason === 'depth-exceeded') {
+			return {
+				kind: 'error',
+				error: {
+					code: 'budget-exceeded',
+					message: `Composer stream frame exceeded nesting depth limit of ${String(structureCheck.maxDepth)}.`,
+					retryable: true,
+				},
+			};
+		}
+		if (structureCheck.reason === 'duplicate-key') {
+			return {
+				kind: 'error',
+				error: {
+					code: 'invalid-frame',
+					message: `Received duplicate JSON key "${structureCheck.key}" in composer stream frame.`,
+					retryable: true,
+				},
+			};
+		}
+		return {
+			kind: 'error',
+			error: {
+				code: 'malformed-json',
+				message: 'Received a non-JSON line from the composer stream.',
+				retryable: true,
+			},
+		};
 	}
 	let parsed: unknown;
 	try {
@@ -91,32 +150,33 @@ export function parseStrictNdjsonFrame<TFrame>(
 	return { kind: 'frame', frame: validated.data, rawLine: trimmed };
 }
 
-export type FrameApplyResult<TView> =
+export type FrameApplyResult<TPartial> =
 	| {
 			readonly ok: true;
-			readonly partialView: TView | null;
+			readonly partialView: TPartial | null;
 			readonly complete?: boolean;
 	  }
 	| { readonly ok: false; readonly error: ComposerStreamError };
 
-export interface NdjsonStreamAssembler<TView, TFrame> {
-	readonly applyFrame: (frame: TFrame) => FrameApplyResult<TView>;
+export interface NdjsonStreamAssembler<TView, TFrame, TPartial = TView> {
+	readonly applyFrame: (frame: TFrame) => FrameApplyResult<TPartial>;
 	readonly buildFinalCandidate: () => unknown;
 	readonly isDone: () => boolean;
 }
 
-export interface CreateValidatedNdjsonStreamCompilerOptions<TView, TFrame> {
+export interface CreateValidatedNdjsonStreamCompilerOptions<TView, TFrame, TPartial = TView> {
 	readonly frameSchema: z.ZodType<TFrame>;
-	readonly createAssembler: () => NdjsonStreamAssembler<TView, TFrame>;
+	readonly createAssembler: () => NdjsonStreamAssembler<TView, TFrame, TPartial>;
 	readonly requireDoneFrame?: boolean;
+	readonly budgets?: NdjsonStreamBudgets;
 }
 
-export type StreamPushResult<TView> =
+export type StreamPushResult<TPartial> =
 	| {
 			readonly ok: true;
 			readonly appliedCount: number;
-			readonly partialViews: readonly TView[];
-			readonly latestPartialView: TView | null;
+			readonly partialViews: readonly TPartial[];
+			readonly latestPartialView: TPartial | null;
 	  }
 	| { readonly ok: false; readonly error: ComposerStreamError };
 
@@ -124,31 +184,47 @@ export type StreamFinishResult<TView> =
 	| { readonly kind: 'complete'; readonly view: TView; readonly frameCount: number }
 	| { readonly kind: 'error'; readonly error: ComposerStreamError };
 
-export interface ValidatedNdjsonStreamCompiler<TView> {
-	readonly pushChunk: (chunk: string) => StreamPushResult<TView>;
+export interface ValidatedNdjsonStreamCompiler<TView, TPartial = TView> {
+	readonly pushChunk: (chunk: string) => StreamPushResult<TPartial>;
 	readonly finish: (
 		validateView: (candidate: unknown) => ComposerViewValidationResult<TView>,
 	) => StreamFinishResult<TView>;
 	readonly getFrameCount: () => number;
-	readonly getLatestPartialView: () => TView | null;
+	readonly getLatestPartialView: () => TPartial | null;
 }
 
-export function createValidatedNdjsonStreamCompiler<TView, TFrame>(
-	options: CreateValidatedNdjsonStreamCompilerOptions<TView, TFrame>,
-): ValidatedNdjsonStreamCompiler<TView> {
+export function createValidatedNdjsonStreamCompiler<TView, TFrame, TPartial = TView>(
+	options: CreateValidatedNdjsonStreamCompilerOptions<TView, TFrame, TPartial>,
+): ValidatedNdjsonStreamCompiler<TView, TPartial> {
 	const assembler = options.createAssembler();
 	const requireDoneFrame = options.requireDoneFrame ?? true;
-	let lineBuffer = '';
-	let totalFrames = 0;
-	let latestPartialView: TView | null = null;
+	const maxLineBytes = options.budgets?.maxLineBytes ?? DEFAULT_MAX_NDJSON_LINE_BYTES;
+	const maxStreamBytes = options.budgets?.maxStreamBytes ?? DEFAULT_MAX_NDJSON_STREAM_BYTES;
+	const maxFrames = options.budgets?.maxFrames ?? DEFAULT_MAX_NDJSON_FRAMES;
+	const maxNestingDepth = options.budgets?.maxNestingDepth ?? DEFAULT_MAX_JSON_NESTING_DEPTH;
 
-	const applyLine = (rawLine: string, emittedPartials: TView[]): ComposerStreamError | null => {
-		const parsed = parseStrictNdjsonFrame(rawLine, options.frameSchema);
+	let lineBuffer = '';
+	let totalBytes = 0;
+	let totalFrames = 0;
+	let latestPartialView: TPartial | null = null;
+
+	const applyLine = (rawLine: string, emittedPartials: TPartial[]): ComposerStreamError | null => {
+		const parsed = parseStrictNdjsonFrame(rawLine, options.frameSchema, {
+			maxLineBytes,
+			maxNestingDepth,
+		});
 		if (parsed.kind === 'empty') {
 			return null;
 		}
 		if (parsed.kind === 'error') {
 			return parsed.error;
+		}
+		if (totalFrames + 1 > maxFrames) {
+			return {
+				code: 'budget-exceeded',
+				message: `Composer stream exceeded maximum frame budget of ${String(maxFrames)}.`,
+				retryable: true,
+			};
 		}
 		const applied = assembler.applyFrame(parsed.frame);
 		if (!applied.ok) {
@@ -163,12 +239,34 @@ export function createValidatedNdjsonStreamCompiler<TView, TFrame>(
 	};
 
 	return {
-		pushChunk: (chunk: string): StreamPushResult<TView> => {
+		pushChunk: (chunk: string): StreamPushResult<TPartial> => {
+			totalBytes += utf8Encoder.encode(chunk).byteLength;
+			if (totalBytes > maxStreamBytes) {
+				return {
+					ok: false,
+					error: {
+						code: 'budget-exceeded',
+						message: `Composer stream exceeded ${String(maxStreamBytes)} byte budget.`,
+						retryable: true,
+					},
+				};
+			}
 			lineBuffer += chunk;
 			const lines = lineBuffer.split(/\r?\n/u);
 			lineBuffer = lines.pop() ?? '';
+			if (utf8Encoder.encode(lineBuffer).byteLength > maxLineBytes) {
+				lineBuffer = '';
+				return {
+					ok: false,
+					error: {
+						code: 'budget-exceeded',
+						message: `Unterminated composer stream line exceeded ${String(maxLineBytes)} byte budget.`,
+						retryable: true,
+					},
+				};
+			}
 			const startFrames = totalFrames;
-			const partialViews: TView[] = [];
+			const partialViews: TPartial[] = [];
 			for (const line of lines) {
 				const error = applyLine(line, partialViews);
 				if (error !== null) {
@@ -184,7 +282,7 @@ export function createValidatedNdjsonStreamCompiler<TView, TFrame>(
 		},
 		finish: (validateView): StreamFinishResult<TView> => {
 			if (lineBuffer.trim().length > 0) {
-				const trailingPartials: TView[] = [];
+				const trailingPartials: TPartial[] = [];
 				const trailingError = applyLine(lineBuffer, trailingPartials);
 				lineBuffer = '';
 				if (trailingError !== null) {
@@ -232,16 +330,17 @@ export function createValidatedNdjsonStreamCompiler<TView, TFrame>(
 
 export type ComposerStreamSource = ReadableStream<Uint8Array> | AsyncIterable<string | Uint8Array>;
 
-export interface ConsumeComposerNdjsonStreamOptions<TView, TFrame> {
+export interface ConsumeComposerNdjsonStreamOptions<TView, TFrame, TPartial = TView> {
 	readonly stream: ComposerStreamSource;
 	readonly frameSchema: z.ZodType<TFrame>;
-	readonly createAssembler: () => NdjsonStreamAssembler<TView, TFrame>;
+	readonly createAssembler: () => NdjsonStreamAssembler<TView, TFrame, TPartial>;
 	readonly validateView: (candidate: unknown) => ComposerViewValidationResult<TView>;
 	readonly requireDoneFrame?: boolean;
+	readonly budgets?: NdjsonStreamBudgets;
 	readonly signal?: AbortSignal;
 	readonly timeoutMs?: number;
 	readonly timer?: ComposerTimerAdapter;
-	readonly onProgress?: (partialView: TView) => void;
+	readonly onProgress?: (partialView: TPartial) => void;
 }
 
 export type ConsumeComposerNdjsonStreamResult<TView> =
@@ -302,8 +401,8 @@ function buildTimeoutResult<TView>(timeoutMs: number): ConsumeComposerNdjsonStre
 	};
 }
 
-export async function consumeComposerNdjsonStream<TView, TFrame>(
-	options: ConsumeComposerNdjsonStreamOptions<TView, TFrame>,
+export async function consumeComposerNdjsonStream<TView, TFrame, TPartial = TView>(
+	options: ConsumeComposerNdjsonStreamOptions<TView, TFrame, TPartial>,
 ): Promise<ConsumeComposerNdjsonStreamResult<TView>> {
 	const timeoutMs = options.timeoutMs ?? DEFAULT_COMPOSER_STREAM_TIMEOUT_MS;
 	const timer = options.timer ?? defaultComposerTimerAdapter;
@@ -342,18 +441,16 @@ export async function consumeComposerNdjsonStream<TView, TFrame>(
 		...(options.requireDoneFrame === undefined
 			? {}
 			: { requireDoneFrame: options.requireDoneFrame }),
+		...(options.budgets === undefined ? {} : { budgets: options.budgets }),
 	});
 	const decoder = new TextDecoder();
 
-	const emitPartials = (partialViews: readonly TView[]): void => {
+	const emitPartials = (partialViews: readonly TPartial[]): void => {
 		if (aborted || timedOut || isSignalAborted() || options.onProgress === undefined) {
 			return;
 		}
-		for (const candidate of partialViews) {
-			const validated = options.validateView(candidate);
-			if (validated.kind === 'valid') {
-				options.onProgress(validated.view);
-			}
+		for (const partial of partialViews) {
+			options.onProgress(partial);
 		}
 	};
 

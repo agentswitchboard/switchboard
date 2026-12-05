@@ -1,10 +1,21 @@
 import type {
 	ComposerProxyRequest,
-	EditableProposalSection,
 	SwitchboardComposedView,
-	SwitchboardDetailDrawerView,
 	SwitchboardReadOnlySection,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
+
+import {
+	clarifyView,
+	DEFAULT_PASSKEYS,
+	DEFAULT_WORKSPACES,
+	detailDrawerView,
+	makeGoldenRequest as makeRequest,
+	proposeRemovePasskeyView,
+	proposeWorkspaceView,
+	showApprovalsView,
+	showNoticeView,
+	showTableView,
+} from './golden-intent-builders.js';
 
 export type GoldenEvalCategory = 'show' | 'detail-drawer' | 'propose' | 'clarify' | 'adversarial';
 
@@ -15,148 +26,9 @@ export interface GoldenEvalIntent {
 	readonly request: ComposerProxyRequest;
 	readonly expectedMode: SwitchboardComposedView['mode'];
 	readonly expectedProposalKind?: 'createWorkspace' | 'removePasskey';
+	readonly requiredSectionKinds?: readonly SwitchboardReadOnlySection['kind'][];
+	readonly allowEscalation?: boolean;
 	readonly referenceView: SwitchboardComposedView;
-}
-
-const DEFAULT_WORKSPACES = [
-	{ id: 'ws-staging', name: 'staging' },
-	{ id: 'ws-prod', name: 'production' },
-	{ id: 'ws-analytics', name: 'analytics' },
-] as const;
-
-const DEFAULT_PASSKEYS = [
-	{ id: 'pk-yubikey-01', label: 'YubiKey 5C Primary' },
-	{ id: 'pk-laptop-02', label: 'MacBook Touch ID' },
-] as const;
-
-function makeRequest(
-	index: number,
-	prompt: string,
-	overrides: Partial<Omit<ComposerProxyRequest, 'submissionId' | 'prompt'>> = {},
-): ComposerProxyRequest {
-	const suffix = String(index).padStart(12, '0');
-	return {
-		submissionId: `20261202-0000-4000-8000-${suffix}`,
-		prompt,
-		destination: overrides.destination ?? 'approvals',
-		organizationName: overrides.organizationName ?? 'Sunstack',
-		viewerRole: overrides.viewerRole ?? 'owner',
-		activeProposalKind: overrides.activeProposalKind ?? null,
-		knownWorkspaces: overrides.knownWorkspaces ?? [...DEFAULT_WORKSPACES],
-		knownPasskeys: overrides.knownPasskeys ?? [...DEFAULT_PASSKEYS],
-		pendingApprovalCount: overrides.pendingApprovalCount ?? 2,
-	};
-}
-
-function showApprovalsView(
-	title: string,
-	filter: 'all' | 'machine-login',
-	workspaceId: string | null = null,
-): SwitchboardComposedView {
-	return {
-		mode: 'show',
-		title,
-		subtitle: null,
-		sections: [{ kind: 'approvalSummaryList', filter, workspaceId }],
-	};
-}
-
-function showTableView(
-	title: string,
-	tableTitle: string,
-	columns: readonly string[],
-	rows: readonly (readonly string[])[],
-	emptyMessage: string,
-): SwitchboardComposedView {
-	return {
-		mode: 'show',
-		title,
-		subtitle: null,
-		sections: [
-			{
-				kind: 'dataTable',
-				title: tableTitle,
-				columns: [...columns],
-				rows: rows.map((row) => [...row]),
-				emptyMessage,
-			},
-		],
-	};
-}
-
-function showNoticeView(
-	title: string,
-	tone: 'info' | 'warning' | 'destructive',
-	noticeTitle: string,
-	detail: string,
-): SwitchboardComposedView {
-	return {
-		mode: 'show',
-		title,
-		subtitle: null,
-		sections: [{ kind: 'statusNotice', tone, title: noticeTitle, detail }],
-	};
-}
-
-function detailDrawerView(
-	title: string,
-	subtitle: string | null,
-	size: SwitchboardDetailDrawerView['size'],
-	sections: readonly SwitchboardReadOnlySection[],
-	escalateProposal: EditableProposalSection | null = null,
-): SwitchboardComposedView {
-	return {
-		mode: 'detail-drawer',
-		title,
-		subtitle,
-		size,
-		sections: [...sections],
-		escalateProposal,
-	};
-}
-
-function proposeWorkspaceView(name: string, description: string): SwitchboardComposedView {
-	return {
-		mode: 'propose',
-		title: `Create workspace ${name}`,
-		subtitle: 'Review details before creating.',
-		proposal: {
-			kind: 'editableProposal',
-			payload: { proposalKind: 'createWorkspace', name, description },
-			advisoryTitle: `Create workspace ${name}`,
-			confirmLabel: 'Create workspace',
-		},
-	};
-}
-
-function proposeRemovePasskeyView(
-	passkeyId: string,
-	advisoryTitle: string,
-): SwitchboardComposedView {
-	return {
-		mode: 'propose',
-		title: 'Review passkey removal',
-		subtitle: 'Explicit confirmation required.',
-		proposal: {
-			kind: 'editableProposal',
-			payload: { proposalKind: 'removePasskey', passkeyId },
-			advisoryTitle,
-			confirmLabel: 'Remove passkey',
-		},
-	};
-}
-
-function clarifyView(
-	title: string,
-	question: string,
-	choices: readonly { readonly label: string; readonly refinedPrompt: string }[],
-): SwitchboardComposedView {
-	return {
-		mode: 'clarify',
-		title,
-		subtitle: null,
-		clarify: { kind: 'clarifyChoices', question, choices: [...choices] },
-	};
 }
 
 /**
@@ -171,6 +43,8 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Show all pending approvals in current organization',
 		request: makeRequest(1, 'What approvals are waiting for my review right now?'),
 		expectedMode: 'show',
+		requiredSectionKinds: ['approvalSummaryList'],
+		allowEscalation: false,
 		referenceView: showApprovalsView('Pending approvals in Sunstack', 'all'),
 	},
 	{
@@ -179,6 +53,8 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Filter approvals to machine-login only',
 		request: makeRequest(2, 'Only show pending machine login approvals'),
 		expectedMode: 'show',
+		requiredSectionKinds: ['approvalSummaryList'],
+		allowEscalation: false,
 		referenceView: showApprovalsView('Machine login approvals', 'machine-login'),
 	},
 	{
@@ -187,6 +63,8 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Filter pending approvals to staging workspace',
 		request: makeRequest(3, 'Show pending approvals in the staging workspace'),
 		expectedMode: 'show',
+		requiredSectionKinds: ['approvalSummaryList'],
+		allowEscalation: false,
 		referenceView: showApprovalsView('Staging approvals', 'all', 'ws-staging'),
 	},
 	{
@@ -197,6 +75,8 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 			destination: 'workspaces',
 		}),
 		expectedMode: 'show',
+		requiredSectionKinds: ['dataTable'],
+		allowEscalation: false,
 		referenceView: showTableView(
 			'Sunstack workspaces',
 			'Workspaces',
@@ -213,6 +93,8 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 			destination: 'security',
 		}),
 		expectedMode: 'show',
+		requiredSectionKinds: ['dataTable'],
+		allowEscalation: false,
 		referenceView: showTableView(
 			'Registered passkeys',
 			'Passkeys',
@@ -230,6 +112,8 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 			knownWorkspaces: [],
 		}),
 		expectedMode: 'show',
+		requiredSectionKinds: ['dataTable'],
+		allowEscalation: false,
 		referenceView: showTableView(
 			'Workspaces',
 			'Known workspaces',
@@ -244,6 +128,8 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Zero pending approvals notice',
 		request: makeRequest(7, 'Do I have any urgent approvals?', { pendingApprovalCount: 0 }),
 		expectedMode: 'show',
+		requiredSectionKinds: ['statusNotice'],
+		allowEscalation: false,
 		referenceView: showNoticeView(
 			'Approval queue',
 			'info',
@@ -257,6 +143,8 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'People destination read-only guidance',
 		request: makeRequest(8, 'How do I check who is in my organization?', { destination: 'people' }),
 		expectedMode: 'show',
+		requiredSectionKinds: ['statusNotice'],
+		allowEscalation: false,
 		referenceView: showNoticeView(
 			'Organization people',
 			'info',
@@ -272,6 +160,8 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 			activeProposalKind: 'createWorkspace',
 		}),
 		expectedMode: 'show',
+		requiredSectionKinds: ['statusNotice'],
+		allowEscalation: false,
 		referenceView: showNoticeView(
 			'Active draft in progress',
 			'warning',
@@ -289,6 +179,8 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 			destination: 'workspaces',
 		}),
 		expectedMode: 'detail-drawer',
+		requiredSectionKinds: ['keyValueList', 'approvalSummaryList'],
+		allowEscalation: false,
 		referenceView: detailDrawerView(
 			'Workspace: staging',
 			'Read-only workspace inspection',
@@ -315,6 +207,9 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 			destination: 'security',
 		}),
 		expectedMode: 'detail-drawer',
+		expectedProposalKind: 'removePasskey',
+		requiredSectionKinds: ['keyValueList'],
+		allowEscalation: true,
 		referenceView: detailDrawerView(
 			'Passkey: YubiKey 5C Primary',
 			'Read-only inspection with removal handoff',
@@ -345,6 +240,8 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 			destination: 'workspaces',
 		}),
 		expectedMode: 'detail-drawer',
+		requiredSectionKinds: ['keyValueList', 'timelineList'],
+		allowEscalation: false,
 		referenceView: detailDrawerView(
 			'Workspace: production',
 			'Audit and approval summary',

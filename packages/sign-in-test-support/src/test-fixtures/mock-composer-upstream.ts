@@ -8,9 +8,14 @@ export interface CapturedUpstreamCall {
 export interface MockComposerUpstream {
 	readonly url: string;
 	readonly calls: readonly CapturedUpstreamCall[];
+	readonly releaseNextGate: () => void;
 	readonly close: () => Promise<void>;
 }
 
+/**
+ * True streaming Node HTTP fetch adapter: resolves as soon as response headers arrive
+ * so browser/E2E proofs observe incremental NDJSON frames BEFORE upstream EOF.
+ */
 export function sendViaNodeHttp(outboundRequest: Request): Promise<Response> {
 	return new Promise<Response>((resolve, reject) => {
 		const target = new URL(outboundRequest.url);
@@ -35,20 +40,49 @@ export function sendViaNodeHttp(outboundRequest: Request): Promise<Response> {
 							if (typeof rawValue === 'string') responseHeaders.set(key, rawValue);
 							else if (Array.isArray(rawValue)) responseHeaders.set(key, rawValue.join(', '));
 						}
-						const chunks: Buffer[] = [];
-						res.on('data', (chunk: Buffer) => {
-							chunks.push(chunk);
+						const bodyStream = new ReadableStream<Uint8Array>({
+							start(controller): void {
+								let closed = false;
+								const safeClose = (): void => {
+									if (closed) return;
+									closed = true;
+									controller.close();
+								};
+								const safeError = (err: Error): void => {
+									if (closed) return;
+									closed = true;
+									controller.error(err);
+								};
+								res.on('data', (chunk: Buffer) => {
+									if (!closed) {
+										controller.enqueue(new Uint8Array(chunk));
+									}
+								});
+								res.on('end', safeClose);
+								res.on('close', safeClose);
+								res.on('error', safeError);
+							},
+							cancel(): void {
+								res.destroy();
+								req.destroy();
+							},
 						});
-						res.on('end', () => {
-							resolve(
-								new Response(Buffer.concat(chunks), {
-									status: res.statusCode ?? 500,
-									headers: responseHeaders,
-								}),
-							);
-						});
+						resolve(
+							new Response(bodyStream, {
+								status: res.statusCode ?? 500,
+								headers: responseHeaders,
+							}),
+						);
 					},
 				);
+				const onAbort = (): void => {
+					req.destroy();
+				};
+				if (outboundRequest.signal.aborted) {
+					onAbort();
+				} else {
+					outboundRequest.signal.addEventListener('abort', onAbort, { once: true });
+				}
 				req.on('error', reject);
 				if (bodyText.length > 0) req.write(bodyText);
 				req.end();
@@ -59,7 +93,24 @@ export function sendViaNodeHttp(outboundRequest: Request): Promise<Response> {
 
 export async function startMockComposerUpstream(): Promise<MockComposerUpstream> {
 	const calls: CapturedUpstreamCall[] = [];
+	const pendingGates: (() => void)[] = [];
+	const activeResponses = new Set<http.ServerResponse>();
+
+	const waitForGate = (): Promise<void> =>
+		new Promise<void>((resolve) => {
+			pendingGates.push(resolve);
+		});
+
+	const releaseNextGate = (): void => {
+		const next = pendingGates.shift();
+		next?.();
+	};
+
 	const server = http.createServer((req, res) => {
+		activeResponses.add(res);
+		res.once('close', () => {
+			activeResponses.delete(res);
+		});
 		const chunks: Buffer[] = [];
 		req.on('data', (chunk: Buffer) => {
 			chunks.push(chunk);
@@ -90,6 +141,83 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 						error: { code: 'prose-rejected', message: 'Upstream emitted invalid prose.' },
 					}),
 				);
+				return;
+			}
+
+			if (prompt.includes('gated drawer')) {
+				res.statusCode = 200;
+				res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
+				res.setHeader('cache-control', 'no-store');
+				res.flushHeaders();
+				const rootLine = JSON.stringify({
+					type: 'root',
+					mode: 'detail-drawer',
+					title: 'Passkey gated audit',
+					subtitle: 'Live progressive inspection.',
+					size: 'md',
+				});
+				const sectionLine = JSON.stringify({
+					type: 'section',
+					section: {
+						kind: 'keyValueList',
+						title: 'Passkey metadata',
+						items: [
+							{ label: 'Label', value: 'YubiKey 5C Primary', monospace: false },
+							{ label: 'Passkey ID', value: 'pk-real-1', monospace: true },
+						],
+					},
+				});
+				const escalateLine = JSON.stringify({
+					type: 'escalate',
+					proposal: {
+						kind: 'editableProposal',
+						payload: { proposalKind: 'removePasskey', passkeyId: 'pk-real-1' },
+						advisoryTitle: 'Remove YubiKey 5C Primary',
+						confirmLabel: 'Remove passkey',
+					},
+				});
+				const doneLine = JSON.stringify({ type: 'done' });
+				res.write(`${rootLine}\n`);
+				void waitForGate().then(async () => {
+					if (!res.writableEnded && !res.destroyed) {
+						res.write(`${sectionLine}\n${escalateLine}\n`);
+					}
+					await waitForGate();
+					if (!res.writableEnded && !res.destroyed) {
+						res.end(`${doneLine}\n`);
+					}
+				});
+				return;
+			}
+
+			if (prompt.includes('gated close drawer')) {
+				res.statusCode = 200;
+				res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
+				res.setHeader('cache-control', 'no-store');
+				res.flushHeaders();
+				res.write(
+					`${JSON.stringify({
+						type: 'root',
+						mode: 'detail-drawer',
+						title: 'Dismissible live drawer',
+						subtitle: 'Close me mid-stream.',
+						size: 'sm',
+					})}\n`,
+				);
+				void waitForGate().then(() => {
+					if (!res.writableEnded && !res.destroyed) {
+						res.end(
+							`${JSON.stringify({
+								type: 'section',
+								section: {
+									kind: 'keyValueList',
+									title: 'Late metadata',
+									items: [{ label: 'Status', value: 'Late arrival', monospace: false }],
+								},
+							})}\n${JSON.stringify({ type: 'done' })}\n`,
+						);
+					}
+				});
 				return;
 			}
 
@@ -209,8 +337,15 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 	return {
 		url: `http://127.0.0.1:${String(address.port)}/compose`,
 		calls,
+		releaseNextGate,
 		close: () =>
 			new Promise<void>((resolve, reject) => {
+				while (pendingGates.length > 0) {
+					pendingGates.shift()?.();
+				}
+				for (const active of activeResponses) {
+					active.destroy();
+				}
 				server.close((error) => {
 					if (error !== undefined && error !== null) reject(error);
 					else resolve();

@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	ComposerProxyRequestSchema,
+	composeViewToProviderEnvelope,
 	createSwitchboardViewStreamAssembler,
+	MAX_COMPOSER_KEY_VALUE_LENGTH,
 	MAX_COMPOSER_TABLE_ROWS,
+	normalizeProviderEnvelopeToComposedView,
 	ProposalPayloadSchema,
 	serializeSwitchboardViewToFrames,
 	SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA,
+	SWITCHBOARD_PROVIDER_JSON_SCHEMA,
 	SwitchboardStreamFrameSchema,
 	validateSwitchboardComposedView,
 	type SwitchboardComposedView,
@@ -69,6 +73,136 @@ describe('Switchboard constrained Zod v4 catalog, JSON Schema, and stream frames
 			'http://json-schema.org/draft-07/schema#',
 		);
 		walkStrictSchemaObjects(SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA);
+	});
+
+	it('emits an Anthropic/OpenRouter strict-compatible single-root SWITCHBOARD_PROVIDER_JSON_SCHEMA with zero oneOf or unsupported constraint keywords (P1-6)', () => {
+		expect(SWITCHBOARD_PROVIDER_JSON_SCHEMA.type).toBe('object');
+		walkStrictSchemaObjects(SWITCHBOARD_PROVIDER_JSON_SCHEMA);
+
+		const bannedKeywords = new Set([
+			'$schema',
+			'oneOf',
+			'minLength',
+			'maxLength',
+			'minItems',
+			'maxItems',
+			'minimum',
+			'maximum',
+			'pattern',
+			'format',
+		]);
+		const walkProviderConstraints = (node: unknown, path = '$'): void => {
+			if (typeof node !== 'object' || node === null) return;
+			if (Array.isArray(node)) {
+				node.forEach((entry, index) => {
+					walkProviderConstraints(entry, `${path}[${String(index)}]`);
+				});
+				return;
+			}
+			const record = Object.fromEntries(Object.entries(node));
+			for (const [key, value] of Object.entries(record)) {
+				expect(bannedKeywords.has(key), `${path} must not contain "${key}"`).toBe(false);
+				walkProviderConstraints(value, `${path}.${key}`);
+			}
+			// Nullable enums must never combine array type with enum.
+			if (Array.isArray(record.type) && 'enum' in record) {
+				throw new Error(`${path} must represent nullable enum via anyOf, not type[] + enum`);
+			}
+		};
+		walkProviderConstraints(SWITCHBOARD_PROVIDER_JSON_SCHEMA);
+
+		const drawerSizeProp =
+			typeof SWITCHBOARD_PROVIDER_JSON_SCHEMA.properties === 'object' &&
+			SWITCHBOARD_PROVIDER_JSON_SCHEMA.properties !== null
+				? Object.fromEntries(Object.entries(SWITCHBOARD_PROVIDER_JSON_SCHEMA.properties)).drawerSize
+				: null;
+		expect(drawerSizeProp).toEqual({
+			anyOf: [{ type: 'string', enum: ['sm', 'md', 'lg'] }, { type: 'null' }],
+		});
+	});
+
+	it('normalizes valid provider envelopes and rejects mismatched mode-to-field invariants fail-closed (P1-6)', () => {
+		const sampleDrawer: SwitchboardComposedView = {
+			mode: 'detail-drawer',
+			title: 'Inspect staging',
+			subtitle: null,
+			size: 'md',
+			sections: [
+				{
+					kind: 'keyValueList',
+					title: 'Metadata',
+					items: [{ label: 'Workspace ID', value: 'ws-staging', monospace: true }],
+				},
+			],
+			escalateProposal: {
+				kind: 'editableProposal',
+				payload: { proposalKind: 'removePasskey', passkeyId: 'pk-1' },
+				advisoryTitle: 'Remove passkey',
+				confirmLabel: 'Remove passkey',
+			},
+		};
+		const envelope = composeViewToProviderEnvelope(sampleDrawer);
+		expect(normalizeProviderEnvelopeToComposedView(envelope)).toEqual({
+			kind: 'valid',
+			view: sampleDrawer,
+		});
+
+		const invalidEnvelopes: readonly unknown[] = [
+			// show with non-null proposal
+			{
+				...envelope,
+				mode: 'show',
+				drawerSize: null,
+			},
+			// detail-drawer with null drawerSize
+			{
+				...envelope,
+				drawerSize: null,
+			},
+			// propose with non-empty sections
+			{
+				...envelope,
+				mode: 'propose',
+				drawerSize: null,
+			},
+			// removePasskey with non-null workspaceName
+			{
+				mode: 'propose',
+				title: 'Remove passkey',
+				subtitle: null,
+				drawerSize: null,
+				clarify: null,
+				proposal: {
+					proposalKind: 'removePasskey',
+					advisoryTitle: 'Remove',
+					confirmLabel: 'Remove',
+					workspaceName: 'leaked',
+					workspaceDescription: null,
+					passkeyId: 'pk-1',
+				},
+				sections: [],
+			},
+			// createWorkspace with non-null passkeyId
+			{
+				mode: 'propose',
+				title: 'Create workspace',
+				subtitle: null,
+				drawerSize: null,
+				clarify: null,
+				proposal: {
+					proposalKind: 'createWorkspace',
+					advisoryTitle: 'Create',
+					confirmLabel: 'Create',
+					workspaceName: 'qa',
+					workspaceDescription: 'desc',
+					passkeyId: 'pk-leaked',
+				},
+				sections: [],
+			},
+		];
+		for (const candidate of invalidEnvelopes) {
+			expect(normalizeProviderEnvelopeToComposedView(candidate).kind).toBe('rejected');
+		}
 	});
 
 	it('enforces strict 2-kind ProposalPayloadSchema and rejects unknown keys or unshipped kinds', () => {
@@ -235,6 +369,28 @@ describe('Switchboard constrained Zod v4 catalog, JSON Schema, and stream frames
 			expect(pkInspect.view.escalateProposal?.payload).toEqual({
 				proposalKind: 'removePasskey',
 				passkeyId: 'pk-real-x',
+			});
+		}
+
+		// P2-2: 256-char passkey IDs clamp display value to 240 chars while keeping full trusted ID in escalateProposal.
+		const longPasskeyId = `pk-${'a'.repeat(253)}`;
+		expect(longPasskeyId.length).toBe(256);
+		const longPkInspect = matchAuthFastSearchHit('inspect passkey Long Key', {
+			...context,
+			knownPasskeys: [{ id: longPasskeyId, label: 'Long Key' }],
+		});
+		expect(longPkInspect?.kind).toBe('detail-drawer');
+		if (longPkInspect?.kind === 'detail-drawer') {
+			expect(validateSwitchboardComposedView(longPkInspect.view).kind).toBe('valid');
+			const kvSection = longPkInspect.view.sections[0];
+			expect(kvSection?.kind).toBe('keyValueList');
+			if (kvSection?.kind === 'keyValueList') {
+				const idItem = kvSection.items.find((item) => item.label === 'Passkey ID');
+				expect(idItem?.value.length).toBeLessThanOrEqual(MAX_COMPOSER_KEY_VALUE_LENGTH);
+			}
+			expect(longPkInspect.view.escalateProposal?.payload).toEqual({
+				proposalKind: 'removePasskey',
+				passkeyId: longPasskeyId,
 			});
 		}
 

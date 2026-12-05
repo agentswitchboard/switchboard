@@ -278,17 +278,81 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				await desktopProof.page.getByRole('button', { name: 'Discard', exact: true }).click();
 				expect(desktopTrackers.consoleErrors).toEqual([]);
 
-				// 4b. Tier-1 detail-drawer streaming on desktop (right direction) + inspect-to-escalate.
-				await requestInput.fill('open passkey audit drawer');
+				// 4b. Real progressive Tier-1 detail-drawer streaming BEFORE EOF (P1-1 + P1-7 + P2-1):
+				//     frame 1 opens header-only loading state; section + escalate stay read-only until `done`;
+				//     post-`done` escalation hands off into EditableProposal -> TrustedDestructiveConfirmDialog.
+				await requestInput.fill('open passkey gated drawer');
 				await requestInput.press('Enter');
 				const desktopDrawer = desktopProof.page.locator('[data-sb-view="detail-drawer"]');
 				await desktopDrawer.waitFor();
 				expect(await desktopDrawer.getAttribute('data-direction')).toBe('right');
-				await desktopDrawer.getByText('Passkey audit drawer', { exact: true }).waitFor();
+				await desktopDrawer.getByText('Passkey gated audit', { exact: true }).waitFor();
+				await desktopDrawer.getByText('Loading details…', { exact: true }).waitFor();
+				expect(await desktopDrawer.getByRole('button', { name: 'Remove passkey' }).count()).toBe(0);
+
+				// Release section + escalate while holding back `done` -> section paints, escalation stays withheld.
+				upstream.releaseNextGate();
+				await desktopDrawer.getByText('pk-real-1', { exact: true }).waitFor();
+				await desktopDrawer.getByText('Completing inspection…', { exact: true }).waitFor();
+				expect(await desktopDrawer.getByRole('button', { name: 'Remove passkey' }).count()).toBe(0);
+
+				// Release `done` -> escalation button unlocks and hands off to TrustedDestructiveConfirmDialog.
+				upstream.releaseNextGate();
+				const escalateBtn = desktopDrawer.getByRole('button', { name: 'Remove passkey' });
+				await escalateBtn.waitFor();
+				await escalateBtn.click();
+				await desktopDrawer.waitFor({ state: 'detached' });
+				await desktopProof.page.getByRole('button', { name: 'Remove passkey' }).click();
+				const escalatedDialog = desktopProof.page.getByRole('alertdialog');
+				await escalatedDialog.waitFor();
+				expect((await escalatedDialog.textContent()) ?? '').toContain('YubiKey 5C Primary');
+				expect((await escalatedDialog.textContent()) ?? '').toContain('pk-real-1');
+				await escalatedDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+				await desktopProof.page.getByRole('button', { name: 'Discard', exact: true }).click();
+
+				// 4c. Escalation from streamed detail-drawer is blocked when an active proposal draft exists (P1-7):
+				//     existing draft stays preserved and notice explains why.
+				await requestInput.fill('create workspace keep-this-draft');
+				await requestInput.press('Enter');
+				await desktopProof.page.getByLabel('Workspace name').waitFor();
+				expect(await desktopProof.page.getByLabel('Workspace name').inputValue()).toBe(
+					'keep-this-draft',
+				);
+
+				await requestInput.fill('open passkey audit drawer');
+				await requestInput.press('Enter');
+				await desktopDrawer.waitFor();
 				await desktopDrawer.getByText('Verified sign-in', { exact: true }).waitFor();
 				await desktopDrawer.getByRole('button', { name: 'Remove passkey' }).click();
-				await desktopProof.page.getByRole('button', { name: 'Discard', exact: true }).waitFor();
+				await desktopDrawer.waitFor({ state: 'detached' });
+				await desktopProof.page
+					.getByText('Finish or discard the active draft before opening another proposal.', {
+						exact: true,
+					})
+					.waitFor();
+				// Active createWorkspace draft MUST remain preserved!
+				expect(await desktopProof.page.getByLabel('Workspace name').inputValue()).toBe(
+					'keep-this-draft',
+				);
 				await desktopProof.page.getByRole('button', { name: 'Discard', exact: true }).click();
+
+				// 4d. Mid-stream drawer close retires stream so late frames never reopen + keyboard focus restores (P1-2 + P1-7).
+				await requestInput.click();
+				await requestInput.fill('open gated close drawer');
+				await requestInput.press('Enter');
+				await desktopDrawer.waitFor();
+				await desktopDrawer.getByText('Dismissible live drawer', { exact: true }).waitFor();
+				await desktopProof.page.keyboard.press('Escape');
+				await desktopDrawer.waitFor({ state: 'detached' });
+				// Focus restored cleanly to the triggering Request Bar input.
+				await desktopProof.page.waitForFunction(() => {
+					const active = document.activeElement;
+					return active !== null && active.getAttribute('aria-label') === 'Request Bar';
+				});
+				// Release late upstream frames -> drawer MUST NOT reopen.
+				upstream.releaseNextGate();
+				expect(await desktopProof.page.locator('[data-sb-view="detail-drawer"]').count()).toBe(0);
+				expect(await desktopProof.page.getByText('Late arrival').count()).toBe(0);
 
 				// 5. Fail-closed Retry Alert on HTTP 502 while local fast-search stays usable.
 				await requestInput.fill('trigger fail-502 malformed prose');

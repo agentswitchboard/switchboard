@@ -13,9 +13,12 @@ export {
 export { buildComposerSystemPrompt, buildComposerUserPrompt } from './prompt-catalog.js';
 export {
 	createStreamingComposedViewEmitter,
+	MAX_QUEUED_EMITTER_FRAMES,
+	MAX_UPSTREAM_JSON_BYTES,
 	type EmitterFinishResult,
 	type EmitterPushResult,
 	type StreamingComposedViewEmitter,
+	type StreamingEmitterBudgets,
 	type UpstreamComposeFailure,
 	type UpstreamErrorCode,
 } from './streaming-json-emitter.js';
@@ -38,6 +41,14 @@ export {
 	type UpstreamStreamOpenResult,
 	type UpstreamSystemPromptTextBlock,
 } from './upstream-client.js';
+export {
+	createContentDeltaSource,
+	MAX_SSE_LINE_BYTES,
+	MAX_UPSTREAM_RESPONSE_BYTES,
+	type ContentDeltaSource,
+	type UpstreamReadStep,
+	type UpstreamTransportBudgets,
+} from './upstream-sse-reader.js';
 export {
 	default as composerProxyWorker,
 	handleComposerProxyRequest,

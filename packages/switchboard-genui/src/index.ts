@@ -3,9 +3,14 @@ import { z } from 'zod';
 z.config({ jitless: true });
 
 export {
+	checkJsonObjectKeysAndDepth,
 	consumeComposerNdjsonStream,
 	createValidatedNdjsonStreamCompiler,
 	DEFAULT_COMPOSER_STREAM_TIMEOUT_MS,
+	DEFAULT_MAX_JSON_NESTING_DEPTH,
+	DEFAULT_MAX_NDJSON_FRAMES,
+	DEFAULT_MAX_NDJSON_LINE_BYTES,
+	DEFAULT_MAX_NDJSON_STREAM_BYTES,
 	DetailDrawerHost,
 	matchPromptToLocalIntent,
 	parseStrictNdjsonFrame,
@@ -25,8 +30,10 @@ export {
 	type DetailDrawerEscalateAction,
 	type DetailDrawerHostProps,
 	type FrameApplyResult,
+	type JsonKeyDepthCheckResult,
 	type LocalComposerIntent,
 	type NdjsonStreamAssembler,
+	type NdjsonStreamBudgets,
 	type ParsedNdjsonFrame,
 	type RequestBarProps,
 	type RequestBarQuickChip,

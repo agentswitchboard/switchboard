@@ -1,6 +1,7 @@
 import {
+	composeViewToProviderEnvelope,
 	createSwitchboardViewStreamAssembler,
-	SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA,
+	SWITCHBOARD_PROVIDER_JSON_SCHEMA,
 	SwitchboardStreamFrameSchema,
 	validateSwitchboardComposedView,
 	type SwitchboardComposedView,
@@ -78,7 +79,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		expect(first).not.toContain('RFC 6902');
 	});
 
-	it('sends response_format json_schema strict: true, provider.require_parameters: true, and Anthropic ephemeral prompt caching', () => {
+	it('sends Anthropic-compatible SWITCHBOARD_PROVIDER_JSON_SCHEMA strict: true, provider.require_parameters: true, omits temperature for Anthropic, and enables ephemeral prompt caching (P1-6)', () => {
 		expect(DEFAULT_COMPOSER_MODEL).toBe('anthropic/claude-haiku-5.5');
 		expect(resolveComposerModel({})).toBe('anthropic/claude-haiku-5.5');
 
@@ -87,7 +88,8 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 			'anthropic/claude-haiku-5.5',
 		);
 		expect(anthropicBody.stream).toBe(true);
-		expect(anthropicBody.temperature).toBe(0);
+		expect(anthropicBody.temperature).toBeUndefined();
+		expect('temperature' in anthropicBody).toBe(false);
 		expect(anthropicBody.max_tokens).toBe(DEFAULT_COMPOSER_MAX_TOKENS);
 		expect(anthropicBody.max_tokens).toBe(1024);
 		expect(anthropicBody.reasoning).toEqual({ enabled: false });
@@ -97,7 +99,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 			json_schema: {
 				name: 'switchboard_composed_view',
 				strict: true,
-				schema: SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA,
+				schema: SWITCHBOARD_PROVIDER_JSON_SCHEMA,
 			},
 		});
 		expect(anthropicBody.messages[0].content).toEqual([
@@ -110,6 +112,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 
 		const nonAnthropicBody = buildUpstreamChatRequestBody(VALID_REQUEST_BODY, 'openai/gpt-6-luna');
 		expect(typeof nonAnthropicBody.messages[0].content).toBe('string');
+		expect(nonAnthropicBody.temperature).toBe(0);
 		expect(nonAnthropicBody.response_format.json_schema.strict).toBe(true);
 		expect(nonAnthropicBody.provider.require_parameters).toBe(true);
 	});
@@ -177,9 +180,9 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		let secondChunkDelivered = false;
 
 		const firstPart =
-			'{"mode":"detail-drawer","title":"Workspace staging","subtitle":"Audit inspection","size":"md","sections":[{"kind":"keyValueList","title":"Metadata","items":[{"label":"Workspace ID","value":"ws-staging","monospace":true}]},';
+			'{"mode":"detail-drawer","title":"Workspace staging","subtitle":"Audit inspection","drawerSize":"md","clarify":null,"proposal":null,"sections":[{"kind":"keyValueList","title":"Metadata","items":[{"label":"Workspace ID","value":"ws-staging","monospace":true}]},';
 		const secondPart =
-			'{"kind":"timelineList","title":"Recent events","entries":[{"timestamp":"2m ago","label":"Checked","detail":null,"tone":"info"}]}],"escalateProposal":null}';
+			'{"kind":"timelineList","title":"Recent events","entries":[{"timestamp":"2m ago","label":"Checked","detail":null,"tone":"info"}]}]}';
 
 		const gatedUpstreamStream = new ReadableStream<Uint8Array>({
 			start(controller): void {
@@ -276,14 +279,16 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 				confirmLabel: 'Remove passkey',
 			},
 		};
-		// Deliberately place sections and escalateProposal BEFORE mode/title/subtitle/size.
+		// Deliberately place proposal BEFORE sections and BEFORE mode/title/subtitle/drawerSize.
+		const envelope = composeViewToProviderEnvelope(drawerView);
 		const reversedJson = JSON.stringify({
-			sections: drawerView.sections,
-			escalateProposal: drawerView.escalateProposal,
-			size: drawerView.size,
-			subtitle: drawerView.subtitle,
-			title: drawerView.title,
-			mode: drawerView.mode,
+			proposal: envelope.proposal,
+			sections: envelope.sections,
+			clarify: envelope.clarify,
+			drawerSize: envelope.drawerSize,
+			subtitle: envelope.subtitle,
+			title: envelope.title,
+			mode: envelope.mode,
 		});
 
 		const emitter = createStreamingComposedViewEmitter();
@@ -301,11 +306,14 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 			emittedLines.push(...finished.lines);
 			expect(finished.view).toEqual(drawerView);
 		}
+		// Canonical wire order: root -> section -> escalate -> done (P1-3).
 		expect(emittedLines.length).toBe(4);
 		expect(JSON.parse(emittedLines[0] ?? '')).toMatchObject({
 			type: 'root',
 			mode: 'detail-drawer',
 		});
+		expect(JSON.parse(emittedLines[1] ?? '')).toMatchObject({ type: 'section' });
+		expect(JSON.parse(emittedLines[2] ?? '')).toMatchObject({ type: 'escalate' });
 		expect(JSON.parse(emittedLines[3] ?? '')).toEqual({ type: 'done' });
 	});
 
@@ -332,12 +340,18 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 				mode: 'show',
 				title: 'Bad',
 				subtitle: null,
+				drawerSize: null,
+				clarify: null,
+				proposal: null,
 				sections: [{ kind: 'rawHtml', html: '<script>alert(1)</script>' }],
 			}),
 			JSON.stringify({
 				mode: 'show',
 				title: 'Proposal smuggled into show',
 				subtitle: null,
+				drawerSize: null,
+				clarify: null,
+				proposal: null,
 				sections: [
 					{
 						kind: 'editableProposal',
@@ -348,7 +362,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 				],
 			}),
 			// Truncated JSON after valid root & section
-			'{"mode":"show","title":"Truncated","subtitle":null,"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}',
+			'{"mode":"show","title":"Truncated","subtitle":null,"drawerSize":null,"clarify":null,"proposal":null,"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}',
 		];
 
 		for (const payload of invalidPayloads) {
@@ -403,7 +417,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 			if (view === undefined) {
 				return buildSseChunksResponse(['UNKNOWN PROMPT']);
 			}
-			const json = JSON.stringify(view);
+			const json = JSON.stringify(composeViewToProviderEnvelope(view));
 			const mid = Math.floor(json.length / 2);
 			return buildSseChunksResponse([json.slice(0, mid), json.slice(mid)]);
 		};
