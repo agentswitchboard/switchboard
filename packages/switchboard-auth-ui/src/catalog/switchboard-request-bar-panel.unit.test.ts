@@ -383,20 +383,25 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, DetailDrawerHost, max
 		expect(screen.queryByText('LEAKED ORG ONE TITLE')).toBeNull();
 	});
 
-	it.each(['resolve', 'reject'] as const)(
-		'ignores an org-a workspace commit settling (%s) after an in-place switch to org-b, keeping org-b draft edits and live stream (R3 P2-2)',
-		async (settlement) => {
+	it.each([
+		{ settlement: 'resolve', switchPath: ['org-b'] },
+		{ settlement: 'reject', switchPath: ['org-b'] },
+		{ settlement: 'resolve', switchPath: ['org-b', 'org-a'] },
+		{ settlement: 'reject', switchPath: ['org-b', 'org-a'] },
+	] as const)(
+		'ignores a stale org-a workspace commit settling ($settlement) after in-place switch org-a -> $switchPath, keeping the live draft edits and stream (R3 P2-2, R4 P2-1 ABA)',
+		async ({ settlement, switchPath }) => {
 			const commit = createDeferredCommit();
 			const onCommitCreateWorkspace = vi.fn(() => commit.promise);
 			const encoder = new TextEncoder();
-			const orgBStream: { signal: AbortSignal | null } = { signal: null };
+			const liveStream: { signal: AbortSignal | null } = { signal: null };
 			const onComposeStream = vi.fn(async (_request: ComposerProxyRequest, signal: AbortSignal) => {
-				orgBStream.signal = signal;
+				liveStream.signal = signal;
 				return new ReadableStream<Uint8Array>({
 					start(controller): void {
 						controller.enqueue(
 							encoder.encode(
-								`${JSON.stringify({ type: 'root', mode: 'show', title: 'Org B live', subtitle: null, size: null })}\n`,
+								`${JSON.stringify({ type: 'root', mode: 'show', title: 'Live org', subtitle: null, size: null })}\n`,
 							),
 						);
 					},
@@ -419,14 +424,17 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, DetailDrawerHost, max
 			fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
 			expect(onCommitCreateWorkspace).toHaveBeenCalledWith({ name: 'org-a-ws', description: '' });
 
-			// In-place switch to org-b: open + edit a new draft, then start a live org-b stream.
-			rerender(panelForOrg('org-b'));
-			fireEvent.change(input, { target: { value: 'create workspace org-b-ws' } });
+			// In-place switch (org-b, or org-b then back to org-a for ABA): open + edit a fresh draft,
+			// then start a live stream in the org the panel ends on.
+			for (const nextOrgKey of switchPath) {
+				rerender(panelForOrg(nextOrgKey));
+			}
+			fireEvent.change(input, { target: { value: 'create workspace live-new-draft' } });
 			fireEvent.keyDown(input, { key: 'Enter' });
 			fireEvent.change(screen.getByLabelText('Workspace name'), {
-				target: { value: 'org-b-edited' },
+				target: { value: 'live-edited' },
 			});
-			fireEvent.change(input, { target: { value: 'summarize org b telemetry' } });
+			fireEvent.change(input, { target: { value: 'summarize live org telemetry' } });
 			fireEvent.keyDown(input, { key: 'Enter' });
 			await waitFor(() => {
 				expect(onComposeStream).toHaveBeenCalledTimes(1);
@@ -443,10 +451,10 @@ describe('SwitchboardRequestBarPanel two-tier Request Bar, DetailDrawerHost, max
 				await Promise.resolve();
 			});
 
-			expect(readInputValue(screen.getByLabelText('Workspace name'))).toBe('org-b-edited');
+			expect(readInputValue(screen.getByLabelText('Workspace name'))).toBe('live-edited');
 			expect(screen.queryByText('Could not submit proposal')).toBeNull();
 			expect(screen.queryByText('Late org-a commit failure')).toBeNull();
-			expect(orgBStream.signal?.aborted).toBe(false);
+			expect(liveStream.signal?.aborted).toBe(false);
 			expect(onComposeStream).toHaveBeenCalledTimes(1);
 		},
 	);
