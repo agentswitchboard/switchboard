@@ -181,6 +181,7 @@ export function createSignInHttpHandler(
 		const persons = personSessionPorts(configuration.store.persons);
 		const liveSession = async (): Promise<{
 			readonly personId: string;
+			readonly accountEmail: string;
 			readonly activeOrganizationId: string | null;
 		} | null> => {
 			const current = await provider.api.getSession({
@@ -198,7 +199,11 @@ export function createSignInHttpHandler(
 				typeof current.session.activeOrganizationId === 'string'
 					? current.session.activeOrganizationId
 					: null;
-			return { personId: current.user.id, activeOrganizationId };
+			return {
+				personId: current.user.id,
+				accountEmail: current.user.email,
+				activeOrganizationId,
+			};
 		};
 		if (request.method !== 'GET') return Response.json({ error: 'not-found' }, { status: 404 });
 		const current = await liveSession();
@@ -262,6 +267,7 @@ export function createSignInHttpHandler(
 				choices,
 				destinations,
 				showOrganizationAdmin: membership.role === 'owner',
+				accountEmail: current.accountEmail,
 				...(machineLogin !== undefined &&
 				organizationChoiceAllows(membership.role, 'machine:enroll')
 					? { showMachines: true }

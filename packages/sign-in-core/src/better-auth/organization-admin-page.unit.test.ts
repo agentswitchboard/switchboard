@@ -87,12 +87,15 @@ it('wraps the page in SwitchboardShell with navigation links when navigation sta
 			destinations: ['/approvals', '/me', '/people'],
 			showOrganizationAdmin: true,
 			showMachines: true,
+			accountEmail: 'owner@example.invalid',
 		},
 		crypto: fixedBytesCrypto,
 		centralWebSocketOrigin: 'wss://central.example.invalid',
 	});
+	const html = await response.text();
+	const served = new DOMParser().parseFromString(html, 'text/html');
 	document.open();
-	document.write(await response.text());
+	document.write(html);
 	document.close();
 	mountSignInIslands(document);
 	await vi.waitFor(() => {
@@ -109,6 +112,17 @@ it('wraps the page in SwitchboardShell with navigation links when navigation sta
 	expect(hrefs).not.toContain(`/api/auth/organization/people?organizationId=${organizationId}`);
 	// Inside SwitchboardShell, the duplicate inline People link inside the workspaces header is suppressed.
 	expect(document.querySelector('[data-sb-view="workspaces"] a[href="/people"]')).toBeNull();
+	// The signed-in account reaches the shell: the island state carries the email, and the sidebar
+	// account badge shows the name derived from it, not the 'Account' fallback.
+	const islandState = signInIslandStateSchema.parse(
+		JSON.parse(served.querySelector('[data-sign-in-island]')?.getAttribute('data-island-state') ?? ''),
+	);
+	expect(islandState).toMatchObject({ navigation: { accountEmail: 'owner@example.invalid' } });
+	const accountBadge = document.querySelector(
+		'[data-sb-frame="switchboard-shell"] [aria-label="Account menu"]',
+	);
+	expect(accountBadge?.textContent).toContain('owner');
+	expect(accountBadge?.textContent).not.toContain('Account');
 });
 
 it('derives platform-specific default passkey names from navigator userAgent', () => {
