@@ -542,6 +542,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 				status: ws.state,
 			}))}
 			audit={auditRows}
+			auditRestricted={overview.kind === 'loaded' && overview.auditAccess === 'restricted'}
 			createSheetOpen={createSheetOpen}
 			onCreateSheetOpenChange={handleCreateSheetOpenChange}
 			workspaceNameValue={workspaceName}

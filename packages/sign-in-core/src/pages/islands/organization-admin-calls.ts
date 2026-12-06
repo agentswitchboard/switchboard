@@ -222,7 +222,13 @@ function refusedReason(outcome: OrganizationAdminCallOutcome<PersonLinkCallName>
 export type OrganizationAdminOverview =
 	| {
 			readonly kind: 'loaded';
+			/** Central's change records; always empty when `auditAccess` is `restricted`. */
 			readonly records: readonly AuditRecord[];
+			/**
+			 * `restricted` when central refused the change records `notPermitted` (the caller lacks
+			 * `organization:readAudit`): there may be records, the caller just cannot read them.
+			 */
+			readonly auditAccess: 'available' | 'restricted';
 			/** Every workspace central lists for the caller, from paginated `listOrganizationWorkspaces`. */
 			readonly workspaces: readonly OrganizationWorkspace[];
 			/** The same listing's entries, each with the caller's own membership of its workspace. */
@@ -230,6 +236,10 @@ export type OrganizationAdminOverview =
 	  }
 	| { readonly kind: 'refused'; readonly reason: string }
 	| { readonly kind: 'unavailable' };
+type LoadedOrganizationAdminOverview = Extract<
+	OrganizationAdminOverview,
+	{ readonly kind: 'loaded' }
+>;
 
 const workspaceListingPageLimit = 100;
 /** Defensive upper bound on paginated `listOrganizationWorkspaces` calls per overview load. */
@@ -273,12 +283,14 @@ async function listWorkspacePages(props: {
 
 type ChangeRecordsRead =
 	| { readonly kind: 'records'; readonly records: readonly AuditRecord[] }
+	/** The caller may not read change records; the overview goes on without them. */
+	| { readonly kind: 'restricted' }
 	| { readonly kind: 'refused'; readonly reason: string }
 	| { readonly kind: 'unavailable' };
 
 /**
  * The latest change records (up to 100). Central answering `notPermitted` itself means only that
- * the caller lacks `organization:readAudit` (an Org Member): there are no records to show, and the
+ * the caller lacks `organization:readAudit` (an Org Member): access is restricted, and the
  * overview goes on. A refusal by the link itself still ends it.
  */
 async function readChangeRecords(props: {
@@ -290,8 +302,7 @@ async function readChangeRecords(props: {
 		props.confirmSecondFactor,
 	);
 	// Central's one answered refusal of this call is `notPermitted` (`personLinkCalls`).
-	if (read.kind === 'answered' && read.answer.result === 'refused')
-		return { kind: 'records', records: [] };
+	if (read.kind === 'answered' && read.answer.result === 'refused') return { kind: 'restricted' };
 	const reason = refusedReason(read);
 	if (reason !== null) return { kind: 'refused', reason };
 	if (read.kind !== 'answered' || read.answer.result !== 'records') return { kind: 'unavailable' };
@@ -309,16 +320,20 @@ export async function loadOrganizationAdminOverview(props: {
 	readonly nextId: () => string;
 }): Promise<OrganizationAdminOverview> {
 	const read = await readChangeRecords(props);
-	if (read.kind !== 'records') return read;
+	if (read.kind === 'refused' || read.kind === 'unavailable') return read;
 	const listed = await listWorkspacePages({
 		link: props.link,
 		confirmSecondFactor: props.confirmSecondFactor,
 		nextId: props.nextId,
 	});
 	if (listed.kind !== 'listed') return listed;
+	const audit: Pick<LoadedOrganizationAdminOverview, 'records' | 'auditAccess'> =
+		read.kind === 'records'
+			? { records: read.records, auditAccess: 'available' }
+			: { records: [], auditAccess: 'restricted' };
 	return {
 		kind: 'loaded',
-		records: read.records,
+		...audit,
 		workspaces: listed.entries.map((entry) => entry.workspace),
 		workspaceEntries: listed.entries,
 	};

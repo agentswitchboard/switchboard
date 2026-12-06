@@ -92,6 +92,11 @@ export interface WorkspacesPanelProps {
 	readonly showPeopleLink?: boolean;
 	readonly workspaces: readonly WorkspaceListItem[];
 	readonly audit: readonly AuditChangeRow[];
+	/**
+	 * The viewer may not read change records (no `organization:readAudit`): the section says so
+	 * instead of claiming there are none.
+	 */
+	readonly auditRestricted?: boolean;
 	readonly loading?: boolean;
 	readonly statusMessage?: string | null;
 	readonly statusTone?: 'info' | 'destructive';
@@ -420,6 +425,13 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 					<TableBody>
 						{props.loading === true ? (
 							<TableLoadingRows label="Loading change records" cells={AUDIT_LOADING_CELLS} />
+						) : props.auditRestricted === true ? (
+							// Not "no records": the viewer may not read them, so none is claimed either way.
+							<TableRow data-change-records-restricted="">
+								<TableCell colSpan={5} tone="muted">
+									Organization change records require audit access.
+								</TableCell>
+							</TableRow>
 						) : props.audit.length === 0 ? (
 							<TableRow>
 								<TableCell colSpan={5} tone="muted">

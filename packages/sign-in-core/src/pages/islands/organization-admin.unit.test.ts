@@ -156,8 +156,11 @@ it('lists the workspaces of an Org Member whose change records central refuses n
 	await render(central);
 	await until('the workspace was listed', () => listed('workspaces').length === 1);
 
-	// Assert
+	// Assert: the records section says access is restricted, never that there are none.
 	expect(listed('change-records')).toEqual([]);
+	const changeRecords = document.getElementById('change-records')?.textContent ?? '';
+	expect(changeRecords).toContain('Organization change records require audit access.');
+	expect(document.body.textContent).not.toContain('No change records yet');
 	expect(status()).toBe('');
 	expect(central.sent.map((sent) => sent.call)).toEqual([
 		'readOrganizationChangeRecords',

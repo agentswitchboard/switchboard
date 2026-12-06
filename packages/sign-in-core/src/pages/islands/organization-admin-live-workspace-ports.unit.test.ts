@@ -198,6 +198,11 @@ it('an Org Member who may not read change records still reaches the roster and j
 	await render(central, false, { canJoinWorkspacesAsOwner: false });
 	await until('memberships shown', () => badge(researchWorkspaceId).includes('Joined · Manager'));
 	expect(status()).toBe('');
+	// The records section says access is restricted, never that there are none.
+	expect(document.getElementById('change-records')?.textContent).toContain(
+		'Organization change records require audit access.',
+	);
+	expect(document.body.textContent).not.toContain('No change records yet');
 
 	await click('Members of research');
 	await until('the roster is shown', () => memberRow(membership.linus) !== null);

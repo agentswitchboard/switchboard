@@ -147,6 +147,26 @@ describe('WorkspacesPanel membership integration', () => {
 		expect(within(table).getByText("Archived workspaces can't be joined.")).toBeTruthy();
 	});
 
+	it('says change records need audit access, never that there are none, when access is restricted', () => {
+		render(createElement(WorkspacesPanel, { workspaces, audit: [], auditRestricted: true }));
+
+		const records = screen.getByRole('table', { name: 'Change records' });
+		expect(
+			within(records).getByText('Organization change records require audit access.'),
+		).toBeTruthy();
+		expect(screen.queryByText(/No change records yet/u)).toBeNull();
+		// The workspace directory is unaffected.
+		expect(screen.getByRole('table', { name: 'Workspaces' })).toBeTruthy();
+		expect(screen.getByText('research')).toBeTruthy();
+	});
+
+	it('still says there are no change records when access is available and none exist', () => {
+		render(createElement(WorkspacesPanel, { workspaces, audit: [], auditRestricted: false }));
+
+		expect(screen.getByText('No change records yet.')).toBeTruthy();
+		expect(screen.queryByText('Organization change records require audit access.')).toBeNull();
+	});
+
 	it('labels a reserved workspace_member membership without offering role actions', () => {
 		render(
 			createElement(WorkspacesPanel, {

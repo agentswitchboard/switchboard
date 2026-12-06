@@ -211,6 +211,8 @@ it('an Org Member whose change records central refuses notPermitted still gets e
 	expect(overview.kind).toBe('loaded');
 	if (overview.kind !== 'loaded') return;
 	expect(overview.records).toEqual([]);
+	// Not "no records": the caller may not read them.
+	expect(overview.auditAccess).toBe('restricted');
 	expect(
 		overview.workspaceEntries.map((entry) => [entry.workspace.workspaceId, entry.callerMembership]),
 	).toEqual([
@@ -263,6 +265,8 @@ it('paginates listOrganizationWorkspaces so workspaces remain listed even when a
 	// Assert
 	expect(overview.kind).toBe('loaded');
 	if (overview.kind !== 'loaded') return;
+	expect(overview.auditAccess).toBe('available');
+	expect(overview.records).toHaveLength(2);
 	expect(overview.workspaces.map((entry) => [entry.workspaceId, entry.name])).toEqual([
 		[workspaceIds[0], 'alpha'],
 		[workspaceIds[1], 'beta'],
