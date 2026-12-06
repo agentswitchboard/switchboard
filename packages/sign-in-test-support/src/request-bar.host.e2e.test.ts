@@ -379,7 +379,7 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				// Only now release the late frames; await upstream settlement so the Node listener drains
 				// without hanging teardown (the host does not yet cancel its upstream body on client close).
 				upstream.releaseNextGate();
-				const closeOutcome = await upstream.waitForGatedCloseSettlement();
+				const closeOutcome = await upstream.waitForGatedCloseSettlement(signal);
 				expect(['client-closed', 'late-written']).toContain(closeOutcome);
 				await desktopProof.page.evaluate(
 					() =>
