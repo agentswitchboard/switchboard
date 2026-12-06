@@ -42,7 +42,8 @@ import {
 useControlledSignInClock();
 type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
 const adminAudience = 'https://central.example.invalid/admin';
-// PD 2530c3a3's route permissions and Sign-in D8's approval grant, sorted.
+// PD 2530c3a3's route permissions, Sign-in D8's approval grant and M2b's org-wide workspace
+// governance grants, sorted.
 const ownerPermissions = [
 	'approval:decide',
 	'machine:enroll',
@@ -51,6 +52,9 @@ const ownerPermissions = [
 	'organization:readAudit',
 	'organization:view',
 	'workspace:create',
+	'workspace:discover',
+	'workspace:joinAny',
+	'workspace:manageOrgSettings',
 	'workspaceAdmin:allowMachine',
 	'workspaceAdmin:removeSession',
 	'workspaceAdmin:withdrawMachine',

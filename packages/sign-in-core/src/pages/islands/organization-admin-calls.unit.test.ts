@@ -31,10 +31,14 @@ const sentFrameSchema = z.object({
 type ListingScript = 'close-4104' | 'refuse-authority-lapsed' | 'paginated';
 
 /**
- * Central over scripted links: answers change records, then answers `listOrganizationWorkspaces`
+ * Central over scripted links: answers change records (or refuses them `notPermitted`, as for an
+ * Org Member without `organization:readAudit`), then answers `listOrganizationWorkspaces`
  * according to `listing`. Every link opened (each one a mint) and every list call sent are counted.
  */
-function scriptedCentral(listing: ListingScript): {
+function scriptedCentral(
+	listing: ListingScript,
+	changeRecords: 'answered' | 'not-permitted' = 'answered',
+): {
 	readonly opened: () => number;
 	readonly listings: () => number;
 	readonly openPersonLink: () => Promise<PersonLinkConnection>;
@@ -58,7 +62,15 @@ function scriptedCentral(listing: ListingScript): {
 					send: (text: string): void => {
 						const frame = sentFrameSchema.parse(JSON.parse(text));
 						if (frame.request.call === 'readOrganizationChangeRecords') {
-							replies.push(answered(frame.correlationId, frame.request.call, recordsAnswer()));
+							replies.push(
+								answered(
+									frame.correlationId,
+									frame.request.call,
+									changeRecords === 'answered'
+										? recordsAnswer()
+										: { result: 'refused', reason: { kind: 'notPermitted' } },
+								),
+							);
 							return;
 						}
 						if (frame.request.call !== 'listOrganizationWorkspaces')
@@ -71,16 +83,22 @@ function scriptedCentral(listing: ListingScript): {
 									answered(frame.correlationId, frame.request.call, {
 										workspaces: [
 											{
-												workspaceId: workspaceIds[0],
-												name: 'alpha',
-												description: '',
-												state: 'active',
+												workspace: {
+													workspaceId: workspaceIds[0],
+													name: 'alpha',
+													description: '',
+													state: 'active',
+												},
+												callerMembership: 'activeManager',
 											},
 											{
-												workspaceId: workspaceIds[1],
-												name: 'beta',
-												description: '',
-												state: 'active',
+												workspace: {
+													workspaceId: workspaceIds[1],
+													name: 'beta',
+													description: '',
+													state: 'active',
+												},
+												callerMembership: 'joinPending',
 											},
 										],
 										next: workspaceIds[1],
@@ -92,10 +110,13 @@ function scriptedCentral(listing: ListingScript): {
 								answered(frame.correlationId, frame.request.call, {
 									workspaces: [
 										{
-											workspaceId: workspaceIds[2],
-											name: 'older-than-100-audit-records',
-											description: '',
-											state: 'active',
+											workspace: {
+												workspaceId: workspaceIds[2],
+												name: 'older-than-100-audit-records',
+												description: '',
+												state: 'active',
+											},
+											callerMembership: 'notMember',
 										},
 									],
 									next: null,
@@ -173,6 +194,34 @@ function adminLink(central: ReturnType<typeof scriptedCentral>): {
 	};
 }
 
+it('an Org Member whose change records central refuses notPermitted still gets every workspace, with no records', async (): Promise<void> => {
+	// Arrange
+	const central = scriptedCentral('paginated', 'not-permitted');
+	const { link, nextId } = adminLink(central);
+
+	// Act
+	const overview = await loadOrganizationAdminOverview({
+		link,
+		confirmSecondFactor: async () => false,
+		nextId,
+	});
+	link.close();
+
+	// Assert: both listing pages were read on the one link, and no record was invented.
+	expect(overview.kind).toBe('loaded');
+	if (overview.kind !== 'loaded') return;
+	expect(overview.records).toEqual([]);
+	expect(
+		overview.workspaceEntries.map((entry) => [entry.workspace.workspaceId, entry.callerMembership]),
+	).toEqual([
+		[workspaceIds[0], 'activeManager'],
+		[workspaceIds[1], 'joinPending'],
+		[workspaceIds[2], 'notMember'],
+	]);
+	expect(central.listings()).toBe(2);
+	expect(central.opened()).toBe(1);
+});
+
 it.each<{ readonly listing: ListingScript; readonly expected: unknown }>([
 	{ listing: 'close-4104', expected: { kind: 'unavailable' } },
 	{ listing: 'refuse-authority-lapsed', expected: { kind: 'refused', reason: 'authorityLapsed' } },
@@ -219,6 +268,14 @@ it('paginates listOrganizationWorkspaces so workspaces remain listed even when a
 		[workspaceIds[1], 'beta'],
 		[workspaceIds[2], 'older-than-100-audit-records'],
 	]);
+	// Each entry keeps the caller's own membership central listed with it, in the same order.
+	expect(
+		overview.workspaceEntries.map((entry) => [entry.workspace.workspaceId, entry.callerMembership]),
+	).toEqual([
+		[workspaceIds[0], 'activeManager'],
+		[workspaceIds[1], 'joinPending'],
+		[workspaceIds[2], 'notMember'],
+	]);
 	expect(central.listings()).toBe(2);
 	expect(central.opened()).toBe(1);
 });
@@ -256,10 +313,13 @@ it('stops and returns unavailable when workspace listing exceeds maxWorkspaceLis
 							answered(frame.correlationId, frame.request.call, {
 								workspaces: [
 									{
-										workspaceId: nextWorkspaceId,
-										name: `ws-${String(listings)}`,
-										description: '',
-										state: 'active',
+										workspace: {
+											workspaceId: nextWorkspaceId,
+											name: `ws-${String(listings)}`,
+											description: '',
+											state: 'active',
+										},
+										callerMembership: 'activeOperator',
 									},
 								],
 								next: nextWorkspaceId,

@@ -1,16 +1,23 @@
-import { matchPersonLinkTokenPath } from '@agent-collaboration/sign-in-core';
+import {
+	matchPersonLinkTokenPath,
+	parseApprovalsDeeplinkPath,
+} from '@agent-collaboration/sign-in-core';
+import { resolveSignedInNavigationTarget } from '@agent-collaboration/sign-in-core/better-auth';
 import ts from 'typescript';
 
 import {
 	personLinkCliMintPath,
 	personLinkWebMintPath,
 } from '#sign-in-test-support/fuzz/request-families/person-link-mint';
+import { approvalsDeeplinkPath } from '#sign-in-test-support/fuzz/request-families/shell-approvals';
 
 /**
  * A route matcher the outer predicate calls that names a path family, not literal paths: the
- * mint routes carry the organization in their path. The scanners cannot read its body, so each
- * one is listed here by name and declaring file, with the route templates it admits and the real
- * function to run. Any other helper still fails the scan.
+ * mint routes carry the organization in their path, and the D118 approval deeplink carries its
+ * request ID. The scanners cannot read its body, so each one is listed here by name and declaring
+ * file, with the route templates it classifies and the real function to run. A template's
+ * placeholder is not itself admitted where the matcher parses the segment (a request ID must be a
+ * canonical UUIDv7). Any other helper still fails the scan.
  */
 interface ImportedRouteMatcher {
 	readonly declaredIn: string;
@@ -25,6 +32,18 @@ export const importedRouteMatchers: Readonly<Record<string, ImportedRouteMatcher
 		declaredIn: 'packages/sign-in-core/src/contracts/person-link-mint.ts',
 		templates: [personLinkWebMintPath, personLinkCliMintPath],
 		run: matchPersonLinkTokenPath,
+	},
+	parseApprovalsDeeplinkPath: {
+		declaredIn: 'packages/sign-in-core/src/contracts/sign-in-navigation.ts',
+		templates: [approvalsDeeplinkPath],
+		run: parseApprovalsDeeplinkPath,
+	},
+	// The responder's page dispatch: the shell pages themselves, and the deeplink served as /approvals.
+	// A new shell page is still discovered through isPublicSignInRoute's own route-table predicate.
+	resolveSignedInNavigationTarget: {
+		declaredIn: 'packages/sign-in-core/src/better-auth/sign-in-navigation.ts',
+		templates: ['/approvals', '/me', '/people', approvalsDeeplinkPath],
+		run: resolveSignedInNavigationTarget,
 	},
 };
 

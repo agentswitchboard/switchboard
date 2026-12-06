@@ -72,6 +72,19 @@ export {
 	type M2ApprovalsStatusFilter,
 } from './m2-approvals-inbox-view';
 export {
+	SessionJoinApprovalCard,
+	SessionJoinUnavailableCard,
+	type SessionJoinApprovalCardProps,
+	type SessionJoinUnavailableCardProps,
+} from './session-join-approval-card';
+export {
+	isTerminalSessionJoinStatus,
+	sessionJoinApprovalRecordSchema,
+	sessionJoinApprovalStatusSchema,
+	type SessionJoinApprovalRecord,
+	type SessionJoinApprovalStatus,
+} from './session-join-approval-schema';
+export {
 	isQuestionNumberSpelling,
 	ProviderQuestionCard,
 	readQuestionFieldAnswerState,

@@ -1,8 +1,12 @@
 import { z } from 'zod';
 
-// The Fleet route permissions from PD 2530c3a3 and the owner approval grant from Sign-in D8.
+// The Fleet route permissions from PD 2530c3a3, the owner approval grant from Sign-in D8, and
+// M2b's org-wide workspace governance grants (join any, discover, manage org settings).
 export const fleetPermissionSchema = z.enum([
 	'workspace:create',
+	'workspace:joinAny',
+	'workspace:discover',
+	'workspace:manageOrgSettings',
 	'workspaceAdmin:allowMachine',
 	'workspaceAdmin:withdrawMachine',
 	'workspaceAdmin:removeSession',

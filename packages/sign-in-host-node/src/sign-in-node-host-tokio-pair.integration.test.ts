@@ -322,6 +322,29 @@ describe.skipIf(centralBinary === undefined)(
 						body: { operationId: workspaceId, name: 'Pair workspace', description: '' },
 					});
 					expect(workspace).toMatchObject({ result: 'created', workspace: { workspaceId } });
+					// Each listed workspace carries the caller's own membership: its creator manages it.
+					expect(
+						await callPairOrganization({
+							link: readMintedPersonLink(await mintWebPersonLink(issuer, organizationId, cookie)),
+							origin: issuer,
+							organizationId,
+							call: 'listOrganizationWorkspaces',
+							body: { operationId: nextPairId(), after: null, limit: 10 },
+						}),
+					).toEqual({
+						workspaces: [
+							{
+								workspace: {
+									workspaceId,
+									name: 'Pair workspace',
+									description: '',
+									state: 'active',
+								},
+								callerMembership: 'activeManager',
+							},
+						],
+						next: null,
+					});
 					const discovery = await pairHttp(new URL('/.well-known/fleet-login', issuer));
 					expect(discovery.status).toBe(200);
 					expect(fleetLoginDiscoveryResponseSchema.parse(JSON.parse(discovery.body))).toEqual({

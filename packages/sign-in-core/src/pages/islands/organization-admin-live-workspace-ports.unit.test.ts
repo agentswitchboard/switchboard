@@ -1,0 +1,488 @@
+// @vitest-environment jsdom
+import * as React from 'react';
+import { expect, it } from 'vitest';
+
+import {
+	createdAtMillis,
+	element,
+	noRecords,
+	render,
+	scriptedCentral,
+	status,
+	useAdminRoot,
+	workspaceEntry,
+	type ScriptedReply,
+	type SentCall,
+} from '#sign-in-core/pages/islands/organization-admin-test-harness';
+import {
+	click,
+	memberRecord,
+	memberRow,
+	membership,
+	openSheetWorkspaceId,
+	pendingJoinRequest,
+	person,
+	refusalBanner,
+	releaseWorkspaceId,
+	removeMember,
+	researchMembers,
+	researchWorkspaceId,
+	settle,
+	until,
+	uuid7,
+	workspaceRow,
+} from '#sign-in-core/pages/islands/workspace-members-test-harness';
+import type { CallerWorkspaceMembership } from '#sign-in-core/person-link/workspace-membership-wire';
+
+/**
+ * `/organization-admin` with no injected 0028 ports: the page's own person link carries both
+ * frames, and each directory listing names the caller's memberships.
+ */
+useAdminRoot();
+
+const opsWorkspaceId = uuid7('c3');
+
+/** Central behind the page's link: the listing comes from `listing`, 0028's frames from `zeroOne`. */
+function liveCentral(props: {
+	readonly listing: () => readonly unknown[];
+	readonly zeroOne?: (sent: SentCall) => unknown;
+	readonly holdReply?: (sent: SentCall) => Promise<void> | undefined;
+	/**
+	 * The organization's change records on every read (none by default), or central's `notPermitted`
+	 * for an Org Member without `organization:readAudit`.
+	 */
+	readonly records?: readonly unknown[] | 'not-permitted';
+}): ReturnType<typeof scriptedCentral> {
+	return scriptedCentral({
+		...(props.holdReply === undefined ? {} : { holdReply: props.holdReply }),
+		reply: (sent): ScriptedReply => {
+			switch (sent.call) {
+				case 'readOrganizationChangeRecords':
+					return {
+						kind: 'answer',
+						body:
+							props.records === 'not-permitted'
+								? { result: 'refused', reason: { kind: 'notPermitted' } }
+								: { result: 'records', records: props.records ?? [], next: null },
+					};
+				case 'listOrganizationWorkspaces':
+					return { kind: 'answer', body: { workspaces: props.listing(), next: null } };
+				case 'revokeOrganizationMachineEnrollment':
+					return { kind: 'answer', body: { result: 'revoked' } };
+				case 'workspaceMembership':
+				case 'workspaceJoinRequest':
+					return {
+						kind: 'answer',
+						body: props.zeroOne?.(sent) ?? { result: 'membersPage', members: [], next: null },
+					};
+				default:
+					return { kind: 'answer', body: noRecords };
+			}
+		},
+	});
+}
+
+function badge(workspaceId: string): string {
+	return workspaceRow(workspaceId)?.textContent ?? '';
+}
+
+function callsOf(central: ReturnType<typeof scriptedCentral>, call: string): number {
+	return central.sent.filter((sent) => sent.call === call).length;
+}
+
+function operationsOf(central: ReturnType<typeof scriptedCentral>, operation: string): number {
+	return central.sent.filter((sent) => sent.body['operation'] === operation).length;
+}
+
+/** 0028 replies by the operation each frame names. */
+function byOperation(replies: Readonly<Record<string, unknown>>): (sent: SentCall) => unknown {
+	return (sent) => {
+		const operation = sent.body['operation'];
+		return typeof operation === 'string' ? replies[operation] : undefined;
+	};
+}
+
+const secondFactorRequired = {
+	result: 'refused',
+	reason: { kind: 'secondFactorRequired', withinSeconds: 900 },
+} as const;
+
+function stepUpShown(): boolean {
+	return document.getElementById('step-up') !== null;
+}
+
+/** Submits and confirms a revoke: once central answers, the page reads its overview again. */
+async function submitRevoke(): Promise<void> {
+	await React.act(async (): Promise<void> => {
+		element('#revoke-enrollment-id', HTMLInputElement).value = uuid7('f9');
+		element('#revoke-machine', HTMLFormElement).requestSubmit();
+	});
+	await until(
+		'the revoke is confirmable',
+		() => document.querySelector('[role="alertdialog"]') !== null,
+	);
+	await click('Revoke machine', element('[role="alertdialog"]', HTMLElement));
+}
+
+/** A revoke the page answers by reading its overview, and so its directory, again in place. */
+async function revokeAndReread(central: ReturnType<typeof scriptedCentral>): Promise<void> {
+	const listingsBefore = callsOf(central, 'listOrganizationWorkspaces');
+	await submitRevoke();
+	await until(
+		'the directory was read again',
+		() => callsOf(central, 'listOrganizationWorkspaces') > listingsBefore,
+	);
+	await settle();
+}
+
+it("wires 0028 over the page's own link: memberships come from the listing, with no call of their own", async (): Promise<void> => {
+	const central = liveCentral({
+		listing: () => [
+			workspaceEntry(researchWorkspaceId, 'research', 'activeManager'),
+			workspaceEntry(releaseWorkspaceId, 'release', 'joinPending'),
+		],
+		zeroOne: (sent) =>
+			sent.call === 'workspaceJoinRequest'
+				? { result: 'workspaceRequestsPage', requests: [], next: null }
+				: undefined,
+	});
+	await render(central);
+	await until('memberships shown', () => badge(releaseWorkspaceId).includes('Join requested'));
+
+	expect(badge(researchWorkspaceId)).toContain('Joined · Manager');
+	// A non-owner's pending request offers no self-join.
+	expect(workspaceRow(releaseWorkspaceId)?.querySelector('button[aria-label^="Join"]')).toBeNull();
+	expect(central.sent.map((sent) => sent.call)).toEqual([
+		'readOrganizationChangeRecords',
+		'listOrganizationWorkspaces',
+	]);
+
+	await click('Members of research');
+	await until('the sheet read its roster and join requests over the link', () =>
+		central.sent.some((sent) => sent.call === 'workspaceJoinRequest'),
+	);
+
+	expect(central.sent.slice(2).map((sent) => [sent.link, sent.call, sent.body])).toEqual([
+		[
+			1,
+			'workspaceMembership',
+			{ operation: 'listMembers', workspaceId: researchWorkspaceId, after: null, limit: 100 },
+		],
+		[
+			1,
+			'workspaceJoinRequest',
+			{
+				operation: 'listWorkspaceJoinRequests',
+				workspaceId: researchWorkspaceId,
+				after: null,
+				limit: 100,
+			},
+		],
+	]);
+});
+
+it('an Org Member who may not read change records still reaches the roster and join requests of a workspace they manage', async (): Promise<void> => {
+	const pending = pendingJoinRequest(uuid7('f1'), person.joan);
+	const central = liveCentral({
+		records: 'not-permitted',
+		listing: () => [workspaceEntry(researchWorkspaceId, 'research', 'activeManager')],
+		zeroOne: byOperation({
+			listMembers: { result: 'membersPage', members: researchMembers, next: null },
+			listWorkspaceJoinRequests: {
+				result: 'workspaceRequestsPage',
+				requests: [pending],
+				next: null,
+			},
+		}),
+	});
+	await render(central, false, { canJoinWorkspacesAsOwner: false });
+	await until('memberships shown', () => badge(researchWorkspaceId).includes('Joined · Manager'));
+	expect(status()).toBe('');
+
+	await click('Members of research');
+	await until('the roster is shown', () => memberRow(membership.linus) !== null);
+	await until(
+		'the join requests are shown',
+		() => document.querySelector(`[data-sb-join-request="${pending.joinRequestId}"]`) !== null,
+	);
+
+	expect(central.sent.map((sent) => sent.call)).toEqual([
+		'readOrganizationChangeRecords',
+		'listOrganizationWorkspaces',
+		'workspaceMembership',
+		'workspaceJoinRequest',
+	]);
+});
+
+it('a newer directory listing updates each membership badge and adds a new workspace, keeping the open sheet', async (): Promise<void> => {
+	let reread = false;
+	const listed = (
+		research: CallerWorkspaceMembership,
+		release: CallerWorkspaceMembership,
+	): readonly unknown[] => [
+		workspaceEntry(researchWorkspaceId, 'research', research),
+		workspaceEntry(releaseWorkspaceId, 'release', release),
+	];
+	const central = liveCentral({
+		listing: () =>
+			reread
+				? [
+						...listed('activeManager', 'activeManager'),
+						workspaceEntry(opsWorkspaceId, 'ops', 'activeManager'),
+					]
+				: listed('activeOperator', 'notMember'),
+	});
+	// An Org Owner, so the `notMember` workspace is listed and shown as not joined.
+	await render(central, false, { canJoinWorkspacesAsOwner: true });
+	await until('memberships shown', () => badge(researchWorkspaceId).includes('Joined · Operator'));
+	expect(badge(releaseWorkspaceId)).toContain('Not joined');
+	await click('Members of research');
+	await until('the sheet is open', () => openSheetWorkspaceId() === researchWorkspaceId);
+	const membershipCallsBefore = central.sent.filter(
+		(sent) => sent.call === 'workspaceMembership',
+	).length;
+
+	// Act: the directory is read again, now naming the caller a manager of all three.
+	reread = true;
+	await revokeAndReread(central);
+	await until('the new workspace is listed', () => workspaceRow(opsWorkspaceId) !== null);
+
+	// Assert: every row follows the newer listing; the open sheet and its session stay.
+	expect(badge(researchWorkspaceId)).toContain('Joined · Manager');
+	expect(badge(releaseWorkspaceId)).toContain('Joined · Manager');
+	expect(badge(opsWorkspaceId)).toContain('Joined · Manager');
+	expect(openSheetWorkspaceId()).toBe(researchWorkspaceId);
+	// No membership call was sent to learn them, and the live ports were not rebuilt.
+	expect(central.sent.filter((sent) => sent.call === 'workspaceMembership')).toHaveLength(
+		membershipCallsBefore,
+	);
+	expect(central.linksOpened()).toBe(1);
+});
+
+it('an Org Owner joins an unjoined workspace over the live link and sees its new membership', async (): Promise<void> => {
+	const central = liveCentral({
+		listing: () => [workspaceEntry(researchWorkspaceId, 'research', 'notMember')],
+		zeroOne: () => ({
+			result: 'member',
+			membership: {
+				...memberRecord(person.viewer, 'workspaceManager', membership.selfJoin),
+				addedVia: 'ownerSelfJoin',
+			},
+		}),
+	});
+	await render(central, false, { canJoinWorkspacesAsOwner: true });
+	await until('the self-join is offered', () => badge(researchWorkspaceId).includes('Not joined'));
+
+	await click('Join research');
+	await until('joined', () => badge(researchWorkspaceId).includes('Joined · Manager'));
+
+	const joins = central.sent.filter((sent) => sent.call === 'workspaceMembership');
+	expect(
+		joins.map((sent) => [sent.link, sent.body['operation'], sent.body['workspaceId']]),
+	).toEqual([[1, 'joinWorkspaceAsOwner', researchWorkspaceId]]);
+	expect(status()).toBe('You joined the workspace.');
+});
+
+it('a non-owner is offered no self-join of an unjoined workspace', async (): Promise<void> => {
+	const central = liveCentral({
+		listing: () => [workspaceEntry(researchWorkspaceId, 'research', 'joinPending')],
+	});
+	await render(central, false, { canJoinWorkspacesAsOwner: false });
+	await until('memberships shown', () => badge(researchWorkspaceId).includes('Join requested'));
+
+	expect(workspaceRow(researchWorkspaceId)?.querySelector('button[aria-label^="Join"]')).toBeNull();
+});
+
+it('a newer listing that says the caller lost the open workspace clears its roster and declines its step-up', async (): Promise<void> => {
+	let research: CallerWorkspaceMembership = 'activeManager';
+	const central = liveCentral({
+		listing: () => [workspaceEntry(researchWorkspaceId, 'research', research)],
+		zeroOne: byOperation({
+			listMembers: { result: 'membersPage', members: researchMembers, next: null },
+			listWorkspaceJoinRequests: { result: 'workspaceRequestsPage', requests: [], next: null },
+			removeMember: secondFactorRequired,
+		}),
+	});
+	// An Org Owner keeps the hidden workspace's sheet, with its neutral NotMember banner (R8).
+	await render(central, false, { canJoinWorkspacesAsOwner: true });
+	await click('Members of research');
+	await until('the roster is shown', () => memberRow(membership.linus) !== null);
+	await removeMember(membership.linus);
+	await until('the step-up is asked for', stepUpShown);
+
+	// Act: the directory is read again and no longer names the caller a member.
+	research = 'notMember';
+	await revokeAndReread(central);
+	await until('hidden', () => refusalBanner() !== null);
+	await settle();
+
+	expect(refusalBanner()?.getAttribute('data-sb-membership-refusal')).toBe('NotMember');
+	expect(document.querySelector('[data-workspace-member-row]')).toBeNull();
+	expect(stepUpShown()).toBe(false);
+	expect(operationsOf(central, 'removeMember')).toBe(1);
+	expect(badge(researchWorkspaceId)).toContain('Not joined');
+});
+
+/** The change-records table's Target cells, in row order. */
+function auditTargets(): string[] {
+	return Array.from(
+		document.querySelectorAll('#change-records tr[data-change-record-row] td:nth-child(4)'),
+		(cell) => cell.textContent?.trim() ?? '',
+	);
+}
+
+it("a complete listing that omits a non-owner's open workspace hides it across the page and declines its step-up (R8)", async (): Promise<void> => {
+	let researchListed = true;
+	const created = (id: string, targetId: string): unknown => ({
+		kind: 'workspaceCreated',
+		id,
+		requestId: `request-${id}`,
+		createdAtMillis,
+		targetId,
+		origin: { kind: 'automatic' },
+	});
+	const central = liveCentral({
+		// Central lists a non-owner only their own memberships: losing one omits the workspace.
+		listing: () => [
+			...(researchListed ? [workspaceEntry(researchWorkspaceId, 'research', 'activeManager')] : []),
+			workspaceEntry(releaseWorkspaceId, 'release', 'activeOperator'),
+		],
+		records: [created(uuid7('e9'), researchWorkspaceId), created(uuid7('ea'), releaseWorkspaceId)],
+		zeroOne: byOperation({
+			listMembers: { result: 'membersPage', members: researchMembers, next: null },
+			listWorkspaceJoinRequests: { result: 'workspaceRequestsPage', requests: [], next: null },
+			removeMember: secondFactorRequired,
+		}),
+	});
+	await render(central, false, { canJoinWorkspacesAsOwner: false });
+	await click('Members of research');
+	await until('the roster is shown', () => memberRow(membership.linus) !== null);
+	expect(auditTargets()).toEqual(['research', 'release']);
+	await removeMember(membership.linus);
+	await until('the step-up is asked for', stepUpShown);
+
+	// Act: a complete re-read no longer lists the workspace at all.
+	researchListed = false;
+	await revokeAndReread(central);
+	await until('hidden', () => workspaceRow(researchWorkspaceId) === null);
+	await settle();
+
+	// The sheet closed with its roster, its step-up was declined and nothing more was sent.
+	expect(openSheetWorkspaceId()).toBeNull();
+	expect(document.querySelector('[data-workspace-member-row]')).toBeNull();
+	expect(stepUpShown()).toBe(false);
+	expect(operationsOf(central, 'removeMember')).toBe(1);
+	// R8: neither its row nor its change record remains; the other workspace is untouched.
+	expect(badge(releaseWorkspaceId)).toContain('Joined · Operator');
+	expect(auditTargets()).toEqual(['release']);
+	expect(document.body.innerHTML).not.toContain(researchWorkspaceId);
+});
+
+it('a newer listing that says the caller no longer manages the open workspace declines its step-up and drops its join requests', async (): Promise<void> => {
+	let research: CallerWorkspaceMembership = 'activeManager';
+	const pending = pendingJoinRequest(uuid7('f1'), person.joan);
+	const central = liveCentral({
+		listing: () => [workspaceEntry(researchWorkspaceId, 'research', research)],
+		zeroOne: byOperation({
+			listMembers: { result: 'membersPage', members: researchMembers, next: null },
+			listWorkspaceJoinRequests: {
+				result: 'workspaceRequestsPage',
+				requests: [pending],
+				next: null,
+			},
+			decideJoinRequest: secondFactorRequired,
+		}),
+	});
+	await render(central);
+	await click('Members of research');
+	await until(
+		'the join requests are shown',
+		() => document.querySelector(`[data-sb-join-request="${pending.joinRequestId}"]`) !== null,
+	);
+	await click('Approve', element(`[data-sb-join-request="${pending.joinRequestId}"]`, HTMLElement));
+	await until('the step-up is asked for', stepUpShown);
+
+	// Act: the directory is read again and names the caller an operator.
+	research = 'activeOperator';
+	await revokeAndReread(central);
+	await until('demoted', () => badge(researchWorkspaceId).includes('Joined · Operator'));
+	await settle();
+
+	expect(stepUpShown()).toBe(false);
+	expect(document.querySelector('[data-sb-join-requests]')).toBeNull();
+	expect(document.querySelector('[data-sb-join-request]')).toBeNull();
+	expect(operationsOf(central, 'decideJoinRequest')).toBe(1);
+	// Still a member: the sheet and its roster stay.
+	expect(openSheetWorkspaceId()).toBe(researchWorkspaceId);
+	expect(memberRow(membership.linus)).not.toBeNull();
+});
+
+const selfJoined = {
+	result: 'member',
+	membership: {
+		...memberRecord(person.viewer, 'workspaceManager', membership.selfJoin),
+		addedVia: 'ownerSelfJoin',
+	},
+} as const;
+
+it("a listing read after a self-join answered supersedes it with central's newer role", async (): Promise<void> => {
+	let research: CallerWorkspaceMembership = 'notMember';
+	const central = liveCentral({
+		listing: () => [workspaceEntry(researchWorkspaceId, 'research', research)],
+		zeroOne: byOperation({ joinWorkspaceAsOwner: selfJoined }),
+	});
+	await render(central, false, { canJoinWorkspacesAsOwner: true });
+	await click('Join research');
+	await until('joined', () => badge(researchWorkspaceId).includes('Joined · Manager'));
+
+	// Act: a read that starts after the join answered names the caller an operator.
+	research = 'activeOperator';
+	await revokeAndReread(central);
+	await until('the newer listing applied', () =>
+		badge(researchWorkspaceId).includes('Joined · Operator'),
+	);
+
+	expect(badge(researchWorkspaceId)).not.toContain('Manager');
+});
+
+it('a listing whose read started before a self-join answered never overwrites that answer', async (): Promise<void> => {
+	const recordsReply = Promise.withResolvers<void>();
+	let recordReads = 0;
+	const central = liveCentral({
+		// Central's listing still says not joined: it is the older fact here.
+		listing: () => [workspaceEntry(researchWorkspaceId, 'research', 'notMember')],
+		zeroOne: byOperation({ joinWorkspaceAsOwner: selfJoined }),
+		holdReply: (sent) => {
+			if (sent.call !== 'readOrganizationChangeRecords') return undefined;
+			recordReads += 1;
+			return recordReads === 2 ? recordsReply.promise : undefined;
+		},
+	});
+	await render(central, false, { canJoinWorkspacesAsOwner: true });
+	await until('not joined', () => badge(researchWorkspaceId).includes('Not joined'));
+
+	// A refresh starts and is held at its first read; a self-join is sent behind it on the link.
+	await submitRevoke();
+	await until('the refresh started', () => callsOf(central, 'readOrganizationChangeRecords') === 2);
+	await click('Join research');
+	expect(operationsOf(central, 'joinWorkspaceAsOwner')).toBe(0);
+
+	// Act: the refresh goes on; the join answers before the refresh's listing does.
+	await React.act(async (): Promise<void> => {
+		recordsReply.resolve();
+		await Promise.resolve();
+	});
+	await until('joined', () => badge(researchWorkspaceId).includes('Joined · Manager'));
+	await until(
+		'the older listing arrived',
+		() => callsOf(central, 'listOrganizationWorkspaces') === 2,
+	);
+	await settle();
+
+	expect(central.sent.map((sent) => sent.call).slice(-3)).toEqual([
+		'readOrganizationChangeRecords',
+		'workspaceMembership',
+		'listOrganizationWorkspaces',
+	]);
+	expect(badge(researchWorkspaceId)).toContain('Joined · Manager');
+});

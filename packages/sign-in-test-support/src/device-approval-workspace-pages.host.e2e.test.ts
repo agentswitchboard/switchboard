@@ -162,13 +162,19 @@ describe.runIf(jointSelected)(
 				if (firstPage.kind !== 'answered' || secondPage.kind !== 'answered')
 					throw new Error('Central did not answer a workspace page');
 				expect([firstPage.answer.workspaces.length, firstPage.answer.next]).toEqual([100, cursor]);
+				// Each entry names the caller's own membership: the owner created, so manages, each one.
 				expect(secondPage.answer).toEqual({
-					workspaces: [{ ...last, description: '', state: 'active' }],
+					workspaces: [
+						{
+							workspace: { ...last, description: '', state: 'active' },
+							callerMembership: 'activeManager',
+						},
+					],
 					next: null,
 				});
 				expect(
 					[...firstPage.answer.workspaces, ...secondPage.answer.workspaces].map(
-						({ workspaceId }) => workspaceId,
+						({ workspace }) => workspace.workspaceId,
 					),
 				).toEqual(sorted.map(({ workspaceId }) => workspaceId));
 

@@ -43,6 +43,8 @@ import {
 import { useState, type ReactElement, type ReactNode } from 'react';
 
 import { formatShortId } from './format-short-id';
+import { WorkspaceMembershipCell } from './workspace-membership-cell';
+import type { WorkspaceMembershipStatus } from './workspace-membership-schema';
 
 export interface WorkspaceListItem {
 	readonly id: string;
@@ -112,9 +114,20 @@ export interface WorkspacesPanelProps {
 	/** Typed UUIDv7 enrollment revoke section (live `/organization-admin` until D9). */
 	readonly machineRevoke?: MachineRevokeControlProps;
 	readonly onCopyWorkspaceId?: (workspaceId: string) => void;
+	/** Viewer membership keyed by workspace ID; when provided, a Membership column is shown. */
+	readonly membershipStatus?: Readonly<Record<string, WorkspaceMembershipStatus>>;
+	/** Opens the members sheet for a joined workspace. */
+	readonly onOpenMembers?: (workspaceId: string) => void;
+	/** Org Owner explicit, audited self-join of an unjoined workspace (R6). */
+	readonly onJoinWorkspaceAsOwner?: (workspaceId: string) => void;
+	/** Workspace whose Owner self-join is in flight; its Join button is disabled. */
+	readonly joiningWorkspaceId?: string | null;
+	/** Caller-owned `WorkspaceMembersSheet` rendered by the panel. */
+	readonly membersSheetSlot?: ReactNode;
 }
 
 const WORKSPACE_LOADING_CELLS = ['sm', 'md', 'sm', 'badge'] as const;
+const WORKSPACE_WITH_MEMBERSHIP_LOADING_CELLS = ['sm', 'md', 'sm', 'badge', 'badge'] as const;
 const AUDIT_LOADING_CELLS = ['sm', 'sm', 'sm', 'md', 'sm'] as const;
 
 function TableLoadingRows(props: {
@@ -190,6 +203,9 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 		props.onCopyWorkspaceId?.(workspaceId);
 	};
 
+	const showMembership = props.membershipStatus !== undefined;
+	const workspaceColumnCount = showMembership ? 5 : 4;
+
 	return (
 		<div data-sb-view="workspaces" className="flex flex-col gap-5">
 			<div className="flex flex-wrap items-center justify-between gap-3">
@@ -243,14 +259,20 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 							<TableHead>Description</TableHead>
 							<TableHead>ID</TableHead>
 							<TableHead>Status</TableHead>
+							{showMembership ? <TableHead>Membership</TableHead> : null}
 						</TableRow>
 					</TableHeader>
 					<TableBody>
 						{props.loading === true ? (
-							<TableLoadingRows label="Loading workspaces" cells={WORKSPACE_LOADING_CELLS} />
+							<TableLoadingRows
+								label="Loading workspaces"
+								cells={
+									showMembership ? WORKSPACE_WITH_MEMBERSHIP_LOADING_CELLS : WORKSPACE_LOADING_CELLS
+								}
+							/>
 						) : props.workspaces.length === 0 ? (
 							<TableRow>
-								<TableCell colSpan={4} tone="muted">
+								<TableCell colSpan={workspaceColumnCount} tone="muted">
 									No active workspaces yet.
 								</TableCell>
 							</TableRow>
@@ -282,6 +304,18 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 											{ws.status}
 										</Badge>
 									</TableCell>
+									{showMembership ? (
+										<TableCell>
+											<WorkspaceMembershipCell
+												workspaceId={ws.id}
+												workspaceName={ws.name}
+												status={props.membershipStatus?.[ws.id]}
+												joining={props.joiningWorkspaceId === ws.id}
+												onOpenMembers={props.onOpenMembers}
+												onJoinWorkspaceAsOwner={props.onJoinWorkspaceAsOwner}
+											/>
+										</TableCell>
+									) : null}
 								</TableRow>
 							))
 						)}
@@ -538,6 +572,8 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 					</SheetContent>
 				</Sheet>
 			) : null}
+
+			{props.membersSheetSlot}
 
 			<AlertDialog
 				open={confirmRevokeId !== null}

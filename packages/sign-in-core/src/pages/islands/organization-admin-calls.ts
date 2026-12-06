@@ -3,12 +3,17 @@ import {
 	type AuditRecord,
 	type LinkCallRefusal,
 	type OrganizationWorkspace,
+	type OrganizationWorkspaceListEntry,
 	type PersonLinkCallAnswer,
 	type PersonLinkCallBody,
 	type PersonLinkCallName,
 	type PersonLinkCallOutcome,
 	type PersonLinkSocket,
 } from '#sign-in-core/person-link/person-link-calls';
+import type {
+	WorkspaceJoinRequestPort,
+	WorkspaceMembershipPort,
+} from '#sign-in-core/person-link/workspace-membership-client';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 /** The person's link to central, or why none opened. */
@@ -39,6 +44,10 @@ export interface OrganizationAdminPorts extends PersonLinkCallPorts {
 	/** Optional best-effort read of the current viewer's person ID for audit-row labels. */
 	readonly loadViewerPersonId?: () => Promise<string | undefined>;
 	readonly reload: () => void;
+	/** Migration 0028's workspace membership frame; absent, the page shows no membership. */
+	readonly workspaceMembershipPort?: WorkspaceMembershipPort;
+	/** Migration 0028's workspace join-request frame, for active Workspace Managers. */
+	readonly workspaceJoinRequestPort?: WorkspaceJoinRequestPort;
 }
 
 export interface SecondFactorCode {
@@ -79,6 +88,21 @@ export interface OrganizationAdminLink {
 		request: OrganizationAdminCall<Name>,
 		confirmSecondFactor: ConfirmSecondFactor,
 	) => Promise<OrganizationAdminCallOutcome<Name>>;
+	/**
+	 * One call, sent once, with no step-up of its own: for callers that own their step-up and
+	 * operation-ID retention (0028's workspace membership and join-request clients). When
+	 * `shouldContinue` says no, while the call waits its turn or for its link to open, nothing is
+	 * sent and the call answers `not-confirmed`.
+	 */
+	readonly sendOnce: <Name extends PersonLinkCallName>(
+		request: OrganizationAdminCall<Name>,
+		shouldContinue?: () => boolean,
+	) => Promise<OrganizationAdminCallOutcome<Name>>;
+	/**
+	 * After a confirmed step-up: drops the current link, in order after any call still on it, so the
+	 * next send opens a new link whose person-link token carries the renewed factor.
+	 */
+	readonly renewLink: () => Promise<void>;
 	/** Closes the current link; later calls answer `unavailable`. */
 	readonly close: () => void;
 }
@@ -114,11 +138,15 @@ export function createOrganizationAdminLink(props: {
 	}
 	function sendOnce<Name extends PersonLinkCallName>(
 		request: OrganizationAdminCall<Name>,
+		shouldContinue?: () => boolean,
 	): Promise<OrganizationAdminCallOutcome<Name>> {
 		return inOrder(async (): Promise<OrganizationAdminCallOutcome<Name>> => {
 			if (closed) return { kind: 'unavailable' };
+			// No longer wanted once its turn came, or once its link opened: not one frame is sent.
+			if (shouldContinue?.() === false) return { kind: 'not-confirmed' };
 			const socket = await currentLink();
 			if (socket === null) return { kind: 'unavailable' };
+			if (shouldContinue?.() === false) return { kind: 'not-confirmed' };
 			let outcome: PersonLinkCallOutcome<Name>;
 			try {
 				outcome = await callPersonLink({
@@ -162,6 +190,8 @@ export function createOrganizationAdminLink(props: {
 			await inOrder(async (): Promise<void> => dropLink());
 			return sendOnce(request);
 		},
+		sendOnce,
+		renewLink: (): Promise<void> => inOrder(async (): Promise<void> => dropLink()),
 		close: (): void => {
 			closed = true;
 			dropLink();
@@ -169,10 +199,11 @@ export function createOrganizationAdminLink(props: {
 	};
 }
 
-/** The kind of refusal central answered the call itself with, if it did. */
-function refusalKind(
-	outcome: OrganizationAdminCallOutcome<PersonLinkCallName>,
-): 'notPermitted' | 'secondFactorRequired' | 'nameInUse' | 'conflict' | null {
+/**
+ * The kind of refusal central answered the call itself with, if it did. Each call refuses with its
+ * own closed set of kinds (0028's frames name many), so this is the kind as central spelled it.
+ */
+function refusalKind(outcome: OrganizationAdminCallOutcome<PersonLinkCallName>): string | null {
 	if (
 		outcome.kind !== 'answered' ||
 		!('result' in outcome.answer) ||
@@ -192,8 +223,10 @@ export type OrganizationAdminOverview =
 	| {
 			readonly kind: 'loaded';
 			readonly records: readonly AuditRecord[];
-			/** Every workspace in the organization from paginated `listOrganizationWorkspaces`. */
+			/** Every workspace central lists for the caller, from paginated `listOrganizationWorkspaces`. */
 			readonly workspaces: readonly OrganizationWorkspace[];
+			/** The same listing's entries, each with the caller's own membership of its workspace. */
+			readonly workspaceEntries: readonly OrganizationWorkspaceListEntry[];
 	  }
 	| { readonly kind: 'refused'; readonly reason: string }
 	| { readonly kind: 'unavailable' };
@@ -203,7 +236,7 @@ const workspaceListingPageLimit = 100;
 export const maxWorkspaceListingPages = 100;
 
 type ListedWorkspacesPageResult =
-	| { readonly kind: 'listed'; readonly workspaces: readonly OrganizationWorkspace[] }
+	| { readonly kind: 'listed'; readonly entries: readonly OrganizationWorkspaceListEntry[] }
 	| { readonly kind: 'refused'; readonly reason: string }
 	| { readonly kind: 'unavailable' };
 
@@ -212,7 +245,7 @@ async function listWorkspacePages(props: {
 	readonly confirmSecondFactor: ConfirmSecondFactor;
 	readonly nextId: () => string;
 }): Promise<ListedWorkspacesPageResult> {
-	const listed: OrganizationWorkspace[] = [];
+	const listed: OrganizationWorkspaceListEntry[] = [];
 	let after: string | null = null;
 	for (let pageCount = 0; pageCount < maxWorkspaceListingPages; pageCount += 1) {
 		const page: OrganizationAdminCallOutcome<'listOrganizationWorkspaces'> = await props.link.call(
@@ -225,43 +258,70 @@ async function listWorkspacePages(props: {
 		if (page.kind === 'link-refused') return { kind: 'refused', reason: page.reason.kind };
 		if (page.kind !== 'answered') return { kind: 'unavailable' };
 		let previous: string | null = after;
-		for (const workspace of page.answer.workspaces) {
+		for (const { workspace } of page.answer.workspaces) {
 			if (previous !== null && workspace.workspaceId <= previous) return { kind: 'unavailable' };
 			previous = workspace.workspaceId;
 		}
 		listed.push(...page.answer.workspaces);
 		const next: string | null = page.answer.next;
-		if (next === null) return { kind: 'listed', workspaces: listed };
+		if (next === null) return { kind: 'listed', entries: listed };
 		if (next !== previous || next === after) return { kind: 'unavailable' };
 		after = next;
 	}
 	return { kind: 'unavailable' };
 }
 
+type ChangeRecordsRead =
+	| { readonly kind: 'records'; readonly records: readonly AuditRecord[] }
+	| { readonly kind: 'refused'; readonly reason: string }
+	| { readonly kind: 'unavailable' };
+
 /**
- * The organization's latest change records (up to 100) and its complete paginated workspace list
- * via `listOrganizationWorkspaces`. Any refusal or broken link ends the overview immediately so
- * no per-page re-mint loop can run.
+ * The latest change records (up to 100). Central answering `notPermitted` itself means only that
+ * the caller lacks `organization:readAudit` (an Org Member): there are no records to show, and the
+ * overview goes on. A refusal by the link itself still ends it.
+ */
+async function readChangeRecords(props: {
+	readonly link: OrganizationAdminLink;
+	readonly confirmSecondFactor: ConfirmSecondFactor;
+}): Promise<ChangeRecordsRead> {
+	const read = await props.link.call(
+		{ call: 'readOrganizationChangeRecords', body: { after: null, limit: 100 } },
+		props.confirmSecondFactor,
+	);
+	// Central's one answered refusal of this call is `notPermitted` (`personLinkCalls`).
+	if (read.kind === 'answered' && read.answer.result === 'refused')
+		return { kind: 'records', records: [] };
+	const reason = refusedReason(read);
+	if (reason !== null) return { kind: 'refused', reason };
+	if (read.kind !== 'answered' || read.answer.result !== 'records') return { kind: 'unavailable' };
+	return { kind: 'records', records: read.answer.records };
+}
+
+/**
+ * The organization's latest change records (up to 100, none for a caller who may not read them)
+ * and its complete paginated workspace list via `listOrganizationWorkspaces`. Any other refusal or
+ * broken link ends the overview immediately so no per-page re-mint loop can run.
  */
 export async function loadOrganizationAdminOverview(props: {
 	readonly link: OrganizationAdminLink;
 	readonly confirmSecondFactor: ConfirmSecondFactor;
 	readonly nextId: () => string;
 }): Promise<OrganizationAdminOverview> {
-	const read = await props.link.call(
-		{ call: 'readOrganizationChangeRecords', body: { after: null, limit: 100 } },
-		props.confirmSecondFactor,
-	);
-	const reason = refusedReason(read);
-	if (reason !== null) return { kind: 'refused', reason };
-	if (read.kind !== 'answered' || read.answer.result !== 'records') return { kind: 'unavailable' };
+	const read = await readChangeRecords(props);
+	if (read.kind !== 'records') return read;
 	const listed = await listWorkspacePages({
 		link: props.link,
 		confirmSecondFactor: props.confirmSecondFactor,
 		nextId: props.nextId,
 	});
 	if (listed.kind !== 'listed') return listed;
-	return { kind: 'loaded', records: read.answer.records, workspaces: listed.workspaces };
+	return {
+		kind: 'loaded',
+		records: read.records,
+		workspaces: listed.entries.map((entry) => entry.workspace),
+		workspaceEntries: listed.entries,
+	};
 }
 
 export type RevokeMachineEnrollmentOutcome =

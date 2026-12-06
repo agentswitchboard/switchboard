@@ -64,8 +64,9 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 	const confirmConsumedRef = useRef(true);
 	const disabled = props.disabled === true;
 
-	// Disarm synchronously when the action becomes unavailable (render-time state adjustment).
-	if (disabled && phase === 'armed') {
+	// Disarm, and close an open dialog, synchronously when the action becomes unavailable
+	// (render-time state adjustment). The dialog stays closed when the action is re-enabled.
+	if (disabled && phase !== 'idle') {
 		setPhase('idle');
 	}
 
@@ -161,8 +162,11 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 					<AlertDialogFooter>
 						<AlertDialogCancel>Cancel</AlertDialogCancel>
 						<AlertDialogAction
-							disabled={phase !== 'dialog'}
+							disabled={disabled || phase !== 'dialog'}
 							onClick={(): void => {
+								// The action became unavailable while the dialog was still mounted (for example
+								// during its exit transition): never confirm.
+								if (disabled) return;
 								// Synchronous guard: a second press before re-render, or during the dialog's
 								// exit transition, never confirms twice.
 								if (confirmConsumedRef.current) return;

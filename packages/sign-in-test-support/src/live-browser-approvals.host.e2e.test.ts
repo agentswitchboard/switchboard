@@ -122,6 +122,190 @@ async function attachCspAndErrorTrackers(proof: PlaywrightBrowserPage): Promise<
 	};
 }
 
+/** An unknown request: a valid, lowercase UUIDv7 that central never raised. */
+const unknownApprovalId = '019a3dce-2000-7000-8000-0000000000ff';
+/** `SessionJoinUnavailableCard`: one neutral message for hidden and missing requests alike. */
+const notVisibleTitle = 'Request not found or no longer visible';
+const notVisibleDetail =
+	'It may have been decided, expired, or it is not available to your account.';
+
+/**
+ * A browser with no session at all: no Cookie header, as a signed-out visitor following a link
+ * from the CLI would arrive (`harness.auth` always sends its jar's session cookie).
+ */
+function fetchSignedOut(issuer: string, pathname: string): Promise<Response> {
+	return fetch(new URL(pathname, issuer), {
+		headers: { origin: issuer, 'sec-fetch-site': 'same-origin' },
+		redirect: 'manual',
+	});
+}
+
+/** Whether the page scrolls sideways at the current viewport, measured after layout settles. */
+async function horizontalOverflow(proof: PlaywrightBrowserPage): Promise<{
+	readonly scrollWidth: number;
+	readonly innerWidth: number;
+}> {
+	return proof.evaluate(
+		`new Promise((resolve) => requestAnimationFrame(() => resolve({
+			scrollWidth: document.documentElement.scrollWidth,
+			innerWidth: window.innerWidth,
+		})))`,
+		z.strictObject({ scrollWidth: z.number(), innerWidth: z.number() }),
+	);
+}
+
+/**
+ * D118 `/approvals/<id>` in real Chromium against the real local sign-in host: a signed-out link
+ * keeps the request, the focused request decides with one tap on desktop and phone without
+ * sideways scrolling, and an unknown request gets the neutral not-visible words.
+ */
+async function proveApprovalsDeeplink(): Promise<void> {
+	await runProofBrowserScenario(async (signal) => {
+		const evidence = await mkdtemp(path.join(tmpdir(), '2026-12-live-browser-approvals-deeplink-'));
+		const central = await startStandInCentralApprovals({ views: waitingViews, endedAt });
+		const harness = await startLocalAuthHarness({
+			host: 'node',
+			turnstileSecret: 'published-test',
+			issuerHostname: 'localhost',
+			centralWebSocketOrigin: central.webSocketOrigin,
+		});
+		let proof: PlaywrightBrowserPage | undefined;
+
+		await withNativeBrowserCleanup(
+			async () => {
+				// Act 1 and Assert 1: signed out, the deeplink keeps its request as the continuation.
+				const signedOut = await fetchSignedOut(harness.issuer, `/approvals/${approvalId}`);
+				expect(signedOut.status).toBe(303);
+				expect(signedOut.headers.get('location')).toBe(`/sign-in?approval=${approvalId}`);
+				expect(signedOut.headers.getSetCookie()).toEqual([]);
+
+				// Arrange: a confirmed owner with an active organization, as in the inbox proof.
+				await signInConfirmedPeopleBrowser({ harness, email: 'owner@example.invalid' });
+				const organizationId = await ensureLocalOwnerOrganization(harness);
+				const bootstrap = await harness.auth('/api/auth/owner/bootstrap', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: '{}',
+				});
+				expect(bootstrap.status).toBe(200);
+				expect((await peoplePost(harness, 'set-active', { organizationId })).status).toBe(200);
+				await harness.settleDeferredWork();
+				harness.centralProvisioning.replyWith('provisioned');
+
+				// A malformed request ID is not found, signed in or not.
+				expect((await harness.auth('/approvals/not-a-uuid')).status).toBe(404);
+
+				proof = await launchProofBrowser({
+					evidence,
+					origin: harness.issuer,
+					width: 1440,
+					colorScheme: 'dark',
+					scenarioSignal: signal,
+				});
+				await proof.page.setViewportSize({ width: 1440, height: 900 });
+				proof.page.setDefaultTimeout(10_000);
+				const trackers = await attachCspAndErrorTrackers(proof);
+				await installOrganizationBrowserCookie({
+					page: proof,
+					issuer: harness.issuer,
+					cookie: harness.cookie(),
+				});
+
+				// Act 2: open the deeplink signed in, on a desktop viewport.
+				const deeplink = await proof.page.goto(`${harness.issuer}/approvals/${approvalId}`);
+				const focused = proof.page.locator('[data-sb-focused-approval]');
+				await proof.page.locator('[data-sb-focused-approval="live"]').waitFor();
+				const focusedCard = proof.page.locator(`[data-sb-approval-card="${approvalId}"]`);
+				await focusedCard.waitFor();
+
+				// Assert 2: the focused page dials central only, focuses the request, and fits.
+				expect(deeplink?.status()).toBe(200);
+				expect(connectSource(deeplink?.headers()['content-security-policy'])).toBe(
+					`connect-src 'self' ${central.webSocketOrigin}`,
+				);
+				expect(await focused.getByRole('link', { name: 'Back to all approvals' }).count()).toBe(1);
+				expect(
+					await proof.page
+						.locator('[data-sb-approval-card]')
+						.first()
+						.getAttribute('data-sb-approval-card'),
+				).toBe(approvalId);
+				// The focused request is read on its own, ahead of the inbox listing.
+				expect(central.calls[0]).toMatchObject({
+					call: 'readPersonApproval',
+					target: organizationId,
+					body: { requestId: approvalId },
+				});
+				const desktop = await horizontalOverflow(proof);
+				expect(desktop.innerWidth).toBe(1440);
+				expect(desktop.scrollWidth).toBeLessThanOrEqual(desktop.innerWidth);
+
+				// Act 3 and Assert 3: on a phone the focused card still fits without sideways scrolling.
+				await proof.page.setViewportSize({ width: 390, height: 844 });
+				const phone = await horizontalOverflow(proof);
+				expect(phone.innerWidth).toBe(390);
+				expect(phone.scrollWidth).toBeLessThanOrEqual(phone.innerWidth);
+				expect(await focusedCard.isVisible()).toBe(true);
+
+				// Act 4: one tap on the focused card's first option, with no second factor asked.
+				await proof.page
+					.locator(`[data-sb-approval-card="${approvalId}"] button[aria-keyshortcuts="1"]`)
+					.click();
+				await proof.page
+					.locator(`[data-sb-approval-card="${approvalId}"][data-sb-approval-status="decided"]`)
+					.waitFor();
+
+				// Assert 4: central saved exactly that decision, and the page stayed clean.
+				const decisions = central.calls.filter((sent) => sent.call === 'decidePersonApproval');
+				expect(decisions.map(({ body }) => body)).toMatchObject([
+					{ requestId: approvalId, answer: { kind: 'approval', optionId: 1 } },
+				]);
+				expect(central.view(approvalId)?.state.kind).toBe('ended');
+				expect(await proof.page.locator('#step-up').count()).toBe(0);
+				expect(await trackers.cspViolations()).toBe(0);
+
+				// Act 5: an unknown request's deeplink, back on a desktop viewport.
+				await proof.page.setViewportSize({ width: 1440, height: 900 });
+				const unknown = await proof.page.goto(`${harness.issuer}/approvals/${unknownApprovalId}`);
+				await proof.page.locator('[data-sb-focused-approval="not-visible"]').waitFor();
+
+				// Assert 5: the same neutral words hidden and missing requests share, naming nothing.
+				expect(unknown?.status()).toBe(200);
+				expect(connectSource(unknown?.headers()['content-security-policy'])).toBe(
+					`connect-src 'self' ${central.webSocketOrigin}`,
+				);
+				const unavailable = focused.locator('[data-sb-approval-unavailable]');
+				expect(await unavailable.getByText(notVisibleTitle, { exact: true }).count()).toBe(1);
+				expect(await unavailable.getByText(notVisibleDetail, { exact: true }).count()).toBe(1);
+				expect(await focused.innerHTML()).not.toContain(unknownApprovalId);
+				expect(
+					await proof.page.locator(`[data-sb-approval-card="${unknownApprovalId}"]`).count(),
+				).toBe(0);
+				expect(
+					central.calls
+						.filter((sent) => sent.call === 'readPersonApproval')
+						.map(({ body }) => body),
+				).toContainEqual({ requestId: unknownApprovalId });
+				expect(central.violations).toEqual([]);
+				expect(await trackers.cspViolations()).toBe(0);
+				expect(trackers.pageErrors).toEqual([]);
+				expect(trackers.consoleErrors).toEqual([]);
+			},
+			async () => {
+				await withNativeBrowserCleanup(
+					async () => {
+						await proof?.close();
+					},
+					async () => {
+						await harness.close();
+						await central.close();
+					},
+				);
+			},
+		);
+	});
+}
+
 it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, lists, reads and decides each request with one tap", async () => {
 	await runProofBrowserScenario(async (signal) => {
 		const evidence = await mkdtemp(path.join(tmpdir(), '2026-12-live-browser-approvals-e2e-'));
@@ -308,3 +492,8 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 		);
 	});
 });
+
+it(
+	'/approvals/<id> in Chromium (D118): a signed-out link keeps the request, the focused request decides with one tap on desktop and phone, and an unknown request stays neutral',
+	proveApprovalsDeeplink,
+);

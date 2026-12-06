@@ -7,13 +7,26 @@ import type { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/
 
 type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
 
-/** Real social redirect/callback and cookie jar; only the external provider is controlled. */
-export async function signInPeopleBrowser(props: {
+interface PeopleBrowserSignIn {
 	readonly harness: Harness;
 	readonly email: string;
 	readonly provider?: SocialLoginProvider;
 	readonly verified?: boolean;
-}): Promise<string> {
+}
+
+/** Real social redirect/callback and cookie jar; only the external provider is controlled. */
+export async function signInPeopleBrowser(props: PeopleBrowserSignIn): Promise<string> {
+	return (await signInPeopleBrowserWithCallbackLocation(props)).personId;
+}
+
+/**
+ * The same real sign-in, started with the sign-in page's own `callback` when a case follows a
+ * continuation (`/owner-ready` otherwise), returning where the provider callback's `302` sends the
+ * browser so the case follows that exact Location.
+ */
+export async function signInPeopleBrowserWithCallbackLocation(
+	props: PeopleBrowserSignIn & { readonly callbackURL?: string },
+): Promise<{ readonly personId: string; readonly callbackLocation: URL }> {
 	const { harness, email } = props;
 	harness.useBrowser(email);
 	harness.clearBrowserSession();
@@ -30,7 +43,7 @@ export async function signInPeopleBrowser(props: {
 		},
 		body: JSON.stringify({
 			provider,
-			callbackURL: new URL('/owner-ready', harness.issuer).toString(),
+			callbackURL: props.callbackURL ?? new URL('/owner-ready', harness.issuer).toString(),
 		}),
 	});
 	if (!start.ok) {
@@ -53,16 +66,15 @@ export async function signInPeopleBrowser(props: {
 	const signedIn = await harness.auth(callback.toString(), {
 		headers: { 'sec-fetch-mode': 'navigate', accept: 'text/html' },
 	});
-	if (
-		signedIn.status !== 302 ||
-		new URL(signedIn.headers.get('location') ?? 'invalid:').searchParams.has('error')
-	)
+	const callbackLocation = new URL(signedIn.headers.get('location') ?? 'invalid:', harness.issuer);
+	if (signedIn.status !== 302 || callbackLocation.searchParams.has('error'))
 		throw new Error('People provider callback refused');
-	return z
+	const personId = z
 		.object({ id: z.uuidv7() })
 		.parse(
 			(await harness.database.select({ id: user.id }).from(user).where(eq(user.email, email)))[0],
 		).id;
+	return { personId, callbackLocation };
 }
 
 export function peoplePost(

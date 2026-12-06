@@ -22,6 +22,7 @@ import {
 	until,
 	useAdminRoot,
 	workspace,
+	workspaceEntry,
 	type ScriptedReply,
 } from '#sign-in-core/pages/islands/organization-admin-test-harness';
 import { loadViewerPersonId } from '#sign-in-core/pages/islands/sign-in-pages-island';
@@ -69,8 +70,8 @@ it('lists each change record with its origin, and lists all workspaces with thei
 					kind: 'answer',
 					body: {
 						workspaces: [
-							workspace(firstWorkspaceId, 'alpha'),
-							workspace(olderWorkspaceId, 'legacy-before-100-records'),
+							workspaceEntry(firstWorkspaceId, 'alpha'),
+							workspaceEntry(olderWorkspaceId, 'legacy-before-100-records'),
 						],
 						next: null,
 					},
@@ -136,12 +137,35 @@ it('lists each change record with its origin, and lists all workspaces with thei
 	expect(status()).toBe('');
 });
 
+it('lists the workspaces of an Org Member whose change records central refuses notPermitted, with no records and no refusal', async () => {
+	// Arrange: a member without `organization:readAudit` still has workspaces of their own.
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply =>
+			sent.call === 'readOrganizationChangeRecords'
+				? { kind: 'answer', body: { result: 'refused', reason: { kind: 'notPermitted' } } }
+				: {
+						kind: 'answer',
+						body: {
+							workspaces: [workspaceEntry(firstOperationId, 'alpha', 'activeManager')],
+							next: null,
+						},
+					},
+	});
+
+	// Act
+	await render(central);
+	await until('the workspace was listed', () => listed('workspaces').length === 1);
+
+	// Assert
+	expect(listed('change-records')).toEqual([]);
+	expect(status()).toBe('');
+	expect(central.sent.map((sent) => sent.call)).toEqual([
+		'readOrganizationChangeRecords',
+		'listOrganizationWorkspaces',
+	]);
+});
+
 it.each([
-	{
-		name: 'central refuses the read',
-		reply: { kind: 'answer', body: { result: 'refused', reason: { kind: 'notPermitted' } } },
-		words: 'Central refused: notPermitted',
-	},
 	{
 		name: 'the link refuses the call',
 		reply: { kind: 'refuse', reason: { kind: 'wrongTarget' } },
@@ -628,7 +652,7 @@ it.each([
 			sent.call === 'listOrganizationWorkspaces'
 				? {
 						kind: 'answer',
-						body: { workspaces: [workspace(firstOperationId, 'alpha')], next: null },
+						body: { workspaces: [workspaceEntry(firstOperationId, 'alpha')], next: null },
 					}
 				: overviewDefaultReply(sent),
 	});

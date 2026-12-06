@@ -2,6 +2,7 @@ import type { FactorPageState } from '#sign-in-core/better-auth/factor-enrollmen
 import type { OwnerAuthorizationProfile } from '#sign-in-core/better-auth/minimal-owner-pages';
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import type { OrganizationChoice } from '#sign-in-core/contracts/organization-membership';
+import type { Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
 import type { OrganizationFleetState } from '#sign-in-core/organizations/organization-provisioning';
 import type { SetupStep } from '#sign-in-core/pages/page-document';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
@@ -10,6 +11,8 @@ export interface OwnerPageProps {
 	readonly ready: boolean;
 	readonly continueLocation?: string;
 	readonly deviceUserCode?: string;
+	/** The validated D118 `approval=` continuation, carried like `deviceUserCode`. */
+	readonly approvalRequestId?: Uuid7;
 	readonly configuration: SignInConfiguration;
 	readonly resume: string | null;
 	readonly resumeProfile?: OwnerAuthorizationProfile | undefined;

@@ -6,4 +6,4 @@
  * digest. Issuance refuses existing fences stamped with a different digest.
  */
 export const fleetPermissionPolicyDigest =
-	'e51bacbfa4924d46bc2381bbafaf9cb35b9dd452a5c5ded2dfa77a931004a3cb';
+	'400908eedfbfa65a63633f953eb4fea781cd3be8e20080ce2be61b44a20e9839';

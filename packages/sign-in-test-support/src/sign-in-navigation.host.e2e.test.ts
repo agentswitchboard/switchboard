@@ -2,6 +2,7 @@ import { it } from 'vitest';
 
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import { runProofBrowserScenario } from '#sign-in-test-support/test-fixtures/playwright-browser';
+import { observeApprovalsDeeplink } from '#sign-in-test-support/test-fixtures/sign-in-navigation-approvals-deeplink';
 import {
 	withFreshNavigationBrowser,
 	withNavigationBrowser,
@@ -42,6 +43,10 @@ const httpCases = [
 	[
 		'S1 expired signed session is fenced and bad signature is refused',
 		observeExpiredAndInvalidSignOut,
+	],
+	[
+		'D118 approvals deeplink focuses, refuses malformed segments and sends signed-out to sign-in',
+		observeApprovalsDeeplink,
 	],
 ] as const satisfies readonly (readonly [string, (session: NavigationSession) => Promise<void>])[];
 // N4 (observeNavigationFactors) and N7 readiness (observeNavigationReadiness) run in full on both

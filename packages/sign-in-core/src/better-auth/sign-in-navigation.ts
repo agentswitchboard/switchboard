@@ -5,11 +5,16 @@ import { requireStoredValue } from '#sign-in-core/better-auth/store-result-adapt
 import type { OrganizationChoice } from '#sign-in-core/contracts/organization-membership';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import {
+	approvalContinuationSearch,
+	approvalsDeeplinkPath,
+	isSignedInNavigationPath,
+	parseApprovalRequestId,
+	parseApprovalsDeeplinkPath,
 	signedInNavigationRoutes,
 	type PendingApprovalDevice,
 	type SignedInNavigationPath,
 } from '#sign-in-core/contracts/sign-in-navigation';
-import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
+import type { SignInPlatform, Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
 import {
 	readPersonOrganizationContext,
 	type OrganizationSessionView,
@@ -20,7 +25,7 @@ import { listPendingDeviceCodesForApprover } from '#sign-in-core/storage/device-
 import type { SignInDatabaseFactory } from '#sign-in-core/storage/models/sign-in-database';
 import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
 
-interface SignedInNavigationAccount {
+export interface SignedInNavigationAccount {
 	readonly choices: readonly OrganizationChoice[];
 	readonly activeOrganization: OrganizationChoice | null;
 	readonly factorPage: FactorPageState;
@@ -90,9 +95,72 @@ export function signedInNavigationMembership(
 	return account.activeOrganization;
 }
 
+/** A sign-in or factor request's D118 `approval=` continuation, read before any session or effect. */
+export type ApprovalContinuation =
+	| { readonly kind: 'absent' }
+	| { readonly kind: 'approval'; readonly requestId: Uuid7 }
+	| { readonly kind: 'refused' };
+
 /**
- * The central origin a signed-in page's CSP may name (C3): only `/approvals`, whose island lists
- * and decides central's approvals over the person link. `/me`, `/people` and the rest connect only
+ * Exactly one canonical UUIDv7 `approval`, never beside a machine login's `device`, a native CLI
+ * `authorize`, or a flat `client_id`, on the sign-in pages and the factor routes alike.
+ */
+export function readApprovalContinuation(url: URL): ApprovalContinuation {
+	const approvals = url.searchParams.getAll('approval');
+	const first = approvals[0];
+	if (first === undefined) return { kind: 'absent' };
+	const requestId = parseApprovalRequestId(first);
+	if (
+		requestId === null ||
+		approvals.length !== 1 ||
+		url.searchParams.has('device') ||
+		url.searchParams.has('authorize') ||
+		url.searchParams.has('client_id')
+	)
+		return { kind: 'refused' };
+	return { kind: 'approval', requestId };
+}
+
+/**
+ * Where a signed-in account carrying an `approval=` continuation goes next (D118): straight to the
+ * focused approval once it may use signed-in navigation, otherwise to setup with the continuation
+ * kept. `/sign-in` follows it; `/owner-ready` follows it only when it leads to the approval.
+ */
+export function approvalContinuationLandingPath(
+	account: SignedInNavigationAccount | null,
+	url: URL,
+	requestId: Uuid7,
+): { readonly kind: 'approval' | 'setup'; readonly location: string } {
+	return signedInNavigationMembership(account, url) === null
+		? { kind: 'setup', location: `/owner-ready${approvalContinuationSearch(requestId)}` }
+		: { kind: 'approval', location: approvalsDeeplinkPath(requestId) };
+}
+
+/** Which signed-in navigation page a request path serves, and the approval it focuses (D118). */
+export type SignedInNavigationTarget =
+	| { readonly kind: 'page'; readonly page: SignedInNavigationPath }
+	| {
+			readonly kind: 'focusedApproval';
+			readonly page: '/approvals';
+			readonly focusedApprovalId: Uuid7;
+	  };
+
+/**
+ * `/approvals`, `/me` and `/people` serve themselves; `/approvals/<requestId>` serves `/approvals`
+ * focused on that request. Every other path, including a refused `/approvals/...` segment, is not a
+ * signed-in navigation page.
+ */
+export function resolveSignedInNavigationTarget(pathname: string): SignedInNavigationTarget | null {
+	const deeplink = parseApprovalsDeeplinkPath(pathname);
+	if (deeplink.kind === 'deeplink')
+		return { kind: 'focusedApproval', page: '/approvals', focusedApprovalId: deeplink.requestId };
+	return isSignedInNavigationPath(pathname) ? { kind: 'page', page: pathname } : null;
+}
+
+/**
+ * The central origin a signed-in page's CSP may name (C3): only `/approvals` (its
+ * `/approvals/<requestId>` deeplink is served as `/approvals`), whose island lists and decides
+ * central's approvals over the person link. `/me`, `/people` and the rest connect only
  * to sign-in itself.
  */
 export function signedInNavigationCentralOrigin(
@@ -108,6 +176,8 @@ function redirectToSignInStep(location: string): Response {
 
 export async function respondToSignedInNavigation(props: {
 	readonly page: SignedInNavigationPath;
+	/** The `/approvals/<requestId>` deeplink's request; only with `page: '/approvals'` (D118). */
+	readonly focusedApprovalId?: Uuid7;
 	readonly url: URL;
 	readonly headers: Headers;
 	readonly provider: SignInProvider;
@@ -119,6 +189,8 @@ export async function respondToSignedInNavigation(props: {
 	/** Central's person-link origin; named in the CSP of `/approvals` alone. */
 	readonly centralWebSocketOrigin?: string;
 }): Promise<Response> {
+	if (props.focusedApprovalId !== undefined && props.page !== '/approvals')
+		throw new Error('A focused approval belongs only to /approvals');
 	if (props.headers.has('authorization'))
 		return Response.json(
 			{ kind: 'refused' },
@@ -129,9 +201,18 @@ export async function respondToSignedInNavigation(props: {
 		store: props.store,
 		clock: props.platform.clock,
 	});
-	if (account === null) return redirectToSignInStep('/sign-in');
+	// A deeplink keeps its request through sign-in and setup as the `approval=` continuation,
+	// as a machine login keeps its `device=` code; the deeplink's own query is not carried.
+	const approvalContinuation =
+		props.focusedApprovalId === undefined
+			? ''
+			: approvalContinuationSearch(props.focusedApprovalId);
+	if (account === null) return redirectToSignInStep(`/sign-in${approvalContinuation}`);
 	const activeOrganization = signedInNavigationMembership(account, props.url);
-	if (activeOrganization === null) return redirectToSignInStep(`/owner-ready${props.url.search}`);
+	if (activeOrganization === null)
+		return redirectToSignInStep(
+			`/owner-ready${props.focusedApprovalId === undefined ? props.url.search : approvalContinuation}`,
+		);
 
 	const destinations = signedInNavigationRoutes
 		.filter(
@@ -181,6 +262,9 @@ export async function respondToSignedInNavigation(props: {
 			accountEmail: account.email,
 			...(canEnrollMachines ? { showMachines: true } : {}),
 			...(pendingDevices === undefined ? {} : { pendingDevices }),
+			...(props.focusedApprovalId === undefined
+				? {}
+				: { focusedApprovalId: props.focusedApprovalId }),
 		},
 	});
 }

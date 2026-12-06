@@ -104,7 +104,11 @@ export function OwnerReadyRouteView(props: {
 	readonly onVerifyRecoveryCode: (code: string) => Promise<boolean>;
 }): React.ReactElement {
 	const { state } = props;
-	const targetOwnerReady = ownerReadyLocation(state.resume, state.deviceUserCode);
+	const targetOwnerReady = ownerReadyLocation(
+		state.resume,
+		state.deviceUserCode,
+		state.approvalRequestId,
+	);
 	const [factorTab, setFactorTab] = React.useState<'passkey' | 'totp'>('totp');
 	const [enrollment, setEnrollment] = React.useState<{
 		readonly totpURI: string;

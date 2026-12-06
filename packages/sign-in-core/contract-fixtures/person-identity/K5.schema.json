@@ -49,6 +49,9 @@
 					"type": "string",
 					"enum": [
 						"workspace:create",
+						"workspace:joinAny",
+						"workspace:discover",
+						"workspace:manageOrgSettings",
 						"workspaceAdmin:allowMachine",
 						"workspaceAdmin:withdrawMachine",
 						"workspaceAdmin:removeSession",

@@ -8,13 +8,17 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { z } from 'zod';
 
-import { OrganizationAdmin } from '#sign-in-core/pages/islands/organization-admin';
+import {
+	OrganizationAdmin,
+	type OrganizationAdminProps,
+} from '#sign-in-core/pages/islands/organization-admin';
 import type {
 	OrganizationAdminPorts,
 	PersonLinkConnection,
 	SecondFactorCode,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import type { PersonLinkSocketEvent } from '#sign-in-core/person-link/person-link-calls';
+import type { CallerWorkspaceMembership } from '#sign-in-core/person-link/workspace-membership-wire';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 export const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
@@ -23,6 +27,7 @@ export const createdAtMillis = Date.UTC(2026, 10, 22, 9, 30);
 export const timestamp = new Date(createdAtMillis).toISOString();
 
 let root: Root;
+let rootUnmounted = false;
 /** A fresh root per test in the calling file, unmounted after it. */
 export function useAdminRoot(): void {
 	beforeEach(() => {
@@ -31,12 +36,20 @@ export function useAdminRoot(): void {
 		const container = document.createElement('div');
 		document.body.append(container);
 		root = createRoot(container);
+		rootUnmounted = false;
 	});
 	afterEach(async () => {
-		await React.act(async (): Promise<void> => {
-			root.unmount();
-		});
+		await unmountAdminRoot();
 		vi.unstubAllGlobals();
+	});
+}
+
+/** Unmounts the page mid-test, as navigating away does; the after-test cleanup then skips it. */
+export async function unmountAdminRoot(): Promise<void> {
+	if (rootUnmounted) return;
+	rootUnmounted = true;
+	await React.act(async (): Promise<void> => {
+		root.unmount();
 	});
 }
 
@@ -189,15 +202,37 @@ export function overviewDefaultReply(sent: SentCall): ScriptedReply {
 		body: sent.call === 'listOrganizationWorkspaces' ? noWorkspaces : noRecords,
 	};
 }
+/** One `OrganizationWorkspace`, as a create or a lookup answers it. */
 export function workspace(workspaceId: string, name: string): unknown {
 	return { workspaceId, name, description: '', state: 'active' };
+}
+/**
+ * One `ListOrganizationWorkspaces` entry: the workspace and the caller's own membership of it. A
+ * manager by default, so a listed workspace stays visible to a caller who is not an Org Owner.
+ */
+export function workspaceEntry(
+	workspaceId: string,
+	name: string,
+	callerMembership: CallerWorkspaceMembership = 'activeManager',
+): unknown {
+	return { workspace: workspace(workspaceId, name), callerMembership };
 }
 export const secondFactorRequired = {
 	result: 'refused',
 	reason: { kind: 'secondFactorRequired', withinSeconds: 300 },
 } as const;
 
-export async function render(central: ScriptedCentral, showPeopleLink = false): Promise<void> {
+export async function render(
+	central: ScriptedCentral,
+	showPeopleLink = false,
+	options: {
+		/** Ports added to central's own, for example migration 0028's workspace membership ports. */
+		readonly ports?: Partial<OrganizationAdminPorts>;
+		readonly canJoinWorkspacesAsOwner?: boolean;
+		readonly addMemberCandidates?: OrganizationAdminProps['addMemberCandidates'];
+		readonly onWorkspacesChanged?: OrganizationAdminProps['onWorkspacesChanged'];
+	} = {},
+): Promise<void> {
 	await React.act(async (): Promise<void> => {
 		root.render(
 			React.createElement(OrganizationAdmin, {
@@ -205,7 +240,16 @@ export async function render(central: ScriptedCentral, showPeopleLink = false): 
 				organizationName: 'research',
 				operationId: firstOperationId,
 				showPeopleLink,
-				ports: central.ports,
+				ports: { ...central.ports, ...options.ports },
+				...(options.canJoinWorkspacesAsOwner === undefined
+					? {}
+					: { canJoinWorkspacesAsOwner: options.canJoinWorkspacesAsOwner }),
+				...(options.addMemberCandidates === undefined
+					? {}
+					: { addMemberCandidates: options.addMemberCandidates }),
+				...(options.onWorkspacesChanged === undefined
+					? {}
+					: { onWorkspacesChanged: options.onWorkspacesChanged }),
 			}),
 		);
 	});

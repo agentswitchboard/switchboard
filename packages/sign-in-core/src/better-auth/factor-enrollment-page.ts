@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import type { OwnerAuthorizationProfile } from '#sign-in-core/better-auth/minimal-owner-pages';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
-import type { SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
+import type { SignInCrypto, Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
 import { ownerReadyLocation, type FactorPageContent } from '#sign-in-core/pages/factor-page';
 import { renderFactorControls, renderFactorPage } from '#sign-in-core/pages/factor-page-document';
 
@@ -23,6 +23,8 @@ export async function renderFactorFormResponse(props: {
 	readonly resume?: string | null;
 	readonly resumeProfile?: OwnerAuthorizationProfile | undefined;
 	readonly deviceUserCode?: string | undefined;
+	/** The validated D118 `approval=` continuation, kept like `deviceUserCode`. */
+	readonly approvalRequestId?: Uuid7 | undefined;
 }): Promise<Response> {
 	if (props.request.method !== 'POST') return props.response;
 	const path = new URL(props.request.url).pathname;
@@ -61,7 +63,10 @@ export async function renderFactorFormResponse(props: {
 		const result = enrollmentSchema.pick({ backupCodes: true }).parse(await props.response.json());
 		content = { kind: 'recovery-codes', ...result };
 	} else {
-		headers.set('location', ownerReadyLocation(resume, props.deviceUserCode));
+		headers.set(
+			'location',
+			ownerReadyLocation(resume, props.deviceUserCode, props.approvalRequestId),
+		);
 		return new Response(null, { status: 303, headers });
 	}
 	return renderFactorPage({
@@ -69,6 +74,7 @@ export async function renderFactorFormResponse(props: {
 		resume,
 		resumeProfile: props.resumeProfile,
 		deviceUserCode: props.deviceUserCode,
+		approvalRequestId: props.approvalRequestId,
 		headers,
 		status: props.response.status,
 		nonce: mintPageNonce(props.crypto),
