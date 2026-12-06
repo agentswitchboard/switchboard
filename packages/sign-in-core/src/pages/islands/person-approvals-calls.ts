@@ -249,7 +249,13 @@ function formatExpiresLabel(view: WireApprovalRequestView, nowMs: number): strin
 	if (view.state.kind === 'ended') return 'Ended';
 	const remainingMs = Date.parse(view.window.deadline) - nowMs;
 	if (!(remainingMs > 0)) return 'Deadline passed';
-	return `Expires in ${String(Math.ceil(remainingMs / 60_000))}m`;
+	const totalMinutes = Math.ceil(remainingMs / 60_000);
+	if (totalMinutes < 60) return `Expires in ${String(totalMinutes)}m`;
+	const totalHours = Math.floor(totalMinutes / 60);
+	if (totalHours < 24) return `Expires in ${String(totalHours)}h`;
+	const totalDays = Math.floor(totalHours / 24);
+	if (totalDays <= 90) return `Expires in ${String(totalDays)}d`;
+	return 'Expires in >90d';
 }
 
 function mapQuestionField(field: WireQuestionField): QuestionField {

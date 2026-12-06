@@ -115,7 +115,7 @@ describe('mapWireRequestViewToApprovalRecord', () => {
 		expect(record).toStrictEqual({
 			kind: 'providerApproval',
 			requestId: requestIds[0],
-			expiresLabel: 'Expires in 61m',
+			expiresLabel: 'Expires in 1h',
 			status: 'waiting',
 			offer: {
 				title: 'Run the migration',
@@ -201,7 +201,7 @@ describe('mapWireRequestViewToApprovalRecord', () => {
 		expect(record).toStrictEqual({
 			kind: 'providerQuestion',
 			requestId: requestIds[1],
-			expiresLabel: 'Expires in 61m',
+			expiresLabel: 'Expires in 1h',
 			status: 'waiting',
 			offer: {
 				prompt: 'Configure the release',
@@ -265,12 +265,30 @@ describe('mapWireRequestViewToApprovalRecord', () => {
 		expect(open).toStrictEqual({
 			kind: 'unprovenCall',
 			requestId: requestIds[2],
-			expiresLabel: 'Expires in 61m',
+			expiresLabel: 'Expires in 1h',
 			status: 'waiting',
 			offer: { operation: waiting.offer.operation },
 		});
 		expect(late.expiresLabel).toBe('Deadline passed');
 		expect(ended).toMatchObject({ status: 'declined', decision: 'decline', expiresLabel: 'Ended' });
+	});
+
+	it('scales waiting expiry labels cleanly across minutes, hours, days, and far-future deadlines', () => {
+		const waiting = unprovenCallView(requestIds[2]);
+		const deadlineMs = Date.parse(waiting.window.deadline);
+
+		expect(mapWireRequestViewToApprovalRecord(waiting, deadlineMs - 5 * 60_000).expiresLabel).toBe(
+			'Expires in 5m',
+		);
+		expect(
+			mapWireRequestViewToApprovalRecord(waiting, deadlineMs - 2 * 3_600_000).expiresLabel,
+		).toBe('Expires in 2h');
+		expect(
+			mapWireRequestViewToApprovalRecord(waiting, deadlineMs - 3 * 86_400_000).expiresLabel,
+		).toBe('Expires in 3d');
+		expect(
+			mapWireRequestViewToApprovalRecord(waiting, deadlineMs - 180 * 86_400_000).expiresLabel,
+		).toBe('Expires in >90d');
 	});
 });
 

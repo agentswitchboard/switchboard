@@ -2,7 +2,7 @@ import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/b
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
-import { HelpCircleIcon, OctagonXIcon, SendIcon, XIcon } from 'lucide-react';
+import { CheckIcon, HelpCircleIcon, OctagonXIcon, SendIcon, XIcon } from 'lucide-react';
 import { useId, useState, type ReactElement } from 'react';
 
 import { ApprovalOriginBadges } from './approval-request-badges';
@@ -42,8 +42,8 @@ interface QuestionChoiceButton {
 }
 
 const BOOLEAN_CHOICES: readonly QuestionChoiceButton[] = [
-	{ value: 'true', label: 'Yes' },
-	{ value: 'false', label: 'No' },
+	{ value: 'true', label: 'Yes', optionNumber: 1 },
+	{ value: 'false', label: 'No', optionNumber: 2 },
 ];
 
 /** Central's `QuestionNumber` spelling: optional `-`, no leading zero, optional fraction, no `-0`. */
@@ -175,22 +175,77 @@ function QuestionFieldHeading(props: {
 }): ReactElement {
 	return (
 		<div className="flex flex-col gap-0.5">
-			{props.labelFor !== undefined ? (
-				<label htmlFor={props.labelFor} className="text-xs font-medium text-muted-foreground">
-					{props.label}
-				</label>
-			) : (
-				<span id={props.labelId} className="text-xs font-medium text-muted-foreground">
-					{props.label}
-				</span>
-			)}
+			<div className="flex items-baseline justify-between gap-2">
+				{props.labelFor !== undefined ? (
+					<label htmlFor={props.labelFor} className="text-xs font-medium text-muted-foreground">
+						{props.label}
+					</label>
+				) : (
+					<span id={props.labelId} className="text-xs font-medium text-muted-foreground">
+						{props.label}
+					</span>
+				)}
+				{props.hint !== undefined ? (
+					<span className="text-xs text-faint-foreground">{props.hint}</span>
+				) : null}
+			</div>
 			{props.description !== undefined ? (
 				<p className="text-xs text-faint-foreground">{props.description}</p>
 			) : null}
-			{props.hint !== undefined ? (
-				<p className="text-xs text-faint-foreground">{props.hint}</p>
-			) : null}
 		</div>
+	);
+}
+
+function QuestionChoiceRow(props: {
+	readonly label: string;
+	readonly selected: boolean;
+	readonly disabled: boolean;
+	readonly selectionMode: 'single' | 'multi';
+	readonly keyShortcut: string | undefined;
+	readonly onSelect: () => void;
+}): ReactElement {
+	return (
+		<button
+			type="button"
+			aria-pressed={props.selected}
+			aria-keyshortcuts={props.keyShortcut}
+			disabled={props.disabled}
+			onClick={props.onSelect}
+			className={[
+				'flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm transition-colors',
+				'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+				props.selected ? 'bg-primary/15 text-foreground' : 'text-foreground hover:bg-muted/60',
+				props.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+			].join(' ')}
+		>
+			<span
+				aria-hidden="true"
+				className={[
+					'flex size-4 shrink-0 items-center justify-center border transition-colors',
+					props.selectionMode === 'single' ? 'rounded-full' : 'rounded-sm',
+					props.selected
+						? 'border-primary bg-primary text-primary-foreground'
+						: 'border-border-strong bg-background/60',
+				].join(' ')}
+			>
+				{props.selected ? (
+					props.selectionMode === 'single' ? (
+						<span className="size-1.5 rounded-full bg-current" />
+					) : (
+						<CheckIcon className="size-3" strokeWidth={2.5} />
+					)
+				) : null}
+			</span>
+			<span className="min-w-0 flex-1 font-medium">{props.label}</span>
+			{props.keyShortcut !== undefined ? (
+				<span
+					aria-hidden="true"
+					className="shrink-0 rounded border border-border-subtle bg-background/40 px-1.5 py-0.5 font-mono text-xs leading-none text-faint-foreground"
+				>
+					{props.keyShortcut}
+				</span>
+			) : null}
+		</button>
 	);
 }
 
@@ -253,26 +308,27 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 							description={field.description}
 							labelId={labelElementId}
 						/>
-						<div role="group" aria-labelledby={labelElementId} className="flex flex-wrap gap-2">
+						<div
+							role="group"
+							aria-labelledby={labelElementId}
+							className="flex flex-col divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle bg-input"
+						>
 							{listChoiceButtons(field).map((choice) => {
 								const isSelected = answer === choice.value;
 								return (
-									<Button
+									<QuestionChoiceRow
 										key={choice.value}
-										type="button"
-										size="sm"
-										variant={isSelected ? 'positive' : 'secondary'}
-										aria-pressed={isSelected}
-										aria-keyshortcuts={
+										label={choice.label}
+										selected={isSelected}
+										disabled={isLocked}
+										selectionMode="single"
+										keyShortcut={
 											choice.optionNumber === undefined ? undefined : String(choice.optionNumber)
 										}
-										disabled={isLocked}
-										onClick={(): void => {
+										onSelect={(): void => {
 											setAnswer(field.fieldId, choice.value);
 										}}
-									>
-										<span>{choice.label}</span>
-									</Button>
+									/>
 								);
 							})}
 						</div>
@@ -291,24 +347,25 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 							labelId={labelElementId}
 							hint={formatMultiChoiceHint(field)}
 						/>
-						<div role="group" aria-labelledby={labelElementId} className="flex flex-wrap gap-2">
+						<div
+							role="group"
+							aria-labelledby={labelElementId}
+							className="flex flex-col divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle bg-input"
+						>
 							{field.options.map((option) => {
 								const isSelected = selected.includes(option.optionId);
 								return (
-									<Button
+									<QuestionChoiceRow
 										key={option.optionId}
-										type="button"
-										size="sm"
-										variant={isSelected ? 'positive' : 'secondary'}
-										aria-pressed={isSelected}
-										aria-keyshortcuts={String(option.optionId)}
+										label={option.label}
+										selected={isSelected}
 										disabled={isLocked || (!isSelected && atMaximum)}
-										onClick={(): void => {
+										selectionMode="multi"
+										keyShortcut={String(option.optionId)}
+										onSelect={(): void => {
 											setAnswer(field.fieldId, toggleMultiChoiceAnswer(answer, option.optionId));
 										}}
-									>
-										<span>{option.label}</span>
-									</Button>
+									/>
 								);
 							})}
 						</div>
@@ -344,11 +401,22 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 					<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
 				</div>
 
-				<p className="text-sm font-medium text-foreground">{request.offer.prompt}</p>
+				<p className="text-base font-semibold tracking-tight text-foreground">
+					{request.offer.prompt}
+				</p>
 
-				<div className="flex flex-col gap-3">{request.offer.fields.map(renderField)}</div>
+				{request.offer.fields.length > 1 ? (
+					<div
+						data-sb-question-well="multi-field"
+						className="flex flex-col gap-3.5 rounded-lg border border-border-subtle bg-input/60 p-3.5"
+					>
+						{request.offer.fields.map(renderField)}
+					</div>
+				) : (
+					<div className="flex flex-col gap-3">{request.offer.fields.map(renderField)}</div>
+				)}
 
-				<div className="flex flex-wrap items-center justify-end gap-2">
+				<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
 					<div className="flex flex-wrap items-center gap-2">
 						{props.onAbort !== undefined ? (
 							<Button
@@ -368,7 +436,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 						<Button
 							type="button"
 							size="sm"
-							variant="destructive"
+							variant="secondary"
 							disabled={isLocked}
 							onClick={(): void => {
 								if (isLocked) return;
