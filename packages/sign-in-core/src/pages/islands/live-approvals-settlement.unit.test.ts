@@ -142,20 +142,31 @@ it('an older Refresh that lands after a decision cannot bring the request back t
 		await heldRead.promise;
 	});
 
-	// Assert: the waiting snapshot was read before the decision and applied after it.
+	// Assert: the waiting snapshot was read before the decision and applied after it. Each load lists
+	// waiting, then all; both requests are waiting, so only the waiting listing adds reads.
 	await vi.waitFor(() => {
 		expect(statusWords()).toBe(unreadAfterDecisionNotice(savedAllow));
 		expect(pageButton('Refresh')?.disabled).toBe(false);
 	});
-	expect(central.calls.map((sent) => sent.call)).toStrictEqual([
-		'listPersonApprovals',
-		'readPersonApproval',
-		'readPersonApproval',
-		'listPersonApprovals',
-		'readPersonApproval',
-		'decidePersonApproval',
-		'readPersonApproval',
-		'readPersonApproval',
+	const waitingListing = { call: 'listPersonApprovals', body: { filter: 'waiting' } };
+	const allListing = { call: 'listPersonApprovals', body: { filter: 'all' } };
+	const readCall = { call: 'readPersonApproval', body: { requestId: callId } };
+	const readApproval = { call: 'readPersonApproval', body: { requestId: approvalId } };
+	expect(
+		central.calls.map((sent) =>
+			sent.call === 'decidePersonApproval' ? { call: sent.call } : sent,
+		),
+	).toStrictEqual([
+		waitingListing,
+		allListing,
+		readCall,
+		readApproval,
+		waitingListing,
+		allListing,
+		readCall,
+		{ call: 'decidePersonApproval' },
+		readApproval,
+		readCall,
 	]);
 	expect(cardStatus(callId)).toBe('decided');
 	expect(cardButton(callId, 'Allow')?.disabled).toBe(true);

@@ -15,7 +15,7 @@ import {
 	type PersonLinkCallPorts,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import {
-	loadPersonApprovals,
+	loadPersonApprovalsInbox,
 	mapM2DecideAnswerToWireAnswer,
 	mapWireRequestViewToApprovalRecord,
 	readPersonApprovalView,
@@ -43,7 +43,12 @@ export interface LiveApprovalsViewProps {
 
 type CentralApprovalsState =
 	| { readonly kind: 'loading' }
-	| { readonly kind: 'loaded'; readonly views: readonly WireApprovalRequestView[] }
+	| {
+			readonly kind: 'loaded';
+			readonly views: readonly WireApprovalRequestView[];
+			/** Central holds waiting requests beyond the ones listed. */
+			readonly hasMoreWaiting: boolean;
+	  }
 	| { readonly kind: 'not-permitted' }
 	| { readonly kind: 'unavailable' };
 
@@ -55,6 +60,8 @@ interface RetainedDecision {
 
 const notPermittedWords = 'You do not have permission to decide approvals in this organization.';
 const unavailableWords = 'Approvals are unavailable right now. Refresh to try again.';
+export const moreWaitingWords =
+	'Showing the newest waiting approvals; more waiting requests remain in Central.';
 const unreadAfterDecisionWords =
 	'Its latest state could not be read from central. Refresh to try again.';
 
@@ -128,10 +135,14 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 	const reload = React.useCallback(async (link: OrganizationAdminLink): Promise<void> => {
 		loadGeneration.current += 1;
 		const generation = loadGeneration.current;
-		const loaded = await loadPersonApprovals({ link, filter: 'all' });
+		const loaded = await loadPersonApprovalsInbox({ link });
 		if (generation !== loadGeneration.current || linkRef.current !== link) return;
 		setRefreshing(false);
-		setCentral(loaded.kind === 'loaded' ? { kind: 'loaded', views: loaded.views } : loaded);
+		setCentral(
+			loaded.kind === 'loaded'
+				? { kind: 'loaded', views: loaded.views, hasMoreWaiting: loaded.hasMoreWaiting }
+				: loaded,
+		);
 	}, []);
 
 	React.useEffect(() => {
@@ -188,7 +199,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		setCentral((current) => {
 			if (current.kind !== 'loaded') return current;
 			return {
-				kind: 'loaded',
+				...current,
 				views:
 					read.kind === 'visible'
 						? current.views.map((view) => (view.requestId === requestId ? read.view : view))
@@ -288,7 +299,16 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 						<Skeleton size="block" />
 						<Skeleton size="block" />
 					</div>
-				) : central.kind === 'loaded' ? (
+				) : null}
+				{central.kind === 'loaded' && central.hasMoreWaiting ? (
+					// Outside the status region, so a decision's words never hide that the list is partial.
+					<div data-sb-live-approvals-more-waiting="">
+						<Alert variant="warning">
+							<AlertDescription>{moreWaitingWords}</AlertDescription>
+						</Alert>
+					</div>
+				) : null}
+				{central.kind === 'loaded' ? (
 					<M2ApprovalsInboxView
 						organizationId={organizationId}
 						organizationName={props.organizationName}

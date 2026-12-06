@@ -68,22 +68,32 @@ export async function readPersonApprovalView(props: {
 		: { kind: 'unavailable' };
 }
 
-export type PersonApprovalsLoad =
-	| { readonly kind: 'loaded'; readonly views: readonly WireApprovalRequestView[] }
+/**
+ * The request IDs one listing found, in central's order, and whether central still offered another
+ * page when the listing stopped at `maxPersonApprovalPages`.
+ */
+type PersonApprovalListing =
+	| {
+			readonly kind: 'listed';
+			readonly requestIds: readonly string[];
+			readonly hasMore: boolean;
+	  }
 	| PersonApprovalsFailure;
 
 /**
- * Lists the person's approvals page by page (at most `maxPersonApprovalPages`), then reads each
- * one's offer and state. A request that became invisible between list and read is skipped; any
- * refusal or lost link ends the load at once.
+ * Lists one filter page by page (at most `maxPersonApprovalPages`), keeping each request ID once
+ * and leaving out those in `alreadyListed`. Central has more when the last page allowed still named
+ * a fresh cursor; a `null` or repeated cursor means the listing is complete.
  */
-export async function loadPersonApprovals(props: {
+async function listPersonApprovalRequestIds(props: {
 	readonly link: OrganizationAdminLink;
 	readonly filter: 'waiting' | 'all';
-}): Promise<PersonApprovalsLoad> {
+	readonly alreadyListed: ReadonlySet<string>;
+}): Promise<PersonApprovalListing> {
 	const requestIds: string[] = [];
-	const seen = new Set<string>();
+	const seen = new Set<string>(props.alreadyListed);
 	let cursor: string | undefined;
+	let complete = false;
 	for (let page = 0; page < maxPersonApprovalPages; page += 1) {
 		const listed: OrganizationAdminCallOutcome<'listPersonApprovals'> = await props.link.call(
 			{
@@ -99,16 +109,107 @@ export async function loadPersonApprovals(props: {
 			requestIds.push(item.requestId);
 		}
 		const next: string | null = listed.answer.next;
-		if (next === null || next === cursor) break;
+		if (next === null || next === cursor) {
+			complete = true;
+			break;
+		}
 		cursor = next;
 	}
+	return { kind: 'listed', requestIds, hasMore: !complete };
+}
+
+/**
+ * Reads each listed request's offer and state, in the order given. A request that became invisible
+ * between list and read is skipped; any refusal or lost link ends the reads at once.
+ */
+async function readPersonApprovalViews(props: {
+	readonly link: OrganizationAdminLink;
+	readonly requestIds: readonly string[];
+}): Promise<
+	| { readonly kind: 'read'; readonly views: readonly WireApprovalRequestView[] }
+	| PersonApprovalsFailure
+> {
 	const views: WireApprovalRequestView[] = [];
-	for (const requestId of requestIds) {
+	for (const requestId of props.requestIds) {
 		const read = await readPersonApprovalView({ link: props.link, requestId });
 		if (read.kind === 'visible') views.push(read.view);
 		else if (read.kind !== 'not-visible') return read;
 	}
-	return { kind: 'loaded', views };
+	return { kind: 'read', views };
+}
+
+export type PersonApprovalsLoad =
+	| {
+			readonly kind: 'loaded';
+			readonly views: readonly WireApprovalRequestView[];
+			/** Central still offered another page after `maxPersonApprovalPages`. */
+			readonly hasMore: boolean;
+	  }
+	| PersonApprovalsFailure;
+
+/**
+ * Lists the person's approvals for one filter page by page (at most `maxPersonApprovalPages`),
+ * then reads each one's offer and state. A request that became invisible between list and read is
+ * skipped; any refusal or lost link ends the load at once.
+ */
+export async function loadPersonApprovals(props: {
+	readonly link: OrganizationAdminLink;
+	readonly filter: 'waiting' | 'all';
+}): Promise<PersonApprovalsLoad> {
+	const listing = await listPersonApprovalRequestIds({
+		link: props.link,
+		filter: props.filter,
+		alreadyListed: new Set(),
+	});
+	if (listing.kind !== 'listed') return listing;
+	const read = await readPersonApprovalViews({ link: props.link, requestIds: listing.requestIds });
+	if (read.kind !== 'read') return read;
+	return { kind: 'loaded', views: read.views, hasMore: listing.hasMore };
+}
+
+export type PersonApprovalsInboxLoad =
+	| {
+			readonly kind: 'loaded';
+			/** Waiting requests first, then the rest of the history, each in central's order. */
+			readonly views: readonly WireApprovalRequestView[];
+			/** Central holds more waiting requests than the waiting listing reached. */
+			readonly hasMoreWaiting: boolean;
+			/** Central holds older history than the history listing reached. */
+			readonly hasMoreHistory: boolean;
+	  }
+	| PersonApprovalsFailure;
+
+/**
+ * The `/approvals` inbox: the waiting requests, listed on their own so that newer ended requests
+ * can never crowd them out of the page limit, then the history (`all`) without the requests the
+ * waiting listing already found. Each request is read once.
+ */
+export async function loadPersonApprovalsInbox(props: {
+	readonly link: OrganizationAdminLink;
+}): Promise<PersonApprovalsInboxLoad> {
+	const waiting = await listPersonApprovalRequestIds({
+		link: props.link,
+		filter: 'waiting',
+		alreadyListed: new Set(),
+	});
+	if (waiting.kind !== 'listed') return waiting;
+	const history = await listPersonApprovalRequestIds({
+		link: props.link,
+		filter: 'all',
+		alreadyListed: new Set(waiting.requestIds),
+	});
+	if (history.kind !== 'listed') return history;
+	const read = await readPersonApprovalViews({
+		link: props.link,
+		requestIds: [...waiting.requestIds, ...history.requestIds],
+	});
+	if (read.kind !== 'read') return read;
+	return {
+		kind: 'loaded',
+		views: read.views,
+		hasMoreWaiting: waiting.hasMore,
+		hasMoreHistory: history.hasMore,
+	};
 }
 
 /** Central's reply to one decision, or why none came back. */
