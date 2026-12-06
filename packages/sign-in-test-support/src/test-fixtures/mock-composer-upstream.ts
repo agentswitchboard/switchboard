@@ -9,7 +9,9 @@ export interface MockComposerUpstream {
 	readonly url: string;
 	readonly calls: readonly CapturedUpstreamCall[];
 	readonly releaseNextGate: () => void;
-	readonly waitForGatedCloseSettlement: () => Promise<'client-closed' | 'late-written'>;
+	readonly waitForGatedCloseSettlement: (
+		signal?: AbortSignal,
+	) => Promise<'client-closed' | 'late-written'>;
 	readonly close: () => Promise<void>;
 }
 
@@ -210,9 +212,10 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 					resolveGatedCloseSettlement?.(outcome);
 				};
 				res.once('close', () => {
-					if (!res.writableEnded) {
-						settle('client-closed');
-					}
+					settle(res.writableFinished ? 'late-written' : 'client-closed');
+				});
+				res.once('error', () => {
+					settle('client-closed');
 				});
 				res.statusCode = 200;
 				res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
@@ -414,12 +417,42 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 		url: `http://127.0.0.1:${String(address.port)}/compose`,
 		calls,
 		releaseNextGate,
-		waitForGatedCloseSettlement: () => gatedCloseSettlementPromise,
+		waitForGatedCloseSettlement: (signal?: AbortSignal) => {
+			if (signal === undefined) return gatedCloseSettlementPromise;
+			if (signal.aborted) {
+				return Promise.reject(
+					signal.reason instanceof Error
+						? signal.reason
+						: new Error('Gated close settlement wait aborted'),
+				);
+			}
+			return new Promise<'client-closed' | 'late-written'>((resolve, reject) => {
+				const onAbort = (): void => {
+					reject(
+						signal.reason instanceof Error
+							? signal.reason
+							: new Error('Gated close settlement wait aborted'),
+					);
+				};
+				signal.addEventListener('abort', onAbort, { once: true });
+				void gatedCloseSettlementPromise.then(
+					(outcome) => {
+						signal.removeEventListener('abort', onAbort);
+						resolve(outcome);
+					},
+					(error: unknown) => {
+						signal.removeEventListener('abort', onAbort);
+						reject(error);
+					},
+				);
+			});
+		},
 		close: () =>
 			new Promise<void>((resolve, reject) => {
 				while (pendingGates.length > 0) {
 					pendingGates.shift()?.();
 				}
+				resolveGatedCloseSettlement?.('client-closed');
 				for (const active of activeResponses) {
 					active.destroy();
 				}
