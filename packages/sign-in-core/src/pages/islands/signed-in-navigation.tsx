@@ -20,12 +20,14 @@ import {
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import type { LinkedAccountsPorts } from '#sign-in-core/pages/islands/linked-accounts';
+import { LiveApprovalsView } from '#sign-in-core/pages/islands/live-approvals-view';
 import { LiveRequestBar } from '#sign-in-core/pages/islands/live-request-bar';
 import {
 	LiveSecurityView,
 	type PasskeyManagementPorts,
 	type PasskeyMutationResult,
 } from '#sign-in-core/pages/islands/live-security-view';
+import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 import {
 	browserSessionStorage,
 	organizationSwitchRefusedWords,
@@ -70,6 +72,8 @@ export function LiveSwitchboardShell(props: {
 		readonly description: string;
 	}) => Promise<void> | void;
 	readonly onCommitRemovePasskey?: (passkey: KnownPasskeySummary) => Promise<void> | void;
+	/** Central's waiting approvals, counted in the badge beside the pending machine logins. */
+	readonly centralWaitingCount?: number;
 }): React.ReactElement {
 	const { navigation } = props;
 	const [status] = React.useState((): string =>
@@ -132,7 +136,9 @@ export function LiveSwitchboardShell(props: {
 			activeRoute={routeForPage(navigation.page)}
 			visibleRoutes={visibleRoutes}
 			routeHrefs={LIVE_ROUTE_HREFS}
-			pendingApprovalCount={navigation.pendingDevices?.length ?? 0}
+			pendingApprovalCount={
+				(navigation.pendingDevices?.length ?? 0) + (props.centralWaitingCount ?? 0)
+			}
 			account={{
 				name: accountName,
 				email: accountEmail,
@@ -182,9 +188,12 @@ export function SignedInNavigation(props: {
 	readonly passkeyPorts: PasskeyManagementPorts;
 	readonly people: React.ReactNode;
 	readonly linkedAccountsPorts: LinkedAccountsPorts;
+	/** Central's person link; `/approvals` lists and decides central's approvals over it. */
+	readonly personLink?: PersonLinkCallPorts;
 }): React.ReactElement {
 	const { navigation, passkeyPorts } = props;
 	const [loadedPasskeys, setLoadedPasskeys] = React.useState<readonly KnownPasskeySummary[]>([]);
+	const [centralWaitingCount, setCentralWaitingCount] = React.useState(0);
 	const [passkeyRefreshVersion, setPasskeyRefreshVersion] = React.useState(0);
 
 	const handlePasskeysChanged = React.useCallback((items: readonly PasskeyListItem[]): void => {
@@ -225,8 +234,18 @@ export function SignedInNavigation(props: {
 			navigation={navigation}
 			knownPasskeys={loadedPasskeys}
 			onCommitRemovePasskey={handleCommitRemovePasskey}
+			centralWaitingCount={centralWaitingCount}
 		>
-			{navigation.page === '/approvals' ? (
+			{navigation.page === '/approvals' && props.personLink !== undefined ? (
+				<LiveApprovalsView
+					organizationId={navigation.activeOrganization.organizationId}
+					organizationName={navigation.activeOrganization.organizationName}
+					personLink={props.personLink}
+					canApproveMachines={navigation.showMachines === true}
+					pendingLogins={navigation.pendingDevices ?? []}
+					onWaitingCountChange={setCentralWaitingCount}
+				/>
+			) : navigation.page === '/approvals' ? (
 				<ApprovalsHomeView
 					organizationName={navigation.activeOrganization.organizationName}
 					canApproveMachines={navigation.showMachines === true}

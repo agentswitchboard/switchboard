@@ -447,6 +447,7 @@ function SignInPageContent({ state }: { readonly state: SignInIslandState }): Re
 						/>
 					}
 					linkedAccountsPorts={linkedAccountsPorts}
+					personLink={personLinkCallPorts}
 				/>
 			);
 		}

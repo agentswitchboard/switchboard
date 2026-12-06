@@ -409,6 +409,9 @@ export function createSignInHttpHandler(
 					store: configuration.store,
 					platform: configuration.platform,
 					machineLoginEnabled: machineLogin !== undefined,
+					...(url.pathname === '/approvals'
+						? { centralWebSocketOrigin: configuration.configuration.centralWebSocketOrigin }
+						: {}),
 					...(url.pathname === '/approvals' && machineLogin !== undefined
 						? {
 								routerClientId: machineLogin.routerClientId,

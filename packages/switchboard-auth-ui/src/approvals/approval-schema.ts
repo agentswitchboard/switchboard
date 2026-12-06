@@ -60,6 +60,14 @@ export const questionFieldSchema = z.discriminatedUnion('kind', [
 		required: z.boolean(),
 	}),
 	z.object({
+		/** A decimal answer, sent as its exact spelling (Central's `QuestionNumber`). */
+		kind: z.literal('number'),
+		fieldId: z.number().int().positive(),
+		label: z.string().min(1),
+		description: z.string().min(1).optional(),
+		required: z.boolean(),
+	}),
+	z.object({
 		kind: z.literal('boolean'),
 		fieldId: z.number().int().positive(),
 		label: z.string().min(1),
@@ -74,8 +82,38 @@ export const questionFieldSchema = z.discriminatedUnion('kind', [
 		required: z.boolean(),
 		options: z.array(questionChoiceOptionSchema).min(1),
 	}),
+	z.object({
+		/** Several options; `min` and `max` bound how many, defaulting to 0 and every option. */
+		kind: z.literal('multiChoice'),
+		fieldId: z.number().int().positive(),
+		label: z.string().min(1),
+		description: z.string().min(1).optional(),
+		required: z.boolean(),
+		options: z.array(questionChoiceOptionSchema).min(1),
+		min: z.number().int().nonnegative().optional(),
+		max: z.number().int().positive().optional(),
+	}),
 ]);
 export type QuestionField = z.infer<typeof questionFieldSchema>;
+
+/** Separates selected option IDs in a `multiChoice` answer value, e.g. `"1,3"`. */
+export const multiChoiceAnswerSeparator = ',';
+
+/** The option IDs a `multiChoice` answer value names, in the order they were selected. */
+export function readMultiChoiceAnswer(value: string | undefined): readonly number[] {
+	if (value === undefined || value.length === 0) return [];
+	return value
+		.split(multiChoiceAnswerSeparator)
+		.map((part) => Number(part))
+		.filter((optionId) => Number.isInteger(optionId) && optionId > 0);
+}
+
+/** How many options a `multiChoice` field accepts, as Central counts them. */
+export function multiChoiceSelectionBounds(
+	field: Extract<QuestionField, { readonly kind: 'multiChoice' }>,
+): { readonly min: number; readonly max: number } {
+	return { min: field.min ?? 0, max: field.max ?? field.options.length };
+}
 
 export const questionOfferSchema = z.object({
 	prompt: z.string().min(1),
@@ -88,7 +126,8 @@ export const sessionCallOperationSchema = z.discriminatedUnion('kind', [
 		kind: z.literal('startSession'),
 		agentProgram: z.enum(['claude', 'cursor']),
 		workingFolder: z.string().min(1),
-		mode: z.enum(['default', 'fullAccess']),
+		/** Central's `SessionCallMode`: the Router's own non-empty mode name, shown as given. */
+		mode: z.string().min(1),
 		workFolders: z.array(z.string().min(1)),
 	}),
 	z.object({
@@ -140,6 +179,25 @@ export const m2ApprovalProvenanceSchema = z.discriminatedUnion('originKind', [
 ]);
 export type M2ApprovalProvenance = z.infer<typeof m2ApprovalProvenanceSchema>;
 
+/**
+ * A request whose source has not told us its workspace, origin or machine (Central's Release 1
+ * `RequestView` carries none). Every provenance key is absent: none is invented, so a record either
+ * carries complete provenance or none, never part of it.
+ */
+export const unattributedApprovalProvenanceSchema = z.object({
+	workspaceId: z.undefined().optional(),
+	workspace: z.undefined().optional(),
+	originKind: z.undefined().optional(),
+	machineId: z.undefined().optional(),
+});
+export type UnattributedApprovalProvenance = z.infer<typeof unattributedApprovalProvenanceSchema>;
+
+export const approvalProvenanceSchema = z.union([
+	m2ApprovalProvenanceSchema,
+	unattributedApprovalProvenanceSchema,
+]);
+export type ApprovalProvenance = z.infer<typeof approvalProvenanceSchema>;
+
 const approvalRequestBaseSchema = z.object({
 	requestId: z.string().min(1),
 	expiresLabel: z.string().min(1),
@@ -189,6 +247,11 @@ const approvalRequestKindSchema = z.discriminatedUnion('kind', [
 	}),
 	approvalRequestBaseSchema.extend({
 		kind: z.literal('providerQuestion'),
+		/**
+		 * Present when the question was decided by someone else and the answer is not shown to this
+		 * reader: the card says it was decided, never that it was answered.
+		 */
+		answerWithheld: z.literal(true).optional(),
 		offer: questionOfferSchema,
 	}),
 	approvalRequestBaseSchema.extend({
@@ -200,7 +263,7 @@ const approvalRequestKindSchema = z.discriminatedUnion('kind', [
 
 export const approvalRequestRecordSchema = z.intersection(
 	approvalRequestKindSchema,
-	m2ApprovalProvenanceSchema,
+	approvalProvenanceSchema,
 );
 export type ApprovalRequestRecord = z.infer<typeof approvalRequestRecordSchema>;
 

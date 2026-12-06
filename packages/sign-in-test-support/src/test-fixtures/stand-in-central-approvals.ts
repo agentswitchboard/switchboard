@@ -1,0 +1,409 @@
+import { createHash } from 'node:crypto';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { Duplex } from 'node:stream';
+
+import {
+	personLinkCalls,
+	type ApprovalDecideReply,
+	type WireApprovalAnswer,
+	type WireApprovalRequestView,
+} from '@agent-collaboration/sign-in-core';
+import { z } from 'zod';
+
+/**
+ * A stand-in for central's public `/ws/web` route and its three person approval calls, for
+ * browser proofs of `/approvals`. It replaces real central's link admission and approval store: it
+ * accepts any upgrade at `/v1/organizations/<id>/ws/web` that offers `switchboard.v1` and a bearer
+ * entry, decodes the bearer's claims without checking them, and answers list, read and decide from
+ * the views it was given. It proves only what the browser sent and what it did with each answer;
+ * central's own admission, visibility and decision rules are proven against real central (B2e).
+ */
+
+/** RFC 6455 section 1.3: the GUID appended to the client's key for `Sec-WebSocket-Accept`. */
+const webSocketAcceptGuid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const textOpcode = 0x1;
+const continuationOpcode = 0x0;
+const closeOpcode = 0x8;
+const pingOpcode = 0x9;
+const pongOpcode = 0xa;
+
+/** One upgrade a browser sent: the bearer is never kept, only its decoded claims. */
+export interface StandInLinkPassage {
+	readonly path: string;
+	readonly origins: readonly string[];
+	/** The offered subprotocol entries, the bearer shown as `bearer.<token>`. */
+	readonly subprotocols: readonly string[];
+	readonly bearerClaims: Readonly<Record<string, unknown>>;
+}
+
+/** One `callCentral` frame exactly as the browser sent it, parsed from its JSON text. */
+export interface StandInCentralCall {
+	readonly correlationId: string;
+	readonly call: string;
+	readonly target: string;
+	readonly body: unknown;
+}
+
+export interface StandInCentralApprovals {
+	/** `ws://127.0.0.1:<port>`: the origin sign-in's mint answers and `/approvals` CSP names. */
+	readonly webSocketOrigin: string;
+	readonly passages: readonly StandInLinkPassage[];
+	readonly calls: readonly StandInCentralCall[];
+	/** Frames this stand-in could not read as a person-link call; any entry fails a proof. */
+	readonly violations: readonly string[];
+	/** The current view of one request, after any decision the stand-in saved. */
+	readonly view: (requestId: string) => WireApprovalRequestView | undefined;
+	readonly close: () => Promise<void>;
+}
+
+const callFrameSchema = z.strictObject({
+	kind: z.literal('callCentral'),
+	correlationId: z.uuidv7(),
+	request: z.strictObject({
+		call: z.string(),
+		envelope: z.strictObject({ target: z.string(), body: z.unknown() }),
+	}),
+});
+
+const bearerClaimsSchema = z.looseObject({ sub: z.string().min(1) });
+
+function acceptKey(key: string): string {
+	return createHash('sha1').update(`${key}${webSocketAcceptGuid}`).digest('base64');
+}
+
+/** One unmasked, unfragmented server frame. */
+function encodeFrame(opcode: number, payload: Buffer): Buffer {
+	const first = 0x80 | opcode;
+	if (payload.length < 126) return Buffer.concat([Buffer.from([first, payload.length]), payload]);
+	if (payload.length < 0x10000) {
+		const header = Buffer.alloc(4);
+		header[0] = first;
+		header[1] = 126;
+		header.writeUInt16BE(payload.length, 2);
+		return Buffer.concat([header, payload]);
+	}
+	const header = Buffer.alloc(10);
+	header[0] = first;
+	header[1] = 127;
+	header.writeBigUInt64BE(BigInt(payload.length), 2);
+	return Buffer.concat([header, payload]);
+}
+
+interface ClientFrame {
+	readonly fin: boolean;
+	readonly opcode: number;
+	readonly payload: Buffer;
+}
+
+/** Every complete client frame at the front of `buffer`, unmasked, and the bytes left over. */
+function readClientFrames(buffer: Buffer): {
+	readonly frames: readonly ClientFrame[];
+	readonly rest: Buffer;
+} {
+	const frames: ClientFrame[] = [];
+	let offset = 0;
+	for (;;) {
+		if (buffer.length - offset < 2) break;
+		const first = buffer[offset] ?? 0;
+		const second = buffer[offset + 1] ?? 0;
+		let cursor = offset + 2;
+		let length = second & 0x7f;
+		if (length === 126) {
+			if (buffer.length < cursor + 2) break;
+			length = buffer.readUInt16BE(cursor);
+			cursor += 2;
+		} else if (length === 127) {
+			if (buffer.length < cursor + 8) break;
+			length = Number(buffer.readBigUInt64BE(cursor));
+			cursor += 8;
+		}
+		const maskLength = (second & 0x80) === 0 ? 0 : 4;
+		if (buffer.length < cursor + maskLength + length) break;
+		const mask = buffer.subarray(cursor, cursor + maskLength);
+		cursor += maskLength;
+		const payload = Buffer.from(buffer.subarray(cursor, cursor + length));
+		if (maskLength === 4)
+			for (let index = 0; index < payload.length; index += 1)
+				payload[index] = (payload[index] ?? 0) ^ (mask[index % 4] ?? 0);
+		frames.push({ fin: (first & 0x80) !== 0, opcode: first & 0x0f, payload });
+		offset = cursor + length;
+	}
+	return { frames, rest: buffer.subarray(offset) };
+}
+
+function subprotocolEntries(incoming: IncomingMessage): readonly string[] {
+	const raw = incoming.headersDistinct['sec-websocket-protocol'] ?? [];
+	return raw.flatMap((value) => value.split(',')).map((entry) => entry.trim());
+}
+
+function decodeClaims(bearer: string): z.infer<typeof bearerClaimsSchema> | null {
+	try {
+		const decoded: unknown = JSON.parse(
+			Buffer.from(bearer.split('.')[1] ?? '', 'base64url').toString('utf8'),
+		);
+		const claims = bearerClaimsSchema.safeParse(decoded);
+		return claims.success ? claims.data : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The view a giver's saved decision leaves, or null when the answer is for another kind. */
+function decidedView(props: {
+	readonly view: WireApprovalRequestView;
+	readonly answer: WireApprovalAnswer;
+	readonly personId: string;
+	readonly endedAt: string;
+}): WireApprovalRequestView | null {
+	const { view, answer, personId, endedAt } = props;
+	const by = { kind: 'person', personId } as const;
+	const delivery = { kind: 'owed' } as const;
+	switch (view.kind) {
+		case 'providerApproval':
+			return answer.kind === 'approval'
+				? {
+						...view,
+						state: {
+							kind: 'ended',
+							ending: { kind: 'giver', decision: { by, answer: answer.optionId } },
+							endedAt,
+							delivery,
+						},
+					}
+				: null;
+		case 'providerQuestion':
+			return answer.kind === 'question'
+				? {
+						...view,
+						state: {
+							kind: 'ended',
+							ending: { kind: 'giver', decision: { by, answer: answer.answer } },
+							endedAt,
+							delivery,
+						},
+					}
+				: null;
+		case 'unprovenCall':
+			return answer.kind === 'unprovenCall'
+				? {
+						...view,
+						state: {
+							kind: 'ended',
+							ending: { kind: 'giver', decision: answer.decision, personId },
+							endedAt,
+							delivery,
+						},
+					}
+				: null;
+		default:
+			return view satisfies never;
+	}
+}
+
+export async function startStandInCentralApprovals(props: {
+	readonly views: readonly WireApprovalRequestView[];
+	/** The `endedAt` each saved decision carries. */
+	readonly endedAt: string;
+}): Promise<StandInCentralApprovals> {
+	const passages: StandInLinkPassage[] = [];
+	const calls: StandInCentralCall[] = [];
+	const violations: string[] = [];
+	const views = new Map(props.views.map((view) => [view.requestId, view]));
+	const open = new Set<Duplex>();
+
+	function decide(body: unknown, personId: string): ApprovalDecideReply {
+		const decision = personLinkCalls.decidePersonApproval.body.parse(body);
+		const chosen = decision.answer;
+		const view = views.get(decision.requestId);
+		if (view === undefined) return { kind: 'notVisible' };
+		if (view.state.kind === 'ended')
+			return { kind: 'alreadyDecided', by: { kind: 'person', personId }, at: props.endedAt };
+		if (view.kind === 'providerApproval' && chosen.kind === 'approval') {
+			const optionId = chosen.optionId;
+			if (!view.offer.options.some((option) => option.id === optionId))
+				return {
+					kind: 'invalid',
+					reason: { kind: 'invalidAnswer', reason: { kind: 'unofferedOption', optionId } },
+				};
+		}
+		const decided = decidedView({ view, answer: chosen, personId, endedAt: props.endedAt });
+		if (decided === null)
+			return { kind: 'invalid', reason: { kind: 'invalidAnswer', reason: { kind: 'wrongKind' } } };
+		views.set(decision.requestId, decided);
+		return {
+			kind: 'savedDecision',
+			decision: { by: { kind: 'person', personId }, answer: decision.answer },
+		};
+	}
+
+	/** Central's answer body to one approval call, or null for a call this stand-in does not serve. */
+	function answer(call: string, body: unknown, personId: string): unknown {
+		switch (call) {
+			case 'listPersonApprovals': {
+				const listed = personLinkCalls.listPersonApprovals.body.parse(body);
+				const items = [...views.values()]
+					.filter((view) => listed.filter === 'all' || view.state.kind === 'waiting')
+					.map((view) => ({
+						requestId: view.requestId,
+						kind: view.kind,
+						state:
+							view.state.kind === 'waiting'
+								? { kind: 'waiting' }
+								: { kind: 'ended', ending: 'decided' },
+						raisedAt: view.window.raisedAt,
+						deadline: view.window.deadline,
+					}));
+				return { kind: 'page', items, next: null };
+			}
+			case 'readPersonApproval': {
+				const read = personLinkCalls.readPersonApproval.body.parse(body);
+				const view = views.get(read.requestId);
+				return view === undefined ? { kind: 'notVisible' } : { kind: 'request', view };
+			}
+			case 'decidePersonApproval':
+				return decide(body, personId);
+			default:
+				return null;
+		}
+	}
+
+	function serveLink(socket: Duplex, head: Buffer, personId: string): void {
+		let buffered = head;
+		let fragments: Buffer[] = [];
+		const send = (opcode: number, payload: Buffer): void => {
+			socket.write(encodeFrame(opcode, payload));
+		};
+		const onText = (text: string): void => {
+			let frame: z.infer<typeof callFrameSchema>;
+			try {
+				frame = callFrameSchema.parse(JSON.parse(text));
+			} catch {
+				violations.push(`unreadable frame: ${text.slice(0, 200)}`);
+				send(closeOpcode, Buffer.from([0x03, 0xea]));
+				socket.end();
+				return;
+			}
+			const { call, envelope } = frame.request;
+			calls.push({
+				correlationId: frame.correlationId,
+				call,
+				target: envelope.target,
+				body: envelope.body,
+			});
+			let result: unknown;
+			try {
+				const body = answer(call, envelope.body, personId);
+				result =
+					body === null
+						? { kind: 'refused', reason: { kind: 'unknownCall' } }
+						: { kind: 'answered', reply: { call, envelope: { target: envelope.target, body } } };
+			} catch (error) {
+				violations.push(`${call} body refused: ${String(error)}`);
+				result = { kind: 'refused', reason: { kind: 'centralFault' } };
+			}
+			send(
+				textOpcode,
+				Buffer.from(
+					JSON.stringify({ kind: 'centralCallReply', correlationId: frame.correlationId, result }),
+				),
+			);
+		};
+		socket.on('data', (chunk: Buffer): void => {
+			const read = readClientFrames(Buffer.concat([buffered, chunk]));
+			buffered = read.rest;
+			for (const frame of read.frames) {
+				switch (frame.opcode) {
+					case textOpcode:
+					case continuationOpcode:
+						fragments.push(frame.payload);
+						if (frame.fin) {
+							const text = Buffer.concat(fragments).toString('utf8');
+							fragments = [];
+							onText(text);
+						}
+						break;
+					case pingOpcode:
+						send(pongOpcode, frame.payload);
+						break;
+					case closeOpcode:
+						send(closeOpcode, frame.payload);
+						socket.end();
+						break;
+					default:
+						break;
+				}
+			}
+		});
+	}
+
+	const server = createServer((_incoming: IncomingMessage, outgoing: ServerResponse): void => {
+		outgoing.writeHead(404, { 'content-length': '0' });
+		outgoing.end();
+	});
+	server.on('upgrade', (incoming: IncomingMessage, socket: Duplex, head: Buffer): void => {
+		open.add(socket);
+		socket.on('error', (): void => {
+			socket.destroy();
+		});
+		socket.on('close', (): void => {
+			open.delete(socket);
+		});
+		const path = incoming.url ?? '/';
+		const pathname = new URL(path, 'http://central.invalid').pathname;
+		const entries = subprotocolEntries(incoming);
+		const bearer = entries.find((entry) => entry.startsWith('bearer.'))?.slice('bearer.'.length);
+		const claims = bearer === undefined ? null : decodeClaims(bearer);
+		const key = incoming.headers['sec-websocket-key'];
+		if (
+			claims === null ||
+			typeof key !== 'string' ||
+			!entries.includes('switchboard.v1') ||
+			!/^\/v1\/organizations\/[^/]+\/ws\/web$/u.test(pathname)
+		) {
+			socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+			return;
+		}
+		passages.push({
+			path,
+			origins: incoming.headersDistinct.origin ?? [],
+			subprotocols: entries.map((entry) =>
+				entry.startsWith('bearer.') ? 'bearer.<token>' : entry,
+			),
+			bearerClaims: claims,
+		});
+		socket.write(
+			[
+				'HTTP/1.1 101 Switching Protocols',
+				'Upgrade: websocket',
+				'Connection: Upgrade',
+				`Sec-WebSocket-Accept: ${acceptKey(key)}`,
+				'Sec-WebSocket-Protocol: switchboard.v1',
+				'',
+				'',
+			].join('\r\n'),
+		);
+		serveLink(socket, head, claims.sub);
+	});
+	await new Promise<void>((resolveListen, rejectListen): void => {
+		server.once('error', rejectListen);
+		server.listen(0, '127.0.0.1', resolveListen);
+	});
+	const address = server.address();
+	if (address === null || typeof address === 'string')
+		throw new Error('Stand-in central has no TCP address');
+	return {
+		webSocketOrigin: `ws://127.0.0.1:${String(address.port)}`,
+		passages,
+		calls,
+		violations,
+		view: (requestId) => views.get(requestId),
+		async close(): Promise<void> {
+			for (const socket of open) socket.destroy();
+			open.clear();
+			server.closeAllConnections();
+			await new Promise<void>((resolveClose): void => {
+				server.close((): void => resolveClose());
+			});
+		},
+	};
+}

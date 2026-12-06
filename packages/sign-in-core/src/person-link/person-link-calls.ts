@@ -1,5 +1,33 @@
 import { z } from 'zod';
 
+import { personApprovalCalls } from '#sign-in-core/person-link/person-approval-wire';
+
+export {
+	approvalDecideReplySchema,
+	approvalInvalidReasonSchema,
+	approvalListReplySchema,
+	approvalReadReplySchema,
+	approvalRequestSummarySchema,
+	decidedBySchema,
+	wireApprovalAnswerSchema,
+	wireApprovalRequestViewSchema,
+	wireQuestionAnswerSchema,
+	wireQuestionFieldSchema,
+	type ApprovalDecideReply,
+	type ApprovalInvalidReason,
+	type ApprovalRequestSummary,
+	type DecidedBy,
+	type WireApprovalAnswer,
+	type WireApprovalOffer,
+	type WireApprovalRequestView,
+	type WireQuestionAnswer,
+	type WireQuestionAnswerValue,
+	type WireQuestionField,
+	type WireQuestionOffer,
+	type WireSessionCallDecision,
+	type WireSessionCallOperation,
+} from '#sign-in-core/person-link/person-approval-wire';
+
 /**
  * The person calls sign-in's pages and command-line client make to central over the C8 person
  * link. These shapes are written by hand (people-without-relay/D1) and checked against real
@@ -129,6 +157,7 @@ export const personLinkCalls = {
 			}),
 		]),
 	},
+	...personApprovalCalls,
 } as const satisfies Record<string, { readonly body: z.ZodType; readonly answer: z.ZodType }>;
 export type PersonLinkCallName = keyof typeof personLinkCalls;
 export type PersonLinkCallBody<Name extends PersonLinkCallName> = z.infer<
@@ -256,6 +285,9 @@ const answerSchemas: {
 	lookupOrganizationWorkspace: personLinkCalls.lookupOrganizationWorkspace.answer,
 	readOrganizationChangeRecords: personLinkCalls.readOrganizationChangeRecords.answer,
 	revokeOrganizationMachineEnrollment: personLinkCalls.revokeOrganizationMachineEnrollment.answer,
+	listPersonApprovals: personLinkCalls.listPersonApprovals.answer,
+	readPersonApproval: personLinkCalls.readPersonApproval.answer,
+	decidePersonApproval: personLinkCalls.decidePersonApproval.answer,
 };
 
 function answerSchema<Name extends PersonLinkCallName>(
