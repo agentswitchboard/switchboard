@@ -55,7 +55,7 @@ Gaps the gates leave:
 
 ## 4. Approvals/R14 isolation and the UI layer gates
 
-`packages/switchboard-auth-ui/src/ui-architecture-gates.unit.test.ts` enforces these:
+[`ui-architecture-gates.unit.test.ts`](../../../../packages/switchboard-auth-ui/src/ui-architecture-gates.unit.test.ts) enforces these, and its Layer 1, 2 and 3A checks also reject the legacy `@json-render/` literal:
 
 - **Layer 1 (`switchboard-ui`).** No `switchboard-genui`, `switchboard-auth-ui`, `sign-in-core`, `oauth-approval-ui`, `@better-auth`, `sonner`, `input-otp` or legacy `tool-access-ui`.
 - **Layer 2 (`switchboard-genui`).** No `switchboard-auth-ui`, `sign-in-core`, `@agent-collaboration/tool-host-`, `@better-auth` or legacy `tool-access-ui`.
