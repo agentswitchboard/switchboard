@@ -42,8 +42,8 @@ interface QuestionChoiceButton {
 }
 
 const BOOLEAN_CHOICES: readonly QuestionChoiceButton[] = [
-	{ value: 'true', label: 'Yes', optionNumber: 1 },
-	{ value: 'false', label: 'No', optionNumber: 2 },
+	{ value: 'true', label: 'Yes' },
+	{ value: 'false', label: 'No' },
 ];
 
 /** Central's `QuestionNumber` spelling: optional `-`, no leading zero, optional fraction, no `-0`. */
@@ -236,15 +236,7 @@ function QuestionChoiceRow(props: {
 					)
 				) : null}
 			</span>
-			<span className="min-w-0 flex-1 font-medium">{props.label}</span>
-			{props.keyShortcut !== undefined ? (
-				<span
-					aria-hidden="true"
-					className="shrink-0 rounded border border-border-subtle bg-background/40 px-1.5 py-0.5 font-mono text-xs leading-none text-faint-foreground"
-				>
-					{props.keyShortcut}
-				</span>
-			) : null}
+			<span className="min-w-0 flex-1 break-words font-medium">{props.label}</span>
 		</button>
 	);
 }

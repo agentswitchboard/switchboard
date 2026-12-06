@@ -245,16 +245,22 @@ function nonEmpty(text: string | null): string | undefined {
 	return text === null || text.trim().length === 0 ? undefined : text;
 }
 
+const minuteMs = 60_000;
+const hourMs = 3_600_000;
+const dayMs = 86_400_000;
+const maxExpiryDaysMs = 90 * dayMs;
+
 function formatExpiresLabel(view: WireApprovalRequestView, nowMs: number): string {
 	if (view.state.kind === 'ended') return 'Ended';
 	const remainingMs = Date.parse(view.window.deadline) - nowMs;
 	if (!(remainingMs > 0)) return 'Deadline passed';
-	const totalMinutes = Math.ceil(remainingMs / 60_000);
-	if (totalMinutes < 60) return `Expires in ${String(totalMinutes)}m`;
-	const totalHours = Math.floor(totalMinutes / 60);
-	if (totalHours < 24) return `Expires in ${String(totalHours)}h`;
-	const totalDays = Math.floor(totalHours / 24);
-	if (totalDays <= 90) return `Expires in ${String(totalDays)}d`;
+	if (remainingMs < hourMs) {
+		return `Expires in ${String(Math.min(59, Math.ceil(remainingMs / minuteMs)))}m`;
+	}
+	if (remainingMs < dayMs) return `Expires in ${String(Math.floor(remainingMs / hourMs))}h`;
+	if (remainingMs <= maxExpiryDaysMs) {
+		return `Expires in ${String(Math.floor(remainingMs / dayMs))}d`;
+	}
 	return 'Expires in >90d';
 }
 
