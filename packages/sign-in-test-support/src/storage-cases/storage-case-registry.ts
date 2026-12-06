@@ -75,7 +75,7 @@ export const storageCaseDefinitions: readonly StorageCaseDefinition[] = [
 	{
 		name: 'people: live native permissions bind K5 to exactly one request organization and permission',
 		expected: {
-			permissionCount: 10,
+			permissionCount: 13,
 			exactOwnerAnswers: true,
 			allMemberAnswersInactive: true,
 			wrongOrganization: { active: false },
