@@ -5,11 +5,64 @@ export interface CapturedUpstreamCall {
 	readonly body: string;
 }
 
+export type GatedCloseOutcome = 'client-closed' | 'late-written';
+
+export interface GatedCloseResponseLike {
+	readonly writableEnded: boolean;
+	readonly writableFinished: boolean;
+	readonly destroyed: boolean;
+	once(event: 'close' | 'error', listener: () => void): unknown;
+	end(chunk: string, callback: () => void): unknown;
+}
+
+export interface GatedCloseSettlement {
+	readonly promise: Promise<GatedCloseOutcome>;
+	readonly settleClosed: () => void;
+}
+
+export function bindGatedCloseSettlement(
+	res: GatedCloseResponseLike,
+	gate: Promise<void>,
+	latePayload: string,
+): GatedCloseSettlement {
+	let settled = false;
+	let resolveSettlement: ((outcome: GatedCloseOutcome) => void) | undefined;
+	const promise = new Promise<GatedCloseOutcome>((resolve) => {
+		resolveSettlement = resolve;
+	});
+	const settle = (outcome: GatedCloseOutcome): void => {
+		if (settled) return;
+		settled = true;
+		resolveSettlement?.(outcome);
+	};
+	res.once('close', () => {
+		settle(res.writableFinished ? 'late-written' : 'client-closed');
+	});
+	res.once('error', () => {
+		settle('client-closed');
+	});
+	void gate.then(() => {
+		if (res.writableEnded || res.destroyed) {
+			settle('client-closed');
+			return;
+		}
+		res.end(latePayload, () => {
+			settle('late-written');
+		});
+	});
+	return {
+		promise,
+		settleClosed: (): void => {
+			settle('client-closed');
+		},
+	};
+}
+
 export interface MockComposerUpstream {
 	readonly url: string;
 	readonly calls: readonly CapturedUpstreamCall[];
 	readonly releaseNextGate: () => void;
-	readonly waitForGatedCloseSettlement: () => Promise<'client-closed' | 'late-written'>;
+	readonly waitForGatedCloseSettlement: (signal?: AbortSignal) => Promise<GatedCloseOutcome>;
 	readonly close: () => Promise<void>;
 }
 
@@ -97,11 +150,14 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 	const calls: CapturedUpstreamCall[] = [];
 	const pendingGates: (() => void)[] = [];
 	const activeResponses = new Set<http.ServerResponse>();
-	let resolveGatedCloseSettlement: ((outcome: 'client-closed' | 'late-written') => void) | null =
-		null;
-	let gatedCloseSettlementPromise: Promise<'client-closed' | 'late-written'> = new Promise(
+	const pendingGatedCloseSettlers = new Set<() => void>();
+	let gatedCloseSettlementPromise: Promise<GatedCloseOutcome> = new Promise<GatedCloseOutcome>(
 		(resolve) => {
-			resolveGatedCloseSettlement = resolve;
+			const settleInitial = (): void => {
+				pendingGatedCloseSettlers.delete(settleInitial);
+				resolve('client-closed');
+			};
+			pendingGatedCloseSettlers.add(settleInitial);
 		},
 	);
 
@@ -200,20 +256,20 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 			}
 
 			if (prompt.includes('gated close drawer')) {
-				gatedCloseSettlementPromise = new Promise<'client-closed' | 'late-written'>((resolve) => {
-					resolveGatedCloseSettlement = resolve;
+				const latePayload = `${JSON.stringify({
+					type: 'section',
+					section: {
+						kind: 'keyValueList',
+						title: 'Late metadata',
+						items: [{ label: 'Status', value: 'Late arrival', monospace: false }],
+					},
+				})}\n${JSON.stringify({ type: 'done' })}\n`;
+				const settlement = bindGatedCloseSettlement(res, waitForGate(), latePayload);
+				pendingGatedCloseSettlers.add(settlement.settleClosed);
+				void settlement.promise.finally(() => {
+					pendingGatedCloseSettlers.delete(settlement.settleClosed);
 				});
-				let settled = false;
-				const settle = (outcome: 'client-closed' | 'late-written'): void => {
-					if (settled) return;
-					settled = true;
-					resolveGatedCloseSettlement?.(outcome);
-				};
-				res.once('close', () => {
-					if (!res.writableEnded) {
-						settle('client-closed');
-					}
-				});
+				gatedCloseSettlementPromise = settlement.promise;
 				res.statusCode = 200;
 				res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
 				res.setHeader('cache-control', 'no-store');
@@ -227,25 +283,6 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 						size: 'sm',
 					})}\n`,
 				);
-				void waitForGate().then(() => {
-					if (res.writableEnded || res.destroyed) {
-						settle('client-closed');
-						return;
-					}
-					res.end(
-						`${JSON.stringify({
-							type: 'section',
-							section: {
-								kind: 'keyValueList',
-								title: 'Late metadata',
-								items: [{ label: 'Status', value: 'Late arrival', monospace: false }],
-							},
-						})}\n${JSON.stringify({ type: 'done' })}\n`,
-						() => {
-							settle('late-written');
-						},
-					);
-				});
 				return;
 			}
 
@@ -414,12 +451,45 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 		url: `http://127.0.0.1:${String(address.port)}/compose`,
 		calls,
 		releaseNextGate,
-		waitForGatedCloseSettlement: () => gatedCloseSettlementPromise,
-		close: () =>
+		waitForGatedCloseSettlement: (signal?: AbortSignal): Promise<GatedCloseOutcome> => {
+			if (signal === undefined) return gatedCloseSettlementPromise;
+			if (signal.aborted) {
+				return Promise.reject(
+					signal.reason instanceof Error
+						? signal.reason
+						: new Error('Gated close settlement wait aborted'),
+				);
+			}
+			return new Promise<GatedCloseOutcome>((resolve, reject) => {
+				const onAbort = (): void => {
+					reject(
+						signal.reason instanceof Error
+							? signal.reason
+							: new Error('Gated close settlement wait aborted'),
+					);
+				};
+				signal.addEventListener('abort', onAbort, { once: true });
+				void gatedCloseSettlementPromise.then(
+					(outcome) => {
+						signal.removeEventListener('abort', onAbort);
+						resolve(outcome);
+					},
+					(error: unknown) => {
+						signal.removeEventListener('abort', onAbort);
+						reject(error);
+					},
+				);
+			});
+		},
+		close: (): Promise<void> =>
 			new Promise<void>((resolve, reject) => {
 				while (pendingGates.length > 0) {
 					pendingGates.shift()?.();
 				}
+				for (const settleClosed of pendingGatedCloseSettlers) {
+					settleClosed();
+				}
+				pendingGatedCloseSettlers.clear();
 				for (const active of activeResponses) {
 					active.destroy();
 				}
