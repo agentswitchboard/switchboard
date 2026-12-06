@@ -89,15 +89,27 @@ export function readReply(
 	};
 }
 
+/** One view as central's listing summarizes it. */
+export function listedSummary(view: WireApprovalRequestView): unknown {
+	return {
+		requestId: view.requestId,
+		kind: view.kind,
+		state:
+			view.state.kind === 'waiting' ? { kind: 'waiting' } : { kind: 'ended', ending: 'decided' },
+		raisedAt: view.window.raisedAt,
+		deadline: view.window.deadline,
+	};
+}
+
 /**
  * A stand-in for central's person approval calls behind real person-link frames. It holds the
- * person's views; list and read answer from them, and `decide` answers each decision. `list` and
- * `read` may script a reply instead (`undefined` keeps the view-based one); every reply is decided
- * when its call is sent.
+ * person's views; list (honoring its `waiting` or `all` filter, on one page) and read answer from
+ * them, and `decide` answers each decision. `list` and `read` may script a reply instead
+ * (`undefined` keeps the view-based one); every reply is decided when its call is sent.
  */
 export function standInCentral(props: {
 	readonly views: readonly WireApprovalRequestView[];
-	readonly list?: () => ScriptedReply | undefined;
+	readonly list?: (body: Readonly<Record<string, unknown>>) => ScriptedReply | undefined;
 	readonly read?: (requestId: string) => ScriptedReply | undefined;
 	readonly decide?: (body: Readonly<Record<string, unknown>>) => ScriptedReply;
 }): StandInCentral {
@@ -107,18 +119,12 @@ export function standInCentral(props: {
 	function answerCall(sent: SentCall): ScriptedReply {
 		switch (sent.call) {
 			case 'listPersonApprovals': {
-				const scripted = props.list?.();
+				const scripted = props.list?.(sent.body);
 				if (scripted !== undefined) return scripted;
-				const items = [...views.values()].map((view) => ({
-					requestId: view.requestId,
-					kind: view.kind,
-					state:
-						view.state.kind === 'waiting'
-							? { kind: 'waiting' }
-							: { kind: 'ended', ending: 'decided' },
-					raisedAt: view.window.raisedAt,
-					deadline: view.window.deadline,
-				}));
+				const waitingOnly = sent.body['filter'] === 'waiting';
+				const items = [...views.values()]
+					.filter((view) => !waitingOnly || view.state.kind === 'waiting')
+					.map(listedSummary);
 				return { kind: 'answer', body: { kind: 'page', items, next: null } };
 			}
 			case 'readPersonApproval': {

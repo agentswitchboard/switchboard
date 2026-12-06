@@ -10,6 +10,7 @@ import {
 	cardButton,
 	click,
 	endedCallId,
+	listedSummary,
 	pageButton,
 	personId,
 	providerApprovalView,
@@ -22,7 +23,11 @@ import {
 	waitingCall,
 	type ScriptedReply,
 } from '#sign-in-core/pages/islands/live-approvals-test-harness';
-import { decisionOutcomeWords } from '#sign-in-core/pages/islands/live-approvals-view';
+import {
+	decisionOutcomeWords,
+	moreWaitingWords,
+} from '#sign-in-core/pages/islands/live-approvals-view';
+import { maxPersonApprovalPages } from '#sign-in-core/pages/islands/person-approvals-calls';
 
 useLiveApprovalsRoot();
 
@@ -48,13 +53,56 @@ it("renders central's approvals above the machine logins, without Abort, and cou
 	expect(machineLogins?.querySelector('[data-sb-view="approvals-home"]')).not.toBeNull();
 	expect(machineLogins?.textContent).toContain('build-mac');
 	expect(waitingCounts.at(-1)).toBe(2);
-	expect(central.calls.map((sent) => sent.call)).toStrictEqual([
-		'listPersonApprovals',
-		'readPersonApproval',
-		'readPersonApproval',
-		'readPersonApproval',
+	// Waiting requests are listed on their own first; the history listing adds only the ended one.
+	expect(central.calls).toStrictEqual([
+		{ call: 'listPersonApprovals', body: { filter: 'waiting' } },
+		{ call: 'listPersonApprovals', body: { filter: 'all' } },
+		{ call: 'readPersonApproval', body: { requestId: approvalId } },
+		{ call: 'readPersonApproval', body: { requestId: callId } },
+		{ call: 'readPersonApproval', body: { requestId: endedCallId } },
 	]);
-	expect(central.calls[0]?.body).toStrictEqual({ filter: 'all' });
+	expect(document.querySelector('[data-sb-live-approvals-more-waiting]')).toBeNull();
+});
+
+it('says more waiting requests remain when the waiting listing stops with central offering more', async () => {
+	// Arrange: the waiting listing names a fresh cursor on every page.
+	let waitingPages = 0;
+	const central = standInCentral({
+		views: [waitingCall, timedOutCall],
+		list: (body) => {
+			if (body['filter'] !== 'waiting') return undefined;
+			waitingPages += 1;
+			return {
+				kind: 'answer',
+				body: {
+					kind: 'page',
+					items: [listedSummary(waitingCall)],
+					next: `019a3dce-2000-7000-8000-${(0x900 + waitingPages).toString(16).padStart(12, '0')}`,
+				},
+			};
+		},
+	});
+	const waitingCounts: number[] = [];
+
+	// Act
+	await renderLiveApprovals({ ports: central.ports, waitingCounts });
+
+	// Assert
+	await vi.waitFor(() => {
+		expect(card(callId)).not.toBeNull();
+	});
+	expect(document.querySelector('[data-sb-live-approvals-more-waiting]')?.textContent?.trim()).toBe(
+		moreWaitingWords,
+	);
+	expect(card(endedCallId)).not.toBeNull();
+	expect(statusWords()).toBe('');
+	expect(waitingCounts.at(-1)).toBe(1);
+	expect(waitingPages).toBe(maxPersonApprovalPages);
+	expect(
+		central.calls.filter(
+			(sent) => sent.call === 'readPersonApproval' && sent.body['requestId'] === callId,
+		),
+	).toHaveLength(1);
 });
 
 it('decides a provider approval with one tap, locks the card in flight, then shows it resolved', async () => {
@@ -229,7 +277,8 @@ it('says approvals are unavailable when central does not answer, and Refresh loa
 		expect(card(callId)).not.toBeNull();
 	});
 	expect(statusWords()).toBe('');
-	expect(listings).toBe(2);
+	// The failed load stopped at its first listing; Refresh lists waiting, then all.
+	expect(listings).toBe(3);
 });
 
 it.each([

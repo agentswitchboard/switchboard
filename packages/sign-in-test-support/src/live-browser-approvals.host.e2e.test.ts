@@ -196,14 +196,20 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 					subprotocols: ['switchboard.v1', 'bearer.<token>'],
 					bearerClaims: { token_profile: 'person-ws-web', organization_id: organizationId },
 				});
-				expect(central.calls.map(({ call, target, body }) => ({ call, target, body }))).toEqual([
+				// The island lists waiting requests on their own first, then the history; every request
+				// here is waiting, so the history listing adds no reads.
+				const loadCalls = [
+					{ call: 'listPersonApprovals', target: organizationId, body: { filter: 'waiting' } },
 					{ call: 'listPersonApprovals', target: organizationId, body: { filter: 'all' } },
 					...[approvalId, callId, questionId].map((requestId) => ({
 						call: 'readPersonApproval',
 						target: organizationId,
 						body: { requestId },
 					})),
-				]);
+				];
+				expect(central.calls.map(({ call, target, body }) => ({ call, target, body }))).toEqual(
+					loadCalls,
+				);
 				const inbox = proof.page.locator('[data-sb-view="m2-approvals-inbox"]');
 				expect(await inbox.textContent()).toContain('3 waiting');
 				const callCard = proof.page.locator(`[data-sb-approval-card="${callId}"]`);
@@ -257,7 +263,9 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 					},
 				]);
 				expect(new Set(decisionBodies.map(({ operationId }) => operationId)).size).toBe(3);
-				const afterLoad = central.calls.slice(4).map(({ call, body }) => ({ call, body }));
+				const afterLoad = central.calls
+					.slice(loadCalls.length)
+					.map(({ call, body }) => ({ call, body }));
 				expect(afterLoad.map(({ call }) => call)).toEqual([
 					'decidePersonApproval',
 					'readPersonApproval',
