@@ -2,6 +2,7 @@
 import {
 	WorkspacesPanel,
 	type WorkspaceMemberCandidate,
+	type WorkspaceMemberCandidateLookup,
 } from '@agent-collaboration/switchboard-auth-ui';
 import * as React from 'react';
 import { z } from 'zod';
@@ -152,6 +153,11 @@ export interface OrganizationAdminProps {
 	readonly canJoinWorkspacesAsOwner?: boolean;
 	/** Active organization members who could be added to a workspace; enables Add member. */
 	readonly addMemberCandidates?: readonly WorkspaceMemberCandidate[];
+	/**
+	 * Resolves an exact email to one active organization member; enables Add member by email when
+	 * no candidates are preloaded (the live page, for Org Owners and Workspace Managers alike).
+	 */
+	readonly lookupAddMemberCandidate?: (email: string) => Promise<WorkspaceMemberCandidateLookup>;
 }
 
 /**
@@ -501,6 +507,9 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		...(props.addMemberCandidates === undefined
 			? {}
 			: { addMemberCandidates: props.addMemberCandidates }),
+		...(props.lookupAddMemberCandidate === undefined
+			? {}
+			: { lookupAddMemberCandidate: props.lookupAddMemberCandidate }),
 	});
 	const { visibleWorkspaces } = membership;
 	React.useEffect(() => {

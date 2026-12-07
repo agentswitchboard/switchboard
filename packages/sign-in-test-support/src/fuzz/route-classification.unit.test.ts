@@ -44,6 +44,23 @@ it('marks the provider callback pattern separately from the concrete admitted ca
 	}
 });
 
+it('serves the workspace member lookup to members while the people list stays refused to them (V5)', () => {
+	// Arrange
+	const byKey = (key: string): (typeof routeClassification)[number] | undefined =>
+		routeClassification.find((route) => routeKey(route) === key);
+
+	// Act
+	const candidate = byKey('POST /api/auth/organization/workspace-member-candidate');
+	const peopleList = byKey('GET /api/auth/organization/people-list');
+
+	// Assert: the lookup answers members as it answers owners; the roster read is unchanged.
+	expect(candidate?.exposure).toEqual(['member', 'owner']);
+	expect(candidate?.requestParts).toEqual(['json']);
+	expect(candidate?.documentedAnswers).toEqual([200, 400, 401, 403, 429]);
+	expect(candidate?.documentedAnswersByCaller).toBeUndefined();
+	expect(peopleList?.documentedAnswersByCaller).toEqual({ member: [400, 401, 403, 429] });
+});
+
 it('documents no 5xx answer for any route: F1 injects no storage or central fault', () => {
 	for (const row of routeClassification) {
 		expect(row.documentedAnswers.filter((status) => status >= 500)).toEqual([]);

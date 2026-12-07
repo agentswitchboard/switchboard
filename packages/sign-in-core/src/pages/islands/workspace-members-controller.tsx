@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import type {
 	WorkspaceMemberCandidate,
+	WorkspaceMemberCandidateLookup,
 	WorkspaceMembershipRefusal as SheetMembershipRefusal,
 	WorkspacesPanelProps,
 } from '@agent-collaboration/switchboard-auth-ui';
@@ -75,8 +76,10 @@ export interface WorkspaceMembersControllerProps {
 	 */
 	readonly cancelSecondFactor?: () => void;
 	readonly describePerson?: DescribePerson;
-	/** Active organization members who could be added; without them the sheet offers no add form. */
+	/** Active organization members who could be added, chosen from a list (fixtures and GenUI). */
 	readonly addMemberCandidates?: readonly WorkspaceMemberCandidate[];
+	/** Resolves an exact email to one active organization member for Add member (the live page). */
+	readonly lookupAddMemberCandidate?: (email: string) => Promise<WorkspaceMemberCandidateLookup>;
 	/** The page's order clock, shared with its directory reads (`applyDirectorySnapshot`). */
 	readonly orderClock?: MembershipOrderClock;
 }
@@ -584,6 +587,7 @@ export function useWorkspaceMembersController(
 						viewerPersonId={props.viewerPersonId}
 						describePerson={props.describePerson}
 						addMemberCandidates={props.addMemberCandidates}
+						lookupAddMemberCandidate={props.lookupAddMemberCandidate}
 						busy={busy}
 						refusal={refusal}
 						stepUpSlot={props.stepUpSlot}

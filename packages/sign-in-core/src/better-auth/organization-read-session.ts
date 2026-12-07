@@ -83,6 +83,7 @@ export function isOrganizationMembershipReadPath(path: string | undefined): bool
 		[
 			'/organization/self-context',
 			'/organization/person-membership',
+			'/organization/workspace-member-candidate',
 			'/organization/people-list',
 			'/organization/people',
 		].includes(path)

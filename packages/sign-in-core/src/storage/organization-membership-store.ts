@@ -1,9 +1,10 @@
-import { and, asc, count, eq, notExists } from 'drizzle-orm';
+import { and, asc, count, eq, notExists, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import {
 	organizationMembershipSchema,
 	PEOPLE_PAGE_SIZE,
+	workspaceMemberCandidateSchema,
 	type OrganizationMembership,
 } from '#sign-in-core/contracts/organization-membership';
 import {
@@ -32,6 +33,9 @@ import {
 	storeFailure,
 } from '#sign-in-core/storage/store-query-results';
 
+/** An active member of one organization, as the workspace Add member lookup releases them. */
+export type ActiveOrganizationMember = z.infer<typeof workspaceMemberCandidateSchema>;
+
 export interface OrganizationMembershipRecords extends OrganizationProvisioningStore {
 	readonly readPersonMembershipFacts: (request: {
 		readonly organizationId: OrganizationId;
@@ -41,6 +45,14 @@ export interface OrganizationMembershipRecords extends OrganizationProvisioningS
 		readonly organizationId: OrganizationId;
 		readonly offset: number;
 	}) => Promise<SignInStoreResult<OrganizationPeoplePage>>;
+	/**
+	 * The one active member of the organization whose email matches, ignoring case, or null. A
+	 * pending invitation, a removed member and another organization's member are all null.
+	 */
+	readonly readActiveOrganizationMemberByEmail: (request: {
+		readonly organizationId: OrganizationId;
+		readonly email: string;
+	}) => Promise<SignInStoreResult<ActiveOrganizationMember | null>>;
 	readonly readyOrganizationIds: () => Promise<SignInStoreResult<readonly OrganizationId[]>>;
 	readonly readMemberRole: (request: {
 		readonly organizationId: OrganizationId;
@@ -165,6 +177,28 @@ export function createOrganizationMembershipStore(
 					})),
 				};
 			}, organizationPeoplePageSchema);
+		},
+		readActiveOrganizationMemberByEmail(
+			request,
+		): Promise<SignInStoreResult<ActiveOrganizationMember | null>> {
+			// A member row exists only while the membership is active: removal deletes it.
+			return readStoreValue(
+				async () =>
+					(
+						await openDatabase()
+							.select({ personId: user.id, displayName: user.name, email: user.email })
+							.from(member)
+							.innerJoin(user, eq(member.userId, user.id))
+							.where(
+								and(
+									eq(member.organizationId, request.organizationId),
+									eq(sql<string>`lower(${user.email})`, request.email.toLowerCase()),
+								),
+							)
+							.limit(1)
+					)[0] ?? null,
+				workspaceMemberCandidateSchema.nullable(),
+			);
 		},
 		async readyOrganizationIds(): Promise<SignInStoreResult<readonly OrganizationId[]>> {
 			const rows = await readStoreValue(

@@ -16,7 +16,7 @@ const context: RequestFamilyContext = {
 
 it('generates the registered method and legal fetch transport for each family', () => {
 	const identities = requestFamilies.map(({ route }) => `${route.method} ${route.path}`);
-	expect(identities).toHaveLength(60);
+	expect(identities).toHaveLength(61);
 	expect(new Set(identities).size).toBe(identities.length);
 	for (const family of requestFamilies) {
 		const encodings = new Set<string>();
@@ -68,6 +68,11 @@ it('generates the registered method and legal fetch transport for each family', 
 								expect(body).toEqual({
 									challengeId: context.challengeId,
 									response: context.passkeyAuthenticationResponse,
+								});
+							if (family.route.path === '/api/auth/organization/workspace-member-candidate')
+								expect(body).toEqual({
+									organizationId: context.organizationId,
+									email: 'person@example.invalid',
 								});
 							if (family.route.path === '/api/auth/two-factor/verify-totp')
 								expect(body).toEqual({ code: context.totpCode, trustDevice: false });

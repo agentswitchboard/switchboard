@@ -10,10 +10,13 @@ import {
 import {
 	organizationPeopleListRequestSchema,
 	organizationPersonLookupRequestSchema,
+	workspaceMemberCandidateLookupRequestSchema,
 	type OrganizationPeopleListReply,
 	type OrganizationPeopleListRequest,
 	type OrganizationPersonLookupReply,
 	type OrganizationPersonLookupRequest,
+	type WorkspaceMemberCandidateLookupReply,
+	type WorkspaceMemberCandidateLookupRequest,
 } from '#sign-in-core/contracts/organization-membership';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import { organizationPeoplePermission } from '#sign-in-core/contracts/sign-in-navigation';
@@ -43,8 +46,19 @@ type CheckedReply = {
 	readonly status: 200 | 401 | 403 | 503;
 	readonly body: OrganizationPeopleListReply | OrganizationPersonLookupReply;
 };
+type CandidateReply = {
+	readonly status: 200 | 401 | 403 | 503;
+	readonly body: WorkspaceMemberCandidateLookupReply;
+};
+/**
+ * What the caller must hold in the request organization beyond a live session. The Owner People
+ * reads need that organization to be the current choice and `organization:view` in it. The workspace
+ * Add member lookup needs only an active membership of it, whatever the current choice, so a
+ * Workspace Manager who is no Org Owner, or who belongs to several organizations, can add people.
+ */
+type CallerRequirement = 'organization-view' | 'active-member';
 
-/** Four cookie-bound reads; no endpoint writes or treats the active choice as permission. */
+/** Five cookie-bound reads; no endpoint writes or treats the active choice as permission. */
 export function createOrganizationMembershipReadPlugin(props: {
 	readonly store: {
 		readonly persons: Pick<SignInStore['persons'], 'readPersonSession'>;
@@ -54,6 +68,7 @@ export function createOrganizationMembershipReadPlugin(props: {
 			| 'readMemberRole'
 			| 'readPersonMembershipFacts'
 			| 'listOrganizationPeople'
+			| 'readActiveOrganizationMemberByEmail'
 		>;
 	};
 	readonly platform: Pick<SignInPlatform, 'clock' | 'crypto'>;
@@ -61,6 +76,7 @@ export function createOrganizationMembershipReadPlugin(props: {
 	async function checkReadPermission(
 		context: GenericEndpointContext,
 		organizationId: OrganizationId,
+		requirement: CallerRequirement = 'organization-view',
 	): Promise<ReadPermission> {
 		if (context.headers?.has('authorization')) return { kind: 'refused', status: 401 };
 		const acquired = readStoredOrganizationSession(context.context.session);
@@ -73,11 +89,19 @@ export function createOrganizationMembershipReadPlugin(props: {
 			);
 			if (live.kind === 'store-unavailable') return { kind: 'unavailable' };
 			if (live.value === null) return { kind: 'refused', status: 401 };
+			const personId = personIdSchema.parse(live.value.user.id);
+			// Membership of the request organization is the whole check: a person in several
+			// organizations may look up members of any of them, whichever is their current choice.
+			if (requirement === 'active-member') {
+				const role = await props.store.organizations.readMemberRole({ personId, organizationId });
+				if (role.kind === 'store-unavailable') return { kind: 'unavailable' };
+				return role.value === null ? { kind: 'refused', status: 403 } : { kind: 'allowed' };
+			}
 			if (live.value.session.activeOrganizationId !== organizationId)
 				return { kind: 'refused', status: 403 };
 			const permission = await checkOrganizationPermission({
 				context,
-				personId: personIdSchema.parse(live.value.user.id),
+				personId,
 				organizationId,
 				permission: organizationPeoplePermission,
 				readMemberRole: props.store.organizations.readMemberRole,
@@ -136,6 +160,41 @@ export function createOrganizationMembershipReadPlugin(props: {
 		if (answered.state !== 'answered') throw new Error('Checked read has no releasable answer');
 		return { status: 200, body: answered.result };
 	}
+	/**
+	 * The caller's active membership is checked before and after the read, as the Owner People reads
+	 * do, so a membership lost meanwhile discards the answer. Nothing is derived from the row, so the
+	 * People reads' state machine has nothing to add here.
+	 */
+	async function lookupWorkspaceMemberCandidate(
+		context: GenericEndpointContext,
+		request: WorkspaceMemberCandidateLookupRequest,
+	): Promise<CandidateReply> {
+		function refused(check: Exclude<ReadPermission, { readonly kind: 'allowed' }>): CandidateReply {
+			return check.kind === 'unavailable'
+				? { status: 503, body: { kind: 'unavailable' } }
+				: { status: check.status, body: { kind: 'refused' } };
+		}
+		const first = await checkReadPermission(context, request.organizationId, 'active-member');
+		if (first.kind !== 'allowed') return refused(first);
+		let found: Awaited<
+			ReturnType<typeof props.store.organizations.readActiveOrganizationMemberByEmail>
+		>;
+		try {
+			found = await props.store.organizations.readActiveOrganizationMemberByEmail(request);
+		} catch {
+			return refused({ kind: 'unavailable' });
+		}
+		if (found.kind === 'store-unavailable') return refused({ kind: 'unavailable' });
+		const second = await checkReadPermission(context, request.organizationId, 'active-member');
+		if (second.kind !== 'allowed') return refused(second);
+		return {
+			status: 200,
+			body:
+				found.value === null
+					? { kind: 'not-found' }
+					: { kind: 'candidate', candidate: found.value },
+		};
+	}
 	return {
 		id: 'organization-membership-reads',
 		endpoints: {
@@ -168,6 +227,21 @@ export function createOrganizationMembershipReadPlugin(props: {
 						return context.json({ error: 'invalid-request' });
 					}
 					const result = await checkedRead(context, { kind: 'lookup', value: request.data });
+					context.setStatus(result.status);
+					return context.json(result.body);
+				},
+			),
+			readWorkspaceMemberCandidate: createAuthEndpoint(
+				'/organization/workspace-member-candidate',
+				{ method: 'POST', body: z.unknown() },
+				async (context) => {
+					organizationReadResponseHeaders(context);
+					const request = workspaceMemberCandidateLookupRequestSchema.safeParse(context.body);
+					if (!request.success) {
+						context.setStatus(400);
+						return context.json({ error: 'invalid-request' });
+					}
+					const result = await lookupWorkspaceMemberCandidate(context, request.data);
 					context.setStatus(result.status);
 					return context.json(result.body);
 				},
