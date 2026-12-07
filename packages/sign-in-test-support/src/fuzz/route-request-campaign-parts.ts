@@ -98,12 +98,8 @@ export function registerRouteRequestCampaignPart(
 	afterAll(async () => lanes.close());
 
 	/**
-	 * One group (a route as a caller): the coverage pass visits every variant family of the route once,
-	 * each as its own Hegel run whose variant is fixed by the step it is closed over (so a replay or a
-	 * shrink candidate is always the same variant family, a function of the draw alone), then any extra
-	 * cases (a deep `SIGN_IN_FUZZ_CASES`) draw their variant family from the same list. The plan comes
-	 * from the real fixture context of the group's first case, and every later case must see the same
-	 * field inventory.
+	 * One group per route and caller. The default pass keeps the real wire witnesses, and every
+	 * selected case retains its original schedule index and replay identity.
 	 */
 	const receipt: ReplayReceipt = { executedCases: 0 };
 	afterAll(() => {

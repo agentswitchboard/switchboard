@@ -19,6 +19,7 @@ import {
 	inviteLocalPerson,
 	acceptLocalInvitations,
 } from '#sign-in-test-support/test-fixtures/local-owner-organization';
+import { observeNativePasskeyBrowser } from '#sign-in-test-support/test-fixtures/native-passkey-browser-scenario';
 import {
 	registerBrowserPasskey,
 	passkeyPost,
@@ -27,12 +28,20 @@ import {
 	signInConfirmedPeopleBrowser,
 	peoplePost,
 } from '#sign-in-test-support/test-fixtures/people-browser-login';
+import { runProofBrowserScenario } from '#sign-in-test-support/test-fixtures/playwright-browser';
 import { createSoftwarePasskeyAuthenticator } from '#sign-in-test-support/test-fixtures/software-passkey-authenticator';
 import { turnstileTestSiteKey } from '#sign-in-test-support/test-fixtures/turnstile-test-keys';
 
 useControlledSignInClock();
 type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
 const email = 'owner@example.invalid';
+
+it('people: Chromium passkey prompt refusal leaves sign-in retryable', async (): Promise<void> => {
+	const host = process.env.SIGN_IN_TEST_HOST === 'node' ? 'node' : 'cloudflare';
+	await runProofBrowserScenario((signal) =>
+		observeNativePasskeyBrowser(host, 'prompt-refusal', signal),
+	);
+}, 120_000);
 const challengeSchema = z.object({ challenge: z.string().min(1), rpId: z.string() });
 function token(harness: Harness): string {
 	return harness.turnstile.issueToken({

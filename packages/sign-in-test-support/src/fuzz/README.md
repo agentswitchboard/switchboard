@@ -1,7 +1,14 @@
 # Sign-in Hegel campaigns
 
 These permanent tests run in the existing unit and host lanes. Request campaigns
-run one case per variant family of each method/path and caller (the coverage pass). A variant family is structural: how the request is encoded, which field is changed, and how (the valid request, each of near-valid, boundary and wrong-type for each named field, each transport fault); `request-budget.unit.test.ts` proves the pass is exactly that set and that random draws reach nothing outside it. Each variant family is its own Hegel run, closed over its variant, so a replay or shrink candidate is always the same variant family. `SIGN_IN_FUZZ_CASES` replaces the count: more cases add random draws after the pass, fewer is a reduced diagnostic run that prints an `F1-reduced-run` record. Organization campaigns use
+run each method/path as each caller. The default HTTP pass coalesces the fieldless
+`boundary` case with the byte-identical `near-valid` witness in the same encoding.
+`request-budget.unit.test.ts` checks those pairs and covers the full inventory of
+valid, per-field and transport variants. Each host case retains its full-inventory
+index and runs its own Hegel case. An explicit `SIGN_IN_FUZZ_CASES` uses the full
+schedule as its reference: more cases add random draws, fewer emit an
+`F1-reduced-run` record. `SIGN_IN_FUZZ_REPLAY` can still select either label.
+Organization campaigns use
 100 cases, each with 50 state-machine steps, on both storage engines. Hegel's
 database is disabled and the default seed is `20261117`.
 

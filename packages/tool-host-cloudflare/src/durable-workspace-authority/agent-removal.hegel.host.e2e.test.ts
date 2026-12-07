@@ -13,7 +13,10 @@ import { z } from 'zod';
 
 import { startWorkerdSocketGuard } from '#worker-host/test-fixtures/workerd-socket-guard';
 
-import { runAgentRemovalModel } from '../../../tool-host-core/src/workspace-authority/test-fixtures/agent-removal-hegel-model';
+import {
+	requiredAgentRemovalOutcomes,
+	runAgentRemovalModel,
+} from '../../../tool-host-core/src/workspace-authority/test-fixtures/agent-removal-hegel-model';
 
 let worker: Unstable_DevWorker | undefined;
 let guard: ReturnType<typeof startWorkerdSocketGuard> | undefined;
@@ -99,6 +102,7 @@ function durableAuthority(workspaceId: string): AgentManagementAuthority {
 
 it('M4 keeps admission, unlink/disable, idempotency and conflicts through real Durable Object transactions', async () => {
 	let scenarioNumber = 0;
+	const reached = new Set<(typeof requiredAgentRemovalOutcomes)[number]>();
 	await hegel.testAsync(
 		async (tc) => {
 			// Unique synthetic UUIDv7 namespace for every execution, including shrink replays.
@@ -106,7 +110,12 @@ it('M4 keeps admission, unlink/disable, idempotency and conflicts through real D
 			scenarioNumber += 1;
 			const workspaceId = `019a9310-0000-7000-9000-${scenarioNumber.toString(16).padStart(12, '0')}`;
 			tc.note(`isolated workspace ${workspaceId}`);
-			await runAgentRemovalModel(tc, durableAuthority(workspaceId));
+			await runAgentRemovalModel(tc, durableAuthority(workspaceId), {
+				invariantCheckMode: 'touched-agent-and-final-all',
+				markReached: (outcome): void => {
+					reached.add(outcome);
+				},
+			});
 		},
 		{
 			testCases: 25,
@@ -117,4 +126,8 @@ it('M4 keeps admission, unlink/disable, idempotency and conflicts through real D
 			suppressHealthCheck: [hegel.HealthCheck.TooSlow],
 		},
 	);
+	expect(
+		requiredAgentRemovalOutcomes.filter((outcome) => !reached.has(outcome)),
+		'Durable Object removal outcomes with no completed observation',
+	).toEqual([]);
 });

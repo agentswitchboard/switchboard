@@ -13,6 +13,7 @@ import {
 	scriptedTestCase,
 	type FailureReplay,
 } from '#sign-in-test-support/fuzz/fuzz-settings';
+import { defaultRequestWitnessIndexes } from '#sign-in-test-support/fuzz/request-campaign-witnesses';
 import {
 	createRequestCaseFixture,
 	type RequestCaller,
@@ -45,12 +46,9 @@ import {
 } from '#sign-in-test-support/fuzz/route-classification';
 
 /**
- * One group (a route as a caller) of the request campaign: the coverage pass visits every variant
- * family of the route once, each as its own Hegel run whose variant is fixed by the step it is
- * closed over (so a replay or a shrink candidate is always the same variant family, a function of
- * the draw alone), then any extra cases (a deep `SIGN_IN_FUZZ_CASES`) draw their variant family from
- * the same list. The plan comes from the real fixture context of the group's first case, and every
- * later case must see the same field inventory.
+ * One group (a route as a caller). The default host pass sends the wire witnesses at their full
+ * inventory indexes. An explicit `SIGN_IN_FUZZ_CASES` uses the full schedule and any extra random
+ * draws. Every live case checks the full field inventory against the unit-proven inventory.
  *
  * With `replay` (printed evidence of one failed case), the group runs only that case, answering its
  * draws from the print, against the same property.
@@ -311,10 +309,18 @@ export async function runRequestGroup(props: {
 		await runCases({ stepIndex, cases: 1, seedOffset: stepIndex });
 		return { executedCases: caseNumber };
 	}
+	if (fuzzCasesOverride === undefined) {
+		const witnessIndexes = defaultRequestWitnessIndexes(
+			family.variantSteps(syntheticRequestFamilyContext),
+		);
+		for (const stepIndex of witnessIndexes)
+			await runCases({ stepIndex, cases: 1, seedOffset: stepIndex });
+		return { executedCases: caseNumber };
+	}
 	// The first case also reads the plan from the real context; it is the first variant family.
 	await runCases({ stepIndex: 0, cases: 1, seedOffset: 0 });
 	const planLength = planKeys?.length ?? 1;
-	const budget = fuzzCasesOverride ?? planLength;
+	const budget = fuzzCasesOverride;
 	if (budget < planLength)
 		process.stdout.write(
 			JSON.stringify({

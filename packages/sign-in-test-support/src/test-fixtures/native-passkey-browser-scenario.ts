@@ -25,6 +25,7 @@ import {
 import type { NativeBrowserStep } from '#sign-in-test-support/test-fixtures/native-browser-scenario';
 import { loginThroughNativeOwnerCli } from '#sign-in-test-support/test-fixtures/native-cli-proof';
 import { observeNativePasskeyNoUserVerification } from '#sign-in-test-support/test-fixtures/native-passkey-no-user-verification';
+import { observeNativePasskeyPromptRefusal } from '#sign-in-test-support/test-fixtures/native-passkey-prompt-refusal';
 import {
 	createNativePasskeyRegistrationObservation,
 	registerNativePasskey,
@@ -43,6 +44,7 @@ const email = 'owner@example.invalid';
 type PasskeyBrowserRun =
 	| 'journey'
 	| 'no-user-verification'
+	| 'prompt-refusal'
 	| 'cli-login'
 	| 'script-failure'
 	| 'turnstile-off';
@@ -247,7 +249,8 @@ export async function observeNativePasskeyBrowser(
 			},
 		);
 		const authenticatorId = await observeAwait('setup: virtual authenticator', () =>
-			page.addVirtualAuthenticator(),
+			// Chromium requires UV for discoverable credentials on external authenticators.
+			page.addVirtualAuthenticator(kind === 'prompt-refusal' ? 'usb' : 'internal'),
 		);
 		let challengeCount = 0;
 		protocol.on('Network.requestWillBeSent', (value): void => {
@@ -569,6 +572,14 @@ export async function observeNativePasskeyBrowser(
 						observeAwait,
 					}),
 				);
+				break;
+			}
+			case 'prompt-refusal': {
+				await signInPage(target.issuer + '/sign-in');
+				await observeAwait('passkey prompt refusal and retry', () =>
+					observeNativePasskeyPromptRefusal({ page, authenticatorId, email, challengeAccepted }),
+				);
+				await passed(activeStep, { verificationPostsBeforeRetry: 0, retryStatus: 200 });
 				break;
 			}
 			case 'cli-login': {

@@ -185,12 +185,12 @@ export class PlaywrightBrowserPage {
 		return this.closing;
 	}
 
-	async addVirtualAuthenticator(): Promise<string> {
+	async addVirtualAuthenticator(transport: 'internal' | 'usb' = 'internal'): Promise<string> {
 		await this.protocol.send('WebAuthn.enable');
 		const { authenticatorId } = await this.protocol.send('WebAuthn.addVirtualAuthenticator', {
 			options: {
 				protocol: 'ctap2',
-				transport: 'internal',
+				transport,
 				hasResidentKey: true,
 				hasUserVerification: true,
 				isUserVerified: true,

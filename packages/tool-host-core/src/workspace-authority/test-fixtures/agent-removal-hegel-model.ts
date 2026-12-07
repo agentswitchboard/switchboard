@@ -19,9 +19,31 @@ interface AgentModel {
 	persona: string | null;
 	removal: AgentRemoval | null;
 }
+export const requiredAgentRemovalOutcomes = [
+	'admitted',
+	'admission-refused',
+	'unlink-pending',
+	'disable-pending',
+	'begin-idempotent',
+	'begin-refused',
+	'unlink-completed-and-readmitted',
+	'disable-completed',
+	'completion-refused',
+] as const;
+type RemovalOutcome = (typeof requiredAgentRemovalOutcomes)[number];
+type InvariantCheckMode = 'every-agent-every-step' | 'touched-agent-and-final-all';
+
+interface AgentRemovalModelOptions {
+	readonly invariantCheckMode?: InvariantCheckMode;
+	readonly markReached?: (outcome: RemovalOutcome) => void;
+}
+
 interface RemovalScenario {
 	readonly authority: AgentManagementAuthority;
 	readonly agents: readonly AgentModel[];
+	readonly invariantCheckMode: InvariantCheckMode;
+	readonly markReached: AgentRemovalModelOptions['markReached'];
+	lastTouchedClientId: string | null;
 }
 type BeginIntent = Parameters<AgentManagementAuthority['beginAgentRemoval']>[2];
 type RemovalRefusalReason =
@@ -101,7 +123,9 @@ function decideBegin(agent: AgentModel, requestId: string, intent: BeginIntent):
 }
 
 function drawAgent(tc: hegel.TestCase, scenario: RemovalScenario): AgentModel {
-	return tc.draw(generators.sampledFrom(scenario.agents));
+	const agent = tc.draw(generators.sampledFrom(scenario.agents));
+	scenario.lastTouchedClientId = agent.clientId;
+	return agent;
 }
 
 async function admitAgent(
@@ -112,10 +136,13 @@ async function admitAgent(
 	const persona = tc.draw(generators.sampledFrom(['reader', 'operator', 'é-reader']));
 	tc.note(`admit ${agent.clientId} persona=${persona} removal=${JSON.stringify(agent.removal)}`);
 	const action = scenario.authority.setMembership(agent.clientId, persona);
-	if (!canAdmit(agent)) await expectConflict(action, 'Agent removal prevents admission');
-	else {
+	if (!canAdmit(agent)) {
+		await expectConflict(action, 'Agent removal prevents admission');
+		scenario.markReached?.('admission-refused');
+	} else {
 		await action;
 		agent.persona = persona;
+		scenario.markReached?.('admitted');
 	}
 }
 
@@ -135,9 +162,17 @@ async function beginRemoval(props: {
 	switch (expected.kind) {
 		case 'refused':
 			await expectConflict(action, expected.reason);
+			scenario.markReached?.('begin-refused');
 			return;
 		case 'accepted':
 			expect(await action).toEqual(expected.removal);
+			scenario.markReached?.(
+				expected.removal === agent.removal
+					? 'begin-idempotent'
+					: intent.operation === 'unlink'
+						? 'unlink-pending'
+						: 'disable-pending',
+			);
 			agent.persona = null;
 			agent.removal = expected.removal;
 			return;
@@ -209,14 +244,19 @@ const removalMachine: hegel.stateful.StateMachine<RemovalScenario> = {
 			const { requestId, operation } = agent.removal;
 			tc.note(`complete ${agent.clientId} ${requestId} ${operation} persona=${agent.persona}`);
 			const action = scenario.authority.completeAgentRemoval(agent.clientId, requestId, operation);
-			if (agent.persona !== null) await expectConflict(action, 'Membership still active');
-			else {
+			if (agent.persona !== null) {
+				await expectConflict(action, 'Membership still active');
+				scenario.markReached?.('completion-refused');
+			} else {
 				await action;
 				agent.removal = { kind: 'complete', requestId, operation };
 				expect(await scenario.authority.readMembership(agent.clientId)).toBeNull();
 				expect(await scenario.authority.readAgentRemoval(agent.clientId)).toEqual(agent.removal);
 				// A successful unlink must permit a fresh authorized admission, in the same sequence.
-				if (operation === 'unlink') await admitAgent(tc, scenario, agent);
+				if (operation === 'unlink') {
+					await admitAgent(tc, scenario, agent);
+					scenario.markReached?.('unlink-completed-and-readmitted');
+				} else scenario.markReached?.('disable-completed');
 			}
 		},
 		completeConflictingRemoval: async (tc, scenario) => {
@@ -229,57 +269,84 @@ const removalMachine: hegel.stateful.StateMachine<RemovalScenario> = {
 				scenario.authority.completeAgentRemoval(agent.clientId, agent.removal.requestId, operation),
 				'Membership operation conflicts',
 			);
+			scenario.markReached?.('completion-refused');
 		},
 	},
 	invariants: {
 		membershipAndRemovalMatchIndependentModel: {
 			alwaysCheck: true,
-			check: async (_tc, scenario) => {
-				await Promise.all(
-					scenario.agents.map(async (agent): Promise<void> => {
-						expect(await scenario.authority.readMembership(agent.clientId)).toEqual(
-							agent.persona === null ? null : { persona: agent.persona },
-						);
-						expect(await scenario.authority.readAgentRemoval(agent.clientId)).toEqual(
-							agent.removal,
-						);
-					}),
-				);
-			},
+			check: async (_tc, scenario): Promise<void> =>
+				assertMembershipAndRemoval(scenario.authority, agentsToCheck(scenario)),
 		},
 		pendingRemovalAndDisableRefuseAdmissionWithExpectedReason: {
 			alwaysCheck: true,
-			check: async (tc, scenario) => {
-				await Promise.all(
-					scenario.agents.map(async (agent): Promise<void> => {
-						if (canAdmit(agent)) return;
-						tc.note(`forbidden admission probe ${agent.clientId} ${JSON.stringify(agent.removal)}`);
-						await expectConflict(
-							scenario.authority.setMembership(agent.clientId, 'forbidden-reader'),
-							'Agent removal prevents admission',
-						);
-						expect(await scenario.authority.readMembership(agent.clientId)).toBeNull();
-						expect(await scenario.authority.readAgentRemoval(agent.clientId)).toEqual(
-							agent.removal,
-						);
-					}),
-				);
-			},
+			check: async (tc, scenario): Promise<void> =>
+				assertRemovalRefusesAdmission(tc, scenario.authority, agentsToCheck(scenario)),
 		},
 	},
 };
 
+function agentsToCheck(scenario: RemovalScenario): readonly AgentModel[] {
+	if (
+		scenario.invariantCheckMode === 'every-agent-every-step' ||
+		scenario.lastTouchedClientId === null
+	)
+		return scenario.agents;
+	const touchedAgent = scenario.agents.find(
+		({ clientId }) => clientId === scenario.lastTouchedClientId,
+	);
+	if (touchedAgent === undefined) throw new Error('Touched agent is outside the removal scenario');
+	return [touchedAgent];
+}
+
+async function assertMembershipAndRemoval(
+	authority: AgentManagementAuthority,
+	agents: readonly AgentModel[],
+): Promise<void> {
+	await Promise.all(
+		agents.map(async (agent): Promise<void> => {
+			expect(await authority.readMembership(agent.clientId)).toEqual(
+				agent.persona === null ? null : { persona: agent.persona },
+			);
+			expect(await authority.readAgentRemoval(agent.clientId)).toEqual(agent.removal);
+		}),
+	);
+}
+
+async function assertRemovalRefusesAdmission(
+	tc: hegel.TestCase,
+	authority: AgentManagementAuthority,
+	agents: readonly AgentModel[],
+): Promise<void> {
+	await Promise.all(
+		agents.map(async (agent): Promise<void> => {
+			if (canAdmit(agent)) return;
+			tc.note(`forbidden admission probe ${agent.clientId} ${JSON.stringify(agent.removal)}`);
+			await expectConflict(
+				authority.setMembership(agent.clientId, 'forbidden-reader'),
+				'Agent removal prevents admission',
+			);
+			expect(await authority.readMembership(agent.clientId)).toBeNull();
+			expect(await authority.readAgentRemoval(agent.clientId)).toEqual(agent.removal);
+		}),
+	);
+}
+
 export async function runAgentRemovalModel(
 	tc: hegel.TestCase,
 	authority: AgentManagementAuthority,
+	options: AgentRemovalModelOptions = {},
 ): Promise<void> {
-	await hegel.stateful.runAsync(
-		tc,
-		removalMachine,
-		{
-			authority,
-			agents: clientIds.map((clientId): AgentModel => ({ clientId, persona: null, removal: null })),
-		},
-		{ stepCount: 50 },
-	);
+	const scenario: RemovalScenario = {
+		authority,
+		agents: clientIds.map((clientId): AgentModel => ({ clientId, persona: null, removal: null })),
+		invariantCheckMode: options.invariantCheckMode ?? 'every-agent-every-step',
+		markReached: options.markReached,
+		lastTouchedClientId: null,
+	};
+	await hegel.stateful.runAsync(tc, removalMachine, scenario, { stepCount: 50 });
+	if (scenario.invariantCheckMode === 'touched-agent-and-final-all') {
+		await assertMembershipAndRemoval(authority, scenario.agents);
+		await assertRemovalRefusesAdmission(tc, authority, scenario.agents);
+	}
 }
