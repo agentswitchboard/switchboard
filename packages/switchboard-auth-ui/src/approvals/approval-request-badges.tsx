@@ -8,28 +8,35 @@ import {
 	type OptionLifetime,
 } from './approval-schema';
 
+/** A record's provenance, or none at all when its source did not say (Central Release 1). */
 export interface ApprovalOriginBadgesProps {
-	readonly workspace: string;
-	readonly originKind: M2ApprovalProvenance['originKind'];
+	readonly workspace?: string | undefined;
+	readonly originKind?: M2ApprovalProvenance['originKind'] | undefined;
 	/** `null` only for a Switchboard bot acting without a machine (approvals/R45). */
-	readonly machineId: string | null;
+	readonly machineId?: string | null | undefined;
 }
 
-/** Workspace chip, explicit Switchboard bot badge when applicable, and machine chip when present. */
-export function ApprovalOriginBadges(props: ApprovalOriginBadgesProps): ReactElement {
+/**
+ * Workspace chip, explicit Switchboard bot badge when applicable, and machine chip when present.
+ * Renders nothing for a request without provenance rather than a placeholder origin.
+ */
+export function ApprovalOriginBadges(props: ApprovalOriginBadgesProps): ReactElement | null {
+	if (props.originKind === undefined) return null;
 	return (
 		<div className="flex flex-wrap items-center gap-1.5" data-sb-origin={props.originKind}>
-			<Badge variant="neutral" mono>
-				<LayersIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
-				<span>{props.workspace}</span>
-			</Badge>
+			{props.workspace !== undefined ? (
+				<Badge variant="neutral" mono>
+					<LayersIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
+					<span>{props.workspace}</span>
+				</Badge>
+			) : null}
 			{props.originKind === 'switchboard_bot' ? (
 				<Badge variant="composer">
 					<BotIcon className="size-3.5" aria-hidden="true" />
 					<span>Switchboard bot</span>
 				</Badge>
 			) : null}
-			{props.machineId !== null ? (
+			{props.machineId !== null && props.machineId !== undefined ? (
 				<Badge variant="neutral" mono data-sb-machine-id={props.machineId}>
 					<CpuIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
 					<span>{props.machineId}</span>

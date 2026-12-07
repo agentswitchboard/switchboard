@@ -30,6 +30,13 @@ export interface M2ApprovalsInboxViewProps {
 	readonly onFilterWorkspaceChange?: (workspace: string) => void;
 	readonly emptyTitle?: string;
 	readonly emptyDescription?: string;
+	/**
+	 * Offers Abort on unproven calls and questions (default `true`). Central's person decisions
+	 * have no abort, so its live inbox passes `false`.
+	 */
+	readonly allowAbort?: boolean;
+	/** Requests whose decision is in flight: their cards disable every action. */
+	readonly busyRequestIds?: ReadonlySet<string>;
 }
 
 const ALL_WORKSPACES_VALUE = 'all';
@@ -83,7 +90,8 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 		const seen = new Set<string>();
 		const ordered: string[] = [];
 		for (const record of props.requests) {
-			if (!seen.has(record.workspace)) {
+			// A request without provenance names no workspace and adds no filter.
+			if (record.workspace !== undefined && !seen.has(record.workspace)) {
 				seen.add(record.workspace);
 				ordered.push(record.workspace);
 			}
@@ -178,6 +186,8 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 	};
 
 	const hasActiveFilters = activeStatus !== 'all' || activeWorkspace !== ALL_WORKSPACES_VALUE;
+	const allowAbort = props.allowAbort !== false;
+	const isBusy = (requestId: string): boolean => props.busyRequestIds?.has(requestId) === true;
 
 	return (
 		<div
@@ -333,6 +343,7 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 									<ProviderApprovalCard
 										key={record.requestId}
 										request={record}
+										busy={isBusy(record.requestId)}
 										onSelectOption={handleProviderApproval}
 									/>
 								);
@@ -341,13 +352,18 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 									<ProviderQuestionCard
 										key={record.requestId}
 										request={record}
+										busy={isBusy(record.requestId)}
 										onSubmit={handleQuestionSubmit}
 										onDecline={(requestId): void => {
 											handleQuestionTerminate(requestId, 'decline');
 										}}
-										onAbort={(requestId): void => {
-											handleQuestionTerminate(requestId, 'abort');
-										}}
+										{...(allowAbort
+											? {
+													onAbort: (requestId: string): void => {
+														handleQuestionTerminate(requestId, 'abort');
+													},
+												}
+											: {})}
 									/>
 								);
 							case 'unprovenCall':
@@ -355,6 +371,8 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 									<UnprovenCallCard
 										key={record.requestId}
 										request={record}
+										allowAbort={allowAbort}
+										busy={isBusy(record.requestId)}
 										onDecide={handleUnprovenCall}
 									/>
 								);

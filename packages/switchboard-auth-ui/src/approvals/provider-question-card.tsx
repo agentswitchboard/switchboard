@@ -2,20 +2,28 @@ import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/b
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
-import { HelpCircleIcon, OctagonXIcon, SendIcon, XIcon } from 'lucide-react';
+import { CheckIcon, HelpCircleIcon, OctagonXIcon, SendIcon, XIcon } from 'lucide-react';
 import { useId, useState, type ReactElement } from 'react';
 
 import { ApprovalOriginBadges } from './approval-request-badges';
 import {
 	isTerminalApprovalStatus,
+	multiChoiceAnswerSeparator,
+	multiChoiceSelectionBounds,
+	readMultiChoiceAnswer,
 	type ApprovalRequestRecord,
 	type ApprovalRequestStatus,
 	type QuestionField,
 } from './approval-schema';
 
 type ProviderQuestionRecord = Extract<ApprovalRequestRecord, { readonly kind: 'providerQuestion' }>;
+type MultiChoiceField = Extract<QuestionField, { readonly kind: 'multiChoice' }>;
 
-/** Answers keyed by `fieldId`. Boolean fields answer `'true'` or `'false'`; choices their `optionId`. */
+/**
+ * Answers keyed by `fieldId`. Boolean fields answer `'true'` or `'false'`; single choices their
+ * `optionId`; multiple choices their selected `optionId`s joined by `,`; numbers their decimal
+ * spelling.
+ */
 export type ProviderQuestionAnswers = Readonly<Record<number, string>>;
 
 export interface ProviderQuestionCardProps {
@@ -23,6 +31,8 @@ export interface ProviderQuestionCardProps {
 	readonly onSubmit: (requestId: string, values: ProviderQuestionAnswers) => void;
 	readonly onDecline: (requestId: string) => void;
 	readonly onAbort?: (requestId: string) => void;
+	/** True while a decision for this request is in flight: every action is disabled. */
+	readonly busy?: boolean;
 }
 
 interface QuestionChoiceButton {
@@ -35,6 +45,16 @@ const BOOLEAN_CHOICES: readonly QuestionChoiceButton[] = [
 	{ value: 'true', label: 'Yes' },
 	{ value: 'false', label: 'No' },
 ];
+
+/** Central's `QuestionNumber` spelling: optional `-`, no leading zero, optional fraction, no `-0`. */
+const questionNumberSpelling = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/u;
+const maxQuestionNumberLength = 40;
+
+export function isQuestionNumberSpelling(value: string): boolean {
+	return (
+		value.length <= maxQuestionNumberLength && value !== '-0' && questionNumberSpelling.test(value)
+	);
+}
 
 function assertNever(value: never): never {
 	throw new Error(`Unhandled provider question variant: ${JSON.stringify(value)}`);
@@ -61,12 +81,13 @@ function formatQuestionStatusVariant(
 	}
 }
 
-function formatQuestionStatusLabel(status: ApprovalRequestStatus): string {
-	switch (status) {
+function formatQuestionStatusLabel(request: ProviderQuestionRecord): string {
+	switch (request.status) {
 		case 'waiting':
 			return 'Question';
 		case 'decided':
-			return 'Answered';
+			// Someone else decided and the reader is not told the answer.
+			return request.answerWithheld === true ? 'Decided' : 'Answered';
 		case 'denied':
 			return 'Denied';
 		case 'declined':
@@ -80,24 +101,41 @@ function formatQuestionStatusLabel(status: ApprovalRequestStatus): string {
 		case 'cancelled':
 			return 'Cancelled';
 		default:
-			return assertNever(status);
+			return assertNever(request.status);
 	}
 }
 
-function isQuestionFieldAnswered(field: QuestionField, answer: string | undefined): boolean {
+/** Whether a field's current answer is absent, usable, or present but not sendable. */
+export type QuestionFieldAnswerState = 'empty' | 'valid' | 'invalid';
+
+export function readQuestionFieldAnswerState(
+	field: QuestionField,
+	answer: string | undefined,
+): QuestionFieldAnswerState {
 	switch (field.kind) {
 		case 'text':
-			return (answer ?? '').trim().length > 0;
+			return (answer ?? '').trim().length > 0 ? 'valid' : 'empty';
+		case 'number': {
+			const spelling = (answer ?? '').trim();
+			if (spelling.length === 0) return 'empty';
+			return isQuestionNumberSpelling(spelling) ? 'valid' : 'invalid';
+		}
 		case 'boolean':
 		case 'singleChoice':
-			return answer !== undefined;
+			return answer === undefined ? 'empty' : 'valid';
+		case 'multiChoice': {
+			const selected = readMultiChoiceAnswer(answer);
+			if (selected.length === 0) return 'empty';
+			const bounds = multiChoiceSelectionBounds(field);
+			return selected.length >= bounds.min && selected.length <= bounds.max ? 'valid' : 'invalid';
+		}
 		default:
 			return assertNever(field);
 	}
 }
 
 function listChoiceButtons(
-	field: Exclude<QuestionField, { readonly kind: 'text' }>,
+	field: Extract<QuestionField, { readonly kind: 'boolean' | 'singleChoice' }>,
 ): readonly QuestionChoiceButton[] {
 	switch (field.kind) {
 		case 'boolean':
@@ -113,20 +151,223 @@ function listChoiceButtons(
 	}
 }
 
+function toggleMultiChoiceAnswer(answer: string | undefined, optionId: number): string {
+	const selected = readMultiChoiceAnswer(answer);
+	const next = selected.includes(optionId)
+		? selected.filter((selectedId) => selectedId !== optionId)
+		: [...selected, optionId];
+	return next.map(String).join(multiChoiceAnswerSeparator);
+}
+
+function formatMultiChoiceHint(field: MultiChoiceField): string {
+	const bounds = multiChoiceSelectionBounds(field);
+	if (bounds.min === bounds.max) return `Choose ${String(bounds.min)}`;
+	if (bounds.min === 0) return `Choose up to ${String(bounds.max)}`;
+	return `Choose ${String(bounds.min)} to ${String(bounds.max)}`;
+}
+
+function QuestionFieldHeading(props: {
+	readonly label: string;
+	readonly description: string | undefined;
+	readonly labelFor?: string;
+	readonly labelId?: string;
+	readonly hint?: string;
+}): ReactElement {
+	return (
+		<div className="flex flex-col gap-0.5">
+			<div className="flex items-baseline justify-between gap-2">
+				{props.labelFor !== undefined ? (
+					<label htmlFor={props.labelFor} className="text-xs font-medium text-muted-foreground">
+						{props.label}
+					</label>
+				) : (
+					<span id={props.labelId} className="text-xs font-medium text-muted-foreground">
+						{props.label}
+					</span>
+				)}
+				{props.hint !== undefined ? (
+					<span className="text-xs text-faint-foreground">{props.hint}</span>
+				) : null}
+			</div>
+			{props.description !== undefined ? (
+				<p className="text-xs text-faint-foreground">{props.description}</p>
+			) : null}
+		</div>
+	);
+}
+
+function QuestionChoiceRow(props: {
+	readonly label: string;
+	readonly selected: boolean;
+	readonly disabled: boolean;
+	readonly selectionMode: 'single' | 'multi';
+	readonly keyShortcut: string | undefined;
+	readonly onSelect: () => void;
+}): ReactElement {
+	return (
+		<button
+			type="button"
+			aria-pressed={props.selected}
+			aria-keyshortcuts={props.keyShortcut}
+			disabled={props.disabled}
+			onClick={props.onSelect}
+			className={[
+				'flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm transition-colors',
+				'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+				props.selected ? 'bg-primary/15 text-foreground' : 'text-foreground hover:bg-muted/60',
+				props.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+			].join(' ')}
+		>
+			<span
+				aria-hidden="true"
+				className={[
+					'flex size-4 shrink-0 items-center justify-center border transition-colors',
+					props.selectionMode === 'single' ? 'rounded-full' : 'rounded-sm',
+					props.selected
+						? 'border-primary bg-primary text-primary-foreground'
+						: 'border-border-strong bg-background/60',
+				].join(' ')}
+			>
+				{props.selected ? (
+					props.selectionMode === 'single' ? (
+						<span className="size-1.5 rounded-full bg-current" />
+					) : (
+						<CheckIcon className="size-3" strokeWidth={2.5} />
+					)
+				) : null}
+			</span>
+			<span className="min-w-0 flex-1 break-words font-medium">{props.label}</span>
+		</button>
+	);
+}
+
 export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactElement {
 	const { request } = props;
 	const fieldIdPrefix = useId();
 	const [answers, setAnswers] = useState<ProviderQuestionAnswers>({});
 	const isTerminal = isTerminalApprovalStatus(request.status);
-	const hasUnansweredRequiredField = request.offer.fields.some(
-		(field) => field.required && !isQuestionFieldAnswered(field, answers[field.fieldId]),
+	const isLocked = isTerminal || props.busy === true;
+	const answerStates = request.offer.fields.map((field) =>
+		readQuestionFieldAnswerState(field, answers[field.fieldId]),
+	);
+	const cannotSubmit = request.offer.fields.some(
+		(field, index) =>
+			answerStates[index] === 'invalid' || (field.required && answerStates[index] !== 'valid'),
 	);
 	const statusVariant = formatQuestionStatusVariant(request.status);
 
 	const setAnswer = (fieldId: number, value: string): void => {
-		if (isTerminal) return;
+		if (isLocked) return;
 		setAnswers((prev) => ({ ...prev, [fieldId]: value }));
 	};
+
+	function renderField(field: QuestionField): ReactElement {
+		const fieldElementId = `${fieldIdPrefix}-field-${String(field.fieldId)}`;
+		const answer = answers[field.fieldId];
+		switch (field.kind) {
+			case 'text':
+			case 'number': {
+				const invalid = readQuestionFieldAnswerState(field, answer) === 'invalid';
+				return (
+					<div key={field.fieldId} className="flex flex-col gap-1.5">
+						<QuestionFieldHeading
+							label={field.label}
+							description={field.description}
+							labelFor={fieldElementId}
+						/>
+						<Input
+							id={fieldElementId}
+							value={answer ?? ''}
+							required={field.required}
+							disabled={isLocked}
+							inputMode={field.kind === 'number' ? 'decimal' : undefined}
+							aria-invalid={invalid ? true : undefined}
+							placeholder={field.kind === 'number' ? 'Enter a number…' : 'Enter answer…'}
+							onChange={(event): void => {
+								setAnswer(field.fieldId, event.target.value);
+							}}
+						/>
+					</div>
+				);
+			}
+			case 'boolean':
+			case 'singleChoice': {
+				const labelElementId = `${fieldElementId}-label`;
+				return (
+					<div key={field.fieldId} className="flex flex-col gap-1.5">
+						<QuestionFieldHeading
+							label={field.label}
+							description={field.description}
+							labelId={labelElementId}
+						/>
+						<div
+							role="group"
+							aria-labelledby={labelElementId}
+							className="flex flex-col divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle bg-input"
+						>
+							{listChoiceButtons(field).map((choice) => {
+								const isSelected = answer === choice.value;
+								return (
+									<QuestionChoiceRow
+										key={choice.value}
+										label={choice.label}
+										selected={isSelected}
+										disabled={isLocked}
+										selectionMode="single"
+										keyShortcut={
+											choice.optionNumber === undefined ? undefined : String(choice.optionNumber)
+										}
+										onSelect={(): void => {
+											setAnswer(field.fieldId, choice.value);
+										}}
+									/>
+								);
+							})}
+						</div>
+					</div>
+				);
+			}
+			case 'multiChoice': {
+				const labelElementId = `${fieldElementId}-label`;
+				const selected = readMultiChoiceAnswer(answer);
+				const atMaximum = selected.length >= multiChoiceSelectionBounds(field).max;
+				return (
+					<div key={field.fieldId} className="flex flex-col gap-1.5">
+						<QuestionFieldHeading
+							label={field.label}
+							description={field.description}
+							labelId={labelElementId}
+							hint={formatMultiChoiceHint(field)}
+						/>
+						<div
+							role="group"
+							aria-labelledby={labelElementId}
+							className="flex flex-col divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle bg-input"
+						>
+							{field.options.map((option) => {
+								const isSelected = selected.includes(option.optionId);
+								return (
+									<QuestionChoiceRow
+										key={option.optionId}
+										label={option.label}
+										selected={isSelected}
+										disabled={isLocked || (!isSelected && atMaximum)}
+										selectionMode="multi"
+										keyShortcut={String(option.optionId)}
+										onSelect={(): void => {
+											setAnswer(field.fieldId, toggleMultiChoiceAnswer(answer, option.optionId));
+										}}
+									/>
+								);
+							})}
+						</div>
+					</div>
+				);
+			}
+			default:
+				return assertNever(field);
+		}
+	}
 
 	return (
 		<Card
@@ -141,7 +382,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 					<div className="flex flex-wrap items-center gap-1.5">
 						<Badge variant={statusVariant}>
 							<HelpCircleIcon className="size-3.5" aria-hidden="true" />
-							<span>{formatQuestionStatusLabel(request.status)}</span>
+							<span>{formatQuestionStatusLabel(request)}</span>
 						</Badge>
 						<ApprovalOriginBadges
 							workspace={request.workspace}
@@ -152,90 +393,31 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 					<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
 				</div>
 
-				<p className="text-sm font-medium text-foreground">{request.offer.prompt}</p>
+				<p className="text-base font-semibold tracking-tight text-foreground">
+					{request.offer.prompt}
+				</p>
 
-				<div className="flex flex-col gap-3">
-					{request.offer.fields.map((field) => {
-						const fieldElementId = `${fieldIdPrefix}-field-${String(field.fieldId)}`;
-						const answer = answers[field.fieldId];
-						if (field.kind === 'text') {
-							return (
-								<div key={field.fieldId} className="flex flex-col gap-1.5">
-									<div className="flex flex-col gap-0.5">
-										<label
-											htmlFor={fieldElementId}
-											className="text-xs font-medium text-muted-foreground"
-										>
-											{field.label}
-										</label>
-										{field.description !== undefined ? (
-											<p className="text-xs text-faint-foreground">{field.description}</p>
-										) : null}
-									</div>
-									<Input
-										id={fieldElementId}
-										value={answer ?? ''}
-										required={field.required}
-										disabled={isTerminal}
-										placeholder="Enter answer…"
-										onChange={(event): void => {
-											setAnswer(field.fieldId, event.target.value);
-										}}
-									/>
-								</div>
-							);
-						}
-						const labelElementId = `${fieldElementId}-label`;
-						return (
-							<div key={field.fieldId} className="flex flex-col gap-1.5">
-								<div className="flex flex-col gap-0.5">
-									<span id={labelElementId} className="text-xs font-medium text-muted-foreground">
-										{field.label}
-									</span>
-									{field.description !== undefined ? (
-										<p className="text-xs text-faint-foreground">{field.description}</p>
-									) : null}
-								</div>
-								<div role="group" aria-labelledby={labelElementId} className="flex flex-wrap gap-2">
-									{listChoiceButtons(field).map((choice) => {
-										const isSelected = answer === choice.value;
-										return (
-											<Button
-												key={choice.value}
-												type="button"
-												size="sm"
-												variant={isSelected ? 'positive' : 'secondary'}
-												aria-pressed={isSelected}
-												aria-keyshortcuts={
-													choice.optionNumber === undefined
-														? undefined
-														: String(choice.optionNumber)
-												}
-												disabled={isTerminal}
-												onClick={(): void => {
-													setAnswer(field.fieldId, choice.value);
-												}}
-											>
-												<span>{choice.label}</span>
-											</Button>
-										);
-									})}
-								</div>
-							</div>
-						);
-					})}
-				</div>
+				{request.offer.fields.length > 1 ? (
+					<div
+						data-sb-question-well="multi-field"
+						className="flex flex-col gap-3.5 rounded-lg border border-border-subtle bg-input/60 p-3.5"
+					>
+						{request.offer.fields.map(renderField)}
+					</div>
+				) : (
+					<div className="flex flex-col gap-3">{request.offer.fields.map(renderField)}</div>
+				)}
 
-				<div className="flex flex-wrap items-center justify-end gap-2">
+				<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
 					<div className="flex flex-wrap items-center gap-2">
 						{props.onAbort !== undefined ? (
 							<Button
 								type="button"
 								size="sm"
 								variant="ghost-destructive"
-								disabled={isTerminal}
+								disabled={isLocked}
 								onClick={(): void => {
-									if (isTerminal) return;
+									if (isLocked) return;
 									props.onAbort?.(request.requestId);
 								}}
 							>
@@ -246,10 +428,10 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 						<Button
 							type="button"
 							size="sm"
-							variant="destructive"
-							disabled={isTerminal}
+							variant="secondary"
+							disabled={isLocked}
 							onClick={(): void => {
-								if (isTerminal) return;
+								if (isLocked) return;
 								props.onDecline(request.requestId);
 							}}
 						>
@@ -259,9 +441,9 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 						<Button
 							type="button"
 							size="sm"
-							disabled={isTerminal || hasUnansweredRequiredField}
+							disabled={isLocked || cannotSubmit}
 							onClick={(): void => {
-								if (isTerminal) return;
+								if (isLocked || cannotSubmit) return;
 								props.onSubmit(request.requestId, answers);
 							}}
 						>

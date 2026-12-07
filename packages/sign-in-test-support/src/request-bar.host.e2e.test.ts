@@ -33,6 +33,7 @@ import {
 	proveDesktopRequestBarUx,
 	provePhoneSecurityUx,
 } from '#sign-in-test-support/test-fixtures/request-bar-ux-geometry-proofs';
+import { startStandInCentralApprovals } from '#sign-in-test-support/test-fixtures/stand-in-central-approvals';
 
 useControlledSignInClock();
 
@@ -83,10 +84,15 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 	await runProofBrowserScenario(async (signal) => {
 		const evidence = await mkdtemp(path.join(tmpdir(), '2026-12-request-bar-e2e-'));
 		const upstream = await startMockComposerUpstream();
+		const standInCentral = await startStandInCentralApprovals({
+			views: [],
+			endedAt: '2030-01-01T00:00:00Z',
+		});
 		const harness = await startLocalAuthHarness({
 			host: 'node',
 			turnstileSecret: 'published-test',
 			issuerHostname: 'localhost',
+			centralWebSocketOrigin: standInCentral.webSocketOrigin,
 			composerProxy: {
 				kind: 'http',
 				upstreamUrl: upstream.url,
@@ -524,6 +530,7 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 					},
 					async () => {
 						await harness.close();
+						await standInCentral.close();
 						await upstream.close();
 					},
 				);

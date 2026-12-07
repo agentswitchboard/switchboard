@@ -1,0 +1,310 @@
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import type { WireApprovalRequestView } from '@agent-collaboration/sign-in-core';
+import { expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
+import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
+import { withNativeBrowserCleanup } from '#sign-in-test-support/test-fixtures/native-browser-cleanup';
+import { installOrganizationBrowserCookie } from '#sign-in-test-support/test-fixtures/organization-browser-transport';
+import {
+	peoplePost,
+	signInConfirmedPeopleBrowser,
+} from '#sign-in-test-support/test-fixtures/people-browser-login';
+import {
+	launchProofBrowser,
+	runProofBrowserScenario,
+	type PlaywrightBrowserPage,
+} from '#sign-in-test-support/test-fixtures/playwright-browser';
+import { startStandInCentralApprovals } from '#sign-in-test-support/test-fixtures/stand-in-central-approvals';
+
+useControlledSignInClock();
+
+/*
+ * `/approvals` in real Chromium against the real local sign-in host: the page's CSP lets the island
+ * dial central's `/ws/web`, the island mints its token at sign-in's `/ws/web-token`, lists and reads
+ * the person's approvals, and one tap decides each. Central is a loopback stand-in that answers the
+ * three approval calls from fixed views (it does not check the token or apply central's rules);
+ * every frame the browser sent is kept and compared exactly.
+ */
+
+const approvalId = '019a3dce-2000-7000-8000-0000000000d1';
+const callId = '019a3dce-2000-7000-8000-0000000000d2';
+const questionId = '019a3dce-2000-7000-8000-0000000000d3';
+const approvalWindow = { raisedAt: '2026-11-23T12:00:00Z', deadline: '2099-01-01T00:00:00Z' };
+const endedAt = '2026-11-23T12:05:00.007Z';
+
+const waitingViews: readonly WireApprovalRequestView[] = [
+	{
+		kind: 'providerApproval',
+		requestId: approvalId,
+		offer: {
+			title: 'Run the database migration',
+			description: null,
+			subject: 'pnpm db:migrate',
+			options: [
+				{ id: 1, label: 'Allow once', effect: 'allow', lasts: { kind: 'thisRequest' } },
+				{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+			],
+		},
+		state: { kind: 'waiting', status: 'pending' },
+		window: approvalWindow,
+	},
+	{
+		kind: 'unprovenCall',
+		requestId: callId,
+		offer: {
+			operation: {
+				kind: 'startSession',
+				agentProgram: 'claude',
+				workingFolder: '/work/app',
+				mode: 'review',
+				workFolders: ['/work/app'],
+			},
+		},
+		state: { kind: 'waiting' },
+		window: approvalWindow,
+	},
+	{
+		kind: 'providerQuestion',
+		requestId: questionId,
+		offer: {
+			prompt: 'Deploy the release?',
+			fields: [
+				{
+					kind: 'boolean',
+					fieldId: 1,
+					label: 'Proceed',
+					description: null,
+					required: true,
+				},
+			],
+		},
+		state: { kind: 'waiting', status: 'pending' },
+		window: approvalWindow,
+	},
+];
+
+const connectSource = (csp: string | undefined): string | undefined =>
+	csp
+		?.split(';')
+		.map((directive) => directive.trim())
+		.find((directive) => directive.startsWith('connect-src '));
+
+async function attachCspAndErrorTrackers(proof: PlaywrightBrowserPage): Promise<{
+	readonly cspViolations: () => Promise<number>;
+	readonly pageErrors: readonly string[];
+	readonly consoleErrors: readonly string[];
+}> {
+	const pageErrors: string[] = [];
+	const consoleErrors: string[] = [];
+	proof.page.on('pageerror', (error) => {
+		pageErrors.push(error.message);
+	});
+	proof.page.on('console', (message) => {
+		if (message.type() === 'error') consoleErrors.push(message.text());
+	});
+	await proof.page.addInitScript(() => {
+		Reflect.set(window, '__sbCspViolations', 0);
+		document.addEventListener('securitypolicyviolation', () => {
+			const current: unknown = Reflect.get(window, '__sbCspViolations');
+			Reflect.set(window, '__sbCspViolations', (typeof current === 'number' ? current : 0) + 1);
+		});
+	});
+	return {
+		cspViolations: () => proof.evaluate('window.__sbCspViolations ?? 0', z.number()),
+		pageErrors,
+		consoleErrors,
+	};
+}
+
+it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, lists, reads and decides each request with one tap", async () => {
+	await runProofBrowserScenario(async (signal) => {
+		const evidence = await mkdtemp(path.join(tmpdir(), '2026-12-live-browser-approvals-e2e-'));
+		const central = await startStandInCentralApprovals({ views: waitingViews, endedAt });
+		const harness = await startLocalAuthHarness({
+			host: 'node',
+			turnstileSecret: 'published-test',
+			issuerHostname: 'localhost',
+			centralWebSocketOrigin: central.webSocketOrigin,
+		});
+		let proof: PlaywrightBrowserPage | undefined;
+
+		await withNativeBrowserCleanup(
+			async () => {
+				// Arrange: a confirmed owner with an active organization; the mint's guard is answered.
+				await signInConfirmedPeopleBrowser({ harness, email: 'owner@example.invalid' });
+				const organizationId = await ensureLocalOwnerOrganization(harness);
+				// The owner bootstrap the person-link mint fixtures run (fleet-cli-fixture).
+				const bootstrap = await harness.auth('/api/auth/owner/bootstrap', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: '{}',
+				});
+				expect(bootstrap.status).toBe(200);
+				expect((await peoplePost(harness, 'set-active', { organizationId })).status).toBe(200);
+				await harness.settleDeferredWork();
+				harness.centralProvisioning.replyWith('provisioned');
+
+				proof = await launchProofBrowser({
+					evidence,
+					origin: harness.issuer,
+					width: 1280,
+					colorScheme: 'dark',
+					scenarioSignal: signal,
+				});
+				await proof.page.setViewportSize({ width: 1280, height: 840 });
+				proof.page.setDefaultTimeout(10_000);
+				const trackers = await attachCspAndErrorTrackers(proof);
+				await installOrganizationBrowserCookie({
+					page: proof,
+					issuer: harness.issuer,
+					cookie: harness.cookie(),
+				});
+				const minted = proof.page.waitForResponse(
+					(response) =>
+						response.request().method() === 'POST' &&
+						new URL(response.url()).pathname ===
+							`/api/fleet/organizations/${organizationId}/ws/web-token`,
+				);
+
+				// Act 1: open /approvals and let the island load central's approvals.
+				const navigation = await proof.page.goto(`${harness.issuer}/approvals`);
+				const mint = await minted;
+				const cards = proof.page.locator('[data-sb-approval-card]');
+				await proof.page.locator(`[data-sb-approval-card="${questionId}"]`).waitFor();
+
+				// Assert 1: the CSP names central exactly, the mint answered central's /ws/web, and the
+				// browser dialled it with the page's Origin and the minted token.
+				expect(navigation?.status()).toBe(200);
+				expect(connectSource(navigation?.headers()['content-security-policy'])).toBe(
+					`connect-src 'self' ${central.webSocketOrigin}`,
+				);
+				expect(mint.status()).toBe(200);
+				expect(z.object({ url: z.string() }).parse(await mint.json()).url).toBe(
+					`${central.webSocketOrigin}/v1/organizations/${organizationId}/ws/web`,
+				);
+				expect(await cards.count()).toBe(3);
+				expect(central.passages).toHaveLength(1);
+				expect(central.passages[0]).toMatchObject({
+					path: `/v1/organizations/${organizationId}/ws/web`,
+					origins: [new URL(harness.issuer).origin],
+					subprotocols: ['switchboard.v1', 'bearer.<token>'],
+					bearerClaims: { token_profile: 'person-ws-web', organization_id: organizationId },
+				});
+				// The island lists waiting requests on their own first, then the history; every request
+				// here is waiting, so the history listing adds no reads.
+				const loadCalls = [
+					{ call: 'listPersonApprovals', target: organizationId, body: { filter: 'waiting' } },
+					{ call: 'listPersonApprovals', target: organizationId, body: { filter: 'all' } },
+					...[approvalId, callId, questionId].map((requestId) => ({
+						call: 'readPersonApproval',
+						target: organizationId,
+						body: { requestId },
+					})),
+				];
+				expect(central.calls.map(({ call, target, body }) => ({ call, target, body }))).toEqual(
+					loadCalls,
+				);
+				const inbox = proof.page.locator('[data-sb-view="m2-approvals-inbox"]');
+				expect(await inbox.textContent()).toContain('3 waiting');
+				const callCard = proof.page.locator(`[data-sb-approval-card="${callId}"]`);
+				expect(await callCard.getByRole('button', { name: 'Abort', exact: true }).count()).toBe(0);
+
+				// Act 2: one tap on each card.
+				await callCard.getByRole('button', { name: 'Allow', exact: true }).click();
+				await proof.page
+					.locator(`[data-sb-approval-card="${callId}"][data-sb-approval-status="decided"]`)
+					.waitFor();
+				await proof.page
+					.locator(`[data-sb-approval-card="${approvalId}"] button[aria-keyshortcuts="1"]`)
+					.click();
+				await proof.page
+					.locator(`[data-sb-approval-card="${approvalId}"][data-sb-approval-status="decided"]`)
+					.waitFor();
+				const questionCard = proof.page.locator(`[data-sb-approval-card="${questionId}"]`);
+				await questionCard.getByRole('button', { name: 'Yes', exact: true }).click();
+				await questionCard.getByRole('button', { name: 'Submit answer', exact: true }).click();
+				await proof.page
+					.locator(`[data-sb-approval-card="${questionId}"][data-sb-approval-status="decided"]`)
+					.waitFor();
+				await inbox.getByText('All clear', { exact: true }).waitFor();
+
+				// Assert 2: exactly one decision per card, in central's own wire shape, each its own
+				// operation, each followed by a read of that request; no second factor was asked.
+				const decisions = central.calls.filter((sent) => sent.call === 'decidePersonApproval');
+				const decisionBodies = z
+					.array(
+						z.strictObject({
+							requestId: z.string(),
+							operationId: z.uuidv7(),
+							answer: z.unknown(),
+						}),
+					)
+					.parse(decisions.map((sent) => sent.body));
+				expect(
+					decisionBodies.map(({ requestId, answer }) => ({ requestId, answer })),
+				).toStrictEqual([
+					{ requestId: callId, answer: { kind: 'unprovenCall', decision: 'allow' } },
+					{ requestId: approvalId, answer: { kind: 'approval', optionId: 1 } },
+					{
+						requestId: questionId,
+						answer: {
+							kind: 'question',
+							answer: {
+								kind: 'answered',
+								fields: [{ fieldId: 1, value: { kind: 'boolean', value: true } }],
+							},
+						},
+					},
+				]);
+				expect(new Set(decisionBodies.map(({ operationId }) => operationId)).size).toBe(3);
+				const afterLoad = central.calls
+					.slice(loadCalls.length)
+					.map(({ call, body }) => ({ call, body }));
+				expect(afterLoad.map(({ call }) => call)).toEqual([
+					'decidePersonApproval',
+					'readPersonApproval',
+					'decidePersonApproval',
+					'readPersonApproval',
+					'decidePersonApproval',
+					'readPersonApproval',
+				]);
+				for (const requestId of [callId, approvalId, questionId])
+					expect(central.view(requestId)?.state.kind).toBe('ended');
+				expect(central.passages).toHaveLength(1);
+				expect(central.violations).toEqual([]);
+				expect(await trackers.cspViolations()).toBe(0);
+				expect(trackers.pageErrors).toEqual([]);
+				expect(trackers.consoleErrors).toEqual([]);
+
+				// Assert 3: pages that dial nothing name only themselves.
+				const security = await proof.page.goto(`${harness.issuer}/me`);
+				expect(security?.status()).toBe(200);
+				expect(connectSource(security?.headers()['content-security-policy'])).toBe(
+					"connect-src 'self'",
+				);
+				const people = await proof.page.goto(`${harness.issuer}/people`);
+				expect(people?.status()).toBe(200);
+				expect(connectSource(people?.headers()['content-security-policy'])).toBe(
+					"connect-src 'self'",
+				);
+			},
+			async () => {
+				await withNativeBrowserCleanup(
+					async () => {
+						await proof?.close();
+					},
+					async () => {
+						await harness.close();
+						await central.close();
+					},
+				);
+			},
+		);
+	});
+});
