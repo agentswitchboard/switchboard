@@ -36,6 +36,7 @@ import {
 	type MachineRefreshStateModel,
 	type RetiredMachineRefreshToken,
 } from '#sign-in-test-support/fuzz/machine-refresh-state-model';
+import { createReachTracker, type ReachTracker } from '#sign-in-test-support/fuzz/reach-assertions';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import {
 	controlledSignInClock,
@@ -65,24 +66,25 @@ const unknownToken = 'fixture-only-unissued-refresh-token';
 type Harness = Awaited<ReturnType<typeof startLocalAuthHarness>>;
 type RefreshRow = typeof oauthRefreshToken.$inferSelect;
 
-const emptyCoverage = {
-	inWindowAfter30s: 0,
-	exact300sConverge: 0,
-	outOfWindowActiveReuse: 0,
-	spentSuccessorReuse: 0,
-	concurrentRace: 0,
-	preClassificationFault: 0,
-	commitFault: 0,
-	signingFault: 0,
-	centralUnavailable: 0,
-	activeRevocation: 0,
-	replayRevocation: 0,
-	skewPlus5Pass: 0,
-	skewPlus6Retry: 0,
-	skewMinus60Pass: 0,
-	skewMinus61Retry: 0,
-};
-type SequenceCoverage = typeof emptyCoverage;
+const requiredOutcomes = [
+	'inWindowAfter30s',
+	'exact300sConverge',
+	'outOfWindowActiveReuse',
+	'spentSuccessorReuse',
+	'concurrentRace',
+	'preClassificationFault',
+	'commitFault',
+	'signingFault',
+	'centralUnavailable',
+	'activeRevocation',
+	'replayRevocation',
+	'skewPlus5Pass',
+	'skewPlus6Retry',
+	'skewMinus60Pass',
+	'skewMinus61Retry',
+] as const;
+type RefreshOutcomeBucket = (typeof requiredOutcomes)[number];
+type SequenceCoverage = ReachTracker<RefreshOutcomeBucket>;
 
 const retryFaultCoverage = {
 	none: undefined,
@@ -91,7 +93,7 @@ const retryFaultCoverage = {
 	signing: 'signingFault',
 	unavailable: 'centralUnavailable',
 	revoked: undefined,
-} satisfies Record<MachineRefreshAttempt['faultKind']['kind'], keyof SequenceCoverage | undefined>;
+} satisfies Record<MachineRefreshAttempt['faultKind']['kind'], RefreshOutcomeBucket | undefined>;
 
 const activeSkewBoundaries = [
 	{ skewSec: 5, outcome: 'rotate', bucket: 'skewPlus5Pass' },
@@ -491,15 +493,15 @@ async function runRefresh(
 		await checkRefreshOutcome(state, token, outcome, response);
 		const coverage = state.coverage;
 		if (outcome.kind === 'revoked') {
-			coverage[outcome.wipeFamily ? 'replayRevocation' : 'activeRevocation'] += 1;
+			coverage.mark(outcome.wipeFamily ? 'replayRevocation' : 'activeRevocation');
 		}
 		const faultBucket = retryFaultCoverage[attempt.faultKind.kind];
-		if (outcome.kind === 'retry' && faultBucket !== undefined) coverage[faultBucket] += 1;
+		if (outcome.kind === 'retry' && faultBucket !== undefined) coverage.mark(faultBucket);
 		if (presentedActive && attempt.faultKind.kind === 'none') {
 			const boundary = activeSkewBoundaries.find(
 				(entry) => entry.skewSec === attempt.skewSec && entry.outcome === outcome.kind,
 			);
-			if (boundary !== undefined) coverage[boundary.bucket] += 1;
+			if (boundary !== undefined) coverage.mark(boundary.bucket);
 		}
 		return outcome;
 	} finally {
@@ -516,12 +518,12 @@ async function replayRetiredToken(
 	const hasActiveSuccessor = retired.successorToken === state.model.activeToken;
 	const outcome = await runRefresh(state, retired.token, attempt);
 	if (outcome.kind === 'converge') {
-		if (age > 30 && age < 300) state.coverage.inWindowAfter30s += 1;
-		if (age === 300) state.coverage.exact300sConverge += 1;
+		if (age > 30 && age < 300) state.coverage.mark('inWindowAfter30s');
+		if (age === 300) state.coverage.mark('exact300sConverge');
 	}
 	if (outcome.kind === 'reuse') {
-		if (age > 300 && hasActiveSuccessor) state.coverage.outOfWindowActiveReuse += 1;
-		if (age <= 300 && !hasActiveSuccessor) state.coverage.spentSuccessorReuse += 1;
+		if (age > 300 && hasActiveSuccessor) state.coverage.mark('outOfWindowActiveReuse');
+		if (age <= 300 && !hasActiveSuccessor) state.coverage.mark('spentSuccessorReuse');
 	}
 }
 
@@ -588,7 +590,7 @@ async function raceRefreshes(state: SequenceState): Promise<void> {
 		).toBe(true);
 		state.model = recordMachineRefreshRotation(state.model, predecessor, winner.refreshToken);
 		state.signingKeyId = winner.signingKeyId;
-		state.coverage.concurrentRace += 1;
+		state.coverage.mark('concurrentRace');
 	} finally {
 		refreshBarrier = undefined;
 		release.resolve();
@@ -754,29 +756,41 @@ async function exerciseRequiredCoverage(
 }
 
 it('preserves machine refresh resilience across generated lifecycles', async (): Promise<void> => {
-	const coverage = { ...emptyCoverage };
+	const defaultCases = 25;
+	const generatedCases = fuzzCasesOverride ?? defaultCases;
+	const generatedCoverage = createReachTracker(requiredOutcomes);
+	const pinnedCoverage = createReachTracker(requiredOutcomes);
 	await hegel.testAsync(
 		boundShrinking(async (testCase): Promise<void> => {
-			const state = await initializeSequence(coverage);
+			const state = await initializeSequence(generatedCoverage);
 			await hegel.stateful.runAsync(testCase, machine, state, { stepCount: 12 });
 		}),
-		fuzzSettings(25),
+		fuzzSettings(defaultCases),
 	);
-	if (fuzzCasesOverride === undefined || fuzzCasesOverride >= 25) {
-		// Hegel's swarm can omit a rule or a boundary draw. Pin the required paths in one
-		// additional case, using the same HTTP actions and oracles as the generated lifecycles.
-		await hegel.testAsync(
-			boundShrinking(async (_testCase, note): Promise<void> => {
-				await exerciseRequiredCoverage(coverage, note);
-			}),
-			fuzzSettingsExact(1),
-		);
-		const missing = Object.entries(coverage)
-			.filter(([, count]) => count < 1)
-			.map(([bucket]) => bucket);
-		expect(
-			missing,
-			'Required machine-refresh coverage buckets with no completed observation',
-		).toEqual([]);
-	}
+	// The pinned paths guarantee the full census even when a reduced run draws few lifecycles.
+	await hegel.testAsync(
+		boundShrinking(async (_testCase, note): Promise<void> => {
+			await exerciseRequiredCoverage(pinnedCoverage, note);
+		}),
+		fuzzSettingsExact(1),
+	);
+	const generated = generatedCoverage.counts();
+	const pinned = pinnedCoverage.counts();
+	const reach = JSON.stringify({
+		generatedCases,
+		generated: Object.fromEntries(generated),
+		pinned: Object.fromEntries(pinned),
+	});
+	const reachedByGeneration = [...generated.values()].filter((count) => count > 0).length;
+	const generatedFloor = Math.ceil((8 * Math.min(generatedCases, defaultCases)) / defaultCases);
+	expect(reachedByGeneration, `Generated machine-refresh reach: ${reach}`).toBeGreaterThanOrEqual(
+		generatedFloor,
+	);
+	expect(
+		requiredOutcomes.filter(
+			(outcome) => (generated.get(outcome) ?? 0) + (pinned.get(outcome) ?? 0) < 1,
+		),
+		`Combined machine-refresh reach: ${reach}`,
+	).toEqual([]);
+	process.stdout.write(`Machine-refresh reach: ${reach}\n`);
 });
