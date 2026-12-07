@@ -88,8 +88,8 @@ it.each<{
 		expect(cardStatus(allowDeclineId) ?? null).toBe(status);
 		if (label !== null) {
 			expect(card(allowDeclineId)?.textContent).toContain(label);
-			expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(true);
-			expect(cardButton(allowDeclineId, 'Decline')?.disabled).toBe(true);
+			expect(cardButton(allowDeclineId, 'Allow')).toBeUndefined();
+			expect(cardButton(allowDeclineId, 'Decline')).toBeUndefined();
 		}
 		expect(waitingCounts.at(-1)).toBe(0);
 		expect(central.decisions()).toHaveLength(1);
@@ -163,7 +163,7 @@ it('an older Refresh that lands after a decision cannot bring the request back t
 		readAllowDecline,
 	]);
 	expect(cardStatus(allowDeclineId)).toBe('decided');
-	expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(true);
+	expect(cardButton(allowDeclineId, 'Allow')).toBeUndefined();
 	expect(cardStatus(approvalId)).toBe('waiting');
 	expect(waitingCounts.at(-1)).toBe(1);
 });

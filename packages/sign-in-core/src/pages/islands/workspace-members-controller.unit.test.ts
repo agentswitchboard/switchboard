@@ -49,7 +49,10 @@ describe('useWorkspaceMembersController', () => {
 		await renderHost({ central, confirmSecondFactor: vi.fn(async () => true) });
 		await until(
 			'membership badges',
-			() => workspaceRow(researchWorkspaceId)?.textContent?.includes('Joined · Manager') === true,
+			() =>
+				workspaceRow(researchWorkspaceId)
+					?.querySelector('[data-workspace-role]')
+					?.textContent?.includes('Manager') === true,
 		);
 		// R8: a non-owner never sees a workspace they are not a member of.
 		expect(workspaceRow(releaseWorkspaceId)).toBeNull();
@@ -198,7 +201,10 @@ describe('useWorkspaceMembersController', () => {
 		await click('Join release');
 		await until(
 			'joined',
-			() => workspaceRow(releaseWorkspaceId)?.textContent?.includes('Joined · Manager') === true,
+			() =>
+				workspaceRow(releaseWorkspaceId)
+					?.querySelector('[data-workspace-role]')
+					?.textContent?.includes('Manager') === true,
 		);
 
 		const joins = central.sent.filter((request) => request.operation === 'joinWorkspaceAsOwner');

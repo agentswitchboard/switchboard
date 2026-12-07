@@ -1,7 +1,6 @@
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
-import { LogInIcon, UsersIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
 import {
@@ -19,61 +18,62 @@ export interface WorkspaceMembershipCellProps {
 	readonly onJoinWorkspaceAsOwner: ((workspaceId: string) => void) | undefined;
 }
 
-/**
- * Viewer membership for one `WorkspacesPanel` row: `Joined · <role>` with a `Members` action, or
- * `Not joined` / `Join requested` with the Org Owner's explicit `Join workspace` action (R6,
- * disabled when archived).
- */
+export function WorkspaceViewerRole(props: {
+	readonly status: WorkspaceMembershipStatus | undefined;
+}): ReactElement | null {
+	const { status } = props;
+	if (status === undefined) return null;
+	if (status.kind === 'joinPending') return <Badge variant="warning">Pending</Badge>;
+	if (status.kind === 'notJoined') return <span className="text-muted-foreground">—</span>;
+	if (status.role === 'workspace_member') return <Badge variant="neutral">Member</Badge>;
+	return <Badge variant="accent">{formatWorkspaceRoleShortLabel(status.role)}</Badge>;
+}
+
+/** Access action for one workspace row. Self-join is available to Org Owners (R6). */
 export function WorkspaceMembershipCell(props: WorkspaceMembershipCellProps): ReactElement | null {
 	const { status } = props;
 	if (status === undefined) return null;
 	if (status.kind === 'joined') {
 		const onOpenMembers = props.onOpenMembers;
+		if (onOpenMembers === undefined) return null;
 		return (
-			<div className="flex flex-wrap items-center gap-2">
-				<Badge variant="accent">Joined · {formatWorkspaceRoleShortLabel(status.role)}</Badge>
-				{onOpenMembers !== undefined ? (
-					<Button
-						type="button"
-						size="xs"
-						variant="secondary"
-						aria-label={`Members of ${props.workspaceName}`}
-						onClick={(): void => {
-							onOpenMembers(props.workspaceId);
-						}}
-					>
-						<UsersIcon className="size-3.5" aria-hidden="true" />
-						<span>Members</span>
-					</Button>
-				) : null}
-			</div>
+			<Button
+				type="button"
+				size="xs"
+				variant="outline"
+				aria-label={`Members of ${props.workspaceName}`}
+				onClick={(): void => {
+					onOpenMembers(props.workspaceId);
+				}}
+			>
+				Members
+			</Button>
 		);
 	}
 	const onJoinWorkspaceAsOwner = status.canJoinAsOwner ? props.onJoinWorkspaceAsOwner : undefined;
+	if (status.kind === 'joinPending' && onJoinWorkspaceAsOwner === undefined) {
+		return (
+			<Button type="button" size="xs" variant="outline" disabled>
+				Requested
+			</Button>
+		);
+	}
+	if (onJoinWorkspaceAsOwner === undefined) return null;
 	return (
-		<div className="flex flex-col gap-1">
-			<div className="flex flex-wrap items-center gap-2">
-				{status.kind === 'joinPending' ? (
-					<Badge variant="warning">Join requested</Badge>
-				) : (
-					<Badge variant="neutral">Not joined</Badge>
-				)}
-				{onJoinWorkspaceAsOwner !== undefined ? (
-					<Button
-						type="button"
-						size="xs"
-						aria-label={`Join ${props.workspaceName}`}
-						disabled={status.archived || props.joining}
-						onClick={(): void => {
-							onJoinWorkspaceAsOwner(props.workspaceId);
-						}}
-					>
-						{props.joining ? <Spinner /> : <LogInIcon className="size-3.5" aria-hidden="true" />}
-						<span>Join workspace</span>
-					</Button>
-				) : null}
-			</div>
-			{onJoinWorkspaceAsOwner !== undefined && status.archived ? (
+		<div className="flex flex-col items-end gap-1">
+			<Button
+				type="button"
+				size="xs"
+				aria-label={`Join ${props.workspaceName}`}
+				disabled={status.archived || props.joining}
+				onClick={(): void => {
+					onJoinWorkspaceAsOwner(props.workspaceId);
+				}}
+			>
+				{props.joining ? <Spinner /> : null}
+				<span>Join</span>
+			</Button>
+			{status.archived ? (
 				<span className="text-xs text-faint-foreground">Archived workspaces can't be joined.</span>
 			) : null}
 		</div>

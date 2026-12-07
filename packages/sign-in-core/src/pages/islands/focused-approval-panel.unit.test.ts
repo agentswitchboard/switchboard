@@ -223,7 +223,13 @@ describe('FocusedApprovalPanel: a decision outranks an older Refresh read', () =
 
 		const card = document.querySelector('[data-sb-approval-card]');
 		expect(card?.getAttribute('data-sb-approval-status')).toBe('approved');
-		expect(card?.querySelector('button:not([disabled])')).toBeNull();
+		const decisionButtons = Array.from(card?.querySelectorAll('button') ?? []).filter((button) =>
+			/^(?:Approve(?: join)?|Decline)$/u.test(button.textContent?.trim() ?? ''),
+		);
+		expect(decisionButtons).toHaveLength(0);
+		const details = card?.querySelector('button[aria-expanded]');
+		expect(details?.textContent).toContain('Details');
+		expect(details?.getAttribute('aria-expanded')).toBe('false');
 	});
 });
 

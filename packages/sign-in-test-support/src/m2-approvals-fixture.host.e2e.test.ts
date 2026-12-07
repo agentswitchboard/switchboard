@@ -9,7 +9,7 @@ import {
 	type M2DecideCallRequest,
 } from '@agent-collaboration/switchboard-auth-ui';
 import { build as esbuild } from 'esbuild';
-import { chromium } from 'playwright';
+import { chromium, type Locator } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
@@ -214,6 +214,23 @@ const VIEWPORTS = [
 	{ name: 'phone', width: 390, height: 844, isMobile: true },
 ] as const;
 
+async function expandTerminalDetails(
+	card: Locator,
+	status: 'expired' | 'decided',
+): Promise<Locator> {
+	await card.waitFor({ state: 'visible' });
+	expect(await card.getAttribute('data-sb-approval-status')).toBe(status);
+	const toggle = card.locator('button[aria-expanded]');
+	expect(await toggle.innerText()).toContain('Details');
+	expect(await toggle.isEnabled()).toBe(true);
+	expect(await toggle.getAttribute('aria-expanded')).toBe('false');
+	await toggle.click();
+	expect(await toggle.getAttribute('aria-expanded')).toBe('true');
+	await card.getByText('Decision receipt', { exact: false }).waitFor({ state: 'visible' });
+	expect(await card.locator('button:not([aria-expanded]):enabled, input:enabled').count()).toBe(0);
+	return toggle;
+}
+
 describe('V12 Lane C M2 Approvals Playwright fixture harness', () => {
 	let fixtureServer: FixtureServerHandle | undefined;
 
@@ -321,17 +338,21 @@ describe('V12 Lane C M2 Approvals Playwright fixture harness', () => {
 				expect(await questionCard.innerText()).not.toMatch(/\bnull\b/u);
 				expect(await questionCard.innerText()).not.toContain('qst-m2-fix-2');
 
-				// Terminal locked card: every action button is disabled before any click
+				// The pre-expired approval belongs to Decided. Its only control opens read-only details.
 				const terminalCard = page.locator('[data-sb-approval-card="apr-m2-fix-4"]');
-				const terminalDisabledStates = await terminalCard
-					.locator('button')
-					.evaluateAll((buttons) =>
-						buttons.map((button) =>
-							button instanceof HTMLButtonElement ? button.disabled : false,
-						),
-					);
-				expect(terminalDisabledStates.length).toBeGreaterThan(0);
-				expect(terminalDisabledStates.every(Boolean)).toBe(true);
+				expect(await page.getByRole('tab', { name: 'Waiting (3)', selected: true }).count()).toBe(
+					1,
+				);
+				expect(await terminalCard.count()).toBe(0);
+				await page.getByRole('tab', { name: 'Decided (1)' }).click();
+				await expandTerminalDetails(terminalCard, 'expired');
+				expect(await terminalCard.locator('button').count()).toBe(1);
+				expect(
+					await terminalCard
+						.getByText('wrangler deploy --env staging', { exact: true })
+						.isVisible(),
+				).toBe(true);
+				await page.getByRole('tab', { name: 'Waiting (3)' }).click();
 
 				if (captureDir !== undefined && captureDir.length > 0) {
 					await page.screenshot({
@@ -448,45 +469,35 @@ describe('V12 Lane C M2 Approvals Playwright fixture harness', () => {
 				expect(legacyUnprovenCall.status).toBe(400);
 				expect(fixtureServer.recordedRawWireBodies).toHaveLength(3);
 
-				// All 3 decided cards transitioned to terminal state and permanently disabled all buttons & inputs
-				const postStates = await page.evaluate(() => {
-					const ids = ['apr-m2-fix-1', 'qst-m2-fix-2', 'apr-m2-fix-3'];
-					return ids.map((id) => {
-						const card = document.querySelector(`[data-sb-approval-card="${id}"]`);
-						const buttons = card ? [...card.querySelectorAll('button')] : [];
-						const inputs = card ? [...card.querySelectorAll('input')] : [];
-						return {
-							id,
-							status: card?.getAttribute('data-sb-approval-status') ?? null,
-							hasButtons: buttons.length > 0,
-							allButtonsDisabled: buttons.every((button) => button.disabled),
-							allInputsDisabled: inputs.every((input) => input.disabled),
-						};
-					});
-				});
-				expect(postStates).toEqual([
-					{
-						id: 'apr-m2-fix-1',
-						status: 'decided',
-						hasButtons: true,
-						allButtonsDisabled: true,
-						allInputsDisabled: true,
-					},
-					{
-						id: 'qst-m2-fix-2',
-						status: 'decided',
-						hasButtons: true,
-						allButtonsDisabled: true,
-						allInputsDisabled: true,
-					},
-					{
-						id: 'apr-m2-fix-3',
-						status: 'decided',
-						hasButtons: true,
-						allButtonsDisabled: true,
-						allInputsDisabled: true,
-					},
-				]);
+				// Leaving Waiting ends any remaining grace periods. All four receipts are now in Decided.
+				await page.getByRole('tab', { name: /^Decided \(/u }).click();
+				await page.getByRole('tab', { name: 'Decided (4)', selected: true }).waitFor();
+
+				const approvalDetails = await expandTerminalDetails(approvalCard, 'decided');
+				expect(await approvalCard.locator('button').count()).toBe(1);
+				await approvalDetails.click();
+
+				const questionDetails = await expandTerminalDetails(questionCard, 'decided');
+				expect(await questionCard.getByLabel('Release note').isDisabled()).toBe(true);
+				expect(
+					await questionCard.getByRole('button', { name: 'Yes', exact: true }).isDisabled(),
+				).toBe(true);
+				expect(
+					await questionCard.getByRole('button', { name: 'Canary', exact: true }).isDisabled(),
+				).toBe(true);
+				expect(
+					await questionCard
+						.getByRole('button', {
+							name: /^(?:Decline|Abort|Submit answer)$/u,
+							includeHidden: true,
+						})
+						.count(),
+				).toBe(0);
+				await questionDetails.click();
+
+				const allowDeclineDetails = await expandTerminalDetails(allowDeclineCard, 'decided');
+				expect(await allowDeclineCard.locator('button').count()).toBe(1);
+				await allowDeclineDetails.click();
 
 				const postOverflow = await page.evaluate(
 					() => document.documentElement.scrollWidth > window.innerWidth,

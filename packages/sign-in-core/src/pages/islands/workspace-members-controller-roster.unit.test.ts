@@ -91,7 +91,9 @@ describe('workspace join requests: an authority refusal is never stale', () => {
 
 		expect(observed.controller?.joinRequests.requests).toEqual([]);
 		expect(observed.controller?.joinRequests.hasMore).toBe(false);
-		expect(workspaceRow(researchWorkspaceId)?.textContent).toContain('Joined · Operator');
+		expect(
+			workspaceRow(researchWorkspaceId)?.querySelector('[data-workspace-role]')?.textContent,
+		).toContain('Operator');
 		expect(memberRow(membership.linus)).not.toBeNull();
 		expect(statusText()).toBe('Only a Workspace Manager can decide join requests.');
 	});
@@ -112,7 +114,9 @@ describe('workspace members controller: who still sees a hidden workspace (R8)',
 		});
 		await renderHost({ central, confirmSecondFactor: confirmed(), canJoinAsOwner });
 		await openMembers('research', membership.linus);
-		expect(workspaceRow(researchWorkspaceId)?.textContent).toContain('Joined · Manager');
+		expect(
+			workspaceRow(researchWorkspaceId)?.querySelector('[data-workspace-role]')?.textContent,
+		).toContain('Manager');
 
 		await changeRole('Linus Operator', 'workspace_manager');
 		await until(
@@ -123,7 +127,9 @@ describe('workspace members controller: who still sees a hidden workspace (R8)',
 		const joinButton = document.querySelector('button[aria-label="Join research"]');
 		if (canJoinAsOwner) {
 			// The Org Owner keeps the sheet, now behind its neutral NotMember banner.
-			expect(workspaceRow(researchWorkspaceId)?.textContent).toContain('Not joined');
+			expect(
+				workspaceRow(researchWorkspaceId)?.querySelector('[data-workspace-role]')?.textContent,
+			).toContain('—');
 			expect(joinButton).not.toBeNull();
 			expect(refusalBanner()?.getAttribute('data-sb-membership-refusal')).toBe('NotMember');
 		} else {

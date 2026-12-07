@@ -78,7 +78,9 @@ function expectOrdinaryMembershipOnly(): void {
 	expect(sheetHasButton('Remove')).toBe(false);
 	expect(memberRow(membership.linus)).not.toBeNull();
 	expect(sheetHasButton('Leave workspace')).toBe(true);
-	expect(workspaceRow(researchWorkspaceId)?.textContent).toContain('Joined · Operator');
+	expect(
+		workspaceRow(researchWorkspaceId)?.querySelector('[data-workspace-role]')?.textContent,
+	).toContain('Operator');
 }
 
 it('decides join requests in the members sheet: approval after a step-up, and a standing-changed decline', async (): Promise<void> => {
