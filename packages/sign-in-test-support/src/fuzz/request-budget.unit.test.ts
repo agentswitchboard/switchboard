@@ -2,6 +2,8 @@ import * as hegel from '@hegeldev/hegel';
 import { describe, expect, it } from 'vitest';
 
 import { fuzzSettingsExact } from '#sign-in-test-support/fuzz/fuzz-settings';
+import { createReachTracker } from '#sign-in-test-support/fuzz/reach-assertions';
+import { defaultRequestWitnessIndexes } from '#sign-in-test-support/fuzz/request-campaign-witnesses';
 import {
 	requestFamilies,
 	type GeneratedRequest,
@@ -362,6 +364,38 @@ function assertRandomDrawsStayInsidePass(family: RequestFamily): void {
 
 const comparableWireEncodings = new Set(['json', 'form', 'query']);
 
+function assertDefaultWitnessesKeepDistinctWireCases(
+	family: RequestFamily,
+	built: readonly GeneratedRequest[],
+): void {
+	const inventory = independentInventory(family);
+	const equivalentLabels = ['query', 'form', 'json'].flatMap((encoding) =>
+		inventory.includes(`${encoding}|-|near-valid`) ? [`${encoding}|-|boundary`] : [],
+	);
+	const reached = createReachTracker(equivalentLabels);
+	const liveIndexes = new Set(defaultRequestWitnessIndexes(family.variantSteps(context)));
+	const retained = new Map(
+		built.flatMap((request, index) =>
+			liveIndexes.has(index) ? [[variantKey(request.variant), request] as const] : [],
+		),
+	);
+	expect([...retained.keys()].toSorted()).toEqual(
+		inventory.filter((label) => !equivalentLabels.includes(label)),
+	);
+	built.forEach((request, index) => {
+		if (liveIndexes.has(index)) return;
+		const key = variantKey(request.variant);
+		const witness = retained.get(`${request.variant.encoding}|-|near-valid`);
+		if (witness === undefined) throw new Error(`Missing real wire witness for ${key}`);
+		expect({ url: request.pathname, init: request.init }, `wire equality for ${key}`).toEqual({
+			url: witness.pathname,
+			init: witness.init,
+		});
+		reached.mark(key);
+	});
+	reached.assertAllReached(`${family.route.method} ${family.route.path} equivalent encodings`);
+}
+
 function assertFamilyIsProved(family: RequestFamily): void {
 	assertSchedulesEqualInventory(family);
 	const built = assertPassMatchesWhatIsBuilt(family);
@@ -376,6 +410,7 @@ function assertFamilyIsProved(family: RequestFamily): void {
 		).toEqual(expectedWireFields(route, step.flow).toSorted());
 	}
 	assertRequestsAreTheirVariants(built);
+	assertDefaultWitnessesKeepDistinctWireCases(family, built);
 	assertRandomDrawsStayInsidePass(family);
 }
 
