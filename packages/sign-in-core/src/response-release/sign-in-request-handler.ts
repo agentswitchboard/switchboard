@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { workspaceMemberCandidateLookupPath } from '#sign-in-core/contracts/organization-membership';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import {
 	isSignedInNavigationPath,
@@ -50,7 +51,11 @@ export function isPublicSignInRoute(
 			].includes(pathname)
 		)
 			return method === 'GET';
-		if (pathname === '/api/auth/organization/person-membership') return method === 'POST';
+		if (
+			pathname === '/api/auth/organization/person-membership' ||
+			pathname === workspaceMemberCandidateLookupPath
+		)
+			return method === 'POST';
 		return (
 			method === 'POST' &&
 			[
@@ -156,7 +161,11 @@ export async function handleSignInRequest(props: {
 	const response = await props.providerHandler(props.request);
 	if (props.releaseMachineToken !== undefined) return props.releaseMachineToken(response);
 	if (machineDevice) return projectMachineDeviceResponse(pathname, response);
-	if (pathname === '/api/auth/organization/person-membership' && response.status === 400) {
+	if (
+		(pathname === '/api/auth/organization/person-membership' ||
+			pathname === workspaceMemberCandidateLookupPath) &&
+		response.status === 400
+	) {
 		const headers = new Headers(response.headers);
 		headers.set('cache-control', 'no-store');
 		headers.delete('content-length');

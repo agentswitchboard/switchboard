@@ -21,7 +21,7 @@ import {
 	TableRow,
 } from '@agent-collaboration/switchboard-ui/ui/table';
 import { AlertCircleIcon, LogOutIcon, UserMinusIcon, UserPlusIcon } from 'lucide-react';
-import { useId, useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import {
 	WorkspaceJoinRequestsSection,
@@ -50,12 +50,37 @@ export interface WorkspaceMemberAddInput {
 	readonly role: AssignableWorkspaceRole;
 }
 
-export interface WorkspaceMemberAddProps {
-	/** Active organization members who are not yet in this workspace. */
-	readonly candidates: readonly WorkspaceMemberCandidate[];
+/**
+ * What looking up one exact email found. `not-found` is the same answer for an invitation, a
+ * removed member, another organization's member and an unknown email, so it never says which.
+ */
+export type WorkspaceMemberCandidateLookup =
+	| { readonly kind: 'candidate'; readonly candidate: WorkspaceMemberCandidate }
+	| { readonly kind: 'not-found' }
+	| { readonly kind: 'refused' }
+	| { readonly kind: 'unavailable' };
+
+interface WorkspaceMemberAddActions {
 	readonly adding?: boolean;
 	readonly onAddMember: (input: WorkspaceMemberAddInput) => void;
 }
+
+/**
+ * How Add member finds the person: chosen from preloaded candidates (fixtures and GenUI), or
+ * looked up by exact email (the live page, which holds no organization roster).
+ */
+export type WorkspaceMemberAddProps = WorkspaceMemberAddActions &
+	(
+		| {
+				/** Active organization members who are not yet in this workspace. */
+				readonly candidates: readonly WorkspaceMemberCandidate[];
+				readonly onLookupCandidate?: never;
+		  }
+		| {
+				readonly onLookupCandidate: (email: string) => Promise<WorkspaceMemberCandidateLookup>;
+				readonly candidates?: never;
+		  }
+	);
 
 export interface WorkspaceMembersSheetProps {
 	readonly open: boolean;
@@ -167,18 +192,151 @@ function MembersLoadError(props: { readonly message: string }): ReactElement {
 	);
 }
 
+function WorkspaceRoleField(props: {
+	readonly id: string;
+	readonly role: AssignableWorkspaceRole;
+	readonly disabled: boolean;
+	readonly onRoleChange: (role: AssignableWorkspaceRole) => void;
+}): ReactElement {
+	return (
+		<div className="flex flex-col gap-1.5">
+			<label htmlFor={props.id} className="text-xs font-medium text-muted-foreground">
+				Workspace role
+			</label>
+			<select
+				id={props.id}
+				value={props.role}
+				disabled={props.disabled}
+				className={ROLE_SELECT_CLASS}
+				onChange={(event): void => {
+					const parsed = assignableWorkspaceRoleSchema.safeParse(event.target.value);
+					if (parsed.success) props.onRoleChange(parsed.data);
+				}}
+			>
+				<WorkspaceRoleOptions />
+			</select>
+		</div>
+	);
+}
+
+/** A finished lookup that added no one: what the person is told, in neutral words. */
+type UnresolvedLookup = Exclude<WorkspaceMemberCandidateLookup, { readonly kind: 'candidate' }>;
+
+const unresolvedLookupWords: Readonly<Record<UnresolvedLookup['kind'], string>> = {
+	'not-found': 'No active organization member matched that email.',
+	refused: 'You can’t look up members of this organization.',
+	unavailable: 'Members could not be looked up right now. Try again.',
+};
+
+/**
+ * Add member by exact email: the email resolves to one active organization member, who is then
+ * added in the chosen role. Nothing is listed, so no other person's address is ever shown.
+ */
+function LookUpWorkspaceMemberForm(props: {
+	readonly fieldIdPrefix: string;
+	readonly onLookupCandidate: (email: string) => Promise<WorkspaceMemberCandidateLookup>;
+	readonly onAddMember: (input: WorkspaceMemberAddInput) => void;
+	readonly disabled: boolean;
+}): ReactElement {
+	const [email, setEmail] = useState('');
+	const [role, setRole] = useState<AssignableWorkspaceRole>('workspace_operator');
+	const [lookingUp, setLookingUp] = useState(false);
+	const [unresolved, setUnresolved] = useState<UnresolvedLookup | null>(null);
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return (): void => {
+			mounted.current = false;
+		};
+	}, []);
+	const requestedEmail = email.trim();
+	const disabled = props.disabled || lookingUp;
+
+	async function lookUpAndAdd(): Promise<void> {
+		setLookingUp(true);
+		setUnresolved(null);
+		let found: WorkspaceMemberCandidateLookup;
+		try {
+			found = await props.onLookupCandidate(requestedEmail);
+		} catch {
+			found = { kind: 'unavailable' };
+		}
+		if (!mounted.current) return;
+		setLookingUp(false);
+		if (found.kind !== 'candidate') {
+			setUnresolved(found);
+			return;
+		}
+		setEmail('');
+		props.onAddMember({ personId: found.candidate.personId, role });
+	}
+
+	return (
+		<form
+			className="flex flex-col gap-3"
+			onSubmit={(event): void => {
+				event.preventDefault();
+				if (requestedEmail.length === 0 || disabled) return;
+				void lookUpAndAdd();
+			}}
+		>
+			<div className="flex flex-col gap-1.5">
+				<label
+					htmlFor={`${props.fieldIdPrefix}-email`}
+					className="text-xs font-medium text-muted-foreground"
+				>
+					Email
+				</label>
+				<input
+					id={`${props.fieldIdPrefix}-email`}
+					type="email"
+					autoComplete="off"
+					spellCheck={false}
+					value={email}
+					disabled={disabled}
+					className={ROLE_SELECT_CLASS}
+					onChange={(event): void => {
+						setEmail(event.target.value);
+						setUnresolved(null);
+					}}
+				/>
+			</div>
+			<WorkspaceRoleField
+				id={`${props.fieldIdPrefix}-role`}
+				role={role}
+				disabled={disabled}
+				onRoleChange={setRole}
+			/>
+			{unresolved === null ? null : (
+				<p
+					role="status"
+					data-sb-member-lookup={unresolved.kind}
+					className="text-xs text-muted-foreground"
+				>
+					{unresolvedLookupWords[unresolved.kind]}
+				</p>
+			)}
+			<div className="flex">
+				<Button type="submit" size="sm" disabled={requestedEmail.length === 0 || disabled}>
+					{lookingUp || props.disabled ? (
+						<Spinner />
+					) : (
+						<UserPlusIcon className="size-3.5" aria-hidden="true" />
+					)}
+					<span>Add member</span>
+				</Button>
+			</div>
+		</form>
+	);
+}
+
 function AddWorkspaceMemberForm(props: {
 	readonly addMember: WorkspaceMemberAddProps;
 	readonly busy: boolean;
 }): ReactElement {
 	const fieldIdPrefix = useId();
-	const [personId, setPersonId] = useState('');
-	const [role, setRole] = useState<AssignableWorkspaceRole>('workspace_operator');
-	const adding = props.addMember.adding === true;
-	const hasCandidates = props.addMember.candidates.length > 0;
-	const personSelected = props.addMember.candidates.some(
-		(candidate) => candidate.personId === personId,
-	);
+	const { addMember } = props;
+	const adding = addMember.adding === true;
 
 	return (
 		<section
@@ -188,70 +346,90 @@ function AddWorkspaceMemberForm(props: {
 			<h3 id={`${fieldIdPrefix}-heading`} className="text-sm font-semibold text-foreground">
 				Add organization member
 			</h3>
-			<form
-				className="flex flex-col gap-3"
-				onSubmit={(event): void => {
-					event.preventDefault();
-					if (!personSelected || adding || props.busy) return;
-					props.addMember.onAddMember({ personId, role });
-				}}
-			>
-				<div className="flex flex-col gap-1.5">
-					<label
-						htmlFor={`${fieldIdPrefix}-person`}
-						className="text-xs font-medium text-muted-foreground"
-					>
-						Person
-					</label>
-					<select
-						id={`${fieldIdPrefix}-person`}
-						value={personId}
-						disabled={!hasCandidates || adding || props.busy}
-						className={ROLE_SELECT_CLASS}
-						onChange={(event): void => {
-							setPersonId(event.target.value);
-						}}
-					>
-						<option value="">
-							{hasCandidates ? 'Choose a person' : 'Everyone active is already a member'}
-						</option>
-						{props.addMember.candidates.map((candidate) => (
-							<option key={candidate.personId} value={candidate.personId}>
-								{candidate.email === null
-									? candidate.displayName
-									: `${candidate.displayName} (${candidate.email})`}
-							</option>
-						))}
-					</select>
-				</div>
-				<div className="flex flex-col gap-1.5">
-					<label
-						htmlFor={`${fieldIdPrefix}-role`}
-						className="text-xs font-medium text-muted-foreground"
-					>
-						Workspace role
-					</label>
-					<select
-						id={`${fieldIdPrefix}-role`}
-						value={role}
-						disabled={adding || props.busy}
-						className={ROLE_SELECT_CLASS}
-						onChange={(event): void => {
-							const parsed = assignableWorkspaceRoleSchema.safeParse(event.target.value);
-							if (parsed.success) setRole(parsed.data);
-						}}
-					>
-						<WorkspaceRoleOptions />
-					</select>
-				</div>
-				<div className="flex">
-					<Button type="submit" size="sm" disabled={!personSelected || adding || props.busy}>
-						{adding ? <Spinner /> : <UserPlusIcon className="size-3.5" aria-hidden="true" />}
-						<span>Add member</span>
-					</Button>
-				</div>
-			</form>
+			{addMember.onLookupCandidate === undefined ? (
+				<ChooseWorkspaceMemberForm
+					fieldIdPrefix={fieldIdPrefix}
+					candidates={addMember.candidates}
+					onAddMember={addMember.onAddMember}
+					adding={adding}
+					busy={props.busy}
+				/>
+			) : (
+				<LookUpWorkspaceMemberForm
+					fieldIdPrefix={fieldIdPrefix}
+					onLookupCandidate={addMember.onLookupCandidate}
+					onAddMember={addMember.onAddMember}
+					disabled={adding || props.busy}
+				/>
+			)}
 		</section>
+	);
+}
+
+/** Add member by choosing one of the preloaded candidates. */
+function ChooseWorkspaceMemberForm(props: {
+	readonly fieldIdPrefix: string;
+	readonly candidates: readonly WorkspaceMemberCandidate[];
+	readonly onAddMember: (input: WorkspaceMemberAddInput) => void;
+	readonly adding: boolean;
+	readonly busy: boolean;
+}): ReactElement {
+	const { fieldIdPrefix, adding } = props;
+	const [personId, setPersonId] = useState('');
+	const [role, setRole] = useState<AssignableWorkspaceRole>('workspace_operator');
+	const hasCandidates = props.candidates.length > 0;
+	const personSelected = props.candidates.some((candidate) => candidate.personId === personId);
+
+	return (
+		<form
+			className="flex flex-col gap-3"
+			onSubmit={(event): void => {
+				event.preventDefault();
+				if (!personSelected || adding || props.busy) return;
+				props.onAddMember({ personId, role });
+			}}
+		>
+			<div className="flex flex-col gap-1.5">
+				<label
+					htmlFor={`${fieldIdPrefix}-person`}
+					className="text-xs font-medium text-muted-foreground"
+				>
+					Person
+				</label>
+				<select
+					id={`${fieldIdPrefix}-person`}
+					value={personId}
+					disabled={!hasCandidates || adding || props.busy}
+					className={ROLE_SELECT_CLASS}
+					onChange={(event): void => {
+						setPersonId(event.target.value);
+					}}
+				>
+					<option value="">
+						{hasCandidates ? 'Choose a person' : 'Everyone active is already a member'}
+					</option>
+					{props.candidates.map((candidate) => (
+						<option key={candidate.personId} value={candidate.personId}>
+							{candidate.email === null
+								? candidate.displayName
+								: `${candidate.displayName} (${candidate.email})`}
+						</option>
+					))}
+				</select>
+			</div>
+			<WorkspaceRoleField
+				id={`${fieldIdPrefix}-role`}
+				role={role}
+				disabled={adding || props.busy}
+				onRoleChange={setRole}
+			/>
+			<div className="flex">
+				<Button type="submit" size="sm" disabled={!personSelected || adding || props.busy}>
+					{adding ? <Spinner /> : <UserPlusIcon className="size-3.5" aria-hidden="true" />}
+					<span>Add member</span>
+				</Button>
+			</div>
+		</form>
 	);
 }
 

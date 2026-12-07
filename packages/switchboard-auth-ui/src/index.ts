@@ -30,6 +30,7 @@ export {
 	type WorkspaceMemberAddInput,
 	type WorkspaceMemberAddProps,
 	type WorkspaceMemberCandidate,
+	type WorkspaceMemberCandidateLookup,
 	type WorkspaceMemberRow,
 	type WorkspaceMembershipCellProps,
 	type WorkspaceMembershipRefusal,

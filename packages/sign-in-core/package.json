@@ -26,6 +26,7 @@
 		"#sign-in-core/pages/islands/workspace-members-view-model": "./src/pages/islands/workspace-members-view-model.ts",
 		"#sign-in-core/pages/islands/workspace-member-write-actions": "./src/pages/islands/workspace-member-write-actions.ts",
 		"#sign-in-core/pages/islands/workspace-caller-memberships": "./src/pages/islands/workspace-caller-memberships.ts",
+		"#sign-in-core/pages/islands/workspace-member-candidate-lookup": "./src/pages/islands/workspace-member-candidate-lookup.ts",
 		"#sign-in-core/pages/islands/organization-admin-shell-capabilities": "./src/pages/islands/organization-admin-shell-capabilities.ts",
 		"#sign-in-core/pages/islands/person-link-workspace-ports": "./src/pages/islands/person-link-workspace-ports.ts",
 		"#sign-in-core/pages/islands/person-approvals-calls": "./src/pages/islands/person-approvals-calls.ts",

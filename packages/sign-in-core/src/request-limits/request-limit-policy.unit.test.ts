@@ -29,6 +29,8 @@ it.each([
 	['/owner-ready', 'service-page', 100, 10],
 	['/api/auth/owner/bootstrap', 'service-page', 100, 10],
 	['/api/auth/organization/invite-member', 'other', 100, 10],
+	['/api/auth/organization/person-membership', 'other', 100, 10],
+	['/api/auth/organization/workspace-member-candidate', 'other', 100, 10],
 	// H3: both person-link mints share one bucket at the oauth-token rate.
 	[
 		'/api/fleet/organizations/019a3dce-2000-7000-8000-000000000001/ws/web-token',
@@ -55,6 +57,16 @@ it.each([
 		expect(signInRequestPolicies[requestClass].provider).toEqual({ max, windowSeconds });
 	},
 );
+
+it('limits the workspace member lookup in the person-membership lookup’s class and outer binding', () => {
+	// Arrange / Act
+	const lookupClass = classifySignInRequest('/api/auth/organization/person-membership');
+	const candidateClass = classifySignInRequest('/api/auth/organization/workspace-member-candidate');
+
+	// Assert: one class, so one outer per-address bucket on both hosts.
+	expect(candidateClass).toBe(lookupClass);
+	expect(signInRequestPolicies[candidateClass].binding).toBe('AUTH_REQUESTS');
+});
 
 it('limits both mints together on their own outer binding, 30 per 60 seconds', () => {
 	expect(signInRequestPolicies['person-link-token']).toEqual({

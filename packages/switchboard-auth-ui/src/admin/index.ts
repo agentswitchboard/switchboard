@@ -57,6 +57,7 @@ export {
 	WorkspaceMembersSheet,
 	type WorkspaceMemberAddInput,
 	type WorkspaceMemberAddProps,
+	type WorkspaceMemberCandidateLookup,
 	type WorkspaceMembersSheetProps,
 } from './workspace-members-sheet';
 export {

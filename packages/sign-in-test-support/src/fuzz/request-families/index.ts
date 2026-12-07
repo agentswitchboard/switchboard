@@ -28,6 +28,7 @@ import { requestFamily as organizationRemoveMemberFamily } from './organization-
 import { requestFamily as organizationRetryProvisioningFamily } from './organization-retry-provisioning';
 import { requestFamily as organizationSelfContextFamily } from './organization-self-context';
 import { requestFamily as organizationSetActiveFamily } from './organization-set-active';
+import { requestFamily as organizationWorkspaceMemberCandidateFamily } from './organization-workspace-member-candidate';
 import { requestFamily as ownerBootstrapFamily } from './owner-bootstrap';
 import { requestFamily as ownerReadyFamily } from './owner-ready';
 import { requestFamily as passkeyConfirmFamily } from './passkey-confirm';
@@ -107,6 +108,7 @@ export const requestFamilies = [
 	organizationPeopleListFamily,
 	organizationPeoplePageFamily,
 	organizationPersonMembershipFamily,
+	organizationWorkspaceMemberCandidateFamily,
 	organizationRemoveMemberFamily,
 	organizationSetActiveFamily,
 	organizationRetryProvisioningFamily,
