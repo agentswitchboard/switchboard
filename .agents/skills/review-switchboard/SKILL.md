@@ -70,7 +70,7 @@ This skill supplies the repository-specific criteria for reviewing a `switchboar
 | `isStagingVerificationIssuer` or `isLoopbackListenHost` | The fail-closed staging rules |
 | `pageContentSecurityPolicy` | The CSP checks |
 | The token lists or scopes in `ui-architecture-gates.unit.test.ts` | The layer and R14 lists |
-| The `verify-auth` journey table | The open-surface rules (Staging, Machine login/B3) |
+| The `verify-auth` journey table | The open-surface rules (Staging sign-in, Machine revocation (B3)) |
 | The routing of a package, or a new package under `packages/` | The REVIEW.md routing table |
 
 ## Not this skill's job
