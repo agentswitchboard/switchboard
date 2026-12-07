@@ -14,6 +14,8 @@ export function renderOwnerPage(props: OwnerPageProps & { readonly nonce: PageNo
 	const callback = new URL('/owner-ready', issuer);
 	if (props.resume !== null) callback.searchParams.set('authorize', props.resume);
 	if (props.deviceUserCode !== undefined) callback.searchParams.set('device', props.deviceUserCode);
+	if (props.approvalRequestId !== undefined)
+		callback.searchParams.set('approval', props.approvalRequestId);
 	const continueLocation = callback.pathname + callback.search;
 	const showTurnstile = !props.ready && turnstile.kind !== 'disabled-for-staging';
 
@@ -35,6 +37,9 @@ export function renderOwnerPage(props: OwnerPageProps & { readonly nonce: PageNo
 				resume: props.resume,
 				...(props.resumeProfile === undefined ? {} : { resumeProfile: props.resumeProfile }),
 				...(props.deviceUserCode === undefined ? {} : { deviceUserCode: props.deviceUserCode }),
+				...(props.approvalRequestId === undefined
+					? {}
+					: { approvalRequestId: props.approvalRequestId }),
 				createOrganization: props.createOrganization === true,
 				noOrganization: props.noOrganization === true,
 				showNavigationLink: props.showNavigationLink === true,

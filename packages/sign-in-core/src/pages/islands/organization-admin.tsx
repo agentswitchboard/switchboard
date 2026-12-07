@@ -1,8 +1,7 @@
 /** @jsxImportSource react */
 import {
-	formatShortId,
 	WorkspacesPanel,
-	type AuditChangeRow,
+	type WorkspaceMemberCandidate,
 } from '@agent-collaboration/switchboard-auth-ui';
 import * as React from 'react';
 import { z } from 'zod';
@@ -19,107 +18,31 @@ import {
 	type OrganizationAdminPorts,
 	type RevokeMachineEnrollmentOutcome,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
+import {
+	auditChangeRowsOf,
+	changeRecordsVisibleWith,
+	describeChangeRecord,
+} from '#sign-in-core/pages/islands/organization-admin-change-records';
 import { StepUpConfirmation } from '#sign-in-core/pages/islands/organization-admin-step-up';
-import type {
-	AuditRecord,
-	OrganizationWorkspace,
-} from '#sign-in-core/person-link/person-link-calls';
+import {
+	createPersonLinkWorkspacePorts,
+	type PersonLinkWorkspacePorts,
+	type ReadCallerMemberships,
+} from '#sign-in-core/pages/islands/person-link-workspace-ports';
+import { createMembershipOrderClock } from '#sign-in-core/pages/islands/workspace-caller-memberships';
+import {
+	useWorkspaceMembersController,
+	type WorkspaceMembersStatusTone,
+} from '#sign-in-core/pages/islands/workspace-members-controller';
+import {
+	callerMembershipsOfEntries,
+	type CallerMembershipEntry,
+	type DirectorySnapshot,
+} from '#sign-in-core/pages/islands/workspace-members-view-model';
+import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
-function eventLabelFor(kind: AuditRecord['kind']): string {
-	switch (kind) {
-		case 'organizationProvisioned':
-			return 'Organization provisioned';
-		case 'workspaceCreated':
-			return 'Workspace created';
-		case 'machineEnrolled':
-			return 'Machine enrolled';
-		case 'machineAllowanceChanged':
-			return 'Machine allowance changed';
-		case 'machineRevoked':
-			return 'Machine revoked';
-		case 'machineExpired':
-			return 'Machine expired';
-		case 'stampRenewed':
-			return 'Stamp renewed';
-		default:
-			return kind satisfies never;
-	}
-}
-
-const auditDateFormatter = new Intl.DateTimeFormat('en-US', {
-	dateStyle: 'medium',
-	timeStyle: 'short',
-});
-
-function formatAuditTime(createdAtMillis: number): string {
-	const date = new Date(createdAtMillis);
-	if (Number.isNaN(date.getTime())) return '';
-	return auditDateFormatter.format(date);
-}
-
-function resolveAuditActor(
-	origin: AuditRecord['origin'],
-	viewerPersonId: string | undefined,
-): { readonly actor: string; readonly actorResolved: boolean } {
-	if (origin.kind === 'automatic') {
-		return { actor: 'Central (automatic)', actorResolved: true };
-	}
-	if (origin.kind === 'signInProvisioning') {
-		return { actor: 'Sign-in provisioning', actorResolved: true };
-	}
-	if (viewerPersonId !== undefined && origin.personId === viewerPersonId) {
-		return { actor: 'You', actorResolved: true };
-	}
-	return {
-		actor: formatShortId(origin.personId),
-		actorResolved: false,
-	};
-}
-
-function changeRecordParts(record: AuditRecord): {
-	readonly time: string;
-	readonly displayTime: string;
-	readonly actor: string;
-	readonly actorLabel: string;
-	readonly eventLabel: string;
-	readonly subject: string;
-	readonly origin: string;
-} {
-	return {
-		time: new Date(record.createdAtMillis).toISOString(),
-		displayTime: formatAuditTime(record.createdAtMillis),
-		actor:
-			record.origin.kind === 'person'
-				? record.origin.personId
-				: record.origin.kind === 'automatic'
-					? 'Central (automatic)'
-					: 'Sign-in provisioning',
-		actorLabel:
-			record.origin.kind === 'person'
-				? `Person ${record.origin.personId} · ${record.origin.permissionChecked}`
-				: record.origin.kind === 'automatic'
-					? 'Automatic in Central'
-					: 'Sign-in provisioning',
-		eventLabel: eventLabelFor(record.kind),
-		subject:
-			record.kind === 'machineAllowanceChanged'
-				? `${record.machineId} ${record.workspaceId} (${record.state})`
-				: record.targetId,
-		origin:
-			record.origin.kind === 'person'
-				? ` by ${record.origin.personId} (${record.origin.permissionChecked})`
-				: record.origin.kind === 'automatic'
-					? ' automatically in Central'
-					: ' by sign-in',
-	};
-}
-
-/** One change record as a line: when, what, which subject, and on whose authority. */
-export function describeChangeRecord(record: AuditRecord): string {
-	const parts = changeRecordParts(record);
-	return `${parts.time} ${record.kind} ${parts.subject}${parts.origin}`;
-}
+export { describeChangeRecord };
 
 function createOutcomeWords(outcome: CreateWorkspaceOutcome): string {
 	switch (outcome.kind) {
@@ -162,6 +85,14 @@ function revokeOutcomeWords(outcome: RevokeMachineEnrollmentOutcome): string {
 }
 
 type OverviewView = { readonly kind: 'loading' } | OrganizationAdminOverview;
+
+/** One overview read, and when it started on the page's membership order clock. */
+interface StartedOverview {
+	readonly read: OrganizationAdminOverview;
+	readonly startedAt: number;
+}
+
+const noWorkspaces: readonly OrganizationWorkspace[] = [];
 
 const enrollmentIdSchema = z.uuidv7();
 
@@ -214,6 +145,13 @@ export interface OrganizationAdminProps {
 	readonly ports: OrganizationAdminPorts;
 	readonly createDraft?: CreateWorkspaceDraftControl;
 	readonly onWorkspacesChanged?: (workspaces: readonly OrganizationWorkspace[]) => void;
+	/**
+	 * The caller is an Org Owner: may self-join an unjoined workspace (R6) and sees every workspace
+	 * (R8); anyone else sees only the workspaces they belong to. Used with the 0028 ports.
+	 */
+	readonly canJoinWorkspacesAsOwner?: boolean;
+	/** Active organization members who could be added to a workspace; enables Add member. */
+	readonly addMemberCandidates?: readonly WorkspaceMemberCandidate[];
 }
 
 /**
@@ -260,6 +198,18 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	const [reloadPendingCommit, setReloadPendingCommit] = React.useState(false);
 	const [copiedWorkspaceId, setCopiedWorkspaceId] = React.useState<string | null>(null);
 	const [viewerPersonId, setViewerPersonId] = React.useState<string | undefined>(undefined);
+	/** Set once a directory listing loaded: the live 0028 ports start then, once per link. */
+	const [directoryLoaded, setDirectoryLoaded] = React.useState(false);
+	/** The latest listing for the live port, read when it is asked, never while rendering. */
+	const latestListedMemberships = React.useRef<readonly CallerMembershipEntry[]>([]);
+	/** Orders each directory read's start against each membership call answer (one shared count). */
+	const [orderClock] = React.useState(createMembershipOrderClock);
+	/** Where each loaded listing goes: the members controller's, unless a test injected the ports. */
+	const applyDirectory = React.useRef<((snapshot: DirectorySnapshot) => void) | undefined>(
+		undefined,
+	);
+	/** When the overview read now shown started; only a read that started later replaces it. */
+	const latestOverviewStartedAt = React.useRef(0);
 
 	const operationId = React.useRef(props.operationId);
 	const pendingConfirmations = React.useRef<((confirmed: boolean) => void)[]>([]);
@@ -274,13 +224,30 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		attempt: 0,
 	});
 	const mounted = React.useRef(true);
+	const onWorkspacesChangedRef = React.useRef(onWorkspacesChanged);
+	React.useEffect(() => {
+		onWorkspacesChangedRef.current = onWorkspacesChanged;
+	}, [onWorkspacesChanged]);
 
-	const confirmSecondFactor = React.useCallback(
-		(): Promise<boolean> =>
-			new Promise<boolean>((resolve): void => {
-				pendingConfirmations.current.push(resolve);
-				renderStepUp(true);
-			}),
+	const confirmSecondFactor = React.useCallback((): Promise<boolean> => {
+		// After unmount nobody can answer a prompt: decline at once so no retry is sent.
+		if (!mounted.current) return Promise.resolve(false);
+		return new Promise<boolean>((resolve): void => {
+			pendingConfirmations.current.push(resolve);
+			renderStepUp(true);
+		});
+	}, []);
+
+	/** Declines a waiting step-up, judged by the waiting promises, not the rendered prompt. */
+	function cancelPendingConfirmation(): void {
+		if (pendingConfirmations.current.length > 0) finishConfirmation(false);
+	}
+
+	const showMembershipStatus = React.useCallback(
+		(message: string, tone: WorkspaceMembersStatusTone): void => {
+			setStatusTone(tone);
+			say(message);
+		},
 		[],
 	);
 
@@ -290,22 +257,31 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		for (const resolve of toSettle) resolve(confirmed);
 	}
 
-	const fetchOverview = React.useCallback(
-		(): Promise<OrganizationAdminOverview> =>
-			loadOrganizationAdminOverview({ link, confirmSecondFactor, nextId: ports.nextId }).catch(
-				(): OrganizationAdminOverview => ({ kind: 'unavailable' }),
-			),
-		[link, confirmSecondFactor, ports.nextId],
-	);
+	const fetchOverview = React.useCallback((): Promise<StartedOverview> => {
+		// Stamped when the read starts: a membership answer after this is newer than its listing.
+		const startedAt = orderClock.next();
+		return loadOrganizationAdminOverview({ link, confirmSecondFactor, nextId: ports.nextId })
+			.catch((): OrganizationAdminOverview => ({ kind: 'unavailable' }))
+			.then((read): StartedOverview => ({ read, startedAt }));
+	}, [link, confirmSecondFactor, ports.nextId, orderClock]);
 
 	const showOverview = React.useCallback(
-		(read: OrganizationAdminOverview, reread: boolean): void => {
+		({ read, startedAt }: StartedOverview, reread: boolean): void => {
 			if (!mounted.current || (reread && read.kind !== 'loaded')) return;
+			// An overview read that started before the one shown is older: its records, workspaces and
+			// memberships are dropped together, so the page never mixes two reads.
+			if (startedAt <= latestOverviewStartedAt.current) return;
+			latestOverviewStartedAt.current = startedAt;
 			renderOverview(read);
 			switch (read.kind) {
-				case 'loaded':
-					onWorkspacesChanged?.(read.workspaces);
+				case 'loaded': {
+					const entries = callerMembershipsOfEntries(read.workspaceEntries);
+					latestListedMemberships.current = entries;
+					setDirectoryLoaded(true);
+					applyDirectory.current?.({ entries, startedAt });
+					// The shell hears the visible list from the effect below (R8), not every workspace.
 					return;
+				}
 				case 'refused':
 					setStatusTone('destructive');
 					say(`Central refused: ${read.reason}`);
@@ -318,13 +294,13 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 					read satisfies never;
 			}
 		},
-		[onWorkspacesChanged],
+		[],
 	);
 
 	React.useEffect(() => {
 		mounted.current = true;
 		const waiting = pendingConfirmations.current;
-		void fetchOverview().then((read): void => showOverview(read, false));
+		void fetchOverview().then((started): void => showOverview(started, false));
 		return (): void => {
 			mounted.current = false;
 			for (const resolve of waiting.splice(0)) resolve(false);
@@ -473,50 +449,81 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 				setReloadPendingCommit(true);
 				return;
 			}
-			void fetchOverview().then((read): void => showOverview(read, true));
+			void fetchOverview().then((started): void => showOverview(started, true));
 			return;
 		}
 		if (outcome.kind === 'revoked') {
-			void fetchOverview().then((read): void => showOverview(read, true));
+			void fetchOverview().then((started): void => showOverview(started, true));
 		}
 	}
 
 	function handleCreateSheetOpenChange(open: boolean): void {
 		setCreateSheetOpen(open);
-		if (!open && stepUpShown) {
-			finishConfirmation(false);
-		}
+		if (!open) cancelPendingConfirmation();
 	}
 
-	const records = overview.kind === 'loaded' ? overview.records : [];
 	const workspaces: readonly OrganizationWorkspace[] =
-		overview.kind === 'loaded' ? overview.workspaces : [];
-
-	const workspaceNameById = new Map(
-		workspaces.map((workspace) => [workspace.workspaceId, workspace.name]),
-	);
-	const auditRows: readonly AuditChangeRow[] = records.map((record) => {
-		const parts = changeRecordParts(record);
-		const resolvedActor = resolveAuditActor(record.origin, viewerPersonId);
-		const target =
-			record.kind === 'machineAllowanceChanged'
-				? `${record.machineId} · ${workspaceNameById.get(record.workspaceId) ?? record.workspaceId} (${record.state})`
-				: (workspaceNameById.get(record.targetId) ??
-					(record.targetId === props.organizationId ? props.organizationName : record.targetId));
-		return {
-			id: record.id,
-			when: parts.displayTime,
-			whenIso: parts.time,
-			actor: resolvedActor.actor,
-			actorTitle: parts.actorLabel,
-			actorResolved: resolvedActor.actorResolved,
-			change: parts.eventLabel,
-			changeTitle: parts.eventLabel,
-			target,
-			targetTitle: parts.subject,
-			fullLine: describeChangeRecord(record),
-		};
+		overview.kind === 'loaded' ? overview.workspaces : noWorkspaces;
+	const stepUp = stepUpShown ? (
+		<StepUpConfirmation
+			verify={ports.verifySecondFactor}
+			{...(ports.confirmPasskey === undefined ? {} : { confirmPasskey: ports.confirmPasskey })}
+			finish={finishConfirmation}
+		/>
+	) : undefined;
+	// Injected 0028 ports (a test's scripted central) take precedence, both or neither. Otherwise the
+	// page's own link carries both frames once the directory listing loaded: its entries already name
+	// the caller's memberships, so no call is sent for them. The ports stay the same for the link,
+	// so a re-read never tears down an open sheet; each re-read's memberships reach the controller.
+	const injectedWorkspacePorts =
+		ports.workspaceMembershipPort !== undefined || ports.workspaceJoinRequestPort !== undefined;
+	const liveWorkspacePorts = React.useMemo((): PersonLinkWorkspacePorts | undefined => {
+		if (injectedWorkspacePorts || !directoryLoaded) return undefined;
+		const readCallerMemberships: ReadCallerMemberships = () => latestListedMemberships.current;
+		return createPersonLinkWorkspacePorts({ link, readCallerMemberships });
+	}, [injectedWorkspacePorts, link, directoryLoaded]);
+	const membership = useWorkspaceMembersController({
+		membershipPort: injectedWorkspacePorts
+			? ports.workspaceMembershipPort
+			: liveWorkspacePorts?.membershipPort,
+		joinRequestPort: injectedWorkspacePorts
+			? ports.workspaceJoinRequestPort
+			: liveWorkspacePorts?.joinRequestPort,
+		orderClock,
+		workspaces,
+		viewerPersonId,
+		canJoinAsOwner: props.canJoinWorkspacesAsOwner === true,
+		confirmSecondFactor,
+		nextId: ports.nextId,
+		stepUpSlot: stepUp,
+		onStatus: showMembershipStatus,
+		cancelSecondFactor: cancelPendingConfirmation,
+		...(props.addMemberCandidates === undefined
+			? {}
+			: { addMemberCandidates: props.addMemberCandidates }),
 	});
+	const { visibleWorkspaces } = membership;
+	React.useEffect(() => {
+		// Each render's controller, so a listing that loads later reaches its current closures.
+		applyDirectory.current = injectedWorkspacePorts ? undefined : membership.applyDirectorySnapshot;
+	});
+	// R8: a workspace hidden from this caller leaves the change records entirely (name and ID),
+	// judged by its membership, so a refreshed directory that omits it never brings them back.
+	const auditRows = auditChangeRowsOf({
+		records: changeRecordsVisibleWith(
+			overview.kind === 'loaded' ? overview.records : [],
+			membership.hiddenWorkspaceIds,
+		),
+		workspaces: visibleWorkspaces,
+		viewerPersonId,
+		organizationId: props.organizationId,
+		organizationName: props.organizationName,
+	});
+	const overviewLoaded = overview.kind === 'loaded';
+	React.useEffect(() => {
+		// Each loaded list, and again whenever a workspace is hidden from a non-owner.
+		if (overviewLoaded) onWorkspacesChangedRef.current?.(visibleWorkspaces);
+	}, [overviewLoaded, visibleWorkspaces]);
 
 	return (
 		<WorkspacesPanel
@@ -526,24 +533,16 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 			statusMessage={status}
 			statusTone={statusTone}
 			copiedWorkspaceId={copiedWorkspaceId}
-			stepUpSlot={
-				stepUpShown ? (
-					<StepUpConfirmation
-						verify={ports.verifySecondFactor}
-						{...(ports.confirmPasskey === undefined
-							? {}
-							: { confirmPasskey: ports.confirmPasskey })}
-						finish={finishConfirmation}
-					/>
-				) : undefined
-			}
-			workspaces={workspaces.map((ws) => ({
+			stepUpSlot={membership.membersSheetOpen ? undefined : stepUp}
+			{...membership.panelProps}
+			workspaces={visibleWorkspaces.map((ws) => ({
 				id: ws.workspaceId,
 				name: ws.name,
 				description: ws.description,
 				status: ws.state,
 			}))}
 			audit={auditRows}
+			auditRestricted={overview.kind === 'loaded' && overview.auditAccess === 'restricted'}
 			createSheetOpen={createSheetOpen}
 			onCreateSheetOpenChange={handleCreateSheetOpenChange}
 			workspaceNameValue={workspaceName}

@@ -8,6 +8,7 @@ import {
 	type DiscoveredHandlerRoutes,
 	type OuterRouteIdentity,
 } from '#sign-in-test-support/fuzz/handler-route-discovery';
+import { withSampleApprovalRequestId } from '#sign-in-test-support/fuzz/request-families/shell-approvals';
 import {
 	isPathname,
 	resolveDeclaration,
@@ -122,9 +123,16 @@ function prePredicateOuterPaths(): ReadonlySet<string> {
 	return cachedPrePredicateOuterPaths;
 }
 
-/** The host route inventory uses the same enabled machine configuration as the request campaign. */
+/**
+ * The host route inventory uses the same enabled machine configuration as the request campaign. A
+ * classified template is asked at its sample instance (the D118 deeplink admits only a canonical
+ * UUIDv7 segment), while the admitted pair keeps the template path.
+ */
 function isFuzzHostRoute(pathname: string, method: string): boolean {
-	return isPublicSignInRoute(pathname, method, true) || prePredicateOuterPaths().has(pathname);
+	return (
+		isPublicSignInRoute(withSampleApprovalRequestId(pathname), method, true) ||
+		prePredicateOuterPaths().has(pathname)
+	);
 }
 
 /**
@@ -394,7 +402,7 @@ export function staticServedOuterRoutes(props: {
 		const handlerMethods = staticMethodsForPath({
 			responder: props.responder,
 			checker: props.checker,
-			path,
+			path: withSampleApprovalRequestId(path),
 		}).methods;
 		const methods =
 			handlerMethods.size > 0

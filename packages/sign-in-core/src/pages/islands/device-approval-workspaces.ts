@@ -53,12 +53,13 @@ async function listPagesAfter(
 		noSecondFactor,
 	);
 	if (page.kind !== 'answered') return null;
+	const workspaces = page.answer.workspaces.map((entry) => entry.workspace);
 	let previous = after;
-	for (const workspace of page.answer.workspaces) {
+	for (const workspace of workspaces) {
 		if (previous !== null && workspace.workspaceId <= previous) return null;
 		previous = workspace.workspaceId;
 	}
-	const listed = [...earlier, ...page.answer.workspaces];
+	const listed = [...earlier, ...workspaces];
 	const { next } = page.answer;
 	if (next === null) return listed;
 	if (next !== previous || next === after) return null;

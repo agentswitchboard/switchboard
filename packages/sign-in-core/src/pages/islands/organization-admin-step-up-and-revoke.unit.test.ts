@@ -18,6 +18,7 @@ import {
 	until,
 	useAdminRoot,
 	workspace,
+	workspaceEntry,
 	type ScriptedCentral,
 	type ScriptedReply,
 	type SentCall,
@@ -316,7 +317,7 @@ it('shows busy placeholders, not empty lists, until the overview answers', async
 			sent.call === 'listOrganizationWorkspaces'
 				? {
 						kind: 'answer',
-						body: { workspaces: [workspace(firstOperationId, 'alpha')], next: null },
+						body: { workspaces: [workspaceEntry(firstOperationId, 'alpha')], next: null },
 					}
 				: overviewDefaultReply(sent),
 		repliesHeld: repliesHeld.promise,
@@ -550,7 +551,7 @@ it('clears the copied mark if a repeat workspace-ID copy is rejected before the 
 				sent.call === 'listOrganizationWorkspaces'
 					? {
 							kind: 'answer',
-							body: { workspaces: [workspace(firstOperationId, 'alpha')], next: null },
+							body: { workspaces: [workspaceEntry(firstOperationId, 'alpha')], next: null },
 						}
 					: overviewDefaultReply(sent),
 		});

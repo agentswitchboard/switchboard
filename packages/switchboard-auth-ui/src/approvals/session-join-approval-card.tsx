@@ -1,0 +1,237 @@
+import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import {
+	ArrowLeftIcon,
+	CheckIcon,
+	CpuIcon,
+	HashIcon,
+	LayersIcon,
+	SearchXIcon,
+	TerminalIcon,
+	UserPlusIcon,
+	XIcon,
+} from 'lucide-react';
+import type { ReactElement, ReactNode } from 'react';
+
+import {
+	isTerminalSessionJoinStatus,
+	type SessionJoinApprovalRecord,
+	type SessionJoinApprovalStatus,
+} from './session-join-approval-schema';
+
+function assertNever(value: never): never {
+	throw new Error(`Unhandled session join status: ${JSON.stringify(value)}`);
+}
+
+function formatSessionJoinStatusVariant(
+	status: SessionJoinApprovalStatus,
+): NonNullable<BadgeProps['variant']> {
+	switch (status) {
+		case 'waiting':
+			return 'warning';
+		case 'approved':
+			return 'positive';
+		case 'declined':
+			return 'destructive';
+		case 'decided':
+		case 'expired':
+		case 'cancelled':
+			return 'neutral';
+		default:
+			return assertNever(status);
+	}
+}
+
+function formatSessionJoinStatusLabel(status: SessionJoinApprovalStatus): string {
+	switch (status) {
+		case 'waiting':
+			return 'Session join';
+		case 'approved':
+			return 'Approved';
+		case 'declined':
+			return 'Declined';
+		case 'decided':
+			return 'Decided';
+		case 'expired':
+			return 'Expired';
+		case 'cancelled':
+			return 'Cancelled';
+		default:
+			return assertNever(status);
+	}
+}
+
+/**
+ * How a detail value wraps on narrow cards (390px phones): `identifier` values are monospaced and
+ * may break between any characters; `name` values break between words first.
+ */
+type SessionJoinDetailValueKind = 'identifier' | 'name';
+
+const DETAIL_VALUE_CLASS: Readonly<Record<SessionJoinDetailValueKind, string>> = {
+	identifier: 'min-w-0 text-right font-mono break-all text-foreground',
+	name: 'min-w-0 text-right break-words text-foreground',
+};
+
+function SessionJoinDetailRow(props: {
+	readonly icon: ReactNode;
+	readonly label: string;
+	readonly value: string;
+	readonly valueKind: SessionJoinDetailValueKind;
+	readonly title?: string;
+}): ReactElement {
+	return (
+		<div className="flex items-start justify-between gap-4 px-3.5 py-2.5">
+			<dt className="flex shrink-0 items-center gap-2 text-faint-foreground">
+				{props.icon}
+				<span>{props.label}</span>
+			</dt>
+			<dd title={props.title ?? props.value} className={DETAIL_VALUE_CLASS[props.valueKind]}>
+				{props.value}
+			</dd>
+		</div>
+	);
+}
+
+export interface SessionJoinApprovalCardProps {
+	readonly request: SessionJoinApprovalRecord;
+	/** True while a decision for this card is in flight; both actions are disabled. */
+	readonly busy?: boolean;
+	readonly onApprove: (requestId: string) => void;
+	readonly onDecline: (requestId: string) => void;
+}
+
+/**
+ * D118 durable `session_join` approval: a direct CLI session asks to join a workspace.
+ * Signed-in Workspace Manager or Org Owner decides with one tap; no 2FA step-up (D121).
+ */
+export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): ReactElement {
+	const { request } = props;
+	const isTerminal = isTerminalSessionJoinStatus(request.status);
+	const actionsDisabled = isTerminal || props.busy === true;
+
+	return (
+		<Card
+			emphasis="strong"
+			padding="md"
+			data-sb-approval-card={request.requestId}
+			data-sb-approval-kind="sessionJoin"
+			data-sb-approval-status={request.status}
+			aria-busy={props.busy === true ? true : undefined}
+		>
+			<div className="flex flex-col gap-3.5">
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<div className="flex min-w-0 flex-wrap items-center gap-1.5">
+						<Badge variant={formatSessionJoinStatusVariant(request.status)}>
+							<UserPlusIcon className="size-3.5" aria-hidden="true" />
+							<span>{formatSessionJoinStatusLabel(request.status)}</span>
+						</Badge>
+						<Badge variant="neutral" mono title={request.workspaceId}>
+							<LayersIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
+							{/* The Badge itself stays unstyled (shadcn/no-restyle); its label wraps instead of
+							    overflowing a 390px card, which keeps the fit-content badge within the row. */}
+							<span className="min-w-0 break-all whitespace-normal">{request.workspaceName}</span>
+						</Badge>
+					</div>
+					<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
+				</div>
+
+				<div className="text-base font-semibold tracking-tight text-foreground">
+					Allow direct CLI session to join workspace?
+				</div>
+
+				<dl className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
+					<SessionJoinDetailRow
+						icon={<TerminalIcon className="size-3.5" aria-hidden="true" />}
+						label="Harness"
+						value={request.harness}
+						valueKind="identifier"
+					/>
+					<SessionJoinDetailRow
+						icon={<HashIcon className="size-3.5" aria-hidden="true" />}
+						label="Session ID"
+						value={request.sessionId}
+						valueKind="identifier"
+					/>
+					<SessionJoinDetailRow
+						icon={<CpuIcon className="size-3.5" aria-hidden="true" />}
+						label="Machine"
+						value={request.machineLabel}
+						valueKind="name"
+					/>
+					<SessionJoinDetailRow
+						icon={<LayersIcon className="size-3.5" aria-hidden="true" />}
+						label="Workspace"
+						value={request.workspaceName}
+						valueKind="name"
+						title={`${request.workspaceName} (${request.workspaceId})`}
+					/>
+				</dl>
+
+				<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
+					<Button
+						type="button"
+						size="sm"
+						variant="secondary"
+						disabled={actionsDisabled}
+						onClick={(): void => {
+							if (actionsDisabled) return;
+							props.onDecline(request.requestId);
+						}}
+					>
+						<XIcon className="size-3.5" aria-hidden="true" />
+						<span>Decline</span>
+					</Button>
+					<Button
+						type="button"
+						size="sm"
+						disabled={actionsDisabled}
+						onClick={(): void => {
+							if (actionsDisabled) return;
+							props.onApprove(request.requestId);
+						}}
+					>
+						<CheckIcon className="size-3.5" aria-hidden="true" />
+						<span>Approve join</span>
+					</Button>
+				</div>
+			</div>
+		</Card>
+	);
+}
+
+export interface SessionJoinUnavailableCardProps {
+	/** When provided, renders an `All approvals` link back to the approvals list. */
+	readonly allApprovalsHref?: string;
+}
+
+/**
+ * Focused `/approvals/<id>` state for a missing or not-visible request. One message covers both so
+ * the page never discloses whether a hidden workspace or request exists.
+ */
+export function SessionJoinUnavailableCard(props: SessionJoinUnavailableCardProps): ReactElement {
+	return (
+		<Card emphasis="strong" padding="md" data-sb-approval-unavailable="">
+			<div role="status" className="flex flex-col gap-3">
+				<div className="flex items-center gap-2 text-base font-semibold tracking-tight text-foreground">
+					<SearchXIcon className="size-4 text-faint-foreground" aria-hidden="true" />
+					<span>Request not found or no longer visible</span>
+				</div>
+				<p className="text-sm text-muted-foreground">
+					It may have been decided, expired, or it is not available to your account.
+				</p>
+				{props.allApprovalsHref !== undefined ? (
+					<div className="border-t border-border-subtle pt-3">
+						<a
+							href={props.allApprovalsHref}
+							className="inline-flex items-center gap-1.5 text-sm font-medium text-primary-text hover:underline"
+						>
+							<ArrowLeftIcon className="size-3.5" aria-hidden="true" />
+							<span>All approvals</span>
+						</a>
+					</div>
+				) : null}
+			</div>
+		</Card>
+	);
+}

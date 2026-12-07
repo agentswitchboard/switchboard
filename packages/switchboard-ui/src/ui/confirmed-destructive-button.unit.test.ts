@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createElement, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -173,6 +173,33 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 
 		rerenderWith({ disabled: false });
 		expect(confirmButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
+	});
+
+	it('closes the open dialog and never confirms when the action becomes disabled', async () => {
+		const { onConfirm, rerenderWith } = renderConfirmButton();
+		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
+		const confirmAction = within(screen.getByRole('alertdialog')).getByRole('button', {
+			name: 'Remove passkey',
+		});
+
+		rerenderWith({ disabled: true });
+		expect(confirmButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
+
+		// A press on the still-referenced final action (as during the exit transition) is ignored.
+		act((): void => {
+			confirmAction.click();
+		});
+		expect(onConfirm).not.toHaveBeenCalled();
+		await waitFor((): void => {
+			expect(screen.queryByRole('alertdialog')).toBeNull();
+		});
+
+		// Re-enabling does not resurrect the dialog.
+		rerenderWith({ disabled: false });
+		expect(confirmButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		expect(onConfirm).not.toHaveBeenCalled();
 	});
 
 	it('renders icon-only at rest with the label as accessible name and expands to text when armed', () => {

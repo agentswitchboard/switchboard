@@ -6,7 +6,7 @@ export const organizationAccessControl = createAccessControl({
 	...defaultStatements,
 	organization: [...defaultStatements.organization, 'view', 'readAudit'],
 	machine: ['enroll', 'revoke', 'setTokenLifetime'],
-	workspace: ['create'],
+	workspace: ['create', 'joinAny', 'discover', 'manageOrgSettings'],
 	workspaceAdmin: ['allowMachine', 'withdrawMachine', 'removeSession'],
 	approval: ['decide'],
 });
@@ -16,9 +16,10 @@ export const organizationRoles = {
 		...ownerAc.statements,
 		organization: [...ownerAc.statements.organization, 'view', 'readAudit'],
 		machine: ['enroll', 'revoke', 'setTokenLifetime'],
-		workspace: ['create'],
+		workspace: ['create', 'joinAny', 'discover', 'manageOrgSettings'],
 		workspaceAdmin: ['allowMachine', 'withdrawMachine', 'removeSession'],
 		approval: ['decide'],
 	}),
+	// No admin role: org_manager grants for non-Owners stay unactivated until Central DEL-04 rollout.
 	member: organizationAccessControl.newRole({}),
 };

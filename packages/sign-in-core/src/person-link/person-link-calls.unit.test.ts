@@ -7,6 +7,7 @@ import {
 	callPersonLink,
 	decodePersonLinkReply,
 	encodePersonLinkCall,
+	personLinkCalls,
 	personLinkReconnectCloseCode,
 	type PersonLinkCallName,
 	type PersonLinkSocket,
@@ -522,6 +523,152 @@ it.each(['NaN', '1e3', '-0', '01', '1.', '.5', '1'.repeat(41)])(
 		});
 	},
 );
+
+describe('workspace governance calls (0028) on the person link', () => {
+	const workspaceId = '019a3dce-2000-7000-8000-0000000000c1';
+	const memberRecord = {
+		membershipId: '019a3dce-2000-7000-8000-0000000000e1',
+		workspaceId,
+		personId,
+		role: 'workspaceOperator',
+		state: 'active',
+		addedVia: 'joinRequestApproved',
+		addedByPersonId: personId,
+		createdAt: '2026-12-06T10:00:00Z',
+		updatedAt: '2026-12-06T10:00:00Z',
+	};
+
+	it('encodes a role change as `workspaceMembership` with the camelCase role', () => {
+		// Act
+		const frame = encodePersonLinkCall({
+			call: 'workspaceMembership',
+			correlationId,
+			organizationId,
+			body: {
+				operation: 'updateMemberRole',
+				operationId,
+				workspaceId,
+				targetPersonId: personId,
+				role: 'workspaceManager',
+			},
+		});
+
+		// Assert
+		expect(JSON.parse(frame)).toStrictEqual({
+			kind: 'callCentral',
+			correlationId,
+			request: {
+				call: 'workspaceMembership',
+				envelope: {
+					target: organizationId,
+					body: {
+						operation: 'updateMemberRole',
+						operationId,
+						workspaceId,
+						targetPersonId: personId,
+						role: 'workspaceManager',
+					},
+				},
+			},
+		});
+	});
+
+	it('decodes a member answer and a standing-changed join-request decision', () => {
+		// Act
+		const member = decodePersonLinkReply({
+			call: 'workspaceMembership',
+			correlationId,
+			organizationId,
+			text: reply('workspaceMembership', { result: 'member', membership: memberRecord }),
+		});
+		const decision = {
+			result: 'decided',
+			request: {
+				joinRequestId: '019a3dce-2000-7000-8000-0000000000f1',
+				workspaceId,
+				requesterPersonId: personId,
+				requestedRole: 'workspaceOperator',
+				note: null,
+				state: 'declined',
+				resolutionReason: 'requesterStandingChanged',
+				decidedByPersonId: personId,
+				decidedAt: '2026-12-06T10:00:00Z',
+				expiresAt: '2026-12-13T10:00:00Z',
+				createdAt: '2026-12-06T09:00:00Z',
+				updatedAt: '2026-12-06T10:00:00Z',
+			},
+			membership: null,
+		};
+		const decided = decodePersonLinkReply({
+			call: 'workspaceJoinRequest',
+			correlationId,
+			organizationId,
+			text: reply('workspaceJoinRequest', decision),
+		});
+
+		// Assert
+		expect(member).toStrictEqual({
+			kind: 'answered',
+			answer: { result: 'member', membership: memberRecord },
+		});
+		expect(decided).toStrictEqual({ kind: 'answered', answer: decision });
+	});
+
+	it('decodes each listed workspace with every caller membership, and refuses a bare workspace', () => {
+		// Arrange
+		const decodeListing = (body: unknown): ReturnType<typeof decodePersonLinkReply> =>
+			decodePersonLinkReply({
+				call: 'listOrganizationWorkspaces',
+				correlationId,
+				organizationId,
+				text: reply('listOrganizationWorkspaces', body),
+			});
+		const listing = {
+			workspaces: (
+				['activeManager', 'activeOperator', 'activeMember', 'joinPending', 'notMember'] as const
+			).map((callerMembership) => ({ workspace, callerMembership })),
+			next: null,
+		};
+
+		// Act and Assert
+		expect(decodeListing(listing)).toStrictEqual({ kind: 'answered', answer: listing });
+		// The pre-0028 shape, an unnamed membership and an extra field are no answer at all.
+		for (const body of [
+			{ workspaces: [workspace], next: null },
+			{ workspaces: [{ workspace, callerMembership: 'pending' }], next: null },
+			{ workspaces: [{ workspace, callerMembership: 'notMember', role: 'x' }], next: null },
+			{ workspaces: [{ workspace }], next: null },
+		])
+			expect(decodeListing(body)).toStrictEqual({
+				kind: 'protocol-violation',
+				detail: 'answer shape',
+			});
+	});
+
+	it("refuses the UI's role spelling on the wire, both ways", () => {
+		// Act and Assert
+		expect(
+			personLinkCalls.workspaceMembership.body.safeParse({
+				operation: 'addMember',
+				operationId,
+				workspaceId,
+				targetPersonId: personId,
+				role: 'workspace_operator',
+			}).success,
+		).toBe(false);
+		expect(
+			decodePersonLinkReply({
+				call: 'workspaceMembership',
+				correlationId,
+				organizationId,
+				text: reply('workspaceMembership', {
+					result: 'member',
+					membership: { ...memberRecord, role: 'workspace_operator' },
+				}),
+			}),
+		).toStrictEqual({ kind: 'protocol-violation', detail: 'answer shape' });
+	});
+});
 
 it.each(['0', '-42.5', '100', '0.007'])(
 	'accepts valid QuestionNumber decimal spelling %s on both encode and decode',

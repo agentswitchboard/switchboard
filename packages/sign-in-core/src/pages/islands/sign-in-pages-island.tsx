@@ -40,6 +40,7 @@ import type {
 	PersonLinkCallPorts,
 	SecondFactorCode,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
+import { canJoinWorkspacesAsOwnerForState } from '#sign-in-core/pages/islands/organization-admin-shell-capabilities';
 import {
 	OrganizationPeople,
 	type OrganizationPeopleTransport,
@@ -362,6 +363,7 @@ function OrganizationAdminShellRoute(props: {
 				onDescriptionChange: setWorkspaceDescription,
 			}}
 			onWorkspacesChanged={handleWorkspacesChanged}
+			canJoinWorkspacesAsOwner={canJoinWorkspacesAsOwnerForState(state)}
 		/>
 	);
 	return state.navigation === undefined ? (

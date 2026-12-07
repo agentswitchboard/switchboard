@@ -12,6 +12,9 @@ import { availableStoreValue } from '#sign-in-core/storage/store-query-results';
 
 const nativePermissionRequests = {
 	'workspace:create': { workspace: ['create'] },
+	'workspace:joinAny': { workspace: ['joinAny'] },
+	'workspace:discover': { workspace: ['discover'] },
+	'workspace:manageOrgSettings': { workspace: ['manageOrgSettings'] },
 	'workspaceAdmin:allowMachine': { workspaceAdmin: ['allowMachine'] },
 	'workspaceAdmin:withdrawMachine': { workspaceAdmin: ['withdrawMachine'] },
 	'workspaceAdmin:removeSession': { workspaceAdmin: ['removeSession'] },

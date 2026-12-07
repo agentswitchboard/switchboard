@@ -110,6 +110,9 @@ afterEach((): void => {
 describe('fresh organization permission checks in a native endpoint context', () => {
 	it.each([
 		['workspace:create', { workspace: ['create'] }],
+		['workspace:joinAny', { workspace: ['joinAny'] }],
+		['workspace:discover', { workspace: ['discover'] }],
+		['workspace:manageOrgSettings', { workspace: ['manageOrgSettings'] }],
 		['workspaceAdmin:allowMachine', { workspaceAdmin: ['allowMachine'] }],
 		['workspaceAdmin:withdrawMachine', { workspaceAdmin: ['withdrawMachine'] }],
 		['workspaceAdmin:removeSession', { workspaceAdmin: ['removeSession'] }],

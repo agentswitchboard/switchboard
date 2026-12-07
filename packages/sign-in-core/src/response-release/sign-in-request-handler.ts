@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import {
 	isSignedInNavigationPath,
+	parseApprovalsDeeplinkPath,
 	switchboardSignOutPath,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import {
@@ -33,6 +34,8 @@ export function isPublicSignInRoute(
 	if (pathname === '/' || pathname === '/api/auth/error' || pathname === '/consent')
 		return method === 'GET';
 	if (isSignedInNavigationPath(pathname)) return method === 'GET';
+	// D118 deeplink: only a canonical UUIDv7 segment; any other `/approvals/...` path is not found.
+	if (parseApprovalsDeeplinkPath(pathname).kind === 'deeplink') return method === 'GET';
 	if (pathname === '/api/auth/link-social') return method === 'POST';
 	// Cookie-bound reads for the sign-in pages' browser components (owner, 12 Nov).
 	// The session token is stripped from get-session before it reaches scripts.

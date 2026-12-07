@@ -139,12 +139,17 @@ function scriptedCentral(props: {
 	};
 }
 
+/** One `ListOrganizationWorkspaces` entry; the caller's membership never changes what is offered. */
 function workspace(
 	workspaceId: string,
 	name: string,
 	state: 'active' | 'archiving' | 'archived' = 'active',
+	description = '',
 ): unknown {
-	return { workspaceId, name, description: '', state };
+	return {
+		workspace: { workspaceId, name, description, state },
+		callerMembership: 'notMember',
+	};
 }
 
 function interactive(central: ScriptedCentral): DeviceApprovalMode {
@@ -323,18 +328,13 @@ it('shows each workspace description beside its name, keeping the label the name
 			kind: 'answer',
 			body: {
 				workspaces: [
-					{
-						workspaceId: '019a3dce-2000-7000-8000-0000000000b1',
-						name: 'alpha',
-						description: 'Release builds for the web client',
-						state: 'active',
-					},
-					{
-						workspaceId: '019a3dce-2000-7000-8000-0000000000b2',
-						name: 'beta',
-						description: '   ',
-						state: 'active',
-					},
+					workspace(
+						'019a3dce-2000-7000-8000-0000000000b1',
+						'alpha',
+						'active',
+						'Release builds for the web client',
+					),
+					workspace('019a3dce-2000-7000-8000-0000000000b2', 'beta', 'active', '   '),
 				],
 				next: null,
 			},

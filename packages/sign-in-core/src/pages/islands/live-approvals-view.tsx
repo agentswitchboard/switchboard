@@ -10,6 +10,11 @@ import { RefreshCwIcon } from 'lucide-react';
 import * as React from 'react';
 
 import {
+	FocusedApprovalPanel,
+	type FocusedLiveApprovalRead,
+	type SessionJoinApprovalPort,
+} from '#sign-in-core/pages/islands/focused-approval-panel';
+import {
 	createOrganizationAdminLink,
 	type OrganizationAdminLink,
 	type PersonLinkCallPorts,
@@ -21,7 +26,9 @@ import {
 	readPersonApprovalView,
 	settleApprovalRecord,
 	settlementOfDecision,
+	shownApprovalViews,
 	submitPersonApprovalDecision,
+	type FocusedApprovalRead,
 	type PersonApprovalDecisionOutcome,
 	type PersonApprovalSettlement,
 } from '#sign-in-core/pages/islands/person-approvals-calls';
@@ -39,6 +46,10 @@ export interface LiveApprovalsViewProps {
 	readonly now?: () => number;
 	/** Central's waiting approvals, so the shell's badge can count them with machine logins. */
 	readonly onWaitingCountChange?: (count: number) => void;
+	/** `/approvals/<id>` (D118): this approval is focused above the list. */
+	readonly focusedApprovalId?: string;
+	/** Central's durable `session_join` approvals, once migration 0028's transport is wired. */
+	readonly sessionJoinApprovalPort?: SessionJoinApprovalPort;
 }
 
 type CentralApprovalsState =
@@ -117,6 +128,11 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		ReadonlyMap<string, PersonApprovalSettlement>
 	>(new Map());
 	const linkRef = React.useRef<OrganizationAdminLink | null>(null);
+	// The focused request as central answered a direct read of it: the authority over any listing
+	// row for the same request (`view: null` when it is not visible).
+	const [focusedRead, setFocusedRead] = React.useState<FocusedApprovalRead | null>(null);
+	// Bumped by Refresh, so the focused panel reads its request from central again too.
+	const [focusRefreshToken, setFocusRefreshToken] = React.useState(0);
 	const loadGeneration = React.useRef(0);
 	const retainedDecisions = React.useRef(new Map<string, RetainedDecision>());
 	// Another organization or link starts over: its approvals load afresh, with no notice and no
@@ -129,6 +145,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		setNotice(null);
 		setBusyRequestIds(new Set());
 		setSettlements(new Map());
+		setFocusedRead(null);
 	}
 
 	/** Loads central's approvals on `link`; the caller marks the view as refreshing first. */
@@ -145,23 +162,52 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		);
 	}, []);
 
+	/**
+	 * This organization's link, created on first use. The focused panel's effect runs before this
+	 * view's own (children first), so whichever asks first creates it; the effect below closes it.
+	 */
+	const ensureLink = React.useCallback((): OrganizationAdminLink => {
+		const existing = linkRef.current;
+		if (existing !== null) return existing;
+		const created = createOrganizationAdminLink({ organizationId, ports: personLink });
+		linkRef.current = created;
+		return created;
+	}, [organizationId, personLink]);
+
 	React.useEffect(() => {
-		const link = createOrganizationAdminLink({ organizationId, ports: personLink });
-		linkRef.current = link;
+		const link = ensureLink();
 		retainedDecisions.current.clear();
 		void reload(link);
 		return (): void => {
 			link.close();
 			if (linkRef.current === link) linkRef.current = null;
 		};
-	}, [organizationId, personLink, reload]);
+	}, [ensureLink, reload]);
 
+	/** Reads the focused ID as a live approval on this organization's link; a visible one leads. */
+	const readFocusedLiveApproval = React.useCallback(
+		async (requestId: string): Promise<FocusedLiveApprovalRead> => {
+			const link = ensureLink();
+			const read = await readPersonApprovalView({ link, requestId });
+			if (linkRef.current !== link) return 'unavailable';
+			if (read.kind === 'unavailable') return 'unavailable';
+			// Not permitted to see it answers like a missing request: nothing about it is disclosed.
+			setFocusedRead({ requestId, view: read.kind === 'visible' ? read.view : null });
+			return read.kind === 'visible' ? 'visible' : 'not-visible';
+		},
+		[ensureLink],
+	);
+
+	const focusedApprovalId = props.focusedApprovalId;
 	const views = React.useMemo(
 		() =>
-			central.kind === 'loaded'
-				? central.views.filter((view) => settlements.get(view.requestId)?.kind !== 'gone')
-				: null,
-		[central, settlements],
+			shownApprovalViews({
+				listed: central.kind === 'loaded' ? central.views : null,
+				focusedRead:
+					focusedRead !== null && focusedRead.requestId === focusedApprovalId ? focusedRead : null,
+				settlements,
+			}),
+		[central, settlements, focusedRead, focusedApprovalId],
 	);
 
 	const records = React.useMemo(
@@ -196,6 +242,12 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		if (read.kind === 'not-visible') {
 			setSettlements((current) => new Map(current).set(requestId, { kind: 'gone' }));
 		}
+		// A fresher read of the focused request becomes its authority too.
+		setFocusedRead((current) =>
+			current?.requestId === requestId
+				? { requestId, view: read.kind === 'visible' ? read.view : null }
+				: current,
+		);
 		setCentral((current) => {
 			if (current.kind !== 'loaded') return current;
 			return {
@@ -257,6 +309,24 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 
 	return (
 		<div className="flex min-w-0 flex-col gap-6">
+			{/* At once, never waiting for the inbox: a durable approval reads over its own port. */}
+			{focusedApprovalId !== undefined ? (
+				<FocusedApprovalPanel
+					focusedApprovalId={focusedApprovalId}
+					organizationId={organizationId}
+					readLiveApproval={readFocusedLiveApproval}
+					refreshToken={focusRefreshToken}
+					liveApprovalGone={
+						focusedRead !== null &&
+						focusedRead.requestId === focusedApprovalId &&
+						focusedRead.view === null
+					}
+					nextOperationId={personLink.nextId}
+					{...(props.sessionJoinApprovalPort === undefined
+						? {}
+						: { sessionJoinApprovalPort: props.sessionJoinApprovalPort })}
+				/>
+			) : null}
 			<div className="flex flex-col gap-3">
 				<div className="flex items-center justify-end gap-2">
 					<Button
@@ -269,6 +339,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 							if (link === null) return;
 							setNotice(null);
 							setRefreshing(true);
+							setFocusRefreshToken((current) => current + 1);
 							void reload(link);
 						}}
 					>
@@ -308,7 +379,8 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 						</Alert>
 					</div>
 				) : null}
-				{central.kind === 'loaded' ? (
+				{/* The focused approval's own read shows it even when the listing failed. */}
+				{views !== null ? (
 					<M2ApprovalsInboxView
 						organizationId={organizationId}
 						organizationName={props.organizationName}

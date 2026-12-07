@@ -39,7 +39,10 @@ import { requestFamily as passkeyUpdateFamily } from './passkey-update';
 import { requestFamily as passkeyVerifyRegistrationFamily } from './passkey-verify-registration';
 import { requestFamily as jwksFamily } from './public-jwks';
 import { requestFamily as rootRedirectFamily } from './root-redirect';
-import { requestFamily as shellApprovalsFamily } from './shell-approvals';
+import {
+	deeplinkRequestFamily as shellApprovalsDeeplinkFamily,
+	requestFamily as shellApprovalsFamily,
+} from './shell-approvals';
 import { requestFamily as shellMeFamily } from './shell-me';
 import { requestFamily as shellPeopleFamily } from './shell-people';
 import { requestFamily as signInFamily } from './sign-in';
@@ -66,6 +69,7 @@ export const requestFamilies = [
 	authErrorFamily,
 	consentFamily,
 	shellApprovalsFamily,
+	shellApprovalsDeeplinkFamily,
 	shellMeFamily,
 	shellPeopleFamily,
 	organizationAdminPageFamily,

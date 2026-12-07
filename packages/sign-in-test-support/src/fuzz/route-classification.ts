@@ -3,6 +3,7 @@ import {
 	personLinkCliMintPath,
 	personLinkWebMintPath,
 } from '#sign-in-test-support/fuzz/request-families/person-link-mint';
+import { approvalsDeeplinkPath } from '#sign-in-test-support/fuzz/request-families/shell-approvals';
 import {
 	documentedAnswersFor,
 	supportedSocialProviders,
@@ -43,7 +44,9 @@ const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 	},
 	{
 		method: 'GET',
-		paths: ['/approvals', '/me'],
+		// The D118 deeplink template is requested at a canonical UUIDv7 (shell-approvals.ts); any other
+		// `/approvals/...` segment is not admitted and answers the generic 404 like any unoffered path.
+		paths: ['/approvals', approvalsDeeplinkPath, '/me'],
 		exposure: ['signed-out', 'member', 'owner'],
 		requestParts: ['query'],
 		// Signed-in shell pages (sign-in-navigation.ts:92-122): the page for a person with a current
@@ -52,7 +55,8 @@ const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 		documentedAnswers: [200, 303, 403, 429],
 		disclosure: "Only the caller's own organization choices and the pages the current role allows.",
 		permittedRefusalEffects: ['none', 'expired-session-cleanup', 'cookie-delete'],
-		evidence: 'sign-in-navigation.ts:92-122; sign-in-navigation.host.e2e.test.ts',
+		evidence:
+			'sign-in-navigation.ts:92-122; sign-in-navigation.host.e2e.test.ts; live-browser-approvals.host.e2e.test.ts (D118 deeplink)',
 	},
 	{
 		method: 'GET',

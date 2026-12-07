@@ -15,6 +15,9 @@ const activeSession = {
 describe('K5 names the permission checked for this request', () => {
 	it.each([
 		'workspace:create',
+		'workspace:joinAny',
+		'workspace:discover',
+		'workspace:manageOrgSettings',
 		'workspaceAdmin:allowMachine',
 		'workspaceAdmin:withdrawMachine',
 		'workspaceAdmin:removeSession',

@@ -1,5 +1,5 @@
 export const centralSignInWireProvenance = {
-	commit: 'eea376f60257b2b082a6541443c7606b12cc4148',
+	commit: 'b8173e1444dbd285e9bc88c2ed8ca34c19e1b5c8',
 	source: 'crates/collaboration-central-core/contracts/central-sign-in.ts',
-	sha256: '41ca2d53fa2113a5c21a9017e82e0f45b48d6780171f3db66f63661e8534a603',
+	sha256: '6113e37634c2469c138b920559295302549d9b776ba18c5eb6fdc018cf655f0a',
 } as const;

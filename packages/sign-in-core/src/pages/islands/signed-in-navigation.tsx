@@ -19,6 +19,7 @@ import {
 	switchboardSignOutPath,
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
+import type { SessionJoinApprovalPort } from '#sign-in-core/pages/islands/focused-approval-panel';
 import type { LinkedAccountsPorts } from '#sign-in-core/pages/islands/linked-accounts';
 import { LiveApprovalsView } from '#sign-in-core/pages/islands/live-approvals-view';
 import { LiveRequestBar } from '#sign-in-core/pages/islands/live-request-bar';
@@ -190,6 +191,8 @@ export function SignedInNavigation(props: {
 	readonly linkedAccountsPorts: LinkedAccountsPorts;
 	/** Central's person link; `/approvals` lists and decides central's approvals over it. */
 	readonly personLink?: PersonLinkCallPorts;
+	/** Central's durable `session_join` approvals (D118), once migration 0028's transport is wired. */
+	readonly sessionJoinApprovalPort?: SessionJoinApprovalPort;
 }): React.ReactElement {
 	const { navigation, passkeyPorts } = props;
 	const [loadedPasskeys, setLoadedPasskeys] = React.useState<readonly KnownPasskeySummary[]>([]);
@@ -244,6 +247,12 @@ export function SignedInNavigation(props: {
 					canApproveMachines={navigation.showMachines === true}
 					pendingLogins={navigation.pendingDevices ?? []}
 					onWaitingCountChange={setCentralWaitingCount}
+					{...(navigation.focusedApprovalId === undefined
+						? {}
+						: { focusedApprovalId: navigation.focusedApprovalId })}
+					{...(props.sessionJoinApprovalPort === undefined
+						? {}
+						: { sessionJoinApprovalPort: props.sessionJoinApprovalPort })}
 				/>
 			) : navigation.page === '/approvals' ? (
 				<ApprovalsHomeView

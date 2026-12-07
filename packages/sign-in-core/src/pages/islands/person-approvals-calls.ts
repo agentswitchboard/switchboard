@@ -273,6 +273,32 @@ export function settlementOfDecision(
 	}
 }
 
+/** Central's direct answer for a focused request; `view: null` means it is not visible. */
+export interface FocusedApprovalRead {
+	readonly requestId: string;
+	readonly view: WireApprovalRequestView | null;
+}
+
+/**
+ * The views the inbox shows. A direct read of the focused request is the authority: it replaces
+ * any listing row for that request (or removes it when not visible) and comes first, and it shows
+ * even when the listing itself failed. Null when there is nothing to show an inbox for.
+ */
+export function shownApprovalViews(props: {
+	readonly listed: readonly WireApprovalRequestView[] | null;
+	readonly focusedRead: FocusedApprovalRead | null;
+	readonly settlements: ReadonlyMap<string, PersonApprovalSettlement>;
+}): readonly WireApprovalRequestView[] | null {
+	const { focusedRead } = props;
+	const focusedView = focusedRead?.view ?? null;
+	if (props.listed === null && focusedView === null) return null;
+	const others = (props.listed ?? []).filter(
+		(view) => focusedRead === null || view.requestId !== focusedRead.requestId,
+	);
+	const ordered = focusedView === null ? others : [focusedView, ...others];
+	return ordered.filter((view) => props.settlements.get(view.requestId)?.kind !== 'gone');
+}
+
 const settledExpiresLabel = 'Ended';
 
 function statusOfEffect(effect: 'allow' | 'decline' | 'abort' | undefined): ApprovalRequestStatus {

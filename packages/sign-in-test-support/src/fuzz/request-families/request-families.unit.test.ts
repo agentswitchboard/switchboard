@@ -1,7 +1,9 @@
+import { parseApprovalsDeeplinkPath } from '@agent-collaboration/sign-in-core';
 import * as hegel from '@hegeldev/hegel';
 import { expect, it } from 'vitest';
 
 import { requestFamilies, type RequestFamilyContext } from './index';
+import { approvalsDeeplinkPath } from './shell-approvals';
 import { syntheticRequestFamilyContext } from './synthetic-context';
 
 const context: RequestFamilyContext = {
@@ -14,7 +16,7 @@ const context: RequestFamilyContext = {
 
 it('generates the registered method and legal fetch transport for each family', () => {
 	const identities = requestFamilies.map(({ route }) => `${route.method} ${route.path}`);
-	expect(identities).toHaveLength(59);
+	expect(identities).toHaveLength(60);
 	expect(new Set(identities).size).toBe(identities.length);
 	for (const family of requestFamilies) {
 		const encodings = new Set<string>();
@@ -28,7 +30,11 @@ it('generates the registered method and legal fetch transport for each family', 
 					labels.add(generated.label.split(':')[0] ?? '');
 					completeLabels.add(generated.label);
 					const url = new URL(generated.pathname, context.issuer);
-					expect(url.pathname).toBe(family.route.path);
+					if (family.route.path === approvalsDeeplinkPath) {
+						expect(parseApprovalsDeeplinkPath(url.pathname).kind).toBe('deeplink');
+					} else {
+						expect(url.pathname).toBe(family.route.path);
+					}
 					expect(generated.init.method).toBe(family.route.method);
 					expect(generated.expectation).toBe('success-or-refusal');
 					expect(family.callers).toEqual(['signed-out', 'member', 'owner']);

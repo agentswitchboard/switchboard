@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
 import { personApprovalCalls } from '#sign-in-core/person-link/person-approval-wire';
+import {
+	callerWorkspaceMembershipSchema,
+	workspaceGovernanceCalls,
+} from '#sign-in-core/person-link/workspace-membership-wire';
 
 export {
 	approvalDecideReplySchema,
@@ -27,6 +31,19 @@ export {
 	type WireSessionCallDecision,
 	type WireSessionCallOperation,
 } from '#sign-in-core/person-link/person-approval-wire';
+export {
+	callerWorkspaceMembershipSchema,
+	type CallerWorkspaceMembership,
+	workspaceGovernanceCalls,
+	workspaceJoinRequestOpSchema,
+	workspaceJoinRequestReplySchema,
+	workspaceMembershipReplySchema,
+	workspaceMembershipRequestSchema,
+	type WorkspaceJoinRequestOp,
+	type WorkspaceJoinRequestReply,
+	type WorkspaceMembershipReply,
+	type WorkspaceMembershipRequest,
+} from '#sign-in-core/person-link/workspace-membership-wire';
 
 /**
  * The person calls sign-in's pages and command-line client make to central over the C8 person
@@ -45,6 +62,13 @@ export const organizationWorkspaceSchema = z.strictObject({
 	state: organizationWorkspaceState,
 });
 export type OrganizationWorkspace = z.infer<typeof organizationWorkspaceSchema>;
+
+/** One `ListOrganizationWorkspaces` entry: the workspace and the caller's own membership of it. */
+export const organizationWorkspaceListEntrySchema = z.strictObject({
+	workspace: organizationWorkspaceSchema,
+	callerMembership: callerWorkspaceMembershipSchema,
+});
+export type OrganizationWorkspaceListEntry = z.infer<typeof organizationWorkspaceListEntrySchema>;
 
 const notPermittedSchema = z.strictObject({ kind: z.literal('notPermitted') });
 const secondFactorRequiredSchema = z.strictObject({
@@ -100,7 +124,7 @@ export const personLinkCalls = {
 			limit: z.number().int().min(1).max(100),
 		}),
 		answer: z.strictObject({
-			workspaces: z.array(organizationWorkspaceSchema),
+			workspaces: z.array(organizationWorkspaceListEntrySchema),
 			next: uuidV7.nullable(),
 		}),
 	},
@@ -158,6 +182,7 @@ export const personLinkCalls = {
 		]),
 	},
 	...personApprovalCalls,
+	...workspaceGovernanceCalls,
 } as const satisfies Record<string, { readonly body: z.ZodType; readonly answer: z.ZodType }>;
 export type PersonLinkCallName = keyof typeof personLinkCalls;
 export type PersonLinkCallBody<Name extends PersonLinkCallName> = z.infer<
@@ -288,6 +313,8 @@ const answerSchemas: {
 	listPersonApprovals: personLinkCalls.listPersonApprovals.answer,
 	readPersonApproval: personLinkCalls.readPersonApproval.answer,
 	decidePersonApproval: personLinkCalls.decidePersonApproval.answer,
+	workspaceMembership: personLinkCalls.workspaceMembership.answer,
+	workspaceJoinRequest: personLinkCalls.workspaceJoinRequest.answer,
 };
 
 function answerSchema<Name extends PersonLinkCallName>(

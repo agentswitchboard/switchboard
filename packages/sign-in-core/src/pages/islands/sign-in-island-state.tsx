@@ -46,6 +46,8 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 		resume: z.string().nullable(),
 		resumeProfile: resumeProfileSchema.optional(),
 		deviceUserCode: z.string().optional(),
+		/** D118 `approval=` continuation, kept across setup steps like `deviceUserCode`. */
+		approvalRequestId: uuid7Schema.optional(),
 		createOrganization: z.boolean(),
 		noOrganization: z.boolean(),
 		showNavigationLink: z.boolean(),
@@ -68,6 +70,7 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 		resume: z.string().nullable(),
 		resumeProfile: resumeProfileSchema.optional(),
 		deviceUserCode: z.string().optional(),
+		approvalRequestId: uuid7Schema.optional(),
 	}),
 	z.strictObject({
 		kind: z.literal('recovery-codes'),

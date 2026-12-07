@@ -32,9 +32,13 @@ import {
 } from '#sign-in-core/better-auth/provider-request-state';
 import { readProviderRouterBody } from '#sign-in-core/better-auth/provider-router-body';
 import {
+	approvalContinuationLandingPath,
+	readApprovalContinuation,
 	readSignedInNavigationAccount,
+	resolveSignedInNavigationTarget,
 	respondToSignedInNavigation,
 	signedInNavigationMembership,
+	type ApprovalContinuation,
 } from '#sign-in-core/better-auth/sign-in-navigation';
 import { respondToStagingVerificationEntry } from '#sign-in-core/better-auth/staging-verification-entry';
 import {
@@ -55,7 +59,6 @@ import {
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import {
-	isSignedInNavigationPath,
 	organizationPeoplePermission,
 	signedInNavigationRoutes,
 } from '#sign-in-core/contracts/sign-in-navigation';
@@ -396,9 +399,15 @@ export function createSignInHttpHandler(
 				});
 			if (url.pathname === organizationAdminPagePath)
 				return await respondToOrganizationAdmin(request, state);
-			if (isSignedInNavigationPath(url.pathname))
+			// `/approvals/<requestId>` serves the `/approvals` page focused on that request (D118);
+			// route admission already refused every other path under `/approvals/`.
+			const signedInTarget = resolveSignedInNavigationTarget(url.pathname);
+			if (signedInTarget !== null)
 				return await respondToSignedInNavigation({
-					page: url.pathname,
+					page: signedInTarget.page,
+					...(signedInTarget.kind === 'focusedApproval'
+						? { focusedApprovalId: signedInTarget.focusedApprovalId }
+						: {}),
 					url,
 					headers: request.headers,
 					provider: createSignInProvider({
@@ -409,10 +418,10 @@ export function createSignInHttpHandler(
 					store: configuration.store,
 					platform: configuration.platform,
 					machineLoginEnabled: machineLogin !== undefined,
-					...(url.pathname === '/approvals'
+					...(signedInTarget.page === '/approvals'
 						? { centralWebSocketOrigin: configuration.configuration.centralWebSocketOrigin }
 						: {}),
-					...(url.pathname === '/approvals' && machineLogin !== undefined
+					...(signedInTarget.page === '/approvals' && machineLogin !== undefined
 						? {
 								routerClientId: machineLogin.routerClientId,
 								openDatabase: configuration.openDatabase,
@@ -435,6 +444,13 @@ export function createSignInHttpHandler(
 					url.searchParams.getAll('device').length !== 1)
 			)
 				return invalidRequestResponse();
+			// D118's `approval=` continuation follows `device=`: one canonical request ID, never
+			// beside another continuation, refused before any session read or factor effect.
+			const approvalContinuation: ApprovalContinuation =
+				factorRoute || ownerPage ? readApprovalContinuation(url) : { kind: 'absent' };
+			if (approvalContinuation.kind === 'refused') return invalidRequestResponse();
+			const approvalRequestId =
+				approvalContinuation.kind === 'approval' ? approvalContinuation.requestId : null;
 
 			// Validate continuation before any native factor mutation, not after
 			// confirmation has already rotated the browser's session cookie.
@@ -474,7 +490,12 @@ export function createSignInHttpHandler(
 					!url.searchParams.has('error')
 				) {
 					const existingAccount = await readCurrentAccount();
-					if (existingAccount !== null) return seeOtherPath(signedInLandingPath(existingAccount));
+					if (existingAccount !== null)
+						return seeOtherPath(
+							approvalRequestId === null
+								? signedInLandingPath(existingAccount)
+								: approvalContinuationLandingPath(existingAccount, url, approvalRequestId).location,
+						);
 				}
 				let createOrganization = false;
 				let organizationSetup:
@@ -487,6 +508,10 @@ export function createSignInHttpHandler(
 				const activeOrganizationId = account?.activeOrganization?.organizationId ?? null;
 				if (deviceUserCode !== null && activeOrganizationId !== null)
 					return seeOtherPath(`/device?user_code=${encodeURIComponent(deviceUserCode)}`);
+				if (approvalRequestId !== null && account !== null) {
+					const approvalLanding = approvalContinuationLandingPath(account, url, approvalRequestId);
+					if (approvalLanding.kind === 'approval') return seeOtherPath(approvalLanding.location);
+				}
 				const selectionRequired = memberships.length > 0 && activeOrganizationId === null;
 				if (account?.activeOrganization?.role === 'owner') {
 					const organizationId = account.activeOrganization.organizationId;
@@ -520,6 +545,7 @@ export function createSignInHttpHandler(
 					ready: url.pathname === '/owner-ready',
 					configuration: configuration.configuration,
 					...(deviceUserCode === null ? {} : { deviceUserCode }),
+					...(approvalRequestId === null ? {} : { approvalRequestId }),
 					resume: pageContinuation.kind === 'resume' ? pageContinuation.authorization : null,
 					resumeProfile: pageContinuation.kind === 'resume' ? pageContinuation.profile : undefined,
 				});
@@ -647,6 +673,7 @@ export function createSignInHttpHandler(
 					resume: factorResume,
 					resumeProfile: factorResumeProfile,
 					deviceUserCode: factorRoute ? (deviceUserCode ?? undefined) : undefined,
+					approvalRequestId: factorRoute ? (approvalRequestId ?? undefined) : undefined,
 					response: providerLimitedResponse({
 						response,
 						requestClass: admission.requestClass,
@@ -706,6 +733,7 @@ export function createSignInHttpHandler(
 				resume: factorResume,
 				resumeProfile: factorResumeProfile,
 				deviceUserCode: factorRoute ? (deviceUserCode ?? undefined) : undefined,
+				approvalRequestId: factorRoute ? (approvalRequestId ?? undefined) : undefined,
 			});
 		} catch {
 			await Promise.allSettled(
