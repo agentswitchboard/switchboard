@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import { securityChecks } from '../../verification/security-checks';
 import { resolveVerificationSelection } from './verification-cli';
 import { decideTestRun, testReportSchema } from './verification-decisions';
+import { flows as verificationFlows } from './verification-flows';
 import { selectSecurityTests } from './verification-runner';
 
 // The adopted coverage table, independent of the producer lists.
@@ -24,7 +25,7 @@ const controls = [
 	'stale-reply',
 ];
 
-it('defaults the aggregate to the adopted five journeys', (): void => {
+it('keeps the five baseline journeys as the default aggregate', (): void => {
 	expect(
 		resolveVerificationSelection({ journey: 'all', flows: undefined, checks: undefined }),
 	).toEqual({ flows: journeys, checks: [] });
@@ -34,7 +35,51 @@ it('selects machine login alone without security checks', (): void => {
 	expect(
 		resolveVerificationSelection({ journey: 'machine-login', flows: undefined, checks: undefined }),
 	).toEqual({ flows: ['machine-login'], checks: [] });
+	const machine = verificationFlows.find(({ id }) => id === 'machine-login');
+	expect(machine?.minimumCommit).toBe('005e13034db88501c9129538c32a8802b0cab616');
+	expect(machine?.selections('node').flatMap(({ files }) => files)).toContain(
+		'packages/sign-in-test-support/src/machine-refresh-resilience.hegel.host.e2e.test.ts',
+	);
 });
+
+it.each(['node', 'cloudflare'] as const)(
+	'selects People on %s with its own nine-case record-fault gate',
+	(host): void => {
+		expect(
+			resolveVerificationSelection({ journey: 'people', flows: undefined, checks: undefined }),
+		).toEqual({
+			flows: ['people'],
+			checks: [],
+		});
+		expect(
+			resolveVerificationSelection({ journey: 'all', flows: 'people', checks: undefined }),
+		).toEqual({ flows: ['people'], checks: [] });
+		const people = verificationFlows.find(({ id }) => id === 'people');
+		const selections = people?.selections(host) ?? [];
+		expect(selections).toContainEqual({
+			files: ['packages/sign-in-test-support/src/people-record-faults.host.e2e.test.ts'],
+			pattern: 'people:',
+			minimumPassed: 9,
+		});
+		const http = selections.find(({ files }) =>
+			files.includes('packages/sign-in-test-support/src/people-request-limits.host.e2e.test.ts'),
+		);
+		expect(http?.allowedSkips).toEqual(
+			host === 'node'
+				? [
+						'people: the service page real Miniflare binding refuses within 601 requests without a write, and another address still passes',
+					]
+				: [],
+		);
+		const browser = selections.find(({ files }) =>
+			files.includes(
+				'packages/sign-in-test-support/src/people-organization-browser.host.e2e.test.ts',
+			),
+		);
+		expect(browser?.requiredNames?.filter((name) => name.endsWith(` on ${host}`))).toHaveLength(2);
+		expect(browser?.requiredNames).toHaveLength(3);
+	},
+);
 
 it('keeps all journeys for the approved journey-only aggregate and all checks for the security entry', (): void => {
 	expect(

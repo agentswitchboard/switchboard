@@ -2,6 +2,7 @@ import * as hegel from '@hegeldev/hegel';
 import * as generators from '@hegeldev/hegel/generators';
 import { expect, it } from 'vitest';
 
+import { createReachTracker } from '../../sign-in-test-support/src/fuzz/reach-assertions.js';
 import {
 	authorizeModeledTransaction,
 	bindModeledTransaction,
@@ -287,6 +288,84 @@ function exerciseCapacityAndExpiry(state: CeremonyModelState): void {
 	consumeModeledCallback(state, transaction, 'none');
 	consumeModeledCallback(state, transaction, 'none');
 }
+
+const transactionExpiryCases = [
+	{ offset: -1, outcome: 'transaction-live-before-expiry', phase: 'consuming-callback' },
+	{ offset: 0, outcome: 'transaction-expired-at-expiry', phase: 'removed' },
+	{ offset: 1, outcome: 'transaction-expired-after-expiry', phase: 'removed' },
+] as const;
+
+it('M2 witnesses the exact expiry and last-free/full capacity boundaries', (): void => {
+	const coverage = createReachTracker([
+		'transaction-live-before-expiry',
+		'transaction-expired-at-expiry',
+		'transaction-expired-after-expiry',
+		'transaction-last-free',
+		'transaction-full',
+		'completion-last-free',
+		'completion-full',
+		'completion-expired-at-expiry',
+		'transaction-capacity-reopens',
+	]);
+	const limits = {
+		maxTransactions: 2,
+		maxCompletionSessions: 1,
+		transactionTtlMs: 10,
+		completionTtlMs: 8,
+	};
+	for (const { offset, outcome, phase } of transactionExpiryCases) {
+		const state = createCeremonyModel(limits);
+		const transaction = createModeledTransaction(state, false);
+		if (transaction === undefined) throw new Error('Fresh transaction has no capacity');
+		bindModeledTransaction(state, transaction, modelPrincipal);
+		authorizeModeledTransaction(state, transaction);
+		state.clock.nowMs = transaction.expiresAtMs + offset;
+		consumeModeledCallback(state, transaction, 'none');
+		expect(transaction.phase).toBe(phase);
+		assertRetainedCeremonies(state);
+		coverage.mark(outcome);
+	}
+
+	const state = createCeremonyModel(limits);
+	const first = createModeledTransaction(state, false);
+	const last = createModeledTransaction(state, false);
+	if (first === undefined || last === undefined) throw new Error('Expected both transaction slots');
+	assertRetainedCeremonies(state);
+	coverage.mark('transaction-last-free');
+	expect(createModeledTransaction(state, false)).toBeUndefined();
+	assertRetainedCeremonies(state);
+	coverage.mark('transaction-full');
+
+	for (const transaction of [first, last]) {
+		bindModeledTransaction(state, transaction, modelPrincipal);
+		authorizeModeledTransaction(state, transaction);
+		consumeModeledCallback(state, transaction, 'none');
+	}
+	const completion = completeModeledCallback(state, first);
+	if (completion === undefined) throw new Error('Expected the last completion slot');
+	assertRetainedCeremonies(state);
+	coverage.mark('completion-last-free');
+	expect(completeModeledCallback(state, last)).toBeUndefined();
+	assertRetainedCeremonies(state);
+	coverage.mark('completion-full');
+
+	state.clock.nowMs = completion.expiresAtMs;
+	decideModeledCompletion(state, completion, 'none', false);
+	assertRetainedCeremonies(state);
+	coverage.mark('completion-expired-at-expiry');
+
+	// Fill the transaction slot freed by the successful completion, then cross transaction expiry.
+	const replacement = createModeledTransaction(state, false);
+	if (replacement === undefined) throw new Error('Expected a free transaction slot');
+	expect(createModeledTransaction(state, false)).toBeUndefined();
+	state.clock.nowMs = last.expiresAtMs;
+	expect(state.store.reapExpired()).toEqual({ transactionCount: 1, completionSessionCount: 0 });
+	expect(reapModeledCeremonies(state)).toEqual({ transactionCount: 1, completionSessionCount: 0 });
+	expect(createModeledTransaction(state, false)).toBeDefined();
+	assertRetainedCeremonies(state);
+	coverage.mark('transaction-capacity-reopens');
+	coverage.assertAllReached('OAuth transaction and completion boundaries');
+});
 
 function exerciseCancellation(state: CeremonyModelState): void {
 	for (const ownerInitiated of [false, true]) {

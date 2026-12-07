@@ -8,7 +8,7 @@ import {
 	type RequestFamily,
 	type VariantStep,
 } from '#sign-in-test-support/fuzz/request-families/index';
-import { variantKey } from '#sign-in-test-support/fuzz/request-families/request-family';
+import { formFamily, variantKey } from '#sign-in-test-support/fuzz/request-families/request-family';
 import { syntheticRequestFamilyContext } from '#sign-in-test-support/fuzz/request-families/synthetic-context';
 
 const context = syntheticRequestFamilyContext;
@@ -77,7 +77,8 @@ function assertChangedFields(
 		(name) => validFields[name] !== fields[name],
 	);
 	if (step.mutation === 'valid') expect(changed).toEqual([]);
-	else if (step.field !== null) expect(changed).toEqual([step.field]);
+	else if (step.field !== null)
+		expect(changed, `${variantKey(step)} changes only its named field`).toEqual([step.field]);
 	else expect(changed).toEqual(['unexpected']);
 }
 
@@ -109,7 +110,9 @@ function assertRequestsAreTheirVariants(built: readonly GeneratedRequest[]): voi
 		}
 		if (step.encoding === 'malformed') {
 			// Planned: exactly an unclosed JSON object under application/json, not any unparsable input.
-			expect(contentType).toBe('application/json');
+			expect(contentType, 'Malformed JSON keeps the application/json media type').toBe(
+				'application/json',
+			);
 			expect(request.init.body).toBe('{');
 			expect(fields).toBeUndefined();
 			continue;
@@ -146,8 +149,8 @@ function assertRequestsAreTheirVariants(built: readonly GeneratedRequest[]): voi
 }
 
 /**
- * The encoding x field x mutation inventory of a route, written here from the route's own kind and
- * the field names on its valid request's wire, not built from the step constructors the schedules use.
+ * The encoding x field x mutation inventory for the campaign's valid requests. The field lists
+ * name the exercised subset of each accepted request contract.
  */
 const independentMutations = ['near-valid', 'boundary', 'wrong-type'] as const;
 /** Form routes that also accept a JSON body; authorize takes a form only. */
@@ -159,6 +162,105 @@ const formAndJsonRoutes = new Set([
 	'/api/auth/oauth2/revoke',
 ]);
 const formOnlyRoutes = new Set(['/api/auth/oauth2/authorize']);
+const authorizeFields = [
+	'response_type',
+	'client_id',
+	'redirect_uri',
+	'resource',
+	'code_challenge',
+	'code_challenge_method',
+	'state',
+] as const;
+const providerCallbackFields = ['code', 'state'] as const;
+const socialReturnFields = ['provider', 'callbackURL'] as const;
+const personTokenFields = [
+	'client_id',
+	'code',
+	'code_verifier',
+	'redirect_uri',
+	'resource',
+] as const;
+const deviceTokenFields = ['grant_type', 'client_id', 'device_code'] as const;
+const refreshTokenFields = ['grant_type', 'client_id', 'refresh_token'] as const;
+const routeFields: Readonly<Record<string, readonly string[]>> = {
+	'/': [],
+	'/sign-in': [],
+	'/owner-ready': [],
+	'/consent': [],
+	'/approvals': [],
+	'/approvals/{request_id}': [],
+	'/me': [],
+	'/people': [],
+	'/organization-admin': [],
+	'/.well-known/openid-configuration': [],
+	'/.well-known/oauth-authorization-server': [],
+	'/.well-known/fleet-login': [],
+	'/api/auth/.well-known/openid-configuration': [],
+	'/api/auth/.well-known/oauth-authorization-server': [],
+	'/api/auth/jwks': [],
+	'/api/auth/error': ['error'],
+	'/api/auth/get-session': ['disableCookieCache'],
+	'/api/auth/list-accounts': [],
+	'/api/auth/owner/bootstrap': [],
+	'/api/auth/callback/google': providerCallbackFields,
+	'/api/auth/callback/github': providerCallbackFields,
+	'/api/auth/link-social': socialReturnFields,
+	'/api/auth/sign-in/social': socialReturnFields,
+	'/api/auth/oauth2/authorize': authorizeFields,
+	'/api/auth/oauth2/revoke': ['client_id', 'token', 'token_type_hint'],
+	'/device': ['user_code'],
+	'/api/auth/device': ['user_code'],
+	'/api/auth/device/code': ['client_id', 'machine_id', 'machine_label', 'organization_id', 'scope'],
+	'/api/auth/machine-login/approve': ['userCode', 'allowedWorkspaces'],
+	'/api/auth/machine-login/deny': ['userCode'],
+	'/api/auth/passkey/generate-register-options': ['name'],
+	'/api/auth/passkey/list-user-passkeys': [],
+	'/api/auth/passkey/verify-registration': ['response', 'name'],
+	'/api/auth/passkey/update-passkey': ['id', 'name'],
+	'/api/auth/passkey/remove': ['id'],
+	'/api/auth/passkey/confirm-options': [],
+	'/api/auth/passkey/confirm': ['challengeId', 'response'],
+	'/api/auth/two-factor/enable': ['password'],
+	'/api/auth/two-factor/generate-backup-codes': ['password'],
+	'/api/auth/two-factor/remove-app': ['code'],
+	'/api/auth/two-factor/verify-backup-code': ['code'],
+	'/api/auth/two-factor/verify-totp': ['code', 'trustDevice'],
+	'/api/auth/organization/create': ['name', 'slug'],
+	'/api/auth/organization/invite-member': ['organizationId', 'email', 'role'],
+	'/api/auth/organization/cancel-invitation': ['invitationId'],
+	'/api/auth/organization/accept-invitation': ['invitationId'],
+	'/api/auth/organization/remove-member': ['organizationId', 'memberIdOrEmail'],
+	'/api/auth/organization/set-active': ['organizationId'],
+	'/api/auth/organization/retry-provisioning': ['organizationId'],
+	'/api/auth/organization/self-context': [],
+	'/api/auth/organization/people-list': ['organizationId', 'offset'],
+	'/api/auth/organization/people': ['organizationId'],
+	'/api/auth/organization/person-membership': ['organizationId', 'email'],
+	'/api/auth/switchboard/sign-out': [],
+	'/api/ui/compose': [
+		'submissionId',
+		'prompt',
+		'destination',
+		'organizationName',
+		'viewerRole',
+		'activeProposalKind',
+		'knownWorkspaces',
+		'knownPasskeys',
+		'pendingApprovalCount',
+	],
+};
+
+function expectedWireFields(path: string, flow?: VariantStep['flow']): readonly string[] {
+	if (path === '/api/auth/oauth2/token') {
+		if (flow === 'machine-device') return deviceTokenFields;
+		if (flow === 'machine-refresh') return refreshTokenFields;
+		return ['grant_type', ...personTokenFields];
+	}
+	if (path === '/api/auth/oauth2/introspect') return ['client_id', 'token'];
+	const fields = routeFields[path];
+	if (fields === undefined) throw new Error(`No independent request field list for ${path}`);
+	return fields;
+}
 
 function machineTokenInventory(flow: string, fields: readonly string[]): readonly string[] {
 	return [
@@ -205,12 +307,12 @@ function independentInventory(family: RequestFamily): readonly string[] {
 			'form|-|valid',
 			'form|grant_type|unsupported-grant',
 			'wrong-content-type|-|valid',
-			...['client_id', 'code', 'code_verifier', 'redirect_uri', 'resource'].flatMap((field) => [
+			...personTokenFields.flatMap((field) => [
 				`form|${field}|near-valid`,
 				`form|${field}|boundary`,
 			]),
-			...machineTokenInventory('machine-device', ['grant_type', 'client_id', 'device_code']),
-			...machineTokenInventory('machine-refresh', ['grant_type', 'client_id', 'refresh_token']),
+			...machineTokenInventory('machine-device', deviceTokenFields),
+			...machineTokenInventory('machine-refresh', refreshTokenFields),
 		].toSorted();
 	if (path === '/api/auth/oauth2/introspect')
 		return [
@@ -219,9 +321,7 @@ function independentInventory(family: RequestFamily): readonly string[] {
 			'form|token|boundary',
 			'wrong-content-type|-|valid',
 		].toSorted();
-	const valid = generateOnce(family, family.variantSteps(context)[0]);
-
-	const names = Object.keys(fieldsOf(valid) ?? {});
+	const names = expectedWireFields(path);
 	const fieldCases = (encoding: string): string[] => [
 		`${encoding}|-|valid`,
 		...(names.length === 0
@@ -242,9 +342,10 @@ function independentInventory(family: RequestFamily): readonly string[] {
 /** Both schedules, the coverage plan and what random draws produce, equal the independent inventory. */
 function assertSchedulesEqualInventory(family: RequestFamily): void {
 	const inventory = independentInventory(family);
-	expect(family.variantSteps(context).map(variantKey).toSorted(), 'coverage plan').toEqual(
-		inventory,
-	);
+	expect(
+		family.variantSteps(context).map(variantKey).toSorted(),
+		'Coverage plan equals independent contract inventory',
+	).toEqual(inventory);
 	expect([...randomVariantKeys(family, 4000)].toSorted(), 'random generator').toEqual(inventory);
 }
 
@@ -252,12 +353,28 @@ function assertSchedulesEqualInventory(family: RequestFamily): void {
 function assertRandomDrawsStayInsidePass(family: RequestFamily): void {
 	const keys = family.variantSteps(context).map(variantKey);
 	const reachable = randomVariantKeys(family, 3000);
-	expect([...reachable].filter((key) => !keys.includes(key))).toEqual([]);
+	expect(
+		[...reachable].filter((key) => !keys.includes(key)),
+		'Random variants missing from the coverage pass',
+	).toEqual([]);
 }
+
+const comparableWireEncodings = new Set(['json', 'form', 'query']);
 
 function assertFamilyIsProved(family: RequestFamily): void {
 	assertSchedulesEqualInventory(family);
-	assertRequestsAreTheirVariants(assertPassMatchesWhatIsBuilt(family));
+	const built = assertPassMatchesWhatIsBuilt(family);
+	for (const request of built) {
+		const step = request.variant;
+		if (step.mutation !== 'valid' || !comparableWireEncodings.has(step.encoding)) continue;
+		const fields = fieldsOf(request);
+		const route = family.route.path;
+		expect(
+			fields === undefined ? undefined : Object.keys(fields).toSorted(),
+			`${route} valid ${variantKey(step)} wire fields`,
+		).toEqual(expectedWireFields(route, step.flow).toSorted());
+	}
+	assertRequestsAreTheirVariants(built);
 	assertRandomDrawsStayInsidePass(family);
 }
 
@@ -308,15 +425,28 @@ it('wrong builds are caught: unchanged valid JSON labelled as a field mutation, 
 	};
 	expect(() =>
 		assertRequestsAreTheirVariants(assertPassMatchesWhatIsBuilt(labelsValidAsMutation)),
-	).toThrow();
+	).toThrow(`${variantKey(mutationStep)} changes only its named field`);
 	// Wrong build 2: the pass drops one variant family that random draws still reach.
 	const dropsOne: RequestFamily = {
 		...callbackFamily,
 		variantSteps: (ctx) => callbackFamily.variantSteps(ctx).slice(1),
 	};
-	expect(() => assertRandomDrawsStayInsidePass(dropsOne)).toThrow();
+	expect(() => assertRandomDrawsStayInsidePass(dropsOne)).toThrow(
+		'Random variants missing from the coverage pass',
+	);
 	// The real family passes the same checks.
 	expect(() => assertFamilyIsProved(callbackFamily)).not.toThrow();
+});
+
+it('detects a callback field omitted from the valid wire request and both schedules', (): void => {
+	const callbackWithoutState = formFamily(
+		'/api/auth/callback/google',
+		() => ({ code: 'provider-code' }),
+		true,
+	);
+	expect(() => assertFamilyIsProved(callbackWithoutState)).toThrow(
+		'Coverage plan equals independent contract inventory',
+	);
 });
 
 describe('B4 closure: independent inventory, token fields, and the planned malformed input', (): void => {
@@ -348,7 +478,9 @@ describe('B4 closure: independent inventory, token fields, and the planned malfo
 	it('fails when the same case is missing from both the plan and the random generator', (): void => {
 		const dropped = 'form|code_verifier|boundary';
 		expect(tokenFamily.variantSteps(context).map(variantKey)).toContain(dropped);
-		expect(() => assertFamilyIsProved(dropsFromBoth(tokenFamily, dropped))).toThrow();
+		expect(() => assertFamilyIsProved(dropsFromBoth(tokenFamily, dropped))).toThrow(
+			'Coverage plan equals independent contract inventory',
+		);
 	});
 
 	it('accepts only the malformed input it planned, not any unparsable wire input', (): void => {
@@ -372,7 +504,7 @@ describe('B4 closure: independent inventory, token fields, and the planned malfo
 		};
 		expect(() =>
 			assertRequestsAreTheirVariants(assertPassMatchesWhatIsBuilt(sendsAnotherUnparsableInput)),
-		).toThrow();
+		).toThrow('Malformed JSON keeps the application/json media type');
 	});
 });
 
