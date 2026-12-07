@@ -63,6 +63,11 @@ import {
 	signedInNavigationRoutes,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
+import {
+	noopSignInTracer,
+	runSignInTracedOperation,
+	type SignInTracer,
+} from '#sign-in-core/contracts/sign-in-tracing';
 import type { StagingVerificationSecret } from '#sign-in-core/contracts/staging-verification-secret';
 import { parseDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import { guardMachineLoginDecisions } from '#sign-in-core/machine-login/fleet-guarded-machine-decisions';
@@ -113,6 +118,7 @@ export {
 
 /** Real Better Auth HTTP always returns through the portable release fence. No raw person API is published. */
 export interface SignInHttpHandlerOptions {
+	readonly tracer?: SignInTracer | undefined;
 	/** The host keeps work alive past the response: `waitUntil` on Workers, tracked on Node. */
 	readonly deferAfterResponse?: (work: Promise<unknown>) => void;
 	/** Optional stateless composer proxy upstream for same-origin `POST /api/ui/compose`. */
@@ -127,6 +133,7 @@ export function createSignInHttpHandler(
 	configurationInput: SignInHttpConfiguration,
 	options: SignInHttpHandlerOptions = {},
 ): (request: Request) => Promise<Response> {
+	const tracer = options.tracer ?? noopSignInTracer;
 	const decisions = configurationInput.machineLoginDecisions;
 	const runFleetCall = createOrganizationFleetCallRunner(configurationInput);
 	const configuration: SignInHttpConfiguration = {
@@ -209,7 +216,10 @@ export function createSignInHttpHandler(
 			};
 		};
 		if (request.method !== 'GET') return Response.json({ error: 'not-found' }, { status: 404 });
-		const current = await liveSession();
+		const spanAttributes = { 'url.route': organizationAdminPagePath };
+		const current = await runSignInTracedOperation(liveSession, (run) =>
+			tracer.withSpan('sign-in.org-admin.session', spanAttributes, run),
+		);
 		// Built, not `Response.redirect`: hosts add headers to every response.
 		const seeOther = (pathname: string): Response =>
 			new Response(null, {
@@ -221,60 +231,75 @@ export function createSignInHttpHandler(
 			});
 		if (current === null) return seeOther('/sign-in');
 		const memberships = requireStoredValue(
-			await configuration.store.organizations.membershipsForPerson(current.personId),
+			await runSignInTracedOperation(
+				() => configuration.store.organizations.membershipsForPerson(current.personId),
+				(run) => tracer.withSpan('sign-in.org-admin.memberships', spanAttributes, run),
+			),
 		);
 		const membership = memberships.find(
 			(candidate) => candidate.organizationId === current.activeOrganizationId,
 		);
 		if (membership === undefined) return seeOther('/owner-ready');
-		let showPeopleLink = false;
-		try {
-			showPeopleLink = (
-				await provider.api.hasPermission({
-					headers: request.headers,
-					body: {
-						organizationId: membership.organizationId,
-						permissions: { organization: ['view'] },
-					},
-				})
-			).success;
-		} catch {
-			// A failed read hides only the link; the People page keeps its own guard.
-		}
-		const choices = memberships
-			.map(({ organizationId, organizationName, role }) => ({
-				organizationId,
-				organizationName,
-				role,
-			}))
-			.toSorted((left, right) => left.organizationId.localeCompare(right.organizationId));
-		const activeChoice = choices.find(
-			(candidate) => candidate.organizationId === membership.organizationId,
+		const pageAccess = await runSignInTracedOperation(
+			async () => {
+				let showPeopleLink = false;
+				try {
+					showPeopleLink = (
+						await provider.api.hasPermission({
+							headers: request.headers,
+							body: {
+								organizationId: membership.organizationId,
+								permissions: { organization: ['view'] },
+							},
+						})
+					).success;
+				} catch {
+					// A failed read hides only the link; the People page keeps its own guard.
+				}
+				const choices = memberships
+					.map(({ organizationId, organizationName, role }) => ({
+						organizationId,
+						organizationName,
+						role,
+					}))
+					.toSorted((left, right) => left.organizationId.localeCompare(right.organizationId));
+				const activeChoice = choices.find(
+					(candidate) => candidate.organizationId === membership.organizationId,
+				);
+				if (activeChoice === undefined) return null;
+				const destinations = signedInNavigationRoutes
+					.filter(
+						(route) =>
+							route.permission === 'person' ||
+							organizationChoiceAllows(membership.role, route.permission),
+					)
+					.map((route) => route.path);
+				return {
+					activeChoice,
+					choices,
+					showPeopleLink,
+					destinations,
+					showMachines:
+						machineLogin !== undefined &&
+						organizationChoiceAllows(membership.role, 'machine:enroll'),
+				};
+			},
+			(run) => tracer.withSpan('sign-in.org-admin.permission', spanAttributes, run),
 		);
-		if (activeChoice === undefined) return seeOther('/owner-ready');
-		const destinations = signedInNavigationRoutes
-			.filter(
-				(route) =>
-					route.permission === 'person' ||
-					organizationChoiceAllows(membership.role, route.permission),
-			)
-			.map((route) => route.path);
+		if (pageAccess === null) return seeOther('/owner-ready');
 		return organizationAdminPage({
 			organizationId: membership.organizationId,
 			organizationName: membership.organizationName,
 			operationId: configuration.platform.ids.nextId(),
-			showPeopleLink,
+			showPeopleLink: pageAccess.showPeopleLink,
 			navigation: {
 				page: '/organization-admin',
-				activeOrganization: activeChoice,
-				choices,
-				destinations,
+				activeOrganization: pageAccess.activeChoice,
+				choices: pageAccess.choices,
+				destinations: pageAccess.destinations,
 				showOrganizationAdmin: membership.role === 'owner',
 				accountEmail: current.accountEmail,
-				...(machineLogin !== undefined &&
-				organizationChoiceAllows(membership.role, 'machine:enroll')
-					? { showMachines: true }
-					: {}),
+				...(pageAccess.showMachines ? { showMachines: true } : {}),
 			},
 			crypto: configuration.platform.crypto,
 			centralWebSocketOrigin: configuration.configuration.centralWebSocketOrigin,
@@ -396,6 +421,7 @@ export function createSignInHttpHandler(
 						authority: { kind: 'public' },
 					}),
 					runFleetCall,
+					tracer,
 				});
 			if (url.pathname === organizationAdminPagePath)
 				return await respondToOrganizationAdmin(request, state);

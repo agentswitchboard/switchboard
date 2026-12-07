@@ -2,6 +2,7 @@ export * from '#sign-in-core/better-auth/provider-configuration';
 export * from '#sign-in-core/better-auth/provider-request-state';
 export * from '#sign-in-core/contracts/social-login-provider';
 export * from '#sign-in-core/better-auth/sign-in-http-handler';
+export * from '#sign-in-core/contracts/sign-in-tracing';
 export { resolveSignedInNavigationTarget } from '#sign-in-core/better-auth/sign-in-navigation';
 export {
 	stagingVerificationOwnerSessionSchema,

@@ -20,6 +20,12 @@ import {
 } from '#sign-in-core/contracts/person-link-mint';
 import type { PersonLinkClient } from '#sign-in-core/contracts/person-link-token';
 import { uuid7Schema, type SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
+import {
+	noopSignInTracer,
+	runSignInTracedOperation,
+	scrubSignInSpanRoute,
+	type SignInTracer,
+} from '#sign-in-core/contracts/sign-in-tracing';
 import type { RunOrganizationFleetCall } from '#sign-in-core/organizations/organization-fleet-call';
 import { mintGuardedPersonLink } from '#sign-in-core/person-link/person-link-guarded-mint';
 import { readPersonLinkMintBody } from '#sign-in-core/person-link/person-link-mint-body';
@@ -59,8 +65,11 @@ export async function respondToPersonLinkMint(props: {
 	readonly provider: SignInProvider;
 	/** The organization's fleet-call guard run, which every authorized mint goes through. */
 	readonly runFleetCall: RunOrganizationFleetCall;
+	readonly tracer?: SignInTracer | undefined;
 }): Promise<Response> {
 	const { request, configuration, platform } = props;
+	const tracer = props.tracer ?? noopSignInTracer;
+	const spanAttributes = { 'url.route': scrubSignInSpanRoute(new URL(request.url).pathname) };
 	const persons = personSessionPorts(props.store.persons);
 	const decision = await decidePersonLinkMint({
 		request: {
@@ -75,29 +84,33 @@ export async function respondToPersonLinkMint(props: {
 			clock: platform.clock,
 			ids: platform.ids,
 			permissionsForRole: fleetPermissionsForRole,
-			async authenticateBrowserSession(): Promise<PersonLinkBrowserAuthentication> {
-				try {
-					const current = await props.provider.api.getSession({
-						headers: request.headers,
-						query: { disableCookieCache: true, disableRefresh: true },
-					});
-					if (
-						current === null ||
-						!current.user.emailVerified ||
-						!(await persons.isPersonSessionActive(current.user.id, current.session.id))
-					)
-						return { kind: 'refused' };
-					return {
-						kind: 'authenticated',
-						caller: {
-							personId: personIdSchema.parse(current.user.id),
-							sessionId: uuid7Schema.parse(current.session.id),
-						},
-					};
-				} catch {
-					return { kind: 'unavailable' };
-				}
-			},
+			authenticateBrowserSession: (): Promise<PersonLinkBrowserAuthentication> =>
+				runSignInTracedOperation(
+					async () => {
+						try {
+							const current = await props.provider.api.getSession({
+								headers: request.headers,
+								query: { disableCookieCache: true, disableRefresh: true },
+							});
+							if (
+								current === null ||
+								!current.user.emailVerified ||
+								!(await persons.isPersonSessionActive(current.user.id, current.session.id))
+							)
+								return { kind: 'refused' };
+							return {
+								kind: 'authenticated',
+								caller: {
+									personId: personIdSchema.parse(current.user.id),
+									sessionId: uuid7Schema.parse(current.session.id),
+								},
+							};
+						} catch {
+							return { kind: 'unavailable' };
+						}
+					},
+					(run) => tracer.withSpan('sign-in.person-link-mint.browser-session', spanAttributes, run),
+				),
 			async authenticateCliCredential({
 				accessToken,
 				proof,
@@ -163,18 +176,22 @@ export async function respondToPersonLinkMint(props: {
 			},
 		},
 	});
-	const result = await mintGuardedPersonLink({
-		decision,
-		runFleetCall: props.runFleetCall,
-		async signToken(claims) {
-			try {
-				const signed = await props.provider.api.signPersonLinkToken({ body: claims });
-				return { kind: 'signed', token: signed.token };
-			} catch {
-				return { kind: 'unavailable' };
-			}
-		},
-	});
+	const result = await runSignInTracedOperation(
+		async () =>
+			mintGuardedPersonLink({
+				decision,
+				runFleetCall: props.runFleetCall,
+				async signToken(claims) {
+					try {
+						const signed = await props.provider.api.signPersonLinkToken({ body: claims });
+						return { kind: 'signed', token: signed.token };
+					} catch {
+						return { kind: 'unavailable' };
+					}
+				},
+			}),
+		(run) => tracer.withSpan('sign-in.person-link-mint.authorize-and-sign', spanAttributes, run),
+	);
 	if (result.kind === 'refuse') return personLinkMintRefusalResponse(result);
 	const answer: PersonLinkTokenAnswer = personLinkTokenAnswerSchema.parse({
 		token: result.token,

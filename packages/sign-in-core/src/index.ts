@@ -14,6 +14,7 @@ export * from '#sign-in-core/response-release/sign-in-response-release';
 export * from '#sign-in-core/response-release/sign-in-request-handler';
 export * from '#sign-in-core/contracts/sign-in-platform';
 export * from '#sign-in-core/contracts/sign-in-observation';
+export * from '#sign-in-core/contracts/sign-in-tracing';
 export * from '#sign-in-core/contracts/sign-in-client-address';
 export * from '#sign-in-core/request-limits/request-limit-policy';
 export * from '#sign-in-core/storage/sign-in-schema';
