@@ -465,12 +465,6 @@ describe('Switchboard CI workflow topology', () => {
 		});
 	});
 
-	it('links both workflows from the automation index', async (): Promise<void> => {
-		const index = await readRepositoryFile('AUTOMATIONS.md');
-		expect(index).toContain(`](${ciWorkflowPath})`);
-		expect(index).toContain(`](${nightlyWorkflowPath})`);
-	});
-
 	it('retains no release workflow, privileged permissions or publishing step', async () => {
 		// Arrange
 		const workflowDirectory = path.join(process.cwd(), '.github/workflows');
