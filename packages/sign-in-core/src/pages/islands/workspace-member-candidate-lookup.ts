@@ -25,8 +25,11 @@ export async function lookupWorkspaceMemberCandidate(
 	} catch {
 		return { kind: 'unavailable' };
 	}
+	if (response.status === 401 || response.status === 403) return { kind: 'refused' };
 	// A malformed email names no active member: it reads as not-found, not as a fault to retry.
 	if (response.status === 400) return { kind: 'not-found' };
+	// Only a 200 carries an answer; any other status is never read as a found member.
+	if (response.status !== 200) return { kind: 'unavailable' };
 	const reply = workspaceMemberCandidateLookupReplySchema.safeParse(
 		await response.json().catch((): null => null),
 	);

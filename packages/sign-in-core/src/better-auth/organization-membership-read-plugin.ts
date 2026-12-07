@@ -51,9 +51,10 @@ type CandidateReply = {
 	readonly body: WorkspaceMemberCandidateLookupReply;
 };
 /**
- * What the caller must hold in the request organization beyond a live session whose current choice
- * is that organization: the Owner People reads need `organization:view`; the workspace Add member
- * lookup serves any active member, so a Workspace Manager who is no Org Owner can add people.
+ * What the caller must hold in the request organization beyond a live session. The Owner People
+ * reads need that organization to be the current choice and `organization:view` in it. The workspace
+ * Add member lookup needs only an active membership of it, whatever the current choice, so a
+ * Workspace Manager who is no Org Owner, or who belongs to several organizations, can add people.
  */
 type CallerRequirement = 'organization-view' | 'active-member';
 
@@ -88,14 +89,16 @@ export function createOrganizationMembershipReadPlugin(props: {
 			);
 			if (live.kind === 'store-unavailable') return { kind: 'unavailable' };
 			if (live.value === null) return { kind: 'refused', status: 401 };
-			if (live.value.session.activeOrganizationId !== organizationId)
-				return { kind: 'refused', status: 403 };
 			const personId = personIdSchema.parse(live.value.user.id);
+			// Membership of the request organization is the whole check: a person in several
+			// organizations may look up members of any of them, whichever is their current choice.
 			if (requirement === 'active-member') {
 				const role = await props.store.organizations.readMemberRole({ personId, organizationId });
 				if (role.kind === 'store-unavailable') return { kind: 'unavailable' };
 				return role.value === null ? { kind: 'refused', status: 403 } : { kind: 'allowed' };
 			}
+			if (live.value.session.activeOrganizationId !== organizationId)
+				return { kind: 'refused', status: 403 };
 			const permission = await checkOrganizationPermission({
 				context,
 				personId,

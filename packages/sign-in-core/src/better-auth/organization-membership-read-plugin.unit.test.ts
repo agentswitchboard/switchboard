@@ -312,16 +312,13 @@ it('answers not-found, identically, for every email that names no active member'
 	expect(await response.json()).toEqual({ kind: 'not-found' });
 });
 
-it.each([
-	{ name: 'a caller whose current organization is another', organizationId: otherOrganization },
-	{ name: 'a caller who is no member of the organization', organizationId: organization },
-])('refuses $name with 403 before reading', async ({ organizationId }) => {
+it('refuses a caller who is no member of the organization with 403 before reading', async () => {
 	// Arrange
 	const test = fixture({ readMemberRole: async () => ({ kind: 'available', value: null }) });
 
 	// Act
 	const response = await test.request('workspace-member-candidate', {
-		organizationId,
+		organizationId: organization,
 		email: 'added@example.com',
 	});
 
@@ -330,6 +327,44 @@ it.each([
 	expect(response.headers.get('cache-control')).toBe('no-store');
 	expect(await response.json()).toEqual({ kind: 'refused' });
 	expect(test.candidate).not.toHaveBeenCalled();
+});
+
+it('serves a member of several organizations in one that is not their current choice, and refuses one they do not belong to', async () => {
+	// Arrange: the session's current choice is `organization`; the caller is also a member of
+	// `otherOrganization` and of no third organization.
+	const thirdOrganization = '44444444-4444-7444-8444-444444444444';
+	const test = fixture({
+		readMemberRole: async ({ organizationId }) => ({
+			kind: 'available',
+			value: organizationId === thirdOrganization ? null : 'member',
+		}),
+		readActiveOrganizationMemberByEmail: async () => ({ kind: 'available', value: foundCandidate }),
+	});
+
+	// Act
+	const memberOrganization = await test.request('workspace-member-candidate', {
+		organizationId: otherOrganization,
+		email: 'added@example.com',
+	});
+	const foreignOrganization = await test.request('workspace-member-candidate', {
+		organizationId: thirdOrganization,
+		email: 'added@example.com',
+	});
+
+	// Assert
+	expect(session.session.activeOrganizationId).toBe(organization);
+	expect(memberOrganization.status).toBe(200);
+	expect(await memberOrganization.json()).toEqual({
+		kind: 'candidate',
+		candidate: foundCandidate,
+	});
+	expect(foreignOrganization.status).toBe(403);
+	expect(await foreignOrganization.json()).toEqual({ kind: 'refused' });
+	expect(test.candidate).toHaveBeenCalledOnce();
+	expect(test.candidate).toHaveBeenCalledWith({
+		organizationId: otherOrganization,
+		email: 'added@example.com',
+	});
 });
 
 it('refuses a signed-out caller with 401 before reading', async () => {

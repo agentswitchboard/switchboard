@@ -94,6 +94,32 @@ it.each([
 	expect(found).toEqual(expected);
 });
 
+it.each([
+	{ status: 500, expected: { kind: 'unavailable' } },
+	{ status: 503, expected: { kind: 'unavailable' } },
+	{ status: 403, expected: { kind: 'refused' } },
+	{ status: 401, expected: { kind: 'refused' } },
+	{ status: 201, expected: { kind: 'unavailable' } },
+])(
+	'never reads a $status reply as a found member, even with a contract-valid candidate body',
+	async ({ status, expected }) => {
+		// Arrange
+		const central = answering(status, {
+			kind: 'candidate',
+			candidate: { personId, displayName: 'Added Person', email: 'added@example.com' },
+		});
+
+		// Act
+		const found = await lookupWorkspaceMemberCandidate(
+			{ organizationId, email: 'added@example.com' },
+			central.fetch,
+		);
+
+		// Assert
+		expect(found).toEqual(expected);
+	},
+);
+
 it('answers unavailable when the request never reaches sign-in', async () => {
 	// Act
 	const found = await lookupWorkspaceMemberCandidate(

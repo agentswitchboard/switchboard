@@ -266,11 +266,12 @@ const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 		paths: ['/api/auth/organization/workspace-member-candidate'],
 		exposure: ['member', 'owner'],
 		requestParts: ['json'],
-		// Any active member of the current organization is served (a Workspace Manager need not be an
-		// Org Owner), so a member's answers equal an owner's. 503 needs an injected storage fault.
+		// Any active member of the requested organization is served, whichever organization is their
+		// current choice (a Workspace Manager need not be an Org Owner), so a member's answers equal
+		// an owner's. 503 needs an injected storage fault.
 		documentedAnswers: [200, 400, 401, 403, 429],
 		disclosure:
-			'At most one active member of the caller’s current organization, by exact email: person ID, display name and email only. Never a member, invitation or role, and the same not-found for an invitation, a removed member, another organization’s member and an unknown email (V5).',
+			'At most one active member of an organization the caller belongs to, by exact email: person ID, display name and email only. Never a member, invitation or role, and the same not-found for an invitation, a removed member, another organization’s member and an unknown email (V5).',
 		permittedRefusalEffects: ['none', 'expired-session-cleanup', 'cookie-delete'],
 		evidence:
 			'organization-membership-read-plugin.unit.test.ts; workspace-member-candidate.host.e2e.test.ts',

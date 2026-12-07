@@ -1,4 +1,4 @@
-import { member, user } from '@agent-collaboration/sign-in-core';
+import { member, session, user } from '@agent-collaboration/sign-in-core';
 import { eq } from 'drizzle-orm';
 import { afterAll, expect, it } from 'vitest';
 
@@ -18,9 +18,9 @@ useControlledSignInClock();
 
 /*
  * The workspace Add member lookup on the real host (Node SQLite, or workerd D1 under
- * SIGN_IN_TEST_HOST=cloudflare): any active member of the current organization resolves one exact
- * email to one active member, and every other email gets one identical not-found (V5). The owner
- * People list stays refused to a member.
+ * SIGN_IN_TEST_HOST=cloudflare): any active member of the requested organization, whichever
+ * organization is their current choice, resolves one exact email to one active member, and every
+ * other email gets one identical not-found (V5). The owner People list stays refused to a member.
  */
 
 const scenarioLease = createSharedOrganizationReadScenarioLease();
@@ -204,6 +204,57 @@ it('workspace member lookup: refuses a signed-out caller and another organizatio
 			headers: { cookie: scenario.ownerCookie },
 		});
 		expect(get.status).toBe(404);
+	});
+});
+
+it('workspace member lookup: a member of two organizations, with the first current, resolves a member of the second; a member of the second only is refused the first', async (): Promise<void> => {
+	await scenarioLease.withScenario(async (scenario): Promise<void> => {
+		// Arrange: the owner belongs to the scenario organization (current) and created the other
+		// one; the second member belongs to the other organization only.
+		const { harness } = scenario;
+		const secondMember = await joinOrganizationReadPerson({
+			scenario,
+			email: 'second-org@example.invalid',
+			organizationId: scenario.otherOrganizationId,
+		});
+		expect(
+			await harness.database
+				.select({ activeOrganizationId: session.activeOrganizationId })
+				.from(session)
+				.where(eq(session.id, scenario.ownerSessionId)),
+		).toEqual([{ activeOrganizationId: scenario.organizationId }]);
+
+		// Act / Assert
+		await expectUnchangedOrganizationRead({
+			harness,
+			request: () =>
+				requestCandidate({
+					scenario,
+					email: 'second-org@example.invalid',
+					organizationId: scenario.otherOrganizationId,
+				}),
+			status: 200,
+			body: {
+				kind: 'candidate',
+				candidate: {
+					personId: secondMember.personId,
+					displayName: await storedName(scenario, secondMember.personId),
+					email: 'second-org@example.invalid',
+				},
+			},
+		});
+		await expectUnchangedOrganizationRead({
+			harness,
+			request: () =>
+				requestCandidate({
+					scenario,
+					email: 'owner@example.invalid',
+					organizationId: scenario.organizationId,
+					cookie: secondMember.cookie,
+				}),
+			status: 403,
+			body: { kind: 'refused' },
+		});
 	});
 });
 
