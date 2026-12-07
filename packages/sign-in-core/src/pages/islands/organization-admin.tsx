@@ -403,7 +403,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		if (outcome.kind === 'created') {
 			setCreateSheetOpen(false);
 			if (revokesInFlight.current > 0) reloadAfterRevoke.current = true;
-			else ports.reload();
+			else setReloadPendingCommit(true);
 		}
 	}
 

@@ -40,6 +40,45 @@ export interface OrganizationAdminPageDriver {
 	readonly workspaceLines: () => Promise<readonly string[]>;
 	/** How many times the page reloaded itself (it does after a reported creation). */
 	readonly reloads: () => number;
+	/** Each workspace row's Membership cell text, once every row shows the caller's membership. */
+	readonly membershipCellTexts: () => Promise<readonly string[]>;
+	/**
+	 * Opens the members sheet from the workspace row's `Members of <name>` action; resolves once the
+	 * sheet is visible and has finished loading its members and join requests.
+	 */
+	readonly openMembersSheet: (workspaceName: string) => Promise<void>;
+	/** The open members sheet's visible text. */
+	readonly membersSheetText: () => Promise<string>;
+	/**
+	 * Each member row's shown role in the open sheet: the selected role (a manager's role selector) or
+	 * the role badge, and whether the person may change it there.
+	 */
+	readonly memberRoles: () => Promise<readonly MemberRoleShown[]>;
+	/**
+	 * Resizes the page, lets one frame lay out, and measures sideways overflow of the page and of the
+	 * open dialog (the members sheet), counting the dialog's tables whose wrapper scrolls sideways.
+	 * Throws when no dialog is open.
+	 */
+	readonly checkViewportNoHorizontalOverflow: (
+		width: number,
+		height: number,
+	) => Promise<ViewportOverflow>;
+}
+
+/** Sideways overflow of the page and of its open dialog at one viewport size. */
+export interface ViewportOverflow {
+	readonly scrollWidth: number;
+	readonly innerWidth: number;
+	readonly sheetScrollWidth: number;
+	readonly sheetClientWidth: number;
+	/** Tables in the dialog whose wrapper is wider inside than it shows. */
+	readonly overflowingDialogTables: number;
+}
+
+/** One member row's role as the members sheet shows it. */
+export interface MemberRoleShown {
+	readonly role: string;
+	readonly changeable: boolean;
 }
 
 export interface OrganizationAdminBrowser {
@@ -79,6 +118,9 @@ const statusObserverScript = `(() => {
 	};
 	new MutationObserver(report).observe(document, { subtree: true, childList: true, characterData: true });
 })();`;
+
+/** The Membership column of a `WorkspacesPanel` row: Name, Description, ID, Status, Membership. */
+const membershipColumnIndex = 4;
 
 /** Resolves once the island has shown central's overview, or its words for why there is none. */
 async function overviewShown(page: Page): Promise<void> {
@@ -204,9 +246,88 @@ export async function startOrganizationAdminBrowser(props: {
 							return `${name} (${state})${id}`;
 						}),
 					),
+				async membershipCellTexts(): Promise<readonly string[]> {
+					// The column and its badges appear once the page's membership ports have started.
+					await page.waitForFunction(
+						(column) =>
+							Array.from(document.querySelectorAll('#workspaces tr[data-workspace-row]')).every(
+								(row) => (row.querySelectorAll('td')[column]?.textContent?.trim() ?? '') !== '',
+							),
+						membershipColumnIndex,
+					);
+					return page
+						.locator('#workspaces tr[data-workspace-row]')
+						.evaluateAll(
+							(rows, column) =>
+								rows.map((row) => row.querySelectorAll('td')[column]?.textContent?.trim() ?? ''),
+							membershipColumnIndex,
+						);
+				},
+				async openMembersSheet(workspaceName): Promise<void> {
+					await page
+						.getByRole('button', { name: `Members of ${workspaceName}`, exact: true })
+						.click();
+					await page.getByRole('dialog').waitFor({ state: 'visible' });
+					// Loading rows and the join requests' skeleton carry aria-busy until central answers.
+					await page.waitForFunction(() => {
+						const sheet = document.querySelector('[role="dialog"]');
+						return sheet !== null && sheet.querySelector('[aria-busy="true"]') === null;
+					});
+				},
+				membersSheetText: async (): Promise<string> =>
+					(await page.getByRole('dialog').textContent()) ?? '',
+				memberRoles: (): Promise<readonly MemberRoleShown[]> =>
+					page
+						.getByRole('dialog')
+						.locator('[data-workspace-member-row]')
+						.evaluateAll((rows) =>
+							rows.map((row): MemberRoleShown => {
+								const roleCell = row.querySelectorAll('td')[1];
+								const selector = roleCell?.querySelector('select');
+								if (selector instanceof HTMLSelectElement)
+									return {
+										role: selector.selectedOptions[0]?.textContent?.trim() ?? '',
+										changeable: !selector.disabled,
+									};
+								return { role: roleCell?.textContent?.trim() ?? '', changeable: false };
+							}),
+						),
+				async checkViewportNoHorizontalOverflow(width, height): Promise<ViewportOverflow> {
+					await page.setViewportSize({ width, height });
+					return page.evaluate(
+						() =>
+							new Promise<ViewportOverflow>((resolveLayout, rejectLayout): void => {
+								requestAnimationFrame((): void => {
+									const dialog = document.querySelector('[role="dialog"]');
+									if (dialog === null) {
+										rejectLayout(new Error('No open dialog to measure'));
+										return;
+									}
+									// A table scrolls inside its wrapper (`[data-slot="table-container"]`).
+									const overflowingDialogTables = Array.from(
+										dialog.querySelectorAll('table'),
+									).filter((table) => {
+										const wrapper = table.parentElement;
+										return wrapper !== null && wrapper.scrollWidth > wrapper.clientWidth;
+									}).length;
+									resolveLayout({
+										scrollWidth: document.documentElement.scrollWidth,
+										innerWidth: window.innerWidth,
+										sheetScrollWidth: dialog.scrollWidth,
+										sheetClientWidth: dialog.clientWidth,
+										overflowingDialogTables,
+									});
+								});
+							}),
+					);
+				},
 				async submitCreate(fields): Promise<string> {
 					if ((await page.locator('#create-workspace').count()) === 0) {
-						await page.getByRole('button', { name: 'New workspace', exact: true }).click();
+						// The Request Bar renders its own `New workspace` chip: use the panel's button.
+						await page
+							.locator('[data-sb-view="workspaces"]')
+							.getByRole('button', { name: 'New workspace', exact: true })
+							.click();
 						await page.locator('#workspace-name').waitFor();
 					}
 					await page.locator('#workspace-name').fill(fields.name);

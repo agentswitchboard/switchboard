@@ -28,8 +28,6 @@ export {
 	type WireQuestionAnswerValue,
 	type WireQuestionField,
 	type WireQuestionOffer,
-	type WireSessionCallDecision,
-	type WireSessionCallOperation,
 } from '#sign-in-core/person-link/person-approval-wire';
 export {
 	callerWorkspaceMembershipSchema,

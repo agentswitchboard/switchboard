@@ -4,6 +4,7 @@ import {
 	jointArtifactsDirectory,
 	jointCentralCheckoutDirectory,
 	jointCentralNode,
+	jointCentralPin,
 } from '#sign-in-test-support/test-fixtures/b2e/joint-central-pins';
 import type { JointFixture } from '#sign-in-test-support/test-fixtures/b2e/joint-fixture';
 import { startJointNode } from '#sign-in-test-support/test-fixtures/b2e/joint-node-central';
@@ -13,6 +14,10 @@ import type { NodeCapabilityRecordingOption } from '#sign-in-test-support/test-f
 /** The sign-in host this run selected; B2e pairs it with real central on the same runtime. */
 export const jointHost: 'node' | 'cloudflare' =
 	process.env.SIGN_IN_TEST_HOST === 'node' ? 'node' : 'cloudflare';
+
+/** The central commit the selected host's B2e pairing runs: workerd and native are pinned apart. */
+export const jointCentralCommit: string =
+	jointHost === 'cloudflare' ? jointCentralPin.workerd.commit : jointCentralPin.commit;
 
 /**
  * Whether this run selected B2e: the native launcher's artifacts are named. A selected workerd

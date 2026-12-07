@@ -118,29 +118,30 @@ function scriptedCentral(answer: (sent: SentCall) => ScriptedReply): {
 function summary(requestId: string): unknown {
 	return {
 		requestId,
-		kind: 'unprovenCall',
+		kind: 'providerApproval',
 		state: { kind: 'waiting' },
 		raisedAt: approvalWindow.raisedAt,
 		deadline: approvalWindow.deadline,
 	};
 }
 
-function unprovenCallView(
+/** A waiting provider approval offering Allow and Decline. */
+function providerApprovalView(
 	requestId: string,
-): Extract<WireApprovalRequestView, { readonly kind: 'unprovenCall' }> {
+): Extract<WireApprovalRequestView, { readonly kind: 'providerApproval' }> {
 	return {
-		kind: 'unprovenCall',
+		kind: 'providerApproval',
 		requestId,
 		offer: {
-			operation: {
-				kind: 'startSession',
-				agentProgram: 'claude',
-				workingFolder: '/work/app',
-				mode: 'review',
-				workFolders: ['/work/app', '/work/lib'],
-			},
+			title: 'Start a review session',
+			description: null,
+			subject: null,
+			options: [
+				{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
+				{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+			],
 		},
-		state: { kind: 'waiting' },
+		state: { kind: 'waiting', status: 'pending' },
 		window: approvalWindow,
 	};
 }
@@ -164,7 +165,7 @@ describe('loadPersonApprovals', () => {
 				? { kind: 'answer', body: { kind: 'notVisible' } }
 				: {
 						kind: 'answer',
-						body: { kind: 'request', view: unprovenCallView(String(sent.body['requestId'])) },
+						body: { kind: 'request', view: providerApprovalView(String(sent.body['requestId'])) },
 					};
 		});
 
@@ -175,7 +176,7 @@ describe('loadPersonApprovals', () => {
 		// Assert
 		expect(loaded).toStrictEqual({
 			kind: 'loaded',
-			views: [unprovenCallView(requestIds[0]), unprovenCallView(requestIds[2])],
+			views: [providerApprovalView(requestIds[0]), providerApprovalView(requestIds[2])],
 			hasMore: false,
 		});
 		expect(central.calls).toStrictEqual([
@@ -268,7 +269,10 @@ describe('loadPersonApprovals', () => {
 		},
 		{
 			name: 'a read naming another request',
-			read: { kind: 'answer', body: { kind: 'request', view: unprovenCallView(requestIds[2]) } },
+			read: {
+				kind: 'answer',
+				body: { kind: 'request', view: providerApprovalView(requestIds[2]) },
+			},
 			expected: { kind: 'unavailable' },
 		},
 	])('fails the whole load on $name', async ({ read, expected }) => {
@@ -305,19 +309,19 @@ const centralPageSize = 100;
 function endedSummary(requestId: string): unknown {
 	return {
 		requestId,
-		kind: 'unprovenCall',
+		kind: 'providerApproval',
 		state: { kind: 'ended', ending: 'decided' },
 		raisedAt: approvalWindow.raisedAt,
 		deadline: approvalWindow.deadline,
 	};
 }
 
-function endedCallView(requestId: string): WireApprovalRequestView {
+function endedApprovalView(requestId: string): WireApprovalRequestView {
 	return {
-		...unprovenCallView(requestId),
+		...providerApprovalView(requestId),
 		state: {
 			kind: 'ended',
-			ending: { kind: 'timedOut' },
+			ending: { kind: 'standing', ending: { kind: 'timedOut' } },
 			endedAt: approvalWindow.deadline,
 			delivery: { kind: 'owed' },
 		},
@@ -366,7 +370,10 @@ describe('loadPersonApprovalsInbox', () => {
 				kind: 'answer',
 				body: {
 					kind: 'request',
-					view: requestId === waitingId ? unprovenCallView(requestId) : endedCallView(requestId),
+					view:
+						requestId === waitingId
+							? providerApprovalView(requestId)
+							: endedApprovalView(requestId),
 				},
 			};
 		});
@@ -379,7 +386,7 @@ describe('loadPersonApprovalsInbox', () => {
 		expect(loaded).toMatchObject({ kind: 'loaded', hasMoreWaiting: false, hasMoreHistory: true });
 		const views = loaded.kind === 'loaded' ? loaded.views : [];
 		expect(views).toHaveLength(endedIds.length + 1);
-		expect(views[0]).toStrictEqual(unprovenCallView(waitingId));
+		expect(views[0]).toStrictEqual(providerApprovalView(waitingId));
 		const reads = central.calls.filter((sent) => sent.call === 'readPersonApproval');
 		expect(reads.filter((sent) => sent.body['requestId'] === waitingId)).toHaveLength(1);
 		expect(new Set(reads.map((sent) => sent.body['requestId'])).size).toBe(reads.length);
@@ -397,7 +404,7 @@ describe('loadPersonApprovalsInbox', () => {
 			if (sent.call !== 'listPersonApprovals')
 				return {
 					kind: 'answer',
-					body: { kind: 'request', view: unprovenCallView(String(sent.body['requestId'])) },
+					body: { kind: 'request', view: providerApprovalView(String(sent.body['requestId'])) },
 				};
 			if (sent.body['filter'] === 'all')
 				return {
@@ -426,7 +433,7 @@ describe('loadPersonApprovalsInbox', () => {
 		// Assert: each request is read once, the waiting one first.
 		expect(loaded).toStrictEqual({
 			kind: 'loaded',
-			views: [unprovenCallView(requestIds[0]), unprovenCallView(requestIds[1])],
+			views: [providerApprovalView(requestIds[0]), providerApprovalView(requestIds[1])],
 			hasMoreWaiting: true,
 			hasMoreHistory: false,
 		});
@@ -461,7 +468,7 @@ describe('submitPersonApprovalDecision', () => {
 			kind: 'savedDecision',
 			decision: {
 				by: { kind: 'person', personId },
-				answer: { kind: 'unprovenCall', decision: 'allow' },
+				answer: { kind: 'approval', optionId: 1 },
 			},
 		},
 		{ kind: 'alreadyDecided', by: { kind: 'person', personId }, at: '2026-11-23T12:15:00.007Z' },
@@ -481,7 +488,7 @@ describe('submitPersonApprovalDecision', () => {
 			link: central.link,
 			requestId: requestIds[0],
 			operationId,
-			answer: { kind: 'unprovenCall', decision: 'allow' },
+			answer: { kind: 'approval', optionId: 1 },
 		});
 		central.link.close();
 
@@ -493,7 +500,7 @@ describe('submitPersonApprovalDecision', () => {
 				body: {
 					requestId: requestIds[0],
 					operationId,
-					answer: { kind: 'unprovenCall', decision: 'allow' },
+					answer: { kind: 'approval', optionId: 1 },
 				},
 			},
 		]);

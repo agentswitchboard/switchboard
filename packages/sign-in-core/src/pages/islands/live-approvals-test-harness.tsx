@@ -21,8 +21,8 @@ import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store
 
 export const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
 export const approvalId = '019a3dce-2000-7000-8000-0000000000d1';
-export const callId = '019a3dce-2000-7000-8000-0000000000d2';
-export const endedCallId = '019a3dce-2000-7000-8000-0000000000d3';
+export const allowDeclineId = '019a3dce-2000-7000-8000-0000000000d2';
+export const endedAllowDeclineId = '019a3dce-2000-7000-8000-0000000000d3';
 export const personId = '019a3dce-2000-7000-8000-0000000000f1';
 const approvalWindow = { raisedAt: '2026-11-23T11:30:00Z', deadline: '2026-11-23T13:00:00Z' };
 const fixedNow = (): number => Date.parse('2026-11-23T12:00:00Z');
@@ -215,31 +215,57 @@ export const providerApprovalView: WireApprovalRequestView = {
 	window: approvalWindow,
 };
 
-export function unprovenCallView(
+/** Option IDs of the Allow/Decline provider approval: one tap each, for this request only. */
+export const allowOptionId = 1;
+export const declineOptionId = 2;
+
+/** A provider approval offering exactly Allow and Decline, in the given state. */
+export function allowDeclineApprovalView(
 	requestId: string,
-	state: Extract<WireApprovalRequestView, { readonly kind: 'unprovenCall' }>['state'],
+	state: Extract<WireApprovalRequestView, { readonly kind: 'providerApproval' }>['state'],
 ): WireApprovalRequestView {
 	return {
-		kind: 'unprovenCall',
+		kind: 'providerApproval',
 		requestId,
 		offer: {
-			operation: {
-				kind: 'startSession',
-				agentProgram: 'claude',
-				workingFolder: '/work/app',
-				mode: 'review',
-				workFolders: ['/work/app'],
-			},
+			title: 'Start a review session',
+			description: null,
+			subject: null,
+			options: [
+				{ id: allowOptionId, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
+				{
+					id: declineOptionId,
+					label: 'Decline',
+					effect: 'decline',
+					lasts: { kind: 'thisRequest' },
+				},
+			],
 		},
 		state,
 		window: approvalWindow,
 	};
 }
 
-export const waitingCall = unprovenCallView(callId, { kind: 'waiting' });
-export const timedOutCall = unprovenCallView(endedCallId, {
+/** The Allow/Decline approval once this person chose `optionId`. */
+export function decidedAllowDeclineView(
+	requestId: string,
+	optionId: number,
+): WireApprovalRequestView {
+	return allowDeclineApprovalView(requestId, {
+		kind: 'ended',
+		ending: { kind: 'giver', decision: { by: { kind: 'person', personId }, answer: optionId } },
+		endedAt: '2026-11-23T12:01:00Z',
+		delivery: { kind: 'owed' },
+	});
+}
+
+export const waitingAllowDecline = allowDeclineApprovalView(allowDeclineId, {
+	kind: 'waiting',
+	status: 'pending',
+});
+export const timedOutAllowDecline = allowDeclineApprovalView(endedAllowDeclineId, {
 	kind: 'ended',
-	ending: { kind: 'timedOut' },
+	ending: { kind: 'standing', ending: { kind: 'timedOut' } },
 	endedAt: approvalWindow.deadline,
 	delivery: { kind: 'owed' },
 });

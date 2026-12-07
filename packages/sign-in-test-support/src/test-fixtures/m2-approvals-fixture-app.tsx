@@ -81,8 +81,8 @@ const INITIAL_REQUESTS: readonly ApprovalRequestRecord[] = [
 		},
 	},
 	{
-		kind: 'unprovenCall',
-		requestId: 'unp-m2-fix-3',
+		kind: 'providerApproval',
+		requestId: 'apr-m2-fix-3',
 		workspaceId: 'ws-staging',
 		workspace: 'staging',
 		originKind: 'machine_session',
@@ -90,13 +90,12 @@ const INITIAL_REQUESTS: readonly ApprovalRequestRecord[] = [
 		expiresLabel: 'Expires in 15m',
 		status: 'waiting',
 		offer: {
-			operation: {
-				kind: 'startSession',
-				agentProgram: 'claude',
-				workingFolder: '~/code/projects/switchboard-public',
-				mode: 'default',
-				workFolders: ['~/code/projects/switchboard-public'],
-			},
+			title: 'Start a review session',
+			subject: 'workspace:staging / review-session',
+			options: [
+				{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
+				{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+			],
 		},
 	},
 	{
@@ -122,25 +121,22 @@ const INITIAL_REQUESTS: readonly ApprovalRequestRecord[] = [
 
 function nextStatusForDecision(request: M2DecideCallRequest): 'decided' | 'declined' | 'aborted' {
 	const { answer } = request;
-	if (answer.kind === 'providerApproval') {
-		return answer.effect === 'allow'
-			? 'decided'
-			: answer.effect === 'abort'
-				? 'aborted'
-				: 'declined';
+	switch (answer.kind) {
+		case 'providerApproval':
+			return answer.effect === 'allow'
+				? 'decided'
+				: answer.effect === 'abort'
+					? 'aborted'
+					: 'declined';
+		case 'providerQuestion':
+			return answer.decision === 'submit'
+				? 'decided'
+				: answer.decision === 'abort'
+					? 'aborted'
+					: 'declined';
+		default:
+			return answer satisfies never;
 	}
-	if (answer.kind === 'providerQuestion') {
-		return answer.decision === 'submit'
-			? 'decided'
-			: answer.decision === 'abort'
-				? 'aborted'
-				: 'declined';
-	}
-	return answer.decision === 'allow'
-		? 'decided'
-		: answer.decision === 'abort'
-			? 'aborted'
-			: 'declined';
 }
 
 function FixtureApp(): React.ReactElement {
@@ -156,9 +152,6 @@ function FixtureApp(): React.ReactElement {
 				if (record.requestId !== payload.requestId) return record;
 				if (record.kind === 'providerApproval' && payload.answer.kind === 'providerApproval') {
 					return { ...record, status: nextStatus, chosenOptionId: payload.answer.optionId };
-				}
-				if (record.kind === 'unprovenCall' && payload.answer.kind === 'unprovenCall') {
-					return { ...record, status: nextStatus, decision: payload.answer.decision };
 				}
 				return { ...record, status: nextStatus };
 			}),

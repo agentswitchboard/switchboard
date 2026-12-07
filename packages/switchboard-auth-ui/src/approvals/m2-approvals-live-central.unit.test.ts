@@ -58,18 +58,16 @@ function buildUnattributedRequests(): readonly ApprovalRequestRecord[] {
 			},
 		},
 		{
-			kind: 'unprovenCall',
-			requestId: 'live-unp-3',
+			kind: 'providerApproval',
+			requestId: 'live-apr-3',
 			expiresLabel: 'Expires in 20m',
 			status: 'waiting',
 			offer: {
-				operation: {
-					kind: 'startSession',
-					agentProgram: 'cursor',
-					workingFolder: '/Users/dev/switchboard',
-					mode: 'plan',
-					workFolders: [],
-				},
+				title: 'Open a planning session',
+				options: [
+					{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
+					{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+				],
 			},
 		},
 	];
@@ -84,8 +82,8 @@ function requireCard(container: HTMLElement, requestId: string): HTMLElement {
 describe('Records without provenance (Central Release 1 views)', () => {
 	it('parses complete provenance or none, and still refuses partial provenance', () => {
 		// Arrange
-		const [approval, , unproven] = buildUnattributedRequests();
-		if (approval === undefined || unproven === undefined) throw new Error('Expected fixtures');
+		const [approval] = buildUnattributedRequests();
+		if (approval === undefined) throw new Error('Expected fixtures');
 
 		// Act and Assert
 		for (const record of buildUnattributedRequests())
@@ -99,23 +97,9 @@ describe('Records without provenance (Central Release 1 views)', () => {
 		expect(
 			approvalRequestRecordSchema.safeParse({ ...approval, originKind: 'machine_session' }).success,
 		).toBe(false);
-		expect(
-			approvalRequestRecordSchema.safeParse({
-				...unproven,
-				offer: {
-					operation: {
-						kind: 'startSession',
-						agentProgram: 'claude',
-						workingFolder: '/w',
-						mode: '',
-						workFolders: [],
-					},
-				},
-			}).success,
-		).toBe(false);
 	});
 
-	it('renders no origin badges or workspace filter, and shows the Router mode as given', () => {
+	it('renders no origin badges or workspace filter', () => {
 		// Act
 		const { container } = render(
 			createElement(M2ApprovalsInboxView, {
@@ -132,7 +116,6 @@ describe('Records without provenance (Central Release 1 views)', () => {
 		expect(container.querySelector('[data-sb-origin]')).toBeNull();
 		expect(screen.queryByRole('group', { name: 'Filter by workspace' })).toBeNull();
 		expect(container.textContent).not.toMatch(/\bundefined\b/u);
-		expect(within(requireCard(container, 'live-unp-3')).getByText('plan')).toBeTruthy();
 	});
 });
 
@@ -260,9 +243,13 @@ describe('Live inbox controls', () => {
 
 		// Assert
 		expect(screen.queryByRole('button', { name: 'Abort' })).toBeNull();
-		const unproven = within(requireCard(container, 'live-unp-3'));
-		expect(unproven.getByRole('button', { name: 'Allow' }).hasAttribute('disabled')).toBe(false);
-		expect(unproven.getByRole('button', { name: 'Decline' }).hasAttribute('disabled')).toBe(false);
+		const idleApproval = within(requireCard(container, 'live-apr-3'));
+		expect(idleApproval.getByRole('button', { name: 'Allow' }).hasAttribute('disabled')).toBe(
+			false,
+		);
+		expect(idleApproval.getByRole('button', { name: 'Decline' }).hasAttribute('disabled')).toBe(
+			false,
+		);
 		for (const button of requireCard(container, 'live-apr-1').querySelectorAll('button'))
 			expect(button.disabled).toBe(true);
 		expect(
@@ -284,7 +271,7 @@ describe('Live inbox controls', () => {
 			}),
 		);
 
-		// Assert: the question and the unproven call each offer Abort.
-		expect(screen.getAllByRole('button', { name: 'Abort' })).toHaveLength(2);
+		// Assert: the question offers Abort; the approvals offer no abort option.
+		expect(screen.getAllByRole('button', { name: 'Abort' })).toHaveLength(1);
 	});
 });

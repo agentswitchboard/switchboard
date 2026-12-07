@@ -288,32 +288,6 @@ export function SwitchboardPrototypeApp(): ReactElement {
 							onAbortQuestion={(requestId): void => {
 								setQuestionStatus(requestId, 'aborted', 'Question aborted');
 							}}
-							onDecideUnprovenCall={(requestId, decision): void => {
-								setState((prev) => ({
-									...prev,
-									approvalRequests: prev.approvalRequests.map((req) =>
-										req.requestId === requestId && req.kind === 'unprovenCall'
-											? {
-													...req,
-													status:
-														decision === 'allow'
-															? 'decided'
-															: decision === 'abort'
-																? 'aborted'
-																: 'declined',
-													decision,
-												}
-											: req,
-									),
-								}));
-								toast.success(
-									decision === 'allow'
-										? 'Session call allowed'
-										: decision === 'abort'
-											? 'Session call aborted'
-											: 'Session call declined',
-								);
-							}}
 							onSelectDeviceWorkspace={(workspaceId): void => {
 								setState((prev) => ({
 									...prev,

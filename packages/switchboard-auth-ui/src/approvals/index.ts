@@ -1,9 +1,4 @@
-export {
-	ProviderApprovalCard,
-	UnprovenCallCard,
-	type ProviderApprovalCardProps,
-	type UnprovenCallCardProps,
-} from './approval-cards';
+export { ProviderApprovalCard, type ProviderApprovalCardProps } from './approval-cards';
 export {
 	ApprovalOriginBadges,
 	OptionLifetimeBadge,
@@ -31,7 +26,6 @@ export {
 	type ApprovalProvenance,
 	type UnattributedApprovalProvenance,
 	approvalRequestStatusSchema,
-	callOfferSchema,
 	formatOptionLifetime,
 	isTerminalApprovalStatus,
 	m2ApprovalProvenanceSchema,
@@ -44,13 +38,10 @@ export {
 	questionFieldSchema,
 	questionOfferSchema,
 	retainedOptionStorageSchema,
-	sessionCallOperationSchema,
 	transientOptionStorageSchema,
-	unprovenCallDecisionSchema,
 	type ApprovalOffer,
 	type ApprovalRequestRecord,
 	type ApprovalRequestStatus,
-	type CallOffer,
 	type FormattedOptionLifetime,
 	type M2ApprovalProvenance,
 	type M2DecideAnswer,
@@ -62,9 +53,7 @@ export {
 	type QuestionField,
 	type QuestionOffer,
 	type RetainedOptionStorage,
-	type SessionCallOperation,
 	type TransientOptionStorage,
-	type UnprovenCallDecision,
 } from './approval-schema';
 export {
 	M2ApprovalsInboxView,

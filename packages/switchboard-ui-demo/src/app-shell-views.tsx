@@ -3,7 +3,6 @@ import {
 	type OptionEffect,
 	type ProviderQuestionAnswers,
 	type SwitchboardComposedView,
-	type UnprovenCallDecision,
 } from '@agent-collaboration/switchboard-auth-ui';
 import {
 	Button,
@@ -59,7 +58,6 @@ export interface AppShellViewsProps {
 	readonly onSubmitQuestion: (requestId: string, values: ProviderQuestionAnswers) => void;
 	readonly onDeclineQuestion: (requestId: string) => void;
 	readonly onAbortQuestion: (requestId: string) => void;
-	readonly onDecideUnprovenCall: (requestId: string, decision: UnprovenCallDecision) => void;
 	readonly onSelectDeviceWorkspace: (workspaceId: string) => void;
 	readonly onDecideDevice: (decision: 'approved' | 'denied') => void;
 	readonly onOpenFactorSetup: (tab: 'passkey' | 'totp') => void;
@@ -203,7 +201,6 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 					onSubmitQuestion={props.onSubmitQuestion}
 					onDeclineQuestion={props.onDeclineQuestion}
 					onAbortQuestion={props.onAbortQuestion}
-					onDecideUnprovenCall={props.onDecideUnprovenCall}
 					onSelectDeviceWorkspace={props.onSelectDeviceWorkspace}
 					onDecideDevice={props.onDecideDevice}
 				/>

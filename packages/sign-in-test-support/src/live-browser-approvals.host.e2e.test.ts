@@ -33,7 +33,7 @@ useControlledSignInClock();
  */
 
 const approvalId = '019a3dce-2000-7000-8000-0000000000d1';
-const callId = '019a3dce-2000-7000-8000-0000000000d2';
+const allowDeclineId = '019a3dce-2000-7000-8000-0000000000d2';
 const questionId = '019a3dce-2000-7000-8000-0000000000d3';
 const approvalWindow = { raisedAt: '2026-11-23T12:00:00Z', deadline: '2099-01-01T00:00:00Z' };
 const endedAt = '2026-11-23T12:05:00.007Z';
@@ -55,18 +55,18 @@ const waitingViews: readonly WireApprovalRequestView[] = [
 		window: approvalWindow,
 	},
 	{
-		kind: 'unprovenCall',
-		requestId: callId,
+		kind: 'providerApproval',
+		requestId: allowDeclineId,
 		offer: {
-			operation: {
-				kind: 'startSession',
-				agentProgram: 'claude',
-				workingFolder: '/work/app',
-				mode: 'review',
-				workFolders: ['/work/app'],
-			},
+			title: 'Start a review session',
+			description: null,
+			subject: null,
+			options: [
+				{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
+				{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+			],
 		},
-		state: { kind: 'waiting' },
+		state: { kind: 'waiting', status: 'pending' },
 		window: approvalWindow,
 	},
 	{
@@ -385,7 +385,7 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 				const loadCalls = [
 					{ call: 'listPersonApprovals', target: organizationId, body: { filter: 'waiting' } },
 					{ call: 'listPersonApprovals', target: organizationId, body: { filter: 'all' } },
-					...[approvalId, callId, questionId].map((requestId) => ({
+					...[approvalId, allowDeclineId, questionId].map((requestId) => ({
 						call: 'readPersonApproval',
 						target: organizationId,
 						body: { requestId },
@@ -396,13 +396,17 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 				);
 				const inbox = proof.page.locator('[data-sb-view="m2-approvals-inbox"]');
 				expect(await inbox.textContent()).toContain('3 waiting');
-				const callCard = proof.page.locator(`[data-sb-approval-card="${callId}"]`);
-				expect(await callCard.getByRole('button', { name: 'Abort', exact: true }).count()).toBe(0);
+				const allowDeclineCard = proof.page.locator(`[data-sb-approval-card="${allowDeclineId}"]`);
+				const questionCard = proof.page.locator(`[data-sb-approval-card="${questionId}"]`);
+				// Central's person decisions have no abort, so the live inbox offers none.
+				expect(await questionCard.getByRole('button', { name: 'Abort', exact: true }).count()).toBe(
+					0,
+				);
 
 				// Act 2: one tap on each card.
-				await callCard.getByRole('button', { name: 'Allow', exact: true }).click();
+				await allowDeclineCard.getByRole('button', { name: 'Allow', exact: true }).click();
 				await proof.page
-					.locator(`[data-sb-approval-card="${callId}"][data-sb-approval-status="decided"]`)
+					.locator(`[data-sb-approval-card="${allowDeclineId}"][data-sb-approval-status="decided"]`)
 					.waitFor();
 				await proof.page
 					.locator(`[data-sb-approval-card="${approvalId}"] button[aria-keyshortcuts="1"]`)
@@ -410,7 +414,6 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 				await proof.page
 					.locator(`[data-sb-approval-card="${approvalId}"][data-sb-approval-status="decided"]`)
 					.waitFor();
-				const questionCard = proof.page.locator(`[data-sb-approval-card="${questionId}"]`);
 				await questionCard.getByRole('button', { name: 'Yes', exact: true }).click();
 				await questionCard.getByRole('button', { name: 'Submit answer', exact: true }).click();
 				await proof.page
@@ -433,7 +436,7 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 				expect(
 					decisionBodies.map(({ requestId, answer }) => ({ requestId, answer })),
 				).toStrictEqual([
-					{ requestId: callId, answer: { kind: 'unprovenCall', decision: 'allow' } },
+					{ requestId: allowDeclineId, answer: { kind: 'approval', optionId: 1 } },
 					{ requestId: approvalId, answer: { kind: 'approval', optionId: 1 } },
 					{
 						requestId: questionId,
@@ -458,7 +461,7 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 					'decidePersonApproval',
 					'readPersonApproval',
 				]);
-				for (const requestId of [callId, approvalId, questionId])
+				for (const requestId of [allowDeclineId, approvalId, questionId])
 					expect(central.view(requestId)?.state.kind).toBe('ended');
 				expect(central.passages).toHaveLength(1);
 				expect(central.violations).toEqual([]);

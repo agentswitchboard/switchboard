@@ -227,7 +227,7 @@ describe('V12 Lane C M2 Approvals Playwright fixture harness', () => {
 	});
 
 	it.each(VIEWPORTS)(
-		'renders all 3 raise kinds, enforces bot provenance and terminal locking, and dispatches zero-2FA one-tap decisions on $name ($width x $height)',
+		'renders both request kinds, enforces bot provenance and terminal locking, and dispatches zero-2FA one-tap decisions on $name ($width x $height)',
 		async (viewport) => {
 			if (fixtureServer === undefined) {
 				throw new Error('Fixture server was not initialized');
@@ -369,13 +369,13 @@ describe('V12 Lane C M2 Approvals Playwright fixture harness', () => {
 				expect(await page.locator('[data-sb-view="step-up-confirmation"]').count()).toBe(0);
 				expect(await page.locator('#step-up').count()).toBe(0);
 
-				// One-tap decision 3: unprovenCall
-				const unprovenCard = page.locator('[data-sb-approval-card="unp-m2-fix-3"]');
+				// One-tap decision 3: the Allow/Decline providerApproval
+				const allowDeclineCard = page.locator('[data-sb-approval-card="apr-m2-fix-3"]');
 				await Promise.all([
 					page.waitForResponse(
 						(res) => res.url().endsWith('/api/fixture-decide') && res.status() === 200,
 					),
-					unprovenCard.getByRole('button', { name: 'Allow' }).click(),
+					allowDeclineCard.getByRole('button', { name: 'Allow', exact: true }).click(),
 				]);
 				expect(await page.locator('[data-sb-view="step-up-confirmation"]').count()).toBe(0);
 				expect(await page.locator('#step-up').count()).toBe(0);
@@ -400,9 +400,9 @@ describe('V12 Lane C M2 Approvals Playwright fixture harness', () => {
 					},
 					{
 						organizationId: 'org-staging-fixture',
-						requestId: 'unp-m2-fix-3',
+						requestId: 'apr-m2-fix-3',
 						operationId: 'op-fixture-3',
-						answer: { kind: 'unprovenCall', decision: 'allow' },
+						answer: { kind: 'providerApproval', optionId: 1, effect: 'allow' },
 					},
 				];
 				expect(fixtureServer.recordedRawWireBodies).toEqual(expectedDecisions);
@@ -427,17 +427,30 @@ describe('V12 Lane C M2 Approvals Playwright fixture harness', () => {
 					headers: { 'content-type': 'application/json' },
 					body: JSON.stringify({
 						organizationId: 'org-staging-fixture',
-						requestId: 'unp-m2-fix-3',
+						requestId: 'apr-m2-fix-3',
 						operationId: 'op-bad-2',
-						answer: { kind: 'unprovenCall', decision: 'allow', unexpected: 'nope' },
+						answer: { kind: 'providerApproval', optionId: 1, effect: 'allow', unexpected: 'nope' },
 					}),
 				});
 				expect(badAnswerKey.status).toBe(400);
+
+				// D120: the retired unprovenCall answer is no decision at all
+				const legacyUnprovenCall = await fetch(`${fixtureServer.origin}/api/fixture-decide`, {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({
+						organizationId: 'org-staging-fixture',
+						requestId: 'apr-m2-fix-3',
+						operationId: 'op-bad-3',
+						answer: { kind: 'unprovenCall', decision: 'allow' },
+					}),
+				});
+				expect(legacyUnprovenCall.status).toBe(400);
 				expect(fixtureServer.recordedRawWireBodies).toHaveLength(3);
 
 				// All 3 decided cards transitioned to terminal state and permanently disabled all buttons & inputs
 				const postStates = await page.evaluate(() => {
-					const ids = ['apr-m2-fix-1', 'qst-m2-fix-2', 'unp-m2-fix-3'];
+					const ids = ['apr-m2-fix-1', 'qst-m2-fix-2', 'apr-m2-fix-3'];
 					return ids.map((id) => {
 						const card = document.querySelector(`[data-sb-approval-card="${id}"]`);
 						const buttons = card ? [...card.querySelectorAll('button')] : [];
@@ -467,7 +480,7 @@ describe('V12 Lane C M2 Approvals Playwright fixture harness', () => {
 						allInputsDisabled: true,
 					},
 					{
-						id: 'unp-m2-fix-3',
+						id: 'apr-m2-fix-3',
 						status: 'decided',
 						hasButtons: true,
 						allButtonsDisabled: true,

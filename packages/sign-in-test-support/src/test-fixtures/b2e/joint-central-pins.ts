@@ -13,8 +13,8 @@ import { z } from 'zod';
  * and worker-build recipes. A run refuses other bytes, so its receipt identifies the build exercised.
  */
 export const jointCentralPin = {
-	commit: 'eea376f60257b2b082a6541443c7606b12cc4148',
-	branch: 'main',
+	commit: '22ad94f4973f0cbfd1abb8f347b6b6e7f93aaae3',
+	branch: 'feat/m2b-del04-workspace-members',
 	native: {
 		/** `cargo build --locked -p codex-router-debug-hosts --features signin-test-support`. */
 		launcher: {
@@ -23,11 +23,18 @@ export const jointCentralPin = {
 				// Built with the locked Cargo recipe above, then signed for direct execution
 				// using codex-router/scripts/cargo_debug_signing_runner.sh --sign-only.
 				signedForDirectExecution:
-					'a7097d090eb0bd976969a4a4fc2215b2d5b8561a1be46974eee10f76776769e8',
+					'7bd37db099bc2784375992843917eff4bcbd9237bbee9d9c4ce9023295e0ad49',
 			},
 		},
 	},
 	workerd: {
+		/**
+		 * The workerd pairing stays on its proven `main` bundle set until Router DEL-04 PR #530 merges;
+		 * the native launcher above exercises DEL-04 (`22ad94f49`). Bundles, lockfile and checkout HEAD
+		 * are all checked against this one commit, never mixed with the native pin.
+		 */
+		commit: 'eea376f60257b2b082a6541443c7606b12cc4148',
+		branch: 'main',
 		/** Built in the pinned checkout by CI's lines (`ci.yml` 761-762); paths are checkout-relative. */
 		bundles: {
 			centralScript: {
@@ -122,8 +129,8 @@ export async function requireJointCentralCheckout(props: {
 	const { directory } = props;
 	const { workerd } = jointCentralPin;
 	const head = (await runFile('git', ['-C', directory, 'rev-parse', 'HEAD'])).stdout.trim();
-	if (head !== jointCentralPin.commit)
-		throw new Error(`B2e central checkout is at ${head}, not the pinned ${jointCentralPin.commit}`);
+	if (head !== workerd.commit)
+		throw new Error(`B2e central checkout is at ${head}, not the workerd-pinned ${workerd.commit}`);
 	const changes = (await runFile('git', ['-C', directory, 'status', '--porcelain'])).stdout.trim();
 	if (changes !== '') throw new Error('B2e central checkout has local changes');
 	await Promise.all(

@@ -2,10 +2,8 @@ import {
 	MachineLoginApprovalCard,
 	ProviderApprovalCard,
 	ProviderQuestionCard,
-	UnprovenCallCard,
 	type OptionEffect,
 	type ProviderQuestionAnswers,
-	type UnprovenCallDecision,
 } from '@agent-collaboration/switchboard-auth-ui';
 import { Badge, Button, Card } from '@agent-collaboration/switchboard-ui';
 import { cn } from 'cn';
@@ -29,7 +27,6 @@ export interface ApprovalsInboxViewProps {
 	readonly onSubmitQuestion: (requestId: string, values: ProviderQuestionAnswers) => void;
 	readonly onDeclineQuestion: (requestId: string) => void;
 	readonly onAbortQuestion: (requestId: string) => void;
-	readonly onDecideUnprovenCall: (requestId: string, decision: UnprovenCallDecision) => void;
 	readonly onSelectDeviceWorkspace: (workspaceId: string) => void;
 	readonly onDecideDevice: (decision: 'approved' | 'denied') => void;
 }
@@ -43,9 +40,7 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 		const haystack =
 			req.kind === 'providerApproval'
 				? `${req.requestId} ${req.workspace} ${machineText} ${req.offer.title} ${req.offer.description ?? ''} ${req.offer.subject ?? ''}`
-				: req.kind === 'unprovenCall'
-					? `${req.requestId} ${req.workspace} ${machineText} unproven call ${req.offer.operation.kind === 'startSession' ? `${req.offer.operation.agentProgram} ${req.offer.operation.workingFolder}` : req.offer.operation.sessionId}`
-					: `${req.requestId} ${req.workspace} ${machineText} ${req.offer.prompt}`;
+				: `${req.requestId} ${req.workspace} ${machineText} ${req.offer.prompt}`;
 		return haystack.toLowerCase().includes(normalizedQuery);
 	});
 	const showDeviceApproval =
@@ -135,27 +130,15 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 								/>
 							);
 						}
-						if (req.kind === 'providerQuestion') {
-							return (
-								<ProviderQuestionCard
-									key={req.requestId}
-									request={req}
-									onSubmit={props.onSubmitQuestion}
-									onDecline={props.onDeclineQuestion}
-									onAbort={props.onAbortQuestion}
-								/>
-							);
-						}
-						if (req.kind === 'unprovenCall') {
-							return (
-								<UnprovenCallCard
-									key={req.requestId}
-									request={req}
-									onDecide={props.onDecideUnprovenCall}
-								/>
-							);
-						}
-						return null;
+						return (
+							<ProviderQuestionCard
+								key={req.requestId}
+								request={req}
+								onSubmit={props.onSubmitQuestion}
+								onDecline={props.onDeclineQuestion}
+								onAbort={props.onAbortQuestion}
+							/>
+						);
 					})}
 
 					{showDeviceApproval ? (

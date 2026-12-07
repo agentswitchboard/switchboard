@@ -18,9 +18,9 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { useCentralProcessTeardown } from '#sign-in-test-support/test-fixtures/b2e/central-control-process';
-import { jointCentralPin } from '#sign-in-test-support/test-fixtures/b2e/joint-central-pins';
 import { jointCentralPublicOrigin } from '#sign-in-test-support/test-fixtures/b2e/joint-fixture';
 import {
+	jointCentralCommit,
 	jointHost,
 	jointSelected,
 	startSelectedJoint,
@@ -42,7 +42,7 @@ const unavailableWorkspace = uuid7Schema.parse('019f0000-0000-7000-8000-00000000
 const deviceDecisionPath = '/internal/device-login-decisions';
 
 describe.runIf(jointSelected)(
-	`Device approval workspace pages over the person link, ${jointHost} sign-in + real central at ${jointCentralPin.commit.slice(0, 10)}`,
+	`Device approval workspace pages over the person link, ${jointHost} sign-in + real central at ${jointCentralCommit.slice(0, 10)}`,
 	() => {
 		it("lists both of central's workspace pages over the person link and keeps the original approval across a conflict and a replay", async (): Promise<void> => {
 			// Arrange: the owner, the organization and the owner CLI's person link.
@@ -156,8 +156,11 @@ describe.runIf(jointSelected)(
 						.map((directive) => directive.trim())
 						.find((directive) => directive.startsWith('connect-src ')),
 				).toBe(`connect-src 'self' ${joint.publicLink.webSocketOrigin}`);
-				expect(html).toContain('data-device-page-state="review"');
-				expect(html).toContain('Loading workspaces');
+				// The page is a client island: its initial HTML carries the device-approval island's
+				// state in review, never a server-rendered workspace list.
+				expect(html).toContain('data-sign-in-island=""');
+				expect(html).toContain('&quot;kind&quot;:&quot;device-approval&quot;');
+				expect(html).toContain('&quot;device&quot;:{&quot;kind&quot;:&quot;review&quot;');
 				for (const { workspaceId } of seeded) expect(html).not.toContain(workspaceId);
 				if (firstPage.kind !== 'answered' || secondPage.kind !== 'answered')
 					throw new Error('Central did not answer a workspace page');

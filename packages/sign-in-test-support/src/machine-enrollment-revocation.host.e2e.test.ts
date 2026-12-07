@@ -22,12 +22,12 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { useCentralProcessTeardown } from '#sign-in-test-support/test-fixtures/b2e/central-control-process';
-import { jointCentralPin } from '#sign-in-test-support/test-fixtures/b2e/joint-central-pins';
 import {
 	jointCentralPublicOrigin,
 	type JointFixture,
 } from '#sign-in-test-support/test-fixtures/b2e/joint-fixture';
 import {
+	jointCentralCommit,
 	jointHost,
 	jointSelected,
 	startSelectedJoint,
@@ -170,7 +170,7 @@ function publicForm(body: Readonly<Record<string, string>>): RequestInit {
 }
 
 describe.runIf(jointSelected)(
-	`Machine enrollment revocation over the person link, ${jointHost} sign-in + real central at ${jointCentralPin.commit.slice(0, 10)}`,
+	`Machine enrollment revocation over the person link, ${jointHost} sign-in + real central at ${jointCentralCommit.slice(0, 10)}`,
 	() => {
 		it("the owner revokes a machine over the person link: central ends its link with 4101 and refuses it after, and sign-in's next refresh disables its client so the one after answers invalid_client", async (): Promise<void> => {
 			// Arrange: the owner, the organization and the owner CLI's person-fleet session.

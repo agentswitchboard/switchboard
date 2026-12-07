@@ -31,10 +31,10 @@ import {
 	jointArtifactsDirectory,
 	jointCentralCheckoutDirectory,
 	jointCentralNode,
-	jointCentralPin,
 } from '#sign-in-test-support/test-fixtures/b2e/joint-central-pins';
 import type { JointFixture } from '#sign-in-test-support/test-fixtures/b2e/joint-fixture';
 import { startJointNode } from '#sign-in-test-support/test-fixtures/b2e/joint-node-central';
+import { jointCentralCommit } from '#sign-in-test-support/test-fixtures/b2e/joint-selection';
 import { startJointWorkerd } from '#sign-in-test-support/test-fixtures/b2e/joint-workerd-central';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import {
@@ -548,7 +548,7 @@ const workspaceCreatedFor = (observed: Observation, operationId: string): readon
 const pairingLabel =
 	host === 'node' ? 'Node sign-in + Tokio central' : 'workerd sign-in + workerd central';
 describe.runIf(artifactsDirectory !== null)(
-	`B2e joint journey, ${pairingLabel} at ${jointCentralPin.commit.slice(0, 10)} (under test)`,
+	`B2e joint journey, ${pairingLabel} at ${jointCentralCommit.slice(0, 10)} (under test)`,
 	() => {
 		it("provisioning: the owner's new organization is stamped through the real link and central records it once", async () => {
 			// Arrange / Act: ownerReady creates and provisions the organization.

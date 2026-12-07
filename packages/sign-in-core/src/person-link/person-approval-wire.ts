@@ -5,6 +5,9 @@ import { z } from 'zod';
  * by hand like the other person-link calls and pinned by central's own reply vectors
  * (`approval-person-reply-vectors.json`). Every record is strict, as central's decoders deny
  * unknown fields, and every union is tagged by `kind`.
+ *
+ * D120 retired the `unprovenCall` request kind with its answer, view and parked-call state: a
+ * person approves only provider approvals and provider questions, and central refuses the old form.
  */
 
 const uuidV7 = z.uuidv7();
@@ -24,11 +27,7 @@ const questionNumberSchema = z
 	.regex(/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/u)
 	.refine((spelling) => spelling !== '-0', { message: 'QuestionNumber is never -0' });
 
-export const wireRequestKindSchema = z.enum([
-	'providerApproval',
-	'providerQuestion',
-	'unprovenCall',
-]);
+export const wireRequestKindSchema = z.enum(['providerApproval', 'providerQuestion']);
 export type WireRequestKind = z.infer<typeof wireRequestKindSchema>;
 
 export const approvalRequestSummarySchema = z.strictObject({
@@ -157,14 +156,10 @@ export const wireQuestionAnswerSchema = z.discriminatedUnion('kind', [
 ]);
 export type WireQuestionAnswer = z.infer<typeof wireQuestionAnswerSchema>;
 
-export const wireSessionCallDecisionSchema = z.enum(['allow', 'decline']);
-export type WireSessionCallDecision = z.infer<typeof wireSessionCallDecisionSchema>;
-
 /** Central's `Answer`: the one decision a person sends, by request kind. */
 export const wireApprovalAnswerSchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('approval'), optionId: offeredOptionId }),
 	z.strictObject({ kind: z.literal('question'), answer: wireQuestionAnswerSchema }),
-	z.strictObject({ kind: z.literal('unprovenCall'), decision: wireSessionCallDecisionSchema }),
 ]);
 export type WireApprovalAnswer = z.infer<typeof wireApprovalAnswerSchema>;
 
@@ -182,15 +177,6 @@ const providerCancellationSchema = z.discriminatedUnion('kind', [
 	}),
 	z.strictObject({ kind: z.literal('requesterGone') }),
 	z.strictObject({ kind: z.literal('sessionEnded') }),
-	z.strictObject({ kind: z.literal('enrollmentEnded') }),
-]);
-
-const callCancellationSchema = z.discriminatedUnion('kind', [
-	z.strictObject({
-		kind: z.literal('stopped'),
-		cause: z.enum(['callWithdrawn', 'holderRefusedLocally']),
-	}),
-	z.strictObject({ kind: z.literal('requesterGone') }),
 	z.strictObject({ kind: z.literal('enrollmentEnded') }),
 ]);
 
@@ -243,39 +229,6 @@ const providerQuestionStateSchema = z.discriminatedUnion('kind', [
 	}),
 ]);
 
-/** `ParkedCallStateView`: its waiting arm carries no status. */
-const parkedCallStateSchema = z.discriminatedUnion('kind', [
-	z.strictObject({ kind: z.literal('waiting') }),
-	z.strictObject({
-		kind: z.literal('ended'),
-		ending: z.discriminatedUnion('kind', [
-			z.strictObject({ kind: z.literal('decided'), personId: z.string().min(1) }),
-			z.strictObject({
-				kind: z.literal('giver'),
-				decision: wireSessionCallDecisionSchema,
-				personId: z.string().min(1),
-			}),
-			z.strictObject({ kind: z.literal('cancelled'), reason: callCancellationSchema }),
-			z.strictObject({ kind: z.literal('timedOut') }),
-		]),
-		endedAt: centralTime,
-		delivery: deliverySchema,
-	}),
-]);
-
-export const wireSessionCallOperationSchema = z.discriminatedUnion('kind', [
-	z.strictObject({
-		kind: z.literal('startSession'),
-		agentProgram: z.enum(['claude', 'cursor']),
-		workingFolder: z.string().min(1),
-		/** `SessionCallMode`: the Router's own non-empty mode name. */
-		mode: z.string().min(1),
-		workFolders: z.array(z.string().min(1)).max(16),
-	}),
-	z.strictObject({ kind: z.literal('endSessionForGood'), sessionId: uuidV7 }),
-]);
-export type WireSessionCallOperation = z.infer<typeof wireSessionCallOperationSchema>;
-
 /** Central's `RequestView`: the offer and state of one request, as this person may read it. */
 export const wireApprovalRequestViewSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
@@ -290,13 +243,6 @@ export const wireApprovalRequestViewSchema = z.discriminatedUnion('kind', [
 		requestId: uuidV7,
 		offer: wireQuestionOfferSchema,
 		state: providerQuestionStateSchema,
-		window: approvalWindowSchema,
-	}),
-	z.strictObject({
-		kind: z.literal('unprovenCall'),
-		requestId: uuidV7,
-		offer: z.strictObject({ operation: wireSessionCallOperationSchema }),
-		state: parkedCallStateSchema,
 		window: approvalWindowSchema,
 	}),
 ]);

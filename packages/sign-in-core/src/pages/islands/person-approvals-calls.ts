@@ -334,14 +334,6 @@ function savedRecord(
 				status: answer.answer.kind === 'declined' ? 'declined' : 'decided',
 				expiresLabel: settledExpiresLabel,
 			};
-		case 'unprovenCall':
-			if (answer.kind !== 'unprovenCall') return decidedElsewhereRecord(record);
-			return {
-				...record,
-				decision: answer.decision,
-				status: answer.decision === 'allow' ? 'decided' : 'declined',
-				expiresLabel: settledExpiresLabel,
-			};
 		default:
 			return record satisfies never;
 	}
@@ -519,38 +511,6 @@ export function mapWireRequestViewToApprovalRecord(
 				},
 			};
 		}
-		case 'unprovenCall': {
-			let status: ApprovalRequestStatus = 'waiting';
-			let decision: 'allow' | 'decline' | undefined;
-			if (view.state.kind === 'ended') {
-				const ending = view.state.ending;
-				switch (ending.kind) {
-					case 'giver':
-						decision = ending.decision;
-						status = ending.decision === 'allow' ? 'decided' : 'declined';
-						break;
-					case 'decided':
-						status = 'decided';
-						break;
-					case 'cancelled':
-						status = 'cancelled';
-						break;
-					case 'timedOut':
-						status = 'timedOut';
-						break;
-					default:
-						return ending satisfies never;
-				}
-			}
-			return {
-				kind: 'unprovenCall',
-				requestId: view.requestId,
-				expiresLabel,
-				status,
-				...(decision === undefined ? {} : { decision }),
-				offer: { operation: view.offer.operation },
-			};
-		}
 		default:
 			return view satisfies never;
 	}
@@ -617,10 +577,6 @@ export function mapM2DecideAnswerToWireAnswer(
 			return view.kind === 'providerApproval' &&
 				view.offer.options.some((option) => option.id === answer.optionId)
 				? { kind: 'approval', optionId: answer.optionId }
-				: null;
-		case 'unprovenCall':
-			return view.kind === 'unprovenCall' && answer.decision !== 'abort'
-				? { kind: 'unprovenCall', decision: answer.decision }
 				: null;
 		case 'providerQuestion': {
 			if (view.kind !== 'providerQuestion') return null;
