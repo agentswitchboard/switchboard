@@ -260,8 +260,10 @@ it('accepts the exact flat Fleet query on both owner pages', async () => {
 		await signInPeopleBrowser({ harness, email: 'owner@example.invalid' });
 		const authorization = fleetCliAuthorization(harness);
 		const nested = new URLSearchParams({ authorize: authorization.toString() }).toString();
-		await Promise.all(
-			flatPageRequests(authorization.searchParams).map(async ([path, init]): Promise<void> => {
+		// Each mounted page owns the process-wide DOM globals until it closes.
+		await flatPageRequests(authorization.searchParams).reduce(
+			async (previousPage, [path, init]): Promise<void> => {
+				await previousPage;
 				const response = await harness.auth(path, init);
 				expect(response.status).toBe(200);
 				const html = await response.text();
@@ -277,7 +279,8 @@ it('accepts the exact flat Fleet query on both owner pages', async () => {
 				} finally {
 					await mounted.close();
 				}
-			}),
+			},
+			Promise.resolve(),
 		);
 	} finally {
 		await harness.close();

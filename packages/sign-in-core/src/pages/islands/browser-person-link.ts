@@ -16,6 +16,7 @@ const webSocketOpenState = 1;
 export interface BrowserPersonLinkPorts {
 	/** The page's own `fetch`: a same-origin POST carries the session cookie and the page's Origin. */
 	readonly fetch: (input: string, init: RequestInit) => Promise<Response>;
+	readonly consumePrebootTokenResponse?: (organizationId: string) => Promise<Response> | undefined;
 	/** The page's `WebSocket` constructor. */
 	readonly WebSocket: new (url: string, protocols: string[]) => BrowserLinkSocket;
 }
@@ -85,15 +86,20 @@ async function mintWebToken(
 	request: PersonLinkTokenRequest,
 ): Promise<PersonLinkTokenAnswer | null> {
 	try {
-		const response = await props.ports.fetch(
-			personLinkTokenPath({ organizationId: props.organizationId, client: 'web' }),
-			{
-				method: 'POST',
-				credentials: 'same-origin',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(request),
-			},
-		);
+		const preboot =
+			request.previousAttempt === undefined
+				? props.ports.consumePrebootTokenResponse?.(props.organizationId)
+				: undefined;
+		const response = await (preboot ??
+			props.ports.fetch(
+				personLinkTokenPath({ organizationId: props.organizationId, client: 'web' }),
+				{
+					method: 'POST',
+					credentials: 'same-origin',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify(request),
+				},
+			));
 		if (response.status !== 200) return null;
 		const parsed = personLinkTokenAnswerSchema.safeParse(await response.json());
 		return parsed.success ? parsed.data : null;

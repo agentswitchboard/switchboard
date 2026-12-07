@@ -64,10 +64,10 @@ it('mounts island pages through a nonce-carrying inline bootstrap that imports t
 		if (nonce === undefined) throw new Error('The island page policy names no script nonce');
 		const html = await page.text();
 		expect(html).toContain('data-sign-in-island');
-		expect(html).not.toMatch(/<script[^>]*\bsrc="\/assets\/sign-in-pages-/u);
+		expect(html).not.toMatch(/<script[^>]*\bsrc="\/assets\/[^"]+\.js"/u);
 		const bootstraps = [
 			...html.matchAll(
-				/<script nonce="([a-f0-9]+)" type="module">import \{ mountSignInIslands \} from "(\/assets\/sign-in-pages-[a-f0-9]+\.js)"; mountSignInIslands\(document\);<\/script>/gu,
+				/<script nonce="([a-f0-9]+)" type="module">import \{ mountSignInIslands \} from "(\/assets\/me-island-[a-f0-9]{16}\.js)"; mountSignInIslands\(document\);<\/script>/gu,
 			),
 		];
 		expect(bootstraps).toHaveLength(1);

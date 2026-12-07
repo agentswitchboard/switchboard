@@ -3,7 +3,7 @@ import {
 	SessionJoinApprovalCard,
 	SessionJoinUnavailableCard,
 	type SessionJoinApprovalRecord,
-} from '@agent-collaboration/switchboard-auth-ui';
+} from '@agent-collaboration/switchboard-auth-ui/approvals';
 import { Alert, AlertDescription, Button, Skeleton } from '@agent-collaboration/switchboard-ui';
 import { ArrowLeftIcon, RefreshCwIcon } from 'lucide-react';
 import * as React from 'react';

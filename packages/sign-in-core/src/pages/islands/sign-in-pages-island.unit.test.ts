@@ -5,6 +5,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { signInRouteBundleKeys } from '#sign-in-core/contracts/sign-in-route-bundles';
+import { unmountPageIslands } from '#sign-in-core/pages/islands/mount-page-islands';
 import { signInIslandAttribute } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
 
@@ -95,6 +97,13 @@ it('mounts the islands of a page a factor form writes into the same window, once
 	expect(document.body.textContent).not.toContain('first-one');
 	// The page's one tree, and so its Switchboard ToastRegion, lives in the written document.
 	expect(document.querySelectorAll('[data-slot="toast-region"]')).toHaveLength(1);
+
+	// Explicit teardown releases both the React tree and the root's mount marker.
+	unmountPageIslands(document);
+	expect(savedCodesButtons()).toHaveLength(0);
+	expect(document.querySelector('[data-sign-in-island-mounted]')).toBeNull();
+	mountSignInIslands(document);
+	await vi.waitFor(() => expect(savedCodesButtons()).toHaveLength(1));
 });
 
 it('offers exactly one passkey confirmation on the confirm page after the Zero-SSR island mounts', async () => {
@@ -116,19 +125,22 @@ it('offers exactly one passkey confirmation on the confirm page after the Zero-S
 	expect(confirmWithPasskeyButtons()).toHaveLength(1);
 });
 
-it('switches zod JIT off before the island constructs any schema', async () => {
-	// zod probes Function('') when it constructs an object schema, a script-src
-	// violation on every island page. ESM evaluates imports in order, so the
-	// switch must be the entry's first import; setting it later is too late.
-	// Vitest runs from the repository root; jsdom's import.meta.url is not a file URL.
-	const entry = await readFile(
-		path.resolve('packages/sign-in-core/src/pages/islands/sign-in-pages-island.tsx'),
-		'utf8',
-	);
-	const firstImport = /^import\s[^;]*;/mu.exec(entry)?.[0];
-	expect(firstImport).toBe("import '#sign-in-core/pages/islands/zod-without-jit';");
-	expect(z.config().jitless).toBe(true);
-});
+it.each(['sign-in-pages-island', ...signInRouteBundleKeys.map((key) => `${key}-island`)])(
+	'switches zod JIT off before %s constructs any schema',
+	async (entryName) => {
+		// zod probes Function('') when it constructs an object schema, a script-src
+		// violation on every island page. ESM evaluates imports in order, so the
+		// switch must be the entry's first import; setting it later is too late.
+		// Vitest runs from the repository root; jsdom's import.meta.url is not a file URL.
+		const entry = await readFile(
+			path.resolve(`packages/sign-in-core/src/pages/islands/${entryName}.tsx`),
+			'utf8',
+		);
+		const firstImport = /^import\s[^;]*;/mu.exec(entry)?.[0];
+		expect(firstImport).toBe("import '#sign-in-core/pages/islands/zod-without-jit';");
+		expect(z.config().jitless).toBe(true);
+	},
+);
 
 it('mounts the signed-in /device approval island inside CeremonyFrame rather than SwitchboardShell', async () => {
 	const state = JSON.stringify({

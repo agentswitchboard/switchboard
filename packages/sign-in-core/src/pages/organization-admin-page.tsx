@@ -7,10 +7,11 @@ import type { Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
 import { pageDocument } from '#sign-in-core/pages/page-document';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
-/** The admin page: its island dials central's `/ws/web` directly; the server sends no data. */
+/** The admin page bootstraps the viewer identity and dials central's `/ws/web` directly. */
 export function renderOrganizationAdminPage(props: {
 	readonly organizationId: OrganizationId;
 	readonly organizationName: string;
+	readonly viewerPersonId?: string;
 	readonly operationId: Uuid7;
 	readonly showPeopleLink: boolean;
 	readonly navigation?: SignedInNavigationState;
@@ -28,6 +29,7 @@ export function renderOrganizationAdminPage(props: {
 			kind: 'organization-admin',
 			organizationId: props.organizationId,
 			organizationName: props.organizationName,
+			...(props.viewerPersonId === undefined ? {} : { viewerPersonId: props.viewerPersonId }),
 			operationId: props.operationId,
 			showPeopleLink: props.showPeopleLink,
 			...(navigation === undefined ? {} : { navigation }),

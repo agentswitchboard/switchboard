@@ -3,7 +3,7 @@ import {
 	AuthErrorView,
 	ConsentNoticeView,
 	DeviceSignInView,
-} from '@agent-collaboration/switchboard-auth-ui';
+} from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import type * as React from 'react';
 
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';

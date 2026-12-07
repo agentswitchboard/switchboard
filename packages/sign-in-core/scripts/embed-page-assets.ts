@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { posix, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import ts from 'typescript';
+
+import { signInRouteBundleKeys } from '../src/contracts/sign-in-route-bundles.ts';
 
 const generatedDirectory = new URL('../__generated__/', import.meta.url);
 const switchboardUiFontsDirectory = new URL('../../switchboard-ui/dist/fonts/', import.meta.url);
@@ -22,9 +28,81 @@ const stylesheet = rawStylesheet
 	.replaceAll('__SB_FONT_INTER__', interFontPath)
 	.replaceAll('__SB_FONT_JETBRAINS_MONO__', jetbrainsMonoFontPath);
 
-const signInPagesIsland = await readFile(
-	new URL('islands/sign-in-pages-island.js', generatedDirectory),
-	'utf8',
+interface EmbeddedScript {
+	readonly path: string;
+	readonly source: string;
+}
+
+/** Find actual ESM dependencies without treating strings, comments, or regexps as imports. */
+function moduleSpecifiers(file: ts.SourceFile): readonly ts.StringLiteral[] {
+	const specifiers: ts.StringLiteral[] = [];
+	function visit(node: ts.Node): void {
+		const specifier =
+			ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+				? node.moduleSpecifier
+				: ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+					? node.arguments[0]
+					: undefined;
+		if (specifier !== undefined && ts.isStringLiteral(specifier)) specifiers.push(specifier);
+		ts.forEachChild(node, visit);
+	}
+	visit(file);
+	return specifiers;
+}
+
+const islandDirectory = new URL('islands/', generatedDirectory);
+const islandDirectoryPath = fileURLToPath(islandDirectory);
+const islandFiles = (await readdir(islandDirectory, { recursive: true, withFileTypes: true }))
+	.filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+	.map((entry) =>
+		posix.join(relative(islandDirectoryPath, entry.parentPath).split(sep).join('/'), entry.name),
+	)
+	.sort();
+const islandSources = new Map(
+	await Promise.all(
+		islandFiles.map(async (fileName): Promise<readonly [string, string]> => [
+			fileName,
+			await readFile(new URL(fileName, islandDirectory), 'utf8'),
+		]),
+	),
+);
+const scriptsByFile = new Map<string, EmbeddedScript>();
+const visiting = new Set<string>();
+
+/** Fingerprint each importer only once its dependency URLs refer to their final bytes. */
+function embedScript(fileName: string): EmbeddedScript {
+	const embedded = scriptsByFile.get(fileName);
+	if (embedded !== undefined) return embedded;
+	const source = islandSources.get(fileName);
+	if (source === undefined) throw new Error(`Missing bundled island script: ${fileName}`);
+	if (visiting.has(fileName)) throw new Error(`Cyclic island chunk dependency: ${fileName}`);
+	visiting.add(fileName);
+
+	const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.ESNext);
+	let rewritten = source;
+	for (const specifier of moduleSpecifiers(file).toReversed()) {
+		if (!specifier.text.startsWith('./') && !specifier.text.startsWith('../')) continue;
+		const dependency = embedScript(posix.join(posix.dirname(fileName), specifier.text));
+		rewritten = `${rewritten.slice(0, specifier.getStart(file))}${JSON.stringify(dependency.path)}${rewritten.slice(specifier.end)}`;
+	}
+
+	const stem = posix.basename(fileName, '.js');
+	const script = { path: `/assets/${stem}-${fingerprintOf(rewritten)}.js`, source: rewritten };
+	scriptsByFile.set(fileName, script);
+	visiting.delete(fileName);
+	return script;
+}
+
+const signInPageJsAssets = islandFiles.map((fileName): readonly [string, string] => {
+	const script = embedScript(fileName);
+	return [script.path, script.source];
+});
+const signInRouteEntryPaths = Object.fromEntries(
+	signInRouteBundleKeys.map((key) => [key, embedScript(`${key}-island.js`).path]),
+);
+const signInPagesIslandPath = embedScript('sign-in-pages-island.js').path;
+const signInPagesIslandIndex = signInPageJsAssets.findIndex(
+	([path]) => path === signInPagesIslandPath,
 );
 
 // Bundle the build artifacts as text/base64: neither host reads files at runtime to serve them.
@@ -33,8 +111,10 @@ await writeFile(
 	[
 		`export const signInStylesheet = ${JSON.stringify(stylesheet)};`,
 		`export const signInStylesheetPath = "/assets/sign-in-${fingerprintOf(stylesheet)}.css";`,
-		`export const signInPagesIsland = ${JSON.stringify(signInPagesIsland)};`,
-		`export const signInPagesIslandPath = "/assets/sign-in-pages-${fingerprintOf(signInPagesIsland)}.js";`,
+		`export const signInPageJsAssets = ${JSON.stringify(signInPageJsAssets)};`,
+		`export const signInRouteEntryPaths = ${JSON.stringify(signInRouteEntryPaths)};`,
+		`export const signInPagesIsland = signInPageJsAssets[${String(signInPagesIslandIndex)}][1];`,
+		`export const signInPagesIslandPath = ${JSON.stringify(signInPagesIslandPath)};`,
 		`export const interFontBase64 = ${JSON.stringify(interFontBytes.toString('base64'))};`,
 		`export const interFontPath = ${JSON.stringify(interFontPath)};`,
 		`export const jetbrainsMonoFontBase64 = ${JSON.stringify(jetbrainsMonoFontBytes.toString('base64'))};`,
@@ -45,8 +125,11 @@ await writeFile(
 await writeFile(
 	new URL('sign-in-page-assets.d.ts', generatedDirectory),
 	[
+		"import type { SignInRouteBundleKey } from '../src/contracts/sign-in-route-bundles.ts';",
 		'export declare const signInStylesheet: string;',
 		'export declare const signInStylesheetPath: string;',
+		'export declare const signInPageJsAssets: ReadonlyArray<readonly [string, string]>;',
+		'export declare const signInRouteEntryPaths: Readonly<Record<SignInRouteBundleKey, string>>;',
 		'export declare const signInPagesIsland: string;',
 		'export declare const signInPagesIslandPath: string;',
 		'export declare const interFontBase64: string;',

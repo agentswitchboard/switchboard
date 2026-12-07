@@ -1,6 +1,4 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { z } from 'zod';
 
@@ -8,28 +6,34 @@ import { createIsolatedPageDom } from '#sign-in-test-support/test-fixtures/isola
 
 type IsolatedDom = ReturnType<typeof createIsolatedPageDom>;
 
-interface IslandModule {
-	readonly mountSignInIslands: (doc: Document) => void;
-}
-
 const islandModuleSchema = z.object({
 	mountSignInIslands: z.custom<(doc: Document) => void>((value) => typeof value === 'function'),
+	unmountSignInIslands: z.custom<(doc: Document) => void>((value) => typeof value === 'function'),
 });
 
-let cachedIslandModule: Promise<IslandModule> | null = null;
+const islandAssetDirectory = new URL('../../../sign-in-core/__generated__/', import.meta.url);
+const islandEntryPathsSchema = z.object({
+	signInRouteEntryPaths: z.record(z.string(), z.string()),
+});
 
-function loadIslandModule(): Promise<IslandModule> {
-	if (cachedIslandModule === null) {
-		const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
-		const bundlePath = path.join(
-			repoRoot,
-			'packages/sign-in-core/__generated__/islands/sign-in-pages-island.js',
+async function resolveIslandModule(document: Document): Promise<URL> {
+	const bootstrap = document.querySelector('script[type="module"][nonce]')?.textContent ?? '';
+	// The navigation refusal proof adds inline statements before the import.
+	const match =
+		/(?:^|\r?\n)import \{ mountSignInIslands \} from "(\/assets\/([a-z-]+)-island-[a-f0-9]{16}\.js)"; mountSignInIslands\(document\);$/u.exec(
+			bootstrap,
 		);
-		cachedIslandModule = import(pathToFileURL(bundlePath).href).then((loaded) =>
-			islandModuleSchema.parse(loaded),
-		);
-	}
-	return cachedIslandModule;
+	const servedPath = match?.[1];
+	const routeKey = match?.[2];
+	if (routeKey === undefined || servedPath === undefined)
+		throw new Error('The served page has no fingerprinted island entry');
+	const { signInRouteEntryPaths } = islandEntryPathsSchema.parse(
+		await import(new URL('sign-in-page-assets.js', islandAssetDirectory).href),
+	);
+	if (signInRouteEntryPaths[routeKey] !== servedPath)
+		throw new Error('The served island entry does not match the same-checkout build');
+	// Node loads the generated entry whose relative chunk imports resolve on disk.
+	return new URL(`islands/${routeKey}-island.js`, islandAssetDirectory);
 }
 
 export interface MountedIsolatedSignInDom {
@@ -67,8 +71,9 @@ const globalKeysToRestore = [
 ] as const;
 
 /**
- * Mounts the built Switchboard sign-in browser island bundle into an isolated JSDOM page
+ * Mounts the route entry named by the served HTML into an isolated JSDOM page
  * with controlled `fetch`, `location`, `turnstile`, and `navigator.credentials` ports.
+ * Close the page before mounting another: React uses process-wide DOM globals.
  */
 export async function mountIsolatedSignInDom(props: {
 	readonly html: string;
@@ -92,6 +97,10 @@ export async function mountIsolatedSignInDom(props: {
 	const dom = createIsolatedPageDom(props.html, props.url);
 	const win = dom.window;
 	const doc = win.document;
+	const islandModule = await resolveIslandModule(doc).catch((error: unknown): never => {
+		win.close();
+		throw error;
+	});
 
 	const savedDescriptors = new Map<string, PropertyDescriptor | undefined>();
 	for (const key of globalKeysToRestore) {
@@ -244,27 +253,44 @@ export async function mountIsolatedSignInDom(props: {
 		input.dispatchEvent(new win.Event('change', { bubbles: true }));
 	}
 
-	const island = await loadIslandModule();
-	island.mountSignInIslands(doc);
-	await flush();
+	let island: z.infer<typeof islandModuleSchema> | undefined;
+	let closed = false;
+	async function close(): Promise<void> {
+		if (closed) return;
+		closed = true;
+		try {
+			island?.unmountSignInIslands(doc);
+			await flush();
+		} finally {
+			try {
+				win.close();
+			} finally {
+				for (const key of globalKeysToRestore) {
+					const original = savedDescriptors.get(key);
+					if (original === undefined) {
+						Reflect.deleteProperty(globalThis, key);
+					} else {
+						Object.defineProperty(globalThis, key, original);
+					}
+				}
+			}
+		}
+	}
+
+	try {
+		island = islandModuleSchema.parse(await import(islandModule.href));
+		island.mountSignInIslands(doc);
+		await flush();
+	} catch (error: unknown) {
+		await close();
+		throw error;
+	}
 
 	return {
 		dom,
 		document: doc,
 		setInputValue,
 		flush,
-		async close(): Promise<void> {
-			doc.body.replaceChildren();
-			await flush();
-			dom.window.close();
-			for (const key of globalKeysToRestore) {
-				const original = savedDescriptors.get(key);
-				if (original === undefined) {
-					Reflect.deleteProperty(globalThis, key);
-				} else {
-					Object.defineProperty(globalThis, key, original);
-				}
-			}
-		},
+		close,
 	};
 }

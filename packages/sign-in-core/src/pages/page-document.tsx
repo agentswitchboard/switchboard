@@ -1,4 +1,6 @@
 import type { PageNonce } from '#sign-in-core/contracts/page-nonce';
+import { personLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
+import { signInRouteBundleKey } from '#sign-in-core/contracts/sign-in-route-bundles';
 import {
 	signInIslandAttribute,
 	type SignInIslandState,
@@ -8,8 +10,9 @@ import {
 	interFontPath,
 	jetbrainsMonoFontBase64,
 	jetbrainsMonoFontPath,
-	signInPagesIsland,
+	signInPageJsAssets,
 	signInPagesIslandPath,
+	signInRouteEntryPaths,
 	signInStylesheet,
 	signInStylesheetPath,
 } from '#sign-in-page-assets';
@@ -32,10 +35,9 @@ const pageAssets: ReadonlyMap<
 	{ readonly body: string | Uint8Array<ArrayBuffer>; readonly contentType: string }
 > = new Map([
 	[signInStylesheetPath, { body: signInStylesheet, contentType: 'text/css; charset=utf-8' }],
-	[
-		signInPagesIslandPath,
-		{ body: signInPagesIsland, contentType: 'text/javascript; charset=utf-8' },
-	],
+	...signInPageJsAssets.map(
+		([path, body]) => [path, { body, contentType: 'text/javascript; charset=utf-8' }] as const,
+	),
 	[interFontPath, { body: interFontBytes, contentType: 'font/woff2' }],
 	[jetbrainsMonoFontPath, { body: jetbrainsMonoFontBytes, contentType: 'font/woff2' }],
 ]);
@@ -52,8 +54,29 @@ export function pageAssetResponse(request: Request): Response | null {
 	});
 }
 
-/** Mounts the sign-in client SPA; the page's nonce is injected by pageDocument. */
-export const signInPagesIslandScript = `<script type="module">import { mountSignInIslands } from ${JSON.stringify(signInPagesIslandPath)}; mountSignInIslands(document);</script>`;
+function pageIslandScript(entryPath: string): string {
+	return `<script type="module">import { mountSignInIslands } from ${JSON.stringify(entryPath)}; mountSignInIslands(document);</script>`;
+}
+
+export const signInPagesIslandScript = pageIslandScript(signInPagesIslandPath);
+
+function personLinkPrebootOrganization(state: SignInIslandState): string | undefined {
+	if (state.kind === 'organization-admin') return state.organizationId;
+	if (state.kind === 'signed-in-navigation' && state.navigation.page === '/approvals') {
+		return state.navigation.activeOrganization.organizationId;
+	}
+	return undefined;
+}
+
+function personLinkPrebootScript(organizationId: string): string {
+	const path = JSON.stringify(personLinkTokenPath({ organizationId, client: 'web' })).replaceAll(
+		'<',
+		'\\u003c',
+	);
+	const serializedId = JSON.stringify(organizationId).replaceAll('<', '\\u003c');
+	// Attach a rejection handler while the module graph loads. The consumer still awaits the original promise.
+	return `<script>(()=>{if(typeof fetch==='function'){const promise=fetch(${path},{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:"{}"});void promise.catch(()=>{});window.__switchboardPrebootWebToken={organizationId:${serializedId},promise};}})();</script>`;
+}
 
 export function escapeHtml(value: string): string {
 	return value
@@ -135,7 +158,16 @@ export function pageDocument(props: {
 		pageContentSecurityPolicy(nonce, props.challenge, props.centralWebSocketOrigin ?? null),
 	);
 	const serializedState = escapeHtml(JSON.stringify(props.state));
-	const allScripts = `${signInPagesIslandScript}${props.scripts ?? ''}`.replaceAll(
+	const entryPath = signInRouteEntryPaths[signInRouteBundleKey(props.state)];
+	const organizationId = personLinkPrebootOrganization(props.state);
+	let preconnect = '';
+	let preboot = '';
+	if (props.centralWebSocketOrigin !== undefined && organizationId !== undefined) {
+		const httpOrigin = props.centralWebSocketOrigin.replace(/^ws/u, 'http');
+		preconnect = `<link rel="preconnect" href="${escapeHtml(httpOrigin)}" crossorigin />`;
+		preboot = personLinkPrebootScript(organizationId);
+	}
+	const allScripts = `${preboot}${pageIslandScript(entryPath)}${props.scripts ?? ''}`.replaceAll(
 		'<script',
 		`<script nonce="${nonce}"`,
 	);
@@ -147,6 +179,7 @@ export function pageDocument(props: {
 		'<meta name="viewport" content="width=device-width, initial-scale=1" />',
 		`<title>${escapeHtml(props.title)}</title>`,
 		`<link rel="stylesheet" href="${escapeHtml(signInStylesheetPath)}" />`,
+		preconnect,
 		'</head>',
 		'<body class="bg-background text-foreground antialiased">',
 		`<div id="switchboard-root" ${signInIslandAttribute}="" data-island-state="${serializedState}"></div>`,

@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { OrganizationChooserView } from '@agent-collaboration/switchboard-auth-ui';
+import { OrganizationChooserView } from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import * as React from 'react';
 
 import type { OrganizationChoice } from '#sign-in-core/contracts/organization-membership';

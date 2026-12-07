@@ -1,0 +1,43 @@
+import { ApprovalsHomeView } from '@agent-collaboration/switchboard-auth-ui/approvals';
+import * as React from 'react';
+
+import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
+import type { SessionJoinApprovalPort } from '#sign-in-core/pages/islands/focused-approval-panel';
+import { LiveApprovalsView } from '#sign-in-core/pages/islands/live-approvals-view';
+import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
+import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
+
+export function SignedInApprovals(props: {
+	readonly navigation: SignedInNavigationState;
+	readonly personLink?: PersonLinkCallPorts;
+	readonly sessionJoinApprovalPort?: SessionJoinApprovalPort;
+}): React.ReactElement {
+	const { navigation } = props;
+	const [centralWaitingCount, setCentralWaitingCount] = React.useState(0);
+	return (
+		<LiveSwitchboardShell navigation={navigation} centralWaitingCount={centralWaitingCount}>
+			{props.personLink !== undefined ? (
+				<LiveApprovalsView
+					organizationId={navigation.activeOrganization.organizationId}
+					organizationName={navigation.activeOrganization.organizationName}
+					personLink={props.personLink}
+					canApproveMachines={navigation.showMachines === true}
+					pendingLogins={navigation.pendingDevices ?? []}
+					onWaitingCountChange={setCentralWaitingCount}
+					{...(navigation.focusedApprovalId === undefined
+						? {}
+						: { focusedApprovalId: navigation.focusedApprovalId })}
+					{...(props.sessionJoinApprovalPort === undefined
+						? {}
+						: { sessionJoinApprovalPort: props.sessionJoinApprovalPort })}
+				/>
+			) : (
+				<ApprovalsHomeView
+					organizationName={navigation.activeOrganization.organizationName}
+					canApproveMachines={navigation.showMachines === true}
+					pendingLogins={navigation.pendingDevices ?? []}
+				/>
+			)}
+		</LiveSwitchboardShell>
+	);
+}

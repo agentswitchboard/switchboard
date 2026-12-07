@@ -3,7 +3,7 @@ import {
 	WorkspacesPanel,
 	type WorkspaceMemberCandidate,
 	type WorkspaceMemberCandidateLookup,
-} from '@agent-collaboration/switchboard-auth-ui';
+} from '@agent-collaboration/switchboard-auth-ui/admin';
 import * as React from 'react';
 import { z } from 'zod';
 
@@ -140,6 +140,7 @@ export function buildCleanedCreateWorkspaceUrl(loc: {
 export interface OrganizationAdminProps {
 	readonly organizationId: OrganizationId;
 	readonly organizationName: string;
+	readonly viewerPersonId?: string;
 	/** The first create's operation ID, from the server's ID source. */
 	readonly operationId: string;
 	readonly showPeopleLink: boolean;
@@ -203,7 +204,9 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	const [stepUpShown, renderStepUp] = React.useState(false);
 	const [reloadPendingCommit, setReloadPendingCommit] = React.useState(false);
 	const [copiedWorkspaceId, setCopiedWorkspaceId] = React.useState<string | null>(null);
-	const [viewerPersonId, setViewerPersonId] = React.useState<string | undefined>(undefined);
+	const [viewerPersonId, setViewerPersonId] = React.useState<string | undefined>(
+		props.viewerPersonId,
+	);
 	/** Set once a directory listing loaded: the live 0028 ports start then, once per link. */
 	const [directoryLoaded, setDirectoryLoaded] = React.useState(false);
 	/** The latest listing for the live port, read when it is asked, never while rendering. */
@@ -316,7 +319,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 
 	React.useEffect(() => {
 		const loadViewer = ports.loadViewerPersonId;
-		if (loadViewer === undefined) return;
+		if (props.viewerPersonId !== undefined || loadViewer === undefined) return;
 		let cancelled = false;
 		void loadViewer()
 			.then((personId): void => {
@@ -326,7 +329,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		return (): void => {
 			cancelled = true;
 		};
-	}, [ports.loadViewerPersonId]);
+	}, [ports.loadViewerPersonId, props.viewerPersonId]);
 
 	React.useEffect(() => {
 		if (!reloadPendingCommit) return;

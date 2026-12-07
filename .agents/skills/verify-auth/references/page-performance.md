@@ -64,7 +64,7 @@ Failed navigations, non-200 or redirected document responses, and observation er
   - `sample.kind === 'measured'` after the route-specific readiness locator settles and `document.fonts.status === 'loaded'`.
   - `consoleErrors === 0`, `pageErrors === 0`, `failedAssetRequests === 0`.
   - `jsRequestCount >= 1` and `jsDecodedBytes > 0`.
-  - `getSessionCount <= 1`.
+  - `getSessionCount === 0` on `/organization-admin` and `getSessionCount <= 1` on all other routes.
   - `jsTransferBytes <= 1_000_000` (1,000,000-byte transfer ceiling).
   - On `/organization-admin` and `/approvals`: `wsTokenMintCount === 1` and `wsConnectCount === 1` (proving the person-link token mint and WebSocket dial path ran once without duplicating or silently failing).
 - **Public origin CLI (`scripts/verify-auth/page-performance.ts`)**:

@@ -290,6 +290,7 @@ export function createSignInHttpHandler(
 		return organizationAdminPage({
 			organizationId: membership.organizationId,
 			organizationName: membership.organizationName,
+			viewerPersonId: current.personId,
 			operationId: configuration.platform.ids.nextId(),
 			showPeopleLink: pageAccess.showPeopleLink,
 			navigation: {

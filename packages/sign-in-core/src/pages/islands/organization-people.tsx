@@ -1,5 +1,8 @@
 /** @jsxImportSource react */
-import { PeoplePanel, type MemberRemovalState } from '@agent-collaboration/switchboard-auth-ui';
+import {
+	PeoplePanel,
+	type MemberRemovalState,
+} from '@agent-collaboration/switchboard-auth-ui/admin';
 import * as React from 'react';
 import { z } from 'zod';
 

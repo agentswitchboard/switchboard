@@ -1,11 +1,13 @@
 /** @jsxImportSource react */
 import {
-	FactorSetupView,
-	RecoveryCodesView,
 	SecurityPanel,
 	type PasskeyListItem,
 	type TotpStatus,
-} from '@agent-collaboration/switchboard-auth-ui';
+} from '@agent-collaboration/switchboard-auth-ui/admin';
+import {
+	FactorSetupView,
+	RecoveryCodesView,
+} from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import { Alert, AlertDescription, toast } from '@agent-collaboration/switchboard-ui';
 import * as React from 'react';
 import { z } from 'zod';

@@ -106,6 +106,7 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 		kind: z.literal('organization-admin'),
 		organizationId: organizationIdSchema,
 		organizationName: z.string(),
+		viewerPersonId: z.string().min(1).optional(),
 		/** The page's first create operation ID; the island mints the next one when central answers. */
 		operationId: uuid7Schema,
 		showPeopleLink: z.boolean(),

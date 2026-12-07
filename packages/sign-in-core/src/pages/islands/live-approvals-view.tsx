@@ -4,7 +4,7 @@ import {
 	M2ApprovalsInboxView,
 	type M2DecideCallRequest,
 	type PendingMachineLoginRow,
-} from '@agent-collaboration/switchboard-auth-ui';
+} from '@agent-collaboration/switchboard-auth-ui/approvals';
 import { Alert, AlertDescription, Button, Skeleton } from '@agent-collaboration/switchboard-ui';
 import { RefreshCwIcon } from 'lucide-react';
 import * as React from 'react';

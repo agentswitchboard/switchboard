@@ -133,7 +133,9 @@ function expectStructuralPerformance({ route, sample }: LocalRoutePerformance): 
 	expect.soft(metrics.failedAssetRequests, `${route} failed asset requests`).toBe(0);
 	expect.soft(metrics.jsRequestCount, `${route} JS requests`).toBeGreaterThanOrEqual(1);
 	expect.soft(metrics.jsDecodedBytes, `${route} decoded JS bytes`).toBeGreaterThan(0);
-	expect.soft(metrics.getSessionCount, `${route} get-session requests`).toBeLessThanOrEqual(1);
+	const getSessionCount = expect.soft(metrics.getSessionCount, `${route} get-session requests`);
+	if (route === '/organization-admin') getSessionCount.toBe(0);
+	else getSessionCount.toBeLessThanOrEqual(1);
 	expect
 		.soft(metrics.jsTransferBytes, `${route} JS transfer bytes`)
 		.toBeLessThanOrEqual(jsTransferCeiling);

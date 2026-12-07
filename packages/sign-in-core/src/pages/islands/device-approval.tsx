@@ -4,7 +4,7 @@ import {
 	DeviceApprovedCard,
 	DeviceDecisionMessageCard,
 	MachineLoginApprovalCard,
-} from '@agent-collaboration/switchboard-auth-ui';
+} from '@agent-collaboration/switchboard-auth-ui/approvals';
 import { Card } from '@agent-collaboration/switchboard-ui';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 
