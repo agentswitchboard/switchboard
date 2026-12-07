@@ -376,16 +376,29 @@ export function memberRow(membershipId: string): Element | null {
 	return document.querySelector(`[data-workspace-member-row="${membershipId}"]`);
 }
 
+async function armDestructiveButton(name: string, scope: ParentNode = document): Promise<void> {
+	await until(`button ${name}`, () => buttonNamed(name, scope) !== undefined);
+	vi.useFakeTimers();
+	try {
+		await click(name, scope);
+		await React.act(async (): Promise<void> => {
+			vi.advanceTimersByTime(500);
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+}
+
 export async function removeMember(membershipId: string): Promise<void> {
 	const row = memberRow(membershipId);
 	if (row === null) throw new Error(`Missing member row ${membershipId}`);
-	await click('Remove', row);
+	await armDestructiveButton('Remove', row);
 	await click('Confirm remove', row);
 	await click('Remove member');
 }
 
 export async function leaveWorkspace(): Promise<void> {
-	await click('Leave workspace');
+	await armDestructiveButton('Leave workspace');
 	await click('Confirm leave');
 	const dialog = document.querySelector('[role="alertdialog"]');
 	if (dialog === null) throw new Error('Missing leave dialog');

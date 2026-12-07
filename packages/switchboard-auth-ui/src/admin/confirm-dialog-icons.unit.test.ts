@@ -1,10 +1,22 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SecurityPanel } from './security-panel';
 import { WorkspacesPanel } from './workspaces-panel';
+
+function armDestructiveButton(button: HTMLElement): void {
+	vi.useFakeTimers();
+	try {
+		fireEvent.click(button);
+		act(() => {
+			vi.advanceTimersByTime(500);
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+}
 
 afterEach((): void => {
 	cleanup();
@@ -25,7 +37,7 @@ describe('Admin AlertDialogAction confirm icons', () => {
 			}),
 		);
 
-		fireEvent.click(screen.getByRole('button', { name: 'Regenerate codes' }));
+		armDestructiveButton(screen.getByRole('button', { name: 'Regenerate codes' }));
 		expect(screen.queryByRole('alertdialog')).toBeNull();
 		fireEvent.click(screen.getByRole('button', { name: 'Confirm regenerate' }));
 		expect(onRegenerateRecoveryCodes).not.toHaveBeenCalled();

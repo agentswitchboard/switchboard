@@ -20,13 +20,15 @@ import {
 	PeopleSectionView,
 	SecuritySectionView,
 	WorkspacesSectionView,
+	type UpdateDemoWorkspace,
 } from './admin-sections-view';
 import { ApprovalsInboxView } from './approvals-inbox-view';
-import type {
-	MachineFixture,
-	PasskeyFixture,
-	PrototypeFlow,
-	PrototypeState,
+import {
+	DEMO_VIEWER,
+	type MachineFixture,
+	type PasskeyFixture,
+	type PrototypeFlow,
+	type PrototypeState,
 } from './prototype-state';
 
 const LazyGraphCanvas = lazy(async () => {
@@ -46,6 +48,7 @@ export interface AppShellViewsProps {
 		readonly description: string;
 	}) => void;
 	readonly onOpenCreateWorkspaceSheet: () => void;
+	readonly onUpdateWorkspace: UpdateDemoWorkspace;
 	readonly onOpenMachinesDrawer: () => void;
 	readonly onInspectMachine: (machineId: string) => void;
 	readonly onRequestRevokeMachine: (machine: MachineFixture) => void;
@@ -58,7 +61,8 @@ export interface AppShellViewsProps {
 	readonly onSubmitQuestion: (requestId: string, values: ProviderQuestionAnswers) => void;
 	readonly onDeclineQuestion: (requestId: string) => void;
 	readonly onAbortQuestion: (requestId: string) => void;
-	readonly onSelectDeviceWorkspace: (workspaceId: string) => void;
+	readonly onDecideSessionJoin: (requestId: string, decision: 'approved' | 'declined') => void;
+	readonly onToggleDeviceWorkspace: (workspaceId: string, checked: boolean) => void;
 	readonly onDecideDevice: (decision: 'approved' | 'denied') => void;
 	readonly onOpenFactorSetup: (tab: 'passkey' | 'totp') => void;
 }
@@ -68,26 +72,25 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 	const [filterQuery, setFilterQuery] = useState('');
 	const isPhone = state.viewport === 'phone';
 	const pendingCount =
-		state.inboxMode === 'empty'
-			? 0
-			: state.approvalRequests.filter((req) => req.status === 'waiting').length +
-				(state.deviceApproval.status === 'waiting' ? 1 : 0);
+		state.approvalRequests.filter((request) => request.status === 'waiting').length +
+		(state.sessionJoinApproval.status === 'waiting' ? 1 : 0) +
+		(state.deviceApproval.status === 'waiting' ? 1 : 0);
 
 	const graphNodes = useMemo<readonly SwitchboardGraphNode[]>(() => {
 		const orgNode: SwitchboardGraphNode = {
 			id: 'org-root',
 			type: 'switchboardCard',
-			position: { x: 16, y: 112 },
+			position: { x: 16, y: 40 + (state.workspaces.length - 1) * 49 },
 			data: {
 				kindLabel: 'Organization',
 				title: state.organizationName,
 				subtitle: `${String(state.workspaces.length)} workspaces`,
 			},
 		};
-		const wsNodes: SwitchboardGraphNode[] = state.workspaces.slice(0, 2).map((ws, index) => ({
+		const wsNodes: SwitchboardGraphNode[] = state.workspaces.map((ws, index) => ({
 			id: ws.id,
 			type: 'switchboardCard',
-			position: { x: 250, y: index === 0 ? 40 : 180 },
+			position: { x: 250, y: 40 + index * 98 },
 			data: {
 				kindLabel: 'Workspace',
 				title: ws.name,
@@ -113,7 +116,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 
 	const graphEdges = useMemo<readonly Edge[]>(() => {
 		const edges: Edge[] = [];
-		for (const ws of state.workspaces.slice(0, 2)) {
+		for (const ws of state.workspaces) {
 			edges.push({ id: `org-${ws.id}`, source: 'org-root', target: ws.id });
 			for (const machine of state.machines) {
 				if (machine.workspaces.includes(ws.name)) {
@@ -160,7 +163,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			organizationName={state.organizationName}
 			activeRoute={state.appRoute}
 			pendingApprovalCount={pendingCount}
-			account={{ name: 'Shravan', email: 'shravan@agentswitchboard.dev', roleLabel: 'Owner' }}
+			account={{ name: DEMO_VIEWER.displayName, email: DEMO_VIEWER.email, roleLabel: 'Owner' }}
 			isPhone={isPhone}
 			wideContent={state.appRoute === 'machines'}
 			onSelectRoute={props.onRouteChange}
@@ -192,16 +195,15 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			{state.appRoute === 'approvals' ? (
 				<ApprovalsInboxView
 					state={state}
-					isPhone={isPhone}
 					filterQuery={filterQuery}
 					onConnectMac={handleConnectMac}
-					onOpenCreateWorkspaceSheet={props.onOpenCreateWorkspaceSheet}
 					onOpenFactorSetup={props.onOpenFactorSetup}
 					onSelectApprovalOption={props.onSelectApprovalOption}
 					onSubmitQuestion={props.onSubmitQuestion}
 					onDeclineQuestion={props.onDeclineQuestion}
 					onAbortQuestion={props.onAbortQuestion}
-					onSelectDeviceWorkspace={props.onSelectDeviceWorkspace}
+					onDecideSessionJoin={props.onDecideSessionJoin}
+					onToggleDeviceWorkspace={props.onToggleDeviceWorkspace}
 					onDecideDevice={props.onDecideDevice}
 				/>
 			) : null}
@@ -210,6 +212,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 				<WorkspacesSectionView
 					state={state}
 					onOpenCreateWorkspaceSheet={props.onOpenCreateWorkspaceSheet}
+					onUpdateWorkspace={props.onUpdateWorkspace}
 				/>
 			) : null}
 

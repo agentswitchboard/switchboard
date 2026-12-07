@@ -1,28 +1,82 @@
 import type {
 	ApprovalRequestRecord,
+	SessionJoinApprovalRecord,
 	SwitchboardComposedView,
+	WorkspaceJoinRequestRow,
+	WorkspaceListItem,
+	WorkspaceMemberCandidate,
+	WorkspaceRole,
 } from '@agent-collaboration/switchboard-auth-ui';
 import type { SwitchboardDestination } from '@agent-collaboration/switchboard-ui';
 
-export type PrototypeFlow = 'fonts' | 'signin' | 'cli' | 'oauth' | 'firstrun' | 'stepup' | 'app';
-export type FontPreset = 'native' | 'geist' | 'inter' | 'plex';
-export type PasskeyOutcomeSim = 'success' | 'timeout' | 'nopasskey';
+export type PrototypeFlow = 'app' | 'signin' | 'cli' | 'firstrun' | 'stepup';
 export type ViewportMode = 'desktop' | 'phone';
-export type InboxMode = 'populated' | 'empty';
 
 export interface DeviceApprovalFixture {
-	readonly id: string;
 	readonly userCode: string;
 	readonly machineLabel: string;
 	readonly status: 'waiting' | 'approved' | 'denied';
-	readonly selectedWorkspaceId: string;
+	readonly selectedWorkspaceIds: readonly string[];
 }
 
-export interface WorkspaceFixture {
-	readonly id: string;
-	readonly name: string;
-	readonly description: string;
-	readonly status: 'active';
+export interface WorkspaceMemberFixture extends WorkspaceMemberCandidate {
+	readonly role: WorkspaceRole;
+}
+
+export interface WorkspaceFixture extends WorkspaceListItem {
+	readonly members: readonly WorkspaceMemberFixture[];
+	readonly joinRequests: readonly WorkspaceJoinRequestRow[];
+}
+
+export const DEMO_VIEWER = {
+	personId: 'person-avery',
+	displayName: 'Avery Morgan',
+	email: 'avery@example.test',
+} satisfies WorkspaceMemberCandidate;
+
+const DEMO_MANAGER = {
+	personId: 'person-jamie',
+	displayName: 'Jamie Chen',
+	email: 'jamie@example.test',
+};
+const DEMO_OPERATOR = {
+	personId: 'person-riley',
+	displayName: 'Riley Brooks',
+	email: 'riley@example.test',
+};
+const DEMO_REQUESTER_MAYA = {
+	personId: 'person-maya',
+	displayName: 'Maya Patel',
+	email: 'maya@example.test',
+};
+const DEMO_REQUESTER_ELI = {
+	personId: 'person-eli',
+	displayName: 'Eli Gomez',
+	email: 'eli@example.test',
+};
+
+export const DEMO_ORGANIZATION_MEMBERS: readonly WorkspaceMemberCandidate[] = [
+	DEMO_VIEWER,
+	DEMO_MANAGER,
+	DEMO_OPERATOR,
+	{ personId: 'person-quinn', displayName: 'Quinn Bell', email: 'quinn@example.test' },
+	DEMO_REQUESTER_MAYA,
+	DEMO_REQUESTER_ELI,
+];
+
+function pendingOperatorRequest(
+	requester: WorkspaceMemberCandidate,
+	note: string,
+): WorkspaceJoinRequestRow {
+	return {
+		joinRequestId: `join-${requester.personId}`,
+		requesterPersonId: requester.personId,
+		requesterLabel: requester.displayName,
+		requestedRole: 'workspace_operator',
+		note,
+		state: 'pending',
+		resolutionReason: null,
+	};
 }
 
 export interface AuditFixture {
@@ -59,52 +113,26 @@ export interface PendingConfirmDialog {
 
 export interface PrototypeState {
 	readonly flow: PrototypeFlow;
-	readonly fontPreset: FontPreset;
 	readonly viewport: ViewportMode;
-	readonly sidebarHidden: boolean;
-	readonly passkeySim: PasskeyOutcomeSim;
-	readonly turnstileVisible: boolean;
 	readonly hasFactor: boolean;
-	readonly inboxMode: InboxMode;
-	readonly showOAuthHint: boolean;
 	readonly factorTab: 'passkey' | 'totp';
 	readonly organizationName: string;
 	readonly appRoute: SwitchboardDestination;
 	readonly activeView: SwitchboardComposedView | null;
 	readonly approvalRequests: readonly ApprovalRequestRecord[];
 	readonly deviceApproval: DeviceApprovalFixture;
+	readonly sessionJoinApproval: SessionJoinApprovalRecord;
 	readonly workspaces: readonly WorkspaceFixture[];
 	readonly audit: readonly AuditFixture[];
 	readonly machines: readonly MachineFixture[];
 	readonly passkeys: readonly PasskeyFixture[];
 }
 
-export const SCREEN_NOTES: Readonly<Record<PrototypeFlow, string>> = {
-	fonts:
-		'Compare Agent Studio native fonts (SF Pro + SF Mono) against Geist, Inter + JetBrains Mono, and IBM Plex on identical Switchboard cards.',
-	signin:
-		'Test Passkey success, verification timeout, or no-passkey states from the controls above.',
-	cli: 'Shown only when a CLI passes a resume token. Normal browser sign-in goes straight to Approvals.',
-	oauth:
-		'OAuth consent screen with granular scope toggles and optional agent recommendation banner.',
-	firstrun:
-		'First-run organization setup trims whitespace and opens Switchboard directly without forcing phone TOTP first.',
-	stepup:
-		'Passkey-first factor setup with 1Password-compatible TOTP QR, visible setup key, and 6-digit code input.',
-	app: 'Signed-in shell with Request Bar, Approvals, Workspaces, Machines map, People, and Security.',
-};
-
 export function createInitialPrototypeState(): PrototypeState {
 	return {
-		flow: 'signin',
-		fontPreset: 'inter',
+		flow: 'app',
 		viewport: 'desktop',
-		sidebarHidden: false,
-		passkeySim: 'success',
-		turnstileVisible: true,
-		hasFactor: false,
-		inboxMode: 'populated',
-		showOAuthHint: true,
+		hasFactor: true,
 		factorTab: 'passkey',
 		organizationName: 'staging',
 		appRoute: 'approvals',
@@ -114,7 +142,7 @@ export function createInitialPrototypeState(): PrototypeState {
 				kind: 'providerApproval',
 				requestId: 'apr-01a22c',
 				workspaceId: 'ws-default',
-				workspace: 'staging',
+				workspace: 'default-test',
 				originKind: 'machine_session',
 				machineId: 'mac-studio-01',
 				expiresLabel: 'Expires in 58m',
@@ -173,7 +201,7 @@ export function createInitialPrototypeState(): PrototypeState {
 				kind: 'providerQuestion',
 				requestId: 'qst-01a22e',
 				workspaceId: 'ws-default',
-				workspace: 'staging',
+				workspace: 'default-test',
 				originKind: 'switchboard_bot',
 				machineId: null,
 				expiresLabel: 'Expires in 29m',
@@ -239,12 +267,21 @@ export function createInitialPrototypeState(): PrototypeState {
 				},
 			},
 		],
+		sessionJoinApproval: {
+			requestId: 'apr-session-join',
+			workspaceId: 'ws-default',
+			workspaceName: 'default-test',
+			status: 'waiting',
+			expiresLabel: 'Expires in 12m',
+			harness: 'codex',
+			sessionId: 'cli-release-lead-01',
+			machineLabel: 'Mac Studio M2 Ultra',
+		},
 		deviceApproval: {
-			id: 'dev-wxyz',
 			userCode: 'WXYZ-4829',
 			machineLabel: 'Sunbook-Pro-M4.local',
 			status: 'waiting',
-			selectedWorkspaceId: 'ws-default',
+			selectedWorkspaceIds: ['ws-default'],
 		},
 		workspaces: [
 			{
@@ -252,33 +289,73 @@ export function createInitialPrototypeState(): PrototypeState {
 				name: 'default-test',
 				description: 'Primary staging workspace for Switchboard CLI runs',
 				status: 'active',
+				members: [
+					{ ...DEMO_VIEWER, role: 'workspace_manager' },
+					{ ...DEMO_OPERATOR, role: 'workspace_operator' },
+				],
+				joinRequests: [
+					pendingOperatorRequest(DEMO_REQUESTER_MAYA, 'Help run the release smoke checks.'),
+					pendingOperatorRequest(DEMO_REQUESTER_ELI, 'Maintain staging CI runners.'),
+				],
 			},
 			{
 				id: 'ws-prod',
 				name: 'production-ops',
 				description: 'Protected production approvals and fleet coordination',
 				status: 'active',
+				members: [
+					{ ...DEMO_VIEWER, role: 'workspace_operator' },
+					{ ...DEMO_MANAGER, role: 'workspace_manager' },
+				],
+				joinRequests: [],
+			},
+			{
+				id: 'ws-board',
+				name: 'design-board',
+				description: 'Planning board and workspace bots',
+				status: 'active',
+				members: [
+					{ ...DEMO_VIEWER, role: 'workspace_member' },
+					{ ...DEMO_MANAGER, role: 'workspace_manager' },
+				],
+				joinRequests: [],
+			},
+			{
+				id: 'ws-research',
+				name: 'research',
+				description: 'A workspace for exploratory work',
+				status: 'active',
+				members: [{ ...DEMO_MANAGER, role: 'workspace_manager' }],
+				joinRequests: [],
+			},
+			{
+				id: 'ws-release',
+				name: 'release-lab',
+				description: 'A sandbox for release rehearsal',
+				status: 'active',
+				members: [{ ...DEMO_MANAGER, role: 'workspace_manager' }],
+				joinRequests: [pendingOperatorRequest(DEMO_VIEWER, 'Rehearse the next release.')],
 			},
 		],
 		audit: [
 			{
 				id: '01a22bff-012b',
 				when: '2m ago',
-				actor: 'shravan',
+				actor: DEMO_VIEWER.displayName,
 				change: 'Workspace created',
 				target: 'default-test',
 			},
 			{
 				id: '01a22b91-8c04',
 				when: '14m ago',
-				actor: 'shravan',
+				actor: DEMO_VIEWER.displayName,
 				change: 'Machine enrolled',
 				target: 'mac-studio-01',
 			},
 			{
 				id: 'pk_01a22a40',
 				when: '1h ago',
-				actor: 'shravan',
+				actor: DEMO_VIEWER.displayName,
 				change: 'Passkey added',
 				target: '1Password (MacBook Pro)',
 			},
