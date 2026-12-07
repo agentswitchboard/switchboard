@@ -2,7 +2,9 @@
 import {
 	WorkspaceMembersSheet,
 	type AssignableWorkspaceRole,
+	type WorkspaceMemberAddProps,
 	type WorkspaceMemberCandidate,
+	type WorkspaceMemberCandidateLookup,
 	type WorkspaceMembershipRefusal as SheetMembershipRefusal,
 } from '@agent-collaboration/switchboard-auth-ui';
 import type { ReactElement, ReactNode } from 'react';
@@ -49,8 +51,15 @@ export interface WorkspaceMembersSheetBindingProps {
 	readonly callerMembership: CallerWorkspaceMembership | undefined;
 	readonly viewerPersonId: string | undefined;
 	readonly describePerson: DescribePerson | undefined;
-	/** Active organization members who could be added; without them the sheet offers no add form. */
+	/** Active organization members who could be added, chosen from a list (fixtures and GenUI). */
 	readonly addMemberCandidates: readonly WorkspaceMemberCandidate[] | undefined;
+	/**
+	 * Resolves an exact email to one active organization member (the live page). Used when no
+	 * candidates are preloaded; without either, the sheet offers no add form.
+	 */
+	readonly lookupAddMemberCandidate?:
+		| ((email: string) => Promise<WorkspaceMemberCandidateLookup>)
+		| undefined;
 	readonly busy: boolean;
 	readonly refusal: SheetMembershipRefusal | null;
 	readonly stepUpSlot: ReactNode;
@@ -82,6 +91,24 @@ export function WorkspaceMembersSheetBinding(
 	const archived = props.workspace !== undefined && props.workspace.state !== 'active';
 	const targetOf = (membershipId: string): string | undefined =>
 		view.records.find((record) => record.membershipId === membershipId)?.personId;
+	const onAddMember = (input: {
+		readonly personId: string;
+		readonly role: AssignableWorkspaceRole;
+	}): void => {
+		actions.addMember(input.personId, input.role);
+	};
+	const addMember: WorkspaceMemberAddProps | undefined =
+		props.addMemberCandidates !== undefined
+			? {
+					candidates: props.addMemberCandidates.filter(
+						(candidate) => !memberPersonIds.has(candidate.personId),
+					),
+					adding: props.busy,
+					onAddMember,
+				}
+			: props.lookupAddMemberCandidate !== undefined
+				? { onLookupCandidate: props.lookupAddMemberCandidate, adding: props.busy, onAddMember }
+				: undefined;
 	return (
 		<WorkspaceMembersSheet
 			open
@@ -103,22 +130,7 @@ export function WorkspaceMembersSheetBinding(
 			busy={props.busy}
 			refusal={props.refusal}
 			stepUpSlot={hidden ? undefined : props.stepUpSlot}
-			{...(props.addMemberCandidates === undefined
-				? {}
-				: {
-						addMember: {
-							candidates: props.addMemberCandidates.filter(
-								(candidate) => !memberPersonIds.has(candidate.personId),
-							),
-							adding: props.busy,
-							onAddMember: (input: {
-								readonly personId: string;
-								readonly role: AssignableWorkspaceRole;
-							}): void => {
-								actions.addMember(input.personId, input.role);
-							},
-						},
-					})}
+			{...(addMember === undefined ? {} : { addMember })}
 			onChangeMemberRole={(membershipId, role): void => {
 				const personId = targetOf(membershipId);
 				if (personId !== undefined) actions.changeRole(personId, role);

@@ -45,6 +45,34 @@ export const organizationPersonLookupReplySchema = z.discriminatedUnion('kind', 
 	...refusedOrUnavailable,
 ]);
 export type OrganizationPersonLookupReply = z.infer<typeof organizationPersonLookupReplySchema>;
+/** The workspace Add member lookup: one exact email to one active member of the organization. */
+export const workspaceMemberCandidateLookupPath =
+	'/api/auth/organization/workspace-member-candidate';
+export const workspaceMemberCandidateLookupRequestSchema = z.strictObject({
+	organizationId: organizationIdSchema,
+	email: z.string().trim().toLowerCase().pipe(z.email()),
+});
+export type WorkspaceMemberCandidateLookupRequest = z.infer<
+	typeof workspaceMemberCandidateLookupRequestSchema
+>;
+/** Only what Add member needs: never a member, invitation or role ID, and never another person. */
+export const workspaceMemberCandidateSchema = z.strictObject({
+	personId: personIdSchema,
+	displayName: z.string(),
+	email: z.email(),
+});
+/**
+ * `not-found` covers a pending invitation, a removed member, another organization's member and an
+ * unknown email alike, so the answer never tells them apart.
+ */
+export const workspaceMemberCandidateLookupReplySchema = z.discriminatedUnion('kind', [
+	z.strictObject({ kind: z.literal('candidate'), candidate: workspaceMemberCandidateSchema }),
+	z.strictObject({ kind: z.literal('not-found') }),
+	...refusedOrUnavailable,
+]);
+export type WorkspaceMemberCandidateLookupReply = z.infer<
+	typeof workspaceMemberCandidateLookupReplySchema
+>;
 export const PEOPLE_PAGE_SIZE = 50;
 export const organizationPeopleListRequestSchema = z.strictObject({
 	organizationId: organizationIdSchema,

@@ -9,6 +9,7 @@ import {
 	liveOwnerSessionSchema,
 	type LiveOwnerSession,
 } from '#sign-in-core/storage/models/person-session-records';
+import { personIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 vi.mock('better-auth/api', async (importOriginal) => {
 	const original = await importOriginal<typeof import('better-auth/api')>();
@@ -60,11 +61,13 @@ function fixture(
 		readonly readMemberRole?: PluginProps['store']['organizations']['readMemberRole'];
 		readonly readPersonMembershipFacts?: PluginProps['store']['organizations']['readPersonMembershipFacts'];
 		readonly listOrganizationPeople?: PluginProps['store']['organizations']['listOrganizationPeople'];
+		readonly readActiveOrganizationMemberByEmail?: PluginProps['store']['organizations']['readActiveOrganizationMemberByEmail'];
 	} = {},
 ): {
 	readonly request: (path: string, body?: unknown) => Promise<Response>;
 	readonly facts: ReturnType<typeof vi.fn>;
 	readonly list: ReturnType<typeof vi.fn>;
+	readonly candidate: ReturnType<typeof vi.fn>;
 } {
 	const facts = vi.fn<PluginProps['store']['organizations']['readPersonMembershipFacts']>(
 		props.readPersonMembershipFacts ??
@@ -76,6 +79,11 @@ function fixture(
 				kind: 'available',
 				value: { members: [], memberTotal: 0, offset: 0, invitations: [] },
 			})),
+	);
+	const candidate = vi.fn<
+		PluginProps['store']['organizations']['readActiveOrganizationMemberByEmail']
+	>(
+		props.readActiveOrganizationMemberByEmail ?? (async () => ({ kind: 'available', value: null })),
 	);
 	const plugin = createOrganizationMembershipReadPlugin({
 		store: {
@@ -89,6 +97,7 @@ function fixture(
 					props.readMemberRole ?? (async () => ({ kind: 'available', value: 'owner' })),
 				readPersonMembershipFacts: facts,
 				listOrganizationPeople: list,
+				readActiveOrganizationMemberByEmail: candidate,
 			},
 		},
 		platform: {
@@ -110,6 +119,7 @@ function fixture(
 	return {
 		facts,
 		list,
+		candidate,
 		request: async (path, body): Promise<Response> =>
 			auth.handler(
 				new Request(
@@ -248,6 +258,197 @@ it.each(['session', 'role', 'list'] as const)(
 		if (failingRead !== 'list') expect(test.list).not.toHaveBeenCalled();
 	},
 );
+const addedPerson = personIdSchema.parse('66666666-6666-7666-8666-666666666666');
+const foundCandidate = {
+	personId: addedPerson,
+	displayName: 'Added Person',
+	email: 'added@example.com',
+};
+
+it.each(['owner', 'member'] as const)(
+	'answers an active %s caller with the one matching active member, checking membership only',
+	async (callerRole) => {
+		// Arrange
+		const test = fixture({
+			readMemberRole: async () => ({ kind: 'available', value: callerRole }),
+			readActiveOrganizationMemberByEmail: async () => ({
+				kind: 'available',
+				value: foundCandidate,
+			}),
+		});
+
+		// Act
+		const response = await test.request('workspace-member-candidate', {
+			organizationId: organization,
+			email: '  Added@Example.COM ',
+		});
+
+		// Assert: no organization:view check, so a Workspace Manager who is no Org Owner is served.
+		expect(response.status).toBe(200);
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		expect(await response.json()).toEqual({ kind: 'candidate', candidate: foundCandidate });
+		expect(test.candidate).toHaveBeenCalledWith({
+			organizationId: organization,
+			email: 'added@example.com',
+		});
+		expect(checkOrganizationPermission).not.toHaveBeenCalled();
+	},
+);
+
+it('answers not-found, identically, for every email that names no active member', async () => {
+	// Arrange: the store answers null for a pending invitation, a removed member, another
+	// organization's member and an unknown email alike (its own query is proven by the host test).
+	const test = fixture();
+
+	// Act
+	const response = await test.request('workspace-member-candidate', {
+		organizationId: organization,
+		email: 'invited@example.com',
+	});
+
+	// Assert
+	expect(response.status).toBe(200);
+	expect(response.headers.get('cache-control')).toBe('no-store');
+	expect(await response.json()).toEqual({ kind: 'not-found' });
+});
+
+it('refuses a caller who is no member of the organization with 403 before reading', async () => {
+	// Arrange
+	const test = fixture({ readMemberRole: async () => ({ kind: 'available', value: null }) });
+
+	// Act
+	const response = await test.request('workspace-member-candidate', {
+		organizationId: organization,
+		email: 'added@example.com',
+	});
+
+	// Assert
+	expect(response.status).toBe(403);
+	expect(response.headers.get('cache-control')).toBe('no-store');
+	expect(await response.json()).toEqual({ kind: 'refused' });
+	expect(test.candidate).not.toHaveBeenCalled();
+});
+
+it('serves a member of several organizations in one that is not their current choice, and refuses one they do not belong to', async () => {
+	// Arrange: the session's current choice is `organization`; the caller is also a member of
+	// `otherOrganization` and of no third organization.
+	const thirdOrganization = '44444444-4444-7444-8444-444444444444';
+	const test = fixture({
+		readMemberRole: async ({ organizationId }) => ({
+			kind: 'available',
+			value: organizationId === thirdOrganization ? null : 'member',
+		}),
+		readActiveOrganizationMemberByEmail: async () => ({ kind: 'available', value: foundCandidate }),
+	});
+
+	// Act
+	const memberOrganization = await test.request('workspace-member-candidate', {
+		organizationId: otherOrganization,
+		email: 'added@example.com',
+	});
+	const foreignOrganization = await test.request('workspace-member-candidate', {
+		organizationId: thirdOrganization,
+		email: 'added@example.com',
+	});
+
+	// Assert
+	expect(session.session.activeOrganizationId).toBe(organization);
+	expect(memberOrganization.status).toBe(200);
+	expect(await memberOrganization.json()).toEqual({
+		kind: 'candidate',
+		candidate: foundCandidate,
+	});
+	expect(foreignOrganization.status).toBe(403);
+	expect(await foreignOrganization.json()).toEqual({ kind: 'refused' });
+	expect(test.candidate).toHaveBeenCalledOnce();
+	expect(test.candidate).toHaveBeenCalledWith({
+		organizationId: otherOrganization,
+		email: 'added@example.com',
+	});
+});
+
+it('refuses a signed-out caller with 401 before reading', async () => {
+	// Arrange
+	const test = fixture({ hookSession: null });
+
+	// Act
+	const response = await test.request('workspace-member-candidate', {
+		organizationId: organization,
+		email: 'added@example.com',
+	});
+
+	// Assert
+	expect(response.status).toBe(401);
+	expect(await response.json()).toEqual({ kind: 'refused' });
+	expect(test.candidate).not.toHaveBeenCalled();
+});
+
+it.each([
+	{
+		name: 'an extra body key',
+		body: { organizationId: organization, email: 'a@example.com', x: 1 },
+	},
+	{ name: 'an invalid email', body: { organizationId: organization, email: 'not-an-email' } },
+	{ name: 'an invalid organization', body: { organizationId: 'org', email: 'a@example.com' } },
+])('rejects $name with 400 before any check or read', async ({ body }) => {
+	// Arrange
+	const test = fixture();
+
+	// Act
+	const response = await test.request('workspace-member-candidate', body);
+
+	// Assert
+	expect(response.status).toBe(400);
+	expect(response.headers.get('cache-control')).toBe('no-store');
+	expect(await response.json()).toEqual({ error: 'invalid-request' });
+	expect(test.candidate).not.toHaveBeenCalled();
+});
+
+it('answers unavailable, never not-found, when the member read fails', async () => {
+	// Arrange
+	const test = fixture({
+		readActiveOrganizationMemberByEmail: async () => ({
+			kind: 'store-unavailable',
+			reason: 'database-error',
+		}),
+	});
+
+	// Act
+	const response = await test.request('workspace-member-candidate', {
+		organizationId: organization,
+		email: 'added@example.com',
+	});
+
+	// Assert
+	expect(response.status).toBe(503);
+	expect(response.headers.get('cache-control')).toBe('no-store');
+	expect(await response.json()).toEqual({ kind: 'unavailable' });
+});
+
+it('discards a found candidate when the caller’s membership ends during the read', async () => {
+	// Arrange
+	let roleReads = 0;
+	const test = fixture({
+		readMemberRole: async () => ({
+			kind: 'available',
+			value: ++roleReads === 1 ? 'member' : null,
+		}),
+		readActiveOrganizationMemberByEmail: async () => ({ kind: 'available', value: foundCandidate }),
+	});
+
+	// Act
+	const response = await test.request('workspace-member-candidate', {
+		organizationId: organization,
+		email: 'added@example.com',
+	});
+
+	// Assert
+	expect(response.status).toBe(403);
+	expect(await response.json()).toEqual({ kind: 'refused' });
+	expect(test.candidate).toHaveBeenCalledOnce();
+	expect(roleReads).toBe(2);
+});
+
 it('discards a lookup candidate when the second permission is lost', async () => {
 	let reads = 0;
 	const test = fixture({

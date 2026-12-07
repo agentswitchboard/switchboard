@@ -1,6 +1,9 @@
 /// <reference types="../worker-configuration.gen.d.ts" preserve="true" />
 
-import { runAuthorizationRevisionBackfill } from '@agent-collaboration/sign-in-core';
+import {
+	runAuthorizationRevisionBackfill,
+	scrubSignInSpanRoute,
+} from '@agent-collaboration/sign-in-core';
 import {
 	createSignInHttpHandler,
 	createSignInManagementBinding,
@@ -13,6 +16,7 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { workerClientAddressHeaders } from '#sign-in-host-cloudflare/worker-client-address';
 import { resolveWorkerComposeRateLimit } from '#sign-in-host-cloudflare/worker-compose-rate-limit';
 import { signInWorkerConfiguration } from '#sign-in-host-cloudflare/worker-configuration';
+import { workerSignInTracer } from '#sign-in-host-cloudflare/worker-tracer';
 
 export { resolveWorkerComposeRateLimit };
 
@@ -115,12 +119,24 @@ export default {
 			const composerProxy = optionalComposerProxyTarget(bindings);
 			const checkComposeRateLimit = resolveWorkerComposeRateLimit(bindings);
 			// Sign-in serves no WebSocket: people and machines dial central's own routes directly.
-			return await createSignInHttpHandler(signInWorkerConfiguration(bindings), {
-				// A committed fence change drains after the response; a lost hint drains on the next Fleet call.
-				deferAfterResponse: (work: Promise<unknown>): void => context.waitUntil(work),
-				composerProxy,
-				checkComposeRateLimit,
-			})(new Request(request, { headers: workerClientAddressHeaders(request.headers) }));
+			const handler = await workerSignInTracer.withSpan(
+				'sign-in.worker.setup',
+				{
+					'http.request.method': request.method,
+					'url.route': scrubSignInSpanRoute(new URL(request.url).pathname),
+				},
+				async () =>
+					createSignInHttpHandler(signInWorkerConfiguration(bindings), {
+						// A committed fence change drains after the response; a lost hint drains on the next Fleet call.
+						deferAfterResponse: (work: Promise<unknown>): void => context.waitUntil(work),
+						composerProxy,
+						checkComposeRateLimit,
+						tracer: workerSignInTracer,
+					}),
+			);
+			return await handler(
+				new Request(request, { headers: workerClientAddressHeaders(request.headers) }),
+			);
 		} catch {
 			return signInUnavailableResponse();
 		}

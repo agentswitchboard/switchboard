@@ -327,6 +327,7 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 	const organizationReadMethods = new Map([
 		['/api/auth/organization/self-context', 'GET'],
 		['/api/auth/organization/person-membership', 'POST'],
+		['/api/auth/organization/workspace-member-candidate', 'POST'],
 		['/api/auth/organization/people-list', 'GET'],
 		['/api/auth/organization/people', 'GET'],
 	]);
@@ -439,6 +440,7 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 								expectedBody = withCookie ? expectedSelfContext : { kind: 'signed-out' };
 								break;
 							case '/api/auth/organization/person-membership':
+							case '/api/auth/organization/workspace-member-candidate':
 								requestBody = {
 									organizationId: activeOrganizationId,
 									email: 'owner@example.invalid',

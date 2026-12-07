@@ -8,6 +8,7 @@ import {
 	type KnownWorkspaceSummary,
 	type PasskeyListItem,
 	type SignInErrorState,
+	type WorkspaceMemberCandidateLookup,
 } from '@agent-collaboration/switchboard-auth-ui';
 import { CeremonyFrame, toast, ToastRegion } from '@agent-collaboration/switchboard-ui';
 import { passkeyClient } from '@better-auth/passkey/client';
@@ -73,6 +74,7 @@ import {
 	type PasskeyManagementPorts,
 	type PasskeyMutationResult,
 } from '#sign-in-core/pages/islands/signed-in-navigation';
+import { lookupWorkspaceMemberCandidate } from '#sign-in-core/pages/islands/workspace-member-candidate-lookup';
 import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 
 const authClient = createAuthClient({
@@ -347,6 +349,12 @@ function OrganizationAdminShellRoute(props: {
 		[],
 	);
 
+	const lookupAddMemberCandidate = React.useCallback(
+		(email: string): Promise<WorkspaceMemberCandidateLookup> =>
+			lookupWorkspaceMemberCandidate({ organizationId: state.organizationId, email }),
+		[state.organizationId],
+	);
+
 	const admin = (
 		<OrganizationAdmin
 			organizationId={state.organizationId}
@@ -364,6 +372,7 @@ function OrganizationAdminShellRoute(props: {
 			}}
 			onWorkspacesChanged={handleWorkspacesChanged}
 			canJoinWorkspacesAsOwner={canJoinWorkspacesAsOwnerForState(state)}
+			lookupAddMemberCandidate={lookupAddMemberCandidate}
 		/>
 	);
 	return state.navigation === undefined ? (

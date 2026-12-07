@@ -25,11 +25,12 @@ it('production Worker composes only the ordinary HTTP and named management facto
 			ts.isIdentifier(node.expression) &&
 			['createSignInManagementBinding', 'createSignInHttpHandler'].includes(node.expression.text)
 		) {
-			// The HTTP handler's only admitted second-argument keys are `deferAfterResponse`, `composerProxy`, and `checkComposeRateLimit` (never an observer).
+			// The HTTP composition can pass runtime options while the management binding keeps its ordinary entrypoint.
 			const admittedHttpOptionNames = new Set([
 				'deferAfterResponse',
 				'composerProxy',
 				'checkComposeRateLimit',
+				'tracer',
 			]);
 			const options = node.arguments[1];
 			const onlyAdmittedHttpOptions =
