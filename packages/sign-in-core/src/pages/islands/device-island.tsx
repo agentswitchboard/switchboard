@@ -31,6 +31,8 @@ export function renderDeviceIsland(state: SignInIslandState): ReactElement | nul
 	);
 }
 
+export { unmountPageIslands as unmountSignInIslands } from '#sign-in-core/pages/islands/mount-page-islands';
+
 export function mountSignInIslands(page: Document): void {
 	mountPageIslands(page, renderDeviceIsland);
 }

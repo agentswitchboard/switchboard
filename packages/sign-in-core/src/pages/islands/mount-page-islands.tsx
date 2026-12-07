@@ -22,14 +22,22 @@ let pageTree: {
 
 const mountedIslandAttribute = 'data-sign-in-island-mounted';
 
+export function unmountPageIslands(page: Document): void {
+	const mountedTree = pageTree;
+	if (mountedTree === null || mountedTree.container.ownerDocument !== page) return;
+	pageTree = null;
+	mountedTree.reactRoot.unmount();
+	mountedTree.container.remove();
+	for (const island of mountedTree.islands) island.root.removeAttribute(mountedIslandAttribute);
+}
+
 /** Mounts the page's client SPA roots idempotently with a single React tree + ToastRegion. */
 export function mountPageIslands(
 	page: Document,
 	renderIsland: (state: SignInIslandState) => ReactElement | null,
 ): void {
 	if (pageTree !== null && !pageTree.container.isConnected) {
-		pageTree.reactRoot.unmount();
-		pageTree = null;
+		unmountPageIslands(pageTree.container.ownerDocument);
 	}
 	const added: MountedIsland[] = [];
 	for (const root of page.querySelectorAll<HTMLElement>(`[${signInIslandAttribute}]`)) {

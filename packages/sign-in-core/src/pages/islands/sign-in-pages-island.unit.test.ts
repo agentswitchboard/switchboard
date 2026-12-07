@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { signInRouteBundleKeys } from '#sign-in-core/contracts/sign-in-route-bundles';
+import { unmountPageIslands } from '#sign-in-core/pages/islands/mount-page-islands';
 import { signInIslandAttribute } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
 
@@ -96,6 +97,13 @@ it('mounts the islands of a page a factor form writes into the same window, once
 	expect(document.body.textContent).not.toContain('first-one');
 	// The page's one tree, and so its Switchboard ToastRegion, lives in the written document.
 	expect(document.querySelectorAll('[data-slot="toast-region"]')).toHaveLength(1);
+
+	// Explicit teardown releases both the React tree and the root's mount marker.
+	unmountPageIslands(document);
+	expect(savedCodesButtons()).toHaveLength(0);
+	expect(document.querySelector('[data-sign-in-island-mounted]')).toBeNull();
+	mountSignInIslands(document);
+	await vi.waitFor(() => expect(savedCodesButtons()).toHaveLength(1));
 });
 
 it('offers exactly one passkey confirmation on the confirm page after the Zero-SSR island mounts', async () => {

@@ -131,6 +131,8 @@ export function renderMeIsland(state: SignInIslandState): ReactElement | null {
 	}
 }
 
+export { unmountPageIslands as unmountSignInIslands } from '#sign-in-core/pages/islands/mount-page-islands';
+
 export function mountSignInIslands(page: Document): void {
 	mountPageIslands(page, renderMeIsland);
 }

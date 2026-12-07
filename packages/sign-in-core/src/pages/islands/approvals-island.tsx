@@ -12,6 +12,8 @@ export function renderApprovalsIsland(state: SignInIslandState): ReactElement | 
 	return <SignedInApprovals navigation={state.navigation} personLink={personLinkCallPorts} />;
 }
 
+export { unmountPageIslands as unmountSignInIslands } from '#sign-in-core/pages/islands/mount-page-islands';
+
 export function mountSignInIslands(page: Document): void {
 	mountPageIslands(page, renderApprovalsIsland);
 }

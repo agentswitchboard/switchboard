@@ -174,52 +174,54 @@ export function createServedOwnerBrowser(props: {
 		});
 		const { document, dom } = mounted;
 
-		// Run any injected inline statements placed ahead of the island module import
-		// (preserving proof coverage against ready-page scripts navigating before Continue).
-		for (const script of document.scripts) {
-			if (script.src) continue;
-			const source = script.textContent ?? '';
-			const importIndex = source.indexOf('import { mountSignInIslands }');
-			const preamble =
-				importIndex === -1
-					? script.type === 'module'
-						? ''
-						: source
-					: source.slice(0, importIndex);
-			if (preamble.trim().length === 0) continue;
-			const context = createContext({
-				window: {
+		function runInlinePreambles(): void {
+			// Run injected statements before interacting with the Continue form.
+			for (const script of document.scripts) {
+				if (script.src) continue;
+				const source = script.textContent ?? '';
+				const importIndex = source.indexOf('import { mountSignInIslands }');
+				const preamble =
+					importIndex === -1
+						? script.type === 'module'
+							? ''
+							: source
+						: source.slice(0, importIndex);
+				if (preamble.trim().length === 0) continue;
+				const context = createContext({
+					window: {
+						get location(): typeof scriptLocation {
+							return scriptLocation;
+						},
+						set location(url: string) {
+							requestNavigation(url);
+						},
+						open(url = 'about:blank'): null {
+							requestNavigation(url);
+							return null;
+						},
+						addEventListener: dom.window.addEventListener.bind(dom.window),
+						dispatchEvent: dom.window.dispatchEvent.bind(dom.window),
+					},
+					document: {
+						addEventListener: document.addEventListener.bind(document),
+						querySelector: (selector: string): Element | null => document.querySelector(selector),
+						querySelectorAll: (selector: string): NodeListOf<Element> =>
+							document.querySelectorAll(selector),
+						getElementById: (id: string): HTMLElement | null => document.getElementById(id),
+						open: (): void => undefined,
+						write: (content: string): void =>
+							completion.resolve({ kind: 'document', html: content }),
+						close: (): void => undefined,
+					},
 					get location(): typeof scriptLocation {
 						return scriptLocation;
 					},
 					set location(url: string) {
 						requestNavigation(url);
 					},
-					open(url = 'about:blank'): null {
-						requestNavigation(url);
-						return null;
-					},
-					addEventListener: dom.window.addEventListener.bind(dom.window),
-					dispatchEvent: dom.window.dispatchEvent.bind(dom.window),
-				},
-				document: {
-					addEventListener: document.addEventListener.bind(document),
-					querySelector: (selector: string): Element | null => document.querySelector(selector),
-					querySelectorAll: (selector: string): NodeListOf<Element> =>
-						document.querySelectorAll(selector),
-					getElementById: (id: string): HTMLElement | null => document.getElementById(id),
-					open: (): void => undefined,
-					write: (content: string): void => completion.resolve({ kind: 'document', html: content }),
-					close: (): void => undefined,
-				},
-				get location(): typeof scriptLocation {
-					return scriptLocation;
-				},
-				set location(url: string) {
-					requestNavigation(url);
-				},
-			});
-			new Script(preamble).runInContext(context);
+				});
+				new Script(preamble).runInContext(context);
+			}
 		}
 
 		function readStatusMessage(): string {
@@ -235,7 +237,6 @@ export function createServedOwnerBrowser(props: {
 			const message = readStatusMessage();
 			if (message.length > 0) completion.resolve({ kind: 'refused', message });
 		});
-		observer.observe(document.body, { childList: true, subtree: true, characterData: true });
 
 		async function drainRequests(settled = 0): Promise<void> {
 			if (settled >= requests.length) return;
@@ -286,7 +287,7 @@ export function createServedOwnerBrowser(props: {
 			return null;
 		}
 
-		try {
+		async function interactWithPage(): Promise<PageEvent> {
 			const currentStep = document.querySelector('[aria-current="step"] h2')?.textContent;
 			const factorStepCurrent = currentStep === 'Your second factor';
 			if (
@@ -413,9 +414,7 @@ export function createServedOwnerBrowser(props: {
 					if (response?.status !== 403)
 						throw new Error('Native membership boundary did not refuse the foreign organization');
 					props.observe({ kind: 'foreign-organization-refused', status: response.status });
-					if (refusal.kind === 'navigate') {
-						return navigate(refusal.url, remaining - 1);
-					}
+					if (refusal.kind === 'navigate') return refusal;
 				}
 				event = await submitForm(form, membershipRow);
 			} else {
@@ -428,14 +427,22 @@ export function createServedOwnerBrowser(props: {
 				event = await submitForm(form, submitButton);
 			}
 
-			if (event.kind === 'refused')
-				throw new Error(event.message || 'Served owner form refused the flow');
-			if (event.kind === 'document') return page(address, event.html, remaining - 1);
-			return navigate(event.url, remaining - 1);
+			return event;
+		}
+
+		let event: PageEvent;
+		try {
+			runInlinePreambles();
+			observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+			event = await interactWithPage();
 		} finally {
 			observer.disconnect();
 			await mounted.close();
 		}
+		if (event.kind === 'refused')
+			throw new Error(event.message || 'Served owner form refused the flow');
+		if (event.kind === 'document') return page(address, event.html, remaining - 1);
+		return navigate(event.url, remaining - 1);
 	}
 	return (initialUrl): Promise<readonly string[]> => {
 		harness.useBrowser(props.email);

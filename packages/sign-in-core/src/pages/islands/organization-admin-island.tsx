@@ -153,6 +153,8 @@ export function renderOrganizationAdminIsland(state: SignInIslandState): ReactEl
 	return state.kind === 'organization-admin' ? <OrganizationAdminShellRoute state={state} /> : null;
 }
 
+export { unmountPageIslands as unmountSignInIslands } from '#sign-in-core/pages/islands/mount-page-islands';
+
 export function mountSignInIslands(page: Document): void {
 	mountPageIslands(page, renderOrganizationAdminIsland);
 }

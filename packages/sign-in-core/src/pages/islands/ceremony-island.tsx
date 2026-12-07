@@ -92,6 +92,8 @@ export function renderCeremonyIsland(state: SignInIslandState): ReactElement | n
 	}
 }
 
+export { unmountPageIslands as unmountSignInIslands } from '#sign-in-core/pages/islands/mount-page-islands';
+
 export function mountSignInIslands(page: Document): void {
 	mountPageIslands(page, renderCeremonyIsland);
 }
