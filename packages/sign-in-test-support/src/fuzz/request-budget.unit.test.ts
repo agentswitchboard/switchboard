@@ -236,6 +236,7 @@ const routeFields: Readonly<Record<string, readonly string[]>> = {
 	'/api/auth/organization/people-list': ['organizationId', 'offset'],
 	'/api/auth/organization/people': ['organizationId'],
 	'/api/auth/organization/person-membership': ['organizationId', 'email'],
+	'/api/auth/organization/workspace-member-candidate': ['organizationId', 'email'],
 	'/api/auth/switchboard/sign-out': [],
 	'/api/ui/compose': [
 		'submissionId',
