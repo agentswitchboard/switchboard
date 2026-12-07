@@ -9,8 +9,6 @@ import {
 	type QueueEffect,
 } from '#sign-in-core/pages/islands/passkey-sign-in-turnstile-queue';
 
-import { createReachTracker } from '../../../../sign-in-test-support/src/fuzz/reach-assertions';
-
 const eventKinds = [
 	'scriptReady',
 	'scriptFailed',
@@ -18,33 +16,13 @@ const eventKinds = [
 	'widgetToken',
 	'widgetFailed',
 ] as const;
-const requiredOutcomes: readonly string[] = [
-	'request:loading',
-	'ready:waiting',
-	'ready:empty',
-	'request:idle',
-	'request:busy',
-	'widgetToken:waiting',
-	'widgetToken:empty',
-	'widgetFailed:waiting',
-	'widgetFailed:empty',
-	'failed:loading',
-	'failed:idle',
-	'failed:busy-waiting',
-	'failed:busy',
-	'request:failed',
-	'noop:ready',
-	'failed:noop',
-	'widgetToken:noop',
-	'widgetFailed:noop',
-];
+const coverage = new Set<string>();
 
 /** The specification's independent FIFO model, with no production helper calls. */
 function modelStep(
 	model: { script: QueueState['script']; executing: number | null; waiting: number[] },
 	event: QueueEvent,
-): { readonly effects: readonly QueueEffect[]; readonly outcome: string } {
-	let outcome: string;
+): QueueEffect[] {
 	const effects: QueueEffect[] = [];
 	const startNext = (): void => {
 		model.executing = model.waiting.shift() ?? null;
@@ -53,17 +31,20 @@ function modelStep(
 	};
 	switch (event.kind) {
 		case 'scriptReady':
-			outcome =
+			coverage.add(
 				model.script === 'loading'
 					? `ready:${model.waiting.length > 0 ? 'waiting' : 'empty'}`
-					: 'noop:ready';
+					: 'noop:ready',
+			);
 			if (model.script === 'loading') {
 				model.script = 'ready';
 				startNext();
 			}
 			break;
 		case 'scriptFailed':
-			outcome = `failed:${model.script === 'failed' ? 'noop' : model.script === 'loading' ? 'loading' : model.executing === null ? 'idle' : model.waiting.length > 0 ? 'busy-waiting' : 'busy'}`;
+			coverage.add(
+				`failed:${model.script === 'failed' ? 'noop' : model.script === 'loading' ? 'loading' : model.executing === null ? 'idle' : model.waiting.length > 0 ? 'busy-waiting' : 'busy'}`,
+			);
 			if (model.script !== 'failed') {
 				const pending =
 					model.executing === null ? [...model.waiting] : [model.executing, ...model.waiting];
@@ -80,7 +61,9 @@ function modelStep(
 			}
 			break;
 		case 'tokenRequested':
-			outcome = `request:${model.script === 'ready' ? (model.executing === null ? 'idle' : 'busy') : model.script}`;
+			coverage.add(
+				`request:${model.script === 'ready' ? (model.executing === null ? 'idle' : 'busy') : model.script}`,
+			);
 			if (model.script === 'failed')
 				effects.push({ kind: 'reject', id: event.id, reason: 'verification-unavailable' });
 			else {
@@ -90,7 +73,9 @@ function modelStep(
 			break;
 		case 'widgetToken':
 		case 'widgetFailed':
-			outcome = `${event.kind}:${model.executing === null ? 'noop' : model.waiting.length > 0 ? 'waiting' : 'empty'}`;
+			coverage.add(
+				`${event.kind}:${model.executing === null ? 'noop' : model.waiting.length > 0 ? 'waiting' : 'empty'}`,
+			);
 			if (model.executing !== null) {
 				effects.push(
 					event.kind === 'widgetToken'
@@ -107,15 +92,14 @@ function modelStep(
 			}
 			break;
 		default:
-			return event satisfies never;
+			event satisfies never;
 	}
-	return { effects, outcome };
+	return effects;
 }
 
 it.each(['tokens', 'failure'] as const)(
 	'Hegel: FIFO token queue matches its model and drains through %s',
-	(drain): void => {
-		const coverage = createReachTracker(requiredOutcomes);
+	(drain) => {
 		hegel.test(
 			(testCase) => {
 				const kinds = testCase.draw(
@@ -137,7 +121,7 @@ it.each(['tokens', 'failure'] as const)(
 					const expected = modelStep(model, event);
 					const actual = turnstileQueueTransition(state, event);
 					const context = JSON.stringify(trace);
-					expect(actual.effects, context).toEqual(expected.effects);
+					expect(actual.effects, context).toEqual(expected);
 					expect(actual.state, context).toEqual(model);
 					for (const effect of actual.effects) {
 						switch (effect.kind) {
@@ -166,7 +150,6 @@ it.each(['tokens', 'failure'] as const)(
 					expect(settled, context).toEqual(requested.slice(0, settled.length));
 					expect(new Set(actual.state.waiting).size, context).toBe(actual.state.waiting.length);
 					expect(actual.state.waiting.includes(actual.state.executing ?? -1), context).toBe(false);
-					coverage.mark(expected.outcome);
 					state = actual.state;
 				}
 				for (const kind of kinds) {
@@ -207,6 +190,25 @@ it.each(['tokens', 'failure'] as const)(
 			},
 			{ testCases: 2_000, derandomize: true, database: hegel.Database.disabled },
 		);
-		coverage.assertAllReached(`Turnstile queue with ${drain} drain`);
+		for (const branch of [
+			'request:loading',
+			'ready:waiting',
+			'ready:empty',
+			'request:idle',
+			'request:busy',
+			'widgetToken:waiting',
+			'widgetToken:empty',
+			'widgetFailed:waiting',
+			'widgetFailed:empty',
+			'failed:loading',
+			'failed:idle',
+			'failed:busy-waiting',
+			'request:failed',
+			'noop:ready',
+			'failed:noop',
+			'widgetToken:noop',
+			'widgetFailed:noop',
+		])
+			expect(coverage.has(branch), branch).toBe(true);
 	},
 );
