@@ -1,0 +1,554 @@
+import { EventEmitter } from 'node:events';
+
+import { describe, expect, it } from 'vitest';
+
+import {
+	observePagePerformance,
+	type ObservedAssetRequest,
+	type ObservedAssetResponse,
+	type ObservedConsoleMessage,
+	type ObservedNavigationTiming,
+	type ObservedPage,
+	type ObservedWebSocket,
+	type PagePerformanceMetrics,
+} from '../../packages/sign-in-test-support/src/test-fixtures/page-performance-observation.js';
+import {
+	buildPagePerformanceReport,
+	builtInRouteObservationOptions,
+	evaluatePerformanceBudgets,
+	formatPagePerformanceSummaryTable,
+	parsePagePerformanceArgs,
+	summarizeSamples,
+} from './page-performance.js';
+
+const origin = 'https://switchboard.example.invalid';
+const timestamp = '2026-12-07T12:00:00.000Z';
+const measuredMetrics: PagePerformanceMetrics = {
+	htmlTtfbMs: 20,
+	domContentLoadedMs: 50,
+	loadMs: 100,
+	jsTransferBytes: 50_000,
+	jsDecodedBytes: 70_000,
+	jsRequestCount: 2,
+	cssTransferBytes: 5_000,
+	fontTransferBytes: 8_000,
+	getSessionCount: 0,
+	wsTokenMintCount: 0,
+	wsMintStartOffsetMs: null,
+	wsMintDurationMs: null,
+	wsConnectCount: 0,
+	consoleErrors: 0,
+	pageErrors: 0,
+	failedAssetRequests: 0,
+};
+
+describe('page performance arguments', () => {
+	it('supports help without an origin and defaults to the two public pages', () => {
+		expect(parsePagePerformanceArgs(['--help'])).toEqual({ kind: 'help' });
+		expect(parsePagePerformanceArgs(['-h'])).toEqual({ kind: 'help' });
+		expect(parsePagePerformanceArgs(['--origin', `${origin}/`])).toEqual({
+			kind: 'run',
+			origin,
+			runs: 3,
+			timeoutMs: 30_000,
+			routes: ['/sign-in', '/api/auth/error'],
+		});
+	});
+
+	it('parses explicit options and deduplicates routes in input order', () => {
+		expect(
+			parsePagePerformanceArgs([
+				'--origin',
+				'http://localhost:4321',
+				'--runs',
+				'4',
+				'--timeout-ms',
+				'1234',
+				'--routes',
+				'/sign-in, /status, /sign-in',
+				'--evidence-dir',
+				'private perf',
+				'--max-js-bytes',
+				'0',
+			]),
+		).toEqual({
+			kind: 'run',
+			origin: 'http://localhost:4321',
+			runs: 4,
+			timeoutMs: 1234,
+			routes: ['/sign-in', '/status'],
+			evidenceDir: 'private perf',
+			maxJsBytes: 0,
+		});
+	});
+
+	it('requires an origin for a live run', () => {
+		expect(() => parsePagePerformanceArgs([])).toThrow('Missing required flag --origin');
+	});
+
+	it.each([
+		'ftp://switchboard.example.invalid',
+		'https:switchboard.example.invalid',
+		'https://switchboard.example.invalid/sign-in',
+		'https://switchboard.example.invalid/..',
+		'https://switchboard.example.invalid/?',
+		'https://switchboard.example.invalid/#',
+		'https://switchboard.example.invalid/?query=fixture',
+		'https://user:fixture-password@switchboard.example.invalid',
+	])('rejects invalid origin %s without echoing the value', (invalidOrigin) => {
+		const parse = (): unknown => parsePagePerformanceArgs(['--origin', invalidOrigin]);
+		expect(parse).toThrow('--origin must be an HTTP(S) origin');
+		expect(parse).not.toThrow(invalidOrigin);
+	});
+
+	it('accepts --runs at the 1..50 bounds', () => {
+		expect(parsePagePerformanceArgs(['--origin', origin, '--runs', '1'])).toMatchObject({
+			kind: 'run',
+			runs: 1,
+		});
+		expect(parsePagePerformanceArgs(['--origin', origin, '--runs', '50'])).toMatchObject({
+			kind: 'run',
+			runs: 50,
+		});
+	});
+
+	it.each(['0', '-1', '51', '4294967296', '1.2', '1e3', 'NaN', '9007199254740992'])(
+		'rejects invalid run count %s',
+		(runs) => {
+			expect(() => parsePagePerformanceArgs(['--origin', origin, '--runs', runs])).toThrow(
+				'--runs must be an integer between 1 and 50',
+			);
+		},
+	);
+
+	it.each([
+		'//foreign.invalid/path',
+		'https://foreign.invalid',
+		'/sign-in?x=y',
+		'/sign-in#top',
+		'/sign-in,',
+		'/\\foreign.invalid',
+		'/x/../sign-in',
+	])('rejects invalid route selection %s', (routes) => {
+		expect(() => parsePagePerformanceArgs(['--origin', origin, '--routes', routes])).toThrow(
+			'--routes requires',
+		);
+	});
+
+	it('rejects malformed timeout, budget, missing values and unknown arguments', () => {
+		expect(() => parsePagePerformanceArgs(['--origin', origin, '--timeout-ms', '0'])).toThrow(
+			'--timeout-ms must be a positive integer',
+		);
+		expect(() => parsePagePerformanceArgs(['--origin', origin, '--max-js-bytes', '-1'])).toThrow(
+			'--max-js-bytes must be a nonnegative integer',
+		);
+		expect(() => parsePagePerformanceArgs(['--origin', origin, '--runs'])).toThrow(
+			'Every option requires a value',
+		);
+		expect(() => parsePagePerformanceArgs(['--origin', origin, '--unknown', 'fixture'])).toThrow(
+			'Unknown argument',
+		);
+	});
+});
+
+describe('page performance evidence', () => {
+	it('computes median, nearest-rank p95, min and max without mutating samples', () => {
+		const samples = [9, 1, 5, 3];
+		expect(summarizeSamples(samples)).toEqual({ median: 4, p95: 9, min: 1, max: 9 });
+		expect(samples).toEqual([9, 1, 5, 3]);
+		expect(summarizeSamples([5, 1, 3])).toEqual({ median: 3, p95: 5, min: 1, max: 5 });
+		expect(summarizeSamples([5])).toEqual({ median: 5, p95: 5, min: 5, max: 5 });
+		expect(summarizeSamples(Array.from({ length: 20 }, (_, index) => 20 - index))).toEqual({
+			median: 10.5,
+			p95: 19,
+			min: 1,
+			max: 20,
+		});
+		expect(summarizeSamples([])).toBeNull();
+	});
+
+	it('passes an exact budget and fails when a single route sample exceeds it', () => {
+		const routes = [
+			{ route: '/sign-in', samples: [{ kind: 'measured', metrics: measuredMetrics }] },
+			{
+				route: '/api/auth/error',
+				samples: [
+					{ kind: 'measured', metrics: measuredMetrics },
+					{ kind: 'measured', metrics: measuredMetrics },
+					{ kind: 'measured', metrics: { ...measuredMetrics, jsTransferBytes: 90_000 } },
+				],
+			},
+		] as const;
+		expect(evaluatePerformanceBudgets(routes)).toEqual([]);
+		expect(evaluatePerformanceBudgets(routes, 90_000)).toEqual([]);
+		expect(evaluatePerformanceBudgets(routes, 80_000)).toEqual([
+			{ route: '/api/auth/error', observedJsBytes: 90_000, maxJsBytes: 80_000 },
+		]);
+		expect(
+			buildPagePerformanceReport({ origin, timestamp, routes, maxJsBytes: 90_000 }).verdict,
+		).toBe('PASS');
+		const failed = buildPagePerformanceReport({ origin, timestamp, routes, maxJsBytes: 80_000 });
+		expect(failed.verdict).toBe('FAIL');
+		const table = formatPagePerformanceSummaryTable(failed);
+		expect(table).toContain(`Page performance: FAIL (${origin})`);
+		expect(table).toMatch(
+			/\/api\/auth\/error +3\/3 +20\.0\/20\.0 +50\.0\/50\.0 +100\.0\/100\.0 +50000\/90000/u,
+		);
+		expect(table).toContain('/api/auth/error: 90000 JS bytes exceeds 80000');
+	});
+
+	it('fails an unavailable navigation and summarizes only measured samples', () => {
+		const unavailable = {
+			kind: 'unavailable',
+			reason: 'unexpected-document',
+			status: 403,
+			detail: 'fixture-secret',
+		} as const;
+		const navFailed = { kind: 'unavailable', reason: 'navigation-failed', status: null } as const;
+		const routes = [
+			{ route: '/sign-in', samples: [{ kind: 'measured', metrics: measuredMetrics }, unavailable] },
+			{ route: '/api/auth/error', samples: [navFailed] },
+		] as const;
+		expect(evaluatePerformanceBudgets(routes, 50_000)).toEqual([]);
+		const report = buildPagePerformanceReport({ origin, timestamp, routes });
+		expect(report.verdict).toBe('FAIL');
+		expect(report.routes[0]?.summaries.jsTransferBytes).toEqual({
+			median: 50_000,
+			p95: 50_000,
+			min: 50_000,
+			max: 50_000,
+		});
+		expect(report.routes[1]?.summaries).toEqual({});
+		expect(JSON.stringify(report)).not.toContain('fixture-secret');
+		const table = formatPagePerformanceSummaryTable(report);
+		expect(table).toContain('/sign-in: unexpected-document (HTTP 403)');
+		expect(table).toContain('/api/auth/error: navigation-failed\n');
+		expect(table).toMatch(/\/api\/auth\/error +0\/1 +- +- +- +-/u);
+		expect(table).not.toContain('fixture-secret');
+	});
+
+	it('serializes only public metadata and allowlisted numeric browser observations', () => {
+		const sample = {
+			kind: 'measured',
+			metrics: {
+				...measuredMetrics,
+				cookie: 'fixture-cookie',
+				token: 'fixture-token',
+				secret: 'fixture-secret',
+			},
+			headers: { 'set-cookie': 'fixture-set-cookie', authorization: 'fixture-bearer' },
+			responseBody: 'fixture-response',
+		} as const;
+		const route = { route: '/sign-in', samples: [sample], cookieJar: 'fixture-jar' };
+		const input = { origin, timestamp, routes: [route], secret: 'fixture-top-level' };
+		const report = buildPagePerformanceReport(input);
+		const serialized = JSON.stringify(report);
+		expect(report.routes[0]?.samples).toEqual([{ kind: 'measured', metrics: measuredMetrics }]);
+		expect(serialized).not.toMatch(
+			/fixture-|"(?:cookie|cookieJar|headers|authorization|secret|token|responseBody)"/iu,
+		);
+		expect(serialized).toContain('"jsDecodedBytes":70000');
+	});
+});
+
+interface FakePageEmitter {
+	readonly emitRequest: (request: ObservedAssetRequest) => void;
+	readonly emitResponse: (response: ObservedAssetResponse) => void;
+	readonly emitRequestFinished: (request: ObservedAssetRequest) => void;
+	readonly emitRequestFailed: (request: ObservedAssetRequest) => void;
+}
+
+function createFakeAsset(options: {
+	readonly url: string;
+	readonly resourceType: 'script' | 'stylesheet' | 'font' | 'document';
+	readonly contentType: string;
+	readonly transferBytes: number;
+	readonly decodedBytes: number;
+	readonly status?: number;
+	readonly body?: () => Promise<Uint8Array>;
+}): { readonly request: ObservedAssetRequest; readonly response: ObservedAssetResponse } {
+	const status = options.status ?? 200;
+	const request: ObservedAssetRequest = {
+		resourceType: (): string => options.resourceType,
+		url: (): string => options.url,
+		method: (): string => 'GET',
+		sizes: (): Promise<{
+			readonly responseHeadersSize: number;
+			readonly responseBodySize: number;
+		}> => Promise.resolve({ responseHeadersSize: 0, responseBodySize: options.transferBytes }),
+		timing: (): { readonly startTime: number; readonly responseEnd: number } => ({
+			startTime: 10,
+			responseEnd: 20,
+		}),
+	};
+	const response: ObservedAssetResponse = {
+		status: (): number => status,
+		url: (): string => options.url,
+		ok: (): boolean => status >= 200 && status < 300,
+		headers: (): Readonly<Record<string, string>> => ({ 'content-type': options.contentType }),
+		request: (): ObservedAssetRequest => request,
+		body: (): Promise<Uint8Array> =>
+			options.body?.() ?? Promise.resolve(new Uint8Array(options.decodedBytes)),
+	};
+	return { request, response };
+}
+
+function createFakeObservedPage(options: {
+	readonly url: string;
+	readonly contentType: string;
+	readonly status?: number;
+	readonly onGoto?: (emitter: FakePageEmitter) => void;
+}): { readonly page: ObservedPage; readonly emitter: FakePageEmitter } {
+	const bus = new EventEmitter();
+	const emitter: FakePageEmitter = {
+		emitRequest: (request): void => {
+			bus.emit('request', request);
+		},
+		emitResponse: (response): void => {
+			bus.emit('response', response);
+		},
+		emitRequestFinished: (request): void => {
+			bus.emit('requestfinished', request);
+		},
+		emitRequestFailed: (request): void => {
+			bus.emit('requestfailed', request);
+		},
+	};
+	const documentAsset = createFakeAsset({
+		url: options.url,
+		resourceType: 'document',
+		contentType: options.contentType,
+		transferBytes: 512,
+		decodedBytes: 512,
+		...(options.status === undefined ? {} : { status: options.status }),
+	});
+	const page: ObservedPage = {
+		on(
+			event:
+				| 'console'
+				| 'pageerror'
+				| 'request'
+				| 'response'
+				| 'requestfinished'
+				| 'requestfailed'
+				| 'websocket',
+			listener:
+				| ((message: ObservedConsoleMessage) => void)
+				| (() => void)
+				| ((request: ObservedAssetRequest) => void)
+				| ((response: ObservedAssetResponse) => void)
+				| ((socket: ObservedWebSocket) => void),
+		): void {
+			bus.on(event, listener);
+		},
+		goto: (): Promise<ObservedAssetResponse | null> => {
+			options.onGoto?.(emitter);
+			return Promise.resolve(documentAsset.response);
+		},
+		url: (): string => options.url,
+		waitForFunction: (): Promise<unknown> => Promise.resolve(true),
+		evaluate: (): Promise<ObservedNavigationTiming> =>
+			Promise.resolve({ htmlTtfbMs: 12, domContentLoadedMs: 25, loadMs: 40 }),
+	};
+	return { page, emitter };
+}
+
+describe('page performance observation guards', () => {
+	it('fails when an in-flight JS chunk never settles before cutoff so it cannot pass a tight budget', async () => {
+		const route = '/sign-in';
+		const chunk = createFakeAsset({
+			url: `${origin}/assets/sign-in-pages-chunk.js`,
+			resourceType: 'script',
+			contentType: 'application/javascript',
+			transferBytes: 90_000,
+			decodedBytes: 120_000,
+		});
+		const cutoff = new AbortController();
+		cutoff.abort();
+		const { page } = createFakeObservedPage({
+			url: `${origin}${route}`,
+			contentType: 'text/html; charset=utf-8',
+			onGoto: (emitter): void => {
+				emitter.emitRequest(chunk.request);
+				emitter.emitResponse(chunk.response);
+				// Never emits requestfinished before cutoff.
+			},
+		});
+		const sample = await observePagePerformance({
+			page,
+			origin,
+			route,
+			timeoutMs: 1_000,
+			minJsRequests: 1,
+			assetSettleSignal: cutoff.signal,
+		});
+		expect(sample).toEqual({ kind: 'unavailable', reason: 'observation-failed', status: 200 });
+		const report = buildPagePerformanceReport({
+			origin,
+			timestamp,
+			routes: [{ route, samples: [sample] }],
+			maxJsBytes: 1_000,
+		});
+		expect(report.verdict).toBe('FAIL');
+	});
+
+	it('waits for a late-settling JS chunk and enforces the byte budget against its real size', async () => {
+		const route = '/sign-in';
+		const chunk = createFakeAsset({
+			url: `${origin}/assets/sign-in-pages-late.js`,
+			resourceType: 'script',
+			contentType: 'application/javascript',
+			transferBytes: 90_000,
+			decodedBytes: 120_000,
+		});
+		const { page, emitter } = createFakeObservedPage({
+			url: `${origin}${route}`,
+			contentType: 'text/html; charset=utf-8',
+			onGoto: (events): void => {
+				events.emitRequest(chunk.request);
+				events.emitResponse(chunk.response);
+			},
+		});
+		const cutoff = new AbortController();
+		const observation = observePagePerformance({
+			page,
+			origin,
+			route,
+			timeoutMs: 1_000,
+			minJsRequests: 1,
+			assetSettleSignal: cutoff.signal,
+		});
+		// Let goto/settle/fonts/evaluate reach the in-flight asset wait, then settle the chunk.
+		await Promise.resolve();
+		await Promise.resolve();
+		await Promise.resolve();
+		emitter.emitRequestFinished(chunk.request);
+		const sample = await observation;
+		expect(sample.kind).toBe('measured');
+		if (sample.kind !== 'measured') return;
+		expect(sample.metrics.jsTransferBytes).toBe(90_000);
+		expect(sample.metrics.jsDecodedBytes).toBe(120_000);
+		const report = buildPagePerformanceReport({
+			origin,
+			timestamp,
+			routes: [{ route, samples: [sample] }],
+			maxJsBytes: 1_000,
+		});
+		expect(report.verdict).toBe('FAIL');
+		expect(report.budgetFailures).toEqual([{ route, observedJsBytes: 90_000, maxJsBytes: 1_000 }]);
+	});
+
+	it('drains a second JS chunk that starts and finishes while measuring the first chunk body', async () => {
+		const route = '/sign-in';
+		const chunkOneBodyStarted = Promise.withResolvers<void>();
+		const chunkOneBody = Promise.withResolvers<Uint8Array>();
+		const chunkOne = createFakeAsset({
+			url: `${origin}/assets/sign-in-pages-chunk-1.js`,
+			resourceType: 'script',
+			contentType: 'application/javascript',
+			transferBytes: 10,
+			decodedBytes: 10,
+			body: (): Promise<Uint8Array> => {
+				chunkOneBodyStarted.resolve();
+				return chunkOneBody.promise;
+			},
+		});
+		const chunkTwo = createFakeAsset({
+			url: `${origin}/assets/sign-in-pages-chunk-2.js`,
+			resourceType: 'script',
+			contentType: 'application/javascript',
+			transferBytes: 1_100_000,
+			decodedBytes: 1_100_000,
+		});
+		const { page, emitter } = createFakeObservedPage({
+			url: `${origin}${route}`,
+			contentType: 'text/html; charset=utf-8',
+			onGoto: (events): void => {
+				events.emitRequest(chunkOne.request);
+				events.emitResponse(chunkOne.response);
+				events.emitRequestFinished(chunkOne.request);
+			},
+		});
+		const observation = observePagePerformance({
+			page,
+			origin,
+			route,
+			timeoutMs: 1_000,
+			minJsRequests: 1,
+		});
+		await chunkOneBodyStarted.promise;
+		emitter.emitRequest(chunkTwo.request);
+		emitter.emitResponse(chunkTwo.response);
+		emitter.emitRequestFinished(chunkTwo.request);
+		chunkOneBody.resolve(new Uint8Array(10));
+
+		const sample = await observation;
+		expect(sample.kind).toBe('measured');
+		if (sample.kind !== 'measured') return;
+		expect(sample.metrics.jsRequestCount).toBe(2);
+		expect(sample.metrics.jsTransferBytes).toBe(1_100_010);
+		expect(sample.metrics.jsDecodedBytes).toBe(1_100_010);
+		const report = buildPagePerformanceReport({
+			origin,
+			timestamp,
+			routes: [{ route, samples: [sample] }],
+			maxJsBytes: 1_000_000,
+		});
+		expect(report.verdict).toBe('FAIL');
+		expect(report.budgetFailures).toEqual([
+			{ route, observedJsBytes: 1_100_010, maxJsBytes: 1_000_000 },
+		]);
+	});
+
+	it('rejects a generic HTTP 200 non-HTML response', async () => {
+		const route = '/sign-in';
+		const { page } = createFakeObservedPage({
+			url: `${origin}${route}`,
+			contentType: 'text/plain; charset=utf-8',
+		});
+		const sample = await observePagePerformance({
+			page,
+			origin,
+			route,
+			timeoutMs: 1_000,
+			minJsRequests: 1,
+		});
+		expect(sample).toEqual({ kind: 'unavailable', reason: 'unexpected-document', status: 200 });
+		const report = buildPagePerformanceReport({
+			origin,
+			timestamp,
+			routes: [{ route, samples: [sample] }],
+		});
+		expect(report.verdict).toBe('FAIL');
+	});
+
+	it('rejects a generic HTTP 200 HTML fallback with zero JS requests for built-in routes', async () => {
+		const signInBuiltIn = builtInRouteObservationOptions('/sign-in', 1_000);
+		const errorBuiltIn = builtInRouteObservationOptions('/api/auth/error', 1_000);
+		expect(signInBuiltIn.settlePage).toBeDefined();
+		expect(signInBuiltIn.minJsRequests).toBe(1);
+		expect(errorBuiltIn.settlePage).toBeDefined();
+		expect(errorBuiltIn.minJsRequests).toBe(1);
+
+		const { page } = createFakeObservedPage({
+			url: `${origin}/sign-in`,
+			contentType: 'text/html; charset=utf-8',
+		});
+		const sample = await observePagePerformance({
+			page,
+			origin,
+			route: '/sign-in',
+			timeoutMs: 1_000,
+			...(signInBuiltIn.minJsRequests === undefined
+				? {}
+				: { minJsRequests: signInBuiltIn.minJsRequests }),
+		});
+		expect(sample).toEqual({ kind: 'unavailable', reason: 'unexpected-document', status: 200 });
+		const report = buildPagePerformanceReport({
+			origin,
+			timestamp,
+			routes: [{ route: '/sign-in', samples: [sample] }],
+		});
+		expect(report.verdict).toBe('FAIL');
+	});
+});

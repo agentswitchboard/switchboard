@@ -45,6 +45,7 @@
 		"test:e2e": "tsx scripts/run-e2e-proof-lanes.ts",
 		"verify:sign-in": "tsx scripts/verify-auth/verify-auth.ts",
 		"verify:sign-in:deployed": "tsx scripts/verify-auth/deployed-smoke.ts",
+		"verify:sign-in:perf": "tsx scripts/verify-auth/page-performance.ts",
 		"test:watch": "vitest"
 	},
 	"devDependencies": {
