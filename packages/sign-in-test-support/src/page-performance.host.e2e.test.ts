@@ -41,17 +41,14 @@ const routeReadiness = {
 	'/me': (page: Page): Promise<void> =>
 		page.getByText('No passkeys yet.', { exact: true }).waitFor(),
 	'/organization-admin': (page: Page): Promise<void> =>
-		page
-			.locator('#status')
-			.getByText(/^(?:Central refused: unknownCall|Change records are unavailable\.)$/u)
-			.waitFor(),
+		page.locator('#status').getByText('Central refused: unknownCall', { exact: true }).waitFor(),
 	'/people': (page: Page): Promise<void> =>
 		page
 			.getByRole('table', { name: 'Members' })
 			.getByRole('button', { name: `Look up ${navigationOwnerEmail}`, exact: true })
 			.waitFor(),
 	'/approvals': (page: Page): Promise<void> =>
-		page.getByText('No pending approvals', { exact: true }).waitFor(),
+		page.getByText(/^Agent tool requests and questions in .+ will appear here\.$/u).waitFor(),
 	'/device': (page: Page): Promise<void> =>
 		page.locator('[data-sb-view="device-approval"]').waitFor(),
 };
@@ -141,10 +138,8 @@ function expectStructuralPerformance({ route, sample }: LocalRoutePerformance): 
 		.soft(metrics.jsTransferBytes, `${route} JS transfer bytes`)
 		.toBeLessThanOrEqual(jsTransferCeiling);
 	if (route === '/organization-admin' || route === '/approvals') {
-		expect.soft(metrics.wsTokenMintCount, `${route} WebSocket token mints`).toBeLessThanOrEqual(1);
-		expect
-			.soft(metrics.wsConnectCount, `${route} WebSocket connection attempts`)
-			.toBeLessThanOrEqual(1);
+		expect.soft(metrics.wsTokenMintCount, `${route} WebSocket token mints`).toBe(1);
+		expect.soft(metrics.wsConnectCount, `${route} WebSocket connection attempts`).toBe(1);
 	}
 }
 

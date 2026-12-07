@@ -8,6 +8,8 @@ import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
+import type { Page } from 'playwright';
+
 import {
 	launchPagePerformanceBrowser,
 	observePagePerformance,
@@ -18,6 +20,7 @@ import {
 } from '../../packages/sign-in-test-support/src/test-fixtures/page-performance-observation.js';
 
 const defaultRuns = 3;
+const maxRuns = 50;
 const defaultTimeoutMs = 30_000;
 const defaultRoutes = ['/sign-in', '/api/auth/error'] as const;
 const reportFileName = 'page-performance-report.json';
@@ -31,7 +34,7 @@ Usage:
 
 Options:
   --origin <url>        Required http:// or https:// origin, without path, query, fragment, or credentials.
-  --runs <N>            Cold Chromium samples per route (default: ${String(defaultRuns)}).
+  --runs <N>            Cold Chromium samples per route, 1-${String(maxRuns)} (default: ${String(defaultRuns)}).
   --evidence-dir <dir>  Optional directory for ${reportFileName} (mode 0600).
   --timeout-ms <ms>     Browser launch, navigation and readiness timeout (default: ${String(defaultTimeoutMs)}).
   --routes <csv>        Comma-separated public paths on the origin (default: ${defaultRoutes.join(',')}).
@@ -72,12 +75,24 @@ function parseOrigin(value: string): string {
 	}
 }
 
-function parseIntegerOption(flag: string, value: string, minimum: number): number {
+function parseIntegerOption(
+	flag: string,
+	value: string,
+	minimum: number,
+	maximum?: number,
+): number {
 	const integer = Number(value);
-	if (!/^\d+$/u.test(value) || !Number.isSafeInteger(integer) || integer < minimum) {
-		throw new PagePerformanceArgumentError(
-			`${flag} must be a ${minimum === 0 ? 'nonnegative' : 'positive'} integer`,
-		);
+	if (
+		!/^\d+$/u.test(value) ||
+		!Number.isSafeInteger(integer) ||
+		integer < minimum ||
+		(maximum !== undefined && integer > maximum)
+	) {
+		const range =
+			maximum === undefined
+				? `a ${minimum === 0 ? 'nonnegative' : 'positive'} integer`
+				: `an integer between ${String(minimum)} and ${String(maximum)}`;
+		throw new PagePerformanceArgumentError(`${flag} must be ${range}`);
 	}
 	return integer;
 }
@@ -118,7 +133,7 @@ export function parsePagePerformanceArgs(argv: readonly string[]): ParsedPagePer
 				origin = parseOrigin(value);
 				break;
 			case '--runs':
-				runs = parseIntegerOption(flag, value, 1);
+				runs = parseIntegerOption(flag, value, 1, maxRuns);
 				break;
 			case '--evidence-dir':
 				evidenceDir = value;
@@ -310,21 +325,52 @@ function runSequential<TItem, TResult>(
 	);
 }
 
+export function builtInRouteObservationOptions(
+	route: string,
+	timeoutMs: number,
+): {
+	readonly settlePage?: (page: Page) => Promise<void>;
+	readonly minJsRequests?: number;
+} {
+	switch (route) {
+		case '/sign-in':
+			return {
+				settlePage: (page): Promise<void> =>
+					page
+						.locator('[data-sign-in-island-mounted] [data-sb-view="sign-in-card"]')
+						.waitFor({ timeout: timeoutMs }),
+				minJsRequests: 1,
+			};
+		case '/api/auth/error':
+			return {
+				settlePage: (page): Promise<void> =>
+					page
+						.locator('[data-sign-in-island-mounted] [data-sb-view="auth-error"]')
+						.waitFor({ timeout: timeoutMs }),
+				minJsRequests: 1,
+			};
+		default:
+			return {};
+	}
+}
+
 async function runPagePerformance(options: PagePerformanceRunArgs): Promise<PagePerformanceReport> {
 	const browser = await launchPagePerformanceBrowser(options.timeoutMs);
 	let observedServerTimestamp: string | null = null;
-	const runIndexes = Array.from({ length: options.runs }, (_, index) => index);
 	let routes: readonly PagePerformanceRouteRuns[];
 	try {
+		const runIndexes = Array.from({ length: options.runs }, (_, index) => index);
 		routes = await runSequential(
 			options.routes,
 			async (route): Promise<PagePerformanceRouteRuns> => {
+				const routeOptions = builtInRouteObservationOptions(route, options.timeoutMs);
 				const samples = await runSequential(
 					runIndexes,
 					async (): Promise<PagePerformanceSample> => {
 						const context = await browser.newContext({ serviceWorkers: 'block' });
 						try {
 							const page = await context.newPage();
+							page.setDefaultTimeout(options.timeoutMs);
 							page.on('response', (response): void => {
 								if (observedServerTimestamp === null) {
 									observedServerTimestamp = parseHttpDateHeader(response.headers()['date']);
@@ -335,6 +381,7 @@ async function runPagePerformance(options: PagePerformanceRunArgs): Promise<Page
 								origin: options.origin,
 								route,
 								timeoutMs: options.timeoutMs,
+								...routeOptions,
 							});
 						} finally {
 							await context.close();

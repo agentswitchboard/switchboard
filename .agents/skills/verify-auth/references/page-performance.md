@@ -25,9 +25,9 @@ pnpm verify:sign-in:perf --origin <https://...> \
   [--routes <csv>] [--max-js-bytes <bytes>] [--help]
 ```
 
-Defaults: `--runs 3`, `--timeout-ms 30000`, `--routes /sign-in,/api/auth/error`.
+Defaults: `--runs 3` (allowed range: `1..50`), `--timeout-ms 30000`, `--routes /sign-in,/api/auth/error`.
 
-Each run opens a fresh, signed-out Chromium context (`serviceWorkers: 'block'`), navigates to each route, waits for `document.fonts.status === 'loaded'`, and prints a per-route median and nearest-rank p95 (`ceil(0.95 * N)`) summary table. Exits `0` on `PASS` and `1` on `FAIL`, invalid arguments, or a verifier error.
+Each run opens a fresh, signed-out Chromium context (`serviceWorkers: 'block'`), navigates to each route, requires HTTP `200` with `text/html` on the exact URL, verifies built-in route island readiness and `jsRequestCount >= 1` for `/sign-in` and `/api/auth/error`, waits for `document.fonts.status === 'loaded'` and all tracked JS/CSS/font asset requests to settle, and prints a per-route median and nearest-rank p95 (`ceil(0.95 * N)`) summary table. Exits `0` on `PASS` and `1` on `FAIL`, invalid arguments, or a verifier error.
 
 ### 2. Local dual-host all-pages E2E harness
 
@@ -66,9 +66,10 @@ Failed navigations, non-200 or redirected document responses, and observation er
   - `jsRequestCount >= 1` and `jsDecodedBytes > 0`.
   - `getSessionCount <= 1`.
   - `jsTransferBytes <= 1_000_000` (1,000,000-byte transfer ceiling).
-  - On `/organization-admin` and `/approvals`: `wsTokenMintCount <= 1` and `wsConnectCount <= 1`.
+  - On `/organization-admin` and `/approvals`: `wsTokenMintCount === 1` and `wsConnectCount === 1` (proving the person-link token mint and WebSocket dial path ran once without duplicating or silently failing).
 - **Public origin CLI (`scripts/verify-auth/page-performance.ts`)**:
-  - Every run of every requested route must be `measured`.
+  - Every run of every requested route must be `measured` (HTTP `200`, `text/html`, exact URL, fonts loaded, and all tracked JS/CSS/font assets settled before cutoff).
+  - Built-in routes `/sign-in` and `/api/auth/error` additionally require their mounted Switchboard island view (`[data-sign-in-island-mounted] [data-sb-view="sign-in-card"]` and `[data-sign-in-island-mounted] [data-sb-view="auth-error"]`) and `jsRequestCount >= 1`.
   - When `--max-js-bytes <n>` is provided, every measured run on every route must satisfy `jsTransferBytes <= maxJsBytes`.
 
 ## Evidence output and privacy

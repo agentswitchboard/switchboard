@@ -1,6 +1,6 @@
 import { open } from 'node:fs/promises';
 
-import { chromium, type Browser, type Page, type Request, type Response } from 'playwright';
+import { chromium, type Browser, type Page } from 'playwright';
 import { z } from 'zod';
 
 const nonnegative = z.number().nonnegative();
@@ -58,23 +58,83 @@ export async function writePrivatePerformanceReport(
 	}
 }
 
+export interface ObservedConsoleMessage {
+	type(): string;
+}
+
+export interface ObservedAssetRequest {
+	resourceType(): string;
+	url(): string;
+	method(): string;
+	sizes(): Promise<{ readonly responseHeadersSize: number; readonly responseBodySize: number }>;
+	timing(): { readonly startTime: number; readonly responseEnd: number };
+}
+
+export interface ObservedAssetResponse {
+	status(): number;
+	url(): string;
+	ok(): boolean;
+	headers(): Readonly<Record<string, string>>;
+	request(): ObservedAssetRequest;
+	body(): Promise<Uint8Array>;
+}
+
+export interface ObservedWebSocket {
+	url(): string;
+}
+
+export interface ObservedNavigationTiming {
+	readonly htmlTtfbMs: number;
+	readonly domContentLoadedMs: number;
+	readonly loadMs: number;
+}
+
+export interface ObservedPage {
+	on(event: 'console', listener: (message: ObservedConsoleMessage) => void): unknown;
+	on(event: 'pageerror', listener: () => void): unknown;
+	on(event: 'request', listener: (request: ObservedAssetRequest) => void): unknown;
+	on(event: 'response', listener: (response: ObservedAssetResponse) => void): unknown;
+	on(event: 'requestfinished', listener: (request: ObservedAssetRequest) => void): unknown;
+	on(event: 'requestfailed', listener: (request: ObservedAssetRequest) => void): unknown;
+	on(event: 'websocket', listener: (socket: ObservedWebSocket) => void): unknown;
+	goto(
+		url: string,
+		options: { readonly waitUntil: 'load'; readonly timeout: number },
+	): Promise<ObservedAssetResponse | null>;
+	url(): string;
+	waitForFunction(
+		pageFunction: () => boolean,
+		arg: undefined,
+		options: { readonly timeout: number },
+	): Promise<unknown>;
+	evaluate(
+		pageFunction: () => Promise<ObservedNavigationTiming>,
+	): Promise<ObservedNavigationTiming>;
+}
+
 type MeasuredAsset = 'script' | 'stylesheet' | 'font';
 
-function measuredAsset(request: Request): MeasuredAsset | undefined {
+function measuredAsset(request: ObservedAssetRequest): MeasuredAsset | undefined {
 	const resourceType = request.resourceType();
 	return resourceType === 'script' || resourceType === 'stylesheet' || resourceType === 'font'
 		? resourceType
 		: undefined;
 }
 
-function isAsset(request: Request): boolean {
+function isAsset(request: ObservedAssetRequest): boolean {
 	return (
 		measuredAsset(request) !== undefined ||
 		['image', 'media', 'manifest', 'texttrack'].includes(request.resourceType())
 	);
 }
 
-async function measureAssetResponse(response: Response): Promise<{
+function isHtmlContentType(contentType: string | undefined): boolean {
+	if (contentType === undefined) return false;
+	const mediaType = contentType.split(';', 1)[0]?.trim().toLowerCase();
+	return mediaType === 'text/html';
+}
+
+async function measureAssetResponse(response: ObservedAssetResponse): Promise<{
 	readonly kind: MeasuredAsset | undefined;
 	readonly transferBytes: number;
 	readonly decodedJsBytes: number;
@@ -89,17 +149,19 @@ async function measureAssetResponse(response: Response): Promise<{
 	};
 }
 
-interface ObservePagePerformanceOptions {
-	readonly page: Page;
+interface ObservePagePerformanceOptions<TPage extends ObservedPage = Page> {
+	readonly page: TPage;
 	readonly origin: string;
 	readonly route: string;
 	readonly timeoutMs: number;
-	readonly settlePage?: (page: Page) => Promise<void>;
+	readonly settlePage?: (page: TPage) => Promise<void>;
+	readonly minJsRequests?: number;
+	readonly assetSettleSignal?: AbortSignal;
 }
 
 /** Observe startup in one fresh page. Only numeric observations cross the reporting boundary. */
-export async function observePagePerformance(
-	options: ObservePagePerformanceOptions,
+export async function observePagePerformance<TPage extends ObservedPage = Page>(
+	options: ObservePagePerformanceOptions<TPage>,
 ): Promise<PagePerformanceSample> {
 	const { page, origin, route, timeoutMs } = options;
 	const requestedUrl = new URL(route, origin);
@@ -108,10 +170,47 @@ export async function observePagePerformance(
 	let getSessionCount = 0;
 	let jsRequestCount = 0;
 	let wsConnectCount = 0;
-	const mintRequests: Request[] = [];
-	const assetResponses: Response[] = [];
-	const failedAssets = new Set<Request>();
-	const completedRequests = new Set<Request>();
+	const mintRequests: ObservedAssetRequest[] = [];
+	const trackedAssetRequests = new Set<ObservedAssetRequest>();
+	const assetResponses = new Map<ObservedAssetRequest, ObservedAssetResponse>();
+	const failedAssets = new Set<ObservedAssetRequest>();
+	const completedRequests = new Set<ObservedAssetRequest>();
+	const settledAssetRequests = new Set<ObservedAssetRequest>();
+	let onAssetSettled: (() => void) | undefined;
+
+	const hasPendingAssets = (): boolean => {
+		for (const request of trackedAssetRequests) {
+			if (!settledAssetRequests.has(request)) return true;
+		}
+		return false;
+	};
+
+	const notifyAssetSettled = (): void => {
+		if (!hasPendingAssets()) {
+			const notify = onAssetSettled;
+			onAssetSettled = undefined;
+			notify?.();
+		}
+	};
+
+	const waitForTrackedAssetsSettled = async (): Promise<void> => {
+		if (!hasPendingAssets()) return;
+		const signal = options.assetSettleSignal ?? AbortSignal.timeout(timeoutMs);
+		if (signal.aborted) {
+			throw new Error('Tracked asset requests did not settle before cutoff');
+		}
+		await new Promise<void>((resolve, reject) => {
+			const onAbort = (): void => {
+				onAssetSettled = undefined;
+				reject(new Error('Tracked asset requests did not settle before cutoff'));
+			};
+			onAssetSettled = (): void => {
+				signal.removeEventListener('abort', onAbort);
+				resolve();
+			};
+			signal.addEventListener('abort', onAbort, { once: true });
+		});
+	};
 
 	page.on('console', (message): void => {
 		if (message.type() === 'error') consoleErrors += 1;
@@ -120,7 +219,9 @@ export async function observePagePerformance(
 		pageErrors += 1;
 	});
 	page.on('request', (request): void => {
-		if (measuredAsset(request) === 'script') jsRequestCount += 1;
+		const assetKind = measuredAsset(request);
+		if (assetKind !== undefined) trackedAssetRequests.add(request);
+		if (assetKind === 'script') jsRequestCount += 1;
 		const address = new URL(request.url());
 		if (address.origin !== origin) return;
 		if (request.method() === 'GET' && address.pathname === '/api/auth/get-session') {
@@ -136,13 +237,21 @@ export async function observePagePerformance(
 	page.on('response', (response): void => {
 		const request = response.request();
 		if (isAsset(request) && response.status() >= 400) failedAssets.add(request);
-		if (measuredAsset(request) !== undefined) assetResponses.push(response);
+		if (measuredAsset(request) !== undefined) assetResponses.set(request, response);
 	});
 	page.on('requestfinished', (request): void => {
 		completedRequests.add(request);
+		if (trackedAssetRequests.has(request)) {
+			settledAssetRequests.add(request);
+			notifyAssetSettled();
+		}
 	});
 	page.on('requestfailed', (request): void => {
 		if (isAsset(request)) failedAssets.add(request);
+		if (trackedAssetRequests.has(request)) {
+			settledAssetRequests.add(request);
+			notifyAssetSettled();
+		}
 	});
 	page.on('websocket', (socket): void => {
 		const address = new URL(socket.url());
@@ -154,7 +263,7 @@ export async function observePagePerformance(
 		}
 	});
 
-	let documentResponse: Response | null;
+	let documentResponse: ObservedAssetResponse | null;
 	try {
 		documentResponse = await page.goto(requestedUrl.href, {
 			waitUntil: 'load',
@@ -168,7 +277,8 @@ export async function observePagePerformance(
 		documentResponse === null ||
 		status !== 200 ||
 		documentResponse.url() !== requestedUrl.href ||
-		page.url() !== requestedUrl.href
+		page.url() !== requestedUrl.href ||
+		!isHtmlContentType(documentResponse.headers()['content-type'])
 	) {
 		return { kind: 'unavailable', reason: 'unexpected-document', status };
 	}
@@ -201,11 +311,24 @@ export async function observePagePerformance(
 					observer.observe({ type: 'navigation', buffered: true });
 				}),
 		);
-		const assets = await Promise.all(
-			assetResponses
-				.filter((response) => completedRequests.has(response.request()))
-				.map(measureAssetResponse),
-		);
+		await waitForTrackedAssetsSettled();
+		const completedResponses: ObservedAssetResponse[] = [];
+		for (const request of trackedAssetRequests) {
+			if (!completedRequests.has(request) && !failedAssets.has(request)) {
+				throw new Error('Tracked asset request remained unsettled at observation cutoff');
+			}
+			if (completedRequests.has(request)) {
+				const response = assetResponses.get(request);
+				if (response === undefined) {
+					throw new Error('Completed asset request is missing its response');
+				}
+				completedResponses.push(response);
+			}
+		}
+		const assets = await Promise.all(completedResponses.map(measureAssetResponse));
+		if (hasPendingAssets()) {
+			throw new Error('Additional asset requests remained in-flight at observation cutoff');
+		}
 		const mint = mintRequests[0]?.timing();
 		const metrics = {
 			...navigation,
@@ -241,6 +364,9 @@ export async function observePagePerformance(
 				case undefined:
 					break;
 			}
+		}
+		if (options.minJsRequests !== undefined && metrics.jsRequestCount < options.minJsRequests) {
+			return { kind: 'unavailable', reason: 'unexpected-document', status };
 		}
 		return { kind: 'measured', metrics: pagePerformanceMetricsSchema.parse(metrics) };
 	} catch {
