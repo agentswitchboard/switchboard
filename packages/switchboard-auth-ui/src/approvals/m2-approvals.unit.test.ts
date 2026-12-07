@@ -363,7 +363,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		);
 
 		expect(container.querySelector('[data-sb-view="m2-approvals-inbox"]')).not.toBeNull();
-		expect(screen.getByText('4 waiting')).toBeTruthy();
+		expect(screen.getByRole('tab', { name: 'Waiting (4)', selected: true })).toBeTruthy();
 
 		// Provider approval: keyboard shortcuts via aria-keyshortcuts (no raw #N prefixes) + Persistent & Not verified badges
 		const approvalCard = requireCard(container, 'apr-m2-01');
@@ -550,7 +550,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 	});
 
 	it.each(TERMINAL_STATUSES)(
-		'permanently locks all action buttons and inputs when status is %s',
+		'shows read-only details without decision actions when status is %s',
 		(terminalStatus) => {
 			const onDecide = vi.fn();
 			const terminalRequests = buildFixtureRequests()
@@ -570,14 +570,33 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 				}),
 			);
 
-			expect(screen.getByText('All clear')).toBeTruthy();
+			expect(screen.getByRole('tab', { name: 'Waiting (0)', selected: true })).toBeTruthy();
+			expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(0);
+			fireEvent.click(screen.getByRole('tab', { name: 'Decided (3)' }));
 
 			for (const record of terminalRequests) {
 				const card = requireCard(container, record.requestId);
-				const buttons = card.querySelectorAll('button');
-				expect(buttons.length).toBeGreaterThan(0);
-				for (const button of buttons) {
-					expect(button.disabled, `${record.kind}:${terminalStatus}`).toBe(true);
+				const scope = within(card);
+				const details = scope.getByRole('button', { name: /Details/u });
+				expect(details.getAttribute('aria-expanded')).toBe('false');
+				fireEvent.click(details);
+				expect(scope.getByText(/Decision receipt/u)).toBeTruthy();
+				expect(scope.queryByText(/Expires in/u)).toBeNull();
+				for (const action of [
+					'Allow',
+					'Allow once',
+					'Decline',
+					'Submit answer',
+					'Abort',
+					'Abort turn',
+					'More allow scopes',
+				]) {
+					expect(scope.queryByRole('button', { name: action })).toBeNull();
+				}
+				for (const button of scope
+					.getAllByRole('button')
+					.filter((control) => control !== details)) {
+					expect(button.closest('button')?.disabled, `${record.kind}:${terminalStatus}`).toBe(true);
 					fireEvent.click(button);
 				}
 				const inputs = card.querySelectorAll('input');
@@ -614,16 +633,17 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			}),
 		);
 
-		expect(container.querySelectorAll('[data-sb-approval-card]').length).toBe(3);
+		expect(screen.getByRole('tab', { name: 'Waiting (2)', selected: true })).toBeTruthy();
+		expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(2);
+		expect(container.querySelector('select')).toBeNull();
 
-		fireEvent.click(screen.getByRole('button', { name: 'Waiting (2)' }));
-		expect(container.querySelectorAll('[data-sb-approval-card]').length).toBe(2);
-
-		fireEvent.click(screen.getByRole('button', { name: 'production-ops' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Filter by workspace' }));
+		fireEvent.click(screen.getByRole('menuitemradio', { name: 'production-ops' }));
 		expect(screen.getByText('No matching approvals')).toBeTruthy();
 
 		fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-		expect(container.querySelectorAll('[data-sb-approval-card]').length).toBe(3);
+		expect(screen.getByRole('tab', { name: 'All (3)', selected: true })).toBeTruthy();
+		expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(3);
 
 		rerender(
 			createElement(M2ApprovalsInboxView, {

@@ -3,17 +3,20 @@ import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import {
 	ArrowLeftIcon,
+	CheckCircle2Icon,
 	CheckIcon,
+	ClockIcon,
 	CpuIcon,
 	HashIcon,
 	LayersIcon,
 	SearchXIcon,
 	TerminalIcon,
-	UserPlusIcon,
+	XCircleIcon,
 	XIcon,
 } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 
+import { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
 import {
 	isTerminalSessionJoinStatus,
 	type SessionJoinApprovalRecord,
@@ -46,7 +49,7 @@ function formatSessionJoinStatusVariant(
 function formatSessionJoinStatusLabel(status: SessionJoinApprovalStatus): string {
 	switch (status) {
 		case 'waiting':
-			return 'Session join';
+			return 'Waiting';
 		case 'approved':
 			return 'Approved';
 		case 'declined':
@@ -93,8 +96,9 @@ function SessionJoinDetailRow(props: {
 	);
 }
 
-export interface SessionJoinApprovalCardProps {
+export interface SessionJoinApprovalCardProps extends ApprovalDetailsInteraction {
 	readonly request: SessionJoinApprovalRecord;
+	readonly decidedAt?: string;
 	/** True while a decision for this card is in flight; both actions are disabled. */
 	readonly busy?: boolean;
 	readonly onApprove: (requestId: string) => void;
@@ -108,7 +112,32 @@ export interface SessionJoinApprovalCardProps {
 export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): ReactElement {
 	const { request } = props;
 	const isTerminal = isTerminalSessionJoinStatus(request.status);
-	const actionsDisabled = isTerminal || props.busy === true;
+	const actionsDisabled = props.busy === true;
+	const statusLabel = formatSessionJoinStatusLabel(request.status);
+	const StatusIcon =
+		request.status === 'approved'
+			? CheckCircle2Icon
+			: request.status === 'declined' || request.status === 'cancelled'
+				? XCircleIcon
+				: ClockIcon;
+	const statusBadge = (
+		<Badge variant={formatSessionJoinStatusVariant(request.status)}>
+			<StatusIcon className="size-3.5" aria-hidden="true" />
+			<span>{statusLabel}</span>
+		</Badge>
+	);
+	const workspaceBadge = (
+		<Badge variant="neutral" mono title={request.workspaceId}>
+			<LayersIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
+			<span
+				className={
+					isTerminal ? 'max-w-14 truncate @sm:max-w-36' : 'min-w-0 break-all whitespace-normal'
+				}
+			>
+				{request.workspaceName}
+			</span>
+		</Badge>
+	);
 
 	return (
 		<Card
@@ -119,83 +148,102 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 			data-sb-approval-status={request.status}
 			aria-busy={props.busy === true ? true : undefined}
 		>
-			<div className="flex flex-col gap-3.5">
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<div className="flex min-w-0 flex-wrap items-center gap-1.5">
-						<Badge variant={formatSessionJoinStatusVariant(request.status)}>
-							<UserPlusIcon className="size-3.5" aria-hidden="true" />
-							<span>{formatSessionJoinStatusLabel(request.status)}</span>
-						</Badge>
-						<Badge variant="neutral" mono title={request.workspaceId}>
-							<LayersIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
-							{/* The Badge itself stays unstyled (shadcn/no-restyle); its label wraps instead of
-							    overflowing a 390px card, which keeps the fit-content badge within the row. */}
-							<span className="min-w-0 break-all whitespace-normal">{request.workspaceName}</span>
-						</Badge>
+			<ApprovalCardDetails
+				key={request.requestId}
+				requestId={request.requestId}
+				detailsExpanded={props.detailsExpanded}
+				onDetailsExpandedChange={props.onDetailsExpandedChange}
+				decided={
+					isTerminal
+						? {
+								status: statusBadge,
+								workspace: workspaceBadge,
+								summary: `${request.harness} · ${request.sessionId} · ${request.machineLabel}`,
+								decidedAt: props.decidedAt,
+							}
+						: undefined
+				}
+				waitingHeader={
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<div className="flex min-w-0 flex-wrap items-center gap-1.5">
+							{statusBadge}
+							{workspaceBadge}
+						</div>
+						<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
 					</div>
-					<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
-				</div>
+				}
+			>
+				<div className="flex flex-col gap-3.5 pt-3.5">
+					{isTerminal ? null : (
+						<div className="text-base font-semibold tracking-tight text-foreground">
+							Allow direct CLI session to join workspace?
+						</div>
+					)}
 
-				<div className="text-base font-semibold tracking-tight text-foreground">
-					Allow direct CLI session to join workspace?
-				</div>
+					<dl className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
+						<SessionJoinDetailRow
+							icon={<TerminalIcon className="size-3.5" aria-hidden="true" />}
+							label="Harness"
+							value={request.harness}
+							valueKind="identifier"
+						/>
+						<SessionJoinDetailRow
+							icon={<HashIcon className="size-3.5" aria-hidden="true" />}
+							label="Session ID"
+							value={request.sessionId}
+							valueKind="identifier"
+						/>
+						<SessionJoinDetailRow
+							icon={<CpuIcon className="size-3.5" aria-hidden="true" />}
+							label="Machine"
+							value={request.machineLabel}
+							valueKind="name"
+						/>
+						<SessionJoinDetailRow
+							icon={<LayersIcon className="size-3.5" aria-hidden="true" />}
+							label="Workspace"
+							value={request.workspaceName}
+							valueKind="name"
+							title={`${request.workspaceName} (${request.workspaceId})`}
+						/>
+					</dl>
 
-				<dl className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
-					<SessionJoinDetailRow
-						icon={<TerminalIcon className="size-3.5" aria-hidden="true" />}
-						label="Harness"
-						value={request.harness}
-						valueKind="identifier"
-					/>
-					<SessionJoinDetailRow
-						icon={<HashIcon className="size-3.5" aria-hidden="true" />}
-						label="Session ID"
-						value={request.sessionId}
-						valueKind="identifier"
-					/>
-					<SessionJoinDetailRow
-						icon={<CpuIcon className="size-3.5" aria-hidden="true" />}
-						label="Machine"
-						value={request.machineLabel}
-						valueKind="name"
-					/>
-					<SessionJoinDetailRow
-						icon={<LayersIcon className="size-3.5" aria-hidden="true" />}
-						label="Workspace"
-						value={request.workspaceName}
-						valueKind="name"
-						title={`${request.workspaceName} (${request.workspaceId})`}
-					/>
-				</dl>
-
-				<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
-					<Button
-						type="button"
-						size="sm"
-						variant="secondary"
-						disabled={actionsDisabled}
-						onClick={(): void => {
-							if (actionsDisabled) return;
-							props.onDecline(request.requestId);
-						}}
-					>
-						<XIcon className="size-3.5" aria-hidden="true" />
-						<span>Decline</span>
-					</Button>
-					<Button
-						type="button"
-						size="sm"
-						disabled={actionsDisabled}
-						onClick={(): void => {
-							if (actionsDisabled) return;
-							props.onApprove(request.requestId);
-						}}
-					>
-						<CheckIcon className="size-3.5" aria-hidden="true" />
-						<span>Approve join</span>
-					</Button>
+					{isTerminal ? (
+						<p className="text-xs wrap-anywhere text-muted-foreground">
+							Decision receipt · {statusLabel} ·{' '}
+							<span className="font-mono">{request.requestId}</span>
+						</p>
+					) : (
+						<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
+							<Button
+								type="button"
+								size="sm"
+								variant="secondary"
+								disabled={actionsDisabled}
+								onClick={(): void => {
+									if (actionsDisabled) return;
+									props.onDecline(request.requestId);
+								}}
+							>
+								<XIcon className="size-3.5" aria-hidden="true" />
+								<span>Decline</span>
+							</Button>
+							<Button
+								type="button"
+								size="sm"
+								disabled={actionsDisabled}
+								onClick={(): void => {
+									if (actionsDisabled) return;
+									props.onApprove(request.requestId);
+								}}
+							>
+								<CheckIcon className="size-3.5" aria-hidden="true" />
+								<span>Approve join</span>
+							</Button>
+						</div>
+					)}
 				</div>
-			</div>
+			</ApprovalCardDetails>
 		</Card>
 	);
 }

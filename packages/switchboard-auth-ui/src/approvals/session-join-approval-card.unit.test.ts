@@ -82,7 +82,7 @@ describe('sessionJoinApprovalRecordSchema', () => {
 });
 
 describe('SessionJoinApprovalCard', () => {
-	it('renders the waiting anatomy: Session join badge, workspace badge, expiry, title, and detail rows', () => {
+	it('renders the waiting anatomy: Waiting badge, workspace badge, expiry, title, and detail rows', () => {
 		const request = buildSessionJoinRequest();
 		const { container } = render(
 			createElement(SessionJoinApprovalCard, {
@@ -96,7 +96,7 @@ describe('SessionJoinApprovalCard', () => {
 		expect(card.getAttribute('data-sb-approval-kind')).toBe('sessionJoin');
 		expect(card.getAttribute('data-sb-approval-status')).toBe('waiting');
 		const scope = within(card);
-		expect(scope.getByText('Session join')).toBeTruthy();
+		expect(scope.getByText('Waiting')).toBeTruthy();
 		expect(scope.getByText('Expires in 9m')).toBeTruthy();
 		expect(scope.getByText('Allow direct CLI session to join workspace?')).toBeTruthy();
 		expect(card.querySelector(`[title="${request.workspaceId}"]`)?.textContent).toBe('staging');
@@ -126,7 +126,7 @@ describe('SessionJoinApprovalCard', () => {
 	});
 
 	it.each(TERMINAL_STATUS_LABELS)(
-		'locks both actions and shows the settled label when status is %s',
+		'removes both actions and shows the settled label when status is %s',
 		(status, label) => {
 			const onApprove = vi.fn();
 			const onDecline = vi.fn();
@@ -138,13 +138,19 @@ describe('SessionJoinApprovalCard', () => {
 			const card = requireCard(container, request.requestId);
 			expect(card.getAttribute('data-sb-approval-status')).toBe(status);
 			expect(within(card).getByText(label)).toBeTruthy();
-			expect(within(card).queryByText('Session join')).toBeNull();
-			const buttons = card.querySelectorAll('button');
-			expect(buttons).toHaveLength(2);
-			for (const button of buttons) {
-				expect(button.disabled, `${status}:${button.textContent ?? ''}`).toBe(true);
-				fireEvent.click(button);
-			}
+			expect(within(card).queryByText('Waiting')).toBeNull();
+			const details = within(card).getByRole('button', { name: /Details/u });
+			expect(details.getAttribute('aria-expanded')).toBe('false');
+			expect(within(card).queryByRole('button', { name: 'Decline' })).toBeNull();
+			expect(within(card).queryByRole('button', { name: 'Approve join' })).toBeNull();
+			expect(within(card).queryByText(/Expires in/u)).toBeNull();
+			fireEvent.click(details);
+			expect(details.getAttribute('aria-expanded')).toBe('true');
+			expect(within(card).getByRole('button', { name: /Hide/u })).toBe(details);
+			expect(requireDetailValue(card, 'Session ID')).toBe(request.sessionId);
+			expect(within(card).getByText(/Decision receipt/u)).toBeTruthy();
+			fireEvent.click(details);
+			expect(details.getAttribute('aria-expanded')).toBe('false');
 			expect(onApprove).not.toHaveBeenCalled();
 			expect(onDecline).not.toHaveBeenCalled();
 		},

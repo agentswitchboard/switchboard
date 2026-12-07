@@ -174,6 +174,7 @@ export function WorkspacesSectionView(props: {
 	return (
 		<>
 			<WorkspacesPanel
+				isPhone={props.state.viewport === 'phone'}
 				workspaces={workspaces}
 				audit={audit}
 				membershipStatus={membershipStatus}

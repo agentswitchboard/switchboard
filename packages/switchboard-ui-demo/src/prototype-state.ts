@@ -122,6 +122,7 @@ export interface PrototypeState {
 	readonly approvalRequests: readonly ApprovalRequestRecord[];
 	readonly deviceApproval: DeviceApprovalFixture;
 	readonly sessionJoinApproval: SessionJoinApprovalRecord;
+	readonly sessionJoinDecidedAt?: string;
 	readonly workspaces: readonly WorkspaceFixture[];
 	readonly audit: readonly AuditFixture[];
 	readonly machines: readonly MachineFixture[];

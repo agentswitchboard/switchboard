@@ -57,11 +57,13 @@ describe('WorkspacesPanel membership integration', () => {
 		);
 
 		const table = screen.getByRole('table', { name: 'Workspaces' });
-		expect(within(table).getByRole('columnheader', { name: 'Membership' })).toBeTruthy();
+		expect(within(table).getByRole('columnheader', { name: 'Your role' })).toBeTruthy();
+		const access = within(table).getByRole('columnheader', { name: 'Access' });
+		expect(access.classList.contains('text-right')).toBe(true);
 
 		const joinedRow = within(table).getByText('staging').closest('tr');
 		if (joinedRow === null) throw new Error('Expected joined row');
-		expect(within(joinedRow).getByText('Joined · Manager')).toBeTruthy();
+		expect(within(joinedRow).getByText('Manager')).toBeTruthy();
 		fireEvent.click(within(joinedRow).getByRole('button', { name: 'Members of staging' }));
 		expect(onOpenMembers).toHaveBeenCalledExactlyOnceWith('ws-joined');
 
@@ -74,7 +76,7 @@ describe('WorkspacesPanel membership integration', () => {
 
 		const hiddenRow = within(table).getByText('ops').closest('tr');
 		if (hiddenRow === null) throw new Error('Expected unjoined non-owner row');
-		expect(within(hiddenRow).getByText('Not joined')).toBeTruthy();
+		expect(within(hiddenRow).getByText('—')).toBeTruthy();
 		expect(within(hiddenRow).queryByRole('button', { name: /Join/u })).toBeNull();
 
 		expect(document.getElementById('members-sheet-slot')).not.toBeNull();
@@ -100,7 +102,7 @@ describe('WorkspacesPanel membership integration', () => {
 		expect(onJoinWorkspaceAsOwner).not.toHaveBeenCalled();
 	});
 
-	it('shows Join requested for a pending join request, with no Join action for a non-owner', () => {
+	it('shows Pending and a disabled Requested action for a pending join request', () => {
 		const onJoinWorkspaceAsOwner = vi.fn();
 		render(
 			createElement(WorkspacesPanel, {
@@ -116,14 +118,17 @@ describe('WorkspacesPanel membership integration', () => {
 
 		const pendingRow = screen.getByText('research').closest('tr');
 		if (pendingRow === null) throw new Error('Expected join-pending row');
-		expect(within(pendingRow).getByText('Join requested')).toBeTruthy();
-		expect(within(pendingRow).queryByText('Not joined')).toBeNull();
+		expect(within(pendingRow).getByText('Pending')).toBeTruthy();
+		expect(within(pendingRow).queryByText('—')).toBeNull();
+		const requested = requireButton(within(pendingRow).getByRole('button', { name: 'Requested' }));
+		expect(requested.disabled).toBe(true);
+		fireEvent.click(requested);
 		expect(within(pendingRow).queryByRole('button', { name: /Join/u })).toBeNull();
 		expect(within(pendingRow).queryByRole('button', { name: /Members/u })).toBeNull();
 		expect(onJoinWorkspaceAsOwner).not.toHaveBeenCalled();
 	});
 
-	it('lets an Org Owner with a pending join request still join directly, except when archived', () => {
+	it('also disables Requested for Org Owners with a pending join, including archived workspaces', () => {
 		const onJoinWorkspaceAsOwner = vi.fn();
 		render(
 			createElement(WorkspacesPanel, {
@@ -138,13 +143,15 @@ describe('WorkspacesPanel membership integration', () => {
 		);
 
 		const table = screen.getByRole('table', { name: 'Workspaces' });
-		expect(within(table).getAllByText('Join requested')).toHaveLength(2);
-		fireEvent.click(within(table).getByRole('button', { name: 'Join research' }));
-		expect(onJoinWorkspaceAsOwner).toHaveBeenCalledExactlyOnceWith('ws-open');
-
-		const archivedJoin = requireButton(within(table).getByRole('button', { name: 'Join legacy' }));
-		expect(archivedJoin.disabled).toBe(true);
-		expect(within(table).getByText("Archived workspaces can't be joined.")).toBeTruthy();
+		expect(within(table).getAllByText('Pending')).toHaveLength(2);
+		const requestedButtons = within(table).getAllByRole('button', { name: 'Requested' });
+		expect(requestedButtons).toHaveLength(2);
+		for (const requested of requestedButtons) {
+			expect(requireButton(requested).disabled).toBe(true);
+			fireEvent.click(requested);
+		}
+		expect(within(table).queryByRole('button', { name: /Join/u })).toBeNull();
+		expect(onJoinWorkspaceAsOwner).not.toHaveBeenCalled();
 	});
 
 	it('says change records need audit access, never that there are none, when access is restricted', () => {
@@ -167,16 +174,62 @@ describe('WorkspacesPanel membership integration', () => {
 		expect(screen.queryByText('Organization change records require audit access.')).toBeNull();
 	});
 
-	it('labels a reserved workspace_member membership without offering role actions', () => {
+	it('labels both Member and Operator and opens their Members sheets', () => {
+		const onOpenMembers = vi.fn();
 		render(
 			createElement(WorkspacesPanel, {
 				workspaces,
 				audit: [],
-				membershipStatus: { 'ws-joined': { kind: 'joined', role: 'workspace_member' } },
+				membershipStatus: {
+					'ws-joined': { kind: 'joined', role: 'workspace_member' },
+					'ws-open': { kind: 'joined', role: 'workspace_operator' },
+				},
+				onOpenMembers,
 			}),
 		);
 
-		expect(screen.getByText('Joined · Member (reserved)')).toBeTruthy();
-		expect(screen.queryByRole('button', { name: 'Members of staging' })).toBeNull();
+		expect(screen.getByText('Member').className).toContain('text-muted-foreground');
+		expect(screen.getByText('Operator').className).toContain('text-primary-text');
+		fireEvent.click(screen.getByRole('button', { name: 'Members of staging' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Members of research' }));
+		expect(onOpenMembers.mock.calls).toEqual([['ws-joined'], ['ws-open']]);
+	});
+
+	it('shows a dedicated desktop ID and an inline phone ID that copy the same full value', () => {
+		const workspace = { ...workspaces[0], id: '019a3dce-2000-7000-8000-000012de55a1' };
+		const onCopyWorkspaceId = vi.fn();
+		const props = {
+			workspaces: [workspace],
+			audit: [],
+			membershipStatus: {},
+			copiedWorkspaceId: null,
+			onCopyWorkspaceId,
+		};
+		const { rerender } = render(createElement(WorkspacesPanel, props));
+
+		const table = screen.getByRole('table', { name: 'Workspaces' });
+		expect(within(table).getByRole('columnheader', { name: 'ID' }).classList).toContain(
+			'sm:table-cell',
+		);
+		const [phoneId, desktopId] = within(table).getAllByRole('button', {
+			name: `Copy workspace ID ${workspace.id}`,
+		});
+		expect(phoneId?.parentElement?.classList).toContain('sm:hidden');
+		expect(phoneId?.closest('td')?.textContent).toContain('staging…12de55a1');
+		expect(desktopId?.closest('td')?.classList).toContain('hidden');
+		expect(desktopId?.textContent).toBe('…12de55a1');
+		if (phoneId === undefined || desktopId === undefined)
+			throw new Error('Expected both workspace ID controls');
+		fireEvent.click(phoneId);
+		fireEvent.click(desktopId);
+		expect(onCopyWorkspaceId.mock.calls).toEqual([[workspace.id], [workspace.id]]);
+
+		rerender(createElement(WorkspacesPanel, { ...props, isPhone: true }));
+		expect(within(table).getByRole('columnheader', { name: 'ID' }).classList).toContain('hidden');
+		expect(within(table).getByRole('columnheader', { name: 'ID' }).classList).not.toContain(
+			'sm:table-cell',
+		);
+		expect(within(table).getByRole('columnheader', { name: 'Your role' }).textContent).toBe('Role');
+		expect(phoneId.parentElement?.classList).not.toContain('sm:hidden');
 	});
 });

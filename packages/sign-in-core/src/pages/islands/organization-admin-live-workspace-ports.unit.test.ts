@@ -83,7 +83,7 @@ function liveCentral(props: {
 }
 
 function badge(workspaceId: string): string {
-	return workspaceRow(workspaceId)?.textContent ?? '';
+	return workspaceRow(workspaceId)?.querySelector('[data-workspace-role]')?.textContent ?? '';
 }
 
 function callsOf(central: ReturnType<typeof scriptedCentral>, call: string): number {
@@ -147,9 +147,9 @@ it("wires 0028 over the page's own link: memberships come from the listing, with
 				: undefined,
 	});
 	await render(central);
-	await until('memberships shown', () => badge(releaseWorkspaceId).includes('Join requested'));
+	await until('memberships shown', () => badge(releaseWorkspaceId).includes('Pending'));
 
-	expect(badge(researchWorkspaceId)).toContain('Joined · Manager');
+	expect(badge(researchWorkspaceId)).toContain('Manager');
 	// A non-owner's pending request offers no self-join.
 	expect(workspaceRow(releaseWorkspaceId)?.querySelector('button[aria-label^="Join"]')).toBeNull();
 	expect(central.sent.map((sent) => sent.call)).toEqual([
@@ -196,7 +196,7 @@ it('an Org Member who may not read change records still reaches the roster and j
 		}),
 	});
 	await render(central, false, { canJoinWorkspacesAsOwner: false });
-	await until('memberships shown', () => badge(researchWorkspaceId).includes('Joined · Manager'));
+	await until('memberships shown', () => badge(researchWorkspaceId).includes('Manager'));
 	expect(status()).toBe('');
 	// The records section says access is restricted, never that there are none.
 	expect(document.getElementById('change-records')?.textContent).toContain(
@@ -239,8 +239,8 @@ it('a newer directory listing updates each membership badge and adds a new works
 	});
 	// An Org Owner, so the `notMember` workspace is listed and shown as not joined.
 	await render(central, false, { canJoinWorkspacesAsOwner: true });
-	await until('memberships shown', () => badge(researchWorkspaceId).includes('Joined · Operator'));
-	expect(badge(releaseWorkspaceId)).toContain('Not joined');
+	await until('memberships shown', () => badge(researchWorkspaceId).includes('Operator'));
+	expect(badge(releaseWorkspaceId)).toContain('—');
 	await click('Members of research');
 	await until('the sheet is open', () => openSheetWorkspaceId() === researchWorkspaceId);
 	const membershipCallsBefore = central.sent.filter(
@@ -253,9 +253,9 @@ it('a newer directory listing updates each membership badge and adds a new works
 	await until('the new workspace is listed', () => workspaceRow(opsWorkspaceId) !== null);
 
 	// Assert: every row follows the newer listing; the open sheet and its session stay.
-	expect(badge(researchWorkspaceId)).toContain('Joined · Manager');
-	expect(badge(releaseWorkspaceId)).toContain('Joined · Manager');
-	expect(badge(opsWorkspaceId)).toContain('Joined · Manager');
+	expect(badge(researchWorkspaceId)).toContain('Manager');
+	expect(badge(releaseWorkspaceId)).toContain('Manager');
+	expect(badge(opsWorkspaceId)).toContain('Manager');
 	expect(openSheetWorkspaceId()).toBe(researchWorkspaceId);
 	// No membership call was sent to learn them, and the live ports were not rebuilt.
 	expect(central.sent.filter((sent) => sent.call === 'workspaceMembership')).toHaveLength(
@@ -276,10 +276,10 @@ it('an Org Owner joins an unjoined workspace over the live link and sees its new
 		}),
 	});
 	await render(central, false, { canJoinWorkspacesAsOwner: true });
-	await until('the self-join is offered', () => badge(researchWorkspaceId).includes('Not joined'));
+	await until('the self-join is offered', () => badge(researchWorkspaceId).includes('—'));
 
 	await click('Join research');
-	await until('joined', () => badge(researchWorkspaceId).includes('Joined · Manager'));
+	await until('joined', () => badge(researchWorkspaceId).includes('Manager'));
 
 	const joins = central.sent.filter((sent) => sent.call === 'workspaceMembership');
 	expect(
@@ -293,7 +293,7 @@ it('a non-owner is offered no self-join of an unjoined workspace', async (): Pro
 		listing: () => [workspaceEntry(researchWorkspaceId, 'research', 'joinPending')],
 	});
 	await render(central, false, { canJoinWorkspacesAsOwner: false });
-	await until('memberships shown', () => badge(researchWorkspaceId).includes('Join requested'));
+	await until('memberships shown', () => badge(researchWorkspaceId).includes('Pending'));
 
 	expect(workspaceRow(researchWorkspaceId)?.querySelector('button[aria-label^="Join"]')).toBeNull();
 });
@@ -325,7 +325,7 @@ it('a newer listing that says the caller lost the open workspace clears its rost
 	expect(document.querySelector('[data-workspace-member-row]')).toBeNull();
 	expect(stepUpShown()).toBe(false);
 	expect(operationsOf(central, 'removeMember')).toBe(1);
-	expect(badge(researchWorkspaceId)).toContain('Not joined');
+	expect(badge(researchWorkspaceId)).toContain('—');
 });
 
 /** The change-records table's Target cells, in row order. */
@@ -378,7 +378,7 @@ it("a complete listing that omits a non-owner's open workspace hides it across t
 	expect(stepUpShown()).toBe(false);
 	expect(operationsOf(central, 'removeMember')).toBe(1);
 	// R8: neither its row nor its change record remains; the other workspace is untouched.
-	expect(badge(releaseWorkspaceId)).toContain('Joined · Operator');
+	expect(badge(releaseWorkspaceId)).toContain('Operator');
 	expect(auditTargets()).toEqual(['release']);
 	expect(document.body.innerHTML).not.toContain(researchWorkspaceId);
 });
@@ -410,7 +410,7 @@ it('a newer listing that says the caller no longer manages the open workspace de
 	// Act: the directory is read again and names the caller an operator.
 	research = 'activeOperator';
 	await revokeAndReread(central);
-	await until('demoted', () => badge(researchWorkspaceId).includes('Joined · Operator'));
+	await until('demoted', () => badge(researchWorkspaceId).includes('Operator'));
 	await settle();
 
 	expect(stepUpShown()).toBe(false);
@@ -438,14 +438,12 @@ it("a listing read after a self-join answered supersedes it with central's newer
 	});
 	await render(central, false, { canJoinWorkspacesAsOwner: true });
 	await click('Join research');
-	await until('joined', () => badge(researchWorkspaceId).includes('Joined · Manager'));
+	await until('joined', () => badge(researchWorkspaceId).includes('Manager'));
 
 	// Act: a read that starts after the join answered names the caller an operator.
 	research = 'activeOperator';
 	await revokeAndReread(central);
-	await until('the newer listing applied', () =>
-		badge(researchWorkspaceId).includes('Joined · Operator'),
-	);
+	await until('the newer listing applied', () => badge(researchWorkspaceId).includes('Operator'));
 
 	expect(badge(researchWorkspaceId)).not.toContain('Manager');
 });
@@ -464,7 +462,7 @@ it('a listing whose read started before a self-join answered never overwrites th
 		},
 	});
 	await render(central, false, { canJoinWorkspacesAsOwner: true });
-	await until('not joined', () => badge(researchWorkspaceId).includes('Not joined'));
+	await until('not joined', () => badge(researchWorkspaceId).includes('—'));
 
 	// A refresh starts and is held at its first read; a self-join is sent behind it on the link.
 	await submitRevoke();
@@ -477,7 +475,7 @@ it('a listing whose read started before a self-join answered never overwrites th
 		recordsReply.resolve();
 		await Promise.resolve();
 	});
-	await until('joined', () => badge(researchWorkspaceId).includes('Joined · Manager'));
+	await until('joined', () => badge(researchWorkspaceId).includes('Manager'));
 	await until(
 		'the older listing arrived',
 		() => callsOf(central, 'listOrganizationWorkspaces') === 2,
@@ -489,5 +487,5 @@ it('a listing whose read started before a self-join answered never overwrites th
 		'workspaceMembership',
 		'listOrganizationWorkspaces',
 	]);
-	expect(badge(researchWorkspaceId)).toContain('Joined · Manager');
+	expect(badge(researchWorkspaceId)).toContain('Manager');
 });

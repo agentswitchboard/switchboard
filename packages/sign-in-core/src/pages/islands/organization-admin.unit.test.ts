@@ -103,20 +103,37 @@ it('lists each change record with its origin, and lists all workspaces with thei
 		{ text: 'alpha', title: firstWorkspaceId },
 		{ text: `${machineId} · alpha (active)`, title: `${machineId} ${firstWorkspaceId} (active)` },
 	]);
-	expect(listed('workspaces')).toEqual([
-		'alpha (active)…000000b1',
-		'legacy-before-100-records (active)…000000b2',
-	]);
-	const workspaceRowIds = Array.from(
+	const workspaceRows = Array.from(
 		document.querySelectorAll('#workspaces tr[data-workspace-row]'),
 		(row) => ({
-			rowAttr: row.getAttribute('data-workspace-row') ?? '',
-			codeTitle: row.querySelectorAll('td')[2]?.querySelector('code')?.getAttribute('title') ?? '',
+			workspaceId: row.getAttribute('data-workspace-row'),
+			name: row.querySelector('[data-workspace-name]')?.textContent,
+			status: row.querySelector('[data-workspace-status]')?.textContent,
+			shownIds: Array.from(row.querySelectorAll('code'), (code) => ({
+				text: code.textContent,
+				title: code.getAttribute('title'),
+			})),
 		}),
 	);
-	expect(workspaceRowIds).toEqual([
-		{ rowAttr: firstWorkspaceId, codeTitle: firstWorkspaceId },
-		{ rowAttr: olderWorkspaceId, codeTitle: olderWorkspaceId },
+	expect(workspaceRows).toEqual([
+		{
+			workspaceId: firstWorkspaceId,
+			name: 'alpha',
+			status: 'active',
+			shownIds: [
+				{ text: '…000000b1', title: firstWorkspaceId },
+				{ text: '…000000b1', title: firstWorkspaceId },
+			],
+		},
+		{
+			workspaceId: olderWorkspaceId,
+			name: 'legacy-before-100-records',
+			status: 'active',
+			shownIds: [
+				{ text: '…000000b2', title: olderWorkspaceId },
+				{ text: '…000000b2', title: olderWorkspaceId },
+			],
+		},
 	]);
 	const changeRecordIds = Array.from(
 		document.querySelectorAll('#change-records tr[data-change-record-row]'),

@@ -19,9 +19,12 @@ import {
 	CheckIcon,
 	CpuIcon,
 	LaptopIcon,
+	XCircleIcon,
 	XIcon,
 } from 'lucide-react';
 import type { ReactElement } from 'react';
+
+import { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
 
 export interface MachineLoginWorkspaceChoice {
 	readonly id: string;
@@ -29,7 +32,7 @@ export interface MachineLoginWorkspaceChoice {
 	readonly description: string;
 }
 
-export interface MachineLoginApprovalCardProps {
+export interface MachineLoginApprovalCardProps extends ApprovalDetailsInteraction {
 	readonly userCode: string;
 	readonly machineLabel: string;
 	readonly organizationName?: string;
@@ -59,6 +62,14 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 	const isMultiSelect = props.onToggleWorkspace !== undefined;
 	const actionsDisabled = props.disabled === true || props.status !== 'waiting';
 	const approveDisabled = actionsDisabled || props.approveDisabled === true;
+	const isTerminal = props.status !== 'waiting';
+	const isApproved = props.status === 'approved';
+	const StatusIcon = isApproved ? CheckCircle2Icon : XCircleIcon;
+	const selectedWorkspaces = props.workspaces.filter((workspace) =>
+		isMultiSelect
+			? props.selectedWorkspaceIds?.includes(workspace.id) === true
+			: props.selectedWorkspaceId === workspace.id,
+	);
 
 	return (
 		<Card
@@ -69,183 +80,211 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 				? {}
 				: { 'data-device-page-state': props.devicePageState })}
 		>
-			<div className="flex flex-col gap-4">
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<div className="flex flex-wrap items-center gap-1.5">
-						<Badge
-							variant={
-								props.status === 'waiting'
-									? 'accent'
-									: props.status === 'approved'
-										? 'positive'
-										: 'destructive'
+			<ApprovalCardDetails
+				requestId={props.userCode}
+				detailsExpanded={props.detailsExpanded}
+				onDetailsExpandedChange={props.onDetailsExpandedChange}
+				decided={
+					isTerminal
+						? {
+								status: (
+									<Badge variant={isApproved ? 'positive' : 'destructive'}>
+										<StatusIcon className="size-3.5" aria-hidden="true" />
+										{isApproved ? 'Approved' : 'Denied'}
+									</Badge>
+								),
+								summary: props.machineLabel,
 							}
-						>
-							<LaptopIcon className="size-3.5" aria-hidden="true" />
-							<span>{props.status === 'waiting' ? 'Machine Login' : props.status}</span>
-						</Badge>
-						<Badge variant="neutral" mono>
-							<CpuIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
-							<span>{props.machineLabel}</span>
-						</Badge>
+						: undefined
+				}
+				waitingHeader={
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<div className="flex flex-wrap items-center gap-1.5">
+							<Badge variant="accent">
+								<LaptopIcon className="size-3.5" aria-hidden="true" />
+								<span>Machine Login</span>
+							</Badge>
+							<Badge variant="neutral" mono>
+								<CpuIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
+								<span>{props.machineLabel}</span>
+							</Badge>
+						</div>
+						<span className="text-xs text-faint-foreground">
+							{props.recovering === true ? 'Approval in progress' : 'Verify code matches terminal'}
+						</span>
 					</div>
-					<span className="text-xs text-faint-foreground">
-						{props.recovering === true ? 'Approval in progress' : 'Verify code matches terminal'}
-					</span>
-				</div>
-
-				{props.organizationName !== undefined ? (
-					<div className="flex flex-col gap-0.5">
-						<h2 className="text-base font-semibold tracking-tight text-foreground">
-							{props.recovering === true
-								? 'Approval in progress'
-								: 'Check the code on your machine'}
-						</h2>
-						<p className="text-xs text-muted-foreground">
-							{props.machineLabel} · {props.organizationName}
+				}
+			>
+				{isTerminal ? (
+					<div className="flex flex-col gap-1 pt-4 text-xs text-muted-foreground">
+						<p>
+							Machine login · <span className="font-mono">{props.userCode}</span>
 						</p>
+						{isApproved && selectedWorkspaces.length > 0 ? (
+							<p>
+								Workspace access ·{' '}
+								{selectedWorkspaces.map((workspace) => workspace.name).join(', ')}
+							</p>
+						) : null}
 					</div>
-				) : null}
-
-				<div className="rounded-lg border border-border bg-input py-4 text-center font-mono text-2xl font-bold tracking-widest text-foreground tabular-nums">
-					{props.userCode}
-				</div>
-
-				{props.recovering === true ? (
-					<p className="text-sm text-muted-foreground">
-						Retry approval with the original workspace selection.
-					</p>
-				) : props.workspacesLoading === true ? (
-					<div aria-busy="true" className="flex flex-col gap-2">
-						<p className="text-xs font-medium text-muted-foreground">
-							Workspaces this machine can use
-						</p>
-						<span className="sr-only">Loading workspaces…</span>
-						{[0, 1].map((row) => (
-							<div
-								key={row}
-								aria-hidden="true"
-								className="flex items-center gap-2.5 rounded-md border border-border-subtle bg-input px-3.5 py-2.5"
-							>
-								<Skeleton size="icon" />
-								<Skeleton size="md" />
-							</div>
-						))}
-					</div>
-				) : props.workspacesUnavailable === true ? (
-					<Alert variant="destructive">
-						<AlertDescription>
-							Couldn't load workspaces. Reload this page to try again.
-						</AlertDescription>
-					</Alert>
-				) : props.workspaces.length === 0 ? (
-					<div className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-input px-3.5 py-3 text-sm text-muted-foreground">
-						<p>This organization has no active workspaces.</p>
-						<a
-							href="/organization-admin"
-							className="text-xs font-medium text-primary-text hover:underline"
-						>
-							Create a workspace in Workspaces →
-						</a>
-					</div>
-				) : isMultiSelect ? (
-					<fieldset disabled={actionsDisabled} className="flex flex-col gap-2">
-						<legend className="mb-2 text-xs font-medium text-muted-foreground">
-							Workspaces this machine can use
-						</legend>
-						{props.workspaces.map((ws) => {
-							const checked = props.selectedWorkspaceIds?.includes(ws.id) ?? false;
-							const inputId = `workspace-${ws.id}`;
-							return (
-								<div
-									key={ws.id}
-									className="flex items-start gap-3 rounded-md border border-border-subtle bg-input px-3.5 py-2.5 transition-colors hover:border-border"
-								>
-									<Checkbox
-										id={inputId}
-										disabled={actionsDisabled}
-										checked={checked}
-										onCheckedChange={(nextChecked): void => {
-											props.onToggleWorkspace?.(ws.id, nextChecked === true);
-										}}
-									/>
-									<div className="flex min-w-0 flex-col gap-0.5">
-										<label
-											htmlFor={inputId}
-											className="cursor-pointer text-sm font-medium text-foreground"
-										>
-											{ws.name}
-										</label>
-										{ws.description.trim().length > 0 ? (
-											<p
-												data-slot="field-description"
-												className="text-xs break-words text-faint-foreground"
-											>
-												{ws.description}
-											</p>
-										) : null}
-									</div>
-								</div>
-							);
-						})}
-					</fieldset>
 				) : (
-					<div className="flex flex-col gap-2">
-						<span className="text-xs font-medium text-muted-foreground">Workspace</span>
-						{props.workspaces.map((ws) => (
-							<label
-								key={ws.id}
-								className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-border-subtle bg-input px-3.5 py-2.5 hover:border-border"
-							>
-								<div className="min-w-0">
-									<div className="text-sm font-medium text-foreground">{ws.name}</div>
-									<div className="text-xs break-words text-faint-foreground">{ws.description}</div>
-								</div>
-								<input
-									type="radio"
-									name="device-workspace"
-									checked={props.selectedWorkspaceId === ws.id}
-									disabled={actionsDisabled}
-									onChange={(): void => {
-										props.onSelectWorkspace?.(ws.id);
-									}}
-								/>
-							</label>
-						))}
+					<div className="flex flex-col gap-4 pt-4">
+						{props.organizationName !== undefined ? (
+							<div className="flex flex-col gap-0.5">
+								<h2 className="text-base font-semibold tracking-tight text-foreground">
+									{props.recovering === true
+										? 'Approval in progress'
+										: 'Check the code on your machine'}
+								</h2>
+								<p className="text-xs text-muted-foreground">
+									{props.machineLabel} · {props.organizationName}
+								</p>
+							</div>
+						) : null}
+
+						<div className="rounded-lg border border-border bg-input py-4 text-center font-mono text-2xl font-bold tracking-widest text-foreground tabular-nums">
+							{props.userCode}
+						</div>
+
+						{props.recovering === true ? (
+							<p className="text-sm text-muted-foreground">
+								Retry approval with the original workspace selection.
+							</p>
+						) : props.workspacesLoading === true ? (
+							<div aria-busy="true" className="flex flex-col gap-2">
+								<p className="text-xs font-medium text-muted-foreground">
+									Workspaces this machine can use
+								</p>
+								<span className="sr-only">Loading workspaces…</span>
+								{[0, 1].map((row) => (
+									<div
+										key={row}
+										aria-hidden="true"
+										className="flex items-center gap-2.5 rounded-md border border-border-subtle bg-input px-3.5 py-2.5"
+									>
+										<Skeleton size="icon" />
+										<Skeleton size="md" />
+									</div>
+								))}
+							</div>
+						) : props.workspacesUnavailable === true ? (
+							<Alert variant="destructive">
+								<AlertDescription>
+									Couldn't load workspaces. Reload this page to try again.
+								</AlertDescription>
+							</Alert>
+						) : props.workspaces.length === 0 ? (
+							<div className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-input px-3.5 py-3 text-sm text-muted-foreground">
+								<p>This organization has no active workspaces.</p>
+								<a
+									href="/organization-admin"
+									className="text-xs font-medium text-primary-text hover:underline"
+								>
+									Create a workspace in Workspaces →
+								</a>
+							</div>
+						) : isMultiSelect ? (
+							<fieldset disabled={actionsDisabled} className="flex flex-col gap-2">
+								<legend className="mb-2 text-xs font-medium text-muted-foreground">
+									Workspaces this machine can use
+								</legend>
+								{props.workspaces.map((ws) => {
+									const checked = props.selectedWorkspaceIds?.includes(ws.id) ?? false;
+									const inputId = `workspace-${ws.id}`;
+									return (
+										<div
+											key={ws.id}
+											className="flex items-start gap-3 rounded-md border border-border-subtle bg-input px-3.5 py-2.5 transition-colors hover:border-border"
+										>
+											<Checkbox
+												id={inputId}
+												disabled={actionsDisabled}
+												checked={checked}
+												onCheckedChange={(nextChecked): void => {
+													props.onToggleWorkspace?.(ws.id, nextChecked === true);
+												}}
+											/>
+											<div className="flex min-w-0 flex-col gap-0.5">
+												<label
+													htmlFor={inputId}
+													className="cursor-pointer text-sm font-medium text-foreground"
+												>
+													{ws.name}
+												</label>
+												{ws.description.trim().length > 0 ? (
+													<p
+														data-slot="field-description"
+														className="text-xs break-words text-faint-foreground"
+													>
+														{ws.description}
+													</p>
+												) : null}
+											</div>
+										</div>
+									);
+								})}
+							</fieldset>
+						) : (
+							<div className="flex flex-col gap-2">
+								<span className="text-xs font-medium text-muted-foreground">Workspace</span>
+								{props.workspaces.map((ws) => (
+									<label
+										key={ws.id}
+										className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-border-subtle bg-input px-3.5 py-2.5 hover:border-border"
+									>
+										<div className="min-w-0">
+											<div className="text-sm font-medium text-foreground">{ws.name}</div>
+											<div className="text-xs break-words text-faint-foreground">
+												{ws.description}
+											</div>
+										</div>
+										<input
+											type="radio"
+											name="device-workspace"
+											checked={props.selectedWorkspaceId === ws.id}
+											disabled={actionsDisabled}
+											onChange={(): void => {
+												props.onSelectWorkspace?.(ws.id);
+											}}
+										/>
+									</label>
+								))}
+							</div>
+						)}
+
+						<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+							<span className="text-xs text-faint-foreground">
+								{props.factorNote ?? 'Confirm with passkey or authenticator app if prompted.'}
+							</span>
+							<div className="ml-auto flex items-center justify-end gap-2">
+								{props.showDeny !== false ? (
+									<Button
+										id="device-deny"
+										type="button"
+										size="sm"
+										variant="destructive"
+										disabled={actionsDisabled}
+										onClick={props.onDeny}
+									>
+										<XIcon className="size-4" aria-hidden="true" />
+										<span>Deny</span>
+									</Button>
+								) : null}
+								<Button
+									id="device-approve"
+									type="button"
+									size="sm"
+									disabled={approveDisabled}
+									onClick={props.onApprove}
+								>
+									<CheckIcon className="size-4" aria-hidden="true" />
+									<span>{props.approveLabel ?? 'Approve login'}</span>
+								</Button>
+							</div>
+						</div>
 					</div>
 				)}
-
-				<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-					<span className="text-xs text-faint-foreground">
-						{props.factorNote ?? 'Confirm with passkey or authenticator app if prompted.'}
-					</span>
-					<div className="ml-auto flex items-center justify-end gap-2">
-						{props.showDeny !== false ? (
-							<Button
-								id="device-deny"
-								type="button"
-								size="sm"
-								variant="destructive"
-								disabled={actionsDisabled}
-								onClick={props.onDeny}
-							>
-								<XIcon className="size-4" aria-hidden="true" />
-								<span>Deny</span>
-							</Button>
-						) : null}
-						<Button
-							id="device-approve"
-							type="button"
-							size="sm"
-							disabled={approveDisabled}
-							onClick={props.onApprove}
-						>
-							<CheckIcon className="size-4" aria-hidden="true" />
-							<span>{props.approveLabel ?? 'Approve login'}</span>
-						</Button>
-					</div>
-				</div>
-			</div>
+			</ApprovalCardDetails>
 		</Card>
 	);
 }
