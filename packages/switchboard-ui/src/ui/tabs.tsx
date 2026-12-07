@@ -26,12 +26,17 @@ export function TabsList({ className, ...props }: TabsPrimitive.List.Props): Rea
 	);
 }
 
-export function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props): ReactElement {
+export function TabsTrigger({
+	className,
+	size = 'default',
+	...props
+}: TabsPrimitive.Tab.Props & { readonly size?: 'default' | 'sm' }): ReactElement {
 	return (
 		<TabsPrimitive.Tab
 			data-slot="tabs-trigger"
 			className={cn(
-				'inline-flex h-8 items-center justify-center rounded-sm px-3 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-control-active aria-selected:text-foreground data-active:bg-control-active data-active:text-foreground',
+				'inline-flex items-center justify-center rounded-sm text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-control-active aria-selected:text-foreground data-active:bg-control-active data-active:text-foreground',
+				size === 'sm' ? 'h-7 px-2' : 'h-8 px-3',
 				className,
 			)}
 			{...props}

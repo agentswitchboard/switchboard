@@ -1,10 +1,10 @@
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
-import { CheckCircle2Icon, LayersIcon, RotateCcwIcon } from 'lucide-react';
+import { CheckCircle2Icon, RotateCcwIcon } from 'lucide-react';
 import { useMemo, useState, type ReactElement } from 'react';
 
 import { ProviderApprovalCard } from './approval-cards';
+import { ApprovalInboxFilters, type M2ApprovalsStatusFilter } from './approval-inbox-filters';
 import {
 	isTerminalApprovalStatus,
 	m2DecideCallRequestSchema,
@@ -13,8 +13,9 @@ import {
 	type OptionEffect,
 } from './approval-schema';
 import { ProviderQuestionCard, type ProviderQuestionAnswers } from './provider-question-card';
+import { useDecidedApprovalGrace } from './use-decided-approval-grace';
 
-export type M2ApprovalsStatusFilter = 'all' | 'waiting' | 'terminal';
+export type { M2ApprovalsStatusFilter } from './approval-inbox-filters';
 
 export interface M2ApprovalsInboxViewProps {
 	readonly organizationId: string;
@@ -24,9 +25,11 @@ export interface M2ApprovalsInboxViewProps {
 	readonly nextOperationId: () => string;
 	readonly onDecide: (request: M2DecideCallRequest) => void;
 	readonly filterStatus?: M2ApprovalsStatusFilter;
+	readonly defaultFilterStatus?: M2ApprovalsStatusFilter;
 	readonly onFilterStatusChange?: (status: M2ApprovalsStatusFilter) => void;
 	readonly filterWorkspace?: string;
 	readonly onFilterWorkspaceChange?: (workspace: string) => void;
+	readonly decidedGraceMs?: number;
 	readonly emptyTitle?: string;
 	readonly emptyDescription?: string;
 	/**
@@ -57,7 +60,9 @@ function normalizeQuestionAnswers(
 }
 
 export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactElement {
-	const [internalStatus, setInternalStatus] = useState<M2ApprovalsStatusFilter>('all');
+	const [internalStatus, setInternalStatus] = useState<M2ApprovalsStatusFilter>(
+		props.defaultFilterStatus ?? 'waiting',
+	);
 	const [internalWorkspace, setInternalWorkspace] = useState<string>(ALL_WORKSPACES_VALUE);
 
 	const activeStatus = props.filterStatus ?? internalStatus;
@@ -79,39 +84,28 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 		}
 	};
 
-	const waitingCount = useMemo(
-		() => props.requests.filter((record) => !isTerminalApprovalStatus(record.status)).length,
-		[props.requests],
-	);
-	const terminalCount = props.requests.length - waitingCount;
+	const grace = useDecidedApprovalGrace({
+		requests: props.requests,
+		viewingWaiting: activeStatus === 'waiting',
+		...(props.decidedGraceMs === undefined ? {} : { decidedGraceMs: props.decidedGraceMs }),
+	});
+	const waitingCount = props.requests.filter(grace.isWaiting).length;
 
 	const workspaces = useMemo(() => {
-		const seen = new Set<string>();
-		const ordered: string[] = [];
-		for (const record of props.requests) {
-			// A request without provenance names no workspace and adds no filter.
-			if (record.workspace !== undefined && !seen.has(record.workspace)) {
-				seen.add(record.workspace);
-				ordered.push(record.workspace);
-			}
-		}
-		return ordered;
+		const labels = new Set(
+			props.requests.flatMap((record) =>
+				record.workspace === undefined ? [] : [record.workspace],
+			),
+		);
+		return [...labels].map((label) => ({ value: label, label }));
 	}, [props.requests]);
 
-	const filteredRequests = useMemo(() => {
-		return props.requests.filter((record) => {
-			if (activeStatus === 'waiting' && isTerminalApprovalStatus(record.status)) {
-				return false;
-			}
-			if (activeStatus === 'terminal' && !isTerminalApprovalStatus(record.status)) {
-				return false;
-			}
-			if (activeWorkspace !== ALL_WORKSPACES_VALUE && record.workspace !== activeWorkspace) {
-				return false;
-			}
-			return true;
-		});
-	}, [props.requests, activeStatus, activeWorkspace]);
+	const filteredRequests = props.requests.filter((record) => {
+		const isWaiting = grace.isWaiting(record);
+		if (activeStatus === 'waiting' && !isWaiting) return false;
+		if (activeStatus === 'terminal' && isWaiting) return false;
+		return activeWorkspace === ALL_WORKSPACES_VALUE || record.workspace === activeWorkspace;
+	});
 
 	const findWaitingRecord = (requestId: string): ApprovalRequestRecord | undefined => {
 		const record = props.requests.find((item) => item.requestId === requestId);
@@ -181,183 +175,108 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 			data-sb-organization-id={props.organizationId}
 			className="flex min-w-0 flex-col gap-4"
 		>
-			<div className="flex flex-wrap items-start justify-between gap-2">
-				<div className="flex min-w-0 flex-col gap-0.5">
-					<div className="flex flex-wrap items-center gap-2">
-						<h1 className="text-xl font-semibold tracking-tight text-foreground">Approvals</h1>
-						{waitingCount > 0 ? (
-							<Badge variant="warning" dot>
-								{waitingCount} waiting
-							</Badge>
-						) : (
-							<Badge variant="positive" dot>
-								All clear
-							</Badge>
-						)}
-					</div>
-					<p className="text-xs text-muted-foreground">
-						One-tap agent and tool approvals in {props.organizationName}.
-					</p>
-				</div>
+			<div className="flex min-w-0 flex-col gap-0.5">
+				<h1 className="text-xl font-semibold tracking-tight text-foreground">Approvals</h1>
+				<p className="text-xs text-muted-foreground">
+					One-tap agent and tool approvals in {props.organizationName}.
+				</p>
 			</div>
-
-			{props.requests.length > 0 ? (
-				<div
-					className={
-						props.isPhone === true
-							? 'flex flex-col gap-2'
-							: 'flex flex-wrap items-center justify-between gap-2'
-					}
-				>
-					<div role="group" aria-label="Filter by status" className="flex flex-wrap gap-1.5">
-						<Button
-							type="button"
-							size="xs"
-							variant={activeStatus === 'all' ? 'secondary' : 'chip'}
-							aria-pressed={activeStatus === 'all'}
-							onClick={(): void => {
-								setStatus('all');
-							}}
-						>
-							All ({props.requests.length})
-						</Button>
-						<Button
-							type="button"
-							size="xs"
-							variant={activeStatus === 'waiting' ? 'secondary' : 'chip'}
-							aria-pressed={activeStatus === 'waiting'}
-							onClick={(): void => {
-								setStatus('waiting');
-							}}
-						>
-							Waiting ({waitingCount})
-						</Button>
-						<Button
-							type="button"
-							size="xs"
-							variant={activeStatus === 'terminal' ? 'secondary' : 'chip'}
-							aria-pressed={activeStatus === 'terminal'}
-							onClick={(): void => {
-								setStatus('terminal');
-							}}
-						>
-							Resolved ({terminalCount})
-						</Button>
-					</div>
-
-					{workspaces.length > 0 ? (
-						<div role="group" aria-label="Filter by workspace" className="flex flex-wrap gap-1.5">
-							<Button
-								type="button"
-								size="xs"
-								variant={activeWorkspace === ALL_WORKSPACES_VALUE ? 'secondary' : 'chip'}
-								aria-pressed={activeWorkspace === ALL_WORKSPACES_VALUE}
-								onClick={(): void => {
-									setWorkspace(ALL_WORKSPACES_VALUE);
-								}}
-							>
-								All workspaces
-							</Button>
-							{workspaces.map((workspace) => (
+			<ApprovalInboxFilters
+				status={activeStatus}
+				counts={{
+					waiting: waitingCount,
+					terminal: props.requests.length - waitingCount,
+					all: props.requests.length,
+				}}
+				workspace={activeWorkspace}
+				workspaces={workspaces}
+				onStatusChange={setStatus}
+				onWorkspaceChange={setWorkspace}
+			>
+				{props.requests.length === 0 ? (
+					<Card padding="md">
+						<div className="flex items-start gap-3">
+							<span className="grid size-9 shrink-0 place-items-center rounded-lg border border-positive-border bg-positive-tint text-positive">
+								<CheckCircle2Icon className="size-4" aria-hidden="true" />
+							</span>
+							<div className="flex flex-col gap-1">
+								<h2 className="text-sm font-semibold text-foreground">
+									{props.emptyTitle ?? 'No pending approvals'}
+								</h2>
+								<p className="text-xs text-muted-foreground">
+									{props.emptyDescription ??
+										`Agent tool requests and questions in ${props.organizationName} will appear here.`}
+								</p>
+							</div>
+						</div>
+					</Card>
+				) : filteredRequests.length === 0 ? (
+					<Card padding="md">
+						<div className="flex flex-col items-start gap-2.5">
+							<div className="flex flex-col gap-0.5">
+								<h2 className="text-sm font-semibold text-foreground">No matching approvals</h2>
+								<p className="text-xs text-muted-foreground">
+									No approval items match the current status and workspace filters.
+								</p>
+							</div>
+							{hasActiveFilters ? (
 								<Button
-									key={workspace}
 									type="button"
 									size="xs"
-									variant={activeWorkspace === workspace ? 'secondary' : 'chip'}
-									aria-pressed={activeWorkspace === workspace}
+									variant="secondary"
 									onClick={(): void => {
-										setWorkspace(workspace);
+										setStatus('all');
+										setWorkspace(ALL_WORKSPACES_VALUE);
 									}}
 								>
-									<LayersIcon className="size-3" aria-hidden="true" />
-									<span className="font-mono">{workspace}</span>
+									<RotateCcwIcon className="size-3.5" aria-hidden="true" />
+									<span>Clear filters</span>
 								</Button>
-							))}
+							) : null}
 						</div>
-					) : null}
-				</div>
-			) : null}
-
-			{props.requests.length === 0 ? (
-				<Card padding="md">
-					<div className="flex items-start gap-3">
-						<span className="grid size-9 shrink-0 place-items-center rounded-lg border border-positive-border bg-positive-tint text-positive">
-							<CheckCircle2Icon className="size-4" aria-hidden="true" />
-						</span>
-						<div className="flex flex-col gap-1">
-							<h2 className="text-sm font-semibold text-foreground">
-								{props.emptyTitle ?? 'No pending approvals'}
-							</h2>
-							<p className="text-xs text-muted-foreground">
-								{props.emptyDescription ??
-									`Agent tool requests and questions in ${props.organizationName} will appear here.`}
-							</p>
-						</div>
+					</Card>
+				) : (
+					<div className="flex min-w-0 flex-col gap-3.5">
+						{filteredRequests.map((record) => {
+							const detailsInteraction = grace.detailsFor(record);
+							switch (record.kind) {
+								case 'providerApproval':
+									return (
+										<ProviderApprovalCard
+											key={record.requestId}
+											request={record}
+											{...detailsInteraction}
+											busy={isBusy(record.requestId)}
+											onSelectOption={handleProviderApproval}
+										/>
+									);
+								case 'providerQuestion':
+									return (
+										<ProviderQuestionCard
+											key={record.requestId}
+											request={record}
+											{...detailsInteraction}
+											busy={isBusy(record.requestId)}
+											onSubmit={handleQuestionSubmit}
+											onDecline={(requestId): void => {
+												handleQuestionTerminate(requestId, 'decline');
+											}}
+											{...(allowAbort
+												? {
+														onAbort: (requestId: string): void => {
+															handleQuestionTerminate(requestId, 'abort');
+														},
+													}
+												: {})}
+										/>
+									);
+								default:
+									return assertNever(record);
+							}
+						})}
 					</div>
-				</Card>
-			) : filteredRequests.length === 0 ? (
-				<Card padding="md">
-					<div className="flex flex-col items-start gap-2.5">
-						<div className="flex flex-col gap-0.5">
-							<h2 className="text-sm font-semibold text-foreground">No matching approvals</h2>
-							<p className="text-xs text-muted-foreground">
-								No approval items match the current status and workspace filters.
-							</p>
-						</div>
-						{hasActiveFilters ? (
-							<Button
-								type="button"
-								size="xs"
-								variant="secondary"
-								onClick={(): void => {
-									setStatus('all');
-									setWorkspace(ALL_WORKSPACES_VALUE);
-								}}
-							>
-								<RotateCcwIcon className="size-3.5" aria-hidden="true" />
-								<span>Clear filters</span>
-							</Button>
-						) : null}
-					</div>
-				</Card>
-			) : (
-				<div className="flex min-w-0 flex-col gap-3.5">
-					{filteredRequests.map((record) => {
-						switch (record.kind) {
-							case 'providerApproval':
-								return (
-									<ProviderApprovalCard
-										key={record.requestId}
-										request={record}
-										busy={isBusy(record.requestId)}
-										onSelectOption={handleProviderApproval}
-									/>
-								);
-							case 'providerQuestion':
-								return (
-									<ProviderQuestionCard
-										key={record.requestId}
-										request={record}
-										busy={isBusy(record.requestId)}
-										onSubmit={handleQuestionSubmit}
-										onDecline={(requestId): void => {
-											handleQuestionTerminate(requestId, 'decline');
-										}}
-										{...(allowAbort
-											? {
-													onAbort: (requestId: string): void => {
-														handleQuestionTerminate(requestId, 'abort');
-													},
-												}
-											: {})}
-									/>
-								);
-							default:
-								return assertNever(record);
-						}
-					})}
-				</div>
-			)}
+				)}
+			</ApprovalInboxFilters>
 		</div>
 	);
 }

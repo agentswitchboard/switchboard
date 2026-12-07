@@ -257,11 +257,11 @@ describe.runIf(jointSelected)('organization admin page against real central', ()
 				throw new Error('Central recorded no research workspace');
 			const { workspaceId } = researchWorkspace;
 
-			// Act 1: the reloaded page's membership column (central enrolls the creator, 0028).
-			const membershipCells = await page.membershipCellTexts();
+			// Act 1: the reloaded page's role column (central enrolls the creator, 0028).
+			const workspaceRoles = await page.workspaceRoleTexts();
 
 			// Assert 1: the creator is joined as the workspace's manager.
-			expect(membershipCells).toEqual([expect.stringMatching(/^Joined · Manager/u)]);
+			expect(workspaceRoles).toEqual(['Manager']);
 
 			// Act 2: open the workspace's Members sheet.
 			const callsBefore = page.calls.length;

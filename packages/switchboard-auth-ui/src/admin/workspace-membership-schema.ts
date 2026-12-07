@@ -37,7 +37,7 @@ export function formatWorkspaceRoleLabel(role: WorkspaceRole): string {
 	}
 }
 
-/** Compact role label for the `Joined · <role>` membership badge. */
+/** Compact label for the workspace role badge. */
 export function formatWorkspaceRoleShortLabel(role: WorkspaceRole): string {
 	switch (role) {
 		case 'workspace_manager':

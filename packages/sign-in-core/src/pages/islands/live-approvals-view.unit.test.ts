@@ -43,16 +43,22 @@ it("renders central's approvals above the machine logins and counts the waiting 
 	// Act
 	await renderLiveApprovals({ ports: central.ports, waitingCounts });
 	await vi.waitFor(() => {
-		expect(document.querySelectorAll('[data-sb-approval-card]')).toHaveLength(3);
+		expect(document.querySelectorAll('[data-sb-approval-card]')).toHaveLength(2);
 	});
 
 	// Assert
 	expect(document.querySelector('[data-sb-view="m2-approvals-inbox"]')?.textContent).toContain(
-		'2 waiting',
+		'Waiting (2)',
 	);
-	expect(card(endedAllowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('timedOut');
-	expect(cardButton(endedAllowDeclineId, 'Allow')?.disabled).toBe(true);
+	expect(card(endedAllowDeclineId)).toBeNull();
 	expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
+	await click(pageButton('Decided (1)'));
+	expect(card(endedAllowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('timedOut');
+	expect(card(endedAllowDeclineId)?.querySelector('time')?.dateTime).toBe(
+		timedOutAllowDecline.window.deadline,
+	);
+	expect(cardButton(endedAllowDeclineId, 'Allow')).toBeUndefined();
+	expect(card(allowDeclineId)).toBeNull();
 	const machineLogins = document.querySelector('section[aria-label="Machine logins"]');
 	expect(machineLogins?.querySelector('[data-sb-view="approvals-home"]')).not.toBeNull();
 	expect(machineLogins?.textContent).toContain('build-mac');
@@ -98,6 +104,7 @@ it('says more waiting requests remain when the waiting listing stops with centra
 	expect(document.querySelector('[data-sb-live-approvals-more-waiting]')?.textContent?.trim()).toBe(
 		moreWaitingWords,
 	);
+	await click(pageButton('Decided (1)'));
 	expect(card(endedAllowDeclineId)).not.toBeNull();
 	expect(statusWords()).toBe('');
 	expect(waitingCounts.at(-1)).toBe(1);

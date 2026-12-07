@@ -395,7 +395,7 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 					loadCalls,
 				);
 				const inbox = proof.page.locator('[data-sb-view="m2-approvals-inbox"]');
-				expect(await inbox.textContent()).toContain('3 waiting');
+				await inbox.getByRole('tab', { name: 'Waiting (3)', selected: true }).waitFor();
 				const allowDeclineCard = proof.page.locator(`[data-sb-approval-card="${allowDeclineId}"]`);
 				const questionCard = proof.page.locator(`[data-sb-approval-card="${questionId}"]`);
 				// Central's person decisions have no abort, so the live inbox offers none.
@@ -419,7 +419,9 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 				await proof.page
 					.locator(`[data-sb-approval-card="${questionId}"][data-sb-approval-status="decided"]`)
 					.waitFor();
-				await inbox.getByText('All clear', { exact: true }).waitFor();
+				await inbox.getByRole('tab', { name: 'All (3)' }).click();
+				expect(await inbox.locator('[data-sb-approval-status="waiting"]').count()).toBe(0);
+				expect(await inbox.locator('[data-sb-approval-status="decided"]').count()).toBe(3);
 
 				// Assert 2: exactly one decision per card, in central's own wire shape, each its own
 				// operation, each followed by a read of that request; no second factor was asked.

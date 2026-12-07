@@ -2,9 +2,19 @@ import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/b
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
-import { CheckIcon, HelpCircleIcon, OctagonXIcon, SendIcon, XIcon } from 'lucide-react';
+import {
+	CheckCircle2Icon,
+	CheckIcon,
+	ClockIcon,
+	HelpCircleIcon,
+	OctagonXIcon,
+	SendIcon,
+	XCircleIcon,
+	XIcon,
+} from 'lucide-react';
 import { useId, useState, type ReactElement } from 'react';
 
+import { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
 import { ApprovalOriginBadges } from './approval-request-badges';
 import {
 	isTerminalApprovalStatus,
@@ -26,7 +36,7 @@ type MultiChoiceField = Extract<QuestionField, { readonly kind: 'multiChoice' }>
  */
 export type ProviderQuestionAnswers = Readonly<Record<number, string>>;
 
-export interface ProviderQuestionCardProps {
+export interface ProviderQuestionCardProps extends ApprovalDetailsInteraction {
 	readonly request: ProviderQuestionRecord;
 	readonly onSubmit: (requestId: string, values: ProviderQuestionAnswers) => void;
 	readonly onDecline: (requestId: string) => void;
@@ -254,7 +264,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 		(field, index) =>
 			answerStates[index] === 'invalid' || (field.required && answerStates[index] !== 'valid'),
 	);
-	const statusVariant = formatQuestionStatusVariant(request.status);
+	const statusText = formatQuestionStatusLabel(request);
 
 	const setAnswer = (fieldId: number, value: string): void => {
 		if (isLocked) return;
@@ -369,6 +379,23 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 		}
 	}
 
+	const statusVariant =
+		statusText === 'Declined' || statusText === 'Aborted'
+			? 'destructive'
+			: formatQuestionStatusVariant(request.status);
+	const StatusIcon = !isTerminal
+		? HelpCircleIcon
+		: statusVariant === 'positive'
+			? CheckCircle2Icon
+			: statusVariant === 'destructive'
+				? XCircleIcon
+				: ClockIcon;
+	const statusBadge = (
+		<Badge variant={statusVariant}>
+			<StatusIcon className="size-3.5" aria-hidden="true" />
+			<span>{statusText}</span>
+		</Badge>
+	);
 	return (
 		<Card
 			emphasis="strong"
@@ -377,82 +404,118 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 			data-sb-approval-kind="providerQuestion"
 			data-sb-approval-status={request.status}
 		>
-			<div className="flex flex-col gap-4">
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<div className="flex flex-wrap items-center gap-1.5">
-						<Badge variant={statusVariant}>
-							<HelpCircleIcon className="size-3.5" aria-hidden="true" />
-							<span>{formatQuestionStatusLabel(request)}</span>
-						</Badge>
+			<ApprovalCardDetails
+				key={request.requestId}
+				requestId={request.requestId}
+				detailsExpanded={props.detailsExpanded}
+				onDetailsExpandedChange={props.onDetailsExpandedChange}
+				decided={
+					isTerminal
+						? {
+								status: statusBadge,
+								workspace:
+									request.workspace === undefined ? null : (
+										<Badge variant="neutral" mono>
+											<span className="max-w-16 truncate @sm:max-w-36" title={request.workspace}>
+												{request.workspace}
+											</span>
+										</Badge>
+									),
+								decidedAt: request.decidedAt,
+								summary: request.offer.prompt,
+							}
+						: undefined
+				}
+				waitingHeader={
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<div className="flex flex-wrap items-center gap-1.5">
+							{statusBadge}
+							<ApprovalOriginBadges
+								workspace={request.workspace}
+								originKind={request.originKind}
+								machineId={request.machineId}
+							/>
+						</div>
+						<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
+					</div>
+				}
+			>
+				<div className="flex flex-col gap-3.5 pt-3.5">
+					{isTerminal ? (
 						<ApprovalOriginBadges
-							workspace={request.workspace}
+							workspace={undefined}
 							originKind={request.originKind}
 							machineId={request.machineId}
 						/>
-					</div>
-					<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
-				</div>
+					) : null}
+					<p className="text-base font-semibold tracking-tight text-foreground">
+						{request.offer.prompt}
+					</p>
 
-				<p className="text-base font-semibold tracking-tight text-foreground">
-					{request.offer.prompt}
-				</p>
-
-				{request.offer.fields.length > 1 ? (
-					<div
-						data-sb-question-well="multi-field"
-						className="flex flex-col gap-3.5 rounded-lg border border-border-subtle bg-input/60 p-3.5"
-					>
-						{request.offer.fields.map(renderField)}
-					</div>
-				) : (
-					<div className="flex flex-col gap-3">{request.offer.fields.map(renderField)}</div>
-				)}
-
-				<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
-					<div className="flex flex-wrap items-center gap-2">
-						{props.onAbort !== undefined ? (
-							<Button
-								type="button"
-								size="sm"
-								variant="ghost-destructive"
-								disabled={isLocked}
-								onClick={(): void => {
-									if (isLocked) return;
-									props.onAbort?.(request.requestId);
-								}}
-							>
-								<OctagonXIcon className="size-3.5" aria-hidden="true" />
-								<span>Abort</span>
-							</Button>
-						) : null}
-						<Button
-							type="button"
-							size="sm"
-							variant="secondary"
-							disabled={isLocked}
-							onClick={(): void => {
-								if (isLocked) return;
-								props.onDecline(request.requestId);
-							}}
+					{request.offer.fields.length > 1 ? (
+						<div
+							data-sb-question-well="multi-field"
+							className="flex flex-col gap-3.5 rounded-lg border border-border-subtle bg-input/60 p-3.5"
 						>
-							<XIcon className="size-3.5" aria-hidden="true" />
-							<span>Decline</span>
-						</Button>
-						<Button
-							type="button"
-							size="sm"
-							disabled={isLocked || cannotSubmit}
-							onClick={(): void => {
-								if (isLocked || cannotSubmit) return;
-								props.onSubmit(request.requestId, answers);
-							}}
-						>
-							<SendIcon className="size-3.5" aria-hidden="true" />
-							<span>Submit answer</span>
-						</Button>
-					</div>
+							{request.offer.fields.map(renderField)}
+						</div>
+					) : (
+						<div className="flex flex-col gap-3">{request.offer.fields.map(renderField)}</div>
+					)}
+
+					{isTerminal ? (
+						<p className="text-xs wrap-anywhere text-muted-foreground">
+							Decision receipt · {statusText} ·{' '}
+							<span className="font-mono">{request.requestId}</span>
+						</p>
+					) : (
+						<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
+							<div className="flex flex-wrap items-center gap-2">
+								{props.onAbort !== undefined ? (
+									<Button
+										type="button"
+										size="sm"
+										variant="ghost-destructive"
+										disabled={isLocked}
+										onClick={(): void => {
+											if (isLocked) return;
+											props.onAbort?.(request.requestId);
+										}}
+									>
+										<OctagonXIcon className="size-3.5" aria-hidden="true" />
+										<span>Abort</span>
+									</Button>
+								) : null}
+								<Button
+									type="button"
+									size="sm"
+									variant="secondary"
+									disabled={isLocked}
+									onClick={(): void => {
+										if (isLocked) return;
+										props.onDecline(request.requestId);
+									}}
+								>
+									<XIcon className="size-3.5" aria-hidden="true" />
+									<span>Decline</span>
+								</Button>
+								<Button
+									type="button"
+									size="sm"
+									disabled={isLocked || cannotSubmit}
+									onClick={(): void => {
+										if (isLocked || cannotSubmit) return;
+										props.onSubmit(request.requestId, answers);
+									}}
+								>
+									<SendIcon className="size-3.5" aria-hidden="true" />
+									<span>Submit answer</span>
+								</Button>
+							</div>
+						</div>
+					)}
 				</div>
-			</div>
+			</ApprovalCardDetails>
 		</Card>
 	);
 }

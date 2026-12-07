@@ -181,6 +181,7 @@ const approvalRequestBaseSchema = z.object({
 	requestId: z.string().min(1),
 	expiresLabel: z.string().min(1),
 	status: approvalRequestStatusSchema,
+	decidedAt: z.iso.datetime({ offset: true }).optional(),
 });
 
 /** Typed M2 decision payload dispatched on one-tap clicks (R12 / V12, zero 2FA step-up). */

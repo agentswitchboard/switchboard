@@ -114,7 +114,7 @@ describe('Records without provenance (Central Release 1 views)', () => {
 		// Assert
 		expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(3);
 		expect(container.querySelector('[data-sb-origin]')).toBeNull();
-		expect(screen.queryByRole('group', { name: 'Filter by workspace' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Filter by workspace' })).toBeNull();
 		expect(container.textContent).not.toMatch(/\bundefined\b/u);
 	});
 });
@@ -183,6 +183,7 @@ describe('Decided requests whose answer the reader may not see', () => {
 				organizationId: 'org-live',
 				organizationName: 'Live',
 				requests: [record],
+				filterStatus: 'terminal',
 				nextOperationId: () => 'op-decided',
 				onDecide: () => undefined,
 			}),

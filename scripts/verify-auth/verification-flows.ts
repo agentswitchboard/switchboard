@@ -2,13 +2,14 @@ import { authJourneyFiles } from '../../packages/sign-in-test-support/src/test-f
 import { signInVerificationBaseline } from '../../verification/target-baseline';
 import type { TestSelection } from './verification-decisions';
 
-export const flowIds = [
+export const defaultFlowIds = [
 	'passkey-sign-in',
 	'organizations',
 	'cli-sign-in',
 	'agents',
 	'machine-login',
 ] as const;
+export const flowIds = [...defaultFlowIds, 'people'] as const;
 export type FlowId = (typeof flowIds)[number];
 const source = 'packages/sign-in-test-support/src/';
 const hostFile = (name: string): string => `${source}${name}.host.e2e.test.ts`;
@@ -21,6 +22,9 @@ const peopleTitle =
 	'people: real Chrome keeps the latest checked lookup and list page in a read-only accessible people page';
 const gestureTitle =
 	'people: real Chrome Enter submits the keyboard-focused native form without waiting for navigation';
+const peopleRecordFaultFile = hostFile('people-record-faults');
+const workerdOnlyPeopleLimit =
+	'people: the service page real Miniflare binding refuses within 601 requests without a write, and another address still passes';
 
 function selectBrowserRows(file: string, names: readonly string[]): TestSelection {
 	return {
@@ -89,6 +93,32 @@ export const flows: readonly Flow[] = [
 		],
 	},
 	{
+		id: 'people',
+		behavior:
+			'People sign-in and organization operations preserve checked reads and audit records, including when record writes fail.',
+		adoptedSource: 'B1-B and B1-C People host journey and permanent People record-fault cases',
+		minimumCommit: signInVerificationBaseline,
+		selections: (host) => [
+			selectBrowserRows(organizationBrowserFile, [
+				`${chooserTitle} on ${host}`,
+				`${peopleTitle} on ${host}`,
+				gestureTitle,
+			]),
+			{
+				files: authJourneyFiles('people').filter(
+					(file) => file !== organizationBrowserFile && file !== peopleRecordFaultFile,
+				),
+				pattern: 'people:',
+				allowedSkips: host === 'node' ? [workerdOnlyPeopleLimit] : [],
+			},
+			{
+				files: [peopleRecordFaultFile],
+				pattern: 'people:',
+				minimumPassed: 9,
+			},
+		],
+	},
+	{
 		id: 'cli-sign-in',
 		minimumCommit: signInVerificationBaseline,
 		behavior:
@@ -139,7 +169,7 @@ export const flows: readonly Flow[] = [
 	},
 	{
 		id: 'machine-login',
-		minimumCommit: '1162c9df0ef475eb97287ab4d5071b320734127a',
+		minimumCommit: '005e13034db88501c9129538c32a8802b0cab616',
 		behavior:
 			'Device login exercises browser step-up and denial. HTTP refresh cases and stateful Hegel sequences exercise rotation, replay, faults and revocation on workerd with D1 and Node with SQLite.',
 		adoptedSource:

@@ -264,10 +264,15 @@ export function SwitchboardPrototypeApp(): ReactElement {
 								setQuestionStatus(requestId, 'aborted', 'Question aborted');
 							}}
 							onDecideSessionJoin={(requestId, decision): void => {
+								const decidedAt = new Date().toISOString();
 								setState((prev) => {
 									const request = prev.sessionJoinApproval;
 									if (request.requestId !== requestId || request.status !== 'waiting') return prev;
-									return { ...prev, sessionJoinApproval: { ...request, status: decision } };
+									return {
+										...prev,
+										sessionJoinApproval: { ...request, status: decision },
+										sessionJoinDecidedAt: decidedAt,
+									};
 								});
 							}}
 							onToggleDeviceWorkspace={(workspaceId, checked): void => {

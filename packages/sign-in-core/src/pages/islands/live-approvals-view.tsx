@@ -382,6 +382,8 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 				{/* The focused approval's own read shows it even when the listing failed. */}
 				{views !== null ? (
 					<M2ApprovalsInboxView
+						key={focusedApprovalId}
+						defaultFilterStatus={focusedApprovalId === undefined ? 'waiting' : 'all'}
 						organizationId={organizationId}
 						organizationName={props.organizationName}
 						requests={records}

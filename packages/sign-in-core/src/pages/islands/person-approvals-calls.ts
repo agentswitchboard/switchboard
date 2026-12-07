@@ -475,6 +475,7 @@ export function mapWireRequestViewToApprovalRecord(
 				kind: 'providerApproval',
 				requestId: view.requestId,
 				expiresLabel,
+				...(view.state.kind === 'ended' ? { decidedAt: view.state.endedAt } : {}),
 				status,
 				...(chosenOptionId === undefined ? {} : { chosenOptionId }),
 				offer: {
@@ -503,6 +504,7 @@ export function mapWireRequestViewToApprovalRecord(
 				kind: 'providerQuestion',
 				requestId: view.requestId,
 				expiresLabel,
+				...(view.state.kind === 'ended' ? { decidedAt: view.state.endedAt } : {}),
 				status,
 				...(answerWithheld ? { answerWithheld: true } : {}),
 				offer: {

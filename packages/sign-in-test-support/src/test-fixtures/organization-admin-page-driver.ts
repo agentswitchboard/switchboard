@@ -40,8 +40,8 @@ export interface OrganizationAdminPageDriver {
 	readonly workspaceLines: () => Promise<readonly string[]>;
 	/** How many times the page reloaded itself (it does after a reported creation). */
 	readonly reloads: () => number;
-	/** Each workspace row's Membership cell text, once every row shows the caller's membership. */
-	readonly membershipCellTexts: () => Promise<readonly string[]>;
+	/** Each workspace row's role cell text, once every row shows the caller's membership. */
+	readonly workspaceRoleTexts: () => Promise<readonly string[]>;
 	/**
 	 * Opens the members sheet from the workspace row's `Members of <name>` action; resolves once the
 	 * sheet is visible and has finished loading its members and join requests.
@@ -118,9 +118,6 @@ const statusObserverScript = `(() => {
 	};
 	new MutationObserver(report).observe(document, { subtree: true, childList: true, characterData: true });
 })();`;
-
-/** The Membership column of a `WorkspacesPanel` row: Name, Description, ID, Status, Membership. */
-const membershipColumnIndex = 4;
 
 /** Resolves once the island has shown central's overview, or its words for why there is none. */
 async function overviewShown(page: Page): Promise<void> {
@@ -239,29 +236,20 @@ export async function startOrganizationAdminBrowser(props: {
 				workspaceLines: () =>
 					page.locator('#workspaces tr[data-workspace-row]').evaluateAll((rows) =>
 						rows.map((row) => {
-							const cells = row.querySelectorAll('td');
-							const name = cells[0]?.textContent?.trim() ?? '';
-							const id = cells[2]?.querySelector('code')?.textContent?.trim() ?? '';
-							const state = cells[3]?.textContent?.trim() ?? '';
+							const name = row.querySelector('[data-workspace-name]')?.textContent?.trim() ?? '';
+							const id = row.querySelector('code')?.textContent?.trim() ?? '';
+							const state = row.querySelector('[data-workspace-status]')?.textContent?.trim() ?? '';
 							return `${name} (${state})${id}`;
 						}),
 					),
-				async membershipCellTexts(): Promise<readonly string[]> {
-					// The column and its badges appear once the page's membership ports have started.
-					await page.waitForFunction(
-						(column) =>
-							Array.from(document.querySelectorAll('#workspaces tr[data-workspace-row]')).every(
-								(row) => (row.querySelectorAll('td')[column]?.textContent?.trim() ?? '') !== '',
-							),
-						membershipColumnIndex,
+				async workspaceRoleTexts(): Promise<readonly string[]> {
+					await page.waitForFunction(() =>
+						Array.from(document.querySelectorAll('#workspaces tr[data-workspace-row]')).every(
+							(row) =>
+								(row.querySelector('[data-workspace-role]')?.textContent?.trim() ?? '') !== '',
+						),
 					);
-					return page
-						.locator('#workspaces tr[data-workspace-row]')
-						.evaluateAll(
-							(rows, column) =>
-								rows.map((row) => row.querySelectorAll('td')[column]?.textContent?.trim() ?? ''),
-							membershipColumnIndex,
-						);
+					return page.locator('#workspaces [data-workspace-role]').allTextContents();
 				},
 				async openMembersSheet(workspaceName): Promise<void> {
 					await page

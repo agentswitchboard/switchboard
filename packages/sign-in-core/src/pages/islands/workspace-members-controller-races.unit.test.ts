@@ -155,7 +155,9 @@ describe('workspace members controller: late replies never overwrite newer state
 		expect(memberRow(membership.releaseRae)).not.toBeNull();
 		// A non-owner who left no longer sees the workspace at all (R8).
 		expect(workspaceRow(researchWorkspaceId)).toBeNull();
-		expect(workspaceRow(releaseWorkspaceId)?.textContent).toContain('Joined · Manager');
+		expect(
+			workspaceRow(releaseWorkspaceId)?.querySelector('[data-workspace-role]')?.textContent,
+		).toContain('Manager');
 	});
 
 	it("keeps a late refusal out of another workspace's sheet", async (): Promise<void> => {
@@ -226,7 +228,9 @@ describe('workspace members controller: notMember hides what was shown', () => {
 		).toBe(false);
 		expect(sheetButtonNamed('Leave workspace')).toBe(false);
 		expect(observed.controller?.joinRequests.requests).toEqual([]);
-		expect(workspaceRow(researchWorkspaceId)?.textContent).toContain('Not joined');
+		expect(
+			workspaceRow(researchWorkspaceId)?.querySelector('[data-workspace-role]')?.textContent,
+		).toContain('—');
 	});
 
 	it('drops an approval that settles after notMember instead of repopulating the roster', async (): Promise<void> => {
@@ -304,7 +308,9 @@ describe('workspace members controller: notMember hides what was shown', () => {
 		expect(document.querySelector('[data-workspace-member-row]')).toBeNull();
 		expect(roleSelect('Linus Operator')).toBeNull();
 		expect(refusalBanner()?.getAttribute('data-sb-membership-refusal')).toBe('NotMember');
-		expect(workspaceRow(researchWorkspaceId)?.textContent).toContain('Not joined');
+		expect(
+			workspaceRow(researchWorkspaceId)?.querySelector('[data-workspace-role]')?.textContent,
+		).toContain('—');
 	});
 });
 

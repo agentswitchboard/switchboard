@@ -43,7 +43,7 @@ import {
 import { useState, type ReactElement, type ReactNode } from 'react';
 
 import { formatShortId } from './format-short-id';
-import { WorkspaceMembershipCell } from './workspace-membership-cell';
+import { WorkspaceMembershipCell, WorkspaceViewerRole } from './workspace-membership-cell';
 import type { WorkspaceMembershipStatus } from './workspace-membership-schema';
 
 export interface WorkspaceListItem {
@@ -89,6 +89,8 @@ export interface MachineRevokeControlProps {
 
 export interface WorkspacesPanelProps {
 	readonly organizationName?: string;
+	/** Use the phone layout inside a fixed-width preview. */
+	readonly isPhone?: boolean;
 	readonly showPeopleLink?: boolean;
 	readonly workspaces: readonly WorkspaceListItem[];
 	readonly audit: readonly AuditChangeRow[];
@@ -119,7 +121,7 @@ export interface WorkspacesPanelProps {
 	/** Typed UUIDv7 enrollment revoke section (live `/organization-admin` until D9). */
 	readonly machineRevoke?: MachineRevokeControlProps;
 	readonly onCopyWorkspaceId?: (workspaceId: string) => void;
-	/** Viewer membership keyed by workspace ID; when provided, a Membership column is shown. */
+	/** Viewer membership keyed by workspace ID; when provided, the role and access columns are shown. */
 	readonly membershipStatus?: Readonly<Record<string, WorkspaceMembershipStatus>>;
 	/** Opens the members sheet for a joined workspace. */
 	readonly onOpenMembers?: (workspaceId: string) => void;
@@ -132,12 +134,13 @@ export interface WorkspacesPanelProps {
 }
 
 const WORKSPACE_LOADING_CELLS = ['sm', 'md', 'sm', 'badge'] as const;
-const WORKSPACE_WITH_MEMBERSHIP_LOADING_CELLS = ['sm', 'md', 'sm', 'badge', 'badge'] as const;
+const WORKSPACE_WITH_MEMBERSHIP_LOADING_CELLS = ['sm', 'sm', 'badge', 'badge'] as const;
 const AUDIT_LOADING_CELLS = ['sm', 'sm', 'sm', 'md', 'sm'] as const;
 
 function TableLoadingRows(props: {
 	readonly label: string;
 	readonly cells: readonly ('sm' | 'md' | 'badge')[];
+	readonly secondColumnClass?: string;
 }): ReactElement {
 	return (
 		<>
@@ -147,7 +150,7 @@ function TableLoadingRows(props: {
 					{...(row === 0 ? { 'aria-busy': true, 'aria-label': props.label } : {})}
 				>
 					{props.cells.map((size, index) => (
-						<TableCell key={index}>
+						<TableCell key={index} className={index === 1 ? props.secondColumnClass : undefined}>
 							<Skeleton size={size} />
 						</TableCell>
 					))}
@@ -209,7 +212,27 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 	};
 
 	const showMembership = props.membershipStatus !== undefined;
-	const workspaceColumnCount = showMembership ? 5 : 4;
+	const workspaceIdColumnClass = props.isPhone === true ? 'hidden' : 'hidden sm:table-cell';
+	const renderCopyWorkspaceId = (workspaceId: string): ReactElement => (
+		<button
+			type="button"
+			aria-label={`Copy workspace ID ${workspaceId}`}
+			title="Copy workspace ID"
+			onClick={(): void => {
+				handleCopy(workspaceId);
+			}}
+			className="inline-flex cursor-pointer items-center gap-1.5 rounded py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
+		>
+			<code className="whitespace-nowrap" title={workspaceId}>
+				{formatShortId(workspaceId)}
+			</code>
+			{copiedId === workspaceId ? (
+				<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
+			) : (
+				<CopyIcon className="size-3 shrink-0" aria-hidden="true" />
+			)}
+		</button>
+	);
 
 	return (
 		<div data-sb-view="workspaces" className="flex flex-col gap-5">
@@ -260,69 +283,99 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 				<Table id="workspaces" aria-label="Workspaces">
 					<TableHeader>
 						<TableRow>
-							<TableHead>Name</TableHead>
-							<TableHead>Description</TableHead>
-							<TableHead>ID</TableHead>
-							<TableHead>Status</TableHead>
-							{showMembership ? <TableHead>Membership</TableHead> : null}
+							<TableHead>{showMembership ? 'Workspace' : 'Name'}</TableHead>
+							{showMembership ? (
+								<>
+									<TableHead className={workspaceIdColumnClass}>ID</TableHead>
+									<TableHead aria-label="Your role">
+										{props.isPhone === true ? (
+											'Role'
+										) : (
+											<>
+												<span className="sm:hidden">Role</span>
+												<span className="hidden sm:inline">Your role</span>
+											</>
+										)}
+									</TableHead>
+									<TableHead className="text-right">Access</TableHead>
+								</>
+							) : (
+								<>
+									<TableHead>Description</TableHead>
+									<TableHead>ID</TableHead>
+									<TableHead>Status</TableHead>
+								</>
+							)}
 						</TableRow>
 					</TableHeader>
 					<TableBody>
 						{props.loading === true ? (
 							<TableLoadingRows
 								label="Loading workspaces"
+								{...(showMembership ? { secondColumnClass: workspaceIdColumnClass } : {})}
 								cells={
 									showMembership ? WORKSPACE_WITH_MEMBERSHIP_LOADING_CELLS : WORKSPACE_LOADING_CELLS
 								}
 							/>
 						) : props.workspaces.length === 0 ? (
 							<TableRow>
-								<TableCell colSpan={workspaceColumnCount} tone="muted">
+								<TableCell colSpan={4} tone="muted">
 									No active workspaces yet.
 								</TableCell>
 							</TableRow>
 						) : (
 							props.workspaces.map((ws) => (
 								<TableRow key={ws.id} data-workspace-row={ws.id}>
-									<TableCell weight="semibold">{ws.name}</TableCell>
-									<TableCell tone="muted">{ws.description}</TableCell>
-									<TableCell>
-										<button
-											type="button"
-											aria-label={`Copy workspace ID ${ws.id}`}
-											title="Copy workspace ID"
-											onClick={(): void => {
-												handleCopy(ws.id);
-											}}
-											className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
-										>
-											<code className="whitespace-nowrap" title={ws.id}>
-												{formatShortId(ws.id)}
-											</code>
-											{copiedId === ws.id ? (
-												<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
-											) : (
-												<CopyIcon className="size-3 shrink-0" aria-hidden="true" />
-											)}
-										</button>
-									</TableCell>
-									<TableCell>
-										<Badge variant="positive" dot>
-											{ws.status}
-										</Badge>
+									<TableCell weight="semibold">
+										<span data-workspace-name="" className="block wrap-anywhere">
+											{ws.name}
+										</span>
+										{showMembership ? (
+											<div className={props.isPhone === true ? undefined : 'sm:hidden'}>
+												{renderCopyWorkspaceId(ws.id)}
+											</div>
+										) : null}
+										{showMembership && props.isPhone !== true ? (
+											<div className="mt-1 hidden flex-wrap items-center gap-2 font-normal sm:flex">
+												<Badge variant="positive" dot data-workspace-status="">
+													{ws.status}
+												</Badge>
+												<span className="text-xs wrap-anywhere text-muted-foreground">
+													{ws.description}
+												</span>
+											</div>
+										) : null}
 									</TableCell>
 									{showMembership ? (
-										<TableCell>
-											<WorkspaceMembershipCell
-												workspaceId={ws.id}
-												workspaceName={ws.name}
-												status={props.membershipStatus?.[ws.id]}
-												joining={props.joiningWorkspaceId === ws.id}
-												onOpenMembers={props.onOpenMembers}
-												onJoinWorkspaceAsOwner={props.onJoinWorkspaceAsOwner}
-											/>
-										</TableCell>
-									) : null}
+										<>
+											<TableCell className={workspaceIdColumnClass}>
+												{renderCopyWorkspaceId(ws.id)}
+											</TableCell>
+											<TableCell data-workspace-role="">
+												<WorkspaceViewerRole status={props.membershipStatus?.[ws.id]} />
+											</TableCell>
+											<TableCell className="text-right">
+												<WorkspaceMembershipCell
+													workspaceId={ws.id}
+													workspaceName={ws.name}
+													status={props.membershipStatus?.[ws.id]}
+													joining={props.joiningWorkspaceId === ws.id}
+													onOpenMembers={props.onOpenMembers}
+													onJoinWorkspaceAsOwner={props.onJoinWorkspaceAsOwner}
+												/>
+											</TableCell>
+										</>
+									) : (
+										<>
+											<TableCell tone="muted">{ws.description}</TableCell>
+											<TableCell>{renderCopyWorkspaceId(ws.id)}</TableCell>
+											<TableCell>
+												<Badge variant="positive" dot data-workspace-status="">
+													{ws.status}
+												</Badge>
+											</TableCell>
+										</>
+									)}
 								</TableRow>
 							))
 						)}
