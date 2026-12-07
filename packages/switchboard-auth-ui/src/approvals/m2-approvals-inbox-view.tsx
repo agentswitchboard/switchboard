@@ -4,14 +4,13 @@ import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { CheckCircle2Icon, LayersIcon, RotateCcwIcon } from 'lucide-react';
 import { useMemo, useState, type ReactElement } from 'react';
 
-import { ProviderApprovalCard, UnprovenCallCard } from './approval-cards';
+import { ProviderApprovalCard } from './approval-cards';
 import {
 	isTerminalApprovalStatus,
 	m2DecideCallRequestSchema,
 	type ApprovalRequestRecord,
 	type M2DecideCallRequest,
 	type OptionEffect,
-	type UnprovenCallDecision,
 } from './approval-schema';
 import { ProviderQuestionCard, type ProviderQuestionAnswers } from './provider-question-card';
 
@@ -31,8 +30,8 @@ export interface M2ApprovalsInboxViewProps {
 	readonly emptyTitle?: string;
 	readonly emptyDescription?: string;
 	/**
-	 * Offers Abort on unproven calls and questions (default `true`). Central's person decisions
-	 * have no abort, so its live inbox passes `false`.
+	 * Offers Abort on questions (default `true`). Central's person decisions have no abort, so its
+	 * live inbox passes `false`.
 	 */
 	readonly allowAbort?: boolean;
 	/** Requests whose decision is in flight: their cards disable every action. */
@@ -172,19 +171,6 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 		});
 	};
 
-	const handleUnprovenCall = (requestId: string, decision: UnprovenCallDecision): void => {
-		if (findWaitingRecord(requestId) === undefined) return;
-		dispatchDecide({
-			organizationId: props.organizationId,
-			requestId,
-			operationId: props.nextOperationId(),
-			answer: {
-				kind: 'unprovenCall',
-				decision,
-			},
-		});
-	};
-
 	const hasActiveFilters = activeStatus !== 'all' || activeWorkspace !== ALL_WORKSPACES_VALUE;
 	const allowAbort = props.allowAbort !== false;
 	const isBusy = (requestId: string): boolean => props.busyRequestIds?.has(requestId) === true;
@@ -304,7 +290,7 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 							</h2>
 							<p className="text-xs text-muted-foreground">
 								{props.emptyDescription ??
-									`Agent tool requests, questions, and unproven calls in ${props.organizationName} will appear here.`}
+									`Agent tool requests and questions in ${props.organizationName} will appear here.`}
 							</p>
 						</div>
 					</div>
@@ -364,16 +350,6 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 													},
 												}
 											: {})}
-									/>
-								);
-							case 'unprovenCall':
-								return (
-									<UnprovenCallCard
-										key={record.requestId}
-										request={record}
-										allowAbort={allowAbort}
-										busy={isBusy(record.requestId)}
-										onDecide={handleUnprovenCall}
 									/>
 								);
 							default:

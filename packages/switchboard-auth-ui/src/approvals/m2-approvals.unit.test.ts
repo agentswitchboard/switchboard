@@ -108,8 +108,8 @@ function buildFixtureRequests(): readonly ApprovalRequestRecord[] {
 			},
 		},
 		{
-			kind: 'unprovenCall',
-			requestId: 'unp-m2-03',
+			kind: 'providerApproval',
+			requestId: 'apr-m2-03',
 			workspaceId: 'ws-staging',
 			workspace: 'staging',
 			originKind: 'machine_session',
@@ -117,18 +117,17 @@ function buildFixtureRequests(): readonly ApprovalRequestRecord[] {
 			expiresLabel: 'Expires in 15m',
 			status: 'waiting',
 			offer: {
-				operation: {
-					kind: 'startSession',
-					agentProgram: 'claude',
-					workingFolder: '/Users/dev/switchboard',
-					mode: 'default',
-					workFolders: ['/Users/dev/switchboard'],
-				},
+				title: 'Restart the staging worker',
+				subject: 'pnpm --filter worker restart',
+				options: [
+					{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
+					{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+				],
 			},
 		},
 		{
-			kind: 'unprovenCall',
-			requestId: 'unp-m2-04',
+			kind: 'providerApproval',
+			requestId: 'apr-m2-04',
 			workspaceId: 'ws-prod',
 			workspace: 'production-ops',
 			originKind: 'switchboard_bot',
@@ -136,10 +135,12 @@ function buildFixtureRequests(): readonly ApprovalRequestRecord[] {
 			expiresLabel: 'Expires in 10m',
 			status: 'waiting',
 			offer: {
-				operation: {
-					kind: 'endSessionForGood',
-					sessionId: 'ses-01a22c99',
-				},
+				title: 'Rotate the deploy key',
+				subject: 'ses-01a22c99',
+				options: [
+					{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
+					{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+				],
 			},
 		},
 	];
@@ -188,7 +189,7 @@ describe('M2 approvals schemas and provenance rules (R12 / V12)', () => {
 		// Direct approvalRequestRecordSchema negative assertions (F1):
 		const baseRecord = fixtures[2];
 		if (baseRecord === undefined) {
-			throw new Error('Expected unprovenCall fixture');
+			throw new Error('Expected a third provider approval fixture');
 		}
 		// (a) machine_session with machineId: null is REJECTED
 		expect(
@@ -235,6 +236,7 @@ describe('M2 approvals schemas and provenance rules (R12 / V12)', () => {
 				answer: { kind: 'providerQuestion', decision: 'abort' },
 			}).success,
 		).toBe(true);
+		// D120 retired unproven calls: their answer is no decision at all.
 		expect(
 			m2DecideCallRequestSchema.safeParse({
 				organizationId: 'org-1',
@@ -242,7 +244,16 @@ describe('M2 approvals schemas and provenance rules (R12 / V12)', () => {
 				operationId: 'op-4',
 				answer: { kind: 'unprovenCall', decision: 'decline' },
 			}).success,
-		).toBe(true);
+		).toBe(false);
+		expect(
+			approvalRequestRecordSchema.safeParse({
+				kind: 'unprovenCall',
+				requestId: 'unp-1',
+				expiresLabel: 'Expires in 10m',
+				status: 'waiting',
+				offer: { operation: { kind: 'endSessionForGood', sessionId: 'ses-1' } },
+			}).success,
+		).toBe(false);
 
 		expect(
 			m2DecideCallRequestSchema.safeParse({
@@ -328,16 +339,6 @@ describe('M2 approvals schemas and provenance rules (R12 / V12)', () => {
 				answer: { kind: 'providerQuestion', decision: 'abort', extra: 1 },
 			}).success,
 		).toBe(false);
-
-		// Unknown key inside unprovenCall answer
-		expect(
-			m2DecideCallRequestSchema.safeParse({
-				organizationId: 'org-1',
-				requestId: 'unp-1',
-				operationId: 'op-5',
-				answer: { kind: 'unprovenCall', decision: 'allow', extra: 'nope' },
-			}).success,
-		).toBe(false);
 	});
 });
 
@@ -350,7 +351,7 @@ function requireCard(container: HTMLElement, requestId: string): HTMLElement {
 }
 
 describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal locking', () => {
-	it('renders all 3 raise kinds, numbered options/fields, descriptions, warning badges, and bot provenance without null text', () => {
+	it('renders both request kinds, numbered options/fields, descriptions, warning badges, and bot provenance without null text', () => {
 		const { container } = render(
 			createElement(M2ApprovalsInboxView, {
 				organizationId: 'org-staging',
@@ -411,34 +412,39 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		expect(canaryButton.getAttribute('aria-keyshortcuts')).toBe('1');
 		expect(fullButton.getAttribute('aria-keyshortcuts')).toBe('2');
 
-		// Both unprovenCall operations
-		const startSessionCard = requireCard(container, 'unp-m2-03');
-		expect(within(startSessionCard).getByText('Start claude session')).toBeTruthy();
-		expect(within(startSessionCard).getByText('/Users/dev/switchboard')).toBeTruthy();
+		// Allow/Decline provider approvals from a machine session and from the bot
+		const workerCard = requireCard(container, 'apr-m2-03');
+		expect(within(workerCard).getByText('Restart the staging worker')).toBeTruthy();
+		expect(within(workerCard).getByText('pnpm --filter worker restart')).toBeTruthy();
+		expect(workerCard.getAttribute('data-sb-approval-kind')).toBe('providerApproval');
 
-		const endSessionCard = requireCard(container, 'unp-m2-04');
-		expect(within(endSessionCard).getByText('End session')).toBeTruthy();
-		expect(within(endSessionCard).getByText('ses-01a22c99')).toBeTruthy();
-		expect(within(endSessionCard).getByText('Switchboard bot')).toBeTruthy();
-		expect(endSessionCard.textContent).not.toMatch(/\bnull\b/u);
-		expect(endSessionCard.querySelectorAll('[data-sb-origin]')).toHaveLength(1);
-		expect(endSessionCard.querySelector('[data-sb-origin]')?.getAttribute('data-sb-origin')).toBe(
+		const botCard = requireCard(container, 'apr-m2-04');
+		expect(within(botCard).getByText('Rotate the deploy key')).toBeTruthy();
+		expect(within(botCard).getByText('ses-01a22c99')).toBeTruthy();
+		expect(within(botCard).getByText('Switchboard bot')).toBeTruthy();
+		expect(botCard.textContent).not.toMatch(/\bnull\b/u);
+		expect(botCard.querySelectorAll('[data-sb-origin]')).toHaveLength(1);
+		expect(botCard.querySelector('[data-sb-origin]')?.getAttribute('data-sb-origin')).toBe(
 			'switchboard_bot',
 		);
-		expect(endSessionCard.querySelector('[data-sb-machine-id]')).toBeNull();
+		expect(botCard.querySelector('[data-sb-machine-id]')).toBeNull();
+		expect(container.querySelector('[data-sb-approval-kind="unprovenCall"]')).toBeNull();
 	});
 
 	it('emits a single data-sb-origin and data-sb-machine-id when a switchboard_bot also names a machine', () => {
 		const botWithMachine: ApprovalRequestRecord = {
-			kind: 'unprovenCall',
-			requestId: 'unp-m2-bot-mac',
+			kind: 'providerApproval',
+			requestId: 'apr-m2-bot-mac',
 			workspaceId: 'ws-staging',
 			workspace: 'staging',
 			originKind: 'switchboard_bot',
 			machineId: 'mac-studio-01',
 			expiresLabel: 'Expires in 10m',
 			status: 'waiting',
-			offer: { operation: { kind: 'endSessionForGood', sessionId: 'ses-bot-1' } },
+			offer: {
+				title: 'Rotate the bot key',
+				options: [{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } }],
+			},
 		};
 		const { container } = render(
 			createElement(M2ApprovalsInboxView, {
@@ -449,7 +455,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 				onDecide: vi.fn(),
 			}),
 		);
-		const card = requireCard(container, 'unp-m2-bot-mac');
+		const card = requireCard(container, 'apr-m2-bot-mac');
 		const originNodes = card.querySelectorAll('[data-sb-origin]');
 		expect(originNodes).toHaveLength(1);
 		expect(originNodes[0]?.getAttribute('data-sb-origin')).toBe('switchboard_bot');
@@ -502,9 +508,9 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		// 3. Tap Abort on providerQuestion as well
 		fireEvent.click(qScope.getByRole('button', { name: 'Abort' }));
 
-		// 4. Tap Allow on unprovenCall
-		const unprovenCard = requireCard(container, 'unp-m2-03');
-		fireEvent.click(within(unprovenCard).getByRole('button', { name: 'Allow' }));
+		// 4. Tap Decline on the Allow/Decline provider approval
+		const workerCard = requireCard(container, 'apr-m2-03');
+		fireEvent.click(within(workerCard).getByRole('button', { name: 'Decline' }));
 
 		// Zero 2FA step-up dialog rendered
 		expect(container.querySelector('[data-sb-view="step-up-confirmation"]')).toBeNull();
@@ -536,9 +542,9 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			},
 			{
 				organizationId: 'org-staging',
-				requestId: 'unp-m2-03',
+				requestId: 'apr-m2-03',
 				operationId: 'op-004',
-				answer: { kind: 'unprovenCall', decision: 'allow' },
+				answer: { kind: 'providerApproval', optionId: 2, effect: 'decline' },
 			},
 		]);
 	});

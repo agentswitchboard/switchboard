@@ -14,7 +14,6 @@ import {
 const requestIds = [
 	'019a3dce-2000-7000-8000-0000000000d1',
 	'019a3dce-2000-7000-8000-0000000000d2',
-	'019a3dce-2000-7000-8000-0000000000d3',
 ] as const;
 const sessionId = '019a3dce-2000-7000-8000-0000000000e1';
 const personId = '019a3dce-2000-7000-8000-0000000000f1';
@@ -25,26 +24,6 @@ const approvalWindow = { raisedAt: '2026-11-23T11:30:00Z', deadline: '2026-11-23
 /** A view in a state built for one case, checked against central's wire schema. */
 function parseView(view: unknown): WireApprovalRequestView {
 	return wireApprovalRequestViewSchema.parse(view);
-}
-
-function unprovenCallView(
-	requestId: string,
-): Extract<WireApprovalRequestView, { readonly kind: 'unprovenCall' }> {
-	return {
-		kind: 'unprovenCall',
-		requestId,
-		offer: {
-			operation: {
-				kind: 'startSession',
-				agentProgram: 'claude',
-				workingFolder: '/work/app',
-				mode: 'review',
-				workFolders: ['/work/app', '/work/lib'],
-			},
-		},
-		state: { kind: 'waiting' },
-		window: approvalWindow,
-	};
 }
 
 const providerApprovalView: WireApprovalRequestView = {
@@ -243,38 +222,19 @@ describe('mapWireRequestViewToApprovalRecord', () => {
 		});
 	});
 
-	it('maps a waiting unproven call, its giver decision and a passed deadline', () => {
-		// Arrange
-		const waiting = unprovenCallView(requestIds[2]);
-		const declined = parseView({
-			...waiting,
-			state: {
-				kind: 'ended',
-				ending: { kind: 'giver', decision: 'decline', personId },
-				endedAt: '2026-11-23T12:15:00Z',
-				delivery: { kind: 'owed' },
-			},
-		});
-
+	it('says the deadline passed for a request central still shows as waiting', () => {
 		// Act
-		const open = mapWireRequestViewToApprovalRecord(waiting, nowMs);
-		const late = mapWireRequestViewToApprovalRecord(waiting, Date.parse('2026-11-23T13:00:01Z'));
-		const ended = mapWireRequestViewToApprovalRecord(declined, nowMs);
+		const late = mapWireRequestViewToApprovalRecord(
+			providerApprovalView,
+			Date.parse('2026-11-23T13:00:01Z'),
+		);
 
 		// Assert
-		expect(open).toStrictEqual({
-			kind: 'unprovenCall',
-			requestId: requestIds[2],
-			expiresLabel: 'Expires in 1h',
-			status: 'waiting',
-			offer: { operation: waiting.offer.operation },
-		});
-		expect(late.expiresLabel).toBe('Deadline passed');
-		expect(ended).toMatchObject({ status: 'declined', decision: 'decline', expiresLabel: 'Ended' });
+		expect(late).toMatchObject({ status: 'waiting', expiresLabel: 'Deadline passed' });
 	});
 
 	it('scales waiting expiry labels cleanly across exact minute, hour, day, and >90d boundaries', () => {
-		const waiting = unprovenCallView(requestIds[2]);
+		const waiting = providerApprovalView;
 		const deadlineMs = Date.parse(waiting.window.deadline);
 
 		expect(mapWireRequestViewToApprovalRecord(waiting, deadlineMs - 5 * 60_000).expiresLabel).toBe(
@@ -304,10 +264,7 @@ describe('mapWireRequestViewToApprovalRecord', () => {
 });
 
 describe('mapM2DecideAnswerToWireAnswer', () => {
-	it('maps one-tap approval and unproven-call decisions, and refuses what central does not offer', () => {
-		// Arrange
-		const call = unprovenCallView(requestIds[2]);
-
+	it('maps a one-tap approval decision, and refuses an unoffered option or another request kind', () => {
 		// Act and Assert
 		expect(
 			mapM2DecideAnswerToWireAnswer(
@@ -324,17 +281,8 @@ describe('mapM2DecideAnswerToWireAnswer', () => {
 		expect(
 			mapM2DecideAnswerToWireAnswer(
 				{ kind: 'providerApproval', optionId: 1, effect: 'allow' },
-				call,
+				providerQuestionView,
 			),
-		).toBeNull();
-		expect(
-			mapM2DecideAnswerToWireAnswer({ kind: 'unprovenCall', decision: 'allow' }, call),
-		).toStrictEqual({ kind: 'unprovenCall', decision: 'allow' });
-		expect(
-			mapM2DecideAnswerToWireAnswer({ kind: 'unprovenCall', decision: 'decline' }, call),
-		).toStrictEqual({ kind: 'unprovenCall', decision: 'decline' });
-		expect(
-			mapM2DecideAnswerToWireAnswer({ kind: 'unprovenCall', decision: 'abort' }, call),
 		).toBeNull();
 	});
 
@@ -434,7 +382,6 @@ describe('mapM2DecideAnswerToWireAnswer', () => {
 describe('settlementOfDecision and settleApprovalRecord', () => {
 	const approval = mapWireRequestViewToApprovalRecord(providerApprovalView, nowMs);
 	const question = mapWireRequestViewToApprovalRecord(providerQuestionView, nowMs);
-	const call = mapWireRequestViewToApprovalRecord(unprovenCallView(requestIds[2]), nowMs);
 	const by = { kind: 'person', personId } as const;
 
 	it('settles only on an answer central gave about the request itself', () => {
@@ -485,17 +432,23 @@ describe('settlementOfDecision and settleApprovalRecord', () => {
 				answer: { kind: 'question', answer: { kind: 'declined' } },
 			}),
 		).toMatchObject({ status: 'declined' });
-		expect(
-			settleApprovalRecord(call, {
-				kind: 'saved',
-				answer: { kind: 'unprovenCall', decision: 'decline' },
-			}),
-		).toMatchObject({ status: 'declined', decision: 'decline' });
+	});
+
+	it('records a saved answer of another kind as decided elsewhere, naming no option', () => {
+		// Act
+		const mismatched = settleApprovalRecord(approval, {
+			kind: 'saved',
+			answer: { kind: 'question', answer: { kind: 'declined' } },
+		});
+
+		// Assert
+		expect(mismatched).toMatchObject({ status: 'decided', expiresLabel: 'Ended' });
+		expect(mismatched).not.toHaveProperty('chosenOptionId');
 	});
 
 	it('records a decision made elsewhere as decided, naming no option and claiming no answer', () => {
 		// Act
-		const settled = [approval, question, call].map((record) =>
+		const settled = [approval, question].map((record) =>
 			settleApprovalRecord(record, { kind: 'decided-elsewhere' }),
 		);
 
@@ -503,7 +456,6 @@ describe('settlementOfDecision and settleApprovalRecord', () => {
 		for (const record of settled) {
 			expect(record).toMatchObject({ status: 'decided', expiresLabel: 'Ended' });
 			expect(record).not.toHaveProperty('chosenOptionId');
-			expect(record).not.toHaveProperty('decision');
 		}
 		expect(settled[1]).toMatchObject({ kind: 'providerQuestion', answerWithheld: true });
 	});
@@ -512,10 +464,10 @@ describe('settlementOfDecision and settleApprovalRecord', () => {
 		// Arrange
 		const timedOut = mapWireRequestViewToApprovalRecord(
 			parseView({
-				...unprovenCallView(requestIds[2]),
+				...providerApprovalView,
 				state: {
 					kind: 'ended',
-					ending: { kind: 'timedOut' },
+					ending: { kind: 'standing', ending: { kind: 'timedOut' } },
 					endedAt: '2026-11-23T13:00:00Z',
 					delivery: { kind: 'owed' },
 				},
@@ -524,14 +476,14 @@ describe('settlementOfDecision and settleApprovalRecord', () => {
 		);
 
 		// Act and Assert
-		expect(settleApprovalRecord(call, { kind: 'ended' })).toMatchObject({
+		expect(settleApprovalRecord(approval, { kind: 'ended' })).toMatchObject({
 			status: 'expired',
 			expiresLabel: 'Ended',
 		});
 		expect(
 			settleApprovalRecord(timedOut, {
 				kind: 'saved',
-				answer: { kind: 'unprovenCall', decision: 'allow' },
+				answer: { kind: 'approval', optionId: 1 },
 			}),
 		).toStrictEqual(timedOut);
 	});

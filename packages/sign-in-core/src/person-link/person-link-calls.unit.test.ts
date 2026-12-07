@@ -379,26 +379,12 @@ it.each<{ readonly name: string; readonly call: ApprovalCallName; readonly body:
 			items: [
 				{
 					requestId,
-					kind: 'unprovenCall',
+					kind: 'providerApproval',
 					state: { kind: 'waiting' },
 					raisedAt: '2026-11-23T12:00:00',
 					deadline: '2026-11-23T13:00:00Z',
 				},
 			],
-		},
-	},
-	{
-		name: 'a parked call waiting with a provider status',
-		call: 'readPersonApproval',
-		body: {
-			kind: 'request',
-			view: {
-				kind: 'unprovenCall',
-				requestId,
-				offer: { operation: { kind: 'endSessionForGood', sessionId: personId } },
-				state: { kind: 'waiting', status: 'pending' },
-				window: approvalWindow,
-			},
 		},
 	},
 	{
@@ -444,22 +430,73 @@ it.each<{ readonly name: string; readonly call: ApprovalCallName; readonly body:
 		call: 'decidePersonApproval',
 		body: { kind: 'invalid', reason: { kind: 'invalidAnswer', reason: { kind: 'tooLong' } } },
 	},
-	{
-		name: 'an abort decision on an unproven call',
-		call: 'decidePersonApproval',
-		body: {
-			kind: 'savedDecision',
-			decision: {
-				by: { kind: 'person', personId },
-				answer: { kind: 'unprovenCall', decision: 'abort' },
-			},
-		},
-	},
 ])('refuses $name as a protocol violation', ({ call, body }) => {
 	// Act and Assert
 	expect(decodeApprovalAnswer(call, body)).toStrictEqual({
 		kind: 'protocol-violation',
 		detail: 'answer shape',
+	});
+});
+
+describe('D120 retired the unproven call request kind', () => {
+	const legacyUnprovenCallAnswer = { kind: 'unprovenCall', decision: 'allow' };
+	const legacyUnprovenCallView = {
+		kind: 'unprovenCall',
+		requestId,
+		offer: { operation: { kind: 'endSessionForGood', sessionId: personId } },
+		state: { kind: 'waiting' },
+		window: approvalWindow,
+	};
+
+	it.each<{ readonly name: string; readonly call: ApprovalCallName; readonly body: unknown }>([
+		{
+			name: 'a listed unprovenCall summary',
+			call: 'listPersonApprovals',
+			body: {
+				kind: 'page',
+				next: null,
+				items: [
+					{
+						requestId,
+						kind: 'unprovenCall',
+						state: { kind: 'waiting' },
+						raisedAt: approvalWindow.raisedAt,
+						deadline: approvalWindow.deadline,
+					},
+				],
+			},
+		},
+		{
+			name: 'an unprovenCall request view',
+			call: 'readPersonApproval',
+			body: { kind: 'request', view: legacyUnprovenCallView },
+		},
+		{
+			name: 'a saved unprovenCall answer',
+			call: 'decidePersonApproval',
+			body: {
+				kind: 'savedDecision',
+				decision: { by: { kind: 'person', personId }, answer: legacyUnprovenCallAnswer },
+			},
+		},
+	])('refuses $name on decode as a protocol violation', ({ call, body }) => {
+		// Act and Assert
+		expect(decodeApprovalAnswer(call, body)).toStrictEqual({
+			kind: 'protocol-violation',
+			detail: 'answer shape',
+		});
+	});
+
+	it('refuses to send an unprovenCall answer to central', () => {
+		// Act
+		const decided = personLinkCalls.decidePersonApproval.body.safeParse({
+			requestId,
+			operationId,
+			answer: legacyUnprovenCallAnswer,
+		});
+
+		// Assert
+		expect(decided.success).toBe(false);
 	});
 });
 

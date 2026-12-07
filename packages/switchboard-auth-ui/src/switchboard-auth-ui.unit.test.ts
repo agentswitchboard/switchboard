@@ -11,11 +11,7 @@ import {
 	formatOptionLifetime,
 	type ApprovalRequestRecord,
 } from './approvals/approval-schema';
-import {
-	MachineLoginApprovalCard,
-	ProviderApprovalCard,
-	UnprovenCallCard,
-} from './approvals/index';
+import { MachineLoginApprovalCard, ProviderApprovalCard } from './approvals/index';
 import { ProviderQuestionCard } from './approvals/provider-question-card';
 import { buildTotpQrDataUri } from './auth/totp-qr';
 import { buildLocalComposedView } from './catalog/auth-fast-search';
@@ -146,42 +142,48 @@ describe('Switchboard auth-ui schemas and catalog', () => {
 		).toBe(true);
 	});
 
-	it('accepts a machine-less Switchboard bot origin and abort decisions, but never a machine session without a machine or omitted originKind', () => {
-		const unprovenCall = {
-			kind: 'unprovenCall',
-			requestId: 'unp-01',
+	it('accepts a machine-less Switchboard bot origin and aborted approvals, but never a machine session without a machine or omitted originKind', () => {
+		const abortedApproval = {
+			kind: 'providerApproval',
+			requestId: 'apr-aborted-01',
 			workspaceId: 'ws-staging',
 			workspace: 'staging',
-			expiresLabel: 'Expires in 14m',
+			expiresLabel: 'Ended',
 			status: 'aborted',
-			decision: 'abort',
-			offer: { operation: { kind: 'endSessionForGood', sessionId: 'ses-1' } },
+			chosenOptionId: 2,
+			offer: {
+				title: 'End the session for good',
+				options: [
+					{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
+					{ id: 2, label: 'Abort turn', effect: 'abort', lasts: { kind: 'thisRequest' } },
+				],
+			},
 		};
 
 		expect(
 			approvalRequestRecordSchema.safeParse({
-				...unprovenCall,
+				...abortedApproval,
 				originKind: 'switchboard_bot',
 				machineId: null,
 			}).success,
 		).toBe(true);
 		expect(
 			approvalRequestRecordSchema.safeParse({
-				...unprovenCall,
+				...abortedApproval,
 				originKind: 'machine_session',
 				machineId: 'mac-studio-01',
 			}).success,
 		).toBe(true);
 		expect(
-			approvalRequestRecordSchema.safeParse({ ...unprovenCall, machineId: 'mac-studio-01' })
+			approvalRequestRecordSchema.safeParse({ ...abortedApproval, machineId: 'mac-studio-01' })
 				.success,
 		).toBe(false);
 		expect(
-			approvalRequestRecordSchema.safeParse({ ...unprovenCall, machineId: null }).success,
+			approvalRequestRecordSchema.safeParse({ ...abortedApproval, machineId: null }).success,
 		).toBe(false);
 		expect(
 			approvalRequestRecordSchema.safeParse({
-				...unprovenCall,
+				...abortedApproval,
 				originKind: 'machine_session',
 				machineId: null,
 			}).success,
@@ -365,35 +367,6 @@ describe('Switchboard auth-ui approval cards', () => {
 		expect(onSelectOption).toHaveBeenCalledWith('apr-01', 3, 'allow');
 	});
 
-	it('dispatches allow and decline on UnprovenCallCard', () => {
-		const onDecide = vi.fn();
-		const request: Extract<ApprovalRequestRecord, { readonly kind: 'unprovenCall' }> = {
-			kind: 'unprovenCall',
-			requestId: 'unp-01',
-			workspaceId: 'ws-staging',
-			workspace: 'staging',
-			originKind: 'machine_session',
-			machineId: 'mac-studio-01',
-			expiresLabel: 'Expires in 14m',
-			status: 'waiting',
-			offer: {
-				operation: {
-					kind: 'startSession',
-					agentProgram: 'claude',
-					workingFolder: '/Users/dev/switchboard',
-					mode: 'default',
-					workFolders: ['/Users/dev/switchboard'],
-				},
-			},
-		};
-
-		render(createElement(UnprovenCallCard, { request, onDecide }));
-		fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
-		expect(onDecide).toHaveBeenCalledWith('unp-01', 'allow');
-		fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
-		expect(onDecide).toHaveBeenCalledWith('unp-01', 'decline');
-	});
-
 	it('collects choice and text answers on ProviderQuestionCard', () => {
 		const onSubmit = vi.fn();
 		const onDecline = vi.fn();
@@ -560,31 +533,40 @@ describe('Switchboard auth-ui approval cards', () => {
 		).toBeTruthy();
 	});
 
-	it('renders a Switchboard bot request without a machine chip and offers Abort on UnprovenCallCard', () => {
-		const onDecide = vi.fn();
-		const request: Extract<ApprovalRequestRecord, { readonly kind: 'unprovenCall' }> = {
-			kind: 'unprovenCall',
-			requestId: 'unp-02',
+	it('renders a Switchboard bot request without a machine chip and offers its abort option on ProviderApprovalCard', () => {
+		const onSelectOption = vi.fn();
+		const request: Extract<ApprovalRequestRecord, { readonly kind: 'providerApproval' }> = {
+			kind: 'providerApproval',
+			requestId: 'apr-03',
 			workspaceId: 'ws-staging',
 			workspace: 'staging',
 			originKind: 'switchboard_bot',
 			machineId: null,
 			expiresLabel: 'Expires in 14m',
 			status: 'waiting',
-			offer: { operation: { kind: 'endSessionForGood', sessionId: 'ses-9' } },
+			offer: {
+				title: 'End the session for good',
+				options: [
+					{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } },
+					{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+					{ id: 3, label: 'Abort turn', effect: 'abort', lasts: { kind: 'thisRequest' } },
+				],
+			},
 		};
 
-		const { container, rerender } = render(createElement(UnprovenCallCard, { request, onDecide }));
+		const { container, rerender } = render(
+			createElement(ProviderApprovalCard, { request, onSelectOption }),
+		);
 		expect(screen.getByText('staging')).toBeTruthy();
 		expect(container.querySelector('.lucide-cpu')).toBeNull();
 
-		fireEvent.click(screen.getByRole('button', { name: 'Abort' }));
-		expect(onDecide).toHaveBeenCalledWith('unp-02', 'abort');
+		fireEvent.click(screen.getByRole('button', { name: 'Abort turn' }));
+		expect(onSelectOption).toHaveBeenCalledWith('apr-03', 3, 'abort');
 
 		rerender(
-			createElement(UnprovenCallCard, {
+			createElement(ProviderApprovalCard, {
 				request: { ...request, originKind: 'machine_session', machineId: 'mac-studio-01' },
-				onDecide,
+				onSelectOption,
 			}),
 		);
 		expect(container.querySelector('.lucide-cpu')).not.toBeNull();

@@ -11,13 +11,10 @@ import {
 	CheckIcon,
 	ChevronDownIcon,
 	ClockIcon,
-	FolderIcon,
-	HashIcon,
 	OctagonXIcon,
 	ShieldAlertIcon,
 	TerminalIcon,
 	XIcon,
-	ZapIcon,
 } from 'lucide-react';
 import type { ReactElement } from 'react';
 
@@ -32,11 +29,9 @@ import {
 	type ApprovalRequestRecord,
 	type ApprovalRequestStatus,
 	type OptionEffect,
-	type UnprovenCallDecision,
 } from './approval-schema';
 
 type ProviderApprovalRecord = Extract<ApprovalRequestRecord, { readonly kind: 'providerApproval' }>;
-type UnprovenCallRecord = Extract<ApprovalRequestRecord, { readonly kind: 'unprovenCall' }>;
 
 function assertNever(value: never): never {
 	throw new Error(`Unhandled approval status: ${JSON.stringify(value)}`);
@@ -318,168 +313,6 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								) : null}
 							</div>
 						) : null}
-					</div>
-				</div>
-			</div>
-		</Card>
-	);
-}
-
-export interface UnprovenCallCardProps {
-	readonly request: UnprovenCallRecord;
-	readonly onDecide: (requestId: string, decision: UnprovenCallDecision) => void;
-	/**
-	 * Offers Abort beside Allow and Decline (default `true`). Central's unproven calls offer only
-	 * Allow and Decline, so its live inbox passes `false`.
-	 */
-	readonly allowAbort?: boolean;
-	/** True while a decision for this request is in flight: every action is disabled. */
-	readonly busy?: boolean;
-}
-
-function formatUnprovenCallStatusLabel(request: UnprovenCallRecord): string {
-	switch (request.status) {
-		case 'waiting':
-			return 'Unproven Call';
-		case 'decided':
-			if (request.decision === 'abort') return 'Aborted';
-			if (request.decision === 'decline') return 'Declined';
-			// Someone else decided and the reader is not told which way.
-			if (request.decision === undefined) return 'Decided';
-			return 'Allowed';
-		case 'denied':
-			return 'Denied';
-		case 'declined':
-			return 'Declined';
-		case 'aborted':
-			return 'Aborted';
-		case 'expired':
-			return 'Expired';
-		case 'timedOut':
-			return 'Timed out';
-		case 'cancelled':
-			return 'Cancelled';
-		default:
-			return assertNever(request.status);
-	}
-}
-
-export function UnprovenCallCard(props: UnprovenCallCardProps): ReactElement {
-	const { request } = props;
-	const op = request.offer.operation;
-	const isTerminal = isTerminalApprovalStatus(request.status);
-	const isLocked = isTerminal || props.busy === true;
-	const statusVariant = formatApprovalStatusVariant(request.status);
-
-	const handleDecide = (decision: UnprovenCallDecision): void => {
-		if (isLocked) return;
-		props.onDecide(request.requestId, decision);
-	};
-
-	return (
-		<Card
-			emphasis="strong"
-			padding="md"
-			data-sb-approval-card={request.requestId}
-			data-sb-approval-kind="unprovenCall"
-			data-sb-approval-status={request.status}
-		>
-			<div className="flex flex-col gap-4">
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<div className="flex flex-wrap items-center gap-1.5">
-						<Badge variant={statusVariant}>
-							<ZapIcon className="size-3.5" aria-hidden="true" />
-							<span>{formatUnprovenCallStatusLabel(request)}</span>
-						</Badge>
-						<ApprovalOriginBadges
-							workspace={request.workspace}
-							originKind={request.originKind}
-							machineId={request.machineId}
-						/>
-					</div>
-					<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
-				</div>
-
-				<div className="flex flex-col gap-1.5">
-					<div className="text-base font-semibold tracking-tight text-foreground">
-						{op.kind === 'startSession' ? `Start ${op.agentProgram} session` : 'End session'}
-					</div>
-					<p className="text-sm text-muted-foreground">
-						Held on your Mac until you allow or decline this request.
-					</p>
-				</div>
-
-				{op.kind === 'startSession' ? (
-					<div className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
-						<div className="flex items-center justify-between gap-4 px-3.5 py-2.5">
-							<span className="flex shrink-0 items-center gap-2 text-faint-foreground">
-								<FolderIcon className="size-3.5" aria-hidden="true" />
-								<span>Folder</span>
-							</span>
-							<span className="min-w-0 truncate text-right font-mono text-foreground">
-								{op.workingFolder}
-							</span>
-						</div>
-						<div className="flex items-center justify-between gap-4 px-3.5 py-2.5">
-							<span className="shrink-0 text-faint-foreground">Mode</span>
-							<span className="font-mono text-foreground">{op.mode}</span>
-						</div>
-					</div>
-				) : (
-					<div className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
-						<div className="flex items-center justify-between gap-4 px-3.5 py-2.5">
-							<span className="flex shrink-0 items-center gap-2 text-faint-foreground">
-								<HashIcon className="size-3.5" aria-hidden="true" />
-								<span>Session</span>
-							</span>
-							<span className="min-w-0 truncate text-right font-mono text-foreground">
-								{op.sessionId}
-							</span>
-						</div>
-					</div>
-				)}
-
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<span className="text-xs text-faint-foreground">This request only</span>
-					<div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-						{props.allowAbort === false ? null : (
-							<Button
-								type="button"
-								size="sm"
-								variant="ghost-destructive"
-								disabled={isLocked}
-								onClick={(): void => {
-									handleDecide('abort');
-								}}
-							>
-								<OctagonXIcon className="size-3.5" aria-hidden="true" />
-								<span>Abort</span>
-							</Button>
-						)}
-						<Button
-							type="button"
-							size="sm"
-							variant="destructive"
-							disabled={isLocked}
-							onClick={(): void => {
-								handleDecide('decline');
-							}}
-						>
-							<XIcon className="size-3.5" aria-hidden="true" />
-							<span>Decline</span>
-						</Button>
-						<Button
-							type="button"
-							size="sm"
-							variant="positive"
-							disabled={isLocked}
-							onClick={(): void => {
-								handleDecide('allow');
-							}}
-						>
-							<CheckIcon className="size-3.5" aria-hidden="true" />
-							<span>Allow</span>
-						</Button>
 					</div>
 				</div>
 			</div>

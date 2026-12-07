@@ -65,7 +65,7 @@ const LIVE_ROUTE_HREFS: Readonly<Partial<Record<SwitchboardDestination, string>>
 
 export function LiveSwitchboardShell(props: {
 	readonly navigation: SignedInNavigationState;
-	readonly children: React.ReactNode;
+	readonly children?: React.ReactNode;
 	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
 	readonly onCommitCreateWorkspace?: (input: {
@@ -75,6 +75,11 @@ export function LiveSwitchboardShell(props: {
 	readonly onCommitRemovePasskey?: (passkey: KnownPasskeySummary) => Promise<void> | void;
 	/** Central's waiting approvals, counted in the badge beside the pending machine logins. */
 	readonly centralWaitingCount?: number;
+	/**
+	 * The banner's element ID (default `status`). A page whose own content owns `id="status"`
+	 * (`/organization-admin`'s `WorkspacesPanel`) names another, so the document has one `#status`.
+	 */
+	readonly statusElementId?: string;
 }): React.ReactElement {
 	const { navigation } = props;
 	const [status] = React.useState((): string =>
@@ -158,7 +163,12 @@ export function LiveSwitchboardShell(props: {
 			}}
 			onSignOut={handleSignOut}
 			banner={
-				<div id="status" role="status" aria-live="polite" className="empty:hidden">
+				<div
+					id={props.statusElementId ?? 'status'}
+					role="status"
+					aria-live="polite"
+					className="empty:hidden"
+				>
 					{bannerText.length > 0 ? (
 						<Alert variant="destructive">
 							<AlertDescription>{bannerText}</AlertDescription>

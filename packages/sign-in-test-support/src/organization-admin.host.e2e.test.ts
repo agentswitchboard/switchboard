@@ -78,6 +78,33 @@ async function ownerAtCentral(): Promise<OwnerAtCentral> {
 }
 
 const uuidV7Pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
+/** The browser's `listMembers` and `listWorkspaceJoinRequests` bodies, as sent on `/ws/web`. */
+const workspaceListBodySchema = z.looseObject({
+	operation: z.string(),
+	workspaceId: z.string(),
+	after: z.null(),
+});
+/** Central's answered members page, as the browser received it. */
+const membersPageSchema = z.looseObject({
+	result: z.literal('membersPage'),
+	members: z.array(
+		z.looseObject({
+			workspaceId: z.string(),
+			personId: z.string(),
+			role: z.string(),
+			state: z.string(),
+			addedVia: z.string(),
+		}),
+	),
+	next: z.null(),
+});
+/** Central's answered join-requests page, as the browser received it. */
+const workspaceRequestsPageSchema = z.looseObject({
+	result: z.literal('workspaceRequestsPage'),
+	requests: z.array(z.unknown()),
+	next: z.null(),
+});
 const operationOf = z.object({
 	operationId: z.string().optional(),
 	workspaceId: z.string().optional(),
@@ -209,6 +236,101 @@ describe.runIf(jointSelected)('organization admin page against real central', ()
 			expect(publicLink.passages.slice(linksBefore)).toEqual([]);
 			expect((await owner.observe()).workspaces).toEqual([]);
 		} finally {
+			await owner.joint.close();
+		}
+	});
+
+	it("DEL-04: the creator joins as the workspace's manager; its Members sheet reads members and join requests from central over /ws/web, shows the owner as the last Workspace Manager with no join requests, and fits desktop and phone", async (): Promise<void> => {
+		// Arrange
+		const owner = await ownerAtCentral();
+		const browser = await startOrganizationAdminBrowser({
+			harness: owner.joint.harness,
+			cookie: owner.cookie,
+		});
+		try {
+			const page = await browser.openPage();
+			expect(await page.submitCreate({ name: 'research' })).toBe('Workspace created.');
+			const researchWorkspace = (await owner.observe()).workspaces.find(
+				(entry) => entry.name === 'research',
+			);
+			if (researchWorkspace === undefined)
+				throw new Error('Central recorded no research workspace');
+			const { workspaceId } = researchWorkspace;
+
+			// Act 1: the reloaded page's membership column (central enrolls the creator, 0028).
+			const membershipCells = await page.membershipCellTexts();
+
+			// Assert 1: the creator is joined as the workspace's manager.
+			expect(membershipCells).toEqual([expect.stringMatching(/^Joined · Manager/u)]);
+
+			// Act 2: open the workspace's Members sheet.
+			const callsBefore = page.calls.length;
+			const answersBefore = page.answers.length;
+			await page.openMembersSheet('research');
+
+			// Assert 2: the browser read the members and the join requests from real central over its
+			// person link, and central answered both pages.
+			const sentBodies = (call: string): readonly z.infer<typeof workspaceListBodySchema>[] =>
+				page.calls
+					.slice(callsBefore)
+					.filter((sent) => sent.call === call)
+					.map(({ body }) => workspaceListBodySchema.parse(body));
+			expect(sentBodies('workspaceMembership')).toEqual([
+				expect.objectContaining({ operation: 'listMembers', workspaceId, after: null }),
+			]);
+			expect(sentBodies('workspaceJoinRequest')).toEqual([
+				expect.objectContaining({
+					operation: 'listWorkspaceJoinRequests',
+					workspaceId,
+					after: null,
+				}),
+			]);
+			const answered = (call: string): readonly unknown[] =>
+				page.answers
+					.slice(answersBefore)
+					.filter((answer) => answer.call === call)
+					.map(({ body }) => body);
+			const [membersPage, ...extraMembersPages] = answered('workspaceMembership').map((body) =>
+				membersPageSchema.parse(body),
+			);
+			expect(extraMembersPages).toEqual([]);
+			expect(membersPage?.members).toEqual([
+				expect.objectContaining({
+					workspaceId,
+					personId: owner.ownerId,
+					role: 'workspaceManager',
+					state: 'active',
+					addedVia: 'creator',
+				}),
+			]);
+			expect(
+				answered('workspaceJoinRequest').map((body) => workspaceRequestsPageSchema.parse(body)),
+			).toEqual([{ result: 'workspaceRequestsPage', requests: [], next: null }]);
+
+			// Assert 3: the sheet shows the owner as the workspace's last Workspace Manager, locked in
+			// that role, and says plainly that there are no join requests.
+			expect(await page.memberRoles()).toEqual([{ role: 'Workspace Manager', changeable: false }]);
+			const sheetText = await page.membersSheetText();
+			expect(sheetText).toContain('Members of research');
+			expect(sheetText).toContain(formatShortId(owner.ownerId));
+			expect(sheetText).toContain('Last manager');
+			expect(sheetText).toContain('No join requests.');
+			expect(sheetText).not.toContain('could not be loaded');
+
+			// Assert 4: with the sheet open, neither the page, the sheet nor a table inside it scrolls
+			// sideways on desktop or phone.
+			const desktop = await page.checkViewportNoHorizontalOverflow(1440, 900);
+			expect(desktop.innerWidth).toBe(1440);
+			expect(desktop.scrollWidth).toBeLessThanOrEqual(desktop.innerWidth);
+			expect(desktop.sheetScrollWidth).toBeLessThanOrEqual(desktop.sheetClientWidth);
+			expect(desktop.overflowingDialogTables).toBe(0);
+			const phone = await page.checkViewportNoHorizontalOverflow(390, 844);
+			expect(phone.innerWidth).toBe(390);
+			expect(phone.scrollWidth).toBeLessThanOrEqual(phone.innerWidth);
+			expect(phone.sheetScrollWidth).toBeLessThanOrEqual(phone.sheetClientWidth);
+			expect(phone.overflowingDialogTables).toBe(0);
+		} finally {
+			await browser.close();
 			await owner.joint.close();
 		}
 	});

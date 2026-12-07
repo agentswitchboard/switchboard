@@ -373,6 +373,8 @@ function OrganizationAdminShellRoute(props: {
 			navigation={state.navigation}
 			knownWorkspaces={knownWorkspaces}
 			onCommitCreateWorkspace={handleCommitCreateWorkspace}
+			// WorkspacesPanel owns this page's `#status`; the shell banner takes another ID.
+			statusElementId="shell-status"
 		>
 			{admin}
 		</LiveSwitchboardShell>

@@ -183,18 +183,6 @@ function decidedView(props: {
 						},
 					}
 				: null;
-		case 'unprovenCall':
-			return answer.kind === 'unprovenCall'
-				? {
-						...view,
-						state: {
-							kind: 'ended',
-							ending: { kind: 'giver', decision: answer.decision, personId },
-							endedAt,
-							delivery,
-						},
-					}
-				: null;
 		default:
 			return view satisfies never;
 	}

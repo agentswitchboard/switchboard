@@ -13,8 +13,8 @@ import { z } from 'zod';
  * and worker-build recipes. A run refuses other bytes, so its receipt identifies the build exercised.
  */
 export const jointCentralPin = {
-	commit: 'eea376f60257b2b082a6541443c7606b12cc4148',
-	branch: 'main',
+	commit: 'd3a5e2a5f46475f17f3717693ea0b01030f57f17',
+	branch: 'feat/m2b-del04-workspace-members',
 	native: {
 		/** `cargo build --locked -p codex-router-debug-hosts --features signin-test-support`. */
 		launcher: {
@@ -23,7 +23,7 @@ export const jointCentralPin = {
 				// Built with the locked Cargo recipe above, then signed for direct execution
 				// using codex-router/scripts/cargo_debug_signing_runner.sh --sign-only.
 				signedForDirectExecution:
-					'a7097d090eb0bd976969a4a4fc2215b2d5b8561a1be46974eee10f76776769e8',
+					'07f4c5b73bca33e49652784c9954ae602212882d43d0d6c7721ff23d930bea06',
 			},
 		},
 	},
@@ -32,19 +32,19 @@ export const jointCentralPin = {
 		bundles: {
 			centralScript: {
 				file: 'crates/collaboration-central-cloudflare/build-test-support/index.js',
-				sha256: 'b07a713489e74950fc2499d82a2fcf5dc866dc562cdc9a0d10aee29ab42146d7',
+				sha256: '50f58a2094deb426764fb419b76c97ec1a302e5d8e8a432b756e333b531f10e2',
 			},
 			centralWasm: {
 				file: 'crates/collaboration-central-cloudflare/build-test-support/index_bg.wasm',
-				sha256: 'ca2361e8f9650c400bc4e889bada22557500ac696b74b9bb69578fea66d37f53',
+				sha256: '0aaa3d713d0bb6ab01b36a1ac01d2ccb71b24e04c242e7a4ac998e9827174e3e',
 			},
 			linkScript: {
 				file: 'crates/collaboration-central-cloudflare/build-link-test-support/index.js',
-				sha256: '904b7e4ce1399ada41c6c0b51b1e5475dd4fdea08b12ec6846efe97a14bf4882',
+				sha256: 'dbbf9d6461b47c79562cb604bb14da56e3fd46004a5afaf4838f25e7afea4792',
 			},
 			linkWasm: {
 				file: 'crates/collaboration-central-cloudflare/build-link-test-support/index_bg.wasm',
-				sha256: 'af35475c702e7c129f7c3f174e0de39bd8589bfe76169966cc863922e9ffdd52',
+				sha256: '83611bb2ed8331d12c2c59510c0456f21001d9d8a6b054f6c24f412703aff49f',
 			},
 		},
 		/** Central's own bridge at the pinned commit; it starts `verification/targets/workerd-storage.ts`. */

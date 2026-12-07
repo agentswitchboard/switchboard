@@ -245,6 +245,34 @@ it('creates a workspace under the page operation ID, says so and reloads', async
 	]);
 });
 
+it('shows "Workspace created." in #status before it reloads, so a reload cannot lose the words', async () => {
+	// Arrange: the page's reload records what #status said at that moment.
+	const statusAtReload: string[] = [];
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply =>
+			sent.call === 'createOrganizationWorkspace'
+				? {
+						kind: 'answer',
+						body: { result: 'created', workspace: workspace(firstOperationId, 'alpha') },
+					}
+				: overviewDefaultReply(sent),
+	});
+	await render(central, false, {
+		ports: {
+			reload: (): void => {
+				statusAtReload.push(status());
+			},
+		},
+	});
+
+	// Act
+	await submitCreate('alpha');
+	await until('the page reloaded', () => statusAtReload.length > 0);
+
+	// Assert: one reload, after the created words were committed to #status.
+	expect(statusAtReload).toEqual([fleetAdminCreateWords.created]);
+});
+
 it.each([
 	{ found: 'this operation under the same name', lookup: 'alpha', created: true },
 	{ found: 'this operation under another name', lookup: 'beta', created: false },

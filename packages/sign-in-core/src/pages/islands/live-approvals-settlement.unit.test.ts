@@ -3,12 +3,15 @@ import * as React from 'react';
 import { expect, it, vi } from 'vitest';
 
 import {
+	allowDeclineApprovalView,
+	allowDeclineId,
+	allowOptionId,
 	approvalId,
-	callId,
 	card,
 	cardButton,
 	cardStatus,
 	click,
+	decidedAllowDeclineView,
 	pageButton,
 	personId,
 	providerApprovalView,
@@ -16,9 +19,8 @@ import {
 	renderLiveApprovals,
 	standInCentral,
 	statusWords,
-	unprovenCallView,
 	useLiveApprovalsRoot,
-	waitingCall,
+	waitingAllowDecline,
 	type ScriptedReply,
 } from '#sign-in-core/pages/islands/live-approvals-test-harness';
 import { unreadAfterDecisionNotice } from '#sign-in-core/pages/islands/live-approvals-view';
@@ -31,7 +33,7 @@ const savedAllow: ApprovalDecideReply = {
 	kind: 'savedDecision',
 	decision: {
 		by: { kind: 'person', personId },
-		answer: { kind: 'unprovenCall', decision: 'allow' },
+		answer: { kind: 'approval', optionId: allowOptionId },
 	},
 };
 
@@ -59,7 +61,7 @@ it.each<{
 		// Arrange: every read after the decision fails, so only the decision's answer is known.
 		let decided = false;
 		const central = standInCentral({
-			views: [waitingCall],
+			views: [waitingAllowDecline],
 			read: () => (decided ? centralFault : undefined),
 			decide: () => {
 				decided = true;
@@ -69,11 +71,11 @@ it.each<{
 		const waitingCounts: number[] = [];
 		await renderLiveApprovals({ ports: central.ports, waitingCounts });
 		await vi.waitFor(() => {
-			expect(cardButton(callId, 'Allow')?.disabled).toBe(false);
+			expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
 		});
 
 		// Act
-		await click(cardButton(callId, 'Allow'));
+		await click(cardButton(allowDeclineId, 'Allow'));
 
 		// Assert
 		await vi.waitFor(() => {
@@ -81,13 +83,13 @@ it.each<{
 		});
 		expect(central.calls.at(-1)).toStrictEqual({
 			call: 'readPersonApproval',
-			body: { requestId: callId },
+			body: { requestId: allowDeclineId },
 		});
-		expect(cardStatus(callId) ?? null).toBe(status);
+		expect(cardStatus(allowDeclineId) ?? null).toBe(status);
 		if (label !== null) {
-			expect(card(callId)?.textContent).toContain(label);
-			expect(cardButton(callId, 'Allow')?.disabled).toBe(true);
-			expect(cardButton(callId, 'Decline')?.disabled).toBe(true);
+			expect(card(allowDeclineId)?.textContent).toContain(label);
+			expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(true);
+			expect(cardButton(allowDeclineId, 'Decline')?.disabled).toBe(true);
 		}
 		expect(waitingCounts.at(-1)).toBe(0);
 		expect(central.decisions()).toHaveLength(1);
@@ -95,32 +97,24 @@ it.each<{
 );
 
 it('an older Refresh that lands after a decision cannot bring the request back to waiting', async () => {
-	// Arrange: the Refresh reads the call while it is still waiting and that reply is held; the
-	// decision is sent behind it; the read after the decision fails.
+	// Arrange: the Refresh reads the Allow/Decline approval while it is still waiting and that reply
+	// is held; the decision is sent behind it; the read after the decision fails.
 	const heldRead = Promise.withResolvers<ScriptedReply>();
-	let callReads = 0;
+	let allowDeclineReads = 0;
 	const central = standInCentral({
-		views: [waitingCall, providerApprovalView],
+		views: [waitingAllowDecline, providerApprovalView],
 		read: (requestId) => {
-			if (requestId !== callId) return undefined;
-			callReads += 1;
-			if (callReads === 1) return undefined;
-			if (callReads === 2) {
-				const waitingSnapshot = readReply(central.views, callId);
+			if (requestId !== allowDeclineId) return undefined;
+			allowDeclineReads += 1;
+			if (allowDeclineReads === 1) return undefined;
+			if (allowDeclineReads === 2) {
+				const waitingSnapshot = readReply(central.views, allowDeclineId);
 				return { kind: 'held', release: heldRead.promise.then(() => waitingSnapshot) };
 			}
 			return centralFault;
 		},
 		decide: () => {
-			central.views.set(
-				callId,
-				unprovenCallView(callId, {
-					kind: 'ended',
-					ending: { kind: 'giver', decision: 'allow', personId },
-					endedAt: '2026-11-23T12:01:00Z',
-					delivery: { kind: 'owed' },
-				}),
-			);
+			central.views.set(allowDeclineId, decidedAllowDeclineView(allowDeclineId, allowOptionId));
 			return { kind: 'answer', body: savedAllow };
 		},
 	});
@@ -128,15 +122,15 @@ it('an older Refresh that lands after a decision cannot bring the request back t
 	await renderLiveApprovals({ ports: central.ports, waitingCounts });
 	await vi.waitFor(() => {
 		expect(pageButton('Refresh')?.disabled).toBe(false);
-		expect(cardButton(callId, 'Allow')?.disabled).toBe(false);
+		expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
 	});
 
-	// Act: Refresh, decide while its read of the call is held, then let the stale read through.
+	// Act: Refresh, decide while its read of the request is held, then let the stale read through.
 	await click(pageButton('Refresh'));
 	await vi.waitFor(() => {
-		expect(callReads).toBe(2);
+		expect(allowDeclineReads).toBe(2);
 	});
-	await click(cardButton(callId, 'Allow'));
+	await click(cardButton(allowDeclineId, 'Allow'));
 	await React.act(async () => {
 		heldRead.resolve({ kind: 'close' });
 		await heldRead.promise;
@@ -150,7 +144,7 @@ it('an older Refresh that lands after a decision cannot bring the request back t
 	});
 	const waitingListing = { call: 'listPersonApprovals', body: { filter: 'waiting' } };
 	const allListing = { call: 'listPersonApprovals', body: { filter: 'all' } };
-	const readCall = { call: 'readPersonApproval', body: { requestId: callId } };
+	const readAllowDecline = { call: 'readPersonApproval', body: { requestId: allowDeclineId } };
 	const readApproval = { call: 'readPersonApproval', body: { requestId: approvalId } };
 	expect(
 		central.calls.map((sent) =>
@@ -159,41 +153,42 @@ it('an older Refresh that lands after a decision cannot bring the request back t
 	).toStrictEqual([
 		waitingListing,
 		allListing,
-		readCall,
+		readAllowDecline,
 		readApproval,
 		waitingListing,
 		allListing,
-		readCall,
+		readAllowDecline,
 		{ call: 'decidePersonApproval' },
 		readApproval,
-		readCall,
+		readAllowDecline,
 	]);
-	expect(cardStatus(callId)).toBe('decided');
-	expect(cardButton(callId, 'Allow')?.disabled).toBe(true);
+	expect(cardStatus(allowDeclineId)).toBe('decided');
+	expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(true);
 	expect(cardStatus(approvalId)).toBe('waiting');
 	expect(waitingCounts.at(-1)).toBe(1);
 });
 
 it('an older Refresh cannot restore a request after a follow-up read returns notVisible', async () => {
-	// Arrange: Refresh lists 3 requests. Read 1 (callId) is held while decide queues behind it.
-	// When read 1 releases, decide runs -> Refresh queues read 2 (approvalId, immediate) -> decide's
-	// follow-up read of callId (notVisible) queues behind read 2 -> Refresh queues read 3 (thirdId,
-	// held). Thus follow-up notVisible settles and removes callId WHILE Refresh is still pending on
-	// read 3; releasing read 3 then lets the stale Refresh snapshot publish after notVisible.
+	// Arrange: Refresh lists 3 requests. Read 1 (allowDeclineId) is held while decide queues behind
+	// it. When read 1 releases, decide runs -> Refresh queues read 2 (approvalId, immediate) ->
+	// decide's follow-up read of allowDeclineId (notVisible) queues behind read 2 -> Refresh queues
+	// read 3 (thirdId, held). Thus follow-up notVisible settles and removes allowDeclineId WHILE
+	// Refresh is still pending on read 3; releasing read 3 then lets the stale Refresh snapshot
+	// publish after notVisible.
 	const thirdId = '019a3dce-2000-7000-8000-000000000099';
-	const thirdCall = unprovenCallView(thirdId, { kind: 'waiting' });
+	const thirdApproval = allowDeclineApprovalView(thirdId, { kind: 'waiting', status: 'pending' });
 	const heldFirstRead = Promise.withResolvers<ScriptedReply>();
 	const heldThirdRead = Promise.withResolvers<ScriptedReply>();
-	let callReads = 0;
+	let allowDeclineReads = 0;
 	let thirdReads = 0;
 	const central = standInCentral({
-		views: [waitingCall, providerApprovalView, thirdCall],
+		views: [waitingAllowDecline, providerApprovalView, thirdApproval],
 		read: (requestId) => {
-			if (requestId === callId) {
-				callReads += 1;
-				if (callReads === 1) return undefined;
-				if (callReads === 2) {
-					const waitingSnapshot = readReply(central.views, callId);
+			if (requestId === allowDeclineId) {
+				allowDeclineReads += 1;
+				if (allowDeclineReads === 1) return undefined;
+				if (allowDeclineReads === 2) {
+					const waitingSnapshot = readReply(central.views, allowDeclineId);
 					return { kind: 'held', release: heldFirstRead.promise.then(() => waitingSnapshot) };
 				}
 				return { kind: 'answer', body: { kind: 'notVisible' } };
@@ -212,25 +207,25 @@ it('an older Refresh cannot restore a request after a follow-up read returns not
 	await renderLiveApprovals({ ports: central.ports, waitingCounts });
 	await vi.waitFor(() => {
 		expect(pageButton('Refresh')?.disabled).toBe(false);
-		expect(cardButton(callId, 'Allow')?.disabled).toBe(false);
+		expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
 	});
 
 	// Act 1: Start Refresh (parks on read 1), click Allow (queues decide), then release read 1 so
 	// decide + read 2 + follow-up notVisible all complete while Refresh parks on read 3.
 	await click(pageButton('Refresh'));
 	await vi.waitFor(() => {
-		expect(callReads).toBe(2);
+		expect(allowDeclineReads).toBe(2);
 	});
-	await click(cardButton(callId, 'Allow'));
+	await click(cardButton(allowDeclineId, 'Allow'));
 	await React.act(async () => {
 		heldFirstRead.resolve({ kind: 'close' });
 		await heldFirstRead.promise;
 	});
 
-	// Assert 1: follow-up notVisible removed callId WHILE Refresh is still pending on read 3.
+	// Assert 1: follow-up notVisible removed allowDeclineId WHILE Refresh is still pending on read 3.
 	await vi.waitFor(() => {
 		expect(thirdReads).toBe(2);
-		expect(cardStatus(callId)).toBeUndefined();
+		expect(cardStatus(allowDeclineId)).toBeUndefined();
 	});
 	expect(pageButton('Refresh')?.disabled).toBe(true);
 
@@ -240,11 +235,12 @@ it('an older Refresh cannot restore a request after a follow-up read returns not
 		await heldThirdRead.promise;
 	});
 
-	// Assert 2: the newer notVisible result wins over the older Refresh snapshot; callId stays gone.
+	// Assert 2: the newer notVisible result wins over the older Refresh snapshot; allowDeclineId
+	// stays gone.
 	await vi.waitFor(() => {
 		expect(pageButton('Refresh')?.disabled).toBe(false);
 	});
-	expect(cardStatus(callId)).toBeUndefined();
+	expect(cardStatus(allowDeclineId)).toBeUndefined();
 	expect(cardStatus(approvalId)).toBe('waiting');
 	expect(cardStatus(thirdId)).toBe('waiting');
 	expect(waitingCounts.at(-1)).toBe(2);

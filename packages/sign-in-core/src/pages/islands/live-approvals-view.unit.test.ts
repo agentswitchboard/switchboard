@@ -4,12 +4,15 @@ import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import {
+	allowDeclineId,
+	allowOptionId,
 	approvalId,
-	callId,
 	card,
 	cardButton,
 	click,
-	endedCallId,
+	decidedAllowDeclineView,
+	declineOptionId,
+	endedAllowDeclineId,
 	listedSummary,
 	pageButton,
 	personId,
@@ -17,10 +20,9 @@ import {
 	renderLiveApprovals,
 	standInCentral,
 	statusWords,
-	timedOutCall,
-	unprovenCallView,
+	timedOutAllowDecline,
 	useLiveApprovalsRoot,
-	waitingCall,
+	waitingAllowDecline,
 	type ScriptedReply,
 } from '#sign-in-core/pages/islands/live-approvals-test-harness';
 import {
@@ -31,9 +33,11 @@ import { maxPersonApprovalPages } from '#sign-in-core/pages/islands/person-appro
 
 useLiveApprovalsRoot();
 
-it("renders central's approvals above the machine logins, without Abort, and counts the waiting ones", async () => {
+it("renders central's approvals above the machine logins and counts the waiting ones", async () => {
 	// Arrange
-	const central = standInCentral({ views: [providerApprovalView, waitingCall, timedOutCall] });
+	const central = standInCentral({
+		views: [providerApprovalView, waitingAllowDecline, timedOutAllowDecline],
+	});
 	const waitingCounts: number[] = [];
 
 	// Act
@@ -46,9 +50,9 @@ it("renders central's approvals above the machine logins, without Abort, and cou
 	expect(document.querySelector('[data-sb-view="m2-approvals-inbox"]')?.textContent).toContain(
 		'2 waiting',
 	);
-	expect(card(endedCallId)?.getAttribute('data-sb-approval-status')).toBe('timedOut');
-	expect(cardButton(callId, 'Abort')).toBeUndefined();
-	expect(cardButton(callId, 'Allow')?.disabled).toBe(false);
+	expect(card(endedAllowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('timedOut');
+	expect(cardButton(endedAllowDeclineId, 'Allow')?.disabled).toBe(true);
+	expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
 	const machineLogins = document.querySelector('section[aria-label="Machine logins"]');
 	expect(machineLogins?.querySelector('[data-sb-view="approvals-home"]')).not.toBeNull();
 	expect(machineLogins?.textContent).toContain('build-mac');
@@ -58,8 +62,8 @@ it("renders central's approvals above the machine logins, without Abort, and cou
 		{ call: 'listPersonApprovals', body: { filter: 'waiting' } },
 		{ call: 'listPersonApprovals', body: { filter: 'all' } },
 		{ call: 'readPersonApproval', body: { requestId: approvalId } },
-		{ call: 'readPersonApproval', body: { requestId: callId } },
-		{ call: 'readPersonApproval', body: { requestId: endedCallId } },
+		{ call: 'readPersonApproval', body: { requestId: allowDeclineId } },
+		{ call: 'readPersonApproval', body: { requestId: endedAllowDeclineId } },
 	]);
 	expect(document.querySelector('[data-sb-live-approvals-more-waiting]')).toBeNull();
 });
@@ -68,7 +72,7 @@ it('says more waiting requests remain when the waiting listing stops with centra
 	// Arrange: the waiting listing names a fresh cursor on every page.
 	let waitingPages = 0;
 	const central = standInCentral({
-		views: [waitingCall, timedOutCall],
+		views: [waitingAllowDecline, timedOutAllowDecline],
 		list: (body) => {
 			if (body['filter'] !== 'waiting') return undefined;
 			waitingPages += 1;
@@ -76,7 +80,7 @@ it('says more waiting requests remain when the waiting listing stops with centra
 				kind: 'answer',
 				body: {
 					kind: 'page',
-					items: [listedSummary(waitingCall)],
+					items: [listedSummary(waitingAllowDecline)],
 					next: `019a3dce-2000-7000-8000-${(0x900 + waitingPages).toString(16).padStart(12, '0')}`,
 				},
 			};
@@ -89,18 +93,18 @@ it('says more waiting requests remain when the waiting listing stops with centra
 
 	// Assert
 	await vi.waitFor(() => {
-		expect(card(callId)).not.toBeNull();
+		expect(card(allowDeclineId)).not.toBeNull();
 	});
 	expect(document.querySelector('[data-sb-live-approvals-more-waiting]')?.textContent?.trim()).toBe(
 		moreWaitingWords,
 	);
-	expect(card(endedCallId)).not.toBeNull();
+	expect(card(endedAllowDeclineId)).not.toBeNull();
 	expect(statusWords()).toBe('');
 	expect(waitingCounts.at(-1)).toBe(1);
 	expect(waitingPages).toBe(maxPersonApprovalPages);
 	expect(
 		central.calls.filter(
-			(sent) => sent.call === 'readPersonApproval' && sent.body['requestId'] === callId,
+			(sent) => sent.call === 'readPersonApproval' && sent.body['requestId'] === allowDeclineId,
 		),
 	).toHaveLength(1);
 });
@@ -109,7 +113,7 @@ it('decides a provider approval with one tap, locks the card in flight, then sho
 	// Arrange
 	const release = Promise.withResolvers<ScriptedReply>();
 	const central = standInCentral({
-		views: [providerApprovalView, waitingCall],
+		views: [providerApprovalView, waitingAllowDecline],
 		decide: () => ({ kind: 'held', release: release.promise }),
 	});
 	const waitingCounts: number[] = [];
@@ -174,53 +178,44 @@ it.each<{ readonly second: 'Allow' | 'Decline'; readonly sameOperation: boolean 
 		// Arrange: the first decision's link closes before central answers.
 		let decides = 0;
 		const central = standInCentral({
-			views: [waitingCall],
+			views: [waitingAllowDecline],
 			decide: (body) => {
 				decides += 1;
 				if (decides === 1) return { kind: 'close' };
-				const answer = z.object({ decision: z.enum(['allow', 'decline']) }).parse(body['answer']);
-				central.views.set(
-					callId,
-					unprovenCallView(callId, {
-						kind: 'ended',
-						ending: { kind: 'giver', decision: answer.decision, personId },
-						endedAt: '2026-11-23T12:01:00Z',
-						delivery: { kind: 'owed' },
-					}),
-				);
+				const answer = z
+					.object({ kind: z.literal('approval'), optionId: z.number().int() })
+					.parse(body['answer']);
+				central.views.set(allowDeclineId, decidedAllowDeclineView(allowDeclineId, answer.optionId));
 				return {
 					kind: 'answer',
 					body: {
 						kind: 'savedDecision',
-						decision: {
-							by: { kind: 'person', personId },
-							answer: { kind: 'unprovenCall', decision: answer.decision },
-						},
+						decision: { by: { kind: 'person', personId }, answer },
 					},
 				};
 			},
 		});
 		await renderLiveApprovals({ ports: central.ports });
 		await vi.waitFor(() => {
-			expect(cardButton(callId, 'Allow')).toBeDefined();
+			expect(cardButton(allowDeclineId, 'Allow')).toBeDefined();
 		});
 
 		// Act
-		await click(cardButton(callId, 'Allow'));
+		await click(cardButton(allowDeclineId, 'Allow'));
 		await vi.waitFor(() => {
 			expect(statusWords()).toBe('Central did not answer. Your decision is safe to send again.');
 		});
-		await click(cardButton(callId, second));
+		await click(cardButton(allowDeclineId, second));
 
 		// Assert
 		await vi.waitFor(() => {
-			expect(card(callId)?.getAttribute('data-sb-approval-status')).not.toBe('waiting');
+			expect(card(allowDeclineId)?.getAttribute('data-sb-approval-status')).not.toBe('waiting');
 		});
 		const [first, retried] = central.decisions();
 		expect(retried?.['operationId'] === first?.['operationId']).toBe(sameOperation);
 		expect(retried?.['answer']).toStrictEqual({
-			kind: 'unprovenCall',
-			decision: second === 'Allow' ? 'allow' : 'decline',
+			kind: 'approval',
+			optionId: second === 'Allow' ? allowOptionId : declineOptionId,
 		});
 		expect(statusWords()).toBe('');
 	},
@@ -229,7 +224,7 @@ it.each<{ readonly second: 'Allow' | 'Decline'; readonly sameOperation: boolean 
 it('says the person may not decide approvals and still shows their machine logins', async () => {
 	// Arrange
 	const central = standInCentral({
-		views: [waitingCall],
+		views: [waitingAllowDecline],
 		list: () => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }),
 	});
 	const waitingCounts: number[] = [];
@@ -253,7 +248,7 @@ it('says approvals are unavailable when central does not answer, and Refresh loa
 	// Arrange: the first listing's link closes; later ones answer.
 	let listings = 0;
 	const central = standInCentral({
-		views: [waitingCall],
+		views: [waitingAllowDecline],
 		list: () => {
 			listings += 1;
 			return listings === 1 ? { kind: 'close' } : undefined;
@@ -263,7 +258,7 @@ it('says approvals are unavailable when central does not answer, and Refresh loa
 	await vi.waitFor(() => {
 		expect(statusWords()).toBe('Approvals are unavailable right now. Refresh to try again.');
 	});
-	expect(card(callId)).toBeNull();
+	expect(card(allowDeclineId)).toBeNull();
 
 	// Act
 	const refresh = pageButton('Refresh');
@@ -274,7 +269,7 @@ it('says approvals are unavailable when central does not answer, and Refresh loa
 
 	// Assert
 	await vi.waitFor(() => {
-		expect(card(callId)).not.toBeNull();
+		expect(card(allowDeclineId)).not.toBeNull();
 	});
 	expect(statusWords()).toBe('');
 	// The failed load stopped at its first listing; Refresh lists waiting, then all.
@@ -303,16 +298,16 @@ it.each([
 ] as const)('tells the person central answered $outcome.kind', async ({ outcome, words }) => {
 	// Arrange
 	const central = standInCentral({
-		views: [waitingCall],
+		views: [waitingAllowDecline],
 		decide: () => ({ kind: 'answer', body: outcome }),
 	});
 	await renderLiveApprovals({ ports: central.ports });
 	await vi.waitFor(() => {
-		expect(cardButton(callId, 'Decline')).toBeDefined();
+		expect(cardButton(allowDeclineId, 'Decline')).toBeDefined();
 	});
 
 	// Act
-	await click(cardButton(callId, 'Decline'));
+	await click(cardButton(allowDeclineId, 'Decline'));
 
 	// Assert
 	await vi.waitFor(() => {

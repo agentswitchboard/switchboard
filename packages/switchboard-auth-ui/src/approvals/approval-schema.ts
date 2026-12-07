@@ -121,27 +121,6 @@ export const questionOfferSchema = z.object({
 });
 export type QuestionOffer = z.infer<typeof questionOfferSchema>;
 
-export const sessionCallOperationSchema = z.discriminatedUnion('kind', [
-	z.object({
-		kind: z.literal('startSession'),
-		agentProgram: z.enum(['claude', 'cursor']),
-		workingFolder: z.string().min(1),
-		/** Central's `SessionCallMode`: the Router's own non-empty mode name, shown as given. */
-		mode: z.string().min(1),
-		workFolders: z.array(z.string().min(1)),
-	}),
-	z.object({
-		kind: z.literal('endSessionForGood'),
-		sessionId: z.string().min(1),
-	}),
-]);
-export type SessionCallOperation = z.infer<typeof sessionCallOperationSchema>;
-
-export const callOfferSchema = z.object({
-	operation: sessionCallOperationSchema,
-});
-export type CallOffer = z.infer<typeof callOfferSchema>;
-
 export const approvalRequestStatusSchema = z.enum([
 	'waiting',
 	'decided',
@@ -204,10 +183,6 @@ const approvalRequestBaseSchema = z.object({
 	status: approvalRequestStatusSchema,
 });
 
-/** Decisions a person can make on an unproven session call (R12 Case 1). */
-export const unprovenCallDecisionSchema = z.enum(['allow', 'decline', 'abort']);
-export type UnprovenCallDecision = z.infer<typeof unprovenCallDecisionSchema>;
-
 /** Typed M2 decision payload dispatched on one-tap clicks (R12 / V12, zero 2FA step-up). */
 export const m2DecideAnswerSchema = z.union([
 	z.strictObject({
@@ -223,10 +198,6 @@ export const m2DecideAnswerSchema = z.union([
 	z.strictObject({
 		kind: z.literal('providerQuestion'),
 		decision: z.enum(['decline', 'abort']),
-	}),
-	z.strictObject({
-		kind: z.literal('unprovenCall'),
-		decision: unprovenCallDecisionSchema,
 	}),
 ]);
 export type M2DecideAnswer = z.infer<typeof m2DecideAnswerSchema>;
@@ -253,11 +224,6 @@ const approvalRequestKindSchema = z.discriminatedUnion('kind', [
 		 */
 		answerWithheld: z.literal(true).optional(),
 		offer: questionOfferSchema,
-	}),
-	approvalRequestBaseSchema.extend({
-		kind: z.literal('unprovenCall'),
-		decision: unprovenCallDecisionSchema.optional(),
-		offer: callOfferSchema,
 	}),
 ]);
 

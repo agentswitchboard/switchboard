@@ -210,25 +210,6 @@ export function createInitialPrototypeState(): PrototypeState {
 				},
 			},
 			{
-				kind: 'unprovenCall',
-				requestId: 'cal-01a22d',
-				workspaceId: 'ws-default',
-				workspace: 'staging',
-				originKind: 'machine_session',
-				machineId: 'mac-studio-01',
-				expiresLabel: 'Expires in 54m',
-				status: 'waiting',
-				offer: {
-					operation: {
-						kind: 'startSession',
-						agentProgram: 'claude',
-						workingFolder: '~/code/projects/switchboard-public',
-						mode: 'default',
-						workFolders: ['~/code/projects/switchboard-public'],
-					},
-				},
-			},
-			{
 				kind: 'providerApproval',
 				requestId: 'apr-01a22b',
 				workspaceId: 'ws-prod',
