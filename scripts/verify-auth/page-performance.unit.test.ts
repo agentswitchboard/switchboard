@@ -357,7 +357,7 @@ describe('page performance observation guards', () => {
 	it('fails when an in-flight JS chunk never settles before cutoff so it cannot pass a tight budget', async () => {
 		const route = '/sign-in';
 		const chunk = createFakeAsset({
-			url: `${origin}/assets/sign-in-pages-chunk.js`,
+			url: `${origin}/assets/mount-page-islands-a1b2c3d4e5f60718.js`,
 			resourceType: 'script',
 			contentType: 'application/javascript',
 			transferBytes: 90_000,
@@ -395,7 +395,7 @@ describe('page performance observation guards', () => {
 	it('waits for a late-settling JS chunk and enforces the byte budget against its real size', async () => {
 		const route = '/sign-in';
 		const chunk = createFakeAsset({
-			url: `${origin}/assets/sign-in-pages-late.js`,
+			url: `${origin}/assets/mount-page-islands-a1b2c3d4e5f60718.js`,
 			resourceType: 'script',
 			contentType: 'application/javascript',
 			transferBytes: 90_000,
@@ -443,7 +443,7 @@ describe('page performance observation guards', () => {
 		const chunkOneBodyStarted = Promise.withResolvers<void>();
 		const chunkOneBody = Promise.withResolvers<Uint8Array>();
 		const chunkOne = createFakeAsset({
-			url: `${origin}/assets/sign-in-pages-chunk-1.js`,
+			url: `${origin}/assets/ceremony-island-a1b2c3d4e5f60718.js`,
 			resourceType: 'script',
 			contentType: 'application/javascript',
 			transferBytes: 10,
@@ -454,7 +454,7 @@ describe('page performance observation guards', () => {
 			},
 		});
 		const chunkTwo = createFakeAsset({
-			url: `${origin}/assets/sign-in-pages-chunk-2.js`,
+			url: `${origin}/assets/mount-page-islands-b1c2d3e4f5a60718.js`,
 			resourceType: 'script',
 			contentType: 'application/javascript',
 			transferBytes: 1_100_000,

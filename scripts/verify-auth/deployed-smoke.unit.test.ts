@@ -39,7 +39,7 @@ const validSignInHtml = [
 	'</head>',
 	'<body>',
 	'<div id="switchboard-root"></div>',
-	'<script nonce="abc123" type="module">import { mountSignInIslands } from "/assets/sign-in-pages-e5f6a7b8.js"; mountSignInIslands(document);</script>',
+	'<script nonce="abc123" type="module">import { mountSignInIslands } from "/assets/ceremony-island-e5f6a7b8c9d0e1f2.js"; mountSignInIslands(document);</script>',
 	'</body>',
 	'</html>',
 ].join('');
@@ -100,7 +100,7 @@ function createMockFetch(overrides: MockRouteOverrides = {}): FetchLike {
 					headers: { 'content-type': 'text/css; charset=utf-8' },
 				});
 			}
-			case '/assets/sign-in-pages-e5f6a7b8.js': {
+			case '/assets/ceremony-island-e5f6a7b8c9d0e1f2.js': {
 				if (overrides.jsAsset !== undefined) return overrides.jsAsset();
 				return new Response('export function mountSignInIslands() {}', {
 					status: 200,
@@ -148,7 +148,7 @@ it('passes all 5 read-only checks and writes a secret-free JSON report', async (
 			passed: true,
 		}),
 		expect.objectContaining({
-			path: '/assets/sign-in-pages-e5f6a7b8.js',
+			path: '/assets/ceremony-island-e5f6a7b8c9d0e1f2.js',
 			kind: 'js',
 			status: 200,
 			passed: true,
@@ -280,7 +280,7 @@ it('fails sign-in-page-and-csp and sign-in-assets when CSS or JS references are 
 	const assetsCheck = report.checks.find((check) => check.name === 'sign-in-assets');
 	expect(pageCheck?.passed).toBe(false);
 	expect(pageCheck?.detail).toContain('sign-in-*.css');
-	expect(pageCheck?.detail).toContain('sign-in-pages-*.js');
+	expect(pageCheck?.detail).toContain('ceremony-island-*.js');
 	expect(assetsCheck?.passed).toBe(false);
 });
 
@@ -313,7 +313,7 @@ it('fails sign-in-assets when the referenced JS asset returns 404', async (): Pr
 	const assetsCheck = report.checks.find((check) => check.name === 'sign-in-assets');
 	expect(assetsCheck?.passed).toBe(false);
 	expect(assetsCheck?.status).toBe(404);
-	expect(assetsCheck?.detail).toContain('/assets/sign-in-pages-e5f6a7b8.js');
+	expect(assetsCheck?.detail).toContain('/assets/ceremony-island-e5f6a7b8c9d0e1f2.js');
 });
 
 it('fails error-surface when /api/auth/error returns JSON instead of HTML', async (): Promise<void> => {
@@ -416,18 +416,18 @@ it('parses CSP directives and deduplicates extracted sign-in asset paths', (): v
 	expect(directives['font-src']).toEqual(["'self'"]);
 
 	const extracted = extractSignInAssetPaths(
-		`<link href="/assets/sign-in-1234abcd.css"><link href="/assets/sign-in-1234abcd.css"><script>import "/assets/sign-in-pages-5678ef01.js";</script>`,
+		`<link href="/assets/sign-in-1234abcd.css"><link href="/assets/sign-in-1234abcd.css"><script>import "/assets/ceremony-island-5678ef010234abcd.js"; import "/assets/ceremony-island-5678ef010234abcd.js";</script>`,
 	);
 	expect(extracted).toEqual({
 		cssPaths: ['/assets/sign-in-1234abcd.css'],
-		jsPaths: ['/assets/sign-in-pages-5678ef01.js'],
+		jsPaths: ['/assets/ceremony-island-5678ef010234abcd.js'],
 	});
 });
 
-it('rejects unhashed or non-hex sign-in CSS/JS asset references', async (): Promise<void> => {
+it('rejects malformed fingerprints and JS entries for other routes', async (): Promise<void> => {
 	expect(
 		extractSignInAssetPaths(
-			`<link href="/assets/sign-in-.css"><link href="/assets/sign-in-foo.css"><script>import "/assets/sign-in-pages-bar.js";</script>`,
+			`<link href="/assets/sign-in-.css"><link href="/assets/sign-in-foo.css"><script>import "/assets/ceremony-island-bar.js"; import "/assets/ceremony-island-5678ef01.js"; import "/assets/me-island-5678ef010234abcd.js";</script>`,
 		),
 	).toEqual({
 		cssPaths: [],
@@ -441,7 +441,10 @@ it('rejects unhashed or non-hex sign-in CSS/JS asset references', async (): Prom
 				new Response(
 					validSignInHtml
 						.replace('/assets/sign-in-a1b2c3d4.css', '/assets/sign-in-foo.css')
-						.replace('/assets/sign-in-pages-e5f6a7b8.js', '/assets/sign-in-pages-bar.js'),
+						.replace(
+							'/assets/ceremony-island-e5f6a7b8c9d0e1f2.js',
+							'/assets/ceremony-island-bar.js',
+						),
 					{
 						status: 200,
 						headers: {
@@ -458,7 +461,7 @@ it('rejects unhashed or non-hex sign-in CSS/JS asset references', async (): Prom
 	const pageCheck = report.checks.find((check) => check.name === 'sign-in-page-and-csp');
 	expect(pageCheck?.passed).toBe(false);
 	expect(pageCheck?.detail).toContain('sign-in-*.css');
-	expect(pageCheck?.detail).toContain('sign-in-pages-*.js');
+	expect(pageCheck?.detail).toContain('ceremony-island-*.js');
 });
 
 it.each(["'unsafe-eval'", '*', 'https:', 'http:'])(

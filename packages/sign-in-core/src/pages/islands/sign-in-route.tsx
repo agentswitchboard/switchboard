@@ -1,5 +1,8 @@
 /** @jsxImportSource react */
-import { SignInCardView, type SignInErrorState } from '@agent-collaboration/switchboard-auth-ui';
+import {
+	SignInCardView,
+	type SignInErrorState,
+} from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import * as React from 'react';
 import { z } from 'zod';
 

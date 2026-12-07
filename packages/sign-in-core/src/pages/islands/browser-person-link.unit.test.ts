@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import {
 	mintBrowserUuidV7,
@@ -145,6 +145,47 @@ it('queues text frames in order, then delivers the close code to every later rea
 		{ kind: 'closed', code: personLinkReconnectCloseCode },
 	]);
 	expect(connection.isOpen()).toBe(false);
+});
+
+it('dials with the pre-boot response without posting another mint', async () => {
+	// Arrange
+	const { ports, mints } = scriptedPorts([]);
+	const consumePrebootTokenResponse = vi.fn(async (): Promise<Response> => minted('preboot'));
+
+	// Act
+	const opening = openBrowserPersonLink({
+		organizationId,
+		ports: { ...ports, consumePrebootTokenResponse },
+	});
+	const socket = await socketNumber(0);
+	socket.open();
+
+	// Assert
+	expect((await opening).kind).toBe('open');
+	expect(consumePrebootTokenResponse.mock.calls).toEqual([[organizationId]]);
+	expect(mints).toEqual([]);
+	expect(socket.protocols).toEqual(['switchboard.v1', 'bearer.preboot']);
+});
+
+it('posts a recovery mint after the pre-boot token fails to open a socket', async () => {
+	// Arrange
+	const { ports, mints } = scriptedPorts([minted('retry')]);
+	const consumePrebootTokenResponse = vi.fn(async (): Promise<Response> => minted('preboot'));
+
+	// Act
+	const opening = openBrowserPersonLink({
+		organizationId,
+		ports: { ...ports, consumePrebootTokenResponse },
+	});
+	(await socketNumber(0)).closeFromCentral(1006);
+	const retried = await socketNumber(1);
+	retried.open();
+
+	// Assert
+	expect((await opening).kind).toBe('open');
+	expect(consumePrebootTokenResponse.mock.calls).toEqual([[organizationId]]);
+	expect(mints.map((mint) => mint.init.body)).toEqual(['{"previousAttempt":"not-opened"}']);
+	expect(retried.protocols).toEqual(['switchboard.v1', 'bearer.retry']);
 });
 
 it.each([

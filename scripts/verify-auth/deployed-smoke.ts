@@ -218,7 +218,7 @@ export function extractSignInAssetPaths(html: string): {
 		}
 	}
 
-	const jsPattern = /["']((?:[^"'<>\s]*\/)?sign-in-pages-[a-f0-9]{8,}\.js)["']/gu;
+	const jsPattern = /["']((?:[^"'<>\s]*\/)?ceremony-island-[a-f0-9]{16}\.js)["']/gu;
 	for (const match of html.matchAll(jsPattern)) {
 		const captured = match[1];
 		if (captured !== undefined) {
@@ -416,7 +416,7 @@ async function checkSignInPageAndCsp(props: {
 			failures.push('HTML missing referenced sign-in-*.css stylesheet');
 		}
 		if (jsPaths.length === 0) {
-			failures.push('HTML missing referenced sign-in-pages-*.js script');
+			failures.push('HTML missing referenced ceremony-island-*.js script');
 		}
 		for (const rawRef of [...cssPaths, ...jsPaths]) {
 			const resolved = resolveSameOriginAssetUrl(rawRef, props.origin);

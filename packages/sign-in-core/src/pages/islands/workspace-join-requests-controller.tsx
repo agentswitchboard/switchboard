@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { describeSupersededJoinRequest } from '@agent-collaboration/switchboard-auth-ui';
+import { describeSupersededJoinRequest } from '@agent-collaboration/switchboard-auth-ui/admin';
 import * as React from 'react';
 
 import {

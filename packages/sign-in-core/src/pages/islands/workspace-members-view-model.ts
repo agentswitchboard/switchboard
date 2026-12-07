@@ -5,7 +5,7 @@ import {
 	type WorkspaceMembershipRefusal as SheetMembershipRefusal,
 	type WorkspaceMembershipStatus,
 	type WorkspaceRole,
-} from '@agent-collaboration/switchboard-auth-ui';
+} from '@agent-collaboration/switchboard-auth-ui/admin';
 
 import type {
 	OrganizationWorkspace,

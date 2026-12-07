@@ -12,7 +12,7 @@ useControlledSignInClock();
 
 const hosts = ['node', 'cloudflare'] as const;
 const listPath = '/api/auth/passkey/list-user-passkeys';
-const pageIsland = /\/assets\/sign-in-pages-[^/]+\.js$/u;
+const pageIsland = /\/assets\/me-island-[a-f0-9]{16}\.js$/u;
 
 it.each(hosts)(
 	'sign-in navigation Me wait follows the second visit, not the first visit document that is also at /me, on %s',

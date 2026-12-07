@@ -22,7 +22,10 @@ const fixedNonce = '000102030405060708090a0b0c0d0e0f';
 const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
 const operationId = uuid7Schema.parse('019a3dce-2000-7000-8000-0000000000a2');
 
-async function servedPage(showPeopleLink: boolean): Promise<{
+async function servedPage(
+	showPeopleLink: boolean,
+	viewerPersonId?: string,
+): Promise<{
 	readonly response: Response;
 	readonly page: Document;
 }> {
@@ -35,6 +38,7 @@ async function servedPage(showPeopleLink: boolean): Promise<{
 		organizationName: '<script>untrusted()</script>',
 		operationId,
 		showPeopleLink,
+		...(viewerPersonId === undefined ? {} : { viewerPersonId }),
 		crypto: fixedBytesCrypto,
 		centralWebSocketOrigin: 'wss://central.example.invalid',
 	});
@@ -157,9 +161,12 @@ it('derives platform-specific default passkey names from navigator userAgent', (
 	expect(defaultPasskeyName('')).toBe('Device Passkey');
 });
 
-it('hands the island its state and runs no script but the nonce-gated island bootstrap', async () => {
+it('hands the island the authenticated viewer and places pre-boot before the island module', async () => {
+	// Arrange
+	const viewerPersonId = '019a3dce-2000-7000-8000-000000000003';
+
 	// Act
-	const { response, page } = await servedPage(true);
+	const { response, page } = await servedPage(true, viewerPersonId);
 
 	// Assert
 	expect(response.headers.get('cache-control')).toBe('no-store');
@@ -176,12 +183,15 @@ it('hands the island its state and runs no script but the nonce-gated island boo
 		organizationName: '<script>untrusted()</script>',
 		operationId,
 		showPeopleLink: true,
+		viewerPersonId,
 	});
 	const scripts = [...page.querySelectorAll('script')];
 	expect(scripts.map((script) => [script.type, script.getAttribute('nonce')])).toEqual([
+		['', fixedNonce],
 		['module', fixedNonce],
 	]);
-	expect(scripts[0]?.textContent).toContain('mountSignInIslands(document)');
+	expect(scripts[0]?.textContent).toContain('__switchboardPrebootWebToken');
+	expect(scripts[1]?.textContent).toContain('mountSignInIslands(document)');
 	expect(page.querySelector('noscript')?.textContent).toBe('Enable JavaScript to use Switchboard.');
 });
 

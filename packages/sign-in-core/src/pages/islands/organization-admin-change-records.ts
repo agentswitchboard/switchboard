@@ -1,4 +1,4 @@
-import { formatShortId, type AuditChangeRow } from '@agent-collaboration/switchboard-auth-ui';
+import { formatShortId, type AuditChangeRow } from '@agent-collaboration/switchboard-auth-ui/admin';
 
 import type {
 	AuditRecord,

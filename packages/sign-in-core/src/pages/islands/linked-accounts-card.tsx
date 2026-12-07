@@ -3,7 +3,7 @@ import {
 	LinkedAccountsSection,
 	type LinkableProvider,
 	type LinkedAccountRow,
-} from '@agent-collaboration/switchboard-auth-ui';
+} from '@agent-collaboration/switchboard-auth-ui/admin';
 import type * as React from 'react';
 
 export type { LinkableProvider, LinkedAccountRow };

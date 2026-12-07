@@ -26,6 +26,7 @@ export function adminPageRedirectUri(configuration: Pick<SignInConfiguration, 'i
 export function organizationAdminPage(props: {
 	readonly organizationId: OrganizationId;
 	readonly organizationName: string;
+	readonly viewerPersonId?: string;
 	/**
 	 * UUIDv7 from the injected ID source: central's ledger key and, for a create, the
 	 * workspace's ID. Kept on this page's retries after no answer; replaced once central has
@@ -43,6 +44,7 @@ export function organizationAdminPage(props: {
 	return renderOrganizationAdminPage({
 		organizationId: props.organizationId,
 		organizationName: props.organizationName,
+		...(props.viewerPersonId === undefined ? {} : { viewerPersonId: props.viewerPersonId }),
 		operationId: props.operationId,
 		showPeopleLink: props.showPeopleLink,
 		...(props.navigation === undefined ? {} : { navigation: props.navigation }),

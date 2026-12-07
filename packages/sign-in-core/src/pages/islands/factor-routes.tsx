@@ -3,7 +3,7 @@ import {
 	FactorRefusalView,
 	FactorSetupView,
 	RecoveryCodesView,
-} from '@agent-collaboration/switchboard-auth-ui';
+} from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import { buttonVariants, toast } from '@agent-collaboration/switchboard-ui';
 import * as React from 'react';
 

@@ -704,6 +704,48 @@ it.each([
 	expect(copy.querySelector('svg')?.classList.contains('lucide-check')).toBe(marked);
 });
 
+it('labels the bootstrapped viewer as You without looking up the session', async () => {
+	// Arrange
+	const viewerPersonId = '019a3dce-2000-7000-8000-000000000001';
+	const loadViewerPersonId = vi.fn(async (): Promise<string> => 'a-different-person');
+	const central = scriptedCentral({
+		loadViewerPersonId,
+		reply: (sent): ScriptedReply =>
+			sent.call === 'readOrganizationChangeRecords'
+				? {
+						kind: 'answer',
+						body: {
+							result: 'records',
+							records: [
+								{
+									id: '019a3dce-2000-7000-8000-0000000000e1',
+									requestId: 'request-actor',
+									createdAtMillis,
+									targetId: organizationId,
+									kind: 'workspaceCreated',
+									origin: {
+										kind: 'person',
+										personId: viewerPersonId,
+										permissionChecked: 'workspace:create',
+									},
+								},
+							],
+							next: null,
+						},
+					}
+				: overviewDefaultReply(sent),
+	});
+
+	// Act
+	await render(central, false, { viewerPersonId });
+	const actorCell = '#change-records tr[data-change-record-row] td:nth-child(2)';
+	await until('change record loaded', () => document.querySelector(actorCell) !== null);
+
+	// Assert
+	expect(document.querySelector(actorCell)?.textContent).toBe('You');
+	expect(loadViewerPersonId).not.toHaveBeenCalled();
+});
+
 it('resolves audit Actor column via real loadViewerPersonId (/api/auth/get-session) to You or distinct suffix-truncated mono IDs and fails soft on 503/rejection', async () => {
 	const ownerPersonId = '019a3dce-2000-7000-8000-000000000001';
 	const otherPersonIdA = '019a3dce-2000-7000-8000-000000000099';

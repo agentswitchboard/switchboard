@@ -6,7 +6,7 @@ import {
 	type WorkspaceMemberCandidate,
 	type WorkspaceMemberCandidateLookup,
 	type WorkspaceMembershipRefusal as SheetMembershipRefusal,
-} from '@agent-collaboration/switchboard-auth-ui';
+} from '@agent-collaboration/switchboard-auth-ui/admin';
 import type { ReactElement, ReactNode } from 'react';
 
 import type { WorkspaceJoinRequestsView } from '#sign-in-core/pages/islands/workspace-join-requests-controller';

@@ -1,0 +1,100 @@
+// Disable Zod's JIT before constructing any browser schema.
+import '#sign-in-core/pages/islands/zod-without-jit';
+import { CeremonyFrame } from '@agent-collaboration/switchboard-ui';
+import type { ReactElement } from 'react';
+
+import type {
+	OrganizationPeopleListRequest,
+	OrganizationPersonLookupRequest,
+} from '#sign-in-core/contracts/organization-membership';
+import { browserAuthClient } from '#sign-in-core/pages/islands/browser-auth-client';
+import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
+import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
+import { mountPageIslands } from '#sign-in-core/pages/islands/mount-page-islands';
+import {
+	OrganizationPeople,
+	type OrganizationPeopleTransport,
+} from '#sign-in-core/pages/islands/organization-people';
+import {
+	peopleChangeOutcomeFromResponse,
+	type PeopleChangeOutcome,
+} from '#sign-in-core/pages/islands/organization-people-management';
+import { confirmBrowserPasskey } from '#sign-in-core/pages/islands/passkey-step-up';
+import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
+
+async function postPeopleChange(path: string, body: unknown): Promise<PeopleChangeOutcome> {
+	const response = await fetch(path, {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify(body),
+	});
+	const answer: unknown = await response.json().catch((): null => null);
+	return peopleChangeOutcomeFromResponse(response.status, answer);
+}
+
+const organizationPeopleTransport: OrganizationPeopleTransport = {
+	list: async (request: OrganizationPeopleListRequest): Promise<unknown> => {
+		let reply: unknown;
+		await browserAuthClient.$fetch<unknown>('/organization/people-list', {
+			method: 'GET',
+			query: request,
+			onResponse: async ({ response }): Promise<void> => {
+				reply = await response.clone().json();
+			},
+		});
+		return reply;
+	},
+	lookup: async (request: OrganizationPersonLookupRequest): Promise<unknown> => {
+		let reply: unknown;
+		await browserAuthClient.$fetch<unknown>('/organization/person-membership', {
+			method: 'POST',
+			body: request,
+			onResponse: async ({ response }): Promise<void> => {
+				reply = await response.clone().json();
+			},
+		});
+		return reply;
+	},
+};
+
+const ownerPeopleTransport: OrganizationPeopleTransport = {
+	...organizationPeopleTransport,
+	management: {
+		invite: (request) => postPeopleChange('/api/auth/organization/invite-member', request),
+		removeMember: (request) => postPeopleChange('/api/auth/organization/remove-member', request),
+		verifySecondFactor,
+		confirmPasskey: confirmBrowserPasskey,
+	},
+};
+
+export function renderPeopleIsland(state: SignInIslandState): ReactElement | null {
+	if (state.kind === 'signed-in-navigation') {
+		const active = state.navigation.activeOrganization;
+		return (
+			<LiveSwitchboardShell navigation={state.navigation}>
+				<OrganizationPeople
+					key={active.organizationId}
+					organizationId={active.organizationId}
+					organizationName={active.organizationName}
+					transport={active.role === 'owner' ? ownerPeopleTransport : organizationPeopleTransport}
+				/>
+			</LiveSwitchboardShell>
+		);
+	}
+	if (state.kind !== 'organization-people') return null;
+	return (
+		<CeremonyFrame wide>
+			<OrganizationPeople
+				key={state.organizationId}
+				organizationId={state.organizationId}
+				organizationName={state.organizationName}
+				transport={organizationPeopleTransport}
+			/>
+		</CeremonyFrame>
+	);
+}
+
+export function mountSignInIslands(page: Document): void {
+	mountPageIslands(page, renderPeopleIsland);
+}

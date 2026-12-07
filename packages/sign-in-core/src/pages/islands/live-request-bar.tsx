@@ -1,12 +1,12 @@
+import type {
+	ComposerDestination,
+	ComposerProxyRequest,
+	KnownPasskeySummary,
+	KnownWorkspaceSummary,
+} from '@agent-collaboration/switchboard-auth-ui/catalog';
 /** @jsxImportSource react */
-import {
-	SwitchboardRequestBarPanel,
-	type ComposerApprovalSummaryItem,
-	type ComposerDestination,
-	type ComposerProxyRequest,
-	type KnownPasskeySummary,
-	type KnownWorkspaceSummary,
-} from '@agent-collaboration/switchboard-auth-ui';
+import { SwitchboardRequestBarPanel } from '@agent-collaboration/switchboard-auth-ui/composer';
+import type { ComposerApprovalSummaryItem } from '@agent-collaboration/switchboard-auth-ui/registry';
 import * as React from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';

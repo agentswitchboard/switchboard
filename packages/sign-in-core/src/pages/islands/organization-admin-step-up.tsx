@@ -2,7 +2,7 @@
 import {
 	StepUpConfirmationForm,
 	type StepUpPendingMethod,
-} from '@agent-collaboration/switchboard-auth-ui';
+} from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import * as React from 'react';
 
 import type { SecondFactorCode } from '#sign-in-core/pages/islands/organization-admin-calls';
