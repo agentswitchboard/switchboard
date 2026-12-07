@@ -265,6 +265,7 @@ function createFakeAsset(options: {
 	readonly transferBytes: number;
 	readonly decodedBytes: number;
 	readonly status?: number;
+	readonly body?: () => Promise<Uint8Array>;
 }): { readonly request: ObservedAssetRequest; readonly response: ObservedAssetResponse } {
 	const status = options.status ?? 200;
 	const request: ObservedAssetRequest = {
@@ -286,7 +287,8 @@ function createFakeAsset(options: {
 		ok: (): boolean => status >= 200 && status < 300,
 		headers: (): Readonly<Record<string, string>> => ({ 'content-type': options.contentType }),
 		request: (): ObservedAssetRequest => request,
-		body: (): Promise<Uint8Array> => Promise.resolve(new Uint8Array(options.decodedBytes)),
+		body: (): Promise<Uint8Array> =>
+			options.body?.() ?? Promise.resolve(new Uint8Array(options.decodedBytes)),
 	};
 	return { request, response };
 }
@@ -434,6 +436,68 @@ describe('page performance observation guards', () => {
 		});
 		expect(report.verdict).toBe('FAIL');
 		expect(report.budgetFailures).toEqual([{ route, observedJsBytes: 90_000, maxJsBytes: 1_000 }]);
+	});
+
+	it('drains a second JS chunk that starts and finishes while measuring the first chunk body', async () => {
+		const route = '/sign-in';
+		const chunkOneBodyStarted = Promise.withResolvers<void>();
+		const chunkOneBody = Promise.withResolvers<Uint8Array>();
+		const chunkOne = createFakeAsset({
+			url: `${origin}/assets/sign-in-pages-chunk-1.js`,
+			resourceType: 'script',
+			contentType: 'application/javascript',
+			transferBytes: 10,
+			decodedBytes: 10,
+			body: (): Promise<Uint8Array> => {
+				chunkOneBodyStarted.resolve();
+				return chunkOneBody.promise;
+			},
+		});
+		const chunkTwo = createFakeAsset({
+			url: `${origin}/assets/sign-in-pages-chunk-2.js`,
+			resourceType: 'script',
+			contentType: 'application/javascript',
+			transferBytes: 1_100_000,
+			decodedBytes: 1_100_000,
+		});
+		const { page, emitter } = createFakeObservedPage({
+			url: `${origin}${route}`,
+			contentType: 'text/html; charset=utf-8',
+			onGoto: (events): void => {
+				events.emitRequest(chunkOne.request);
+				events.emitResponse(chunkOne.response);
+				events.emitRequestFinished(chunkOne.request);
+			},
+		});
+		const observation = observePagePerformance({
+			page,
+			origin,
+			route,
+			timeoutMs: 1_000,
+			minJsRequests: 1,
+		});
+		await chunkOneBodyStarted.promise;
+		emitter.emitRequest(chunkTwo.request);
+		emitter.emitResponse(chunkTwo.response);
+		emitter.emitRequestFinished(chunkTwo.request);
+		chunkOneBody.resolve(new Uint8Array(10));
+
+		const sample = await observation;
+		expect(sample.kind).toBe('measured');
+		if (sample.kind !== 'measured') return;
+		expect(sample.metrics.jsRequestCount).toBe(2);
+		expect(sample.metrics.jsTransferBytes).toBe(1_100_010);
+		expect(sample.metrics.jsDecodedBytes).toBe(1_100_010);
+		const report = buildPagePerformanceReport({
+			origin,
+			timestamp,
+			routes: [{ route, samples: [sample] }],
+			maxJsBytes: 1_000_000,
+		});
+		expect(report.verdict).toBe('FAIL');
+		expect(report.budgetFailures).toEqual([
+			{ route, observedJsBytes: 1_100_010, maxJsBytes: 1_000_000 },
+		]);
 	});
 
 	it('rejects a generic HTTP 200 non-HTML response', async () => {

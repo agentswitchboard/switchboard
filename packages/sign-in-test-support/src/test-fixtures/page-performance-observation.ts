@@ -311,24 +311,34 @@ export async function observePagePerformance<TPage extends ObservedPage = Page>(
 					observer.observe({ type: 'navigation', buffered: true });
 				}),
 		);
-		await waitForTrackedAssetsSettled();
-		const completedResponses: ObservedAssetResponse[] = [];
-		for (const request of trackedAssetRequests) {
-			if (!completedRequests.has(request) && !failedAssets.has(request)) {
-				throw new Error('Tracked asset request remained unsettled at observation cutoff');
-			}
-			if (completedRequests.has(request)) {
-				const response = assetResponses.get(request);
-				if (response === undefined) {
-					throw new Error('Completed asset request is missing its response');
+		const measuredRequests = new Set<ObservedAssetRequest>();
+		const assets: Awaited<ReturnType<typeof measureAssetResponse>>[] = [];
+		const drainTrackedAssets = async (): Promise<void> => {
+			await waitForTrackedAssetsSettled();
+			const batch: ObservedAssetResponse[] = [];
+			for (const request of trackedAssetRequests) {
+				if (measuredRequests.has(request)) continue;
+				if (!completedRequests.has(request) && !failedAssets.has(request)) {
+					throw new Error('Tracked asset request remained unsettled at observation cutoff');
 				}
-				completedResponses.push(response);
+				measuredRequests.add(request);
+				if (completedRequests.has(request)) {
+					const response = assetResponses.get(request);
+					if (response === undefined) {
+						throw new Error('Completed asset request is missing its response');
+					}
+					batch.push(response);
+				}
 			}
-		}
-		const assets = await Promise.all(completedResponses.map(measureAssetResponse));
-		if (hasPendingAssets()) {
-			throw new Error('Additional asset requests remained in-flight at observation cutoff');
-		}
+			if (batch.length === 0) {
+				if (!hasPendingAssets()) return;
+				await drainTrackedAssets();
+				return;
+			}
+			assets.push(...(await Promise.all(batch.map(measureAssetResponse))));
+			await drainTrackedAssets();
+		};
+		await drainTrackedAssets();
 		const mint = mintRequests[0]?.timing();
 		const metrics = {
 			...navigation,
