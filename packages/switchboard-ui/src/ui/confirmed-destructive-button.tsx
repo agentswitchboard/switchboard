@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { Trash2Icon } from 'lucide-react';
+import { AlertTriangleIcon, Trash2Icon } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import {
@@ -13,15 +13,17 @@ import {
 	AlertDialogTitle,
 } from './alert-dialog';
 import { Button, type ButtonProps } from './button';
+import { Spinner } from './spinner';
 
 /**
  * Two-stage confirmation phase for a sensitive action.
- * - `idle`: resting button; the first press only arms it.
+ * - `idle`: resting button; the first press starts arming.
+ * - `arming`: the button shows a spinner and ignores presses until the delay elapses.
  * - `armed`: the button reads `armedLabel`; a second press opens the dialog. Any outside
  *   pointer press, focus leaving the button, Escape, or `disabled` disarms it.
  * - `dialog`: the AlertDialog explains the repercussions; only its final action calls `onConfirm`.
  */
-export type ConfirmedDestructivePhase = 'idle' | 'armed' | 'dialog';
+export type ConfirmedDestructivePhase = 'idle' | 'arming' | 'armed' | 'dialog';
 
 export interface ConfirmedDestructiveButtonProps {
 	/** Accessible name and resting text (hidden visually when icon-only). */
@@ -37,6 +39,8 @@ export interface ConfirmedDestructiveButtonProps {
 	readonly size?: ButtonProps['size'];
 	readonly icon?: ReactNode;
 	readonly armedIcon?: ReactNode;
+	/** Delay before a second press can open the dialog. Defaults to 500 ms. */
+	readonly armDelayMs?: number;
 	readonly dialogTitle: string;
 	readonly dialogDescription: string;
 	readonly dialogDetails?: ReactNode;
@@ -63,6 +67,10 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 	// True once the open dialog's confirm has fired; reset each time the dialog is (re)opened.
 	const confirmConsumedRef = useRef(true);
 	const disabled = props.disabled === true;
+	const armDelayMs = props.armDelayMs ?? 500;
+	const isArming = phase === 'arming';
+	const isArmed = phase === 'armed';
+	const canDisarm = isArming || isArmed;
 
 	// Disarm, and close an open dialog, synchronously when the action becomes unavailable
 	// (render-time state adjustment). The dialog stays closed when the action is re-enabled.
@@ -71,7 +79,7 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 	}
 
 	useEffect((): (() => void) | undefined => {
-		if (phase !== 'armed') {
+		if (!canDisarm) {
 			return undefined;
 		}
 		const handlePointerDown = (event: PointerEvent): void => {
@@ -95,10 +103,22 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 			document.removeEventListener('pointerdown', handlePointerDown, true);
 			document.removeEventListener('keydown', handleKeyDown, true);
 		};
-	}, [phase]);
+	}, [canDisarm]);
+
+	useEffect((): (() => void) | undefined => {
+		if (!isArming) return undefined;
+		const armTimer = window.setTimeout((): void => {
+			setPhase((currentPhase) => (currentPhase === 'arming' ? 'armed' : currentPhase));
+		}, armDelayMs);
+		return (): void => {
+			window.clearTimeout(armTimer);
+		};
+	}, [armDelayMs, isArming]);
 
 	const icon = props.icon ?? <Trash2Icon className="size-3.5" aria-hidden="true" />;
-	const isArmed = phase === 'armed';
+	const armedIcon = props.armedIcon ?? (
+		<AlertTriangleIcon className="size-3.5" aria-hidden="true" />
+	);
 	const iconOnlyResting = props.iconOnly === true && !isArmed;
 	const phoneIconOnlyResting = props.phoneIconOnly === true && !isArmed && !iconOnlyResting;
 
@@ -113,12 +133,13 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 				}
 				size={resolveRestingSize(iconOnlyResting, props.size)}
 				disabled={disabled}
+				aria-busy={isArming ? true : undefined}
 				aria-label={iconOnlyResting ? props.label : undefined}
 				className={cn(props.className)}
 				onBlur={(event): void => {
 					const nextFocus = event.relatedTarget;
 					if (
-						phase === 'armed' &&
+						canDisarm &&
 						!(nextFocus instanceof Node && buttonRef.current?.contains(nextFocus) === true)
 					) {
 						setPhase('idle');
@@ -127,14 +148,15 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 				onClick={(): void => {
 					if (disabled) return;
 					if (phase === 'idle') {
-						setPhase('armed');
+						setPhase(armDelayMs === 0 ? 'armed' : 'arming');
 						return;
 					}
+					if (!isArmed) return;
 					confirmConsumedRef.current = false;
 					setPhase('dialog');
 				}}
 			>
-				{isArmed ? (props.armedIcon ?? icon) : icon}
+				{isArming ? <Spinner aria-hidden="true" /> : isArmed ? armedIcon : icon}
 				{iconOnlyResting ? null : (
 					<span className={phoneIconOnlyResting ? 'sr-only sm:not-sr-only' : undefined}>
 						{isArmed ? props.armedLabel : props.label}

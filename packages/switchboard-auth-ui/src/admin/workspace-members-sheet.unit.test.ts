@@ -15,6 +15,18 @@ import {
 	type WorkspaceMembershipRefusal,
 } from './workspace-membership-schema';
 
+function armDestructiveButton(button: HTMLElement): void {
+	vi.useFakeTimers();
+	try {
+		fireEvent.click(button);
+		act(() => {
+			vi.advanceTimersByTime(500);
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+}
+
 afterEach(() => {
 	cleanup();
 });
@@ -227,7 +239,7 @@ describe('WorkspaceMembersSheet', () => {
 		expect(within(requireMemberRow(sheet, 'mem-01')).queryByRole('button')).toBeNull();
 
 		const linusRow = requireMemberRow(sheet, 'mem-03');
-		fireEvent.click(within(linusRow).getByRole('button', { name: 'Remove' }));
+		armDestructiveButton(within(linusRow).getByRole('button', { name: 'Remove' }));
 		expect(screen.queryByRole('alertdialog')).toBeNull();
 		expect(onRemoveMember).not.toHaveBeenCalled();
 
@@ -258,7 +270,7 @@ describe('WorkspaceMembersSheet', () => {
 			const { sheet, rerenderSheet } = await renderSheetForRerender(props);
 
 			const linusRow = requireMemberRow(sheet, 'mem-03');
-			fireEvent.click(within(linusRow).getByRole('button', { name: 'Remove' }));
+			armDestructiveButton(within(linusRow).getByRole('button', { name: 'Remove' }));
 			fireEvent.click(within(linusRow).getByRole('button', { name: 'Confirm remove' }));
 			const confirmAction = within(await screen.findByRole('alertdialog')).getByRole('button', {
 				name: 'Remove member',
@@ -286,7 +298,7 @@ describe('WorkspaceMembersSheet', () => {
 			const props = buildSheetProps({ onLeaveWorkspace });
 			const { sheet, rerenderSheet } = await renderSheetForRerender(props);
 
-			fireEvent.click(within(sheet).getByRole('button', { name: 'Leave workspace' }));
+			armDestructiveButton(within(sheet).getByRole('button', { name: 'Leave workspace' }));
 			fireEvent.click(within(sheet).getByRole('button', { name: 'Confirm leave' }));
 			const confirmAction = within(await screen.findByRole('alertdialog')).getByRole('button', {
 				name: 'Leave workspace',
@@ -308,7 +320,7 @@ describe('WorkspaceMembersSheet', () => {
 		const sheet = await renderSheet(buildSheetProps());
 
 		const reservedRow = requireMemberRow(sheet, 'mem-04');
-		fireEvent.click(within(reservedRow).getByRole('button', { name: 'Remove' }));
+		armDestructiveButton(within(reservedRow).getByRole('button', { name: 'Remove' }));
 		fireEvent.click(within(reservedRow).getByRole('button', { name: 'Confirm remove' }));
 		const dialog = await screen.findByRole('alertdialog');
 
@@ -322,7 +334,7 @@ describe('WorkspaceMembersSheet', () => {
 		const sheet = await renderSheet(buildSheetProps());
 
 		const linusRow = requireMemberRow(sheet, 'mem-03');
-		fireEvent.click(within(linusRow).getByRole('button', { name: 'Remove' }));
+		armDestructiveButton(within(linusRow).getByRole('button', { name: 'Remove' }));
 		fireEvent.click(within(linusRow).getByRole('button', { name: 'Confirm remove' }));
 		const dialog = await screen.findByRole('alertdialog');
 
@@ -373,7 +385,7 @@ describe('WorkspaceMembersSheet', () => {
 		const onLeaveWorkspace = vi.fn();
 		const sheet = await renderSheet(buildSheetProps({ onLeaveWorkspace }));
 
-		fireEvent.click(within(sheet).getByRole('button', { name: 'Leave workspace' }));
+		armDestructiveButton(within(sheet).getByRole('button', { name: 'Leave workspace' }));
 		expect(onLeaveWorkspace).not.toHaveBeenCalled();
 		fireEvent.click(within(sheet).getByRole('button', { name: 'Confirm leave' }));
 		const dialog = await screen.findByRole('alertdialog');

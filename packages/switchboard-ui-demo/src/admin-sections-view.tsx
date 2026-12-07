@@ -1,26 +1,202 @@
 import {
 	PeoplePanel,
 	SecurityPanel,
+	WorkspaceMembersSheet,
 	WorkspacesPanel,
+	type WorkspaceMemberCandidate,
+	type WorkspaceMemberRow,
+	type WorkspaceMembershipStatus,
+	type WorkspaceRole,
 } from '@agent-collaboration/switchboard-auth-ui';
 import { toast } from '@agent-collaboration/switchboard-ui';
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 
-import type { PasskeyFixture, PrototypeState } from './prototype-state';
+import {
+	DEMO_ORGANIZATION_MEMBERS,
+	DEMO_VIEWER,
+	type PasskeyFixture,
+	type PrototypeState,
+	type WorkspaceFixture,
+} from './prototype-state';
+
+export type UpdateDemoWorkspace = (
+	workspaceId: string,
+	update: (workspace: WorkspaceFixture) => WorkspaceFixture,
+) => void;
+
+function membershipStatusForWorkspace(workspace: WorkspaceFixture): WorkspaceMembershipStatus {
+	const viewer = workspace.members.find((member) => member.personId === DEMO_VIEWER.personId);
+	if (viewer !== undefined) return { kind: 'joined', role: viewer.role };
+	const hasPendingRequest = workspace.joinRequests.some(
+		(request) => request.requesterPersonId === DEMO_VIEWER.personId && request.state === 'pending',
+	);
+	return {
+		kind: hasPendingRequest ? 'joinPending' : 'notJoined',
+		canJoinAsOwner: true,
+		archived: workspace.status !== 'active',
+	};
+}
+
+function enrollWorkspaceMember(input: {
+	readonly workspace: WorkspaceFixture;
+	readonly person: WorkspaceMemberCandidate;
+	readonly role: WorkspaceRole;
+	readonly approvedRequestId?: string;
+}): WorkspaceFixture {
+	const { workspace, person, role, approvedRequestId } = input;
+	if (workspace.members.some((member) => member.personId === person.personId)) return workspace;
+	return {
+		...workspace,
+		members: [...workspace.members, { ...person, role }],
+		joinRequests: workspace.joinRequests.map((request) => {
+			if (request.requesterPersonId !== person.personId || request.state !== 'pending')
+				return request;
+			return request.joinRequestId === approvedRequestId
+				? { ...request, state: 'approved', resolutionReason: 'managerApproved' }
+				: { ...request, state: 'superseded', resolutionReason: 'directEnrollment' };
+		}),
+	};
+}
+
+function DemoWorkspaceMembers(props: {
+	readonly workspace: WorkspaceFixture;
+	readonly onClose: () => void;
+	readonly onUpdate: (update: (workspace: WorkspaceFixture) => WorkspaceFixture) => void;
+}): ReactElement | null {
+	const { workspace, onUpdate } = props;
+	const viewer = workspace.members.find((member) => member.personId === DEMO_VIEWER.personId);
+	if (viewer === undefined) return null;
+	const managerCount = workspace.members.filter(
+		(member) => member.role === 'workspace_manager',
+	).length;
+	const members = workspace.members.map((member): WorkspaceMemberRow => ({
+		...member,
+		membershipId: member.personId,
+		isSelf: member.personId === viewer.personId,
+		isLastWorkspaceManager: member.role === 'workspace_manager' && managerCount === 1,
+	}));
+	const candidates = DEMO_ORGANIZATION_MEMBERS.filter(
+		(person) => !workspace.members.some((member) => member.personId === person.personId),
+	);
+	const canManageMembers = viewer.role === 'workspace_manager';
+	const viewerIsLastWorkspaceManager = canManageMembers && managerCount === 1;
+
+	return (
+		<WorkspaceMembersSheet
+			open
+			onOpenChange={(open): void => {
+				if (!open) props.onClose();
+			}}
+			workspaceId={workspace.id}
+			workspaceName={workspace.name}
+			members={members}
+			hasMore={false}
+			onLoadMore={(): void => {}}
+			canManageMembers={canManageMembers}
+			viewerIsLastWorkspaceManager={viewerIsLastWorkspaceManager}
+			addMember={{
+				candidates,
+				onAddMember: ({ personId, role }): void => {
+					const person = candidates.find((candidate) => candidate.personId === personId);
+					if (person === undefined) return;
+					onUpdate((current) => enrollWorkspaceMember({ workspace: current, person, role }));
+				},
+			}}
+			onChangeMemberRole={(membershipId, role): void => {
+				onUpdate((current) => ({
+					...current,
+					members: current.members.map((member) =>
+						member.personId === membershipId ? { ...member, role } : member,
+					),
+				}));
+			}}
+			onRemoveMember={(membershipId): void => {
+				onUpdate((current) => ({
+					...current,
+					members: current.members.filter((member) => member.personId !== membershipId),
+				}));
+			}}
+			onLeaveWorkspace={(): void => {
+				onUpdate((current) => ({
+					...current,
+					members: current.members.filter((member) => member.personId !== viewer.personId),
+				}));
+				props.onClose();
+			}}
+			joinRequests={{
+				requests: workspace.joinRequests,
+				hasMore: false,
+				onLoadMore: (): void => {},
+				onDecide: (joinRequestId, decision): void => {
+					onUpdate((current) => {
+						const request = current.joinRequests.find(
+							(item) => item.joinRequestId === joinRequestId && item.state === 'pending',
+						);
+						if (request === undefined) return current;
+						if (decision === 'decline') {
+							return {
+								...current,
+								joinRequests: current.joinRequests.map((item) =>
+									item === request
+										? { ...item, state: 'declined', resolutionReason: 'managerDeclined' }
+										: item,
+								),
+							};
+						}
+						const person = DEMO_ORGANIZATION_MEMBERS.find(
+							(candidate) => candidate.personId === request.requesterPersonId,
+						);
+						if (person === undefined) return current;
+						return enrollWorkspaceMember({
+							workspace: current,
+							person,
+							role: request.requestedRole,
+							approvedRequestId: joinRequestId,
+						});
+					});
+				},
+			}}
+		/>
+	);
+}
 
 export function WorkspacesSectionView(props: {
 	readonly state: PrototypeState;
 	readonly onOpenCreateWorkspaceSheet: () => void;
+	readonly onUpdateWorkspace: UpdateDemoWorkspace;
 }): ReactElement {
+	const [membersWorkspaceId, setMembersWorkspaceId] = useState<string | null>(null);
+	const { workspaces, audit } = props.state;
+	const membersWorkspace = workspaces.find((workspace) => workspace.id === membersWorkspaceId);
+	const membershipStatus = Object.fromEntries(
+		workspaces.map((workspace) => [workspace.id, membershipStatusForWorkspace(workspace)]),
+	);
 	return (
-		<WorkspacesPanel
-			workspaces={props.state.workspaces}
-			audit={props.state.audit}
-			onNewWorkspace={props.onOpenCreateWorkspaceSheet}
-			onCopyWorkspaceId={(workspaceId): void => {
-				toast.success(`Copied ${workspaceId}`);
-			}}
-		/>
+		<>
+			<WorkspacesPanel
+				workspaces={workspaces}
+				audit={audit}
+				membershipStatus={membershipStatus}
+				onOpenMembers={setMembersWorkspaceId}
+				onJoinWorkspaceAsOwner={(workspaceId): void => {
+					props.onUpdateWorkspace(workspaceId, (workspace) =>
+						enrollWorkspaceMember({ workspace, person: DEMO_VIEWER, role: 'workspace_manager' }),
+					);
+				}}
+				onNewWorkspace={props.onOpenCreateWorkspaceSheet}
+				onCopyWorkspaceId={(workspaceId): void => {
+					toast.success(`Copied ${workspaceId}`);
+				}}
+			/>
+			{membersWorkspace === undefined ? null : (
+				<DemoWorkspaceMembers
+					key={membersWorkspace.id}
+					workspace={membersWorkspace}
+					onClose={(): void => setMembersWorkspaceId(null)}
+					onUpdate={(update): void => props.onUpdateWorkspace(membersWorkspace.id, update)}
+				/>
+			)}
+		</>
 	);
 }
 
@@ -29,9 +205,9 @@ export function PeopleSectionView(props: { readonly passkeyCount: number }): Rea
 		<PeoplePanel
 			members={[
 				{
-					id: 'person-shravan',
-					name: 'Shravan',
-					email: 'shravan@agentswitchboard.dev',
+					id: DEMO_VIEWER.personId,
+					name: DEMO_VIEWER.displayName,
+					email: DEMO_VIEWER.email,
 					roleLabel: 'Owner',
 					statusLabel: 'Active',
 					securitySummary: `${String(props.passkeyCount)} passkeys`,

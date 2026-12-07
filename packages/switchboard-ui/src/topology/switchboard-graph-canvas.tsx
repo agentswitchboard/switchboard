@@ -1,3 +1,4 @@
+import { Dialog } from '@base-ui/react/dialog';
 import {
 	Background,
 	Controls,
@@ -10,9 +11,11 @@ import {
 	type NodeTypes,
 } from '@xyflow/react';
 import { cn } from 'cn';
-import type { ReactElement } from 'react';
+import { Maximize2Icon, Minimize2Icon } from 'lucide-react';
+import { useState, type ReactElement } from 'react';
 
 import { Badge } from '../ui/badge';
+import { Button } from '../ui/button';
 
 export interface SwitchboardGraphNodeData extends Record<string, unknown> {
 	readonly kindLabel: string;
@@ -59,6 +62,10 @@ const nodeTypes: NodeTypes = {
 	switchboardCard: SwitchboardNodeCard,
 };
 
+const GRAPH_FRAME_CLASS =
+	'sb-topology-canvas relative overflow-hidden rounded-lg border border-border-subtle bg-input';
+const GRAPH_TOGGLE_POSITION = 'absolute top-3 right-3 z-10';
+
 export interface SwitchboardGraphCanvasProps {
 	readonly nodes: readonly SwitchboardGraphNode[];
 	readonly edges: readonly Edge[];
@@ -76,28 +83,55 @@ export function SwitchboardGraphCanvas({
 	onSelectNode,
 	className,
 }: SwitchboardGraphCanvasProps): ReactElement {
-	return (
-		<div
-			className={cn(
-				'sb-topology-canvas min-h-80 w-full overflow-hidden rounded-lg border border-border-subtle bg-input',
-				className,
-			)}
+	const [expanded, setExpanded] = useState(false);
+	const graph = (
+		<ReactFlow
+			nodes={[...nodes]}
+			edges={[...edges]}
+			nodeTypes={nodeTypes}
+			fitView
+			proOptions={{ hideAttribution: true }}
+			onNodeClick={(_event, node): void => {
+				if (node.data.interactive === true) {
+					onSelectNode?.(node.id);
+				}
+			}}
 		>
-			<ReactFlow
-				nodes={[...nodes]}
-				edges={[...edges]}
-				nodeTypes={nodeTypes}
-				fitView
-				proOptions={{ hideAttribution: true }}
-				onNodeClick={(_event, node): void => {
-					if (node.data.interactive === true) {
-						onSelectNode?.(node.id);
-					}
-				}}
-			>
-				<Background gap={20} size={1} />
-				<Controls showInteractive={false} />
-			</ReactFlow>
-		</div>
+			<Background gap={20} size={1} />
+			<Controls showInteractive={false} />
+		</ReactFlow>
+	);
+
+	return (
+		<Dialog.Root open={expanded} onOpenChange={setExpanded}>
+			<div className={cn(GRAPH_FRAME_CLASS, 'min-h-80 w-full', className)}>
+				<div className={GRAPH_TOGGLE_POSITION}>
+					<Dialog.Trigger
+						render={<Button type="button" variant="secondary" size="icon" />}
+						aria-label="Expand map"
+					>
+						<Maximize2Icon className="size-4" aria-hidden="true" />
+					</Dialog.Trigger>
+				</div>
+				{expanded ? null : graph}
+			</div>
+			<Dialog.Portal>
+				<Dialog.Backdrop className="fixed inset-0 z-50 bg-backdrop backdrop-blur-xs" />
+				<Dialog.Viewport className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-6">
+					<Dialog.Popup className={cn(GRAPH_FRAME_CLASS, 'pointer-events-auto h-4/5 w-4/5')}>
+						<Dialog.Title className="sr-only">Expanded map</Dialog.Title>
+						<div className={GRAPH_TOGGLE_POSITION}>
+							<Dialog.Close
+								render={<Button type="button" variant="secondary" size="icon" />}
+								aria-label="Exit expanded map"
+							>
+								<Minimize2Icon className="size-4" aria-hidden="true" />
+							</Dialog.Close>
+						</div>
+						{expanded ? graph : null}
+					</Dialog.Popup>
+				</Dialog.Viewport>
+			</Dialog.Portal>
+		</Dialog.Root>
 	);
 }

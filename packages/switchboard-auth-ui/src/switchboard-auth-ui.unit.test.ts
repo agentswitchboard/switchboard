@@ -34,6 +34,18 @@ import {
 } from './composer/switchboard-request-bar';
 import { SwitchboardComposedViewRenderer } from './registry/switchboard-registry';
 
+function armDestructiveButton(button: HTMLElement): void {
+	vi.useFakeTimers();
+	try {
+		fireEvent.click(button);
+		act(() => {
+			vi.advanceTimersByTime(500);
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+}
+
 afterEach(() => {
 	cleanup();
 });
@@ -825,7 +837,7 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 		expect(screen.getByText('1Password Passkey')).toBeTruthy();
 		expect(screen.getByText('8 remaining')).toBeTruthy();
 		const passkeyList = screen.getByRole('region', { name: 'Passkey list' });
-		fireEvent.click(within(passkeyList).getByRole('button', { name: 'Remove' }));
+		armDestructiveButton(within(passkeyList).getByRole('button', { name: 'Remove' }));
 		expect(onRemovePasskey).not.toHaveBeenCalled();
 		expect(screen.queryByRole('alertdialog')).toBeNull();
 		fireEvent.click(within(passkeyList).getByRole('button', { name: 'Confirm remove' }));
@@ -858,7 +870,7 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 		expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
 		expect(screen.getByRole('heading', { level: 1 }).className).toContain('sr-only');
 
-		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		armDestructiveButton(screen.getByRole('button', { name: 'Remove' }));
 		expect(onRemoveApp).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
 		expect(onRemoveApp).not.toHaveBeenCalled();

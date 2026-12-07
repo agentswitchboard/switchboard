@@ -51,11 +51,126 @@ function confirmButton(): HTMLElement {
 	return button;
 }
 
+function armButton(trigger: HTMLElement = screen.getByRole('button', { name: 'Remove' })): void {
+	vi.useFakeTimers();
+	try {
+		fireEvent.click(trigger);
+		act(() => {
+			vi.advanceTimersByTime(500);
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+}
+
 describe('ConfirmedDestructiveButton two-stage confirmation', () => {
+	it('ignores early clicks and shows the warning icon before opening the dialog', () => {
+		vi.useFakeTimers();
+		try {
+			const { onConfirm } = renderConfirmButton();
+			const trigger = screen.getByRole('button', { name: 'Remove' });
+			fireEvent.click(trigger);
+
+			expect(trigger.getAttribute('data-sb-confirm-phase')).toBe('arming');
+			expect(trigger.getAttribute('aria-busy')).toBe('true');
+			expect(trigger.querySelector('svg[aria-label="Loading"]')).not.toBeNull();
+
+			act(() => {
+				vi.advanceTimersByTime(499);
+			});
+			fireEvent.click(trigger);
+			expect(trigger.getAttribute('data-sb-confirm-phase')).toBe('arming');
+			expect(screen.queryByRole('alertdialog')).toBeNull();
+
+			act(() => {
+				vi.advanceTimersByTime(1);
+			});
+			const armed = screen.getByRole('button', { name: 'Confirm remove' });
+			expect(armed.getAttribute('data-sb-confirm-phase')).toBe('armed');
+			expect(armed.hasAttribute('aria-busy')).toBe(false);
+			expect(armed.querySelector('svg.lucide-triangle-alert[aria-hidden="true"]')).not.toBeNull();
+
+			fireEvent.click(armed);
+			expect(screen.getByRole('alertdialog')).toBeTruthy();
+			expect(onConfirm).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(['Escape', 'outside pointer down', 'blur', 'disabled'] as const)(
+		'cancels pending arming on %s',
+		(cancelBy) => {
+			vi.useFakeTimers();
+			try {
+				const { rerenderWith } = renderConfirmButton();
+				const trigger = confirmButton();
+				fireEvent.click(trigger);
+				expect(trigger.getAttribute('data-sb-confirm-phase')).toBe('arming');
+
+				switch (cancelBy) {
+					case 'Escape':
+						fireEvent.keyDown(trigger, { key: 'Escape' });
+						break;
+					case 'outside pointer down':
+						fireEvent.pointerDown(screen.getByRole('button', { name: 'Elsewhere' }));
+						break;
+					case 'blur':
+						fireEvent.blur(trigger, {
+							relatedTarget: screen.getByRole('button', { name: 'Elsewhere' }),
+						});
+						break;
+					case 'disabled':
+						rerenderWith({ disabled: true });
+						rerenderWith({ disabled: false });
+						break;
+				}
+
+				expect(trigger.getAttribute('data-sb-confirm-phase')).toBe('idle');
+				expect(vi.getTimerCount()).toBe(0);
+				act(() => {
+					vi.advanceTimersByTime(500);
+				});
+				expect(trigger.getAttribute('data-sb-confirm-phase')).toBe('idle');
+				expect(screen.queryByRole('alertdialog')).toBeNull();
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
+
+	it('clears the arming timer when unmounted', () => {
+		vi.useFakeTimers();
+		try {
+			renderConfirmButton();
+			fireEvent.click(confirmButton());
+			expect(vi.getTimerCount()).toBe(1);
+
+			cleanup();
+
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('arms immediately when the delay is zero and uses the supplied armed icon', () => {
+		renderConfirmButton({
+			armDelayMs: 0,
+			armedIcon: createElement('svg', { 'data-testid': 'custom-armed-icon' }),
+		});
+
+		fireEvent.click(confirmButton());
+
+		expect(confirmButton().getAttribute('data-sb-confirm-phase')).toBe('armed');
+		expect(within(confirmButton()).getByTestId('custom-armed-icon')).toBeTruthy();
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+	});
+
 	it('arms on the first press without opening the dialog or confirming', () => {
 		const { onConfirm } = renderConfirmButton();
 
-		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		armButton();
 
 		expect(confirmButton().getAttribute('data-sb-confirm-phase')).toBe('armed');
 		expect(screen.getByRole('button', { name: 'Confirm remove' })).toBeTruthy();
@@ -66,7 +181,7 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 	it('opens the repercussions dialog on the second press and confirms only from the dialog action', () => {
 		const { onConfirm } = renderConfirmButton();
 
-		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		armButton();
 		fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
 
 		const dialog = screen.getByRole('alertdialog');
@@ -82,7 +197,7 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 
 	it('confirms exactly once when the dialog action is pressed twice before the dialog closes', () => {
 		const { onConfirm } = renderConfirmButton();
-		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		armButton();
 		fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
 		const confirmAction = within(screen.getByRole('alertdialog')).getByRole('button', {
 			name: 'Remove passkey',
@@ -99,7 +214,7 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 		expect(confirmButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
 
 		// Re-opening the dialog allows exactly one more confirm.
-		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		armButton();
 		fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
 		fireEvent.click(
 			within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove passkey' }),
@@ -110,7 +225,7 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 	it('cancelling the dialog returns to idle without confirming', () => {
 		const { onConfirm } = renderConfirmButton();
 
-		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		armButton();
 		fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -120,7 +235,7 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 
 	it('disarms on an outside pointer press', () => {
 		renderConfirmButton();
-		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		armButton();
 
 		fireEvent.pointerDown(screen.getByRole('button', { name: 'Elsewhere' }));
 
@@ -130,7 +245,7 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 
 	it('stays armed on a pointer press on the button itself', () => {
 		renderConfirmButton();
-		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		armButton();
 
 		fireEvent.pointerDown(confirmButton());
 
@@ -139,7 +254,7 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 
 	it('disarms on Escape', () => {
 		renderConfirmButton();
-		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		armButton();
 
 		const bubbledEscape = vi.fn();
 		document.addEventListener('keydown', bubbledEscape);
@@ -155,7 +270,7 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 
 	it('disarms when focus leaves the button', () => {
 		renderConfirmButton();
-		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		armButton();
 
 		fireEvent.blur(confirmButton(), {
 			relatedTarget: screen.getByRole('button', { name: 'Elsewhere' }),
@@ -166,7 +281,7 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 
 	it('disarms when the action becomes disabled', () => {
 		const { rerenderWith } = renderConfirmButton();
-		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		armButton();
 
 		rerenderWith({ disabled: true });
 		expect(confirmButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
@@ -177,7 +292,7 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 
 	it('closes the open dialog and never confirms when the action becomes disabled', async () => {
 		const { onConfirm, rerenderWith } = renderConfirmButton();
-		fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		armButton();
 		fireEvent.click(screen.getByRole('button', { name: 'Confirm remove' }));
 		const confirmAction = within(screen.getByRole('alertdialog')).getByRole('button', {
 			name: 'Remove passkey',
@@ -209,7 +324,7 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 		expect(resting.getAttribute('aria-label')).toBe('Remove');
 		expect(resting.textContent).toBe('');
 
-		fireEvent.click(resting);
+		armButton(resting);
 
 		const armed = screen.getByRole('button', { name: 'Confirm remove' });
 		expect(armed.hasAttribute('aria-label')).toBe(false);
