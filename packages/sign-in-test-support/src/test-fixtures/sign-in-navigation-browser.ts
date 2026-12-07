@@ -82,12 +82,18 @@ async function setupNavigationOwnerSession(
 /** Real Node or Cloudflare auth harness with a confirmed owner session, without launching Chromium. */
 export async function withNavigationHost(props: {
 	readonly host: NavigationHost;
+	readonly centralWebSocketOrigin?: string;
+	readonly machineLogin?: NonNullable<Parameters<typeof startLocalAuthHarness>[0]>['machineLogin'];
 	readonly exercise: (session: NavigationSession) => Promise<void>;
 }): Promise<void> {
 	const harness = await startLocalAuthHarness({
 		host: props.host,
 		turnstileSecret: 'published-test',
 		issuerHostname: 'localhost',
+		...(props.centralWebSocketOrigin === undefined
+			? {}
+			: { centralWebSocketOrigin: props.centralWebSocketOrigin }),
+		...(props.machineLogin === undefined ? {} : { machineLogin: props.machineLogin }),
 	});
 	let closing: Promise<void> | undefined;
 	const closeHarness = (): Promise<void> => (closing ??= harness.close());
@@ -208,7 +214,7 @@ export async function runNavigationSteps<TStep>(
 	}, Promise.resolve());
 }
 
-export async function bootstrapNavigationAdmin(browser: NavigationBrowser): Promise<void> {
+export async function bootstrapNavigationAdmin(browser: NavigationSession): Promise<void> {
 	const { harness, ownerCookie, organization, ownerId } = browser;
 	const response = await harness.auth('/api/auth/owner/bootstrap', {
 		method: 'POST',

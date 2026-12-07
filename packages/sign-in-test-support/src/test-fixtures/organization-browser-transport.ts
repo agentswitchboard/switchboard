@@ -137,7 +137,7 @@ export async function organizationBrowserCookie(
 }
 
 export async function installOrganizationBrowserCookie(props: {
-	readonly page: PlaywrightBrowserPage;
+	readonly page: Pick<PlaywrightBrowserPage, 'context'>;
 	readonly issuer: string;
 	readonly cookie: string;
 }): Promise<void> {
