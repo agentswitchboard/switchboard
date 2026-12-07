@@ -115,136 +115,138 @@ const operationOf = z.object({
 // sign-in and dials central's /ws/web directly for each person link. The
 // line format for origins central cannot be made to produce here (automatic, machine allowance)
 // and a `nameInUse` whose lookup finds another name are proven by the island's unit tests.
-describe.runIf(jointSelected)('organization admin page against real central', () => {
-	it("renders central's own change records with their origins: the stamp by sign-in, the create by the owner under workspace:create; every link is minted at sign-in and opened on central's /ws/web from the page's Origin", async (): Promise<void> => {
-		// Arrange
-		const owner = await ownerAtCentral();
-		const browser = await startOrganizationAdminBrowser({
-			harness: owner.joint.harness,
-			cookie: owner.cookie,
-		});
-		try {
-			const passagesBefore = owner.joint.publicLink.passages.length;
-			const page = await browser.openPage();
-			expect(await page.submitCreate({ name: 'research' })).toBe('Workspace created.');
-			// Act: the reloaded page's lines.
-			const lines = await page.changeRecordLines();
-			// Assert: exactly central's records, each on its line.
-			const observed = await owner.observe();
-			const line = (kind: string): string => {
-				const record = observed.records.find((candidate) => candidate.kind === kind);
-				if (record === undefined) throw new Error(`Central recorded no ${kind}`);
-				return `${new Date(record.createdAtMillis).toISOString()} ${kind} ${record.targetId}`;
-			};
-			expect(lines).toHaveLength(observed.records.length);
-			expect(lines).toContain(`${line('organizationProvisioned')} by sign-in`);
-			expect(lines).toContain(`${line('workspaceCreated')} by ${owner.ownerId} (workspace:create)`);
-			const researchWorkspace = observed.workspaces.find((entry) => entry.name === 'research');
-			if (researchWorkspace === undefined)
-				throw new Error('Central recorded no research workspace');
-			expect(await page.workspaceLines()).toEqual([
-				`research (active)${formatShortId(researchWorkspace.workspaceId)}`,
-			]);
-			// The browser's own path: a same-origin POST to the web mint, then central's /ws/web with
-			// the two subprotocol entries and the issuer's Origin, through nothing of sign-in's.
-			const centralWeb = `${owner.joint.publicLink.webSocketOrigin}/v1/organizations/${owner.organizationId}/ws/web`;
-			expect(page.links()).toBeGreaterThan(0);
-			expect(new Set(page.linkUrls)).toEqual(new Set([centralWeb]));
-			expect(page.mints.map(({ status }) => status)).toEqual(page.linkUrls.map(() => 200));
-			const passages = owner.joint.publicLink.passages.slice(passagesBefore);
-			expect(passages).toHaveLength(page.links());
-			for (const passage of passages)
-				expect(passage).toMatchObject({
-					route: 'web',
-					origins: [new URL(owner.joint.harness.issuer).origin],
-					subprotocols: ['switchboard.v1', 'bearer.<token>'],
-					status: 101,
-					bearerClaims: { token_profile: 'person-ws-web', sub: owner.ownerId },
-				});
-		} finally {
-			await browser.close();
-			await owner.joint.close();
-		}
-	});
-
-	it('the served page reports a create; a duplicate name on a new page shows the nameInUse words after one lookup of its own operation, and the next try applies under a fresh operation ID', async (): Promise<void> => {
-		// Arrange
-		const owner = await ownerAtCentral();
-		const browser = await startOrganizationAdminBrowser({
-			harness: owner.joint.harness,
-			cookie: owner.cookie,
-		});
-		try {
-			const first = await browser.openPage();
-			const second = await browser.openPage();
-			const loadCalls = second.calls.length;
-			// Act: the delivered island, its form and its person links.
-			const created = await first.submitCreate({ name: 'research' });
-			const duplicate = await second.submitCreate({ name: 'Research' });
-			const retried = await second.submitCreate({ name: 'development' });
-			// Assert: what the person reads.
-			expect(created).toBe('Workspace created.');
-			expect(first.reloads()).toBe(1);
-			expect(duplicate).toBe('A workspace with that name already exists.');
-			expect(retried).toBe('Workspace created.');
-			// One lookup, at the refused operation's own ID; then a fresh operation ID.
-			const sent = second.calls
-				.slice(loadCalls)
-				.filter(
-					({ call }) =>
-						call === 'createOrganizationWorkspace' || call === 'lookupOrganizationWorkspace',
-				)
-				.slice(0, 3)
-				.map(({ call, body }) => ({ call, body: operationOf.parse(body) }));
-			const [duplicateCreate, ownLookup, freshCreate] = sent;
-			expect(sent.map(({ call }) => call)).toEqual([
-				'createOrganizationWorkspace',
-				'lookupOrganizationWorkspace',
-				'createOrganizationWorkspace',
-			]);
-			expect(ownLookup?.body.workspaceId).toBe(duplicateCreate?.body.operationId);
-			expect(freshCreate?.body.operationId).toMatch(uuidV7Pattern);
-			expect(freshCreate?.body.operationId).not.toBe(duplicateCreate?.body.operationId);
-			// Central holds exactly the two workspaces, each with its one workspaceCreated record.
-			const observed = await owner.observe();
-			expect(observed.workspaces.map(({ name }) => name).toSorted()).toEqual([
-				'development',
-				'research',
-			]);
-			expect(observed.records.filter(({ kind }) => kind === 'workspaceCreated')).toHaveLength(2);
-		} finally {
-			await browser.close();
-			await owner.joint.close();
-		}
-	});
-
-	it('without a session the page sends the browser to sign-in and no person link reaches central', async (): Promise<void> => {
-		// Arrange
-		const owner = await ownerAtCentral();
-		const { harness, publicLink } = owner.joint;
-		try {
-			const linksBefore = publicLink.passages.length;
-			// Act
-			const pageWithoutSession = await harness.auth('/organization-admin', {
-				headers: { cookie: '' },
-				redirect: 'manual',
+// 0028 OrganizationWorkspacePage requires DEL-04 central; workerd stays on pre-0028 eea376f602 until Router PR #530 merges.
+describe.runIf(jointSelected && jointHost === 'node')(
+	'organization admin page against real central',
+	() => {
+		it("renders central's own change records with their origins: the stamp by sign-in, the create by the owner under workspace:create; every link is minted at sign-in and opened on central's /ws/web from the page's Origin", async (): Promise<void> => {
+			// Arrange
+			const owner = await ownerAtCentral();
+			const browser = await startOrganizationAdminBrowser({
+				harness: owner.joint.harness,
+				cookie: owner.cookie,
 			});
-			// Assert
-			expect(pageWithoutSession.status).toBe(303);
-			expect(new URL(pageWithoutSession.headers.get('location') ?? 'invalid:').pathname).toBe(
-				'/sign-in',
-			);
-			expect(publicLink.passages.slice(linksBefore)).toEqual([]);
-			expect((await owner.observe()).workspaces).toEqual([]);
-		} finally {
-			await owner.joint.close();
-		}
-	});
+			try {
+				const passagesBefore = owner.joint.publicLink.passages.length;
+				const page = await browser.openPage();
+				expect(await page.submitCreate({ name: 'research' })).toBe('Workspace created.');
+				// Act: the reloaded page's lines.
+				const lines = await page.changeRecordLines();
+				// Assert: exactly central's records, each on its line.
+				const observed = await owner.observe();
+				const line = (kind: string): string => {
+					const record = observed.records.find((candidate) => candidate.kind === kind);
+					if (record === undefined) throw new Error(`Central recorded no ${kind}`);
+					return `${new Date(record.createdAtMillis).toISOString()} ${kind} ${record.targetId}`;
+				};
+				expect(lines).toHaveLength(observed.records.length);
+				expect(lines).toContain(`${line('organizationProvisioned')} by sign-in`);
+				expect(lines).toContain(
+					`${line('workspaceCreated')} by ${owner.ownerId} (workspace:create)`,
+				);
+				const researchWorkspace = observed.workspaces.find((entry) => entry.name === 'research');
+				if (researchWorkspace === undefined)
+					throw new Error('Central recorded no research workspace');
+				expect(await page.workspaceLines()).toEqual([
+					`research (active)${formatShortId(researchWorkspace.workspaceId)}`,
+				]);
+				// The browser's own path: a same-origin POST to the web mint, then central's /ws/web with
+				// the two subprotocol entries and the issuer's Origin, through nothing of sign-in's.
+				const centralWeb = `${owner.joint.publicLink.webSocketOrigin}/v1/organizations/${owner.organizationId}/ws/web`;
+				expect(page.links()).toBeGreaterThan(0);
+				expect(new Set(page.linkUrls)).toEqual(new Set([centralWeb]));
+				expect(page.mints.map(({ status }) => status)).toEqual(page.linkUrls.map(() => 200));
+				const passages = owner.joint.publicLink.passages.slice(passagesBefore);
+				expect(passages).toHaveLength(page.links());
+				for (const passage of passages)
+					expect(passage).toMatchObject({
+						route: 'web',
+						origins: [new URL(owner.joint.harness.issuer).origin],
+						subprotocols: ['switchboard.v1', 'bearer.<token>'],
+						status: 101,
+						bearerClaims: { token_profile: 'person-ws-web', sub: owner.ownerId },
+					});
+			} finally {
+				await browser.close();
+				await owner.joint.close();
+			}
+		});
 
-	// Native central only: workerd stays on pre-DEL-04 `eea376f602` until Router PR #530 merges.
-	it.runIf(jointHost === 'node')(
-		"DEL-04: the creator joins as the workspace's manager; its Members sheet reads members and join requests from central over /ws/web, shows the owner as the last Workspace Manager with no join requests, and fits desktop and phone",
-		async (): Promise<void> => {
+		it('the served page reports a create; a duplicate name on a new page shows the nameInUse words after one lookup of its own operation, and the next try applies under a fresh operation ID', async (): Promise<void> => {
+			// Arrange
+			const owner = await ownerAtCentral();
+			const browser = await startOrganizationAdminBrowser({
+				harness: owner.joint.harness,
+				cookie: owner.cookie,
+			});
+			try {
+				const first = await browser.openPage();
+				const second = await browser.openPage();
+				const loadCalls = second.calls.length;
+				// Act: the delivered island, its form and its person links.
+				const created = await first.submitCreate({ name: 'research' });
+				const duplicate = await second.submitCreate({ name: 'Research' });
+				const retried = await second.submitCreate({ name: 'development' });
+				// Assert: what the person reads.
+				expect(created).toBe('Workspace created.');
+				expect(first.reloads()).toBe(1);
+				expect(duplicate).toBe('A workspace with that name already exists.');
+				expect(retried).toBe('Workspace created.');
+				// One lookup, at the refused operation's own ID; then a fresh operation ID.
+				const sent = second.calls
+					.slice(loadCalls)
+					.filter(
+						({ call }) =>
+							call === 'createOrganizationWorkspace' || call === 'lookupOrganizationWorkspace',
+					)
+					.slice(0, 3)
+					.map(({ call, body }) => ({ call, body: operationOf.parse(body) }));
+				const [duplicateCreate, ownLookup, freshCreate] = sent;
+				expect(sent.map(({ call }) => call)).toEqual([
+					'createOrganizationWorkspace',
+					'lookupOrganizationWorkspace',
+					'createOrganizationWorkspace',
+				]);
+				expect(ownLookup?.body.workspaceId).toBe(duplicateCreate?.body.operationId);
+				expect(freshCreate?.body.operationId).toMatch(uuidV7Pattern);
+				expect(freshCreate?.body.operationId).not.toBe(duplicateCreate?.body.operationId);
+				// Central holds exactly the two workspaces, each with its one workspaceCreated record.
+				const observed = await owner.observe();
+				expect(observed.workspaces.map(({ name }) => name).toSorted()).toEqual([
+					'development',
+					'research',
+				]);
+				expect(observed.records.filter(({ kind }) => kind === 'workspaceCreated')).toHaveLength(2);
+			} finally {
+				await browser.close();
+				await owner.joint.close();
+			}
+		});
+
+		it('without a session the page sends the browser to sign-in and no person link reaches central', async (): Promise<void> => {
+			// Arrange
+			const owner = await ownerAtCentral();
+			const { harness, publicLink } = owner.joint;
+			try {
+				const linksBefore = publicLink.passages.length;
+				// Act
+				const pageWithoutSession = await harness.auth('/organization-admin', {
+					headers: { cookie: '' },
+					redirect: 'manual',
+				});
+				// Assert
+				expect(pageWithoutSession.status).toBe(303);
+				expect(new URL(pageWithoutSession.headers.get('location') ?? 'invalid:').pathname).toBe(
+					'/sign-in',
+				);
+				expect(publicLink.passages.slice(linksBefore)).toEqual([]);
+				expect((await owner.observe()).workspaces).toEqual([]);
+			} finally {
+				await owner.joint.close();
+			}
+		});
+
+		it("DEL-04: the creator joins as the workspace's manager; its Members sheet reads members and join requests from central over /ws/web, shows the owner as the last Workspace Manager with no join requests, and fits desktop and phone", async (): Promise<void> => {
 			// Arrange
 			const owner = await ownerAtCentral();
 			const browser = await startOrganizationAdminBrowser({
@@ -339,9 +341,9 @@ describe.runIf(jointSelected)('organization admin page against real central', ()
 				await browser.close();
 				await owner.joint.close();
 			}
-		},
-	);
-});
+		});
+	},
+);
 
 /** The owner signs in, creates the organization and runs the bootstrap; no central is needed. */
 async function bootstrapped(): Promise<Harness> {

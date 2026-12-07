@@ -41,7 +41,8 @@ const machineId = uuid7Schema.parse('019f0000-0000-7000-8000-00000000d231');
 const unavailableWorkspace = uuid7Schema.parse('019f0000-0000-7000-8000-00000000d232');
 const deviceDecisionPath = '/internal/device-login-decisions';
 
-describe.runIf(jointSelected)(
+// 0028 OrganizationWorkspacePage requires DEL-04 central; workerd stays on pre-0028 eea376f602 until Router PR #530 merges.
+describe.runIf(jointSelected && jointHost === 'node')(
 	`Device approval workspace pages over the person link, ${jointHost} sign-in + real central at ${jointCentralCommit.slice(0, 10)}`,
 	() => {
 		it("lists both of central's workspace pages over the person link and keeps the original approval across a conflict and a replay", async (): Promise<void> => {
