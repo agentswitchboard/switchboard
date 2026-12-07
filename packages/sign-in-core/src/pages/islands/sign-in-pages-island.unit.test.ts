@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { signInRouteBundleKeys } from '#sign-in-core/contracts/sign-in-route-bundles';
 import { signInIslandAttribute } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
 
@@ -116,19 +117,22 @@ it('offers exactly one passkey confirmation on the confirm page after the Zero-S
 	expect(confirmWithPasskeyButtons()).toHaveLength(1);
 });
 
-it('switches zod JIT off before the island constructs any schema', async () => {
-	// zod probes Function('') when it constructs an object schema, a script-src
-	// violation on every island page. ESM evaluates imports in order, so the
-	// switch must be the entry's first import; setting it later is too late.
-	// Vitest runs from the repository root; jsdom's import.meta.url is not a file URL.
-	const entry = await readFile(
-		path.resolve('packages/sign-in-core/src/pages/islands/sign-in-pages-island.tsx'),
-		'utf8',
-	);
-	const firstImport = /^import\s[^;]*;/mu.exec(entry)?.[0];
-	expect(firstImport).toBe("import '#sign-in-core/pages/islands/zod-without-jit';");
-	expect(z.config().jitless).toBe(true);
-});
+it.each(['sign-in-pages-island', ...signInRouteBundleKeys.map((key) => `${key}-island`)])(
+	'switches zod JIT off before %s constructs any schema',
+	async (entryName) => {
+		// zod probes Function('') when it constructs an object schema, a script-src
+		// violation on every island page. ESM evaluates imports in order, so the
+		// switch must be the entry's first import; setting it later is too late.
+		// Vitest runs from the repository root; jsdom's import.meta.url is not a file URL.
+		const entry = await readFile(
+			path.resolve(`packages/sign-in-core/src/pages/islands/${entryName}.tsx`),
+			'utf8',
+		);
+		const firstImport = /^import\s[^;]*;/mu.exec(entry)?.[0];
+		expect(firstImport).toBe("import '#sign-in-core/pages/islands/zod-without-jit';");
+		expect(z.config().jitless).toBe(true);
+	},
+);
 
 it('mounts the signed-in /device approval island inside CeremonyFrame rather than SwitchboardShell', async () => {
 	const state = JSON.stringify({
