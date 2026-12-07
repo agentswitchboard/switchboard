@@ -2,9 +2,9 @@
 
 ## WS7 recovery and floor reset
 
-Both revision and organization journeys now select `central empty:` and `central forgot:` on both storage owners, plus the `central forgot (WS7 ...)` relay host case. Follow `organization-statements.md`'s WS7 oracle: only authoritative digest `none` permits recovery; conditional clear protects newer work; all ACKs reset atomically before setup while revisions stay unchanged; current organization then person floors are delivered under the same remaining budget before retry. Normal ACK monotonicity still applies everywhere else. A lost setup reply must leave floors pending for the next use and record its unanswered counter.
+Both revision and organization journeys select `central empty:` and `central forgot:` on both storage owners, as defined by [the local selectors](../../../../packages/sign-in-test-support/src/test-fixtures/auth-verification-journeys.ts). Follow `organization-statements.md`'s WS7 oracle: only authoritative digest `none` permits recovery; conditional clear protects newer work; all ACKs reset atomically before setup while revisions stay unchanged; current organization then person floors are delivered under the same remaining budget before retry. Normal ACK monotonicity still applies everywhere else. A lost setup reply must leave floors pending for the next use and record its unanswered counter.
 
-The controlled peer's floor admission is component proof. Real empty-restart B2e on both pinned-central pairings is a separate required observation, including wrong-build failures without ACK reset or recovery. Keep its source, artifacts, counts and receipts separate from this journey.
+The controlled peer's floor admission is component proof. Real empty-restart B2e on both pinned-central pairings, including wrong-build failures without ACK reset or recovery, is a separate required observation; see the [`central restarts empty (WS7 …)` cases](../../../../packages/sign-in-test-support/src/b2e-joint-journey.host.e2e.test.ts). Keep its source, artifacts, counts and receipts separate from this journey.
 
 ## Current WS3 contract
 
