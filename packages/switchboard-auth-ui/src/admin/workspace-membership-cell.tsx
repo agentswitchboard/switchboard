@@ -50,14 +50,14 @@ export function WorkspaceMembershipCell(props: WorkspaceMembershipCellProps): Re
 			</Button>
 		);
 	}
-	if (status.kind === 'joinPending') {
+	const onJoinWorkspaceAsOwner = status.canJoinAsOwner ? props.onJoinWorkspaceAsOwner : undefined;
+	if (status.kind === 'joinPending' && onJoinWorkspaceAsOwner === undefined) {
 		return (
 			<Button type="button" size="xs" variant="outline" disabled>
 				Requested
 			</Button>
 		);
 	}
-	const onJoinWorkspaceAsOwner = status.canJoinAsOwner ? props.onJoinWorkspaceAsOwner : undefined;
 	if (onJoinWorkspaceAsOwner === undefined) return null;
 	return (
 		<div className="flex flex-col items-end gap-1">

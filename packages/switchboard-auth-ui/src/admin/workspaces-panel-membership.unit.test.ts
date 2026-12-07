@@ -102,7 +102,7 @@ describe('WorkspacesPanel membership integration', () => {
 		expect(onJoinWorkspaceAsOwner).not.toHaveBeenCalled();
 	});
 
-	it('shows Pending and a disabled Requested action for a pending join request', () => {
+	it('shows Pending and a disabled outline Requested action for a non-owner', () => {
 		const onJoinWorkspaceAsOwner = vi.fn();
 		render(
 			createElement(WorkspacesPanel, {
@@ -122,13 +122,15 @@ describe('WorkspacesPanel membership integration', () => {
 		expect(within(pendingRow).queryByText('—')).toBeNull();
 		const requested = requireButton(within(pendingRow).getByRole('button', { name: 'Requested' }));
 		expect(requested.disabled).toBe(true);
+		expect(requested.classList).toContain('border-border');
+		expect(requested.classList).toContain('disabled:opacity-45');
 		fireEvent.click(requested);
 		expect(within(pendingRow).queryByRole('button', { name: /Join/u })).toBeNull();
 		expect(within(pendingRow).queryByRole('button', { name: /Members/u })).toBeNull();
 		expect(onJoinWorkspaceAsOwner).not.toHaveBeenCalled();
 	});
 
-	it('also disables Requested for Org Owners with a pending join, including archived workspaces', () => {
+	it('lets an Org Owner with a pending request self-join an active workspace only', () => {
 		const onJoinWorkspaceAsOwner = vi.fn();
 		render(
 			createElement(WorkspacesPanel, {
@@ -144,14 +146,14 @@ describe('WorkspacesPanel membership integration', () => {
 
 		const table = screen.getByRole('table', { name: 'Workspaces' });
 		expect(within(table).getAllByText('Pending')).toHaveLength(2);
-		const requestedButtons = within(table).getAllByRole('button', { name: 'Requested' });
-		expect(requestedButtons).toHaveLength(2);
-		for (const requested of requestedButtons) {
-			expect(requireButton(requested).disabled).toBe(true);
-			fireEvent.click(requested);
-		}
-		expect(within(table).queryByRole('button', { name: /Join/u })).toBeNull();
-		expect(onJoinWorkspaceAsOwner).not.toHaveBeenCalled();
+		expect(within(table).queryByRole('button', { name: 'Requested' })).toBeNull();
+		const activeJoin = requireButton(within(table).getByRole('button', { name: 'Join research' }));
+		const archivedJoin = requireButton(within(table).getByRole('button', { name: 'Join legacy' }));
+		expect(activeJoin.disabled).toBe(false);
+		expect(archivedJoin.disabled).toBe(true);
+		fireEvent.click(activeJoin);
+		fireEvent.click(archivedJoin);
+		expect(onJoinWorkspaceAsOwner).toHaveBeenCalledExactlyOnceWith('ws-open');
 	});
 
 	it('says change records need audit access, never that there are none, when access is restricted', () => {

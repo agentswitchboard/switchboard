@@ -81,6 +81,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 				: { 'data-device-page-state': props.devicePageState })}
 		>
 			<ApprovalCardDetails
+				key={props.userCode}
 				requestId={props.userCode}
 				detailsExpanded={props.detailsExpanded}
 				onDetailsExpandedChange={props.onDetailsExpandedChange}

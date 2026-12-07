@@ -656,4 +656,60 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		);
 		expect(screen.getByText('No pending approvals')).toBeTruthy();
 	});
+
+	it('clears the grace period when leaving Waiting so a just-decided card appears immediately', () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+		const scheduleTimeout = vi.spyOn(window, 'setTimeout');
+		const cancelTimeout = vi.spyOn(window, 'clearTimeout');
+		try {
+			const [request] = buildFixtureRequests();
+			if (request?.kind !== 'providerApproval') throw new Error('Expected a provider approval');
+			const props = {
+				organizationId: 'org-staging',
+				organizationName: 'staging',
+				nextOperationId: () => 'op-grace',
+				onDecide: vi.fn(),
+			};
+			const { container, rerender, unmount } = render(
+				createElement(M2ApprovalsInboxView, { ...props, requests: [request] }),
+			);
+			try {
+				fireEvent.click(
+					within(requireCard(container, request.requestId)).getByRole('button', {
+						name: 'Allow once',
+					}),
+				);
+				expect(props.onDecide).toHaveBeenCalledOnce();
+				rerender(
+					createElement(M2ApprovalsInboxView, {
+						...props,
+						requests: [{ ...request, status: 'decided', chosenOptionId: 1 }],
+					}),
+				);
+				expect(
+					requireCard(container, request.requestId).getAttribute('data-sb-approval-status'),
+				).toBe('decided');
+				expect(screen.getByRole('tab', { name: 'Waiting (1)', selected: true })).toBeTruthy();
+				const timerIndex = scheduleTimeout.mock.calls.findIndex(([, delay]) => delay === 30_000);
+				const scheduledGrace = scheduleTimeout.mock.results[timerIndex];
+				expect(scheduledGrace?.type).toBe('return');
+
+				fireEvent.click(screen.getByRole('tab', { name: 'Decided (0)' }));
+				expect(screen.getByRole('tab', { name: 'Decided (1)', selected: true })).toBeTruthy();
+				expect(
+					requireCard(container, request.requestId).getAttribute('data-sb-approval-status'),
+				).toBe('decided');
+				expect(cancelTimeout).toHaveBeenCalledWith(scheduledGrace?.value);
+
+				fireEvent.click(screen.getByRole('tab', { name: 'Waiting (0)' }));
+				expect(container.querySelector('[data-sb-approval-card]')).toBeNull();
+			} finally {
+				unmount();
+			}
+		} finally {
+			scheduleTimeout.mockRestore();
+			cancelTimeout.mockRestore();
+			vi.useRealTimers();
+		}
+	});
 });

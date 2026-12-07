@@ -38,7 +38,11 @@ export function useDecidedApprovalGrace({
 	const [periods, setPeriods] = useState<ReadonlyMap<string, GracePeriod>>(() => new Map());
 	const timers = useRef(new Map<string, GraceTimer>());
 
-	if (requests !== previousRequests) {
+	// Reconcile before committing so a settling card keeps its mounted details grid in Waiting.
+	if (requests !== previousRequests) setPreviousRequests(requests);
+	if (!viewingWaiting && periods.size > 0) {
+		setPeriods(new Map());
+	} else if (viewingWaiting && requests !== previousRequests) {
 		const previouslyWaiting = new Set(
 			previousRequests
 				.filter((record) => record.status === 'waiting')
@@ -50,12 +54,10 @@ export function useDecidedApprovalGrace({
 			const existingPeriod = periods.get(record.requestId);
 			if (existingPeriod !== undefined) {
 				nextPeriods.set(record.requestId, existingPeriod);
-			} else if (viewingWaiting && decidedGraceMs > 0 && previouslyWaiting.has(record.requestId)) {
+			} else if (decidedGraceMs > 0 && previouslyWaiting.has(record.requestId)) {
 				nextPeriods.set(record.requestId, { paused: false, remainingMs: decidedGraceMs });
 			}
 		}
-		// Reconcile before committing so a settling card keeps its mounted details grid.
-		setPreviousRequests(requests);
 		if (periods.size > 0 || nextPeriods.size > 0) setPeriods(nextPeriods);
 	}
 
