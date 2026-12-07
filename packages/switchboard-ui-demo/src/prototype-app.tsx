@@ -25,31 +25,27 @@ import { useState, type ReactElement } from 'react';
 
 import { AppShellViews } from './app-shell-views';
 import { CeremonyViews } from './ceremony-views';
-import { FontLabView } from './font-lab-view';
-import { PrototypeSidebar } from './prototype-sidebar';
+import { DemoControls } from './demo-controls';
 import {
 	createInitialPrototypeState,
-	type FontPreset,
+	DEMO_VIEWER,
 	type MachineFixture,
 	type PasskeyFixture,
 	type PendingConfirmDialog,
 	type PrototypeState,
 } from './prototype-state';
 
-const FONT_CLASS_MAP: Readonly<Record<FontPreset, string>> = {
-	native: 'sb-font-native',
-	geist: 'sb-font-geist',
-	inter: 'sb-font-inter',
-	plex: 'sb-font-plex',
-};
+const DEFAULT_WORKSPACE_NAME = 'ci-runners';
+const DEFAULT_WORKSPACE_DESCRIPTION = 'Isolated staging workspace for CI verification';
 
 export function SwitchboardPrototypeApp(): ReactElement {
 	const [state, setState] = useState<PrototypeState>(createInitialPrototypeState);
+	const [resetVersion, setResetVersion] = useState(0);
 	const [mobileNavOpen, setMobileNavOpen] = useState(false);
 	const [createSheetOpen, setCreateSheetOpen] = useState(false);
 	const [machinesDrawerOpen, setMachinesDrawerOpen] = useState(false);
-	const [sheetWsName, setSheetWsName] = useState('ci-runners');
-	const [sheetWsDesc, setSheetWsDesc] = useState('Isolated staging workspace for CI verification');
+	const [sheetWsName, setSheetWsName] = useState(DEFAULT_WORKSPACE_NAME);
+	const [sheetWsDesc, setSheetWsDesc] = useState(DEFAULT_WORKSPACE_DESCRIPTION);
 	const [inspectedMachineId, setInspectedMachineId] = useState<string | null>(null);
 	const [confirmDialog, setConfirmDialog] = useState<PendingConfirmDialog | null>(null);
 
@@ -59,7 +55,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 			: (state.machines.find((machine) => machine.id === inspectedMachineId) ?? null);
 
 	const appendWorkspace = (name: string, description: string): void => {
-		const cleanName = name.trim() || 'ci-runners';
+		const cleanName = name.trim() || DEFAULT_WORKSPACE_NAME;
 		const cleanDesc = description.trim();
 		setState((prev) => ({
 			...prev,
@@ -71,6 +67,8 @@ export function SwitchboardPrototypeApp(): ReactElement {
 					name: cleanName,
 					description: cleanDesc,
 					status: 'active',
+					members: [{ ...DEMO_VIEWER, role: 'workspace_manager' }],
+					joinRequests: [],
 				},
 				...prev.workspaces,
 			],
@@ -78,7 +76,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 				{
 					id: `01a22c-${String(Date.now()).slice(-4)}`,
 					when: 'just now',
-					actor: 'shravan',
+					actor: DEMO_VIEWER.displayName,
 					change: 'Workspace created',
 					target: cleanName,
 				},
@@ -120,7 +118,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 						{
 							id: machine.enrollmentId,
 							when: 'just now',
-							actor: 'shravan',
+							actor: DEMO_VIEWER.displayName,
 							change: 'Machine revoked',
 							target: machine.id,
 						},
@@ -149,78 +147,47 @@ export function SwitchboardPrototypeApp(): ReactElement {
 	};
 
 	return (
-		<div className="flex min-h-screen w-full bg-harness">
-			<PrototypeSidebar
-				state={state}
-				onHide={(): void => {
-					setState((prev) => ({ ...prev, sidebarHidden: true }));
-				}}
-				onShow={(): void => {
-					setState((prev) => ({ ...prev, sidebarHidden: false }));
-				}}
+		<div className="flex min-h-screen w-full flex-col bg-harness">
+			<DemoControls
+				viewport={state.viewport}
+				flow={state.flow}
 				onViewport={(viewport): void => {
 					setState((prev) => ({ ...prev, viewport }));
-				}}
-				onFontPreset={(fontPreset): void => {
-					setState((prev) => ({ ...prev, fontPreset }));
 				}}
 				onFlow={(flow): void => {
 					setState((prev) => ({ ...prev, flow }));
 				}}
-				onPasskeySim={(passkeySim): void => {
-					setState((prev) => ({ ...prev, passkeySim }));
-				}}
-				onTurnstileVisible={(turnstileVisible): void => {
-					setState((prev) => ({ ...prev, turnstileVisible }));
-				}}
-				onHasFactor={(hasFactor): void => {
-					setState((prev) => ({ ...prev, hasFactor }));
-				}}
-				onInboxMode={(inboxMode): void => {
-					setState((prev) => ({ ...prev, inboxMode }));
-				}}
-				onShowOAuthHint={(showOAuthHint): void => {
-					setState((prev) => ({ ...prev, showOAuthHint }));
-				}}
 				onReset={(): void => {
-					setState((prev) => ({
-						...createInitialPrototypeState(),
-						flow: prev.flow,
-						fontPreset: prev.fontPreset,
-						viewport: prev.viewport,
-						sidebarHidden: prev.sidebarHidden,
-					}));
-					toast('Prototype state reset');
+					setState((prev) => ({ ...createInitialPrototypeState(), viewport: prev.viewport }));
+					setResetVersion((previous) => previous + 1);
+					setMobileNavOpen(false);
+					setCreateSheetOpen(false);
+					setMachinesDrawerOpen(false);
+					setInspectedMachineId(null);
+					setConfirmDialog(null);
+					setSheetWsName(DEFAULT_WORKSPACE_NAME);
+					setSheetWsDesc(DEFAULT_WORKSPACE_DESCRIPTION);
+					toast('Demo state reset');
 				}}
 			/>
 
 			<div
 				className={cn(
-					'flex min-h-screen flex-1 justify-center bg-harness',
+					'flex min-w-0 flex-1 justify-center',
 					state.viewport === 'phone' ? 'items-start px-4 py-7' : 'items-stretch',
 				)}
 			>
 				<div
 					className={cn(
-						FONT_CLASS_MAP[state.fontPreset],
-						'flex flex-col overflow-x-hidden bg-background',
+						'flex min-w-0 flex-col overflow-x-hidden bg-background',
 						state.viewport === 'phone'
-							? 'sb-phone-frame overflow-y-auto border border-border-strong'
-							: 'min-h-screen w-full',
+							? 'sb-phone-frame sb-demo-phone-frame overflow-y-auto border border-border-strong'
+							: 'w-full max-w-360',
 					)}
 				>
-					{state.flow === 'fonts' ? (
-						<FontLabView
-							activeFont={state.fontPreset}
-							onSelectFont={(fontPreset): void => {
-								setState((prev) => ({ ...prev, fontPreset }));
-							}}
-							onPreviewInApp={(fontPreset, flow): void => {
-								setState((prev) => ({ ...prev, fontPreset, flow }));
-							}}
-						/>
-					) : state.flow === 'app' ? (
+					{state.flow === 'app' ? (
 						<AppShellViews
+							key={resetVersion}
 							state={state}
 							onRouteChange={(appRoute): void => {
 								setState((prev) => ({ ...prev, appRoute }));
@@ -239,6 +206,14 @@ export function SwitchboardPrototypeApp(): ReactElement {
 							}}
 							onOpenCreateWorkspaceSheet={(): void => {
 								setCreateSheetOpen(true);
+							}}
+							onUpdateWorkspace={(workspaceId, update): void => {
+								setState((prev) => ({
+									...prev,
+									workspaces: prev.workspaces.map((workspace) =>
+										workspace.id === workspaceId ? update(workspace) : workspace,
+									),
+								}));
 							}}
 							onOpenMachinesDrawer={(): void => {
 								setMachinesDrawerOpen(true);
@@ -288,11 +263,26 @@ export function SwitchboardPrototypeApp(): ReactElement {
 							onAbortQuestion={(requestId): void => {
 								setQuestionStatus(requestId, 'aborted', 'Question aborted');
 							}}
-							onSelectDeviceWorkspace={(workspaceId): void => {
-								setState((prev) => ({
-									...prev,
-									deviceApproval: { ...prev.deviceApproval, selectedWorkspaceId: workspaceId },
-								}));
+							onDecideSessionJoin={(requestId, decision): void => {
+								setState((prev) => {
+									const request = prev.sessionJoinApproval;
+									if (request.requestId !== requestId || request.status !== 'waiting') return prev;
+									return { ...prev, sessionJoinApproval: { ...request, status: decision } };
+								});
+							}}
+							onToggleDeviceWorkspace={(workspaceId, checked): void => {
+								setState((prev) => {
+									const selected = prev.deviceApproval.selectedWorkspaceIds.filter(
+										(id) => id !== workspaceId,
+									);
+									return {
+										...prev,
+										deviceApproval: {
+											...prev.deviceApproval,
+											selectedWorkspaceIds: checked ? [...selected, workspaceId] : selected,
+										},
+									};
+								});
 							}}
 							onDecideDevice={(decision): void => {
 								setState((prev) => ({
@@ -309,6 +299,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 						/>
 					) : (
 						<CeremonyViews
+							key={state.flow}
 							state={state}
 							onNavigateFlow={(flow): void => {
 								setState((prev) => ({ ...prev, flow }));

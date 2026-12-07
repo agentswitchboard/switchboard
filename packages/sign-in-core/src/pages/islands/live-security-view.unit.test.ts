@@ -44,6 +44,20 @@ function buttonByName(name: string): HTMLButtonElement | undefined {
 	);
 }
 
+async function armDestructiveButton(name: string): Promise<void> {
+	vi.useFakeTimers();
+	try {
+		await React.act(async () => {
+			buttonByName(name)?.click();
+		});
+		await React.act(async () => {
+			vi.advanceTimersByTime(500);
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+}
+
 /**
  * Drives the two-stage destructive confirmation: tap 1 arms, tap 2 opens the repercussions
  * dialog, and only the dialog action confirms. Asserts no request is made before the final tap.
@@ -55,9 +69,7 @@ async function confirmTwoStage(input: {
 	readonly requestCount: () => number;
 }): Promise<void> {
 	const before = input.requestCount();
-	await React.act(async () => {
-		buttonByName(input.restingName)?.click();
-	});
+	await armDestructiveButton(input.restingName);
 	expect(buttonByName(input.armedName)).toBeDefined();
 	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
 	expect(input.requestCount()).toBe(before);
@@ -590,9 +602,7 @@ it('requires AlertDialog confirmation before regenerating recovery codes: Cancel
 	expect(buttonByText('Regenerate codes')?.getAttribute('title')).toBeNull();
 
 	// Tap 1 arms only; tap 2 opens the AlertDialog; Cancel -> zero network calls.
-	await React.act(async () => {
-		buttonByText('Regenerate codes')?.click();
-	});
+	await armDestructiveButton('Regenerate codes');
 	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
 	expect(buttonByText('Confirm regenerate')).toBeDefined();
 	expect(regenerateCalls).toBe(0);

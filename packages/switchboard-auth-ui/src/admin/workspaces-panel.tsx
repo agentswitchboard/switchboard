@@ -296,7 +296,9 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 											}}
 											className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
 										>
-											<code title={ws.id}>{formatShortId(ws.id)}</code>
+											<code className="whitespace-nowrap" title={ws.id}>
+												{formatShortId(ws.id)}
+											</code>
 											{copiedId === ws.id ? (
 												<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
 											) : (
