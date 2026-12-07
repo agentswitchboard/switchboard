@@ -54,6 +54,12 @@ Unit tests use `*.unit.test.ts` or `*.unit.spec.ts`; integration tests use `*.in
 
 The [verify-auth recipe](.agents/skills/verify-auth/SKILL.md) describes local sign-in journeys on Node and workerd, their prerequisites, evidence, and limits. Report the tested source, command, exit code and pass/fail/skip counts; name unavailable platform prerequisites. Local fixtures do not establish hosted identity or live-provider acceptance.
 
+## Reviews, automations, and skills
+
+- Read [REVIEW.md](REVIEW.md) before opening a PR, preparing proof, or reviewing a diff. It defines the merge bar, blocking invariants, and changed-path routing to the checklists in [review-switchboard](.agents/skills/review-switchboard/SKILL.md). For PR review, read the rubric from the trusted base revision.
+- Read [AUTOMATIONS.md](AUTOMATIONS.md) when checking CI, investigating a PR or nightly failure, editing `.github/workflows/`, or deciding which evidence PR CI supplies and which behavior still needs local dual-host proof.
+- Keep these indexes brief. Follow [verify-auth](.agents/skills/verify-auth/SKILL.md) and [review-switchboard](.agents/skills/review-switchboard/SKILL.md) for verification and review procedures, and use `sunstack-dev:debug-investigation` to diagnose failures.
+
 ## Contributions
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md). Keep the CLA assent section in the pull request template intact. This source tree contains no automatic publishing workflow; release procedures require a separately reviewed design.

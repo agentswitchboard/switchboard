@@ -4,6 +4,10 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+const ciWorkflowPath = '.github/workflows/ci.yml';
+const nightlyWorkflowPath = '.github/workflows/nightly-node-parity.yml';
+const requiredCiLanes = ['validation', 'e2e-host', 'e2e-host-node-parity'] as const;
+
 async function readRepositoryFile(relativePath: string): Promise<string> {
 	return await readFile(path.join(process.cwd(), relativePath), 'utf8');
 }
@@ -54,10 +58,7 @@ function parseE2eMatrixShards(hostSection: string): readonly number[] {
 	const match = /^        shard:\s*\[([^\]]+)\]/mu.exec(hostSection);
 	expect(match, 'missing matrix.shard list').not.toBeNull();
 	const rawList = match?.[1] ?? '';
-	return rawList
-		.split(',')
-		.map((item) => Number(item.trim()))
-		.filter((value) => Number.isInteger(value));
+	return rawList.split(',').map((item) => Number(item.trim()));
 }
 
 function extractStepBlocks(jobSection: string): readonly string[] {
@@ -93,10 +94,43 @@ function assertNoConditionalWaitSteps(jobSection: string, jobId: string): void {
 	}
 }
 
-function extractRunBlockScript(jobSection: string): string {
-	const marker = '        run: |\n';
+function requireNamedStep(jobSection: string, name: string): string {
+	const step = extractStepBlocks(jobSection).find((block) =>
+		block.startsWith(`      - name: ${name}\n`),
+	);
+	if (step === undefined) throw new Error(`Missing workflow step: ${name}`);
+	return step;
+}
+
+function assertNodeE2eWaitSteps(jobSection: string, jobId: string): void {
+	assertNoConditionalWaitSteps(jobSection, jobId);
+	const waitSteps = extractStepBlocks(jobSection).flatMap((block) => {
+		const match = /^      - wait: (.+)$/mu.exec(block);
+		return match?.[1] === undefined ? [] : [match[1]];
+	});
+	expect(waitSteps).toEqual(['restore-chromium', 'chromium']);
+}
+
+function assertArtifactStep(
+	jobSection: string,
+	props: {
+		readonly name: string;
+		readonly condition: string;
+		readonly artifact: string;
+		readonly path: string;
+	},
+): void {
+	const step = requireNamedStep(jobSection, props.name);
+	expect(step).toMatch(/^        uses: actions\/upload-artifact@/mu);
+	expect(step).toContain(`\n        if: ${props.condition}\n`);
+	expect(step).toContain(`\n          name: ${props.artifact}\n`);
+	expect(step).toContain(`\n          path: ${props.path}\n`);
+}
+
+function extractRunBlockScript(jobSection: string, yamlStyle: '|' | '>-' = '|'): string {
+	const marker = `        run: ${yamlStyle}\n`;
 	const startIndex = jobSection.indexOf(marker);
-	expect(startIndex, 'missing run: | block').toBeGreaterThan(-1);
+	expect(startIndex, `missing run: ${yamlStyle} block`).toBeGreaterThan(-1);
 	const body = jobSection.slice(startIndex + marker.length);
 	const lines: string[] = [];
 	for (const line of body.split('\n')) {
@@ -120,7 +154,7 @@ function evaluateCheckGateResults(
 	const rawEntries = [
 		...(resultsBlockMatch?.[1] ?? '').matchAll(/"([a-z0-9-]+)=\$\{([A-Z0-9_]+)\}"/gu),
 	];
-	expect(rawEntries.map(([, laneName]) => laneName)).toEqual(['validation', 'e2e-host']);
+	expect(rawEntries.map(([, laneName]) => laneName)).toEqual(requiredCiLanes);
 
 	// Pin the exact extracted Bash script body so no syntax, quoting, or exit-status drift can slip in.
 	expect(extractRunBlockScript(aggregateSection)).toBe(
@@ -129,6 +163,7 @@ function evaluateCheckGateResults(
 			'results=(',
 			'  "validation=${VALIDATION_RESULT}"',
 			'  "e2e-host=${E2E_HOST_RESULT}"',
+			'  "e2e-host-node-parity=${E2E_HOST_NODE_PARITY_RESULT}"',
 			')',
 			'printf \'%s\\n\' "${results[@]}"',
 			'for result in "${results[@]}"; do',
@@ -154,7 +189,7 @@ function evaluateCheckGateResults(
 
 describe('Switchboard CI workflow topology', () => {
 	it('cancels superseded PR runs without evicting pending or running pushes to main', async () => {
-		const workflow = await readRepositoryFile('.github/workflows/ci.yml');
+		const workflow = await readRepositoryFile(ciWorkflowPath);
 		expect(workflow.match(/branches: \[main\]/gu)).toHaveLength(2);
 		expect(workflow).toContain('concurrency:');
 		expect(workflow).toContain(
@@ -164,7 +199,7 @@ describe('Switchboard CI workflow topology', () => {
 	});
 
 	it('runs a single validation job using an unconditional step-level background/wait/wait-all DAG', async () => {
-		const workflow = await readRepositoryFile('.github/workflows/ci.yml');
+		const workflow = await readRepositoryFile(ciWorkflowPath);
 		expect(workflow).not.toMatch(/^\s+validation-(?:static|unit|integration):/mu);
 		const validation = sliceJobSection(workflow, 'validation', 'e2e-host');
 
@@ -215,8 +250,8 @@ describe('Switchboard CI workflow topology', () => {
 	});
 
 	it('shards e2e-host across 3 runners on a single shard matrix axis with unconditional wait steps', async () => {
-		const workflow = await readRepositoryFile('.github/workflows/ci.yml');
-		const host = sliceJobSection(workflow, 'e2e-host', 'check');
+		const workflow = await readRepositoryFile(ciWorkflowPath);
+		const host = sliceJobSection(workflow, 'e2e-host', 'e2e-host-node-parity');
 
 		expect(host).toContain('name: E2E (host ${{ matrix.shard }}/3)');
 		expect(host).toContain('timeout-minutes: 35');
@@ -224,6 +259,7 @@ describe('Switchboard CI workflow topology', () => {
 		expect(extractMatrixKeys(host)).toEqual(['shard']);
 		expect(parseE2eMatrixShards(host)).toEqual([1, 2, 3]);
 		expect(host).not.toMatch(/host-docker|vm-mediation/u);
+		expect(host).not.toMatch(/^\s+SIGN_IN_TEST_HOST:/mu);
 		expect(host).toContain('uses: ./.github/actions/setup-agent-vm');
 		expect(host).not.toContain('setup-system-packages');
 		expect(host).not.toContain('uses: ./.github/actions/setup-python-workspace');
@@ -304,46 +340,135 @@ describe('Switchboard CI workflow topology', () => {
 		expect(workflow).not.toContain('setup-system-packages');
 	});
 
-	it('caps total Linux containers per PR run at <= 5 (validation + e2e-host shards + check)', async () => {
-		const workflow = await readRepositoryFile('.github/workflows/ci.yml');
+	it('keeps the PR topology at six jobs with one focused Node parity lane', async () => {
+		const workflow = await readRepositoryFile(ciWorkflowPath);
 		const jobIds = parseTopLevelJobIds(workflow);
-		expect(jobIds).toEqual(['validation', 'e2e-host', 'check']);
+		expect(jobIds).toEqual([...requiredCiLanes, 'check']);
 
-		const host = sliceJobSection(workflow, 'e2e-host', 'check');
+		const host = sliceJobSection(workflow, 'e2e-host', 'e2e-host-node-parity');
 		expect(extractMatrixKeys(host)).toEqual(['shard']);
 		const shardCount = parseE2eMatrixShards(host).length;
-		const totalContainers = 1 + shardCount + 1;
+		const totalContainers = jobIds.length - 1 + shardCount;
 		expect(shardCount).toBe(3);
-		expect(totalContainers).toBeLessThanOrEqual(5);
+		expect(totalContainers).toBe(6);
+		for (const [jobId, nextJobId] of [
+			['validation', 'e2e-host'],
+			['e2e-host-node-parity', 'check'],
+			['check', undefined],
+		] as const) {
+			expect(sliceJobSection(workflow, jobId, nextJobId)).not.toMatch(/^      matrix:/mu);
+		}
 	});
 
-	it('requires validation and e2e-host to succeed behind one aggregate check and rejects failure, cancelled, or skipped', async () => {
-		const workflow = await readRepositoryFile('.github/workflows/ci.yml');
+	it('runs the five focused Node/SQLite host suites with unconditional waits and scoped artifacts', async () => {
+		const workflow = await readRepositoryFile(ciWorkflowPath);
+		const node = sliceJobSection(workflow, 'e2e-host-node-parity', 'check');
+		const run = requireNamedStep(node, 'Run focused Node/SQLite parity E2E');
+		expect(node).toContain('    name: E2E (node parity)');
+		expect(node).not.toMatch(/continue-on-error/u);
+		expect(run).toContain("\n          SIGN_IN_TEST_HOST: 'node'\n");
+		expect(extractRunBlockScript(run, '>-').split('\n')).toEqual([
+			'pnpm exec vitest run --config vitest.config.ts --project e2e-host',
+			'packages/sign-in-test-support/src/machine-refresh-resilience.host.e2e.test.ts',
+			'packages/sign-in-test-support/src/people-record-faults.host.e2e.test.ts',
+			'packages/sign-in-test-support/src/people-passkey-sign-in.host.e2e.test.ts',
+			'packages/sign-in-test-support/src/management-boundaries.host.e2e.test.ts',
+			'packages/sign-in-test-support/src/workspace-member-candidate.host.e2e.test.ts',
+			'--reporter=default --reporter=json',
+			'--outputFile.json=${{ runner.temp }}/e2e-host-node-parity.json',
+		]);
+		assertNodeE2eWaitSteps(node, 'e2e-host-node-parity');
+		assertArtifactStep(node, {
+			name: 'Upload node parity timing report',
+			condition: 'always()',
+			artifact: 'e2e-host-node-parity-timings',
+			path: '${{ runner.temp }}/e2e-host-node-parity.json',
+		});
+		assertArtifactStep(node, {
+			name: 'Upload browser failure summaries',
+			condition: 'failure()',
+			artifact: 'sign-in-browser-failures-node-parity',
+			path: '${{ runner.temp }}/switchboard-browser-failures/*.txt',
+		});
+	});
+
+	it('requires all three CI lanes to succeed and rejects failure, cancelled, or skipped', async () => {
+		const workflow = await readRepositoryFile(ciWorkflowPath);
 		const aggregate = sliceJobSection(workflow, 'check');
 
 		expect(aggregate).toContain('name: check');
 		expect(aggregate).toContain('if: always()');
 		expect(aggregate).toContain('timeout-minutes: 5');
-		for (const job of ['validation', 'e2e-host']) {
-			expect(aggregate).toContain(`      - ${job}`);
-		}
-		expect(aggregate).toContain('VALIDATION_RESULT: ${{ needs.validation.result }}');
-		expect(aggregate).toContain('E2E_HOST_RESULT: ${{ needs.e2e-host.result }}');
-		expect(aggregate).toContain('validation=${VALIDATION_RESULT}');
-		expect(aggregate).toContain('e2e-host=${E2E_HOST_RESULT}');
+		const needs = /^    needs:\n((?:      - [a-z0-9-]+\n)+)/mu.exec(aggregate);
+		expect(
+			needs?.[1]
+				?.trimEnd()
+				.split('\n')
+				.map((line) => line.slice('      - '.length)),
+		).toEqual(requiredCiLanes);
 		expect(aggregate).not.toMatch(/continue-on-error/u);
 		expect(workflow).not.toMatch(/e2e-image-cache:|e2e-vm:|python:test:hermes|test:e2e:inventory/u);
 
 		const outcomes = ['success', 'failure', 'cancelled', 'skipped'] as const;
 		for (const validationOutcome of outcomes) {
 			for (const hostOutcome of outcomes) {
-				const passed = evaluateCheckGateResults(aggregate, {
-					validation: validationOutcome,
-					'e2e-host': hostOutcome,
-				});
-				expect(passed).toBe(validationOutcome === 'success' && hostOutcome === 'success');
+				for (const nodeOutcome of outcomes) {
+					const passed = evaluateCheckGateResults(aggregate, {
+						validation: validationOutcome,
+						'e2e-host': hostOutcome,
+						'e2e-host-node-parity': nodeOutcome,
+					});
+					expect(passed).toBe(
+						validationOutcome === 'success' &&
+							hostOutcome === 'success' &&
+							nodeOutcome === 'success',
+					);
+				}
 			}
 		}
+	});
+
+	it('runs the full Node/SQLite host matrix at 07:00 UTC daily and on demand', async () => {
+		const workflow = await readRepositoryFile(nightlyWorkflowPath);
+		expect(workflow).toMatch(
+			/^on:\n  schedule:\n    - cron: '0 7 \* \* \*'\n  workflow_dispatch:\n\n/mu,
+		);
+		expect(workflow).toMatch(
+			/^concurrency:\n  group: nightly-node-parity\n  cancel-in-progress: false\n/mu,
+		);
+		expect(parseTopLevelJobIds(workflow)).toEqual(['e2e-host-node']);
+		const node = sliceJobSection(workflow, 'e2e-host-node');
+		expect(node).toContain('    name: E2E (node ${{ matrix.shard }}/3)');
+		expect(node).toContain('      fail-fast: false');
+		expect(extractMatrixKeys(node)).toEqual(['shard']);
+		expect(parseE2eMatrixShards(node)).toEqual([1, 2, 3]);
+		const run = requireNamedStep(node, 'Run Node/SQLite E2E shard');
+		expect(run).toContain("\n          SIGN_IN_TEST_HOST: 'node'\n");
+		expect(extractRunBlockScript(run, '>-').split('\n')).toEqual([
+			'pnpm exec vitest run --config vitest.config.ts --project e2e-host',
+			'--shard=${{ matrix.shard }}/3',
+			'--reporter=default --reporter=json',
+			'--outputFile.json=${{ runner.temp }}/e2e-host-node-shard-${{ matrix.shard }}.json',
+		]);
+		assertNodeE2eWaitSteps(node, 'e2e-host-node');
+		assertArtifactStep(node, {
+			name: 'Upload shard timing report',
+			condition: 'always()',
+			artifact: 'e2e-host-node-timings-${{ matrix.shard }}',
+			path: '${{ runner.temp }}/e2e-host-node-shard-${{ matrix.shard }}.json',
+		});
+		assertArtifactStep(node, {
+			name: 'Upload browser failure summaries',
+			condition: 'failure()',
+			artifact: 'sign-in-browser-failures-node-${{ matrix.shard }}',
+			path: '${{ runner.temp }}/switchboard-browser-failures/*.txt',
+		});
+	});
+
+	it('links both workflows from the automation index', async (): Promise<void> => {
+		const index = await readRepositoryFile('AUTOMATIONS.md');
+		expect(index).toContain(`](${ciWorkflowPath})`);
+		expect(index).toContain(`](${nightlyWorkflowPath})`);
 	});
 
 	it('retains no release workflow, privileged permissions or publishing step', async () => {
