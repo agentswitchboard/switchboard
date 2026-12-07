@@ -1,0 +1,84 @@
+import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
+
+export type SignInSpanAttributeValue = string | number | boolean;
+export type SignInSpanAttributes = Readonly<Record<string, SignInSpanAttributeValue>>;
+
+export interface SignInTracer {
+	withSpan<TResult>(
+		name: string,
+		attributes: SignInSpanAttributes,
+		run: () => Promise<TResult>,
+	): Promise<TResult>;
+}
+
+export const noopSignInTracer: SignInTracer = {
+	withSpan<TResult>(
+		_name: string,
+		_attributes: SignInSpanAttributes,
+		run: () => Promise<TResult>,
+	): Promise<TResult> {
+		return run();
+	},
+};
+
+/** Run the operation once and use its own settlement even when instrumentation fails. */
+export async function runSignInTracedOperation<TResult>(
+	run: () => Promise<TResult>,
+	trace: (runOnce: () => Promise<TResult>) => Promise<TResult>,
+): Promise<TResult> {
+	let operation: Promise<TResult> | undefined;
+	const runOnce = (): Promise<TResult> => (operation ??= (async (): Promise<TResult> => run())());
+	try {
+		await trace(runOnce);
+	} catch {
+		// Instrumentation can fail on either side of starting the operation.
+	}
+	return runOnce();
+}
+
+const staticSpanRoutes: ReadonlySet<string> = new Set([
+	'/',
+	'/.well-known/openid-configuration',
+	'/.well-known/oauth-authorization-server',
+	'/api/auth/callback/github',
+	'/api/auth/callback/google',
+	'/api/auth/get-session',
+	'/api/auth/jwks',
+	'/api/auth/oauth2/authorize',
+	'/api/auth/oauth2/introspect',
+	'/api/auth/oauth2/token',
+	'/api/auth/organization/accept-invitation',
+	'/api/auth/organization/cancel-invitation',
+	'/api/auth/organization/create',
+	'/api/auth/organization/invite-member',
+	'/api/auth/organization/people',
+	'/api/auth/organization/people-list',
+	'/api/auth/organization/person-membership',
+	'/api/auth/organization/remove-member',
+	'/api/auth/organization/retry-provisioning',
+	'/api/auth/organization/self-context',
+	'/api/auth/organization/set-active',
+	'/api/auth/passkey/verify-authentication',
+	'/api/auth/sign-in/social',
+	'/api/ui/compose',
+	'/approvals',
+	'/consent',
+	'/device',
+	'/me',
+	'/organization-admin',
+	'/owner-ready',
+	'/sign-in',
+	'/ws/web-token',
+]);
+
+/** Only fixed route labels cross the telemetry boundary, including on malformed requests. */
+export function scrubSignInSpanRoute(pathname: string): string {
+	const [path = ''] = pathname.split(/[?#]/u, 1);
+	if (staticSpanRoutes.has(path)) return path;
+	const mint = matchPersonLinkTokenPath(path);
+	if (mint?.kind === 'mint') return `/api/fleet/organizations/:id/ws/${mint.client}-token`;
+	if (/^\/approvals\/[^/]+$/u.test(path)) return '/approvals/:id';
+	if (/^\/api\/auth\/organization\/[^/]+\/.+$/u.test(path)) return '/api/auth/organization/:id/*';
+	if (/^\/api\/auth\/organization\/[^/]+$/u.test(path)) return '/api/auth/organization/:id';
+	return '/unknown';
+}
