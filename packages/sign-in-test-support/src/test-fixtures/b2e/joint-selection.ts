@@ -15,9 +15,8 @@ import type { NodeCapabilityRecordingOption } from '#sign-in-test-support/test-f
 export const jointHost: 'node' | 'cloudflare' =
 	process.env.SIGN_IN_TEST_HOST === 'node' ? 'node' : 'cloudflare';
 
-/** The central commit the selected host's B2e pairing runs: workerd and native are pinned apart. */
-export const jointCentralCommit: string =
-	jointHost === 'cloudflare' ? jointCentralPin.workerd.commit : jointCentralPin.commit;
+/** The central commit every B2e pairing runs: native and workerd share one pin. */
+export const jointCentralCommit: string = jointCentralPin.commit;
 
 /**
  * Whether this run selected B2e: the native launcher's artifacts are named. A selected workerd
