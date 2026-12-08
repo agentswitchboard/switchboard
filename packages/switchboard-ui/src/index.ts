@@ -80,8 +80,10 @@ export {
 } from './ui/dropdown-menu';
 export { Input, type InputProps } from './ui/input';
 export {
+	FilterBar,
 	FilterChip,
 	FilterPicker,
+	type FilterBarProps,
 	type FilterChipProps,
 	type FilterPickerOption,
 	type FilterPickerProps,

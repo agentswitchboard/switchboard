@@ -6,6 +6,44 @@ import { useState, type ReactElement, type ReactNode, type Ref } from 'react';
 import { Button } from './button';
 import { Input } from './input';
 
+export interface FilterBarProps {
+	readonly primary: ReactNode;
+	readonly controls?: ReactNode;
+	readonly chips?: ReactNode;
+	readonly sticky?: boolean;
+}
+
+export function FilterBar({
+	primary,
+	controls,
+	chips,
+	sticky = true,
+}: FilterBarProps): ReactElement {
+	return (
+		<div
+			data-slot="filter-bar"
+			className={
+				sticky ? 'sticky top-0 z-20 -mx-1 bg-background/90 px-1 pt-2 backdrop-blur-md' : undefined
+			}
+		>
+			<div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+				{primary}
+				{controls !== undefined && controls !== null ? (
+					<div className="ml-auto min-w-0 max-w-full">{controls}</div>
+				) : null}
+			</div>
+			{chips !== undefined && chips !== null ? (
+				<div
+					data-slot="filter-bar-chips"
+					className="flex min-w-0 flex-wrap items-center justify-end gap-2 py-2.5"
+				>
+					{chips}
+				</div>
+			) : null}
+		</div>
+	);
+}
+
 export interface FilterPickerOption {
 	readonly value: string;
 	readonly label: string;

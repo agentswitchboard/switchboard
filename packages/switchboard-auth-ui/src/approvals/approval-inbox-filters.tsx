@@ -1,4 +1,5 @@
 import {
+	FilterBar,
 	FilterChip,
 	FilterPicker,
 	type FilterPickerOption,
@@ -37,32 +38,23 @@ export function ApprovalInboxFilters(props: ApprovalInboxFiltersProps): ReactEle
 					props.onStatusChange(value);
 			}}
 		>
-			<div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-border pb-3">
-				<TabsList aria-label="Filter by status" className="w-auto grid-flow-col grid-cols-none">
-					<TabsTrigger size="sm" value="waiting">
-						Waiting ({props.counts.waiting})
-					</TabsTrigger>
-					<TabsTrigger size="sm" value="terminal">
-						Decided ({props.counts.terminal})
-					</TabsTrigger>
-					<TabsTrigger size="sm" value="all">
-						All ({props.counts.all})
-					</TabsTrigger>
-				</TabsList>
-				{props.workspace === 'all' ? null : (
-					<div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:order-last max-sm:w-full">
-						<FilterChip
-							label="Workspace"
-							value={selectedWorkspace?.label ?? props.workspace}
-							onClear={(): void => {
-								props.onWorkspaceChange('all');
-								pickerTriggerRef.current?.focus();
-							}}
-						/>
-					</div>
-				)}
-				{props.workspaces.length > 0 ? (
-					<div className="ml-auto min-w-0 max-w-full">
+			<FilterBar
+				sticky
+				primary={
+					<TabsList aria-label="Filter by status" className="w-auto grid-flow-col grid-cols-none">
+						<TabsTrigger size="sm" value="waiting">
+							Waiting ({props.counts.waiting})
+						</TabsTrigger>
+						<TabsTrigger size="sm" value="terminal">
+							Decided ({props.counts.terminal})
+						</TabsTrigger>
+						<TabsTrigger size="sm" value="all">
+							All ({props.counts.all})
+						</TabsTrigger>
+					</TabsList>
+				}
+				controls={
+					props.workspaces.length > 0 ? (
 						<FilterPicker
 							ref={pickerTriggerRef}
 							label="Workspace"
@@ -76,9 +68,21 @@ export function ApprovalInboxFilters(props: ApprovalInboxFiltersProps): ReactEle
 							searchPlaceholder="Filter workspaces…"
 							onValueChange={props.onWorkspaceChange}
 						/>
-					</div>
-				) : null}
-			</div>
+					) : undefined
+				}
+				chips={
+					props.workspace === 'all' ? undefined : (
+						<FilterChip
+							label="Workspace"
+							value={selectedWorkspace?.label ?? props.workspace}
+							onClear={(): void => {
+								props.onWorkspaceChange('all');
+								pickerTriggerRef.current?.focus();
+							}}
+						/>
+					)
+				}
+			/>
 			<TabsContent key={props.status === 'terminal' ? 'decided' : 'open'} value={props.status}>
 				{props.children}
 			</TabsContent>
