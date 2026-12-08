@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { z } from 'zod';
 
 import { LiveApprovalsView } from '#sign-in-core/pages/islands/live-approvals-view';
+import type { SessionApprovalFactors } from '#sign-in-core/pages/islands/live-session-approvals';
 import type {
 	PersonLinkCallPorts,
 	PersonLinkConnection,
@@ -73,6 +74,7 @@ function replyQueue(): {
 export interface StandInCentral {
 	readonly ports: PersonLinkCallPorts;
 	readonly calls: readonly SentCall[];
+	readonly sessionCalls: readonly (SentCall & { readonly link: number })[];
 	readonly views: Map<string, WireApprovalRequestView>;
 	readonly decisions: () => readonly Readonly<Record<string, unknown>>[];
 }
@@ -109,15 +111,25 @@ export function listedSummary(view: WireApprovalRequestView): unknown {
  */
 export function standInCentral(props: {
 	readonly views: readonly WireApprovalRequestView[];
+	readonly sessionApproval?: (sent: SentCall & { readonly link: number }) => ScriptedReply;
 	readonly list?: (body: Readonly<Record<string, unknown>>) => ScriptedReply | undefined;
 	readonly read?: (requestId: string) => ScriptedReply | undefined;
 	readonly decide?: (body: Readonly<Record<string, unknown>>) => ScriptedReply;
 }): StandInCentral {
 	const calls: SentCall[] = [];
+	const sessionCalls: (SentCall & { readonly link: number })[] = [];
+	let linksOpened = 0;
 	const views = new Map(props.views.map((view) => [view.requestId, view]));
 	let ids = 0x100;
-	function answerCall(sent: SentCall): ScriptedReply {
+	function answerCall(sent: SentCall & { readonly link: number }): ScriptedReply {
 		switch (sent.call) {
+			case 'personSessionApproval':
+				return (
+					props.sessionApproval?.(sent) ?? {
+						kind: 'answer',
+						body: { result: 'refused', reason: { kind: 'notPermitted' } },
+					}
+				);
 			case 'listPersonApprovals': {
 				const scripted = props.list?.(sent.body);
 				if (scripted !== undefined) return scripted;
@@ -143,6 +155,7 @@ export function standInCentral(props: {
 			return `019a3dce-2000-7000-8000-${ids.toString(16).padStart(12, '0')}`;
 		},
 		openPersonLink: async (): Promise<PersonLinkConnection> => {
+			const link = ++linksOpened;
 			let open = true;
 			const replies = replyQueue();
 			function deliver(correlationId: string, call: string, scripted: ScriptedReply): void {
@@ -182,8 +195,9 @@ export function standInCentral(props: {
 					send: (text: string): void => {
 						const frame = sentFrameSchema.parse(JSON.parse(text));
 						const sent = { call: frame.request.call, body: frame.request.envelope.body };
-						calls.push(sent);
-						deliver(frame.correlationId, sent.call, answerCall(sent));
+						if (sent.call === 'personSessionApproval') sessionCalls.push({ ...sent, link });
+						else calls.push(sent);
+						deliver(frame.correlationId, sent.call, answerCall({ ...sent, link }));
 					},
 					next: replies.next,
 				},
@@ -193,6 +207,7 @@ export function standInCentral(props: {
 	return {
 		ports,
 		calls,
+		sessionCalls,
 		views,
 		decisions: () =>
 			calls.filter((sent) => sent.call === 'decidePersonApproval').map((sent) => sent.body),
@@ -298,6 +313,8 @@ export async function renderLiveApprovals(props: {
 	readonly ports: PersonLinkCallPorts;
 	readonly canApproveMachines?: boolean;
 	readonly waitingCounts?: number[];
+	readonly focusedApprovalId?: string;
+	readonly sessionApprovalFactors?: SessionApprovalFactors;
 }): Promise<void> {
 	const waitingCounts = props.waitingCounts;
 	await React.act(async () => {
@@ -309,6 +326,12 @@ export async function renderLiveApprovals(props: {
 				canApproveMachines: props.canApproveMachines ?? true,
 				pendingLogins: [{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' }],
 				now: fixedNow,
+				...(props.focusedApprovalId === undefined
+					? {}
+					: { focusedApprovalId: props.focusedApprovalId }),
+				...(props.sessionApprovalFactors === undefined
+					? {}
+					: { sessionApprovalFactors: props.sessionApprovalFactors }),
 				...(waitingCounts === undefined
 					? {}
 					: {

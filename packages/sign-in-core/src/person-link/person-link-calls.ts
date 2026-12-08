@@ -2,6 +2,10 @@ import { z } from 'zod';
 
 import { personApprovalCalls } from '#sign-in-core/person-link/person-approval-wire';
 import {
+	personSessionApprovalOpSchema,
+	personSessionApprovalReplySchema,
+} from '#sign-in-core/person-link/session-approvals-wire';
+import {
 	callerWorkspaceMembershipSchema,
 	workspaceGovernanceCalls,
 } from '#sign-in-core/person-link/workspace-membership-wire';
@@ -179,6 +183,10 @@ export const personLinkCalls = {
 			}),
 		]),
 	},
+	personSessionApproval: {
+		body: personSessionApprovalOpSchema,
+		answer: personSessionApprovalReplySchema,
+	},
 	...personApprovalCalls,
 	...workspaceGovernanceCalls,
 } as const satisfies Record<string, { readonly body: z.ZodType; readonly answer: z.ZodType }>;
@@ -313,6 +321,7 @@ const answerSchemas: {
 	decidePersonApproval: personLinkCalls.decidePersonApproval.answer,
 	workspaceMembership: personLinkCalls.workspaceMembership.answer,
 	workspaceJoinRequest: personLinkCalls.workspaceJoinRequest.answer,
+	personSessionApproval: personLinkCalls.personSessionApproval.answer,
 };
 
 function answerSchema<Name extends PersonLinkCallName>(

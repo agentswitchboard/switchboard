@@ -11,11 +11,12 @@ import {
 import { z } from 'zod';
 
 /**
- * A stand-in for central's public `/ws/web` route and its three person approval calls, for
+ * A stand-in for central's public `/ws/web` route and its person approval calls, for
  * browser proofs of `/approvals`. It replaces real central's link admission and approval store: it
  * accepts any upgrade at `/v1/organizations/<id>/ws/web` that offers `switchboard.v1` and a bearer
  * entry, decodes the bearer's claims without checking them, and answers list, read and decide from
- * the views it was given. It proves only what the browser sent and what it did with each answer;
+ * the views it was given. The session approval listing is empty. It proves only what the browser
+ * sent and what it did with each answer;
  * central's own admission, visibility and decision rules are proven against real central (B2e).
  */
 
@@ -227,6 +228,12 @@ export async function startStandInCentralApprovals(props: {
 	/** Central's answer body to one approval call, or null for a call this stand-in does not serve. */
 	function answer(call: string, body: unknown, personId: string): unknown {
 		switch (call) {
+			case 'personSessionApproval': {
+				const request = personLinkCalls.personSessionApproval.body.parse(body);
+				return request.operation === 'listMyMachineSessionApprovals'
+					? { result: 'page', approvals: [], next: null }
+					: null;
+			}
 			case 'listPersonApprovals': {
 				const listed = personLinkCalls.listPersonApprovals.body.parse(body);
 				const items = [...views.values()]

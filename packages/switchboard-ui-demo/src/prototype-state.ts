@@ -7,6 +7,7 @@ import type {
 	WorkspaceMemberCandidate,
 	WorkspaceRole,
 } from '@agent-collaboration/switchboard-auth-ui';
+import type { SessionActionApprovalCardRecord } from '@agent-collaboration/switchboard-auth-ui/approvals';
 import type { SwitchboardDestination } from '@agent-collaboration/switchboard-ui';
 
 export type PrototypeFlow = 'app' | 'signin' | 'cli' | 'firstrun' | 'stepup';
@@ -121,6 +122,7 @@ export interface PrototypeState {
 	readonly activeView: SwitchboardComposedView | null;
 	readonly approvalRequests: readonly ApprovalRequestRecord[];
 	readonly deviceApproval: DeviceApprovalFixture;
+	readonly sessionActionApprovals: readonly SessionActionApprovalCardRecord[];
 	readonly sessionJoinApproval: SessionJoinApprovalRecord;
 	readonly sessionJoinDecidedAt?: string;
 	readonly workspaces: readonly WorkspaceFixture[];
@@ -266,6 +268,46 @@ export function createInitialPrototypeState(): PrototypeState {
 						},
 					],
 				},
+			},
+		],
+		sessionActionApprovals: [
+			{
+				kind: 'sessionAction',
+				requestId: '019a3dce-2000-7000-8000-000000000119',
+				workspaceId: 'ws-default',
+				workspace: 'default-test',
+				machineLabel: 'Mac Studio M2 Ultra',
+				status: 'waiting',
+				expiresLabel: 'Expires in 8m',
+				subject: {
+					kind: 'sessionAdmission',
+					harness: 'codex',
+					agentSessionId: '019a3dce-2000-7000-8000-000000000120',
+				},
+				decidedAt: null,
+				consumedAt: null,
+			},
+			{
+				kind: 'sessionAction',
+				requestId: '019a3dce-2000-7000-8000-000000000121',
+				workspaceId: 'ws-prod',
+				workspace: 'production-ops',
+				machineLabel: 'Mac Studio M2 Ultra',
+				status: 'waiting',
+				expiresLabel: 'Expires in 6m',
+				subject: {
+					kind: 'sessionFullAccess',
+					target: {
+						kind: 'elevateSession',
+						mode: 'bypassPermissions',
+						agentSessionId: '019a3dce-2000-7000-8000-000000000122',
+						centralSessionId: '019a3dce-2000-7000-8000-000000000123',
+					},
+					requestedBySessionId: null,
+					note: 'Run the release checks on the build Mac.',
+				},
+				decidedAt: null,
+				consumedAt: null,
 			},
 		],
 		sessionJoinApproval: {

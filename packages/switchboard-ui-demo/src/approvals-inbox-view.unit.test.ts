@@ -33,6 +33,7 @@ it.each([false, true])(
 				onSubmitQuestion: vi.fn(),
 				onDeclineQuestion: vi.fn(),
 				onAbortQuestion: vi.fn(),
+				onDecideSessionAction: vi.fn(),
 				onDecideSessionJoin: vi.fn((requestId, status): void => {
 					expect(requestId).toBe(state.sessionJoinApproval.requestId);
 					root.render(
@@ -55,7 +56,7 @@ it.each([false, true])(
 			const cardSelector = '[data-sb-approval-kind="sessionJoin"]';
 			const card = container.querySelector(cardSelector);
 			if (card === null) throw new Error('Expected the waiting session approval');
-			const waitingTab = findButton(container, 'Waiting (4)');
+			const waitingTab = findButton(container, 'Waiting (6)');
 			expect(waitingTab.getAttribute('aria-selected')).toBe('true');
 			expect(card.textContent).toContain('Expires in 12m');
 			const metadata = card.querySelector('dl');
@@ -98,7 +99,7 @@ it.each([false, true])(
 				vi.advanceTimersByTime(1);
 			});
 			expect(container.querySelector(cardSelector)).toBeNull();
-			expect(waitingTab.textContent).toBe('Waiting (3)');
+			expect(waitingTab.textContent).toBe('Waiting (5)');
 			act(() => {
 				findButton(container, 'Decided (2)').click();
 			});

@@ -8,6 +8,8 @@ import {
 } from '@agent-collaboration/switchboard-auth-ui';
 import {
 	ApprovalInboxFilters,
+	SessionActionApprovalCard,
+	type SessionActionApprovalDecision,
 	useDecidedApprovalGrace,
 	type M2ApprovalsStatusFilter,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
@@ -31,6 +33,10 @@ export interface ApprovalsInboxViewProps {
 	readonly onSubmitQuestion: (requestId: string, values: ProviderQuestionAnswers) => void;
 	readonly onDeclineQuestion: (requestId: string) => void;
 	readonly onAbortQuestion: (requestId: string) => void;
+	readonly onDecideSessionAction: (
+		requestId: string,
+		decision: SessionActionApprovalDecision,
+	) => void;
 	readonly onDecideSessionJoin: (requestId: string, decision: 'approved' | 'declined') => void;
 	readonly onToggleDeviceWorkspace: (workspaceId: string, checked: boolean) => void;
 	readonly onDecideDevice: (decision: 'approved' | 'denied') => void;
@@ -49,8 +55,8 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 		[state.deviceApproval.userCode, state.deviceApproval.status],
 	);
 	const requests = useMemo(
-		() => [sessionJoin, ...state.approvalRequests, deviceRequest],
-		[sessionJoin, state.approvalRequests, deviceRequest],
+		() => [sessionJoin, ...state.sessionActionApprovals, ...state.approvalRequests, deviceRequest],
+		[sessionJoin, state.sessionActionApprovals, state.approvalRequests, deviceRequest],
 	);
 	const grace = useDecidedApprovalGrace({
 		requests,
@@ -74,6 +80,21 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 				: `${req.requestId} ${req.workspace} ${machineText} ${req.offer.prompt}`;
 		return haystack.toLowerCase().includes(normalizedQuery);
 	});
+	const sessionActions = state.sessionActionApprovals.filter(
+		(request) =>
+			matchesStatus(request) &&
+			matchesWorkspace(request.workspaceId) &&
+			[
+				request.subject.kind === 'sessionAdmission' ? 'session admission' : 'session full access',
+				request.requestId,
+				request.workspace,
+				request.machineLabel,
+				JSON.stringify(request.subject),
+			]
+				.join(' ')
+				.toLowerCase()
+				.includes(normalizedQuery),
+	);
 	const showSessionJoin =
 		matchesStatus(sessionJoin) &&
 		matchesWorkspace(sessionJoin.workspaceId) &&
@@ -96,7 +117,10 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 				.includes(normalizedQuery));
 
 	const matchingCount =
-		filteredRequests.length + Number(showDeviceApproval) + Number(showSessionJoin);
+		filteredRequests.length +
+		sessionActions.length +
+		Number(showDeviceApproval) +
+		Number(showSessionJoin);
 
 	return (
 		<div className="flex flex-col gap-4">
@@ -129,6 +153,14 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 				onWorkspaceChange={setActiveWorkspace}
 			>
 				<div className="flex flex-col gap-4">
+					{sessionActions.map((request) => (
+						<SessionActionApprovalCard
+							key={request.requestId}
+							request={request}
+							{...grace.detailsFor(request)}
+							onDecide={props.onDecideSessionAction}
+						/>
+					))}
 					{showSessionJoin ? (
 						<SessionJoinApprovalCard
 							request={sessionJoin}
