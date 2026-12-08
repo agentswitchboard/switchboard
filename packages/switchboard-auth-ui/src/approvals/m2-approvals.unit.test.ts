@@ -658,7 +658,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		expect(screen.getByText('No pending approvals')).toBeTruthy();
 	});
 
-	it('searches counted workspaces, closes on selection, and clears the inline filter chip', () => {
+	it('searches counted workspaces, closes on selection, and clears the chip below the toolbar', () => {
 		const fixtures = buildFixtureRequests();
 		const [request] = fixtures;
 		if (request?.originKind === undefined) throw new Error('Expected a workspace fixture');
@@ -712,6 +712,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			}),
 		);
 		const trigger = screen.getByRole('button', { name: 'Filter by workspace' });
+		expect(container.querySelector('[data-slot="filter-bar-chips"]')).toBeNull();
 		fireEvent.click(trigger);
 		const picker = within(screen.getByRole('dialog', { name: 'Filter by workspace' }));
 		expect(picker.getByRole('button', { name: 'All workspaces (9)', pressed: true })).toBeTruthy();
@@ -728,14 +729,18 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			'sessionAdmission',
 		);
 		const clear = screen.getByRole('button', { name: 'Clear Workspace filter' });
-		const tabList = screen.getByRole('tablist');
-		expect(tabList.parentElement?.contains(clear)).toBe(true);
+		const toolbar = screen.getByRole('tablist', { name: 'Filter by status' }).parentElement;
+		const chipRow = clear.closest('[data-slot="filter-bar-chips"]');
+		expect(chipRow).not.toBeNull();
+		expect(toolbar?.classList.contains('border-b')).toBe(true);
+		expect(toolbar?.nextElementSibling).toBe(chipRow);
 		expect(clear.closest('[data-slot="filter-chip"]')?.textContent).toBe('Workspace:staging');
 		fireEvent.click(trigger);
 		expect(screen.getByRole('button', { name: 'staging (4)', pressed: true })).toBeTruthy();
 		fireEvent.click(screen.getByRole('button', { name: 'staging (4)' }));
 		fireEvent.click(clear);
 		expect(screen.queryByRole('button', { name: 'Clear Workspace filter' })).toBeNull();
+		expect(container.querySelector('[data-slot="filter-bar-chips"]')).toBeNull();
 		expect(document.activeElement).toBe(trigger);
 		expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(9);
 		const sessionCard = requireCard(container, sessionFullAccess.requestId);

@@ -19,7 +19,6 @@ function inboxProps(state: ApprovalsInboxViewProps['state']): ApprovalsInboxView
 	return {
 		state,
 		filterQuery: '',
-		onConnectMac: vi.fn(),
 		onOpenFactorSetup: vi.fn(),
 		onSelectApprovalOption: vi.fn(),
 		onSubmitQuestion: vi.fn(),
@@ -41,6 +40,7 @@ it('counts session actions in the picker and filters by a full-access card works
 		act(() =>
 			root.render(createElement(ApprovalsInboxView, inboxProps(createInitialPrototypeState()))),
 		);
+		expect(container.textContent).not.toContain('Connect a Mac');
 		act(() => findButton(container, 'Filter by workspace').click());
 		const picker = document.querySelector('[role="dialog"][data-open]');
 		if (picker === null) throw new Error('Expected the workspace picker');
@@ -50,7 +50,10 @@ it('counts session actions in the picker and filters by a full-access card works
 		const fullAccessCard = container.querySelector('[data-sb-approval-kind="sessionFullAccess"]');
 		if (fullAccessCard === null) throw new Error('Expected the full-access card');
 		act(() => findButton(fullAccessCard, 'Filter by workspace: production-ops').click());
-		expect(container.querySelector('[data-slot="filter-chip"]')?.textContent).toBe(
+		const chipRow = container.querySelector('[data-slot="filter-bar-chips"]');
+		const toolbar = chipRow?.previousElementSibling;
+		expect(toolbar?.classList.contains('border-b')).toBe(true);
+		expect(chipRow?.querySelector('[data-slot="filter-chip"]')?.textContent).toBe(
 			'Workspace:production-ops',
 		);
 		expect([...container.querySelectorAll('[data-sb-approval-card]')]).toEqual([fullAccessCard]);

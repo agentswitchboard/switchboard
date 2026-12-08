@@ -134,7 +134,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 		return edges;
 	}, [state.machines, state.workspaces]);
 
-	const handleConnectMac = (): void => {
+	const handleEnrollMac = (): void => {
 		if (!state.hasFactor) {
 			props.onOpenFactorSetup('passkey');
 			return;
@@ -144,7 +144,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 
 	const handleClarifyChoice = (choiceId: string): void => {
 		if (choiceId === 'enroll') {
-			handleConnectMac();
+			handleEnrollMac();
 			return;
 		}
 		if (choiceId === 'topology') {
@@ -198,7 +198,6 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 				<ApprovalsInboxView
 					state={state}
 					filterQuery={filterQuery}
-					onConnectMac={handleConnectMac}
 					onOpenFactorSetup={props.onOpenFactorSetup}
 					onSelectApprovalOption={props.onSelectApprovalOption}
 					onSubmitQuestion={props.onSubmitQuestion}
@@ -233,7 +232,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 								<CpuIcon className="size-3.5" />
 								<span>Enrolled Machines ({state.machines.length})</span>
 							</Button>
-							<Button type="button" size="sm" onClick={handleConnectMac}>
+							<Button type="button" size="sm" onClick={handleEnrollMac}>
 								<PlusIcon className="size-3.5" />
 								<span>Enroll Mac</span>
 							</Button>

@@ -13,8 +13,7 @@ import {
 	useDecidedApprovalGrace,
 	type M2ApprovalsStatusFilter,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
-import { Badge, Button, Card } from '@agent-collaboration/switchboard-ui';
-import { PlusIcon } from 'lucide-react';
+import { Badge, Card } from '@agent-collaboration/switchboard-ui';
 import { useMemo, useState, type ReactElement } from 'react';
 
 import { DEMO_VIEWER, type PrototypeState } from './prototype-state';
@@ -24,7 +23,6 @@ export interface ApprovalsInboxViewProps {
 	readonly filterQuery: string;
 	readonly decidedGraceMs?: number;
 	readonly collapseDelayMs?: number;
-	readonly onConnectMac: () => void;
 	readonly onOpenFactorSetup: (tab: 'passkey' | 'totp') => void;
 	readonly onSelectApprovalOption: (
 		requestId: string,
@@ -135,17 +133,11 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 
 	return (
 		<div className="flex flex-col gap-4">
-			<div className="flex items-center justify-between gap-2">
-				<div className="flex items-center gap-2.5">
-					<h2 className="text-xl font-semibold tracking-tight text-foreground">Approvals</h2>
-					{normalizedQuery.length > 0 ? (
-						<Badge variant="neutral">{matchingCount} matching</Badge>
-					) : null}
-				</div>
-				<Button type="button" variant="secondary" size="sm" onClick={props.onConnectMac}>
-					<PlusIcon className="size-3.5" />
-					<span>Connect a Mac</span>
-				</Button>
+			<div className="flex items-center gap-2.5">
+				<h2 className="text-xl font-semibold tracking-tight text-foreground">Approvals</h2>
+				{normalizedQuery.length > 0 ? (
+					<Badge variant="neutral">{matchingCount} matching</Badge>
+				) : null}
 			</div>
 
 			<ApprovalInboxFilters
