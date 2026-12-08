@@ -135,12 +135,94 @@ jobs:
           path: ${{ runner.temp }}/switchboard-browser-failures/*.txt
           if-no-files-found: ignore
 
+  e2e-host-node-parity:
+    name: E2E (node parity)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Restore Chromium
+        id: restore-chromium
+        background: true
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/ms-playwright
+          key: ${{ runner.os }}-playwright-1.61.1-chromium-headless-shell
+
+      - name: Set up Node workspace
+        uses: ./.github/actions/setup-agent-vm
+        with:
+          build: 'false'
+
+      - wait: restore-chromium
+
+      - name: Install Chromium for Playwright
+        id: chromium
+        background: true
+        run: pnpm --filter ./packages/sign-in-test-support exec playwright install --with-deps --only-shell chromium
+
+      - name: Restore workspace build
+        id: restore-build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            packages/*/dist
+            packages/oauth-approval-ui/__generated__
+            packages/sign-in-core/__generated__
+          key: ${{ runner.os }}-node24.7.0-workspace-build-${{ hashFiles('package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', 'tsconfig*.json', 'packages/**', '!packages/**/node_modules/**') }}
+
+      - name: Build workspace
+        if: steps.restore-build.outputs.cache-hit != 'true'
+        run: pnpm build
+
+      - wait: chromium
+
+      - name: Record browser version
+        run: pnpm --filter ./packages/sign-in-test-support exec playwright --version
+
+      - name: Run focused Node/SQLite parity E2E
+        env:
+          AGENT_VM_E2E_SKIP_WORKSPACE_BUILD: '1'
+          SIGN_IN_TEST_HOST: 'node'
+        run: >-
+          pnpm exec vitest run --config vitest.config.ts --project e2e-host
+          packages/sign-in-test-support/src/machine-refresh-resilience.host.e2e.test.ts
+          packages/sign-in-test-support/src/people-record-faults.host.e2e.test.ts
+          packages/sign-in-test-support/src/people-passkey-sign-in.host.e2e.test.ts
+          packages/sign-in-test-support/src/management-boundaries.host.e2e.test.ts
+          packages/sign-in-test-support/src/workspace-member-candidate.host.e2e.test.ts
+          --reporter=default --reporter=json
+          --outputFile.json=${{ runner.temp }}/e2e-host-node-parity.json
+
+      - name: Upload node parity timing report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-host-node-parity-timings
+          path: ${{ runner.temp }}/e2e-host-node-parity.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload browser failure summaries
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sign-in-browser-failures-node-parity
+          path: ${{ runner.temp }}/switchboard-browser-failures/*.txt
+          if-no-files-found: ignore
+
   check:
     name: check
     if: always()
     needs:
       - validation
       - e2e-host
+      - e2e-host-node-parity
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -148,11 +230,13 @@ jobs:
         env:
           VALIDATION_RESULT: ${{ needs.validation.result }}
           E2E_HOST_RESULT: ${{ needs.e2e-host.result }}
+          E2E_HOST_NODE_PARITY_RESULT: ${{ needs.e2e-host-node-parity.result }}
         run: |
           set -euo pipefail
           results=(
             "validation=${VALIDATION_RESULT}"
             "e2e-host=${E2E_HOST_RESULT}"
+            "e2e-host-node-parity=${E2E_HOST_NODE_PARITY_RESULT}"
           )
           printf '%s\n' "${results[@]}"
           for result in "${results[@]}"; do
