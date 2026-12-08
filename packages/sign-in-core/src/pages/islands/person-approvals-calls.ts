@@ -369,9 +369,8 @@ const hourMs = 3_600_000;
 const dayMs = 86_400_000;
 const maxExpiryDaysMs = 90 * dayMs;
 
-function formatExpiresLabel(view: WireApprovalRequestView, nowMs: number): string {
-	if (view.state.kind === 'ended') return 'Ended';
-	const remainingMs = Date.parse(view.window.deadline) - nowMs;
+export function formatApprovalDeadline(deadline: string, nowMs: number): string {
+	const remainingMs = Date.parse(deadline) - nowMs;
 	if (!(remainingMs > 0)) return 'Deadline passed';
 	if (remainingMs < hourMs) {
 		return `Expires in ${String(Math.min(59, Math.ceil(remainingMs / minuteMs)))}m`;
@@ -450,7 +449,8 @@ export function mapWireRequestViewToApprovalRecord(
 	view: WireApprovalRequestView,
 	nowMs: number,
 ): ApprovalRequestRecord {
-	const expiresLabel = formatExpiresLabel(view, nowMs);
+	const expiresLabel =
+		view.state.kind === 'ended' ? 'Ended' : formatApprovalDeadline(view.window.deadline, nowMs);
 	switch (view.kind) {
 		case 'providerApproval': {
 			const options = view.offer.options.map((option) => ({

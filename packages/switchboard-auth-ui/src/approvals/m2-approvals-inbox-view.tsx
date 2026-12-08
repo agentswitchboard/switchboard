@@ -13,6 +13,11 @@ import {
 	type OptionEffect,
 } from './approval-schema';
 import { ProviderQuestionCard, type ProviderQuestionAnswers } from './provider-question-card';
+import { SessionActionApprovalCard } from './session-action-approval-card';
+import type {
+	SessionActionApprovalCardRecord,
+	SessionActionApprovalDecision,
+} from './session-action-approval-schema';
 import { useDecidedApprovalGrace } from './use-decided-approval-grace';
 
 export type { M2ApprovalsStatusFilter } from './approval-inbox-filters';
@@ -21,6 +26,12 @@ export interface M2ApprovalsInboxViewProps {
 	readonly organizationId: string;
 	readonly organizationName: string;
 	readonly requests: readonly ApprovalRequestRecord[];
+	readonly sessionActions?: {
+		readonly requests: readonly SessionActionApprovalCardRecord[];
+		readonly onDecide: (requestId: string, decision: SessionActionApprovalDecision) => void;
+		readonly busyRequestIds: ReadonlySet<string>;
+	};
+	readonly focusedRequestId?: string;
 	readonly isPhone?: boolean;
 	readonly nextOperationId: () => string;
 	readonly onDecide: (request: M2DecideCallRequest) => void;
@@ -85,22 +96,28 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 		}
 	};
 
+	const requests = useMemo(() => {
+		const all = [...props.requests, ...(props.sessionActions?.requests ?? [])];
+		const index = all.findIndex((record) => record.requestId === props.focusedRequestId);
+		if (index > 0) all.unshift(...all.splice(index, 1));
+		return all;
+	}, [props.requests, props.sessionActions?.requests, props.focusedRequestId]);
 	const grace = useDecidedApprovalGrace({
-		requests: props.requests,
+		requests,
 		viewingWaiting: activeStatus === 'waiting',
 		...(props.decidedGraceMs === undefined ? {} : { decidedGraceMs: props.decidedGraceMs }),
 	});
-	const waitingCount = props.requests.filter(grace.isWaiting).length;
+	const waitingCount = requests.filter(grace.isWaiting).length;
 
 	const workspaces = useMemo(() => {
 		const counts = new Map<string, number>();
-		for (const { workspace } of props.requests) {
+		for (const { workspace } of requests) {
 			if (workspace !== undefined) counts.set(workspace, (counts.get(workspace) ?? 0) + 1);
 		}
 		return Array.from(counts, ([label, count]) => ({ value: label, label, count }));
-	}, [props.requests]);
+	}, [requests]);
 
-	const filteredRequests = props.requests.filter((record) => {
+	const filteredRequests = requests.filter((record) => {
 		const isWaiting = grace.isWaiting(record);
 		if (activeStatus === 'waiting' && !isWaiting) return false;
 		if (activeStatus === 'terminal' && isWaiting) return false;
@@ -178,22 +195,22 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 			<div className="flex min-w-0 flex-col gap-0.5">
 				<h1 className="text-xl font-semibold tracking-tight text-foreground">Approvals</h1>
 				<p className="text-xs text-muted-foreground">
-					One-tap agent and tool approvals in {props.organizationName}.
+					Agent and tool approvals in {props.organizationName}.
 				</p>
 			</div>
 			<ApprovalInboxFilters
 				status={activeStatus}
 				counts={{
 					waiting: waitingCount,
-					terminal: props.requests.length - waitingCount,
-					all: props.requests.length,
+					terminal: requests.length - waitingCount,
+					all: requests.length,
 				}}
 				workspace={activeWorkspace}
 				workspaces={workspaces}
 				onStatusChange={setStatus}
 				onWorkspaceChange={setWorkspace}
 			>
-				{props.requests.length === 0 ? (
+				{requests.length === 0 ? (
 					<Card padding="md">
 						<div className="flex items-start gap-3">
 							<span className="grid size-9 shrink-0 place-items-center rounded-lg border border-positive-border bg-positive-tint text-positive">
@@ -247,6 +264,20 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 											onSelectWorkspace: (): void => setWorkspace(workspace),
 										};
 							switch (record.kind) {
+								case 'sessionAction': {
+									const sessionActions = props.sessionActions;
+									return sessionActions === undefined ? null : (
+										<SessionActionApprovalCard
+											key={record.requestId}
+											request={record}
+											{...detailsInteraction}
+											{...onSelectWorkspace}
+											collapseDelayMs={props.collapseDelayMs}
+											busy={sessionActions.busyRequestIds.has(record.requestId)}
+											onDecide={sessionActions.onDecide}
+										/>
+									);
+								}
 								case 'providerApproval':
 									return (
 										<ProviderApprovalCard

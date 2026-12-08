@@ -28,7 +28,7 @@ export function useApprovalConfirmation<Action extends string | number>({
 	requestId,
 	isDecided,
 	decidedAction,
-	collapseDelayMs = 350,
+	collapseDelayMs = 400,
 }: ApprovalConfirmationOptions<Action>): ApprovalConfirmation<Action> {
 	const [transition, setTransition] = useState<ApprovalTransition>({
 		requestId,
@@ -51,12 +51,12 @@ export function useApprovalConfirmation<Action extends string | number>({
 	useEffect(() => {
 		if (transition.phase === 'steady') return;
 		const isConfirming = transition.phase === 'confirming';
-		// Keep the grid's content at its existing height through the 200 ms CSS collapse.
+		// Keep the grid's content at its existing height through the 300 ms CSS collapse.
 		const timeout = window.setTimeout(
 			() => {
 				setTransition({ ...transition, phase: isConfirming ? 'collapsing' : 'steady' });
 			},
-			isConfirming ? transition.delayMs : 200,
+			isConfirming ? transition.delayMs : 300,
 		);
 		return (): void => window.clearTimeout(timeout);
 	}, [transition]);

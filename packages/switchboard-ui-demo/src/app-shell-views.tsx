@@ -22,7 +22,7 @@ import {
 	WorkspacesSectionView,
 	type UpdateDemoWorkspace,
 } from './admin-sections-view';
-import { ApprovalsInboxView } from './approvals-inbox-view';
+import { ApprovalsInboxView, type ApprovalsInboxViewProps } from './approvals-inbox-view';
 import {
 	DEMO_VIEWER,
 	type MachineFixture,
@@ -61,6 +61,7 @@ export interface AppShellViewsProps {
 	readonly onSubmitQuestion: (requestId: string, values: ProviderQuestionAnswers) => void;
 	readonly onDeclineQuestion: (requestId: string) => void;
 	readonly onAbortQuestion: (requestId: string) => void;
+	readonly onDecideSessionAction: ApprovalsInboxViewProps['onDecideSessionAction'];
 	readonly onDecideSessionJoin: (requestId: string, decision: 'approved' | 'declined') => void;
 	readonly onToggleDeviceWorkspace: (workspaceId: string, checked: boolean) => void;
 	readonly onDecideDevice: (decision: 'approved' | 'denied') => void;
@@ -74,6 +75,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 	const pendingCount =
 		state.approvalRequests.filter((request) => request.status === 'waiting').length +
 		(state.sessionJoinApproval.status === 'waiting' ? 1 : 0) +
+		state.sessionActionApprovals.filter((request) => request.status === 'waiting').length +
 		(state.deviceApproval.status === 'waiting' ? 1 : 0);
 
 	const graphNodes = useMemo<readonly SwitchboardGraphNode[]>(() => {
@@ -202,6 +204,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 					onSubmitQuestion={props.onSubmitQuestion}
 					onDeclineQuestion={props.onDeclineQuestion}
 					onAbortQuestion={props.onAbortQuestion}
+					onDecideSessionAction={props.onDecideSessionAction}
 					onDecideSessionJoin={props.onDecideSessionJoin}
 					onToggleDeviceWorkspace={props.onToggleDeviceWorkspace}
 					onDecideDevice={props.onDecideDevice}

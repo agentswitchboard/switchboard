@@ -29,6 +29,7 @@
 		"#sign-in-core/pages/islands/workspace-member-candidate-lookup": "./src/pages/islands/workspace-member-candidate-lookup.ts",
 		"#sign-in-core/pages/islands/organization-admin-shell-capabilities": "./src/pages/islands/organization-admin-shell-capabilities.ts",
 		"#sign-in-core/pages/islands/person-link-workspace-ports": "./src/pages/islands/person-link-workspace-ports.ts",
+		"#sign-in-core/pages/islands/live-session-approvals": "./src/pages/islands/live-session-approvals.ts",
 		"#sign-in-core/pages/islands/person-approvals-calls": "./src/pages/islands/person-approvals-calls.ts",
 		"#sign-in-core/pages/islands/browser-person-link": "./src/pages/islands/browser-person-link.ts",
 		"#sign-in-core/pages/islands/passkey-step-up": "./src/pages/islands/passkey-step-up.ts",

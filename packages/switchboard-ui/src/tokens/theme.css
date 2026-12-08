@@ -345,7 +345,7 @@
 
 [data-confirm-state='confirmed'] {
 	opacity: 1;
-	animation: sb-action-confirm-pop 320ms ease-out both;
+	animation: sb-action-confirm-pop 360ms ease-out both;
 }
 
 [data-confirm-state='sibling'] {

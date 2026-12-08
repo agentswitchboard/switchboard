@@ -278,18 +278,20 @@ it('sends the workspaces the person picked from the listed ones', async () => {
 			() => button('device-approve').dataset.confirmState === 'confirmed',
 		);
 		expect(button('device-approve').textContent).toBe('Approved');
-		const detailsToggle = document.querySelector('button[aria-expanded]');
+		const grid = document.querySelector('.approval-details-grid');
 		React.act(() => {
-			vi.advanceTimersByTime(349);
+			vi.advanceTimersByTime(399);
 		});
-		expect(detailsToggle?.getAttribute('aria-expanded')).toBe('true');
+		expect(document.querySelector('button[aria-expanded]')).toBeNull();
+		expect(grid?.getAttribute('aria-hidden')).toBe('false');
 		React.act(() => {
 			vi.advanceTimersByTime(1);
 		});
+		const detailsToggle = document.querySelector('button[aria-expanded]');
 		expect(detailsToggle?.getAttribute('aria-expanded')).toBe('false');
 		expect(pageText()).not.toContain('Machine approved');
 		React.act(() => {
-			vi.advanceTimersByTime(200);
+			vi.advanceTimersByTime(300);
 		});
 		expect(pageText()).toContain('Machine approved');
 	} finally {

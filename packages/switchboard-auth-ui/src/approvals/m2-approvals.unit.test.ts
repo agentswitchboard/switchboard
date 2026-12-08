@@ -13,6 +13,7 @@ import {
 	type M2DecideCallRequest,
 } from './approval-schema';
 import { M2ApprovalsInboxView } from './m2-approvals-inbox-view';
+import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
 
 afterEach(() => {
 	cleanup();
@@ -667,11 +668,45 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			workspace,
 			workspaceId: `ws-${workspace}`,
 		}));
+		const sessionAdmission: SessionActionApprovalCardRecord = {
+			kind: 'sessionAction',
+			requestId: 'session-staging',
+			workspace: 'staging',
+			workspaceId: 'ws-staging',
+			machineLabel: 'Build Mac',
+			status: 'waiting',
+			subject: { kind: 'sessionAdmission', harness: 'codex', agentSessionId: 'chat-test' },
+			expiresLabel: 'Expires in 5m',
+			decidedAt: null,
+			consumedAt: null,
+		};
+		const sessionFullAccess: SessionActionApprovalCardRecord = {
+			...sessionAdmission,
+			requestId: 'session-review',
+			workspace: 'review-lab',
+			workspaceId: 'ws-review',
+			subject: {
+				kind: 'sessionFullAccess',
+				target: {
+					kind: 'createSession',
+					endpointId: 'fixture',
+					operationId: 'op-fixture',
+					mode: 'fullAccess',
+				},
+				requestedBySessionId: null,
+				note: null,
+			},
+		};
 		const { container } = render(
 			createElement(M2ApprovalsInboxView, {
 				organizationId: 'org-test',
 				organizationName: 'Test',
 				requests: [...fixtures, ...otherWorkspaces],
+				sessionActions: {
+					requests: [sessionAdmission, sessionFullAccess],
+					busyRequestIds: new Set<string>(),
+					onDecide: vi.fn(),
+				},
 				nextOperationId: () => 'op-test',
 				onDecide: vi.fn(),
 			}),
@@ -679,26 +714,40 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		const trigger = screen.getByRole('button', { name: 'Filter by workspace' });
 		fireEvent.click(trigger);
 		const picker = within(screen.getByRole('dialog', { name: 'Filter by workspace' }));
-		expect(picker.getByRole('button', { name: 'All workspaces (7)', pressed: true })).toBeTruthy();
+		expect(picker.getByRole('button', { name: 'All workspaces (9)', pressed: true })).toBeTruthy();
+		expect(picker.getByRole('button', { name: 'review-lab (1)' })).toBeTruthy();
 		fireEvent.change(picker.getByRole('searchbox', { name: 'Filter workspaces…' }), {
 			target: { value: 'STAG' },
 		});
 		expect(picker.getAllByRole('button')).toHaveLength(1);
-		fireEvent.click(picker.getByRole('button', { name: 'staging (3)' }));
+		fireEvent.click(picker.getByRole('button', { name: 'staging (4)' }));
 		expect(trigger.getAttribute('aria-expanded')).toBe('false');
 		expect(screen.queryByRole('dialog')).toBeNull();
-		expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(3);
+		expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(4);
+		expect(requireCard(container, sessionAdmission.requestId).dataset.sbApprovalKind).toBe(
+			'sessionAdmission',
+		);
 		const clear = screen.getByRole('button', { name: 'Clear Workspace filter' });
 		const tabList = screen.getByRole('tablist');
 		expect(tabList.parentElement?.contains(clear)).toBe(true);
 		expect(clear.closest('[data-slot="filter-chip"]')?.textContent).toBe('Workspace:staging');
 		fireEvent.click(trigger);
-		expect(screen.getByRole('button', { name: 'staging (3)', pressed: true })).toBeTruthy();
-		fireEvent.click(screen.getByRole('button', { name: 'staging (3)' }));
+		expect(screen.getByRole('button', { name: 'staging (4)', pressed: true })).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'staging (4)' }));
 		fireEvent.click(clear);
 		expect(screen.queryByRole('button', { name: 'Clear Workspace filter' })).toBeNull();
 		expect(document.activeElement).toBe(trigger);
-		expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(7);
+		expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(9);
+		const sessionCard = requireCard(container, sessionFullAccess.requestId);
+		fireEvent.click(
+			within(sessionCard).getByRole('button', { name: 'Filter by workspace: review-lab' }),
+		);
+		expect([...container.querySelectorAll('[data-sb-approval-card]')]).toEqual([sessionCard]);
+		const clearSessionFilter = screen.getByRole('button', { name: 'Clear Workspace filter' });
+		expect(clearSessionFilter.closest('[data-slot="filter-chip"]')?.textContent).toBe(
+			'Workspace:review-lab',
+		);
+		fireEvent.click(clearSessionFilter);
 		fireEvent.click(
 			within(requireCard(container, 'apr-m2-04')).getByRole('button', {
 				name: 'Filter by workspace: production-ops',
@@ -713,7 +762,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 	});
 
 	it.each([
-		{ label: 'default motion', reducedMotion: false, delay: undefined, expectedDelay: 350 },
+		{ label: 'default motion', reducedMotion: false, delay: undefined, expectedDelay: 400 },
 		{ label: 'an injected delay', reducedMotion: false, delay: 500, expectedDelay: 500 },
 		{ label: 'reduced motion', reducedMotion: true, delay: undefined, expectedDelay: 0 },
 	])(
@@ -726,7 +775,12 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			try {
 				const [request] = buildFixtureRequests();
 				if (request?.kind !== 'providerApproval') throw new Error('Expected a waiting approval');
-				const settled: ApprovalRequestRecord = { ...request, status: 'decided', chosenOptionId: 1 };
+				const settled: ApprovalRequestRecord = {
+					...request,
+					status: 'decided',
+					chosenOptionId: 1,
+					expiresLabel: 'Ended',
+				};
 				const props = {
 					organizationId: 'org-test',
 					organizationName: 'Test',
@@ -741,34 +795,46 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 				const card = requireCard(container, request.requestId);
 				const scope = within(card);
 				const allow = scope.getByRole('button', { name: 'Allow once' });
+				const grid = card.querySelector('.approval-details-grid');
+				const waitingBadge = scope.getByText('Tool Approval');
+				const waitingExpiry = scope.getByText(request.expiresLabel);
 				fireEvent.click(allow);
 				expect(allow.getAttribute('data-confirm-state')).toBe('idle');
 				rerender(createElement(M2ApprovalsInboxView, { ...props, requests: [settled] }));
-				const details = card.querySelector('button[aria-expanded]');
-				const detailsId = details?.getAttribute('aria-controls') ?? '';
-				const grid = document.getElementById(detailsId);
 				if (expectedDelay > 0) {
 					expect(scope.getByRole('button', { name: 'Allowed' })).toBe(allow);
 					expect(allow.getAttribute('data-confirm-state')).toBe('confirmed');
 					expect(card.querySelector('[data-confirm-state="sibling"]')).not.toBeNull();
-					expect(details?.getAttribute('aria-expanded')).toBe('true');
+					expect(scope.getByText('Tool Approval')).toBe(waitingBadge);
+					expect(scope.getByText(request.expiresLabel)).toBe(waitingExpiry);
+					expect(
+						scope.queryByRole('button', {
+							name: /Run database migration script.*(?:Details|Hide)/u,
+						}),
+					).toBeNull();
 					expect(grid?.getAttribute('aria-hidden')).toBe('false');
 					act(() => {
 						vi.advanceTimersByTime(expectedDelay - 1);
 					});
 					expect(allow.getAttribute('data-confirm-state')).toBe('confirmed');
+					expect(scope.getByText('Tool Approval')).toBe(waitingBadge);
+					expect(scope.getByText(request.expiresLabel)).toBe(waitingExpiry);
 					expect(grid?.getAttribute('aria-hidden')).toBe('false');
 					act(() => {
 						vi.advanceTimersByTime(1);
 					});
 				}
+				const details = scope.getByRole('button', {
+					name: /Run database migration script.*Details/u,
+				});
 				expect(details?.getAttribute('aria-expanded')).toBe('false');
+				expect(scope.queryByText(request.expiresLabel)).toBeNull();
 				expect(grid?.getAttribute('aria-hidden')).toBe('true');
 				expect(scope.queryByRole('button', { name: 'Allowed' })).toBeNull();
 				if (expectedDelay > 0) {
 					expect(grid?.contains(allow)).toBe(true);
 					act(() => {
-						vi.advanceTimersByTime(200);
+						vi.advanceTimersByTime(300);
 					});
 				}
 				expect(card.querySelector('[data-confirm-state]')).toBeNull();

@@ -263,6 +263,21 @@ export function SwitchboardPrototypeApp(): ReactElement {
 							onAbortQuestion={(requestId): void => {
 								setQuestionStatus(requestId, 'aborted', 'Question aborted');
 							}}
+							onDecideSessionAction={(requestId, decision): void => {
+								const decidedAt = new Date().toISOString();
+								setState((previous) => ({
+									...previous,
+									sessionActionApprovals: previous.sessionActionApprovals.map((request) =>
+										request.requestId !== requestId || request.status !== 'waiting'
+											? request
+											: {
+													...request,
+													status: decision === 'approve' ? 'approved' : 'declined',
+													decidedAt,
+												},
+									),
+								}));
+							}}
 							onDecideSessionJoin={(requestId, decision): void => {
 								const decidedAt = new Date().toISOString();
 								setState((prev) => {

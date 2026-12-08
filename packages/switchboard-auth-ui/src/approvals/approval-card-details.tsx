@@ -28,24 +28,27 @@ interface ApprovalCardDetailsProps extends ApprovalDetailsInteraction {
 export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactElement {
 	const detailsId = useId();
 	const [detailsExpanded, setDetailsExpanded] = useState(false);
-	const { decided, requestId, onDetailsExpandedChange } = props;
+	const [lastWaitingHeader, setLastWaitingHeader] = useState(props.waitingHeader);
+	const { requestId, onDetailsExpandedChange } = props;
+	// Settlement can change the waiting badge and expiry text before the header switches.
+	if (props.decided === undefined && lastWaitingHeader !== props.waitingHeader) {
+		setLastWaitingHeader(props.waitingHeader);
+	}
 	useEffect(
 		() => () => {
 			onDetailsExpandedChange?.(requestId, false);
 		},
 		[onDetailsExpandedChange, requestId],
 	);
-	const expanded =
-		decided === undefined ||
-		props.collapsePhase === 'confirming' ||
-		(props.detailsExpanded ?? detailsExpanded);
+	const decided = props.collapsePhase === 'confirming' ? undefined : props.decided;
+	const expanded = decided === undefined || (props.detailsExpanded ?? detailsExpanded);
 	const decidedTime = decided?.decidedAt === undefined ? undefined : new Date(decided.decidedAt);
 	const ChevronIcon = expanded ? ChevronUpIcon : ChevronDownIcon;
 
 	return (
 		<>
 			{decided === undefined ? (
-				props.waitingHeader
+				lastWaitingHeader
 			) : (
 				<div className="@container">
 					<Button
@@ -87,7 +90,7 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 				id={detailsId}
 				aria-hidden={!expanded}
 				inert={!expanded}
-				className="approval-details-grid duration-200 ease-out motion-reduce:transition-none"
+				className="approval-details-grid duration-300 ease-out motion-reduce:transition-none"
 			>
 				<div className="min-h-0 overflow-hidden">{props.children}</div>
 			</div>

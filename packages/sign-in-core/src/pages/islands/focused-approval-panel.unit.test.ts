@@ -221,10 +221,10 @@ describe('FocusedApprovalPanel: a decision outranks an older Refresh read', () =
 			refreshRead.resolve({ kind: 'found', approval: sessionJoin(focusedId) });
 			await settle();
 			React.act(() => {
-				vi.advanceTimersByTime(350);
+				vi.advanceTimersByTime(400);
 			});
 			React.act(() => {
-				vi.advanceTimersByTime(200);
+				vi.advanceTimersByTime(300);
 			});
 
 			const card = document.querySelector('[data-sb-approval-card]');
