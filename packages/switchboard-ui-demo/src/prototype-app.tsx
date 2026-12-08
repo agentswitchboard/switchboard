@@ -179,10 +179,10 @@ export function SwitchboardPrototypeApp(): ReactElement {
 			>
 				<div
 					className={cn(
-						'flex min-w-0 flex-col overflow-x-hidden bg-background',
+						'flex min-w-0 flex-col bg-background',
 						state.viewport === 'phone'
-							? 'sb-phone-frame sb-demo-phone-frame overflow-y-auto border border-border-strong'
-							: 'w-full max-w-360',
+							? 'sb-phone-frame sb-demo-phone-frame overflow-x-hidden overflow-y-auto border border-border-strong'
+							: 'w-full max-w-360 overflow-x-clip',
 					)}
 				>
 					{state.flow === 'app' ? (
