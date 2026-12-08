@@ -1,6 +1,6 @@
 import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
-import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -33,6 +33,7 @@ import {
 	type ApprovalRequestStatus,
 	type OptionEffect,
 } from './approval-schema';
+import { useApprovalConfirmation } from './use-approval-confirmation';
 
 type ProviderApprovalRecord = Extract<ApprovalRequestRecord, { readonly kind: 'providerApproval' }>;
 
@@ -107,12 +108,24 @@ export interface ProviderApprovalCardProps extends ApprovalDetailsInteraction {
 	readonly onSelectOption: (requestId: string, optionId: number, effect: OptionEffect) => void;
 	/** True while a decision for this request is in flight: every action is disabled. */
 	readonly busy?: boolean;
+	readonly onSelectWorkspace?: (workspaceId: string) => void;
 }
 
 export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactElement {
 	const { request } = props;
 	const isTerminal = isTerminalApprovalStatus(request.status);
 	const isLocked = isTerminal || props.busy === true;
+	const confirmation = useApprovalConfirmation({
+		requestId: request.requestId,
+		isDecided: isTerminal,
+		decidedAction: request.chosenOptionId,
+		collapseDelayMs: props.collapseDelayMs,
+	});
+	const workspaceId = request.workspaceId;
+	const onSelectWorkspace =
+		workspaceId === undefined || props.onSelectWorkspace === undefined
+			? undefined
+			: (): void => props.onSelectWorkspace?.(workspaceId);
 
 	const statusText = formatProviderApprovalStatusLabel(request);
 
@@ -127,9 +140,13 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 	);
 	const declineOption = request.offer.options.find((option) => option.effect === 'decline');
 	const abortOption = request.offer.options.find((option) => option.effect === 'abort');
+	const confirmedExtraAllow = extraAllows.find(
+		(option) => option.id === confirmation.confirmedAction,
+	);
 
 	const handleSelect = (optionId: number, effect: OptionEffect): void => {
 		if (isLocked) return;
+		confirmation.selectAction(optionId);
 		props.onSelectOption(request.requestId, optionId, effect);
 	};
 
@@ -163,6 +180,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 				requestId={request.requestId}
 				detailsExpanded={props.detailsExpanded}
 				onDetailsExpandedChange={props.onDetailsExpandedChange}
+				collapsePhase={confirmation.collapsePhase}
 				decided={
 					isTerminal
 						? {
@@ -186,6 +204,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 							{statusBadge}
 							<ApprovalOriginBadges
 								workspace={request.workspace}
+								onSelectWorkspace={onSelectWorkspace}
 								originKind={request.originKind}
 								machineId={request.machineId}
 							/>
@@ -248,7 +267,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 						</div>
 					) : null}
 
-					{isTerminal ? (
+					{isTerminal && confirmation.confirmedAction === undefined ? (
 						<p className="text-xs wrap-anywhere text-muted-foreground">
 							Decision receipt ·{' '}
 							{request.offer.options.find((option) => option.id === request.chosenOptionId)
@@ -259,10 +278,13 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 						<div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
 							<div className="flex items-center gap-2">
 								{abortOption !== undefined ? (
-									<Button
+									<ConfirmActionButton
 										type="button"
 										size="sm"
 										variant="ghost-destructive"
+										tone="destructive"
+										state={confirmation.stateFor(abortOption.id)}
+										confirmedLabel="Aborted"
 										aria-keyshortcuts={String(abortOption.id)}
 										disabled={isLocked}
 										onClick={(): void => {
@@ -270,21 +292,20 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 										}}
 									>
 										<OctagonXIcon className="size-3.5" aria-hidden="true" />
-										<span>
-											{request.chosenOptionId === abortOption.id
-												? `✓ ${abortOption.label}`
-												: abortOption.label}
-										</span>
-									</Button>
+										<span>{abortOption.label}</span>
+									</ConfirmActionButton>
 								) : null}
 							</div>
 
 							<div className="flex flex-wrap items-center justify-end gap-2">
 								{declineOption !== undefined ? (
-									<Button
+									<ConfirmActionButton
 										type="button"
 										size="sm"
 										variant="destructive"
+										tone="destructive"
+										state={confirmation.stateFor(declineOption.id)}
+										confirmedLabel="Declined"
 										aria-keyshortcuts={String(declineOption.id)}
 										disabled={isLocked}
 										onClick={(): void => {
@@ -292,19 +313,17 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 										}}
 									>
 										<XIcon className="size-3.5" aria-hidden="true" />
-										<span>
-											{request.chosenOptionId === declineOption.id
-												? `✓ ${declineOption.label}`
-												: declineOption.label}
-										</span>
-									</Button>
+										<span>{declineOption.label}</span>
+									</ConfirmActionButton>
 								) : null}
 
 								{timedAllow !== undefined ? (
-									<Button
+									<ConfirmActionButton
 										type="button"
 										size="sm"
 										variant="secondary"
+										state={confirmation.stateFor(timedAllow.id)}
+										confirmedLabel="Allowed"
 										aria-keyshortcuts={String(timedAllow.id)}
 										disabled={isLocked}
 										onClick={(): void => {
@@ -312,34 +331,45 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 										}}
 									>
 										<ClockIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-										<span>
-											{request.chosenOptionId === timedAllow.id
-												? `✓ ${timedAllow.label}`
-												: timedAllow.label}
-										</span>
+										<span>{timedAllow.label}</span>
 										<OptionLifetimeWarningBadge lasts={timedAllow.lasts} />
-									</Button>
+									</ConfirmActionButton>
 								) : null}
 
 								{primaryAllow !== undefined ? (
-									<div className="inline-flex h-8 items-stretch divide-x divide-positive-border overflow-hidden rounded-md border border-positive-border bg-positive-tint">
-										<button
+									<div className="inline-flex items-stretch">
+										<ConfirmActionButton
 											type="button"
+											size="sm"
+											variant="positive"
+											state={confirmation.stateFor(confirmedExtraAllow?.id ?? primaryAllow.id)}
+											confirmedLabel="Allowed"
 											aria-keyshortcuts={String(primaryAllow.id)}
 											disabled={isLocked}
 											onClick={(): void => {
 												handleSelect(primaryAllow.id, primaryAllow.effect);
 											}}
-											className="inline-flex cursor-pointer items-center gap-1.5 px-3 text-xs font-semibold text-positive transition-colors outline-none hover:bg-positive/20 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45"
+											className={
+												extraAllows.length > 0 && confirmation.confirmedAction === undefined
+													? 'rounded-r-none'
+													: undefined
+											}
 										>
 											<CheckIcon className="size-3.5" aria-hidden="true" />
 											<span>{primaryAllow.label}</span>
 											<OptionLifetimeWarningBadge lasts={primaryAllow.lasts} />
-										</button>
+										</ConfirmActionButton>
 										{extraAllows.length > 0 ? (
 											<DropdownMenu>
 												<DropdownMenuTrigger
 													variant="positive-split"
+													className="rounded-r-md border-y border-r border-positive-border bg-positive-tint"
+													data-confirm-state={
+														confirmation.confirmedAction === undefined ? undefined : 'sibling'
+													}
+													aria-hidden={
+														confirmation.confirmedAction === undefined ? undefined : true
+													}
 													disabled={isLocked}
 													aria-label="More allow scopes"
 												>

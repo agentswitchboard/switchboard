@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -638,7 +638,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		expect(container.querySelector('select')).toBeNull();
 
 		fireEvent.click(screen.getByRole('button', { name: 'Filter by workspace' }));
-		fireEvent.click(screen.getByRole('menuitemradio', { name: 'production-ops' }));
+		fireEvent.click(screen.getByRole('button', { name: 'production-ops (1)' }));
 		expect(screen.getByText('No matching approvals')).toBeTruthy();
 
 		fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
@@ -656,6 +656,138 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		);
 		expect(screen.getByText('No pending approvals')).toBeTruthy();
 	});
+
+	it('searches counted workspaces, closes on selection, and clears the inline filter chip', () => {
+		const fixtures = buildFixtureRequests();
+		const [request] = fixtures;
+		if (request?.originKind === undefined) throw new Error('Expected a workspace fixture');
+		const otherWorkspaces = ['East', 'West', 'North'].map((workspace) => ({
+			...request,
+			requestId: `apr-${workspace}`,
+			workspace,
+			workspaceId: `ws-${workspace}`,
+		}));
+		const { container } = render(
+			createElement(M2ApprovalsInboxView, {
+				organizationId: 'org-test',
+				organizationName: 'Test',
+				requests: [...fixtures, ...otherWorkspaces],
+				nextOperationId: () => 'op-test',
+				onDecide: vi.fn(),
+			}),
+		);
+		const trigger = screen.getByRole('button', { name: 'Filter by workspace' });
+		fireEvent.click(trigger);
+		const picker = within(screen.getByRole('dialog', { name: 'Filter by workspace' }));
+		expect(picker.getByRole('button', { name: 'All workspaces (7)', pressed: true })).toBeTruthy();
+		fireEvent.change(picker.getByRole('searchbox', { name: 'Filter workspaces…' }), {
+			target: { value: 'STAG' },
+		});
+		expect(picker.getAllByRole('button')).toHaveLength(1);
+		fireEvent.click(picker.getByRole('button', { name: 'staging (3)' }));
+		expect(trigger.getAttribute('aria-expanded')).toBe('false');
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(3);
+		const clear = screen.getByRole('button', { name: 'Clear Workspace filter' });
+		const tabList = screen.getByRole('tablist');
+		expect(tabList.parentElement?.contains(clear)).toBe(true);
+		expect(clear.closest('[data-slot="filter-chip"]')?.textContent).toBe('Workspace:staging');
+		fireEvent.click(trigger);
+		expect(screen.getByRole('button', { name: 'staging (3)', pressed: true })).toBeTruthy();
+		fireEvent.click(screen.getByRole('button', { name: 'staging (3)' }));
+		fireEvent.click(clear);
+		expect(screen.queryByRole('button', { name: 'Clear Workspace filter' })).toBeNull();
+		expect(document.activeElement).toBe(trigger);
+		expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(7);
+		fireEvent.click(
+			within(requireCard(container, 'apr-m2-04')).getByRole('button', {
+				name: 'Filter by workspace: production-ops',
+			}),
+		);
+		expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(1);
+		expect(
+			screen
+				.getByRole('button', { name: 'Clear Workspace filter' })
+				.closest('[data-slot="filter-chip"]')?.textContent,
+		).toBe('Workspace:production-ops');
+	});
+
+	it.each([
+		{ label: 'default motion', reducedMotion: false, delay: undefined, expectedDelay: 350 },
+		{ label: 'an injected delay', reducedMotion: false, delay: 500, expectedDelay: 500 },
+		{ label: 'reduced motion', reducedMotion: true, delay: undefined, expectedDelay: 0 },
+	])(
+		'settles then collapses the mounted card with $label',
+		({ reducedMotion, delay, expectedDelay }) => {
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+			vi.stubGlobal('matchMedia', (query: string) => ({
+				matches: query === '(prefers-reduced-motion: reduce)' && reducedMotion,
+			}));
+			try {
+				const [request] = buildFixtureRequests();
+				if (request?.kind !== 'providerApproval') throw new Error('Expected a waiting approval');
+				const settled: ApprovalRequestRecord = { ...request, status: 'decided', chosenOptionId: 1 };
+				const props = {
+					organizationId: 'org-test',
+					organizationName: 'Test',
+					defaultFilterStatus: 'all' as const,
+					nextOperationId: () => 'op-test',
+					onDecide: vi.fn(),
+					...(delay === undefined ? {} : { collapseDelayMs: delay }),
+				};
+				const { container, rerender, unmount } = render(
+					createElement(M2ApprovalsInboxView, { ...props, requests: [request] }),
+				);
+				const card = requireCard(container, request.requestId);
+				const scope = within(card);
+				const allow = scope.getByRole('button', { name: 'Allow once' });
+				fireEvent.click(allow);
+				expect(allow.getAttribute('data-confirm-state')).toBe('idle');
+				rerender(createElement(M2ApprovalsInboxView, { ...props, requests: [settled] }));
+				const details = card.querySelector('button[aria-expanded]');
+				const detailsId = details?.getAttribute('aria-controls') ?? '';
+				const grid = document.getElementById(detailsId);
+				if (expectedDelay > 0) {
+					expect(scope.getByRole('button', { name: 'Allowed' })).toBe(allow);
+					expect(allow.getAttribute('data-confirm-state')).toBe('confirmed');
+					expect(card.querySelector('[data-confirm-state="sibling"]')).not.toBeNull();
+					expect(details?.getAttribute('aria-expanded')).toBe('true');
+					expect(grid?.getAttribute('aria-hidden')).toBe('false');
+					act(() => {
+						vi.advanceTimersByTime(expectedDelay - 1);
+					});
+					expect(allow.getAttribute('data-confirm-state')).toBe('confirmed');
+					expect(grid?.getAttribute('aria-hidden')).toBe('false');
+					act(() => {
+						vi.advanceTimersByTime(1);
+					});
+				}
+				expect(details?.getAttribute('aria-expanded')).toBe('false');
+				expect(grid?.getAttribute('aria-hidden')).toBe('true');
+				expect(scope.queryByRole('button', { name: 'Allowed' })).toBeNull();
+				if (expectedDelay > 0) {
+					expect(grid?.contains(allow)).toBe(true);
+					act(() => {
+						vi.advanceTimersByTime(200);
+					});
+				}
+				expect(card.querySelector('[data-confirm-state]')).toBeNull();
+				unmount();
+				const mountedDecided = render(
+					createElement(M2ApprovalsInboxView, { ...props, requests: [settled] }),
+				);
+				const decidedCard = requireCard(mountedDecided.container, settled.requestId);
+				expect(
+					decidedCard.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded'),
+				).toBe('false');
+				expect(decidedCard.querySelector('[data-confirm-state]')).toBeNull();
+			} finally {
+				cleanup();
+				vi.unstubAllGlobals();
+				vi.useRealTimers();
+			}
+		},
+	);
 
 	it('clears the grace period when leaving Waiting so a just-decided card appears immediately', () => {
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });

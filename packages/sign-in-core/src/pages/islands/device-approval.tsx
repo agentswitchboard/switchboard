@@ -34,6 +34,11 @@ type ReviewPhase =
 	| { readonly kind: 'ready' }
 	| { readonly kind: 'sending'; readonly decision: Decision }
 	| {
+			readonly kind: 'confirming';
+			readonly decision: Decision;
+			readonly outcome: Extract<DeviceDecisionOutcome, { kind: 'approved' | 'denied' }>;
+	  }
+	| {
 			readonly kind: 'outcome';
 			readonly decision: Decision;
 			readonly outcome: DeviceDecisionOutcome;
@@ -136,7 +141,7 @@ function ReviewDeviceApproval(props: {
 	const { state, mode } = props;
 	const choices = useWorkspaceChoices(state, mode);
 
-	async function submit(decision: Decision): Promise<void> {
+	async function submit(decision: Decision, confirmInCard = false): Promise<void> {
 		if (mode.kind !== 'interactive' || pending.current) return;
 		pending.current = true;
 		setPhase({ kind: 'sending', decision });
@@ -163,7 +168,11 @@ function ReviewDeviceApproval(props: {
 			mode.onSessionEnded(`/device?user_code=${encodeURIComponent(state.userCode)}`);
 			return;
 		}
-		setPhase({ kind: 'outcome', decision, outcome });
+		if (confirmInCard && (outcome.kind === 'approved' || outcome.kind === 'denied')) {
+			setPhase({ kind: 'confirming', decision, outcome });
+		} else {
+			setPhase({ kind: 'outcome', decision, outcome });
+		}
 	}
 
 	if (phase.kind === 'outcome') {
@@ -254,7 +263,7 @@ function ReviewDeviceApproval(props: {
 			userCode={formatDeviceUserCode(state.userCode)}
 			machineLabel={state.machineLabel}
 			organizationName={state.organizationName}
-			status="waiting"
+			status={phase.kind === 'confirming' ? phase.outcome.kind : 'waiting'}
 			recovering={state.kind === 'recovering'}
 			workspaces={listedWorkspaces}
 			workspacesLoading={state.kind === 'review' && choices.kind === 'loading'}
@@ -271,11 +280,18 @@ function ReviewDeviceApproval(props: {
 			showDeny={state.kind === 'review'}
 			viewMarker="device-approval"
 			devicePageState={state.kind}
+			onCollapseComplete={
+				phase.kind === 'confirming'
+					? (): void => {
+							setPhase({ kind: 'outcome', decision: phase.decision, outcome: phase.outcome });
+						}
+					: undefined
+			}
 			onApprove={(): void => {
-				void submit('approve');
+				void submit('approve', true);
 			}}
 			onDeny={(): void => {
-				void submit('deny');
+				void submit('deny', true);
 			}}
 		/>
 	);

@@ -15,7 +15,7 @@ function findButton(element: ParentNode, label: string): HTMLButtonElement {
 }
 
 it.each([false, true])(
-	'moves the session approval after exactly 30s of collapsed time (pausing: %s)',
+	'confirms a session approval and keeps its 30s Waiting grace period (pausing: %s)',
 	(pause) => {
 		const container = document.createElement('div');
 		document.body.append(container);
@@ -64,17 +64,23 @@ it.each([false, true])(
 			});
 			expect(container.querySelector(cardSelector)).toBe(card);
 			expect(card.querySelector('dl')).toBe(metadata);
-			expect(card.textContent).not.toMatch(/Expires in|Approve join|Decline/u);
-			const details = findButton(card, 'Details');
+			const details = findButton(card, 'Hide');
 			expect(details.textContent).toContain('Approved');
-			expect(details.getAttribute('aria-expanded')).toBe('false');
+			expect(details.getAttribute('aria-expanded')).toBe('true');
+			expect(card.querySelector('[data-confirm-state="confirmed"]')?.textContent).toBe('Approved');
 			expect(card.querySelector('time')?.dateTime).toBe('2026-12-07T12:12:00.000Z');
 			const detailsId = details.getAttribute('aria-controls') ?? '';
 			const panel = document.getElementById(detailsId);
+			expect(panel?.getAttribute('aria-hidden')).toBe('false');
+			act(() => {
+				vi.advanceTimersByTime(350);
+			});
+			expect(details.getAttribute('aria-expanded')).toBe('false');
 			expect(panel?.getAttribute('aria-hidden')).toBe('true');
 			act(() => {
-				vi.advanceTimersByTime(29_999);
+				vi.advanceTimersByTime(29_649);
 			});
+			expect(card.textContent).not.toMatch(/Expires in|Approve join|Decline/u);
 			expect(container.querySelector(cardSelector)).toBe(card);
 			if (pause) {
 				act(() => {

@@ -30,6 +30,7 @@ export interface M2ApprovalsInboxViewProps {
 	readonly filterWorkspace?: string;
 	readonly onFilterWorkspaceChange?: (workspace: string) => void;
 	readonly decidedGraceMs?: number;
+	readonly collapseDelayMs?: number;
 	readonly emptyTitle?: string;
 	readonly emptyDescription?: string;
 	/**
@@ -92,12 +93,11 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 	const waitingCount = props.requests.filter(grace.isWaiting).length;
 
 	const workspaces = useMemo(() => {
-		const labels = new Set(
-			props.requests.flatMap((record) =>
-				record.workspace === undefined ? [] : [record.workspace],
-			),
-		);
-		return [...labels].map((label) => ({ value: label, label }));
+		const counts = new Map<string, number>();
+		for (const { workspace } of props.requests) {
+			if (workspace !== undefined) counts.set(workspace, (counts.get(workspace) ?? 0) + 1);
+		}
+		return Array.from(counts, ([label, count]) => ({ value: label, label, count }));
 	}, [props.requests]);
 
 	const filteredRequests = props.requests.filter((record) => {
@@ -239,6 +239,13 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 					<div className="flex min-w-0 flex-col gap-3.5">
 						{filteredRequests.map((record) => {
 							const detailsInteraction = grace.detailsFor(record);
+							const workspace = record.workspace;
+							const onSelectWorkspace =
+								workspace === undefined
+									? {}
+									: {
+											onSelectWorkspace: (): void => setWorkspace(workspace),
+										};
 							switch (record.kind) {
 								case 'providerApproval':
 									return (
@@ -246,6 +253,8 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 											key={record.requestId}
 											request={record}
 											{...detailsInteraction}
+											{...onSelectWorkspace}
+											collapseDelayMs={props.collapseDelayMs}
 											busy={isBusy(record.requestId)}
 											onSelectOption={handleProviderApproval}
 										/>
@@ -256,6 +265,8 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 											key={record.requestId}
 											request={record}
 											{...detailsInteraction}
+											{...onSelectWorkspace}
+											collapseDelayMs={props.collapseDelayMs}
 											busy={isBusy(record.requestId)}
 											onSubmit={handleQuestionSubmit}
 											onDecline={(requestId): void => {

@@ -13,16 +13,26 @@ export function Tabs({ className, ...props }: TabsPrimitive.Root.Props): ReactEl
 	);
 }
 
-export function TabsList({ className, ...props }: TabsPrimitive.List.Props): ReactElement {
+export function TabsList({
+	className,
+	children,
+	...props
+}: TabsPrimitive.List.Props): ReactElement {
 	return (
 		<TabsPrimitive.List
 			data-slot="tabs-list"
 			className={cn(
-				'grid w-full grid-cols-2 gap-1 rounded-md border border-border bg-input p-1',
+				'relative isolate grid w-full grid-cols-2 gap-1 rounded-md border border-border bg-input p-1',
 				className,
 			)}
 			{...props}
-		/>
+		>
+			{children}
+			<TabsPrimitive.Indicator
+				data-slot="tabs-indicator"
+				className="tabs-sliding-indicator pointer-events-none absolute top-0 left-0 rounded-sm bg-control-active duration-180 ease-out motion-reduce:transition-none"
+			/>
+		</TabsPrimitive.List>
 	);
 }
 
@@ -35,7 +45,7 @@ export function TabsTrigger({
 		<TabsPrimitive.Tab
 			data-slot="tabs-trigger"
 			className={cn(
-				'inline-flex items-center justify-center rounded-sm text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-control-active aria-selected:text-foreground data-active:bg-control-active data-active:text-foreground',
+				'relative z-10 inline-flex items-center justify-center rounded-sm text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-selected:text-foreground',
 				size === 'sm' ? 'h-7 px-2' : 'h-8 px-3',
 				className,
 			)}

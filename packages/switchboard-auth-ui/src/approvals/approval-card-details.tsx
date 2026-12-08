@@ -2,14 +2,18 @@ import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 import { useEffect, useId, useState, type ReactElement, type ReactNode } from 'react';
 
+import type { ApprovalCollapsePhase } from './use-approval-confirmation';
+
 export interface ApprovalDetailsInteraction {
 	readonly detailsExpanded?: boolean | undefined;
 	readonly onDetailsExpandedChange?: ((requestId: string, expanded: boolean) => void) | undefined;
+	readonly collapseDelayMs?: number | undefined;
 }
 
 interface ApprovalCardDetailsProps extends ApprovalDetailsInteraction {
 	readonly requestId: string;
 	readonly waitingHeader: ReactNode;
+	readonly collapsePhase: ApprovalCollapsePhase;
 	readonly decided?:
 		| {
 				readonly status: ReactNode;
@@ -31,7 +35,10 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 		},
 		[onDetailsExpandedChange, requestId],
 	);
-	const expanded = decided === undefined || (props.detailsExpanded ?? detailsExpanded);
+	const expanded =
+		decided === undefined ||
+		props.collapsePhase === 'confirming' ||
+		(props.detailsExpanded ?? detailsExpanded);
 	const decidedTime = decided?.decidedAt === undefined ? undefined : new Date(decided.decidedAt);
 	const ChevronIcon = expanded ? ChevronUpIcon : ChevronDownIcon;
 
@@ -49,6 +56,7 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 						className="w-full min-w-0"
 						aria-expanded={expanded}
 						aria-controls={detailsId}
+						disabled={props.collapsePhase !== 'steady'}
 						onClick={(): void => {
 							setDetailsExpanded(!expanded);
 							props.onDetailsExpandedChange?.(props.requestId, !expanded);

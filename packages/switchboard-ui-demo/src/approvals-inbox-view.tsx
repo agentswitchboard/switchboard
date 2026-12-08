@@ -21,6 +21,7 @@ export interface ApprovalsInboxViewProps {
 	readonly state: PrototypeState;
 	readonly filterQuery: string;
 	readonly decidedGraceMs?: number;
+	readonly collapseDelayMs?: number;
 	readonly onConnectMac: () => void;
 	readonly onOpenFactorSetup: (tab: 'passkey' | 'totp') => void;
 	readonly onSelectApprovalOption: (
@@ -94,6 +95,15 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 			`machine login ${state.deviceApproval.machineLabel} ${state.deviceApproval.userCode} ${deviceWorkspaces.map((ws) => ws.name).join(' ')}`
 				.toLowerCase()
 				.includes(normalizedQuery));
+	const workspaceCounts = new Map<string, number>();
+	for (const workspaceId of [
+		sessionJoin.workspaceId,
+		...state.approvalRequests.map((request) => request.workspaceId),
+		...selectedWorkspaceIds,
+	]) {
+		if (workspaceId !== undefined)
+			workspaceCounts.set(workspaceId, (workspaceCounts.get(workspaceId) ?? 0) + 1);
+	}
 
 	const matchingCount =
 		filteredRequests.length + Number(showDeviceApproval) + Number(showSessionJoin);
@@ -124,6 +134,7 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 				workspaces={state.workspaces.map((workspace) => ({
 					value: workspace.id,
 					label: workspace.name,
+					count: workspaceCounts.get(workspace.id) ?? 0,
 				}))}
 				onStatusChange={setActiveStatus}
 				onWorkspaceChange={setActiveWorkspace}
@@ -133,6 +144,8 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 						<SessionJoinApprovalCard
 							request={sessionJoin}
 							{...grace.detailsFor(sessionJoin)}
+							collapseDelayMs={props.collapseDelayMs}
+							onSelectWorkspace={setActiveWorkspace}
 							{...(state.sessionJoinDecidedAt === undefined
 								? {}
 								: { decidedAt: state.sessionJoinDecidedAt })}
@@ -148,6 +161,8 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 									key={req.requestId}
 									request={req}
 									{...grace.detailsFor(req)}
+									collapseDelayMs={props.collapseDelayMs}
+									onSelectWorkspace={setActiveWorkspace}
 									onSelectOption={props.onSelectApprovalOption}
 								/>
 							);
@@ -157,6 +172,8 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 								key={req.requestId}
 								request={req}
 								{...grace.detailsFor(req)}
+								collapseDelayMs={props.collapseDelayMs}
+								onSelectWorkspace={setActiveWorkspace}
 								onSubmit={props.onSubmitQuestion}
 								onDecline={props.onDeclineQuestion}
 								onAbort={props.onAbortQuestion}
@@ -168,6 +185,7 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 						<MachineLoginApprovalCard
 							userCode={state.deviceApproval.userCode}
 							{...grace.detailsFor(deviceRequest)}
+							collapseDelayMs={props.collapseDelayMs}
 							machineLabel={state.deviceApproval.machineLabel}
 							status={state.deviceApproval.status}
 							organizationName={state.organizationName}

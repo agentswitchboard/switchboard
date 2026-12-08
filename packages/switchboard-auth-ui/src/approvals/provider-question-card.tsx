@@ -1,6 +1,6 @@
 import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
-import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import {
 	CheckCircle2Icon,
@@ -25,9 +25,11 @@ import {
 	type ApprovalRequestStatus,
 	type QuestionField,
 } from './approval-schema';
+import { useApprovalConfirmation } from './use-approval-confirmation';
 
 type ProviderQuestionRecord = Extract<ApprovalRequestRecord, { readonly kind: 'providerQuestion' }>;
 type MultiChoiceField = Extract<QuestionField, { readonly kind: 'multiChoice' }>;
+type QuestionAction = 'submit' | 'decline' | 'abort';
 
 /**
  * Answers keyed by `fieldId`. Boolean fields answer `'true'` or `'false'`; single choices their
@@ -43,6 +45,7 @@ export interface ProviderQuestionCardProps extends ApprovalDetailsInteraction {
 	readonly onAbort?: (requestId: string) => void;
 	/** True while a decision for this request is in flight: every action is disabled. */
 	readonly busy?: boolean;
+	readonly onSelectWorkspace?: (workspaceId: string) => void;
 }
 
 interface QuestionChoiceButton {
@@ -251,12 +254,30 @@ function QuestionChoiceRow(props: {
 	);
 }
 
+function readDecidedQuestionAction(request: ProviderQuestionRecord): QuestionAction | undefined {
+	if (request.status === 'decided' && request.answerWithheld !== true) return 'submit';
+	if (request.status === 'declined') return 'decline';
+	if (request.status === 'aborted') return 'abort';
+	return undefined;
+}
+
 export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactElement {
 	const { request } = props;
 	const fieldIdPrefix = useId();
 	const [answers, setAnswers] = useState<ProviderQuestionAnswers>({});
 	const isTerminal = isTerminalApprovalStatus(request.status);
 	const isLocked = isTerminal || props.busy === true;
+	const confirmation = useApprovalConfirmation({
+		requestId: request.requestId,
+		isDecided: isTerminal,
+		decidedAction: readDecidedQuestionAction(request),
+		collapseDelayMs: props.collapseDelayMs,
+	});
+	const workspaceId = request.workspaceId;
+	const onSelectWorkspace =
+		workspaceId === undefined || props.onSelectWorkspace === undefined
+			? undefined
+			: (): void => props.onSelectWorkspace?.(workspaceId);
 	const answerStates = request.offer.fields.map((field) =>
 		readQuestionFieldAnswerState(field, answers[field.fieldId]),
 	);
@@ -409,6 +430,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 				requestId={request.requestId}
 				detailsExpanded={props.detailsExpanded}
 				onDetailsExpandedChange={props.onDetailsExpandedChange}
+				collapsePhase={confirmation.collapsePhase}
 				decided={
 					isTerminal
 						? {
@@ -432,6 +454,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 							{statusBadge}
 							<ApprovalOriginBadges
 								workspace={request.workspace}
+								onSelectWorkspace={onSelectWorkspace}
 								originKind={request.originKind}
 								machineId={request.machineId}
 							/>
@@ -463,7 +486,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 						<div className="flex flex-col gap-3">{request.offer.fields.map(renderField)}</div>
 					)}
 
-					{isTerminal ? (
+					{isTerminal && confirmation.confirmedAction === undefined ? (
 						<p className="text-xs wrap-anywhere text-muted-foreground">
 							Decision receipt · {statusText} ·{' '}
 							<span className="font-mono">{request.requestId}</span>
@@ -472,45 +495,56 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 						<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
 							<div className="flex flex-wrap items-center gap-2">
 								{props.onAbort !== undefined ? (
-									<Button
+									<ConfirmActionButton
 										type="button"
 										size="sm"
 										variant="ghost-destructive"
+										tone="destructive"
+										state={confirmation.stateFor('abort')}
+										confirmedLabel="Aborted"
 										disabled={isLocked}
 										onClick={(): void => {
 											if (isLocked) return;
+											confirmation.selectAction('abort');
 											props.onAbort?.(request.requestId);
 										}}
 									>
 										<OctagonXIcon className="size-3.5" aria-hidden="true" />
 										<span>Abort</span>
-									</Button>
+									</ConfirmActionButton>
 								) : null}
-								<Button
+								<ConfirmActionButton
 									type="button"
 									size="sm"
 									variant="secondary"
+									tone="destructive"
+									state={confirmation.stateFor('decline')}
+									confirmedLabel="Declined"
 									disabled={isLocked}
 									onClick={(): void => {
 										if (isLocked) return;
+										confirmation.selectAction('decline');
 										props.onDecline(request.requestId);
 									}}
 								>
 									<XIcon className="size-3.5" aria-hidden="true" />
 									<span>Decline</span>
-								</Button>
-								<Button
+								</ConfirmActionButton>
+								<ConfirmActionButton
 									type="button"
 									size="sm"
+									state={confirmation.stateFor('submit')}
+									confirmedLabel="Sent"
 									disabled={isLocked || cannotSubmit}
 									onClick={(): void => {
 										if (isLocked || cannotSubmit) return;
+										confirmation.selectAction('submit');
 										props.onSubmit(request.requestId, answers);
 									}}
 								>
 									<SendIcon className="size-3.5" aria-hidden="true" />
 									<span>Submit answer</span>
-								</Button>
+								</ConfirmActionButton>
 							</div>
 						</div>
 					)}

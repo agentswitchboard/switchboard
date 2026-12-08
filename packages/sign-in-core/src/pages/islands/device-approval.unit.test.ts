@@ -268,10 +268,33 @@ it('sends the workspaces the person picked from the listed ones', async () => {
 	await React.act(async (): Promise<void> => {
 		document.querySelector<HTMLElement>(`[role="checkbox"]`)?.click();
 	});
-	await React.act(async (): Promise<void> => {
-		button('device-approve').click();
-	});
-	await until('the approval is shown', () => pageText().includes('Machine approved'));
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	try {
+		await React.act(async (): Promise<void> => {
+			button('device-approve').click();
+		});
+		await until(
+			'the approval is confirmed',
+			() => button('device-approve').dataset.confirmState === 'confirmed',
+		);
+		expect(button('device-approve').textContent).toBe('Approved');
+		const detailsToggle = document.querySelector('button[aria-expanded]');
+		React.act(() => {
+			vi.advanceTimersByTime(349);
+		});
+		expect(detailsToggle?.getAttribute('aria-expanded')).toBe('true');
+		React.act(() => {
+			vi.advanceTimersByTime(1);
+		});
+		expect(detailsToggle?.getAttribute('aria-expanded')).toBe('false');
+		expect(pageText()).not.toContain('Machine approved');
+		React.act(() => {
+			vi.advanceTimersByTime(200);
+		});
+		expect(pageText()).toContain('Machine approved');
+	} finally {
+		vi.useRealTimers();
+	}
 
 	// Assert
 	expect(sentBodies).toEqual([{ userCode: 'ABCDEFGH', allowedWorkspaces: [picked] }]);

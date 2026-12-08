@@ -207,29 +207,38 @@ describe('FocusedApprovalPanel: a decision outranks an older Refresh read', () =
 	});
 
 	it('keeps the approved card when an older Refresh read later says waiting', async (): Promise<void> => {
-		const { port, refreshRead, decision } = heldRefresh();
-		await decideThenRefresh(port);
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			const { port, refreshRead, decision } = heldRefresh();
+			await decideThenRefresh(port);
 
-		decision.resolve({ kind: 'decided', approval: sessionJoin(focusedId, 'approved') });
-		await until(
-			'approved',
-			() =>
-				document
-					.querySelector('[data-sb-approval-card]')
-					?.getAttribute('data-sb-approval-status') === 'approved',
-		);
-		refreshRead.resolve({ kind: 'found', approval: sessionJoin(focusedId) });
-		await settle();
+			decision.resolve({ kind: 'decided', approval: sessionJoin(focusedId, 'approved') });
+			await until(
+				'approved',
+				() =>
+					document.querySelector('[data-confirm-state="confirmed"]')?.textContent === 'Approved',
+			);
+			refreshRead.resolve({ kind: 'found', approval: sessionJoin(focusedId) });
+			await settle();
+			React.act(() => {
+				vi.advanceTimersByTime(350);
+			});
+			React.act(() => {
+				vi.advanceTimersByTime(200);
+			});
 
-		const card = document.querySelector('[data-sb-approval-card]');
-		expect(card?.getAttribute('data-sb-approval-status')).toBe('approved');
-		const decisionButtons = Array.from(card?.querySelectorAll('button') ?? []).filter((button) =>
-			/^(?:Approve(?: join)?|Decline)$/u.test(button.textContent?.trim() ?? ''),
-		);
-		expect(decisionButtons).toHaveLength(0);
-		const details = card?.querySelector('button[aria-expanded]');
-		expect(details?.textContent).toContain('Details');
-		expect(details?.getAttribute('aria-expanded')).toBe('false');
+			const card = document.querySelector('[data-sb-approval-card]');
+			expect(card?.getAttribute('data-sb-approval-status')).toBe('approved');
+			const decisionButtons = Array.from(card?.querySelectorAll('button') ?? []).filter((button) =>
+				/^(?:Approve(?: join)?|Decline)$/u.test(button.textContent?.trim() ?? ''),
+			);
+			expect(decisionButtons).toHaveLength(0);
+			const details = card?.querySelector('button[aria-expanded]');
+			expect(details?.textContent).toContain('Details');
+			expect(details?.getAttribute('aria-expanded')).toBe('false');
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

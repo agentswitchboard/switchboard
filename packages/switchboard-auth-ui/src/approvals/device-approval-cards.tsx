@@ -3,6 +3,7 @@ import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button, buttonVariants } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { Checkbox } from '@agent-collaboration/switchboard-ui/ui/checkbox';
+import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import {
@@ -22,9 +23,10 @@ import {
 	XCircleIcon,
 	XIcon,
 } from 'lucide-react';
-import type { ReactElement } from 'react';
+import { useEffect, type ReactElement } from 'react';
 
 import { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
+import { useApprovalConfirmation } from './use-approval-confirmation';
 
 export interface MachineLoginWorkspaceChoice {
 	readonly id: string;
@@ -56,6 +58,7 @@ export interface MachineLoginApprovalCardProps extends ApprovalDetailsInteractio
 	readonly devicePageState?: string;
 	readonly onApprove: () => void;
 	readonly onDeny: () => void;
+	readonly onCollapseComplete?: (() => void) | undefined;
 }
 
 export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): ReactElement {
@@ -64,6 +67,16 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 	const approveDisabled = actionsDisabled || props.approveDisabled === true;
 	const isTerminal = props.status !== 'waiting';
 	const isApproved = props.status === 'approved';
+	const confirmation = useApprovalConfirmation({
+		requestId: props.userCode,
+		isDecided: isTerminal,
+		decidedAction: isTerminal ? props.status : undefined,
+		collapseDelayMs: props.collapseDelayMs,
+	});
+	const { onCollapseComplete } = props;
+	useEffect(() => {
+		if (isTerminal && confirmation.collapsePhase === 'steady') onCollapseComplete?.();
+	}, [isTerminal, confirmation.collapsePhase, onCollapseComplete]);
 	const StatusIcon = isApproved ? CheckCircle2Icon : XCircleIcon;
 	const selectedWorkspaces = props.workspaces.filter((workspace) =>
 		isMultiSelect
@@ -85,6 +98,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 				requestId={props.userCode}
 				detailsExpanded={props.detailsExpanded}
 				onDetailsExpandedChange={props.onDetailsExpandedChange}
+				collapsePhase={confirmation.collapsePhase}
 				decided={
 					isTerminal
 						? {
@@ -116,7 +130,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 					</div>
 				}
 			>
-				{isTerminal ? (
+				{isTerminal && confirmation.confirmedAction === undefined ? (
 					<div className="flex flex-col gap-1 pt-4 text-xs text-muted-foreground">
 						<p>
 							Machine login · <span className="font-mono">{props.userCode}</span>
@@ -259,28 +273,39 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 							</span>
 							<div className="ml-auto flex items-center justify-end gap-2">
 								{props.showDeny !== false ? (
-									<Button
+									<ConfirmActionButton
 										id="device-deny"
 										type="button"
 										size="sm"
 										variant="destructive"
+										tone="destructive"
+										state={confirmation.stateFor('denied')}
+										confirmedLabel="Denied"
 										disabled={actionsDisabled}
-										onClick={props.onDeny}
+										onClick={(): void => {
+											confirmation.selectAction('denied');
+											props.onDeny();
+										}}
 									>
 										<XIcon className="size-4" aria-hidden="true" />
 										<span>Deny</span>
-									</Button>
+									</ConfirmActionButton>
 								) : null}
-								<Button
+								<ConfirmActionButton
 									id="device-approve"
 									type="button"
 									size="sm"
+									state={confirmation.stateFor('approved')}
+									confirmedLabel="Approved"
 									disabled={approveDisabled}
-									onClick={props.onApprove}
+									onClick={(): void => {
+										confirmation.selectAction('approved');
+										props.onApprove();
+									}}
 								>
 									<CheckIcon className="size-4" aria-hidden="true" />
 									<span>{props.approveLabel ?? 'Approve login'}</span>
-								</Button>
+								</ConfirmActionButton>
 							</div>
 						</div>
 					</div>

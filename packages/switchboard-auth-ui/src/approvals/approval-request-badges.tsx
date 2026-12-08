@@ -1,4 +1,4 @@
-import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
+import { Badge, badgeVariants } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { BotIcon, CpuIcon, LayersIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
@@ -14,6 +14,43 @@ export interface ApprovalOriginBadgesProps {
 	readonly originKind?: M2ApprovalProvenance['originKind'] | undefined;
 	/** `null` only for a Switchboard bot acting without a machine (approvals/R45). */
 	readonly machineId?: string | null | undefined;
+	readonly onSelectWorkspace?: (() => void) | undefined;
+}
+
+export function FilterableWorkspaceBadge(props: {
+	readonly label: string;
+	readonly title?: string;
+	readonly onSelect?: (() => void) | undefined;
+}): ReactElement {
+	const content = (
+		<>
+			<LayersIcon className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
+			<span className="min-w-0 break-all whitespace-normal">{props.label}</span>
+		</>
+	);
+	if (props.onSelect === undefined) {
+		return (
+			<Badge variant="neutral" mono title={props.title}>
+				{content}
+			</Badge>
+		);
+	}
+	return (
+		<button
+			type="button"
+			title={props.title}
+			aria-label={`Filter by workspace: ${props.label}`}
+			className={badgeVariants({
+				variant: 'neutral',
+				mono: true,
+				className:
+					'max-w-full cursor-pointer text-left hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+			})}
+			onClick={props.onSelect}
+		>
+			{content}
+		</button>
+	);
 }
 
 /**
@@ -25,10 +62,7 @@ export function ApprovalOriginBadges(props: ApprovalOriginBadgesProps): ReactEle
 	return (
 		<div className="flex flex-wrap items-center gap-1.5" data-sb-origin={props.originKind}>
 			{props.workspace !== undefined ? (
-				<Badge variant="neutral" mono>
-					<LayersIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
-					<span>{props.workspace}</span>
-				</Badge>
+				<FilterableWorkspaceBadge label={props.workspace} onSelect={props.onSelectWorkspace} />
 			) : null}
 			{props.originKind === 'switchboard_bot' ? (
 				<Badge variant="composer">
