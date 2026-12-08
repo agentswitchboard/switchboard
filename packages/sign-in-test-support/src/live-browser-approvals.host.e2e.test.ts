@@ -28,7 +28,7 @@ useControlledSignInClock();
  * `/approvals` in real Chromium against the real local sign-in host: the page's CSP lets the island
  * dial central's `/ws/web`, the island mints its token at sign-in's `/ws/web-token`, lists and reads
  * the person's approvals, and one tap decides each. Central is a loopback stand-in that answers the
- * three approval calls from fixed views (it does not check the token or apply central's rules);
+ * provider approval calls from fixed views and the session approval list with an empty page;
  * every frame the browser sent is kept and compared exactly.
  */
 
@@ -380,10 +380,21 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 					subprotocols: ['switchboard.v1', 'bearer.<token>'],
 					bearerClaims: { token_profile: 'person-ws-web', organization_id: organizationId },
 				});
-				// The island lists waiting requests on their own first, then the history; every request
-				// here is waiting, so the history listing adds no reads.
+				// The session listing queues beside the waiting listing, ahead of provider history.
+				// Every provider request here is waiting, so the history listing adds no reads.
 				const loadCalls = [
 					{ call: 'listPersonApprovals', target: organizationId, body: { filter: 'waiting' } },
+					{
+						call: 'personSessionApproval',
+						target: organizationId,
+						body: {
+							operation: 'listMyMachineSessionApprovals',
+							workspaceId: null,
+							kind: null,
+							after: null,
+							limit: 100,
+						},
+					},
 					{ call: 'listPersonApprovals', target: organizationId, body: { filter: 'all' } },
 					...[approvalId, allowDeclineId, questionId].map((requestId) => ({
 						call: 'readPersonApproval',

@@ -84,10 +84,18 @@ function listedPage(listed: boolean): unknown {
 function inboxCentral(props: {
 	readonly listing: 'with-focused' | 'without-focused' | 'unavailable';
 	readonly directRead: unknown;
+	readonly sessionListing?: ScriptedReply;
 }): ReturnType<typeof scriptedCentral> {
 	let focusedReads = 0;
 	return scriptedCentral({
 		reply: (sent: SentCall): ScriptedReply => {
+			if (sent.call === 'personSessionApproval')
+				return (
+					props.sessionListing ?? {
+						kind: 'answer',
+						body: { result: 'refused', reason: { kind: 'notPermitted' } },
+					}
+				);
 			if (sent.call === 'listPersonApprovals') {
 				if (props.listing === 'unavailable')
 					return { kind: 'refuse', reason: { kind: 'centralFault' } };
@@ -147,6 +155,8 @@ describe('LiveApprovalsView: the focused panel never waits on the inbox', () => 
 		const heldListing = Promise.withResolvers<undefined>();
 		const central = scriptedCentral({
 			reply: (sent: SentCall): ScriptedReply => {
+				if (sent.call === 'personSessionApproval')
+					return { kind: 'answer', body: { result: 'refused', reason: { kind: 'notPermitted' } } };
 				if (sent.call !== 'listPersonApprovals') throw new Error(`Unexpected ${sent.call}`);
 				return { kind: 'answer', body: listedPage(false) };
 			},
@@ -189,6 +199,8 @@ describe('LiveApprovalsView: the focused request follows its direct read (D118)'
 		let reads = 0;
 		const central = scriptedCentral({
 			reply: (sent: SentCall): ScriptedReply => {
+				if (sent.call === 'personSessionApproval')
+					return { kind: 'answer', body: { result: 'refused', reason: { kind: 'notPermitted' } } };
 				if (sent.call === 'listPersonApprovals')
 					return { kind: 'answer', body: listedPage(sent.body['filter'] === 'waiting') };
 				if (sent.call === 'decidePersonApproval')
@@ -283,12 +295,50 @@ describe('LiveApprovalsView: the focused request follows its direct read (D118)'
 		expect(document.body.textContent).not.toContain('Run command');
 	});
 
+	it.each([
+		{
+			name: 'notPermitted',
+			reply: { kind: 'answer', body: { result: 'refused', reason: { kind: 'notPermitted' } } },
+		},
+		{
+			name: 'unavailable',
+			reply: { kind: 'refuse', reason: { kind: 'centralFault' } },
+		},
+		{
+			name: 'empty',
+			reply: { kind: 'answer', body: { result: 'page', approvals: [], next: null } },
+		},
+	] satisfies readonly { readonly name: string; readonly reply: ScriptedReply }[])(
+		'shows the neutral not-found state for an unknown ID when the session listing is $name',
+		async ({ reply }): Promise<void> => {
+			await renderInbox(
+				inboxCentral({
+					listing: 'without-focused',
+					directRead: { kind: 'notVisible' },
+					sessionListing: reply,
+				}),
+			);
+			await until('focused', focusSettled);
+
+			const focus = document.querySelector('[data-sb-focused-approval]');
+			expect(focus?.getAttribute('data-sb-focused-approval')).toBe('not-visible');
+			expect(focus?.textContent).toContain('Request not found or no longer visible');
+			expect(focus?.textContent).not.toContain(focusedId);
+			expect(focusedCards()).toHaveLength(0);
+		},
+	);
+
 	it.each(['timedOut', 'notVisible'] as const)(
 		'reads the focused request again on Refresh, showing it %s once central moved on',
 		async (later): Promise<void> => {
 			let movedOn = false;
 			const central = scriptedCentral({
 				reply: (sent: SentCall): ScriptedReply => {
+					if (sent.call === 'personSessionApproval')
+						return {
+							kind: 'answer',
+							body: { result: 'refused', reason: { kind: 'notPermitted' } },
+						};
 					if (sent.call === 'listPersonApprovals') {
 						const listed = !movedOn && sent.body['filter'] === 'waiting';
 						return { kind: 'answer', body: listedPage(listed) };

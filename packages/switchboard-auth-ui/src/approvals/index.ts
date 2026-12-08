@@ -84,3 +84,13 @@ export {
 
 export { ApprovalInboxFilters } from './approval-inbox-filters';
 export { useDecidedApprovalGrace } from './use-decided-approval-grace';
+
+export {
+	SessionActionApprovalCard,
+	type SessionActionApprovalCardProps,
+} from './session-action-approval-card';
+export {
+	sessionActionApprovalCardRecordSchema,
+	type SessionActionApprovalCardRecord,
+	type SessionActionApprovalDecision,
+} from './session-action-approval-schema';

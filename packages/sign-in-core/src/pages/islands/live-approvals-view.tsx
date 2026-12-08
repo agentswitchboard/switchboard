@@ -15,10 +15,16 @@ import {
 	type SessionJoinApprovalPort,
 } from '#sign-in-core/pages/islands/focused-approval-panel';
 import {
+	sessionApprovalsUnavailable,
+	useLiveSessionApprovals,
+	type SessionApprovalFactors,
+} from '#sign-in-core/pages/islands/live-session-approvals';
+import {
 	createOrganizationAdminLink,
 	type OrganizationAdminLink,
 	type PersonLinkCallPorts,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
+import { StepUpConfirmation } from '#sign-in-core/pages/islands/organization-admin-step-up';
 import {
 	loadPersonApprovalsInbox,
 	mapM2DecideAnswerToWireAnswer,
@@ -39,6 +45,7 @@ export interface LiveApprovalsViewProps {
 	readonly organizationId: OrganizationId;
 	readonly organizationName: string;
 	readonly personLink: PersonLinkCallPorts;
+	readonly sessionApprovalFactors?: SessionApprovalFactors;
 	readonly canApproveMachines: boolean;
 	readonly pendingLogins: readonly PendingMachineLoginRow[];
 	readonly isPhone?: boolean;
@@ -148,19 +155,34 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		setFocusedRead(null);
 	}
 
+	const sessionApprovals = useLiveSessionApprovals({
+		scope: loadedFor,
+		linkRef,
+		now,
+		factorsAvailable: props.sessionApprovalFactors !== undefined,
+	});
+	const reloadSessions = sessionApprovals.reload;
+	const closeSessions = sessionApprovals.close;
+
 	/** Loads central's approvals on `link`; the caller marks the view as refreshing first. */
-	const reload = React.useCallback(async (link: OrganizationAdminLink): Promise<void> => {
-		loadGeneration.current += 1;
-		const generation = loadGeneration.current;
-		const loaded = await loadPersonApprovalsInbox({ link });
-		if (generation !== loadGeneration.current || linkRef.current !== link) return;
-		setRefreshing(false);
-		setCentral(
-			loaded.kind === 'loaded'
-				? { kind: 'loaded', views: loaded.views, hasMoreWaiting: loaded.hasMoreWaiting }
-				: loaded,
-		);
-	}, []);
+	const reload = React.useCallback(
+		async (link: OrganizationAdminLink): Promise<void> => {
+			loadGeneration.current += 1;
+			const generation = loadGeneration.current;
+			const providerListing = loadPersonApprovalsInbox({ link });
+			const sessionListing = reloadSessions(link);
+			const loaded = await providerListing;
+			if (generation !== loadGeneration.current || linkRef.current !== link) return;
+			setCentral(
+				loaded.kind === 'loaded'
+					? { kind: 'loaded', views: loaded.views, hasMoreWaiting: loaded.hasMoreWaiting }
+					: loaded,
+			);
+			await sessionListing;
+			if (generation === loadGeneration.current && linkRef.current === link) setRefreshing(false);
+		},
+		[reloadSessions],
+	);
 
 	/**
 	 * This organization's link, created on first use. The focused panel's effect runs before this
@@ -181,8 +203,9 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		return (): void => {
 			link.close();
 			if (linkRef.current === link) linkRef.current = null;
+			closeSessions(link);
 		};
-	}, [ensureLink, reload]);
+	}, [ensureLink, reload, closeSessions]);
 
 	/** Reads the focused ID as a live approval on this organization's link; a visible one leads. */
 	const readFocusedLiveApproval = React.useCallback(
@@ -223,7 +246,12 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 					}),
 		[views, settlements, now],
 	);
-	const waitingCount = records.filter((record) => record.status === 'waiting').length;
+	const waitingCount =
+		records.filter((record) => record.status === 'waiting').length +
+		sessionApprovals.records.filter((record) => record.status === 'waiting').length;
+	const focusedSession = sessionApprovals.records.some(
+		(record) => record.requestId === focusedApprovalId,
+	);
 	React.useEffect(() => {
 		onWaitingCountChange?.(waitingCount);
 	}, [waitingCount, onWaitingCountChange]);
@@ -305,7 +333,20 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 			: central.kind === 'unavailable'
 				? unavailableWords
 				: null;
-	const shownWords = notice ?? centralWords;
+	const sessionsUnavailable = sessionApprovalsUnavailable(sessionApprovals.listing);
+	const hasMoreSessions =
+		sessionApprovals.listing.kind === 'loaded' && sessionApprovals.listing.hasMore;
+	const shownWords =
+		sessionApprovals.notice ??
+		notice ??
+		centralWords ??
+		(sessionsUnavailable
+			? 'Session approvals are unavailable right now. Refresh to try again.'
+			: null);
+	const factors = props.sessionApprovalFactors;
+	const focusConfirmation = React.useCallback((element: HTMLDivElement | null): void => {
+		element?.focus();
+	}, []);
 
 	return (
 		<div className="flex min-w-0 flex-col gap-6">
@@ -313,6 +354,13 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 			{focusedApprovalId !== undefined ? (
 				<FocusedApprovalPanel
 					focusedApprovalId={focusedApprovalId}
+					sessionActionFocus={
+						focusedSession
+							? 'visible'
+							: sessionApprovals.listing.kind === 'loading'
+								? 'loading'
+								: 'absent'
+					}
 					organizationId={organizationId}
 					readLiveApproval={readFocusedLiveApproval}
 					refreshToken={focusRefreshToken}
@@ -338,6 +386,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 							const link = linkRef.current;
 							if (link === null) return;
 							setNotice(null);
+							sessionApprovals.clearNotice();
 							setRefreshing(true);
 							setFocusRefreshToken((current) => current + 1);
 							void reload(link);
@@ -379,18 +428,45 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 						</Alert>
 					</div>
 				) : null}
+				{sessionApprovals.confirmation === null || factors === undefined ? null : (
+					<div tabIndex={-1} ref={focusConfirmation}>
+						<StepUpConfirmation
+							verify={factors.verifySecondFactor}
+							{...(factors.confirmPasskey === undefined
+								? {}
+								: { confirmPasskey: factors.confirmPasskey })}
+							heading="Confirm your session decision"
+							finish={sessionApprovals.confirmation}
+						/>
+					</div>
+				)}
+				{hasMoreSessions ? (
+					<Alert variant="warning">
+						<AlertDescription>More session approvals remain in Central.</AlertDescription>
+					</Alert>
+				) : null}
 				{/* The focused approval's own read shows it even when the listing failed. */}
-				{views !== null ? (
+				{views !== null || sessionApprovals.records.length > 0 ? (
 					<M2ApprovalsInboxView
 						key={focusedApprovalId}
 						defaultFilterStatus={focusedApprovalId === undefined ? 'waiting' : 'all'}
 						organizationId={organizationId}
 						organizationName={props.organizationName}
 						requests={records}
+						sessionActions={{
+							requests: sessionApprovals.records,
+							busyRequestIds: sessionApprovals.busyRequestIds,
+							onDecide: (requestId, decision): void => {
+								setNotice(null);
+								void sessionApprovals.decide(requestId, decision);
+							},
+						}}
+						{...(focusedApprovalId === undefined ? {} : { focusedRequestId: focusedApprovalId })}
 						nextOperationId={personLink.nextId}
 						allowAbort={false}
 						busyRequestIds={busyRequestIds}
 						onDecide={(request): void => {
+							sessionApprovals.clearNotice();
 							void decide(request);
 						}}
 						{...(props.isPhone === undefined ? {} : { isPhone: props.isPhone })}

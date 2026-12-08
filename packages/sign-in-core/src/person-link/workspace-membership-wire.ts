@@ -220,7 +220,7 @@ const resolutionsByState: {
 };
 
 /** Why a record's resolution cannot go with its state, or null when it can. */
-function resolutionMismatch(record: {
+export function resolutionMismatch(record: {
 	readonly state: JoinRequestState;
 	readonly resolutionReason: JoinRequestResolution | null;
 }): string | null {
@@ -234,7 +234,7 @@ function resolutionMismatch(record: {
  * it is right (`checkDecision`): only a manager's approval or decline names who decided, and every
  * request that ended has a time it ended.
  */
-function decisionMismatch(record: {
+export function decisionMismatch(record: {
 	readonly state: JoinRequestState;
 	readonly decidedByPersonId: string | null;
 	readonly decidedAt: string | null;

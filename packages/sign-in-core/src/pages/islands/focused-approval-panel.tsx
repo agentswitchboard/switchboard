@@ -63,6 +63,7 @@ export interface FocusedApprovalPanelProps {
 	 * visible: the panel says so instead of pointing at the list.
 	 */
 	readonly liveApprovalGone?: boolean;
+	readonly sessionActionFocus?: 'loading' | 'visible' | 'absent';
 	readonly nextOperationId: () => string;
 }
 
@@ -270,8 +271,12 @@ export function FocusedApprovalPanel(props: FocusedApprovalPanelProps): React.Re
 	}
 
 	// The page's later read can find a focused live approval gone: then it is simply not visible.
-	const shown: FocusState =
-		focus.kind === 'live' && props.liveApprovalGone === true ? { kind: 'not-visible' } : focus;
+	let shown: FocusState = focus;
+	if (focus.kind === 'live' && props.liveApprovalGone === true) shown = { kind: 'not-visible' };
+	if (shown.kind !== 'session-join' && shown.kind !== 'live') {
+		if (props.sessionActionFocus === 'visible') shown = { kind: 'live' };
+		else if (props.sessionActionFocus === 'loading') shown = { kind: 'loading' };
+	}
 
 	return (
 		<section

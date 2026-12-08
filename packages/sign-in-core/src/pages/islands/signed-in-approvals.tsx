@@ -4,12 +4,14 @@ import * as React from 'react';
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import type { SessionJoinApprovalPort } from '#sign-in-core/pages/islands/focused-approval-panel';
 import { LiveApprovalsView } from '#sign-in-core/pages/islands/live-approvals-view';
+import type { SessionApprovalFactors } from '#sign-in-core/pages/islands/live-session-approvals';
 import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 
 export function SignedInApprovals(props: {
 	readonly navigation: SignedInNavigationState;
 	readonly personLink?: PersonLinkCallPorts;
+	readonly sessionApprovalFactors?: SessionApprovalFactors;
 	readonly sessionJoinApprovalPort?: SessionJoinApprovalPort;
 }): React.ReactElement {
 	const { navigation } = props;
@@ -21,6 +23,9 @@ export function SignedInApprovals(props: {
 					organizationId={navigation.activeOrganization.organizationId}
 					organizationName={navigation.activeOrganization.organizationName}
 					personLink={props.personLink}
+					{...(props.sessionApprovalFactors === undefined
+						? {}
+						: { sessionApprovalFactors: props.sessionApprovalFactors })}
 					canApproveMachines={navigation.showMachines === true}
 					pendingLogins={navigation.pendingDevices ?? []}
 					onWaitingCountChange={setCentralWaitingCount}
