@@ -464,7 +464,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 				}
 			>
 				<div className="flex flex-col gap-3.5 pt-3.5">
-					{isTerminal ? (
+					{isTerminal && confirmation.collapsePhase !== 'confirming' ? (
 						<ApprovalOriginBadges
 							workspace={undefined}
 							originKind={request.originKind}

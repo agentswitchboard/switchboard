@@ -27,7 +27,7 @@ export interface FilterPickerProps {
 export function FilterPicker({ ref, ...props }: FilterPickerProps): ReactElement {
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState('');
-	const searchable = props.searchable === true || props.options.length > 4;
+	const searchable = props.searchable ?? props.options.length > 4;
 	const searchPlaceholder = props.searchPlaceholder ?? `Filter ${props.label.toLowerCase()}…`;
 	const normalizedQuery = searchable ? query.trim().toLowerCase() : '';
 	const visibleOptions = props.options.filter((option) =>

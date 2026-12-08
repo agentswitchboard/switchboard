@@ -798,6 +798,8 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 				const grid = card.querySelector('.approval-details-grid');
 				const waitingBadge = scope.getByText('Tool Approval');
 				const waitingExpiry = scope.getByText(request.expiresLabel);
+				const waitingOrigin = card.querySelector('[data-sb-origin]');
+				expect(waitingOrigin).not.toBeNull();
 				fireEvent.click(allow);
 				expect(allow.getAttribute('data-confirm-state')).toBe('idle');
 				rerender(createElement(M2ApprovalsInboxView, { ...props, requests: [settled] }));
@@ -807,6 +809,8 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 					expect(card.querySelector('[data-confirm-state="sibling"]')).not.toBeNull();
 					expect(scope.getByText('Tool Approval')).toBe(waitingBadge);
 					expect(scope.getByText(request.expiresLabel)).toBe(waitingExpiry);
+					expect([...card.querySelectorAll('[data-sb-origin]')]).toEqual([waitingOrigin]);
+					expect(grid?.querySelector('[data-sb-origin]')).toBeNull();
 					expect(
 						scope.queryByRole('button', {
 							name: /Run database migration script.*(?:Details|Hide)/u,
@@ -819,6 +823,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 					expect(allow.getAttribute('data-confirm-state')).toBe('confirmed');
 					expect(scope.getByText('Tool Approval')).toBe(waitingBadge);
 					expect(scope.getByText(request.expiresLabel)).toBe(waitingExpiry);
+					expect([...card.querySelectorAll('[data-sb-origin]')]).toEqual([waitingOrigin]);
 					expect(grid?.getAttribute('aria-hidden')).toBe('false');
 					act(() => {
 						vi.advanceTimersByTime(1);
@@ -830,6 +835,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 				expect(details?.getAttribute('aria-expanded')).toBe('false');
 				expect(scope.queryByText(request.expiresLabel)).toBeNull();
 				expect(grid?.getAttribute('aria-hidden')).toBe('true');
+				expect(grid?.querySelector('[data-sb-origin="machine_session"]')).not.toBeNull();
 				expect(scope.queryByRole('button', { name: 'Allowed' })).toBeNull();
 				if (expectedDelay > 0) {
 					expect(grid?.contains(allow)).toBe(true);
@@ -850,6 +856,124 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			} finally {
 				cleanup();
 				vi.unstubAllGlobals();
+				vi.useRealTimers();
+			}
+		},
+	);
+
+	it('keeps a confirming question’s bot provenance in the waiting header until the collapse', () => {
+		vi.useFakeTimers();
+		try {
+			const [, request] = buildFixtureRequests();
+			if (request?.kind !== 'providerQuestion') throw new Error('Expected a waiting question');
+			const props = {
+				organizationId: 'org-test',
+				organizationName: 'Test',
+				defaultFilterStatus: 'all' as const,
+				nextOperationId: () => 'op-question',
+				onDecide: vi.fn(),
+			};
+			const { container, rerender } = render(
+				createElement(M2ApprovalsInboxView, { ...props, requests: [request] }),
+			);
+			const card = requireCard(container, request.requestId);
+			const scope = within(card);
+			const grid = card.querySelector('.approval-details-grid');
+			const waitingOrigin = card.querySelector('[data-sb-origin="switchboard_bot"]');
+			expect(waitingOrigin).not.toBeNull();
+			fireEvent.click(scope.getByRole('button', { name: 'Decline' }));
+			rerender(
+				createElement(M2ApprovalsInboxView, {
+					...props,
+					requests: [{ ...request, status: 'declined', expiresLabel: 'Ended' }],
+				}),
+			);
+			expect(scope.getByRole('button', { name: 'Declined' }).dataset.confirmState).toBe(
+				'confirmed',
+			);
+			expect([...card.querySelectorAll('[data-sb-origin]')]).toEqual([waitingOrigin]);
+			expect(grid?.querySelector('[data-sb-origin]')).toBeNull();
+			act(() => {
+				vi.advanceTimersByTime(399);
+			});
+			expect([...card.querySelectorAll('[data-sb-origin]')]).toEqual([waitingOrigin]);
+			act(() => {
+				vi.advanceTimersByTime(1);
+			});
+			expect(
+				scope
+					.getByRole('button', { name: /Configure release verification parameters.*Details/u })
+					.getAttribute('aria-expanded'),
+			).toBe('false');
+			expect(grid?.querySelector('[data-sb-origin="switchboard_bot"]')).not.toBeNull();
+		} finally {
+			cleanup();
+			vi.useRealTimers();
+		}
+	});
+
+	it.each([
+		{
+			label: 'external expiry',
+			clickedAllow: false,
+			status: 'expired',
+			chosenOptionId: undefined,
+			summary: /Expired.*Details/u,
+		},
+		{
+			label: 'a decision elsewhere',
+			clickedAllow: false,
+			status: 'decided',
+			chosenOptionId: 1,
+			summary: /Allowed.*Details/u,
+		},
+		{
+			label: 'a mismatched decision',
+			clickedAllow: true,
+			status: 'decided',
+			chosenOptionId: 4,
+			summary: /Declined.*Details/u,
+		},
+	] satisfies readonly {
+		label: string;
+		clickedAllow: boolean;
+		status: ApprovalRequestStatus;
+		chosenOptionId: number | undefined;
+		summary: RegExp;
+	}[])(
+		'collapses $label immediately without retaining the waiting header',
+		({ clickedAllow, status, chosenOptionId, summary }) => {
+			vi.useFakeTimers();
+			try {
+				const [request] = buildFixtureRequests();
+				if (request?.kind !== 'providerApproval') throw new Error('Expected a waiting approval');
+				const props = {
+					organizationId: 'org-test',
+					organizationName: 'Test',
+					defaultFilterStatus: 'all' as const,
+					nextOperationId: () => 'op-elsewhere',
+					onDecide: vi.fn(),
+				};
+				const { container, rerender } = render(
+					createElement(M2ApprovalsInboxView, { ...props, requests: [request] }),
+				);
+				const card = requireCard(container, request.requestId);
+				const scope = within(card);
+				if (clickedAllow) fireEvent.click(scope.getByRole('button', { name: 'Allow once' }));
+				rerender(
+					createElement(M2ApprovalsInboxView, {
+						...props,
+						requests: [{ ...request, status, chosenOptionId, expiresLabel: 'Ended' }],
+					}),
+				);
+				const details = scope.getByRole('button', { name: summary });
+				expect(details.getAttribute('aria-expanded')).toBe('false');
+				expect(details.hasAttribute('disabled')).toBe(false);
+				expect(scope.queryByText(request.expiresLabel)).toBeNull();
+				expect(card.querySelector('.approval-details-grid')?.hasAttribute('inert')).toBe(true);
+				expect(card.querySelector('[data-confirm-state]')).toBeNull();
+			} finally {
+				cleanup();
 				vi.useRealTimers();
 			}
 		},

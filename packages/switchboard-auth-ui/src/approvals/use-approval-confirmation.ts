@@ -42,14 +42,21 @@ export function useApprovalConfirmation<Action extends string | number>({
 		const sameRequest = transition.requestId === requestId;
 		const reduceMotion =
 			typeof window !== 'undefined' &&
-			window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-		const delayMs = sameRequest && isDecided && !reduceMotion ? collapseDelayMs : 0;
+			(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
+		const delayMs =
+			sameRequest &&
+			isDecided &&
+			!reduceMotion &&
+			selectedAction !== undefined &&
+			selectedAction === decidedAction
+				? collapseDelayMs
+				: 0;
 		setTransition({ requestId, isDecided, delayMs, phase: delayMs > 0 ? 'confirming' : 'steady' });
 		if (!sameRequest || !isDecided) setSelectedAction(undefined);
 	}
 
 	useEffect(() => {
-		if (transition.phase === 'steady') return;
+		if (transition.phase === 'steady') return undefined;
 		const isConfirming = transition.phase === 'confirming';
 		// Keep the grid's content at its existing height through the 300 ms CSS collapse.
 		const timeout = window.setTimeout(

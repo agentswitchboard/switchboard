@@ -1,6 +1,6 @@
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
-import { useEffect, useId, useState, type ReactElement, type ReactNode } from 'react';
+import { memo, useEffect, useId, useState, type ReactElement, type ReactNode } from 'react';
 
 import type { ApprovalCollapsePhase } from './use-approval-confirmation';
 
@@ -25,22 +25,31 @@ interface ApprovalCardDetailsProps extends ApprovalDetailsInteraction {
 	readonly children: ReactNode;
 }
 
+const WaitingApprovalHeader = memo(
+	function WaitingApprovalHeader({
+		children,
+	}: {
+		readonly children: ReactNode;
+		readonly frozen: boolean;
+	}): ReactNode {
+		return children;
+	},
+	// Settlement can change the waiting badge and expiry text before the header switches.
+	(_previous, next): boolean => next.frozen,
+);
+
 export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactElement {
 	const detailsId = useId();
 	const [detailsExpanded, setDetailsExpanded] = useState(false);
-	const [lastWaitingHeader, setLastWaitingHeader] = useState(props.waitingHeader);
 	const { requestId, onDetailsExpandedChange } = props;
-	// Settlement can change the waiting badge and expiry text before the header switches.
-	if (props.decided === undefined && lastWaitingHeader !== props.waitingHeader) {
-		setLastWaitingHeader(props.waitingHeader);
-	}
 	useEffect(
 		() => () => {
 			onDetailsExpandedChange?.(requestId, false);
 		},
 		[onDetailsExpandedChange, requestId],
 	);
-	const decided = props.collapsePhase === 'confirming' ? undefined : props.decided;
+	const confirming = props.collapsePhase === 'confirming';
+	const decided = confirming ? undefined : props.decided;
 	const expanded = decided === undefined || (props.detailsExpanded ?? detailsExpanded);
 	const decidedTime = decided?.decidedAt === undefined ? undefined : new Date(decided.decidedAt);
 	const ChevronIcon = expanded ? ChevronUpIcon : ChevronDownIcon;
@@ -48,7 +57,7 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 	return (
 		<>
 			{decided === undefined ? (
-				lastWaitingHeader
+				<WaitingApprovalHeader frozen={confirming}>{props.waitingHeader}</WaitingApprovalHeader>
 			) : (
 				<div className="@container">
 					<Button
