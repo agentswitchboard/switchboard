@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import * as React from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import {
 	card,
@@ -21,7 +21,6 @@ import {
 } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
 useLiveApprovalsRoot();
-afterEach(() => vi.useRealTimers());
 
 const approvals = [admissionApproval, createSessionApproval, elevateSessionApproval];
 
@@ -50,8 +49,8 @@ it('shows both session action kinds alongside existing approvals, with shared fi
 		document.querySelector<HTMLButtonElement>('[aria-label="Filter by workspace"]') ?? undefined,
 	);
 	const workspaceItem = Array.from(
-		document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
-	).find((item) => item.textContent === sessionWorkspaceId);
+		document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+	).find((item) => item.getAttribute('aria-label') === `${sessionWorkspaceId} (2)`);
 	expect(workspaceItem).toBeDefined();
 	await React.act(async () => workspaceItem?.click());
 	expect(card(admissionApproval.approvalId)).not.toBeNull();
@@ -59,68 +58,79 @@ it('shows both session action kinds alongside existing approvals, with shared fi
 	expect(card(elevateSessionApproval.approvalId)).toBeNull();
 });
 
-it('waits for a passkey, resends the same operation on a renewed link and collapses for 30 seconds', async () => {
+it('resends the same operation after passkey confirmation and keeps the settled card in Waiting for 30 seconds', async () => {
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
-	const { approvalId } = admissionApproval;
-	const central = standInCentral({
-		views: [],
-		sessionApproval: ({ link, body }) =>
-			body['operation'] === 'listMyMachineSessionApprovals'
-				? { kind: 'answer', body: { result: 'page', approvals, next: null } }
-				: {
-						kind: 'answer',
-						body:
-							link === 1
-								? {
-										result: 'refused',
-										reason: { kind: 'secondFactorRequired', withinSeconds: 900 },
-									}
-								: { result: 'decided', approval: approvedAdmission },
-					},
-	});
-	const confirmPasskey = vi.fn(async (): Promise<boolean> => true);
-	const waitingCounts: number[] = [];
-	await renderLiveApprovals({
-		ports: central.ports,
-		waitingCounts,
-		sessionApprovalFactors: { verifySecondFactor: vi.fn(), confirmPasskey },
-	});
-	const waitingCard = card(approvalId);
-	const detailsGrid = waitingCard?.querySelector('.approval-details-grid');
-	expect(waitingCard).not.toBeNull();
-	await click(cardButton(approvalId, 'Approve admission'));
-	expect(pageButton('Confirm with passkey')).toBeDefined();
-	expect(cardButton(approvalId, 'Approve admission')?.disabled).toBe(true);
-	const decisionCalls = (): typeof central.sessionCalls =>
-		central.sessionCalls.filter(({ body }) => body['operation'] === 'decideSessionApproval');
-	expect(decisionCalls()).toHaveLength(1);
+	try {
+		const { approvalId } = admissionApproval;
+		const central = standInCentral({
+			views: [],
+			sessionApproval: ({ link, body }) =>
+				body['operation'] === 'listMyMachineSessionApprovals'
+					? { kind: 'answer', body: { result: 'page', approvals, next: null } }
+					: {
+							kind: 'answer',
+							body:
+								link === 1
+									? {
+											result: 'refused',
+											reason: { kind: 'secondFactorRequired', withinSeconds: 900 },
+										}
+									: { result: 'decided', approval: approvedAdmission },
+						},
+		});
+		const confirmPasskey = vi.fn(async (): Promise<boolean> => true);
+		const waitingCounts: number[] = [];
+		await renderLiveApprovals({
+			ports: central.ports,
+			waitingCounts,
+			sessionApprovalFactors: { verifySecondFactor: vi.fn(), confirmPasskey },
+		});
+		const waitingCard = card(approvalId);
+		const detailsGrid = waitingCard?.querySelector('.approval-details-grid');
+		expect(waitingCard).not.toBeNull();
+		await click(cardButton(approvalId, 'Approve admission'));
+		expect(pageButton('Confirm with passkey')).toBeDefined();
+		expect(cardButton(approvalId, 'Approve admission')?.disabled).toBe(true);
+		const decisionCalls = (): typeof central.sessionCalls =>
+			central.sessionCalls.filter(({ body }) => body['operation'] === 'decideSessionApproval');
+		expect(decisionCalls()).toHaveLength(1);
 
-	await click(pageButton('Confirm with passkey'));
-	expect(confirmPasskey).toHaveBeenCalledOnce();
-	expect(decisionCalls()).toHaveLength(2);
-	expect(decisionCalls().map(({ link }) => link)).toEqual([1, 2]);
-	expect(decisionCalls()[0]?.body).toEqual(decisionCalls()[1]?.body);
-	expect(decisionCalls()[0]?.body).toMatchObject({ approvalId, decision: 'approve' });
-	expect(card(approvalId)).toBe(waitingCard);
-	expect(card(approvalId)?.querySelector('.approval-details-grid')).toBe(detailsGrid);
-	expect(waitingCard?.getAttribute('data-sb-approval-status')).toBe('approved');
-	expect(waitingCard?.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded')).toBe(
-		'false',
-	);
-	expect(waitingCard?.textContent).not.toContain('Expires in');
-	expect(cardButton(approvalId, 'Approve admission')).toBeUndefined();
-	expect(waitingCounts.at(-1)).toBe(2);
+		await click(pageButton('Confirm with passkey'));
+		expect(confirmPasskey).toHaveBeenCalledOnce();
+		expect(decisionCalls()).toHaveLength(2);
+		expect(decisionCalls().map(({ link }) => link)).toEqual([1, 2]);
+		expect(decisionCalls()[0]?.body).toEqual(decisionCalls()[1]?.body);
+		expect(decisionCalls()[0]?.body).toMatchObject({ approvalId, decision: 'approve' });
+		expect(card(approvalId)).toBe(waitingCard);
+		expect(card(approvalId)?.querySelector('.approval-details-grid')).toBe(detailsGrid);
+		expect(waitingCard?.getAttribute('data-sb-approval-status')).toBe('approved');
+		expect(waitingCard?.querySelector('[data-confirm-state="confirmed"]')?.textContent).toBe(
+			'Approved',
+		);
+		expect(waitingCard?.querySelector('button[aria-expanded]')).toBeNull();
+		expect(detailsGrid?.getAttribute('aria-hidden')).toBe('false');
+		expect(waitingCounts.at(-1)).toBe(2);
+		await React.act(async () => {
+			vi.advanceTimersByTime(400);
+		});
+		const details = waitingCard?.querySelector('button[aria-expanded]');
+		expect(details?.getAttribute('aria-expanded')).toBe('false');
+		expect(waitingCard?.textContent).not.toContain('Expires in');
+		expect(cardButton(approvalId, 'Approve admission')).toBeUndefined();
 
-	await React.act(async () => {
-		vi.advanceTimersByTime(29_999);
-	});
-	expect(card(approvalId)).toBe(waitingCard);
-	await React.act(async () => {
-		vi.advanceTimersByTime(1);
-	});
-	expect(card(approvalId)).toBeNull();
-	await click(pageButton('Decided (1)'));
-	expect(card(approvalId)?.getAttribute('data-sb-approval-status')).toBe('approved');
+		await React.act(async () => {
+			vi.advanceTimersByTime(29_599);
+		});
+		expect(card(approvalId)).toBe(waitingCard);
+		await React.act(async () => {
+			vi.advanceTimersByTime(1);
+		});
+		expect(card(approvalId)).toBeNull();
+		await click(pageButton('Decided (1)'));
+		expect(card(approvalId)?.getAttribute('data-sb-approval-status')).toBe('approved');
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 it('retains the same operation ID for a same-answer retry after a lost decision reply', async () => {

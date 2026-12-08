@@ -1,15 +1,19 @@
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
-import { useEffect, useId, useState, type ReactElement, type ReactNode } from 'react';
+import { memo, useEffect, useId, useState, type ReactElement, type ReactNode } from 'react';
+
+import type { ApprovalCollapsePhase } from './use-approval-confirmation';
 
 export interface ApprovalDetailsInteraction {
 	readonly detailsExpanded?: boolean | undefined;
 	readonly onDetailsExpandedChange?: ((requestId: string, expanded: boolean) => void) | undefined;
+	readonly collapseDelayMs?: number | undefined;
 }
 
 interface ApprovalCardDetailsProps extends ApprovalDetailsInteraction {
 	readonly requestId: string;
 	readonly waitingHeader: ReactNode;
+	readonly collapsePhase: ApprovalCollapsePhase;
 	readonly decided?:
 		| {
 				readonly status: ReactNode;
@@ -21,16 +25,31 @@ interface ApprovalCardDetailsProps extends ApprovalDetailsInteraction {
 	readonly children: ReactNode;
 }
 
+const WaitingApprovalHeader = memo(
+	function WaitingApprovalHeader({
+		children,
+	}: {
+		readonly children: ReactNode;
+		readonly frozen: boolean;
+	}): ReactNode {
+		return children;
+	},
+	// Settlement can change the waiting badge and expiry text before the header switches.
+	(_previous, next): boolean => next.frozen,
+);
+
 export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactElement {
 	const detailsId = useId();
 	const [detailsExpanded, setDetailsExpanded] = useState(false);
-	const { decided, requestId, onDetailsExpandedChange } = props;
+	const { requestId, onDetailsExpandedChange } = props;
 	useEffect(
 		() => () => {
 			onDetailsExpandedChange?.(requestId, false);
 		},
 		[onDetailsExpandedChange, requestId],
 	);
+	const confirming = props.collapsePhase === 'confirming';
+	const decided = confirming ? undefined : props.decided;
 	const expanded = decided === undefined || (props.detailsExpanded ?? detailsExpanded);
 	const decidedTime = decided?.decidedAt === undefined ? undefined : new Date(decided.decidedAt);
 	const ChevronIcon = expanded ? ChevronUpIcon : ChevronDownIcon;
@@ -38,7 +57,7 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 	return (
 		<>
 			{decided === undefined ? (
-				props.waitingHeader
+				<WaitingApprovalHeader frozen={confirming}>{props.waitingHeader}</WaitingApprovalHeader>
 			) : (
 				<div className="@container">
 					<Button
@@ -49,6 +68,7 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 						className="w-full min-w-0"
 						aria-expanded={expanded}
 						aria-controls={detailsId}
+						disabled={props.collapsePhase !== 'steady'}
 						onClick={(): void => {
 							setDetailsExpanded(!expanded);
 							props.onDetailsExpandedChange?.(props.requestId, !expanded);
@@ -79,7 +99,7 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 				id={detailsId}
 				aria-hidden={!expanded}
 				inert={!expanded}
-				className="approval-details-grid duration-200 ease-out motion-reduce:transition-none"
+				className="approval-details-grid duration-300 ease-out motion-reduce:transition-none"
 			>
 				<div className="min-h-0 overflow-hidden">{props.children}</div>
 			</div>

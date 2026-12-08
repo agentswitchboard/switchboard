@@ -1,6 +1,6 @@
 import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
-import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import {
 	CheckCircle2Icon,
 	CheckIcon,
@@ -14,10 +14,12 @@ import {
 import type { ReactElement, ReactNode } from 'react';
 
 import { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
+import { FilterableWorkspaceBadge } from './approval-request-badges';
 import type {
 	SessionActionApprovalCardRecord,
 	SessionActionApprovalDecision,
 } from './session-action-approval-schema';
+import { useApprovalConfirmation } from './use-approval-confirmation';
 
 const statusAppearance = {
 	approved: { label: 'Approved', variant: 'positive', Icon: CheckCircle2Icon },
@@ -99,6 +101,7 @@ function actionDetails(subject: SessionActionApprovalCardRecord['subject']): Act
 export interface SessionActionApprovalCardProps extends ApprovalDetailsInteraction {
 	readonly request: SessionActionApprovalCardRecord;
 	readonly busy?: boolean;
+	readonly onSelectWorkspace?: (workspaceId: string) => void;
 	readonly onDecide: (requestId: string, decision: SessionActionApprovalDecision) => void;
 }
 
@@ -108,6 +111,13 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 	const fullAccess = request.subject.kind === 'sessionFullAccess';
 	const KindIcon = fullAccess ? ShieldAlertIcon : TerminalIcon;
 	const status = request.status === 'waiting' ? null : statusAppearance[request.status];
+	const actionsDisabled = status !== null || props.busy === true;
+	const confirmation = useApprovalConfirmation({
+		requestId: request.requestId,
+		isDecided: status !== null,
+		decidedAction: request.status,
+		collapseDelayMs: props.collapseDelayMs,
+	});
 	const rows: Detail[] = [
 		...action.rows,
 		{ label: 'Machine', value: request.machineLabel },
@@ -130,13 +140,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 	const workspaceBadge = (
 		<Badge variant="neutral" mono title={request.workspaceId}>
 			<LayersIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
-			<span
-				className={
-					status === null ? 'min-w-0 break-all whitespace-normal' : 'max-w-14 truncate @sm:max-w-36'
-				}
-			>
-				{request.workspace}
-			</span>
+			<span className="max-w-14 truncate @sm:max-w-36">{request.workspace}</span>
 		</Badge>
 	);
 
@@ -150,9 +154,11 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 			aria-busy={props.busy === true ? true : undefined}
 		>
 			<ApprovalCardDetails
+				key={request.requestId}
 				requestId={request.requestId}
 				detailsExpanded={props.detailsExpanded}
 				onDetailsExpandedChange={props.onDetailsExpandedChange}
+				collapsePhase={confirmation.collapsePhase}
 				decided={
 					status === null
 						? undefined
@@ -175,7 +181,15 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 								<KindIcon className="size-3.5" aria-hidden="true" />
 								<span>{fullAccess ? 'Full access' : 'Session admission'}</span>
 							</Badge>
-							{workspaceBadge}
+							<FilterableWorkspaceBadge
+								label={request.workspace}
+								title={request.workspaceId}
+								onSelect={
+									props.onSelectWorkspace === undefined
+										? undefined
+										: (): void => props.onSelectWorkspace?.(request.workspaceId)
+								}
+							/>
 						</div>
 						<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
 					</div>
@@ -199,31 +213,44 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 							</div>
 						))}
 					</dl>
-					{status === null ? (
+					{status === null || confirmation.confirmedAction !== undefined ? (
 						<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
 							<p className="grow text-xs text-muted-foreground">
 								Confirm your second factor if prompted.
 							</p>
-							<Button
+							<ConfirmActionButton
 								type="button"
 								size="sm"
 								variant="secondary"
-								disabled={props.busy}
-								onClick={(): void => props.onDecide(request.requestId, 'decline')}
+								tone="destructive"
+								state={confirmation.stateFor('declined')}
+								confirmedLabel="Declined"
+								disabled={actionsDisabled}
+								onClick={(): void => {
+									if (actionsDisabled) return;
+									confirmation.selectAction('declined');
+									props.onDecide(request.requestId, 'decline');
+								}}
 							>
 								<XIcon className="size-3.5" aria-hidden="true" />
 								<span>Decline</span>
-							</Button>
-							<Button
+							</ConfirmActionButton>
+							<ConfirmActionButton
 								type="button"
 								size="sm"
 								variant={fullAccess ? 'destructive' : 'default'}
-								disabled={props.busy}
-								onClick={(): void => props.onDecide(request.requestId, 'approve')}
+								state={confirmation.stateFor('approved')}
+								confirmedLabel="Approved"
+								disabled={actionsDisabled}
+								onClick={(): void => {
+									if (actionsDisabled) return;
+									confirmation.selectAction('approved');
+									props.onDecide(request.requestId, 'approve');
+								}}
 							>
 								<CheckIcon className="size-3.5" aria-hidden="true" />
 								<span>{fullAccess ? 'Approve full access' : 'Approve admission'}</span>
-							</Button>
+							</ConfirmActionButton>
 						</div>
 					) : null}
 				</div>

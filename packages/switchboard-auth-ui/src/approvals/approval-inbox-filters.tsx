@@ -1,19 +1,16 @@
-import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuRadioGroup,
-	DropdownMenuRadioItem,
-	DropdownMenuTrigger,
-} from '@agent-collaboration/switchboard-ui/ui/dropdown-menu';
+	FilterChip,
+	FilterPicker,
+	type FilterPickerOption,
+} from '@agent-collaboration/switchboard-ui/ui/filter-picker';
 import {
 	Tabs,
 	TabsContent,
 	TabsList,
 	TabsTrigger,
 } from '@agent-collaboration/switchboard-ui/ui/tabs';
-import { ChevronDownIcon, LayersIcon } from 'lucide-react';
-import type { ReactElement, ReactNode } from 'react';
+import { LayersIcon } from 'lucide-react';
+import { useRef, type ReactElement, type ReactNode } from 'react';
 
 export type M2ApprovalsStatusFilter = 'all' | 'waiting' | 'terminal';
 
@@ -21,13 +18,14 @@ interface ApprovalInboxFiltersProps {
 	readonly status: M2ApprovalsStatusFilter;
 	readonly counts: Readonly<Record<M2ApprovalsStatusFilter, number>>;
 	readonly workspace: string;
-	readonly workspaces: readonly { readonly value: string; readonly label: string }[];
+	readonly workspaces: readonly FilterPickerOption[];
 	readonly onStatusChange: (status: M2ApprovalsStatusFilter) => void;
 	readonly onWorkspaceChange: (workspace: string) => void;
 	readonly children: ReactNode;
 }
 
 export function ApprovalInboxFilters(props: ApprovalInboxFiltersProps): ReactElement {
+	const pickerTriggerRef = useRef<HTMLButtonElement>(null);
 	const selectedWorkspace = props.workspaces.find(
 		(workspace) => workspace.value === props.workspace,
 	);
@@ -39,7 +37,7 @@ export function ApprovalInboxFilters(props: ApprovalInboxFiltersProps): ReactEle
 					props.onStatusChange(value);
 			}}
 		>
-			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+			<div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-border pb-3">
 				<TabsList aria-label="Filter by status" className="w-auto grid-flow-col grid-cols-none">
 					<TabsTrigger size="sm" value="waiting">
 						Waiting ({props.counts.waiting})
@@ -51,41 +49,39 @@ export function ApprovalInboxFilters(props: ApprovalInboxFiltersProps): ReactEle
 						All ({props.counts.all})
 					</TabsTrigger>
 				</TabsList>
+				{props.workspace === 'all' ? null : (
+					<div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 max-sm:order-last max-sm:w-full">
+						<FilterChip
+							label="Workspace"
+							value={selectedWorkspace?.label ?? props.workspace}
+							onClear={(): void => {
+								props.onWorkspaceChange('all');
+								pickerTriggerRef.current?.focus();
+							}}
+						/>
+					</div>
+				)}
 				{props.workspaces.length > 0 ? (
 					<div className="ml-auto min-w-0 max-w-full">
-						<DropdownMenu>
-							<DropdownMenuTrigger
-								aria-label={
-									selectedWorkspace === undefined
-										? 'Filter by workspace'
-										: `Filter by workspace: ${selectedWorkspace.label}`
-								}
-								render={<Button variant="outline" size="xs" className="max-w-full" />}
-							>
-								<LayersIcon aria-hidden="true" />
-								<span className="max-w-32 truncate">{selectedWorkspace?.label ?? 'Workspace'}</span>
-								<ChevronDownIcon aria-hidden="true" />
-							</DropdownMenuTrigger>
-							<DropdownMenuContent side="bottom" align="end">
-								<DropdownMenuRadioGroup
-									value={props.workspace}
-									onValueChange={props.onWorkspaceChange}
-								>
-									<DropdownMenuRadioItem value="all">All workspaces</DropdownMenuRadioItem>
-									{props.workspaces.map((workspace) => (
-										<DropdownMenuRadioItem key={workspace.value} value={workspace.value}>
-											<span className="max-w-60 truncate" title={workspace.label}>
-												{workspace.label}
-											</span>
-										</DropdownMenuRadioItem>
-									))}
-								</DropdownMenuRadioGroup>
-							</DropdownMenuContent>
-						</DropdownMenu>
+						<FilterPicker
+							ref={pickerTriggerRef}
+							label="Workspace"
+							ariaLabel="Filter by workspace"
+							icon={<LayersIcon aria-hidden="true" />}
+							value={props.workspace}
+							options={[
+								{ value: 'all', label: 'All workspaces', count: props.counts.all },
+								...props.workspaces,
+							]}
+							searchPlaceholder="Filter workspaces…"
+							onValueChange={props.onWorkspaceChange}
+						/>
 					</div>
 				) : null}
 			</div>
-			<TabsContent value={props.status}>{props.children}</TabsContent>
+			<TabsContent key={props.status === 'terminal' ? 'decided' : 'open'} value={props.status}>
+				{props.children}
+			</TabsContent>
 		</Tabs>
 	);
 }

@@ -15,6 +15,17 @@
 @source "../**/*.ts";
 @source "../**/*.tsx";
 
+@utility tabs-sliding-indicator {
+	width: var(--active-tab-width);
+	height: var(--active-tab-height);
+	transform: translate3d(var(--active-tab-left), var(--active-tab-top), 0);
+	transition-property: transform, width;
+}
+
+@utility filter-picker-popup {
+	max-width: min(var(--available-width), 20rem);
+}
+
 @utility approval-details-grid {
 	display: grid;
 	grid-template-rows: 1fr;
@@ -332,6 +343,38 @@
 	}
 }
 
+[data-confirm-state='confirmed'] {
+	opacity: 1;
+	animation: sb-action-confirm-pop 360ms ease-out both;
+}
+
+[data-confirm-state='sibling'] {
+	opacity: 0;
+	pointer-events: none;
+	animation: sb-action-sibling-fade 180ms ease-out both;
+}
+
+@keyframes sb-action-confirm-pop {
+	0%,
+	100% {
+		transform: scale(1);
+	}
+	45% {
+		transform: scale(1.05);
+	}
+}
+
+@keyframes sb-action-sibling-fade {
+	from {
+		opacity: 1;
+		transform: scale(1);
+	}
+	to {
+		opacity: 0;
+		transform: scale(0.96);
+	}
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.sb-bar-beam::before {
 		animation: none;
@@ -344,7 +387,9 @@
 		transition: none;
 	}
 
-	.sb-fade-in {
+	.sb-fade-in,
+	[data-confirm-state='confirmed'],
+	[data-confirm-state='sibling'] {
 		animation: none;
 	}
 }

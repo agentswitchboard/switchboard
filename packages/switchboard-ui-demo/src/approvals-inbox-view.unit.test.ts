@@ -7,15 +7,62 @@ import { ApprovalsInboxView, type ApprovalsInboxViewProps } from './approvals-in
 import { createInitialPrototypeState } from './prototype-state';
 
 function findButton(element: ParentNode, label: string): HTMLButtonElement {
-	const button = [...element.querySelectorAll('button')].find((candidate) =>
-		candidate.textContent?.includes(label),
+	const button = [...element.querySelectorAll('button')].find(
+		(candidate) =>
+			candidate.getAttribute('aria-label') === label || candidate.textContent?.includes(label),
 	);
 	if (button === undefined) throw new Error(`Expected button with label ${label}`);
 	return button;
 }
 
+function inboxProps(state: ApprovalsInboxViewProps['state']): ApprovalsInboxViewProps {
+	return {
+		state,
+		filterQuery: '',
+		onConnectMac: vi.fn(),
+		onOpenFactorSetup: vi.fn(),
+		onSelectApprovalOption: vi.fn(),
+		onSubmitQuestion: vi.fn(),
+		onDeclineQuestion: vi.fn(),
+		onAbortQuestion: vi.fn(),
+		onDecideSessionAction: vi.fn(),
+		onDecideSessionJoin: vi.fn(),
+		onToggleDeviceWorkspace: vi.fn(),
+		onDecideDevice: vi.fn(),
+	};
+}
+
+it('counts session actions in the picker and filters by a full-access card workspace', () => {
+	const container = document.createElement('div');
+	document.body.append(container);
+	const root = createRoot(container);
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	try {
+		act(() =>
+			root.render(createElement(ApprovalsInboxView, inboxProps(createInitialPrototypeState()))),
+		);
+		act(() => findButton(container, 'Filter by workspace').click());
+		const picker = document.querySelector('[role="dialog"][data-open]');
+		if (picker === null) throw new Error('Expected the workspace picker');
+		// This workspace has one waiting full-access request and one expired tool request.
+		expect(findButton(picker, 'production-ops (2)')).toBeTruthy();
+		act(() => findButton(container, 'Filter by workspace').click());
+		const fullAccessCard = container.querySelector('[data-sb-approval-kind="sessionFullAccess"]');
+		if (fullAccessCard === null) throw new Error('Expected the full-access card');
+		act(() => findButton(fullAccessCard, 'Filter by workspace: production-ops').click());
+		expect(container.querySelector('[data-slot="filter-chip"]')?.textContent).toBe(
+			'Workspace:production-ops',
+		);
+		expect([...container.querySelectorAll('[data-sb-approval-card]')]).toEqual([fullAccessCard]);
+	} finally {
+		act(() => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});
+
 it.each([false, true])(
-	'moves the session approval after exactly 30s of collapsed time (pausing: %s)',
+	'confirms a session approval and keeps its 30s Waiting grace period (pausing: %s)',
 	(pause) => {
 		const container = document.createElement('div');
 		document.body.append(container);
@@ -25,15 +72,7 @@ it.each([false, true])(
 		try {
 			const state = createInitialPrototypeState();
 			const props: ApprovalsInboxViewProps = {
-				state,
-				filterQuery: '',
-				onConnectMac: vi.fn(),
-				onOpenFactorSetup: vi.fn(),
-				onSelectApprovalOption: vi.fn(),
-				onSubmitQuestion: vi.fn(),
-				onDeclineQuestion: vi.fn(),
-				onAbortQuestion: vi.fn(),
-				onDecideSessionAction: vi.fn(),
+				...inboxProps(state),
 				onDecideSessionJoin: vi.fn((requestId, status): void => {
 					expect(requestId).toBe(state.sessionJoinApproval.requestId);
 					root.render(
@@ -47,8 +86,6 @@ it.each([false, true])(
 						}),
 					);
 				}),
-				onToggleDeviceWorkspace: vi.fn(),
-				onDecideDevice: vi.fn(),
 			};
 			act(() => {
 				root.render(createElement(ApprovalsInboxView, props));
@@ -65,17 +102,23 @@ it.each([false, true])(
 			});
 			expect(container.querySelector(cardSelector)).toBe(card);
 			expect(card.querySelector('dl')).toBe(metadata);
-			expect(card.textContent).not.toMatch(/Expires in|Approve join|Decline/u);
+			expect(card.querySelector('[data-confirm-state="confirmed"]')?.textContent).toBe('Approved');
+			expect(card.textContent).toContain('Expires in 12m');
+			expect(card.querySelector('button[aria-expanded]')).toBeNull();
+			const panel = card.querySelector('.approval-details-grid');
+			expect(panel?.getAttribute('aria-hidden')).toBe('false');
+			act(() => {
+				vi.advanceTimersByTime(400);
+			});
 			const details = findButton(card, 'Details');
 			expect(details.textContent).toContain('Approved');
-			expect(details.getAttribute('aria-expanded')).toBe('false');
 			expect(card.querySelector('time')?.dateTime).toBe('2026-12-07T12:12:00.000Z');
-			const detailsId = details.getAttribute('aria-controls') ?? '';
-			const panel = document.getElementById(detailsId);
+			expect(details.getAttribute('aria-expanded')).toBe('false');
 			expect(panel?.getAttribute('aria-hidden')).toBe('true');
 			act(() => {
-				vi.advanceTimersByTime(29_999);
+				vi.advanceTimersByTime(29_599);
 			});
+			expect(card.textContent).not.toMatch(/Expires in|Approve join|Decline/u);
 			expect(container.querySelector(cardSelector)).toBe(card);
 			if (pause) {
 				act(() => {

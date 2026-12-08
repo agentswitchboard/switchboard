@@ -1,6 +1,6 @@
 import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
-import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import {
 	ArrowLeftIcon,
 	CheckCircle2Icon,
@@ -17,11 +17,13 @@ import {
 import type { ReactElement, ReactNode } from 'react';
 
 import { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
+import { FilterableWorkspaceBadge } from './approval-request-badges';
 import {
 	isTerminalSessionJoinStatus,
 	type SessionJoinApprovalRecord,
 	type SessionJoinApprovalStatus,
 } from './session-join-approval-schema';
+import { useApprovalConfirmation } from './use-approval-confirmation';
 
 function assertNever(value: never): never {
 	throw new Error(`Unhandled session join status: ${JSON.stringify(value)}`);
@@ -101,6 +103,7 @@ export interface SessionJoinApprovalCardProps extends ApprovalDetailsInteraction
 	readonly decidedAt?: string;
 	/** True while a decision for this card is in flight; both actions are disabled. */
 	readonly busy?: boolean;
+	readonly onSelectWorkspace?: (workspaceId: string) => void;
 	readonly onApprove: (requestId: string) => void;
 	readonly onDecline: (requestId: string) => void;
 }
@@ -112,7 +115,13 @@ export interface SessionJoinApprovalCardProps extends ApprovalDetailsInteraction
 export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): ReactElement {
 	const { request } = props;
 	const isTerminal = isTerminalSessionJoinStatus(request.status);
-	const actionsDisabled = props.busy === true;
+	const actionsDisabled = isTerminal || props.busy === true;
+	const confirmation = useApprovalConfirmation({
+		requestId: request.requestId,
+		isDecided: isTerminal,
+		decidedAction: request.status,
+		collapseDelayMs: props.collapseDelayMs,
+	});
 	const statusLabel = formatSessionJoinStatusLabel(request.status);
 	const StatusIcon =
 		request.status === 'approved'
@@ -153,6 +162,7 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 				requestId={request.requestId}
 				detailsExpanded={props.detailsExpanded}
 				onDetailsExpandedChange={props.onDetailsExpandedChange}
+				collapsePhase={confirmation.collapsePhase}
 				decided={
 					isTerminal
 						? {
@@ -167,14 +177,22 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<div className="flex min-w-0 flex-wrap items-center gap-1.5">
 							{statusBadge}
-							{workspaceBadge}
+							<FilterableWorkspaceBadge
+								label={request.workspaceName}
+								title={request.workspaceId}
+								onSelect={
+									props.onSelectWorkspace === undefined
+										? undefined
+										: (): void => props.onSelectWorkspace?.(request.workspaceId)
+								}
+							/>
 						</div>
 						<span className="font-mono text-xs text-faint-foreground">{request.expiresLabel}</span>
 					</div>
 				}
 			>
 				<div className="flex flex-col gap-3.5 pt-3.5">
-					{isTerminal ? null : (
+					{isTerminal && confirmation.confirmedAction === undefined ? null : (
 						<div className="text-base font-semibold tracking-tight text-foreground">
 							Allow direct CLI session to join workspace?
 						</div>
@@ -208,38 +226,45 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 						/>
 					</dl>
 
-					{isTerminal ? (
+					{isTerminal && confirmation.confirmedAction === undefined ? (
 						<p className="text-xs wrap-anywhere text-muted-foreground">
 							Decision receipt · {statusLabel} ·{' '}
 							<span className="font-mono">{request.requestId}</span>
 						</p>
 					) : (
 						<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
-							<Button
+							<ConfirmActionButton
 								type="button"
 								size="sm"
 								variant="secondary"
+								tone="destructive"
+								state={confirmation.stateFor('declined')}
+								confirmedLabel="Declined"
 								disabled={actionsDisabled}
 								onClick={(): void => {
 									if (actionsDisabled) return;
+									confirmation.selectAction('declined');
 									props.onDecline(request.requestId);
 								}}
 							>
 								<XIcon className="size-3.5" aria-hidden="true" />
 								<span>Decline</span>
-							</Button>
-							<Button
+							</ConfirmActionButton>
+							<ConfirmActionButton
 								type="button"
 								size="sm"
+								state={confirmation.stateFor('approved')}
+								confirmedLabel="Approved"
 								disabled={actionsDisabled}
 								onClick={(): void => {
 									if (actionsDisabled) return;
+									confirmation.selectAction('approved');
 									props.onApprove(request.requestId);
 								}}
 							>
 								<CheckIcon className="size-3.5" aria-hidden="true" />
 								<span>Approve join</span>
-							</Button>
+							</ConfirmActionButton>
 						</div>
 					)}
 				</div>

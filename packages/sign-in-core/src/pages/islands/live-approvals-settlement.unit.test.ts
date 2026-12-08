@@ -59,6 +59,9 @@ it.each<{
 	'after $outcome.kind, a failed follow-up read leaves the card settled and says so',
 	async ({ outcome, status, label }) => {
 		// Arrange: every read after the decision fails, so only the decision's answer is known.
+		vi.stubGlobal('matchMedia', (query: string) => ({
+			matches: query === '(prefers-reduced-motion: reduce)',
+		}));
 		let decided = false;
 		const central = standInCentral({
 			views: [waitingAllowDecline],
