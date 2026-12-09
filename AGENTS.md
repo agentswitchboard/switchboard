@@ -58,8 +58,9 @@ The [verify-auth recipe](.agents/skills/verify-auth/SKILL.md) describes local si
 
 - Read [REVIEW.md](REVIEW.md) before opening a PR, preparing proof, or reviewing a diff. It defines the merge bar, blocking invariants, and changed-path routing to the checklists in [review-switchboard](.agents/skills/review-switchboard/SKILL.md). For PR review, follow REVIEW.md "Where the rules are read from".
 - Read [AUTOMATIONS.md](AUTOMATIONS.md) when checking CI, investigating a PR or nightly failure, editing `.github/workflows/`, or deciding which evidence PR CI supplies and which behavior still needs local dual-host proof.
+- Read [RELEASE.md](RELEASE.md) before any staging cutover, production Cloudflare deploy, cross-repo wire-parity audit, GitHub release tag, or Homebrew publication.
 - Keep these indexes brief. Follow [verify-auth](.agents/skills/verify-auth/SKILL.md) and [review-switchboard](.agents/skills/review-switchboard/SKILL.md) for verification and review procedures. Start failure diagnosis with the failing job logs.
 
 ## Contributions
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md). Keep the CLA assent section in the pull request template intact. This source tree contains no automatic publishing workflow; release procedures require a separately reviewed design.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md). Keep the CLA assent section in the pull request template intact. This source tree contains no automatic publishing workflow; staging cutovers and production deploys follow [RELEASE.md](RELEASE.md) under explicit owner authorization.
