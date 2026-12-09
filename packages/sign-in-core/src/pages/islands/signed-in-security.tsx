@@ -11,11 +11,14 @@ import {
 	type PasskeyManagementPorts,
 } from '#sign-in-core/pages/islands/live-security-view';
 import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
+import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 
 export function SignedInSecurity(props: {
 	readonly navigation: SignedInNavigationState;
 	readonly passkeyPorts: PasskeyManagementPorts;
 	readonly linkedAccountsPorts: LinkedAccountsPorts;
+	/** Central's person link: the shell's composer posts and nudges over it. */
+	readonly personLink?: PersonLinkCallPorts;
 }): React.ReactElement {
 	const { navigation, passkeyPorts } = props;
 	const [loadedPasskeys, setLoadedPasskeys] = React.useState<readonly KnownPasskeySummary[]>([]);
@@ -59,6 +62,7 @@ export function SignedInSecurity(props: {
 			navigation={navigation}
 			knownPasskeys={loadedPasskeys}
 			onCommitRemovePasskey={handleCommitRemovePasskey}
+			{...(props.personLink === undefined ? {} : { personLink: props.personLink })}
 		>
 			<LiveSecurityView
 				passkeyPorts={passkeyPorts}

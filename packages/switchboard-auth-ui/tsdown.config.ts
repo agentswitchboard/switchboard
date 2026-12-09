@@ -5,6 +5,8 @@ export default defineConfig({
 		index: 'src/index.ts',
 		admin: 'src/admin/index.ts',
 		approvals: 'src/approvals/index.ts',
+		// Its own entry: the Boards view renders Markdown, so pages load it only when it is shown.
+		boards: 'src/admin/boards-inbox-panel.tsx',
 		catalog: 'src/catalog/switchboard-catalog.ts',
 		ceremony: 'src/ceremony/index.ts',
 		composer: 'src/composer/index.ts',

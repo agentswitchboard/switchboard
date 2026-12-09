@@ -1,0 +1,149 @@
+import {
+	allBoardsFilter,
+	BoardsInboxPanel,
+	type BoardInboxItemView,
+	type BoardLoadable,
+	type BoardNudgeTarget,
+	type BoardPostView,
+	type BoardReplyTarget,
+	type BoardsInboxFilter,
+	type BoardThreadView,
+} from '@agent-collaboration/switchboard-auth-ui/boards';
+import * as React from 'react';
+
+import {
+	loadPersonInbox,
+	loadThreadPosts,
+	loadWorkspaceThreads,
+	type BoardWorkspace,
+} from '#sign-in-core/pages/islands/boards-inbox-calls';
+import { useComposeNudge } from '#sign-in-core/pages/islands/live-compose-nudge';
+import {
+	createOrganizationAdminLink,
+	type OrganizationAdminLink,
+	type PersonLinkCallPorts,
+} from '#sign-in-core/pages/islands/organization-admin-calls';
+import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
+
+const LOADING = { kind: 'loading' } as const;
+
+/**
+ * The Workspaces Boards & Inbox tab: reads the person's inbox and every listed workspace's threads
+ * over its own person link, and opens the shell's composer for Reply on Board and Nudge. It never
+ * writes: a post or nudge leaves only when the person presses Send in the composer.
+ */
+export function WorkspaceBoardsTab(props: {
+	readonly organizationId: OrganizationId;
+	/** The workspaces the Manage listing showed; null until that listing loaded. */
+	readonly workspaces: readonly BoardWorkspace[] | null;
+	readonly ports: PersonLinkCallPorts;
+}): React.ReactElement {
+	const { organizationId, workspaces, ports } = props;
+	const [link] = React.useState<OrganizationAdminLink>(() =>
+		createOrganizationAdminLink({ organizationId, ports }),
+	);
+	const [threads, setThreads] = React.useState<BoardLoadable<readonly BoardThreadView[]>>(LOADING);
+	const [inbox, setInbox] = React.useState<BoardLoadable<readonly BoardInboxItemView[]>>(LOADING);
+	const [filter, setFilter] = React.useState<BoardsInboxFilter>(allBoardsFilter);
+	const [selectedThreadId, setSelectedThreadId] = React.useState<string | null>(null);
+	const selectedThreadRef = React.useRef<string | null>(null);
+	const [threadPosts, setThreadPosts] = React.useState<BoardLoadable<
+		readonly BoardPostView[]
+	> | null>(null);
+	const compose = useComposeNudge();
+
+	React.useEffect(() => (): void => link.close(), [link]);
+
+	React.useEffect(() => {
+		if (workspaces === null) return;
+		// A re-listing keeps the last answer shown until its own answer replaces it.
+		let current = true;
+		void (async (): Promise<void> => {
+			const listed = await loadWorkspaceThreads({ link, workspaces, nextId: ports.nextId });
+			if (!current) return;
+			setThreads(listed.threads);
+			const items = await loadPersonInbox({
+				link,
+				workspaces,
+				threads: listed.threads.kind === 'loaded' ? listed.threads.value : [],
+				seatedActors: listed.seatedActors,
+				nextId: ports.nextId,
+			});
+			if (current) setInbox(items);
+		})();
+		return (): void => {
+			current = false;
+		};
+	}, [link, workspaces, ports.nextId]);
+
+	const loadedThreads = threads.kind === 'loaded' ? threads.value : [];
+
+	function selectThread(threadId: string | null): void {
+		selectedThreadRef.current = threadId;
+		setSelectedThreadId(threadId);
+		const thread = loadedThreads.find((candidate) => candidate.threadId === threadId);
+		if (thread === undefined) {
+			setThreadPosts(null);
+			return;
+		}
+		setThreadPosts(LOADING);
+		void loadThreadPosts({
+			link,
+			workspaceId: thread.workspaceId,
+			threadId: thread.threadId,
+			nextId: ports.nextId,
+		}).then((posts): void => {
+			// Only the thread still selected shows its posts.
+			if (selectedThreadRef.current === thread.threadId) setThreadPosts(posts);
+		});
+	}
+
+	function replyOnBoard(target: BoardReplyTarget): void {
+		compose?.openComposer({
+			target: {
+				kind: 'boardThread',
+				workspaceId: target.workspaceId,
+				workspaceLabel: target.workspaceName,
+				threadId: target.threadId,
+				threadLabel: target.threadTitle,
+			},
+			availableThreads: loadedThreads
+				.filter((thread) => thread.workspaceId === target.workspaceId && thread.state === 'active')
+				.map((thread) => ({ threadId: thread.threadId, threadLabel: thread.title })),
+		});
+	}
+
+	function nudge(target: BoardNudgeTarget): void {
+		compose?.openComposer({
+			target: {
+				kind: 'directNudge',
+				workspaceId: target.workspaceId,
+				workspaceLabel: target.workspaceName,
+				machineId: target.machineId,
+				machineLabel: `Mac …${target.machineId.slice(-8)}`,
+				sessionId: target.sessionId,
+				recipientLabel: target.recipientLabel,
+				sourceThreadId: target.sourceThreadId,
+				sourceThreadLabel: target.sourceThreadTitle,
+			},
+			...(target.liveness === null ? {} : { recipientLiveness: target.liveness }),
+		});
+	}
+
+	return (
+		<BoardsInboxPanel
+			workspaces={(workspaces ?? []).map((workspace) => ({
+				id: workspace.workspaceId,
+				name: workspace.name,
+			}))}
+			inbox={inbox}
+			threads={threads}
+			filter={filter}
+			onFilterChange={setFilter}
+			selectedThreadId={selectedThreadId}
+			onSelectThread={selectThread}
+			threadPosts={threadPosts}
+			{...(compose === null ? {} : { onReplyOnBoard: replyOnBoard, onNudge: nudge })}
+		/>
+	);
+}

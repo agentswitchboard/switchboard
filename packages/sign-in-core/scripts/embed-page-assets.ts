@@ -33,9 +33,12 @@ interface EmbeddedScript {
 	readonly source: string;
 }
 
-/** Find actual ESM dependencies without treating strings, comments, or regexps as imports. */
-function moduleSpecifiers(file: ts.SourceFile): readonly ts.StringLiteral[] {
-	const specifiers: ts.StringLiteral[] = [];
+/**
+ * Find actual ESM dependencies without treating strings, comments, or regexps as imports. The
+ * bundler writes a lazy chunk's `import()` with a template literal, so both spellings count.
+ */
+function moduleSpecifiers(file: ts.SourceFile): readonly ts.StringLiteralLike[] {
+	const specifiers: ts.StringLiteralLike[] = [];
 	function visit(node: ts.Node): void {
 		const specifier =
 			ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
@@ -43,7 +46,7 @@ function moduleSpecifiers(file: ts.SourceFile): readonly ts.StringLiteral[] {
 				: ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
 					? node.arguments[0]
 					: undefined;
-		if (specifier !== undefined && ts.isStringLiteral(specifier)) specifiers.push(specifier);
+		if (specifier !== undefined && ts.isStringLiteralLike(specifier)) specifiers.push(specifier);
 		ts.forEachChild(node, visit);
 	}
 	visit(file);

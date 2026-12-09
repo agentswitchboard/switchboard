@@ -5,6 +5,7 @@ import {
 	personSessionApprovalOpSchema,
 	personSessionApprovalReplySchema,
 } from '#sign-in-core/person-link/session-approvals-wire';
+import { workspaceBoardsCalls } from '#sign-in-core/person-link/workspace-boards-wire';
 import {
 	callerWorkspaceMembershipSchema,
 	workspaceGovernanceCalls,
@@ -46,6 +47,40 @@ export {
 	type WorkspaceMembershipReply,
 	type WorkspaceMembershipRequest,
 } from '#sign-in-core/person-link/workspace-membership-wire';
+export {
+	agentSessionIdSchema,
+	boardPostOrderSchema,
+	personBoardIdentitySchema,
+	personBoardPostSchema,
+	personBoardRefusalReasonSchema,
+	personBoardThreadStateSchema,
+	personBoardThreadSummarySchema,
+	personDirectNudgeRefusalReasonSchema,
+	personDirectNudgeReplySchema,
+	personInboxItemSchema,
+	personPostToThreadReplySchema,
+	personSeatedActorSchema,
+	personSessionLivenessSchema,
+	postTextSchema,
+	sessionRefSchema,
+	workspaceBoardsCalls,
+	type BoardPostOrder,
+	type PersonBoardIdentity,
+	type PersonBoardPost,
+	type PersonBoardPostPage,
+	type PersonBoardRefusalReason,
+	type PersonBoardThreadPage,
+	type PersonBoardThreadState,
+	type PersonBoardThreadSummary,
+	type PersonDirectNudgeRefusalReason,
+	type PersonDirectNudgeReply,
+	type PersonInboxItem,
+	type PersonInboxPage,
+	type PersonPostToThreadReply,
+	type PersonSeatedActor,
+	type PersonSessionLiveness,
+	type SessionRef,
+} from '#sign-in-core/person-link/workspace-boards-wire';
 
 /**
  * The person calls sign-in's pages and command-line client make to central over the C8 person
@@ -189,6 +224,7 @@ export const personLinkCalls = {
 	},
 	...personApprovalCalls,
 	...workspaceGovernanceCalls,
+	...workspaceBoardsCalls,
 } as const satisfies Record<string, { readonly body: z.ZodType; readonly answer: z.ZodType }>;
 export type PersonLinkCallName = keyof typeof personLinkCalls;
 export type PersonLinkCallBody<Name extends PersonLinkCallName> = z.infer<
@@ -322,6 +358,11 @@ const answerSchemas: {
 	workspaceMembership: personLinkCalls.workspaceMembership.answer,
 	workspaceJoinRequest: personLinkCalls.workspaceJoinRequest.answer,
 	personSessionApproval: personLinkCalls.personSessionApproval.answer,
+	listWorkspaceThreads: personLinkCalls.listWorkspaceThreads.answer,
+	listThreadPosts: personLinkCalls.listThreadPosts.answer,
+	postToThread: personLinkCalls.postToThread.answer,
+	fetchPersonInbox: personLinkCalls.fetchPersonInbox.answer,
+	sendPersonDirectNudge: personLinkCalls.sendPersonDirectNudge.answer,
 };
 
 function answerSchema<Name extends PersonLinkCallName>(

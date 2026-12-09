@@ -21,6 +21,8 @@ export default defineConfig({
 		index: 'src/index.ts',
 		ceremony: 'src/ceremony/index.ts',
 		markdown: 'src/markdown/index.ts',
+		// The draft store alone (zod only): a page can find a saved draft without loading Markdown.
+		'compose-draft': 'src/markdown/compose-draft-store.ts',
 		shell: 'src/shell/switchboard-shell.tsx',
 		topology: 'src/topology/switchboard-graph-canvas.tsx',
 		...uiEntries,

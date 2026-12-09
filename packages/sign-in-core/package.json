@@ -33,7 +33,10 @@
 		"#sign-in-core/pages/islands/person-approvals-calls": "./src/pages/islands/person-approvals-calls.ts",
 		"#sign-in-core/pages/islands/browser-person-link": "./src/pages/islands/browser-person-link.ts",
 		"#sign-in-core/pages/islands/passkey-step-up": "./src/pages/islands/passkey-step-up.ts",
-		"#sign-in-core/pages/islands/device-approval-workspaces": "./src/pages/islands/device-approval-workspaces.ts"
+		"#sign-in-core/pages/islands/device-approval-workspaces": "./src/pages/islands/device-approval-workspaces.ts",
+		"#sign-in-core/pages/islands/person-link-compose-sender": "./src/pages/islands/person-link-compose-sender.ts",
+		"#sign-in-core/pages/islands/boards-inbox-calls": "./src/pages/islands/boards-inbox-calls.ts",
+		"#sign-in-core/pages/islands/board-central-test-harness": "./src/pages/islands/board-central-test-harness.ts"
 	},
 	"exports": {
 		".": {

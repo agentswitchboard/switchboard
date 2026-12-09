@@ -1,0 +1,101 @@
+import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import {
+	Tabs,
+	TabsContent,
+	TabsList,
+	TabsTrigger,
+} from '@agent-collaboration/switchboard-ui/ui/tabs';
+import * as React from 'react';
+
+import type { BoardWorkspace } from '#sign-in-core/pages/islands/boards-inbox-calls';
+import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
+import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
+
+/** The two Workspaces views: the Boards and the person's inbox, or workspace management. */
+export type WorkspacesSubTab = 'boards' | 'manage';
+
+const subTabQueryKey = 'tab';
+
+/** `?tab=boards` opens Boards & Inbox; anything else keeps Manage, the page's first view. */
+export function readWorkspacesSubTab(search: string): WorkspacesSubTab {
+	return new URLSearchParams(search).get(subTabQueryKey) === 'boards' ? 'boards' : 'manage';
+}
+
+/** The same URL naming `tab`, so a reload or a shared link reopens the chosen view. */
+export function urlWithWorkspacesSubTab(
+	loc: { readonly pathname: string; readonly search: string; readonly hash: string },
+	tab: WorkspacesSubTab,
+): string {
+	const params = new URLSearchParams(loc.search);
+	if (tab === 'boards') params.set(subTabQueryKey, 'boards');
+	else params.delete(subTabQueryKey);
+	const search = params.toString();
+	return `${loc.pathname}${search.length > 0 ? `?${search}` : ''}${loc.hash}`;
+}
+
+function isWorkspacesSubTab(value: unknown): value is WorkspacesSubTab {
+	return value === 'boards' || value === 'manage';
+}
+
+/** The Boards view (and the Markdown it renders) loads the first time it is shown. */
+const LazyWorkspaceBoardsTab = React.lazy(async () => {
+	const boards = await import('#sign-in-core/pages/islands/workspace-boards-tab');
+	return { default: boards.WorkspaceBoardsTab };
+});
+
+function BoardsLoading(): React.ReactElement {
+	return (
+		<div aria-busy="true" aria-label="Loading Boards" className="flex flex-col gap-2">
+			<Skeleton size="md" />
+			<Skeleton size="sm" />
+		</div>
+	);
+}
+
+/**
+ * Workspaces' segmented `Boards & Inbox | Manage`. Manage (the existing panel) stays mounted under
+ * either tab, so its listing, sheets and `#status` keep their state; Boards mounts the first time
+ * it is chosen and then stays, so a filter or selection survives switching back and forth.
+ */
+export function OrganizationWorkspacesTabs(props: {
+	readonly initialTab: WorkspacesSubTab;
+	readonly manage: React.ReactNode;
+	readonly organizationId: OrganizationId;
+	/** The workspaces Manage listed; null until its listing loaded. */
+	readonly workspaces: readonly BoardWorkspace[] | null;
+	readonly ports: PersonLinkCallPorts;
+	readonly onTabChange?: (tab: WorkspacesSubTab) => void;
+}): React.ReactElement {
+	const [tab, setTab] = React.useState<WorkspacesSubTab>(props.initialTab);
+	const [boardsOpened, setBoardsOpened] = React.useState(props.initialTab === 'boards');
+	return (
+		<Tabs
+			value={tab}
+			onValueChange={(value): void => {
+				if (!isWorkspacesSubTab(value)) return;
+				setTab(value);
+				if (value === 'boards') setBoardsOpened(true);
+				props.onTabChange?.(value);
+			}}
+		>
+			<TabsList aria-label="Workspaces view" className="max-w-sm">
+				<TabsTrigger value="boards">Boards & Inbox</TabsTrigger>
+				<TabsTrigger value="manage">Manage</TabsTrigger>
+			</TabsList>
+			<TabsContent value="boards" keepMounted>
+				{boardsOpened ? (
+					<React.Suspense fallback={<BoardsLoading />}>
+						<LazyWorkspaceBoardsTab
+							organizationId={props.organizationId}
+							workspaces={props.workspaces}
+							ports={props.ports}
+						/>
+					</React.Suspense>
+				) : null}
+			</TabsContent>
+			<TabsContent value="manage" keepMounted>
+				{props.manage}
+			</TabsContent>
+		</Tabs>
+	);
+}
