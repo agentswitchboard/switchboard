@@ -1,0 +1,578 @@
+import { SwitchboardShell } from '@agent-collaboration/switchboard-ui/shell';
+import { createElement, type ReactElement, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+
+import type { ApprovalRequestRecord, M2DecideCallRequest } from './approval-schema';
+import { M2ApprovalsInboxView, type M2ApprovalsInboxViewProps } from './m2-approvals-inbox-view';
+import { SessionActionApprovalCard } from './session-action-approval-card';
+import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
+import { SessionJoinApprovalCard, SessionJoinUnavailableCard } from './session-join-approval-card';
+import type { SessionJoinApprovalRecord } from './session-join-approval-schema';
+
+const PHONE_VIEWPORT = { width: 390, height: 844 } as const;
+const DESKTOP_VIEWPORT = { width: 1280, height: 800 } as const;
+const LAYOUT_VIEWPORTS = [
+	{ label: 'phone', viewport: PHONE_VIEWPORT },
+	{ label: 'desktop', viewport: DESKTOP_VIEWPORT },
+] as const;
+const COLLAPSE_DELAY_MS = 120;
+
+interface MountedComponent {
+	readonly container: HTMLElement;
+	readonly rerender: (next: ReactElement) => void;
+}
+
+const mountedRoots: Root[] = [];
+
+/** Mounts outside React's act() environment so real browser events drive every update. */
+function mountInBrowser(element: ReactElement): MountedComponent {
+	const container = document.createElement('div');
+	document.body.append(container);
+	const root = createRoot(container);
+	mountedRoots.push(root);
+	flushSync(() => {
+		root.render(element);
+	});
+	return {
+		container,
+		rerender: (next): void => {
+			flushSync(() => {
+				root.render(next);
+			});
+		},
+	};
+}
+
+/** The signed-in page frame the approvals route renders inside, in its responsive (live) mode. */
+function inShell(children: ReactNode): ReactElement {
+	return createElement(
+		SwitchboardShell,
+		{
+			organizationName: 'Example Org',
+			activeRoute: 'approvals',
+			account: { name: 'Ada Example', email: 'ada@example.test', roleLabel: 'Owner' },
+			onSelectRoute: vi.fn(),
+			onSignOut: vi.fn(),
+		},
+		children,
+	);
+}
+
+afterEach(async () => {
+	for (const root of mountedRoots.splice(0)) root.unmount();
+	document.body.replaceChildren();
+	window.scrollTo({ top: 0 });
+	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+});
+
+function readHorizontalPageOverflow(): number {
+	return document.documentElement.scrollWidth - window.innerWidth;
+}
+
+function rectanglesOverlap(first: DOMRect, second: DOMRect): boolean {
+	return (
+		first.left < second.right &&
+		second.left < first.right &&
+		first.top < second.bottom &&
+		second.top < first.bottom
+	);
+}
+
+function requireElement(element: Element | null, description: string): HTMLElement {
+	if (!(element instanceof HTMLElement)) {
+		throw new Error(`Expected ${description} to be rendered`);
+	}
+	return element;
+}
+
+function requireCard(container: HTMLElement, requestId: string): HTMLElement {
+	return requireElement(
+		container.querySelector(`[data-sb-approval-card="${requestId}"]`),
+		`approval card ${requestId}`,
+	);
+}
+
+function visibleActionButtons(card: HTMLElement): readonly HTMLElement[] {
+	return [...card.querySelectorAll('[data-slot="confirm-action-button"]')].filter(
+		(button): button is HTMLElement =>
+			button instanceof HTMLElement && button.getBoundingClientRect().width > 0,
+	);
+}
+
+const LONG_WORKSPACE = `workspace-${'platform-infrastructure-'.repeat(6)}east`;
+const LONG_COMMAND = `pnpm --filter @agent-collaboration/sign-in-core exec node scripts/${'deeply/nested/'.repeat(10)}migrate.ts --apply`;
+const LONG_TITLE =
+	'Run the staging database migration that rewrites every organization membership index and backfills workspace audit history';
+
+type ProviderApprovalRecord = Extract<ApprovalRequestRecord, { kind: 'providerApproval' }>;
+
+/** The machine-session provenance stays fixed; tests vary only these fields. */
+type ProviderApprovalOverrides = Partial<
+	Pick<ProviderApprovalRecord, 'requestId' | 'status' | 'offer' | 'chosenOptionId'>
+> & { readonly workspace?: string; readonly workspaceId?: string };
+
+function buildProviderApproval(overrides: ProviderApprovalOverrides = {}): ProviderApprovalRecord {
+	return {
+		kind: 'providerApproval',
+		requestId: 'apr-browser-01',
+		workspaceId: 'ws-staging',
+		workspace: 'staging',
+		originKind: 'machine_session',
+		machineId: 'mac-studio-01',
+		expiresLabel: 'Expires in 45m',
+		status: 'waiting',
+		offer: {
+			title: 'Restart the staging worker',
+			subject: 'pnpm --filter worker restart',
+			options: [
+				{ id: 1, label: 'Allow once', effect: 'allow', lasts: { kind: 'thisRequest' } },
+				{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+				{
+					id: 3,
+					label: 'Abort turn',
+					effect: 'abort',
+					lasts: { kind: 'thisTurn', kept: 'nowhere' },
+				},
+			],
+		},
+		...overrides,
+	};
+}
+
+function buildSessionAdmission(
+	overrides: Partial<SessionActionApprovalCardRecord> = {},
+): SessionActionApprovalCardRecord {
+	return {
+		kind: 'sessionAction',
+		requestId: 'session-admission-01',
+		workspace: 'staging',
+		workspaceId: 'ws-staging',
+		machineLabel: 'Build Mac',
+		status: 'waiting',
+		subject: { kind: 'sessionAdmission', harness: 'codex', agentSessionId: 'chat-browser-01' },
+		expiresLabel: 'Expires in 5m',
+		decidedAt: null,
+		consumedAt: null,
+		...overrides,
+	};
+}
+
+function buildSessionFullAccess(
+	overrides: Partial<SessionActionApprovalCardRecord> = {},
+): SessionActionApprovalCardRecord {
+	return buildSessionAdmission({
+		requestId: 'session-full-access-01',
+		workspace: 'review-lab',
+		workspaceId: 'ws-review',
+		subject: {
+			kind: 'sessionFullAccess',
+			target: {
+				kind: 'createSession',
+				endpointId: 'endpoint-browser',
+				operationId: 'op-browser-full-access',
+				mode: 'fullAccess',
+			},
+			requestedBySessionId: null,
+			note: null,
+		},
+		...overrides,
+	});
+}
+
+function buildInboxProps(
+	overrides: Partial<M2ApprovalsInboxViewProps> = {},
+): M2ApprovalsInboxViewProps {
+	return {
+		organizationId: 'org-browser',
+		organizationName: 'Example Org',
+		requests: [],
+		nextOperationId: () => 'op-browser',
+		onDecide: vi.fn(),
+		collapseDelayMs: COLLAPSE_DELAY_MS,
+		...overrides,
+	};
+}
+
+describe('M2ApprovalsInboxView long content in real Chromium', () => {
+	it.each(LAYOUT_VIEWPORTS)(
+		'keeps long titles, commands and workspaces inside the $label page with the FilterBar pinned',
+		async ({ viewport }) => {
+			await page.viewport(viewport.width, viewport.height);
+			const requests: readonly ApprovalRequestRecord[] = Array.from(
+				{ length: 6 },
+				(_unused, index) =>
+					buildProviderApproval({
+						requestId: `apr-long-${String(index + 1)}`,
+						workspace: index % 2 === 0 ? LONG_WORKSPACE : 'staging',
+						workspaceId: index % 2 === 0 ? 'ws-long' : 'ws-staging',
+						offer: {
+							title: `${LONG_TITLE} (${String(index + 1)})`,
+							subject: LONG_COMMAND,
+							options: buildProviderApproval().offer.options,
+						},
+					}),
+			);
+			const { container } = mountInBrowser(
+				inShell(
+					createElement(M2ApprovalsInboxView, {
+						...buildInboxProps({ requests }),
+						sessionActions: {
+							requests: [buildSessionFullAccess({ workspace: LONG_WORKSPACE })],
+							busyRequestIds: new Set<string>(),
+							onDecide: vi.fn(),
+						},
+					}),
+				),
+			);
+
+			await expect.element(page.getByRole('tab', { name: 'Waiting (7)' })).toBeVisible();
+			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+			const cards = [...container.querySelectorAll('[data-sb-approval-card]')].filter(
+				(card): card is HTMLElement => card instanceof HTMLElement,
+			);
+			expect(cards).toHaveLength(7);
+			for (const card of cards) {
+				const cardBox = card.getBoundingClientRect();
+				expect(cardBox.right, card.dataset.sbApprovalCard).toBeLessThanOrEqual(window.innerWidth);
+				const actions = visibleActionButtons(card);
+				expect(actions.length, card.dataset.sbApprovalCard).toBeGreaterThanOrEqual(2);
+				for (const [index, action] of actions.entries()) {
+					const actionBox = action.getBoundingClientRect();
+					expect(actionBox.right).toBeLessThanOrEqual(cardBox.right);
+					expect(actionBox.left).toBeGreaterThanOrEqual(cardBox.left);
+					for (const other of actions.slice(index + 1)) {
+						expect(
+							rectanglesOverlap(actionBox, other.getBoundingClientRect()),
+							`${card.dataset.sbApprovalCard}: ${action.textContent ?? ''} overlaps ${other.textContent ?? ''}`,
+						).toBe(false);
+					}
+				}
+			}
+
+			const bar = requireElement(container.querySelector('[data-slot="filter-bar"]'), 'filter bar');
+			window.scrollTo({ top: document.documentElement.scrollHeight });
+			await expect.poll(() => window.scrollY).toBeGreaterThan(200);
+			expect(Math.round(bar.getBoundingClientRect().top)).toBe(0);
+			await expect.element(page.getByRole('tab', { name: 'Waiting (7)' })).toBeVisible();
+			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+		},
+	);
+});
+
+describe('M2ApprovalsInboxView empty, filter and keyboard states in real Chromium', () => {
+	it('renders the zero-request empty state as a visible card rather than a collapsed region', async () => {
+		const { container } = mountInBrowser(
+			inShell(createElement(M2ApprovalsInboxView, buildInboxProps())),
+		);
+
+		const heading = page.getByRole('heading', { name: 'No pending approvals' });
+		await expect.element(heading).toBeVisible();
+		await expect
+			.element(page.getByRole('tab', { name: 'Waiting (0)' }))
+			.toHaveAttribute('aria-selected', 'true');
+		expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(0);
+		const emptyCard = requireElement(heading.element().closest('[data-slot="card"]'), 'empty card');
+		expect(emptyCard.getBoundingClientRect().height).toBeGreaterThan(40);
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+	});
+
+	it('filters to a workspace with nothing waiting from the keyboard, then restores the list with Clear filters', async () => {
+		const requests: readonly ApprovalRequestRecord[] = [
+			buildProviderApproval(),
+			buildProviderApproval({
+				requestId: 'apr-browser-prod',
+				workspace: 'production-ops',
+				workspaceId: 'ws-prod',
+				status: 'expired',
+			}),
+		];
+		const { container } = mountInBrowser(
+			inShell(createElement(M2ApprovalsInboxView, buildInboxProps({ requests }))),
+		);
+		const trigger = page.getByRole('button', { name: 'Filter by workspace', exact: true });
+
+		trigger.element().focus();
+		await userEvent.keyboard('{Enter}');
+		const picker = page.getByRole('dialog', { name: 'Filter by workspace' });
+		// Three options stay below the search threshold, so focus starts on the first option.
+		expect(picker.getByRole('searchbox').elements()).toHaveLength(0);
+		await expect.element(picker.getByRole('button', { name: 'All workspaces (2)' })).toHaveFocus();
+		await userEvent.tab();
+		await expect.element(picker.getByRole('button', { name: 'staging (1)' })).toHaveFocus();
+		await userEvent.tab();
+		await expect.element(picker.getByRole('button', { name: 'production-ops (1)' })).toHaveFocus();
+		await userEvent.keyboard('{Enter}');
+
+		await expect.element(picker).not.toBeInTheDocument();
+		await expect.element(trigger).toHaveFocus();
+		await expect
+			.element(page.getByRole('heading', { name: 'No matching approvals' }))
+			.toBeVisible();
+		await expect
+			.element(page.getByRole('button', { name: 'Clear Workspace filter' }))
+			.toBeVisible();
+		expect(container.querySelectorAll('[data-sb-approval-card]')).toHaveLength(0);
+
+		page.getByRole('button', { name: 'Clear filters' }).element().focus();
+		await userEvent.keyboard('{Enter}');
+
+		await expect
+			.element(page.getByRole('tab', { name: 'All (2)' }))
+			.toHaveAttribute('aria-selected', 'true');
+		await expect.poll(() => container.querySelectorAll('[data-sb-approval-card]').length).toBe(2);
+		await expect
+			.element(page.getByRole('button', { name: 'Clear Workspace filter' }))
+			.not.toBeInTheDocument();
+	});
+
+	it('switches status tabs with arrows and Enter and returns focus to the picker when the chip clears', async () => {
+		const requests: readonly ApprovalRequestRecord[] = [
+			buildProviderApproval(),
+			buildProviderApproval({
+				requestId: 'apr-browser-decided',
+				status: 'decided',
+				chosenOptionId: 1,
+			}),
+		];
+		const { container } = mountInBrowser(
+			inShell(createElement(M2ApprovalsInboxView, buildInboxProps({ requests }))),
+		);
+		const waiting = page.getByRole('tab', { name: 'Waiting (1)' });
+		const decided = page.getByRole('tab', { name: 'Decided (1)' });
+
+		waiting.element().focus();
+		await userEvent.keyboard('{ArrowRight}');
+		await expect.element(decided).toHaveFocus();
+		await userEvent.keyboard('{Enter}');
+
+		await expect.element(decided).toHaveAttribute('aria-selected', 'true');
+		await expect
+			.poll(() => requireCard(container, 'apr-browser-decided').dataset.sbApprovalStatus)
+			.toBe('decided');
+		expect(container.querySelector('[data-sb-approval-card="apr-browser-01"]')).toBeNull();
+		const indicator = requireElement(
+			container.querySelector('[data-slot="tabs-indicator"]'),
+			'tabs indicator',
+		);
+		await expect
+			.poll(() => Math.round(indicator.getBoundingClientRect().left))
+			.toBe(Math.round(decided.element().getBoundingClientRect().left));
+
+		page.getByRole('button', { name: 'Filter by workspace', exact: true }).element().focus();
+		await userEvent.keyboard('{Enter}');
+		await userEvent.keyboard('staging');
+		await userEvent.tab();
+		await userEvent.keyboard('{Enter}');
+		const clearChip = page.getByRole('button', { name: 'Clear Workspace filter' });
+		await expect.element(clearChip).toBeVisible();
+		clearChip.element().focus();
+		await userEvent.keyboard('{Enter}');
+
+		await expect.element(clearChip).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('button', { name: 'Filter by workspace', exact: true }))
+			.toHaveFocus();
+	});
+
+	it('disables every action of busy requests and refuses real clicks and keyboard activation', async () => {
+		const onDecide = vi.fn<(request: M2DecideCallRequest) => void>();
+		const onSessionDecide = vi.fn();
+		const providerRequest = buildProviderApproval();
+		const sessionRequest = buildSessionAdmission();
+		const { container } = mountInBrowser(
+			inShell(
+				createElement(M2ApprovalsInboxView, {
+					...buildInboxProps({
+						requests: [providerRequest],
+						onDecide,
+						busyRequestIds: new Set([providerRequest.requestId]),
+					}),
+					sessionActions: {
+						requests: [sessionRequest],
+						busyRequestIds: new Set([sessionRequest.requestId]),
+						onDecide: onSessionDecide,
+					},
+				}),
+			),
+		);
+		const providerCard = requireCard(container, providerRequest.requestId);
+		const sessionCard = requireCard(container, sessionRequest.requestId);
+		expect(sessionCard.getAttribute('aria-busy')).toBe('true');
+
+		const busyActions = [providerCard, sessionCard].flatMap(visibleActionButtons);
+		expect(busyActions.length).toBeGreaterThanOrEqual(5);
+		expect(busyActions.filter((action) => !action.matches(':disabled'))).toEqual([]);
+
+		await userEvent.click(page.getByRole('button', { name: 'Allow once' }), { force: true });
+		await userEvent.click(page.getByRole('button', { name: 'Approve admission' }), { force: true });
+		const allowOnce = page.getByRole('button', { name: 'Allow once' }).element();
+		allowOnce.focus();
+		expect(document.activeElement).not.toBe(allowOnce);
+		await userEvent.keyboard('{Enter}');
+
+		expect(onDecide).not.toHaveBeenCalled();
+		expect(onSessionDecide).not.toHaveBeenCalled();
+	});
+
+	it('shows the non-disclosing unavailable status without any stuck or busy controls', async () => {
+		const { container } = mountInBrowser(
+			inShell(createElement(SessionJoinUnavailableCard, { allApprovalsHref: '/approvals' })),
+		);
+
+		const status = page
+			.getByRole('status')
+			.filter({ hasText: 'Request not found or no longer visible' });
+		await expect.element(status).toBeVisible();
+		const unavailable = requireElement(
+			container.querySelector('[data-sb-approval-unavailable]'),
+			'unavailable card',
+		);
+		expect(unavailable.querySelectorAll('button')).toHaveLength(0);
+		expect(unavailable.querySelector('[aria-busy="true"]')).toBeNull();
+		const link = page.getByRole('link', { name: 'All approvals' });
+		await expect.element(link).toHaveAttribute('href', '/approvals');
+		link.element().focus();
+		await expect.element(link).toHaveFocus();
+	});
+});
+
+describe('D119 session admission and session_full_access cards in real Chromium', () => {
+	it('renders distinct anatomy for session admission and full access requests', async () => {
+		const { container } = mountInBrowser(
+			inShell(
+				createElement(
+					'div',
+					null,
+					createElement(SessionActionApprovalCard, {
+						request: buildSessionAdmission(),
+						onDecide: vi.fn(),
+					}),
+					createElement(SessionActionApprovalCard, {
+						request: buildSessionFullAccess(),
+						onDecide: vi.fn(),
+					}),
+				),
+			),
+		);
+		const admission = page.elementLocator(requireCard(container, 'session-admission-01'));
+		const fullAccess = page.elementLocator(requireCard(container, 'session-full-access-01'));
+
+		await expect.element(admission).toHaveAttribute('data-sb-approval-kind', 'sessionAdmission');
+		await expect.element(admission.getByText('Session admission', { exact: true })).toBeVisible();
+		await expect
+			.element(admission.getByRole('heading', { name: 'Admit local chat session to workspace?' }))
+			.toBeVisible();
+		await expect
+			.element(admission.getByRole('button', { name: 'Approve admission' }))
+			.toBeEnabled();
+		expect(admission.getByRole('button', { name: 'Approve full access' }).elements()).toHaveLength(
+			0,
+		);
+
+		await expect.element(fullAccess).toHaveAttribute('data-sb-approval-kind', 'sessionFullAccess');
+		await expect.element(fullAccess.getByText('Full access', { exact: true })).toBeVisible();
+		await expect
+			.element(fullAccess.getByRole('heading', { name: 'Allow full access for new session?' }))
+			.toBeVisible();
+		await expect.element(fullAccess.getByText('op-browser-full-access')).toBeVisible();
+		await expect
+			.element(fullAccess.getByRole('button', { name: 'Approve full access' }))
+			.toBeEnabled();
+		expect(fullAccess.getByRole('button', { name: 'Approve admission' }).elements()).toHaveLength(
+			0,
+		);
+	});
+
+	it('locks a full access card after a real-click decision settles and refuses further decisions', async () => {
+		const onDecide = vi.fn();
+		const waiting = buildSessionFullAccess();
+		const render = (request: SessionActionApprovalCardRecord): ReactElement =>
+			inShell(
+				createElement(SessionActionApprovalCard, {
+					request,
+					collapseDelayMs: COLLAPSE_DELAY_MS,
+					onDecide,
+				}),
+			);
+		const { container, rerender } = mountInBrowser(render(waiting));
+		expect(requireCard(container, waiting.requestId).dataset.sbApprovalStatus).toBe('waiting');
+		// The page holds only this card; page-level locators stay valid as its content settles.
+		const card = page;
+
+		await userEvent.click(card.getByRole('button', { name: 'Approve full access' }));
+		expect(onDecide).toHaveBeenCalledExactlyOnceWith(waiting.requestId, 'approve');
+
+		rerender(render({ ...waiting, status: 'approved', decidedAt: '2026-12-09T10:00:00.000Z' }));
+		const confirmed = requireElement(
+			container.querySelector('[data-confirm-state="confirmed"]'),
+			'confirmed approve action',
+		);
+		await expect.element(confirmed).toHaveTextContent('Approved');
+		await expect.element(confirmed).toBeDisabled();
+		await userEvent.click(confirmed, { force: true });
+
+		const details = card.getByRole('button', { name: /Details/u });
+		await expect.element(details).toHaveAttribute('aria-expanded', 'false');
+		await expect.poll(() => container.querySelector('[data-confirm-state]')).toBeNull();
+		await expect.element(card.getByText('Approved', { exact: true })).toBeVisible();
+		const detailsToggle = details.element();
+		detailsToggle.focus();
+		await userEvent.keyboard('{Enter}');
+		await expect.element(detailsToggle).toHaveAttribute('aria-expanded', 'true');
+		await expect.element(detailsToggle).toHaveTextContent(/Hide/u);
+		expect(card.getByRole('button', { name: 'Approve full access' }).elements()).toHaveLength(0);
+		expect(card.getByRole('button', { name: 'Decline' }).elements()).toHaveLength(0);
+
+		expect(onDecide).toHaveBeenCalledTimes(1);
+	});
+
+	it('decides a session join card from the keyboard and shows a locked receipt once terminal', async () => {
+		const onApprove = vi.fn();
+		const onDecline = vi.fn();
+		const waiting: SessionJoinApprovalRecord = {
+			requestId: '019a3dce-2000-7000-8000-00000000b001',
+			status: 'waiting',
+			expiresLabel: 'Expires in 9m',
+			harness: 'claude-code',
+			sessionId: 'ses-019a3dce-browser-01',
+			machineLabel: 'mac-studio-01',
+			workspaceName: LONG_WORKSPACE,
+			workspaceId: '019a3dce-2000-7000-8000-0000000000w1',
+		};
+		const render = (request: SessionJoinApprovalRecord): ReactElement =>
+			inShell(
+				createElement(SessionJoinApprovalCard, {
+					request,
+					collapseDelayMs: COLLAPSE_DELAY_MS,
+					onApprove,
+					onDecline,
+				}),
+			);
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		const { container, rerender } = mountInBrowser(render(waiting));
+		expect(requireCard(container, waiting.requestId).dataset.sbApprovalStatus).toBe('waiting');
+		// The page holds only this card; page-level locators stay valid as its content settles.
+		const card = page;
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+
+		const decline = card.getByRole('button', { name: 'Decline' });
+		const approve = card.getByRole('button', { name: 'Approve join' });
+		decline.element().focus();
+		await userEvent.tab();
+		await expect.element(approve).toHaveFocus();
+		await userEvent.keyboard('{Enter}');
+		expect(onApprove).toHaveBeenCalledExactlyOnceWith(waiting.requestId);
+
+		rerender(render({ ...waiting, status: 'approved' }));
+		await expect.element(card.getByText(/Decision receipt · Approved/u)).toBeInTheDocument();
+		await expect.element(approve).not.toBeInTheDocument();
+		expect(card.getByRole('button', { name: 'Decline' }).elements()).toHaveLength(0);
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+
+		expect(onApprove).toHaveBeenCalledTimes(1);
+		expect(onDecline).not.toHaveBeenCalled();
+	});
+});

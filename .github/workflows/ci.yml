@@ -185,6 +185,9 @@ jobs:
       - name: Record browser version
         run: pnpm --filter ./packages/sign-in-test-support exec playwright --version
 
+      - name: Browser component tests
+        run: pnpm test:browser
+
       - name: Run focused Node/SQLite parity E2E
         env:
           AGENT_VM_E2E_SKIP_WORKSPACE_BUILD: '1'

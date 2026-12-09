@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
 
 import { DurationBalancedSequencer } from './scripts/vitest/duration-balanced-sequencer.ts';
@@ -157,12 +158,35 @@ export default defineConfig({
 					],
 					exclude: [
 						'**/node_modules/**',
+						'**/*.browser.unit.test.ts',
 						'**/*.integration.test.ts',
 						'**/*.e2e.test.ts',
 						'**/tests/integration/**',
 						'**/tests/e2e/**',
 					],
 					maxWorkers: '75%',
+				},
+			},
+			{
+				extends: true,
+				// Crawl every browser test afresh before each run so a late dependency discovery cannot
+				// reload the page mid-file and load a second copy of React.
+				optimizeDeps: { entries: ['packages/**/*.browser.unit.test.ts'], force: true },
+				test: {
+					name: 'browser',
+					include: ['packages/**/*.browser.unit.test.ts'],
+					// The production sign-in stylesheet (switchboard-ui theme plus every auth-ui utility).
+					setupFiles: [repoPath('packages/sign-in-core/__generated__/sign-in.css')],
+					testTimeout: 30_000,
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: playwright({ actionTimeout: 5_000 }),
+						instances: [{ browser: 'chromium' }],
+						viewport: { width: 1280, height: 800 },
+						// Failure screenshots would land beside the tests; evidence stays outside Git.
+						screenshotFailures: false,
+					},
 				},
 			},
 			{

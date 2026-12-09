@@ -226,6 +226,9 @@ describe('resolveTestFileProjectNames', () => {
 	it('maps every accepted package suffix to exactly one Vitest project', () => {
 		expect(resolveTestFileProjectNames('packages/example/example.unit.test.ts')).toEqual(['unit']);
 		expect(resolveTestFileProjectNames('packages/example/example.unit.spec.ts')).toEqual(['unit']);
+		expect(resolveTestFileProjectNames('packages/example/example.browser.unit.test.ts')).toEqual([
+			'browser',
+		]);
 		expect(resolveTestFileProjectNames('packages/example/example.integration.test.ts')).toEqual([
 			'integration',
 		]);
@@ -253,6 +256,7 @@ describe('resolveTestFileProjectNames', () => {
 	it('rejects script test suffixes that no Vitest project runs', () => {
 		expect(resolveTestFileProjectNames('scripts/example.unit.test.ts')).toEqual(['unit']);
 		expect(resolveTestFileProjectNames('scripts/example.unit.spec.ts')).toEqual([]);
+		expect(resolveTestFileProjectNames('scripts/example.browser.unit.test.ts')).toEqual([]);
 		expect(resolveTestFileProjectNames('scripts/example.integration.test.ts')).toEqual([]);
 		expect(resolveTestFileProjectNames('scripts/example.vm.e2e.test.ts')).toEqual([]);
 	});

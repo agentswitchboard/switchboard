@@ -106,7 +106,9 @@ export function isE2eTest(filePath: string): boolean {
 export function resolveTestFileProjectNames(filePath: string): readonly string[] {
 	const projectNames: string[] = [];
 	if (filePath.startsWith('packages/')) {
-		if (isUnitTest(filePath)) {
+		if (filePath.endsWith('.browser.unit.test.ts')) {
+			projectNames.push('browser');
+		} else if (isUnitTest(filePath)) {
 			projectNames.push('unit');
 		}
 		if (filePath.endsWith('.integration.test.ts')) {
@@ -142,7 +144,11 @@ export function resolveTestFileProjectNames(filePath: string): readonly string[]
 		}
 		return projectNames;
 	}
-	if (filePath.startsWith('scripts/') && filePath.endsWith('.unit.test.ts')) {
+	if (
+		filePath.startsWith('scripts/') &&
+		filePath.endsWith('.unit.test.ts') &&
+		!filePath.endsWith('.browser.unit.test.ts')
+	) {
 		return ['unit'];
 	}
 	return [];
