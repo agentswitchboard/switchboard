@@ -49,7 +49,11 @@ export interface FloatingNudgeComposerProps {
 	/** Threads a board post can go to in the draft's workspace. */
 	readonly availableThreads?: readonly ComposeThreadOption[];
 	readonly sendStatus?: ComposeSendStatus;
-	readonly createOperationId?: () => string;
+	/**
+	 * Mints the idempotency key for a new send. Must return a UUIDv7 (Switchboard IDs are v7 only,
+	 * S12), so the caller injects its platform's generator; there is deliberately no default.
+	 */
+	readonly createOperationId: () => string;
 }
 
 const IDLE_SEND_STATUS: ComposeSendStatus = { kind: 'idle' };
@@ -71,10 +75,6 @@ const SEND_FAILURE_TITLES: Readonly<Record<'refused' | 'uncertain' | 'network', 
 	uncertain: 'Delivery not confirmed',
 	network: 'Could not reach Switchboard',
 };
-
-function createRandomOperationId(): string {
-	return crypto.randomUUID();
-}
 
 function describeTarget(target: ComposeDraftTarget): {
 	readonly title: string;
@@ -160,7 +160,7 @@ export function FloatingNudgeComposer({
 	recipientLiveness,
 	availableThreads = NO_THREADS,
 	sendStatus = IDLE_SEND_STATUS,
-	createOperationId = createRandomOperationId,
+	createOperationId,
 }: FloatingNudgeComposerProps): ReactElement {
 	const { target } = draft;
 	const { title, subtitle } = describeTarget(target);

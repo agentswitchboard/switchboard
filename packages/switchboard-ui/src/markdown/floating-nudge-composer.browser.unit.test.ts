@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { z } from 'zod';
 
 import { SwitchboardShell } from '../shell/switchboard-shell';
 import {
@@ -73,12 +74,32 @@ function readHorizontalPageOverflow(): number {
 	return document.documentElement.scrollWidth - window.innerWidth;
 }
 
-function createSequentialOperationIds(): () => string {
+/** Deterministic UUIDv7s: one fixed millisecond, version 7, the RFC 9562 variant and a counter. */
+function createSequentialUuidV7s(): () => string {
 	let next = 0;
 	return (): string => {
 		next += 1;
-		return `op-${String(next)}`;
+		return `01936f00-0000-7000-8000-${next.toString(16).padStart(12, '0')}`;
 	};
+}
+
+const FIRST_OPERATION_ID = '01936f00-0000-7000-8000-000000000001';
+const SECOND_OPERATION_ID = '01936f00-0000-7000-8000-000000000002';
+
+/** Switchboard IDs are UUIDv7 only (S12); central's person-link decoders refuse anything else. */
+function expectEverySentOperationIdIsUuidV7(
+	onSend: ReturnType<typeof vi.fn<(request: ComposeSendRequest) => void>>,
+): void {
+	const sentOperationIds = onSend.mock.calls.map(([request]) => request.operationId);
+	expect(sentOperationIds.length).toBeGreaterThan(0);
+	for (const operationId of sentOperationIds) {
+		expect(z.uuidv7().safeParse(operationId).success, operationId).toBe(true);
+	}
+}
+
+async function pressSubmitShortcuts(): Promise<void> {
+	await userEvent.keyboard('{Meta>}{Enter}{/Meta}');
+	await userEvent.keyboard('{Control>}{Enter}{/Control}');
 }
 
 const nudgeTarget: DirectNudgeComposeTarget = {
@@ -105,7 +126,7 @@ interface NudgeHarnessProps {
 	readonly recipientLiveness?: NudgeRecipientLiveness;
 	readonly availableThreads?: readonly ComposeThreadOption[];
 	readonly sendStatus?: ComposeSendStatus;
-	readonly createOperationId?: () => string;
+	readonly createOperationId: () => string;
 }
 
 /** The caller DEL-BN-3 wires: owns the draft, persists every change, clears it on discard. */
@@ -144,12 +165,14 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 			await page.viewport(viewport.width, viewport.height);
 			const store = createBrowserDraftStore();
 			const onSend = vi.fn<(request: ComposeSendRequest) => void>();
+			const createOperationId = createSequentialUuidV7s();
 			mountInBrowser(
 				createElement(NudgeComposerHarness, {
 					initialDraft: createComposeDraft(nudgeTarget),
 					store,
 					onSend,
 					recipientLiveness: 'active',
+					createOperationId,
 				}),
 			);
 
@@ -191,6 +214,7 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 					store,
 					onSend,
 					recipientLiveness: 'active',
+					createOperationId,
 				}),
 			);
 			await userEvent.click(page.getByRole('button', { name: /^Expand composer/u }));
@@ -199,7 +223,9 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 			expect(nudgeEditor().element().querySelector('code')?.textContent).toBe('main');
 			await userEvent.click(page.getByRole('button', { name: 'Send Nudge' }));
 			expect(onSend).toHaveBeenCalledOnce();
+			expectEverySentOperationIdIsUuidV7(onSend);
 			expect(onSend.mock.calls[0]?.[0]).toMatchObject({
+				operationId: FIRST_OPERATION_ID,
 				target: {
 					kind: 'directNudge',
 					workspaceId: 'ws-staging',
@@ -214,7 +240,7 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 	it('keeps the draft through a refusal and replays the same operation ID on retry', async () => {
 		const store = createBrowserDraftStore();
 		const onSend = vi.fn<(request: ComposeSendRequest) => void>();
-		const createOperationId = createSequentialOperationIds();
+		const createOperationId = createSequentialUuidV7s();
 		const harness = (sendStatus: ComposeSendStatus): ReactElement =>
 			createElement(NudgeComposerHarness, {
 				initialDraft: createComposeDraft(nudgeTarget),
@@ -229,16 +255,16 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 		await userEvent.keyboard('Ship it');
 
 		await userEvent.click(page.getByRole('button', { name: 'Send Nudge' }));
-		expect(onSend.mock.lastCall?.[0].operationId).toBe('op-1');
-		expect(store.load()?.pendingWrite?.operationId).toBe('op-1');
+		expect(onSend.mock.lastCall?.[0].operationId).toBe(FIRST_OPERATION_ID);
+		expect(store.load()?.pendingWrite?.operationId).toBe(FIRST_OPERATION_ID);
 
-		rerender(harness({ kind: 'sending', operationId: 'op-1' }));
+		rerender(harness({ kind: 'sending', operationId: FIRST_OPERATION_ID }));
 		await expect.element(page.getByRole('button', { name: /Send Nudge/u })).toBeDisabled();
 
 		rerender(
 			harness({
 				kind: 'failed',
-				operationId: 'op-1',
+				operationId: FIRST_OPERATION_ID,
 				failure: 'refused',
 				message: 'The session refused the nudge.',
 			}),
@@ -249,8 +275,11 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 		await expect.element(nudgeEditor()).toHaveTextContent('Ship it');
 
 		await userEvent.click(page.getByRole('button', { name: 'Send Nudge' }));
-		expect(onSend.mock.calls.map(([request]) => request.operationId)).toEqual(['op-1', 'op-1']);
-		expect(store.load()?.pendingWrite?.operationId).toBe('op-1');
+		expect(onSend.mock.calls.map(([request]) => request.operationId)).toEqual([
+			FIRST_OPERATION_ID,
+			FIRST_OPERATION_ID,
+		]);
+		expect(store.load()?.pendingWrite?.operationId).toBe(FIRST_OPERATION_ID);
 
 		// An edit makes it a new message: the old failure no longer applies and the next ID is new.
 		await userEvent.click(nudgeEditor());
@@ -258,9 +287,10 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 		await expect.element(failure).not.toBeInTheDocument();
 		await userEvent.click(page.getByRole('button', { name: 'Send Nudge' }));
 		expect(onSend.mock.lastCall?.[0]).toMatchObject({
-			operationId: 'op-2',
+			operationId: SECOND_OPERATION_ID,
 			markdown: 'Ship it now',
 		});
+		expectEverySentOperationIdIsUuidV7(onSend);
 	});
 
 	it('discards the draft from the pill and clears browser storage', async () => {
@@ -271,6 +301,7 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 				initialDraft: store.load() ?? createComposeDraft(nudgeTarget),
 				store,
 				onSend: vi.fn(),
+				createOperationId: createSequentialUuidV7s(),
 			}),
 		);
 
@@ -292,6 +323,7 @@ describe('FloatingNudgeComposer offline agent guard in a real browser', () => {
 				onSend,
 				recipientLiveness: 'offline',
 				availableThreads: boardThreads,
+				createOperationId: createSequentialUuidV7s(),
 			}),
 		);
 
@@ -299,6 +331,12 @@ describe('FloatingNudgeComposer offline agent guard in a real browser', () => {
 		await expect.element(guard).toBeVisible();
 		await expect.element(page.getByText('Offline', { exact: true })).toBeVisible();
 		await expect.element(page.getByRole('button', { name: 'Send Nudge' })).toBeDisabled();
+		// The keyboard shortcut is held to the same guard as the disabled button.
+		await userEvent.click(nudgeEditor());
+		await pressSubmitShortcuts();
+		expect(onSend).not.toHaveBeenCalled();
+		// No draft change at all was persisted, so no pending write was started either.
+		expect(store.load()).toBeNull();
 
 		await userEvent.click(guard.getByRole('button', { name: 'Post on Board instead' }));
 
@@ -330,7 +368,7 @@ describe('FloatingNudgeComposer offline agent guard in a real browser', () => {
 				onSend,
 				recipientLiveness: 'offline',
 				availableThreads: boardThreads,
-				createOperationId: createSequentialOperationIds(),
+				createOperationId: createSequentialUuidV7s(),
 			}),
 		);
 
@@ -339,6 +377,8 @@ describe('FloatingNudgeComposer offline agent guard in a real browser', () => {
 		await expect.element(page.getByText('staging · Select a thread')).toBeVisible();
 		const post = page.getByRole('button', { name: 'Post to Board' });
 		await expect.element(post).toBeDisabled();
+		await userEvent.click(page.getByRole('textbox', { name: 'Board reply' }));
+		await pressSubmitShortcuts();
 		expect(onSend).not.toHaveBeenCalled();
 
 		await userEvent.click(page.getByRole('button', { name: 'Choose a board thread' }));
@@ -353,10 +393,11 @@ describe('FloatingNudgeComposer offline agent guard in a real browser', () => {
 		expect(onSend).not.toHaveBeenCalled();
 		await userEvent.click(post);
 		expect(onSend).toHaveBeenCalledExactlyOnceWith({
-			operationId: 'op-1',
+			operationId: FIRST_OPERATION_ID,
 			target: { kind: 'boardThread', workspaceId: 'ws-staging', threadId: 'thread-2' },
 			markdown: 'Needs a human',
 		});
+		expectEverySentOperationIdIsUuidV7(onSend);
 	});
 });
 
@@ -380,6 +421,7 @@ describe('FloatingNudgeComposer inside the phone shell', () => {
 					store,
 					onSend: vi.fn(),
 					recipientLiveness: 'active',
+					createOperationId: createSequentialUuidV7s(),
 				}),
 			),
 		);

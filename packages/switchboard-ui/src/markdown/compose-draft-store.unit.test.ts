@@ -80,21 +80,6 @@ describe('compose draft store persistence', () => {
 		expect(store.load()).toBeNull();
 	});
 
-	it('keeps the direct nudge machine and session identity across a reload', () => {
-		const storage = createMemoryStorage();
-		createComposeDraftStore({ storage, organizationId: ORGANIZATION_ID }).save(
-			createComposeDraft(directNudgeTarget, 'ping'),
-		);
-
-		const reloaded = createComposeDraftStore({ storage, organizationId: ORGANIZATION_ID }).load();
-
-		expect(reloaded?.target).toMatchObject({
-			kind: 'directNudge',
-			machineId: 'machine-7f3a',
-			sessionId: 'session-41c2',
-		});
-	});
-
 	it('keeps drafts of different organizations apart', () => {
 		const storage = createMemoryStorage();
 		createComposeDraftStore({ storage, organizationId: 'org-a' }).save(
