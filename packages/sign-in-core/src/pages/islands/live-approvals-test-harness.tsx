@@ -26,6 +26,8 @@ export const approvalId = '019a3dce-2000-7000-8000-0000000000d1';
 export const allowDeclineId = '019a3dce-2000-7000-8000-0000000000d2';
 export const endedAllowDeclineId = '019a3dce-2000-7000-8000-0000000000d3';
 export const personId = '019a3dce-2000-7000-8000-0000000000f1';
+/** The agent session that raised every request here (central's `CentralSessionId`). */
+export const agentSessionId = '019a3dce-2000-7000-8000-0000000000c1';
 const approvalWindow = { raisedAt: '2026-11-23T11:30:00Z', deadline: '2026-11-23T13:00:00Z' };
 const fixedNow = (): number => Date.parse('2026-11-23T12:00:00Z');
 
@@ -96,6 +98,7 @@ export function readReply(
 export function listedSummary(view: WireApprovalRequestView): unknown {
 	return {
 		requestId: view.requestId,
+		sessionId: view.sessionId,
 		kind: view.kind,
 		state:
 			view.state.kind === 'waiting' ? { kind: 'waiting' } : { kind: 'ended', ending: 'decided' },
@@ -218,6 +221,7 @@ export function standInCentral(props: {
 export const providerApprovalView: WireApprovalRequestView = {
 	kind: 'providerApproval',
 	requestId: approvalId,
+	sessionId: agentSessionId,
 	offer: {
 		title: 'Run the migration',
 		description: null,
@@ -243,6 +247,7 @@ export function allowDeclineApprovalView(
 	return {
 		kind: 'providerApproval',
 		requestId,
+		sessionId: agentSessionId,
 		offer: {
 			title: 'Start a review session',
 			description: null,

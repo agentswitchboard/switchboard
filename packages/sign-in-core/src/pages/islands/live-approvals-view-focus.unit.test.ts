@@ -31,6 +31,8 @@ afterEach(async () => {
 });
 
 const focusedId = uuid7('e1');
+/** The agent session that raised the focused request (central's `CentralSessionId`). */
+const agentSessionId = uuid7('e2');
 const raisedAt = '2026-12-06T10:00:00Z';
 const deadline = '2026-12-06T10:05:00Z';
 
@@ -39,6 +41,7 @@ function providerApproval(state: 'waiting' | 'timedOut'): unknown {
 	return {
 		kind: 'providerApproval',
 		requestId: focusedId,
+		sessionId: agentSessionId,
 		offer: {
 			title: 'Run command',
 			description: null,
@@ -65,6 +68,7 @@ function listedPage(listed: boolean): unknown {
 			? [
 					{
 						requestId: focusedId,
+						sessionId: agentSessionId,
 						kind: 'providerApproval',
 						state: { kind: 'waiting' },
 						raisedAt,

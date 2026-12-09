@@ -32,6 +32,11 @@ export type WireRequestKind = z.infer<typeof wireRequestKindSchema>;
 
 export const approvalRequestSummarySchema = z.strictObject({
 	requestId: uuidV7,
+	/**
+	 * `CentralSessionId`: the agent session that raised the request. Required on summaries and both
+	 * request views since codex-router `v0.1.195` (checked at `d2fa61761`).
+	 */
+	sessionId: uuidV7,
 	kind: wireRequestKindSchema,
 	state: z.discriminatedUnion('kind', [
 		z.strictObject({ kind: z.literal('waiting') }),
@@ -234,6 +239,7 @@ export const wireApprovalRequestViewSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
 		kind: z.literal('providerApproval'),
 		requestId: uuidV7,
+		sessionId: uuidV7,
 		offer: wireApprovalOfferSchema,
 		state: providerApprovalStateSchema,
 		window: approvalWindowSchema,
@@ -241,6 +247,7 @@ export const wireApprovalRequestViewSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
 		kind: z.literal('providerQuestion'),
 		requestId: uuidV7,
+		sessionId: uuidV7,
 		offer: wireQuestionOfferSchema,
 		state: providerQuestionStateSchema,
 		window: approvalWindowSchema,
@@ -305,7 +312,12 @@ export type ApprovalDecideReply = z.infer<typeof approvalDecideReplySchema>;
 /** The three person approval calls' bodies and answers, keyed by central's call names. */
 export const personApprovalCalls = {
 	listPersonApprovals: {
-		body: z.strictObject({ filter: z.enum(['waiting', 'all']), cursor: uuidV7.optional() }),
+		body: z.strictObject({
+			filter: z.enum(['waiting', 'all']),
+			cursor: uuidV7.optional(),
+			/** Only this agent session's requests; absent lists every session's. */
+			sessionId: uuidV7.optional(),
+		}),
 		answer: approvalListReplySchema,
 	},
 	readPersonApproval: {

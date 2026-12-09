@@ -35,6 +35,8 @@ useControlledSignInClock();
 const approvalId = '019a3dce-2000-7000-8000-0000000000d1';
 const allowDeclineId = '019a3dce-2000-7000-8000-0000000000d2';
 const questionId = '019a3dce-2000-7000-8000-0000000000d3';
+/** The agent session that raised every request here (central's `CentralSessionId`). */
+const agentSessionId = '019a3dce-2000-7000-8000-0000000000c1';
 const approvalWindow = { raisedAt: '2026-11-23T12:00:00Z', deadline: '2099-01-01T00:00:00Z' };
 const endedAt = '2026-11-23T12:05:00.007Z';
 
@@ -42,6 +44,7 @@ const waitingViews: readonly WireApprovalRequestView[] = [
 	{
 		kind: 'providerApproval',
 		requestId: approvalId,
+		sessionId: agentSessionId,
 		offer: {
 			title: 'Run the database migration',
 			description: null,
@@ -57,6 +60,7 @@ const waitingViews: readonly WireApprovalRequestView[] = [
 	{
 		kind: 'providerApproval',
 		requestId: allowDeclineId,
+		sessionId: agentSessionId,
 		offer: {
 			title: 'Start a review session',
 			description: null,
@@ -72,6 +76,7 @@ const waitingViews: readonly WireApprovalRequestView[] = [
 	{
 		kind: 'providerQuestion',
 		requestId: questionId,
+		sessionId: agentSessionId,
 		offer: {
 			prompt: 'Deploy the release?',
 			fields: [

@@ -16,6 +16,8 @@ const requestIds = [
 	'019a3dce-2000-7000-8000-0000000000d2',
 ] as const;
 const sessionId = '019a3dce-2000-7000-8000-0000000000e1';
+/** The agent session that raised both requests (central's `CentralSessionId`). */
+const agentSessionId = '019a3dce-2000-7000-8000-0000000000c1';
 const personId = '019a3dce-2000-7000-8000-0000000000f1';
 /** 12:00 central time: the deadline below is 60 minutes and 7 ms away. */
 const nowMs = Date.parse('2026-11-23T12:00:00Z');
@@ -29,6 +31,7 @@ function parseView(view: unknown): WireApprovalRequestView {
 const providerApprovalView: WireApprovalRequestView = {
 	kind: 'providerApproval',
 	requestId: requestIds[0],
+	sessionId: agentSessionId,
 	offer: {
 		title: 'Run the migration',
 		description: null,
@@ -46,6 +49,7 @@ const providerApprovalView: WireApprovalRequestView = {
 const providerQuestionView: WireApprovalRequestView = {
 	kind: 'providerQuestion',
 	requestId: requestIds[1],
+	sessionId: agentSessionId,
 	offer: {
 		prompt: 'Configure the release',
 		fields: [
