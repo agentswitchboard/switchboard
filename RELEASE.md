@@ -67,22 +67,22 @@ Build from clean isolated worktrees pinned to the exact verified `origin/main` S
 
 ---
 
-## 3. Mandatory Staging Cutover & Real-Chromium Proof (`a03` / Staging Account)
+## 3. Mandatory Staging Cutover & Real-Chromium Proof (Isolated `<staging-account>`)
 
 Every production Cloudflare candidate **MUST** pass a full staging cutover on the isolated staging account first:
 
 1. **Account & Declaration Guard:** Assert `accountCount === 1` on the staging account. Diff the applied Wrangler declarations against the previous known-good staging baseline so only intentional fields (`main`, additive DO classes/flags) change.
 2. **Ordered Staging Deploy:**
    1. Deploy staging Sign-in Worker (`staging-auth`) FIRST → verify `pnpm verify:sign-in:deployed --origin <staging-auth-origin>` (5/5 PASS) and `GET /.well-known/fleet-login` (`200`), `GET /api/auth/jwks` (`200`).
-   2. Deploy staging Central storage Worker (`staging-central-p1`) SECOND → verify `GET /` (`404`) and `GET /v1/organizations/<org-id>/link` (`426`).
-   3. Deploy staging Central link Worker (`staging-central-link-p1`) THIRD (`workers_dev: false`, `preview_urls: false`, `CENTRAL` DO binding intact).
+   2. Deploy staging Central storage Worker (`staging-central`) SECOND → verify `GET /` (`404`) and `GET /v1/organizations/<org-id>/link` (`426`).
+   3. Deploy staging Central link Worker (`staging-central-link`) THIRD (`workers_dev: false`, `preview_urls: false`, `CENTRAL` DO binding intact).
 3. **Mandatory Non-Empty Real-Chromium Browser Proof (Blocking Gate):**
    - **CLI-only scripts and empty-org checks are NOT sufficient.**
    - Provision/seed a staging organization with:
      - **≥ 1 active workspace** and **≥ 1 organization change record**,
      - **≥ 1 enrolled isolated signed debug Host** (started as a direct child process with an isolated temp root and ephemeral ports — **NEVER** register a `~/Library/LaunchAgents/*.plist` that pollutes macOS Login Items),
      - **≥ 1 real pending approval** (session admission and/or provider approval/question).
-   - Open **real Chromium** against live `staging-auth` connected to live `staging-central-p1` and prove, with **zero uncaught console errors and zero `protocol-violation` / unavailable banners**:
+   - Open **real Chromium** against live `staging-auth` connected to live `staging-central` and prove, with **zero uncaught console errors and zero `protocol-violation` / unavailable banners**:
      - `/approvals` renders the real pending approval(s) (never `"Approvals are unavailable right now"`) and completes an approve/decide round-trip end-to-end.
      - `/organization-admin` renders the real active workspace(s) (`Active Workspaces (>= 1)`), renders real change records (never `"Change records are unavailable"`), and exercises workspace `Join` / `Members` flows cleanly.
    - Prove live CLI round-trip against the same staging deployment (`codex-router session admit`, idempotent retry, Board post/read, and concurrent read wave).
@@ -103,11 +103,11 @@ Execute ONLY after a 100% PASS staging receipt and an explicit owner authorizati
 2. **Ordered Production Deploy (Deploy only the owner-authorized Workers; when deploying multiple, preserve strict order):**
    1. **`switchboard-auth` FIRST:**
       - Deploy via `scripts/deploy-cloudflare-sign-in.ts` / Wrangler against private prod config.
-      - Verify BEFORE moving on: `pnpm verify:sign-in:deployed --origin https://auth.getagentswitchboard.com` (**5/5 PASS**), `GET /.well-known/fleet-login` (`200`), `GET /api/auth/jwks` (`200`), `workers_dev: false`, `preview_urls: false`.
+      - Verify BEFORE moving on: `pnpm verify:sign-in:deployed --origin <production-sign-in-origin>` (**5/5 PASS**), `GET /.well-known/fleet-login` (`200`), `GET /api/auth/jwks` (`200`), `workers_dev: false`, `preview_urls: false`.
    2. **`switchboard-central` SECOND** (when Central is part of the release):
       - Verify `32/32` bundle guards + byte-equal `--dry-run` + required `compatibility_flags` & additive DO migrations.
       - Deploy `switchboard-central`.
-      - Verify `GET https://central.getagentswitchboard.com/` (`404`) and `GET /v1/organizations/<org-id>/link` (`426`).
+      - Verify `GET <production-central-origin>/` (`404`) and `GET /v1/organizations/<org-id>/link` (`426`).
    3. **`switchboard-central-link` THIRD** (when Central is part of the release):
       - Verify `32/32` bundle guards + byte-equal `--dry-run` (`workers_dev: false`, `preview_urls: false`, `CENTRAL` DO binding intact).
       - Deploy `switchboard-central-link`.
