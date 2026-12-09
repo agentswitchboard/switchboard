@@ -40,16 +40,18 @@ bombadil browser test --headless --time-limit <t>s --exit-on-violation --width 1
   --output-path <dir>/<surface>-<green|known-wrong>.bombadil-trace --output-path-overwrite <url> <spec>
 ```
 
-and reads the trace with `bombadil trace --json`. Exit `0` when every run passes; `1` when a run fails or is unknown, on invalid arguments, or on an error.
+and reads the trace from the stdout of `bombadil trace --json`; Bombadil's diagnostics stay on stderr and are not read as trace lines. Exit `0` when every run passes; `1` when a run fails or is unknown, on invalid arguments, or on an error.
 
 The same runner backs `packages/sign-in-test-support/src/bombadil/bombadil-ui-exploration.host.e2e.test.ts` (sign-in green on cloudflare and on node, approvals and admin green and known-wrong, 15 s each, evidence under one subdirectory per host). The CI `e2e-host` lane runs it; Bombadil uses the runner's preinstalled Google Chrome, not Playwright's headless shell.
 
 ## Reading a run
 
+`bombadil trace --json` prints one JSON line per sampled state. When no state followed the last action, Bombadil adds one final `TraceError` line naming its step error: `time_limit`, `stalled`, `interrupted`, `failed` (with a message) or `unknown`. Only the last line may be a `TraceError`. A `TraceError` before another line, or any line that is neither a state nor a `TraceError`, is refused as a malformed trace, never skipped. A final `time_limit` record is how a `--time-limit` run ends when the budget expires mid-action, which a slower runner makes more likely; it changes no verdict. Any other terminal step error fails the run.
+
 The verdict rules live in `exploration-evidence.ts` and are pinned by `exploration-evidence.hegel.unit.test.ts`:
 
-- **Green** passes only with exit `0`, the ending line `Test finished after time limit!`, at least one sampled state, no property violated, every witness step true in some sampled state, no sampled page off the loopback origin, and a clean reach log. A run whose only violation is the witness is **unknown**: the walk never did the work, so nothing is decided; rerun with a longer budget as a new run.
-- **Known-wrong** passes only with exit `2`, the ending line `Test finished, finding N violation(s)!`, the named property violated, its preceding witness step seen at or before the violating state, no other property violated, and a clean reach log.
+- **Green** passes only with exit `0`, the ending line `Test finished after time limit!`, at least one sampled state, no property violated, every witness step true in some sampled state, no sampled page off the loopback origin, a clean reach log, and no terminal step error other than `time_limit`. A run whose only violation is the witness is **unknown** when every one of those run checks held (at least one sampled state, no page off the loopback origin, a clean reach log, no terminal step error other than `time_limit`): the walk never did the work, so nothing is decided; rerun with a longer budget as a new run. A witness-only run that also failed one of them, such as one whose trace ended with `stalled`, is **fail**.
+- **Known-wrong** passes only with exit `2`, the ending line `Test finished, finding N violation(s)!`, at least one sampled state, the named property violated, its preceding witness step seen at or before the violating state, no other property violated, no sampled page off the loopback origin, a clean reach log, and no terminal step error other than `time_limit`.
 
 **Reach.** Each target records every request it receives. Fixture surfaces must answer every request with a status below 400; the real harness keeps its own statuses, so only the host is judged there. A request the browser sends elsewhere never reaches the record, so the sign-in proxy also swaps the page's Turnstile vendor script for a loopback stand-in (the harness's `local` Turnstile mode) and refuses with `502` any page that would still load a script, iframe, image or link off loopback; a refused page shows no sign-in card and `signInLandmarkRendered` fails. A green sign-in reach log shows one `GET /__bombadil/turnstile-stand-in.js` per `GET /sign-in`.
 
