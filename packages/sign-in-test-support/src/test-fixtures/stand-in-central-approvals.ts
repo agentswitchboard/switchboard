@@ -15,7 +15,8 @@ import { z } from 'zod';
  * browser proofs of `/approvals`. It replaces real central's link admission and approval store: it
  * accepts any upgrade at `/v1/organizations/<id>/ws/web` that offers `switchboard.v1` and a bearer
  * entry, decodes the bearer's claims without checking them, and answers list, read and decide from
- * the views it was given. The session approval listing is empty. It proves only what the browser
+ * the views it was given; a list naming a `sessionId` keeps only that agent session's requests. The
+ * session approval listing is empty. It proves only what the browser
  * sent and what it did with each answer;
  * central's own admission, visibility and decision rules are proven against real central (B2e).
  */
@@ -238,8 +239,10 @@ export async function startStandInCentralApprovals(props: {
 				const listed = personLinkCalls.listPersonApprovals.body.parse(body);
 				const items = [...views.values()]
 					.filter((view) => listed.filter === 'all' || view.state.kind === 'waiting')
+					.filter((view) => listed.sessionId === undefined || view.sessionId === listed.sessionId)
 					.map((view) => ({
 						requestId: view.requestId,
+						sessionId: view.sessionId,
 						kind: view.kind,
 						state:
 							view.state.kind === 'waiting'

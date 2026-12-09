@@ -202,12 +202,15 @@ function decodeApprovalAnswer(
 
 const requestId = '019a3dce-2000-7000-8000-000000000002';
 const personId = '019a3dce-2000-7000-8000-000000000005';
+/** The agent session that raised the request (central's `CentralSessionId`). */
+const sessionId = '019a3dce-2000-7000-8000-000000000003';
 const approvalWindow = { raisedAt: '2026-11-23T12:00:00Z', deadline: '2026-11-23T13:00:00.007Z' };
 
 /** A provider approval this person decided, with every option lifetime central names. */
 const providerApprovalView = {
 	kind: 'providerApproval',
 	requestId,
+	sessionId,
 	offer: {
 		title: 'Run the migration',
 		description: null,
@@ -249,6 +252,7 @@ const providerApprovalView = {
 const providerQuestionView = {
 	kind: 'providerQuestion',
 	requestId,
+	sessionId,
 	offer: {
 		prompt: 'Configure the release',
 		fields: [
@@ -335,6 +339,38 @@ describe("central's person approval reply vectors", () => {
 			]),
 		);
 	});
+
+	it("keeps central's agent sessionId on every listed summary and every request view", async () => {
+		// Arrange
+		const vectors = await approvalVectors();
+
+		// Act
+		const listedSessionIds = vectors.ApprovalListReply.flatMap((text): readonly string[] => {
+			const listed = decodePersonLinkReply({
+				call: 'listPersonApprovals',
+				correlationId,
+				organizationId,
+				text: reply('listPersonApprovals', JSON.parse(text)),
+			});
+			return listed.kind === 'answered'
+				? listed.answer.items.map((item) => item.sessionId)
+				: [listed.kind];
+		});
+		const viewSessionIds = vectors.ApprovalReadReply.flatMap((text): readonly string[] => {
+			const read = decodePersonLinkReply({
+				call: 'readPersonApproval',
+				correlationId,
+				organizationId,
+				text: reply('readPersonApproval', JSON.parse(text)),
+			});
+			if (read.kind !== 'answered') return [read.kind];
+			return read.answer.kind === 'request' ? [read.answer.view.sessionId] : [];
+		});
+
+		// Assert: both non-empty pages and all three request views name the producer's session.
+		expect(listedSessionIds).toStrictEqual([sessionId, sessionId]);
+		expect(viewSessionIds).toStrictEqual([sessionId, sessionId, sessionId]);
+	});
 });
 
 it('decodes a decided provider approval and a waiting five-field provider question view', () => {
@@ -379,6 +415,7 @@ it.each<{ readonly name: string; readonly call: ApprovalCallName; readonly body:
 			items: [
 				{
 					requestId,
+					sessionId,
 					kind: 'providerApproval',
 					state: { kind: 'waiting' },
 					raisedAt: '2026-11-23T12:00:00',
@@ -443,6 +480,7 @@ describe('D120 retired the unproven call request kind', () => {
 	const legacyUnprovenCallView = {
 		kind: 'unprovenCall',
 		requestId,
+		sessionId,
 		offer: { operation: { kind: 'endSessionForGood', sessionId: personId } },
 		state: { kind: 'waiting' },
 		window: approvalWindow,
@@ -458,6 +496,7 @@ describe('D120 retired the unproven call request kind', () => {
 				items: [
 					{
 						requestId,
+						sessionId,
 						kind: 'unprovenCall',
 						state: { kind: 'waiting' },
 						raisedAt: approvalWindow.raisedAt,
@@ -529,6 +568,105 @@ it('encodes a one-tap decision exactly and refuses an option outside 1 to 16', (
 			body: { requestId, operationId, answer: { kind: 'approval', optionId: 17 } },
 		}),
 	).toThrow();
+});
+
+describe("central's agent sessionId on the person approval calls (v0.1.195)", () => {
+	const listedSummary = {
+		requestId,
+		sessionId,
+		kind: 'providerApproval',
+		state: { kind: 'waiting' },
+		...approvalWindow,
+	};
+
+	/** The same wire object as a central before v0.1.195 wrote it: no `sessionId`. */
+	function withoutSessionId(
+		wire: Readonly<Record<string, unknown>>,
+	): Readonly<Record<string, unknown>> {
+		return Object.fromEntries(Object.entries(wire).filter(([key]) => key !== 'sessionId'));
+	}
+
+	it.each<{
+		readonly name: string;
+		readonly call: ApprovalCallName;
+		readonly wire: Readonly<Record<string, unknown>>;
+		readonly answerWith: (wire: Readonly<Record<string, unknown>>) => unknown;
+	}>([
+		{
+			name: 'a listed summary',
+			call: 'listPersonApprovals',
+			wire: listedSummary,
+			answerWith: (item) => ({ kind: 'page', items: [item], next: null }),
+		},
+		{
+			name: 'a provider approval view',
+			call: 'readPersonApproval',
+			wire: providerApprovalView,
+			answerWith: (view) => ({ kind: 'request', view }),
+		},
+		{
+			name: 'a provider question view',
+			call: 'readPersonApproval',
+			wire: providerQuestionView,
+			answerWith: (view) => ({ kind: 'request', view }),
+		},
+	])(
+		'decodes $name with its sessionId and refuses it without one as a protocol violation',
+		({ call, wire, answerWith }) => {
+			// Act
+			const withSession = decodeApprovalAnswer(call, answerWith(wire));
+			const withoutSession = decodeApprovalAnswer(call, answerWith(withoutSessionId(wire)));
+
+			// Assert
+			expect(withSession).toStrictEqual({ kind: 'answered', answer: answerWith(wire) });
+			expect(withoutSession).toStrictEqual({
+				kind: 'protocol-violation',
+				detail: 'answer shape',
+			});
+		},
+	);
+
+	it('sends a list scoped to one agent session with its sessionId and an unscoped list without one', () => {
+		// Act
+		const scoped = encodePersonLinkCall({
+			call: 'listPersonApprovals',
+			correlationId,
+			organizationId,
+			body: { filter: 'waiting', sessionId },
+		});
+		const unscoped = encodePersonLinkCall({
+			call: 'listPersonApprovals',
+			correlationId,
+			organizationId,
+			body: { filter: 'all' },
+		});
+
+		// Assert
+		expect(JSON.parse(scoped)).toStrictEqual({
+			kind: 'callCentral',
+			correlationId,
+			request: {
+				call: 'listPersonApprovals',
+				envelope: { target: organizationId, body: { filter: 'waiting', sessionId } },
+			},
+		});
+		expect(JSON.parse(unscoped)).toStrictEqual({
+			kind: 'callCentral',
+			correlationId,
+			request: {
+				call: 'listPersonApprovals',
+				envelope: { target: organizationId, body: { filter: 'all' } },
+			},
+		});
+		expect(() =>
+			encodePersonLinkCall({
+				call: 'listPersonApprovals',
+				correlationId,
+				organizationId,
+				body: { filter: 'waiting', sessionId: 'not-a-central-session' },
+			}),
+		).toThrow();
+	});
 });
 
 it.each(['NaN', '1e3', '-0', '01', '1.', '.5', '1'.repeat(41)])(
