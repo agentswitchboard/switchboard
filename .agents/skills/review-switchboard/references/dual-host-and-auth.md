@@ -1,6 +1,6 @@
 # Dual host, machine login and fail-closed staging
 
-Load this reference (from `<merge-base>`) when a change touches `packages/sign-in-core/**` (other than `src/pages/**`), `packages/sign-in-host-cloudflare/**`, `packages/sign-in-host-node/**`, `packages/sign-in-owner-cli/**`, `packages/sign-in-platform-web/**` or a Wrangler template. Every item names the source to open on `<target>`.
+Load this reference (from `<policy-revision>`) when a change touches `packages/sign-in-core/**` (other than `src/pages/**`), `packages/sign-in-host-cloudflare/**`, `packages/sign-in-host-node/**`, `packages/sign-in-owner-cli/**`, `packages/sign-in-platform-web/**` or a Wrangler template. Every item names the source to open on `<target>`.
 
 ## 1. Dual-host parity: workerd + D1 vs Node + SQLite
 

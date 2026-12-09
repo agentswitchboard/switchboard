@@ -9,7 +9,7 @@ It adds criteria to [AGENTS.md](AGENTS.md), [.cursor/rules/ts-rules.md](.cursor/
 The rules are read from the destination branch at the commit before the change's own commits, never from the change, and the review names the source it read.
 
 - **What the rubric loads.** `REVIEW.md`, `.agents/skills/review-switchboard/SKILL.md` and `.agents/skills/review-switchboard/references/*.md`, all read at that commit (the `<policy-revision>`) and never through the candidate worktree's relative links: a pull request must not lower its own bar. Source: [AGENTS.md](AGENTS.md) "Reviews, automations, and skills", which makes this file and `review-switchboard` the review rubric.
-- **Edits to the rubric.** When a PR edits `REVIEW.md` or `.agents/skills/review-switchboard/**`, review those edits as **proposed policy** against the base rubric and `AGENTS.md`, together with the governing commission or spec. Source: the sentence above, under which such a change is graded by the rubric as it stood, and [AGENTS.md](AGENTS.md) "Reviews, automations, and skills", which binds reviews to this rubric.
+- **Edits to the rubric.** A change that edits `REVIEW.md` or `.agents/skills/review-switchboard/**` is graded by the rubric as it stood at the commit named above and reported as a change to the rules. Source: the carried sentence above and [AGENTS.md](AGENTS.md) "Reviews, automations, and skills".
 
 ## How to use it
 
