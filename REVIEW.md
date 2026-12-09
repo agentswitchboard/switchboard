@@ -1,11 +1,15 @@
 # Reviewing Switchboard changes
 
-This file lists what a reviewer of a `switchboard-public` pull request must check: which lenses and proof gates each changed path triggers, the invariants that block a merge, and how to grade a finding. Load the **entire governing rubric** — `REVIEW.md`, `.agents/skills/review-switchboard/SKILL.md` and `.agents/skills/review-switchboard/references/*.md` — from the **trusted base revision** (`<merge-base>` / `origin/main`, e.g., `git show <merge-base>:<path>`), never from candidate worktree relative links: a pull request must not lower its own bar.
-
-- When a PR edits `REVIEW.md` or `.agents/skills/review-switchboard/**`, review those edits as **proposed policy** against the trusted base rubric, `AGENTS.md` and the governing commission or spec.
-- When no rubric exists at `<merge-base>` (first introduction), evaluate the proposed rubric as the subject under `AGENTS.md`, `.cursor/rules/*` and the governing commission or spec.
+This file lists what a reviewer of a `switchboard-public` pull request must check: which lenses and proof gates each changed path triggers, the invariants that block a merge, and how to grade a finding.
 
 It adds criteria to [AGENTS.md](AGENTS.md), [.cursor/rules/ts-rules.md](.cursor/rules/ts-rules.md) and [.cursor/rules/monorepo-rules.md](.cursor/rules/monorepo-rules.md); it does not replace them. The per-area checklists are in the repo-local skill [.agents/skills/review-switchboard/SKILL.md](.agents/skills/review-switchboard/SKILL.md). The commissioned review procedure (for agents, `role-reviewer`) still chooses the checks and owns the report. Report any conflict between that procedure and this file instead of settling it quietly.
+
+## Where the rules are read from
+
+The rules are read from the destination branch at the commit before the change's own commits, never from the change, and the review names the source it read.
+
+- **What the rubric loads.** `REVIEW.md`, `.agents/skills/review-switchboard/SKILL.md` and `.agents/skills/review-switchboard/references/*.md`, all read at that commit (the `<policy-revision>`) and never through the candidate worktree's relative links: a pull request must not lower its own bar. Source: [AGENTS.md](AGENTS.md) "Reviews, automations, and skills", which makes this file and `review-switchboard` the review rubric.
+- **Edits to the rubric.** A change that edits `REVIEW.md` or `.agents/skills/review-switchboard/**` is graded by the rubric as it stood at the commit named above and reported as a change to the rules. Source: the carried sentence above and [AGENTS.md](AGENTS.md) "Reviews, automations, and skills".
 
 ## How to use it
 
@@ -14,7 +18,7 @@ It adds criteria to [AGENTS.md](AGENTS.md), [.cursor/rules/ts-rules.md](.cursor/
 3. Open the cited source on `<target>` before claiming a finding. Cite `path:line`, the rule it breaks and the wrong behavior that results.
 4. Grade each finding with the severity criteria below. Treat a missing proof gate as a finding, not as a pass.
 
-Deep checklists, loaded from `<merge-base>` (`git show <merge-base>:<path>`) by surface:
+Deep checklists, loaded at the commit the rules are read from (`git show <policy-revision>:<path>`) by surface:
 
 - [dual-host-and-auth.md](.agents/skills/review-switchboard/references/dual-host-and-auth.md) covers workerd + D1 and Node + SQLite parity, machine-refresh resilience, fail-closed staging and Wrangler templates.
 - [ui-portal-and-architecture.md](.agents/skills/review-switchboard/references/ui-portal-and-architecture.md) covers package ownership, the 12 check gates, zero-SSR and CSP, approvals/R14, client error states, strict TypeScript and Zod, and the Python SDK.
