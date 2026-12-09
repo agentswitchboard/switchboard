@@ -56,7 +56,7 @@ The [verify-auth recipe](.agents/skills/verify-auth/SKILL.md) describes local si
 
 ## Reviews, automations, and skills
 
-- Read [REVIEW.md](REVIEW.md) before opening a PR, preparing proof, or reviewing a diff. It defines the merge bar, blocking invariants, and changed-path routing to the checklists in [review-switchboard](.agents/skills/review-switchboard/SKILL.md). For PR review, read the rubric from the trusted base revision.
+- Read [REVIEW.md](REVIEW.md) before opening a PR, preparing proof, or reviewing a diff. It defines the merge bar, blocking invariants, and changed-path routing to the checklists in [review-switchboard](.agents/skills/review-switchboard/SKILL.md). For PR review, follow REVIEW.md "Where the rules are read from".
 - Read [AUTOMATIONS.md](AUTOMATIONS.md) when checking CI, investigating a PR or nightly failure, editing `.github/workflows/`, or deciding which evidence PR CI supplies and which behavior still needs local dual-host proof.
 - Keep these indexes brief. Follow [verify-auth](.agents/skills/verify-auth/SKILL.md) and [review-switchboard](.agents/skills/review-switchboard/SKILL.md) for verification and review procedures. Start failure diagnosis with the failing job logs.
 

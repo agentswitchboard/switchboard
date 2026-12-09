@@ -7,23 +7,22 @@ description: "Repository review criteria for switchboard-public diffs and PRs: r
 
 This skill supplies the repository-specific criteria for reviewing a `switchboard-public` change. It does not own the review.
 
-- **Who owns what.** The commissioned review procedure (for agents, `role-reviewer`) keeps check selection, reviewer independence and the final report. This skill and [REVIEW.md](../../../REVIEW.md) — loaded together with `.agents/skills/review-switchboard/references/*.md` from the trusted base revision (`<merge-base>` / `origin/main`) — are extra source criteria for that procedure.
+- **Who owns what.** The commissioned review procedure (for agents, `role-reviewer`) keeps check selection, reviewer independence and the final report. This skill, [REVIEW.md](../../../REVIEW.md) and `.agents/skills/review-switchboard/references/*.md` are extra source criteria for that procedure. They are read where `REVIEW.md` "Where the rules are read from" says: from the destination branch at the commit before the change's own commits, never from the change, and the review names the source it read. That commit is the `<policy-revision>`.
 - **Conflicts.** When this skill, `REVIEW.md`, AGENTS.md and the commissioned procedure disagree, report the conflict and the sources on each side. Do not settle it quietly.
 - **Running proofs.** Running journeys belongs to `verify-auth` ([../verify-auth/SKILL.md](../verify-auth/SKILL.md)). This skill judges whether the reported proof covers the claim.
 
 ## Inputs
 
 - The commissioned `<target>` revision ID and `<merge-base>` revision ID (derive `<merge-base>` via `git merge-base origin/main <target>` when not explicitly supplied; never rely on ambient `HEAD`).
-- The **entire governing rubric** read from `<merge-base>` (`git show <merge-base>:<path>`): `REVIEW.md`, `.agents/skills/review-switchboard/SKILL.md`, and `.agents/skills/review-switchboard/references/*.md`. Never load governing checklists through candidate worktree relative links.
-  - If `<target>` edits `REVIEW.md` or `.agents/skills/review-switchboard/**`, review those edits as **proposed policy** against the trusted base rubric, `AGENTS.md` and the governing commission/spec — never let a candidate lower its own bar.
-  - If no rubric exists at `<merge-base>` (first introduction), evaluate the proposed rubric as the subject under `AGENTS.md`, `.cursor/rules/*` and the governing commission/spec.
+- The **entire governing rubric** read at the `<policy-revision>` (`git show <policy-revision>:<path>`): `REVIEW.md`, `.agents/skills/review-switchboard/SKILL.md`, and `.agents/skills/review-switchboard/references/*.md`. Never load governing checklists through candidate worktree relative links.
+  - If `<target>` edits `REVIEW.md` or `.agents/skills/review-switchboard/**`, review those edits as **proposed policy** against the base rubric and `AGENTS.md`, together with the governing commission/spec — never let a candidate lower its own bar.
 - `AGENTS.md`, `.cursor/rules/ts-rules.md` and `.cursor/rules/monorepo-rules.md`.
 - The author's proof report (commands, exit codes, counts, observed host legs, named gaps) and public metadata (commit messages and proposed PR description; record PR description as open if not yet supplied).
 
 ## Workflow
 
 1. **List the surface.** Run `git diff --no-renames --name-only <merge-base>..<target>` (`--no-renames` emits both old and new paths on a cross-package move so the source package's lenses and gates are never dropped), then match every changed path to its row in `REVIEW.md` (using the fallback row for any other path so zero paths go silently unchecked).
-2. **Load only the references the surface needs — from `<merge-base>` (`git show <merge-base>:.agents/skills/review-switchboard/references/<file>`):**
+2. **Load only the references the surface needs — at the `<policy-revision>` (`git show <policy-revision>:.agents/skills/review-switchboard/references/<file>`):**
 
    | Changed surface | Load |
    | --- | --- |

@@ -1,6 +1,6 @@
 # Verification and public-repo hygiene
 
-Load this reference (from `<merge-base>`) when a change touches any `*.test.ts` or `*.spec.ts`, `packages/sign-in-test-support/**`, `packages/sign-in-owner-cli/**`, `scripts/verify-auth/**`, `verification/**`, `.agents/skills/**`, `.claude/skills/**`, `.github/**`, `docs/specs/**`, `REVIEW.md`, `THIRD_PARTY_NOTICES.md`, `CLA.md`, `CONTRIBUTING.md` or any fallback path (`scripts/**`, etc.). Also load it for **any behavioral or guarded product change**, even when no test or driver file was edited.
+Load this reference (from `<policy-revision>`) when a change touches any `*.test.ts` or `*.spec.ts`, `packages/sign-in-test-support/**`, `packages/sign-in-owner-cli/**`, `scripts/verify-auth/**`, `verification/**`, `.agents/skills/**`, `.claude/skills/**`, `.github/**`, `docs/specs/**`, `REVIEW.md`, `THIRD_PARTY_NOTICES.md`, `CLA.md`, `CONTRIBUTING.md` or any fallback path (`scripts/**`, etc.). Also load it for **any behavioral or guarded product change**, even when no test or driver file was edited.
 
 ## 1. The five-tier verification pyramid
 
