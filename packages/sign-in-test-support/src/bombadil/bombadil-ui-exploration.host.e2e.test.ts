@@ -82,7 +82,7 @@ describe('Bombadil UI exploration', () => {
 		await exploreAndRequirePass('approvals', { kind: 'known-wrong', fault });
 	});
 
-	it('admin: navigation, overlays and list counts hold across Workspaces, Machines, People and Security', async () => {
+	it('admin: navigation, overlays and list counts hold across Workspaces (with the machine revoke control), People and Security', async () => {
 		await exploreAndRequirePass('admin', { kind: 'green' });
 	});
 
