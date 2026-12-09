@@ -10,13 +10,15 @@ import {
 	labelledTargets,
 	noPageErrors,
 	readPageHealth,
-	readableText,
 	weightedClickTree,
 	type LabelledClickTarget,
 } from '#sign-in-test-support/bombadil/bombadil-spec-dom';
+import {
+	isApprovalDecisionVisible,
+	readApprovalTabCounts,
+	readableText,
+} from '#sign-in-test-support/bombadil/bombadil-spec-predicates';
 
-/** Waiting requests in approvals-surface-seed.ts: the shell's Approvals badge starts here. */
-const initialPendingApprovals = 5;
 /** Workspace labels the seed uses; a card's workspace is the one it shows as a whole label. */
 const seededWorkspaces = ['staging', 'production-ops'] as const;
 const witnessBoundSeconds = 12;
@@ -104,14 +106,11 @@ const witnessProgress = extract((state) => {
 	const chip = state.document.querySelector(
 		'[data-slot="filter-bar-chips"] [data-slot="filter-chip"]',
 	);
-	const approvalsNav = [
-		...state.document.querySelectorAll('nav[aria-label="Signed-in navigation"] button'),
-	].find((item) => readableText(item).startsWith('Approvals'));
-	const badge = /(\d+)$/u.exec(readableText(approvalsNav ?? null))?.[1];
 	return {
 		statusTabSwitched: selected !== undefined && !readableText(selected).startsWith('Waiting'),
 		workspaceFilterApplied: chip !== null,
-		decisionRecorded: (badge === undefined ? 0 : Number(badge)) < initialPendingApprovals,
+		// The rendered tab counts moved off the fixture's start: a decision and its visible effect.
+		decisionRecorded: isApprovalDecisionVisible(readApprovalTabCounts(state.document)),
 	};
 });
 

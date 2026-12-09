@@ -12,10 +12,10 @@ import type { ActionTemplate } from '@antithesishq/bombadil/browser';
 import {
 	labelledTargets,
 	readPageHealth,
-	readableText,
 	weightedClickTree,
 	type LabelledClickTarget,
 } from '#sign-in-test-support/bombadil/bombadil-spec-dom';
+import { readableText } from '#sign-in-test-support/bombadil/bombadil-spec-predicates';
 
 const landmarkBoundSeconds = 5;
 const witnessBoundSeconds = 12;

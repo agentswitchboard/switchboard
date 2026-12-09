@@ -10,6 +10,7 @@ import {
 	type ExplorationVerdict,
 	type SurfaceExplorationContract,
 } from '#sign-in-test-support/bombadil/exploration-evidence';
+import { createReachTracker } from '#sign-in-test-support/fuzz/reach-assertions';
 
 /**
  * The reading rules of interface-exploration ("Reading a green run", "The known-wrong run"),
@@ -39,20 +40,22 @@ type GreenDefect = (typeof greenDefects)[number];
 type KnownWrongDefect = (typeof knownWrongDefects)[number];
 
 const settings = { testCases: 1000, derandomize: true, database: hegel.Database.disabled };
-/** Labels a run generated, counted outside the Hegel loop and required after it. */
-function reachCounter(): {
-	readonly reached: (label: string) => void;
-	readonly missing: (required: readonly string[]) => readonly string[];
-} {
-	const counts = new Map<string, number>();
-	return {
-		reached: (label): void => {
-			counts.set(label, (counts.get(label) ?? 0) + 1);
-		},
-		missing: (required): readonly string[] =>
-			required.filter((label) => (counts.get(label) ?? 0) === 0),
-	};
-}
+
+/** Every outcome, and every defect both among others and alone, a campaign must generate. */
+const greenReachOutcomes = [
+	'green:pass',
+	'green:fail',
+	'green:unknown',
+	...greenDefects.flatMap((defect) => [`green:defect:${defect}`, `green:alone:${defect}`]),
+];
+const knownWrongReachOutcomes = [
+	'known-wrong:pass',
+	'known-wrong:fail',
+	...knownWrongDefects.flatMap((defect) => [
+		`known-wrong:defect:${defect}`,
+		`known-wrong:alone:${defect}`,
+	]),
+];
 
 function contractsWithFault(): readonly SurfaceExplorationContract[] {
 	return explorationSurfaceNames
@@ -107,7 +110,7 @@ function verdictKind(verdict: ExplorationVerdict): ExplorationVerdict['kind'] {
 }
 
 test('Hegel: a green run passes only when no reading rule is broken, and a witness-only violation is unknown', () => {
-	const { reached, missing } = reachCounter();
+	const reach = createReachTracker(greenReachOutcomes);
 	hegel.test((trial) => {
 		const surface = trial.draw(generators.sampledFrom(explorationSurfaceNames));
 		const contract: SurfaceExplorationContract = surfaceExplorationContracts[surface];
@@ -164,25 +167,18 @@ test('Hegel: a green run passes only when no reading rule is broken, and a witne
 					  !targetMisbehaved
 					? 'unknown'
 					: 'fail';
-		reached(`green:${expected}`);
-		for (const defect of defects) reached(`green:defect:${defect}`);
-		if (defects.size === 1) reached(`green:alone:${[...defects].join('')}`);
 		expect(verdictKind(verdict), JSON.stringify([...defects])).toBe(expected);
+		// Reach counts only cases whose verdict was asserted.
+		reach.mark(`green:${expected}`);
+		for (const defect of defects) reach.mark(`green:defect:${defect}`);
+		if (defects.size === 1) reach.mark(`green:alone:${[...defects].join('')}`);
 	}, settings);
 
-	// Every outcome, and every defect both alone and among others, was generated.
-	expect(
-		missing([
-			'green:pass',
-			'green:fail',
-			'green:unknown',
-			...greenDefects.flatMap((defect) => [`green:defect:${defect}`, `green:alone:${defect}`]),
-		]),
-	).toEqual([]);
+	reach.assertAllReached('green verdict campaign');
 });
 
 test('Hegel: a known-wrong run passes only when its named property fails after its witness step and nothing else is wrong', () => {
-	const { reached, missing } = reachCounter();
+	const reach = createReachTracker(knownWrongReachOutcomes);
 	hegel.test((trial) => {
 		const contract = trial.draw(generators.sampledFrom(contractsWithFault()));
 		const { fault } = contract;
@@ -240,20 +236,12 @@ test('Hegel: a known-wrong run passes only when its named property fails after i
 		const verdict = judgeExplorationRun(observation);
 
 		const expected = defects.size === 0 ? 'pass' : 'fail';
-		reached(`known-wrong:${expected}`);
-		for (const defect of defects) reached(`known-wrong:defect:${defect}`);
-		if (defects.size === 1) reached(`known-wrong:alone:${[...defects].join('')}`);
 		expect(verdictKind(verdict), JSON.stringify([...defects])).toBe(expected);
+		// Reach counts only cases whose verdict was asserted.
+		reach.mark(`known-wrong:${expected}`);
+		for (const defect of defects) reach.mark(`known-wrong:defect:${defect}`);
+		if (defects.size === 1) reach.mark(`known-wrong:alone:${[...defects].join('')}`);
 	}, settings);
 
-	expect(
-		missing([
-			'known-wrong:pass',
-			'known-wrong:fail',
-			...knownWrongDefects.flatMap((defect) => [
-				`known-wrong:defect:${defect}`,
-				`known-wrong:alone:${defect}`,
-			]),
-		]),
-	).toEqual([]);
+	reach.assertAllReached('known-wrong verdict campaign');
 });

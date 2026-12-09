@@ -13,6 +13,7 @@ import {
 	bombadilUiHelpText,
 	defaultTimeLimitSeconds,
 	parseBombadilUiArgs,
+	runPlansSerially,
 } from './bombadil-ui.js';
 
 describe('parseBombadilUiArgs', () => {
@@ -70,6 +71,29 @@ describe('parseBombadilUiArgs', () => {
 		[['--seed', '7'], 'Unknown argument --seed. See --help.'],
 	])('refuses %j', (argv, message) => {
 		expect(() => parseBombadilUiArgs(argv)).toThrow(new BombadilUiArgumentError(message));
+	});
+});
+
+describe('runPlansSerially', () => {
+	it('starts each run only after the previous one finished, and keeps plan order', async () => {
+		const plans = [
+			{ surface: 'sign-in', purpose: { kind: 'green' } },
+			{ surface: 'approvals', purpose: { kind: 'green' } },
+			{ surface: 'admin', purpose: { kind: 'green' } },
+		] as const;
+		let inFlight = 0;
+		let mostInFlight = 0;
+
+		const records = await runPlansSerially(plans, async (plan) => {
+			inFlight += 1;
+			mostInFlight = Math.max(mostInFlight, inFlight);
+			await Promise.resolve();
+			inFlight -= 1;
+			return plan.surface;
+		});
+
+		expect(records).toEqual(['sign-in', 'approvals', 'admin']);
+		expect(mostInFlight).toBe(1);
 	});
 });
 

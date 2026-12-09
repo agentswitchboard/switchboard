@@ -13,44 +13,24 @@ import {
 	labelledTargets,
 	noPageErrors,
 	readPageHealth,
-	readableText,
 	weightedClickTree,
 	type LabelledClickTarget,
 } from '#sign-in-test-support/bombadil/bombadil-spec-dom';
+import {
+	areAdminListCountsConsistent,
+	isShellNavigationConsistent,
+	readAdminListCounts,
+	readShellNavigation,
+	readableText,
+} from '#sign-in-test-support/bombadil/bombadil-spec-predicates';
 
 const witnessBoundSeconds = 12;
+/** Seconds a freshly loaded page may take to render the fixture before navigation is judged. */
+const mountBoundSeconds = 5;
 const viewport = { width: 1280, height: 800 } as const;
 const escapeKeyCode = 27;
 
-/** The view each shell destination must show: its landmark selector and heading. */
-const destinationViews: Readonly<Record<string, { readonly selector: string }>> = {
-	Workspaces: { selector: '[data-sb-view="workspaces"]' },
-	People: { selector: '[data-sb-view="people"]' },
-	Security: { selector: '[data-sb-view="security"]' },
-};
-
-type ShellNavigation = {
-	/** Mutable array type: Bombadil's extract result must be its `JSON` type, which has no readonly arrays. */
-	readonly currentItems: string[];
-	readonly headerLabel: string;
-	readonly landmarkPresent: boolean;
-};
-
-const shellNavigation = extract((state): ShellNavigation => {
-	const document = state.document;
-	const currentItems = [
-		...document.querySelectorAll('nav[aria-label="Signed-in navigation"] [aria-current="page"]'),
-	].map((item) => readableText(item));
-	const current = currentItems[0];
-	const view = current === undefined ? undefined : destinationViews[current];
-	return {
-		currentItems,
-		headerLabel: readableText(
-			document.querySelector('[data-sb-frame="switchboard-shell"] header span.truncate'),
-		),
-		landmarkPresent: view !== undefined && document.querySelector(view.selector) !== null,
-	};
-});
+const shellNavigation = extract((state) => readShellNavigation(state.document));
 
 type OverlayCounts = {
 	readonly sheets: number;
@@ -67,43 +47,7 @@ const overlays = extract((state): OverlayCounts => ({
 		.length,
 }));
 
-type DeclaredCount = { readonly declared: number | null; readonly listed: number };
-
-function declaredCount(header: Element | undefined): number | null {
-	const match = /\((\d+)\)$/u.exec(readableText(header ?? null));
-	return match?.[1] === undefined ? null : Number(match[1]);
-}
-
-const listCounts = extract((state) => {
-	const document = state.document;
-	const workspacesView = document.querySelector('[data-sb-view="workspaces"]');
-	const peopleView = document.querySelector('[data-sb-view="people"]');
-	const workspaces: DeclaredCount | null =
-		workspacesView === null
-			? null
-			: {
-					declared: declaredCount(
-						[...workspacesView.querySelectorAll('div')].find((element) =>
-							/^Active Workspaces \(\d+\)$/u.test(readableText(element)),
-						),
-					),
-					listed: workspacesView.querySelectorAll('[data-workspace-row]').length,
-				};
-	const people: DeclaredCount | null =
-		peopleView === null
-			? null
-			: {
-					declared: declaredCount(
-						[...peopleView.querySelectorAll('div')].find((element) =>
-							/^Members \(\d+\)$/u.test(readableText(element)),
-						),
-					),
-					listed: [...peopleView.querySelectorAll('table[aria-label="Members"] tbody tr')].filter(
-						(row) => row.querySelectorAll('td').length > 1,
-					).length,
-				};
-	return { workspaces, people };
-});
+const listCounts = extract((state) => readAdminListCounts(state.document));
 
 const pageHealth = extract((state) => readPageHealth(state));
 
@@ -189,16 +133,14 @@ export const adminActions = actions((): Tree<ActionTemplate> =>
 	]),
 );
 
-/** Exactly one shell destination is current, the header names it, and its own view is rendered. */
-export const navigationConsistency = always(() => {
-	const navigation = shellNavigation.current;
-	if (navigation.currentItems.length === 0) return true;
-	return (
-		navigation.currentItems.length === 1 &&
-		navigation.headerLabel === navigation.currentItems[0] &&
-		navigation.landmarkPresent
-	);
-});
+/**
+ * The fixture renders within a few seconds of loading, and from then on exactly one shell
+ * destination is current, the header names it, and its own view is rendered. Losing the current
+ * marker or the view after that is a violation, not a pass (an empty page is `noErrors`'s).
+ */
+export const navigationConsistency = eventually(() => shellNavigation.current.mounted)
+	.within(mountBoundSeconds, 'seconds')
+	.and(always(() => isShellNavigationConsistent(shellNavigation.current)));
 
 /** At most one sheet and one alert dialog, and never a backdrop without its popup. */
 export const dialogBackdropConsistency = always(() => {
@@ -211,13 +153,11 @@ export const dialogBackdropConsistency = always(() => {
 	);
 });
 
-/** A list's declared header count equals the rows it lists (workspaces and people). */
-export const countConsistency = always(() => {
-	const { workspaces, people } = listCounts.current;
-	return [workspaces, people].every(
-		(list) => list === null || list.declared === null || list.declared === list.listed,
-	);
-});
+/**
+ * A shown Workspaces view declares "Active Workspaces (n)" equal to its rows; People's optional
+ * "Members (n)", when shown, equals its member rows.
+ */
+export const countConsistency = always(() => areAdminListCountsConsistent(listCounts.current));
 
 /** No uncaught exception or console error, and the page is never blank for long. */
 export const noErrors = noPageErrors(() => pageHealth.current);

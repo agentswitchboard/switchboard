@@ -12,6 +12,8 @@ import {
 	type State,
 } from '@antithesishq/bombadil/browser';
 
+import { readableText } from '#sign-in-test-support/bombadil/bombadil-spec-predicates';
+
 /** A click Bombadil may take: the element's fingerprint and the centre it is clicked at. */
 export type ClickTarget = {
 	readonly fingerprint: Fingerprint;
@@ -63,11 +65,6 @@ export function labelledTargets(
 		if (target !== null) found.push({ control, target });
 	}
 	return found;
-}
-
-/** Text with runs of whitespace collapsed, as a person reads it. */
-export function readableText(element: Element | null): string {
-	return (element?.textContent ?? '').replace(/\s+/gu, ' ').trim();
 }
 
 /** Errors and blankness a person would notice: uncaught exceptions, console errors, empty body. */

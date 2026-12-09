@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 import {
 	explorationSurfaceNames,
 	surfaceExplorationContracts,
+	type ExplorationRunPurpose,
 	type ExplorationSurfaceName,
 } from '../../packages/sign-in-test-support/src/bombadil/exploration-evidence.js';
 
@@ -149,6 +150,28 @@ export function parseBombadilUiArgs(argv: readonly string[]): BombadilUiArgs {
 	return { kind: 'run', surfaces, host: 'cloudflare', timeLimitSeconds, evidenceDir, faultCheck };
 }
 
+/** One exploration the driver will run: a surface and whether it is the green or known-wrong run. */
+type ExplorationPlan = {
+	readonly surface: ExplorationSurfaceName;
+	readonly purpose: ExplorationRunPurpose;
+};
+
+/**
+ * Runs the plans one after another, never two at once (each run owns one browser and one loopback
+ * target), and returns their records in plan order.
+ */
+export async function runPlansSerially<RunRecord>(
+	plans: readonly ExplorationPlan[],
+	runOne: (plan: ExplorationPlan) => Promise<RunRecord>,
+	index = 0,
+	results: readonly RunRecord[] = [],
+): Promise<readonly RunRecord[]> {
+	const plan = plans[index];
+	if (plan === undefined) return results;
+	const record = await runOne(plan);
+	return runPlansSerially(plans, runOne, index + 1, [...results, record]);
+}
+
 async function main(): Promise<void> {
 	let options: BombadilUiArgs;
 	try {
@@ -168,33 +191,31 @@ async function main(): Promise<void> {
 	await mkdir(evidenceDir, { recursive: true, mode: 0o700 });
 	const { runSurfaceExploration } =
 		await import('../../packages/sign-in-test-support/src/bombadil/exploration-runner.js');
-	const runs = [];
-	for (const surface of options.surfaces) {
+	const plans = options.surfaces.flatMap((surface): ExplorationPlan[] => {
 		const contract = surfaceExplorationContracts[surface];
-		const purposes = [
-			{ kind: 'green' } as const,
+		return [
+			{ surface, purpose: { kind: 'green' } },
 			...(options.faultCheck && contract.fault !== null
-				? [{ kind: 'known-wrong', fault: contract.fault } as const]
+				? [{ surface, purpose: { kind: 'known-wrong', fault: contract.fault } } as const]
 				: []),
 		];
-		for (const purpose of purposes) {
-			process.stdout.write(`${surface} ${purpose.kind}: exploring…\n`);
-			// oxlint-disable-next-line no-await-in-loop -- runs are serial: each owns one browser and one loopback target.
-			const run = await runSurfaceExploration({
-				surface,
-				purpose,
-				timeLimitSeconds: options.timeLimitSeconds,
-				evidenceDir,
-				host: options.host,
-			});
-			const detail =
-				run.verdict.kind === 'pass' ? run.verdict.summary : run.verdict.reasons.join('; ');
-			process.stdout.write(
-				`${surface} ${purpose.kind}: ${run.verdict.kind.toUpperCase()} (exit ${String(run.exitCode)}, ${String(run.trace.sampledStates)} states, ${String(run.reachLog.requests)} loopback requests) ${detail}\n`,
-			);
-			runs.push(run);
-		}
-	}
+	});
+	const runs = await runPlansSerially(plans, async ({ surface, purpose }) => {
+		process.stdout.write(`${surface} ${purpose.kind}: exploring…\n`);
+		const run = await runSurfaceExploration({
+			surface,
+			purpose,
+			timeLimitSeconds: options.timeLimitSeconds,
+			evidenceDir,
+			host: options.host,
+		});
+		const detail =
+			run.verdict.kind === 'pass' ? run.verdict.summary : run.verdict.reasons.join('; ');
+		process.stdout.write(
+			`${surface} ${purpose.kind}: ${run.verdict.kind.toUpperCase()} (exit ${String(run.exitCode)}, ${String(run.trace.sampledStates)} states, ${String(run.reachLog.requests)} loopback requests) ${detail}\n`,
+		);
+		return run;
+	});
 	const verdict = runs.every((run) => run.verdict.kind === 'pass') ? 'PASS' : 'FAIL';
 	await writeFile(
 		path.join(evidenceDir, reportFileName),

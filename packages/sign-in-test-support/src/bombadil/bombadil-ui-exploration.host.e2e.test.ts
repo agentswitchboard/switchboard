@@ -44,24 +44,32 @@ async function exploreAndRequirePass(
 	host: SignInHarnessHost = 'cloudflare',
 ): Promise<void> {
 	const hostEvidenceDir = path.join(evidenceDir, host);
-	await mkdir(hostEvidenceDir, { recursive: true, mode: 0o700 });
-	const run = await runSurfaceExploration({
-		surface,
-		purpose,
-		timeLimitSeconds,
-		evidenceDir: hostEvidenceDir,
-		host,
-	});
-	if (run.verdict.kind !== 'pass') everyRunPassed = false;
-	expect(
-		run.verdict,
-		`${surface} ${purpose.kind} on ${host}: evidence in ${hostEvidenceDir}`,
-	).toEqual({
-		kind: 'pass',
-		summary: expect.any(String),
-	});
-	expect(run.trace.sampledStates).toBeGreaterThan(0);
-	expect(run.reachLog.findings).toEqual([]);
+	try {
+		await mkdir(hostEvidenceDir, { recursive: true, mode: 0o700 });
+		const run = await runSurfaceExploration({
+			surface,
+			purpose,
+			timeLimitSeconds,
+			evidenceDir: hostEvidenceDir,
+			host,
+		});
+		expect(
+			run.verdict,
+			`${surface} ${purpose.kind} on ${host}: evidence in ${hostEvidenceDir}`,
+		).toEqual({
+			kind: 'pass',
+			summary: expect.any(String),
+		});
+		expect(run.trace.sampledStates).toBeGreaterThan(0);
+		expect(run.reachLog.findings).toEqual([]);
+	} catch (error) {
+		// A failed verdict and a thrown startup, process or trace error both keep the evidence.
+		everyRunPassed = false;
+		process.stderr.write(
+			`${surface} ${purpose.kind} on ${host} failed; evidence kept in ${hostEvidenceDir}\n`,
+		);
+		throw error;
+	}
 }
 
 describe('Bombadil UI exploration', () => {
