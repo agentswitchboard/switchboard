@@ -138,6 +138,32 @@ export const bombadilTraceStateSchema = z.object({
 });
 export type BombadilTraceState = z.infer<typeof bombadilTraceStateSchema>;
 
+/**
+ * Why Bombadil 0.8.1's last action produced no following state: its internally tagged `StepError`
+ * (`kind`, snake_case). `time_limit` is the expected ending of a `--time-limit` run.
+ */
+export const bombadilStepErrorSchema = z.discriminatedUnion('kind', [
+	z.object({ kind: z.literal('time_limit') }),
+	z.object({ kind: z.literal('stalled') }),
+	z.object({ kind: z.literal('interrupted') }),
+	z.object({ kind: z.literal('failed'), message: z.string() }),
+	z.object({ kind: z.literal('unknown') }),
+]);
+export type BombadilStepError = z.infer<typeof bombadilStepErrorSchema>;
+
+/** The one trailing `TraceError` line `bombadil trace --json` may print after the last state. */
+export const bombadilTraceErrorSchema = z.object({
+	action: z.unknown().nullable().optional(),
+	action_template_key: z.unknown().nullable().optional(),
+	error: bombadilStepErrorSchema,
+});
+
+export interface ParsedBombadilTrace {
+	readonly states: readonly BombadilTraceState[];
+	/** The trailing `TraceError`'s step error, or null when the trace ends on a state. */
+	readonly terminalError: BombadilStepError | null;
+}
+
 const witnessProgressSchema = z.record(z.string(), z.boolean());
 
 export interface TraceSummary {
@@ -149,25 +175,46 @@ export interface TraceSummary {
 	readonly violationFirstSeen: Readonly<Record<string, number>>;
 	/** Distinct page URLs whose origin is not the loopback origin under test. */
 	readonly offOriginUrls: readonly string[];
+	/** The step error the trace ended with, or null when it ended on a state. */
+	readonly terminalError: BombadilStepError | null;
 }
 
-/** Parses `bombadil trace --json` output; a malformed line is an error, never skipped. */
-export function parseBombadilTraceJson(text: string): readonly BombadilTraceState[] {
-	return text
-		.split('\n')
-		.filter((line) => line.trim().length > 0)
-		.map((line) => bombadilTraceStateSchema.parse(JSON.parse(line)));
+/**
+ * Parses `bombadil trace --json` output. Every line is a state, except that the last line may be
+ * Bombadil's `TraceError` record; a malformed line, or a `TraceError` before the last line, is an
+ * error, never skipped.
+ */
+export function parseBombadilTraceJson(text: string): ParsedBombadilTrace {
+	const lines = text.split('\n').filter((line) => line.trim().length > 0);
+	const states: BombadilTraceState[] = [];
+	let terminalError: BombadilStepError | null = null;
+	for (const [i, line] of lines.entries()) {
+		const raw: unknown = JSON.parse(line);
+		if (i < lines.length - 1) {
+			states.push(bombadilTraceStateSchema.parse(raw));
+			continue;
+		}
+		const result = bombadilTraceStateSchema.safeParse(raw);
+		if (result.success) {
+			states.push(result.data);
+			continue;
+		}
+		const errorResult = bombadilTraceErrorSchema.safeParse(raw);
+		if (!errorResult.success) throw result.error;
+		terminalError = errorResult.data.error;
+	}
+	return { states, terminalError };
 }
 
 export function summarizeBombadilTrace(
-	states: readonly BombadilTraceState[],
+	parsed: ParsedBombadilTrace,
 	loopbackOrigin: string,
 ): TraceSummary {
 	const witnessStepFirstSeen: Record<string, number> = {};
 	const violationFirstSeen: Record<string, number> = {};
 	const offOriginUrls = new Set<string>();
 	let actionsTaken = 0;
-	for (const state of states) {
+	for (const state of parsed.states) {
 		if (state.metadata.action !== null) actionsTaken += 1;
 		const url = state.metadata.state.url;
 		if (!isOnOrigin(url, loopbackOrigin)) offOriginUrls.add(url);
@@ -186,11 +233,12 @@ export function summarizeBombadilTrace(
 		}
 	}
 	return {
-		sampledStates: states.length,
+		sampledStates: parsed.states.length,
 		actionsTaken,
 		witnessStepFirstSeen,
 		violationFirstSeen,
 		offOriginUrls: [...offOriginUrls],
+		terminalError: parsed.terminalError,
 	};
 }
 
@@ -272,7 +320,26 @@ function sharedReasons(observation: ExplorationRunObservation): string[] {
 			`reach log ${finding.reason}: ${finding.request.method} ${finding.request.path} (host ${finding.request.host ?? 'none'}, status ${String(finding.request.status)})`,
 		);
 	}
+	const terminalReason = describeTerminalStepError(observation.trace.terminalError);
+	if (terminalReason !== null) reasons.push(terminalReason);
 	return reasons;
+}
+
+/** A time-limit step error is how a `--time-limit` run ends; every other step error is a defect. */
+function describeTerminalStepError(terminalError: BombadilStepError | null): string | null {
+	if (terminalError === null) return null;
+	switch (terminalError.kind) {
+		case 'time_limit':
+			return null;
+		case 'failed':
+			return `trace ended with step error (failed): ${terminalError.message}`;
+		case 'stalled':
+		case 'interrupted':
+		case 'unknown':
+			return `trace ended with step error (${terminalError.kind})`;
+		default:
+			return terminalError satisfies never;
+	}
 }
 
 /** Applies interface-exploration's reading rules for a green run and a known-wrong run. */

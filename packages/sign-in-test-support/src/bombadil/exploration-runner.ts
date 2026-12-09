@@ -55,22 +55,35 @@ export function bombadilBinaryPath(): string {
 interface ProcessResult {
 	readonly exitCode: number | null;
 	readonly signal: NodeJS.Signals | null;
+	readonly stdout: string;
+	readonly stderr: string;
+	/** stdout and stderr interleaved in arrival order, as a person watching the run saw them. */
 	readonly output: string;
 }
 
 function runProcess(command: string, args: readonly string[]): Promise<ProcessResult> {
 	return new Promise((resolveRun, rejectRun) => {
 		const child = spawn(command, [...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+		const stdoutChunks: Buffer[] = [];
+		const stderrChunks: Buffer[] = [];
 		const chunks: Buffer[] = [];
 		child.stdout.on('data', (chunk: Buffer) => {
+			stdoutChunks.push(chunk);
 			chunks.push(chunk);
 		});
 		child.stderr.on('data', (chunk: Buffer) => {
+			stderrChunks.push(chunk);
 			chunks.push(chunk);
 		});
 		child.once('error', rejectRun);
 		child.once('close', (exitCode, signal) => {
-			resolveRun({ exitCode, signal, output: Buffer.concat(chunks).toString('utf8') });
+			resolveRun({
+				exitCode,
+				signal,
+				stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+				stderr: Buffer.concat(stderrChunks).toString('utf8'),
+				output: Buffer.concat(chunks).toString('utf8'),
+			});
 		});
 	});
 }
@@ -189,9 +202,13 @@ export async function runSurfaceExploration(props: {
 		await writeFile(outputLogPath, run.output, { mode: 0o600 });
 		const traceRead = await runProcess(binary, ['trace', '--json', tracePath]);
 		if (traceRead.exitCode !== 0) {
-			throw new Error(`bombadil trace --json exited ${String(traceRead.exitCode)} for ${runName}`);
+			const stderr = traceRead.stderr.trim();
+			throw new Error(
+				`bombadil trace --json exited ${String(traceRead.exitCode)} for ${runName}${stderr.length > 0 ? `: ${stderr}` : ''}`,
+			);
 		}
-		const trace = summarizeBombadilTrace(parseBombadilTraceJson(traceRead.output), target.origin);
+		// The JSONL is on stdout; Bombadil's diagnostics go to stderr and are not trace lines.
+		const trace = summarizeBombadilTrace(parseBombadilTraceJson(traceRead.stdout), target.origin);
 		const requests = target.requests();
 		await writeFile(reachLogPath, `${JSON.stringify(requests, null, '\t')}\n`, { mode: 0o600 });
 		const reachFindings = findReachLogProblems({

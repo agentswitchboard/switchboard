@@ -6,6 +6,7 @@ import {
 	explorationSurfaceNames,
 	judgeExplorationRun,
 	surfaceExplorationContracts,
+	type BombadilStepError,
 	type ExplorationRunObservation,
 	type ExplorationVerdict,
 	type SurfaceExplorationContract,
@@ -16,9 +17,15 @@ import { createReachTracker } from '#sign-in-test-support/fuzz/reach-assertions'
  * The reading rules of interface-exploration ("Reading a green run", "The known-wrong run"),
  * stated as defects a clean run can carry. A green run passes only with none; a run whose only
  * violation is its witness is unknown unless the target misbehaved too. A known-wrong run passes
- * only with none. Each draw is a clean run plus a drawn set of defects.
+ * only with none. Each draw is a clean run plus a drawn set of defects. A clean run's trace may
+ * also end on Bombadil's time-limit record, which is how a `--time-limit` run ends, not a defect.
  */
-const sharedDefects = ['noStatesSampled', 'pageLeftLoopback', 'reachLogFinding'] as const;
+const sharedDefects = [
+	'noStatesSampled',
+	'pageLeftLoopback',
+	'reachLogFinding',
+	'traceEndedWithStepError',
+] as const;
 const greenDefects = [
 	...sharedDefects,
 	'nonZeroExit',
@@ -41,20 +48,54 @@ type KnownWrongDefect = (typeof knownWrongDefects)[number];
 
 const settings = { testCases: 1000, derandomize: true, database: hegel.Database.disabled };
 
-/** Every outcome, and every defect both among others and alone, a campaign must generate. */
+/** Every step error other than the time limit: each one means the walk broke, not that it ran out. */
+const defectiveStepErrors = [
+	{ kind: 'stalled' },
+	{ kind: 'interrupted' },
+	{ kind: 'failed', message: 'chrome crashed' },
+	{ kind: 'unknown' },
+] as const satisfies readonly BombadilStepError[];
+
+/** How a clean run's trace may end: on a state, or on the time limit landing mid-action. */
+const benignTerminalErrors = [
+	null,
+	{ kind: 'time_limit' },
+] as const satisfies readonly (BombadilStepError | null)[];
+
+/** The step errors one draw may end its trace with, depending on whether it carries the defect. */
+interface DrawnTerminalErrors {
+	readonly defective: BombadilStepError;
+	readonly benign: BombadilStepError | null;
+}
+
+function drawTerminalErrors(trial: hegel.TestCase): DrawnTerminalErrors {
+	return {
+		defective: trial.draw(generators.sampledFrom(defectiveStepErrors)),
+		benign: trial.draw(generators.sampledFrom(benignTerminalErrors)),
+	};
+}
+
+/**
+ * Every outcome, every defect both among others and alone, every defective step error, and a
+ * passing run whose trace ended on the time-limit record, that a campaign must generate.
+ */
 const greenReachOutcomes = [
 	'green:pass',
 	'green:fail',
 	'green:unknown',
+	'green:pass:time-limit-terminal',
 	...greenDefects.flatMap((defect) => [`green:defect:${defect}`, `green:alone:${defect}`]),
+	...defectiveStepErrors.map((stepError) => `green:step-error:${stepError.kind}`),
 ];
 const knownWrongReachOutcomes = [
 	'known-wrong:pass',
 	'known-wrong:fail',
+	'known-wrong:pass:time-limit-terminal',
 	...knownWrongDefects.flatMap((defect) => [
 		`known-wrong:defect:${defect}`,
 		`known-wrong:alone:${defect}`,
 	]),
+	...defectiveStepErrors.map((stepError) => `known-wrong:step-error:${stepError.kind}`),
 ];
 
 function contractsWithFault(): readonly SurfaceExplorationContract[] {
@@ -72,6 +113,7 @@ function cleanTrace(contract: SurfaceExplorationContract): ExplorationRunObserva
 		),
 		violationFirstSeen: {},
 		offOriginUrls: [],
+		terminalError: null,
 	};
 }
 
@@ -79,6 +121,7 @@ function applySharedDefects(
 	observation: ExplorationRunObservation,
 	defects: ReadonlySet<string>,
 	origin: string,
+	terminalErrors: DrawnTerminalErrors,
 ): ExplorationRunObservation {
 	return {
 		...observation,
@@ -86,6 +129,9 @@ function applySharedDefects(
 			...observation.trace,
 			sampledStates: defects.has('noStatesSampled') ? 0 : observation.trace.sampledStates,
 			offOriginUrls: defects.has('pageLeftLoopback') ? ['https://challenges.example.invalid/'] : [],
+			terminalError: defects.has('traceEndedWithStepError')
+				? terminalErrors.defective
+				: terminalErrors.benign,
 		},
 		reachFindings: defects.has('reachLogFinding')
 			? [
@@ -130,6 +176,7 @@ test('Hegel: a green run passes only when no reading rule is broken, and a witne
 				{ kind: 'finished-otherwise', line: 'Test finished!' },
 			] as const),
 		);
+		const terminalErrors = drawTerminalErrors(trial);
 		const violations: Record<string, number> = {};
 		if (defects.has('propertyViolated')) violations[violatedProperty] = 7;
 		if (defects.has('witnessOnlyViolation')) violations[contract.witnessProperty] = 30;
@@ -154,7 +201,7 @@ test('Hegel: a green run passes only when no reading rule is broken, and a witne
 			},
 			reachFindings: [],
 		};
-		const observation = applySharedDefects(base, defects, '127.0.0.1:4100');
+		const observation = applySharedDefects(base, defects, '127.0.0.1:4100', terminalErrors);
 
 		const verdict = judgeExplorationRun(observation);
 
@@ -172,6 +219,12 @@ test('Hegel: a green run passes only when no reading rule is broken, and a witne
 		reach.mark(`green:${expected}`);
 		for (const defect of defects) reach.mark(`green:defect:${defect}`);
 		if (defects.size === 1) reach.mark(`green:alone:${[...defects].join('')}`);
+		if (expected === 'pass' && observation.trace.terminalError?.kind === 'time_limit') {
+			reach.mark('green:pass:time-limit-terminal');
+		}
+		if (defects.has('traceEndedWithStepError')) {
+			reach.mark(`green:step-error:${terminalErrors.defective.kind}`);
+		}
 	}, settings);
 
 	reach.assertAllReached('green verdict campaign');
@@ -205,6 +258,7 @@ test('Hegel: a known-wrong run passes only when its named property fails after i
 				{ kind: 'finished-otherwise', line: 'Test finished!' },
 			] as const),
 		);
+		const terminalErrors = drawTerminalErrors(trial);
 		const violationAt = 12;
 		const violations: Record<string, number> = {};
 		if (!defects.has('expectedPropertyNotViolated'))
@@ -231,7 +285,7 @@ test('Hegel: a known-wrong run passes only when its named property fails after i
 			},
 			reachFindings: [],
 		};
-		const observation = applySharedDefects(base, defects, '127.0.0.1:4100');
+		const observation = applySharedDefects(base, defects, '127.0.0.1:4100', terminalErrors);
 
 		const verdict = judgeExplorationRun(observation);
 
@@ -241,6 +295,12 @@ test('Hegel: a known-wrong run passes only when its named property fails after i
 		reach.mark(`known-wrong:${expected}`);
 		for (const defect of defects) reach.mark(`known-wrong:defect:${defect}`);
 		if (defects.size === 1) reach.mark(`known-wrong:alone:${[...defects].join('')}`);
+		if (expected === 'pass' && observation.trace.terminalError?.kind === 'time_limit') {
+			reach.mark('known-wrong:pass:time-limit-terminal');
+		}
+		if (defects.has('traceEndedWithStepError')) {
+			reach.mark(`known-wrong:step-error:${terminalErrors.defective.kind}`);
+		}
 	}, settings);
 
 	reach.assertAllReached('known-wrong verdict campaign');
