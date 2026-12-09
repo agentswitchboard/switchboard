@@ -1,0 +1,428 @@
+import { SwitchboardShell } from '@agent-collaboration/switchboard-ui/shell';
+import { createElement, type ReactElement, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+
+import {
+	WorkspaceJoinRequestsSection,
+	type WorkspaceJoinRequestsSectionProps,
+} from './workspace-join-requests-section';
+import type {
+	WorkspaceJoinRequestRow,
+	WorkspaceMembershipStatus,
+} from './workspace-membership-schema';
+import {
+	WorkspacesPanel,
+	type WorkspaceListItem,
+	type WorkspacesPanelProps,
+} from './workspaces-panel';
+
+const PHONE_VIEWPORT = { width: 390, height: 844 } as const;
+const DESKTOP_VIEWPORT = { width: 1280, height: 800 } as const;
+const LAYOUT_VIEWPORTS = [
+	{ label: 'phone', viewport: PHONE_VIEWPORT },
+	{ label: 'desktop', viewport: DESKTOP_VIEWPORT },
+] as const;
+const ENROLLMENT_ID = '019a3dce-2000-7000-8000-0000000000e1';
+
+interface MountedComponent {
+	readonly container: HTMLElement;
+	readonly rerender: (next: ReactElement) => void;
+}
+
+const mountedRoots: Root[] = [];
+
+/** Mounts outside React's act() environment so real browser events drive every update. */
+function mountInBrowser(element: ReactElement): MountedComponent {
+	const container = document.createElement('div');
+	document.body.append(container);
+	const root = createRoot(container);
+	mountedRoots.push(root);
+	flushSync(() => {
+		root.render(element);
+	});
+	return {
+		container,
+		rerender: (next): void => {
+			flushSync(() => {
+				root.render(next);
+			});
+		},
+	};
+}
+
+/** The signed-in page frame the workspaces route renders inside, in its responsive (live) mode. */
+function inShell(children: ReactNode): ReactElement {
+	return createElement(
+		SwitchboardShell,
+		{
+			organizationName: 'Example Org',
+			activeRoute: 'workspaces',
+			account: { name: 'Ada Example', email: 'ada@example.test', roleLabel: 'Owner' },
+			onSelectRoute: vi.fn(),
+			onSignOut: vi.fn(),
+		},
+		children,
+	);
+}
+
+afterEach(async () => {
+	for (const root of mountedRoots.splice(0)) root.unmount();
+	document.body.replaceChildren();
+	window.scrollTo({ top: 0 });
+	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+});
+
+function readHorizontalPageOverflow(): number {
+	return document.documentElement.scrollWidth - window.innerWidth;
+}
+
+function rectanglesOverlap(first: DOMRect, second: DOMRect): boolean {
+	return (
+		first.left < second.right &&
+		second.left < first.right &&
+		first.top < second.bottom &&
+		second.top < first.bottom
+	);
+}
+
+function requireElement(element: Element | null, description: string): HTMLElement {
+	if (!(element instanceof HTMLElement)) {
+		throw new Error(`Expected ${description} to be rendered`);
+	}
+	return element;
+}
+
+const LONG_WORKSPACE_NAME = `workspace-${'platform-infrastructure-'.repeat(6)}east`;
+const LONG_DESCRIPTION = `Hosts ${'the shared build cache, deploy keys and release automation for every team; '.repeat(4)}`;
+
+function buildWorkspaces(): readonly WorkspaceListItem[] {
+	return [
+		{
+			id: '019a3dce-2000-7000-8000-0000000000a1',
+			name: LONG_WORKSPACE_NAME,
+			description: LONG_DESCRIPTION,
+			status: 'active',
+		},
+		{
+			id: '019a3dce-2000-7000-8000-0000000000a2',
+			name: 'staging',
+			description: 'Staging verification',
+			status: 'active',
+		},
+		{
+			id: '019a3dce-2000-7000-8000-0000000000a3',
+			name: 'review-lab',
+			description: 'Review sandboxes',
+			status: 'active',
+		},
+	];
+}
+
+/** The viewer manages the first workspace and, as Org Owner, may join the others. */
+function buildManagerOfFirstWorkspace(
+	workspaces: readonly WorkspaceListItem[],
+): Readonly<Record<string, WorkspaceMembershipStatus>> {
+	const membershipStatus: Record<string, WorkspaceMembershipStatus> = {};
+	for (const [index, workspace] of workspaces.entries()) {
+		membershipStatus[workspace.id] =
+			index === 0
+				? { kind: 'joined', role: 'workspace_manager' }
+				: { kind: 'notJoined', canJoinAsOwner: true, archived: false };
+	}
+	return membershipStatus;
+}
+
+function buildPanelProps(overrides: Partial<WorkspacesPanelProps> = {}): WorkspacesPanelProps {
+	return {
+		organizationName: 'Example Org',
+		workspaces: buildWorkspaces(),
+		audit: [],
+		...overrides,
+	};
+}
+
+function buildJoinRequest(
+	overrides: Partial<WorkspaceJoinRequestRow> = {},
+): WorkspaceJoinRequestRow {
+	return {
+		joinRequestId: '019a3dce-2000-7000-8000-0000000000j1',
+		requesterPersonId: '019a3dce-2000-7000-8000-0000000000p1',
+		requesterLabel: 'Grace Example',
+		requestedRole: 'workspace_member',
+		note: null,
+		state: 'pending',
+		resolutionReason: null,
+		...overrides,
+	};
+}
+
+function buildJoinRequestsProps(
+	overrides: Partial<WorkspaceJoinRequestsSectionProps> = {},
+): WorkspaceJoinRequestsSectionProps {
+	return {
+		requests: [],
+		hasMore: false,
+		onLoadMore: vi.fn(),
+		onDecide: vi.fn(),
+		...overrides,
+	};
+}
+
+describe('WorkspacesPanel loading, empty and error states in real Chromium', () => {
+	it('marks loading rows busy and disables the in-flight revoke against real clicks and keys', async () => {
+		const onSubmit = vi.fn();
+		const { container } = mountInBrowser(
+			inShell(
+				createElement(
+					WorkspacesPanel,
+					buildPanelProps({
+						loading: true,
+						machineRevoke: { value: ENROLLMENT_ID, revoking: true, onSubmit },
+					}),
+				),
+			),
+		);
+
+		await expect
+			.element(page.getByRole('row', { name: 'Loading workspaces' }))
+			.toHaveAttribute('aria-busy', 'true');
+		await expect
+			.element(page.getByRole('row', { name: 'Loading change records' }))
+			.toHaveAttribute('aria-busy', 'true');
+		expect(container.querySelectorAll('[data-workspace-row]')).toHaveLength(0);
+
+		const revoke = page.getByRole('button', { name: 'Revoking…' });
+		await expect.element(revoke).toBeDisabled();
+		await expect.element(page.getByLabelText('Enrollment ID')).toBeDisabled();
+		await userEvent.click(revoke, { force: true });
+		revoke.element().focus();
+		expect(document.activeElement).not.toBe(revoke.element());
+		await userEvent.keyboard('{Enter}');
+
+		expect(onSubmit).not.toHaveBeenCalled();
+		expect(page.getByRole('alertdialog').elements()).toHaveLength(0);
+	});
+
+	it('renders zero workspaces, zero change records and zero join requests as visible empty rows', async () => {
+		mountInBrowser(
+			inShell(
+				createElement(
+					'div',
+					null,
+					createElement(WorkspacesPanel, buildPanelProps({ workspaces: [], audit: [] })),
+					createElement(WorkspaceJoinRequestsSection, buildJoinRequestsProps()),
+				),
+			),
+		);
+
+		await expect.element(page.getByText('Active Workspaces (0)')).toBeVisible();
+		const noWorkspaces = page.getByRole('cell', { name: 'No active workspaces yet.' });
+		await expect.element(noWorkspaces).toBeVisible();
+		expect(noWorkspaces.element().getBoundingClientRect().height).toBeGreaterThan(20);
+		await expect.element(page.getByRole('cell', { name: 'No change records yet.' })).toBeVisible();
+		await expect.element(page.getByText('No join requests.')).toBeVisible();
+		expect(page.getByRole('button', { name: /Approve join request/u }).elements()).toHaveLength(0);
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+	});
+
+	it('shows error feedback as visible status and alert copy without leaving controls stuck busy', async () => {
+		const onSubmit = vi.fn();
+		const { container } = mountInBrowser(
+			inShell(
+				createElement(
+					'div',
+					null,
+					createElement(
+						WorkspacesPanel,
+						buildPanelProps({
+							statusMessage: 'Workspaces could not be loaded. Try again.',
+							statusTone: 'destructive',
+							machineRevoke: { onSubmit },
+						}),
+					),
+					createElement(
+						WorkspaceJoinRequestsSection,
+						buildJoinRequestsProps({ loadError: 'Central is unavailable.' }),
+					),
+				),
+			),
+		);
+
+		const status = page.getByRole('status').filter({ hasText: 'Workspaces could not be loaded' });
+		await expect.element(status).toBeVisible();
+		await expect.element(status).toHaveAttribute('aria-live', 'polite');
+		const joinError = page
+			.getByRole('alert')
+			.filter({ hasText: 'Join requests could not be loaded' });
+		await expect.element(joinError).toBeVisible();
+		await expect.element(joinError).toHaveTextContent('Central is unavailable.');
+		expect(page.getByText('No join requests.').elements()).toHaveLength(0);
+
+		expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+		await expect.element(page.getByRole('button', { name: 'New workspace' })).toBeEnabled();
+		await expect.element(page.getByRole('button', { name: 'Revoke machine' })).toBeEnabled();
+		await expect.element(page.getByLabelText('Enrollment ID')).toBeEnabled();
+	});
+});
+
+describe('WorkspacesPanel revoke confirmation keyboard and focus in real Chromium', () => {
+	it('opens the confirmation from Enter, closes it with Escape without revoking, then confirms from the keyboard', async () => {
+		const onSubmit = vi.fn();
+		mountInBrowser(
+			inShell(
+				createElement(
+					WorkspacesPanel,
+					buildPanelProps({ machineRevoke: { requireConfirmation: true, onSubmit } }),
+				),
+			),
+		);
+		const enrollmentInput = page.getByLabelText('Enrollment ID');
+
+		await userEvent.click(enrollmentInput);
+		await userEvent.keyboard(ENROLLMENT_ID);
+		await userEvent.keyboard('{Enter}');
+
+		const dialog = page.getByRole('alertdialog', { name: 'Revoke machine enrollment?' });
+		await expect.element(dialog).toBeVisible();
+		await expect.element(dialog.getByText(ENROLLMENT_ID)).toBeVisible();
+		await expect.poll(() => dialog.element().contains(document.activeElement)).toBe(true);
+
+		await userEvent.keyboard('{Escape}');
+
+		await expect.element(dialog).not.toBeInTheDocument();
+		expect(onSubmit).not.toHaveBeenCalled();
+		await expect.poll(() => document.activeElement === document.body).toBe(false);
+		await expect.element(enrollmentInput).toHaveValue(ENROLLMENT_ID);
+
+		page.getByRole('button', { name: 'Revoke machine' }).element().focus();
+		await userEvent.keyboard('{Enter}');
+		await expect.element(dialog).toBeVisible();
+		const confirm = dialog.getByRole('button', { name: 'Revoke machine' });
+		confirm.element().focus();
+		await expect.element(confirm).toHaveFocus();
+		await userEvent.keyboard('{Enter}');
+
+		expect(onSubmit).toHaveBeenCalledExactlyOnceWith(ENROLLMENT_ID);
+		await expect.element(dialog).not.toBeInTheDocument();
+	});
+});
+
+describe('WorkspaceJoinRequestsSection busy and disabled states in real Chromium', () => {
+	it('disables decisions for busy and archived requests and refuses real clicks and keys', async () => {
+		const onDecide = vi.fn();
+		const busyRequest = buildJoinRequest();
+		const readyRequest = buildJoinRequest({
+			joinRequestId: '019a3dce-2000-7000-8000-0000000000j2',
+			requesterLabel: 'Linus Example',
+		});
+		const render = (archived: boolean): ReactElement =>
+			inShell(
+				createElement(
+					WorkspaceJoinRequestsSection,
+					buildJoinRequestsProps({
+						requests: [busyRequest, readyRequest],
+						busyRequestIds: new Set([busyRequest.joinRequestId]),
+						archived,
+						onDecide,
+					}),
+				),
+			);
+		const { rerender } = mountInBrowser(render(false));
+		const busyApprove = page.getByRole('button', {
+			name: 'Approve join request from Grace Example',
+		});
+		const busyDecline = page.getByRole('button', {
+			name: 'Decline join request from Grace Example',
+		});
+		const readyApprove = page.getByRole('button', {
+			name: 'Approve join request from Linus Example',
+		});
+
+		await expect.element(busyApprove).toBeDisabled();
+		await expect.element(busyDecline).toBeDisabled();
+		await userEvent.click(busyApprove, { force: true });
+		await userEvent.click(busyDecline, { force: true });
+		expect(onDecide).not.toHaveBeenCalled();
+
+		readyApprove.element().focus();
+		await expect.element(readyApprove).toHaveFocus();
+		await userEvent.keyboard('{Enter}');
+		expect(onDecide).toHaveBeenCalledExactlyOnceWith(readyRequest.joinRequestId, 'approve');
+
+		rerender(render(true));
+		await expect.element(readyApprove).toBeDisabled();
+		await userEvent.click(readyApprove, { force: true });
+		readyApprove.element().focus();
+		expect(document.activeElement).not.toBe(readyApprove.element());
+		await userEvent.keyboard('{Enter}');
+		expect(onDecide).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('Workspaces long content in real Chromium', () => {
+	it.each(LAYOUT_VIEWPORTS)(
+		'keeps long workspace names, descriptions and join request actions inside the $label page',
+		async ({ viewport }) => {
+			await page.viewport(viewport.width, viewport.height);
+			const workspaces = buildWorkspaces();
+			const { container } = mountInBrowser(
+				inShell(
+					createElement(
+						'div',
+						null,
+						createElement(
+							WorkspacesPanel,
+							buildPanelProps({
+								workspaces,
+								membershipStatus: buildManagerOfFirstWorkspace(workspaces),
+								onOpenMembers: vi.fn(),
+								onJoinWorkspaceAsOwner: vi.fn(),
+								machineRevoke: { onSubmit: vi.fn() },
+							}),
+						),
+						createElement(
+							WorkspaceJoinRequestsSection,
+							buildJoinRequestsProps({
+								requests: [
+									buildJoinRequest({
+										requesterLabel: `Requester ${'with-a-very-long-display-name-'.repeat(4)}end`,
+										note: `Please add me: ${'I maintain the release tooling for this workspace. '.repeat(5)}`,
+									}),
+								],
+							}),
+						),
+					),
+				),
+			);
+
+			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+			const longName = requireElement(
+				container.querySelector('[data-workspace-name]'),
+				'the long workspace name',
+			);
+			expect(longName.textContent).toBe(LONG_WORKSPACE_NAME);
+			expect(longName.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+			expect(longName.scrollWidth).toBeLessThanOrEqual(longName.clientWidth);
+
+			const joinRequest = requireElement(
+				container.querySelector('[data-sb-join-request]'),
+				'the join request',
+			);
+			const decisionButtons = [...joinRequest.querySelectorAll('button')];
+			expect(decisionButtons).toHaveLength(2);
+			const [decline, approve] = decisionButtons.map((button) => button.getBoundingClientRect());
+			if (decline === undefined || approve === undefined) throw new Error('Expected two actions');
+			expect(rectanglesOverlap(decline, approve)).toBe(false);
+			expect(approve.right).toBeLessThanOrEqual(joinRequest.getBoundingClientRect().right);
+
+			const memberAction = page.getByRole('button', { name: `Members of ${LONG_WORKSPACE_NAME}` });
+			await expect.element(memberAction).toBeVisible();
+			expect(memberAction.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+				window.innerWidth,
+			);
+		},
+	);
+});

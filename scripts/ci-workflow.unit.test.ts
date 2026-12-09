@@ -364,6 +364,14 @@ describe('Switchboard CI workflow topology', () => {
 		const workflow = await readRepositoryFile(ciWorkflowPath);
 		const node = sliceJobSection(workflow, 'e2e-host-node-parity', 'check');
 		const run = requireNamedStep(node, 'Run focused Node/SQLite parity E2E');
+		const browserComponents = requireNamedStep(node, 'Browser component tests');
+		expect(browserComponents).toContain('\n        run: pnpm test:browser');
+		expect(node.indexOf('      - name: Browser component tests')).toBeGreaterThan(
+			node.indexOf('      - name: Record browser version'),
+		);
+		expect(node.indexOf('      - name: Browser component tests')).toBeLessThan(
+			node.indexOf('      - name: Run focused Node/SQLite parity E2E'),
+		);
 		expect(node).toContain('    name: E2E (node parity)');
 		expect(node).not.toMatch(/continue-on-error/u);
 		expect(run).toContain("\n          SIGN_IN_TEST_HOST: 'node'\n");
