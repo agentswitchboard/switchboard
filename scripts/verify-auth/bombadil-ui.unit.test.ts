@@ -4,6 +4,7 @@ import {
 	classifyBombadilEnding,
 	explorationSurfaceNames,
 	findReachLogProblems,
+	judgeExplorationRun,
 	parseBombadilTraceJson,
 	summarizeBombadilTrace,
 	surfaceExplorationContracts,
@@ -185,6 +186,7 @@ describe('parseBombadilTraceJson and summarizeBombadilTrace', () => {
 			witnessStepFirstSeen: { decisionRecorded: 1 },
 			violationFirstSeen: { tabCountConservation: 1 },
 			offOriginUrls: ['https://challenges.example.invalid/turnstile'],
+			terminalError: null,
 		});
 	});
 
@@ -192,6 +194,107 @@ describe('parseBombadilTraceJson and summarizeBombadilTrace', () => {
 		const text = `${JSON.stringify(traceStates[0])}\n{"index":1,"metadata":{}}\n`;
 
 		expect(() => parseBombadilTraceJson(text)).toThrow();
+	});
+
+	it('refuses a TraceError record that is followed by another state', () => {
+		const text = [
+			JSON.stringify(traceStates[0]),
+			'{"action":null,"error":{"kind":"time_limit"}}',
+			JSON.stringify(traceStates[1]),
+		].join('\n');
+
+		expect(() => parseBombadilTraceJson(text)).toThrow();
+	});
+
+	it('refuses a trailing line that is neither a state nor a TraceError record', () => {
+		const text = `${JSON.stringify(traceStates[0])}\n{"action":null,"error":{"kind":"crashed"}}\n`;
+
+		expect(() => parseBombadilTraceJson(text)).toThrow();
+	});
+});
+
+describe('a trace that ends with a Bombadil 0.8.1 TraceError record', () => {
+	const origin = 'http://127.0.0.1:4100';
+	const contract = surfaceExplorationContracts.approvals;
+	/** A clean green walk of the approvals surface: every witness step reached, nothing violated. */
+	const greenStates = [
+		{
+			index: 0,
+			metadata: {
+				timestamp: 1,
+				action: null,
+				state: { url: `${origin}/` },
+				snapshots: [],
+				violations: [],
+			},
+			payload_bytes: 10,
+		},
+		{
+			index: 1,
+			metadata: {
+				timestamp: 2,
+				action: { Click: { fingerprint: { tag: 'button' }, point: { x: 1, y: 2 } } },
+				state: { url: `${origin}/` },
+				snapshots: [
+					{
+						index: 5,
+						name: 'witnessProgress',
+						value: {
+							statusTabSwitched: true,
+							workspaceFilterApplied: true,
+							decisionRecorded: true,
+						},
+					},
+				],
+				violations: [],
+			},
+			payload_bytes: 10,
+		},
+	];
+
+	function traceText(trailingRecord: string): string {
+		return `${greenStates.map((state) => JSON.stringify(state)).join('\n')}\n${trailingRecord}\n`;
+	}
+
+	function judgeGreen(trailingRecord: string): ReturnType<typeof judgeExplorationRun> {
+		return judgeExplorationRun({
+			contract,
+			purpose: { kind: 'green' },
+			exitCode: 0,
+			ending: { kind: 'time-limit' },
+			trace: summarizeBombadilTrace(parseBombadilTraceJson(traceText(trailingRecord)), origin),
+			reachFindings: [],
+		});
+	}
+
+	it('reads a time-limit TraceError as the run ending and still passes a green run', () => {
+		const record =
+			'{"action":{"Click":{"fingerprint":{"tag":"button"},"point":{"x":3,"y":4}}},"action_template_key":"click","error":{"kind":"time_limit"}}';
+
+		const parsed = parseBombadilTraceJson(traceText(record));
+
+		expect(parsed.states).toHaveLength(2);
+		expect(parsed.terminalError).toEqual({ kind: 'time_limit' });
+		expect(judgeGreen(record)).toEqual({
+			kind: 'pass',
+			summary: '2 states, 1 actions, witness reached, no violation',
+		});
+	});
+
+	it.each([
+		[
+			'{"action":null,"error":{"kind":"failed","message":"chrome crashed"}}',
+			{ kind: 'failed', message: 'chrome crashed' },
+			'trace ended with step error (failed): chrome crashed',
+		],
+		[
+			'{"action":null,"error":{"kind":"stalled"}}',
+			{ kind: 'stalled' },
+			'trace ended with step error (stalled)',
+		],
+	])('fails an otherwise green run that ended with %s', (record, terminalError, reason) => {
+		expect(parseBombadilTraceJson(traceText(record)).terminalError).toEqual(terminalError);
+		expect(judgeGreen(record)).toEqual({ kind: 'fail', reasons: [reason] });
 	});
 });
 
