@@ -23,10 +23,16 @@ export function SheetContent({
 	children,
 	side = 'right',
 	showCloseButton = true,
+	padding = 'default',
 	...props
 }: SheetPrimitive.Popup.Props & {
 	readonly side?: 'left' | 'right';
 	readonly showCloseButton?: boolean;
+	/**
+	 * Inner padding. `flush` lets a full-width header row sit on the sheet's top edge (the phone
+	 * navigation drawer lines its header up with the app's top bar); its content pads itself.
+	 */
+	readonly padding?: 'default' | 'flush';
 }): ReactElement {
 	return (
 		<SheetPrimitive.Portal>
@@ -38,7 +44,8 @@ export function SheetContent({
 				data-slot="sheet-content"
 				data-side={side}
 				className={cn(
-					'fixed inset-y-0 z-50 flex w-full max-w-md flex-col gap-6 bg-rail p-6 text-foreground shadow-2xl outline-none transition-transform duration-200 ease-out sm:p-7 data-ending-style:opacity-0 data-starting-style:opacity-0',
+					'fixed inset-y-0 z-50 flex w-full max-w-md flex-col bg-rail text-foreground shadow-2xl outline-none transition-transform duration-200 ease-out data-ending-style:opacity-0 data-starting-style:opacity-0',
+					padding === 'flush' ? 'gap-0 p-0' : 'gap-6 p-6 sm:p-7',
 					side === 'right'
 						? 'right-0 border-l border-border data-ending-style:translate-x-10 data-starting-style:translate-x-10'
 						: 'left-0 max-w-xs border-r border-border data-ending-style:-translate-x-10 data-starting-style:-translate-x-10',

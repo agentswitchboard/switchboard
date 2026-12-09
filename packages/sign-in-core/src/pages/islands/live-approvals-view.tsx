@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import {
-	ApprovalsHomeView,
 	M2ApprovalsInboxView,
+	PendingMachineLoginsCard,
 	type M2DecideCallRequest,
 	type PendingMachineLoginRow,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
@@ -46,7 +46,6 @@ export interface LiveApprovalsViewProps {
 	readonly organizationName: string;
 	readonly personLink: PersonLinkCallPorts;
 	readonly sessionApprovalFactors?: SessionApprovalFactors;
-	readonly canApproveMachines: boolean;
 	readonly pendingLogins: readonly PendingMachineLoginRow[];
 	readonly isPhone?: boolean;
 	/** The clock that labels each request's remaining time; injected so tests fix it. */
@@ -326,7 +325,6 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 			setNotice(unreadAfterDecisionNotice(outcome));
 	}
 
-	const showMachineLogins = props.canApproveMachines || props.pendingLogins.length > 0;
 	const centralWords =
 		central.kind === 'not-permitted'
 			? notPermittedWords
@@ -473,13 +471,10 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 					/>
 				) : null}
 			</div>
-			{showMachineLogins ? (
+			{/* `/approvals` lists only waiting machine logins; codes are entered on `/device`. */}
+			{props.pendingLogins.length > 0 ? (
 				<section aria-label="Machine logins">
-					<ApprovalsHomeView
-						organizationName={props.organizationName}
-						canApproveMachines={props.canApproveMachines}
-						pendingLogins={props.pendingLogins}
-					/>
+					<PendingMachineLoginsCard pendingLogins={props.pendingLogins} />
 				</section>
 			) : null}
 		</div>

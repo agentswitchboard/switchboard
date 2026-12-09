@@ -420,7 +420,7 @@ it('emits strict self-hosted CSP with font-src self and nonce substitution', () 
 const cliResumeUrl =
 	'http://127.0.0.1:3000/api/auth/oauth2/authorize?client_id=owner-cli-local&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback&scope=tool-portal%3Amanagement&resource=https%3A%2F%2Fportal.invalid%2Fmanagement&code_challenge=abc&code_challenge_method=S256';
 
-it('hides Continue to management CLI when resume is null and shows clear navigation links instead', async () => {
+it('hides Continue to management CLI when resume is null and opens Approvals instead of a destination page', async () => {
 	const response = minimalOwnerPage({
 		crypto: fixedBytesCrypto,
 		ready: true,
@@ -436,12 +436,12 @@ it('hides Continue to management CLI when resume is null and shows clear navigat
 	await expectPanelDocument(response);
 	expect(document.querySelector('#owner-sign-in')).toBeNull();
 	expect(document.body.textContent).not.toContain('Continue to management CLI');
+	// A ready browser person is sent on to /approvals (owner-ready-route.unit.test.ts observes the
+	// location replace); the served page shows only that status, never an Approve Device link.
+	expect(document.querySelector('[data-owner-ready-redirect="/approvals"]')).not.toBeNull();
+	expect(document.querySelector('[data-sb-view="owner-ready"]')).toBeNull();
 	const hrefs = [...document.querySelectorAll('a')].map((link) => link.getAttribute('href'));
-	expect(hrefs).toContain('/approvals');
-	expect(hrefs).toContain('/organization-admin');
-	expect(hrefs).toContain('/people');
-	expect(hrefs).toContain('/device');
-	expect(hrefs).toContain('/me');
+	expect(hrefs).toEqual(['/approvals']);
 });
 
 it('renders CliContinuationView for the active organization when resume is present', async () => {

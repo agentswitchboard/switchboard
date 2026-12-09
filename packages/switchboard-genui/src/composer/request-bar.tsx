@@ -19,6 +19,7 @@ import {
 	useState,
 	type ReactElement,
 	type ReactNode,
+	type RefObject,
 } from 'react';
 
 import type {
@@ -58,6 +59,8 @@ export interface RequestBarProps<TView> {
 	readonly isPhone?: boolean;
 	/** Single-line status shown in the in-bar shelf while a view streams. */
 	readonly streamingStatusLabel?: string;
+	/** The bar's input, for a host control (the shell's top-bar `⌘K`) that focuses the bar. */
+	readonly inputRef?: RefObject<HTMLInputElement | null>;
 }
 
 const REQUEST_BAR_INTERACTIVE_SELECTOR = 'button, a, input, textarea, select, [role="button"]';
@@ -87,6 +90,7 @@ export function RequestBar<TView>({
 	autoFocusOnMount = true,
 	isPhone = false,
 	streamingStatusLabel,
+	inputRef: hostInputRef,
 }: RequestBarProps<TView>): ReactElement {
 	const [internalPrompt, setInternalPrompt] = useState('');
 	const [lastSubmittedPrompt, setLastSubmittedPrompt] = useState<string | null>(null);
@@ -99,6 +103,13 @@ export function RequestBar<TView>({
 		[onQueryChange],
 	);
 	const inputRef = useRef<HTMLInputElement | null>(null);
+	const attachInput = useCallback(
+		(element: HTMLInputElement | null): void => {
+			inputRef.current = element;
+			if (hostInputRef !== undefined) hostInputRef.current = element;
+		},
+		[hostInputRef],
+	);
 	const autoFocusOnMountRef = useRef(autoFocusOnMount);
 
 	useEffect((): void => {
@@ -178,7 +189,7 @@ export function RequestBar<TView>({
 				<div className="flex items-center gap-2.5">
 					<CommandIcon className="size-4 shrink-0 text-primary-text" aria-hidden="true" />
 					<input
-						ref={inputRef}
+						ref={attachInput}
 						type="text"
 						value={prompt}
 						onChange={(event): void => {

@@ -26,6 +26,11 @@
 	max-width: min(var(--available-width), 20rem);
 }
 
+/* The phone bottom tab bar clears the home indicator on notched phones. */
+@utility phone-tab-bar-safe-area {
+	padding-bottom: env(safe-area-inset-bottom);
+}
+
 @utility approval-details-grid {
 	display: grid;
 	grid-template-rows: 1fr;

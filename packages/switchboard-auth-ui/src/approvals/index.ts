@@ -10,10 +10,12 @@ export {
 	DeviceApprovedCard,
 	DeviceDecisionMessageCard,
 	MachineLoginApprovalCard,
+	PendingMachineLoginsCard,
 	type ApprovalsHomeViewProps,
 	type MachineLoginApprovalCardProps,
 	type MachineLoginWorkspaceChoice,
 	type PendingMachineLoginRow,
+	type PendingMachineLoginsCardProps,
 } from './device-approval-cards';
 export {
 	approvalOfferSchema,

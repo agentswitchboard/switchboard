@@ -74,6 +74,7 @@ export function LiveSwitchboardShell(props: {
 	const [signOutError, setSignOutError] = React.useState<string | null>(null);
 	const switchingRef = React.useRef(false);
 	const signOutPendingRef = React.useRef(false);
+	const requestBarInputRef = React.useRef<HTMLInputElement | null>(null);
 
 	React.useEffect(() => {
 		function revalidate(event: PageTransitionEvent): void {
@@ -148,6 +149,10 @@ export function LiveSwitchboardShell(props: {
 				if (href !== undefined) location.assign(href);
 			}}
 			onSignOut={handleSignOut}
+			onOpenCommandBar={(): void => {
+				// Focus scrolls the inline Request Bar into view from anywhere on the page.
+				requestBarInputRef.current?.focus();
+			}}
 			banner={
 				<div
 					id={props.statusElementId ?? 'status'}
@@ -165,6 +170,7 @@ export function LiveSwitchboardShell(props: {
 		>
 			<LiveRequestBar
 				navigation={navigation}
+				requestBarInputRef={requestBarInputRef}
 				{...(props.knownWorkspaces === undefined ? {} : { knownWorkspaces: props.knownWorkspaces })}
 				{...(props.knownPasskeys === undefined ? {} : { knownPasskeys: props.knownPasskeys })}
 				{...(props.onCommitCreateWorkspace === undefined

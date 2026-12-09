@@ -129,7 +129,6 @@ async function renderInbox(
 				organizationId,
 				organizationName: 'research',
 				personLink: central.ports,
-				canApproveMachines: false,
 				pendingLogins: [],
 				focusedApprovalId: focusedId,
 				now: (): number => Date.parse(raisedAt),

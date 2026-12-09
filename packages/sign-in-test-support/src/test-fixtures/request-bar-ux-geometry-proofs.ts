@@ -220,7 +220,8 @@ export async function provePhoneSecurityUx(input: {
 	expect(layout.securityHeadingWidth).toBeGreaterThanOrEqual(0);
 	expect(layout.securityHeadingWidth).toBeLessThanOrEqual(1);
 	expect(layout.securityHeadingHeight).toBeLessThanOrEqual(1);
-	expect(await page.locator('kbd', { hasText: '⌘K' }).isVisible()).toBe(false);
+	// Neither the Request Bar's hint nor the desktop top bar's ⌘K chip shows on a phone.
+	expect(await page.locator('kbd', { hasText: '⌘K' }).filter({ visible: true }).count()).toBe(0);
 	await expectNoHorizontalOverflow(proof);
 	await capture(proof, 'phone-390-security-resting.png');
 

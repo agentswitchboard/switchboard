@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
 import type { ApprovalRequestRecord, M2DecideCallRequest } from './approval-schema';
+import { ApprovalsHomeView, PendingMachineLoginsCard } from './device-approval-cards';
 import { M2ApprovalsInboxView, type M2ApprovalsInboxViewProps } from './m2-approvals-inbox-view';
 import { SessionActionApprovalCard } from './session-action-approval-card';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
@@ -436,6 +437,90 @@ describe('M2ApprovalsInboxView empty, filter and keyboard states in real Chromiu
 		await expect.element(link).toHaveAttribute('href', '/approvals');
 		link.element().focus();
 		await expect.element(link).toHaveFocus();
+	});
+});
+
+const PENDING_LOGINS = [
+	{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' },
+	{ userCode: 'QRST-UVWX', machineLabel: `ci-runner-${'east-'.repeat(8)}01` },
+] as const;
+
+describe('/approvals machine logins versus /device code entry in real Chromium', () => {
+	it.each(LAYOUT_VIEWPORTS)(
+		'lists only the pending machine logins under the inbox on the $label /approvals page',
+		async ({ viewport }) => {
+			await page.viewport(viewport.width, viewport.height);
+			const { container } = mountInBrowser(
+				inShell(
+					createElement(
+						'div',
+						null,
+						createElement(M2ApprovalsInboxView, buildInboxProps()),
+						createElement(PendingMachineLoginsCard, { pendingLogins: PENDING_LOGINS }),
+					),
+				),
+			);
+
+			await expect.element(page.getByRole('table', { name: 'Pending logins' })).toBeVisible();
+			expect(
+				page
+					.getByRole('heading', { level: 1 })
+					.elements()
+					.map((h) => h.textContent),
+			).toEqual(['Approvals']);
+			expect(page.getByRole('heading', { name: 'No pending approvals' }).elements()).toHaveLength(
+				1,
+			);
+			expect(container.querySelector('input[name="user_code"]')).toBeNull();
+			expect(container.textContent).not.toContain('Code shown on your machine');
+			const reviewLinks = page.getByRole('link', { name: 'Review' });
+			expect(reviewLinks.elements().map((link) => link.getAttribute('href'))).toEqual([
+				'/device?user_code=WDJB-MJHT',
+				'/device?user_code=QRST-UVWX',
+			]);
+			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+		},
+	);
+
+	it('keeps /approvals free of the code form in the no-Central fallback and links to /device', async () => {
+		const { container } = mountInBrowser(
+			inShell(
+				createElement(ApprovalsHomeView, {
+					organizationName: 'Example Org',
+					canApproveMachines: true,
+					pendingLogins: [],
+					showCodeEntry: false,
+				}),
+			),
+		);
+
+		await expect.element(page.getByRole('heading', { name: 'No pending approvals' })).toBeVisible();
+		expect(container.querySelector('input[name="user_code"]')).toBeNull();
+		expect(container.textContent).not.toContain('Code shown on your machine');
+		await expect
+			.element(page.getByRole('link', { name: 'Enter a code from your machine' }))
+			.toHaveAttribute('href', '/device');
+	});
+
+	it('still renders the machine code entry form on /device', async () => {
+		mountInBrowser(
+			inShell(
+				createElement(ApprovalsHomeView, {
+					organizationName: 'Example Org',
+					canApproveMachines: true,
+					pendingLogins: PENDING_LOGINS,
+					viewMarker: 'device-approval',
+				}),
+			),
+		);
+
+		const codeField = page.getByRole('textbox', { name: 'Code shown on your machine' });
+		await expect.element(codeField).toBeVisible();
+		await expect.element(codeField).toHaveAttribute('placeholder', 'XXXX-XXXX');
+		await expect.element(page.getByRole('button', { name: 'Continue' })).toBeVisible();
+		expect(page.getByRole('link', { name: 'Enter a code from your machine' }).elements()).toEqual(
+			[],
+		);
 	});
 });
 

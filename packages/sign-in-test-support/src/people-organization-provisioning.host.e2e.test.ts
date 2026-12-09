@@ -276,7 +276,13 @@ it('people: every central refusal or uncertain answer leaves the organization se
 
 /** Serves the owner page and mounts its delivered island; only
  * the browser's fetch and navigation are controlled. */
-async function deliveredOwnerPage(harness: Harness): Promise<{
+async function deliveredOwnerPage(
+	harness: Harness,
+	/** Observes `location.replace`; by default any replace fails the test (retry stays put). */
+	onReplace: (url: string) => void = (): never => {
+		throw new Error('Retry must not silently navigate');
+	},
+): Promise<{
 	readonly document: Document;
 	readonly retryAndSettle: () => Promise<void>;
 	/** Waits for every request the page started, then closes. */
@@ -301,9 +307,7 @@ async function deliveredOwnerPage(harness: Harness): Promise<{
 			assign: (): never => {
 				throw new Error('Retry must not navigate away');
 			},
-			replace: (): never => {
-				throw new Error('Retry must not silently navigate');
-			},
+			replace: onReplace,
 			reload: (): never => {
 				throw new Error('Retry must not silently navigate');
 			},
@@ -365,7 +369,7 @@ it('people: in the sign-in shell, a Try again central cannot confirm says so in 
 	}
 });
 
-it('people: in the sign-in shell, a set-up organization says Ready and offers no Try again', async (): Promise<void> => {
+it('people: in the sign-in shell, a set-up organization goes straight to Approvals and offers no Try again', async (): Promise<void> => {
 	// Arrange: central confirms setup when the organization is created.
 	const harness = await startLocalAuthHarness();
 	try {
@@ -374,13 +378,18 @@ it('people: in the sign-in shell, a set-up organization says Ready and offers no
 		expect(
 			await harness.database.select({ state: organization.fleetState }).from(organization),
 		).toEqual([{ state: 'ready' }]);
+		const replaced: string[] = [];
 
 		// Act: the owner opens the signed-in page.
-		const page = await deliveredOwnerPage(harness);
+		const page = await deliveredOwnerPage(harness, (url: string): void => {
+			replaced.push(url);
+		});
 		try {
-			// Assert: the done state is the message alone.
+			// Assert: nothing is left to set up, so the page replaces itself with Approvals.
 			const { document } = page;
-			expect(document.getElementById('organization-setup-state')?.textContent).toBe('Ready');
+			expect(replaced).toEqual(['/approvals']);
+			expect(document.querySelector('[data-owner-ready-redirect="/approvals"]')).not.toBeNull();
+			expect(document.getElementById('organization-setup-state')).toBeNull();
 			expect(document.getElementById('retry-organization-provisioning')).toBeNull();
 		} finally {
 			await page.close();

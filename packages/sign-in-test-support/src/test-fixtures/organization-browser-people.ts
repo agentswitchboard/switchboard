@@ -238,7 +238,7 @@ export async function exerciseOrganizationPeople(
 	await organizationDomReady(page, `!!document.querySelector('[data-sb-view="workspaces"]')`);
 	const peoplePath = '/people';
 	const legacyPeoplePath = `/api/auth/organization/people?organizationId=${context.firstOrganizationId}`;
-	await page.click('button[aria-label="Toggle navigation"]');
+	await page.click('button[aria-label="Open menu"]');
 	const peopleLinkSelector = `[role="dialog"] nav[aria-label="Signed-in navigation"] a[href=${JSON.stringify(peoplePath)}]`;
 	await organizationDomReady(
 		page,
@@ -523,7 +523,7 @@ export async function exerciseOrganizationPeople(
 	});
 	await page.navigate(`${harness.issuer}/organization-admin`);
 	await organizationDomReady(page, `!!document.querySelector('[data-sb-view="workspaces"]')`);
-	await page.click('button[aria-label="Toggle navigation"]');
+	await page.click('button[aria-label="Open menu"]');
 	await organizationDomReady(
 		page,
 		`!!document.querySelector('[role="dialog"] nav[aria-label="Signed-in navigation"]')`,
