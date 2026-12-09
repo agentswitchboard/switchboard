@@ -1,6 +1,6 @@
 ---
 name: verify-auth
-description: "Verify Switchboard's passkey, organization, CLI, agent, machine-login, self-hosted pair and deployed smoke sign-in journeys on Node, workerd and hosted Cloudflare deployments. Use for changes to those flows, switchboard-pair, post-deploy verification, the B2 evidence routes or a guard's sensitivity check."
+description: "Verify Switchboard's passkey, organization, CLI, agent, machine-login, self-hosted pair and deployed smoke sign-in journeys, and Bombadil UI exploration, on Node, workerd and hosted Cloudflare deployments. Use for changes to those flows, switchboard-pair, post-deploy verification, the B2 evidence routes or a guard's sensitivity check."
 ---
 
 # Verify Switchboard sign-in

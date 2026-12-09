@@ -53,5 +53,6 @@ The following fixture state has process lifetime:
 
 Proof covers local Node/workerd, real SQLite/D1, controlled providers, a software
 authenticator and an injected clock. It does not establish real provider or
-physical-authenticator behavior, hosted Cloudflare, concurrent interleavings, or
-Bombadil coverage. Keep runtime receipts outside Git.
+physical-authenticator behavior, hosted Cloudflare, or concurrent interleavings.
+Bombadil UI exploration lives in `packages/sign-in-test-support/src/bombadil/`
+(`pnpm verify:sign-in:bombadil`). Keep runtime receipts outside Git.
