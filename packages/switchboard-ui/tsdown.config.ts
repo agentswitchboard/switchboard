@@ -20,6 +20,7 @@ export default defineConfig({
 	entry: {
 		index: 'src/index.ts',
 		ceremony: 'src/ceremony/index.ts',
+		markdown: 'src/markdown/index.ts',
 		shell: 'src/shell/switchboard-shell.tsx',
 		topology: 'src/topology/switchboard-graph-canvas.tsx',
 		...uiEntries,

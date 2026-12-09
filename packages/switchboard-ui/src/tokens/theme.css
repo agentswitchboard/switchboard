@@ -31,6 +31,27 @@
 	padding-bottom: env(safe-area-inset-bottom);
 }
 
+/*
+ * The Markdown composer's editable surface. TipTap runs with `injectCSS: false` (no runtime
+ * <style> tag under the page CSP), so ProseMirror's required whitespace rules and the
+ * Placeholder hint (`data-placeholder` on the empty first paragraph) live here instead.
+ */
+@utility markdown-composer-editor {
+	position: relative;
+	white-space: pre-wrap;
+	white-space: break-spaces;
+	overflow-wrap: break-word;
+	font-variant-ligatures: none;
+
+	& p.is-editor-empty:first-child::before {
+		content: attr(data-placeholder);
+		float: left;
+		height: 0;
+		pointer-events: none;
+		color: var(--sb-text-faint);
+	}
+}
+
 @utility approval-details-grid {
 	display: grid;
 	grid-template-rows: 1fr;
