@@ -442,6 +442,9 @@ importers:
       '@agent-collaboration/switchboard-ui':
         specifier: workspace:*
         version: link:../switchboard-ui
+      '@antithesishq/bombadil':
+        specifier: 0.8.1
+        version: 0.8.1
       '@better-auth/utils':
         specifier: 0.5.0
         version: 0.5.0
@@ -999,6 +1002,10 @@ packages:
 
   '@agent-vm/tool-portal@0.0.153':
     resolution: {integrity: sha512-cWzHFNlc8fVSkCVk+bxLeF7gnfPQj+T6bDH7fASsEEbeRBDrkveBpBadcnermVLtxcxe0ce2GbqfrfU8cJ6Y+g==}
+
+  '@antithesishq/bombadil@0.8.1':
+    resolution: {integrity: sha512-Te7Xa2VfQiZI93yY7trWh76xOzUQZRjOGRGxY38c2lHax0Z0blaf+PQO/0yAEUApv9rGSG0SJKv7rtRxsUVXQg==}
+    hasBin: true
 
   '@apidevtools/json-schema-ref-parser@11.9.3':
     resolution: {integrity: sha512-60vepv88RwcJtSHrD6MjIL6Ta3SOYbgfnkHb+ppAVK+o9mXprRtulx7VlRl3lN3bbvysAfCS7WMVfhUYemB0IQ==}
@@ -6460,6 +6467,8 @@ snapshots:
       - '@cfworker/json-schema'
       - hono-rate-limiter
       - supports-color
+
+  '@antithesishq/bombadil@0.8.1': {}
 
   '@apidevtools/json-schema-ref-parser@11.9.3':
     dependencies:

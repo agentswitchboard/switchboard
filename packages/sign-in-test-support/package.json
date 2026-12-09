@@ -47,6 +47,7 @@
 	"devDependencies": {
 		"@agent-collaboration/switchboard-auth-ui": "workspace:*",
 		"@agent-collaboration/switchboard-ui": "workspace:*",
+		"@antithesishq/bombadil": "0.8.1",
 		"@better-auth/utils": "0.5.0",
 		"@hegeldev/hegel": "0.4.10",
 		"@levischuck/tiny-cbor": "0.2.11",

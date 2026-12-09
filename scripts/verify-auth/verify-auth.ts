@@ -1,3 +1,10 @@
+/** Verify Switchboard sign-in journeys against a target commit. Use --help.
+ * Input: [people | organization | revision-fence] --commit <commit> [--flows <csv>] [--checks <csv>].
+ * Run from the repository root: pnpm verify:sign-in --commit <sha> runs the five baseline local
+ * journeys on cloudflare and node in a fresh temporary checkout; `people` runs the People receipt;
+ * `organization` and `revision-fence` run the B2 evidence routes with a private --target-file.
+ * Writes a private report.json and prints its path; exits non-zero when a journey fails.
+ */
 import { verificationMain } from './verification-cli';
 
 const args = process.argv.slice(2);
