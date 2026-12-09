@@ -10,7 +10,13 @@ import {
 	type OwnerReadyDestination,
 	type StepUpPendingMethod,
 } from '@agent-collaboration/switchboard-auth-ui/ceremony';
-import { buttonVariants, toast } from '@agent-collaboration/switchboard-ui';
+import {
+	BrandMark,
+	buttonVariants,
+	CeremonyFrame,
+	Spinner,
+	toast,
+} from '@agent-collaboration/switchboard-ui';
 import { ArrowLeftIcon } from 'lucide-react';
 import * as React from 'react';
 import { z } from 'zod';
@@ -96,14 +102,58 @@ function FleetSetupRetryCard(props: {
 	);
 }
 
+/**
+ * A signed-in browser person with nothing left to do on `/owner-ready` (no factor step, no
+ * organization to choose or create, no CLI to continue, fleet setup not pending) goes straight to
+ * Approvals instead of a page of destination buttons.
+ */
+export function ownerReadyGoesStraightToApprovals(state: OwnerReadyState): boolean {
+	return (
+		state.showNavigationLink &&
+		!state.noOrganization &&
+		state.resume === null &&
+		!state.selectionRequired &&
+		!state.createOrganization &&
+		state.factorPage !== 'enroll-app' &&
+		state.factorPage !== 'confirm' &&
+		(state.organizationSetup === undefined || state.organizationSetup.state === 'ready')
+	);
+}
+
+/** Shown for the moment before `/approvals` loads; the link covers a navigation that stalls. */
+function OpeningApprovalsStatus(): React.ReactElement {
+	return (
+		<CeremonyFrame>
+			<div data-owner-ready-redirect="/approvals" className="flex flex-1 flex-col gap-6">
+				<BrandMark />
+				<div
+					role="status"
+					aria-live="polite"
+					className="flex items-center gap-2 text-sm text-muted-foreground"
+				>
+					<Spinner />
+					<span>Opening Approvals…</span>
+				</div>
+				<div className="flex">
+					<a href="/approvals" className={buttonVariants({ variant: 'secondary' })}>
+						Open Approvals
+					</a>
+				</div>
+			</div>
+		</CeremonyFrame>
+	);
+}
+
 export function OwnerReadyRouteView(props: {
 	readonly state: OwnerReadyState;
 	readonly onAddPasskey: () => Promise<boolean>;
 	readonly onConfirmPasskey: () => Promise<boolean>;
 	readonly onVerifyAppCode: (code: string) => Promise<boolean>;
 	readonly onVerifyRecoveryCode: (code: string) => Promise<boolean>;
+	/** Replaces the page's location (default `location.replace`); injected so tests observe it. */
+	readonly replaceLocation?: (path: string) => void;
 }): React.ReactElement {
-	const { state } = props;
+	const { state, replaceLocation } = props;
 	const targetOwnerReady = ownerReadyLocation(
 		state.resume,
 		state.deviceUserCode,
@@ -126,6 +176,13 @@ export function OwnerReadyRouteView(props: {
 	const [cliInitialized, setCliInitialized] = React.useState(false);
 	const [confirmMethod, setConfirmMethod] = React.useState<StepUpPendingMethod>(null);
 	const [confirmError, setConfirmError] = React.useState<string | null>(null);
+	const goesStraightToApprovals = ownerReadyGoesStraightToApprovals(state);
+
+	React.useEffect((): void => {
+		if (!goesStraightToApprovals) return;
+		if (replaceLocation === undefined) location.replace('/approvals');
+		else replaceLocation('/approvals');
+	}, [goesStraightToApprovals, replaceLocation]);
 
 	const organizationTask = organizationTaskOf(state);
 	const factorPending = factorStepPending(state.factorPage);
@@ -473,6 +530,12 @@ export function OwnerReadyRouteView(props: {
 		);
 	}
 
+	if (goesStraightToApprovals) {
+		return <OpeningApprovalsStatus />;
+	}
+
+	// Still here: organization setup is pending or failed. Machine codes are entered on `/device`
+	// from a machine login's link, so no destination points there.
 	const destinations: OwnerReadyDestination[] = state.showNavigationLink
 		? [
 				{ href: '/approvals', label: 'Approvals', primary: true },
@@ -480,7 +543,6 @@ export function OwnerReadyRouteView(props: {
 					? [{ href: '/organization-admin', label: 'Workspaces' }]
 					: []),
 				...(state.showPeopleLink ? [{ href: '/people', label: 'People' }] : []),
-				...(state.showMachinesLink ? [{ href: '/device', label: 'Approve Device' }] : []),
 				{ href: '/me', label: 'Security' },
 			]
 		: [];

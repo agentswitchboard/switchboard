@@ -3,6 +3,7 @@
  * person-link frames, the island's own root, and the page actions the tests drive. Never imported
  * by production code.
  */
+import type { PendingMachineLoginRow } from '@agent-collaboration/switchboard-auth-ui/approvals';
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
@@ -311,7 +312,7 @@ export function useLiveApprovalsRoot(): void {
 
 export async function renderLiveApprovals(props: {
 	readonly ports: PersonLinkCallPorts;
-	readonly canApproveMachines?: boolean;
+	readonly pendingLogins?: readonly PendingMachineLoginRow[];
 	readonly waitingCounts?: number[];
 	readonly focusedApprovalId?: string;
 	readonly sessionApprovalFactors?: SessionApprovalFactors;
@@ -323,8 +324,9 @@ export async function renderLiveApprovals(props: {
 				organizationId,
 				organizationName: 'Research',
 				personLink: props.ports,
-				canApproveMachines: props.canApproveMachines ?? true,
-				pendingLogins: [{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' }],
+				pendingLogins: props.pendingLogins ?? [
+					{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' },
+				],
 				now: fixedNow,
 				...(props.focusedApprovalId === undefined
 					? {}

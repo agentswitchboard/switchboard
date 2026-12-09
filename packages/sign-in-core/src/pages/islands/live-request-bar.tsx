@@ -25,6 +25,8 @@ export interface LiveRequestBarProps {
 	readonly onEngagedChange?: (engaged: boolean) => void;
 	/** The signed-in page beneath the bar; dimmed and click-to-return while the bar is engaged. */
 	readonly children?: React.ReactNode;
+	/** The bar's input, focused by the shell's top-bar `⌘` / `⌘K` controls. */
+	readonly requestBarInputRef?: React.RefObject<HTMLInputElement | null>;
 }
 
 const LIVE_COMPOSER_HREFS: Readonly<Record<ComposerDestination, string>> = {
@@ -89,6 +91,7 @@ export function LiveRequestBar({
 	onCommitRemovePasskey,
 	onEngagedChange,
 	children,
+	requestBarInputRef,
 }: LiveRequestBarProps): React.ReactElement {
 	const navigate = React.useCallback(
 		(href: string): void => {
@@ -187,6 +190,7 @@ export function LiveRequestBar({
 			onCommitRemovePasskey={handleCommitRemovePasskey}
 			{...(onEngagedChange === undefined ? {} : { onEngagedChange })}
 			{...(children === undefined ? {} : { pageContent: children })}
+			{...(requestBarInputRef === undefined ? {} : { requestBarInputRef })}
 		/>
 	);
 }

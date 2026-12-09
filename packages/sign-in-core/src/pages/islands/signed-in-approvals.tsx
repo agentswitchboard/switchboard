@@ -26,7 +26,6 @@ export function SignedInApprovals(props: {
 					{...(props.sessionApprovalFactors === undefined
 						? {}
 						: { sessionApprovalFactors: props.sessionApprovalFactors })}
-					canApproveMachines={navigation.showMachines === true}
 					pendingLogins={navigation.pendingDevices ?? []}
 					onWaitingCountChange={setCentralWaitingCount}
 					{...(navigation.focusedApprovalId === undefined
@@ -41,6 +40,7 @@ export function SignedInApprovals(props: {
 					organizationName={navigation.activeOrganization.organizationName}
 					canApproveMachines={navigation.showMachines === true}
 					pendingLogins={navigation.pendingDevices ?? []}
+					showCodeEntry={false}
 				/>
 			)}
 		</LiveSwitchboardShell>

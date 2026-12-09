@@ -320,15 +320,65 @@ export interface PendingMachineLoginRow {
 	readonly machineLabel: string;
 }
 
+export interface PendingMachineLoginsCardProps {
+	readonly pendingLogins: readonly PendingMachineLoginRow[];
+}
+
+/** Pending machine logins, each with a `Review` link to its `/device` page. No heading or form. */
+export function PendingMachineLoginsCard(props: PendingMachineLoginsCardProps): ReactElement {
+	return (
+		<Card padding="flush" data-sb-view="pending-machine-logins">
+			<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
+				Pending logins ({props.pendingLogins.length})
+			</div>
+			<Table aria-label="Pending logins">
+				<TableHeader>
+					<TableRow>
+						<TableHead>Machine</TableHead>
+						<TableHead>Status</TableHead>
+						<TableHead>Action</TableHead>
+					</TableRow>
+				</TableHeader>
+				<TableBody>
+					{props.pendingLogins.map(({ userCode, machineLabel }) => (
+						<TableRow key={userCode}>
+							<TableCell weight="semibold">{machineLabel}</TableCell>
+							<TableCell>
+								<Badge variant="warning" dot>
+									Waiting for approval
+								</Badge>
+							</TableCell>
+							<TableCell>
+								<a
+									href={`/device?user_code=${encodeURIComponent(userCode)}`}
+									className={buttonVariants({ variant: 'secondary', size: 'sm' })}
+								>
+									Review
+								</a>
+							</TableCell>
+						</TableRow>
+					))}
+				</TableBody>
+			</Table>
+		</Card>
+	);
+}
+
 export interface ApprovalsHomeViewProps {
 	readonly organizationName: string;
 	readonly canApproveMachines: boolean;
 	readonly pendingLogins: readonly PendingMachineLoginRow[];
 	readonly viewMarker?: 'approvals-home' | 'device-approval';
+	/**
+	 * Show the `Code shown on your machine` entry form (default `true`, for `/device`). `/approvals`
+	 * passes `false` and offers a link to `/device` instead.
+	 */
+	readonly showCodeEntry?: boolean;
 }
 
 export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 	const viewMarker = props.viewMarker ?? 'approvals-home';
+	const showCodeEntry = props.showCodeEntry ?? true;
 
 	return (
 		<div data-sb-view={viewMarker} className="flex flex-col gap-5">
@@ -340,40 +390,7 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 			</div>
 
 			{props.pendingLogins.length > 0 ? (
-				<Card padding="flush">
-					<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
-						Pending logins ({props.pendingLogins.length})
-					</div>
-					<Table aria-label="Pending logins">
-						<TableHeader>
-							<TableRow>
-								<TableHead>Machine</TableHead>
-								<TableHead>Status</TableHead>
-								<TableHead>Action</TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{props.pendingLogins.map(({ userCode, machineLabel }) => (
-								<TableRow key={userCode}>
-									<TableCell weight="semibold">{machineLabel}</TableCell>
-									<TableCell>
-										<Badge variant="warning" dot>
-											Waiting for approval
-										</Badge>
-									</TableCell>
-									<TableCell>
-										<a
-											href={`/device?user_code=${encodeURIComponent(userCode)}`}
-											className={buttonVariants({ variant: 'secondary', size: 'sm' })}
-										>
-											Review
-										</a>
-									</TableCell>
-								</TableRow>
-							))}
-						</TableBody>
-					</Table>
-				</Card>
+				<PendingMachineLoginsCard pendingLogins={props.pendingLogins} />
 			) : (
 				<Card padding="md">
 					<div className="flex items-start gap-3">
@@ -390,7 +407,16 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 				</Card>
 			)}
 
-			{props.canApproveMachines ? (
+			{props.canApproveMachines && !showCodeEntry ? (
+				<div className="flex">
+					<a href="/device" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+						<span>Enter a code from your machine</span>
+						<ArrowRightIcon aria-hidden="true" />
+					</a>
+				</div>
+			) : null}
+
+			{props.canApproveMachines && showCodeEntry ? (
 				<Card padding="md">
 					<form method="get" action="/device" className="flex flex-col gap-3">
 						<div className="flex flex-col gap-1.5">

@@ -54,7 +54,7 @@ async function expectDestinations(
 	).toBe(active.href);
 
 	await page.setViewportSize({ width: 400, height: 844 });
-	await page.getByRole('button', { name: 'Toggle navigation' }).click();
+	await page.getByRole('button', { name: 'Open menu' }).click();
 	const sheet = page.getByRole('dialog', { name: 'Sidebar' });
 	await sheet.waitFor();
 	expect(
@@ -63,9 +63,13 @@ async function expectDestinations(
 			.getByRole('link')
 			.allTextContents(),
 	).toEqual(names);
-	expect(await sheet.getByRole('link', { name: active.name }).getAttribute('aria-current')).toBe(
-		'page',
-	);
+	// The drawer footer's "Security & Passkeys" link also matches "Security"; read the nav list.
+	expect(
+		await sheet
+			.getByRole('navigation', { name: 'Signed-in navigation' })
+			.getByRole('link', { name: active.name })
+			.getAttribute('aria-current'),
+	).toBe('page');
 	expect(await sheet.getByRole('link', { name: 'Workspaces' }).count()).toBe(
 		options.showOrganizationAdmin === true ? 1 : 0,
 	);

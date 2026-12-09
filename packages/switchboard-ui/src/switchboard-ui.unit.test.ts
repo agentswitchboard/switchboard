@@ -205,7 +205,9 @@ describe('SwitchboardShell primitive', () => {
 		);
 
 		expect(container.querySelector('[data-sb-frame="switchboard-shell"]')).not.toBeNull();
-		fireEvent.click(screen.getByRole('button', { name: 'Workspaces' }));
+		// jsdom applies no CSS, so the phone tab bar is queryable too; use the desktop sidebar.
+		const sidebar = within(screen.getByRole('complementary', { name: 'Primary navigation' }));
+		fireEvent.click(sidebar.getByRole('button', { name: 'Workspaces' }));
 		expect(onSelectRoute).toHaveBeenCalledWith('workspaces');
 
 		fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
@@ -229,10 +231,12 @@ describe('SwitchboardShell primitive', () => {
 			),
 		);
 
-		expect(screen.getByRole('button', { name: 'Workspaces' }).getAttribute('aria-current')).toBe(
+		// jsdom applies no CSS, so the phone tab bar is queryable too; use the desktop sidebar.
+		const sidebar = within(screen.getByRole('complementary', { name: 'Primary navigation' }));
+		expect(sidebar.getByRole('button', { name: 'Workspaces' }).getAttribute('aria-current')).toBe(
 			'page',
 		);
-		expect(screen.getByRole('button', { name: /Approvals/ }).hasAttribute('aria-current')).toBe(
+		expect(sidebar.getByRole('button', { name: /Approvals/ }).hasAttribute('aria-current')).toBe(
 			false,
 		);
 		expect(screen.queryByRole('button', { name: 'Security' })).toBeNull();

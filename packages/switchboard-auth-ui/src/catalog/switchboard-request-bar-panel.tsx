@@ -15,6 +15,7 @@ import {
 	useState,
 	type ReactElement,
 	type ReactNode,
+	type RefObject,
 } from 'react';
 
 import {
@@ -103,6 +104,8 @@ export interface SwitchboardRequestBarPanelProps {
 	 * and a click on it (or Escape) returns to the page.
 	 */
 	readonly pageContent?: ReactNode;
+	/** The Request Bar's input, so the shell's top-bar `⌘K` control can focus it. */
+	readonly requestBarInputRef?: RefObject<HTMLInputElement | null>;
 }
 
 const OPEN_MODAL_SURFACE_SELECTOR = '[role="dialog"], [role="alertdialog"]';
@@ -146,6 +149,7 @@ export function SwitchboardRequestBarPanel({
 	isPhone,
 	onEngagedChange,
 	pageContent,
+	requestBarInputRef,
 }: SwitchboardRequestBarPanelProps): ReactElement {
 	const [scopedPanel, setScopedPanel] = useState<ScopedPanelState>(() =>
 		createInitialPanelState(orgKey),
@@ -659,6 +663,7 @@ export function SwitchboardRequestBarPanel({
 				onRetryStream={handleRetryStream}
 				onDismissStream={handleDismissStream}
 				{...(isPhone === undefined ? {} : { isPhone })}
+				{...(requestBarInputRef === undefined ? {} : { inputRef: requestBarInputRef })}
 				draftBlockedNotice={draftBlockedNotice}
 				onDismissDraftBlockedNotice={(): void => {
 					updateScopedPanel((current) => ({ ...current, draftBlockedNotice: null }));

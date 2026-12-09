@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-import { SwitchboardShell } from './shell/switchboard-shell';
+import { SwitchboardShell, type SwitchboardShellProps } from './shell/switchboard-shell';
 import { ConfirmActionButton } from './ui/confirm-action-button';
 import { FilterBar, FilterChip, FilterPicker, type FilterPickerOption } from './ui/filter-picker';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
@@ -47,6 +47,15 @@ afterEach(async () => {
 
 function readHorizontalPageOverflow(): number {
 	return document.documentElement.scrollWidth - window.innerWidth;
+}
+
+function rectanglesOverlap(first: DOMRect, second: DOMRect): boolean {
+	return (
+		first.left < second.right &&
+		second.left < first.right &&
+		first.top < second.bottom &&
+		second.top < first.bottom
+	);
 }
 
 function requireElement(element: Element | null, description: string): HTMLElement {
@@ -266,6 +275,277 @@ describe('Tabs in a real browser', () => {
 		await expect
 			.poll(() => Math.round(indicator.getBoundingClientRect().width))
 			.toBe(Math.round(decided.element().getBoundingClientRect().width));
+	});
+});
+
+const SHELL_ROUTE_HREFS = {
+	approvals: '/approvals',
+	workspaces: '/organization-admin',
+	people: '/people',
+	security: '/me',
+} as const;
+
+function buildLiveShellProps(
+	overrides: Partial<SwitchboardShellProps> = {},
+): SwitchboardShellProps {
+	return {
+		organizationName: 'Example Org',
+		activeOrganizationId: 'org-example',
+		organizations: [
+			{ id: 'org-example', name: 'Example Org', roleLabel: 'Owner' },
+			{ id: 'org-other', name: 'Other Org', roleLabel: 'Member' },
+		],
+		onSelectOrganization: vi.fn(),
+		activeRoute: 'approvals',
+		visibleRoutes: ['approvals', 'workspaces', 'people', 'security'],
+		routeHrefs: SHELL_ROUTE_HREFS,
+		pendingApprovalCount: 3,
+		account: { name: 'shravan.sunder', email: 'shravan@example.test', roleLabel: 'Owner' },
+		onSelectRoute: vi.fn(),
+		onSignOut: vi.fn(),
+		...overrides,
+	};
+}
+
+function requireTabBar(): HTMLElement {
+	return requireElement(document.querySelector('[data-sb-phone-tab-bar]'), 'the phone tab bar');
+}
+
+describe('SwitchboardShell phone chrome in a real browser', () => {
+	it('shows an uncluttered top bar, icon-anchored tab badge and no horizontal overflow at 390px', async () => {
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		const onOpenCommandBar = vi.fn();
+		const { container } = mountInBrowser(
+			createElement(
+				SwitchboardShell,
+				buildLiveShellProps({ onOpenCommandBar }),
+				createElement('p', null, 'Page content'),
+			),
+		);
+		const topBar = requireElement(
+			container.querySelector('[data-sb-top-bar="phone"]'),
+			'the phone top bar',
+		);
+
+		await expect.element(page.getByRole('button', { name: 'Open menu' })).toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Open command bar' })).toBeVisible();
+		expect(topBar.textContent).toBe('Approvals');
+		expect(page.getByRole('button', { name: /Filter or ask/u }).elements()).toEqual([]);
+		await expect
+			.element(
+				page.elementLocator(
+					requireElement(container.querySelector('[data-sb-top-bar="desktop"]'), 'desktop bar'),
+				),
+			)
+			.not.toBeVisible();
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+
+		const tabs = page.getByRole('navigation', { name: 'Tab navigation' });
+		await expect.element(tabs).toBeVisible();
+		expect(
+			tabs
+				.getByRole('link')
+				.elements()
+				.map((link) => link.textContent),
+		).toEqual([
+			// The badge sits on the icon, ahead of the label: read as "3 Approvals".
+			'3Approvals',
+			'Workspaces',
+			'People',
+			'Security',
+		]);
+		const approvalsTab = tabs.getByRole('link', { name: /Approvals/u });
+		await expect.element(approvalsTab).toHaveAttribute('aria-current', 'page');
+		await expect.element(approvalsTab).toHaveAttribute('href', '/approvals');
+		const badge = requireElement(
+			approvalsTab.element().querySelector('[data-sb-tab-badge]'),
+			'the Approvals badge',
+		);
+		const icon = requireElement(
+			approvalsTab.element().querySelector('svg')?.parentElement ?? null,
+			'icon',
+		);
+		const badgeBox = badge.getBoundingClientRect();
+		const iconBox = icon.getBoundingClientRect();
+		expect(badgeBox.top).toBeLessThan(iconBox.top);
+		expect(badgeBox.right).toBeGreaterThan(iconBox.right);
+		expect(rectanglesOverlap(badgeBox, iconBox)).toBe(true);
+		const tabBox = requireTabBar().getBoundingClientRect();
+		expect(Math.round(tabBox.bottom)).toBe(window.innerHeight);
+		expect(tabBox.right).toBeLessThanOrEqual(window.innerWidth);
+
+		await userEvent.click(page.getByRole('button', { name: 'Open command bar' }));
+		expect(onOpenCommandBar).toHaveBeenCalledTimes(1);
+	});
+
+	it('opens a drawer whose header lines up with the top bar and holds the organization and account', async () => {
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		const onSignOut = vi.fn();
+		const { container } = mountInBrowser(
+			createElement(SwitchboardShell, buildLiveShellProps({ onSignOut })),
+		);
+		const topBar = requireElement(
+			container.querySelector('[data-sb-top-bar="phone"]'),
+			'the phone top bar',
+		);
+
+		await userEvent.click(page.getByRole('button', { name: 'Open menu' }));
+
+		const drawer = page.getByRole('dialog', { name: 'Sidebar' });
+		await expect.element(drawer).toBeVisible();
+		const header = requireElement(document.querySelector('[data-sb-drawer-header]'), 'header');
+		await expect
+			.poll(() => Math.round(header.getBoundingClientRect().bottom))
+			.toBe(Math.round(topBar.getBoundingClientRect().bottom));
+		expect(Math.round(header.getBoundingClientRect().top)).toBe(0);
+		expect(getComputedStyle(header).borderBottomWidth).toBe(
+			getComputedStyle(topBar).borderBottomWidth,
+		);
+		const closeButton = drawer.getByRole('button', { name: 'Close menu' });
+		await expect.element(closeButton).toBeVisible();
+		expect(drawer.getByRole('button', { name: 'Close', exact: true }).elements()).toEqual([]);
+		expect(
+			rectanglesOverlap(
+				closeButton.element().getBoundingClientRect(),
+				header.getBoundingClientRect(),
+			),
+		).toBe(true);
+		await expect.element(drawer.getByText('Switchboard', { exact: true })).toBeVisible();
+		await expect.element(drawer.getByRole('button', { name: 'Switch organization' })).toBeVisible();
+		await expect
+			.element(
+				drawer
+					.getByRole('navigation', { name: 'Signed-in navigation' })
+					.getByRole('link', { name: /Approvals/u }),
+			)
+			.toHaveAttribute('aria-current', 'page');
+		const account = page.elementLocator(
+			requireElement(document.querySelector('[data-sb-drawer-account]'), 'drawer account footer'),
+		);
+		await expect.element(account.getByText('SS', { exact: true })).toBeVisible();
+		await expect.element(account.getByText('shravan@example.test')).toBeVisible();
+		await expect
+			.element(account.getByRole('link', { name: 'Security & Passkeys' }))
+			.toHaveAttribute('href', '/me');
+
+		await userEvent.click(account.getByRole('button', { name: 'Sign out' }));
+		expect(onSignOut).toHaveBeenCalledTimes(1);
+		await expect.element(drawer).not.toBeInTheDocument();
+	});
+
+	it('hides the tab bar while a person types into a text field and restores it on blur', async () => {
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		mountInBrowser(
+			createElement(
+				SwitchboardShell,
+				buildLiveShellProps(),
+				createElement('input', { type: 'text', 'aria-label': 'Search field' }),
+				createElement('input', { type: 'checkbox', 'aria-label': 'Choice box' }),
+			),
+		);
+		const tabBar = requireTabBar();
+		expect(tabBar.hasAttribute('data-keyboard-hidden')).toBe(false);
+
+		await userEvent.click(page.getByRole('textbox', { name: 'Search field' }));
+		await expect.poll(() => tabBar.getAttribute('data-keyboard-hidden')).toBe('true');
+		expect(tabBar.getAttribute('aria-hidden')).toBe('true');
+		await expect.poll(() => getComputedStyle(tabBar).opacity).toBe('0');
+
+		await userEvent.click(page.getByRole('checkbox', { name: 'Choice box' }));
+		await expect.poll(() => tabBar.hasAttribute('data-keyboard-hidden')).toBe(false);
+		expect(tabBar.hasAttribute('aria-hidden')).toBe(false);
+		await expect.element(page.getByRole('navigation', { name: 'Tab navigation' })).toBeVisible();
+	});
+
+	it('keeps the tab bar when a text field takes focus without a gesture (Request Bar autofocus)', async () => {
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		Object.defineProperty(navigator, 'userActivation', {
+			configurable: true,
+			value: { isActive: false, hasBeenActive: false },
+		});
+		try {
+			mountInBrowser(
+				createElement(
+					SwitchboardShell,
+					buildLiveShellProps(),
+					createElement('input', { type: 'text', 'aria-label': 'Autofocused field' }),
+				),
+			);
+			const tabBar = requireTabBar();
+
+			page.getByRole('textbox', { name: 'Autofocused field' }).element().focus();
+
+			await expect.element(page.getByRole('textbox', { name: 'Autofocused field' })).toHaveFocus();
+			expect(tabBar.hasAttribute('data-keyboard-hidden')).toBe(false);
+		} finally {
+			Reflect.deleteProperty(navigator, 'userActivation');
+		}
+	});
+
+	it('keeps desktop chrome only when isPhone is false and phone chrome when isPhone is true', async () => {
+		const { container, rerender } = mountInBrowser(
+			createElement(SwitchboardShell, buildLiveShellProps({ isPhone: false })),
+		);
+		expect(container.querySelector('[data-sb-phone-tab-bar]')).toBeNull();
+		expect(container.querySelector('[data-sb-top-bar="phone"]')).toBeNull();
+
+		rerender(createElement(SwitchboardShell, buildLiveShellProps({ isPhone: true })));
+
+		await expect.element(page.getByRole('navigation', { name: 'Tab navigation' })).toBeVisible();
+		expect(container.querySelector('[data-sb-top-bar="desktop"]')).toBeNull();
+		expect(container.querySelector('aside[aria-label="Primary navigation"]')).toBeNull();
+	});
+});
+
+describe('SwitchboardShell desktop chrome in a real browser', () => {
+	it('carries only the ⌘K trigger in a slim top bar and a circular initials avatar in the sidebar', async () => {
+		const onOpenCommandBar = vi.fn();
+		const { container } = mountInBrowser(
+			createElement(SwitchboardShell, buildLiveShellProps({ onOpenCommandBar })),
+		);
+		const topBar = requireElement(
+			container.querySelector('[data-sb-top-bar="desktop"]'),
+			'the desktop top bar',
+		);
+
+		const trigger = page.getByRole('button', { name: /Filter or ask…/u });
+		await expect.element(trigger).toBeVisible();
+		expect(topBar.textContent).toBe('Filter or ask…⌘K');
+		expect(Math.round(trigger.element().getBoundingClientRect().right)).toBeGreaterThan(
+			window.innerWidth - 40,
+		);
+		// Role queries skip display:none chrome, so the hidden phone bars are located by element.
+		await expect.element(page.elementLocator(requireTabBar())).not.toBeVisible();
+		await expect
+			.element(
+				page.elementLocator(
+					requireElement(container.querySelector('[data-sb-top-bar="phone"]'), 'phone bar'),
+				),
+			)
+			.not.toBeVisible();
+		const avatar = requireElement(
+			container.querySelector('aside [data-sb-account-avatar]'),
+			'the sidebar avatar',
+		);
+		expect(avatar.textContent).toBe('SS');
+		expect(getComputedStyle(avatar).borderRadius).not.toBe('0px');
+
+		await userEvent.click(trigger);
+		expect(onOpenCommandBar).toHaveBeenCalledTimes(1);
+	});
+
+	it('omits the trigger when no command bar is wired', async () => {
+		const { container } = mountInBrowser(
+			createElement(
+				SwitchboardShell,
+				buildLiveShellProps({
+					account: { name: 'alice', email: 'alice@example.test', roleLabel: 'Member' },
+				}),
+			),
+		);
+
+		expect(page.getByRole('button', { name: /Filter or ask/u }).elements()).toEqual([]);
+		expect(container.querySelector('aside [data-sb-account-avatar]')?.textContent).toBe('A');
 	});
 });
 

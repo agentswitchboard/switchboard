@@ -1,0 +1,170 @@
+import { cn } from 'cn';
+import { useEffect, useState, type ReactElement } from 'react';
+
+import type { ShellNavItem, ShellRouteHrefs } from './shell-navigation-parts';
+import type { SwitchboardDestination } from './switchboard-shell';
+
+/** `<input>` types that never raise a software keyboard. */
+const NON_TEXT_INPUT_TYPES: ReadonlySet<string> = new Set([
+	'checkbox',
+	'radio',
+	'button',
+	'submit',
+	'reset',
+	'file',
+	'range',
+	'color',
+]);
+
+/** Static column classes (Tailwind reads them at build time); one column per visible destination. */
+const TAB_COLUMN_CLASSES: Readonly<Record<number, string>> = {
+	1: 'grid-cols-1',
+	2: 'grid-cols-2',
+	3: 'grid-cols-3',
+	4: 'grid-cols-4',
+	5: 'grid-cols-5',
+};
+
+/** Visual viewport height lost to an on-screen keyboard (iOS and Android both shrink it). */
+const SOFTWARE_KEYBOARD_VIEWPORT_LOSS_PX = 150;
+
+function isTextEntryElement(target: EventTarget | null): boolean {
+	if (target instanceof HTMLTextAreaElement) return true;
+	if (target instanceof HTMLInputElement) return !NON_TEXT_INPUT_TYPES.has(target.type);
+	return target instanceof HTMLElement && target.isContentEditable;
+}
+
+/**
+ * A software keyboard opens only for a focus the person caused. Programmatic focus outside a
+ * gesture (the Request Bar's autofocus on mount) raises no keyboard, so it must not hide the tabs.
+ */
+function focusFollowsUserGesture(): boolean {
+	// Browsers without User Activation v2 fall back to treating every text-entry focus as a gesture.
+	return 'userActivation' in navigator ? navigator.userActivation.isActive : true;
+}
+
+/**
+ * Whether a phone's software keyboard is (likely) open: a text-entry element took focus from a
+ * person's gesture, or the visual viewport shrank by more than a keyboard's height.
+ */
+export function useSoftwareKeyboardOpen(): boolean {
+	const [textEntryFocused, setTextEntryFocused] = useState(false);
+	const [visualViewportShrunk, setVisualViewportShrunk] = useState(false);
+
+	useEffect(() => {
+		const handleFocusIn = (event: FocusEvent): void => {
+			setTextEntryFocused(isTextEntryElement(event.target) && focusFollowsUserGesture());
+		};
+		const handleFocusOut = (event: FocusEvent): void => {
+			if (!isTextEntryElement(event.relatedTarget)) setTextEntryFocused(false);
+		};
+		// Absent (not null) where Visual Viewport is unsupported, whatever lib.dom says.
+		const visualViewport = 'visualViewport' in window ? window.visualViewport : null;
+		const measureVisualViewport = (): void => {
+			if (visualViewport === null) return;
+			setVisualViewportShrunk(
+				window.innerHeight - visualViewport.height > SOFTWARE_KEYBOARD_VIEWPORT_LOSS_PX,
+			);
+		};
+		document.addEventListener('focusin', handleFocusIn);
+		document.addEventListener('focusout', handleFocusOut);
+		visualViewport?.addEventListener('resize', measureVisualViewport);
+		measureVisualViewport();
+		return (): void => {
+			document.removeEventListener('focusin', handleFocusIn);
+			document.removeEventListener('focusout', handleFocusOut);
+			visualViewport?.removeEventListener('resize', measureVisualViewport);
+		};
+	}, []);
+
+	return textEntryFocused || visualViewportShrunk;
+}
+
+function PendingCountBadge(props: { readonly count: number }): ReactElement {
+	return (
+		<span
+			data-sb-tab-badge=""
+			className="absolute -top-1.5 -right-2.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-warning-border bg-warning-tint px-1 text-xs leading-none font-bold text-warning tabular-nums ring-2 ring-rail"
+		>
+			{props.count}
+		</span>
+	);
+}
+
+/**
+ * Phone bottom tab bar: one equal column per visible destination, an icon-anchored pending badge
+ * on Approvals, and hidden while the software keyboard is open so it never rides above it.
+ */
+export function PhoneBottomTabBar(props: {
+	readonly items: readonly ShellNavItem[];
+	readonly activeRoute: SwitchboardDestination;
+	readonly pendingCount: number;
+	readonly responsive: boolean;
+	readonly routeHrefs?: ShellRouteHrefs;
+	readonly onSelectRoute: (route: SwitchboardDestination) => void;
+}): ReactElement {
+	const keyboardOpen = useSoftwareKeyboardOpen();
+
+	return (
+		<nav
+			aria-label="Tab navigation"
+			data-sb-phone-tab-bar=""
+			{...(keyboardOpen ? { 'aria-hidden': true, 'data-keyboard-hidden': 'true' } : {})}
+			className={cn(
+				'phone-tab-bar-safe-area fixed inset-x-0 bottom-0 z-30 border-t border-border-subtle bg-rail/95 backdrop-blur transition duration-200 ease-out',
+				props.responsive ? 'md:hidden' : '',
+				keyboardOpen ? 'pointer-events-none translate-y-full opacity-0' : '',
+			)}
+		>
+			<div className={cn('grid', TAB_COLUMN_CLASSES[props.items.length] ?? 'grid-cols-5')}>
+				{props.items.map((item) => {
+					const Icon = item.icon;
+					const isActive = props.activeRoute === item.id;
+					const href = props.routeHrefs?.[item.id];
+					const itemClass = cn(
+						'flex min-w-0 flex-col items-center justify-center gap-1 py-2 text-xs font-medium transition-colors',
+						isActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+					);
+					const content = (
+						<>
+							<span className="relative inline-flex">
+								<Icon className="size-5" aria-hidden="true" />
+								{item.id === 'approvals' && props.pendingCount > 0 ? (
+									<PendingCountBadge count={props.pendingCount} />
+								) : null}
+							</span>
+							<span className="max-w-full truncate">{item.label}</span>
+						</>
+					);
+					if (href !== undefined) {
+						return (
+							<a
+								key={item.id}
+								href={href}
+								aria-current={isActive ? 'page' : undefined}
+								tabIndex={keyboardOpen ? -1 : undefined}
+								className={itemClass}
+							>
+								{content}
+							</a>
+						);
+					}
+					return (
+						<button
+							key={item.id}
+							type="button"
+							aria-current={isActive ? 'page' : undefined}
+							tabIndex={keyboardOpen ? -1 : undefined}
+							onClick={(): void => {
+								props.onSelectRoute(item.id);
+							}}
+							className={itemClass}
+						>
+							{content}
+						</button>
+					);
+				})}
+			</div>
+		</nav>
+	);
+}

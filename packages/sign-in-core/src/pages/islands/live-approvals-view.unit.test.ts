@@ -60,8 +60,17 @@ it("renders central's approvals above the machine logins and counts the waiting 
 	expect(cardButton(endedAllowDeclineId, 'Allow')).toBeUndefined();
 	expect(card(allowDeclineId)).toBeNull();
 	const machineLogins = document.querySelector('section[aria-label="Machine logins"]');
-	expect(machineLogins?.querySelector('[data-sb-view="approvals-home"]')).not.toBeNull();
+	expect(machineLogins?.querySelector('[data-sb-view="pending-machine-logins"]')).not.toBeNull();
 	expect(machineLogins?.textContent).toContain('build-mac');
+	expect(machineLogins?.querySelector('a[href="/device?user_code=WDJB-MJHT"]')?.textContent).toBe(
+		'Review',
+	);
+	// `/approvals` never repeats the page heading or squats a machine-code entry form.
+	expect([...document.querySelectorAll('h1')].map((heading) => heading.textContent)).toEqual([
+		'Approvals',
+	]);
+	expect(document.querySelector('input[name="user_code"]')).toBeNull();
+	expect(document.body.textContent).not.toContain('Code shown on your machine');
 	expect(waitingCounts.at(-1)).toBe(2);
 	// Waiting requests are listed on their own first; the history listing adds only the ended one.
 	expect(central.calls).toStrictEqual([
@@ -246,7 +255,7 @@ it('says the person may not decide approvals and still shows their machine login
 		);
 	});
 	expect(document.querySelector('[data-sb-view="m2-approvals-inbox"]')).toBeNull();
-	expect(document.querySelector('[data-sb-view="approvals-home"]')).not.toBeNull();
+	expect(document.querySelector('[data-sb-view="pending-machine-logins"]')).not.toBeNull();
 	expect(waitingCounts.at(-1)).toBe(0);
 	expect(central.calls).toHaveLength(1);
 });
@@ -261,7 +270,7 @@ it('says approvals are unavailable when central does not answer, and Refresh loa
 			return listings === 1 ? { kind: 'close' } : undefined;
 		},
 	});
-	await renderLiveApprovals({ ports: central.ports, canApproveMachines: false });
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
 	await vi.waitFor(() => {
 		expect(statusWords()).toBe('Approvals are unavailable right now. Refresh to try again.');
 	});
@@ -281,6 +290,9 @@ it('says approvals are unavailable when central does not answer, and Refresh loa
 	expect(statusWords()).toBe('');
 	// The failed load stopped at its first listing; Refresh lists waiting, then all.
 	expect(listings).toBe(3);
+	// With no machine login waiting, `/approvals` shows no machine-login card at all.
+	expect(document.querySelector('section[aria-label="Machine logins"]')).toBeNull();
+	expect(document.querySelector('[data-sb-view="pending-machine-logins"]')).toBeNull();
 });
 
 it.each([

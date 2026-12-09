@@ -1,31 +1,43 @@
 import { cn } from 'cn';
 import {
 	CheckCircle2Icon,
-	ChevronDownIcon,
 	ChevronsUpDownIcon,
+	CommandIcon,
 	CpuIcon,
 	LayersIcon,
 	LogOutIcon,
 	MenuIcon,
 	ShieldCheckIcon,
 	UsersIcon,
+	XIcon,
 } from 'lucide-react';
 import { useState, type ReactElement, type ReactNode } from 'react';
 
-import { Badge } from '../ui/badge';
-import { Button } from '../ui/button';
+import { BrandMark } from '../ui/brand-mark';
+import { Button, buttonVariants } from '../ui/button';
 import {
 	DropdownMenu,
 	DropdownMenuContent,
-	DropdownMenuGroup,
 	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuRadioGroup,
-	DropdownMenuRadioItem,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
+import {
+	Sheet,
+	SheetClose,
+	SheetContent,
+	SheetDescription,
+	SheetHeader,
+	SheetTitle,
+} from '../ui/sheet';
+import { PhoneBottomTabBar } from './phone-bottom-tab-bar';
+import {
+	AccountAvatar,
+	OrganizationHeader,
+	ShellNavList,
+	type ShellNavItem,
+	type ShellRouteHrefs,
+} from './shell-navigation-parts';
 
 /** Canonical signed-in navigation destinations (E5). */
 export type SwitchboardDestination =
@@ -62,7 +74,7 @@ export interface SwitchboardShellProps {
 	/** Destinations this person may open (R4). Defaults to all five. */
 	readonly visibleRoutes?: readonly SwitchboardDestination[];
 	/** Optional live URLs per destination. When present, nav items render real `<a>` links. */
-	readonly routeHrefs?: Partial<Readonly<Record<SwitchboardDestination, string>>>;
+	readonly routeHrefs?: ShellRouteHrefs;
 	/**
 	 * Organizations the person can switch between. The organization header becomes a switcher
 	 * menu only when both this and `onSelectOrganization` are supplied; otherwise it is a static
@@ -72,7 +84,10 @@ export interface SwitchboardShellProps {
 	readonly switchingOrganization?: boolean;
 	readonly onSelectOrganization?: (organizationId: string) => void;
 	readonly onSelectRoute: (route: SwitchboardDestination) => void;
+	/** Replaces the built-in phone drawer (the demo owns its own). */
 	readonly onOpenMobileNav?: () => void;
+	/** Opens the page's Request Bar from the top bar (`⌘` on phone, `⌘K` on desktop). */
+	readonly onOpenCommandBar?: () => void;
 	readonly onSignOut: () => void;
 	/** Optional banner rendered above main content (e.g., persisted org-switch refusal). */
 	readonly banner?: ReactNode;
@@ -85,136 +100,262 @@ const NAV_ITEMS = [
 	{ id: 'machines', label: 'Machines', icon: CpuIcon },
 	{ id: 'people', label: 'People', icon: UsersIcon },
 	{ id: 'security', label: 'Security', icon: ShieldCheckIcon },
-] as const satisfies readonly {
-	readonly id: SwitchboardDestination;
-	readonly label: string;
-	readonly icon: typeof CheckCircle2Icon;
-}[];
+] as const satisfies readonly ShellNavItem[];
 
-function OrganizationHeaderLabel(props: { readonly organizationName: string }): ReactElement {
-	return (
-		<span className="flex min-w-0 items-center gap-2">
-			<span className="sb-brand-mark grid size-5 shrink-0 place-items-center rounded text-xs font-extrabold text-primary-foreground">
-				S
-			</span>
-			<span className="truncate">{props.organizationName}</span>
-		</span>
-	);
-}
-
-function OrganizationSwitcherMenu(props: {
-	readonly organizationName: string;
-	readonly activeOrganizationId?: string;
-	readonly organizations: readonly SwitchboardShellOrganization[];
-	readonly switching?: boolean;
-	readonly onSelectOrganization: (organizationId: string) => void;
-}): ReactElement {
-	const activeValue =
-		props.activeOrganizationId ??
-		props.organizations.find((org) => org.name === props.organizationName)?.id ??
-		props.organizations[0]?.id ??
-		'';
-
-	return (
-		<DropdownMenu>
-			<DropdownMenuTrigger
-				variant="rail-select"
-				aria-label="Switch organization"
-				disabled={props.switching === true}
-			>
-				<OrganizationHeaderLabel organizationName={props.organizationName} />
-				<ChevronDownIcon className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
-			</DropdownMenuTrigger>
-			<DropdownMenuContent side="bottom" align="start">
-				<DropdownMenuGroup>
-					<DropdownMenuLabel>Switch organization</DropdownMenuLabel>
-					<DropdownMenuRadioGroup
-						value={activeValue}
-						onValueChange={(nextId): void => {
-							if (typeof nextId === 'string') {
-								props.onSelectOrganization(nextId);
-							}
-						}}
-					>
-						{props.organizations.map((organization) => (
-							<DropdownMenuRadioItem key={organization.id} value={organization.id}>
-								<span className="truncate">{organization.name}</span>
-								{organization.roleLabel !== undefined ? (
-									<span className="ml-auto text-xs text-faint-foreground">
-										{organization.roleLabel}
-									</span>
-								) : null}
-							</DropdownMenuRadioItem>
-						))}
-					</DropdownMenuRadioGroup>
-				</DropdownMenuGroup>
-			</DropdownMenuContent>
-		</DropdownMenu>
-	);
-}
-
-function ShellNavList(props: {
-	readonly items: readonly (typeof NAV_ITEMS)[number][];
-	readonly activeRoute: SwitchboardDestination;
+function DesktopSidebar(props: {
+	readonly shell: SwitchboardShellProps;
+	readonly items: readonly ShellNavItem[];
 	readonly pendingCount: number;
-	readonly routeHrefs?: Partial<Readonly<Record<SwitchboardDestination, string>>>;
-	readonly onSelectRoute: (route: SwitchboardDestination) => void;
-	readonly onAfterSelect?: () => void;
+	readonly responsive: boolean;
+}): ReactElement {
+	const { shell } = props;
+	return (
+		<aside
+			aria-label="Primary navigation"
+			className={cn(
+				'sticky top-0 h-screen w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-border-subtle bg-rail px-2.5 py-3',
+				props.responsive ? 'hidden md:flex' : 'flex',
+			)}
+		>
+			<OrganizationHeader shell={shell} />
+
+			<div className="flex flex-col gap-1">
+				<span className="px-2.5 text-xs font-semibold uppercase tracking-wider text-faint-foreground">
+					Workspace
+				</span>
+				<ShellNavList
+					items={props.items}
+					activeRoute={shell.activeRoute}
+					pendingCount={props.pendingCount}
+					{...(shell.routeHrefs === undefined ? {} : { routeHrefs: shell.routeHrefs })}
+					onSelectRoute={shell.onSelectRoute}
+				/>
+			</div>
+
+			<div className="mt-auto border-t border-border-subtle pt-2.5">
+				<DropdownMenu>
+					<DropdownMenuTrigger variant="row" aria-label="Account menu">
+						<span className="flex min-w-0 items-center gap-2">
+							<AccountAvatar accountName={shell.account.name} />
+							<span className="flex min-w-0 flex-col">
+								<span className="truncate text-xs font-medium text-foreground">
+									{shell.account.name}
+								</span>
+								<span className="text-xs text-faint-foreground">{shell.account.roleLabel}</span>
+							</span>
+						</span>
+						<ChevronsUpDownIcon
+							className="size-3.5 shrink-0 text-faint-foreground"
+							aria-hidden="true"
+						/>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent side="top" align="start">
+						<div className="px-2.5 py-1.5">
+							<div className="text-xs font-semibold text-foreground">{shell.account.name}</div>
+							<div className="font-mono text-xs text-faint-foreground">{shell.account.email}</div>
+						</div>
+						<DropdownMenuSeparator />
+						{shell.routeHrefs?.security !== undefined ? (
+							<DropdownMenuItem render={<a href={shell.routeHrefs.security} />}>
+								<ShieldCheckIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+								<span>Security &amp; Passkeys</span>
+							</DropdownMenuItem>
+						) : (
+							<DropdownMenuItem
+								onClick={(): void => {
+									shell.onSelectRoute('security');
+								}}
+							>
+								<ShieldCheckIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+								<span>Security &amp; Passkeys</span>
+							</DropdownMenuItem>
+						)}
+						<DropdownMenuSeparator />
+						<DropdownMenuItem variant="destructive" onClick={shell.onSignOut}>
+							<LogOutIcon className="size-3.5" aria-hidden="true" />
+							<span>Sign out</span>
+						</DropdownMenuItem>
+					</DropdownMenuContent>
+				</DropdownMenu>
+			</div>
+		</aside>
+	);
+}
+
+/** Desktop utility bar: page title and organization live in the sidebar, so it carries only `⌘K`. */
+function DesktopTopBar(props: {
+	readonly responsive: boolean;
+	readonly onOpenCommandBar?: () => void;
 }): ReactElement {
 	return (
-		<nav aria-label="Signed-in navigation" className="flex flex-col gap-0.5">
-			{props.items.map((item) => {
-				const Icon = item.icon;
-				const isActive = props.activeRoute === item.id;
-				const href = props.routeHrefs?.[item.id];
-				const itemClass = cn(
-					'flex items-center justify-between rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors',
-					isActive
-						? 'bg-accent text-foreground'
-						: 'text-muted-foreground hover:bg-accent/45 hover:text-foreground',
-				);
-				const content = (
-					<>
-						<span className="flex items-center gap-2">
-							<Icon className="size-4 shrink-0" aria-hidden="true" />
-							<span>{item.label}</span>
-						</span>
-						{item.id === 'approvals' && props.pendingCount > 0 ? (
-							<Badge variant="warning">{props.pendingCount}</Badge>
-						) : null}
-					</>
-				);
-				if (href !== undefined) {
-					return (
-						<a
-							key={item.id}
-							href={href}
-							aria-current={isActive ? 'page' : undefined}
-							className={itemClass}
+		<header
+			data-sb-top-bar="desktop"
+			className={cn(
+				'h-13 items-center justify-end gap-2 border-b border-border-subtle bg-rail/60 px-6',
+				props.responsive ? 'hidden md:flex' : 'flex',
+			)}
+		>
+			{props.onOpenCommandBar !== undefined ? (
+				<Button
+					type="button"
+					variant="secondary"
+					size="sm"
+					aria-keyshortcuts="Meta+K Control+K"
+					onClick={props.onOpenCommandBar}
+				>
+					<CommandIcon aria-hidden="true" />
+					<span>Filter or ask…</span>
+					<kbd className="rounded border border-border-subtle bg-card px-1 font-mono text-xs text-faint-foreground">
+						⌘K
+					</kbd>
+				</Button>
+			) : null}
+		</header>
+	);
+}
+
+/** Phone top bar: borderless menu toggle and page title on the left, `⌘` on the right. */
+function PhoneTopBar(props: {
+	readonly activeLabel: string;
+	readonly responsive: boolean;
+	readonly onOpenMenu: () => void;
+	readonly onOpenCommandBar?: () => void;
+}): ReactElement {
+	return (
+		<header
+			data-sb-top-bar="phone"
+			className={cn(
+				'flex h-13 items-center justify-between gap-2 border-b border-border-subtle bg-rail px-3',
+				props.responsive ? 'md:hidden' : '',
+			)}
+		>
+			<div className="flex min-w-0 items-center gap-1.5">
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon"
+					aria-label="Open menu"
+					onClick={props.onOpenMenu}
+				>
+					<MenuIcon aria-hidden="true" />
+				</Button>
+				<span className="truncate text-sm font-semibold text-foreground">{props.activeLabel}</span>
+			</div>
+			{props.onOpenCommandBar !== undefined ? (
+				<Button
+					type="button"
+					variant="secondary"
+					size="icon"
+					aria-label="Open command bar"
+					onClick={props.onOpenCommandBar}
+				>
+					<CommandIcon aria-hidden="true" />
+				</Button>
+			) : null}
+		</header>
+	);
+}
+
+/**
+ * Phone slide-over drawer. Its header row has the top bar's height and border so both dividers
+ * line up, and its outlined close button replaces the Sheet's floating `×`.
+ */
+function PhoneNavDrawer(props: {
+	readonly shell: SwitchboardShellProps;
+	readonly items: readonly ShellNavItem[];
+	readonly pendingCount: number;
+	readonly open: boolean;
+	readonly onOpenChange: (open: boolean) => void;
+}): ReactElement {
+	const { shell } = props;
+	const closeDrawer = (): void => {
+		props.onOpenChange(false);
+	};
+	const securityHref = shell.routeHrefs?.security;
+	return (
+		<Sheet open={props.open} onOpenChange={props.onOpenChange}>
+			<SheetContent side="left" aria-label="Sidebar" showCloseButton={false} padding="flush">
+				<div className="sr-only">
+					<SheetHeader>
+						<SheetTitle>Sidebar</SheetTitle>
+						<SheetDescription>Switchboard navigation</SheetDescription>
+					</SheetHeader>
+				</div>
+				<div
+					data-sb-drawer-header=""
+					className="flex h-13 shrink-0 items-center justify-between border-b border-border-subtle px-4"
+				>
+					<BrandMark />
+					<SheetClose aria-label="Close menu" render={<Button variant="secondary" size="icon" />}>
+						<XIcon aria-hidden="true" />
+					</SheetClose>
+				</div>
+				<div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
+					<OrganizationHeader shell={shell} onAfterSelect={closeDrawer} />
+					<ShellNavList
+						items={props.items}
+						activeRoute={shell.activeRoute}
+						pendingCount={props.pendingCount}
+						{...(shell.routeHrefs === undefined ? {} : { routeHrefs: shell.routeHrefs })}
+						onSelectRoute={shell.onSelectRoute}
+						onAfterSelect={closeDrawer}
+					/>
+					<div
+						data-sb-drawer-account=""
+						className="mt-auto flex flex-col gap-2 border-t border-border-subtle pt-3"
+					>
+						<div className="flex min-w-0 items-center gap-2.5 px-1">
+							<AccountAvatar accountName={shell.account.name} />
+							<div className="flex min-w-0 flex-col">
+								<span className="truncate text-xs font-semibold text-foreground">
+									{shell.account.name}
+								</span>
+								<span className="truncate font-mono text-xs text-faint-foreground">
+									{shell.account.email}
+								</span>
+								<span className="text-xs text-faint-foreground">{shell.account.roleLabel}</span>
+							</div>
+						</div>
+						{securityHref !== undefined ? (
+							<a
+								href={securityHref}
+								className={buttonVariants({ variant: 'ghost', size: 'sm', align: 'start' })}
+								onClick={closeDrawer}
+							>
+								<ShieldCheckIcon aria-hidden="true" />
+								<span>Security &amp; Passkeys</span>
+							</a>
+						) : (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								align="start"
+								onClick={(): void => {
+									closeDrawer();
+									shell.onSelectRoute('security');
+								}}
+							>
+								<ShieldCheckIcon aria-hidden="true" />
+								<span>Security &amp; Passkeys</span>
+							</Button>
+						)}
+						<Button
+							type="button"
+							variant="destructive"
+							size="sm"
 							onClick={(): void => {
-								props.onAfterSelect?.();
+								closeDrawer();
+								shell.onSignOut();
 							}}
 						>
-							{content}
-						</a>
-					);
-				}
-				return (
-					<button
-						key={item.id}
-						type="button"
-						aria-current={isActive ? 'page' : undefined}
-						onClick={(): void => {
-							props.onSelectRoute(item.id);
-							props.onAfterSelect?.();
-						}}
-						className={itemClass}
-					>
-						{content}
-					</button>
-				);
-			})}
-		</nav>
+							<LogOutIcon aria-hidden="true" />
+							<span>Sign out</span>
+						</Button>
+					</div>
+				</div>
+			</SheetContent>
+		</Sheet>
 	);
 }
 
@@ -225,15 +366,12 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 	const isResponsive = props.isPhone === undefined;
 	const pendingCount = props.pendingApprovalCount ?? 0;
 	const activeLabel = NAV_ITEMS.find((item) => item.id === props.activeRoute)?.label ?? 'Approvals';
-	const avatarInitial = props.account.name.trim().charAt(0).toUpperCase() || 'S';
 	const visibleRoutes = props.visibleRoutes;
 	const visibleNavItems =
 		visibleRoutes === undefined
 			? NAV_ITEMS
 			: NAV_ITEMS.filter((item) => visibleRoutes.includes(item.id));
-	const organizations = props.organizations;
-	const onSelectOrganization = props.onSelectOrganization;
-	const hasSwitcher = organizations !== undefined && onSelectOrganization !== undefined;
+	const ownsPhoneDrawer = !isExplicitDesktop && props.onOpenMobileNav === undefined;
 
 	const openMobileNav = (): void => {
 		if (props.onOpenMobileNav !== undefined) {
@@ -253,130 +391,43 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 			)}
 		>
 			{!isExplicitPhone ? (
-				<aside
-					aria-label="Primary navigation"
-					className={cn(
-						'sticky top-0 h-screen w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-border-subtle bg-rail px-2.5 py-3',
-						isResponsive ? 'hidden md:flex' : 'flex',
-					)}
-				>
-					{hasSwitcher ? (
-						<OrganizationSwitcherMenu
-							organizationName={props.organizationName}
-							{...(props.activeOrganizationId === undefined
-								? {}
-								: { activeOrganizationId: props.activeOrganizationId })}
-							organizations={organizations}
-							{...(props.switchingOrganization === undefined
-								? {}
-								: { switching: props.switchingOrganization })}
-							onSelectOrganization={onSelectOrganization}
-						/>
-					) : (
-						<div className="flex items-center gap-2 rounded-md border border-border-subtle bg-card/40 px-2.5 py-1.5 text-sm font-medium text-foreground">
-							<OrganizationHeaderLabel organizationName={props.organizationName} />
-						</div>
-					)}
-
-					<div className="flex flex-col gap-1">
-						<span className="px-2.5 text-xs font-semibold uppercase tracking-wider text-faint-foreground">
-							Workspace
-						</span>
-						<ShellNavList
-							items={visibleNavItems}
-							activeRoute={props.activeRoute}
-							pendingCount={pendingCount}
-							{...(props.routeHrefs === undefined ? {} : { routeHrefs: props.routeHrefs })}
-							onSelectRoute={props.onSelectRoute}
-						/>
-					</div>
-
-					<div className="mt-auto border-t border-border-subtle pt-2.5">
-						<DropdownMenu>
-							<DropdownMenuTrigger variant="row" aria-label="Account menu">
-								<span className="flex min-w-0 items-center gap-2">
-									<span className="grid size-6 shrink-0 place-items-center rounded-full border border-border bg-elevated text-xs font-semibold text-foreground">
-										{avatarInitial}
-									</span>
-									<span className="flex min-w-0 flex-col">
-										<span className="truncate text-xs font-medium text-foreground">
-											{props.account.name}
-										</span>
-										<span className="text-xs text-faint-foreground">{props.account.roleLabel}</span>
-									</span>
-								</span>
-								<ChevronsUpDownIcon
-									className="size-3.5 shrink-0 text-faint-foreground"
-									aria-hidden="true"
-								/>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent side="top" align="start">
-								<div className="px-2.5 py-1.5">
-									<div className="text-xs font-semibold text-foreground">{props.account.name}</div>
-									<div className="font-mono text-xs text-faint-foreground">
-										{props.account.email}
-									</div>
-								</div>
-								<DropdownMenuSeparator />
-								{props.routeHrefs?.security !== undefined ? (
-									<DropdownMenuItem render={<a href={props.routeHrefs.security} />}>
-										<ShieldCheckIcon
-											className="size-3.5 text-muted-foreground"
-											aria-hidden="true"
-										/>
-										<span>Security &amp; Passkeys</span>
-									</DropdownMenuItem>
-								) : (
-									<DropdownMenuItem
-										onClick={(): void => {
-											props.onSelectRoute('security');
-										}}
-									>
-										<ShieldCheckIcon
-											className="size-3.5 text-muted-foreground"
-											aria-hidden="true"
-										/>
-										<span>Security &amp; Passkeys</span>
-									</DropdownMenuItem>
-								)}
-								<DropdownMenuSeparator />
-								<DropdownMenuItem variant="destructive" onClick={props.onSignOut}>
-									<LogOutIcon className="size-3.5" aria-hidden="true" />
-									<span>Sign out</span>
-								</DropdownMenuItem>
-							</DropdownMenuContent>
-						</DropdownMenu>
-					</div>
-				</aside>
+				<DesktopSidebar
+					shell={props}
+					items={visibleNavItems}
+					pendingCount={pendingCount}
+					responsive={isResponsive}
+				/>
 			) : null}
 
 			<div className="flex min-w-0 flex-1 flex-col">
-				<header className="flex h-13 items-center justify-between gap-3 border-b border-border-subtle bg-rail px-4 sm:px-5">
-					<div className="flex min-w-0 items-center gap-2.5">
-						{!isExplicitDesktop ? (
-							<div className={isResponsive ? 'md:hidden' : ''}>
-								<Button
-									type="button"
-									variant="secondary"
-									size="sm"
-									aria-label="Toggle navigation"
-									onClick={openMobileNav}
-								>
-									<MenuIcon className="size-4" aria-hidden="true" />
-									<span>Menu</span>
-								</Button>
-							</div>
-						) : null}
-						<span className="truncate text-sm font-semibold text-foreground">{activeLabel}</span>
-					</div>
-					<span className="truncate text-xs text-faint-foreground">{props.organizationName}</span>
-				</header>
+				{!isExplicitDesktop ? (
+					<PhoneTopBar
+						activeLabel={activeLabel}
+						responsive={isResponsive}
+						onOpenMenu={openMobileNav}
+						{...(props.onOpenCommandBar === undefined
+							? {}
+							: { onOpenCommandBar: props.onOpenCommandBar })}
+					/>
+				) : null}
+				{!isExplicitPhone ? (
+					<DesktopTopBar
+						responsive={isResponsive}
+						{...(props.onOpenCommandBar === undefined
+							? {}
+							: { onOpenCommandBar: props.onOpenCommandBar })}
+					/>
+				) : null}
 
 				<main
 					className={cn(
 						'mx-auto flex w-full min-w-0 flex-1 flex-col gap-5',
 						props.wideContent === true ? 'max-w-7xl' : 'max-w-5xl',
-						isExplicitPhone ? 'p-3.5' : 'px-4 py-5 sm:px-7 sm:py-6',
+						isExplicitPhone
+							? 'p-3.5 pb-20'
+							: isExplicitDesktop
+								? 'px-4 py-5 sm:px-7 sm:py-6'
+								: 'px-4 pt-5 pb-20 sm:px-7 sm:pt-6 md:pb-6',
 					)}
 				>
 					{props.banner}
@@ -384,63 +435,25 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 				</main>
 			</div>
 
-			{isResponsive && props.onOpenMobileNav === undefined ? (
-				<Sheet open={internalMobileNavOpen} onOpenChange={setInternalMobileNavOpen}>
-					<SheetContent side="left" aria-label="Sidebar">
-						<div className="sr-only">
-							<SheetHeader>
-								<SheetTitle>Sidebar</SheetTitle>
-								<SheetDescription>Switchboard navigation</SheetDescription>
-							</SheetHeader>
-						</div>
-						{hasSwitcher ? (
-							<OrganizationSwitcherMenu
-								organizationName={props.organizationName}
-								{...(props.activeOrganizationId === undefined
-									? {}
-									: { activeOrganizationId: props.activeOrganizationId })}
-								organizations={organizations}
-								{...(props.switchingOrganization === undefined
-									? {}
-									: { switching: props.switchingOrganization })}
-								onSelectOrganization={(orgId): void => {
-									setInternalMobileNavOpen(false);
-									onSelectOrganization(orgId);
-								}}
-							/>
-						) : null}
-						<ShellNavList
-							items={visibleNavItems}
-							activeRoute={props.activeRoute}
-							pendingCount={pendingCount}
-							{...(props.routeHrefs === undefined ? {} : { routeHrefs: props.routeHrefs })}
-							onSelectRoute={props.onSelectRoute}
-							onAfterSelect={(): void => {
-								setInternalMobileNavOpen(false);
-							}}
-						/>
-						<div className="mt-auto border-t border-border-subtle pt-4">
-							<div className="mb-3 px-1">
-								<div className="text-xs font-semibold text-foreground">{props.account.name}</div>
-								<div className="font-mono text-xs text-faint-foreground">{props.account.email}</div>
-							</div>
-							<div className="flex flex-col">
-								<Button
-									type="button"
-									variant="destructive"
-									size="sm"
-									onClick={(): void => {
-										setInternalMobileNavOpen(false);
-										props.onSignOut();
-									}}
-								>
-									<LogOutIcon className="size-3.5" aria-hidden="true" />
-									<span>Sign out</span>
-								</Button>
-							</div>
-						</div>
-					</SheetContent>
-				</Sheet>
+			{!isExplicitDesktop ? (
+				<PhoneBottomTabBar
+					items={visibleNavItems}
+					activeRoute={props.activeRoute}
+					pendingCount={pendingCount}
+					responsive={isResponsive}
+					{...(props.routeHrefs === undefined ? {} : { routeHrefs: props.routeHrefs })}
+					onSelectRoute={props.onSelectRoute}
+				/>
+			) : null}
+
+			{ownsPhoneDrawer ? (
+				<PhoneNavDrawer
+					shell={props}
+					items={visibleNavItems}
+					pendingCount={pendingCount}
+					open={internalMobileNavOpen}
+					onOpenChange={setInternalMobileNavOpen}
+				/>
 			) : null}
 		</div>
 	);

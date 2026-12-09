@@ -331,7 +331,7 @@ export async function observeNavigationComposition(browser: NavigationBrowser): 
 	).toBe(registered.name);
 	await row.getByRole('button', { name: 'Cancel' }).click();
 	await proof.page.setViewportSize({ width: 400, height: 844 });
-	await proof.page.getByRole('button', { name: 'Toggle navigation' }).click();
+	await proof.page.getByRole('button', { name: 'Open menu' }).click();
 	const sheet = proof.page.getByRole('dialog', { name: 'Sidebar' });
 	await sheet.waitFor();
 	expect(await sheet.getByRole('navigation', { name: 'Signed-in navigation' }).count()).toBe(1);
