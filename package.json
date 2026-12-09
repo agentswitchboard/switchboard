@@ -46,6 +46,7 @@
 		"verify:sign-in": "tsx scripts/verify-auth/verify-auth.ts",
 		"verify:sign-in:deployed": "tsx scripts/verify-auth/deployed-smoke.ts",
 		"verify:sign-in:perf": "tsx scripts/verify-auth/page-performance.ts",
+		"verify:sign-in:bombadil": "tsx scripts/verify-auth/bombadil-ui.ts",
 		"test:watch": "vitest"
 	},
 	"devDependencies": {
