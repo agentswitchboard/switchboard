@@ -55,14 +55,26 @@ export function AlertDialogFooter({ className, ...props }: ComponentProps<'div'>
 	);
 }
 
+/**
+ * `destructive`: the warning title of a confirm-before-destroying dialog. `ceremony`: the larger
+ * neutral heading of a sign-in style ceremony (for example the step-up confirmation dialog).
+ */
+const alertDialogTitleToneClasses = {
+	destructive: 'text-base font-semibold text-destructive',
+	ceremony: 'text-lg leading-tight font-semibold tracking-tight text-foreground',
+} as const;
+
 export function AlertDialogTitle({
 	className,
+	tone = 'destructive',
 	...props
-}: AlertDialogPrimitive.Title.Props): ReactElement {
+}: AlertDialogPrimitive.Title.Props & {
+	readonly tone?: keyof typeof alertDialogTitleToneClasses;
+}): ReactElement {
 	return (
 		<AlertDialogPrimitive.Title
 			data-slot="alert-dialog-title"
-			className={cn('text-base font-semibold text-destructive', className)}
+			className={cn(alertDialogTitleToneClasses[tone], className)}
 			{...props}
 		/>
 	);

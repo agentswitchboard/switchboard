@@ -274,6 +274,16 @@ it.each(['app code', 'passkey'] as const)(
 		});
 		await clickLinkGitHub();
 
+		// The passkey is offered first; the app code is one switch away.
+		expect(document.getElementById('step-up-passkey')).not.toBeNull();
+		expect(document.getElementById('step-up-app')).toBeNull();
+		if (method === 'app code') {
+			await React.act(async (): Promise<void> => {
+				document.querySelector<HTMLButtonElement>('[data-sb-step-up-switch="app"]')?.click();
+			});
+			expect(document.getElementById('step-up-passkey')).toBeNull();
+		}
+
 		// Act
 		await React.act(async (): Promise<void> => {
 			if (method === 'passkey') {

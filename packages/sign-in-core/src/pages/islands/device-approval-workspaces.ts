@@ -33,10 +33,20 @@ const noSecondFactor: ConfirmSecondFactor = async (): Promise<boolean> => false;
 export async function listActiveOrganizationWorkspaces(
 	props: WorkspaceListingProps,
 ): Promise<ActiveWorkspaceListing> {
-	const listed = await listPagesAfter(props, null, []);
+	const listed = await listEveryOrganizationWorkspace(props);
 	return listed === null
 		? { kind: 'unavailable' }
 		: { kind: 'listed', workspaces: listed.filter((workspace) => workspace.state === 'active') };
+}
+
+/**
+ * Every workspace central lists for the caller, archived ones included, in central's order; null
+ * when no complete list came back.
+ */
+export function listEveryOrganizationWorkspace(
+	props: WorkspaceListingProps,
+): Promise<readonly OrganizationWorkspace[] | null> {
+	return listPagesAfter(props, null, []);
 }
 
 /** One page after `after`, then the pages after it: each page starts at the previous cursor. */

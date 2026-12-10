@@ -551,6 +551,16 @@ export function createSignInHttpHandler(
 					account?.email.toLowerCase() === configuration.configuration.ownerEmail.toLowerCase() &&
 					memberships.length === 0;
 				const navigationMembership = signedInNavigationMembership(account, url);
+				// Only a confirmation reads passkeys: it offers one only to a person who has one enrolled,
+				// and a person with only an authenticator app goes straight to the app code.
+				const hasEnrolledPasskey =
+					account?.factorPage === 'confirm'
+						? requireStoredValue(
+								await configuration.store.passkeys.listForPerson(
+									personIdSchema.parse(account.userId),
+								),
+							).length > 0
+						: undefined;
 				return minimalOwnerPage({
 					crypto: configuration.platform.crypto,
 					memberships,
@@ -558,6 +568,7 @@ export function createSignInHttpHandler(
 					selectionRequired,
 					...(organizationSetup === undefined ? {} : { organizationSetup }),
 					factorPage: account?.factorPage ?? 'hidden',
+					...(hasEnrolledPasskey === undefined ? {} : { hasEnrolledPasskey }),
 					showNavigationLink: navigationMembership !== null,
 					showOrganizationAdmin: navigationMembership?.role === 'owner',
 					showPeopleLink:

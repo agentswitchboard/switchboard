@@ -22,6 +22,7 @@ import * as React from 'react';
 import { z } from 'zod';
 
 import { ownerReadyLocation } from '#sign-in-core/pages/factor-management-cards';
+import { browserHasWebAuthn } from '#sign-in-core/pages/islands/passkey-step-up';
 import { PersonOrganizationChoice } from '#sign-in-core/pages/islands/person-organization-choice';
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 import {
@@ -152,6 +153,8 @@ export function OwnerReadyRouteView(props: {
 	readonly onVerifyRecoveryCode: (code: string) => Promise<boolean>;
 	/** Replaces the page's location (default `location.replace`); injected so tests observe it. */
 	readonly replaceLocation?: (path: string) => void;
+	/** Whether this browser can use a passkey (default `browserHasWebAuthn()`); injected for tests. */
+	readonly webAuthnAvailable?: boolean;
 }): React.ReactElement {
 	const { state, replaceLocation } = props;
 	const targetOwnerReady = ownerReadyLocation(
@@ -427,11 +430,15 @@ export function OwnerReadyRouteView(props: {
 				},
 			);
 		};
+		// A passkey only for a person who has one enrolled, in a browser that can use it; otherwise
+		// the confirmation opens straight on the app code.
+		const showPasskeyOption =
+			state.hasEnrolledPasskey === true && (props.webAuthnAvailable ?? browserHasWebAuthn());
 		return (
 			<StepUpConfirmationView
 				pendingMethod={confirmMethod}
 				errorMessage={confirmError}
-				showPasskeyOption
+				showPasskeyOption={showPasskeyOption}
 				onConfirmPasskey={(): void => {
 					runStepUp('passkey', props.onConfirmPasskey);
 				}}

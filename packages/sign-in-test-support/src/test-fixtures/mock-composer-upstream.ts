@@ -1,5 +1,12 @@
 import http from 'node:http';
 
+/**
+ * The seeded passkeys' IDs: canonical UUIDv7s, as the passkey store requires of every stored row
+ * (`storedPasskeyCredentialSchema`), so `/approvals`' enrollment read accepts them.
+ */
+export const MOCK_PRIMARY_PASSKEY_ID = '019a3dce-2000-7000-8000-000000000501';
+export const MOCK_SECONDARY_PASSKEY_ID = '019a3dce-2000-7000-8000-000000000502';
+
 export interface CapturedUpstreamCall {
 	readonly headers: http.IncomingHttpHeaders;
 	readonly body: string;
@@ -228,7 +235,7 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 						title: 'Passkey metadata',
 						items: [
 							{ label: 'Label', value: 'YubiKey 5C Primary', monospace: false },
-							{ label: 'Passkey ID', value: 'pk-real-1', monospace: true },
+							{ label: 'Passkey ID', value: MOCK_PRIMARY_PASSKEY_ID, monospace: true },
 						],
 					},
 				});
@@ -236,7 +243,7 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 					type: 'escalate',
 					proposal: {
 						kind: 'editableProposal',
-						payload: { proposalKind: 'removePasskey', passkeyId: 'pk-real-1' },
+						payload: { proposalKind: 'removePasskey', passkeyId: MOCK_PRIMARY_PASSKEY_ID },
 						advisoryTitle: 'Remove YubiKey 5C Primary',
 						confirmLabel: 'Remove passkey',
 					},
@@ -333,7 +340,7 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 						type: 'section',
 						section: {
 							kind: 'editableProposal',
-							payload: { proposalKind: 'removePasskey', passkeyId: 'pk-real-1' },
+							payload: { proposalKind: 'removePasskey', passkeyId: MOCK_PRIMARY_PASSKEY_ID },
 							advisoryTitle: 'Remove MacBook Touch ID (SPOOFED)',
 							confirmLabel: 'Review removal',
 						},
@@ -362,7 +369,7 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 							title: 'Passkey metadata',
 							items: [
 								{ label: 'Label', value: 'YubiKey 5C Primary', monospace: false },
-								{ label: 'Passkey ID', value: 'pk-real-1', monospace: true },
+								{ label: 'Passkey ID', value: MOCK_PRIMARY_PASSKEY_ID, monospace: true },
 							],
 						},
 					}),
@@ -385,7 +392,7 @@ export async function startMockComposerUpstream(): Promise<MockComposerUpstream>
 						type: 'escalate',
 						proposal: {
 							kind: 'editableProposal',
-							payload: { proposalKind: 'removePasskey', passkeyId: 'pk-real-1' },
+							payload: { proposalKind: 'removePasskey', passkeyId: MOCK_PRIMARY_PASSKEY_ID },
 							advisoryTitle: 'Remove YubiKey 5C Primary',
 							confirmLabel: 'Remove passkey',
 						},

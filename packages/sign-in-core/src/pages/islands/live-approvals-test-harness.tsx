@@ -78,6 +78,8 @@ export interface StandInCentral {
 	readonly ports: PersonLinkCallPorts;
 	readonly calls: readonly SentCall[];
 	readonly sessionCalls: readonly (SentCall & { readonly link: number })[];
+	/** `listOrganizationWorkspaces` calls, kept apart so approval call lists stay exact. */
+	readonly workspaceCalls: readonly SentCall[];
 	readonly views: Map<string, WireApprovalRequestView>;
 	readonly decisions: () => readonly Readonly<Record<string, unknown>>[];
 }
@@ -107,11 +109,21 @@ export function listedSummary(view: WireApprovalRequestView): unknown {
 	};
 }
 
+/** One `ListOrganizationWorkspaces` entry for an active workspace the caller manages. */
+export function listedWorkspace(workspaceId: string, name: string): unknown {
+	return {
+		workspace: { workspaceId, name, description: '', state: 'active' },
+		callerMembership: 'activeManager',
+	};
+}
+
 /**
  * A stand-in for central's person approval calls behind real person-link frames. It holds the
  * person's views; list (honoring its `waiting` or `all` filter, on one page) and read answer from
  * them, and `decide` answers each decision. `list` and `read` may script a reply instead
  * (`undefined` keeps the view-based one); every reply is decided when its call is sent.
+ * `listOrganizationWorkspaces` lists `workspaces` (none by default) on one page, unless
+ * `listWorkspaces` scripts its reply.
  */
 export function standInCentral(props: {
 	readonly views: readonly WireApprovalRequestView[];
@@ -119,9 +131,13 @@ export function standInCentral(props: {
 	readonly list?: (body: Readonly<Record<string, unknown>>) => ScriptedReply | undefined;
 	readonly read?: (requestId: string) => ScriptedReply | undefined;
 	readonly decide?: (body: Readonly<Record<string, unknown>>) => ScriptedReply;
+	/** Entries as `listedWorkspace` builds them. */
+	readonly workspaces?: readonly unknown[];
+	readonly listWorkspaces?: (body: Readonly<Record<string, unknown>>) => ScriptedReply;
 }): StandInCentral {
 	const calls: SentCall[] = [];
 	const sessionCalls: (SentCall & { readonly link: number })[] = [];
+	const workspaceCalls: SentCall[] = [];
 	let linksOpened = 0;
 	const views = new Map(props.views.map((view) => [view.requestId, view]));
 	let ids = 0x100;
@@ -149,6 +165,13 @@ export function standInCentral(props: {
 			}
 			case 'decidePersonApproval':
 				return props.decide?.(sent.body) ?? { kind: 'answer', body: { kind: 'tooLate' } };
+			case 'listOrganizationWorkspaces':
+				return (
+					props.listWorkspaces?.(sent.body) ?? {
+						kind: 'answer',
+						body: { workspaces: props.workspaces ?? [], next: null },
+					}
+				);
 			default:
 				throw new Error(`Unexpected call ${sent.call}`);
 		}
@@ -200,6 +223,7 @@ export function standInCentral(props: {
 						const frame = sentFrameSchema.parse(JSON.parse(text));
 						const sent = { call: frame.request.call, body: frame.request.envelope.body };
 						if (sent.call === 'personSessionApproval') sessionCalls.push({ ...sent, link });
+						else if (sent.call === 'listOrganizationWorkspaces') workspaceCalls.push(sent);
 						else calls.push(sent);
 						deliver(frame.correlationId, sent.call, answerCall({ ...sent, link }));
 					},
@@ -212,6 +236,7 @@ export function standInCentral(props: {
 		ports,
 		calls,
 		sessionCalls,
+		workspaceCalls,
 		views,
 		decisions: () =>
 			calls.filter((sent) => sent.call === 'decidePersonApproval').map((sent) => sent.body),

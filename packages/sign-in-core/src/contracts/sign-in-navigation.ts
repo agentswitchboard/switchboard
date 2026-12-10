@@ -79,5 +79,7 @@ export const signedInNavigationStateSchema = z.strictObject({
 	pendingDevices: z.array(pendingApprovalDeviceSchema).readonly().optional(),
 	/** Set only on `/approvals` reached through a `/approvals/<requestId>` deeplink (D118). */
 	focusedApprovalId: uuid7Schema.optional(),
+	/** Set on `/approvals` so the island arms passkey confirmation only when a passkey is enrolled. */
+	hasEnrolledPasskey: z.boolean().optional(),
 });
 export type SignedInNavigationState = z.infer<typeof signedInNavigationStateSchema>;

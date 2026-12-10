@@ -25,6 +25,7 @@ function inboxProps(state: ApprovalsInboxViewProps['state']): ApprovalsInboxView
 		onDeclineQuestion: vi.fn(),
 		onAbortQuestion: vi.fn(),
 		onDecideSessionAction: vi.fn(),
+		onSettleSessionAction: vi.fn(),
 		onDecideSessionJoin: vi.fn(),
 		onToggleDeviceWorkspace: vi.fn(),
 		onDecideDevice: vi.fn(),

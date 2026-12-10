@@ -2,13 +2,16 @@ import type {
 	SessionActionApprovalCardRecord,
 	SessionActionApprovalDecision,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
+import type { StepUpMethodView } from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import * as React from 'react';
 
+import { listEveryOrganizationWorkspace } from '#sign-in-core/pages/islands/device-approval-workspaces';
 import type {
 	OrganizationAdminLink,
 	OrganizationAdminPorts,
 	PersonLinkCallPorts,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
+import { passkeyNotCompletedWords } from '#sign-in-core/pages/islands/organization-admin-step-up';
 import { formatApprovalDeadline } from '#sign-in-core/pages/islands/person-approvals-calls';
 import {
 	decideSessionApproval,
@@ -69,12 +72,64 @@ interface SessionApprovalScope {
 	readonly personLink: PersonLinkCallPorts;
 }
 
+/**
+ * A session decision waiting on the person's second factor through the step-up dialog: which one,
+ * where the dialog opens, and how it settles.
+ */
+export interface SessionDecisionConfirmation {
+	readonly approvalId: string;
+	readonly decision: SessionActionApprovalDecision;
+	/** The dialog opens on the app code: a passkey was already tried, or none is offered. */
+	readonly initialMethod: StepUpMethodView;
+	/** Why the dialog opened, when a passkey did not complete. */
+	readonly initialError: string | null;
+	readonly finish: (confirmed: boolean) => void;
+}
+
+/** The session decision in flight, so its own button shows it confirming. */
+export interface PendingSessionDecision {
+	readonly requestId: string;
+	readonly decision: SessionActionApprovalDecision;
+}
+
+const noWorkspaceNames: ReadonlyMap<string, string> = new Map();
+
+/**
+ * Workspace ID to name for the caller's workspaces, best-effort: a listing that fails, is refused
+ * or is not served gives no names, and each card falls back to its workspace ID.
+ */
+async function readWorkspaceNames(
+	link: OrganizationAdminLink,
+	nextId: () => string,
+): Promise<ReadonlyMap<string, string>> {
+	const listed = await listEveryOrganizationWorkspace({ link, nextId }).catch(() => null);
+	if (listed === null) return noWorkspaceNames;
+	return new Map(listed.map((workspace) => [workspace.workspaceId, workspace.name]));
+}
+
+const subjectWords: Readonly<Record<SessionActionApprovalCardRecord['subject']['kind'], string>> = {
+	sessionAdmission: 'session admission',
+	sessionFullAccess: 'full access',
+};
+
+/** What the step-up says it confirms: the decision, its action and, when named, its workspace. */
+export function sessionDecisionConfirmationWords(
+	record: SessionActionApprovalCardRecord | undefined,
+	decision: SessionActionApprovalDecision,
+): string | undefined {
+	if (record === undefined) return undefined;
+	const verb = decision === 'approve' ? 'approving' : 'declining';
+	const where = record.workspace === record.workspaceId ? '' : ` in ${record.workspace}`;
+	return `Confirm ${verb} ${subjectWords[record.subject.kind]}${where}.`;
+}
+
 interface SessionApprovalsController {
 	readonly records: readonly SessionActionApprovalCardRecord[];
 	readonly listing: SessionApprovalsState;
 	readonly busyRequestIds: ReadonlySet<string>;
+	readonly pendingDecision: PendingSessionDecision | null;
 	readonly notice: string | null;
-	readonly confirmation: ((confirmed: boolean) => void) | null;
+	readonly confirmation: SessionDecisionConfirmation | null;
 	readonly reload: (link: OrganizationAdminLink) => Promise<void>;
 	readonly close: (link: OrganizationAdminLink) => void;
 	readonly decide: (approvalId: string, decision: SessionActionApprovalDecision) => Promise<void>;
@@ -87,13 +142,19 @@ export function useLiveSessionApprovals(props: {
 	readonly linkRef: React.RefObject<OrganizationAdminLink | null>;
 	readonly now: () => number;
 	readonly factorsAvailable: boolean;
+	/**
+	 * Sign-in's passkey confirmation. When Central asks for a second factor, it runs at once, with
+	 * no dialog; only when it does not complete does the step-up dialog open, on the app code.
+	 */
+	readonly confirmPasskey?: () => Promise<boolean>;
 }): SessionApprovalsController {
 	const { scope, linkRef, now } = props;
 	const [listing, setListing] = React.useState<SessionApprovalsState>({ kind: 'loading' });
+	const [pendingDecision, setPendingDecision] = React.useState<PendingSessionDecision | null>(null);
 	const [notice, setNotice] = React.useState<string | null>(null);
-	const [confirmation, setConfirmation] = React.useState<((confirmed: boolean) => void) | null>(
-		null,
-	);
+	const [confirmation, setConfirmation] = React.useState<SessionDecisionConfirmation | null>(null);
+	const [workspaceNames, setWorkspaceNames] =
+		React.useState<ReadonlyMap<string, string>>(noWorkspaceNames);
 	const [busy, setBusy] = React.useState(false);
 	const [loadedFor, setLoadedFor] = React.useState(scope);
 	const loadGeneration = React.useRef(0);
@@ -114,7 +175,9 @@ export function useLiveSessionApprovals(props: {
 		setListing({ kind: 'loading' });
 		setNotice(null);
 		setBusy(false);
+		setPendingDecision(null);
 		setConfirmation(null);
+		setWorkspaceNames(noWorkspaceNames);
 	}
 
 	const close = React.useCallback((link: OrganizationAdminLink): void => {
@@ -122,8 +185,10 @@ export function useLiveSessionApprovals(props: {
 		pendingConfirmation.current?.(false);
 		pendingConfirmation.current = null;
 		retainedDecisions.current.clear();
+		setPendingDecision(null);
 	}, []);
 
+	const { nextId } = scope.personLink;
 	const reload = React.useCallback(
 		async (link: OrganizationAdminLink): Promise<void> => {
 			const generation = ++loadGeneration.current;
@@ -140,8 +205,17 @@ export function useLiveSessionApprovals(props: {
 					}),
 				};
 			});
+			// Names only matter once there is a session approval to show. They arrive after the cards,
+			// never holding them back. Each listing replaces the last: one that fails or comes back
+			// empty clears earlier names, so every card falls back to its workspace ID, never a stale name.
+			if (loaded.kind === 'loaded' && loaded.approvals.length > 0) {
+				void readWorkspaceNames(link, nextId).then((names): void => {
+					if (linkRef.current !== link || generation !== loadGeneration.current) return;
+					setWorkspaceNames(names);
+				});
+			}
 		},
-		[linkRef],
+		[linkRef, nextId],
 	);
 
 	const records = React.useMemo(
@@ -152,7 +226,7 @@ export function useLiveSessionApprovals(props: {
 						kind: 'sessionAction',
 						requestId: approval.approvalId,
 						workspaceId: approval.workspaceId,
-						workspace: approval.workspaceId,
+						workspace: workspaceNames.get(approval.workspaceId) ?? approval.workspaceId,
 						machineLabel: approval.machineId,
 						status: approval.state === 'pending' ? 'waiting' : approval.state,
 						subject: approval.subject,
@@ -160,7 +234,7 @@ export function useLiveSessionApprovals(props: {
 						decidedAt: approval.decidedAt,
 						consumedAt: approval.consumedAt,
 					})),
-		[listing, now],
+		[listing, now, workspaceNames],
 	);
 
 	const busyRequestIds = React.useMemo(
@@ -186,19 +260,39 @@ export function useLiveSessionApprovals(props: {
 		retainedDecisions.current.set(approvalId, { decision, operationId });
 		decisionLink.current = link;
 		setBusy(true);
+		setPendingDecision({ requestId: approvalId, decision });
 		setNotice(null);
-		const outcome = await decideSessionApproval(link, { approvalId, operationId, decision }, () => {
-			if (linkRef.current !== link || !props.factorsAvailable) return Promise.resolve(false);
-			return new Promise<boolean>((resolve) => {
-				pendingConfirmation.current = resolve;
-				setConfirmation(() => (confirmed: boolean): void => {
-					if (pendingConfirmation.current !== resolve) return;
-					pendingConfirmation.current = null;
-					setConfirmation(null);
-					resolve(confirmed);
+		const outcome = await decideSessionApproval(
+			link,
+			{ approvalId, operationId, decision },
+			async (): Promise<boolean> => {
+				if (linkRef.current !== link || !props.factorsAvailable) return false;
+				const { confirmPasskey } = props;
+				let initialError: string | null = null;
+				if (confirmPasskey !== undefined) {
+					// The passkey first, with no dialog; it opens only when the passkey does not complete.
+					const passkeyConfirmed = await confirmPasskey().catch(() => false);
+					if (linkRef.current !== link) return false;
+					if (passkeyConfirmed) return true;
+					initialError = passkeyNotCompletedWords;
+				}
+				return new Promise<boolean>((resolve) => {
+					pendingConfirmation.current = resolve;
+					setConfirmation({
+						approvalId,
+						decision,
+						initialMethod: 'app',
+						initialError,
+						finish: (confirmed: boolean): void => {
+							if (pendingConfirmation.current !== resolve) return;
+							pendingConfirmation.current = null;
+							setConfirmation(null);
+							resolve(confirmed);
+						},
+					});
 				});
-			});
-		}).catch(() => unavailableDecision);
+			},
+		).catch(() => unavailableDecision);
 		if (linkRef.current !== link) return;
 		if (outcome.kind !== 'unavailable') retainedDecisions.current.delete(approvalId);
 		switch (outcome.kind) {
@@ -235,6 +329,7 @@ export function useLiveSessionApprovals(props: {
 		if (linkRef.current === link) {
 			decisionLink.current = null;
 			setBusy(false);
+			setPendingDecision(null);
 		}
 	}
 
@@ -243,6 +338,7 @@ export function useLiveSessionApprovals(props: {
 		records,
 		listing,
 		busyRequestIds,
+		pendingDecision,
 		notice,
 		confirmation,
 		reload,

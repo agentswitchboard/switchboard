@@ -316,11 +316,37 @@ export async function submitCreate(name: string): Promise<void> {
 		element('#create-workspace', HTMLFormElement).requestSubmit();
 	});
 }
+/** The step-up method each code form is, as its switch link names it. */
+const stepUpSwitchMethod = { 'step-up-app': 'app', 'step-up-recovery': 'recovery' } as const;
+
+/**
+ * Opens one step-up method by its switch link, as a person does: the form shows one method at a
+ * time, a passkey first where one is offered.
+ */
+export async function openStepUpMethod(form: 'step-up-app' | 'step-up-recovery'): Promise<void> {
+	await until(
+		'the step-up confirmation is shown',
+		() => document.getElementById('step-up') !== null,
+	);
+	if (document.getElementById(form) !== null) return;
+	const method = stepUpSwitchMethod[form];
+	// From the passkey, a recovery code is two steps away: first the app code, then recovery.
+	if (method === 'recovery' && document.getElementById('step-up-passkey') !== null) {
+		await React.act(async (): Promise<void> => {
+			element('[data-sb-step-up-switch="app"]', HTMLButtonElement).click();
+		});
+	}
+	await React.act(async (): Promise<void> => {
+		element(`[data-sb-step-up-switch="${method}"]`, HTMLButtonElement).click();
+	});
+	await until(`the ${form} form is shown`, () => document.getElementById(form) !== null);
+}
+
 export async function submitStepUp(
 	form: 'step-up-app' | 'step-up-recovery',
 	code: string,
 ): Promise<void> {
-	await until('the step-up confirmation is shown', () => document.getElementById(form) !== null);
+	await openStepUpMethod(form);
 	await React.act(async (): Promise<void> => {
 		element(`#${form} input[name="code"]`, HTMLInputElement).value = code;
 		element(`#${form}`, HTMLFormElement).requestSubmit();

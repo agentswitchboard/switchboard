@@ -8,6 +8,7 @@ import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SwitchboardShell } from './shell/switchboard-shell';
+import { AlertDialog, AlertDialogContent, AlertDialogTitle } from './ui/alert-dialog';
 import { Button, buttonVariants } from './ui/button';
 import { ConfirmedDestructiveButton } from './ui/confirmed-destructive-button';
 import { DropdownMenu, DropdownMenuTrigger } from './ui/dropdown-menu';
@@ -330,6 +331,39 @@ describe('CSP-safe OtpInput and ToastRegion primitives', () => {
 		expect(document.querySelectorAll('style').length).toBe(0);
 	});
 
+	it('renders a 6-digit OtpInput as two groups of three fixed-size slots, never stretched', () => {
+		const { container } = render(
+			createElement(OtpInput, { value: '1234', ariaLabel: '6-digit code', onChange: vi.fn() }),
+		);
+
+		const otp = container.querySelector('[data-slot="otp-input"]');
+		const otpClasses = otp?.className.split(/\s+/u) ?? [];
+		expect(otpClasses).toContain('w-fit');
+		expect(otpClasses).not.toContain('w-full');
+		expect(container.querySelector('.grid-cols-6')).toBeNull();
+		const groups = [...container.querySelectorAll('[data-slot="otp-group"]')];
+		expect(groups.map((group) => group.querySelectorAll('[data-slot="otp-slot"]').length)).toEqual([
+			3, 3,
+		]);
+		expect(groups[0]?.nextElementSibling?.getAttribute('data-slot')).toBe('otp-separator');
+		const slots = [...container.querySelectorAll('[data-slot="otp-slot"]')];
+		expect(slots.map((slot) => slot.textContent)).toEqual(['1', '2', '3', '4', '', '']);
+		for (const slot of slots) {
+			const slotClasses = slot.className.split(/\s+/u);
+			expect(slotClasses).toEqual(expect.arrayContaining(['w-10', 'h-11', 'shrink-0']));
+		}
+	});
+
+	it('renders an OtpInput of another length as one ungrouped row', () => {
+		const { container } = render(
+			createElement(OtpInput, { value: '', length: 4, ariaLabel: 'PIN', onChange: vi.fn() }),
+		);
+
+		expect(container.querySelectorAll('[data-slot="otp-slot"]')).toHaveLength(4);
+		expect(container.querySelector('[data-slot="otp-group"]')).toBeNull();
+		expect(container.querySelector('[data-slot="otp-separator"]')).toBeNull();
+	});
+
 	it('renders and dismisses toasts without injecting any <style> tag', () => {
 		render(createElement(ToastRegion));
 
@@ -534,5 +568,30 @@ describe('Design-system props that replace consumer className restyles', () => {
 				'bg-positive-tint',
 			]),
 		);
+	});
+
+	it('titles an AlertDialog as a destructive warning by default and as a neutral ceremony heading with tone="ceremony"', () => {
+		render(
+			createElement(
+				AlertDialog,
+				{ open: true },
+				createElement(
+					AlertDialogContent,
+					null,
+					createElement(AlertDialogTitle, null, 'Remove passkey?'),
+					createElement(AlertDialogTitle, { tone: 'ceremony' }, "Confirm it's you"),
+				),
+			),
+		);
+		const destructiveTitle = classesOf(screen.getByText('Remove passkey?'));
+		expect(destructiveTitle).toEqual(expect.arrayContaining(['text-base', 'text-destructive']));
+		expect(destructiveTitle).not.toContain('text-foreground');
+
+		const ceremonyTitle = classesOf(screen.getByText("Confirm it's you"));
+		expect(ceremonyTitle).toEqual(
+			expect.arrayContaining(['text-lg', 'tracking-tight', 'text-foreground']),
+		);
+		expect(ceremonyTitle).not.toContain('text-destructive');
+		expect(ceremonyTitle).not.toContain('text-base');
 	});
 });
