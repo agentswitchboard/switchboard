@@ -92,6 +92,8 @@ export interface WorkspacesPanelProps {
 	/** Use the phone layout inside a fixed-width preview. */
 	readonly isPhone?: boolean;
 	readonly showPeopleLink?: boolean;
+	/** The host page (the shell's sub-tab header) already titles it Workspaces: render no `<h1>`. */
+	readonly pageTitleFromHost?: boolean;
 	readonly workspaces: readonly WorkspaceListItem[];
 	readonly audit: readonly AuditChangeRow[];
 	/**
@@ -238,7 +240,9 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 		<div data-sb-view="workspaces" className="flex flex-col gap-5">
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div className="flex min-w-0 flex-col gap-0.5">
-					<h1 className="text-xl font-semibold tracking-tight text-foreground">Workspaces</h1>
+					{props.pageTitleFromHost === true ? null : (
+						<h1 className="text-xl font-semibold tracking-tight text-foreground">Workspaces</h1>
+					)}
 					{props.organizationName !== undefined ? (
 						<div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
 							<span className="break-words">{props.organizationName}</span>

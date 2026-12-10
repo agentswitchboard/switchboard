@@ -404,30 +404,15 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 	);
 	return (
 		<div data-sb-view="boards-inbox" className="flex min-w-0 flex-col gap-4">
+			{/* The Workspaces header titles the page; the filter chips lead the bar on the left. */}
 			<FilterBar
 				sticky={false}
 				primary={
-					<h1 className="text-xl font-semibold tracking-tight text-foreground">Boards & Inbox</h1>
-				}
-				controls={
-					<FilterPicker
-						label={selectedWorkspace?.name ?? 'All workspaces'}
-						ariaLabel="Filter by workspace"
-						value={filter.workspaceId ?? ''}
-						options={[
-							{ value: '', label: 'All workspaces' },
-							...props.workspaces.map((workspace) => ({
-								value: workspace.id,
-								label: workspace.name,
-							})),
-						]}
-						onValueChange={(value): void => {
-							onFilterChange({ ...filter, workspaceId: value === '' ? null : value });
-						}}
-					/>
-				}
-				chips={
-					<>
+					<div
+						role="group"
+						aria-label="Board filters"
+						className="flex min-w-0 flex-wrap items-center gap-2"
+					>
 						<ToggleChip
 							label="My Inbox"
 							pressed={filter.myInboxOnly}
@@ -448,7 +433,24 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 								}}
 							/>
 						))}
-					</>
+					</div>
+				}
+				controls={
+					<FilterPicker
+						label={selectedWorkspace?.name ?? 'All workspaces'}
+						ariaLabel="Filter by workspace"
+						value={filter.workspaceId ?? ''}
+						options={[
+							{ value: '', label: 'All workspaces' },
+							...props.workspaces.map((workspace) => ({
+								value: workspace.id,
+								label: workspace.name,
+							})),
+						]}
+						onValueChange={(value): void => {
+							onFilterChange({ ...filter, workspaceId: value === '' ? null : value });
+						}}
+					/>
 				}
 			/>
 

@@ -147,6 +147,8 @@ function OrganizationAdminShellRoute(props: {
 			{...(state.viewerPersonId === undefined ? {} : { viewerPersonId: state.viewerPersonId })}
 			operationId={state.operationId}
 			showPeopleLink={state.showPeopleLink && state.navigation === undefined}
+			// In the shell, the Workspaces sub-tab header is the page's one title.
+			pageTitleFromHost={state.navigation !== undefined}
 			ports={organizationAdminPorts}
 			createDraft={{
 				open: createSheetOpen,

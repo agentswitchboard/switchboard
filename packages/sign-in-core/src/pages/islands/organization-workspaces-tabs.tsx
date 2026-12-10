@@ -53,7 +53,9 @@ function BoardsLoading(): React.ReactElement {
 }
 
 /**
- * Workspaces' segmented `Boards & Inbox | Manage`. Manage (the existing panel) stays mounted under
+ * Workspaces' page title with its segmented `Boards & Inbox | Manage` beside it. The title is the
+ * page's only `<h1>`: Manage is rendered with `pageTitleFromHost` so it adds none of its own.
+ * Manage (the existing panel) stays mounted under
  * either tab, so its listing, sheets and `#status` keep their state; Boards mounts the first time
  * it is chosen and then stays, so a filter or selection survives switching back and forth.
  */
@@ -78,10 +80,14 @@ export function OrganizationWorkspacesTabs(props: {
 				props.onTabChange?.(value);
 			}}
 		>
-			<TabsList aria-label="Workspaces view" className="max-w-sm">
-				<TabsTrigger value="boards">Boards & Inbox</TabsTrigger>
-				<TabsTrigger value="manage">Manage</TabsTrigger>
-			</TabsList>
+			{/* The page's one title; the sub-tabs sit right-aligned beside it (owner-approved mock). */}
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<h1 className="text-xl font-semibold tracking-tight text-foreground">Workspaces</h1>
+				<TabsList aria-label="Workspaces view" className="w-fit shrink-0">
+					<TabsTrigger value="boards">Boards & Inbox</TabsTrigger>
+					<TabsTrigger value="manage">Manage</TabsTrigger>
+				</TabsList>
+			</div>
 			<TabsContent value="boards" keepMounted>
 				{boardsOpened ? (
 					<React.Suspense fallback={<BoardsLoading />}>

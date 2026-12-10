@@ -144,6 +144,8 @@ export interface OrganizationAdminProps {
 	/** The first create's operation ID, from the server's ID source. */
 	readonly operationId: string;
 	readonly showPeopleLink: boolean;
+	/** The Workspaces sub-tab header titles the page, so the panel adds no `<h1>`. */
+	readonly pageTitleFromHost?: boolean;
 	readonly ports: OrganizationAdminPorts;
 	readonly createDraft?: CreateWorkspaceDraftControl;
 	readonly onWorkspacesChanged?: (workspaces: readonly OrganizationWorkspace[]) => void;
@@ -541,6 +543,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		<WorkspacesPanel
 			organizationName={props.organizationName}
 			showPeopleLink={props.showPeopleLink}
+			pageTitleFromHost={props.pageTitleFromHost === true}
 			loading={overview.kind === 'loading'}
 			statusMessage={status}
 			statusTone={statusTone}

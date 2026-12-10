@@ -184,6 +184,31 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		{ label: 'desktop', viewport: DESKTOP_VIEWPORT },
 		{ label: 'phone', viewport: PHONE_VIEWPORT },
 	])(
+		'titles the page Workspaces once with the sub-tabs right-aligned beside it ($label)',
+		async ({ viewport }) => {
+			await page.viewport(viewport.width, viewport.height);
+			mountWorkspacesPage(boardCentral(), 'boards');
+
+			const heading = page.getByRole('heading', { level: 1, name: 'Workspaces' });
+			await expect.element(heading).toBeVisible();
+			await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
+			expect(document.querySelectorAll('h1')).toHaveLength(1);
+			const headingBox = heading.element().getBoundingClientRect();
+			const tabsBox = page.getByRole('tablist', { name: 'Workspaces view' }).element();
+			const tabsRect = tabsBox.getBoundingClientRect();
+			const rowRect = tabsBox.parentElement?.getBoundingClientRect();
+			// Right-aligned: the tab list ends at its header row's right edge, right of the title.
+			expect(rowRect).toBeDefined();
+			expect(Math.abs((rowRect?.right ?? 0) - tabsRect.right)).toBeLessThanOrEqual(1);
+			expect(tabsRect.left).toBeGreaterThanOrEqual(headingBox.right);
+			expect(document.documentElement.scrollWidth - window.innerWidth).toBeLessThanOrEqual(0);
+		},
+	);
+
+	it.each([
+		{ label: 'desktop', viewport: DESKTOP_VIEWPORT },
+		{ label: 'phone', viewport: PHONE_VIEWPORT },
+	])(
 		'replies on a thread through the shell composer with one UUIDv7 postToThread ($label)',
 		async ({ viewport }) => {
 			await page.viewport(viewport.width, viewport.height);
