@@ -17,6 +17,10 @@ import { Badge, Card } from '@agent-collaboration/switchboard-ui';
 import { useMemo, useState, type ReactElement } from 'react';
 
 import { DEMO_VIEWER, type PrototypeState } from './prototype-state';
+import {
+	StepUpButtonTransitionCard,
+	type StepUpButtonTransitionCardProps,
+} from './step-up-button-transition-card';
 
 export interface ApprovalsInboxViewProps {
 	readonly state: PrototypeState;
@@ -32,10 +36,13 @@ export interface ApprovalsInboxViewProps {
 	readonly onSubmitQuestion: (requestId: string, values: ProviderQuestionAnswers) => void;
 	readonly onDeclineQuestion: (requestId: string) => void;
 	readonly onAbortQuestion: (requestId: string) => void;
+	/** `inline-card` / `dialog` styles: a decision asks for its step-up outside the card. */
 	readonly onDecideSessionAction: (
 		requestId: string,
 		decision: SessionActionApprovalDecision,
 	) => void;
+	/** `button-card` / `button-dialog` styles: the card confirmed the decision itself. */
+	readonly onSettleSessionAction: StepUpButtonTransitionCardProps['onSettle'];
 	readonly onDecideSessionJoin: (requestId: string, decision: 'approved' | 'declined') => void;
 	readonly onToggleDeviceWorkspace: (workspaceId: string, checked: boolean) => void;
 	readonly onDecideDevice: (decision: 'approved' | 'denied') => void;
@@ -157,16 +164,30 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 				onWorkspaceChange={setActiveWorkspace}
 			>
 				<div className="flex flex-col gap-4">
-					{sessionActions.map((request) => (
-						<SessionActionApprovalCard
-							key={request.requestId}
-							request={request}
-							{...grace.detailsFor(request)}
-							collapseDelayMs={props.collapseDelayMs}
-							onSelectWorkspace={setActiveWorkspace}
-							onDecide={props.onDecideSessionAction}
-						/>
-					))}
+					{sessionActions.map((request) =>
+						state.stepUpStyle === 'button-card' || state.stepUpStyle === 'button-dialog' ? (
+							// Mounted through settlement, so its confirmation pop and collapse play.
+							<StepUpButtonTransitionCard
+								key={request.requestId}
+								request={request}
+								{...grace.detailsFor(request)}
+								collapseDelayMs={props.collapseDelayMs}
+								passkeyBehavior={state.passkeyBehavior}
+								fallbackMode={state.stepUpStyle === 'button-dialog' ? 'dialog' : 'card'}
+								onSelectWorkspace={setActiveWorkspace}
+								onSettle={props.onSettleSessionAction}
+							/>
+						) : (
+							<SessionActionApprovalCard
+								key={request.requestId}
+								request={request}
+								{...grace.detailsFor(request)}
+								collapseDelayMs={props.collapseDelayMs}
+								onSelectWorkspace={setActiveWorkspace}
+								onDecide={props.onDecideSessionAction}
+							/>
+						),
+					)}
 					{showSessionJoin ? (
 						<SessionJoinApprovalCard
 							request={sessionJoin}

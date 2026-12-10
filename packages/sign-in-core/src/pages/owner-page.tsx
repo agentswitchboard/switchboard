@@ -28,6 +28,11 @@ export interface OwnerPageProps {
 		readonly state: OrganizationFleetState;
 	};
 	readonly factorPage?: FactorPageState;
+	/**
+	 * Read when `factorPage` is `confirm`, so the confirmation offers a passkey only when the person
+	 * has one enrolled; a person with only an authenticator app goes straight to the app code.
+	 */
+	readonly hasEnrolledPasskey?: boolean;
 	readonly memberships?: readonly OrganizationChoice[];
 	readonly selectionRequired: boolean;
 	readonly activeOrganizationId?: OrganizationId | null;

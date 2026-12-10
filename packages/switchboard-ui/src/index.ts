@@ -24,6 +24,11 @@ export {
 	AlertDialogTitle,
 	AlertDialogTrigger,
 } from './ui/alert-dialog';
+export {
+	ArmedActionButton,
+	type ArmedActionButtonProps,
+	type ArmedActionPhase,
+} from './ui/armed-action-button';
 export { Badge, badgeVariants, type BadgeProps } from './ui/badge';
 export { Button, buttonVariants, type ButtonProps } from './ui/button';
 export {

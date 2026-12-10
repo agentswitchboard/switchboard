@@ -50,6 +50,9 @@ export function renderOwnerPage(props: OwnerPageProps & { readonly nonce: PageNo
 					? {}
 					: { organizationSetup: props.organizationSetup }),
 				factorPage: props.factorPage ?? 'hidden',
+				...(props.hasEnrolledPasskey === undefined
+					? {}
+					: { hasEnrolledPasskey: props.hasEnrolledPasskey }),
 				memberships: props.memberships ?? [],
 				selectionRequired: props.selectionRequired === true,
 				activeOrganizationId: props.activeOrganizationId ?? null,

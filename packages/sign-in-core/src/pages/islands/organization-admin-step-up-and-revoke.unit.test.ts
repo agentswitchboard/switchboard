@@ -3,6 +3,7 @@ import * as React from 'react';
 import { expect, it, vi } from 'vitest';
 
 import { fleetAdminCreateWords } from '#sign-in-core/organizations/fleet-admin-create-words';
+import { passkeyNotCompletedWords } from '#sign-in-core/pages/islands/organization-admin-step-up';
 import {
 	creates,
 	element,
@@ -43,6 +44,17 @@ async function clickPasskey(): Promise<void> {
 	await React.act(async (): Promise<void> => {
 		element('#step-up-passkey', HTMLButtonElement).click();
 	});
+}
+/** After a passkey that did not complete: the app code shows, enabled, the passkey one click back. */
+function expectSwitchedToAppCode(): void {
+	expect(document.getElementById('step-up-passkey')).toBeNull();
+	expect(document.getElementById('step-up-recovery')).toBeNull();
+	expect(element('#step-up-app-code', HTMLInputElement).disabled).toBe(false);
+	expect(element('[data-sb-step-up-switch="passkey"]', HTMLButtonElement).textContent).toBe(
+		'Passkey',
+	);
+	expect(element('[data-sb-step-up-switch="passkey"]', HTMLButtonElement).disabled).toBe(false);
+	expect(element('[data-sb-step-up-switch="recovery"]', HTMLButtonElement).disabled).toBe(false);
 }
 
 it('offers no passkey confirmation when the page has no passkey port', async () => {
@@ -89,7 +101,7 @@ it('after secondFactorRequired, a confirmed passkey retries the create once on a
 	expect(document.getElementById('step-up')).toBeNull();
 });
 
-it('disables every step-up control while the passkey confirms, then keeps the prompt open with an inline error when it fails', async () => {
+it('disables every step-up control while the passkey confirms, then moves straight to the app code with an inline error when it fails', async () => {
 	// Arrange
 	const passkey = Promise.withResolvers<boolean>();
 	const central = scriptedCentral({ reply: createdAnswer, confirmPasskey: () => passkey.promise });
@@ -114,16 +126,43 @@ it('disables every step-up control while the passkey confirms, then keeps the pr
 		() => document.getElementById('step-up-error') !== null,
 	);
 
-	// Assert
-	expect(pendingControls.length).toBeGreaterThan(4);
-	expect(pendingControls.every((disabled) => disabled)).toBe(true);
+	// Assert: only the passkey step shows while it confirms (its button, the switch to a code and
+	// Cancel), every one of them disabled.
+	expect(pendingControls).toEqual([true, true, true]);
 	expect(pendingLabel).toBe('Confirming…');
-	expect(document.getElementById('step-up-error')?.textContent).toContain(
-		"Passkey confirmation didn't complete",
-	);
-	expect(element('#step-up-passkey', HTMLButtonElement).disabled).toBe(false);
+	expect(document.getElementById('step-up-error')?.textContent).toBe(passkeyNotCompletedWords);
+	expectSwitchedToAppCode();
 	expect(creates(central)).toHaveLength(1);
 	expect(central.linksOpened()).toBe(1);
+});
+
+it('tries the passkey again from the app code after one did not complete, and confirms with it', async () => {
+	// Arrange: the first passkey does not complete; the second does.
+	let passkeyConfirmations = 0;
+	const central = scriptedCentral({
+		reply: createdAnswer,
+		confirmPasskey: async (): Promise<boolean> => {
+			passkeyConfirmations += 1;
+			return passkeyConfirmations > 1;
+		},
+	});
+	await render(central);
+	await submitCreate('alpha');
+	await clickPasskey();
+	await until('the app code is shown', () => document.getElementById('step-up-app') !== null);
+
+	// Act
+	await React.act(async (): Promise<void> => {
+		element('[data-sb-step-up-switch="passkey"]', HTMLButtonElement).click();
+	});
+	expect(document.getElementById('step-up-error')).toBeNull();
+	await clickPasskey();
+	await until('the create settled', () => status() !== '');
+
+	// Assert
+	expect(passkeyConfirmations).toBe(2);
+	expect(creates(central).map((sent) => sent.link)).toEqual([1, 2]);
+	expect(status()).toBe(fleetAdminCreateWords.created);
 });
 
 it('treats a passkey confirmation that throws as not confirmed and sends nothing more', async () => {
@@ -148,6 +187,7 @@ it('treats a passkey confirmation that throws as not confirmed and sends nothing
 	expect(document.getElementById('step-up-error')?.textContent).toBe(
 		"Couldn't confirm right now. Try again, or cancel.",
 	);
+	expectSwitchedToAppCode();
 	expect(creates(central)).toHaveLength(1);
 });
 

@@ -46,6 +46,53 @@ it('renders the admission context and dispatches both decisions immediately', ()
 	]);
 });
 
+it('in armed-passkey mode, arms each decision for 500 ms and decides only on the second press', () => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	try {
+		const onDecide = vi.fn();
+		const { rerender } = render(
+			createElement(SessionActionApprovalCard, {
+				request: baseRequest,
+				stepUpMode: 'armed-passkey',
+				onDecide,
+			}),
+		);
+		expect(screen.getByText('Click to arm, then confirm with your passkey.')).toBeTruthy();
+
+		const approve = screen.getByRole('button', { name: 'Approve admission' });
+		fireEvent.click(approve);
+		expect(approve.getAttribute('data-sb-confirm-phase')).toBe('arming');
+		fireEvent.click(approve);
+		expect(onDecide).not.toHaveBeenCalled();
+		act(() => {
+			vi.advanceTimersByTime(500);
+		});
+		expect(screen.getByRole('button', { name: 'Confirm with passkey' })).toBe(approve);
+		expect(screen.getByText('Click again to confirm approving with your passkey.')).toBeTruthy();
+
+		fireEvent.click(approve);
+		expect(onDecide.mock.calls).toEqual([[baseRequest.requestId, 'approve']]);
+
+		// While the decision runs, only its own button shows it confirming.
+		rerender(
+			createElement(SessionActionApprovalCard, {
+				request: baseRequest,
+				stepUpMode: 'armed-passkey',
+				busy: true,
+				pendingDecision: 'approve',
+				onDecide,
+			}),
+		);
+		expect(approve.textContent).toBe('Confirming…');
+		expect(approve.getAttribute('data-sb-confirm-phase')).toBe('pending');
+		expect(
+			screen.getByRole('button', { name: 'Decline' }).getAttribute('data-sb-confirm-phase'),
+		).toBe('idle');
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 const fullAccessCases = [
 	{
 		target: {
