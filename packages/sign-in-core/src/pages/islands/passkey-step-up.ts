@@ -182,14 +182,16 @@ async function browserAssertion(
 	};
 }
 
+/** Whether this browser can run a WebAuthn assertion at all. */
+export function browserHasWebAuthn(): boolean {
+	return typeof PublicKeyCredential !== 'undefined' && navigator.credentials !== undefined;
+}
+
 /** The browser's own ports: fetch and WebAuthn where this browser has it. */
 export function browserPasskeyStepUpPorts(): PasskeyStepUpPorts {
 	return {
 		fetch: (input, init) => fetch(input, init),
-		getAssertion:
-			typeof PublicKeyCredential === 'undefined' || navigator.credentials === undefined
-				? null
-				: browserAssertion,
+		getAssertion: browserHasWebAuthn() ? browserAssertion : null,
 	};
 }
 

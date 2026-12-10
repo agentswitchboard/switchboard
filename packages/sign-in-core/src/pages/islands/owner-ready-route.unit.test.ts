@@ -66,7 +66,10 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 });
 
-async function renderOwnerReady(state: OwnerReadyState): Promise<string[]> {
+async function renderOwnerReady(
+	state: OwnerReadyState,
+	webAuthnAvailable = true,
+): Promise<string[]> {
 	const replaced: string[] = [];
 	await React.act(async () => {
 		root?.render(
@@ -79,6 +82,7 @@ async function renderOwnerReady(state: OwnerReadyState): Promise<string[]> {
 				replaceLocation: (path: string): void => {
 					replaced.push(path);
 				},
+				webAuthnAvailable,
 			}),
 		);
 	});
@@ -147,7 +151,7 @@ it.each([
 		name: 'the factor confirmation step',
 		overrides: { factorPage: 'confirm' },
 		view: 'step-up-confirmation',
-		text: 'Confirm with passkey',
+		text: 'App code',
 	},
 	{
 		name: 'a person with no organization',
@@ -170,6 +174,53 @@ it.each([
 	expect(document.querySelector('[data-owner-ready-redirect]')).toBeNull();
 	expect(document.querySelector(`[data-sb-view="${view}"]`)).not.toBeNull();
 	expect(document.body.textContent).toContain(text);
+});
+
+it.each([
+	{
+		name: 'no passkey enrolled',
+		overrides: { hasEnrolledPasskey: false },
+		webAuthnAvailable: true,
+	},
+	{ name: 'no passkey fact recorded', overrides: {}, webAuthnAvailable: true },
+	{
+		name: 'a passkey but no WebAuthn in this browser',
+		overrides: { hasEnrolledPasskey: true },
+		webAuthnAvailable: false,
+	},
+])(
+	'confirms on the 6-digit app code, with no passkey button, for $name',
+	async ({ overrides, webAuthnAvailable }) => {
+		// Act
+		await renderOwnerReady(
+			ownerReadyState({ factorPage: 'confirm', ...overrides }),
+			webAuthnAvailable,
+		);
+
+		// Assert
+		expect(document.getElementById('step-up')?.getAttribute('data-sb-step-up-method')).toBe('app');
+		expect(document.querySelectorAll('[data-slot="otp-slot"]')).toHaveLength(6);
+		expect(document.getElementById('step-up-passkey')).toBeNull();
+		expect(document.querySelector('[data-sb-step-up-switch="passkey"]')).toBeNull();
+	},
+);
+
+it('confirms with the passkey first, a 6-digit code one switch away, for a person with one enrolled in a WebAuthn browser', async () => {
+	// Act
+	await renderOwnerReady(
+		ownerReadyState({ factorPage: 'confirm', hasEnrolledPasskey: true }),
+		true,
+	);
+
+	// Assert
+	expect(document.getElementById('step-up')?.getAttribute('data-sb-step-up-method')).toBe(
+		'passkey',
+	);
+	expect(document.getElementById('step-up-passkey')?.textContent).toBe('Confirm with passkey');
+	expect(document.querySelector('[data-sb-step-up-switch="app"]')?.textContent).toBe(
+		'Use 6-digit code',
+	);
+	expect(document.querySelectorAll('[data-slot="otp-slot"]')).toHaveLength(0);
 });
 
 it('stays on /owner-ready while the person must choose an organization', async () => {

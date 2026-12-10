@@ -243,6 +243,7 @@ export {
 	type StepUpConfirmationDialogProps,
 	type StepUpConfirmationFormProps,
 	type StepUpConfirmationViewProps,
+	type StepUpMethodView,
 	type StepUpPendingMethod,
 } from './ceremony/index';
 export {

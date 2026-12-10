@@ -16,6 +16,7 @@ import {
 } from '#sign-in-core/pages/islands/focused-approval-panel';
 import {
 	sessionApprovalsUnavailable,
+	sessionDecisionConfirmationWords,
 	useLiveSessionApprovals,
 	type SessionApprovalFactors,
 } from '#sign-in-core/pages/islands/live-session-approvals';
@@ -159,6 +160,9 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		linkRef,
 		now,
 		factorsAvailable: props.sessionApprovalFactors !== undefined,
+		...(props.sessionApprovalFactors?.confirmPasskey === undefined
+			? {}
+			: { confirmPasskey: props.sessionApprovalFactors.confirmPasskey }),
 	});
 	const reloadSessions = sessionApprovals.reload;
 	const closeSessions = sessionApprovals.close;
@@ -342,9 +346,14 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 			? 'Session approvals are unavailable right now. Refresh to try again.'
 			: null);
 	const factors = props.sessionApprovalFactors;
-	const focusConfirmation = React.useCallback((element: HTMLDivElement | null): void => {
-		element?.focus();
-	}, []);
+	const { confirmation } = sessionApprovals;
+	const confirmationWords =
+		confirmation === null
+			? undefined
+			: sessionDecisionConfirmationWords(
+					sessionApprovals.records.find((record) => record.requestId === confirmation.approvalId),
+					confirmation.decision,
+				);
 
 	return (
 		<div className="flex min-w-0 flex-col gap-6">
@@ -426,17 +435,25 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 						</Alert>
 					</div>
 				) : null}
-				{sessionApprovals.confirmation === null || factors === undefined ? null : (
-					<div tabIndex={-1} ref={focusConfirmation}>
-						<StepUpConfirmation
-							verify={factors.verifySecondFactor}
-							{...(factors.confirmPasskey === undefined
-								? {}
-								: { confirmPasskey: factors.confirmPasskey })}
-							heading="Confirm your session decision"
-							finish={sessionApprovals.confirmation}
-						/>
-					</div>
+				{/*
+				 * Button → Dialog: a passkey confirms from the card's own button with no dialog; this
+				 * dialog opens only when it did not complete, or when no passkey is offered, on the app
+				 * code. The dialog manages its own focus.
+				 */}
+				{confirmation === null || factors === undefined ? null : (
+					<StepUpConfirmation
+						key={`${confirmation.approvalId}:${confirmation.decision}`}
+						presentation="dialog"
+						verify={factors.verifySecondFactor}
+						{...(factors.confirmPasskey === undefined
+							? {}
+							: { confirmPasskey: factors.confirmPasskey })}
+						heading="Confirm your session decision"
+						{...(confirmationWords === undefined ? {} : { description: confirmationWords })}
+						initialMethod={confirmation.initialMethod}
+						initialError={confirmation.initialError}
+						finish={confirmation.finish}
+					/>
 				)}
 				{hasMoreSessions ? (
 					<Alert variant="warning">
@@ -454,6 +471,9 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 						sessionActions={{
 							requests: sessionApprovals.records,
 							busyRequestIds: sessionApprovals.busyRequestIds,
+							// With a passkey, the card's buttons arm and confirm it themselves.
+							stepUpMode: factors?.confirmPasskey === undefined ? 'immediate' : 'armed-passkey',
+							pendingDecision: sessionApprovals.pendingDecision,
 							onDecide: (requestId, decision): void => {
 								setNotice(null);
 								void sessionApprovals.decide(requestId, decision);

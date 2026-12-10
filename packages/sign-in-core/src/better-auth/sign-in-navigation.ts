@@ -22,7 +22,10 @@ import {
 import { renderSignedInNavigationPage } from '#sign-in-core/pages/signed-in-navigation-page';
 import { decideRecentSecondFactor } from '#sign-in-core/second-factors/second-factor-step-up';
 import { listPendingDeviceCodesForApprover } from '#sign-in-core/storage/device-code-store';
-import type { SignInDatabaseFactory } from '#sign-in-core/storage/models/sign-in-database';
+import type {
+	SignInDatabaseFactory,
+	SignInStoreResult,
+} from '#sign-in-core/storage/models/sign-in-database';
 import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
 
 export interface SignedInNavigationAccount {
@@ -170,6 +173,25 @@ export function signedInNavigationCentralOrigin(
 	return page === '/approvals' ? centralWebSocketOrigin : undefined;
 }
 
+type PasskeyListingPersonId = Parameters<SignInStore['passkeys']['listForPerson']>[0];
+
+/**
+ * Whether the signed-in person has a passkey enrolled, read for `/approvals` alone: its island arms
+ * a session decision for a passkey only then, and a person with only an authenticator app goes
+ * straight to the app code. Every other page answers `undefined` without reading passkeys.
+ */
+export async function readApprovalsPasskeyEnrollment(props: {
+	readonly page: SignedInNavigationPath;
+	readonly userId: string;
+	readonly listPasskeys: (
+		personId: PasskeyListingPersonId,
+	) => Promise<SignInStoreResult<readonly unknown[]>>;
+}): Promise<boolean | undefined> {
+	if (props.page !== '/approvals') return undefined;
+	const passkeys = requireStoredValue(await props.listPasskeys(personIdSchema.parse(props.userId)));
+	return passkeys.length > 0;
+}
+
 function redirectToSignInStep(location: string): Response {
 	return new Response(null, { status: 303, headers: { location, 'cache-control': 'no-store' } });
 }
@@ -246,6 +268,12 @@ export async function respondToSignedInNavigation(props: {
 		});
 	}
 
+	const hasEnrolledPasskey = await readApprovalsPasskeyEnrollment({
+		page: props.page,
+		userId: account.userId,
+		listPasskeys: (personId) => props.store.passkeys.listForPerson(personId),
+	});
+
 	const centralWebSocketOrigin = signedInNavigationCentralOrigin(
 		props.page,
 		props.centralWebSocketOrigin,
@@ -265,6 +293,7 @@ export async function respondToSignedInNavigation(props: {
 			...(props.focusedApprovalId === undefined
 				? {}
 				: { focusedApprovalId: props.focusedApprovalId }),
+			...(hasEnrolledPasskey === undefined ? {} : { hasEnrolledPasskey }),
 		},
 	});
 }

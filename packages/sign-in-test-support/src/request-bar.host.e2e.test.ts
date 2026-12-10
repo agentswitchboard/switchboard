@@ -15,6 +15,8 @@ import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/contr
 import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
 import {
+	MOCK_PRIMARY_PASSKEY_ID,
+	MOCK_SECONDARY_PASSKEY_ID,
 	sendViaNodeHttp,
 	startMockComposerUpstream,
 } from '#sign-in-test-support/test-fixtures/mock-composer-upstream';
@@ -150,7 +152,7 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				const now = new Date(controlledSignInClock.now());
 				await harness.database.insert(passkeyTable).values([
 					{
-						id: 'pk-real-1',
+						id: MOCK_PRIMARY_PASSKEY_ID,
 						name: 'YubiKey 5C Primary',
 						publicKey: 'cHVibGljLWtleS0x',
 						userId: ownerId,
@@ -163,7 +165,7 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 						aaguid: '00000000-0000-0000-0000-000000000001',
 					},
 					{
-						id: 'pk-other-2',
+						id: MOCK_SECONDARY_PASSKEY_ID,
 						name: 'MacBook Touch ID',
 						publicKey: 'cHVibGljLWtleS0y',
 						userId: ownerId,
@@ -288,7 +290,7 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 
 				const dialogText = (await dialog.textContent()) ?? '';
 				expect(dialogText).toContain('YubiKey 5C Primary');
-				expect(dialogText).toContain('pk-real-1');
+				expect(dialogText).toContain(MOCK_PRIMARY_PASSKEY_ID);
 				expect(dialogText).not.toContain('SPOOFED');
 				expect(dialogText).not.toContain('MacBook Touch ID');
 				await maybeCaptureScreenshot(desktopProof, 'desktop-adversarial-dialog.png');
@@ -311,7 +313,7 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 
 				// Release section + escalate while holding back `done` -> section paints, escalation stays withheld.
 				upstream.releaseNextGate();
-				await desktopDrawer.getByText('pk-real-1', { exact: true }).waitFor();
+				await desktopDrawer.getByText(MOCK_PRIMARY_PASSKEY_ID, { exact: true }).waitFor();
 				await desktopDrawer.getByText('Completing inspection…', { exact: true }).waitFor();
 				expect(await desktopDrawer.getByRole('button', { name: 'Remove passkey' }).count()).toBe(0);
 
@@ -325,7 +327,7 @@ it('Lane C Request Bar Chromium proof (1440x900 desktop & 390x844 phone): 401 gu
 				const escalatedDialog = desktopProof.page.getByRole('alertdialog');
 				await escalatedDialog.waitFor();
 				expect((await escalatedDialog.textContent()) ?? '').toContain('YubiKey 5C Primary');
-				expect((await escalatedDialog.textContent()) ?? '').toContain('pk-real-1');
+				expect((await escalatedDialog.textContent()) ?? '').toContain(MOCK_PRIMARY_PASSKEY_ID);
 				await escalatedDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 				await desktopProof.page.getByRole('button', { name: 'Discard', exact: true }).click();
 

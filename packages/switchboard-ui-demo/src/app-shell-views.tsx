@@ -14,7 +14,7 @@ import {
 import type { SwitchboardGraphNode } from '@agent-collaboration/switchboard-ui/topology';
 import type { Edge } from '@xyflow/react';
 import { CpuIcon, PlusIcon } from 'lucide-react';
-import { lazy, Suspense, useMemo, useState, type ReactElement } from 'react';
+import { lazy, Suspense, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 
 import {
 	PeopleSectionView,
@@ -62,6 +62,13 @@ export interface AppShellViewsProps {
 	readonly onDeclineQuestion: (requestId: string) => void;
 	readonly onAbortQuestion: (requestId: string) => void;
 	readonly onDecideSessionAction: ApprovalsInboxViewProps['onDecideSessionAction'];
+	readonly onSettleSessionAction: ApprovalsInboxViewProps['onSettleSessionAction'];
+	/**
+	 * The step-up a session decision is waiting on, unfolding above the Approvals inbox. It stays
+	 * rendered while `sessionStepUpOpen` is false, so the shelf animates closed.
+	 */
+	readonly sessionStepUp?: ReactNode;
+	readonly sessionStepUpOpen?: boolean;
 	readonly onDecideSessionJoin: (requestId: string, decision: 'approved' | 'declined') => void;
 	readonly onToggleDeviceWorkspace: (workspaceId: string, checked: boolean) => void;
 	readonly onDecideDevice: (decision: 'approved' | 'denied') => void;
@@ -194,6 +201,17 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 				onOpenDestination={props.onRouteChange}
 			/>
 
+			{/* Mounted closed before it opens, so its first unfold animates too. */}
+			{state.appRoute === 'approvals' && state.stepUpStyle === 'inline-card' ? (
+				<div
+					className="sb-step-up-shelf"
+					data-open={props.sessionStepUpOpen === true ? 'true' : 'false'}
+					aria-hidden={props.sessionStepUpOpen !== true}
+					inert={props.sessionStepUpOpen !== true}
+				>
+					<div className="sb-step-up-shelf-inner">{props.sessionStepUp}</div>
+				</div>
+			) : null}
 			{state.appRoute === 'approvals' ? (
 				<ApprovalsInboxView
 					state={state}
@@ -204,6 +222,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 					onDeclineQuestion={props.onDeclineQuestion}
 					onAbortQuestion={props.onAbortQuestion}
 					onDecideSessionAction={props.onDecideSessionAction}
+					onSettleSessionAction={props.onSettleSessionAction}
 					onDecideSessionJoin={props.onDecideSessionJoin}
 					onToggleDeviceWorkspace={props.onToggleDeviceWorkspace}
 					onDecideDevice={props.onDecideDevice}
