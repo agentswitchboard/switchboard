@@ -8,6 +8,7 @@ import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SwitchboardShell } from './shell/switchboard-shell';
+import { AlertDialog, AlertDialogContent, AlertDialogTitle } from './ui/alert-dialog';
 import { Button, buttonVariants } from './ui/button';
 import { ConfirmedDestructiveButton } from './ui/confirmed-destructive-button';
 import { DropdownMenu, DropdownMenuTrigger } from './ui/dropdown-menu';
@@ -525,5 +526,30 @@ describe('Design-system props that replace consumer className restyles', () => {
 				'bg-positive-tint',
 			]),
 		);
+	});
+
+	it('titles an AlertDialog as a destructive warning by default and as a neutral ceremony heading with tone="ceremony"', () => {
+		render(
+			createElement(
+				AlertDialog,
+				{ open: true },
+				createElement(
+					AlertDialogContent,
+					null,
+					createElement(AlertDialogTitle, null, 'Remove passkey?'),
+					createElement(AlertDialogTitle, { tone: 'ceremony' }, "Confirm it's you"),
+				),
+			),
+		);
+		const destructiveTitle = classesOf(screen.getByText('Remove passkey?'));
+		expect(destructiveTitle).toEqual(expect.arrayContaining(['text-base', 'text-destructive']));
+		expect(destructiveTitle).not.toContain('text-foreground');
+
+		const ceremonyTitle = classesOf(screen.getByText("Confirm it's you"));
+		expect(ceremonyTitle).toEqual(
+			expect.arrayContaining(['text-lg', 'tracking-tight', 'text-foreground']),
+		);
+		expect(ceremonyTitle).not.toContain('text-destructive');
+		expect(ceremonyTitle).not.toContain('text-base');
 	});
 });
