@@ -16,13 +16,21 @@ export function Tabs({ className, ...props }: TabsPrimitive.Root.Props): ReactEl
 export function TabsList({
 	className,
 	children,
+	layout = 'grid',
 	...props
-}: TabsPrimitive.List.Props): ReactElement {
+}: TabsPrimitive.List.Props & {
+	/**
+	 * `grid`: two equal full-width columns. `inline`: shrinks to its tabs, one column per tab, so
+	 * any number of tabs sits in a row.
+	 */
+	readonly layout?: 'grid' | 'inline';
+}): ReactElement {
 	return (
 		<TabsPrimitive.List
 			data-slot="tabs-list"
 			className={cn(
-				'relative isolate grid w-full grid-cols-2 gap-1 rounded-md border border-border bg-input p-1',
+				'relative isolate grid gap-1 rounded-md border border-border bg-input p-1',
+				layout === 'inline' ? 'w-auto grid-flow-col grid-cols-none' : 'w-full grid-cols-2',
 				className,
 			)}
 			{...props}

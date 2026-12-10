@@ -11,6 +11,11 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
 const oxlintConfigSchema = z.object({
 	jsPlugins: z.array(z.string()),
+	settings: z.object({
+		shadcn: z.object({
+			ui: z.array(z.string()),
+		}),
+	}),
 	overrides: z.array(
 		z.object({
 			files: z.array(z.string()),
@@ -114,13 +119,26 @@ const REQUIRED_SHADCN_SCOPES = [
 	'packages/switchboard-auth-ui/src/**/*.{ts,tsx}',
 	'packages/oauth-approval-ui/src/**/*.{ts,tsx}',
 	'packages/sign-in-core/src/pages/**/*.{ts,tsx}',
+	'packages/switchboard-ui-demo/src/**/*.{ts,tsx}',
 ] as const;
 
+/** A rule entry is `"error"` or `["error", options]`; anything else leaves the rule weaker. */
+function ruleSeverityOf(entry: unknown): unknown {
+	if (!Array.isArray(entry)) {
+		return entry;
+	}
+	const items: readonly unknown[] = entry;
+	return items[0];
+}
+
 describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 prod gates', () => {
-	it('enforces @shadcn/lint drift rules as errors on all 5 UI scopes in .oxlintrc.json', () => {
+	it('enforces @shadcn/lint drift rules as errors on all 6 UI scopes in .oxlintrc.json', () => {
 		const raw = readFileSync(join(repoRoot, '.oxlintrc.json'), 'utf8');
 		const config = oxlintConfigSchema.parse(JSON.parse(raw));
 		expect(config.jsPlugins).toContain('@shadcn/lint');
+		// Without this, @shadcn/lint recognizes no design-system component outside switchboard-ui and
+		// shadcn/no-restyle silently checks nothing in consumer packages.
+		expect(config.settings.shadcn.ui).toContain('@agent-collaboration/switchboard-ui');
 		const uiOverride = config.overrides.find((override) =>
 			override.files.includes('packages/switchboard-ui/src/**/*.{ts,tsx}'),
 		);
@@ -128,10 +146,16 @@ describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 pro
 		for (const scope of REQUIRED_SHADCN_SCOPES) {
 			expect(uiOverride?.files).toContain(scope);
 		}
-		expect(uiOverride?.rules['shadcn/no-raw-colors']).toBe('error');
-		expect(uiOverride?.rules['shadcn/no-arbitrary-values']).toBe('error');
-		expect(uiOverride?.rules['shadcn/no-inline-styles']).toBe('error');
-		expect(uiOverride?.rules['shadcn/no-restyle']).toBe('error');
+		for (const rule of [
+			'shadcn/no-raw-colors',
+			'shadcn/no-arbitrary-values',
+			'shadcn/no-inline-styles',
+			'shadcn/no-unknown-classes',
+			'shadcn/require-static-classes',
+			'shadcn/no-restyle',
+		]) {
+			expect(ruleSeverityOf(uiOverride?.rules[rule]), rule).toBe('error');
+		}
 	});
 
 	const legacyToolAccessUiPackage = ['@agent-collaboration', 'tool-access-ui'].join('/');

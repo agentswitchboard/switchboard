@@ -24,6 +24,7 @@ export function SheetContent({
 	side = 'right',
 	showCloseButton = true,
 	padding = 'default',
+	size = 'default',
 	...props
 }: SheetPrimitive.Popup.Props & {
 	readonly side?: 'left' | 'right';
@@ -33,6 +34,8 @@ export function SheetContent({
 	 * navigation drawer lines its header up with the app's top bar); its content pads itself.
 	 */
 	readonly padding?: 'default' | 'flush';
+	/** Right-side sheet width from `sm` up. `lg` fits a multi-column table (workspace members). */
+	readonly size?: 'default' | 'lg';
 }): ReactElement {
 	return (
 		<SheetPrimitive.Portal>
@@ -49,6 +52,7 @@ export function SheetContent({
 					side === 'right'
 						? 'right-0 border-l border-border data-ending-style:translate-x-10 data-starting-style:translate-x-10'
 						: 'left-0 max-w-xs border-r border-border data-ending-style:-translate-x-10 data-starting-style:-translate-x-10',
+					size === 'lg' ? 'sm:max-w-lg' : undefined,
 					className,
 				)}
 				{...props}

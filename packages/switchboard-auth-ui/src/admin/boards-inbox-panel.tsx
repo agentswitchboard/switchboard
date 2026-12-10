@@ -88,10 +88,12 @@ function LoadingRows(props: { readonly label: string }): ReactElement {
 
 function FailedRead(props: { readonly message: string }): ReactElement {
 	return (
-		<Alert variant="destructive" className="m-3">
-			<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
-			<AlertDescription>{props.message}</AlertDescription>
-		</Alert>
+		<div className="p-3">
+			<Alert variant="destructive">
+				<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+				<AlertDescription>{props.message}</AlertDescription>
+			</Alert>
+		</div>
 	);
 }
 

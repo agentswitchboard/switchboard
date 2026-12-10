@@ -41,7 +41,7 @@ export function ApprovalInboxFilters(props: ApprovalInboxFiltersProps): ReactEle
 			<FilterBar
 				sticky
 				primary={
-					<TabsList aria-label="Filter by status" className="w-auto grid-flow-col grid-cols-none">
+					<TabsList aria-label="Filter by status" layout="inline">
 						<TabsTrigger size="sm" value="waiting">
 							Waiting ({props.counts.waiting})
 						</TabsTrigger>

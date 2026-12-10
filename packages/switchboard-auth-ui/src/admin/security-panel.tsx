@@ -393,7 +393,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 																type="button"
 																variant="ghost"
 																size={isPhone ? 'icon' : 'sm'}
-																className="sb-phone-hitbox"
+																phoneHitbox
 																aria-label={isPhone ? `Rename ${passkey.name}` : undefined}
 																disabled={props.passkeyBusy === true}
 																onClick={(): void => {
@@ -411,7 +411,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 															armedLabel="Confirm remove"
 															iconOnly={isPhone}
 															phoneIconOnly={!isPhone}
-															className="sb-phone-hitbox"
+															phoneHitbox
 															disabled={props.passkeyBusy === true}
 															dialogTitle={`Remove passkey "${passkey.name}"?`}
 															dialogDescription="You will no longer be able to sign in or confirm owner actions with this passkey."
@@ -497,7 +497,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 												label="Remove"
 												armedLabel="Confirm remove"
 												iconOnly
-												className="sb-phone-hitbox"
+												phoneHitbox
 												dialogTitle="Remove authenticator app?"
 												dialogDescription="Two-factor codes from your authenticator app will stop working immediately for sign-in and sensitive owner actions."
 												{...(props.passkeys.length === 0

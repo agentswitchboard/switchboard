@@ -63,7 +63,7 @@ const nodeTypes: NodeTypes = {
 };
 
 const GRAPH_FRAME_CLASS =
-	'sb-topology-canvas relative overflow-hidden rounded-lg border border-border-subtle bg-input';
+	'relative overflow-hidden rounded-lg border border-border-subtle bg-input';
 const GRAPH_TOGGLE_POSITION = 'absolute top-3 right-3 z-10';
 
 export interface SwitchboardGraphCanvasProps {
@@ -104,7 +104,10 @@ export function SwitchboardGraphCanvas({
 
 	return (
 		<Dialog.Root open={expanded} onOpenChange={setExpanded}>
-			<div className={cn(GRAPH_FRAME_CLASS, 'min-h-80 w-full', className)}>
+			<div
+				data-sb-topology-canvas=""
+				className={cn(GRAPH_FRAME_CLASS, 'min-h-80 w-full', className)}
+			>
 				<div className={GRAPH_TOGGLE_POSITION}>
 					<Dialog.Trigger
 						render={<Button type="button" variant="secondary" size="icon" />}
@@ -118,7 +121,10 @@ export function SwitchboardGraphCanvas({
 			<Dialog.Portal>
 				<Dialog.Backdrop className="fixed inset-0 z-50 bg-backdrop backdrop-blur-xs" />
 				<Dialog.Viewport className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-6">
-					<Dialog.Popup className={cn(GRAPH_FRAME_CLASS, 'pointer-events-auto h-4/5 w-4/5')}>
+					<Dialog.Popup
+						data-sb-topology-canvas=""
+						className={cn(GRAPH_FRAME_CLASS, 'pointer-events-auto h-4/5 w-4/5')}
+					>
 						<Dialog.Title className="sr-only">Expanded map</Dialog.Title>
 						<div className={GRAPH_TOGGLE_POSITION}>
 							<Dialog.Close

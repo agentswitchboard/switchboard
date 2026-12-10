@@ -8,8 +8,12 @@ import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SwitchboardShell } from './shell/switchboard-shell';
-import { buttonVariants } from './ui/button';
+import { Button, buttonVariants } from './ui/button';
+import { ConfirmedDestructiveButton } from './ui/confirmed-destructive-button';
 import { OtpInput } from './ui/otp-input';
+import { Sheet, SheetContent } from './ui/sheet';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
+import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { clearToasts, toast, ToastRegion } from './ui/toast';
 
 const themeCssPath = join(dirname(fileURLToPath(import.meta.url)), 'tokens/theme.css');
@@ -307,5 +311,139 @@ describe('CSP-safe OtpInput and ToastRegion primitives', () => {
 	it('sizes ceremony lg and xl buttons to >=40px and >=44px at the 14px root font-size', () => {
 		expect(buttonVariants({ size: 'lg' }).split(/\s+/u)).toContain('h-12');
 		expect(buttonVariants({ size: 'xl' }).split(/\s+/u)).toContain('h-13');
+	});
+});
+
+/**
+ * Consumer packages may not restyle design-system components (`shadcn/no-restyle`), so each
+ * treatment they used to add by className is now a prop. These pin the class each prop owns.
+ */
+describe('Design-system props that replace consumer className restyles', () => {
+	function classesOf(element: Element | null): readonly string[] {
+		if (element === null) {
+			throw new Error('element not rendered');
+		}
+		return (element.getAttribute('class') ?? '').split(/\s+/u);
+	}
+
+	it('adds the phone hitbox only when Button phoneHitbox is set', () => {
+		render(
+			createElement(
+				'div',
+				null,
+				createElement(Button, { phoneHitbox: true }, 'With hitbox'),
+				createElement(Button, null, 'Without hitbox'),
+			),
+		);
+		expect(classesOf(screen.getByRole('button', { name: 'With hitbox' }))).toContain(
+			'sb-phone-hitbox',
+		);
+		expect(classesOf(screen.getByRole('button', { name: 'Without hitbox' }))).not.toContain(
+			'sb-phone-hitbox',
+		);
+	});
+
+	it('squares the right edge for Button shape="split-left" and tints Button variant="composer-cancel"', () => {
+		expect(buttonVariants({ shape: 'split-left' }).split(/\s+/u)).toContain('rounded-r-none');
+		const cancelClasses = buttonVariants({ variant: 'composer-cancel' }).split(/\s+/u);
+		expect(cancelClasses).toEqual(
+			expect.arrayContaining(['bg-composer-tint', 'text-composer', 'border-composer-border']),
+		);
+	});
+
+	it('forwards ConfirmedDestructiveButton phoneHitbox and wraps its label only when wrap is set', () => {
+		const dialogProps = {
+			armedLabel: 'Confirm remove',
+			dialogTitle: 'Remove?',
+			dialogDescription: 'Removes it.',
+			dialogConfirmLabel: 'Remove',
+			onConfirm: vi.fn(),
+		};
+		render(
+			createElement(
+				'div',
+				null,
+				createElement(ConfirmedDestructiveButton, {
+					...dialogProps,
+					label: 'Remove wrapped',
+					phoneHitbox: true,
+					wrap: true,
+				}),
+				createElement(ConfirmedDestructiveButton, { ...dialogProps, label: 'Remove plain' }),
+			),
+		);
+		const wrapped = classesOf(screen.getByRole('button', { name: 'Remove wrapped' }));
+		expect(wrapped).toEqual(
+			expect.arrayContaining(['sb-phone-hitbox', 'whitespace-normal', 'h-auto', 'max-w-full']),
+		);
+		const plain = classesOf(screen.getByRole('button', { name: 'Remove plain' }));
+		expect(plain).not.toContain('sb-phone-hitbox');
+		expect(plain).not.toContain('whitespace-normal');
+	});
+
+	it('fixes the table layout and compacts header and cell padding through Table props', () => {
+		const { container } = render(
+			createElement(
+				Table,
+				{ layout: 'fixed' },
+				createElement(
+					TableHeader,
+					null,
+					createElement(TableRow, null, createElement(TableHead, { density: 'compact' }, 'Name')),
+				),
+				createElement(
+					TableBody,
+					null,
+					createElement(
+						TableRow,
+						null,
+						createElement(TableCell, { density: 'compact' }, 'Compact'),
+						createElement(TableCell, null, 'Default'),
+					),
+				),
+			),
+		);
+		expect(classesOf(container.querySelector('[data-slot="table"]'))).toContain('table-fixed');
+		const head = classesOf(container.querySelector('[data-slot="table-head"]'));
+		expect(head).toEqual(expect.arrayContaining(['px-2.5', 'sm:px-3']));
+		expect(head).not.toContain('px-4');
+		const [compactCell, defaultCell] = [
+			...container.querySelectorAll('[data-slot="table-cell"]'),
+		].map((cell) => classesOf(cell));
+		expect(compactCell).toEqual(expect.arrayContaining(['px-2.5', 'sm:px-3']));
+		expect(compactCell).not.toContain('px-4');
+		expect(defaultCell).toContain('px-4');
+	});
+
+	it('widens a right-side SheetContent from sm up only when size="lg"', () => {
+		render(
+			createElement(
+				Sheet,
+				{ open: true },
+				createElement(SheetContent, { size: 'lg', 'aria-label': 'Large sheet' }, 'Body'),
+			),
+		);
+		const sheet = classesOf(document.querySelector('[data-slot="sheet-content"]'));
+		expect(sheet).toEqual(expect.arrayContaining(['max-w-md', 'sm:max-w-lg']));
+	});
+
+	it('lays TabsList out inline (one column per tab, auto width) only when layout="inline"', () => {
+		const { container } = render(
+			createElement(
+				Tabs,
+				{ defaultValue: 'one' },
+				createElement(
+					TabsList,
+					{ layout: 'inline', 'aria-label': 'Inline tabs' },
+					createElement(TabsTrigger, { value: 'one' }, 'One'),
+					createElement(TabsTrigger, { value: 'two' }, 'Two'),
+					createElement(TabsTrigger, { value: 'three' }, 'Three'),
+				),
+			),
+		);
+		const inline = classesOf(container.querySelector('[data-slot="tabs-list"]'));
+		expect(inline).toEqual(expect.arrayContaining(['w-auto', 'grid-flow-col', 'grid-cols-none']));
+		expect(inline).not.toContain('grid-cols-2');
+		expect(inline).not.toContain('w-full');
 	});
 });

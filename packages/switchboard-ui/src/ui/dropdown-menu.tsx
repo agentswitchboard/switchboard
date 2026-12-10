@@ -21,7 +21,7 @@ const dropdownMenuTriggerVariants = cva('', {
 			row: 'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors outline-none hover:bg-accent/55 focus-visible:ring-2 focus-visible:ring-ring',
 			/** Chevron half of a positive split button (`Allow once | ▾`). */
 			'positive-split':
-				'inline-flex cursor-pointer items-center justify-center px-2 text-positive transition-colors outline-none hover:bg-positive/20 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45',
+				'inline-flex cursor-pointer items-center justify-center rounded-r-md border-y border-r border-positive-border bg-positive-tint px-2 text-positive transition-colors outline-none hover:bg-positive/20 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45',
 		},
 	},
 	defaultVariants: {

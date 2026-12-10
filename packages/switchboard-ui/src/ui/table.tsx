@@ -3,14 +3,25 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from 'cn';
 import type { ComponentProps, ReactElement } from 'react';
 
-export function Table({ className, ...props }: ComponentProps<'table'>): ReactElement {
+const tableVariants = cva('w-full border-collapse text-sm', {
+	variants: {
+		/** `fixed` sizes columns from their header widths instead of their content. */
+		layout: {
+			auto: '',
+			fixed: 'table-fixed',
+		},
+	},
+	defaultVariants: {
+		layout: 'auto',
+	},
+});
+
+export type TableProps = ComponentProps<'table'> & VariantProps<typeof tableVariants>;
+
+export function Table({ className, layout = 'auto', ...props }: TableProps): ReactElement {
 	return (
 		<div className="w-full overflow-x-auto">
-			<table
-				data-slot="table"
-				className={cn('w-full border-collapse text-sm', className)}
-				{...props}
-			/>
+			<table data-slot="table" className={cn(tableVariants({ layout, className }))} {...props} />
 		</div>
 	);
 }
@@ -42,21 +53,45 @@ export function TableRow({ className, ...props }: ComponentProps<'tr'>): ReactEl
 	);
 }
 
-export function TableHead({ className, ...props }: ComponentProps<'th'>): ReactElement {
+const tableHeadVariants = cva(
+	'border-b border-border-subtle py-2.5 text-left text-xs font-semibold uppercase tracking-wider text-faint-foreground',
+	{
+		variants: {
+			/** Horizontal padding; `compact` fits three columns on a 390px phone sheet. */
+			density: {
+				default: 'px-4',
+				compact: 'px-2.5 sm:px-3',
+			},
+		},
+		defaultVariants: {
+			density: 'default',
+		},
+	},
+);
+
+export type TableHeadProps = ComponentProps<'th'> & VariantProps<typeof tableHeadVariants>;
+
+export function TableHead({
+	className,
+	density = 'default',
+	...props
+}: TableHeadProps): ReactElement {
 	return (
 		<th
 			data-slot="table-head"
-			className={cn(
-				'border-b border-border-subtle px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wider text-faint-foreground',
-				className,
-			)}
+			className={cn(tableHeadVariants({ density, className }))}
 			{...props}
 		/>
 	);
 }
 
-const tableCellVariants = cva('px-4 py-3 align-middle', {
+const tableCellVariants = cva('py-3 align-middle', {
 	variants: {
+		/** Horizontal padding; matches `TableHead` `density` so columns stay aligned. */
+		density: {
+			default: 'px-4',
+			compact: 'px-2.5 sm:px-3',
+		},
 		tone: {
 			default: 'text-foreground',
 			muted: 'text-muted-foreground',
@@ -74,6 +109,7 @@ const tableCellVariants = cva('px-4 py-3 align-middle', {
 		},
 	},
 	defaultVariants: {
+		density: 'default',
 		tone: 'default',
 		weight: 'normal',
 		mono: false,
@@ -84,6 +120,7 @@ export type TableCellProps = ComponentProps<'td'> & VariantProps<typeof tableCel
 
 export function TableCell({
 	className,
+	density = 'default',
 	tone = 'default',
 	weight = 'normal',
 	mono = false,
@@ -92,7 +129,7 @@ export function TableCell({
 	return (
 		<td
 			data-slot="table-cell"
-			className={cn(tableCellVariants({ tone, weight, mono, className }))}
+			className={cn(tableCellVariants({ density, tone, weight, mono, className }))}
 			{...props}
 		/>
 	);
