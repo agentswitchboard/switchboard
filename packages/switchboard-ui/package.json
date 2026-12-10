@@ -19,6 +19,10 @@
 			"types": "./dist/ceremony.d.ts",
 			"import": "./dist/ceremony.js"
 		},
+		"./markdown": {
+			"types": "./dist/markdown.d.ts",
+			"import": "./dist/markdown.js"
+		},
 		"./shell": {
 			"types": "./dist/shell.d.ts",
 			"import": "./dist/shell.js"
@@ -45,10 +49,20 @@
 		"@base-ui/react": "1.9.0",
 		"@fontsource-variable/inter": "5.3.0",
 		"@fontsource-variable/jetbrains-mono": "5.3.0",
+		"@tiptap/core": "3.35.2",
+		"@tiptap/extension-placeholder": "3.35.2",
+		"@tiptap/extensions": "3.35.2",
+		"@tiptap/markdown": "3.35.2",
+		"@tiptap/pm": "3.35.2",
+		"@tiptap/react": "3.35.2",
+		"@tiptap/starter-kit": "3.35.2",
 		"@xyflow/react": "13.0.3",
 		"class-variance-authority": "0.7.1",
 		"cn": "0.5.0",
-		"lucide-react": "1.59.0"
+		"lucide-react": "1.59.0",
+		"react-markdown": "10.1.0",
+		"remark-gfm": "4.0.1",
+		"zod": "4.4.3"
 	},
 	"devDependencies": {
 		"@tailwindcss/cli": "^4.3.3",
