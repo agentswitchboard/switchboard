@@ -126,6 +126,44 @@ describe('ArmedActionButton two-stage arming', () => {
 		},
 	);
 
+	it.each(['Escape', 'outside pointer down'] as const)(
+		'disarms on %s while still arming, and the cancelled arm timer never arms it',
+		(disarmBy) => {
+			const { onConfirm } = renderArmedButton();
+			fireEvent.click(armedButton());
+			act(() => {
+				vi.advanceTimersByTime(250);
+			});
+			expect(armedButton().getAttribute('data-sb-confirm-phase')).toBe('arming');
+
+			if (disarmBy === 'Escape') fireEvent.keyDown(armedButton(), { key: 'Escape' });
+			else fireEvent.pointerDown(screen.getByRole('button', { name: 'Elsewhere' }));
+			expect(armedButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
+
+			// Past the original 500 ms: the arm timer was cancelled with the disarm.
+			act(() => {
+				vi.advanceTimersByTime(500);
+			});
+			expect(armedButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
+			expect(screen.queryByRole('button', { name: 'Confirm with passkey' })).toBeNull();
+			expect(onConfirm).not.toHaveBeenCalled();
+		},
+	);
+
+	it('keeps an Escape that disarms it from reaching anything behind it', () => {
+		renderArmedButton();
+		arm();
+		const behind = vi.fn();
+		document.addEventListener('keydown', behind);
+		try {
+			fireEvent.keyDown(armedButton(), { key: 'Escape' });
+		} finally {
+			document.removeEventListener('keydown', behind);
+		}
+		expect(armedButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
+		expect(behind).not.toHaveBeenCalled();
+	});
+
 	it('shows a disabled spinner with the pending label while its action runs', () => {
 		const { onConfirm } = renderArmedButton({ pending: true, pendingLabel: 'Confirming…' });
 		const button = armedButton();

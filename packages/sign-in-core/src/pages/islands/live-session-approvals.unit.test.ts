@@ -249,7 +249,7 @@ it('opens the step-up dialog on the app code, naming the workspace, when the pas
 	const { approvalId } = admissionApproval;
 	const central = standInCentral({
 		views: [],
-		workspaces: [listedWorkspace(sessionWorkspaceId, 'sunstack-main')],
+		workspaces: [listedWorkspace(sessionWorkspaceId, 'release-lab')],
 		sessionApproval: stepUpThenDecided,
 	});
 	const confirmPasskey = vi.fn(async (): Promise<boolean> => false);
@@ -259,7 +259,7 @@ it('opens the step-up dialog on the app code, naming the workspace, when the pas
 		sessionApprovalFactors: { verifySecondFactor, confirmPasskey },
 	});
 	await vi.waitFor(() => {
-		expect(workspaceDetail(approvalId)?.textContent).toBe('sunstack-main');
+		expect(workspaceDetail(approvalId)?.textContent).toBe('release-lab');
 	});
 	expect(workspaceDetail(approvalId)?.getAttribute('title')).toBe(sessionWorkspaceId);
 	expect(central.workspaceCalls).toHaveLength(1);
@@ -271,7 +271,7 @@ it('opens the step-up dialog on the app code, naming the workspace, when the pas
 	expect(confirmPasskey).toHaveBeenCalledOnce();
 	const dialog = document.querySelector('[data-sb-step-up-dialog]');
 	expect(dialog).not.toBeNull();
-	expect(dialog?.textContent).toContain('Confirm approving session admission in sunstack-main.');
+	expect(dialog?.textContent).toContain('Confirm approving session admission in release-lab.');
 	expect(document.getElementById('step-up')?.getAttribute('data-sb-step-up-method')).toBe('app');
 	expect(document.getElementById('step-up-error')?.textContent).toBe(passkeyNotCompletedWords);
 	expect(decisionLinks(central)).toEqual([1]);
@@ -288,6 +288,40 @@ it('opens the step-up dialog on the app code, naming the workspace, when the pas
 	await vi.waitFor(() => {
 		expect(document.querySelector('[data-sb-step-up-dialog]')).toBeNull();
 	});
+});
+
+it('opens the step-up dialog on the app code when the passkey throws, and Cancel there sends nothing more and frees the card', async () => {
+	// Arrange
+	const { approvalId } = admissionApproval;
+	const central = standInCentral({ views: [], sessionApproval: stepUpThenDecided });
+	const confirmPasskey = vi.fn(async (): Promise<boolean> => {
+		throw new Error('authenticator gone');
+	});
+	await renderLiveApprovals({
+		ports: central.ports,
+		sessionApprovalFactors: { verifySecondFactor: vi.fn(), confirmPasskey },
+	});
+
+	// Act: the armed button's passkey throws.
+	await armAndConfirm(approvalId, 'Approve admission');
+
+	// Assert: a thrown passkey reads as one that did not complete.
+	expect(confirmPasskey).toHaveBeenCalledOnce();
+	expect(document.querySelector('[data-sb-step-up-dialog]')).not.toBeNull();
+	expect(document.getElementById('step-up')?.getAttribute('data-sb-step-up-method')).toBe('app');
+	expect(document.getElementById('step-up-error')?.textContent).toBe(passkeyNotCompletedWords);
+	expect(cardButton(approvalId, 'Confirming…')?.disabled).toBe(true);
+
+	// Act: the person cancels the dialog.
+	await click(document.querySelector<HTMLButtonElement>('#step-up-cancel') ?? undefined);
+
+	// Assert: the dialog closes, the card is free again and nothing more was sent.
+	await vi.waitFor(() => {
+		expect(document.querySelector('[data-sb-step-up-dialog]')).toBeNull();
+	});
+	expect(cardButton(approvalId, 'Approve admission')?.disabled).toBe(false);
+	expect(card(approvalId)?.getAttribute('data-sb-approval-status')).toBe('waiting');
+	expect(decisionLinks(central)).toEqual([1]);
 });
 
 it('opens the step-up dialog at once on the app code for a person with no passkey, keeping short IDs when central refuses the workspace listing', async () => {

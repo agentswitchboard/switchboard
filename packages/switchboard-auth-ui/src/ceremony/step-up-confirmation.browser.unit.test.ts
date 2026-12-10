@@ -119,7 +119,7 @@ it('opens the step-up as a compact dialog with one heading and no stacked forms'
 			open: true,
 			onOpenChange: vi.fn(),
 			heading: 'Confirm your session decision',
-			description: 'Confirm approving session admission in sunstack-main.',
+			description: 'Confirm approving session admission in release-lab.',
 			onConfirmPasskey: vi.fn(),
 			onConfirmAppCode: vi.fn(),
 			onConfirmRecoveryCode: vi.fn(),
@@ -144,4 +144,53 @@ it('opens the step-up as a compact dialog with one heading and no stacked forms'
 	expect(content.querySelector('#step-up-passkey')).toBeNull();
 	expect(content.querySelector('#step-up-app')).not.toBeNull();
 	expect(content.querySelector('#step-up-recovery')).toBeNull();
+});
+
+it('fits the step-up dialog on a 390px phone: no overflow, the app code inside it and its footer on one row', async () => {
+	await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+	mountInBrowser(
+		createElement(StepUpConfirmationDialog, {
+			open: true,
+			onOpenChange: vi.fn(),
+			heading: 'Confirm your session decision',
+			description: 'Confirm approving session admission in release-lab.',
+			errorMessage: "Passkey didn't complete — enter a code or try again.",
+			activeMethod: 'app',
+			onActiveMethodChange: vi.fn(),
+			onConfirmPasskey: vi.fn(),
+			onConfirmAppCode: vi.fn(),
+			onConfirmRecoveryCode: vi.fn(),
+		}),
+	);
+	await expect.element(page.getByRole('alertdialog')).toBeVisible();
+	await settledAnimations();
+
+	const content = requireElement(
+		document.querySelector('[data-slot="alert-dialog-content"]'),
+		'the dialog content',
+	);
+	const contentBox = content.getBoundingClientRect();
+	expect(document.documentElement.scrollWidth - window.innerWidth).toBeLessThanOrEqual(0);
+	expect(contentBox.left).toBeGreaterThanOrEqual(0);
+	expect(contentBox.right).toBeLessThanOrEqual(window.innerWidth);
+
+	// All six app-code slots sit inside the dialog.
+	const slots = [...content.querySelectorAll('[data-slot="otp-slot"]')].map((slot) =>
+		slot.getBoundingClientRect(),
+	);
+	expect(slots).toHaveLength(6);
+	for (const slot of slots) {
+		expect(slot.left).toBeGreaterThanOrEqual(contentBox.left);
+		expect(slot.right).toBeLessThanOrEqual(contentBox.right);
+	}
+
+	// `Recovery code` · `Passkey` · `Cancel` share one row.
+	const footer = [...content.querySelectorAll('[data-sb-step-up-switch], #step-up-cancel')];
+	expect(footer.map((control) => control.textContent)).toEqual([
+		'Recovery code',
+		'Passkey',
+		'Cancel',
+	]);
+	const footerTops = footer.map((control) => Math.round(control.getBoundingClientRect().top));
+	expect(new Set(footerTops).size).toBe(1);
 });
