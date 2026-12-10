@@ -56,6 +56,9 @@ export function WorkspaceBoardsTab(props: {
 	const [filter, setFilter] = React.useState<BoardsInboxFilter>(allBoardsFilter);
 	const [selectedThreadId, setSelectedThreadId] = React.useState<string | null>(null);
 	const selectedThreadRef = React.useRef<string | null>(null);
+	// Every posts read (a selection or a confirmed post's refresh) takes the next number; only the
+	// newest read may land, so an older answer finishing late never replaces a newer one.
+	const postsReadSeqRef = React.useRef(0);
 	const [threadPosts, setThreadPosts] = React.useState<BoardLoadable<
 		readonly BoardPostView[]
 	> | null>(null);
@@ -107,9 +110,17 @@ export function WorkspaceBoardsTab(props: {
 		// Only the latest confirmation's answers land, and posts only while their thread is open.
 		const isLatestRefresh = (): boolean => refreshedOperationIdRef.current === operationId;
 		if (selectedThreadRef.current === threadId) {
+			postsReadSeqRef.current += 1;
+			const postsReadSeq = postsReadSeqRef.current;
 			void loadThreadPosts({ link, workspaceId, threadId, nextId: ports.nextId }).then(
 				(posts): void => {
-					if (isLatestRefresh() && selectedThreadRef.current === threadId) setThreadPosts(posts);
+					if (
+						isLatestRefresh() &&
+						postsReadSeqRef.current === postsReadSeq &&
+						selectedThreadRef.current === threadId
+					) {
+						setThreadPosts(posts);
+					}
 				},
 			);
 		}
@@ -128,6 +139,9 @@ export function WorkspaceBoardsTab(props: {
 	function selectThread(threadId: string | null): void {
 		selectedThreadRef.current = threadId;
 		setSelectedThreadId(threadId);
+		// A new selection (or none) outdates any posts read still in flight.
+		postsReadSeqRef.current += 1;
+		const postsReadSeq = postsReadSeqRef.current;
 		const thread = loadedThreads.find((candidate) => candidate.threadId === threadId);
 		if (thread === undefined) {
 			setThreadPosts(null);
@@ -140,8 +154,13 @@ export function WorkspaceBoardsTab(props: {
 			threadId: thread.threadId,
 			nextId: ports.nextId,
 		}).then((posts): void => {
-			// Only the thread still selected shows its posts.
-			if (selectedThreadRef.current === thread.threadId) setThreadPosts(posts);
+			// Only the newest read, for the thread still selected, shows its posts.
+			if (
+				postsReadSeqRef.current === postsReadSeq &&
+				selectedThreadRef.current === thread.threadId
+			) {
+				setThreadPosts(posts);
+			}
 		});
 	}
 

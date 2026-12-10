@@ -12,6 +12,7 @@ import {
 	WORKBENCH_LIST_DEFAULT_PCT,
 	WORKBENCH_LIST_MAX_PCT,
 	WORKBENCH_LIST_MIN_PCT,
+	WORKBENCH_READER_MIN_PCT,
 	type WorkbenchPaneSplit,
 	type WorkbenchResizablePane,
 } from './workbench-layout-store';
@@ -87,6 +88,10 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 	const hasDockOverride = isPresentNode(props.dockOverrideSlot);
 	const hasInspectorColumn = tier === 'full' && (hasInspector || hasDockOverride);
 	const dockFolded = tier === 'full' && hasDockOverride && props.dockOverrideMode === 'folded';
+	// While folded, the list may only grow as far as the saved inspector width allows on unfolding.
+	const listMaxPct = dockFolded
+		? Math.min(WORKBENCH_LIST_MAX_PCT, 100 - WORKBENCH_READER_MIN_PCT - split.inspectorPct)
+		: WORKBENCH_LIST_MAX_PCT;
 	// The phone sheet always shows the inspector; the medium drawer shows the docked override.
 	const sheetContent: ReactNode =
 		tier === 'medium' && hasDockOverride ? props.dockOverrideSlot : props.inspector;
@@ -102,6 +107,16 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 	}
 
 	function resizePane(pane: WorkbenchResizablePane, nextPct: number): void {
+		if (!Number.isFinite(nextPct)) return;
+		if (pane === 'list' && dockFolded) {
+			// Beside a folded dock the saved inspector width is hidden, not given up: only the list
+			// moves, inside the room that width leaves it once unfolded.
+			const listPct = Math.min(listMaxPct, Math.max(WORKBENCH_LIST_MIN_PCT, Math.round(nextPct)));
+			if (listPct !== split.listPct) {
+				changeSplit({ listPct, inspectorPct: split.inspectorPct });
+			}
+			return;
+		}
 		const proposed =
 			pane === 'list' ? { ...split, listPct: nextPct } : { ...split, inspectorPct: nextPct };
 		const next = clampWorkbenchPaneSplit(proposed, pane);
@@ -139,7 +154,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 					label={`Resize ${listLabel} pane`}
 					valuePct={split.listPct}
 					minPct={WORKBENCH_LIST_MIN_PCT}
-					maxPct={WORKBENCH_LIST_MAX_PCT}
+					maxPct={listMaxPct}
 					defaultPct={WORKBENCH_LIST_DEFAULT_PCT}
 					gridRef={gridRef}
 					gapCount={gapCount}

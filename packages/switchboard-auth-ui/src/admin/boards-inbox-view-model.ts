@@ -240,27 +240,114 @@ function distinguishingTailStart(name: string, prefixLength: number): number {
 	return prefixLength;
 }
 
-/**
- * The visible label of an agent's Nudge button, distinct from the other agents' on the same
- * thread: the full name when it stands out, the distinguishing tail (`Nudge …verifier`) when
- * several names share a long prefix, and the short session ID when two names are identical.
- */
-export function distinctNudgeButtonLabel(
+/** The end of the last separator within a name's first `prefixLength` characters, or 0. */
+function lastSeparatorEnd(name: string, prefixLength: number): number {
+	for (let index = Math.min(prefixLength, name.length) - 1; index >= 0; index -= 1) {
+		const character = name[index];
+		if (character !== undefined && NAME_SEPARATORS.has(character)) return index + 1;
+	}
+	return 0;
+}
+
+function hasNameTwin(
 	agent: BoardSeatedAgentView,
-	allAgents: readonly BoardSeatedAgentView[],
+	agents: readonly BoardSeatedAgentView[],
+): boolean {
+	return agents.some(
+		(other) => other.actorId !== agent.actorId && other.displayName === agent.displayName,
+	);
+}
+
+/** The label that always tells an agent apart: its full name, or its short session for a twin. */
+function fullNudgeLabel(
+	agent: BoardSeatedAgentView,
+	agents: readonly BoardSeatedAgentView[],
+): string {
+	return hasNameTwin(agent, agents)
+		? `Nudge ${formatShortId(agent.sessionId)}`
+		: `Nudge ${agent.displayName}`;
+}
+
+/** First pass, one agent at a time: its tail after the longest prefix it shares with another. */
+function candidateNudgeLabel(
+	agent: BoardSeatedAgentView,
+	agents: readonly BoardSeatedAgentView[],
 ): string {
 	const name = agent.displayName;
-	const others = allAgents.filter((other) => other.actorId !== agent.actorId);
-	if (others.some((other) => other.displayName === name)) {
-		return `Nudge ${formatShortId(agent.sessionId)}`;
-	}
+	if (hasNameTwin(agent, agents)) return fullNudgeLabel(agent, agents);
 	const longestSharedPrefix = Math.max(
 		0,
-		...others.map((other) => sharedPrefixLength(name, other.displayName)),
+		...agents
+			.filter((other) => other.actorId !== agent.actorId)
+			.map((other) => sharedPrefixLength(name, other.displayName)),
 	);
 	if (longestSharedPrefix < NUDGE_LABEL_SHARED_PREFIX_MIN) return `Nudge ${name}`;
 	const tail = name.slice(distinguishingTailStart(name, longestSharedPrefix));
 	return tail.length === 0 ? `Nudge ${name}` : `Nudge …${tail}`;
+}
+
+/** The agents (by actor ID) whose labels are the same as another's, one group per label. */
+function collidingLabelGroups(labels: ReadonlyMap<string, string>): readonly (readonly string[])[] {
+	const actorsByLabel = new Map<string, string[]>();
+	for (const [actorId, label] of labels) {
+		const group = actorsByLabel.get(label);
+		if (group === undefined) actorsByLabel.set(label, [actorId]);
+		else group.push(actorId);
+	}
+	return [...actorsByLabel.values()].filter((group) => group.length > 1);
+}
+
+/**
+ * Every seated agent's visible Nudge label (by actor ID), all different: the full name when it
+ * stands out, the distinguishing tail (`Nudge …verifier`) when names share a long prefix, and the
+ * short session ID when two names are identical. Tails that still collide (`…lead` for both
+ * `staging-v012-lead` and `staging-v013-lead`) keep more of the name, from the last separator
+ * before what the colliding names share (`…v012-lead`, `…v013-lead`); anything still colliding
+ * shows in full.
+ */
+export function nudgeButtonLabels(
+	agents: readonly BoardSeatedAgentView[],
+): ReadonlyMap<string, string> {
+	const agentsById = new Map(agents.map((agent) => [agent.actorId, agent]));
+	const labels = new Map(
+		agents.map((agent) => [agent.actorId, candidateNudgeLabel(agent, agents)]),
+	);
+	for (const group of collidingLabelGroups(labels)) {
+		const members = group.flatMap((actorId) => agentsById.get(actorId) ?? []);
+		const [first, ...rest] = members;
+		if (first === undefined) continue;
+		const groupSharedPrefix = Math.min(
+			...rest.map((member) => sharedPrefixLength(first.displayName, member.displayName)),
+		);
+		for (const member of members) {
+			const name = member.displayName;
+			const cut = lastSeparatorEnd(name, groupSharedPrefix);
+			labels.set(
+				member.actorId,
+				cut < NUDGE_LABEL_SHARED_PREFIX_MIN || cut >= name.length
+					? fullNudgeLabel(member, agents)
+					: `Nudge …${name.slice(cut)}`,
+			);
+		}
+	}
+	for (const group of collidingLabelGroups(labels)) {
+		for (const actorId of group) {
+			const member = agentsById.get(actorId);
+			if (member !== undefined) labels.set(actorId, fullNudgeLabel(member, agents));
+		}
+	}
+	return labels;
+}
+
+/** One agent's visible Nudge label, distinct from every other agent's on the same thread. */
+export function distinctNudgeButtonLabel(
+	agent: BoardSeatedAgentView,
+	allAgents: readonly BoardSeatedAgentView[],
+): string {
+	const agents = allAgents.some((other) => other.actorId === agent.actorId)
+		? allAgents
+		: [...allAgents, agent];
+	return nudgeButtonLabels(agents).get(agent.actorId) ?? fullNudgeLabel(agent, agents);
 }
 
 /**

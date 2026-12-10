@@ -16,7 +16,10 @@ const sentFrameSchema = z.strictObject({
 });
 export type SentBoardFrame = z.infer<typeof sentFrameSchema>;
 
-/** Central's answer body to one call, or `close` for a link that drops before answering. */
+/**
+ * Central's answer body to one call, or `close` for a link that drops before answering. A promise
+ * of either holds the answer until it settles (an event barrier the test releases).
+ */
 export type BoardCentralScript = (frame: SentBoardFrame) => unknown;
 
 /**
@@ -60,26 +63,33 @@ export function scriptedBoardCentral(props: {
 						send: (text: string): void => {
 							const frame = sentFrameSchema.parse(JSON.parse(text));
 							sent.push(frame);
+							const reply = (answer: unknown): void => {
+								if (answer === 'close') {
+									open = false;
+									deliver({ kind: 'closed', code: 1006 });
+									return;
+								}
+								deliver({
+									kind: 'text',
+									text: JSON.stringify({
+										kind: 'centralCallReply',
+										correlationId: frame.correlationId,
+										result: {
+											kind: 'answered',
+											reply: {
+												call: frame.request.call,
+												envelope: { target: props.organizationId, body: answer },
+											},
+										},
+									}),
+								});
+							};
 							const answer = props.script(frame);
-							if (answer === 'close') {
-								open = false;
-								deliver({ kind: 'closed', code: 1006 });
+							if (answer instanceof Promise) {
+								void answer.then(reply);
 								return;
 							}
-							deliver({
-								kind: 'text',
-								text: JSON.stringify({
-									kind: 'centralCallReply',
-									correlationId: frame.correlationId,
-									result: {
-										kind: 'answered',
-										reply: {
-											call: frame.request.call,
-											envelope: { target: props.organizationId, body: answer },
-										},
-									},
-								}),
-							});
+							reply(answer);
 						},
 						next: (): Promise<PersonLinkSocketEvent> => {
 							const queued = replies.shift();

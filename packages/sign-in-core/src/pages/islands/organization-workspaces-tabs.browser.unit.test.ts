@@ -70,12 +70,17 @@ function fillerThread(index: number): Record<string, unknown> {
 
 /**
  * Central answering the Board reads, and `posted` for a post; once a post is confirmed, the
- * thread's listing and posts include it.
+ * thread's listing and posts include it. With `firstPostsReadBarrier`, the first posts read is
+ * answered as central saw it when asked, but only once the barrier settles.
  */
 function boardCentral(
-	options: { readonly fillerThreadCount?: number } = {},
+	options: {
+		readonly fillerThreadCount?: number;
+		readonly firstPostsReadBarrier?: Promise<void>;
+	} = {},
 ): ReturnType<typeof scriptedBoardCentral> {
 	let posted = false;
+	let postsReadCount = 0;
 	const readyPost = {
 		workspaceId,
 		threadId,
@@ -121,12 +126,18 @@ function boardCentral(
 					};
 				case 'fetchPersonInbox':
 					return { items: [], next: null };
-				case 'listThreadPosts':
-					return {
+				case 'listThreadPosts': {
+					postsReadCount += 1;
+					const answer = {
 						posts: posted ? [readyPost, shippedPost] : [readyPost],
 						actors: [builder],
 						nextCursor: null,
 					};
+					const barrier = options.firstPostsReadBarrier;
+					return postsReadCount === 1 && barrier !== undefined
+						? barrier.then(() => answer)
+						: answer;
+				}
 				case 'postToThread':
 					posted = true;
 					return { result: 'posted', postId: postedPostId };
@@ -350,6 +361,43 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		await expect
 			.element(page.getByRole('button', { name: /^Release checklist/u }))
 			.toHaveTextContent(/2 posts/u);
+	});
+
+	it('keeps a confirmed post shown when the thread’s first posts read answers late', async () => {
+		// Arrange: central holds the selection's posts read (answered as it stood: one post).
+		let releaseFirstPostsRead = (): void => {};
+		const firstPostsReadBarrier = new Promise<void>((resolve) => {
+			releaseFirstPostsRead = resolve;
+		});
+		const central = boardCentral({ firstPostsReadBarrier });
+		mountWorkspacesPage(central, 'boards');
+		await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
+		await expect.poll(() => countSent(central, 'listThreadPosts')).toBe(1);
+		await expect.poll(() => document.querySelector('[aria-label="Loading posts"]')).not.toBeNull();
+
+		// Act: reply from the thread header while its first read is still unanswered.
+		await userEvent.click(page.getByRole('button', { name: 'Reply on Board' }));
+		await userEvent.click(page.getByRole('textbox', { name: 'Board reply' }));
+		await userEvent.keyboard('Shipping it');
+		await userEvent.click(page.getByRole('button', { name: 'Post to Board' }));
+		await expect.poll(() => document.querySelector('[data-sb-compose-state]')).toBeNull();
+		expect(countSent(central, 'postToThread')).toBe(1);
+		// The Boards link answers its calls in order, so the refresh read waits behind the held one.
+		expect(countSent(central, 'listThreadPosts')).toBe(1);
+		releaseFirstPostsRead();
+
+		// Assert: whatever order the answers land in, the confirmed post stays shown.
+		await expect.poll(() => countSent(central, 'listWorkspaceThreads')).toBe(2);
+		await expect
+			.poll(() => document.querySelector(`[data-board-post="${postedPostId}"]`)?.textContent)
+			.toContain('Shipping it');
+		expect(countSent(central, 'listThreadPosts')).toBe(2);
+		expect(
+			page
+				.getByRole('list', { name: 'Posts on Release checklist' })
+				.element()
+				.querySelectorAll('[data-board-post]'),
+		).toHaveLength(2);
 	});
 
 	it('ends the phone page above the fixed bottom tab bar', async () => {

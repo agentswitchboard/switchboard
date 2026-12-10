@@ -6,6 +6,7 @@ import {
 	filterBoardInbox,
 	filterBoardThreads,
 	nudgeButtonAccessibleName,
+	nudgeButtonLabels,
 	seatedMachineIds,
 	stripMarkdownPreview,
 	type BoardInboxItemView,
@@ -229,5 +230,60 @@ describe('Nudge button labels', () => {
 		const verifier = seatedAgent('a2', 'staging-v012-verifier', 'session-verifier');
 
 		expect(nudgeButtonAccessibleName(lead, [lead, verifier])).toBe('Nudge staging-v012-lead');
+	});
+
+	it('keeps more of each name when shortened tails collide across prefix groups', () => {
+		const agents = [
+			seatedAgent('a1', 'staging-v012-lead', 'session-1'),
+			seatedAgent('a2', 'staging-v012-verifier', 'session-2'),
+			seatedAgent('a3', 'staging-v013-lead', 'session-3'),
+			seatedAgent('a4', 'staging-v013-verifier', 'session-4'),
+		];
+
+		const labels = agents.map((agent) => distinctNudgeButtonLabel(agent, agents));
+
+		expect(labels).toEqual([
+			'Nudge …v012-lead',
+			'Nudge …v012-verifier',
+			'Nudge …v013-lead',
+			'Nudge …v013-verifier',
+		]);
+		expect(new Set(labels).size).toBe(4);
+	});
+
+	it('shows full names when colliding tails share no separator to back off to', () => {
+		const agents = [
+			seatedAgent('a1', 'stagingv012lead', 'session-1'),
+			seatedAgent('a2', 'stagingv012verifier', 'session-2'),
+			seatedAgent('a3', 'stagingv013lead', 'session-3'),
+			seatedAgent('a4', 'stagingv013verifier', 'session-4'),
+		];
+
+		const labels = agents.map((agent) => distinctNudgeButtonLabel(agent, agents));
+
+		expect(labels).toEqual([
+			'Nudge stagingv012lead',
+			'Nudge stagingv012verifier',
+			'Nudge stagingv013lead',
+			'Nudge stagingv013verifier',
+		]);
+		expect(new Set(labels).size).toBe(4);
+	});
+
+	it('gives every agent a different label when twins, prefix groups and plain names mix', () => {
+		const agents = [
+			seatedAgent('a1', 'staging-v012-lead', '019a3dce-6000-7000-8000-0000000001a2'),
+			seatedAgent('a2', 'staging-v012-lead', '019a3dce-6000-7000-8000-0000000003b4'),
+			seatedAgent('a3', 'staging-v013-lead', 'session-3'),
+			seatedAgent('a4', 'staging-v012-verifier', 'session-4'),
+			seatedAgent('a5', 'builder-agent', 'session-5'),
+		];
+
+		const labels = nudgeButtonLabels(agents);
+
+		expect(new Set(labels.values()).size).toBe(agents.length);
+		expect(labels.get('a1')).toBe('Nudge …000001a2');
+		expect(labels.get('a2')).toBe('Nudge …000003b4');
+		expect(labels.get('a5')).toBe('Nudge builder-agent');
 	});
 });

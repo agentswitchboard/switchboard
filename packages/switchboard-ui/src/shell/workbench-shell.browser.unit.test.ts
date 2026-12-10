@@ -334,6 +334,57 @@ describe('WorkbenchShell in real Chromium', () => {
 		expect(Math.abs(paneWidth('inspector') - openDockWidth)).toBeLessThanOrEqual(1);
 	});
 
+	it('keeps the saved inspector width while the list is resized beside a folded dock', async () => {
+		// Arrange: a saved inspector width of 28% hidden behind a folded dock.
+		const onPaneSplitChange = vi.fn<(next: WorkbenchPaneSplit) => void>();
+		function FoldedDockHarness(props: { readonly dock: 'folded' | 'open' | 'none' }): ReactElement {
+			const [split, setSplit] = useState<WorkbenchPaneSplit>({ listPct: 26, inspectorPct: 28 });
+			return shell({
+				paneSplit: split,
+				onPaneSplitChange: (next): void => {
+					onPaneSplitChange(next);
+					setSplit(next);
+				},
+				...(props.dock === 'none'
+					? {}
+					: { dockOverrideSlot: textPane('Docked'), dockOverrideMode: props.dock }),
+			});
+		}
+		const rerender = mountInBrowser(createElement(FoldedDockHarness, { dock: 'folded' }));
+		await expect.element(page.getByText('Docked content')).toBeVisible();
+		const listHandle = page.getByRole('separator', { name: 'Resize List pane' });
+		// The list may grow only as far as 60% minus the saved 28%.
+		await expect.element(listHandle).toHaveAttribute('aria-valuemax', '32');
+
+		// Act: widen the list to its end, past it from the keyboard, and past it by dragging.
+		focusLocator(listHandle);
+		await userEvent.keyboard('{End}');
+		expect(grid().dataset['wbListPct']).toBe('32');
+		await userEvent.keyboard('{ArrowRight}');
+		await userEvent.dragAndDrop(listHandle, page.getByText('Reader content'));
+
+		// Assert: the list stops at 32% and the hidden inspector width never changes.
+		expect(grid().dataset['wbListPct']).toBe('32');
+		expect(grid().dataset['wbInspectorPct']).toBe('28');
+		expect(onPaneSplitChange).toHaveBeenCalled();
+		expect(onPaneSplitChange.mock.calls.every(([next]) => next.inspectorPct === 28)).toBe(true);
+		expect(onPaneSplitChange).toHaveBeenLastCalledWith({ listPct: 32, inspectorPct: 28 });
+
+		rerender(createElement(FoldedDockHarness, { dock: 'open' }));
+
+		expect(grid().dataset['wbDockOverrideMode']).toBe('open');
+		expect(grid().dataset['wbInspectorPct']).toBe('28');
+		expect(paneWidth('reader')).toBeGreaterThanOrEqual(trackWidth(2) * 0.4 - 1);
+
+		rerender(createElement(FoldedDockHarness, { dock: 'none' }));
+
+		await expect.element(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
+		expect(grid().dataset['wbListPct']).toBe('32');
+		expect(grid().dataset['wbInspectorPct']).toBe('28');
+		expect(paneWidth('reader')).toBeGreaterThanOrEqual(trackWidth(2) * 0.4 - 1);
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+	});
+
 	it('shows a docked override in the medium drawer and keeps the drawer open when it clears', async () => {
 		await page.viewport(MEDIUM_VIEWPORT.width, MEDIUM_VIEWPORT.height);
 		const rerender = mountInBrowser(shell());
