@@ -28,7 +28,6 @@ const COPIED_REPOSITORY_FILES = [
 	'packages/switchboard-auth-ui/components.json',
 	'packages/oauth-approval-ui/components.json',
 	'packages/switchboard-ui-demo/components.json',
-	'packages/switchboard-ui-demo/src/preview-fonts.css',
 	'packages/sign-in-core/components.json',
 ] as const;
 
@@ -63,10 +62,32 @@ const PLANTED_DRIFT_SOURCE = [
 	'',
 	"import { Button } from './ui/button';",
 	'',
-	'export function PlantedDrift(): ReactElement {',
+	'export function PlantedDrift(props: { readonly size: string }): ReactElement {',
 	'  return (',
-	'    <div className="bg-blue-500 p-[13px]" style={{ color: "#ff0000" }}>',
+	'    <div className="bg-blue-500 p-[13px] zz-not-a-real-utility" style={{ color: "#ff0000" }}>',
 	'      <Button className="rounded-full p-4">drift</Button>',
+	'      <Button className={`p-${props.size}`}>dynamic</Button>',
+	'    </div>',
+	'  );',
+	'}',
+	'',
+].join('\n');
+
+/**
+ * Inside switchboard-ui's own primitives (`src/ui/**`) a component may style the components it
+ * composes, so `shadcn/no-restyle` is off there while the token rules still apply.
+ */
+const PLANTED_INTERNAL_PATH = 'packages/switchboard-ui/src/ui/planted-internal.tsx';
+
+const PLANTED_INTERNAL_SOURCE = [
+	"import type { ReactElement } from 'react';",
+	'',
+	"import { Button } from './button';",
+	'',
+	'export function PlantedInternalComposition(): ReactElement {',
+	'  return (',
+	'    <div className="bg-blue-500">',
+	'      <Button className="rounded-full">composed</Button>',
 	'    </div>',
 	'  );',
 	'}',
@@ -93,7 +114,7 @@ const CONSUMER_PLANTED_DRIFT_SOURCE = [
 	'',
 ].join('\n');
 
-const CONSUMER_RULES = [
+const SHADCN_RULES = [
 	'shadcn(no-raw-colors)',
 	'shadcn(no-arbitrary-values)',
 	'shadcn(no-inline-styles)',
@@ -171,6 +192,7 @@ describe('V2 @shadcn/lint planted-drift rejection gate', () => {
 			);
 
 			writePlantedFile(scratchDir, PLANTED_DRIFT_PATH, PLANTED_DRIFT_SOURCE);
+			writePlantedFile(scratchDir, PLANTED_INTERNAL_PATH, PLANTED_INTERNAL_SOURCE);
 			for (const consumer of CONSUMER_PLANTED_DRIFT) {
 				linkDesignSystemPackage(scratchDir, consumer.packageDir);
 				writePlantedFile(scratchDir, consumer.path, CONSUMER_PLANTED_DRIFT_SOURCE);
@@ -178,25 +200,31 @@ describe('V2 @shadcn/lint planted-drift rejection gate', () => {
 
 			const run = runOxlint(scratchDir, [
 				PLANTED_DRIFT_PATH,
+				PLANTED_INTERNAL_PATH,
 				...CONSUMER_PLANTED_DRIFT.map((consumer) => consumer.path),
 			]);
 
 			expect(run.exitCode, run.output).not.toBe(0);
 			const ownDiagnostics = diagnosticsFor(run.output, PLANTED_DRIFT_PATH);
-			for (const rule of [
-				'shadcn(no-raw-colors)',
-				'shadcn(no-arbitrary-values)',
-				'shadcn(no-inline-styles)',
-				'shadcn(no-restyle)',
-			]) {
+			for (const rule of SHADCN_RULES) {
 				expect(
 					ownDiagnostics,
 					`${PLANTED_DRIFT_PATH} must report ${rule}\n${run.output}`,
 				).toContain(rule);
 			}
+			// The raw color proves the internal file was linted, so the missing restyle is the override.
+			const internalDiagnostics = diagnosticsFor(run.output, PLANTED_INTERNAL_PATH);
+			expect(
+				internalDiagnostics,
+				`${PLANTED_INTERNAL_PATH} must still report shadcn(no-raw-colors)\n${run.output}`,
+			).toContain('shadcn(no-raw-colors)');
+			expect(
+				internalDiagnostics,
+				`${PLANTED_INTERNAL_PATH} must not report shadcn(no-restyle)\n${run.output}`,
+			).not.toContain('shadcn(no-restyle)');
 			for (const consumer of CONSUMER_PLANTED_DRIFT) {
 				const consumerDiagnostics = diagnosticsFor(run.output, consumer.path);
-				for (const rule of CONSUMER_RULES) {
+				for (const rule of SHADCN_RULES) {
 					expect(
 						consumerDiagnostics,
 						`${consumer.path} must report ${rule}\n${run.output}`,

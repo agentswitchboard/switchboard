@@ -87,12 +87,10 @@ export function OrganizationWorkspacesTabs(props: {
 			{/* The page's one title; the sub-tabs sit right-aligned beside it (owner-approved mock). */}
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<h1 className="text-xl font-semibold tracking-tight text-foreground">Workspaces</h1>
-				<div className="shrink-0">
-					<TabsList aria-label="Workspaces view" layout="inline">
-						<TabsTrigger value="boards">Boards & Inbox</TabsTrigger>
-						<TabsTrigger value="manage">Manage</TabsTrigger>
-					</TabsList>
-				</div>
+				<TabsList aria-label="Workspaces view" layout="fit">
+					<TabsTrigger value="boards">Boards & Inbox</TabsTrigger>
+					<TabsTrigger value="manage">Manage</TabsTrigger>
+				</TabsList>
 			</div>
 			<TabsContent value="boards" keepMounted>
 				{boardsOpened ? (

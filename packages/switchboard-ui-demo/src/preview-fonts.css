@@ -15,6 +15,6 @@
 	--font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
 }
 
-.sb-demo-phone-frame {
+[data-sb-demo-phone-frame] {
 	width: min(100%, 390px);
 }

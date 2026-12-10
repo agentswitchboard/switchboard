@@ -178,10 +178,11 @@ export function SwitchboardPrototypeApp(): ReactElement {
 				)}
 			>
 				<div
+					data-sb-demo-phone-frame={state.viewport === 'phone' ? '' : undefined}
 					className={cn(
 						'flex min-w-0 flex-col bg-background',
 						state.viewport === 'phone'
-							? 'sb-phone-frame sb-demo-phone-frame overflow-x-hidden overflow-y-auto border border-border-strong'
+							? 'sb-phone-frame overflow-x-hidden overflow-y-auto border border-border-strong'
 							: 'w-full max-w-360 overflow-x-clip',
 					)}
 				>

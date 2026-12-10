@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SwitchboardShell } from './shell/switchboard-shell';
 import { Button, buttonVariants } from './ui/button';
 import { ConfirmedDestructiveButton } from './ui/confirmed-destructive-button';
+import { DropdownMenu, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { OtpInput } from './ui/otp-input';
 import { Sheet, SheetContent } from './ui/sheet';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
@@ -416,34 +417,80 @@ describe('Design-system props that replace consumer className restyles', () => {
 	});
 
 	it('widens a right-side SheetContent from sm up only when size="lg"', () => {
-		render(
-			createElement(
-				Sheet,
-				{ open: true },
-				createElement(SheetContent, { size: 'lg', 'aria-label': 'Large sheet' }, 'Body'),
-			),
-		);
-		const sheet = classesOf(document.querySelector('[data-slot="sheet-content"]'));
-		expect(sheet).toEqual(expect.arrayContaining(['max-w-md', 'sm:max-w-lg']));
+		function renderedSheetClasses(size: 'default' | 'lg' | undefined): readonly string[] {
+			render(
+				createElement(
+					Sheet,
+					{ open: true },
+					createElement(SheetContent, size === undefined ? null : { size }, 'Body'),
+				),
+			);
+			const classes = classesOf(document.querySelector('[data-slot="sheet-content"]'));
+			cleanup();
+			return classes;
+		}
+
+		const defaultSheet = renderedSheetClasses(undefined);
+		expect(defaultSheet).toContain('max-w-md');
+		expect(defaultSheet).not.toContain('sm:max-w-lg');
+		expect(renderedSheetClasses('lg')).toEqual(expect.arrayContaining(['max-w-md', 'sm:max-w-lg']));
 	});
 
-	it('lays TabsList out inline (one column per tab, auto width) only when layout="inline"', () => {
-		const { container } = render(
-			createElement(
-				Tabs,
-				{ defaultValue: 'one' },
+	it('lays TabsList out as two full-width columns by default, inline per tab, or fitted to its tabs', () => {
+		function renderTabsList(label: string, layout: 'inline' | 'fit' | undefined): void {
+			render(
 				createElement(
-					TabsList,
-					{ layout: 'inline', 'aria-label': 'Inline tabs' },
-					createElement(TabsTrigger, { value: 'one' }, 'One'),
-					createElement(TabsTrigger, { value: 'two' }, 'Two'),
-					createElement(TabsTrigger, { value: 'three' }, 'Three'),
+					Tabs,
+					{ defaultValue: 'one' },
+					createElement(
+						TabsList,
+						layout === undefined ? { 'aria-label': label } : { layout, 'aria-label': label },
+						createElement(TabsTrigger, { value: 'one' }, 'One'),
+						createElement(TabsTrigger, { value: 'two' }, 'Two'),
+					),
 				),
-			),
-		);
-		const inline = classesOf(container.querySelector('[data-slot="tabs-list"]'));
+			);
+		}
+		renderTabsList('Default tabs', undefined);
+		renderTabsList('Inline tabs', 'inline');
+		renderTabsList('Fit tabs', 'fit');
+
+		const defaultList = classesOf(screen.getByRole('tablist', { name: 'Default tabs' }));
+		expect(defaultList).toEqual(expect.arrayContaining(['w-full', 'grid-cols-2']));
+		expect(defaultList).not.toContain('grid-flow-col');
+		expect(defaultList).not.toContain('w-fit');
+
+		const inline = classesOf(screen.getByRole('tablist', { name: 'Inline tabs' }));
 		expect(inline).toEqual(expect.arrayContaining(['w-auto', 'grid-flow-col', 'grid-cols-none']));
 		expect(inline).not.toContain('grid-cols-2');
 		expect(inline).not.toContain('w-full');
+
+		const fit = classesOf(screen.getByRole('tablist', { name: 'Fit tabs' }));
+		expect(fit).toEqual(expect.arrayContaining(['w-fit', 'shrink-0', 'grid-cols-2']));
+		expect(fit).not.toContain('w-full');
+		expect(fit).not.toContain('grid-flow-col');
+	});
+
+	it('draws the bordered, tinted right half of a split button for DropdownMenuTrigger variant="positive-split"', () => {
+		render(
+			createElement(
+				DropdownMenu,
+				null,
+				createElement(DropdownMenuTrigger, {
+					variant: 'positive-split',
+					'aria-label': 'More allow scopes',
+				}),
+			),
+		);
+		const trigger = classesOf(screen.getByRole('button', { name: 'More allow scopes' }));
+		expect(trigger).toEqual(
+			expect.arrayContaining([
+				'rounded-r-md',
+				'border-y',
+				'border-r',
+				'border-positive-border',
+				'bg-positive-tint',
+			]),
+		);
 	});
 });
