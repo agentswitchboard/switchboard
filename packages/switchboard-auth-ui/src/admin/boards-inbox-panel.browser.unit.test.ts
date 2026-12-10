@@ -60,6 +60,13 @@ const deployThread: BoardThreadView = {
 		},
 	],
 };
+/** A resolved thread: still readable and its agents still nudgeable, but closed to new posts. */
+const archivedThread: BoardThreadView = {
+	...deployThread,
+	threadId: 'thread-archived',
+	title: 'Old incident',
+	state: 'archived',
+};
 const unreadItem: BoardInboxItemView = {
 	workspaceId: 'ws-staging',
 	workspaceName: 'staging',
@@ -121,6 +128,7 @@ afterEach(async () => {
 function PanelHarness(props: {
 	readonly onReplyOnBoard: (target: BoardReplyTarget) => void;
 	readonly onNudge: (target: BoardNudgeTarget) => void;
+	readonly threads?: readonly BoardThreadView[];
 }): ReactElement {
 	const [filter, setFilter] = useState<BoardsInboxFilter>(allBoardsFilter);
 	const [selected, setSelected] = useState<string | null>(null);
@@ -129,7 +137,7 @@ function PanelHarness(props: {
 	return createElement(BoardsInboxPanel, {
 		workspaces: [{ id: 'ws-staging', name: 'staging' }],
 		inbox: { kind: 'loaded', value: [unreadItem, readItem] },
-		threads: { kind: 'loaded', value: [releaseThread, deployThread] },
+		threads: { kind: 'loaded', value: props.threads ?? [releaseThread, deployThread] },
 		filter,
 		onFilterChange: setFilter,
 		selectedThreadId: selected,
@@ -219,6 +227,42 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			liveness: 'offline',
 			sourceThreadId: 'thread-deploy',
 		});
+	});
+
+	it('offers no Reply on Board on an archived thread but still nudges its agents', async () => {
+		const onReplyOnBoard = vi.fn<(target: BoardReplyTarget) => void>();
+		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
+		mountInBrowser(
+			createElement(PanelHarness, {
+				onReplyOnBoard,
+				onNudge,
+				threads: [releaseThread, archivedThread],
+			}),
+		);
+
+		await userEvent.click(page.getByRole('button', { name: /^Old incident/u }));
+
+		await expect.element(page.getByRole('list', { name: 'Posts on Old incident' })).toBeVisible();
+		const archivedDetail = document.querySelector('[data-board-thread-detail="thread-archived"]');
+		expect(archivedDetail).not.toBeNull();
+		expect(archivedDetail?.textContent).not.toContain('Reply on Board');
+		await userEvent.click(page.getByRole('button', { name: 'Nudge deploy-agent' }));
+		expect(onNudge.mock.calls[0]?.[0]).toMatchObject({ sourceThreadId: 'thread-archived' });
+
+		await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
+
+		await expect
+			.element(page.getByRole('list', { name: /^Posts on Release checklist/u }))
+			.toBeVisible();
+		const activeReply = [
+			...document.querySelectorAll('[data-board-thread-detail="thread-release"] button'),
+		].find((button) => button.textContent?.includes('Reply on Board'));
+		expect(activeReply).toBeDefined();
+		if (activeReply === undefined) return;
+		await userEvent.click(activeReply);
+		expect(onReplyOnBoard).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ threadId: 'thread-release' }),
+		);
 	});
 
 	it('filters threads to a Mac’s seated agents and My Inbox hides the threads', async () => {

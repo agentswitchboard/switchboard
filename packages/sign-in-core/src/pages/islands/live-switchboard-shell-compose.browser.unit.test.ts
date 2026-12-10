@@ -34,6 +34,11 @@ const navigation = signedInNavigationStateSchema.parse({
 	showOrganizationAdmin: true,
 	accountEmail: 'owner@example.invalid',
 });
+const otherOrganization = {
+	organizationId: '019f0000-0000-7000-8000-0000000000d1',
+	organizationName: 'Beta Labs',
+	role: 'owner',
+};
 
 const nudgeTarget: DirectNudgeComposeTarget = {
 	kind: 'directNudge',
@@ -64,11 +69,8 @@ function unmountAll(): void {
 	document.body.replaceChildren();
 }
 
-function draftStore(): ComposeDraftStore {
-	return createComposeDraftStore({
-		storage: window.localStorage,
-		organizationId: organization.organizationId,
-	});
+function draftStore(organizationId: string = organization.organizationId): ComposeDraftStore {
+	return createComposeDraftStore({ storage: window.localStorage, organizationId });
 }
 
 function sequentialUuidV7s(): () => string {
@@ -118,11 +120,13 @@ function readHorizontalPageOverflow(): number {
 
 beforeEach(() => {
 	draftStore().clear();
+	draftStore(otherOrganization.organizationId).clear();
 });
 
 afterEach(async () => {
 	unmountAll();
 	draftStore().clear();
+	draftStore(otherOrganization.organizationId).clear();
 	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
 });
 
@@ -208,6 +212,49 @@ describe('LiveSwitchboardShell floating composer in real Chromium', () => {
 			'01936f00-0000-7000-8000-000000000001',
 			'01936f00-0000-7000-8000-000000000001',
 		]);
+	});
+
+	it('keeps each organization’s draft to itself when the active organization changes', async () => {
+		draftStore().save(
+			setComposeDraftUiState(
+				{ ...createComposeDraft(nudgeTarget), markdown: 'Acme-only nudge' },
+				'minimized',
+			),
+		);
+		const shellFor = (active: typeof organization): ReactElement =>
+			createElement(
+				LiveSwitchboardShell,
+				{
+					navigation: signedInNavigationStateSchema.parse({
+						...navigation,
+						activeOrganization: active,
+						choices: [organization, otherOrganization],
+					}),
+					composeDraftStorage: window.localStorage,
+					onSendComposeRequest: vi.fn(),
+					createOperationId: sequentialUuidV7s(),
+				},
+				createElement(NudgingPage),
+			);
+		mountInBrowser(shellFor(organization));
+		await expect
+			.element(page.getByRole('button', { name: /^Expand composer: Nudge · reviewer-agent/u }))
+			.toBeVisible();
+
+		const root = mountedRoots.at(-1);
+		expect(root).toBeDefined();
+		flushSync(() => {
+			root?.render(shellFor(otherOrganization));
+		});
+
+		await expect.poll(() => document.querySelector('[data-sb-compose-state]')).toBeNull();
+		await userEvent.click(page.getByRole('button', { name: 'Nudge reviewer-agent' }));
+		await userEvent.click(page.getByRole('textbox', { name: 'Nudge message' }));
+		await userEvent.keyboard('Beta nudge');
+		await expect
+			.poll(() => draftStore(otherOrganization.organizationId).load()?.markdown)
+			.toBe('Beta nudge');
+		expect(draftStore().load()?.markdown).toBe('Acme-only nudge');
 	});
 
 	it('restores the organization’s stored draft when another page mounts the shell', async () => {
