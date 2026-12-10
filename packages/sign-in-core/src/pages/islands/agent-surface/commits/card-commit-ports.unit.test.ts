@@ -1,9 +1,11 @@
 import {
 	createWorkspaceDeclaration,
 	removePasskeyDeclaration,
+	type CardDeclaration,
 	type PasskeyListItem,
 } from '@agent-collaboration/switchboard-auth-ui';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import {
 	scriptedBoardCentral,
@@ -27,6 +29,8 @@ import {
 import { createWorkspaceCommitPort } from './create-workspace-commit-port';
 import { createRemovePasskeyCommitPort, securityPagePath } from './remove-passkey-commit-port';
 
+z.config({ jitless: true });
+
 const organizationId = organizationIdSchema.parse('019a3dce-6000-7000-8000-0000000000a1');
 const workspaceValues: CardValues = { name: 'Research', description: 'Lab notebooks' };
 
@@ -47,8 +51,9 @@ function createPortOver(
 
 describe('runDeclaredCardCommit: a press, a saved attempt, then the real mutation (R9, D30)', () => {
 	it('saves the attempt before the port runs and passes the saved attempt id as the operation id', async () => {
-		// Arrange
+		// Arrange: the save is held, so a commit that does not wait for it would run early.
 		const events: string[] = [];
+		const saveGate = Promise.withResolvers<void>();
 		const port: CardCommitPort = {
 			run: async (_values, attemptId): Promise<CommitOutcome> => {
 				events.push(`run ${attemptId}`);
@@ -58,7 +63,7 @@ describe('runDeclaredCardCommit: a press, a saved attempt, then the real mutatio
 		};
 
 		// Act
-		const result = await runDeclaredCardCommit({
+		const commitPromise = runDeclaredCardCommit({
 			declaration: createWorkspaceDeclaration,
 			actionId: 'create',
 			values: workspaceValues,
@@ -66,9 +71,19 @@ describe('runDeclaredCardCommit: a press, a saved attempt, then the real mutatio
 			nextAttemptId: () => '019a3dce-6000-7000-8000-0000000000f1',
 			saveCommitAttempt: async (attempt): Promise<void> => {
 				events.push(`save ${attempt.actionId} ${attempt.attemptId}`);
+				await saveGate.promise;
 			},
 			port,
 		});
+		await Promise.resolve();
+		await Promise.resolve();
+
+		// Assert: while the save is held, the port has not run.
+		expect(events).toEqual(['save create 019a3dce-6000-7000-8000-0000000000f1']);
+
+		// Act: the save completes.
+		saveGate.resolve();
+		const result = await commitPromise;
 
 		// Assert
 		expect(events).toEqual([
@@ -156,6 +171,50 @@ describe('runDeclaredCardCommit: a press, a saved attempt, then the real mutatio
 
 		// Assert
 		expect(result).toEqual({ kind: 'not-run', refusal });
+		expect(events).toEqual([]);
+	});
+
+	it('refuses a declared view action without saving or running, because only commit actions commit', async () => {
+		// Arrange
+		const previewableDeclaration: CardDeclaration = {
+			cardKind: 'testOnlyPreview',
+			title: 'Test preview',
+			description: 'Shows a test-only preview and can save it.',
+			fields: [
+				{ fieldId: 'title', label: 'Title', valueSchema: z.string().max(40), secret: false },
+			],
+			actions: [
+				{ actionId: 'preview', label: 'Preview', effect: 'view', destructive: false },
+				{ actionId: 'save', label: 'Save', effect: 'commit', destructive: false },
+			],
+		};
+		const events: string[] = [];
+		const port: CardCommitPort = {
+			run: async (): Promise<CommitOutcome> => {
+				events.push('run');
+				return { kind: 'committed' };
+			},
+			settle: async (): Promise<CommitOutcome> => ({ kind: 'unconfirmed' }),
+		};
+
+		// Act
+		const result = await runDeclaredCardCommit({
+			declaration: previewableDeclaration,
+			actionId: 'preview',
+			values: { title: 'Draft' },
+			reusableAttempt: null,
+			nextAttemptId: () => '019a3dce-6000-7000-8000-0000000000f4',
+			saveCommitAttempt: async (): Promise<void> => {
+				events.push('save');
+			},
+			port,
+		});
+
+		// Assert
+		expect(result).toEqual({
+			kind: 'not-run',
+			refusal: { kind: 'not-a-commit-action', actionId: 'preview' },
+		});
 		expect(events).toEqual([]);
 	});
 

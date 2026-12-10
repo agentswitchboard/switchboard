@@ -2,6 +2,7 @@ import {
 	applyAgentFill,
 	applyAgentFills,
 	defineCardDeclaration,
+	TASK_STREAM_FRAME_TYPES,
 	toToolDescription,
 	type AgentFieldFill,
 	type CardDeclaration,
@@ -183,6 +184,10 @@ function fillGenerator(
 
 describe('V6: agent fills apply only declared, non-secret, valid values (R10)', () => {
 	it('changes the draft only by declared, non-secret, valid fills and rejects every other fill with its reason, for every card kind including a test-only one', () => {
+		// Reach: counted after the assertions, so a generator that stops producing a case fails here.
+		const casesByCardKind = new Map<string, number>();
+		let appliedFills = 0;
+		const rejectionsByReason = new Map<FillRejectionReason, number>();
 		hegel.test((tc) => {
 			// Arrange
 			const declaration = tc.draw(generators.sampledFrom(everyDeclaration));
@@ -227,7 +232,31 @@ describe('V6: agent fills apply only declared, non-secret, valid values (R10)', 
 			for (const key of Object.keys(applied.nextFields)) {
 				expect(declaration.fields.some((field) => field.fieldId === key)).toBe(true);
 			}
+			casesByCardKind.set(
+				declaration.cardKind,
+				(casesByCardKind.get(declaration.cardKind) ?? 0) + 1,
+			);
+			appliedFills += fills.length - expectedRejections.length;
+			for (const { reason } of expectedRejections) {
+				rejectionsByReason.set(reason, (rejectionsByReason.get(reason) ?? 0) + 1);
+			}
 		}, hegelSettings);
+
+		for (const declaration of everyDeclaration) {
+			expect(casesByCardKind.get(declaration.cardKind) ?? 0, declaration.cardKind).toBeGreaterThan(
+				0,
+			);
+		}
+		expect(appliedFills).toBeGreaterThan(0);
+		const everyReason: readonly FillRejectionReason[] = [
+			'unknown-field',
+			'secret-field',
+			'invalid-value',
+			'wrong-card-kind',
+		];
+		for (const reason of everyReason) {
+			expect(rejectionsByReason.get(reason) ?? 0, reason).toBeGreaterThan(0);
+		}
 	});
 
 	it('rejects a 121-character workspace name as invalid-value and keeps the field as it was', () => {
@@ -304,6 +333,8 @@ describe('V6: toToolDescription keeps every field and limit (R10, D13)', () => {
 	});
 
 	it('emits a JSON Schema that accepts exactly the fills the declaration applies, on the same generated fills', () => {
+		let schemaAccepted = 0;
+		let schemaRejected = 0;
 		hegel.test((tc) => {
 			// Arrange
 			const declaration = tc.draw(generators.sampledFrom(everyDeclaration));
@@ -320,6 +351,8 @@ describe('V6: toToolDescription keeps every field and limit (R10, D13)', () => {
 				expect(jsonSchemaAccepts(inputSchema, { [fill.fieldId]: fill.value }), fill.fieldId).toBe(
 					appliedByDeclaration,
 				);
+				if (appliedByDeclaration) schemaAccepted += 1;
+				else schemaRejected += 1;
 			}
 			// And the whole input object (a later fill of a field replaces an earlier one).
 			const input = Object.fromEntries(fills.map((fill) => [fill.fieldId, fill.value]));
@@ -329,12 +362,17 @@ describe('V6: toToolDescription keeps every field and limit (R10, D13)', () => {
 			);
 			expect(jsonSchemaAccepts(inputSchema, input)).toBe(everyEntryApplies);
 		}, hegelSettings);
+
+		expect(schemaAccepted).toBeGreaterThan(0);
+		expect(schemaRejected).toBeGreaterThan(0);
 	});
 
 	it('never lets the declaration apply a value its JSON Schema refuses, across all of Unicode', () => {
 		// Beyond the BMP, JSON Schema counts a code point where Zod counts two UTF-16 units, so the
 		// schema can only be looser than the declaration: the model may send a value that is then
 		// refused, never the reverse.
+		let appliedCount = 0;
+		let rejectedCount = 0;
 		hegel.test((tc) => {
 			const declaration = tc.draw(generators.sampledFrom(everyDeclaration));
 			const fill = tc.draw(fillGenerator(declaration, generators.text({ maxSize: 130 })));
@@ -343,9 +381,16 @@ describe('V6: toToolDescription keeps every field and limit (R10, D13)', () => {
 
 			const applied = applyAgentFill(declaration, draft, fill).result.kind === 'applied';
 
-			if (applied)
+			if (applied) {
 				expect(jsonSchemaAccepts(inputSchema, { [fill.fieldId]: fill.value })).toBe(true);
+				appliedCount += 1;
+			} else {
+				rejectedCount += 1;
+			}
 		}, hegelSettings);
+
+		expect(appliedCount).toBeGreaterThan(0);
+		expect(rejectedCount).toBeGreaterThan(0);
 	});
 });
 
@@ -359,21 +404,48 @@ describe('V5: the answer frame union has no commit variant (R9)', () => {
 				value: 'Research',
 			}).success,
 		).toBe(true);
+		// Pinned: the commit frame the model might try to send.
+		expect(
+			SwitchboardTaskStreamFrameSchema.safeParse({
+				type: 'commit',
+				cardKind: 'createWorkspace',
+				actionId: 'create',
+			}).success,
+		).toBe(false);
+
+		const declaredFrameTypes: ReadonlySet<string> = new Set(TASK_STREAM_FRAME_TYPES);
+		const undeclaredFrameType = generators.oneOf(
+			generators.sampledFrom(['commit', 'Commit', 'execute', 'submit', 'press', 'run-action']),
+			generators.text({ maxSize: 40 }).filter((candidate) => !declaredFrameTypes.has(candidate)),
+		);
+		let testedNonDeclared = 0;
 		hegel.test((tc) => {
 			// Arrange
 			const frame = {
-				type: tc.draw(
-					generators.sampledFrom(['commit', 'Commit', 'execute', 'submit', 'press', 'run-action']),
+				type: tc.draw(undeclaredFrameType),
+				cardKind: tc.draw(
+					generators.oneOf(
+						generators.sampledFrom(['createWorkspace', 'removePasskey', 'approvalDecision']),
+						generators.text({ minSize: 1, maxSize: 60 }),
+					),
 				),
-				cardKind: tc.draw(generators.sampledFrom(['createWorkspace', 'removePasskey'])),
-				actionId: tc.draw(generators.sampledFrom(['create', 'remove', 'approve'])),
+				actionId: tc.draw(
+					generators.oneOf(
+						generators.sampledFrom(['create', 'remove', 'approve', 'decline']),
+						generators.text({ minSize: 1, maxSize: 60 }),
+					),
+				),
 			};
 
 			// Act
 			const parsed = SwitchboardTaskStreamFrameSchema.safeParse(frame);
 
 			// Assert
+			expect(declaredFrameTypes.has(frame.type)).toBe(false);
 			expect(parsed.success).toBe(false);
+			testedNonDeclared += 1;
 		}, hegelSettings);
+
+		expect(testedNonDeclared).toBeGreaterThanOrEqual(100);
 	});
 });
