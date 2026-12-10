@@ -13,7 +13,10 @@ import {
 	type OptionEffect,
 } from './approval-schema';
 import { ProviderQuestionCard, type ProviderQuestionAnswers } from './provider-question-card';
-import { SessionActionApprovalCard } from './session-action-approval-card';
+import {
+	SessionActionApprovalCard,
+	type SessionActionStepUpMode,
+} from './session-action-approval-card';
 import type {
 	SessionActionApprovalCardRecord,
 	SessionActionApprovalDecision,
@@ -30,6 +33,13 @@ export interface M2ApprovalsInboxViewProps {
 		readonly requests: readonly SessionActionApprovalCardRecord[];
 		readonly onDecide: (requestId: string, decision: SessionActionApprovalDecision) => void;
 		readonly busyRequestIds: ReadonlySet<string>;
+		/** How each card's buttons ask for the step-up; see `SessionActionApprovalCard`. */
+		readonly stepUpMode?: SessionActionStepUpMode;
+		/** The decision in flight, so that card's own button shows it confirming. */
+		readonly pendingDecision?: {
+			readonly requestId: string;
+			readonly decision: SessionActionApprovalDecision;
+		} | null;
 	};
 	readonly focusedRequestId?: string;
 	readonly isPhone?: boolean;
@@ -274,6 +284,14 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 											{...onSelectWorkspace}
 											collapseDelayMs={props.collapseDelayMs}
 											busy={sessionActions.busyRequestIds.has(record.requestId)}
+											{...(sessionActions.stepUpMode === undefined
+												? {}
+												: { stepUpMode: sessionActions.stepUpMode })}
+											pendingDecision={
+												sessionActions.pendingDecision?.requestId === record.requestId
+													? sessionActions.pendingDecision.decision
+													: null
+											}
 											onDecide={sessionActions.onDecide}
 										/>
 									);

@@ -1,5 +1,6 @@
 import {
 	StepUpConfirmationDialog,
+	StepUpConfirmationForm,
 	type StepUpMethodView,
 	type StepUpPendingMethod,
 } from '@agent-collaboration/switchboard-auth-ui';
@@ -55,9 +56,13 @@ interface PendingSessionStepUp {
 
 /** How long the demo's simulated factor check spins before it answers. */
 const SIMULATED_FACTOR_MS = 300;
-const PASSKEY_FAILED_WORDS =
-	"Passkey confirmation didn't complete. Try again, use a code, or cancel.";
+const PASSKEY_FAILED_WORDS = "Passkey didn't complete — enter a code or try again.";
 const CODE_REJECTED_WORDS = "That code wasn't accepted. Check the code and try again, or cancel.";
+const stepUpMethodLabels: Readonly<Record<StepUpMethodView, string>> = {
+	passkey: 'passkey',
+	app: 'app code',
+	recovery: 'recovery code',
+};
 
 /** What the step-up says it confirms: the decision, its action and its workspace. */
 function sessionStepUpDescription(
@@ -89,6 +94,11 @@ export function SwitchboardPrototypeApp(): ReactElement {
 	const [passkeyFailOnce, setPasskeyFailOnce] = useState(true);
 	// Bumped whenever a step-up opens or closes, so a simulated check from an earlier one is ignored.
 	const stepUpAttempt = useRef(0);
+	// The latest step-up, kept rendered while its shelf or dialog animates closed.
+	const [shownSessionStepUp, setShownSessionStepUp] = useState<PendingSessionStepUp | null>(null);
+	if (pendingSessionStepUp !== null && pendingSessionStepUp !== shownSessionStepUp) {
+		setShownSessionStepUp(pendingSessionStepUp);
+	}
 
 	const inspectedMachine =
 		inspectedMachineId === null
@@ -185,7 +195,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 		setStepUpMethod('passkey');
 		setStepUpError(null);
 		setStepUpPending(null);
-		setPasskeyFailOnce(true);
+		setPasskeyFailOnce(state.passkeyBehavior === 'fails-first');
 	};
 
 	const closeSessionStepUp = (): void => {
@@ -195,24 +205,33 @@ export function SwitchboardPrototypeApp(): ReactElement {
 		setStepUpError(null);
 	};
 
-	const settleSessionAction = (pending: PendingSessionStepUp): void => {
+	/** Settles one waiting session approval once its step-up confirmed, naming the factor used. */
+	const settleSessionDecision = (
+		requestId: string,
+		decision: SessionActionDecision,
+		methodLabel: string,
+	): void => {
 		const decidedAt = new Date().toISOString();
 		setState((previous) => ({
 			...previous,
 			sessionActionApprovals: previous.sessionActionApprovals.map((request) =>
-				request.requestId !== pending.requestId || request.status !== 'waiting'
+				request.requestId !== requestId || request.status !== 'waiting'
 					? request
 					: {
 							...request,
-							status: pending.decision === 'approve' ? 'approved' : 'declined',
+							status: decision === 'approve' ? 'approved' : 'declined',
 							decidedAt,
 						},
 			),
 		}));
-		closeSessionStepUp();
 		toast.success(
-			pending.decision === 'approve' ? 'Session approval approved' : 'Session approval declined',
+			`${decision === 'approve' ? 'Session approval approved' : 'Session approval declined'} with ${methodLabel}`,
 		);
+	};
+
+	const settleSessionAction = (pending: PendingSessionStepUp, method: StepUpMethodView): void => {
+		settleSessionDecision(pending.requestId, pending.decision, stepUpMethodLabels[method]);
+		closeSessionStepUp();
 	};
 
 	/** Runs the demo's simulated factor check: `accepted` settles the decision, otherwise it errs. */
@@ -225,7 +244,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 		window.setTimeout((): void => {
 			if (stepUpAttempt.current !== attempt) return;
 			if (accepted) {
-				settleSessionAction(pending);
+				settleSessionAction(pending, method);
 				return;
 			}
 			setStepUpPending(null);
@@ -239,6 +258,37 @@ export function SwitchboardPrototypeApp(): ReactElement {
 			setStepUpError(CODE_REJECTED_WORDS);
 		}, SIMULATED_FACTOR_MS);
 	};
+
+	// `inline-card`: the canonical step-up card unfolds above the Approvals inbox, as `/approvals`
+	// shows it, one method at a time, passkey first. The last step-up stays rendered while its shelf
+	// closes.
+	const sessionStepUp =
+		shownSessionStepUp === null ? null : (
+			<StepUpConfirmationForm
+				key={`${shownSessionStepUp.requestId}:${shownSessionStepUp.decision}`}
+				heading="Confirm your session decision"
+				description={shownSessionStepUp.description}
+				pendingMethod={stepUpPending}
+				errorMessage={stepUpError}
+				showPasskeyOption
+				activeMethod={stepUpMethod}
+				onActiveMethodChange={(method): void => {
+					setStepUpError(null);
+					setStepUpMethod(method);
+				}}
+				onConfirmPasskey={(): void => {
+					confirmSessionStepUp('passkey', !passkeyFailOnce);
+				}}
+				onConfirmAppCode={(code): void => {
+					confirmSessionStepUp('app', /^\d{6}$/u.test(code));
+				}}
+				onConfirmRecoveryCode={(code): void => {
+					confirmSessionStepUp('recovery', code.trim().length > 0);
+				}}
+				showCancel
+				onCancel={closeSessionStepUp}
+			/>
+		);
 
 	const requestRemovePasskey = (passkey: PasskeyFixture): void => {
 		setConfirmDialog({
@@ -261,14 +311,29 @@ export function SwitchboardPrototypeApp(): ReactElement {
 			<DemoControls
 				viewport={state.viewport}
 				flow={state.flow}
+				stepUpStyle={state.stepUpStyle}
+				passkeyBehavior={state.passkeyBehavior}
 				onViewport={(viewport): void => {
 					setState((prev) => ({ ...prev, viewport }));
 				}}
 				onFlow={(flow): void => {
 					setState((prev) => ({ ...prev, flow }));
 				}}
+				onStepUpStyle={(stepUpStyle): void => {
+					// A step-up waiting in the other style is dropped, never carried across.
+					closeSessionStepUp();
+					setState((prev) => ({ ...prev, stepUpStyle }));
+				}}
+				onPasskeyBehavior={(passkeyBehavior): void => {
+					setState((prev) => ({ ...prev, passkeyBehavior }));
+				}}
 				onReset={(): void => {
-					setState((prev) => ({ ...createInitialPrototypeState(), viewport: prev.viewport }));
+					setState((prev) => ({
+						...createInitialPrototypeState(),
+						viewport: prev.viewport,
+						stepUpStyle: prev.stepUpStyle,
+						passkeyBehavior: prev.passkeyBehavior,
+					}));
 					setResetVersion((previous) => previous + 1);
 					setMobileNavOpen(false);
 					setCreateSheetOpen(false);
@@ -377,6 +442,11 @@ export function SwitchboardPrototypeApp(): ReactElement {
 							onDecideSessionAction={(requestId, decision): void => {
 								openSessionStepUp(requestId, decision);
 							}}
+							onSettleSessionAction={settleSessionDecision}
+							sessionStepUp={state.stepUpStyle === 'inline-card' ? sessionStepUp : null}
+							sessionStepUpOpen={
+								state.stepUpStyle === 'inline-card' && pendingSessionStepUp !== null
+							}
 							onDecideSessionJoin={(requestId, decision): void => {
 								const decidedAt = new Date().toISOString();
 								setState((prev) => {
@@ -672,34 +742,36 @@ export function SwitchboardPrototypeApp(): ReactElement {
 				</AlertDialogContent>
 			</AlertDialog>
 
-			<StepUpConfirmationDialog
-				open={pendingSessionStepUp !== null}
-				onOpenChange={(open): void => {
-					if (!open && stepUpPending === null) closeSessionStepUp();
-				}}
-				heading="Confirm your session decision"
-				{...(pendingSessionStepUp === null
-					? {}
-					: { description: pendingSessionStepUp.description })}
-				pendingMethod={stepUpPending}
-				errorMessage={stepUpError}
-				showPasskeyOption
-				showCancel
-				activeMethod={stepUpMethod}
-				onActiveMethodChange={(method): void => {
-					setStepUpError(null);
-					setStepUpMethod(method);
-				}}
-				onConfirmPasskey={(): void => {
-					confirmSessionStepUp('passkey', !passkeyFailOnce);
-				}}
-				onConfirmAppCode={(code): void => {
-					confirmSessionStepUp('app', /^\d{6}$/u.test(code));
-				}}
-				onConfirmRecoveryCode={(code): void => {
-					confirmSessionStepUp('recovery', code.trim().length > 0);
-				}}
-			/>
+			{/* `dialog`: the step-up dialog opens at once on the passkey, so it can be inspected. */}
+			{state.stepUpStyle === 'dialog' && shownSessionStepUp !== null ? (
+				<StepUpConfirmationDialog
+					key={`${shownSessionStepUp.requestId}:${shownSessionStepUp.decision}`}
+					heading="Confirm your session decision"
+					description={shownSessionStepUp.description}
+					pendingMethod={stepUpPending}
+					errorMessage={stepUpError}
+					showPasskeyOption
+					activeMethod={stepUpMethod}
+					onActiveMethodChange={(method): void => {
+						setStepUpError(null);
+						setStepUpMethod(method);
+					}}
+					onConfirmPasskey={(): void => {
+						confirmSessionStepUp('passkey', !passkeyFailOnce);
+					}}
+					onConfirmAppCode={(code): void => {
+						confirmSessionStepUp('app', /^\d{6}$/u.test(code));
+					}}
+					onConfirmRecoveryCode={(code): void => {
+						confirmSessionStepUp('recovery', code.trim().length > 0);
+					}}
+					showCancel
+					open={pendingSessionStepUp !== null}
+					onOpenChange={(open): void => {
+						if (!open && stepUpPending === null) closeSessionStepUp();
+					}}
+				/>
+			) : null}
 		</div>
 	);
 }

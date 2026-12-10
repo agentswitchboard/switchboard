@@ -20,13 +20,23 @@ export interface StepUpConfirmationProps {
 	 * over the page, and dismissing it declines.
 	 */
 	readonly presentation?: 'inline' | 'dialog';
+	/**
+	 * The method shown first; by default the passkey where one is offered, else the app code. A
+	 * caller that already tried the passkey opens on the app code.
+	 */
+	readonly initialMethod?: StepUpMethodView;
+	/** An error already known when the confirmation opens, such as a passkey that did not complete. */
+	readonly initialError?: string | null;
 	readonly finish: (confirmed: boolean) => void;
 }
+
+/** What the person is told when a passkey confirmation did not complete. */
+export const passkeyNotCompletedWords = "Passkey didn't complete — enter a code or try again.";
 
 const failedWords: Readonly<Record<StepUpMethodView, string>> = {
 	app: "That code wasn't accepted. Check the code and try again, or cancel.",
 	recovery: "That code wasn't accepted. Check the code and try again, or cancel.",
-	passkey: "Passkey confirmation didn't complete. Try again, use a code, or cancel.",
+	passkey: passkeyNotCompletedWords,
 };
 
 const unansweredWords = "Couldn't confirm right now. Try again, or cancel.";
@@ -39,10 +49,12 @@ const unansweredWords = "Couldn't confirm right now. Try again, or cancel.";
 export function StepUpConfirmation(props: StepUpConfirmationProps): React.ReactElement {
 	const { confirmPasskey } = props;
 	const [verifying, setVerifying] = React.useState<StepUpPendingMethod>(null);
-	const [error, setError] = React.useState<string | null>(null);
-	const [activeMethod, setActiveMethod] = React.useState<StepUpMethodView>(
-		confirmPasskey === undefined ? 'app' : 'passkey',
-	);
+	const [error, setError] = React.useState<string | null>(props.initialError ?? null);
+	const [activeMethod, setActiveMethod] = React.useState<StepUpMethodView>(() => {
+		const initial = props.initialMethod ?? (confirmPasskey === undefined ? 'app' : 'passkey');
+		// A passkey is only ever shown while one is offered.
+		return initial === 'passkey' && confirmPasskey === undefined ? 'app' : initial;
+	});
 	const mounted = React.useRef(true);
 
 	React.useEffect(() => {
@@ -78,36 +90,31 @@ export function StepUpConfirmation(props: StepUpConfirmationProps): React.ReactE
 		);
 	}
 
-	const formProps = {
-		...(props.heading === undefined ? {} : { heading: props.heading }),
-		...(props.description === undefined ? {} : { description: props.description }),
-		pendingMethod: verifying,
-		errorMessage: error,
-		showPasskeyOption: confirmPasskey !== undefined,
-		activeMethod,
-		onActiveMethodChange: (method: StepUpMethodView): void => {
-			setError(null);
-			setActiveMethod(method);
-		},
-		...(confirmPasskey === undefined
-			? {}
-			: {
-					onConfirmPasskey: (): void => {
-						confirmWith('passkey', confirmPasskey);
-					},
-				}),
-		onConfirmAppCode: (code: string): void => {
-			confirmWith('app', () => props.verify({ factor: 'app', code }));
-		},
-		onConfirmRecoveryCode: (code: string): void => {
-			confirmWith('recovery', () => props.verify({ factor: 'recovery', code }));
-		},
+	const changeMethod = (method: StepUpMethodView): void => {
+		setError(null);
+		setActiveMethod(method);
 	};
 
 	if (props.presentation === 'dialog') {
 		return (
 			<StepUpConfirmationDialog
-				{...formProps}
+				{...(props.heading === undefined ? {} : { heading: props.heading })}
+				{...(props.description === undefined ? {} : { description: props.description })}
+				pendingMethod={verifying}
+				errorMessage={error}
+				showPasskeyOption={confirmPasskey !== undefined}
+				activeMethod={activeMethod}
+				onActiveMethodChange={changeMethod}
+				onConfirmPasskey={(): void => {
+					// Shown only while `showPasskeyOption` says a passkey is offered.
+					if (confirmPasskey !== undefined) confirmWith('passkey', confirmPasskey);
+				}}
+				onConfirmAppCode={(code): void => {
+					confirmWith('app', () => props.verify({ factor: 'app', code }));
+				}}
+				onConfirmRecoveryCode={(code): void => {
+					confirmWith('recovery', () => props.verify({ factor: 'recovery', code }));
+				}}
 				open
 				showCancel
 				onOpenChange={(open): void => {
@@ -118,7 +125,23 @@ export function StepUpConfirmation(props: StepUpConfirmationProps): React.ReactE
 	}
 	return (
 		<StepUpConfirmationForm
-			{...formProps}
+			{...(props.heading === undefined ? {} : { heading: props.heading })}
+			{...(props.description === undefined ? {} : { description: props.description })}
+			pendingMethod={verifying}
+			errorMessage={error}
+			showPasskeyOption={confirmPasskey !== undefined}
+			activeMethod={activeMethod}
+			onActiveMethodChange={changeMethod}
+			onConfirmPasskey={(): void => {
+				// Shown only while `showPasskeyOption` says a passkey is offered.
+				if (confirmPasskey !== undefined) confirmWith('passkey', confirmPasskey);
+			}}
+			onConfirmAppCode={(code): void => {
+				confirmWith('app', () => props.verify({ factor: 'app', code }));
+			}}
+			onConfirmRecoveryCode={(code): void => {
+				confirmWith('recovery', () => props.verify({ factor: 'recovery', code }));
+			}}
 			showCancel
 			onCancel={(): void => {
 				props.finish(false);

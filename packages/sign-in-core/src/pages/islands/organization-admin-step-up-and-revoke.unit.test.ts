@@ -3,6 +3,7 @@ import * as React from 'react';
 import { expect, it, vi } from 'vitest';
 
 import { fleetAdminCreateWords } from '#sign-in-core/organizations/fleet-admin-create-words';
+import { passkeyNotCompletedWords } from '#sign-in-core/pages/islands/organization-admin-step-up';
 import {
 	creates,
 	element,
@@ -50,7 +51,7 @@ function expectSwitchedToAppCode(): void {
 	expect(document.getElementById('step-up-recovery')).toBeNull();
 	expect(element('#step-up-app-code', HTMLInputElement).disabled).toBe(false);
 	expect(element('[data-sb-step-up-switch="passkey"]', HTMLButtonElement).textContent).toBe(
-		'Try passkey again',
+		'Passkey',
 	);
 	expect(element('[data-sb-step-up-switch="passkey"]', HTMLButtonElement).disabled).toBe(false);
 	expect(element('[data-sb-step-up-switch="recovery"]', HTMLButtonElement).disabled).toBe(false);
@@ -129,9 +130,7 @@ it('disables every step-up control while the passkey confirms, then moves straig
 	// Cancel), every one of them disabled.
 	expect(pendingControls).toEqual([true, true, true]);
 	expect(pendingLabel).toBe('Confirming…');
-	expect(document.getElementById('step-up-error')?.textContent).toContain(
-		"Passkey confirmation didn't complete",
-	);
+	expect(document.getElementById('step-up-error')?.textContent).toBe(passkeyNotCompletedWords);
 	expectSwitchedToAppCode();
 	expect(creates(central)).toHaveLength(1);
 	expect(central.linksOpened()).toBe(1);

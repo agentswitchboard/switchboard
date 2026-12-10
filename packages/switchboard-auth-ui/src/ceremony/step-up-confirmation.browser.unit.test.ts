@@ -34,6 +34,14 @@ function requireElement(element: Element | null, description: string): HTMLEleme
 	return element;
 }
 
+/** Waits for every running CSS animation (the step-up entrance scales) before measuring. */
+async function settledAnimations(): Promise<void> {
+	const finite = document
+		.getAnimations()
+		.filter((animation) => animation.effect?.getTiming().iterations !== Infinity);
+	await Promise.all(finite.map((animation) => animation.finished));
+}
+
 /** One CSS rem in pixels, as the production stylesheet sets the root font size. */
 function remPixels(): number {
 	return Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
@@ -63,9 +71,11 @@ it.each([
 		const container = mountInBrowser(formInWideColumn());
 		const column = requireElement(container.firstElementChild, 'the wide column');
 		const card = requireElement(container.querySelector('#step-up'), 'the step-up card');
-		expect(card.getBoundingClientRect().width).toBeLessThanOrEqual(24 * remPixels() + 0.5);
+		// `max-w-md`: 28rem at most, never the column's width.
+		expect(card.getBoundingClientRect().width).toBeLessThanOrEqual(28 * remPixels() + 0.5);
 
-		await userEvent.click(page.getByRole('button', { name: 'Use a 6-digit code' }));
+		await userEvent.click(page.getByRole('button', { name: 'Use 6-digit code' }));
+		await settledAnimations();
 		const otp = requireElement(container.querySelector('[data-slot="otp-input"]'), 'the OTP input');
 		const slots = [...otp.querySelectorAll('[data-slot="otp-slot"]')].map((slot) =>
 			slot.getBoundingClientRect(),
@@ -88,8 +98,18 @@ it.each([
 		expect(otpBox.width).toBeLessThan(cardBox.width);
 		expect(otpBox.left).toBeGreaterThanOrEqual(cardBox.left);
 		expect(otpBox.right).toBeLessThanOrEqual(cardBox.right);
-		expect(column.getBoundingClientRect().width).toBeGreaterThan(cardBox.width);
+		// On a wide page the card stays narrower than the column; on a 390px phone `max-w-md` fills
+		// it, never wider.
+		const columnSpare = column.getBoundingClientRect().width - cardBox.width;
+		expect(columnSpare).toBeGreaterThanOrEqual(viewport === DESKTOP_VIEWPORT ? 1 : 0);
 		expect(document.documentElement.scrollWidth - window.innerWidth).toBeLessThanOrEqual(0);
+
+		// The method switches and Cancel share one row, never wrapping, on a phone too.
+		const footerTops = [...card.querySelectorAll('[data-sb-step-up-switch], #step-up-cancel')].map(
+			(control) => Math.round(control.getBoundingClientRect().top),
+		);
+		expect(footerTops).toHaveLength(3);
+		expect(new Set(footerTops).size).toBe(1);
 	},
 );
 
@@ -113,14 +133,14 @@ it('opens the step-up as a compact dialog with one heading and no stacked forms'
 		document.querySelector('[data-slot="alert-dialog-content"]'),
 		'the dialog content',
 	);
-	expect(content.getBoundingClientRect().width).toBeLessThanOrEqual(24 * remPixels() + 0.5);
+	expect(content.getBoundingClientRect().width).toBeLessThanOrEqual(28 * remPixels() + 0.5);
 	expect(document.querySelectorAll('#step-up-heading')).toHaveLength(1);
 	expect(content.querySelectorAll('h2')).toHaveLength(1);
 	expect(content.querySelector('#step-up-passkey')).not.toBeNull();
 	expect(content.querySelector('#step-up-app')).toBeNull();
 	expect(content.querySelector('#step-up-recovery')).toBeNull();
 
-	await userEvent.click(dialog.getByRole('button', { name: 'Use a 6-digit code' }));
+	await userEvent.click(dialog.getByRole('button', { name: 'Use 6-digit code' }));
 	expect(content.querySelector('#step-up-passkey')).toBeNull();
 	expect(content.querySelector('#step-up-app')).not.toBeNull();
 	expect(content.querySelector('#step-up-recovery')).toBeNull();

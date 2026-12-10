@@ -35,15 +35,15 @@ function renderForm(overrides: Partial<StepUpConfirmationFormProps> = {}): {
 it('discloses one method at a time: the passkey first, then the app code, then a recovery code', () => {
 	const { onConfirmRecoveryCode } = renderForm();
 	expect(shownMethods()).toEqual(['step-up-passkey']);
-	expect(screen.queryByRole('button', { name: 'Try passkey again' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Passkey' })).toBeNull();
 
-	fireEvent.click(screen.getByRole('button', { name: 'Use a 6-digit code' }));
+	fireEvent.click(screen.getByRole('button', { name: 'Use 6-digit code' }));
 	expect(shownMethods()).toEqual(['step-up-app']);
-	expect(screen.getByRole('button', { name: 'Try passkey again' })).toBeTruthy();
+	expect(screen.getByRole('button', { name: 'Passkey' })).toBeTruthy();
 
-	fireEvent.click(screen.getByRole('button', { name: 'Use a recovery code' }));
+	fireEvent.click(screen.getByRole('button', { name: 'Recovery code' }));
 	expect(shownMethods()).toEqual(['step-up-recovery']);
-	expect(screen.getByRole('button', { name: 'Use a 6-digit code' })).toBeTruthy();
+	expect(screen.getByRole('button', { name: '6-digit code' })).toBeTruthy();
 	fireEvent.change(screen.getByPlaceholderText('Saved recovery code'), {
 		target: { value: ' abcd-efgh ' },
 	});
@@ -52,14 +52,14 @@ it('discloses one method at a time: the passkey first, then the app code, then a
 	if (recoveryForm !== null) fireEvent.submit(recoveryForm);
 	expect(onConfirmRecoveryCode).toHaveBeenCalledExactlyOnceWith('abcd-efgh');
 
-	fireEvent.click(screen.getByRole('button', { name: 'Try passkey again' }));
+	fireEvent.click(screen.getByRole('button', { name: 'Passkey' }));
 	expect(shownMethods()).toEqual(['step-up-passkey']);
 });
 
 it('starts on the app code, with no way back to a passkey, when none is offered', () => {
 	const { onConfirmAppCode } = renderForm({ showPasskeyOption: false });
 	expect(shownMethods()).toEqual(['step-up-app']);
-	expect(screen.queryByRole('button', { name: 'Try passkey again' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Passkey' })).toBeNull();
 
 	fireEvent.change(screen.getByLabelText('App code'), { target: { value: '123456' } });
 	expect(onConfirmAppCode).toHaveBeenCalledExactlyOnceWith('123456');
@@ -70,11 +70,39 @@ it('shows the method its caller chooses and reports each switch to it', () => {
 	renderForm({ activeMethod: 'app', onActiveMethodChange });
 	expect(shownMethods()).toEqual(['step-up-app']);
 
-	fireEvent.click(screen.getByRole('button', { name: 'Try passkey again' }));
+	fireEvent.click(screen.getByRole('button', { name: 'Passkey' }));
 	// The caller owns the method: the form reports the switch and keeps showing what it was given.
 	expect(onActiveMethodChange).toHaveBeenCalledExactlyOnceWith('passkey');
 	expect(shownMethods()).toEqual(['step-up-app']);
 });
+
+it.each([
+	{ surface: undefined, background: 'bg-card' },
+	{ surface: 'recessed', background: 'bg-input' },
+] as const)(
+	'frames the $surface surface as one compact card with its switches and Cancel on one row',
+	({ surface, background }) => {
+		renderForm({ activeMethod: 'app', ...(surface === undefined ? {} : { surface }) });
+		const classes = document.getElementById('step-up')?.className.split(/\s+/u) ?? [];
+		expect(classes).toEqual(
+			expect.arrayContaining([
+				'max-w-md',
+				'rounded-xl',
+				'border',
+				'border-border-strong',
+				background,
+			]),
+		);
+		const cancel = document.getElementById('step-up-cancel');
+		const footer = cancel?.parentElement;
+		expect(footer?.className.split(/\s+/u)).not.toContain('flex-wrap');
+		expect(
+			[...(footer?.querySelectorAll('[data-sb-step-up-switch]') ?? [])].map(
+				(button) => button.textContent,
+			),
+		).toEqual(['Recovery code', 'Passkey']);
+	},
+);
 
 it('drops its own frame and heading when embedded in a dialog that names it', () => {
 	renderForm({ embedded: true });

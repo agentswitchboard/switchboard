@@ -1,6 +1,9 @@
 export { ProviderApprovalCard, type ProviderApprovalCardProps } from './approval-cards';
+export { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
+export { useApprovalConfirmation, type ApprovalCollapsePhase } from './use-approval-confirmation';
 export {
 	ApprovalOriginBadges,
+	FilterableWorkspaceBadge,
 	OptionLifetimeBadge,
 	OptionLifetimeWarningBadge,
 	type ApprovalOriginBadgesProps,
@@ -90,6 +93,7 @@ export { useDecidedApprovalGrace } from './use-decided-approval-grace';
 export {
 	SessionActionApprovalCard,
 	type SessionActionApprovalCardProps,
+	type SessionActionStepUpMode,
 } from './session-action-approval-card';
 export {
 	sessionActionApprovalCardRecordSchema,

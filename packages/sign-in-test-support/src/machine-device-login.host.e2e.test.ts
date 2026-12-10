@@ -96,7 +96,7 @@ async function confirmAndRetryDenyInBrowser(props: {
 			// is one switch away.
 			await browser.page.locator('#step-up').waitFor();
 			if ((await browser.page.locator('#step-up-passkey').count()) > 0)
-				await browser.page.getByRole('button', { name: 'Use a 6-digit code' }).click();
+				await browser.page.getByRole('button', { name: 'Use 6-digit code' }).click();
 			await browser.page
 				.locator('#step-up-app input[name="code"]')
 				.fill(await harness.totpAuthenticator.currentCode('owner@example.invalid'));

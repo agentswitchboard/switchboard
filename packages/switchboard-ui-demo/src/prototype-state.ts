@@ -12,6 +12,17 @@ import type { SwitchboardDestination } from '@agent-collaboration/switchboard-ui
 
 export type PrototypeFlow = 'app' | 'signin' | 'cli' | 'firstrun' | 'stepup';
 export type ViewportMode = 'desktop' | 'phone';
+/**
+ * How a session decision's step-up is shown:
+ * - `button-card`: the decision's button arms into `Confirm with passkey`; a passkey that does not
+ *   complete unfolds the step-up card inside the approval card.
+ * - `button-dialog`: the same armed button; the fallback opens as the step-up dialog.
+ * - `inline-card`: the step-up card unfolds above the Approvals list, passkey first.
+ * - `dialog`: the step-up dialog opens at once, passkey first.
+ */
+export type StepUpStyle = 'button-card' | 'button-dialog' | 'inline-card' | 'dialog';
+/** The demo's simulated passkey: `fails-first` fails each step-up's first try, then passes. */
+export type PasskeyBehavior = 'fails-first' | 'passes';
 
 export interface DeviceApprovalFixture {
 	readonly userCode: string;
@@ -115,6 +126,8 @@ export interface PendingConfirmDialog {
 export interface PrototypeState {
 	readonly flow: PrototypeFlow;
 	readonly viewport: ViewportMode;
+	readonly stepUpStyle: StepUpStyle;
+	readonly passkeyBehavior: PasskeyBehavior;
 	readonly hasFactor: boolean;
 	readonly factorTab: 'passkey' | 'totp';
 	readonly organizationName: string;
@@ -135,6 +148,8 @@ export function createInitialPrototypeState(): PrototypeState {
 	return {
 		flow: 'app',
 		viewport: 'desktop',
+		stepUpStyle: 'button-dialog',
+		passkeyBehavior: 'fails-first',
 		hasFactor: true,
 		factorTab: 'passkey',
 		organizationName: 'staging',
