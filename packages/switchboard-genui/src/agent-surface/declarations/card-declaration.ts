@@ -58,6 +58,12 @@ export interface CardStringSchemaOptions {
 	readonly minLength?: number;
 	/** In Unicode code points. */
 	readonly maxLength?: number;
+	/**
+	 * Must carry exactly the `u` flag (`pattern.flags === 'u'`). JSON Schema emits only the
+	 * pattern's source and evaluates it with Unicode semantics, so any other flag (`i`, `s`, `m`,
+	 * `g`, `y`, `v`, `d`) would be lost, and a flagless pattern would read astral characters as two
+	 * units: either way the field would accept values the tool schema refuses (R10, V6).
+	 */
 	readonly pattern?: RegExp;
 }
 
@@ -73,7 +79,8 @@ function requireLengthBound(name: string, bound: number | undefined): void {
  * A card field's string schema whose length limits count Unicode code points, exactly as JSON
  * Schema's `minLength` and `maxLength` do. The limits are checked by code-point refinements and
  * carried to `z.toJSONSchema` as metadata, so the field and the tool schema accept the same
- * values across all of Unicode (R10, V6). Throws on a negative, fractional or inverted bound.
+ * values across all of Unicode (R10, V6). Throws on a negative, fractional or inverted bound, and
+ * on any `pattern` whose flags are not exactly `u`.
  */
 export function cardStringSchema(options: CardStringSchemaOptions = {}): z.ZodType<string> {
 	const { minLength, maxLength, pattern } = options;
@@ -82,6 +89,11 @@ export function cardStringSchema(options: CardStringSchemaOptions = {}): z.ZodTy
 	if (minLength !== undefined && maxLength !== undefined && minLength > maxLength) {
 		throw new Error(
 			`cardStringSchema minLength ${String(minLength)} is greater than maxLength ${String(maxLength)}.`,
+		);
+	}
+	if (pattern !== undefined && pattern.flags !== 'u') {
+		throw new Error(
+			`cardStringSchema pattern must use only the "u" flag so JSON Schema evaluates it identically, got "${pattern.flags}".`,
 		);
 	}
 	let schema = z.string();

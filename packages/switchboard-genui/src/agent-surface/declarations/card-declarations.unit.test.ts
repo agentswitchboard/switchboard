@@ -108,6 +108,36 @@ describe('cardStringSchema counts code points, as JSON Schema does (R10, V6)', (
 		// Act + Assert
 		expect(() => cardStringSchema(options)).toThrow(/cardStringSchema/u);
 	});
+
+	it.each([
+		{ label: 'no flags', pattern: /^a.b$/ },
+		{ label: 'case-insensitive', pattern: /^abc$/iu },
+		{ label: 'dotAll', pattern: /^a.b$/su },
+		{ label: 'multiline', pattern: /^abc$/mu },
+		{ label: 'global', pattern: /\S/gu },
+		{ label: 'sticky', pattern: /\S/uy },
+	])('throws on a pattern with $label, whose flags JSON Schema would lose', ({ pattern }) => {
+		// Act + Assert
+		expect(() => cardStringSchema({ minLength: 1, maxLength: 10, pattern })).toThrow(
+			/cardStringSchema/u,
+		);
+	});
+
+	it('keeps a u-flag pattern identical in the field and the tool schema, astral characters included', () => {
+		// Arrange
+		const valueSchema = cardStringSchema({ minLength: 1, maxLength: 10, pattern: /^a.b$/u });
+
+		// Act
+		const tool = toToolDescription(declarationWithField(valueSchema));
+
+		// Assert
+		expect(valueSchema.safeParse('a😀b').success).toBe(true);
+		expect(valueSchema.safeParse('ABC').success).toBe(false);
+		expect(valueSchema.safeParse('a\nb').success).toBe(false);
+		expect(tool.inputSchema['properties']).toEqual({
+			code: { type: 'string', pattern: '^a.b$', minLength: 1, maxLength: 10, title: 'Code' },
+		});
+	});
 });
 
 describe('toToolDescription (R10, D13)', () => {
