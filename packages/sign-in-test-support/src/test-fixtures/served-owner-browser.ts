@@ -350,8 +350,18 @@ export function createServedOwnerBrowser(props: {
 				savedButton.click();
 				event = await completion.promise;
 				await drainRequests();
-			} else if (!factorConfirmed && document.getElementById('step-up-app') !== null) {
+			} else if (!factorConfirmed && document.getElementById('step-up') !== null) {
 				await assertNoPrematureAction();
+				// The step-up shows one method at a time; where a passkey leads, the app code is one
+				// switch away.
+				const switchToAppCode = document.querySelector('[data-sb-step-up-switch="app"]');
+				if (
+					document.getElementById('step-up-app') === null &&
+					switchToAppCode instanceof dom.window.HTMLButtonElement
+				) {
+					switchToAppCode.click();
+					await mounted.flush();
+				}
 				const stepUpForm = formById('step-up-app');
 				const otpInput = stepUpForm.querySelector('input[autocomplete="one-time-code"]');
 				if (!(otpInput instanceof dom.window.HTMLInputElement))

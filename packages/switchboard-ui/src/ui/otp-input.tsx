@@ -23,13 +23,16 @@ export interface OtpInputProps {
 }
 
 const DEFAULT_OTP_LENGTH = 6;
+/** A 6-digit code reads as two groups of three (`123 — 456`); other lengths stay one row. */
+const SPLIT_OTP_LENGTH = 6;
 
 function normalizeDigits(raw: string, maxLength: number): string {
 	return raw.replace(/\D/gu, '').slice(0, maxLength);
 }
 
 /**
- * Pure Base UI / Tailwind 6-slot numeric OTP input.
+ * Pure Base UI / Tailwind numeric OTP input with compact fixed-size slots (never stretched to
+ * its container's width); a 6-digit code splits `3 — 3`.
  * Zero runtime style injection (strict `style-src 'self'` CSP safe).
  */
 export function OtpInput({
@@ -81,10 +84,35 @@ export function OtpInput({
 		}
 	};
 
+	const renderSlot = (slotIndex: number): ReactElement => {
+		const digit = digits[slotIndex] ?? '';
+		const isActive = focused && !disabled && activeSlot === slotIndex;
+		return (
+			<div
+				key={slotIndex}
+				data-slot="otp-slot"
+				data-active={isActive ? 'true' : undefined}
+				className={cn(
+					'flex h-11 w-10 shrink-0 items-center justify-center rounded-md border bg-input font-mono text-base font-semibold text-foreground tabular-nums transition-colors',
+					isActive
+						? 'border-primary ring-2 ring-primary/25'
+						: ariaInvalid === true
+							? 'border-destructive-border'
+							: 'border-border',
+					disabled ? 'opacity-50' : '',
+				)}
+			>
+				{digit}
+			</div>
+		);
+	};
+	const slotIndexes = Array.from({ length }, (_, slotIndex) => slotIndex);
+	const splitAt = length === SPLIT_OTP_LENGTH ? SPLIT_OTP_LENGTH / 2 : null;
+
 	return (
 		<div
 			data-slot="otp-input"
-			className={cn('relative inline-flex w-full items-center', className)}
+			className={cn('relative inline-flex w-fit items-center justify-center', className)}
 			onClick={(): void => {
 				if (!disabled) {
 					inputRef.current?.focus();
@@ -119,30 +147,21 @@ export function OtpInput({
 				onKeyDown={handleKeyDown}
 				className="absolute inset-0 z-10 h-full w-full cursor-text opacity-0 disabled:cursor-not-allowed"
 			/>
-			<div aria-hidden="true" className="grid w-full grid-cols-6 gap-2">
-				{Array.from({ length }, (_, slotIndex) => {
-					const digit = digits[slotIndex] ?? '';
-					const isActive = focused && !disabled && activeSlot === slotIndex;
-					return (
-						<div
-							key={slotIndex}
-							data-slot="otp-slot"
-							data-active={isActive ? 'true' : undefined}
-							className={cn(
-								'flex h-11 items-center justify-center rounded-md border bg-input font-mono text-base font-semibold text-foreground tabular-nums transition-colors',
-								isActive
-									? 'border-primary ring-2 ring-primary/25'
-									: ariaInvalid === true
-										? 'border-destructive-border'
-										: 'border-border',
-								disabled ? 'opacity-50' : '',
-							)}
-						>
-							{digit}
-						</div>
-					);
-				})}
-			</div>
+			{splitAt === null ? (
+				<div aria-hidden="true" className="flex items-center gap-1.5">
+					{slotIndexes.map(renderSlot)}
+				</div>
+			) : (
+				<div aria-hidden="true" className="flex items-center gap-3">
+					<div data-slot="otp-group" className="flex items-center gap-1.5">
+						{slotIndexes.slice(0, splitAt).map(renderSlot)}
+					</div>
+					<span data-slot="otp-separator" className="h-px w-2 bg-border-strong" />
+					<div data-slot="otp-group" className="flex items-center gap-1.5">
+						{slotIndexes.slice(splitAt).map(renderSlot)}
+					</div>
+				</div>
+			)}
 		</div>
 	);
 }

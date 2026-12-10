@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 
+import { formatShortId } from '../admin/format-short-id';
 import { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
 import { FilterableWorkspaceBadge } from './approval-request-badges';
 import type {
@@ -54,6 +55,21 @@ interface Detail {
 	readonly identifier?: boolean;
 }
 
+const uuidShape = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+/** A raw UUID reads as its distinguishing tail, the full value on hover; anything else as given. */
+function CompactIdentifier(props: { readonly value: string }): ReactElement {
+	if (!uuidShape.test(props.value)) return <>{props.value}</>;
+	return <span title={props.value}>{formatShortId(props.value)}</span>;
+}
+
+/** The workspace's name when central named it; otherwise its ID, shortened. */
+function workspaceLabel(request: SessionActionApprovalCardRecord): string {
+	return request.workspace === request.workspaceId
+		? formatShortId(request.workspaceId)
+		: request.workspace;
+}
+
 interface ActionDetails {
 	readonly title: string;
 	readonly summary: string;
@@ -68,7 +84,11 @@ function actionDetails(subject: SessionActionApprovalCardRecord['subject']): Act
 			summary: 'Session admission · ' + harness,
 			rows: [
 				{ label: 'Harness', value: harness },
-				{ label: 'Session ID', value: subject.agentSessionId, identifier: true },
+				{
+					label: 'Session ID',
+					value: <CompactIdentifier value={subject.agentSessionId} />,
+					identifier: true,
+				},
 			],
 		};
 	}
@@ -82,7 +102,11 @@ function actionDetails(subject: SessionActionApprovalCardRecord['subject']): Act
 				{ label: 'Action', value: 'Create session' },
 				{ label: 'Endpoint', value: target.endpointId, identifier: true },
 				...sharedRows,
-				{ label: 'Operation ID', value: target.operationId, identifier: true },
+				{
+					label: 'Operation ID',
+					value: <CompactIdentifier value={target.operationId} />,
+					identifier: true,
+				},
 			],
 		};
 	}
@@ -92,8 +116,16 @@ function actionDetails(subject: SessionActionApprovalCardRecord['subject']): Act
 		rows: [
 			{ label: 'Action', value: 'Elevate session' },
 			...sharedRows,
-			{ label: 'Session ID', value: target.agentSessionId, identifier: true },
-			{ label: 'Central session', value: target.centralSessionId, identifier: true },
+			{
+				label: 'Session ID',
+				value: <CompactIdentifier value={target.agentSessionId} />,
+				identifier: true,
+			},
+			{
+				label: 'Central session',
+				value: <CompactIdentifier value={target.centralSessionId} />,
+				identifier: true,
+			},
 		],
 	};
 }
@@ -118,15 +150,20 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 		decidedAction: request.status,
 		collapseDelayMs: props.collapseDelayMs,
 	});
+	const workspace = workspaceLabel(request);
 	const rows: Detail[] = [
 		...action.rows,
-		{ label: 'Machine', value: request.machineLabel },
-		{ label: 'Workspace', value: request.workspace },
+		{ label: 'Machine', value: <CompactIdentifier value={request.machineLabel} /> },
+		{ label: 'Workspace', value: <span title={request.workspaceId}>{workspace}</span> },
 	];
 	if (request.subject.kind === 'sessionFullAccess') {
 		const { requestedBySessionId, note } = request.subject;
 		if (requestedBySessionId !== null)
-			rows.push({ label: 'Requested by', value: requestedBySessionId, identifier: true });
+			rows.push({
+				label: 'Requested by',
+				value: <CompactIdentifier value={requestedBySessionId} />,
+				identifier: true,
+			});
 		if (note !== null) rows.push({ label: 'Note', value: note });
 	}
 	if (request.consumedAt !== null) {
@@ -140,7 +177,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 	const workspaceBadge = (
 		<Badge variant="neutral" mono title={request.workspaceId}>
 			<LayersIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
-			<span className="max-w-14 truncate @sm:max-w-36">{request.workspace}</span>
+			<span className="max-w-14 truncate @sm:max-w-36">{workspace}</span>
 		</Badge>
 	);
 
@@ -182,7 +219,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 								<span>{fullAccess ? 'Full access' : 'Session admission'}</span>
 							</Badge>
 							<FilterableWorkspaceBadge
-								label={request.workspace}
+								label={workspace}
 								title={request.workspaceId}
 								onSelect={
 									props.onSelectWorkspace === undefined

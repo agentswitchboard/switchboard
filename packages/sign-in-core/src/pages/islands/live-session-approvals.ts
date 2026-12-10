@@ -4,6 +4,7 @@ import type {
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
 import * as React from 'react';
 
+import { listEveryOrganizationWorkspace } from '#sign-in-core/pages/islands/device-approval-workspaces';
 import type {
 	OrganizationAdminLink,
 	OrganizationAdminPorts,
@@ -69,12 +70,50 @@ interface SessionApprovalScope {
 	readonly personLink: PersonLinkCallPorts;
 }
 
+/** A session decision waiting on the person's second factor: which one, and how it settles. */
+export interface SessionDecisionConfirmation {
+	readonly approvalId: string;
+	readonly decision: SessionActionApprovalDecision;
+	readonly finish: (confirmed: boolean) => void;
+}
+
+const noWorkspaceNames: ReadonlyMap<string, string> = new Map();
+
+/**
+ * Workspace ID to name for the caller's workspaces, best-effort: a listing that fails, is refused
+ * or is not served gives no names, and each card falls back to its workspace ID.
+ */
+async function readWorkspaceNames(
+	link: OrganizationAdminLink,
+	nextId: () => string,
+): Promise<ReadonlyMap<string, string>> {
+	const listed = await listEveryOrganizationWorkspace({ link, nextId }).catch(() => null);
+	if (listed === null) return noWorkspaceNames;
+	return new Map(listed.map((workspace) => [workspace.workspaceId, workspace.name]));
+}
+
+const subjectWords: Readonly<Record<SessionActionApprovalCardRecord['subject']['kind'], string>> = {
+	sessionAdmission: 'session admission',
+	sessionFullAccess: 'full access',
+};
+
+/** What the step-up says it confirms: the decision, its action and, when named, its workspace. */
+export function sessionDecisionConfirmationWords(
+	record: SessionActionApprovalCardRecord | undefined,
+	decision: SessionActionApprovalDecision,
+): string | undefined {
+	if (record === undefined) return undefined;
+	const verb = decision === 'approve' ? 'approving' : 'declining';
+	const where = record.workspace === record.workspaceId ? '' : ` in ${record.workspace}`;
+	return `Confirm ${verb} ${subjectWords[record.subject.kind]}${where}.`;
+}
+
 interface SessionApprovalsController {
 	readonly records: readonly SessionActionApprovalCardRecord[];
 	readonly listing: SessionApprovalsState;
 	readonly busyRequestIds: ReadonlySet<string>;
 	readonly notice: string | null;
-	readonly confirmation: ((confirmed: boolean) => void) | null;
+	readonly confirmation: SessionDecisionConfirmation | null;
 	readonly reload: (link: OrganizationAdminLink) => Promise<void>;
 	readonly close: (link: OrganizationAdminLink) => void;
 	readonly decide: (approvalId: string, decision: SessionActionApprovalDecision) => Promise<void>;
@@ -91,9 +130,9 @@ export function useLiveSessionApprovals(props: {
 	const { scope, linkRef, now } = props;
 	const [listing, setListing] = React.useState<SessionApprovalsState>({ kind: 'loading' });
 	const [notice, setNotice] = React.useState<string | null>(null);
-	const [confirmation, setConfirmation] = React.useState<((confirmed: boolean) => void) | null>(
-		null,
-	);
+	const [confirmation, setConfirmation] = React.useState<SessionDecisionConfirmation | null>(null);
+	const [workspaceNames, setWorkspaceNames] =
+		React.useState<ReadonlyMap<string, string>>(noWorkspaceNames);
 	const [busy, setBusy] = React.useState(false);
 	const [loadedFor, setLoadedFor] = React.useState(scope);
 	const loadGeneration = React.useRef(0);
@@ -115,6 +154,7 @@ export function useLiveSessionApprovals(props: {
 		setNotice(null);
 		setBusy(false);
 		setConfirmation(null);
+		setWorkspaceNames(noWorkspaceNames);
 	}
 
 	const close = React.useCallback((link: OrganizationAdminLink): void => {
@@ -124,6 +164,7 @@ export function useLiveSessionApprovals(props: {
 		retainedDecisions.current.clear();
 	}, []);
 
+	const { nextId } = scope.personLink;
 	const reload = React.useCallback(
 		async (link: OrganizationAdminLink): Promise<void> => {
 			const generation = ++loadGeneration.current;
@@ -140,8 +181,16 @@ export function useLiveSessionApprovals(props: {
 					}),
 				};
 			});
+			// Names only matter once there is a session approval to show. They arrive after the cards,
+			// never holding them back; failing, the cards keep their workspace IDs.
+			if (loaded.kind === 'loaded' && loaded.approvals.length > 0) {
+				void readWorkspaceNames(link, nextId).then((names): void => {
+					if (linkRef.current !== link || generation !== loadGeneration.current) return;
+					if (names.size > 0) setWorkspaceNames(names);
+				});
+			}
 		},
-		[linkRef],
+		[linkRef, nextId],
 	);
 
 	const records = React.useMemo(
@@ -152,7 +201,7 @@ export function useLiveSessionApprovals(props: {
 						kind: 'sessionAction',
 						requestId: approval.approvalId,
 						workspaceId: approval.workspaceId,
-						workspace: approval.workspaceId,
+						workspace: workspaceNames.get(approval.workspaceId) ?? approval.workspaceId,
 						machineLabel: approval.machineId,
 						status: approval.state === 'pending' ? 'waiting' : approval.state,
 						subject: approval.subject,
@@ -160,7 +209,7 @@ export function useLiveSessionApprovals(props: {
 						decidedAt: approval.decidedAt,
 						consumedAt: approval.consumedAt,
 					})),
-		[listing, now],
+		[listing, now, workspaceNames],
 	);
 
 	const busyRequestIds = React.useMemo(
@@ -191,11 +240,15 @@ export function useLiveSessionApprovals(props: {
 			if (linkRef.current !== link || !props.factorsAvailable) return Promise.resolve(false);
 			return new Promise<boolean>((resolve) => {
 				pendingConfirmation.current = resolve;
-				setConfirmation(() => (confirmed: boolean): void => {
-					if (pendingConfirmation.current !== resolve) return;
-					pendingConfirmation.current = null;
-					setConfirmation(null);
-					resolve(confirmed);
+				setConfirmation({
+					approvalId,
+					decision,
+					finish: (confirmed: boolean): void => {
+						if (pendingConfirmation.current !== resolve) return;
+						pendingConfirmation.current = null;
+						setConfirmation(null);
+						resolve(confirmed);
+					},
 				});
 			});
 		}).catch(() => unavailableDecision);

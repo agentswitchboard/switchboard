@@ -16,6 +16,7 @@ import {
 } from '#sign-in-core/pages/islands/focused-approval-panel';
 import {
 	sessionApprovalsUnavailable,
+	sessionDecisionConfirmationWords,
 	useLiveSessionApprovals,
 	type SessionApprovalFactors,
 } from '#sign-in-core/pages/islands/live-session-approvals';
@@ -342,9 +343,14 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 			? 'Session approvals are unavailable right now. Refresh to try again.'
 			: null);
 	const factors = props.sessionApprovalFactors;
-	const focusConfirmation = React.useCallback((element: HTMLDivElement | null): void => {
-		element?.focus();
-	}, []);
+	const { confirmation } = sessionApprovals;
+	const confirmationWords =
+		confirmation === null
+			? undefined
+			: sessionDecisionConfirmationWords(
+					sessionApprovals.records.find((record) => record.requestId === confirmation.approvalId),
+					confirmation.decision,
+				);
 
 	return (
 		<div className="flex min-w-0 flex-col gap-6">
@@ -426,17 +432,18 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 						</Alert>
 					</div>
 				) : null}
-				{sessionApprovals.confirmation === null || factors === undefined ? null : (
-					<div tabIndex={-1} ref={focusConfirmation}>
-						<StepUpConfirmation
-							verify={factors.verifySecondFactor}
-							{...(factors.confirmPasskey === undefined
-								? {}
-								: { confirmPasskey: factors.confirmPasskey })}
-							heading="Confirm your session decision"
-							finish={sessionApprovals.confirmation}
-						/>
-					</div>
+				{confirmation === null || factors === undefined ? null : (
+					<StepUpConfirmation
+						key={`${confirmation.approvalId}:${confirmation.decision}`}
+						presentation="dialog"
+						verify={factors.verifySecondFactor}
+						{...(factors.confirmPasskey === undefined
+							? {}
+							: { confirmPasskey: factors.confirmPasskey })}
+						heading="Confirm your session decision"
+						{...(confirmationWords === undefined ? {} : { description: confirmationWords })}
+						finish={confirmation.finish}
+					/>
 				)}
 				{hasMoreSessions ? (
 					<Alert variant="warning">
