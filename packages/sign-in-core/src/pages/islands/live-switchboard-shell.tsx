@@ -77,6 +77,8 @@ export function LiveSwitchboardShell(props: {
 	 * (`/organization-admin`'s `WorkspacesPanel`) names another, so the document has one `#status`.
 	 */
 	readonly statusElementId?: string;
+	/** Lets the page use the full content width (a multi-pane Workbench); off, it keeps a column. */
+	readonly fullBleed?: boolean;
 	/** The person's link to central: the composer's default sender posts and nudges over it. */
 	readonly personLink?: PersonLinkCallPorts;
 	/** Replaces the default person-link sender (tests script central's answer through it). */
@@ -160,6 +162,7 @@ export function LiveSwitchboardShell(props: {
 			activeRoute={routeForPage(navigation.page)}
 			visibleRoutes={visibleRoutes}
 			routeHrefs={LIVE_ROUTE_HREFS}
+			{...(props.fullBleed === undefined ? {} : { fullBleed: props.fullBleed })}
 			pendingApprovalCount={
 				(navigation.pendingDevices?.length ?? 0) + (props.centralWaitingCount ?? 0)
 			}

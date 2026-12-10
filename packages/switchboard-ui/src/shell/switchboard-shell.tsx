@@ -71,6 +71,11 @@ export interface SwitchboardShellProps {
 	 */
 	readonly isPhone?: boolean;
 	readonly wideContent?: boolean;
+	/**
+	 * Lets the page use the full content width with no maximum (a multi-pane Workbench). Takes
+	 * precedence over `wideContent`; single-column pages leave it off.
+	 */
+	readonly fullBleed?: boolean;
 	/** Destinations this person may open (R4). Defaults to all five. */
 	readonly visibleRoutes?: readonly SwitchboardDestination[];
 	/** Optional live URLs per destination. When present, nav items render real `<a>` links. */
@@ -422,12 +427,17 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 				<main
 					className={cn(
 						'mx-auto flex w-full min-w-0 flex-1 flex-col gap-5',
-						props.wideContent === true ? 'max-w-7xl' : 'max-w-5xl',
+						props.fullBleed === true
+							? 'max-w-none'
+							: props.wideContent === true
+								? 'max-w-7xl'
+								: 'max-w-5xl',
+						// Phone content ends above the fixed bottom tab bar and the home indicator.
 						isExplicitPhone
-							? 'p-3.5 pb-20'
+							? 'phone-main-bottom-clearance px-3.5 pt-3.5'
 							: isExplicitDesktop
 								? 'px-4 py-5 sm:px-7 sm:py-6'
-								: 'px-4 pt-5 pb-20 sm:px-7 sm:pt-6 md:pb-6',
+								: 'phone-main-bottom-clearance px-4 pt-5 sm:px-7 sm:pt-6 md:pb-6',
 					)}
 				>
 					{props.banner}

@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	allBoardsFilter,
+	distinctNudgeButtonLabel,
 	filterBoardInbox,
 	filterBoardThreads,
+	nudgeButtonAccessibleName,
 	seatedMachineIds,
+	stripMarkdownPreview,
 	type BoardInboxItemView,
 	type BoardSeatedActorView,
+	type BoardSeatedAgentView,
 	type BoardThreadView,
 } from './boards-inbox-view-model';
 
@@ -130,5 +134,100 @@ describe('Boards & Inbox filters', () => {
 
 		expect(onStudio.map((item) => item.postId)).toEqual(['on-seated-thread', 'by-agent-on-mac']);
 		expect(inWorkspaceB.map((item) => item.postId)).toEqual(['by-agent-on-mac']);
+	});
+});
+
+describe('stripMarkdownPreview', () => {
+	it.each([
+		{ label: 'headings', markdown: '## Release status', plain: 'Release status' },
+		{
+			label: 'bold',
+			markdown: 'Ready for **review** and __merge__',
+			plain: 'Ready for review and merge',
+		},
+		{ label: 'italic', markdown: 'Looks *fine* to _me_', plain: 'Looks fine to me' },
+		{ label: 'inline code', markdown: 'Run `pnpm check` first', plain: 'Run pnpm check first' },
+		{
+			label: 'links and images',
+			markdown: 'See [the plan](https://example.invalid/plan) ![diagram](d.png)',
+			plain: 'See the plan diagram',
+		},
+		{ label: 'blockquotes', markdown: '> quoted\n> > nested', plain: 'quoted nested' },
+		{
+			label: 'lists and task boxes',
+			markdown: '- [x] build\n- [ ] deploy\n* notes\n1. first',
+			plain: 'build deploy notes first',
+		},
+		{
+			label: 'fences and rules',
+			markdown: '```ts\nconst a = 1;\n```\n---\nDone',
+			plain: 'const a = 1; Done',
+		},
+		{ label: 'collapsed whitespace', markdown: '  one\n\n\ttwo   three  ', plain: 'one two three' },
+	])('strips $label', ({ markdown, plain }) => {
+		expect(stripMarkdownPreview(markdown)).toBe(plain);
+	});
+
+	it('keeps code span text verbatim and leaves snake_case names intact', () => {
+		expect(stripMarkdownPreview('Set `**raw**` in snake_case_name')).toBe(
+			'Set **raw** in snake_case_name',
+		);
+	});
+});
+
+function seatedAgent(
+	actorId: string,
+	displayName: string,
+	sessionId: string,
+): BoardSeatedAgentView {
+	return {
+		kind: 'agentSession',
+		actorId,
+		displayName,
+		machineId: studioMac,
+		sessionId,
+		liveness: 'active',
+	};
+}
+
+describe('Nudge button labels', () => {
+	it('keeps the full name when no other agent shares a long prefix', () => {
+		const builder = seatedAgent('a1', 'builder-agent', 'session-builder');
+		const deployer = seatedAgent('a2', 'deploy-agent', 'session-deployer');
+
+		expect(distinctNudgeButtonLabel(builder, [builder, deployer])).toBe('Nudge builder-agent');
+		expect(distinctNudgeButtonLabel(builder, [builder])).toBe('Nudge builder-agent');
+	});
+
+	it('shows each agent’s distinguishing tail when names share a long prefix', () => {
+		const lead = seatedAgent('a1', 'staging-v012-lead', 'session-lead');
+		const verifier = seatedAgent('a2', 'staging-v012-verifier', 'session-verifier');
+		const agents = [lead, verifier];
+
+		const labels = agents.map((agent) => distinctNudgeButtonLabel(agent, agents));
+
+		expect(labels).toEqual(['Nudge …lead', 'Nudge …verifier']);
+	});
+
+	it('tells identical names apart by their short session IDs, visibly and to assistive tech', () => {
+		const first = seatedAgent('a1', 'staging-v012-lead', '019a3dce-6000-7000-8000-0000000001a2');
+		const second = seatedAgent('a2', 'staging-v012-lead', '019a3dce-6000-7000-8000-0000000003b4');
+		const agents = [first, second];
+
+		expect(agents.map((agent) => distinctNudgeButtonLabel(agent, agents))).toEqual([
+			'Nudge …000001a2',
+			'Nudge …000003b4',
+		]);
+		expect(agents.map((agent) => nudgeButtonAccessibleName(agent, agents))).toEqual([
+			'Nudge staging-v012-lead (…000001a2)',
+			'Nudge staging-v012-lead (…000003b4)',
+		]);
+	});
+
+	it('names a uniquely named agent exactly “Nudge <name>” for assistive tech', () => {
+		const lead = seatedAgent('a1', 'staging-v012-lead', 'session-lead');
+		const verifier = seatedAgent('a2', 'staging-v012-verifier', 'session-verifier');
+
+		expect(nudgeButtonAccessibleName(lead, [lead, verifier])).toBe('Nudge staging-v012-lead');
 	});
 });

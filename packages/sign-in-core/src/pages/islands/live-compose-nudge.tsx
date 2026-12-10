@@ -49,8 +49,17 @@ export interface OpenComposeRequest {
 	readonly markdown?: string;
 }
 
+/** The last Board post central confirmed from this composer; a page showing it refreshes. */
+export interface ConfirmedBoardPost {
+	readonly workspaceId: string;
+	readonly threadId: string;
+	readonly operationId: string;
+}
+
 export interface ComposeNudgeControls {
 	readonly openComposer: (request: OpenComposeRequest) => void;
+	/** Null until a Board post is confirmed; each confirmation carries its own operation ID. */
+	readonly lastConfirmedBoardPost: ConfirmedBoardPost | null;
 }
 
 const ComposeNudgeContext = React.createContext<ComposeNudgeControls | null>(null);
@@ -140,6 +149,8 @@ export function LiveComposeNudgeHost(props: {
 		return restoredLiveness === undefined ? {} : { recipientLiveness: restoredLiveness };
 	});
 	const [sendStatus, setSendStatus] = React.useState<ComposeSendStatus>(IDLE);
+	const [lastConfirmedBoardPost, setLastConfirmedBoardPost] =
+		React.useState<ConfirmedBoardPost | null>(null);
 
 	const changeDraft = React.useCallback(
 		(next: ComposeDraft): void => {
@@ -165,8 +176,9 @@ export function LiveComposeNudgeHost(props: {
 						: { availableThreads: request.availableThreads }),
 				});
 			},
+			lastConfirmedBoardPost,
 		}),
-		[store, recipientStore],
+		[store, recipientStore, lastConfirmedBoardPost],
 	);
 
 	const discard = React.useCallback((): void => {
@@ -210,6 +222,13 @@ export function LiveComposeNudgeHost(props: {
 					if (remaining === null) recipientStore.clear();
 					setDraft(remaining);
 					setSendStatus(IDLE);
+					if (request.target.kind === 'boardThread') {
+						setLastConfirmedBoardPost({
+							workspaceId: request.target.workspaceId,
+							threadId: request.target.threadId,
+							operationId: request.operationId,
+						});
+					}
 					toast.success(
 						request.target.kind === 'directNudge' ? 'Nudge delivered' : 'Posted to Board',
 					);

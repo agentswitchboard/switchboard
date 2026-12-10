@@ -12,6 +12,7 @@ import {
 	type BoardNudgeTarget,
 	type BoardPostView,
 	type BoardReplyTarget,
+	type BoardSeatedAgentView,
 	type BoardsInboxFilter,
 	type BoardThreadView,
 } from './boards-inbox-panel';
@@ -288,6 +289,60 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		await expect.element(page.getByRole('list', { name: 'My Inbox' })).toBeVisible();
 	});
 
+	it('previews a thread as plain text and tells shared-prefix agents apart on their Nudges', async () => {
+		// Arrange: two seated agents whose names share a long prefix.
+		const lead: BoardSeatedAgentView = {
+			kind: 'agentSession',
+			actorId: 'actor-lead',
+			displayName: 'staging-v012-lead',
+			machineId: studioMac,
+			sessionId: 'claude-session-lead',
+			liveness: 'active',
+		};
+		const verifier: BoardSeatedAgentView = {
+			...lead,
+			actorId: 'actor-verifier',
+			displayName: 'staging-v012-verifier',
+			sessionId: 'claude-session-verifier',
+		};
+		const stagingThread: BoardThreadView = {
+			...releaseThread,
+			threadId: 'thread-staging',
+			title: 'Staging run',
+			lastPostPreview: '## **Ready** for `review` — see [the plan](https://example.invalid/plan)',
+			seatedActors: [lead, verifier],
+		};
+		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
+		mountInBrowser(
+			createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge, threads: [stagingThread] }),
+		);
+		const row = page.getByRole('button', { name: /^Staging run/u });
+		await expect.element(row).toBeVisible();
+		const rowText = row.element().textContent ?? '';
+		expect(rowText).toContain('Ready for review — see the plan');
+		expect(rowText).not.toMatch(/[*`#[\]]/u);
+
+		// Act
+		await userEvent.click(row);
+
+		// Assert
+		const details = page.getByRole('complementary', { name: 'Details' });
+		await expect
+			.element(details.getByRole('button', { name: 'Nudge staging-v012-lead' }))
+			.toHaveTextContent('Nudge …lead');
+		await expect
+			.element(details.getByRole('button', { name: 'Nudge staging-v012-verifier' }))
+			.toHaveTextContent('Nudge …verifier');
+		await userEvent.click(details.getByRole('button', { name: 'Nudge staging-v012-verifier' }));
+		expect(onNudge).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				sessionId: 'claude-session-verifier',
+				recipientLabel: 'staging-v012-verifier',
+				sourceThreadId: 'thread-staging',
+			}),
+		);
+	});
+
 	it('keeps a mixed-Mac thread for the chosen Mac but shows only that Mac’s agents and Nudges', async () => {
 		// Arrange: one thread seats builder-agent on the studio Mac and deploy-agent on the laptop.
 		const mixedThread: BoardThreadView = {
@@ -311,9 +366,11 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		expect(document.querySelector('[data-seated-agent="actor-builder"]')).not.toBeNull();
 		expect(document.querySelector('[data-seated-agent="actor-deployer"]')).toBeNull();
 		expect(document.querySelector('[aria-label="Nudge deploy-agent"]')).toBeNull();
+		// The inbox post by builder-agent has its own Nudge; the thread's seated agents sit in the
+		// Workbench inspector.
 		await userEvent.click(
 			page
-				.getByRole('list', { name: 'Threads' })
+				.getByRole('complementary', { name: 'Details' })
 				.getByRole('button', { name: 'Nudge builder-agent' }),
 		);
 		expect(onNudge).toHaveBeenCalledExactlyOnceWith(

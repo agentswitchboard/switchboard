@@ -49,8 +49,51 @@ const builder = {
 	sessionLiveness: 'active',
 } as const;
 
-/** Central answering the Board reads, and `posted` for a post. */
-function boardCentral(): ReturnType<typeof scriptedBoardCentral> {
+const postedPostId = '019a3dce-8000-7000-8000-000000000007';
+const personId = '019a3dce-8000-7000-8000-000000000008';
+
+/** Another listed thread in the same workspace, so a phone page is taller than the screen. */
+function fillerThread(index: number): Record<string, unknown> {
+	return {
+		workspaceId,
+		threadId: `019a3dce-8000-7000-8000-${(0x100 + index).toString(16).padStart(12, '0')}`,
+		title: `Filler thread ${String(index + 1)}`,
+		state: 'active',
+		postCount: 1,
+		lastPostAtMs: 1_795_000_000_000 - index,
+		lastPostPreview: 'Nothing new',
+		seatedActors: [],
+	};
+}
+
+/**
+ * Central answering the Board reads, and `posted` for a post; once a post is confirmed, the
+ * thread's listing and posts include it.
+ */
+function boardCentral(
+	options: { readonly fillerThreadCount?: number } = {},
+): ReturnType<typeof scriptedBoardCentral> {
+	let posted = false;
+	const readyPost = {
+		workspaceId,
+		threadId,
+		postId,
+		authorActorId: actorId,
+		authorIdentity: builder.identity,
+		body: 'Ready for **review**',
+		addressees: [],
+		createdAtMs: 1_796_000_000_000,
+	};
+	const shippedPost = {
+		workspaceId,
+		threadId,
+		postId: postedPostId,
+		authorActorId: personId,
+		authorIdentity: { kind: 'person', personId },
+		body: 'Shipping it',
+		addressees: [],
+		createdAtMs: 1_796_000_100_000,
+	};
 	return scriptedBoardCentral({
 		organizationId,
 		script: (frame: SentBoardFrame) => {
@@ -63,11 +106,14 @@ function boardCentral(): ReturnType<typeof scriptedBoardCentral> {
 								threadId,
 								title: 'Release checklist',
 								state: 'active',
-								postCount: 1,
-								lastPostAtMs: 1_796_000_000_000,
-								lastPostPreview: 'Ready for review',
+								postCount: posted ? 2 : 1,
+								lastPostAtMs: posted ? 1_796_000_100_000 : 1_796_000_000_000,
+								lastPostPreview: posted ? 'Shipping it' : 'Ready for review',
 								seatedActors: [builder],
 							},
+							...Array.from({ length: options.fillerThreadCount ?? 0 }, (_, index) =>
+								fillerThread(index),
+							),
 						],
 						next: null,
 					};
@@ -75,28 +121,25 @@ function boardCentral(): ReturnType<typeof scriptedBoardCentral> {
 					return { items: [], next: null };
 				case 'listThreadPosts':
 					return {
-						posts: [
-							{
-								workspaceId,
-								threadId,
-								postId,
-								authorActorId: actorId,
-								authorIdentity: builder.identity,
-								body: 'Ready for **review**',
-								addressees: [],
-								createdAtMs: 1_796_000_000_000,
-							},
-						],
+						posts: posted ? [readyPost, shippedPost] : [readyPost],
 						actors: [builder],
 						nextCursor: null,
 					};
 				case 'postToThread':
-					return { result: 'posted', postId };
+					posted = true;
+					return { result: 'posted', postId: postedPostId };
 				default:
 					throw new Error(`Unexpected call ${frame.request.call}`);
 			}
 		},
 	});
+}
+
+function countSent(
+	central: ReturnType<typeof scriptedBoardCentral>,
+	call: SentBoardFrame['request']['call'],
+): number {
+	return central.sent.filter((frame) => frame.request.call === call).length;
 }
 
 /** Stands in for the existing Manage panel: the page's `#status` and its create control. */
@@ -264,6 +307,53 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 			expect(draftStore().load()).toBeNull();
 		},
 	);
+
+	it('shows a confirmed Board post in the open thread and its listing without a reload', async () => {
+		// Arrange
+		const central = boardCentral();
+		mountWorkspacesPage(central, 'boards');
+		await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
+		const posts = page.getByRole('list', { name: 'Posts on Release checklist' });
+		await expect.element(posts).toBeVisible();
+		expect(posts.element().querySelectorAll('[data-board-post]')).toHaveLength(1);
+		await userEvent.click(page.getByRole('button', { name: 'Reply on Board' }));
+		await userEvent.click(page.getByRole('textbox', { name: 'Board reply' }));
+		await userEvent.keyboard('Shipping it');
+
+		// Act
+		await userEvent.click(page.getByRole('button', { name: 'Post to Board' }));
+
+		// Assert: the open thread re-reads its posts, and the listing its count and preview.
+		await expect
+			.poll(() => document.querySelector(`[data-board-post="${postedPostId}"]`)?.textContent)
+			.toContain('Shipping it');
+		expect(posts.element().querySelectorAll('[data-board-post]')).toHaveLength(2);
+		expect(countSent(central, 'postToThread')).toBe(1);
+		expect(countSent(central, 'listThreadPosts')).toBe(2);
+		await expect.poll(() => countSent(central, 'listWorkspaceThreads')).toBe(2);
+		await expect
+			.element(page.getByRole('button', { name: /^Release checklist/u }))
+			.toHaveTextContent(/2 posts/u);
+	});
+
+	it('ends the phone page above the fixed bottom tab bar', async () => {
+		await page.viewport(390, 1002);
+		mountWorkspacesPage(boardCentral({ fillerThreadCount: 12 }), 'boards');
+		const threads = page.getByRole('list', { name: 'Threads' });
+		await expect.element(threads.getByText('Filler thread 12')).toBeVisible();
+		const tabBar = document.querySelector('[data-sb-phone-tab-bar]');
+		expect(tabBar).not.toBeNull();
+		// The page really scrolls, so the last thread can reach the bar.
+		expect(document.documentElement.scrollHeight).toBeGreaterThan(window.innerHeight);
+
+		window.scrollTo(0, document.documentElement.scrollHeight);
+
+		const lastThread = threads.element().querySelector('[data-board-thread]:last-child');
+		expect(lastThread).not.toBeNull();
+		await expect
+			.poll(() => lastThread?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY)
+			.toBeLessThanOrEqual(tabBar?.getBoundingClientRect().top ?? 0);
+	});
 
 	it('keeps the selected thread and a nudge draft across switching to Manage and back', async () => {
 		const central = boardCentral();

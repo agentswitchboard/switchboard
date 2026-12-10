@@ -108,6 +108,8 @@ function OrganizationAdminShellRoute(props: {
 	const [initialSubTab] = React.useState<WorkspacesSubTab>(() =>
 		readWorkspacesSubTab(typeof window === 'undefined' ? '' : window.location.search),
 	);
+	// Boards & Inbox is a multi-pane Workbench that uses the full width; Manage keeps the column.
+	const [activeSubTab, setActiveSubTab] = React.useState<WorkspacesSubTab>(initialSubTab);
 
 	const handleWorkspacesChanged = React.useCallback(
 		(items: readonly OrganizationWorkspace[]): void => {
@@ -127,6 +129,7 @@ function OrganizationAdminShellRoute(props: {
 	);
 
 	const handleSubTabChange = React.useCallback((tab: WorkspacesSubTab): void => {
+		setActiveSubTab(tab);
 		window.history.replaceState(
 			window.history.state,
 			'',
@@ -173,6 +176,7 @@ function OrganizationAdminShellRoute(props: {
 			personLink={personLinkCallPorts}
 			// WorkspacesPanel owns this page's `#status`; the shell banner takes another ID.
 			statusElementId="shell-status"
+			fullBleed={activeSubTab === 'boards'}
 		>
 			<OrganizationWorkspacesTabs
 				initialTab={initialSubTab}

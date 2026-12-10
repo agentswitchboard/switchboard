@@ -12,6 +12,20 @@ export {
 	type SwitchboardShellOrganization,
 	type SwitchboardShellProps,
 } from './shell/switchboard-shell';
+export {
+	clampWorkbenchPaneSplit,
+	createWorkbenchLayoutStore,
+	defaultWorkbenchPaneSplit,
+	type WorkbenchLayoutStorage,
+	type WorkbenchLayoutStore,
+	type WorkbenchPaneSplit,
+} from './shell/workbench-layout-store';
+export {
+	WorkbenchShell,
+	type WorkbenchDockOverrideMode,
+	type WorkbenchShellProps,
+} from './shell/workbench-shell';
+export type { WorkbenchTier } from './shell/workbench-tier';
 export { Alert, AlertDescription, AlertTitle, type AlertProps } from './ui/alert';
 export {
 	AlertDialog,

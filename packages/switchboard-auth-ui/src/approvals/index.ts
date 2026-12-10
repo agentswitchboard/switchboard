@@ -59,6 +59,7 @@ export {
 } from './approval-schema';
 export {
 	M2ApprovalsInboxView,
+	type ExternalApprovalCardRecord,
 	type M2ApprovalsInboxViewProps,
 	type M2ApprovalsStatusFilter,
 } from './m2-approvals-inbox-view';

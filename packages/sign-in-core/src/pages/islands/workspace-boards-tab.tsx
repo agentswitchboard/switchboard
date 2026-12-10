@@ -9,6 +9,12 @@ import {
 	type BoardsInboxFilter,
 	type BoardThreadView,
 } from '@agent-collaboration/switchboard-auth-ui/boards';
+import {
+	createWorkbenchLayoutStore,
+	defaultWorkbenchPaneSplit,
+	type WorkbenchLayoutStore,
+	type WorkbenchPaneSplit,
+} from '@agent-collaboration/switchboard-ui/shell';
 import * as React from 'react';
 
 import {
@@ -17,7 +23,10 @@ import {
 	loadWorkspaceThreads,
 	type BoardWorkspace,
 } from '#sign-in-core/pages/islands/boards-inbox-calls';
-import { useComposeNudge } from '#sign-in-core/pages/islands/live-compose-nudge';
+import {
+	browserLocalStorage,
+	useComposeNudge,
+} from '#sign-in-core/pages/islands/live-compose-nudge';
 import {
 	createOrganizationAdminLink,
 	type OrganizationAdminLink,
@@ -51,6 +60,14 @@ export function WorkspaceBoardsTab(props: {
 		readonly BoardPostView[]
 	> | null>(null);
 	const compose = useComposeNudge();
+	// The person's Workbench split for this organization; without browser storage it lasts the page.
+	const [layoutStore] = React.useState((): WorkbenchLayoutStore | null => {
+		const storage = browserLocalStorage();
+		return storage === null ? null : createWorkbenchLayoutStore({ storage, organizationId });
+	});
+	const [paneSplit, setPaneSplit] = React.useState<WorkbenchPaneSplit>(
+		() => layoutStore?.load() ?? defaultWorkbenchPaneSplit,
+	);
 
 	React.useEffect(() => (): void => link.close(), [link]);
 
@@ -75,6 +92,36 @@ export function WorkspaceBoardsTab(props: {
 			current = false;
 		};
 	}, [link, workspaces, ports.nextId]);
+
+	// A Board post confirmed from the composer shows at once: the open thread's posts reload in
+	// place (no loading state), and the thread list re-reads its counts and previews behind it.
+	const lastConfirmedBoardPost = compose?.lastConfirmedBoardPost ?? null;
+	const refreshedOperationIdRef = React.useRef<string | null>(
+		lastConfirmedBoardPost?.operationId ?? null,
+	);
+	React.useEffect(() => {
+		if (lastConfirmedBoardPost === null || workspaces === null) return;
+		const { workspaceId, threadId, operationId } = lastConfirmedBoardPost;
+		if (refreshedOperationIdRef.current === operationId) return;
+		refreshedOperationIdRef.current = operationId;
+		// Only the latest confirmation's answers land, and posts only while their thread is open.
+		const isLatestRefresh = (): boolean => refreshedOperationIdRef.current === operationId;
+		if (selectedThreadRef.current === threadId) {
+			void loadThreadPosts({ link, workspaceId, threadId, nextId: ports.nextId }).then(
+				(posts): void => {
+					if (isLatestRefresh() && selectedThreadRef.current === threadId) setThreadPosts(posts);
+				},
+			);
+		}
+		void loadWorkspaceThreads({ link, workspaces, nextId: ports.nextId }).then((listed): void => {
+			if (isLatestRefresh()) setThreads(listed.threads);
+		});
+	}, [lastConfirmedBoardPost, link, workspaces, ports.nextId]);
+
+	function changePaneSplit(next: WorkbenchPaneSplit): void {
+		setPaneSplit(next);
+		layoutStore?.save(next);
+	}
 
 	const loadedThreads = threads.kind === 'loaded' ? threads.value : [];
 
@@ -143,6 +190,8 @@ export function WorkspaceBoardsTab(props: {
 			selectedThreadId={selectedThreadId}
 			onSelectThread={selectThread}
 			threadPosts={threadPosts}
+			paneSplit={paneSplit}
+			onPaneSplitChange={changePaneSplit}
 			{...(compose === null ? {} : { onReplyOnBoard: replyOnBoard, onNudge: nudge })}
 		/>
 	);

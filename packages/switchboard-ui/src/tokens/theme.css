@@ -11,6 +11,8 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
+/* The Workbench pane grid (WorkbenchShell's quantized widths and tiers). */
+@import './workbench.css';
 
 @source "../**/*.ts";
 @source "../**/*.tsx";
@@ -29,6 +31,11 @@
 /* The phone bottom tab bar clears the home indicator on notched phones. */
 @utility phone-tab-bar-safe-area {
 	padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Phone page content ends above the fixed bottom tab bar (and the home indicator under it). */
+@utility phone-main-bottom-clearance {
+	padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
 }
 
 /*
@@ -125,6 +132,15 @@
 	--color-composer-tint: var(--sb-mauve-tint);
 	--color-composer-border: var(--sb-mauve-border);
 
+	--color-wb-backdrop: var(--sb-wb-backdrop);
+	--color-wb-list: var(--sb-wb-list);
+	--color-wb-pane: var(--sb-wb-pane);
+	--color-wb-raised: var(--sb-wb-raised);
+	--color-wb-input: var(--sb-wb-input);
+	--color-wb-border: var(--sb-wb-border);
+	--color-wb-border-selected: var(--sb-wb-border-selected);
+	--color-wb-border-attention: var(--sb-wb-border-attention);
+
 	--color-sidebar: var(--sb-bg-rail);
 	--color-sidebar-foreground: var(--sb-text-secondary);
 	--color-sidebar-border: var(--sb-border-subtle);
@@ -173,13 +189,23 @@
 	--sb-primary-solid: #2563eb;
 	--sb-primary-solid-foreground: #ffffff;
 
-	--sb-positive: #a6e3a1;
-	--sb-positive-tint: rgba(166, 227, 161, 0.12);
-	--sb-positive-border: rgba(166, 227, 161, 0.28);
+	--sb-positive: #34d399;
+	--sb-positive-tint: rgba(52, 211, 153, 0.14);
+	--sb-positive-border: rgba(52, 211, 153, 0.32);
 
-	--sb-warning: #f9e2af;
-	--sb-warning-tint: rgba(249, 226, 175, 0.12);
-	--sb-warning-border: rgba(249, 226, 175, 0.3);
+	--sb-warning: #fbbf24;
+	--sb-warning-tint: rgba(251, 191, 36, 0.14);
+	--sb-warning-border: rgba(251, 191, 36, 0.38);
+
+	/* Workbench "Darker list" ramp: backdrop gap, list pane, reader/inspector panes, raised rows. */
+	--sb-wb-backdrop: #0f1116;
+	--sb-wb-list: #1b1e26;
+	--sb-wb-pane: #1e222b;
+	--sb-wb-raised: #272d38;
+	--sb-wb-input: #14171d;
+	--sb-wb-border: rgba(255, 255, 255, 0.08);
+	--sb-wb-border-selected: rgba(64, 156, 255, 0.55);
+	--sb-wb-border-attention: rgba(251, 191, 36, 0.38);
 
 	--sb-danger: #f38ba8;
 	--sb-danger-solid: #c43856;
