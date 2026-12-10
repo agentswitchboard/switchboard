@@ -49,6 +49,8 @@ export {
 export {
 	applyAgentFill,
 	applyAgentFills,
+	cardStringSchema,
+	countUnicodeCodePoints,
 	createCardDeclarationRegistry,
 	defineCardDeclaration,
 	editDraftFieldByPerson,
@@ -61,6 +63,7 @@ export {
 	type CardDeclaration,
 	type CardDeclarationRegistry,
 	type CardFieldDeclaration,
+	type CardStringSchemaOptions,
 	type DraftFieldFilledBy,
 	type DraftFieldMap,
 	type DraftFieldValue,

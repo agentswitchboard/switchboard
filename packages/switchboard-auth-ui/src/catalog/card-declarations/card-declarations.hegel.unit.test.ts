@@ -1,6 +1,8 @@
 import {
 	applyAgentFill,
 	applyAgentFills,
+	cardStringSchema,
+	countUnicodeCodePoints,
 	defineCardDeclaration,
 	TASK_STREAM_FRAME_TYPES,
 	toToolDescription,
@@ -37,9 +39,19 @@ const testOnlyTicketDeclaration = defineCardDeclaration({
 	title: 'Test ticket',
 	description: 'Files a test-only ticket with a title, a priority and an access token.',
 	fields: [
-		{ fieldId: 'title', label: 'Title', valueSchema: z.string().min(3).max(20), secret: false },
+		{
+			fieldId: 'title',
+			label: 'Title',
+			valueSchema: cardStringSchema({ minLength: 3, maxLength: 20 }),
+			secret: false,
+		},
 		{ fieldId: 'priority', label: 'Priority', valueSchema: z.enum(['low', 'high']), secret: false },
-		{ fieldId: 'apiToken', label: 'Access token', valueSchema: z.string().max(64), secret: true },
+		{
+			fieldId: 'apiToken',
+			label: 'Access token',
+			valueSchema: cardStringSchema({ maxLength: 64 }),
+			secret: true,
+		},
 	],
 	actions: [{ actionId: 'file', label: 'File ticket', effect: 'commit', destructive: false }],
 });
@@ -164,10 +176,23 @@ const edgeValues = [
 	'p'.repeat(257),
 	'd'.repeat(500),
 	'd'.repeat(501),
+	// Astral characters: one code point, two UTF-16 units each.
+	'😀'.repeat(20),
+	'😀'.repeat(21),
+	'😀'.repeat(60),
+	'😀'.repeat(61),
+	'😀'.repeat(120),
+	'😀'.repeat(121),
+	'😀'.repeat(128),
+	'😀'.repeat(129),
+	'😀'.repeat(256),
+	'😀'.repeat(257),
+	'😀'.repeat(500),
+	'😀'.repeat(501),
 ];
 
-/** Basic Multilingual Plane text: JSON Schema and Zod count its length the same way. */
-const bmpTextGenerator = generators.text({ maxSize: 130, maxCodepoint: 0xffff });
+/** Text across all of Unicode, astral characters included. */
+const unicodeTextGenerator = generators.text({ maxSize: 130 });
 
 function fillGenerator(
 	declaration: CardDeclaration,
@@ -198,7 +223,7 @@ describe('V6: agent fills apply only declared, non-secret, valid values (R10)', 
 				),
 			);
 			const fills = tc.draw(
-				generators.arrays(fillGenerator(declaration, bmpTextGenerator), { maxSize: 8 }),
+				generators.arrays(fillGenerator(declaration, unicodeTextGenerator), { maxSize: 8 }),
 			);
 			const before = personFilledDraft(declaration);
 
@@ -284,6 +309,36 @@ describe('V6: agent fills apply only declared, non-secret, valid values (R10)', 
 		expect(atLimit.result).toEqual({ kind: 'applied', fieldIds: ['name'] });
 	});
 
+	it('counts a workspace name in code points in both the tool schema and the fill: 61 emoji fit, 121 do not', () => {
+		// Arrange: 61 emoji are 61 code points but 122 UTF-16 units.
+		const before: DraftFieldMap = { name: { value: 'Research', filledBy: 'agent' } };
+		const draft = { cardKind: 'createWorkspace', fields: before };
+		const { inputSchema } = toToolDescription(createWorkspaceDeclaration);
+		const sixtyOneEmoji = '😀'.repeat(61);
+		const oneHundredTwentyOneEmoji = '😀'.repeat(121);
+
+		// Act
+		const fitting = applyAgentFill(createWorkspaceDeclaration, draft, {
+			fieldId: 'name',
+			value: sixtyOneEmoji,
+		});
+		const overLimit = applyAgentFill(createWorkspaceDeclaration, draft, {
+			fieldId: 'name',
+			value: oneHundredTwentyOneEmoji,
+		});
+
+		// Assert
+		expect(jsonSchemaAccepts(inputSchema, { name: sixtyOneEmoji })).toBe(true);
+		expect(fitting.result).toEqual({ kind: 'applied', fieldIds: ['name'] });
+		expect(jsonSchemaAccepts(inputSchema, { name: oneHundredTwentyOneEmoji })).toBe(false);
+		expect(overLimit.result).toEqual({
+			kind: 'rejected',
+			fieldId: 'name',
+			reason: 'invalid-value',
+		});
+		expect(overLimit.nextFields).toBe(before);
+	});
+
 	it('fills a test-only card kind through the same registry and functions, refusing its secret field', () => {
 		// Arrange
 		const draft = { cardKind: 'testOnlyTicket', fields: {} };
@@ -332,14 +387,20 @@ describe('V6: toToolDescription keeps every field and limit (R10, D13)', () => {
 		);
 	});
 
-	it('emits a JSON Schema that accepts exactly the fills the declaration applies, on the same generated fills', () => {
+	it('emits a JSON Schema that accepts exactly the fills the declaration applies, on the same generated fills across all of Unicode', () => {
 		let schemaAccepted = 0;
 		let schemaRejected = 0;
+		// Values whose UTF-16 length differs from their code-point count (astral characters).
+		let nonBmpAccepted = 0;
+		let nonBmpRejected = 0;
 		hegel.test((tc) => {
 			// Arrange
 			const declaration = tc.draw(generators.sampledFrom(everyDeclaration));
 			const fills = tc.draw(
-				generators.arrays(fillGenerator(declaration, bmpTextGenerator), { minSize: 1, maxSize: 6 }),
+				generators.arrays(fillGenerator(declaration, unicodeTextGenerator), {
+					minSize: 1,
+					maxSize: 6,
+				}),
 			);
 			const { inputSchema } = toToolDescription(declaration);
 			const draft = { cardKind: declaration.cardKind, fields: personFilledDraft(declaration) };
@@ -351,8 +412,14 @@ describe('V6: toToolDescription keeps every field and limit (R10, D13)', () => {
 				expect(jsonSchemaAccepts(inputSchema, { [fill.fieldId]: fill.value }), fill.fieldId).toBe(
 					appliedByDeclaration,
 				);
-				if (appliedByDeclaration) schemaAccepted += 1;
-				else schemaRejected += 1;
+				const nonBmp = fill.value.length !== countUnicodeCodePoints(fill.value);
+				if (appliedByDeclaration) {
+					schemaAccepted += 1;
+					if (nonBmp) nonBmpAccepted += 1;
+				} else {
+					schemaRejected += 1;
+					if (nonBmp) nonBmpRejected += 1;
+				}
 			}
 			// And the whole input object (a later fill of a field replaces an earlier one).
 			const input = Object.fromEntries(fills.map((fill) => [fill.fieldId, fill.value]));
@@ -365,32 +432,8 @@ describe('V6: toToolDescription keeps every field and limit (R10, D13)', () => {
 
 		expect(schemaAccepted).toBeGreaterThan(0);
 		expect(schemaRejected).toBeGreaterThan(0);
-	});
-
-	it('never lets the declaration apply a value its JSON Schema refuses, across all of Unicode', () => {
-		// Beyond the BMP, JSON Schema counts a code point where Zod counts two UTF-16 units, so the
-		// schema can only be looser than the declaration: the model may send a value that is then
-		// refused, never the reverse.
-		let appliedCount = 0;
-		let rejectedCount = 0;
-		hegel.test((tc) => {
-			const declaration = tc.draw(generators.sampledFrom(everyDeclaration));
-			const fill = tc.draw(fillGenerator(declaration, generators.text({ maxSize: 130 })));
-			const { inputSchema } = toToolDescription(declaration);
-			const draft = { cardKind: declaration.cardKind, fields: {} };
-
-			const applied = applyAgentFill(declaration, draft, fill).result.kind === 'applied';
-
-			if (applied) {
-				expect(jsonSchemaAccepts(inputSchema, { [fill.fieldId]: fill.value })).toBe(true);
-				appliedCount += 1;
-			} else {
-				rejectedCount += 1;
-			}
-		}, hegelSettings);
-
-		expect(appliedCount).toBeGreaterThan(0);
-		expect(rejectedCount).toBeGreaterThan(0);
+		expect(nonBmpAccepted).toBeGreaterThan(0);
+		expect(nonBmpRejected).toBeGreaterThan(0);
 	});
 });
 

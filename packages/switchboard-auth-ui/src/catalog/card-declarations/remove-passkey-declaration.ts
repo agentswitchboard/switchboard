@@ -1,7 +1,7 @@
-import { defineCardDeclaration } from '@agent-collaboration/switchboard-genui/card-declarations';
-import { z } from 'zod';
-
-z.config({ jitless: true });
+import {
+	cardStringSchema,
+	defineCardDeclaration,
+} from '@agent-collaboration/switchboard-genui/card-declarations';
 
 /** Removes one of the person's own passkeys; it runs only on Security, after the trusted dialog. */
 export const removePasskeyDeclaration = defineCardDeclaration({
@@ -12,7 +12,7 @@ export const removePasskeyDeclaration = defineCardDeclaration({
 		{
 			fieldId: 'passkeyId',
 			label: 'Passkey',
-			valueSchema: z.string().min(1).max(256),
+			valueSchema: cardStringSchema({ minLength: 1, maxLength: 256 }),
 			secret: false,
 		},
 	],

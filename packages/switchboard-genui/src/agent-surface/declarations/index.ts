@@ -14,9 +14,12 @@ export {
 	type FillResult,
 } from './apply-agent-fills';
 export {
+	cardStringSchema,
+	countUnicodeCodePoints,
 	defineCardDeclaration,
 	toToolDescription,
 	type CardActionDeclaration,
+	type CardStringSchemaOptions,
 	type CardDeclaration,
 	type CardFieldDeclaration,
 	type JsonSchemaObject,

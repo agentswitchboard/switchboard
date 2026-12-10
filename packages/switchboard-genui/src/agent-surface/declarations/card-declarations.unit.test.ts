@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import {
+	cardStringSchema,
+	countUnicodeCodePoints,
 	createCardDeclarationRegistry,
 	defineCardDeclaration,
 	toToolDescription,
@@ -15,8 +17,18 @@ const ticketDeclaration = defineCardDeclaration({
 	title: 'Test ticket',
 	description: 'Files a test-only ticket with a title and an access token.',
 	fields: [
-		{ fieldId: 'title', label: 'Title', valueSchema: z.string().min(3).max(20), secret: false },
-		{ fieldId: 'apiToken', label: 'Access token', valueSchema: z.string().max(64), secret: true },
+		{
+			fieldId: 'title',
+			label: 'Title',
+			valueSchema: cardStringSchema({ minLength: 3, maxLength: 20 }),
+			secret: false,
+		},
+		{
+			fieldId: 'apiToken',
+			label: 'Access token',
+			valueSchema: cardStringSchema({ maxLength: 64 }),
+			secret: true,
+		},
 	],
 	actions: [{ actionId: 'file', label: 'File ticket', effect: 'commit', destructive: false }],
 });
@@ -67,6 +79,34 @@ describe('createCardDeclarationRegistry refuses ambiguous declarations (M7)', ()
 			'Duplicate card kind "testOnlyTicket"',
 		);
 		expect(registry.list()).toEqual([ticketDeclaration]);
+	});
+});
+
+describe('cardStringSchema counts code points, as JSON Schema does (R10, V6)', () => {
+	it('accepts 61 emoji (61 code points, 122 UTF-16 units) under a 120 limit and refuses 121 emoji', () => {
+		// Arrange
+		const workspaceName = cardStringSchema({ minLength: 1, maxLength: 120, pattern: /\S/u });
+		const sixtyOneEmoji = '😀'.repeat(61);
+		const oneHundredTwentyOneEmoji = '😀'.repeat(121);
+
+		// Act + Assert
+		expect(sixtyOneEmoji.length).toBe(122);
+		expect(countUnicodeCodePoints(sixtyOneEmoji)).toBe(61);
+		expect(workspaceName.safeParse(sixtyOneEmoji).success).toBe(true);
+		expect(workspaceName.safeParse('😀'.repeat(120)).success).toBe(true);
+		expect(workspaceName.safeParse(oneHundredTwentyOneEmoji).success).toBe(false);
+		expect(workspaceName.safeParse('n'.repeat(121)).success).toBe(false);
+		expect(workspaceName.safeParse('').success).toBe(false);
+		expect(workspaceName.safeParse('   ').success).toBe(false);
+	});
+
+	it.each([
+		{ label: 'a negative minLength', options: { minLength: -1 } },
+		{ label: 'a fractional maxLength', options: { maxLength: 2.5 } },
+		{ label: 'minLength above maxLength', options: { minLength: 10, maxLength: 5 } },
+	])('throws on $label', ({ options }) => {
+		// Act + Assert
+		expect(() => cardStringSchema(options)).toThrow(/cardStringSchema/u);
 	});
 });
 

@@ -1,7 +1,7 @@
-import { defineCardDeclaration } from '@agent-collaboration/switchboard-genui/card-declarations';
-import { z } from 'zod';
-
-z.config({ jitless: true });
+import {
+	cardStringSchema,
+	defineCardDeclaration,
+} from '@agent-collaboration/switchboard-genui/card-declarations';
 
 /**
  * The person's answer to one pending approval request. The agent may prepare Approve or Decline
@@ -15,13 +15,13 @@ export const approvalDecisionDeclaration = defineCardDeclaration({
 		{
 			fieldId: 'requestId',
 			label: 'Request',
-			valueSchema: z.string().min(1).max(128),
+			valueSchema: cardStringSchema({ minLength: 1, maxLength: 128 }),
 			secret: false,
 		},
 		{
 			fieldId: 'note',
 			label: 'Note',
-			valueSchema: z.string().max(500),
+			valueSchema: cardStringSchema({ maxLength: 500 }),
 			secret: false,
 		},
 	],

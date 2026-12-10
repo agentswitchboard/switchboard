@@ -10,7 +10,12 @@ z.config({ jitless: true });
 export interface CardFieldDeclaration {
 	readonly fieldId: string;
 	readonly label: string;
-	/** Must be expressible in JSON Schema (no transforms, no refinements): see `toToolDescription`. */
+	/**
+	 * Must be expressible in JSON Schema (no transforms, no custom checks): see `toToolDescription`.
+	 * A string with a length limit must be built with `cardStringSchema`, so the field and the
+	 * emitted JSON Schema both count Unicode code points (R10, V6); `z.string().max()` counts UTF-16
+	 * units and would let the schema accept values the field refuses.
+	 */
 	readonly valueSchema: z.ZodType<string>;
 	/** Never sent to the agent and never fillable by it (R17). */
 	readonly secret: boolean;
@@ -39,6 +44,62 @@ export interface CardDeclaration<Kind extends string = string> {
 	readonly description: string;
 	readonly fields: readonly CardFieldDeclaration[];
 	readonly actions: readonly CardActionDeclaration[];
+}
+
+/** The number of Unicode code points in a string, as JSON Schema counts a string's length. */
+export function countUnicodeCodePoints(value: string): number {
+	let count = 0;
+	for (const _codePoint of value) count += 1;
+	return count;
+}
+
+export interface CardStringSchemaOptions {
+	/** In Unicode code points. */
+	readonly minLength?: number;
+	/** In Unicode code points. */
+	readonly maxLength?: number;
+	readonly pattern?: RegExp;
+}
+
+function requireLengthBound(name: string, bound: number | undefined): void {
+	if (bound !== undefined && (!Number.isInteger(bound) || bound < 0)) {
+		throw new Error(
+			`cardStringSchema ${name} must be a non-negative integer, got ${String(bound)}.`,
+		);
+	}
+}
+
+/**
+ * A card field's string schema whose length limits count Unicode code points, exactly as JSON
+ * Schema's `minLength` and `maxLength` do. The limits are checked by code-point refinements and
+ * carried to `z.toJSONSchema` as metadata, so the field and the tool schema accept the same
+ * values across all of Unicode (R10, V6). Throws on a negative, fractional or inverted bound.
+ */
+export function cardStringSchema(options: CardStringSchemaOptions = {}): z.ZodType<string> {
+	const { minLength, maxLength, pattern } = options;
+	requireLengthBound('minLength', minLength);
+	requireLengthBound('maxLength', maxLength);
+	if (minLength !== undefined && maxLength !== undefined && minLength > maxLength) {
+		throw new Error(
+			`cardStringSchema minLength ${String(minLength)} is greater than maxLength ${String(maxLength)}.`,
+		);
+	}
+	let schema = z.string();
+	if (pattern !== undefined) schema = schema.regex(pattern);
+	const lengthLimits: Record<string, number> = {};
+	if (minLength !== undefined) {
+		schema = schema.refine((value) => countUnicodeCodePoints(value) >= minLength, {
+			message: `Must be at least ${String(minLength)} characters.`,
+		});
+		lengthLimits['minLength'] = minLength;
+	}
+	if (maxLength !== undefined) {
+		schema = schema.refine((value) => countUnicodeCodePoints(value) <= maxLength, {
+			message: `Must be at most ${String(maxLength)} characters.`,
+		});
+		lengthLimits['maxLength'] = maxLength;
+	}
+	return Object.keys(lengthLimits).length > 0 ? schema.meta(lengthLimits) : schema;
 }
 
 /** Keeps a declaration's literal card kind, field ids and action ids in its type. */
