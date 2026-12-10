@@ -2,6 +2,7 @@ import {
 	createComposeDraftStore,
 	type ComposeDraftStore,
 } from '@agent-collaboration/switchboard-ui/compose-draft';
+import { workbenchLayoutStorageKey } from '@agent-collaboration/switchboard-ui/shell';
 import { createElement, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
@@ -18,6 +19,7 @@ import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboa
 import {
 	OrganizationWorkspacesTabs,
 	readWorkspacesSubTab,
+	type WorkspacesExtraTab,
 	type WorkspacesSubTab,
 } from '#sign-in-core/pages/islands/organization-workspaces-tabs';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
@@ -154,10 +156,12 @@ function ManageStandIn(): ReactElement {
 
 const mountedRoots: Root[] = [];
 
+/** Mounts the Workspaces page in the shell; the returned function unmounts it (as a reload would). */
 function mountWorkspacesPage(
 	central: ReturnType<typeof scriptedBoardCentral>,
-	initialTab: WorkspacesSubTab,
-): void {
+	initialTab: WorkspacesSubTab | 'portal',
+	options: { readonly extraTabs?: readonly WorkspacesExtraTab<'portal'>[] } = {},
+): () => void {
 	const container = document.createElement('div');
 	document.body.append(container);
 	const root = createRoot(container);
@@ -172,30 +176,42 @@ function mountWorkspacesPage(
 					composeDraftStorage: window.localStorage,
 					statusElementId: 'shell-status',
 				},
-				createElement(OrganizationWorkspacesTabs, {
+				createElement(OrganizationWorkspacesTabs<'portal'>, {
 					initialTab,
 					manage: createElement(ManageStandIn),
 					organizationId,
 					workspaces: [{ workspaceId, name: 'staging' }],
 					ports: central.ports,
+					...(options.extraTabs === undefined ? {} : { extraTabs: options.extraTabs }),
 				}),
 			),
 		);
 	});
+	return (): void => {
+		mountedRoots.splice(mountedRoots.indexOf(root), 1);
+		root.unmount();
+		container.remove();
+	};
 }
 
 function draftStore(): ComposeDraftStore {
 	return createComposeDraftStore({ storage: window.localStorage, organizationId });
 }
 
+function clearStoredWorkbenchLayout(): void {
+	window.localStorage.removeItem(workbenchLayoutStorageKey(organizationId));
+}
+
 beforeEach(() => {
 	draftStore().clear();
+	clearStoredWorkbenchLayout();
 });
 
 afterEach(async () => {
 	for (const root of mountedRoots.splice(0)) root.unmount();
 	document.body.replaceChildren();
 	draftStore().clear();
+	clearStoredWorkbenchLayout();
 	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
 });
 
@@ -379,5 +395,84 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		expect(central.sent.some((frame) => frame.request.call === 'sendPersonDirectNudge')).toBe(
 			false,
 		);
+	});
+
+	it('adds a host tab after Boards & Inbox and Manage in one inline row and switches to it and back', async () => {
+		// Arrange
+		mountWorkspacesPage(boardCentral(), 'boards', {
+			extraTabs: [
+				{
+					id: 'portal',
+					label: 'Portal',
+					content: createElement('p', null, 'Portal stand-in content'),
+				},
+			],
+		});
+		await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
+		const tabList = page.getByRole('tablist', { name: 'Workspaces view' }).element();
+		expect(tabList.classList.contains('grid-flow-col')).toBe(true);
+		expect(tabList.classList.contains('w-fit')).toBe(false);
+		const tabTops = ['Boards & Inbox', 'Manage', 'Portal'].map((name) =>
+			Math.round(page.getByRole('tab', { name }).element().getBoundingClientRect().top),
+		);
+		expect(new Set(tabTops).size).toBe(1);
+
+		// Act
+		await userEvent.click(page.getByRole('tab', { name: 'Portal' }));
+
+		// Assert
+		await expect.element(page.getByText('Portal stand-in content')).toBeVisible();
+		await expect
+			.element(page.getByRole('tab', { name: 'Portal' }))
+			.toHaveAttribute('aria-selected', 'true');
+		expect(document.querySelector('[data-sb-view="boards-inbox"]')?.checkVisibility()).toBe(false);
+
+		await userEvent.click(page.getByRole('tab', { name: 'Boards & Inbox' }));
+
+		await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
+		await expect
+			.element(page.getByRole('tab', { name: 'Boards & Inbox' }))
+			.toHaveAttribute('aria-selected', 'true');
+		expect(document.querySelector('[data-sb-view="boards-inbox"]')?.checkVisibility()).toBe(true);
+	});
+
+	it('keeps the two built-in tabs in their fitted layout when the host adds none', async () => {
+		mountWorkspacesPage(boardCentral(), 'boards');
+
+		await expect.element(page.getByRole('tab', { name: 'Manage' })).toBeVisible();
+		const tabList = page.getByRole('tablist', { name: 'Workspaces view' });
+		expect(tabList.element().classList.contains('w-fit')).toBe(true);
+		expect(tabList.getByRole('tab').elements()).toHaveLength(2);
+	});
+
+	it('restores the person’s resized Workbench split for the organization after a remount', async () => {
+		// Arrange
+		const unmount = mountWorkspacesPage(boardCentral(), 'boards');
+		const listHandle = page.getByRole('separator', { name: 'Resize Threads pane' });
+		await expect.element(listHandle).toHaveAttribute('aria-valuenow', '26');
+		const handleElement = listHandle.element();
+		if (!(handleElement instanceof HTMLElement))
+			throw new Error('The list handle is not an element');
+		handleElement.focus();
+
+		// Act
+		await userEvent.keyboard('{ArrowRight}');
+
+		// Assert: saved under the organization's key, then read back by a fresh mount.
+		await expect.element(listHandle).toHaveAttribute('aria-valuenow', '28');
+		const stored: unknown = JSON.parse(
+			window.localStorage.getItem(workbenchLayoutStorageKey(organizationId)) ?? 'null',
+		);
+		expect(stored).toEqual({ listPct: 28, inspectorPct: 26 });
+
+		unmount();
+		mountWorkspacesPage(boardCentral(), 'boards');
+
+		await expect
+			.element(page.getByRole('separator', { name: 'Resize Threads pane' }))
+			.toHaveAttribute('aria-valuenow', '28');
+		expect(
+			document.querySelector('[data-sb-workbench-grid]')?.getAttribute('data-wb-list-pct'),
+		).toBe('28');
 	});
 });

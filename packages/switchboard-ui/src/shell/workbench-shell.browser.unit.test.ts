@@ -142,6 +142,46 @@ describe('WorkbenchShell in real Chromium', () => {
 		expect(listHandle.element().getAttribute('aria-valuenow')).toBe(String(draggedPct));
 	});
 
+	it('resizes the inspector by dragging its gap, measured from the right edge', async () => {
+		mountInBrowser(shell());
+		const inspectorHandle = page.getByRole('separator', { name: 'Resize Inspector pane' });
+
+		// Dropped mid-reader (about 50% from the right): the inspector widens to its 34% maximum and
+		// the list (26%) still fits beside it, so the reader keeps 40%.
+		await userEvent.dragAndDrop(inspectorHandle, page.getByText('Reader content'));
+
+		expect(grid().dataset['wbInspectorPct']).toBe('34');
+		expect(grid().dataset['wbListPct']).toBe('26');
+		expect(paneWidth('reader')).toBeGreaterThanOrEqual(trackWidth(2) * 0.4 - 1);
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+
+		// Dropped mid-inspector (half of 34% from the right): the inspector narrows to its 20% minimum.
+		await userEvent.dragAndDrop(inspectorHandle, page.getByText('Inspector content'));
+
+		expect(grid().dataset['wbInspectorPct']).toBe('20');
+		expect(grid().dataset['wbListPct']).toBe('26');
+		expect(inspectorHandle.element().getAttribute('aria-valuenow')).toBe('20');
+	});
+
+	it('docks only list and reader at full width when there is no inspector or docked override', async () => {
+		mountInBrowser(shell({ inspector: undefined }));
+
+		await expect.element(page.getByText('Reader content')).toBeVisible();
+		expect(grid().dataset['sbWorkbenchTier']).toBe('full');
+		expect(grid().dataset['wbInspectorColumn']).toBe('hidden');
+		expect(document.querySelector('[data-wb-pane="inspector"]')).toBeNull();
+		expect(document.querySelector('[data-wb-resize-handle="inspector"]')).toBeNull();
+		expect(document.querySelectorAll('[role="separator"]')).toHaveLength(1);
+		expect(document.querySelector('[data-wb-reader-toolbar]')).toBeNull();
+		// The reader takes everything beside the list and its one gap.
+		const gridContentWidth = grid().clientWidth;
+		expect(
+			Math.abs(paneWidth('list') + GAP_PX + paneWidth('reader') - gridContentWidth),
+		).toBeLessThanOrEqual(1);
+		expect(paneWidth('reader')).toBeGreaterThan(paneWidth('list'));
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+	});
+
 	it('docks list and reader at medium width and opens the inspector as a right drawer', async () => {
 		await page.viewport(MEDIUM_VIEWPORT.width, MEDIUM_VIEWPORT.height);
 		mountInBrowser(shell());

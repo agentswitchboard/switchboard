@@ -352,19 +352,6 @@
 	}
 }
 
-/* Request Bar in-bar Cancel pill shown while a view streams (composer mauve). */
-.sb-bar-cancel {
-	border-color: var(--sb-mauve-border);
-	background-color: var(--sb-mauve-tint);
-	color: var(--sb-mauve);
-}
-
-.sb-bar-cancel:hover {
-	border-color: var(--sb-mauve);
-	background-color: var(--sb-mauve-tint);
-	color: var(--sb-text-primary);
-}
-
 /* Request Bar status shelf: slides open inside the bar card while a view streams. */
 .sb-bar-shelf {
 	display: grid;
