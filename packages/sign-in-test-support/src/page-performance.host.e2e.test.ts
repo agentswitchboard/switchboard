@@ -40,8 +40,13 @@ const routeReadiness = {
 		page.locator('[data-sign-in-island-mounted] [data-sb-view="sign-in-card"]').waitFor(),
 	'/me': (page: Page): Promise<void> =>
 		page.getByText('No passkeys yet.', { exact: true }).waitFor(),
-	'/organization-admin': (page: Page): Promise<void> =>
-		page.locator('#status').getByText('Central refused: unknownCall', { exact: true }).waitFor(),
+	'/organization-admin': async (page: Page): Promise<void> => {
+		await page.locator('[data-sb-view="boards-inbox"]').waitFor();
+		await page
+			.locator('#status')
+			.getByText('Central refused: unknownCall', { exact: true })
+			.waitFor({ state: 'attached' });
+	},
 	'/people': (page: Page): Promise<void> =>
 		page
 			.getByRole('table', { name: 'Members' })

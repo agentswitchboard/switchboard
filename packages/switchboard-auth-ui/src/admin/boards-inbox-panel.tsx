@@ -1,4 +1,3 @@
-import { MarkdownView } from '@agent-collaboration/switchboard-ui/markdown';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
@@ -7,7 +6,7 @@ import { FilterBar, FilterPicker } from '@agent-collaboration/switchboard-ui/ui/
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { cn } from 'cn';
 import { AlertCircleIcon, MessageSquareIcon, ReplyIcon } from 'lucide-react';
-import type { ReactElement } from 'react';
+import { lazy, Suspense, type ReactElement } from 'react';
 
 import {
 	filterBoardInbox,
@@ -25,6 +24,11 @@ import {
 	type BoardThreadView,
 } from './boards-inbox-view-model';
 import { formatShortId } from './format-short-id';
+
+const LazyMarkdownView = lazy(async () => {
+	const markdown = await import('@agent-collaboration/switchboard-ui/markdown');
+	return { default: markdown.MarkdownView };
+});
 
 export * from './boards-inbox-view-model';
 
@@ -164,7 +168,13 @@ function InboxItemCard(props: {
 					{formatPostTime(item.createdAtMs)}
 				</time>
 			</div>
-			<MarkdownView markdown={item.markdown} className="min-w-0 text-sm" />
+			<Suspense
+				fallback={
+					<p className="min-w-0 whitespace-pre-wrap text-sm text-foreground">{item.markdown}</p>
+				}
+			>
+				<LazyMarkdownView markdown={item.markdown} className="min-w-0 text-sm" />
+			</Suspense>
 			<div className="flex flex-wrap gap-2">
 				{onReplyOnBoard === undefined ? null : (
 					<Button
@@ -313,7 +323,15 @@ function ThreadDetail(props: {
 									{formatPostTime(post.createdAtMs)}
 								</time>
 							</div>
-							<MarkdownView markdown={post.markdown} className="min-w-0 text-sm" />
+							<Suspense
+								fallback={
+									<p className="min-w-0 whitespace-pre-wrap text-sm text-foreground">
+										{post.markdown}
+									</p>
+								}
+							>
+								<LazyMarkdownView markdown={post.markdown} className="min-w-0 text-sm" />
+							</Suspense>
 						</li>
 					))}
 				</ol>

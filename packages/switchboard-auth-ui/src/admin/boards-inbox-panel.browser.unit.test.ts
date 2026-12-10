@@ -165,7 +165,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			const unread = page.getByRole('list', { name: 'My Inbox' }).getByRole('listitem').first();
 			await expect.element(unread.getByText('Unread')).toBeVisible();
 			await expect.element(unread.getByText('builder-agent')).toBeVisible();
-			expect(unread.element().querySelector('strong')?.textContent).toBe('review');
+			await expect.poll(() => unread.element().querySelector('strong')?.textContent).toBe('review');
 			expect(unread.element().querySelector('img')).toBeNull();
 			expect(window.boardsMarkdownScriptRan).toBeUndefined();
 			expect(document.querySelectorAll('[data-unread]')).toHaveLength(1);
@@ -219,7 +219,9 @@ describe('BoardsInboxPanel in real Chromium', () => {
 
 		const detail = page.getByRole('list', { name: 'Posts on Deploy notes' });
 		await expect.element(detail).toBeVisible();
-		expect(detail.element().querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
+		await expect
+			.poll(() => detail.element().querySelectorAll('input[type="checkbox"]').length)
+			.toBe(2);
 		await userEvent.click(page.getByRole('button', { name: 'Nudge deploy-agent' }));
 		expect(onNudge.mock.calls[0]?.[0]).toMatchObject({
 			machineId: laptopMac,
