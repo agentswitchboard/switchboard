@@ -21,6 +21,17 @@ import {
 z.config({ jitless: true });
 
 export {
+	approvalDecisionDeclaration,
+	createWorkspaceDeclaration,
+	removePasskeyDeclaration,
+	SWITCHBOARD_CARD_DECLARATIONS,
+	SwitchboardCardKindIdSchema,
+	switchboardCardDeclarationRegistry,
+	SwitchboardTaskStreamFrameSchema,
+	type SwitchboardCardKindId,
+	type SwitchboardTaskStreamFrame,
+} from './card-declarations/index';
+export {
 	ALLOWED_PROVIDER_ENVELOPE_KEYS,
 	composeViewToProviderEnvelope,
 	normalizeProviderEnvelopeToComposedView,

@@ -127,6 +127,40 @@ export {
 } from './approvals/index';
 export { buildTotpQrDataUri } from './auth/totp-qr';
 export {
+	approvalDecisionDeclaration,
+	createWorkspaceDeclaration,
+	removePasskeyDeclaration,
+	SWITCHBOARD_CARD_DECLARATIONS,
+	SwitchboardCardKindIdSchema,
+	switchboardCardDeclarationRegistry,
+	SwitchboardTaskStreamFrameSchema,
+	type SwitchboardCardKindId,
+	type SwitchboardTaskStreamFrame,
+} from './catalog/card-declarations/index';
+// The generic card contract from switchboard-genui, for hosts that depend on this package only.
+export {
+	applyAgentFill,
+	applyAgentFills,
+	editDraftFieldByPerson,
+	toToolDescription,
+	type AgentFieldFill,
+	type CardActionDeclaration,
+	type CardDeclaration,
+	type CardDeclarationRegistry,
+	type CardFieldDeclaration,
+	type DraftFieldMap,
+	type DraftFieldValue,
+	type FillRejection,
+	type FillResult,
+	type ToolDescription,
+} from '@agent-collaboration/switchboard-genui/card-declarations';
+export {
+	AgentCardDraftView,
+	type AgentCardDraftPhase,
+	type AgentCardDraftViewProps,
+} from './registry/agent-card-draft-view';
+export { FilledByAgentIcon } from './registry/filled-by-agent-icon';
+export {
 	ALLOWED_PROVIDER_ENVELOPE_KEYS,
 	ApprovalSummaryListSectionSchema,
 	ClarifyChoiceSchema,
