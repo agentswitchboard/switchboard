@@ -20,7 +20,10 @@ function recoveryCodesPage(codes: readonly string[]): string {
 	return `<!doctype html><html><head></head><body><main><div ${signInIslandAttribute}="" data-island-state='${state}'></div></main></body></html>`;
 }
 
-/** A served Zero-SSR confirm-step page: one owner-ready island in confirm factorPage state. */
+/**
+ * A served Zero-SSR confirm-step page: one owner-ready island in confirm factorPage state, for a
+ * person with a passkey enrolled.
+ */
 function confirmStepPage(): string {
 	const state = JSON.stringify({
 		kind: 'owner-ready',
@@ -29,6 +32,7 @@ function confirmStepPage(): string {
 		resume: null,
 		resumeProfile: 'management',
 		factorPage: 'confirm',
+		hasEnrolledPasskey: true,
 		createOrganization: false,
 		memberships: [],
 		activeOrganizationId: null,
@@ -107,22 +111,28 @@ it('mounts the islands of a page a factor form writes into the same window, once
 });
 
 it('offers exactly one passkey confirmation on the confirm page after the Zero-SSR island mounts', async () => {
-	// Arrange: the served Zero-SSR confirm shell.
-	document.open();
-	document.write(confirmStepPage());
-	document.close();
+	// Arrange: the served Zero-SSR confirm shell, in a browser with WebAuthn (jsdom has none).
+	vi.stubGlobal('PublicKeyCredential', vi.fn());
+	Object.defineProperty(navigator, 'credentials', { value: {}, configurable: true });
+	try {
+		document.open();
+		document.write(confirmStepPage());
+		document.close();
 
-	// Act
-	mountSignInIslands(document);
-	await vi.waitFor(() =>
-		expect(document.querySelector('[data-sign-in-island-mounted]')).not.toBeNull(),
-	);
-	await vi.waitFor(() => expect(confirmWithPasskeyButtons()).toHaveLength(1));
+		// Act
+		mountSignInIslands(document);
+		await vi.waitFor(() =>
+			expect(document.querySelector('[data-sign-in-island-mounted]')).not.toBeNull(),
+		);
+		await vi.waitFor(() => expect(confirmWithPasskeyButtons()).toHaveLength(1));
 
-	// Assert
-	expect(document.querySelector('[data-sb-frame="ceremony-frame"]')).not.toBeNull();
-	expect(document.querySelector('[data-sb-view="step-up-confirmation"]')).not.toBeNull();
-	expect(confirmWithPasskeyButtons()).toHaveLength(1);
+		// Assert
+		expect(document.querySelector('[data-sb-frame="ceremony-frame"]')).not.toBeNull();
+		expect(document.querySelector('[data-sb-view="step-up-confirmation"]')).not.toBeNull();
+		expect(confirmWithPasskeyButtons()).toHaveLength(1);
+	} finally {
+		Reflect.deleteProperty(navigator, 'credentials');
+	}
 });
 
 it.each(['sign-in-pages-island', ...signInRouteBundleKeys.map((key) => `${key}-island`)])(
