@@ -19,6 +19,10 @@
 			"types": "./dist/ceremony.d.ts",
 			"import": "./dist/ceremony.js"
 		},
+		"./compose-draft": {
+			"types": "./dist/compose-draft.d.ts",
+			"import": "./dist/compose-draft.js"
+		},
 		"./markdown": {
 			"types": "./dist/markdown.d.ts",
 			"import": "./dist/markdown.js"

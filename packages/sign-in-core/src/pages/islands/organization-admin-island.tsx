@@ -9,6 +9,7 @@ import * as React from 'react';
 import type { ReactElement } from 'react';
 import { z } from 'zod';
 
+import type { BoardWorkspace } from '#sign-in-core/pages/islands/boards-inbox-calls';
 import { personLinkCallPorts } from '#sign-in-core/pages/islands/browser-person-link-ports';
 import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
 import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
@@ -21,6 +22,12 @@ import {
 } from '#sign-in-core/pages/islands/organization-admin';
 import type { OrganizationAdminPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 import { canJoinWorkspacesAsOwnerForState } from '#sign-in-core/pages/islands/organization-admin-shell-capabilities';
+import {
+	OrganizationWorkspacesTabs,
+	readWorkspacesSubTab,
+	urlWithWorkspacesSubTab,
+	type WorkspacesSubTab,
+} from '#sign-in-core/pages/islands/organization-workspaces-tabs';
 import { confirmBrowserPasskey } from '#sign-in-core/pages/islands/passkey-step-up';
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { lookupWorkspaceMemberCandidate } from '#sign-in-core/pages/islands/workspace-member-candidate-lookup';
@@ -95,6 +102,13 @@ function OrganizationAdminShellRoute(props: {
 		[],
 	);
 
+	const [boardWorkspaces, setBoardWorkspaces] = React.useState<readonly BoardWorkspace[] | null>(
+		null,
+	);
+	const [initialSubTab] = React.useState<WorkspacesSubTab>(() =>
+		readWorkspacesSubTab(typeof window === 'undefined' ? '' : window.location.search),
+	);
+
 	const handleWorkspacesChanged = React.useCallback(
 		(items: readonly OrganizationWorkspace[]): void => {
 			setKnownWorkspaces(
@@ -103,9 +117,22 @@ function OrganizationAdminShellRoute(props: {
 					name: item.name,
 				})),
 			);
+			setBoardWorkspaces(
+				items
+					.filter((item) => item.state === 'active')
+					.map((item) => ({ workspaceId: item.workspaceId, name: item.name })),
+			);
 		},
 		[],
 	);
+
+	const handleSubTabChange = React.useCallback((tab: WorkspacesSubTab): void => {
+		window.history.replaceState(
+			window.history.state,
+			'',
+			urlWithWorkspacesSubTab(window.location, tab),
+		);
+	}, []);
 
 	const lookupAddMemberCandidate = React.useCallback(
 		(email: string): Promise<WorkspaceMemberCandidateLookup> =>
@@ -120,6 +147,8 @@ function OrganizationAdminShellRoute(props: {
 			{...(state.viewerPersonId === undefined ? {} : { viewerPersonId: state.viewerPersonId })}
 			operationId={state.operationId}
 			showPeopleLink={state.showPeopleLink && state.navigation === undefined}
+			// In the shell, the Workspaces sub-tab header is the page's one title.
+			pageTitleFromHost={state.navigation !== undefined}
 			ports={organizationAdminPorts}
 			createDraft={{
 				open: createSheetOpen,
@@ -141,10 +170,18 @@ function OrganizationAdminShellRoute(props: {
 			navigation={state.navigation}
 			knownWorkspaces={knownWorkspaces}
 			onCommitCreateWorkspace={handleCommitCreateWorkspace}
+			personLink={personLinkCallPorts}
 			// WorkspacesPanel owns this page's `#status`; the shell banner takes another ID.
 			statusElementId="shell-status"
 		>
-			{admin}
+			<OrganizationWorkspacesTabs
+				initialTab={initialSubTab}
+				manage={admin}
+				organizationId={state.organizationId}
+				workspaces={boardWorkspaces}
+				ports={personLinkCallPorts}
+				onTabChange={handleSubTabChange}
+			/>
 		</LiveSwitchboardShell>
 	);
 }

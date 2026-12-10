@@ -25,6 +25,27 @@ describe('WorkspacesPanel membership integration', () => {
 		{ id: 'ws-hidden', name: 'ops', description: 'Ops fleet', status: 'active' },
 	] as const;
 
+	it('titles itself Workspaces unless its host page already does', () => {
+		const { unmount } = render(createElement(WorkspacesPanel, { workspaces, audit: [] }));
+		expect(screen.getByRole('heading', { level: 1, name: 'Workspaces' })).toBeTruthy();
+		unmount();
+
+		render(
+			createElement(WorkspacesPanel, {
+				workspaces,
+				audit: [],
+				organizationName: 'Acme Corp',
+				pageTitleFromHost: true,
+			}),
+		);
+
+		expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+		// Only the title moves: the organization line, New workspace and `#status` stay.
+		expect(screen.getByText('Acme Corp')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'New workspace' })).toBeTruthy();
+		expect(document.querySelectorAll('#status')).toHaveLength(1);
+	});
+
 	it('keeps the original four columns when no membership facts are provided', () => {
 		render(createElement(WorkspacesPanel, { workspaces, audit: [] }));
 

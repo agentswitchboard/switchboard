@@ -17,7 +17,11 @@ export function SignedInApprovals(props: {
 	const { navigation } = props;
 	const [centralWaitingCount, setCentralWaitingCount] = React.useState(0);
 	return (
-		<LiveSwitchboardShell navigation={navigation} centralWaitingCount={centralWaitingCount}>
+		<LiveSwitchboardShell
+			navigation={navigation}
+			centralWaitingCount={centralWaitingCount}
+			{...(props.personLink === undefined ? {} : { personLink: props.personLink })}
+		>
 			{props.personLink !== undefined ? (
 				<LiveApprovalsView
 					organizationId={navigation.activeOrganization.organizationId}

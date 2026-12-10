@@ -5,6 +5,7 @@ import type { ReactElement } from 'react';
 import { z } from 'zod';
 
 import { browserAuthClient } from '#sign-in-core/pages/islands/browser-auth-client';
+import { personLinkCallPorts } from '#sign-in-core/pages/islands/browser-person-link-ports';
 import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
 import type { LinkedAccountsPorts } from '#sign-in-core/pages/islands/linked-accounts';
 import type {
@@ -115,6 +116,7 @@ export function renderMeIsland(state: SignInIslandState): ReactElement | null {
 					navigation={state.navigation}
 					passkeyPorts={passkeyManagementPorts}
 					linkedAccountsPorts={linkedAccountsPorts}
+					personLink={personLinkCallPorts}
 				/>
 			) : null;
 		case 'sign-in':

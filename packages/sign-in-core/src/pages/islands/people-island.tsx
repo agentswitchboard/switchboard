@@ -8,6 +8,7 @@ import type {
 	OrganizationPersonLookupRequest,
 } from '#sign-in-core/contracts/organization-membership';
 import { browserAuthClient } from '#sign-in-core/pages/islands/browser-auth-client';
+import { personLinkCallPorts } from '#sign-in-core/pages/islands/browser-person-link-ports';
 import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
 import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import { mountPageIslands } from '#sign-in-core/pages/islands/mount-page-islands';
@@ -72,7 +73,7 @@ export function renderPeopleIsland(state: SignInIslandState): ReactElement | nul
 	if (state.kind === 'signed-in-navigation') {
 		const active = state.navigation.activeOrganization;
 		return (
-			<LiveSwitchboardShell navigation={state.navigation}>
+			<LiveSwitchboardShell navigation={state.navigation} personLink={personLinkCallPorts}>
 				<OrganizationPeople
 					key={active.organizationId}
 					organizationId={active.organizationId}

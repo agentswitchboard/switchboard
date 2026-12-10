@@ -63,6 +63,32 @@ export interface OrganizationAdminPageDriver {
 		width: number,
 		height: number,
 	) => Promise<ViewportOverflow>;
+	/** Resizes the page and measures how far it scrolls sideways at that size. */
+	readonly pageOverflowAt: (
+		width: number,
+		height: number,
+	) => Promise<{ readonly scrollWidth: number; readonly innerWidth: number }>;
+	/** The Workspaces header as shown: every `<h1>`, the sub-tabs and their placement, `#status`. */
+	readonly workspacesHeader: () => Promise<WorkspacesHeaderShown>;
+	/** The visible shell navigation's destination labels, in order. */
+	readonly navigationLabels: (
+		navigation: 'Signed-in navigation' | 'Tab navigation',
+	) => Promise<readonly string[]>;
+	/** Chooses one Workspaces sub-tab, as a person clicks it. */
+	readonly chooseWorkspacesTab: (label: 'Boards & Inbox' | 'Manage') => Promise<void>;
+	/** Waits until Boards & Inbox has central's answers (nothing loading) and returns its text. */
+	readonly boardsSettledText: () => Promise<string>;
+	/** The page's current `location.search`. */
+	readonly search: () => Promise<string>;
+}
+
+/** The Workspaces header row as the page laid it out. */
+export interface WorkspacesHeaderShown {
+	readonly headings: readonly string[];
+	readonly tabs: readonly { readonly label: string; readonly selected: boolean }[];
+	/** The tab list's right edge sits on its header row's right edge, right of the title. */
+	readonly tabsRightAligned: boolean;
+	readonly statusElements: number;
 }
 
 /** Sideways overflow of the page and of its open dialog at one viewport size. */
@@ -82,8 +108,13 @@ export interface MemberRoleShown {
 }
 
 export interface OrganizationAdminBrowser {
-	/** A new tab on `/organization-admin`, once its island has loaded central's overview. */
-	readonly openPage: () => Promise<OrganizationAdminPageDriver>;
+	/**
+	 * A new tab on `/organization-admin` (with `search`, such as `?tab=manage` to open Manage rather
+	 * than the default Boards & Inbox), once its island has loaded central's overview.
+	 */
+	readonly openPage: (options?: {
+		readonly search?: string;
+	}) => Promise<OrganizationAdminPageDriver>;
 	readonly close: () => Promise<void>;
 }
 
@@ -159,7 +190,7 @@ export async function startOrganizationAdminBrowser(props: {
 	}
 	let unused: Page | null = proof.page;
 	return {
-		async openPage(): Promise<OrganizationAdminPageDriver> {
+		async openPage(options): Promise<OrganizationAdminPageDriver> {
 			const page = unused ?? (await proof.context.newPage());
 			unused = null;
 			const calls: AdminPageCall[] = [];
@@ -207,7 +238,9 @@ export async function startOrganizationAdminBrowser(props: {
 				statusWaiter?.();
 			});
 			await page.addInitScript(statusObserverScript);
-			const response = await page.goto(`${harness.issuer}/organization-admin`);
+			const response = await page.goto(
+				`${harness.issuer}/organization-admin${options?.search ?? ''}`,
+			);
 			if (response?.status() !== 200)
 				throw new Error(`Admin page answered ${String(response?.status())}`);
 			await overviewShown(page);
@@ -309,6 +342,69 @@ export async function startOrganizationAdminBrowser(props: {
 							}),
 					);
 				},
+				async pageOverflowAt(width, height) {
+					await page.setViewportSize({ width, height });
+					return page.evaluate(
+						() =>
+							new Promise<{ readonly scrollWidth: number; readonly innerWidth: number }>(
+								(resolveLayout): void => {
+									requestAnimationFrame((): void => {
+										resolveLayout({
+											scrollWidth: document.documentElement.scrollWidth,
+											innerWidth: window.innerWidth,
+										});
+									});
+								},
+							),
+					);
+				},
+				workspacesHeader: (): Promise<WorkspacesHeaderShown> =>
+					page.evaluate((): WorkspacesHeaderShown => {
+						const tabList = document.querySelector(
+							'[role="tablist"][aria-label="Workspaces view"]',
+						);
+						const title = Array.from(document.querySelectorAll('h1')).find(
+							(heading) => heading.textContent.trim() === 'Workspaces',
+						);
+						const row = tabList?.parentElement?.getBoundingClientRect();
+						const tabsBox = tabList?.getBoundingClientRect();
+						const titleBox = title?.getBoundingClientRect();
+						return {
+							headings: Array.from(document.querySelectorAll('h1')).map((heading) =>
+								heading.textContent.trim(),
+							),
+							tabs: Array.from(tabList?.querySelectorAll('[role="tab"]') ?? []).map((tab) => ({
+								label: tab.textContent.trim(),
+								selected: tab.getAttribute('aria-selected') === 'true',
+							})),
+							tabsRightAligned:
+								row !== undefined &&
+								tabsBox !== undefined &&
+								titleBox !== undefined &&
+								Math.abs(row.right - tabsBox.right) <= 1 &&
+								tabsBox.left >= titleBox.right,
+							statusElements: document.querySelectorAll('#status').length,
+						};
+					}),
+				navigationLabels: (navigation): Promise<readonly string[]> =>
+					page
+						.getByRole('navigation', { name: navigation, exact: true })
+						.locator('a, button')
+						.evaluateAll((items) => items.map((item) => item.textContent.trim())),
+				async chooseWorkspacesTab(label): Promise<void> {
+					await page
+						.getByRole('tablist', { name: 'Workspaces view' })
+						.getByRole('tab', { name: label, exact: true })
+						.click();
+				},
+				async boardsSettledText(): Promise<string> {
+					await page.waitForFunction(() => {
+						const boards = document.querySelector('[data-sb-view="boards-inbox"]');
+						return boards !== null && boards.querySelector('[aria-busy="true"]') === null;
+					});
+					return (await page.locator('[data-sb-view="boards-inbox"]').textContent()) ?? '';
+				},
+				search: (): Promise<string> => page.evaluate(() => window.location.search),
 				async submitCreate(fields): Promise<string> {
 					if ((await page.locator('#create-workspace').count()) === 0) {
 						// The Request Bar renders its own `New workspace` chip: use the panel's button.

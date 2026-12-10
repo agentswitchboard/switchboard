@@ -20,6 +20,10 @@
 			"types": "./dist/approvals.d.ts",
 			"import": "./dist/approvals.js"
 		},
+		"./boards": {
+			"types": "./dist/boards.d.ts",
+			"import": "./dist/boards.js"
+		},
 		"./catalog": {
 			"types": "./dist/catalog.d.ts",
 			"import": "./dist/catalog.js"

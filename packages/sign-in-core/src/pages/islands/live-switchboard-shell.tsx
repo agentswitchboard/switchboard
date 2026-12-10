@@ -9,6 +9,7 @@ import {
 	toast,
 	type SwitchboardDestination,
 } from '@agent-collaboration/switchboard-ui';
+import type { ComposeDraftStorage } from '@agent-collaboration/switchboard-ui/compose-draft';
 import * as React from 'react';
 
 import {
@@ -16,7 +17,17 @@ import {
 	switchboardSignOutPath,
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
+import { mintBrowserUuidV7 } from '#sign-in-core/pages/islands/browser-person-link';
+import {
+	browserLocalStorage,
+	LiveComposeNudgeHost,
+} from '#sign-in-core/pages/islands/live-compose-nudge';
 import { LiveRequestBar } from '#sign-in-core/pages/islands/live-request-bar';
+import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
+import {
+	createPersonLinkComposeSender,
+	type ComposeRequestSender,
+} from '#sign-in-core/pages/islands/person-link-compose-sender';
 import {
 	browserSessionStorage,
 	organizationSwitchRefusedWords,
@@ -66,8 +77,28 @@ export function LiveSwitchboardShell(props: {
 	 * (`/organization-admin`'s `WorkspacesPanel`) names another, so the document has one `#status`.
 	 */
 	readonly statusElementId?: string;
+	/** The person's link to central: the composer's default sender posts and nudges over it. */
+	readonly personLink?: PersonLinkCallPorts;
+	/** Replaces the default person-link sender (tests script central's answer through it). */
+	readonly onSendComposeRequest?: ComposeRequestSender;
+	/** Where the compose draft is kept; defaults to `window.localStorage`. */
+	readonly composeDraftStorage?: ComposeDraftStorage | null;
+	/** Mints each send's UUIDv7 operation ID; defaults to the browser's UUIDv7. */
+	readonly createOperationId?: () => string;
 }): React.ReactElement {
-	const { navigation } = props;
+	const { navigation, personLink, onSendComposeRequest } = props;
+	const activeOrganizationId = navigation.activeOrganization.organizationId;
+	const [composeDraftStorage] = React.useState((): ComposeDraftStorage | null =>
+		props.composeDraftStorage === undefined ? browserLocalStorage() : props.composeDraftStorage,
+	);
+	const sendComposeRequest = React.useMemo((): ComposeRequestSender | null => {
+		if (onSendComposeRequest !== undefined) return onSendComposeRequest;
+		if (personLink === undefined) return null;
+		return createPersonLinkComposeSender({
+			organizationId: activeOrganizationId,
+			ports: personLink,
+		});
+	}, [onSendComposeRequest, personLink, activeOrganizationId]);
 	const [status] = React.useState((): string =>
 		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : '',
 	);
@@ -168,20 +199,30 @@ export function LiveSwitchboardShell(props: {
 				</div>
 			}
 		>
-			<LiveRequestBar
-				navigation={navigation}
-				requestBarInputRef={requestBarInputRef}
-				{...(props.knownWorkspaces === undefined ? {} : { knownWorkspaces: props.knownWorkspaces })}
-				{...(props.knownPasskeys === undefined ? {} : { knownPasskeys: props.knownPasskeys })}
-				{...(props.onCommitCreateWorkspace === undefined
-					? {}
-					: { onCommitCreateWorkspace: props.onCommitCreateWorkspace })}
-				{...(props.onCommitRemovePasskey === undefined
-					? {}
-					: { onCommitRemovePasskey: props.onCommitRemovePasskey })}
+			<LiveComposeNudgeHost
+				key={activeOrganizationId}
+				organizationId={activeOrganizationId}
+				storage={composeDraftStorage}
+				sendComposeRequest={sendComposeRequest}
+				createOperationId={props.createOperationId ?? personLink?.nextId ?? mintBrowserUuidV7}
 			>
-				{props.children}
-			</LiveRequestBar>
+				<LiveRequestBar
+					navigation={navigation}
+					requestBarInputRef={requestBarInputRef}
+					{...(props.knownWorkspaces === undefined
+						? {}
+						: { knownWorkspaces: props.knownWorkspaces })}
+					{...(props.knownPasskeys === undefined ? {} : { knownPasskeys: props.knownPasskeys })}
+					{...(props.onCommitCreateWorkspace === undefined
+						? {}
+						: { onCommitCreateWorkspace: props.onCommitCreateWorkspace })}
+					{...(props.onCommitRemovePasskey === undefined
+						? {}
+						: { onCommitRemovePasskey: props.onCommitRemovePasskey })}
+				>
+					{props.children}
+				</LiveRequestBar>
+			</LiveComposeNudgeHost>
 		</SwitchboardShell>
 	);
 }
