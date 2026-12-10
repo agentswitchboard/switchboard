@@ -366,6 +366,44 @@ it('opens the step-up dialog at once on the app code for a person with no passke
 	expect(decisionLinks(central)).toEqual([1, 2]);
 });
 
+it('drops a workspace name when a later refresh cannot list workspaces, falling back to the short ID', async () => {
+	// Arrange: the first listing names the workspace; the one after Refresh is refused.
+	const { approvalId } = admissionApproval;
+	let workspaceListings = 0;
+	const central = standInCentral({
+		views: [],
+		listWorkspaces: () => {
+			workspaceListings += 1;
+			return workspaceListings === 1
+				? {
+						kind: 'answer',
+						body: { workspaces: [listedWorkspace(sessionWorkspaceId, 'release-lab')], next: null },
+					}
+				: { kind: 'refuse', reason: { kind: 'notPermitted' } };
+		},
+		sessionApproval: () => ({ kind: 'answer', body: { result: 'page', approvals, next: null } }),
+	});
+	await renderLiveApprovals({ ports: central.ports });
+	await vi.waitFor(() => {
+		expect(workspaceDetail(approvalId)?.textContent).toBe('release-lab');
+	});
+
+	// Act
+	const refresh = pageButton('Refresh');
+	await vi.waitFor(() => {
+		expect(refresh?.disabled).toBe(false);
+	});
+	await click(refresh);
+
+	// Assert: the stale name is gone; the card shows the ID's tail, the full ID on hover.
+	await vi.waitFor(() => {
+		expect(central.workspaceCalls).toHaveLength(2);
+		expect(workspaceDetail(approvalId)?.textContent).toBe('…000000a1');
+	});
+	expect(workspaceDetail(approvalId)?.getAttribute('title')).toBe(sessionWorkspaceId);
+	expect(statusWords()).toBe('');
+});
+
 it.each(['notPermitted', 'notMember'])(
 	'keeps existing live approvals usable when session listing returns %s',
 	async (kind) => {

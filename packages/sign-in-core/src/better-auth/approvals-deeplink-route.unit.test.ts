@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
 	approvalContinuationLandingPath,
 	readApprovalContinuation,
+	readApprovalsPasskeyEnrollment,
 	resolveSignedInNavigationTarget,
 	signedInNavigationCentralOrigin,
 	type SignedInNavigationAccount,
@@ -195,6 +196,71 @@ describe('/approvals/:requestId page', () => {
 		// Assert
 		expect(parsed.success).toBe(false);
 	});
+});
+
+describe('/approvals passkey enrollment', () => {
+	const userId = '019a3dce-2000-7000-8000-0000000000b1';
+
+	it.each([
+		{ listed: [], expected: false },
+		{ listed: [{ credentialId: 'passkey-1' }], expected: true },
+	] as const)(
+		'reads $expected for /approvals when the person has $listed.length passkeys',
+		async ({ listed, expected }) => {
+			// Arrange
+			const listPasskeys = vi.fn(async () => ({ kind: 'available' as const, value: listed }));
+
+			// Act
+			const enrolled = await readApprovalsPasskeyEnrollment({
+				page: '/approvals',
+				userId,
+				listPasskeys,
+			});
+
+			// Assert
+			expect(enrolled).toBe(expected);
+			expect(listPasskeys).toHaveBeenCalledExactlyOnceWith(userId);
+		},
+	);
+
+	it.each(['/me', '/people'] as const)('reads no passkeys for %s', async (page) => {
+		// Arrange
+		const listPasskeys = vi.fn(async () => ({ kind: 'available' as const, value: [] }));
+
+		// Act
+		const enrolled = await readApprovalsPasskeyEnrollment({ page, userId, listPasskeys });
+
+		// Assert
+		expect(enrolled).toBeUndefined();
+		expect(listPasskeys).not.toHaveBeenCalled();
+	});
+
+	it.each([true, false])(
+		'carries hasEnrolledPasskey %s into the /approvals island state',
+		async (hasEnrolledPasskey) => {
+			// Act
+			const state = await islandState(
+				renderSignedInNavigationPage({
+					nonce: pageNonceSchema.parse(fixedNonce),
+					centralWebSocketOrigin,
+					state: {
+						page: '/approvals',
+						activeOrganization: organization,
+						choices: [organization],
+						destinations: ['/approvals', '/me', '/people'],
+						showOrganizationAdmin: true,
+						hasEnrolledPasskey,
+					},
+				}),
+			);
+
+			// Assert
+			expect(state).toMatchObject({
+				kind: 'signed-in-navigation',
+				navigation: { page: '/approvals', hasEnrolledPasskey },
+			});
+		},
+	);
 });
 
 function account(overrides: Partial<SignedInNavigationAccount> = {}): SignedInNavigationAccount {

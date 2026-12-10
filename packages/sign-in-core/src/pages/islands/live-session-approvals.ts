@@ -206,11 +206,12 @@ export function useLiveSessionApprovals(props: {
 				};
 			});
 			// Names only matter once there is a session approval to show. They arrive after the cards,
-			// never holding them back; failing, the cards keep their workspace IDs.
+			// never holding them back. Each listing replaces the last: one that fails or comes back
+			// empty clears earlier names, so every card falls back to its workspace ID, never a stale name.
 			if (loaded.kind === 'loaded' && loaded.approvals.length > 0) {
 				void readWorkspaceNames(link, nextId).then((names): void => {
 					if (linkRef.current !== link || generation !== loadGeneration.current) return;
-					if (names.size > 0) setWorkspaceNames(names);
+					setWorkspaceNames(names);
 				});
 			}
 		},
