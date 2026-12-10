@@ -356,7 +356,7 @@ export async function observeOrganizationAdminFromMenu(browser: NavigationBrowse
 		),
 	);
 	expect(adminPage.response.status).toBe(200);
-	await proof.page.locator('[data-sb-view="workspaces"]').waitFor();
+	await proof.page.locator('[data-sb-view="boards-inbox"]').waitFor();
 	await proof.page.getByRole('heading', { name: 'Workspaces', exact: true }).waitFor();
 	// The sidebar keeps the signed-in owner on Workspaces too: the badge shows the name derived
 	// from the owner's email, never the 'Account' fallback, and the account menu shows the email.
@@ -380,5 +380,7 @@ export async function observeOrganizationAdminFromMenu(browser: NavigationBrowse
 		`/api/fleet/organizations/${organization.id}/ws/web-token`,
 		'',
 	]);
+	await proof.page.getByRole('tab', { name: 'Manage', exact: true }).click();
+	await proof.page.locator('[data-sb-view="workspaces"]').waitFor();
 	await proof.page.locator('#status').getByText('Change records are unavailable.').waitFor();
 }
