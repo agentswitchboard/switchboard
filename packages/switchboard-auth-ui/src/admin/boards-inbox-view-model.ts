@@ -3,6 +3,8 @@
  * person Board calls maps its answers here, so this package never depends on a wire.
  */
 
+import { formatShortId } from './format-short-id';
+
 export type BoardSessionLiveness = 'active' | 'idle' | 'offline';
 
 /** One actor seated on a thread. Only an agent session has a Mac and a session to nudge. */
@@ -164,6 +166,204 @@ export function filterBoardInbox(
 				threadsOnMachine?.has(item.threadId) === true ||
 				(item.author.kind === 'agentSession' && item.author.machineId === machineId)),
 	);
+}
+
+/** A seated agent session: the actors a Nudge can address. */
+export type BoardSeatedAgentView = Extract<BoardSeatedActorView, { readonly kind: 'agentSession' }>;
+
+export function seatedAgentsOf(thread: BoardThreadView): readonly BoardSeatedAgentView[] {
+	return thread.seatedActors.filter(
+		(actor): actor is BoardSeatedAgentView => actor.kind === 'agentSession',
+	);
+}
+
+const INLINE_CODE_PATTERN = /(`+)([\s\S]*?)\1/gu;
+
+/** Links, images, emphasis, strikethrough and escapes reduced to their text (outside code). */
+function stripInlineFormatting(text: string): string {
+	return text
+		.replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
+		.replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
+		.replace(/(\*\*|__)(?=\S)([\s\S]+?)(?<=\S)\1/gu, '$2')
+		.replace(/\*(?=\S)([\s\S]+?)(?<=\S)\*/gu, '$1')
+		.replace(/(?<!\w)_(?=\S)([\s\S]+?)(?<=\S)_(?!\w)/gu, '$1')
+		.replace(/~~(?=\S)([\s\S]+?)(?<=\S)~~/gu, '$1')
+		.replace(/\\([\\`*_{}[\]()#+\-.!>~|])/gu, '$1');
+}
+
+/** Inline formatting stripped everywhere except inside code spans, whose text is kept verbatim. */
+function stripInlineMarkdown(text: string): string {
+	let plain = '';
+	let consumedUpTo = 0;
+	for (const match of text.matchAll(INLINE_CODE_PATTERN)) {
+		plain += stripInlineFormatting(text.slice(consumedUpTo, match.index)) + (match[2] ?? '');
+		consumedUpTo = match.index + match[0].length;
+	}
+	return plain + stripInlineFormatting(text.slice(consumedUpTo));
+}
+
+/** Block syntax at the start of one line: fences, rules, headings, quotes, list and task markers. */
+function stripBlockMarkdown(line: string): string {
+	if (/^\s*(?:`{3,}|~{3,})/u.test(line) || /^\s*(?:[-*_]\s*){3,}$/u.test(line)) return '';
+	return line
+		.replace(/^\s{0,3}#{1,6}\s+/u, '')
+		.replace(/^\s*(?:>\s?)+/u, '')
+		.replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/u, '');
+}
+
+/**
+ * A post's Markdown as one line of plain text for a collapsed preview: headings, emphasis, code
+ * marks, links (their label kept), quotes and list markers removed, and whitespace collapsed.
+ */
+export function stripMarkdownPreview(markdown: string): string {
+	const plainLines = markdown.split(/\r?\n/u).map(stripBlockMarkdown);
+	return stripInlineMarkdown(plainLines.join(' ')).replace(/\s+/gu, ' ').trim();
+}
+
+/** A name shared this far is likely to truncate identically on adjacent Nudge buttons. */
+const NUDGE_LABEL_SHARED_PREFIX_MIN = 8;
+const NAME_SEPARATORS = new Set(['-', '_', '.', ' ', '/', ':']);
+
+function sharedPrefixLength(left: string, right: string): number {
+	const limit = Math.min(left.length, right.length);
+	let length = 0;
+	while (length < limit && left[length] === right[length]) length += 1;
+	return length;
+}
+
+/** Where a name's distinguishing tail starts: after the last separator within the shared prefix. */
+function distinguishingTailStart(name: string, prefixLength: number): number {
+	for (let index = Math.min(prefixLength, name.length) - 1; index >= 0; index -= 1) {
+		const character = name[index];
+		if (character !== undefined && NAME_SEPARATORS.has(character)) return index + 1;
+	}
+	return prefixLength;
+}
+
+/** The end of the last separator within a name's first `prefixLength` characters, or 0. */
+function lastSeparatorEnd(name: string, prefixLength: number): number {
+	for (let index = Math.min(prefixLength, name.length) - 1; index >= 0; index -= 1) {
+		const character = name[index];
+		if (character !== undefined && NAME_SEPARATORS.has(character)) return index + 1;
+	}
+	return 0;
+}
+
+function hasNameTwin(
+	agent: BoardSeatedAgentView,
+	agents: readonly BoardSeatedAgentView[],
+): boolean {
+	return agents.some(
+		(other) => other.actorId !== agent.actorId && other.displayName === agent.displayName,
+	);
+}
+
+/** The label that always tells an agent apart: its full name, or its short session for a twin. */
+function fullNudgeLabel(
+	agent: BoardSeatedAgentView,
+	agents: readonly BoardSeatedAgentView[],
+): string {
+	return hasNameTwin(agent, agents)
+		? `Nudge ${formatShortId(agent.sessionId)}`
+		: `Nudge ${agent.displayName}`;
+}
+
+/** First pass, one agent at a time: its tail after the longest prefix it shares with another. */
+function candidateNudgeLabel(
+	agent: BoardSeatedAgentView,
+	agents: readonly BoardSeatedAgentView[],
+): string {
+	const name = agent.displayName;
+	if (hasNameTwin(agent, agents)) return fullNudgeLabel(agent, agents);
+	const longestSharedPrefix = Math.max(
+		0,
+		...agents
+			.filter((other) => other.actorId !== agent.actorId)
+			.map((other) => sharedPrefixLength(name, other.displayName)),
+	);
+	if (longestSharedPrefix < NUDGE_LABEL_SHARED_PREFIX_MIN) return `Nudge ${name}`;
+	const tail = name.slice(distinguishingTailStart(name, longestSharedPrefix));
+	return tail.length === 0 ? `Nudge ${name}` : `Nudge …${tail}`;
+}
+
+/** The agents (by actor ID) whose labels are the same as another's, one group per label. */
+function collidingLabelGroups(labels: ReadonlyMap<string, string>): readonly (readonly string[])[] {
+	const actorsByLabel = new Map<string, string[]>();
+	for (const [actorId, label] of labels) {
+		const group = actorsByLabel.get(label);
+		if (group === undefined) actorsByLabel.set(label, [actorId]);
+		else group.push(actorId);
+	}
+	return [...actorsByLabel.values()].filter((group) => group.length > 1);
+}
+
+/**
+ * Every seated agent's visible Nudge label (by actor ID), all different: the full name when it
+ * stands out, the distinguishing tail (`Nudge …verifier`) when names share a long prefix, and the
+ * short session ID when two names are identical. Tails that still collide (`…lead` for both
+ * `staging-v012-lead` and `staging-v013-lead`) keep more of the name, from the last separator
+ * before what the colliding names share (`…v012-lead`, `…v013-lead`); anything still colliding
+ * shows in full.
+ */
+export function nudgeButtonLabels(
+	agents: readonly BoardSeatedAgentView[],
+): ReadonlyMap<string, string> {
+	const agentsById = new Map(agents.map((agent) => [agent.actorId, agent]));
+	const labels = new Map(
+		agents.map((agent) => [agent.actorId, candidateNudgeLabel(agent, agents)]),
+	);
+	for (const group of collidingLabelGroups(labels)) {
+		const members = group.flatMap((actorId) => agentsById.get(actorId) ?? []);
+		const [first, ...rest] = members;
+		if (first === undefined) continue;
+		const groupSharedPrefix = Math.min(
+			...rest.map((member) => sharedPrefixLength(first.displayName, member.displayName)),
+		);
+		for (const member of members) {
+			const name = member.displayName;
+			const cut = lastSeparatorEnd(name, groupSharedPrefix);
+			labels.set(
+				member.actorId,
+				cut < NUDGE_LABEL_SHARED_PREFIX_MIN || cut >= name.length
+					? fullNudgeLabel(member, agents)
+					: `Nudge …${name.slice(cut)}`,
+			);
+		}
+	}
+	for (const group of collidingLabelGroups(labels)) {
+		for (const actorId of group) {
+			const member = agentsById.get(actorId);
+			if (member !== undefined) labels.set(actorId, fullNudgeLabel(member, agents));
+		}
+	}
+	return labels;
+}
+
+/** One agent's visible Nudge label, distinct from every other agent's on the same thread. */
+export function distinctNudgeButtonLabel(
+	agent: BoardSeatedAgentView,
+	allAgents: readonly BoardSeatedAgentView[],
+): string {
+	const agents = allAgents.some((other) => other.actorId === agent.actorId)
+		? allAgents
+		: [...allAgents, agent];
+	return nudgeButtonLabels(agents).get(agent.actorId) ?? fullNudgeLabel(agent, agents);
+}
+
+/**
+ * The accessible name of an agent's Nudge button: `Nudge <name>`, with the short session ID added
+ * only when another agent on the thread has the very same name.
+ */
+export function nudgeButtonAccessibleName(
+	agent: BoardSeatedAgentView,
+	allAgents: readonly BoardSeatedAgentView[],
+): string {
+	const duplicateName = allAgents.some(
+		(other) => other.actorId !== agent.actorId && other.displayName === agent.displayName,
+	);
+	return duplicateName
+		? `Nudge ${agent.displayName} (${formatShortId(agent.sessionId)})`
+		: `Nudge ${agent.displayName}`;
 }
 
 /** Every Mac with an agent session seated on a listed thread, once each, in first-seen order. */

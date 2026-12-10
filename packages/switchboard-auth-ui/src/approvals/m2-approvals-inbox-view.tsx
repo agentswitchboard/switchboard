@@ -1,7 +1,7 @@
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { CheckCircle2Icon, RotateCcwIcon } from 'lucide-react';
-import { useMemo, useState, type ReactElement } from 'react';
+import { Fragment, useMemo, useState, type ReactElement } from 'react';
 
 import { ProviderApprovalCard } from './approval-cards';
 import { ApprovalInboxFilters, type M2ApprovalsStatusFilter } from './approval-inbox-filters';
@@ -9,6 +9,7 @@ import {
 	isTerminalApprovalStatus,
 	m2DecideCallRequestSchema,
 	type ApprovalRequestRecord,
+	type ApprovalRequestStatus,
 	type M2DecideCallRequest,
 	type OptionEffect,
 } from './approval-schema';
@@ -24,6 +25,46 @@ import type {
 import { useDecidedApprovalGrace } from './use-decided-approval-grace';
 
 export type { M2ApprovalsStatusFilter } from './approval-inbox-filters';
+
+/**
+ * An approval request another surface owns (for example an MCP tool call, `originKind`
+ * `mcp_tool_call`) shown in this inbox: it counts and filters with the built-in requests and draws
+ * its own card. The inbox never decides it; its card does.
+ */
+export interface ExternalApprovalCardRecord {
+	readonly requestId: string;
+	readonly originKind: string;
+	readonly status: ApprovalRequestStatus;
+	readonly workspace?: string;
+	readonly renderCard: (props: {
+		readonly focused: boolean;
+		readonly isPhone: boolean;
+	}) => ReactElement;
+}
+
+/** An external record as one inbox entry, beside the built-in request kinds. */
+interface ExternalApprovalInboxEntry {
+	readonly kind: 'external';
+	readonly requestId: string;
+	readonly status: ApprovalRequestStatus;
+	readonly workspace?: string;
+	readonly external: ExternalApprovalCardRecord;
+}
+
+type ApprovalInboxEntry =
+	| ApprovalRequestRecord
+	| SessionActionApprovalCardRecord
+	| ExternalApprovalInboxEntry;
+
+function toExternalInboxEntry(external: ExternalApprovalCardRecord): ExternalApprovalInboxEntry {
+	return {
+		kind: 'external',
+		requestId: external.requestId,
+		status: external.status,
+		...(external.workspace === undefined ? {} : { workspace: external.workspace }),
+		external,
+	};
+}
 
 export interface M2ApprovalsInboxViewProps {
 	readonly organizationId: string;
@@ -41,6 +82,8 @@ export interface M2ApprovalsInboxViewProps {
 			readonly decision: SessionActionApprovalDecision;
 		} | null;
 	};
+	/** Requests another surface owns and draws, counted and filtered with the built-in ones. */
+	readonly externalRequests?: readonly ExternalApprovalCardRecord[];
 	readonly focusedRequestId?: string;
 	readonly isPhone?: boolean;
 	readonly nextOperationId: () => string;
@@ -107,11 +150,20 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 	};
 
 	const requests = useMemo(() => {
-		const all = [...props.requests, ...(props.sessionActions?.requests ?? [])];
+		const all: ApprovalInboxEntry[] = [
+			...props.requests,
+			...(props.sessionActions?.requests ?? []),
+			...(props.externalRequests ?? []).map(toExternalInboxEntry),
+		];
 		const index = all.findIndex((record) => record.requestId === props.focusedRequestId);
 		if (index > 0) all.unshift(...all.splice(index, 1));
 		return all;
-	}, [props.requests, props.sessionActions?.requests, props.focusedRequestId]);
+	}, [
+		props.requests,
+		props.sessionActions?.requests,
+		props.externalRequests,
+		props.focusedRequestId,
+	]);
 	const grace = useDecidedApprovalGrace({
 		requests,
 		viewingWaiting: activeStatus === 'waiting',
@@ -329,6 +381,15 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 													}
 												: {})}
 										/>
+									);
+								case 'external':
+									return (
+										<Fragment key={record.requestId}>
+											{record.external.renderCard({
+												focused: record.requestId === props.focusedRequestId,
+												isPhone: props.isPhone === true,
+											})}
+										</Fragment>
 									);
 								default:
 									return assertNever(record);

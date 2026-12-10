@@ -23,7 +23,7 @@ export default defineConfig({
 		markdown: 'src/markdown/index.ts',
 		// The draft store alone (zod only): a page can find a saved draft without loading Markdown.
 		'compose-draft': 'src/markdown/compose-draft-store.ts',
-		shell: 'src/shell/switchboard-shell.tsx',
+		shell: 'src/shell/index.ts',
 		topology: 'src/topology/switchboard-graph-canvas.tsx',
 		...uiEntries,
 	},

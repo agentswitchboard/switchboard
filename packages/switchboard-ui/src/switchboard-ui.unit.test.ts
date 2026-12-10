@@ -272,6 +272,48 @@ describe('SwitchboardShell primitive', () => {
 		fireEvent.click(screen.getByText('production'));
 		expect(onSelectOrganization).toHaveBeenCalledWith('org-prod');
 	});
+
+	it.each([
+		{ label: 'default', fullBleed: undefined, wideContent: undefined, maxWidth: 'max-w-5xl' },
+		{ label: 'fullBleed off', fullBleed: false, wideContent: undefined, maxWidth: 'max-w-5xl' },
+		{ label: 'wideContent', fullBleed: undefined, wideContent: true, maxWidth: 'max-w-7xl' },
+		{
+			label: 'fullBleed off with wideContent',
+			fullBleed: false,
+			wideContent: true,
+			maxWidth: 'max-w-7xl',
+		},
+		{ label: 'fullBleed', fullBleed: true, wideContent: undefined, maxWidth: 'max-w-none' },
+		{
+			label: 'fullBleed over wideContent',
+			fullBleed: true,
+			wideContent: true,
+			maxWidth: 'max-w-none',
+		},
+	])(
+		'caps the main content width for $label with $maxWidth',
+		({ fullBleed, wideContent, maxWidth }) => {
+			render(
+				createElement(
+					SwitchboardShell,
+					{
+						organizationName: 'staging',
+						activeRoute: 'workspaces',
+						account: { name: 'Operator', email: 'operator@example.test', roleLabel: 'Owner' },
+						...(fullBleed === undefined ? {} : { fullBleed }),
+						...(wideContent === undefined ? {} : { wideContent }),
+						onSelectRoute: vi.fn(),
+						onSignOut: vi.fn(),
+					},
+					createElement('div', null, 'Main canvas'),
+				),
+			);
+
+			const mainClasses = screen.getByRole('main').className.split(/\s+/u);
+			const widthCaps = mainClasses.filter((className) => className.startsWith('max-w-'));
+			expect(widthCaps).toEqual([maxWidth]);
+		},
+	);
 });
 
 describe('CSP-safe OtpInput and ToastRegion primitives', () => {

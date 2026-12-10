@@ -61,3 +61,30 @@ describe('Workspaces sub-tab URL', () => {
 		}
 	});
 });
+
+describe('Workspaces sub-tab URL with host-added tabs', () => {
+	it.each([
+		{ search: '?tab=portal', expected: 'portal' },
+		{ search: '?tab=manage', expected: 'manage' },
+		{ search: '?tab=Portal', expected: 'boards' },
+		{ search: '?tab=unknown', expected: 'boards' },
+		{ search: '', expected: 'boards' },
+	] as const)('reads $search as $expected when portal is a known tab', ({ search, expected }) => {
+		expect(readWorkspacesSubTab(search, ['portal'])).toBe(expected);
+	});
+
+	it('opens Boards & Inbox for a tab ID the page did not add', () => {
+		expect(readWorkspacesSubTab('?tab=portal')).toBe('boards');
+	});
+
+	it('names a host-added tab in the URL and reopens it from there', () => {
+		const url = urlWithWorkspacesSubTab(
+			{ pathname: '/organization-admin', search: '?createWorkspace=staging', hash: '#top' },
+			'portal',
+		);
+
+		expect(url).toBe('/organization-admin?createWorkspace=staging&tab=portal#top');
+		const written = new URL(url, 'https://sign-in.example.invalid');
+		expect(readWorkspacesSubTab(written.search, ['portal'])).toBe('portal');
+	});
+});

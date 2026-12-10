@@ -1,0 +1,184 @@
+/*
+ * Workbench grid (WorkbenchShell). The page CSP (`style-src 'self'`) forbids inline styles, so pane
+ * widths travel as quantized integer percentages in `data-wb-list-pct` / `data-wb-inspector-pct`,
+ * each allowed value with its own static selector below. Percentages are of the track space (the
+ * grid minus its two 6px gaps). WorkbenchShell keeps list + inspector <= 60, and each side pane's
+ * pixel minimum is capped at 26% (list) or 24% (inspector) of the track space, so the reader keeps
+ * at least 40% at any container width without overflowing. `data-sb-workbench-tier` is set by
+ * WorkbenchShell from the viewport (or a forced tier), so the CSS and the rendered panes agree.
+ * Imported by theme.css.
+ */
+[data-sb-workbench-grid] {
+	--wb-gap: 6px;
+	--wb-folded-dock: 48px;
+	--wb-list-pct: 26;
+	--wb-inspector-pct: 26;
+	--wb-track: calc(100% - 2 * var(--wb-gap));
+	--wb-medium-track: calc(100% - var(--wb-gap));
+}
+
+[data-sb-workbench-grid][data-wb-list-pct='18'] {
+	--wb-list-pct: 18;
+}
+[data-sb-workbench-grid][data-wb-list-pct='19'] {
+	--wb-list-pct: 19;
+}
+[data-sb-workbench-grid][data-wb-list-pct='20'] {
+	--wb-list-pct: 20;
+}
+[data-sb-workbench-grid][data-wb-list-pct='21'] {
+	--wb-list-pct: 21;
+}
+[data-sb-workbench-grid][data-wb-list-pct='22'] {
+	--wb-list-pct: 22;
+}
+[data-sb-workbench-grid][data-wb-list-pct='23'] {
+	--wb-list-pct: 23;
+}
+[data-sb-workbench-grid][data-wb-list-pct='24'] {
+	--wb-list-pct: 24;
+}
+[data-sb-workbench-grid][data-wb-list-pct='25'] {
+	--wb-list-pct: 25;
+}
+[data-sb-workbench-grid][data-wb-list-pct='26'] {
+	--wb-list-pct: 26;
+}
+[data-sb-workbench-grid][data-wb-list-pct='27'] {
+	--wb-list-pct: 27;
+}
+[data-sb-workbench-grid][data-wb-list-pct='28'] {
+	--wb-list-pct: 28;
+}
+[data-sb-workbench-grid][data-wb-list-pct='29'] {
+	--wb-list-pct: 29;
+}
+[data-sb-workbench-grid][data-wb-list-pct='30'] {
+	--wb-list-pct: 30;
+}
+[data-sb-workbench-grid][data-wb-list-pct='31'] {
+	--wb-list-pct: 31;
+}
+[data-sb-workbench-grid][data-wb-list-pct='32'] {
+	--wb-list-pct: 32;
+}
+[data-sb-workbench-grid][data-wb-list-pct='33'] {
+	--wb-list-pct: 33;
+}
+[data-sb-workbench-grid][data-wb-list-pct='34'] {
+	--wb-list-pct: 34;
+}
+[data-sb-workbench-grid][data-wb-list-pct='35'] {
+	--wb-list-pct: 35;
+}
+[data-sb-workbench-grid][data-wb-list-pct='36'] {
+	--wb-list-pct: 36;
+}
+
+[data-sb-workbench-grid][data-wb-inspector-pct='20'] {
+	--wb-inspector-pct: 20;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='21'] {
+	--wb-inspector-pct: 21;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='22'] {
+	--wb-inspector-pct: 22;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='23'] {
+	--wb-inspector-pct: 23;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='24'] {
+	--wb-inspector-pct: 24;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='25'] {
+	--wb-inspector-pct: 25;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='26'] {
+	--wb-inspector-pct: 26;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='27'] {
+	--wb-inspector-pct: 27;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='28'] {
+	--wb-inspector-pct: 28;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='29'] {
+	--wb-inspector-pct: 29;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='30'] {
+	--wb-inspector-pct: 30;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='31'] {
+	--wb-inspector-pct: 31;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='32'] {
+	--wb-inspector-pct: 32;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='33'] {
+	--wb-inspector-pct: 33;
+}
+[data-sb-workbench-grid][data-wb-inspector-pct='34'] {
+	--wb-inspector-pct: 34;
+}
+
+/* Full tier (>= 1100px): list | gap | reader | gap | inspector (or the docked override). */
+[data-sb-workbench-grid][data-sb-workbench-tier='full'] {
+	display: grid;
+	grid-template-columns:
+		minmax(
+			min(220px, calc(var(--wb-track) * 0.26)),
+			calc(var(--wb-track) * var(--wb-list-pct) / 100)
+		)
+		var(--wb-gap)
+		minmax(0, 1fr)
+		var(--wb-gap)
+		minmax(
+			min(240px, calc(var(--wb-track) * 0.24)),
+			calc(var(--wb-track) * var(--wb-inspector-pct) / 100)
+		);
+}
+
+/*
+ * Full tier with the docked override folded: list | gap | reader | gap | 48px strip. The reader takes
+ * the freed width; `--wb-inspector-pct` is left alone, so unfolding restores the saved width.
+ */
+[data-sb-workbench-grid][data-sb-workbench-tier='full'][data-wb-dock-override-mode='folded'] {
+	grid-template-columns:
+		minmax(
+			min(220px, calc(var(--wb-track) * 0.26)),
+			calc(var(--wb-track) * var(--wb-list-pct) / 100)
+		)
+		var(--wb-gap)
+		minmax(0, 1fr)
+		var(--wb-gap)
+		var(--wb-folded-dock);
+}
+
+/* Full tier with neither an inspector nor a docked override: list | gap | reader. */
+[data-sb-workbench-grid][data-sb-workbench-tier='full'][data-wb-inspector-column='hidden'] {
+	grid-template-columns:
+		minmax(
+			min(220px, calc(var(--wb-medium-track) * 0.36)),
+			calc(var(--wb-medium-track) * var(--wb-list-pct) / 100)
+		)
+		var(--wb-gap)
+		minmax(0, 1fr);
+}
+
+/* Medium tier (640px to 1099px): list | gap | reader; the inspector opens as a right drawer. */
+[data-sb-workbench-grid][data-sb-workbench-tier='medium'] {
+	display: grid;
+	grid-template-columns:
+		minmax(
+			min(200px, calc(var(--wb-medium-track) * 0.36)),
+			calc(var(--wb-medium-track) * var(--wb-list-pct) / 100)
+		)
+		var(--wb-gap)
+		minmax(0, 1fr);
+}
+
+/* Phone tier (< 640px): one column showing the list or the reader; the inspector is a bottom sheet. */
+[data-sb-workbench-grid][data-sb-workbench-tier='phone'] {
+	display: flex;
+	flex-direction: column;
+}

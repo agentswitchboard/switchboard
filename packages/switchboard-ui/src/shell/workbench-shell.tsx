@@ -1,0 +1,271 @@
+import { ArrowLeftIcon, PanelRightIcon } from 'lucide-react';
+import { useRef, useState, type ReactElement, type ReactNode } from 'react';
+
+import { Button } from '../ui/button';
+import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '../ui/drawer';
+import {
+	clampWorkbenchPaneSplit,
+	defaultWorkbenchPaneSplit,
+	WORKBENCH_INSPECTOR_DEFAULT_PCT,
+	WORKBENCH_INSPECTOR_MAX_PCT,
+	WORKBENCH_INSPECTOR_MIN_PCT,
+	WORKBENCH_LIST_DEFAULT_PCT,
+	WORKBENCH_LIST_MAX_PCT,
+	WORKBENCH_LIST_MIN_PCT,
+	WORKBENCH_READER_MIN_PCT,
+	type WorkbenchPaneSplit,
+	type WorkbenchResizablePane,
+} from './workbench-layout-store';
+import { WorkbenchPaneResizeHandle } from './workbench-pane-resize-handle';
+import { useWorkbenchTier, type WorkbenchTier } from './workbench-tier';
+
+export interface WorkbenchShellProps {
+	/** Left pane: the list a person picks from (for example an inbox and thread list). */
+	readonly list: ReactNode;
+	/** Middle pane: the selected item, or a prompt to select one. */
+	readonly reader: ReactNode;
+	/** Right pane: context for the selection (or an overview without one). */
+	readonly inspector?: ReactNode;
+	/** On phones, `false` shows the list and `true` shows the reader. */
+	readonly hasSelection: boolean;
+	/** Phone reader's back button; absent, no back button is shown. */
+	readonly onBackToList?: () => void;
+	/** Names the list pane in the phone back button ("Back to …"). Default `List`. */
+	readonly listLabel?: string;
+	/** Names the inspector pane, its drawer and the button that opens it. Default `Inspector`. */
+	readonly inspectorLabel?: string;
+	/** Whether the medium-tier drawer or phone sheet is open (controlled when given). */
+	readonly inspectorOpen?: boolean;
+	readonly onInspectorOpenChange?: (open: boolean) => void;
+	/** The side panes' widths (controlled when given). */
+	readonly paneSplit?: WorkbenchPaneSplit;
+	readonly onPaneSplitChange?: (next: WorkbenchPaneSplit) => void;
+	/** Rendered at the top of the reader column only; the list and inspector never move for it. */
+	readonly paneSlot?: ReactNode;
+	/**
+	 * Replaces the inspector column (full tier) and the inspector drawer's content (medium tier)
+	 * while present. The inspector's open state and the pane split are kept, so removing it
+	 * restores the inspector as it was.
+	 */
+	readonly dockOverrideSlot?: ReactNode;
+	/**
+	 * How the docked override sits at full tier (default `open`): `open` takes the inspector's
+	 * width; `folded` shrinks to a 48px strip with no resize handle, giving the reader the freed
+	 * width while the saved inspector width is kept for unfolding. On medium screens the drawer
+	 * keeps showing the override; the caller opens or closes it.
+	 */
+	readonly dockOverrideMode?: WorkbenchDockOverrideMode;
+	/** Fixes the tier (demo and test simulation); omitted, the viewport decides. */
+	readonly forcedTier?: WorkbenchTier;
+}
+
+/** Whether a docked override takes the inspector's width or folds to a narrow strip. */
+export type WorkbenchDockOverrideMode = 'open' | 'folded';
+
+function isPresentNode(node: ReactNode): boolean {
+	return node !== undefined && node !== null && node !== false;
+}
+
+/**
+ * The three-pane Workbench frame: list, reader and inspector docked side by side on wide screens,
+ * list and reader with an inspector drawer on medium screens, and one pane at a time with an
+ * inspector sheet on phones. Pane widths are resizable and kept as quantized percentages (no
+ * inline styles under the page CSP); the reader always keeps at least 40% of the width.
+ */
+export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
+	const tier = useWorkbenchTier(props.forcedTier);
+	const gridRef = useRef<HTMLDivElement | null>(null);
+	const [internalSplit, setInternalSplit] = useState<WorkbenchPaneSplit>(
+		() => props.paneSplit ?? defaultWorkbenchPaneSplit,
+	);
+	const [internalInspectorOpen, setInternalInspectorOpen] = useState(false);
+	const split = clampWorkbenchPaneSplit(props.paneSplit ?? internalSplit);
+	const inspectorOpen = props.inspectorOpen ?? internalInspectorOpen;
+	const listLabel = props.listLabel ?? 'List';
+	const inspectorLabel = props.inspectorLabel ?? 'Inspector';
+
+	const hasInspector = isPresentNode(props.inspector);
+	const hasDockOverride = isPresentNode(props.dockOverrideSlot);
+	const hasInspectorColumn = tier === 'full' && (hasInspector || hasDockOverride);
+	const dockFolded = tier === 'full' && hasDockOverride && props.dockOverrideMode === 'folded';
+	// While folded, the list may only grow as far as the saved inspector width allows on unfolding.
+	const listMaxPct = dockFolded
+		? Math.min(WORKBENCH_LIST_MAX_PCT, 100 - WORKBENCH_READER_MIN_PCT - split.inspectorPct)
+		: WORKBENCH_LIST_MAX_PCT;
+	// The phone sheet always shows the inspector; the medium drawer shows the docked override.
+	const sheetContent: ReactNode =
+		tier === 'medium' && hasDockOverride ? props.dockOverrideSlot : props.inspector;
+	const hasInspectorSheet =
+		tier !== 'full' && (hasInspector || (tier === 'medium' && hasDockOverride));
+	const showBackButton = tier === 'phone' && props.hasSelection && props.onBackToList !== undefined;
+	const showList = tier !== 'phone' || !props.hasSelection;
+	const showReader = tier !== 'phone' || props.hasSelection;
+
+	function changeSplit(next: WorkbenchPaneSplit): void {
+		if (props.paneSplit === undefined) setInternalSplit(next);
+		props.onPaneSplitChange?.(next);
+	}
+
+	function resizePane(pane: WorkbenchResizablePane, nextPct: number): void {
+		if (!Number.isFinite(nextPct)) return;
+		if (pane === 'list' && dockFolded) {
+			// Beside a folded dock the saved inspector width is hidden, not given up: only the list
+			// moves, inside the room that width leaves it once unfolded.
+			const listPct = Math.min(listMaxPct, Math.max(WORKBENCH_LIST_MIN_PCT, Math.round(nextPct)));
+			if (listPct !== split.listPct) {
+				changeSplit({ listPct, inspectorPct: split.inspectorPct });
+			}
+			return;
+		}
+		const proposed =
+			pane === 'list' ? { ...split, listPct: nextPct } : { ...split, inspectorPct: nextPct };
+		const next = clampWorkbenchPaneSplit(proposed, pane);
+		if (next.listPct !== split.listPct || next.inspectorPct !== split.inspectorPct) {
+			changeSplit(next);
+		}
+	}
+
+	function changeInspectorOpen(open: boolean): void {
+		if (props.inspectorOpen === undefined) setInternalInspectorOpen(open);
+		props.onInspectorOpenChange?.(open);
+	}
+
+	const gapCount = hasInspectorColumn ? 2 : 1;
+
+	return (
+		<div
+			ref={gridRef}
+			data-sb-workbench-grid=""
+			data-sb-workbench-tier={tier}
+			data-wb-list-pct={String(split.listPct)}
+			data-wb-inspector-pct={String(split.inspectorPct)}
+			data-wb-inspector-column={hasInspectorColumn ? 'shown' : 'hidden'}
+			data-wb-dock-override-mode={hasDockOverride ? (dockFolded ? 'folded' : 'open') : undefined}
+			className="min-w-0 overflow-clip rounded-lg border border-wb-border bg-wb-backdrop"
+		>
+			{showList ? (
+				<div data-wb-pane="list" className="flex min-w-0 flex-col bg-wb-list">
+					{props.list}
+				</div>
+			) : null}
+			{tier === 'phone' ? null : (
+				<WorkbenchPaneResizeHandle
+					pane="list"
+					label={`Resize ${listLabel} pane`}
+					valuePct={split.listPct}
+					minPct={WORKBENCH_LIST_MIN_PCT}
+					maxPct={listMaxPct}
+					defaultPct={WORKBENCH_LIST_DEFAULT_PCT}
+					gridRef={gridRef}
+					gapCount={gapCount}
+					onResize={(nextPct): void => {
+						resizePane('list', nextPct);
+					}}
+				/>
+			)}
+			{showReader ? (
+				<div data-wb-pane="reader" className="flex min-w-0 flex-col bg-wb-pane">
+					{isPresentNode(props.paneSlot) ? (
+						<div data-wb-pane-slot="" className="min-w-0">
+							{props.paneSlot}
+						</div>
+					) : null}
+					{showBackButton || hasInspectorSheet ? (
+						<div
+							data-wb-reader-toolbar=""
+							className="flex min-w-0 items-center gap-2 border-b border-wb-border px-3 py-2"
+						>
+							{showBackButton ? (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									aria-label={`Back to ${listLabel}`}
+									onClick={props.onBackToList}
+								>
+									<ArrowLeftIcon aria-hidden="true" />
+									{listLabel}
+								</Button>
+							) : null}
+							{hasInspectorSheet ? (
+								<Button
+									type="button"
+									variant="outline"
+									size="xs"
+									className="ml-auto"
+									aria-expanded={inspectorOpen}
+									onClick={(): void => {
+										changeInspectorOpen(true);
+									}}
+								>
+									<PanelRightIcon aria-hidden="true" />
+									{inspectorLabel}
+								</Button>
+							) : null}
+						</div>
+					) : null}
+					{props.reader}
+				</div>
+			) : null}
+			{hasInspectorColumn ? (
+				<>
+					{dockFolded ? (
+						// A folded strip has a fixed width: a plain gap, nothing to drag.
+						<div aria-hidden="true" data-wb-static-gap="" className="bg-wb-backdrop" />
+					) : (
+						<WorkbenchPaneResizeHandle
+							pane="inspector"
+							label={`Resize ${inspectorLabel} pane`}
+							valuePct={split.inspectorPct}
+							minPct={WORKBENCH_INSPECTOR_MIN_PCT}
+							maxPct={WORKBENCH_INSPECTOR_MAX_PCT}
+							defaultPct={WORKBENCH_INSPECTOR_DEFAULT_PCT}
+							gridRef={gridRef}
+							gapCount={gapCount}
+							onResize={(nextPct): void => {
+								resizePane('inspector', nextPct);
+							}}
+						/>
+					)}
+					{hasDockOverride ? (
+						<div
+							data-wb-pane="inspector"
+							data-wb-surface="dock-override"
+							className="flex min-w-0 flex-col bg-wb-pane"
+						>
+							{props.dockOverrideSlot}
+						</div>
+					) : (
+						<aside
+							data-wb-pane="inspector"
+							data-wb-surface="inspector"
+							aria-label={inspectorLabel}
+							className="flex min-w-0 flex-col bg-wb-pane"
+						>
+							{props.inspector}
+						</aside>
+					)}
+				</>
+			) : null}
+			{hasInspectorSheet ? (
+				<Drawer
+					direction={tier === 'phone' ? 'bottom' : 'right'}
+					open={inspectorOpen}
+					onOpenChange={changeInspectorOpen}
+				>
+					<DrawerContent>
+						<DrawerHeader>
+							<DrawerTitle>{inspectorLabel}</DrawerTitle>
+						</DrawerHeader>
+						<div
+							data-wb-surface={tier === 'medium' && hasDockOverride ? 'dock-override' : 'inspector'}
+							className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+						>
+							{sheetContent}
+						</div>
+					</DrawerContent>
+				</Drawer>
+			) : null}
+		</div>
+	);
+}

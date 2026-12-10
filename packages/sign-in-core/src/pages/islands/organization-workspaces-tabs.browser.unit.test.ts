@@ -2,6 +2,7 @@ import {
 	createComposeDraftStore,
 	type ComposeDraftStore,
 } from '@agent-collaboration/switchboard-ui/compose-draft';
+import { workbenchLayoutStorageKey } from '@agent-collaboration/switchboard-ui/shell';
 import { createElement, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
@@ -18,6 +19,7 @@ import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboa
 import {
 	OrganizationWorkspacesTabs,
 	readWorkspacesSubTab,
+	type WorkspacesExtraTab,
 	type WorkspacesSubTab,
 } from '#sign-in-core/pages/islands/organization-workspaces-tabs';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
@@ -49,8 +51,56 @@ const builder = {
 	sessionLiveness: 'active',
 } as const;
 
-/** Central answering the Board reads, and `posted` for a post. */
-function boardCentral(): ReturnType<typeof scriptedBoardCentral> {
+const postedPostId = '019a3dce-8000-7000-8000-000000000007';
+const personId = '019a3dce-8000-7000-8000-000000000008';
+
+/** Another listed thread in the same workspace, so a phone page is taller than the screen. */
+function fillerThread(index: number): Record<string, unknown> {
+	return {
+		workspaceId,
+		threadId: `019a3dce-8000-7000-8000-${(0x100 + index).toString(16).padStart(12, '0')}`,
+		title: `Filler thread ${String(index + 1)}`,
+		state: 'active',
+		postCount: 1,
+		lastPostAtMs: 1_795_000_000_000 - index,
+		lastPostPreview: 'Nothing new',
+		seatedActors: [],
+	};
+}
+
+/**
+ * Central answering the Board reads, and `posted` for a post; once a post is confirmed, the
+ * thread's listing and posts include it. With `firstPostsReadBarrier`, the first posts read is
+ * answered as central saw it when asked, but only once the barrier settles.
+ */
+function boardCentral(
+	options: {
+		readonly fillerThreadCount?: number;
+		readonly firstPostsReadBarrier?: Promise<void>;
+	} = {},
+): ReturnType<typeof scriptedBoardCentral> {
+	let posted = false;
+	let postsReadCount = 0;
+	const readyPost = {
+		workspaceId,
+		threadId,
+		postId,
+		authorActorId: actorId,
+		authorIdentity: builder.identity,
+		body: 'Ready for **review**',
+		addressees: [],
+		createdAtMs: 1_796_000_000_000,
+	};
+	const shippedPost = {
+		workspaceId,
+		threadId,
+		postId: postedPostId,
+		authorActorId: personId,
+		authorIdentity: { kind: 'person', personId },
+		body: 'Shipping it',
+		addressees: [],
+		createdAtMs: 1_796_000_100_000,
+	};
 	return scriptedBoardCentral({
 		organizationId,
 		script: (frame: SentBoardFrame) => {
@@ -63,40 +113,46 @@ function boardCentral(): ReturnType<typeof scriptedBoardCentral> {
 								threadId,
 								title: 'Release checklist',
 								state: 'active',
-								postCount: 1,
-								lastPostAtMs: 1_796_000_000_000,
-								lastPostPreview: 'Ready for review',
+								postCount: posted ? 2 : 1,
+								lastPostAtMs: posted ? 1_796_000_100_000 : 1_796_000_000_000,
+								lastPostPreview: posted ? 'Shipping it' : 'Ready for review',
 								seatedActors: [builder],
 							},
+							...Array.from({ length: options.fillerThreadCount ?? 0 }, (_, index) =>
+								fillerThread(index),
+							),
 						],
 						next: null,
 					};
 				case 'fetchPersonInbox':
 					return { items: [], next: null };
-				case 'listThreadPosts':
-					return {
-						posts: [
-							{
-								workspaceId,
-								threadId,
-								postId,
-								authorActorId: actorId,
-								authorIdentity: builder.identity,
-								body: 'Ready for **review**',
-								addressees: [],
-								createdAtMs: 1_796_000_000_000,
-							},
-						],
+				case 'listThreadPosts': {
+					postsReadCount += 1;
+					const answer = {
+						posts: posted ? [readyPost, shippedPost] : [readyPost],
 						actors: [builder],
 						nextCursor: null,
 					};
+					const barrier = options.firstPostsReadBarrier;
+					return postsReadCount === 1 && barrier !== undefined
+						? barrier.then(() => answer)
+						: answer;
+				}
 				case 'postToThread':
-					return { result: 'posted', postId };
+					posted = true;
+					return { result: 'posted', postId: postedPostId };
 				default:
 					throw new Error(`Unexpected call ${frame.request.call}`);
 			}
 		},
 	});
+}
+
+function countSent(
+	central: ReturnType<typeof scriptedBoardCentral>,
+	call: SentBoardFrame['request']['call'],
+): number {
+	return central.sent.filter((frame) => frame.request.call === call).length;
 }
 
 /** Stands in for the existing Manage panel: the page's `#status` and its create control. */
@@ -111,10 +167,12 @@ function ManageStandIn(): ReactElement {
 
 const mountedRoots: Root[] = [];
 
+/** Mounts the Workspaces page in the shell; the returned function unmounts it (as a reload would). */
 function mountWorkspacesPage(
 	central: ReturnType<typeof scriptedBoardCentral>,
-	initialTab: WorkspacesSubTab,
-): void {
+	initialTab: WorkspacesSubTab | 'portal',
+	options: { readonly extraTabs?: readonly WorkspacesExtraTab<'portal'>[] } = {},
+): () => void {
 	const container = document.createElement('div');
 	document.body.append(container);
 	const root = createRoot(container);
@@ -129,30 +187,42 @@ function mountWorkspacesPage(
 					composeDraftStorage: window.localStorage,
 					statusElementId: 'shell-status',
 				},
-				createElement(OrganizationWorkspacesTabs, {
+				createElement(OrganizationWorkspacesTabs<'portal'>, {
 					initialTab,
 					manage: createElement(ManageStandIn),
 					organizationId,
 					workspaces: [{ workspaceId, name: 'staging' }],
 					ports: central.ports,
+					...(options.extraTabs === undefined ? {} : { extraTabs: options.extraTabs }),
 				}),
 			),
 		);
 	});
+	return (): void => {
+		mountedRoots.splice(mountedRoots.indexOf(root), 1);
+		root.unmount();
+		container.remove();
+	};
 }
 
 function draftStore(): ComposeDraftStore {
 	return createComposeDraftStore({ storage: window.localStorage, organizationId });
 }
 
+function clearStoredWorkbenchLayout(): void {
+	window.localStorage.removeItem(workbenchLayoutStorageKey(organizationId));
+}
+
 beforeEach(() => {
 	draftStore().clear();
+	clearStoredWorkbenchLayout();
 });
 
 afterEach(async () => {
 	for (const root of mountedRoots.splice(0)) root.unmount();
 	document.body.replaceChildren();
 	draftStore().clear();
+	clearStoredWorkbenchLayout();
 	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
 });
 
@@ -265,6 +335,90 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		},
 	);
 
+	it('shows a confirmed Board post in the open thread and its listing without a reload', async () => {
+		// Arrange
+		const central = boardCentral();
+		mountWorkspacesPage(central, 'boards');
+		await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
+		const posts = page.getByRole('list', { name: 'Posts on Release checklist' });
+		await expect.element(posts).toBeVisible();
+		expect(posts.element().querySelectorAll('[data-board-post]')).toHaveLength(1);
+		await userEvent.click(page.getByRole('button', { name: 'Reply on Board' }));
+		await userEvent.click(page.getByRole('textbox', { name: 'Board reply' }));
+		await userEvent.keyboard('Shipping it');
+
+		// Act
+		await userEvent.click(page.getByRole('button', { name: 'Post to Board' }));
+
+		// Assert: the open thread re-reads its posts, and the listing its count and preview.
+		await expect
+			.poll(() => document.querySelector(`[data-board-post="${postedPostId}"]`)?.textContent)
+			.toContain('Shipping it');
+		expect(posts.element().querySelectorAll('[data-board-post]')).toHaveLength(2);
+		expect(countSent(central, 'postToThread')).toBe(1);
+		expect(countSent(central, 'listThreadPosts')).toBe(2);
+		await expect.poll(() => countSent(central, 'listWorkspaceThreads')).toBe(2);
+		await expect
+			.element(page.getByRole('button', { name: /^Release checklist/u }))
+			.toHaveTextContent(/2 posts/u);
+	});
+
+	it('keeps a confirmed post shown when the thread’s first posts read answers late', async () => {
+		// Arrange: central holds the selection's posts read (answered as it stood: one post).
+		let releaseFirstPostsRead = (): void => {};
+		const firstPostsReadBarrier = new Promise<void>((resolve) => {
+			releaseFirstPostsRead = resolve;
+		});
+		const central = boardCentral({ firstPostsReadBarrier });
+		mountWorkspacesPage(central, 'boards');
+		await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
+		await expect.poll(() => countSent(central, 'listThreadPosts')).toBe(1);
+		await expect.poll(() => document.querySelector('[aria-label="Loading posts"]')).not.toBeNull();
+
+		// Act: reply from the thread header while its first read is still unanswered.
+		await userEvent.click(page.getByRole('button', { name: 'Reply on Board' }));
+		await userEvent.click(page.getByRole('textbox', { name: 'Board reply' }));
+		await userEvent.keyboard('Shipping it');
+		await userEvent.click(page.getByRole('button', { name: 'Post to Board' }));
+		await expect.poll(() => document.querySelector('[data-sb-compose-state]')).toBeNull();
+		expect(countSent(central, 'postToThread')).toBe(1);
+		// The Boards link answers its calls in order, so the refresh read waits behind the held one.
+		expect(countSent(central, 'listThreadPosts')).toBe(1);
+		releaseFirstPostsRead();
+
+		// Assert: whatever order the answers land in, the confirmed post stays shown.
+		await expect.poll(() => countSent(central, 'listWorkspaceThreads')).toBe(2);
+		await expect
+			.poll(() => document.querySelector(`[data-board-post="${postedPostId}"]`)?.textContent)
+			.toContain('Shipping it');
+		expect(countSent(central, 'listThreadPosts')).toBe(2);
+		expect(
+			page
+				.getByRole('list', { name: 'Posts on Release checklist' })
+				.element()
+				.querySelectorAll('[data-board-post]'),
+		).toHaveLength(2);
+	});
+
+	it('ends the phone page above the fixed bottom tab bar', async () => {
+		await page.viewport(390, 1002);
+		mountWorkspacesPage(boardCentral({ fillerThreadCount: 12 }), 'boards');
+		const threads = page.getByRole('list', { name: 'Threads' });
+		await expect.element(threads.getByText('Filler thread 12')).toBeVisible();
+		const tabBar = document.querySelector('[data-sb-phone-tab-bar]');
+		expect(tabBar).not.toBeNull();
+		// The page really scrolls, so the last thread can reach the bar.
+		expect(document.documentElement.scrollHeight).toBeGreaterThan(window.innerHeight);
+
+		window.scrollTo(0, document.documentElement.scrollHeight);
+
+		const lastThread = threads.element().querySelector('[data-board-thread]:last-child');
+		expect(lastThread).not.toBeNull();
+		await expect
+			.poll(() => lastThread?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY)
+			.toBeLessThanOrEqual(tabBar?.getBoundingClientRect().top ?? 0);
+	});
+
 	it('keeps the selected thread and a nudge draft across switching to Manage and back', async () => {
 		const central = boardCentral();
 		mountWorkspacesPage(central, 'boards');
@@ -289,5 +443,84 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		expect(central.sent.some((frame) => frame.request.call === 'sendPersonDirectNudge')).toBe(
 			false,
 		);
+	});
+
+	it('adds a host tab after Boards & Inbox and Manage in one inline row and switches to it and back', async () => {
+		// Arrange
+		mountWorkspacesPage(boardCentral(), 'boards', {
+			extraTabs: [
+				{
+					id: 'portal',
+					label: 'Portal',
+					content: createElement('p', null, 'Portal stand-in content'),
+				},
+			],
+		});
+		await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
+		const tabList = page.getByRole('tablist', { name: 'Workspaces view' }).element();
+		expect(tabList.classList.contains('grid-flow-col')).toBe(true);
+		expect(tabList.classList.contains('w-fit')).toBe(false);
+		const tabTops = ['Boards & Inbox', 'Manage', 'Portal'].map((name) =>
+			Math.round(page.getByRole('tab', { name }).element().getBoundingClientRect().top),
+		);
+		expect(new Set(tabTops).size).toBe(1);
+
+		// Act
+		await userEvent.click(page.getByRole('tab', { name: 'Portal' }));
+
+		// Assert
+		await expect.element(page.getByText('Portal stand-in content')).toBeVisible();
+		await expect
+			.element(page.getByRole('tab', { name: 'Portal' }))
+			.toHaveAttribute('aria-selected', 'true');
+		expect(document.querySelector('[data-sb-view="boards-inbox"]')?.checkVisibility()).toBe(false);
+
+		await userEvent.click(page.getByRole('tab', { name: 'Boards & Inbox' }));
+
+		await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
+		await expect
+			.element(page.getByRole('tab', { name: 'Boards & Inbox' }))
+			.toHaveAttribute('aria-selected', 'true');
+		expect(document.querySelector('[data-sb-view="boards-inbox"]')?.checkVisibility()).toBe(true);
+	});
+
+	it('keeps the two built-in tabs in their fitted layout when the host adds none', async () => {
+		mountWorkspacesPage(boardCentral(), 'boards');
+
+		await expect.element(page.getByRole('tab', { name: 'Manage' })).toBeVisible();
+		const tabList = page.getByRole('tablist', { name: 'Workspaces view' });
+		expect(tabList.element().classList.contains('w-fit')).toBe(true);
+		expect(tabList.getByRole('tab').elements()).toHaveLength(2);
+	});
+
+	it('restores the person’s resized Workbench split for the organization after a remount', async () => {
+		// Arrange
+		const unmount = mountWorkspacesPage(boardCentral(), 'boards');
+		const listHandle = page.getByRole('separator', { name: 'Resize Threads pane' });
+		await expect.element(listHandle).toHaveAttribute('aria-valuenow', '26');
+		const handleElement = listHandle.element();
+		if (!(handleElement instanceof HTMLElement))
+			throw new Error('The list handle is not an element');
+		handleElement.focus();
+
+		// Act
+		await userEvent.keyboard('{ArrowRight}');
+
+		// Assert: saved under the organization's key, then read back by a fresh mount.
+		await expect.element(listHandle).toHaveAttribute('aria-valuenow', '28');
+		const stored: unknown = JSON.parse(
+			window.localStorage.getItem(workbenchLayoutStorageKey(organizationId)) ?? 'null',
+		);
+		expect(stored).toEqual({ listPct: 28, inspectorPct: 26 });
+
+		unmount();
+		mountWorkspacesPage(boardCentral(), 'boards');
+
+		await expect
+			.element(page.getByRole('separator', { name: 'Resize Threads pane' }))
+			.toHaveAttribute('aria-valuenow', '28');
+		expect(
+			document.querySelector('[data-sb-workbench-grid]')?.getAttribute('data-wb-list-pct'),
+		).toBe('28');
 	});
 });

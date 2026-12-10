@@ -11,33 +11,45 @@ import type { BoardWorkspace } from '#sign-in-core/pages/islands/boards-inbox-ca
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
-/** The two Workspaces views: the Boards and the person's inbox, or workspace management. */
+/** The two built-in Workspaces views: the Boards and the person's inbox, or workspace management. */
 export type WorkspacesSubTab = 'boards' | 'manage';
+
+/** A view a host adds after the built-in two (for example an MCP portal's), keyed by its ID. */
+export interface WorkspacesExtraTab<ExtraTabId extends string> {
+	readonly id: ExtraTabId;
+	readonly label: string;
+	readonly content: React.ReactNode;
+}
 
 const subTabQueryKey = 'tab';
 
-/** `?tab=manage` opens Manage; anything else opens Boards & Inbox, the page's default view (D4). */
-export function readWorkspacesSubTab(search: string): WorkspacesSubTab {
-	return new URLSearchParams(search).get(subTabQueryKey) === 'manage' ? 'manage' : 'boards';
+/**
+ * `?tab=manage` opens Manage and `?tab=<id>` opens a host-added tab named in `extraTabIds`;
+ * anything else opens Boards & Inbox, the page's default view (D4).
+ */
+export function readWorkspacesSubTab<ExtraTabId extends string = never>(
+	search: string,
+	extraTabIds: readonly ExtraTabId[] = [],
+): WorkspacesSubTab | ExtraTabId {
+	const requested = new URLSearchParams(search).get(subTabQueryKey);
+	if (requested === 'manage') return 'manage';
+	const extraTab = extraTabIds.find((id) => id === requested);
+	return extraTab ?? 'boards';
 }
 
 /**
- * The same URL naming `tab=manage` for Manage and no `tab` for the default Boards & Inbox, so a
- * reload or a shared link reopens the chosen view.
+ * The same URL naming `tab=<view>` for any view but the default Boards & Inbox, which has no
+ * `tab`, so a reload or a shared link reopens the chosen view.
  */
 export function urlWithWorkspacesSubTab(
 	loc: { readonly pathname: string; readonly search: string; readonly hash: string },
-	tab: WorkspacesSubTab,
+	tab: string,
 ): string {
 	const params = new URLSearchParams(loc.search);
-	if (tab === 'manage') params.set(subTabQueryKey, 'manage');
-	else params.delete(subTabQueryKey);
+	if (tab === 'boards') params.delete(subTabQueryKey);
+	else params.set(subTabQueryKey, tab);
 	const search = params.toString();
 	return `${loc.pathname}${search.length > 0 ? `?${search}` : ''}${loc.hash}`;
-}
-
-function isWorkspacesSubTab(value: unknown): value is WorkspacesSubTab {
-	return value === 'boards' || value === 'manage';
 }
 
 /** The Boards view (and the Markdown it renders) loads the first time it is shown. */
@@ -56,40 +68,55 @@ function BoardsLoading(): React.ReactElement {
 }
 
 /**
- * Workspaces' page title with its segmented `Boards & Inbox | Manage` beside it. The title is the
- * page's only `<h1>`: Manage is rendered with `pageTitleFromHost` so it adds none of its own.
- * Manage (the existing panel) stays mounted under
+ * Workspaces' page title with its segmented `Boards & Inbox | Manage` (and any host-added tabs)
+ * beside it. The title is the page's only `<h1>`: Manage is rendered with `pageTitleFromHost` so
+ * it adds none of its own. Manage (the existing panel) stays mounted under
  * either tab, so its listing (which supplies Boards its workspaces), sheets and `#status` keep their
  * state; Boards mounts the first time it is shown and then stays, so a filter or selection survives
  * switching back and forth.
  */
-export function OrganizationWorkspacesTabs(props: {
-	readonly initialTab: WorkspacesSubTab;
+export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(props: {
+	readonly initialTab: WorkspacesSubTab | ExtraTabId;
 	readonly manage: React.ReactNode;
 	readonly organizationId: OrganizationId;
 	/** The workspaces Manage listed; null until its listing loaded. */
 	readonly workspaces: readonly BoardWorkspace[] | null;
 	readonly ports: PersonLinkCallPorts;
-	readonly onTabChange?: (tab: WorkspacesSubTab) => void;
+	/** Views added after Boards & Inbox and Manage; absent, the page has exactly those two. */
+	readonly extraTabs?: readonly WorkspacesExtraTab<ExtraTabId>[];
+	readonly onTabChange?: (tab: WorkspacesSubTab | ExtraTabId) => void;
 }): React.ReactElement {
-	const [tab, setTab] = React.useState<WorkspacesSubTab>(props.initialTab);
+	const extraTabs = props.extraTabs ?? [];
+	const [tab, setTab] = React.useState<WorkspacesSubTab | ExtraTabId>(props.initialTab);
 	const [boardsOpened, setBoardsOpened] = React.useState(props.initialTab === 'boards');
+
+	function knownTab(value: unknown): WorkspacesSubTab | ExtraTabId | null {
+		if (value === 'boards' || value === 'manage') return value;
+		return extraTabs.find((extraTab) => extraTab.id === value)?.id ?? null;
+	}
+
 	return (
 		<Tabs
 			value={tab}
 			onValueChange={(value): void => {
-				if (!isWorkspacesSubTab(value)) return;
-				setTab(value);
-				if (value === 'boards') setBoardsOpened(true);
-				props.onTabChange?.(value);
+				const next = knownTab(value);
+				if (next === null) return;
+				setTab(next);
+				if (next === 'boards') setBoardsOpened(true);
+				props.onTabChange?.(next);
 			}}
 		>
 			{/* The page's one title; the sub-tabs sit right-aligned beside it (owner-approved mock). */}
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<h1 className="text-xl font-semibold tracking-tight text-foreground">Workspaces</h1>
-				<TabsList aria-label="Workspaces view" layout="fit">
+				<TabsList aria-label="Workspaces view" layout={extraTabs.length > 0 ? 'inline' : 'fit'}>
 					<TabsTrigger value="boards">Boards & Inbox</TabsTrigger>
 					<TabsTrigger value="manage">Manage</TabsTrigger>
+					{extraTabs.map((extraTab) => (
+						<TabsTrigger key={extraTab.id} value={extraTab.id}>
+							{extraTab.label}
+						</TabsTrigger>
+					))}
 				</TabsList>
 			</div>
 			<TabsContent value="boards" keepMounted>
@@ -106,6 +133,11 @@ export function OrganizationWorkspacesTabs(props: {
 			<TabsContent value="manage" keepMounted>
 				{props.manage}
 			</TabsContent>
+			{extraTabs.map((extraTab) => (
+				<TabsContent key={extraTab.id} value={extraTab.id}>
+					{extraTab.content}
+				</TabsContent>
+			))}
 		</Tabs>
 	);
 }
