@@ -124,7 +124,7 @@ describe.runIf(jointSelected)('organization admin page against real central', ()
 		});
 		try {
 			const passagesBefore = owner.joint.publicLink.passages.length;
-			const page = await browser.openPage();
+			const page = await browser.openPage({ search: '?tab=manage' });
 			expect(await page.submitCreate({ name: 'research' })).toBe('Workspace created.');
 			// Act: the reloaded page's lines.
 			const lines = await page.changeRecordLines();
@@ -174,8 +174,8 @@ describe.runIf(jointSelected)('organization admin page against real central', ()
 			cookie: owner.cookie,
 		});
 		try {
-			const first = await browser.openPage();
-			const second = await browser.openPage();
+			const first = await browser.openPage({ search: '?tab=manage' });
+			const second = await browser.openPage({ search: '?tab=manage' });
 			const loadCalls = second.calls.length;
 			// Act: the delivered island, its form and its person links.
 			const created = await first.submitCreate({ name: 'research' });
@@ -248,7 +248,7 @@ describe.runIf(jointSelected)('organization admin page against real central', ()
 			cookie: owner.cookie,
 		});
 		try {
-			const page = await browser.openPage();
+			const page = await browser.openPage({ search: '?tab=manage' });
 			expect(await page.submitCreate({ name: 'research' })).toBe('Workspace created.');
 			const researchWorkspace = (await owner.observe()).workspaces.find(
 				(entry) => entry.name === 'research',

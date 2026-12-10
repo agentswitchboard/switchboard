@@ -109,8 +109,8 @@ export interface MemberRoleShown {
 
 export interface OrganizationAdminBrowser {
 	/**
-	 * A new tab on `/organization-admin` (with `search`, such as `?tab=boards`), once its island has
-	 * loaded central's overview.
+	 * A new tab on `/organization-admin` (with `search`, such as `?tab=manage` to open Manage rather
+	 * than the default Boards & Inbox), once its island has loaded central's overview.
 	 */
 	readonly openPage: (options?: {
 		readonly search?: string;

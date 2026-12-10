@@ -998,7 +998,7 @@ describe.runIf(artifactsDirectory !== null)(
 						}),
 					),
 				).toMatchObject({ result: 'created' });
-				const page = await browser.openPage();
+				const page = await browser.openPage({ search: '?tab=manage' });
 				const before = await observe(owned);
 				// The page's own load looked the existing workspace up; only the submit's calls count.
 				const loadCalls = page.calls.length;
@@ -1084,7 +1084,7 @@ describe.runIf(artifactsDirectory !== null)(
 				cookie: owned.ownerCookie,
 			});
 			try {
-				const page = await browser.openPage();
+				const page = await browser.openPage({ search: '?tab=manage' });
 				const operationId = await page.servedOperationId();
 				expect(
 					answerOf(
@@ -1187,7 +1187,7 @@ describe.runIf(artifactsDirectory !== null)(
 				cookie: owned.ownerCookie,
 			});
 			try {
-				const page = await browser.openPage();
+				const page = await browser.openPage({ search: '?tab=manage' });
 				const operationId = await page.servedOperationId();
 				expect(
 					answerOf(

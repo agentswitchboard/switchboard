@@ -300,7 +300,7 @@ describe.runIf(jointSelected)(
 			}
 		});
 
-		it('the Workspaces page titles itself once with Boards & Inbox | Manage right-aligned; Manage still creates, Boards & Inbox reads threads and the inbox from central over /ws/web, ?tab=boards reopens it, and the shell keeps four destinations on desktop and phone', async () => {
+		it('the Workspaces page opens on Boards & Inbox by default with one title and Boards & Inbox | Manage right-aligned; Manage (?tab=manage) still creates, switching back drops ?tab and reads threads and the inbox from central over /ws/web, ?tab=manage reopens Manage, and the shell keeps four destinations on desktop and phone', async () => {
 			// Arrange
 			const owner = await ownerAtCentral();
 			const browser = await startOrganizationAdminBrowser({
@@ -309,33 +309,48 @@ describe.runIf(jointSelected)(
 			});
 			try {
 				const page = await browser.openPage();
-				// Act 1: the page as served, then a create from Manage (the page reloads after it).
+				// Act 1: the page as served with no `tab`.
 				const served = await page.workspacesHeader();
+				const servedSearch = await page.search();
 				const desktopNavigation = await page.navigationLabels('Signed-in navigation');
-				expect(await page.submitCreate({ name: 'research' })).toBe('Workspace created.');
-				const workspaceId = (await owner.observe()).workspaces.find(
-					(workspace) => workspace.name === 'research',
-				)?.workspaceId;
-				// Assert 1: one `Workspaces` title, the sub-tabs right of it on its row, Manage first.
+				// Assert 1 (V4/D4): one `Workspaces` title, the sub-tabs right of it, Boards & Inbox selected.
 				expect(served).toEqual({
 					headings: ['Workspaces'],
 					tabs: [
-						{ label: 'Boards & Inbox', selected: false },
-						{ label: 'Manage', selected: true },
+						{ label: 'Boards & Inbox', selected: true },
+						{ label: 'Manage', selected: false },
 					],
 					tabsRightAligned: true,
 					statusElements: 1,
 				});
+				expect(servedSearch).toBe('');
 				expect(desktopNavigation).toEqual(['Approvals', 'Workspaces', 'People', 'Security']);
+
+				// Act 2: the person chooses Manage and creates a workspace (the page reloads after it).
+				await page.chooseWorkspacesTab('Manage');
+				const manageSearch = await page.search();
+				const manageHeader = await page.workspacesHeader();
+				expect(await page.submitCreate({ name: 'research' })).toBe('Workspace created.');
+				const reloadedSearch = await page.search();
+				const workspaceId = (await owner.observe()).workspaces.find(
+					(workspace) => workspace.name === 'research',
+				)?.workspaceId;
+				// Assert 2: Manage is named in the URL, so the reload after the create stays on it.
+				expect(manageSearch).toBe('?tab=manage');
+				expect(manageHeader.tabs).toEqual([
+					{ label: 'Boards & Inbox', selected: false },
+					{ label: 'Manage', selected: true },
+				]);
+				expect(reloadedSearch).toBe('?tab=manage');
 				expect(workspaceId).toBeDefined();
 
-				// Act 2: the person chooses Boards & Inbox.
+				// Act 3: the person chooses Boards & Inbox again.
 				const callsBefore = page.calls.length;
 				const answersBefore = page.answers.length;
 				await page.chooseWorkspacesTab('Boards & Inbox');
 				const boardsText = await page.boardsSettledText();
-				// Assert 2: the island read the workspace's threads and the person's inbox from central,
-				// central answered both, and the page shows what it answered.
+				// Assert 3: the island read the workspace's threads and the person's inbox from central,
+				// central answered both, the page shows what it answered, and the default drops `tab`.
 				expect(page.calls.slice(callsBefore)).toEqual([
 					{
 						call: 'listWorkspaceThreads',
@@ -352,7 +367,7 @@ describe.runIf(jointSelected)(
 				]);
 				expect(boardsText).toContain('Nothing names you here.');
 				expect(boardsText).toContain('No threads match.');
-				expect(await page.search()).toBe('?tab=boards');
+				expect(await page.search()).toBe('');
 				expect(await page.workspacesHeader()).toMatchObject({
 					headings: ['Workspaces'],
 					tabs: [
@@ -363,14 +378,24 @@ describe.runIf(jointSelected)(
 					statusElements: 1,
 				});
 
-				// Act 3: a link to ?tab=boards, on a phone.
-				const reopened = await browser.openPage({ search: '?tab=boards' });
+				// Act 4: a link to ?tab=manage.
+				const manageLink = await browser.openPage({ search: '?tab=manage' });
+				const manageLinkHeader = await manageLink.workspacesHeader();
+				// Assert 4: Manage opens straight away.
+				expect(manageLinkHeader.tabs).toEqual([
+					{ label: 'Boards & Inbox', selected: false },
+					{ label: 'Manage', selected: true },
+				]);
+				expect(await manageLink.workspaceLines()).toHaveLength(1);
+
+				// Act 5: the plain page link, on a phone.
+				const reopened = await browser.openPage();
 				const reopenedText = await reopened.boardsSettledText();
 				const phone = await reopened.pageOverflowAt(390, 844);
 				const phoneNavigation = await reopened.navigationLabels('Tab navigation');
 				const phoneHeader = await reopened.workspacesHeader();
-				// Assert 3: Boards & Inbox opens straight away, fits the phone, and the tab bar holds
-				// the same four destinations.
+				// Assert 5: Boards & Inbox opens by default, fits the phone, and the tab bar holds the
+				// same four destinations.
 				expect(reopenedText).toContain('Nothing names you here.');
 				expect(phoneHeader.tabs).toEqual([
 					{ label: 'Boards & Inbox', selected: true },

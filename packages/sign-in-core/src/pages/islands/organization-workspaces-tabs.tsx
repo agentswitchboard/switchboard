@@ -16,18 +16,21 @@ export type WorkspacesSubTab = 'boards' | 'manage';
 
 const subTabQueryKey = 'tab';
 
-/** `?tab=boards` opens Boards & Inbox; anything else keeps Manage, the page's first view. */
+/** `?tab=manage` opens Manage; anything else opens Boards & Inbox, the page's default view (D4). */
 export function readWorkspacesSubTab(search: string): WorkspacesSubTab {
-	return new URLSearchParams(search).get(subTabQueryKey) === 'boards' ? 'boards' : 'manage';
+	return new URLSearchParams(search).get(subTabQueryKey) === 'manage' ? 'manage' : 'boards';
 }
 
-/** The same URL naming `tab`, so a reload or a shared link reopens the chosen view. */
+/**
+ * The same URL naming `tab=manage` for Manage and no `tab` for the default Boards & Inbox, so a
+ * reload or a shared link reopens the chosen view.
+ */
 export function urlWithWorkspacesSubTab(
 	loc: { readonly pathname: string; readonly search: string; readonly hash: string },
 	tab: WorkspacesSubTab,
 ): string {
 	const params = new URLSearchParams(loc.search);
-	if (tab === 'boards') params.set(subTabQueryKey, 'boards');
+	if (tab === 'manage') params.set(subTabQueryKey, 'manage');
 	else params.delete(subTabQueryKey);
 	const search = params.toString();
 	return `${loc.pathname}${search.length > 0 ? `?${search}` : ''}${loc.hash}`;
@@ -56,8 +59,9 @@ function BoardsLoading(): React.ReactElement {
  * Workspaces' page title with its segmented `Boards & Inbox | Manage` beside it. The title is the
  * page's only `<h1>`: Manage is rendered with `pageTitleFromHost` so it adds none of its own.
  * Manage (the existing panel) stays mounted under
- * either tab, so its listing, sheets and `#status` keep their state; Boards mounts the first time
- * it is chosen and then stays, so a filter or selection survives switching back and forth.
+ * either tab, so its listing (which supplies Boards its workspaces), sheets and `#status` keep their
+ * state; Boards mounts the first time it is shown and then stays, so a filter or selection survives
+ * switching back and forth.
  */
 export function OrganizationWorkspacesTabs(props: {
 	readonly initialTab: WorkspacesSubTab;

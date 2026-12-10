@@ -17,6 +17,7 @@ import {
 import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import {
 	OrganizationWorkspacesTabs,
+	readWorkspacesSubTab,
 	type WorkspacesSubTab,
 } from '#sign-in-core/pages/islands/organization-workspaces-tabs';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
@@ -156,9 +157,36 @@ afterEach(async () => {
 });
 
 describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
-	it('opens on Manage with nothing read from the Boards until that tab is chosen', async () => {
+	it('opens a URL with no tab on Boards & Inbox, reading the Boards, with Manage mounted behind it', async () => {
 		const central = boardCentral();
-		mountWorkspacesPage(central, 'manage');
+		mountWorkspacesPage(central, readWorkspacesSubTab(''));
+
+		await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
+		await expect
+			.element(page.getByRole('tab', { name: 'Boards & Inbox' }))
+			.toHaveAttribute('aria-selected', 'true');
+		await expect
+			.element(page.getByRole('tab', { name: 'Manage' }))
+			.toHaveAttribute('aria-selected', 'false');
+		expect(central.sent.map((frame) => frame.request.call)).toEqual([
+			'listWorkspaceThreads',
+			'fetchPersonInbox',
+		]);
+		// Manage is mounted (hidden) from the start, so its listing and `#status` load under Boards.
+		expect(document.querySelectorAll('#status')).toHaveLength(1);
+		expect(document.querySelector('[data-sb-view="workspaces"]')?.checkVisibility()).toBe(false);
+
+		await userEvent.click(page.getByRole('tab', { name: 'Manage' }));
+
+		await expect
+			.element(page.getByRole('button', { name: 'Manage stand-in control' }))
+			.toBeVisible();
+		expect(document.querySelectorAll('#status')).toHaveLength(1);
+	});
+
+	it('opens ?tab=manage on Manage with nothing read from the Boards until that tab is chosen', async () => {
+		const central = boardCentral();
+		mountWorkspacesPage(central, readWorkspacesSubTab('?tab=manage'));
 
 		await expect
 			.element(page.getByRole('button', { name: 'Manage stand-in control' }))

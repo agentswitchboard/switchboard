@@ -106,7 +106,7 @@ function OrganizationAdminShellRoute(props: {
 		null,
 	);
 	const [initialSubTab] = React.useState<WorkspacesSubTab>(() =>
-		typeof window === 'undefined' ? 'manage' : readWorkspacesSubTab(window.location.search),
+		readWorkspacesSubTab(typeof window === 'undefined' ? '' : window.location.search),
 	);
 
 	const handleWorkspacesChanged = React.useCallback(

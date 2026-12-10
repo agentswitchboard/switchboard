@@ -7,46 +7,46 @@ import {
 
 describe('Workspaces sub-tab URL', () => {
 	it.each([
+		{ search: '', expected: 'boards' },
 		{ search: '?tab=boards', expected: 'boards' },
-		{ search: '?createWorkspace=staging&tab=boards', expected: 'boards' },
-		{ search: '', expected: 'manage' },
+		{ search: '?tab=Manage', expected: 'boards' },
+		{ search: '?tab=', expected: 'boards' },
 		{ search: '?tab=manage', expected: 'manage' },
-		{ search: '?tab=Boards', expected: 'manage' },
-		{ search: '?tab=', expected: 'manage' },
+		{ search: '?createWorkspace=staging&tab=manage', expected: 'manage' },
 	] as const)('reads $search as $expected', ({ search, expected }) => {
 		expect(readWorkspacesSubTab(search)).toBe(expected);
 	});
 
-	it('names Boards & Inbox while keeping the other parameters and the hash', () => {
+	it('names Manage while keeping the other parameters and the hash', () => {
 		const url = urlWithWorkspacesSubTab(
 			{
 				pathname: '/organization-admin',
 				search: '?createWorkspace=staging&createWorkspaceDescription=QA',
 				hash: '#members',
 			},
-			'boards',
+			'manage',
 		);
 
 		expect(url).toBe(
-			'/organization-admin?createWorkspace=staging&createWorkspaceDescription=QA&tab=boards#members',
+			'/organization-admin?createWorkspace=staging&createWorkspaceDescription=QA&tab=manage#members',
 		);
 	});
 
-	it('drops only the tab for Manage, with no empty query left behind', () => {
+	it('drops only the tab for the default Boards & Inbox, with no empty query left behind', () => {
 		expect(
 			urlWithWorkspacesSubTab(
 				{
 					pathname: '/organization-admin',
-					search: '?tab=boards&createWorkspace=staging',
+					search: '?tab=manage&createWorkspace=staging',
 					hash: '',
 				},
-				'manage',
+				'boards',
 			),
 		).toBe('/organization-admin?createWorkspace=staging');
 		expect(
 			urlWithWorkspacesSubTab(
-				{ pathname: '/organization-admin', search: '?tab=boards', hash: '#top' },
-				'manage',
+				{ pathname: '/organization-admin', search: '?tab=manage', hash: '#top' },
+				'boards',
 			),
 		).toBe('/organization-admin#top');
 	});
