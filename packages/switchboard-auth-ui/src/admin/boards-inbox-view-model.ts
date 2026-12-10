@@ -108,15 +108,35 @@ export function threadSeatsMachine(thread: BoardThreadView, machineId: string): 
 	);
 }
 
+/**
+ * The thread as seen with one Mac chosen: seated people stay, seated agent sessions on other Macs
+ * leave, so neither their badges nor their Nudge actions show (D7, R6's mixed-Mac case).
+ */
+function withSeatedActorsOnMachine(thread: BoardThreadView, machineId: string): BoardThreadView {
+	return {
+		...thread,
+		seatedActors: thread.seatedActors.filter(
+			(actor) => actor.kind !== 'agentSession' || actor.machineId === machineId,
+		),
+	};
+}
+
+/**
+ * The threads in the chosen workspace; with a Mac chosen, only threads seating an agent on it, each
+ * showing only that Mac's seated agents.
+ */
 export function filterBoardThreads(
 	threads: readonly BoardThreadView[],
 	filter: BoardsInboxFilter,
 ): readonly BoardThreadView[] {
-	return threads.filter(
-		(thread) =>
-			(filter.workspaceId === null || thread.workspaceId === filter.workspaceId) &&
-			(filter.machineId === null || threadSeatsMachine(thread, filter.machineId)),
+	const { machineId } = filter;
+	const inWorkspace = threads.filter(
+		(thread) => filter.workspaceId === null || thread.workspaceId === filter.workspaceId,
 	);
+	if (machineId === null) return inWorkspace;
+	return inWorkspace
+		.filter((thread) => threadSeatsMachine(thread, machineId))
+		.map((thread) => withSeatedActorsOnMachine(thread, machineId));
 }
 
 /**

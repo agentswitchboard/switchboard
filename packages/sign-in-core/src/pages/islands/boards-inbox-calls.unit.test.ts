@@ -33,11 +33,16 @@ const builder = {
 	sessionLiveness: 'idle',
 } as const;
 
-function thread(threadId: string, workspaceId: string, lastPostAtMs: number | null): unknown {
+function thread(
+	threadId: string,
+	workspaceId: string,
+	lastPostAtMs: number | null,
+	title = threadId === releaseThreadId ? 'Release checklist' : 'Docs pass',
+): unknown {
 	return {
 		workspaceId,
 		threadId,
-		title: threadId === releaseThreadId ? 'Release checklist' : 'Docs pass',
+		title,
 		state: 'active',
 		postCount: 3,
 		lastPostAtMs,
@@ -228,6 +233,138 @@ describe('Boards & Inbox reads over the person link', () => {
 				},
 			],
 		});
+	});
+
+	it('follows each read’s continuation cursor so threads, posts and inbox items past page one show', async () => {
+		// Arrange: each read's first page names a cursor; its second, newer page ends the read.
+		const threadCursor = '019a3dce-7000-7000-8000-0000000000c1';
+		const postCursor = '019a3dce-7000-7000-8000-0000000000c2';
+		const inboxCursor = '019a3dce-7000-7000-8000-0000000000c3';
+		const newerThreadId = '019a3dce-7000-7000-8000-0000000000d1';
+		const newerPostId = '019a3dce-7000-7000-8000-0000000000d2';
+		const inboxItem = (itemPostId: string, createdAtMs: number): unknown => ({
+			workspaceId: stagingId,
+			threadId: releaseThreadId,
+			postId: itemPostId,
+			authorActorId: agentActorId,
+			authorIdentity: builder.identity,
+			body: 'Please review',
+			createdAtMs,
+			read: false,
+		});
+		const post = (pagePostId: string, body: string, createdAtMs: number): unknown => ({
+			workspaceId: stagingId,
+			threadId: releaseThreadId,
+			postId: pagePostId,
+			authorActorId: agentActorId,
+			authorIdentity: builder.identity,
+			body,
+			addressees: [],
+			createdAtMs,
+		});
+		const central = scriptedBoardCentral({
+			organizationId,
+			script: (frame) => {
+				const body = frame.request.envelope.body;
+				switch (frame.request.call) {
+					case 'listWorkspaceThreads':
+						return body['after'] === null
+							? { threads: [thread(releaseThreadId, stagingId, 10)], next: threadCursor }
+							: { threads: [thread(newerThreadId, stagingId, 50, 'Newer thread')], next: null };
+					case 'listThreadPosts':
+						return body['cursor'] === null
+							? { posts: [post(postId, 'Older', 40)], actors: [builder], nextCursor: postCursor }
+							: {
+									posts: [post(newerPostId, 'Recent reply', 60)],
+									actors: [builder],
+									nextCursor: null,
+								};
+					case 'fetchPersonInbox':
+						return body['after'] === null
+							? { items: [inboxItem(postId, 30)], next: inboxCursor }
+							: { items: [inboxItem(newerPostId, 70)], next: null };
+					default:
+						throw new Error(`Unexpected call ${frame.request.call}`);
+				}
+			},
+		});
+		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+		const stagingOnly = [{ workspaceId: stagingId, name: 'staging' }];
+
+		// Act
+		const listed = await loadWorkspaceThreads({
+			link,
+			workspaces: stagingOnly,
+			nextId: central.ports.nextId,
+		});
+		const posts = await loadThreadPosts({
+			link,
+			workspaceId: stagingId,
+			threadId: releaseThreadId,
+			nextId: central.ports.nextId,
+		});
+		const inbox = await loadPersonInbox({
+			link,
+			workspaces: stagingOnly,
+			threads: listed.threads.kind === 'loaded' ? listed.threads.value : [],
+			seatedActors: listed.seatedActors,
+			nextId: central.ports.nextId,
+		});
+
+		// Assert
+		expect(
+			central.sent.map((frame) => [
+				frame.request.call,
+				'after' in frame.request.envelope.body
+					? frame.request.envelope.body['after']
+					: frame.request.envelope.body['cursor'],
+			]),
+		).toEqual([
+			['listWorkspaceThreads', null],
+			['listWorkspaceThreads', threadCursor],
+			['listThreadPosts', null],
+			['listThreadPosts', postCursor],
+			['fetchPersonInbox', null],
+			['fetchPersonInbox', inboxCursor],
+		]);
+		expect(
+			listed.threads.kind === 'loaded' ? listed.threads.value.map((item) => item.title) : [],
+		).toEqual(['Newer thread', 'Release checklist']);
+		expect(posts.kind === 'loaded' ? posts.value.map((item) => item.markdown) : []).toEqual([
+			'Older',
+			'Recent reply',
+		]);
+		expect(inbox.kind === 'loaded' ? inbox.value.map((item) => item.postId) : []).toEqual([
+			postId,
+			newerPostId,
+		]);
+	});
+
+	it('fails a read whose continuation cursor repeats instead of asking for it forever', async () => {
+		// Arrange
+		const repeatingCursor = '019a3dce-7000-7000-8000-0000000000c4';
+		const central = scriptedBoardCentral({
+			organizationId,
+			script: () => ({
+				threads: [thread(releaseThreadId, stagingId, 10)],
+				next: repeatingCursor,
+			}),
+		});
+		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+
+		// Act
+		const listed = await loadWorkspaceThreads({
+			link,
+			workspaces: [{ workspaceId: stagingId, name: 'staging' }],
+			nextId: central.ports.nextId,
+		});
+
+		// Assert
+		expect(listed.threads).toEqual({
+			kind: 'failed',
+			message: 'Switchboard did not answer. Try again.',
+		});
+		expect(central.sent).toHaveLength(2);
 	});
 
 	it('reports a link that dropped as a failed read the person can retry', async () => {

@@ -18,6 +18,10 @@ import type {
 } from '@agent-collaboration/switchboard-ui/markdown';
 import * as React from 'react';
 
+import {
+	createComposeRecipientStore,
+	type ComposeRecipientStore,
+} from '#sign-in-core/pages/islands/compose-recipient-store';
 import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
 
 /**
@@ -117,14 +121,24 @@ export function LiveComposeNudgeHost(props: {
 	const { sendComposeRequest, createOperationId } = props;
 	// One store per mount: the shell keys this host by organization, so another organization's
 	// drafts never leak in. Islands render on the client only, so the stored draft is read at once.
-	const [store] = React.useState((): ComposeDraftStore =>
-		createComposeDraftStore({
-			storage: props.storage ?? memoryComposeDraftStorage(),
-			organizationId: props.organizationId,
-		}),
+	const [{ store, recipientStore }] = React.useState(
+		(): { readonly store: ComposeDraftStore; readonly recipientStore: ComposeRecipientStore } => {
+			const storage = props.storage ?? memoryComposeDraftStorage();
+			return {
+				store: createComposeDraftStore({ storage, organizationId: props.organizationId }),
+				recipientStore: createComposeRecipientStore({
+					storage,
+					organizationId: props.organizationId,
+				}),
+			};
+		},
 	);
 	const [draft, setDraft] = React.useState<ComposeDraft | null>(() => store.load());
-	const [recipient, setRecipient] = React.useState<RecipientContext>({});
+	// A restored draft keeps the liveness its opening page read, so an offline guard survives reload.
+	const [recipient, setRecipient] = React.useState<RecipientContext>(() => {
+		const restoredLiveness = draft === null ? undefined : recipientStore.loadFor(draft.target);
+		return restoredLiveness === undefined ? {} : { recipientLiveness: restoredLiveness };
+	});
 	const [sendStatus, setSendStatus] = React.useState<ComposeSendStatus>(IDLE);
 
 	const changeDraft = React.useCallback(
@@ -140,6 +154,7 @@ export function LiveComposeNudgeHost(props: {
 			openComposer: (request): void => {
 				const next = openedDraft(store.load(), request);
 				store.save(next);
+				recipientStore.save(next.target, request.recipientLiveness);
 				setDraft(next);
 				setRecipient({
 					...(request.recipientLiveness === undefined
@@ -151,15 +166,16 @@ export function LiveComposeNudgeHost(props: {
 				});
 			},
 		}),
-		[store],
+		[store, recipientStore],
 	);
 
 	const discard = React.useCallback((): void => {
 		store.clear();
+		recipientStore.clear();
 		setDraft(null);
 		setRecipient({});
 		setSendStatus(IDLE);
-	}, [store]);
+	}, [store, recipientStore]);
 
 	const send = React.useCallback(
 		(request: ComposeSendRequest): void => {
@@ -190,14 +206,16 @@ export function LiveComposeNudgeHost(props: {
 						return;
 					}
 					// Storage holds the latest text: an edit made in flight survives the confirmation.
-					setDraft(store.confirmSend(request.operationId));
+					const remaining = store.confirmSend(request.operationId);
+					if (remaining === null) recipientStore.clear();
+					setDraft(remaining);
 					setSendStatus(IDLE);
 					toast.success(
 						request.target.kind === 'directNudge' ? 'Nudge delivered' : 'Posted to Board',
 					);
 				});
 		},
-		[sendComposeRequest, store],
+		[sendComposeRequest, store, recipientStore],
 	);
 
 	return (

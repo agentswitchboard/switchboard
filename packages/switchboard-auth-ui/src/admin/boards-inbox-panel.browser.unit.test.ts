@@ -285,4 +285,41 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		expect(document.querySelector('[aria-label="Threads"]')).toBeNull();
 		await expect.element(page.getByRole('list', { name: 'My Inbox' })).toBeVisible();
 	});
+
+	it('keeps a mixed-Mac thread for the chosen Mac but shows only that Mac’s agents and Nudges', async () => {
+		// Arrange: one thread seats builder-agent on the studio Mac and deploy-agent on the laptop.
+		const mixedThread: BoardThreadView = {
+			...releaseThread,
+			threadId: 'thread-mixed',
+			title: 'Mixed Macs',
+			seatedActors: [...releaseThread.seatedActors, ...deployThread.seatedActors],
+		};
+		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
+		mountInBrowser(
+			createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge, threads: [mixedThread] }),
+		);
+
+		// Act
+		await userEvent.click(page.getByRole('button', { name: 'Mac …000000a1' }));
+		await userEvent.click(page.getByRole('button', { name: /^Mixed Macs/u }));
+
+		// Assert
+		await expect.element(page.getByRole('list', { name: 'Posts on Mixed Macs' })).toBeVisible();
+		expect(document.querySelectorAll('[data-board-thread]')).toHaveLength(1);
+		expect(document.querySelector('[data-seated-agent="actor-builder"]')).not.toBeNull();
+		expect(document.querySelector('[data-seated-agent="actor-deployer"]')).toBeNull();
+		expect(document.querySelector('[aria-label="Nudge deploy-agent"]')).toBeNull();
+		await userEvent.click(
+			page
+				.getByRole('list', { name: 'Threads' })
+				.getByRole('button', { name: 'Nudge builder-agent' }),
+		);
+		expect(onNudge).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				machineId: studioMac,
+				sessionId: 'claude-session-builder',
+				sourceThreadId: 'thread-mixed',
+			}),
+		);
+	});
 });

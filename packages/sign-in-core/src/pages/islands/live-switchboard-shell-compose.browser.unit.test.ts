@@ -6,6 +6,7 @@ import {
 	type ComposeSendRequest,
 	type DirectNudgeComposeTarget,
 } from '@agent-collaboration/switchboard-ui/compose-draft';
+import type { NudgeRecipientLiveness } from '@agent-collaboration/switchboard-ui/markdown';
 import { createElement, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
@@ -14,6 +15,7 @@ import { page, userEvent } from 'vitest/browser';
 import { z } from 'zod';
 
 import { signedInNavigationStateSchema } from '#sign-in-core/contracts/sign-in-navigation';
+import { composeRecipientStorageKey } from '#sign-in-core/pages/islands/compose-recipient-store';
 import { useComposeNudge } from '#sign-in-core/pages/islands/live-compose-nudge';
 import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import type { ComposeSendResult } from '#sign-in-core/pages/islands/person-link-compose-sender';
@@ -81,15 +83,22 @@ function sequentialUuidV7s(): () => string {
 	};
 }
 
+function clearComposeStorage(): void {
+	for (const organizationId of [organization.organizationId, otherOrganization.organizationId]) {
+		draftStore(organizationId).clear();
+		window.localStorage.removeItem(composeRecipientStorageKey(organizationId));
+	}
+}
+
 /** A page inside the shell whose Nudge button opens the shell's composer, as Boards & Inbox does. */
-function NudgingPage(): ReactElement {
+function NudgingPage(props: { readonly liveness: NudgeRecipientLiveness }): ReactElement {
 	const compose = useComposeNudge();
 	return createElement(
 		'button',
 		{
 			type: 'button',
 			onClick: (): void => {
-				compose?.openComposer({ target: nudgeTarget, recipientLiveness: 'active' });
+				compose?.openComposer({ target: nudgeTarget, recipientLiveness: props.liveness });
 			},
 		},
 		'Nudge reviewer-agent',
@@ -99,6 +108,7 @@ function NudgingPage(): ReactElement {
 function mountShell(
 	send: (request: ComposeSendRequest) => Promise<ComposeSendResult>,
 	createOperationId = sequentialUuidV7s(),
+	liveness: NudgeRecipientLiveness = 'active',
 ): void {
 	mountInBrowser(
 		createElement(
@@ -109,7 +119,7 @@ function mountShell(
 				onSendComposeRequest: send,
 				createOperationId,
 			},
-			createElement(NudgingPage),
+			createElement(NudgingPage, { liveness }),
 		),
 	);
 }
@@ -119,14 +129,12 @@ function readHorizontalPageOverflow(): number {
 }
 
 beforeEach(() => {
-	draftStore().clear();
-	draftStore(otherOrganization.organizationId).clear();
+	clearComposeStorage();
 });
 
 afterEach(async () => {
 	unmountAll();
-	draftStore().clear();
-	draftStore(otherOrganization.organizationId).clear();
+	clearComposeStorage();
 	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
 });
 
@@ -273,5 +281,49 @@ describe('LiveSwitchboardShell floating composer in real Chromium', () => {
 			.element(page.getByRole('textbox', { name: 'Nudge message' }))
 			.toHaveTextContent('Half-written nudge');
 		expect(draftStore().load()?.uiState).toBe('open');
+	});
+
+	it('keeps an offline recipient’s draft blocked after the shell remounts on another page', async () => {
+		// Arrange: a draft to an offline agent, written on one page.
+		const send = vi.fn(async (_request: ComposeSendRequest): Promise<ComposeSendResult> => ({
+			kind: 'confirmed',
+		}));
+		mountShell(send, sequentialUuidV7s(), 'offline');
+		await userEvent.click(page.getByRole('button', { name: 'Nudge reviewer-agent' }));
+		await userEvent.click(page.getByRole('textbox', { name: 'Nudge message' }));
+		await userEvent.keyboard('Please rebase');
+		await expect.poll(() => draftStore().load()?.markdown).toBe('Please rebase');
+		await expect.element(page.getByText('reviewer-agent is offline')).toBeVisible();
+
+		// Act: a top-level navigation or reload mounts a fresh shell that restores the draft.
+		unmountAll();
+		mountShell(send);
+
+		// Assert
+		const panel = page.getByRole('region', { name: 'Nudge · reviewer-agent' });
+		await expect.element(panel).toBeVisible();
+		await expect
+			.element(page.getByRole('textbox', { name: 'Nudge message' }))
+			.toHaveTextContent('Please rebase');
+		await expect.element(page.getByText('reviewer-agent is offline')).toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Send Nudge' })).toBeDisabled();
+		await expect.element(page.getByRole('button', { name: 'Post on Board instead' })).toBeVisible();
+		expect(send).not.toHaveBeenCalled();
+	});
+
+	it('drops the remembered offline state with the discarded draft', async () => {
+		// Arrange
+		mountShell(vi.fn(), sequentialUuidV7s(), 'offline');
+		await userEvent.click(page.getByRole('button', { name: 'Nudge reviewer-agent' }));
+		await expect.element(page.getByText('reviewer-agent is offline')).toBeVisible();
+
+		// Act
+		await userEvent.click(page.getByRole('button', { name: 'Discard draft' }));
+
+		// Assert
+		await expect.poll(() => document.querySelector('[data-sb-compose-state]')).toBeNull();
+		expect(
+			window.localStorage.getItem(composeRecipientStorageKey(organization.organizationId)),
+		).toBeNull();
 	});
 });

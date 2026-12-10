@@ -89,6 +89,17 @@ describe('Boards & Inbox filters', () => {
 		expect(onStudio.map((item) => item.threadId)).toEqual(['release', 'mixed']);
 	});
 
+	it('shows only the chosen Mac’s seated agents on a kept thread, keeping seated people', () => {
+		// Act
+		const onStudio = filterBoardThreads(threads, { ...allBoardsFilter, machineId: studioMac });
+
+		// Assert
+		expect(onStudio.map((item) => item.seatedActors.map((actor) => actor.actorId))).toEqual([
+			['builder', 'person-1'],
+			['tester'],
+		]);
+	});
+
 	it('combines the workspace and Mac filters', () => {
 		const filtered = filterBoardThreads(threads, {
 			...allBoardsFilter,
