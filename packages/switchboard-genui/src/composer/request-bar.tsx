@@ -173,7 +173,7 @@ export function RequestBar<TView>({
 			<div
 				data-sb-request-bar-box=""
 				className={cn(
-					'sb-request-bar-box relative flex cursor-text flex-col gap-2.5 overflow-hidden rounded-xl border bg-input p-3',
+					'relative flex cursor-text flex-col gap-2.5 overflow-hidden rounded-xl border bg-input p-3',
 					isStreaming
 						? 'border-composer-border ring-2 ring-composer/15'
 						: 'border-border focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20',
@@ -210,10 +210,9 @@ export function RequestBar<TView>({
 							onDismissStream === undefined ? null : (
 								<Button
 									type="button"
-									variant="outline"
+									variant="composer-cancel"
 									shape="pill"
 									size="xs"
-									className="sb-bar-cancel"
 									onClick={(): void => {
 										onDismissStream();
 										inputRef.current?.focus();
@@ -284,7 +283,8 @@ export function RequestBar<TView>({
 								variant="chip"
 								size="2xs"
 								shape="pill"
-								className="sb-phone-hitbox shrink-0"
+								phoneHitbox
+								className="shrink-0"
 								onClick={chip.onSelect}
 							>
 								{chip.icon ?? null}

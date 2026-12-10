@@ -164,7 +164,7 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 						type="button"
 						id="step-up-passkey"
 						size="lg"
-						className="w-full justify-center"
+						className="w-full"
 						disabled={busy}
 						onClick={props.onConfirmPasskey}
 					>
@@ -213,7 +213,7 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 								}}
 							/>
 						</div>
-						<Button type="submit" size="lg" className="w-full justify-center" disabled={busy}>
+						<Button type="submit" size="lg" className="w-full" disabled={busy}>
 							{props.pendingMethod === 'app' ? (
 								<Spinner />
 							) : (
@@ -258,7 +258,7 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 								required
 							/>
 						</div>
-						<Button type="submit" size="lg" className="w-full justify-center" disabled={busy}>
+						<Button type="submit" size="lg" className="w-full" disabled={busy}>
 							{props.pendingMethod === 'recovery' ? (
 								<Spinner />
 							) : (
@@ -348,21 +348,18 @@ export function StepUpConfirmationDialog(props: StepUpConfirmationDialogProps): 
 				if (!busy) dismiss();
 			}}
 		>
-			<AlertDialogContent className="max-w-md gap-6 p-6 sm:p-7" data-sb-step-up-dialog="">
+			<AlertDialogContent data-sb-step-up-dialog="">
 				<BrandMark />
-				<AlertDialogHeader className="gap-0">
+				<AlertDialogHeader>
 					<div className="flex items-start gap-3.5">
 						<span className="grid size-11 shrink-0 place-items-center rounded-xl border border-border bg-input text-primary-text">
 							<StepUpMethodIcon method={dialogMethod} />
 						</span>
 						<div className="flex min-w-0 flex-col gap-1 pt-0.5">
-							<AlertDialogTitle
-								id={stepUpHeadingId}
-								className="text-lg leading-tight font-semibold tracking-tight text-foreground"
-							>
+							<AlertDialogTitle id={stepUpHeadingId} tone="ceremony">
 								{formProps.heading ?? "Confirm it's you"}
 							</AlertDialogTitle>
-							<AlertDialogDescription className="text-sm leading-snug text-muted-foreground">
+							<AlertDialogDescription>
 								{formProps.description ?? defaultFormDescription}
 							</AlertDialogDescription>
 						</div>

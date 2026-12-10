@@ -1,24 +1,24 @@
 @import '@xyflow/react/dist/style.css';
 
-.sb-topology-canvas .react-flow {
+[data-sb-topology-canvas] .react-flow {
 	background-color: var(--sb-bg-input);
 }
 
-.sb-topology-canvas .react-flow__node {
+[data-sb-topology-canvas] .react-flow__node {
 	padding: 0;
 	border: none;
 	background: transparent;
 	box-shadow: none;
 }
 
-.sb-topology-canvas .react-flow__handle {
+[data-sb-topology-canvas] .react-flow__handle {
 	width: 7px;
 	height: 7px;
 	background-color: var(--sb-primary);
 	border: 1px solid var(--sb-bg-canvas);
 }
 
-.sb-topology-canvas .react-flow__controls {
+[data-sb-topology-canvas] .react-flow__controls {
 	background-color: var(--sb-bg-surface);
 	border: 1px solid var(--sb-border-default);
 	border-radius: 8px;
@@ -26,14 +26,14 @@
 	box-shadow: none;
 }
 
-.sb-topology-canvas .react-flow__controls-button {
+[data-sb-topology-canvas] .react-flow__controls-button {
 	background-color: var(--sb-bg-surface);
 	border-bottom-color: var(--sb-border-subtle);
 	color: var(--sb-text-secondary);
 	fill: currentColor;
 }
 
-.sb-topology-canvas .react-flow__controls-button:hover {
+[data-sb-topology-canvas] .react-flow__controls-button:hover {
 	background-color: var(--sb-control-hover);
 	color: var(--sb-text-primary);
 }

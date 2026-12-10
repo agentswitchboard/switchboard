@@ -193,7 +193,7 @@ export function SwitchboardSectionRenderer({
 									type="button"
 									variant={choice.destructive ? 'destructive' : 'outline'}
 									size="sm"
-									className="sb-phone-hitbox"
+									phoneHitbox
 									// Short visible verb; the accessible name keeps the target so screen
 									// readers can tell "Remove YubiKey…" from "Remove MacBook…".
 									aria-label={`${choice.actionLabel} ${choice.targetTitle}`}

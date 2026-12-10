@@ -47,9 +47,18 @@ export interface ConfirmedDestructiveButtonProps {
 	readonly dialogConfirmLabel: string;
 	readonly dialogConfirmIcon?: ReactNode;
 	readonly disabled?: boolean;
+	/** Centres a 44px x 44px phone tap target on the resting button (see `Button` `phoneHitbox`). */
+	readonly phoneHitbox?: boolean;
+	/**
+	 * Lets the label wrap onto more lines inside a narrow container (for example a fixed-width
+	 * table action column) instead of overflowing it.
+	 */
+	readonly wrap?: boolean;
 	readonly className?: string;
 	readonly onConfirm: () => void;
 }
+
+const WRAPPING_BUTTON_CLASS = 'h-auto max-w-full whitespace-normal py-1 text-center';
 
 function resolveRestingSize(
 	iconOnly: boolean,
@@ -135,7 +144,8 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 				disabled={disabled}
 				aria-busy={isArming ? true : undefined}
 				aria-label={iconOnlyResting ? props.label : undefined}
-				className={cn(props.className)}
+				phoneHitbox={props.phoneHitbox === true}
+				className={cn(props.wrap === true ? WRAPPING_BUTTON_CLASS : undefined, props.className)}
 				onBlur={(event): void => {
 					const nextFocus = event.relatedTarget;
 					if (

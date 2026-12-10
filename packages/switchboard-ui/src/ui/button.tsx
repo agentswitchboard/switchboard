@@ -30,6 +30,9 @@ const buttonVariants = cva(
 					'bg-destructive-solid text-destructive-foreground font-semibold hover:bg-destructive-solid/90',
 				positive:
 					'bg-positive-tint text-positive border-positive-border font-semibold hover:bg-positive/20',
+				/** Composer-tinted Cancel shown in the Request Bar while a view streams. */
+				'composer-cancel':
+					'bg-composer-tint text-composer border-composer-border hover:bg-composer-tint hover:border-composer hover:text-foreground',
 			},
 			size: {
 				default: 'h-9 px-3.5 text-sm',
@@ -46,10 +49,17 @@ const buttonVariants = cva(
 			shape: {
 				default: '',
 				pill: 'rounded-full',
+				/** Left half of a split button: square right edge so the trigger half sits flush. */
+				'split-left': 'rounded-r-none',
 			},
 			align: {
 				center: 'justify-center',
 				start: 'justify-start',
+			},
+			/** Centres a 44px x 44px tap target on compact controls on phone viewports (`.sb-phone-hitbox`). */
+			phoneHitbox: {
+				true: 'sb-phone-hitbox',
+				false: '',
 			},
 		},
 		defaultVariants: {
@@ -57,6 +67,7 @@ const buttonVariants = cva(
 			size: 'default',
 			shape: 'default',
 			align: 'center',
+			phoneHitbox: false,
 		},
 	},
 );
@@ -69,12 +80,13 @@ export function Button({
 	size = 'default',
 	shape = 'default',
 	align = 'center',
+	phoneHitbox = false,
 	...props
 }: ButtonProps): ReactElement {
 	return (
 		<ButtonPrimitive
 			data-slot="button"
-			className={cn(buttonVariants({ variant, size, shape, align, className }))}
+			className={cn(buttonVariants({ variant, size, shape, align, phoneHitbox, className }))}
 			{...props}
 		/>
 	);

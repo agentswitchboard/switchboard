@@ -2,6 +2,13 @@
 	"$schema": "./node_modules/oxlint/configuration_schema.json",
 	"plugins": ["typescript", "unicorn", "oxc", "import", "react"],
 	"jsPlugins": ["@shadcn/lint"],
+	"settings": {
+		"shadcn": {
+			"ui": ["@agent-collaboration/switchboard-ui"],
+			"themeImports": ["^@agent-collaboration/switchboard-ui/"],
+			"note": "Use semantic design-system tokens and component variants/props in packages/switchboard-ui instead of restyling components or adding raw/unknown classes."
+		}
+	},
 	"categories": {
 		"correctness": "error",
 		"suspicious": "warn",
@@ -92,13 +99,40 @@
 				"packages/switchboard-genui/src/**/*.{ts,tsx}",
 				"packages/switchboard-auth-ui/src/**/*.{ts,tsx}",
 				"packages/oauth-approval-ui/src/**/*.{ts,tsx}",
-				"packages/sign-in-core/src/pages/**/*.{ts,tsx}"
+				"packages/sign-in-core/src/pages/**/*.{ts,tsx}",
+				"packages/switchboard-ui-demo/src/**/*.{ts,tsx}"
 			],
 			"rules": {
 				"shadcn/no-raw-colors": "error",
 				"shadcn/no-arbitrary-values": "error",
 				"shadcn/no-inline-styles": "error",
-				"shadcn/no-restyle": "error"
+				"shadcn/no-unknown-classes": "error",
+				"shadcn/require-static-classes": "error",
+				"shadcn/no-restyle": [
+					"error",
+					{
+						"contracts": [
+							{
+								"pattern": "^(Button|ConfirmActionButton|ConfirmedDestructiveButton|ArmedActionButton)$",
+								"allow": ["w-full", "min-w-0", "shrink-0", "ml-auto", "flex-1"]
+							},
+							{
+								"pattern": "^(TableHead|TableCell)$",
+								"allow": ["hidden", "sm:table-cell", "md:table-cell", "text-right", "w-*"]
+							},
+							{
+								"pattern": "^(Card|CardContent|CardHeader|CardFooter|Alert)$",
+								"allow": ["w-full", "min-w-0", "max-w-*", "mx-auto", "mt-*", "mb-*", "flex-1"]
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			"files": ["packages/switchboard-ui/src/ui/**/*.{ts,tsx}"],
+			"rules": {
+				"shadcn/no-restyle": "off"
 			}
 		},
 		{

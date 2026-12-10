@@ -39,9 +39,6 @@ import {
 	type WorkspaceRole,
 } from './workspace-membership-schema';
 
-/** Compact horizontal padding, so all three member columns fit a 390px phone sheet. */
-const MEMBER_TABLE_CELL_CLASS = 'px-2.5 sm:px-3';
-
 const ROLE_SELECT_CLASS =
 	'h-8 w-full min-w-0 max-w-full rounded-md border border-border bg-elevated px-2 text-xs text-foreground disabled:opacity-45';
 
@@ -470,11 +467,7 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 
 	return (
 		<Sheet open={props.open} onOpenChange={props.onOpenChange}>
-			<SheetContent
-				side="right"
-				className="sm:max-w-lg"
-				data-sb-workspace-members={props.workspaceId}
-			>
+			<SheetContent side="right" size="lg" data-sb-workspace-members={props.workspaceId}>
 				<SheetHeader>
 					<SheetTitle>Members of {props.workspaceName}</SheetTitle>
 					<SheetDescription>
@@ -494,25 +487,23 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 					{props.stepUpSlot}
 					{loadError !== null ? <MembersLoadError message={loadError} /> : null}
 
-					<Table aria-label="Workspace members" className="table-fixed">
+					<Table aria-label="Workspace members" layout="fixed">
 						<TableHeader>
 							<TableRow>
 								<TableHead
-									className={
-										props.canManageMembers ? 'w-5/12 px-2.5 sm:px-3' : 'w-3/5 px-2.5 sm:px-3'
-									}
+									density="compact"
+									className={props.canManageMembers ? 'w-5/12' : 'w-3/5'}
 								>
 									Member
 								</TableHead>
 								<TableHead
-									className={
-										props.canManageMembers ? 'w-4/12 px-2.5 sm:px-3' : 'w-2/5 px-2.5 sm:px-3'
-									}
+									density="compact"
+									className={props.canManageMembers ? 'w-4/12' : 'w-2/5'}
 								>
 									Role
 								</TableHead>
 								{props.canManageMembers ? (
-									<TableHead className="w-3/12 px-2 sm:px-3">
+									<TableHead density="compact" className="w-3/12">
 										<span className="sr-only">Actions</span>
 									</TableHead>
 								) : null}
@@ -523,7 +514,7 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 								<MemberLoadingRows columnCount={columnCount} />
 							) : props.members.length === 0 ? (
 								<TableRow>
-									<TableCell colSpan={columnCount} tone="muted" className={MEMBER_TABLE_CELL_CLASS}>
+									<TableCell colSpan={columnCount} tone="muted" density="compact">
 										{failedEmpty ? 'Members unavailable.' : 'No members to show.'}
 									</TableCell>
 								</TableRow>
@@ -533,7 +524,7 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 										key={member.membershipId}
 										data-workspace-member-row={member.membershipId}
 									>
-										<TableCell className={MEMBER_TABLE_CELL_CLASS}>
+										<TableCell density="compact">
 											<div className="flex min-w-0 flex-col gap-0.5">
 												<span className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
 													<span className="truncate">{member.displayName}</span>
@@ -546,7 +537,7 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 												) : null}
 											</div>
 										</TableCell>
-										<TableCell className={MEMBER_TABLE_CELL_CLASS}>
+										<TableCell density="compact">
 											<MemberRoleControl
 												member={member}
 												canManageMembers={props.canManageMembers}
@@ -555,14 +546,14 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 											/>
 										</TableCell>
 										{props.canManageMembers ? (
-											<TableCell className={MEMBER_TABLE_CELL_CLASS}>
+											<TableCell density="compact">
 												{member.isSelf ? null : (
 													<ConfirmedDestructiveButton
 														label="Remove"
 														armedLabel="Confirm remove"
 														size="xs"
 														phoneIconOnly
-														className="h-auto max-w-full whitespace-normal py-1 text-center"
+														wrap
 														icon={<UserMinusIcon className="size-3.5" aria-hidden="true" />}
 														disabled={busy || member.isLastWorkspaceManager}
 														dialogTitle={`Remove ${member.displayName} from ${props.workspaceName}?`}

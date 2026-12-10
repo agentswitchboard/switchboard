@@ -8,8 +8,14 @@ import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SwitchboardShell } from './shell/switchboard-shell';
-import { buttonVariants } from './ui/button';
+import { AlertDialog, AlertDialogContent, AlertDialogTitle } from './ui/alert-dialog';
+import { Button, buttonVariants } from './ui/button';
+import { ConfirmedDestructiveButton } from './ui/confirmed-destructive-button';
+import { DropdownMenu, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { OtpInput } from './ui/otp-input';
+import { Sheet, SheetContent } from './ui/sheet';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
+import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { clearToasts, toast, ToastRegion } from './ui/toast';
 
 const themeCssPath = join(dirname(fileURLToPath(import.meta.url)), 'tokens/theme.css');
@@ -340,5 +346,210 @@ describe('CSP-safe OtpInput and ToastRegion primitives', () => {
 	it('sizes ceremony lg and xl buttons to >=40px and >=44px at the 14px root font-size', () => {
 		expect(buttonVariants({ size: 'lg' }).split(/\s+/u)).toContain('h-12');
 		expect(buttonVariants({ size: 'xl' }).split(/\s+/u)).toContain('h-13');
+	});
+});
+
+/**
+ * Consumer packages may not restyle design-system components (`shadcn/no-restyle`), so each
+ * treatment they used to add by className is now a prop. These pin the class each prop owns.
+ */
+describe('Design-system props that replace consumer className restyles', () => {
+	function classesOf(element: Element | null): readonly string[] {
+		if (element === null) {
+			throw new Error('element not rendered');
+		}
+		return (element.getAttribute('class') ?? '').split(/\s+/u);
+	}
+
+	it('adds the phone hitbox only when Button phoneHitbox is set', () => {
+		render(
+			createElement(
+				'div',
+				null,
+				createElement(Button, { phoneHitbox: true }, 'With hitbox'),
+				createElement(Button, null, 'Without hitbox'),
+			),
+		);
+		expect(classesOf(screen.getByRole('button', { name: 'With hitbox' }))).toContain(
+			'sb-phone-hitbox',
+		);
+		expect(classesOf(screen.getByRole('button', { name: 'Without hitbox' }))).not.toContain(
+			'sb-phone-hitbox',
+		);
+	});
+
+	it('squares the right edge for Button shape="split-left" and tints Button variant="composer-cancel"', () => {
+		expect(buttonVariants({ shape: 'split-left' }).split(/\s+/u)).toContain('rounded-r-none');
+		const cancelClasses = buttonVariants({ variant: 'composer-cancel' }).split(/\s+/u);
+		expect(cancelClasses).toEqual(
+			expect.arrayContaining(['bg-composer-tint', 'text-composer', 'border-composer-border']),
+		);
+	});
+
+	it('forwards ConfirmedDestructiveButton phoneHitbox and wraps its label only when wrap is set', () => {
+		const dialogProps = {
+			armedLabel: 'Confirm remove',
+			dialogTitle: 'Remove?',
+			dialogDescription: 'Removes it.',
+			dialogConfirmLabel: 'Remove',
+			onConfirm: vi.fn(),
+		};
+		render(
+			createElement(
+				'div',
+				null,
+				createElement(ConfirmedDestructiveButton, {
+					...dialogProps,
+					label: 'Remove wrapped',
+					phoneHitbox: true,
+					wrap: true,
+				}),
+				createElement(ConfirmedDestructiveButton, { ...dialogProps, label: 'Remove plain' }),
+			),
+		);
+		const wrapped = classesOf(screen.getByRole('button', { name: 'Remove wrapped' }));
+		expect(wrapped).toEqual(
+			expect.arrayContaining(['sb-phone-hitbox', 'whitespace-normal', 'h-auto', 'max-w-full']),
+		);
+		const plain = classesOf(screen.getByRole('button', { name: 'Remove plain' }));
+		expect(plain).not.toContain('sb-phone-hitbox');
+		expect(plain).not.toContain('whitespace-normal');
+	});
+
+	it('fixes the table layout and compacts header and cell padding through Table props', () => {
+		const { container } = render(
+			createElement(
+				Table,
+				{ layout: 'fixed' },
+				createElement(
+					TableHeader,
+					null,
+					createElement(TableRow, null, createElement(TableHead, { density: 'compact' }, 'Name')),
+				),
+				createElement(
+					TableBody,
+					null,
+					createElement(
+						TableRow,
+						null,
+						createElement(TableCell, { density: 'compact' }, 'Compact'),
+						createElement(TableCell, null, 'Default'),
+					),
+				),
+			),
+		);
+		expect(classesOf(container.querySelector('[data-slot="table"]'))).toContain('table-fixed');
+		const head = classesOf(container.querySelector('[data-slot="table-head"]'));
+		expect(head).toEqual(expect.arrayContaining(['px-2.5', 'sm:px-3']));
+		expect(head).not.toContain('px-4');
+		const [compactCell, defaultCell] = [
+			...container.querySelectorAll('[data-slot="table-cell"]'),
+		].map((cell) => classesOf(cell));
+		expect(compactCell).toEqual(expect.arrayContaining(['px-2.5', 'sm:px-3']));
+		expect(compactCell).not.toContain('px-4');
+		expect(defaultCell).toContain('px-4');
+	});
+
+	it('widens a right-side SheetContent from sm up only when size="lg"', () => {
+		function renderedSheetClasses(size: 'default' | 'lg' | undefined): readonly string[] {
+			render(
+				createElement(
+					Sheet,
+					{ open: true },
+					createElement(SheetContent, size === undefined ? null : { size }, 'Body'),
+				),
+			);
+			const classes = classesOf(document.querySelector('[data-slot="sheet-content"]'));
+			cleanup();
+			return classes;
+		}
+
+		const defaultSheet = renderedSheetClasses(undefined);
+		expect(defaultSheet).toContain('max-w-md');
+		expect(defaultSheet).not.toContain('sm:max-w-lg');
+		expect(renderedSheetClasses('lg')).toEqual(expect.arrayContaining(['max-w-md', 'sm:max-w-lg']));
+	});
+
+	it('lays TabsList out as two full-width columns by default, inline per tab, or fitted to its tabs', () => {
+		function renderTabsList(label: string, layout: 'inline' | 'fit' | undefined): void {
+			render(
+				createElement(
+					Tabs,
+					{ defaultValue: 'one' },
+					createElement(
+						TabsList,
+						layout === undefined ? { 'aria-label': label } : { layout, 'aria-label': label },
+						createElement(TabsTrigger, { value: 'one' }, 'One'),
+						createElement(TabsTrigger, { value: 'two' }, 'Two'),
+					),
+				),
+			);
+		}
+		renderTabsList('Default tabs', undefined);
+		renderTabsList('Inline tabs', 'inline');
+		renderTabsList('Fit tabs', 'fit');
+
+		const defaultList = classesOf(screen.getByRole('tablist', { name: 'Default tabs' }));
+		expect(defaultList).toEqual(expect.arrayContaining(['w-full', 'grid-cols-2']));
+		expect(defaultList).not.toContain('grid-flow-col');
+		expect(defaultList).not.toContain('w-fit');
+
+		const inline = classesOf(screen.getByRole('tablist', { name: 'Inline tabs' }));
+		expect(inline).toEqual(expect.arrayContaining(['w-auto', 'grid-flow-col', 'grid-cols-none']));
+		expect(inline).not.toContain('grid-cols-2');
+		expect(inline).not.toContain('w-full');
+
+		const fit = classesOf(screen.getByRole('tablist', { name: 'Fit tabs' }));
+		expect(fit).toEqual(expect.arrayContaining(['w-fit', 'shrink-0', 'grid-cols-2']));
+		expect(fit).not.toContain('w-full');
+		expect(fit).not.toContain('grid-flow-col');
+	});
+
+	it('draws the bordered, tinted right half of a split button for DropdownMenuTrigger variant="positive-split"', () => {
+		render(
+			createElement(
+				DropdownMenu,
+				null,
+				createElement(DropdownMenuTrigger, {
+					variant: 'positive-split',
+					'aria-label': 'More allow scopes',
+				}),
+			),
+		);
+		const trigger = classesOf(screen.getByRole('button', { name: 'More allow scopes' }));
+		expect(trigger).toEqual(
+			expect.arrayContaining([
+				'rounded-r-md',
+				'border-y',
+				'border-r',
+				'border-positive-border',
+				'bg-positive-tint',
+			]),
+		);
+	});
+
+	it('titles an AlertDialog as a destructive warning by default and as a neutral ceremony heading with tone="ceremony"', () => {
+		render(
+			createElement(
+				AlertDialog,
+				{ open: true },
+				createElement(
+					AlertDialogContent,
+					null,
+					createElement(AlertDialogTitle, null, 'Remove passkey?'),
+					createElement(AlertDialogTitle, { tone: 'ceremony' }, "Confirm it's you"),
+				),
+			),
+		);
+		const destructiveTitle = classesOf(screen.getByText('Remove passkey?'));
+		expect(destructiveTitle).toEqual(expect.arrayContaining(['text-base', 'text-destructive']));
+		expect(destructiveTitle).not.toContain('text-foreground');
+
+		const ceremonyTitle = classesOf(screen.getByText("Confirm it's you"));
+		expect(ceremonyTitle).toEqual(
+			expect.arrayContaining(['text-lg', 'tracking-tight', 'text-foreground']),
+		);
+		expect(ceremonyTitle).not.toContain('text-destructive');
+		expect(ceremonyTitle).not.toContain('text-base');
 	});
 });

@@ -13,16 +13,31 @@ export function Tabs({ className, ...props }: TabsPrimitive.Root.Props): ReactEl
 	);
 }
 
+const tabsListLayoutClasses = {
+	grid: 'w-full grid-cols-2',
+	inline: 'w-auto grid-flow-col grid-cols-none',
+	fit: 'w-fit shrink-0 grid-cols-2',
+} as const;
+
 export function TabsList({
 	className,
 	children,
+	layout = 'grid',
 	...props
-}: TabsPrimitive.List.Props): ReactElement {
+}: TabsPrimitive.List.Props & {
+	/**
+	 * `grid`: two equal full-width columns. `inline`: shrinks to its tabs, one column per tab, so
+	 * any number of tabs sits in a row. `fit`: two equal columns sized to the wider tab, never
+	 * shrunk by a flex row (for example beside a page title).
+	 */
+	readonly layout?: 'grid' | 'inline' | 'fit';
+}): ReactElement {
 	return (
 		<TabsPrimitive.List
 			data-slot="tabs-list"
 			className={cn(
-				'relative isolate grid w-full grid-cols-2 gap-1 rounded-md border border-border bg-input p-1',
+				'relative isolate grid gap-1 rounded-md border border-border bg-input p-1',
+				tabsListLayoutClasses[layout],
 				className,
 			)}
 			{...props}

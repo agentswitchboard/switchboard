@@ -349,10 +349,10 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 											onClick={(): void => {
 												handleSelect(primaryAllow.id, primaryAllow.effect);
 											}}
-											className={
+											shape={
 												extraAllows.length > 0 && confirmation.confirmedAction === undefined
-													? 'rounded-r-none'
-													: undefined
+													? 'split-left'
+													: 'default'
 											}
 										>
 											<CheckIcon className="size-3.5" aria-hidden="true" />
@@ -363,7 +363,6 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 											<DropdownMenu>
 												<DropdownMenuTrigger
 													variant="positive-split"
-													className="rounded-r-md border-y border-r border-positive-border bg-positive-tint"
 													data-confirm-state={
 														confirmation.confirmedAction === undefined ? undefined : 'sibling'
 													}
