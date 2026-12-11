@@ -15,6 +15,10 @@
 		"./composer": {
 			"types": "./dist/composer.d.ts",
 			"import": "./dist/composer.js"
+		},
+		"./card-declarations": {
+			"types": "./dist/card-declarations.d.ts",
+			"import": "./dist/card-declarations.js"
 		}
 	},
 	"scripts": {
