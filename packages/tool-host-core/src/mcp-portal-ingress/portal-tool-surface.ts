@@ -1,3 +1,4 @@
+import { CallToolResultSchema } from '@modelcontextprotocol/core';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 
@@ -142,56 +143,20 @@ export function exposedTool(descriptor: PortalToolDescriptor): Tool | null {
 	};
 }
 
-const textContentSchema = z.object({ type: z.literal('text'), text: z.string() });
-const binaryContentSchema = z.object({
-	type: z.enum(['image', 'audio']),
-	data: z.string(),
-	mimeType: z.string(),
-});
-const resourceLinkContentSchema = z.object({
-	type: z.literal('resource_link'),
-	uri: z.string(),
-	name: z.string(),
-	mimeType: z.string().optional(),
-});
-
-/** The subset of an upstream `tools/call` result the Portal relays unchanged. */
-const relayedToolResultSchema = z.object({
-	content: z.array(z.union([textContentSchema, binaryContentSchema, resourceLinkContentSchema])),
-	structuredContent: z.record(z.string(), z.unknown()).optional(),
-	isError: z.boolean().optional(),
-});
-
 export function toolTextResult(text: string, isError: boolean): CallToolResult {
 	return { content: [{ type: 'text', text }], isError };
 }
 
-/** The upstream result as the caller receives it; an unrecognized shape is an error result. */
+export const unrelayableToolResultMessage = 'The tool returned a result the Portal cannot relay.';
+
+/**
+ * The upstream result as the caller receives it, validated by the pinned SDK's own
+ * `CallToolResultSchema`. The Portal keeps no narrower vocabulary of its own, so every content block
+ * the protocol defines (`text`, `image`, `audio`, `resource_link`, embedded `resource`), with its
+ * `annotations` and `_meta`, any `structuredContent` value, `isError` and the result `_meta` reach the
+ * caller as the upstream sent them. A payload that is not a `CallToolResult` becomes an error result.
+ */
 export function relayedToolResult(result: ApprovalWaitJsonObject): CallToolResult {
-	const parsed = relayedToolResultSchema.safeParse(result);
-	if (!parsed.success) {
-		return toolTextResult('The tool returned a result the Portal cannot relay.', true);
-	}
-	const { content, structuredContent, isError } = parsed.data;
-	return {
-		content: content.map((block) => {
-			switch (block.type) {
-				case 'text':
-					return { type: 'text', text: block.text };
-				case 'image':
-				case 'audio':
-					return { type: block.type, data: block.data, mimeType: block.mimeType };
-				case 'resource_link':
-					return block.mimeType === undefined
-						? { type: 'resource_link', uri: block.uri, name: block.name }
-						: { type: 'resource_link', uri: block.uri, name: block.name, mimeType: block.mimeType };
-				default: {
-					const unhandled: never = block;
-					throw new Error(`unhandled content block ${JSON.stringify(unhandled)}`);
-				}
-			}
-		}),
-		...(structuredContent === undefined ? {} : { structuredContent }),
-		...(isError === undefined ? {} : { isError }),
-	};
+	const parsed = CallToolResultSchema.safeParse(result);
+	return parsed.success ? parsed.data : toolTextResult(unrelayableToolResultMessage, true);
 }

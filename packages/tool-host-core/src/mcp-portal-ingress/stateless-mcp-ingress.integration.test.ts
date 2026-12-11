@@ -8,13 +8,17 @@ import {
 	sseFrameReader,
 	type RecordingVaultPort,
 } from '#tool-host-core/mcp-portal-ingress/portal-ingress-test-fixture';
+import { unrelayableToolResultMessage } from '#tool-host-core/mcp-portal-ingress/portal-tool-surface';
 import {
 	createStatelessMcpIngress,
 	portalIngressErrorCodes,
 	type StatelessMcpIngress,
 } from '#tool-host-core/mcp-portal-ingress/stateless-mcp-ingress';
 import type { PortalToolDescriptor } from '#tool-host-core/mcp-portal-ingress/vault-dispatch-port';
-import { approvalWaitErrorCodes } from '#tool-host-core/mcp-portal-sse/approval-wait-contracts';
+import {
+	approvalWaitErrorCodes,
+	type ApprovalWaitJsonObject,
+} from '#tool-host-core/mcp-portal-sse/approval-wait-contracts';
 
 /**
  * Component evidence for the pure ingress (Component A) at its injected Vault port: the
@@ -345,6 +349,72 @@ describe('stateless MCP 2026-07-28 ingress', () => {
 			expect(indirect['result']).toMatchObject({ isError: true });
 		}
 		expect(vault.startCalls).toHaveLength(2);
+	});
+
+	it.each<{ readonly name: string; readonly upstream: ApprovalWaitJsonObject }>([
+		{
+			name: 'an embedded resource block',
+			upstream: {
+				content: [
+					{ type: 'resource', resource: { uri: 'https://example.test/report', text: 'report' } },
+				],
+			},
+		},
+		{
+			name: 'non-object structuredContent',
+			upstream: { content: [], structuredContent: [1, 2] },
+		},
+		{
+			name: 'text block annotations',
+			upstream: {
+				content: [
+					{ type: 'text', text: 'report', annotations: { audience: ['user'], priority: 0.9 } },
+				],
+			},
+		},
+	])('relays a CallToolResult with $name verbatim', async ({ upstream }) => {
+		const { ingress, vault } = setup();
+		vault.startResponder = () => ({ kind: 'completed', result: upstream });
+		const body = await jsonBody(
+			await ingress.handle(
+				modernMcpRequest({
+					origin,
+					workspaceId,
+					method: 'tools/call',
+					query: '?tools=direct',
+					bearerToken: callerTokenSentinel,
+					params: toolCall('linear__create_issue', {}),
+				}),
+			),
+		);
+		const result = body['result'];
+		if (typeof result !== 'object' || result === null) throw new Error('expected a tool result');
+		// Every field the upstream sent arrives unchanged, and nothing marks the call as failed.
+		expect(
+			Object.fromEntries(Object.keys(upstream).map((key) => [key, Reflect.get(result, key)])),
+		).toEqual(upstream);
+		expect(Reflect.get(result, 'isError')).toBeUndefined();
+	});
+
+	it('relays a payload that is not a CallToolResult as the safe error result', async () => {
+		const { ingress, vault } = setup();
+		vault.startResponder = () => ({ kind: 'completed', result: { content: 'not-an-array' } });
+		const body = await jsonBody(
+			await ingress.handle(
+				modernMcpRequest({
+					origin,
+					workspaceId,
+					method: 'tools/call',
+					query: '?tools=direct',
+					bearerToken: callerTokenSentinel,
+					params: toolCall('linear__create_issue', {}),
+				}),
+			),
+		);
+		expect(body['result']).toMatchObject({
+			content: [{ type: 'text', text: unrelayableToolResultMessage }],
+			isError: true,
+		});
 	});
 
 	it('streams progress live across a 360s approval wait, then answers the original request', async () => {
