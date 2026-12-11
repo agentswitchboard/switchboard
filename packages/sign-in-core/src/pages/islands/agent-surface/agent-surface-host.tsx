@@ -423,6 +423,11 @@ function AgentSurfaceHostScope(
 		tier,
 		workbenchPageShowing: workbenchPages > 0,
 	});
+	const currentCardKind = task?.draft?.cardKind ?? null;
+	// A waiting draft shows in the top bar as `Draft · <card title>` while the surface is folded
+	// (Rule 2, D34); the shell hides the chip while the surface is open.
+	const draftLabel =
+		currentCardKind === null ? null : (cardTitleFor?.(currentCardKind) ?? currentCardKind);
 	const shellSlots: AgentSurfaceShellSlots = {
 		...slots.shell,
 		agentOpen: !folded,
@@ -431,9 +436,16 @@ function AgentSurfaceHostScope(
 			if (folded) openSurface(commandTriggerRef.current ?? firstVisibleAgentTrigger());
 			else foldSurface();
 		},
+		...(draftLabel === null
+			? {}
+			: {
+					agentDraftLabel: draftLabel,
+					onReopenAgentDraft: (): void => {
+						openSurface(commandTriggerRef.current ?? firstVisibleAgentTrigger());
+					},
+				}),
 	};
 
-	const currentCardKind = task?.draft?.cardKind ?? null;
 	const frame = (
 		<AgentSurfaceFrame
 			location={location}

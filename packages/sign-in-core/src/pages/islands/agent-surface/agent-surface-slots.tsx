@@ -14,11 +14,15 @@ export interface AgentSurfaceShellSlots {
 	readonly agentOpen: boolean;
 	readonly onOpenCommandBar: () => void;
 	readonly commandTriggerRef: React.RefObject<HTMLButtonElement | null>;
+	/** The waiting draft's card title; the shell shows a `Draft · <title>` chip while folded (D34). */
+	readonly agentDraftLabel?: string;
+	/** Reopens the surface on its draft from that chip. */
+	readonly onReopenAgentDraft?: () => void;
 }
 
 export type AgentSurfaceShellPlacementSlots = Omit<
 	AgentSurfaceShellSlots,
-	'agentOpen' | 'onOpenCommandBar' | 'commandTriggerRef'
+	'agentOpen' | 'onOpenCommandBar' | 'commandTriggerRef' | 'agentDraftLabel' | 'onReopenAgentDraft'
 >;
 
 /**

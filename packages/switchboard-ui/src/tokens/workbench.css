@@ -2,7 +2,7 @@
  * Workbench grid (WorkbenchShell). The page CSP (`style-src 'self'`) forbids inline styles, so pane
  * widths travel as quantized integer percentages in `data-wb-list-pct` / `data-wb-inspector-pct`,
  * each allowed value with its own static selector below. Percentages are of the track space (the
- * grid minus its two 6px gaps). WorkbenchShell keeps list + inspector <= 60, and each side pane's
+ * grid's content box, inside its 6px outer padding, minus its two 6px gaps). WorkbenchShell keeps list + inspector <= 60, and each side pane's
  * pixel minimum is capped at 26% (list) or 24% (inspector) of the track space, so the reader keeps
  * at least 40% at any container width without overflowing. `data-sb-workbench-tier` is set by
  * WorkbenchShell from the viewport (or a forced tier), so the CSS and the rendered panes agree.
@@ -11,8 +11,8 @@
 [data-sb-workbench-grid] {
 	--wb-gap: 6px;
 	--wb-folded-dock: 48px;
-	--wb-list-pct: 26;
-	--wb-inspector-pct: 26;
+	--wb-list-pct: 20;
+	--wb-inspector-pct: 21;
 	--wb-track: calc(100% - 2 * var(--wb-gap));
 	--wb-medium-track: calc(100% - var(--wb-gap));
 }
@@ -121,9 +121,37 @@
 	--wb-inspector-pct: 34;
 }
 
+/*
+ * The resize seam is the 6px gap itself (Rule 5): transparent, so the backdrop shows, with a
+ * centred 2px line that is invisible at rest and lights only on hover, keyboard focus or drag.
+ */
+[data-wb-resize-handle]::after {
+	content: '';
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 2px;
+	width: 2px;
+	border-radius: 1px;
+	background: transparent;
+	transition: background-color 120ms ease-out;
+}
+
+[data-wb-resize-handle]:hover::after,
+[data-wb-resize-handle]:focus-visible::after,
+[data-wb-resize-handle][data-dragging='true']::after {
+	background: var(--sb-primary);
+}
+
+/* The reader column's agent slot takes no room while empty (a folded agent is handled in agent-surface.css). */
+[data-wb-pane-slot]:empty {
+	display: none;
+}
+
 /* Full tier (>= 1100px): list | gap | reader | gap | inspector (or the docked override). */
 [data-sb-workbench-grid][data-sb-workbench-tier='full'] {
 	display: grid;
+	grid-template-rows: minmax(0, 1fr);
 	grid-template-columns:
 		minmax(
 			min(220px, calc(var(--wb-track) * 0.26)),
@@ -168,6 +196,7 @@
 /* Medium tier (640px to 1099px): list | gap | reader; the inspector opens as a right drawer. */
 [data-sb-workbench-grid][data-sb-workbench-tier='medium'] {
 	display: grid;
+	grid-template-rows: minmax(0, 1fr);
 	grid-template-columns:
 		minmax(
 			min(200px, calc(var(--wb-medium-track) * 0.36)),

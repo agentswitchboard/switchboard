@@ -1,19 +1,20 @@
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
-import { MessageSquareIcon } from 'lucide-react';
 import { useId, type ReactElement, type ReactNode } from 'react';
 
 import {
 	LIVENESS_BADGES,
+	LivenessDot,
 	machineLabel,
 	nudgeTargetOfSeatedAgent,
-	ThreadStateBadge,
 } from './boards-inbox-parts';
 import {
 	distinctNudgeButtonLabel,
 	nudgeButtonAccessibleName,
 	seatedAgentsOf,
+	type BoardLinkedApprovalView,
 	type BoardNudgeTarget,
+	type BoardOnlineMacView,
 	type BoardSeatedAgentView,
 	type BoardThreadView,
 } from './boards-inbox-view-model';
@@ -24,11 +25,8 @@ function InspectorSection(props: {
 }): ReactElement {
 	const headingId = useId();
 	return (
-		<section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2">
-			<h3
-				id={headingId}
-				className="text-xs font-semibold tracking-wider text-faint-foreground uppercase"
-			>
+		<section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2.5">
+			<h3 id={headingId} className="text-xs font-bold text-foreground">
 				{props.title}
 			</h3>
 			{props.children}
@@ -36,20 +34,7 @@ function InspectorSection(props: {
 	);
 }
 
-function InspectorFact(props: {
-	readonly term: string;
-	readonly children: ReactNode;
-}): ReactElement {
-	return (
-		<div className="flex min-w-0 flex-col gap-0.5 rounded-md border border-wb-border bg-wb-input px-3 py-2">
-			<dt className="text-xs text-faint-foreground">{props.term}</dt>
-			<dd className="min-w-0 truncate text-sm font-medium text-foreground tabular-nums">
-				{props.children}
-			</dd>
-		</div>
-	);
-}
-
+/** One seated agent on one line: its liveness dot, name over `<Mac> · <liveness>`, and Nudge. */
 function SeatedAgentRow(props: {
 	readonly agent: BoardSeatedAgentView;
 	readonly agents: readonly BoardSeatedAgentView[];
@@ -57,126 +42,159 @@ function SeatedAgentRow(props: {
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
 	const { agent, agents, thread, onNudge } = props;
-	const liveness = LIVENESS_BADGES[agent.liveness];
+	// The row already shows the name, so the button says just `Nudge`, unless agents' names share
+	// a long prefix or are identical; then it shows the part that tells them apart.
+	const disambiguatedLabel = distinctNudgeButtonLabel(agent, agents);
+	const visibleLabel = disambiguatedLabel.startsWith('Nudge …') ? disambiguatedLabel : 'Nudge';
 	return (
-		<li className="flex min-w-0 flex-col gap-2 rounded-md border border-wb-border bg-wb-raised/60 px-3 py-2.5">
-			<div className="flex min-w-0 items-center gap-2">
-				<span className="min-w-0 truncate text-sm font-semibold text-foreground">
+		<li
+			data-seated-agent={agent.actorId}
+			className="flex min-w-0 items-center gap-2.5 rounded-lg border border-wb-border bg-wb-raised px-2.5 py-2"
+		>
+			<LivenessDot liveness={agent.liveness} />
+			<div className="flex min-w-0 flex-col">
+				<span className="min-w-0 truncate text-xs font-bold text-foreground">
 					{agent.displayName}
 				</span>
-				<Badge variant={liveness.variant} dot>
-					{liveness.label}
-				</Badge>
+				<span className="min-w-0 truncate text-xs text-faint-foreground">
+					{`${machineLabel(agent.machineId)} · ${LIVENESS_BADGES[agent.liveness].label}`}
+				</span>
 			</div>
-			<span className="font-mono text-xs text-faint-foreground">
-				{machineLabel(agent.machineId)}
-			</span>
 			{onNudge === undefined ? null : (
-				<Button
-					type="button"
-					variant="outline"
-					size="xs"
-					aria-label={nudgeButtonAccessibleName(agent, agents)}
-					title={`Nudge ${agent.displayName}`}
-					onClick={(): void => {
-						onNudge(nudgeTargetOfSeatedAgent(agent, thread));
-					}}
-				>
-					<MessageSquareIcon aria-hidden="true" />
-					<span className="max-w-40 truncate">{distinctNudgeButtonLabel(agent, agents)}</span>
-				</Button>
+				<div className="ml-auto shrink-0">
+					<Button
+						type="button"
+						variant="outline"
+						size="xs"
+						aria-label={nudgeButtonAccessibleName(agent, agents)}
+						onClick={(): void => {
+							onNudge(nudgeTargetOfSeatedAgent(agent, thread));
+						}}
+					>
+						{visibleLabel}
+					</Button>
+				</div>
 			)}
 		</li>
 	);
 }
 
-function SelectedThreadInspector(props: {
-	readonly thread: BoardThreadView;
+function SeatedOnThread(props: {
+	readonly thread: BoardThreadView | undefined;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
 	const { thread, onNudge } = props;
+	if (thread === undefined) {
+		return <p className="text-xs text-faint-foreground">Select a thread to see who is seated.</p>;
+	}
+	if (thread.seatedActors.length === 0) {
+		return <p className="text-xs text-faint-foreground">Nobody is seated on this thread.</p>;
+	}
 	const agents = seatedAgentsOf(thread);
 	const people = thread.seatedActors.filter((actor) => actor.kind === 'person');
 	return (
-		<div className="flex min-w-0 flex-col gap-5 p-4">
-			<InspectorSection title="Seated agents & people">
-				{thread.seatedActors.length === 0 ? (
-					<p className="text-sm text-muted-foreground">Nobody is seated on this thread.</p>
-				) : (
-					<ul aria-label={`Seated on ${thread.title}`} className="flex min-w-0 flex-col gap-1.5">
-						{agents.map((agent) => (
-							<SeatedAgentRow
-								key={agent.actorId}
-								agent={agent}
-								agents={agents}
-								thread={thread}
-								{...(onNudge === undefined ? {} : { onNudge })}
-							/>
-						))}
-						{people.map((person) => (
-							<li
-								key={person.actorId}
-								className="flex min-w-0 items-center gap-2 rounded-md border border-wb-border bg-wb-raised/60 px-3 py-2.5"
-							>
-								<span className="min-w-0 truncate text-sm font-semibold text-foreground">
-									{person.displayName}
-								</span>
-								<Badge variant="neutral">Person</Badge>
-							</li>
-						))}
-					</ul>
-				)}
-			</InspectorSection>
-			<InspectorSection title="Thread">
-				<dl className="grid min-w-0 grid-cols-2 gap-1.5">
-					<InspectorFact term="Workspace">{thread.workspaceName}</InspectorFact>
-					<InspectorFact term="State">
-						<ThreadStateBadge state={thread.state} />
-					</InspectorFact>
-					<InspectorFact term="Posts">{thread.postCount}</InspectorFact>
-				</dl>
-			</InspectorSection>
-		</div>
+		<ul aria-label={`Seated on ${thread.title}`} className="flex min-w-0 flex-col gap-2">
+			{agents.map((agent) => (
+				<SeatedAgentRow
+					key={agent.actorId}
+					agent={agent}
+					agents={agents}
+					thread={thread}
+					{...(onNudge === undefined ? {} : { onNudge })}
+				/>
+			))}
+			{people.map((person) => (
+				<li
+					key={person.actorId}
+					data-seated-person={person.actorId}
+					className="flex min-w-0 items-center gap-2.5 rounded-lg border border-wb-border bg-wb-raised px-2.5 py-2"
+				>
+					<span className="min-w-0 truncate text-xs font-bold text-foreground">
+						{person.displayName}
+					</span>
+					<span className="ml-auto shrink-0 text-xs text-faint-foreground">Person</span>
+				</li>
+			))}
+		</ul>
 	);
 }
 
-/** Counts across what the list shows: the inspector's summary while no thread is selected. */
-export interface BoardsOverviewCounts {
-	readonly workspaceCount: number;
-	readonly activeThreadCount: number;
-	readonly unreadInboxCount: number;
-	readonly liveAgentCount: number;
+function LinkedApprovalCard(props: { readonly approval: BoardLinkedApprovalView }): ReactElement {
+	const { approval } = props;
+	return (
+		<li
+			data-linked-approval={approval.id}
+			className="flex min-w-0 flex-col gap-2 rounded-lg border border-wb-border-attention bg-wb-raised p-2.5"
+		>
+			<span className="min-w-0 text-xs font-bold wrap-anywhere text-foreground">
+				{approval.question}
+			</span>
+			<span className="min-w-0 truncate text-xs text-faint-foreground">
+				{`${approval.workspace} · ${approval.expiresLabel}`}
+			</span>
+			<div className="flex items-center justify-between gap-2">
+				<Badge variant="warning">Waiting</Badge>
+				{approval.onReview === undefined ? null : (
+					<Button type="button" size="xs" onClick={approval.onReview}>
+						Review
+					</Button>
+				)}
+			</div>
+		</li>
+	);
 }
 
-function BoardsOverview(props: { readonly counts: BoardsOverviewCounts }): ReactElement {
-	const { counts } = props;
+function MacRow(props: { readonly mac: BoardOnlineMacView }): ReactElement {
+	const { mac } = props;
 	return (
-		<div className="flex min-w-0 flex-col gap-5 p-4">
-			<InspectorSection title="Overview">
-				<dl className="grid min-w-0 grid-cols-2 gap-1.5">
-					<InspectorFact term="Workspaces">{counts.workspaceCount}</InspectorFact>
-					<InspectorFact term="Active threads">{counts.activeThreadCount}</InspectorFact>
-					<InspectorFact term="Unread for you">{counts.unreadInboxCount}</InspectorFact>
-					<InspectorFact term="Live agents">{counts.liveAgentCount}</InspectorFact>
-				</dl>
-			</InspectorSection>
-		</div>
+		<li data-board-mac={mac.id} className="flex min-w-0 items-center gap-2 text-xs">
+			<LivenessDot liveness={mac.online ? 'active' : 'offline'} />
+			<span className="min-w-0 truncate text-muted-foreground">{mac.label}</span>
+			<span className="ml-auto shrink-0 text-faint-foreground">
+				{mac.online ? 'online' : 'offline'}
+			</span>
+		</li>
 	);
 }
 
 /**
- * The Workbench inspector pane: the selected thread's seated agents (each with its own Nudge) and
- * people with the thread's facts, or an overview of the visible Boards when none is selected.
+ * The Workbench inspector pane: who is seated on the selected thread (one line each, with Nudge),
+ * the approvals linked to the Boards, and the Macs the threads run on.
  */
 export function BoardsInboxInspectorPane(props: {
 	readonly thread: BoardThreadView | undefined;
-	readonly overview: BoardsOverviewCounts;
+	readonly linkedApprovals: readonly BoardLinkedApprovalView[];
+	readonly macs: readonly BoardOnlineMacView[];
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
-	const { thread, onNudge } = props;
-	return thread === undefined ? (
-		<BoardsOverview counts={props.overview} />
-	) : (
-		<SelectedThreadInspector thread={thread} {...(onNudge === undefined ? {} : { onNudge })} />
+	const { onNudge } = props;
+	return (
+		<div className="flex min-w-0 flex-col gap-4 p-3.5">
+			<InspectorSection title="Seated agents">
+				<SeatedOnThread thread={props.thread} {...(onNudge === undefined ? {} : { onNudge })} />
+			</InspectorSection>
+			<InspectorSection title="Linked approvals">
+				{props.linkedApprovals.length === 0 ? (
+					<p className="text-xs text-faint-foreground">None waiting.</p>
+				) : (
+					<ul aria-label="Linked approvals" className="flex min-w-0 flex-col gap-2">
+						{props.linkedApprovals.map((approval) => (
+							<LinkedApprovalCard key={approval.id} approval={approval} />
+						))}
+					</ul>
+				)}
+			</InspectorSection>
+			<InspectorSection title="Macs">
+				{props.macs.length === 0 ? (
+					<p className="text-xs text-faint-foreground">No Macs seated.</p>
+				) : (
+					<ul aria-label="Macs" className="flex min-w-0 flex-col gap-1.5">
+						{props.macs.map((mac) => (
+							<MacRow key={mac.id} mac={mac} />
+						))}
+					</ul>
+				)}
+			</InspectorSection>
+		</div>
 	);
 }

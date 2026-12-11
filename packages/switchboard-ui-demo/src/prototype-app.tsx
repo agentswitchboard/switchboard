@@ -33,6 +33,7 @@ import { useRef, useState, type ReactElement } from 'react';
 import { AppShellViews } from './app-shell-views';
 import { CeremonyViews } from './ceremony-views';
 import { DemoControls } from './demo-controls';
+import { browserPrototypeQuery, initialViewport, type PrototypeQuery } from './prototype-query';
 import {
 	createInitialPrototypeState,
 	DEMO_VIEWER,
@@ -74,8 +75,21 @@ function sessionStepUpDescription(
 	return `Confirm ${verb} ${action} in ${request.workspace}.`;
 }
 
+/** The demo's first state, starting where the URL asked (route and viewport). */
+function initialStateFor(query: PrototypeQuery): PrototypeState {
+	const initial = createInitialPrototypeState();
+	return {
+		...initial,
+		appRoute: query.route ?? initial.appRoute,
+		viewport: initialViewport(query),
+	};
+}
+
 export function SwitchboardPrototypeApp(): ReactElement {
-	const [state, setState] = useState<PrototypeState>(createInitialPrototypeState);
+	// Read once on mount: the URL picks the starting frame, the demo controls take over after.
+	const [query] = useState(browserPrototypeQuery);
+	const [state, setState] = useState<PrototypeState>(() => initialStateFor(query));
+	const simulatedPhone = !query.clean && state.viewport === 'phone';
 	const [resetVersion, setResetVersion] = useState(0);
 	const [mobileNavOpen, setMobileNavOpen] = useState(false);
 	const [createSheetOpen, setCreateSheetOpen] = useState(false);
@@ -308,64 +322,71 @@ export function SwitchboardPrototypeApp(): ReactElement {
 
 	return (
 		<div className="flex min-h-screen w-full flex-col bg-harness">
-			<DemoControls
-				viewport={state.viewport}
-				flow={state.flow}
-				stepUpStyle={state.stepUpStyle}
-				passkeyBehavior={state.passkeyBehavior}
-				onViewport={(viewport): void => {
-					setState((prev) => ({ ...prev, viewport }));
-				}}
-				onFlow={(flow): void => {
-					setState((prev) => ({ ...prev, flow }));
-				}}
-				onStepUpStyle={(stepUpStyle): void => {
-					// A step-up waiting in the other style is dropped, never carried across.
-					closeSessionStepUp();
-					setState((prev) => ({ ...prev, stepUpStyle }));
-				}}
-				onPasskeyBehavior={(passkeyBehavior): void => {
-					setState((prev) => ({ ...prev, passkeyBehavior }));
-				}}
-				onReset={(): void => {
-					setState((prev) => ({
-						...createInitialPrototypeState(),
-						viewport: prev.viewport,
-						stepUpStyle: prev.stepUpStyle,
-						passkeyBehavior: prev.passkeyBehavior,
-					}));
-					setResetVersion((previous) => previous + 1);
-					setMobileNavOpen(false);
-					setCreateSheetOpen(false);
-					setMachinesDrawerOpen(false);
-					setInspectedMachineId(null);
-					setConfirmDialog(null);
-					closeSessionStepUp();
-					setSheetWsName(DEFAULT_WORKSPACE_NAME);
-					setSheetWsDesc(DEFAULT_WORKSPACE_DESCRIPTION);
-					toast('Demo state reset');
-				}}
-			/>
+			{/* Frame-capture mode (`?clean=1`) drops the demo controls so the app fills the window. */}
+			{query.clean ? null : (
+				<DemoControls
+					viewport={state.viewport}
+					flow={state.flow}
+					stepUpStyle={state.stepUpStyle}
+					passkeyBehavior={state.passkeyBehavior}
+					onViewport={(viewport): void => {
+						setState((prev) => ({ ...prev, viewport }));
+					}}
+					onFlow={(flow): void => {
+						setState((prev) => ({ ...prev, flow }));
+					}}
+					onStepUpStyle={(stepUpStyle): void => {
+						// A step-up waiting in the other style is dropped, never carried across.
+						closeSessionStepUp();
+						setState((prev) => ({ ...prev, stepUpStyle }));
+					}}
+					onPasskeyBehavior={(passkeyBehavior): void => {
+						setState((prev) => ({ ...prev, passkeyBehavior }));
+					}}
+					onReset={(): void => {
+						setState((prev) => ({
+							...createInitialPrototypeState(),
+							viewport: prev.viewport,
+							stepUpStyle: prev.stepUpStyle,
+							passkeyBehavior: prev.passkeyBehavior,
+						}));
+						setResetVersion((previous) => previous + 1);
+						setMobileNavOpen(false);
+						setCreateSheetOpen(false);
+						setMachinesDrawerOpen(false);
+						setInspectedMachineId(null);
+						setConfirmDialog(null);
+						closeSessionStepUp();
+						setSheetWsName(DEFAULT_WORKSPACE_NAME);
+						setSheetWsDesc(DEFAULT_WORKSPACE_DESCRIPTION);
+						toast('Demo state reset');
+					}}
+				/>
+			)}
 
 			<div
 				className={cn(
 					'flex min-w-0 flex-1 justify-center',
-					state.viewport === 'phone' ? 'items-start px-4 py-7' : 'items-stretch',
+					simulatedPhone ? 'items-start px-4 py-7' : 'items-stretch',
 				)}
 			>
 				<div
-					data-sb-demo-phone-frame={state.viewport === 'phone' ? '' : undefined}
+					data-sb-demo-phone-frame={simulatedPhone ? '' : undefined}
 					className={cn(
 						'flex min-w-0 flex-col bg-background',
-						state.viewport === 'phone'
+						simulatedPhone
 							? 'sb-phone-frame overflow-x-hidden overflow-y-auto border border-border-strong'
-							: 'w-full max-w-360 overflow-x-clip',
+							: 'h-full min-h-0 w-full flex-1 overflow-x-clip',
 					)}
 				>
 					{state.flow === 'app' ? (
 						<AppShellViews
 							key={resetVersion}
 							state={state}
+							clean={query.clean}
+							initialWorkspacesTab={query.workspacesTab ?? 'boards'}
+							initialAgentLocation={query.agentLocation ?? 'pane'}
+							initialAgentOpen={query.agentOpen}
 							onRouteChange={(appRoute): void => {
 								setState((prev) => ({ ...prev, appRoute }));
 							}}

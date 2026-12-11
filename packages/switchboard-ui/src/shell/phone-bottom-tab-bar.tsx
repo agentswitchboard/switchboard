@@ -112,7 +112,7 @@ export function PhoneBottomTabBar(props: {
 			{...(keyboardOpen ? { 'aria-hidden': true, 'data-keyboard-hidden': 'true' } : {})}
 			className={cn(
 				'phone-tab-bar-safe-area fixed inset-x-0 bottom-0 z-30 border-t border-border-subtle bg-rail/95 backdrop-blur transition duration-200 ease-out',
-				props.responsive ? 'md:hidden' : '',
+				props.responsive ? 'sm:hidden' : '',
 				keyboardOpen ? 'pointer-events-none translate-y-full opacity-0' : '',
 			)}
 		>

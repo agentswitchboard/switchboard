@@ -248,8 +248,45 @@ function expectNoTaskInBrowserStorage(taskTexts: readonly string[]): void {
 	expect(lockRequests).not.toHaveBeenCalled();
 }
 
+/** A folded surface's one-line bar where it still shows (the floating pill or the docked strip). */
 function foldedLine(name: string | RegExp): ReturnType<typeof page.getByRole> {
 	return page.getByRole('button', { name });
+}
+
+const RESTING_TRIGGER_NAME = /^Ask Switchboard…\s*⌘K$/u;
+
+function restingTrigger(): ReturnType<typeof page.getByRole> {
+	return page.getByRole('button', { name: RESTING_TRIGGER_NAME });
+}
+
+/** The top bar's `Draft · New workspace` chip (Rule 2, D34): only while a draft waits, folded. */
+function draftChip(): ReturnType<typeof page.getByRole> {
+	return page.getByRole('button', { name: /Draft · New workspace/u });
+}
+
+/** Rule 1: folded in the pane, nothing shows on the page; the trigger rests. */
+async function expectFoldedInPane(): Promise<void> {
+	await expect.poll(() => surface().dataset['agentOpenness']).toBe('folded');
+	expect(surface().dataset['agentPresentation']).toBe('pane-line');
+	const rect = surface().getBoundingClientRect();
+	expect(rect.width).toBe(0);
+	expect(rect.height).toBe(0);
+	expect(document.querySelector('[data-agent-surface-reopen]')).toBeNull();
+	await expect.element(restingTrigger()).toHaveAttribute('aria-expanded', 'false');
+}
+
+function openLocationMenu(): Element | null {
+	return document.querySelector('[data-slot="dropdown-menu-content"]');
+}
+
+/** Picks a location from the surface header's menu (Rule 6) and waits for the menu to close. */
+async function moveTo(location: 'In pane' | 'Float' | 'Dock'): Promise<void> {
+	await expect.poll(openLocationMenu).toBeNull();
+	await userEvent.click(page.getByRole('button', { name: 'Agent location' }));
+	const menu = page.getByRole('menu', { name: 'Agent location' });
+	await expect.element(menu).toBeVisible();
+	await userEvent.click(menu.getByRole('menuitemradio', { name: location }));
+	await expect.poll(openLocationMenu).toBeNull();
 }
 
 describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory per D20)', () => {
@@ -294,7 +331,8 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		expect(scripted.answers).toHaveLength(0);
 		expect(fetchSpy).not.toHaveBeenCalled();
 		await userEvent.keyboard('{Escape}');
-		await expect.element(foldedLine('Ask Switchboard · ⌘K')).toBeVisible();
+		await expectFoldedInPane();
+		expect(draftChip().elements()).toEqual([]);
 	});
 
 	it('sends exactly one ask on Enter with nothing selected and starts the task in memory only (R2, D20)', async () => {
@@ -331,9 +369,7 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		await userEvent.keyboard('{Escape}');
 
 		expect(surface().dataset['agentOpenness']).toBe('folded');
-		await expect
-			.element(page.getByRole('button', { name: 'Filter or ask… ⌘K' }))
-			.toHaveAttribute('aria-expanded', 'false');
+		await expect.element(restingTrigger()).toHaveAttribute('aria-expanded', 'false');
 		await openWithShortcut();
 		await expect.element(askInput()).toHaveValue('unsent words');
 	});
@@ -347,9 +383,9 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		await expect.element(page.getByText('Drafting a workspace')).toBeVisible();
 
 		// Act: move the open surface while the answer streams.
-		await userEvent.click(page.getByRole('button', { name: 'Float' }));
+		await moveTo('Float');
 		expect(surface().dataset['agentPresentation']).toBe('floating');
-		await userEvent.click(page.getByRole('button', { name: 'Dock' }));
+		await moveTo('Dock');
 		expect(surface().dataset['agentPresentation']).toBe('dock-column');
 		answer.push({ kind: 'reply-delta', textDelta: ' for the staging Macs.' });
 
@@ -364,9 +400,11 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		await expect.poll(liveRegionText).toBe('Agent filled Name and Description');
 		await expect.element(page.getByRole('img', { name: 'Filled by agent' }).first()).toBeVisible();
 
-		await userEvent.click(page.getByRole('button', { name: 'Fold', exact: true }));
+		expect(draftChip().elements()).toEqual([]);
+		await userEvent.click(page.getByRole('button', { name: 'Minimize', exact: true }));
 		await expect.element(foldedLine('Draft waiting · New workspace · ⌘K')).toBeVisible();
 		expect(surface().dataset['agentPresentation']).toBe('dock-strip');
+		await expect.element(draftChip()).toBeVisible();
 		// The placement may be kept; the draft and exchange may not.
 		expect(
 			localStorage.getItem(agentSurfacePlacementStorageKey(PERSON_ID, NORTH.organizationId)),
@@ -374,7 +412,7 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		expectNoTaskInBrowserStorage(['staging-macs', 'Drafting a workspace']);
 	});
 
-	it('walks input, exchange, fields, actions, then location and fold controls; folding returns focus (R8)', async () => {
+	it('walks input, exchange, fields, actions, then location and minimize controls; minimizing returns focus (R8)', async () => {
 		// Arrange
 		mountHost();
 		const pageField = page.getByRole('textbox', { name: 'Filter approvals' });
@@ -384,16 +422,7 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		await userEvent.click(askInput());
 
 		// Act + Assert
-		const order = [
-			'Task exchange',
-			'Name',
-			'Description',
-			'Cancel',
-			'Pane',
-			'Float',
-			'Dock',
-			'Fold',
-		];
+		const order = ['Task exchange', 'Name', 'Description', 'Cancel', 'Agent location', 'Minimize'];
 		for (const name of order) {
 			await userEvent.keyboard('{Tab}');
 			const active = document.activeElement;
@@ -411,13 +440,15 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		await finishNewWorkspaceDraft(await askAndStream('new workspace for the staging Macs'));
 		await userEvent.fill(page.getByRole('textbox', { name: 'Description' }), 'Edited by Avery');
 
-		// Act
+		// Act: folded in the pane, only the top-bar chip says a draft waits.
 		await userEvent.keyboard('{Escape}');
-		await expect.element(foldedLine('Draft waiting · New workspace · ⌘K')).toBeVisible();
+		await expectFoldedInPane();
+		await expect.element(draftChip()).toBeVisible();
 		await userEvent.click(page.getByRole('button', { name: 'Open approval' }));
 		await openWithShortcut();
 
 		// Assert
+		expect(draftChip().elements()).toEqual([]);
 		await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('staging-macs');
 		await expect
 			.element(page.getByRole('textbox', { name: 'Description' }))
@@ -437,7 +468,8 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		mountHost();
 
 		// Assert
-		await expect.element(foldedLine('Ask Switchboard · ⌘K')).toBeVisible();
+		await expectFoldedInPane();
+		expect(draftChip().elements()).toEqual([]);
 		expectNoTaskInBrowserStorage(['staging-macs']);
 	});
 
@@ -467,13 +499,15 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		// Act
 		mountHost({ taskMemory, isTargetAvailable: (): boolean => false });
 
-		// Assert
-		await expect.element(foldedLine('No longer available · ⌘K')).toBeVisible();
+		// Assert: folded in the pane, the draft waits only as the top-bar chip.
+		await expectFoldedInPane();
+		await expect.element(draftChip()).toBeVisible();
 		await openWithShortcut();
 		await expect.element(page.getByText('No longer available', { exact: true })).toBeVisible();
 		await userEvent.click(page.getByRole('button', { name: 'Cancel' }));
 		await userEvent.keyboard('{Escape}');
-		await expect.element(foldedLine('Ask Switchboard · ⌘K')).toBeVisible();
+		await expectFoldedInPane();
+		expect(draftChip().elements()).toEqual([]);
 	});
 
 	it('drops a late answer for a task cancelled while it streamed; the task never comes back (R6, D29)', async () => {
@@ -506,7 +540,8 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		}).read();
 		expect(snapshot.kind).toBe('ended');
 		await userEvent.keyboard('{Escape}');
-		await expect.element(foldedLine('Ask Switchboard · ⌘K')).toBeVisible();
+		await expectFoldedInPane();
+		expect(draftChip().elements()).toEqual([]);
 	});
 
 	it('keeps each organization’s draft to itself and drops a late answer after a switch (R7)', async () => {
@@ -528,7 +563,8 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 
 		// Assert: the host was handed a late frame; South shows nothing of North's.
 		expect(lateAnswer.deliveredCount()).toBeGreaterThan(deliveredBeforeLateFrames);
-		await expect.element(foldedLine('Ask Switchboard · ⌘K')).toBeVisible();
+		await expectFoldedInPane();
+		expect(draftChip().elements()).toEqual([]);
 		expect(document.body.textContent).not.toContain('leaked-name');
 		await openWithShortcut();
 		expect(document.querySelector('[role="log"]')).toBeNull();
@@ -536,7 +572,8 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		// Back in North: its draft, folded; the answer cut off by the switch offers Retry.
 		host.rerender({ navigation: navigationIn(NORTH) });
 
-		await expect.element(foldedLine('Interrupted · Retry · ⌘K')).toBeVisible();
+		await expectFoldedInPane();
+		await expect.element(draftChip()).toBeVisible();
 		await openWithShortcut();
 		await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('staging-macs');
 		await expect.element(page.getByRole('button', { name: 'Retry' })).toBeVisible();
@@ -550,11 +587,11 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		const host = mountHost({ taskMemory });
 		await openWithShortcut();
 		await finishNewWorkspaceDraft(await askAndStream('new workspace for the staging Macs'));
-		await userEvent.click(page.getByRole('button', { name: 'Float' }));
+		await moveTo('Float');
 		host.rerender({ navigation: navigationIn(SOUTH) });
 		await openWithShortcut();
 		await finishNewWorkspaceDraft(await askAndStream('south workspace'));
-		await userEvent.click(page.getByRole('button', { name: 'Dock' }));
+		await moveTo('Dock');
 		localStorage.setItem('switchboard:compose-draft:v1:unrelated', '{}');
 		expect(
 			localStorage.getItem(agentSurfacePlacementStorageKey(PERSON_ID, SOUTH.organizationId)),
@@ -578,7 +615,8 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 			).toEqual({ kind: 'none' });
 		}
 		mountHost({ taskMemory });
-		await expect.element(foldedLine('Ask Switchboard · ⌘K')).toBeVisible();
+		await expectFoldedInPane();
+		expect(draftChip().elements()).toEqual([]);
 	});
 
 	it('replaces the Workbench inspector while docked and restores it when the surface leaves (R4)', async () => {
@@ -589,16 +627,16 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		expect(requireElement('[data-wb-pane-slot]').contains(surface())).toBe(true);
 
 		// Act
-		await userEvent.click(page.getByRole('button', { name: 'Dock' }));
+		await moveTo('Dock');
 
 		// Assert
 		expect(document.body.textContent).not.toContain('Inspector content');
 		expect(requireElement('[data-wb-surface="dock-override"]').contains(surface())).toBe(true);
-		await userEvent.click(page.getByRole('button', { name: 'Fold', exact: true }));
+		await userEvent.click(page.getByRole('button', { name: 'Minimize', exact: true }));
 		expect(requireElement('[data-sb-workbench-grid]').dataset['wbDockOverrideMode']).toBe('folded');
 
 		await userEvent.click(foldedLine('Ask Switchboard · ⌘K'));
-		await userEvent.click(page.getByRole('button', { name: 'Pane' }));
+		await moveTo('In pane');
 
 		await expect.element(page.getByText('Inspector content')).toBeVisible();
 		expect(requireElement('[data-wb-pane-slot]').contains(surface())).toBe(true);

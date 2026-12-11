@@ -9,22 +9,211 @@
 [data-agent-surface] {
 	--agent-x: 0;
 	--agent-y: 0;
-	--agent-floating-width: min(24rem, calc(100vw - 2rem));
-	--agent-floating-height: min(28rem, calc(100vh - 2rem));
+	--agent-floating-width: min(400px, calc(100vw - 2rem));
+	--agent-floating-height: min(34rem, calc(100vh - 5rem));
 	--agent-pill-width: min(20rem, calc(100vw - 2rem));
-	--agent-dock-width: 22rem;
+	--agent-dock-width: 420px;
 	--agent-folded-dock: 48px;
 	--agent-phone-tab-bar-clearance: calc(6.5rem + env(safe-area-inset-bottom));
 }
 
-/* Pane: in the flow at the top of the main view (or the Workbench reader column). */
+/*
+ * Rule 1: folded in the pane, nothing about the agent shows. The surface stays mounted (its input
+ * keeps unsent text and its node) and its polite live region stays in the accessibility tree, but
+ * it is out of the flow with no size, and the slot holding it adds no gap.
+ */
+[data-agent-surface][data-agent-presentation='pane-line'] {
+	position: absolute;
+	width: 0;
+	height: 0;
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	border: 0;
+}
+
+[data-sb-agent-pane]:has([data-agent-presentation='pane-line']),
+[data-wb-pane-slot]:has([data-agent-presentation='pane-line']) {
+	display: contents;
+}
+
+/*
+ * Pane (Rule 7): an island in the flow at the top of the main view (or the Workbench reader
+ * column), pushing the page down. It drops in from the top, with a 2px line from the top bar down
+ * to it. The line is centred on the island, which in the default layouts sits under the `⌘K` trigger.
+ */
 [data-agent-surface][data-agent-presentation='pane'] {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	max-height: min(32rem, 70vh);
+	transform-origin: top;
+	animation: agent-surface-drip 200ms cubic-bezier(0.2, 0.9, 0.3, 1.15);
 }
 
-/* Floating: fixed over the page, its origin clamped so the whole surface stays inside the window. */
+[data-agent-surface][data-agent-presentation='pane']::before {
+	content: '';
+	position: absolute;
+	bottom: 100%;
+	left: calc(50% - 1px);
+	width: 2px;
+	height: 1.5rem;
+	border-radius: 1px;
+	background: linear-gradient(var(--sb-wb-border-selected), rgba(64, 156, 255, 0.15));
+	pointer-events: none;
+	transform-origin: top;
+	animation: agent-surface-drip-line 180ms ease-out;
+}
+
+/* On the Workbench the island sits 6px under the top bar, on the list's surface colour. */
+[data-wb-pane-slot] [data-agent-surface][data-agent-presentation='pane']::before {
+	height: 6px;
+}
+
+[data-wb-pane-slot] [data-agent-surface] {
+	background-color: var(--sb-wb-list);
+}
+
+@keyframes agent-surface-drip {
+	from {
+		transform: scaleY(0.15);
+		opacity: 0;
+	}
+	to {
+		transform: none;
+		opacity: 1;
+	}
+}
+
+@keyframes agent-surface-drip-line {
+	from {
+		transform: scaleY(0);
+	}
+	to {
+		transform: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	[data-agent-surface][data-agent-presentation='pane'],
+	[data-agent-surface][data-agent-presentation='pane']::before {
+		animation: none;
+	}
+}
+
+/* The open header (Rule 6) comes last in the Tab order (R8) but is drawn on top. */
+[data-agent-surface] [data-agent-header] {
+	order: -1;
+}
+
+/* Floating, the header is the drag handle. */
+[data-agent-surface][data-agent-presentation='floating'] [data-agent-header] {
+	cursor: grab;
+	touch-action: none;
+}
+
+[data-agent-surface][data-agent-presentation='floating'] [data-agent-header][data-dragging='true'] {
+	cursor: grabbing;
+}
+
+/*
+ * Rule 9: width decides the layout. Narrow (float, dock, smaller screens, a simple page's column),
+ * it stacks: the input, the exchange, any notice, then the card.
+ */
+[data-agent-surface][data-agent-openness='open'] {
+	container: agent / inline-size;
+}
+
+[data-agent-surface] [data-agent-layout] {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+
+[data-agent-surface] [data-agent-talk] {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-height: 0;
+}
+
+[data-agent-surface] [data-agent-surface-exchange] {
+	max-height: 190px;
+	overflow-y: auto;
+}
+
+[data-agent-surface] [data-agent-card-slot] {
+	margin-top: 12px;
+}
+
+[data-agent-surface] [data-agent-card-slot]:empty {
+	display: none;
+}
+
+/* An exchange turn's speaker label (`You`, `Agent`), marked `data-agent-who`: inline before the text
+ * while stacked, `You:` with a colon. */
+[data-agent-surface] [data-agent-who] {
+	margin-right: 4px;
+	font-weight: 600;
+}
+
+[data-agent-surface] [data-agent-you] [data-agent-who]::after {
+	content: ':';
+}
+
+/* Wide (900px and more) holding a card: the card left, a divider, the conversation right with the
+ * input at its bottom, and each speaker label on its own line above its text. */
+@container agent (min-width: 900px) {
+	[data-agent-layout]:has(> [data-agent-card-slot]:not(:empty)) [data-agent-who] {
+		display: block;
+		margin: 0 0 3px;
+	}
+
+	[data-agent-layout]:has(> [data-agent-card-slot]:not(:empty))
+		[data-agent-you]
+		[data-agent-who]::after {
+		content: none;
+	}
+}
+
+/* Wide (900px and more) holding a card: the card left, a divider, the conversation right with the
+ * input at its bottom. */
+@container agent (min-width: 900px) {
+	[data-agent-layout]:has(> [data-agent-card-slot]:not(:empty)) {
+		display: grid;
+		grid-template-columns: minmax(420px, 1.25fr) minmax(300px, 1fr);
+		align-items: stretch;
+	}
+
+	[data-agent-layout]:has(> [data-agent-card-slot]:not(:empty)) > [data-agent-card-slot] {
+		grid-row: 1;
+		grid-column: 1;
+		margin: 0 20px 0 0;
+	}
+
+	[data-agent-layout]:has(> [data-agent-card-slot]:not(:empty)) > [data-agent-talk] {
+		grid-row: 1;
+		grid-column: 2;
+		padding-left: 20px;
+		border-left: 1px solid var(--sb-wb-border);
+	}
+
+	[data-agent-layout]:has(> [data-agent-card-slot]:not(:empty))
+		> [data-agent-talk]
+		> [data-agent-surface-exchange] {
+		flex: 1;
+		max-height: 360px;
+	}
+
+	[data-agent-layout]:has(> [data-agent-card-slot]:not(:empty))
+		> [data-agent-talk]
+		> [data-agent-input-slot] {
+		order: 1;
+	}
+}
+
+/* Floating: fixed over the page. Before any drag it rests in the bottom-right corner, clear of the
+ * rail and the organization mark (the prototype's resting place). */
 [data-agent-surface][data-agent-presentation='floating'] {
 	position: fixed;
 	z-index: 40;
@@ -32,6 +221,16 @@
 	flex-direction: column;
 	width: var(--agent-floating-width);
 	max-height: var(--agent-floating-height);
+	top: auto;
+	right: 1.25rem;
+	bottom: 1.25rem;
+	left: auto;
+}
+
+/* Once dragged, it sits at its origin, clamped so the whole surface stays inside the window. */
+[data-agent-surface][data-agent-presentation='floating'][data-agent-x] {
+	right: auto;
+	bottom: auto;
 	left: clamp(
 		0.5rem,
 		calc(var(--agent-x) * 1vw),
@@ -75,16 +274,27 @@
 	min-height: 0;
 }
 
-/* Docked below 1100px: an overlay drawer from the right. No backdrop: outside it the page is live. */
+/* In the shell's dock slot, docked open is a 420px island (Rule 10). */
+[data-sb-agent-dock] [data-agent-surface][data-agent-presentation='dock-column'] {
+	width: var(--agent-dock-width);
+}
+
+/* Beside the Workbench, the docked island takes the list's surface colour, like the island in the page. */
+[data-sb-agent-dock][data-sb-workbench-active='true'] [data-agent-surface] {
+	background-color: var(--sb-wb-list);
+}
+
+/* Docked below 1100px: an overlay drawer from the right, under the top bar. No backdrop: outside it
+ * the page is live. */
 [data-agent-surface][data-agent-presentation='dock-drawer'] {
 	position: fixed;
 	z-index: 40;
-	top: 0;
+	top: 52px;
 	right: 0;
 	bottom: 0;
 	display: flex;
 	flex-direction: column;
-	width: min(24rem, 100vw);
+	width: min(var(--agent-dock-width), 100vw);
 }
 
 /* Docked and folded below 1100px: a narrow tab on the right edge. */
@@ -129,35 +339,35 @@
 	white-space: nowrap;
 }
 
-/* The floating header's drag handle. */
-[data-agent-surface] [data-agent-drag-handle] {
-	cursor: grab;
-	touch-action: none;
-}
-
-[data-agent-surface] [data-agent-drag-handle][data-dragging='true'] {
-	cursor: grabbing;
-}
-
-/* SwitchboardShell's dock slot: a right column from 1100px; below it, the surface positions itself. */
+/*
+ * SwitchboardShell's dock slot (Rule 10): from 1100px the frame's right column, holding the docked
+ * island 6px from every edge. Beside the Workbench it shares the backdrop and drops its left
+ * padding, since the Workbench's own 6px right padding already makes the gap to the inspector.
+ * Folded, it is a 48px strip. Below 1100px the surface positions itself (an overlay drawer).
+ */
 [data-sb-agent-dock] {
 	display: contents;
 }
 
 @media (min-width: 1100px) {
 	[data-sb-agent-dock] {
-		position: sticky;
-		top: 0;
+		grid-row: 2;
+		grid-column: 3;
 		display: flex;
 		flex-direction: column;
-		flex-shrink: 0;
-		width: 22rem;
-		height: 100vh;
-		border-left: 1px solid var(--sb-border-subtle);
+		min-height: 0;
+		padding: 6px;
 	}
 
-	[data-sb-agent-dock='folded'] {
+	[data-sb-agent-dock][data-sb-workbench-active='true'] {
+		padding-left: 0;
+		background: var(--sb-wb-backdrop);
+	}
+
+	[data-sb-agent-dock='folded'],
+	[data-sb-agent-dock='folded'][data-sb-workbench-active='true'] {
 		width: 48px;
+		padding: 0;
 	}
 }
 

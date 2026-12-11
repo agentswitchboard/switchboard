@@ -72,7 +72,7 @@ function isInViewport(element: HTMLElement): boolean {
 
 describe('LiveSwitchboardShell top-bar command trigger in real Chromium', () => {
 	it.each([
-		{ label: 'desktop ⌘K', viewport: DESKTOP_VIEWPORT, trigger: /Filter or ask…/u },
+		{ label: 'desktop ⌘K', viewport: DESKTOP_VIEWPORT, trigger: /Ask Switchboard…/u },
 		{ label: 'phone ⌘', viewport: PHONE_VIEWPORT, trigger: 'Open command bar' },
 	])(
 		'moves focus into the inline Request Bar with the $label button',
@@ -90,14 +90,19 @@ describe('LiveSwitchboardShell top-bar command trigger in real Chromium', () => 
 	);
 
 	it('scrolls the inline Request Bar back into view when ⌘K is pressed at the bottom of the page', async () => {
+		// On desktop the main view, not the window, scrolls under the fixed top bar.
 		const input = mountLongApprovalsPage();
-		window.scrollTo({ top: document.documentElement.scrollHeight });
-		await expect.poll(() => window.scrollY).toBeGreaterThan(400);
+		const main = document.querySelector('main');
+		if (!(main instanceof HTMLElement)) throw new Error('Expected the main view');
+		main.scrollTo({ top: main.scrollHeight });
+		await expect.poll(() => main.scrollTop).toBeGreaterThan(400);
+		expect(window.scrollY).toBe(0);
 		expect(isInViewport(input)).toBe(false);
 
 		await userEvent.keyboard('{Control>}k{/Control}');
 
 		await expect.element(page.getByRole('textbox', { name: 'Request Bar' })).toHaveFocus();
 		await expect.poll(() => isInViewport(input)).toBe(true);
+		expect(main.scrollTop).toBeLessThan(400);
 	});
 });

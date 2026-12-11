@@ -4,35 +4,28 @@ import type { ReactElement } from 'react';
 import { Button } from '../ui/button';
 import type { AgentSurfaceFoldedPresentation } from './agent-surface-layout';
 
+/**
+ * The folded presentations that draw a bar. Folded in the pane, nothing shows on the page (Rule 1);
+ * the top bar's draft chip and `⌘K` reopen it instead.
+ */
+export type AgentSurfaceFoldedBarPresentation = Exclude<
+	AgentSurfaceFoldedPresentation,
+	'pane-line'
+>;
+
 export interface AgentSurfaceFoldedBarProps {
-	readonly presentation: AgentSurfaceFoldedPresentation;
+	readonly presentation: AgentSurfaceFoldedBarPresentation;
 	/** The task and its state in one line (R5), for example "Draft waiting · New workspace · ⌘K". */
 	readonly foldedLine: string;
 	readonly onOpen: () => void;
 }
 
 /**
- * The folded agent surface: one line naming the task and its state where the surface lives. In the
- * pane it is an island line at the top of the main view, floating a small pill, docked a narrow
- * strip (or, below 1100px, a tab on the right edge). Activating it reopens the surface.
+ * The folded agent surface where it still shows: floating, a small pill; docked, a narrow strip
+ * (or, below 1100px, a tab on the right edge). Activating it reopens the surface.
  */
 export function AgentSurfaceFoldedBar(props: AgentSurfaceFoldedBarProps): ReactElement {
 	switch (props.presentation) {
-		case 'pane-line':
-			return (
-				<Button
-					type="button"
-					variant="outline"
-					align="start"
-					className="w-full"
-					aria-expanded={false}
-					data-agent-surface-reopen=""
-					onClick={props.onOpen}
-				>
-					<SparklesIcon aria-hidden="true" />
-					<span className="truncate">{props.foldedLine}</span>
-				</Button>
-			);
 		case 'pill':
 			return (
 				<Button

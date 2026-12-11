@@ -21,6 +21,12 @@ import { clearToasts, toast, ToastRegion } from './ui/toast';
 
 const themeCssPath = join(dirname(fileURLToPath(import.meta.url)), 'tokens/theme.css');
 
+function requireTopBarRight(container: HTMLElement): HTMLElement {
+	const right = container.querySelector('[data-sb-topbar-right]');
+	if (!(right instanceof HTMLElement)) throw new Error('Missing the top bar right slot');
+	return right;
+}
+
 afterEach(() => {
 	clearToasts();
 	cleanup();
@@ -213,9 +219,9 @@ describe('SwitchboardShell primitive', () => {
 		);
 
 		expect(container.querySelector('[data-sb-frame="switchboard-shell"]')).not.toBeNull();
-		// jsdom applies no CSS, so the phone tab bar is queryable too; use the desktop sidebar.
-		const sidebar = within(screen.getByRole('complementary', { name: 'Primary navigation' }));
-		fireEvent.click(sidebar.getByRole('button', { name: 'Workspaces' }));
+		// jsdom applies no CSS, so the phone tab bar is queryable too; use the desktop icon rail.
+		const rail = within(screen.getByRole('navigation', { name: 'Primary navigation' }));
+		fireEvent.click(rail.getByRole('button', { name: 'Workspaces' }));
 		expect(onSelectRoute).toHaveBeenCalledWith('workspaces');
 
 		fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
@@ -239,12 +245,12 @@ describe('SwitchboardShell primitive', () => {
 			),
 		);
 
-		// jsdom applies no CSS, so the phone tab bar is queryable too; use the desktop sidebar.
-		const sidebar = within(screen.getByRole('complementary', { name: 'Primary navigation' }));
-		expect(sidebar.getByRole('button', { name: 'Workspaces' }).getAttribute('aria-current')).toBe(
+		// jsdom applies no CSS, so the phone tab bar is queryable too; use the desktop icon rail.
+		const rail = within(screen.getByRole('navigation', { name: 'Primary navigation' }));
+		expect(rail.getByRole('button', { name: 'Workspaces' }).getAttribute('aria-current')).toBe(
 			'page',
 		);
-		expect(sidebar.getByRole('button', { name: /Approvals/ }).hasAttribute('aria-current')).toBe(
+		expect(rail.getByRole('button', { name: /Approvals/ }).hasAttribute('aria-current')).toBe(
 			false,
 		);
 		expect(screen.queryByRole('button', { name: 'Security' })).toBeNull();
@@ -275,9 +281,66 @@ describe('SwitchboardShell primitive', () => {
 		expect(onSelectOrganization).toHaveBeenCalledWith('org-prod');
 	});
 
+	it('shows top-bar signal chips only while something waits, and hides the draft chip while the agent is open (Rule 2)', () => {
+		const onSelectRoute = vi.fn();
+		const onOpenCommandBar = vi.fn();
+		const baseProps = {
+			organizationName: 'staging',
+			activeRoute: 'workspaces' as const,
+			account: { name: 'Operator', email: 'operator@example.test', roleLabel: 'Owner' },
+			onSelectRoute,
+			onSignOut: vi.fn(),
+			onOpenCommandBar,
+		};
+		const { container, rerender } = render(
+			createElement(SwitchboardShell, { ...baseProps, pendingApprovalCount: 0 }),
+		);
+		expect(container.querySelector('[data-sb-topbar-signals]')).toBeNull();
+
+		rerender(
+			createElement(SwitchboardShell, {
+				...baseProps,
+				pendingApprovalCount: 1,
+				agentDraftLabel: 'New workspace',
+				topbarRightSlot: createElement('span', null, 'Page switch'),
+			}),
+		);
+		fireEvent.click(screen.getByRole('button', { name: '1 approval' }));
+		expect(onSelectRoute).toHaveBeenCalledWith('approvals');
+		fireEvent.click(screen.getByRole('button', { name: 'Draft · New workspace' }));
+		expect(onOpenCommandBar).toHaveBeenCalledOnce();
+		expect(within(requireTopBarRight(container)).getByText('Page switch')).toBeTruthy();
+
+		rerender(
+			createElement(SwitchboardShell, {
+				...baseProps,
+				pendingApprovalCount: 2,
+				agentDraftLabel: 'New workspace',
+				agentOpen: true,
+			}),
+		);
+		expect(screen.getByRole('button', { name: '2 approvals' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: /Draft ·/u })).toBeNull();
+		expect(
+			screen
+				.getByRole('button', { name: /Agent open · Esc to fold/u })
+				.getAttribute('data-sb-agent-trigger'),
+		).toBe('open');
+	});
+
 	it.each([
-		{ label: 'default', fullBleed: undefined, wideContent: undefined, maxWidth: 'max-w-5xl' },
-		{ label: 'fullBleed off', fullBleed: false, wideContent: undefined, maxWidth: 'max-w-5xl' },
+		{
+			label: 'default',
+			fullBleed: undefined,
+			wideContent: undefined,
+			maxWidth: 'max-w-simple-col',
+		},
+		{
+			label: 'fullBleed off',
+			fullBleed: false,
+			wideContent: undefined,
+			maxWidth: 'max-w-simple-col',
+		},
 		{ label: 'wideContent', fullBleed: undefined, wideContent: true, maxWidth: 'max-w-7xl' },
 		{
 			label: 'fullBleed off with wideContent',
@@ -293,7 +356,7 @@ describe('SwitchboardShell primitive', () => {
 			maxWidth: 'max-w-none',
 		},
 	])(
-		'caps the main content width for $label with $maxWidth',
+		'caps the main content column for $label with $maxWidth',
 		({ fullBleed, wideContent, maxWidth }) => {
 			render(
 				createElement(
@@ -311,8 +374,9 @@ describe('SwitchboardShell primitive', () => {
 				),
 			);
 
-			const mainClasses = screen.getByRole('main').className.split(/\s+/u);
-			const widthCaps = mainClasses.filter((className) => className.startsWith('max-w-'));
+			const column = screen.getByRole('main').querySelector('[data-sb-main-column]');
+			const columnClasses = (column?.getAttribute('class') ?? '').split(/\s+/u);
+			const widthCaps = columnClasses.filter((className) => className.startsWith('max-w-'));
 			expect(widthCaps).toEqual([maxWidth]);
 		},
 	);

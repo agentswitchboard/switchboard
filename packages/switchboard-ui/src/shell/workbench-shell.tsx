@@ -1,3 +1,4 @@
+import { cn } from 'cn';
 import { ArrowLeftIcon, PanelRightIcon } from 'lucide-react';
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
 
@@ -40,7 +41,10 @@ export interface WorkbenchShellProps {
 	/** The side panes' widths (controlled when given). */
 	readonly paneSplit?: WorkbenchPaneSplit;
 	readonly onPaneSplitChange?: (next: WorkbenchPaneSplit) => void;
-	/** Rendered at the top of the reader column only; the list and inspector never move for it. */
+	/**
+	 * Rendered at the top of the reader column, above the reader pane and pushing it down; the list
+	 * and inspector never move for it. A folded agent in it takes no space (Rule 1).
+	 */
 	readonly paneSlot?: ReactNode;
 	/**
 	 * Replaces the inspector column (full tier) and the inspector drawer's content (medium tier)
@@ -69,8 +73,9 @@ function isPresentNode(node: ReactNode): boolean {
 /**
  * The three-pane Workbench frame: list, reader and inspector docked side by side on wide screens,
  * list and reader with an inspector drawer on medium screens, and one pane at a time with an
- * inspector sheet on phones. Pane widths are resizable and kept as quantized percentages (no
- * inline styles under the page CSP); the reader always keeps at least 40% of the width.
+ * inspector sheet on phones. Docked, it fills its parent's height on the dark backdrop, each pane a
+ * rounded island 6px from the next (Rule 5). Pane widths are resizable and kept as quantized
+ * percentages (no inline styles under the page CSP); the reader always keeps at least 40%.
  */
 export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 	const tier = useWorkbenchTier(props.forcedTier);
@@ -131,6 +136,12 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 	}
 
 	const gapCount = hasInspectorColumn ? 2 : 1;
+	// From 640px each pane is its own rounded island on the backdrop, 6px from its neighbours and
+	// from the edges; phones keep one framed column (their layout is settled separately).
+	const docked = tier !== 'phone';
+	const paneClassName = docked
+		? 'flex min-h-0 min-w-0 flex-col overflow-auto rounded-wb-pane border border-wb-border'
+		: 'flex min-w-0 flex-col';
 
 	return (
 		<div
@@ -141,10 +152,14 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 			data-wb-inspector-pct={String(split.inspectorPct)}
 			data-wb-inspector-column={hasInspectorColumn ? 'shown' : 'hidden'}
 			data-wb-dock-override-mode={hasDockOverride ? (dockFolded ? 'folded' : 'open') : undefined}
-			className="min-w-0 overflow-clip rounded-lg border border-wb-border bg-wb-backdrop"
+			className={
+				docked
+					? 'h-full min-h-0 w-full min-w-0 flex-1 bg-wb-backdrop p-wb-gap'
+					: 'min-w-0 overflow-clip rounded-lg border border-wb-border bg-wb-backdrop'
+			}
 		>
 			{showList ? (
-				<div data-wb-pane="list" className="flex min-w-0 flex-col bg-wb-list">
+				<div data-wb-pane="list" className={cn(paneClassName, 'bg-wb-list')}>
 					{props.list}
 				</div>
 			) : null}
@@ -164,54 +179,57 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 				/>
 			)}
 			{showReader ? (
-				<div data-wb-pane="reader" className="flex min-w-0 flex-col bg-wb-pane">
+				<div data-wb-main="" className="flex min-h-0 min-w-0 flex-col gap-wb-gap">
+					{/* The agent island drops in above the reader, pushing it down in flow (Rule 7). */}
 					{isPresentNode(props.paneSlot) ? (
-						<div data-wb-pane-slot="" className="min-w-0">
+						<div data-wb-pane-slot="" className="min-w-0 shrink-0">
 							{props.paneSlot}
 						</div>
 					) : null}
-					{showBackButton || hasInspectorSheet ? (
-						<div
-							data-wb-reader-toolbar=""
-							className="flex min-w-0 items-center gap-2 border-b border-wb-border px-3 py-2"
-						>
-							{showBackButton ? (
-								<Button
-									type="button"
-									variant="ghost"
-									size="sm"
-									aria-label={`Back to ${listLabel}`}
-									onClick={props.onBackToList}
-								>
-									<ArrowLeftIcon aria-hidden="true" />
-									{listLabel}
-								</Button>
-							) : null}
-							{hasInspectorSheet ? (
-								<Button
-									type="button"
-									variant="outline"
-									size="xs"
-									className="ml-auto"
-									aria-expanded={inspectorOpen}
-									onClick={(): void => {
-										changeInspectorOpen(true);
-									}}
-								>
-									<PanelRightIcon aria-hidden="true" />
-									{inspectorLabel}
-								</Button>
-							) : null}
-						</div>
-					) : null}
-					{props.reader}
+					<div data-wb-pane="reader" className={cn(paneClassName, 'flex-1 bg-wb-pane')}>
+						{showBackButton || hasInspectorSheet ? (
+							<div
+								data-wb-reader-toolbar=""
+								className="flex min-w-0 items-center gap-2 border-b border-wb-border px-3 py-2"
+							>
+								{showBackButton ? (
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										aria-label={`Back to ${listLabel}`}
+										onClick={props.onBackToList}
+									>
+										<ArrowLeftIcon aria-hidden="true" />
+										{listLabel}
+									</Button>
+								) : null}
+								{hasInspectorSheet ? (
+									<Button
+										type="button"
+										variant="outline"
+										size="xs"
+										className="ml-auto"
+										aria-expanded={inspectorOpen}
+										onClick={(): void => {
+											changeInspectorOpen(true);
+										}}
+									>
+										<PanelRightIcon aria-hidden="true" />
+										{inspectorLabel}
+									</Button>
+								) : null}
+							</div>
+						) : null}
+						{props.reader}
+					</div>
 				</div>
 			) : null}
 			{hasInspectorColumn ? (
 				<>
 					{dockFolded ? (
 						// A folded strip has a fixed width: a plain gap, nothing to drag.
-						<div aria-hidden="true" data-wb-static-gap="" className="bg-wb-backdrop" />
+						<div aria-hidden="true" data-wb-static-gap="" />
 					) : (
 						<WorkbenchPaneResizeHandle
 							pane="inspector"
@@ -231,7 +249,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 						<div
 							data-wb-pane="inspector"
 							data-wb-surface="dock-override"
-							className="flex min-w-0 flex-col bg-wb-pane"
+							className={cn(paneClassName, 'bg-wb-pane')}
 						>
 							{props.dockOverrideSlot}
 						</div>
@@ -240,7 +258,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 							data-wb-pane="inspector"
 							data-wb-surface="inspector"
 							aria-label={inspectorLabel}
-							className="flex min-w-0 flex-col bg-wb-pane"
+							className={cn(paneClassName, 'bg-wb-pane')}
 						>
 							{props.inspector}
 						</aside>
