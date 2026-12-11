@@ -102,6 +102,13 @@ export default defineConfig({
 				'packages/agent-portal-sdk/src/testing/index.ts',
 			),
 			'@agent-collaboration/config-contracts': repoPath('packages/config-contracts/src/index.ts'),
+			'@agent-collaboration/state-machine-core': repoPath(
+				'packages/state-machine-core/src/index.ts',
+			),
+			'@agent-collaboration/tool-vault-core/node-sqlite': repoPath(
+				'packages/tool-vault-core/src/node-sqlite/index.ts',
+			),
+			'@agent-collaboration/tool-vault-core': repoPath('packages/tool-vault-core/src/index.ts'),
 			'@agent-collaboration/tool-host-node/testing/fake-upstream-mcp-server': repoPath(
 				'packages/tool-host-node/src/testing/fake-upstream-mcp-server.ts',
 			),
