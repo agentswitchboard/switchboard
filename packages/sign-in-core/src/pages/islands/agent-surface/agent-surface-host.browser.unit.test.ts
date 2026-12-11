@@ -1,4 +1,5 @@
 import {
+	AgentSurfacePlacementSchema,
 	agentSurfacePlacementStorageKey,
 	createAgentTaskMemory,
 	createAgentTaskStore,
@@ -55,17 +56,31 @@ interface ScriptedAnswer {
 	readonly request: AgentAskRequest;
 	readonly signal: AbortSignal;
 	readonly push: (event: AgentAskStreamEvent) => void;
+	/** How many events have been handed to the host so far. */
+	readonly deliveredCount: () => number;
+	/** Resolves once the host has stopped reading this answer (it finished or let go of it). */
+	readonly finished: Promise<void>;
 }
 
-/** A compose transport whose answers the test streams frame by frame. */
-function createScriptedTransport(): {
+/**
+ * A compose transport whose answers the test streams frame by frame. With `deliverAfterAbort`, it
+ * models a network that keeps delivering after the host aborted: events pushed after the abort are
+ * still handed to the host, so a test can prove the host itself drops a late answer.
+ */
+function createScriptedTransport(options: { readonly deliverAfterAbort?: boolean } = {}): {
 	readonly transport: AgentAskTransport;
 	readonly answers: ScriptedAnswer[];
 } {
+	const deliverAfterAbort = options.deliverAfterAbort === true;
 	const answers: ScriptedAnswer[] = [];
 	const transport: AgentAskTransport = (request, signal) => {
 		const queued: AgentAskStreamEvent[] = [];
 		let wake: (() => void) | null = null;
+		let delivered = 0;
+		let markFinished: () => void = (): void => {};
+		const finished = new Promise<void>((resolve) => {
+			markFinished = resolve;
+		});
 		answers.push({
 			request,
 			signal,
@@ -73,21 +88,30 @@ function createScriptedTransport(): {
 				queued.push(event);
 				wake?.();
 			},
+			deliveredCount: (): number => delivered,
+			finished,
 		});
 		return {
 			async *[Symbol.asyncIterator](): AsyncGenerator<AgentAskStreamEvent> {
-				while (!signal.aborted) {
-					const next = queued.shift();
-					if (next !== undefined) {
-						yield next;
-						if (next.kind === 'done') return;
-						continue;
+				try {
+					while (deliverAfterAbort || !signal.aborted) {
+						const next = queued.shift();
+						if (next !== undefined) {
+							delivered += 1;
+							yield next;
+							if (next.kind === 'done') return;
+							continue;
+						}
+						await new Promise<void>((resolve) => {
+							wake = resolve;
+							if (!deliverAfterAbort) {
+								signal.addEventListener('abort', () => resolve(), { once: true });
+							}
+						});
+						wake = null;
 					}
-					await new Promise<void>((resolve) => {
-						wake = resolve;
-						signal.addEventListener('abort', () => resolve(), { once: true });
-					});
-					wake = null;
+				} finally {
+					markFinished();
 				}
 			},
 		};
@@ -195,20 +219,31 @@ async function finishNewWorkspaceDraft(answer: ScriptedAnswer): Promise<void> {
 	await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('staging-macs');
 }
 
+function parsesAsPlacement(serialized: string): boolean {
+	try {
+		const parsed: unknown = JSON.parse(serialized);
+		return AgentSurfacePlacementSchema.safeParse(parsed).success;
+	} catch {
+		return false;
+	}
+}
+
 /**
  * D20: the task, its exchange and its draft never reach browser storage, and no Web Lock is taken.
- * Only this person's surface placement may be written.
+ * Every write in the test's whole history (not just what storage holds at the end) must be this
+ * person's placement key with a value that is exactly a placement, and none may carry task text.
  */
 function expectNoTaskInBrowserStorage(taskTexts: readonly string[]): void {
-	const writtenKeys = storageWrites.mock.calls.map(([storedKey]) => storedKey);
-	expect(writtenKeys.filter((storedKey) => !storedKey.startsWith(PLACEMENT_KEY_PREFIX))).toEqual(
-		[],
-	);
-	const storedValues = Object.keys(localStorage).map((storedKey) =>
-		localStorage.getItem(storedKey),
-	);
+	const writes = storageWrites.mock.calls.map(([storedKey, value]) => ({ storedKey, value }));
+	expect(writes.filter(({ storedKey }) => !storedKey.startsWith(PLACEMENT_KEY_PREFIX))).toEqual([]);
+	expect(writes.filter(({ value }) => !parsesAsPlacement(value))).toEqual([]);
 	for (const text of taskTexts) {
-		expect(storedValues.some((value) => value?.includes(text) === true)).toBe(false);
+		expect(writes.filter(({ value }) => value.includes(text))).toEqual([]);
+		expect(
+			Object.keys(localStorage).filter(
+				(storedKey) => localStorage.getItem(storedKey)?.includes(text) === true,
+			),
+		).toEqual([]);
 	}
 	expect(lockRequests).not.toHaveBeenCalled();
 }
@@ -442,7 +477,8 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 	});
 
 	it('drops a late answer for a task cancelled while it streamed; the task never comes back (R6, D29)', async () => {
-		// Arrange
+		// Arrange: a network that keeps delivering after the host aborts.
+		scripted = createScriptedTransport({ deliverAfterAbort: true });
 		const taskMemory = createAgentTaskMemory();
 		mountHost({ taskMemory });
 		await openWithShortcut();
@@ -450,13 +486,17 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		answer.push({ kind: 'reply-delta', textDelta: 'Half an answer' });
 		await expect.element(page.getByText('Half an answer')).toBeVisible();
 
-		// Act: Cancel, then the answer completes anyway.
+		// Act: Cancel, then the answer's late frames reach the host anyway.
 		await userEvent.click(page.getByRole('button', { name: 'Cancel' }));
+		expect(answer.signal.aborted).toBe(true);
+		const deliveredBeforeLateFrames = answer.deliveredCount();
+		answer.push({ kind: 'propose-card', cardKind: 'create-workspace', targetRef: null });
 		answer.push({ kind: 'fill', fieldId: 'name', value: 'late-name' });
 		answer.push({ kind: 'done' });
+		await answer.finished;
 
-		// Assert
-		expect(answer.signal.aborted).toBe(true);
+		// Assert: the host was handed a late frame and dropped it.
+		expect(answer.deliveredCount()).toBeGreaterThan(deliveredBeforeLateFrames);
 		await expect.element(page.getByRole('log', { name: 'Task exchange' })).not.toBeInTheDocument();
 		expect(document.body.textContent).not.toContain('late-name');
 		const snapshot = createAgentTaskStore({
@@ -470,20 +510,25 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 	});
 
 	it('keeps each organization’s draft to itself and drops a late answer after a switch (R7)', async () => {
-		// Arrange: a draft in North, and a second ask still streaming.
+		// Arrange: a draft in North, and a second ask still streaming over a network that keeps
+		// delivering after the host aborts.
+		scripted = createScriptedTransport({ deliverAfterAbort: true });
 		const host = mountHost();
 		await openWithShortcut();
 		await finishNewWorkspaceDraft(await askAndStream('new workspace for the staging Macs'));
 		const lateAnswer = await askAndStream('also add a description');
 
-		// Act: switch to South, then North's answer arrives.
+		// Act: switch to South, then North's late frames reach the host anyway.
 		host.rerender({ navigation: navigationIn(SOUTH) });
+		expect(lateAnswer.signal.aborted).toBe(true);
+		const deliveredBeforeLateFrames = lateAnswer.deliveredCount();
 		lateAnswer.push({ kind: 'fill', fieldId: 'name', value: 'leaked-name' });
 		lateAnswer.push({ kind: 'done' });
+		await lateAnswer.finished;
 
-		// Assert: South shows nothing of North's.
+		// Assert: the host was handed a late frame; South shows nothing of North's.
+		expect(lateAnswer.deliveredCount()).toBeGreaterThan(deliveredBeforeLateFrames);
 		await expect.element(foldedLine('Ask Switchboard · ⌘K')).toBeVisible();
-		expect(lateAnswer.signal.aborted).toBe(true);
 		expect(document.body.textContent).not.toContain('leaked-name');
 		await openWithShortcut();
 		expect(document.querySelector('[role="log"]')).toBeNull();

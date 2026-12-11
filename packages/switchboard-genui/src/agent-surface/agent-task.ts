@@ -106,7 +106,7 @@ export const AgentTaskSchema = z.strictObject({
 	taskId: z.string().uuid(),
 	personId: z.string(),
 	organizationId: z.string(),
-	/** Compared under the lock on every write. */
+	/** Compared on every write: a write derived from an older revision is refused. */
 	revision: z.number().int().nonnegative(),
 	state: AgentTaskStateSchema,
 	turns: z.array(TaskTurnSchema).max(20),
