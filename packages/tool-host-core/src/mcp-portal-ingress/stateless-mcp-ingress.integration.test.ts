@@ -262,6 +262,91 @@ describe('stateless MCP 2026-07-28 ingress', () => {
 		expect(unknown['error']).toMatchObject({ code: portalIngressErrorCodes.unknownTool });
 	});
 
+	it('exposes every Central-valid McpToolName suffix and refuses control-character or over-128-byte names', async () => {
+		const { ingress, vault } = setup();
+		const slashName = 'linear__search/issues';
+		// 64 two-byte characters: 128 UTF-8 bytes, the inclusive bound.
+		const multibyteAtBound = `linear__${'é'.repeat(64)}`;
+		const controlCharacter = 'linear__search\u0007issues';
+		const oversizedAscii = `linear__${'x'.repeat(129)}`;
+		// 65 characters but 130 bytes: the bound counts UTF-8 bytes, not characters.
+		const oversizedMultibyte = `linear__${'é'.repeat(65)}`;
+		vault.listResponder = () => ({
+			kind: 'listed',
+			tools: [
+				slashName,
+				multibyteAtBound,
+				controlCharacter,
+				oversizedAscii,
+				oversizedMultibyte,
+			].map((name) => ({ name, description: `Tool ${name}.`, inputSchema: { type: 'object' } })),
+		});
+		vault.startResponder = () => ({
+			kind: 'completed',
+			result: { content: [{ type: 'text', text: 'searched' }] },
+		});
+		const request = (
+			query: string,
+			method: string,
+			params: Record<string, unknown> = {},
+		): Request =>
+			modernMcpRequest({
+				origin,
+				workspaceId,
+				method,
+				query,
+				params,
+				bearerToken: callerTokenSentinel,
+			});
+
+		const listed = await jsonBody(await ingress.handle(request('?tools=direct', 'tools/list')));
+		expect(listed['result']).toMatchObject({
+			tools: [slashName, multibyteAtBound].map((name) => ({
+				name,
+				description: `Tool ${name}.`,
+				inputSchema: { type: 'object' },
+			})),
+		});
+		const described = await jsonBody(
+			await ingress.handle(
+				request('', 'tools/call', toolCall('describe_tool', { name: slashName })),
+			),
+		);
+		expect(JSON.stringify(described['result'])).toContain(`Tool ${slashName}.`);
+		const calledIndirect = await jsonBody(
+			await ingress.handle(
+				request(
+					'',
+					'tools/call',
+					toolCall('call_tool', { name: slashName, arguments: { q: 'a' } }),
+				),
+			),
+		);
+		expect(calledIndirect['result']).toMatchObject({ content: [{ text: 'searched' }] });
+		const calledDirect = await jsonBody(
+			await ingress.handle(request('?tools=direct', 'tools/call', toolCall(slashName, { q: 'b' }))),
+		);
+		expect(calledDirect['result']).toMatchObject({ content: [{ text: 'searched' }] });
+		expect(vault.startCalls.map((call) => [call.toolName, call.arguments])).toEqual([
+			[slashName, { q: 'a' }],
+			[slashName, { q: 'b' }],
+		]);
+
+		for (const refusedName of [controlCharacter, oversizedAscii, oversizedMultibyte]) {
+			const direct = await jsonBody(
+				await ingress.handle(request('?tools=direct', 'tools/call', toolCall(refusedName, {}))),
+			);
+			expect(direct['error']).toMatchObject({ code: portalIngressErrorCodes.unknownTool });
+			const indirect = await jsonBody(
+				await ingress.handle(
+					request('', 'tools/call', toolCall('call_tool', { name: refusedName, arguments: {} })),
+				),
+			);
+			expect(indirect['result']).toMatchObject({ isError: true });
+		}
+		expect(vault.startCalls).toHaveLength(2);
+	});
+
 	it('streams progress live across a 360s approval wait, then answers the original request', async () => {
 		const { ingress, vault, clock } = setup();
 		const operationId = '01900000-0000-7000-8000-000000000a01';

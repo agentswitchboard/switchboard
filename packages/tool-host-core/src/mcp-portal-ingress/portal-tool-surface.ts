@@ -18,10 +18,43 @@ export const portalSearchToolName = 'search_tools';
 export const portalDescribeToolName = 'describe_tool';
 export const portalCallToolName = 'call_tool';
 
+/** Central's `MCP_TOOL_NAME_MAX_BYTES`. */
+export const mcpToolNameMaxBytes = 128;
+
+const utf8Encoder = new TextEncoder();
+/** Unicode general category `Cc`, what Rust's `char::is_control` tests. */
+const controlCharacterPattern = /\p{Cc}/u;
+
+/**
+ * Central's `McpToolName` (`codex-router` `workspace-model::mcp_values::is_tool_name`): one exact
+ * upstream tool name, 1 to 128 UTF-8 bytes, with no control character. Any other character,
+ * such as `/` or a space, is a valid tool name.
+ */
+export function isMcpToolName(name: string): boolean {
+	return (
+		name.length > 0 &&
+		utf8Encoder.encode(name).length <= mcpToolNameMaxBytes &&
+		!controlCharacterPattern.test(name)
+	);
+}
+
+/** The attachment alias before `__`; it never contains `__` and never ends with `_`. */
+const attachmentAliasPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]|_(?!_)){0,63}$/u;
+const exposedToolSeparator = '__';
+
 /** `<alias>__<tool>`: the alias never contains `__`, so the first `__` splits the name. */
-export const exposedToolNameSchema = z
-	.string()
-	.regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]|_(?!_)){0,63}__[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u);
+function isExposedToolName(name: string): boolean {
+	const separatorIndex = name.indexOf(exposedToolSeparator);
+	if (separatorIndex < 1) return false;
+	return (
+		attachmentAliasPattern.test(name.slice(0, separatorIndex)) &&
+		isMcpToolName(name.slice(separatorIndex + exposedToolSeparator.length))
+	);
+}
+
+export const exposedToolNameSchema = z.string().refine(isExposedToolName, {
+	message: 'expected <alias>__<tool> with a Central-valid tool name',
+});
 
 const jsonValueSchema: z.ZodType<ApprovalWaitJsonObject[string]> = z.lazy(() =>
 	z.union([

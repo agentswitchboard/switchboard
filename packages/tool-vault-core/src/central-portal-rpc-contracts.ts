@@ -1,3 +1,4 @@
+import { isMcpToolName } from '@agent-collaboration/tool-host-core';
 import { z } from 'zod';
 
 import type {
@@ -35,11 +36,56 @@ const canonicalJsonValueSchema: z.ZodType<CanonicalJsonValue> = z.lazy(() =>
 	]),
 );
 
-/** chrono `DateTime<Utc>`: an RFC 3339 instant. */
-const centralTimestampSchema = z
+/** chrono `DateTime<Utc>`: a strict RFC 3339 date-time with an offset (`Z` on Central's output). */
+const centralTimestampSchema = z.iso.datetime({ offset: true });
+
+/*
+ * The validated values below mirror `codex-router` `workspace-model::mcp_control_plane::mcp_values`
+ * predicate for predicate, so Vault accepts exactly what Central can produce. `McpToolName` is
+ * shared with the Portal ingress, which exposes the same names.
+ */
+const utf8Encoder = new TextEncoder();
+const connectorUrlMaxBytes = 2048;
+const pinnedHostMaxBytes = 253;
+const pinnedHostLabelPattern = /^[a-z0-9-]{1,63}$/u;
+const whitespaceOrControlPattern = /[\p{White_Space}\p{Cc}]/u;
+
+/** `ConnectorUrl` (`is_connector_url`): `https://` and a non-empty authority, ≤2048 bytes, no whitespace. */
+function isConnectorUrl(value: string): boolean {
+	const httpsPrefix = 'https://';
+	if (!value.startsWith(httpsPrefix)) return false;
+	const afterScheme = value.slice(httpsPrefix.length);
+	return (
+		afterScheme.length > 0 &&
+		!afterScheme.startsWith('/') &&
+		utf8Encoder.encode(value).length <= connectorUrlMaxBytes &&
+		!whitespaceOrControlPattern.test(value)
+	);
+}
+
+/** `PinnedHost` (`is_pinned_host`): a lowercase DNS name of at most 253 bytes. */
+function isPinnedHost(value: string): boolean {
+	return (
+		value.length > 0 &&
+		value.length <= pinnedHostMaxBytes &&
+		value
+			.split('.')
+			.every(
+				(label) =>
+					pinnedHostLabelPattern.test(label) && !label.startsWith('-') && !label.endsWith('-'),
+			)
+	);
+}
+
+const connectorUrlSchema = z
 	.string()
-	.min(1)
-	.refine((text) => Number.isFinite(Date.parse(text)), { message: 'expected an RFC 3339 instant' });
+	.refine(isConnectorUrl, { message: 'expected a Central ConnectorUrl' });
+const mcpToolNameSchema = z
+	.string()
+	.refine(isMcpToolName, { message: 'expected a Central McpToolName' });
+const pinnedHostSchema = z
+	.string()
+	.refine(isPinnedHost, { message: 'expected a Central PinnedHost' });
 
 /** `McpBackendKind` on the wire (camelCase); the digest uses the stored spelling instead. */
 export const centralBackendKinds = ['remoteMcp', 'saasApi'] as const;
@@ -102,12 +148,13 @@ export const centralArmedDispatchSchema = z
 		attachmentId: canonicalUuidV7Schema,
 		accountId: canonicalUuidV7Schema.nullable(),
 		accountGeneration: z.number().int().min(0),
-		connectorUrl: z.string().min(1).max(2048),
-		toolName: z.string().min(1).max(256),
+		connectorUrl: connectorUrlSchema,
+		toolName: mcpToolNameSchema,
 		canonicalArguments: canonicalJsonValueSchema,
 		backendKind: z.enum(centralBackendKinds),
 		intentDigest: z.string().regex(/^[0-9a-f]{64}$/u),
-		allowedHosts: z.array(z.string().min(1).max(253)).max(32),
+		// `Vec<PinnedHost>`: Central sets no count bound, so Vault sets none either.
+		allowedHosts: z.array(pinnedHostSchema),
 	})
 	.strict();
 export type CentralArmedDispatch = z.infer<typeof centralArmedDispatchSchema>;
@@ -253,36 +300,57 @@ async function callCentral<Answer>(
 	return parsed.data;
 }
 
+/**
+ * A reply that names an operation must name the one Vault asked about. `armed` carries its id
+ * inside the dispatch, which Vault checks against the capability and then settles, so it is not
+ * refused here; `refused` names no operation.
+ */
+function requireReplyForOperation<Reply extends CentralPollDecisionReply | CentralSettleReply>(
+	reply: Reply,
+	requestedOperationId: string,
+): Reply {
+	if ('operationId' in reply && reply.operationId !== requestedOperationId) {
+		throw new CentralPortalRpcError('Central answered for another operation');
+	}
+	return reply;
+}
+
 export function createCentralPortalRpcClient(
 	fetchCentral: CentralPortalFetch,
 ): CentralPortalRpcClient {
 	return {
 		pollDecision: async (request) =>
-			await callCentral(
-				fetchCentral,
-				{
-					organizationId: request.organizationId,
-					call: {
-						operation: 'pollDecision',
-						operationId: request.operationId,
-						centralPollToken: request.centralPollToken,
+			requireReplyForOperation(
+				await callCentral(
+					fetchCentral,
+					{
+						organizationId: request.organizationId,
+						call: {
+							operation: 'pollDecision',
+							operationId: request.operationId,
+							centralPollToken: request.centralPollToken,
+						},
 					},
-				},
-				centralPollDecisionReplySchema,
+					centralPollDecisionReplySchema,
+				),
+				request.operationId,
 			),
 		settle: async (request) =>
-			await callCentral(
-				fetchCentral,
-				{
-					organizationId: request.organizationId,
-					call: {
-						operation: 'settleOperation',
-						operationId: request.operationId,
-						dispatchLeaseId: request.dispatchLeaseId,
-						outcome: request.outcome,
+			requireReplyForOperation(
+				await callCentral(
+					fetchCentral,
+					{
+						organizationId: request.organizationId,
+						call: {
+							operation: 'settleOperation',
+							operationId: request.operationId,
+							dispatchLeaseId: request.dispatchLeaseId,
+							outcome: request.outcome,
+						},
 					},
-				},
-				centralSettleReplySchema,
+					centralSettleReplySchema,
+				),
+				request.operationId,
 			),
 	};
 }

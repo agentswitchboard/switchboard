@@ -64,6 +64,10 @@ let central: ControlledCentral;
 let vaultFile: TemporaryVaultFile;
 let resolvedAddresses: readonly string[];
 let deadline: AbortController;
+/** Every timeout the outbound guard asked its deadline factory for. */
+let requestedDeadlinesMs: number[];
+/** The private RPC's `vaultFetchTimeout` bound (program design §1). */
+const contractDispatchTimeoutMs = 45_000;
 
 beforeAll(async () => {
 	upstream = await startLocalUpstream();
@@ -76,6 +80,7 @@ beforeEach(async () => {
 	upstream.requests.length = 0;
 	resolvedAddresses = [publicAddress];
 	deadline = new AbortController();
+	requestedDeadlinesMs = [];
 	vaultFile = createTemporaryVaultFile();
 	const { store } = vaultFile.open(syntheticKeyRing(1));
 	expect((await store.bootKeyRing(nowMs)).ok).toBe(true);
@@ -125,7 +130,10 @@ function dispatchWith(keyRing: VaultKekRing): VaultDispatchPort {
 					signal: init.signal,
 				}),
 			resolveHostAddresses: async () => resolvedAddresses,
-			createDeadlineSignal: () => deadline.signal,
+			createDeadlineSignal: (timeoutMs) => {
+				requestedDeadlinesMs.push(timeoutMs);
+				return deadline.signal;
+			},
 		}),
 	});
 }
@@ -336,6 +344,139 @@ describe('Vault portal dispatch: McpPortalReply relaying', () => {
 	});
 });
 
+describe('Vault portal dispatch: reply operation correlation', () => {
+	const otherOperationId = syntheticUuidV7(97);
+
+	it.each<{ readonly name: string; readonly reply: CentralPollDecisionReply }>([
+		{
+			name: 'pending',
+			reply: {
+				result: 'pending',
+				operationId: otherOperationId,
+				approvalId: syntheticUuidV7(96),
+				centralPollToken: pollToken,
+				expiresAt: '2027-01-15T08:00:00Z',
+			},
+		},
+		{
+			name: 'completed',
+			reply: { result: 'completed', operationId: otherOperationId, resultJson: { content: [] } },
+		},
+		{ name: 'ambiguous', reply: { result: 'ambiguous', operationId: otherOperationId } },
+		{
+			name: 'notDispatched',
+			reply: { result: 'notDispatched', operationId: otherOperationId, reason: 'declined' },
+		},
+	])('refuses a $name poll reply that names another operation', async ({ reply }) => {
+		central.pollResponder = () => reply;
+		await expect(poll(dispatchWith(syntheticKeyRing(1)))).rejects.toThrow(CentralPortalRpcError);
+		expect(upstream.requests).toHaveLength(0);
+		expect(settleRequests()).toEqual([]);
+	});
+
+	it('reports settle_unconfirmed when Central confirms a settle for another operation', async () => {
+		central.pollResponder = await armedFor(intentFor('/mcp')).then((armed) => () => armed);
+		central.settleResponder = () => ({ result: 'settled', operationId: otherOperationId });
+		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toEqual({
+			decision: 'ambiguous',
+			reason: 'settle_unconfirmed',
+		});
+		expect(upstream.requests).toHaveLength(1);
+		expect(settleRequests()).toHaveLength(1);
+	});
+});
+
+describe('Vault portal dispatch: armed value domains match Central mcp_values', () => {
+	const thirtyThreeHosts = [
+		pinnedHost,
+		...Array.from({ length: 32 }, (_, index) => `h${String(index)}.linear.example`),
+	];
+
+	it('accepts 33 pinned hosts: Central sets no count bound, so the reply reaches the credential check', async () => {
+		central.pollResponder = await armedFor(intentFor('/mcp'), {
+			allowedHosts: thirtyThreeHosts,
+		}).then((armed) => () => armed);
+		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toEqual({
+			decision: 'refused',
+			reason: 'dispatch_refused:credential_dispatch_target_mismatch',
+		});
+	});
+
+	it.each([
+		{
+			name: 'a 128-byte multibyte tool name',
+			intent: intentFor('/mcp', { toolName: 'é'.repeat(64) }),
+		},
+		{
+			name: 'a tool name with a slash and a space',
+			intent: intentFor('/mcp', { toolName: 'search/issues by text' }),
+		},
+	])('dispatches $name', async ({ intent }) => {
+		central.pollResponder = await armedFor(intent).then((armed) => () => armed);
+		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toMatchObject({
+			decision: 'completed',
+		});
+	});
+
+	it('accepts an RFC 3339 deadline with fractional seconds and a numeric offset', async () => {
+		const armed = await armedFor(intentFor('/mcp'));
+		central.pollResponder = () => ({
+			...armed,
+			dispatch: { ...armed.dispatch, armedDeadline: '2027-01-15T08:01:00.123456789+00:00' },
+		});
+		await expect(poll(dispatchWith(syntheticKeyRing(1)))).resolves.toMatchObject({
+			decision: 'completed',
+		});
+	});
+
+	it.each([
+		{
+			name: "armedDeadline '2026'",
+			arm: async (): Promise<CentralArmedReply> => {
+				const armed = await armedFor(intentFor('/mcp'));
+				return { ...armed, dispatch: { ...armed.dispatch, armedDeadline: '2026' } };
+			},
+		},
+		{
+			name: 'an http connector URL',
+			arm: async (): Promise<CentralArmedReply> =>
+				await armedFor(intentFor('/mcp', { connectorUrl: `http://${pinnedHost}/mcp` })),
+		},
+		{
+			name: 'a 129-byte tool name',
+			arm: async (): Promise<CentralArmedReply> =>
+				await armedFor(intentFor('/mcp', { toolName: 'x'.repeat(129) })),
+		},
+		{
+			name: '65 two-byte characters (130 bytes) as a tool name',
+			arm: async (): Promise<CentralArmedReply> =>
+				await armedFor(intentFor('/mcp', { toolName: 'é'.repeat(65) })),
+		},
+		{
+			name: 'a control character in the tool name',
+			arm: async (): Promise<CentralArmedReply> =>
+				await armedFor(intentFor('/mcp', { toolName: 'create\u0000issue' })),
+		},
+		{
+			name: "the host 'UPPER_invalid'",
+			arm: async (): Promise<CentralArmedReply> =>
+				await armedFor(intentFor('/mcp'), { allowedHosts: [pinnedHost, 'UPPER_invalid'] }),
+		},
+		{
+			name: 'a host label that ends with a hyphen',
+			arm: async (): Promise<CentralArmedReply> =>
+				await armedFor(intentFor('/mcp'), { allowedHosts: ['api-.linear.example'] }),
+		},
+	])('refuses an armed reply with $name before anything is unlocked', async ({ arm }) => {
+		const armed = await arm();
+		// Answered raw: the controlled Central validates its own replies and would refuse to send it.
+		central.fetchCentral = async () => Response.json(armed);
+		await expect(poll(dispatchWith(syntheticKeyRing(1)))).rejects.toThrow(CentralPortalRpcError);
+		expect(upstream.requests).toHaveLength(0);
+		expect(auditOutcomes()).toEqual([]);
+	});
+});
+
 describe('Vault portal dispatch: armed dispatch', () => {
 	it('dispatches the exact canonical invocation with the unlocked credential and settles completed', async () => {
 		const armed = await armedFor(intentFor('/mcp'));
@@ -441,6 +582,8 @@ describe('Vault portal dispatch: armed dispatch', () => {
 		central.pollResponder = await armedFor(intentFor('/hang')).then((armed) => () => armed);
 		const answer = poll(dispatchWith(syntheticKeyRing(1)));
 		await upstream.hangReached;
+		// The dispatch asked for exactly the contract bound; the abort below stands in for it firing.
+		expect(requestedDeadlinesMs).toEqual([contractDispatchTimeoutMs]);
 		deadline.abort();
 		await expect(answer).resolves.toEqual({ decision: 'ambiguous', reason: 'timeout' });
 		expect(settleRequests()).toEqual([ambiguousSettle('vaultFetchTimeout')]);
