@@ -301,7 +301,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 									confirmedLabel="Declined"
 									variant="secondary"
 									armedVariant="secondary"
-									tone="destructive"
+									tone="neutral"
 									size="sm"
 									icon={<XIcon className="size-3.5" aria-hidden="true" />}
 									armedIcon={<FingerprintIcon className="size-3.5" aria-hidden="true" />}
@@ -348,7 +348,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 									type="button"
 									size="sm"
 									variant="secondary"
-									tone="destructive"
+									tone="neutral"
 									state={confirmation.stateFor('declined')}
 									confirmedLabel="Declined"
 									disabled={actionsDisabled}

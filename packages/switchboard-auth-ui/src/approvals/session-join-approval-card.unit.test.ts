@@ -121,6 +121,27 @@ describe('SessionJoinApprovalCard', () => {
 		expect(decline.className).not.toContain('destructive');
 	});
 
+	it('confirms a Decline in neutral grey, never red, before the card collapses', () => {
+		const request = buildSessionJoinRequest();
+		const props = { onApprove: vi.fn(), onDecline: vi.fn() };
+		const { container, rerender } = render(
+			createElement(SessionJoinApprovalCard, { ...props, request }),
+		);
+
+		const card = requireCard(container, request.requestId);
+		fireEvent.click(within(card).getByRole('button', { name: 'Decline' }));
+		rerender(
+			createElement(SessionJoinApprovalCard, {
+				...props,
+				request: { ...request, status: 'declined' },
+			}),
+		);
+		const confirmed = card.querySelector('[data-confirm-state="confirmed"]');
+		expect(confirmed?.textContent).toBe('Declined');
+		expect(confirmed?.classList.contains('bg-elevated')).toBe(true);
+		expect(confirmed?.className).not.toContain('destructive');
+	});
+
 	it('calls onApprove and onDecline with the request ID in one tap, with no step-up prompt', () => {
 		const onApprove = vi.fn();
 		const onDecline = vi.fn();

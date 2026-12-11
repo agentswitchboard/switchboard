@@ -420,7 +420,7 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 								confirmedLabel="Declined"
 								variant="secondary"
 								armedVariant="secondary"
-								tone="destructive"
+								tone="neutral"
 								size="sm"
 								icon={<XIcon className="size-3.5" aria-hidden="true" />}
 								armedIcon={<FingerprintIcon className="size-3.5" aria-hidden="true" />}

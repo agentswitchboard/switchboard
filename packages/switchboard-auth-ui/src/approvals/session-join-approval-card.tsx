@@ -237,7 +237,7 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 								type="button"
 								size="sm"
 								variant="secondary"
-								tone="destructive"
+								tone="neutral"
 								state={confirmation.stateFor('declined')}
 								confirmedLabel="Declined"
 								disabled={actionsDisabled}

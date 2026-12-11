@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SwitchboardShell } from './shell/switchboard-shell';
 import { AlertDialog, AlertDialogContent, AlertDialogTitle } from './ui/alert-dialog';
 import { Button, buttonVariants } from './ui/button';
+import { ConfirmActionButton } from './ui/confirm-action-button';
 import { ConfirmedDestructiveButton } from './ui/confirmed-destructive-button';
 import { DropdownMenu, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { OtpInput } from './ui/otp-input';
@@ -440,6 +441,41 @@ describe('Design-system props that replace consumer className restyles', () => {
 			expect.arrayContaining(['bg-warning-solid', 'text-warning-foreground']),
 		);
 		expect(solidClasses.some((className) => className.includes('destructive'))).toBe(false);
+	});
+
+	it('confirms ConfirmActionButton tone="neutral" in secondary grey and tone="destructive" in red', () => {
+		render(
+			createElement(
+				'div',
+				null,
+				createElement(
+					ConfirmActionButton,
+					{
+						variant: 'secondary',
+						tone: 'neutral',
+						state: 'confirmed',
+						confirmedLabel: 'Declined',
+					},
+					'Decline',
+				),
+				createElement(
+					ConfirmActionButton,
+					{
+						variant: 'ghost-destructive',
+						tone: 'destructive',
+						state: 'confirmed',
+						confirmedLabel: 'Aborted',
+					},
+					'Abort turn',
+				),
+			),
+		);
+		const declined = screen.getByRole('button', { name: 'Declined' });
+		expect(classesOf(declined)).toContain('bg-elevated');
+		expect(declined.className).not.toContain('destructive');
+		expect(classesOf(screen.getByRole('button', { name: 'Aborted' }))).toContain(
+			'bg-destructive-tint',
+		);
 	});
 
 	it('forwards ConfirmedDestructiveButton phoneHitbox and wraps its label only when wrap is set', () => {

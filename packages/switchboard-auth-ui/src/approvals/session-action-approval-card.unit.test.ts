@@ -212,6 +212,35 @@ it.each([
 	},
 );
 
+it.each([
+	{ stepUpMode: 'immediate', presses: 1 },
+	{ stepUpMode: 'armed-passkey', presses: 2 },
+] as const)(
+	'in $stepUpMode mode, confirms a Decline in neutral grey, never red, before the card collapses',
+	({ stepUpMode, presses }) => {
+		const onDecide = vi.fn();
+		const props = { stepUpMode, armDelayMs: 0, onDecide };
+		const { container, rerender } = render(
+			createElement(SessionActionApprovalCard, { ...props, request: baseRequest }),
+		);
+		const decline = screen.getByRole('button', { name: 'Decline' });
+		for (let press = 0; press < presses; press += 1) fireEvent.click(decline);
+		expect(onDecide).toHaveBeenCalledExactlyOnceWith(baseRequest.requestId, 'decline');
+
+		rerender(
+			createElement(SessionActionApprovalCard, {
+				...props,
+				request: { ...baseRequest, status: 'declined', decidedAt: '2026-11-23T12:05:00Z' },
+			}),
+		);
+		const confirmed = container.querySelector('[data-confirm-state="confirmed"]');
+		expect(confirmed).toBe(decline);
+		expect(confirmed?.textContent).toBe('Declined');
+		expect(confirmed?.classList.contains('bg-elevated')).toBe(true);
+		expect(confirmed?.className).not.toContain('destructive');
+	},
+);
+
 const terminalStates = [
 	['approved', 'Approved'],
 	['declined', 'Declined'],
