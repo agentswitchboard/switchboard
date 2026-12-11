@@ -9,7 +9,7 @@ import {
 /**
  * The stateless MCP `2026-07-28` Portal Worker (program design §1, trust boundary 1): the
  * `tool-host-core` ingress over the `VAULT_DISPATCH` Service Binding to the private Vault Worker
- * (`tool-vault-cloudflare`, entrypoint `VaultDispatch`). It holds no secret, no Durable Object
+ * (`VaultDispatch` RPC contract). It holds no secret, no Durable Object
  * and no Central binding; the binding's RPC methods are exactly the Portal's Vault port.
  *
  * This Worker is additive: the existing `tool-host-cloudflare` entry, its `WORKSPACES` Durable

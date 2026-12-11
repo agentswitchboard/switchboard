@@ -186,6 +186,10 @@ export interface ControlledPortalPeers {
 	 * runtime is never disposed while it still waits on the peers. Call before closing a leg.
 	 */
 	abortPendingSleeps(): void;
+	/** How many workerd wait requests have ended (their `/wait-alive` sentinel closed). */
+	streamCloseCount(): number;
+	/** Resolves once the stream-close count passes `previousCount`. */
+	waitForStreamCloseAfter(previousCount: number): Promise<void>;
 	reset(): void;
 	close(): Promise<void>;
 }
@@ -222,6 +226,17 @@ export async function startControlledPortalPeers(props: {
 	/** Moves on `reset` and `abortPendingSleeps`; a held poll from an older generation is let go. */
 	let heldPollGeneration = 0;
 	const openSleepResponses = new Set<OpenSleepResponse>();
+	/** Open `/wait-alive` sentinels: one per live workerd wait request. */
+	const openAliveResponses = new Set<ServerResponse>();
+	let streamCloses = 0;
+	let streamCloseWaiters: (() => void)[] = [];
+	const waitForStreamCloseAfter = async (previousCount: number): Promise<void> => {
+		if (streamCloses > previousCount) return;
+		await new Promise<void>((resolve) => {
+			streamCloseWaiters.push(resolve);
+		});
+		await waitForStreamCloseAfter(previousCount);
+	};
 
 	/*
 	 * With poll interval = heartbeat interval, each tick polls once. The Portal polls concurrently
@@ -248,6 +263,9 @@ export async function startControlledPortalPeers(props: {
 		return await nextQuietSleep();
 	};
 
+	/** The operation the current wait was started for, from the test's start plan. */
+	const plannedOperationId = (): unknown => peers.startPlan['operationId'];
+
 	/** Resolves once the Portal parked a sleep this tick, or the hold is released. */
 	const holdPollUntilPortalParks = async (isReleased: () => boolean): Promise<void> => {
 		if (isReleased() || clock.hasSleepParkedSinceLastAdvance()) return;
@@ -265,8 +283,15 @@ export async function startControlledPortalPeers(props: {
 				if (openSleep.response.headersSent) openSleep.response.destroy();
 				else answerJson(openSleep.response, { error: 'peers-closing' }, 503);
 			}
+			for (const aliveResponse of openAliveResponses) {
+				openAliveResponses.delete(aliveResponse);
+				if (aliveResponse.headersSent) aliveResponse.destroy();
+				else answerJson(aliveResponse, { error: 'peers-closing' }, 503);
+			}
 			clock.notifyChange();
 		},
+		streamCloseCount: () => streamCloses,
+		waitForStreamCloseAfter,
 		origin: '',
 		centralSocketPath: `${props.socketDirectory}/central.sock`,
 		clock,
@@ -334,6 +359,31 @@ export async function startControlledPortalPeers(props: {
 				request.on('aborted', cancelUnanswered);
 				return;
 			}
+			case '/wait-alive': {
+				// A workerd wait request holds this open for its whole life; the socket closes when
+				// workerd ends the request. Any poll still held for that wait is released, so disposal
+				// never waits on it.
+				let closed = false;
+				const markClosed = (): void => {
+					if (closed) return;
+					closed = true;
+					openAliveResponses.delete(response);
+					streamCloses += 1;
+					heldPollGeneration += 1;
+					clock.notifyChange();
+					const waiters = streamCloseWaiters;
+					streamCloseWaiters = [];
+					for (const waiter of waiters) waiter();
+				};
+				if (connectionClosed) {
+					markClosed();
+					return;
+				}
+				openAliveResponses.add(response);
+				response.on('close', markClosed);
+				request.on('aborted', markClosed);
+				return;
+			}
 			case '/start':
 				peers.startCalls.push(JSON.parse(body));
 				answerJson(response, peers.startPlan);
@@ -345,10 +395,19 @@ export async function startControlledPortalPeers(props: {
 				peers.centralCalls.push({ entry: typeof entry === 'string' ? entry : null, body: parsed });
 				const { call } = parsed;
 				if (call.operation === 'pollDecision') {
+					// A poll for any other operation comes from a wait that already ended (a Vault
+					// finishing an in-flight poll after its caller went away). It is answered without
+					// moving the gate, which belongs to the current wait. The plan can change while
+					// such a poll is held, so staleness is re-checked on every change.
+					const isStale = (): boolean => call.operationId !== plannedOperationId();
 					const generation = heldPollGeneration;
 					await holdPollUntilPortalParks(
-						() => connectionClosed || generation !== heldPollGeneration,
+						() => connectionClosed || generation !== heldPollGeneration || isStale(),
 					);
+					if (isStale()) {
+						answerJson(response, centralPollDecisionReplySchema.parse(pendingReply(call)));
+						return;
+					}
 					// A fresh sleep must follow this answer before time may move again.
 					lastPollAnswerRegistration = clock.registrations;
 					lastPollAnswerAdvance = clock.advances;

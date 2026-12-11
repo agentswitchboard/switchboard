@@ -12,7 +12,6 @@
 		"packages/**/dist/**",
 		"node_modules",
 		"packages/tool-host-cloudflare/**",
-		"packages/tool-vault-cloudflare/**",
 		"packages/sign-in-core/**",
 		"packages/sign-in-platform-web/**",
 		"packages/sign-in-host-cloudflare/**",
