@@ -492,8 +492,9 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 							<span className="font-mono">{request.requestId}</span>
 						</p>
 					) : (
-						<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
-							<div className="flex flex-wrap items-center gap-2">
+						// Abort alone on the left, as on a tool approval; Decline and Submit on the right.
+						<div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-3">
+							<div className="flex items-center gap-2">
 								{props.onAbort !== undefined ? (
 									<ConfirmActionButton
 										type="button"
@@ -513,6 +514,9 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 										<span>Abort</span>
 									</ConfirmActionButton>
 								) : null}
+							</div>
+
+							<div className="flex flex-wrap items-center justify-end gap-2">
 								<ConfirmActionButton
 									type="button"
 									size="sm"

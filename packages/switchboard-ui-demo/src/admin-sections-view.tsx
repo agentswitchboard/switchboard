@@ -8,9 +8,16 @@ import {
 	type WorkspaceMembershipStatus,
 	type WorkspaceRole,
 } from '@agent-collaboration/switchboard-auth-ui';
-import { toast } from '@agent-collaboration/switchboard-ui';
+import {
+	Tabs,
+	TabsContent,
+	TabsList,
+	TabsTrigger,
+	toast,
+} from '@agent-collaboration/switchboard-ui';
 import { useState, type ReactElement } from 'react';
 
+import { BoardsWorkbenchDemo } from './boards-workbench-demo';
 import {
 	DEMO_ORGANIZATION_MEMBERS,
 	DEMO_VIEWER,
@@ -160,35 +167,72 @@ function DemoWorkspaceMembers(props: {
 	);
 }
 
+/** The live `/workspaces` page's two views; Boards & Inbox opens first, as it does there. */
+type DemoWorkspacesTab = 'boards' | 'manage';
+
+/**
+ * The Workspaces page as the live route lays it out (`OrganizationWorkspacesTabs`): one title with
+ * `Boards & Inbox | Manage` beside it. Both views stay mounted, so a Boards selection or a Manage
+ * sheet survives switching.
+ */
 export function WorkspacesSectionView(props: {
 	readonly state: PrototypeState;
 	readonly onOpenCreateWorkspaceSheet: () => void;
 	readonly onUpdateWorkspace: UpdateDemoWorkspace;
 }): ReactElement {
+	const [tab, setTab] = useState<DemoWorkspacesTab>('boards');
 	const [membersWorkspaceId, setMembersWorkspaceId] = useState<string | null>(null);
 	const { workspaces, audit } = props.state;
+	const isPhone = props.state.viewport === 'phone';
 	const membersWorkspace = workspaces.find((workspace) => workspace.id === membersWorkspaceId);
 	const membershipStatus = Object.fromEntries(
 		workspaces.map((workspace) => [workspace.id, membershipStatusForWorkspace(workspace)]),
 	);
 	return (
 		<>
-			<WorkspacesPanel
-				isPhone={props.state.viewport === 'phone'}
-				workspaces={workspaces}
-				audit={audit}
-				membershipStatus={membershipStatus}
-				onOpenMembers={setMembersWorkspaceId}
-				onJoinWorkspaceAsOwner={(workspaceId): void => {
-					props.onUpdateWorkspace(workspaceId, (workspace) =>
-						enrollWorkspaceMember({ workspace, person: DEMO_VIEWER, role: 'workspace_manager' }),
-					);
+			<Tabs
+				value={tab}
+				onValueChange={(value): void => {
+					if (value === 'boards' || value === 'manage') setTab(value);
 				}}
-				onNewWorkspace={props.onOpenCreateWorkspaceSheet}
-				onCopyWorkspaceId={(workspaceId): void => {
-					toast.success(`Copied ${workspaceId}`);
-				}}
-			/>
+			>
+				<div className="flex flex-wrap items-center justify-between gap-3">
+					<h1 className="text-xl font-semibold tracking-tight text-foreground">Workspaces</h1>
+					<TabsList aria-label="Workspaces view" layout="fit">
+						<TabsTrigger value="boards">Boards & Inbox</TabsTrigger>
+						<TabsTrigger value="manage">Manage</TabsTrigger>
+					</TabsList>
+				</div>
+				<TabsContent value="boards" keepMounted>
+					<BoardsWorkbenchDemo
+						workspaces={workspaces.map((workspace) => ({ id: workspace.id, name: workspace.name }))}
+						isPhone={isPhone}
+					/>
+				</TabsContent>
+				<TabsContent value="manage" keepMounted>
+					<WorkspacesPanel
+						isPhone={isPhone}
+						pageTitleFromHost
+						workspaces={workspaces}
+						audit={audit}
+						membershipStatus={membershipStatus}
+						onOpenMembers={setMembersWorkspaceId}
+						onJoinWorkspaceAsOwner={(workspaceId): void => {
+							props.onUpdateWorkspace(workspaceId, (workspace) =>
+								enrollWorkspaceMember({
+									workspace,
+									person: DEMO_VIEWER,
+									role: 'workspace_manager',
+								}),
+							);
+						}}
+						onNewWorkspace={props.onOpenCreateWorkspaceSheet}
+						onCopyWorkspaceId={(workspaceId): void => {
+							toast.success(`Copied ${workspaceId}`);
+						}}
+					/>
+				</TabsContent>
+			</Tabs>
 			{membersWorkspace === undefined ? null : (
 				<DemoWorkspaceMembers
 					key={membersWorkspace.id}

@@ -174,7 +174,8 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			pendingApprovalCount={pendingCount}
 			account={{ name: DEMO_VIEWER.displayName, email: DEMO_VIEWER.email, roleLabel: 'Owner' }}
 			isPhone={isPhone}
-			wideContent={state.appRoute === 'machines'}
+			// The topology canvas and the three-pane Workbench both need the wide content column.
+			wideContent={state.appRoute === 'machines' || state.appRoute === 'workspaces'}
 			onSelectRoute={props.onRouteChange}
 			onOpenMobileNav={props.onOpenMobileNav}
 			onSignOut={(): void => {
