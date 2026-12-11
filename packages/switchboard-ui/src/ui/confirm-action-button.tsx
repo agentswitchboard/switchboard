@@ -8,7 +8,7 @@ export type ConfirmActionButtonState = 'idle' | 'confirmed' | 'sibling';
 export interface ConfirmActionButtonProps extends ButtonProps {
 	readonly state?: ConfirmActionButtonState;
 	readonly confirmedLabel: string;
-	readonly tone?: 'positive' | 'destructive';
+	readonly tone?: 'positive' | 'neutral' | 'destructive';
 }
 
 export function ConfirmActionButton({
@@ -22,12 +22,13 @@ export function ConfirmActionButton({
 }: ConfirmActionButtonProps): ReactElement {
 	const confirmed = state === 'confirmed';
 	const ConfirmationIcon = tone === 'positive' ? CheckIcon : XIcon;
+	const confirmedVariant: ButtonProps['variant'] = tone === 'neutral' ? 'secondary' : tone;
 	return (
 		<Button
 			{...props}
 			data-slot="confirm-action-button"
 			data-confirm-state={state}
-			variant={confirmed ? tone : variant}
+			variant={confirmed ? confirmedVariant : variant}
 			disabled={disabled === true || state !== 'idle'}
 			aria-hidden={state === 'sibling' ? true : props['aria-hidden']}
 		>

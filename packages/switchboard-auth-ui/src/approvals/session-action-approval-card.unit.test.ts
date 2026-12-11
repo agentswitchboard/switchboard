@@ -147,9 +147,97 @@ it.each(fullAccessCases)(
 			expect(screen.getByText(text)).toBeTruthy();
 		}
 		const approve = screen.getByRole('button', { name: 'Approve full access' });
-		expect(approve.className).toContain('destructive');
+		expect(approve.classList.contains('bg-warning-tint')).toBe(true);
+		expect(approve.classList.contains('text-warning')).toBe(true);
+		expect(approve.className).not.toContain('destructive');
 		fireEvent.click(approve);
 		expect(onDecide).toHaveBeenCalledWith(baseRequest.requestId, 'approve');
+	},
+);
+
+const fullAccessSubject = {
+	kind: 'sessionFullAccess',
+	target: {
+		kind: 'createSession',
+		endpointId: 'acp-codex',
+		mode: 'fullAccess',
+		operationId: 'op-1',
+	},
+	requestedBySessionId: null,
+	note: null,
+} satisfies SessionActionApprovalCardRecord['subject'];
+
+it.each([
+	{
+		label: 'full access',
+		subject: fullAccessSubject,
+		approveLabel: 'Approve full access',
+		resting: ['bg-warning-tint', 'text-warning'],
+		armed: ['bg-warning-solid'],
+	},
+	{
+		label: 'session admission',
+		subject: baseRequest.subject,
+		approveLabel: 'Approve admission',
+		resting: ['bg-positive-tint', 'text-positive'],
+		armed: ['bg-primary-solid'],
+	},
+])(
+	'in armed-passkey mode, colors $label approve by risk and keeps Decline neutral, never red',
+	({ subject, approveLabel, resting, armed }) => {
+		render(
+			createElement(SessionActionApprovalCard, {
+				request: { ...baseRequest, subject },
+				stepUpMode: 'armed-passkey',
+				armDelayMs: 0,
+				onDecide: vi.fn(),
+			}),
+		);
+		const approve = screen.getByRole('button', { name: approveLabel });
+		const decline = screen.getByRole('button', { name: 'Decline' });
+		expect([...approve.classList]).toEqual(expect.arrayContaining(resting));
+		expect(approve.className).not.toContain('destructive');
+		expect(decline.classList.contains('bg-elevated')).toBe(true);
+		expect(decline.className).not.toContain('destructive');
+
+		fireEvent.click(approve);
+		expect(screen.getByRole('button', { name: 'Confirm with passkey' })).toBe(approve);
+		expect([...approve.classList]).toEqual(expect.arrayContaining(armed));
+		expect(approve.className).not.toContain('destructive');
+
+		fireEvent.click(decline);
+		expect(screen.getByRole('button', { name: 'Decline with passkey' })).toBe(decline);
+		expect(decline.classList.contains('bg-elevated')).toBe(true);
+		expect(decline.className).not.toContain('destructive');
+	},
+);
+
+it.each([
+	{ stepUpMode: 'immediate', presses: 1 },
+	{ stepUpMode: 'armed-passkey', presses: 2 },
+] as const)(
+	'in $stepUpMode mode, confirms a Decline in neutral grey, never red, before the card collapses',
+	({ stepUpMode, presses }) => {
+		const onDecide = vi.fn();
+		const props = { stepUpMode, armDelayMs: 0, onDecide };
+		const { container, rerender } = render(
+			createElement(SessionActionApprovalCard, { ...props, request: baseRequest }),
+		);
+		const decline = screen.getByRole('button', { name: 'Decline' });
+		for (let press = 0; press < presses; press += 1) fireEvent.click(decline);
+		expect(onDecide).toHaveBeenCalledExactlyOnceWith(baseRequest.requestId, 'decline');
+
+		rerender(
+			createElement(SessionActionApprovalCard, {
+				...props,
+				request: { ...baseRequest, status: 'declined', decidedAt: '2026-11-23T12:05:00Z' },
+			}),
+		);
+		const confirmed = container.querySelector('[data-confirm-state="confirmed"]');
+		expect(confirmed).toBe(decline);
+		expect(confirmed?.textContent).toBe('Declined');
+		expect(confirmed?.classList.contains('bg-elevated')).toBe(true);
+		expect(confirmed?.className).not.toContain('destructive');
 	},
 );
 

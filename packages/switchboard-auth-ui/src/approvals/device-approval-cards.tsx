@@ -277,8 +277,8 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 										id="device-deny"
 										type="button"
 										size="sm"
-										variant="destructive"
-										tone="destructive"
+										variant="secondary"
+										tone="neutral"
 										state={confirmation.stateFor('denied')}
 										confirmedLabel="Denied"
 										disabled={actionsDisabled}
@@ -295,6 +295,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 									id="device-approve"
 									type="button"
 									size="sm"
+									variant="positive"
 									state={confirmation.stateFor('approved')}
 									confirmedLabel="Approved"
 									disabled={approveDisabled}

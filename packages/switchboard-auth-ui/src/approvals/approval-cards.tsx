@@ -302,8 +302,8 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 									<ConfirmActionButton
 										type="button"
 										size="sm"
-										variant="destructive"
-										tone="destructive"
+										variant="secondary"
+										tone="neutral"
 										state={confirmation.stateFor(declineOption.id)}
 										confirmedLabel="Declined"
 										aria-keyshortcuts={String(declineOption.id)}

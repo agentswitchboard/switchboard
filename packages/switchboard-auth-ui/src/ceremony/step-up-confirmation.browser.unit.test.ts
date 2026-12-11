@@ -47,6 +47,30 @@ function remPixels(): number {
 	return Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
 }
 
+/**
+ * The ceremony footer's geometry: the method switches share one row, and Cancel sits alone below
+ * them, horizontally centered within `frame`.
+ */
+function expectSwitchRowAboveCenteredCancel(frame: HTMLElement): void {
+	const switchRects = [...frame.querySelectorAll('[data-sb-step-up-switch]')].map((control) =>
+		control.getBoundingClientRect(),
+	);
+	expect(switchRects.length).toBeGreaterThan(0);
+	expect(new Set(switchRects.map((rect) => Math.round(rect.top))).size).toBe(1);
+	const switchBottom = Math.max(...switchRects.map((rect) => rect.bottom));
+
+	const cancelRect = requireElement(
+		frame.querySelector('#step-up-cancel'),
+		'the Cancel button',
+	).getBoundingClientRect();
+	expect(cancelRect.top).toBeGreaterThan(switchBottom);
+	const frameRect = frame.getBoundingClientRect();
+	const cancelCenter = cancelRect.left + cancelRect.width / 2;
+	expect(Math.abs(cancelCenter - (frameRect.left + frameRect.width / 2))).toBeLessThanOrEqual(1);
+	expect(cancelRect.left).toBeGreaterThanOrEqual(frameRect.left);
+	expect(cancelRect.right).toBeLessThanOrEqual(frameRect.right);
+}
+
 /** The form inside a page-wide `max-w-5xl` column, as a sheet or ceremony page holds it. */
 function formInWideColumn(): ReactElement {
 	return createElement(
@@ -84,12 +108,17 @@ it.each([
 			group.getBoundingClientRect(),
 		);
 
-		// Six equal fixed-size slots, in two groups split by a gap; never stretched to the column.
+		// Six equal fixed-size slots (`w-11 h-12`), in two groups split by a gap; never stretched.
 		expect(slots).toHaveLength(6);
 		for (const slot of slots) {
-			expect(slot.width).toBeCloseTo(2.5 * remPixels(), 0);
-			expect(slot.height).toBeCloseTo(2.75 * remPixels(), 0);
+			expect(slot.width).toBeCloseTo(2.75 * remPixels(), 0);
+			expect(slot.height).toBeCloseTo(3 * remPixels(), 0);
 		}
+		// Password managers must not stamp their icon over the last slot.
+		const hiddenInput = requireElement(otp.querySelector('input'), 'the hidden OTP input');
+		expect(hiddenInput.getAttribute('data-1p-ignore')).toBe('true');
+		expect(hiddenInput.getAttribute('data-lpignore')).toBe('true');
+		expect(hiddenInput.getAttribute('autocomplete')).toBe('one-time-code');
 		expect(groups).toHaveLength(2);
 		const [firstGroup, secondGroup] = groups;
 		expect((secondGroup?.left ?? 0) - (firstGroup?.right ?? 0)).toBeGreaterThan(remPixels());
@@ -104,12 +133,9 @@ it.each([
 		expect(columnSpare).toBeGreaterThanOrEqual(viewport === DESKTOP_VIEWPORT ? 1 : 0);
 		expect(document.documentElement.scrollWidth - window.innerWidth).toBeLessThanOrEqual(0);
 
-		// The method switches and Cancel share one row, never wrapping, on a phone too.
-		const footerTops = [...card.querySelectorAll('[data-sb-step-up-switch], #step-up-cancel')].map(
-			(control) => Math.round(control.getBoundingClientRect().top),
-		);
-		expect(footerTops).toHaveLength(3);
-		expect(new Set(footerTops).size).toBe(1);
+		// The method switches share one row; Cancel sits centered beneath them, on a phone too.
+		expect(card.querySelectorAll('[data-sb-step-up-switch]')).toHaveLength(2);
+		expectSwitchRowAboveCenteredCancel(card);
 	},
 );
 
@@ -144,9 +170,12 @@ it('opens the step-up as a compact dialog with one heading and no stacked forms'
 	expect(content.querySelector('#step-up-passkey')).toBeNull();
 	expect(content.querySelector('#step-up-app')).not.toBeNull();
 	expect(content.querySelector('#step-up-recovery')).toBeNull();
+
+	await settledAnimations();
+	expectSwitchRowAboveCenteredCancel(content);
 });
 
-it('fits the step-up dialog on a 390px phone: no overflow, the app code inside it and its footer on one row', async () => {
+it('fits the step-up dialog on a 390px phone: no overflow, the app code and inline error inside it, Cancel centered below the switches', async () => {
 	await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
 	mountInBrowser(
 		createElement(StepUpConfirmationDialog, {
@@ -184,13 +213,19 @@ it('fits the step-up dialog on a 390px phone: no overflow, the app code inside i
 		expect(slot.right).toBeLessThanOrEqual(contentBox.right);
 	}
 
-	// `Recovery code` · `Passkey` · `Cancel` share one row.
-	const footer = [...content.querySelectorAll('[data-sb-step-up-switch], #step-up-cancel')];
-	expect(footer.map((control) => control.textContent)).toEqual([
-		'Recovery code',
-		'Passkey',
-		'Cancel',
-	]);
-	const footerTops = footer.map((control) => Math.round(control.getBoundingClientRect().top));
-	expect(new Set(footerTops).size).toBe(1);
+	// The error is quiet inline text inside the dialog, not a boxed alert.
+	const error = requireElement(content.querySelector('#step-up-error'), 'the step-up error');
+	expect(error.tagName).toBe('P');
+	expect(error.getAttribute('role')).toBe('alert');
+	expect(error.getAttribute('data-slot')).toBe('field-error');
+	const errorBox = error.getBoundingClientRect();
+	expect(errorBox.left).toBeGreaterThanOrEqual(contentBox.left);
+	expect(errorBox.right).toBeLessThanOrEqual(contentBox.right);
+	expect(error.scrollWidth).toBeLessThanOrEqual(error.clientWidth);
+
+	// `Recovery code` · `Passkey` on one row; `Cancel` centered beneath them.
+	expect(
+		[...content.querySelectorAll('[data-sb-step-up-switch]')].map((control) => control.textContent),
+	).toEqual(['Recovery code', 'Passkey']);
+	expectSwitchRowAboveCenteredCancel(content);
 });

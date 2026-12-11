@@ -3,7 +3,6 @@ import {
 	CeremonyFrame,
 	CeremonyHeader,
 } from '@agent-collaboration/switchboard-ui/ceremony';
-import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import {
 	AlertDialog,
 	AlertDialogContent,
@@ -96,7 +95,7 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 		if (props.activeMethod === undefined) setUncontrolledMethod(next);
 		props.onActiveMethodChange?.(next);
 	};
-	// Short labels, so the switches and Cancel always fit one row, even on a phone.
+	// Short labels, so the method switches always fit one centered row, even on a phone.
 	const passkeyAgain: readonly MethodLink[] = showPasskey
 		? [{ label: 'Passkey', method: 'passkey' }]
 		: [];
@@ -151,10 +150,16 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 			{props.errorMessage !== undefined &&
 			props.errorMessage !== null &&
 			props.errorMessage.length > 0 ? (
-				<Alert id="step-up-error" role="alert" variant="destructive">
-					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
-					<AlertDescription data-slot="field-error">{props.errorMessage}</AlertDescription>
-				</Alert>
+				// Quiet inline error text, not a boxed alert inside the card.
+				<p
+					id="step-up-error"
+					role="alert"
+					data-slot="field-error"
+					className="flex items-start gap-2 text-xs leading-snug text-destructive"
+				>
+					<AlertCircleIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+					<span>{props.errorMessage}</span>
+				</p>
 			) : null}
 
 			{/* Keyed by method, so each switch enters with the shared step-up transition. */}
@@ -182,7 +187,7 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 				{method === 'app' ? (
 					<form
 						id="step-up-app"
-						className="flex flex-col gap-3"
+						className="flex flex-col gap-4"
 						onSubmit={(event): void => {
 							event.preventDefault();
 							const raw = new FormData(event.currentTarget).get('code');
@@ -227,7 +232,7 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 				{method === 'recovery' ? (
 					<form
 						id="step-up-recovery"
-						className="flex flex-col gap-3"
+						className="flex flex-col gap-4"
 						onSubmit={(event): void => {
 							event.preventDefault();
 							const raw = new FormData(event.currentTarget).get('code');
@@ -272,37 +277,39 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 				) : null}
 			</div>
 
-			<div className="flex items-center justify-between gap-2 border-t border-border-subtle pt-3">
-				<div className="flex items-center gap-1">
-					{methodLinks.map((link) => (
-						<Button
-							key={link.method}
-							type="button"
-							variant="ghost-faint"
-							size="xs"
-							data-sb-step-up-switch={link.method}
-							disabled={busy}
-							onClick={(): void => {
-								selectMethod(link.method);
-							}}
-						>
-							{link.label}
-						</Button>
-					))}
-				</div>
-				{props.showCancel !== false && props.onCancel !== undefined ? (
+			{/* The other methods, centered on one calm row beneath the active one. */}
+			<div className="flex items-center justify-center gap-2">
+				{methodLinks.map((link) => (
+					<Button
+						key={link.method}
+						type="button"
+						variant="outline"
+						size="sm"
+						data-sb-step-up-switch={link.method}
+						disabled={busy}
+						onClick={(): void => {
+							selectMethod(link.method);
+						}}
+					>
+						{link.label}
+					</Button>
+				))}
+			</div>
+
+			{props.showCancel !== false && props.onCancel !== undefined ? (
+				<div className="flex justify-center border-t border-border-subtle pt-3">
 					<Button
 						type="button"
 						id="step-up-cancel"
-						variant="ghost"
-						size="xs"
+						variant="ghost-faint"
+						size="sm"
 						disabled={busy}
 						onClick={props.onCancel}
 					>
 						Cancel
 					</Button>
-				) : null}
-			</div>
+				</div>
+			) : null}
 		</section>
 	);
 }

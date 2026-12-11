@@ -30,6 +30,12 @@ const buttonVariants = cva(
 					'bg-destructive-solid text-destructive-foreground font-semibold hover:bg-destructive-solid/90',
 				positive:
 					'bg-positive-tint text-positive border-positive-border font-semibold hover:bg-positive/20',
+				/** High-risk elevated approval (for example "Approve full access"): amber tint. */
+				warning:
+					'bg-warning-tint text-warning border-warning-border font-semibold hover:bg-warning/20',
+				/** Solid high-risk confirmation (for example armed full-access passkey press): WCAG AA amber. */
+				'warning-solid':
+					'bg-warning-solid text-warning-foreground font-semibold hover:bg-warning-solid/90',
 				/** Composer-tinted Cancel shown in the Request Bar while a view streams. */
 				'composer-cancel':
 					'bg-composer-tint text-composer border-composer-border hover:bg-composer-tint hover:border-composer hover:text-foreground',
