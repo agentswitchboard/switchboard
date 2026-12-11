@@ -42,6 +42,8 @@ const portalPackageNames = new Set([
 	'tool-engine',
 	'tool-host-core',
 	'tool-host-node',
+	'state-machine-core',
+	'tool-vault-core',
 ]);
 
 const controlContractPackageNames = new Set([
@@ -914,6 +916,7 @@ export function collectPortalArchitectureViolations(
 		...props.files.flatMap(collectToolAccessViolations),
 		...props.files.flatMap(collectToolEngineViolations),
 		...props.files.flatMap(collectToolHostCoreViolations),
+		...props.files.flatMap(collectWebStandardsCoreViolations),
 		...props.files.flatMap(collectAuthCoreViolations),
 		...collectSignInCoreRuntimeGlobalViolations(props.files),
 		...props.files.flatMap(collectSignInTestTimeViolations),
@@ -1221,6 +1224,85 @@ function collectPortableEngineViolations(
 			if (reference.fileName === '@cloudflare/workers-types')
 				violations.push(`${filePath}: ${packageName} forbidden types ${reference.fileName}`);
 		}
+	}
+	visit(source);
+	return violations;
+}
+
+/**
+ * The MCP Portal pure cores run unchanged on Cloudflare Workers and Node (D15): their production
+ * source may use Web Standards only. `tool-vault-core/src/node-sqlite/` is the one Node adapter.
+ */
+const webStandardsCoreSourceDirectories = [
+	'packages/state-machine-core/src/',
+	'packages/tool-vault-core/src/',
+] as const;
+const webStandardsCoreAdapterDirectories = ['packages/tool-vault-core/src/node-sqlite/'] as const;
+
+/**
+ * Any path segment starting `node-sqlite` (relative, `#tool-vault-core/…` or the package's
+ * `./node-sqlite` export): core code reaching its own Node adapter would carry `better-sqlite3`
+ * into the Workers bundle even though the adapter itself is allowed to import it.
+ */
+const nodeSqliteAdapterSegment = /(?:^|\/)node-sqlite/u;
+
+export function isForbiddenWebStandardsCoreImport(specifier: string): boolean {
+	return (
+		specifier.startsWith('node:') ||
+		specifier.startsWith('cloudflare:') ||
+		portableBuiltinNames.has(specifier) ||
+		nodeSqliteAdapterSegment.test(specifier) ||
+		/^(?:better-sqlite3|drizzle-orm\/(?:better-sqlite3|durable-sqlite|d1))(?:\/|$)/u.test(specifier)
+	);
+}
+
+export function collectWebStandardsCoreViolations(
+	file: PortalArchitectureSourceFile,
+): readonly string[] {
+	const filePath = normalizedFilePath(file.filePath);
+	if (
+		!filePath.endsWith('.ts') ||
+		isTestSourceFile(filePath) ||
+		!webStandardsCoreSourceDirectories.some((directory) => filePath.startsWith(directory)) ||
+		webStandardsCoreAdapterDirectories.some((directory) => filePath.startsWith(directory))
+	) {
+		return [];
+	}
+	const violations: string[] = [];
+	const source = ts.createSourceFile(filePath, file.sourceText, ts.ScriptTarget.Latest, true);
+	const report = (specifier: string): void => {
+		if (isForbiddenWebStandardsCoreImport(specifier)) {
+			violations.push(`${filePath}: Web-Standards core forbidden import ${specifier}`);
+		}
+	};
+	function visit(node: ts.Node): void {
+		if (
+			(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+			node.moduleSpecifier !== undefined &&
+			ts.isStringLiteral(node.moduleSpecifier)
+		)
+			report(node.moduleSpecifier.text);
+		if (
+			ts.isImportTypeNode(node) &&
+			ts.isLiteralTypeNode(node.argument) &&
+			ts.isStringLiteral(node.argument.literal)
+		)
+			report(node.argument.literal.text);
+		if (
+			ts.isImportEqualsDeclaration(node) &&
+			ts.isExternalModuleReference(node.moduleReference) &&
+			ts.isStringLiteral(node.moduleReference.expression)
+		)
+			report(node.moduleReference.expression.text);
+		if (
+			ts.isCallExpression(node) &&
+			(node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+				(ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+		) {
+			const argument = node.arguments[0];
+			if (argument !== undefined && ts.isStringLiteral(argument)) report(argument.text);
+		}
+		ts.forEachChild(node, visit);
 	}
 	visit(source);
 	return violations;

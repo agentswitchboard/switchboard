@@ -43,6 +43,80 @@ describe('portal architecture audit', () => {
 		]);
 	});
 
+	it('keeps the MCP Portal pure cores on Web Standards outside the Node SQLite adapter', () => {
+		const violations = collectPortalArchitectureViolations({
+			files: [
+				{
+					filePath: 'packages/state-machine-core/src/mcp-operation-machine.ts',
+					sourceText: "import { setTimeout } from 'node:timers/promises';",
+				},
+				{
+					filePath: 'packages/tool-vault-core/src/vault-envelope-crypto.ts',
+					sourceText:
+						"import { webcrypto } from 'crypto';\nexport type Db = import('better-sqlite3').Database;",
+				},
+				{
+					filePath: 'packages/tool-vault-core/src/vault-outbound-guard.ts',
+					sourceText: "const http = await import('node:http');",
+				},
+				{
+					filePath: 'packages/tool-vault-core/src/node-sqlite/node-vault-sqlite-database.ts',
+					sourceText:
+						"import Database from 'better-sqlite3';\nimport { drizzle } from 'drizzle-orm/better-sqlite3';",
+				},
+				{
+					filePath: 'packages/tool-vault-core/src/vault-store-test-fixture.ts',
+					sourceText: "import { mkdtempSync } from 'node:fs';",
+				},
+				{
+					filePath: 'packages/tool-vault-core/src/vault-outbound-guard.integration.test.ts',
+					sourceText: "import { createServer } from 'node:http';",
+				},
+				{
+					filePath: 'packages/tool-vault-core/src/vault-sqlite-schema.ts',
+					sourceText: "import { sqliteTable } from 'drizzle-orm/sqlite-core';",
+				},
+			],
+		});
+
+		expect(violations).toEqual([
+			'packages/state-machine-core/src/mcp-operation-machine.ts: Web-Standards core forbidden import node:timers/promises',
+			'packages/tool-vault-core/src/vault-envelope-crypto.ts: Web-Standards core forbidden import better-sqlite3',
+			'packages/tool-vault-core/src/vault-envelope-crypto.ts: Web-Standards core forbidden import crypto',
+			'packages/tool-vault-core/src/vault-outbound-guard.ts: Web-Standards core forbidden import node:http',
+		]);
+	});
+
+	it('rejects a pure core file reaching its own node-sqlite adapter by any specifier', () => {
+		const violations = collectPortalArchitectureViolations({
+			files: [
+				{
+					filePath: 'packages/tool-vault-core/src/vault-lifecycle-store.ts',
+					sourceText: [
+						"import { openNodeVaultSqliteDatabase } from '#tool-vault-core/node-sqlite/node-vault-sqlite-database';",
+						"export * from './node-sqlite/index.js';",
+						"export type Adapter = import('@agent-collaboration/tool-vault-core/node-sqlite').NodeVaultSqliteDatabase;",
+					].join('\n'),
+				},
+				{
+					filePath: 'packages/state-machine-core/src/mcp-operation-machine.ts',
+					sourceText: "import '../../tool-vault-core/src/node-sqlite';",
+				},
+				{
+					filePath: 'packages/tool-vault-core/src/node-sqlite/index.ts',
+					sourceText: "export * from '#tool-vault-core/node-sqlite/node-vault-sqlite-database';",
+				},
+			],
+		});
+
+		expect(violations).toEqual([
+			'packages/state-machine-core/src/mcp-operation-machine.ts: Web-Standards core forbidden import ../../tool-vault-core/src/node-sqlite',
+			'packages/tool-vault-core/src/vault-lifecycle-store.ts: Web-Standards core forbidden import ./node-sqlite/index.js',
+			'packages/tool-vault-core/src/vault-lifecycle-store.ts: Web-Standards core forbidden import @agent-collaboration/tool-vault-core/node-sqlite',
+			'packages/tool-vault-core/src/vault-lifecycle-store.ts: Web-Standards core forbidden import #tool-vault-core/node-sqlite/node-vault-sqlite-database',
+		]);
+	});
+
 	it('enforces package dependency direction for portal contract packages', () => {
 		const violations = collectPortalArchitectureViolations({
 			files: [

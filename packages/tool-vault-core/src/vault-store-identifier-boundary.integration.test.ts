@@ -1,0 +1,206 @@
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import type { VaultLifecycleStore } from '#tool-vault-core/vault-lifecycle-store';
+import {
+	accountLinear,
+	alice,
+	connectorLinear,
+	createTemporaryVaultFile,
+	credentialMaterial,
+	syntheticKeyRing,
+	syntheticUuidV7,
+	type TemporaryVaultFile,
+} from '#tool-vault-core/vault-store-test-fixture';
+
+/** An entity id the store must refuse: a UUIDv4, valid UUID syntax but not D10's UUIDv7. */
+const uuidV4 = '3b241101-e2bb-4255-8caf-4136c566a962';
+const nowMs = 3_000_000;
+
+let vaultFile: TemporaryVaultFile;
+let store: VaultLifecycleStore;
+
+function countRows(table: string): number {
+	const connection = new Database(vaultFile.filePath, { readonly: true });
+	try {
+		const row: unknown = connection.prepare(`SELECT count(*) AS rows FROM ${table}`).get();
+		const columns: Record<string, unknown> =
+			typeof row === 'object' && row !== null ? { ...row } : {};
+		return typeof columns.rows === 'number' ? columns.rows : -1;
+	} finally {
+		connection.close();
+	}
+}
+
+beforeEach(async () => {
+	vaultFile = createTemporaryVaultFile();
+	store = vaultFile.open(syntheticKeyRing(1)).store;
+	await store.bootKeyRing(nowMs);
+});
+
+afterEach(() => {
+	vaultFile.dispose();
+});
+
+describe('store entry points refuse non-UUIDv7 entity ids before touching SQLite', () => {
+	it('refuses a ceremony whose id is uppercase and writes no row', async () => {
+		// Act
+		const created = await store.createOAuthCeremony({
+			ceremonyId: syntheticUuidV7(0xce00).toUpperCase(),
+			personId: alice,
+			connectorId: connectorLinear,
+			accountId: accountLinear,
+			expectedPriorGeneration: 0,
+			targetGeneration: 1,
+			pkceVerifier: 'pkce',
+			expiresAtMs: nowMs + 60_000,
+			nowMs,
+		});
+
+		// Assert
+		expect(created).toEqual({ ok: false, reason: 'invalid_identifier' });
+		expect(countRows('vault_oauth_ceremonies')).toBe(0);
+	});
+
+	it('refuses stage, promote and cancel for a malformed ceremony id', async () => {
+		// Act
+		const staged = await store.stageOAuthCeremonyResult({
+			ceremonyId: 'ceremony-connect',
+			material: credentialMaterial('token'),
+		});
+		const stagedForBadOwner = await store.stageOAuthCeremonyResult({
+			ceremonyId: syntheticUuidV7(0xce00),
+			material: credentialMaterial('token', { ownerPersonId: uuidV4 }),
+		});
+		const promoted = await store.promoteOAuthCeremonyResult({ ceremonyId: '', nowMs });
+		const cancelled = store.cancelOAuthCeremony({ ceremonyId: uuidV4 });
+
+		// Assert
+		expect([staged, stagedForBadOwner, promoted, cancelled]).toEqual([
+			{ ok: false, reason: 'invalid_identifier' },
+			{ ok: false, reason: 'invalid_identifier' },
+			{ ok: false, reason: 'invalid_identifier' },
+			{ ok: false, reason: 'invalid_identifier' },
+		]);
+	});
+
+	it('refuses credential operations for a UUIDv4 account or lease id and writes no tombstone', async () => {
+		// Act
+		const purged = store.purgeCredential({
+			accountId: uuidV4,
+			disconnectGeneration: 1,
+			nowMs,
+		});
+		const lease = store.acquireRefreshLease({
+			accountId: accountLinear,
+			accountGeneration: 1,
+			refreshLeaseId: 'lease-a',
+			leaseDurationMs: 30_000,
+			nowMs,
+		});
+		const written = await store.writeRefreshedCredential({
+			accountId: accountLinear,
+			accountGeneration: 1,
+			refreshLeaseId: uuidV4,
+			refreshed: { accessToken: 'token', refreshToken: null, accessExpiresAtMs: null },
+			nowMs,
+		});
+		const failure = store.recordRefreshFailure({
+			accountId: uuidV4,
+			accountGeneration: 1,
+			refreshLeaseId: syntheticUuidV7(0x1ea0a),
+			failure: 'invalid_grant',
+			nowMs,
+		});
+		const acknowledged = store.acknowledgeHealthProjection({
+			accountId: uuidV4,
+			accountGeneration: 1,
+			projection: 'degraded',
+		});
+		const released = await store.releaseCredentialForDispatch({
+			accountId: accountLinear.toUpperCase(),
+			accountGeneration: 1,
+			allowedHosts: ['api.linear.example'],
+			targetHost: 'api.linear.example',
+		});
+
+		// Assert
+		expect([purged, lease, failure, acknowledged]).toEqual([
+			'invalid_identifier',
+			'invalid_identifier',
+			'invalid_identifier',
+			'invalid_identifier',
+		]);
+		expect(written).toEqual({ ok: false, reason: 'invalid_identifier' });
+		expect(released).toEqual({ ok: false, reason: 'invalid_identifier' });
+		expect(countRows('vault_credentials')).toBe(0);
+	});
+
+	it('refuses an audit row whose dispatch, operation, account or workspace id is not UUIDv7', () => {
+		// Arrange
+		const valid = {
+			dispatchId: syntheticUuidV7(0xd1),
+			operationId: syntheticUuidV7(0xe1),
+			accountId: accountLinear,
+			workspaceId: syntheticUuidV7(0x5a),
+			targetHost: 'mcp.linear.app',
+			httpStatus: 200,
+			outcome: 'dispatched' as const,
+			recordedAtMs: nowMs,
+		};
+
+		// Act
+		const refused = [
+			store.recordOutboundAudit({ ...valid, dispatchId: 'dispatch-1' }),
+			store.recordOutboundAudit({ ...valid, operationId: uuidV4 }),
+			store.recordOutboundAudit({ ...valid, accountId: '' }),
+			store.recordOutboundAudit({ ...valid, workspaceId: valid.workspaceId.toUpperCase() }),
+		];
+		const recordedWithoutAccount = store.recordOutboundAudit({ ...valid, accountId: null });
+
+		// Assert
+		expect(refused).toEqual([
+			'invalid_identifier',
+			'invalid_identifier',
+			'invalid_identifier',
+			'invalid_identifier',
+		]);
+		expect(recordedWithoutAccount).toBe('recorded');
+		expect(countRows('vault_outbound_audit')).toBe(1);
+	});
+
+	it('refuses OAuth client writes and reads with a non-UUIDv7 client or connector id', async () => {
+		// Act
+		const saved = await store.saveOAuthClient({
+			client: {
+				clientConfigId: 'client-linear',
+				connectorId: connectorLinear,
+				clientMode: 'org_byo_app',
+				issuerUrl: 'https://linear.example',
+				tokenEndpointUrl: 'https://api.linear.example/oauth/token',
+				clientId: 'linear-client-id',
+				clientSecret: 'secret',
+			},
+			nowMs,
+		});
+		const read = await store.readOAuthClient({ connectorId: uuidV4 });
+
+		// Assert
+		expect(saved).toEqual({ ok: false, reason: 'invalid_identifier' });
+		expect(read).toEqual({ ok: false, reason: 'invalid_identifier' });
+		expect(countRows('vault_oauth_clients')).toBe(0);
+	});
+
+	it('refuses to boot a store whose org id is not a UUIDv7', async () => {
+		// Arrange
+		const otherFile = createTemporaryVaultFile();
+		const badOrgStore = otherFile.open(syntheticKeyRing(1), 'org-a').store;
+
+		// Act
+		const booted = await badOrgStore.bootKeyRing(nowMs);
+		otherFile.dispose();
+
+		// Assert
+		expect(booted).toEqual({ ok: false, reason: 'invalid_identifier' });
+	});
+});
