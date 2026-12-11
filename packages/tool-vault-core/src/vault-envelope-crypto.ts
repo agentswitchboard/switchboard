@@ -296,9 +296,11 @@ function kekVerifierMessage(orgId: string, kek: VaultKek): Uint8Array<ArrayBuffe
 }
 
 /**
- * `kek_verifier_v1`: `v1.<kek_gen>.<kek_id>.<HMAC-SHA256(HKDF(KEK, "kek-verifier/v1"), message)>`.
+ * `kek_verifier_v1`:
+ * `v1.<kek_gen>.<base64url(utf8 kek_id)>.<HMAC-SHA256(HKDF(KEK, "kek-verifier/v1"), message)>`.
  * Stored beside the commit floor so a boot with the wrong `MCP_VAULT_KEKS` is refused before
- * any row is read or written.
+ * any row is read or written. The KEK id is base64url-encoded because accepted ids may contain
+ * `.`, the field separator; base64url never does, so every accepted id round-trips.
  */
 export async function computeKekVerifierV1(kek: VaultKek, orgId: string): Promise<string> {
 	const mac = new Uint8Array(
@@ -308,7 +310,7 @@ export async function computeKekVerifierV1(kek: VaultKek, orgId: string): Promis
 			kekVerifierMessage(orgId, kek),
 		),
 	);
-	return `v1.${kek.kekGen}.${kek.kekId}.${encodeBase64Url(mac)}`;
+	return `v1.${kek.kekGen}.${encodeBase64Url(encodeUtf8(kek.kekId))}.${encodeBase64Url(mac)}`;
 }
 
 /** Constant-time check (WebCrypto HMAC verify) that `verifier` was made by exactly this KEK. */
@@ -318,11 +320,13 @@ export async function verifyKekVerifierV1(
 	verifier: string,
 ): Promise<boolean> {
 	const parts = verifier.split('.');
+	const encodedKekId = decodeBase64Url(parts[2] ?? '');
 	if (
 		parts.length !== 4 ||
 		parts[0] !== 'v1' ||
 		parts[1] !== String(kek.kekGen) ||
-		parts[2] !== kek.kekId
+		encodedKekId === null ||
+		decodeUtf8(encodedKekId) !== kek.kekId
 	) {
 		return false;
 	}

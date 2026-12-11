@@ -1,10 +1,12 @@
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { encodeBase64Url } from '#tool-vault-core/vault-byte-encoding';
 import {
 	computeKekVerifierV1,
 	readVaultEnvelopeKekGeneration,
 } from '#tool-vault-core/vault-envelope-crypto';
+import { parseVaultKekRing, type VaultKekRing } from '#tool-vault-core/vault-kek-ring';
 import type { VaultLifecycleStore } from '#tool-vault-core/vault-lifecycle-store';
 import {
 	accountLinear,
@@ -99,6 +101,26 @@ function readStagedCeremony(ceremonyId: string): Record<string, unknown> {
 	} finally {
 		connection.close();
 	}
+}
+
+interface SerializedKek {
+	readonly kekId: string;
+	readonly kekGen: number;
+	readonly key: string;
+}
+
+/** One `MCP_VAULT_KEKS` entry; `seed` varies the key bytes for a same-id, wrong-key ring. */
+function serializedKek(kekId: string, kekGen: number, seed: number = kekGen): SerializedKek {
+	return { kekId, kekGen, key: encodeBase64Url(syntheticKek(kekGen, seed).keyMaterial) };
+}
+
+function parsedKeyRing(
+	writeKey: SerializedKek,
+	readKeys: readonly SerializedKek[] = [],
+): VaultKekRing {
+	const parsed = parseVaultKekRing(JSON.stringify({ writeKey, readKeys }));
+	if (!parsed.ok) throw new Error(parsed.reason);
+	return parsed.keyRing;
 }
 
 /** Another instance advancing the commit floor to generation 2, as its boot would. */
@@ -196,6 +218,56 @@ describe('kek_verifier_v1 boot check', () => {
 
 		// Assert
 		expect(booted).toEqual({ ok: true, status: 'ready', floorGeneration: 1, needsResweep: false });
+	});
+
+	it('parses, boots, reboots and rotates with dotted KEK ids, and still refuses wrong key bytes', async () => {
+		// Arrange: rings come through the real MCP_VAULT_KEKS parser, which accepts `.` in ids.
+		const dottedOne = parsedKeyRing(serializedKek('rotation.key', 1));
+		const dottedTwo = parsedKeyRing(serializedKek('kek_2026.v1-a', 2), [
+			serializedKek('rotation.key', 1),
+		]);
+		const wrongBytesTwo = parsedKeyRing(serializedKek('kek_2026.v1-a', 2, 99), [
+			serializedKek('rotation.key', 1),
+		]);
+		const firstInstance = vaultFile.open(dottedOne).store;
+
+		// Act
+		const initialBoot = await firstInstance.bootKeyRing(startMs);
+		await seedThreeTables(firstInstance);
+		const repeatBoot = await vaultFile.open(dottedOne).store.bootKeyRing(startMs + 1);
+		const rotatingInstance = vaultFile.open(dottedTwo).store;
+		const rotationBoot = await rotatingInstance.bootKeyRing(startMs + 2);
+		const swept = await rotatingInstance.sweepKekRotation({ batchSize: 10, nowMs: startMs + 3 });
+		const rotatedRepeatBoot = await vaultFile.open(dottedTwo).store.bootKeyRing(startMs + 4);
+		const wrongBytesBoot = await vaultFile.open(wrongBytesTwo).store.bootKeyRing(startMs + 5);
+
+		// Assert
+		expect(initialBoot).toEqual({
+			ok: true,
+			status: 'initialized',
+			floorGeneration: 1,
+			needsResweep: false,
+		});
+		expect(repeatBoot).toEqual({
+			ok: true,
+			status: 'ready',
+			floorGeneration: 1,
+			needsResweep: false,
+		});
+		expect(rotationBoot).toEqual({
+			ok: true,
+			status: 'rotation_started',
+			floorGeneration: 2,
+			needsResweep: true,
+		});
+		expect(swept).toMatchObject({ ok: true, unreadableRows: 0, completed: true });
+		expect(rotatedRepeatBoot).toEqual({
+			ok: true,
+			status: 'ready',
+			floorGeneration: 2,
+			needsResweep: false,
+		});
+		expect(wrongBytesBoot).toEqual({ ok: false, reason: 'kek_verifier_mismatch' });
 	});
 });
 

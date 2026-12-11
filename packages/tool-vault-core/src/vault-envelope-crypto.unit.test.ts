@@ -244,4 +244,44 @@ describe('kek_verifier_v1', () => {
 		// Assert
 		expect(accepted).toBe(false);
 	});
+
+	it.each(['rotation.key', 'kek_2026.v1-a', '.leading.and.trailing.', 'kek-1'])(
+		'round-trips the accepted KEK id %s and still rejects wrong key bytes',
+		async (kekId) => {
+			// Arrange
+			const kek = { ...syntheticKek(1), kekId };
+			const verifier = await computeKekVerifierV1(kek, orgA);
+
+			// Act
+			const sameKey = await verifyKekVerifierV1(kek, orgA, verifier);
+			const wrongKeyBytes = await verifyKekVerifierV1(
+				{ ...syntheticKek(1, 77), kekId },
+				orgA,
+				verifier,
+			);
+
+			// Assert
+			expect(verifier.split('.')).toHaveLength(4);
+			expect(sameKey).toBe(true);
+			expect(wrongKeyBytes).toBe(false);
+		},
+	);
+
+	it('binds the verifier to the exact KEK id, not a look-alike with the same key bytes', async () => {
+		// Arrange
+		const verifier = await computeKekVerifierV1(
+			{ ...syntheticKek(1), kekId: 'rotation.key' },
+			orgA,
+		);
+
+		// Act
+		const lookAlike = await verifyKekVerifierV1(
+			{ ...syntheticKek(1), kekId: 'rotation-key' },
+			orgA,
+			verifier,
+		);
+
+		// Assert
+		expect(lookAlike).toBe(false);
+	});
 });
