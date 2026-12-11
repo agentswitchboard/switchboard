@@ -6,21 +6,33 @@ import {
 	accountAccessMachine,
 	newAccountAwaitingCeremony,
 	type AccountAccessEvent,
+	type AccountAccessRefusal,
 	type AccountAccessState,
 } from '#state-machine-core/account-access-machine';
 import { walkMachineEventSequence } from '#state-machine-core/hegel-machine-check';
 import {
 	mcpApprovalMachine,
 	type McpApprovalEvent,
+	type McpApprovalRefusal,
 	type McpApprovalState,
 } from '#state-machine-core/mcp-approval-machine';
 import {
 	mcpOperationMachine,
 	type McpOperationEvent,
+	type McpOperationRefusal,
 	type McpOperationState,
 } from '#state-machine-core/mcp-operation-machine';
-import { assertNever, type StateMachine } from '#state-machine-core/state-machine-runner';
-import type { EventTag, RefusalTag, StateTag } from '#state-machine-core/state-machine-vocabulary';
+import {
+	assertNever,
+	type StateMachine,
+	type StateMachineResult,
+} from '#state-machine-core/state-machine-runner';
+import type {
+	EventTag,
+	RefusalTag,
+	StateTag,
+	Transition,
+} from '#state-machine-core/state-machine-vocabulary';
 
 const hegelSettings = {
 	testCases: 400,
@@ -189,9 +201,162 @@ function drawApprovalEvent(
 	}
 }
 
+/** The domain refusal tag a result carries, or `null` for an accepted, stale or not-allowed step. */
+function refusalTagOf<State, Effect, DomainError extends RefusalTag>(
+	result: StateMachineResult<State, Effect, DomainError>,
+): string | null {
+	return !result.ok && result.error.kind === 'domain' ? result.error.error.refusalTag : null;
+}
+
+/**
+ * Checks a required refusal: when the contract oracle names one, the step must carry exactly it.
+ * Returns the violation text, or `null` when the step agrees with the oracle.
+ */
+function checkRequiredRefusal(expected: string | null, actual: string | null): string | null {
+	return expected === null || expected === actual
+		? null
+		: `expected refusal ${expected}, got ${actual ?? 'no domain refusal'}`;
+}
+
+function countOccurrence(counts: Map<string, number>, key: string): void {
+	counts.set(key, (counts.get(key) ?? 0) + 1);
+}
+
+function declaredTransitionKeys(machine: {
+	readonly transitions: readonly Transition[];
+}): string[] {
+	return machine.transitions.map((row) => transitionKey(row.from, row.event, row.to)).toSorted();
+}
+
+/** E6 contract (spec E6): which refusals an operation step must produce, independent of the code. */
+function expectedOperationRefusal(
+	previous: McpOperationState,
+	event: McpOperationEvent,
+): McpOperationRefusal['refusalTag'] | null {
+	if (previous.stateTag === 'ambiguous' && event.eventTag === 'settle_completed')
+		return 'already_ambiguous';
+	if (previous.stateTag !== 'armed') return null;
+	if (event.eventTag === 'armed_deadline_reached')
+		return event.nowMs < previous.armedDeadlineMs ? 'deadline_not_reached' : null;
+	if (event.eventTag !== 'settle_completed' && event.eventTag !== 'settle_ambiguous') return null;
+	if (event.dispatchLeaseId !== previous.dispatchLeaseId) return 'lease_mismatch';
+	if (event.eventTag !== 'settle_completed') return null;
+	if (event.nowMs >= previous.armedDeadlineMs) return 'armed_deadline_passed';
+	return event.resultSizeBytes > 262_144 ? 'result_too_large' : null;
+}
+
+/** E7 contract: which refusals an approval step must produce. */
+function expectedApprovalRefusal(
+	previous: McpApprovalState,
+	event: McpApprovalEvent,
+): McpApprovalRefusal['refusalTag'] | null {
+	if (event.eventTag === 'consume') {
+		if (previous.stateTag === 'consumed') return 'already_consumed';
+		if (previous.stateTag === 'pending') return 'not_approved';
+		return previous.stateTag === 'approved_unconsumed' && event.nowMs >= previous.consumeDeadlineMs
+			? 'consume_deadline_passed'
+			: null;
+	}
+	if (
+		(event.eventTag === 'approve' || event.eventTag === 'decline') &&
+		previous.stateTag === 'pending' &&
+		previous.requiredApproverPersonId !== null &&
+		previous.requiredApproverPersonId !== event.approverPersonId
+	)
+		return 'approver_not_permitted';
+	return null;
+}
+
+type ActivateAccountEvent = Extract<AccountAccessEvent, { eventTag: 'activate_account' }>;
+
+/** E4 CAS: the pending ceremony, the expected prior generation, and a one-step target. */
+function activationMatchesCas(previous: AccountAccessState, event: ActivateAccountEvent): boolean {
+	return (
+		(previous.stateTag === 'replacing' || previous.stateTag === 'connected') &&
+		previous.pendingCeremonyId === event.ceremonyId &&
+		previous.accountGeneration === event.expectedPriorGeneration &&
+		event.targetGeneration === event.expectedPriorGeneration + 1
+	);
+}
+
+/** E4 lost-ack retry: exactly the last activation, already applied. */
+function activationIsLostAckRetry(
+	previous: AccountAccessState,
+	event: ActivateAccountEvent,
+): boolean {
+	return (
+		previous.stateTag === 'connected' &&
+		previous.accountGeneration === event.targetGeneration &&
+		previous.lastActivatedCeremonyId === event.ceremonyId
+	);
+}
+
+/** E4 contract: which refusals an account step must produce. */
+function expectedAccountRefusal(
+	previous: AccountAccessState,
+	event: AccountAccessEvent,
+): AccountAccessRefusal['refusalTag'] | null {
+	switch (event.eventTag) {
+		case 'activate_account':
+			return activationMatchesCas(previous, event) || activationIsLostAckRetry(previous, event)
+				? null
+				: 'stale_or_cancelled_ceremony';
+		case 'disconnect_account':
+			return previous.stateTag === 'disconnecting' ? 'already_disconnecting' : null;
+		case 'complete_disconnect':
+			return previous.stateTag === 'replacing' ||
+				previous.stateTag === 'connected' ||
+				(previous.stateTag === 'disconnecting' &&
+					previous.accountGeneration !== event.disconnectGeneration)
+				? 'stale_disconnect_completion'
+				: null;
+		case 'start_ceremony':
+			return null;
+		default:
+			return assertNever(event);
+	}
+}
+
+/**
+ * E4 activation judged from state alone: a CAS-matching activation must connect the target
+ * generation for its ceremony; a lost-ack retry must leave the state untouched; and no step
+ * may change the last activated ceremony except a CAS-matching activation.
+ */
+function checkAccountActivation(
+	previous: AccountAccessState,
+	event: AccountAccessEvent,
+	result: StateMachineResult<AccountAccessState, unknown, AccountAccessRefusal>,
+	invalidatedCeremonies: ReadonlySet<string>,
+): string | null {
+	const casMatch = event.eventTag === 'activate_account' && activationMatchesCas(previous, event);
+	if (event.eventTag === 'activate_account' && casMatch) {
+		if (
+			!result.ok ||
+			result.state.stateTag !== 'connected' ||
+			result.state.accountGeneration !== event.targetGeneration ||
+			result.state.lastActivatedCeremonyId !== event.ceremonyId ||
+			result.state.pendingCeremonyId !== null
+		)
+			return 'a CAS-matching activation did not connect its target generation';
+		if (invalidatedCeremonies.has(event.ceremonyId))
+			return `ceremony ${event.ceremonyId} started before a disconnect activated`;
+	}
+	if (event.eventTag === 'activate_account' && activationIsLostAckRetry(previous, event)) {
+		if (!result.ok || result.state !== previous) return 'a lost-ack retry changed the account';
+	}
+	if (
+		result.ok &&
+		!casMatch &&
+		result.state.lastActivatedCeremonyId !== previous.lastActivatedCeremonyId
+	)
+		return 'the last activated ceremony changed outside a CAS-matching activation';
+	return null;
+}
+
 describe('generated event sequences', () => {
 	it('E6 dispatches at most once, never completes after its deadline, and never revives ambiguity', () => {
 		const reached = new Set<string>();
+		const refusals = new Map<string, number>();
 		hegel.test((tc) => {
 			// Arrange
 			const initialState: McpOperationState = tc.draw(generators.booleans())
@@ -206,16 +371,17 @@ describe('generated event sequences', () => {
 				initialState,
 				events,
 				stepInvariant: ({ previous, event, result }) => {
-					if (!result.ok) return null;
-					reached.add(transitionKey(previous.stateTag, event.eventTag, result.state.stateTag));
-					if (event.eventTag === 'arm' && ++armCount > 1) return 'armed a second dispatch';
-					if (
-						event.eventTag === 'settle_completed' &&
-						previous.stateTag === 'armed' &&
-						event.nowMs >= previous.armedDeadlineMs
-					)
-						return 'completed at or after the armed deadline';
-					if (previous.stateTag === 'ambiguous') return 'ambiguous operation moved again';
+					const expectedRefusal = expectedOperationRefusal(previous, event);
+					const refusalViolation = checkRequiredRefusal(expectedRefusal, refusalTagOf(result));
+					if (refusalViolation !== null) return refusalViolation;
+					if (result.ok && event.eventTag === 'arm' && ++armCount > 1)
+						return 'armed a second dispatch';
+					if (result.ok && previous.stateTag === 'ambiguous')
+						return 'ambiguous operation moved again';
+					// Every deciding check passed: only now does this step count as reached.
+					if (expectedRefusal !== null) countOccurrence(refusals, expectedRefusal);
+					if (result.ok)
+						reached.add(transitionKey(previous.stateTag, event.eventTag, result.state.stateTag));
 					return null;
 				},
 			});
@@ -223,15 +389,22 @@ describe('generated event sequences', () => {
 			// Assert
 			expect(walk.violation).toBeNull();
 		}, hegelSettings);
-		expect([...reached].toSorted()).toEqual(
-			mcpOperationMachine.transitions
-				.map((row) => transitionKey(row.from, row.event, row.to))
-				.toSorted(),
-		);
+		expect([...reached].toSorted()).toEqual(declaredTransitionKeys(mcpOperationMachine));
+		expect(
+			[
+				'already_ambiguous',
+				'lease_mismatch',
+				'armed_deadline_passed',
+				'result_too_large',
+				'deadline_not_reached',
+			].filter((tag) => (refusals.get(tag) ?? 0) === 0),
+		).toEqual([]);
 	});
 
 	it('E4 generations never go backwards and no ceremony started before a disconnect ever activates', () => {
 		const reached = new Set<string>();
+		const refusals = new Map<string, number>();
+		const acceptedActivations = new Map<string, number>();
 		hegel.test((tc) => {
 			// Arrange
 			const initialState = newAccountAwaitingCeremony('ceremony-a');
@@ -245,31 +418,34 @@ describe('generated event sequences', () => {
 				initialState,
 				events,
 				stepInvariant: ({ previous, event, result }) => {
-					if (!result.ok) return null;
-					reached.add(transitionKey(previous.stateTag, event.eventTag, result.state.stateTag));
-					if (result.state.accountGeneration < previous.accountGeneration)
+					const expectedRefusal = expectedAccountRefusal(previous, event);
+					const refusalViolation = checkRequiredRefusal(expectedRefusal, refusalTagOf(result));
+					if (refusalViolation !== null) return refusalViolation;
+					const activationViolation = checkAccountActivation(
+						previous,
+						event,
+						result,
+						invalidatedCeremonies,
+					);
+					if (activationViolation !== null) return activationViolation;
+					if (result.ok && result.state.accountGeneration < previous.accountGeneration)
 						return 'generation decreased';
-					if (event.eventTag === 'start_ceremony') {
+					if (result.ok && event.eventTag === 'start_ceremony') {
 						invalidatedCeremonies.delete(event.ceremonyId);
 						liveCeremonies.add(event.ceremonyId);
 					}
-					if (event.eventTag === 'disconnect_account') {
+					if (result.ok && event.eventTag === 'disconnect_account') {
 						for (const ceremonyId of liveCeremonies) invalidatedCeremonies.add(ceremonyId);
 						liveCeremonies.clear();
 					}
-					const activated = result.effects.find((effect) => effect.effectTag === 'activated');
-					if (activated !== undefined) {
-						if (invalidatedCeremonies.has(activated.ceremonyId))
-							return `ceremony ${activated.ceremonyId} started before a disconnect activated`;
-						if (result.state.accountGeneration !== previous.accountGeneration + 1)
-							return 'activation skipped a generation';
-					}
-					if (
-						event.eventTag === 'complete_disconnect' &&
-						(previous.stateTag !== 'disconnecting' ||
-							previous.accountGeneration !== event.disconnectGeneration)
-					)
-						return 'disconnect completed for the wrong generation';
+					// Every deciding check passed: only now does this step count as reached.
+					if (expectedRefusal !== null) countOccurrence(refusals, expectedRefusal);
+					if (event.eventTag === 'activate_account' && activationMatchesCas(previous, event))
+						countOccurrence(acceptedActivations, 'cas_activation');
+					if (event.eventTag === 'activate_account' && activationIsLostAckRetry(previous, event))
+						countOccurrence(acceptedActivations, 'lost_ack_retry');
+					if (result.ok)
+						reached.add(transitionKey(previous.stateTag, event.eventTag, result.state.stateTag));
 					return null;
 				},
 			});
@@ -277,15 +453,24 @@ describe('generated event sequences', () => {
 			// Assert
 			expect(walk.violation).toBeNull();
 		}, hegelSettings);
-		expect([...reached].toSorted()).toEqual(
-			accountAccessMachine.transitions
-				.map((row) => transitionKey(row.from, row.event, row.to))
-				.toSorted(),
-		);
+		expect([...reached].toSorted()).toEqual(declaredTransitionKeys(accountAccessMachine));
+		expect(
+			[
+				'stale_or_cancelled_ceremony',
+				'already_disconnecting',
+				'stale_disconnect_completion',
+			].filter((tag) => (refusals.get(tag) ?? 0) === 0),
+		).toEqual([]);
+		expect(
+			['cas_activation', 'lost_ack_retry'].filter(
+				(kind) => (acceptedActivations.get(kind) ?? 0) === 0,
+			),
+		).toEqual([]);
 	});
 
 	it('System 2 approvals are consumed at most once and never at or after the consume deadline', () => {
 		const reached = new Set<string>();
+		const refusals = new Map<string, number>();
 		hegel.test((tc) => {
 			// Arrange
 			const initialState: McpApprovalState = {
@@ -303,15 +488,15 @@ describe('generated event sequences', () => {
 				initialState,
 				events,
 				stepInvariant: ({ previous, event, result }) => {
-					if (!result.ok) return null;
-					reached.add(transitionKey(previous.stateTag, event.eventTag, result.state.stateTag));
-					if (event.eventTag !== 'consume') return null;
-					if (++consumeCount > 1) return 'approval consumed twice';
-					if (
-						previous.stateTag === 'approved_unconsumed' &&
-						event.nowMs >= previous.consumeDeadlineMs
-					)
-						return 'consumed at or after the consume deadline';
+					const expectedRefusal = expectedApprovalRefusal(previous, event);
+					const refusalViolation = checkRequiredRefusal(expectedRefusal, refusalTagOf(result));
+					if (refusalViolation !== null) return refusalViolation;
+					if (result.ok && event.eventTag === 'consume' && ++consumeCount > 1)
+						return 'approval consumed twice';
+					// Every deciding check passed: only now does this step count as reached.
+					if (expectedRefusal !== null) countOccurrence(refusals, expectedRefusal);
+					if (result.ok)
+						reached.add(transitionKey(previous.stateTag, event.eventTag, result.state.stateTag));
 					return null;
 				},
 			});
@@ -319,11 +504,15 @@ describe('generated event sequences', () => {
 			// Assert
 			expect(walk.violation).toBeNull();
 		}, hegelSettings);
-		expect([...reached].toSorted()).toEqual(
-			mcpApprovalMachine.transitions
-				.map((row) => transitionKey(row.from, row.event, row.to))
-				.toSorted(),
-		);
+		expect([...reached].toSorted()).toEqual(declaredTransitionKeys(mcpApprovalMachine));
+		expect(
+			[
+				'already_consumed',
+				'consume_deadline_passed',
+				'not_approved',
+				'approver_not_permitted',
+			].filter((tag) => (refusals.get(tag) ?? 0) === 0),
+		).toEqual([]);
 	});
 
 	it('reports a terminal state that accepts an event from a broken machine', () => {

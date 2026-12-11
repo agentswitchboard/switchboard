@@ -11,9 +11,9 @@ import {
 } from '#tool-vault-core/canonical-intent-digest';
 
 const intent: CanonicalIntent = {
-	workspaceId: 'ws-1',
-	attachmentId: 'att-1',
-	accountId: 'acc-1',
+	workspaceId: '01900000-0000-7000-8000-00000000005a',
+	attachmentId: '01900000-0000-7000-8000-0000000000a7',
+	accountId: '01900000-0000-7000-8000-000000000acc',
 	accountGeneration: 4,
 	connectorUrl: 'https://mcp.linear.example/mcp',
 	toolName: 'create_issue',
@@ -23,9 +23,11 @@ const intent: CanonicalIntent = {
 
 /** Hand-written canonical bytes, hashed independently with node:crypto as the oracle. */
 const frozenCanonicalText =
-	'{"accountGeneration":4,"accountId":"acc-1","attachmentId":"att-1","backendKind":"remote_mcp",' +
+	'{"accountGeneration":4,"accountId":"01900000-0000-7000-8000-000000000acc",' +
+	'"attachmentId":"01900000-0000-7000-8000-0000000000a7","backendKind":"remote_mcp",' +
 	'"canonicalArguments":{"labels":["p1","雪"],"meta":{"a":1.5,"z":null},"title":"Bug"},' +
-	'"connectorUrl":"https://mcp.linear.example/mcp","toolName":"create_issue","workspaceId":"ws-1"}';
+	'"connectorUrl":"https://mcp.linear.example/mcp","toolName":"create_issue",' +
+	'"workspaceId":"01900000-0000-7000-8000-00000000005a"}';
 
 describe('canonical intent digest', () => {
 	it('serializes the eight committed fields with keys sorted at every depth', () => {

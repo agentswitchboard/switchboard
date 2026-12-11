@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { decodeUtf8, encodeUtf8 } from '#tool-vault-core/vault-byte-encoding';
+import { canonicalUuidV7Schema } from '#tool-vault-core/vault-entity-identifiers';
 
 /**
  * The plaintext sealed inside a `vault_credentials` envelope: the tokens plus an authenticated
@@ -10,10 +11,10 @@ import { decodeUtf8, encodeUtf8 } from '#tool-vault-core/vault-byte-encoding';
  */
 export const vaultCredentialPayloadSchema = z
 	.object({
-		orgId: z.string().min(1),
-		accountId: z.string().min(1),
+		orgId: canonicalUuidV7Schema,
+		accountId: canonicalUuidV7Schema,
 		accountGeneration: z.number().int().min(1),
-		ownerPersonId: z.string().min(1).nullable(),
+		ownerPersonId: canonicalUuidV7Schema.nullable(),
 		providerSubject: z.string().min(1),
 		allowedHosts: z.array(z.string().min(1)).min(1),
 		tokenType: z.string().min(1),

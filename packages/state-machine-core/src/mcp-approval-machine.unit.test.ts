@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-	mcpApprovalConsumeWindowMs,
 	mcpApprovalMachine,
 	type McpApprovalEvent,
 	type McpApprovalState,
@@ -14,7 +13,8 @@ import {
 
 const owner = 'person-owner';
 const decidedAtMs = 5_000;
-const consumeDeadlineMs = decidedAtMs + mcpApprovalConsumeWindowMs;
+/** E7 contract literal: the consume window is +10m, pinned independently of production constants. */
+const consumeDeadlineMs = decidedAtMs + 600_000;
 
 const pendingOwnerOnly: McpApprovalState = {
 	stateTag: 'pending',

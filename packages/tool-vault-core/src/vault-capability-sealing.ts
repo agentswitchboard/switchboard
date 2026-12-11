@@ -10,6 +10,10 @@ import {
 	sha256Hex,
 } from '#tool-vault-core/vault-byte-encoding';
 import {
+	canonicalUuidV7Schema,
+	isCanonicalUuidV7,
+} from '#tool-vault-core/vault-entity-identifiers';
+import {
 	derivePurposeSealingKey,
 	findVaultKek,
 	type VaultKekRing,
@@ -32,15 +36,16 @@ const tokenTagByPurpose: Readonly<Record<VaultSealingPurpose, string>> = {
 	'poll/v1': 'pcv1',
 };
 
-const identifierSchema = z.string().min(1).max(256);
+/** Non-entity identifiers (the verified caller principal) stay bounded opaque strings. */
+const opaqueIdentifierSchema = z.string().min(1).max(256);
 
 export const oauthStatePayloadV1Schema = z
 	.object({
-		orgId: identifierSchema,
-		personId: identifierSchema,
-		connectorId: identifierSchema,
-		accountId: identifierSchema,
-		ceremonyId: identifierSchema,
+		orgId: canonicalUuidV7Schema,
+		personId: canonicalUuidV7Schema,
+		connectorId: canonicalUuidV7Schema,
+		accountId: canonicalUuidV7Schema,
+		ceremonyId: canonicalUuidV7Schema,
 		expectedPriorGeneration: z.number().int().min(0),
 		targetGeneration: z.number().int().min(1),
 		expiresAtMs: z.number().int().min(0),
@@ -55,10 +60,10 @@ export const pollDecisionMethod = 'pollDecision';
 
 export const pollCapabilityPayloadV1Schema = z
 	.object({
-		orgId: identifierSchema,
-		workspaceId: identifierSchema,
-		operationId: identifierSchema,
-		principal: identifierSchema,
+		orgId: canonicalUuidV7Schema,
+		workspaceId: canonicalUuidV7Schema,
+		operationId: canonicalUuidV7Schema,
+		principal: opaqueIdentifierSchema,
 		centralPollToken: z.string().min(1).max(512),
 		expiresAtMs: z.number().int().min(0),
 		method: z.literal(pollDecisionMethod),
@@ -163,7 +168,12 @@ export type OpenOAuthStateResult =
 	| { readonly ok: true; readonly state: OAuthStatePayloadV1; readonly stateDigest: string }
 	| {
 			readonly ok: false;
-			readonly reason: 'forged' | 'unknown_key_generation' | 'person_mismatch' | 'expired';
+			readonly reason:
+				| 'invalid_identifier'
+				| 'forged'
+				| 'unknown_key_generation'
+				| 'person_mismatch'
+				| 'expired';
 	  };
 
 /**
@@ -171,6 +181,9 @@ export type OpenOAuthStateResult =
  * row (`state_digest` + `consumed_at`), not here; see `consumeOAuthCeremony`.
  */
 export async function openOAuthStateV1(props: OpenOAuthStateProps): Promise<OpenOAuthStateResult> {
+	if (!isCanonicalUuidV7(props.sessionPersonId)) {
+		return { ok: false, reason: 'invalid_identifier' };
+	}
 	const opened = await openToken(props.keyRing, 'oauth-state/v1', props.sealedState);
 	if (!opened.ok) {
 		return opened;
@@ -223,6 +236,7 @@ export type OpenPollCapabilityResult =
 			readonly ok: false;
 			readonly reason:
 				| 'wrong_method'
+				| 'invalid_identifier'
 				| 'forged'
 				| 'unknown_key_generation'
 				| 'operation_mismatch'
@@ -237,6 +251,13 @@ export async function openPollCapabilityV1(
 ): Promise<OpenPollCapabilityResult> {
 	if (props.requestedMethod !== pollDecisionMethod) {
 		return { ok: false, reason: 'wrong_method' };
+	}
+	if (
+		!isCanonicalUuidV7(props.operationId) ||
+		!isCanonicalUuidV7(props.workspaceId) ||
+		(props.claimedOrgId !== null && !isCanonicalUuidV7(props.claimedOrgId))
+	) {
+		return { ok: false, reason: 'invalid_identifier' };
 	}
 	const opened = await openToken(props.keyRing, 'poll/v1', props.pollCapability);
 	if (!opened.ok) {

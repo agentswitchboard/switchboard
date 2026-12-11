@@ -121,10 +121,28 @@ export function isBlockedIpv6(groups: readonly number[]): boolean {
 	return first === 0x2001 && second === 0x0db8; // 2001:db8::/32 documentation
 }
 
+/**
+ * Judges one address a resolver returned (or a literal host): `true` when it is malformed or in
+ * any blocked IPv4 or IPv6 range, IPv4-mapped forms included. Fail-closed: anything that does
+ * not parse as an address is blocked.
+ */
+export function isBlockedIpAddress(address: string): boolean {
+	const ipv4 = parseIpv4(address);
+	if (ipv4 !== null) {
+		return isBlockedIpv4(ipv4);
+	}
+	const unbracketed =
+		address.startsWith('[') && address.endsWith(']') ? address.slice(1, -1) : address;
+	if (!unbracketed.includes(':')) {
+		return true;
+	}
+	const groups = parseIpv6(unbracketed);
+	return groups === null || isBlockedIpv6(groups);
+}
+
 function isBlockedHostname(hostname: string): OutboundUrlRefusal | null {
 	if (hostname.startsWith('[') && hostname.endsWith(']')) {
-		const groups = parseIpv6(hostname.slice(1, -1));
-		return groups === null || isBlockedIpv6(groups) ? 'blocked_private_address' : null;
+		return isBlockedIpAddress(hostname) ? 'blocked_private_address' : null;
 	}
 	const ipv4 = parseIpv4(hostname);
 	if (ipv4 !== null) {

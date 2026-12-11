@@ -134,10 +134,15 @@ export function createApprovalWaitSseStream(
 		}
 		controller.close();
 	};
+	let cancelled = false;
 	return new ReadableStream<Uint8Array>(
 		{
 			async pull(controller): Promise<void> {
 				const step = await events.next();
+				if (cancelled) {
+					// The consumer cancelled while this step was waiting; nothing more may be written.
+					return;
+				}
 				if (step.done === true) {
 					finish(controller, null);
 					return;
@@ -150,6 +155,7 @@ export function createApprovalWaitSseStream(
 				finish(controller, finalApprovalWaitResponse(props.requestId, props.operationId, event));
 			},
 			cancel(): void {
+				cancelled = true;
 				abortWait();
 				props.clientSignal?.removeEventListener('abort', abortWait);
 			},

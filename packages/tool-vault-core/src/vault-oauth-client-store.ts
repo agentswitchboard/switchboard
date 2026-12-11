@@ -2,6 +2,11 @@ import { eq, sql } from 'drizzle-orm';
 
 import { decodeUtf8, encodeUtf8 } from '#tool-vault-core/vault-byte-encoding';
 import {
+	areCanonicalUuidV7s,
+	invalidEntityIdentifier,
+	type InvalidEntityIdentifier,
+} from '#tool-vault-core/vault-entity-identifiers';
+import {
 	openVaultEnvelopeV1,
 	sealVaultEnvelopeV1,
 	type VaultEnvelopeBinding,
@@ -36,6 +41,7 @@ function clientSecretBinding(orgId: string, clientConfigId: string): VaultEnvelo
 
 export type SaveOAuthClientResult =
 	| { readonly ok: true }
+	| InvalidEntityIdentifier
 	| { readonly ok: false; readonly reason: VaultWriterRefusal };
 
 /** Inserts or replaces the connector's client configuration. */
@@ -44,6 +50,9 @@ export async function saveOAuthClient(
 	props: { readonly client: VaultOAuthClientConfig; readonly nowMs: number },
 ): Promise<SaveOAuthClientResult> {
 	const { client } = props;
+	if (!areCanonicalUuidV7s([context.orgId, client.clientConfigId, client.connectorId])) {
+		return invalidEntityIdentifier;
+	}
 	const sealedSecret =
 		client.clientSecret === null
 			? null
@@ -91,6 +100,7 @@ export async function saveOAuthClient(
 
 export type ReadOAuthClientResult =
 	| { readonly ok: true; readonly client: VaultOAuthClientConfig }
+	| InvalidEntityIdentifier
 	| { readonly ok: false; readonly reason: 'not_found' | 'secret_unreadable' };
 
 /** Reads a connector's client configuration with its secret opened. */
@@ -98,6 +108,9 @@ export async function readOAuthClient(
 	context: VaultStoreContext,
 	props: { readonly connectorId: string },
 ): Promise<ReadOAuthClientResult> {
+	if (!areCanonicalUuidV7s([context.orgId, props.connectorId])) {
+		return invalidEntityIdentifier;
+	}
 	const row = context.transactions.runInTransaction((database) =>
 		database
 			.select()

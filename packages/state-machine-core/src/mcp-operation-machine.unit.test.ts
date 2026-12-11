@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-	mcpOperationArmedDeadlineMs,
 	mcpOperationMachine,
 	mcpOperationMaxResultBytes,
 	type McpOperationEvent,
@@ -15,7 +14,8 @@ import {
 
 const leaseId = '01900000-0000-7000-8000-00000000000a';
 const armedAtMs = 1_000;
-const deadlineMs = armedAtMs + mcpOperationArmedDeadlineMs;
+/** E6 contract literal: the armed deadline is +60s, pinned independently of production constants. */
+const deadlineMs = armedAtMs + 60_000;
 
 const states: readonly McpOperationState[] = [
 	{ stateTag: 'ready', isTerminal: false },

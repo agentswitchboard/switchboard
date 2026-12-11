@@ -10,6 +10,7 @@ import {
 	createTemporaryVaultFile,
 	credentialMaterial,
 	syntheticKeyRing,
+	syntheticUuidV7,
 	type TemporaryVaultFile,
 } from '#tool-vault-core/vault-store-test-fixture';
 
@@ -21,21 +22,30 @@ const dispatchTarget: CredentialDispatchTarget = {
 	allowedHosts: ['api.linear.example'],
 	targetHost: 'api.linear.example',
 };
+const ceremonyConnect = syntheticUuidV7(0xce00);
+const ceremonyReconnect = syntheticUuidV7(0xce03);
+const leaseA = syntheticUuidV7(0x1ea0a);
+const leaseB = syntheticUuidV7(0x1ea0b);
+const leaseOldGeneration = syntheticUuidV7(0x1ea00);
+const leaseOne = syntheticUuidV7(0x1ea01);
 
 let vaultFile: TemporaryVaultFile;
 let store: VaultLifecycleStore;
 const nowMs = 2_000_000;
 
-/** Connects the account at generation 1 through the real ceremony path (Central acked). */
-async function connectAccount(target: VaultLifecycleStore): Promise<void> {
+/** Activates one ceremony through the real ceremony path (Central acked) with `accessToken`. */
+async function activateCeremony(
+	target: VaultLifecycleStore,
+	ceremony: { ceremonyId: string; prior: number; target: number; accessToken: string },
+): Promise<void> {
 	const created = await target.createOAuthCeremony({
-		ceremonyId: 'ceremony-connect',
+		ceremonyId: ceremony.ceremonyId,
 		personId: alice,
 		connectorId: connectorLinear,
 		accountId: accountLinear,
-		expectedPriorGeneration: 0,
-		targetGeneration: generation,
-		pkceVerifier: 'pkce-connect',
+		expectedPriorGeneration: ceremony.prior,
+		targetGeneration: ceremony.target,
+		pkceVerifier: `pkce-${ceremony.ceremonyId}`,
 		expiresAtMs: nowMs + 900_000,
 		nowMs,
 	});
@@ -46,10 +56,26 @@ async function connectAccount(target: VaultLifecycleStore): Promise<void> {
 		nowMs,
 	});
 	await target.stageOAuthCeremonyResult({
-		ceremonyId: 'ceremony-connect',
-		material: credentialMaterial('token-v1'),
+		ceremonyId: ceremony.ceremonyId,
+		material: credentialMaterial(ceremony.accessToken),
 	});
-	await target.promoteOAuthCeremonyResult({ ceremonyId: 'ceremony-connect', nowMs });
+	const promoted = await target.promoteOAuthCeremonyResult({
+		ceremonyId: ceremony.ceremonyId,
+		nowMs,
+	});
+	if (!promoted.ok || promoted.outcome !== 'promoted') {
+		throw new Error(`promotion failed: ${JSON.stringify(promoted)}`);
+	}
+}
+
+/** Connects the account at generation 1 with `token-v1`. */
+async function connectAccount(target: VaultLifecycleStore): Promise<void> {
+	await activateCeremony(target, {
+		ceremonyId: ceremonyConnect,
+		prior: 0,
+		target: generation,
+		accessToken: 'token-v1',
+	});
 }
 
 function executeRawSql(
@@ -99,7 +125,7 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 		// Arrange: five Vault instances, each with its own better-sqlite3 connection to one file.
 		const refreshers = Array.from({ length: 5 }, (_unused, index) => ({
 			store: vaultFile.open(syntheticKeyRing(1)).store,
-			leaseId: `lease-${index}`,
+			leaseId: syntheticUuidV7(0x1ea10 + index),
 		}));
 
 		// Act
@@ -145,7 +171,7 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 			store.acquireRefreshLease({
 				accountId: accountLinear,
 				accountGeneration: generation,
-				refreshLeaseId: 'lease-a',
+				refreshLeaseId: leaseA,
 				leaseDurationMs,
 				nowMs,
 			}),
@@ -154,7 +180,7 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 			store.acquireRefreshLease({
 				accountId: accountLinear,
 				accountGeneration: generation,
-				refreshLeaseId: 'lease-b',
+				refreshLeaseId: leaseB,
 				leaseDurationMs,
 				nowMs: nowMs + leaseDurationMs - 1,
 			}),
@@ -163,7 +189,7 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 			store.acquireRefreshLease({
 				accountId: accountLinear,
 				accountGeneration: generation,
-				refreshLeaseId: 'lease-b',
+				refreshLeaseId: leaseB,
 				leaseDurationMs,
 				nowMs: nowMs + leaseDurationMs,
 			}),
@@ -171,7 +197,7 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 		const fresh = await store.writeRefreshedCredential({
 			accountId: accountLinear,
 			accountGeneration: generation,
-			refreshLeaseId: 'lease-b',
+			refreshLeaseId: leaseB,
 			refreshed: { accessToken: 'token-b', refreshToken: 'refresh-b', accessExpiresAtMs: null },
 			nowMs: nowMs + leaseDurationMs + 1,
 		});
@@ -180,7 +206,7 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 		const stalled = await store.writeRefreshedCredential({
 			accountId: accountLinear,
 			accountGeneration: generation,
-			refreshLeaseId: 'lease-a',
+			refreshLeaseId: leaseA,
 			refreshed: {
 				accessToken: 'token-a-stale',
 				refreshToken: 'refresh-a',
@@ -191,7 +217,7 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 		const stalledFailure = store.recordRefreshFailure({
 			accountId: accountLinear,
 			accountGeneration: generation,
-			refreshLeaseId: 'lease-a',
+			refreshLeaseId: leaseA,
 			failure: 'invalid_grant',
 			nowMs: nowMs + leaseDurationMs + 3,
 		});
@@ -208,7 +234,7 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 		const staleGeneration = store.acquireRefreshLease({
 			accountId: accountLinear,
 			accountGeneration: generation - 1,
-			refreshLeaseId: 'lease-old-generation',
+			refreshLeaseId: leaseOldGeneration,
 			leaseDurationMs,
 			nowMs,
 		});
@@ -218,13 +244,158 @@ describe('(e) single-flight refresh fenced by account, generation and lease', ()
 	});
 });
 
+/**
+ * In-flight writebacks. A refresher's writeback reads the row (transaction 2), opens and seals
+ * envelopes asynchronously, then commits (transaction 3); transaction 1 is its lease acquire.
+ * The intercepting port runs another instance's write just before that commit.
+ */
+describe('(e) a superseded in-flight refresh never writes back', () => {
+	it('returns lease_lost to a gen-1 refresher after disconnect (gen 2) and reconnect (gen 3), leaving gen 3 untouched', async () => {
+		// Arrange
+		expect(
+			store.acquireRefreshLease({
+				accountId: accountLinear,
+				accountGeneration: generation,
+				refreshLeaseId: leaseA,
+				leaseDurationMs,
+				nowMs,
+			}),
+		).toBe('acquired');
+		expect(
+			store.purgeCredential({ accountId: accountLinear, disconnectGeneration: 2, nowMs }),
+		).toBe('purged');
+		await activateCeremony(store, {
+			ceremonyId: ceremonyReconnect,
+			prior: 2,
+			target: 3,
+			accessToken: 'token-reconnected',
+		});
+		const reconnectedRow = readCredentialColumns();
+
+		// Act
+		const lateWriteback = await store.writeRefreshedCredential({
+			accountId: accountLinear,
+			accountGeneration: generation,
+			refreshLeaseId: leaseA,
+			refreshed: { accessToken: 'token-a-stale', refreshToken: null, accessExpiresAtMs: null },
+			nowMs: nowMs + 1,
+		});
+
+		// Assert
+		expect(lateWriteback).toEqual({ ok: false, reason: 'lease_lost' });
+		expect(reconnectedRow).toMatchObject({
+			account_generation: 3,
+			credential_version: 1,
+			refresh_lease_id: null,
+			has_envelope: 1,
+		});
+		expect(readCredentialColumns()).toEqual(reconnectedRow);
+		expect(await releasedToken({ ...dispatchTarget, accountGeneration: 3 })).toBe(
+			'token-reconnected',
+		);
+	});
+
+	it('fences a refresher whose commit lands after a purge that ran while it was sealing', async () => {
+		// Arrange
+		let interleavedPurge = 'not_run';
+		const refresherA = vaultFile.openIntercepted(syntheticKeyRing(1), (transactionNumber) => {
+			if (transactionNumber === 3) {
+				interleavedPurge = store.purgeCredential({
+					accountId: accountLinear,
+					disconnectGeneration: 2,
+					nowMs,
+				});
+			}
+		});
+		expect(
+			refresherA.acquireRefreshLease({
+				accountId: accountLinear,
+				accountGeneration: generation,
+				refreshLeaseId: leaseA,
+				leaseDurationMs,
+				nowMs,
+			}),
+		).toBe('acquired');
+
+		// Act
+		const writeback = await refresherA.writeRefreshedCredential({
+			accountId: accountLinear,
+			accountGeneration: generation,
+			refreshLeaseId: leaseA,
+			refreshed: { accessToken: 'token-after-purge', refreshToken: null, accessExpiresAtMs: null },
+			nowMs: nowMs + 1,
+		});
+
+		// Assert
+		expect(interleavedPurge).toBe('purged');
+		expect(writeback).toEqual({ ok: false, reason: 'lease_lost' });
+		expect(readCredentialColumns()).toMatchObject({
+			account_generation: 2,
+			has_envelope: 0,
+			refresh_lease_id: null,
+		});
+		expect(await releasedToken({ ...dispatchTarget, accountGeneration: 2 })).toBe('refused:purged');
+	});
+
+	it('fences a refresher whose lease expired and was taken by B while it was sealing', async () => {
+		// Arrange
+		let interleavedAcquire = 'not_run';
+		const refresherA = vaultFile.openIntercepted(syntheticKeyRing(1), (transactionNumber) => {
+			if (transactionNumber === 3) {
+				interleavedAcquire = store.acquireRefreshLease({
+					accountId: accountLinear,
+					accountGeneration: generation,
+					refreshLeaseId: leaseB,
+					leaseDurationMs,
+					nowMs: nowMs + leaseDurationMs,
+				});
+			}
+		});
+		expect(
+			refresherA.acquireRefreshLease({
+				accountId: accountLinear,
+				accountGeneration: generation,
+				refreshLeaseId: leaseA,
+				leaseDurationMs,
+				nowMs,
+			}),
+		).toBe('acquired');
+
+		// Act
+		const writebackA = await refresherA.writeRefreshedCredential({
+			accountId: accountLinear,
+			accountGeneration: generation,
+			refreshLeaseId: leaseA,
+			refreshed: { accessToken: 'token-a-stale', refreshToken: null, accessExpiresAtMs: null },
+			nowMs: nowMs + leaseDurationMs + 1,
+		});
+		const writebackB = await store.writeRefreshedCredential({
+			accountId: accountLinear,
+			accountGeneration: generation,
+			refreshLeaseId: leaseB,
+			refreshed: { accessToken: 'token-b', refreshToken: null, accessExpiresAtMs: null },
+			nowMs: nowMs + leaseDurationMs + 2,
+		});
+
+		// Assert
+		expect(interleavedAcquire).toBe('acquired');
+		expect(writebackA).toEqual({ ok: false, reason: 'lease_lost' });
+		expect(writebackB).toEqual({ ok: true, credentialVersion: 2 });
+		expect(readCredentialColumns()).toMatchObject({
+			credential_version: 2,
+			refresh_lease_id: null,
+		});
+		expect(await releasedToken()).toBe('token-b');
+	});
+});
+
 describe('(f) refresh failures project health without losing or keeping the wrong tokens', () => {
 	it('keeps the tokens and projects degraded on a transient 503', async () => {
 		// Arrange
 		store.acquireRefreshLease({
 			accountId: accountLinear,
 			accountGeneration: generation,
-			refreshLeaseId: 'lease-1',
+			refreshLeaseId: leaseOne,
 			leaseDurationMs,
 			nowMs,
 		});
@@ -233,7 +404,7 @@ describe('(f) refresh failures project health without losing or keeping the wron
 		const recorded = store.recordRefreshFailure({
 			accountId: accountLinear,
 			accountGeneration: generation,
-			refreshLeaseId: 'lease-1',
+			refreshLeaseId: leaseOne,
 			failure: 'transient_upstream_error',
 			nowMs,
 		});
@@ -257,7 +428,7 @@ describe('(f) refresh failures project health without losing or keeping the wron
 		store.acquireRefreshLease({
 			accountId: accountLinear,
 			accountGeneration: generation,
-			refreshLeaseId: 'lease-1',
+			refreshLeaseId: leaseOne,
 			leaseDurationMs,
 			nowMs,
 		});
@@ -266,7 +437,7 @@ describe('(f) refresh failures project health without losing or keeping the wron
 		const recorded = store.recordRefreshFailure({
 			accountId: accountLinear,
 			accountGeneration: generation,
-			refreshLeaseId: 'lease-1',
+			refreshLeaseId: leaseOne,
 			failure: 'invalid_grant',
 			nowMs,
 		});
@@ -283,8 +454,8 @@ describe('(f) refresh failures project health without losing or keeping the wron
 
 		// Assert
 		expect(recorded).toBe('recorded');
-		expect(staleAck).toBe(false);
-		expect(ack).toBe(true);
+		expect(staleAck).toBe('not_pending');
+		expect(ack).toBe('acknowledged');
 		expect(readCredentialColumns()).toMatchObject({
 			has_envelope: 0,
 			pending_health_projection: 'reauth_required',

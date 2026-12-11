@@ -6,8 +6,18 @@ import type {
 	PollDecisionRequest,
 } from '#tool-host-core/mcp-portal-sse/approval-wait-contracts';
 import { createApprovalWaitSseStream } from '#tool-host-core/mcp-portal-sse/approval-wait-sse-stream';
+import { pollPendingOperation } from '#tool-host-core/mcp-portal-sse/poll-pending-operation';
 
-/** Virtual time: each sleep jumps the clock to its target, so a 6-minute wait runs instantly. */
+async function yieldToSettledWork(remainingTurns: number): Promise<void> {
+	if (remainingTurns === 0) return;
+	await Promise.resolve();
+	await yieldToSettledWork(remainingTurns - 1);
+}
+
+/**
+ * Virtual time: each sleep jumps the clock to its target, so a 6-minute wait runs instantly.
+ * Before jumping it lets already-answered work settle, as milliseconds would on a real clock.
+ */
 class VirtualApprovalWaitClock implements ApprovalWaitClock {
 	private currentMs = 0;
 
@@ -16,10 +26,94 @@ class VirtualApprovalWaitClock implements ApprovalWaitClock {
 	}
 
 	async sleepUntil(targetMs: number, signal: AbortSignal): Promise<'elapsed' | 'aborted'> {
+		await yieldToSettledWork(10);
 		if (signal.aborted) return 'aborted';
 		this.currentMs = Math.max(this.currentMs, targetMs);
 		return 'elapsed';
 	}
+}
+
+interface PendingSleep {
+	readonly targetMs: number;
+	readonly wake: (outcome: 'elapsed' | 'aborted') => void;
+}
+
+/**
+ * Hand-driven time: sleeps resolve only when the test advances past their target, and
+ * `nextSleep()` is a barrier that resolves when the wait starts its next sleep (with its target).
+ */
+class ManualApprovalWaitClock implements ApprovalWaitClock {
+	private currentMs = 0;
+	private pendingSleeps: PendingSleep[] = [];
+	private unclaimedSleepTargets: number[] = [];
+	private sleepClaimants: ((targetMs: number) => void)[] = [];
+
+	nowMs(): number {
+		return this.currentMs;
+	}
+
+	sleepUntil(targetMs: number, signal: AbortSignal): Promise<'elapsed' | 'aborted'> {
+		if (signal.aborted) return Promise.resolve('aborted');
+		return new Promise((resolve) => {
+			this.pendingSleeps.push({ targetMs, wake: resolve });
+			signal.addEventListener('abort', () => resolve('aborted'), { once: true });
+			const claimant = this.sleepClaimants.shift();
+			if (claimant === undefined) this.unclaimedSleepTargets.push(targetMs);
+			else claimant(targetMs);
+		});
+	}
+
+	nextSleep(): Promise<number> {
+		const registered = this.unclaimedSleepTargets.shift();
+		if (registered !== undefined) return Promise.resolve(registered);
+		return new Promise((resolve) => {
+			this.sleepClaimants.push(resolve);
+		});
+	}
+
+	/** Moves time forward and wakes every sleep due by then. */
+	advanceTo(targetMs: number): void {
+		this.currentMs = targetMs;
+		const due = this.pendingSleeps.filter((sleep) => sleep.targetMs <= targetMs);
+		this.pendingSleeps = this.pendingSleeps.filter((sleep) => sleep.targetMs > targetMs);
+		for (const sleep of due) sleep.wake('elapsed');
+	}
+
+	/** Moves time forward without waking anyone, as when a slow reply arrives late. */
+	moveWithoutWaking(targetMs: number): void {
+		this.currentMs = targetMs;
+	}
+}
+
+/** A decision port whose answers are held until the test releases them. */
+function heldDecisions(clock: ApprovalWaitClock): {
+	startedAtMs: number[];
+	release: (decision: ApprovalPollDecision) => void;
+	pollDecision: (request: PollDecisionRequest) => Promise<ApprovalPollDecision>;
+} {
+	const startedAtMs: number[] = [];
+	const answers: ((decision: ApprovalPollDecision) => void)[] = [];
+	return {
+		startedAtMs,
+		release: (decision) => {
+			answers.shift()?.(decision);
+		},
+		pollDecision: async () =>
+			await new Promise<ApprovalPollDecision>((resolve) => {
+				startedAtMs.push(clock.nowMs());
+				answers.push(resolve);
+			}),
+	};
+}
+
+function decodeSseChunk(
+	chunk: { readonly done: true } | { readonly done: false; readonly value: Uint8Array },
+): unknown {
+	if (chunk.done) return 'stream-closed';
+	const frame = new TextDecoder().decode(chunk.value);
+	const data = frame.split('\n').find((line) => line.startsWith('data: '));
+	const message: unknown = JSON.parse(data?.slice('data: '.length) ?? 'null');
+	return message;
 }
 
 interface RecordedPoll {
@@ -262,5 +356,166 @@ describe('createApprovalWaitSseStream', () => {
 		// Assert
 		expect(decisions.polls).toHaveLength(pollsBeforeCancel);
 		expect(clock.nowMs()).toBe(15_000);
+	});
+});
+
+describe('approval wait while a decision poll is held', () => {
+	const completed: ApprovalPollDecision = { decision: 'completed', result: { content: [] } };
+
+	it('keeps the 15s heartbeat on schedule during a 17s poll and then delivers the released result', async () => {
+		// Arrange
+		const clock = new ManualApprovalWaitClock();
+		const held = heldDecisions(clock);
+		const reader = createApprovalWaitSseStream({
+			...baseProps,
+			clock,
+			pollDecision: held.pollDecision,
+		}).getReader();
+		const firstRead = reader.read();
+		expect(await clock.nextSleep()).toBe(3_000);
+		clock.advanceTo(3_000);
+		expect(await clock.nextSleep()).toBe(15_000);
+
+		// Act: the poll started at 3s is still outstanding when the 15s heartbeat falls due.
+		clock.advanceTo(15_000);
+		const heartbeatWhileHeld = decodeSseChunk(await firstRead);
+		const secondRead = reader.read();
+		expect(await clock.nextSleep()).toBe(30_000);
+		clock.advanceTo(20_000);
+		held.release(completed);
+		const released = decodeSseChunk(await secondRead);
+		const afterResult = decodeSseChunk(await reader.read());
+
+		// Assert
+		expect(heartbeatWhileHeld).toEqual(progressFrame(1, 15));
+		expect(released).toEqual({ jsonrpc: '2.0', id: 'call-7', result: { content: [] } });
+		expect(afterResult).toBe('stream-closed');
+		expect(held.startedAtMs).toEqual([3_000]);
+	});
+
+	it('expires at the deadline while a poll is held and ignores the late terminal reply', async () => {
+		// Arrange
+		const clock = new ManualApprovalWaitClock();
+		const held = heldDecisions(clock);
+		const reader = createApprovalWaitSseStream({
+			...baseProps,
+			waitDeadlineMs: 31_000,
+			clock,
+			pollDecision: held.pollDecision,
+		}).getReader();
+
+		// Act
+		const firstRead = reader.read();
+		expect(await clock.nextSleep()).toBe(3_000);
+		clock.advanceTo(3_000);
+		expect(await clock.nextSleep()).toBe(15_000);
+		clock.advanceTo(15_000);
+		const firstHeartbeat = decodeSseChunk(await firstRead);
+		const secondRead = reader.read();
+		expect(await clock.nextSleep()).toBe(30_000);
+		clock.advanceTo(30_000);
+		const secondHeartbeat = decodeSseChunk(await secondRead);
+		const thirdRead = reader.read();
+		expect(await clock.nextSleep()).toBe(31_000);
+		clock.advanceTo(31_000);
+		const atDeadline = decodeSseChunk(await thirdRead);
+		held.release(completed);
+		const afterLateReply = decodeSseChunk(await reader.read());
+
+		// Assert
+		expect([firstHeartbeat, secondHeartbeat]).toEqual([progressFrame(1, 15), progressFrame(2, 30)]);
+		expect(atDeadline).toEqual({
+			jsonrpc: '2.0',
+			id: 'call-7',
+			error: {
+				code: -32013,
+				message: 'Approval wait expired',
+				data: { operationId: 'operation-1' },
+			},
+		});
+		expect(afterLateReply).toBe('stream-closed');
+		expect(held.startedAtMs).toEqual([3_000]);
+	});
+
+	it('reports wait_expired, not the decision, when the held reply itself lands after the deadline', async () => {
+		// Arrange
+		const clock = new ManualApprovalWaitClock();
+		const held = heldDecisions(clock);
+		const events = pollPendingOperation({
+			operationId: 'operation-1',
+			pollCapability: 'pcv1.2.sealed-capability',
+			pollDecision: held.pollDecision,
+			clock,
+			signal: new AbortController().signal,
+			waitDeadlineMs: 31_000,
+		});
+		const nextEvent = events.next();
+		expect(await clock.nextSleep()).toBe(3_000);
+		clock.advanceTo(3_000);
+		expect(await clock.nextSleep()).toBe(15_000);
+
+		// Act: the reply arrives at 40s without any scheduled wake having fired.
+		clock.moveWithoutWaking(40_000);
+		held.release(completed);
+		const event = await nextEvent;
+		const afterwards = await events.next();
+
+		// Assert
+		expect(event).toEqual({ done: false, value: { kind: 'wait_expired', elapsedMs: 40_000 } });
+		expect(afterwards).toEqual({ done: true, value: undefined });
+	});
+
+	it('ends immediately with no late result when the client disconnects during a held poll', async () => {
+		// Arrange
+		const clock = new ManualApprovalWaitClock();
+		const held = heldDecisions(clock);
+		const clientRequest = new AbortController();
+		const reader = createApprovalWaitSseStream({
+			...baseProps,
+			clock,
+			pollDecision: held.pollDecision,
+			clientSignal: clientRequest.signal,
+		}).getReader();
+		const pendingRead = reader.read();
+		expect(await clock.nextSleep()).toBe(3_000);
+		clock.advanceTo(3_000);
+		expect(await clock.nextSleep()).toBe(15_000);
+
+		// Act
+		clientRequest.abort();
+		const afterDisconnect = decodeSseChunk(await pendingRead);
+		held.release(completed);
+		const afterLateReply = decodeSseChunk(await reader.read());
+
+		// Assert
+		expect(afterDisconnect).toBe('stream-closed');
+		expect(afterLateReply).toBe('stream-closed');
+		expect(held.startedAtMs).toEqual([3_000]);
+		expect(clock.nowMs()).toBe(3_000);
+	});
+
+	it('ends without writing to the stream when the consumer cancels during a held poll', async () => {
+		// Arrange
+		const clock = new ManualApprovalWaitClock();
+		const held = heldDecisions(clock);
+		const reader = createApprovalWaitSseStream({
+			...baseProps,
+			clock,
+			pollDecision: held.pollDecision,
+		}).getReader();
+		const pendingRead = reader.read();
+		expect(await clock.nextSleep()).toBe(3_000);
+		clock.advanceTo(3_000);
+		expect(await clock.nextSleep()).toBe(15_000);
+
+		// Act
+		await reader.cancel();
+		const cancelledRead = decodeSseChunk(await pendingRead);
+		held.release(completed);
+		clock.advanceTo(15_000);
+
+		// Assert
+		expect(cancelledRead).toBe('stream-closed');
+		expect(held.startedAtMs).toEqual([3_000]);
 	});
 });

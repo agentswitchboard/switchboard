@@ -10,10 +10,16 @@ import {
 import { decodeUtf8 } from '#tool-vault-core/vault-byte-encoding';
 import {
 	createVaultOutboundGuard,
-	vaultOutboundDefaultTimeoutMs,
-	vaultOutboundMaxResponseBytes,
+	type GuardedMcpDispatch,
 	type OutboundFetch,
+	type ResolveHostAddresses,
+	type VaultOutboundGuardOptions,
 } from '#tool-vault-core/vault-outbound-guard';
+import { syntheticUuidV7 } from '#tool-vault-core/vault-store-test-fixture';
+
+/** Contract literals (spec E9 / program design §5), pinned independently of production constants. */
+const contractTimeoutMs = 45_000;
+const contractMaxResponseBytes = 262_144;
 
 interface RecordedRequest {
 	readonly path: string;
@@ -22,8 +28,9 @@ interface RecordedRequest {
 	readonly body: string;
 }
 
-const pinnedOrigin = 'https://upstream.example.test';
-const pinnedHost = 'upstream.example.test';
+const pinnedOrigin = 'https://mcp.linear.app';
+const pinnedHost = 'mcp.linear.app';
+const publicAddress = '93.184.216.34';
 let server: Server;
 let localOrigin: string;
 const recorded: RecordedRequest[] = [];
@@ -59,12 +66,12 @@ function handleUpstream(request: IncomingMessage, response: ServerResponse, body
 			return;
 		case '/oversized':
 			response.writeHead(200, { 'content-type': 'application/json' });
-			response.write(Buffer.alloc(vaultOutboundMaxResponseBytes, 0x61));
+			response.write(Buffer.alloc(contractMaxResponseBytes, 0x61));
 			response.end(Buffer.from('b'));
 			return;
 		case '/exact-limit':
 			response.writeHead(200, { 'content-type': 'application/json' });
-			response.end(Buffer.alloc(vaultOutboundMaxResponseBytes, 0x61));
+			response.end(Buffer.alloc(contractMaxResponseBytes, 0x61));
 			return;
 		case '/hang':
 			heldResponses.push(response);
@@ -78,21 +85,49 @@ function handleUpstream(request: IncomingMessage, response: ServerResponse, body
 	}
 }
 
-/** Real fetch to the loopback listener, standing in for DNS resolution of the pinned host. */
-const loopbackFetch: OutboundFetch = async (url, init) =>
-	await fetch(url.replace(pinnedOrigin, localOrigin), {
-		method: init.method,
-		headers: { ...init.headers },
-		body: init.body,
-		redirect: init.redirect,
-		signal: init.signal,
+interface CountingFetch {
+	readonly fetch: OutboundFetch;
+	readonly resolvedAddressesSeen: (readonly string[])[];
+}
+
+/** Real fetch to the loopback listener; records how often Vault let a request out. */
+function countingLoopbackFetch(): CountingFetch {
+	const resolvedAddressesSeen: (readonly string[])[] = [];
+	return {
+		resolvedAddressesSeen,
+		fetch: async (url, init) => {
+			resolvedAddressesSeen.push(init.resolvedAddresses);
+			return await fetch(url.replace(pinnedOrigin, localOrigin), {
+				method: init.method,
+				headers: { ...init.headers },
+				body: init.body,
+				redirect: init.redirect,
+				signal: init.signal,
+			});
+		},
+	};
+}
+
+const resolvesTo =
+	(addresses: readonly string[]): ResolveHostAddresses =>
+	async () =>
+		await Promise.resolve(addresses);
+
+function guardWith(
+	overrides: Partial<VaultOutboundGuardOptions> = {},
+): ReturnType<typeof createVaultOutboundGuard> {
+	return createVaultOutboundGuard({
+		fetch: countingLoopbackFetch().fetch,
+		resolveHostAddresses: resolvesTo([publicAddress]),
+		...overrides,
 	});
+}
 
 function intentFor(connectorUrl: string, title = 'Bug'): CanonicalIntent {
 	return {
-		workspaceId: 'ws-1',
-		attachmentId: 'att-1',
-		accountId: 'acc-1',
+		workspaceId: syntheticUuidV7(0x5a),
+		attachmentId: syntheticUuidV7(0xa7),
+		accountId: syntheticUuidV7(0xacc),
 		accountGeneration: 2,
 		connectorUrl,
 		toolName: 'create_issue',
@@ -104,7 +139,7 @@ function intentFor(connectorUrl: string, title = 'Bug'): CanonicalIntent {
 async function armedDispatch(
 	connectorUrl: string,
 	allowedHosts: readonly string[] = [pinnedHost],
-): Promise<Parameters<ReturnType<typeof createVaultOutboundGuard>['dispatchMcpToolCall']>[0]> {
+): Promise<GuardedMcpDispatch> {
 	const intent = intentFor(connectorUrl);
 	return {
 		intent,
@@ -150,7 +185,15 @@ beforeEach(() => {
 describe('vault outbound guard over real HTTP', () => {
 	it('dispatches the exact canonical tools/call with the credential to a pinned HTTPS host', async () => {
 		// Arrange
-		const guard = createVaultOutboundGuard({ fetch: loopbackFetch });
+		const outbound = countingLoopbackFetch();
+		const resolvedHostnames: string[] = [];
+		const guard = guardWith({
+			fetch: outbound.fetch,
+			resolveHostAddresses: async (hostname) => {
+				resolvedHostnames.push(hostname);
+				return await Promise.resolve([publicAddress]);
+			},
+		});
 
 		// Act
 		const result = await guard.dispatchMcpToolCall(await armedDispatch(`${pinnedOrigin}/mcp`));
@@ -158,6 +201,8 @@ describe('vault outbound guard over real HTTP', () => {
 		// Assert
 		expect(result.outcome).toBe('dispatched');
 		expect(result.outcome === 'dispatched' && decodeUtf8(result.body)).toContain('"created"');
+		expect(resolvedHostnames).toEqual([pinnedHost]);
+		expect(outbound.resolvedAddressesSeen).toEqual([[publicAddress]]);
 		expect(recorded).toEqual([
 			{
 				path: '/mcp',
@@ -170,7 +215,7 @@ describe('vault outbound guard over real HTTP', () => {
 
 	it('refuses a 302 without following it, so the credential reaches only the pinned path once', async () => {
 		// Arrange
-		const guard = createVaultOutboundGuard({ fetch: loopbackFetch });
+		const guard = guardWith();
 
 		// Act
 		const result = await guard.dispatchMcpToolCall(await armedDispatch(`${pinnedOrigin}/redirect`));
@@ -182,7 +227,8 @@ describe('vault outbound guard over real HTTP', () => {
 
 	it('refuses an armed payload whose canonical intent differs by one byte, before any request', async () => {
 		// Arrange
-		const guard = createVaultOutboundGuard({ fetch: loopbackFetch });
+		const outbound = countingLoopbackFetch();
+		const guard = guardWith({ fetch: outbound.fetch });
 		const dispatch = await armedDispatch(`${pinnedOrigin}/mcp`);
 
 		// Act
@@ -193,11 +239,35 @@ describe('vault outbound guard over real HTTP', () => {
 
 		// Assert
 		expect(result).toEqual({ outcome: 'refused', reason: 'intent_digest_mismatch' });
+		expect(outbound.resolvedAddressesSeen).toHaveLength(0);
 		expect(recorded).toEqual([]);
 	});
 
+	it('refuses an intent whose workspace id is not a canonical lowercase UUIDv7, before any request', async () => {
+		// Arrange
+		const outbound = countingLoopbackFetch();
+		const guard = guardWith({ fetch: outbound.fetch });
+		const intent = {
+			...intentFor(`${pinnedOrigin}/mcp`),
+			workspaceId: syntheticUuidV7(0x5a).toUpperCase(),
+		};
+
+		// Act
+		const result = await guard.dispatchMcpToolCall({
+			intent,
+			expectedIntentDigest: await computeCanonicalIntentDigest(intent),
+			allowedHosts: [pinnedHost],
+			authorization: 'Bearer linear-secret-token',
+			requestId: 'dispatch-1',
+		});
+
+		// Assert
+		expect(result).toEqual({ outcome: 'refused', reason: 'invalid_identifier' });
+		expect(outbound.resolvedAddressesSeen).toHaveLength(0);
+	});
+
 	it.each([
-		['plain HTTP', 'http://upstream.example.test/mcp', [pinnedHost], 'blocked_scheme'],
+		['plain HTTP', 'http://mcp.linear.app/mcp', [pinnedHost], 'blocked_scheme'],
 		['an unpinned host', 'https://other.example.test/mcp', [pinnedHost], 'blocked_host'],
 		['private IPv4', 'https://10.0.0.7/mcp', ['10.0.0.7'], 'blocked_private_address'],
 		['IPv4 loopback', 'https://127.0.0.1/mcp', ['127.0.0.1'], 'blocked_private_address'],
@@ -212,20 +282,22 @@ describe('vault outbound guard over real HTTP', () => {
 		'refuses %s before any request leaves Vault',
 		async (_label, url, allowedHosts, reason) => {
 			// Arrange
-			const guard = createVaultOutboundGuard({ fetch: loopbackFetch });
+			const outbound = countingLoopbackFetch();
+			const guard = guardWith({ fetch: outbound.fetch });
 
 			// Act
 			const result = await guard.dispatchMcpToolCall(await armedDispatch(url, allowedHosts));
 
 			// Assert
 			expect(result).toEqual({ outcome: 'refused', reason });
+			expect(outbound.resolvedAddressesSeen).toHaveLength(0);
 			expect(recorded).toEqual([]);
 		},
 	);
 
-	it('rejects a response body one byte over 256 KB and accepts one at exactly 256 KB', async () => {
+	it('rejects a response body of 262,145 bytes and accepts one of exactly 262,144 bytes', async () => {
 		// Arrange
-		const guard = createVaultOutboundGuard({ fetch: loopbackFetch });
+		const guard = guardWith();
 
 		// Act
 		const oversized = await guard.dispatchMcpToolCall(
@@ -241,20 +313,17 @@ describe('vault outbound guard over real HTTP', () => {
 			targetHost: pinnedHost,
 			status: 200,
 		});
-		expect(exact.outcome === 'dispatched' && exact.body.byteLength).toBe(
-			vaultOutboundMaxResponseBytes,
-		);
+		expect(exact.outcome === 'dispatched' && exact.body.byteLength).toBe(262_144);
 	});
 
-	it('aborts a hung upstream at its deadline (45s by default) and reports timeout', async () => {
+	it('aborts a hung upstream at its 45,000 ms default deadline and reports timeout', async () => {
 		// Arrange
 		const deadline = new AbortController();
 		const requestedTimeouts: number[] = [];
 		const heldRequestArrived = new Promise<void>((resolve) => {
 			announceHeldRequest = resolve;
 		});
-		const guard = createVaultOutboundGuard({
-			fetch: loopbackFetch,
+		const guard = guardWith({
 			createDeadlineSignal: (timeoutMs) => {
 				requestedTimeouts.push(timeoutMs);
 				return deadline.signal;
@@ -268,8 +337,100 @@ describe('vault outbound guard over real HTTP', () => {
 		const result = await pending;
 
 		// Assert
-		expect(requestedTimeouts).toEqual([vaultOutboundDefaultTimeoutMs]);
-		expect(vaultOutboundDefaultTimeoutMs).toBeLessThan(60_000);
+		expect(requestedTimeouts).toEqual([contractTimeoutMs]);
 		expect(result).toEqual({ outcome: 'timeout', targetHost: pinnedHost });
 	});
+});
+
+describe('vault outbound guard resolved-address check for a pinned hostname', () => {
+	it.each([
+		['loopback IPv4', ['127.0.0.1'], 'private_resolved_address'],
+		['RFC 1918 IPv4', ['10.0.0.5'], 'private_resolved_address'],
+		['cloud metadata link-local', ['169.254.169.254'], 'private_resolved_address'],
+		['IPv6 loopback', ['::1'], 'private_resolved_address'],
+		['IPv4-mapped private IPv6', ['::ffff:10.0.0.1'], 'private_resolved_address'],
+		['one private among public', [publicAddress, '10.0.0.5'], 'private_resolved_address'],
+		['a malformed address', ['not-an-address'], 'private_resolved_address'],
+		['no addresses', [], 'dns_resolution_failed'],
+	] as const)(
+		'refuses %s with zero fetch calls and no credential sent',
+		async (_label, addresses, reason) => {
+			// Arrange
+			const outbound = countingLoopbackFetch();
+			const guard = guardWith({
+				fetch: outbound.fetch,
+				resolveHostAddresses: resolvesTo(addresses),
+			});
+
+			// Act
+			const result = await guard.dispatchMcpToolCall(await armedDispatch(`${pinnedOrigin}/mcp`));
+
+			// Assert
+			expect(result).toEqual({ outcome: 'refused', reason });
+			expect(outbound.resolvedAddressesSeen).toHaveLength(0);
+			expect(recorded).toEqual([]);
+		},
+	);
+
+	it('refuses fail-closed when resolution throws', async () => {
+		// Arrange
+		const outbound = countingLoopbackFetch();
+		const guard = guardWith({
+			fetch: outbound.fetch,
+			resolveHostAddresses: async () => await Promise.reject(new Error('SERVFAIL')),
+		});
+
+		// Act
+		const result = await guard.dispatchMcpToolCall(await armedDispatch(`${pinnedOrigin}/mcp`));
+
+		// Assert
+		expect(result).toEqual({ outcome: 'refused', reason: 'dns_resolution_failed' });
+		expect(outbound.resolvedAddressesSeen).toHaveLength(0);
+	});
+
+	it('reports timeout when the deadline aborts a hung resolution', async () => {
+		// Arrange
+		const outbound = countingLoopbackFetch();
+		const deadline = new AbortController();
+		const guard = guardWith({
+			fetch: outbound.fetch,
+			createDeadlineSignal: () => deadline.signal,
+			resolveHostAddresses: async (_hostname, signal) =>
+				await new Promise<readonly string[]>((_resolve, reject) => {
+					signal.addEventListener('abort', () => {
+						reject(new Error('resolution aborted'));
+					});
+					deadline.abort();
+				}),
+		});
+
+		// Act
+		const result = await guard.dispatchMcpToolCall(await armedDispatch(`${pinnedOrigin}/mcp`));
+
+		// Assert
+		expect(result).toEqual({ outcome: 'timeout', targetHost: pinnedHost });
+		expect(outbound.resolvedAddressesSeen).toHaveLength(0);
+	});
+
+	it.each([['93.184.216.34'], ['1.1.1.1']])(
+		'dispatches when the pinned host resolves only to public %s',
+		async (address) => {
+			// Arrange
+			const outbound = countingLoopbackFetch();
+			const guard = guardWith({
+				fetch: outbound.fetch,
+				resolveHostAddresses: resolvesTo([address]),
+			});
+
+			// Act
+			const result = await guard.dispatchMcpToolCall(await armedDispatch(`${pinnedOrigin}/mcp`));
+
+			// Assert
+			expect(result.outcome).toBe('dispatched');
+			expect(outbound.resolvedAddressesSeen).toEqual([[address]]);
+			expect(recorded.map((request) => request.authorization)).toEqual([
+				'Bearer linear-secret-token',
+			]);
+		},
+	);
 });

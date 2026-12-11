@@ -12,6 +12,10 @@ import {
 	createVaultLifecycleStore,
 	type VaultLifecycleStore,
 } from '#tool-vault-core/vault-lifecycle-store';
+import type {
+	VaultSqliteDatabase,
+	VaultSqliteTransactionPort,
+} from '#tool-vault-core/vault-store-port';
 
 /** A deterministic synthetic KEK; `seed` varies the key bytes independently of the generation. */
 export function syntheticKek(kekGen: number, seed: number = kekGen): VaultKek {
@@ -30,6 +34,11 @@ export function syntheticKeyRing(
 		writeKey: syntheticKek(writeKekGen),
 		readKeys: readKekGens.map((kekGen) => syntheticKek(kekGen)),
 	};
+}
+
+/** A distinct canonical lowercase UUIDv7 per `sequence`, for ceremony, lease and dispatch ids. */
+export function syntheticUuidV7(sequence: number): string {
+	return `01900000-0000-7000-8000-${sequence.toString(16).padStart(12, '0')}`;
 }
 
 export const orgA = '01900000-0000-7000-8000-0000000000a0';
@@ -54,6 +63,24 @@ export function credentialMaterial(
 	};
 }
 
+/**
+ * Runs `beforeTransaction(n)` just before the n-th (1-based) transaction on `inner` begins, so a
+ * test can interleave another instance's write between an operation's read and its commit.
+ */
+export function interceptTransactions(
+	inner: VaultSqliteTransactionPort,
+	beforeTransaction: (transactionNumber: number) => void,
+): VaultSqliteTransactionPort {
+	let transactionNumber = 0;
+	return {
+		runInTransaction<Result>(work: (database: VaultSqliteDatabase) => Result): Result {
+			transactionNumber += 1;
+			beforeTransaction(transactionNumber);
+			return inner.runInTransaction(work);
+		},
+	};
+}
+
 /** One file-backed Vault database under a test-owned temporary directory. */
 export interface TemporaryVaultFile {
 	readonly filePath: string;
@@ -61,6 +88,11 @@ export interface TemporaryVaultFile {
 		keyRing: VaultKekRing,
 		orgId?: string,
 	): { store: VaultLifecycleStore; database: NodeVaultSqliteDatabase };
+	/** Opens a connection whose transactions each run `beforeTransaction` first. */
+	openIntercepted(
+		keyRing: VaultKekRing,
+		beforeTransaction: (transactionNumber: number) => void,
+	): VaultLifecycleStore;
 	dispose(): void;
 }
 
@@ -77,6 +109,15 @@ export function createTemporaryVaultFile(): TemporaryVaultFile {
 				store: createVaultLifecycleStore({ orgId, keyRing, transactions: database.transactions }),
 				database,
 			};
+		},
+		openIntercepted(keyRing, beforeTransaction) {
+			const database = openNodeVaultSqliteDatabase({ filePath });
+			opened.push(database);
+			return createVaultLifecycleStore({
+				orgId: orgA,
+				keyRing,
+				transactions: interceptTransactions(database.transactions, beforeTransaction),
+			});
 		},
 		dispose() {
 			for (const database of opened) {

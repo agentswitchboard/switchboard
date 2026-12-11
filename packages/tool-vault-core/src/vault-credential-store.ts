@@ -6,6 +6,11 @@ import {
 	encodeVaultCredentialPayload,
 	type VaultCredentialPayload,
 } from '#tool-vault-core/vault-credential-payload';
+import {
+	areCanonicalUuidV7s,
+	invalidEntityIdentifier,
+	type InvalidEntityIdentifier,
+} from '#tool-vault-core/vault-entity-identifiers';
 import { openVaultEnvelopeV1, sealVaultEnvelopeV1 } from '#tool-vault-core/vault-envelope-crypto';
 import {
 	vaultCredentials,
@@ -37,7 +42,7 @@ import {
  * - `releaseCredentialForDispatch` decrypts and checks the authenticated payload copy against
  *   the SQL hints and the caller's dispatch target before any token leaves the store.
  */
-export type PurgeCredentialResult = 'purged' | 'superseded_no_op';
+export type PurgeCredentialResult = 'purged' | 'superseded_no_op' | 'invalid_identifier';
 
 export function purgeCredential(
 	context: VaultStoreContext,
@@ -47,6 +52,9 @@ export function purgeCredential(
 		readonly nowMs: number;
 	},
 ): PurgeCredentialResult {
+	if (!areCanonicalUuidV7s([context.orgId, props.accountId])) {
+		return 'invalid_identifier';
+	}
 	const nowText = vaultTimestamp(props.nowMs);
 	const affected = context.transactions.runInTransaction((database) =>
 		database
@@ -86,7 +94,7 @@ export function purgeCredential(
 	return affected.length === 1 ? 'purged' : 'superseded_no_op';
 }
 
-export type AcquireRefreshLeaseResult = 'acquired' | 'busy' | 'unavailable';
+export type AcquireRefreshLeaseResult = 'acquired' | 'busy' | 'unavailable' | 'invalid_identifier';
 
 export interface AcquireRefreshLeaseProps {
 	readonly accountId: string;
@@ -101,6 +109,9 @@ export function acquireRefreshLease(
 	context: VaultStoreContext,
 	props: AcquireRefreshLeaseProps,
 ): AcquireRefreshLeaseResult {
+	if (!areCanonicalUuidV7s([context.orgId, props.accountId, props.refreshLeaseId])) {
+		return 'invalid_identifier';
+	}
 	return context.transactions.runInTransaction((database): AcquireRefreshLeaseResult => {
 		const acquired = database
 			.update(vaultCredentials)
@@ -147,6 +158,7 @@ export interface RefreshedTokens {
 
 export type WriteRefreshedCredentialResult =
 	| { readonly ok: true; readonly credentialVersion: number }
+	| InvalidEntityIdentifier
 	| {
 			readonly ok: false;
 			readonly reason: VaultWriterRefusal | 'lease_lost' | 'credential_unreadable';
@@ -165,6 +177,9 @@ export async function writeRefreshedCredential(
 	context: VaultStoreContext,
 	props: WriteRefreshedCredentialProps,
 ): Promise<WriteRefreshedCredentialResult> {
+	if (!areCanonicalUuidV7s([context.orgId, props.accountId, props.refreshLeaseId])) {
+		return invalidEntityIdentifier;
+	}
 	const row = context.transactions.runInTransaction((database) =>
 		database
 			.select()
@@ -257,7 +272,10 @@ export function recordRefreshFailure(
 		readonly failure: RefreshFailureKind;
 		readonly nowMs: number;
 	},
-): 'recorded' | 'lease_lost' {
+): 'recorded' | 'lease_lost' | 'invalid_identifier' {
+	if (!areCanonicalUuidV7s([context.orgId, props.accountId, props.refreshLeaseId])) {
+		return 'invalid_identifier';
+	}
 	const projection: VaultCredentialHealthProjection =
 		props.failure === 'invalid_grant' ? 'reauth_required' : 'degraded';
 	const purgeTokens =
@@ -311,11 +329,19 @@ export function listPendingHealthProjections(
 	);
 }
 
+export type AcknowledgeHealthProjectionResult =
+	| 'acknowledged'
+	| 'not_pending'
+	| 'invalid_identifier';
+
 /** Central stored this projection; acknowledges it only if it is still the pending one. */
 export function acknowledgeHealthProjection(
 	context: VaultStoreContext,
 	props: PendingHealthProjection,
-): boolean {
+): AcknowledgeHealthProjectionResult {
+	if (!areCanonicalUuidV7s([context.orgId, props.accountId])) {
+		return 'invalid_identifier';
+	}
 	const acknowledged = context.transactions.runInTransaction((database) =>
 		database
 			.update(vaultCredentials)
@@ -331,7 +357,7 @@ export function acknowledgeHealthProjection(
 			.returning({ accountId: vaultCredentials.accountId })
 			.all(),
 	);
-	return acknowledged.length === 1;
+	return acknowledged.length === 1 ? 'acknowledged' : 'not_pending';
 }
 
 /** The dispatch target Central armed: the account, its generation and its pinned hosts. */
@@ -349,6 +375,7 @@ export type ReleasedCredential = Pick<VaultCredentialPayload, 'tokenType' | 'acc
 
 export type ReleaseCredentialResult =
 	| { readonly ok: true; readonly credential: ReleasedCredential }
+	| InvalidEntityIdentifier
 	| {
 			readonly ok: false;
 			readonly reason: 'not_found' | 'generation_mismatch' | 'purged' | 'credential_unreadable';
@@ -394,6 +421,9 @@ export async function releaseCredentialForDispatch(
 	context: VaultStoreContext,
 	target: CredentialDispatchTarget,
 ): Promise<ReleaseCredentialResult> {
+	if (!areCanonicalUuidV7s([context.orgId, target.accountId])) {
+		return invalidEntityIdentifier;
+	}
 	const row = context.transactions.runInTransaction((database) =>
 		database
 			.select()
@@ -463,11 +493,24 @@ export interface OutboundAuditRecord {
 	readonly recordedAtMs: number;
 }
 
+export type RecordOutboundAuditResult = 'recorded' | 'already_recorded' | 'invalid_identifier';
+
 /** Appends one bounded operational HTTP log row; a repeated operation keeps its first row. */
 export function recordOutboundAudit(
 	context: VaultStoreContext,
 	record: OutboundAuditRecord,
-): boolean {
+): RecordOutboundAuditResult {
+	if (
+		!areCanonicalUuidV7s([
+			context.orgId,
+			record.dispatchId,
+			record.operationId,
+			record.accountId,
+			record.workspaceId,
+		])
+	) {
+		return 'invalid_identifier';
+	}
 	const inserted = context.transactions.runInTransaction((database) =>
 		database
 			.insert(vaultOutboundAudit)
@@ -485,5 +528,5 @@ export function recordOutboundAudit(
 			.returning({ dispatchId: vaultOutboundAudit.dispatchId })
 			.all(),
 	);
-	return inserted.length === 1;
+	return inserted.length === 1 ? 'recorded' : 'already_recorded';
 }

@@ -11,6 +11,7 @@ import {
 	verifyKekVerifierV1,
 	type VaultEnvelopeBinding,
 } from '#tool-vault-core/vault-envelope-crypto';
+import { deriveOrganizationWrappingKey } from '#tool-vault-core/vault-kek-ring';
 import {
 	accountLinear,
 	orgA,
@@ -154,6 +155,32 @@ describe('packed v1 envelope', () => {
 		expect(first?.dataIv).not.toEqual(second?.dataIv);
 		expect(first?.wrapIv).not.toEqual(second?.wrapIv);
 		expect(first?.ciphertext).not.toEqual(second?.ciphertext);
+	});
+
+	it('wraps a different raw 32-byte DEK for every seal of the same plaintext', async () => {
+		// Arrange: unwrap each DEK directly with the org wrap key and the contract's wrap AAD.
+		const wrappingKey = await deriveOrganizationWrappingKey(syntheticKek(1), orgA);
+		const wrapAdditionalData = encodeUtf8(`dek/v1|${orgA}|${accountLinear}|kek-1|1`);
+		const unwrapDek = async (envelopeBytes: Uint8Array): Promise<Uint8Array> => {
+			const unpacked = unpackVaultEnvelopeV1(envelopeBytes);
+			if (unpacked === null) throw new Error('fixture envelope did not unpack');
+			return new Uint8Array(
+				await crypto.subtle.decrypt(
+					{ name: 'AES-GCM', iv: unpacked.wrapIv, additionalData: wrapAdditionalData },
+					wrappingKey,
+					unpacked.wrappedDek,
+				),
+			);
+		};
+
+		// Act
+		const firstDek = await unwrapDek(await sealedForOrgA());
+		const secondDek = await unwrapDek(await sealedForOrgA());
+
+		// Assert
+		expect(firstDek.byteLength).toBe(32);
+		expect(secondDek.byteLength).toBe(32);
+		expect(firstDek).not.toEqual(secondDek);
 	});
 
 	it('re-wraps only the DEK onto the write key and keeps the payload ciphertext', async () => {

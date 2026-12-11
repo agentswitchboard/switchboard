@@ -1,4 +1,5 @@
 export * from '#tool-vault-core/vault-byte-encoding';
+export * from '#tool-vault-core/vault-entity-identifiers';
 export * from '#tool-vault-core/vault-kek-ring';
 export * from '#tool-vault-core/vault-envelope-crypto';
 export * from '#tool-vault-core/vault-capability-sealing';

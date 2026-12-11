@@ -1,106 +1,161 @@
 import {
 	approvalWaitHeartbeatIntervalMs,
 	approvalWaitPollIntervalMs,
+	type ApprovalPollDecision,
 	type ApprovalWaitEvent,
 	type PollPendingOperationProps,
 } from '#tool-host-core/mcp-portal-sse/approval-wait-contracts';
 
 /**
- * The approval-wait loop as a pull-driven event source: each `next()` sleeps on the injected
- * clock until the next heartbeat or poll is due, polls the decision when due, and returns the
- * next heartbeat or the final event. Nothing advances until the consumer asks, so a stream that
- * stops reading (or aborts) stops polling.
+ * The approval-wait loop as a pull-driven event source: each `next()` advances the wait until
+ * it has one event to report (a heartbeat or the final outcome). Nothing advances until the
+ * consumer asks, so a stream that stops reading (or aborts) stops polling.
+ *
+ * A decision poll runs concurrently with the schedule: while one is outstanding the loop keeps
+ * waking for heartbeats and for the wait deadline, and the abort signal ends the wait at once.
+ * A slow poll therefore never delays a heartbeat or extends the wait, and an answer that lands
+ * at or after `waitDeadlineMs` (or after abort) is discarded rather than reported.
  */
-interface ApprovalWaitCursor {
+interface ApprovalWaitSchedule {
 	readonly startMs: number;
 	readonly nextHeartbeatMs: number;
 	readonly nextPollMs: number;
 	readonly heartbeatCount: number;
 }
 
-interface ApprovalWaitStep {
-	readonly event: ApprovalWaitEvent;
-	readonly cursor: ApprovalWaitCursor;
-}
+type ApprovalWaitWake =
+	| { readonly kind: 'clock'; readonly sleep: 'elapsed' | 'aborted' }
+	| { readonly kind: 'polled'; readonly answer: ApprovalPollDecision }
+	| { readonly kind: 'aborted' };
 
 export interface ApprovalWaitEvents {
 	next(): Promise<IteratorResult<ApprovalWaitEvent, undefined>>;
 	[Symbol.asyncIterator](): ApprovalWaitEvents;
 }
 
-async function advanceApprovalWait(
-	props: PollPendingOperationProps,
-	cursor: ApprovalWaitCursor,
-): Promise<ApprovalWaitStep> {
-	const heartbeatIntervalMs = props.heartbeatIntervalMs ?? approvalWaitHeartbeatIntervalMs;
-	const pollIntervalMs = props.pollIntervalMs ?? approvalWaitPollIntervalMs;
-	if (props.signal.aborted) {
-		return { event: { kind: 'aborted' }, cursor };
-	}
-	if (props.clock.nowMs() >= props.waitDeadlineMs) {
-		return {
-			event: { kind: 'wait_expired', elapsedMs: props.clock.nowMs() - cursor.startMs },
-			cursor,
-		};
-	}
-	const wakeAtMs = Math.min(cursor.nextHeartbeatMs, cursor.nextPollMs, props.waitDeadlineMs);
-	if ((await props.clock.sleepUntil(wakeAtMs, props.signal)) === 'aborted') {
-		return { event: { kind: 'aborted' }, cursor };
-	}
-	const nowMs = props.clock.nowMs();
-	let next = cursor;
-	if (nowMs >= cursor.nextPollMs) {
-		const answer = await props.pollDecision({
-			operationId: props.operationId,
-			pollCapability: props.pollCapability,
-			signal: props.signal,
-		});
-		next = { ...next, nextPollMs: nowMs + pollIntervalMs };
-		if (props.signal.aborted) {
-			return { event: { kind: 'aborted' }, cursor: next };
+function abortedWake(signal: AbortSignal): Promise<ApprovalWaitWake> {
+	return new Promise((resolve) => {
+		if (signal.aborted) {
+			resolve({ kind: 'aborted' });
+			return;
 		}
-		if (answer.decision !== 'pending') {
-			return {
-				event: { kind: 'decided', decision: answer, elapsedMs: nowMs - cursor.startMs },
-				cursor: next,
-			};
-		}
-	}
-	if (nowMs >= next.nextHeartbeatMs) {
-		const scheduled = next.nextHeartbeatMs + heartbeatIntervalMs;
-		const heartbeatCount = next.heartbeatCount + 1;
-		return {
-			event: { kind: 'heartbeat', sequence: heartbeatCount, elapsedMs: nowMs - cursor.startMs },
-			cursor: {
-				...next,
-				heartbeatCount,
-				nextHeartbeatMs: scheduled > nowMs ? scheduled : nowMs + heartbeatIntervalMs,
+		signal.addEventListener(
+			'abort',
+			() => {
+				resolve({ kind: 'aborted' });
 			},
-		};
-	}
-	// Only a poll came due; at most one heartbeat interval of polls passes before an event.
-	return await advanceApprovalWait(props, next);
+			{ once: true },
+		);
+	});
 }
 
 /** Starts a wait at the clock's current time; the first poll and heartbeat are one interval out. */
 export function pollPendingOperation(props: PollPendingOperationProps): ApprovalWaitEvents {
+	const heartbeatIntervalMs = props.heartbeatIntervalMs ?? approvalWaitHeartbeatIntervalMs;
+	const pollIntervalMs = props.pollIntervalMs ?? approvalWaitPollIntervalMs;
 	const startMs = props.clock.nowMs();
-	let cursor: ApprovalWaitCursor = {
+	const abortWake = abortedWake(props.signal);
+	let schedule: ApprovalWaitSchedule = {
 		startMs,
-		nextHeartbeatMs: startMs + (props.heartbeatIntervalMs ?? approvalWaitHeartbeatIntervalMs),
-		nextPollMs: startMs + (props.pollIntervalMs ?? approvalWaitPollIntervalMs),
+		nextHeartbeatMs: startMs + heartbeatIntervalMs,
+		nextPollMs: startMs + pollIntervalMs,
 		heartbeatCount: 0,
 	};
+	let outstandingPoll: Promise<ApprovalWaitWake> | null = null;
 	let finished = false;
+
+	const elapsedMs = (): number => props.clock.nowMs() - schedule.startMs;
+
+	const startPollWhenDue = (nowMs: number): void => {
+		if (outstandingPoll !== null || nowMs < schedule.nextPollMs) {
+			return;
+		}
+		outstandingPoll = props
+			.pollDecision({
+				operationId: props.operationId,
+				pollCapability: props.pollCapability,
+				signal: props.signal,
+			})
+			.then(
+				(answer): ApprovalWaitWake => ({ kind: 'polled', answer }),
+				// A failed poll is retried on the next interval; the deadline still bounds the wait.
+				(): ApprovalWaitWake => ({ kind: 'polled', answer: { decision: 'pending' } }),
+			);
+	};
+
+	const takeHeartbeat = (nowMs: number): ApprovalWaitEvent => {
+		const heartbeatCount = schedule.heartbeatCount + 1;
+		const scheduled = schedule.nextHeartbeatMs + heartbeatIntervalMs;
+		schedule = {
+			...schedule,
+			heartbeatCount,
+			nextHeartbeatMs: scheduled > nowMs ? scheduled : nowMs + heartbeatIntervalMs,
+		};
+		return { kind: 'heartbeat', sequence: heartbeatCount, elapsedMs: nowMs - schedule.startMs };
+	};
+
+	/** Advances until one event is due. Each round either reports or moves the clock forward. */
+	const advance = async (): Promise<ApprovalWaitEvent> => {
+		if (props.signal.aborted) {
+			return { kind: 'aborted' };
+		}
+		const nowMs = props.clock.nowMs();
+		if (nowMs >= props.waitDeadlineMs) {
+			return { kind: 'wait_expired', elapsedMs: elapsedMs() };
+		}
+		startPollWhenDue(nowMs);
+		if (nowMs >= schedule.nextHeartbeatMs) {
+			return takeHeartbeat(nowMs);
+		}
+		const wakeAtMs = Math.min(
+			schedule.nextHeartbeatMs,
+			props.waitDeadlineMs,
+			outstandingPoll === null ? schedule.nextPollMs : Number.POSITIVE_INFINITY,
+		);
+		// Each round's sleep is cancelled once the round settles, so a sleep that lost the race to
+		// a poll answer never fires later on a stale schedule.
+		const roundSleep = new AbortController();
+		const cancelRoundSleep = (): void => {
+			roundSleep.abort();
+		};
+		props.signal.addEventListener('abort', cancelRoundSleep, { once: true });
+		const clockWake = props.clock
+			.sleepUntil(wakeAtMs, roundSleep.signal)
+			.then((sleep): ApprovalWaitWake => ({ kind: 'clock', sleep }));
+		const wake = await Promise.race(
+			outstandingPoll === null ? [abortWake, clockWake] : [abortWake, outstandingPoll, clockWake],
+		);
+		props.signal.removeEventListener('abort', cancelRoundSleep);
+		cancelRoundSleep();
+		if (wake.kind === 'aborted' || props.signal.aborted) {
+			return { kind: 'aborted' };
+		}
+		if (wake.kind === 'polled') {
+			outstandingPoll = null;
+			const answeredAtMs = props.clock.nowMs();
+			if (props.signal.aborted) {
+				return { kind: 'aborted' };
+			}
+			if (answeredAtMs >= props.waitDeadlineMs) {
+				// A late answer never outlives the wait: report expiry, not the decision.
+				return { kind: 'wait_expired', elapsedMs: elapsedMs() };
+			}
+			if (wake.answer.decision !== 'pending') {
+				return { kind: 'decided', decision: wake.answer, elapsedMs: elapsedMs() };
+			}
+			schedule = { ...schedule, nextPollMs: answeredAtMs + pollIntervalMs };
+		}
+		return await advance();
+	};
+
 	const events: ApprovalWaitEvents = {
 		async next(): Promise<IteratorResult<ApprovalWaitEvent, undefined>> {
 			if (finished) {
 				return { done: true, value: undefined };
 			}
-			const step = await advanceApprovalWait(props, cursor);
-			cursor = step.cursor;
-			finished = step.event.kind !== 'heartbeat';
-			return { done: false, value: step.event };
+			const event = await advance();
+			finished = event.kind !== 'heartbeat';
+			return { done: false, value: event };
 		},
 		[Symbol.asyncIterator](): ApprovalWaitEvents {
 			return events;

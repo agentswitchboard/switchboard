@@ -1239,11 +1239,19 @@ const webStandardsCoreSourceDirectories = [
 ] as const;
 const webStandardsCoreAdapterDirectories = ['packages/tool-vault-core/src/node-sqlite/'] as const;
 
+/**
+ * Any path segment starting `node-sqlite` (relative, `#tool-vault-core/…` or the package's
+ * `./node-sqlite` export): core code reaching its own Node adapter would carry `better-sqlite3`
+ * into the Workers bundle even though the adapter itself is allowed to import it.
+ */
+const nodeSqliteAdapterSegment = /(?:^|\/)node-sqlite/u;
+
 export function isForbiddenWebStandardsCoreImport(specifier: string): boolean {
 	return (
 		specifier.startsWith('node:') ||
 		specifier.startsWith('cloudflare:') ||
 		portableBuiltinNames.has(specifier) ||
+		nodeSqliteAdapterSegment.test(specifier) ||
 		/^(?:better-sqlite3|drizzle-orm\/(?:better-sqlite3|durable-sqlite|d1))(?:\/|$)/u.test(specifier)
 	);
 }

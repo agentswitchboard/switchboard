@@ -4,8 +4,10 @@ import {
 	type CanonicalIntent,
 } from '#tool-vault-core/canonical-intent-digest';
 import { constantTimeTextEqual, concatenateBytes } from '#tool-vault-core/vault-byte-encoding';
+import { areCanonicalUuidV7s } from '#tool-vault-core/vault-entity-identifiers';
 import {
 	decideOutboundUrl,
+	isBlockedIpAddress,
 	type OutboundUrlRefusal,
 } from '#tool-vault-core/vault-outbound-host-policy';
 import type { VaultOutboundOutcome } from '#tool-vault-core/vault-sqlite-schema';
@@ -16,6 +18,10 @@ import type { VaultOutboundOutcome } from '#tool-vault-core/vault-sqlite-schema'
  * request never follows a redirect (`redirect: 'manual'`), the response body is capped at
  * 256 KB, and the whole exchange is aborted at 45s so it ends before Central's +60s armed
  * deadline. `fetch` and the deadline signal are injected so tests drive real HTTP with no sleeps.
+ *
+ * A pinned hostname is resolved through the injected `resolveHostAddresses` port before `fetch`
+ * and refused unless every address is public, so a pinned name that points at a private,
+ * loopback or metadata address never receives the credential.
  */
 export const vaultOutboundDefaultTimeoutMs = 45_000;
 export const vaultOutboundMaxResponseBytes = 256 * 1024;
@@ -27,12 +33,28 @@ export interface OutboundRequestInit {
 	readonly body: string;
 	readonly redirect: 'manual';
 	readonly signal: AbortSignal;
+	/**
+	 * The addresses the guard resolved and checked for this host. Batch 2 host adapters must
+	 * connect only to one of these (DNS-to-connect pinning); a stock `fetch` that re-resolves
+	 * leaves a rebinding window between this check and the connection.
+	 */
+	readonly resolvedAddresses: readonly string[];
 }
 
 export type OutboundFetch = (url: string, init: OutboundRequestInit) => Promise<Response>;
 
+/**
+ * Resolves a hostname to the addresses the connection could reach. A Web-Standards port: the
+ * Node and Cloudflare hosts each supply one, so this core never imports `node:dns`.
+ */
+export type ResolveHostAddresses = (
+	hostname: string,
+	signal: AbortSignal,
+) => Promise<readonly string[]>;
+
 export interface VaultOutboundGuardOptions {
 	readonly fetch: OutboundFetch;
+	readonly resolveHostAddresses: ResolveHostAddresses;
 	readonly timeoutMs?: number;
 	readonly maxResponseBytes?: number;
 	/** Returns a signal that aborts after `timeoutMs`; defaults to `AbortSignal.timeout`. */
@@ -61,7 +83,12 @@ export type VaultOutboundDispatchResult =
 	  }
 	| {
 			readonly outcome: 'refused';
-			readonly reason: OutboundUrlRefusal | 'intent_digest_mismatch' | 'unsupported_backend';
+			readonly reason:
+				| OutboundUrlRefusal
+				| OutboundResolutionRefusal
+				| 'invalid_identifier'
+				| 'intent_digest_mismatch'
+				| 'unsupported_backend';
 	  }
 	| { readonly outcome: 'blocked_redirect'; readonly targetHost: string; readonly status: number }
 	| { readonly outcome: 'response_too_large'; readonly targetHost: string; readonly status: number }
@@ -76,7 +103,10 @@ export function outboundAuditOutcome(result: VaultOutboundDispatchResult): Vault
 		case 'blocked_redirect':
 			return 'blocked_redirect';
 		case 'refused':
-			return result.reason === 'intent_digest_mismatch' || result.reason === 'unsupported_backend'
+			return result.reason === 'intent_digest_mismatch' ||
+				result.reason === 'unsupported_backend' ||
+				result.reason === 'invalid_identifier' ||
+				result.reason === 'dns_resolution_failed'
 				? 'error'
 				: 'blocked_host';
 		case 'response_too_large':
@@ -88,6 +118,33 @@ export function outboundAuditOutcome(result: VaultOutboundDispatchResult): Vault
 			throw new Error(`unhandled outbound result ${JSON.stringify(unhandled)}`);
 		}
 	}
+}
+
+export type OutboundResolutionRefusal = 'dns_resolution_failed' | 'private_resolved_address';
+
+type CheckedDestination =
+	| { readonly ok: true; readonly resolvedAddresses: readonly string[] }
+	| { readonly ok: false; readonly reason: OutboundResolutionRefusal };
+
+/** Resolves the pinned host and refuses, fail-closed, unless every address is public. */
+async function resolveCheckedDestination(
+	resolveHostAddresses: ResolveHostAddresses,
+	url: URL,
+	signal: AbortSignal,
+): Promise<CheckedDestination> {
+	const hostname = url.hostname.replace(/^\[(.*)\]$/u, '$1');
+	let resolvedAddresses: readonly string[];
+	try {
+		resolvedAddresses = await resolveHostAddresses(hostname, signal);
+	} catch {
+		return { ok: false, reason: 'dns_resolution_failed' };
+	}
+	if (resolvedAddresses.length === 0) {
+		return { ok: false, reason: 'dns_resolution_failed' };
+	}
+	return resolvedAddresses.some((address) => isBlockedIpAddress(address))
+		? { ok: false, reason: 'private_resolved_address' }
+		: { ok: true, resolvedAddresses };
 }
 
 function isRedirect(response: Response): boolean {
@@ -143,6 +200,10 @@ export function createVaultOutboundGuard(options: VaultOutboundGuardOptions): Va
 		options.createDeadlineSignal ?? ((ms: number): AbortSignal => AbortSignal.timeout(ms));
 	return {
 		async dispatchMcpToolCall(dispatch: GuardedMcpDispatch): Promise<VaultOutboundDispatchResult> {
+			const { intent } = dispatch;
+			if (!areCanonicalUuidV7s([intent.workspaceId, intent.attachmentId, intent.accountId])) {
+				return { outcome: 'refused', reason: 'invalid_identifier' };
+			}
 			const digest = await computeCanonicalIntentDigest(dispatch.intent);
 			if (!constantTimeTextEqual(digest, dispatch.expectedIntentDigest.toLowerCase())) {
 				return { outcome: 'refused', reason: 'intent_digest_mismatch' };
@@ -164,6 +225,16 @@ export function createVaultOutboundGuard(options: VaultOutboundGuardOptions): Va
 			}
 			const signal = createDeadlineSignal(timeoutMs);
 			const targetHost = decision.targetHost;
+			const destination = await resolveCheckedDestination(
+				options.resolveHostAddresses,
+				decision.url,
+				signal,
+			);
+			if (!destination.ok) {
+				return signal.aborted
+					? { outcome: 'timeout', targetHost }
+					: { outcome: 'refused', reason: destination.reason };
+			}
 			try {
 				const response = await options.fetch(decision.url.href, {
 					method: 'POST',
@@ -179,6 +250,7 @@ export function createVaultOutboundGuard(options: VaultOutboundGuardOptions): Va
 					}),
 					redirect: 'manual',
 					signal,
+					resolvedAddresses: destination.resolvedAddresses,
 				});
 				if (isRedirect(response)) {
 					await response.body?.cancel();

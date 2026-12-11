@@ -16,8 +16,15 @@ import {
 	credentialMaterial,
 	orgB,
 	syntheticKeyRing,
+	syntheticUuidV7,
 	type TemporaryVaultFile,
 } from '#tool-vault-core/vault-store-test-fixture';
+
+const ceremonyFirstConnect = syntheticUuidV7(0xce00);
+const ceremonyReconnect = syntheticUuidV7(0xce01);
+const ceremonyAfterDisconnect = syntheticUuidV7(0xce02);
+const ceremonyOlder = syntheticUuidV7(0xce0a);
+const ceremonyNewer = syntheticUuidV7(0xce0b);
 
 /** Central's half of the saga, driven by the shared E4 machine. */
 class CentralAccountModel {
@@ -144,9 +151,11 @@ async function releasedToken(accountGeneration: number): Promise<string> {
 
 /** Connects the account for the first time: generation 0 -> 1 with token `first-token`. */
 async function connectFirstTime(central: CentralAccountModel): Promise<void> {
-	await stageCeremony('ceremony-0', { prior: 0, target: 1 }, 'first-token');
-	expect(central.activate('ceremony-0', 0, 1)).toBe('Activated');
-	expect(await store.promoteOAuthCeremonyResult({ ceremonyId: 'ceremony-0', nowMs })).toEqual({
+	await stageCeremony(ceremonyFirstConnect, { prior: 0, target: 1 }, 'first-token');
+	expect(central.activate(ceremonyFirstConnect, 0, 1)).toBe('Activated');
+	expect(
+		await store.promoteOAuthCeremonyResult({ ceremonyId: ceremonyFirstConnect, nowMs }),
+	).toEqual({
 		ok: true,
 		outcome: 'promoted',
 	});
@@ -192,7 +201,7 @@ describe('ceremony-fenced connect saga on better-sqlite3', () => {
 	it('refuses a replayed callback state digest after the ceremony was consumed once', async () => {
 		// Arrange
 		const created = await store.createOAuthCeremony({
-			ceremonyId: 'ceremony-replay',
+			ceremonyId: syntheticUuidV7(0xce0c),
 			personId: alice,
 			connectorId: connectorLinear,
 			accountId: accountLinear,
@@ -224,7 +233,7 @@ describe('ceremony-fenced connect saga on better-sqlite3', () => {
 	it('refuses callback state minted for Org A when it reaches Org B’s vault', async () => {
 		// Arrange
 		const created = await store.createOAuthCeremony({
-			ceremonyId: 'ceremony-cross-org',
+			ceremonyId: syntheticUuidV7(0xce0d),
 			personId: alice,
 			connectorId: connectorLinear,
 			accountId: accountLinear,
@@ -250,18 +259,18 @@ describe('ceremony-fenced connect saga on better-sqlite3', () => {
 
 	it('(a) reconnect staged, then disconnect + purge, then the stale ceremony is cancelled and the account stays purged', async () => {
 		// Arrange
-		const central = new CentralAccountModel('ceremony-0');
+		const central = new CentralAccountModel(ceremonyFirstConnect);
 		await connectFirstTime(central);
-		const reconnect = central.startCeremony('ceremony-1');
-		await stageCeremony('ceremony-1', reconnect, 'reconnect-token');
+		const reconnect = central.startCeremony(ceremonyReconnect);
+		await stageCeremony(ceremonyReconnect, reconnect, 'reconnect-token');
 		const disconnectGeneration = central.disconnect();
 
 		// Act
 		const purged = store.purgeCredential({ accountId: accountLinear, disconnectGeneration, nowMs });
-		const answer = central.activate('ceremony-1', reconnect.prior, reconnect.target);
-		const cancelled = store.cancelOAuthCeremony({ ceremonyId: 'ceremony-1' });
+		const answer = central.activate(ceremonyReconnect, reconnect.prior, reconnect.target);
+		const cancelled = store.cancelOAuthCeremony({ ceremonyId: ceremonyReconnect });
 		const promoteAfterCancel = await store.promoteOAuthCeremonyResult({
-			ceremonyId: 'ceremony-1',
+			ceremonyId: ceremonyReconnect,
 			nowMs,
 		});
 
@@ -271,7 +280,7 @@ describe('ceremony-fenced connect saga on better-sqlite3', () => {
 		expect(answer).toBe('StaleOrCancelledCeremony');
 		expect(cancelled).toEqual({ ok: true, outcome: 'cancelled' });
 		expect(promoteAfterCancel).toEqual({ ok: false, reason: 'not_pending' });
-		expect(readCeremonyRow('ceremony-1')).toMatchObject({
+		expect(readCeremonyRow(ceremonyReconnect)).toMatchObject({
 			central_sync_state: 'cancelled',
 			sealed_result_env: null,
 		});
@@ -285,15 +294,18 @@ describe('ceremony-fenced connect saga on better-sqlite3', () => {
 
 	it('(a) a promotion that races past the purge is a no-op over the disconnect tombstone', async () => {
 		// Arrange
-		const central = new CentralAccountModel('ceremony-0');
+		const central = new CentralAccountModel(ceremonyFirstConnect);
 		await connectFirstTime(central);
-		const reconnect = central.startCeremony('ceremony-1');
-		await stageCeremony('ceremony-1', reconnect, 'reconnect-token');
+		const reconnect = central.startCeremony(ceremonyReconnect);
+		await stageCeremony(ceremonyReconnect, reconnect, 'reconnect-token');
 		const disconnectGeneration = central.disconnect();
 		store.purgeCredential({ accountId: accountLinear, disconnectGeneration, nowMs });
 
 		// Act: a buggy caller promotes without Central's ack.
-		const promoted = await store.promoteOAuthCeremonyResult({ ceremonyId: 'ceremony-1', nowMs });
+		const promoted = await store.promoteOAuthCeremonyResult({
+			ceremonyId: ceremonyReconnect,
+			nowMs,
+		});
 
 		// Assert
 		expect(promoted).toEqual({ ok: true, outcome: 'superseded_no_op' });
@@ -301,7 +313,7 @@ describe('ceremony-fenced connect saga on better-sqlite3', () => {
 			account_generation: disconnectGeneration,
 			sealed_credential_env: null,
 		});
-		expect(readCeremonyRow('ceremony-1')).toMatchObject({
+		expect(readCeremonyRow(ceremonyReconnect)).toMatchObject({
 			central_sync_state: 'cancelled',
 			sealed_result_env: null,
 		});
@@ -309,24 +321,26 @@ describe('ceremony-fenced connect saga on better-sqlite3', () => {
 
 	it('(b) a lost activation ack is retried to AlreadyActivated and promotes exactly once', async () => {
 		// Arrange
-		const central = new CentralAccountModel('ceremony-0');
+		const central = new CentralAccountModel(ceremonyFirstConnect);
 		await connectFirstTime(central);
-		const reconnect = central.startCeremony('ceremony-1');
-		await stageCeremony('ceremony-1', reconnect, 'reconnect-token');
-		expect(central.activate('ceremony-1', reconnect.prior, reconnect.target)).toBe('Activated');
+		const reconnect = central.startCeremony(ceremonyReconnect);
+		await stageCeremony(ceremonyReconnect, reconnect, 'reconnect-token');
+		expect(central.activate(ceremonyReconnect, reconnect.prior, reconnect.target)).toBe(
+			'Activated',
+		);
 		// The ack is lost: Vault never promoted, the ceremony is still pending its retry.
-		expect(store.listCeremoniesPendingCentralSync()).toEqual(['ceremony-1']);
+		expect(store.listCeremoniesPendingCentralSync()).toEqual([ceremonyReconnect]);
 
 		// Act
-		const retryAnswer = central.activate('ceremony-1', reconnect.prior, reconnect.target);
+		const retryAnswer = central.activate(ceremonyReconnect, reconnect.prior, reconnect.target);
 		const firstPromotion = await store.promoteOAuthCeremonyResult({
-			ceremonyId: 'ceremony-1',
+			ceremonyId: ceremonyReconnect,
 			nowMs,
 		});
 		const rowAfterFirst = readCredentialRow();
-		const secondAnswer = central.activate('ceremony-1', reconnect.prior, reconnect.target);
+		const secondAnswer = central.activate(ceremonyReconnect, reconnect.prior, reconnect.target);
 		const secondPromotion = await store.promoteOAuthCeremonyResult({
-			ceremonyId: 'ceremony-1',
+			ceremonyId: ceremonyReconnect,
 			nowMs: nowMs + 5,
 		});
 
@@ -342,23 +356,23 @@ describe('ceremony-fenced connect saga on better-sqlite3', () => {
 
 	it('(c) competing ceremonies: only the newer one activates and the older one never touches it', async () => {
 		// Arrange
-		const central = new CentralAccountModel('ceremony-0');
+		const central = new CentralAccountModel(ceremonyFirstConnect);
 		await connectFirstTime(central);
-		const older = central.startCeremony('ceremony-older');
-		const newer = central.startCeremony('ceremony-newer');
-		await stageCeremony('ceremony-older', older, 'older-token');
-		await stageCeremony('ceremony-newer', newer, 'newer-token');
-		expect(central.activate('ceremony-newer', newer.prior, newer.target)).toBe('Activated');
-		await store.promoteOAuthCeremonyResult({ ceremonyId: 'ceremony-newer', nowMs });
+		const older = central.startCeremony(ceremonyOlder);
+		const newer = central.startCeremony(ceremonyNewer);
+		await stageCeremony(ceremonyOlder, older, 'older-token');
+		await stageCeremony(ceremonyNewer, newer, 'newer-token');
+		expect(central.activate(ceremonyNewer, newer.prior, newer.target)).toBe('Activated');
+		await store.promoteOAuthCeremonyResult({ ceremonyId: ceremonyNewer, nowMs });
 		const liveRow = readCredentialRow();
 
 		// Act
-		const olderAnswer = central.activate('ceremony-older', older.prior, older.target);
+		const olderAnswer = central.activate(ceremonyOlder, older.prior, older.target);
 		const olderPromoted = await store.promoteOAuthCeremonyResult({
-			ceremonyId: 'ceremony-older',
+			ceremonyId: ceremonyOlder,
 			nowMs: nowMs + 1,
 		});
-		const olderCancelled = store.cancelOAuthCeremony({ ceremonyId: 'ceremony-older' });
+		const olderCancelled = store.cancelOAuthCeremony({ ceremonyId: ceremonyOlder });
 
 		// Assert
 		expect(older.target).toBe(newer.target);
@@ -371,17 +385,19 @@ describe('ceremony-fenced connect saga on better-sqlite3', () => {
 
 	it('(d) N02: a held PurgeCredential(A, D) arriving after the D+1 reconnect is superseded_no_op', async () => {
 		// Arrange
-		const central = new CentralAccountModel('ceremony-0');
+		const central = new CentralAccountModel(ceremonyFirstConnect);
 		await connectFirstTime(central);
 		const disconnectGeneration = central.disconnect();
 		expect(store.purgeCredential({ accountId: accountLinear, disconnectGeneration, nowMs })).toBe(
 			'purged',
 		);
 		central.apply({ eventTag: 'complete_disconnect', disconnectGeneration });
-		const reconnect = central.startCeremony('ceremony-2');
-		await stageCeremony('ceremony-2', reconnect, 'after-reconnect-token');
-		expect(central.activate('ceremony-2', reconnect.prior, reconnect.target)).toBe('Activated');
-		await store.promoteOAuthCeremonyResult({ ceremonyId: 'ceremony-2', nowMs });
+		const reconnect = central.startCeremony(ceremonyAfterDisconnect);
+		await stageCeremony(ceremonyAfterDisconnect, reconnect, 'after-reconnect-token');
+		expect(central.activate(ceremonyAfterDisconnect, reconnect.prior, reconnect.target)).toBe(
+			'Activated',
+		);
+		await store.promoteOAuthCeremonyResult({ ceremonyId: ceremonyAfterDisconnect, nowMs });
 		const reconnectedRow = readCredentialRow();
 
 		// Act: the engine_due_entries retry of the old purge lands late.
@@ -400,7 +416,7 @@ describe('ceremony-fenced connect saga on better-sqlite3', () => {
 
 	it('(d) the same purge retried at its own generation stays purged (idempotent)', async () => {
 		// Arrange
-		const central = new CentralAccountModel('ceremony-0');
+		const central = new CentralAccountModel(ceremonyFirstConnect);
 		await connectFirstTime(central);
 		const disconnectGeneration = central.disconnect();
 		store.purgeCredential({ accountId: accountLinear, disconnectGeneration, nowMs });

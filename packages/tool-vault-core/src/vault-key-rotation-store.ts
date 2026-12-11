@@ -1,6 +1,10 @@
 import { and, count, eq, gt, isNotNull, isNull, lt, lte } from 'drizzle-orm';
 
 import {
+	invalidEntityIdentifier,
+	isCanonicalUuidV7,
+} from '#tool-vault-core/vault-entity-identifiers';
+import {
 	computeKekVerifierV1,
 	rewrapVaultEnvelopeV1,
 	verifyKekVerifierV1,
@@ -44,6 +48,7 @@ export type VaultKeyRingBootResult =
 	| {
 			readonly ok: false;
 			readonly reason:
+				| 'invalid_identifier'
 				| 'stale_writer'
 				| 'floor_key_missing'
 				| 'kek_verifier_mismatch'
@@ -60,6 +65,9 @@ export async function bootVaultKeyRing(
 	context: VaultStoreContext,
 	nowMs: number,
 ): Promise<VaultKeyRingBootResult> {
+	if (!isCanonicalUuidV7(context.orgId)) {
+		return invalidEntityIdentifier;
+	}
 	return await bootVaultKeyRingAttempt(context, nowMs, 1);
 }
 

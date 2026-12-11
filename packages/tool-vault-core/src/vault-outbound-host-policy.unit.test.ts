@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { decideOutboundUrl } from '#tool-vault-core/vault-outbound-host-policy';
+import { decideOutboundUrl, isBlockedIpAddress } from '#tool-vault-core/vault-outbound-host-policy';
 
 describe('decideOutboundUrl', () => {
 	it('allows an HTTPS URL on a pinned public host', () => {
@@ -85,5 +85,40 @@ describe('decideOutboundUrl', () => {
 
 		// Assert
 		expect(decision.ok).toBe(true);
+	});
+});
+
+describe('isBlockedIpAddress on resolver output', () => {
+	it.each([
+		['loopback IPv4', '127.0.0.1'],
+		['RFC 1918 10/8', '10.0.0.5'],
+		['metadata link-local', '169.254.169.254'],
+		['CGNAT', '100.64.0.1'],
+		['IPv6 loopback', '::1'],
+		['bracketed IPv6 loopback', '[::1]'],
+		['IPv4-mapped private', '::ffff:10.0.0.1'],
+		['IPv6 unique local', 'fd00::5'],
+		['IPv6 link-local with a zone id', 'fe80::1%en0'],
+		['a hostname instead of an address', 'mcp.linear.app'],
+		['an empty string', ''],
+		['an out-of-range octet', '256.1.1.1'],
+	] as const)('blocks %s', (_label, address) => {
+		// Act
+		const blocked = isBlockedIpAddress(address);
+
+		// Assert
+		expect(blocked).toBe(true);
+	});
+
+	it.each([
+		['public IPv4', '93.184.216.34'],
+		['Cloudflare DNS', '1.1.1.1'],
+		['public IPv6', '2606:4700::1111'],
+	] as const)('allows %s', (_label, address) => {
+		// Act
+		const blocked = isBlockedIpAddress(address);
+
+		// Assert
+		expect(blocked).toBe(false);
 	});
 });

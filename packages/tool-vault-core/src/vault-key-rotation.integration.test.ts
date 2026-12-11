@@ -1,5 +1,10 @@
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import {
+	computeKekVerifierV1,
+	readVaultEnvelopeKekGeneration,
+} from '#tool-vault-core/vault-envelope-crypto';
 import type { VaultLifecycleStore } from '#tool-vault-core/vault-lifecycle-store';
 import {
 	accountLinear,
@@ -7,8 +12,10 @@ import {
 	connectorLinear,
 	createTemporaryVaultFile,
 	credentialMaterial,
+	orgA,
 	syntheticKek,
 	syntheticKeyRing,
+	syntheticUuidV7,
 	type TemporaryVaultFile,
 } from '#tool-vault-core/vault-store-test-fixture';
 
@@ -16,35 +23,114 @@ const startMs = 5_000_000;
 const pollCapabilityLifetimeMs = 20 * 60_000;
 const ringOne = syntheticKeyRing(1);
 const ringTwo = syntheticKeyRing(2, [1]);
+const ceremonyConnect = syntheticUuidV7(0xce00);
+const ceremonyInFlight = syntheticUuidV7(0xce01);
+const ceremonyStaged = syntheticUuidV7(0xce02);
+const ceremonyConsumedUnstaged = syntheticUuidV7(0xce03);
+const ceremonyStaleWriter = syntheticUuidV7(0xce04);
+const clientLinear = syntheticUuidV7(0xc11e);
+const leaseStale = syntheticUuidV7(0x1ea05);
 let vaultFile: TemporaryVaultFile;
 
-/** Writes one row into each of the three secret-bearing tables under the given store's key. */
-async function seedThreeTables(store: VaultLifecycleStore): Promise<{ inFlightState: string }> {
-	const connect = await store.createOAuthCeremony({
-		ceremonyId: 'ceremony-connect',
+/** Creates and consumes one ceremony, leaving it ready to stage exchanged tokens. */
+async function consumeCeremony(
+	store: VaultLifecycleStore,
+	ceremony: { ceremonyId: string; prior: number; target: number; nowMs: number },
+): Promise<void> {
+	const created = await store.createOAuthCeremony({
+		ceremonyId: ceremony.ceremonyId,
 		personId: alice,
 		connectorId: connectorLinear,
 		accountId: accountLinear,
-		expectedPriorGeneration: 0,
-		targetGeneration: 1,
-		pkceVerifier: 'pkce-connect',
-		expiresAtMs: startMs + 900_000,
-		nowMs: startMs,
+		expectedPriorGeneration: ceremony.prior,
+		targetGeneration: ceremony.target,
+		pkceVerifier: `pkce-${ceremony.ceremonyId}`,
+		expiresAtMs: ceremony.nowMs + 900_000,
+		nowMs: ceremony.nowMs,
 	});
-	if (!connect.ok) throw new Error(connect.reason);
-	await store.consumeOAuthCeremony({
-		sealedState: connect.sealedState,
+	if (!created.ok) throw new Error(created.reason);
+	const consumed = await store.consumeOAuthCeremony({
+		sealedState: created.sealedState,
 		sessionPersonId: alice,
+		nowMs: ceremony.nowMs,
+	});
+	if (!consumed.ok) throw new Error(consumed.reason);
+}
+
+/** Connects at generation 1, then stages (unacknowledged) a reconnect to generation 2. */
+async function connectAndStageReconnect(store: VaultLifecycleStore): Promise<void> {
+	await consumeCeremony(store, {
+		ceremonyId: ceremonyConnect,
+		prior: 0,
+		target: 1,
 		nowMs: startMs,
 	});
 	await store.stageOAuthCeremonyResult({
-		ceremonyId: 'ceremony-connect',
+		ceremonyId: ceremonyConnect,
 		material: credentialMaterial('token-gen1'),
 	});
-	await store.promoteOAuthCeremonyResult({ ceremonyId: 'ceremony-connect', nowMs: startMs });
+	await store.promoteOAuthCeremonyResult({ ceremonyId: ceremonyConnect, nowMs: startMs });
+	await consumeCeremony(store, { ceremonyId: ceremonyStaged, prior: 1, target: 2, nowMs: startMs });
+	const staged = await store.stageOAuthCeremonyResult({
+		ceremonyId: ceremonyStaged,
+		material: credentialMaterial('token-gen2'),
+	});
+	if (!staged.ok) throw new Error(staged.reason);
+}
+
+/** The staged ceremony's sync state, row KEK generation and its staged envelope's generation. */
+function readStagedCeremony(ceremonyId: string): Record<string, unknown> {
+	const connection = new Database(vaultFile.filePath, { readonly: true });
+	try {
+		const row: unknown = connection
+			.prepare(
+				'SELECT central_sync_state, kek_generation, sealed_result_env FROM vault_oauth_ceremonies WHERE ceremony_id = ?',
+			)
+			.get(ceremonyId);
+		if (typeof row !== 'object' || row === null) return {};
+		const columns: Record<string, unknown> = { ...row };
+		const envelope = columns.sealed_result_env;
+		return {
+			central_sync_state: columns.central_sync_state,
+			kek_generation: columns.kek_generation,
+			staged_envelope_generation:
+				envelope instanceof Uint8Array ? readVaultEnvelopeKekGeneration(envelope) : null,
+		};
+	} finally {
+		connection.close();
+	}
+}
+
+/** Another instance advancing the commit floor to generation 2, as its boot would. */
+function advanceCommitFloorToGenerationTwo(generationTwoVerifier: string): void {
+	const connection = new Database(vaultFile.filePath);
+	try {
+		connection
+			.prepare(
+				'UPDATE vault_kek_commit_floor SET kek_commit_floor_generation = 2, kek_verifier_v1 = ?, needs_resweep = 1',
+			)
+			.run(generationTwoVerifier);
+	} finally {
+		connection.close();
+	}
+}
+
+/** Writes one row into each of the three secret-bearing tables under the given store's key. */
+async function seedThreeTables(store: VaultLifecycleStore): Promise<{ inFlightState: string }> {
+	await consumeCeremony(store, {
+		ceremonyId: ceremonyConnect,
+		prior: 0,
+		target: 1,
+		nowMs: startMs,
+	});
+	await store.stageOAuthCeremonyResult({
+		ceremonyId: ceremonyConnect,
+		material: credentialMaterial('token-gen1'),
+	});
+	await store.promoteOAuthCeremonyResult({ ceremonyId: ceremonyConnect, nowMs: startMs });
 	await store.saveOAuthClient({
 		client: {
-			clientConfigId: 'client-linear',
+			clientConfigId: clientLinear,
 			connectorId: connectorLinear,
 			clientMode: 'org_byo_app',
 			issuerUrl: 'https://linear.example',
@@ -55,7 +141,7 @@ async function seedThreeTables(store: VaultLifecycleStore): Promise<{ inFlightSt
 		nowMs: startMs,
 	});
 	const inFlight = await store.createOAuthCeremony({
-		ceremonyId: 'ceremony-in-flight',
+		ceremonyId: ceremonyInFlight,
 		personId: alice,
 		connectorId: connectorLinear,
 		accountId: accountLinear,
@@ -123,7 +209,7 @@ describe('monotonic kek_commit_floor_generation', () => {
 		staleInstance.acquireRefreshLease({
 			accountId: accountLinear,
 			accountGeneration: 1,
-			refreshLeaseId: 'lease-stale',
+			refreshLeaseId: leaseStale,
 			leaseDurationMs: 30_000,
 			nowMs: startMs + 2,
 		});
@@ -131,7 +217,7 @@ describe('monotonic kek_commit_floor_generation', () => {
 		// Act
 		const reboot = await staleInstance.bootKeyRing(startMs + 2);
 		const ceremony = await staleInstance.createOAuthCeremony({
-			ceremonyId: 'ceremony-stale-writer',
+			ceremonyId: ceremonyStaleWriter,
 			personId: alice,
 			connectorId: connectorLinear,
 			accountId: accountLinear,
@@ -144,13 +230,13 @@ describe('monotonic kek_commit_floor_generation', () => {
 		const refresh = await staleInstance.writeRefreshedCredential({
 			accountId: accountLinear,
 			accountGeneration: 1,
-			refreshLeaseId: 'lease-stale',
+			refreshLeaseId: leaseStale,
 			refreshed: { accessToken: 'stale-writer-token', refreshToken: null, accessExpiresAtMs: null },
 			nowMs: startMs + 3,
 		});
 		const client = await staleInstance.saveOAuthClient({
 			client: {
-				clientConfigId: 'client-linear',
+				clientConfigId: clientLinear,
 				connectorId: connectorLinear,
 				clientMode: 'org_byo_app',
 				issuerUrl: 'https://linear.example',
@@ -172,6 +258,82 @@ describe('monotonic kek_commit_floor_generation', () => {
 		expect(ceremony).toEqual({ ok: false, reason: 'stale_writer' });
 		expect(refresh).toEqual({ ok: false, reason: 'stale_writer' });
 		expect(client).toEqual({ ok: false, reason: 'stale_writer' });
+	});
+
+	it('refuses a stale instance staging or promoting a ceremony below the floor', async () => {
+		// Arrange
+		const staleInstance = vaultFile.open(ringOne).store;
+		await staleInstance.bootKeyRing(startMs);
+		await connectAndStageReconnect(staleInstance);
+		await consumeCeremony(staleInstance, {
+			ceremonyId: ceremonyConsumedUnstaged,
+			prior: 1,
+			target: 2,
+			nowMs: startMs,
+		});
+		await vaultFile.open(ringTwo).store.bootKeyRing(startMs + 1);
+
+		// Act
+		const staged = await staleInstance.stageOAuthCeremonyResult({
+			ceremonyId: ceremonyConsumedUnstaged,
+			material: credentialMaterial('stale-stage-token'),
+		});
+		const promoted = await staleInstance.promoteOAuthCeremonyResult({
+			ceremonyId: ceremonyStaged,
+			nowMs: startMs + 2,
+		});
+
+		// Assert
+		expect(staged).toEqual({ ok: false, reason: 'stale_writer' });
+		expect(promoted).toEqual({ ok: false, reason: 'stale_writer' });
+		expect(readStagedCeremony(ceremonyConsumedUnstaged)).toEqual({
+			central_sync_state: 'none',
+			kek_generation: 1,
+			staged_envelope_generation: null,
+		});
+		expect(readStagedCeremony(ceremonyStaged)).toMatchObject({ central_sync_state: 'pending' });
+	});
+
+	it('refuses a stage whose commit lands after another instance advanced the floor mid-seal', async () => {
+		// Arrange: the stage reads (transaction 1), seals under generation 1, then commits (2).
+		const setupInstance = vaultFile.open(ringOne).store;
+		await setupInstance.bootKeyRing(startMs);
+		await consumeCeremony(setupInstance, {
+			ceremonyId: ceremonyConsumedUnstaged,
+			prior: 0,
+			target: 1,
+			nowMs: startMs,
+		});
+		const generationTwoVerifier = await computeKekVerifierV1(syntheticKek(2), orgA);
+		let floorAdvanced = false;
+		const heldWriter = vaultFile.openIntercepted(ringOne, (transactionNumber) => {
+			if (transactionNumber === 2) {
+				advanceCommitFloorToGenerationTwo(generationTwoVerifier);
+				floorAdvanced = true;
+			}
+		});
+
+		// Act
+		const staged = await heldWriter.stageOAuthCeremonyResult({
+			ceremonyId: ceremonyConsumedUnstaged,
+			material: credentialMaterial('held-stage-token'),
+		});
+		const rotatedBoot = await vaultFile.open(ringTwo).store.bootKeyRing(startMs + 1);
+
+		// Assert
+		expect(floorAdvanced).toBe(true);
+		expect(staged).toEqual({ ok: false, reason: 'stale_writer' });
+		expect(readStagedCeremony(ceremonyConsumedUnstaged)).toEqual({
+			central_sync_state: 'none',
+			kek_generation: 1,
+			staged_envelope_generation: null,
+		});
+		expect(rotatedBoot).toEqual({
+			ok: true,
+			status: 'ready',
+			floorGeneration: 2,
+			needsResweep: true,
+		});
 	});
 });
 
@@ -273,6 +435,62 @@ describe('resumable three-table KEK rotation', () => {
 		});
 		expect(released.ok && released.credential.accessToken).toBe('token-gen1');
 		expect(client.ok && client.client.clientSecret).toBe('linear-client-secret');
+	});
+
+	it('carries a consumed, staged, unacknowledged ceremony through an interrupted rotation and promotes it under the generation-2-only ring', async () => {
+		// Arrange
+		const firstInstance = vaultFile.open(ringOne).store;
+		await firstInstance.bootKeyRing(startMs);
+		await connectAndStageReconnect(firstInstance);
+		const stagedBeforeRotation = readStagedCeremony(ceremonyStaged);
+		await vaultFile.open(ringTwo).store.bootKeyRing(startMs + 1_000);
+
+		// Act: one row per batch, the process dies, a fresh instance resumes the sweep.
+		const partial = await vaultFile
+			.open(ringTwo)
+			.store.sweepKekRotation({ batchSize: 1, nowMs: startMs + 2_000 });
+		const stagedMidSweep = readStagedCeremony(ceremonyStaged);
+		const resumedInstance = vaultFile.open(ringTwo).store;
+		await resumedInstance.bootKeyRing(startMs + 3_000);
+		const resumed = await resumedInstance.sweepKekRotation({
+			batchSize: 10,
+			nowMs: startMs + 4_000,
+		});
+		const stagedAfterSweep = readStagedCeremony(ceremonyStaged);
+		const retire = resumedInstance.canRetireKek({
+			kekGen: 1,
+			nowMs: startMs + 10_000 + pollCapabilityLifetimeMs,
+			pollCapabilityLifetimeMs,
+		});
+		const generationTwoOnly = vaultFile.open(syntheticKeyRing(2)).store;
+		const promoted = await generationTwoOnly.promoteOAuthCeremonyResult({
+			ceremonyId: ceremonyStaged,
+			nowMs: startMs + 11_000 + pollCapabilityLifetimeMs,
+		});
+		const released = await generationTwoOnly.releaseCredentialForDispatch({
+			accountId: accountLinear,
+			accountGeneration: 2,
+			allowedHosts: ['api.linear.example'],
+			targetHost: 'api.linear.example',
+		});
+
+		// Assert
+		expect(stagedBeforeRotation).toEqual({
+			central_sync_state: 'pending',
+			kek_generation: 1,
+			staged_envelope_generation: 1,
+		});
+		expect(partial).toMatchObject({ ok: true, completed: false });
+		expect(stagedMidSweep).toEqual(stagedBeforeRotation);
+		expect(resumed).toMatchObject({ ok: true, unreadableRows: 0, completed: true });
+		expect(stagedAfterSweep).toEqual({
+			central_sync_state: 'pending',
+			kek_generation: 2,
+			staged_envelope_generation: 2,
+		});
+		expect(retire).toEqual({ retirable: true });
+		expect(promoted).toEqual({ ok: true, outcome: 'promoted' });
+		expect(released.ok && released.credential.accessToken).toBe('token-gen2');
 	});
 
 	it('refuses to sweep with a ring that has not booted its newer write key', async () => {

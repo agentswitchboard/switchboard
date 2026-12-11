@@ -13,6 +13,11 @@ import {
 	type VaultCredentialMaterial,
 } from '#tool-vault-core/vault-credential-payload';
 import {
+	areCanonicalUuidV7s,
+	invalidEntityIdentifier,
+	type InvalidEntityIdentifier,
+} from '#tool-vault-core/vault-entity-identifiers';
+import {
 	openVaultEnvelopeV1,
 	readVaultEnvelopeKekGeneration,
 	sealVaultEnvelopeV1,
@@ -91,13 +96,28 @@ export type CreateOAuthCeremonyResult =
 	| { readonly ok: true; readonly sealedState: string; readonly stateDigest: string }
 	| {
 			readonly ok: false;
-			readonly reason: VaultWriterRefusal | 'invalid_generations' | 'duplicate_ceremony';
+			readonly reason:
+				| VaultWriterRefusal
+				| 'invalid_identifier'
+				| 'invalid_generations'
+				| 'duplicate_ceremony';
 	  };
 
 export async function createOAuthCeremony(
 	context: VaultStoreContext,
 	props: CreateOAuthCeremonyProps,
 ): Promise<CreateOAuthCeremonyResult> {
+	if (
+		!areCanonicalUuidV7s([
+			context.orgId,
+			props.ceremonyId,
+			props.personId,
+			props.connectorId,
+			props.accountId,
+		])
+	) {
+		return invalidEntityIdentifier;
+	}
 	if (
 		props.targetGeneration !== props.expectedPriorGeneration + 1 ||
 		props.expectedPriorGeneration < 0
@@ -248,6 +268,7 @@ export async function consumeOAuthCeremony(
 
 export type StageOAuthCeremonyResultResult =
 	| { readonly ok: true }
+	| InvalidEntityIdentifier
 	| { readonly ok: false; readonly reason: VaultWriterRefusal | 'not_stageable' };
 
 /** Seals exchanged tokens into the consumed ceremony and marks it pending Central's activation. */
@@ -255,6 +276,9 @@ export async function stageOAuthCeremonyResult(
 	context: VaultStoreContext,
 	props: { readonly ceremonyId: string; readonly material: VaultCredentialMaterial },
 ): Promise<StageOAuthCeremonyResultResult> {
+	if (!areCanonicalUuidV7s([context.orgId, props.ceremonyId, props.material.ownerPersonId])) {
+		return invalidEntityIdentifier;
+	}
 	const ceremony = context.transactions.runInTransaction((database) =>
 		database
 			.select()
@@ -313,6 +337,7 @@ export async function stageOAuthCeremonyResult(
 
 export type PromoteOAuthCeremonyResult =
 	| { readonly ok: true; readonly outcome: 'promoted' | 'already_promoted' | 'superseded_no_op' }
+	| InvalidEntityIdentifier
 	| {
 			readonly ok: false;
 			readonly reason: VaultWriterRefusal | 'not_pending' | 'staged_result_unreadable';
@@ -327,6 +352,9 @@ export async function promoteOAuthCeremonyResult(
 	context: VaultStoreContext,
 	props: { readonly ceremonyId: string; readonly nowMs: number },
 ): Promise<PromoteOAuthCeremonyResult> {
+	if (!areCanonicalUuidV7s([context.orgId, props.ceremonyId])) {
+		return invalidEntityIdentifier;
+	}
 	const ceremony = context.transactions.runInTransaction((database) =>
 		database
 			.select()
@@ -443,6 +471,7 @@ export async function promoteOAuthCeremonyResult(
 
 export type CancelOAuthCeremonyResult =
 	| { readonly ok: true; readonly outcome: 'cancelled' | 'already_terminal' }
+	| InvalidEntityIdentifier
 	| { readonly ok: false; readonly reason: 'not_found' };
 
 /** Central answered `StaleOrCancelledCeremony`: drop the staged tokens and stop retrying. */
@@ -450,6 +479,9 @@ export function cancelOAuthCeremony(
 	context: VaultStoreContext,
 	props: { readonly ceremonyId: string },
 ): CancelOAuthCeremonyResult {
+	if (!areCanonicalUuidV7s([context.orgId, props.ceremonyId])) {
+		return invalidEntityIdentifier;
+	}
 	return context.transactions.runInTransaction((database): CancelOAuthCeremonyResult => {
 		const cancelled = database
 			.update(vaultOAuthCeremonies)
