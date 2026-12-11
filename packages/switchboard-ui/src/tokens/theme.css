@@ -262,6 +262,46 @@
 	background: linear-gradient(135deg, #409cff, #7c8cf8);
 }
 
+/*
+ * The Switchboard brand icon (`SwitchboardBrandIcon`): Agent Studio's stacked-terminal mark
+ * (AppIcon.svg). Its colors live here, applied by class, so the inline SVG carries none.
+ */
+.sb-brand-icon-bg-center {
+	stop-color: #363a4f;
+}
+
+.sb-brand-icon-bg-edge {
+	stop-color: #24273a;
+}
+
+.sb-brand-icon-shadow {
+	flood-color: #000000;
+}
+
+.sb-brand-icon-glow {
+	flood-color: #ef9f76;
+}
+
+.sb-brand-icon-back {
+	fill: #11111b;
+	stroke: #ef9f76;
+}
+
+.sb-brand-icon-middle {
+	fill: #151520;
+	stroke: #ef9f76;
+}
+
+.sb-brand-icon-front {
+	fill: #1e1e2e;
+	stroke: #89b4fa;
+}
+
+.sb-brand-icon-prompt {
+	fill: none;
+	stroke: #74c7ec;
+}
+
 .sb-qr-image {
 	image-rendering: pixelated;
 }

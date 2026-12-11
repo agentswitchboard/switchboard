@@ -1,8 +1,4 @@
-import {
-	BrandMark,
-	CeremonyFrame,
-	CeremonyHeader,
-} from '@agent-collaboration/switchboard-ui/ceremony';
+import { CeremonyFrame, CeremonyHeader } from '@agent-collaboration/switchboard-ui/ceremony';
 import { buttonVariants } from '@agent-collaboration/switchboard-ui/ui/button';
 import { AlertCircleIcon, ShieldCheckIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
@@ -26,7 +22,6 @@ export function AuthErrorView(props: AuthErrorViewProps): ReactElement {
 	return (
 		<CeremonyFrame isPhone={isPhone}>
 			<div data-sb-view="auth-error" className="flex flex-1 flex-col">
-				<BrandMark />
 				<CeremonyHeader
 					icon={<AlertCircleIcon className="size-5 text-destructive" aria-hidden="true" />}
 					title={props.heading}
@@ -87,7 +82,6 @@ export function ConsentNoticeView(props: ConsentNoticeViewProps): ReactElement {
 	return (
 		<CeremonyFrame isPhone={isPhone}>
 			<div data-sb-view="consent-notice" className="flex flex-1 flex-col">
-				<BrandMark />
 				<CeremonyHeader
 					icon={<ShieldCheckIcon className="size-5" aria-hidden="true" />}
 					title="No extra consent needed"

@@ -1,4 +1,4 @@
-import { createElement, type ReactElement } from 'react';
+import { createElement, useState, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import { page, userEvent } from 'vitest/browser';
 import { SwitchboardShell, type SwitchboardShellProps } from './shell/switchboard-shell';
 import { ConfirmActionButton } from './ui/confirm-action-button';
 import { FilterBar, FilterChip, FilterPicker, type FilterPickerOption } from './ui/filter-picker';
+import { OtpInput } from './ui/otp-input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 
 const PHONE_VIEWPORT = { width: 390, height: 844 } as const;
@@ -74,6 +75,85 @@ function buildWorkspaceOptions(): readonly FilterPickerOption[] {
 		{ value: 'east', label: 'east', count: 1 },
 	];
 }
+
+/** A controlled 6-digit OtpInput that keeps whatever value it reports, as its callers do. */
+function ControlledOtpInput(props: {
+	readonly onChange: (value: string) => void;
+	readonly onComplete: (value: string) => void;
+}): ReactElement {
+	const [value, setValue] = useState('');
+	return createElement(OtpInput, {
+		value,
+		ariaLabel: '6-digit code',
+		onChange: (next: string): void => {
+			setValue(next);
+			props.onChange(next);
+		},
+		onComplete: props.onComplete,
+	});
+}
+
+function readOtpSlots(container: HTMLElement): readonly string[] {
+	return [...container.querySelectorAll('[data-slot="otp-slot"]')].map(
+		(slot) => slot.textContent ?? '',
+	);
+}
+
+describe('OtpInput in a real browser', () => {
+	it.each([
+		{ inserted: '123 456', expected: '123456', completes: true },
+		{ inserted: '123-456', expected: '123456', completes: true },
+		{ inserted: 'abc12-34', expected: '1234', completes: false },
+		{ inserted: '1234567', expected: '123456', completes: true },
+	])(
+		'keeps every digit of a formatted insertion "$inserted" into the native input',
+		async ({ inserted, expected, completes }) => {
+			const onChange = vi.fn();
+			const onComplete = vi.fn();
+			const { container } = mountInBrowser(
+				createElement(ControlledOtpInput, { onChange, onComplete }),
+			);
+			const input = page.getByLabelText('6-digit code');
+
+			// `fill` inserts text through the browser, so a native `maxLength` would cut it first.
+			await userEvent.fill(input, inserted);
+
+			expect(onChange).toHaveBeenLastCalledWith(expected);
+			await expect.element(input).toHaveValue(expected);
+			expect(readOtpSlots(container)).toEqual(
+				Array.from({ length: 6 }, (_, slotIndex) => expected[slotIndex] ?? ''),
+			);
+			if (completes) expect(onComplete).toHaveBeenLastCalledWith(expected);
+			else expect(onComplete).not.toHaveBeenCalled();
+		},
+	);
+
+	it('normalizes a real clipboard paste of a formatted code', async () => {
+		const onChange = vi.fn();
+		const onComplete = vi.fn();
+		const { container } = mountInBrowser(
+			createElement(
+				'div',
+				null,
+				createElement('input', {
+					'aria-label': 'Copied code',
+					defaultValue: '123 456',
+					readOnly: true,
+				}),
+				createElement(ControlledOtpInput, { onChange, onComplete }),
+			),
+		);
+		const source = page.getByLabelText('Copied code');
+		await userEvent.tripleClick(source);
+		await userEvent.copy();
+		await userEvent.click(page.getByLabelText('6-digit code'));
+		await userEvent.paste();
+
+		expect(onChange).toHaveBeenLastCalledWith('123456');
+		expect(onComplete).toHaveBeenCalledExactlyOnceWith('123456');
+		expect(readOtpSlots(container)).toEqual(['1', '2', '3', '4', '5', '6']);
+	});
+});
 
 describe('ConfirmActionButton in a real browser', () => {
 	it('fires once while idle, then locks the confirmed and sibling actions against click and keyboard', async () => {

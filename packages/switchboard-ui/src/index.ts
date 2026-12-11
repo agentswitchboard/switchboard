@@ -2,9 +2,12 @@ export {
 	BrandMark,
 	CeremonyFrame,
 	CeremonyHeader,
+	CeremonyMark,
+	SwitchboardBrandIcon,
 	type CeremonyFrameProps,
 	type CeremonyHeaderProps,
 } from './ceremony/ceremony-frame';
+export type { CeremonyMarkProps, SwitchboardBrandIconSize } from './ui/brand-mark';
 export {
 	SwitchboardShell,
 	type SwitchboardDestination,

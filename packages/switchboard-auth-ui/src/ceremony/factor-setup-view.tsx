@@ -1,8 +1,4 @@
-import {
-	BrandMark,
-	CeremonyFrame,
-	CeremonyHeader,
-} from '@agent-collaboration/switchboard-ui/ceremony';
+import { CeremonyFrame, CeremonyHeader } from '@agent-collaboration/switchboard-ui/ceremony';
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
@@ -215,7 +211,6 @@ export function FactorSetupView(props: FactorSetupViewProps): ReactElement {
 	return (
 		<CeremonyFrame isPhone={isPhone} wide>
 			<div data-sb-view="factor-setup" className="flex flex-1 flex-col">
-				<BrandMark />
 				<CeremonyHeader
 					icon={<ShieldCheckIcon className="size-5" aria-hidden="true" />}
 					title="Add a security factor"

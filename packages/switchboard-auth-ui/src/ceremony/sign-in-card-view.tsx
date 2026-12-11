@@ -1,8 +1,4 @@
-import {
-	BrandMark,
-	CeremonyFrame,
-	CeremonyHeader,
-} from '@agent-collaboration/switchboard-ui/ceremony';
+import { CeremonyFrame, CeremonyHeader } from '@agent-collaboration/switchboard-ui/ceremony';
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Separator } from '@agent-collaboration/switchboard-ui/ui/separator';
@@ -39,7 +35,6 @@ export function SignInCardView(props: SignInCardViewProps): ReactElement {
 	return (
 		<CeremonyFrame isPhone={isPhone}>
 			<div data-sb-view="sign-in-card" className="flex flex-1 flex-col">
-				<BrandMark />
 				<CeremonyHeader
 					icon={<FingerprintIcon className="size-5" aria-hidden="true" />}
 					title="Sign in to Switchboard"

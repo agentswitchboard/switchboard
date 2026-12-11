@@ -1,8 +1,4 @@
-import {
-	BrandMark,
-	CeremonyFrame,
-	CeremonyHeader,
-} from '@agent-collaboration/switchboard-ui/ceremony';
+import { CeremonyFrame, CeremonyHeader } from '@agent-collaboration/switchboard-ui/ceremony';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { CheckIcon, CopyIcon, DownloadIcon, KeyRoundIcon, PrinterIcon } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
@@ -75,7 +71,6 @@ export function RecoveryCodesView(props: RecoveryCodesViewProps): ReactElement {
 	return (
 		<CeremonyFrame isPhone={isPhone}>
 			<div data-sb-view="recovery-codes" className="flex flex-1 flex-col">
-				<BrandMark />
 				<CeremonyHeader
 					icon={<KeyRoundIcon className="size-5" aria-hidden="true" />}
 					title="Save your recovery codes"

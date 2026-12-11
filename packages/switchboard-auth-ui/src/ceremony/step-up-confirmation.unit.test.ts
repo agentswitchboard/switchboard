@@ -80,7 +80,7 @@ it.each([
 	{ surface: undefined, background: 'bg-card' },
 	{ surface: 'recessed', background: 'bg-input' },
 ] as const)(
-	'frames the $surface surface as one compact card with its switches together and Cancel in its own row beneath',
+	'frames the $surface surface as one compact card with one footer: icon switches on the left, Cancel on the right',
 	({ surface, background }) => {
 		renderForm({ activeMethod: 'app', ...(surface === undefined ? {} : { surface }) });
 		const section = document.getElementById('step-up');
@@ -94,25 +94,70 @@ it.each([
 				background,
 			]),
 		);
-		const switches = [...(section?.querySelectorAll('[data-sb-step-up-switch]') ?? [])];
+
+		// One hairline footer holds both the method switches and Cancel, at its two ends.
+		const footer = section?.querySelector('[data-sb-step-up-footer]');
+		expect(footer?.className.split(/\s+/u)).toEqual(
+			expect.arrayContaining(['justify-between', 'border-t', 'border-border-subtle']),
+		);
+		const switches = [...(footer?.querySelectorAll('[data-sb-step-up-switch]') ?? [])];
 		expect(switches.map((button) => button.textContent)).toEqual(['Recovery code', 'Passkey']);
-		const switchRow = switches[0]?.parentElement;
-		expect(switches.every((button) => button.parentElement === switchRow)).toBe(true);
-		expect(switchRow?.className.split(/\s+/u)).toContain('justify-center');
-		// Outline method switches: a visible border on a transparent fill.
+		const switchGroup = switches[0]?.parentElement;
+		expect(switches.every((button) => button.parentElement === switchGroup)).toBe(true);
+		expect(footer?.firstElementChild).toBe(switchGroup);
+		expect(footer?.lastElementChild).toBe(document.getElementById('step-up-cancel'));
+
+		// Outline method switches, each with its method's icon.
 		for (const button of switches) {
 			expect(button.className.split(/\s+/u)).toEqual(
 				expect.arrayContaining(['border-border', 'bg-transparent']),
 			);
 		}
+		expect(switches[0]?.querySelector('svg.lucide-key-round')).not.toBeNull();
+		expect(switches[1]?.querySelector('svg.lucide-fingerprint')).not.toBeNull();
+	},
+);
 
-		// Cancel sits alone in a separate centered row after the switches, never beside them.
-		const cancelRow = document.getElementById('step-up-cancel')?.parentElement;
-		expect(cancelRow).toBeInstanceOf(HTMLElement);
-		expect(cancelRow).not.toBe(switchRow);
-		expect(cancelRow?.querySelectorAll('[data-sb-step-up-switch]')).toHaveLength(0);
-		expect(cancelRow?.className.split(/\s+/u)).toContain('justify-center');
-		expect(switchRow?.nextElementSibling).toBe(cancelRow);
+it.each([
+	{
+		label: 'a passkey that did not complete',
+		errorMessage: "Passkey didn't complete — use a code or retry.",
+		noticeTone: undefined,
+		expectedTone: 'warning',
+		boxClass: 'bg-muted/40',
+		iconClass: 'text-warning',
+	},
+	{
+		label: 'a refused code',
+		errorMessage: "That code wasn't accepted. Check the code and try again, or cancel.",
+		noticeTone: undefined,
+		expectedTone: 'destructive',
+		boxClass: 'bg-destructive-tint',
+		iconClass: 'text-destructive',
+	},
+	{
+		label: 'an explicit tone',
+		errorMessage: "Couldn't confirm right now. Try again, or cancel.",
+		noticeTone: 'warning',
+		expectedTone: 'warning',
+		boxClass: 'bg-muted/40',
+		iconClass: 'text-warning',
+	},
+] as const)(
+	'shows $label as one calm $expectedTone notice',
+	({ errorMessage, noticeTone, expectedTone, boxClass, iconClass }) => {
+		renderForm({
+			activeMethod: 'app',
+			errorMessage,
+			...(noticeTone === undefined ? {} : { noticeTone }),
+		});
+
+		const notice = document.getElementById('step-up-error');
+		expect(notice?.getAttribute('role')).toBe('alert');
+		expect(notice?.getAttribute('data-sb-notice-tone')).toBe(expectedTone);
+		expect(notice?.textContent).toBe(errorMessage);
+		expect(notice?.className.split(/\s+/u)).toContain(boxClass);
+		expect(notice?.querySelector('svg')?.getAttribute('class')?.split(/\s+/u)).toContain(iconClass);
 	},
 );
 
