@@ -28,6 +28,8 @@ import { z } from 'zod';
 interface PendingSleep {
 	readonly targetMs: number;
 	readonly wake: (nowMs: number) => void;
+	/** `advances` when the sleep was registered: which clock tick parked it. */
+	readonly registeredAtAdvance: number;
 }
 
 /**
@@ -82,7 +84,7 @@ export class ControlledApprovalClock implements ApprovalWaitClock {
 			this.notifyChange();
 			return () => undefined;
 		}
-		const sleep: PendingSleep = { targetMs, wake };
+		const sleep: PendingSleep = { targetMs, wake, registeredAtAdvance: this.advances };
 		this.pending.add(sleep);
 		this.notifyChange();
 		return () => {
@@ -110,6 +112,11 @@ export class ControlledApprovalClock implements ApprovalWaitClock {
 		return this.pending.size === 0
 			? null
 			: Math.min(...[...this.pending].map((sleep) => sleep.targetMs));
+	}
+
+	/** Whether a sleep registered since time last moved is still outstanding: the wait has parked. */
+	hasSleepParkedSinceLastAdvance(): boolean {
+		return [...this.pending].some((sleep) => sleep.registeredAtAdvance === this.advances);
 	}
 
 	/** How many times time has moved; each step of a gated wait must see a poll after it. */
@@ -169,13 +176,24 @@ export interface ControlledPortalPeers {
 	/** Host -> IPv4 answers for the workerd leg's DNS-over-HTTPS check. */
 	readonly dnsAnswers: Map<string, readonly string[]>;
 	/**
-	 * The earliest sleep target, once the system is quiet: no Central request in flight, and the
-	 * Portal has registered a fresh sleep since the last poll answer. Advancing only then keeps
-	 * the clock from outrunning real I/O on either leg.
+	 * The earliest sleep target, once the system is quiet: no Central request in flight, this
+	 * tick's poll answered, and the Portal has registered a fresh future sleep since that answer.
+	 * Advancing only then keeps the clock from outrunning real I/O on either leg.
 	 */
 	nextQuietSleep(): Promise<number>;
+	/**
+	 * Ends every open `/sleep` long-poll (503) and releases every held poll, so a workerd
+	 * runtime is never disposed while it still waits on the peers. Call before closing a leg.
+	 */
+	abortPendingSleeps(): void;
 	reset(): void;
 	close(): Promise<void>;
+}
+
+/** An open `/sleep` long-poll from the workerd Portal. */
+interface OpenSleepResponse {
+	readonly response: ServerResponse;
+	cancel: () => void;
 }
 
 async function readBody(request: IncomingMessage): Promise<string> {
@@ -201,23 +219,54 @@ export async function startControlledPortalPeers(props: {
 	let centralInFlight = 0;
 	let lastPollAnswerRegistration = 0;
 	let lastPollAnswerAdvance = 0;
-	// With poll interval = heartbeat interval, each tick polls once. Time moves again only after
-	// that poll was answered and the Portal then registered its next sleep, so the clock can
-	// never outrun Central, Vault or socket I/O on either leg.
+	/** Moves on `reset` and `abortPendingSleeps`; a held poll from an older generation is let go. */
+	let heldPollGeneration = 0;
+	const openSleepResponses = new Set<OpenSleepResponse>();
+
+	/*
+	 * With poll interval = heartbeat interval, each tick polls once. The Portal polls concurrently
+	 * with its schedule: after a tick it parks a "round" sleep while the poll is outstanding, and
+	 * only after it has processed the answer does it cancel that sleep and park a fresh one. A
+	 * registration counts as fresh only if it follows the answer, so the controlled Central holds
+	 * each poll answer until the round sleep is parked (`holdPollUntilPortalParks`). After the
+	 * answer, the only registration that can follow is the Portal's post-answer one. Without the
+	 * hold, a round sleep parked after Central answered but before the Portal processed the answer
+	 * (a workerd `/sleep` in transit, or a late stream pull) passed for fresh; the advance then woke
+	 * it with the poll still outstanding, that tick had no poll, and the gate waited forever.
+	 */
 	const nextQuietSleep = async (): Promise<number> => {
 		const target = clock.earliestTarget();
 		if (
 			centralInFlight === 0 &&
 			lastPollAnswerAdvance === clock.advances &&
 			clock.registrations > lastPollAnswerRegistration &&
-			target !== null
+			target !== null &&
+			target > clock.nowMs()
 		)
 			return target;
 		await clock.waitForChange();
 		return await nextQuietSleep();
 	};
+
+	/** Resolves once the Portal parked a sleep this tick, or the hold is released. */
+	const holdPollUntilPortalParks = async (isReleased: () => boolean): Promise<void> => {
+		if (isReleased() || clock.hasSleepParkedSinceLastAdvance()) return;
+		await clock.waitForChange();
+		await holdPollUntilPortalParks(isReleased);
+	};
+
 	const peers: ControlledPortalPeers = {
 		nextQuietSleep,
+		abortPendingSleeps: () => {
+			heldPollGeneration += 1;
+			for (const openSleep of openSleepResponses) {
+				openSleepResponses.delete(openSleep);
+				openSleep.cancel();
+				if (openSleep.response.headersSent) openSleep.response.destroy();
+				else answerJson(openSleep.response, { error: 'peers-closing' }, 503);
+			}
+			clock.notifyChange();
+		},
 		origin: '',
 		centralSocketPath: `${props.socketDirectory}/central.sock`,
 		clock,
@@ -229,6 +278,9 @@ export async function startControlledPortalPeers(props: {
 		startPlan: {},
 		dnsAnswers: new Map(),
 		reset: () => {
+			// A poll still held from an earlier test answers now; its wait is already over.
+			heldPollGeneration += 1;
+			clock.notifyChange();
 			// A new wait's first step needs only its own first sleep.
 			lastPollAnswerAdvance = clock.advances;
 			lastPollAnswerRegistration = clock.registrations;
@@ -243,6 +295,12 @@ export async function startControlledPortalPeers(props: {
 
 	async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
 		const url = new URL(request.url ?? '/', 'http://peers.invalid');
+		// Tracked from arrival, so a request the caller abandons while its body is still being read
+		// is seen as closed rather than parked afterwards with nobody left to answer.
+		let connectionClosed = false;
+		response.on('close', () => {
+			connectionClosed = true;
+		});
 		if (url.pathname === '/internal/mcp-portal') {
 			centralInFlight += 1;
 			clock.notifyChange();
@@ -258,14 +316,22 @@ export async function startControlledPortalPeers(props: {
 				return;
 			case '/sleep': {
 				const { targetMs } = sleepRequestSchema.parse(JSON.parse(body));
+				// The Portal cancelled this sleep before it could be parked.
+				if (connectionClosed) return;
 				let answered = false;
-				const cancel = clock.register(targetMs, (nowMs) => {
+				const openSleep: OpenSleepResponse = { response, cancel: () => undefined };
+				openSleepResponses.add(openSleep);
+				openSleep.cancel = clock.register(targetMs, (nowMs) => {
 					answered = true;
+					openSleepResponses.delete(openSleep);
 					answerJson(response, { nowMs });
 				});
-				response.on('close', () => {
-					if (!answered) cancel();
-				});
+				const cancelUnanswered = (): void => {
+					openSleepResponses.delete(openSleep);
+					if (!answered) openSleep.cancel();
+				};
+				response.on('close', cancelUnanswered);
+				request.on('aborted', cancelUnanswered);
 				return;
 			}
 			case '/start':
@@ -279,6 +345,10 @@ export async function startControlledPortalPeers(props: {
 				peers.centralCalls.push({ entry: typeof entry === 'string' ? entry : null, body: parsed });
 				const { call } = parsed;
 				if (call.operation === 'pollDecision') {
+					const generation = heldPollGeneration;
+					await holdPollUntilPortalParks(
+						() => connectionClosed || generation !== heldPollGeneration,
+					);
 					// A fresh sleep must follow this answer before time may move again.
 					lastPollAnswerRegistration = clock.registrations;
 					lastPollAnswerAdvance = clock.advances;

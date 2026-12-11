@@ -242,6 +242,8 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 		});
 		afterAll(async () => {
 			observations.set(legName, observed);
+			// No open `/sleep` long-poll may outlive the leg: workerd disposal would wait on it.
+			peers?.abortPendingSleeps();
 			await leg?.close();
 			await peers?.close();
 			await rm(socketDirectory, { recursive: true, force: true });
@@ -481,6 +483,7 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 		});
 
 		it('refuses to unlock after the persisted Vault restarts with the wrong KEK', async () => {
+			peers.abortPendingSleeps();
 			await leg.close();
 			leg = await startPortalHostLeg(legName, {
 				peers,
