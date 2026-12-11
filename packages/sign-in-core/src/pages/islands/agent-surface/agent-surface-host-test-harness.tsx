@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import type { AgentTaskLockPort } from '@agent-collaboration/switchboard-genui';
+import type { AgentTaskMemory } from '@agent-collaboration/switchboard-genui';
 import { SwitchboardShell, WorkbenchShell } from '@agent-collaboration/switchboard-ui';
 import * as React from 'react';
 
@@ -51,7 +51,7 @@ export interface AgentSurfaceHostHarnessProps {
 	readonly createId: () => string;
 	readonly page?: 'approvals' | 'workbench';
 	readonly isTargetAvailable?: (targetRef: string) => boolean;
-	readonly lock?: AgentTaskLockPort;
+	readonly taskMemory?: AgentTaskMemory;
 }
 
 /** A signed-in page inside the real shell, with the unmounted agent surface host around it. */
@@ -67,7 +67,7 @@ export function AgentSurfaceHostHarness(props: AgentSurfaceHostHarnessProps): Re
 			{...(props.isTargetAvailable === undefined
 				? {}
 				: { isTargetAvailable: props.isTargetAvailable })}
-			{...(props.lock === undefined ? {} : { lock: props.lock })}
+			{...(props.taskMemory === undefined ? {} : { taskMemory: props.taskMemory })}
 		>
 			{(slots): React.ReactNode => (
 				<SwitchboardShell

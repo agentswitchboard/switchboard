@@ -4,13 +4,15 @@ import type {
 	KnownWorkspaceSummary,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import {
+	agentTaskConflictMessage,
 	createAgentSurfacePlacementStore,
+	createAgentTaskMemory,
 	createAgentTaskStore,
 	formatFoldedTaskLine,
 	type AgentSurfaceEnumerableStorage,
 	type AgentSurfacePlacement,
 	type AgentTask,
-	type AgentTaskLockPort,
+	type AgentTaskMemory,
 	type TaskWriteOutcome,
 } from '@agent-collaboration/switchboard-genui';
 import {
@@ -35,18 +37,16 @@ import {
 	appendAskTurn,
 	applyCompletedAnswer,
 	browserAgentSurfaceStorage,
-	createSerializedTaskWriter,
 	describeAgentFilledFields,
 	editDraftField,
 	emptyIncomingAnswer,
 	interruptAnswer,
-	markNoLongerAvailable,
 	MAX_AGENT_ASK_LENGTH,
 	MAX_AGENT_TASK_TURNS,
 	resolveWriteOutcome,
+	restoreScopeTask,
 	retryInterruptedTurn,
 	type IncomingAnswer,
-	type HostTaskResolution,
 } from '#sign-in-core/pages/islands/agent-surface/agent-surface-lifecycle';
 import {
 	AgentSurfaceAskInput,
@@ -68,18 +68,22 @@ export interface AgentSurfaceHostProps {
 	readonly navigation: SignedInNavigationState;
 	/** Sends one ask to the agent (DEL-AS-3 supplies the compose-route transport). */
 	readonly onSendAsk: AgentAskTransport;
-	/** Where placement and task are kept; defaults to `window.localStorage`. */
+	/** Where the surface placement is kept; defaults to `window.localStorage`. Tasks never are. */
 	readonly storage?: AgentSurfaceEnumerableStorage | null;
-	readonly lock?: AgentTaskLockPort;
+	/**
+	 * Where tasks live for the page's life (in memory only, D20); defaults to the host's own. Pass
+	 * one to share it with sign-out clearing.
+	 */
+	readonly taskMemory?: AgentTaskMemory;
 	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
 	/** Goes to another page; defaults to `location.assign`. */
 	readonly onNavigate?: (href: string) => void;
-	/** Whether a restored draft's target still exists; a missing one shows "No longer available". */
+	/** Whether a draft's target still exists; a missing one shows "No longer available". */
 	readonly isTargetAvailable?: (targetRef: string) => boolean;
 	readonly cardTitleFor?: (cardKind: string) => string;
 	readonly fieldLabelFor?: (cardKind: string, fieldId: string) => string;
-	/** Mints task and turn ids; defaults to `crypto.randomUUID`. */
+	/** Mints task and turn ids; defaults to the browser's UUIDv7. */
 	readonly createId?: () => string;
 	/** Fixes the viewport tier (tests); omitted, the viewport decides. */
 	readonly forcedTier?: WorkbenchTier;
@@ -97,20 +101,26 @@ const ANSWER_READY = 'Answer ready';
 /**
  * The agent surface's host (M1, M4). It owns where the surface sits per person and organization,
  * ⌘K and Escape, the instant local matches, sending asks and the task they start (through the
- * task store), and places one `AgentSurfaceFrame` in the shell's pane, dock or floating slot, or a
- * Workbench page's reader or docked override. Not mounted in the live shell until DEL-AS-3 (D32).
+ * in-memory task store), and places one `AgentSurfaceFrame` in the shell's pane, dock or floating
+ * slot, or a Workbench page's reader or docked override. Not mounted in the live shell until
+ * DEL-AS-3 (D32).
  *
- * Keyed by person and organization (as `LiveComposeNudgeHost` is keyed by organization): another
- * person or organization starts a fresh scope, and leaving a scope retires its answer in flight.
+ * The task memory outlives each scope; scopes are keyed by person and organization (as
+ * `LiveComposeNudgeHost` is keyed by organization), so another organization starts a fresh scope,
+ * leaving one retires its answer in flight, and coming back finds its task folded (R7).
  */
 export function AgentSurfaceHost(props: AgentSurfaceHostProps): React.ReactElement {
+	const [ownTaskMemory] = React.useState(createAgentTaskMemory);
+	const taskMemory = props.taskMemory ?? ownTaskMemory;
 	const scopeKey = `${props.navigation.personId ?? 'anon'}:${props.navigation.activeOrganization.organizationId}`;
-	return <AgentSurfaceHostScope key={scopeKey} {...props} />;
+	return <AgentSurfaceHostScope key={scopeKey} {...props} taskMemory={taskMemory} />;
 }
 
 /** One person's agent surface in one organization, for as long as both stay the same. */
-function AgentSurfaceHostScope(props: AgentSurfaceHostProps): React.ReactElement {
-	const { navigation, onSendAsk } = props;
+function AgentSurfaceHostScope(
+	props: AgentSurfaceHostProps & { readonly taskMemory: AgentTaskMemory },
+): React.ReactElement {
+	const { navigation, onSendAsk, taskMemory } = props;
 	const organizationId = navigation.activeOrganization.organizationId;
 	const personId = navigation.personId;
 	const createId = props.createId ?? defaultCreateAgentId;
@@ -118,26 +128,33 @@ function AgentSurfaceHostScope(props: AgentSurfaceHostProps): React.ReactElement
 	const cardTitleFor = props.cardTitleFor;
 	const fieldLabelFor = props.fieldLabelFor;
 
-	const [storage] = React.useState((): AgentSurfaceEnumerableStorage | null =>
-		props.storage === undefined ? browserAgentSurfaceStorage() : props.storage,
-	);
-	const lock = props.lock;
-	// Without a person id the surface cannot be keyed per person, so it keeps nothing in storage.
-	const stores = React.useMemo(() => {
-		const keyedStorage = personId === undefined ? null : storage;
-		const identity = { storage: keyedStorage, personId: personId ?? 'unknown', organizationId };
+	// Without a person id the placement cannot be keyed per person, so it is not stored either.
+	const [stores] = React.useState(() => {
+		const storage =
+			personId === undefined
+				? null
+				: props.storage === undefined
+					? browserAgentSurfaceStorage()
+					: props.storage;
+		const keyedPersonId = personId ?? 'anon';
 		return {
-			placement: createAgentSurfacePlacementStore(identity),
-			task: createAgentTaskStore({ ...identity, ...(lock === undefined ? {} : { lock }) }),
+			placement: createAgentSurfacePlacementStore({
+				storage,
+				personId: keyedPersonId,
+				organizationId,
+			}),
+			task: createAgentTaskStore({ memory: taskMemory, personId: keyedPersonId, organizationId }),
 		};
-	}, [storage, personId, organizationId, lock]);
-	const writer = React.useMemo(() => createSerializedTaskWriter(stores.task), [stores]);
+	});
+	const [initialTask] = React.useState(() =>
+		restoreScopeTask(stores.task, props.isTargetAvailable),
+	);
 
 	const [placement, setPlacement] = React.useState<AgentSurfacePlacement>(() => ({
 		...stores.placement.load(),
 		openness: 'folded',
 	}));
-	const [task, setTaskState] = React.useState<AgentTask | null>(null);
+	const [task, setTaskState] = React.useState<AgentTask | null>(initialTask);
 	const [inputText, setInputText] = React.useState('');
 	const [selectedMatchIndex, setSelectedMatchIndex] = React.useState<number | null>(null);
 	const [streaming, setStreaming] = React.useState<StreamingAnswer | null>(null);
@@ -145,11 +162,7 @@ function AgentSurfaceHostScope(props: AgentSurfaceHostProps): React.ReactElement
 	const [announcement, setAnnouncement] = React.useState<AgentSurfaceAnnouncement | null>(null);
 	const [workbenchPages, setWorkbenchPages] = React.useState(0);
 
-	const isTargetAvailableRef = React.useRef(props.isTargetAvailable);
-	React.useEffect(() => {
-		isTargetAvailableRef.current = props.isTargetAvailable;
-	});
-	const taskRef = React.useRef<AgentTask | null>(null);
+	const taskRef = React.useRef<AgentTask | null>(initialTask);
 	const streamingRef = React.useRef<StreamingAnswer | null>(null);
 	const epochRef = React.useRef(0);
 	const openerRef = React.useRef<HTMLElement | null>(null);
@@ -172,74 +185,32 @@ function AgentSurfaceHostScope(props: AgentSurfaceHostProps): React.ReactElement
 		setStreaming(null);
 	}, []);
 
-	const applyResolution = React.useCallback(
-		(resolution: HostTaskResolution): void => {
+	/** Shows what one write left: the written task, the newer task that won, or no task. */
+	const applyWrite = React.useCallback(
+		(outcome: TaskWriteOutcome): void => {
+			const resolution = resolveWriteOutcome(outcome);
 			if (resolution.kind === 'ended') {
 				stopStreaming();
 				setTask(null);
 				return;
 			}
 			setTask(resolution.task);
-			setNotice(resolution.updatedElsewhere ? 'Updated in another tab' : null);
-			if (resolution.updatedElsewhere) announce('Updated in another tab');
+			setNotice(resolution.updatedElsewhere ? agentTaskConflictMessage : null);
+			if (resolution.updatedElsewhere) announce(agentTaskConflictMessage);
 		},
 		[announce, setTask, stopStreaming],
 	);
 
-	// The scope's own task comes back folded (R6); the placement already loaded folded above.
-	React.useEffect(() => {
-		epochRef.current += 1;
-		const epoch = epochRef.current;
-		void stores.task.restore().then(async (restored): Promise<void> => {
-			if (epochRef.current !== epoch || restored.kind !== 'restored') return;
-			const targetRef = restored.task.draft?.targetRef ?? null;
-			const isTargetAvailable = isTargetAvailableRef.current;
-			const targetGone =
-				targetRef !== null &&
-				isTargetAvailable !== undefined &&
-				!isTargetAvailable(targetRef) &&
-				restored.task.state.kind !== 'no-longer-available';
-			setTask(restored.task);
-			if (!targetGone) return;
-			await writer.write(
-				() => (taskRef.current === null ? null : markNoLongerAvailable(taskRef.current)),
-				(outcome): void => {
-					if (epochRef.current === epoch) applyResolution(resolveWriteOutcome(outcome));
-				},
-			);
-		});
-		return (): void => {
-			// Leaving the scope (another organization, or the page going away) retires its answer:
-			// a late answer for it is dropped (R7).
+	// Leaving the scope (another organization, or the page going away) retires its answer in flight:
+	// a late answer for it is dropped (R7).
+	React.useEffect(
+		() => (): void => {
 			epochRef.current += 1;
 			streamingRef.current?.controller.abort();
 			streamingRef.current = null;
-		};
-	}, [stores, writer, setTask, applyResolution]);
-
-	// Another tab's change shows when this tab is next focused (R6, D19).
-	React.useEffect(() => {
-		function refreshFromStorage(): void {
-			const snapshot = stores.task.read();
-			const current = taskRef.current;
-			if (snapshot.kind === 'active') {
-				if (streamingRef.current !== null && snapshot.task.taskId === current?.taskId) return;
-				if (
-					current?.taskId !== snapshot.task.taskId ||
-					current.revision !== snapshot.task.revision
-				) {
-					setTask(snapshot.task);
-				}
-				return;
-			}
-			if (current !== null) {
-				stopStreaming();
-				setTask(null);
-			}
-		}
-		window.addEventListener('focus', refreshFromStorage);
-		return (): void => window.removeEventListener('focus', refreshFromStorage);
-	}, [stores, setTask, stopStreaming]);
+		},
+		[],
+	);
 
 	const updatePlacement = React.useCallback(
 		(change: Partial<AgentSurfacePlacement>): void => {
@@ -316,10 +287,9 @@ function AgentSurfaceHostScope(props: AgentSurfaceHostProps): React.ReactElement
 			const epoch = epochRef.current;
 			const controller = new AbortController();
 			let incoming = emptyIncomingAnswer(turnId);
-			const begin: StreamingAnswer = { incoming, controller };
 			streamingRef.current?.controller.abort();
-			streamingRef.current = begin;
-			setStreaming(begin);
+			streamingRef.current = { incoming, controller };
+			setStreaming(streamingRef.current);
 			const isCurrent = (): boolean =>
 				epochRef.current === epoch && streamingRef.current?.controller === controller;
 			let completed = false;
@@ -343,43 +313,34 @@ function AgentSurfaceHostScope(props: AgentSurfaceHostProps): React.ReactElement
 							proposedCard: { cardKind: event.cardKind, targetRef: event.targetRef },
 						};
 					}
-					const progressed: StreamingAnswer = { incoming, controller };
-					streamingRef.current = progressed;
-					setStreaming(progressed);
+					streamingRef.current = { incoming, controller };
+					setStreaming(streamingRef.current);
 				}
 			} catch {
 				completed = false;
 			}
+			// A late answer for another organization, or for a cancelled task, is dropped here; the
+			// store's ended marker refuses it even if it got this far (D29).
 			if (!isCurrent()) return;
 			streamingRef.current = null;
 			setStreaming(null);
-			let filledLabels: readonly string[] = [];
-			const finished = incoming;
-			await writer.write(
-				() => {
-					const current = taskRef.current;
-					if (current === null || current.taskId !== askedTask.taskId) return null;
-					if (!completed) return interruptAnswer(current, finished);
-					const applied = applyCompletedAnswer(current, finished);
-					const cardKind = applied.task.draft?.cardKind ?? '';
-					filledLabels = applied.filledFieldIds.map(
-						(fieldId) => fieldLabelFor?.(cardKind, fieldId) ?? fieldId,
-					);
-					return applied.task;
-				},
-				(outcome): void => {
-					// A late answer for another organization, or for a cancelled task, is dropped.
-					if (epochRef.current !== epoch) return;
-					applyResolution(resolveWriteOutcome(outcome));
-					if (outcome.kind === 'written' && completed) {
-						announce(
-							filledLabels.length > 0 ? describeAgentFilledFields(filledLabels) : ANSWER_READY,
-						);
-					}
-				},
+			const current = taskRef.current;
+			if (current === null || current.taskId !== askedTask.taskId) return;
+			if (!completed) {
+				applyWrite(stores.task.saveTask(interruptAnswer(current, incoming)));
+				return;
+			}
+			const applied = applyCompletedAnswer(current, incoming);
+			const outcome = stores.task.saveTask(applied.task);
+			applyWrite(outcome);
+			if (outcome.kind !== 'written') return;
+			const cardKind = applied.task.draft?.cardKind ?? '';
+			const filledLabels = applied.filledFieldIds.map(
+				(fieldId) => fieldLabelFor?.(cardKind, fieldId) ?? fieldId,
 			);
+			announce(filledLabels.length > 0 ? describeAgentFilledFields(filledLabels) : ANSWER_READY);
 		},
-		[announce, applyResolution, fieldLabelFor, onSendAsk, writer],
+		[announce, applyWrite, fieldLabelFor, onSendAsk, stores],
 	);
 
 	const sendAsk = React.useCallback(async (): Promise<void> => {
@@ -391,92 +352,51 @@ function AgentSurfaceHostScope(props: AgentSurfaceHostProps): React.ReactElement
 			if (busy || current.turns.length >= MAX_AGENT_TASK_TURNS) return;
 		}
 		const turnId = createId();
-		const epoch = epochRef.current;
-		setInputText('');
 		setSelectedMatchIndex(null);
-		const settle = (outcome: TaskWriteOutcome): void => {
-			if (epochRef.current === epoch) applyResolution(resolveWriteOutcome(outcome));
-		};
-		let outcome: TaskWriteOutcome | null;
-		if (current === null) {
-			outcome = await stores.task.startTask({
-				taskId: createId(),
-				state: { kind: 'working', turnId },
-				turns: [{ turnId, ask, reply: null }],
-				draft: null,
-				viewHandoff: null,
-			});
-			settle(outcome);
-		} else {
-			outcome = await writer.write(
-				() => (taskRef.current === null ? null : appendAskTurn(taskRef.current, turnId, ask)),
-				settle,
-			);
-		}
-		if (outcome?.kind !== 'written') {
-			// Another tab's task won or this one ended: the ask was not sent, so its text comes back.
-			if (epochRef.current === epoch) setInputText(ask);
-			return;
-		}
-		if (epochRef.current === epoch) await runAnswer(outcome.task, turnId);
-	}, [applyResolution, createId, inputText, runAnswer, stores, writer]);
+		const outcome =
+			current === null
+				? stores.task.startTask({
+						taskId: createId(),
+						state: { kind: 'working', turnId },
+						turns: [{ turnId, ask, reply: null }],
+						draft: null,
+						viewHandoff: null,
+					})
+				: stores.task.saveTask(appendAskTurn(current, turnId, ask));
+		applyWrite(outcome);
+		// Not written: the ask was not sent, so its text stays in the input.
+		if (outcome.kind !== 'written') return;
+		setInputText('');
+		await runAnswer(outcome.task, turnId);
+	}, [applyWrite, createId, inputText, runAnswer, stores]);
 
 	const retry = React.useCallback(async (): Promise<void> => {
-		const epoch = epochRef.current;
-		const outcome = await writer.write(
-			() => (taskRef.current === null ? null : retryInterruptedTurn(taskRef.current)),
-			(settled): void => {
-				if (epochRef.current === epoch) applyResolution(resolveWriteOutcome(settled));
-			},
-		);
-		if (outcome?.kind === 'written' && outcome.task.state.kind === 'working') {
+		const current = taskRef.current;
+		const retried = current === null ? null : retryInterruptedTurn(current);
+		if (retried === null) return;
+		const outcome = stores.task.saveTask(retried);
+		applyWrite(outcome);
+		if (outcome.kind === 'written' && outcome.task.state.kind === 'working') {
 			await runAnswer(outcome.task, outcome.task.state.turnId);
 		}
-	}, [applyResolution, runAnswer, writer]);
+	}, [applyWrite, runAnswer, stores]);
 
-	const cancelTask = React.useCallback(async (): Promise<void> => {
+	const cancelTask = React.useCallback((): void => {
 		const current = taskRef.current;
 		if (current === null) return;
 		stopStreaming();
+		stores.task.endTask(current.taskId);
 		setTask(null);
 		setNotice(null);
-		await stores.task.endTask(current.taskId);
 	}, [setTask, stopStreaming, stores]);
 
-	// Each keystroke shows at once and is saved in order; the save carries every edit made so far.
-	const pendingEditsRef = React.useRef(0);
 	const editField = React.useCallback(
 		(fieldId: string, value: string): void => {
 			const current = taskRef.current;
 			const edited = current === null ? null : editDraftField(current, fieldId, value);
-			if (edited === null) return;
-			setTask(edited);
-			pendingEditsRef.current += 1;
-			const epoch = epochRef.current;
-			void writer.write(
-				() => {
-					const latest = taskRef.current;
-					if (latest === null) pendingEditsRef.current -= 1;
-					return latest;
-				},
-				(outcome): void => {
-					pendingEditsRef.current -= 1;
-					if (epochRef.current !== epoch) return;
-					const latest = taskRef.current;
-					if (
-						outcome.kind === 'written' &&
-						pendingEditsRef.current > 0 &&
-						latest?.taskId === outcome.task.taskId
-					) {
-						// Later keystrokes are still queued: keep them, take the stored revision.
-						setTask({ ...latest, revision: outcome.task.revision });
-						return;
-					}
-					applyResolution(resolveWriteOutcome(outcome));
-				},
-			);
+			if (edited !== null) applyWrite(stores.task.saveTask(edited));
 		},
-		[applyResolution, setTask, writer],
+		[applyWrite, stores],
 	);
 
 	const registerWorkbenchPage = React.useCallback((): (() => void) => {
@@ -568,9 +488,7 @@ function AgentSurfaceHostScope(props: AgentSurfaceHostProps): React.ReactElement
 						onRetry={(): void => {
 							void retry();
 						}}
-						onCancel={(): void => {
-							void cancelTask();
-						}}
+						onCancel={cancelTask}
 					/>
 				)
 			}

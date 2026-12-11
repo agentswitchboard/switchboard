@@ -1,7 +1,8 @@
 import {
-	clearAgentSurfaceKeysForPerson,
+	clearAgentSurfaceForPerson as clearAgentSurfaceInMemoryAndStorage,
 	type AgentSurfaceEnumerableStorage,
 	type AgentTask,
+	type AgentTaskMemory,
 	type AgentTaskStore,
 	type CardDraft,
 	type TaskWriteOutcome,
@@ -12,7 +13,10 @@ export const MAX_AGENT_ASK_LENGTH = 600;
 /** Most turns one task keeps. */
 export const MAX_AGENT_TASK_TURNS = 20;
 
-/** `window.localStorage`, or null where the browser denies it (the store then keeps memory). */
+/**
+ * `window.localStorage` for the surface placement, or null where the browser denies it (the
+ * placement then lasts in memory). Tasks never use it (D20).
+ */
 export function browserAgentSurfaceStorage(): AgentSurfaceEnumerableStorage | null {
 	try {
 		return typeof window === 'undefined' ? null : window.localStorage;
@@ -22,16 +26,24 @@ export function browserAgentSurfaceStorage(): AgentSurfaceEnumerableStorage | nu
 }
 
 /**
- * Removes every agent task, exchange, draft and placement the person left in this browser, in
- * every organization (R7). Called on sign-out, before the person leaves the page.
+ * Sign-out (R7): forgets every agent task, exchange, draft and ended marker the person has in the
+ * page's task memory, and removes every placement they left in browser storage, in every
+ * organization. Called before the person leaves the page.
  */
-export function clearAgentSurfaceForPerson(
-	storage: AgentSurfaceEnumerableStorage | null,
-	personId: string,
-	knownOrganizationIds: readonly string[] = [],
-): void {
-	if (storage === null) return;
-	clearAgentSurfaceKeysForPerson(storage, personId, knownOrganizationIds);
+export function clearAgentSurfaceForPerson(props: {
+	readonly storage: AgentSurfaceEnumerableStorage | null;
+	readonly taskMemory: AgentTaskMemory | null;
+	readonly personId: string;
+	readonly knownOrganizationIds?: readonly string[];
+}): void {
+	clearAgentSurfaceInMemoryAndStorage({
+		memory: props.taskMemory,
+		storage: props.storage,
+		personId: props.personId,
+		...(props.knownOrganizationIds === undefined
+			? {}
+			: { knownOrganizationIds: props.knownOrganizationIds }),
+	});
 }
 
 /** The ask the person sent, as a new turn awaiting its answer. */
@@ -160,37 +172,27 @@ export function resolveWriteOutcome(outcome: TaskWriteOutcome): HostTaskResoluti
 	}
 }
 
-export interface SerializedTaskWriter {
-	/**
-	 * Queues one write: `derive` runs only after every earlier write has saved and been settled, so
-	 * it reads the task (and revision) the previous write left. `settle` runs before the next write
-	 * is derived. Returns null when `derive` has nothing to write.
-	 */
-	readonly write: (
-		derive: () => AgentTask | null,
-		settle: (outcome: TaskWriteOutcome) => void,
-	) => Promise<TaskWriteOutcome | null>;
-}
-
 /**
- * Serializes this tab's own writes so each is derived from the task the previous one wrote (a
- * person typing quickly never conflicts with themself). Another tab's write still conflicts.
+ * The task a scope opens with when the person comes back to this organization (folded, R6, R7): the
+ * one memory kept for it, a task left mid-answer as interrupted, and a draft whose target is gone
+ * marked no longer available. Null when there is none.
  */
-export function createSerializedTaskWriter(store: AgentTaskStore): SerializedTaskWriter {
-	let tail: Promise<unknown> = Promise.resolve();
-	return {
-		write: (derive, settle): Promise<TaskWriteOutcome | null> => {
-			const run = tail.then(async (): Promise<TaskWriteOutcome | null> => {
-				const next = derive();
-				if (next === null) return null;
-				const outcome = await store.saveTask(next);
-				settle(outcome);
-				return outcome;
-			});
-			tail = run.catch((): void => {});
-			return run;
-		},
-	};
+export function restoreScopeTask(
+	store: AgentTaskStore,
+	isTargetAvailable: ((targetRef: string) => boolean) | undefined,
+): AgentTask | null {
+	const restored = store.restore();
+	if (restored.kind !== 'restored') return null;
+	const { task } = restored;
+	const targetRef = task.draft?.targetRef ?? null;
+	const targetGone =
+		targetRef !== null &&
+		isTargetAvailable !== undefined &&
+		!isTargetAvailable(targetRef) &&
+		task.state.kind !== 'no-longer-available';
+	if (!targetGone) return task;
+	const outcome = store.saveTask(markNoLongerAvailable(task));
+	return outcome.kind === 'written' ? outcome.task : task;
 }
 
 /** The task with one draft field set by the person (its revision unchanged). */

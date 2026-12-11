@@ -14,7 +14,6 @@ export {
 } from './agent-surface-placement';
 export {
 	agentSurfacePlacementStorageKey,
-	agentTaskStorageKey,
 	clearAgentSurfaceKeysForPerson,
 	createMemoryFallbackStorage,
 	type AgentSurfaceEnumerableStorage,
@@ -39,16 +38,15 @@ export {
 	type AgentViewAction,
 	type AskDecision,
 	type CardDraft,
-	type DraftFieldValue,
 	type RestoreResult,
 	type StoredAgentTask,
 	type TaskTurn,
 	type TaskWriteOutcome,
 } from './agent-task';
 export {
+	clearAgentSurfaceForPerson,
+	createAgentTaskMemory,
 	createAgentTaskStore,
-	createBrowserAgentTaskLock,
-	createInProcessAgentTaskLock,
-	type AgentTaskLockPort,
+	type AgentTaskMemory,
 	type AgentTaskStore,
 } from './agent-task-store';

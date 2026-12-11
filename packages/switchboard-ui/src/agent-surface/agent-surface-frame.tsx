@@ -193,6 +193,7 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 		}
 	}
 
+	const foldedPresentation = isFoldedPresentation(presentation) ? presentation : null;
 	const origin = props.floatingOrigin;
 	const showsOrigin = origin !== null && (presentation === 'floating' || presentation === 'pill');
 
@@ -216,77 +217,82 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 			<div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
 				{liveMessage}
 			</div>
-			{isFoldedPresentation(presentation) ? (
+			{foldedPresentation === null ? null : (
 				<AgentSurfaceFoldedBar
-					presentation={presentation}
+					presentation={foldedPresentation}
 					foldedLine={props.foldedLine}
 					onOpen={props.onOpen}
 				/>
-			) : (
-				<>
-					{presentation === 'floating' ? (
-						<div
-							aria-hidden="true"
-							data-agent-drag-handle=""
-							data-dragging={dragging ? 'true' : 'false'}
-							className="flex h-6 shrink-0 items-center justify-center border-b border-border-subtle text-faint-foreground"
-							onPointerDown={startDrag}
-							onPointerMove={moveDrag}
-							onPointerUp={endDrag}
-							onPointerCancel={endDrag}
-						>
-							<GripHorizontalIcon className="size-4" />
-						</div>
-					) : null}
-					<div data-agent-surface-body="" className="flex flex-1 flex-col gap-3 p-3">
-						{props.input}
-						{props.exchange !== null ? (
-							<div
-								role="log"
-								aria-label="Task exchange"
-								aria-live="off"
-								tabIndex={0}
-								data-agent-surface-exchange=""
-								className="flex flex-col gap-2 rounded-md border border-border-subtle bg-muted p-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-							>
-								{props.exchange}
-							</div>
-						) : null}
-						{props.notice ?? null}
-						{props.card}
-					</div>
+			)}
+			{presentation === 'floating' ? (
+				<div
+					aria-hidden="true"
+					data-agent-drag-handle=""
+					data-dragging={dragging ? 'true' : 'false'}
+					className="flex h-6 shrink-0 items-center justify-center border-b border-border-subtle text-faint-foreground"
+					onPointerDown={startDrag}
+					onPointerMove={moveDrag}
+					onPointerUp={endDrag}
+					onPointerCancel={endDrag}
+				>
+					<GripHorizontalIcon className="size-4" />
+				</div>
+			) : null}
+			{/* Folded, the body stays mounted but hidden (out of view, the Tab order and the
+			    accessibility tree), so the same input keeps its unsent text for reopening (R3, R4). */}
+			<div
+				data-agent-surface-body=""
+				hidden={foldedPresentation !== null}
+				className={foldedPresentation === null ? 'flex flex-1 flex-col gap-3 p-3' : 'hidden'}
+			>
+				{props.input}
+				{props.exchange !== null ? (
 					<div
-						role="group"
-						aria-label="Agent surface location"
-						data-agent-surface-controls=""
-						className="flex shrink-0 items-center gap-1 border-t border-border-subtle px-3 py-2"
+						role="log"
+						aria-label="Task exchange"
+						aria-live="off"
+						tabIndex={0}
+						data-agent-surface-exchange=""
+						className="flex flex-col gap-2 rounded-md border border-border-subtle bg-muted p-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					>
-						{LOCATION_CONTROLS.map((control) => (
-							<Button
-								key={control.location}
-								type="button"
-								variant={props.location === control.location ? 'secondary' : 'ghost'}
-								size="xs"
-								aria-pressed={props.location === control.location}
-								onClick={(): void => {
-									props.onMove(control.location);
-								}}
-							>
-								{control.label}
-							</Button>
-						))}
-						<Button
-							type="button"
-							variant="ghost"
-							size="xs"
-							className="ml-auto"
-							aria-keyshortcuts="Escape"
-							onClick={props.onFold}
-						>
-							Fold
-						</Button>
+						{props.exchange}
 					</div>
-				</>
+				) : null}
+				{props.notice ?? null}
+				{props.card}
+			</div>
+			{foldedPresentation !== null ? null : (
+				<div
+					role="group"
+					aria-label="Agent surface location"
+					data-agent-surface-controls=""
+					className="flex shrink-0 items-center gap-1 border-t border-border-subtle px-3 py-2"
+				>
+					{LOCATION_CONTROLS.map((control) => (
+						<Button
+							key={control.location}
+							type="button"
+							variant={props.location === control.location ? 'secondary' : 'ghost'}
+							size="xs"
+							aria-pressed={props.location === control.location}
+							onClick={(): void => {
+								props.onMove(control.location);
+							}}
+						>
+							{control.label}
+						</Button>
+					))}
+					<Button
+						type="button"
+						variant="ghost"
+						size="xs"
+						className="ml-auto"
+						aria-keyshortcuts="Escape"
+						onClick={props.onFold}
+					>
+						Fold
+					</Button>
+				</div>
 			)}
 		</section>
 	);

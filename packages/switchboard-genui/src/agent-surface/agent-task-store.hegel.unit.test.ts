@@ -1,6 +1,6 @@
 import * as hegel from '@hegeldev/hegel';
 import * as generators from '@hegeldev/hegel/generators';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
 	createAgentSurfacePlacementStore,
@@ -8,15 +8,15 @@ import {
 } from './agent-surface-placement';
 import {
 	agentSurfacePlacementStorageKey,
-	agentTaskStorageKey,
 	clearAgentSurfaceKeysForPerson,
 	type AgentSurfaceEnumerableStorage,
 } from './agent-surface-storage';
 import { formatFoldedTaskLine, type AgentTask } from './agent-task';
 import {
+	clearAgentSurfaceForPerson,
+	createAgentTaskMemory,
 	createAgentTaskStore,
-	createInProcessAgentTaskLock,
-	type AgentTaskLockPort,
+	type AgentTaskMemory,
 	type AgentTaskStore,
 } from './agent-task-store';
 
@@ -29,11 +29,13 @@ function syntheticUuid(sequence: number): string {
 	return `019f0000-0000-7000-8000-${sequence.toString(16).padStart(12, '0')}`;
 }
 
-/** A Map-backed Web Storage that can list its keys, as `window.localStorage` can. */
-function createListableStorage(): AgentSurfaceEnumerableStorage & {
+/** A Map-backed Web Storage that can list its keys and records every write. */
+function createRecordingStorage(): AgentSurfaceEnumerableStorage & {
 	readonly entries: () => ReadonlyMap<string, string>;
+	readonly writtenKeys: string[];
 } {
 	const values = new Map<string, string>();
+	const writtenKeys: string[] = [];
 	return {
 		get length(): number {
 			return values.size;
@@ -41,12 +43,14 @@ function createListableStorage(): AgentSurfaceEnumerableStorage & {
 		key: (index: number): string | null => [...values.keys()][index] ?? null,
 		getItem: (storageKey: string): string | null => values.get(storageKey) ?? null,
 		setItem: (storageKey: string, value: string): void => {
+			writtenKeys.push(storageKey);
 			values.set(storageKey, value);
 		},
 		removeItem: (storageKey: string): void => {
 			values.delete(storageKey);
 		},
 		entries: (): ReadonlyMap<string, string> => values,
+		writtenKeys,
 	};
 }
 
@@ -101,88 +105,73 @@ function withWorkspaceName(task: AgentTask, workspaceName: string): AgentTask {
 	};
 }
 
-function requireWritten(outcome: Awaited<ReturnType<AgentTaskStore['saveTask']>>): AgentTask {
+function requireWritten(outcome: ReturnType<AgentTaskStore['saveTask']>): AgentTask {
 	if (outcome.kind !== 'written') throw new Error(`Expected written, got ${outcome.kind}`);
 	return outcome.task;
 }
 
-/** Two tabs of one browser: separate stores over one storage and one lock. */
-function twoTabs(lock: AgentTaskLockPort = createInProcessAgentTaskLock()): {
-	readonly storage: ReturnType<typeof createListableStorage>;
-	readonly tabOne: AgentTaskStore;
-	readonly tabTwo: AgentTaskStore;
-} {
-	const storage = createListableStorage();
-	const identity = { storage, personId: PERSON_A, organizationId: ORGANIZATION_A, lock };
-	return {
-		storage,
-		tabOne: createAgentTaskStore(identity),
-		tabTwo: createAgentTaskStore(identity),
-	};
+function storeIn(
+	memory: AgentTaskMemory,
+	personId: string,
+	organizationId: string,
+): AgentTaskStore {
+	return createAgentTaskStore({ memory, personId, organizationId });
 }
 
-/**
- * A lock that, when armed, holds the next caller inside the lock until released: the holder has
- * the lock (as a tab between reading and writing does) while others queue behind it.
- */
-function createBarrierLock(): AgentTaskLockPort & {
-	readonly armHold: () => { readonly acquired: Promise<void>; readonly release: () => void };
-} {
-	const inner = createInProcessAgentTaskLock();
-	let pendingHold: { readonly signalAcquired: () => void; readonly gate: Promise<void> } | null =
-		null;
-	return {
-		armHold: (): { readonly acquired: Promise<void>; readonly release: () => void } => {
-			let release: () => void = (): void => {};
-			let signalAcquired: () => void = (): void => {};
-			const gate = new Promise<void>((resolve) => {
-				release = resolve;
-			});
-			const acquired = new Promise<void>((resolve) => {
-				signalAcquired = resolve;
-			});
-			pendingHold = { signalAcquired, gate };
-			return { acquired, release };
-		},
-		withLock: <Result>(lockName: string, run: () => Promise<Result>): Promise<Result> =>
-			inner.withLock(lockName, async (): Promise<Result> => {
-				const hold = pendingHold;
-				pendingHold = null;
-				if (hold !== null) {
-					hold.signalAcquired();
-					await hold.gate;
-				}
-				return run();
-			}),
-	};
+/** Any write to the page's `localStorage` while task code runs is recorded here (D20: none). */
+function stubPageLocalStorage(): ReturnType<typeof createRecordingStorage> {
+	const pageStorage = createRecordingStorage();
+	vi.stubGlobal('localStorage', pageStorage);
+	return pageStorage;
 }
 
-describe('AgentTaskStore: organization and person isolation (R7)', () => {
-	it('keys tasks and placements by person and organization so neither shows elsewhere', async () => {
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+describe('AgentTaskStore in memory: organization and person isolation (R7, D20)', () => {
+	it('keeps each person’s task in its own organization and never in browser storage', () => {
 		// Arrange
-		const storage = createListableStorage();
-		const lock = createInProcessAgentTaskLock();
-		const inNorth = createAgentTaskStore({
-			storage,
-			personId: PERSON_A,
-			organizationId: ORGANIZATION_A,
-			lock,
-		});
-		const inSouth = createAgentTaskStore({
-			storage,
-			personId: PERSON_A,
-			organizationId: ORGANIZATION_B,
-			lock,
-		});
-		const otherPerson = createAgentTaskStore({
-			storage,
-			personId: PERSON_B,
-			organizationId: ORGANIZATION_A,
-			lock,
-		});
+		const pageStorage = stubPageLocalStorage();
+		const memory = createAgentTaskMemory();
+		const inNorth = storeIn(memory, PERSON_A, ORGANIZATION_A);
 
 		// Act
-		await inNorth.startTask(newTaskFields(syntheticUuid(1), 'staging-macs'));
+		const started = requireWritten(
+			inNorth.startTask(newTaskFields(syntheticUuid(1), 'staging-macs')),
+		);
+		requireWritten(inNorth.saveTask(withWorkspaceName(started, 'edited')));
+
+		// Assert
+		expect(inNorth.read().kind).toBe('active');
+		expect(storeIn(memory, PERSON_A, ORGANIZATION_B).read()).toEqual({ kind: 'none' });
+		expect(storeIn(memory, PERSON_A, ORGANIZATION_B).restore()).toEqual({ kind: 'none' });
+		expect(storeIn(memory, PERSON_B, ORGANIZATION_A).read()).toEqual({ kind: 'none' });
+		// Switching back finds the same task.
+		const back = storeIn(memory, PERSON_A, ORGANIZATION_A).restore();
+		expect(back.kind === 'restored' ? back.task.draft?.fields['name']?.value : null).toBe('edited');
+		expect(pageStorage.writtenKeys).toEqual([]);
+	});
+
+	it('starts with no task in a new memory (a page load keeps nothing)', () => {
+		// Arrange
+		const firstPage = createAgentTaskMemory();
+		storeIn(firstPage, PERSON_A, ORGANIZATION_A).startTask(
+			newTaskFields(syntheticUuid(2), 'draft'),
+		);
+
+		// Act
+		const nextPage = storeIn(createAgentTaskMemory(), PERSON_A, ORGANIZATION_A);
+
+		// Assert
+		expect(nextPage.restore()).toEqual({ kind: 'none' });
+	});
+
+	it('keeps placements per person and organization in browser storage', () => {
+		// Arrange
+		const storage = createRecordingStorage();
+
+		// Act
 		createAgentSurfacePlacementStore({
 			storage,
 			personId: PERSON_A,
@@ -190,11 +179,9 @@ describe('AgentTaskStore: organization and person isolation (R7)', () => {
 		}).save({ location: 'docked', openness: 'open', floatingOrigin: null });
 
 		// Assert
-		expect(inNorth.storageKey).toBe(`switchboard:agent-task:v1:${PERSON_A}:${ORGANIZATION_A}`);
-		expect(inNorth.read().kind).toBe('active');
-		expect(inSouth.read()).toEqual({ kind: 'none' });
-		expect(await inSouth.restore()).toEqual({ kind: 'none' });
-		expect(otherPerson.read()).toEqual({ kind: 'none' });
+		expect(storage.writtenKeys).toEqual([
+			`switchboard:agent-surface:v1:${PERSON_A}:${ORGANIZATION_A}`,
+		]);
 		expect(
 			createAgentSurfacePlacementStore({
 				storage,
@@ -202,79 +189,45 @@ describe('AgentTaskStore: organization and person isolation (R7)', () => {
 				organizationId: ORGANIZATION_B,
 			}).load(),
 		).toEqual(defaultAgentSurfacePlacement);
-		expect(
-			createAgentSurfacePlacementStore({
-				storage,
-				personId: PERSON_A,
-				organizationId: ORGANIZATION_A,
-			}).load().location,
-		).toBe('docked');
 	});
+});
 
-	it('discards a task stored under this key that names another organization', async () => {
-		// Arrange: a record that belongs to the south organization, copied under the north key.
-		const storage = createListableStorage();
-		const south = createAgentTaskStore({
-			storage,
-			personId: PERSON_A,
-			organizationId: ORGANIZATION_B,
-		});
-		await south.startTask(newTaskFields(syntheticUuid(2), 'south-draft'));
-		const southRecord = storage.getItem(south.storageKey);
-		if (southRecord === null) throw new Error('South task was not stored');
-		storage.setItem(agentTaskStorageKey(PERSON_A, ORGANIZATION_A), southRecord);
-		const north = createAgentTaskStore({
-			storage,
-			personId: PERSON_A,
-			organizationId: ORGANIZATION_A,
-		});
-
-		// Act
-		const restored = await north.restore();
-
-		// Assert
-		expect(restored).toEqual({ kind: 'discarded', reason: 'other-organization' });
-		expect(north.read()).toEqual({ kind: 'none' });
-	});
-
-	it('removes every agent record of the signed-out person and keeps everyone else’s', async () => {
+describe('Sign-out clearing (R7)', () => {
+	it('forgets the person’s tasks and markers and removes their placements, keeping everyone else’s', () => {
 		// Arrange
-		const storage = createListableStorage();
+		const memory = createAgentTaskMemory();
+		const storage = createRecordingStorage();
 		for (const [personId, organizationId] of [
 			[PERSON_A, ORGANIZATION_A],
 			[PERSON_A, ORGANIZATION_B],
 			[PERSON_B, ORGANIZATION_A],
 		] as const) {
-			await createAgentTaskStore({ storage, personId, organizationId }).startTask(
-				newTaskFields(syntheticUuid(3), 'draft'),
-			);
+			storeIn(memory, personId, organizationId).startTask(newTaskFields(syntheticUuid(3), 'draft'));
 			createAgentSurfacePlacementStore({ storage, personId, organizationId }).save({
 				location: 'floating',
 				openness: 'folded',
 				floatingOrigin: { xPercent: 10, yPercent: 20 },
 			});
 		}
+		storeIn(memory, PERSON_A, ORGANIZATION_B).endTask(syntheticUuid(3));
 		storage.setItem('switchboard:compose-draft:v1:organization-north', '{}');
 
 		// Act
-		createAgentTaskStore({
-			storage,
-			personId: PERSON_A,
-			organizationId: ORGANIZATION_A,
-		}).clearForPerson();
+		clearAgentSurfaceForPerson({ memory, storage, personId: PERSON_A });
 
 		// Assert
+		expect(storeIn(memory, PERSON_A, ORGANIZATION_A).read()).toEqual({ kind: 'none' });
+		expect(storeIn(memory, PERSON_A, ORGANIZATION_B).read()).toEqual({ kind: 'none' });
+		expect(storeIn(memory, PERSON_B, ORGANIZATION_A).read().kind).toBe('active');
 		const remaining = [...storage.entries().keys()];
 		expect(remaining.filter((storedKey) => storedKey.includes(`:${PERSON_A}:`))).toEqual([]);
-		expect(remaining).toContain(agentTaskStorageKey(PERSON_B, ORGANIZATION_A));
 		expect(remaining).toContain(agentSurfacePlacementStorageKey(PERSON_B, ORGANIZATION_A));
 		expect(remaining).toContain('switchboard:compose-draft:v1:organization-north');
 	});
 
-	it('removes known organizations’ records from a storage that cannot list its keys', () => {
+	it('removes known organizations’ placements from a storage that cannot list its keys', () => {
 		// Arrange
-		const listable = createListableStorage();
-		listable.setItem(agentTaskStorageKey(PERSON_A, ORGANIZATION_B), '{}');
+		const listable = createRecordingStorage();
 		listable.setItem(agentSurfacePlacementStorageKey(PERSON_A, ORGANIZATION_B), '{}');
 		const unlistable: AgentSurfaceEnumerableStorage = {
 			getItem: listable.getItem,
@@ -290,175 +243,103 @@ describe('AgentTaskStore: organization and person isolation (R7)', () => {
 	});
 });
 
-describe('AgentTaskStore: read-compare-write across tabs (R6, D29)', () => {
-	it('refuses a write derived from an older revision and returns the winning task', async () => {
-		// Arrange: both tabs see revision 0.
-		const { storage, tabOne, tabTwo } = twoTabs();
-		const started = requireWritten(
-			await tabOne.startTask(newTaskFields(syntheticUuid(10), 'from-agent')),
-		);
-
-		// Act
-		const tabTwoWrite = await tabTwo.saveTask(withWorkspaceName(started, 'tab-two-name'));
-		const tabOneWrite = await tabOne.saveTask(withWorkspaceName(started, 'tab-one-name'));
-
-		// Assert
-		const winner = requireWritten(tabTwoWrite);
-		expect(winner.revision).toBe(1);
-		expect(tabOneWrite).toEqual({
-			kind: 'conflict',
-			winningTask: winner,
-			message: 'Updated in another tab',
-		});
-		expect(tabOne.read()).toEqual({ kind: 'active', task: winner });
-		expect(storage.getItem(tabOne.storageKey)).toContain('tab-two-name');
-		expect(storage.getItem(tabOne.storageKey)).not.toContain('tab-one-name');
-	});
-
-	it('holds tab two behind tab one’s lock: tab one writes, tab two sees “Updated in another tab”', async () => {
+describe('AgentTaskStore writes: tombstones and revisions (R6, D29)', () => {
+	it('never brings back a cancelled task when its late answer is saved', () => {
 		// Arrange
-		const lock = createBarrierLock();
-		const { storage, tabOne, tabTwo } = twoTabs(lock);
+		const memory = createAgentTaskMemory();
+		const store = storeIn(memory, PERSON_A, ORGANIZATION_A);
 		const started = requireWritten(
-			await tabOne.startTask(newTaskFields(syntheticUuid(11), 'from-agent')),
-		);
-		const hold = lock.armHold();
-
-		// Act: tab one takes the lock and stops between taking it and writing.
-		const tabOneWrite = tabOne.saveTask(withWorkspaceName(started, 'tab-one-name'));
-		await hold.acquired;
-		let tabTwoSettled = false;
-		const tabTwoWrite = tabTwo
-			.saveTask(withWorkspaceName(started, 'tab-two-name'))
-			.finally((): void => {
-				tabTwoSettled = true;
-			});
-		await Promise.resolve();
-		await Promise.resolve();
-
-		// Assert: tab two cannot write while tab one holds the lock.
-		expect(tabTwoSettled).toBe(false);
-		expect(storage.getItem(tabOne.storageKey)).toContain('from-agent');
-
-		hold.release();
-		const [first, second] = await Promise.all([tabOneWrite, tabTwoWrite]);
-		const winner = requireWritten(first);
-		expect(second).toEqual({
-			kind: 'conflict',
-			winningTask: winner,
-			message: 'Updated in another tab',
-		});
-		expect(tabTwo.read()).toEqual({ kind: 'active', task: winner });
-	});
-
-	it('lets exactly one of two same-moment writes win', async () => {
-		// Arrange
-		const { tabOne, tabTwo } = twoTabs();
-		const started = requireWritten(
-			await tabOne.startTask(newTaskFields(syntheticUuid(12), 'from-agent')),
-		);
-
-		// Act
-		const outcomes = await Promise.all([
-			tabOne.saveTask(withWorkspaceName(started, 'tab-one-name')),
-			tabTwo.saveTask(withWorkspaceName(started, 'tab-two-name')),
-		]);
-
-		// Assert
-		const written = outcomes.filter((outcome) => outcome.kind === 'written');
-		const conflicts = outcomes.filter((outcome) => outcome.kind === 'conflict');
-		expect(written).toHaveLength(1);
-		expect(conflicts).toHaveLength(1);
-		const snapshot = tabOne.read();
-		expect(snapshot.kind === 'active' ? snapshot.task : null).toEqual(written[0]?.task);
-	});
-
-	it('never brings back a task cancelled in one tab when the other tab’s late answer lands', async () => {
-		// Arrange
-		const { storage, tabOne, tabTwo } = twoTabs();
-		const started = requireWritten(
-			await tabOne.startTask({
+			store.startTask({
 				...newTaskFields(syntheticUuid(13), 'from-agent'),
 				state: { kind: 'working', turnId: syntheticUuid(9000) },
 			}),
 		);
 
-		// Act: tab one cancels; tab two's answer completes afterwards.
-		await tabOne.endTask(started.taskId);
-		const lateAnswer = await tabTwo.saveTask({
+		// Act: cancelled, then the answer completes.
+		store.endTask(started.taskId);
+		const lateAnswer = store.saveTask({
 			...withWorkspaceName(started, 'late-answer'),
 			state: { kind: 'ready' },
 		});
 
 		// Assert
 		expect(lateAnswer).toEqual({ kind: 'ended', taskId: started.taskId });
-		expect(storage.getItem(tabOne.storageKey)).toBe(
-			JSON.stringify({ kind: 'ended', taskId: started.taskId }),
-		);
-		expect(await tabOne.restore()).toEqual({ kind: 'none' });
-		expect(await tabTwo.restore()).toEqual({ kind: 'none' });
+		expect(store.read()).toEqual({ kind: 'ended', taskId: started.taskId });
+		expect(store.restore()).toEqual({ kind: 'none' });
+		expect(store.startTask(newTaskFields(started.taskId, 'same-id-again'))).toEqual({
+			kind: 'ended',
+			taskId: started.taskId,
+		});
 	});
 
-	it('keeps a newer task another tab started when an older task is ended late', async () => {
+	it('refuses a write derived from an older revision and returns the newer task', () => {
 		// Arrange
-		const { tabOne, tabTwo } = twoTabs();
-		const older = requireWritten(await tabOne.startTask(newTaskFields(syntheticUuid(14), 'old')));
-		await tabOne.endTask(older.taskId);
-		const newer = requireWritten(await tabTwo.startTask(newTaskFields(syntheticUuid(15), 'new')));
+		const store = storeIn(createAgentTaskMemory(), PERSON_A, ORGANIZATION_A);
+		const started = requireWritten(store.startTask(newTaskFields(syntheticUuid(10), 'agent')));
+		const newer = requireWritten(store.saveTask(withWorkspaceName(started, 'newer')));
 
 		// Act
-		await tabOne.endTask(older.taskId);
+		const stale = store.saveTask(withWorkspaceName(started, 'stale'));
 
 		// Assert
-		expect(tabTwo.read()).toEqual({ kind: 'active', task: newer });
+		expect(newer.revision).toBe(1);
+		expect(stale).toEqual({
+			kind: 'conflict',
+			winningTask: newer,
+			message: 'Updated while editing',
+		});
+		expect(store.read()).toEqual({ kind: 'active', task: newer });
 	});
-});
 
-describe('AgentTaskStore: restore after a page load (R6)', () => {
-	it('restores a task saved mid-answer as interrupted (page-changed), saved that way', async () => {
+	it('keeps a newer task when an older one is ended late', () => {
 		// Arrange
-		const { tabOne } = twoTabs();
+		const store = storeIn(createAgentTaskMemory(), PERSON_A, ORGANIZATION_A);
+		const older = requireWritten(store.startTask(newTaskFields(syntheticUuid(14), 'old')));
+		store.endTask(older.taskId);
+		const newer = requireWritten(store.startTask(newTaskFields(syntheticUuid(15), 'new')));
+
+		// Act
+		store.endTask(older.taskId);
+
+		// Assert
+		expect(store.read()).toEqual({ kind: 'active', task: newer });
+	});
+
+	it('refuses to save a task into another organization', () => {
+		// Arrange
+		const memory = createAgentTaskMemory();
+		const north = requireWritten(
+			storeIn(memory, PERSON_A, ORGANIZATION_A).startTask(newTaskFields(syntheticUuid(16), 'n')),
+		);
+
+		// Act + Assert
+		expect(() => storeIn(memory, PERSON_A, ORGANIZATION_B).saveTask(north)).toThrow();
+		expect(storeIn(memory, PERSON_A, ORGANIZATION_B).read()).toEqual({ kind: 'none' });
+	});
+
+	it('brings a task left mid-answer back as interrupted (page-changed) when returning to its organization', () => {
+		// Arrange
+		const memory = createAgentTaskMemory();
 		const turnId = syntheticUuid(9000);
-		await tabOne.startTask({
+		storeIn(memory, PERSON_A, ORGANIZATION_A).startTask({
 			...newTaskFields(syntheticUuid(20), 'half-filled'),
 			state: { kind: 'working', turnId },
 		});
 
 		// Act
-		const restored = await tabOne.restore();
+		const restored = storeIn(memory, PERSON_A, ORGANIZATION_A).restore();
 
 		// Assert
-		expect(restored.kind).toBe('restored');
 		const expectedState = { kind: 'interrupted', turnId, reason: 'page-changed' };
 		expect(restored.kind === 'restored' ? restored.task.state : null).toEqual(expectedState);
-		const snapshot = tabOne.read();
-		expect(snapshot.kind === 'active' ? snapshot.task.state : null).toEqual(expectedState);
+		const snapshot = storeIn(memory, PERSON_A, ORGANIZATION_A).read();
 		expect(snapshot.kind === 'active' ? snapshot.task.revision : null).toBe(1);
 	});
+});
 
-	it('reads unreadable stored data as discarded and an ended marker as no task', async () => {
+describe('AgentSurfacePlacementStore storage fallbacks', () => {
+	it('keeps the placement in memory when the browser denies storage', () => {
 		// Arrange
-		const { storage, tabOne } = twoTabs();
-		storage.setItem(tabOne.storageKey, '{not json');
-
-		// Act + Assert
-		expect(await tabOne.restore()).toEqual({ kind: 'discarded', reason: 'unreadable' });
-		storage.setItem(tabOne.storageKey, JSON.stringify({ kind: 'active', task: { taskId: 1 } }));
-		expect(await tabOne.restore()).toEqual({ kind: 'discarded', reason: 'unreadable' });
-		storage.setItem(
-			tabOne.storageKey,
-			JSON.stringify({ kind: 'ended', taskId: syntheticUuid(21) }),
-		);
-		expect(await tabOne.restore()).toEqual({ kind: 'none' });
-	});
-
-	it('keeps the task and placement in memory when the browser denies storage', async () => {
-		// Arrange
-		const store = createAgentTaskStore({
-			storage: deniedStorage,
-			personId: PERSON_A,
-			organizationId: ORGANIZATION_A,
-		});
 		const placements = createAgentSurfacePlacementStore({
 			storage: deniedStorage,
 			personId: PERSON_A,
@@ -466,10 +347,6 @@ describe('AgentTaskStore: restore after a page load (R6)', () => {
 		});
 
 		// Act
-		const started = requireWritten(
-			await store.startTask(newTaskFields(syntheticUuid(22), 'memory-only')),
-		);
-		const edited = requireWritten(await store.saveTask(withWorkspaceName(started, 'edited')));
 		placements.save({
 			location: 'floating',
 			openness: 'open',
@@ -477,15 +354,15 @@ describe('AgentTaskStore: restore after a page load (R6)', () => {
 		});
 
 		// Assert
-		expect(store.read()).toEqual({ kind: 'active', task: edited });
-		expect(await store.restore()).toEqual({ kind: 'restored', task: edited });
 		expect(placements.load().location).toBe('floating');
-		expect(() => store.clearForPerson()).not.toThrow();
+		expect(() =>
+			clearAgentSurfaceKeysForPerson(deniedStorage, PERSON_A, [ORGANIZATION_A]),
+		).not.toThrow();
 	});
 
 	it('reads an unreadable placement as the default (pane, folded)', () => {
 		// Arrange
-		const storage = createListableStorage();
+		const storage = createRecordingStorage();
 		storage.setItem(agentSurfacePlacementStorageKey(PERSON_A, ORGANIZATION_A), '"docked"');
 
 		// Act
@@ -530,102 +407,135 @@ describe('formatFoldedTaskLine (R5)', () => {
 	});
 });
 
-type TabOperation =
-	| { readonly tab: 0 | 1; readonly kind: 'refresh' }
-	| { readonly tab: 0 | 1; readonly kind: 'start' }
-	| { readonly tab: 0 | 1; readonly kind: 'edit'; readonly workspaceName: string }
-	| { readonly tab: 0 | 1; readonly kind: 'end' };
+const ORGANIZATIONS = [ORGANIZATION_A, ORGANIZATION_B] as const;
 
-const tabGenerator = generators.sampledFrom([0, 1] as const);
-const operationGenerator: generators.Generator<TabOperation> = generators.oneOf(
-	tabGenerator.map((tab): TabOperation => ({ tab, kind: 'refresh' })),
-	tabGenerator.map((tab): TabOperation => ({ tab, kind: 'start' })),
-	tabGenerator.map((tab): TabOperation => ({ tab, kind: 'end' })),
+type TaskOperation =
+	| { readonly kind: 'switch'; readonly organization: 0 | 1 }
+	| { readonly kind: 'start' }
+	| { readonly kind: 'edit'; readonly workspaceName: string; readonly fromStale: boolean }
+	| { readonly kind: 'cancel' }
+	| { readonly kind: 'late-answer' }
+	| { readonly kind: 'sign-out' };
+
+const operationGenerator: generators.Generator<TaskOperation> = generators.oneOf(
+	generators
+		.sampledFrom([0, 1] as const)
+		.map((organization): TaskOperation => ({ kind: 'switch', organization })),
+	generators.sampledFrom([
+		{ kind: 'start' },
+		{ kind: 'cancel' },
+		{ kind: 'late-answer' },
+		{ kind: 'sign-out' },
+	] as const),
 	generators
 		.record({
-			tab: tabGenerator,
-			workspaceName: generators.sampledFrom(['alpha', 'bravo', 'charlie', 'delta']),
+			workspaceName: generators.sampledFrom(['alpha', 'bravo', 'charlie']),
+			fromStale: generators.booleans(),
 		})
-		.map(({ tab, workspaceName }): TabOperation => ({ tab, kind: 'edit', workspaceName })),
+		.map(({ workspaceName, fromStale }): TaskOperation => ({
+			kind: 'edit',
+			workspaceName,
+			fromStale,
+		})),
 );
 
-describe('Hegel PBT: two tabs editing, cancelling and restarting one task (R6, D29)', () => {
-	it('never resurrects an ended task, advances the revision by one per write, and reports the stored winner on conflict', async () => {
-		// Hegel draws the tab interleavings; the store is async, so the drawn cases run afterwards.
-		const drawnCases: (readonly TabOperation[])[] = [];
+describe('Hegel PBT: one person working across organizations, cancelling and signing out (R6, R7, D20, D29)', () => {
+	it('keeps tasks in their organization, never resurrects a cancelled one, advances revisions by one, and writes nothing to browser storage', () => {
+		const pageStorage = stubPageLocalStorage();
 		hegel.test(
 			(tc) => {
-				drawnCases.push(
-					tc.draw(generators.arrays(operationGenerator, { minSize: 1, maxSize: 24 })),
+				const operations = tc.draw(
+					generators.arrays(operationGenerator, { minSize: 1, maxSize: 30 }),
 				);
+				const memory = createAgentTaskMemory();
+				const endedTaskIds = new Set<string>();
+				/** Which organization each task was started in. */
+				const taskOrganization = new Map<string, string>();
+				/** A task this page cancelled, whose answer may still land late. */
+				let cancelledInFlight: AgentTask | null = null;
+				let organization: string = ORGANIZATION_A;
+				let view: AgentTask | null = null;
+				let staleView: AgentTask | null = null;
+				let nextTaskSequence = 100;
+
+				for (const operation of operations) {
+					const store = storeIn(memory, PERSON_A, organization);
+					switch (operation.kind) {
+						case 'switch': {
+							organization = ORGANIZATIONS[operation.organization];
+							const restored = storeIn(memory, PERSON_A, organization).restore();
+							view = restored.kind === 'restored' ? restored.task : null;
+							staleView = view;
+							break;
+						}
+						case 'start': {
+							if (view !== null) break;
+							nextTaskSequence += 1;
+							const outcome = store.startTask(
+								newTaskFields(syntheticUuid(nextTaskSequence), 'started'),
+							);
+							if (outcome.kind === 'written') {
+								taskOrganization.set(outcome.task.taskId, organization);
+								view = outcome.task;
+								staleView = outcome.task;
+							}
+							break;
+						}
+						case 'edit': {
+							const base = operation.fromStale ? staleView : view;
+							if (base === null) break;
+							const outcome = store.saveTask(withWorkspaceName(base, operation.workspaceName));
+							if (outcome.kind === 'written') {
+								expect(outcome.task.revision).toBe(base.revision + 1);
+								staleView = view;
+								view = outcome.task;
+							} else if (outcome.kind === 'conflict') {
+								expect(store.read()).toEqual({ kind: 'active', task: outcome.winningTask });
+								view = outcome.winningTask;
+							} else {
+								expect(endedTaskIds.has(base.taskId)).toBe(true);
+								view = null;
+							}
+							break;
+						}
+						case 'cancel': {
+							if (view === null) break;
+							store.endTask(view.taskId);
+							endedTaskIds.add(view.taskId);
+							cancelledInFlight = view;
+							view = null;
+							staleView = null;
+							break;
+						}
+						case 'late-answer': {
+							if (cancelledInFlight === null) break;
+							const late = cancelledInFlight;
+							const lateOrganization = taskOrganization.get(late.taskId) ?? organization;
+							const outcome = storeIn(memory, PERSON_A, lateOrganization).saveTask(
+								withWorkspaceName(late, 'late'),
+							);
+							expect(outcome.kind).not.toBe('written');
+							break;
+						}
+						case 'sign-out': {
+							clearAgentSurfaceForPerson({ memory, storage: null, personId: PERSON_A });
+							view = null;
+							staleView = null;
+							break;
+						}
+					}
+
+					for (const candidate of ORGANIZATIONS) {
+						const snapshot = storeIn(memory, PERSON_A, candidate).read();
+						if (snapshot.kind !== 'active') continue;
+						expect(endedTaskIds.has(snapshot.task.taskId)).toBe(false);
+						expect(snapshot.task.organizationId).toBe(candidate);
+						expect(taskOrganization.get(snapshot.task.taskId)).toBe(candidate);
+					}
+				}
 			},
-			{ testCases: 150, seed: 20261210, derandomize: true, database: hegel.Database.disabled },
+			{ testCases: 200, seed: 20261211, derandomize: true, database: hegel.Database.disabled },
 		);
-		expect(drawnCases.length).toBeGreaterThan(0);
-
-		for (const operations of drawnCases) {
-			const { tabOne, tabTwo } = twoTabs();
-			const tabs = [tabOne, tabTwo] as const;
-			const views: (AgentTask | null)[] = [null, null];
-			const endedTaskIds = new Set<string>();
-			let nextTaskSequence = 100;
-
-			for (const operation of operations) {
-				const store = tabs[operation.tab];
-				const view = views[operation.tab] ?? null;
-				switch (operation.kind) {
-					case 'refresh': {
-						const snapshot = store.read();
-						views[operation.tab] = snapshot.kind === 'active' ? snapshot.task : null;
-						break;
-					}
-					case 'start': {
-						if (view !== null) break;
-						nextTaskSequence += 1;
-						const outcome = await store.startTask(
-							newTaskFields(syntheticUuid(nextTaskSequence), 'started'),
-						);
-						if (outcome.kind === 'written') {
-							expect(outcome.task.revision).toBe(0);
-							views[operation.tab] = outcome.task;
-						} else if (outcome.kind === 'conflict') {
-							expect(store.read()).toEqual({ kind: 'active', task: outcome.winningTask });
-							views[operation.tab] = outcome.winningTask;
-						}
-						break;
-					}
-					case 'edit': {
-						if (view === null) break;
-						const outcome = await store.saveTask(withWorkspaceName(view, operation.workspaceName));
-						if (outcome.kind === 'written') {
-							expect(outcome.task.revision).toBe(view.revision + 1);
-							expect(endedTaskIds.has(outcome.task.taskId)).toBe(false);
-							views[operation.tab] = outcome.task;
-						} else if (outcome.kind === 'conflict') {
-							expect(outcome.message).toBe('Updated in another tab');
-							expect(store.read()).toEqual({ kind: 'active', task: outcome.winningTask });
-							views[operation.tab] = outcome.winningTask;
-						} else {
-							expect(endedTaskIds.has(view.taskId) || store.read().kind !== 'active').toBe(true);
-							views[operation.tab] = null;
-						}
-						break;
-					}
-					case 'end': {
-						if (view === null) break;
-						await store.endTask(view.taskId);
-						endedTaskIds.add(view.taskId);
-						views[operation.tab] = null;
-						break;
-					}
-				}
-
-				const snapshot = tabOne.read();
-				if (snapshot.kind === 'active') {
-					expect(endedTaskIds.has(snapshot.task.taskId)).toBe(false);
-				}
-				expect(tabTwo.read()).toEqual(snapshot);
-			}
-		}
+		expect(pageStorage.writtenKeys).toEqual([]);
 	});
 });

@@ -3,8 +3,9 @@ import { z } from 'zod';
 z.config({ jitless: true });
 
 /**
- * The agent task (E2), its exchange (E3) and its card draft (E4), as stored in browser storage
- * under `switchboard:agent-task:v1:${personId}:${organizationId}` (program design, stored shapes).
+ * The agent task (E2), its exchange (E3) and its card draft (E4) (program design, stored shapes).
+ * They live in memory only, keyed by person and organization, and are never written to browser
+ * storage (D20); every write is still parsed against these schemas.
  *
  * Card kinds, pages and view actions are declared by the Switchboard catalog (switchboard-auth-ui),
  * which this layer may not import; they are kept here as bounded strings and checked against the
@@ -120,7 +121,7 @@ export const AgentTaskSchema = z.strictObject({
 });
 export type AgentTask = z.infer<typeof AgentTaskSchema>;
 
-/** What is stored under the task key: the active task, or a marker naming the task that ended. */
+/** What memory holds for one person and organization: the active task, or a marker naming the task that ended. */
 export const StoredAgentTaskSchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('active'), task: AgentTaskSchema }),
 	/** Never deleted to nothing, so a late writer can tell its task ended. */
@@ -128,8 +129,8 @@ export const StoredAgentTaskSchema = z.discriminatedUnion('kind', [
 ]);
 export type StoredAgentTask = z.infer<typeof StoredAgentTaskSchema>;
 
-/** The message a tab shows when another tab's change won a write. */
-export const agentTaskConflictMessage = 'Updated in another tab';
+/** The message shown when a write derived from an older revision loses to the newer task. */
+export const agentTaskConflictMessage = 'Updated while editing';
 
 /** Whether an ask may be sent now, and the request to send when it may. */
 export type AskDecision<Request> =
@@ -145,12 +146,13 @@ export type AskDecision<Request> =
 				| 'unconfirmed';
 	  };
 
-/** What a page load finds in storage for this person and organization. */
+/**
+ * What returning to an organization finds in memory for this person (switching back to it). A task
+ * left `working` comes back as interrupted (page-changed): its answer was dropped on leaving.
+ */
 export type RestoreResult =
 	| { readonly kind: 'none' }
-	/** A task saved as `working` comes back as interrupted (page-changed). */
-	| { readonly kind: 'restored'; readonly task: AgentTask }
-	| { readonly kind: 'discarded'; readonly reason: 'unreadable' | 'other-organization' };
+	| { readonly kind: 'restored'; readonly task: AgentTask };
 
 /** The outcome of one read-compare-write of the task. */
 export type TaskWriteOutcome =
@@ -160,10 +162,10 @@ export type TaskWriteOutcome =
 			readonly winningTask: AgentTask;
 			readonly message: typeof agentTaskConflictMessage;
 	  }
-	/** The task ended (in this or another tab); the write was dropped. */
+	/** The task ended (it was cancelled or done); the write was dropped. */
 	| { readonly kind: 'ended'; readonly taskId: string };
 
-/** What storage holds right now, read without changing it. Unreadable data reads as none. */
+/** What memory holds right now, read without changing it. */
 export type AgentTaskSnapshot =
 	| { readonly kind: 'none' }
 	| { readonly kind: 'active'; readonly task: AgentTask }

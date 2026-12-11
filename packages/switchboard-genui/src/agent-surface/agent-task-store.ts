@@ -1,10 +1,6 @@
 import {
-	agentTaskStorageKey,
 	clearAgentSurfaceKeysForPerson,
-	createMemoryFallbackStorage,
-	parseStoredJson,
 	type AgentSurfaceEnumerableStorage,
-	type AgentSurfaceStorage,
 } from './agent-surface-storage';
 import {
 	AgentTaskSchema,
@@ -18,236 +14,159 @@ import {
 } from './agent-task';
 
 /**
- * Serializes the task's read-compare-write across every tab of this browser. The browser adapter
- * uses the Web Locks API; the in-process adapter queues callers in order inside one page.
+ * Where agent tasks live for the page's life: in memory only, one record per person and
+ * organization (D20). A record is the active task or a marker naming the task that ended. Nothing
+ * here touches browser storage, so a page load starts with no task.
  */
-export interface AgentTaskLockPort {
-	readonly withLock: <Result>(lockName: string, run: () => Promise<Result>) => Promise<Result>;
+export interface AgentTaskMemory {
+	readonly read: (personId: string, organizationId: string) => StoredAgentTask | null;
+	readonly write: (personId: string, organizationId: string, record: StoredAgentTask) => void;
+	/** Forgets every task and ended marker of this person, in every organization (R7 sign-out). */
+	readonly clearPerson: (personId: string) => void;
 }
 
-/** First come, first served inside one page, per lock name. */
-export function createInProcessAgentTaskLock(): AgentTaskLockPort {
-	const tails = new Map<string, Promise<void>>();
+export function createAgentTaskMemory(): AgentTaskMemory {
+	const records = new Map<
+		string,
+		{ readonly personId: string; readonly record: StoredAgentTask }
+	>();
+	const recordKey = (personId: string, organizationId: string): string =>
+		JSON.stringify([personId, organizationId]);
 	return {
-		withLock: async <Result>(lockName: string, run: () => Promise<Result>): Promise<Result> => {
-			const previous = tails.get(lockName) ?? Promise.resolve();
-			let release: () => void = (): void => {};
-			const current = new Promise<void>((resolve) => {
-				release = resolve;
+		read: (personId, organizationId): StoredAgentTask | null =>
+			records.get(recordKey(personId, organizationId))?.record ?? null,
+		write: (personId, organizationId, record): void => {
+			records.set(recordKey(personId, organizationId), {
+				personId,
+				record: StoredAgentTaskSchema.parse(record),
 			});
-			const tail = previous.then(() => current);
-			tails.set(lockName, tail);
-			await previous;
-			try {
-				return await run();
-			} finally {
-				release();
-				if (tails.get(lockName) === tail) tails.delete(lockName);
+		},
+		clearPerson: (personId): void => {
+			for (const [key, entry] of records) {
+				if (entry.personId === personId) records.delete(key);
 			}
 		},
 	};
 }
 
-const sharedInProcessLock = createInProcessAgentTaskLock();
-
-function browserLockManager(): LockManager | null {
-	if (typeof navigator === 'undefined' || !('locks' in navigator)) return null;
-	return navigator.locks;
-}
-
-/**
- * The Web Locks API when the browser has it (every tab of the origin shares the lock); otherwise
- * the page's own queue, which still serializes this page's writers.
- */
-export function createBrowserAgentTaskLock(): AgentTaskLockPort {
-	const locks = browserLockManager();
-	if (locks === null) return sharedInProcessLock;
-	return {
-		withLock: <Result>(lockName: string, run: () => Promise<Result>): Promise<Result> =>
-			new Promise<Result>((resolve, reject) => {
-				void locks
-					.request(lockName, async (): Promise<void> => {
-						try {
-							resolve(await run());
-						} catch (error) {
-							reject(error);
-						}
-					})
-					.catch(reject);
-			}),
-	};
-}
-
 export interface AgentTaskStore {
-	readonly storageKey: string;
 	readonly personId: string;
 	readonly organizationId: string;
-	/** What storage holds now, without changing it (focus refresh, R6). */
+	/** What memory holds now, without changing it. */
 	readonly read: () => AgentTaskSnapshot;
-	/** A page load's restore: `working` comes back saved as interrupted (page-changed). */
-	readonly restore: () => Promise<RestoreResult>;
-	/**
-	 * Starts a new task at revision 0. Refused as a conflict when another tab already has an active
-	 * task here; the winning task is that tab's.
-	 */
+	/** Coming back to this organization: a task left `working` returns as interrupted (page-changed). */
+	readonly restore: () => RestoreResult;
+	/** Starts a new task at revision 0; refused as a conflict while another task is active here. */
 	readonly startTask: (
 		task: Omit<AgentTask, 'personId' | 'organizationId' | 'revision'>,
-	) => Promise<TaskWriteOutcome>;
+	) => TaskWriteOutcome;
 	/**
 	 * Saves `next`, whose `revision` is the revision the caller derived it from. Written with the
-	 * revision advanced by one only when storage still holds that revision of the same task.
+	 * revision advanced by one only when memory still holds that revision of the same task; a task
+	 * that ended stays ended.
 	 */
-	readonly saveTask: (next: AgentTask) => Promise<TaskWriteOutcome>;
-	/** Replaces the task with the marker naming it, so no late writer can bring it back. */
-	readonly endTask: (taskId: string) => Promise<void>;
-	/** Removes every placement and task record of this person, in every organization (R7). */
-	readonly clearForPerson: (knownOrganizationIds?: readonly string[]) => void;
+	readonly saveTask: (next: AgentTask) => TaskWriteOutcome;
+	/** Replaces the task with the marker naming it, so no late answer can bring it back (D29). */
+	readonly endTask: (taskId: string) => void;
 }
 
-type StoredRead =
-	| { readonly kind: 'none' }
-	| { readonly kind: 'unreadable' }
-	| { readonly kind: 'stored'; readonly record: StoredAgentTask };
-
 /**
- * The only writer of one person's agent task in one organization (M3). Every write is a
- * read-compare-write under a lock keyed by the storage key: an ended task never comes back, and a
- * write derived from an older revision is refused with the winning task.
+ * The only writer of one person's agent task in one organization (M3), in memory (D20). Every write
+ * compares the task and revision it was derived from: an ended task never comes back, and a write
+ * from an older revision is refused with the newer task.
  */
 export function createAgentTaskStore(props: {
-	readonly storage: AgentSurfaceEnumerableStorage | null;
+	readonly memory: AgentTaskMemory;
 	readonly personId: string;
 	readonly organizationId: string;
-	readonly lock?: AgentTaskLockPort;
 }): AgentTaskStore {
-	const { personId, organizationId } = props;
-	const storageKey = agentTaskStorageKey(personId, organizationId);
-	const storage: AgentSurfaceStorage = createMemoryFallbackStorage(props.storage);
-	const lock = props.lock ?? createBrowserAgentTaskLock();
-
-	function readStored(): StoredRead {
-		const serialized = storage.getItem(storageKey);
-		if (serialized === null) return { kind: 'none' };
-		const parsed = StoredAgentTaskSchema.safeParse(parseStoredJson(serialized));
-		return parsed.success ? { kind: 'stored', record: parsed.data } : { kind: 'unreadable' };
-	}
-
-	function writeStored(record: StoredAgentTask): void {
-		storage.setItem(storageKey, JSON.stringify(StoredAgentTaskSchema.parse(record)));
-	}
-
-	function belongsHere(task: AgentTask): boolean {
-		return task.personId === personId && task.organizationId === organizationId;
-	}
-
-	function conflict(winningTask: AgentTask): TaskWriteOutcome {
-		return { kind: 'conflict', winningTask, message: agentTaskConflictMessage };
-	}
+	const { memory, personId, organizationId } = props;
+	const readRecord = (): StoredAgentTask | null => memory.read(personId, organizationId);
+	const writeRecord = (record: StoredAgentTask): void => {
+		memory.write(personId, organizationId, record);
+	};
+	const conflict = (winningTask: AgentTask): TaskWriteOutcome => ({
+		kind: 'conflict',
+		winningTask,
+		message: agentTaskConflictMessage,
+	});
 
 	function read(): AgentTaskSnapshot {
-		const stored = readStored();
-		if (stored.kind !== 'stored') return { kind: 'none' };
-		if (stored.record.kind === 'ended') return { kind: 'ended', taskId: stored.record.taskId };
-		return belongsHere(stored.record.task)
-			? { kind: 'active', task: stored.record.task }
-			: { kind: 'none' };
+		const record = readRecord();
+		if (record === null) return { kind: 'none' };
+		return record.kind === 'ended'
+			? { kind: 'ended', taskId: record.taskId }
+			: { kind: 'active', task: record.task };
 	}
 
-	async function restore(): Promise<RestoreResult> {
-		return lock.withLock(storageKey, async (): Promise<RestoreResult> => {
-			const stored = readStored();
-			if (stored.kind === 'none') return { kind: 'none' };
-			if (stored.kind === 'unreadable') return { kind: 'discarded', reason: 'unreadable' };
-			if (stored.record.kind === 'ended') return { kind: 'none' };
-			const { task } = stored.record;
-			if (!belongsHere(task)) return { kind: 'discarded', reason: 'other-organization' };
-			if (task.state.kind !== 'working') return { kind: 'restored', task };
-			const interrupted: AgentTask = {
-				...task,
-				revision: task.revision + 1,
-				state: { kind: 'interrupted', turnId: task.state.turnId, reason: 'page-changed' },
-			};
-			writeStored({ kind: 'active', task: interrupted });
-			return { kind: 'restored', task: interrupted };
-		});
+	function restore(): RestoreResult {
+		const record = readRecord();
+		if (record === null || record.kind === 'ended') return { kind: 'none' };
+		const { task } = record;
+		if (task.state.kind !== 'working') return { kind: 'restored', task };
+		const interrupted: AgentTask = {
+			...task,
+			revision: task.revision + 1,
+			state: { kind: 'interrupted', turnId: task.state.turnId, reason: 'page-changed' },
+		};
+		writeRecord({ kind: 'active', task: interrupted });
+		return { kind: 'restored', task: interrupted };
 	}
 
-	async function startTask(
+	function startTask(
 		task: Omit<AgentTask, 'personId' | 'organizationId' | 'revision'>,
-	): Promise<TaskWriteOutcome> {
+	): TaskWriteOutcome {
 		const started = AgentTaskSchema.parse({ ...task, personId, organizationId, revision: 0 });
-		return lock.withLock(storageKey, async (): Promise<TaskWriteOutcome> => {
-			const stored = readStored();
-			if (stored.kind === 'stored') {
-				if (stored.record.kind === 'active' && belongsHere(stored.record.task)) {
-					return conflict(stored.record.task);
-				}
-				if (stored.record.kind === 'ended' && stored.record.taskId === started.taskId) {
-					return { kind: 'ended', taskId: started.taskId };
-				}
-			}
-			writeStored({ kind: 'active', task: started });
-			return { kind: 'written', task: started };
-		});
+		const record = readRecord();
+		if (record?.kind === 'active') return conflict(record.task);
+		if (record?.kind === 'ended' && record.taskId === started.taskId) {
+			return { kind: 'ended', taskId: started.taskId };
+		}
+		writeRecord({ kind: 'active', task: started });
+		return { kind: 'written', task: started };
 	}
 
-	async function saveTask(next: AgentTask): Promise<TaskWriteOutcome> {
-		if (!belongsHere(next)) {
+	function saveTask(next: AgentTask): TaskWriteOutcome {
+		if (next.personId !== personId || next.organizationId !== organizationId) {
 			throw new Error('An agent task is saved only in the organization it was started in');
 		}
 		const parsedNext = AgentTaskSchema.parse(next);
-		return lock.withLock(storageKey, async (): Promise<TaskWriteOutcome> => {
-			const stored = readStored();
-			if (stored.kind !== 'stored') return { kind: 'ended', taskId: parsedNext.taskId };
-			if (stored.record.kind === 'ended') {
-				return { kind: 'ended', taskId: parsedNext.taskId };
-			}
-			const current = stored.record.task;
-			if (current.taskId !== parsedNext.taskId || current.revision !== parsedNext.revision) {
-				return conflict(current);
-			}
-			const written: AgentTask = { ...parsedNext, revision: current.revision + 1 };
-			writeStored({ kind: 'active', task: written });
-			return { kind: 'written', task: written };
-		});
-	}
-
-	async function endTask(taskId: string): Promise<void> {
-		await lock.withLock(storageKey, async (): Promise<void> => {
-			const stored = readStored();
-			if (
-				stored.kind === 'stored' &&
-				stored.record.kind === 'active' &&
-				stored.record.task.taskId !== taskId &&
-				belongsHere(stored.record.task)
-			) {
-				// Another tab already started a newer task here; ending this one must not touch it.
-				return;
-			}
-			writeStored({ kind: 'ended', taskId });
-		});
-	}
-
-	function clearForPerson(knownOrganizationIds: readonly string[] = []): void {
-		const enumerable = props.storage;
-		if (enumerable !== null) {
-			clearAgentSurfaceKeysForPerson(enumerable, personId, [
-				organizationId,
-				...knownOrganizationIds,
-			]);
+		const record = readRecord();
+		if (record === null || record.kind === 'ended') {
+			return { kind: 'ended', taskId: parsedNext.taskId };
 		}
-		storage.removeItem(storageKey);
+		const current = record.task;
+		if (current.taskId !== parsedNext.taskId || current.revision !== parsedNext.revision) {
+			return conflict(current);
+		}
+		const written: AgentTask = { ...parsedNext, revision: current.revision + 1 };
+		writeRecord({ kind: 'active', task: written });
+		return { kind: 'written', task: written };
 	}
 
-	return {
-		storageKey,
-		personId,
-		organizationId,
-		read,
-		restore,
-		startTask,
-		saveTask,
-		endTask,
-		clearForPerson,
-	};
+	function endTask(taskId: string): void {
+		const record = readRecord();
+		// A newer task started here after this one must not be touched by ending this one.
+		if (record?.kind === 'active' && record.task.taskId !== taskId) return;
+		writeRecord({ kind: 'ended', taskId });
+	}
+
+	return { personId, organizationId, read, restore, startTask, saveTask, endTask };
+}
+
+/**
+ * Sign-out (R7): forgets every task, exchange, draft and ended marker of the person in memory, and
+ * removes every placement they left in browser storage. `knownOrganizationIds` covers a storage
+ * that cannot list its keys.
+ */
+export function clearAgentSurfaceForPerson(props: {
+	readonly memory: AgentTaskMemory | null;
+	readonly storage: AgentSurfaceEnumerableStorage | null;
+	readonly personId: string;
+	readonly knownOrganizationIds?: readonly string[];
+}): void {
+	props.memory?.clearPerson(props.personId);
+	if (props.storage !== null) {
+		clearAgentSurfaceKeysForPerson(props.storage, props.personId, props.knownOrganizationIds ?? []);
+	}
 }

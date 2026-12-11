@@ -271,7 +271,13 @@ function PhoneTopBar(props: {
 			)}
 		>
 			<div className="flex min-w-0 items-center gap-1.5">
-				<Button type="button" variant="ghost" size="icon" aria-label="Open menu" onClick={onOpenMenu}>
+				<Button
+					type="button"
+					variant="ghost"
+					size="icon"
+					aria-label="Open menu"
+					onClick={onOpenMenu}
+				>
 					<MenuIcon aria-hidden="true" />
 				</Button>
 				<span className="truncate text-sm font-semibold text-foreground">{activeLabel}</span>

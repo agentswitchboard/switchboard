@@ -1,13 +1,13 @@
 import {
 	agentSurfacePlacementStorageKey,
-	agentTaskStorageKey,
+	createAgentTaskMemory,
 	createAgentTaskStore,
-	type AgentTask,
+	type AgentTaskMemory,
 } from '@agent-collaboration/switchboard-genui';
 import { createElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
 import {
@@ -27,6 +27,7 @@ import { clearAgentSurfaceForPerson } from '#sign-in-core/pages/islands/agent-su
 
 const DESKTOP_VIEWPORT = { width: 1440, height: 900 } as const;
 const PERSON_ID = 'person-synthetic-avery';
+const PLACEMENT_KEY_PREFIX = `switchboard:agent-surface:v1:${PERSON_ID}:`;
 const NORTH = {
 	organizationId: '019f0000-0000-7000-8000-0000000000a1',
 	organizationName: 'North Organization',
@@ -103,6 +104,9 @@ function nextSyntheticId(): string {
 const mountedRoots: Root[] = [];
 let scripted = createScriptedTransport();
 const navigatedTo: string[] = [];
+let storageWrites: MockInstance<(key: string, value: string) => void>;
+/** Web Lock requests made while the test runs (D20: none). */
+let lockRequests: MockInstance;
 
 function mountHost(overrides: Partial<AgentSurfaceHostHarnessProps> = {}): {
 	readonly rerender: (next: Partial<AgentSurfaceHostHarnessProps>) => void;
@@ -139,6 +143,8 @@ beforeEach(() => {
 	localStorage.clear();
 	scripted = createScriptedTransport();
 	navigatedTo.length = 0;
+	storageWrites = vi.spyOn(Storage.prototype, 'setItem');
+	lockRequests = vi.spyOn(navigator.locks, 'request');
 });
 
 afterEach(async () => {
@@ -172,9 +178,10 @@ async function openWithShortcut(): Promise<void> {
 }
 
 async function askAndStream(prompt: string): Promise<ScriptedAnswer> {
+	const asked = scripted.answers.length;
 	await userEvent.fill(askInput(), prompt);
 	await userEvent.keyboard('{Enter}');
-	await expect.poll(() => scripted.answers.length).toBeGreaterThan(0);
+	await expect.poll(() => scripted.answers.length).toBe(asked + 1);
 	const answer = scripted.answers.at(-1);
 	if (answer === undefined) throw new Error('No ask was sent');
 	return answer;
@@ -188,12 +195,29 @@ async function finishNewWorkspaceDraft(answer: ScriptedAnswer): Promise<void> {
 	await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('staging-macs');
 }
 
-function storedTask(organizationId: string): unknown {
-	const serialized = localStorage.getItem(agentTaskStorageKey(PERSON_ID, organizationId));
-	return serialized === null ? null : JSON.parse(serialized);
+/**
+ * D20: the task, its exchange and its draft never reach browser storage, and no Web Lock is taken.
+ * Only this person's surface placement may be written.
+ */
+function expectNoTaskInBrowserStorage(taskTexts: readonly string[]): void {
+	const writtenKeys = storageWrites.mock.calls.map(([storedKey]) => storedKey);
+	expect(writtenKeys.filter((storedKey) => !storedKey.startsWith(PLACEMENT_KEY_PREFIX))).toEqual(
+		[],
+	);
+	const storedValues = Object.keys(localStorage).map((storedKey) =>
+		localStorage.getItem(storedKey),
+	);
+	for (const text of taskTexts) {
+		expect(storedValues.some((value) => value?.includes(text) === true)).toBe(false);
+	}
+	expect(lockRequests).not.toHaveBeenCalled();
 }
 
-describe('AgentSurfaceHost in real Chromium (unmounted per D32)', () => {
+function foldedLine(name: string | RegExp): ReturnType<typeof page.getByRole> {
+	return page.getByRole('button', { name });
+}
+
+describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory per D20)', () => {
 	it('opens with ⌘K from a page field without changing it, and the page stays clickable (R1)', async () => {
 		// Arrange
 		mountHost();
@@ -234,10 +258,11 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32)', () => {
 		expect(navigatedTo).toEqual(['/approvals']);
 		expect(scripted.answers).toHaveLength(0);
 		expect(fetchSpy).not.toHaveBeenCalled();
-		expect(storedTask(NORTH.organizationId)).toBeNull();
+		await userEvent.keyboard('{Escape}');
+		await expect.element(foldedLine('Ask Switchboard · ⌘K')).toBeVisible();
 	});
 
-	it('sends exactly one ask on Enter with nothing selected and stores the task (R2)', async () => {
+	it('sends exactly one ask on Enter with nothing selected and starts the task in memory only (R2, D20)', async () => {
 		// Arrange
 		mountHost();
 		await openWithShortcut();
@@ -249,10 +274,8 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32)', () => {
 		expect(scripted.answers).toHaveLength(1);
 		expect(answer.request.prompt).toBe('new workspace for the staging Macs');
 		expect(answer.request.organizationId).toBe(NORTH.organizationId);
-		expect(storedTask(NORTH.organizationId)).toMatchObject({
-			kind: 'active',
-			task: { state: { kind: 'working' } },
-		});
+		await expect.element(page.getByRole('log', { name: 'Task exchange' })).toBeVisible();
+		expectNoTaskInBrowserStorage(['new workspace for the staging Macs']);
 	});
 
 	it('folds on Escape keeping unsent text, and leaves a confirm dialog’s Escape to the dialog (R3)', async () => {
@@ -307,10 +330,13 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32)', () => {
 		await expect.element(page.getByRole('img', { name: 'Filled by agent' }).first()).toBeVisible();
 
 		await userEvent.click(page.getByRole('button', { name: 'Fold', exact: true }));
-		await expect
-			.element(page.getByRole('button', { name: 'Draft waiting · New workspace · ⌘K' }))
-			.toBeVisible();
+		await expect.element(foldedLine('Draft waiting · New workspace · ⌘K')).toBeVisible();
 		expect(surface().dataset['agentPresentation']).toBe('dock-strip');
+		// The placement may be kept; the draft and exchange may not.
+		expect(
+			localStorage.getItem(agentSurfacePlacementStorageKey(PERSON_ID, NORTH.organizationId)),
+		).toContain('docked');
+		expectNoTaskInBrowserStorage(['staging-macs', 'Drafting a workspace']);
 	});
 
 	it('walks input, exchange, fields, actions, then location and fold controls; folding returns focus (R8)', async () => {
@@ -343,62 +369,51 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32)', () => {
 		await expect.element(pageField).toHaveFocus();
 	});
 
-	it('restores the folded draft on the next page with the same values (R6)', async () => {
+	it('keeps the edited draft and exchange through fold and reopen, without writing them to browser storage (R6, D20)', async () => {
 		// Arrange
-		const firstPage = mountHost();
+		mountHost();
 		await openWithShortcut();
 		await finishNewWorkspaceDraft(await askAndStream('new workspace for the staging Macs'));
 		await userEvent.fill(page.getByRole('textbox', { name: 'Description' }), 'Edited by Avery');
-		await expect
-			.poll(() => JSON.stringify(storedTask(NORTH.organizationId)))
-			.toContain('Edited by Avery');
 
-		// Act: the next page load.
-		firstPage.unmount();
-		mountHost();
+		// Act
+		await userEvent.keyboard('{Escape}');
+		await expect.element(foldedLine('Draft waiting · New workspace · ⌘K')).toBeVisible();
+		await userEvent.click(page.getByRole('button', { name: 'Open approval' }));
+		await openWithShortcut();
 
 		// Assert
-		await expect
-			.element(page.getByRole('button', { name: 'Draft waiting · New workspace · ⌘K' }))
-			.toBeVisible();
-		await openWithShortcut();
 		await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('staging-macs');
 		await expect
 			.element(page.getByRole('textbox', { name: 'Description' }))
 			.toHaveValue('Edited by Avery');
 		await expect.element(page.getByText('new workspace for the staging Macs')).toBeVisible();
+		expectNoTaskInBrowserStorage(['Edited by Avery', 'staging-macs', 'new workspace']);
 	});
 
-	it('restores an answer cut off by a page load as interrupted with Retry, never resumed (R6)', async () => {
+	it('starts the next page load with no task: nothing was kept in the browser (D20)', async () => {
 		// Arrange
 		const firstPage = mountHost();
 		await openWithShortcut();
-		const answer = await askAndStream('new workspace for the staging Macs');
-		answer.push({ kind: 'reply-delta', textDelta: 'Half an ans' });
-		await expect.element(page.getByText('Half an ans')).toBeVisible();
-
-		// Act
+		await finishNewWorkspaceDraft(await askAndStream('new workspace for the staging Macs'));
 		firstPage.unmount();
+
+		// Act: a page load brings a new page's memory.
 		mountHost();
 
 		// Assert
-		await expect
-			.element(page.getByRole('button', { name: 'Interrupted · Retry · ⌘K' }))
-			.toBeVisible();
-		await openWithShortcut();
-		await expect.element(page.getByRole('button', { name: 'Retry' })).toBeVisible();
-		expect(document.body.textContent).not.toContain('Half an ans');
-		expect(scripted.answers).toHaveLength(1);
+		await expect.element(foldedLine('Ask Switchboard · ⌘K')).toBeVisible();
+		expectNoTaskInBrowserStorage(['staging-macs']);
 	});
 
 	it('shows “No longer available” with Cancel when the draft’s target is gone (R6)', async () => {
 		// Arrange: a ready draft acting on an approval that has since expired.
-		const store = createAgentTaskStore({
-			storage: localStorage,
+		const taskMemory = createAgentTaskMemory();
+		createAgentTaskStore({
+			memory: taskMemory,
 			personId: PERSON_ID,
 			organizationId: NORTH.organizationId,
-		});
-		await store.startTask({
+		}).startTask({
 			taskId: nextSyntheticId(),
 			state: { kind: 'ready' },
 			turns: [],
@@ -415,95 +430,43 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32)', () => {
 		});
 
 		// Act
-		mountHost({ isTargetAvailable: (): boolean => false });
+		mountHost({ taskMemory, isTargetAvailable: (): boolean => false });
 
 		// Assert
-		await expect
-			.element(page.getByRole('button', { name: 'No longer available · ⌘K' }))
-			.toBeVisible();
+		await expect.element(foldedLine('No longer available · ⌘K')).toBeVisible();
 		await openWithShortcut();
 		await expect.element(page.getByText('No longer available', { exact: true })).toBeVisible();
 		await userEvent.click(page.getByRole('button', { name: 'Cancel' }));
-		await expect.poll(() => storedTask(NORTH.organizationId)).toMatchObject({ kind: 'ended' });
+		await userEvent.keyboard('{Escape}');
+		await expect.element(foldedLine('Ask Switchboard · ⌘K')).toBeVisible();
 	});
 
-	it('shows another tab’s edit on focus, and “Updated in another tab” when both edit (R6)', async () => {
+	it('drops a late answer for a task cancelled while it streamed; the task never comes back (R6, D29)', async () => {
 		// Arrange
-		mountHost();
-		await openWithShortcut();
-		await finishNewWorkspaceDraft(await askAndStream('new workspace for the staging Macs'));
-		const otherTab = createAgentTaskStore({
-			storage: localStorage,
-			personId: PERSON_ID,
-			organizationId: NORTH.organizationId,
-		});
-		const readOtherTab = (): AgentTask => {
-			const snapshot = otherTab.read();
-			if (snapshot.kind !== 'active') throw new Error('No active task');
-			return snapshot.task;
-		};
-		const withName = (task: AgentTask, value: string): AgentTask => {
-			if (task.draft === null) throw new Error('No draft');
-			return {
-				...task,
-				draft: {
-					...task.draft,
-					fields: { ...task.draft.fields, name: { value, filledBy: 'person' } },
-				},
-			};
-		};
-
-		// Act: the other tab edits; this tab is focused again.
-		await otherTab.saveTask(withName(readOtherTab(), 'from-other-tab'));
-		window.dispatchEvent(new Event('focus'));
-
-		// Assert
-		await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('from-other-tab');
-
-		// Act: the other tab edits again before this tab saves its own change.
-		await otherTab.saveTask(withName(readOtherTab(), 'other-tab-wins'));
-		await userEvent.type(page.getByRole('textbox', { name: 'Description' }), '!');
-
-		// Assert: one value is kept, and this tab says so.
-		await expect
-			.poll(() => document.querySelector('[data-agent-surface-notice]')?.textContent ?? '')
-			.toContain('Updated in another tab');
-		await expect.poll(liveRegionText).toBe('Updated in another tab');
-		await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('other-tab-wins');
-		expect(JSON.stringify(storedTask(NORTH.organizationId))).toContain('other-tab-wins');
-	});
-
-	it('drops a late answer for a task another tab cancelled; it never comes back (R6, D29)', async () => {
-		// Arrange
-		const firstPage = mountHost();
+		const taskMemory = createAgentTaskMemory();
+		mountHost({ taskMemory });
 		await openWithShortcut();
 		const answer = await askAndStream('new workspace for the staging Macs');
-		const snapshot = createAgentTaskStore({
-			storage: localStorage,
-			personId: PERSON_ID,
-			organizationId: NORTH.organizationId,
-		}).read();
-		if (snapshot.kind !== 'active') throw new Error('No active task');
+		answer.push({ kind: 'reply-delta', textDelta: 'Half an answer' });
+		await expect.element(page.getByText('Half an answer')).toBeVisible();
 
-		// Act: the other tab cancels; this tab's answer completes afterwards.
-		await createAgentTaskStore({
-			storage: localStorage,
-			personId: PERSON_ID,
-			organizationId: NORTH.organizationId,
-		}).endTask(snapshot.task.taskId);
-		answer.push({ kind: 'reply-delta', textDelta: 'Late answer' });
+		// Act: Cancel, then the answer completes anyway.
+		await userEvent.click(page.getByRole('button', { name: 'Cancel' }));
+		answer.push({ kind: 'fill', fieldId: 'name', value: 'late-name' });
 		answer.push({ kind: 'done' });
 
 		// Assert
-		await expect
-			.poll(() => storedTask(NORTH.organizationId))
-			.toEqual({
-				kind: 'ended',
-				taskId: snapshot.task.taskId,
-			});
-		firstPage.unmount();
-		mountHost();
-		await expect.element(page.getByRole('button', { name: 'Ask Switchboard · ⌘K' })).toBeVisible();
+		expect(answer.signal.aborted).toBe(true);
+		await expect.element(page.getByRole('log', { name: 'Task exchange' })).not.toBeInTheDocument();
+		expect(document.body.textContent).not.toContain('late-name');
+		const snapshot = createAgentTaskStore({
+			memory: taskMemory,
+			personId: PERSON_ID,
+			organizationId: NORTH.organizationId,
+		}).read();
+		expect(snapshot.kind).toBe('ended');
+		await userEvent.keyboard('{Escape}');
+		await expect.element(foldedLine('Ask Switchboard · ⌘K')).toBeVisible();
 	});
 
 	it('keeps each organization’s draft to itself and drops a late answer after a switch (R7)', async () => {
@@ -518,42 +481,59 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32)', () => {
 		lateAnswer.push({ kind: 'fill', fieldId: 'name', value: 'leaked-name' });
 		lateAnswer.push({ kind: 'done' });
 
-		// Assert
-		await expect.element(page.getByRole('button', { name: 'Ask Switchboard · ⌘K' })).toBeVisible();
+		// Assert: South shows nothing of North's.
+		await expect.element(foldedLine('Ask Switchboard · ⌘K')).toBeVisible();
 		expect(lateAnswer.signal.aborted).toBe(true);
 		expect(document.body.textContent).not.toContain('leaked-name');
-		expect(storedTask(SOUTH.organizationId)).toBeNull();
+		await openWithShortcut();
+		expect(document.querySelector('[role="log"]')).toBeNull();
 
+		// Back in North: its draft, folded; the answer cut off by the switch offers Retry.
 		host.rerender({ navigation: navigationIn(NORTH) });
 
-		await expect
-			.element(page.getByRole('button', { name: /^Interrupted · Retry|^Draft waiting/u }))
-			.toBeVisible();
-		expect(JSON.stringify(storedTask(NORTH.organizationId))).toContain('staging-macs');
-		expect(JSON.stringify(storedTask(NORTH.organizationId))).not.toContain('leaked-name');
+		await expect.element(foldedLine('Interrupted · Retry · ⌘K')).toBeVisible();
+		await openWithShortcut();
+		await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('staging-macs');
+		await expect.element(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+		expect(document.body.textContent).not.toContain('leaked-name');
+		expectNoTaskInBrowserStorage(['staging-macs', 'leaked-name']);
 	});
 
-	it('clears every task, draft and placement of the person on sign-out (R7)', async () => {
-		// Arrange
-		const host = mountHost();
+	it('forgets every task and draft and clears every placement of the person on sign-out (R7)', async () => {
+		// Arrange: a task and a placement in North and in South.
+		const taskMemory: AgentTaskMemory = createAgentTaskMemory();
+		const host = mountHost({ taskMemory });
 		await openWithShortcut();
-		await askAndStream('new workspace for the staging Macs');
+		await finishNewWorkspaceDraft(await askAndStream('new workspace for the staging Macs'));
 		await userEvent.click(page.getByRole('button', { name: 'Float' }));
 		host.rerender({ navigation: navigationIn(SOUTH) });
 		await openWithShortcut();
+		await finishNewWorkspaceDraft(await askAndStream('south workspace'));
 		await userEvent.click(page.getByRole('button', { name: 'Dock' }));
 		localStorage.setItem('switchboard:compose-draft:v1:unrelated', '{}');
 		expect(
 			localStorage.getItem(agentSurfacePlacementStorageKey(PERSON_ID, SOUTH.organizationId)),
 		).not.toBeNull();
+		host.unmount();
 
 		// Act
-		clearAgentSurfaceForPerson(localStorage, PERSON_ID);
+		clearAgentSurfaceForPerson({ storage: localStorage, taskMemory, personId: PERSON_ID });
 
-		// Assert
+		// Assert: no placement is left, and the same page's memory holds no task for them.
 		const remaining = Object.keys(localStorage);
 		expect(remaining.filter((storedKey) => storedKey.startsWith('switchboard:agent-'))).toEqual([]);
 		expect(remaining).toContain('switchboard:compose-draft:v1:unrelated');
+		for (const organization of [NORTH, SOUTH]) {
+			expect(
+				createAgentTaskStore({
+					memory: taskMemory,
+					personId: PERSON_ID,
+					organizationId: organization.organizationId,
+				}).read(),
+			).toEqual({ kind: 'none' });
+		}
+		mountHost({ taskMemory });
+		await expect.element(foldedLine('Ask Switchboard · ⌘K')).toBeVisible();
 	});
 
 	it('replaces the Workbench inspector while docked and restores it when the surface leaves (R4)', async () => {
@@ -572,7 +552,7 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32)', () => {
 		await userEvent.click(page.getByRole('button', { name: 'Fold', exact: true }));
 		expect(requireElement('[data-sb-workbench-grid]').dataset['wbDockOverrideMode']).toBe('folded');
 
-		await userEvent.click(page.getByRole('button', { name: 'Ask Switchboard · ⌘K' }));
+		await userEvent.click(foldedLine('Ask Switchboard · ⌘K'));
 		await userEvent.click(page.getByRole('button', { name: 'Pane' }));
 
 		await expect.element(page.getByText('Inspector content')).toBeVisible();
