@@ -12,6 +12,7 @@ import {
 	type ApprovalRequestStatus,
 	type M2DecideCallRequest,
 } from './approval-schema';
+import { MachineLoginApprovalCard } from './device-approval-cards';
 import { M2ApprovalsInboxView } from './m2-approvals-inbox-view';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
 
@@ -430,6 +431,43 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		);
 		expect(botCard.querySelector('[data-sb-machine-id]')).toBeNull();
 		expect(container.querySelector('[data-sb-approval-kind="unprovenCall"]')).toBeNull();
+	});
+
+	it('colors routine approvals green, Decline and Deny neutral, and keeps red only for Abort turn', () => {
+		const { container } = render(
+			createElement(M2ApprovalsInboxView, {
+				organizationId: 'org-staging',
+				organizationName: 'staging',
+				requests: buildFixtureRequests(),
+				nextOperationId: () => 'op-colors',
+				onDecide: vi.fn(),
+			}),
+		);
+		const toolScope = within(requireCard(container, 'apr-m2-01'));
+		const allowOnce = toolScope.getByRole('button', { name: 'Allow once' });
+		const decline = toolScope.getByRole('button', { name: 'Decline' });
+		const abortTurn = toolScope.getByRole('button', { name: 'Abort turn' });
+		expect(allowOnce.classList.contains('bg-positive-tint')).toBe(true);
+		expect(decline.classList.contains('bg-elevated')).toBe(true);
+		expect(decline.classList.contains('bg-destructive-tint')).toBe(false);
+		expect(abortTurn.classList.contains('text-destructive')).toBe(true);
+		cleanup();
+
+		render(
+			createElement(MachineLoginApprovalCard, {
+				userCode: 'ABCD-EFGH',
+				machineLabel: 'mac-studio-01',
+				status: 'waiting',
+				workspaces: [],
+				onApprove: vi.fn(),
+				onDeny: vi.fn(),
+			}),
+		);
+		const approveLogin = screen.getByRole('button', { name: 'Approve login' });
+		const deny = screen.getByRole('button', { name: 'Deny' });
+		expect(approveLogin.classList.contains('bg-positive-tint')).toBe(true);
+		expect(deny.classList.contains('bg-elevated')).toBe(true);
+		expect(deny.classList.contains('bg-destructive-tint')).toBe(false);
 	});
 
 	it('emits a single data-sb-origin and data-sb-machine-id when a switchboard_bot also names a machine', () => {

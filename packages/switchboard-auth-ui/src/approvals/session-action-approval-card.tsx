@@ -300,7 +300,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 									pendingLabel="Confirming…"
 									confirmedLabel="Declined"
 									variant="secondary"
-									armedVariant="destructive"
+									armedVariant="secondary"
 									tone="destructive"
 									size="sm"
 									icon={<XIcon className="size-3.5" aria-hidden="true" />}
@@ -321,8 +321,8 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 									armedLabel="Confirm with passkey"
 									pendingLabel="Confirming…"
 									confirmedLabel="Approved"
-									variant={fullAccess ? 'destructive' : 'default'}
-									armedVariant={fullAccess ? 'destructive-solid' : 'default'}
+									variant={fullAccess ? 'warning' : 'positive'}
+									armedVariant={fullAccess ? 'warning-solid' : 'default'}
 									tone="positive"
 									size="sm"
 									icon={<CheckIcon className="size-3.5" aria-hidden="true" />}
@@ -364,7 +364,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 								<ConfirmActionButton
 									type="button"
 									size="sm"
-									variant={fullAccess ? 'destructive' : 'default'}
+									variant={fullAccess ? 'warning' : 'positive'}
 									state={confirmation.stateFor('approved')}
 									confirmedLabel="Approved"
 									disabled={actionsDisabled}

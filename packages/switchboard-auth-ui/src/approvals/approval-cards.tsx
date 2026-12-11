@@ -302,7 +302,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 									<ConfirmActionButton
 										type="button"
 										size="sm"
-										variant="destructive"
+										variant="secondary"
 										tone="destructive"
 										state={confirmation.stateFor(declineOption.id)}
 										confirmedLabel="Declined"

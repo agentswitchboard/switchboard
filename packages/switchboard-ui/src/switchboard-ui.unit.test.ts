@@ -120,6 +120,7 @@ const TEXT_CONTRAST_PAIRS: readonly ContrastPair[] = [
 	{ foreground: '--sb-primary-foreground', surface: '--sb-primary' },
 	{ foreground: '--sb-primary-solid-foreground', surface: '--sb-primary-solid' },
 	{ foreground: '--sb-danger-foreground', surface: '--sb-danger-solid' },
+	{ foreground: '--sb-warning-foreground', surface: '--sb-warning-solid' },
 	...(['--sb-bg-surface', '--sb-bg-elevated'] as const).flatMap((surface): ContrastPair[] => [
 		{ foreground: '--sb-primary-text', surface, tint: '--sb-primary-tint' },
 		{ foreground: '--sb-positive', surface, tint: '--sb-positive-tint' },
@@ -350,7 +351,7 @@ describe('CSP-safe OtpInput and ToastRegion primitives', () => {
 		expect(slots.map((slot) => slot.textContent)).toEqual(['1', '2', '3', '4', '', '']);
 		for (const slot of slots) {
 			const slotClasses = slot.className.split(/\s+/u);
-			expect(slotClasses).toEqual(expect.arrayContaining(['w-10', 'h-11', 'shrink-0']));
+			expect(slotClasses).toEqual(expect.arrayContaining(['w-11', 'h-12', 'shrink-0']));
 		}
 	});
 
@@ -426,6 +427,19 @@ describe('Design-system props that replace consumer className restyles', () => {
 		expect(cancelClasses).toEqual(
 			expect.arrayContaining(['bg-composer-tint', 'text-composer', 'border-composer-border']),
 		);
+	});
+
+	it('tints Button variant="warning" amber and fills Button variant="warning-solid" with the solid amber token', () => {
+		const tintClasses = buttonVariants({ variant: 'warning' }).split(/\s+/u);
+		expect(tintClasses).toEqual(
+			expect.arrayContaining(['bg-warning-tint', 'text-warning', 'border-warning-border']),
+		);
+		expect(tintClasses.some((className) => className.includes('destructive'))).toBe(false);
+		const solidClasses = buttonVariants({ variant: 'warning-solid' }).split(/\s+/u);
+		expect(solidClasses).toEqual(
+			expect.arrayContaining(['bg-warning-solid', 'text-warning-foreground']),
+		);
+		expect(solidClasses.some((className) => className.includes('destructive'))).toBe(false);
 	});
 
 	it('forwards ConfirmedDestructiveButton phoneHitbox and wraps its label only when wrap is set', () => {

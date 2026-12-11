@@ -107,6 +107,20 @@ describe('SessionJoinApprovalCard', () => {
 		expect(requireDetailValue(card, 'Workspace')).toBe('staging');
 	});
 
+	it('colors Approve join as a routine positive approval and Decline as neutral, never red', () => {
+		const request = buildSessionJoinRequest();
+		const { container } = render(
+			createElement(SessionJoinApprovalCard, { request, onApprove: vi.fn(), onDecline: vi.fn() }),
+		);
+
+		const card = requireCard(container, request.requestId);
+		const approve = within(card).getByRole('button', { name: 'Approve join' });
+		const decline = within(card).getByRole('button', { name: 'Decline' });
+		expect(approve.classList.contains('bg-positive-tint')).toBe(true);
+		expect(decline.classList.contains('bg-elevated')).toBe(true);
+		expect(decline.className).not.toContain('destructive');
+	});
+
 	it('calls onApprove and onDecline with the request ID in one tap, with no step-up prompt', () => {
 		const onApprove = vi.fn();
 		const onDecline = vi.fn();
