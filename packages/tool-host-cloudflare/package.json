@@ -11,7 +11,8 @@
 	"files": [
 		"dist",
 		"worker-configuration.gen.d.ts",
-		"wrangler.example.jsonc"
+		"wrangler.example.jsonc",
+		"wrangler.mcp-portal.example.jsonc"
 	],
 	"type": "module",
 	"imports": {
@@ -21,6 +22,10 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./mcp-portal-worker": {
+			"types": "./dist/mcp-portal-worker.d.ts",
+			"import": "./dist/mcp-portal-worker.js"
 		}
 	},
 	"publishConfig": {
@@ -45,6 +50,7 @@
 	},
 	"devDependencies": {
 		"@agent-collaboration/tool-host-node": "workspace:*",
+		"@agent-collaboration/tool-vault-core": "workspace:*",
 		"@hegeldev/hegel": "0.4.10",
 		"@modelcontextprotocol/sdk": "1.29.0",
 		"esbuild": "0.27.7",

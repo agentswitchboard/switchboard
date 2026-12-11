@@ -1,0 +1,483 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import {
+	computeCanonicalIntentDigest,
+	parseVaultKekRing,
+	sealPollCapabilityV1,
+	type CanonicalIntent,
+	type CentralPollDecision,
+	type VaultKekRing,
+} from '@agent-collaboration/tool-vault-core';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import {
+	startControlledPortalPeers,
+	type ControlledPortalPeers,
+} from '#worker-host/mcp-portal-worker/controlled-portal-peers-test-fixture';
+import {
+	portalFrameReader,
+	postLegacyInitialize,
+	postPortalRequest,
+} from '#worker-host/mcp-portal-worker/mcp-portal-wire-test-fixture';
+import {
+	startPortalHostLeg,
+	type PortalHostLeg,
+	type PortalHostLegName,
+} from '#worker-host/mcp-portal-worker/portal-host-legs-test-fixture';
+
+/**
+ * Dual-host parity for the stateless MCP Portal and the private Vault (DEL-MP-1b Batch 2):
+ * the same journeys, over real HTTP, against Cloudflare workerd (Portal Worker -> Service
+ * Binding -> Vault Worker -> OrgVaultDO) and the composable Node host (one process, per-org
+ * better-sqlite3 Vault, Central over a Unix socket). Central and the upstream are controlled
+ * peers; the composed approval-wait start is the one named controlled seam (B1 refuses every
+ * real caller-token start before Stage 1). Observations are normalized and compared across legs.
+ */
+const orgId = '01900000-0000-7000-8000-0000000000a0';
+const workspaceId = '01900000-0000-7000-8000-00000000f00d';
+const alice = '01900000-0000-7000-8000-00000000a11c';
+const connectorId = '01900000-0000-7000-8000-00000000c0c0';
+const accountId = '01900000-0000-7000-8000-00000000acc1';
+const attachmentId = '01900000-0000-7000-8000-0000000a77ac';
+const leaseId = '01900000-0000-7000-8000-00000000eeee';
+const pinnedHost = 'api.linear.example';
+const accessToken = 'dual-host-access-token-sentinel';
+const callerToken = 'eyJhbGciOiJFZERTQSJ9.caller-sentinel.sig';
+const waitIntervalMs = 15_000;
+
+function syntheticKey(seed: number): string {
+	const bytes = Buffer.alloc(32);
+	for (let index = 0; index < 32; index += 1) bytes[index] = (seed * 31 + index * 7) % 256;
+	return bytes.toString('base64url');
+}
+function kekRingJson(seed: number): string {
+	return JSON.stringify({
+		writeKey: { kekId: 'kek-1', kekGen: 1, key: syntheticKey(seed) },
+		readKeys: [],
+	});
+}
+function keyRingFrom(json: string): VaultKekRing {
+	const parsed = parseVaultKekRing(json);
+	if (!parsed.ok) throw new Error(parsed.reason);
+	return parsed.keyRing;
+}
+const rightRing = kekRingJson(1);
+const wrongRing = kekRingJson(99);
+
+function operation(sequence: number): string {
+	return `01900000-0000-7000-8000-${sequence.toString(16).padStart(12, '0')}`;
+}
+
+function intentFor(path: string, args: Record<string, string> = { title: 'Bug' }): CanonicalIntent {
+	return {
+		workspaceId,
+		attachmentId,
+		accountId,
+		accountGeneration: 1,
+		connectorUrl: `https://${pinnedHost}${path}`,
+		toolName: 'create_issue',
+		canonicalArguments: args,
+		backendKind: 'remote_mcp',
+	};
+}
+async function armed(
+	intent: CanonicalIntent,
+	digestOf: CanonicalIntent = intent,
+): Promise<CentralPollDecision> {
+	return {
+		decision: 'armed',
+		dispatchLeaseId: leaseId,
+		intentDigest: await computeCanonicalIntentDigest(digestOf),
+		canonicalInvocation: intent,
+		accountGeneration: 1,
+		allowedHosts: [pinnedHost],
+	};
+}
+
+/** Normalized observations per leg, compared in the parity check at the end. */
+const observations = new Map<PortalHostLegName, Record<string, unknown>>();
+
+function errorOf(frame: unknown): unknown {
+	return typeof frame === 'object' && frame !== null && 'error' in frame ? frame.error : frame;
+}
+
+describe.each<PortalHostLegName>(['workerd', 'node'])(
+	'MCP Portal on the %s host leg',
+	(legName) => {
+		let peers: ControlledPortalPeers;
+		let leg: PortalHostLeg;
+		let socketDirectory: string;
+		let stateDirectory: string;
+		const observed: Record<string, unknown> = {};
+		const cleanups: (() => void)[] = [];
+
+		async function planPendingStart(sequence: number, ring: string = rightRing): Promise<string> {
+			const operationId = operation(sequence);
+			peers.startPlan = {
+				kind: 'pending',
+				operationId,
+				pollCapability: await sealPollCapabilityV1(keyRingFrom(ring), {
+					orgId,
+					workspaceId,
+					operationId,
+					principal: 'machine:01900000-0000-7000-8000-0000000000aa',
+					centralPollToken: `poll-token-${String(sequence)}`,
+					expiresAtMs: Date.now() + 900_000,
+				}),
+				expiresAtMs: peers.clock.nowMs() + 900_000,
+			};
+			return operationId;
+		}
+
+		/** Starts the wait, releases the first interval and returns the live SSE reader. */
+		async function openWait(
+			id: string,
+			signal?: AbortSignal,
+		): Promise<ReturnType<typeof portalFrameReader>> {
+			// Every wait ends with its test, pass or fail, so no wait outlives it and moves the clock.
+			const ownedWait = new AbortController();
+			cleanups.push(() => ownedWait.abort());
+			const pending = postPortalRequest({
+				origin: leg.waitOrigin,
+				workspaceId,
+				method: 'tools/call',
+				query: '?tools=direct',
+				bearerToken: callerToken,
+				id,
+				params: {
+					name: 'linear__create_issue',
+					arguments: { title: 'Bug' },
+					_meta: { progressToken: id },
+				},
+				signal:
+					signal === undefined ? ownedWait.signal : AbortSignal.any([signal, ownedWait.signal]),
+			});
+			peers.clock.advanceTo(await peers.nextQuietSleep());
+			const response = await pending;
+			expect(response.headers.get('content-type')).toContain('text/event-stream');
+			return portalFrameReader(response);
+		}
+
+		/** Advances every sleep as it appears and returns the frame answering request `id`. */
+		async function finishWait(
+			frames: ReturnType<typeof portalFrameReader>,
+			id: string,
+		): Promise<unknown> {
+			let stopped = false;
+			cleanups.push(() => {
+				stopped = true;
+			});
+			const drive = async (): Promise<void> => {
+				const target = await peers.nextQuietSleep();
+				if (stopped) return;
+				peers.clock.advanceTo(target);
+				await drive();
+			};
+			void drive();
+			const readFinal = async (): Promise<unknown> => {
+				const frame = await frames.next();
+				return JSON.stringify(frame).includes(`"id":"${id}"`) ? frame : await readFinal();
+			};
+			try {
+				return await readFinal();
+			} finally {
+				stopped = true;
+			}
+		}
+
+		function pollCount(): number {
+			return peers.centralCalls.filter((call) => call.body.method === 'PollDecision').length;
+		}
+
+		beforeAll(async () => {
+			socketDirectory = await mkdtemp(path.join(tmpdir(), 'portal-peers-'));
+			stateDirectory = await mkdtemp(path.join(tmpdir(), `portal-${legName}-state-`));
+			peers = await startControlledPortalPeers({ clockStartMs: Date.now(), socketDirectory });
+			peers.dnsAnswers.set(pinnedHost, ['93.184.216.34']);
+			leg = await startPortalHostLeg(legName, {
+				peers,
+				kekRingJson: rightRing,
+				stateDirectory,
+				waitIntervalMs,
+			});
+			await leg.seedCredential({
+				orgId,
+				ceremonyId: operation(1),
+				personId: alice,
+				connectorId,
+				accountId,
+				material: {
+					ownerPersonId: alice,
+					providerSubject: 'linear-user-42',
+					allowedHosts: [pinnedHost],
+					tokenType: 'Bearer',
+					accessToken,
+					refreshToken: null,
+					accessExpiresAtMs: null,
+				},
+				nowMs: Date.now(),
+			});
+		});
+		afterAll(async () => {
+			observations.set(legName, observed);
+			await leg?.close();
+			await peers?.close();
+			await rm(socketDirectory, { recursive: true, force: true });
+			await rm(stateDirectory, { recursive: true, force: true });
+		});
+		beforeEach(() => {
+			peers.reset();
+		});
+		afterEach(async () => {
+			for (const cleanup of cleanups.splice(0)) cleanup();
+			await peers.clock.drained();
+		});
+
+		it('rejects a legacy initialize before the Vault is reached', async () => {
+			const response = await postLegacyInitialize({
+				origin: leg.productionOrigin,
+				workspaceId,
+				bearerToken: callerToken,
+			});
+			const body: unknown = await response.json();
+			expect(response.status).toBe(400);
+			expect(body).toMatchObject({ error: { data: { supported: ['2026-07-28'] } } });
+			observed['legacy'] = { status: response.status, error: errorOf(body) };
+			expect(peers.centralCalls).toHaveLength(0);
+		});
+
+		it('fails closed (B1) on caller-token discovery and starts with no Central or upstream effect', async () => {
+			const refusals = await Promise.all([
+				postPortalRequest({
+					origin: leg.productionOrigin,
+					workspaceId,
+					method: 'tools/list',
+					query: '?tools=direct',
+					bearerToken: callerToken,
+				}),
+				postPortalRequest({
+					origin: leg.productionOrigin,
+					workspaceId,
+					method: 'tools/call',
+					bearerToken: callerToken,
+					params: { name: 'search_tools', arguments: { query: 'issue' } },
+				}),
+				postPortalRequest({
+					origin: leg.productionOrigin,
+					workspaceId,
+					method: 'tools/call',
+					query: '?tools=direct',
+					bearerToken: callerToken,
+					params: { name: 'linear__create_issue', arguments: { title: 'Bug' } },
+				}),
+			]);
+			const bodies = await Promise.all(refusals.map(async (response) => await response.text()));
+			for (const text of bodies) {
+				expect(text).not.toContain(callerToken);
+				expect(JSON.parse(text)).toMatchObject({
+					error: {
+						code: -32014,
+						data: { code: 'unauthenticated' },
+						message: 'MCP Portal caller authentication is not available.',
+					},
+				});
+			}
+			const capabilityAsBearer = await postPortalRequest({
+				origin: leg.productionOrigin,
+				workspaceId,
+				method: 'tools/call',
+				query: '?tools=direct',
+				bearerToken: 'pcv1.1.not-a-start-credential.x',
+				params: { name: 'linear__create_issue', arguments: {} },
+			});
+			expect(await capabilityAsBearer.json()).toMatchObject({
+				error: { code: -32014, message: 'A poll capability cannot list or start tool calls.' },
+			});
+			observed['b1'] = bodies.map((text) => errorOf(JSON.parse(text)));
+			expect(peers.centralCalls).toHaveLength(0);
+			expect(peers.upstreamCalls).toHaveLength(0);
+		});
+
+		it('streams progress live across a 360s wait, then dispatches the armed call through the real Vault', async () => {
+			const operationId = await planPendingStart(10);
+			const frames = await openWait('wait-360');
+			const heartbeats: unknown[] = [];
+			const readHeartbeat = async (sequence: number): Promise<void> => {
+				if (sequence > 24) return;
+				if (sequence > 1) {
+					const target = await peers.nextQuietSleep();
+					peers.clock.advanceTo(target);
+				}
+				// Lockstep: time moves to heartbeat k + 1 only after heartbeat k was read off the wire,
+				// so a response buffered until the end would hang here instead of passing.
+				const frame = await frames.next();
+				expect(frame).toMatchObject({
+					method: 'notifications/progress',
+					params: { progressToken: 'wait-360', progress: sequence },
+				});
+				heartbeats.push(frame);
+				await readHeartbeat(sequence + 1);
+			};
+			await readHeartbeat(1);
+			// Quiet point: the 360s tick's poll has been answered and the next sleep registered.
+			await peers.nextQuietSleep();
+			const pollsDuringWait = pollCount();
+			expect(pollsDuringWait).toBe(24);
+			const intent = intentFor('/mcp');
+			const armedAnswer = await armed(intent);
+			peers.pollResponder = () => armedAnswer;
+			const finalFrame = await finishWait(frames, 'wait-360');
+			expect(finalFrame).toMatchObject({
+				id: 'wait-360',
+				result: { content: [{ type: 'text', text: 'created LIN-9' }] },
+			});
+			expect(peers.upstreamCalls).toMatchObject([
+				{
+					path: '/mcp',
+					authorization: `Bearer ${accessToken}`,
+					body: `{"id":"${operationId}","jsonrpc":"2.0","method":"tools/call","params":{"arguments":{"title":"Bug"},"name":"create_issue"}}`,
+				},
+			]);
+			const centralBodies = peers.centralCalls.map((call) => call.body);
+			expect(peers.centralCalls.every((call) => call.entry === 'private-mcp-portal')).toBe(true);
+			expect(centralBodies.at(0)).toEqual({
+				method: 'PollDecision',
+				orgId,
+				operationId,
+				centralPollToken: 'poll-token-10',
+			});
+			expect(centralBodies.at(-1)).toEqual({
+				method: 'Settle',
+				orgId,
+				operationId,
+				dispatchLeaseId: leaseId,
+				outcome: {
+					kind: 'completed',
+					result: { content: [{ type: 'text', text: 'created LIN-9' }] },
+				},
+			});
+			expect(JSON.stringify([heartbeats, finalFrame])).not.toContain(accessToken);
+			observed['wait'] = {
+				heartbeats: heartbeats.length,
+				final: finalFrame,
+				upstream: peers.upstreamCalls.map(({ host: _host, ...call }) => call),
+				settle: centralBodies.at(-1),
+			};
+		});
+
+		it.each([
+			{
+				name: 'a one-byte altered argument (intent digest mismatch)',
+				answer: async () => await armed(intentFor('/mcp', { title: 'Bug!' }), intentFor('/mcp')),
+				code: -32012,
+				reason: 'dispatch_refused:intent_digest_mismatch',
+				upstream: 0,
+			},
+			{
+				name: 'an upstream redirect',
+				answer: async () => await armed(intentFor('/redirect')),
+				code: -32011,
+				reason: 'blocked_redirect',
+				upstream: 1,
+			},
+			{
+				name: 'an oversized upstream answer',
+				answer: async () => await armed(intentFor('/oversized')),
+				code: -32011,
+				reason: 'response_too_large',
+				upstream: 1,
+			},
+			{
+				name: 'a declined approval',
+				answer: async (): Promise<CentralPollDecision> => ({
+					decision: 'not_dispatched',
+					reason: 'declined',
+				}),
+				code: -32010,
+				reason: 'declined',
+				upstream: 0,
+			},
+		])(
+			'ends the wait on the original stream for $name',
+			async ({ name, answer, code, reason, upstream }) => {
+				await planPendingStart(20);
+				const decided = await answer();
+				peers.pollResponder = () => decided;
+				const frames = await openWait('decided');
+				const finalFrame = await finishWait(frames, 'decided');
+				expect(finalFrame).toMatchObject({ id: 'decided', error: { code, data: { reason } } });
+				expect(peers.upstreamCalls).toHaveLength(upstream);
+				observed[`decided:${name}`] = {
+					error: errorOf(finalFrame),
+					upstream: peers.upstreamCalls.length,
+				};
+			},
+		);
+
+		it('refuses a forged poll capability before Central is reached', async () => {
+			await planPendingStart(30);
+			peers.startPlan = { ...peers.startPlan, pollCapability: 'pcv1.1.AAAAAAAAAAAAAAAA.AAAA' };
+			const frames = await openWait('forged');
+			expect(await finishWait(frames, 'forged')).toMatchObject({
+				id: 'forged',
+				error: { code: -32012, data: { reason: 'poll_capability_forged' } },
+			});
+			expect(pollCount()).toBe(0);
+			observed['forged'] = 'poll_capability_forged';
+		});
+
+		it('stops polling Central when the caller disconnects mid-wait', async () => {
+			await planPendingStart(40);
+			const disconnect = new AbortController();
+			const frames = await openWait('disconnect', disconnect.signal);
+			await frames.next();
+			peers.clock.advanceTo(await peers.nextQuietSleep());
+			await frames.next();
+			// Quiet point: this tick's poll is answered and the wait sleeps again before the disconnect.
+			await peers.nextQuietSleep();
+			const pollsBefore = pollCount();
+			expect(pollsBefore).toBe(2);
+			disconnect.abort();
+			await frames.cancel().catch(() => undefined);
+			// Barrier: a live wait always holds one outstanding sleep; this resolves only when the
+			// Portal cancelled it, so a Portal that kept waiting would hang here.
+			await peers.clock.drained();
+			peers.clock.advanceTo(peers.clock.nowMs() + 600_000);
+			expect(pollCount()).toBe(pollsBefore);
+			observed['disconnect'] = 'stopped';
+		});
+
+		it('refuses to unlock after the persisted Vault restarts with the wrong KEK', async () => {
+			await leg.close();
+			leg = await startPortalHostLeg(legName, {
+				peers,
+				kekRingJson: wrongRing,
+				stateDirectory,
+				waitIntervalMs,
+			});
+			await planPendingStart(50, wrongRing);
+			const decided = await armed(intentFor('/mcp'));
+			peers.pollResponder = () => decided;
+			const frames = await openWait('wrong-kek');
+			const finalFrame = await finishWait(frames, 'wrong-kek');
+			expect(finalFrame).toMatchObject({
+				id: 'wrong-kek',
+				error: { code: -32012, data: { reason: 'dispatch_refused:credential_vault_boot_refused' } },
+			});
+			expect(peers.upstreamCalls).toHaveLength(0);
+			observed['wrongKek'] = errorOf(finalFrame);
+		});
+	},
+);
+
+describe('dual-host parity', () => {
+	it('observes identical normalized outcomes on workerd and Node', () => {
+		const workerd = observations.get('workerd');
+		const node = observations.get('node');
+		expect(workerd).toBeDefined();
+		expect(Object.keys(workerd ?? {}).length).toBeGreaterThanOrEqual(9);
+		expect(node).toEqual(workerd);
+	});
+});

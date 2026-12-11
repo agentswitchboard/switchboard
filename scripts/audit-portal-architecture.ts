@@ -44,6 +44,7 @@ const portalPackageNames = new Set([
 	'tool-host-node',
 	'state-machine-core',
 	'tool-vault-core',
+	'tool-vault-cloudflare',
 ]);
 
 const controlContractPackageNames = new Set([
