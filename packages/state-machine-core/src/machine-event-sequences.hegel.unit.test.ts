@@ -6,9 +6,15 @@ import {
 	accountAccessMachine,
 	newAccountAwaitingCeremony,
 	type AccountAccessEvent,
-	type AccountAccessRefusal,
 	type AccountAccessState,
 } from '#state-machine-core/account-access-machine';
+import {
+	accountStatesEqual,
+	activationIsLostAckRetry,
+	activationMatchesCas,
+	checkAccountActivation,
+	expectedAccountRefusal,
+} from '#state-machine-core/account-access-oracle-test-fixture';
 import { walkMachineEventSequence } from '#state-machine-core/hegel-machine-check';
 import {
 	mcpApprovalMachine,
@@ -267,91 +273,66 @@ function expectedApprovalRefusal(
 	return null;
 }
 
-type ActivateAccountEvent = Extract<AccountAccessEvent, { eventTag: 'activate_account' }>;
+describe('E4 lost-ack oracle compares account states by value (N1)', () => {
+	const connected: AccountAccessState = {
+		stateTag: 'connected',
+		isTerminal: false,
+		accountGeneration: 4,
+		pendingCeremonyId: null,
+		lastActivatedCeremonyId: 'ceremony-a',
+	};
+	const lostAckRetry: AccountAccessEvent = {
+		eventTag: 'activate_account',
+		ceremonyId: 'ceremony-a',
+		expectedPriorGeneration: 3,
+		targetGeneration: 4,
+	};
 
-/** E4 CAS: the pending ceremony, the expected prior generation, and a one-step target. */
-function activationMatchesCas(previous: AccountAccessState, event: ActivateAccountEvent): boolean {
-	return (
-		(previous.stateTag === 'replacing' || previous.stateTag === 'connected') &&
-		previous.pendingCeremonyId === event.ceremonyId &&
-		previous.accountGeneration === event.expectedPriorGeneration &&
-		event.targetGeneration === event.expectedPriorGeneration + 1
-	);
-}
+	it('accepts an equal-valued copy of the prior state as an unchanged account', () => {
+		// Arrange
+		const copied: AccountAccessState = { ...connected };
 
-/** E4 lost-ack retry: exactly the last activation, already applied. */
-function activationIsLostAckRetry(
-	previous: AccountAccessState,
-	event: ActivateAccountEvent,
-): boolean {
-	return (
-		previous.stateTag === 'connected' &&
-		previous.accountGeneration === event.targetGeneration &&
-		previous.lastActivatedCeremonyId === event.ceremonyId
-	);
-}
+		// Act
+		const violation = checkAccountActivation(
+			connected,
+			lostAckRetry,
+			{ ok: true, state: copied, effects: [] },
+			new Set(),
+		);
 
-/** E4 contract: which refusals an account step must produce. */
-function expectedAccountRefusal(
-	previous: AccountAccessState,
-	event: AccountAccessEvent,
-): AccountAccessRefusal['refusalTag'] | null {
-	switch (event.eventTag) {
-		case 'activate_account':
-			return activationMatchesCas(previous, event) || activationIsLostAckRetry(previous, event)
-				? null
-				: 'stale_or_cancelled_ceremony';
-		case 'disconnect_account':
-			return previous.stateTag === 'disconnecting' ? 'already_disconnecting' : null;
-		case 'complete_disconnect':
-			return previous.stateTag === 'replacing' ||
-				previous.stateTag === 'connected' ||
-				(previous.stateTag === 'disconnecting' &&
-					previous.accountGeneration !== event.disconnectGeneration)
-				? 'stale_disconnect_completion'
-				: null;
-		case 'start_ceremony':
-			return null;
-		default:
-			return assertNever(event);
-	}
-}
+		// Assert
+		expect(copied).not.toBe(connected);
+		expect(accountStatesEqual(copied, connected)).toBe(true);
+		expect(violation).toBeNull();
+	});
 
-/**
- * E4 activation judged from state alone: a CAS-matching activation must connect the target
- * generation for its ceremony; a lost-ack retry must leave the state untouched; and no step
- * may change the last activated ceremony except a CAS-matching activation.
- */
-function checkAccountActivation(
-	previous: AccountAccessState,
-	event: AccountAccessEvent,
-	result: StateMachineResult<AccountAccessState, unknown, AccountAccessRefusal>,
-	invalidatedCeremonies: ReadonlySet<string>,
-): string | null {
-	const casMatch = event.eventTag === 'activate_account' && activationMatchesCas(previous, event);
-	if (event.eventTag === 'activate_account' && casMatch) {
-		if (
-			!result.ok ||
-			result.state.stateTag !== 'connected' ||
-			result.state.accountGeneration !== event.targetGeneration ||
-			result.state.lastActivatedCeremonyId !== event.ceremonyId ||
-			result.state.pendingCeremonyId !== null
-		)
-			return 'a CAS-matching activation did not connect its target generation';
-		if (invalidatedCeremonies.has(event.ceremonyId))
-			return `ceremony ${event.ceremonyId} started before a disconnect activated`;
-	}
-	if (event.eventTag === 'activate_account' && activationIsLostAckRetry(previous, event)) {
-		if (!result.ok || result.state !== previous) return 'a lost-ack retry changed the account';
-	}
-	if (
-		result.ok &&
-		!casMatch &&
-		result.state.lastActivatedCeremonyId !== previous.lastActivatedCeremonyId
-	)
-		return 'the last activated ceremony changed outside a CAS-matching activation';
-	return null;
-}
+	it.each<readonly [string, AccountAccessState]>([
+		['accountGeneration', { ...connected, accountGeneration: 5 }],
+		['pendingCeremonyId', { ...connected, pendingCeremonyId: 'ceremony-b' }],
+		['lastActivatedCeremonyId', { ...connected, lastActivatedCeremonyId: 'ceremony-b' }],
+		[
+			'stateTag',
+			{
+				stateTag: 'disconnecting',
+				isTerminal: false,
+				accountGeneration: 4,
+				lastActivatedCeremonyId: 'ceremony-a',
+			},
+		],
+	])('rejects a lost-ack retry whose result changed %s', (_field, changed) => {
+		// Act
+		const violation = checkAccountActivation(
+			connected,
+			lostAckRetry,
+			{ ok: true, state: changed, effects: [] },
+			new Set(),
+		);
+
+		// Assert
+		expect(accountStatesEqual(changed, connected)).toBe(false);
+		expect(violation).toBe('a lost-ack retry changed the account');
+	});
+});
 
 describe('generated event sequences', () => {
 	it('E6 dispatches at most once, never completes after its deadline, and never revives ambiguity', () => {
