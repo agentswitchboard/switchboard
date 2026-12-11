@@ -20,7 +20,8 @@ export interface ApprovalWaitClock {
 	sleepUntil(targetMs: number, signal: AbortSignal): Promise<'elapsed' | 'aborted'>;
 }
 
-export type ApprovalNotDispatchedReason = 'declined' | 'withdrawn' | 'expired';
+/** Central's `McpNotDispatchedReason`: why a pending operation closed without ever arming. */
+export type ApprovalNotDispatchedReason = 'declined' | 'withdrawn' | 'expired' | 'superseded';
 
 /** One answer from `pollDecision`, as relayed by the private Vault from Central. */
 export type ApprovalPollDecision =

@@ -8,11 +8,13 @@ import type {
 import {
 	computeCanonicalIntentDigest,
 	type CanonicalIntent,
+	type CanonicalJsonValue,
 } from '#tool-vault-core/canonical-intent-digest';
-import type {
-	CentralArmedDispatch,
-	CentralPortalRpcClient,
-	CentralSettleOutcome,
+import {
+	canonicalIntentOfArmedDispatch,
+	type CentralArmedDispatch,
+	type CentralPortalRpcClient,
+	type CentralSettleOutcome,
 } from '#tool-vault-core/central-portal-rpc-contracts';
 import { parseUpstreamToolResult } from '#tool-vault-core/upstream-tool-result-parsing';
 import { constantTimeTextEqual } from '#tool-vault-core/vault-byte-encoding';
@@ -53,6 +55,12 @@ export const pollCapabilityNotAcceptedMessage =
 
 const pollCapabilityTokenPrefix = 'pcv1.';
 
+function isJsonObject(
+	value: CanonicalJsonValue,
+): value is { readonly [key: string]: CanonicalJsonValue } {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export interface VaultPortalDispatchProps {
 	readonly keyRing: VaultKekRing;
 	readonly nowMs: () => number;
@@ -63,22 +71,44 @@ export interface VaultPortalDispatchProps {
 
 type ArmedCheck = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
+/** Central armed exactly the operation the capability authorizes, and the digest is its own. */
 async function checkArmedDispatch(
 	capability: PollCapabilityPayloadV1,
 	armed: CentralArmedDispatch,
 ): Promise<ArmedCheck> {
-	const intent = armed.canonicalInvocation;
-	if (!constantTimeTextEqual(intent.workspaceId, capability.workspaceId)) {
+	if (!constantTimeTextEqual(armed.orgId, capability.orgId)) {
+		return { ok: false, reason: 'org_mismatch' };
+	}
+	if (!constantTimeTextEqual(armed.operationId, capability.operationId)) {
+		return { ok: false, reason: 'operation_mismatch' };
+	}
+	if (!constantTimeTextEqual(armed.workspaceId, capability.workspaceId)) {
 		return { ok: false, reason: 'workspace_mismatch' };
 	}
-	if (intent.accountGeneration !== armed.accountGeneration) {
-		return { ok: false, reason: 'account_generation_mismatch' };
-	}
-	const digest = await computeCanonicalIntentDigest(intent);
+	const digest = await computeCanonicalIntentDigest(canonicalIntentOfArmedDispatch(armed));
 	if (!constantTimeTextEqual(digest, armed.intentDigest)) {
 		return { ok: false, reason: 'intent_digest_mismatch' };
 	}
 	return { ok: true };
+}
+
+/** Guard refusals that are about where the request would go: SSRF and host policy. */
+const networkRefusals: ReadonlySet<string> = new Set([
+	'invalid_url',
+	'blocked_scheme',
+	'blocked_url_credentials',
+	'blocked_private_address',
+	'blocked_internal_name',
+	'blocked_host',
+	'dns_resolution_failed',
+	'private_resolved_address',
+]);
+
+interface DispatchSettlement {
+	/** What Central records (`McpSettleOutcome`). */
+	readonly outcome: CentralSettleOutcome;
+	/** What the caller is told when the call did not complete: the specific Vault reason. */
+	readonly callerReason: string;
 }
 
 function connectorHost(intent: CanonicalIntent): string {
@@ -89,10 +119,12 @@ function connectorHost(intent: CanonicalIntent): string {
 	}
 }
 
-function settleOutcomeFor(
-	result: VaultOutboundDispatchResult,
-	requestId: string,
-): CentralSettleOutcome {
+/**
+ * `McpSettledAmbiguity` for each guard result: the 45s deadline is `vaultFetchTimeout`; network,
+ * SSRF, redirect, size and unreadable-answer failures are `networkError`; a refusal before any
+ * request (digest, backend, identifiers) is `portalDropped`.
+ */
+function settlementFor(result: VaultOutboundDispatchResult, requestId: string): DispatchSettlement {
 	switch (result.outcome) {
 		case 'dispatched': {
 			const parsed = parseUpstreamToolResult({
@@ -102,16 +134,29 @@ function settleOutcomeFor(
 				requestId,
 			});
 			return parsed.ok
-				? { kind: 'completed', result: parsed.result }
-				: { kind: 'ambiguous', reason: parsed.reason };
+				? { outcome: { kind: 'completed', result: parsed.result }, callerReason: 'completed' }
+				: { outcome: { kind: 'ambiguous', reason: 'networkError' }, callerReason: parsed.reason };
 		}
 		case 'refused':
-			return { kind: 'ambiguous', reason: `not_dispatched:${result.reason}` };
+			return {
+				outcome: {
+					kind: 'ambiguous',
+					reason: networkRefusals.has(result.reason) ? 'networkError' : 'portalDropped',
+				},
+				callerReason: `dispatch_refused:${result.reason}`,
+			};
+		case 'timeout':
+			return {
+				outcome: { kind: 'ambiguous', reason: 'vaultFetchTimeout' },
+				callerReason: 'timeout',
+			};
 		case 'blocked_redirect':
 		case 'response_too_large':
-		case 'timeout':
 		case 'network_error':
-			return { kind: 'ambiguous', reason: result.outcome };
+			return {
+				outcome: { kind: 'ambiguous', reason: 'networkError' },
+				callerReason: result.outcome,
+			};
 		default: {
 			const unhandled: never = result;
 			throw new Error(`unhandled outbound result ${JSON.stringify(unhandled)}`);
@@ -133,24 +178,25 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 	async function settle(
 		capability: PollCapabilityPayloadV1,
 		armed: CentralArmedDispatch,
-		outcome: CentralSettleOutcome,
+		settlement: DispatchSettlement,
 	): Promise<ApprovalPollDecision> {
 		try {
 			const settled = await props.central.settle({
-				orgId: capability.orgId,
+				organizationId: capability.orgId,
 				operationId: capability.operationId,
 				dispatchLeaseId: armed.dispatchLeaseId,
-				outcome,
+				outcome: settlement.outcome,
 			});
-			if (settled.settle === 'refused') {
-				return { decision: 'ambiguous', reason: `settle_refused:${settled.reason}` };
+			if (settled.result === 'refused') {
+				return { decision: 'ambiguous', reason: `settle_refused:${settled.reason.kind}` };
 			}
 		} catch {
 			return { decision: 'ambiguous', reason: 'settle_unconfirmed' };
 		}
-		return outcome.kind === 'completed'
+		const { outcome } = settlement;
+		return outcome.kind === 'completed' && isJsonObject(outcome.result)
 			? { decision: 'completed', result: outcome.result }
-			: { decision: 'ambiguous', reason: outcome.reason };
+			: { decision: 'ambiguous', reason: settlement.callerReason };
 	}
 
 	async function recordAudit(
@@ -173,16 +219,19 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 
 	/**
 	 * Refuses an armed dispatch before anything left Vault. E6 has no armed -> not-dispatched
-	 * edge, so Central is settled `ambiguous` with a `not_dispatched:` reason; the caller learns the
-	 * call was refused whatever Central answers, because no upstream request was made.
+	 * edge, so Central is settled `ambiguous` / `portalDropped`; the caller learns the call was
+	 * refused whatever Central answers, because no upstream request was made.
 	 */
 	async function refuseArmed(
 		capability: PollCapabilityPayloadV1,
 		armed: CentralArmedDispatch,
 		reason: string,
 	): Promise<ApprovalPollDecision> {
-		await recordAudit(capability, armed.canonicalInvocation, 'error', null);
-		await settle(capability, armed, { kind: 'ambiguous', reason: `not_dispatched:${reason}` });
+		await recordAudit(capability, canonicalIntentOfArmedDispatch(armed), 'error', null);
+		await settle(capability, armed, {
+			outcome: { kind: 'ambiguous', reason: 'portalDropped' },
+			callerReason: `dispatch_refused:${reason}`,
+		});
 		return { decision: 'refused', reason: `dispatch_refused:${reason}` };
 	}
 
@@ -194,7 +243,7 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 		if (!checked.ok) {
 			return await refuseArmed(capability, armed, checked.reason);
 		}
-		const intent = armed.canonicalInvocation;
+		const intent = canonicalIntentOfArmedDispatch(armed);
 		let authorization: string | null = null;
 		if (intent.accountId !== null) {
 			const unlocked = await props.orgVaults.unlockForArmedDispatch(capability.orgId, {
@@ -226,9 +275,10 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 				? result.status
 				: null,
 		);
-		const settled = await settle(capability, armed, settleOutcomeFor(result, requestId));
+		const settlement = settlementFor(result, requestId);
+		const settled = await settle(capability, armed, settlement);
 		return result.outcome === 'refused'
-			? { decision: 'refused', reason: `dispatch_refused:${result.reason}` }
+			? { decision: 'refused', reason: settlement.callerReason }
 			: settled;
 	}
 
@@ -251,19 +301,25 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 			}
 			const capability = opened.capability;
 			const answer = await props.central.pollDecision({
-				orgId: capability.orgId,
+				organizationId: capability.orgId,
 				operationId: capability.operationId,
 				centralPollToken: capability.centralPollToken,
 			});
-			switch (answer.decision) {
+			switch (answer.result) {
 				case 'pending':
+					return { decision: 'pending' };
 				case 'completed':
-				case 'not_dispatched':
+					return isJsonObject(answer.resultJson)
+						? { decision: 'completed', result: answer.resultJson }
+						: { decision: 'ambiguous', reason: 'completed_result_not_an_object' };
 				case 'ambiguous':
+					return { decision: 'ambiguous', reason: 'operation_ambiguous' };
+				case 'notDispatched':
+					return { decision: 'not_dispatched', reason: answer.reason };
 				case 'refused':
-					return answer;
+					return { decision: 'refused', reason: answer.reason.kind };
 				case 'armed':
-					return await dispatchArmed(capability, answer);
+					return await dispatchArmed(capability, answer.dispatch);
 				default: {
 					const unhandled: never = answer;
 					throw new Error(`unhandled Central decision ${JSON.stringify(unhandled)}`);

@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
-import type { CanonicalIntent, CanonicalJsonValue } from '#tool-vault-core/canonical-intent-digest';
+import type {
+	CanonicalIntent,
+	CanonicalJsonValue,
+	McpBackendKind,
+} from '#tool-vault-core/canonical-intent-digest';
 import { canonicalUuidV7Schema } from '#tool-vault-core/vault-entity-identifiers';
 
 /**
@@ -9,8 +13,12 @@ import { canonicalUuidV7Schema } from '#tool-vault-core/vault-entity-identifiers
  * the deployment's pinned `CENTRAL_MCP` binding (Cloudflare) or the private Central socket
  * (Node). Vault is the sole caller; the Portal never reaches Central.
  *
- * This is the Vault-side half of the `DEL-MP-1a` private RPC. Every answer is parsed here at the
- * boundary; anything Central sends that does not match is refused, never trusted.
+ * The wire mirrors `codex-router` `central-link-protocol::mcp_control_plane_rpc`
+ * (`McpPortalRequest`, `McpPortalOp`, `McpPortalReply`, `ArmedDispatch`, `McpPortalRefusal`):
+ * camelCase fields, `operation`/`result`/`kind` tags, closed codes in their camelCase wire
+ * spelling, and no unknown field (`deny_unknown_fields`). This module models the two calls Vault
+ * makes in this slice, `pollDecision` and `settleOperation`. Every reply is parsed here; anything
+ * outside the contract is refused, never trusted.
  */
 export const centralMcpPortalPath = '/internal/mcp-portal';
 export const centralEntryHeaderName = 'x-central-entry';
@@ -26,103 +34,180 @@ const canonicalJsonValueSchema: z.ZodType<CanonicalJsonValue> = z.lazy(() =>
 		z.record(z.string(), canonicalJsonValueSchema),
 	]),
 );
-const jsonObjectSchema = z.record(z.string(), canonicalJsonValueSchema);
 
-export const canonicalIntentSchema: z.ZodType<CanonicalIntent> = z
+/** chrono `DateTime<Utc>`: an RFC 3339 instant. */
+const centralTimestampSchema = z
+	.string()
+	.min(1)
+	.refine((text) => Number.isFinite(Date.parse(text)), { message: 'expected an RFC 3339 instant' });
+
+/** `McpBackendKind` on the wire (camelCase); the digest uses the stored spelling instead. */
+export const centralBackendKinds = ['remoteMcp', 'saasApi'] as const;
+export type CentralBackendKind = (typeof centralBackendKinds)[number];
+
+const storedBackendKindByWire: Readonly<Record<CentralBackendKind, McpBackendKind>> = {
+	remoteMcp: 'remote_mcp',
+	saasApi: 'saas_api',
+};
+
+/** `McpNotDispatchedReason`. */
+export const centralNotDispatchedReasons = [
+	'declined',
+	'withdrawn',
+	'expired',
+	'superseded',
+] as const;
+
+/** `McpSettledAmbiguity`: why Vault settled an armed dispatch as ambiguous. */
+export const centralSettledAmbiguities = [
+	'vaultFetchTimeout',
+	'portalDropped',
+	'networkError',
+] as const;
+export type CentralSettledAmbiguity = (typeof centralSettledAmbiguities)[number];
+
+/** `McpPortalRefusal` kinds. */
+export const centralPortalRefusalKinds = [
+	'unauthenticated',
+	'notPermitted',
+	'unknownTool',
+	'denied',
+	'accountUnavailable',
+	'retryableUnavailable',
+	'operationConflict',
+	'alreadyConsumed',
+	'staleAdmission',
+	'alreadyAmbiguous',
+	'wrongToken',
+	'operationNotFound',
+	'notArmed',
+	'resultTooLarge',
+	'staleOrCancelledCeremony',
+	'staleDisconnectCompletion',
+	'accountNotFound',
+	'invalidArguments',
+] as const;
+export type CentralPortalRefusalKind = (typeof centralPortalRefusalKinds)[number];
+
+const refusalSchema = z.object({ kind: z.enum(centralPortalRefusalKinds) }).strict();
+
+/** `ArmedDispatch`: the canonical payload Central armed; Vault recomputes its digest. */
+export const centralArmedDispatchSchema = z
 	.object({
+		orgId: z.string().min(1).max(128),
 		workspaceId: canonicalUuidV7Schema,
+		operationId: canonicalUuidV7Schema,
+		dispatchLeaseId: canonicalUuidV7Schema,
+		armedDeadline: centralTimestampSchema,
 		attachmentId: canonicalUuidV7Schema,
 		accountId: canonicalUuidV7Schema.nullable(),
 		accountGeneration: z.number().int().min(0),
 		connectorUrl: z.string().min(1).max(2048),
 		toolName: z.string().min(1).max(256),
 		canonicalArguments: canonicalJsonValueSchema,
-		backendKind: z.enum(['remote_mcp', 'saas_api']),
-	})
-	.strict();
-
-const reasonSchema = z.string().min(1).max(256);
-
-/** Central's canonical armed dispatch: the exact invocation it approved and the lease for it. */
-export const centralArmedDispatchSchema = z
-	.object({
-		decision: z.literal('armed'),
-		dispatchLeaseId: canonicalUuidV7Schema,
+		backendKind: z.enum(centralBackendKinds),
 		intentDigest: z.string().regex(/^[0-9a-f]{64}$/u),
-		canonicalInvocation: canonicalIntentSchema,
-		accountGeneration: z.number().int().min(0),
 		allowedHosts: z.array(z.string().min(1).max(253)).max(32),
 	})
 	.strict();
 export type CentralArmedDispatch = z.infer<typeof centralArmedDispatchSchema>;
 
-export const centralPollDecisionSchema = z.discriminatedUnion('decision', [
-	z.object({ decision: z.literal('pending') }).strict(),
-	centralArmedDispatchSchema,
-	z.object({ decision: z.literal('completed'), result: jsonObjectSchema }).strict(),
+/** The eight digest fields of an armed dispatch, with the backend kind in its stored spelling. */
+export function canonicalIntentOfArmedDispatch(dispatch: CentralArmedDispatch): CanonicalIntent {
+	return {
+		workspaceId: dispatch.workspaceId,
+		attachmentId: dispatch.attachmentId,
+		accountId: dispatch.accountId,
+		accountGeneration: dispatch.accountGeneration,
+		connectorUrl: dispatch.connectorUrl,
+		toolName: dispatch.toolName,
+		canonicalArguments: dispatch.canonicalArguments,
+		backendKind: storedBackendKindByWire[dispatch.backendKind],
+	};
+}
+
+/** The `McpPortalReply` variants a `pollDecision` call can answer with. */
+export const centralPollDecisionReplySchema = z.discriminatedUnion('result', [
 	z
 		.object({
-			decision: z.literal('not_dispatched'),
-			reason: z.enum(['declined', 'withdrawn', 'expired']),
+			result: z.literal('pending'),
+			operationId: canonicalUuidV7Schema,
+			approvalId: canonicalUuidV7Schema,
+			centralPollToken: z.string().min(1).max(512),
+			expiresAt: centralTimestampSchema,
 		})
 		.strict(),
-	z.object({ decision: z.literal('ambiguous'), reason: reasonSchema }).strict(),
-	z.object({ decision: z.literal('refused'), reason: reasonSchema }).strict(),
+	z.object({ result: z.literal('armed'), dispatch: centralArmedDispatchSchema }).strict(),
+	z
+		.object({
+			result: z.literal('completed'),
+			operationId: canonicalUuidV7Schema,
+			resultJson: canonicalJsonValueSchema,
+		})
+		.strict(),
+	z.object({ result: z.literal('ambiguous'), operationId: canonicalUuidV7Schema }).strict(),
+	z
+		.object({
+			result: z.literal('notDispatched'),
+			operationId: canonicalUuidV7Schema,
+			reason: z.enum(centralNotDispatchedReasons),
+		})
+		.strict(),
+	z.object({ result: z.literal('refused'), reason: refusalSchema }).strict(),
 ]);
-export type CentralPollDecision = z.infer<typeof centralPollDecisionSchema>;
+export type CentralPollDecisionReply = z.infer<typeof centralPollDecisionReplySchema>;
+
+/** The `McpPortalReply` variants a `settleOperation` call can answer with. */
+export const centralSettleReplySchema = z.discriminatedUnion('result', [
+	z.object({ result: z.literal('settled'), operationId: canonicalUuidV7Schema }).strict(),
+	z.object({ result: z.literal('refused'), reason: refusalSchema }).strict(),
+]);
+export type CentralSettleReply = z.infer<typeof centralSettleReplySchema>;
+
+/** `McpSettleOutcome`. */
+const settleOutcomeSchema = z.discriminatedUnion('kind', [
+	z.object({ kind: z.literal('completed'), result: canonicalJsonValueSchema }).strict(),
+	z.object({ kind: z.literal('ambiguous'), reason: z.enum(centralSettledAmbiguities) }).strict(),
+]);
+export type CentralSettleOutcome = z.infer<typeof settleOutcomeSchema>;
+
+/** `McpPortalRequest` for the calls Vault makes, as Central receives them. */
+export const centralPortalRequestSchema = z
+	.object({
+		organizationId: z.string().min(1).max(128),
+		call: z.discriminatedUnion('operation', [
+			z
+				.object({
+					operation: z.literal('pollDecision'),
+					operationId: canonicalUuidV7Schema,
+					centralPollToken: z.string().min(1).max(512),
+				})
+				.strict(),
+			z
+				.object({
+					operation: z.literal('settleOperation'),
+					operationId: canonicalUuidV7Schema,
+					dispatchLeaseId: canonicalUuidV7Schema,
+					outcome: settleOutcomeSchema,
+				})
+				.strict(),
+		]),
+	})
+	.strict();
+export type CentralPortalRequest = z.infer<typeof centralPortalRequestSchema>;
 
 export interface CentralPollDecisionRequest {
-	readonly orgId: string;
+	readonly organizationId: string;
 	readonly operationId: string;
 	readonly centralPollToken: string;
 }
 
-export type CentralSettleOutcome =
-	| { readonly kind: 'completed'; readonly result: { readonly [key: string]: CanonicalJsonValue } }
-	| { readonly kind: 'ambiguous'; readonly reason: string };
-
 export interface CentralSettleRequest {
-	readonly orgId: string;
+	readonly organizationId: string;
 	readonly operationId: string;
 	readonly dispatchLeaseId: string;
 	readonly outcome: CentralSettleOutcome;
 }
-
-export const centralSettleResultSchema = z.discriminatedUnion('settle', [
-	z.object({ settle: z.literal('settled'), state: z.enum(['completed', 'ambiguous']) }).strict(),
-	z
-		.object({
-			settle: z.literal('refused'),
-			reason: z.enum(['already_ambiguous', 'lease_mismatch', 'unknown_operation']),
-		})
-		.strict(),
-]);
-export type CentralSettleResult = z.infer<typeof centralSettleResultSchema>;
-
-/** The private wire bodies, as Central receives them (`method` discriminates). */
-export const centralPortalRpcRequestSchema = z.discriminatedUnion('method', [
-	z
-		.object({
-			method: z.literal('PollDecision'),
-			orgId: canonicalUuidV7Schema,
-			operationId: canonicalUuidV7Schema,
-			centralPollToken: z.string().min(1).max(512),
-		})
-		.strict(),
-	z
-		.object({
-			method: z.literal('Settle'),
-			orgId: canonicalUuidV7Schema,
-			operationId: canonicalUuidV7Schema,
-			dispatchLeaseId: canonicalUuidV7Schema,
-			outcome: z.discriminatedUnion('kind', [
-				z.object({ kind: z.literal('completed'), result: jsonObjectSchema }).strict(),
-				z.object({ kind: z.literal('ambiguous'), reason: reasonSchema }).strict(),
-			]),
-		})
-		.strict(),
-]);
-export type CentralPortalRpcRequest = z.infer<typeof centralPortalRpcRequestSchema>;
 
 /** One request to Central over the private binding or socket. */
 export type CentralPortalFetch = (request: Request) => Promise<Response>;
@@ -132,13 +217,13 @@ export class CentralPortalRpcError extends Error {
 }
 
 export interface CentralPortalRpcClient {
-	pollDecision(request: CentralPollDecisionRequest): Promise<CentralPollDecision>;
-	settle(request: CentralSettleRequest): Promise<CentralSettleResult>;
+	pollDecision(request: CentralPollDecisionRequest): Promise<CentralPollDecisionReply>;
+	settle(request: CentralSettleRequest): Promise<CentralSettleReply>;
 }
 
 async function callCentral<Answer>(
 	fetchCentral: CentralPortalFetch,
-	body: CentralPortalRpcRequest,
+	body: CentralPortalRequest,
 	answerSchema: z.ZodType<Answer>,
 ): Promise<Answer> {
 	const response = await fetchCentral(
@@ -175,20 +260,29 @@ export function createCentralPortalRpcClient(
 		pollDecision: async (request) =>
 			await callCentral(
 				fetchCentral,
-				{ method: 'PollDecision', ...request },
-				centralPollDecisionSchema,
+				{
+					organizationId: request.organizationId,
+					call: {
+						operation: 'pollDecision',
+						operationId: request.operationId,
+						centralPollToken: request.centralPollToken,
+					},
+				},
+				centralPollDecisionReplySchema,
 			),
 		settle: async (request) =>
 			await callCentral(
 				fetchCentral,
 				{
-					method: 'Settle',
-					orgId: request.orgId,
-					operationId: request.operationId,
-					dispatchLeaseId: request.dispatchLeaseId,
-					outcome: request.outcome,
+					organizationId: request.organizationId,
+					call: {
+						operation: 'settleOperation',
+						operationId: request.operationId,
+						dispatchLeaseId: request.dispatchLeaseId,
+						outcome: request.outcome,
+					},
 				},
-				centralSettleResultSchema,
+				centralSettleReplySchema,
 			),
 	};
 }

@@ -7,54 +7,92 @@ import {
 } from '#tool-vault-core/canonical-intent-digest';
 import {
 	centralEntryHeaderName,
-	centralPortalRpcRequestSchema,
-	type CentralPollDecision,
-	type CentralPortalRpcRequest,
-	type CentralSettleResult,
+	centralPollDecisionReplySchema,
+	centralPortalRequestSchema,
+	centralSettleReplySchema,
+	type CentralPollDecisionReply,
+	type CentralPortalRequest,
+	type CentralSettleReply,
 } from '#tool-vault-core/central-portal-rpc-contracts';
 import type { VaultCredentialMaterial } from '#tool-vault-core/vault-credential-payload';
 import type { VaultLifecycleStore } from '#tool-vault-core/vault-lifecycle-store';
 
 /**
- * Controlled peers for Vault dispatch proofs. Central is a controlled peer (the `DEL-MP-1a`
- * private RPC is not built in this repository): it records every request it receives and
- * answers from test-set responders. The upstream is a real local HTTP server.
+ * Controlled peers for Vault dispatch proofs. Central is a controlled peer speaking the merged
+ * `DEL-MP-1a` wire (`McpPortalRequest` in, `McpPortalReply` out): it parses every request with
+ * the contract schema, records it, and checks each answer against the reply schema before
+ * sending it. The upstream is a real local HTTP server.
  */
+type PollCall = Extract<CentralPortalRequest['call'], { operation: 'pollDecision' }>;
+type SettleCall = Extract<CentralPortalRequest['call'], { operation: 'settleOperation' }>;
+
+export interface CentralPollRequest {
+	readonly organizationId: string;
+	readonly call: PollCall;
+}
+export interface CentralSettleCallRequest {
+	readonly organizationId: string;
+	readonly call: SettleCall;
+}
+
+/** Central's `pending` answer for the operation a poll names. */
+export function pendingReply(request: CentralPollRequest): CentralPollDecisionReply {
+	return {
+		result: 'pending',
+		operationId: request.call.operationId,
+		approvalId: '01900000-0000-7000-8000-0000000a9900',
+		centralPollToken: request.call.centralPollToken,
+		expiresAt: '2027-01-15T08:00:00Z',
+	};
+}
+
 export interface ControlledCentral {
 	readonly requests: {
 		readonly path: string;
 		readonly entry: string | null;
-		readonly body: CentralPortalRpcRequest;
+		readonly body: CentralPortalRequest;
 	}[];
-	pollResponder: (
-		request: Extract<CentralPortalRpcRequest, { method: 'PollDecision' }>,
-	) => CentralPollDecision;
-	settleResponder: (
-		request: Extract<CentralPortalRpcRequest, { method: 'Settle' }>,
-	) => CentralSettleResult;
-	readonly fetchCentral: (request: Request) => Promise<Response>;
+	pollResponder: (request: CentralPollRequest) => CentralPollDecisionReply;
+	settleResponder: (request: CentralSettleCallRequest) => CentralSettleReply;
+	/** Replaceable so a test can answer outside the contract and watch Vault refuse it. */
+	fetchCentral: (request: Request) => Promise<Response>;
+}
+
+/** Answers one parsed portal request through the responders, validating the reply shape. */
+export function answerPortalRequest(
+	body: CentralPortalRequest,
+	responders: Pick<ControlledCentral, 'pollResponder' | 'settleResponder'>,
+): CentralPollDecisionReply | CentralSettleReply {
+	const { call } = body;
+	switch (call.operation) {
+		case 'pollDecision':
+			return centralPollDecisionReplySchema.parse(
+				responders.pollResponder({ organizationId: body.organizationId, call }),
+			);
+		case 'settleOperation':
+			return centralSettleReplySchema.parse(
+				responders.settleResponder({ organizationId: body.organizationId, call }),
+			);
+		default: {
+			const unhandled: never = call;
+			throw new Error(`unhandled portal call ${JSON.stringify(unhandled)}`);
+		}
+	}
 }
 
 export function createControlledCentral(): ControlledCentral {
 	const central: ControlledCentral = {
 		requests: [],
-		pollResponder: () => ({ decision: 'pending' }),
-		settleResponder: (request) => ({
-			settle: 'settled',
-			state: request.outcome.kind === 'completed' ? 'completed' : 'ambiguous',
-		}),
+		pollResponder: pendingReply,
+		settleResponder: (request) => ({ result: 'settled', operationId: request.call.operationId }),
 		fetchCentral: async (request) => {
-			const body = centralPortalRpcRequestSchema.parse(await request.json());
+			const body = centralPortalRequestSchema.parse(await request.json());
 			central.requests.push({
 				path: new URL(request.url).pathname,
 				entry: request.headers.get(centralEntryHeaderName),
 				body,
 			});
-			return Response.json(
-				body.method === 'PollDecision'
-					? central.pollResponder(body)
-					: central.settleResponder(body),
-			);
+			return Response.json(answerPortalRequest(body, central));
 		},
 	};
 	return central;
@@ -146,17 +184,39 @@ export async function startLocalUpstream(): Promise<LocalUpstream> {
 }
 
 /** Builds Central's armed answer for `intent`, with the digest Central would compute. */
+export type CentralArmedReply = Extract<CentralPollDecisionReply, { result: 'armed' }>;
+
+/**
+ * Central's `armed` reply (`ArmedDispatch`) for `intent`, with the digest Central computes over
+ * the stored backend spelling and the backend kind in its camelCase wire spelling.
+ */
 export async function armedDispatchFor(
 	intent: CanonicalIntent,
-	props: { readonly dispatchLeaseId: string; readonly allowedHosts: readonly string[] },
-): Promise<Extract<CentralPollDecision, { decision: 'armed' }>> {
+	props: {
+		readonly orgId: string;
+		readonly operationId: string;
+		readonly dispatchLeaseId: string;
+		readonly allowedHosts: readonly string[];
+	},
+): Promise<CentralArmedReply> {
 	return {
-		decision: 'armed',
-		dispatchLeaseId: props.dispatchLeaseId,
-		intentDigest: await computeCanonicalIntentDigest(intent),
-		canonicalInvocation: intent,
-		accountGeneration: intent.accountGeneration,
-		allowedHosts: [...props.allowedHosts],
+		result: 'armed',
+		dispatch: {
+			orgId: props.orgId,
+			workspaceId: intent.workspaceId,
+			operationId: props.operationId,
+			dispatchLeaseId: props.dispatchLeaseId,
+			armedDeadline: '2027-01-15T08:01:00Z',
+			attachmentId: intent.attachmentId,
+			accountId: intent.accountId,
+			accountGeneration: intent.accountGeneration,
+			connectorUrl: intent.connectorUrl,
+			toolName: intent.toolName,
+			canonicalArguments: intent.canonicalArguments,
+			backendKind: intent.backendKind === 'remote_mcp' ? 'remoteMcp' : 'saasApi',
+			intentDigest: await computeCanonicalIntentDigest(intent),
+			allowedHosts: [...props.allowedHosts],
+		},
 	};
 }
 

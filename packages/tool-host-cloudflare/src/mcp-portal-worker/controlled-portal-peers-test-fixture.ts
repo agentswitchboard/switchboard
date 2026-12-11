@@ -4,10 +4,12 @@ import type { AddressInfo } from 'node:net';
 import type { ApprovalWaitClock } from '@agent-collaboration/tool-host-core';
 import {
 	centralEntryHeaderName,
-	centralPortalRpcRequestSchema,
-	type CentralPollDecision,
-	type CentralPortalRpcRequest,
-	type CentralSettleResult,
+	centralPollDecisionReplySchema,
+	centralPortalRequestSchema,
+	centralSettleReplySchema,
+	type CentralPollDecisionReply,
+	type CentralPortalRequest,
+	type CentralSettleReply,
 } from '@agent-collaboration/tool-vault-core';
 import { z } from 'zod';
 
@@ -132,22 +134,37 @@ export interface RecordedUpstreamCall {
 	readonly body: string;
 }
 
+type PortalCall = CentralPortalRequest['call'];
+export type CentralPollCall = Extract<PortalCall, { operation: 'pollDecision' }>;
+export type CentralSettleCall = Extract<PortalCall, { operation: 'settleOperation' }>;
+
+/** Central's `pending` answer (`McpPortalReply::Pending`) for the operation a poll names. */
+export function pendingReply(call: CentralPollCall): CentralPollDecisionReply {
+	return {
+		result: 'pending',
+		operationId: call.operationId,
+		approvalId: '01900000-0000-7000-8000-0000000a9900',
+		centralPollToken: call.centralPollToken,
+		expiresAt: '2027-01-15T08:00:00Z',
+	};
+}
+
+function settledReply(call: CentralSettleCall): CentralSettleReply {
+	return { result: 'settled', operationId: call.operationId };
+}
+
 export interface ControlledPortalPeers {
 	readonly origin: string;
 	readonly centralSocketPath: string;
 	readonly clock: ControlledApprovalClock;
 	readonly centralCalls: {
 		readonly entry: string | null;
-		readonly body: CentralPortalRpcRequest;
+		readonly body: CentralPortalRequest;
 	}[];
 	readonly upstreamCalls: RecordedUpstreamCall[];
 	readonly startCalls: unknown[];
-	pollResponder: (
-		request: Extract<CentralPortalRpcRequest, { method: 'PollDecision' }>,
-	) => CentralPollDecision;
-	settleResponder: (
-		request: Extract<CentralPortalRpcRequest, { method: 'Settle' }>,
-	) => CentralSettleResult;
+	pollResponder: (call: CentralPollCall) => CentralPollDecisionReply;
+	settleResponder: (call: CentralSettleCall) => CentralSettleReply;
 	startPlan: Record<string, unknown>;
 	/** Host -> IPv4 answers for the workerd leg's DNS-over-HTTPS check. */
 	readonly dnsAnswers: Map<string, readonly string[]>;
@@ -207,11 +224,8 @@ export async function startControlledPortalPeers(props: {
 		centralCalls: [],
 		upstreamCalls: [],
 		startCalls: [],
-		pollResponder: () => ({ decision: 'pending' }),
-		settleResponder: (request) => ({
-			settle: 'settled',
-			state: request.outcome.kind === 'completed' ? 'completed' : 'ambiguous',
-		}),
+		pollResponder: pendingReply,
+		settleResponder: settledReply,
 		startPlan: {},
 		dnsAnswers: new Map(),
 		reset: () => {
@@ -221,11 +235,8 @@ export async function startControlledPortalPeers(props: {
 			peers.centralCalls.length = 0;
 			peers.upstreamCalls.length = 0;
 			peers.startCalls.length = 0;
-			peers.pollResponder = () => ({ decision: 'pending' });
-			peers.settleResponder = (request) => ({
-				settle: 'settled',
-				state: request.outcome.kind === 'completed' ? 'completed' : 'ambiguous',
-			});
+			peers.pollResponder = pendingReply;
+			peers.settleResponder = settledReply;
 		},
 		close: async () => undefined,
 	};
@@ -262,20 +273,19 @@ export async function startControlledPortalPeers(props: {
 				answerJson(response, peers.startPlan);
 				return;
 			case '/internal/mcp-portal': {
-				const parsed = centralPortalRpcRequestSchema.parse(JSON.parse(body));
+				// The merged DEL-MP-1a wire: `McpPortalRequest` in, a schema-checked `McpPortalReply` out.
+				const parsed = centralPortalRequestSchema.parse(JSON.parse(body));
 				const entry = request.headers[centralEntryHeaderName];
 				peers.centralCalls.push({ entry: typeof entry === 'string' ? entry : null, body: parsed });
-				if (parsed.method === 'PollDecision') {
+				const { call } = parsed;
+				if (call.operation === 'pollDecision') {
 					// A fresh sleep must follow this answer before time may move again.
 					lastPollAnswerRegistration = clock.registrations;
 					lastPollAnswerAdvance = clock.advances;
+					answerJson(response, centralPollDecisionReplySchema.parse(peers.pollResponder(call)));
+					return;
 				}
-				answerJson(
-					response,
-					parsed.method === 'PollDecision'
-						? peers.pollResponder(parsed)
-						: peers.settleResponder(parsed),
-				);
+				answerJson(response, centralSettleReplySchema.parse(peers.settleResponder(call)));
 				return;
 			}
 			case '/dns-query': {

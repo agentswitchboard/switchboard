@@ -7,13 +7,14 @@ import {
 	parseVaultKekRing,
 	sealPollCapabilityV1,
 	type CanonicalIntent,
-	type CentralPollDecision,
+	type CentralPollDecisionReply,
 	type VaultKekRing,
 } from '@agent-collaboration/tool-vault-core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import {
 	startControlledPortalPeers,
+	type CentralPollCall,
 	type ControlledPortalPeers,
 } from '#worker-host/mcp-portal-worker/controlled-portal-peers-test-fixture';
 import {
@@ -82,18 +83,36 @@ function intentFor(path: string, args: Record<string, string> = { title: 'Bug' }
 		backendKind: 'remote_mcp',
 	};
 }
-async function armed(
+type PollResponder = (call: CentralPollCall) => CentralPollDecisionReply;
+
+/**
+ * Central arms the polled operation with `intent` (`McpPortalReply::Armed`, backend kind in its
+ * camelCase wire spelling); `digestOf` lets a test send a digest of a different invocation.
+ */
+async function armedResponder(
 	intent: CanonicalIntent,
 	digestOf: CanonicalIntent = intent,
-): Promise<CentralPollDecision> {
-	return {
-		decision: 'armed',
-		dispatchLeaseId: leaseId,
-		intentDigest: await computeCanonicalIntentDigest(digestOf),
-		canonicalInvocation: intent,
-		accountGeneration: 1,
-		allowedHosts: [pinnedHost],
-	};
+): Promise<PollResponder> {
+	const intentDigest = await computeCanonicalIntentDigest(digestOf);
+	return (call) => ({
+		result: 'armed',
+		dispatch: {
+			orgId,
+			workspaceId: intent.workspaceId,
+			operationId: call.operationId,
+			dispatchLeaseId: leaseId,
+			armedDeadline: '2027-01-15T08:01:00Z',
+			attachmentId: intent.attachmentId,
+			accountId: intent.accountId,
+			accountGeneration: intent.accountGeneration,
+			connectorUrl: intent.connectorUrl,
+			toolName: intent.toolName,
+			canonicalArguments: intent.canonicalArguments,
+			backendKind: 'remoteMcp',
+			intentDigest,
+			allowedHosts: [pinnedHost],
+		},
+	});
 }
 
 /** Normalized observations per leg, compared in the parity check at the end. */
@@ -188,7 +207,8 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 		}
 
 		function pollCount(): number {
-			return peers.centralCalls.filter((call) => call.body.method === 'PollDecision').length;
+			return peers.centralCalls.filter((call) => call.body.call.operation === 'pollDecision')
+				.length;
 		}
 
 		beforeAll(async () => {
@@ -325,9 +345,7 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			await peers.nextQuietSleep();
 			const pollsDuringWait = pollCount();
 			expect(pollsDuringWait).toBe(24);
-			const intent = intentFor('/mcp');
-			const armedAnswer = await armed(intent);
-			peers.pollResponder = () => armedAnswer;
+			peers.pollResponder = await armedResponder(intentFor('/mcp'));
 			const finalFrame = await finishWait(frames, 'wait-360');
 			expect(finalFrame).toMatchObject({
 				id: 'wait-360',
@@ -343,19 +361,19 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			const centralBodies = peers.centralCalls.map((call) => call.body);
 			expect(peers.centralCalls.every((call) => call.entry === 'private-mcp-portal')).toBe(true);
 			expect(centralBodies.at(0)).toEqual({
-				method: 'PollDecision',
-				orgId,
-				operationId,
-				centralPollToken: 'poll-token-10',
+				organizationId: orgId,
+				call: { operation: 'pollDecision', operationId, centralPollToken: 'poll-token-10' },
 			});
 			expect(centralBodies.at(-1)).toEqual({
-				method: 'Settle',
-				orgId,
-				operationId,
-				dispatchLeaseId: leaseId,
-				outcome: {
-					kind: 'completed',
-					result: { content: [{ type: 'text', text: 'created LIN-9' }] },
+				organizationId: orgId,
+				call: {
+					operation: 'settleOperation',
+					operationId,
+					dispatchLeaseId: leaseId,
+					outcome: {
+						kind: 'completed',
+						result: { content: [{ type: 'text', text: 'created LIN-9' }] },
+					},
 				},
 			});
 			expect(JSON.stringify([heartbeats, finalFrame])).not.toContain(accessToken);
@@ -370,48 +388,61 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 		it.each([
 			{
 				name: 'a one-byte altered argument (intent digest mismatch)',
-				answer: async () => await armed(intentFor('/mcp', { title: 'Bug!' }), intentFor('/mcp')),
+				answer: async () =>
+					await armedResponder(intentFor('/mcp', { title: 'Bug!' }), intentFor('/mcp')),
 				code: -32012,
 				reason: 'dispatch_refused:intent_digest_mismatch',
+				settled: 'portalDropped',
 				upstream: 0,
 			},
 			{
 				name: 'an upstream redirect',
-				answer: async () => await armed(intentFor('/redirect')),
+				answer: async () => await armedResponder(intentFor('/redirect')),
 				code: -32011,
 				reason: 'blocked_redirect',
+				settled: 'networkError',
 				upstream: 1,
 			},
 			{
 				name: 'an oversized upstream answer',
-				answer: async () => await armed(intentFor('/oversized')),
+				answer: async () => await armedResponder(intentFor('/oversized')),
 				code: -32011,
 				reason: 'response_too_large',
+				settled: 'networkError',
 				upstream: 1,
 			},
 			{
 				name: 'a declined approval',
-				answer: async (): Promise<CentralPollDecision> => ({
-					decision: 'not_dispatched',
+				answer: async (): Promise<PollResponder> => (call) => ({
+					result: 'notDispatched',
+					operationId: call.operationId,
 					reason: 'declined',
 				}),
 				code: -32010,
 				reason: 'declined',
+				settled: null,
 				upstream: 0,
 			},
 		])(
 			'ends the wait on the original stream for $name',
-			async ({ name, answer, code, reason, upstream }) => {
+			async ({ name, answer, code, reason, settled, upstream }) => {
 				await planPendingStart(20);
-				const decided = await answer();
-				peers.pollResponder = () => decided;
+				peers.pollResponder = await answer();
 				const frames = await openWait('decided');
 				const finalFrame = await finishWait(frames, 'decided');
 				expect(finalFrame).toMatchObject({ id: 'decided', error: { code, data: { reason } } });
 				expect(peers.upstreamCalls).toHaveLength(upstream);
+				// The settle Central received, in its `McpSettledAmbiguity` code.
+				const settles = peers.centralCalls
+					.map((call) => call.body.call)
+					.filter((call) => call.operation === 'settleOperation');
+				expect(settles.map((call) => call.outcome)).toEqual(
+					settled === null ? [] : [{ kind: 'ambiguous', reason: settled }],
+				);
 				observed[`decided:${name}`] = {
 					error: errorOf(finalFrame),
 					upstream: peers.upstreamCalls.length,
+					settles,
 				};
 			},
 		);
@@ -458,8 +489,7 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 				waitIntervalMs,
 			});
 			await planPendingStart(50, wrongRing);
-			const decided = await armed(intentFor('/mcp'));
-			peers.pollResponder = () => decided;
+			peers.pollResponder = await armedResponder(intentFor('/mcp'));
 			const frames = await openWait('wrong-kek');
 			const finalFrame = await finishWait(frames, 'wrong-kek');
 			expect(finalFrame).toMatchObject({
