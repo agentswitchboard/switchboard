@@ -77,6 +77,16 @@ export async function readSignedInNavigationAccount(props: {
 	};
 }
 
+/**
+ * Who the signed-in navigation state names: the account's email for the shell's account menu, and
+ * the person whose browser-kept agent surface and task the page reads and clears (R7).
+ */
+export function signedInNavigationIdentity(
+	account: Pick<SignedInNavigationAccount, 'email' | 'userId'>,
+): { readonly accountEmail: string; readonly personId: string } {
+	return { accountEmail: account.email, personId: account.userId };
+}
+
 export function hasPendingSignInContinuation(url: URL): boolean {
 	return url.searchParams.has('authorize') || url.searchParams.has('client_id');
 }
@@ -287,7 +297,7 @@ export async function respondToSignedInNavigation(props: {
 			choices: account.choices,
 			destinations,
 			showOrganizationAdmin: activeOrganization.role === 'owner',
-			accountEmail: account.email,
+			...signedInNavigationIdentity(account),
 			...(canEnrollMachines ? { showMachines: true } : {}),
 			...(pendingDevices === undefined ? {} : { pendingDevices }),
 			...(props.focusedApprovalId === undefined

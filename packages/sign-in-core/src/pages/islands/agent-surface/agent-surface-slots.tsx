@@ -1,0 +1,87 @@
+/** @jsxImportSource react */
+import type { AgentSurfaceLocation, WorkbenchTier } from '@agent-collaboration/switchboard-ui';
+import type * as React from 'react';
+
+import type { AgentSurfaceWorkbenchSlots } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
+import { mintBrowserUuidV7 } from '#sign-in-core/pages/islands/browser-person-link';
+
+/** What the host hands `SwitchboardShell`: the surface's slot, the lit trigger and its handler. */
+export interface AgentSurfaceShellSlots {
+	readonly agentPaneSlot?: React.ReactNode;
+	readonly agentDockSlot?: React.ReactNode;
+	readonly agentDockFolded?: boolean;
+	readonly agentFloatingSlot?: React.ReactNode;
+	readonly agentOpen: boolean;
+	readonly onOpenCommandBar: () => void;
+	readonly commandTriggerRef: React.RefObject<HTMLButtonElement | null>;
+}
+
+export type AgentSurfaceShellPlacementSlots = Omit<
+	AgentSurfaceShellSlots,
+	'agentOpen' | 'onOpenCommandBar' | 'commandTriggerRef'
+>;
+
+/**
+ * Where the one surface anchor goes (M1). Pane: the top of the main view, or a Workbench page's
+ * reader column. Docked from 1100px: the shell's right column, or a Workbench page's docked override
+ * in place of its inspector. Floating, and docked below 1100px: the shell's floating layer, where
+ * the surface places itself (an overlay drawer when docked). Phones keep the shell's slots, since a
+ * phone Workbench may not be showing its reader.
+ */
+export function resolveAgentSurfaceSlots(props: {
+	readonly anchor: React.ReactNode;
+	readonly location: AgentSurfaceLocation;
+	readonly folded: boolean;
+	readonly tier: WorkbenchTier;
+	readonly workbenchPageShowing: boolean;
+}): {
+	readonly shell: AgentSurfaceShellPlacementSlots;
+	readonly workbench: AgentSurfaceWorkbenchSlots;
+} {
+	const { anchor, location, folded, tier } = props;
+	const onWorkbench = props.workbenchPageShowing && tier !== 'phone';
+	const dockedColumn = location === 'docked' && tier === 'full';
+	if (location === 'pane') {
+		return onWorkbench
+			? { shell: {}, workbench: { paneSlot: anchor } }
+			: { shell: { agentPaneSlot: anchor }, workbench: {} };
+	}
+	if (dockedColumn) {
+		return onWorkbench
+			? {
+					shell: {},
+					workbench: { dockOverrideSlot: anchor, dockOverrideMode: folded ? 'folded' : 'open' },
+				}
+			: { shell: { agentDockSlot: anchor, agentDockFolded: folded }, workbench: {} };
+	}
+	return { shell: { agentFloatingSlot: anchor }, workbench: {} };
+}
+
+/** Task and turn ids are UUIDv7, minted the way the rest of sign-in's browser code mints them. */
+export function defaultCreateAgentId(): string {
+	return mintBrowserUuidV7();
+}
+
+export function defaultAgentNavigate(href: string): void {
+	location.assign(href);
+}
+
+export function isInsideAgentSurface(
+	element: Element | null,
+	portalNode: HTMLElement | null,
+): boolean {
+	return element !== null && portalNode !== null && portalNode.contains(element);
+}
+
+/** A confirm dialog (or any dialog) is open and takes Escape for itself. */
+export function hasOpenDialog(): boolean {
+	return document.querySelector('[role="alertdialog"], [role="dialog"]') !== null;
+}
+
+/** The `⌘K` trigger the person can see (desktop or phone top bar). */
+export function firstVisibleAgentTrigger(): HTMLElement | null {
+	for (const element of document.querySelectorAll('[data-sb-agent-trigger]')) {
+		if (element instanceof HTMLElement && element.getClientRects().length > 0) return element;
+	}
+	return null;
+}

@@ -11,7 +11,7 @@ import {
 	UsersIcon,
 	XIcon,
 } from 'lucide-react';
-import { useState, type ReactElement, type ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode, type RefObject } from 'react';
 
 import { BrandMark } from '../ui/brand-mark';
 import { Button, buttonVariants } from '../ui/button';
@@ -96,7 +96,25 @@ export interface SwitchboardShellProps {
 	readonly onSignOut: () => void;
 	/** Optional banner rendered above main content (e.g., persisted org-switch refusal). */
 	readonly banner?: ReactNode;
+	/** The agent surface while it sits in the pane: at the top of the main view, above the page. */
+	readonly agentPaneSlot?: ReactNode;
+	/**
+	 * The agent surface while docked: a right column from 1100px (a 48px strip when
+	 * `agentDockFolded`); narrower, the surface places itself as an overlay drawer.
+	 */
+	readonly agentDockSlot?: ReactNode;
+	readonly agentDockFolded?: boolean;
+	/** The agent surface while floating; it positions itself over the page without blocking it. */
+	readonly agentFloatingSlot?: ReactNode;
+	/** Lights the `⌘K` trigger while the agent surface is open ("Agent open · Esc to fold"). */
+	readonly agentOpen?: boolean;
+	/** The desktop `⌘K` trigger, where focus returns when the agent surface folds. */
+	readonly commandTriggerRef?: RefObject<HTMLButtonElement | null>;
 	readonly children?: ReactNode;
+}
+
+function isPresentSlot(node: ReactNode): boolean {
+	return node !== undefined && node !== null && node !== false;
 }
 
 const NAV_ITEMS = [
@@ -191,29 +209,45 @@ function DesktopSidebar(props: {
 function DesktopTopBar(props: {
 	readonly responsive: boolean;
 	readonly onOpenCommandBar?: () => void;
+	readonly agentOpen?: boolean;
+	readonly commandTriggerRef?: RefObject<HTMLButtonElement | null>;
 }): ReactElement {
+	const { agentOpen = false, commandTriggerRef, onOpenCommandBar, responsive } = props;
 	return (
 		<header
 			data-sb-top-bar="desktop"
 			className={cn(
 				'h-13 items-center justify-end gap-2 border-b border-border-subtle bg-rail/60 px-6',
-				props.responsive ? 'hidden md:flex' : 'flex',
+				responsive ? 'hidden md:flex' : 'flex',
 			)}
 		>
-			{props.onOpenCommandBar !== undefined ? (
-				<Button
+			{onOpenCommandBar !== undefined ? (
+				<button
+					ref={commandTriggerRef}
 					type="button"
-					variant="secondary"
-					size="sm"
+					data-slot="button"
+					data-sb-agent-trigger={agentOpen ? 'open' : 'resting'}
+					aria-expanded={agentOpen}
 					aria-keyshortcuts="Meta+K Control+K"
-					onClick={props.onOpenCommandBar}
+					className={
+						agentOpen
+							? buttonVariants({ variant: 'default', size: 'sm' })
+							: buttonVariants({ variant: 'secondary', size: 'sm' })
+					}
+					onClick={onOpenCommandBar}
 				>
 					<CommandIcon aria-hidden="true" />
-					<span>Filter or ask…</span>
-					<kbd className="rounded border border-border-subtle bg-card px-1 font-mono text-xs text-faint-foreground">
-						⌘K
-					</kbd>
-				</Button>
+					{agentOpen ? (
+						<span>Agent open · Esc to fold</span>
+					) : (
+						<>
+							<span>Filter or ask…</span>
+							<kbd className="rounded border border-border-subtle bg-card px-1 font-mono text-xs text-faint-foreground">
+								⌘K
+							</kbd>
+						</>
+					)}
+				</button>
 			) : null}
 		</header>
 	);
@@ -225,34 +259,32 @@ function PhoneTopBar(props: {
 	readonly responsive: boolean;
 	readonly onOpenMenu: () => void;
 	readonly onOpenCommandBar?: () => void;
+	readonly agentOpen?: boolean;
 }): ReactElement {
+	const { activeLabel, agentOpen = false, onOpenCommandBar, onOpenMenu, responsive } = props;
 	return (
 		<header
 			data-sb-top-bar="phone"
 			className={cn(
 				'flex h-13 items-center justify-between gap-2 border-b border-border-subtle bg-rail px-3',
-				props.responsive ? 'md:hidden' : '',
+				responsive ? 'md:hidden' : '',
 			)}
 		>
 			<div className="flex min-w-0 items-center gap-1.5">
-				<Button
-					type="button"
-					variant="ghost"
-					size="icon"
-					aria-label="Open menu"
-					onClick={props.onOpenMenu}
-				>
+				<Button type="button" variant="ghost" size="icon" aria-label="Open menu" onClick={onOpenMenu}>
 					<MenuIcon aria-hidden="true" />
 				</Button>
-				<span className="truncate text-sm font-semibold text-foreground">{props.activeLabel}</span>
+				<span className="truncate text-sm font-semibold text-foreground">{activeLabel}</span>
 			</div>
-			{props.onOpenCommandBar !== undefined ? (
+			{onOpenCommandBar !== undefined ? (
 				<Button
 					type="button"
-					variant="secondary"
+					variant={agentOpen ? 'default' : 'secondary'}
 					size="icon"
-					aria-label="Open command bar"
-					onClick={props.onOpenCommandBar}
+					data-sb-agent-trigger={agentOpen ? 'open' : 'resting'}
+					aria-expanded={agentOpen}
+					aria-label={agentOpen ? 'Agent open' : 'Open command bar'}
+					onClick={onOpenCommandBar}
 				>
 					<CommandIcon aria-hidden="true" />
 				</Button>
@@ -377,6 +409,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 			? NAV_ITEMS
 			: NAV_ITEMS.filter((item) => visibleRoutes.includes(item.id));
 	const ownsPhoneDrawer = !isExplicitDesktop && props.onOpenMobileNav === undefined;
+	const agentOpen = props.agentOpen === true;
 
 	const openMobileNav = (): void => {
 		if (props.onOpenMobileNav !== undefined) {
@@ -410,6 +443,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 						activeLabel={activeLabel}
 						responsive={isResponsive}
 						onOpenMenu={openMobileNav}
+						agentOpen={agentOpen}
 						{...(props.onOpenCommandBar === undefined
 							? {}
 							: { onOpenCommandBar: props.onOpenCommandBar })}
@@ -418,6 +452,10 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 				{!isExplicitPhone ? (
 					<DesktopTopBar
 						responsive={isResponsive}
+						agentOpen={agentOpen}
+						{...(props.commandTriggerRef === undefined
+							? {}
+							: { commandTriggerRef: props.commandTriggerRef })}
 						{...(props.onOpenCommandBar === undefined
 							? {}
 							: { onOpenCommandBar: props.onOpenCommandBar })}
@@ -441,9 +479,24 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 					)}
 				>
 					{props.banner}
+					{isPresentSlot(props.agentPaneSlot) ? (
+						<div data-sb-agent-pane="" className="min-w-0">
+							{props.agentPaneSlot}
+						</div>
+					) : null}
 					{props.children}
 				</main>
 			</div>
+
+			{isPresentSlot(props.agentDockSlot) ? (
+				<div data-sb-agent-dock={props.agentDockFolded === true ? 'folded' : 'open'}>
+					{props.agentDockSlot}
+				</div>
+			) : null}
+
+			{isPresentSlot(props.agentFloatingSlot) ? (
+				<div data-sb-agent-floating-layer="">{props.agentFloatingSlot}</div>
+			) : null}
 
 			{!isExplicitDesktop ? (
 				<PhoneBottomTabBar
