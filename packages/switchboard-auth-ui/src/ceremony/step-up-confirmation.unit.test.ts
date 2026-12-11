@@ -80,10 +80,11 @@ it.each([
 	{ surface: undefined, background: 'bg-card' },
 	{ surface: 'recessed', background: 'bg-input' },
 ] as const)(
-	'frames the $surface surface as one compact card with its switches and Cancel on one row',
+	'frames the $surface surface as one compact card with its switches together and Cancel in its own row beneath',
 	({ surface, background }) => {
 		renderForm({ activeMethod: 'app', ...(surface === undefined ? {} : { surface }) });
-		const classes = document.getElementById('step-up')?.className.split(/\s+/u) ?? [];
+		const section = document.getElementById('step-up');
+		const classes = section?.className.split(/\s+/u) ?? [];
 		expect(classes).toEqual(
 			expect.arrayContaining([
 				'max-w-md',
@@ -93,14 +94,25 @@ it.each([
 				background,
 			]),
 		);
-		const cancel = document.getElementById('step-up-cancel');
-		const footer = cancel?.parentElement;
-		expect(footer?.className.split(/\s+/u)).not.toContain('flex-wrap');
-		expect(
-			[...(footer?.querySelectorAll('[data-sb-step-up-switch]') ?? [])].map(
-				(button) => button.textContent,
-			),
-		).toEqual(['Recovery code', 'Passkey']);
+		const switches = [...(section?.querySelectorAll('[data-sb-step-up-switch]') ?? [])];
+		expect(switches.map((button) => button.textContent)).toEqual(['Recovery code', 'Passkey']);
+		const switchRow = switches[0]?.parentElement;
+		expect(switches.every((button) => button.parentElement === switchRow)).toBe(true);
+		expect(switchRow?.className.split(/\s+/u)).toContain('justify-center');
+		// Outline method switches: a visible border on a transparent fill.
+		for (const button of switches) {
+			expect(button.className.split(/\s+/u)).toEqual(
+				expect.arrayContaining(['border-border', 'bg-transparent']),
+			);
+		}
+
+		// Cancel sits alone in a separate centered row after the switches, never beside them.
+		const cancelRow = document.getElementById('step-up-cancel')?.parentElement;
+		expect(cancelRow).toBeInstanceOf(HTMLElement);
+		expect(cancelRow).not.toBe(switchRow);
+		expect(cancelRow?.querySelectorAll('[data-sb-step-up-switch]')).toHaveLength(0);
+		expect(cancelRow?.className.split(/\s+/u)).toContain('justify-center');
+		expect(switchRow?.nextElementSibling).toBe(cancelRow);
 	},
 );
 

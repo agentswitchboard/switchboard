@@ -121,6 +121,8 @@
 	--color-warning: var(--sb-warning);
 	--color-warning-tint: var(--sb-warning-tint);
 	--color-warning-border: var(--sb-warning-border);
+	--color-warning-solid: var(--sb-warning-solid);
+	--color-warning-foreground: var(--sb-warning-foreground);
 
 	--color-destructive: var(--sb-danger);
 	--color-destructive-solid: var(--sb-danger-solid);
@@ -196,6 +198,8 @@
 	--sb-warning: #fbbf24;
 	--sb-warning-tint: rgba(251, 191, 36, 0.14);
 	--sb-warning-border: rgba(251, 191, 36, 0.38);
+	--sb-warning-solid: #b45309;
+	--sb-warning-foreground: #ffffff;
 
 	/* Workbench "Darker list" ramp: backdrop gap, list pane, reader/inspector panes, raised rows. */
 	--sb-wb-backdrop: #0f1116;
