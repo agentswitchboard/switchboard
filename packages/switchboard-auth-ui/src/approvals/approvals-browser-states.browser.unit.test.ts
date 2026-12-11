@@ -263,6 +263,55 @@ describe('M2ApprovalsInboxView long content in real Chromium', () => {
 	);
 });
 
+describe('Option A approval button looks in real Chromium', () => {
+	it('paints Decline as a red outline, Abort turn as a tinted red stop and Allow for 10 min as a green outline', async () => {
+		const request = buildProviderApproval({
+			offer: {
+				title: 'Restart the staging worker',
+				subject: 'pnpm --filter worker restart',
+				options: [
+					...buildProviderApproval().offer.options,
+					{
+						id: 4,
+						label: 'Allow for 10 min',
+						effect: 'allow',
+						lasts: { kind: 'forDuration', durationMinutes: 10, kept: 'agentMemory' },
+					},
+				],
+			},
+		});
+		const { container } = mountInBrowser(
+			inShell(createElement(M2ApprovalsInboxView, buildInboxProps({ requests: [request] }))),
+		);
+		await expect.element(page.getByRole('button', { name: 'Decline' })).toBeVisible();
+		const card = requireCard(container, request.requestId);
+		const styleOf = (name: string | RegExp): CSSStyleDeclaration =>
+			getComputedStyle(page.elementLocator(card).getByRole('button', { name }).element());
+		const transparent = 'rgba(0, 0, 0, 0)';
+
+		const decline = styleOf('Decline');
+		const abort = styleOf('Abort turn');
+		const timedAllow = styleOf(/^Allow for 10 min/u);
+		const allowOnce = styleOf('Allow once');
+
+		// Outlines: no fill, a visible colored border in their text color's family.
+		expect(decline.backgroundColor).toBe(transparent);
+		expect(decline.borderTopColor).not.toBe(transparent);
+		expect(timedAllow.backgroundColor).toBe(transparent);
+		expect(timedAllow.borderTopColor).not.toBe(transparent);
+		// The stop and the primary approval are filled with their tints.
+		expect(abort.backgroundColor).not.toBe(transparent);
+		expect(allowOnce.backgroundColor).not.toBe(transparent);
+		// Decline and Abort share the red text; the green outline shares Allow once's green text.
+		expect(decline.color).toBe(abort.color);
+		expect(timedAllow.color).toBe(allowOnce.color);
+		expect(decline.color).not.toBe(allowOnce.color);
+		// The stop carries the weight of the primary approval; the refusal outline stays lighter.
+		expect(abort.fontWeight).toBe(allowOnce.fontWeight);
+		expect(Number(decline.fontWeight)).toBeLessThan(Number(abort.fontWeight));
+	});
+});
+
 describe('M2ApprovalsInboxView empty, filter and keyboard states in real Chromium', () => {
 	it('renders the zero-request empty state as a visible card rather than a collapsed region', async () => {
 		const { container } = mountInBrowser(

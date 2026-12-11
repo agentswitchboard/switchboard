@@ -7,8 +7,8 @@ import {
 	CheckIcon,
 	ClockIcon,
 	HelpCircleIcon,
-	OctagonXIcon,
 	SendIcon,
+	SquareIcon,
 	XCircleIcon,
 	XIcon,
 } from 'lucide-react';
@@ -499,7 +499,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 									<ConfirmActionButton
 										type="button"
 										size="sm"
-										variant="ghost-destructive"
+										variant="destructive"
 										tone="destructive"
 										state={confirmation.stateFor('abort')}
 										confirmedLabel="Aborted"
@@ -510,7 +510,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 											props.onAbort?.(request.requestId);
 										}}
 									>
-										<OctagonXIcon className="size-3.5" aria-hidden="true" />
+										<SquareIcon className="size-3 fill-current" aria-hidden="true" />
 										<span>Abort</span>
 									</ConfirmActionButton>
 								) : null}
@@ -520,8 +520,8 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 								<ConfirmActionButton
 									type="button"
 									size="sm"
-									variant="secondary"
-									tone="neutral"
+									variant="destructive-outline"
+									tone="destructive"
 									state={confirmation.stateFor('decline')}
 									confirmedLabel="Declined"
 									disabled={isLocked}

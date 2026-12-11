@@ -503,6 +503,37 @@ describe('Design-system props that replace consumer className restyles', () => {
 		);
 	});
 
+	it('draws the Option A refusal and secondary-approval outlines and a font-weighted tinted red stop', () => {
+		const destructiveOutline = buttonVariants({ variant: 'destructive-outline' }).split(/\s+/u);
+		expect(destructiveOutline).toEqual(
+			expect.arrayContaining([
+				'bg-transparent',
+				'text-destructive',
+				'border-destructive-border',
+				'hover:bg-destructive-tint',
+			]),
+		);
+		expect(destructiveOutline).not.toContain('bg-destructive-tint');
+		const positiveOutline = buttonVariants({ variant: 'positive-outline' }).split(/\s+/u);
+		expect(positiveOutline).toEqual(
+			expect.arrayContaining([
+				'bg-transparent',
+				'text-positive',
+				'border-positive-border',
+				'hover:bg-positive-tint',
+			]),
+		);
+		expect(positiveOutline).not.toContain('bg-positive-tint');
+		expect(buttonVariants({ variant: 'destructive' }).split(/\s+/u)).toEqual(
+			expect.arrayContaining([
+				'bg-destructive-tint',
+				'text-destructive',
+				'border-destructive-border',
+				'font-semibold',
+			]),
+		);
+	});
+
 	it('tints Button variant="warning" amber and fills Button variant="warning-solid" with the solid amber token', () => {
 		const tintClasses = buttonVariants({ variant: 'warning' }).split(/\s+/u);
 		expect(tintClasses).toEqual(
