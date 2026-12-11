@@ -1,0 +1,36 @@
+{
+	"name": "@agent-collaboration/state-machine-core",
+	"version": "0.0.153",
+	"description": "Pure state-machine contract mirrored from the Rust state-machine-core crate, with the MCP Portal operation, account access and approval machines.",
+	"license": "AGPL-3.0-only",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/agent-collaboration/switchboard.git",
+		"directory": "packages/state-machine-core"
+	},
+	"files": [
+		"dist"
+	],
+	"type": "module",
+	"imports": {
+		"#state-machine-core/*": "./src/*.ts"
+	},
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"scripts": {
+		"build": "tsdown",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"test": "vitest run --root ../../ --config vitest.config.ts --project unit packages/state-machine-core/src"
+	},
+	"devDependencies": {
+		"@hegeldev/hegel": "0.4.10",
+		"vitest": "^4.1.5"
+	}
+}

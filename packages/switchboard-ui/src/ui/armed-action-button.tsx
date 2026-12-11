@@ -26,8 +26,8 @@ export interface ArmedActionButtonProps {
 	readonly variant?: ButtonProps['variant'];
 	/** Variant once armed; defaults to `variant`. */
 	readonly armedVariant?: ButtonProps['variant'];
-	/** The confirmed look: `positive` (check) or `destructive` (cross). */
-	readonly tone?: 'positive' | 'destructive';
+	/** The confirmed look: `positive` (check), `neutral` (cross, secondary) or `destructive` (cross, red). */
+	readonly tone?: 'positive' | 'neutral' | 'destructive';
 	readonly size?: ButtonProps['size'];
 	readonly icon?: ReactNode;
 	readonly armedIcon?: ReactNode;

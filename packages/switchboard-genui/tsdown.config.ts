@@ -4,6 +4,8 @@ export default defineConfig({
 	entry: {
 		index: 'src/index.ts',
 		composer: 'src/composer/index.ts',
+		// Its own entry, free of React: the catalog and the composer proxy load declarations only.
+		'card-declarations': 'src/agent-surface/declarations/index.ts',
 	},
 	format: 'esm',
 	dts: true,

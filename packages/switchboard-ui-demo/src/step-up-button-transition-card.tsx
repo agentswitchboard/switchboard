@@ -419,8 +419,8 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 								pendingLabel="Confirming…"
 								confirmedLabel="Declined"
 								variant="secondary"
-								armedVariant="destructive"
-								tone="destructive"
+								armedVariant="secondary"
+								tone="neutral"
 								size="sm"
 								icon={<XIcon className="size-3.5" aria-hidden="true" />}
 								armedIcon={<FingerprintIcon className="size-3.5" aria-hidden="true" />}
@@ -439,8 +439,8 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 								armedLabel="Confirm with passkey"
 								pendingLabel="Confirming…"
 								confirmedLabel="Approved"
-								variant={fullAccess ? 'destructive' : 'default'}
-								armedVariant={fullAccess ? 'destructive-solid' : 'default'}
+								variant={fullAccess ? 'warning' : 'positive'}
+								armedVariant={fullAccess ? 'warning-solid' : 'default'}
 								tone="positive"
 								size="sm"
 								icon={<CheckIcon className="size-3.5" aria-hidden="true" />}

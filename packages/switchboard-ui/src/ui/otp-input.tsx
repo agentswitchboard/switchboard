@@ -93,7 +93,7 @@ export function OtpInput({
 				data-slot="otp-slot"
 				data-active={isActive ? 'true' : undefined}
 				className={cn(
-					'flex h-11 w-10 shrink-0 items-center justify-center rounded-md border bg-input font-mono text-base font-semibold text-foreground tabular-nums transition-colors',
+					'flex h-12 w-11 shrink-0 items-center justify-center rounded-lg border bg-input font-mono text-lg font-semibold text-foreground tabular-nums transition-colors',
 					isActive
 						? 'border-primary ring-2 ring-primary/25'
 						: ariaInvalid === true
@@ -127,6 +127,9 @@ export function OtpInput({
 				inputMode="numeric"
 				pattern="[0-9]*"
 				autoComplete="one-time-code"
+				// Password-manager extensions otherwise stamp their icon over the last slot.
+				data-1p-ignore="true"
+				data-lpignore="true"
 				maxLength={length}
 				value={digits}
 				disabled={disabled}

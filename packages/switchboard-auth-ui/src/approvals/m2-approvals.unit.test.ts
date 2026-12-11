@@ -12,6 +12,7 @@ import {
 	type ApprovalRequestStatus,
 	type M2DecideCallRequest,
 } from './approval-schema';
+import { MachineLoginApprovalCard } from './device-approval-cards';
 import { M2ApprovalsInboxView } from './m2-approvals-inbox-view';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
 
@@ -351,6 +352,37 @@ function requireCard(container: HTMLElement, requestId: string): HTMLElement {
 	return element;
 }
 
+/**
+ * Presses `buttonName` on the waiting card, settles the request as `settled`, and returns the
+ * button showing its confirmation (inside the pre-collapse window), then unmounts.
+ */
+function confirmedButtonAfterSettling(
+	waiting: ApprovalRequestRecord,
+	buttonName: string,
+	settled: ApprovalRequestRecord,
+): { readonly text: string | null; readonly classes: readonly string[] } {
+	const props = {
+		organizationId: 'org-test',
+		organizationName: 'Test',
+		defaultFilterStatus: 'all' as const,
+		nextOperationId: () => 'op-confirmed',
+		onDecide: vi.fn(),
+	};
+	const { container, rerender, unmount } = render(
+		createElement(M2ApprovalsInboxView, { ...props, requests: [waiting] }),
+	);
+	const card = requireCard(container, waiting.requestId);
+	fireEvent.click(within(card).getByRole('button', { name: buttonName }));
+	rerender(createElement(M2ApprovalsInboxView, { ...props, requests: [settled] }));
+	const confirmed = card.querySelector('[data-confirm-state="confirmed"]');
+	if (!(confirmed instanceof HTMLElement)) {
+		throw new Error(`Expected ${buttonName} to show its confirmation`);
+	}
+	const result = { text: confirmed.textContent, classes: [...confirmed.classList] };
+	unmount();
+	return result;
+}
+
 describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal locking', () => {
 	it('renders both request kinds, numbered options/fields, descriptions, warning badges, and bot provenance without null text', () => {
 		const { container } = render(
@@ -430,6 +462,105 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		);
 		expect(botCard.querySelector('[data-sb-machine-id]')).toBeNull();
 		expect(container.querySelector('[data-sb-approval-kind="unprovenCall"]')).toBeNull();
+	});
+
+	it('colors routine approvals green, Decline and Deny neutral, and keeps red only for Abort turn', () => {
+		const { container } = render(
+			createElement(M2ApprovalsInboxView, {
+				organizationId: 'org-staging',
+				organizationName: 'staging',
+				requests: buildFixtureRequests(),
+				nextOperationId: () => 'op-colors',
+				onDecide: vi.fn(),
+			}),
+		);
+		const toolScope = within(requireCard(container, 'apr-m2-01'));
+		const allowOnce = toolScope.getByRole('button', { name: 'Allow once' });
+		const decline = toolScope.getByRole('button', { name: 'Decline' });
+		const abortTurn = toolScope.getByRole('button', { name: 'Abort turn' });
+		expect(allowOnce.classList.contains('bg-positive-tint')).toBe(true);
+		expect(decline.classList.contains('bg-elevated')).toBe(true);
+		expect(decline.classList.contains('bg-destructive-tint')).toBe(false);
+		expect(abortTurn.classList.contains('text-destructive')).toBe(true);
+		cleanup();
+
+		render(
+			createElement(MachineLoginApprovalCard, {
+				userCode: 'ABCD-EFGH',
+				machineLabel: 'mac-studio-01',
+				status: 'waiting',
+				workspaces: [],
+				onApprove: vi.fn(),
+				onDeny: vi.fn(),
+			}),
+		);
+		const approveLogin = screen.getByRole('button', { name: 'Approve login' });
+		const deny = screen.getByRole('button', { name: 'Deny' });
+		expect(approveLogin.classList.contains('bg-positive-tint')).toBe(true);
+		expect(deny.classList.contains('bg-elevated')).toBe(true);
+		expect(deny.classList.contains('bg-destructive-tint')).toBe(false);
+	});
+
+	it('confirms Decline in neutral grey and Abort in red on tool approvals and questions', () => {
+		const [toolRequest, questionRequest] = buildFixtureRequests();
+		if (toolRequest?.kind !== 'providerApproval' || questionRequest?.kind !== 'providerQuestion') {
+			throw new Error('Expected a waiting tool approval and question');
+		}
+
+		const toolDeclined = confirmedButtonAfterSettling(toolRequest, 'Decline', {
+			...toolRequest,
+			status: 'declined',
+			chosenOptionId: 4,
+			expiresLabel: 'Ended',
+		});
+		expect(toolDeclined.text).toBe('Declined');
+		expect(toolDeclined.classes).toContain('bg-elevated');
+		expect(toolDeclined.classes.some((name) => name.includes('destructive'))).toBe(false);
+
+		const toolAborted = confirmedButtonAfterSettling(toolRequest, 'Abort turn', {
+			...toolRequest,
+			status: 'aborted',
+			chosenOptionId: 5,
+			expiresLabel: 'Ended',
+		});
+		expect(toolAborted.text).toBe('Aborted');
+		expect(toolAborted.classes).toContain('bg-destructive-tint');
+
+		const questionDeclined = confirmedButtonAfterSettling(questionRequest, 'Decline', {
+			...questionRequest,
+			status: 'declined',
+			expiresLabel: 'Ended',
+		});
+		expect(questionDeclined.text).toBe('Declined');
+		expect(questionDeclined.classes).toContain('bg-elevated');
+		expect(questionDeclined.classes.some((name) => name.includes('destructive'))).toBe(false);
+
+		const questionAborted = confirmedButtonAfterSettling(questionRequest, 'Abort', {
+			...questionRequest,
+			status: 'aborted',
+			expiresLabel: 'Ended',
+		});
+		expect(questionAborted.text).toBe('Aborted');
+		expect(questionAborted.classes).toContain('bg-destructive-tint');
+	});
+
+	it('confirms a machine login Deny in neutral grey, never red', () => {
+		const props = {
+			userCode: 'ABCD-EFGH',
+			machineLabel: 'mac-studio-01',
+			workspaces: [],
+			onApprove: vi.fn(),
+			onDeny: vi.fn(),
+		};
+		const { rerender } = render(
+			createElement(MachineLoginApprovalCard, { ...props, status: 'waiting' }),
+		);
+		fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+		rerender(createElement(MachineLoginApprovalCard, { ...props, status: 'denied' }));
+		const confirmed = document.querySelector('[data-confirm-state="confirmed"]');
+		expect(confirmed?.textContent).toBe('Denied');
+		expect(confirmed?.classList.contains('bg-elevated')).toBe(true);
+		expect(confirmed?.className).not.toContain('destructive');
 	});
 
 	it('emits a single data-sb-origin and data-sb-machine-id when a switchboard_bot also names a machine', () => {
