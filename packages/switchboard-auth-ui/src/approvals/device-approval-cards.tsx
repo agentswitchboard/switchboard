@@ -184,8 +184,9 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 										? 'Approval in progress'
 										: 'Check the code on your machine'}
 								</h2>
-								{props.surface === 'pane' ? props.metaLine : null}
-								{props.organizationName !== undefined ? (
+								{props.surface === 'pane' && props.metaLine !== undefined ? (
+									props.metaLine
+								) : props.organizationName !== undefined ? (
 									<p className="text-xs text-muted-foreground">
 										{props.machineLabel} · {props.organizationName}
 									</p>

@@ -181,6 +181,8 @@ function ApprovalReader(props: {
 }): ReactElement {
 	const { item, controls } = props;
 	const phone = controls.backButton !== null;
+	const waiting = item.status === 'waiting';
+	const readerStatus = waiting ? item.expiresLabel : item.outcomeLabel;
 	return (
 		<div className="flex min-w-0 flex-col">
 			<div
@@ -194,19 +196,21 @@ function ApprovalReader(props: {
 						<ApprovalWorkspaces item={item} onSelect={props.onSelectWorkspace} />
 					</span>
 				)}
-				<span className="ml-auto shrink-0 font-mono text-xs whitespace-nowrap text-faint-foreground">
-					{item.status !== 'waiting' ? (
-						item.outcomeLabel
-					) : phone && item.expiresMin !== null ? (
-						<>
-							<span className="sr-only">Expires in </span>
-							{item.expiresMin}m
-						</>
-					) : (
-						item.expiresLabel
+				<div className="ml-auto flex shrink-0 items-center gap-2">
+					{readerStatus === '' ? null : (
+						<span className="font-mono text-xs whitespace-nowrap text-faint-foreground">
+							{waiting && phone && item.expiresMin !== null ? (
+								<>
+									<span className="sr-only">Expires in </span>
+									{item.expiresMin}m
+								</>
+							) : (
+								readerStatus
+							)}
+						</span>
 					)}
-				</span>
-				{controls.inspectorToggle}
+					{controls.inspectorToggle}
+				</div>
 			</div>
 			<div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-3 p-3 sm:p-5">
 				{props.prepared ? (

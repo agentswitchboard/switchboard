@@ -37,6 +37,8 @@ export function ApprovalContext(props: {
 	readonly onOpenBoardThread: (threadId: string) => void;
 }): ReactElement {
 	const { item } = props;
+	const waiting = item.status === 'waiting';
+	const requesterStatus = waiting ? (item.online ? 'Active' : 'Offline') : item.outcomeLabel;
 	const related =
 		(item.kind === 'sessionJoin' ||
 			(item.kind === 'sessionAction' && item.request.subject.kind === 'sessionAdmission')) &&
@@ -52,31 +54,31 @@ export function ApprovalContext(props: {
 		<div className="flex min-w-0 flex-col gap-5 p-3.5 text-xs text-muted-foreground">
 			<ContextSection title="Requested by">
 				<div className="flex min-w-0 items-center gap-2 rounded-lg border border-wb-border bg-wb-raised px-2.5 py-2">
-					<StatusDot online={item.online} />
+					<StatusDot online={waiting && item.online} />
 					<div className="min-w-0 flex-1">
 						<p className="truncate font-bold text-foreground">{item.requester}</p>
 						<p className="mt-0.5 text-faint-foreground wrap-anywhere">
-							{item.harness} · {item.shortMachineLabel} · {item.online ? 'Active' : 'Offline'}
+							{item.harness} · {item.shortMachineLabel} · {requesterStatus}
 						</p>
 					</div>
-					<Button
-						type="button"
-						size="xs"
-						variant="secondary"
-						onClick={(): void => {
-							toast.success(`Nudged ${item.requester}`);
-						}}
-					>
-						Nudge
-					</Button>
+					{waiting ? (
+						<Button
+							type="button"
+							size="xs"
+							variant="secondary"
+							onClick={(): void => {
+								toast.success(`Nudged ${item.requester}`);
+							}}
+						>
+							Nudge
+						</Button>
+					) : null}
 				</div>
 			</ContextSection>
 			<ContextSection title="Workspace">
 				<div className="flex flex-wrap items-center gap-2">
 					<ApprovalWorkspaces item={item} />
-					{item.status === 'waiting' && item.workspaces.length > 0 ? (
-						<span>You can approve here</span>
-					) : null}
+					{waiting && item.workspaces.length > 0 ? <span>You can approve here</span> : null}
 				</div>
 			</ContextSection>
 			<ContextSection title="Machine">

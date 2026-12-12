@@ -219,7 +219,7 @@ it.each([
 		const decline = screen.getByRole('button', { name: 'Decline' });
 		expect([...approve.classList]).toEqual(expect.arrayContaining(resting));
 		expect(approve.className).not.toContain('destructive');
-		expect(screen.queryByText('Click again to decline with your passkey.')).toBeNull();
+		expect(screen.queryByText('Decline with your passkey to finish.')).toBeNull();
 		expect([...decline.classList]).toEqual(
 			expect.arrayContaining(['bg-transparent', 'border-destructive-border', 'text-destructive']),
 		);
@@ -231,7 +231,7 @@ it.each([
 		expect(approve.className).not.toContain('destructive');
 
 		fireEvent.click(decline);
-		expect(screen.getByText('Click again to decline with your passkey.')).toBeTruthy();
+		expect(screen.getByText('Decline with your passkey to finish.')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Decline with passkey' })).toBe(decline);
 		expect([...decline.classList]).toEqual(
 			expect.arrayContaining([

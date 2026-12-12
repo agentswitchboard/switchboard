@@ -169,9 +169,15 @@ it('disarms the previous session action when switching rows and keeps the new ro
 			act(() => findButton(queue, 'Admit local chat session').click());
 			expect(findButton(reader, 'Approve admission').dataset['sbConfirmPhase']).toBe('idle');
 			expect(reader.textContent).not.toContain('Confirm with passkey');
+			act(() => findButton(reader, 'Decline').click());
+			act(() => {
+				vi.advanceTimersByTime(500);
+			});
+			expect(reader.textContent).toContain('Decline with your passkey to finish.');
 			act(() => findButton(queue, 'Elevate running session').click());
 			expect(findButton(reader, 'Approve full access').dataset['sbConfirmPhase']).toBe('idle');
 			expect(reader.textContent).not.toContain('Confirm with passkey');
+			expect(reader.textContent).not.toContain('Decline with your passkey to finish.');
 			expect(props.onDecideSessionAction).not.toHaveBeenCalled();
 			expect(props.onSettleSessionAction).not.toHaveBeenCalled();
 		});
@@ -533,9 +539,23 @@ it('orders the queue by expiry and opens the corresponding card without dispatch
 			expect(cards[0]?.textContent).not.toContain('Expires in');
 			expect(cards[0]?.getAttribute('data-sb-approval-card')).toBe(row.dataset['approvalRow']);
 		}
-		act(() => findButton(queue, 'Machine login').click());
+		const loginRow = findButton(queue, 'Machine login');
+		act(() => loginRow.click());
+		const header = reader.querySelector('[data-approvals-reader-header]');
+		const login = reader.querySelector('[data-sb-approval-kind="machineLogin"]');
+		if (!header || !login) throw new Error('Missing machine login header or pane');
+		expect(loginRow.textContent).toContain('MacBook Pro M4');
+		for (const surface of [loginRow, header]) {
+			expect(surface.textContent).not.toContain('—');
+			expect(surface.querySelector('span.font-mono:empty')).toBeNull();
+		}
+		expect(login.querySelector('h2')?.nextElementSibling?.textContent).toContain(
+			'Machine login · CLI · MacBook Pro · requested 2m ago',
+		);
+		expect(login.textContent).not.toContain(
+			`${props.state.deviceApproval.machineLabel} · ${props.state.organizationName}`,
+		);
 		expect(reader.textContent).toContain(props.state.deviceApproval.userCode);
-		expect(reader.querySelector('[data-sb-approval-kind="machineLogin"]')).not.toBeNull();
 		expect(props.onSettleSessionAction).not.toHaveBeenCalled();
 		expect(props.onDecideSessionJoin).not.toHaveBeenCalled();
 		expect(props.onSubmitQuestion).not.toHaveBeenCalled();
@@ -735,14 +755,24 @@ it('places the only phone workspace filter under the title and keeps the selecti
 	}
 });
 
+function contextSection(title: string): HTMLElement {
+	const sections = document.querySelectorAll('[data-wb-pane="inspector"] section');
+	const section = [...sections].find(
+		(candidate: Element): boolean => candidate.querySelector('h3')?.textContent === title,
+	);
+	if (!(section instanceof HTMLElement)) throw new Error(`Missing context section: ${title}`);
+	return section;
+}
+
 it('shows the expired outcome in the queue and reader without an actionable context', () => {
 	withMountedInbox(
 		{ ...inboxProps(createInitialPrototypeState()), initialStatus: 'terminal' },
 		(queue, reader): void => {
-			const row = queue.querySelector('[data-approval-row]');
+			const row = findButton(queue, 'Restart staging preview worker');
+			act(() => row.click());
 			const pane = reader.querySelector('[data-sb-approval-surface="pane"]');
 			const context = document.querySelector('[data-wb-pane="inspector"]');
-			expect(row?.textContent).toContain('Expired');
+			expect(row.textContent).toContain('Expired');
 			expect(reader.querySelector('[data-approvals-reader-header]')?.textContent).toContain(
 				'Expired',
 			);
@@ -752,10 +782,18 @@ it('shows the expired outcome in the queue and reader without an actionable cont
 			expect(
 				pane?.querySelector('[inert], button[aria-expanded], [data-confirm-state]'),
 			).toBeNull();
-			expect(context?.textContent).toContain('MacBook Pro · Active');
+			const requester = contextSection('Requested by');
+			expect(requester.textContent).toContain('Provider · MacBook Pro · Expired');
+			expect(requester.textContent).not.toContain('Active');
+			expect(requester.textContent).not.toContain('Nudge');
+			expect(requester.querySelector('.bg-faint-foreground')).not.toBeNull();
+			expect(contextSection('Machine').textContent).toContain('online');
 			expect(context?.textContent).not.toContain('You can approve here');
 			act(() => findButton(queue, 'Waiting 6').click());
 			act(() => findButton(queue, 'Machine login').click());
+			const waitingRequester = contextSection('Requested by');
+			expect(waitingRequester.textContent).toContain('CLI · MacBook Pro · Active');
+			expect(findButton(waitingRequester, 'Nudge').disabled).toBe(false);
 			expect(context?.textContent).toContain('Restart staging preview worker · Expired');
 		},
 	);
@@ -804,7 +842,14 @@ it('keeps terminal machine, question and code-confirmed session details read-onl
 			['Provider question', 'Answered', 'text-positive'],
 			['Full access', 'Approved · app code', 'text-positive'],
 		] as const) {
-			act(() => findButton(queue, row).click());
+			const queueRow = findButton(queue, row);
+			act(() => queueRow.click());
+			if (row === 'Machine login') {
+				expect(queueRow.textContent).toContain('Denied');
+				expect(reader.querySelector('[data-approvals-reader-header]')?.textContent).toContain(
+					'Denied',
+				);
+			}
 			const pane = reader.querySelector('[data-sb-approval-surface="pane"]');
 			if (!pane) throw new Error(`Missing pane for ${row}`);
 			const footer = pane.querySelector('[role="status"]');

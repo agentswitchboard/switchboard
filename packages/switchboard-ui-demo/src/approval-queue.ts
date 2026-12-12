@@ -199,7 +199,7 @@ function projectQueueItem(
 	const machineLabel = machine?.label ?? summary.machine ?? 'No machine';
 	const requestId =
 		source.kind === 'machineLogin' ? source.request.userCode : source.request.requestId;
-	const expiresLabel = source.kind === 'machineLogin' ? '—' : source.request.expiresLabel;
+	const expiresLabel = source.kind === 'machineLogin' ? '' : source.request.expiresLabel;
 	const outcomeLabel = approvalOutcomeLabel(source.request);
 	const confirmedMethod =
 		source.kind === 'sessionAction' ? source.request.confirmedMethod : undefined;
