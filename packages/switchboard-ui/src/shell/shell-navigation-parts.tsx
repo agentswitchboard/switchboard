@@ -189,6 +189,8 @@ export function OrganizationMark(props: { readonly shell: SwitchboardShellProps 
 					variant="rail-icon"
 				>
 					<OrganizationMarkBadge />
+					{/* The active organization in words, in the page text; the mark stays a badge. */}
+					<span className="sr-only">{shell.organizationName}</span>
 				</DropdownMenuTrigger>
 			</IconTooltip>
 			<DropdownMenuContent side="bottom" align="start">
@@ -259,6 +261,8 @@ function ShellRailItem(props: {
 	const content = (
 		<>
 			<Icon className="size-rail-icon" aria-hidden="true" />
+			{/* The destination in words, for screen readers and page text; the rail stays icon-only. */}
+			<span className="sr-only">{item.label}</span>
 			{props.showsPendingDot ? (
 				<span
 					aria-hidden="true"
@@ -301,7 +305,9 @@ function ShellRailItem(props: {
 /**
  * The desktop 56px icon rail (Rule 3): one 36px icon per destination with a designed tooltip, the
  * active destination lit with a 3px blue bar on the rail's edge, an amber dot on Approvals while
- * something waits, and the account avatar (opening the account menu) at the foot.
+ * something waits, and the account avatar (opening the account menu) at the foot. The
+ * destinations alone form the `Signed-in navigation` landmark (as in the phone drawer); the
+ * account menu sits outside it.
  */
 export function ShellIconRail(props: {
 	readonly shell: SwitchboardShellProps;
@@ -311,27 +317,28 @@ export function ShellIconRail(props: {
 }): ReactElement {
 	const { shell } = props;
 	return (
-		<nav
-			aria-label="Primary navigation"
+		<aside
 			data-sb-rail=""
 			className={cn(
 				'w-rail-compact flex-col items-center gap-1 border-r border-wb-border bg-rail py-3.5',
 				props.responsive ? 'hidden sm:flex' : 'flex',
 			)}
 		>
-			{props.items.map((item) => {
-				const href = shell.routeHrefs?.[item.id];
-				return (
-					<ShellRailItem
-						key={item.id}
-						item={item}
-						isActive={shell.activeRoute === item.id}
-						showsPendingDot={item.id === 'approvals' && props.pendingCount > 0}
-						{...(href === undefined ? {} : { href })}
-						onSelectRoute={shell.onSelectRoute}
-					/>
-				);
-			})}
+			<nav aria-label="Signed-in navigation" className="flex flex-col items-center gap-1">
+				{props.items.map((item) => {
+					const href = shell.routeHrefs?.[item.id];
+					return (
+						<ShellRailItem
+							key={item.id}
+							item={item}
+							isActive={shell.activeRoute === item.id}
+							showsPendingDot={item.id === 'approvals' && props.pendingCount > 0}
+							{...(href === undefined ? {} : { href })}
+							onSelectRoute={shell.onSelectRoute}
+						/>
+					);
+				})}
+			</nav>
 			<div className="mt-auto">
 				<DropdownMenu>
 					<IconTooltip label={`${shell.account.name} · ${shell.account.roleLabel}`} side="right">
@@ -344,7 +351,7 @@ export function ShellIconRail(props: {
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</div>
-		</nav>
+		</aside>
 	);
 }
 

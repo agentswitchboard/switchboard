@@ -127,7 +127,13 @@ export function pollPendingOperation(props: PollPendingOperationProps): Approval
 		);
 		props.signal.removeEventListener('abort', cancelRoundSleep);
 		cancelRoundSleep();
-		if (wake.kind === 'aborted' || props.signal.aborted) {
+		// A clock that can no longer sleep (its transport was cancelled with the request) ends the
+		// wait: retrying would park a fresh sleep on a dead clock, forever.
+		if (
+			wake.kind === 'aborted' ||
+			(wake.kind === 'clock' && wake.sleep === 'aborted') ||
+			props.signal.aborted
+		) {
 			return { kind: 'aborted' };
 		}
 		if (wake.kind === 'polled') {

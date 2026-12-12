@@ -235,7 +235,7 @@ describe('SwitchboardShell primitive', () => {
 
 		expect(container.querySelector('[data-sb-frame="switchboard-shell"]')).not.toBeNull();
 		// jsdom applies no CSS, so the phone tab bar is queryable too; use the desktop icon rail.
-		const rail = within(screen.getByRole('navigation', { name: 'Primary navigation' }));
+		const rail = within(screen.getByRole('navigation', { name: 'Signed-in navigation' }));
 		fireEvent.click(rail.getByRole('button', { name: 'Workspaces' }));
 		expect(onSelectRoute).toHaveBeenCalledWith('workspaces');
 
@@ -261,7 +261,7 @@ describe('SwitchboardShell primitive', () => {
 		);
 
 		// jsdom applies no CSS, so the phone tab bar is queryable too; use the desktop icon rail.
-		const rail = within(screen.getByRole('navigation', { name: 'Primary navigation' }));
+		const rail = within(screen.getByRole('navigation', { name: 'Signed-in navigation' }));
 		expect(rail.getByRole('button', { name: 'Workspaces' }).getAttribute('aria-current')).toBe(
 			'page',
 		);
