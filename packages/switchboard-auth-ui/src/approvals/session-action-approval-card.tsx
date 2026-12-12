@@ -238,6 +238,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 		>
 			<ApprovalCardDetails
 				surface={props.surface}
+				keepDecidedExpanded={props.keepDecidedExpanded}
 				outcomeDetail={props.outcomeDetail}
 				key={request.requestId}
 				requestId={request.requestId}
@@ -287,7 +288,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 					}
 				>
 					<h2 className="text-base font-semibold tracking-tight text-foreground">{action.title}</h2>
-					{props.surface === 'pane' ? props.metaLine : null}
+					{props.metaLine}
 					<dl className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
 						{rows.map(({ label, value, identifier }) => (
 							<div key={label} className="flex items-start justify-between gap-3 px-3.5 py-2.5">

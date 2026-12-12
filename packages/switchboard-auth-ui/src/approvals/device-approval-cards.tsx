@@ -72,6 +72,10 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 	const approveDisabled = actionsDisabled || props.approveDisabled === true;
 	const isTerminal = props.status !== 'waiting';
 	const isApproved = props.status === 'approved';
+	const expandedSurface = props.surface === 'pane' || props.keepDecidedExpanded === true;
+	const factorNote =
+		props.factorNote ??
+		(props.surface === 'pane' ? '' : 'Confirm with passkey or authenticator app if prompted.');
 	const confirmation = useApprovalConfirmation({
 		requestId: props.userCode,
 		isDecided: isTerminal,
@@ -92,7 +96,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 	return (
 		<ApprovalCardSurface
 			surface={props.surface}
-			{...(props.surface === 'pane'
+			{...(expandedSurface
 				? {
 						'data-sb-approval-card': props.userCode,
 						'data-sb-approval-kind': 'machineLogin',
@@ -106,6 +110,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 		>
 			<ApprovalCardDetails
 				surface={props.surface}
+				keepDecidedExpanded={props.keepDecidedExpanded}
 				outcomeDetail={props.outcomeDetail}
 				key={props.userCode}
 				requestId={props.userCode}
@@ -152,7 +157,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 								: 'flex flex-col gap-1 pt-4 text-xs text-muted-foreground'
 						}
 					>
-						{props.surface === 'pane' ? (
+						{expandedSurface || props.metaLine !== undefined ? (
 							<>
 								<h2 className="text-base font-semibold tracking-tight text-foreground">
 									Machine login
@@ -161,7 +166,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 							</>
 						) : null}
 						<p>
-							{props.surface === 'pane' ? 'Code' : 'Machine login'} ·{' '}
+							{expandedSurface || props.metaLine !== undefined ? 'Code' : 'Machine login'} ·{' '}
 							<span className="font-mono">{props.userCode}</span>
 						</p>
 						{isApproved && selectedWorkspaces.length > 0 ? (
@@ -177,14 +182,16 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 							props.surface === 'pane' ? 'flex flex-col gap-4' : 'flex flex-col gap-4 pt-4'
 						}
 					>
-						{props.organizationName !== undefined || props.surface === 'pane' ? (
+						{props.organizationName !== undefined ||
+						props.metaLine !== undefined ||
+						props.surface === 'pane' ? (
 							<div className="flex flex-col gap-0.5">
 								<h2 className="text-base font-semibold tracking-tight text-foreground">
 									{props.recovering === true
 										? 'Approval in progress'
 										: 'Check the code on your machine'}
 								</h2>
-								{props.surface === 'pane' && props.metaLine !== undefined ? (
+								{props.metaLine !== undefined ? (
 									props.metaLine
 								) : props.organizationName !== undefined ? (
 									<p className="text-xs text-muted-foreground">
@@ -305,10 +312,8 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 						)}
 
 						<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-							{props.surface !== 'pane' || props.factorNote !== undefined ? (
-								<span className="text-xs text-faint-foreground">
-									{props.factorNote ?? 'Confirm with passkey or authenticator app if prompted.'}
-								</span>
+							{factorNote !== '' ? (
+								<span className="text-xs text-faint-foreground">{factorNote}</span>
 							) : null}
 							<div className="ml-auto flex items-center justify-end gap-2">
 								{props.showDeny !== false ? (

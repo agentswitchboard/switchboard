@@ -146,6 +146,7 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 		>
 			<ApprovalCardDetails
 				surface={props.surface}
+				keepDecidedExpanded={props.keepDecidedExpanded}
 				outcomeDetail={props.outcomeDetail}
 				key={request.requestId}
 				requestId={request.requestId}
@@ -182,12 +183,12 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 				}
 			>
 				<div className={pane ? 'flex flex-col gap-4' : 'flex flex-col gap-3.5 pt-3.5'}>
-					{!pane && settled ? null : (
+					{!pane && !props.keepDecidedExpanded && settled ? null : (
 						<div className="text-base font-semibold tracking-tight text-foreground">
 							Allow direct CLI session to join workspace?
 						</div>
 					)}
-					{pane ? props.metaLine : null}
+					{props.metaLine}
 
 					<dl className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
 						<SessionJoinDetailRow
@@ -217,7 +218,7 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 						/>
 					</dl>
 
-					{settled && !pane ? (
+					{settled && !pane && !props.keepDecidedExpanded ? (
 						<p className="text-xs wrap-anywhere text-muted-foreground">
 							Decision receipt · {statusLabel} ·{' '}
 							<span className="font-mono">{request.requestId}</span>

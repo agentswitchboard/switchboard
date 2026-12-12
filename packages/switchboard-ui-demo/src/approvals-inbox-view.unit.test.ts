@@ -22,6 +22,9 @@ function findButton(element: ParentNode, label: string): HTMLButtonElement {
 	return button;
 }
 
+const selectedCard =
+	'[data-approvals-card-selected="true"] [data-slot="card"][data-sb-approval-card]';
+
 function inboxProps(state: ApprovalsInboxViewProps['state']): ApprovalsInboxViewProps {
 	return {
 		state,
@@ -110,6 +113,60 @@ it.each([
 	);
 });
 
+it('jumps only for queue presses, including repeat presses, and syncs card clicks and focus', () => {
+	withMountedInbox(inboxProps(createInitialPrototypeState()), (queue, reader): void => {
+		const admission = reader.querySelector('[data-sb-approval-kind="sessionAdmission"]');
+		const join = reader.querySelector('[data-approvals-card-item="apr-session-join"]');
+		if (!(admission instanceof HTMLElement) || !(join instanceof HTMLElement))
+			throw new Error('Missing cards');
+		const jump = vi.fn();
+		join.scrollIntoView = jump;
+		const row = findButton(queue, 'CLI session');
+		act(() => findButton(join, 'Approve join').focus());
+		expect(row.getAttribute('aria-pressed')).toBe('true');
+		expect(join.dataset['approvalsCardSelected']).toBe('true');
+		expect(jump).not.toHaveBeenCalled();
+		act(() => admission.click());
+		expect(row.getAttribute('aria-pressed')).toBe('false');
+		expect(findButton(queue, 'Admit local').getAttribute('aria-pressed')).toBe('true');
+		expect(contextSection('Requested by').textContent).toContain('release-lead');
+		act(() => row.click());
+		expect(jump).toHaveBeenCalledWith({ block: 'start', behavior: 'smooth' });
+		act(() => row.click());
+		expect(jump).toHaveBeenCalledTimes(2);
+		vi.stubGlobal('matchMedia', (query: string): Pick<MediaQueryList, 'matches'> => ({
+			matches: query === '(prefers-reduced-motion: reduce)',
+		}));
+		act(() => row.click());
+		expect(jump).toHaveBeenLastCalledWith({ block: 'start', behavior: 'auto' });
+	});
+});
+
+it('keeps an inline step-up with its own request even when another card is selected', () => {
+	const state = createInitialPrototypeState();
+	const request = state.sessionActionApprovals.find(
+		(item) => item.subject.kind === 'sessionAdmission',
+	);
+	if (!request) throw new Error('Missing admission');
+	withMountedInbox(
+		{
+			...inboxProps({ ...state, stepUpStyle: 'inline-card' }),
+			sessionStepUpRequestId: request.requestId,
+			sessionStepUpOpen: true,
+			sessionStepUp: 'Confirm admission',
+		},
+		(_queue, reader): void => {
+			const card = reader.querySelector('[data-sb-approval-kind="sessionAdmission"]');
+			expect(reader.querySelectorAll('.sb-step-up-shelf[data-open="true"]')).toHaveLength(1);
+			expect(card?.previousElementSibling?.textContent).toBe('Confirm admission');
+			expect(card?.textContent).toContain('requested 2m ago');
+			expect(reader.querySelector(selectedCard)?.getAttribute('data-sb-approval-kind')).toBe(
+				'sessionFullAccess',
+			);
+		},
+	);
+});
+
 it('shows no clear action in either pane when nothing is waiting', () => {
 	const state = createInitialPrototypeState();
 	const props = inboxProps({
@@ -154,6 +211,14 @@ it('disarms the previous session action when switching rows and keeps the new ro
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
 	try {
 		withMountedInbox(props, (queue: Element, reader: Element): void => {
+			const switchRow = (label: string): void => {
+				const row = findButton(queue, label);
+				act(() => {
+					row.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+					row.focus();
+					row.click();
+				});
+			};
 			expect(reader.textContent).not.toContain('Click to arm');
 			expect(reader.textContent).not.toContain('Confirm with your passkey to finish.');
 			const approve = findButton(reader, 'Approve full access');
@@ -166,15 +231,17 @@ it('disarms the previous session action when switching rows and keeps the new ro
 			expect(approve.dataset['sbConfirmPhase']).toBe('armed');
 			expect(reader.textContent).toContain('Confirm with your passkey to finish.');
 
-			act(() => findButton(queue, 'Admit local chat session').click());
+			switchRow('Admit local chat session');
 			expect(findButton(reader, 'Approve admission').dataset['sbConfirmPhase']).toBe('idle');
 			expect(reader.textContent).not.toContain('Confirm with passkey');
-			act(() => findButton(reader, 'Decline').click());
+			const admission = reader.querySelector(selectedCard);
+			if (!admission) throw new Error('Expected a selected admission');
+			act(() => findButton(admission, 'Decline').click());
 			act(() => {
 				vi.advanceTimersByTime(500);
 			});
 			expect(reader.textContent).toContain('Decline with your passkey to finish.');
-			act(() => findButton(queue, 'Elevate running session').click());
+			switchRow('Elevate running session');
 			expect(findButton(reader, 'Approve full access').dataset['sbConfirmPhase']).toBe('idle');
 			expect(reader.textContent).not.toContain('Confirm with passkey');
 			expect(reader.textContent).not.toContain('Decline with your passkey to finish.');
@@ -237,6 +304,7 @@ it('parses approval filters and keeps the Workspaces tab independent', () => {
 		route: 'approvals',
 		workspacesTab: null,
 		approvalsTab: 'all',
+		approvalsView: 'all',
 		approvalsQuery: 'macbook',
 		approvalsMachine: 'mac-studio-01',
 		approvalsSelected: 'req-1',
@@ -247,16 +315,20 @@ it('parses approval filters and keeps the Workspaces tab independent', () => {
 		workspacesTab: 'manage',
 		approvalsTab: null,
 	});
-	expect(readPrototypeQuery('?route=approvals&tab=boards&selected=%20')).toMatchObject({
-		approvalsTab: null,
-		approvalsSelected: null,
-	});
+	expect(readPrototypeQuery('?route=approvals&tab=boards&view=invalid&selected=%20')).toMatchObject(
+		{
+			approvalsTab: null,
+			approvalsView: 'all',
+			approvalsSelected: null,
+		},
+	);
 });
 
 it('round-trips approval search, filters, selection and Decided while preserving the frame parameters', () => {
 	const original = '?clean=1&route=approvals&loc=docked&open=1&viewport=desktop&extra=keep';
 	const search = buildApprovalsUrlSearch(original, {
 		status: 'terminal',
+		viewMode: 'single',
 		filters: {
 			query: 'run & build',
 			kind: 'Full access',
@@ -267,6 +339,7 @@ it('round-trips approval search, filters, selection and Decided while preserving
 	});
 	expect(readPrototypeQuery(search)).toMatchObject({
 		approvalsTab: 'decided',
+		approvalsView: 'single',
 		approvalsQuery: 'run & build',
 		approvalsKind: 'Full access',
 		approvalsMachine: 'mac-studio-01',
@@ -276,6 +349,7 @@ it('round-trips approval search, filters, selection and Decided while preserving
 	expect(
 		buildApprovalsUrlSearch(search, {
 			status: 'waiting',
+			viewMode: 'all',
 			filters: { query: '', kind: '', machine: '', workspace: '' },
 			selectedId: null,
 		}),
@@ -286,7 +360,7 @@ it.each(['decided', 'all'])(
 	'removes the %s approval tab and filters but keeps the demo frame',
 	(tab) => {
 		const frame = '?clean=1&route=approvals&loc=docked&open=1&viewport=desktop';
-		const search = `${frame}&tab=${tab}&q=release&kind=CLI&machine=mac-studio-01&workspace=ws-default&selected=req-1`;
+		const search = `${frame}&tab=${tab}&view=single&q=release&kind=CLI&machine=mac-studio-01&workspace=ws-default&selected=req-1`;
 		expect(buildNonApprovalsUrlSearch(search, 'workspaces')).toBe(
 			'?clean=1&route=workspaces&loc=docked&open=1&viewport=desktop',
 		);
@@ -313,6 +387,9 @@ it('replaces the Approvals URL when opening Workspaces without adding history', 
 		expect(container.querySelector('[data-sb-approval-kind="sessionJoin"]')).not.toBeNull();
 		act(() => findButton(container, 'Workspaces').click());
 		expect(container.querySelector('[data-sb-view="boards-inbox"]')).not.toBeNull();
+		expect(
+			container.querySelector('[data-sb-topbar-title-slot] [aria-label="Workspaces view"]'),
+		).not.toBeNull();
 		expect(window.location.search).toBe('?clean=1&route=workspaces&loc=pane&viewport=desktop');
 		expect(window.location.hash).toBe('#demo');
 		expect(window.history.length).toBe(historyLength);
@@ -334,27 +411,49 @@ it('restores a shared URL on mount and replaces a stale selection with the visib
 		window.history.replaceState(
 			null,
 			'',
-			'?clean=1&route=approvals&tab=all&machine=mac-studio-01&workspace=ws-default&q=release&selected=apr-session-join',
+			'?clean=1&route=approvals&tab=all&view=single&machine=mac-studio-01&workspace=ws-default&q=release&selected=apr-session-join',
 		);
 		act(() => root.render(createElement(SwitchboardPrototypeApp)));
 		const queue = container.querySelector('[data-wb-pane="list"]');
 		const input = queue?.querySelector('input[type="search"]');
 		if (!queue || !(input instanceof HTMLInputElement)) throw new Error('Missing queue search');
 		expect(input.value).toBe('release');
+		expect(findButton(container, 'Single').getAttribute('aria-pressed')).toBe('true');
+		expect(container.querySelectorAll('[data-approvals-card-item]')).toHaveLength(1);
 		expect(findButton(queue, 'All 7').getAttribute('aria-selected')).toBe('true');
 		expect(queue.textContent).toContain('Machine: Mac Studio M2 Ultra');
 		expect(queue.textContent).toContain('Workspace: default-test');
 		expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(2);
-		expect(
-			container.querySelector('[data-sb-approval-card]')?.getAttribute('data-sb-approval-kind'),
-		).toBe('sessionJoin');
+		expect(container.querySelector(selectedCard)?.getAttribute('data-sb-approval-kind')).toBe(
+			'sessionJoin',
+		);
+		const slot = container.querySelector('[data-sb-topbar-title-slot]');
+		if (!slot) throw new Error('Missing Approvals view switch');
+		act(() => findButton(slot, 'View all').click());
+		expect(container.querySelectorAll('[data-approvals-card-item]')).toHaveLength(2);
+		expect(new URLSearchParams(window.location.search).has('view')).toBe(false);
+		const admission = container.querySelector('[data-sb-approval-kind="sessionAdmission"]');
+		const target = admission?.closest('[data-approvals-card-item]');
+		if (!(admission instanceof HTMLElement) || !(target instanceof HTMLElement))
+			throw new Error('Missing admission');
+		const jump = vi.fn();
+		target.scrollIntoView = jump;
+		act(() => admission.click());
+		expect(jump).not.toHaveBeenCalled();
+		act(() => findButton(slot, 'Single').click());
+		expect([...container.querySelectorAll('[data-sb-approval-card]')]).toEqual([admission]);
+		expect(new URLSearchParams(window.location.search).get('view')).toBe('single');
+		act(() => findButton(slot, 'View all').click());
+		expect(jump).toHaveBeenCalledOnce();
+		expect(container.querySelector(selectedCard)).toBe(admission);
+		act(() => findButton(queue, 'CLI session').click());
 		act(() => {
 			input.setRangeText('pnpm', 0, input.value.length);
 			input.dispatchEvent(new Event('input', { bubbles: true }));
 		});
-		expect(
-			container.querySelector('[data-sb-approval-card]')?.getAttribute('data-sb-approval-kind'),
-		).toBe('providerApproval');
+		expect(container.querySelector(selectedCard)?.getAttribute('data-sb-approval-kind')).toBe(
+			'providerApproval',
+		);
 		expect(readPrototypeQuery(window.location.search)).toMatchObject({
 			approvalsSelected: 'apr-01a22c',
 			approvalsQuery: 'pnpm',
@@ -402,9 +501,9 @@ it('opens a machine slug as a clearable filter and only applies a link once per 
 				}),
 			),
 		);
-		expect(
-			container.querySelector('[data-sb-approval-card]')?.getAttribute('data-sb-approval-kind'),
-		).toBe('sessionJoin');
+		expect(container.querySelector(selectedCard)?.getAttribute('data-sb-approval-kind')).toBe(
+			'sessionJoin',
+		);
 		expect(readPrototypeQuery(window.location.search).approvalsSelected).toBe(
 			state.sessionJoinApproval.requestId,
 		);
@@ -437,7 +536,9 @@ it('prepares a waiting session from another route without arming or deciding, th
 		act(() => findButton(container, 'Send').click());
 		const card = container.querySelector('[data-sb-approval-kind="sessionAdmission"]');
 		if (card === null) throw new Error('Expected the agent to select session admission');
-		expect(container.textContent).toContain('Prepared by the agent. Press to confirm.');
+		expect(card.previousElementSibling?.textContent).toContain(
+			'Prepared by the agent. Press to confirm.',
+		);
 		expect(readPrototypeQuery(window.location.search)).toMatchObject({
 			route: 'approvals',
 			approvalsSelected: card.getAttribute('data-sb-approval-card'),
@@ -526,17 +627,21 @@ it('orders the queue by expiry and opens the corresponding card without dispatch
 			'machineLogin',
 		];
 		expect(rows).toHaveLength(kinds.length);
+		expect(
+			[...reader.querySelectorAll('[data-approvals-card-item]')].map(
+				(item: Element): string | null => item.getAttribute('data-approvals-card-item'),
+			),
+		).toEqual(rows.map((row: Element): string | null => row.getAttribute('data-approval-row')));
 		for (const [index, kind] of kinds.entries()) {
 			const row = rows[index];
 			if (!(row instanceof HTMLButtonElement)) throw new Error(`Missing row for ${kind}`);
 			act(() => row.click());
-			const cards = reader.querySelectorAll('[data-sb-approval-card]');
+			const cards = reader.querySelectorAll(selectedCard);
 			expect(cards).toHaveLength(1);
 			expect(cards[0]?.getAttribute('data-sb-approval-kind')).toBe(kind);
-			expect(cards[0]?.getAttribute('data-sb-approval-surface')).toBe('pane');
-			expect(cards[0]?.hasAttribute('data-slot')).toBe(false);
+			expect(cards[0]?.getAttribute('data-slot')).toBe('card');
 			expect(cards[0]?.textContent).toMatch(/requested \d+m ago/u);
-			expect(cards[0]?.textContent).not.toContain('Expires in');
+			if (kind !== 'machineLogin') expect(cards[0]?.textContent).toContain('Expires in');
 			expect(cards[0]?.getAttribute('data-sb-approval-card')).toBe(row.dataset['approvalRow']);
 		}
 		const loginRow = findButton(queue, 'Machine login');
@@ -556,6 +661,9 @@ it('orders the queue by expiry and opens the corresponding card without dispatch
 			`${props.state.deviceApproval.machineLabel} · ${props.state.organizationName}`,
 		);
 		expect(reader.textContent).toContain(props.state.deviceApproval.userCode);
+		expect(login.textContent).not.toContain(
+			'Confirm with passkey or authenticator app if prompted.',
+		);
 		expect(props.onSettleSessionAction).not.toHaveBeenCalled();
 		expect(props.onDecideSessionJoin).not.toHaveBeenCalled();
 		expect(props.onSubmitQuestion).not.toHaveBeenCalled();
@@ -592,7 +700,8 @@ it('counts session actions in the picker and filters by a full-access card works
 		if (fullAccessCard === null) throw new Error('Expected the full-access card');
 		const header = container.querySelector('[data-approvals-reader-header]');
 		if (!header) throw new Error('Missing reader header');
-		act(() => findButton(header, 'Filter by workspace: production-ops').click());
+		expect(header.querySelector('[data-slot="badge"], [aria-label^="Filter"]')).toBeNull();
+		act(() => findButton(fullAccessCard, 'Filter by workspace: production-ops').click());
 		expect(queue.textContent).toContain('Workspace: production-ops');
 		expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(1);
 		expect([...container.querySelectorAll('[data-sb-approval-card]')]).toEqual([fullAccessCard]);
@@ -605,7 +714,7 @@ it('counts session actions in the picker and filters by a full-access card works
 	}
 });
 
-it('confirms a session join in the expanded pane and keeps the 30s Waiting grace period', () => {
+it('confirms a session join in the expanded card and keeps the 30s Waiting grace period', () => {
 	const container = document.createElement('div');
 	document.body.append(container);
 	const root = createRoot(container);
@@ -639,8 +748,8 @@ it('confirms a session join in the expanded pane and keeps the 30s Waiting grace
 		const waitingTab = findButton(container, 'Waiting 6');
 		expect(waitingTab.getAttribute('aria-selected')).toBe('true');
 		const header = container.querySelector('[data-approvals-reader-header]');
-		expect(header?.textContent).toContain('Expires in 12m');
-		expect(card.textContent).not.toContain('Expires in');
+		expect(header?.textContent).toBe('');
+		expect(card.textContent).toContain('Expires in 12m');
 		const metadata = card.querySelector('dl');
 		act(() => {
 			findButton(card, 'Approve join').click();
@@ -648,7 +757,7 @@ it('confirms a session join in the expanded pane and keeps the 30s Waiting grace
 		expect(container.querySelector(cardSelector)).toBe(card);
 		expect(card.querySelector('dl')).toBe(metadata);
 		expect(card.querySelector('[data-confirm-state="confirmed"]')?.textContent).toBe('Approved');
-		expect(header?.textContent).toContain('Approved');
+		expect(card.textContent).toContain('Expires in 12m');
 		expect(card.querySelector('button[aria-expanded]')).toBeNull();
 		const panel = card.querySelector('.approval-details-grid');
 		expect(panel?.getAttribute('aria-hidden')).toBe('false');
@@ -663,6 +772,7 @@ it('confirms a session join in the expanded pane and keeps the 30s Waiting grace
 		expect(card.textContent).not.toMatch(/Expires in|Approve join|Decline|Decision receipt/u);
 		expect(card.textContent).toContain('Allow direct CLI session to join workspace?');
 		expect(card.textContent).toContain('Approved');
+		expect(card.querySelector('time')?.dateTime).toBe('2026-12-07T12:12:00.000Z');
 		expect(card.querySelector('dl')).toBe(metadata);
 		expect(panel?.querySelectorAll('dt')).toHaveLength(4);
 		expect(container.querySelector(cardSelector)).toBe(card);
@@ -687,14 +797,14 @@ it('confirms a session join in the expanded pane and keeps the 30s Waiting grace
 	}
 });
 
-it('shows one reader header with a workspace filter, requester metadata and a readable mode', () => {
+it('keeps the workspace filter, requester metadata and mode in the card', () => {
 	withMountedInbox(inboxProps(createInitialPrototypeState()), (queue, reader): void => {
 		const header = reader.querySelector('[data-approvals-reader-header]');
-		const pane = reader.querySelector('[data-sb-approval-surface="pane"]');
+		const pane = reader.querySelector(selectedCard);
 		const context = document.querySelector('[data-wb-pane="inspector"]');
 		if (!header || !pane || !context) throw new Error('Missing approval pane or context');
-		expect(header.classList.contains('flex-nowrap')).toBe(true);
-		expect(header.textContent).toContain('Expires in 6m');
+		expect(header.textContent).toBe('');
+		expect(pane.textContent).toContain('Expires in 6m');
 		expect(pane.querySelector('h2')?.nextElementSibling?.textContent).toContain(
 			'ops-runner · Claude Code · Mac Studio · requested 4m ago',
 		);
@@ -704,19 +814,19 @@ it('shows one reader header with a workspace filter, requester metadata and a re
 		expect(context.textContent).toContain('Mac Studio M2 Ultra');
 		expect(context.textContent).toContain('You can approve here');
 		const filter = 'Filter by workspace: production-ops';
-		expect(pane.querySelector('button[aria-label^="Filter by workspace"]')).toBeNull();
-		for (const section of [queue, header, context]) {
+		expect(header.querySelector('button[aria-label^="Filter by workspace"]')).toBeNull();
+		for (const section of [queue, pane, context]) {
 			const badge = [...section.querySelectorAll('.bg-primary-tint.font-mono')].find(
 				(element) => element.textContent === 'production-ops',
 			);
 			expect(badge?.classList.contains('text-primary-text')).toBe(true);
 		}
-		act(() => findButton(header, filter).click());
+		act(() => findButton(pane, filter).click());
 		expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(1);
 	});
 });
 
-it('places the only phone workspace filter under the title and keeps the selection on filtering', () => {
+it('places the phone workspace filter in the card and keeps the selection on filtering', () => {
 	const container = document.createElement('div');
 	document.body.append(container);
 	const root = createRoot(container);
@@ -733,18 +843,16 @@ it('places the only phone workspace filter under the title and keeps the selecti
 			),
 		);
 		const header = container.querySelector('[data-approvals-reader-header]');
-		const pane = container.querySelector('[data-sb-approval-surface="pane"]');
+		const pane = container.querySelector(selectedCard);
 		if (!header || !pane) throw new Error('Missing phone reader');
-		expect(header.textContent).toContain('12m');
+		expect(pane.textContent).toContain('Expires in 12m');
 		expect(header.textContent).not.toContain('default-test');
 		expect(findButton(header, 'Context')).toBeTruthy();
 		const filter = findButton(pane, 'Filter by workspace: default-test');
-		expect(filter.querySelector('.bg-primary-tint.font-mono')).not.toBeNull();
-		expect(container.querySelectorAll('button[aria-label^="Filter by workspace:"]')).toHaveLength(
-			1,
-		);
+		expect(filter.matches('.bg-primary-tint.font-mono')).toBe(true);
+		expect(pane.querySelectorAll('button[aria-label^="Filter by workspace:"]')).toHaveLength(1);
 		act(() => filter.click());
-		expect(container.querySelector('[data-sb-approval-surface="pane"]')).toBe(pane);
+		expect(container.querySelector(selectedCard)).toBe(pane);
 		act(() => findButton(header, 'Back to Queue').click());
 		expect(container.textContent).toContain('Workspace: default-test');
 		expect(container.textContent).not.toContain('production-ops');
@@ -770,13 +878,13 @@ it('shows the expired outcome in the queue and reader without an actionable cont
 		(queue, reader): void => {
 			const row = findButton(queue, 'Restart staging preview worker');
 			act(() => row.click());
-			const pane = reader.querySelector('[data-sb-approval-surface="pane"]');
+			const pane = reader.querySelector(selectedCard);
 			const context = document.querySelector('[data-wb-pane="inspector"]');
 			expect(row.textContent).toContain('Expired');
-			expect(reader.querySelector('[data-approvals-reader-header]')?.textContent).toContain(
-				'Expired',
-			);
-			expect(pane?.textContent).toContain('Expired · no decision');
+			const header = pane?.firstElementChild;
+			expect(header?.querySelector('[data-slot="badge"]')?.textContent).toBe('Expired');
+			expect(header?.textContent.match(/Expired/gu)).toHaveLength(1);
+			expect(pane?.querySelector('[role="status"]')?.textContent).toBe('Expired · no decision');
 			expect(pane?.textContent).toContain('Restart the staging Cloudflare worker');
 			expect(pane?.textContent).not.toContain('Decision receipt');
 			expect(
@@ -846,11 +954,14 @@ it('keeps terminal machine, question and code-confirmed session details read-onl
 			act(() => queueRow.click());
 			if (row === 'Machine login') {
 				expect(queueRow.textContent).toContain('Denied');
-				expect(reader.querySelector('[data-approvals-reader-header]')?.textContent).toContain(
-					'Denied',
+				expect(reader.querySelector(selectedCard)?.querySelector('h2')?.textContent).toBe(
+					'Machine login',
+				);
+				expect(reader.querySelector(selectedCard)?.textContent).toContain(
+					'Machine login · CLI · MacBook Pro',
 				);
 			}
-			const pane = reader.querySelector('[data-sb-approval-surface="pane"]');
+			const pane = reader.querySelector(selectedCard);
 			if (!pane) throw new Error(`Missing pane for ${row}`);
 			const footer = pane.querySelector('[role="status"]');
 			expect(footer?.textContent).toBe(outcome);
