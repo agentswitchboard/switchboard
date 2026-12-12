@@ -20,6 +20,7 @@ import {
 	createSignInHttpHandler,
 	createSignInManagementBinding,
 	type SignInHttpConfiguration,
+	type VaultOAuthCallbackClient,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
 import { z } from 'zod';
@@ -173,6 +174,7 @@ export async function startNodeSignInHost(props: {
 	readonly clock?: SignInClock;
 	readonly deadlines?: SignInDeadlines;
 	readonly output?: Writable;
+	readonly vaultOAuthCallback?: VaultOAuthCallbackClient;
 }): Promise<StartNodeSignInHostResult> {
 	let parsed: ReturnType<typeof nodeSignInSettingsSchema.safeParse>;
 	try {
@@ -232,7 +234,10 @@ export async function startNodeSignInHost(props: {
 		port: settings.port,
 		issuer: settings.configuration.issuer,
 		clientAddress: settings.clientAddress,
-		handle: createSignInHttpHandler(configuration, { deferAfterResponse }),
+		handle: createSignInHttpHandler(configuration, {
+			deferAfterResponse,
+			vaultOAuthCallback: props.vaultOAuthCallback,
+		}),
 		logging,
 	});
 	if (started.kind === 'unavailable') {

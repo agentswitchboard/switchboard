@@ -19,6 +19,8 @@
 			"invocation_logs": true,
 		},
 	},
+	// Optional private connector callback service in each enabled environment:
+	// { "binding": "VAULT_OAUTH", "service": "replace-with-private-vault", "entrypoint": "VaultOAuth" }
 	"services": [{ "binding": "CENTRAL", "service": "replace-with-private-central-worker" }],
 	"secrets": {
 		"required": [

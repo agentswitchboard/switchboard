@@ -6,6 +6,7 @@ import { requestFamily as callbackGithubFamily } from './callback-github';
 import { requestFamily as callbackGithubPostFamily } from './callback-github-post';
 import { requestFamily as callbackGoogleFamily } from './callback-google';
 import { requestFamily as callbackGooglePostFamily } from './callback-google-post';
+import { requestFamily as connectorCallbackFamily } from './connector-oauth-callback';
 import { requestFamily as consentFamily } from './consent-page';
 import { requestFamily as getSessionFamily } from './get-session';
 import { requestFamily as linkSocialFamily } from './link-social';
@@ -119,4 +120,5 @@ export const requestFamilies = [
 	switchboardSignOutFamily,
 	uiComposeFamily,
 	...machineLoginFamilies,
+	connectorCallbackFamily,
 ] as const;

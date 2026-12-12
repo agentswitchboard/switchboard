@@ -1,4 +1,5 @@
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
+import { connectorOAuthCallbackPath } from '#sign-in-core/mcp-portal-callback/connector-callback-path';
 
 export type SignInSpanAttributeValue = string | number | boolean;
 export type SignInSpanAttributes = Readonly<Record<string, SignInSpanAttributeValue>>;
@@ -65,6 +66,7 @@ const staticSpanRoutes: ReadonlySet<string> = new Set([
 	'/consent',
 	'/device',
 	'/me',
+	connectorOAuthCallbackPath,
 	'/organization-admin',
 	'/owner-ready',
 	'/sign-in',

@@ -12,6 +12,7 @@ import {
 	isMachineLoginRoute,
 	machineDeviceRequestIsValid,
 } from '#sign-in-core/machine-login/machine-device-requests';
+import { connectorOAuthCallbackPath } from '#sign-in-core/mcp-portal-callback/connector-callback-path';
 import { projectMachineDeviceResponse } from '#sign-in-core/response-release/machine-device-response';
 import {
 	organizationRequestErrorResponse,
@@ -30,6 +31,7 @@ export function isPublicSignInRoute(
 	machineLoginEnabled = false,
 ): boolean {
 	if (machineLoginEnabled && isMachineLoginRoute(pathname, method)) return true;
+	if (pathname === connectorOAuthCallbackPath) return method === 'GET';
 	if (pathname === switchboardSignOutPath) return method === 'POST';
 	// A person-link mint; the route itself answers 405 to anything but a POST.
 	if (matchMcpPortalMintPath(pathname)?.kind === 'mint') return true;

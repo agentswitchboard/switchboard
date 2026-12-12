@@ -366,6 +366,18 @@ const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 		],
 		evidence: 'sign-in-http-handler.ts; sign-in-request-handler.integration.test.ts',
 	},
+	{
+		method: 'GET',
+		paths: ['/oauth/connectors/callback'],
+		exposure: ['signed-out', 'member', 'owner'],
+		requestParts: ['query'],
+		documentedAnswers: [303, 400, 405, 429],
+		disclosure:
+			'Redirects expose only a connector status or a sanitized error code. Callback code and state stay private.',
+		permittedRefusalEffects: ['none', 'expired-session-cleanup', 'cookie-delete'],
+		evidence:
+			'connector-oauth-callback-route.unit.test.ts and sign-in-node-host-connector-callback.integration.test.ts',
+	},
 	...machineRouteGroups,
 	{
 		method: 'POST',
