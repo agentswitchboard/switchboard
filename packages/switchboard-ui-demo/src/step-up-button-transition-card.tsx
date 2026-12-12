@@ -337,7 +337,7 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 		footer.kind === 'code-fallback'
 			? 'Complete verification in the dialog.'
 			: armedDecision === 'decline'
-				? 'Click again to decline with your passkey.'
+				? 'Decline with your passkey to finish.'
 				: armedDecision === 'approve'
 					? 'Confirm with your passkey to finish.'
 					: null;

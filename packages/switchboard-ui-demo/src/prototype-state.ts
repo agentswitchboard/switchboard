@@ -340,7 +340,7 @@ export function createInitialPrototypeState(): PrototypeState {
 		},
 		deviceApproval: {
 			userCode: 'WXYZ-4829',
-			machineLabel: 'Sunbook-Pro-M4.local',
+			machineLabel: 'MacBook Pro M4',
 			status: 'waiting',
 			selectedWorkspaceIds: ['ws-default'],
 		},
@@ -435,7 +435,7 @@ export function createInitialPrototypeState(): PrototypeState {
 				id: 'mbp-m4-work',
 				enrollmentId: 'enr-01a22a12',
 				shortLabel: 'MacBook Pro',
-				label: 'Sunbook-Pro-M4.local',
+				label: 'MacBook Pro M4',
 				state: 'connected',
 				workspaces: ['default-test'],
 				pendingCount: 0,

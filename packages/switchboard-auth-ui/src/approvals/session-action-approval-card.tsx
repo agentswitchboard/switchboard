@@ -168,7 +168,7 @@ export interface SessionActionApprovalCardProps extends ApprovalDetailsInteracti
 
 const armedCaptions: Readonly<Record<SessionActionApprovalDecision, string>> = {
 	approve: 'Confirm with your passkey to finish.',
-	decline: 'Click again to decline with your passkey.',
+	decline: 'Decline with your passkey to finish.',
 };
 
 export function SessionActionApprovalCard(props: SessionActionApprovalCardProps): ReactElement {

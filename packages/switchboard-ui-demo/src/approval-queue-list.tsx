@@ -283,6 +283,7 @@ export function ApprovalQueueList(props: QueueListProps): ReactElement {
 					const selected = item.requestId === props.selectedId;
 					const waiting = item.status === 'waiting';
 					const urgent = waiting && item.expiresMin !== null && item.expiresMin <= 8;
+					const shortExpiry = item.expiresMin === null ? '—' : `${String(item.expiresMin)}m`;
 					return (
 						<li key={item.requestId} className="min-w-0">
 							<button
@@ -307,13 +308,11 @@ export function ApprovalQueueList(props: QueueListProps): ReactElement {
 								) : null}
 								<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1">
 									<ApprovalKindPill item={item} />
-									<span className="font-mono text-xs text-faint-foreground">
-										{waiting
-											? item.expiresMin === null
-												? '—'
-												: `${String(item.expiresMin)}m`
-											: item.outcomeLabel}
-									</span>
+									{waiting && item.expiresLabel === '' ? null : (
+										<span className="font-mono text-xs text-faint-foreground">
+											{waiting ? shortExpiry : item.outcomeLabel}
+										</span>
+									)}
 								</span>
 								<span className="line-clamp-2 min-w-0 text-sm font-semibold wrap-anywhere text-foreground">
 									{item.question}
