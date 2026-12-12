@@ -135,8 +135,11 @@ it('refuses malformed mint requests without releasing credentials', async () => 
 	const { issuer, organizationId } = fixture.target;
 	await Promise.all(
 		mcpMintFamilies.map(async (family) => {
-			const path = family.generate(organizationId, workspaceId, issuer, 'non-post').pathname;
-			expect((await browserMint(fixture, path, ' '.repeat(1025))).status).toBe(413);
+			// Node's listener rejects >1024 bytes before the handler. See sign-in-node-host-person-link-mint.integration.test.ts.
+			if (fixture.harness.signInHost === 'cloudflare') {
+				const path = family.generate(organizationId, workspaceId, issuer, 'non-post').pathname;
+				expect((await browserMint(fixture, path, ' '.repeat(1025))).status).toBe(413);
+			}
 			await Promise.all(
 				family.variants.map(async (variant) => {
 					const sample = family.generate(organizationId, workspaceId, issuer, variant);
