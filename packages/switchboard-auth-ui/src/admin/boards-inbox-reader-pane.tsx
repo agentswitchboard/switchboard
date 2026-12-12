@@ -195,45 +195,76 @@ export function BoardsInboxReaderPane(props: BoardsInboxReaderPaneProps): ReactE
 		);
 	}
 	const showsReplyOnBoard = onReplyOnBoard !== undefined && thread.state !== 'archived';
+	const workspaceBadge = (
+		<Badge variant="accent" mono>
+			{thread.workspaceName}
+		</Badge>
+	);
+	// Archived threads take no new posts; the badge says why Reply on Board is gone.
+	const archivedBadge =
+		thread.state === 'archived' ? <ThreadStateBadge state={thread.state} /> : null;
+	const replyOnBoardButton = (className?: string): ReactNode =>
+		onReplyOnBoard === undefined || thread.state === 'archived' ? null : (
+			<Button
+				type="button"
+				size="sm"
+				{...(className === undefined ? {} : { className })}
+				onClick={(): void => {
+					onReplyOnBoard({
+						workspaceId: thread.workspaceId,
+						workspaceName: thread.workspaceName,
+						threadId: thread.threadId,
+						threadTitle: thread.title,
+					});
+				}}
+			>
+				<ReplyIcon aria-hidden="true" />
+				Reply on Board
+			</Button>
+		);
+	const hasBackButton = isPresentControl(props.backButton);
 	return (
 		<div
 			id={boardThreadDetailId(thread.threadId)}
 			data-board-thread-detail={thread.threadId}
 			className="flex min-w-0 flex-col"
 		>
-			<div className="sticky top-0 z-10 flex min-w-0 items-center gap-2.5 border-b border-wb-border bg-wb-pane px-4.5 py-3">
-				{props.backButton ?? null}
-				<Badge variant="accent" mono>
-					{thread.workspaceName}
-				</Badge>
-				<h2 className="min-w-0 truncate text-sm font-bold text-foreground">{thread.title}</h2>
-				{/* Archived threads take no new posts; the badge says why Reply on Board is gone. */}
-				{thread.state === 'archived' ? <ThreadStateBadge state={thread.state} /> : null}
-				{onReplyOnBoard === undefined || thread.state === 'archived' ? null : (
-					<Button
-						type="button"
-						size="sm"
-						className="ml-auto"
-						onClick={(): void => {
-							onReplyOnBoard({
-								workspaceId: thread.workspaceId,
-								workspaceName: thread.workspaceName,
-								threadId: thread.threadId,
-								threadTitle: thread.title,
-							});
-						}}
-					>
-						<ReplyIcon aria-hidden="true" />
-						Reply on Board
-					</Button>
-				)}
-				{/* Beside Reply on Board when it shows; otherwise pushed to the right end itself. */}
-				{hasInspectorToggle ? (
-					<div className={cn('flex shrink-0', showsReplyOnBoard ? '' : 'ml-auto')}>
-						{props.inspectorToggle}
+			{hasBackButton ? (
+				// Phone: two rows, so nothing is squeezed or clipped at 390px. Back on the left with
+				// Reply on Board and the inspector toggle on the right, then the workspace and title.
+				<div
+					data-board-reader-header="phone"
+					className="sticky top-0 z-10 flex min-w-0 flex-col gap-2 border-b border-wb-border bg-wb-pane px-4.5 py-3"
+				>
+					<div className="flex w-full min-w-0 items-center gap-2">
+						{props.backButton}
+						<div className="ml-auto flex shrink-0 items-center gap-2">
+							{replyOnBoardButton()}
+							{hasInspectorToggle ? props.inspectorToggle : null}
+						</div>
 					</div>
-				) : null}
-			</div>
+					<div className="flex w-full min-w-0 items-center gap-2">
+						{workspaceBadge}
+						<h2 className="min-w-0 flex-1 truncate text-sm font-bold text-foreground">
+							{thread.title}
+						</h2>
+						{archivedBadge}
+					</div>
+				</div>
+			) : (
+				<div className="sticky top-0 z-10 flex min-w-0 items-center gap-2.5 border-b border-wb-border bg-wb-pane px-4.5 py-3">
+					{workspaceBadge}
+					<h2 className="min-w-0 truncate text-sm font-bold text-foreground">{thread.title}</h2>
+					{archivedBadge}
+					{replyOnBoardButton('ml-auto')}
+					{/* Beside Reply on Board when it shows; otherwise pushed to the right end itself. */}
+					{hasInspectorToggle ? (
+						<div className={cn('flex shrink-0', showsReplyOnBoard ? '' : 'ml-auto')}>
+							{props.inspectorToggle}
+						</div>
+					) : null}
+				</div>
+			)}
 			<ThreadPosts
 				thread={thread}
 				posts={props.posts}

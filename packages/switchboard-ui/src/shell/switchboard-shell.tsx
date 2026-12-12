@@ -136,7 +136,7 @@ const NAV_ITEMS = [
 ] as const satisfies readonly ShellNavItem[];
 
 const TOPBAR_CHIP_CLASS =
-	'inline-flex h-topbar-chip min-w-0 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-topbar-chip font-semibold whitespace-nowrap transition outline-none hover:brightness-115 focus-visible:ring-2 focus-visible:ring-ring';
+	'inline-flex h-topbar-chip min-w-0 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-semibold whitespace-nowrap transition outline-none hover:brightness-115 focus-visible:ring-2 focus-visible:ring-ring';
 
 /** Amber `N approvals` chip: shown only while approvals wait; it goes to Approvals (Rule 2). */
 function PendingApprovalsChip(props: {

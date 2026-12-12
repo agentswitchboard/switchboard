@@ -188,8 +188,6 @@
 	/* The 3px blue bar on a selected rail item or Workbench card's left edge. */
 	--spacing-selection-bar: 3px;
 	--container-simple-col: 820px;
-	/* Rule 2: top-bar signal chips read at 12px (`text-xs` is 10.5px on the 14px root). */
-	--text-topbar-chip: 12px;
 }
 
 :root,
@@ -348,6 +346,15 @@
 [data-sb-frame='switchboard-shell'] > [data-sb-main] {
 	grid-column: 2;
 	grid-row: 2;
+}
+
+/*
+ * Rule 2: top-bar signal chips (`N approvals`, `Draft · <title>`) read at exactly 12px (`text-xs` is
+ * 10.5px on the 14px root). Unlayered, so no text utility on the chip can override it.
+ */
+[data-sb-topbar-chip] {
+	font-size: 12px;
+	line-height: 1;
 }
 
 /* The active destination's 3px bar sits flush against the rail's left edge (36px item, 56px rail). */
