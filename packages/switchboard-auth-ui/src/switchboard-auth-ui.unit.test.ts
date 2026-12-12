@@ -785,12 +785,20 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 			}),
 		);
 
-		expect(screen.getByText('…000000b1').getAttribute('title')).toBe(
-			'019a3dce-2000-7000-8000-0000000000b1',
-		);
-		expect(screen.getByText('…000000b2').getAttribute('title')).toBe(
-			'019a3dce-2000-7000-8000-0000000000b2',
-		);
+		// Rule 4: the short workspace ID has no native `title`; the full ID is in its copy button's
+		// accessible name (and the designed tooltip).
+		expect(screen.getByText('…000000b1').getAttribute('title')).toBeNull();
+		expect(screen.getByText('…000000b2').getAttribute('title')).toBeNull();
+		expect(
+			screen
+				.getByRole('button', { name: 'Copy workspace ID 019a3dce-2000-7000-8000-0000000000b1' })
+				.contains(screen.getByText('…000000b1')),
+		).toBe(true);
+		expect(
+			screen
+				.getByRole('button', { name: 'Copy workspace ID 019a3dce-2000-7000-8000-0000000000b2' })
+				.contains(screen.getByText('…000000b2')),
+		).toBe(true);
 		expect(screen.getByText('…000000d1').getAttribute('title')).toBe(
 			'019a3dce-2000-7000-8000-0000000000d1',
 		);

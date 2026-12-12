@@ -144,6 +144,10 @@
 	--color-wb-border: var(--sb-wb-border);
 	--color-wb-border-selected: var(--sb-wb-border-selected);
 	--color-wb-border-attention: var(--sb-wb-border-attention);
+	--color-wb-hover: var(--sb-wb-hover);
+
+	--color-float-border: var(--sb-float-border);
+	--shadow-float: var(--sb-float-shadow);
 
 	--color-sidebar: var(--sb-bg-rail);
 	--color-sidebar-foreground: var(--sb-text-secondary);
@@ -158,6 +162,32 @@
 	--radius-md: 8px;
 	--radius-lg: 12px;
 	--radius-xl: 14px;
+	/* Each Workbench pane is its own rounded island on the backdrop (Rule 5). */
+	--radius-wb-pane: 10px;
+
+	/*
+	 * Prototype frame geometry in pixels (the 14px root font-size would turn rem steps into
+	 * fractional pixels), so TSX names each measure instead of writing an arbitrary value.
+	 */
+	--spacing-wb-gap: 6px;
+	--spacing-topbar: 52px;
+	--spacing-rail-compact: 56px;
+	--spacing-rail-item: 36px;
+	--spacing-rail-icon: 18px;
+	--spacing-rail-badge: 8px;
+	--spacing-rail-avatar: 26px;
+	--spacing-org-mark: 24px;
+	--spacing-trigger: 30px;
+	--spacing-topbar-chip: 24px;
+	--spacing-topbar-chip-icon: 13px;
+	--spacing-chip-label: 200px;
+	--spacing-agent-control: 26px;
+	--spacing-agent-control-icon: 14px;
+	--spacing-agent-spark: 20px;
+	--spacing-dock-island: 420px;
+	/* The 3px blue bar on a selected rail item or Workbench card's left edge. */
+	--spacing-selection-bar: 3px;
+	--container-simple-col: 820px;
 }
 
 :root,
@@ -212,6 +242,11 @@
 	--sb-wb-border: rgba(255, 255, 255, 0.08);
 	--sb-wb-border-selected: rgba(64, 156, 255, 0.55);
 	--sb-wb-border-attention: rgba(251, 191, 36, 0.38);
+	--sb-wb-hover: #2e3541;
+
+	/* Surfaces that float over the page (the floating agent, the dock overlay). */
+	--sb-float-border: rgba(255, 255, 255, 0.16);
+	--sb-float-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
 
 	--sb-danger: #f38ba8;
 	--sb-danger-solid: #c43856;
@@ -262,6 +297,76 @@
 
 .sb-brand-mark {
 	background: linear-gradient(135deg, #409cff, #7c8cf8);
+}
+
+/*
+ * SwitchboardShell frame (Rule 3). From 640px (or with `isPhone={false}`): a 56px icon rail, a 52px
+ * top bar across the top, the main view, and a right column only the docked agent takes. The frame
+ * is the window's height and the main view scrolls inside it, so the top bar and rail stay put.
+ * Below 640px (or with `isPhone`) it stays the phone column: top bar, content, fixed bottom tab bar.
+ */
+[data-sb-frame='switchboard-shell'] {
+	display: flex;
+	flex-direction: column;
+	min-height: 100vh;
+}
+
+[data-sb-frame='switchboard-shell'][data-sb-shell-mode='desktop'] {
+	display: grid;
+	grid-template-columns: 56px minmax(0, 1fr) auto;
+	grid-template-rows: 52px minmax(0, 1fr);
+	height: 100vh;
+	min-height: 0;
+}
+
+@media (min-width: 640px) {
+	[data-sb-frame='switchboard-shell'][data-sb-shell-mode='responsive'] {
+		display: grid;
+		grid-template-columns: 56px minmax(0, 1fr) auto;
+		grid-template-rows: 52px minmax(0, 1fr);
+		height: 100vh;
+		min-height: 0;
+	}
+}
+
+/* Top bar: org mark (over the rail) · page title and signal chips · ⌘K trigger · page controls. */
+[data-sb-frame='switchboard-shell'] > [data-sb-top-bar='desktop'] {
+	grid-column: 1 / -1;
+	grid-row: 1;
+	grid-template-columns: 56px minmax(0, 1fr) minmax(0, 420px) minmax(0, 1fr);
+	align-items: center;
+}
+
+[data-sb-frame='switchboard-shell'] > [data-sb-rail] {
+	grid-column: 1;
+	grid-row: 2;
+	min-height: 0;
+}
+
+[data-sb-frame='switchboard-shell'] > [data-sb-main] {
+	grid-column: 2;
+	grid-row: 2;
+}
+
+/*
+ * Rule 2: top-bar signal chips (`N approvals`, `Draft · <title>`) read at exactly 12px (`text-xs` is
+ * 10.5px on the 14px root). Unlayered, so no text utility on the chip can override it.
+ */
+[data-sb-topbar-chip] {
+	font-size: 12px;
+	line-height: 1;
+}
+
+/* The active destination's 3px bar sits flush against the rail's left edge (36px item, 56px rail). */
+[data-sb-rail-item][aria-current='page']::before {
+	content: '';
+	position: absolute;
+	top: 10px;
+	bottom: 10px;
+	left: -10px;
+	width: 3px;
+	border-radius: 2px;
+	background: var(--sb-primary);
 }
 
 .sb-qr-image {

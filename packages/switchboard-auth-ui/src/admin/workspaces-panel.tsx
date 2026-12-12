@@ -32,6 +32,7 @@ import {
 	TableRow,
 } from '@agent-collaboration/switchboard-ui/ui/table';
 import { Textarea } from '@agent-collaboration/switchboard-ui/ui/textarea';
+import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import {
 	AlertCircleIcon,
 	CheckIcon,
@@ -216,24 +217,24 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 	const showMembership = props.membershipStatus !== undefined;
 	const workspaceIdColumnClass = props.isPhone === true ? 'hidden' : 'hidden sm:table-cell';
 	const renderCopyWorkspaceId = (workspaceId: string): ReactElement => (
-		<button
-			type="button"
-			aria-label={`Copy workspace ID ${workspaceId}`}
-			title="Copy workspace ID"
-			onClick={(): void => {
-				handleCopy(workspaceId);
-			}}
-			className="inline-flex cursor-pointer items-center gap-1.5 rounded py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
-		>
-			<code className="whitespace-nowrap" title={workspaceId}>
-				{formatShortId(workspaceId)}
-			</code>
-			{copiedId === workspaceId ? (
-				<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
-			) : (
-				<CopyIcon className="size-3 shrink-0" aria-hidden="true" />
-			)}
-		</button>
+		// The full ID and what pressing does, in the designed tooltip (Rule 4, never a native `title`).
+		<IconTooltip label={`Copy workspace ID (${workspaceId})`} side="top">
+			<button
+				type="button"
+				aria-label={`Copy workspace ID ${workspaceId}`}
+				onClick={(): void => {
+					handleCopy(workspaceId);
+				}}
+				className="inline-flex cursor-pointer items-center gap-1.5 rounded py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
+			>
+				<code className="whitespace-nowrap">{formatShortId(workspaceId)}</code>
+				{copiedId === workspaceId ? (
+					<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
+				) : (
+					<CopyIcon className="size-3 shrink-0" aria-hidden="true" />
+				)}
+			</button>
+		</IconTooltip>
 	);
 
 	return (

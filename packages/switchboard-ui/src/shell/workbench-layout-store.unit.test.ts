@@ -76,6 +76,14 @@ describe('clampWorkbenchPaneSplit', () => {
 	});
 });
 
+describe('defaultWorkbenchPaneSplit', () => {
+	it('defaults to narrow side panes that leave the reader 59%, and is already allowed', () => {
+		expect(defaultWorkbenchPaneSplit).toEqual({ listPct: 20, inspectorPct: 21 });
+		expect(readerPct(defaultWorkbenchPaneSplit)).toBe(59);
+		expect(clampWorkbenchPaneSplit(defaultWorkbenchPaneSplit)).toEqual(defaultWorkbenchPaneSplit);
+	});
+});
+
 describe('createWorkbenchLayoutStore', () => {
 	it('keeps one split per organization under its own key', () => {
 		const storage = memoryStorage();

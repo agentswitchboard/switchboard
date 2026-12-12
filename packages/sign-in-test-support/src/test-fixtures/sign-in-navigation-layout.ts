@@ -358,18 +358,21 @@ export async function observeOrganizationAdminFromMenu(browser: NavigationBrowse
 	expect(adminPage.response.status).toBe(200);
 	await proof.page.locator('[data-sb-view="boards-inbox"]').waitFor();
 	await proof.page.getByRole('heading', { name: 'Workspaces', exact: true }).waitFor();
-	// The sidebar keeps the signed-in owner on Workspaces too: the badge shows the name derived
-	// from the owner's email, never the 'Account' fallback, and the account menu shows the email.
+	// The rail keeps the signed-in owner on Workspaces too: its avatar shows the initial of the name
+	// derived from the owner's email (never the 'Account' fallback's `A`), and the account menu it
+	// opens shows that name and the email.
 	const [ownerAccountName = ''] = navigationOwnerEmail.split('@');
 	const accountMenu = proof.page.locator(
 		'[data-sb-frame="switchboard-shell"] [data-slot="dropdown-menu-trigger"][aria-label="Account menu"]',
 	);
 	const accountBadge = (await accountMenu.textContent()) ?? '';
-	expect(accountBadge).toContain(ownerAccountName);
+	expect(accountBadge.trim()).toBe(ownerAccountName.slice(0, 1).toUpperCase());
 	expect(accountBadge).not.toContain('Account');
 	await accountMenu.click();
 	const accountMenuContent = proof.page.getByRole('menu');
+	await accountMenuContent.getByText(ownerAccountName, { exact: true }).waitFor();
 	await accountMenuContent.getByText(navigationOwnerEmail, { exact: true }).waitFor();
+	expect((await accountMenuContent.textContent()) ?? '').not.toContain('Account');
 	await proof.page.keyboard.press('Escape');
 	await accountMenuContent.waitFor({ state: 'hidden' });
 	const minted = await mint;

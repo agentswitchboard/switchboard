@@ -1,18 +1,20 @@
-import {
-	SwitchboardRequestBar,
-	type OptionEffect,
-	type ProviderQuestionAnswers,
-	type SwitchboardComposedView,
+import type {
+	OptionEffect,
+	ProviderQuestionAnswers,
+	SwitchboardComposedView,
 } from '@agent-collaboration/switchboard-auth-ui';
 import {
 	Button,
 	Spinner,
 	SwitchboardShell,
 	toast,
+	useWorkbenchTier,
+	type AgentSurfaceLocation,
 	type SwitchboardDestination,
 } from '@agent-collaboration/switchboard-ui';
 import type { SwitchboardGraphNode } from '@agent-collaboration/switchboard-ui/topology';
 import type { Edge } from '@xyflow/react';
+import { cn } from 'cn';
 import { CpuIcon, PlusIcon } from 'lucide-react';
 import { lazy, Suspense, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 
@@ -23,13 +25,55 @@ import {
 	type UpdateDemoWorkspace,
 } from './admin-sections-view';
 import { ApprovalsInboxView, type ApprovalsInboxViewProps } from './approvals-inbox-view';
+import { BoardsWorkbenchDemo } from './boards-workbench-demo';
+import { useDemoAgentSurface } from './demo-agent-surface';
+import type { WorkspacesTab } from './prototype-query';
 import {
 	DEMO_VIEWER,
 	type MachineFixture,
 	type PasskeyFixture,
 	type PrototypeFlow,
 	type PrototypeState,
+	type ViewportMode,
 } from './prototype-state';
+
+const WORKSPACES_TAB_LABELS: Readonly<Record<WorkspacesTab, string>> = {
+	boards: 'Boards & Inbox',
+	manage: 'Manage',
+};
+
+/** The Workspaces page's view switch, at the right end of the top bar. */
+function WorkspacesTabSwitch(props: {
+	readonly tab: WorkspacesTab;
+	readonly onTabChange: (tab: WorkspacesTab) => void;
+}): ReactElement {
+	return (
+		<div
+			role="group"
+			aria-label="Workspaces view"
+			className="flex gap-0.5 rounded-lg border border-wb-border bg-input p-0.5 text-xs"
+		>
+			{(['boards', 'manage'] as const).map((tab) => (
+				<button
+					key={tab}
+					type="button"
+					aria-pressed={props.tab === tab}
+					className={cn(
+						'cursor-pointer rounded-md px-2.5 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring',
+						props.tab === tab
+							? 'bg-elevated font-semibold text-foreground'
+							: 'text-faint-foreground hover:text-foreground',
+					)}
+					onClick={(): void => {
+						props.onTabChange(tab);
+					}}
+				>
+					{WORKSPACES_TAB_LABELS[tab]}
+				</button>
+			))}
+		</div>
+	);
+}
 
 const LazyGraphCanvas = lazy(async () => {
 	const mod = await import('@agent-collaboration/switchboard-ui/topology');
@@ -38,6 +82,19 @@ const LazyGraphCanvas = lazy(async () => {
 
 export interface AppShellViewsProps {
 	readonly state: PrototypeState;
+	/**
+	 * The frame-capture mode (`?clean=1`): no simulated phone frame, so the shell answers the real
+	 * viewport (phone chrome only when the viewport was chosen as `phone`).
+	 */
+	readonly clean: boolean;
+	/**
+	 * The viewport the URL asked for (`viewport=`), or null. In frame-capture mode only an explicit
+	 * `phone` forces phone chrome; otherwise the shell follows the window as it resizes.
+	 */
+	readonly explicitViewport: ViewportMode | null;
+	readonly initialWorkspacesTab: WorkspacesTab;
+	readonly initialAgentLocation: AgentSurfaceLocation;
+	readonly initialAgentOpen: boolean;
 	readonly onRouteChange: (route: SwitchboardDestination) => void;
 	readonly onNavigateFlow: (flow: PrototypeFlow) => void;
 	readonly onOpenMobileNav: () => void;
@@ -76,9 +133,74 @@ export interface AppShellViewsProps {
 }
 
 export function AppShellViews(props: AppShellViewsProps): ReactElement {
-	const { state } = props;
-	const [filterQuery, setFilterQuery] = useState('');
+	const { state, onRouteChange, onCreateWorkspaceFromProposal } = props;
 	const isPhone = state.viewport === 'phone';
+	// Simulated (in the phone frame) the shell is forced; in frame-capture mode it follows the
+	// real viewport as it resizes, forced to phone chrome only when the URL asked for the phone
+	// viewport (a phone the demo merely started on, because the window was narrow, is not forced).
+	const shellIsPhone = props.clean
+		? props.explicitViewport === 'phone'
+			? true
+			: undefined
+		: isPhone;
+	// Forced phone chrome keeps the agent surface and the Workbench on the phone tier too.
+	const forcedPhone = shellIsPhone === true;
+	const [workspacesTab, setWorkspacesTab] = useState<WorkspacesTab>(props.initialWorkspacesTab);
+	const [agentFilterLabel, setAgentFilterLabel] = useState<string | null>(null);
+	const agent = useDemoAgentSurface({
+		initialLocation: props.initialAgentLocation,
+		initialOpen: props.initialAgentOpen,
+		...(forcedPhone ? { forcedTier: 'phone' as const } : {}),
+		onCreateWorkspace: (input): void => {
+			onCreateWorkspaceFromProposal({ proposalId: 'demo-agent-draft', ...input });
+			setWorkspacesTab('manage');
+		},
+		onShowNeedsYou: (): void => {
+			setAgentFilterLabel('Needs you');
+			setWorkspacesTab('boards');
+			onRouteChange('workspaces');
+		},
+		onGoToApprovals: (): void => {
+			onRouteChange('approvals');
+		},
+	});
+	const onWorkbench = state.appRoute === 'workspaces' && workspacesTab === 'boards';
+	// As the live host does (agent-surface-slots.tsx): the island drops into the Workbench's reader
+	// column, except on a phone, which keeps the shell's slot since its Workbench may show the list.
+	const workbenchTier = useWorkbenchTier(forcedPhone ? 'phone' : undefined);
+	const placesAgentInWorkbenchPane = onWorkbench && workbenchTier !== 'phone';
+	// The chrome actually in use: forced phone, or responsive and narrower than 640px (where the
+	// shell's CSS swaps to the phone top bar). Forced desktop never shows phone chrome.
+	const showsPhoneChrome =
+		shellIsPhone === true || (shellIsPhone === undefined && workbenchTier === 'phone');
+	// The phone top bar has no page-controls slot, so with phone chrome the Boards & Inbox / Manage
+	// switch sits in a bar at the top of the Workspaces content instead (the desktop bar has its own).
+	const phoneWorkspacesBar =
+		showsPhoneChrome && state.appRoute === 'workspaces' ? (
+			<div
+				data-demo-phone-workspaces-bar=""
+				className={
+					onWorkbench
+						? 'flex shrink-0 items-center justify-end border-b border-wb-border bg-rail px-3 py-2'
+						: 'flex items-center justify-end'
+				}
+			>
+				<WorkspacesTabSwitch tab={workspacesTab} onTabChange={setWorkspacesTab} />
+			</div>
+		) : null;
+	const boardsWorkbench = (
+		<BoardsWorkbenchDemo
+			paneSlot={placesAgentInWorkbenchPane ? agent.paneSlot : null}
+			agentFilterLabel={agentFilterLabel}
+			onResetAgentFilter={(): void => {
+				setAgentFilterLabel(null);
+			}}
+			onGoToApprovals={(): void => {
+				onRouteChange('approvals');
+			}}
+			{...(forcedPhone ? { forcedTier: 'phone' as const } : {})}
+		/>
+	);
 	const pendingCount =
 		state.approvalRequests.filter((request) => request.status === 'waiting').length +
 		(state.sessionJoinApproval.status === 'waiting' ? 1 : 0) +
@@ -149,57 +271,37 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 		toast.success('Run `codex-router login` on your Mac to pair it');
 	};
 
-	const handleClarifyChoice = (choiceId: string): void => {
-		if (choiceId === 'enroll') {
-			handleEnrollMac();
-			return;
-		}
-		if (choiceId === 'topology') {
-			props.onViewChange(null);
-			props.onRouteChange('machines');
-			return;
-		}
-		if (choiceId === 'revoke') {
-			const target = state.machines[0];
-			if (target !== undefined) {
-				props.onRequestRevokeMachine(target);
-			}
-		}
-	};
-
 	return (
 		<SwitchboardShell
 			organizationName={state.organizationName}
 			activeRoute={state.appRoute}
 			pendingApprovalCount={pendingCount}
 			account={{ name: DEMO_VIEWER.displayName, email: DEMO_VIEWER.email, roleLabel: 'Owner' }}
-			isPhone={isPhone}
+			{...(shellIsPhone === undefined ? {} : { isPhone: shellIsPhone })}
 			wideContent={state.appRoute === 'machines'}
+			fullBleed={onWorkbench}
 			onSelectRoute={props.onRouteChange}
 			onOpenMobileNav={props.onOpenMobileNav}
 			onSignOut={(): void => {
 				props.onNavigateFlow('signin');
 			}}
+			topbarRightSlot={
+				state.appRoute === 'workspaces' ? (
+					<WorkspacesTabSwitch tab={workspacesTab} onTabChange={setWorkspacesTab} />
+				) : null
+			}
+			agentOpen={agent.agentOpen}
+			{...(agent.agentDraftLabel === null ? {} : { agentDraftLabel: agent.agentDraftLabel })}
+			onReopenAgentDraft={agent.onReopenAgentDraft}
+			onOpenCommandBar={agent.onOpenCommandBar}
+			commandTriggerRef={agent.commandTriggerRef}
+			// On the Workbench (wider than a phone) the island drops into the reader column instead.
+			agentPaneSlot={placesAgentInWorkbenchPane ? null : agent.paneSlot}
+			agentDockSlot={agent.dockSlot}
+			agentDockFolded={agent.dockFolded}
+			agentFloatingSlot={agent.floatingSlot}
 		>
-			<SwitchboardRequestBar
-				organizationName={state.organizationName}
-				pendingApprovalCount={pendingCount}
-				activeView={state.activeView}
-				query={filterQuery}
-				onQueryChange={setFilterQuery}
-				onViewChange={props.onViewChange}
-				onIntentTriggered={(intent): void => {
-					if (intent === 'show-approvals') {
-						props.onRouteChange('approvals');
-					}
-				}}
-				onClarify={handleClarifyChoice}
-				onDiscardProposal={(): void => {
-					props.onViewChange(null);
-				}}
-				onSubmitWorkspace={props.onCreateWorkspaceFromProposal}
-				onOpenDestination={props.onRouteChange}
-			/>
+			{agent.portal}
 
 			{/* Mounted closed before it opens, so its first unfold animates too. */}
 			{state.appRoute === 'approvals' && state.stepUpStyle === 'inline-card' ? (
@@ -215,7 +317,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			{state.appRoute === 'approvals' ? (
 				<ApprovalsInboxView
 					state={state}
-					filterQuery={filterQuery}
+					filterQuery=""
 					onOpenFactorSetup={props.onOpenFactorSetup}
 					onSelectApprovalOption={props.onSelectApprovalOption}
 					onSubmitQuestion={props.onSubmitQuestion}
@@ -229,12 +331,23 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 				/>
 			) : null}
 
-			{state.appRoute === 'workspaces' ? (
-				<WorkspacesSectionView
-					state={state}
-					onOpenCreateWorkspaceSheet={props.onOpenCreateWorkspaceSheet}
-					onUpdateWorkspace={props.onUpdateWorkspace}
-				/>
+			{state.appRoute === 'workspaces' && workspacesTab === 'boards' ? (
+				// Always this one flex column, so the Workbench keeps its place in the tree (and its
+				// selection and filter) across widths, and fills the height left under the phone bar.
+				<div className="flex min-h-0 flex-1 flex-col">
+					{phoneWorkspacesBar}
+					{boardsWorkbench}
+				</div>
+			) : null}
+			{state.appRoute === 'workspaces' && workspacesTab === 'manage' ? (
+				<>
+					{phoneWorkspacesBar}
+					<WorkspacesSectionView
+						state={state}
+						onOpenCreateWorkspaceSheet={props.onOpenCreateWorkspaceSheet}
+						onUpdateWorkspace={props.onUpdateWorkspace}
+					/>
+				</>
 			) : null}
 
 			{state.appRoute === 'machines' ? (

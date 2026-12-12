@@ -1,5 +1,6 @@
 import {
 	useRef,
+	useState,
 	type KeyboardEvent,
 	type PointerEvent,
 	type ReactElement,
@@ -10,7 +11,7 @@ import type { WorkbenchResizablePane } from './workbench-layout-store';
 
 /** Keyboard step for a pane width, in whole percentages of the track space. */
 const KEYBOARD_STEP_PCT = 2;
-/** Width of each gap column between docked panes (matches `--wb-gap` in theme.css). */
+/** Width of each gap column between docked panes (matches `--wb-gap` in workbench.css). */
 export const WORKBENCH_GAP_PX = 6;
 
 export interface WorkbenchPaneResizeHandleProps {
@@ -21,28 +22,44 @@ export interface WorkbenchPaneResizeHandleProps {
 	readonly minPct: number;
 	readonly maxPct: number;
 	readonly defaultPct: number;
-	/** The Workbench grid, whose width the percentages are measured against. */
+	/** The Workbench grid, whose content width the percentages are measured against. */
 	readonly gridRef: RefObject<HTMLDivElement | null>;
 	/** How many gap columns the grid has (the track space excludes them). */
 	readonly gapCount: number;
 	readonly onResize: (nextPct: number) => void;
 }
 
+/** The grid's content box in viewport pixels: its border box less its padding (the outer 6px). */
+function gridContentEdges(grid: HTMLElement): { readonly left: number; readonly right: number } {
+	const rect = grid.getBoundingClientRect();
+	const style = getComputedStyle(grid);
+	const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
+	const paddingRight = Number.parseFloat(style.paddingRight) || 0;
+	const borderLeft = Number.parseFloat(style.borderLeftWidth) || 0;
+	const borderRight = Number.parseFloat(style.borderRightWidth) || 0;
+	return {
+		left: rect.left + borderLeft + paddingLeft,
+		right: rect.right - borderRight - paddingRight,
+	};
+}
+
 /**
- * The 6px gap between two docked panes, as a focusable vertical separator: drag it with a pointer,
- * or use Arrow keys (2% steps, widening toward the arrow for the list and away from it for the
- * inspector), Home/End for the pane's minimum/maximum and Enter/Space to restore the default.
+ * The 6px gap between two docked panes, as a focusable vertical separator (Rule 5): drag it with a
+ * pointer, or use Arrow keys (2% steps, widening toward the arrow for the list and away from it for
+ * the inspector), Home/End for the pane's minimum/maximum and Enter/Space to restore the default.
+ * At rest it is invisible; its centred 2px line lights only on hover, keyboard focus or drag.
  */
 export function WorkbenchPaneResizeHandle(props: WorkbenchPaneResizeHandleProps): ReactElement {
 	const draggingPointerIdRef = useRef<number | null>(null);
+	const [dragging, setDragging] = useState(false);
 
 	function pctAtPointer(clientX: number): number | null {
 		const grid = props.gridRef.current;
 		if (grid === null) return null;
-		const rect = grid.getBoundingClientRect();
-		const trackWidth = rect.width - props.gapCount * WORKBENCH_GAP_PX;
+		const edges = gridContentEdges(grid);
+		const trackWidth = edges.right - edges.left - props.gapCount * WORKBENCH_GAP_PX;
 		if (trackWidth <= 0) return null;
-		const paneWidth = props.pane === 'list' ? clientX - rect.left : rect.right - clientX;
+		const paneWidth = props.pane === 'list' ? clientX - edges.left : edges.right - clientX;
 		return Math.round((paneWidth / trackWidth) * 100);
 	}
 
@@ -53,6 +70,7 @@ export function WorkbenchPaneResizeHandle(props: WorkbenchPaneResizeHandleProps)
 		event.currentTarget.focus();
 		event.currentTarget.setPointerCapture(event.pointerId);
 		draggingPointerIdRef.current = event.pointerId;
+		setDragging(true);
 	}
 
 	function handlePointerMove(event: PointerEvent<HTMLDivElement>): void {
@@ -64,6 +82,7 @@ export function WorkbenchPaneResizeHandle(props: WorkbenchPaneResizeHandleProps)
 	function handlePointerEnd(event: PointerEvent<HTMLDivElement>): void {
 		if (draggingPointerIdRef.current !== event.pointerId) return;
 		draggingPointerIdRef.current = null;
+		setDragging(false);
 		if (event.currentTarget.hasPointerCapture(event.pointerId)) {
 			event.currentTarget.releasePointerCapture(event.pointerId);
 		}
@@ -93,7 +112,8 @@ export function WorkbenchPaneResizeHandle(props: WorkbenchPaneResizeHandleProps)
 			aria-valuemin={props.minPct}
 			aria-valuemax={props.maxPct}
 			data-wb-resize-handle={props.pane}
-			className="cursor-col-resize touch-none bg-wb-backdrop outline-none transition-colors hover:bg-primary/40 focus-visible:bg-primary/60"
+			data-dragging={dragging ? 'true' : 'false'}
+			className="relative cursor-col-resize touch-none outline-none"
 			onPointerDown={handlePointerDown}
 			onPointerMove={handlePointerMove}
 			onPointerUp={handlePointerEnd}

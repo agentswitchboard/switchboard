@@ -1,28 +1,29 @@
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
-import { FilterBar, FilterPicker } from '@agent-collaboration/switchboard-ui/ui/filter-picker';
 import { cn } from 'cn';
 import { MessageSquareIcon, ReplyIcon } from 'lucide-react';
-import { useId, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 
 import {
 	boardThreadDetailId,
 	FailedRead,
 	LoadingRows,
-	machineLabel,
 	nudgeTargetOfAuthor,
 	PostMarkdown,
 	PostTime,
-	SeatedActorChip,
-	ThreadStateBadge,
 } from './boards-inbox-parts';
 import {
+	boardThreadsInScope,
+	boardThreadStatus,
+	groupBoardThreadsByWorkspace,
 	stripMarkdownPreview,
 	type BoardInboxItemView,
 	type BoardLoadable,
 	type BoardNudgeTarget,
 	type BoardReplyTarget,
 	type BoardsInboxFilter,
+	type BoardThreadScope,
+	type BoardThreadStatus,
 	type BoardThreadView,
 } from './boards-inbox-view-model';
 
@@ -31,88 +32,109 @@ export interface BoardsWorkspaceOption {
 	readonly name: string;
 }
 
-function ToggleChip(props: {
+/** The list's three slices: active threads, posts naming the person, every thread. */
+type BoardsListSegment = 'inbox' | 'mentions' | 'all';
+
+function SegmentButton(props: {
 	readonly label: string;
-	readonly pressed: boolean;
-	readonly onToggle: () => void;
+	readonly count: number;
+	readonly active: boolean;
+	readonly onSelect: () => void;
 }): ReactElement {
 	return (
-		<Button
+		// A raw button: a segment of the recessed bar, not a free-standing design-system button.
+		<button
 			type="button"
-			variant={props.pressed ? 'secondary' : 'outline'}
-			size="xs"
-			shape="pill"
-			aria-pressed={props.pressed}
-			onClick={props.onToggle}
+			aria-pressed={props.active}
+			data-boards-segment={props.label}
+			onClick={props.onSelect}
+			className={cn(
+				'min-w-0 flex-1 cursor-pointer rounded-md px-1.5 py-1 text-center whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+				props.active
+					? 'bg-wb-raised font-semibold text-foreground'
+					: 'text-faint-foreground hover:text-foreground',
+			)}
 		>
-			{props.label}
-		</Button>
+			{props.label} <span className="tabular-nums">{props.count}</span>
+		</button>
 	);
 }
 
-function BoardsFilterStrip(props: {
-	readonly workspaces: readonly BoardsWorkspaceOption[];
-	readonly machines: readonly string[];
-	readonly filter: BoardsInboxFilter;
-	readonly onFilterChange: (filter: BoardsInboxFilter) => void;
+/**
+ * The list's recessed segment bar: `Inbox | @Mentions | All`, or, while the agent has set the list's
+ * filter, what it set, how many threads it leaves, and Reset.
+ */
+function BoardsSegmentBar(props: {
+	readonly segment: BoardsListSegment;
+	readonly inboxCount: number;
+	readonly mentionsCount: number;
+	readonly allCount: number;
+	readonly shownCount: number;
+	readonly agentFilterLabel: string | null;
+	readonly onResetAgentFilter?: () => void;
+	readonly onSelectSegment: (segment: BoardsListSegment) => void;
 }): ReactElement {
-	const { filter, onFilterChange } = props;
-	const selectedWorkspace = props.workspaces.find(
-		(workspace) => workspace.id === filter.workspaceId,
-	);
+	const { agentFilterLabel, onResetAgentFilter } = props;
+	if (agentFilterLabel !== null) {
+		return (
+			<div
+				role="group"
+				aria-label="Board view"
+				data-boards-agent-filter=""
+				className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-wb-border-selected bg-wb-input px-2 py-1 text-xs"
+			>
+				<span className="min-w-0 truncate font-semibold text-foreground">
+					{`${agentFilterLabel} · ${String(props.shownCount)}`}
+				</span>
+				{onResetAgentFilter === undefined ? (
+					<span className="shrink-0 text-primary-text">set by agent</span>
+				) : (
+					<button
+						type="button"
+						onClick={onResetAgentFilter}
+						className="shrink-0 cursor-pointer rounded-sm text-primary-text outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+					>
+						set by agent · Reset
+					</button>
+				)}
+			</div>
+		);
+	}
 	return (
-		<FilterBar
-			sticky={false}
-			primary={
-				<div
-					role="group"
-					aria-label="Board filters"
-					className="flex min-w-0 flex-wrap items-center gap-2"
-				>
-					<ToggleChip
-						label="My Inbox"
-						pressed={filter.myInboxOnly}
-						onToggle={(): void => {
-							onFilterChange({ ...filter, myInboxOnly: !filter.myInboxOnly });
-						}}
-					/>
-					{props.machines.map((machineId) => (
-						<ToggleChip
-							key={machineId}
-							label={machineLabel(machineId)}
-							pressed={filter.machineId === machineId}
-							onToggle={(): void => {
-								onFilterChange({
-									...filter,
-									machineId: filter.machineId === machineId ? null : machineId,
-								});
-							}}
-						/>
-					))}
-				</div>
-			}
-			controls={
-				<FilterPicker
-					label={selectedWorkspace?.name ?? 'All workspaces'}
-					ariaLabel="Filter by workspace"
-					value={filter.workspaceId ?? ''}
-					options={[
-						{ value: '', label: 'All workspaces' },
-						...props.workspaces.map((workspace) => ({
-							value: workspace.id,
-							label: workspace.name,
-						})),
-					]}
-					onValueChange={(value): void => {
-						onFilterChange({ ...filter, workspaceId: value === '' ? null : value });
-					}}
-				/>
-			}
-		/>
+		<div
+			role="group"
+			aria-label="Board view"
+			className="mb-3 flex gap-0.5 rounded-lg border border-wb-border bg-wb-input p-0.5 text-xs"
+		>
+			<SegmentButton
+				label="Inbox"
+				count={props.inboxCount}
+				active={props.segment === 'inbox'}
+				onSelect={(): void => {
+					props.onSelectSegment('inbox');
+				}}
+			/>
+			<SegmentButton
+				label="@Mentions"
+				count={props.mentionsCount}
+				active={props.segment === 'mentions'}
+				onSelect={(): void => {
+					props.onSelectSegment('mentions');
+				}}
+			/>
+			<SegmentButton
+				label="All"
+				count={props.allCount}
+				active={props.segment === 'all'}
+				onSelect={(): void => {
+					props.onSelectSegment('all');
+				}}
+			/>
+		</div>
 	);
 }
 
-function InboxItemCard(props: {
+function MentionCard(props: {
 	readonly item: BoardInboxItemView;
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
@@ -124,103 +146,109 @@ function InboxItemCard(props: {
 			data-inbox-item={item.postId}
 			data-unread={item.read ? undefined : ''}
 			className={cn(
-				'flex min-w-0 flex-col gap-2 rounded-md border bg-wb-raised/60 px-3 py-2.5',
+				'flex min-w-0 flex-col gap-1.5 rounded-lg border bg-wb-list px-3 py-2.5',
 				item.read ? 'border-wb-border' : 'border-wb-border-attention',
 			)}
 		>
-			<div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+			{/* Wraps in a narrow list pane, so Unread and the time never squeeze the author to nothing. */}
+			<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+				<span className="min-w-0 truncate font-bold text-foreground">{author.label}</span>
 				{item.read ? null : (
 					<Badge variant="warning" dot>
 						Unread
 					</Badge>
 				)}
-				<span className="min-w-0 truncate font-semibold text-foreground">{author.label}</span>
-				<Badge variant="accent" mono>
-					{item.workspaceName}
-				</Badge>
-				{item.threadTitle === null ? null : (
-					<span className="min-w-0 truncate text-muted-foreground">{item.threadTitle}</span>
-				)}
 				<PostTime ms={item.createdAtMs} />
 			</div>
+			{item.threadTitle === null ? null : (
+				<span className="min-w-0 truncate text-xs text-faint-foreground">{item.threadTitle}</span>
+			)}
 			<PostMarkdown markdown={item.markdown} />
-			<div className="flex flex-wrap gap-2">
-				{onReplyOnBoard === undefined ? null : (
-					<Button
-						type="button"
-						variant="outline"
-						size="xs"
-						onClick={(): void => {
-							onReplyOnBoard({
-								workspaceId: item.workspaceId,
-								workspaceName: item.workspaceName,
-								threadId: item.threadId,
-								threadTitle: item.threadTitle,
-							});
-						}}
-					>
-						<ReplyIcon aria-hidden="true" />
-						Reply on Board
-					</Button>
-				)}
-				{onNudge === undefined || author.kind !== 'agentSession' ? null : (
-					<Button
-						type="button"
-						variant="outline"
-						size="xs"
-						aria-label={`Nudge ${author.label}`}
-						onClick={(): void => {
-							onNudge(nudgeTargetOfAuthor(author, item));
-						}}
-					>
-						<MessageSquareIcon aria-hidden="true" />
-						Nudge
-					</Button>
-				)}
-			</div>
+			{onReplyOnBoard === undefined &&
+			(onNudge === undefined || author.kind !== 'agentSession') ? null : (
+				<div className="flex flex-wrap gap-2">
+					{onReplyOnBoard === undefined ? null : (
+						<Button
+							type="button"
+							variant="outline"
+							size="xs"
+							onClick={(): void => {
+								onReplyOnBoard({
+									workspaceId: item.workspaceId,
+									workspaceName: item.workspaceName,
+									threadId: item.threadId,
+									threadTitle: item.threadTitle,
+								});
+							}}
+						>
+							<ReplyIcon aria-hidden="true" />
+							Reply on Board
+						</Button>
+					)}
+					{onNudge === undefined || author.kind !== 'agentSession' ? null : (
+						<Button
+							type="button"
+							variant="outline"
+							size="xs"
+							aria-label={`Nudge ${author.label}`}
+							onClick={(): void => {
+								onNudge(nudgeTargetOfAuthor(author, item));
+							}}
+						>
+							<MessageSquareIcon aria-hidden="true" />
+							Nudge
+						</Button>
+					)}
+				</div>
+			)}
 		</li>
 	);
 }
 
-function InboxSection(props: {
+/** The @Mentions slice: each post naming the person, in the order the page gives them. */
+function MentionsList(props: {
 	readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
 	readonly visibleItems: readonly BoardInboxItemView[];
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
-	const headingId = useId();
 	const { inbox, onReplyOnBoard, onNudge } = props;
+	if (inbox.kind === 'loading') return <LoadingRows label="Loading mentions" />;
+	if (inbox.kind === 'failed') return <FailedRead message={inbox.message} />;
+	if (props.visibleItems.length === 0) {
+		return <p className="px-1 text-sm text-muted-foreground">Nothing names you here.</p>;
+	}
 	return (
-		<section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2">
-			<h2
-				id={headingId}
-				className="px-1 text-xs font-semibold tracking-wider text-faint-foreground uppercase"
-			>
-				My Inbox
-			</h2>
-			{inbox.kind === 'loading' ? (
-				<LoadingRows label="Loading inbox" />
-			) : inbox.kind === 'failed' ? (
-				<FailedRead message={inbox.message} />
-			) : props.visibleItems.length === 0 ? (
-				<p className="px-1 text-sm text-muted-foreground">Nothing names you here.</p>
-			) : (
-				<ul aria-label="My Inbox" className="flex min-w-0 flex-col gap-1.5">
-					{props.visibleItems.map((item) => (
-						<InboxItemCard
-							key={item.postId}
-							item={item}
-							{...(onReplyOnBoard === undefined ? {} : { onReplyOnBoard })}
-							{...(onNudge === undefined ? {} : { onNudge })}
-						/>
-					))}
-				</ul>
-			)}
-		</section>
+		<ul aria-label="Mentions" className="flex min-w-0 flex-col gap-2">
+			{props.visibleItems.map((item) => (
+				<MentionCard
+					key={item.postId}
+					item={item}
+					{...(onReplyOnBoard === undefined ? {} : { onReplyOnBoard })}
+					{...(onNudge === undefined ? {} : { onNudge })}
+				/>
+			))}
+		</ul>
 	);
 }
 
-function ThreadRow(props: {
+const STATUS_PILLS: Readonly<
+	Record<
+		BoardThreadStatus,
+		{
+			readonly label: string;
+			readonly variant: 'warning' | 'positive' | 'neutral';
+			readonly dot: boolean;
+		}
+	>
+> = {
+	'for-you': { label: 'For you', variant: 'warning', dot: false },
+	working: { label: 'Working', variant: 'positive', dot: true },
+	waiting: { label: 'Waiting', variant: 'warning', dot: false },
+	archived: { label: 'Archived', variant: 'neutral', dot: false },
+};
+
+function ThreadCard(props: {
 	readonly thread: BoardThreadView;
 	readonly selected: boolean;
 	readonly needsAttention: boolean;
@@ -229,105 +257,108 @@ function ThreadRow(props: {
 	const { thread, selected } = props;
 	const preview =
 		thread.lastPostPreview === null ? '' : stripMarkdownPreview(thread.lastPostPreview);
+	const status = boardThreadStatus(thread, props.needsAttention);
+	const pill = STATUS_PILLS[status];
 	return (
-		// A raw button: the whole summary is the selection target and must wrap, unlike <Button>.
+		// A raw button: the whole card is the selection target and must wrap, unlike <Button>.
 		<button
 			type="button"
 			aria-expanded={selected}
 			aria-controls={boardThreadDetailId(thread.threadId)}
+			data-thread-status={status}
+			data-selected={selected ? 'true' : undefined}
 			onClick={props.onToggle}
 			className={cn(
-				'flex w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-md border px-3 py-2.5 text-left outline-none transition-colors hover:bg-wb-raised focus-visible:ring-2 focus-visible:ring-ring',
+				'relative mb-2 flex w-full min-w-0 cursor-pointer flex-col rounded-lg border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
 				selected
 					? 'border-wb-border-selected bg-wb-raised'
 					: props.needsAttention
-						? 'border-wb-border-attention bg-wb-raised/60'
-						: 'border-wb-border bg-wb-raised/60',
+						? 'border-wb-border-attention bg-wb-list hover:bg-wb-raised'
+						: 'border-wb-border bg-wb-list hover:bg-wb-raised',
 			)}
 		>
-			<span className="flex min-w-0 items-center gap-2">
-				<span className="min-w-0 truncate text-sm font-semibold text-foreground">
-					{thread.title}
-				</span>
-				<span className="ml-auto shrink-0 text-xs text-faint-foreground tabular-nums">
-					{thread.postCount === 1 ? '1 post' : `${String(thread.postCount)} posts`}
-				</span>
+			{selected ? (
+				<span
+					aria-hidden="true"
+					data-selection-bar=""
+					className="absolute top-2.5 bottom-2.5 -left-px w-selection-bar rounded-full bg-primary"
+				/>
+			) : null}
+			<span className="line-clamp-2 min-w-0 text-xs font-bold wrap-anywhere text-foreground">
+				{thread.title}
 			</span>
-			<span className="flex min-w-0 flex-wrap items-center gap-1.5">
-				<Badge variant="accent" mono>
-					{thread.workspaceName}
+			<span className="mt-1.5 flex min-w-0 items-center justify-between gap-2">
+				<span className="min-w-0 truncate text-xs text-faint-foreground">{preview}</span>
+				<Badge variant={pill.variant} dot={pill.dot}>
+					{pill.label}
 				</Badge>
-				<ThreadStateBadge state={thread.state} />
 			</span>
-			{preview.length === 0 ? null : (
-				<span className="line-clamp-2 min-w-0 text-xs wrap-anywhere text-muted-foreground">
-					{preview}
-				</span>
-			)}
-			{thread.seatedActors.length === 0 ? null : (
-				<span className="flex min-w-0 flex-wrap gap-1.5">
-					{thread.seatedActors.map((actor) => (
-						<SeatedActorChip key={actor.actorId} actor={actor} />
-					))}
-				</span>
-			)}
 		</button>
 	);
 }
 
-function ThreadsSection(props: {
+/** The thread slices: cards grouped under their workspace, in the order the page lists them. */
+function ThreadGroups(props: {
 	readonly threads: BoardLoadable<readonly BoardThreadView[]>;
-	readonly visibleThreads: readonly BoardThreadView[];
+	readonly shownThreads: readonly BoardThreadView[];
 	readonly selectedThreadId: string | null;
 	readonly attentionThreadIds: ReadonlySet<string>;
 	readonly onSelectThread: (threadId: string | null) => void;
 }): ReactElement {
-	const headingId = useId();
-	const { threads, visibleThreads } = props;
+	const { threads, shownThreads } = props;
+	if (threads.kind === 'loading') return <LoadingRows label="Loading threads" />;
+	if (threads.kind === 'failed') return <FailedRead message={threads.message} />;
+	if (shownThreads.length === 0) {
+		return <p className="px-1 text-sm text-muted-foreground">No threads match.</p>;
+	}
 	return (
-		<section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2">
-			<h2
-				id={headingId}
-				className="px-1 text-xs font-semibold tracking-wider text-faint-foreground uppercase"
-			>
-				Threads ({visibleThreads.length})
-			</h2>
-			{threads.kind === 'loading' ? (
-				<LoadingRows label="Loading threads" />
-			) : threads.kind === 'failed' ? (
-				<FailedRead message={threads.message} />
-			) : visibleThreads.length === 0 ? (
-				<p className="px-1 text-sm text-muted-foreground">No threads match.</p>
-			) : (
-				<ul aria-label="Threads" className="flex min-w-0 flex-col gap-1.5">
-					{visibleThreads.map((thread) => {
-						const selected = props.selectedThreadId === thread.threadId;
-						return (
-							<li key={thread.threadId} data-board-thread={thread.threadId} className="min-w-0">
-								<ThreadRow
-									thread={thread}
-									selected={selected}
-									needsAttention={props.attentionThreadIds.has(thread.threadId)}
-									onToggle={(): void => {
-										props.onSelectThread(selected ? null : thread.threadId);
-									}}
-								/>
-							</li>
-						);
-					})}
-				</ul>
-			)}
-		</section>
+		// One list of workspace groups, each holding its own list of thread cards.
+		<div role="list" aria-label="Threads" className="flex min-w-0 flex-col">
+			{groupBoardThreadsByWorkspace(shownThreads).map((group) => (
+				<div
+					key={group.workspaceId}
+					role="listitem"
+					aria-label={`${group.workspaceName} threads`}
+					data-board-workspace-group={group.workspaceId}
+					className="min-w-0"
+				>
+					<div className="mt-2.5 mb-2 flex items-center justify-between">
+						<Badge variant="accent" mono>
+							{group.workspaceName}
+						</Badge>
+						<span className="text-xs text-faint-foreground tabular-nums">
+							{group.threads.length}
+						</span>
+					</div>
+					<ul className="flex min-w-0 flex-col">
+						{group.threads.map((thread) => {
+							const selected = props.selectedThreadId === thread.threadId;
+							return (
+								<li key={thread.threadId} data-board-thread={thread.threadId} className="min-w-0">
+									<ThreadCard
+										thread={thread}
+										selected={selected}
+										needsAttention={props.attentionThreadIds.has(thread.threadId)}
+										onToggle={(): void => {
+											props.onSelectThread(selected ? null : thread.threadId);
+										}}
+									/>
+								</li>
+							);
+						})}
+					</ul>
+				</div>
+			))}
+		</div>
 	);
 }
 
 /**
- * The Workbench list pane: the filter strip, the posts naming the person (My Inbox) and the
- * workspace threads. My Inbox shows while it is loading, has posts, or is the only view chosen.
+ * The Workbench list pane: the `Inbox | @Mentions | All` segment bar (or the agent's filter with
+ * Reset), then the threads grouped by workspace, or the posts naming the person on @Mentions.
+ * @Mentions is the page's `myInboxOnly` filter; Inbox and All are this pane's own choice.
  */
 export function BoardsInboxListPane(props: {
-	readonly workspaces: readonly BoardsWorkspaceOption[];
-	readonly machines: readonly string[];
 	readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
 	readonly visibleInboxItems: readonly BoardInboxItemView[];
 	readonly threads: BoardLoadable<readonly BoardThreadView[]>;
@@ -337,31 +368,52 @@ export function BoardsInboxListPane(props: {
 	readonly onFilterChange: (filter: BoardsInboxFilter) => void;
 	readonly selectedThreadId: string | null;
 	readonly onSelectThread: (threadId: string | null) => void;
+	/** What the agent set the list to (for example `Needs you`); null when the person chose. */
+	readonly agentFilterLabel: string | null;
+	readonly onResetAgentFilter?: () => void;
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
-	const { inbox, filter, onReplyOnBoard, onNudge } = props;
-	const showInbox = inbox.kind !== 'loaded' || inbox.value.length > 0 || filter.myInboxOnly;
+	const { filter, onReplyOnBoard, onNudge, onResetAgentFilter } = props;
+	const [threadScope, setThreadScope] = useState<BoardThreadScope>('inbox');
+	const segment: BoardsListSegment = filter.myInboxOnly ? 'mentions' : threadScope;
+	const shownThreads = boardThreadsInScope(props.visibleThreads, threadScope);
+	const inboxThreads = boardThreadsInScope(props.visibleThreads, 'inbox');
+
+	function selectSegment(next: BoardsListSegment): void {
+		if (next === 'mentions') {
+			if (!filter.myInboxOnly) props.onFilterChange({ ...filter, myInboxOnly: true });
+			return;
+		}
+		setThreadScope(next);
+		if (filter.myInboxOnly) props.onFilterChange({ ...filter, myInboxOnly: false });
+	}
+
 	return (
-		<div className="flex min-w-0 flex-col gap-4 p-3">
-			<BoardsFilterStrip
-				workspaces={props.workspaces}
-				machines={props.machines}
-				filter={filter}
-				onFilterChange={props.onFilterChange}
+		<div className="flex min-w-0 flex-col p-3">
+			<BoardsSegmentBar
+				segment={segment}
+				inboxCount={
+					inboxThreads.filter((thread) => props.attentionThreadIds.has(thread.threadId)).length
+				}
+				mentionsCount={props.visibleInboxItems.length}
+				allCount={props.visibleThreads.length}
+				shownCount={segment === 'mentions' ? props.visibleInboxItems.length : shownThreads.length}
+				agentFilterLabel={props.agentFilterLabel}
+				{...(onResetAgentFilter === undefined ? {} : { onResetAgentFilter })}
+				onSelectSegment={selectSegment}
 			/>
-			{showInbox ? (
-				<InboxSection
-					inbox={inbox}
+			{segment === 'mentions' ? (
+				<MentionsList
+					inbox={props.inbox}
 					visibleItems={props.visibleInboxItems}
 					{...(onReplyOnBoard === undefined ? {} : { onReplyOnBoard })}
 					{...(onNudge === undefined ? {} : { onNudge })}
 				/>
-			) : null}
-			{filter.myInboxOnly ? null : (
-				<ThreadsSection
+			) : (
+				<ThreadGroups
 					threads={props.threads}
-					visibleThreads={props.visibleThreads}
+					shownThreads={shownThreads}
 					selectedThreadId={props.selectedThreadId}
 					attentionThreadIds={props.attentionThreadIds}
 					onSelectThread={props.onSelectThread}

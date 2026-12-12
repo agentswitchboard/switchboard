@@ -1,4 +1,3 @@
-import { GripHorizontalIcon } from 'lucide-react';
 import {
 	useLayoutEffect,
 	useRef,
@@ -9,14 +8,16 @@ import {
 } from 'react';
 
 import { useWorkbenchTier, type WorkbenchTier } from '../shell/workbench-tier';
-import { Button } from '../ui/button';
-import { AgentSurfaceFoldedBar } from './agent-surface-folded-bar';
+import {
+	AgentSurfaceFoldedBar,
+	type AgentSurfaceFoldedBarPresentation,
+} from './agent-surface-folded-bar';
+import { AgentSurfaceHeader } from './agent-surface-header';
 import {
 	clampAgentSurfaceOrigin,
 	quantizeAgentSurfaceOriginPercent,
 	resolveAgentSurfacePresentation,
 	type AgentSurfaceFloatingOrigin,
-	type AgentSurfaceFoldedPresentation,
 	type AgentSurfaceLocation,
 	type AgentSurfaceOpenness,
 	type AgentSurfacePresentation,
@@ -32,7 +33,9 @@ export interface AgentSurfaceFrameProps {
 	readonly location: AgentSurfaceLocation;
 	readonly openness: AgentSurfaceOpenness;
 	readonly floatingOrigin: AgentSurfaceFloatingOrigin | null;
-	/** The folded one-line state (R5). */
+	/** The header title while open. Default `Agent · Ask anything`. */
+	readonly title?: string;
+	/** The folded one-line state (R5), shown where a folded surface still shows (pill, dock). */
 	readonly foldedLine: string;
 	/**
 	 * The surface input and its instant matches. The element to focus when the surface opens carries
@@ -57,14 +60,7 @@ export interface AgentSurfaceFrameProps {
 	readonly forcedTier?: WorkbenchTier;
 }
 
-const LOCATION_CONTROLS: readonly {
-	readonly location: AgentSurfaceLocation;
-	readonly label: string;
-}[] = [
-	{ location: 'pane', label: 'Pane' },
-	{ location: 'floating', label: 'Float' },
-	{ location: 'docked', label: 'Dock' },
-];
+const DEFAULT_AGENT_TITLE = 'Agent · Ask anything';
 
 interface FloatingDrag {
 	readonly pointerId: number;
@@ -74,47 +70,67 @@ interface FloatingDrag {
 	readonly height: number;
 }
 
-function isFoldedPresentation(
-	presentation: AgentSurfacePresentation,
-): presentation is AgentSurfaceFoldedPresentation {
-	return (
-		presentation === 'pane-line' ||
-		presentation === 'pill' ||
-		presentation === 'dock-strip' ||
-		presentation === 'dock-tab'
-	);
+/**
+ * How a presentation draws: open, folded floating as a pill, or folded in the pane or docked with
+ * nothing shown (R5).
+ */
+type PresentationDisplay =
+	| { readonly kind: 'open' }
+	| { readonly kind: 'folded-bar'; readonly bar: AgentSurfaceFoldedBarPresentation }
+	| { readonly kind: 'folded-hidden' };
+
+function presentationDisplay(presentation: AgentSurfacePresentation): PresentationDisplay {
+	switch (presentation) {
+		case 'pane':
+		case 'floating':
+		case 'dock-column':
+		case 'dock-drawer':
+		case 'sheet':
+			return { kind: 'open' };
+		case 'pane-line':
+			return { kind: 'folded-hidden' };
+		case 'pill':
+			return { kind: 'folded-bar', bar: presentation };
+	}
 }
 
 function surfaceChromeClassName(presentation: AgentSurfacePresentation): string {
 	switch (presentation) {
 		case 'pane':
-			return 'overflow-hidden rounded-lg border border-border bg-card';
+			// Not clipped: the drip line (CSS `::before`) reaches up out of the island to the top bar.
+			return 'rounded-lg border border-wb-border-selected bg-card';
 		case 'floating':
-			return 'overflow-hidden rounded-lg border border-border-strong bg-card shadow-2xl';
+			return 'overflow-hidden rounded-lg border border-float-border bg-card shadow-float';
 		case 'dock-column':
-			return 'overflow-hidden border-l border-border-subtle bg-card';
+			return 'overflow-hidden rounded-lg border border-wb-border-selected bg-card';
 		case 'dock-drawer':
-			return 'overflow-hidden border-l border-border-strong bg-card shadow-2xl';
+			return 'overflow-hidden border-l border-float-border bg-card shadow-float';
 		case 'sheet':
 			return 'overflow-hidden rounded-t-xl border-t border-border-strong bg-card shadow-2xl';
 		case 'pane-line':
 		case 'pill':
-		case 'dock-strip':
-		case 'dock-tab':
 			return 'min-w-0';
 	}
+}
+
+function isInsideButton(target: EventTarget): boolean {
+	return target instanceof Element && target.closest('button') !== null;
 }
 
 /**
  * The agent surface's one frame (M2, M5): the same component in the pane, floating or docked, open
  * or folded, and as a bottom sheet on phones (the chosen location is kept for wider windows). It
- * never dims or blocks the page. Its Tab order is input, exchange, card fields, card actions, then
- * the location and fold controls; one polite live region announces opening, folding, finished
- * answers and agent-filled fields; folding returns focus to whatever opened it.
+ * never dims or blocks the page. Folded in the pane nothing shows (Rule 1), yet it stays mounted so
+ * its input keeps unsent text. Open, a header with the location menu and Minimize sits on top
+ * (Rule 6); the body stacks input, exchange and card, or at 900px and wider with a card puts the
+ * card left and the conversation right (Rule 9). Its Tab order is input, exchange, card fields,
+ * card actions, then the location and minimize controls; one polite live region announces opening,
+ * folding, finished answers and agent-filled fields; folding returns focus to whatever opened it.
  */
 export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 	const tier = useWorkbenchTier(props.forcedTier);
 	const presentation = resolveAgentSurfacePresentation(props.location, props.openness, tier);
+	const display = presentationDisplay(presentation);
 	const rootRef = useRef<HTMLElement | null>(null);
 	const dragRef = useRef<FloatingDrag | null>(null);
 	const [dragging, setDragging] = useState(false);
@@ -154,7 +170,12 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 
 	function startDrag(event: PointerEvent<HTMLDivElement>): void {
 		const root = rootRef.current;
-		if (event.button !== 0 || root === null) return;
+		// React bubbles events from portals along the component tree, so a press in the header's
+		// location menu (portalled to the body) arrives here too; only presses on the header's own
+		// DOM drag. Its controls keep their clicks: only its empty space and title drag.
+		const target = event.target;
+		if (!(target instanceof Node) || !event.currentTarget.contains(target)) return;
+		if (event.button !== 0 || root === null || isInsideButton(target)) return;
 		event.preventDefault();
 		const rect = root.getBoundingClientRect();
 		event.currentTarget.setPointerCapture(event.pointerId);
@@ -193,7 +214,7 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 		}
 	}
 
-	const foldedPresentation = isFoldedPresentation(presentation) ? presentation : null;
+	const isOpen = display.kind === 'open';
 	const origin = props.floatingOrigin;
 	const showsOrigin = origin !== null && (presentation === 'floating' || presentation === 'pill');
 
@@ -217,83 +238,64 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 			<div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
 				{liveMessage}
 			</div>
-			{foldedPresentation === null ? null : (
+			{display.kind === 'folded-bar' ? (
 				<AgentSurfaceFoldedBar
-					presentation={foldedPresentation}
+					presentation={display.bar}
 					foldedLine={props.foldedLine}
 					onOpen={props.onOpen}
 				/>
-			)}
-			{presentation === 'floating' ? (
-				<div
-					aria-hidden="true"
-					data-agent-drag-handle=""
-					data-dragging={dragging ? 'true' : 'false'}
-					className="flex h-6 shrink-0 items-center justify-center border-b border-border-subtle text-faint-foreground"
-					onPointerDown={startDrag}
-					onPointerMove={moveDrag}
-					onPointerUp={endDrag}
-					onPointerCancel={endDrag}
-				>
-					<GripHorizontalIcon className="size-4" />
-				</div>
 			) : null}
 			{/* Folded, the body stays mounted but hidden (out of view, the Tab order and the
 			    accessibility tree), so the same input keeps its unsent text for reopening (R3, R4). */}
 			<div
 				data-agent-surface-body=""
-				hidden={foldedPresentation !== null}
-				className={foldedPresentation === null ? 'flex flex-1 flex-col gap-3 p-3' : 'hidden'}
+				hidden={!isOpen}
+				className={isOpen ? 'flex min-h-0 flex-1 flex-col px-3 pt-2.5 pb-3' : 'hidden'}
 			>
-				{props.input}
-				{props.exchange !== null ? (
-					<div
-						role="log"
-						aria-label="Task exchange"
-						aria-live="off"
-						tabIndex={0}
-						data-agent-surface-exchange=""
-						className="flex flex-col gap-2 rounded-md border border-border-subtle bg-muted p-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-					>
-						{props.exchange}
+				<div data-agent-layout="">
+					<div data-agent-talk="">
+						<div data-agent-input-slot="">{props.input}</div>
+						{props.exchange !== null ? (
+							<div
+								role="log"
+								aria-label="Task exchange"
+								aria-live="off"
+								tabIndex={0}
+								data-agent-surface-exchange=""
+								className="flex flex-col gap-2 rounded-sm text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							>
+								{props.exchange}
+							</div>
+						) : null}
+						{props.notice ?? null}
 					</div>
-				) : null}
-				{props.notice ?? null}
-				{props.card}
-			</div>
-			{foldedPresentation !== null ? null : (
-				<div
-					role="group"
-					aria-label="Agent surface location"
-					data-agent-surface-controls=""
-					className="flex shrink-0 items-center gap-1 border-t border-border-subtle px-3 py-2"
-				>
-					{LOCATION_CONTROLS.map((control) => (
-						<Button
-							key={control.location}
-							type="button"
-							variant={props.location === control.location ? 'secondary' : 'ghost'}
-							size="xs"
-							aria-pressed={props.location === control.location}
-							onClick={(): void => {
-								props.onMove(control.location);
-							}}
-						>
-							{control.label}
-						</Button>
-					))}
-					<Button
-						type="button"
-						variant="ghost"
-						size="xs"
-						className="ml-auto"
-						aria-keyshortcuts="Escape"
-						onClick={props.onFold}
-					>
-						Fold
-					</Button>
+					{props.card !== null ? (
+						<div data-agent-card-slot="">
+							<div data-agent-card-reveal="">{props.card}</div>
+						</div>
+					) : null}
 				</div>
-			)}
+			</div>
+			{/* After the body in the Tab order (R8); drawn on top by `order` in agent-surface.css. */}
+			{isOpen ? (
+				<AgentSurfaceHeader
+					title={props.title ?? DEFAULT_AGENT_TITLE}
+					location={props.location}
+					onMove={props.onMove}
+					onFold={props.onFold}
+					showLocationMenu={presentation !== 'sheet'}
+					drag={
+						presentation === 'floating'
+							? {
+									dragging,
+									onPointerDown: startDrag,
+									onPointerMove: moveDrag,
+									onPointerEnd: endDrag,
+								}
+							: null
+					}
+				/>
+			) : null}
 		</section>
 	);
 }

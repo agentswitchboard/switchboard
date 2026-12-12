@@ -8,6 +8,7 @@ import {
 	allBoardsFilter,
 	BoardsInboxPanel,
 	type BoardInboxItemView,
+	type BoardLinkedApprovalView,
 	type BoardLoadable,
 	type BoardNudgeTarget,
 	type BoardPostView,
@@ -68,6 +69,14 @@ const archivedThread: BoardThreadView = {
 	title: 'Old incident',
 	state: 'archived',
 };
+/** A thread in another workspace, so the list has two groups. */
+const opsThread: BoardThreadView = {
+	...deployThread,
+	workspaceId: 'ws-ops',
+	workspaceName: 'production-ops',
+	threadId: 'thread-ops',
+	title: 'Rotate the ops keys',
+};
 const unreadItem: BoardInboxItemView = {
 	workspaceId: 'ws-staging',
 	workspaceName: 'staging',
@@ -125,16 +134,26 @@ afterEach(async () => {
 	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
 });
 
-/** The page's side: owns the filter and selection, and answers a selected thread's posts. */
+/**
+ * The page's side: owns the filter and selection, answers a selected thread's posts, and (when
+ * the agent set the filter) clears it with the agent's label on Reset.
+ */
 function PanelHarness(props: {
 	readonly onReplyOnBoard: (target: BoardReplyTarget) => void;
 	readonly onNudge: (target: BoardNudgeTarget) => void;
 	readonly threads?: readonly BoardThreadView[];
+	readonly initialFilter?: BoardsInboxFilter;
+	readonly agentFilterLabel?: string;
+	readonly linkedApprovals?: readonly BoardLinkedApprovalView[];
+	readonly threadPosts?: readonly BoardPostView[];
 }): ReactElement {
-	const [filter, setFilter] = useState<BoardsInboxFilter>(allBoardsFilter);
+	const [filter, setFilter] = useState<BoardsInboxFilter>(props.initialFilter ?? allBoardsFilter);
+	const [agentFilterLabel, setAgentFilterLabel] = useState<string | null>(
+		props.agentFilterLabel ?? null,
+	);
 	const [selected, setSelected] = useState<string | null>(null);
 	const threadPosts: BoardLoadable<readonly BoardPostView[]> | null =
-		selected === null ? null : { kind: 'loaded', value: posts };
+		selected === null ? null : { kind: 'loaded', value: props.threadPosts ?? posts };
 	return createElement(BoardsInboxPanel, {
 		workspaces: [{ id: 'ws-staging', name: 'staging' }],
 		inbox: { kind: 'loaded', value: [unreadItem, readItem] },
@@ -146,6 +165,12 @@ function PanelHarness(props: {
 		threadPosts,
 		onReplyOnBoard: props.onReplyOnBoard,
 		onNudge: props.onNudge,
+		agentFilterLabel,
+		onResetAgentFilter: (): void => {
+			setAgentFilterLabel(null);
+			setFilter(allBoardsFilter);
+		},
+		...(props.linkedApprovals === undefined ? {} : { linkedApprovals: props.linkedApprovals }),
 	});
 }
 
@@ -153,41 +178,83 @@ function readHorizontalPageOverflow(): number {
 	return document.documentElement.scrollWidth - window.innerWidth;
 }
 
+function requireElement(selector: string): HTMLElement {
+	const element = document.querySelector(selector);
+	if (!(element instanceof HTMLElement)) throw new Error(`Missing ${selector}`);
+	return element;
+}
+
+function segment(label: 'Inbox' | '@Mentions' | 'All'): ReturnType<typeof page.getByRole> {
+	return page.getByRole('group', { name: 'Board view' }).getByRole('button', { name: label });
+}
+
+function details(): ReturnType<typeof page.getByRole> {
+	return page.getByRole('complementary', { name: 'Details' });
+}
+
+function threadCard(threadId: string): HTMLElement {
+	return requireElement(`[data-board-thread="${threadId}"] button`);
+}
+
 describe('BoardsInboxPanel in real Chromium', () => {
 	it.each([
 		{ label: 'desktop', viewport: DESKTOP_VIEWPORT },
 		{ label: 'phone', viewport: PHONE_VIEWPORT },
 	])(
-		'shows the inbox and threads with Markdown, liveness and no overflow ($label)',
+		'groups thread cards by workspace with status pills, and lists mentions with safe Markdown ($label)',
 		async ({ viewport }) => {
+			// Arrange
 			await page.viewport(viewport.width, viewport.height);
-			mountInBrowser(createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge: vi.fn() }));
+			mountInBrowser(
+				createElement(PanelHarness, {
+					onReplyOnBoard: vi.fn(),
+					onNudge: vi.fn(),
+					threads: [releaseThread, deployThread, opsThread],
+				}),
+			);
 
-			const unread = page.getByRole('list', { name: 'My Inbox' }).getByRole('listitem').first();
+			// Assert: Inbox is chosen, its count is the threads waiting on the person.
+			await expect.element(segment('Inbox')).toHaveAttribute('aria-pressed', 'true');
+			await expect.element(segment('Inbox')).toHaveTextContent('Inbox 1');
+			await expect.element(segment('@Mentions')).toHaveTextContent('@Mentions 2');
+			await expect.element(segment('All')).toHaveTextContent('All 3');
+			const groups = [...document.querySelectorAll('[data-board-workspace-group]')];
+			expect(groups.map((group) => group.getAttribute('data-board-workspace-group'))).toEqual([
+				'ws-staging',
+				'ws-ops',
+			]);
+			expect(groups[0]?.textContent).toContain('staging2');
+			// One pill per card: waiting on the person, or no live agent.
+			expect(threadCard('thread-release').dataset['threadStatus']).toBe('for-you');
+			expect(threadCard('thread-release').textContent).toContain('For you');
+			expect(threadCard('thread-deploy').dataset['threadStatus']).toBe('waiting');
+			expect(threadCard('thread-deploy').textContent).toContain('Waiting');
+			expect(document.querySelectorAll('[data-inbox-item]')).toHaveLength(0);
+			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+
+			// Act: the @Mentions slice lists the posts naming the person instead of the threads.
+			await userEvent.click(segment('@Mentions'));
+
+			// Assert
+			await expect.element(segment('@Mentions')).toHaveAttribute('aria-pressed', 'true');
+			expect(document.querySelector('[data-board-thread]')).toBeNull();
+			const unread = page.getByRole('list', { name: 'Mentions' }).getByRole('listitem').first();
 			await expect.element(unread.getByText('Unread')).toBeVisible();
 			await expect.element(unread.getByText('builder-agent')).toBeVisible();
 			await expect.poll(() => unread.element().querySelector('strong')?.textContent).toBe('review');
 			expect(unread.element().querySelector('img')).toBeNull();
 			expect(window.boardsMarkdownScriptRan).toBeUndefined();
 			expect(document.querySelectorAll('[data-unread]')).toHaveLength(1);
-
-			const threads = page.getByRole('list', { name: 'Threads' });
-			await expect.element(threads.getByText('Deploy notes')).toBeVisible();
-			expect(document.querySelector('[data-seated-agent="actor-deployer"]')?.textContent).toContain(
-				'Offline',
-			);
-			expect(document.querySelector('[data-seated-agent="actor-builder"]')?.textContent).toContain(
-				'Active',
-			);
 			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 		},
 	);
 
-	it('hands the inbox item’s thread to Reply on Board and its agent author to Nudge', async () => {
+	it('hands a mention’s thread to Reply on Board and its agent author to Nudge', async () => {
 		const onReplyOnBoard = vi.fn<(target: BoardReplyTarget) => void>();
 		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
 		mountInBrowser(createElement(PanelHarness, { onReplyOnBoard, onNudge }));
-		const unread = page.getByRole('list', { name: 'My Inbox' }).getByRole('listitem').first();
+		await userEvent.click(segment('@Mentions'));
+		const unread = page.getByRole('list', { name: 'Mentions' }).getByRole('listitem').first();
 
 		await userEvent.click(unread.getByRole('button', { name: 'Reply on Board' }));
 		await userEvent.click(unread.getByRole('button', { name: 'Nudge builder-agent' }));
@@ -208,31 +275,79 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			sourceThreadId: 'thread-release',
 			sourceThreadTitle: 'Release checklist',
 		});
-		const personItem = page.getByRole('list', { name: 'My Inbox' }).getByRole('listitem').nth(1);
+		const personItem = page.getByRole('list', { name: 'Mentions' }).getByRole('listitem').nth(1);
 		expect(personItem.element().querySelector('[aria-label^="Nudge"]')).toBeNull();
 	});
 
-	it('expands a thread into its posts with Reply on Board and a Nudge per seated agent', async () => {
+	it('selects a thread with a blue border and bar, and reads it with one-line seated agents and their Nudges', async () => {
+		// Arrange
 		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
 		mountInBrowser(createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge }));
 
+		// Act
 		await userEvent.click(page.getByRole('button', { name: /^Deploy notes/u }));
 
+		// Assert: the selected card is lit; the others are not.
+		const selected = threadCard('thread-deploy');
+		await expect.element(page.elementLocator(selected)).toHaveAttribute('aria-expanded', 'true');
+		expect(selected.querySelector('[data-selection-bar]')).not.toBeNull();
+		expect(getComputedStyle(selected).borderColor).not.toBe(
+			getComputedStyle(threadCard('thread-release')).borderColor,
+		);
+		expect(threadCard('thread-release').querySelector('[data-selection-bar]')).toBeNull();
 		const detail = page.getByRole('list', { name: 'Posts on Deploy notes' });
 		await expect.element(detail).toBeVisible();
 		await expect
 			.poll(() => detail.element().querySelectorAll('input[type="checkbox"]').length)
 			.toBe(2);
-		await userEvent.click(page.getByRole('button', { name: 'Nudge deploy-agent' }));
+		// One line per seated agent: one dot, its Mac and liveness in words, no second status badge.
+		const agentRow = requireElement('[data-seated-agent="actor-deployer"]');
+		expect(agentRow.querySelectorAll('[data-liveness-dot]')).toHaveLength(1);
+		expect(agentRow.querySelector('[data-slot="badge"]')).toBeNull();
+		expect(agentRow.textContent).toContain('Mac …000000a2 · Offline');
+		await userEvent.click(details().getByRole('button', { name: 'Nudge deploy-agent' }));
 		expect(onNudge.mock.calls[0]?.[0]).toMatchObject({
 			machineId: laptopMac,
 			sessionId: 'codex-session-deployer',
 			liveness: 'offline',
 			sourceThreadId: 'thread-deploy',
 		});
+		expect(document.querySelectorAll('[data-sb-view="boards-inbox"] [title]')).toHaveLength(0);
 	});
 
-	it('offers no Reply on Board on an archived thread but still nudges its agents', async () => {
+	it('opens the thread with a brief card and puts a post naming the person in an amber bubble', async () => {
+		// Arrange: the opening post, then a reply that names the person (it is in their inbox).
+		const reply: BoardPostView = {
+			postId: unreadItem.postId,
+			author: unreadItem.author,
+			markdown: 'Should the **ttl** stay at 600?',
+			createdAtMs: 1_796_000_100_000,
+		};
+		mountInBrowser(
+			createElement(PanelHarness, {
+				onReplyOnBoard: vi.fn(),
+				onNudge: vi.fn(),
+				threadPosts: [...posts, reply],
+			}),
+		);
+
+		// Act
+		await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
+
+		// Assert
+		await expect
+			.element(page.getByRole('list', { name: /^Posts on Release checklist/u }))
+			.toBeVisible();
+		const brief = requireElement('[data-board-post="post-a"]');
+		expect(brief.textContent).toContain('builder-agent · Mac …000000a1 · ');
+		expect(getComputedStyle(brief).borderTopLeftRadius).not.toBe('0px');
+		const mention = requireElement(`[data-board-post="${unreadItem.postId}"]`);
+		expect(mention.hasAttribute('data-names-person')).toBe(true);
+		expect(mention.querySelectorAll('[data-liveness-dot]')).toHaveLength(1);
+		await expect.poll(() => mention.querySelector('strong')?.textContent).toBe('ttl');
+	});
+
+	it('shows archived threads only under All, with no Reply on Board but still nudging their agents', async () => {
 		const onReplyOnBoard = vi.fn<(target: BoardReplyTarget) => void>();
 		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
 		mountInBrowser(
@@ -242,14 +357,18 @@ describe('BoardsInboxPanel in real Chromium', () => {
 				threads: [releaseThread, archivedThread],
 			}),
 		);
+		expect(document.querySelector('[data-board-thread="thread-archived"]')).toBeNull();
 
+		await userEvent.click(segment('All'));
+		await expect.element(segment('All')).toHaveAttribute('aria-pressed', 'true');
+		expect(threadCard('thread-archived').dataset['threadStatus']).toBe('archived');
 		await userEvent.click(page.getByRole('button', { name: /^Old incident/u }));
 
 		await expect.element(page.getByRole('list', { name: 'Posts on Old incident' })).toBeVisible();
 		const archivedDetail = document.querySelector('[data-board-thread-detail="thread-archived"]');
 		expect(archivedDetail).not.toBeNull();
 		expect(archivedDetail?.textContent).not.toContain('Reply on Board');
-		await userEvent.click(page.getByRole('button', { name: 'Nudge deploy-agent' }));
+		await userEvent.click(details().getByRole('button', { name: 'Nudge deploy-agent' }));
 		expect(onNudge.mock.calls[0]?.[0]).toMatchObject({ sourceThreadId: 'thread-archived' });
 
 		await userEvent.click(page.getByRole('button', { name: /^Release checklist/u }));
@@ -268,25 +387,70 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		);
 	});
 
-	it('filters threads to a Mac’s seated agents and My Inbox hides the threads', async () => {
-		mountInBrowser(createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge: vi.fn() }));
-		const threads = page.getByRole('list', { name: 'Threads' });
+	it('shows the agent’s filter in place of the segments, with its count, until Reset (D7)', async () => {
+		// Arrange: the agent narrowed the list to the laptop Mac.
+		mountInBrowser(
+			createElement(PanelHarness, {
+				onReplyOnBoard: vi.fn(),
+				onNudge: vi.fn(),
+				initialFilter: { ...allBoardsFilter, machineId: laptopMac },
+				agentFilterLabel: 'On the laptop',
+			}),
+		);
 
-		await userEvent.click(page.getByRole('button', { name: 'Mac …000000a2' }));
+		// Assert: only the laptop's thread, and the bar names what the agent set.
+		const banner = requireElement('[data-boards-agent-filter]');
+		expect(banner.textContent).toContain('On the laptop · 1');
+		expect(document.querySelectorAll('[data-board-thread]')).toHaveLength(1);
+		expect(document.querySelector('[data-board-thread="thread-deploy"]')).not.toBeNull();
+		expect(document.querySelector('[data-boards-segment]')).toBeNull();
 
-		await expect.element(threads.getByText('Deploy notes')).toBeVisible();
-		expect(threads.element().querySelectorAll('[data-board-thread]')).toHaveLength(1);
+		// Act
+		await userEvent.click(page.getByRole('button', { name: 'set by agent · Reset' }));
+
+		// Assert: the person's segments and every thread are back.
+		await expect.element(segment('Inbox')).toHaveAttribute('aria-pressed', 'true');
+		expect(document.querySelector('[data-boards-agent-filter]')).toBeNull();
+		expect(document.querySelectorAll('[data-board-thread]')).toHaveLength(2);
+	});
+
+	it('lists linked approvals with Review and the Macs the threads run on, online or not', async () => {
+		// Arrange
+		const onReview = vi.fn();
+		mountInBrowser(
+			createElement(PanelHarness, {
+				onReplyOnBoard: vi.fn(),
+				onNudge: vi.fn(),
+				linkedApprovals: [
+					{
+						id: 'approval-ttl',
+						question: 'Admit local chat session to workspace?',
+						workspace: 'default-test',
+						expiresLabel: 'expires in 8m',
+						onReview,
+					},
+				],
+			}),
+		);
+
+		// Assert: nobody is seated until a thread is chosen; the approval and the Macs show anyway.
 		await expect
-			.element(page.getByRole('button', { name: 'Mac …000000a2' }))
-			.toHaveAttribute('aria-pressed', 'true');
-		// Neither inbox post is on a thread seating that Mac.
-		await expect.element(page.getByText('Nothing names you here.')).toBeVisible();
+			.element(details().getByText('Select a thread to see who is seated.'))
+			.toBeVisible();
+		const approval = requireElement('[data-linked-approval="approval-ttl"]');
+		expect(approval.textContent).toContain('default-test · expires in 8m');
+		expect(approval.textContent).toContain('Waiting');
+		await userEvent.click(details().getByRole('button', { name: 'Review' }));
+		expect(onReview).toHaveBeenCalledOnce();
+		const macs = [...document.querySelectorAll('[data-board-mac]')].map((mac) => mac.textContent);
+		expect(macs).toEqual(['Mac …000000a1online', 'Mac …000000a2offline']);
+	});
 
-		await userEvent.click(page.getByRole('button', { name: 'Mac …000000a2' }));
-		await userEvent.click(page.getByRole('button', { name: 'My Inbox' }));
+	it('says no approvals wait when none are linked', async () => {
+		mountInBrowser(createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge: vi.fn() }));
 
-		expect(document.querySelector('[aria-label="Threads"]')).toBeNull();
-		await expect.element(page.getByRole('list', { name: 'My Inbox' })).toBeVisible();
+		await expect.element(details().getByText('None waiting.')).toBeVisible();
+		expect(document.querySelector('[data-linked-approval]')).toBeNull();
 	});
 
 	it('previews a thread as plain text and tells shared-prefix agents apart on their Nudges', async () => {
@@ -321,19 +485,20 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		const rowText = row.element().textContent ?? '';
 		expect(rowText).toContain('Ready for review — see the plan');
 		expect(rowText).not.toMatch(/[*`#[\]]/u);
+		// An active seated agent and nothing for the person: the card says Working.
+		expect(row.element().getAttribute('data-thread-status')).toBe('working');
 
 		// Act
 		await userEvent.click(row);
 
 		// Assert
-		const details = page.getByRole('complementary', { name: 'Details' });
 		await expect
-			.element(details.getByRole('button', { name: 'Nudge staging-v012-lead' }))
+			.element(details().getByRole('button', { name: 'Nudge staging-v012-lead' }))
 			.toHaveTextContent('Nudge …lead');
 		await expect
-			.element(details.getByRole('button', { name: 'Nudge staging-v012-verifier' }))
+			.element(details().getByRole('button', { name: 'Nudge staging-v012-verifier' }))
 			.toHaveTextContent('Nudge …verifier');
-		await userEvent.click(details.getByRole('button', { name: 'Nudge staging-v012-verifier' }));
+		await userEvent.click(details().getByRole('button', { name: 'Nudge staging-v012-verifier' }));
 		expect(onNudge).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({
 				sessionId: 'claude-session-verifier',
@@ -343,8 +508,9 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		);
 	});
 
-	it('keeps a mixed-Mac thread for the chosen Mac but shows only that Mac’s agents and Nudges', async () => {
-		// Arrange: one thread seats builder-agent on the studio Mac and deploy-agent on the laptop.
+	it('keeps a mixed-Mac thread for the chosen Mac but shows only that Mac’s agents and Nudges (D7)', async () => {
+		// Arrange: one thread seats builder-agent on the studio Mac and deploy-agent on the laptop,
+		// and the page's filter has the studio Mac chosen.
 		const mixedThread: BoardThreadView = {
 			...releaseThread,
 			threadId: 'thread-mixed',
@@ -353,11 +519,15 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		};
 		const onNudge = vi.fn<(target: BoardNudgeTarget) => void>();
 		mountInBrowser(
-			createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge, threads: [mixedThread] }),
+			createElement(PanelHarness, {
+				onReplyOnBoard: vi.fn(),
+				onNudge,
+				threads: [mixedThread],
+				initialFilter: { ...allBoardsFilter, machineId: studioMac },
+			}),
 		);
 
 		// Act
-		await userEvent.click(page.getByRole('button', { name: 'Mac …000000a1' }));
 		await userEvent.click(page.getByRole('button', { name: /^Mixed Macs/u }));
 
 		// Assert
@@ -366,13 +536,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		expect(document.querySelector('[data-seated-agent="actor-builder"]')).not.toBeNull();
 		expect(document.querySelector('[data-seated-agent="actor-deployer"]')).toBeNull();
 		expect(document.querySelector('[aria-label="Nudge deploy-agent"]')).toBeNull();
-		// The inbox post by builder-agent has its own Nudge; the thread's seated agents sit in the
-		// Workbench inspector.
-		await userEvent.click(
-			page
-				.getByRole('complementary', { name: 'Details' })
-				.getByRole('button', { name: 'Nudge builder-agent' }),
-		);
+		await userEvent.click(details().getByRole('button', { name: 'Nudge builder-agent' }));
 		expect(onNudge).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({
 				machineId: studioMac,

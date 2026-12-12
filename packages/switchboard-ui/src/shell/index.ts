@@ -27,6 +27,7 @@ export {
 export {
 	WorkbenchShell,
 	type WorkbenchDockOverrideMode,
+	type WorkbenchReaderControls,
 	type WorkbenchShellProps,
 } from './workbench-shell';
 export { useWorkbenchTier, type WorkbenchTier } from './workbench-tier';

@@ -8,10 +8,11 @@ import { z } from 'zod';
 
 export const WORKBENCH_LIST_MIN_PCT = 18;
 export const WORKBENCH_LIST_MAX_PCT = 36;
-export const WORKBENCH_LIST_DEFAULT_PCT = 26;
+/** Default list and inspector shares: the prototype's 290px / 300px look at 1440px. */
+export const WORKBENCH_LIST_DEFAULT_PCT = 20;
 export const WORKBENCH_INSPECTOR_MIN_PCT = 20;
 export const WORKBENCH_INSPECTOR_MAX_PCT = 34;
-export const WORKBENCH_INSPECTOR_DEFAULT_PCT = 26;
+export const WORKBENCH_INSPECTOR_DEFAULT_PCT = 21;
 /** The reader always keeps at least this share: list + inspector never exceed 100 minus it. */
 export const WORKBENCH_READER_MIN_PCT = 40;
 

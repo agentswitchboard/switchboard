@@ -2,116 +2,274 @@ import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { cn } from 'cn';
 import { MessagesSquareIcon, ReplyIcon } from 'lucide-react';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
 import {
 	boardThreadDetailId,
 	FailedRead,
+	formatPostTime,
+	LivenessDot,
 	LoadingRows,
+	machineLabel,
 	PostMarkdown,
-	PostTime,
 	ThreadStateBadge,
 } from './boards-inbox-parts';
 import type {
+	BoardAuthorView,
 	BoardLoadable,
 	BoardPostView,
 	BoardReplyTarget,
 	BoardThreadView,
 } from './boards-inbox-view-model';
 
+/** How a post's metadata reads: Mac names where the page knows them, and times relative to now. */
+interface PostMetaContext {
+	readonly machineLabels: ReadonlyMap<string, string> | undefined;
+	readonly nowMs: number | undefined;
+}
+
+function PostTimeText(props: {
+	readonly ms: number;
+	readonly nowMs: number | undefined;
+}): ReactElement {
+	return (
+		<time dateTime={new Date(props.ms).toISOString()}>{formatPostTime(props.ms, props.nowMs)}</time>
+	);
+}
+
+/** `<author> · <Mac> · <time>` for an agent session, `<author> · <time>` for a person. */
+function PostMeta(props: {
+	readonly author: BoardAuthorView;
+	readonly ms: number;
+	readonly context: PostMetaContext;
+}): ReactElement {
+	const { author, context } = props;
+	return (
+		<span className="min-w-0 truncate">
+			{author.label}
+			{author.kind === 'agentSession'
+				? ` · ${machineLabel(author.machineId, context.machineLabels)}`
+				: null}
+			{' · '}
+			<PostTimeText ms={props.ms} nowMs={context.nowMs} />
+		</span>
+	);
+}
+
+/** The thread's opening post: a raised brief card with its metadata above the Markdown. */
+function BriefPost(props: {
+	readonly post: BoardPostView;
+	readonly namesPerson: boolean;
+	readonly context: PostMetaContext;
+}): ReactElement {
+	const { post } = props;
+	return (
+		<li
+			data-board-post={post.postId}
+			data-names-person={props.namesPerson ? '' : undefined}
+			className={
+				props.namesPerson
+					? 'flex min-w-0 flex-col gap-1.5 rounded-xl border border-wb-border-attention bg-wb-raised px-3.5 py-3'
+					: 'flex min-w-0 flex-col gap-1.5 rounded-xl border border-wb-border bg-wb-raised px-3.5 py-3'
+			}
+		>
+			<div className="flex min-w-0 text-xs text-faint-foreground">
+				<PostMeta author={post.author} ms={post.createdAtMs} context={props.context} />
+			</div>
+			<PostMarkdown markdown={post.markdown} />
+		</li>
+	);
+}
+
+/**
+ * A later post: liveness dot and `<author> · <Mac> · <time>` above its body (no Mac for a person);
+ * posts naming the person sit in an amber bubble.
+ */
+function ReplyPost(props: {
+	readonly post: BoardPostView;
+	readonly namesPerson: boolean;
+	readonly context: PostMetaContext;
+}): ReactElement {
+	const { post } = props;
+	const { author } = post;
+	return (
+		<li
+			data-board-post={post.postId}
+			data-names-person={props.namesPerson ? '' : undefined}
+			className="mt-4 flex min-w-0 flex-col gap-1 text-sm"
+		>
+			<div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-muted-foreground">
+				{author.kind === 'agentSession' ? <LivenessDot liveness={author.liveness} /> : null}
+				<PostMeta author={author} ms={post.createdAtMs} context={props.context} />
+			</div>
+			{props.namesPerson ? (
+				<div className="min-w-0 rounded-lg border border-wb-border-attention bg-wb-raised px-3 py-2.5">
+					<PostMarkdown markdown={post.markdown} />
+				</div>
+			) : (
+				<PostMarkdown markdown={post.markdown} />
+			)}
+		</li>
+	);
+}
+
 function ThreadPosts(props: {
 	readonly thread: BoardThreadView;
 	readonly posts: BoardLoadable<readonly BoardPostView[]> | null;
 	readonly postIdsNamingPerson: ReadonlySet<string>;
+	readonly context: PostMetaContext;
 }): ReactElement {
 	const { thread, posts } = props;
 	if (posts === null || posts.kind === 'loading') return <LoadingRows label="Loading posts" />;
 	if (posts.kind === 'failed') return <FailedRead message={posts.message} />;
 	if (posts.value.length === 0) {
-		return <p className="px-4 py-3 text-sm text-muted-foreground">No posts on this thread yet.</p>;
+		return (
+			<p className="px-4.5 py-4 text-sm text-muted-foreground">No posts on this thread yet.</p>
+		);
 	}
+	const [first, ...rest] = posts.value;
 	return (
-		<ol aria-label={`Posts on ${thread.title}`} className="flex min-w-0 flex-col gap-2.5 p-4">
-			{posts.value.map((post) => (
-				<li
+		<ol
+			aria-label={`Posts on ${thread.title}`}
+			className="mx-auto flex w-full max-w-2xl min-w-0 flex-col px-4.5 py-4"
+		>
+			{first === undefined ? null : (
+				<BriefPost
+					post={first}
+					namesPerson={props.postIdsNamingPerson.has(first.postId)}
+					context={props.context}
+				/>
+			)}
+			{rest.map((post) => (
+				<ReplyPost
 					key={post.postId}
-					data-board-post={post.postId}
-					className={cn(
-						'flex min-w-0 flex-col gap-1.5 rounded-md border bg-wb-raised/60 px-3 py-2.5',
-						props.postIdsNamingPerson.has(post.postId)
-							? 'border-wb-border-attention'
-							: 'border-wb-border',
-					)}
-				>
-					<div className="flex min-w-0 items-center gap-2 text-xs">
-						<span className="min-w-0 truncate font-semibold text-foreground">
-							{post.author.label}
-						</span>
-						<PostTime ms={post.createdAtMs} />
-					</div>
-					<PostMarkdown markdown={post.markdown} />
-				</li>
+					post={post}
+					namesPerson={props.postIdsNamingPerson.has(post.postId)}
+					context={props.context}
+				/>
 			))}
 		</ol>
 	);
 }
 
-/**
- * The Workbench reader pane: the selected thread's header (title, workspace, state and Reply on
- * Board) above its posts in order, or a prompt to pick a thread when none is selected.
- */
-export function BoardsInboxReaderPane(props: {
+export interface BoardsInboxReaderPaneProps {
 	readonly thread: BoardThreadView | undefined;
 	readonly posts: BoardLoadable<readonly BoardPostView[]> | null;
 	readonly postIdsNamingPerson: ReadonlySet<string>;
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
-}): ReactElement {
+	/** The Workbench's phone back button, drawn at the left of the header row. */
+	readonly backButton?: ReactNode;
+	/** The Workbench's inspector toggle, drawn at the right end of the header row. */
+	readonly inspectorToggle?: ReactNode;
+	/** Mac names by machine ID; a Mac missing from it shows its short ID. */
+	readonly machineLabels?: ReadonlyMap<string, string>;
+	/** The current time; given, a post from the last week reads `18m ago` and the like. */
+	readonly nowMs?: number;
+}
+
+function isPresentControl(node: ReactNode): boolean {
+	return node !== undefined && node !== null && node !== false;
+}
+
+/**
+ * The Workbench reader pane: the selected thread's header (back, workspace, title, Reply on Board
+ * and the inspector toggle) above its reading column, the opening post as a brief card and later
+ * posts below it, or a prompt to pick a thread when none is selected.
+ */
+export function BoardsInboxReaderPane(props: BoardsInboxReaderPaneProps): ReactElement {
 	const { thread, onReplyOnBoard } = props;
+	const hasInspectorToggle = isPresentControl(props.inspectorToggle);
 	if (thread === undefined) {
 		return (
-			<div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 px-6 py-16 text-center">
-				<MessagesSquareIcon className="size-6 text-faint-foreground" aria-hidden="true" />
-				<p className="max-w-xs text-sm text-muted-foreground">
-					Select a thread from the list to read posts and seated agents.
-				</p>
+			<div className="flex min-w-0 flex-1 flex-col">
+				{hasInspectorToggle ? (
+					<div className="flex shrink-0 justify-end px-4.5 py-3">{props.inspectorToggle}</div>
+				) : null}
+				<div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 px-6 py-16 text-center">
+					<MessagesSquareIcon className="size-6 text-faint-foreground" aria-hidden="true" />
+					<p className="max-w-xs text-sm text-muted-foreground">
+						Select a thread from the list to read posts and seated agents.
+					</p>
+				</div>
 			</div>
 		);
 	}
+	const showsReplyOnBoard = onReplyOnBoard !== undefined && thread.state !== 'archived';
+	const workspaceBadge = (
+		<Badge variant="accent" mono>
+			{thread.workspaceName}
+		</Badge>
+	);
+	// Archived threads take no new posts; the badge says why Reply on Board is gone.
+	const archivedBadge =
+		thread.state === 'archived' ? <ThreadStateBadge state={thread.state} /> : null;
+	const replyOnBoardButton = (className?: string): ReactNode =>
+		onReplyOnBoard === undefined || thread.state === 'archived' ? null : (
+			<Button
+				type="button"
+				size="sm"
+				{...(className === undefined ? {} : { className })}
+				onClick={(): void => {
+					onReplyOnBoard({
+						workspaceId: thread.workspaceId,
+						workspaceName: thread.workspaceName,
+						threadId: thread.threadId,
+						threadTitle: thread.title,
+					});
+				}}
+			>
+				<ReplyIcon aria-hidden="true" />
+				Reply on Board
+			</Button>
+		);
+	const hasBackButton = isPresentControl(props.backButton);
 	return (
 		<div
 			id={boardThreadDetailId(thread.threadId)}
 			data-board-thread-detail={thread.threadId}
 			className="flex min-w-0 flex-col"
 		>
-			<div className="sticky top-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-b border-wb-border bg-wb-pane px-4 py-3">
-				<h2 className="min-w-0 truncate text-base font-semibold text-foreground">{thread.title}</h2>
-				<Badge variant="accent" mono>
-					{thread.workspaceName}
-				</Badge>
-				<ThreadStateBadge state={thread.state} />
-				{onReplyOnBoard === undefined || thread.state === 'archived' ? null : (
-					<Button
-						type="button"
-						size="sm"
-						className="ml-auto"
-						onClick={(): void => {
-							onReplyOnBoard({
-								workspaceId: thread.workspaceId,
-								workspaceName: thread.workspaceName,
-								threadId: thread.threadId,
-								threadTitle: thread.title,
-							});
-						}}
-					>
-						<ReplyIcon aria-hidden="true" />
-						Reply on Board
-					</Button>
-				)}
-			</div>
+			{hasBackButton ? (
+				// Phone: two rows, so nothing is squeezed or clipped at 390px. Back on the left with
+				// Reply on Board and the inspector toggle on the right, then the workspace and title.
+				<div
+					data-board-reader-header="phone"
+					className="sticky top-0 z-10 flex min-w-0 flex-col gap-2 border-b border-wb-border bg-wb-pane px-4.5 py-3"
+				>
+					<div className="flex w-full min-w-0 items-center gap-2">
+						{props.backButton}
+						<div className="ml-auto flex shrink-0 items-center gap-2">
+							{replyOnBoardButton()}
+							{hasInspectorToggle ? props.inspectorToggle : null}
+						</div>
+					</div>
+					<div className="flex w-full min-w-0 items-center gap-2">
+						{workspaceBadge}
+						<h2 className="min-w-0 flex-1 truncate text-sm font-bold text-foreground">
+							{thread.title}
+						</h2>
+						{archivedBadge}
+					</div>
+				</div>
+			) : (
+				<div className="sticky top-0 z-10 flex min-w-0 items-center gap-2.5 border-b border-wb-border bg-wb-pane px-4.5 py-3">
+					{workspaceBadge}
+					<h2 className="min-w-0 truncate text-sm font-bold text-foreground">{thread.title}</h2>
+					{archivedBadge}
+					{replyOnBoardButton('ml-auto')}
+					{/* Beside Reply on Board when it shows; otherwise pushed to the right end itself. */}
+					{hasInspectorToggle ? (
+						<div className={cn('flex shrink-0', showsReplyOnBoard ? '' : 'ml-auto')}>
+							{props.inspectorToggle}
+						</div>
+					) : null}
+				</div>
+			)}
 			<ThreadPosts
 				thread={thread}
 				posts={props.posts}
 				postIdsNamingPerson={props.postIdsNamingPerson}
+				context={{ machineLabels: props.machineLabels, nowMs: props.nowMs }}
 			/>
 		</div>
 	);

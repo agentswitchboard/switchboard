@@ -19,6 +19,11 @@ const LAYOUT_VIEWPORTS = [
 	{ label: 'phone', viewport: PHONE_VIEWPORT },
 	{ label: 'desktop', viewport: DESKTOP_VIEWPORT },
 ] as const;
+/** Phones scroll the window; from 640px the shell's main view scrolls under its 52px top bar. */
+const SCROLLING_VIEWPORTS = [
+	{ label: 'phone', viewport: PHONE_VIEWPORT, scroller: 'window', pinnedTop: 0 },
+	{ label: 'desktop', viewport: DESKTOP_VIEWPORT, scroller: 'main', pinnedTop: 52 },
+] as const;
 const COLLAPSE_DELAY_MS = 120;
 
 interface MountedComponent {
@@ -198,9 +203,9 @@ function buildInboxProps(
 }
 
 describe('M2ApprovalsInboxView long content in real Chromium', () => {
-	it.each(LAYOUT_VIEWPORTS)(
+	it.each(SCROLLING_VIEWPORTS)(
 		'keeps long titles, commands and workspaces inside the $label page with the FilterBar pinned',
-		async ({ viewport }) => {
+		async ({ viewport, scroller, pinnedTop }) => {
 			await page.viewport(viewport.width, viewport.height);
 			const requests: readonly ApprovalRequestRecord[] = Array.from(
 				{ length: 6 },
@@ -254,9 +259,15 @@ describe('M2ApprovalsInboxView long content in real Chromium', () => {
 			}
 
 			const bar = requireElement(container.querySelector('[data-slot="filter-bar"]'), 'filter bar');
-			window.scrollTo({ top: document.documentElement.scrollHeight });
-			await expect.poll(() => window.scrollY).toBeGreaterThan(200);
-			expect(Math.round(bar.getBoundingClientRect().top)).toBe(0);
+			if (scroller === 'window') {
+				window.scrollTo({ top: document.documentElement.scrollHeight });
+				await expect.poll(() => window.scrollY).toBeGreaterThan(200);
+			} else {
+				const main = requireElement(document.querySelector('main'), 'main view');
+				main.scrollTo({ top: main.scrollHeight });
+				await expect.poll(() => main.scrollTop).toBeGreaterThan(200);
+			}
+			expect(Math.round(bar.getBoundingClientRect().top)).toBe(pinnedTop);
 			await expect.element(page.getByRole('tab', { name: 'Waiting (7)' })).toBeVisible();
 			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 		},

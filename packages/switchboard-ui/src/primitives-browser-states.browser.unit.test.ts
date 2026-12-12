@@ -329,8 +329,23 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 
 		await expect.element(page.getByRole('button', { name: 'Open menu' })).toBeVisible();
 		await expect.element(page.getByRole('button', { name: 'Open command bar' })).toBeVisible();
-		expect(topBar.textContent).toBe('Approvals');
-		expect(page.getByRole('button', { name: /Filter or ask/u }).elements()).toEqual([]);
+		expect(
+			requireElement(topBar.querySelector('[data-sb-page-title]'), 'the phone page title')
+				.textContent,
+		).toBe('Approvals');
+		// Rule 2: the pending-approvals signal chip rides the phone bar too.
+		const phoneApprovalsChip = requireElement(
+			topBar.querySelector('[data-sb-topbar-chip="approvals"]'),
+			'the phone approvals chip',
+		);
+		await expect.element(page.elementLocator(phoneApprovalsChip)).toBeVisible();
+		expect(phoneApprovalsChip.textContent).toBe('3 approvals');
+		expect(page.getByRole('button', { name: /Ask Switchboard/u }).elements()).toEqual([]);
+		await expect
+			.element(
+				page.elementLocator(requireElement(container.querySelector('[data-sb-rail]'), 'icon rail')),
+			)
+			.not.toBeVisible();
 		await expect
 			.element(
 				page.elementLocator(
@@ -493,27 +508,92 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 
 		await expect.element(page.getByRole('navigation', { name: 'Tab navigation' })).toBeVisible();
 		expect(container.querySelector('[data-sb-top-bar="desktop"]')).toBeNull();
-		expect(container.querySelector('aside[aria-label="Primary navigation"]')).toBeNull();
+		expect(container.querySelector('[data-sb-rail]')).toBeNull();
 	});
 });
 
+function centreX(rect: DOMRect): number {
+	return rect.left + rect.width / 2;
+}
+
+function centreY(rect: DOMRect): number {
+	return rect.top + rect.height / 2;
+}
+
 describe('SwitchboardShell desktop chrome in a real browser', () => {
-	it('carries only the ⌘K trigger in a slim top bar and a circular initials avatar in the sidebar', async () => {
+	it('frames the page with a 56px icon rail and a 52px top bar holding the title, an approvals chip and a centred ⌘K trigger (Rules 2, 3, 7)', async () => {
 		const onOpenCommandBar = vi.fn();
 		const { container } = mountInBrowser(
-			createElement(SwitchboardShell, buildLiveShellProps({ onOpenCommandBar })),
+			createElement(
+				SwitchboardShell,
+				buildLiveShellProps({
+					onOpenCommandBar,
+					topbarRightSlot: createElement('span', null, 'Page switch'),
+				}),
+				createElement('p', null, 'Page content'),
+			),
 		);
 		const topBar = requireElement(
 			container.querySelector('[data-sb-top-bar="desktop"]'),
 			'the desktop top bar',
 		);
+		const rail = requireElement(container.querySelector('[data-sb-rail]'), 'the icon rail');
 
-		const trigger = page.getByRole('button', { name: /Filter or ask…/u });
+		const trigger = page.getByRole('button', { name: /^Ask Switchboard…/u });
 		await expect.element(trigger).toBeVisible();
-		expect(topBar.textContent).toBe('Filter or ask…⌘K');
-		expect(Math.round(trigger.element().getBoundingClientRect().right)).toBeGreaterThan(
-			window.innerWidth - 40,
+		const topBarRect = topBar.getBoundingClientRect();
+		expect(topBarRect.height).toBe(52);
+		expect(topBarRect.width).toBe(window.innerWidth);
+		expect(rail.getBoundingClientRect().width).toBe(56);
+		expect(Math.abs(rail.getBoundingClientRect().top - 52)).toBeLessThanOrEqual(1);
+		expect(Math.abs(rail.getBoundingClientRect().bottom - window.innerHeight)).toBeLessThanOrEqual(
+			1,
 		);
+
+		// The trigger is 30px tall, centred in its up-to-420px column and in the bar's height.
+		const triggerRect = trigger.element().getBoundingClientRect();
+		const triggerColumn = trigger.element().parentElement?.getBoundingClientRect();
+		if (triggerColumn === undefined) throw new Error('Missing the trigger column');
+		expect(triggerRect.height).toBe(30);
+		expect(triggerColumn.width).toBeLessThanOrEqual(420);
+		expect(Math.abs(centreX(triggerRect) - centreX(triggerColumn))).toBeLessThanOrEqual(1);
+		expect(Math.abs(centreY(triggerRect) - centreY(topBarRect))).toBeLessThanOrEqual(1);
+		await expect.element(trigger).toHaveAttribute('data-sb-agent-trigger', 'resting');
+
+		// The page title, then the amber chip left of the trigger, then the page's own controls.
+		expect(
+			requireElement(topBar.querySelector('[data-sb-page-title]'), 'page title').textContent,
+		).toBe('Approvals');
+		const chip = page.getByRole('link', { name: '3 approvals' });
+		await expect.element(chip).toHaveAttribute('href', '/approvals');
+		expect(chip.element().getBoundingClientRect().right).toBeLessThanOrEqual(triggerRect.left);
+		const rightSlot = page.getByText('Page switch');
+		await expect.element(rightSlot).toBeVisible();
+		expect(rightSlot.element().getBoundingClientRect().left).toBeGreaterThanOrEqual(
+			triggerRect.right,
+		);
+
+		// The rail: the active destination's 3px blue bar, the amber dot on Approvals, the avatar.
+		const activeItem = requireElement(
+			rail.querySelector('[data-sb-rail-item][aria-current="page"]'),
+			'the active rail item',
+		);
+		expect(activeItem.getAttribute('aria-label')).toBe('Approvals');
+		expect(activeItem.getBoundingClientRect().width).toBe(36);
+		const activeBar = getComputedStyle(activeItem, '::before');
+		expect(activeBar.width).toBe('3px');
+		expect(activeBar.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+		expect(activeItem.querySelector('[data-sb-rail-badge]')).not.toBeNull();
+		const avatar = requireElement(
+			rail.querySelector('[data-sb-account-avatar]'),
+			'the rail avatar',
+		);
+		expect(avatar.textContent).toBe('SS');
+		expect(avatar.getBoundingClientRect().width).toBe(26);
+		expect(getComputedStyle(avatar).borderRadius).not.toBe('0px');
+		expect(rail.querySelectorAll('[title]')).toHaveLength(0);
+		expect(topBar.querySelectorAll('[title]')).toHaveLength(0);
+
 		// Role queries skip display:none chrome, so the hidden phone bars are located by element.
 		await expect.element(page.elementLocator(requireTabBar())).not.toBeVisible();
 		await expect
@@ -523,15 +603,40 @@ describe('SwitchboardShell desktop chrome in a real browser', () => {
 				),
 			)
 			.not.toBeVisible();
-		const avatar = requireElement(
-			container.querySelector('aside [data-sb-account-avatar]'),
-			'the sidebar avatar',
-		);
-		expect(avatar.textContent).toBe('SS');
-		expect(getComputedStyle(avatar).borderRadius).not.toBe('0px');
 
 		await userEvent.click(trigger);
 		expect(onOpenCommandBar).toHaveBeenCalledTimes(1);
+	});
+
+	it('names each rail icon in a designed tooltip beside the rail, on hover and on keyboard focus (Rules 4, 8)', async () => {
+		const { container } = mountInBrowser(createElement(SwitchboardShell, buildLiveShellProps()));
+		const rail = requireElement(container.querySelector('[data-sb-rail]'), 'the icon rail');
+		const railLink = (label: string): HTMLElement =>
+			requireElement(rail.querySelector(`a[aria-label="${label}"]`), `the ${label} rail link`);
+		const openTooltipText = (): string | null =>
+			document.querySelector('[data-slot="tooltip-content"]')?.textContent ?? null;
+
+		await userEvent.hover(page.elementLocator(railLink('Workspaces')));
+
+		await expect.poll(openTooltipText).toBe('Workspaces');
+		const tooltip = requireElement(
+			document.querySelector('[data-slot="tooltip-content"]'),
+			'the tooltip',
+		);
+		const tooltipRect = tooltip.getBoundingClientRect();
+		expect(rail.contains(tooltip)).toBe(false);
+		expect(tooltipRect.left).toBeGreaterThanOrEqual(rail.getBoundingClientRect().right);
+		expect(tooltipRect.right).toBeLessThanOrEqual(window.innerWidth);
+		expect(railLink('Workspaces').hasAttribute('title')).toBe(false);
+
+		await userEvent.unhover(page.elementLocator(railLink('Workspaces')));
+		await expect.poll(openTooltipText).toBeNull();
+
+		// Tabbing from People to Security opens Security's tooltip without any pointer.
+		railLink('People').focus();
+		await userEvent.keyboard('{Tab}');
+		await expect.element(page.elementLocator(railLink('Security'))).toHaveFocus();
+		await expect.poll(openTooltipText).toBe('Security');
 	});
 
 	it('omits the trigger when no command bar is wired', async () => {
@@ -544,18 +649,21 @@ describe('SwitchboardShell desktop chrome in a real browser', () => {
 			),
 		);
 
-		expect(page.getByRole('button', { name: /Filter or ask/u }).elements()).toEqual([]);
-		expect(container.querySelector('aside [data-sb-account-avatar]')?.textContent).toBe('A');
+		expect(page.getByRole('button', { name: /Ask Switchboard/u }).elements()).toEqual([]);
+		expect(container.querySelector('[data-sb-rail] [data-sb-account-avatar]')?.textContent).toBe(
+			'A',
+		);
 	});
 });
 
 describe('FilterBar long content in a real browser', () => {
 	it.each([
-		{ label: 'phone', viewport: PHONE_VIEWPORT },
-		{ label: 'desktop', viewport: DESKTOP_VIEWPORT },
-	])(
+		// Phones scroll the window; from 640px the main view scrolls under the fixed top bar.
+		{ label: 'phone', viewport: PHONE_VIEWPORT, scroller: 'window', pinnedTop: 0 },
+		{ label: 'desktop', viewport: DESKTOP_VIEWPORT, scroller: 'main', pinnedTop: 52 },
+	] as const)(
 		'keeps a long chip inside the $label shell and the bar pinned while the page scrolls',
-		async ({ viewport }) => {
+		async ({ viewport, scroller, pinnedTop }) => {
 			await page.viewport(viewport.width, viewport.height);
 			const longWorkspace = `workspace-${'very-long-segment-'.repeat(12)}end`;
 			const { container } = mountInBrowser(
@@ -597,10 +705,17 @@ describe('FilterBar long content in a real browser', () => {
 				.element(page.getByRole('button', { name: 'Clear Workspace filter' }))
 				.toBeVisible();
 
-			window.scrollTo({ top: 1200 });
-			await expect.poll(() => window.scrollY).toBeGreaterThan(0);
+			if (scroller === 'window') {
+				window.scrollTo({ top: 1200 });
+				await expect.poll(() => window.scrollY).toBeGreaterThan(0);
+			} else {
+				const main = requireElement(container.querySelector('[data-sb-main]'), 'the main view');
+				main.scrollTo({ top: 1200 });
+				await expect.poll(() => main.scrollTop).toBeGreaterThan(0);
+				expect(window.scrollY).toBe(0);
+			}
 			expect(getComputedStyle(bar).position).toBe('sticky');
-			expect(Math.round(bar.getBoundingClientRect().top)).toBe(0);
+			expect(Math.round(bar.getBoundingClientRect().top)).toBe(pinnedTop);
 		},
 	);
 });

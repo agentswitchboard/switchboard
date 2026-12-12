@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	allBoardsFilter,
+	boardMacsFromSeatedAgents,
+	boardThreadsInScope,
+	boardThreadStatus,
 	distinctNudgeButtonLabel,
+	groupBoardThreadsByWorkspace,
 	filterBoardInbox,
 	filterBoardThreads,
 	nudgeButtonAccessibleName,
@@ -135,6 +139,93 @@ describe('Boards & Inbox filters', () => {
 
 		expect(onStudio.map((item) => item.postId)).toEqual(['on-seated-thread', 'by-agent-on-mac']);
 		expect(inWorkspaceB.map((item) => item.postId)).toEqual(['by-agent-on-mac']);
+	});
+});
+
+function agentWithLiveness(
+	machineId: string,
+	actorId: string,
+	liveness: BoardSeatedAgentView['liveness'],
+): BoardSeatedAgentView {
+	return {
+		kind: 'agentSession',
+		actorId,
+		displayName: actorId,
+		machineId,
+		sessionId: `session-${actorId}`,
+		liveness,
+	};
+}
+
+describe('Boards list and inspector derivations', () => {
+	it('groups threads under their workspace, keeping first-seen order for groups and threads', () => {
+		const groups = groupBoardThreadsByWorkspace(threads);
+
+		expect(
+			groups.map((group) => [group.workspaceId, group.threads.map((item) => item.threadId)]),
+		).toEqual([
+			['ws-a', ['release', 'deploy']],
+			['ws-b', ['notes', 'mixed']],
+		]);
+	});
+
+	it('keeps archived threads out of the Inbox slice and in the All slice', () => {
+		const archived: BoardThreadView = { ...thread('old', 'ws-a', []), state: 'archived' };
+		const listed = [...threads, archived];
+
+		expect(boardThreadsInScope(listed, 'inbox').map((item) => item.threadId)).not.toContain('old');
+		expect(boardThreadsInScope(listed, 'all').map((item) => item.threadId)).toContain('old');
+	});
+
+	it.each([
+		{
+			label: 'archived beats everything',
+			state: 'archived',
+			attention: true,
+			liveness: 'active',
+			status: 'archived',
+		},
+		{
+			label: 'a post for the person',
+			state: 'active',
+			attention: true,
+			liveness: 'active',
+			status: 'for-you',
+		},
+		{
+			label: 'an active seated agent',
+			state: 'active',
+			attention: false,
+			liveness: 'active',
+			status: 'working',
+		},
+		{
+			label: 'only idle agents',
+			state: 'active',
+			attention: false,
+			liveness: 'idle',
+			status: 'waiting',
+		},
+	] as const)('labels a thread’s status: $label', ({ state, attention, liveness, status }) => {
+		const item: BoardThreadView = {
+			...thread('t', 'ws-a', [agentWithLiveness(studioMac, 'agent', liveness)]),
+			state,
+		};
+
+		expect(boardThreadStatus(item, attention)).toBe(status);
+	});
+
+	it('lists each seating Mac once, online while any agent there is not offline', () => {
+		const macs = boardMacsFromSeatedAgents([
+			thread('one', 'ws-a', [agentWithLiveness(studioMac, 'idle-agent', 'idle'), person]),
+			thread('two', 'ws-a', [agentWithLiveness(laptopMac, 'offline-agent', 'offline')]),
+		]);
+
+		expect(macs.map((mac) => [mac.id, mac.online])).toEqual([
+			[studioMac, true],
+			[laptopMac, false],
+		]);
+		expect(macs[0]?.label.startsWith('Mac ')).toBe(true);
 	});
 });
 

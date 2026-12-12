@@ -14,17 +14,22 @@ export interface AgentSurfaceShellSlots {
 	readonly agentOpen: boolean;
 	readonly onOpenCommandBar: () => void;
 	readonly commandTriggerRef: React.RefObject<HTMLButtonElement | null>;
+	/** The waiting draft's card title; the shell shows a `Draft · <title>` chip while folded (D34). */
+	readonly agentDraftLabel?: string;
+	/** Reopens the surface on its draft from that chip. */
+	readonly onReopenAgentDraft?: () => void;
 }
 
 export type AgentSurfaceShellPlacementSlots = Omit<
 	AgentSurfaceShellSlots,
-	'agentOpen' | 'onOpenCommandBar' | 'commandTriggerRef'
+	'agentOpen' | 'onOpenCommandBar' | 'commandTriggerRef' | 'agentDraftLabel' | 'onReopenAgentDraft'
 >;
 
 /**
  * Where the one surface anchor goes (M1). Pane: the top of the main view, or a Workbench page's
  * reader column. Docked from 1100px: the shell's right column, or a Workbench page's docked override
- * in place of its inspector. Floating, and docked below 1100px: the shell's floating layer, where
+ * in place of its inspector (folded, nothing shows: the shell's dock slot takes no room, and on a
+ * Workbench the hidden surface waits in the reader's pane slot). Floating, and docked below 1100px: the shell's floating layer, where
  * the surface places itself (an overlay drawer when docked). Phones keep the shell's slots, since a
  * phone Workbench may not be showing its reader.
  */
@@ -47,12 +52,14 @@ export function resolveAgentSurfaceSlots(props: {
 			: { shell: { agentPaneSlot: anchor }, workbench: {} };
 	}
 	if (dockedColumn) {
-		return onWorkbench
-			? {
-					shell: {},
-					workbench: { dockOverrideSlot: anchor, dockOverrideMode: folded ? 'folded' : 'open' },
-				}
-			: { shell: { agentDockSlot: anchor, agentDockFolded: folded }, workbench: {} };
+		if (!onWorkbench) {
+			return { shell: { agentDockSlot: anchor, agentDockFolded: folded }, workbench: {} };
+		}
+		// R5: folded, a docked surface leaves nothing on the page, so the inspector comes back and
+		// the hidden surface waits in the reader's pane slot until it reopens into the dock.
+		return folded
+			? { shell: {}, workbench: { paneSlot: anchor } }
+			: { shell: {}, workbench: { dockOverrideSlot: anchor, dockOverrideMode: 'open' } };
 	}
 	return { shell: { agentFloatingSlot: anchor }, workbench: {} };
 }

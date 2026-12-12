@@ -1,4 +1,8 @@
-export { AgentSurfaceFoldedBar, type AgentSurfaceFoldedBarProps } from './agent-surface-folded-bar';
+export {
+	AgentSurfaceFoldedBar,
+	type AgentSurfaceFoldedBarPresentation,
+	type AgentSurfaceFoldedBarProps,
+} from './agent-surface-folded-bar';
 export {
 	AgentSurfaceFrame,
 	type AgentSurfaceAnnouncement,

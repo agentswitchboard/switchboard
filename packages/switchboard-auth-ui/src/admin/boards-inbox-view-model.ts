@@ -376,3 +376,102 @@ export function seatedMachineIds(threads: readonly BoardThreadView[]): readonly 
 	}
 	return [...machines];
 }
+
+/** A Mac as the Boards show it: `Mac …<short id>`. */
+export function boardMachineLabel(machineId: string): string {
+	return `Mac ${formatShortId(machineId)}`;
+}
+
+/** An approval linked to the Boards, shown in the inspector's Linked approvals. */
+export interface BoardLinkedApprovalView {
+	readonly id: string;
+	readonly question: string;
+	readonly workspace: string;
+	readonly expiresLabel: string;
+	/** Opens the approval; absent, no Review button is shown. */
+	readonly onReview?: () => void;
+}
+
+/** A Mac in the inspector's Macs list. */
+export interface BoardOnlineMacView {
+	readonly id: string;
+	readonly label: string;
+	readonly online: boolean;
+}
+
+/**
+ * The Macs the listed threads seat agents on, once each in first-seen order: online while any
+ * agent seated there is active or idle, offline when all of them are offline.
+ */
+export function boardMacsFromSeatedAgents(
+	threads: readonly BoardThreadView[],
+): readonly BoardOnlineMacView[] {
+	const online = new Set<string>();
+	for (const thread of threads) {
+		for (const agent of seatedAgentsOf(thread)) {
+			if (agent.liveness !== 'offline') online.add(agent.machineId);
+		}
+	}
+	return seatedMachineIds(threads).map((machineId) => ({
+		id: machineId,
+		label: boardMachineLabel(machineId),
+		online: online.has(machineId),
+	}));
+}
+
+/**
+ * What a thread card's status pill says: `archived` once resolved; `for-you` while a post on it
+ * names the person unread; `working` while a seated agent is active; otherwise `waiting`.
+ */
+export type BoardThreadStatus = 'for-you' | 'working' | 'waiting' | 'archived';
+
+export function boardThreadStatus(
+	thread: BoardThreadView,
+	needsAttention: boolean,
+): BoardThreadStatus {
+	if (thread.state === 'archived') return 'archived';
+	if (needsAttention) return 'for-you';
+	return seatedAgentsOf(thread).some((agent) => agent.liveness === 'active')
+		? 'working'
+		: 'waiting';
+}
+
+/**
+ * The thread slice the list shows: `inbox`, the active threads (with those needing the person
+ * highlighted); `all`, archived threads too. The `@Mentions` slice lists posts, not threads.
+ */
+export type BoardThreadScope = 'inbox' | 'all';
+
+export function boardThreadsInScope(
+	threads: readonly BoardThreadView[],
+	scope: BoardThreadScope,
+): readonly BoardThreadView[] {
+	return scope === 'all' ? threads : threads.filter((thread) => thread.state === 'active');
+}
+
+/** Threads of one workspace, as the list groups them. */
+export interface BoardWorkspaceThreadGroup {
+	readonly workspaceId: string;
+	readonly workspaceName: string;
+	readonly threads: readonly BoardThreadView[];
+}
+
+/** The threads grouped by workspace, groups and threads both in first-seen order. */
+export function groupBoardThreadsByWorkspace(
+	threads: readonly BoardThreadView[],
+): readonly BoardWorkspaceThreadGroup[] {
+	const groups = new Map<string, { workspaceName: string; threads: BoardThreadView[] }>();
+	for (const thread of threads) {
+		const group = groups.get(thread.workspaceId);
+		if (group === undefined) {
+			groups.set(thread.workspaceId, { workspaceName: thread.workspaceName, threads: [thread] });
+		} else {
+			group.threads.push(thread);
+		}
+	}
+	return [...groups].map(([workspaceId, group]) => ({
+		workspaceId,
+		workspaceName: group.workspaceName,
+		threads: group.threads,
+	}));
+}

@@ -350,7 +350,7 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		// Act
 		await userEvent.click(page.getByRole('button', { name: 'Post to Board' }));
 
-		// Assert: the open thread re-reads its posts, and the listing its count and preview.
+		// Assert: the open thread re-reads its posts, and the listing its preview.
 		await expect
 			.poll(() => document.querySelector(`[data-board-post="${postedPostId}"]`)?.textContent)
 			.toContain('Shipping it');
@@ -360,7 +360,7 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		await expect.poll(() => countSent(central, 'listWorkspaceThreads')).toBe(2);
 		await expect
 			.element(page.getByRole('button', { name: /^Release checklist/u }))
-			.toHaveTextContent(/2 posts/u);
+			.toHaveTextContent(/Shipping it/u);
 	});
 
 	it('keeps a confirmed post shown when the thread’s first posts read answers late', async () => {
@@ -497,7 +497,7 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		// Arrange
 		const unmount = mountWorkspacesPage(boardCentral(), 'boards');
 		const listHandle = page.getByRole('separator', { name: 'Resize Threads pane' });
-		await expect.element(listHandle).toHaveAttribute('aria-valuenow', '26');
+		await expect.element(listHandle).toHaveAttribute('aria-valuenow', '20');
 		const handleElement = listHandle.element();
 		if (!(handleElement instanceof HTMLElement))
 			throw new Error('The list handle is not an element');
@@ -507,20 +507,20 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		await userEvent.keyboard('{ArrowRight}');
 
 		// Assert: saved under the organization's key, then read back by a fresh mount.
-		await expect.element(listHandle).toHaveAttribute('aria-valuenow', '28');
+		await expect.element(listHandle).toHaveAttribute('aria-valuenow', '22');
 		const stored: unknown = JSON.parse(
 			window.localStorage.getItem(workbenchLayoutStorageKey(organizationId)) ?? 'null',
 		);
-		expect(stored).toEqual({ listPct: 28, inspectorPct: 26 });
+		expect(stored).toEqual({ listPct: 22, inspectorPct: 21 });
 
 		unmount();
 		mountWorkspacesPage(boardCentral(), 'boards');
 
 		await expect
 			.element(page.getByRole('separator', { name: 'Resize Threads pane' }))
-			.toHaveAttribute('aria-valuenow', '28');
+			.toHaveAttribute('aria-valuenow', '22');
 		expect(
 			document.querySelector('[data-sb-workbench-grid]')?.getAttribute('data-wb-list-pct'),
-		).toBe('28');
+		).toBe('22');
 	});
 });

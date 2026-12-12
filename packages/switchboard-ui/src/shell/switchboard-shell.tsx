@@ -1,13 +1,14 @@
 import { cn } from 'cn';
 import {
-	CheckCircle2Icon,
-	ChevronsUpDownIcon,
+	CircleCheckIcon,
 	CommandIcon,
 	CpuIcon,
 	LayersIcon,
 	LogOutIcon,
 	MenuIcon,
 	ShieldCheckIcon,
+	ShieldIcon,
+	SparklesIcon,
 	UsersIcon,
 	XIcon,
 } from 'lucide-react';
@@ -16,13 +17,6 @@ import { useState, type ReactElement, type ReactNode, type RefObject } from 'rea
 import { BrandMark } from '../ui/brand-mark';
 import { Button, buttonVariants } from '../ui/button';
 import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuSeparator,
-	DropdownMenuTrigger,
-} from '../ui/dropdown-menu';
-import {
 	Sheet,
 	SheetClose,
 	SheetContent,
@@ -30,10 +24,13 @@ import {
 	SheetHeader,
 	SheetTitle,
 } from '../ui/sheet';
+import { IconTooltip } from '../ui/tooltip';
 import { PhoneBottomTabBar } from './phone-bottom-tab-bar';
 import {
 	AccountAvatar,
 	OrganizationHeader,
+	OrganizationMark,
+	ShellIconRail,
 	ShellNavList,
 	type ShellNavItem,
 	type ShellRouteHrefs,
@@ -67,13 +64,14 @@ export interface SwitchboardShellProps {
 	readonly account: SwitchboardShellAccount;
 	/**
 	 * Explicit viewport mode for demo simulation (`true` forces phone chrome, `false` forces desktop).
-	 * Omit in live browser apps to use responsive CSS (`md:` breakpoint).
+	 * Omit in live browser apps to use responsive CSS (desktop chrome from 640px).
 	 */
 	readonly isPhone?: boolean;
+	/** Widens a single-column page's content column (default 820px) for tables and the like. */
 	readonly wideContent?: boolean;
 	/**
-	 * Lets the page use the full content width with no maximum (a multi-pane Workbench). Takes
-	 * precedence over `wideContent`; single-column pages leave it off.
+	 * Lets the page fill the whole main view edge to edge with no padding or maximum width (a
+	 * multi-pane Workbench). Takes precedence over `wideContent`; single-column pages leave it off.
 	 */
 	readonly fullBleed?: boolean;
 	/** Destinations this person may open (R4). Defaults to all five. */
@@ -81,9 +79,9 @@ export interface SwitchboardShellProps {
 	/** Optional live URLs per destination. When present, nav items render real `<a>` links. */
 	readonly routeHrefs?: ShellRouteHrefs;
 	/**
-	 * Organizations the person can switch between. The organization header becomes a switcher
-	 * menu only when both this and `onSelectOrganization` are supplied; otherwise it is a static
-	 * label.
+	 * Organizations the person can switch between. The organization mark (and the phone drawer's
+	 * organization header) becomes a switcher menu only when both this and `onSelectOrganization`
+	 * are supplied; otherwise it is a static label.
 	 */
 	readonly organizations?: readonly SwitchboardShellOrganization[];
 	readonly switchingOrganization?: boolean;
@@ -91,16 +89,25 @@ export interface SwitchboardShellProps {
 	readonly onSelectRoute: (route: SwitchboardDestination) => void;
 	/** Replaces the built-in phone drawer (the demo owns its own). */
 	readonly onOpenMobileNav?: () => void;
-	/** Opens the page's Request Bar from the top bar (`⌘` on phone, `⌘K` on desktop). */
+	/** Opens (or folds) the agent surface from the top bar (`⌘` on phone, `⌘K` on desktop). */
 	readonly onOpenCommandBar?: () => void;
 	readonly onSignOut: () => void;
 	/** Optional banner rendered above main content (e.g., persisted org-switch refusal). */
 	readonly banner?: ReactNode;
+	/** Page controls at the right end of the desktop top bar (for example a view switch). */
+	readonly topbarRightSlot?: ReactNode;
+	/**
+	 * The title of the agent's waiting draft. While the agent is folded, the desktop top bar shows a
+	 * `Draft · <title>` chip left of `⌘K` that reopens it (Rule 2); absent or empty, no chip.
+	 */
+	readonly agentDraftLabel?: string;
+	/** Reopens the agent on its draft from the top-bar chip; defaults to `onOpenCommandBar`. */
+	readonly onReopenAgentDraft?: () => void;
 	/** The agent surface while it sits in the pane: at the top of the main view, above the page. */
 	readonly agentPaneSlot?: ReactNode;
 	/**
-	 * The agent surface while docked: a right column from 1100px (a 48px strip when
-	 * `agentDockFolded`); narrower, the surface places itself as an overlay drawer.
+	 * The agent surface while docked: from 1100px a 420px island in the frame's right column (a
+	 * 48px strip when `agentDockFolded`); narrower, the surface places itself as an overlay drawer.
 	 */
 	readonly agentDockSlot?: ReactNode;
 	readonly agentDockFolded?: boolean;
@@ -113,150 +120,196 @@ export interface SwitchboardShellProps {
 	readonly children?: ReactNode;
 }
 
+/** Which chrome the shell draws: phone or desktop when forced, otherwise by viewport width. */
+type ShellChromeMode = 'phone' | 'desktop' | 'responsive';
+
 function isPresentSlot(node: ReactNode): boolean {
 	return node !== undefined && node !== null && node !== false;
 }
 
 const NAV_ITEMS = [
-	{ id: 'approvals', label: 'Approvals', icon: CheckCircle2Icon },
+	{ id: 'approvals', label: 'Approvals', icon: CircleCheckIcon },
 	{ id: 'workspaces', label: 'Workspaces', icon: LayersIcon },
 	{ id: 'machines', label: 'Machines', icon: CpuIcon },
 	{ id: 'people', label: 'People', icon: UsersIcon },
-	{ id: 'security', label: 'Security', icon: ShieldCheckIcon },
+	{ id: 'security', label: 'Security', icon: ShieldIcon },
 ] as const satisfies readonly ShellNavItem[];
 
-function DesktopSidebar(props: {
-	readonly shell: SwitchboardShellProps;
-	readonly items: readonly ShellNavItem[];
+const TOPBAR_CHIP_CLASS =
+	'inline-flex h-topbar-chip min-w-0 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-semibold whitespace-nowrap transition outline-none hover:brightness-115 focus-visible:ring-2 focus-visible:ring-ring';
+
+/** Amber `N approvals` chip: shown only while approvals wait; it goes to Approvals (Rule 2). */
+function PendingApprovalsChip(props: {
 	readonly pendingCount: number;
-	readonly responsive: boolean;
+	readonly href?: string;
+	readonly onSelectRoute: (route: SwitchboardDestination) => void;
 }): ReactElement {
-	const { shell } = props;
+	const className = cn(TOPBAR_CHIP_CLASS, 'border-warning-border bg-warning-tint text-warning');
+	const content = (
+		<>
+			<CircleCheckIcon className="size-topbar-chip-icon shrink-0" aria-hidden="true" />
+			<span className="max-w-chip-label truncate">
+				{`${String(props.pendingCount)} approval${props.pendingCount === 1 ? '' : 's'}`}
+			</span>
+		</>
+	);
 	return (
-		<aside
-			aria-label="Primary navigation"
-			className={cn(
-				'sticky top-0 h-screen w-56 shrink-0 flex-col gap-4 overflow-y-auto border-r border-border-subtle bg-rail px-2.5 py-3',
-				props.responsive ? 'hidden md:flex' : 'flex',
+		<IconTooltip label="Go to Approvals" side="bottom">
+			{props.href !== undefined ? (
+				<a href={props.href} data-sb-topbar-chip="approvals" className={className}>
+					{content}
+				</a>
+			) : (
+				<button
+					type="button"
+					data-sb-topbar-chip="approvals"
+					className={className}
+					onClick={(): void => {
+						props.onSelectRoute('approvals');
+					}}
+				>
+					{content}
+				</button>
 			)}
-		>
-			<OrganizationHeader shell={shell} />
-
-			<div className="flex flex-col gap-1">
-				<span className="px-2.5 text-xs font-semibold uppercase tracking-wider text-faint-foreground">
-					Workspace
-				</span>
-				<ShellNavList
-					items={props.items}
-					activeRoute={shell.activeRoute}
-					pendingCount={props.pendingCount}
-					{...(shell.routeHrefs === undefined ? {} : { routeHrefs: shell.routeHrefs })}
-					onSelectRoute={shell.onSelectRoute}
-				/>
-			</div>
-
-			<div className="mt-auto border-t border-border-subtle pt-2.5">
-				<DropdownMenu>
-					<DropdownMenuTrigger variant="row" aria-label="Account menu">
-						<span className="flex min-w-0 items-center gap-2">
-							<AccountAvatar accountName={shell.account.name} />
-							<span className="flex min-w-0 flex-col">
-								<span className="truncate text-xs font-medium text-foreground">
-									{shell.account.name}
-								</span>
-								<span className="text-xs text-faint-foreground">{shell.account.roleLabel}</span>
-							</span>
-						</span>
-						<ChevronsUpDownIcon
-							className="size-3.5 shrink-0 text-faint-foreground"
-							aria-hidden="true"
-						/>
-					</DropdownMenuTrigger>
-					<DropdownMenuContent side="top" align="start">
-						<div className="px-2.5 py-1.5">
-							<div className="text-xs font-semibold text-foreground">{shell.account.name}</div>
-							<div className="font-mono text-xs text-faint-foreground">{shell.account.email}</div>
-						</div>
-						<DropdownMenuSeparator />
-						{shell.routeHrefs?.security !== undefined ? (
-							<DropdownMenuItem render={<a href={shell.routeHrefs.security} />}>
-								<ShieldCheckIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-								<span>Security &amp; Passkeys</span>
-							</DropdownMenuItem>
-						) : (
-							<DropdownMenuItem
-								onClick={(): void => {
-									shell.onSelectRoute('security');
-								}}
-							>
-								<ShieldCheckIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-								<span>Security &amp; Passkeys</span>
-							</DropdownMenuItem>
-						)}
-						<DropdownMenuSeparator />
-						<DropdownMenuItem variant="destructive" onClick={shell.onSignOut}>
-							<LogOutIcon className="size-3.5" aria-hidden="true" />
-							<span>Sign out</span>
-						</DropdownMenuItem>
-					</DropdownMenuContent>
-				</DropdownMenu>
-			</div>
-		</aside>
+		</IconTooltip>
 	);
 }
 
-/** Desktop utility bar: page title and organization live in the sidebar, so it carries only `⌘K`. */
-function DesktopTopBar(props: {
-	readonly responsive: boolean;
-	readonly onOpenCommandBar?: () => void;
-	readonly agentOpen?: boolean;
-	readonly commandTriggerRef?: RefObject<HTMLButtonElement | null>;
+/** Neutral `Draft · <title>` chip: shown only while a draft waits and the agent is folded (Rule 2). */
+function AgentDraftChip(props: {
+	readonly draftLabel: string;
+	readonly onReopen: () => void;
 }): ReactElement {
-	const { agentOpen = false, commandTriggerRef, onOpenCommandBar, responsive } = props;
+	return (
+		<IconTooltip label="Reopen the draft (⌘K)" side="bottom">
+			<button
+				type="button"
+				data-sb-topbar-chip="draft"
+				className={cn(TOPBAR_CHIP_CLASS, 'border-border bg-elevated text-muted-foreground')}
+				onClick={props.onReopen}
+			>
+				<SparklesIcon
+					className="size-topbar-chip-icon shrink-0 text-primary-text"
+					aria-hidden="true"
+				/>
+				<span className="max-w-chip-label truncate">{`Draft · ${props.draftLabel}`}</span>
+			</button>
+		</IconTooltip>
+	);
+}
+
+/** The centred `⌘K` trigger: resting "Ask Switchboard…", lit "Agent open · Esc to fold" (Rule 7). */
+function AgentCommandTrigger(props: {
+	readonly agentOpen: boolean;
+	readonly commandTriggerRef?: RefObject<HTMLButtonElement | null>;
+	readonly onOpenCommandBar: () => void;
+}): ReactElement {
+	const { agentOpen, commandTriggerRef, onOpenCommandBar } = props;
+	return (
+		<button
+			ref={commandTriggerRef}
+			type="button"
+			data-sb-agent-trigger={agentOpen ? 'open' : 'resting'}
+			aria-expanded={agentOpen}
+			aria-keyshortcuts="Meta+K Control+K"
+			className={cn(
+				'flex h-trigger w-full min-w-0 items-center justify-between gap-2 rounded-md border pr-1.5 pl-3 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+				agentOpen
+					? 'border-wb-border-selected bg-primary-tint text-primary-text'
+					: 'border-border-strong bg-input text-faint-foreground',
+			)}
+			onClick={onOpenCommandBar}
+		>
+			<span className="flex min-w-0 items-center gap-2">
+				<CommandIcon className="size-4 shrink-0" aria-hidden="true" />
+				<span className="truncate">
+					{agentOpen ? 'Agent open · Esc to fold' : 'Ask Switchboard…'}
+				</span>
+			</span>
+			<kbd className="shrink-0 rounded-sm border border-border-strong bg-elevated px-1.5 font-mono text-xs text-muted-foreground">
+				⌘K
+			</kbd>
+		</button>
+	);
+}
+
+/**
+ * The desktop 52px top bar (Rules 2, 3, 7): the organization mark over the rail; the page title
+ * with its signal chips (pending approvals, a waiting draft) right-aligned beside it; the centred
+ * `⌘K` trigger; and the page's own controls at the right end.
+ */
+function DesktopTopBar(props: {
+	readonly shell: SwitchboardShellProps;
+	readonly activeLabel: string;
+	readonly pendingCount: number;
+	readonly agentOpen: boolean;
+	readonly responsive: boolean;
+}): ReactElement {
+	const { shell, agentOpen, pendingCount } = props;
+	const draftLabel = shell.agentDraftLabel ?? '';
+	const reopenDraft = shell.onReopenAgentDraft ?? shell.onOpenCommandBar;
+	const showsDraftChip = draftLabel.length > 0 && !agentOpen && reopenDraft !== undefined;
+	const showsApprovalsChip = pendingCount > 0;
+	const approvalsHref = shell.routeHrefs?.approvals;
 	return (
 		<header
 			data-sb-top-bar="desktop"
 			className={cn(
-				'h-13 items-center justify-end gap-2 border-b border-border-subtle bg-rail/60 px-6',
-				responsive ? 'hidden md:flex' : 'flex',
+				'relative z-30 h-topbar border-b border-wb-border bg-rail',
+				props.responsive ? 'hidden sm:grid' : 'grid',
 			)}
 		>
-			{onOpenCommandBar !== undefined ? (
-				<button
-					ref={commandTriggerRef}
-					type="button"
-					data-slot="button"
-					data-sb-agent-trigger={agentOpen ? 'open' : 'resting'}
-					aria-expanded={agentOpen}
-					aria-keyshortcuts="Meta+K Control+K"
-					className={
-						agentOpen
-							? buttonVariants({ variant: 'default', size: 'sm' })
-							: buttonVariants({ variant: 'secondary', size: 'sm' })
-					}
-					onClick={onOpenCommandBar}
-				>
-					<CommandIcon aria-hidden="true" />
-					{agentOpen ? (
-						<span>Agent open · Esc to fold</span>
-					) : (
-						<>
-							<span>Filter or ask…</span>
-							<kbd className="rounded border border-border-subtle bg-card px-1 font-mono text-xs text-faint-foreground">
-								⌘K
-							</kbd>
-						</>
-					)}
-				</button>
-			) : null}
+			<div className="grid place-items-center">
+				<OrganizationMark shell={shell} />
+			</div>
+			<div className="flex min-w-0 items-center">
+				<span data-sb-page-title="" className="truncate pl-4 text-sm font-semibold text-foreground">
+					{props.activeLabel}
+				</span>
+				{showsApprovalsChip || showsDraftChip ? (
+					<div data-sb-topbar-signals="" className="ml-auto flex min-w-0 items-center gap-2 pr-3">
+						{showsApprovalsChip ? (
+							<PendingApprovalsChip
+								pendingCount={pendingCount}
+								{...(approvalsHref === undefined ? {} : { href: approvalsHref })}
+								onSelectRoute={shell.onSelectRoute}
+							/>
+						) : null}
+						{showsDraftChip && reopenDraft !== undefined ? (
+							<AgentDraftChip draftLabel={draftLabel} onReopen={reopenDraft} />
+						) : null}
+					</div>
+				) : null}
+			</div>
+			<div className="min-w-0">
+				{shell.onOpenCommandBar !== undefined ? (
+					<AgentCommandTrigger
+						agentOpen={agentOpen}
+						{...(shell.commandTriggerRef === undefined
+							? {}
+							: { commandTriggerRef: shell.commandTriggerRef })}
+						onOpenCommandBar={shell.onOpenCommandBar}
+					/>
+				) : null}
+			</div>
+			<div data-sb-topbar-right="" className="mr-4 justify-self-end">
+				{shell.topbarRightSlot}
+			</div>
 		</header>
 	);
 }
 
-/** Phone top bar: borderless menu toggle and page title on the left, `⌘` on the right. */
+/**
+ * Phone top bar: the menu toggle and page title on the left; the approvals chip and the icon-only
+ * `⌘` trigger on the right. The trigger stays icon-only when open, lit with the tinted fill and
+ * selected outline rather than solid blue.
+ */
 function PhoneTopBar(props: {
 	readonly activeLabel: string;
 	readonly responsive: boolean;
+	readonly pendingCount: number;
+	readonly approvalsHref?: string;
+	readonly onSelectRoute: (route: SwitchboardDestination) => void;
 	readonly onOpenMenu: () => void;
 	readonly onOpenCommandBar?: () => void;
 	readonly agentOpen?: boolean;
@@ -267,34 +320,53 @@ function PhoneTopBar(props: {
 			data-sb-top-bar="phone"
 			className={cn(
 				'flex h-13 items-center justify-between gap-2 border-b border-border-subtle bg-rail px-3',
-				responsive ? 'md:hidden' : '',
+				responsive ? 'sm:hidden' : '',
 			)}
 		>
 			<div className="flex min-w-0 items-center gap-1.5">
-				<Button
-					type="button"
-					variant="ghost"
-					size="icon"
-					aria-label="Open menu"
-					onClick={onOpenMenu}
-				>
-					<MenuIcon aria-hidden="true" />
-				</Button>
-				<span className="truncate text-sm font-semibold text-foreground">{activeLabel}</span>
+				<IconTooltip label="Menu" side="bottom">
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon"
+						aria-label="Open menu"
+						onClick={onOpenMenu}
+					>
+						<MenuIcon aria-hidden="true" />
+					</Button>
+				</IconTooltip>
+				<span data-sb-page-title="" className="truncate text-sm font-semibold text-foreground">
+					{activeLabel}
+				</span>
 			</div>
-			{onOpenCommandBar !== undefined ? (
-				<Button
-					type="button"
-					variant={agentOpen ? 'default' : 'secondary'}
-					size="icon"
-					data-sb-agent-trigger={agentOpen ? 'open' : 'resting'}
-					aria-expanded={agentOpen}
-					aria-label={agentOpen ? 'Agent open' : 'Open command bar'}
-					onClick={onOpenCommandBar}
-				>
-					<CommandIcon aria-hidden="true" />
-				</Button>
-			) : null}
+			<div className="flex shrink-0 items-center gap-2">
+				{props.pendingCount > 0 ? (
+					<PendingApprovalsChip
+						pendingCount={props.pendingCount}
+						{...(props.approvalsHref === undefined ? {} : { href: props.approvalsHref })}
+						onSelectRoute={props.onSelectRoute}
+					/>
+				) : null}
+				{onOpenCommandBar !== undefined ? (
+					<IconTooltip label={agentOpen ? 'Fold agent' : 'Ask Switchboard'} side="bottom">
+						<button
+							type="button"
+							data-sb-agent-trigger={agentOpen ? 'open' : 'resting'}
+							aria-expanded={agentOpen}
+							aria-label={agentOpen ? 'Agent open' : 'Open command bar'}
+							className={cn(
+								'grid size-8 shrink-0 place-items-center rounded-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+								agentOpen
+									? 'border-wb-border-selected bg-primary-tint text-primary-text'
+									: 'border-border-strong bg-input text-faint-foreground',
+							)}
+							onClick={onOpenCommandBar}
+						>
+							<CommandIcon className="size-4" aria-hidden="true" />
+						</button>
+					</IconTooltip>
+				) : null}
+			</div>
 		</header>
 	);
 }
@@ -402,11 +474,47 @@ function PhoneNavDrawer(props: {
 	);
 }
 
+/**
+ * The main view's padding and scrolling. From 640px it is the frame's scrolling column (or, full
+ * bleed, an edge-to-edge unpadded pane) with only side padding, so a `sticky top-0` bar in the page
+ * pins flush under the top bar; phone content ends above the fixed bottom tab bar.
+ */
+function mainViewClassName(mode: ShellChromeMode, fullBleed: boolean): string {
+	switch (mode) {
+		case 'phone':
+			return 'phone-main-bottom-clearance px-3.5 pt-3.5';
+		case 'desktop':
+			return fullBleed ? 'h-full min-h-0 overflow-hidden p-0' : 'min-h-0 overflow-y-auto px-10';
+		case 'responsive':
+			return fullBleed
+				? 'phone-main-bottom-clearance px-4 pt-5 sm:h-full sm:min-h-0 sm:overflow-hidden sm:p-0'
+				: 'phone-main-bottom-clearance px-4 pt-5 sm:min-h-0 sm:overflow-y-auto sm:px-10 sm:pt-0 sm:pb-0';
+	}
+}
+
+/** A simple page's top and bottom padding, inside the scrolling main view (from 640px). */
+function mainColumnPaddingClassName(mode: ShellChromeMode, fullBleed: boolean): string {
+	if (fullBleed) return '';
+	switch (mode) {
+		case 'phone':
+			return '';
+		case 'desktop':
+			return 'pt-6 pb-20';
+		case 'responsive':
+			return 'sm:pt-6 sm:pb-20';
+	}
+}
+
 export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 	const [internalMobileNavOpen, setInternalMobileNavOpen] = useState(false);
 	const isExplicitPhone = props.isPhone === true;
 	const isExplicitDesktop = props.isPhone === false;
-	const isResponsive = props.isPhone === undefined;
+	const chromeMode: ShellChromeMode = isExplicitPhone
+		? 'phone'
+		: isExplicitDesktop
+			? 'desktop'
+			: 'responsive';
+	const isResponsive = chromeMode === 'responsive';
 	const pendingCount = props.pendingApprovalCount ?? 0;
 	const activeLabel = NAV_ITEMS.find((item) => item.id === props.activeRoute)?.label ?? 'Approvals';
 	const visibleRoutes = props.visibleRoutes;
@@ -416,6 +524,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 			: NAV_ITEMS.filter((item) => visibleRoutes.includes(item.id));
 	const ownsPhoneDrawer = !isExplicitDesktop && props.onOpenMobileNav === undefined;
 	const agentOpen = props.agentOpen === true;
+	const fullBleed = props.fullBleed === true;
 
 	const openMobileNav = (): void => {
 		if (props.onOpenMobileNav !== undefined) {
@@ -428,14 +537,38 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 	return (
 		<div
 			data-sb-frame="switchboard-shell"
-			className={cn(
-				'flex min-h-screen flex-1 bg-background',
-				isExplicitPhone ? 'flex-col' : 'flex-col md:flex-row',
-				isExplicitDesktop ? 'flex-row' : '',
-			)}
+			data-sb-shell-mode={chromeMode}
+			// Only the phone column stretches in its parent: a flex basis of 0 would shrink the
+			// desktop frame below its `100vh` height (theme.css) inside a `min-h-screen` parent.
+			className={cn('w-full bg-background', chromeMode === 'phone' ? 'flex-1' : '')}
 		>
+			{!isExplicitDesktop ? (
+				<PhoneTopBar
+					activeLabel={activeLabel}
+					responsive={isResponsive}
+					pendingCount={pendingCount}
+					{...(props.routeHrefs?.approvals === undefined
+						? {}
+						: { approvalsHref: props.routeHrefs.approvals })}
+					onSelectRoute={props.onSelectRoute}
+					onOpenMenu={openMobileNav}
+					agentOpen={agentOpen}
+					{...(props.onOpenCommandBar === undefined
+						? {}
+						: { onOpenCommandBar: props.onOpenCommandBar })}
+				/>
+			) : null}
 			{!isExplicitPhone ? (
-				<DesktopSidebar
+				<DesktopTopBar
+					shell={props}
+					activeLabel={activeLabel}
+					pendingCount={pendingCount}
+					agentOpen={agentOpen}
+					responsive={isResponsive}
+				/>
+			) : null}
+			{!isExplicitPhone ? (
+				<ShellIconRail
 					shell={props}
 					items={visibleNavItems}
 					pendingCount={pendingCount}
@@ -443,45 +576,20 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 				/>
 			) : null}
 
-			<div className="flex min-w-0 flex-1 flex-col">
-				{!isExplicitDesktop ? (
-					<PhoneTopBar
-						activeLabel={activeLabel}
-						responsive={isResponsive}
-						onOpenMenu={openMobileNav}
-						agentOpen={agentOpen}
-						{...(props.onOpenCommandBar === undefined
-							? {}
-							: { onOpenCommandBar: props.onOpenCommandBar })}
-					/>
-				) : null}
-				{!isExplicitPhone ? (
-					<DesktopTopBar
-						responsive={isResponsive}
-						agentOpen={agentOpen}
-						{...(props.commandTriggerRef === undefined
-							? {}
-							: { commandTriggerRef: props.commandTriggerRef })}
-						{...(props.onOpenCommandBar === undefined
-							? {}
-							: { onOpenCommandBar: props.onOpenCommandBar })}
-					/>
-				) : null}
-
-				<main
+			<main
+				data-sb-main=""
+				className={cn('flex min-w-0 flex-1 flex-col', mainViewClassName(chromeMode, fullBleed))}
+			>
+				<div
+					data-sb-main-column=""
 					className={cn(
-						'mx-auto flex w-full min-w-0 flex-1 flex-col gap-5',
-						props.fullBleed === true
-							? 'max-w-none'
+						'mx-auto flex w-full min-w-0 flex-col gap-5',
+						mainColumnPaddingClassName(chromeMode, fullBleed),
+						fullBleed
+							? 'h-full min-h-0 max-w-none'
 							: props.wideContent === true
 								? 'max-w-7xl'
-								: 'max-w-5xl',
-						// Phone content ends above the fixed bottom tab bar and the home indicator.
-						isExplicitPhone
-							? 'phone-main-bottom-clearance px-3.5 pt-3.5'
-							: isExplicitDesktop
-								? 'px-4 py-5 sm:px-7 sm:py-6'
-								: 'phone-main-bottom-clearance px-4 pt-5 sm:px-7 sm:pt-6 md:pb-6',
+								: 'max-w-simple-col',
 					)}
 				>
 					{props.banner}
@@ -491,17 +599,22 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 						</div>
 					) : null}
 					{props.children}
-				</main>
-			</div>
+				</div>
+			</main>
 
 			{isPresentSlot(props.agentDockSlot) ? (
-				<div data-sb-agent-dock={props.agentDockFolded === true ? 'folded' : 'open'}>
+				<div
+					data-sb-agent-dock={props.agentDockFolded === true ? 'folded' : 'open'}
+					data-sb-workbench-active={fullBleed ? 'true' : undefined}
+				>
 					{props.agentDockSlot}
 				</div>
 			) : null}
 
 			{isPresentSlot(props.agentFloatingSlot) ? (
-				<div data-sb-agent-floating-layer="">{props.agentFloatingSlot}</div>
+				<div data-sb-agent-floating-layer="" className="contents">
+					{props.agentFloatingSlot}
+				</div>
 			) : null}
 
 			{!isExplicitDesktop ? (

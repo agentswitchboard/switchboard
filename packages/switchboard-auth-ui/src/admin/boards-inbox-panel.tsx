@@ -6,17 +6,18 @@ import {
 } from '@agent-collaboration/switchboard-ui/shell';
 import type { ReactElement, ReactNode } from 'react';
 
-import { BoardsInboxInspectorPane, type BoardsOverviewCounts } from './boards-inbox-inspector-pane';
+import { BoardsInboxInspectorPane } from './boards-inbox-inspector-pane';
 import { BoardsInboxListPane, type BoardsWorkspaceOption } from './boards-inbox-list-pane';
 import { BoardsInboxReaderPane } from './boards-inbox-reader-pane';
 import {
+	boardMacsFromSeatedAgents,
 	filterBoardInbox,
 	filterBoardThreads,
-	seatedAgentsOf,
-	seatedMachineIds,
 	type BoardInboxItemView,
+	type BoardLinkedApprovalView,
 	type BoardLoadable,
 	type BoardNudgeTarget,
+	type BoardOnlineMacView,
 	type BoardPostView,
 	type BoardReplyTarget,
 	type BoardsInboxFilter,
@@ -51,35 +52,32 @@ export interface BoardsInboxPanelProps {
 	readonly dockOverrideMode?: WorkbenchDockOverrideMode;
 	/** Fixes the Workbench tier (demo and test simulation); omitted, the viewport decides. */
 	readonly forcedTier?: WorkbenchTier;
-}
-
-function countBoardsOverview(props: {
-	readonly workspaceCount: number;
-	readonly visibleThreads: readonly BoardThreadView[];
-	readonly inboxItems: readonly BoardInboxItemView[];
-}): BoardsOverviewCounts {
-	const liveAgents = new Set<string>();
-	for (const thread of props.visibleThreads) {
-		for (const agent of seatedAgentsOf(thread)) {
-			if (agent.liveness === 'active') liveAgents.add(agent.actorId);
-		}
-	}
-	return {
-		workspaceCount: props.workspaceCount,
-		activeThreadCount: props.visibleThreads.filter((thread) => thread.state === 'active').length,
-		unreadInboxCount: props.inboxItems.filter((item) => !item.read).length,
-		liveAgentCount: liveAgents.size,
-	};
+	/** Approvals linked to the Boards, in the inspector; absent, it says none wait. */
+	readonly linkedApprovals?: readonly BoardLinkedApprovalView[];
+	/** The inspector's Macs; absent, the Macs seating an agent on a listed thread. */
+	readonly onlineMacs?: readonly BoardOnlineMacView[];
+	/**
+	 * What the agent set the list's filter to (for example `Needs you`), shown in place of the
+	 * segment bar with Reset; null or absent while the person chose the view.
+	 */
+	readonly agentFilterLabel?: string | null;
+	readonly onResetAgentFilter?: () => void;
+	/**
+	 * The current time; given, the reader shows a post from the last week relative to it (`18m
+	 * ago`); absent, as its date and time.
+	 */
+	readonly nowMs?: number;
 }
 
 /**
- * The Workspaces Boards & Inbox Workbench: the posts naming the person (My Inbox) and the
- * workspace threads on the left, the selected thread's posts in the middle, and its seated agents
- * on the right, filtered by workspace and by Mac (D7). Reply on Board and Nudge hand a target to
- * the caller, which opens the shell's composer; nothing here ever sends.
+ * The Workspaces Boards & Inbox Workbench: the threads grouped by workspace (or the posts naming
+ * the person on @Mentions) on the left, the selected thread's posts in the middle, and its seated
+ * agents, the linked approvals and the Macs on the right. The page's filter still narrows by
+ * workspace and by Mac (D7). Reply on Board and Nudge hand a target to the caller, which opens
+ * the shell's composer; nothing here ever sends.
  */
 export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
-	const { filter, onReplyOnBoard, onNudge } = props;
+	const { filter, onReplyOnBoard, onNudge, onResetAgentFilter } = props;
 	const threads = props.threads.kind === 'loaded' ? props.threads.value : [];
 	const inboxItems = props.inbox.kind === 'loaded' ? props.inbox.value : [];
 	const visibleThreads = filterBoardThreads(threads, filter);
@@ -92,14 +90,20 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 		inboxItems.filter((item) => !item.read).map((item) => item.threadId),
 	);
 	const postIdsNamingPerson = new Set(inboxItems.map((item) => item.postId));
+	// The Macs the page names (`Mac Studio`), so posts and seated agents use those names.
+	const machineLabels: ReadonlyMap<string, string> = new Map(
+		(props.onlineMacs ?? []).map((mac) => [mac.id, mac.label]),
+	);
 
 	return (
-		<div data-sb-view="boards-inbox" data-surface="workbench" className="flex min-w-0 flex-col">
+		<div
+			data-sb-view="boards-inbox"
+			data-surface="workbench"
+			className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
+		>
 			<WorkbenchShell
 				list={
 					<BoardsInboxListPane
-						workspaces={props.workspaces}
-						machines={seatedMachineIds(threads)}
 						inbox={props.inbox}
 						visibleInboxItems={visibleInboxItems}
 						threads={props.threads}
@@ -109,26 +113,30 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 						onFilterChange={props.onFilterChange}
 						selectedThreadId={props.selectedThreadId}
 						onSelectThread={props.onSelectThread}
+						agentFilterLabel={props.agentFilterLabel ?? null}
+						{...(onResetAgentFilter === undefined ? {} : { onResetAgentFilter })}
 						{...(onReplyOnBoard === undefined ? {} : { onReplyOnBoard })}
 						{...(onNudge === undefined ? {} : { onNudge })}
 					/>
 				}
-				reader={
+				renderReader={({ inspectorToggle, backButton }): ReactNode => (
 					<BoardsInboxReaderPane
 						thread={selectedThread}
 						posts={props.threadPosts}
 						postIdsNamingPerson={postIdsNamingPerson}
+						backButton={backButton}
+						inspectorToggle={inspectorToggle}
+						machineLabels={machineLabels}
+						{...(props.nowMs === undefined ? {} : { nowMs: props.nowMs })}
 						{...(onReplyOnBoard === undefined ? {} : { onReplyOnBoard })}
 					/>
-				}
+				)}
 				inspector={
 					<BoardsInboxInspectorPane
 						thread={selectedThread}
-						overview={countBoardsOverview({
-							workspaceCount: props.workspaces.length,
-							visibleThreads,
-							inboxItems,
-						})}
+						linkedApprovals={props.linkedApprovals ?? []}
+						macs={props.onlineMacs ?? boardMacsFromSeatedAgents(threads)}
+						machineLabels={machineLabels}
 						{...(onNudge === undefined ? {} : { onNudge })}
 					/>
 				}

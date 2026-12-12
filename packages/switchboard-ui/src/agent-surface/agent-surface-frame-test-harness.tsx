@@ -14,6 +14,10 @@ import { AgentSurfaceSlotAnchor, useAgentSurfacePortalNode } from './agent-surfa
 export interface AgentSurfaceFrameHarnessProps {
 	readonly initialLocation?: AgentSurfaceLocation;
 	readonly announcement?: AgentSurfaceAnnouncement | null;
+	/** Widens the page column past 900px, so the open pane island has room for its card split. */
+	readonly wideContent?: boolean;
+	/** Renders the card draft (default); `false` leaves the surface with no card. */
+	readonly withCard?: boolean;
 }
 
 /**
@@ -45,7 +49,9 @@ export function AgentSurfaceFrameHarness(props: AgentSurfaceFrameHarnessProps): 
 					setOpenness((current) => (current === 'open' ? 'folded' : 'open'));
 				}}
 				agentOpen={openness === 'open'}
+				agentDraftLabel="New workspace"
 				commandTriggerRef={triggerRef}
+				{...(props.wideContent === true ? { wideContent: true } : {})}
 				{...(location === 'pane' ? { agentPaneSlot: anchor } : {})}
 				{...(dockedColumn ? { agentDockSlot: anchor, agentDockFolded: openness === 'folded' } : {})}
 				{...(selfPlaced ? { agentFloatingSlot: anchor } : {})}
@@ -78,17 +84,19 @@ export function AgentSurfaceFrameHarness(props: AgentSurfaceFrameHarnessProps): 
 							}
 							exchange={<p>new workspace for the staging Macs</p>}
 							card={
-								<div className="flex flex-col gap-2">
-									<label className="flex flex-col gap-1 text-xs">
-										Name
-										<input defaultValue="staging-macs" className="h-8 rounded-md border px-2" />
-									</label>
-									<label className="flex flex-col gap-1 text-xs">
-										Description
-										<input defaultValue="Mac runners" className="h-8 rounded-md border px-2" />
-									</label>
-									<button type="button">Create</button>
-								</div>
+								props.withCard === false ? null : (
+									<div className="flex flex-col gap-2">
+										<label className="flex flex-col gap-1 text-xs">
+											Name
+											<input defaultValue="staging-macs" className="h-8 rounded-md border px-2" />
+										</label>
+										<label className="flex flex-col gap-1 text-xs">
+											Description
+											<input defaultValue="Mac runners" className="h-8 rounded-md border px-2" />
+										</label>
+										<button type="button">Create</button>
+									</div>
+								)
 							}
 							announcement={props.announcement ?? null}
 							onOpen={(): void => {

@@ -63,8 +63,18 @@ function paneWidth(pane: 'list' | 'reader' | 'inspector'): number {
 	return requireElement(`[data-wb-pane="${pane}"]`).getBoundingClientRect().width;
 }
 
+/** The grid's content width: inside its 6px outer padding, where the pane tracks live. */
+function gridContentWidth(): number {
+	const style = getComputedStyle(grid());
+	return (
+		grid().clientWidth -
+		Number.parseFloat(style.paddingLeft) -
+		Number.parseFloat(style.paddingRight)
+	);
+}
+
 function trackWidth(gapCount: number): number {
-	return grid().getBoundingClientRect().width - gapCount * GAP_PX;
+	return gridContentWidth() - gapCount * GAP_PX;
 }
 
 function focusLocator(locator: Locator): void {
@@ -96,40 +106,54 @@ describe('WorkbenchShell in real Chromium', () => {
 		const listHandle = page.getByRole('separator', { name: 'Resize List pane' });
 		const inspectorHandle = page.getByRole('separator', { name: 'Resize Inspector pane' });
 
+		// Arrange: the default split is 20% list and 21% inspector.
+		expect(grid().dataset['wbListPct']).toBe('20');
+		expect(grid().dataset['wbInspectorPct']).toBe('21');
+
 		focusLocator(listHandle);
 		await userEvent.keyboard('{ArrowRight}');
-		await expect.element(listHandle).toHaveAttribute('aria-valuenow', '28');
-		expect(grid().dataset['wbListPct']).toBe('28');
+		await expect.element(listHandle).toHaveAttribute('aria-valuenow', '22');
+		expect(grid().dataset['wbListPct']).toBe('22');
 
+		// The widest list still fits beside the default inspector.
 		await userEvent.keyboard('{End}');
-		// The widest list pushes the inspector down so the reader still keeps 40%.
 		expect(grid().dataset['wbListPct']).toBe('36');
-		expect(grid().dataset['wbInspectorPct']).toBe('24');
+		expect(grid().dataset['wbInspectorPct']).toBe('21');
+
+		// The widest inspector pushes the list back so the reader still keeps 40%.
+		focusLocator(inspectorHandle);
+		await userEvent.keyboard('{End}');
+		expect(grid().dataset['wbInspectorPct']).toBe('34');
+		expect(grid().dataset['wbListPct']).toBe('26');
 		expect(paneWidth('reader')).toBeGreaterThanOrEqual(trackWidth(2) * 0.4 - 1);
 		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 
+		focusLocator(listHandle);
 		await userEvent.keyboard('{Home}');
 		expect(grid().dataset['wbListPct']).toBe('18');
 		await userEvent.keyboard('{Enter}');
-		expect(grid().dataset['wbListPct']).toBe('26');
+		expect(grid().dataset['wbListPct']).toBe('20');
 
 		focusLocator(inspectorHandle);
+		await userEvent.keyboard('{ArrowRight}');
+		expect(grid().dataset['wbInspectorPct']).toBe('32');
+		await userEvent.keyboard('{Enter}');
+		expect(grid().dataset['wbInspectorPct']).toBe('21');
 		await userEvent.keyboard('{ArrowLeft}');
-		expect(grid().dataset['wbInspectorPct']).toBe('26');
-		await userEvent.keyboard('{ArrowLeft}');
-		expect(grid().dataset['wbInspectorPct']).toBe('28');
-		expect(onPaneSplitChange).toHaveBeenLastCalledWith({ listPct: 26, inspectorPct: 28 });
+		expect(grid().dataset['wbInspectorPct']).toBe('23');
+		expect(onPaneSplitChange).toHaveBeenLastCalledWith({ listPct: 20, inspectorPct: 23 });
 	});
 
 	it('resizes the list by dragging its gap, clamped so the reader keeps 40%', async () => {
 		mountInBrowser(shell());
 		const listHandle = page.getByRole('separator', { name: 'Resize List pane' });
 
-		// Dropped mid-reader (about 50%): the list stops at its 36% maximum and the inspector gives way.
+		// Dropped mid-reader (about 50%): the list stops at its 36% maximum; the default 21%
+		// inspector still fits beside it.
 		await userEvent.dragAndDrop(listHandle, page.getByText('Reader content'));
 
 		expect(grid().dataset['wbListPct']).toBe('36');
-		expect(grid().dataset['wbInspectorPct']).toBe('24');
+		expect(grid().dataset['wbInspectorPct']).toBe('21');
 		expect(paneWidth('reader')).toBeGreaterThanOrEqual(trackWidth(2) * 0.4 - 1);
 		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 
@@ -147,11 +171,11 @@ describe('WorkbenchShell in real Chromium', () => {
 		const inspectorHandle = page.getByRole('separator', { name: 'Resize Inspector pane' });
 
 		// Dropped mid-reader (about 50% from the right): the inspector widens to its 34% maximum and
-		// the list (26%) still fits beside it, so the reader keeps 40%.
+		// the default list (20%) still fits beside it, so the reader keeps 40%.
 		await userEvent.dragAndDrop(inspectorHandle, page.getByText('Reader content'));
 
 		expect(grid().dataset['wbInspectorPct']).toBe('34');
-		expect(grid().dataset['wbListPct']).toBe('26');
+		expect(grid().dataset['wbListPct']).toBe('20');
 		expect(paneWidth('reader')).toBeGreaterThanOrEqual(trackWidth(2) * 0.4 - 1);
 		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 
@@ -159,7 +183,7 @@ describe('WorkbenchShell in real Chromium', () => {
 		await userEvent.dragAndDrop(inspectorHandle, page.getByText('Inspector content'));
 
 		expect(grid().dataset['wbInspectorPct']).toBe('20');
-		expect(grid().dataset['wbListPct']).toBe('26');
+		expect(grid().dataset['wbListPct']).toBe('20');
 		expect(inspectorHandle.element().getAttribute('aria-valuenow')).toBe('20');
 	});
 
@@ -174,9 +198,8 @@ describe('WorkbenchShell in real Chromium', () => {
 		expect(document.querySelectorAll('[role="separator"]')).toHaveLength(1);
 		expect(document.querySelector('[data-wb-reader-toolbar]')).toBeNull();
 		// The reader takes everything beside the list and its one gap.
-		const gridContentWidth = grid().clientWidth;
 		expect(
-			Math.abs(paneWidth('list') + GAP_PX + paneWidth('reader') - gridContentWidth),
+			Math.abs(paneWidth('list') + GAP_PX + paneWidth('reader') - gridContentWidth()),
 		).toBeLessThanOrEqual(1);
 		expect(paneWidth('reader')).toBeGreaterThan(paneWidth('list'));
 		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
@@ -249,39 +272,143 @@ describe('WorkbenchShell in real Chromium', () => {
 		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 	});
 
-	it('renders the pane slot at the top of the reader without moving the list or inspector', async () => {
+	it('keeps the pane slot mounted, taking no room, while a phone shows the list (the agent anchor never detaches)', async () => {
+		// Arrange: a phone Workbench on its list, holding a pane slot (where the agent's anchor goes).
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		function PhoneHarness(): ReactElement {
+			const [selected, setSelected] = useState(false);
+			return shell({
+				list: createElement(
+					'button',
+					{ type: 'button', onClick: (): void => setSelected(true) },
+					'Open item',
+				),
+				hasSelection: selected,
+				listLabel: 'Threads',
+				onBackToList: (): void => setSelected(false),
+				paneSlot: createElement('div', { 'data-test-phone-pane-slot': '' }, 'Mounted'),
+			});
+		}
+
+		// Act
+		mountInBrowser(createElement(PhoneHarness));
+
+		// Assert: the list shows, no reader, and the slot and what it holds stay in the DOM.
+		await expect.element(page.getByRole('button', { name: 'Open item' })).toBeVisible();
+		expect(grid().dataset['sbWorkbenchTier']).toBe('phone');
+		expect(document.querySelector('[data-wb-pane="reader"]')).toBeNull();
+		const listSlot = requireElement('[data-wb-pane-slot]');
+		expect(listSlot.querySelector('[data-test-phone-pane-slot]')).not.toBeNull();
+		expect(getComputedStyle(listSlot).display).toBe('contents');
+
+		// Act + Assert: through the reader and back to the list, the slot is always mounted.
+		await userEvent.click(page.getByRole('button', { name: 'Open item' }));
+		await expect.element(page.getByText('Reader content')).toBeVisible();
+		expect(document.querySelector('[data-test-phone-pane-slot]')).not.toBeNull();
+		await userEvent.click(page.getByRole('button', { name: 'Back to Threads' }));
+		await expect.element(page.getByRole('button', { name: 'Open item' })).toBeVisible();
+		expect(document.querySelector('[data-wb-pane="reader"]')).toBeNull();
+		expect(
+			document.querySelector('[data-wb-pane-slot] [data-test-phone-pane-slot]'),
+		).not.toBeNull();
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+	});
+
+	it('renders the pane slot above the reader, pushing it down, without moving the list or inspector', async () => {
 		mountInBrowser(shell({ paneSlot: textPane('Slot') }));
 
 		await expect.element(page.getByText('Slot content')).toBeVisible();
+		const readerColumn = requireElement('[data-wb-main]');
 		const reader = requireElement('[data-wb-pane="reader"]');
 		const slot = requireElement('[data-wb-pane-slot]');
-		expect(reader.firstElementChild).toBe(slot);
-		const readerTop = reader.getBoundingClientRect().top;
-		expect(Math.abs(slot.getBoundingClientRect().top - readerTop)).toBeLessThanOrEqual(1);
+		expect(readerColumn.firstElementChild).toBe(slot);
+		expect(reader.contains(slot)).toBe(false);
+		const slotTop = slot.getBoundingClientRect().top;
+		const listTop = requireElement('[data-wb-pane="list"]').getBoundingClientRect().top;
+		expect(Math.abs(slotTop - listTop)).toBeLessThanOrEqual(1);
 		expect(
-			Math.abs(requireElement('[data-test-pane="List"]').getBoundingClientRect().top - readerTop),
+			Math.abs(requireElement('[data-wb-pane="inspector"]').getBoundingClientRect().top - listTop),
 		).toBeLessThanOrEqual(1);
+		// The reader starts one 6px gap below the slot.
 		expect(
-			Math.abs(
-				requireElement('[data-test-pane="Inspector"]').getBoundingClientRect().top - readerTop,
-			),
+			Math.abs(reader.getBoundingClientRect().top - slot.getBoundingClientRect().bottom - GAP_PX),
 		).toBeLessThanOrEqual(1);
 		expect(requireElement('[data-wb-pane="list"]').contains(slot)).toBe(false);
 		expect(requireElement('[data-wb-pane="inspector"]').contains(slot)).toBe(false);
+	});
+
+	it('rounds each docked pane on the backdrop, 6px from its neighbours and the edges (Rule 5)', async () => {
+		mountInBrowser(shell());
+
+		await expect.element(page.getByText('Inspector content')).toBeVisible();
+		const gridRect = grid().getBoundingClientRect();
+		expect(getComputedStyle(grid()).borderTopWidth).toBe('0px');
+		const list = requireElement('[data-wb-pane="list"]');
+		const reader = requireElement('[data-wb-pane="reader"]');
+		const inspector = requireElement('[data-wb-pane="inspector"]');
+		for (const pane of [list, reader, inspector]) {
+			expect(getComputedStyle(pane).borderTopLeftRadius).toBe('10px');
+			expect(
+				Math.abs(pane.getBoundingClientRect().top - gridRect.top - GAP_PX),
+			).toBeLessThanOrEqual(1);
+		}
+		expect(
+			Math.abs(list.getBoundingClientRect().left - gridRect.left - GAP_PX),
+		).toBeLessThanOrEqual(1);
+		expect(
+			Math.abs(reader.getBoundingClientRect().left - list.getBoundingClientRect().right - GAP_PX),
+		).toBeLessThanOrEqual(1);
+		expect(
+			Math.abs(
+				inspector.getBoundingClientRect().left - reader.getBoundingClientRect().right - GAP_PX,
+			),
+		).toBeLessThanOrEqual(1);
+		expect(
+			Math.abs(gridRect.right - inspector.getBoundingClientRect().right - GAP_PX),
+		).toBeLessThanOrEqual(1);
+	});
+
+	it('keeps the resize seam invisible at rest and lights its 2px line on hover and keyboard focus (Rule 5)', async () => {
+		mountInBrowser(shell());
+		const listHandle = page.getByRole('separator', { name: 'Resize List pane' });
+		const handleElement = listHandle.element();
+		if (!(handleElement instanceof HTMLElement)) throw new Error('Missing list handle');
+		const transparent = 'rgba(0, 0, 0, 0)';
+		// `--sb-primary` (#409cff): the lit seam is the accent blue, not just any visible colour.
+		const primaryBlue = 'rgb(64, 156, 255)';
+		const lineColour = (): string => getComputedStyle(handleElement, '::after').backgroundColor;
+
+		// At rest: the gap and its line are both transparent.
+		expect(getComputedStyle(handleElement).backgroundColor).toBe(transparent);
+		expect(getComputedStyle(handleElement, '::after').width).toBe('2px');
+		expect(lineColour()).toBe(transparent);
+		expect(handleElement.dataset['dragging']).toBe('false');
+
+		// Hovered: the line lights blue.
+		await userEvent.hover(listHandle);
+		await expect.poll(lineColour).toBe(primaryBlue);
+		await userEvent.unhover(listHandle);
+		await expect.poll(lineColour).toBe(transparent);
+
+		// Keyboard focus (the handle is the next stop after the list): the line lights blue.
+		await userEvent.click(page.getByText('List content'));
+		await userEvent.tab();
+		await expect.element(listHandle).toHaveFocus();
+		await expect.poll(lineColour).toBe(primaryBlue);
 	});
 
 	it('swaps the inspector column for a docked override and restores it with its split', async () => {
 		const rerender = mountInBrowser(shell());
 		focusLocator(page.getByRole('separator', { name: 'Resize Inspector pane' }));
 		await userEvent.keyboard('{ArrowLeft}');
-		expect(grid().dataset['wbInspectorPct']).toBe('28');
+		expect(grid().dataset['wbInspectorPct']).toBe('23');
 
 		rerender(shell({ dockOverrideSlot: textPane('Docked') }));
 
 		await expect.element(page.getByText('Docked content')).toBeVisible();
 		expect(document.querySelector('[data-test-pane="Inspector"]')).toBeNull();
 		expect(requireElement('[data-wb-pane="inspector"]').dataset['wbSurface']).toBe('dock-override');
-		expect(grid().dataset['wbInspectorPct']).toBe('28');
+		expect(grid().dataset['wbInspectorPct']).toBe('23');
 
 		rerender(shell());
 
@@ -291,15 +418,15 @@ describe('WorkbenchShell in real Chromium', () => {
 			)
 			.toBeVisible();
 		expect(document.querySelector('[data-test-pane="Docked"]')).toBeNull();
-		expect(grid().dataset['wbInspectorPct']).toBe('28');
+		expect(grid().dataset['wbInspectorPct']).toBe('23');
 	});
 
 	it('folds a docked override to a 48px strip and unfolds it to the saved width', async () => {
-		// Arrange: a saved inspector width of 28%, then the override docked open.
+		// Arrange: a saved inspector width of 23%, then the override docked open.
 		const rerender = mountInBrowser(shell());
 		focusLocator(page.getByRole('separator', { name: 'Resize Inspector pane' }));
 		await userEvent.keyboard('{ArrowLeft}');
-		expect(grid().dataset['wbInspectorPct']).toBe('28');
+		expect(grid().dataset['wbInspectorPct']).toBe('23');
 		rerender(shell({ dockOverrideSlot: textPane('Docked'), dockOverrideMode: 'open' }));
 		await expect.element(page.getByText('Docked content')).toBeVisible();
 		expect(grid().dataset['wbDockOverrideMode']).toBe('open');
@@ -314,7 +441,7 @@ describe('WorkbenchShell in real Chromium', () => {
 		expect(Math.abs(paneWidth('inspector') - 48)).toBeLessThanOrEqual(1);
 		expect(document.querySelector('[data-wb-resize-handle="inspector"]')).toBeNull();
 		expect(paneWidth('reader')).toBeGreaterThan(openReaderWidth + openDockWidth - 48 - 2);
-		expect(grid().dataset['wbInspectorPct']).toBe('28');
+		expect(grid().dataset['wbInspectorPct']).toBe('23');
 		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 
 		rerender(shell({ dockOverrideSlot: textPane('Docked'), dockOverrideMode: 'open' }));
@@ -323,14 +450,14 @@ describe('WorkbenchShell in real Chromium', () => {
 		expect(Math.abs(paneWidth('inspector') - openDockWidth)).toBeLessThanOrEqual(1);
 		await expect
 			.element(page.getByRole('separator', { name: 'Resize Inspector pane' }))
-			.toHaveAttribute('aria-valuenow', '28');
+			.toHaveAttribute('aria-valuenow', '23');
 
 		rerender(shell({ dockOverrideSlot: textPane('Docked'), dockOverrideMode: 'folded' }));
 		rerender(shell());
 
 		await expect.element(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
 		expect(grid().dataset['wbDockOverrideMode']).toBeUndefined();
-		expect(grid().dataset['wbInspectorPct']).toBe('28');
+		expect(grid().dataset['wbInspectorPct']).toBe('23');
 		expect(Math.abs(paneWidth('inspector') - openDockWidth)).toBeLessThanOrEqual(1);
 	});
 

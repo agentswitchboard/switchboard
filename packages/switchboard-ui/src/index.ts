@@ -9,6 +9,7 @@ export {
 	type AgentSurfaceAnnouncement,
 	type AgentSurfaceFloatingOrigin,
 	type AgentSurfaceFoldedBarProps,
+	type AgentSurfaceFoldedBarPresentation,
 	type AgentSurfaceFoldedPresentation,
 	type AgentSurfaceFrameProps,
 	type AgentSurfaceLocation,
@@ -40,6 +41,7 @@ export {
 export {
 	WorkbenchShell,
 	type WorkbenchDockOverrideMode,
+	type WorkbenchReaderControls,
 	type WorkbenchShellProps,
 } from './shell/workbench-shell';
 export { useWorkbenchTier, type WorkbenchTier } from './shell/workbench-tier';
@@ -149,6 +151,15 @@ export {
 } from './ui/table';
 export { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 export { Textarea } from './ui/textarea';
+export {
+	IconTooltip,
+	Tooltip,
+	TooltipContent,
+	TooltipProvider,
+	TooltipTrigger,
+	type IconTooltipProps,
+	type TooltipSide,
+} from './ui/tooltip';
 export {
 	clearToasts,
 	dismissToast,
