@@ -67,12 +67,20 @@ export function clearAgentSurfaceForPerson(props: {
 	});
 }
 
+/** A refused ask is retained only for Retry. It cannot consume the last slot of a new ask. */
+function priorTurnsForAsk(task: AgentTask): AgentTask['turns'] {
+	const { state, turns } = task;
+	return state.kind === 'interrupted' && state.reason === 'rate-limited'
+		? turns.filter((turn) => turn.turnId !== state.turnId)
+		: turns;
+}
+
 /** The ask the person sent, as a new turn awaiting its answer. */
 export function appendAskTurn(task: AgentTask, turnId: string, ask: string): AgentTask {
 	return {
 		...task,
 		state: { kind: 'working', turnId },
-		turns: [...task.turns, { turnId, ask, reply: null }],
+		turns: [...priorTurnsForAsk(task), { turnId, ask, reply: null }],
 	};
 }
 
@@ -284,7 +292,11 @@ export function useAgentExchange(options: ExchangeOptions): {
 	}
 	function send(text: string): boolean {
 		const task = taskRef.current;
-		const decision = decideAgentAsk(task, text, createId);
+		const decision = decideAgentAsk(
+			task === null ? null : { ...task, turns: priorTurnsForAsk(task) },
+			text,
+			createId,
+		);
 		if (decision.kind === 'refuse') {
 			if (decision.reason === 'task-limit') setLimitReached(true);
 			return false;

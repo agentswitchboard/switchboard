@@ -1,12 +1,6 @@
-import type {
-	SwitchboardCardKindId,
-	ComposerDestination,
-	SwitchboardReadOnlySection,
-	DetailDrawerSize,
-} from '@agent-collaboration/switchboard-auth-ui/catalog';
 import {
 	AgentSurfacePlacementSchema,
-	createTaskStreamAssembler,
+	decideAgentAsk,
 	agentSurfacePlacementStorageKey,
 	createAgentTaskMemory,
 	createAgentTaskStore,
@@ -22,16 +16,14 @@ import {
 	signedInNavigationStateSchema,
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
-import type {
-	AgentAskRequest,
-	AgentAskStreamEvent,
-	AgentAskTransport,
-} from '#sign-in-core/pages/islands/agent-surface/agent-ask-transport';
 import {
 	AgentSurfaceHostHarness,
+	createScriptedTransport,
+	type ScriptedAnswer,
 	type AgentSurfaceHostHarnessProps,
 } from '#sign-in-core/pages/islands/agent-surface/agent-surface-host-test-harness';
 import { clearAgentSurfaceForPerson } from '#sign-in-core/pages/islands/agent-surface/agent-surface-lifecycle';
+import { scriptedBoardCentral } from '#sign-in-core/pages/islands/board-central-test-harness';
 
 const DESKTOP_VIEWPORT = { width: 1440, height: 900 } as const;
 const PERSON_ID = 'person-synthetic-avery';
@@ -56,50 +48,6 @@ function navigationIn(organization: typeof NORTH | typeof SOUTH): SignedInNaviga
 		accountEmail: 'avery@example.invalid',
 		personId: PERSON_ID,
 	});
-}
-interface ScriptedAnswer {
-	readonly request: AgentAskRequest;
-	readonly signal: AbortSignal;
-	readonly push: (event: AgentAskStreamEvent) => void;
-	readonly deliveredCount: () => number;
-	readonly finished: Promise<void>;
-}
-function createScriptedTransport(options: { readonly deliverAfterAbort?: boolean } = {}): {
-	readonly transport: AgentAskTransport;
-	readonly answers: ScriptedAnswer[];
-} {
-	const deliverAfterAbort = options.deliverAfterAbort === true;
-	const answers: ScriptedAnswer[] = [];
-	const transport: AgentAskTransport = (request, signal, progress) => {
-		const result = Promise.withResolvers<Awaited<ReturnType<AgentAskTransport>>>();
-		const stream = createTaskStreamAssembler<
-			SwitchboardCardKindId,
-			ComposerDestination,
-			SwitchboardReadOnlySection,
-			DetailDrawerSize
-		>(request.draft !== null);
-		stream.applyFrame({ type: 'root', mode: 'propose', drawerSize: null });
-		let delivered = 0;
-		if (!deliverAfterAbort)
-			signal.addEventListener('abort', () => result.resolve({ kind: 'aborted' }), { once: true });
-		answers.push({
-			request,
-			signal,
-			deliveredCount: () => delivered,
-			finished: result.promise.then(() => undefined),
-			push: (event) => {
-				if (signal.aborted && !deliverAfterAbort) return;
-				const applied = stream.applyFrame(event);
-				if (!applied.ok) throw new Error(applied.error.message);
-				delivered += 1;
-				if (applied.partialView) progress(applied.partialView);
-				const answer = stream.completedAnswer();
-				if (answer) result.resolve({ kind: 'complete', answer, frameCount: delivered + 1 });
-			},
-		});
-		return result.promise;
-	};
-	return { transport, answers };
 }
 let idSequence = 0;
 function nextSyntheticId(): string {
@@ -437,6 +385,58 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		expect(draftChip().elements()).toEqual([]);
 		expectNoTaskInBrowserStorage(['staging-macs']);
 	});
+	it('blocks asks and another Create until Check again settles the saved workspace attempt (R19)', async () => {
+		const taskMemory = createAgentTaskMemory();
+		const store = createAgentTaskStore({
+			memory: taskMemory,
+			personId: PERSON_ID,
+			organizationId: NORTH.organizationId,
+		});
+		const central = scriptedBoardCentral({
+			organizationId: NORTH.organizationId,
+			script: (frame) => {
+				if (central.sent.length === 1) return 'close';
+				const { operationId, name, description } = frame.request.envelope.body;
+				return {
+					result: 'created',
+					workspace: { workspaceId: operationId, name, description, state: 'active' },
+				};
+			},
+		});
+		mountHost({ taskMemory, personLink: central.ports });
+		await openWithShortcut();
+		await askForDraft();
+		const create = page.getByRole('button', { name: 'Create workspace' });
+		await userEvent.click(create);
+		const check = page.getByRole('button', { name: 'Check again' });
+		await expect.element(check).toBeVisible();
+		await expect.element(create).toBeDisabled();
+		const saved = store.read();
+		if (saved.kind !== 'active') throw new Error('Missing unconfirmed task');
+		const attempt = saved.task.draft?.commitAttempt;
+		if (!attempt) throw new Error('Missing create attempt');
+		expect(saved.task.state.kind).toBe('unconfirmed');
+		expect(saved.task.draft?.phase).toBe('unconfirmed');
+		expect(decideAgentAsk(saved.task, 'rename it')).toEqual({
+			kind: 'refuse',
+			reason: 'unconfirmed',
+		});
+		await userEvent.fill(askInput(), 'rename it');
+		await userEvent.keyboard('{Enter}');
+		expect(scripted.answers).toHaveLength(1);
+		expect(store.read()).toEqual(saved);
+		expect(central.sent).toHaveLength(1);
+		await userEvent.click(check);
+		await expectFoldedInPane();
+		expect(
+			central.sent.map((frame) => [frame.request.call, frame.request.envelope.body['operationId']]),
+		).toEqual([
+			['createOrganizationWorkspace', attempt.attemptId],
+			['createOrganizationWorkspace', attempt.attemptId],
+		]);
+		expect(store.read()).toEqual({ kind: 'ended', taskId: saved.task.taskId });
+		expect(draftChip().elements()).toEqual([]);
+	});
 	it('shows “No longer available” with Cancel when the draft’s target is gone (R6)', async () => {
 		const taskMemory = createAgentTaskMemory();
 		createAgentTaskStore({
@@ -464,7 +464,6 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		await openWithShortcut();
 		await expect.element(page.getByText('No longer available', { exact: true })).toBeVisible();
 		await userEvent.click(page.getByRole('button', { name: 'Cancel' }));
-		await userEvent.keyboard('{Escape}');
 		await expectFoldedInPane();
 		expect(draftChip().elements()).toEqual([]);
 	});
@@ -497,7 +496,6 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 			organizationId: NORTH.organizationId,
 		}).read();
 		expect(snapshot.kind).toBe('ended');
-		await userEvent.keyboard('{Escape}');
 		await expectFoldedInPane();
 		expect(draftChip().elements()).toEqual([]);
 	});

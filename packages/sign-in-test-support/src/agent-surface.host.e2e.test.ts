@@ -3,6 +3,11 @@ import type { Locator, Page } from 'playwright';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
+import {
+	checkBoardsPublication,
+	checkHeldOrganizationSwitch,
+	prepareOrganizationSwitch,
+} from '#sign-in-test-support/test-fixtures/agent-surface-e2e-checks';
 import { withAgentJourney } from '#sign-in-test-support/test-fixtures/agent-surface-journey';
 import { useCentralProcessTeardown } from '#sign-in-test-support/test-fixtures/b2e/central-control-process';
 import { jointArtifactsDirectory } from '#sign-in-test-support/test-fixtures/b2e/joint-central-pins';
@@ -207,6 +212,16 @@ async function checkStreaming(page: Page, model: ScriptedModel): Promise<void> {
 		expect(JSON.stringify(model.calls)).not.toContain(secret);
 }
 
+async function expectCancelled(page: Page): Promise<void> {
+	await page.locator('[data-agent-openness="folded"]').waitFor({ state: 'attached' });
+	expect(await page.locator('[data-agent-turn], [data-agent-task-card]').count()).toBe(0);
+}
+
+async function reopenAgent(page: Page): Promise<void> {
+	await page.keyboard.press('Control+k');
+	await controls(page).input.waitFor();
+}
+
 async function checkRollback(page: Page, model: ScriptedModel): Promise<void> {
 	const { surface, ask, name, button, turns } = controls(page);
 	const count = await turns.count();
@@ -221,7 +236,32 @@ async function checkRollback(page: Page, model: ScriptedModel): Promise<void> {
 	await retry;
 	await surface.locator('[data-agent-reply]').last().filter({ hasText: 'Ready' }).waitFor();
 	expect(model.tasks.at(-1)?.submissionId).toBe(before);
+	expect(model.tasks.at(-1)?.prompt).toBe('Describe this draft');
 	expect(await turns.count()).toBe(count + 1);
+
+	const refused = 'Do not retain this refused ask';
+	const previous = await turns.allTextContents();
+	model.limitNext();
+	await ask(refused);
+	await surface.getByText('Too many requests. Try again in 23 seconds.', { exact: true }).waitFor();
+	const refusedId = model.tasks.at(-1)?.submissionId;
+	expect(model.tasks.at(-1)?.prompt).toBe(refused);
+	expect(await turns.allTextContents()).toEqual(previous);
+	const different = model.enqueue([JSON.stringify({ ...answer, reply: 'Replacement answer' })]);
+	await ask('What else can I do?');
+	await surface
+		.locator('[data-agent-reply]')
+		.last()
+		.filter({ hasText: 'Replacement answer' })
+		.waitFor();
+	await different;
+	expect(model.tasks.at(-1)?.submissionId).not.toBe(refusedId);
+	expect(model.tasks.at(-1)?.task.turns.map((turn) => turn.ask)).not.toContain(refused);
+	expect(await turns.count()).toBe(previous.length + 1);
+	expect((await turns.allTextContents()).slice(0, -1)).toEqual(previous);
+	expect(await turns.filter({ hasText: refused }).count()).toBe(0);
+	expect(await surface.locator('[data-agent-reply]').filter({ hasText: refused }).count()).toBe(0);
+	expect(await name.inputValue()).toBe('release-lab');
 
 	for (const operation of ['Stop', 'stall'] as const) {
 		const held = modelGate();
@@ -257,6 +297,7 @@ async function checkRollback(page: Page, model: ScriptedModel): Promise<void> {
 		await surface.locator('[data-agent-reply]').last().filter({ hasText: 'Recovered' }).waitFor();
 	}
 	await button('Cancel').click();
+	await expectCancelled(page);
 	await turns.first().waitFor({ state: 'detached' });
 }
 
@@ -280,6 +321,7 @@ async function checkRejections(page: Page, model: ScriptedModel): Promise<void> 
 		'Sorry, not a document.',
 	];
 	for (const text of malformed) {
+		await reopenAgent(page);
 		const before = model.tasks.length;
 		const response = page.waitForResponse((reply) => new URL(reply.url()).pathname === composePath);
 		const ended = model.enqueue([text]);
@@ -301,7 +343,9 @@ async function checkRejections(page: Page, model: ScriptedModel): Promise<void> 
 		expect(model.tasks[before + 1]?.submissionId).toBe(model.tasks[before]?.submissionId);
 		expect(await turns.count()).toBe(1);
 		await button('Cancel').click();
+		await expectCancelled(page);
 	}
+	await reopenAgent(page);
 	const held = modelGate();
 	const cancelled = model.enqueue([
 		'{"mode":"show","drawerSize":null,"reply":"Early',
@@ -315,6 +359,7 @@ async function checkRejections(page: Page, model: ScriptedModel): Promise<void> 
 		(request) => new URL(request.url()).pathname === composePath,
 	);
 	await button('Cancel').click();
+	await expectCancelled(page);
 	expect((await failed).failure()?.errorText).toContain('ERR_ABORTED');
 	held.release();
 	await cancelled;
@@ -323,6 +368,7 @@ async function checkRejections(page: Page, model: ScriptedModel): Promise<void> 
 }
 
 async function checkTrustedRemoval(page: Page, model: ScriptedModel): Promise<void> {
+	await reopenAgent(page);
 	const { ask, surface, button } = controls(page);
 	const ended = model.enqueue([
 		JSON.stringify({
@@ -360,6 +406,7 @@ async function checkTrustedRemoval(page: Page, model: ScriptedModel): Promise<vo
 	await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await dialog.waitFor({ state: 'detached' });
 	await button('Cancel').click();
+	await expectCancelled(page);
 }
 
 async function prepare(harness: Harness, model: ScriptedModel): Promise<string> {
@@ -388,6 +435,28 @@ async function prepare(harness: Harness, model: ScriptedModel): Promise<string> 
 }
 
 for (const host of hosts) {
+	it.each(viewports)(
+		`Boards publication and held organization switch on ${host} at $width × $height`,
+		async (viewport) => {
+			await runProofBrowserScenario((signal) =>
+				withAgentJourney({
+					host,
+					...viewport,
+					signal,
+					realCentral: false,
+					prepare: async (harness, model) => {
+						const firstId = await prepare(harness, model);
+						await prepareOrganizationSwitch(harness, firstId);
+						return firstId;
+					},
+					observe: async ({ page }, model) => {
+						await checkBoardsPublication(page, model);
+						await checkHeldOrganizationSwitch(page, model);
+					},
+				}),
+			);
+		},
+	);
 	it.each(viewports)(`agent surface on ${host} at $width × $height`, async (viewport) => {
 		await runProofBrowserScenario((signal) =>
 			withAgentJourney({

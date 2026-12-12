@@ -28,11 +28,14 @@ const asks = [
 // Both timestamps use this document's timeline. An animation frame after visible output
 // gives the browser a paint opportunity. Headers, the prompt and an empty card do not qualify.
 async function measureAsk(page: Page, prompt: string): Promise<number | null> {
+	await page.locator('[data-sb-agent-trigger]:visible').first().waitFor();
+	await page.keyboard.press('Control+k');
 	const surface = page.locator('[data-agent-surface]');
 	const input = surface.getByRole('combobox', { name: 'Ask Switchboard' });
 	await input.fill(prompt);
 	expect(await surface.locator('[data-agent-turn]').count()).toBe(0);
 	await input.evaluate((element) => {
+		document.documentElement.setAttribute('data-agent-measuring', '');
 		element.addEventListener(
 			'keydown',
 			(event) => {
@@ -90,15 +93,40 @@ async function measureAsk(page: Page, prompt: string): Promise<number | null> {
 	);
 	await input.press('Enter');
 	await submitted;
-	await surface.locator('[data-first-output-ms]').waitFor();
-	const value = await input.getAttribute('data-first-output-ms');
-	const elapsed = value === null || value === 'miss' ? null : Number(value);
-	await surface
-		.getByRole('button', { name: 'Stop', exact: true })
-		.waitFor({ state: 'hidden', timeout: 65_000 });
-	await surface.getByRole('button', { name: 'Cancel', exact: true }).click();
-	await surface.locator('[data-agent-turn]').waitFor({ state: 'detached' });
-	return elapsed;
+	// A go-to-page action can replace the document even at the same pathname. No observed
+	// paint before that boundary counts as a miss, never as a fast response.
+	const sample = await page.waitForFunction(() => {
+		if (!document.documentElement.hasAttribute('data-agent-measuring')) return 'navigated';
+		return document.querySelector('[data-first-output-ms]')?.getAttribute('data-first-output-ms');
+	});
+	const value = await sample.jsonValue();
+	if (value !== 'navigated') {
+		await page.waitForFunction(
+			() => {
+				if (!document.documentElement.hasAttribute('data-agent-measuring')) return true;
+				const buttons = Array.from(
+					document.querySelectorAll<HTMLButtonElement>('[data-agent-surface] button'),
+				);
+				if (buttons.some((button) => button.textContent?.trim() === 'Stop')) return false;
+				const cancel = buttons.find(
+					(button) => button.textContent?.trim() === 'Cancel' && !button.disabled,
+				);
+				if (!cancel) return false;
+				cancel.click();
+				return true;
+			},
+			undefined,
+			{ timeout: 65_000 },
+		);
+		await page.waitForFunction(
+			() =>
+				!document.documentElement.hasAttribute('data-agent-measuring') ||
+				(document.querySelector('[data-agent-openness="folded"]') !== null &&
+					document.querySelector('[data-agent-turn]') === null),
+		);
+	}
+	await page.waitForLoadState('domcontentloaded');
+	return !value || value === 'miss' || value === 'navigated' ? null : Number(value);
 }
 
 it('hosted agent latency from Enter to painted output (requires AGENT_SURFACE_LATENCY_ORIGIN)', async (context) => {
@@ -123,7 +151,6 @@ it('hosted agent latency from Enter to painted output (requires AGENT_SURFACE_LA
 		if (new URL(page.url()).origin !== origin.origin)
 			throw new Error('Unexpected signed-in origin.');
 		await page.goto(new URL('/approvals', origin).href);
-		await page.locator('[data-sb-agent-trigger]:visible').first().click();
 		const measurements: (number | null)[] = [];
 		for (const prompt of asks) {
 			if (new URL(page.url()).origin !== origin.origin)

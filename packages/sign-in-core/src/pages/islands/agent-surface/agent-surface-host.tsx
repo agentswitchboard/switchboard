@@ -274,13 +274,20 @@ function AgentSurfaceHostScope(
 		navigate,
 		labelFor: fieldLabelFor,
 	});
-	function cancelTask(): void {
+	function clearTaskOnly(): void {
 		const current = taskRef.current;
 		if (!current || current.state.kind === 'committing') return;
 		exchange.retire();
 		stores.task.endTask(current.taskId);
 		setTask(null);
 		setNotice(null);
+		setInputText('');
+		setSelectedMatchIndex(null);
+	}
+	function cancelTask(): void {
+		if (taskRef.current?.state.kind === 'committing') return;
+		clearTaskOnly();
+		foldSurface();
 	}
 	const commit = useAgentCommit({
 		ports: props,
@@ -446,7 +453,7 @@ function AgentSurfaceHostScope(
 						limitReached={exchange.limitReached}
 						onNewTask={() => {
 							if (!task.draft || window.confirm('Discard this draft and start a new task?'))
-								cancelTask();
+								clearTaskOnly();
 						}}
 					/>
 				)
