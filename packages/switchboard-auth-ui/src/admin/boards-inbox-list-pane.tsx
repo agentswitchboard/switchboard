@@ -150,7 +150,8 @@ function MentionCard(props: {
 				item.read ? 'border-wb-border' : 'border-wb-border-attention',
 			)}
 		>
-			<div className="flex min-w-0 items-center gap-2 text-xs">
+			{/* Wraps in a narrow list pane, so Unread and the time never squeeze the author to nothing. */}
+			<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
 				<span className="min-w-0 truncate font-bold text-foreground">{author.label}</span>
 				{item.read ? null : (
 					<Badge variant="warning" dot>
