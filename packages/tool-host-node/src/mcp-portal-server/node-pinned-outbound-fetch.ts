@@ -2,7 +2,9 @@ import { lookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 import { isIPv6, type LookupFunction } from 'node:net';
 
-import type { OutboundFetch, ResolveHostAddresses } from '@agent-collaboration/tool-vault-core';
+import type { ResolveHostAddresses } from '@agent-collaboration/tool-vault-core';
+
+import type { NodeVaultOAuthOutboundPorts } from '#node-host/mcp-portal-server/node-vault-oauth-callback';
 
 /**
  * Node outbound ports for the Vault's guarded dispatch. The guard resolves the pinned host and
@@ -24,7 +26,7 @@ function pinnedLookup(address: string): LookupFunction {
 	};
 }
 
-export const pinnedHttpsOutboundFetch: OutboundFetch = async (url, init) => {
+export const pinnedHttpsOutboundFetch: NodeVaultOAuthOutboundPorts['fetch'] = async (url, init) => {
 	const target = new URL(url);
 	const address = init.resolvedAddresses[0];
 	if (address === undefined || target.protocol !== 'https:') {
@@ -37,7 +39,11 @@ export const pinnedHttpsOutboundFetch: OutboundFetch = async (url, init) => {
 				port: target.port === '' ? 443 : Number(target.port),
 				path: `${target.pathname}${target.search}`,
 				method: init.method,
-				headers: { ...init.headers, 'content-length': String(Buffer.byteLength(init.body)) },
+				agent: false,
+				headers:
+					init.method === 'GET'
+						? init.headers
+						: { ...init.headers, 'content-length': String(Buffer.byteLength(init.body)) },
 				servername: target.hostname,
 				lookup: pinnedLookup(address),
 				signal: init.signal,
@@ -47,18 +53,30 @@ export const pinnedHttpsOutboundFetch: OutboundFetch = async (url, init) => {
 				for (const [name, value] of Object.entries(incoming.headers)) {
 					if (typeof value === 'string') headers.set(name, value);
 				}
-				const body = new ReadableStream<Uint8Array>({
+				const status = incoming.statusCode ?? 502;
+				const empty = status === 204 || status === 205 || status === 304;
+				if (empty) {
+					incoming.resume();
+					resolve(new Response(null, { status, headers }));
+					return;
+				}
+				const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
 					start(controller) {
-						incoming.on('data', (chunk: Buffer) => controller.enqueue(new Uint8Array(chunk)));
+						incoming.on('data', (chunk: Buffer) => {
+							controller.enqueue(new Uint8Array(chunk));
+							if (controller.desiredSize === 0) incoming.pause();
+						});
 						incoming.on('end', () => controller.close());
 						incoming.on('error', (error) => controller.error(error));
+					},
+					pull() {
+						incoming.resume();
 					},
 					cancel() {
 						incoming.destroy();
 					},
 				});
-				const status = incoming.statusCode ?? 502;
-				resolve(new Response(status === 204 || status === 304 ? null : body, { status, headers }));
+				resolve(new Response(body, { status, headers }));
 			},
 		);
 		outgoing.on('error', reject);
