@@ -35,10 +35,7 @@ export interface StepUpConfirmationFormProps {
 	readonly description?: string;
 	readonly pendingMethod?: StepUpPendingMethod;
 	readonly errorMessage?: string | null;
-	/**
-	 * The notice's tone. When omitted, a message that mentions the passkey reads as a `warning`
-	 * fallback and any other message as `destructive`.
-	 */
+	/** Defaults to destructive. Callers use warning for a passkey fallback. */
 	readonly noticeTone?: StepUpNoticeTone;
 	readonly showPasskeyOption?: boolean;
 	readonly showCancel?: boolean;
@@ -98,9 +95,8 @@ const noticeIconClass: Readonly<Record<StepUpNoticeTone, string>> = {
 	destructive: 'size-4 shrink-0 text-destructive',
 };
 
-function resolveNoticeTone(message: string, tone: StepUpNoticeTone | undefined): StepUpNoticeTone {
-	if (tone !== undefined) return tone;
-	return message.toLowerCase().includes('passkey') ? 'warning' : 'destructive';
+function resolveNoticeTone(tone: StepUpNoticeTone | undefined): StepUpNoticeTone {
+	return tone ?? 'destructive';
 }
 
 /**
@@ -122,7 +118,7 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 		requestedMethod === 'passkey' && !showPasskey ? 'app' : requestedMethod;
 	const embedded = props.embedded === true;
 	const errorMessage = props.errorMessage ?? '';
-	const noticeTone = resolveNoticeTone(errorMessage, props.noticeTone);
+	const noticeTone = resolveNoticeTone(props.noticeTone);
 	const showCancel = props.showCancel !== false && props.onCancel !== undefined;
 
 	const selectMethod = (next: StepUpMethodView): void => {

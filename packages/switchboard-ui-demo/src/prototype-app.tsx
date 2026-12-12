@@ -28,13 +28,15 @@ import {
 	type SwitchboardDestination,
 } from '@agent-collaboration/switchboard-ui';
 import { cn } from 'cn';
-import { useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 
 import { AppShellViews } from './app-shell-views';
 import { CeremonyViews } from './ceremony-views';
 import { DemoControls } from './demo-controls';
 import {
+	APPROVALS_QUERY_KEYS,
 	browserPrototypeQuery,
+	buildNonApprovalsUrlSearch,
 	initialViewport,
 	type ApprovalsDeepLinkRequest,
 	type PrototypeQuery,
@@ -94,6 +96,16 @@ export function SwitchboardPrototypeApp(): ReactElement {
 	// Read once on mount: the URL picks the starting frame, the demo controls take over after.
 	const [query] = useState(browserPrototypeQuery);
 	const [state, setState] = useState<PrototypeState>(() => initialStateFor(query));
+	useEffect((): void => {
+		if (state.appRoute === 'approvals' || typeof window === 'undefined') return;
+		const url = new URL(window.location.href);
+		const leavingApprovals =
+			url.searchParams.get('route') === 'approvals' ||
+			APPROVALS_QUERY_KEYS.some((key) => url.searchParams.has(key));
+		if (!leavingApprovals) return;
+		url.search = buildNonApprovalsUrlSearch(url.search, state.appRoute);
+		window.history.replaceState(null, '', url);
+	}, [state.appRoute]);
 	const simulatedPhone = !query.clean && state.viewport === 'phone';
 	const [resetVersion, setResetVersion] = useState(0);
 	const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -295,6 +307,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 				description={shownSessionStepUp.description}
 				pendingMethod={stepUpPending}
 				errorMessage={stepUpError}
+				noticeTone={stepUpError === PASSKEY_FAILED_WORDS ? 'warning' : 'destructive'}
 				showPasskeyOption
 				activeMethod={stepUpMethod}
 				onActiveMethodChange={(method): void => {
@@ -802,6 +815,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 					description={shownSessionStepUp.description}
 					pendingMethod={stepUpPending}
 					errorMessage={stepUpError}
+					noticeTone={stepUpError === PASSKEY_FAILED_WORDS ? 'warning' : 'destructive'}
 					showPasskeyOption
 					activeMethod={stepUpMethod}
 					onActiveMethodChange={(method): void => {

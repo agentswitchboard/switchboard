@@ -3,6 +3,7 @@ import {
 	StepUpConfirmationDialog,
 	StepUpConfirmationForm,
 	type StepUpMethodView,
+	type StepUpNoticeTone,
 	type StepUpPendingMethod,
 } from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import * as React from 'react';
@@ -50,6 +51,9 @@ export function StepUpConfirmation(props: StepUpConfirmationProps): React.ReactE
 	const { confirmPasskey } = props;
 	const [verifying, setVerifying] = React.useState<StepUpPendingMethod>(null);
 	const [error, setError] = React.useState<string | null>(props.initialError ?? null);
+	const [errorTone, setErrorTone] = React.useState<StepUpNoticeTone>(
+		props.initialError === passkeyNotCompletedWords ? 'warning' : 'destructive',
+	);
 	const [activeMethod, setActiveMethod] = React.useState<StepUpMethodView>(() => {
 		const initial = props.initialMethod ?? (confirmPasskey === undefined ? 'app' : 'passkey');
 		// A passkey is only ever shown while one is offered.
@@ -68,9 +72,10 @@ export function StepUpConfirmation(props: StepUpConfirmationProps): React.ReactE
 		if (verifying !== null) return;
 		setError(null);
 		setVerifying(method);
-		const failed = (words: string): void => {
+		const failed = (words: string, tone: StepUpNoticeTone): void => {
 			setVerifying(null);
 			setError(words);
+			setErrorTone(tone);
 			// A passkey that did not complete leaves the person one step from a code.
 			if (method === 'passkey') setActiveMethod('app');
 		};
@@ -81,11 +86,11 @@ export function StepUpConfirmation(props: StepUpConfirmationProps): React.ReactE
 					props.finish(true);
 					return;
 				}
-				failed(failedWords[method]);
+				failed(failedWords[method], method === 'passkey' ? 'warning' : 'destructive');
 			},
 			(): void => {
 				if (!mounted.current) return;
-				failed(unansweredWords);
+				failed(unansweredWords, 'destructive');
 			},
 		);
 	}
@@ -102,6 +107,7 @@ export function StepUpConfirmation(props: StepUpConfirmationProps): React.ReactE
 				{...(props.description === undefined ? {} : { description: props.description })}
 				pendingMethod={verifying}
 				errorMessage={error}
+				noticeTone={errorTone}
 				showPasskeyOption={confirmPasskey !== undefined}
 				activeMethod={activeMethod}
 				onActiveMethodChange={changeMethod}
@@ -129,6 +135,7 @@ export function StepUpConfirmation(props: StepUpConfirmationProps): React.ReactE
 			{...(props.description === undefined ? {} : { description: props.description })}
 			pendingMethod={verifying}
 			errorMessage={error}
+			noticeTone={errorTone}
 			showPasskeyOption={confirmPasskey !== undefined}
 			activeMethod={activeMethod}
 			onActiveMethodChange={changeMethod}

@@ -6,7 +6,11 @@ import { expect, it, vi } from 'vitest';
 import { approvalToPrepare } from './approval-queue';
 import { ApprovalsInboxView, type ApprovalsInboxViewProps } from './approvals-inbox-view';
 import { SwitchboardPrototypeApp } from './prototype-app';
-import { buildApprovalsUrlSearch, readPrototypeQuery } from './prototype-query';
+import {
+	buildApprovalsUrlSearch,
+	buildNonApprovalsUrlSearch,
+	readPrototypeQuery,
+} from './prototype-query';
 import { createInitialPrototypeState } from './prototype-state';
 
 function findButton(element: ParentNode, label: string): HTMLButtonElement {
@@ -93,6 +97,8 @@ it.each([
 			expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(count);
 			const input = searchApprovals(queue, 'no such request');
 			expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(0);
+			expect(queue.textContent).toContain('No approvals match.');
+			expect(findButton(queue, 'Clear search and filters')).toBeTruthy();
 			expect(reader.textContent).not.toContain('Nothing is waiting on you.');
 			expect(reader.textContent).toContain('No approvals match your current filters.');
 			act(() => findButton(reader, 'Clear search and filters').click());
@@ -104,6 +110,24 @@ it.each([
 	);
 });
 
+it('shows no clear action in either pane when nothing is waiting', () => {
+	const state = createInitialPrototypeState();
+	const props = inboxProps({
+		...state,
+		approvalRequests: [],
+		sessionActionApprovals: [],
+		sessionJoinApproval: { ...state.sessionJoinApproval, status: 'approved' },
+		deviceApproval: { ...state.deviceApproval, status: 'denied' },
+	});
+	withMountedInbox(props, (queue: Element, reader: Element): void => {
+		expect(queue.textContent).toContain('Waiting 0');
+		for (const pane of [queue, reader]) {
+			expect(pane.textContent).toContain('Nothing is waiting on you.');
+			expect(pane.textContent).not.toContain('Clear search and filters');
+		}
+	});
+});
+
 it('distinguishes an empty Decided tab from a filtered result', () => {
 	const state = createInitialPrototypeState();
 	const props = inboxProps({
@@ -113,6 +137,11 @@ it('distinguishes an empty Decided tab from a filtered result', () => {
 	withMountedInbox(
 		{ ...props, initialStatus: 'terminal' },
 		(queue: Element, reader: Element): void => {
+			expect(queue.textContent).toContain('Decided 0');
+			for (const pane of [queue, reader]) {
+				expect(pane.textContent).toContain('No decided approvals yet.');
+				expect(pane.textContent).not.toContain('Clear search and filters');
+			}
 			searchApprovals(queue, 'no such request');
 			expect(reader.textContent).toBe('No decided approvals yet.');
 			expect(reader.querySelector('button')).toBeNull();
@@ -241,6 +270,48 @@ it('round-trips approval search, filters, selection and Decided while preserving
 			selectedId: null,
 		}),
 	).toBe(original);
+});
+
+it.each(['decided', 'all'])(
+	'removes the %s approval tab and filters but keeps the demo frame',
+	(tab) => {
+		const frame = '?clean=1&route=approvals&loc=docked&open=1&viewport=desktop';
+		const search = `${frame}&tab=${tab}&q=release&kind=CLI&machine=mac-studio-01&workspace=ws-default&selected=req-1`;
+		expect(buildNonApprovalsUrlSearch(search, 'workspaces')).toBe(
+			'?clean=1&route=workspaces&loc=docked&open=1&viewport=desktop',
+		);
+		expect(buildNonApprovalsUrlSearch('?route=workspaces&tab=manage&q=old', 'workspaces')).toBe(
+			'?route=workspaces&tab=manage',
+		);
+	},
+);
+
+it('replaces the Approvals URL when opening Workspaces without adding history', () => {
+	const container = document.createElement('div');
+	document.body.append(container);
+	const root = createRoot(container);
+	const originalUrl = window.location.href;
+	const historyLength = window.history.length;
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	try {
+		window.history.replaceState(
+			null,
+			'',
+			'?clean=1&route=approvals&loc=pane&viewport=desktop&tab=all&q=release&kind=CLI+session&machine=mac-studio-01&workspace=ws-default&selected=apr-session-join#demo',
+		);
+		act(() => root.render(createElement(SwitchboardPrototypeApp)));
+		expect(container.querySelector('[data-sb-approval-kind="sessionJoin"]')).not.toBeNull();
+		act(() => findButton(container, 'Workspaces').click());
+		expect(container.querySelector('[data-sb-view="boards-inbox"]')).not.toBeNull();
+		expect(window.location.search).toBe('?clean=1&route=workspaces&loc=pane&viewport=desktop');
+		expect(window.location.hash).toBe('#demo');
+		expect(window.history.length).toBe(historyLength);
+	} finally {
+		act(() => root.unmount());
+		container.remove();
+		window.history.replaceState(null, '', originalUrl);
+		vi.unstubAllGlobals();
+	}
 });
 
 it('restores a shared URL on mount and replaces a stale selection with the visible request', () => {

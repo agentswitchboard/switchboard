@@ -306,6 +306,7 @@ it('fits the step-up dialog on a 390px phone: no overflow, one ceremony mark, th
 			heading: 'Confirm your session decision',
 			description: 'Confirm approving session admission in release-lab.',
 			errorMessage: "Passkey didn't complete — use a code or retry.",
+			noticeTone: 'warning',
 			activeMethod: 'app',
 			onActiveMethodChange: vi.fn(),
 			onConfirmPasskey: vi.fn(),

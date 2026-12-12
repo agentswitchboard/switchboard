@@ -122,10 +122,18 @@ it.each([
 	{
 		label: 'a passkey that did not complete',
 		errorMessage: "Passkey didn't complete — use a code or retry.",
-		noticeTone: undefined,
+		noticeTone: 'warning',
 		expectedTone: 'warning',
 		boxClass: 'bg-muted/40',
 		iconClass: 'text-warning',
+	},
+	{
+		label: 'a refusal that mentions a passkey without an explicit tone',
+		errorMessage: "This passkey isn't registered.",
+		noticeTone: undefined,
+		expectedTone: 'destructive',
+		boxClass: 'bg-destructive-tint',
+		iconClass: 'text-destructive',
 	},
 	{
 		label: 'a refused code',

@@ -475,6 +475,9 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 										description={fallbackDescription(shownFallback.decision)}
 										pendingMethod={shownFallback.pending}
 										errorMessage={shownFallback.error}
+										noticeTone={
+											shownFallback.error === PASSKEY_FAILED_WORDS ? 'warning' : 'destructive'
+										}
 										showPasskeyOption
 										activeMethod={shownFallback.method}
 										onActiveMethodChange={(method): void => {
@@ -506,6 +509,7 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 					description={fallbackDescription(shownFallback.decision)}
 					pendingMethod={shownFallback.pending}
 					errorMessage={shownFallback.error}
+					noticeTone={shownFallback.error === PASSKEY_FAILED_WORDS ? 'warning' : 'destructive'}
 					showPasskeyOption
 					activeMethod={shownFallback.method}
 					onActiveMethodChange={(method): void => {

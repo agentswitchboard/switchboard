@@ -54,6 +54,7 @@ const ROUTES: readonly SwitchboardDestination[] = [
 ];
 const WORKSPACES_TABS: readonly WorkspacesTab[] = ['boards', 'manage'];
 const APPROVALS_TABS: readonly ApprovalsTab[] = ['waiting', 'decided', 'all'];
+export const APPROVALS_QUERY_KEYS = ['q', 'kind', 'machine', 'workspace', 'selected'] as const;
 const AGENT_LOCATIONS: readonly AgentSurfaceLocation[] = ['pane', 'floating', 'docked'];
 const VIEWPORTS: readonly ViewportMode[] = ['desktop', 'phone'];
 
@@ -103,6 +104,18 @@ export function buildApprovalsUrlSearch(currentSearch: string, state: ApprovalsU
 		if (value.length === 0) params.delete(key);
 		else params.set(key, value);
 	}
+	return params.size === 0 ? '' : `?${params.toString()}`;
+}
+
+export function buildNonApprovalsUrlSearch(
+	currentSearch: string,
+	route: SwitchboardDestination,
+): string {
+	const params = new URLSearchParams(currentSearch);
+	for (const key of APPROVALS_QUERY_KEYS) params.delete(key);
+	const tab = params.get('tab');
+	if (tab === 'decided' || tab === 'all') params.delete('tab');
+	if (params.has('route') || route !== 'approvals') params.set('route', route);
 	return params.size === 0 ? '' : `?${params.toString()}`;
 }
 

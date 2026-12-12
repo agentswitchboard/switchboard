@@ -160,6 +160,11 @@ interface QueueListProps {
 export function ApprovalQueueList(props: QueueListProps): ReactElement {
 	const { status, waitingCount, items, visible, filters, onFilter } = props;
 	const machines = machineOptions(items);
+	const hasActiveFilter =
+		filters.query.trim().length > 0 ||
+		filters.kind.length > 0 ||
+		filters.machine.length > 0 ||
+		filters.workspace.length > 0;
 	return (
 		<div className="flex min-w-0 flex-col p-3">
 			<Tabs
@@ -219,14 +224,24 @@ export function ApprovalQueueList(props: QueueListProps): ReactElement {
 			</div>
 			{visible.length === 0 ? (
 				<div className="flex flex-col items-center gap-1 py-5 text-sm text-muted-foreground">
-					No approvals match.
-					<button
-						type="button"
-						className="cursor-pointer text-primary-text hover:underline"
-						onClick={(): void => onFilter(emptyQueueFilters)}
-					>
-						Clear search and filters
-					</button>
+					{hasActiveFilter ? (
+						<>
+							No approvals match.
+							<button
+								type="button"
+								className="cursor-pointer text-primary-text hover:underline"
+								onClick={(): void => onFilter(emptyQueueFilters)}
+							>
+								Clear search and filters
+							</button>
+						</>
+					) : status === 'terminal' ? (
+						'No decided approvals yet.'
+					) : status === 'all' ? (
+						'No approvals yet.'
+					) : (
+						'Nothing is waiting on you.'
+					)}
 				</div>
 			) : null}
 			<ul aria-label="Approval queue" className="flex min-w-0 flex-col gap-2">
