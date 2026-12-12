@@ -5,6 +5,7 @@ import type {
 } from '@agent-collaboration/switchboard-auth-ui';
 import {
 	Button,
+	IconTooltip,
 	Spinner,
 	SwitchboardShell,
 	toast,
@@ -24,10 +25,11 @@ import {
 	WorkspacesSectionView,
 	type UpdateDemoWorkspace,
 } from './admin-sections-view';
+import { approvalToPrepare } from './approval-queue';
 import { ApprovalsInboxView, type ApprovalsInboxViewProps } from './approvals-inbox-view';
-import { BoardsWorkbenchDemo } from './boards-workbench-demo';
+import { BoardsWorkbenchDemo, STAGING_THREAD } from './boards-workbench-demo';
 import { useDemoAgentSurface } from './demo-agent-surface';
-import type { WorkspacesTab } from './prototype-query';
+import type { ApprovalsDeepLinkRequest, WorkspacesTab } from './prototype-query';
 import {
 	DEMO_VIEWER,
 	type MachineFixture,
@@ -95,6 +97,8 @@ export interface AppShellViewsProps {
 	readonly initialWorkspacesTab: WorkspacesTab;
 	readonly initialAgentLocation: AgentSurfaceLocation;
 	readonly initialAgentOpen: boolean;
+	readonly approvalsLink: ApprovalsDeepLinkRequest | null;
+	readonly onOpenApprovals: (target: Omit<ApprovalsDeepLinkRequest, 'version'>) => void;
 	readonly onRouteChange: (route: SwitchboardDestination) => void;
 	readonly onNavigateFlow: (flow: PrototypeFlow) => void;
 	readonly onOpenMobileNav: () => void;
@@ -125,6 +129,7 @@ export interface AppShellViewsProps {
 	 * rendered while `sessionStepUpOpen` is false, so the shelf animates closed.
 	 */
 	readonly sessionStepUp?: ReactNode;
+	readonly sessionStepUpRequestId: string | null;
 	readonly sessionStepUpOpen?: boolean;
 	readonly onDecideSessionJoin: (requestId: string, decision: 'approved' | 'declined') => void;
 	readonly onToggleDeviceWorkspace: (workspaceId: string, checked: boolean) => void;
@@ -147,7 +152,11 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 	const forcedPhone = shellIsPhone === true;
 	const [workspacesTab, setWorkspacesTab] = useState<WorkspacesTab>(props.initialWorkspacesTab);
 	const [agentFilterLabel, setAgentFilterLabel] = useState<string | null>(null);
+	const [preparedApprovalId, setPreparedApprovalId] = useState<string | null>(null);
+	const [boardThreadId, setBoardThreadId] = useState<string | null>(null);
+	if (state.appRoute !== 'approvals' && preparedApprovalId !== null) setPreparedApprovalId(null);
 	const agent = useDemoAgentSurface({
+		activeRoute: state.appRoute,
 		initialLocation: props.initialAgentLocation,
 		initialOpen: props.initialAgentOpen,
 		...(forcedPhone ? { forcedTier: 'phone' as const } : {}),
@@ -160,11 +169,20 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			setWorkspacesTab('boards');
 			onRouteChange('workspaces');
 		},
+		onPrepareApproval: (prompt: string): boolean => {
+			const requestId = approvalToPrepare(state, prompt);
+			setPreparedApprovalId(requestId);
+			if (requestId === null) return false;
+			onRouteChange('approvals');
+			return true;
+		},
 		onGoToApprovals: (): void => {
 			onRouteChange('approvals');
 		},
 	});
-	const onWorkbench = state.appRoute === 'workspaces' && workspacesTab === 'boards';
+	const onWorkbench =
+		(state.appRoute === 'workspaces' && workspacesTab === 'boards') ||
+		state.appRoute === 'approvals';
 	// As the live host does (agent-surface-slots.tsx): the island drops into the Workbench's reader
 	// column, except on a phone, which keeps the shell's slot since its Workbench may show the list.
 	const workbenchTier = useWorkbenchTier(forcedPhone ? 'phone' : undefined);
@@ -179,25 +197,33 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 		showsPhoneChrome && state.appRoute === 'workspaces' ? (
 			<div
 				data-demo-phone-workspaces-bar=""
-				className={
-					onWorkbench
-						? 'flex shrink-0 items-center justify-end border-b border-wb-border bg-rail px-3 py-2'
-						: 'flex items-center justify-end'
-				}
+				className="flex shrink-0 items-center justify-end border-b border-wb-border bg-rail px-3 py-2"
 			>
 				<WorkspacesTabSwitch tab={workspacesTab} onTabChange={setWorkspacesTab} />
 			</div>
 		) : null;
 	const boardsWorkbench = (
 		<BoardsWorkbenchDemo
+			initialThreadId={boardThreadId}
 			paneSlot={placesAgentInWorkbenchPane ? agent.paneSlot : null}
 			agentFilterLabel={agentFilterLabel}
 			onResetAgentFilter={(): void => {
 				setAgentFilterLabel(null);
 			}}
-			onGoToApprovals={(): void => {
-				onRouteChange('approvals');
-			}}
+			linkedApprovals={state.sessionActionApprovals
+				.filter(
+					(request) =>
+						request.subject.kind === 'sessionAdmission' &&
+						request.workspace === STAGING_THREAD.workspaceName &&
+						request.status === 'waiting',
+				)
+				.map((request) => ({
+					id: request.requestId,
+					question: 'Admit local chat session to workspace?',
+					workspace: request.workspace,
+					expiresLabel: request.expiresLabel,
+					onReview: (): void => props.onOpenApprovals({ selectedId: request.requestId }),
+				}))}
 			{...(forcedPhone ? { forcedTier: 'phone' as const } : {})}
 		/>
 	);
@@ -271,6 +297,36 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 		toast.success('Run `codex-router login` on your Mac to pair it');
 	};
 
+	const compactActions = !showsPhoneChrome && workbenchTier === 'medium';
+	const enrolledLabel = `Enrolled Machines (${String(state.machines.length)})`;
+	const machineActions = (
+		<div className="flex flex-wrap items-center gap-2">
+			<IconTooltip label={enrolledLabel} side="bottom">
+				<Button
+					type="button"
+					aria-label={enrolledLabel}
+					variant="secondary"
+					size={compactActions ? 'icon' : 'sm'}
+					onClick={props.onOpenMachinesDrawer}
+				>
+					<CpuIcon className="size-3.5" />
+					{compactActions ? null : <span>{enrolledLabel}</span>}
+				</Button>
+			</IconTooltip>
+			<IconTooltip label="Enroll Mac" side="bottom">
+				<Button
+					type="button"
+					aria-label="Enroll Mac"
+					size={compactActions ? 'icon' : 'sm'}
+					onClick={handleEnrollMac}
+				>
+					<PlusIcon className="size-3.5" />
+					{compactActions ? null : <span>Enroll Mac</span>}
+				</Button>
+			</IconTooltip>
+		</div>
+	);
+
 	return (
 		<SwitchboardShell
 			organizationName={state.organizationName}
@@ -278,8 +334,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			pendingApprovalCount={pendingCount}
 			account={{ name: DEMO_VIEWER.displayName, email: DEMO_VIEWER.email, roleLabel: 'Owner' }}
 			{...(shellIsPhone === undefined ? {} : { isPhone: shellIsPhone })}
-			wideContent={state.appRoute === 'machines'}
-			fullBleed={onWorkbench}
+			fullBleed={onWorkbench || state.appRoute === 'machines'}
 			onSelectRoute={props.onRouteChange}
 			onOpenMobileNav={props.onOpenMobileNav}
 			onSignOut={(): void => {
@@ -288,6 +343,8 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			topbarRightSlot={
 				state.appRoute === 'workspaces' ? (
 					<WorkspacesTabSwitch tab={workspacesTab} onTabChange={setWorkspacesTab} />
+				) : state.appRoute === 'machines' && !showsPhoneChrome ? (
+					machineActions
 				) : null
 			}
 			agentOpen={agent.agentOpen}
@@ -303,21 +360,24 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 		>
 			{agent.portal}
 
-			{/* Mounted closed before it opens, so its first unfold animates too. */}
-			{state.appRoute === 'approvals' && state.stepUpStyle === 'inline-card' ? (
-				<div
-					className="sb-step-up-shelf"
-					data-open={props.sessionStepUpOpen === true ? 'true' : 'false'}
-					aria-hidden={props.sessionStepUpOpen !== true}
-					inert={props.sessionStepUpOpen !== true}
-				>
-					<div className="sb-step-up-shelf-inner">{props.sessionStepUp}</div>
-				</div>
-			) : null}
 			{state.appRoute === 'approvals' ? (
 				<ApprovalsInboxView
 					state={state}
-					filterQuery=""
+					syncUrl
+					deepLinkRequest={props.approvalsLink}
+					paneSlot={placesAgentInWorkbenchPane ? agent.paneSlot : null}
+					forcedTier={workbenchTier}
+					preparedApprovalId={preparedApprovalId}
+					onClearPreparation={(): void => setPreparedApprovalId(null)}
+					sessionStepUp={props.sessionStepUp}
+					sessionStepUpRequestId={props.sessionStepUpRequestId}
+					sessionStepUpOpen={props.sessionStepUpOpen === true}
+					onOpenBoardThread={(threadId: string): void => {
+						setBoardThreadId(threadId);
+						setAgentFilterLabel(null);
+						setWorkspacesTab('boards');
+						onRouteChange('workspaces');
+					}}
 					onOpenFactorSetup={props.onOpenFactorSetup}
 					onSelectApprovalOption={props.onSelectApprovalOption}
 					onSubmitQuestion={props.onSubmitQuestion}
@@ -351,25 +411,8 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			) : null}
 
 			{state.appRoute === 'machines' ? (
-				<div className="flex min-h-0 flex-1 flex-col gap-4">
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<h2 className="text-xl font-semibold tracking-tight text-foreground">Machines</h2>
-						<div className="flex items-center gap-2">
-							<Button
-								type="button"
-								variant="secondary"
-								size="sm"
-								onClick={props.onOpenMachinesDrawer}
-							>
-								<CpuIcon className="size-3.5" />
-								<span>Enrolled Machines ({state.machines.length})</span>
-							</Button>
-							<Button type="button" size="sm" onClick={handleEnrollMac}>
-								<PlusIcon className="size-3.5" />
-								<span>Enroll Mac</span>
-							</Button>
-						</div>
-					</div>
+				<div className="flex min-h-0 flex-1 flex-col gap-wb-gap p-wb-gap">
+					{showsPhoneChrome ? machineActions : null}
 
 					<Suspense
 						fallback={
@@ -383,7 +426,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 							nodes={graphNodes}
 							edges={graphEdges}
 							onSelectNode={props.onInspectMachine}
-							className="h-full min-h-96 flex-1"
+							className={showsPhoneChrome ? 'min-h-80 flex-1' : 'min-h-0 flex-1'}
 						/>
 					</Suspense>
 				</div>

@@ -45,5 +45,6 @@ export {
 	type StepUpConfirmationFormProps,
 	type StepUpConfirmationViewProps,
 	type StepUpMethodView,
+	type StepUpNoticeTone,
 	type StepUpPendingMethod,
 } from './step-up-confirmation';

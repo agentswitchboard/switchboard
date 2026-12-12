@@ -12,8 +12,8 @@ import {
 	CheckIcon,
 	ChevronDownIcon,
 	ClockIcon,
-	OctagonXIcon,
 	ShieldAlertIcon,
+	SquareIcon,
 	TerminalIcon,
 	XCircleIcon,
 	XIcon,
@@ -281,7 +281,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 									<ConfirmActionButton
 										type="button"
 										size="sm"
-										variant="ghost-destructive"
+										variant="destructive"
 										tone="destructive"
 										state={confirmation.stateFor(abortOption.id)}
 										confirmedLabel="Aborted"
@@ -291,7 +291,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 											handleSelect(abortOption.id, abortOption.effect);
 										}}
 									>
-										<OctagonXIcon className="size-3.5" aria-hidden="true" />
+										<SquareIcon className="size-3 fill-current" aria-hidden="true" />
 										<span>{abortOption.label}</span>
 									</ConfirmActionButton>
 								) : null}
@@ -302,8 +302,8 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 									<ConfirmActionButton
 										type="button"
 										size="sm"
-										variant="secondary"
-										tone="neutral"
+										variant="destructive-outline"
+										tone="destructive"
 										state={confirmation.stateFor(declineOption.id)}
 										confirmedLabel="Declined"
 										aria-keyshortcuts={String(declineOption.id)}
@@ -321,7 +321,8 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 									<ConfirmActionButton
 										type="button"
 										size="sm"
-										variant="secondary"
+										variant="positive-outline"
+										tone="positive"
 										state={confirmation.stateFor(timedAllow.id)}
 										confirmedLabel="Allowed"
 										aria-keyshortcuts={String(timedAllow.id)}
@@ -330,7 +331,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 											handleSelect(timedAllow.id, timedAllow.effect);
 										}}
 									>
-										<ClockIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+										<ClockIcon className="size-3.5" aria-hidden="true" />
 										<span>{timedAllow.label}</span>
 										<OptionLifetimeWarningBadge lasts={timedAllow.lasts} />
 									</ConfirmActionButton>

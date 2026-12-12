@@ -1,21 +1,23 @@
 import { Dialog } from '@base-ui/react/dialog';
 import {
 	Background,
-	Controls,
 	Handle,
+	Panel,
 	Position,
 	ReactFlow,
+	useReactFlow,
 	type Edge,
 	type Node,
 	type NodeProps,
 	type NodeTypes,
 } from '@xyflow/react';
 import { cn } from 'cn';
-import { Maximize2Icon, Minimize2Icon } from 'lucide-react';
+import { Maximize2Icon, MaximizeIcon, Minimize2Icon, MinusIcon, PlusIcon } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
 
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
+import { IconTooltip } from '../ui/tooltip';
 
 export interface SwitchboardGraphNodeData extends Record<string, unknown> {
 	readonly kindLabel: string;
@@ -33,7 +35,7 @@ function SwitchboardNodeCard({ data }: NodeProps<SwitchboardGraphNode>): ReactEl
 	return (
 		<div
 			className={cn(
-				'min-w-44 rounded-lg border bg-card px-3.5 py-2.5 text-left text-foreground transition-colors',
+				'min-w-44 max-w-64 rounded-lg border bg-card px-3.5 py-2.5 text-left wrap-anywhere text-foreground transition-colors',
 				data.selected === true
 					? 'border-primary ring-2 ring-primary/25'
 					: 'border-border hover:border-border-strong',
@@ -65,6 +67,54 @@ const nodeTypes: NodeTypes = {
 const GRAPH_FRAME_CLASS =
 	'relative overflow-hidden rounded-lg border border-border-subtle bg-input';
 const GRAPH_TOGGLE_POSITION = 'absolute top-3 right-3 z-10';
+const FIT_VIEW_OPTIONS = { padding: 0.22, maxZoom: 1 } as const;
+
+function TopologyControls(): ReactElement {
+	const { zoomIn, zoomOut, fitView } = useReactFlow();
+	return (
+		<Panel position="bottom-left" className="flex flex-col gap-1">
+			<IconTooltip label="Zoom in" side="right">
+				<Button
+					type="button"
+					variant="secondary"
+					size="icon-xs"
+					aria-label="Zoom in"
+					onClick={(): void => {
+						void zoomIn();
+					}}
+				>
+					<PlusIcon aria-hidden="true" />
+				</Button>
+			</IconTooltip>
+			<IconTooltip label="Zoom out" side="right">
+				<Button
+					type="button"
+					variant="secondary"
+					size="icon-xs"
+					aria-label="Zoom out"
+					onClick={(): void => {
+						void zoomOut();
+					}}
+				>
+					<MinusIcon aria-hidden="true" />
+				</Button>
+			</IconTooltip>
+			<IconTooltip label="Fit view" side="right">
+				<Button
+					type="button"
+					variant="secondary"
+					size="icon-xs"
+					aria-label="Fit view"
+					onClick={(): void => {
+						void fitView(FIT_VIEW_OPTIONS);
+					}}
+				>
+					<MaximizeIcon aria-hidden="true" />
+				</Button>
+			</IconTooltip>
+		</Panel>
+	);
+}
 
 export interface SwitchboardGraphCanvasProps {
 	readonly nodes: readonly SwitchboardGraphNode[];
@@ -90,6 +140,9 @@ export function SwitchboardGraphCanvas({
 			edges={[...edges]}
 			nodeTypes={nodeTypes}
 			fitView
+			fitViewOptions={FIT_VIEW_OPTIONS}
+			minZoom={0.35}
+			maxZoom={1.5}
 			proOptions={{ hideAttribution: true }}
 			onNodeClick={(_event, node): void => {
 				if (node.data.interactive === true) {
@@ -98,7 +151,7 @@ export function SwitchboardGraphCanvas({
 			}}
 		>
 			<Background gap={20} size={1} />
-			<Controls showInteractive={false} />
+			<TopologyControls />
 		</ReactFlow>
 	);
 
@@ -106,17 +159,19 @@ export function SwitchboardGraphCanvas({
 		<Dialog.Root open={expanded} onOpenChange={setExpanded}>
 			<div
 				data-sb-topology-canvas=""
-				className={cn(GRAPH_FRAME_CLASS, 'min-h-80 w-full', className)}
+				className={cn(GRAPH_FRAME_CLASS, 'h-full min-h-80 w-full flex-1', className)}
 			>
 				<div className={GRAPH_TOGGLE_POSITION}>
-					<Dialog.Trigger
-						render={<Button type="button" variant="secondary" size="icon" />}
-						aria-label="Expand map"
-					>
-						<Maximize2Icon className="size-4" aria-hidden="true" />
-					</Dialog.Trigger>
+					<IconTooltip label="Expand map" side="left">
+						<Dialog.Trigger
+							render={<Button type="button" variant="secondary" size="icon" />}
+							aria-label="Expand map"
+						>
+							<Maximize2Icon className="size-4" aria-hidden="true" />
+						</Dialog.Trigger>
+					</IconTooltip>
 				</div>
-				{expanded ? null : graph}
+				<div className="absolute inset-0">{expanded ? null : graph}</div>
 			</div>
 			<Dialog.Portal>
 				<Dialog.Backdrop className="fixed inset-0 z-50 bg-backdrop backdrop-blur-xs" />
@@ -127,14 +182,16 @@ export function SwitchboardGraphCanvas({
 					>
 						<Dialog.Title className="sr-only">Expanded map</Dialog.Title>
 						<div className={GRAPH_TOGGLE_POSITION}>
-							<Dialog.Close
-								render={<Button type="button" variant="secondary" size="icon" />}
-								aria-label="Exit expanded map"
-							>
-								<Minimize2Icon className="size-4" aria-hidden="true" />
-							</Dialog.Close>
+							<IconTooltip label="Exit expanded map" side="left">
+								<Dialog.Close
+									render={<Button type="button" variant="secondary" size="icon" />}
+									aria-label="Exit expanded map"
+								>
+									<Minimize2Icon className="size-4" aria-hidden="true" />
+								</Dialog.Close>
+							</IconTooltip>
 						</div>
-						{expanded ? graph : null}
+						<div className="absolute inset-0">{expanded ? graph : null}</div>
 					</Dialog.Popup>
 				</Dialog.Viewport>
 			</Dialog.Portal>

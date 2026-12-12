@@ -1,7 +1,7 @@
 import {
-	BrandMark,
 	CeremonyFrame,
 	CeremonyHeader,
+	CeremonyMark,
 } from '@agent-collaboration/switchboard-ui/ceremony';
 import {
 	AlertDialog,
@@ -24,11 +24,19 @@ export type StepUpPendingMethod = 'passkey' | 'app' | 'recovery' | null;
 /** The one confirmation method the form shows at a time. */
 export type StepUpMethodView = Exclude<StepUpPendingMethod, null>;
 
+/**
+ * How the notice above the method reads: `warning` for a fallback the person can simply move past
+ * (a passkey that did not complete), `destructive` for a refusal to fix (a code not accepted).
+ */
+export type StepUpNoticeTone = 'warning' | 'destructive';
+
 export interface StepUpConfirmationFormProps {
 	readonly heading?: string;
 	readonly description?: string;
 	readonly pendingMethod?: StepUpPendingMethod;
 	readonly errorMessage?: string | null;
+	/** Defaults to destructive. Callers use warning for a passkey fallback. */
+	readonly noticeTone?: StepUpNoticeTone;
 	readonly showPasskeyOption?: boolean;
 	readonly showCancel?: boolean;
 	/**
@@ -58,18 +66,37 @@ interface MethodLink {
 	readonly method: StepUpMethodView;
 }
 
-/** The icon each step-up method shows in its header tile. */
-function StepUpMethodIcon(props: { readonly method: StepUpMethodView }): ReactElement {
+/** The icon each step-up method shows: on its header mark's badge and on its switch button. */
+function StepUpMethodIcon(props: {
+	readonly method: StepUpMethodView;
+	readonly className: string;
+}): ReactElement {
 	switch (props.method) {
 		case 'passkey':
-			return <FingerprintIcon className="size-5" aria-hidden="true" />;
+			return <FingerprintIcon className={props.className} aria-hidden="true" />;
 		case 'app':
-			return <ShieldCheckIcon className="size-5" aria-hidden="true" />;
+			return <ShieldCheckIcon className={props.className} aria-hidden="true" />;
 		case 'recovery':
-			return <KeyRoundIcon className="size-5" aria-hidden="true" />;
+			return <KeyRoundIcon className={props.className} aria-hidden="true" />;
 		default:
 			return props.method satisfies never;
 	}
+}
+
+const noticeClass: Readonly<Record<StepUpNoticeTone, string>> = {
+	warning:
+		'flex items-center gap-2.5 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs leading-snug text-foreground',
+	destructive:
+		'flex items-center gap-2.5 rounded-lg border border-destructive-border bg-destructive-tint px-3.5 py-2.5 text-xs leading-snug text-foreground',
+};
+
+const noticeIconClass: Readonly<Record<StepUpNoticeTone, string>> = {
+	warning: 'size-4 shrink-0 text-warning',
+	destructive: 'size-4 shrink-0 text-destructive',
+};
+
+function resolveNoticeTone(tone: StepUpNoticeTone | undefined): StepUpNoticeTone {
+	return tone ?? 'destructive';
 }
 
 /**
@@ -90,12 +117,15 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 	const method: StepUpMethodView =
 		requestedMethod === 'passkey' && !showPasskey ? 'app' : requestedMethod;
 	const embedded = props.embedded === true;
+	const errorMessage = props.errorMessage ?? '';
+	const noticeTone = resolveNoticeTone(props.noticeTone);
+	const showCancel = props.showCancel !== false && props.onCancel !== undefined;
 
 	const selectMethod = (next: StepUpMethodView): void => {
 		if (props.activeMethod === undefined) setUncontrolledMethod(next);
 		props.onActiveMethodChange?.(next);
 	};
-	// Short labels, so the method switches always fit one centered row, even on a phone.
+	// Short labels, so the method switches and Cancel always fit one footer row, even on a phone.
 	const passkeyAgain: readonly MethodLink[] = showPasskey
 		? [{ label: 'Passkey', method: 'passkey' }]
 		: [];
@@ -131,7 +161,7 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 								: 'grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-input text-primary-text'
 						}
 					>
-						<StepUpMethodIcon method={method} />
+						<StepUpMethodIcon method={method} className="size-5" />
 					</span>
 					<div className="flex min-w-0 flex-col gap-1 pt-0.5">
 						<h2
@@ -147,18 +177,17 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 				</div>
 			)}
 
-			{props.errorMessage !== undefined &&
-			props.errorMessage !== null &&
-			props.errorMessage.length > 0 ? (
-				// Quiet inline error text, not a boxed alert inside the card.
+			{errorMessage.length > 0 ? (
+				// A calm one-line notice: neutral with an amber icon for a fallback, tinted red for a refusal.
 				<p
 					id="step-up-error"
 					role="alert"
 					data-slot="field-error"
-					className="flex items-start gap-2 text-xs leading-snug text-destructive"
+					data-sb-notice-tone={noticeTone}
+					className={noticeClass[noticeTone]}
 				>
-					<AlertCircleIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-					<span>{props.errorMessage}</span>
+					<AlertCircleIcon className={noticeIconClass[noticeTone]} aria-hidden="true" />
+					<span>{errorMessage}</span>
 				</p>
 			) : null}
 
@@ -277,27 +306,30 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 				) : null}
 			</div>
 
-			{/* The other methods, centered on one calm row beneath the active one. */}
-			<div className="flex items-center justify-center gap-2">
-				{methodLinks.map((link) => (
-					<Button
-						key={link.method}
-						type="button"
-						variant="outline"
-						size="sm"
-						data-sb-step-up-switch={link.method}
-						disabled={busy}
-						onClick={(): void => {
-							selectMethod(link.method);
-						}}
-					>
-						{link.label}
-					</Button>
-				))}
-			</div>
-
-			{props.showCancel !== false && props.onCancel !== undefined ? (
-				<div className="flex justify-center border-t border-border-subtle pt-3">
+			{/* One hairline footer: the other methods on the left, Cancel on the right. */}
+			<div
+				data-sb-step-up-footer=""
+				className="flex items-center justify-between gap-2 border-t border-border-subtle pt-3.5"
+			>
+				<div className="flex flex-wrap items-center gap-2">
+					{methodLinks.map((link) => (
+						<Button
+							key={link.method}
+							type="button"
+							variant="outline"
+							size="sm"
+							data-sb-step-up-switch={link.method}
+							disabled={busy}
+							onClick={(): void => {
+								selectMethod(link.method);
+							}}
+						>
+							<StepUpMethodIcon method={link.method} className="size-3.5 text-muted-foreground" />
+							<span>{link.label}</span>
+						</Button>
+					))}
+				</div>
+				{showCancel ? (
 					<Button
 						type="button"
 						id="step-up-cancel"
@@ -308,8 +340,8 @@ export function StepUpConfirmationForm(props: StepUpConfirmationFormProps): Reac
 					>
 						Cancel
 					</Button>
-				</div>
-			) : null}
+				) : null}
+			</div>
 		</section>
 	);
 }
@@ -323,17 +355,19 @@ export interface StepUpConfirmationDialogProps extends Omit<
 }
 
 /**
- * The step-up form in a centered dialog with the sign-in ceremony's anatomy: the brand mark, then
- * a rounded tile showing the current method's icon beside the heading. Escape, the backdrop and
- * Cancel dismiss it as a cancel; while a confirmation is in flight it stays open, so that
- * confirmation is never orphaned.
+ * The step-up form in a centered dialog with the sign-in ceremony's anatomy: one ceremony mark (the
+ * brand icon with the current method's icon as its corner badge) beside the heading. Escape and Cancel dismiss
+ * it as a cancel. A press on the backdrop does not: this is an alert dialog (Base UI disables
+ * pointer dismissal for one), so a stray click outside never throws away a half-typed code. While
+ * a confirmation is in flight Escape and Cancel do nothing either, so that confirmation is never
+ * orphaned.
  */
 export function StepUpConfirmationDialog(props: StepUpConfirmationDialogProps): ReactElement {
 	const { open, onOpenChange, ...formProps } = props;
 	const busy = formProps.pendingMethod !== undefined && formProps.pendingMethod !== null;
 	const showPasskey =
 		formProps.showPasskeyOption !== false && formProps.onConfirmPasskey !== undefined;
-	// The dialog owns the method when its caller does not, so the header tile follows each switch.
+	// The dialog owns the method when its caller does not, so the mark's badge follows each switch.
 	const [uncontrolledMethod, setUncontrolledMethod] = useState<StepUpMethodView>(
 		showPasskey ? 'passkey' : 'app',
 	);
@@ -356,12 +390,9 @@ export function StepUpConfirmationDialog(props: StepUpConfirmationDialogProps): 
 			}}
 		>
 			<AlertDialogContent data-sb-step-up-dialog="">
-				<BrandMark />
 				<AlertDialogHeader>
 					<div className="flex items-start gap-3.5">
-						<span className="grid size-11 shrink-0 place-items-center rounded-xl border border-border bg-input text-primary-text">
-							<StepUpMethodIcon method={dialogMethod} />
-						</span>
+						<CeremonyMark badge={<StepUpMethodIcon method={dialogMethod} className="size-5" />} />
 						<div className="flex min-w-0 flex-col gap-1 pt-0.5">
 							<AlertDialogTitle id={stepUpHeadingId} tone="ceremony">
 								{formProps.heading ?? "Confirm it's you"}
@@ -398,7 +429,6 @@ export function StepUpConfirmationView(props: StepUpConfirmationViewProps): Reac
 	return (
 		<CeremonyFrame isPhone={isPhone === true}>
 			<div data-sb-view="step-up-confirmation" className="flex flex-1 flex-col">
-				<BrandMark />
 				<CeremonyHeader
 					icon={<ShieldCheckIcon className="size-5" aria-hidden="true" />}
 					title={formProps.heading ?? 'Confirm your changes'}

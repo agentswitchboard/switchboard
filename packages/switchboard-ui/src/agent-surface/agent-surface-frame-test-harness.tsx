@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { SwitchboardShell } from '../shell/switchboard-shell';
 import { useWorkbenchTier } from '../shell/workbench-tier';
+import { MessageScrollerItem } from '../ui/message-scroller';
 import { AgentSurfaceFrame, type AgentSurfaceAnnouncement } from './agent-surface-frame';
 import type {
 	AgentSurfaceFloatingOrigin,
@@ -11,6 +12,18 @@ import type {
 } from './agent-surface-layout';
 import { AgentSurfaceSlotAnchor, useAgentSurfacePortalNode } from './agent-surface-portal';
 
+function renderTurn(index: number, replyText: string): ReactElement {
+	const messageId = String(index + 1);
+	return (
+		<MessageScrollerItem key={messageId} messageId={messageId}>
+			<p data-agent-turn="">
+				new workspace for the staging Macs {messageId}
+				{replyText}
+			</p>
+		</MessageScrollerItem>
+	);
+}
+
 export interface AgentSurfaceFrameHarnessProps {
 	readonly initialLocation?: AgentSurfaceLocation;
 	readonly announcement?: AgentSurfaceAnnouncement | null;
@@ -18,6 +31,9 @@ export interface AgentSurfaceFrameHarnessProps {
 	readonly wideContent?: boolean;
 	/** Renders the card draft (default); `false` leaves the surface with no card. */
 	readonly withCard?: boolean;
+	readonly turnCount?: number;
+	/** Text streaming into the last mounted turn. */
+	readonly replyText?: string;
 }
 
 /**
@@ -25,6 +41,7 @@ export interface AgentSurfaceFrameHarnessProps {
  * into one element that moves between the shell's pane, dock and floating slots.
  */
 export function AgentSurfaceFrameHarness(props: AgentSurfaceFrameHarnessProps): ReactElement {
+	const turnCount = props.turnCount ?? 1;
 	const portalNode = useAgentSurfacePortalNode();
 	const tier = useWorkbenchTier(undefined);
 	const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -82,7 +99,11 @@ export function AgentSurfaceFrameHarness(props: AgentSurfaceFrameHarnessProps): 
 									className="h-9 rounded-md border border-border bg-input px-3 text-sm"
 								/>
 							}
-							exchange={<p>new workspace for the staging Macs</p>}
+							exchange={Array.from(
+								{ length: turnCount },
+								(_value: unknown, index: number): ReactElement =>
+									renderTurn(index, index === turnCount - 1 ? (props.replyText ?? '') : ''),
+							)}
 							card={
 								props.withCard === false ? null : (
 									<div className="flex flex-col gap-2">

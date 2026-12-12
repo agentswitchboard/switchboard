@@ -1,23 +1,26 @@
 import { cn } from 'cn';
 import type { ReactElement, ReactNode } from 'react';
 
-import { BrandMark } from '../ui/brand-mark';
+import { BrandMark, CeremonyMark, SwitchboardBrandIcon } from '../ui/brand-mark';
 import { Card } from '../ui/card';
 
-export { BrandMark };
+export { BrandMark, CeremonyMark, SwitchboardBrandIcon };
 
 export interface CeremonyHeaderProps {
+	/** The step's icon, shown as the corner badge on the ceremony mark. */
 	readonly icon: ReactNode;
 	readonly title: string;
 	readonly description: ReactNode;
 }
 
+/**
+ * A ceremony's opening row: the brand mark carrying the step's icon, beside the title. It is the
+ * view's only brand mark, so it sits at the top of the card with no separate wordmark above it.
+ */
 export function CeremonyHeader(props: CeremonyHeaderProps): ReactElement {
 	return (
-		<div className="mt-8 flex items-start gap-3.5">
-			<span className="grid size-12 shrink-0 place-items-center rounded-xl border border-border bg-input text-primary-text">
-				{props.icon}
-			</span>
+		<div className="flex items-start gap-3.5">
+			<CeremonyMark badge={props.icon} />
 			<div className="flex min-w-0 flex-col gap-1 pt-0.5">
 				<h1 className="text-xl leading-tight font-semibold tracking-tight text-foreground">
 					{props.title}

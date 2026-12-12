@@ -1,12 +1,27 @@
+import type { M2ApprovalsStatusFilter } from '@agent-collaboration/switchboard-auth-ui/approvals';
 import type {
 	AgentSurfaceLocation,
 	SwitchboardDestination,
 } from '@agent-collaboration/switchboard-ui';
 
+import type { QueueFilters } from './approval-queue';
 import type { ViewportMode } from './prototype-state';
 
 /** The Workspaces page's two views: the Boards & Inbox Workbench, or workspace management. */
 export type WorkspacesTab = 'boards' | 'manage';
+type ApprovalsTab = 'waiting' | 'decided' | 'all';
+
+export interface ApprovalsDeepLinkRequest {
+	readonly version: number;
+	readonly machine?: string;
+	readonly selectedId?: string;
+}
+
+interface ApprovalsUrlState {
+	readonly status: M2ApprovalsStatusFilter;
+	readonly filters: QueueFilters;
+	readonly selectedId: string | null;
+}
 
 /**
  * The demo's starting point read from the URL, so a browser can open any frame directly (the
@@ -18,6 +33,12 @@ export interface PrototypeQuery {
 	readonly clean: boolean;
 	readonly route: SwitchboardDestination | null;
 	readonly workspacesTab: WorkspacesTab | null;
+	readonly approvalsTab: ApprovalsTab | null;
+	readonly approvalsQuery: string;
+	readonly approvalsKind: string;
+	readonly approvalsMachine: string;
+	readonly approvalsWorkspace: string;
+	readonly approvalsSelected: string | null;
 	readonly agentLocation: AgentSurfaceLocation | null;
 	/** Opens the agent surface on load (`open=1`). */
 	readonly agentOpen: boolean;
@@ -32,6 +53,8 @@ const ROUTES: readonly SwitchboardDestination[] = [
 	'security',
 ];
 const WORKSPACES_TABS: readonly WorkspacesTab[] = ['boards', 'manage'];
+const APPROVALS_TABS: readonly ApprovalsTab[] = ['waiting', 'decided', 'all'];
+export const APPROVALS_QUERY_KEYS = ['q', 'kind', 'machine', 'workspace', 'selected'] as const;
 const AGENT_LOCATIONS: readonly AgentSurfaceLocation[] = ['pane', 'floating', 'docked'];
 const VIEWPORTS: readonly ViewportMode[] = ['desktop', 'phone'];
 
@@ -47,13 +70,65 @@ function pickAllowed<Value extends string>(
 
 export function readPrototypeQuery(search: string): PrototypeQuery {
 	const params = new URLSearchParams(search);
+	const route = pickAllowed(params, 'route', ROUTES);
+	const selected = params.get('selected')?.trim() ?? '';
 	return {
 		clean: params.get('clean') === '1',
-		route: pickAllowed(params, 'route', ROUTES),
+		route,
 		workspacesTab: pickAllowed(params, 'tab', WORKSPACES_TABS),
+		approvalsTab:
+			route === 'approvals' || route === null ? pickAllowed(params, 'tab', APPROVALS_TABS) : null,
+		approvalsQuery: params.get('q') ?? '',
+		approvalsKind: params.get('kind') ?? '',
+		approvalsMachine: params.get('machine') ?? '',
+		approvalsWorkspace: params.get('workspace') ?? '',
+		approvalsSelected: selected.length > 0 ? selected : null,
 		agentLocation: pickAllowed(params, 'loc', AGENT_LOCATIONS),
 		agentOpen: params.get('open') === '1',
 		viewport: pickAllowed(params, 'viewport', VIEWPORTS),
+	};
+}
+
+export function buildApprovalsUrlSearch(currentSearch: string, state: ApprovalsUrlState): string {
+	const params = new URLSearchParams(currentSearch);
+	const { status, filters, selectedId } = state;
+	const fields = [
+		['tab', status === 'terminal' ? 'decided' : status === 'all' ? 'all' : ''],
+		['q', filters.query],
+		['kind', filters.kind],
+		['machine', filters.machine],
+		['workspace', filters.workspace],
+		['selected', selectedId?.trim() ?? ''],
+	] as const;
+	for (const [key, value] of fields) {
+		if (value.length === 0) params.delete(key);
+		else params.set(key, value);
+	}
+	return params.size === 0 ? '' : `?${params.toString()}`;
+}
+
+export function buildNonApprovalsUrlSearch(
+	currentSearch: string,
+	route: SwitchboardDestination,
+): string {
+	const params = new URLSearchParams(currentSearch);
+	for (const key of APPROVALS_QUERY_KEYS) params.delete(key);
+	const tab = params.get('tab');
+	if (tab === 'decided' || tab === 'all') params.delete('tab');
+	if (params.has('route') || route !== 'approvals') params.set('route', route);
+	return params.size === 0 ? '' : `?${params.toString()}`;
+}
+
+export function approvalsStateFromQuery(query: PrototypeQuery): ApprovalsUrlState {
+	return {
+		status: query.approvalsTab === 'decided' ? 'terminal' : (query.approvalsTab ?? 'waiting'),
+		filters: {
+			query: query.approvalsQuery,
+			kind: query.approvalsKind,
+			machine: query.approvalsMachine,
+			workspace: query.approvalsWorkspace,
+		},
+		selectedId: query.approvalsSelected,
 	};
 }
 

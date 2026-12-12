@@ -29,7 +29,6 @@ export function OwnerReadyView(props: OwnerReadyViewProps): ReactElement {
 	return (
 		<CeremonyFrame isPhone={isPhone}>
 			<div data-sb-view="owner-ready" className="flex flex-1 flex-col">
-				<BrandMark />
 				<CeremonyHeader
 					icon={<ShieldCheckIcon className="size-5" aria-hidden="true" />}
 					title="Your account"
@@ -115,7 +114,6 @@ export function FactorRefusalView(props: FactorRefusalViewProps): ReactElement {
 	return (
 		<CeremonyFrame isPhone={isPhone}>
 			<div data-sb-view="factor-refusal" className="flex flex-1 flex-col">
-				<BrandMark />
 				<CeremonyHeader
 					icon={<ShieldCheckIcon className="size-5" aria-hidden="true" />}
 					title={isLimited ? 'Too many attempts' : 'Confirmation is needed'}
@@ -164,7 +162,6 @@ export function DeviceSignInView(props: DeviceSignInViewProps): ReactElement {
 	return (
 		<CeremonyFrame isPhone={isPhone}>
 			<div data-sb-view="device-sign-in" className="flex flex-1 flex-col">
-				<BrandMark />
 				<CeremonyHeader
 					icon={<ShieldCheckIcon className="size-5" aria-hidden="true" />}
 					title="Approve a machine login"

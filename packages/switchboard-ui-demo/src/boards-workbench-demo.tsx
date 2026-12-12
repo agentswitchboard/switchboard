@@ -50,6 +50,18 @@ const OFFLINE_WORKER: BoardSeatedActorView = {
 	liveness: 'offline',
 };
 
+export const STAGING_THREAD = {
+	workspaceId: 'ws-default-test',
+	workspaceName: 'default-test',
+	threadId: 'thread-staging-target',
+	title: 'DEL-03 staging target confirmation',
+	state: 'active',
+	postCount: 1,
+	lastPostAtMs: NOW_MS - 20 * MINUTE_MS,
+	lastPostPreview: 'M2 Lead: paused for you',
+	seatedActors: [SCHEMA_IMPLEMENTER],
+} satisfies BoardThreadView;
+
 const DEMO_THREADS: readonly BoardThreadView[] = [
 	{
 		workspaceId: 'ws-sunstack-main',
@@ -73,17 +85,7 @@ const DEMO_THREADS: readonly BoardThreadView[] = [
 		lastPostPreview: 'UI Lead: PR #86 building',
 		seatedActors: [LEAD_AGENT],
 	},
-	{
-		workspaceId: 'ws-default-test',
-		workspaceName: 'default-test',
-		threadId: 'thread-staging-target',
-		title: 'DEL-03 staging target confirmation',
-		state: 'active',
-		postCount: 1,
-		lastPostAtMs: NOW_MS - 20 * MINUTE_MS,
-		lastPostPreview: 'M2 Lead: paused for you',
-		seatedActors: [SCHEMA_IMPLEMENTER],
-	},
+	STAGING_THREAD,
 ];
 
 const MENTION_POST_ID = 'post-ttl-question';
@@ -232,12 +234,13 @@ function browserWorkbenchLayoutStore(): WorkbenchLayoutStore | null {
 }
 
 export interface BoardsWorkbenchDemoProps {
+	readonly initialThreadId: string | null;
 	/** The agent surface's anchor while it sits in the pane: it drops into the reader column. */
 	readonly paneSlot: ReactNode;
 	/** What the agent set the list to (`Needs you`); null while the person chose the view. */
 	readonly agentFilterLabel: string | null;
 	readonly onResetAgentFilter: () => void;
-	readonly onGoToApprovals: () => void;
+	readonly linkedApprovals: readonly BoardLinkedApprovalView[];
 	/** The demo's simulated phone frame fixes the tier; omitted, the viewport decides. */
 	readonly forcedTier?: WorkbenchTier;
 }
@@ -254,22 +257,13 @@ export function BoardsWorkbenchDemo(props: BoardsWorkbenchDemoProps): ReactEleme
 		layoutStore?.load(),
 	);
 	const [filter, setFilter] = useState<BoardsInboxFilter>(allBoardsFilter);
-	const [selectedThreadId, setSelectedThreadId] = useState<string | null>(() =>
-		props.forcedTier === 'phone' ? null : DEFAULT_THREAD_ID,
+	const [selectedThreadId, setSelectedThreadId] = useState<string | null>(
+		() => props.initialThreadId ?? (props.forcedTier === 'phone' ? null : DEFAULT_THREAD_ID),
 	);
 	const shownThreads =
 		props.agentFilterLabel === null
 			? DEMO_THREADS
 			: DEMO_THREADS.filter((thread) => NEEDS_YOU_THREAD_IDS.has(thread.threadId));
-	const linkedApprovals: readonly BoardLinkedApprovalView[] = [
-		{
-			id: 'linked-session-admission',
-			question: 'Admit local chat session to workspace?',
-			workspace: 'default-test',
-			expiresLabel: 'expires in 8m',
-			onReview: props.onGoToApprovals,
-		},
-	];
 
 	return (
 		<BoardsInboxPanel
@@ -301,7 +295,7 @@ export function BoardsWorkbenchDemo(props: BoardsWorkbenchDemoProps): ReactEleme
 				layoutStore?.save(next);
 			}}
 			paneSlot={props.paneSlot}
-			linkedApprovals={linkedApprovals}
+			linkedApprovals={props.linkedApprovals}
 			onlineMacs={DEMO_ONLINE_MACS}
 			agentFilterLabel={props.agentFilterLabel}
 			onResetAgentFilter={props.onResetAgentFilter}

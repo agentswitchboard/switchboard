@@ -1,8 +1,4 @@
-import {
-	BrandMark,
-	CeremonyFrame,
-	CeremonyHeader,
-} from '@agent-collaboration/switchboard-ui/ceremony';
+import { CeremonyFrame, CeremonyHeader } from '@agent-collaboration/switchboard-ui/ceremony';
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
@@ -47,7 +43,6 @@ export function CreateOrganizationView(props: CreateOrganizationViewProps): Reac
 	return (
 		<CeremonyFrame isPhone={isPhone}>
 			<div data-sb-view="create-organization" className="flex flex-1 flex-col">
-				<BrandMark />
 				<CeremonyHeader
 					icon={<Building2Icon className="size-5" aria-hidden="true" />}
 					title="Create your organization"

@@ -17,6 +17,7 @@ const tabsListLayoutClasses = {
 	grid: 'w-full grid-cols-2',
 	inline: 'w-auto grid-flow-col grid-cols-none',
 	fit: 'w-fit shrink-0 grid-cols-2',
+	workbench: 'w-full min-w-0 grid-cols-3 gap-0.5 rounded-lg border-wb-border bg-wb-input p-0.5',
 } as const;
 
 export function TabsList({
@@ -28,9 +29,10 @@ export function TabsList({
 	/**
 	 * `grid`: two equal full-width columns. `inline`: shrinks to its tabs, one column per tab, so
 	 * any number of tabs sits in a row. `fit`: two equal columns sized to the wider tab, never
-	 * shrunk by a flex row (for example beside a page title).
+	 * shrunk by a flex row (for example beside a page title). `workbench` gives the recessed
+	 * list segment bar three equal columns.
 	 */
-	readonly layout?: 'grid' | 'inline' | 'fit';
+	readonly layout?: keyof typeof tabsListLayoutClasses;
 }): ReactElement {
 	return (
 		<TabsPrimitive.List
@@ -45,7 +47,10 @@ export function TabsList({
 			{children}
 			<TabsPrimitive.Indicator
 				data-slot="tabs-indicator"
-				className="tabs-sliding-indicator pointer-events-none absolute top-0 left-0 rounded-sm bg-control-active duration-180 ease-out motion-reduce:transition-none"
+				className={cn(
+					'tabs-sliding-indicator pointer-events-none absolute top-0 left-0 rounded-sm duration-180 ease-out motion-reduce:transition-none',
+					layout === 'workbench' ? 'bg-wb-raised' : 'bg-control-active',
+				)}
 			/>
 		</TabsPrimitive.List>
 	);

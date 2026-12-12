@@ -583,7 +583,8 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 				<div
 					data-sb-main-column=""
 					className={cn(
-						'mx-auto flex w-full min-w-0 flex-col gap-5',
+						'mx-auto flex w-full min-w-0 flex-col',
+						fullBleed ? 'gap-0' : 'gap-5',
 						mainColumnPaddingClassName(chromeMode, fullBleed),
 						fullBleed
 							? 'h-full min-h-0 max-w-none'
@@ -594,7 +595,10 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 				>
 					{props.banner}
 					{isPresentSlot(props.agentPaneSlot) ? (
-						<div data-sb-agent-pane="" className="min-w-0">
+						<div
+							data-sb-agent-pane={fullBleed ? 'full-bleed' : ''}
+							className={cn('min-w-0', fullBleed && 'mx-wb-gap mt-wb-gap shrink-0')}
+						>
 							{props.agentPaneSlot}
 						</div>
 					) : null}
@@ -605,7 +609,11 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 			{isPresentSlot(props.agentDockSlot) ? (
 				<div
 					data-sb-agent-dock={props.agentDockFolded === true ? 'folded' : 'open'}
-					data-sb-workbench-active={fullBleed ? 'true' : undefined}
+					data-sb-workbench-active={
+						fullBleed && (props.activeRoute === 'workspaces' || props.activeRoute === 'approvals')
+							? 'true'
+							: undefined
+					}
 				>
 					{props.agentDockSlot}
 				</div>

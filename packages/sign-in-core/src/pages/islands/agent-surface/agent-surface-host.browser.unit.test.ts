@@ -323,6 +323,7 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		await userEvent.keyboard('{Enter}');
 
 		expect(navigatedTo).toEqual(['/approvals']);
+		await expectFoldedInPane();
 		expect(scripted.answers).toHaveLength(0);
 		expect(fetchSpy).not.toHaveBeenCalled();
 		await userEvent.keyboard('{Escape}');

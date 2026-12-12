@@ -1,8 +1,4 @@
-import {
-	BrandMark,
-	CeremonyFrame,
-	CeremonyHeader,
-} from '@agent-collaboration/switchboard-ui/ceremony';
+import { CeremonyFrame, CeremonyHeader } from '@agent-collaboration/switchboard-ui/ceremony';
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { AlertCircleIcon, Building2Icon, ChevronRightIcon } from 'lucide-react';
@@ -39,14 +35,11 @@ export function OrganizationChooserView(props: OrganizationChooserViewProps): Re
 			className="flex flex-1 flex-col"
 		>
 			{!embedded ? (
-				<>
-					<BrandMark />
-					<CeremonyHeader
-						icon={<Building2Icon className="size-5" aria-hidden="true" />}
-						title="Choose your organization"
-						description="Select which organization you want to work in."
-					/>
-				</>
+				<CeremonyHeader
+					icon={<Building2Icon className="size-5" aria-hidden="true" />}
+					title="Choose your organization"
+					description="Select which organization you want to work in."
+				/>
 			) : null}
 
 			{props.setupSteps !== undefined && props.setupSteps.length > 0 ? (

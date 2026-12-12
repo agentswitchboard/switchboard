@@ -28,12 +28,19 @@ import {
 	type SwitchboardDestination,
 } from '@agent-collaboration/switchboard-ui';
 import { cn } from 'cn';
-import { useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 
 import { AppShellViews } from './app-shell-views';
 import { CeremonyViews } from './ceremony-views';
 import { DemoControls } from './demo-controls';
-import { browserPrototypeQuery, initialViewport, type PrototypeQuery } from './prototype-query';
+import {
+	APPROVALS_QUERY_KEYS,
+	browserPrototypeQuery,
+	buildNonApprovalsUrlSearch,
+	initialViewport,
+	type ApprovalsDeepLinkRequest,
+	type PrototypeQuery,
+} from './prototype-query';
 import {
 	createInitialPrototypeState,
 	DEMO_VIEWER,
@@ -89,6 +96,16 @@ export function SwitchboardPrototypeApp(): ReactElement {
 	// Read once on mount: the URL picks the starting frame, the demo controls take over after.
 	const [query] = useState(browserPrototypeQuery);
 	const [state, setState] = useState<PrototypeState>(() => initialStateFor(query));
+	useEffect((): void => {
+		if (state.appRoute === 'approvals' || typeof window === 'undefined') return;
+		const url = new URL(window.location.href);
+		const leavingApprovals =
+			url.searchParams.get('route') === 'approvals' ||
+			APPROVALS_QUERY_KEYS.some((key) => url.searchParams.has(key));
+		if (!leavingApprovals) return;
+		url.search = buildNonApprovalsUrlSearch(url.search, state.appRoute);
+		window.history.replaceState(null, '', url);
+	}, [state.appRoute]);
 	const simulatedPhone = !query.clean && state.viewport === 'phone';
 	const [resetVersion, setResetVersion] = useState(0);
 	const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -97,6 +114,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 	const [sheetWsName, setSheetWsName] = useState(DEFAULT_WORKSPACE_NAME);
 	const [sheetWsDesc, setSheetWsDesc] = useState(DEFAULT_WORKSPACE_DESCRIPTION);
 	const [inspectedMachineId, setInspectedMachineId] = useState<string | null>(null);
+	const [approvalsLink, setApprovalsLink] = useState<ApprovalsDeepLinkRequest | null>(null);
 	const [confirmDialog, setConfirmDialog] = useState<PendingConfirmDialog | null>(null);
 	const [pendingSessionStepUp, setPendingSessionStepUp] = useState<PendingSessionStepUp | null>(
 		null,
@@ -118,6 +136,11 @@ export function SwitchboardPrototypeApp(): ReactElement {
 		inspectedMachineId === null
 			? null
 			: (state.machines.find((machine) => machine.id === inspectedMachineId) ?? null);
+
+	function openApprovals(target: Omit<ApprovalsDeepLinkRequest, 'version'>): void {
+		setApprovalsLink((previous) => ({ ...target, version: (previous?.version ?? 0) + 1 }));
+		setState((previous) => ({ ...previous, appRoute: 'approvals' }));
+	}
 
 	const appendWorkspace = (name: string, description: string): void => {
 		const cleanName = name.trim() || DEFAULT_WORKSPACE_NAME;
@@ -284,6 +307,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 				description={shownSessionStepUp.description}
 				pendingMethod={stepUpPending}
 				errorMessage={stepUpError}
+				noticeTone={stepUpError === PASSKEY_FAILED_WORDS ? 'warning' : 'destructive'}
 				showPasskeyOption
 				activeMethod={stepUpMethod}
 				onActiveMethodChange={(method): void => {
@@ -351,6 +375,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 							passkeyBehavior: prev.passkeyBehavior,
 						}));
 						setResetVersion((previous) => previous + 1);
+						setApprovalsLink(null);
 						setMobileNavOpen(false);
 						setCreateSheetOpen(false);
 						setMachinesDrawerOpen(false);
@@ -388,7 +413,10 @@ export function SwitchboardPrototypeApp(): ReactElement {
 							initialWorkspacesTab={query.workspacesTab ?? 'boards'}
 							initialAgentLocation={query.agentLocation ?? 'pane'}
 							initialAgentOpen={query.agentOpen}
+							approvalsLink={approvalsLink}
+							onOpenApprovals={openApprovals}
 							onRouteChange={(appRoute): void => {
+								setApprovalsLink(null);
 								setState((prev) => ({ ...prev, appRoute }));
 							}}
 							onNavigateFlow={(flow): void => {
@@ -466,6 +494,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 								openSessionStepUp(requestId, decision);
 							}}
 							onSettleSessionAction={settleSessionDecision}
+							sessionStepUpRequestId={shownSessionStepUp?.requestId ?? null}
 							sessionStepUp={state.stepUpStyle === 'inline-card' ? sessionStepUp : null}
 							sessionStepUpOpen={
 								state.stepUpStyle === 'inline-card' && pendingSessionStepUp !== null
@@ -552,6 +581,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 								variant={state.appRoute === route ? 'secondary' : 'ghost'}
 								align="start"
 								onClick={(): void => {
+									setApprovalsLink(null);
 									setState((prev) => ({ ...prev, appRoute: route }));
 									setMobileNavOpen(false);
 								}}
@@ -708,7 +738,19 @@ export function SwitchboardPrototypeApp(): ReactElement {
 								</div>
 							</div>
 							<SheetFooter>
-								<div className="flex flex-1 flex-col">
+								<div className="flex flex-1 flex-col gap-2">
+									{inspectedMachine.pendingCount > 0 ? (
+										<Button
+											type="button"
+											variant="secondary"
+											onClick={(): void => {
+												setInspectedMachineId(null);
+												openApprovals({ machine: inspectedMachine.id });
+											}}
+										>
+											Review pending approvals
+										</Button>
+									) : null}
 									<Button
 										type="button"
 										variant="destructive"
@@ -773,6 +815,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 					description={shownSessionStepUp.description}
 					pendingMethod={stepUpPending}
 					errorMessage={stepUpError}
+					noticeTone={stepUpError === PASSKEY_FAILED_WORDS ? 'warning' : 'destructive'}
 					showPasskeyOption
 					activeMethod={stepUpMethod}
 					onActiveMethodChange={(method): void => {

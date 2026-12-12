@@ -48,27 +48,55 @@ function remPixels(): number {
 }
 
 /**
- * The ceremony footer's geometry: the method switches share one row, and Cancel sits alone below
- * them, horizontally centered within `frame`.
+ * The ceremony footer's geometry: one hairline row inside `frame`, the method switches at its left
+ * end and Cancel at its right end, all on the same line.
  */
-function expectSwitchRowAboveCenteredCancel(frame: HTMLElement): void {
+function expectOneFooterRowWithCancelRight(frame: HTMLElement): void {
+	const footerRect = requireElement(
+		frame.querySelector('[data-sb-step-up-footer]'),
+		'the step-up footer',
+	).getBoundingClientRect();
 	const switchRects = [...frame.querySelectorAll('[data-sb-step-up-switch]')].map((control) =>
 		control.getBoundingClientRect(),
 	);
-	expect(switchRects.length).toBeGreaterThan(0);
-	expect(new Set(switchRects.map((rect) => Math.round(rect.top))).size).toBe(1);
-	const switchBottom = Math.max(...switchRects.map((rect) => rect.bottom));
-
 	const cancelRect = requireElement(
 		frame.querySelector('#step-up-cancel'),
 		'the Cancel button',
 	).getBoundingClientRect();
-	expect(cancelRect.top).toBeGreaterThan(switchBottom);
+	expect(switchRects.length).toBeGreaterThan(0);
+
+	// One line: every control shares Cancel's vertical centre.
+	const cancelMiddle = cancelRect.top + cancelRect.height / 2;
+	for (const rect of switchRects) {
+		expect(Math.abs(rect.top + rect.height / 2 - cancelMiddle)).toBeLessThanOrEqual(1);
+	}
+	// The switches start the row and Cancel ends it, with nothing overlapping.
+	expect(
+		Math.abs(Math.min(...switchRects.map((rect) => rect.left)) - footerRect.left),
+	).toBeLessThanOrEqual(1);
+	expect(Math.abs(cancelRect.right - footerRect.right)).toBeLessThanOrEqual(1);
+	expect(Math.max(...switchRects.map((rect) => rect.right))).toBeLessThan(cancelRect.left);
 	const frameRect = frame.getBoundingClientRect();
-	const cancelCenter = cancelRect.left + cancelRect.width / 2;
-	expect(Math.abs(cancelCenter - (frameRect.left + frameRect.width / 2))).toBeLessThanOrEqual(1);
-	expect(cancelRect.left).toBeGreaterThanOrEqual(frameRect.left);
-	expect(cancelRect.right).toBeLessThanOrEqual(frameRect.right);
+	expect(footerRect.left).toBeGreaterThanOrEqual(frameRect.left);
+	expect(footerRect.right).toBeLessThanOrEqual(frameRect.right);
+}
+
+/** The dialog shows exactly one brand icon: its 44px ceremony mark, badged with the method. */
+function expectOneCeremonyMark(content: HTMLElement, methodIconClass: string): void {
+	expect(content.querySelectorAll('[data-slot="switchboard-brand-icon"]')).toHaveLength(1);
+	const mark = requireElement(content.querySelector('[data-slot="ceremony-mark"]'), 'the mark');
+	expect(mark.getBoundingClientRect().width).toBeCloseTo(2.75 * remPixels(), 0);
+	expect(mark.getBoundingClientRect().height).toBeCloseTo(2.75 * remPixels(), 0);
+	const badge = requireElement(
+		mark.querySelector('[data-slot="ceremony-mark-badge"]'),
+		'the mark badge',
+	);
+	expect(badge.querySelector(`svg.${methodIconClass}`)).not.toBeNull();
+	// The badge sits on the mark's bottom-right corner.
+	const markRect = mark.getBoundingClientRect();
+	const badgeRect = badge.getBoundingClientRect();
+	expect(badgeRect.right).toBeGreaterThan(markRect.right);
+	expect(badgeRect.bottom).toBeGreaterThan(markRect.bottom);
 }
 
 /** The form inside a page-wide `max-w-5xl` column, as a sheet or ceremony page holds it. */
@@ -133,9 +161,9 @@ it.each([
 		expect(columnSpare).toBeGreaterThanOrEqual(viewport === DESKTOP_VIEWPORT ? 1 : 0);
 		expect(document.documentElement.scrollWidth - window.innerWidth).toBeLessThanOrEqual(0);
 
-		// The method switches share one row; Cancel sits centered beneath them, on a phone too.
+		// The method switches and Cancel share one footer row, on a phone too.
 		expect(card.querySelectorAll('[data-sb-step-up-switch]')).toHaveLength(2);
-		expectSwitchRowAboveCenteredCancel(card);
+		expectOneFooterRowWithCancelRight(card);
 	},
 );
 
@@ -165,6 +193,8 @@ it('opens the step-up as a compact dialog with one heading and no stacked forms'
 	expect(content.querySelector('#step-up-passkey')).not.toBeNull();
 	expect(content.querySelector('#step-up-app')).toBeNull();
 	expect(content.querySelector('#step-up-recovery')).toBeNull();
+	await settledAnimations();
+	expectOneCeremonyMark(content, 'lucide-fingerprint');
 
 	await userEvent.click(dialog.getByRole('button', { name: 'Use 6-digit code' }));
 	expect(content.querySelector('#step-up-passkey')).toBeNull();
@@ -172,10 +202,102 @@ it('opens the step-up as a compact dialog with one heading and no stacked forms'
 	expect(content.querySelector('#step-up-recovery')).toBeNull();
 
 	await settledAnimations();
-	expectSwitchRowAboveCenteredCancel(content);
+	// The mark's badge follows the method switch.
+	expectOneCeremonyMark(content, 'lucide-shield-check');
+	expectOneFooterRowWithCancelRight(content);
 });
 
-it('fits the step-up dialog on a 390px phone: no overflow, the app code and inline error inside it, Cancel centered below the switches', async () => {
+it.each([
+	{ inserted: '123 456', confirmedCode: '123456' },
+	{ inserted: 'abc12-34', confirmedCode: null },
+])(
+	'confirms the app code from a formatted insertion "$inserted" only once all six digits arrive',
+	async ({ inserted, confirmedCode }) => {
+		const onConfirmAppCode = vi.fn();
+		mountInBrowser(
+			createElement(StepUpConfirmationForm, {
+				activeMethod: 'app',
+				onConfirmAppCode,
+				onConfirmRecoveryCode: vi.fn(),
+			}),
+		);
+
+		// `fill` inserts through the browser, as an autofilled or typed code does.
+		await userEvent.fill(page.getByLabelText('App code'), inserted);
+
+		if (confirmedCode === null) expect(onConfirmAppCode).not.toHaveBeenCalled();
+		else expect(onConfirmAppCode).toHaveBeenCalledExactlyOnceWith(confirmedCode);
+	},
+);
+
+/** The open step-up dialog with spies on both ways it reports a dismissal. */
+function mountStepUpDialog(pendingMethod: 'app' | null): {
+	readonly onCancel: ReturnType<typeof vi.fn>;
+	readonly onOpenChange: ReturnType<typeof vi.fn>;
+} {
+	const onCancel = vi.fn();
+	const onOpenChange = vi.fn();
+	mountInBrowser(
+		createElement(StepUpConfirmationDialog, {
+			open: true,
+			onOpenChange,
+			onCancel,
+			pendingMethod,
+			activeMethod: 'app',
+			onActiveMethodChange: vi.fn(),
+			onConfirmAppCode: vi.fn(),
+			onConfirmRecoveryCode: vi.fn(),
+		}),
+	);
+	return { onCancel, onOpenChange };
+}
+
+/** A press and release on the backdrop's top-left corner, well outside the centered popup. */
+async function pressBackdrop(): Promise<void> {
+	const backdrop = requireElement(
+		document.querySelector('[data-slot="alert-dialog-overlay"]'),
+		'the dialog backdrop',
+	);
+	await userEvent.click(backdrop, { position: { x: 8, y: 8 } });
+}
+
+it('dismisses the idle step-up dialog as a cancel on Escape and on Cancel, but never on a backdrop press', async () => {
+	const backdropRun = mountStepUpDialog(null);
+	await expect.element(page.getByRole('alertdialog')).toBeVisible();
+	await pressBackdrop();
+	expect(backdropRun.onCancel).not.toHaveBeenCalled();
+	expect(backdropRun.onOpenChange).not.toHaveBeenCalled();
+	await expect.element(page.getByRole('alertdialog')).toBeVisible();
+
+	await userEvent.keyboard('{Escape}');
+	expect(backdropRun.onCancel).toHaveBeenCalledOnce();
+	expect(backdropRun.onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+
+	for (const root of mountedRoots.splice(0)) root.unmount();
+	document.body.replaceChildren();
+	const cancelRun = mountStepUpDialog(null);
+	await userEvent.click(page.getByRole('button', { name: 'Cancel' }));
+	expect(cancelRun.onCancel).toHaveBeenCalledOnce();
+	expect(cancelRun.onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+});
+
+it('keeps the step-up dialog open on Escape, Cancel and a backdrop press while a confirmation is in flight', async () => {
+	const { onCancel, onOpenChange } = mountStepUpDialog('app');
+	const dialog = page.getByRole('alertdialog');
+	await expect.element(dialog).toBeVisible();
+	const cancel = page.getByRole('button', { name: 'Cancel' });
+	await expect.element(cancel).toBeDisabled();
+
+	await userEvent.keyboard('{Escape}');
+	await userEvent.click(cancel, { force: true });
+	await pressBackdrop();
+
+	expect(onCancel).not.toHaveBeenCalled();
+	expect(onOpenChange).not.toHaveBeenCalled();
+	await expect.element(dialog).toBeVisible();
+});
+
+it('fits the step-up dialog on a 390px phone: no overflow, one ceremony mark, the app code and notice inside it, one footer row', async () => {
 	await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
 	mountInBrowser(
 		createElement(StepUpConfirmationDialog, {
@@ -183,7 +305,8 @@ it('fits the step-up dialog on a 390px phone: no overflow, the app code and inli
 			onOpenChange: vi.fn(),
 			heading: 'Confirm your session decision',
 			description: 'Confirm approving session admission in release-lab.',
-			errorMessage: "Passkey didn't complete — enter a code or try again.",
+			errorMessage: "Passkey didn't complete — use a code or retry.",
+			noticeTone: 'warning',
 			activeMethod: 'app',
 			onActiveMethodChange: vi.fn(),
 			onConfirmPasskey: vi.fn(),
@@ -213,19 +336,27 @@ it('fits the step-up dialog on a 390px phone: no overflow, the app code and inli
 		expect(slot.right).toBeLessThanOrEqual(contentBox.right);
 	}
 
-	// The error is quiet inline text inside the dialog, not a boxed alert.
+	// No wordmark stacked over the header: the 44px mark, badged with the app-code icon, is all.
+	expectOneCeremonyMark(content, 'lucide-shield-check');
+
+	// The passkey fallback is a calm notice (neutral box, amber icon) inside the dialog.
 	const error = requireElement(content.querySelector('#step-up-error'), 'the step-up error');
 	expect(error.tagName).toBe('P');
 	expect(error.getAttribute('role')).toBe('alert');
 	expect(error.getAttribute('data-slot')).toBe('field-error');
+	expect(error.getAttribute('data-sb-notice-tone')).toBe('warning');
+	const errorIcon = error.querySelector('svg');
+	if (!(errorIcon instanceof SVGElement))
+		throw new Error('Expected the notice icon to be rendered');
+	expect(getComputedStyle(errorIcon).color).not.toBe(getComputedStyle(error).color);
 	const errorBox = error.getBoundingClientRect();
 	expect(errorBox.left).toBeGreaterThanOrEqual(contentBox.left);
 	expect(errorBox.right).toBeLessThanOrEqual(contentBox.right);
 	expect(error.scrollWidth).toBeLessThanOrEqual(error.clientWidth);
 
-	// `Recovery code` · `Passkey` on one row; `Cancel` centered beneath them.
+	// `Recovery code` · `Passkey` at the left of one footer row; `Cancel` at its right.
 	expect(
 		[...content.querySelectorAll('[data-sb-step-up-switch]')].map((control) => control.textContent),
 	).toEqual(['Recovery code', 'Passkey']);
-	expectSwitchRowAboveCenteredCancel(content);
+	expectOneFooterRowWithCancelRight(content);
 });

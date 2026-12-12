@@ -47,6 +47,9 @@ function mountWorkspacesApp(options: {
 				initialWorkspacesTab: 'boards',
 				initialAgentLocation: 'pane',
 				initialAgentOpen: false,
+				approvalsLink: null,
+				onOpenApprovals: ignoreDemoCallback,
+				sessionStepUpRequestId: null,
 				onRouteChange: ignoreDemoCallback,
 				onNavigateFlow: ignoreDemoCallback,
 				onOpenMobileNav: ignoreDemoCallback,
@@ -108,6 +111,7 @@ describe('AppShellViews Workspaces in real Chromium', () => {
 		const { boards, manage } = workspacesSwitchIn(PHONE_BAR);
 		await expect.element(boards).toHaveAttribute('aria-pressed', 'true');
 		await expect.element(manage).toBeVisible();
+		const boardsSwitchBounds = manage.element().getBoundingClientRect();
 		expect(document.querySelector('[data-sb-view="boards-inbox"]')).not.toBeNull();
 		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 
@@ -120,6 +124,11 @@ describe('AppShellViews Workspaces in real Chromium', () => {
 			.toHaveAttribute('aria-pressed', 'true');
 		await expect.poll(() => document.querySelector('[data-sb-view="boards-inbox"]')).toBeNull();
 		await expect.poll(() => document.querySelector('[data-sb-view="workspaces"]')).not.toBeNull();
+		const manageSwitchBounds = workspacesSwitchIn(PHONE_BAR)
+			.manage.element()
+			.getBoundingClientRect();
+		expect(Math.abs(manageSwitchBounds.right - boardsSwitchBounds.right)).toBeLessThanOrEqual(1);
+		expect(Math.abs(manageSwitchBounds.top - boardsSwitchBounds.top)).toBeLessThanOrEqual(1);
 		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 
 		// Act: back to Boards & Inbox.
