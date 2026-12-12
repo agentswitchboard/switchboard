@@ -136,7 +136,7 @@ const NAV_ITEMS = [
 ] as const satisfies readonly ShellNavItem[];
 
 const TOPBAR_CHIP_CLASS =
-	'inline-flex h-topbar-chip min-w-0 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold whitespace-nowrap transition outline-none hover:brightness-115 focus-visible:ring-2 focus-visible:ring-ring';
+	'inline-flex h-topbar-chip min-w-0 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-topbar-chip font-semibold whitespace-nowrap transition outline-none hover:brightness-115 focus-visible:ring-2 focus-visible:ring-ring';
 
 /** Amber `N approvals` chip: shown only while approvals wait; it goes to Approvals (Rule 2). */
 function PendingApprovalsChip(props: {
@@ -299,10 +299,17 @@ function DesktopTopBar(props: {
 	);
 }
 
-/** Phone top bar: borderless menu toggle and page title on the left, `⌘` on the right. */
+/**
+ * Phone top bar: the menu toggle and page title on the left; the approvals chip and the icon-only
+ * `⌘` trigger on the right. The trigger stays icon-only when open, lit with the tinted fill and
+ * selected outline rather than solid blue.
+ */
 function PhoneTopBar(props: {
 	readonly activeLabel: string;
 	readonly responsive: boolean;
+	readonly pendingCount: number;
+	readonly approvalsHref?: string;
+	readonly onSelectRoute: (route: SwitchboardDestination) => void;
 	readonly onOpenMenu: () => void;
 	readonly onOpenCommandBar?: () => void;
 	readonly agentOpen?: boolean;
@@ -317,30 +324,49 @@ function PhoneTopBar(props: {
 			)}
 		>
 			<div className="flex min-w-0 items-center gap-1.5">
-				<Button
-					type="button"
-					variant="ghost"
-					size="icon"
-					aria-label="Open menu"
-					onClick={onOpenMenu}
-				>
-					<MenuIcon aria-hidden="true" />
-				</Button>
-				<span className="truncate text-sm font-semibold text-foreground">{activeLabel}</span>
+				<IconTooltip label="Menu" side="bottom">
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon"
+						aria-label="Open menu"
+						onClick={onOpenMenu}
+					>
+						<MenuIcon aria-hidden="true" />
+					</Button>
+				</IconTooltip>
+				<span data-sb-page-title="" className="truncate text-sm font-semibold text-foreground">
+					{activeLabel}
+				</span>
 			</div>
-			{onOpenCommandBar !== undefined ? (
-				<Button
-					type="button"
-					variant={agentOpen ? 'default' : 'secondary'}
-					size="icon"
-					data-sb-agent-trigger={agentOpen ? 'open' : 'resting'}
-					aria-expanded={agentOpen}
-					aria-label={agentOpen ? 'Agent open' : 'Open command bar'}
-					onClick={onOpenCommandBar}
-				>
-					<CommandIcon aria-hidden="true" />
-				</Button>
-			) : null}
+			<div className="flex shrink-0 items-center gap-2">
+				{props.pendingCount > 0 ? (
+					<PendingApprovalsChip
+						pendingCount={props.pendingCount}
+						{...(props.approvalsHref === undefined ? {} : { href: props.approvalsHref })}
+						onSelectRoute={props.onSelectRoute}
+					/>
+				) : null}
+				{onOpenCommandBar !== undefined ? (
+					<IconTooltip label={agentOpen ? 'Fold agent' : 'Ask Switchboard'} side="bottom">
+						<button
+							type="button"
+							data-sb-agent-trigger={agentOpen ? 'open' : 'resting'}
+							aria-expanded={agentOpen}
+							aria-label={agentOpen ? 'Agent open' : 'Open command bar'}
+							className={cn(
+								'grid size-8 shrink-0 place-items-center rounded-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+								agentOpen
+									? 'border-wb-border-selected bg-primary-tint text-primary-text'
+									: 'border-border-strong bg-input text-faint-foreground',
+							)}
+							onClick={onOpenCommandBar}
+						>
+							<CommandIcon className="size-4" aria-hidden="true" />
+						</button>
+					</IconTooltip>
+				) : null}
+			</div>
 		</header>
 	);
 }
@@ -520,6 +546,11 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 				<PhoneTopBar
 					activeLabel={activeLabel}
 					responsive={isResponsive}
+					pendingCount={pendingCount}
+					{...(props.routeHrefs?.approvals === undefined
+						? {}
+						: { approvalsHref: props.routeHrefs.approvals })}
+					onSelectRoute={props.onSelectRoute}
 					onOpenMenu={openMobileNav}
 					agentOpen={agentOpen}
 					{...(props.onOpenCommandBar === undefined

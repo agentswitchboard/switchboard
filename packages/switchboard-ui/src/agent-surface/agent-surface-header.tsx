@@ -72,20 +72,76 @@ export interface AgentSurfaceHeaderProps {
 	readonly onFold: () => void;
 	/** Present only while floating: the header is the surface's drag handle. */
 	readonly drag: AgentSurfaceHeaderDrag | null;
+	/**
+	 * Offers the location menu (default `true`). The phone sheet leaves it out: on a phone the
+	 * surface is always the sheet, so In pane, Float and Dock change nothing there.
+	 */
+	readonly showLocationMenu?: boolean;
+}
+
+/** The location menu (In pane, Float, Dock), portalled to the document so nothing clips it. */
+function AgentSurfaceLocationMenu(props: {
+	readonly location: AgentSurfaceLocation;
+	readonly onMove: (location: AgentSurfaceLocation) => void;
+}): ReactElement {
+	const current = locationChoiceFor(props.location);
+	const CurrentIcon = current.icon;
+	// Controlled so the menu is closed before the surface moves: moving reparents the surface, and
+	// an open menu must not outlive the trigger position it was anchored to.
+	const [locationMenuOpen, setLocationMenuOpen] = useState(false);
+	return (
+		<DropdownMenu
+			open={locationMenuOpen}
+			onOpenChange={(open): void => {
+				setLocationMenuOpen(open);
+			}}
+		>
+			<IconTooltip label={`Location: ${current.label}`} side="bottom">
+				<DropdownMenuTrigger
+					variant="agent-control"
+					aria-label="Agent location"
+					data-agent-control="location"
+				>
+					<CurrentIcon className="size-agent-control-icon shrink-0" aria-hidden="true" />
+					<ChevronDownIcon className="size-3 shrink-0 text-faint-foreground" aria-hidden="true" />
+				</DropdownMenuTrigger>
+			</IconTooltip>
+			<DropdownMenuContent side="bottom" align="end" aria-label="Agent location">
+				<DropdownMenuRadioGroup
+					value={props.location}
+					onValueChange={(next): void => {
+						const choice = LOCATION_CHOICES.find((option) => option.location === next);
+						setLocationMenuOpen(false);
+						if (choice !== undefined && choice.location !== props.location) {
+							props.onMove(choice.location);
+						}
+					}}
+				>
+					{LOCATION_CHOICES.map((choice) => {
+						const ChoiceIcon = choice.icon;
+						return (
+							// Base UI keeps a menu open after a radio pick by default; a location
+							// pick closes it, since the surface then moves away from the trigger.
+							<DropdownMenuRadioItem key={choice.location} value={choice.location} closeOnClick>
+								<ChoiceIcon className="size-agent-control-icon shrink-0" aria-hidden="true" />
+								<span>{choice.label}</span>
+							</DropdownMenuRadioItem>
+						);
+					})}
+				</DropdownMenuRadioGroup>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	);
 }
 
 /**
  * The open surface's header (Rule 6): a sparkle badge and the title, then exactly two 26px
  * controls with equal icon centres: the location menu (In pane, Float, Dock; portalled to the
- * document so nothing clips it) and Minimize. While floating, the header drags the surface.
+ * document so nothing clips it) and Minimize. The phone sheet shows Minimize alone. While
+ * floating, the header drags the surface.
  */
 export function AgentSurfaceHeader(props: AgentSurfaceHeaderProps): ReactElement {
-	const current = locationChoiceFor(props.location);
-	const CurrentIcon = current.icon;
 	const drag = props.drag;
-	// Controlled so the menu is closed before the surface moves: moving reparents the surface, and
-	// an open menu must not outlive the trigger position it was anchored to.
-	const [locationMenuOpen, setLocationMenuOpen] = useState(false);
 	return (
 		<div
 			data-agent-header=""
@@ -111,50 +167,9 @@ export function AgentSurfaceHeader(props: AgentSurfaceHeaderProps): ReactElement
 				{props.title}
 			</span>
 			<div className="ml-auto flex shrink-0 items-center gap-1.5">
-				<DropdownMenu
-					open={locationMenuOpen}
-					onOpenChange={(open): void => {
-						setLocationMenuOpen(open);
-					}}
-				>
-					<IconTooltip label={`Location: ${current.label}`} side="bottom">
-						<DropdownMenuTrigger
-							variant="agent-control"
-							aria-label="Agent location"
-							data-agent-control="location"
-						>
-							<CurrentIcon className="size-agent-control-icon shrink-0" aria-hidden="true" />
-							<ChevronDownIcon
-								className="size-3 shrink-0 text-faint-foreground"
-								aria-hidden="true"
-							/>
-						</DropdownMenuTrigger>
-					</IconTooltip>
-					<DropdownMenuContent side="bottom" align="end" aria-label="Agent location">
-						<DropdownMenuRadioGroup
-							value={props.location}
-							onValueChange={(next): void => {
-								const choice = LOCATION_CHOICES.find((option) => option.location === next);
-								setLocationMenuOpen(false);
-								if (choice !== undefined && choice.location !== props.location) {
-									props.onMove(choice.location);
-								}
-							}}
-						>
-							{LOCATION_CHOICES.map((choice) => {
-								const ChoiceIcon = choice.icon;
-								return (
-									// Base UI keeps a menu open after a radio pick by default; a location
-									// pick closes it, since the surface then moves away from the trigger.
-									<DropdownMenuRadioItem key={choice.location} value={choice.location} closeOnClick>
-										<ChoiceIcon className="size-agent-control-icon shrink-0" aria-hidden="true" />
-										<span>{choice.label}</span>
-									</DropdownMenuRadioItem>
-								);
-							})}
-						</DropdownMenuRadioGroup>
-					</DropdownMenuContent>
-				</DropdownMenu>
+				{props.showLocationMenu === false ? null : (
+					<AgentSurfaceLocationMenu location={props.location} onMove={props.onMove} />
+				)}
 				<IconTooltip label="Minimize (Esc)" side="bottom">
 					<button
 						type="button"

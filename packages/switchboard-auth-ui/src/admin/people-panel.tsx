@@ -12,6 +12,7 @@ import {
 	TableHeader,
 	TableRow,
 } from '@agent-collaboration/switchboard-ui/ui/table';
+import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import {
 	ChevronLeftIcon,
 	ChevronRightIcon,
@@ -206,24 +207,25 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 												</Button>
 											</span>
 										) : (
-											<Button
-												type="button"
-												size="icon-xs"
-												variant="ghost"
-												aria-label={`Remove ${member.email}`}
-												title="Remove from organization"
-												disabled={removal.kind === 'removing'}
-												onClick={(event): void => {
-													event.stopPropagation();
-													props.onAskRemoveMember?.(member.email);
-												}}
-											>
-												{removing ? (
-													<Spinner />
-												) : (
-													<UserMinusIcon className="size-3.5" aria-hidden="true" />
-												)}
-											</Button>
+											<IconTooltip label="Remove from organization" side="top">
+												<Button
+													type="button"
+													size="icon-xs"
+													variant="ghost"
+													aria-label={`Remove ${member.email}`}
+													disabled={removal.kind === 'removing'}
+													onClick={(event): void => {
+														event.stopPropagation();
+														props.onAskRemoveMember?.(member.email);
+													}}
+												>
+													{removing ? (
+														<Spinner />
+													) : (
+														<UserMinusIcon className="size-3.5" aria-hidden="true" />
+													)}
+												</Button>
+											</IconTooltip>
 										)
 									) : null;
 

@@ -14,8 +14,8 @@ export interface AgentSurfaceFloatingOrigin {
  * How the surface draws for a location, openness and viewport tier:
  * - open: `pane` in the flow; `floating` over the page; `dock-column` (1100px and wider) or
  *   `dock-drawer` (narrower, an overlay from the right); `sheet` on phones whatever the location.
- * - folded: `pane-line` (an island line), `pill` (floating), `dock-strip` (48px column) or
- *   `dock-tab` (narrower than 1100px, a tab on the right edge).
+ * - folded: `pane-line` (in the pane or docked: nothing shows on the page, R5) or `pill`
+ *   (floating, a small pill where the surface last was).
  */
 export type AgentSurfacePresentation =
 	| 'pane'
@@ -24,13 +24,11 @@ export type AgentSurfacePresentation =
 	| 'dock-drawer'
 	| 'sheet'
 	| 'pane-line'
-	| 'pill'
-	| 'dock-strip'
-	| 'dock-tab';
+	| 'pill';
 
 export type AgentSurfaceFoldedPresentation = Extract<
 	AgentSurfacePresentation,
-	'pane-line' | 'pill' | 'dock-strip' | 'dock-tab'
+	'pane-line' | 'pill'
 >;
 
 export function resolveAgentSurfacePresentation(
@@ -40,12 +38,13 @@ export function resolveAgentSurfacePresentation(
 ): AgentSurfacePresentation {
 	if (openness === 'folded') {
 		switch (location) {
+			// R5: a docked surface folds as in the pane, leaving nothing on the page; the task
+			// waits as the top-bar draft chip and reopening returns it to the dock.
 			case 'pane':
+			case 'docked':
 				return 'pane-line';
 			case 'floating':
 				return 'pill';
-			case 'docked':
-				return tier === 'full' ? 'dock-strip' : 'dock-tab';
 		}
 	}
 	if (tier === 'phone') return 'sheet';

@@ -62,6 +62,11 @@ export interface BoardsInboxPanelProps {
 	 */
 	readonly agentFilterLabel?: string | null;
 	readonly onResetAgentFilter?: () => void;
+	/**
+	 * The current time; given, the reader shows a post from the last week relative to it (`18m
+	 * ago`); absent, as its date and time.
+	 */
+	readonly nowMs?: number;
 }
 
 /**
@@ -85,6 +90,10 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 		inboxItems.filter((item) => !item.read).map((item) => item.threadId),
 	);
 	const postIdsNamingPerson = new Set(inboxItems.map((item) => item.postId));
+	// The Macs the page names (`Mac Studio`), so posts and seated agents use those names.
+	const machineLabels: ReadonlyMap<string, string> = new Map(
+		(props.onlineMacs ?? []).map((mac) => [mac.id, mac.label]),
+	);
 
 	return (
 		<div
@@ -110,19 +119,24 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 						{...(onNudge === undefined ? {} : { onNudge })}
 					/>
 				}
-				reader={
+				renderReader={({ inspectorToggle, backButton }): ReactNode => (
 					<BoardsInboxReaderPane
 						thread={selectedThread}
 						posts={props.threadPosts}
 						postIdsNamingPerson={postIdsNamingPerson}
+						backButton={backButton}
+						inspectorToggle={inspectorToggle}
+						machineLabels={machineLabels}
+						{...(props.nowMs === undefined ? {} : { nowMs: props.nowMs })}
 						{...(onReplyOnBoard === undefined ? {} : { onReplyOnBoard })}
 					/>
-				}
+				)}
 				inspector={
 					<BoardsInboxInspectorPane
 						thread={selectedThread}
 						linkedApprovals={props.linkedApprovals ?? []}
 						macs={props.onlineMacs ?? boardMacsFromSeatedAgents(threads)}
+						machineLabels={machineLabels}
 						{...(onNudge === undefined ? {} : { onNudge })}
 					/>
 				}

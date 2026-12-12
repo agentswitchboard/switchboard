@@ -332,6 +332,8 @@ describe('WorkbenchShell in real Chromium', () => {
 		const handleElement = listHandle.element();
 		if (!(handleElement instanceof HTMLElement)) throw new Error('Missing list handle');
 		const transparent = 'rgba(0, 0, 0, 0)';
+		// `--sb-primary` (#409cff): the lit seam is the accent blue, not just any visible colour.
+		const primaryBlue = 'rgb(64, 156, 255)';
 		const lineColour = (): string => getComputedStyle(handleElement, '::after').backgroundColor;
 
 		// At rest: the gap and its line are both transparent.
@@ -340,17 +342,17 @@ describe('WorkbenchShell in real Chromium', () => {
 		expect(lineColour()).toBe(transparent);
 		expect(handleElement.dataset['dragging']).toBe('false');
 
-		// Hovered: the line lights.
+		// Hovered: the line lights blue.
 		await userEvent.hover(listHandle);
-		await expect.poll(lineColour).not.toBe(transparent);
+		await expect.poll(lineColour).toBe(primaryBlue);
 		await userEvent.unhover(listHandle);
 		await expect.poll(lineColour).toBe(transparent);
 
-		// Keyboard focus (the handle is the next stop after the list): the line lights.
+		// Keyboard focus (the handle is the next stop after the list): the line lights blue.
 		await userEvent.click(page.getByText('List content'));
 		await userEvent.tab();
 		await expect.element(listHandle).toHaveFocus();
-		await expect.poll(lineColour).not.toBe(transparent);
+		await expect.poll(lineColour).toBe(primaryBlue);
 	});
 
 	it('swaps the inspector column for a docked override and restores it with its split', async () => {

@@ -21,10 +21,14 @@ import { clearToasts, toast, ToastRegion } from './ui/toast';
 
 const themeCssPath = join(dirname(fileURLToPath(import.meta.url)), 'tokens/theme.css');
 
+function requireElementIn(container: HTMLElement, selector: string): HTMLElement {
+	const element = container.querySelector(selector);
+	if (!(element instanceof HTMLElement)) throw new Error(`Missing ${selector}`);
+	return element;
+}
+
 function requireTopBarRight(container: HTMLElement): HTMLElement {
-	const right = container.querySelector('[data-sb-topbar-right]');
-	if (!(right instanceof HTMLElement)) throw new Error('Missing the top bar right slot');
-	return right;
+	return requireElementIn(container, '[data-sb-topbar-right]');
 }
 
 afterEach(() => {
@@ -305,7 +309,10 @@ describe('SwitchboardShell primitive', () => {
 				topbarRightSlot: createElement('span', null, 'Page switch'),
 			}),
 		);
-		fireEvent.click(screen.getByRole('button', { name: '1 approval' }));
+		// jsdom applies no CSS, so the phone bar's chip is queryable too; use the desktop top bar.
+		const desktopBar = (): ReturnType<typeof within> =>
+			within(requireElementIn(container, '[data-sb-top-bar="desktop"]'));
+		fireEvent.click(desktopBar().getByRole('button', { name: '1 approval' }));
 		expect(onSelectRoute).toHaveBeenCalledWith('approvals');
 		fireEvent.click(screen.getByRole('button', { name: 'Draft · New workspace' }));
 		expect(onOpenCommandBar).toHaveBeenCalledOnce();
@@ -319,7 +326,13 @@ describe('SwitchboardShell primitive', () => {
 				agentOpen: true,
 			}),
 		);
-		expect(screen.getByRole('button', { name: '2 approvals' })).toBeTruthy();
+		expect(desktopBar().getByRole('button', { name: '2 approvals' })).toBeTruthy();
+		// The phone top bar carries the same approvals chip (B1).
+		expect(
+			within(requireElementIn(container, '[data-sb-top-bar="phone"]')).getByRole('button', {
+				name: '2 approvals',
+			}),
+		).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /Draft ·/u })).toBeNull();
 		expect(
 			screen

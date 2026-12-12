@@ -188,6 +188,8 @@
 	/* The 3px blue bar on a selected rail item or Workbench card's left edge. */
 	--spacing-selection-bar: 3px;
 	--container-simple-col: 820px;
+	/* Rule 2: top-bar signal chips read at 12px (`text-xs` is 10.5px on the 14px root). */
+	--text-topbar-chip: 12px;
 }
 
 :root,

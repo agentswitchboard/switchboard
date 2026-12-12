@@ -39,6 +39,7 @@ function SeatedAgentRow(props: {
 	readonly agent: BoardSeatedAgentView;
 	readonly agents: readonly BoardSeatedAgentView[];
 	readonly thread: BoardThreadView;
+	readonly machineLabels: ReadonlyMap<string, string> | undefined;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
 	const { agent, agents, thread, onNudge } = props;
@@ -57,7 +58,7 @@ function SeatedAgentRow(props: {
 					{agent.displayName}
 				</span>
 				<span className="min-w-0 truncate text-xs text-faint-foreground">
-					{`${machineLabel(agent.machineId)} · ${LIVENESS_BADGES[agent.liveness].label}`}
+					{`${machineLabel(agent.machineId, props.machineLabels)} · ${LIVENESS_BADGES[agent.liveness].label}`}
 				</span>
 			</div>
 			{onNudge === undefined ? null : (
@@ -81,6 +82,7 @@ function SeatedAgentRow(props: {
 
 function SeatedOnThread(props: {
 	readonly thread: BoardThreadView | undefined;
+	readonly machineLabels: ReadonlyMap<string, string> | undefined;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
 	const { thread, onNudge } = props;
@@ -100,6 +102,7 @@ function SeatedOnThread(props: {
 					agent={agent}
 					agents={agents}
 					thread={thread}
+					machineLabels={props.machineLabels}
 					{...(onNudge === undefined ? {} : { onNudge })}
 				/>
 			))}
@@ -165,13 +168,22 @@ export function BoardsInboxInspectorPane(props: {
 	readonly thread: BoardThreadView | undefined;
 	readonly linkedApprovals: readonly BoardLinkedApprovalView[];
 	readonly macs: readonly BoardOnlineMacView[];
+	/**
+	 * Mac names by machine ID, so a seated agent's line names its Mac (`Mac Studio · Active`); a Mac
+	 * missing from it shows its short ID.
+	 */
+	readonly machineLabels?: ReadonlyMap<string, string>;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
 }): ReactElement {
 	const { onNudge } = props;
 	return (
 		<div className="flex min-w-0 flex-col gap-4 p-3.5">
 			<InspectorSection title="Seated agents">
-				<SeatedOnThread thread={props.thread} {...(onNudge === undefined ? {} : { onNudge })} />
+				<SeatedOnThread
+					thread={props.thread}
+					machineLabels={props.machineLabels}
+					{...(onNudge === undefined ? {} : { onNudge })}
+				/>
 			</InspectorSection>
 			<InspectorSection title="Linked approvals">
 				{props.linkedApprovals.length === 0 ? (

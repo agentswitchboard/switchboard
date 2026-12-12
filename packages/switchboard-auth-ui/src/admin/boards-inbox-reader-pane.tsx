@@ -1,7 +1,8 @@
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { cn } from 'cn';
 import { MessagesSquareIcon, ReplyIcon } from 'lucide-react';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
 import {
 	boardThreadDetailId,
@@ -21,19 +22,36 @@ import type {
 	BoardThreadView,
 } from './boards-inbox-view-model';
 
-function PostTimeText(props: { readonly ms: number }): ReactElement {
-	return <time dateTime={new Date(props.ms).toISOString()}>{formatPostTime(props.ms)}</time>;
+/** How a post's metadata reads: Mac names where the page knows them, and times relative to now. */
+interface PostMetaContext {
+	readonly machineLabels: ReadonlyMap<string, string> | undefined;
+	readonly nowMs: number | undefined;
+}
+
+function PostTimeText(props: {
+	readonly ms: number;
+	readonly nowMs: number | undefined;
+}): ReactElement {
+	return (
+		<time dateTime={new Date(props.ms).toISOString()}>{formatPostTime(props.ms, props.nowMs)}</time>
+	);
 }
 
 /** `<author> · <Mac> · <time>` for an agent session, `<author> · <time>` for a person. */
-function PostMeta(props: { readonly author: BoardAuthorView; readonly ms: number }): ReactElement {
-	const { author } = props;
+function PostMeta(props: {
+	readonly author: BoardAuthorView;
+	readonly ms: number;
+	readonly context: PostMetaContext;
+}): ReactElement {
+	const { author, context } = props;
 	return (
 		<span className="min-w-0 truncate">
 			{author.label}
-			{author.kind === 'agentSession' ? ` · ${machineLabel(author.machineId)}` : null}
+			{author.kind === 'agentSession'
+				? ` · ${machineLabel(author.machineId, context.machineLabels)}`
+				: null}
 			{' · '}
-			<PostTimeText ms={props.ms} />
+			<PostTimeText ms={props.ms} nowMs={context.nowMs} />
 		</span>
 	);
 }
@@ -42,6 +60,7 @@ function PostMeta(props: { readonly author: BoardAuthorView; readonly ms: number
 function BriefPost(props: {
 	readonly post: BoardPostView;
 	readonly namesPerson: boolean;
+	readonly context: PostMetaContext;
 }): ReactElement {
 	const { post } = props;
 	return (
@@ -55,17 +74,21 @@ function BriefPost(props: {
 			}
 		>
 			<div className="flex min-w-0 text-xs text-faint-foreground">
-				<PostMeta author={post.author} ms={post.createdAtMs} />
+				<PostMeta author={post.author} ms={post.createdAtMs} context={props.context} />
 			</div>
 			<PostMarkdown markdown={post.markdown} />
 		</li>
 	);
 }
 
-/** A later post: liveness dot and `<author> · <time>` above its body; posts naming the person sit in an amber bubble. */
+/**
+ * A later post: liveness dot and `<author> · <Mac> · <time>` above its body (no Mac for a person);
+ * posts naming the person sit in an amber bubble.
+ */
 function ReplyPost(props: {
 	readonly post: BoardPostView;
 	readonly namesPerson: boolean;
+	readonly context: PostMetaContext;
 }): ReactElement {
 	const { post } = props;
 	const { author } = post;
@@ -77,11 +100,7 @@ function ReplyPost(props: {
 		>
 			<div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-muted-foreground">
 				{author.kind === 'agentSession' ? <LivenessDot liveness={author.liveness} /> : null}
-				<span className="min-w-0 truncate">
-					{author.label}
-					{' · '}
-					<PostTimeText ms={post.createdAtMs} />
-				</span>
+				<PostMeta author={author} ms={post.createdAtMs} context={props.context} />
 			</div>
 			{props.namesPerson ? (
 				<div className="min-w-0 rounded-lg border border-wb-border-attention bg-wb-raised px-3 py-2.5">
@@ -98,6 +117,7 @@ function ThreadPosts(props: {
 	readonly thread: BoardThreadView;
 	readonly posts: BoardLoadable<readonly BoardPostView[]> | null;
 	readonly postIdsNamingPerson: ReadonlySet<string>;
+	readonly context: PostMetaContext;
 }): ReactElement {
 	const { thread, posts } = props;
 	if (posts === null || posts.kind === 'loading') return <LoadingRows label="Loading posts" />;
@@ -114,41 +134,67 @@ function ThreadPosts(props: {
 			className="mx-auto flex w-full max-w-2xl min-w-0 flex-col px-4.5 py-4"
 		>
 			{first === undefined ? null : (
-				<BriefPost post={first} namesPerson={props.postIdsNamingPerson.has(first.postId)} />
+				<BriefPost
+					post={first}
+					namesPerson={props.postIdsNamingPerson.has(first.postId)}
+					context={props.context}
+				/>
 			)}
 			{rest.map((post) => (
 				<ReplyPost
 					key={post.postId}
 					post={post}
 					namesPerson={props.postIdsNamingPerson.has(post.postId)}
+					context={props.context}
 				/>
 			))}
 		</ol>
 	);
 }
 
-/**
- * The Workbench reader pane: the selected thread's header (workspace, title and Reply on Board)
- * above its reading column, the opening post as a brief card and later posts below it, or a prompt
- * to pick a thread when none is selected.
- */
-export function BoardsInboxReaderPane(props: {
+export interface BoardsInboxReaderPaneProps {
 	readonly thread: BoardThreadView | undefined;
 	readonly posts: BoardLoadable<readonly BoardPostView[]> | null;
 	readonly postIdsNamingPerson: ReadonlySet<string>;
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
-}): ReactElement {
+	/** The Workbench's phone back button, drawn at the left of the header row. */
+	readonly backButton?: ReactNode;
+	/** The Workbench's inspector toggle, drawn at the right end of the header row. */
+	readonly inspectorToggle?: ReactNode;
+	/** Mac names by machine ID; a Mac missing from it shows its short ID. */
+	readonly machineLabels?: ReadonlyMap<string, string>;
+	/** The current time; given, a post from the last week reads `18m ago` and the like. */
+	readonly nowMs?: number;
+}
+
+function isPresentControl(node: ReactNode): boolean {
+	return node !== undefined && node !== null && node !== false;
+}
+
+/**
+ * The Workbench reader pane: the selected thread's header (back, workspace, title, Reply on Board
+ * and the inspector toggle) above its reading column, the opening post as a brief card and later
+ * posts below it, or a prompt to pick a thread when none is selected.
+ */
+export function BoardsInboxReaderPane(props: BoardsInboxReaderPaneProps): ReactElement {
 	const { thread, onReplyOnBoard } = props;
+	const hasInspectorToggle = isPresentControl(props.inspectorToggle);
 	if (thread === undefined) {
 		return (
-			<div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 px-6 py-16 text-center">
-				<MessagesSquareIcon className="size-6 text-faint-foreground" aria-hidden="true" />
-				<p className="max-w-xs text-sm text-muted-foreground">
-					Select a thread from the list to read posts and seated agents.
-				</p>
+			<div className="flex min-w-0 flex-1 flex-col">
+				{hasInspectorToggle ? (
+					<div className="flex shrink-0 justify-end px-4.5 py-3">{props.inspectorToggle}</div>
+				) : null}
+				<div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 px-6 py-16 text-center">
+					<MessagesSquareIcon className="size-6 text-faint-foreground" aria-hidden="true" />
+					<p className="max-w-xs text-sm text-muted-foreground">
+						Select a thread from the list to read posts and seated agents.
+					</p>
+				</div>
 			</div>
 		);
 	}
+	const showsReplyOnBoard = onReplyOnBoard !== undefined && thread.state !== 'archived';
 	return (
 		<div
 			id={boardThreadDetailId(thread.threadId)}
@@ -156,6 +202,7 @@ export function BoardsInboxReaderPane(props: {
 			className="flex min-w-0 flex-col"
 		>
 			<div className="sticky top-0 z-10 flex min-w-0 items-center gap-2.5 border-b border-wb-border bg-wb-pane px-4.5 py-3">
+				{props.backButton ?? null}
 				<Badge variant="accent" mono>
 					{thread.workspaceName}
 				</Badge>
@@ -180,11 +227,18 @@ export function BoardsInboxReaderPane(props: {
 						Reply on Board
 					</Button>
 				)}
+				{/* Beside Reply on Board when it shows; otherwise pushed to the right end itself. */}
+				{hasInspectorToggle ? (
+					<div className={cn('flex shrink-0', showsReplyOnBoard ? '' : 'ml-auto')}>
+						{props.inspectorToggle}
+					</div>
+				) : null}
 			</div>
 			<ThreadPosts
 				thread={thread}
 				posts={props.posts}
 				postIdsNamingPerson={props.postIdsNamingPerson}
+				context={{ machineLabels: props.machineLabels, nowMs: props.nowMs }}
 			/>
 		</div>
 	);

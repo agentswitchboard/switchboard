@@ -246,7 +246,7 @@ export interface BoardsWorkbenchDemoProps {
  * Workspaces › Boards & Inbox in the demo: the real `BoardsInboxPanel` on synthetic data, with
  * the first thread already open on wider screens (never an empty reader), the pane split kept in
  * browser storage, a linked approval that leads to Approvals, and the agent's "Needs you" filter.
- * Reply on Board and Nudge only show what they would open (the demo has no composer).
+ * Reply on Board and Nudge confirm with a toast; post times read relative to the fixtures' clock.
  */
 export function BoardsWorkbenchDemo(props: BoardsWorkbenchDemoProps): ReactElement {
 	const [layoutStore] = useState(browserWorkbenchLayoutStore);
@@ -289,11 +289,12 @@ export function BoardsWorkbenchDemo(props: BoardsWorkbenchDemoProps): ReactEleme
 					: { kind: 'loaded', value: DEMO_POSTS.get(selectedThreadId) ?? [] }
 			}
 			onReplyOnBoard={(target): void => {
-				toast(`Reply on Board: ${target.threadTitle ?? target.threadId} (demo has no composer)`);
+				toast(`Opened reply for ${target.threadTitle ?? target.threadId}`);
 			}}
 			onNudge={(target): void => {
-				toast(`Nudge ${target.recipientLabel} (demo has no composer)`);
+				toast(`Nudged ${target.recipientLabel}`);
 			}}
+			nowMs={NOW_MS}
 			{...(paneSplit === undefined ? {} : { paneSplit })}
 			onPaneSplitChange={(next): void => {
 				setPaneSplit(next);

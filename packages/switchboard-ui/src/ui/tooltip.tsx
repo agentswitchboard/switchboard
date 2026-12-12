@@ -29,7 +29,8 @@ export function TooltipContent({
 }): ReactElement {
 	return (
 		<TooltipPrimitive.Portal>
-			<TooltipPrimitive.Positioner side={side} sideOffset={sideOffset} className="z-50">
+			{/* Rule 4's layer: above menus (z-50) and the floating agent (z-40). */}
+			<TooltipPrimitive.Positioner side={side} sideOffset={sideOffset} className="z-90">
 				<TooltipPrimitive.Popup
 					data-slot="tooltip-content"
 					className={cn(

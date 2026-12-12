@@ -4,6 +4,7 @@ import { useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import { Button } from '../ui/button';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '../ui/drawer';
+import { IconTooltip } from '../ui/tooltip';
 import {
 	clampWorkbenchPaneSplit,
 	defaultWorkbenchPaneSplit,
@@ -20,11 +21,29 @@ import {
 import { WorkbenchPaneResizeHandle } from './workbench-pane-resize-handle';
 import { useWorkbenchTier, type WorkbenchTier } from './workbench-tier';
 
+/**
+ * The Workbench's own controls, handed to a reader that draws them in its header row: the
+ * inspector toggle (null while there is nothing to toggle) and the phone back button (null
+ * unless a phone shows the reader with a way back).
+ */
+export interface WorkbenchReaderControls {
+	readonly inspectorToggle: ReactNode;
+	readonly backButton: ReactNode;
+}
+
 export interface WorkbenchShellProps {
 	/** Left pane: the list a person picks from (for example an inbox and thread list). */
 	readonly list: ReactNode;
-	/** Middle pane: the selected item, or a prompt to select one. */
-	readonly reader: ReactNode;
+	/**
+	 * Middle pane: the selected item, or a prompt to select one. The Workbench draws its back
+	 * button and inspector toggle in a toolbar row above it.
+	 */
+	readonly reader?: ReactNode;
+	/**
+	 * Middle pane drawn with the Workbench's controls in its own header (no toolbar row above it).
+	 * Takes precedence over `reader`.
+	 */
+	readonly renderReader?: (controls: WorkbenchReaderControls) => ReactNode;
 	/** Right pane: context for the selection (or an overview without one). */
 	readonly inspector?: ReactNode;
 	/** On phones, `false` shows the list and `true` shows the reader. */
@@ -35,7 +54,10 @@ export interface WorkbenchShellProps {
 	readonly listLabel?: string;
 	/** Names the inspector pane, its drawer and the button that opens it. Default `Inspector`. */
 	readonly inspectorLabel?: string;
-	/** Whether the medium-tier drawer or phone sheet is open (controlled when given). */
+	/**
+	 * Whether the medium-tier drawer or phone sheet is open (controlled when given). At full tier
+	 * the inspector column is shown until the toggle hides it.
+	 */
 	readonly inspectorOpen?: boolean;
 	readonly onInspectorOpenChange?: (open: boolean) => void;
 	/** The side panes' widths (controlled when given). */
@@ -84,6 +106,8 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 		() => props.paneSplit ?? defaultWorkbenchPaneSplit,
 	);
 	const [internalInspectorOpen, setInternalInspectorOpen] = useState(false);
+	// Full tier: the inspector column shows until the person hides it with the toggle.
+	const [fullInspectorShown, setFullInspectorShown] = useState(true);
 	const split = clampWorkbenchPaneSplit(props.paneSplit ?? internalSplit);
 	const inspectorOpen = props.inspectorOpen ?? internalInspectorOpen;
 	const listLabel = props.listLabel ?? 'List';
@@ -91,7 +115,9 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 
 	const hasInspector = isPresentNode(props.inspector);
 	const hasDockOverride = isPresentNode(props.dockOverrideSlot);
-	const hasInspectorColumn = tier === 'full' && (hasInspector || hasDockOverride);
+	// A docked override always keeps its column; only the inspector itself can be hidden.
+	const hasInspectorColumn =
+		tier === 'full' && (hasDockOverride || (hasInspector && fullInspectorShown));
 	const dockFolded = tier === 'full' && hasDockOverride && props.dockOverrideMode === 'folded';
 	// While folded, the list may only grow as far as the saved inspector width allows on unfolding.
 	const listMaxPct = dockFolded
@@ -134,6 +160,48 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 		if (props.inspectorOpen === undefined) setInternalInspectorOpen(open);
 		props.onInspectorOpenChange?.(open);
 	}
+
+	// Full tier toggles the inspector column (not while a docked override holds it); narrower tiers
+	// open the inspector drawer or sheet.
+	const hasInspectorToggle = tier === 'full' ? hasInspector && !hasDockOverride : hasInspectorSheet;
+	const inspectorShown = tier === 'full' ? fullInspectorShown : inspectorOpen;
+	const inspectorToggle: ReactNode = hasInspectorToggle ? (
+		<IconTooltip label={inspectorLabel} side="bottom">
+			<button
+				type="button"
+				aria-label={inspectorLabel}
+				aria-expanded={inspectorShown}
+				data-wb-inspector-toggle=""
+				className={cn(
+					'grid size-8 shrink-0 cursor-pointer place-items-center rounded-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+					inspectorShown
+						? 'border-wb-border-selected bg-primary-tint text-primary-text'
+						: 'border-wb-border bg-wb-raised text-muted-foreground hover:text-foreground',
+				)}
+				onClick={(): void => {
+					if (tier === 'full') {
+						setFullInspectorShown(!fullInspectorShown);
+						return;
+					}
+					changeInspectorOpen(!inspectorOpen);
+				}}
+			>
+				<PanelRightIcon className="size-4" aria-hidden="true" />
+			</button>
+		</IconTooltip>
+	) : null;
+	const backButton: ReactNode = showBackButton ? (
+		<Button
+			type="button"
+			variant="ghost"
+			size="sm"
+			aria-label={`Back to ${listLabel}`}
+			onClick={props.onBackToList}
+		>
+			<ArrowLeftIcon aria-hidden="true" />
+			{listLabel}
+		</Button>
+	) : null;
 
 	const gapCount = hasInspectorColumn ? 2 : 1;
 	// From 640px each pane is its own rounded island on the backdrop, 6px from its neighbours and
@@ -187,41 +255,37 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 						</div>
 					) : null}
 					<div data-wb-pane="reader" className={cn(paneClassName, 'flex-1 bg-wb-pane')}>
-						{showBackButton || hasInspectorSheet ? (
-							<div
-								data-wb-reader-toolbar=""
-								className="flex min-w-0 items-center gap-2 border-b border-wb-border px-3 py-2"
-							>
-								{showBackButton ? (
-									<Button
-										type="button"
-										variant="ghost"
-										size="sm"
-										aria-label={`Back to ${listLabel}`}
-										onClick={props.onBackToList}
+						{props.renderReader !== undefined ? (
+							// The reader draws the controls in its own header row: no toolbar above it.
+							props.renderReader({ inspectorToggle, backButton })
+						) : (
+							<>
+								{showBackButton || hasInspectorSheet ? (
+									<div
+										data-wb-reader-toolbar=""
+										className="flex min-w-0 items-center gap-2 border-b border-wb-border px-3 py-2"
 									>
-										<ArrowLeftIcon aria-hidden="true" />
-										{listLabel}
-									</Button>
+										{backButton}
+										{hasInspectorSheet ? (
+											<Button
+												type="button"
+												variant="outline"
+												size="xs"
+												className="ml-auto"
+												aria-expanded={inspectorOpen}
+												onClick={(): void => {
+													changeInspectorOpen(true);
+												}}
+											>
+												<PanelRightIcon aria-hidden="true" />
+												{inspectorLabel}
+											</Button>
+										) : null}
+									</div>
 								) : null}
-								{hasInspectorSheet ? (
-									<Button
-										type="button"
-										variant="outline"
-										size="xs"
-										className="ml-auto"
-										aria-expanded={inspectorOpen}
-										onClick={(): void => {
-											changeInspectorOpen(true);
-										}}
-									>
-										<PanelRightIcon aria-hidden="true" />
-										{inspectorLabel}
-									</Button>
-								) : null}
-							</div>
-						) : null}
-						{props.reader}
+								{props.reader}
+							</>
+						)}
 					</div>
 				</div>
 			) : null}

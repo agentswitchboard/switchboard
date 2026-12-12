@@ -329,7 +329,17 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 
 		await expect.element(page.getByRole('button', { name: 'Open menu' })).toBeVisible();
 		await expect.element(page.getByRole('button', { name: 'Open command bar' })).toBeVisible();
-		expect(topBar.textContent).toBe('Approvals');
+		expect(
+			requireElement(topBar.querySelector('[data-sb-page-title]'), 'the phone page title')
+				.textContent,
+		).toBe('Approvals');
+		// Rule 2: the pending-approvals signal chip rides the phone bar too.
+		const phoneApprovalsChip = requireElement(
+			topBar.querySelector('[data-sb-topbar-chip="approvals"]'),
+			'the phone approvals chip',
+		);
+		await expect.element(page.elementLocator(phoneApprovalsChip)).toBeVisible();
+		expect(phoneApprovalsChip.textContent).toBe('3 approvals');
 		expect(page.getByRole('button', { name: /Ask Switchboard/u }).elements()).toEqual([]);
 		await expect
 			.element(

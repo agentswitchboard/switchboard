@@ -333,7 +333,7 @@ export function useDemoAgentSurface(options: DemoAgentSurfaceOptions): DemoAgent
 		}
 		say(
 			text,
-			'In this demo I can draft a workspace, show the threads waiting on you, or open Approvals.',
+			'I can draft a workspace, filter threads waiting on you, or open Approvals.',
 			draft === null,
 		);
 	}
@@ -370,13 +370,15 @@ export function useDemoAgentSurface(options: DemoAgentSurfaceOptions): DemoAgent
 							setAsk(event.target.value);
 						}}
 					/>
-					<button
-						type="submit"
-						aria-label="Send"
-						className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full bg-primary text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-					>
-						<ArrowUpIcon className="size-4" aria-hidden="true" />
-					</button>
+					<IconTooltip label="Send" side="top">
+						<button
+							type="submit"
+							aria-label="Send"
+							className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full bg-primary text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						>
+							<ArrowUpIcon className="size-4" aria-hidden="true" />
+						</button>
+					</IconTooltip>
 				</form>
 			}
 			exchange={turns.length === 0 ? null : <DemoExchange turns={turns} />}

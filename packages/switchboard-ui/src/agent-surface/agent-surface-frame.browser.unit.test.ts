@@ -352,18 +352,24 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		expect(Math.abs(window.innerHeight - island.bottom - 6)).toBeLessThanOrEqual(1);
 		expect(getComputedStyle(surface()).borderTopLeftRadius).not.toBe('0px');
 
-		// Folded docked: a 48px strip with the same one line.
+		// Folded docked (R5): it folds as in the pane. Nothing is left on the page (no strip or tab),
+		// the page takes back the dock column, and the draft waits as the top-bar chip.
 		await userEvent.click(page.getByRole('button', { name: 'Minimize', exact: true }));
-		expect(surface().dataset['agentPresentation']).toBe('dock-strip');
-		expect(Math.abs(dock.getBoundingClientRect().width - 48)).toBeLessThanOrEqual(1);
-		await expect
-			.element(page.getByRole('button', { name: 'Draft waiting · New workspace · ⌘K' }))
-			.toBeVisible();
+		expect(surface().dataset['agentPresentation']).toBe('pane-line');
+		expect(surface().dataset['agentLocation']).toBe('docked');
+		expectNothingOnThePage();
+		expect(dock.getBoundingClientRect().width).toBe(0);
+		expect(
+			Math.abs(requireElement('main').getBoundingClientRect().right - window.innerWidth),
+		).toBeLessThanOrEqual(1);
+		await expect.element(page.getByRole('button', { name: 'Draft · New workspace' })).toBeVisible();
 
-		// Reopened: the same text is still there.
-		await userEvent.click(page.getByRole('button', { name: 'Draft waiting · New workspace · ⌘K' }));
+		// Reopened from the chip: back in the dock, with the same input and its unsent text.
+		await userEvent.click(page.getByRole('button', { name: 'Draft · New workspace' }));
+		expect(surface().dataset['agentPresentation']).toBe('dock-column');
 		await expect.element(input).toHaveValue('new workspace for the staging Macs');
 		expect(input.element()).toBe(inputElement);
+		expect(Math.abs(surface().getBoundingClientRect().width - 420)).toBeLessThanOrEqual(1);
 	});
 
 	it('keeps the unsent text through folding and reopening in the pane (Rule 1, R3)', async () => {
@@ -485,10 +491,19 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		const rect = surface().getBoundingClientRect();
 		expect(Math.abs(rect.bottom - window.innerHeight)).toBeLessThanOrEqual(1);
 		expect(Math.abs(rect.width - window.innerWidth)).toBeLessThanOrEqual(1);
+		// The sheet's header offers Minimize alone: on a phone there is no other place to move it.
+		const sheetHeader = requireElement('[data-agent-header]', surface());
+		expect(
+			[...sheetHeader.querySelectorAll('button')].map((control) =>
+				control.getAttribute('aria-label'),
+			),
+		).toEqual(['Minimize']);
 
 		await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
 
 		await expect.poll(() => surface().dataset['agentPresentation']).toBe('dock-column');
 		expect(surface().dataset['agentLocation']).toBe('docked');
+		// Widened, the location menu is back beside Minimize.
+		await expect.element(page.getByRole('button', { name: 'Agent location' })).toBeVisible();
 	});
 });

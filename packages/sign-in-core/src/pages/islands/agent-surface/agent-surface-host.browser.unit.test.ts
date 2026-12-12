@@ -248,11 +248,6 @@ function expectNoTaskInBrowserStorage(taskTexts: readonly string[]): void {
 	expect(lockRequests).not.toHaveBeenCalled();
 }
 
-/** A folded surface's one-line bar where it still shows (the floating pill or the docked strip). */
-function foldedLine(name: string | RegExp): ReturnType<typeof page.getByRole> {
-	return page.getByRole('button', { name });
-}
-
 const RESTING_TRIGGER_NAME = /^Ask Switchboard…\s*⌘K$/u;
 
 function restingTrigger(): ReturnType<typeof page.getByRole> {
@@ -374,7 +369,7 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		await expect.element(askInput()).toHaveValue('unsent words');
 	});
 
-	it('keeps one streaming answer through pane, floating and docked, then folds to “Draft waiting” (R4, R5, R8)', async () => {
+	it('keeps one streaming answer through pane, floating and docked, then folds out of the dock to the draft chip (R4, R5, R8)', async () => {
 		// Arrange
 		mountHost();
 		await openWithShortcut();
@@ -402,14 +397,21 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 
 		expect(draftChip().elements()).toEqual([]);
 		await userEvent.click(page.getByRole('button', { name: 'Minimize', exact: true }));
-		await expect.element(foldedLine('Draft waiting · New workspace · ⌘K')).toBeVisible();
-		expect(surface().dataset['agentPresentation']).toBe('dock-strip');
+		// R5: folded docked leaves nothing on the page (no strip or tab); the draft waits as the chip.
+		await expectFoldedInPane();
+		expect(surface().dataset['agentLocation']).toBe('docked');
+		expect(requireElement('[data-sb-agent-dock]').getBoundingClientRect().width).toBe(0);
 		await expect.element(draftChip()).toBeVisible();
 		// The placement may be kept; the draft and exchange may not.
 		expect(
 			localStorage.getItem(agentSurfacePlacementStorageKey(PERSON_ID, NORTH.organizationId)),
 		).toContain('docked');
 		expectNoTaskInBrowserStorage(['staging-macs', 'Drafting a workspace']);
+
+		// Reopened from the chip: back in the dock with the draft as it was.
+		await userEvent.click(draftChip());
+		await expect.poll(() => surface().dataset['agentPresentation']).toBe('dock-column');
+		await expect.element(page.getByRole('textbox', { name: 'Name' })).toHaveValue('staging-macs');
 	});
 
 	it('walks input, exchange, fields, actions, then location and minimize controls; minimizing returns focus (R8)', async () => {
@@ -632,10 +634,21 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		// Assert
 		expect(document.body.textContent).not.toContain('Inspector content');
 		expect(requireElement('[data-wb-surface="dock-override"]').contains(surface())).toBe(true);
-		await userEvent.click(page.getByRole('button', { name: 'Minimize', exact: true }));
-		expect(requireElement('[data-sb-workbench-grid]').dataset['wbDockOverrideMode']).toBe('folded');
 
-		await userEvent.click(foldedLine('Ask Switchboard · ⌘K'));
+		// Folded (R5): no strip; the inspector comes back and the hidden surface waits in the reader.
+		await userEvent.click(page.getByRole('button', { name: 'Minimize', exact: true }));
+		await expectFoldedInPane();
+		expect(surface().dataset['agentLocation']).toBe('docked');
+		await expect.element(page.getByText('Inspector content')).toBeVisible();
+		expect(document.querySelector('[data-wb-surface="dock-override"]')).toBeNull();
+		expect(
+			requireElement('[data-sb-workbench-grid]').dataset['wbDockOverrideMode'],
+		).toBeUndefined();
+
+		// Reopened: docked again in the inspector's place.
+		await openWithShortcut();
+		expect(surface().dataset['agentPresentation']).toBe('dock-column');
+		expect(requireElement('[data-wb-surface="dock-override"]').contains(surface())).toBe(true);
 		await moveTo('In pane');
 
 		await expect.element(page.getByText('Inspector content')).toBeVisible();

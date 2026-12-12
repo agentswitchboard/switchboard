@@ -13,14 +13,13 @@
 	--agent-floating-height: min(34rem, calc(100vh - 5rem));
 	--agent-pill-width: min(20rem, calc(100vw - 2rem));
 	--agent-dock-width: 420px;
-	--agent-folded-dock: 48px;
 	--agent-phone-tab-bar-clearance: calc(6.5rem + env(safe-area-inset-bottom));
 }
 
 /*
- * Rule 1: folded in the pane, nothing about the agent shows. The surface stays mounted (its input
- * keeps unsent text and its node) and its polite live region stays in the accessibility tree, but
- * it is out of the flow with no size, and the slot holding it adds no gap.
+ * Rule 1 and R5: folded in the pane or docked, nothing about the agent shows. The surface stays
+ * mounted (its input keeps unsent text and its node) and its polite live region stays in the
+ * accessibility tree, but it is out of the flow with no size, and the slot holding it adds no gap.
  */
 [data-agent-surface][data-agent-presentation='pane-line'] {
 	position: absolute;
@@ -266,8 +265,7 @@
 
 /* Docked at 1100px and wider: fills the right column (the shell's dock slot or the Workbench's
  * docked override). */
-[data-agent-surface][data-agent-presentation='dock-column'],
-[data-agent-surface][data-agent-presentation='dock-strip'] {
+[data-agent-surface][data-agent-presentation='dock-column'] {
 	display: flex;
 	flex-direction: column;
 	height: 100%;
@@ -284,6 +282,23 @@
 	background-color: var(--sb-wb-list);
 }
 
+/*
+ * On the Workbench the agent's card and input take the Workbench ramp (raised #272d38, input
+ * #14171d) instead of the simple page's elevated and input colours: in the reader column's pane
+ * slot, in the shell's dock beside a Workbench, and in the Workbench's own dock override.
+ */
+[data-wb-pane-slot] [data-demo-workspace-draft],
+[data-sb-agent-dock][data-sb-workbench-active='true'] [data-demo-workspace-draft],
+[data-wb-surface='dock-override'] [data-demo-workspace-draft] {
+	background-color: var(--sb-wb-raised);
+}
+
+[data-wb-pane-slot] [data-agent-input-slot] form,
+[data-sb-agent-dock][data-sb-workbench-active='true'] [data-agent-input-slot] form,
+[data-wb-surface='dock-override'] [data-agent-input-slot] form {
+	background-color: var(--sb-wb-input);
+}
+
 /* Docked below 1100px: an overlay drawer from the right, under the top bar. No backdrop: outside it
  * the page is live. */
 [data-agent-surface][data-agent-presentation='dock-drawer'] {
@@ -295,16 +310,6 @@
 	display: flex;
 	flex-direction: column;
 	width: min(var(--agent-dock-width), 100vw);
-}
-
-/* Docked and folded below 1100px: a narrow tab on the right edge. */
-[data-agent-surface][data-agent-presentation='dock-tab'] {
-	position: fixed;
-	z-index: 40;
-	top: 50%;
-	right: 0;
-	width: var(--agent-folded-dock);
-	transform: translateY(-50%);
 }
 
 /* Phones: whatever its location, the open surface is a bottom sheet over the page. */
@@ -333,24 +338,19 @@
 	overflow-y: auto;
 }
 
-/* A folded dock reads its one line top to bottom inside the 48px strip or tab. */
-[data-agent-folded-text='vertical'] [data-agent-folded-line] {
-	writing-mode: vertical-rl;
-	white-space: nowrap;
-}
-
 /*
  * SwitchboardShell's dock slot (Rule 10): from 1100px the frame's right column, holding the docked
  * island 6px from every edge. Beside the Workbench it shares the backdrop and drops its left
  * padding, since the Workbench's own 6px right padding already makes the gap to the inspector.
- * Folded, it is a 48px strip. Below 1100px the surface positions itself (an overlay drawer).
+ * Folded (R5), the slot takes no room at all: the page reclaims the whole column while the hidden
+ * surface stays mounted inside it. Below 1100px the surface positions itself (an overlay drawer).
  */
 [data-sb-agent-dock] {
 	display: contents;
 }
 
 @media (min-width: 1100px) {
-	[data-sb-agent-dock] {
+	[data-sb-agent-dock='open'] {
 		grid-row: 2;
 		grid-column: 3;
 		display: flex;
@@ -359,15 +359,9 @@
 		padding: 6px;
 	}
 
-	[data-sb-agent-dock][data-sb-workbench-active='true'] {
+	[data-sb-agent-dock='open'][data-sb-workbench-active='true'] {
 		padding-left: 0;
 		background: var(--sb-wb-backdrop);
-	}
-
-	[data-sb-agent-dock='folded'],
-	[data-sb-agent-dock='folded'][data-sb-workbench-active='true'] {
-		width: 48px;
-		padding: 0;
 	}
 }
 

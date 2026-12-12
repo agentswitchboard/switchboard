@@ -1,4 +1,5 @@
 import { cn } from 'cn';
+import { CheckIcon, CircleIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -9,8 +10,12 @@ export interface MarkdownViewProps {
 }
 
 const EXTERNAL_LINK_PATTERN = /^https?:\/\//iu;
+const MENTION_PATTERN = /^@[a-z0-9._-]+$/iu;
 
-/** Block code sits in `pre`; the inline-code chrome is reset there so the block owns the frame. */
+/**
+ * Inline code is blue mono text with no box; block code sits in `pre`, which owns the frame and
+ * keeps its code in the neutral foreground.
+ */
 const markdownComponents: Components = {
 	h1: ({ node: _node, className, ...props }) => (
 		<h1 className={cn('mt-4 mb-2 text-lg font-semibold text-foreground', className)} {...props} />
@@ -24,8 +29,18 @@ const markdownComponents: Components = {
 	p: ({ node: _node, className, ...props }) => (
 		<p className={cn('my-2 leading-relaxed', className)} {...props} />
 	),
+	// A bold `@name` is a mention: blue bold, like the prototype's reader.
 	strong: ({ node: _node, className, ...props }) => (
-		<strong className={cn('font-semibold text-foreground', className)} {...props} />
+		<strong
+			className={cn(
+				'font-semibold',
+				typeof props.children === 'string' && MENTION_PATTERN.test(props.children.trim())
+					? 'text-primary-text'
+					: 'text-foreground',
+				className,
+			)}
+			{...props}
+		/>
 	),
 	a: ({ node: _node, className, href, ...props }) => (
 		<a
@@ -45,9 +60,20 @@ const markdownComponents: Components = {
 	li: ({ node: _node, className, ...props }) => (
 		<li className={cn('[&.task-list-item]:list-none', className)} {...props} />
 	),
-	input: ({ node: _node, className, ...props }) => (
-		<input className={cn('mr-1.5 align-middle accent-primary', className)} {...props} />
-	),
+	// A task-list checkbox keeps its real (visually hidden) input; a green check or an amber circle shows.
+	input: ({ node: _node, className, ...props }) =>
+		props.type === 'checkbox' ? (
+			<span className="mr-2 inline-flex shrink-0 items-center align-text-bottom">
+				<input className={cn('sr-only', className)} {...props} />
+				{props.checked === true ? (
+					<CheckIcon className="size-3.5 text-positive" aria-hidden="true" />
+				) : (
+					<CircleIcon className="size-3.5 text-warning" aria-hidden="true" />
+				)}
+			</span>
+		) : (
+			<input className={cn('mr-1.5 align-middle accent-primary', className)} {...props} />
+		),
 	blockquote: ({ node: _node, className, ...props }) => (
 		<blockquote
 			className={cn('my-2 border-l-2 border-border-strong pl-3 text-muted-foreground', className)}
@@ -55,18 +81,12 @@ const markdownComponents: Components = {
 		/>
 	),
 	code: ({ node: _node, className, ...props }) => (
-		<code
-			className={cn(
-				'rounded-sm border border-border-subtle bg-input px-1 py-0.5 font-mono text-xs text-foreground',
-				className,
-			)}
-			{...props}
-		/>
+		<code className={cn('font-mono text-xs text-primary-text', className)} {...props} />
 	),
 	pre: ({ node: _node, className, ...props }) => (
 		<pre
 			className={cn(
-				'my-2 overflow-x-auto rounded-md border border-border-subtle bg-input p-3 font-mono text-xs leading-relaxed [&>code]:border-0 [&>code]:bg-transparent [&>code]:p-0',
+				'my-2 overflow-x-auto rounded-md border border-border-subtle bg-input p-3 font-mono text-xs leading-relaxed [&>code]:border-0 [&>code]:bg-transparent [&>code]:p-0 [&>code]:text-foreground',
 				className,
 			)}
 			{...props}

@@ -39,7 +39,26 @@ const postTimeFormat = new Intl.DateTimeFormat(undefined, {
 	timeStyle: 'short',
 });
 
-export function formatPostTime(ms: number): string {
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+const RELATIVE_POST_TIME_WINDOW_MS = 7 * DAY_MS;
+
+/**
+ * A post's time. Given the current time, a post from the last week reads relative to it (`just
+ * now`, `18m ago`, `3h ago`, `2d ago`); otherwise, or without the current time, it is the date and
+ * time.
+ */
+export function formatPostTime(ms: number, nowMs?: number): string {
+	if (nowMs !== undefined) {
+		const ageMs = nowMs - ms;
+		if (ageMs >= 0 && ageMs < RELATIVE_POST_TIME_WINDOW_MS) {
+			if (ageMs < MINUTE_MS) return 'just now';
+			if (ageMs < HOUR_MS) return `${String(Math.floor(ageMs / MINUTE_MS))}m ago`;
+			if (ageMs < DAY_MS) return `${String(Math.floor(ageMs / HOUR_MS))}h ago`;
+			return `${String(Math.floor(ageMs / DAY_MS))}d ago`;
+		}
+	}
 	return postTimeFormat.format(new Date(ms));
 }
 
@@ -48,8 +67,12 @@ export function boardThreadDetailId(threadId: string): string {
 	return `board-thread-detail-${threadId}`;
 }
 
-export function machineLabel(machineId: string): string {
-	return boardMachineLabel(machineId);
+/** A Mac's name when the page knows it (`Mac Studio`), else its short ID (`Mac …0000a1a1`). */
+export function machineLabel(
+	machineId: string,
+	machineLabels?: ReadonlyMap<string, string>,
+): string {
+	return machineLabels?.get(machineId) ?? boardMachineLabel(machineId);
 }
 
 /**

@@ -70,7 +70,10 @@ interface FloatingDrag {
 	readonly height: number;
 }
 
-/** How a presentation draws: open, folded with a bar, or folded in the pane with nothing shown. */
+/**
+ * How a presentation draws: open, folded floating as a pill, or folded in the pane or docked with
+ * nothing shown (R5).
+ */
 type PresentationDisplay =
 	| { readonly kind: 'open' }
 	| { readonly kind: 'folded-bar'; readonly bar: AgentSurfaceFoldedBarPresentation }
@@ -87,8 +90,6 @@ function presentationDisplay(presentation: AgentSurfacePresentation): Presentati
 		case 'pane-line':
 			return { kind: 'folded-hidden' };
 		case 'pill':
-		case 'dock-strip':
-		case 'dock-tab':
 			return { kind: 'folded-bar', bar: presentation };
 	}
 }
@@ -108,8 +109,6 @@ function surfaceChromeClassName(presentation: AgentSurfacePresentation): string 
 			return 'overflow-hidden rounded-t-xl border-t border-border-strong bg-card shadow-2xl';
 		case 'pane-line':
 		case 'pill':
-		case 'dock-strip':
-		case 'dock-tab':
 			return 'min-w-0';
 	}
 }
@@ -280,6 +279,7 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 					location={props.location}
 					onMove={props.onMove}
 					onFold={props.onFold}
+					showLocationMenu={presentation !== 'sheet'}
 					drag={
 						presentation === 'floating'
 							? {
