@@ -10,6 +10,7 @@ import {
 	readSignInJwksResponse,
 	signInUnavailableResponse,
 	type ComposerProxyTarget,
+	type VaultOAuthCallbackClient,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 
@@ -109,6 +110,22 @@ function optionalComposerProxyTarget(bindings: AuthWorkerEnv): ComposerProxyTarg
 	};
 }
 
+function isVaultOAuthCallbackClient(candidate: unknown): candidate is VaultOAuthCallbackClient {
+	return (
+		typeof candidate === 'object' &&
+		candidate !== null &&
+		typeof Reflect.get(candidate, 'completeCallback') === 'function'
+	);
+}
+
+function optionalVaultOAuthCallbackClient(
+	bindings: AuthWorkerEnv,
+): VaultOAuthCallbackClient | undefined {
+	const candidate: unknown = Reflect.get(bindings, 'VAULT_OAUTH');
+	if (!isVaultOAuthCallbackClient(candidate)) return undefined;
+	return { completeCallback: (request) => candidate.completeCallback(request) };
+}
+
 export default {
 	async fetch(
 		request: Request,
@@ -129,6 +146,7 @@ export default {
 					createSignInHttpHandler(signInWorkerConfiguration(bindings), {
 						// A committed fence change drains after the response; a lost hint drains on the next Fleet call.
 						deferAfterResponse: (work: Promise<unknown>): void => context.waitUntil(work),
+						vaultOAuthCallback: optionalVaultOAuthCallbackClient(bindings),
 						composerProxy,
 						checkComposeRateLimit,
 						tracer: workerSignInTracer,

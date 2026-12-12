@@ -81,3 +81,9 @@ export {
 	type PersonFleetTokenClaims,
 } from '#sign-in-core/contracts/person-fleet-token';
 export * from '#sign-in-core/contracts/mcp-portal-mint';
+export {
+	connectorOAuthCallbackPath,
+	type VaultOAuthCallbackClient,
+	type VaultOAuthCallbackRequest,
+	type VaultOAuthCallbackOutcome,
+} from '#sign-in-core/mcp-portal-callback/connector-callback-contracts';

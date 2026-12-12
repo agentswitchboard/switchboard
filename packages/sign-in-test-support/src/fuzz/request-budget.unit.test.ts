@@ -119,6 +119,26 @@ function assertRequestsAreTheirVariants(built: readonly GeneratedRequest[]): voi
 			expect(fields).toBeUndefined();
 			continue;
 		}
+		if (step.encoding.startsWith('query-')) {
+			// A record would collapse repeated keys. Check both parameters on the wire.
+			const url = new URL(request.pathname, context.issuer);
+			expect(url.pathname).toBe('/oauth/connectors/callback');
+			expect(request.init.method).toBe('GET');
+			const field = step.field;
+			if (field !== 'code' && field !== 'state') throw new Error('Expected a callback field');
+			const other = field === 'code' ? 'state' : 'code';
+			expect(url.searchParams.has('error')).toBe(false);
+			expect(url.searchParams.getAll(other)).toEqual(['fixture-' + other]);
+			const expected: Readonly<Record<string, readonly string[]>> = {
+				'query-missing': [],
+				'query-blank': [' '],
+				'query-duplicate': ['fixture-' + field, 'second'],
+				'query-overlong': ['x'.repeat(4097)],
+			};
+			expect(url.searchParams.getAll(field)).toEqual(expected[step.encoding]);
+			expect(url.searchParams.size).toBe(1 + url.searchParams.getAll(field).length);
+			continue;
+		}
 		if (step.encoding === 'json-nested') {
 			// A nested change leaves every other body field alone and changes the credential inside `response`.
 			expect(contentType).toContain('application/json');
@@ -201,6 +221,7 @@ const routeFields: Readonly<Record<string, readonly string[]>> = {
 	'/api/auth/.well-known/oauth-authorization-server': [],
 	'/api/auth/jwks': [],
 	'/api/auth/error': ['error'],
+	'/oauth/connectors/callback': ['error'],
 	'/api/auth/get-session': ['disableCookieCache'],
 	'/api/auth/list-accounts': [],
 	'/api/auth/owner/bootstrap': [],
@@ -335,6 +356,14 @@ function independentInventory(family: RequestFamily): readonly string[] {
 	];
 	return [
 		...(path === '/api/auth/passkey/verify-registration' ? nestedRegistrationInventory : []),
+		...(path === '/oauth/connectors/callback'
+			? ['code', 'state'].flatMap((field) => [
+					'query-missing|' + field + '|wrong-type',
+					'query-blank|' + field + '|boundary',
+					'query-duplicate|' + field + '|near-valid',
+					'query-overlong|' + field + '|boundary',
+				])
+			: []),
 		...fieldCases(primary),
 		...(acceptsJsonToo ? [...fieldCases('json'), 'malformed|-|valid'] : []),
 		...(primary === 'json' ? ['malformed|-|valid'] : []),

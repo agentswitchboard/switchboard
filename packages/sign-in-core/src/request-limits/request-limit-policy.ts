@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { matchMcpPortalMintPath } from '#sign-in-core/contracts/mcp-portal-mint';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
+import { connectorOAuthCallbackPath } from '#sign-in-core/mcp-portal-callback/connector-callback-path';
 import { stagingVerificationOwnerSessionPath } from '#sign-in-core/staging-verification/staging-verification-request';
 
 export const signInRequestClassSchema = z.enum([
@@ -117,6 +118,7 @@ export function classifySignInRequest(
 	// A session-gated read of the caller's own passkey records: nothing in it can be guessed, so it
 	// must not spend the sign-in attempts budget. Every passkey ceremony and write stays below.
 	if (pathname === '/api/auth/passkey/list-user-passkeys') return 'other';
+	if (pathname === connectorOAuthCallbackPath) return 'callback-passkey';
 	if (pathname.startsWith('/api/auth/callback/') || pathname.startsWith('/api/auth/passkey/'))
 		return 'callback-passkey';
 	if (pathname.startsWith('/api/auth/sign-in/') || pathname.startsWith('/api/auth/sign-up/'))

@@ -28,3 +28,9 @@ export {
 	machineTokenResponseSchema,
 	type MachineLoginConfiguration,
 } from '#sign-in-core/machine-login/machine-login-contracts';
+export {
+	connectorOAuthCallbackPath,
+	type VaultOAuthCallbackClient,
+	type VaultOAuthCallbackRequest,
+	type VaultOAuthCallbackOutcome,
+} from '#sign-in-core/mcp-portal-callback/connector-callback-contracts';

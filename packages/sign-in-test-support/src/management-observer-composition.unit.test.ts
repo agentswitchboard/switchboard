@@ -29,6 +29,7 @@ it('production Worker composes only the ordinary HTTP and named management facto
 			const admittedHttpOptionNames = new Set([
 				'deferAfterResponse',
 				'composerProxy',
+				'vaultOAuthCallback',
 				'checkComposeRateLimit',
 				'tracer',
 			]);

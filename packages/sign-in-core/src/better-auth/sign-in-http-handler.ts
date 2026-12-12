@@ -75,6 +75,9 @@ import { parseDeviceUserCode } from '#sign-in-core/machine-login/device-user-cod
 import { guardMachineLoginDecisions } from '#sign-in-core/machine-login/fleet-guarded-machine-decisions';
 import { machineDeviceRequestIsValid } from '#sign-in-core/machine-login/machine-device-requests';
 import { fleetLoginDiscoveryResponseSchema } from '#sign-in-core/machine-login/machine-login-contracts';
+import * as connectorCallback from '#sign-in-core/mcp-portal-callback/connector-callback-contracts';
+import { connectorOAuthCallbackPath } from '#sign-in-core/mcp-portal-callback/connector-callback-path';
+import { respondToConnectorOAuthCallback } from '#sign-in-core/mcp-portal-callback/connector-oauth-callback-route';
 import { runAuthorizationRevisionDrain } from '#sign-in-core/organizations/authorization-revision-drainer';
 import type { OrganizationFleetState } from '#sign-in-core/organizations/organization-provisioning';
 import { renderAuthErrorPage, renderConsentPage } from '#sign-in-core/pages/auth-error-page';
@@ -120,6 +123,7 @@ export {
 
 /** Real Better Auth HTTP always returns through the portable release fence. No raw person API is published. */
 export interface SignInHttpHandlerOptions {
+	readonly vaultOAuthCallback?: connectorCallback.VaultOAuthCallbackClient | undefined;
 	readonly tracer?: SignInTracer | undefined;
 	/** The host keeps work alive past the response: `waitUntil` on Workers, tracked on Node. */
 	readonly deferAfterResponse?: (work: Promise<unknown>) => void;
@@ -324,7 +328,8 @@ export function createSignInHttpHandler(
 				platform: configuration.platform,
 				offering: { stagingVerificationEntry: stagingRequest },
 			});
-			if (admission.kind === 'refused') return admission.response;
+			if (admission.kind === 'refused')
+				return connectorCallback.protectAdmissionRefusal(incomingRequest, admission.response);
 			const request = admission.request;
 			const url = new URL(request.url);
 			if (stagingRequest && stagingVerification.kind === 'offered')
@@ -350,6 +355,15 @@ export function createSignInHttpHandler(
 							clock: configuration.platform.clock,
 						}),
 					);
+			if (url.pathname === connectorOAuthCallbackPath)
+				return await respondToConnectorOAuthCallback({
+					request,
+					issuer: configuration.configuration.issuer,
+					readAccount: readCurrentAccount,
+					landingPathOf: signedInLandingPath,
+					vaultOAuthCallback: options.vaultOAuthCallback,
+					tracer,
+				});
 			if (url.pathname === uiComposePath)
 				return await respondToUiComposeRequest({
 					request,
