@@ -7,7 +7,10 @@ import {
 	mcpScopeSchema,
 	wireCredentialStateOfVaultProjection,
 } from '#tool-vault-core/central-portal-rpc-contracts';
-import type { VaultOAuthClientConfig } from '#tool-vault-core/vault-oauth-client-store';
+import {
+	saveOAuthClient,
+	type VaultOAuthClientConfig,
+} from '#tool-vault-core/vault-oauth-client-store';
 import {
 	derivePkceCodeChallengeS256,
 	exchangeAuthorizationCode,
@@ -30,9 +33,51 @@ const client: VaultOAuthClientConfig = {
 	connectorId: organizationId,
 	clientConfigId: accountId,
 	clientMode: 'mcp_dcr',
+	allowedHosts: ['api.example.invalid'],
 	issuerUrl: 'https://identity.example',
 	tokenEndpointUrl: 'https://identity.example/token',
 };
+
+const forbidden = (): never => {
+	throw new Error('Unexpected secret or storage access');
+};
+
+it('rejects malformed API hosts before reading secrets or entering storage', async () => {
+	const context = {
+		orgId: organizationId,
+		get keyRing(): never {
+			return forbidden();
+		},
+		transactions: { runInTransaction: forbidden },
+	};
+	const seen = new Set<string>();
+	await hegel.testAsync(async (tc) => {
+		const label = tc.draw(generators.text({ alphabet: 'aBcDe0123', minSize: 1, maxSize: 63 }));
+		const invalid = tc.draw(
+			generators.sampledFrom(['https://', '@', ' ', ':', '/', '..', '_', '\t']),
+		);
+		const host = label + invalid + 'api.example.invalid';
+		const allowedHosts = tc.draw(
+			generators.sampledFrom([
+				[host, 'good.invalid'],
+				['good.invalid', host],
+			]),
+		);
+		const result = await saveOAuthClient(context, {
+			client: {
+				...client,
+				allowedHosts,
+				get clientSecret(): never {
+					return forbidden();
+				},
+			},
+			nowMs: 0,
+		});
+		expect(result).toEqual({ ok: false, reason: 'invalid_allowed_hosts' });
+		seen.add(invalid);
+	}, settings);
+	expect(seen.size).toBe(8);
+});
 
 function scopeAllowed(value: string): boolean {
 	let bytes = 0;

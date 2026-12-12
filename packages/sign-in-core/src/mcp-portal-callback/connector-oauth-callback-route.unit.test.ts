@@ -9,6 +9,7 @@ import {
 	connectorOAuthCallbackPath,
 	respondToConnectorOAuthCallback,
 	vaultOAuthCallbackRequestSchema,
+	vaultOAuthCallbackOutcomeSchema,
 	type VaultOAuthCallbackClient,
 } from '#sign-in-core/mcp-portal-callback/connector-oauth-callback-route';
 import {
@@ -172,6 +173,8 @@ describe('Sign-in connector OAuth callback', () => {
 	});
 	it.each([
 		'https://user@auth.example.invalid',
+		'https://user@auth.example.invalid' + connectorOAuthCallbackPath,
+		'https://user:pass@auth.example.invalid' + connectorOAuthCallbackPath,
 		'file://host',
 		'not a url',
 		issuer + '/wrong',
@@ -217,6 +220,10 @@ describe('Sign-in connector OAuth callback', () => {
 			'/api/auth/error?error=connector_' + slug,
 		);
 	});
+	it('recognizes an invalid host list as a typed service failure', () => {
+		const refusal = { ok: false, reason: 'invalid_allowed_hosts' };
+		expect(vaultOAuthCallbackOutcomeSchema.parse(refusal)).toEqual(refusal);
+	});
 	it.each([
 		null,
 		undefined,
@@ -239,6 +246,7 @@ describe('Sign-in connector OAuth callback', () => {
 			'writer_below_commit_floor',
 			'verifier_unreadable',
 			'secret_unreadable',
+			'invalid_allowed_hosts',
 			'staged_result_unreadable',
 			'unknown',
 		].map((reason) => ({ ok: false, reason })),

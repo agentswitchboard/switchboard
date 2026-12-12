@@ -155,6 +155,7 @@ async function seedThreeTables(store: VaultLifecycleStore): Promise<{ inFlightSt
 			clientConfigId: clientLinear,
 			connectorId: connectorLinear,
 			clientMode: 'org_byo_app',
+			allowedHosts: ['api.linear.example'],
 			issuerUrl: 'https://linear.example',
 			tokenEndpointUrl: 'https://api.linear.example/oauth/token',
 			clientId: 'linear-client-id',
@@ -311,6 +312,7 @@ describe('monotonic kek_commit_floor_generation', () => {
 				clientConfigId: clientLinear,
 				connectorId: connectorLinear,
 				clientMode: 'org_byo_app',
+				allowedHosts: ['api.linear.example'],
 				issuerUrl: 'https://linear.example',
 				tokenEndpointUrl: 'https://api.linear.example/oauth/token',
 				clientId: 'linear-client-id',
@@ -507,6 +509,7 @@ describe('resumable three-table KEK rotation', () => {
 		});
 		expect(released.ok && released.credential.accessToken).toBe('token-gen1');
 		expect(client.ok && client.client.clientSecret).toBe('linear-client-secret');
+		expect(client.ok && client.client.allowedHosts).toEqual(['api.linear.example']);
 	});
 
 	it('carries a consumed, staged, unacknowledged ceremony through an interrupted rotation and promotes it under the generation-2-only ring', async () => {

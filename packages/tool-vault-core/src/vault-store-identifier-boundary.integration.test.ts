@@ -176,6 +176,7 @@ describe('store entry points refuse non-UUIDv7 entity ids before touching SQLite
 				clientConfigId: 'client-linear',
 				connectorId: connectorLinear,
 				clientMode: 'org_byo_app',
+				allowedHosts: ['api.linear.example'],
 				issuerUrl: 'https://linear.example',
 				tokenEndpointUrl: 'https://api.linear.example/oauth/token',
 				clientId: 'linear-client-id',
@@ -202,5 +203,74 @@ describe('store entry points refuse non-UUIDv7 entity ids before touching SQLite
 
 		// Assert
 		expect(booted).toEqual({ ok: false, reason: 'invalid_identifier' });
+	});
+});
+
+describe('OAuth client API host boundary', () => {
+	const client = {
+		clientConfigId: syntheticUuidV7(702),
+		connectorId: connectorLinear,
+		clientMode: 'platform_app',
+		issuerUrl: 'https://oauth.example.invalid',
+		tokenEndpointUrl: 'https://oauth.example.invalid/token',
+		clientId: 'fixture-client',
+		clientSecret: null,
+	} as const;
+	const longestHost = ['a'.repeat(63), 'b'.repeat(63), 'c'.repeat(63), 'd'.repeat(61)].join('.');
+	const saveClientHosts = (
+		allowedHosts: readonly string[],
+	): ReturnType<VaultLifecycleStore['saveOAuthClient']> =>
+		store.saveOAuthClient({ client: { ...client, allowedHosts }, nowMs });
+	it.each(
+		[
+			[],
+			[''],
+			['bad_label.invalid'],
+			['-leading.example'],
+			['trailing-.example'],
+			['bad..example'],
+			['a'.repeat(64) + '.invalid'],
+			[longestHost + 'e'],
+			['https://api.example.invalid'],
+			['api.example.invalid/path'],
+			['user@api.example.invalid'],
+			['api.example.invalid:443'],
+			[' api.example.invalid'],
+			['api.example.invalid '],
+			['good.invalid', 'a b.example'],
+		].map((allowedHosts) => ({ allowedHosts })),
+	)('refuses invalid client hosts $allowedHosts without a write', async ({ allowedHosts }) => {
+		const result = await store.saveOAuthClient({ client: { ...client, allowedHosts }, nowMs });
+		expect(result).toEqual({ ok: false, reason: 'invalid_allowed_hosts' });
+		expect(countRows('vault_oauth_clients')).toBe(0);
+	});
+
+	it('stores canonical API hosts on insert and replacement and preserves them after invalid edits', async () => {
+		const connection = new Database(vaultFile.filePath);
+		try {
+			const stored = connection.prepare('SELECT allowed_hosts_json FROM vault_oauth_clients');
+			expect(await saveClientHosts(['Z.example', 'API.example.invalid', 'z.EXAMPLE'])).toEqual({
+				ok: true,
+			});
+			expect(stored.get()).toEqual({ allowed_hosts_json: '["api.example.invalid","z.example"]' });
+			expect(await saveClientHosts([longestHost, 'A.EXAMPLE', 'a.example'])).toEqual({ ok: true });
+			expect(await saveClientHosts([])).toEqual({ ok: false, reason: 'invalid_allowed_hosts' });
+			const allowedHosts = ['a.example', longestHost];
+			expect(stored.get()).toEqual({ allowed_hosts_json: JSON.stringify(allowedHosts) });
+			const reopened = vaultFile.open(syntheticKeyRing(1)).store;
+			expect(await reopened.readOAuthClient({ connectorId: connectorLinear })).toEqual({
+				ok: true,
+				client: { ...client, allowedHosts },
+			});
+			connection
+				.prepare('UPDATE vault_oauth_clients SET allowed_hosts_json = ?')
+				.run('["B.example","a.Example","b.example"]');
+			expect(await reopened.readOAuthClient({ connectorId: connectorLinear })).toEqual({
+				ok: true,
+				client: { ...client, allowedHosts: ['a.example', 'b.example'] },
+			});
+		} finally {
+			connection.close();
+		}
 	});
 });

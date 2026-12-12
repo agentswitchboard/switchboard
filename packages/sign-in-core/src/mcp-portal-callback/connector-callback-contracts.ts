@@ -45,6 +45,7 @@ const serviceFailure = z.enum([
 	'writer_below_commit_floor',
 	'verifier_unreadable',
 	'secret_unreadable',
+	'invalid_allowed_hosts',
 	'staged_result_unreadable',
 ]);
 

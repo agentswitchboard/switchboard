@@ -104,6 +104,7 @@ async function begin(directory: string): Promise<{ state: string; challenge: str
 					clientConfigId: syntheticUuidV7(702),
 					connectorId,
 					clientMode: 'platform_app',
+					allowedHosts: target.allowedHosts,
 					issuerUrl: provider,
 					tokenEndpointUrl: provider + '/token',
 					clientId: 'fixture-client',
