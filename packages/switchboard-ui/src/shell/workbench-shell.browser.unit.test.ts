@@ -272,6 +272,48 @@ describe('WorkbenchShell in real Chromium', () => {
 		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 	});
 
+	it('keeps the pane slot mounted, taking no room, while a phone shows the list (the agent anchor never detaches)', async () => {
+		// Arrange: a phone Workbench on its list, holding a pane slot (where the agent's anchor goes).
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		function PhoneHarness(): ReactElement {
+			const [selected, setSelected] = useState(false);
+			return shell({
+				list: createElement(
+					'button',
+					{ type: 'button', onClick: (): void => setSelected(true) },
+					'Open item',
+				),
+				hasSelection: selected,
+				listLabel: 'Threads',
+				onBackToList: (): void => setSelected(false),
+				paneSlot: createElement('div', { 'data-test-phone-pane-slot': '' }, 'Mounted'),
+			});
+		}
+
+		// Act
+		mountInBrowser(createElement(PhoneHarness));
+
+		// Assert: the list shows, no reader, and the slot and what it holds stay in the DOM.
+		await expect.element(page.getByRole('button', { name: 'Open item' })).toBeVisible();
+		expect(grid().dataset['sbWorkbenchTier']).toBe('phone');
+		expect(document.querySelector('[data-wb-pane="reader"]')).toBeNull();
+		const listSlot = requireElement('[data-wb-pane-slot]');
+		expect(listSlot.querySelector('[data-test-phone-pane-slot]')).not.toBeNull();
+		expect(getComputedStyle(listSlot).display).toBe('contents');
+
+		// Act + Assert: through the reader and back to the list, the slot is always mounted.
+		await userEvent.click(page.getByRole('button', { name: 'Open item' }));
+		await expect.element(page.getByText('Reader content')).toBeVisible();
+		expect(document.querySelector('[data-test-phone-pane-slot]')).not.toBeNull();
+		await userEvent.click(page.getByRole('button', { name: 'Back to Threads' }));
+		await expect.element(page.getByRole('button', { name: 'Open item' })).toBeVisible();
+		expect(document.querySelector('[data-wb-pane="reader"]')).toBeNull();
+		expect(
+			document.querySelector('[data-wb-pane-slot] [data-test-phone-pane-slot]'),
+		).not.toBeNull();
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+	});
+
 	it('renders the pane slot above the reader, pushing it down, without moving the list or inspector', async () => {
 		mountInBrowser(shell({ paneSlot: textPane('Slot') }));
 

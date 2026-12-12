@@ -359,24 +359,28 @@
 /*
  * On the Workbench the agent's card and input take the Workbench ramp (raised #272d38, input
  * #14171d) instead of the simple page's elevated and input colours: in the reader column's pane
- * slot, in the shell's dock beside a Workbench, and in the Workbench's own dock override.
+ * slot, in the shell's dock beside a Workbench, and in the Workbench's own dock override. Keyed
+ * to the frame's own slots, so any card or ask input a host puts in them gets the ramp.
  */
-[data-wb-pane-slot] [data-demo-workspace-draft],
-[data-sb-agent-dock][data-sb-workbench-active='true'] [data-demo-workspace-draft],
-[data-wb-surface='dock-override'] [data-demo-workspace-draft] {
+[data-wb-pane-slot] [data-agent-card-reveal] > *,
+[data-sb-agent-dock][data-sb-workbench-active='true'] [data-agent-card-reveal] > *,
+[data-wb-surface='dock-override'] [data-agent-card-reveal] > * {
 	background-color: var(--sb-wb-raised);
 }
 
-/* The agent's ask box and the draft card's fields take the Workbench input colour. */
+/* The ask box (a form or a bare input) and the card's fields take the Workbench input colour. */
 [data-wb-pane-slot] [data-agent-input-slot] form,
 [data-sb-agent-dock][data-sb-workbench-active='true'] [data-agent-input-slot] form,
 [data-wb-surface='dock-override'] [data-agent-input-slot] form,
-[data-wb-pane-slot] [data-demo-workspace-draft] input,
-[data-wb-pane-slot] [data-demo-workspace-draft] textarea,
-[data-sb-agent-dock][data-sb-workbench-active='true'] [data-demo-workspace-draft] input,
-[data-sb-agent-dock][data-sb-workbench-active='true'] [data-demo-workspace-draft] textarea,
-[data-wb-surface='dock-override'] [data-demo-workspace-draft] input,
-[data-wb-surface='dock-override'] [data-demo-workspace-draft] textarea {
+[data-wb-pane-slot] [data-agent-input-slot] input,
+[data-sb-agent-dock][data-sb-workbench-active='true'] [data-agent-input-slot] input,
+[data-wb-surface='dock-override'] [data-agent-input-slot] input,
+[data-wb-pane-slot] [data-agent-card-slot] input,
+[data-wb-pane-slot] [data-agent-card-slot] textarea,
+[data-sb-agent-dock][data-sb-workbench-active='true'] [data-agent-card-slot] input,
+[data-sb-agent-dock][data-sb-workbench-active='true'] [data-agent-card-slot] textarea,
+[data-wb-surface='dock-override'] [data-agent-card-slot] input,
+[data-wb-surface='dock-override'] [data-agent-card-slot] textarea {
 	background-color: var(--sb-wb-input);
 }
 

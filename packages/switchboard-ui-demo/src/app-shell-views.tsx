@@ -8,6 +8,7 @@ import {
 	Spinner,
 	SwitchboardShell,
 	toast,
+	useWorkbenchTier,
 	type AgentSurfaceLocation,
 	type SwitchboardDestination,
 } from '@agent-collaboration/switchboard-ui';
@@ -152,6 +153,10 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 		},
 	});
 	const onWorkbench = state.appRoute === 'workspaces' && workspacesTab === 'boards';
+	// As the live host does (agent-surface-slots.tsx): the island drops into the Workbench's reader
+	// column, except on a phone, which keeps the shell's slot since its Workbench may show the list.
+	const workbenchTier = useWorkbenchTier(simulatedPhone ? 'phone' : undefined);
+	const placesAgentInWorkbenchPane = onWorkbench && workbenchTier !== 'phone';
 	const pendingCount =
 		state.approvalRequests.filter((request) => request.status === 'waiting').length +
 		(state.sessionJoinApproval.status === 'waiting' ? 1 : 0) +
@@ -246,8 +251,8 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			onReopenAgentDraft={agent.onReopenAgentDraft}
 			onOpenCommandBar={agent.onOpenCommandBar}
 			commandTriggerRef={agent.commandTriggerRef}
-			// On the Workbench the island drops into the reader column instead of above the page.
-			agentPaneSlot={onWorkbench ? null : agent.paneSlot}
+			// On the Workbench (wider than a phone) the island drops into the reader column instead.
+			agentPaneSlot={placesAgentInWorkbenchPane ? null : agent.paneSlot}
 			agentDockSlot={agent.dockSlot}
 			agentDockFolded={agent.dockFolded}
 			agentFloatingSlot={agent.floatingSlot}
@@ -284,7 +289,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 
 			{state.appRoute === 'workspaces' && workspacesTab === 'boards' ? (
 				<BoardsWorkbenchDemo
-					paneSlot={agent.paneSlot}
+					paneSlot={placesAgentInWorkbenchPane ? agent.paneSlot : null}
 					agentFilterLabel={agentFilterLabel}
 					onResetAgentFilter={(): void => {
 						setAgentFilterLabel(null);
