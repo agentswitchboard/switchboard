@@ -1,5 +1,4 @@
 import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
-import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import {
 	DropdownMenu,
@@ -20,7 +19,12 @@ import {
 } from 'lucide-react';
 import type { ReactElement } from 'react';
 
-import { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
+import {
+	ApprovalCardDetails,
+	ApprovalCardSurface,
+	approvalOutcomeLabel,
+	type ApprovalDetailsInteraction,
+} from './approval-card-details';
 import {
 	ApprovalOriginBadges,
 	OptionLifetimeBadge,
@@ -32,6 +36,7 @@ import {
 	type ApprovalRequestRecord,
 	type ApprovalRequestStatus,
 	type OptionEffect,
+	type OptionLifetime,
 } from './approval-schema';
 import { useApprovalConfirmation } from './use-approval-confirmation';
 
@@ -62,47 +67,6 @@ function formatApprovalStatusVariant(
 	}
 }
 
-/** How a decided approval reads: by the chosen option's effect, or only "Decided" when unknown. */
-function formatDecidedApprovalLabel(request: ProviderApprovalRecord): string {
-	const chosen = request.offer.options.find((option) => option.id === request.chosenOptionId);
-	// Someone else decided and the reader is not told which option.
-	if (chosen === undefined) return 'Decided';
-	switch (chosen.effect) {
-		case 'allow':
-			return 'Allowed';
-		case 'decline':
-			return 'Declined';
-		case 'abort':
-			return 'Aborted';
-		default:
-			return assertNever(chosen.effect);
-	}
-}
-
-function formatProviderApprovalStatusLabel(request: ProviderApprovalRecord): string {
-	const status = request.status;
-	switch (status) {
-		case 'waiting':
-			return 'Tool Approval';
-		case 'decided':
-			return formatDecidedApprovalLabel(request);
-		case 'denied':
-			return 'Denied';
-		case 'declined':
-			return 'Declined';
-		case 'aborted':
-			return 'Aborted';
-		case 'expired':
-			return 'Expired';
-		case 'timedOut':
-			return 'Timed out';
-		case 'cancelled':
-			return 'Cancelled';
-		default:
-			return assertNever(status);
-	}
-}
-
 export interface ProviderApprovalCardProps extends ApprovalDetailsInteraction {
 	readonly request: ProviderApprovalRecord;
 	readonly onSelectOption: (requestId: string, optionId: number, effect: OptionEffect) => void;
@@ -127,7 +91,10 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 			? undefined
 			: (): void => props.onSelectWorkspace?.(workspaceId);
 
-	const statusText = formatProviderApprovalStatusLabel(request);
+	const pane = props.surface === 'pane';
+	const settled = isTerminal && confirmation.confirmedAction === undefined;
+	const outcomeLabel = approvalOutcomeLabel(request);
+	const statusText = isTerminal ? outcomeLabel : 'Tool Approval';
 
 	const allowOptions = request.offer.options.filter((option) => option.effect === 'allow');
 	const primaryAllow =
@@ -143,6 +110,11 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 	const confirmedExtraAllow = extraAllows.find(
 		(option) => option.id === confirmation.confirmedAction,
 	);
+
+	function lifetimeLabel(lasts: OptionLifetime): string {
+		if (pane && lasts.kind === 'notVerified') return 'Duration unknown';
+		return formatOptionLifetime(lasts).text;
+	}
 
 	const handleSelect = (optionId: number, effect: OptionEffect): void => {
 		if (isLocked) return;
@@ -168,14 +140,15 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 		</Badge>
 	);
 	return (
-		<Card
-			emphasis="strong"
-			padding="md"
+		<ApprovalCardSurface
+			surface={props.surface}
 			data-sb-approval-card={request.requestId}
 			data-sb-approval-kind="providerApproval"
 			data-sb-approval-status={request.status}
 		>
 			<ApprovalCardDetails
+				surface={props.surface}
+				outcomeDetail={props.outcomeDetail}
 				key={request.requestId}
 				requestId={request.requestId}
 				detailsExpanded={props.detailsExpanded}
@@ -184,10 +157,11 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 				decided={
 					isTerminal
 						? {
+								outcomeLabel,
 								status: statusBadge,
 								workspace:
 									request.workspace === undefined ? null : (
-										<Badge variant="neutral" mono>
+										<Badge variant="accent" mono>
 											<span className="max-w-16 truncate @sm:max-w-36" title={request.workspace}>
 												{request.workspace}
 											</span>
@@ -213,8 +187,8 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 					</div>
 				}
 			>
-				<div className="flex flex-col gap-3.5 pt-3.5">
-					{isTerminal && confirmation.collapsePhase !== 'confirming' ? (
+				<div className={pane ? 'flex flex-col gap-4' : 'flex flex-col gap-3.5 pt-3.5'}>
+					{!pane && isTerminal && confirmation.collapsePhase !== 'confirming' ? (
 						<ApprovalOriginBadges
 							workspace={undefined}
 							originKind={request.originKind}
@@ -225,6 +199,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 						<div className="text-base font-semibold tracking-tight text-foreground">
 							{request.offer.title}
 						</div>
+						{pane ? props.metaLine : null}
 						{request.offer.description !== undefined ? (
 							<p className="text-sm text-muted-foreground">{request.offer.description}</p>
 						) : null}
@@ -246,7 +221,9 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 
 					{extraAllows.length > 0 ? (
 						<div className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-input/60 px-3 py-2 text-xs">
-							<span className="font-medium text-faint-foreground">Additional allow scopes</span>
+							<span className="font-medium text-faint-foreground">
+								{pane ? 'Other ways to allow' : 'Additional allow scopes'}
+							</span>
 							<div className="flex flex-col gap-1.5">
 								{extraAllows.map((option) => (
 									<div
@@ -254,7 +231,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 										className="flex flex-wrap items-center justify-between gap-2 text-xs"
 									>
 										<span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-											<span className="truncate">{formatOptionLifetime(option.lasts).text}</span>
+											<span className="truncate">{lifetimeLabel(option.lasts)}</span>
 										</span>
 										<OptionLifetimeWarningBadge lasts={option.lasts} />
 									</div>
@@ -267,15 +244,22 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 						</div>
 					) : null}
 
-					{isTerminal && confirmation.confirmedAction === undefined ? (
+					{settled && !pane ? (
 						<p className="text-xs wrap-anywhere text-muted-foreground">
 							Decision receipt ·{' '}
 							{request.offer.options.find((option) => option.id === request.chosenOptionId)
 								?.label ?? statusText}{' '}
 							· <span className="font-mono">{request.requestId}</span>
 						</p>
-					) : (
-						<div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+					) : null}
+					{!settled ? (
+						<div
+							className={
+								pane
+									? 'flex flex-nowrap items-center justify-between gap-1.5 overflow-x-auto border-t border-border-subtle pt-3'
+									: 'flex flex-wrap items-center justify-between gap-3 pt-0.5'
+							}
+						>
 							<div className="flex items-center gap-2">
 								{abortOption !== undefined ? (
 									<ConfirmActionButton
@@ -291,13 +275,24 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 											handleSelect(abortOption.id, abortOption.effect);
 										}}
 									>
-										<SquareIcon className="size-3 fill-current" aria-hidden="true" />
+										<SquareIcon
+											className={
+												pane ? 'hidden size-3 fill-current @lg:block' : 'size-3 fill-current'
+											}
+											aria-hidden="true"
+										/>
 										<span>{abortOption.label}</span>
 									</ConfirmActionButton>
 								) : null}
 							</div>
 
-							<div className="flex flex-wrap items-center justify-end gap-2">
+							<div
+								className={
+									pane
+										? 'flex flex-nowrap items-center justify-end gap-1.5'
+										: 'flex flex-wrap items-center justify-end gap-2'
+								}
+							>
 								{declineOption !== undefined ? (
 									<ConfirmActionButton
 										type="button"
@@ -312,7 +307,10 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 											handleSelect(declineOption.id, declineOption.effect);
 										}}
 									>
-										<XIcon className="size-3.5" aria-hidden="true" />
+										<XIcon
+											className={pane ? 'hidden size-3.5 @lg:block' : 'size-3.5'}
+											aria-hidden="true"
+										/>
 										<span>{declineOption.label}</span>
 									</ConfirmActionButton>
 								) : null}
@@ -331,7 +329,10 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 											handleSelect(timedAllow.id, timedAllow.effect);
 										}}
 									>
-										<ClockIcon className="size-3.5" aria-hidden="true" />
+										<ClockIcon
+											className={pane ? 'hidden size-3.5 @lg:block' : 'size-3.5'}
+											aria-hidden="true"
+										/>
 										<span>{timedAllow.label}</span>
 										<OptionLifetimeWarningBadge lasts={timedAllow.lasts} />
 									</ConfirmActionButton>
@@ -356,7 +357,10 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 													: 'default'
 											}
 										>
-											<CheckIcon className="size-3.5" aria-hidden="true" />
+											<CheckIcon
+												className={pane ? 'hidden size-3.5 @lg:block' : 'size-3.5'}
+												aria-hidden="true"
+											/>
 											<span>{primaryAllow.label}</span>
 											<OptionLifetimeWarningBadge lasts={primaryAllow.lasts} />
 										</ConfirmActionButton>
@@ -390,7 +394,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 																<OptionLifetimeWarningBadge lasts={option.lasts} />
 															</div>
 															<span className="text-xs text-faint-foreground">
-																{formatOptionLifetime(option.lasts).text}
+																{lifetimeLabel(option.lasts)}
 															</span>
 														</DropdownMenuItem>
 													))}
@@ -401,9 +405,9 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								) : null}
 							</div>
 						</div>
-					)}
+					) : null}
 				</div>
 			</ApprovalCardDetails>
-		</Card>
+		</ApprovalCardSurface>
 	);
 }

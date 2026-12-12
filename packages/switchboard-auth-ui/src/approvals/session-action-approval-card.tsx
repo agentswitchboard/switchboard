@@ -3,13 +3,12 @@ import {
 	type ArmedActionPhase,
 } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
 import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
-import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import {
 	CheckCircle2Icon,
 	CheckIcon,
 	ClockIcon,
-	FingerprintIcon,
+	KeyRoundIcon,
 	LayersIcon,
 	ShieldAlertIcon,
 	TerminalIcon,
@@ -19,7 +18,12 @@ import {
 import { useCallback, useState, type ReactElement, type ReactNode } from 'react';
 
 import { formatShortId } from '../admin/format-short-id';
-import { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
+import {
+	ApprovalCardDetails,
+	ApprovalCardSurface,
+	approvalOutcomeLabel,
+	type ApprovalDetailsInteraction,
+} from './approval-card-details';
 import { FilterableWorkspaceBadge } from './approval-request-badges';
 import type {
 	SessionActionApprovalCardRecord,
@@ -81,6 +85,11 @@ interface ActionDetails {
 	readonly rows: readonly Detail[];
 }
 
+export function formatSessionMode(mode: string): string {
+	if (mode === 'bypassPermissions') return 'Full access (bypass permissions)';
+	return mode === 'auto' ? 'Auto' : mode;
+}
+
 function actionDetails(subject: SessionActionApprovalCardRecord['subject']): ActionDetails {
 	if (subject.kind === 'sessionAdmission') {
 		const harness = harnessLabels[subject.harness];
@@ -98,7 +107,8 @@ function actionDetails(subject: SessionActionApprovalCardRecord['subject']): Act
 		};
 	}
 	const { target } = subject;
-	const sharedRows: Detail[] = [{ label: 'Mode', value: target.mode, identifier: true }];
+	const mode = formatSessionMode(target.mode);
+	const sharedRows: Detail[] = [{ label: 'Mode', value: mode, identifier: mode === target.mode }];
 	if (target.kind === 'createSession') {
 		return {
 			title: 'Allow full access for new session?',
@@ -156,25 +166,24 @@ export interface SessionActionApprovalCardProps extends ApprovalDetailsInteracti
 	readonly onDecide: (requestId: string, decision: SessionActionApprovalDecision) => void;
 }
 
-const armedCaptions: Readonly<Record<SessionActionApprovalDecision | 'none', string>> = {
-	approve: 'Click again to confirm approving with your passkey.',
-	decline: 'Click again to confirm declining with your passkey.',
-	none: 'Click to arm, then confirm with your passkey.',
+const armedCaptions: Readonly<Record<SessionActionApprovalDecision, string>> = {
+	approve: 'Confirm with your passkey to finish.',
+	decline: 'Click again to decline with your passkey.',
 };
 
 export function SessionActionApprovalCard(props: SessionActionApprovalCardProps): ReactElement {
 	const { request } = props;
 	const armedPasskey = props.stepUpMode === 'armed-passkey';
-	// The decision whose button is arming or armed, for the caption beside the buttons.
+	// Show the caption only once the second press can confirm.
 	const [armedDecision, setArmedDecision] = useState<SessionActionApprovalDecision | null>(null);
 	const onDeclinePhase = useCallback((phase: ArmedActionPhase): void => {
 		setArmedDecision((current) =>
-			phase === 'idle' ? (current === 'decline' ? null : current) : 'decline',
+			phase === 'armed' ? 'decline' : current === 'decline' ? null : current,
 		);
 	}, []);
 	const onApprovePhase = useCallback((phase: ArmedActionPhase): void => {
 		setArmedDecision((current) =>
-			phase === 'idle' ? (current === 'approve' ? null : current) : 'approve',
+			phase === 'armed' ? 'approve' : current === 'approve' ? null : current,
 		);
 	}, []);
 	const action = actionDetails(request.subject);
@@ -213,22 +222,23 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 		});
 	}
 	const workspaceBadge = (
-		<Badge variant="neutral" mono title={request.workspaceId}>
-			<LayersIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
+		<Badge variant="accent" mono title={request.workspaceId}>
+			<LayersIcon className="size-3.5 text-current" aria-hidden="true" />
 			<span className="max-w-14 truncate @sm:max-w-36">{workspace}</span>
 		</Badge>
 	);
 
 	return (
-		<Card
-			emphasis="strong"
-			padding="md"
+		<ApprovalCardSurface
+			surface={props.surface}
 			data-sb-approval-card={request.requestId}
 			data-sb-approval-kind={request.subject.kind}
 			data-sb-approval-status={request.status}
 			aria-busy={props.busy === true ? true : undefined}
 		>
 			<ApprovalCardDetails
+				surface={props.surface}
+				outcomeDetail={props.outcomeDetail}
 				key={request.requestId}
 				requestId={request.requestId}
 				detailsExpanded={props.detailsExpanded}
@@ -238,6 +248,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 					status === null
 						? undefined
 						: {
+								outcomeLabel: approvalOutcomeLabel(request),
 								status: (
 									<Badge variant={status.variant}>
 										<status.Icon className="size-3.5" aria-hidden="true" />
@@ -270,8 +281,13 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 					</div>
 				}
 			>
-				<div className="flex flex-col gap-3.5 pt-3.5">
+				<div
+					className={
+						props.surface === 'pane' ? 'flex flex-col gap-4' : 'flex flex-col gap-3.5 pt-3.5'
+					}
+				>
 					<h2 className="text-base font-semibold tracking-tight text-foreground">{action.title}</h2>
+					{props.surface === 'pane' ? props.metaLine : null}
 					<dl className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
 						{rows.map(({ label, value, identifier }) => (
 							<div key={label} className="flex items-start justify-between gap-3 px-3.5 py-2.5">
@@ -290,60 +306,61 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 					</dl>
 					{status === null || confirmation.confirmedAction !== undefined ? (
 						armedPasskey ? (
-							<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
-								<p className="grow text-xs text-muted-foreground">
-									{armedCaptions[armedDecision ?? 'none']}
-								</p>
-								<ArmedActionButton
-									label="Decline"
-									armedLabel="Decline with passkey"
-									pendingLabel="Confirming…"
-									confirmedLabel="Declined"
-									variant="destructive-outline"
-									armedVariant="destructive"
-									tone="destructive"
-									size="sm"
-									icon={<XIcon className="size-3.5" aria-hidden="true" />}
-									armedIcon={<FingerprintIcon className="size-3.5" aria-hidden="true" />}
-									{...(props.armDelayMs === undefined ? {} : { armDelayMs: props.armDelayMs })}
-									pending={props.busy === true && props.pendingDecision === 'decline'}
-									confirmState={confirmation.stateFor('declined')}
-									disabled={actionsDisabled}
-									onPhaseChange={onDeclinePhase}
-									onConfirm={(): void => {
-										if (actionsDisabled) return;
-										confirmation.selectAction('declined');
-										props.onDecide(request.requestId, 'decline');
-									}}
-								/>
-								<ArmedActionButton
-									label={fullAccess ? 'Approve full access' : 'Approve admission'}
-									armedLabel="Confirm with passkey"
-									pendingLabel="Confirming…"
-									confirmedLabel="Approved"
-									variant={fullAccess ? 'warning' : 'positive'}
-									armedVariant={fullAccess ? 'warning-solid' : 'default'}
-									tone="positive"
-									size="sm"
-									icon={<CheckIcon className="size-3.5" aria-hidden="true" />}
-									armedIcon={<FingerprintIcon className="size-3.5" aria-hidden="true" />}
-									{...(props.armDelayMs === undefined ? {} : { armDelayMs: props.armDelayMs })}
-									pending={props.busy === true && props.pendingDecision === 'approve'}
-									confirmState={confirmation.stateFor('approved')}
-									disabled={actionsDisabled}
-									onPhaseChange={onApprovePhase}
-									onConfirm={(): void => {
-										if (actionsDisabled) return;
-										confirmation.selectAction('approved');
-										props.onDecide(request.requestId, 'approve');
-									}}
-								/>
+							<div className="flex flex-col items-end gap-2 border-t border-border-subtle pt-3">
+								{armedDecision !== null ? (
+									<p className="text-right text-xs text-muted-foreground">
+										{armedCaptions[armedDecision]}
+									</p>
+								) : null}
+								<div className="flex flex-nowrap items-center justify-end gap-2">
+									<ArmedActionButton
+										label="Decline"
+										armedLabel="Decline with passkey"
+										pendingLabel="Confirming…"
+										confirmedLabel="Declined"
+										variant="destructive-outline"
+										armedVariant="destructive"
+										tone="destructive"
+										size="sm"
+										icon={<XIcon className="size-3.5" aria-hidden="true" />}
+										armedIcon={<KeyRoundIcon className="size-3.5" aria-hidden="true" />}
+										{...(props.armDelayMs === undefined ? {} : { armDelayMs: props.armDelayMs })}
+										pending={props.busy === true && props.pendingDecision === 'decline'}
+										confirmState={confirmation.stateFor('declined')}
+										disabled={actionsDisabled}
+										onPhaseChange={onDeclinePhase}
+										onConfirm={(): void => {
+											if (actionsDisabled) return;
+											confirmation.selectAction('declined');
+											props.onDecide(request.requestId, 'decline');
+										}}
+									/>
+									<ArmedActionButton
+										label={fullAccess ? 'Approve full access' : 'Approve admission'}
+										armedLabel="Confirm with passkey"
+										pendingLabel="Confirming…"
+										confirmedLabel="Approved"
+										variant={fullAccess ? 'warning' : 'positive'}
+										armedVariant={fullAccess ? 'warning-solid' : 'default'}
+										tone="positive"
+										size="sm"
+										icon={<CheckIcon className="size-3.5" aria-hidden="true" />}
+										armedIcon={<KeyRoundIcon className="size-3.5" aria-hidden="true" />}
+										{...(props.armDelayMs === undefined ? {} : { armDelayMs: props.armDelayMs })}
+										pending={props.busy === true && props.pendingDecision === 'approve'}
+										confirmState={confirmation.stateFor('approved')}
+										disabled={actionsDisabled}
+										onPhaseChange={onApprovePhase}
+										onConfirm={(): void => {
+											if (actionsDisabled) return;
+											confirmation.selectAction('approved');
+											props.onDecide(request.requestId, 'approve');
+										}}
+									/>
+								</div>
 							</div>
 						) : (
-							<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
-								<p className="grow text-xs text-muted-foreground">
-									Confirm your second factor if prompted.
-								</p>
+							<div className="flex flex-nowrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
 								<ConfirmActionButton
 									type="button"
 									size="sm"
@@ -382,6 +399,6 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 					) : null}
 				</div>
 			</ApprovalCardDetails>
-		</Card>
+		</ApprovalCardSurface>
 	);
 }

@@ -3,7 +3,7 @@ import { act, createElement, useState, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 
-import { approvalToPrepare } from './approval-queue';
+import { approvalToPrepare, buildApprovalQueue } from './approval-queue';
 import { ApprovalsInboxView, type ApprovalsInboxViewProps } from './approvals-inbox-view';
 import { SwitchboardPrototypeApp } from './prototype-app';
 import {
@@ -154,13 +154,17 @@ it('disarms the previous session action when switching rows and keeps the new ro
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
 	try {
 		withMountedInbox(props, (queue: Element, reader: Element): void => {
+			expect(reader.textContent).not.toContain('Click to arm');
+			expect(reader.textContent).not.toContain('Confirm with your passkey to finish.');
 			const approve = findButton(reader, 'Approve full access');
+			expect(approve.parentElement?.parentElement?.querySelector('p')).toBeNull();
 			act(() => approve.click());
 			act(() => {
 				vi.advanceTimersByTime(500);
 			});
 			expect(findButton(reader, 'Confirm with passkey')).toBe(approve);
 			expect(approve.dataset['sbConfirmPhase']).toBe('armed');
+			expect(reader.textContent).toContain('Confirm with your passkey to finish.');
 
 			act(() => findButton(queue, 'Admit local chat session').click());
 			expect(findButton(reader, 'Approve admission').dataset['sbConfirmPhase']).toBe('idle');
@@ -449,6 +453,22 @@ it('prepares a waiting session from another route without arming or deciding, th
 		const dialog = document.querySelector('[data-sb-step-up-dialog]');
 		expect(dialog?.textContent).toContain('Confirm approving session admission in default-test');
 		expect(card.getAttribute('data-sb-approval-status')).toBe('waiting');
+		const retry = dialog?.querySelector('[data-sb-step-up-switch="passkey"]');
+		if (!(retry instanceof HTMLButtonElement)) throw new Error('Expected a passkey retry');
+		act(() => retry.click());
+		act(() => {
+			vi.advanceTimersByTime(300);
+		});
+		expect(card.getAttribute('data-sb-approval-status')).toBe('approved');
+		act(() => {
+			vi.advanceTimersByTime(400);
+		});
+		act(() => {
+			vi.advanceTimersByTime(300);
+		});
+		expect(card.querySelector('[role="status"]')?.textContent).toBe('Approved · passkey');
+		expect(card.querySelector('[data-confirm-state]')).toBeNull();
+		expect(card.textContent).not.toContain('Decision receipt');
 	} finally {
 		act(() => root.unmount());
 		container.remove();
@@ -497,8 +517,9 @@ it('orders the queue by expiry and opens the corresponding card without dispatch
 			'sessionJoin',
 			'providerQuestion',
 			'providerApproval',
+			'machineLogin',
 		];
-		expect(rows).toHaveLength(kinds.length + 1);
+		expect(rows).toHaveLength(kinds.length);
 		for (const [index, kind] of kinds.entries()) {
 			const row = rows[index];
 			if (!(row instanceof HTMLButtonElement)) throw new Error(`Missing row for ${kind}`);
@@ -506,11 +527,15 @@ it('orders the queue by expiry and opens the corresponding card without dispatch
 			const cards = reader.querySelectorAll('[data-sb-approval-card]');
 			expect(cards).toHaveLength(1);
 			expect(cards[0]?.getAttribute('data-sb-approval-kind')).toBe(kind);
+			expect(cards[0]?.getAttribute('data-sb-approval-surface')).toBe('pane');
+			expect(cards[0]?.hasAttribute('data-slot')).toBe(false);
+			expect(cards[0]?.textContent).toMatch(/requested \d+m ago/u);
+			expect(cards[0]?.textContent).not.toContain('Expires in');
 			expect(cards[0]?.getAttribute('data-sb-approval-card')).toBe(row.dataset['approvalRow']);
 		}
 		act(() => findButton(queue, 'Machine login').click());
 		expect(reader.textContent).toContain(props.state.deviceApproval.userCode);
-		expect(reader.querySelectorAll('[data-sb-approval-card]')).toHaveLength(0);
+		expect(reader.querySelector('[data-sb-approval-kind="machineLogin"]')).not.toBeNull();
 		expect(props.onSettleSessionAction).not.toHaveBeenCalled();
 		expect(props.onDecideSessionJoin).not.toHaveBeenCalled();
 		expect(props.onSubmitQuestion).not.toHaveBeenCalled();
@@ -545,7 +570,9 @@ it('counts session actions in the picker and filters by a full-access card works
 		act(() => findButton(queue, 'Workspace').click());
 		const fullAccessCard = container.querySelector('[data-sb-approval-kind="sessionFullAccess"]');
 		if (fullAccessCard === null) throw new Error('Expected the full-access card');
-		act(() => findButton(fullAccessCard, 'Filter by workspace: production-ops').click());
+		const header = container.querySelector('[data-approvals-reader-header]');
+		if (!header) throw new Error('Missing reader header');
+		act(() => findButton(header, 'Filter by workspace: production-ops').click());
 		expect(queue.textContent).toContain('Workspace: production-ops');
 		expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(1);
 		expect([...container.querySelectorAll('[data-sb-approval-card]')]).toEqual([fullAccessCard]);
@@ -558,102 +585,233 @@ it('counts session actions in the picker and filters by a full-access card works
 	}
 });
 
-it.each([false, true])(
-	'confirms a session approval and keeps its 30s Waiting grace period (pausing: %s)',
-	(pause) => {
-		const container = document.createElement('div');
-		document.body.append(container);
-		const root = createRoot(container);
-		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
-		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-		try {
-			const state = createInitialPrototypeState();
-			const props: ApprovalsInboxViewProps = {
-				...inboxProps(state),
-				onDecideSessionJoin: vi.fn((requestId, status): void => {
-					expect(requestId).toBe(state.sessionJoinApproval.requestId);
-					root.render(
-						createElement(ApprovalsInboxView, {
-							...props,
-							state: {
-								...state,
-								sessionJoinApproval: { ...state.sessionJoinApproval, status },
-								sessionJoinDecidedAt: '2026-12-07T12:12:00.000Z',
-							},
-						}),
-					);
-				}),
-			};
-			act(() => {
-				root.render(createElement(ApprovalsInboxView, props));
-			});
-			act(() => findButton(container, 'CLI session').click());
-			const cardSelector = '[data-sb-approval-kind="sessionJoin"]';
-			const card = container.querySelector(cardSelector);
-			if (card === null) throw new Error('Expected the waiting session approval');
-			const waitingTab = findButton(container, 'Waiting 6');
-			expect(waitingTab.getAttribute('aria-selected')).toBe('true');
-			expect(card.textContent).toContain('Expires in 12m');
-			const metadata = card.querySelector('dl');
-			act(() => {
-				findButton(card, 'Approve join').click();
-			});
-			expect(container.querySelector(cardSelector)).toBe(card);
-			expect(card.querySelector('dl')).toBe(metadata);
-			expect(card.querySelector('[data-confirm-state="confirmed"]')?.textContent).toBe('Approved');
-			expect(card.textContent).toContain('Expires in 12m');
-			expect(card.querySelector('button[aria-expanded]')).toBeNull();
-			const panel = card.querySelector('.approval-details-grid');
-			expect(panel?.getAttribute('aria-hidden')).toBe('false');
-			act(() => {
-				vi.advanceTimersByTime(400);
-			});
-			const details = findButton(card, 'Details');
-			expect(details.textContent).toContain('Approved');
-			expect(card.querySelector('time')?.dateTime).toBe('2026-12-07T12:12:00.000Z');
-			expect(details.getAttribute('aria-expanded')).toBe('false');
-			expect(panel?.getAttribute('aria-hidden')).toBe('true');
-			act(() => {
-				vi.advanceTimersByTime(29_599);
-			});
-			expect(card.textContent).not.toMatch(/Expires in|Approve join|Decline/u);
-			expect(container.querySelector(cardSelector)).toBe(card);
-			if (pause) {
-				act(() => {
-					details.click();
-				});
-				expect(details.getAttribute('aria-expanded')).toBe('true');
-				expect(panel?.getAttribute('aria-hidden')).toBe('false');
-				expect(panel?.textContent).toContain('Decision receipt');
-				expect(panel?.querySelectorAll('dt')).toHaveLength(4);
-				act(() => {
-					vi.advanceTimersByTime(30_000);
-				});
-				expect(container.querySelector(cardSelector)).toBe(card);
-				act(() => {
-					findButton(card, 'Hide').click();
-				});
-				expect(details.getAttribute('aria-expanded')).toBe('false');
-				expect(container.querySelector(cardSelector)).toBe(card);
-			}
-			act(() => {
-				vi.advanceTimersByTime(1);
-			});
-			expect(container.querySelector(cardSelector)).toBeNull();
-			expect(waitingTab.textContent).toBe('Waiting 5');
-			act(() => {
-				findButton(container, 'Decided 2').click();
-			});
-			expect(container.querySelector(cardSelector)?.getAttribute('data-sb-approval-status')).toBe(
-				'approved',
+it('confirms a session join in the expanded pane and keeps the 30s Waiting grace period', () => {
+	const container = document.createElement('div');
+	document.body.append(container);
+	const root = createRoot(container);
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	try {
+		const state = createInitialPrototypeState();
+		const props: ApprovalsInboxViewProps = {
+			...inboxProps(state),
+			onDecideSessionJoin: vi.fn((requestId, status): void => {
+				expect(requestId).toBe(state.sessionJoinApproval.requestId);
+				root.render(
+					createElement(ApprovalsInboxView, {
+						...props,
+						state: {
+							...state,
+							sessionJoinApproval: { ...state.sessionJoinApproval, status },
+							sessionJoinDecidedAt: '2026-12-07T12:12:00.000Z',
+						},
+					}),
+				);
+			}),
+		};
+		act(() => {
+			root.render(createElement(ApprovalsInboxView, props));
+		});
+		act(() => findButton(container, 'CLI session').click());
+		const cardSelector = '[data-sb-approval-kind="sessionJoin"]';
+		const card = container.querySelector(cardSelector);
+		if (card === null) throw new Error('Expected the waiting session approval');
+		const waitingTab = findButton(container, 'Waiting 6');
+		expect(waitingTab.getAttribute('aria-selected')).toBe('true');
+		const header = container.querySelector('[data-approvals-reader-header]');
+		expect(header?.textContent).toContain('Expires in 12m');
+		expect(card.textContent).not.toContain('Expires in');
+		const metadata = card.querySelector('dl');
+		act(() => {
+			findButton(card, 'Approve join').click();
+		});
+		expect(container.querySelector(cardSelector)).toBe(card);
+		expect(card.querySelector('dl')).toBe(metadata);
+		expect(card.querySelector('[data-confirm-state="confirmed"]')?.textContent).toBe('Approved');
+		expect(header?.textContent).toContain('Approved');
+		expect(card.querySelector('button[aria-expanded]')).toBeNull();
+		const panel = card.querySelector('.approval-details-grid');
+		expect(panel?.getAttribute('aria-hidden')).toBe('false');
+		act(() => {
+			vi.advanceTimersByTime(400);
+		});
+		expect(card.querySelector('button[aria-expanded]')).toBeNull();
+		expect(panel?.getAttribute('aria-hidden')).toBe('false');
+		act(() => {
+			vi.advanceTimersByTime(29_599);
+		});
+		expect(card.textContent).not.toMatch(/Expires in|Approve join|Decline|Decision receipt/u);
+		expect(card.textContent).toContain('Allow direct CLI session to join workspace?');
+		expect(card.textContent).toContain('Approved');
+		expect(card.querySelector('dl')).toBe(metadata);
+		expect(panel?.querySelectorAll('dt')).toHaveLength(4);
+		expect(container.querySelector(cardSelector)).toBe(card);
+		act(() => {
+			vi.advanceTimersByTime(1);
+		});
+		expect(container.querySelector(cardSelector)).toBeNull();
+		expect(waitingTab.textContent).toBe('Waiting 5');
+		act(() => {
+			findButton(container, 'Decided 2').click();
+		});
+		expect(container.querySelector(cardSelector)?.getAttribute('data-sb-approval-status')).toBe(
+			'approved',
+		);
+	} finally {
+		act(() => {
+			root.unmount();
+		});
+		container.remove();
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+	}
+});
+
+it('shows one reader header with a workspace filter, requester metadata and a readable mode', () => {
+	withMountedInbox(inboxProps(createInitialPrototypeState()), (queue, reader): void => {
+		const header = reader.querySelector('[data-approvals-reader-header]');
+		const pane = reader.querySelector('[data-sb-approval-surface="pane"]');
+		const context = document.querySelector('[data-wb-pane="inspector"]');
+		if (!header || !pane || !context) throw new Error('Missing approval pane or context');
+		expect(header.classList.contains('flex-nowrap')).toBe(true);
+		expect(header.textContent).toContain('Expires in 6m');
+		expect(pane.querySelector('h2')?.nextElementSibling?.textContent).toContain(
+			'ops-runner · Claude Code · Mac Studio · requested 4m ago',
+		);
+		expect(pane.textContent).toContain('Full access (bypass permissions)');
+		expect(pane.textContent).not.toContain('bypassPermissions');
+		expect(context.textContent).toContain('Claude Code · Mac Studio · Active');
+		expect(context.textContent).toContain('Mac Studio M2 Ultra');
+		expect(context.textContent).toContain('You can approve here');
+		const filter = 'Filter by workspace: production-ops';
+		expect(pane.querySelector('button[aria-label^="Filter by workspace"]')).toBeNull();
+		for (const section of [queue, header, context]) {
+			const badge = [...section.querySelectorAll('.bg-primary-tint.font-mono')].find(
+				(element) => element.textContent === 'production-ops',
 			);
-		} finally {
-			act(() => {
-				root.unmount();
-			});
-			container.remove();
-			vi.unstubAllGlobals();
-			vi.useRealTimers();
+			expect(badge?.classList.contains('text-primary-text')).toBe(true);
 		}
-	},
-);
+		act(() => findButton(header, filter).click());
+		expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(1);
+	});
+});
+
+it('places the only phone workspace filter under the title and keeps the selection on filtering', () => {
+	const container = document.createElement('div');
+	document.body.append(container);
+	const root = createRoot(container);
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	try {
+		const state = createInitialPrototypeState();
+		act(() =>
+			root.render(
+				createElement(ApprovalsInboxView, {
+					...inboxProps(state),
+					forcedTier: 'phone',
+					initialSelectedId: state.sessionJoinApproval.requestId,
+				}),
+			),
+		);
+		const header = container.querySelector('[data-approvals-reader-header]');
+		const pane = container.querySelector('[data-sb-approval-surface="pane"]');
+		if (!header || !pane) throw new Error('Missing phone reader');
+		expect(header.textContent).toContain('12m');
+		expect(header.textContent).not.toContain('default-test');
+		expect(findButton(header, 'Context')).toBeTruthy();
+		const filter = findButton(pane, 'Filter by workspace: default-test');
+		expect(filter.querySelector('.bg-primary-tint.font-mono')).not.toBeNull();
+		expect(container.querySelectorAll('button[aria-label^="Filter by workspace:"]')).toHaveLength(
+			1,
+		);
+		act(() => filter.click());
+		expect(container.querySelector('[data-sb-approval-surface="pane"]')).toBe(pane);
+		act(() => findButton(header, 'Back to Queue').click());
+		expect(container.textContent).toContain('Workspace: default-test');
+		expect(container.textContent).not.toContain('production-ops');
+	} finally {
+		act(() => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+});
+
+it('shows the expired outcome in the queue and reader without an actionable context', () => {
+	withMountedInbox(
+		{ ...inboxProps(createInitialPrototypeState()), initialStatus: 'terminal' },
+		(queue, reader): void => {
+			const row = queue.querySelector('[data-approval-row]');
+			const pane = reader.querySelector('[data-sb-approval-surface="pane"]');
+			const context = document.querySelector('[data-wb-pane="inspector"]');
+			expect(row?.textContent).toContain('Expired');
+			expect(reader.querySelector('[data-approvals-reader-header]')?.textContent).toContain(
+				'Expired',
+			);
+			expect(pane?.textContent).toContain('Expired · no decision');
+			expect(pane?.textContent).toContain('Restart the staging Cloudflare worker');
+			expect(pane?.textContent).not.toContain('Decision receipt');
+			expect(
+				pane?.querySelector('[inert], button[aria-expanded], [data-confirm-state]'),
+			).toBeNull();
+			expect(context?.textContent).toContain('MacBook Pro · Active');
+			expect(context?.textContent).not.toContain('You can approve here');
+			act(() => findButton(queue, 'Waiting 6').click());
+			act(() => findButton(queue, 'Machine login').click());
+			expect(context?.textContent).toContain('Restart staging preview worker · Expired');
+		},
+	);
+});
+
+it('distinguishes the chosen option and withheld answers from successful submissions', () => {
+	const state = createInitialPrototypeState();
+	const [approval, question] = state.approvalRequests;
+	if (approval?.kind !== 'providerApproval' || question?.kind !== 'providerQuestion') {
+		throw new Error('Missing provider fixtures');
+	}
+	const queue = buildApprovalQueue({
+		...state,
+		approvalRequests: [
+			{ ...approval, status: 'decided', chosenOptionId: 4 },
+			{ ...question, status: 'decided', answerWithheld: true },
+			{ ...question, requestId: 'another-question', status: 'decided' },
+		],
+	});
+	expect(queue.find((item) => item.requestId === approval.requestId)?.outcomeLabel).toBe(
+		'Declined',
+	);
+	expect(queue.find((item) => item.requestId === question.requestId)?.outcomeLabel).toBe('Decided');
+	expect(queue.find((item) => item.requestId === 'another-question')?.outcomeLabel).toBe(
+		'Answered',
+	);
+});
+
+it('keeps terminal machine, question and code-confirmed session details read-only', () => {
+	const state = createInitialPrototypeState();
+	const props = inboxProps({
+		...state,
+		deviceApproval: { ...state.deviceApproval, status: 'denied' },
+		approvalRequests: state.approvalRequests.map((request) =>
+			request.kind === 'providerQuestion' ? { ...request, status: 'decided' } : request,
+		),
+		sessionActionApprovals: state.sessionActionApprovals.map((request) => ({
+			...request,
+			status: 'approved',
+			confirmedMethod: 'app code',
+		})),
+	});
+	withMountedInbox({ ...props, initialStatus: 'terminal' }, (queue, reader): void => {
+		for (const [row, outcome, tone] of [
+			['Machine login', 'Denied', 'text-destructive'],
+			['Provider question', 'Answered', 'text-positive'],
+			['Full access', 'Approved · app code', 'text-positive'],
+		] as const) {
+			act(() => findButton(queue, row).click());
+			const pane = reader.querySelector('[data-sb-approval-surface="pane"]');
+			if (!pane) throw new Error(`Missing pane for ${row}`);
+			const footer = pane.querySelector('[role="status"]');
+			expect(footer?.textContent).toBe(outcome);
+			expect(footer?.querySelector('svg')?.classList.contains(tone)).toBe(true);
+			expect(pane.querySelector('[data-confirm-state], button:enabled, input:enabled')).toBeNull();
+			expect(pane.textContent).not.toContain('Decision receipt');
+		}
+	});
+});

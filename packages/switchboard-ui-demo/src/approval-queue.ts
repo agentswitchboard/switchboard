@@ -2,7 +2,10 @@ import type {
 	ApprovalRequestRecord,
 	SessionJoinApprovalRecord,
 } from '@agent-collaboration/switchboard-auth-ui';
-import type { SessionActionApprovalCardRecord } from '@agent-collaboration/switchboard-auth-ui/approvals';
+import {
+	approvalOutcomeLabel,
+	formatSessionMode,
+} from '@agent-collaboration/switchboard-auth-ui/approvals';
 
 import {
 	DEMO_VIEWER,
@@ -12,7 +15,10 @@ import {
 } from './prototype-state';
 
 type ApprovalSource =
-	| { readonly kind: 'sessionAction'; readonly request: SessionActionApprovalCardRecord }
+	| {
+			readonly kind: 'sessionAction';
+			readonly request: PrototypeState['sessionActionApprovals'][number];
+	  }
 	| { readonly kind: 'sessionJoin'; readonly request: SessionJoinApprovalRecord }
 	| {
 			readonly kind: 'providerApproval';
@@ -49,6 +55,10 @@ export type ApprovalQueueItem = ApprovalSource &
 		readonly status: ApprovalSource['request']['status'];
 		readonly machineId: string | null;
 		readonly machineLabel: string;
+		readonly shortMachineLabel: string;
+		readonly requestedLabel: string;
+		readonly outcomeLabel: string;
+		readonly outcomeDetail: string;
 		readonly online: boolean;
 		readonly expiresMin: number | null;
 		readonly expiresLabel: string;
@@ -79,7 +89,7 @@ function summarizeApproval(source: ApprovalSource): ApprovalSummary {
 					label: 'Session admission',
 					question: 'Admit local chat session to workspace?',
 					requester: 'release-lead',
-					harness: subject.harness,
+					harness: subject.harness === 'codex' ? 'Codex' : subject.harness,
 					searchTerms: [subject.agentSessionId],
 				};
 			}
@@ -97,6 +107,7 @@ function summarizeApproval(source: ApprovalSource): ApprovalSummary {
 					subject.note ?? '',
 					subject.requestedBySessionId ?? '',
 					target.mode,
+					formatSessionMode(target.mode),
 					...(target.kind === 'createSession'
 						? [target.endpointId, target.operationId]
 						: [target.agentSessionId, target.centralSessionId]),
@@ -109,7 +120,7 @@ function summarizeApproval(source: ApprovalSource): ApprovalSummary {
 				label: 'CLI session',
 				question: 'Allow direct CLI session to join workspace?',
 				requester: request.sessionId,
-				harness: request.harness,
+				harness: request.harness === 'codex' ? 'Codex' : request.harness,
 				machine: request.machineLabel,
 				workspaces: [{ id: request.workspaceId, name: request.workspaceName }],
 				searchTerms: ['direct cli join'],
@@ -126,7 +137,7 @@ function summarizeApproval(source: ApprovalSource): ApprovalSummary {
 				requester: bot
 					? 'Switchboard bot'
 					: request.originKind === undefined
-						? 'Unknown requester'
+						? 'Workspace session'
 						: 'Machine session',
 				harness: bot
 					? 'Switchboard'
@@ -160,6 +171,23 @@ function summarizeApproval(source: ApprovalSource): ApprovalSummary {
 	}
 }
 
+function requestedMinutesAgo(source: ApprovalSource): number {
+	switch (source.kind) {
+		case 'sessionAction':
+			return source.request.subject.kind === 'sessionAdmission' ? 2 : 4;
+		case 'sessionJoin':
+			return 6;
+		case 'providerApproval':
+			return source.request.status === 'expired' ? 38 : 2;
+		case 'providerQuestion':
+			return 12;
+		case 'machineLogin':
+			return 2;
+		default:
+			return unhandledApprovalSource(source);
+	}
+}
+
 function projectQueueItem(
 	source: ApprovalSource,
 	machines: PrototypeState['machines'],
@@ -171,8 +199,17 @@ function projectQueueItem(
 	const machineLabel = machine?.label ?? summary.machine ?? 'No machine';
 	const requestId =
 		source.kind === 'machineLogin' ? source.request.userCode : source.request.requestId;
-	const expiresLabel =
-		source.kind === 'machineLogin' ? 'No expiry supplied' : source.request.expiresLabel;
+	const expiresLabel = source.kind === 'machineLogin' ? '—' : source.request.expiresLabel;
+	const outcomeLabel = approvalOutcomeLabel(source.request);
+	const confirmedMethod =
+		source.kind === 'sessionAction' ? source.request.confirmedMethod : undefined;
+	const outcomeDetail =
+		outcomeLabel === 'Expired'
+			? 'Expired · no decision'
+			: outcomeLabel === 'Approved' && confirmedMethod !== undefined
+				? `Approved · ${confirmedMethod}`
+				: outcomeLabel;
+	const shortMachineLabel = machine?.shortLabel ?? machineLabel;
 	const minutes = /(\d+)m\b/u.exec(expiresLabel)?.[1];
 	return {
 		...source,
@@ -181,6 +218,10 @@ function projectQueueItem(
 		status: source.request.status,
 		machineId: machine?.id ?? summary.machine,
 		machineLabel,
+		shortMachineLabel,
+		requestedLabel: `requested ${String(requestedMinutesAgo(source))}m ago`,
+		outcomeLabel,
+		outcomeDetail,
 		online:
 			machine?.state === 'connected' ||
 			('originKind' in source.request && source.request.originKind === 'switchboard_bot'),
@@ -193,6 +234,7 @@ function projectQueueItem(
 			summary.requester,
 			summary.harness,
 			machineLabel,
+			shortMachineLabel,
 			machine?.id,
 			...summary.searchTerms,
 			...summary.workspaces.flatMap(({ id, name }) => [id, name]),
@@ -210,7 +252,7 @@ export function buildApprovalQueue(state: PrototypeState): readonly ApprovalQueu
 	});
 	const sources: ApprovalSource[] = [
 		...state.sessionActionApprovals.map(
-			(request: SessionActionApprovalCardRecord): ApprovalSource => ({
+			(request: PrototypeState['sessionActionApprovals'][number]): ApprovalSource => ({
 				kind: 'sessionAction',
 				request,
 			}),

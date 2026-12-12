@@ -25,7 +25,12 @@ import {
 } from 'lucide-react';
 import { useEffect, type ReactElement } from 'react';
 
-import { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
+import {
+	ApprovalCardDetails,
+	ApprovalCardSurface,
+	approvalOutcomeLabel,
+	type ApprovalDetailsInteraction,
+} from './approval-card-details';
 import { useApprovalConfirmation } from './use-approval-confirmation';
 
 export interface MachineLoginWorkspaceChoice {
@@ -85,15 +90,23 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 	);
 
 	return (
-		<Card
-			emphasis="strong"
-			padding="md"
+		<ApprovalCardSurface
+			surface={props.surface}
+			{...(props.surface === 'pane'
+				? {
+						'data-sb-approval-card': props.userCode,
+						'data-sb-approval-kind': 'machineLogin',
+						'data-sb-approval-status': props.status,
+					}
+				: {})}
 			{...(props.viewMarker === undefined ? {} : { 'data-sb-view': props.viewMarker })}
 			{...(props.devicePageState === undefined
 				? {}
 				: { 'data-device-page-state': props.devicePageState })}
 		>
 			<ApprovalCardDetails
+				surface={props.surface}
+				outcomeDetail={props.outcomeDetail}
 				key={props.userCode}
 				requestId={props.userCode}
 				detailsExpanded={props.detailsExpanded}
@@ -102,6 +115,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 				decided={
 					isTerminal
 						? {
+								outcomeLabel: approvalOutcomeLabel(props),
 								status: (
 									<Badge variant={isApproved ? 'positive' : 'destructive'}>
 										<StatusIcon className="size-3.5" aria-hidden="true" />
@@ -131,9 +145,24 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 				}
 			>
 				{isTerminal && confirmation.confirmedAction === undefined ? (
-					<div className="flex flex-col gap-1 pt-4 text-xs text-muted-foreground">
+					<div
+						className={
+							props.surface === 'pane'
+								? 'flex flex-col gap-4 text-xs text-muted-foreground'
+								: 'flex flex-col gap-1 pt-4 text-xs text-muted-foreground'
+						}
+					>
+						{props.surface === 'pane' ? (
+							<>
+								<h2 className="text-base font-semibold tracking-tight text-foreground">
+									Machine login
+								</h2>
+								{props.metaLine}
+							</>
+						) : null}
 						<p>
-							Machine login · <span className="font-mono">{props.userCode}</span>
+							{props.surface === 'pane' ? 'Code' : 'Machine login'} ·{' '}
+							<span className="font-mono">{props.userCode}</span>
 						</p>
 						{isApproved && selectedWorkspaces.length > 0 ? (
 							<p>
@@ -143,17 +172,24 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 						) : null}
 					</div>
 				) : (
-					<div className="flex flex-col gap-4 pt-4">
-						{props.organizationName !== undefined ? (
+					<div
+						className={
+							props.surface === 'pane' ? 'flex flex-col gap-4' : 'flex flex-col gap-4 pt-4'
+						}
+					>
+						{props.organizationName !== undefined || props.surface === 'pane' ? (
 							<div className="flex flex-col gap-0.5">
 								<h2 className="text-base font-semibold tracking-tight text-foreground">
 									{props.recovering === true
 										? 'Approval in progress'
 										: 'Check the code on your machine'}
 								</h2>
-								<p className="text-xs text-muted-foreground">
-									{props.machineLabel} · {props.organizationName}
-								</p>
+								{props.surface === 'pane' ? props.metaLine : null}
+								{props.organizationName !== undefined ? (
+									<p className="text-xs text-muted-foreground">
+										{props.machineLabel} · {props.organizationName}
+									</p>
+								) : null}
 							</div>
 						) : null}
 
@@ -268,9 +304,11 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 						)}
 
 						<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-							<span className="text-xs text-faint-foreground">
-								{props.factorNote ?? 'Confirm with passkey or authenticator app if prompted.'}
-							</span>
+							{props.surface !== 'pane' || props.factorNote !== undefined ? (
+								<span className="text-xs text-faint-foreground">
+									{props.factorNote ?? 'Confirm with passkey or authenticator app if prompted.'}
+								</span>
+							) : null}
 							<div className="ml-auto flex items-center justify-end gap-2">
 								{props.showDeny !== false ? (
 									<ConfirmActionButton
@@ -312,7 +350,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 					</div>
 				)}
 			</ApprovalCardDetails>
-		</Card>
+		</ApprovalCardSurface>
 	);
 }
 

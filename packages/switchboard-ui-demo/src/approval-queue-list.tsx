@@ -40,17 +40,51 @@ export function ApprovalKindPill({ item }: { readonly item: ApprovalQueueItem })
 		item.kind === 'sessionAction' && item.request.subject.kind === 'sessionFullAccess';
 	const Icon = fullAccess ? ShieldAlertIcon : kindIcons[item.kind];
 	return (
-		<Badge variant={fullAccess ? 'warning' : 'neutral'}>
-			<Icon className="size-3 shrink-0" aria-hidden="true" />
-			{item.label}
-		</Badge>
+		<span className="min-w-0">
+			<Badge variant={fullAccess ? 'warning' : 'neutral'}>
+				<Icon className="size-3 shrink-0" aria-hidden="true" />
+				<span className="truncate" title={item.label}>
+					{item.label}
+				</span>
+			</Badge>
+		</span>
 	);
 }
 
-export function ApprovalWorkspaces({ item }: { readonly item: ApprovalQueueItem }): ReactElement {
+export function ApprovalWorkspaces({
+	item,
+	onSelect,
+}: {
+	readonly item: ApprovalQueueItem;
+	readonly onSelect?: (workspaceId: string) => void;
+}): ReactElement {
+	if (item.workspaces.length === 0) {
+		return <span className="text-xs text-muted-foreground">No workspace</span>;
+	}
 	return (
-		<span className="max-w-full truncate rounded-full border border-wb-border bg-wb-input px-2 py-0.5 text-xs text-muted-foreground">
-			{item.workspaces.map(({ name }) => name).join(', ') || 'No workspace'}
+		<span className="inline-flex min-w-0 max-w-full items-center gap-1">
+			{item.workspaces.map(({ id, name }): ReactElement => {
+				const badge = (
+					<Badge variant="accent" mono title={name}>
+						<span className="truncate">{name}</span>
+					</Badge>
+				);
+				return onSelect === undefined ? (
+					<span key={id} className="min-w-0">
+						{badge}
+					</span>
+				) : (
+					<button
+						key={id}
+						type="button"
+						className="min-w-0 cursor-pointer rounded-full outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+						aria-label={`Filter by workspace: ${name}`}
+						onClick={(): void => onSelect(id)}
+					>
+						{badge}
+					</button>
+				);
+			})}
 		</span>
 	);
 }
@@ -278,7 +312,7 @@ export function ApprovalQueueList(props: QueueListProps): ReactElement {
 											? item.expiresMin === null
 												? '—'
 												: `${String(item.expiresMin)}m`
-											: 'decided'}
+											: item.outcomeLabel}
 									</span>
 								</span>
 								<span className="line-clamp-2 min-w-0 text-sm font-semibold wrap-anywhere text-foreground">

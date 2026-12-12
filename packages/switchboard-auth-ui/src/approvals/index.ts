@@ -1,5 +1,10 @@
 export { ProviderApprovalCard, type ProviderApprovalCardProps } from './approval-cards';
-export { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
+export {
+	ApprovalCardDetails,
+	ApprovalCardSurface,
+	approvalOutcomeLabel,
+	type ApprovalDetailsInteraction,
+} from './approval-card-details';
 export { useApprovalConfirmation, type ApprovalCollapsePhase } from './use-approval-confirmation';
 export {
 	ApprovalOriginBadges,
@@ -92,6 +97,7 @@ export { ApprovalInboxFilters } from './approval-inbox-filters';
 export { useDecidedApprovalGrace } from './use-decided-approval-grace';
 
 export {
+	formatSessionMode,
 	SessionActionApprovalCard,
 	type SessionActionApprovalCardProps,
 	type SessionActionStepUpMode,

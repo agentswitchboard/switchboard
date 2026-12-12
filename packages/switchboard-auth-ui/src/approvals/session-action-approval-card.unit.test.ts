@@ -27,13 +27,20 @@ const baseRequest = {
 it('renders the admission context and dispatches both decisions immediately', () => {
 	const onDecide = vi.fn();
 	const request = sessionActionApprovalCardRecordSchema.parse(baseRequest);
-	render(createElement(SessionActionApprovalCard, { request, onDecide }));
+	const onSelectWorkspace = vi.fn();
+	render(createElement(SessionActionApprovalCard, { request, onDecide, onSelectWorkspace }));
+	const workspaceFilter = screen.getByRole('button', { name: 'Filter by workspace: release-lab' });
+	expect([...workspaceFilter.classList]).toEqual(
+		expect.arrayContaining(['font-mono', 'text-primary-text', 'bg-primary-tint']),
+	);
+	fireEvent.click(workspaceFilter);
+	expect(onSelectWorkspace).toHaveBeenCalledExactlyOnceWith(request.workspaceId);
 	expect(
 		screen.getByRole('heading', { name: 'Admit local chat session to workspace?' }),
 	).toBeTruthy();
 	expect(screen.getByText('Session admission')).toBeTruthy();
 	expect(screen.getByText('Expires in 8m')).toBeTruthy();
-	expect(screen.getByText('Confirm your second factor if prompted.')).toBeTruthy();
+	expect(screen.queryByText('Confirm your second factor if prompted.')).toBeNull();
 	const metadata = within(screen.getByText('Harness').closest('dl') ?? document.body);
 	for (const text of ['Claude Code', 'chat-1', 'Build Mac', 'release-lab']) {
 		expect(metadata.getByText(text)).toBeTruthy();
@@ -57,18 +64,21 @@ it('in armed-passkey mode, arms each decision for 500 ms and decides only on the
 				onDecide,
 			}),
 		);
-		expect(screen.getByText('Click to arm, then confirm with your passkey.')).toBeTruthy();
+		expect(screen.queryByText('Click to arm, then confirm with your passkey.')).toBeNull();
+		expect(screen.queryByText('Confirm with your passkey to finish.')).toBeNull();
 
 		const approve = screen.getByRole('button', { name: 'Approve admission' });
+		expect(approve.parentElement?.parentElement?.querySelector('p')).toBeNull();
 		fireEvent.click(approve);
 		expect(approve.getAttribute('data-sb-confirm-phase')).toBe('arming');
+		expect(screen.queryByText('Confirm with your passkey to finish.')).toBeNull();
 		fireEvent.click(approve);
 		expect(onDecide).not.toHaveBeenCalled();
 		act(() => {
 			vi.advanceTimersByTime(500);
 		});
 		expect(screen.getByRole('button', { name: 'Confirm with passkey' })).toBe(approve);
-		expect(screen.getByText('Click again to confirm approving with your passkey.')).toBeTruthy();
+		expect(screen.getByText('Confirm with your passkey to finish.')).toBeTruthy();
 
 		fireEvent.click(approve);
 		expect(onDecide.mock.calls).toEqual([[baseRequest.requestId, 'approve']]);
@@ -98,6 +108,16 @@ const fullAccessCases = [
 		target: {
 			kind: 'createSession',
 			endpointId: 'acp-codex',
+			mode: 'auto',
+			operationId: 'create-auto',
+		},
+		title: 'Allow full access for new session?',
+		labels: ['Create session', 'acp-codex', 'Auto', 'create-auto'],
+	},
+	{
+		target: {
+			kind: 'createSession',
+			endpointId: 'acp-codex',
 			mode: 'fullAccess',
 			operationId: 'create-ops',
 		},
@@ -112,7 +132,7 @@ const fullAccessCases = [
 			mode: 'bypassPermissions',
 		},
 		title: 'Elevate running session to full access?',
-		labels: ['Elevate session', 'chat-2', 'central-2', 'bypassPermissions'],
+		labels: ['Elevate session', 'chat-2', 'central-2', 'Full access (bypass permissions)'],
 	},
 ] satisfies readonly {
 	readonly target: Extract<
@@ -124,7 +144,7 @@ const fullAccessCases = [
 }[];
 
 it.each(fullAccessCases)(
-	'renders the $target.kind full-access context and immediate action',
+	'renders the $target.kind full-access context and immediate action for $target.mode',
 	({ target, title, labels }) => {
 		const onDecide = vi.fn();
 		render(
@@ -146,6 +166,8 @@ it.each(fullAccessCases)(
 		for (const text of [...labels, 'Requested by', 'central-1', 'Note', 'Run release checks.']) {
 			expect(screen.getByText(text)).toBeTruthy();
 		}
+		const mode = screen.getByText('Mode').nextElementSibling;
+		expect(mode?.classList.contains('font-mono')).toBe(target.mode === 'fullAccess');
 		const approve = screen.getByRole('button', { name: 'Approve full access' });
 		expect(approve.classList.contains('bg-warning-tint')).toBe(true);
 		expect(approve.classList.contains('text-warning')).toBe(true);
@@ -197,6 +219,7 @@ it.each([
 		const decline = screen.getByRole('button', { name: 'Decline' });
 		expect([...approve.classList]).toEqual(expect.arrayContaining(resting));
 		expect(approve.className).not.toContain('destructive');
+		expect(screen.queryByText('Click again to decline with your passkey.')).toBeNull();
 		expect([...decline.classList]).toEqual(
 			expect.arrayContaining(['bg-transparent', 'border-destructive-border', 'text-destructive']),
 		);
@@ -208,6 +231,7 @@ it.each([
 		expect(approve.className).not.toContain('destructive');
 
 		fireEvent.click(decline);
+		expect(screen.getByText('Click again to decline with your passkey.')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Decline with passkey' })).toBe(decline);
 		expect([...decline.classList]).toEqual(
 			expect.arrayContaining([
@@ -248,6 +272,33 @@ it.each([
 		expect(confirmed?.classList.contains('bg-transparent')).toBe(false);
 	},
 );
+
+it('keeps the pane open through expiry and leaves card chrome to standalone cards', () => {
+	const props = {
+		onDecide: vi.fn(),
+		surface: 'pane' as const,
+		metaLine: createElement('span', null, 'Requested by Jamie'),
+	};
+	const { container, rerender } = render(
+		createElement(SessionActionApprovalCard, { ...props, request: baseRequest }),
+	);
+	const pane = container.querySelector('[data-sb-approval-surface="pane"]');
+	expect(pane).not.toBeNull();
+	expect(container.querySelector('[data-slot="card"]')).toBeNull();
+	expect(screen.queryByText('Session admission')).toBeNull();
+	expect(screen.queryByText(baseRequest.expiresLabel)).toBeNull();
+	expect(screen.getByRole('heading').nextElementSibling?.textContent).toBe('Requested by Jamie');
+	rerender(
+		createElement(SessionActionApprovalCard, {
+			...props,
+			request: { ...baseRequest, status: 'expired' },
+		}),
+	);
+	expect(screen.getByText('Expired · no decision')).toBeTruthy();
+	expect(screen.getByText('Build Mac').closest('[inert]')).toBeNull();
+	expect(screen.queryByRole('button')).toBeNull();
+	expect(props.onDecide).not.toHaveBeenCalled();
+});
 
 const terminalStates = [
 	['approved', 'Approved'],
@@ -391,6 +442,9 @@ it.each(terminalStates)(
 		expect(container.querySelector('.approval-details-grid')).toBe(grid);
 		const details = screen.getByRole('button', { name: /Details/u });
 		expect(details.textContent).toContain(label);
+		const badge = within(details).getByText('release-lab').closest('[data-slot="badge"]');
+		expect(badge?.classList.contains('bg-primary-tint')).toBe(true);
+		expect(badge?.classList.contains('font-mono')).toBe(true);
 		expect(details.getAttribute('aria-expanded')).toBe('false');
 		expect(grid?.hasAttribute('inert')).toBe(true);
 		expect(screen.queryByText(/Expires in/u)).toBeNull();
