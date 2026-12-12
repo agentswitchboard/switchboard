@@ -12,21 +12,24 @@ const MEDIUM_VIEWPORT = { width: 844, height: 900 } as const;
 const PHONE_VIEWPORT = { width: 390, height: 844 } as const;
 
 const mountedRoots: Root[] = [];
+const originalUrl = window.location.href;
 
 afterEach(async () => {
 	for (const root of mountedRoots.splice(0)) root.unmount();
 	document.body.replaceChildren();
+	window.history.replaceState(null, '', originalUrl);
 	await page.viewport(1280, 800);
 });
 
 function ignoreDemoCallback(): void {}
 
 /**
- * The demo's signed-in app on Workspaces in frame-capture mode (`?clean=1`). `explicitViewport` is
+ * The demo's signed-in app in frame-capture mode (`?clean=1`). `explicitViewport` is
  * the URL's `viewport=` (null: the shell follows the window); `startViewport` is what the demo
  * picked on load.
  */
-function mountWorkspacesApp(options: {
+function mountDemoApp(options: {
+	readonly route?: 'approvals' | 'workspaces';
 	readonly explicitViewport: ViewportMode | null;
 	readonly startViewport: ViewportMode;
 }): void {
@@ -39,7 +42,7 @@ function mountWorkspacesApp(options: {
 			createElement(AppShellViews, {
 				state: {
 					...createInitialPrototypeState(),
-					appRoute: 'workspaces',
+					appRoute: options.route ?? 'workspaces',
 					viewport: options.startViewport,
 				},
 				clean: true,
@@ -103,11 +106,51 @@ function workspacesSwitchIn(barSelector: string): {
 const PHONE_BAR = '[data-demo-phone-workspaces-bar]';
 const DESKTOP_BAR = '[data-sb-top-bar="desktop"]';
 
+describe('Desktop view switches', () => {
+	for (const route of ['workspaces', 'approvals'] as const) {
+		it.each([844, 1280, 1440, 2560])(
+			`keeps the ${route} switch between the title and signals at %ipx without clipping`,
+			async (width: number): Promise<void> => {
+				await page.viewport(width, 900);
+				mountDemoApp({ route, explicitViewport: null, startViewport: 'desktop' });
+				const bar = requireElement(DESKTOP_BAR);
+				const title = requireElement(`${DESKTOP_BAR} [data-sb-page-title]`);
+				const slot = requireElement('[data-sb-topbar-title-slot]');
+				const signals = requireElement('[data-sb-topbar-signals]');
+				const trigger = requireElement(`${DESKTOP_BAR} [data-sb-agent-trigger]`);
+				const label = route === 'workspaces' ? 'Workspaces view' : 'Approvals view';
+				await expect
+					.element(page.elementLocator(slot).getByRole('group', { name: label }))
+					.toBeVisible();
+				expect(title.nextElementSibling).toBe(slot);
+				expect(title.getBoundingClientRect().right).toBeLessThan(slot.getBoundingClientRect().left);
+				expect(slot.getBoundingClientRect().right).toBeLessThanOrEqual(
+					signals.getBoundingClientRect().left,
+				);
+				expect(signals.getBoundingClientRect().right).toBeLessThanOrEqual(
+					trigger.getBoundingClientRect().left,
+				);
+				for (const element of [bar, title, slot, signals]) {
+					expect(element.scrollWidth, `${label} at ${width}px`).toBeLessThanOrEqual(
+						element.clientWidth,
+					);
+				}
+				expect(bar.querySelectorAll('[title]')).toHaveLength(0);
+				expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+				if (width >= 1200) {
+					const bounds = trigger.getBoundingClientRect();
+					expect((bounds.left + bounds.right) / 2).toBeCloseTo((width + 56) / 2, 0);
+				}
+			},
+		);
+	}
+});
+
 describe('AppShellViews Workspaces in real Chromium', () => {
 	it('switches Boards & Inbox to Manage and back at 390px, with no sideways overflow', async () => {
 		// Arrange: Workspaces on a phone, starting on Boards & Inbox.
 		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
-		mountWorkspacesApp({ explicitViewport: 'phone', startViewport: 'phone' });
+		mountDemoApp({ explicitViewport: 'phone', startViewport: 'phone' });
 		const { boards, manage } = workspacesSwitchIn(PHONE_BAR);
 		await expect.element(boards).toHaveAttribute('aria-pressed', 'true');
 		await expect.element(manage).toBeVisible();
@@ -146,7 +189,7 @@ describe('AppShellViews Workspaces in real Chromium', () => {
 	it('keeps the thread being read through a resize to a phone and back (F5)', async () => {
 		// Arrange: wide, with the second thread chosen instead of the default one.
 		await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
-		mountWorkspacesApp({ explicitViewport: null, startViewport: 'desktop' });
+		mountDemoApp({ explicitViewport: null, startViewport: 'desktop' });
 		await userEvent.click(
 			page.getByRole('button', { name: /^Calm boards split-pane typography pass/u }),
 		);
@@ -171,7 +214,7 @@ describe('AppShellViews Workspaces in real Chromium', () => {
 	it('keeps the Workspaces switch in reach on whichever bar shows, narrow to wide and back (F6)', async () => {
 		// Arrange: frame-capture mode with no `viewport=`, loaded narrow (so the demo picked phone).
 		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
-		mountWorkspacesApp({ explicitViewport: null, startViewport: 'phone' });
+		mountDemoApp({ explicitViewport: null, startViewport: 'phone' });
 
 		// Narrow: the switch is in the phone bar and works.
 		await userEvent.click(workspacesSwitchIn(PHONE_BAR).manage);
@@ -201,7 +244,7 @@ describe('AppShellViews Workspaces in real Chromium', () => {
 	it('keeps the phone bar while phone chrome is forced (`viewport=phone`), even when widened (F6)', async () => {
 		// Arrange
 		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
-		mountWorkspacesApp({ explicitViewport: 'phone', startViewport: 'phone' });
+		mountDemoApp({ explicitViewport: 'phone', startViewport: 'phone' });
 		await expect.element(workspacesSwitchIn(PHONE_BAR).boards).toBeVisible();
 
 		// Act: widen past the phone breakpoint.

@@ -64,6 +64,7 @@ export function approvalOutcomeLabel(
 
 export interface ApprovalDetailsInteraction {
 	readonly surface?: 'card' | 'pane' | undefined;
+	readonly keepDecidedExpanded?: boolean | undefined;
 	readonly metaLine?: ReactNode | undefined;
 	readonly outcomeDetail?: string | undefined;
 	readonly detailsExpanded?: boolean | undefined;
@@ -151,7 +152,9 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 	const confirming = props.collapsePhase === 'confirming';
 	const decided = confirming ? undefined : props.decided;
 	const pane = props.surface === 'pane';
-	const expanded = pane || decided === undefined || (props.detailsExpanded ?? detailsExpanded);
+	const alwaysExpanded = pane || props.keepDecidedExpanded === true;
+	const expanded =
+		alwaysExpanded || decided === undefined || (props.detailsExpanded ?? detailsExpanded);
 	const decidedTime = decided?.decidedAt === undefined ? undefined : new Date(decided.decidedAt);
 	const ChevronIcon = expanded ? ChevronUpIcon : ChevronDownIcon;
 
@@ -159,6 +162,22 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 		<>
 			{pane ? null : decided === undefined ? (
 				<WaitingApprovalHeader frozen={confirming}>{props.waitingHeader}</WaitingApprovalHeader>
+			) : props.keepDecidedExpanded === true ? (
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<div className="flex min-w-0 flex-wrap items-center gap-1.5">
+						{decided.status}
+						{decided.workspace}
+					</div>
+					<span className="font-mono text-xs text-faint-foreground">
+						{decidedTime === undefined ? (
+							decided.outcomeLabel
+						) : (
+							<time dateTime={decided.decidedAt}>
+								{decidedTime.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+							</time>
+						)}
+					</span>
+				</div>
 			) : (
 				<div className="@container">
 					<Button
@@ -204,7 +223,9 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 			>
 				<div className="min-h-0 overflow-hidden">
 					{props.children}
-					{pane && decided?.outcomeLabel !== undefined && props.collapsePhase === 'steady' ? (
+					{alwaysExpanded &&
+					decided?.outcomeLabel !== undefined &&
+					props.collapsePhase === 'steady' ? (
 						<div className="pt-4">
 							<ApprovalOutcome label={decided.outcomeLabel} detail={props.outcomeDetail} />
 						</div>

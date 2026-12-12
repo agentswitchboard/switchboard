@@ -311,13 +311,15 @@ describe('SwitchboardShell primitive', () => {
 			createElement(SwitchboardShell, { ...baseProps, pendingApprovalCount: 0 }),
 		);
 		expect(container.querySelector('[data-sb-topbar-signals]')).toBeNull();
+		expect(container.querySelector('[data-sb-topbar-title-slot]')).toBeNull();
 
 		rerender(
 			createElement(SwitchboardShell, {
 				...baseProps,
 				pendingApprovalCount: 1,
 				agentDraftLabel: 'New workspace',
-				topbarRightSlot: createElement('span', null, 'Page switch'),
+				topbarTitleSlot: createElement('span', null, 'Page switch'),
+				topbarRightSlot: createElement('span', null, 'Page action'),
 			}),
 		);
 		// jsdom applies no CSS, so the phone bar's chip is queryable too; use the desktop top bar.
@@ -327,7 +329,21 @@ describe('SwitchboardShell primitive', () => {
 		expect(onSelectRoute).toHaveBeenCalledWith('approvals');
 		fireEvent.click(screen.getByRole('button', { name: 'Draft · New workspace' }));
 		expect(onOpenCommandBar).toHaveBeenCalledOnce();
-		expect(within(requireTopBarRight(container)).getByText('Page switch')).toBeTruthy();
+		const bar = requireElementIn(container, '[data-sb-top-bar="desktop"]');
+		const title = requireElementIn(bar, '[data-sb-page-title]');
+		const slot = requireElementIn(bar, '[data-sb-topbar-title-slot]');
+		expect(title.nextElementSibling).toBe(slot);
+		expect(slot.textContent).toBe('Page switch');
+		expect([
+			...bar.querySelectorAll(
+				'[data-sb-topbar-title-slot], [data-sb-topbar-signals], [data-sb-agent-trigger]',
+			),
+		]).toEqual([
+			slot,
+			requireElementIn(bar, '[data-sb-topbar-signals]'),
+			requireElementIn(bar, '[data-sb-agent-trigger]'),
+		]);
+		expect(within(requireTopBarRight(container)).getByText('Page action')).toBeTruthy();
 
 		rerender(
 			createElement(SwitchboardShell, {

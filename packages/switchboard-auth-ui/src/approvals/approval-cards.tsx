@@ -148,6 +148,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 		>
 			<ApprovalCardDetails
 				surface={props.surface}
+				keepDecidedExpanded={props.keepDecidedExpanded}
 				outcomeDetail={props.outcomeDetail}
 				key={request.requestId}
 				requestId={request.requestId}
@@ -199,7 +200,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 						<div className="text-base font-semibold tracking-tight text-foreground">
 							{request.offer.title}
 						</div>
-						{pane ? props.metaLine : null}
+						{props.metaLine}
 						{request.offer.description !== undefined ? (
 							<p className="text-sm text-muted-foreground">{request.offer.description}</p>
 						) : null}
@@ -244,7 +245,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 						</div>
 					) : null}
 
-					{settled && !pane ? (
+					{settled && !pane && !props.keepDecidedExpanded ? (
 						<p className="text-xs wrap-anywhere text-muted-foreground">
 							Decision receipt ·{' '}
 							{request.offer.options.find((option) => option.id === request.chosenOptionId)

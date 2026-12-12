@@ -409,6 +409,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 		>
 			<ApprovalCardDetails
 				surface={props.surface}
+				keepDecidedExpanded={props.keepDecidedExpanded}
 				outcomeDetail={props.outcomeDetail}
 				key={request.requestId}
 				requestId={request.requestId}
@@ -459,7 +460,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 					<p className="text-base font-semibold tracking-tight text-foreground">
 						{request.offer.prompt}
 					</p>
-					{pane ? props.metaLine : null}
+					{props.metaLine}
 
 					{request.offer.fields.length > 1 ? (
 						<div
@@ -472,7 +473,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 						<div className="flex flex-col gap-3">{request.offer.fields.map(renderField)}</div>
 					)}
 
-					{settled && !pane ? (
+					{settled && !pane && !props.keepDecidedExpanded ? (
 						<p className="text-xs wrap-anywhere text-muted-foreground">
 							Decision receipt · {statusText} ·{' '}
 							<span className="font-mono">{request.requestId}</span>

@@ -27,6 +27,16 @@
 	}
 }
 
+/* Keep view controls intact when a draft and a pending count share the title cell. */
+[data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]) [data-sb-topbar-signals] {
+	flex: 1 1 min-content;
+	justify-content: flex-end;
+}
+
+[data-sb-topbar-signals] > [data-sb-topbar-chip] {
+	flex-shrink: 1;
+}
+
 @utility scrollbar-gutter-stable {
 	scrollbar-gutter: stable;
 }
@@ -357,8 +367,14 @@
 [data-sb-frame='switchboard-shell'] > [data-sb-top-bar='desktop'] {
 	grid-column: 1 / -1;
 	grid-row: 1;
-	grid-template-columns: 56px minmax(0, 1fr) minmax(0, 420px) minmax(0, 1fr);
+	grid-template-columns: 56px minmax(0, 1fr) minmax(160px, 320px) minmax(0, auto);
 	align-items: center;
+}
+
+@media (min-width: 1200px) {
+	[data-sb-frame='switchboard-shell'] > [data-sb-top-bar='desktop'] {
+		grid-template-columns: 56px minmax(0, 1fr) minmax(0, 420px) minmax(0, 1fr);
+	}
 }
 
 [data-sb-frame='switchboard-shell'] > [data-sb-rail] {

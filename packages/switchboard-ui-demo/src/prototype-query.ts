@@ -9,6 +9,7 @@ import type { ViewportMode } from './prototype-state';
 
 /** The Workspaces page's two views: the Boards & Inbox Workbench, or workspace management. */
 export type WorkspacesTab = 'boards' | 'manage';
+export type ApprovalsViewMode = 'all' | 'single';
 type ApprovalsTab = 'waiting' | 'decided' | 'all';
 
 export interface ApprovalsDeepLinkRequest {
@@ -18,6 +19,7 @@ export interface ApprovalsDeepLinkRequest {
 }
 
 interface ApprovalsUrlState {
+	readonly viewMode: ApprovalsViewMode;
 	readonly status: M2ApprovalsStatusFilter;
 	readonly filters: QueueFilters;
 	readonly selectedId: string | null;
@@ -33,6 +35,7 @@ export interface PrototypeQuery {
 	readonly clean: boolean;
 	readonly route: SwitchboardDestination | null;
 	readonly workspacesTab: WorkspacesTab | null;
+	readonly approvalsView: ApprovalsViewMode;
 	readonly approvalsTab: ApprovalsTab | null;
 	readonly approvalsQuery: string;
 	readonly approvalsKind: string;
@@ -54,7 +57,14 @@ const ROUTES: readonly SwitchboardDestination[] = [
 ];
 const WORKSPACES_TABS: readonly WorkspacesTab[] = ['boards', 'manage'];
 const APPROVALS_TABS: readonly ApprovalsTab[] = ['waiting', 'decided', 'all'];
-export const APPROVALS_QUERY_KEYS = ['q', 'kind', 'machine', 'workspace', 'selected'] as const;
+export const APPROVALS_QUERY_KEYS = [
+	'q',
+	'kind',
+	'machine',
+	'workspace',
+	'selected',
+	'view',
+] as const;
 const AGENT_LOCATIONS: readonly AgentSurfaceLocation[] = ['pane', 'floating', 'docked'];
 const VIEWPORTS: readonly ViewportMode[] = ['desktop', 'phone'];
 
@@ -78,6 +88,7 @@ export function readPrototypeQuery(search: string): PrototypeQuery {
 		workspacesTab: pickAllowed(params, 'tab', WORKSPACES_TABS),
 		approvalsTab:
 			route === 'approvals' || route === null ? pickAllowed(params, 'tab', APPROVALS_TABS) : null,
+		approvalsView: params.get('view') === 'single' ? 'single' : 'all',
 		approvalsQuery: params.get('q') ?? '',
 		approvalsKind: params.get('kind') ?? '',
 		approvalsMachine: params.get('machine') ?? '',
@@ -94,6 +105,7 @@ export function buildApprovalsUrlSearch(currentSearch: string, state: ApprovalsU
 	const { status, filters, selectedId } = state;
 	const fields = [
 		['tab', status === 'terminal' ? 'decided' : status === 'all' ? 'all' : ''],
+		['view', state.viewMode === 'single' ? 'single' : ''],
 		['q', filters.query],
 		['kind', filters.kind],
 		['machine', filters.machine],
@@ -121,6 +133,7 @@ export function buildNonApprovalsUrlSearch(
 
 export function approvalsStateFromQuery(query: PrototypeQuery): ApprovalsUrlState {
 	return {
+		viewMode: query.approvalsView,
 		status: query.approvalsTab === 'decided' ? 'terminal' : (query.approvalsTab ?? 'waiting'),
 		filters: {
 			query: query.approvalsQuery,
