@@ -527,7 +527,7 @@ describe('(g) payload-vs-hint verification before any token is released', () => 
 		// Arrange: plant this account's envelope into a second account row with identical hints.
 		executeRawSql(
 			`INSERT INTO vault_credentials SELECT '01900000-0000-7000-8000-00000000acc9', account_generation, credential_version,
-			 health_sync_state, pending_health_projection, owner_person_id_hint, provider_subject_hint, allowed_hosts_json,
+			 health_sync_state, pending_health_projection, connector_id_hint, owner_person_id_hint, provider_subject_hint, allowed_hosts_json,
 			 sealed_credential_env, kek_generation, NULL, NULL, access_expires_at, updated_at FROM vault_credentials WHERE account_id = ?`,
 			accountLinear,
 		);
@@ -549,7 +549,12 @@ describe('(g) payload-vs-hint verification before any token is released', () => 
 		// Assert
 		expect(released).toEqual({
 			ok: true,
-			credential: { tokenType: 'Bearer', accessToken: 'token-v1', credentialVersion: 1 },
+			credential: {
+				tokenType: 'Bearer',
+				accessToken: 'token-v1',
+				credentialVersion: 1,
+				accessExpiresAtMs: 3600000,
+			},
 		});
 	});
 });

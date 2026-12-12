@@ -11,6 +11,7 @@ import {
 	decodeVaultCredentialPayload,
 	encodeVaultCredentialPayload,
 	type VaultCredentialMaterial,
+	type VaultCredentialPayload,
 } from '#tool-vault-core/vault-credential-payload';
 import {
 	areCanonicalUuidV7s,
@@ -303,6 +304,7 @@ export async function stageOAuthCeremonyResult(
 		),
 		plaintext: encodeVaultCredentialPayload({
 			...props.material,
+			connectorId: ceremony.connectorId,
 			allowedHosts: [...normalizeAllowedHosts(props.material.allowedHosts)],
 			orgId: context.orgId,
 			accountId: ceremony.accountId,
@@ -369,27 +371,10 @@ export async function promoteOAuthCeremonyResult(
 	if (ceremony === undefined || ceremony.centralSyncState !== 'pending' || staged === null) {
 		return { ok: false, reason: 'not_pending' };
 	}
-	const opened = await openVaultEnvelopeV1({
-		keyRing: context.keyRing,
-		binding: credentialBinding(
-			context.orgId,
-			ceremony.accountId,
-			ceremony.targetGeneration,
-			firstCredentialVersion,
-		),
-		envelopeBytes: staged,
-	});
-	const payload = opened.ok ? decodeVaultCredentialPayload(opened.plaintext) : null;
+	const payload = await openStagedCredential(context, ceremony, staged);
 	const stagedKekGen = readVaultEnvelopeKekGeneration(staged);
-	if (
-		payload === null ||
-		stagedKekGen === null ||
-		payload.orgId !== context.orgId ||
-		payload.accountId !== ceremony.accountId ||
-		payload.accountGeneration !== ceremony.targetGeneration
-	) {
+	if (payload === null || stagedKekGen === null)
 		return { ok: false, reason: 'staged_result_unreadable' };
-	}
 	const nowText = vaultTimestamp(props.nowMs);
 	return context.transactions.runInTransaction((database): PromoteOAuthCeremonyResult => {
 		const refusal = refuseWriterBelowCommitFloor(database, context.keyRing.writeKey.kekGen);
@@ -405,6 +390,9 @@ export async function promoteOAuthCeremonyResult(
 			.where(
 				and(
 					eq(vaultOAuthCeremonies.ceremonyId, ceremony.ceremonyId),
+					eq(vaultOAuthCeremonies.connectorId, ceremony.connectorId),
+					eq(vaultOAuthCeremonies.accountId, ceremony.accountId),
+					eq(vaultOAuthCeremonies.targetGeneration, ceremony.targetGeneration),
 					eq(vaultOAuthCeremonies.centralSyncState, 'pending'),
 				),
 			)
@@ -424,6 +412,7 @@ export async function promoteOAuthCeremonyResult(
 				credentialVersion: firstCredentialVersion,
 				healthSyncState: 'acked',
 				pendingHealthProjection: 'active',
+				connectorIdHint: ceremony.connectorId,
 				ownerPersonIdHint: payload.ownerPersonId,
 				providerSubjectHint: payload.providerSubject,
 				allowedHostsJson: JSON.stringify(normalizeAllowedHosts(payload.allowedHosts)),
@@ -442,6 +431,7 @@ export async function promoteOAuthCeremonyResult(
 					credentialVersion: sql`excluded.credential_version`,
 					healthSyncState: sql`excluded.health_sync_state`,
 					pendingHealthProjection: sql`excluded.pending_health_projection`,
+					connectorIdHint: sql`excluded.connector_id_hint`,
 					ownerPersonIdHint: sql`excluded.owner_person_id_hint`,
 					providerSubjectHint: sql`excluded.provider_subject_hint`,
 					allowedHostsJson: sql`excluded.allowed_hosts_json`,
@@ -519,4 +509,87 @@ export function listCeremoniesPendingCentralSync(context: VaultStoreContext): re
 				.all(),
 		)
 		.map((row) => row.ceremonyId);
+}
+
+async function openStagedCredential(
+	context: VaultStoreContext,
+	ceremony: typeof vaultOAuthCeremonies.$inferSelect,
+	staged: Uint8Array,
+): Promise<VaultCredentialPayload | null> {
+	const opened = await openVaultEnvelopeV1({
+		keyRing: context.keyRing,
+		binding: credentialBinding(
+			context.orgId,
+			ceremony.accountId,
+			ceremony.targetGeneration,
+			firstCredentialVersion,
+		),
+		envelopeBytes: staged,
+	});
+	const payload = opened.ok ? decodeVaultCredentialPayload(opened.plaintext) : null;
+
+	if (
+		payload === null ||
+		payload.connectorId !== ceremony.connectorId ||
+		payload.orgId !== context.orgId ||
+		payload.accountId !== ceremony.accountId ||
+		payload.accountGeneration !== ceremony.targetGeneration
+	) {
+		return null;
+	}
+
+	return payload;
+}
+
+export interface PendingCeremonyActivation {
+	readonly ceremonyId: string;
+	readonly connectorId: string;
+	readonly accountId: string;
+	readonly expectedPriorGeneration: number;
+	readonly targetGeneration: number;
+	readonly providerSubject: string;
+	readonly grantedScopes: readonly string[];
+	readonly pinnedHosts: readonly string[];
+}
+export type ReadPendingCeremonyActivationResult =
+	| { readonly ok: true; readonly activation: PendingCeremonyActivation }
+	| InvalidEntityIdentifier
+	| { readonly ok: false; readonly reason: 'not_pending' | 'staged_result_unreadable' };
+
+export async function readPendingCeremonyActivation(
+	context: VaultStoreContext,
+	props: { readonly ceremonyId: string },
+): Promise<ReadPendingCeremonyActivationResult> {
+	const { ceremonyId } = props;
+	if (!areCanonicalUuidV7s([context.orgId, ceremonyId])) return invalidEntityIdentifier;
+	const ceremony = context.transactions.runInTransaction((db) =>
+		db
+			.select()
+			.from(vaultOAuthCeremonies)
+			.where(
+				and(
+					eq(vaultOAuthCeremonies.ceremonyId, ceremonyId),
+					eq(vaultOAuthCeremonies.centralSyncState, 'pending'),
+					isNotNull(vaultOAuthCeremonies.sealedResultEnv),
+				),
+			)
+			.get(),
+	);
+	if (!ceremony?.sealedResultEnv) return { ok: false, reason: 'not_pending' };
+	const payload = await openStagedCredential(context, ceremony, ceremony.sealedResultEnv);
+	if (!payload || ceremony.expectedPriorGeneration !== ceremony.targetGeneration - 1)
+		return { ok: false, reason: 'staged_result_unreadable' };
+	return {
+		ok: true,
+		activation: {
+			ceremonyId,
+			connectorId: payload.connectorId,
+			accountId: payload.accountId,
+			expectedPriorGeneration: ceremony.expectedPriorGeneration,
+			targetGeneration: payload.accountGeneration,
+			providerSubject: payload.providerSubject,
+			grantedScopes: payload.grantedScopes,
+			pinnedHosts: normalizeAllowedHosts(payload.allowedHosts),
+		},
+	};
 }

@@ -1,6 +1,10 @@
 import { exposedToolNameSchema, isMcpToolName } from '@agent-collaboration/tool-host-core';
 import { z } from 'zod';
 
+import { mcpScopeSchema } from '#tool-vault-core/vault-oauth-values';
+import type { VaultCredentialHealthProjection } from '#tool-vault-core/vault-sqlite-schema';
+export { mcpScopeSchema };
+
 import type {
 	CanonicalIntent,
 	CanonicalJsonValue,
@@ -83,7 +87,7 @@ const connectorUrlSchema = z
 const mcpToolNameSchema = z
 	.string()
 	.refine(isMcpToolName, { message: 'expected a Central McpToolName' });
-const pinnedHostSchema = z
+export const pinnedHostSchema = z
 	.string()
 	.refine(isPinnedHost, { message: 'expected a Central PinnedHost' });
 
@@ -305,7 +309,101 @@ export class CentralPortalRpcError extends Error {
 	override readonly name = 'CentralPortalRpcError';
 }
 
+export const centralAccountCredentialStates = ['active', 'degraded', 'reauthRequired'] as const;
+export type CentralAccountCredentialState = (typeof centralAccountCredentialStates)[number];
+
+export function wireCredentialStateOfVaultProjection(
+	projection: VaultCredentialHealthProjection,
+): CentralAccountCredentialState {
+	switch (projection) {
+		case 'active':
+			return 'active';
+		case 'degraded':
+			return 'degraded';
+		case 'reauth_required':
+			return 'reauthRequired';
+		default:
+			return projection satisfies never;
+	}
+}
+
+const activateAccountCall = z.strictObject({
+	operation: z.literal('activateAccount'),
+	accountId: canonicalUuidV7Schema,
+	ceremonyId: canonicalUuidV7Schema,
+	expectedPriorGeneration: z.int(),
+	targetGeneration: z.int(),
+	providerSubject: z.string(),
+	grantedScopes: z.array(mcpScopeSchema),
+	pinnedHosts: z.array(pinnedHostSchema),
+});
+const completeDisconnectCall = z.strictObject({
+	operation: z.literal('completeDisconnect'),
+	accountId: canonicalUuidV7Schema,
+	disconnectGeneration: z.int(),
+});
+const projectCredentialHealthCall = z.strictObject({
+	operation: z.literal('projectCredentialHealth'),
+	accountId: canonicalUuidV7Schema,
+	accountGeneration: z.int(),
+	credentialState: z.enum(centralAccountCredentialStates),
+});
+
+export const centralAccountRequestSchema = z.strictObject({
+	organizationId: canonicalUuidV7Schema,
+	call: z.discriminatedUnion('operation', [
+		activateAccountCall,
+		completeDisconnectCall,
+		projectCredentialHealthCall,
+	]),
+});
+export type CentralAccountRequest = z.infer<typeof centralAccountRequestSchema>;
+type AccountCommand<Call extends CentralAccountRequest['call']> = Readonly<
+	Omit<Call, 'operation'> & { organizationId: string }
+>;
+export type CentralActivateAccountRequest = AccountCommand<z.infer<typeof activateAccountCall>>;
+export type CentralCompleteDisconnectRequest = AccountCommand<
+	z.infer<typeof completeDisconnectCall>
+>;
+export type CentralProjectCredentialHealthRequest = AccountCommand<
+	z.infer<typeof projectCredentialHealthCall>
+>;
+
+const accountRefusal = z.strictObject({ result: z.literal('refused'), reason: refusalSchema });
+export const centralActivateAccountReplySchema = z.discriminatedUnion('result', [
+	z.strictObject({
+		result: z.literal('accountActivated'),
+		accountId: canonicalUuidV7Schema,
+		accountGeneration: z.int(),
+		alreadyActivated: z.boolean(),
+	}),
+	accountRefusal,
+]);
+export const centralCompleteDisconnectReplySchema = z.discriminatedUnion('result', [
+	z.strictObject({ result: z.literal('disconnectCompleted'), accountId: canonicalUuidV7Schema }),
+	accountRefusal,
+]);
+export const centralProjectCredentialHealthReplySchema = z.discriminatedUnion('result', [
+	z.strictObject({
+		result: z.literal('credentialHealthProjected'),
+		accountId: canonicalUuidV7Schema,
+	}),
+	accountRefusal,
+]);
+export type CentralActivateAccountReply = z.infer<typeof centralActivateAccountReplySchema>;
+export type CentralCompleteDisconnectReply = z.infer<typeof centralCompleteDisconnectReplySchema>;
+export type CentralProjectCredentialHealthReply = z.infer<
+	typeof centralProjectCredentialHealthReplySchema
+>;
+
 export interface CentralPortalRpcClient {
+	activateAccount(request: CentralActivateAccountRequest): Promise<CentralActivateAccountReply>;
+	completeDisconnect(
+		request: CentralCompleteDisconnectRequest,
+	): Promise<CentralCompleteDisconnectReply>;
+	projectCredentialHealth(
+		request: CentralProjectCredentialHealthRequest,
+	): Promise<CentralProjectCredentialHealthReply>;
 	listTools(request: CentralListToolsRequest): Promise<CentralListToolsReply>;
 	evaluateAndStart(request: CentralEvaluateAndStartRequest): Promise<CentralEvaluateAndStartReply>;
 	pollDecision(request: CentralPollDecisionRequest): Promise<CentralPollDecisionReply>;
@@ -314,7 +412,7 @@ export interface CentralPortalRpcClient {
 
 async function callCentral<Answer>(
 	fetchCentral: CentralPortalFetch,
-	body: CentralPortalRequest | CentralCallerRequest,
+	body: CentralPortalRequest | CentralCallerRequest | CentralAccountRequest,
 	answerSchema: z.ZodType<Answer>,
 ): Promise<Answer> {
 	const response = await fetchCentral(
@@ -362,7 +460,37 @@ function requireReplyForOperation<Reply extends CentralPollDecisionReply | Centr
 export function createCentralPortalRpcClient(
 	fetchCentral: CentralPortalFetch,
 ): CentralPortalRpcClient {
+	async function callAccount<
+		Reply extends
+			| CentralActivateAccountReply
+			| CentralCompleteDisconnectReply
+			| CentralProjectCredentialHealthReply,
+	>(request: CentralAccountRequest, schema: z.ZodType<Reply>): Promise<Reply> {
+		const reply = await callCentral(
+			fetchCentral,
+			centralAccountRequestSchema.parse(request),
+			schema,
+		);
+		if (reply.result !== 'refused' && reply.accountId !== request.call.accountId)
+			throw new CentralPortalRpcError('Central answered for another account');
+		return reply;
+	}
 	return {
+		activateAccount: async ({ organizationId, ...fields }) =>
+			callAccount(
+				{ organizationId, call: { ...fields, operation: 'activateAccount' } },
+				centralActivateAccountReplySchema,
+			),
+		completeDisconnect: async ({ organizationId, ...fields }) =>
+			callAccount(
+				{ organizationId, call: { ...fields, operation: 'completeDisconnect' } },
+				centralCompleteDisconnectReplySchema,
+			),
+		projectCredentialHealth: async ({ organizationId, ...fields }) =>
+			callAccount(
+				{ organizationId, call: { ...fields, operation: 'projectCredentialHealth' } },
+				centralProjectCredentialHealthReplySchema,
+			),
 		listTools: async ({ organizationId, callerToken, workspaceId }) =>
 			callCentral(
 				fetchCentral,

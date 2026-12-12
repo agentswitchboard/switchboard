@@ -94,6 +94,7 @@ export const vaultCredentials = sqliteTable('vault_credentials', {
 		enum: vaultCredentialHealthProjections,
 	}).notNull(),
 	/** NULL only on a zero-secret purge tombstone that never held a credential. */
+	connectorIdHint: text('connector_id_hint'),
 	ownerPersonIdHint: text('owner_person_id_hint'),
 	providerSubjectHint: text('provider_subject_hint'),
 	allowedHostsJson: text('allowed_hosts_json'),
@@ -168,6 +169,7 @@ export const VAULT_SQLITE_DDL_STATEMENTS: readonly string[] = [
 		credential_version INTEGER NOT NULL,
 		health_sync_state TEXT NOT NULL,
 		pending_health_projection TEXT NOT NULL,
+		connector_id_hint TEXT,
 		owner_person_id_hint TEXT,
 		provider_subject_hint TEXT,
 		allowed_hosts_json TEXT,

@@ -54,6 +54,7 @@ export function credentialMaterial(
 	return {
 		ownerPersonId: alice,
 		providerSubject: 'linear-user-42',
+		grantedScopes: ['issues:write'],
 		allowedHosts: ['api.linear.example'],
 		tokenType: 'Bearer',
 		accessToken,

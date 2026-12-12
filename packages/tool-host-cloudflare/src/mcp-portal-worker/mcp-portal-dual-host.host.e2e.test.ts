@@ -28,15 +28,8 @@ import {
 	type PortalHostLegName,
 } from '#worker-host/mcp-portal-worker/portal-host-legs-test-fixture';
 
-/**
- * Dual-host parity for the stateless MCP Portal and the private Vault (DEL-MP-1b Batch 2):
- * the same journeys, over real HTTP, against Cloudflare workerd (production Portal Worker ->
- * `VAULT_DISPATCH` Service Binding RPC -> test-only `VaultRpcBridge` -> the persisted
- * `tool-vault-core` Vault) and the composable Node host (one process, per-org better-sqlite3
- * Vault, Central over a Unix socket). Central and the upstream are controlled peers; the
- * composed approval-wait start is the one named controlled seam (B1 refuses every real
- * caller-token start before Stage 1). Observations are normalized and compared across legs.
- */
+/** Same portal journeys on workerd (RPC bridge) and Node, with persisted SQLite,
+ * controlled Central/upstream peers and a controlled pending start for SSE waits. */
 
 /** Every barrier wait has a labeled failure deadline; the timer is never used as a sleep. */
 async function protocolEvent<TValue>(
@@ -108,10 +101,7 @@ function intentFor(path: string, args: Record<string, string> = { title: 'Bug' }
 }
 type PollResponder = (call: CentralPollCall) => CentralPollDecisionReply;
 
-/**
- * Central arms the polled operation with `intent` (`McpPortalReply::Armed`, backend kind in its
- * camelCase wire spelling); `digestOf` lets a test send a digest of a different invocation.
- */
+/** digestOf permits a deliberately mismatched intent. */
 async function armedResponder(
 	intent: CanonicalIntent,
 	digestOf: CanonicalIntent = intent,
@@ -239,7 +229,6 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			return peers.centralCalls.filter((call) => call.body.call.operation === 'pollDecision')
 				.length;
 		}
-
 		beforeAll(async () => {
 			socketDirectory = await mkdtemp(path.join(tmpdir(), 'portal-peers-'));
 			stateDirectory = await mkdtemp(path.join(tmpdir(), `portal-${legName}-state-`));
@@ -260,6 +249,7 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 				material: {
 					ownerPersonId: alice,
 					providerSubject: 'linear-user-42',
+					grantedScopes: ['issues:write'],
 					allowedHosts: [pinnedHost],
 					tokenType: 'Bearer',
 					accessToken,
@@ -291,7 +281,6 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 				throw error;
 			}
 		}, caseTimeoutMs);
-
 		it(
 			'rejects a legacy initialize before the Vault is reached',
 			async () => {
@@ -308,7 +297,6 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			},
 			caseTimeoutMs,
 		);
-
 		it(
 			'fails closed (B1) on caller-token discovery and starts with no Central or upstream effect',
 			async () => {
@@ -364,7 +352,6 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			},
 			caseTimeoutMs,
 		);
-
 		it(
 			'streams progress live across a 360s wait, then dispatches the armed call through the real Vault',
 			async () => {
@@ -439,7 +426,6 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			},
 			caseTimeoutMs,
 		);
-
 		it.each([
 			{
 				name: 'a one-byte altered argument (intent digest mismatch)',
@@ -502,7 +488,6 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			},
 			caseTimeoutMs,
 		);
-
 		it(
 			'refuses a forged poll capability before Central is reached',
 			async () => {
@@ -518,7 +503,6 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			},
 			caseTimeoutMs,
 		);
-
 		it(
 			'stops polling Central when the caller disconnects mid-wait',
 			async () => {
@@ -571,7 +555,6 @@ describe.each<PortalHostLegName>(['workerd', 'node'])(
 			},
 			caseTimeoutMs,
 		);
-
 		it(
 			'refuses to unlock after the persisted Vault restarts with the wrong KEK',
 			async () => {

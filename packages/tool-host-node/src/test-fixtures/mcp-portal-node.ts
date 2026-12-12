@@ -33,7 +33,9 @@ export const workspaceId = syntheticUuidV7(13);
 export const name = 'linear__create_issue';
 const keyRing = syntheticKeyRing(1);
 export const host = 'api.linear.example';
-export const material = credentialMaterial('synthetic-upstream-token');
+export const material = credentialMaterial('synthetic-upstream-token', {
+	grantedScopes: ['issues:write'],
+});
 
 async function seedVault(directory: string, orgId: string, nowMs: number): Promise<void> {
 	const db = openNodeVaultSqliteDatabase({ filePath: nodeOrgVaultFilePath(directory, orgId) });

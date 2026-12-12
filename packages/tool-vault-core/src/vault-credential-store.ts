@@ -65,6 +65,7 @@ export function purgeCredential(
 				credentialVersion: 0,
 				healthSyncState: 'acked',
 				pendingHealthProjection: 'reauth_required',
+				connectorIdHint: null,
 				ownerPersonIdHint: null,
 				providerSubjectHint: null,
 				allowedHostsJson: null,
@@ -78,6 +79,7 @@ export function purgeCredential(
 			.onConflictDoUpdate({
 				target: vaultCredentials.accountId,
 				set: {
+					connectorIdHint: null,
 					sealedCredentialEnv: null,
 					accessExpiresAt: null,
 					refreshLeaseId: null,
@@ -280,7 +282,12 @@ export function recordRefreshFailure(
 		props.failure === 'invalid_grant' ? 'reauth_required' : 'degraded';
 	const purgeTokens =
 		props.failure === 'invalid_grant'
-			? { sealedCredentialEnv: null, accessExpiresAt: null, kekGeneration: null }
+			? {
+					connectorIdHint: null,
+					sealedCredentialEnv: null,
+					accessExpiresAt: null,
+					kekGeneration: null,
+				}
 			: {};
 	const recorded = context.transactions.runInTransaction((database) =>
 		database
@@ -369,7 +376,10 @@ export interface CredentialDispatchTarget {
 	readonly targetHost: string;
 }
 
-export type ReleasedCredential = Pick<VaultCredentialPayload, 'tokenType' | 'accessToken'> & {
+export type ReleasedCredential = Pick<
+	VaultCredentialPayload,
+	'tokenType' | 'accessToken' | 'accessExpiresAtMs'
+> & {
 	readonly credentialVersion: number;
 };
 
@@ -387,6 +397,7 @@ export type ReleaseCredentialResult =
 				| 'orgId'
 				| 'accountId'
 				| 'accountGeneration'
+				| 'connectorId'
 				| 'ownerPersonId'
 				| 'providerSubject'
 				| 'allowedHosts';
@@ -460,6 +471,8 @@ export async function releaseCredentialForDispatch(
 		return { ok: false, reason: 'dispatch_target_mismatch', field: 'accountId' };
 	if (payload.accountGeneration !== target.accountGeneration)
 		return { ok: false, reason: 'dispatch_target_mismatch', field: 'accountGeneration' };
+	if (payload.connectorId !== row.connectorIdHint)
+		return { ok: false, reason: 'payload_hint_mismatch', field: 'connectorId' };
 	if (payload.ownerPersonId !== row.ownerPersonIdHint)
 		return { ok: false, reason: 'payload_hint_mismatch', field: 'ownerPersonId' };
 	if (payload.providerSubject !== row.providerSubjectHint)
@@ -477,6 +490,7 @@ export async function releaseCredentialForDispatch(
 		credential: {
 			tokenType: payload.tokenType,
 			accessToken: payload.accessToken,
+			accessExpiresAtMs: payload.accessExpiresAtMs,
 			credentialVersion: row.credentialVersion,
 		},
 	};
@@ -530,3 +544,5 @@ export function recordOutboundAudit(
 	);
 	return inserted.length === 1 ? 'recorded' : 'already_recorded';
 }
+
+export * from '#tool-vault-core/vault-refresh-read';

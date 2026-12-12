@@ -3,6 +3,7 @@ import {
 	consumeOAuthCeremony,
 	createOAuthCeremony,
 	listCeremoniesPendingCentralSync,
+	readPendingCeremonyActivation,
 	promoteOAuthCeremonyResult,
 	stageOAuthCeremonyResult,
 } from '#tool-vault-core/vault-ceremony-store';
@@ -13,6 +14,7 @@ import {
 	purgeCredential,
 	recordOutboundAudit,
 	recordRefreshFailure,
+	readCredentialForRefresh,
 	releaseCredentialForDispatch,
 	writeRefreshedCredential,
 } from '#tool-vault-core/vault-credential-store';
@@ -46,6 +48,7 @@ export interface VaultLifecycleStore {
 	readonly createOAuthCeremony: WithoutContext<typeof createOAuthCeremony>;
 	readonly consumeOAuthCeremony: WithoutContext<typeof consumeOAuthCeremony>;
 	readonly stageOAuthCeremonyResult: WithoutContext<typeof stageOAuthCeremonyResult>;
+	readonly readPendingCeremonyActivation: WithoutContext<typeof readPendingCeremonyActivation>;
 	readonly promoteOAuthCeremonyResult: WithoutContext<typeof promoteOAuthCeremonyResult>;
 	readonly cancelOAuthCeremony: WithoutContext<typeof cancelOAuthCeremony>;
 	readonly listCeremoniesPendingCentralSync: WithoutContext<
@@ -57,6 +60,7 @@ export interface VaultLifecycleStore {
 	readonly recordRefreshFailure: WithoutContext<typeof recordRefreshFailure>;
 	readonly listPendingHealthProjections: WithoutContext<typeof listPendingHealthProjections>;
 	readonly acknowledgeHealthProjection: WithoutContext<typeof acknowledgeHealthProjection>;
+	readonly readCredentialForRefresh: WithoutContext<typeof readCredentialForRefresh>;
 	readonly releaseCredentialForDispatch: WithoutContext<typeof releaseCredentialForDispatch>;
 	readonly recordOutboundAudit: WithoutContext<typeof recordOutboundAudit>;
 }
@@ -72,6 +76,8 @@ export function createVaultLifecycleStore(context: VaultStoreContext): VaultLife
 		createOAuthCeremony: async (props) => await createOAuthCeremony(context, props),
 		consumeOAuthCeremony: async (props) => await consumeOAuthCeremony(context, props),
 		stageOAuthCeremonyResult: async (props) => await stageOAuthCeremonyResult(context, props),
+		readPendingCeremonyActivation: async (props) =>
+			await readPendingCeremonyActivation(context, props),
 		promoteOAuthCeremonyResult: async (props) => await promoteOAuthCeremonyResult(context, props),
 		cancelOAuthCeremony: (props) => cancelOAuthCeremony(context, props),
 		listCeremoniesPendingCentralSync: () => listCeremoniesPendingCentralSync(context),
@@ -81,6 +87,7 @@ export function createVaultLifecycleStore(context: VaultStoreContext): VaultLife
 		recordRefreshFailure: (props) => recordRefreshFailure(context, props),
 		listPendingHealthProjections: () => listPendingHealthProjections(context),
 		acknowledgeHealthProjection: (props) => acknowledgeHealthProjection(context, props),
+		readCredentialForRefresh: async (props) => await readCredentialForRefresh(context, props),
 		releaseCredentialForDispatch: async (target) =>
 			await releaseCredentialForDispatch(context, target),
 		recordOutboundAudit: (record) => recordOutboundAudit(context, record),

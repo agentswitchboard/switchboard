@@ -34,7 +34,17 @@ export type RecordDispatchAuditResult =
 	| RecordOutboundAuditResult
 	| { readonly reason: 'vault_boot_refused'; readonly bootRefusal: VaultBootRefusal };
 
+type BootDenied = Extract<UnlockForArmedDispatchResult, { reason: 'vault_boot_refused' }>;
 export interface OrgVaultSession {
+	readForRefresh(
+		props: Parameters<VaultLifecycleStore['readCredentialForRefresh']>[0],
+	): Promise<Awaited<ReturnType<VaultLifecycleStore['readCredentialForRefresh']>> | BootDenied>;
+	readPendingCeremonyActivation(
+		props: { readonly ceremonyId: string },
+		nowMs: number,
+	): Promise<
+		Awaited<ReturnType<VaultLifecycleStore['readPendingCeremonyActivation']>> | BootDenied
+	>;
 	readonly store: VaultLifecycleStore;
 	ensureBooted(nowMs: number): Promise<VaultKeyRingBootResult>;
 	unlockForArmedDispatch(
@@ -63,6 +73,16 @@ export function createOrgVaultSession(props: {
 	return {
 		store,
 		ensureBooted,
+		readForRefresh: async (request) => {
+			const boot = await ensureBooted(request.nowMs);
+			if (!boot.ok) return { ok: false, reason: 'vault_boot_refused', bootRefusal: boot.reason };
+			return await store.readCredentialForRefresh(request);
+		},
+		readPendingCeremonyActivation: async (request, nowMs) => {
+			const boot = await ensureBooted(nowMs);
+			if (!boot.ok) return { ok: false, reason: 'vault_boot_refused', bootRefusal: boot.reason };
+			return await store.readPendingCeremonyActivation(request);
+		},
 		unlockForArmedDispatch: async (target, nowMs) => {
 			const boot = await ensureBooted(nowMs);
 			if (!boot.ok) return { ok: false, reason: 'vault_boot_refused', bootRefusal: boot.reason };
