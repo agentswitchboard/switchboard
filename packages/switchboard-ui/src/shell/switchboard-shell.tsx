@@ -610,7 +610,9 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 				<div
 					data-sb-agent-dock={props.agentDockFolded === true ? 'folded' : 'open'}
 					data-sb-workbench-active={
-						fullBleed && props.activeRoute === 'workspaces' ? 'true' : undefined
+						fullBleed && (props.activeRoute === 'workspaces' || props.activeRoute === 'approvals')
+							? 'true'
+							: undefined
 					}
 				>
 					{props.agentDockSlot}

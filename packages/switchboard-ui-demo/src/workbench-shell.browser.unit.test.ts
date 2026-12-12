@@ -60,7 +60,7 @@ describe('Agent navigation and Machines in the prototype', () => {
 
 		await userEvent.click(page.getByRole('button', { name: '6 approvals' }));
 
-		const heading = page.getByRole('heading', { name: 'Approvals', exact: true });
+		const heading = page.elementLocator(requiredElement('[data-approvals-reader-header]'));
 		await expect.element(heading).toBeVisible();
 		const top = heading.element().getBoundingClientRect().top;
 		expect(top).toBeGreaterThanOrEqual(52);
@@ -78,7 +78,7 @@ describe('Agent navigation and Machines in the prototype', () => {
 			mountDemo(`route=workspaces&open=1&loc=${location}`);
 			await userEvent.click(page.getByRole('button', { name: '6 approvals' }));
 			await expect
-				.element(page.getByRole('heading', { name: 'Approvals', exact: true }))
+				.element(page.elementLocator(requiredElement('[data-approvals-reader-header]')))
 				.toBeVisible();
 			const surface = requiredElement('[data-agent-surface]');
 			expect(surface.dataset['agentLocation']).toBe(location);
@@ -142,4 +142,177 @@ describe('Agent navigation and Machines in the prototype', () => {
 			expect(openBounds.bottom).toBeCloseTo(bounds.bottom, 0);
 		},
 	);
+});
+
+function expectPhoneApprovalsToFit(): void {
+	expect(document.documentElement.scrollWidth - window.innerWidth).toBeLessThanOrEqual(0);
+	for (const control of document.querySelectorAll('button, a, [role="button"]')) {
+		if (control.querySelector('svg') === null || control.textContent?.trim()) continue;
+		expect(control.hasAttribute('title')).toBe(false);
+		expect(control.querySelector('[title]')).toBeNull();
+	}
+}
+
+async function openAndCloseAgentSheet(): Promise<void> {
+	await userEvent.keyboard('{Control>}k{/Control}');
+	await expect.element(page.getByRole('textbox', { name: 'Ask the agent' })).toHaveFocus();
+	expect(requiredElement('[data-agent-surface]').dataset['agentPresentation']).toBe('sheet');
+	await userEvent.keyboard('{Escape}');
+	await expect
+		.poll(() => requiredElement('[data-agent-surface]').dataset['agentOpenness'])
+		.toBe('folded');
+}
+
+function currentParams(): URLSearchParams {
+	return new URLSearchParams(window.location.search);
+}
+
+describe('Approvals workbench', () => {
+	it('opens a machine link and replaces the URL as the queue changes without adding history', async () => {
+		await page.viewport(1440, 900);
+		mountDemo('route=approvals&machine=mac-studio-01&loc=docked');
+		const historyLength = window.history.length;
+		const queue = requiredElement('[data-wb-pane="list"]');
+		expect(queue.textContent).toContain('Machine: Mac Studio M2 Ultra');
+		expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(4);
+		const search = page.getByRole('searchbox', { name: 'Search approvals' });
+		await userEvent.fill(search, 'release');
+		await expect.poll(() => currentParams().get('q')).toBe('release');
+		await expect.element(search).toHaveFocus();
+		await userEvent.click(page.getByRole('button', { name: /Allow direct CLI session/u }));
+		await expect.poll(() => currentParams().get('selected')).toBe('apr-session-join');
+		await userEvent.click(page.getByRole('button', { name: 'Kind', exact: true }));
+		await userEvent.click(page.getByRole('menuitemradio', { name: 'CLI session' }));
+		await expect.poll(() => currentParams().get('kind')).toBe('CLI session');
+		await userEvent.click(page.getByRole('tab', { name: 'All 7' }));
+		await expect.poll(() => currentParams().get('tab')).toBe('all');
+		expect(currentParams().get('machine')).toBe('mac-studio-01');
+		await userEvent.click(page.getByRole('button', { name: 'Clear Machine filter' }));
+		await expect.poll(() => currentParams().has('machine')).toBe(false);
+		expect(currentParams().get('clean')).toBe('1');
+		expect(currentParams().get('loc')).toBe('docked');
+		expect(window.history.length).toBe(historyLength);
+	});
+
+	it('opens the pending machine queue from the inspector and closes the sheet', async () => {
+		await page.viewport(1440, 900);
+		mountDemo('route=machines');
+		await userEvent.click(page.getByRole('button', { name: /Enrolled Machines/u }));
+		await userEvent.click(page.getByRole('button', { name: 'Inspect', exact: true }).first());
+		await userEvent.click(page.getByRole('button', { name: 'Review pending approvals' }));
+		await expect.element(page.getByRole('button', { name: 'Clear Machine filter' })).toBeVisible();
+		await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+		const params = new URLSearchParams(window.location.search);
+		expect(params.get('route')).toBe('approvals');
+		expect(params.get('machine')).toBe('mac-studio-01');
+	});
+
+	it('opens the linked admission from Boards when another request expires first', async () => {
+		await page.viewport(1440, 900);
+		mountDemo('route=workspaces&tab=boards');
+		const linkedId = requiredElement('[data-linked-approval]').dataset['linkedApproval'];
+		await userEvent.click(page.getByRole('button', { name: 'Review', exact: true }));
+		await expect.element(page.getByRole('button', { name: 'Approve admission' })).toBeVisible();
+		const params = new URLSearchParams(window.location.search);
+		expect(params.get('route')).toBe('approvals');
+		expect(params.has('tab')).toBe(false);
+		expect(params.get('selected')).toBe(linkedId);
+		expect(requiredElement('[data-sb-approval-card]').dataset['sbApprovalStatus']).toBe('waiting');
+	});
+
+	it('filters without losing search focus and opens the selected request’s related thread', async () => {
+		await page.viewport(1440, 900);
+		mountDemo('route=approvals');
+		const queue = requiredElement('[data-wb-pane="list"]');
+		const reader = requiredElement('[data-wb-pane="reader"]');
+		const context = requiredElement('[data-wb-pane="inspector"]');
+		expect(reader.textContent).toContain('Elevate running session to full access?');
+		expect(context.textContent).toContain('ops-runner');
+		expect(page.getByRole('heading', { name: 'Approvals', exact: true }).elements()).toHaveLength(
+			0,
+		);
+		const rows = (): Element[] => [...queue.querySelectorAll('[data-approval-row]')];
+		expect(rows()).toHaveLength(6);
+		await userEvent.click(page.getByRole('tab', { name: 'Decided 1' }));
+		expect(rows()).toHaveLength(1);
+		await userEvent.click(page.getByRole('tab', { name: 'All 7' }));
+		expect(rows()).toHaveLength(7);
+		await userEvent.click(page.getByRole('tab', { name: 'Waiting 6' }));
+
+		const search = page.getByRole('searchbox', { name: 'Search approvals' });
+		await userEvent.fill(search, 'cli-release');
+		await expect.element(search).toHaveFocus();
+		expect(rows()).toHaveLength(1);
+		expect(queue.textContent).toContain('CLI session');
+		await userEvent.clear(search);
+		await userEvent.click(page.getByRole('button', { name: 'Kind', exact: true }));
+		const menu = page.getByRole('menu', { name: 'Kind' });
+		await expect.element(menu).toBeVisible();
+		expect(document.body.contains(menu.element())).toBe(true);
+		expect(requiredElement('[data-sb-frame]').contains(menu.element())).toBe(false);
+		const bounds = menu.element().getBoundingClientRect();
+		expect(bounds.top).toBeGreaterThanOrEqual(0);
+		expect(bounds.bottom).toBeLessThanOrEqual(window.innerHeight);
+		expect(bounds.right).toBeLessThanOrEqual(window.innerWidth);
+		await userEvent.click(menu.getByRole('menuitemradio', { name: 'CLI session' }));
+		expect(rows()).toHaveLength(1);
+		expect(queue.textContent).toContain('Kind: CLI session');
+		await userEvent.click(page.getByRole('button', { name: 'Clear Kind filter' }));
+		expect(rows()).toHaveLength(6);
+		await userEvent.click(
+			page.getByRole('button', { name: /Admit local chat session to workspace/u }),
+		);
+		expect(reader.textContent).toContain('Approve admission');
+		expect(context.textContent).toContain('release-lead');
+		await userEvent.click(page.getByRole('button', { name: /Related thread/u }));
+		await expect
+			.element(page.getByRole('heading', { name: 'DEL-03 staging target confirmation' }))
+			.toBeVisible();
+	});
+
+	it('prepares only the waiting admission and leaves arming and the E2 dialog to the person', async () => {
+		await page.viewport(1440, 900);
+		mountDemo('route=approvals');
+		await userEvent.fill(page.getByRole('searchbox', { name: 'Search approvals' }), 'ops-runner');
+		await userEvent.keyboard('{Control>}k{/Control}');
+		const ask = page.getByRole('textbox', { name: 'Ask the agent' });
+		await expect.element(ask).toHaveFocus();
+		expect(requiredElement('[data-wb-main]').contains(ask.element())).toBe(true);
+		await userEvent.fill(ask, 'approve the default-test admission');
+		await userEvent.keyboard('{Enter}');
+		await expect.element(page.getByText('Prepared by the agent. Press to confirm.')).toBeVisible();
+		expect(
+			requiredElement('[data-sb-approval-kind="sessionAdmission"]').dataset['sbApprovalStatus'],
+		).toBe('waiting');
+		expect(requiredElement('[data-agent-surface-exchange]').textContent).toContain(
+			"I don't approve for you",
+		);
+		expect(document.querySelector('[data-sb-step-up-dialog]')).toBeNull();
+		await userEvent.click(page.getByRole('button', { name: 'Approve admission' }));
+		expect(document.querySelector('[data-sb-step-up-dialog]')).toBeNull();
+		await userEvent.click(page.getByRole('button', { name: 'Confirm with passkey' }));
+		const dialog = page.getByRole('alertdialog', { name: 'Confirm your session decision' });
+		await expect.element(dialog).toBeVisible();
+		expect(dialog.element().hasAttribute('data-sb-step-up-dialog')).toBe(true);
+		expect(dialog.element().textContent).toContain('default-test');
+		expect(requiredElement('[data-sb-approval-card]').dataset['sbApprovalStatus']).toBe('waiting');
+	});
+
+	it('moves between the phone queue and detail without horizontal scrolling and opens the agent from both', async () => {
+		await page.viewport(390, 844);
+		mountDemo('route=approvals&viewport=phone');
+		expect(document.querySelector('[data-wb-pane="reader"]')).toBeNull();
+		expectPhoneApprovalsToFit();
+		await openAndCloseAgentSheet();
+		await userEvent.click(
+			page.getByRole('button', { name: /Admit local chat session to workspace/u }),
+		);
+		await expect.element(page.getByRole('button', { name: 'Approve admission' })).toBeVisible();
+		expectPhoneApprovalsToFit();
+		await openAndCloseAgentSheet();
+		await userEvent.click(page.getByRole('button', { name: 'Back to Queue' }));
+		expect(document.querySelector('[data-wb-pane="reader"]')).toBeNull();
+		await expect.element(page.getByRole('searchbox', { name: 'Search approvals' })).toBeVisible();
+		expectPhoneApprovalsToFit();
+	});
 });

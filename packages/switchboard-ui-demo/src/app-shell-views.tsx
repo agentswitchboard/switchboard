@@ -25,10 +25,11 @@ import {
 	WorkspacesSectionView,
 	type UpdateDemoWorkspace,
 } from './admin-sections-view';
+import { approvalToPrepare } from './approval-queue';
 import { ApprovalsInboxView, type ApprovalsInboxViewProps } from './approvals-inbox-view';
-import { BoardsWorkbenchDemo } from './boards-workbench-demo';
+import { BoardsWorkbenchDemo, STAGING_THREAD } from './boards-workbench-demo';
 import { useDemoAgentSurface } from './demo-agent-surface';
-import type { WorkspacesTab } from './prototype-query';
+import type { ApprovalsDeepLinkRequest, WorkspacesTab } from './prototype-query';
 import {
 	DEMO_VIEWER,
 	type MachineFixture,
@@ -90,6 +91,8 @@ export interface AppShellViewsProps {
 	readonly initialWorkspacesTab: WorkspacesTab;
 	readonly initialAgentLocation: AgentSurfaceLocation;
 	readonly initialAgentOpen: boolean;
+	readonly approvalsLink: ApprovalsDeepLinkRequest | null;
+	readonly onOpenApprovals: (target: Omit<ApprovalsDeepLinkRequest, 'version'>) => void;
 	readonly onRouteChange: (route: SwitchboardDestination) => void;
 	readonly onNavigateFlow: (flow: PrototypeFlow) => void;
 	readonly onOpenMobileNav: () => void;
@@ -120,6 +123,7 @@ export interface AppShellViewsProps {
 	 * rendered while `sessionStepUpOpen` is false, so the shelf animates closed.
 	 */
 	readonly sessionStepUp?: ReactNode;
+	readonly sessionStepUpRequestId: string | null;
 	readonly sessionStepUpOpen?: boolean;
 	readonly onDecideSessionJoin: (requestId: string, decision: 'approved' | 'declined') => void;
 	readonly onToggleDeviceWorkspace: (workspaceId: string, checked: boolean) => void;
@@ -136,6 +140,9 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 	const simulatedPhone = !props.clean && isPhone;
 	const [workspacesTab, setWorkspacesTab] = useState<WorkspacesTab>(props.initialWorkspacesTab);
 	const [agentFilterLabel, setAgentFilterLabel] = useState<string | null>(null);
+	const [preparedApprovalId, setPreparedApprovalId] = useState<string | null>(null);
+	const [boardThreadId, setBoardThreadId] = useState<string | null>(null);
+	if (state.appRoute !== 'approvals' && preparedApprovalId !== null) setPreparedApprovalId(null);
 	const agent = useDemoAgentSurface({
 		activeRoute: state.appRoute,
 		initialLocation: props.initialAgentLocation,
@@ -150,11 +157,20 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			setWorkspacesTab('boards');
 			onRouteChange('workspaces');
 		},
+		onPrepareApproval: (prompt: string): boolean => {
+			const requestId = approvalToPrepare(state, prompt);
+			setPreparedApprovalId(requestId);
+			if (requestId === null) return false;
+			onRouteChange('approvals');
+			return true;
+		},
 		onGoToApprovals: (): void => {
 			onRouteChange('approvals');
 		},
 	});
-	const onWorkbench = state.appRoute === 'workspaces' && workspacesTab === 'boards';
+	const onWorkbench =
+		(state.appRoute === 'workspaces' && workspacesTab === 'boards') ||
+		state.appRoute === 'approvals';
 	// As the live host does (agent-surface-slots.tsx): the island drops into the Workbench's reader
 	// column, except on a phone, which keeps the shell's slot since its Workbench may show the list.
 	const workbenchTier = useWorkbenchTier(simulatedPhone ? 'phone' : undefined);
@@ -293,21 +309,24 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 		>
 			{agent.portal}
 
-			{/* Mounted closed before it opens, so its first unfold animates too. */}
-			{state.appRoute === 'approvals' && state.stepUpStyle === 'inline-card' ? (
-				<div
-					className="sb-step-up-shelf"
-					data-open={props.sessionStepUpOpen === true ? 'true' : 'false'}
-					aria-hidden={props.sessionStepUpOpen !== true}
-					inert={props.sessionStepUpOpen !== true}
-				>
-					<div className="sb-step-up-shelf-inner">{props.sessionStepUp}</div>
-				</div>
-			) : null}
 			{state.appRoute === 'approvals' ? (
 				<ApprovalsInboxView
 					state={state}
-					filterQuery=""
+					syncUrl
+					deepLinkRequest={props.approvalsLink}
+					paneSlot={placesAgentInWorkbenchPane ? agent.paneSlot : null}
+					forcedTier={workbenchTier}
+					preparedApprovalId={preparedApprovalId}
+					onClearPreparation={(): void => setPreparedApprovalId(null)}
+					sessionStepUp={props.sessionStepUp}
+					sessionStepUpRequestId={props.sessionStepUpRequestId}
+					sessionStepUpOpen={props.sessionStepUpOpen === true}
+					onOpenBoardThread={(threadId: string): void => {
+						setBoardThreadId(threadId);
+						setAgentFilterLabel(null);
+						setWorkspacesTab('boards');
+						onRouteChange('workspaces');
+					}}
 					onOpenFactorSetup={props.onOpenFactorSetup}
 					onSelectApprovalOption={props.onSelectApprovalOption}
 					onSubmitQuestion={props.onSubmitQuestion}
@@ -323,14 +342,26 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 
 			{state.appRoute === 'workspaces' && workspacesTab === 'boards' ? (
 				<BoardsWorkbenchDemo
+					initialThreadId={boardThreadId}
 					paneSlot={placesAgentInWorkbenchPane ? agent.paneSlot : null}
 					agentFilterLabel={agentFilterLabel}
 					onResetAgentFilter={(): void => {
 						setAgentFilterLabel(null);
 					}}
-					onGoToApprovals={(): void => {
-						onRouteChange('approvals');
-					}}
+					linkedApprovals={state.sessionActionApprovals
+						.filter(
+							(request) =>
+								request.subject.kind === 'sessionAdmission' &&
+								request.workspace === STAGING_THREAD.workspaceName &&
+								request.status === 'waiting',
+						)
+						.map((request) => ({
+							id: request.requestId,
+							question: 'Admit local chat session to workspace?',
+							workspace: request.workspace,
+							expiresLabel: request.expiresLabel,
+							onReview: (): void => props.onOpenApprovals({ selectedId: request.requestId }),
+						}))}
 					{...(simulatedPhone ? { forcedTier: 'phone' as const } : {})}
 				/>
 			) : null}

@@ -62,6 +62,7 @@ export interface DemoAgentSurfaceOptions {
 	/** Narrows Boards to the threads waiting on the person and shows them. */
 	readonly onShowNeedsYou: () => void;
 	readonly onGoToApprovals: () => void;
+	readonly onPrepareApproval: (prompt: string) => boolean;
 }
 
 /** What the shell needs from the agent surface: its trigger state, the draft chip and its slots. */
@@ -304,6 +305,18 @@ export function useDemoAgentSurface(options: DemoAgentSurfaceOptions): DemoAgent
 		if (text.length === 0) return;
 		const lower = text.toLowerCase();
 		setAsk('');
+		if (/^(approve|admit)\b/u.test(lower)) {
+			const prepared = options.onPrepareApproval(text);
+			say(
+				text,
+				prepared
+					? "Selected and prepared it. I don't approve for you — press Approve and confirm with your passkey."
+					: "I couldn't find one matching waiting session approval.",
+				draft === null,
+			);
+			if (prepared && tier === 'phone') fold();
+			return;
+		}
 		if (draft !== null && !/new workspace|create/u.test(lower)) {
 			const rename = /(?:call it|rename (?:it )?to|name it)\s+(.+)$/iu.exec(text);
 			if (rename?.[1] !== undefined) {

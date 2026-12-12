@@ -7,16 +7,38 @@ import {
 	type ProviderQuestionAnswers,
 } from '@agent-collaboration/switchboard-auth-ui';
 import {
-	ApprovalInboxFilters,
+	type ApprovalDetailsInteraction,
 	SessionActionApprovalCard,
 	type SessionActionApprovalDecision,
 	useDecidedApprovalGrace,
 	type M2ApprovalsStatusFilter,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
-import { Badge, Card } from '@agent-collaboration/switchboard-ui';
-import { useMemo, useState, type ReactElement } from 'react';
+import {
+	WorkbenchShell,
+	useWorkbenchTier,
+	type WorkbenchTier,
+	type WorkbenchReaderControls,
+} from '@agent-collaboration/switchboard-ui';
+import { SparklesIcon } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 
-import { DEMO_VIEWER, type PrototypeState } from './prototype-state';
+import { ApprovalContext } from './approval-context';
+import {
+	buildApprovalQueue,
+	emptyQueueFilters,
+	matchesQueueFilters,
+	unhandledApprovalSource,
+	type ApprovalQueueItem,
+	type QueueFilters,
+} from './approval-queue';
+import { ApprovalKindPill, ApprovalQueueList, ApprovalWorkspaces } from './approval-queue-list';
+import {
+	approvalsStateFromQuery,
+	browserPrototypeQuery,
+	buildApprovalsUrlSearch,
+	type ApprovalsDeepLinkRequest,
+} from './prototype-query';
+import type { PrototypeState } from './prototype-state';
 import {
 	StepUpButtonTransitionCard,
 	type StepUpButtonTransitionCardProps,
@@ -24,7 +46,19 @@ import {
 
 export interface ApprovalsInboxViewProps {
 	readonly state: PrototypeState;
-	readonly filterQuery: string;
+	readonly initialStatus?: M2ApprovalsStatusFilter;
+	readonly initialFilters?: QueueFilters;
+	readonly initialSelectedId?: string | null;
+	readonly deepLinkRequest?: ApprovalsDeepLinkRequest | null;
+	readonly syncUrl?: boolean;
+	readonly paneSlot: ReactNode;
+	readonly forcedTier?: WorkbenchTier;
+	readonly preparedApprovalId: string | null;
+	readonly onClearPreparation: () => void;
+	readonly onOpenBoardThread: (threadId: string) => void;
+	readonly sessionStepUp?: ReactNode;
+	readonly sessionStepUpRequestId?: string | null;
+	readonly sessionStepUpOpen?: boolean;
 	readonly decidedGraceMs?: number;
 	readonly collapseDelayMs?: number;
 	readonly onOpenFactorSetup: (tab: 'passkey' | 'totp') => void;
@@ -48,225 +82,277 @@ export interface ApprovalsInboxViewProps {
 	readonly onDecideDevice: (decision: 'approved' | 'denied') => void;
 }
 
+function SelectedApprovalCard({
+	item,
+	details,
+	inbox,
+	onSelectWorkspace,
+}: {
+	readonly item: ApprovalQueueItem;
+	readonly details: ApprovalDetailsInteraction;
+	readonly inbox: ApprovalsInboxViewProps;
+	readonly onSelectWorkspace: (workspaceId: string) => void;
+}): ReactElement {
+	const { state, collapseDelayMs } = inbox;
+	const shared = { ...details, collapseDelayMs, onSelectWorkspace };
+	switch (item.kind) {
+		case 'sessionAction':
+			return state.stepUpStyle === 'button-card' || state.stepUpStyle === 'button-dialog' ? (
+				<StepUpButtonTransitionCard
+					request={item.request}
+					{...shared}
+					passkeyBehavior={state.passkeyBehavior}
+					fallbackMode={state.stepUpStyle === 'button-dialog' ? 'dialog' : 'card'}
+					onSettle={inbox.onSettleSessionAction}
+				/>
+			) : (
+				<SessionActionApprovalCard
+					request={item.request}
+					{...shared}
+					onDecide={inbox.onDecideSessionAction}
+				/>
+			);
+		case 'sessionJoin':
+			return (
+				<SessionJoinApprovalCard
+					request={item.request}
+					{...shared}
+					{...(state.sessionJoinDecidedAt === undefined
+						? {}
+						: { decidedAt: state.sessionJoinDecidedAt })}
+					onApprove={(id: string): void => inbox.onDecideSessionJoin(id, 'approved')}
+					onDecline={(id: string): void => inbox.onDecideSessionJoin(id, 'declined')}
+				/>
+			);
+		case 'providerApproval':
+			return (
+				<ProviderApprovalCard
+					request={item.request}
+					{...shared}
+					onSelectOption={inbox.onSelectApprovalOption}
+				/>
+			);
+		case 'providerQuestion':
+			return (
+				<ProviderQuestionCard
+					request={item.request}
+					{...shared}
+					onSubmit={inbox.onSubmitQuestion}
+					onDecline={inbox.onDeclineQuestion}
+					onAbort={inbox.onAbortQuestion}
+				/>
+			);
+		case 'machineLogin':
+			return (
+				<MachineLoginApprovalCard
+					userCode={item.request.userCode}
+					{...details}
+					collapseDelayMs={collapseDelayMs}
+					machineLabel={item.request.machineLabel}
+					status={item.request.status}
+					organizationName={state.organizationName}
+					workspaces={item.eligibleWorkspaces}
+					selectedWorkspaceIds={item.workspaces.map(({ id }) => id)}
+					approveDisabled={item.workspaces.length === 0}
+					factorNote={state.hasFactor ? 'Passkey verified' : '2FA required on approve'}
+					onToggleWorkspace={inbox.onToggleDeviceWorkspace}
+					onApprove={(): void => {
+						if (!state.hasFactor) {
+							inbox.onOpenFactorSetup('passkey');
+							return;
+						}
+						inbox.onDecideDevice('approved');
+					}}
+					onDeny={(): void => inbox.onDecideDevice('denied')}
+				/>
+			);
+		default:
+			return unhandledApprovalSource(item);
+	}
+}
+
+function ApprovalReader(props: {
+	readonly item: ApprovalQueueItem;
+	readonly controls: WorkbenchReaderControls;
+	readonly prepared: boolean;
+	readonly children: ReactNode;
+}): ReactElement {
+	const { item, controls } = props;
+	return (
+		<div className="flex min-w-0 flex-col">
+			<div
+				data-approvals-reader-header=""
+				className="sticky top-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-b border-wb-border bg-wb-pane px-4 py-3"
+			>
+				{controls.backButton}
+				<ApprovalKindPill item={item} />
+				<ApprovalWorkspaces item={item} />
+				<span className="ml-auto font-mono text-xs text-faint-foreground">
+					{item.status === 'waiting' ? item.expiresLabel : 'Decided'}
+				</span>
+				{controls.inspectorToggle}
+			</div>
+			<div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-3 p-3 sm:p-5">
+				{props.prepared ? (
+					<p
+						role="status"
+						className="flex items-center gap-2 rounded-md border border-wb-border-selected bg-primary-tint px-3 py-2 text-sm text-primary-text ring-1 ring-primary/40"
+					>
+						<SparklesIcon
+							className="size-4 shrink-0 motion-safe:animate-pulse"
+							aria-hidden="true"
+						/>
+						Prepared by the agent. Press to confirm.
+					</p>
+				) : null}
+				{props.children}
+			</div>
+		</div>
+	);
+}
+
 export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement {
-	const { state, filterQuery } = props;
-	const [activeStatus, setActiveStatus] = useState<M2ApprovalsStatusFilter>('waiting');
-	const [activeWorkspace, setActiveWorkspace] = useState('all');
-	const sessionJoin = state.sessionJoinApproval;
-	const deviceRequest = useMemo(
-		() => ({
-			requestId: state.deviceApproval.userCode,
-			status: state.deviceApproval.status,
-		}),
-		[state.deviceApproval.userCode, state.deviceApproval.status],
+	const { state, preparedApprovalId, deepLinkRequest, syncUrl = false } = props;
+	const tier = useWorkbenchTier(props.forcedTier);
+	const items = useMemo(() => buildApprovalQueue(state), [state]);
+	const [initial] = useState(() =>
+		syncUrl ? approvalsStateFromQuery(browserPrototypeQuery()) : null,
 	);
-	const requests = useMemo(
-		() => [sessionJoin, ...state.sessionActionApprovals, ...state.approvalRequests, deviceRequest],
-		[sessionJoin, state.sessionActionApprovals, state.approvalRequests, deviceRequest],
+	const [activeStatus, setActiveStatus] = useState<M2ApprovalsStatusFilter>(
+		props.initialStatus ?? initial?.status ?? 'waiting',
 	);
+	const [filters, setFilters] = useState<QueueFilters>(
+		props.initialFilters ?? initial?.filters ?? emptyQueueFilters,
+	);
+	const [selectedId, setSelectedId] = useState<string | null>(
+		props.initialSelectedId === undefined ? (initial?.selectedId ?? null) : props.initialSelectedId,
+	);
+	const [previousPreparation, setPreviousPreparation] = useState<string | null>(null);
+	const [appliedLinkVersion, setAppliedLinkVersion] = useState<number | null>(null);
+
+	// Consume each navigation once so a later render cannot undo a cleared filter.
+	if (deepLinkRequest && deepLinkRequest.version !== appliedLinkVersion) {
+		setAppliedLinkVersion(deepLinkRequest.version);
+		setActiveStatus('waiting');
+		setFilters({ ...emptyQueueFilters, machine: deepLinkRequest.machine ?? '' });
+		setSelectedId(deepLinkRequest.selectedId ?? null);
+	}
+
+	// A new preparation must reveal its request even if the person was filtering Decided.
+	if (previousPreparation !== preparedApprovalId) {
+		setPreviousPreparation(preparedApprovalId);
+		if (preparedApprovalId !== null) {
+			setActiveStatus('waiting');
+			setFilters(emptyQueueFilters);
+			setSelectedId(preparedApprovalId);
+		}
+	}
+
 	const grace = useDecidedApprovalGrace({
-		requests,
+		requests: items,
 		viewingWaiting: activeStatus === 'waiting',
 		...(props.decidedGraceMs === undefined ? {} : { decidedGraceMs: props.decidedGraceMs }),
 	});
-	const waitingCount = requests.filter(grace.isWaiting).length;
-	const matchesStatus = (request: (typeof requests)[number]): boolean =>
-		activeStatus === 'all' || (activeStatus === 'waiting') === grace.isWaiting(request);
-	const matchesWorkspace = (workspaceId: string | undefined): boolean =>
-		activeWorkspace === 'all' || activeWorkspace === workspaceId;
+	const visible = items.filter(
+		(item: ApprovalQueueItem): boolean =>
+			(activeStatus === 'all' || (activeStatus === 'waiting') === grace.isWaiting(item)) &&
+			matchesQueueFilters(item, filters),
+	);
+	const selected =
+		visible.find((item: ApprovalQueueItem): boolean => item.requestId === selectedId) ??
+		(tier === 'phone' ? undefined : visible[0]);
+	const visibleSelection = selected?.requestId ?? null;
+	useEffect((): void => {
+		if (!syncUrl || typeof window === 'undefined') return;
+		const nextUrl = new URL(window.location.href);
+		nextUrl.searchParams.set('route', 'approvals');
+		nextUrl.search = buildApprovalsUrlSearch(nextUrl.search, {
+			status: activeStatus,
+			filters,
+			selectedId: visibleSelection,
+		});
+		if (nextUrl.href !== window.location.href) window.history.replaceState(null, '', nextUrl);
+	}, [activeStatus, filters, visibleSelection, syncUrl]);
+	const ownsStepUp = selected !== undefined && props.sessionStepUpRequestId === selected.requestId;
+	const stepUpOpen = ownsStepUp && props.sessionStepUpOpen === true;
 
-	const normalizedQuery = filterQuery.trim().toLowerCase();
-	const filteredRequests = state.approvalRequests.filter((req) => {
-		if (!matchesStatus(req) || !matchesWorkspace(req.workspaceId)) return false;
-		if (normalizedQuery.length === 0) return true;
-		const machineText = req.machineId ?? '';
-		const haystack =
-			req.kind === 'providerApproval'
-				? `${req.requestId} ${req.workspace} ${machineText} ${req.offer.title} ${req.offer.description ?? ''} ${req.offer.subject ?? ''}`
-				: `${req.requestId} ${req.workspace} ${machineText} ${req.offer.prompt}`;
-		return haystack.toLowerCase().includes(normalizedQuery);
-	});
-	const sessionActions = state.sessionActionApprovals.filter(
-		(request) =>
-			matchesStatus(request) &&
-			matchesWorkspace(request.workspaceId) &&
-			[
-				request.subject.kind === 'sessionAdmission' ? 'session admission' : 'session full access',
-				request.requestId,
-				request.workspace,
-				request.machineLabel,
-				JSON.stringify(request.subject),
-			]
-				.join(' ')
-				.toLowerCase()
-				.includes(normalizedQuery),
-	);
-	const showSessionJoin =
-		matchesStatus(sessionJoin) &&
-		matchesWorkspace(sessionJoin.workspaceId) &&
-		`session admission direct cli join ${sessionJoin.requestId} ${sessionJoin.sessionId} ${sessionJoin.harness} ${sessionJoin.machineLabel} ${sessionJoin.workspaceName}`
-			.toLowerCase()
-			.includes(normalizedQuery);
-	const deviceWorkspaces = state.workspaces.filter((workspace) => {
-		const membership = workspace.members.find((member) => member.personId === DEMO_VIEWER.personId);
-		return membership?.role === 'workspace_manager' || membership?.role === 'workspace_operator';
-	});
-	const selectedWorkspaceIds = state.deviceApproval.selectedWorkspaceIds.filter((id) =>
-		deviceWorkspaces.some((workspace) => workspace.id === id),
-	);
-	const showDeviceApproval =
-		matchesStatus(deviceRequest) &&
-		(activeWorkspace === 'all' || selectedWorkspaceIds.includes(activeWorkspace)) &&
-		(normalizedQuery.length === 0 ||
-			`machine login ${state.deviceApproval.machineLabel} ${state.deviceApproval.userCode} ${deviceWorkspaces.map((ws) => ws.name).join(' ')}`
-				.toLowerCase()
-				.includes(normalizedQuery));
-	const workspaceCounts = new Map<string, number>();
-	for (const workspaceId of [
-		sessionJoin.workspaceId,
-		...state.sessionActionApprovals.map((request) => request.workspaceId),
-		...state.approvalRequests.map((request) => request.workspaceId),
-		...selectedWorkspaceIds,
-	]) {
-		if (workspaceId !== undefined)
-			workspaceCounts.set(workspaceId, (workspaceCounts.get(workspaceId) ?? 0) + 1);
+	function selectApproval(id: string | null): void {
+		if (id !== preparedApprovalId) props.onClearPreparation();
+		setSelectedId(id);
+	}
+	function filterQueue(next: QueueFilters): void {
+		props.onClearPreparation();
+		setFilters(next);
 	}
 
-	const matchingCount =
-		filteredRequests.length +
-		sessionActions.length +
-		Number(showDeviceApproval) +
-		Number(showSessionJoin);
-
 	return (
-		<div className="flex flex-col gap-4">
-			<div className="flex items-center gap-2.5">
-				<h2 className="text-xl font-semibold tracking-tight text-foreground">Approvals</h2>
-				{normalizedQuery.length > 0 ? (
-					<Badge variant="neutral">{matchingCount} matching</Badge>
-				) : null}
-			</div>
-
-			<ApprovalInboxFilters
-				status={activeStatus}
-				counts={{
-					waiting: waitingCount,
-					terminal: requests.length - waitingCount,
-					all: requests.length,
-				}}
-				workspace={activeWorkspace}
-				workspaces={state.workspaces.map((workspace) => ({
-					value: workspace.id,
-					label: workspace.name,
-					count: workspaceCounts.get(workspace.id) ?? 0,
-				}))}
-				onStatusChange={setActiveStatus}
-				onWorkspaceChange={setActiveWorkspace}
-			>
-				<div className="flex flex-col gap-4">
-					{sessionActions.map((request) =>
-						state.stepUpStyle === 'button-card' || state.stepUpStyle === 'button-dialog' ? (
-							// Mounted through settlement, so its confirmation pop and collapse play.
-							<StepUpButtonTransitionCard
-								key={request.requestId}
-								request={request}
-								{...grace.detailsFor(request)}
-								collapseDelayMs={props.collapseDelayMs}
-								passkeyBehavior={state.passkeyBehavior}
-								fallbackMode={state.stepUpStyle === 'button-dialog' ? 'dialog' : 'card'}
-								onSelectWorkspace={setActiveWorkspace}
-								onSettle={props.onSettleSessionAction}
-							/>
-						) : (
-							<SessionActionApprovalCard
-								key={request.requestId}
-								request={request}
-								{...grace.detailsFor(request)}
-								collapseDelayMs={props.collapseDelayMs}
-								onSelectWorkspace={setActiveWorkspace}
-								onDecide={props.onDecideSessionAction}
-							/>
-						),
-					)}
-					{showSessionJoin ? (
-						<SessionJoinApprovalCard
-							request={sessionJoin}
-							{...grace.detailsFor(sessionJoin)}
-							collapseDelayMs={props.collapseDelayMs}
-							onSelectWorkspace={setActiveWorkspace}
-							{...(state.sessionJoinDecidedAt === undefined
-								? {}
-								: { decidedAt: state.sessionJoinDecidedAt })}
-							onApprove={(requestId): void => props.onDecideSessionJoin(requestId, 'approved')}
-							onDecline={(requestId): void => props.onDecideSessionJoin(requestId, 'declined')}
-						/>
-					) : null}
-
-					{filteredRequests.map((req) => {
-						if (req.kind === 'providerApproval') {
-							return (
-								<ProviderApprovalCard
-									key={req.requestId}
-									request={req}
-									{...grace.detailsFor(req)}
-									collapseDelayMs={props.collapseDelayMs}
-									onSelectWorkspace={setActiveWorkspace}
-									onSelectOption={props.onSelectApprovalOption}
-								/>
-							);
-						}
-						return (
-							<ProviderQuestionCard
-								key={req.requestId}
-								request={req}
-								{...grace.detailsFor(req)}
-								collapseDelayMs={props.collapseDelayMs}
-								onSelectWorkspace={setActiveWorkspace}
-								onSubmit={props.onSubmitQuestion}
-								onDecline={props.onDeclineQuestion}
-								onAbort={props.onAbortQuestion}
-							/>
-						);
-					})}
-
-					{showDeviceApproval ? (
-						<MachineLoginApprovalCard
-							userCode={state.deviceApproval.userCode}
-							{...grace.detailsFor(deviceRequest)}
-							collapseDelayMs={props.collapseDelayMs}
-							machineLabel={state.deviceApproval.machineLabel}
-							status={state.deviceApproval.status}
-							organizationName={state.organizationName}
-							workspaces={deviceWorkspaces}
-							selectedWorkspaceIds={selectedWorkspaceIds}
-							approveDisabled={selectedWorkspaceIds.length === 0}
-							factorNote={state.hasFactor ? 'Passkey verified' : '2FA required on approve'}
-							onToggleWorkspace={props.onToggleDeviceWorkspace}
-							onApprove={(): void => {
-								if (!state.hasFactor) {
-									props.onOpenFactorSetup('passkey');
-									return;
-								}
-								props.onDecideDevice('approved');
-							}}
-							onDeny={(): void => {
-								props.onDecideDevice('denied');
-							}}
-						/>
-					) : null}
-
-					{matchingCount === 0 ? (
-						<Card>
-							<div className="flex flex-col items-center gap-1.5 p-6 text-center">
-								<div className="text-sm font-medium text-foreground">No matching approvals</div>
-								<p className="text-xs text-muted-foreground">
-									No approval items match the current filters.
-								</p>
+		<WorkbenchShell
+			forcedTier={tier}
+			listLabel="Queue"
+			inspectorLabel="Context"
+			paneSlot={props.paneSlot}
+			hasSelection={selected !== undefined}
+			onBackToList={(): void => selectApproval(null)}
+			list={
+				<ApprovalQueueList
+					items={items}
+					visible={visible}
+					selectedId={visibleSelection}
+					waitingCount={items.filter(grace.isWaiting).length}
+					status={activeStatus}
+					filters={filters}
+					onStatusChange={(status: M2ApprovalsStatusFilter): void => {
+						props.onClearPreparation();
+						setActiveStatus(status);
+					}}
+					onFilter={filterQueue}
+					onSelect={selectApproval}
+				/>
+			}
+			renderReader={(controls: WorkbenchReaderControls): ReactNode =>
+				selected === undefined ? (
+					<p className="m-auto p-6 text-sm text-muted-foreground">Nothing is waiting on you.</p>
+				) : (
+					<ApprovalReader
+						item={selected}
+						controls={controls}
+						prepared={selected.status === 'waiting' && selected.requestId === preparedApprovalId}
+					>
+						{state.stepUpStyle === 'inline-card' ? (
+							<div
+								className="sb-step-up-shelf"
+								data-open={stepUpOpen ? 'true' : 'false'}
+								aria-hidden={!stepUpOpen}
+								inert={!stepUpOpen}
+							>
+								<div className="sb-step-up-shelf-inner">
+									{ownsStepUp ? props.sessionStepUp : null}
+								</div>
 							</div>
-						</Card>
-					) : null}
-				</div>
-			</ApprovalInboxFilters>
-		</div>
+						) : null}
+						<SelectedApprovalCard
+							key={selected.requestId}
+							item={selected}
+							details={grace.detailsFor(selected)}
+							inbox={props}
+							onSelectWorkspace={(workspace: string): void =>
+								filterQueue({ ...filters, workspace })
+							}
+						/>
+					</ApprovalReader>
+				)
+			}
+			inspector={
+				selected === undefined ? (
+					<div />
+				) : (
+					<ApprovalContext
+						item={selected}
+						items={items}
+						onOpenBoardThread={props.onOpenBoardThread}
+					/>
+				)
+			}
+		/>
 	);
 }
