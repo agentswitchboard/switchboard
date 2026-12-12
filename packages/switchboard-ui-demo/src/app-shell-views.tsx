@@ -34,6 +34,7 @@ import {
 	type PasskeyFixture,
 	type PrototypeFlow,
 	type PrototypeState,
+	type ViewportMode,
 } from './prototype-state';
 
 const WORKSPACES_TAB_LABELS: Readonly<Record<WorkspacesTab, string>> = {
@@ -86,6 +87,11 @@ export interface AppShellViewsProps {
 	 * viewport (phone chrome only when the viewport was chosen as `phone`).
 	 */
 	readonly clean: boolean;
+	/**
+	 * The viewport the URL asked for (`viewport=`), or null. In frame-capture mode only an explicit
+	 * `phone` forces phone chrome; otherwise the shell follows the window as it resizes.
+	 */
+	readonly explicitViewport: ViewportMode | null;
 	readonly initialWorkspacesTab: WorkspacesTab;
 	readonly initialAgentLocation: AgentSurfaceLocation;
 	readonly initialAgentOpen: boolean;
@@ -130,15 +136,21 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 	const { state, onRouteChange, onCreateWorkspaceFromProposal } = props;
 	const isPhone = state.viewport === 'phone';
 	// Simulated (in the phone frame) the shell is forced; in frame-capture mode it follows the
-	// real viewport, forced to phone chrome only when the URL asked for the phone viewport.
-	const shellIsPhone = props.clean ? (isPhone ? true : undefined) : isPhone;
-	const simulatedPhone = !props.clean && isPhone;
+	// real viewport as it resizes, forced to phone chrome only when the URL asked for the phone
+	// viewport (a phone the demo merely started on, because the window was narrow, is not forced).
+	const shellIsPhone = props.clean
+		? props.explicitViewport === 'phone'
+			? true
+			: undefined
+		: isPhone;
+	// Forced phone chrome keeps the agent surface and the Workbench on the phone tier too.
+	const forcedPhone = shellIsPhone === true;
 	const [workspacesTab, setWorkspacesTab] = useState<WorkspacesTab>(props.initialWorkspacesTab);
 	const [agentFilterLabel, setAgentFilterLabel] = useState<string | null>(null);
 	const agent = useDemoAgentSurface({
 		initialLocation: props.initialAgentLocation,
 		initialOpen: props.initialAgentOpen,
-		...(simulatedPhone ? { forcedTier: 'phone' as const } : {}),
+		...(forcedPhone ? { forcedTier: 'phone' as const } : {}),
 		onCreateWorkspace: (input): void => {
 			onCreateWorkspaceFromProposal({ proposalId: 'demo-agent-draft', ...input });
 			setWorkspacesTab('manage');
@@ -155,12 +167,16 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 	const onWorkbench = state.appRoute === 'workspaces' && workspacesTab === 'boards';
 	// As the live host does (agent-surface-slots.tsx): the island drops into the Workbench's reader
 	// column, except on a phone, which keeps the shell's slot since its Workbench may show the list.
-	const workbenchTier = useWorkbenchTier(simulatedPhone ? 'phone' : undefined);
+	const workbenchTier = useWorkbenchTier(forcedPhone ? 'phone' : undefined);
 	const placesAgentInWorkbenchPane = onWorkbench && workbenchTier !== 'phone';
-	// The phone top bar has no page-controls slot, so on a phone the Boards & Inbox / Manage switch
-	// sits in a bar at the top of the Workspaces content instead (the desktop bar keeps its own).
+	// The chrome actually in use: forced phone, or responsive and narrower than 640px (where the
+	// shell's CSS swaps to the phone top bar). Forced desktop never shows phone chrome.
+	const showsPhoneChrome =
+		shellIsPhone === true || (shellIsPhone === undefined && workbenchTier === 'phone');
+	// The phone top bar has no page-controls slot, so with phone chrome the Boards & Inbox / Manage
+	// switch sits in a bar at the top of the Workspaces content instead (the desktop bar has its own).
 	const phoneWorkspacesBar =
-		workbenchTier === 'phone' && state.appRoute === 'workspaces' ? (
+		showsPhoneChrome && state.appRoute === 'workspaces' ? (
 			<div
 				data-demo-phone-workspaces-bar=""
 				className={
@@ -182,7 +198,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			onGoToApprovals={(): void => {
 				onRouteChange('approvals');
 			}}
-			{...(simulatedPhone ? { forcedTier: 'phone' as const } : {})}
+			{...(forcedPhone ? { forcedTier: 'phone' as const } : {})}
 		/>
 	);
 	const pendingCount =
@@ -316,15 +332,12 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			) : null}
 
 			{state.appRoute === 'workspaces' && workspacesTab === 'boards' ? (
-				phoneWorkspacesBar === null ? (
-					boardsWorkbench
-				) : (
-					// A flex column, so the Workbench still fills the height left under the phone bar.
-					<div className="flex min-h-0 flex-1 flex-col">
-						{phoneWorkspacesBar}
-						{boardsWorkbench}
-					</div>
-				)
+				// Always this one flex column, so the Workbench keeps its place in the tree (and its
+				// selection and filter) across widths, and fills the height left under the phone bar.
+				<div className="flex min-h-0 flex-1 flex-col">
+					{phoneWorkspacesBar}
+					{boardsWorkbench}
+				</div>
 			) : null}
 			{state.appRoute === 'workspaces' && workspacesTab === 'manage' ? (
 				<>
