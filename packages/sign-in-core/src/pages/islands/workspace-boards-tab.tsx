@@ -1,5 +1,7 @@
 import {
 	allBoardsFilter,
+	filterBoardThreads,
+	type BoardsInboxPanelProps,
 	BoardsInboxPanel,
 	type BoardInboxItemView,
 	type BoardLoadable,
@@ -17,6 +19,12 @@ import {
 } from '@agent-collaboration/switchboard-ui/shell';
 import * as React from 'react';
 
+import { useAgentSurfaceWorkbenchSlots } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
+import {
+	AgentBoardsActive,
+	useAgentLocation,
+	type AgentSetFilter,
+} from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import {
 	loadPersonInbox,
 	loadThreadPosts,
@@ -33,6 +41,11 @@ import {
 	type PersonLinkCallPorts,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
+
+function ActiveBoardsPanel(props: BoardsInboxPanelProps): React.ReactElement {
+	const slots = useAgentSurfaceWorkbenchSlots();
+	return <BoardsInboxPanel {...props} {...slots} />;
+}
 
 const LOADING = { kind: 'loading' } as const;
 
@@ -196,16 +209,83 @@ export function WorkspaceBoardsTab(props: {
 		});
 	}
 
+	const active = React.useContext(AgentBoardsActive);
+	const [needsYou, setNeedsYou] = React.useState(false);
+	const unread = new Set(
+		(inbox.kind === 'loaded' ? inbox.value : [])
+			.filter((item) => !item.read)
+			.map((item) => item.threadId),
+	);
+	const displayed = needsYou
+		? loadedThreads.filter((thread) => thread.state === 'active' && unread.has(thread.threadId))
+		: loadedThreads;
+	const visible = filterBoardThreads(displayed, filter).filter(
+		(thread) => thread.state === 'active' || thread.threadId === selectedThreadId,
+	);
+	const items = visible.map((thread) => ({
+		itemKind: 'thread',
+		itemId: thread.threadId,
+		title: thread.title,
+	}));
+	const agentFilter: AgentSetFilter | null = needsYou
+		? {
+				label: 'Needs you',
+				reset: () => {
+					setNeedsYou(false);
+					setFilter(allBoardsFilter);
+				},
+			}
+		: null;
+	useAgentLocation(
+		active
+			? {
+					page: 'workspaces',
+					selection: items.find((item) => item.itemId === selectedThreadId) ?? null,
+					visibleItems: [
+						...items,
+						...(workspaces ?? [])
+							.filter((item) => !filter.workspaceId || item.workspaceId === filter.workspaceId)
+							.map((item) => ({
+								itemKind: 'workspace',
+								itemId: item.workspaceId,
+								title: item.name,
+							})),
+					],
+					listFilter: {
+						filterId: 'threads',
+						label: agentFilter?.label ?? (filter.myInboxOnly ? '@Mentions' : 'Inbox'),
+					},
+					availableCardKinds: ['createWorkspace'],
+					onViewAction: (action) => {
+						if ('itemId' in action && action.itemKind === 'thread') selectThread(action.itemId);
+						if (action.kind === 'set-filter' && action.filterId === 'threads') {
+							const value = action.value.toLowerCase().replaceAll(' ', '-');
+							if (value === 'needs-you' || value === 'all') {
+								setFilter(allBoardsFilter);
+								setNeedsYou(value === 'needs-you');
+							}
+						}
+					},
+				}
+			: null,
+	);
+	const Panel = active ? ActiveBoardsPanel : BoardsInboxPanel;
 	return (
-		<BoardsInboxPanel
+		<Panel
 			workspaces={(workspaces ?? []).map((workspace) => ({
 				id: workspace.workspaceId,
 				name: workspace.name,
 			}))}
 			inbox={inbox}
-			threads={threads}
+			threads={threads.kind === 'loaded' ? { kind: 'loaded', value: displayed } : threads}
+			{...(agentFilter
+				? { agentFilterLabel: agentFilter.label, onResetAgentFilter: agentFilter.reset }
+				: {})}
 			filter={filter}
-			onFilterChange={setFilter}
+			onFilterChange={(next) => {
+				setNeedsYou(false);
+				setFilter(next);
+			}}
 			selectedThreadId={selectedThreadId}
 			onSelectThread={selectThread}
 			threadPosts={threadPosts}

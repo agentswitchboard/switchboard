@@ -16,6 +16,7 @@ export interface AgentLocalMatch {
 
 export interface AgentLocalMatchContext {
 	readonly navigation: SignedInNavigationState;
+	readonly centralWaitingCount?: number;
 	readonly knownWorkspaces: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys: readonly KnownPasskeySummary[];
 }
@@ -94,7 +95,8 @@ export function matchAgentLocalHits(
 		organizationName: context.navigation.activeOrganization.organizationName,
 		knownWorkspaces: context.knownWorkspaces,
 		knownPasskeys: context.knownPasskeys,
-		pendingApprovalCount: context.navigation.pendingDevices?.length ?? 0,
+		pendingApprovalCount:
+			(context.navigation.pendingDevices?.length ?? 0) + (context.centralWaitingCount ?? 0),
 	});
 	const exactDestination =
 		exactHit?.kind === 'destination'

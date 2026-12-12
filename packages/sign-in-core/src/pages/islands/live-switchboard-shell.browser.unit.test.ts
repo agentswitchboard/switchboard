@@ -44,8 +44,7 @@ afterEach(async () => {
 	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
 });
 
-/** The live shell around a page long enough that the inline Request Bar scrolls out of view. */
-function mountLongApprovalsPage(): HTMLInputElement {
+function mountLongApprovalsPage(): Element {
 	mountInBrowser(
 		createElement(
 			LiveSwitchboardShell,
@@ -59,15 +58,27 @@ function mountLongApprovalsPage(): HTMLInputElement {
 			),
 		),
 	);
-	const input = page.getByRole('textbox', { name: 'Request Bar' }).element();
-	if (!(input instanceof HTMLInputElement)) throw new Error('Expected the Request Bar input');
-	input.blur();
-	return input;
+	expect(document.querySelector('[data-sb-view="request-bar"]')).toBeNull();
+	expect(document.querySelector('[data-agent-surface]')).toBeNull();
+	const rows = document.querySelector('main ol');
+	if (!rows) throw new Error('Expected the approvals list');
+	return rows;
 }
 
-function isInViewport(element: HTMLElement): boolean {
-	const box = element.getBoundingClientRect();
-	return box.top >= 0 && box.bottom <= window.innerHeight;
+async function expectOpenSurface(initialRows: Element): Promise<void> {
+	const input = page.getByRole('combobox', { name: 'Ask Switchboard' });
+	await expect.element(input).toHaveFocus();
+	await expect
+		.poll(() => {
+			const rect = input.element().getBoundingClientRect();
+			return rect.top >= 0 && rect.bottom <= window.innerHeight;
+		})
+		.toBe(true);
+	expect(document.querySelector('[data-sb-page-backdrop]')).toBeNull();
+	const rows = document.querySelector('main ol');
+	expect(rows).toBe(initialRows);
+	expect(rows?.closest('[inert], [data-sb-page-stage], [data-sb-view="request-bar"]')).toBeNull();
+	expect(document.querySelector('[data-sb-view="request-bar"]')).toBeNull();
 }
 
 describe('LiveSwitchboardShell top-bar command trigger in real Chromium', () => {
@@ -75,34 +86,29 @@ describe('LiveSwitchboardShell top-bar command trigger in real Chromium', () => 
 		{ label: 'desktop ⌘K', viewport: DESKTOP_VIEWPORT, trigger: /Ask Switchboard…/u },
 		{ label: 'phone ⌘', viewport: PHONE_VIEWPORT, trigger: 'Open command bar' },
 	])(
-		'moves focus into the inline Request Bar with the $label button',
+		'opens the agent and focuses its input with the $label button',
 		async ({ viewport, trigger }) => {
 			await page.viewport(viewport.width, viewport.height);
-			const input = mountLongApprovalsPage();
-			expect(document.activeElement).not.toBe(input);
+			const rows = mountLongApprovalsPage();
 
 			await userEvent.click(page.getByRole('button', { name: trigger }));
 
-			await expect.element(page.getByRole('textbox', { name: 'Request Bar' })).toHaveFocus();
-			expect(isInViewport(input)).toBe(true);
-			expect(document.querySelectorAll('[data-sb-view="request-bar"]')).toHaveLength(1);
+			await expectOpenSurface(rows);
 		},
 	);
 
-	it('scrolls the inline Request Bar back into view when ⌘K is pressed at the bottom of the page', async () => {
+	it('opens the agent with Ctrl+K at the bottom of the page', async () => {
 		// On desktop the main view, not the window, scrolls under the fixed top bar.
-		const input = mountLongApprovalsPage();
+		const rows = mountLongApprovalsPage();
 		const main = document.querySelector('main');
 		if (!(main instanceof HTMLElement)) throw new Error('Expected the main view');
 		main.scrollTo({ top: main.scrollHeight });
 		await expect.poll(() => main.scrollTop).toBeGreaterThan(400);
 		expect(window.scrollY).toBe(0);
-		expect(isInViewport(input)).toBe(false);
 
 		await userEvent.keyboard('{Control>}k{/Control}');
 
-		await expect.element(page.getByRole('textbox', { name: 'Request Bar' })).toHaveFocus();
-		await expect.poll(() => isInViewport(input)).toBe(true);
-		expect(main.scrollTop).toBeLessThan(400);
+		await expectOpenSurface(rows);
+		expect(document.querySelector('main')).toBe(main);
 	});
 });

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+z.config({ jitless: true });
+
 const sessionActionApprovalStatusSchema = z.enum([
 	'waiting',
 	'approved',

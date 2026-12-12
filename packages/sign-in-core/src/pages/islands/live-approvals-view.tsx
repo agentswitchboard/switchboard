@@ -10,6 +10,11 @@ import { RefreshCwIcon } from 'lucide-react';
 import * as React from 'react';
 
 import {
+	parseApprovalRequestId,
+	approvalsDeeplinkPath,
+} from '#sign-in-core/contracts/sign-in-navigation';
+import { useAgentLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
+import {
 	FocusedApprovalPanel,
 	type FocusedLiveApprovalRead,
 	type SessionJoinApprovalPort,
@@ -43,6 +48,7 @@ import type { WireApprovalRequestView } from '#sign-in-core/person-link/person-l
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 export interface LiveApprovalsViewProps {
+	readonly canCreateWorkspace?: boolean;
 	readonly organizationId: OrganizationId;
 	readonly organizationName: string;
 	readonly personLink: PersonLinkCallPorts;
@@ -252,6 +258,33 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 	const waitingCount =
 		records.filter((record) => record.status === 'waiting').length +
 		sessionApprovals.records.filter((record) => record.status === 'waiting').length;
+	const waitingItems = [...records, ...sessionApprovals.records]
+		.filter((record) => record.status === 'waiting')
+		.map((record) => ({
+			itemKind: 'approval',
+			itemId: record.requestId,
+			title:
+				'machineLabel' in record
+					? record.machineLabel
+					: 'title' in record.offer
+						? record.offer.title
+						: 'Pending question',
+		}));
+	useAgentLocation({
+		page: 'approvals',
+		visibleItems: waitingItems,
+		selection: waitingItems.find((item) => item.itemId === focusedApprovalId) ?? null,
+		listFilter: null,
+		availableCardKinds: props.canCreateWorkspace
+			? ['approvalDecision', 'createWorkspace']
+			: ['approvalDecision'],
+		onViewAction: (action) => {
+			if ('itemId' in action) {
+				const id = parseApprovalRequestId(action.itemId);
+				if (id) location.assign(approvalsDeeplinkPath(id));
+			}
+		},
+	});
 	const focusedSession = sessionApprovals.records.some(
 		(record) => record.requestId === focusedApprovalId,
 	);

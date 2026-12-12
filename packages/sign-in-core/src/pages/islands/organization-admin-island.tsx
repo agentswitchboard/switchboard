@@ -9,6 +9,10 @@ import * as React from 'react';
 import type { ReactElement } from 'react';
 import { z } from 'zod';
 
+import {
+	AgentPageLocation,
+	AgentBoardsActive,
+} from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import type { BoardWorkspace } from '#sign-in-core/pages/islands/boards-inbox-calls';
 import { personLinkCallPorts } from '#sign-in-core/pages/islands/browser-person-link-ports';
 import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
@@ -178,14 +182,29 @@ function OrganizationAdminShellRoute(props: {
 			statusElementId="shell-status"
 			fullBleed={activeSubTab === 'boards'}
 		>
-			<OrganizationWorkspacesTabs
-				initialTab={initialSubTab}
-				manage={admin}
-				organizationId={state.organizationId}
-				workspaces={boardWorkspaces}
-				ports={personLinkCallPorts}
-				onTabChange={handleSubTabChange}
-			/>
+			{activeSubTab === 'manage' ? (
+				<AgentPageLocation
+					page="workspaces"
+					selection={null}
+					listFilter={null}
+					visibleItems={knownWorkspaces.map(({ id, name }) => ({
+						itemKind: 'workspace',
+						itemId: id,
+						title: name,
+					}))}
+					availableCardKinds={['createWorkspace']}
+				/>
+			) : null}
+			<AgentBoardsActive.Provider value={activeSubTab === 'boards'}>
+				<OrganizationWorkspacesTabs
+					initialTab={initialSubTab}
+					manage={admin}
+					organizationId={state.organizationId}
+					workspaces={boardWorkspaces}
+					ports={personLinkCallPorts}
+					onTabChange={handleSubTabChange}
+				/>
+			</AgentBoardsActive.Provider>
 		</LiveSwitchboardShell>
 	);
 }

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+z.config({ jitless: true });
+
 /**
  * How a Workbench splits its width between the list (left) and inspector (right) panes, in whole
  * percentages of the track space; the reader (middle) takes the rest. Kept per organization in

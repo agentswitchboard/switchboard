@@ -2,6 +2,7 @@ import { ApprovalsHomeView } from '@agent-collaboration/switchboard-auth-ui/appr
 import * as React from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
+import { AgentPageLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import type { SessionJoinApprovalPort } from '#sign-in-core/pages/islands/focused-approval-panel';
 import { LiveApprovalsView } from '#sign-in-core/pages/islands/live-approvals-view';
 import type { SessionApprovalFactors } from '#sign-in-core/pages/islands/live-session-approvals';
@@ -24,6 +25,7 @@ export function SignedInApprovals(props: {
 		>
 			{props.personLink !== undefined ? (
 				<LiveApprovalsView
+					canCreateWorkspace={navigation.showOrganizationAdmin}
 					organizationId={navigation.activeOrganization.organizationId}
 					organizationName={navigation.activeOrganization.organizationName}
 					personLink={props.personLink}
@@ -40,12 +42,25 @@ export function SignedInApprovals(props: {
 						: { sessionJoinApprovalPort: props.sessionJoinApprovalPort })}
 				/>
 			) : (
-				<ApprovalsHomeView
-					organizationName={navigation.activeOrganization.organizationName}
-					canApproveMachines={navigation.showMachines === true}
-					pendingLogins={navigation.pendingDevices ?? []}
-					showCodeEntry={false}
-				/>
+				<>
+					<AgentPageLocation
+						page="approvals"
+						selection={null}
+						listFilter={null}
+						visibleItems={[]}
+						availableCardKinds={
+							navigation.showOrganizationAdmin
+								? ['approvalDecision', 'createWorkspace']
+								: ['approvalDecision']
+						}
+					/>
+					<ApprovalsHomeView
+						organizationName={navigation.activeOrganization.organizationName}
+						canApproveMachines={navigation.showMachines === true}
+						pendingLogins={navigation.pendingDevices ?? []}
+						showCodeEntry={false}
+					/>
+				</>
 			)}
 		</LiveSwitchboardShell>
 	);

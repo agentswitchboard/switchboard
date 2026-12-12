@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
 import type { PasskeyListItem } from '@agent-collaboration/switchboard-auth-ui';
+import {
+	ComposerTaskRequestSchema,
+	type ComposerTaskRequest,
+	type SwitchboardTaskStreamFrame,
+} from '@agent-collaboration/switchboard-auth-ui/catalog';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,7 +47,7 @@ let activeRoot: Root | null = null;
 let container: HTMLDivElement | null = null;
 
 beforeEach(() => {
-	Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 	vi.stubGlobal('matchMedia', (query: string): MediaQueryList => ({
 		matches: false,
 		media: query,
@@ -71,118 +76,174 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-describe('SignedInNavigation /me passkey refresh after Request Bar removal (F6)', () => {
-	it('refreshes LiveSecurityView and drops the removed key from Request Bar even when the first post-remove list() rejects once', async () => {
-		const firstKey: PasskeyListItem = {
-			id: 'pk-1',
-			name: 'YubiKey 5C Primary',
-			created: 'Added 2030-01-01',
-			lastUsed: '',
-		};
-		const secondKey: PasskeyListItem = {
-			id: 'pk-2',
-			name: 'MacBook Touch ID',
-			created: 'Added 2030-01-01',
-			lastUsed: '',
-		};
-		const initialKeys: readonly PasskeyListItem[] = [firstKey, secondKey];
-		const remainingKeys: readonly PasskeyListItem[] = [secondKey];
-
-		let listCallCount = 0;
-		const list = vi.fn(async (): Promise<readonly PasskeyListItem[]> => {
-			listCallCount += 1;
-			if (listCallCount === 1) {
-				return initialKeys;
-			}
-			if (listCallCount === 2) {
-				throw new Error('transient list failure right after remove');
-			}
-			return remainingKeys;
-		});
-		const remove = vi.fn(async (_passkeyId: string) => true as const);
-
-		const passkeyPorts: PasskeyManagementPorts = {
-			list,
-			add: async () => false,
-			rename: async () => false,
-			remove,
-		};
-		const linkedAccountsPorts: LinkedAccountsPorts = {
-			fetch: async () =>
-				new Response(JSON.stringify([]), {
-					status: 200,
-					headers: { 'content-type': 'application/json' },
-				}),
-			assign: vi.fn(),
-		};
-
-		await act(async () => {
-			activeRoot?.render(
-				createElement(SignedInNavigation, {
-					navigation: ME_NAVIGATION,
-					passkeyPorts,
-					people: null,
-					linkedAccountsPorts,
-				}),
-			);
-			await Promise.resolve();
-		});
-
-		await vi.waitFor(() => {
-			expect(document.body.textContent).toContain('YubiKey 5C Primary');
-			expect(document.body.textContent).toContain('MacBook Touch ID');
-		});
-
-		// Trigger Tier-0 Request Bar remove passkey proposal for pk-1.
-		const promptInput = document.querySelector('input[aria-label="Request Bar"]');
-		expect(promptInput instanceof HTMLInputElement).toBe(true);
-		if (promptInput instanceof HTMLInputElement) {
-			await act(async () => {
-				setInputValue(promptInput, 'remove passkey pk-1');
-				await Promise.resolve();
-			});
-			const askButton = [...document.querySelectorAll('button')].find(
-				(button) => button.textContent?.trim() === 'Ask',
-			);
-			expect(askButton).toBeDefined();
-			await act(async () => {
-				askButton?.click();
-				await Promise.resolve();
-			});
-		}
-
-		// Click proposal confirm button to open AlertDialog.
-		const reviewButton = [...document.querySelectorAll('button')].find(
-			(button) =>
-				button.textContent?.trim() === 'Remove passkey' &&
-				button.previousElementSibling?.textContent?.trim() === 'Discard',
-		);
-		expect(reviewButton).toBeDefined();
-		await act(async () => {
-			reviewButton?.click();
-			await Promise.resolve();
-		});
-
-		const dialog = document.querySelector('[role="alertdialog"]');
-		expect(dialog).not.toBeNull();
-		const dialogConfirm = [...(dialog?.querySelectorAll('button') ?? [])].find(
-			(button) => button.textContent?.trim() === 'Remove passkey',
-		);
-		expect(dialogConfirm).toBeDefined();
-
-		await act(async () => {
-			dialogConfirm?.click();
-			await Promise.resolve();
-			await Promise.resolve();
-		});
-
-		expect(remove).toHaveBeenCalledWith('pk-1');
-
-		// LiveSecurityView unconditionally refreshed via refreshVersion despite call #2 rejecting.
-		await vi.waitFor(() => {
-			expect(list.mock.calls.length).toBeGreaterThanOrEqual(3);
-			expect(document.body.textContent).not.toContain('YubiKey 5C Primary');
-			expect(document.body.textContent).toContain('MacBook Touch ID');
-		});
+function composeResponse(proposeRemoval: boolean): Response {
+	const frames: SwitchboardTaskStreamFrame[] = proposeRemoval
+		? [
+				{ type: 'root', mode: 'propose', drawerSize: null },
+				{
+					type: 'propose-card',
+					cardKind: 'removePasskey',
+					targetRef: 'pk-1',
+					preparedActionId: 'remove',
+				},
+				{ type: 'fill', fieldId: 'passkeyId', value: 'pk-1' },
+				{ type: 'done' },
+			]
+		: [
+				{ type: 'root', mode: 'show', drawerSize: null },
+				{ type: 'reply', textDelta: 'Current passkeys' },
+				{ type: 'done' },
+			];
+	return new Response(frames.map((frame) => JSON.stringify(frame)).join('\n') + '\n', {
+		headers: { 'content-type': 'application/x-ndjson' },
 	});
+}
+
+async function askAgent(prompt: string): Promise<void> {
+	await act(async () => {
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+	});
+	const input = await vi.waitFor(() => {
+		const element = document.querySelector(
+			'[data-agent-openness="open"] input[aria-label="Ask Switchboard"]',
+		);
+		if (!(element instanceof HTMLInputElement)) throw new Error('Waiting for the agent input');
+		return element;
+	});
+	await act(async () => {
+		setInputValue(input, prompt);
+	});
+	await act(async () => {
+		input.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+		);
+	});
+}
+
+async function clickButton(scope: string, label: string): Promise<void> {
+	const button = await vi.waitFor(() => {
+		const match = Array.from(document.querySelectorAll<HTMLButtonElement>(`${scope} button`)).find(
+			(candidate) => candidate.textContent?.trim() === label && !candidate.disabled,
+		);
+		if (!match) throw new Error(`Waiting for ${label} in ${scope}`);
+		return match;
+	});
+	await act(async () => {
+		button.click();
+	});
+}
+
+const passkeyList = '[role="region"][aria-label="Passkey list"]';
+const primary: PasskeyListItem = {
+	id: 'pk-1',
+	name: 'YubiKey 5C Primary',
+	created: 'Added 2030-01-01',
+	lastUsed: '',
+};
+const secondary: PasskeyListItem = {
+	id: 'pk-2',
+	name: 'MacBook Touch ID',
+	created: 'Added 2030-01-01',
+	lastUsed: '',
+};
+const primaryItem = { itemKind: 'passkey', itemId: primary.id, title: primary.name };
+const secondaryItem = { itemKind: 'passkey', itemId: secondary.id, title: secondary.name };
+
+describe('SignedInNavigation /me passkey refresh after agent removal (F6)', () => {
+	it.each([
+		{ refresh: 'succeeds', failsOnce: false },
+		{ refresh: 'fails once and is retried', failsOnce: true },
+	])(
+		'refreshes Security and publishes only the remaining passkey when list() $refresh',
+		async ({ failsOnce }) => {
+			const requests: ComposerTaskRequest[] = [];
+			const compose = vi.fn<typeof fetch>(async (url, init) => {
+				if (url !== '/api/ui/compose' || init?.method !== 'POST' || typeof init.body !== 'string')
+					throw new Error('Expected a compose POST');
+				requests.push(ComposerTaskRequestSchema.parse(JSON.parse(init.body)));
+				return composeResponse(requests.length === 1);
+			});
+			vi.stubGlobal('fetch', compose);
+			const list = vi
+				.fn<PasskeyManagementPorts['list']>()
+				.mockResolvedValueOnce([primary, secondary])
+				.mockResolvedValue([secondary]);
+			if (failsOnce) list.mockRejectedValueOnce(new Error('Transient refresh failure'));
+			const remove = vi.fn<PasskeyManagementPorts['remove']>().mockResolvedValue(true);
+			const passkeyPorts: PasskeyManagementPorts = {
+				list,
+				remove,
+				add: async () => false,
+				rename: async () => false,
+			};
+			const linkedAccountsPorts: LinkedAccountsPorts = {
+				fetch: async () => Response.json([]),
+				assign: vi.fn(),
+			};
+			await act(async () => {
+				activeRoot?.render(
+					createElement(SignedInNavigation, {
+						navigation: ME_NAVIGATION,
+						passkeyPorts,
+						people: null,
+						linkedAccountsPorts,
+					}),
+				);
+			});
+			await vi.waitFor(() => {
+				const text = document.querySelector(passkeyList)?.textContent;
+				expect(text).toContain(primary.name);
+				expect(text).toContain(secondary.name);
+			});
+
+			await askAgent('Remove passkey pk-1');
+			await clickButton('[data-sb-card-kind="removePasskey"]', 'Remove passkey');
+			expect(requests[0]?.location.visibleItems).toEqual([primaryItem, secondaryItem]);
+			const dialog = '[role="alertdialog"]';
+			await vi.waitFor(() => {
+				const text = document.querySelector(dialog)?.textContent;
+				expect(text).toContain(primary.name);
+				expect(text).toContain(primary.id);
+				expect(text).not.toContain(secondary.name);
+			});
+			expect(remove).not.toHaveBeenCalled();
+			expect(list).toHaveBeenCalledTimes(1);
+			await clickButton(dialog, 'Remove passkey');
+			await vi.waitFor(() => {
+				expect(remove).toHaveBeenCalledExactlyOnceWith(primary.id);
+				expect(list).toHaveBeenCalledTimes(2);
+				expect(document.querySelector('[data-agent-openness="folded"]')).not.toBeNull();
+			});
+			expect(list.mock.invocationCallOrder[1]).toBeGreaterThan(
+				remove.mock.invocationCallOrder[0] ?? 0,
+			);
+
+			if (failsOnce) {
+				await vi.waitFor(() =>
+					expect(document.querySelector(passkeyList)?.textContent).toContain(
+						'Passkeys are unavailable.',
+					),
+				);
+			}
+			// Ask before retrying: a later successful listing must not mask stale agent context.
+			await askAgent('Which passkeys remain?');
+			await vi.waitFor(() => expect(requests).toHaveLength(2));
+			expect(requests[1]?.location).toMatchObject({
+				page: 'security',
+				selection: null,
+				visibleItems: [secondaryItem],
+			});
+			expect(requests[1]?.task).toEqual({ turns: [], draft: null });
+			expect(list).toHaveBeenCalledTimes(2);
+			if (failsOnce) {
+				await clickButton(passkeyList, 'Retry');
+				await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+			}
+			await vi.waitFor(() => {
+				const text = document.querySelector(passkeyList)?.textContent;
+				expect(text).not.toContain(primary.name);
+				expect(text).toContain(secondary.name);
+			});
+		},
+	);
 });
