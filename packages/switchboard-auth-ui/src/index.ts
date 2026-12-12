@@ -127,6 +127,17 @@ export {
 } from './approvals/index';
 export { buildTotpQrDataUri } from './auth/totp-qr';
 export {
+	AgentLocationContextSchema,
+	ComposerTaskRequestSchema,
+	type AgentLocationContext,
+	type ComposerTaskRequest,
+} from './catalog/switchboard-view-schemas';
+export {
+	SwitchboardTaskProviderEnvelopeSchema,
+	SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA,
+	type SwitchboardTaskProviderEnvelope,
+} from './catalog/provider-envelope';
+export {
 	approvalDecisionDeclaration,
 	createWorkspaceDeclaration,
 	removePasskeyDeclaration,

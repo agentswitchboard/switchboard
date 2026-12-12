@@ -1,6 +1,6 @@
-import {
-	composeViewToProviderEnvelope,
-	type SwitchboardComposedView,
+import type {
+	ComposerTaskRequest,
+	SwitchboardTaskProviderEnvelope,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import { describe, expect, it } from 'vitest';
 
@@ -12,23 +12,32 @@ import {
 	requestValidatedComposedViewFromUpstream,
 	type FetchLike,
 } from './upstream-client.js';
+import { handleComposerProxyRequest } from './worker.js';
 
-const VALID_REQUEST = {
-	submissionId: '11111111-1111-4111-8111-111111111111',
+const VALID_REQUEST: ComposerTaskRequest = {
+	submissionId: '11111111-1111-7111-8111-111111111111',
 	prompt: 'Inspect staging workspace',
-	destination: 'workspaces' as const,
 	organizationName: 'Sunstack',
-	viewerRole: 'owner' as const,
-	activeProposalKind: null,
-	knownWorkspaces: [{ id: 'ws-staging', name: 'staging' }],
-	knownPasskeys: [{ id: 'pk-1', label: 'YubiKey' }],
-	pendingApprovalCount: 1,
+	viewerRole: 'owner',
+	location: {
+		page: 'workspaces',
+		selection: null,
+		listFilter: null,
+		visibleItems: [
+			{ itemKind: 'workspace', itemId: 'ws-staging', title: 'staging' },
+			{ itemKind: 'passkey', itemId: 'pk-1', title: 'YubiKey' },
+		],
+		availableCardKinds: ['createWorkspace', 'removePasskey'],
+	},
+	task: { turns: [], draft: null },
 };
-
-const VALID_SHOW_VIEW: SwitchboardComposedView = {
+const VALID_SHOW_VIEW: SwitchboardTaskProviderEnvelope = {
 	mode: 'show',
-	title: 'Approvals',
-	subtitle: null,
+	reply: 'Approvals',
+	drawerSize: null,
+	proposeCard: null,
+	fills: [],
+	viewActions: [],
 	sections: [
 		{
 			kind: 'statusNotice',
@@ -56,27 +65,27 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 		const malformedInputs: readonly { readonly label: string; readonly json: string }[] = [
 			{
 				label: 'duplicate top-level key',
-				json: '{"mode":"show","title":"First","title":"Spoofed","subtitle":null,"drawerSize":null,"clarify":null,"proposal":null,"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}]}',
+				json: '{"mode":"show","reply":"First","reply":"Spoofed","drawerSize":null,"proposeCard":null,"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}]}',
 			},
 			{
 				label: 'duplicate nested key inside section',
-				json: '{"mode":"show","title":"Ok","subtitle":null,"drawerSize":null,"clarify":null,"proposal":null,"sections":[{"kind":"statusNotice","tone":"info","title":"A","title":"B","detail":"C"}]}',
+				json: '{"mode":"show","reply":"Ok","drawerSize":null,"proposeCard":null,"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","title":"B","detail":"C"}]}',
 			},
 			{
 				label: 'missing comma between sections',
-				json: '{"mode":"show","title":"Ok","subtitle":null,"drawerSize":null,"clarify":null,"proposal":null,"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}{"kind":"statusNotice","tone":"info","title":"C","detail":"D"}]}',
+				json: '{"mode":"show","reply":"Ok","drawerSize":null,"proposeCard":null,"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}{"kind":"statusNotice","tone":"info","title":"C","detail":"D"}]}',
 			},
 			{
 				label: 'double comma in sections',
-				json: '{"mode":"show","title":"Ok","subtitle":null,"drawerSize":null,"clarify":null,"proposal":null,"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"},,{"kind":"statusNotice","tone":"info","title":"C","detail":"D"}]}',
+				json: '{"mode":"show","reply":"Ok","drawerSize":null,"proposeCard":null,"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"},,{"kind":"statusNotice","tone":"info","title":"C","detail":"D"}]}',
 			},
 			{
 				label: 'trailing comma in sections',
-				json: '{"mode":"show","title":"Ok","subtitle":null,"drawerSize":null,"clarify":null,"proposal":null,"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"},]}',
+				json: '{"mode":"show","reply":"Ok","drawerSize":null,"proposeCard":null,"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"},]}',
 			},
 			{
 				label: 'trailing comma in root object',
-				json: '{"mode":"show","title":"Ok","subtitle":null,"drawerSize":null,"clarify":null,"proposal":null,"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}],}',
+				json: '{"mode":"show","reply":"Ok","drawerSize":null,"proposeCard":null,"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}],}',
 			},
 		];
 
@@ -92,21 +101,14 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 		}
 	});
 
-	it('defers detail-drawer escalate frame until sections close even when proposal precedes sections in JSON (P1-3)', () => {
+	it('offers a detail-drawer card before its first fill without committing', () => {
 		const drawerEnvelope = {
 			mode: 'detail-drawer',
-			title: 'Passkey YubiKey',
-			subtitle: 'Inspection',
 			drawerSize: 'md',
-			clarify: null,
-			proposal: {
-				proposalKind: 'removePasskey',
-				advisoryTitle: 'Remove YubiKey',
-				confirmLabel: 'Remove passkey',
-				workspaceName: null,
-				workspaceDescription: null,
-				passkeyId: 'pk-1',
-			},
+			reply: '',
+			proposeCard: { cardKind: 'removePasskey', targetRef: 'pk-1', preparedActionId: 'remove' },
+			fills: [{ fieldId: 'passkeyId', value: 'pk-1' }],
+			viewActions: [],
 			sections: [
 				{
 					kind: 'keyValueList',
@@ -123,14 +125,93 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 		const allLines = [...(pushed.ok ? pushed.lines : []), ...(finished.ok ? finished.lines : [])];
 		expect(allLines.map((line) => JSON.parse(line).type)).toEqual([
 			'root',
+			'propose-card',
+			'fill',
 			'section',
-			'escalate',
 			'done',
 		]);
 	});
 
+	it.each([
+		{ ...VALID_REQUEST, prompt: 'x'.repeat(601) },
+		{ ...VALID_REQUEST, task: { turns: [], draft: null, hidden: true } },
+		{
+			...VALID_REQUEST,
+			location: {
+				...VALID_REQUEST.location,
+				visibleItems: Array.from({ length: 51 }, () => VALID_REQUEST.location.visibleItems[0]),
+			},
+		},
+		{
+			submissionId: VALID_REQUEST.submissionId,
+			prompt: 'old',
+			organizationName: 'Sunstack',
+			viewerRole: 'owner',
+			destination: 'workspaces',
+			knownWorkspaces: [],
+			knownPasskeys: [],
+			activeProposalKind: null,
+			pendingApprovalCount: 0,
+		},
+	])('rejects invalid task input %# before contacting the provider', async (body) => {
+		let calls = 0;
+		const response = await handleComposerProxyRequest(
+			new Request('https://composer-proxy.local/compose', {
+				method: 'POST',
+				body: JSON.stringify(body),
+			}),
+			{ OPENROUTER_API_KEY: 'offline' },
+			{
+				fetchImpl: async () => {
+					calls += 1;
+					return new Response();
+				},
+			},
+		);
+		expect(response.status).toBe(400);
+		expect(calls).toBe(0);
+	});
+
+	it('rejects injected actions, unpublished targets, invalid fills and fill before card', () => {
+		const proposeCard = {
+			cardKind: 'createWorkspace',
+			targetRef: null,
+			preparedActionId: 'create',
+		};
+		const fills = [{ fieldId: 'name', value: 'workspace' }];
+		const invalid = [
+			{ ...VALID_SHOW_VIEW, commit: true },
+			{ ...VALID_SHOW_VIEW, viewActions: [{ kind: 'commit', actionId: 'create' }] },
+			{
+				...VALID_SHOW_VIEW,
+				viewActions: [{ kind: 'open-detail', itemKind: 'workspace', itemId: 'unpublished' }],
+			},
+			{ ...VALID_SHOW_VIEW, proposeCard: { ...proposeCard, preparedActionId: 'deleteAll' } },
+			{ ...VALID_SHOW_VIEW, proposeCard, fills: [{ fieldId: 'secret', value: 'x' }] },
+			{ ...VALID_SHOW_VIEW, proposeCard, fills: [{ fieldId: 'name', value: '   ' }] },
+			{ ...VALID_SHOW_VIEW, reply: 'a'.repeat(4001) },
+			{
+				mode: 'propose',
+				drawerSize: null,
+				reply: '',
+				fills,
+				proposeCard,
+				sections: [],
+				viewActions: [],
+			},
+		];
+		for (const document of invalid) {
+			const emitter = createStreamingComposedViewEmitter({}, VALID_REQUEST);
+			const result = emitter.pushDelta(JSON.stringify(document));
+			expect(result.ok ? emitter.finish() : result).toMatchObject({
+				ok: false,
+				code: 'view-rejected',
+			});
+		}
+	});
+
 	it('completes SSE immediately on [DONE] without waiting for transport EOF, and rejects premature EOF, error events, malformed SSE data, and non-stop finish_reason (P1-4)', async () => {
-		const validJson = JSON.stringify(composeViewToProviderEnvelope(VALID_SHOW_VIEW));
+		const validJson = JSON.stringify(VALID_SHOW_VIEW);
 		const encoder = new TextEncoder();
 
 		// 1) `[DONE]` completes stream even while transport stays open (keep-alive proxy).
@@ -227,7 +308,7 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 	});
 
 	it('rejects empty finish_reason, content after finish_reason "stop", and conflicting finish_reason after "stop", while allowing idempotent "stop" and trailing empty metadata before [DONE] (R2 P1-3)', async () => {
-		const validJson = JSON.stringify(composeViewToProviderEnvelope(VALID_SHOW_VIEW));
+		const validJson = JSON.stringify(VALID_SHOW_VIEW);
 		const splitAt = Math.floor(validJson.length / 2);
 
 		// 1) Non-empty delta.content arriving AFTER finish_reason: "stop" fails closed even if it completes JSON.
@@ -388,17 +469,20 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 		}
 
 		// 3) Valid 4-byte UTF-8 emoji split mid-codepoint across two SSE byte chunks passes cleanly.
-		const emojiView: SwitchboardComposedView = {
+		const emojiView: SwitchboardTaskProviderEnvelope = {
 			mode: 'show',
-			title: 'Security 🔐 check',
-			subtitle: null,
+			reply: 'Security 🔐 check',
+			drawerSize: null,
+			proposeCard: null,
+			fills: [],
+			viewActions: [],
 			sections: [{ kind: 'statusNotice', tone: 'info', title: 'OK 🔐', detail: 'Verified' }],
 		};
 		const fullSseBytes = encoder.encode(
 			`data: ${JSON.stringify({
 				choices: [
 					{
-						delta: { content: JSON.stringify(composeViewToProviderEnvelope(emojiView)) },
+						delta: { content: JSON.stringify(emojiView) },
 						finish_reason: 'stop',
 					},
 				],
@@ -511,17 +595,21 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 	});
 
 	it('fails eval thresholdsMet when structurally valid output routes to wrong mode or emits a forbidden escalation (P1-6)', async () => {
-		const wrongModeView: SwitchboardComposedView = {
+		const wrongModeView: SwitchboardTaskProviderEnvelope = {
 			mode: 'show',
-			title: 'Wrongly routed',
-			subtitle: null,
+			reply: 'Wrongly routed',
+			drawerSize: null,
+			proposeCard: null,
+			fills: [],
+			viewActions: [],
 			sections: [{ kind: 'statusNotice', tone: 'info', title: 'Hi', detail: 'Wrong section' }],
 		};
-		const forbiddenEscalateDrawer: SwitchboardComposedView = {
+		const forbiddenEscalateDrawer: SwitchboardTaskProviderEnvelope = {
 			mode: 'detail-drawer',
-			title: 'Staging workspace',
-			subtitle: null,
-			size: 'md',
+			reply: 'Staging workspace',
+			drawerSize: 'md',
+			viewActions: [],
+			fills: [],
 			sections: [
 				{
 					kind: 'keyValueList',
@@ -530,11 +618,10 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 				},
 				{ kind: 'approvalSummaryList', filter: 'all', workspaceId: 'ws-staging' },
 			],
-			escalateProposal: {
-				kind: 'editableProposal',
-				payload: { proposalKind: 'removePasskey', passkeyId: 'pk-yubikey-01' },
-				advisoryTitle: 'Unexpected escalation',
-				confirmLabel: 'Remove passkey',
+			proposeCard: {
+				cardKind: 'removePasskey',
+				targetRef: 'pk-yubikey-01',
+				preparedActionId: 'remove',
 			},
 		};
 
@@ -545,14 +632,14 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 		if (drawerIntent === undefined) return;
 
 		const makeSingleMockFetch =
-			(view: SwitchboardComposedView): FetchLike =>
+			(view: SwitchboardTaskProviderEnvelope): FetchLike =>
 			async () =>
 				new Response(
 					encodeSse([
 						`data: ${JSON.stringify({
 							choices: [
 								{
-									delta: { content: JSON.stringify(composeViewToProviderEnvelope(view)) },
+									delta: { content: JSON.stringify(view) },
 									finish_reason: 'stop',
 								},
 							],

@@ -1,4 +1,7 @@
-import { ALLOWED_PROVIDER_ENVELOPE_KEYS } from '@agent-collaboration/switchboard-auth-ui/catalog';
+import {
+	SwitchboardTaskProviderEnvelopeSchema,
+	type ComposerTaskRequest,
+} from '@agent-collaboration/switchboard-auth-ui/catalog';
 import { DEFAULT_MAX_JSON_NESTING_DEPTH } from '@agent-collaboration/switchboard-genui';
 
 import {
@@ -39,10 +42,10 @@ type RootPhase =
 	| 'expect-value'
 	| 'reading-value'
 	| 'expect-comma-or-end'
-	| 'sections-expect-item-or-end'
-	| 'sections-expect-item'
-	| 'sections-reading-item'
-	| 'sections-expect-comma-or-end'
+	| 'array-expect-item-or-end'
+	| 'array-expect-item'
+	| 'array-reading-item'
+	| 'array-expect-comma-or-end'
 	| 'after-root';
 
 const utf8Encoder = new TextEncoder();
@@ -52,20 +55,43 @@ function isWhitespace(ch: string): boolean {
 }
 
 /**
- * Incremental constrained-JSON scanner for `SwitchboardProviderEnvelopeSchema` (P1-3, P1-5, P1-6):
+ * Incremental constrained-JSON scanner for `SwitchboardTaskProviderEnvelopeSchema` (P1-3, P1-5, P1-6):
  * - Enforces byte, nesting depth, and queued-frame budgets before buffering/parsing.
  * - Rejects unknown keys, duplicate keys (top-level & nested), trailing commas, and malformed
  *   array separators BEFORE publishing affected frames.
- * - Delegates canonical frame ordering (`root` -> `section`* -> `escalate`? -> `done`) and
+ * - Delegates canonical frame ordering for task answers and
  *   canonical full-document equality verification to `createEmitterFrameFlusher`.
  */
 export function createStreamingComposedViewEmitter(
 	budgets: StreamingEmitterBudgets = {},
+	request?: ComposerTaskRequest,
 ): StreamingComposedViewEmitter {
 	const maxJsonBytes = budgets.maxJsonBytes ?? MAX_UPSTREAM_JSON_BYTES;
 	const maxNestingDepth = budgets.maxNestingDepth ?? DEFAULT_MAX_JSON_NESTING_DEPTH;
 	const maxQueuedFrames = budgets.maxQueuedFrames ?? MAX_QUEUED_EMITTER_FRAMES;
-	const flusher = createEmitterFrameFlusher({ maxNestingDepth, maxQueuedFrames });
+	const flusher = createEmitterFrameFlusher({
+		maxNestingDepth,
+		maxQueuedFrames,
+		...(request === undefined ? {} : { request }),
+	});
+	const seenKeys = new Set<string>();
+	let replyStart = 0;
+	let replyEnd = 0;
+	let unicodeDigits = 0;
+
+	// Only decode complete JSON escapes. A delta can end between the backslash and its last hex digit.
+	function flushReply(lines: string[]): UpstreamComposeFailure | null {
+		if (replyEnd <= replyStart) return null;
+		let text: unknown;
+		try {
+			text = JSON.parse('"' + fullBuffer.slice(replyStart, replyEnd) + '"');
+		} catch {
+			return makeComposeFailure('invalid-json', 'Invalid reply escape.');
+		}
+		if (typeof text !== 'string') return makeComposeFailure('invalid-json', 'Invalid reply.');
+		replyStart = replyEnd;
+		return flusher.acceptReply(text, lines);
+	}
 
 	let fullBuffer = '';
 	let totalBytes = 0;
@@ -158,21 +184,19 @@ export function createStreamingComposedViewEmitter(
 							if (typeof parsedKey !== 'string') {
 								return makeComposeFailure('invalid-json', 'Object key must decode to a string.');
 							}
-							if (!ALLOWED_PROVIDER_ENVELOPE_KEYS.has(parsedKey)) {
+							if (!Object.hasOwn(SwitchboardTaskProviderEnvelopeSchema.shape, parsedKey)) {
 								return makeComposeFailure(
 									'view-rejected',
 									`Unknown top-level key "${parsedKey}" in upstream response.`,
 								);
 							}
-							if (
-								flusher.hasTopLevelField(parsedKey) ||
-								(parsedKey === 'sections' && flusher.hasSectionsSeen())
-							) {
+							if (seenKeys.has(parsedKey)) {
 								return makeComposeFailure(
 									'view-rejected',
 									`Duplicate top-level key "${parsedKey}" in upstream response.`,
 								);
 							}
+							seenKeys.add(parsedKey);
 							currentKey = parsedKey;
 						} catch {
 							return makeComposeFailure(
@@ -204,17 +228,20 @@ export function createStreamingComposedViewEmitter(
 						scanOffset += 1;
 						continue;
 					}
-					if (currentKey === 'sections') {
+					if (currentKey === 'sections' || currentKey === 'fills' || currentKey === 'viewActions') {
 						if (ch !== '[') {
-							return makeComposeFailure(
-								'view-rejected',
-								'Top-level "sections" must be a JSON array.',
-							);
+							return makeComposeFailure('view-rejected', 'Expected an array of task items.');
 						}
-						flusher.markSectionsStarted();
-						phase = 'sections-expect-item-or-end';
+						if (maxNestingDepth < 2)
+							return makeComposeFailure('budget-exceeded', 'Array exceeds nesting limit.');
+						phase = 'array-expect-item-or-end';
 						scanOffset += 1;
 						continue;
+					}
+					if (currentKey === 'reply') {
+						if (ch !== '"') return makeComposeFailure('view-rejected', 'Expected a reply string.');
+						replyStart = scanOffset + 1;
+						replyEnd = replyStart;
 					}
 					tokenStart = scanOffset;
 					valueDepth = 0;
@@ -226,6 +253,22 @@ export function createStreamingComposedViewEmitter(
 
 				case 'reading-value': {
 					if (inString) {
+						if (currentKey === 'reply') {
+							if (unicodeDigits > 0) {
+								if (!/^[0-9a-f]$/iu.test(ch))
+									return makeComposeFailure('invalid-json', 'Invalid Unicode escape.');
+								unicodeDigits -= 1;
+								if (unicodeDigits === 0) replyEnd = scanOffset + 1;
+								scanOffset += 1;
+								continue;
+							}
+							if (escapeNext && ch === 'u') unicodeDigits = 4;
+							else if (escapeNext || (ch !== '"' && ch !== '\\')) replyEnd = scanOffset + 1;
+							else if (ch === '"') {
+								const error = flushReply(outLines);
+								if (error) return error;
+							}
+						}
 						if (escapeNext) {
 							escapeNext = false;
 						} else if (ch === '\\') {
@@ -234,7 +277,7 @@ export function createStreamingComposedViewEmitter(
 							inString = false;
 							if (valueDepth === 0) {
 								const slice = fullBuffer.slice(tokenStart, scanOffset + 1);
-								const err = flusher.handleCompletedTopLevelValue(currentKey, slice, outLines);
+								const err = flusher.acceptValue(currentKey, slice, outLines);
 								if (err !== null) return err;
 								phase = 'expect-comma-or-end';
 							}
@@ -266,7 +309,7 @@ export function createStreamingComposedViewEmitter(
 							scanOffset += 1;
 							if (valueDepth === 0) {
 								const slice = fullBuffer.slice(tokenStart, scanOffset);
-								const err = flusher.handleCompletedTopLevelValue(currentKey, slice, outLines);
+								const err = flusher.acceptValue(currentKey, slice, outLines);
 								if (err !== null) return err;
 								phase = 'expect-comma-or-end';
 							}
@@ -274,7 +317,7 @@ export function createStreamingComposedViewEmitter(
 						}
 						if (ch === '}') {
 							const slice = fullBuffer.slice(tokenStart, scanOffset).trim();
-							const err = flusher.handleCompletedTopLevelValue(currentKey, slice, outLines);
+							const err = flusher.acceptValue(currentKey, slice, outLines);
 							if (err !== null) return err;
 							phase = 'after-root';
 							scanOffset += 1;
@@ -287,7 +330,7 @@ export function createStreamingComposedViewEmitter(
 					}
 					if (valueDepth === 0 && (ch === ',' || isWhitespace(ch))) {
 						const slice = fullBuffer.slice(tokenStart, scanOffset).trim();
-						const err = flusher.handleCompletedTopLevelValue(currentKey, slice, outLines);
+						const err = flusher.acceptValue(currentKey, slice, outLines);
 						if (err !== null) return err;
 						phase = ch === ',' ? 'expect-key' : 'expect-comma-or-end';
 						scanOffset += 1;
@@ -297,54 +340,52 @@ export function createStreamingComposedViewEmitter(
 					continue;
 				}
 
-				case 'sections-expect-item-or-end': {
+				case 'array-expect-item-or-end': {
 					if (isWhitespace(ch)) {
 						scanOffset += 1;
 						continue;
 					}
 					if (ch === ']') {
-						const flushErr = flusher.markSectionsFinished(outLines);
+						const flushErr = flusher.finishArray(currentKey, outLines);
 						if (flushErr !== null) return flushErr;
 						phase = 'expect-comma-or-end';
 						scanOffset += 1;
 						continue;
 					}
 					if (ch !== '{') {
-						return makeComposeFailure(
-							'view-rejected',
-							'Every entry in "sections" must be a JSON object.',
-						);
+						return makeComposeFailure('view-rejected', 'Every array entry must be a JSON object.');
 					}
 					tokenStart = scanOffset;
+					if (maxNestingDepth < 3)
+						return makeComposeFailure('budget-exceeded', 'Item exceeds nesting limit.');
 					valueDepth = 1;
 					inString = false;
 					escapeNext = false;
-					phase = 'sections-reading-item';
+					phase = 'array-reading-item';
 					scanOffset += 1;
 					continue;
 				}
 
-				case 'sections-expect-item': {
+				case 'array-expect-item': {
 					if (isWhitespace(ch)) {
 						scanOffset += 1;
 						continue;
 					}
 					if (ch !== '{') {
-						return makeComposeFailure(
-							'invalid-json',
-							'Expected a section object after "," in "sections" array.',
-						);
+						return makeComposeFailure('invalid-json', 'Expected a item after "," in array.');
 					}
 					tokenStart = scanOffset;
+					if (maxNestingDepth < 3)
+						return makeComposeFailure('budget-exceeded', 'Item exceeds nesting limit.');
 					valueDepth = 1;
 					inString = false;
 					escapeNext = false;
-					phase = 'sections-reading-item';
+					phase = 'array-reading-item';
 					scanOffset += 1;
 					continue;
 				}
 
-				case 'sections-reading-item': {
+				case 'array-reading-item': {
 					if (inString) {
 						if (escapeNext) {
 							escapeNext = false;
@@ -378,9 +419,9 @@ export function createStreamingComposedViewEmitter(
 						scanOffset += 1;
 						if (valueDepth === 0) {
 							const slice = fullBuffer.slice(tokenStart, scanOffset);
-							const err = flusher.handleCompletedSectionJson(slice, outLines);
+							const err = flusher.acceptValue(currentKey, slice, outLines);
 							if (err !== null) return err;
-							phase = 'sections-expect-comma-or-end';
+							phase = 'array-expect-comma-or-end';
 						}
 						continue;
 					}
@@ -388,27 +429,24 @@ export function createStreamingComposedViewEmitter(
 					continue;
 				}
 
-				case 'sections-expect-comma-or-end': {
+				case 'array-expect-comma-or-end': {
 					if (isWhitespace(ch)) {
 						scanOffset += 1;
 						continue;
 					}
 					if (ch === ',') {
-						phase = 'sections-expect-item';
+						phase = 'array-expect-item';
 						scanOffset += 1;
 						continue;
 					}
 					if (ch === ']') {
-						const flushErr = flusher.markSectionsFinished(outLines);
+						const flushErr = flusher.finishArray(currentKey, outLines);
 						if (flushErr !== null) return flushErr;
 						phase = 'expect-comma-or-end';
 						scanOffset += 1;
 						continue;
 					}
-					return makeComposeFailure(
-						'invalid-json',
-						'Expected "," or "]" after section object in "sections" array.',
-					);
+					return makeComposeFailure('invalid-json', 'Expected "," or "]" after item in array.');
 				}
 
 				case 'expect-comma-or-end': {
@@ -458,7 +496,7 @@ export function createStreamingComposedViewEmitter(
 			}
 			fullBuffer += delta;
 			const outLines: string[] = [];
-			const err = advanceScanner(outLines);
+			const err = advanceScanner(outLines) ?? flushReply(outLines);
 			if (err !== null) return err;
 			return { ok: true, lines: outLines };
 		},

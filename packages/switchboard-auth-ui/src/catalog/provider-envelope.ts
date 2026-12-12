@@ -1,8 +1,11 @@
 import type { ComposerViewValidationResult } from '@agent-collaboration/switchboard-genui';
 import { z } from 'zod';
 
+import { SwitchboardCardKindIdSchema } from './card-declarations/switchboard-card-declarations';
+import { TaskStreamViewActionSchema } from './card-declarations/switchboard-task-stream-frames';
 import {
 	ClarifyChoicesSectionSchema,
+	TaskFieldValueSchema,
 	DetailDrawerSizeSchema,
 	EditableProposalSectionSchema,
 	SwitchboardComposedViewSchema,
@@ -134,6 +137,26 @@ export const SWITCHBOARD_PROVIDER_JSON_SCHEMA: Readonly<Record<string, unknown>>
 	projectStrictProviderJsonSchema(
 		z.toJSONSchema(SwitchboardProviderEnvelopeSchema, { target: 'draft-7' }),
 	);
+
+export const SwitchboardTaskProviderEnvelopeSchema = z.strictObject({
+	mode: SwitchboardProviderEnvelopeSchema.shape.mode,
+	drawerSize: DetailDrawerSizeSchema.nullable(),
+	reply: z.string().max(4000),
+	proposeCard: z
+		.strictObject({
+			cardKind: SwitchboardCardKindIdSchema,
+			targetRef: z.string().max(200).nullable(),
+			preparedActionId: z.string().max(60).nullable(),
+		})
+		.nullable(),
+	fills: z.array(TaskFieldValueSchema).max(20),
+	sections: z.array(SwitchboardReadOnlySectionSchema).max(6),
+	viewActions: z.array(TaskStreamViewActionSchema).max(4),
+});
+export type SwitchboardTaskProviderEnvelope = z.infer<typeof SwitchboardTaskProviderEnvelopeSchema>;
+export const SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA = projectStrictProviderJsonSchema(
+	z.toJSONSchema(SwitchboardTaskProviderEnvelopeSchema, { target: 'draft-7' }),
+);
 
 export type ProviderProposalNormalizationResult =
 	| { readonly kind: 'valid'; readonly section: EditableProposalSection }

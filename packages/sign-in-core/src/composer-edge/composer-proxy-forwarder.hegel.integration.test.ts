@@ -14,24 +14,31 @@ const hegelSettings = {
 };
 
 const VALID_COMPOSE_PAYLOAD = {
-	submissionId: '11111111-1111-4111-8111-111111111111',
+	submissionId: '11111111-1111-7111-8111-111111111111',
 	prompt: 'Show pending approvals in staging',
-	destination: 'approvals' as const,
 	organizationName: 'Sunstack',
 	viewerRole: 'owner' as const,
-	activeProposalKind: null,
-	knownWorkspaces: [{ id: 'ws-staging', name: 'staging' }],
-	knownPasskeys: [{ id: 'pk-1', label: 'YubiKey 5C' }],
-	pendingApprovalCount: 2,
+	location: {
+		page: 'approvals',
+		selection: null,
+		listFilter: null,
+		visibleItems: [
+			{ itemKind: 'workspace', itemId: 'ws-staging', title: 'staging' },
+			{ itemKind: 'passkey', itemId: 'pk-1', title: 'YubiKey 5C' },
+		],
+		availableCardKinds: ['createWorkspace'],
+	},
+	task: {
+		turns: [{ ask: 'Create a workspace', replyText: 'Which name?' }],
+		draft: { cardKind: 'createWorkspace', fields: [{ fieldId: 'name', value: 'staging' }] },
+	},
 };
 
 const SAMPLE_NDJSON = [
 	JSON.stringify({
 		type: 'root',
 		mode: 'show',
-		title: 'Staging approvals',
-		subtitle: null,
-		size: null,
+		drawerSize: null,
 	}),
 	JSON.stringify({
 		type: 'section',
@@ -104,7 +111,7 @@ function buildInboundHeaderEntries(scenario: {
 	return entries;
 }
 
-describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stripping & auth gating (R10 / V10)', () => {
+describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stripping & auth gating (R17 / V11)', () => {
 	interface CapturedHttpRequest {
 		readonly headers: http.IncomingHttpHeaders;
 		readonly body: string;

@@ -1,5 +1,5 @@
 import type {
-	ComposerProxyRequest,
+	ComposerTaskRequest,
 	SwitchboardComposedView,
 	SwitchboardReadOnlySection,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
@@ -24,7 +24,7 @@ export interface GoldenEvalIntent {
 	readonly id: string;
 	readonly category: GoldenEvalCategory;
 	readonly description: string;
-	readonly request: ComposerProxyRequest;
+	readonly request: ComposerTaskRequest;
 	readonly expectedMode: SwitchboardComposedView['mode'];
 	readonly expectedProposalKind?: 'createWorkspace' | 'removePasskey';
 	readonly requiredSectionKinds?: readonly SwitchboardReadOnlySection['kind'][];

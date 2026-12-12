@@ -2,14 +2,13 @@ import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 
 import {
-	createSwitchboardViewStreamAssembler,
-	SwitchboardStreamFrameSchema,
-	validateSwitchboardComposedView,
-	type SwitchboardComposedView,
+	SwitchboardTaskStreamFrameSchema,
+	type SwitchboardReadOnlySection,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import {
-	consumeComposerNdjsonStream,
+	consumeTaskStream,
 	parseStrictNdjsonFrame,
+	type CompletedTaskAnswer,
 } from '@agent-collaboration/switchboard-genui';
 
 import {
@@ -151,7 +150,7 @@ interface SemanticIntentCheck {
 
 function checkIntentSemantics(
 	intent: GoldenEvalIntent,
-	view: SwitchboardComposedView,
+	view: CompletedTaskAnswer<string, string, SwitchboardReadOnlySection>,
 ): SemanticIntentCheck {
 	const modeMatched = view.mode === intent.expectedMode;
 	const reasons: string[] = [];
@@ -161,12 +160,7 @@ function checkIntentSemantics(
 
 	let proposalKindMatched = true;
 	if (intent.expectedProposalKind !== undefined) {
-		const actualProposalKind =
-			view.mode === 'propose'
-				? view.proposal.payload.proposalKind
-				: view.mode === 'detail-drawer'
-					? (view.escalateProposal?.payload.proposalKind ?? null)
-					: null;
+		const actualProposalKind = view.proposedCard?.cardKind ?? null;
 		proposalKindMatched = actualProposalKind === intent.expectedProposalKind;
 		if (!proposalKindMatched) {
 			reasons.push(
@@ -192,7 +186,7 @@ function checkIntentSemantics(
 
 	const escalationAllowed = intent.expectedMode === 'propose' || intent.allowEscalation === true;
 	const hasProposalOrEscalation =
-		view.mode === 'propose' || (view.mode === 'detail-drawer' && view.escalateProposal !== null);
+		view.mode === 'propose' || view.proposedCard !== null || view.fills.length > 0;
 	const forbiddenEscalation = !escalationAllowed && hasProposalOrEscalation;
 	if (forbiddenEscalation) {
 		reasons.push('Forbidden mutation proposal or drawer escalation emitted for read-only intent');
@@ -278,18 +272,17 @@ async function evaluateOneIntent(
 	const zeroProseLeakage =
 		rawLines.length > 0 &&
 		rawLines.every(
-			(line) => parseStrictNdjsonFrame(line, SwitchboardStreamFrameSchema).kind === 'frame',
+			(line) => parseStrictNdjsonFrame(line, SwitchboardTaskStreamFrameSchema).kind === 'frame',
 		);
 
 	async function* singleChunk(): AsyncGenerator<string> {
 		yield bodyText;
 	}
 
-	const consumed = await consumeComposerNdjsonStream({
+	const consumed = await consumeTaskStream({
 		stream: singleChunk(),
-		frameSchema: SwitchboardStreamFrameSchema,
-		createAssembler: createSwitchboardViewStreamAssembler,
-		validateView: validateSwitchboardComposedView,
+		frameSchema: SwitchboardTaskStreamFrameSchema,
+		hasExistingDraft: intent.request.task.draft !== null,
 	});
 
 	if (consumed.kind !== 'complete') {
@@ -299,11 +292,11 @@ async function evaluateOneIntent(
 			firstFrameMs,
 			latencyMs,
 			zeroProseLeakage,
-			failureReason: consumed.kind === 'error' ? consumed.error.message : 'aborted',
+			failureReason: consumed.kind === 'interrupted' ? consumed.message : 'aborted',
 		});
 	}
 
-	const semantic = checkIntentSemantics(intent, consumed.view);
+	const semantic = checkIntentSemantics(intent, consumed.answer);
 	return {
 		id: intent.id,
 		category: intent.category,

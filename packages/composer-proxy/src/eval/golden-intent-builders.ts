@@ -1,7 +1,7 @@
 import type {
 	ClarifyChoice,
 	ClarifyTargetKind,
-	ComposerProxyRequest,
+	ComposerTaskRequest,
 	EditableProposalSection,
 	SwitchboardComposedView,
 	SwitchboardDetailDrawerView,
@@ -22,19 +22,46 @@ export const DEFAULT_PASSKEYS = [
 export function makeGoldenRequest(
 	index: number,
 	prompt: string,
-	overrides: Partial<Omit<ComposerProxyRequest, 'submissionId' | 'prompt'>> = {},
-): ComposerProxyRequest {
+	overrides: {
+		readonly destination?: ComposerTaskRequest['location']['page'];
+		readonly activeProposalKind?: NonNullable<ComposerTaskRequest['task']['draft']>['cardKind'];
+		readonly knownWorkspaces?: readonly { readonly id: string; readonly name: string }[];
+		readonly pendingApprovalCount?: number;
+	} = {},
+): ComposerTaskRequest {
 	const suffix = String(index).padStart(12, '0');
+	const workspaces = overrides.knownWorkspaces ?? DEFAULT_WORKSPACES;
 	return {
-		submissionId: `20261202-0000-4000-8000-${suffix}`,
+		submissionId: `20261202-0000-7000-8000-${suffix}`,
 		prompt,
-		destination: overrides.destination ?? 'approvals',
-		organizationName: overrides.organizationName ?? 'Sunstack',
-		viewerRole: overrides.viewerRole ?? 'owner',
-		activeProposalKind: overrides.activeProposalKind ?? null,
-		knownWorkspaces: overrides.knownWorkspaces ?? [...DEFAULT_WORKSPACES],
-		knownPasskeys: overrides.knownPasskeys ?? [...DEFAULT_PASSKEYS],
-		pendingApprovalCount: overrides.pendingApprovalCount ?? 2,
+		organizationName: 'Sunstack',
+		viewerRole: 'owner',
+		location: {
+			page: overrides.destination ?? 'approvals',
+			selection: null,
+			listFilter: null,
+			visibleItems: [
+				...workspaces.map(({ id, name }) => ({ itemKind: 'workspace', itemId: id, title: name })),
+				...DEFAULT_PASSKEYS.map(({ id, label }) => ({
+					itemKind: 'passkey',
+					itemId: id,
+					title: label,
+				})),
+				...Array.from({ length: overrides.pendingApprovalCount ?? 2 }, (_, number) => ({
+					itemKind: 'approval',
+					itemId: `approval-${number}`,
+					title: 'Pending approval',
+				})),
+			],
+			availableCardKinds: ['createWorkspace', 'removePasskey', 'approvalDecision'],
+		},
+		task: {
+			turns: [],
+			draft:
+				overrides.activeProposalKind === undefined
+					? null
+					: { cardKind: overrides.activeProposalKind, fields: [] },
+		},
 	};
 }
 

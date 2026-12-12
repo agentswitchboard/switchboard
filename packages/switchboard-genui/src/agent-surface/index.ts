@@ -50,3 +50,29 @@ export {
 	type AgentTaskMemory,
 	type AgentTaskStore,
 } from './agent-task-store';
+export {
+	applyCompletedTaskAnswer,
+	applyInterruptedTaskAnswer,
+	beginTaskCommit,
+	decideAgentAsk,
+	retryInterruptedTaskTurn,
+	settleTaskCommitOutcome,
+	stopWorkingTurn,
+	type ProposeCardResult,
+	type TaskAnswerApplication,
+	type TaskCommitOutcome,
+	type TaskCommitSettlement,
+} from './agent-task-lifecycle';
+export {
+	consumeTaskStream,
+	createTaskStreamAssembler,
+	DEFAULT_TASK_STREAM_TOTAL_TIMEOUT_MS,
+	DEFAULT_TASK_STREAM_IDLE_TIMEOUT_MS,
+	DEFAULT_TASK_STREAM_MAX_FRAMES,
+	DEFAULT_TASK_STREAM_MAX_LINE_BYTES,
+	DEFAULT_TASK_STREAM_MAX_STREAM_BYTES,
+	type CompletedTaskAnswer,
+	type ConsumeTaskStreamOptions,
+	type ConsumeTaskStreamResult,
+	type IncomingTaskAnswer,
+} from './task-stream-assembler';

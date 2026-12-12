@@ -1,6 +1,11 @@
 import type { SwitchboardDestination } from '@agent-collaboration/switchboard-ui/shell';
 import { z } from 'zod';
 
+import {
+	SwitchboardCardKindIdSchema,
+	switchboardCardDeclarationRegistry,
+} from './card-declarations/switchboard-card-declarations';
+
 z.config({ jitless: true });
 
 export const DestinationSchema: z.ZodType<SwitchboardDestination> = z.enum([
@@ -24,6 +29,54 @@ export type ComposerDestination = z.infer<typeof ComposerDestinationSchema>;
 export const ComposerViewerRoleSchema = z.enum(['owner', 'member']);
 export type ComposerViewerRole = z.infer<typeof ComposerViewerRoleSchema>;
 
+const locationItemSchema = z.strictObject({
+	itemKind: z.string().max(40),
+	itemId: z.string().max(200),
+	title: z.string().max(120),
+});
+export const AgentLocationContextSchema = z.strictObject({
+	page: ComposerDestinationSchema,
+	selection: locationItemSchema.nullable(),
+	listFilter: z
+		.strictObject({ filterId: z.string().max(40), label: z.string().max(120) })
+		.nullable(),
+	visibleItems: z.array(locationItemSchema).max(50),
+	availableCardKinds: z.array(SwitchboardCardKindIdSchema).max(20),
+});
+export type AgentLocationContext = z.infer<typeof AgentLocationContextSchema>;
+
+export const TaskFieldValueSchema = z.strictObject({
+	fieldId: z.string().min(1).max(60),
+	value: z.string().max(2000),
+});
+const taskDraftSchema = z
+	.strictObject({
+		cardKind: SwitchboardCardKindIdSchema,
+		fields: z.array(TaskFieldValueSchema).max(20),
+	})
+	.refine((draft) => {
+		const declaration = switchboardCardDeclarationRegistry.get(draft.cardKind);
+		// A person's unfinished edits need not be valid for commit. Only published fields may travel.
+		return draft.fields.every(({ fieldId }) =>
+			declaration?.fields.some((field) => !field.secret && field.fieldId === fieldId),
+		);
+	}, 'Only declared, non-secret draft fields can be sent.');
+
+export const ComposerTaskRequestSchema = z.strictObject({
+	submissionId: z.string().uuid(),
+	prompt: z.string().trim().min(1).max(600),
+	organizationName: z.string().max(120),
+	viewerRole: ComposerViewerRoleSchema,
+	location: AgentLocationContextSchema,
+	task: z.strictObject({
+		turns: z
+			.array(z.strictObject({ ask: z.string().max(600), replyText: z.string().max(4000) }))
+			.max(19),
+		draft: taskDraftSchema.nullable(),
+	}),
+});
+export type ComposerTaskRequest = z.infer<typeof ComposerTaskRequestSchema>;
+
 export const KnownWorkspaceSummarySchema = z.strictObject({
 	id: z.string().min(1).max(128),
 	name: z.string().max(120),
@@ -39,8 +92,7 @@ export const KnownPasskeySummarySchema = z.strictObject({
 export type KnownPasskeySummary = z.infer<typeof KnownPasskeySummarySchema>;
 
 /**
- * Non-secret UI context forwarded by `POST /api/ui/compose` to the stateless composer proxy.
- * Strictly rejects unknown keys so callers cannot accidentally smuggle credentials or cookies.
+ * Request Bar source contract until its mount is replaced. The edge accepts only task requests.
  */
 export const ComposerProxyRequestSchema = z.strictObject({
 	submissionId: z.string().uuid(),

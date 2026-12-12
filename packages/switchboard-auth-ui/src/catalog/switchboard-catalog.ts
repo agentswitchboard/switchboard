@@ -33,6 +33,9 @@ export {
 } from './card-declarations/index';
 export {
 	ALLOWED_PROVIDER_ENVELOPE_KEYS,
+	SwitchboardTaskProviderEnvelopeSchema,
+	SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA,
+	type SwitchboardTaskProviderEnvelope,
 	composeViewToProviderEnvelope,
 	normalizeProviderEnvelopeToComposedView,
 	normalizeProviderProposalToSection,
@@ -46,6 +49,10 @@ export {
 } from './provider-envelope';
 export {
 	ApprovalSummaryListSectionSchema,
+	AgentLocationContextSchema,
+	ComposerTaskRequestSchema,
+	type AgentLocationContext,
+	type ComposerTaskRequest,
 	clampComposerContext,
 	ClarifyChoiceSchema,
 	ClarifyChoicesSectionSchema,

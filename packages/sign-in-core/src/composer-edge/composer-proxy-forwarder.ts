@@ -1,4 +1,4 @@
-import { ComposerProxyRequestSchema } from '@agent-collaboration/switchboard-auth-ui/catalog';
+import { ComposerTaskRequestSchema } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import { z } from 'zod';
 
 z.config({ jitless: true });
@@ -118,7 +118,7 @@ function buildSanitizedOutboundRequest(
  * 1. Authenticates session (`401` with 0 upstream calls if signed out).
  * 2. Requires `Content-Type: application/json` (`415` before consuming rate-limit quota).
  * 3. Enforces rate limit (`429` + `Retry-After` with 0 upstream calls if limited).
- * 4. Strictly validates request JSON via `ComposerProxyRequestSchema` (`400` with 0 upstream calls).
+ * 4. Strictly validates request JSON via `ComposerTaskRequestSchema` (`400` with 0 upstream calls).
  * 5. Builds a fresh outbound `Request` carrying ONLY `Content-Type: application/json`,
  *    `Accept: application/x-ndjson`, and the serialized validated JSON body — ZERO `Cookie`,
  *    ZERO `Authorization`, and ZERO forwarded inbound client headers.
@@ -164,14 +164,15 @@ export async function forwardComposeRequest(
 		return jsonEdgeError(400, 'invalid-json', 'Composer request body must be valid JSON.');
 	}
 
-	const parsed = ComposerProxyRequestSchema.safeParse(rawBody);
+	const parsed = ComposerTaskRequestSchema.safeParse(rawBody);
 	if (!parsed.success) {
 		return jsonEdgeError(
 			400,
 			'invalid-request',
-			parsed.error.issues
-				.map((issue) => `${issue.path.join('.') || 'body'}: ${issue.message}`)
-				.join('; '),
+			'Send a task request with location and task. ' +
+				parsed.error.issues
+					.map((issue) => `${issue.path.join('.') || 'body'}: ${issue.message}`)
+					.join('; '),
 		);
 	}
 

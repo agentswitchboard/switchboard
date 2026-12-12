@@ -1,15 +1,18 @@
 import {
-	createSwitchboardViewStreamAssembler,
-	SWITCHBOARD_PROVIDER_JSON_SCHEMA,
-	SwitchboardStreamFrameSchema,
-	validateSwitchboardComposedView,
-	type ComposerProxyRequest,
-	type SwitchboardComposedView,
+	SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA,
+	SwitchboardTaskProviderEnvelopeSchema,
+	type ComposerTaskRequest,
+	type SwitchboardTaskProviderEnvelope,
+	SWITCHBOARD_CARD_DECLARATIONS,
+	SwitchboardTaskStreamFrameSchema,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
-import { createValidatedNdjsonStreamCompiler } from '@agent-collaboration/switchboard-genui';
+import {
+	createTaskStreamAssembler,
+	parseStrictNdjsonFrame,
+} from '@agent-collaboration/switchboard-genui';
 import { z } from 'zod';
 
-import { buildComposerSystemPrompt, buildComposerUserPrompt } from './prompt-catalog.js';
+import { buildComposerTaskSystemPrompt, buildComposerTaskUserPrompt } from './prompt-catalog.js';
 import {
 	createStreamingComposedViewEmitter,
 	type StreamingEmitterBudgets,
@@ -23,7 +26,7 @@ export type { UpstreamComposeFailure, UpstreamErrorCode };
 z.config({ jitless: true });
 
 export const DEFAULT_COMPOSER_MODEL = 'anthropic/claude-haiku-5.5';
-export const DEFAULT_COMPOSER_MAX_TOKENS = 1024;
+export const DEFAULT_COMPOSER_MAX_TOKENS = 2048;
 export const DEFAULT_OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
 export interface ComposerProxyEnv {
@@ -65,7 +68,7 @@ export type UpstreamComposeResult =
 	| {
 			readonly ok: true;
 			readonly lines: readonly string[];
-			readonly view: SwitchboardComposedView;
+			readonly view: SwitchboardTaskProviderEnvelope;
 	  }
 	| UpstreamComposeFailure;
 
@@ -88,7 +91,7 @@ export type UpstreamChatMessage =
 			readonly content: string | readonly [UpstreamSystemPromptTextBlock];
 	  }
 	| {
-			readonly role: 'user';
+			readonly role: 'user' | 'assistant';
 			readonly content: string;
 	  };
 
@@ -111,15 +114,17 @@ export interface UpstreamChatRequestBody {
 	readonly provider: { readonly require_parameters: true };
 	readonly messages: readonly [
 		Extract<UpstreamChatMessage, { readonly role: 'system' }>,
-		Extract<UpstreamChatMessage, { readonly role: 'user' }>,
+		...{ readonly role: 'user' | 'assistant'; readonly content: string }[],
+		{ readonly role: 'user'; readonly content: string },
 	];
 }
 
-export function buildUpstreamChatRequestBody(
-	request: ComposerProxyRequest,
+const systemPrompt = buildComposerTaskSystemPrompt(SWITCHBOARD_CARD_DECLARATIONS);
+
+export function buildUpstreamTaskChatRequestBody(
+	request: ComposerTaskRequest,
 	model: string,
 ): UpstreamChatRequestBody {
-	const systemPrompt = buildComposerSystemPrompt();
 	const isAnthropicModel = model.startsWith('anthropic/');
 	const systemMessage: Extract<UpstreamChatMessage, { readonly role: 'system' }> = isAnthropicModel
 		? {
@@ -150,22 +155,29 @@ export function buildUpstreamChatRequestBody(
 			json_schema: {
 				name: 'switchboard_composed_view',
 				strict: true,
-				schema: SWITCHBOARD_PROVIDER_JSON_SCHEMA,
+				schema: SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA,
 			},
 		},
 		provider: { require_parameters: true },
 		messages: [
 			systemMessage,
+			...request.task.turns.flatMap(
+				(turn) =>
+					[
+						{ role: 'user', content: turn.ask },
+						{ role: 'assistant', content: turn.replyText },
+					] as const,
+			),
 			{
 				role: 'user',
-				content: buildComposerUserPrompt(request),
+				content: buildComposerTaskUserPrompt(request),
 			},
 		],
 	};
 }
 
 export interface RequestValidatedComposerOptions {
-	readonly request: ComposerProxyRequest;
+	readonly request: ComposerTaskRequest;
 	readonly env: ComposerProxyEnv;
 	readonly fetchImpl?: FetchLike;
 	readonly signal?: AbortSignal;
@@ -191,7 +203,7 @@ async function fetchUpstreamResponse(
 		headers.set('cf-aig-authorization', `Bearer ${aigToken}`);
 	}
 
-	const upstreamBody = JSON.stringify(buildUpstreamChatRequestBody(options.request, model));
+	const upstreamBody = JSON.stringify(buildUpstreamTaskChatRequestBody(options.request, model));
 
 	let upstreamResponse: Response;
 	try {
@@ -223,7 +235,7 @@ async function fetchUpstreamResponse(
 }
 
 /**
- * Opens a progressive typed NDJSON `ReadableStream<Uint8Array>` (`root` -> `section`* -> `escalate`? -> `done`)
+ * Opens a progressive typed NDJSON `ReadableStream<Uint8Array>` of task frames
  * from an upstream constrained-JSON SSE response. Requires explicit upstream terminal completion
  * (`[DONE]` or `finish_reason: "stop"`), enforces transport & scanner budgets, fails closed with
  * HTTP 502 metadata before first byte, and verifies canonical deep equality before emitting `done`.
@@ -237,7 +249,7 @@ export async function openValidatedComposerStreamFromUpstream(
 	}
 
 	const source = createContentDeltaSource(fetched.response, options.transportBudgets);
-	const emitter = createStreamingComposedViewEmitter(options.emitterBudgets);
+	const emitter = createStreamingComposedViewEmitter(options.emitterBudgets, options.request);
 	const pendingLines: string[] = [];
 	let sourceCompleted = false;
 	let finishedStream = false;
@@ -340,7 +352,7 @@ export async function openValidatedComposerStreamFromUpstream(
 }
 
 /**
- * Buffered helper returning all validated typed NDJSON lines and the assembled `SwitchboardComposedView`.
+ * Buffered helper returning all validated typed NDJSON lines and the assembled `SwitchboardTaskProviderEnvelope`.
  */
 export async function requestValidatedComposedViewFromUpstream(
 	options: RequestValidatedComposerOptions,
@@ -350,10 +362,9 @@ export async function requestValidatedComposedViewFromUpstream(
 		return opened;
 	}
 
-	const compiler = createValidatedNdjsonStreamCompiler({
-		frameSchema: SwitchboardStreamFrameSchema,
-		createAssembler: createSwitchboardViewStreamAssembler,
-	});
+	const assembler = createTaskStreamAssembler<string, string, unknown, string>(
+		options.request.task.draft !== null,
+	);
 	const reader = opened.stream.getReader();
 	const decoder = new TextDecoder();
 	const lines: string[] = [];
@@ -369,10 +380,10 @@ export async function requestValidatedComposedViewFromUpstream(
 			if (trimmed.length === 0) {
 				continue;
 			}
-			const pushed = compiler.pushChunk(`${trimmed}\n`);
-			if (!pushed.ok) {
-				throw new Error(pushed.error.message);
-			}
+			const parsed = parseStrictNdjsonFrame(trimmed, SwitchboardTaskStreamFrameSchema);
+			if (parsed.kind !== 'frame') throw new Error('Invalid task stream frame.');
+			const applied = assembler.applyFrame(parsed.frame);
+			if (!applied.ok) throw new Error(applied.error.message);
 			lines.push(trimmed);
 		}
 		await readAll();
@@ -404,16 +415,19 @@ export async function requestValidatedComposedViewFromUpstream(
 		reader.releaseLock();
 	}
 
-	const finished = compiler.finish(validateSwitchboardComposedView);
-	if (finished.kind === 'error') {
-		return {
-			ok: false,
-			status: 502,
-			code: finished.error.code === 'empty-stream' ? 'upstream-empty' : 'view-rejected',
-			message: finished.error.message,
-			...(finished.error.issues === undefined ? {} : { issues: finished.error.issues }),
-		};
-	}
-
-	return { ok: true, lines, view: finished.view };
+	const answer = assembler.completedAnswer();
+	if (answer === null)
+		return { ok: false, status: 502, code: 'upstream-incomplete', message: 'Missing done frame.' };
+	const view = SwitchboardTaskProviderEnvelopeSchema.safeParse({
+		mode: answer.mode,
+		drawerSize: answer.drawerSize,
+		reply: answer.replyText,
+		proposeCard: answer.proposedCard,
+		fills: answer.fills,
+		sections: answer.sections,
+		viewActions: answer.viewActions,
+	});
+	if (!view.success)
+		return { ok: false, status: 502, code: 'view-rejected', message: 'Invalid task answer.' };
+	return { ok: true, lines, view: view.data };
 }
