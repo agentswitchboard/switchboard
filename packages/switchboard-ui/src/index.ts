@@ -118,6 +118,35 @@ export {
 } from './ui/dropdown-menu';
 export { Input, type InputProps } from './ui/input';
 export {
+	MessageScrollerProvider,
+	MessageScroller,
+	MessageScrollerViewport,
+	MessageScrollerContent,
+	MessageScrollerItem,
+	MessageScrollerButton,
+	useMessageScroller,
+	useMessageScrollerScrollable,
+	useMessageScrollerVisibility,
+} from './ui/message-scroller';
+export {
+	MessageGroup,
+	Message,
+	MessageAvatar,
+	MessageContent,
+	MessageFooter,
+	MessageHeader,
+} from './ui/message';
+export { BubbleGroup, Bubble, BubbleContent, BubbleReactions } from './ui/bubble';
+export {
+	InputGroup,
+	InputGroupAddon,
+	InputGroupButton,
+	InputGroupText,
+	InputGroupInput,
+	InputGroupTextarea,
+} from './ui/input-group';
+export { ScrollArea, ScrollBar } from './ui/scroll-area';
+export {
 	FilterBar,
 	FilterChip,
 	FilterPicker,

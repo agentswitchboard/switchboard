@@ -463,6 +463,7 @@ function AgentSurfaceHostScope(
 					}}
 					onSelectMatchIndex={setSelectedMatchIndex}
 					onChooseMatch={(match): void => {
+						if (location === 'pane' && !folded) foldSurface();
 						navigate(match.href);
 					}}
 					onSubmitAsk={(): void => {

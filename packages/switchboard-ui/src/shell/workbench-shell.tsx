@@ -246,6 +246,13 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 					}}
 				/>
 			)}
+			{!showReader && isPresentNode(props.paneSlot) ? (
+				// A phone showing the list keeps the slot mounted, taking no room, so whatever it holds
+				// (the agent surface's anchor, which a phone draws as a bottom sheet) never detaches.
+				<div data-wb-pane-slot="" className="contents">
+					{props.paneSlot}
+				</div>
+			) : null}
 			{showReader ? (
 				<div data-wb-main="" className="flex min-h-0 min-w-0 flex-col gap-wb-gap">
 					{/* The agent island drops in above the reader, pushing it down in flow (Rule 7). */}

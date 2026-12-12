@@ -19,6 +19,30 @@
 @source "../**/*.ts";
 @source "../**/*.tsx";
 
+@utility scrollbar-thin {
+	scrollbar-width: thin;
+	scrollbar-color: var(--sb-border-strong) transparent;
+	&[data-autoscrolling] {
+		scrollbar-color: transparent transparent;
+	}
+}
+
+@utility scrollbar-gutter-stable {
+	scrollbar-gutter: stable;
+}
+
+/* Only fade when there is more to read below the viewport. */
+@utility scroll-fade-b {
+	/* Use the viewport's edge state instead of the registry's scroll timeline. */
+	&[data-slot='message-scroller-viewport'] {
+		animation: none;
+		mask-image: none;
+	}
+	&[data-slot='message-scroller-viewport'][data-scrollable~='end'] {
+		mask-image: linear-gradient(var(--sb-bg-surface) calc(100% - 2rem), transparent);
+	}
+}
+
 @utility tabs-sliding-indicator {
 	width: var(--active-tab-width);
 	height: var(--active-tab-height);

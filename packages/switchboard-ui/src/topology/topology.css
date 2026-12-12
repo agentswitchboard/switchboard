@@ -18,22 +18,8 @@
 	border: 1px solid var(--sb-bg-canvas);
 }
 
-[data-sb-topology-canvas] .react-flow__controls {
-	background-color: var(--sb-bg-surface);
-	border: 1px solid var(--sb-border-default);
-	border-radius: 8px;
-	overflow: hidden;
-	box-shadow: none;
-}
-
-[data-sb-topology-canvas] .react-flow__controls-button {
-	background-color: var(--sb-bg-surface);
-	border-bottom-color: var(--sb-border-subtle);
-	color: var(--sb-text-secondary);
-	fill: currentColor;
-}
-
-[data-sb-topology-canvas] .react-flow__controls-button:hover {
-	background-color: var(--sb-control-hover);
-	color: var(--sb-text-primary);
+@media (max-width: 639px) {
+	[data-sb-topology-canvas] {
+		min-height: calc(100dvh - 12.5rem);
+	}
 }

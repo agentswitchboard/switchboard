@@ -1,6 +1,12 @@
 /** @jsxImportSource react */
 import type { AgentTask } from '@agent-collaboration/switchboard-genui';
-import { Button, Input } from '@agent-collaboration/switchboard-ui';
+import {
+	Button,
+	Input,
+	Message,
+	MessageContent,
+	MessageScrollerItem,
+} from '@agent-collaboration/switchboard-ui';
 import { SparklesIcon } from 'lucide-react';
 import * as React from 'react';
 
@@ -119,17 +125,31 @@ export function AgentSurfaceExchange(props: {
 				const streaming = turn.turnId === props.streamingTurnId;
 				const replyText = streaming ? props.streamingText : (turn.reply?.text ?? '');
 				return (
-					<div key={turn.turnId} data-agent-turn="" className="flex flex-col gap-1">
-						<p className="font-medium text-foreground">{turn.ask}</p>
-						{replyText.length > 0 ? (
-							<p data-agent-reply="" className="whitespace-pre-wrap text-muted-foreground">
-								{replyText}
-							</p>
-						) : null}
-						{turn.reply?.state === 'incomplete' ? (
-							<p className="text-xs text-warning">The answer stopped before it finished.</p>
-						) : null}
-					</div>
+					<MessageScrollerItem key={turn.turnId} messageId={turn.turnId}>
+						<Message data-agent-turn="">
+							<MessageContent>
+								<p data-agent-you="" className="font-medium text-foreground">
+									<span data-agent-who="">You</span>
+									{turn.ask}
+								</p>
+								{replyText.length > 0 ? (
+									<p
+										data-agent-says=""
+										data-agent-reply=""
+										className="whitespace-pre-wrap text-muted-foreground"
+									>
+										<span data-agent-who="" className="text-primary-text">
+											Agent
+										</span>
+										{replyText}
+									</p>
+								) : null}
+								{turn.reply?.state === 'incomplete' ? (
+									<p className="text-xs text-warning">The answer stopped before it finished.</p>
+								) : null}
+							</MessageContent>
+						</Message>
+					</MessageScrollerItem>
 				);
 			})}
 		</>

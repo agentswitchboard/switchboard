@@ -4,6 +4,11 @@ import {
 	Button,
 	IconTooltip,
 	Input,
+	InputGroup,
+	InputGroupButton,
+	Message,
+	MessageContent,
+	MessageScrollerItem,
 	Textarea,
 	useAgentSurfacePortalNode,
 	useWorkbenchTier,
@@ -11,6 +16,7 @@ import {
 	type AgentSurfaceFloatingOrigin,
 	type AgentSurfaceLocation,
 	type AgentSurfaceOpenness,
+	type SwitchboardDestination,
 	type WorkbenchTier,
 } from '@agent-collaboration/switchboard-ui';
 import { ArrowUpIcon, SparklesIcon } from 'lucide-react';
@@ -43,6 +49,7 @@ interface DemoWorkspaceDraft {
 }
 
 export interface DemoAgentSurfaceOptions {
+	readonly activeRoute: SwitchboardDestination;
 	readonly initialLocation: AgentSurfaceLocation;
 	readonly initialOpen: boolean;
 	/** Fixes the viewport tier (the demo's simulated phone frame); omitted, the viewport decides. */
@@ -195,20 +202,24 @@ function DemoExchange(props: { readonly turns: readonly DemoAgentTurn[] }): Reac
 	return (
 		<>
 			{props.turns.map((turn) => (
-				<div key={turn.id} data-agent-turn="" className="flex flex-col gap-1">
-					{turn.you === null ? null : (
-						<p data-agent-you="" className="text-xs text-faint-foreground">
-							<span data-agent-who="">You</span>
-							{turn.you}
-						</p>
-					)}
-					<p data-agent-says="" className="text-muted-foreground">
-						<span data-agent-who="" className="text-primary-text">
-							Agent
-						</span>
-						{turn.agent}
-					</p>
-				</div>
+				<MessageScrollerItem key={turn.id} messageId={String(turn.id)}>
+					<Message data-agent-turn="">
+						<MessageContent>
+							{turn.you === null ? null : (
+								<p data-agent-you="" className="text-xs text-faint-foreground">
+									<span data-agent-who="">You</span>
+									{turn.you}
+								</p>
+							)}
+							<p data-agent-says="" className="text-muted-foreground">
+								<span data-agent-who="" className="text-primary-text">
+									Agent
+								</span>
+								{turn.agent}
+							</p>
+						</MessageContent>
+					</Message>
+				</MessageScrollerItem>
 			))}
 		</>
 	);
@@ -235,6 +246,12 @@ export function useDemoAgentSurface(options: DemoAgentSurfaceOptions): DemoAgent
 	const [turns, setTurns] = useState<readonly DemoAgentTurn[]>([]);
 	const [draft, setDraft] = useState<DemoWorkspaceDraft | null>(null);
 	const [announcement, setAnnouncement] = useState<AgentSurfaceAnnouncement | null>(null);
+	// Fold before the destination paints, keeping the portal, draft and unsent text mounted.
+	const [previousRoute, setPreviousRoute] = useState(options.activeRoute);
+	if (previousRoute !== options.activeRoute) {
+		setPreviousRoute(options.activeRoute);
+		if (location === 'pane' && openness === 'open') setOpenness('folded');
+	}
 
 	const open = useCallback((): void => {
 		setOpenness('open');
@@ -357,34 +374,34 @@ export function useDemoAgentSurface(options: DemoAgentSurfaceOptions): DemoAgent
 			foldedLine={draft === null ? 'Ask Switchboard · ⌘K' : `Draft waiting · ${DRAFT_TITLE} · ⌘K`}
 			input={
 				<form
-					className="flex items-center gap-2 rounded-lg border border-border-strong bg-input py-1 pr-1 pl-3"
+					className="rounded-lg bg-input"
 					onSubmit={(event): void => {
 						event.preventDefault();
 						handleAsk(ask);
 					}}
 				>
-					<input
-						aria-label="Ask the agent"
-						data-agent-surface-autofocus=""
-						autoComplete="off"
-						value={ask}
-						placeholder={
-							draft === null ? 'Ask, or tell me what to fill…' : 'Reply, or edit the card directly…'
-						}
-						className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-foreground outline-none placeholder:text-faint-foreground"
-						onChange={(event): void => {
-							setAsk(event.target.value);
-						}}
-					/>
-					<IconTooltip label="Send" side="top">
-						<button
-							type="submit"
-							aria-label="Send"
-							className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full bg-primary text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-						>
-							<ArrowUpIcon className="size-4" aria-hidden="true" />
-						</button>
-					</IconTooltip>
+					<InputGroup variant="composer">
+						<input
+							aria-label="Ask the agent"
+							data-agent-surface-autofocus=""
+							autoComplete="off"
+							value={ask}
+							placeholder={
+								draft === null
+									? 'Ask, or tell me what to fill…'
+									: 'Reply, or edit the card directly…'
+							}
+							className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-foreground outline-none placeholder:text-faint-foreground"
+							onChange={(event): void => {
+								setAsk(event.target.value);
+							}}
+						/>
+						<IconTooltip label="Send" side="top">
+							<InputGroupButton type="submit" size="icon-sm" aria-label="Send" variant="send">
+								<ArrowUpIcon className="size-4" aria-hidden="true" />
+							</InputGroupButton>
+						</IconTooltip>
+					</InputGroup>
 				</form>
 			}
 			exchange={turns.length === 0 ? null : <DemoExchange turns={turns} />}

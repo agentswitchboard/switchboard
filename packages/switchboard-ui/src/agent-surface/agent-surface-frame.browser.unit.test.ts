@@ -218,6 +218,43 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		expect(document.querySelectorAll('[data-agent-surface] [aria-live="polite"]')).toHaveLength(1);
 	});
 
+	it.each([false, true])(
+		'follows new turns until the reader scrolls up, then resumes from Scroll to end (wide: %s)',
+		async (wideContent: boolean) => {
+			await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+			const render = mountHarness({ wideContent });
+			await openFromTrigger();
+			await settleSurfaceAnimations();
+			const exchange = requireElement('[data-agent-surface-exchange]');
+			const distanceToEnd = (): number =>
+				Math.abs(exchange.scrollHeight - exchange.clientHeight - exchange.scrollTop);
+			const jump = page.getByRole('button', { name: 'Scroll to end' });
+
+			render({ wideContent, turnCount: 24 });
+			await settleSurfaceAnimations();
+			expect(exchange.clientHeight).toBeGreaterThan(0);
+			expect(exchange.clientHeight).toBeLessThanOrEqual(wideContent ? 360 : 190);
+			expect(exchange.scrollHeight).toBeGreaterThan(exchange.clientHeight);
+			await expect.poll(distanceToEnd).toBeLessThanOrEqual(1);
+			expect(exchange.querySelector('[style]')).toBeNull();
+			expect(surface().querySelectorAll('[role="log"]')).toHaveLength(1);
+
+			exchange.focus();
+			await userEvent.keyboard('{Home}');
+			await expect.poll(() => exchange.scrollTop).toBe(0);
+			await expect.element(jump).toBeVisible();
+			render({ wideContent, turnCount: 25 });
+			await settleSurfaceAnimations();
+			expect(exchange.scrollTop).toBe(0);
+			await userEvent.click(jump);
+			await expect.poll(distanceToEnd).toBeLessThanOrEqual(1);
+			await expect.poll(() => jump.elements().length).toBe(0);
+			render({ wideContent, turnCount: 26 });
+			await settleSurfaceAnimations();
+			await expect.poll(distanceToEnd).toBeLessThanOrEqual(1);
+		},
+	);
+
 	it('announces agent-filled fields in its one polite live region (R8, M5)', async () => {
 		// Arrange
 		const render = mountHarness();

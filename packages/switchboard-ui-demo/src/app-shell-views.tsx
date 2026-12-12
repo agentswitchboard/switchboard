@@ -5,9 +5,11 @@ import type {
 } from '@agent-collaboration/switchboard-auth-ui';
 import {
 	Button,
+	IconTooltip,
 	Spinner,
 	SwitchboardShell,
 	toast,
+	useWorkbenchTier,
 	type AgentSurfaceLocation,
 	type SwitchboardDestination,
 } from '@agent-collaboration/switchboard-ui';
@@ -135,6 +137,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 	const [workspacesTab, setWorkspacesTab] = useState<WorkspacesTab>(props.initialWorkspacesTab);
 	const [agentFilterLabel, setAgentFilterLabel] = useState<string | null>(null);
 	const agent = useDemoAgentSurface({
+		activeRoute: state.appRoute,
 		initialLocation: props.initialAgentLocation,
 		initialOpen: props.initialAgentOpen,
 		...(simulatedPhone ? { forcedTier: 'phone' as const } : {}),
@@ -152,6 +155,10 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 		},
 	});
 	const onWorkbench = state.appRoute === 'workspaces' && workspacesTab === 'boards';
+	// As the live host does (agent-surface-slots.tsx): the island drops into the Workbench's reader
+	// column, except on a phone, which keeps the shell's slot since its Workbench may show the list.
+	const workbenchTier = useWorkbenchTier(simulatedPhone ? 'phone' : undefined);
+	const placesAgentInWorkbenchPane = onWorkbench && workbenchTier !== 'phone';
 	const pendingCount =
 		state.approvalRequests.filter((request) => request.status === 'waiting').length +
 		(state.sessionJoinApproval.status === 'waiting' ? 1 : 0) +
@@ -222,6 +229,37 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 		toast.success('Run `codex-router login` on your Mac to pair it');
 	};
 
+	const phoneChrome = shellIsPhone ?? workbenchTier === 'phone';
+	const compactActions = !phoneChrome && workbenchTier === 'medium';
+	const enrolledLabel = `Enrolled Machines (${String(state.machines.length)})`;
+	const machineActions = (
+		<div className="flex flex-wrap items-center gap-2">
+			<IconTooltip label={enrolledLabel} side="bottom">
+				<Button
+					type="button"
+					aria-label={enrolledLabel}
+					variant="secondary"
+					size={compactActions ? 'icon' : 'sm'}
+					onClick={props.onOpenMachinesDrawer}
+				>
+					<CpuIcon className="size-3.5" />
+					{compactActions ? null : <span>{enrolledLabel}</span>}
+				</Button>
+			</IconTooltip>
+			<IconTooltip label="Enroll Mac" side="bottom">
+				<Button
+					type="button"
+					aria-label="Enroll Mac"
+					size={compactActions ? 'icon' : 'sm'}
+					onClick={handleEnrollMac}
+				>
+					<PlusIcon className="size-3.5" />
+					{compactActions ? null : <span>Enroll Mac</span>}
+				</Button>
+			</IconTooltip>
+		</div>
+	);
+
 	return (
 		<SwitchboardShell
 			organizationName={state.organizationName}
@@ -229,8 +267,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			pendingApprovalCount={pendingCount}
 			account={{ name: DEMO_VIEWER.displayName, email: DEMO_VIEWER.email, roleLabel: 'Owner' }}
 			{...(shellIsPhone === undefined ? {} : { isPhone: shellIsPhone })}
-			wideContent={state.appRoute === 'machines'}
-			fullBleed={onWorkbench}
+			fullBleed={onWorkbench || state.appRoute === 'machines'}
 			onSelectRoute={props.onRouteChange}
 			onOpenMobileNav={props.onOpenMobileNav}
 			onSignOut={(): void => {
@@ -239,6 +276,8 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			topbarRightSlot={
 				state.appRoute === 'workspaces' ? (
 					<WorkspacesTabSwitch tab={workspacesTab} onTabChange={setWorkspacesTab} />
+				) : state.appRoute === 'machines' && !phoneChrome ? (
+					machineActions
 				) : null
 			}
 			agentOpen={agent.agentOpen}
@@ -246,8 +285,8 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			onReopenAgentDraft={agent.onReopenAgentDraft}
 			onOpenCommandBar={agent.onOpenCommandBar}
 			commandTriggerRef={agent.commandTriggerRef}
-			// On the Workbench the island drops into the reader column instead of above the page.
-			agentPaneSlot={onWorkbench ? null : agent.paneSlot}
+			// On the Workbench (wider than a phone) the island drops into the reader column instead.
+			agentPaneSlot={placesAgentInWorkbenchPane ? null : agent.paneSlot}
 			agentDockSlot={agent.dockSlot}
 			agentDockFolded={agent.dockFolded}
 			agentFloatingSlot={agent.floatingSlot}
@@ -284,7 +323,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 
 			{state.appRoute === 'workspaces' && workspacesTab === 'boards' ? (
 				<BoardsWorkbenchDemo
-					paneSlot={agent.paneSlot}
+					paneSlot={placesAgentInWorkbenchPane ? agent.paneSlot : null}
 					agentFilterLabel={agentFilterLabel}
 					onResetAgentFilter={(): void => {
 						setAgentFilterLabel(null);
@@ -304,25 +343,8 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			) : null}
 
 			{state.appRoute === 'machines' ? (
-				<div className="flex min-h-0 flex-1 flex-col gap-4">
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<h2 className="text-xl font-semibold tracking-tight text-foreground">Machines</h2>
-						<div className="flex items-center gap-2">
-							<Button
-								type="button"
-								variant="secondary"
-								size="sm"
-								onClick={props.onOpenMachinesDrawer}
-							>
-								<CpuIcon className="size-3.5" />
-								<span>Enrolled Machines ({state.machines.length})</span>
-							</Button>
-							<Button type="button" size="sm" onClick={handleEnrollMac}>
-								<PlusIcon className="size-3.5" />
-								<span>Enroll Mac</span>
-							</Button>
-						</div>
-					</div>
+				<div className="flex min-h-0 flex-1 flex-col gap-wb-gap p-wb-gap">
+					{phoneChrome ? machineActions : null}
 
 					<Suspense
 						fallback={
@@ -336,7 +358,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 							nodes={graphNodes}
 							edges={graphEdges}
 							onSelectNode={props.onInspectMachine}
-							className="h-full min-h-96 flex-1"
+							className={phoneChrome ? 'min-h-80 flex-1' : 'min-h-0 flex-1'}
 						/>
 					</Suspense>
 				</div>

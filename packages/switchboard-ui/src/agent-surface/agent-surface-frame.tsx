@@ -9,6 +9,14 @@ import {
 
 import { useWorkbenchTier, type WorkbenchTier } from '../shell/workbench-tier';
 import {
+	MessageScroller,
+	MessageScrollerButton,
+	MessageScrollerContent,
+	MessageScrollerProvider,
+	MessageScrollerViewport,
+} from '../ui/message-scroller';
+import { IconTooltip } from '../ui/tooltip';
+import {
 	AgentSurfaceFoldedBar,
 	type AgentSurfaceFoldedBarPresentation,
 } from './agent-surface-folded-bar';
@@ -256,16 +264,24 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 					<div data-agent-talk="">
 						<div data-agent-input-slot="">{props.input}</div>
 						{props.exchange !== null ? (
-							<div
-								role="log"
-								aria-label="Task exchange"
-								aria-live="off"
-								tabIndex={0}
-								data-agent-surface-exchange=""
-								className="flex flex-col gap-2 rounded-sm text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-							>
-								{props.exchange}
-							</div>
+							<MessageScrollerProvider autoScroll>
+								<MessageScroller>
+									<MessageScrollerViewport
+										role="log"
+										aria-label="Task exchange"
+										aria-live="off"
+										tabIndex={0}
+										data-agent-surface-exchange=""
+									>
+										<MessageScrollerContent role="presentation">
+											{props.exchange}
+										</MessageScrollerContent>
+									</MessageScrollerViewport>
+									<IconTooltip label="Scroll to end">
+										<MessageScrollerButton aria-label="Scroll to end" />
+									</IconTooltip>
+								</MessageScroller>
+							</MessageScrollerProvider>
 						) : null}
 						{props.notice ?? null}
 					</div>
