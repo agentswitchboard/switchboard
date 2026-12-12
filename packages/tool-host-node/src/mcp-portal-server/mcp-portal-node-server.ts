@@ -1,0 +1,161 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+import {
+	createRealTimeApprovalClock,
+	createStatelessMcpIngress,
+	type ApprovalWaitClock,
+	type VaultDispatchPort,
+} from '@agent-collaboration/tool-host-core';
+import {
+	createCentralPortalRpcClient,
+	createVaultOutboundGuard,
+	createVaultPortalDispatch,
+	parseVaultKekRing,
+} from '@agent-collaboration/tool-vault-core';
+import { toNodeHandler } from '@modelcontextprotocol/node';
+
+import {
+	createNodeCentralPortalFetch,
+	type NodeCentralPortalTarget,
+} from '#node-host/mcp-portal-server/node-central-portal-transport';
+import { openNodeOrgVaultDirectory } from '#node-host/mcp-portal-server/node-org-vault-directory';
+import {
+	pinnedHttpsOutboundFetch,
+	resolveHostAddressesWithNodeDns,
+} from '#node-host/mcp-portal-server/node-pinned-outbound-fetch';
+
+/**
+ * The self-hosted MCP Portal in one Node process (program design §1a, D15): the same stateless
+ * `tool-host-core` ingress the Cloudflare Portal Worker runs, composed in-process with the same
+ * `tool-vault-core` dispatch the private Vault Worker runs, over per-org `better-sqlite3` Vault
+ * databases and a private Central transport. Cloudflare's Service Binding becomes a direct call;
+ * nothing else differs.
+ *
+ * This module's public types name no Vault-core type: the published declaration closure of
+ * `tool-host-node` stays free of the Vault store's Drizzle types (checked by `portal-exports`).
+ */
+export interface NodeVaultDispatch {
+	readonly dispatch: VaultDispatchPort;
+	close(): void;
+}
+
+/** One credential-bearing request after the Vault's outbound guard checked it. */
+export interface NodeVaultOutboundRequest {
+	readonly method: 'POST';
+	readonly headers: Readonly<Record<string, string>>;
+	readonly body: string;
+	readonly redirect: 'manual';
+	readonly signal: AbortSignal;
+	/** The addresses the guard resolved and checked; connect only to one of these. */
+	readonly resolvedAddresses: readonly string[];
+}
+
+/** The Node Vault's outbound ports: name resolution and the guarded request itself. */
+export interface NodeVaultOutboundPorts {
+	readonly fetch: (url: string, init: NodeVaultOutboundRequest) => Promise<Response>;
+	readonly resolveHostAddresses: (
+		hostname: string,
+		signal: AbortSignal,
+	) => Promise<readonly string[]>;
+}
+
+export interface CreateNodeVaultDispatchProps {
+	/** Private directory holding one `<org_id>.sqlite` Vault database per organization. */
+	readonly vaultDirectory: string;
+	/** The `MCP_VAULT_KEKS` key ring JSON (Worker-secret format), for example from a keyfile. */
+	readonly kekRingJson: string;
+	readonly central: NodeCentralPortalTarget;
+	readonly nowMs?: () => number;
+	/** Defaults to system DNS plus a connection pinned to the checked address. */
+	readonly outbound?: NodeVaultOutboundPorts;
+}
+
+export function createNodeVaultDispatch(props: CreateNodeVaultDispatchProps): NodeVaultDispatch {
+	const parsedRing = parseVaultKekRing(props.kekRingJson);
+	if (!parsedRing.ok) {
+		throw new Error(`MCP_VAULT_KEKS is not usable: ${parsedRing.reason}`);
+	}
+	const nowMs = props.nowMs ?? ((): number => Date.now());
+	const vaults = openNodeOrgVaultDirectory({
+		directory: props.vaultDirectory,
+		keyRing: parsedRing.keyRing,
+		nowMs,
+	});
+	return {
+		dispatch: createVaultPortalDispatch({
+			keyRing: parsedRing.keyRing,
+			nowMs,
+			central: createCentralPortalRpcClient(createNodeCentralPortalFetch(props.central)),
+			orgVaults: vaults.access,
+			outbound: createVaultOutboundGuard({
+				fetch: props.outbound?.fetch ?? pinnedHttpsOutboundFetch,
+				resolveHostAddresses:
+					props.outbound?.resolveHostAddresses ?? resolveHostAddressesWithNodeDns,
+			}),
+		}),
+		close: () => {
+			vaults.close();
+		},
+	};
+}
+
+export interface StartMcpPortalNodeServerProps {
+	readonly vaultDispatch: VaultDispatchPort;
+	readonly hostname: string;
+	readonly port: number;
+	readonly clock?: ApprovalWaitClock;
+	readonly heartbeatIntervalMs?: number;
+	readonly pollIntervalMs?: number;
+}
+
+export interface McpPortalNodeServer {
+	/** `http://<host>:<port>`; MCP is served at `/workspaces/<workspace_id>/mcp`. */
+	readonly origin: string;
+	close(): Promise<void>;
+}
+
+export async function startMcpPortalNodeServer(
+	props: StartMcpPortalNodeServerProps,
+): Promise<McpPortalNodeServer> {
+	const ingress = createStatelessMcpIngress({
+		vault: props.vaultDispatch,
+		clock: props.clock ?? createRealTimeApprovalClock(),
+		...(props.heartbeatIntervalMs === undefined
+			? {}
+			: { heartbeatIntervalMs: props.heartbeatIntervalMs }),
+		...(props.pollIntervalMs === undefined ? {} : { pollIntervalMs: props.pollIntervalMs }),
+	});
+	const handle = toNodeHandler({ fetch: async (request) => await ingress.handle(request) });
+	const server = createServer((request, response) => {
+		void handle(
+			{
+				method: request.method ?? 'POST',
+				url: request.url ?? '/',
+				headers: request.headers,
+				[Symbol.asyncIterator]: () => request[Symbol.asyncIterator](),
+			},
+			response,
+		);
+	});
+	await new Promise<void>((resolve) => {
+		server.listen(props.port, props.hostname, resolve);
+	});
+	const address: AddressInfo | string | null = server.address();
+	if (address === null || typeof address === 'string') {
+		throw new Error('MCP Portal Node server did not bind a TCP address');
+	}
+	const host = address.family === 'IPv6' ? `[${address.address}]` : address.address;
+	return {
+		origin: `http://${host}:${String(address.port)}`,
+		close: async () => {
+			server.closeAllConnections();
+			await new Promise<void>((resolve, reject) => {
+				server.close((error) => {
+					if (error === undefined) resolve();
+					else reject(error);
+				});
+			});
+		},
+	};
+}

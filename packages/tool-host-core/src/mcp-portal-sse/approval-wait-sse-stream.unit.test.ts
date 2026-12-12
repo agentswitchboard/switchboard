@@ -494,6 +494,43 @@ describe('approval wait while a decision poll is held', () => {
 		expect(clock.nowMs()).toBe(3_000);
 	});
 
+	it('ends the wait once, without retrying, when the clock aborts a sleep the wait did not cancel', async () => {
+		// Arrange: a clock whose transport fails (as a cancelled workerd subrequest does) while the
+		// wait's own signal is never aborted.
+		// A retry (a second sleep) jumps to the deadline, so a regressed loop ends `wait_expired`
+		// with two sleeps recorded instead of spinning.
+		const sleepTargets: number[] = [];
+		let currentMs = 0;
+		const failingClock: ApprovalWaitClock = {
+			nowMs: () => currentMs,
+			sleepUntil: async (targetMs) => {
+				sleepTargets.push(targetMs);
+				if (sleepTargets.length === 1) return 'aborted';
+				currentMs = 900_000;
+				return 'elapsed';
+			},
+		};
+		const waitSignal = new AbortController().signal;
+		const events = pollPendingOperation({
+			operationId: 'operation-1',
+			pollCapability: 'pcv1.2.sealed-capability',
+			pollDecision: async () => ({ decision: 'pending' }),
+			clock: failingClock,
+			signal: waitSignal,
+			waitDeadlineMs: 900_000,
+		});
+
+		// Act
+		const event = await events.next();
+		const afterwards = await events.next();
+
+		// Assert
+		expect(event).toEqual({ done: false, value: { kind: 'aborted' } });
+		expect(afterwards).toEqual({ done: true, value: undefined });
+		expect(sleepTargets).toEqual([3_000]);
+		expect(waitSignal.aborted).toBe(false);
+	});
+
 	it('ends without writing to the stream when the consumer cancels during a held poll', async () => {
 		// Arrange
 		const clock = new ManualApprovalWaitClock();
