@@ -141,8 +141,82 @@
 	overflow-y: auto;
 }
 
+/*
+ * A card the agent creates unfolds into place (the prototype's `grow`): its slot's one grid row
+ * opens from 0fr to 1fr, clipped while it opens, as the card scales down from its top and fades
+ * in. Each new exchange turn rises in. Reduced motion skips all of it (below, after these rules
+ * so it wins at equal specificity).
+ */
 [data-agent-surface] [data-agent-card-slot] {
+	display: grid;
+	grid-template-rows: 1fr;
 	margin-top: 12px;
+	animation: agent-card-slot-open 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-agent-surface] [data-agent-card-reveal] {
+	min-height: 0;
+	animation: agent-card-slot-clip 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-agent-surface] [data-agent-card-reveal] > * {
+	transform-origin: top;
+	animation: agent-card-grow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-agent-surface] [data-agent-turn] {
+	animation: agent-turn-appear 180ms ease-out;
+}
+
+@keyframes agent-card-slot-open {
+	from {
+		grid-template-rows: 0fr;
+	}
+	to {
+		grid-template-rows: 1fr;
+	}
+}
+
+/* Clipped only while the row opens, so the open card's focus rings and tooltips are never cut. */
+@keyframes agent-card-slot-clip {
+	0%,
+	99% {
+		overflow: hidden;
+	}
+	100% {
+		overflow: visible;
+	}
+}
+
+@keyframes agent-card-grow {
+	from {
+		transform: scaleY(0.6);
+		opacity: 0;
+	}
+	to {
+		transform: none;
+		opacity: 1;
+	}
+}
+
+@keyframes agent-turn-appear {
+	from {
+		transform: translateY(4px);
+		opacity: 0;
+	}
+	to {
+		transform: none;
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	[data-agent-surface] [data-agent-card-slot],
+	[data-agent-surface] [data-agent-card-reveal],
+	[data-agent-surface] [data-agent-card-reveal] > *,
+	[data-agent-surface] [data-agent-turn] {
+		animation: none;
+	}
 }
 
 [data-agent-surface] [data-agent-card-slot]:empty {

@@ -269,7 +269,11 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 						) : null}
 						{props.notice ?? null}
 					</div>
-					{props.card !== null ? <div data-agent-card-slot="">{props.card}</div> : null}
+					{props.card !== null ? (
+						<div data-agent-card-slot="">
+							<div data-agent-card-reveal="">{props.card}</div>
+						</div>
+					) : null}
 				</div>
 			</div>
 			{/* After the body in the Tab order (R8); drawn on top by `order` in agent-surface.css. */}

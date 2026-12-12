@@ -325,6 +325,34 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		expect(getComputedStyle(requireElement('[data-agent-layout]')).display).toBe('flex');
 	});
 
+	it('unfolds a card the agent creates in an open surface, then rests unclipped (prototype grow)', async () => {
+		// Arrange: open, settled, with no card yet.
+		const render = mountHarness({ withCard: false });
+		await openFromTrigger();
+		await settleSurfaceAnimations();
+
+		// Act: the agent creates the card.
+		render({ withCard: true });
+
+		// Assert: its row opens and the card grows in.
+		const card = (): HTMLElement => requireElement('[data-agent-card-reveal] > *');
+		expect(getComputedStyle(requireElement('[data-agent-card-slot]')).animationName).toBe(
+			'agent-card-slot-open',
+		);
+		expect(getComputedStyle(card()).animationName).toBe('agent-card-grow');
+		const runningAnimations = surface()
+			.getAnimations({ subtree: true })
+			.map((animation) => (animation instanceof CSSAnimation ? animation.animationName : ''));
+		expect(runningAnimations).toContain('agent-card-slot-open');
+		expect(runningAnimations).toContain('agent-card-grow');
+
+		// Assert: once settled, the card rests at full size and nothing clips it.
+		await settleSurfaceAnimations();
+		expect(getComputedStyle(requireElement('[data-agent-card-reveal]')).overflow).toBe('visible');
+		expect(getComputedStyle(card()).opacity).toBe('1');
+		expect(getComputedStyle(card()).transform).toBe('none');
+	});
+
 	it('keeps one surface instance, with its unsent text and focus, through pane, floating and docked (R4, Rule 10)', async () => {
 		// Arrange
 		mountHarness();

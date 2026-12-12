@@ -34,6 +34,8 @@ interface DemoAgentTurn {
 
 /** The card the agent fills: a New workspace draft, with which fields it filled. */
 interface DemoWorkspaceDraft {
+	/** Which draft this is: a new one gets a new ID (and unfolds afresh); edits keep it. */
+	readonly id: number;
 	readonly name: string;
 	readonly description: string;
 	readonly nameFilledByAgent: boolean;
@@ -223,6 +225,7 @@ export function useDemoAgentSurface(options: DemoAgentSurfaceOptions): DemoAgent
 	const tier = useWorkbenchTier(options.forcedTier);
 	const commandTriggerRef = useRef<HTMLButtonElement | null>(null);
 	const nextTurnIdRef = useRef(1);
+	const nextDraftIdRef = useRef(1);
 	const [location, setLocation] = useState<AgentSurfaceLocation>(options.initialLocation);
 	const [openness, setOpenness] = useState<AgentSurfaceOpenness>(
 		options.initialOpen ? 'open' : 'folded',
@@ -307,7 +310,10 @@ export function useDemoAgentSurface(options: DemoAgentSurfaceOptions): DemoAgent
 			}
 		}
 		if (/workspace|create/u.test(lower) && !/thread/u.test(lower)) {
+			const draftId = nextDraftIdRef.current;
+			nextDraftIdRef.current += 1;
 			setDraft({
+				id: draftId,
 				name: guessWorkspaceName(text),
 				description: guessWorkspaceDescription(text),
 				nameFilledByAgent: true,
@@ -385,6 +391,7 @@ export function useDemoAgentSurface(options: DemoAgentSurfaceOptions): DemoAgent
 			card={
 				draft === null ? null : (
 					<WorkspaceDraftCard
+						key={draft.id}
 						draft={draft}
 						onChange={setDraft}
 						onCancel={(): void => {
