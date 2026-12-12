@@ -14,3 +14,7 @@ export * from '#tool-vault-core/vault-oauth-client-store';
 export * from '#tool-vault-core/vault-lifecycle-store';
 export * from '#tool-vault-core/vault-outbound-host-policy';
 export * from '#tool-vault-core/vault-outbound-guard';
+export * from '#tool-vault-core/vault-org-session';
+export * from '#tool-vault-core/central-portal-rpc-contracts';
+export * from '#tool-vault-core/upstream-tool-result-parsing';
+export * from '#tool-vault-core/vault-portal-dispatch';
