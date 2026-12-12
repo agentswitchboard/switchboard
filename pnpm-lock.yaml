@@ -897,6 +897,9 @@ importers:
       '@agent-collaboration/tool-host-node':
         specifier: workspace:*
         version: link:../tool-host-node
+      '@agent-collaboration/tool-vault-core':
+        specifier: workspace:*
+        version: link:../tool-vault-core
       '@hegeldev/hegel':
         specifier: 0.4.10
         version: 0.4.10
@@ -964,6 +967,12 @@ importers:
       '@agent-collaboration/tool-engine':
         specifier: workspace:*
         version: link:../tool-engine
+      '@agent-collaboration/tool-host-core':
+        specifier: workspace:*
+        version: link:../tool-host-core
+      '@agent-collaboration/tool-vault-core':
+        specifier: workspace:*
+        version: link:../tool-vault-core
       '@logtape/logtape':
         specifier: 2.3.0
         version: 2.3.0
@@ -982,6 +991,9 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.3.1
         version: 2.3.1
+      better-sqlite3:
+        specifier: 13.0.3
+        version: 13.0.3
       json-schema-to-typescript:
         specifier: 16.0.0
         version: 16.0.0
@@ -1019,6 +1031,9 @@ importers:
 
   packages/tool-vault-core:
     dependencies:
+      '@agent-collaboration/tool-host-core':
+        specifier: workspace:*
+        version: link:../tool-host-core
       drizzle-orm:
         specifier: 0.45.2
         version: 0.45.2(@cloudflare/workers-types@4.20250927.0)(@opentelemetry/api@1.9.1)(@types/better-sqlite3@9.6.0)(better-sqlite3@13.0.3)(kysely@0.29.6)
