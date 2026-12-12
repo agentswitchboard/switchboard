@@ -108,7 +108,7 @@ const DESKTOP_BAR = '[data-sb-top-bar="desktop"]';
 
 describe('Desktop view switches', () => {
 	for (const route of ['workspaces', 'approvals'] as const) {
-		it.each([844, 1024, 1280, 1440, 2560])(
+		it.each([844, 1024, 1280, 1360, 1440, 2560])(
 			`keeps the ${route} switch between the title and signals at %ipx without clipping`,
 			async (width: number): Promise<void> => {
 				await page.viewport(width, 900);
@@ -138,7 +138,7 @@ describe('Desktop view switches', () => {
 				expect(bar.querySelectorAll('[title]')).toHaveLength(0);
 				expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 				const bounds = trigger.getBoundingClientRect();
-				if (width < 1200) {
+				if (width < 1360) {
 					expect(bounds.width).toBe(300);
 					expect(bar.getBoundingClientRect().right - bounds.right).toBeGreaterThanOrEqual(15);
 				} else {
@@ -148,7 +148,7 @@ describe('Desktop view switches', () => {
 		);
 	}
 
-	it.each([844, 1024])(
+	it.each([844, 1024, 1280])(
 		'centres the command trigger on People without a title slot at %ipx',
 		async (width: number): Promise<void> => {
 			await page.viewport(width, 900);

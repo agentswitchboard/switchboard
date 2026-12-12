@@ -237,7 +237,7 @@ function AgentCommandTrigger(props: {
 
 /**
  * The 52px desktop top bar centres `⌘K` in the space after the rail on pages without
- * `topbarTitleSlot` and on all pages from 1200px. Below 1200px, pages with a title slot
+ * `topbarTitleSlot` and on all pages from 1360px. Below 1360px, pages with a title slot
  * cap the trigger at 300px and reserve at least 16px on its right to give the title,
  * view switch and signal chips room on the left (Rules 2, 3, 7).
  */

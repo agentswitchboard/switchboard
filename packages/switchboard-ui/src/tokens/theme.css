@@ -371,7 +371,7 @@
 	align-items: center;
 }
 
-@media (max-width: 1199px) {
+@media (max-width: 1359px) {
 	[data-sb-frame='switchboard-shell']
 		> [data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]) {
 		grid-template-columns: 56px minmax(0, 1fr) minmax(160px, 300px) minmax(16px, auto);
