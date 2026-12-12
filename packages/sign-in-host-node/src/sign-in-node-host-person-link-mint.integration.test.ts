@@ -89,9 +89,10 @@ const websocketUpgrade = {
 async function withHost(
 	act: (host: NodeSignInHost, centralRequests: readonly string[]) => Promise<void>,
 ): Promise<void> {
-	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-11-sign-in-node-mint-'));
+	// Keep the absolute socket path short enough for a worktree-local TMPDIR on macOS.
+	const stateDirectory = await mkdtemp(`${tmpdir()}${path.sep}`);
 	await chmod(stateDirectory, 0o700);
-	const centralSocketPath = path.join(stateDirectory, 'central.sock');
+	const centralSocketPath = path.join(stateDirectory, 'c');
 	const centralRequests: string[] = [];
 	const central = createServer((request, response): void => {
 		centralRequests.push(request.url ?? '');
@@ -155,6 +156,38 @@ async function withHost(
 }
 
 describe('the real Node host serves no WebSocket and mints only through the guard', () => {
+	it.each([
+		`/api/fleet/organizations/${organizationId}/workspaces/22222222-2222-7222-8222-222222222222/mcp-token`,
+		`/api/fleet/organizations/${organizationId}/mcp-connect-grant`,
+	])('preserves the listener and route refusals for %s', async (mintPath) => {
+		await withHost(async (host, centralRequests) => {
+			const oversized = await sendThroughHost({
+				address: host.address,
+				path: mintPath,
+				method: 'POST',
+				headers: { 'content-type': 'application/json', origin: issuer },
+				body: ' '.repeat(1025),
+			});
+			const repeatedType = (method: string, extraHeader = ''): Promise<string> =>
+				rawExchange(host.address, [
+					`${method} ${mintPath} HTTP/1.1\r\nHost: localhost:9000\r\n${extraHeader}Content-Type: application/json\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`,
+				]);
+			const duplicate = await repeatedType('POST');
+			const wrongMethod = await repeatedType('PUT');
+			const upgrade = await repeatedType('POST', 'Upgrade: websocket\r\n');
+
+			expect(oversized).toMatchObject({ status: 413, body: '{"error":"request-too-large"}' });
+			expect(duplicate).toMatch(/^HTTP\/1\.1 415 /u);
+			expect(duplicate).toContain('{"error":"content-type-refused"}');
+			expect(wrongMethod).toMatch(/^HTTP\/1\.1 405 /u);
+			expect(wrongMethod).toMatch(/^allow: POST\r?$/imu);
+			expect(wrongMethod).toContain('{"error":"method-not-allowed"}');
+			expect(upgrade).toMatch(/^HTTP\/1\.1 403 /u);
+			expect(upgrade).toContain('{"error":"upgrade-refused"}');
+			expect(centralRequests).toEqual([]);
+		});
+	});
+
 	it('answers every upgrade with plain HTTP, and central sees none of them', async (): Promise<void> => {
 		await withHost(async (host, centralRequests): Promise<void> => {
 			// Act: the retired person link, the retired machine link via sign-in, and a mint path.

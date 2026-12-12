@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { matchMcpPortalMintPath } from '#sign-in-core/contracts/mcp-portal-mint';
 import { workspaceMemberCandidateLookupPath } from '#sign-in-core/contracts/organization-membership';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import {
@@ -31,6 +32,7 @@ export function isPublicSignInRoute(
 	if (machineLoginEnabled && isMachineLoginRoute(pathname, method)) return true;
 	if (pathname === switchboardSignOutPath) return method === 'POST';
 	// A person-link mint; the route itself answers 405 to anything but a POST.
+	if (matchMcpPortalMintPath(pathname)?.kind === 'mint') return true;
 	if (matchPersonLinkTokenPath(pathname)?.kind === 'mint') return true;
 	if (pathname === '/' || pathname === '/api/auth/error' || pathname === '/consent')
 		return method === 'GET';

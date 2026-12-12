@@ -1,4 +1,8 @@
-import { normalizeToolPortalOrigin } from '@agent-collaboration/tool-access/contracts';
+import {
+	normalizeToolPortalOrigin,
+	mcpPortalTokenAudience,
+	mcpConnectGrantAudience,
+} from '@agent-collaboration/tool-access/contracts';
 import { z } from 'zod';
 
 import { organizationStatementLifetimeSeconds } from '#sign-in-core/contracts/organization-statement';
@@ -257,6 +261,8 @@ export const signInConfigurationSchema = z
 			});
 		// A token for one audience must never be accepted by another: every configured audience differs.
 		const audiences = [
+			mcpPortalTokenAudience,
+			mcpConnectGrantAudience,
 			configuration.managementAudience,
 			configuration.centralIdentityAudience,
 			configuration.centralAdminAudience,

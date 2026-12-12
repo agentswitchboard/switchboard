@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import {
 	isLoopbackListenHost,
 	isStagingVerificationTailnetIssuer,
+	matchMcpPortalMintPath,
 	matchPersonLinkTokenPath,
 	personLinkMintBodyLimitBytes,
 	privateResponseHeaders,
@@ -54,7 +55,7 @@ interface ReceiveRequestProps {
 
 /**
  * The most body bytes the listener holds for any request before the shared handler. Sign-in's
- * own forms and JSON bodies are a few kilobytes; a person-link mint is held to its own 1 KiB.
+ * own forms and JSON bodies are a few kilobytes. Person-link and MCP mints share a 1 KiB limit.
  */
 const signInRequestBodyLimitBytes = 1024 * 1024;
 
@@ -103,7 +104,8 @@ async function receiveRequest(props: ReceiveRequestProps): Promise<ReceivedReque
 			}),
 		};
 	}
-	const mintPath = matchPersonLinkTokenPath(head.url.pathname);
+	const mintPath =
+		matchPersonLinkTokenPath(head.url.pathname) ?? matchMcpPortalMintPath(head.url.pathname);
 	const limit = mintPath === null ? signInRequestBodyLimitBytes : personLinkMintBodyLimitBytes;
 	const declared = props.request.headers['content-length'];
 	if (declared !== undefined && Number(declared) > limit)

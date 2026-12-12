@@ -6,6 +6,10 @@ import {
 	type CanonicalIntent,
 } from '#tool-vault-core/canonical-intent-digest';
 import {
+	centralCallerRequestSchema,
+	centralListToolsReplySchema,
+	type CentralCallerRequest,
+	type CentralListToolsReply,
 	centralEntryHeaderName,
 	centralPollDecisionReplySchema,
 	centralPortalRequestSchema,
@@ -50,8 +54,10 @@ export interface ControlledCentral {
 	readonly requests: {
 		readonly path: string;
 		readonly entry: string | null;
-		readonly body: CentralPortalRequest;
+		readonly body: CentralPortalRequest | CentralCallerRequest;
 	}[];
+	listResponder: () => CentralListToolsReply;
+	startResponder: () => CentralPollDecisionReply;
 	pollResponder: (request: CentralPollRequest) => CentralPollDecisionReply;
 	settleResponder: (request: CentralSettleCallRequest) => CentralSettleReply;
 	/** Replaceable so a test can answer outside the contract and watch Vault refuse it. */
@@ -60,11 +66,18 @@ export interface ControlledCentral {
 
 /** Answers one parsed portal request through the responders, validating the reply shape. */
 export function answerPortalRequest(
-	body: CentralPortalRequest,
-	responders: Pick<ControlledCentral, 'pollResponder' | 'settleResponder'>,
-): CentralPollDecisionReply | CentralSettleReply {
+	body: CentralPortalRequest | CentralCallerRequest,
+	responders: Pick<
+		ControlledCentral,
+		'pollResponder' | 'settleResponder' | 'listResponder' | 'startResponder'
+	>,
+): CentralPollDecisionReply | CentralSettleReply | CentralListToolsReply {
 	const { call } = body;
 	switch (call.operation) {
+		case 'listTools':
+			return centralListToolsReplySchema.parse(responders.listResponder());
+		case 'evaluateAndStart':
+			return centralPollDecisionReplySchema.parse(responders.startResponder());
 		case 'pollDecision':
 			return centralPollDecisionReplySchema.parse(
 				responders.pollResponder({ organizationId: body.organizationId, call }),
@@ -83,10 +96,14 @@ export function answerPortalRequest(
 export function createControlledCentral(): ControlledCentral {
 	const central: ControlledCentral = {
 		requests: [],
+		listResponder: () => ({ result: 'tools', tools: [] }),
+		startResponder: () => ({ result: 'refused', reason: { kind: 'denied' } }),
 		pollResponder: pendingReply,
 		settleResponder: (request) => ({ result: 'settled', operationId: request.call.operationId }),
 		fetchCentral: async (request) => {
-			const body = centralPortalRequestSchema.parse(await request.json());
+			const body = centralPortalRequestSchema
+				.or(centralCallerRequestSchema)
+				.parse(await request.json());
 			central.requests.push({
 				path: new URL(request.url).pathname,
 				entry: request.headers.get(centralEntryHeaderName),
@@ -124,10 +141,7 @@ async function readRequestBody(request: IncomingMessage): Promise<string> {
 export async function startLocalUpstream(): Promise<LocalUpstream> {
 	const requests: RecordedUpstreamRequest[] = [];
 	const held: ServerResponse[] = [];
-	let announceHang: () => void = () => undefined;
-	const hangReached = new Promise<void>((resolve) => {
-		announceHang = resolve;
-	});
+	const { promise: hangReached, resolve: announceHang } = Promise.withResolvers<void>();
 	const server: Server = createServer((request, response) => {
 		void readRequestBody(request).then((body) => {
 			const path = request.url ?? '/';

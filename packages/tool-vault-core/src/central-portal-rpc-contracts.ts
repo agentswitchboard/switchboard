@@ -1,4 +1,4 @@
-import { isMcpToolName } from '@agent-collaboration/tool-host-core';
+import { exposedToolNameSchema, isMcpToolName } from '@agent-collaboration/tool-host-core';
 import { z } from 'zod';
 
 import type {
@@ -17,8 +17,8 @@ import { canonicalUuidV7Schema } from '#tool-vault-core/vault-entity-identifiers
  * The wire mirrors `codex-router` `central-link-protocol::mcp_control_plane_rpc`
  * (`McpPortalRequest`, `McpPortalOp`, `McpPortalReply`, `ArmedDispatch`, `McpPortalRefusal`):
  * camelCase fields, `operation`/`result`/`kind` tags, closed codes in their camelCase wire
- * spelling, and no unknown field (`deny_unknown_fields`). This module models the two calls Vault
- * makes in this slice, `pollDecision` and `settleOperation`. Every reply is parsed here; anything
+ * spelling, and no unknown field (`deny_unknown_fields`). Caller and continuation calls have separate credentials.
+ * Every reply is parsed here; anything
  * outside the contract is refused, never trusted.
  */
 export const centralMcpPortalPath = '/internal/mcp-portal';
@@ -218,7 +218,49 @@ const settleOutcomeSchema = z.discriminatedUnion('kind', [
 ]);
 export type CentralSettleOutcome = z.infer<typeof settleOutcomeSchema>;
 
-/** `McpPortalRequest` for the calls Vault makes, as Central receives them. */
+const listToolsCallSchema = z.strictObject({
+	operation: z.literal('listTools'),
+	callerToken: z.string().min(1),
+	workspaceId: canonicalUuidV7Schema,
+});
+const evaluateAndStartCallSchema = listToolsCallSchema.extend({
+	operation: z.literal('evaluateAndStart'),
+	exposedToolName: exposedToolNameSchema,
+	arguments: canonicalJsonValueSchema,
+	operationKey: canonicalUuidV7Schema.nullable().optional(),
+});
+export const centralCallerRequestSchema = z.strictObject({
+	organizationId: canonicalUuidV7Schema,
+	call: z.discriminatedUnion('operation', [listToolsCallSchema, evaluateAndStartCallSchema]),
+});
+export type CentralCallerRequest = z.infer<typeof centralCallerRequestSchema>;
+export const centralListToolsReplySchema = z.discriminatedUnion('result', [
+	z.strictObject({
+		result: z.literal('tools'),
+		tools: z.array(
+			z.strictObject({
+				exposedName: exposedToolNameSchema,
+				attachmentId: canonicalUuidV7Schema,
+				toolName: mcpToolNameSchema,
+				inputSchema: canonicalJsonValueSchema,
+				loadingMode: z.enum(['direct', 'indirect']),
+			}),
+		),
+	}),
+	z.strictObject({ result: z.literal('refused'), reason: refusalSchema }),
+]);
+export type CentralListToolsReply = z.infer<typeof centralListToolsReplySchema>;
+export type CentralListToolsRequest = Readonly<
+	Omit<z.infer<typeof listToolsCallSchema>, 'operation'> & { organizationId: string }
+>;
+export type CentralEvaluateAndStartRequest = Readonly<
+	Omit<z.infer<typeof evaluateAndStartCallSchema>, 'operation'> & { organizationId: string }
+>;
+/** Evaluation and polling return the same set of operation states. */
+export const centralEvaluateAndStartReplySchema = centralPollDecisionReplySchema;
+export type CentralEvaluateAndStartReply = z.infer<typeof centralEvaluateAndStartReplySchema>;
+
+/** Continuations and settlements never carry a caller JWT. */
 export const centralPortalRequestSchema = z
 	.object({
 		organizationId: z.string().min(1).max(128),
@@ -264,13 +306,15 @@ export class CentralPortalRpcError extends Error {
 }
 
 export interface CentralPortalRpcClient {
+	listTools(request: CentralListToolsRequest): Promise<CentralListToolsReply>;
+	evaluateAndStart(request: CentralEvaluateAndStartRequest): Promise<CentralEvaluateAndStartReply>;
 	pollDecision(request: CentralPollDecisionRequest): Promise<CentralPollDecisionReply>;
 	settle(request: CentralSettleRequest): Promise<CentralSettleReply>;
 }
 
 async function callCentral<Answer>(
 	fetchCentral: CentralPortalFetch,
-	body: CentralPortalRequest,
+	body: CentralPortalRequest | CentralCallerRequest,
 	answerSchema: z.ZodType<Answer>,
 ): Promise<Answer> {
 	const response = await fetchCentral(
@@ -319,6 +363,38 @@ export function createCentralPortalRpcClient(
 	fetchCentral: CentralPortalFetch,
 ): CentralPortalRpcClient {
 	return {
+		listTools: async ({ organizationId, callerToken, workspaceId }) =>
+			callCentral(
+				fetchCentral,
+				centralCallerRequestSchema.parse({
+					organizationId,
+					call: { operation: 'listTools', callerToken, workspaceId },
+				}),
+				centralListToolsReplySchema,
+			),
+		evaluateAndStart: async ({
+			organizationId,
+			callerToken,
+			workspaceId,
+			exposedToolName,
+			arguments: args,
+			operationKey,
+		}) =>
+			callCentral(
+				fetchCentral,
+				centralCallerRequestSchema.parse({
+					organizationId,
+					call: {
+						operation: 'evaluateAndStart',
+						callerToken,
+						workspaceId,
+						exposedToolName,
+						arguments: args,
+						operationKey: operationKey ?? null,
+					},
+				}),
+				centralEvaluateAndStartReplySchema,
+			),
 		pollDecision: async (request) =>
 			requireReplyForOperation(
 				await callCentral(

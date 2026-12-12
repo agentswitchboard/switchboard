@@ -1031,6 +1031,9 @@ importers:
 
   packages/tool-vault-core:
     dependencies:
+      '@agent-collaboration/tool-access':
+        specifier: workspace:*
+        version: link:../tool-access
       '@agent-collaboration/tool-host-core':
         specifier: workspace:*
         version: link:../tool-host-core

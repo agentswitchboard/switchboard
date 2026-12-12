@@ -80,3 +80,4 @@ export {
 	personFleetTokenBindingSchema,
 	type PersonFleetTokenClaims,
 } from '#sign-in-core/contracts/person-fleet-token';
+export * from '#sign-in-core/contracts/mcp-portal-mint';

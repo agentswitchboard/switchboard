@@ -5,6 +5,8 @@ export * from '#tool-access/contracts/compiled-google-command-set';
 export * from '#tool-access/contracts/google-application-id';
 export * from '#tool-access/contracts/json-value';
 export * from '#tool-access/contracts/mcp-approval-profile';
+export * from '#tool-access/contracts/mcp-portal-caller-token';
+export * from '#tool-access/contracts/mcp-connect-grant-token';
 export * from '#tool-access/contracts/portal-contracts/index';
 export * from '#tool-access/contracts/tool-selectors';
 export * from '#tool-access/contracts/agent-proof';

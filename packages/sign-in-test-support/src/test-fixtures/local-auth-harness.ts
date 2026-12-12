@@ -6,6 +6,7 @@ import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 import {
+	matchMcpPortalMintPath,
 	matchPersonLinkTokenPath,
 	stagingVerificationOwnerSessionPath,
 	signInSchema,
@@ -483,7 +484,8 @@ export async function startLocalAuthHarness(
 				const exactRelay =
 					!gatewayRequest &&
 					!browserNavigation &&
-					(matchPersonLinkTokenPath(pathnameOnly) !== null ||
+					(matchMcpPortalMintPath(pathnameOnly) !== null ||
+						matchPersonLinkTokenPath(pathnameOnly) !== null ||
 						pathnameOnly === stagingVerificationOwnerSessionPath);
 				const workerFetch = {
 					method: request.method ?? 'GET',

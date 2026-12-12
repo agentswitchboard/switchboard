@@ -192,6 +192,14 @@ async function recordingListener(): Promise<{
 }
 
 const mintPath = '/api/fleet/organizations/11111111-1111-7111-8111-111111111111/ws/cli-token';
+const organizationPath = '/api/fleet/organizations/11111111-1111-7111-8111-111111111111';
+const mcpMints = [
+	{
+		name: 'MCP caller token',
+		path: `${organizationPath}/workspaces/22222222-2222-7222-8222-222222222222/mcp-token`,
+	},
+	{ name: 'MCP connect grant', path: `${organizationPath}/mcp-connect-grant` },
+] as const;
 
 describe('Node sign-in HTTP transport bounds every body before the handler', () => {
 	it('never waits for or buffers a GET body: the handler answers while the body is still owed', async () => {
@@ -214,6 +222,7 @@ describe('Node sign-in HTTP transport bounds every body before the handler', () 
 
 	it.each([
 		{ name: 'a mint', path: mintPath, declared: 1025 },
+		...mcpMints.map((mint) => ({ ...mint, declared: 1025 })),
 		{ name: 'any route', path: '/api/auth/sign-in/social', declared: 1_048_577 },
 	])(
 		'answers $name declaring more than its cap 413 and closes, before any handler',
@@ -257,14 +266,14 @@ describe('Node sign-in HTTP transport bounds every body before the handler', () 
 	});
 
 	it.each([
-		{ client: 'web', second: 'Content-Type: text/plain' },
-		{ client: 'cli', second: 'content-type: application/x-www-form-urlencoded' },
+		{ name: 'web', path: `${organizationPath}/ws/web-token`, second: 'Content-Type: text/plain' },
+		{ name: 'cli', path: mintPath, second: 'content-type: application/x-www-form-urlencoded' },
+		...mcpMints.map((mint) => ({ ...mint, second: 'content-type: application/json' })),
 	])(
-		'answers a $client mint sending two Content-Type headers 415 and closes, before any handler',
-		async ({ client, second }) => {
+		'answers a $name mint sending two Content-Type headers 415 and closes, before any handler',
+		async ({ path, second }) => {
 			// Arrange
 			const listener = await recordingListener();
-			const path = `/api/fleet/organizations/11111111-1111-7111-8111-111111111111/ws/${client}-token`;
 			try {
 				// Act: Node keeps only the first Content-Type in `headers`; the second line must still count.
 				const reply = await rawExchange(listener.address, [
@@ -279,6 +288,30 @@ describe('Node sign-in HTTP transport bounds every body before the handler', () 
 				expect(reply.toLowerCase()).toContain('connection: close');
 				expect(reply).toContain('{"error":"content-type-refused"}');
 				expect(listener.handled).toEqual([]);
+			} finally {
+				await listener.close();
+			}
+		},
+	);
+
+	it.each(mcpMints)(
+		'$name passes exactly 1024 bytes and refuses byte 1025 before the handler',
+		async ({ path }) => {
+			const listener = await recordingListener();
+			try {
+				const head = `POST ${path} HTTP/1.1\r\nHost: sign-in.invalid\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n`;
+				const firstChunk = `400\r\n${' '.repeat(1024)}\r\n`;
+				const accepted = await rawExchange(listener.address, [head, firstChunk, '0\r\n\r\n']);
+				const rejected = await rawExchange(listener.address, [
+					head,
+					firstChunk,
+					'1\r\n \r\n0\r\n\r\n',
+				]);
+
+				expect(accepted.split('\r\n')[0]).toBe('HTTP/1.1 200 OK');
+				expect(rejected.split('\r\n')[0]).toBe('HTTP/1.1 413 Payload Too Large');
+				expect(rejected).toContain('{"error":"request-too-large"}');
+				expect(listener.handled).toEqual([{ method: 'POST', path, bytes: 1024 }]);
 			} finally {
 				await listener.close();
 			}

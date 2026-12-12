@@ -5,24 +5,22 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { CanonicalIntent } from '#tool-vault-core/canonical-intent-digest';
 import {
 	CentralPortalRpcError,
-	createCentralPortalRpcClient,
 	type CentralPollDecisionReply,
 	type CentralSettledAmbiguity,
 } from '#tool-vault-core/central-portal-rpc-contracts';
-import { openNodeVaultSqliteDatabase } from '#tool-vault-core/node-sqlite/node-vault-sqlite-database';
 import { sealPollCapabilityV1 } from '#tool-vault-core/vault-capability-sealing';
+import {
+	createTestDispatch,
+	seedTestDispatchVault,
+} from '#tool-vault-core/vault-dispatch-test-ports';
 import type { VaultKekRing } from '#tool-vault-core/vault-kek-ring';
-import { createOrgVaultSession, type OrgVaultAccess } from '#tool-vault-core/vault-org-session';
-import { createVaultOutboundGuard } from '#tool-vault-core/vault-outbound-guard';
 import {
 	callerAuthenticationUnavailableMessage,
-	createVaultPortalDispatch,
 	pollCapabilityNotAcceptedMessage,
 } from '#tool-vault-core/vault-portal-dispatch';
 import {
 	armedDispatchFor,
 	createControlledCentral,
-	seedCredentialThroughCeremony,
 	startLocalUpstream,
 	type CentralArmedReply,
 	type ControlledCentral,
@@ -30,10 +28,7 @@ import {
 } from '#tool-vault-core/vault-portal-dispatch-test-fixture';
 import {
 	accountLinear,
-	alice,
-	connectorLinear,
 	createTemporaryVaultFile,
-	credentialMaterial,
 	orgA,
 	orgB,
 	syntheticKek,
@@ -82,62 +77,26 @@ beforeEach(async () => {
 	deadline = new AbortController();
 	requestedDeadlinesMs = [];
 	vaultFile = createTemporaryVaultFile();
-	const { store } = vaultFile.open(syntheticKeyRing(1));
-	expect((await store.bootKeyRing(nowMs)).ok).toBe(true);
-	await seedCredentialThroughCeremony(store, {
-		ceremonyId: syntheticUuidV7(1),
-		personId: alice,
-		connectorId: connectorLinear,
-		accountId: accountLinear,
-		targetGeneration: 1,
-		material: credentialMaterial(accessToken, { allowedHosts: [pinnedHost] }),
-		nowMs,
-	});
+	await seedTestDispatchVault(vaultFile, nowMs, accessToken);
 });
 afterEach(() => {
 	vaultFile.dispose();
 });
 
 function dispatchWith(keyRing: VaultKekRing): VaultDispatchPort {
-	const database = openNodeVaultSqliteDatabase({ filePath: vaultFile.filePath });
-	const session = createOrgVaultSession({
-		orgId: orgA,
+	return createTestDispatch({
 		keyRing,
-		transactions: database.transactions,
-	});
-	const orgVaults: OrgVaultAccess = {
-		unlockForArmedDispatch: async (orgId, target) => {
-			expect(orgId).toBe(orgA);
-			return await session.unlockForArmedDispatch(target, nowMs);
+		central,
+		upstream,
+		vaultFile,
+		nowMs,
+		resolve: () => resolvedAddresses,
+		deadline: (timeoutMs) => {
+			requestedDeadlinesMs.push(timeoutMs);
+			return deadline.signal;
 		},
-		recordDispatchAudit: async (orgId, record) => {
-			expect(orgId).toBe(orgA);
-			return await session.recordDispatchAudit(record, nowMs);
-		},
-	};
-	return createVaultPortalDispatch({
-		keyRing,
-		nowMs: () => nowMs,
-		central: createCentralPortalRpcClient(central.fetchCentral),
-		orgVaults,
-		outbound: createVaultOutboundGuard({
-			fetch: async (url, init) =>
-				await fetch(`${upstream.origin}${new URL(url).pathname}`, {
-					method: init.method,
-					headers: init.headers,
-					body: init.body,
-					redirect: init.redirect,
-					signal: init.signal,
-				}),
-			resolveHostAddresses: async () => resolvedAddresses,
-			createDeadlineSignal: (timeoutMs) => {
-				requestedDeadlinesMs.push(timeoutMs);
-				return deadline.signal;
-			},
-		}),
 	});
 }
-
 function intentFor(path: string, overrides: Partial<CanonicalIntent> = {}): CanonicalIntent {
 	return {
 		workspaceId,
