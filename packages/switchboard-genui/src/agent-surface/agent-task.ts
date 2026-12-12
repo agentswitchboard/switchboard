@@ -143,7 +143,8 @@ export type AskDecision<Request> =
 				| 'task-limit'
 				| 'answer-in-progress'
 				| 'committing'
-				| 'unconfirmed';
+				| 'unconfirmed'
+				| 'no-longer-available';
 	  };
 
 /**

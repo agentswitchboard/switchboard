@@ -252,6 +252,42 @@ describe('Task stream budgets and rollback', () => {
 		},
 	);
 
+	it('resets idle on a frame at 10s but stalls at 25s despite blank and partial bytes at 20s', async () => {
+		const timer = controlledClock();
+		const encoder = new TextEncoder();
+		const stillReadingAt: number[] = [];
+		async function* timedChunks(): AsyncGenerator<Uint8Array> {
+			yield encoder.encode(lines(root));
+			timer.advance(10_000);
+			yield encoder.encode(lines(reply));
+			timer.advance(5_000);
+			yield encoder.encode('\n');
+			stillReadingAt.push(15_000);
+			timer.advance(5_000);
+			yield encoder.encode('\n');
+			yield encoder.encode('{"type":"do');
+			timer.advance(4_999);
+			yield encoder.encode('ne"}');
+			stillReadingAt.push(24_999);
+			timer.advance(1);
+			// A reset on raw bytes would accept this final line instead of timing out.
+			yield encoder.encode('\n');
+		}
+		const result = await consumeTaskStream({
+			stream: timedChunks(),
+			frameSchema: frames,
+			timer,
+			hasExistingDraft: false,
+		});
+		expect(stillReadingAt).toEqual([15_000, 24_999]);
+		expect(result).toMatchObject({
+			kind: 'interrupted',
+			reason: 'stalled',
+			partialReplyText: 'partial',
+		});
+		expect(timer.pending()).toBe(0);
+	});
+
 	it('expires at 60 seconds even when each new frame arrives within 15 seconds', async () => {
 		const timer = controlledClock();
 		async function* busy(): AsyncGenerator<string> {
@@ -278,6 +314,25 @@ describe('Task stream budgets and rollback', () => {
 });
 
 describe('Task lifecycle (V8)', () => {
+	it('refuses a new ask after the target disappears and lets Cancel end the task', () => {
+		const store = storeForTest();
+		const pressing = beginTaskCommit(complete(working(), 'original'), attempt);
+		if (!pressing) throw new Error('Press refused');
+		const saved = written(store.startTask(pressing));
+		const outcome = settleTaskCommitOutcome(saved, { kind: 'target-gone' });
+		if (outcome.kind !== 'save') throw new Error('Lost unavailable task');
+		const unavailable = written(store.saveTask(outcome.task));
+		expect(unavailable.state.kind).toBe('no-longer-available');
+		expect(decideAgentAsk(unavailable, 'Try again', () => id(2))).toEqual({
+			kind: 'refuse',
+			reason: 'no-longer-available',
+		});
+		expect(store.read()).toEqual({ kind: 'active', task: unavailable });
+		store.endTask(unavailable.taskId);
+		expect(store.read()).toEqual({ kind: 'ended', taskId: unavailable.taskId });
+		expect(store.restore()).toEqual({ kind: 'none' });
+	});
+
 	it('keeps one draft, rejects undeclared actions and individual invalid fills, and refuses ask 21', () => {
 		const result = applyCompletedTaskAnswer({
 			task: working(),
@@ -488,7 +543,11 @@ it('checks the stored task against the state table after every generated operati
 				if (operation === 'ask') {
 					sequence += 1;
 					const decision = decideAgentAsk(task, 'New workspace', () => id(sequence));
-					if (
+					if (phase === 'no-longer-available') {
+						expect(decision).toEqual({ kind: 'refuse', reason: 'no-longer-available' });
+						expect(store.read()).toEqual(snapshot);
+						reached.add('refuse:no-longer-available');
+					} else if (
 						count >= 20 ||
 						phase === 'working' ||
 						phase === 'committing' ||
@@ -500,7 +559,7 @@ it('checks the stored task against the state table after every generated operati
 								count >= 20 ? 'task-limit' : phase === 'working' ? 'answer-in-progress' : phase,
 						});
 						expect(store.read()).toEqual(snapshot);
-					} else if (phase !== 'no-longer-available') {
+					} else {
 						turnId = id(sequence);
 						expect(decision).toEqual({
 							kind: 'send',
@@ -511,7 +570,7 @@ it('checks the stored task against the state table after every generated operati
 						else written(store.saveTask(followUp(task, turnId)));
 						count += 1;
 						phase = 'working';
-					} else continue;
+					}
 				} else if (task === null) throw new Error('Missing active task');
 				else if (operation === 'cancel') {
 					store.endTask(task.taskId);
@@ -609,6 +668,7 @@ it('checks the stored task against the state table after every generated operati
 		},
 		{ testCases: 300, seed: 20261212, derandomize: true, database: hegel.Database.disabled },
 	);
+	expect(reached.has('refuse:no-longer-available')).toBe(true);
 	for (const path of [
 		'empty/ask',
 		'working/ask',

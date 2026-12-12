@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -19,7 +19,7 @@ import {
 	nodeSignInSettingsSchema,
 	openNodeSignInDatabase,
 } from '@agent-collaboration/sign-in-host-node';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { controlledSignInIds } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 
@@ -45,6 +45,22 @@ const VALID_COMPOSE_PAYLOAD = {
 	task: { turns: [], draft: null },
 };
 
+const fixtureDirectories = new Map<string, (() => void) | null>();
+
+afterEach(async () => {
+	const fixtures = [...fixtureDirectories];
+	fixtureDirectories.clear();
+	await Promise.all(
+		fixtures.map(async ([stateDirectory, closeDatabase]) => {
+			try {
+				closeDatabase?.();
+			} finally {
+				await rm(stateDirectory, { recursive: true, force: true });
+			}
+		}),
+	);
+});
+
 async function createTestSignInConfig(): Promise<{
 	readonly configuration: SignInHttpConfiguration;
 	readonly database: ReturnType<
@@ -55,8 +71,10 @@ async function createTestSignInConfig(): Promise<{
 	>;
 }> {
 	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-12-sign-in-http-compose-'));
+	fixtureDirectories.set(stateDirectory, null);
 	const opened = await openNodeSignInDatabase({ stateDirectory });
 	if (opened.kind !== 'available') throw new Error('Database setup failed');
+	fixtureDirectories.set(stateDirectory, opened.database.close);
 	const settings = nodeSignInSettingsSchema.parse({
 		stateDirectory,
 		centralSocketPath: path.join(stateDirectory, 'central.sock'),

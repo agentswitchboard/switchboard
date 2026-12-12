@@ -164,6 +164,9 @@ describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stri
 	});
 
 	it('strips EVERY Cookie, Authorization, and arbitrary inbound client header on Cloudflare Service Binding across generated header maps', async () => {
+		let unauthCount = 0;
+		let rateLimitedCount = 0;
+		let forwardedCount = 0;
 		await hegel.testAsync(async (tc) => {
 			const scenario = tc.draw(forwarderScenarioGenerator);
 			const inboundHeaders = buildInboundHeaderEntries(scenario);
@@ -202,12 +205,14 @@ describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stri
 			if (!scenario.authenticated) {
 				expect(response.status).toBe(401);
 				expect(captured).toHaveLength(0);
+				unauthCount += 1;
 				return;
 			}
 			if (scenario.rateLimited) {
 				expect(response.status).toBe(429);
 				expect(response.headers.get('retry-after')).toBe('15');
 				expect(captured).toHaveLength(0);
+				rateLimitedCount += 1;
 				return;
 			}
 
@@ -228,10 +233,16 @@ describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stri
 			}
 			const streamedText = await response.text();
 			expect(streamedText.trim()).toBe(SAMPLE_NDJSON);
+			forwardedCount += 1;
 		}, hegelSettings);
+		expect(unauthCount).toBeGreaterThan(0);
+		expect(rateLimitedCount).toBeGreaterThan(0);
+		expect(forwardedCount).toBeGreaterThan(0);
 	});
 
 	it('strips EVERY Cookie, Authorization, and arbitrary client header over a real Node loopback HTTP upstream', async () => {
+		let unauthCount = 0;
+		let forwardedCount = 0;
 		await hegel.testAsync(
 			async (tc) => {
 				const scenario = tc.draw(forwarderScenarioGenerator);
@@ -260,6 +271,7 @@ describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stri
 				if (!scenario.authenticated) {
 					expect(response.status).toBe(401);
 					expect(capturedHttpRequests.length).toBe(beforeCount);
+					unauthCount += 1;
 					return;
 				}
 
@@ -277,9 +289,12 @@ describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stri
 				}
 				const streamedText = await response.text();
 				expect(streamedText.trim()).toBe(SAMPLE_NDJSON);
+				forwardedCount += 1;
 			},
 			{ ...hegelSettings, testCases: 40 },
 		);
+		expect(unauthCount).toBeGreaterThan(0);
+		expect(forwardedCount).toBeGreaterThan(0);
 	});
 
 	it('rejects invalid / unknown-key JSON with 400 and 0 upstream invocations', async () => {

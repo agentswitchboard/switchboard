@@ -26,6 +26,8 @@ export function decideAgentAsk(
 	rawPrompt: string,
 	createId: () => string = newTurnId,
 ): AskDecision<{ readonly prompt: string }> {
+	if (task?.state.kind === 'no-longer-available')
+		return { kind: 'refuse', reason: 'no-longer-available' };
 	const prompt = rawPrompt.trim();
 	if (!prompt) return { kind: 'refuse', reason: 'empty' };
 	if (prompt.length > 600) return { kind: 'refuse', reason: 'ask-too-long' };
