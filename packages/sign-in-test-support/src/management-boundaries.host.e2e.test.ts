@@ -271,6 +271,8 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 		{ endpointName: 'reSignOrganizationsForKeyChange', serverOnly: true },
 		{ endpointName: 'setPassword', serverOnly: true },
 		{ endpointName: 'signJWT', serverOnly: true },
+		{ endpointName: 'signMcpConnectGrantToken', serverOnly: true },
+		{ endpointName: 'signMcpPortalCallerToken', serverOnly: true },
 		{ endpointName: 'signOrganizationStatement', serverOnly: true },
 		{ endpointName: 'signPersonLinkToken', serverOnly: true },
 		{ endpointName: 'verifyJWT', serverOnly: true },

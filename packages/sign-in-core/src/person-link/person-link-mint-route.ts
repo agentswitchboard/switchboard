@@ -1,3 +1,5 @@
+import type { z } from 'zod';
+
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import {
 	personLinkTokenRequestSchema,
@@ -138,6 +140,48 @@ export async function decidePersonLinkMint(props: {
 	readonly ports: PersonLinkMintPorts;
 }): Promise<PersonLinkMintDecision> {
 	const { request, configuration, ports } = props;
+	const access = await authenticatePersonMint({
+		request,
+		configuration,
+		ports,
+		bodySchema: personLinkTokenRequestSchema,
+	});
+	if (access.kind === 'refuse') return access;
+	const { caller, organizationId, issuance } = access;
+	const decision = decidePersonLinkClaims({
+		issuance,
+		client: request.client,
+		issuer: configuration.issuer,
+		audience:
+			request.client === 'web'
+				? configuration.centralWebLinkAudience
+				: configuration.centralCliLinkAudience,
+		subject: caller.personId,
+		sessionId: caller.sessionId,
+		issuedAtSeconds: Math.floor(ports.clock.now() / 1000),
+		tokenId: ports.ids.nextId(),
+	});
+	if (decision.kind === 'refused') return refusalForClaims(decision.reason);
+	return { kind: 'authorized', organizationId, claims: decision.claims, request: access.body };
+}
+
+/** Shared H3 request checks and F1 organization lock, before any caller may sign. */
+export async function authenticatePersonMint<Body>(props: {
+	readonly request: PersonLinkMintRequest;
+	readonly configuration: Pick<MintConfiguration, 'issuer' | 'accessTokenSeconds'>;
+	readonly ports: PersonLinkMintPorts;
+	readonly bodySchema: z.ZodType<Body>;
+}): Promise<
+	| PersonLinkMintRefusal
+	| {
+			readonly kind: 'authenticated';
+			readonly caller: PersonLinkCaller;
+			readonly organizationId: OrganizationId;
+			readonly body: Body;
+			readonly issuance: Parameters<typeof decidePersonLinkClaims>[0]['issuance'];
+	  }
+> {
+	const { request, configuration, ports } = props;
 	if (request.method !== 'POST') return personLinkMintRefusal(405, 'method-not-allowed');
 	if (request.headers.has('upgrade')) return personLinkMintRefusal(403, 'upgrade-refused');
 	const shape =
@@ -150,7 +194,7 @@ export async function decidePersonLinkMint(props: {
 	const read = await request.readBody();
 	if (read.kind === 'too-large') return personLinkMintRefusal(413, 'request-too-large');
 	if (read.kind === 'not-json') return personLinkMintRefusal(400, 'invalid-request');
-	const body = personLinkTokenRequestSchema.safeParse(read.value);
+	const body = props.bodySchema.safeParse(read.value);
 	if (!body.success) return personLinkMintRefusal(400, 'invalid-request');
 	const organization = organizationIdSchema.safeParse(request.organizationSegment);
 	if (!organization.success) return personLinkMintRefusal(403, 'organization-refused');
@@ -166,7 +210,12 @@ export async function decidePersonLinkMint(props: {
 	const snapshot = await ports.readAuthorizationSnapshot(caller, organizationId);
 	if (snapshot.kind === 'store-unavailable')
 		return personLinkMintRefusal(503, 'authorization-unavailable');
-	const decision = decidePersonLinkClaims({
+
+	return {
+		kind: 'authenticated',
+		caller,
+		organizationId,
+		body: body.data,
 		issuance: {
 			snapshot: snapshot.value,
 			snapshotAt,
@@ -174,21 +223,8 @@ export async function decidePersonLinkMint(props: {
 			loadedPolicyDigest: fleetPermissionPolicyDigest,
 			permissionsForRole: ports.permissionsForRole,
 		},
-		client: request.client,
-		issuer: configuration.issuer,
-		audience:
-			request.client === 'web'
-				? configuration.centralWebLinkAudience
-				: configuration.centralCliLinkAudience,
-		subject: caller.personId,
-		sessionId: caller.sessionId,
-		issuedAtSeconds: Math.floor(ports.clock.now() / 1000),
-		tokenId: ports.ids.nextId(),
-	});
-	if (decision.kind === 'refused') return refusalForClaims(decision.reason);
-	return { kind: 'authorized', organizationId, claims: decision.claims, request: body.data };
+	};
 }
-
 type RequestShape =
 	| { readonly kind: 'browser' }
 	| {
@@ -278,7 +314,7 @@ async function authenticateCli(
 }
 
 /** A live session that ended is 401; every missing authority is the same silent 403. */
-function refusalForClaims(reason: PersonLinkClaimsRefusal): PersonLinkMintRefusal {
+export function refusalForClaims(reason: PersonLinkClaimsRefusal): PersonLinkMintRefusal {
 	switch (reason) {
 		case 'no-session':
 		case 'session-expired':

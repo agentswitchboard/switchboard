@@ -7,6 +7,8 @@ import {
 } from '#sign-in-core/request-limits/request-limit-policy';
 
 it.each([
+	['/api/fleet/organizations/org/workspaces/ws/mcp-token', 'person-link-token', 30, 60],
+	['/api/fleet/organizations/org/mcp-connect-grant', 'person-link-token', 30, 60],
 	['/api/auth/sign-in/social', 'sign-in', 3, 10],
 	['/api/auth/sign-up/email', 'sign-in', 3, 10],
 	['/api/auth/callback/google', 'callback-passkey', 10, 60],

@@ -34,6 +34,7 @@
 		"test": "vitest run --root ../../ --config vitest.config.ts --project unit packages/tool-vault-core/src"
 	},
 	"dependencies": {
+		"@agent-collaboration/tool-access": "workspace:*",
 		"@agent-collaboration/tool-host-core": "workspace:*",
 		"drizzle-orm": "0.45.2",
 		"zod": "^4.4.3"

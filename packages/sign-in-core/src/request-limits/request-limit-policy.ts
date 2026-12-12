@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { matchMcpPortalMintPath } from '#sign-in-core/contracts/mcp-portal-mint';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import { stagingVerificationOwnerSessionPath } from '#sign-in-core/staging-verification/staging-verification-request';
 
@@ -140,6 +141,7 @@ export function classifySignInRequest(
 		return 'device-decision';
 	if (pathname === '/api/auth/device/code') return 'device-code-request';
 	if (pathname === '/api/auth/oauth2/token') return 'oauth-token';
+	if (matchMcpPortalMintPath(pathname) !== null) return 'person-link-token';
 	if (matchPersonLinkTokenPath(pathname) !== null) return 'person-link-token';
 	if (
 		['/sign-in', '/owner-ready', '/organization-admin', '/api/auth/owner/bootstrap'].includes(

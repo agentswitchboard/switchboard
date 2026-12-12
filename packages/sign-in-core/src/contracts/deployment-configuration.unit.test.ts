@@ -155,3 +155,13 @@ it.each(['centralWebLinkAudience', 'centralCliLinkAudience'] as const)(
 		expect([distinct.success, shared.success]).toEqual([true, false]);
 	},
 );
+
+it.each(['switchboard-mcp-portal', 'switchboard-mcp-connect'])(
+	'reserves the MCP audience %s',
+	(audience) => {
+		expect(
+			signInConfigurationSchema.safeParse({ ...configuration, centralCliLinkAudience: audience })
+				.success,
+		).toBe(false);
+	},
+);

@@ -1,4 +1,10 @@
+import {
+	mcpPortalSubject,
+	type McpPortalCallerTokenVerifier,
+	type McpPortalCallerProof,
+} from '@agent-collaboration/tool-access/contracts';
 import type {
+	ApprovalFinalDecision,
 	ApprovalPollDecision,
 	VaultDispatchPort,
 	VaultEvaluateAndStartResult,
@@ -14,12 +20,14 @@ import {
 	canonicalIntentOfArmedDispatch,
 	type CentralArmedDispatch,
 	type CentralPortalRpcClient,
+	type CentralPollDecisionReply,
 	type CentralSettleOutcome,
 } from '#tool-vault-core/central-portal-rpc-contracts';
 import { parseUpstreamToolResult } from '#tool-vault-core/upstream-tool-result-parsing';
 import { constantTimeTextEqual } from '#tool-vault-core/vault-byte-encoding';
 import {
 	openPollCapabilityV1,
+	sealPollCapabilityV1,
 	pollDecisionMethod,
 	type PollCapabilityPayloadV1,
 } from '#tool-vault-core/vault-capability-sealing';
@@ -38,10 +46,8 @@ import { normalizeAllowedHosts } from '#tool-vault-core/vault-store-port';
  * The private Dispatch & Vault behind the Portal's `VaultDispatchPort` (program design §1,
  * trust boundary 2), one implementation for Cloudflare and Node:
  *
- * - **Normal calls** (`listTools`, `evaluateAndStart`) are refused `unauthenticated` with no
- *   Central, Vault store or upstream effect until the Stage 1 `aud = "switchboard-mcp-portal"`
- *   JWT verifier ships. A poll capability is never accepted here, and no caller-supplied org is
- *   ever trusted.
+ * - **Normal calls** (`listTools`, `evaluateAndStart`) require a workspace-bound caller JWT.
+ *   Without a verifier, or with a poll capability, the request stops before Central.
  * - **Continuation polls** (`pollDecision`) authenticate the sealed `poll_capability` and take
  *   `(org_id, op_id, central_poll_token)` from it alone. On Central's `armed` answer the canonical
  *   invocation is checked (workspace, intent digest, account generation, pinned hosts) before the
@@ -63,17 +69,19 @@ function isJsonObject(
 
 export interface VaultPortalDispatchProps {
 	readonly keyRing: VaultKekRing;
+	readonly callerTokenVerifier?: McpPortalCallerTokenVerifier;
 	readonly nowMs: () => number;
 	readonly central: CentralPortalRpcClient;
 	readonly orgVaults: OrgVaultAccess;
 	readonly outbound: VaultOutboundGuard;
 }
 
+type DispatchScope = Pick<PollCapabilityPayloadV1, 'orgId' | 'workspaceId' | 'operationId'>;
 type ArmedCheck = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
-/** Central armed exactly the operation the capability authorizes, and the digest is its own. */
+/** Central armed the operation for the authenticated scope, and the digest is its own. */
 async function checkArmedDispatch(
-	capability: PollCapabilityPayloadV1,
+	capability: DispatchScope,
 	armed: CentralArmedDispatch,
 ): Promise<ArmedCheck> {
 	if (!constantTimeTextEqual(armed.orgId, capability.orgId)) {
@@ -164,22 +172,29 @@ function settlementFor(result: VaultOutboundDispatchResult, requestId: string): 
 	}
 }
 
-export function createVaultPortalDispatch(props: VaultPortalDispatchProps): VaultDispatchPort {
-	function refuseCaller(callerToken: string): Extract<VaultListToolsResult, { kind: 'refused' }> {
-		return {
-			kind: 'refused',
-			code: 'unauthenticated',
-			message: callerToken.startsWith(pollCapabilityTokenPrefix)
-				? pollCapabilityNotAcceptedMessage
-				: callerAuthenticationUnavailableMessage,
-		};
-	}
+function centralRefusal(reason: string): Extract<VaultListToolsResult, { kind: 'refused' }> {
+	return {
+		kind: 'refused',
+		code: reason === 'unauthenticated' ? 'unauthenticated' : 'invalid_request',
+		message: 'MCP Portal request refused.',
+	};
+}
+function refuseCaller(callerToken: string): Extract<VaultListToolsResult, { kind: 'refused' }> {
+	return {
+		kind: 'refused',
+		code: 'unauthenticated',
+		message: callerToken.startsWith(pollCapabilityTokenPrefix)
+			? pollCapabilityNotAcceptedMessage
+			: callerAuthenticationUnavailableMessage,
+	};
+}
 
+export function createVaultPortalDispatch(props: VaultPortalDispatchProps): VaultDispatchPort {
 	async function settle(
-		capability: PollCapabilityPayloadV1,
+		capability: DispatchScope,
 		armed: CentralArmedDispatch,
 		settlement: DispatchSettlement,
-	): Promise<ApprovalPollDecision> {
+	): Promise<ApprovalFinalDecision> {
 		try {
 			const settled = await props.central.settle({
 				organizationId: capability.orgId,
@@ -200,7 +215,7 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 	}
 
 	async function recordAudit(
-		capability: PollCapabilityPayloadV1,
+		capability: DispatchScope,
 		intent: CanonicalIntent,
 		outcome: VaultOutboundOutcome,
 		httpStatus: number | null,
@@ -223,10 +238,10 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 	 * refused whatever Central answers, because no upstream request was made.
 	 */
 	async function refuseArmed(
-		capability: PollCapabilityPayloadV1,
+		capability: DispatchScope,
 		armed: CentralArmedDispatch,
 		reason: string,
-	): Promise<ApprovalPollDecision> {
+	): Promise<ApprovalFinalDecision> {
 		await recordAudit(capability, canonicalIntentOfArmedDispatch(armed), 'error', null);
 		await settle(capability, armed, {
 			outcome: { kind: 'ambiguous', reason: 'portalDropped' },
@@ -236,9 +251,9 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 	}
 
 	async function dispatchArmed(
-		capability: PollCapabilityPayloadV1,
+		capability: DispatchScope,
 		armed: CentralArmedDispatch,
-	): Promise<ApprovalPollDecision> {
+	): Promise<ApprovalFinalDecision> {
 		const checked = await checkArmedDispatch(capability, armed);
 		if (!checked.ok) {
 			return await refuseArmed(capability, armed, checked.reason);
@@ -282,10 +297,109 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 			: settled;
 	}
 
+	async function authenticateCaller(request: {
+		readonly callerToken: string;
+		readonly workspaceId: string;
+	}): Promise<McpPortalCallerProof | null> {
+		if (
+			request.callerToken.startsWith(pollCapabilityTokenPrefix) ||
+			props.callerTokenVerifier === undefined
+		)
+			return null;
+		const result = await props.callerTokenVerifier.verify(request.callerToken, {
+			workspaceId: request.workspaceId,
+		});
+		return result.kind === 'verified' ? result.proof : null;
+	}
+	async function finishOperation(
+		scope: DispatchScope,
+		answer: Exclude<CentralPollDecisionReply, { result: 'pending' }>,
+	): Promise<ApprovalFinalDecision> {
+		switch (answer.result) {
+			case 'completed':
+				return isJsonObject(answer.resultJson)
+					? { decision: 'completed', result: answer.resultJson }
+					: { decision: 'ambiguous', reason: 'completed_result_not_an_object' };
+			case 'ambiguous':
+				return { decision: 'ambiguous', reason: 'operation_ambiguous' };
+			case 'notDispatched':
+				return { decision: 'not_dispatched', reason: answer.reason };
+			case 'refused':
+				return { decision: 'refused', reason: answer.reason.kind };
+			case 'armed':
+				return await dispatchArmed(scope, answer.dispatch);
+			default: {
+				const unhandled: never = answer;
+				throw new Error(`unhandled Central decision ${JSON.stringify(unhandled)}`);
+			}
+		}
+	}
 	return {
-		listTools: async (request) => refuseCaller(request.callerToken),
-		evaluateAndStart: async (request): Promise<VaultEvaluateAndStartResult> =>
-			refuseCaller(request.callerToken),
+		async listTools(request) {
+			const proof = await authenticateCaller(request);
+			if (proof === null) return refuseCaller(request.callerToken);
+			const answer = await props.central.listTools({
+				organizationId: proof.organizationId,
+				workspaceId: proof.workspaceId,
+				callerToken: request.callerToken,
+			});
+			if (answer.result === 'refused') return centralRefusal(answer.reason.kind);
+			return {
+				kind: 'listed',
+				tools: answer.tools.flatMap((tool) =>
+					isJsonObject(tool.inputSchema)
+						? [
+								{
+									name: tool.exposedName,
+									description: tool.toolName,
+									inputSchema: tool.inputSchema,
+								},
+							]
+						: [],
+				),
+			};
+		},
+		async evaluateAndStart(request): Promise<VaultEvaluateAndStartResult> {
+			const proof = await authenticateCaller(request);
+			if (proof === null) return refuseCaller(request.callerToken);
+			const { organizationId: orgId, workspaceId } = proof;
+			const answer = await props.central.evaluateAndStart({
+				organizationId: orgId,
+				workspaceId,
+				callerToken: request.callerToken,
+				exposedToolName: request.toolName,
+				arguments: request.arguments,
+				operationKey: request.operationKey,
+			});
+			if (answer.result === 'refused') return centralRefusal(answer.reason.kind);
+			if (answer.result === 'pending') {
+				const expiresAtMs = Date.parse(answer.expiresAt);
+				const pollCapability = await sealPollCapabilityV1(props.keyRing, {
+					orgId,
+					workspaceId,
+					operationId: answer.operationId,
+					principal: mcpPortalSubject(proof.caller),
+					centralPollToken: answer.centralPollToken,
+					expiresAtMs,
+				});
+				return { kind: 'pending', operationId: answer.operationId, pollCapability, expiresAtMs };
+			}
+			const operationId =
+				answer.result === 'armed' ? answer.dispatch.operationId : answer.operationId;
+			const final = await finishOperation({ orgId, workspaceId, operationId }, answer);
+			switch (final.decision) {
+				case 'completed':
+					return { kind: 'completed', result: final.result };
+				case 'refused':
+					return centralRefusal(final.reason);
+				case 'ambiguous':
+					return { kind: 'ambiguous', reason: final.reason };
+				case 'not_dispatched':
+					return { kind: 'not_dispatched', reason: final.reason };
+				default:
+					return final satisfies never;
+			}
+		},
 		pollDecision: async (request): Promise<ApprovalPollDecision> => {
 			const opened = await openPollCapabilityV1({
 				keyRing: props.keyRing,
@@ -305,26 +419,8 @@ export function createVaultPortalDispatch(props: VaultPortalDispatchProps): Vaul
 				operationId: capability.operationId,
 				centralPollToken: capability.centralPollToken,
 			});
-			switch (answer.result) {
-				case 'pending':
-					return { decision: 'pending' };
-				case 'completed':
-					return isJsonObject(answer.resultJson)
-						? { decision: 'completed', result: answer.resultJson }
-						: { decision: 'ambiguous', reason: 'completed_result_not_an_object' };
-				case 'ambiguous':
-					return { decision: 'ambiguous', reason: 'operation_ambiguous' };
-				case 'notDispatched':
-					return { decision: 'not_dispatched', reason: answer.reason };
-				case 'refused':
-					return { decision: 'refused', reason: answer.reason.kind };
-				case 'armed':
-					return await dispatchArmed(capability, answer.dispatch);
-				default: {
-					const unhandled: never = answer;
-					throw new Error(`unhandled Central decision ${JSON.stringify(unhandled)}`);
-				}
-			}
+			if (answer.result === 'pending') return { decision: 'pending' };
+			return finishOperation(capability, answer);
 		},
 	};
 }

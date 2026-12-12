@@ -5,6 +5,7 @@ import { decodeJwt, decodeProtectedHeader } from 'jose';
 import { respondToDeviceApprovalPage } from '#sign-in-core/better-auth/device-approval-page';
 import { renderFactorFormResponse } from '#sign-in-core/better-auth/factor-enrollment-page';
 import { releaseMachineTokenResponse } from '#sign-in-core/better-auth/machine-token-release';
+import { respondToMcpPortalMint } from '#sign-in-core/better-auth/mcp-portal-mint-edge';
 import {
 	minimalOwnerPage,
 	ownerAuthorizationContinuation,
@@ -56,6 +57,7 @@ import {
 	type ComposeRateLimitPolicy,
 	type ComposerProxyTarget,
 } from '#sign-in-core/composer-edge/sign-in-compose-route';
+import { matchMcpPortalMintPath } from '#sign-in-core/contracts/mcp-portal-mint';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
 import {
@@ -407,12 +409,11 @@ export function createSignInHttpHandler(
 				});
 			}
 			passkeyAuditPending = url.pathname === '/api/auth/passkey/verify-authentication';
+			const mcpMint = matchMcpPortalMintPath(url.pathname);
 			const personLinkMint = matchPersonLinkTokenPath(url.pathname);
-			if (personLinkMint?.kind === 'mint')
-				return await respondToPersonLinkMint({
+			if (mcpMint?.kind === 'mint' || personLinkMint?.kind === 'mint') {
+				const edge = {
 					request,
-					client: personLinkMint.client,
-					organizationSegment: personLinkMint.organizationSegment,
 					configuration: configuration.configuration,
 					platform: configuration.platform,
 					store: configuration.store,
@@ -423,7 +424,16 @@ export function createSignInHttpHandler(
 					}),
 					runFleetCall,
 					tracer,
-				});
+				};
+				if (mcpMint?.kind === 'mint')
+					return await respondToMcpPortalMint({ ...edge, route: mcpMint.route });
+				if (personLinkMint?.kind === 'mint')
+					return await respondToPersonLinkMint({
+						...edge,
+						client: personLinkMint.client,
+						organizationSegment: personLinkMint.organizationSegment,
+					});
+			}
 			if (url.pathname === organizationAdminPagePath)
 				return await respondToOrganizationAdmin(request, state);
 			// `/approvals/<requestId>` serves the `/approvals` page focused on that request (D118);

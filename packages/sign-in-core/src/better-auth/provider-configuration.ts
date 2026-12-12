@@ -12,6 +12,7 @@ import { workspaceResourceHasIssuancePolicy } from '#sign-in-core/agent-clients/
 import { authorizationFencedAdapter } from '#sign-in-core/better-auth/authorization-fenced-adapter';
 import { createMachineLoginPlugin } from '#sign-in-core/better-auth/machine-login-plugin';
 import { refuseMachineRevocation } from '#sign-in-core/better-auth/machine-revocation-hook';
+import { createMcpPortalSigningPlugin } from '#sign-in-core/better-auth/mcp-portal-signing-plugin';
 import { signInJwtOptions } from '#sign-in-core/better-auth/native-jwt-options';
 import { createOrganizationMembershipReadPlugin } from '#sign-in-core/better-auth/organization-membership-read-plugin';
 import { createOrganizationProviderPlugin } from '#sign-in-core/better-auth/organization-provider-options';
@@ -63,8 +64,7 @@ import {
 import { decideRecentSecondFactor } from '#sign-in-core/second-factors/second-factor-step-up';
 import type { LiveOwnerSession } from '#sign-in-core/storage/models/person-session-records';
 import type { SignInDatabaseFactory } from '#sign-in-core/storage/models/sign-in-database';
-import { personIdSchema } from '#sign-in-core/storage/models/sign-in-store';
-import type { SignInStore } from '#sign-in-core/storage/models/sign-in-store';
+import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
 
 export type ProviderAuthority =
 	| { readonly kind: 'public' }
@@ -103,6 +103,7 @@ export type SignInProviderOptions = BetterAuthOptions & {
 		ReturnType<typeof createShellSessionPlugin>,
 		ReturnType<typeof createSignInSignOutPlugin>,
 		ReturnType<typeof createPersonLinkSigningPlugin>,
+		ReturnType<typeof createMcpPortalSigningPlugin>,
 		BetterAuthPlugin,
 	];
 };
@@ -115,11 +116,9 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 	const workspaces = workspaceResourcePorts(props.store);
 	const machineLogin = props.configuration.machineLogin;
 	const scopeLifetime = `${String(props.configuration.accessTokenSeconds)}s`;
-	// One value for the passkey plugin and the registration boundary that recomputes its verification.
-	const passkeyRelyingParty = {
-		origin: props.configuration.issuer,
-		rpId: new URL(props.configuration.issuer).hostname,
-	};
+	// Registration and verification use the same relying party.
+	const { issuer } = props.configuration;
+	const passkeyRelyingParty = { origin: issuer, rpId: new URL(issuer).hostname };
 	const turnstile = createTurnstileProviderOptions({
 		configuration: props.configuration,
 		secret: props.turnstileSecret,
@@ -579,6 +578,7 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 				sessions: props.store.persons,
 			}),
 			createPersonLinkSigningPlugin({ configuration: props.configuration }),
+			createMcpPortalSigningPlugin(props.configuration),
 			machineLogin === undefined
 				? { id: 'machine-login-unconfigured' }
 				: createMachineLoginPlugin({

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
+import { createMcpPortalCallerTokenVerifier } from '@agent-collaboration/tool-access/contracts';
 import {
 	createRealTimeApprovalClock,
 	createStatelessMcpIngress,
@@ -67,6 +68,11 @@ export interface CreateNodeVaultDispatchProps {
 	readonly kekRingJson: string;
 	readonly central: NodeCentralPortalTarget;
 	readonly nowMs?: () => number;
+	readonly callerAuth?: {
+		readonly issuer: string;
+		readonly jwksUrl: string;
+		readonly jwksFetch?: typeof fetch;
+	};
 	/** Defaults to system DNS plus a connection pinned to the checked address. */
 	readonly outbound?: NodeVaultOutboundPorts;
 }
@@ -77,6 +83,16 @@ export function createNodeVaultDispatch(props: CreateNodeVaultDispatchProps): No
 		throw new Error(`MCP_VAULT_KEKS is not usable: ${parsedRing.reason}`);
 	}
 	const nowMs = props.nowMs ?? ((): number => Date.now());
+	const auth = props.callerAuth;
+	const callerTokenVerifier =
+		auth === undefined
+			? undefined
+			: createMcpPortalCallerTokenVerifier({
+					issuer: auth.issuer,
+					jwksUrl: new URL(auth.jwksUrl),
+					now: nowMs,
+					...(auth.jwksFetch === undefined ? {} : { jwksFetch: auth.jwksFetch }),
+				});
 	const vaults = openNodeOrgVaultDirectory({
 		directory: props.vaultDirectory,
 		keyRing: parsedRing.keyRing,
@@ -84,6 +100,7 @@ export function createNodeVaultDispatch(props: CreateNodeVaultDispatchProps): No
 	});
 	return {
 		dispatch: createVaultPortalDispatch({
+			...(callerTokenVerifier === undefined ? {} : { callerTokenVerifier }),
 			keyRing: parsedRing.keyRing,
 			nowMs,
 			central: createCentralPortalRpcClient(createNodeCentralPortalFetch(props.central)),

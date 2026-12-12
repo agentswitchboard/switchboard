@@ -34,6 +34,7 @@ import {
 	type PersonLinkBrowserAuthentication,
 	type PersonLinkCliAuthentication,
 	type PersonLinkMintRefusal,
+	type PersonLinkMintPorts,
 } from '#sign-in-core/person-link/person-link-mint-route';
 import { privateResponseHeaders } from '#sign-in-core/response-release/private-response';
 import { personIdSchema, type SignInStore } from '#sign-in-core/storage/models/sign-in-store';
@@ -50,15 +51,9 @@ const personLinkMintHeaders = privateResponseHeaders;
  */
 const personLinkMintProofAlgorithms = ['ES256'] as const;
 
-/**
- * The host edge of a person-link mint: wires the decision's ports to Better Auth and the store,
- * runs the organization's guard, signs, and answers the token with central's own route for the
- * surface. Sign-in never opens, forwards or reads a WebSocket.
- */
-export async function respondToPersonLinkMint(props: {
+/** Both mint families authenticate against the same live session and proof stores. */
+export interface PersonMintEdge {
 	readonly request: Request;
-	readonly client: PersonLinkClient;
-	readonly organizationSegment: string;
 	readonly configuration: SignInConfiguration;
 	readonly platform: Pick<SignInPlatform, 'clock' | 'ids'>;
 	readonly store: Pick<SignInStore, 'persons' | 'authorizations'>;
@@ -66,11 +61,114 @@ export async function respondToPersonLinkMint(props: {
 	/** The organization's fleet-call guard run, which every authorized mint goes through. */
 	readonly runFleetCall: RunOrganizationFleetCall;
 	readonly tracer?: SignInTracer | undefined;
-}): Promise<Response> {
+}
+export function createPersonMintPorts(props: PersonMintEdge): PersonLinkMintPorts {
 	const { request, configuration, platform } = props;
 	const tracer = props.tracer ?? noopSignInTracer;
 	const spanAttributes = { 'url.route': scrubSignInSpanRoute(new URL(request.url).pathname) };
 	const persons = personSessionPorts(props.store.persons);
+	return {
+		clock: platform.clock,
+		ids: platform.ids,
+		permissionsForRole: fleetPermissionsForRole,
+		authenticateBrowserSession: (): Promise<PersonLinkBrowserAuthentication> =>
+			runSignInTracedOperation(
+				async () => {
+					try {
+						const current = await props.provider.api.getSession({
+							headers: request.headers,
+							query: { disableCookieCache: true, disableRefresh: true },
+						});
+						if (
+							current === null ||
+							!current.user.emailVerified ||
+							!(await persons.isPersonSessionActive(current.user.id, current.session.id))
+						)
+							return { kind: 'refused' };
+						return {
+							kind: 'authenticated',
+							caller: {
+								personId: personIdSchema.parse(current.user.id),
+								sessionId: uuid7Schema.parse(current.session.id),
+							},
+						};
+					} catch {
+						return { kind: 'unavailable' };
+					}
+				},
+				(run) => tracer.withSpan('sign-in.person-link-mint.browser-session', spanAttributes, run),
+			),
+		async authenticateCliCredential({ accessToken, proof }): Promise<PersonLinkCliAuthentication> {
+			// The token is the person-fleet token sign-in issued: its EdDSA signature against this
+			// deployment's own JWKS, its issuer, the admin audience and its closed profile.
+			// This deployment's published keys, read from the provider's own JWKS endpoint; a read
+			// the store cannot answer is sign-in unavailable, never a refused credential.
+			const jwks = observedJwksRead(async () =>
+				publishedJwksSchema.parse(await props.provider.api.getJwks()),
+			);
+			let claims;
+			try {
+				claims = personFleetTokenClaimsSchema.safeParse(
+					await verifyJwsAccessToken(accessToken, {
+						jwksFetch: jwks.read,
+						verifyOptions: {
+							issuer: configuration.issuer,
+							audience: configuration.centralAdminAudience,
+							typ: 'at+jwt',
+							// H2: sign-in signs only Ed25519; no other algorithm is ever accepted.
+							algorithms: ['EdDSA'],
+							currentDate: new Date(platform.clock.now()),
+						},
+					}),
+				);
+			} catch {
+				return jwks.startedWithoutAnswer() ? { kind: 'unavailable' } : { kind: 'refused' };
+			}
+			if (!claims.success) return { kind: 'refused' };
+			try {
+				const context = await props.provider.$context;
+				await verifyPersonLinkMintProof({
+					proof,
+					url: new URL(new URL(request.url).pathname, configuration.issuer).toString(),
+					accessToken,
+					expectedJkt: claims.data.cnf.jkt,
+					nowSeconds: Math.floor(platform.clock.now() / 1000),
+					replayStore: replayStoreCoveringLastAcceptedSecond(
+						createDpopReplayStore(context.internalAdapter),
+					),
+				});
+			} catch (error) {
+				return isDpopProofError(error) ? { kind: 'refused' } : { kind: 'unavailable' };
+			}
+			const personId = personIdSchema.safeParse(claims.data.sub);
+			const sessionId = uuid7Schema.safeParse(claims.data.sid);
+			// The token's signed organization travels with the caller: the route mints for no other.
+			return personId.success && sessionId.success
+				? {
+						kind: 'authenticated',
+						caller: { personId: personId.data, sessionId: sessionId.data },
+						organizationId: claims.data.organization_id,
+					}
+				: { kind: 'refused' };
+		},
+		async readAuthorizationSnapshot(caller, organizationId) {
+			return props.store.authorizations.readPersonFleetSnapshot(
+				caller.personId,
+				caller.sessionId,
+				organizationId,
+			);
+		},
+	};
+}
+export async function respondToPersonLinkMint(
+	props: PersonMintEdge & {
+		readonly client: PersonLinkClient;
+		readonly organizationSegment: string;
+	},
+): Promise<Response> {
+	const { request, configuration } = props;
+	const tracer = props.tracer ?? noopSignInTracer;
+	const spanAttributes = { 'url.route': scrubSignInSpanRoute(new URL(request.url).pathname) };
 	const decision = await decidePersonLinkMint({
 		request: {
 			method: request.method,
@@ -80,101 +178,7 @@ export async function respondToPersonLinkMint(props: {
 			readBody: async () => readPersonLinkMintBody(request),
 		},
 		configuration,
-		ports: {
-			clock: platform.clock,
-			ids: platform.ids,
-			permissionsForRole: fleetPermissionsForRole,
-			authenticateBrowserSession: (): Promise<PersonLinkBrowserAuthentication> =>
-				runSignInTracedOperation(
-					async () => {
-						try {
-							const current = await props.provider.api.getSession({
-								headers: request.headers,
-								query: { disableCookieCache: true, disableRefresh: true },
-							});
-							if (
-								current === null ||
-								!current.user.emailVerified ||
-								!(await persons.isPersonSessionActive(current.user.id, current.session.id))
-							)
-								return { kind: 'refused' };
-							return {
-								kind: 'authenticated',
-								caller: {
-									personId: personIdSchema.parse(current.user.id),
-									sessionId: uuid7Schema.parse(current.session.id),
-								},
-							};
-						} catch {
-							return { kind: 'unavailable' };
-						}
-					},
-					(run) => tracer.withSpan('sign-in.person-link-mint.browser-session', spanAttributes, run),
-				),
-			async authenticateCliCredential({
-				accessToken,
-				proof,
-			}): Promise<PersonLinkCliAuthentication> {
-				// The token is the person-fleet token sign-in issued: its EdDSA signature against this
-				// deployment's own JWKS, its issuer, the admin audience and its closed profile.
-				// This deployment's published keys, read from the provider's own JWKS endpoint; a read
-				// the store cannot answer is sign-in unavailable, never a refused credential.
-				const jwks = observedJwksRead(async () =>
-					publishedJwksSchema.parse(await props.provider.api.getJwks()),
-				);
-				let claims;
-				try {
-					claims = personFleetTokenClaimsSchema.safeParse(
-						await verifyJwsAccessToken(accessToken, {
-							jwksFetch: jwks.read,
-							verifyOptions: {
-								issuer: configuration.issuer,
-								audience: configuration.centralAdminAudience,
-								typ: 'at+jwt',
-								// H2: sign-in signs only Ed25519; no other algorithm is ever accepted.
-								algorithms: ['EdDSA'],
-								currentDate: new Date(platform.clock.now()),
-							},
-						}),
-					);
-				} catch {
-					return jwks.startedWithoutAnswer() ? { kind: 'unavailable' } : { kind: 'refused' };
-				}
-				if (!claims.success) return { kind: 'refused' };
-				try {
-					const context = await props.provider.$context;
-					await verifyPersonLinkMintProof({
-						proof,
-						url: new URL(new URL(request.url).pathname, configuration.issuer).toString(),
-						accessToken,
-						expectedJkt: claims.data.cnf.jkt,
-						nowSeconds: Math.floor(platform.clock.now() / 1000),
-						replayStore: replayStoreCoveringLastAcceptedSecond(
-							createDpopReplayStore(context.internalAdapter),
-						),
-					});
-				} catch (error) {
-					return isDpopProofError(error) ? { kind: 'refused' } : { kind: 'unavailable' };
-				}
-				const personId = personIdSchema.safeParse(claims.data.sub);
-				const sessionId = uuid7Schema.safeParse(claims.data.sid);
-				// The token's signed organization travels with the caller: the route mints for no other.
-				return personId.success && sessionId.success
-					? {
-							kind: 'authenticated',
-							caller: { personId: personId.data, sessionId: sessionId.data },
-							organizationId: claims.data.organization_id,
-						}
-					: { kind: 'refused' };
-			},
-			async readAuthorizationSnapshot(caller, organizationId) {
-				return props.store.authorizations.readPersonFleetSnapshot(
-					caller.personId,
-					caller.sessionId,
-					organizationId,
-				);
-			},
-		},
+		ports: createPersonMintPorts(props),
 	});
 	const result = await runSignInTracedOperation(
 		async () =>
@@ -272,7 +276,7 @@ function replayStoreCoveringLastAcceptedSecond(store: DpopReplayStore): DpopRepl
 	};
 }
 
-function personLinkMintRefusalResponse(refusal: PersonLinkMintRefusal): Response {
+export function personLinkMintRefusalResponse(refusal: PersonLinkMintRefusal): Response {
 	return Response.json(
 		{ error: refusal.reason },
 		{

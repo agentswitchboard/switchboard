@@ -12,6 +12,7 @@ import {
 	staticServedOuterRoutes,
 } from '#sign-in-test-support/fuzz/outer-handler-routes';
 import { requestFamilies } from '#sign-in-test-support/fuzz/request-families/index';
+import { mcpMintFamilies } from '#sign-in-test-support/fuzz/request-families/mcp-portal-mint';
 import {
 	personLinkCliMintFamily,
 	personLinkWebMintFamily,
@@ -49,6 +50,8 @@ it('classifies exactly the installed provider and outer-handler routes, and give
 		{ endpointName: 'reSignOrganizationsForKeyChange', serverOnly: true },
 		{ endpointName: 'setPassword', serverOnly: true },
 		{ endpointName: 'signJWT', serverOnly: true },
+		{ endpointName: 'signMcpConnectGrantToken', serverOnly: true },
+		{ endpointName: 'signMcpPortalCallerToken', serverOnly: true },
 		{ endpointName: 'signOrganizationStatement', serverOnly: true },
 		{ endpointName: 'signPersonLinkToken', serverOnly: true },
 		{ endpointName: 'verifyJWT', serverOnly: true },
@@ -156,9 +159,12 @@ it('classifies exactly the installed provider and outer-handler routes, and give
 		.filter((row) => !row.exposure.includes('blocked') && !row.exposure.includes('server-only'))
 		.map(routeKey)
 		.toSorted();
-	const familyKeys = [...requestFamilies, personLinkWebMintFamily, personLinkCliMintFamily].map(
-		(family) => routeKey(family.route),
-	);
+	const familyKeys = [
+		...requestFamilies,
+		...mcpMintFamilies,
+		personLinkWebMintFamily,
+		personLinkCliMintFamily,
+	].map((family) => routeKey(family.route));
 	expect(new Set(familyKeys).size).toBe(familyKeys.length);
 	expect(familyKeys.toSorted()).toEqual(reachableKeys);
 });
