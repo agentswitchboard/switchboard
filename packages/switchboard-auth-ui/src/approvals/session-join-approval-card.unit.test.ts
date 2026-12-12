@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { createElement } from 'react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createElement, useMemo, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionJoinApprovalCard, SessionJoinUnavailableCard } from './session-join-approval-card';
@@ -10,6 +10,7 @@ import {
 	type SessionJoinApprovalRecord,
 	type SessionJoinApprovalStatus,
 } from './session-join-approval-schema';
+import { useDecidedApprovalGrace } from './use-decided-approval-grace';
 
 afterEach(() => {
 	cleanup();
@@ -81,7 +82,61 @@ describe('sessionJoinApprovalRecordSchema', () => {
 	});
 });
 
+function WaitingJoinCard({
+	request,
+}: {
+	readonly request: SessionJoinApprovalRecord;
+}): ReactElement | null {
+	const requests = useMemo(() => [request], [request]);
+	const grace = useDecidedApprovalGrace({ requests, viewingWaiting: true });
+	if (!grace.isWaiting(request)) return null;
+	return createElement(SessionJoinApprovalCard, {
+		request,
+		...grace.detailsFor(request),
+		decidedAt: '2026-12-07T12:12:00.000Z',
+		onApprove: vi.fn(),
+		onDecline: vi.fn(),
+	});
+}
+
 describe('SessionJoinApprovalCard', () => {
+	it('pauses the Waiting grace period while standalone card details are open', () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+		try {
+			const request = buildSessionJoinRequest();
+			const { container, rerender } = render(createElement(WaitingJoinCard, { request }));
+			const card = requireCard(container, request.requestId);
+			fireEvent.click(within(card).getByRole('button', { name: 'Approve join' }));
+			rerender(createElement(WaitingJoinCard, { request: { ...request, status: 'approved' } }));
+			act(() => {
+				vi.advanceTimersByTime(400);
+			});
+			const details = within(card).getByRole('button', { name: /Approved.*Details/u });
+			expect(details.getAttribute('aria-expanded')).toBe('false');
+			expect(card.querySelector('time')?.dateTime).toBe('2026-12-07T12:12:00.000Z');
+			act(() => {
+				vi.advanceTimersByTime(29_599);
+			});
+			fireEvent.click(details);
+			expect(details.getAttribute('aria-expanded')).toBe('true');
+			expect(within(card).getByText(/Decision receipt/u)).toBeTruthy();
+			act(() => {
+				vi.advanceTimersByTime(30_000);
+			});
+			expect(requireCard(container, request.requestId)).toBe(card);
+			fireEvent.click(within(card).getByRole('button', { name: /Hide/u }));
+			expect(details.getAttribute('aria-expanded')).toBe('false');
+			expect(requireCard(container, request.requestId)).toBe(card);
+			act(() => {
+				vi.advanceTimersByTime(1);
+			});
+			expect(container.querySelector('[data-sb-approval-card]')).toBeNull();
+		} finally {
+			cleanup();
+			vi.useRealTimers();
+		}
+	});
+
 	it('renders the waiting anatomy: Waiting badge, workspace badge, expiry, title, and detail rows', () => {
 		const request = buildSessionJoinRequest();
 		const { container } = render(

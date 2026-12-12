@@ -102,6 +102,7 @@ export interface AuditFixture {
 export interface MachineFixture {
 	readonly id: string;
 	readonly enrollmentId: string;
+	readonly shortLabel?: string;
 	readonly label: string;
 	readonly state: 'connected' | 'revoked';
 	readonly workspaces: readonly string[];
@@ -135,7 +136,9 @@ export interface PrototypeState {
 	readonly activeView: SwitchboardComposedView | null;
 	readonly approvalRequests: readonly ApprovalRequestRecord[];
 	readonly deviceApproval: DeviceApprovalFixture;
-	readonly sessionActionApprovals: readonly SessionActionApprovalCardRecord[];
+	readonly sessionActionApprovals: readonly (SessionActionApprovalCardRecord & {
+		readonly confirmedMethod?: string;
+	})[];
 	readonly sessionJoinApproval: SessionJoinApprovalRecord;
 	readonly sessionJoinDecidedAt?: string;
 	readonly workspaces: readonly WorkspaceFixture[];
@@ -167,7 +170,7 @@ export function createInitialPrototypeState(): PrototypeState {
 				status: 'waiting',
 				offer: {
 					title: 'Run pnpm build & publish preview bundle',
-					description: 'Claude Code on mac-studio-01 wants to execute a workspace build script.',
+					description: 'Claude Code wants to build the preview on Mac Studio.',
 					subject: 'pnpm --filter @agent-collaboration/switchboard-ui build',
 					options: [
 						{
@@ -178,7 +181,7 @@ export function createInitialPrototypeState(): PrototypeState {
 						},
 						{
 							id: 6,
-							label: 'Allow for 10 min',
+							label: 'Allow 10 min',
 							effect: 'allow',
 							lasts: { kind: 'forDuration', durationMinutes: 10, kept: 'agentMemory' },
 						},
@@ -196,7 +199,7 @@ export function createInitialPrototypeState(): PrototypeState {
 						},
 						{
 							id: 7,
-							label: 'Adapter-scoped allow',
+							label: 'Allow for an unverified duration',
 							effect: 'allow',
 							lasts: { kind: 'notVerified' },
 						},
@@ -225,27 +228,27 @@ export function createInitialPrototypeState(): PrototypeState {
 				expiresLabel: 'Expires in 29m',
 				status: 'waiting',
 				offer: {
-					prompt: 'Confirm staging release options before running smoke verification',
+					prompt: 'Choose how to roll out the staging release',
 					fields: [
 						{
 							kind: 'text',
 							fieldId: 1,
 							label: 'Release note',
-							description: 'Short note recorded on the staging release audit entry.',
+							description: 'This note appears in the release history.',
 							required: true,
 						},
 						{
 							kind: 'boolean',
 							fieldId: 2,
 							label: 'Run smoke tests immediately',
-							description: 'Executes the read-only staging smoke probe after deployment.',
+							description: 'Check staging after deployment without changing data.',
 							required: true,
 						},
 						{
 							kind: 'singleChoice',
 							fieldId: 3,
 							label: 'Rollout target',
-							description: 'Select which staging lane should receive this build.',
+							description: 'Choose where to deploy this build.',
 							required: true,
 							options: [
 								{ optionId: 1, label: 'Canary lane' },
@@ -266,7 +269,7 @@ export function createInitialPrototypeState(): PrototypeState {
 				status: 'expired',
 				offer: {
 					title: 'Restart staging preview worker',
-					description: 'Expired request locked in terminal state.',
+					description: 'Restart the staging Cloudflare worker after the schema rollout.',
 					subject: 'wrangler deploy --env staging',
 					options: [
 						{
@@ -288,7 +291,7 @@ export function createInitialPrototypeState(): PrototypeState {
 		sessionActionApprovals: [
 			{
 				kind: 'sessionAction',
-				requestId: '019a3dce-2000-7000-8000-000000000119',
+				requestId: '019a3dce-8b41-7f20-a31c-9e42c17b8a19',
 				workspaceId: 'ws-default',
 				workspace: 'default-test',
 				machineLabel: 'Mac Studio M2 Ultra',
@@ -297,14 +300,14 @@ export function createInitialPrototypeState(): PrototypeState {
 				subject: {
 					kind: 'sessionAdmission',
 					harness: 'codex',
-					agentSessionId: '019a3dce-2000-7000-8000-000000000120',
+					agentSessionId: '019a3dce-8b41-7f20-a31c-9e42c17b8a20',
 				},
 				decidedAt: null,
 				consumedAt: null,
 			},
 			{
 				kind: 'sessionAction',
-				requestId: '019a3dce-2000-7000-8000-000000000121',
+				requestId: '019a3dce-8b41-7f20-a31c-9e42c17b8a21',
 				workspaceId: 'ws-prod',
 				workspace: 'production-ops',
 				machineLabel: 'Mac Studio M2 Ultra',
@@ -315,8 +318,8 @@ export function createInitialPrototypeState(): PrototypeState {
 					target: {
 						kind: 'elevateSession',
 						mode: 'bypassPermissions',
-						agentSessionId: '019a3dce-2000-7000-8000-000000000122',
-						centralSessionId: '019a3dce-2000-7000-8000-000000000123',
+						agentSessionId: '019a3dce-8b41-7f20-a31c-9e42c17b8a22',
+						centralSessionId: '019a3dce-8b41-7f20-a31c-9e42c17b8a23',
 					},
 					requestedBySessionId: null,
 					note: 'Run the release checks on the build Mac.',
@@ -422,6 +425,7 @@ export function createInitialPrototypeState(): PrototypeState {
 			{
 				id: 'mac-studio-01',
 				enrollmentId: 'enr-01a22b91',
+				shortLabel: 'Mac Studio',
 				label: 'Mac Studio M2 Ultra',
 				state: 'connected',
 				workspaces: ['default-test', 'production-ops'],
@@ -430,6 +434,7 @@ export function createInitialPrototypeState(): PrototypeState {
 			{
 				id: 'mbp-m4-work',
 				enrollmentId: 'enr-01a22a12',
+				shortLabel: 'MacBook Pro',
 				label: 'Sunbook-Pro-M4.local',
 				state: 'connected',
 				workspaces: ['default-test'],

@@ -155,7 +155,7 @@ function SelectedApprovalCard({
 					workspaces={item.eligibleWorkspaces}
 					selectedWorkspaceIds={item.workspaces.map(({ id }) => id)}
 					approveDisabled={item.workspaces.length === 0}
-					factorNote={state.hasFactor ? 'Passkey verified' : '2FA required on approve'}
+					{...(state.hasFactor ? {} : { factorNote: 'Set up a second factor to approve.' })}
 					onToggleWorkspace={inbox.onToggleDeviceWorkspace}
 					onApprove={(): void => {
 						if (!state.hasFactor) {
@@ -175,21 +175,36 @@ function SelectedApprovalCard({
 function ApprovalReader(props: {
 	readonly item: ApprovalQueueItem;
 	readonly controls: WorkbenchReaderControls;
+	readonly onSelectWorkspace: (workspaceId: string) => void;
 	readonly prepared: boolean;
 	readonly children: ReactNode;
 }): ReactElement {
 	const { item, controls } = props;
+	const phone = controls.backButton !== null;
 	return (
 		<div className="flex min-w-0 flex-col">
 			<div
 				data-approvals-reader-header=""
-				className="sticky top-0 z-10 flex min-w-0 flex-wrap items-center gap-2 border-b border-wb-border bg-wb-pane px-4 py-3"
+				className="sticky top-0 z-10 flex min-w-0 flex-nowrap items-center gap-2 border-b border-wb-border bg-wb-pane px-4 py-3"
 			>
 				{controls.backButton}
 				<ApprovalKindPill item={item} />
-				<ApprovalWorkspaces item={item} />
-				<span className="ml-auto font-mono text-xs text-faint-foreground">
-					{item.status === 'waiting' ? item.expiresLabel : 'Decided'}
+				{phone ? null : (
+					<span className="hidden min-w-0 sm:inline-flex">
+						<ApprovalWorkspaces item={item} onSelect={props.onSelectWorkspace} />
+					</span>
+				)}
+				<span className="ml-auto shrink-0 font-mono text-xs whitespace-nowrap text-faint-foreground">
+					{item.status !== 'waiting' ? (
+						item.outcomeLabel
+					) : phone && item.expiresMin !== null ? (
+						<>
+							<span className="sr-only">Expires in </span>
+							{item.expiresMin}m
+						</>
+					) : (
+						item.expiresLabel
+					)}
 				</span>
 				{controls.inspectorToggle}
 			</div>
@@ -298,6 +313,10 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 		setFilters(next);
 	}
 
+	function filterWorkspace(workspace: string): void {
+		filterQueue({ ...filters, workspace });
+	}
+
 	return (
 		<WorkbenchShell
 			forcedTier={tier}
@@ -349,6 +368,7 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 					<ApprovalReader
 						item={selected}
 						controls={controls}
+						onSelectWorkspace={filterWorkspace}
 						prepared={selected.status === 'waiting' && selected.requestId === preparedApprovalId}
 					>
 						{state.stepUpStyle === 'inline-card' ? (
@@ -366,11 +386,30 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 						<SelectedApprovalCard
 							key={selected.requestId}
 							item={selected}
-							details={grace.detailsFor(selected)}
+							details={{
+								...grace.detailsFor(selected),
+								surface: 'pane',
+								outcomeDetail: selected.outcomeDetail,
+								metaLine: (
+									<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+										<span className="min-w-0 wrap-anywhere">
+											{[
+												selected.requester,
+												selected.harness,
+												selected.shortMachineLabel,
+												selected.requestedLabel,
+											].join(' · ')}
+										</span>
+										{tier === 'phone' ? (
+											<span className="inline-flex min-w-0 max-w-full">
+												<ApprovalWorkspaces item={selected} onSelect={filterWorkspace} />
+											</span>
+										) : null}
+									</div>
+								),
+							}}
 							inbox={props}
-							onSelectWorkspace={(workspace: string): void =>
-								filterQueue({ ...filters, workspace })
-							}
+							onSelectWorkspace={filterWorkspace}
 						/>
 					</ApprovalReader>
 				)

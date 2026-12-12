@@ -16,7 +16,12 @@ import {
 } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 
-import { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
+import {
+	ApprovalCardDetails,
+	ApprovalCardSurface,
+	approvalOutcomeLabel,
+	type ApprovalDetailsInteraction,
+} from './approval-card-details';
 import { FilterableWorkspaceBadge } from './approval-request-badges';
 import {
 	isTerminalSessionJoinStatus,
@@ -43,25 +48,6 @@ function formatSessionJoinStatusVariant(
 		case 'expired':
 		case 'cancelled':
 			return 'neutral';
-		default:
-			return assertNever(status);
-	}
-}
-
-function formatSessionJoinStatusLabel(status: SessionJoinApprovalStatus): string {
-	switch (status) {
-		case 'waiting':
-			return 'Waiting';
-		case 'approved':
-			return 'Approved';
-		case 'declined':
-			return 'Declined';
-		case 'decided':
-			return 'Decided';
-		case 'expired':
-			return 'Expired';
-		case 'cancelled':
-			return 'Cancelled';
 		default:
 			return assertNever(status);
 	}
@@ -122,7 +108,9 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 		decidedAction: request.status,
 		collapseDelayMs: props.collapseDelayMs,
 	});
-	const statusLabel = formatSessionJoinStatusLabel(request.status);
+	const pane = props.surface === 'pane';
+	const settled = isTerminal && confirmation.confirmedAction === undefined;
+	const statusLabel = approvalOutcomeLabel(request);
 	const StatusIcon =
 		request.status === 'approved'
 			? CheckCircle2Icon
@@ -136,8 +124,8 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 		</Badge>
 	);
 	const workspaceBadge = (
-		<Badge variant="neutral" mono title={request.workspaceId}>
-			<LayersIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
+		<Badge variant="accent" mono title={request.workspaceId}>
+			<LayersIcon className="size-3.5 text-current" aria-hidden="true" />
 			<span
 				className={
 					isTerminal ? 'max-w-14 truncate @sm:max-w-36' : 'min-w-0 break-all whitespace-normal'
@@ -149,15 +137,16 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 	);
 
 	return (
-		<Card
-			emphasis="strong"
-			padding="md"
+		<ApprovalCardSurface
+			surface={props.surface}
 			data-sb-approval-card={request.requestId}
 			data-sb-approval-kind="sessionJoin"
 			data-sb-approval-status={request.status}
 			aria-busy={props.busy === true ? true : undefined}
 		>
 			<ApprovalCardDetails
+				surface={props.surface}
+				outcomeDetail={props.outcomeDetail}
 				key={request.requestId}
 				requestId={request.requestId}
 				detailsExpanded={props.detailsExpanded}
@@ -166,6 +155,7 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 				decided={
 					isTerminal
 						? {
+								outcomeLabel: statusLabel,
 								status: statusBadge,
 								workspace: workspaceBadge,
 								summary: `${request.harness} · ${request.sessionId} · ${request.machineLabel}`,
@@ -191,12 +181,13 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 					</div>
 				}
 			>
-				<div className="flex flex-col gap-3.5 pt-3.5">
-					{isTerminal && confirmation.confirmedAction === undefined ? null : (
+				<div className={pane ? 'flex flex-col gap-4' : 'flex flex-col gap-3.5 pt-3.5'}>
+					{!pane && settled ? null : (
 						<div className="text-base font-semibold tracking-tight text-foreground">
 							Allow direct CLI session to join workspace?
 						</div>
 					)}
+					{pane ? props.metaLine : null}
 
 					<dl className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
 						<SessionJoinDetailRow
@@ -226,13 +217,20 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 						/>
 					</dl>
 
-					{isTerminal && confirmation.confirmedAction === undefined ? (
+					{settled && !pane ? (
 						<p className="text-xs wrap-anywhere text-muted-foreground">
 							Decision receipt · {statusLabel} ·{' '}
 							<span className="font-mono">{request.requestId}</span>
 						</p>
-					) : (
-						<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
+					) : null}
+					{!settled ? (
+						<div
+							className={
+								pane
+									? 'flex flex-nowrap items-center justify-end gap-2 border-t border-border-subtle pt-3'
+									: 'flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3'
+							}
+						>
 							<ConfirmActionButton
 								type="button"
 								size="sm"
@@ -267,10 +265,10 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 								<span>Approve join</span>
 							</ConfirmActionButton>
 						</div>
-					)}
+					) : null}
 				</div>
 			</ApprovalCardDetails>
-		</Card>
+		</ApprovalCardSurface>
 	);
 }
 

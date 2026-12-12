@@ -1,5 +1,4 @@
 import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
-import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import {
@@ -14,7 +13,12 @@ import {
 } from 'lucide-react';
 import { useId, useState, type ReactElement } from 'react';
 
-import { ApprovalCardDetails, type ApprovalDetailsInteraction } from './approval-card-details';
+import {
+	ApprovalCardDetails,
+	ApprovalCardSurface,
+	approvalOutcomeLabel,
+	type ApprovalDetailsInteraction,
+} from './approval-card-details';
 import { ApprovalOriginBadges } from './approval-request-badges';
 import {
 	isTerminalApprovalStatus,
@@ -91,30 +95,6 @@ function formatQuestionStatusVariant(
 			return 'neutral';
 		default:
 			return assertNever(status);
-	}
-}
-
-function formatQuestionStatusLabel(request: ProviderQuestionRecord): string {
-	switch (request.status) {
-		case 'waiting':
-			return 'Question';
-		case 'decided':
-			// Someone else decided and the reader is not told the answer.
-			return request.answerWithheld === true ? 'Decided' : 'Answered';
-		case 'denied':
-			return 'Denied';
-		case 'declined':
-			return 'Declined';
-		case 'aborted':
-			return 'Aborted';
-		case 'expired':
-			return 'Expired';
-		case 'timedOut':
-			return 'Timed out';
-		case 'cancelled':
-			return 'Cancelled';
-		default:
-			return assertNever(request.status);
 	}
 }
 
@@ -285,7 +265,10 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 		(field, index) =>
 			answerStates[index] === 'invalid' || (field.required && answerStates[index] !== 'valid'),
 	);
-	const statusText = formatQuestionStatusLabel(request);
+	const pane = props.surface === 'pane';
+	const settled = isTerminal && confirmation.confirmedAction === undefined;
+	const outcomeLabel = approvalOutcomeLabel(request);
+	const statusText = isTerminal ? outcomeLabel : 'Question';
 
 	const setAnswer = (fieldId: number, value: string): void => {
 		if (isLocked) return;
@@ -418,14 +401,15 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 		</Badge>
 	);
 	return (
-		<Card
-			emphasis="strong"
-			padding="md"
+		<ApprovalCardSurface
+			surface={props.surface}
 			data-sb-approval-card={request.requestId}
 			data-sb-approval-kind="providerQuestion"
 			data-sb-approval-status={request.status}
 		>
 			<ApprovalCardDetails
+				surface={props.surface}
+				outcomeDetail={props.outcomeDetail}
 				key={request.requestId}
 				requestId={request.requestId}
 				detailsExpanded={props.detailsExpanded}
@@ -434,10 +418,11 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 				decided={
 					isTerminal
 						? {
+								outcomeLabel,
 								status: statusBadge,
 								workspace:
 									request.workspace === undefined ? null : (
-										<Badge variant="neutral" mono>
+										<Badge variant="accent" mono>
 											<span className="max-w-16 truncate @sm:max-w-36" title={request.workspace}>
 												{request.workspace}
 											</span>
@@ -463,8 +448,8 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 					</div>
 				}
 			>
-				<div className="flex flex-col gap-3.5 pt-3.5">
-					{isTerminal && confirmation.collapsePhase !== 'confirming' ? (
+				<div className={pane ? 'flex flex-col gap-4' : 'flex flex-col gap-3.5 pt-3.5'}>
+					{!pane && isTerminal && confirmation.collapsePhase !== 'confirming' ? (
 						<ApprovalOriginBadges
 							workspace={undefined}
 							originKind={request.originKind}
@@ -474,6 +459,7 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 					<p className="text-base font-semibold tracking-tight text-foreground">
 						{request.offer.prompt}
 					</p>
+					{pane ? props.metaLine : null}
 
 					{request.offer.fields.length > 1 ? (
 						<div
@@ -486,14 +472,21 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 						<div className="flex flex-col gap-3">{request.offer.fields.map(renderField)}</div>
 					)}
 
-					{isTerminal && confirmation.confirmedAction === undefined ? (
+					{settled && !pane ? (
 						<p className="text-xs wrap-anywhere text-muted-foreground">
 							Decision receipt · {statusText} ·{' '}
 							<span className="font-mono">{request.requestId}</span>
 						</p>
-					) : (
+					) : null}
+					{!settled ? (
 						// Abort alone on the left, as on a tool approval; Decline and Submit on the right.
-						<div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-3">
+						<div
+							className={
+								pane
+									? 'flex flex-nowrap items-center justify-between gap-1.5 overflow-x-auto border-t border-border-subtle pt-3'
+									: 'flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-3'
+							}
+						>
 							<div className="flex items-center gap-2">
 								{props.onAbort !== undefined ? (
 									<ConfirmActionButton
@@ -510,13 +503,24 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 											props.onAbort?.(request.requestId);
 										}}
 									>
-										<SquareIcon className="size-3 fill-current" aria-hidden="true" />
+										<SquareIcon
+											className={
+												pane ? 'hidden size-3 fill-current @lg:block' : 'size-3 fill-current'
+											}
+											aria-hidden="true"
+										/>
 										<span>Abort</span>
 									</ConfirmActionButton>
 								) : null}
 							</div>
 
-							<div className="flex flex-wrap items-center justify-end gap-2">
+							<div
+								className={
+									pane
+										? 'flex flex-nowrap items-center justify-end gap-1.5'
+										: 'flex flex-wrap items-center justify-end gap-2'
+								}
+							>
 								<ConfirmActionButton
 									type="button"
 									size="sm"
@@ -531,7 +535,10 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 										props.onDecline(request.requestId);
 									}}
 								>
-									<XIcon className="size-3.5" aria-hidden="true" />
+									<XIcon
+										className={pane ? 'hidden size-3.5 @lg:block' : 'size-3.5'}
+										aria-hidden="true"
+									/>
 									<span>Decline</span>
 								</ConfirmActionButton>
 								<ConfirmActionButton
@@ -546,14 +553,17 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 										props.onSubmit(request.requestId, answers);
 									}}
 								>
-									<SendIcon className="size-3.5" aria-hidden="true" />
+									<SendIcon
+										className={pane ? 'hidden size-3.5 @lg:block' : 'size-3.5'}
+										aria-hidden="true"
+									/>
 									<span>Submit answer</span>
 								</ConfirmActionButton>
 							</div>
 						</div>
-					)}
+					) : null}
 				</div>
 			</ApprovalCardDetails>
-		</Card>
+		</ApprovalCardSurface>
 	);
 }

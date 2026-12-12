@@ -258,12 +258,11 @@ export function SwitchboardPrototypeApp(): ReactElement {
 							...request,
 							status: decision === 'approve' ? 'approved' : 'declined',
 							decidedAt,
+							confirmedMethod: methodLabel,
 						},
 			),
 		}));
-		toast.success(
-			`${decision === 'approve' ? 'Session approval approved' : 'Session approval declined'} with ${methodLabel}`,
-		);
+		toast.success(`${decision === 'approve' ? 'Approved' : 'Declined'} with ${methodLabel}`);
 	};
 
 	const settleSessionAction = (pending: PendingSessionStepUp, method: StepUpMethodView): void => {
@@ -471,18 +470,14 @@ export function SwitchboardPrototypeApp(): ReactElement {
 								}));
 								toast.success(
 									effect === 'allow'
-										? `Allowed (option #${String(optionId)})`
+										? 'Request allowed'
 										: effect === 'abort'
 											? 'Turn aborted'
 											: 'Request declined',
 								);
 							}}
-							onSubmitQuestion={(requestId, values): void => {
-								setQuestionStatus(
-									requestId,
-									'decided',
-									`Submitted question response (${String(Object.keys(values).length)} fields)`,
-								);
+							onSubmitQuestion={(requestId): void => {
+								setQuestionStatus(requestId, 'decided', 'Answer sent');
 							}}
 							onDeclineQuestion={(requestId): void => {
 								setQuestionStatus(requestId, 'declined', 'Question declined');

@@ -24,13 +24,13 @@ export function FilterableWorkspaceBadge(props: {
 }): ReactElement {
 	const content = (
 		<>
-			<LayersIcon className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
+			<LayersIcon className="size-3.5 shrink-0 text-current" aria-hidden="true" />
 			<span className="min-w-0 break-all whitespace-normal">{props.label}</span>
 		</>
 	);
 	if (props.onSelect === undefined) {
 		return (
-			<Badge variant="neutral" mono title={props.title}>
+			<Badge variant="accent" mono title={props.title}>
 				{content}
 			</Badge>
 		);
@@ -41,7 +41,7 @@ export function FilterableWorkspaceBadge(props: {
 			title={props.title}
 			aria-label={`Filter by workspace: ${props.label}`}
 			className={badgeVariants({
-				variant: 'neutral',
+				variant: 'accent',
 				mono: true,
 				className:
 					'max-w-full cursor-pointer text-left hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',

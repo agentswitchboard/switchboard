@@ -6,6 +6,9 @@ import {
 } from '@agent-collaboration/switchboard-auth-ui';
 import {
 	ApprovalCardDetails,
+	ApprovalCardSurface,
+	approvalOutcomeLabel,
+	formatSessionMode,
 	FilterableWorkspaceBadge,
 	useApprovalConfirmation,
 	type ApprovalDetailsInteraction,
@@ -15,7 +18,6 @@ import {
 import {
 	ArmedActionButton,
 	Badge,
-	Card,
 	type ArmedActionPhase,
 	type BadgeProps,
 } from '@agent-collaboration/switchboard-ui';
@@ -23,7 +25,7 @@ import {
 	CheckCircle2Icon,
 	CheckIcon,
 	ClockIcon,
-	FingerprintIcon,
+	KeyRoundIcon,
 	ShieldAlertIcon,
 	TerminalIcon,
 	XCircleIcon,
@@ -135,12 +137,13 @@ function requestDetails(request: SessionActionApprovalCardRecord): {
 		};
 	}
 	const { target } = subject;
+	const mode = formatSessionMode(target.mode);
 	const targetRows: readonly DetailRow[] =
 		target.kind === 'createSession'
 			? [
 					{ label: 'Action', value: 'Create session' },
 					{ label: 'Endpoint', value: target.endpointId, identifier: true },
-					{ label: 'Mode', value: target.mode, identifier: true },
+					{ label: 'Mode', value: mode, identifier: mode === target.mode },
 					{
 						label: 'Operation ID',
 						value: <CompactIdentifier value={target.operationId} />,
@@ -149,7 +152,7 @@ function requestDetails(request: SessionActionApprovalCardRecord): {
 				]
 			: [
 					{ label: 'Action', value: 'Elevate session' },
-					{ label: 'Mode', value: target.mode, identifier: true },
+					{ label: 'Mode', value: mode, identifier: mode === target.mode },
 					{
 						label: 'Session ID',
 						value: <CompactIdentifier value={target.agentSessionId} />,
@@ -222,7 +225,7 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 	});
 
 	const [footer, setFooter] = useState<StepUpFooterState>({ kind: 'idle' });
-	// The decision whose button is arming or armed, for the caption beside the buttons.
+	// Show the caption only once the second press can confirm.
 	const [armedDecision, setArmedDecision] = useState<SessionActionApprovalDecision | null>(null);
 	// The latest fallback stays rendered while its shelf or dialog closes, so it animates out.
 	const [shownFallback, setShownFallback] = useState<CodeFallback | null>(null);
@@ -244,12 +247,12 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 
 	const onDeclinePhase = useCallback((phase: ArmedActionPhase): void => {
 		setArmedDecision((current) =>
-			phase === 'idle' ? (current === 'decline' ? null : current) : 'decline',
+			phase === 'armed' ? 'decline' : current === 'decline' ? null : current,
 		);
 	}, []);
 	const onApprovePhase = useCallback((phase: ArmedActionPhase): void => {
 		setArmedDecision((current) =>
-			phase === 'idle' ? (current === 'approve' ? null : current) : 'approve',
+			phase === 'armed' ? 'approve' : current === 'approve' ? null : current,
 		);
 	}, []);
 
@@ -334,21 +337,22 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 		footer.kind === 'code-fallback'
 			? 'Complete verification in the dialog.'
 			: armedDecision === 'decline'
-				? 'Click again to confirm declining with your passkey.'
+				? 'Click again to decline with your passkey.'
 				: armedDecision === 'approve'
-					? 'Click again to confirm approving with your passkey.'
-					: 'Click to arm, then confirm with your passkey.';
+					? 'Confirm with your passkey to finish.'
+					: null;
 
 	return (
-		<Card
-			emphasis="strong"
-			padding="md"
+		<ApprovalCardSurface
+			surface={props.surface}
 			data-sb-approval-card={request.requestId}
 			data-sb-approval-kind={request.subject.kind}
 			data-sb-approval-status={request.status}
 			data-sb-step-up-footer={footer.kind}
 		>
 			<ApprovalCardDetails
+				surface={props.surface}
+				outcomeDetail={props.outcomeDetail}
 				key={request.requestId}
 				requestId={request.requestId}
 				detailsExpanded={props.detailsExpanded}
@@ -358,6 +362,7 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 					status === null
 						? undefined
 						: {
+								outcomeLabel: approvalOutcomeLabel(request),
 								status: (
 									<Badge variant={status.variant}>
 										<status.Icon className="size-3.5" aria-hidden="true" />
@@ -390,10 +395,15 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 					</div>
 				}
 			>
-				<div className="flex flex-col gap-3.5 pt-3.5">
+				<div
+					className={
+						props.surface === 'pane' ? 'flex flex-col gap-4' : 'flex flex-col gap-3.5 pt-3.5'
+					}
+				>
 					<h2 className="text-base font-semibold tracking-tight text-foreground">
 						{details.title}
 					</h2>
+					{props.surface === 'pane' ? props.metaLine : null}
 					<dl className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
 						{details.rows.map(({ label, value, identifier }) => (
 							<div key={label} className="flex items-start justify-between gap-3 px-3.5 py-2.5">
@@ -411,50 +421,58 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 						))}
 					</dl>
 					{(status === null || confirmation.confirmedAction !== undefined) && !actionRowReplaced ? (
-						<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
-							<p className="grow text-xs text-muted-foreground">{caption}</p>
-							<ArmedActionButton
-								label="Decline"
-								armedLabel="Decline with passkey"
-								pendingLabel="Confirming…"
-								confirmedLabel="Declined"
-								variant="destructive-outline"
-								armedVariant="destructive"
-								tone="destructive"
-								size="sm"
-								icon={<XIcon className="size-3.5" aria-hidden="true" />}
-								armedIcon={<FingerprintIcon className="size-3.5" aria-hidden="true" />}
-								pending={passkeyPendingFor('decline')}
-								confirmState={confirmation.stateFor('declined')}
-								disabled={
-									actionsDisabled || otherDecisionBusy('decline') || footer.kind === 'code-fallback'
-								}
-								onPhaseChange={onDeclinePhase}
-								onConfirm={(): void => {
-									confirmWithPasskey('decline');
-								}}
-							/>
-							<ArmedActionButton
-								label={fullAccess ? 'Approve full access' : 'Approve admission'}
-								armedLabel="Confirm with passkey"
-								pendingLabel="Confirming…"
-								confirmedLabel="Approved"
-								variant={fullAccess ? 'warning' : 'positive'}
-								armedVariant={fullAccess ? 'warning-solid' : 'default'}
-								tone="positive"
-								size="sm"
-								icon={<CheckIcon className="size-3.5" aria-hidden="true" />}
-								armedIcon={<FingerprintIcon className="size-3.5" aria-hidden="true" />}
-								pending={passkeyPendingFor('approve')}
-								confirmState={confirmation.stateFor('approved')}
-								disabled={
-									actionsDisabled || otherDecisionBusy('approve') || footer.kind === 'code-fallback'
-								}
-								onPhaseChange={onApprovePhase}
-								onConfirm={(): void => {
-									confirmWithPasskey('approve');
-								}}
-							/>
+						<div className="flex flex-col items-end gap-2 border-t border-border-subtle pt-3">
+							{caption !== null ? (
+								<p className="text-right text-xs text-muted-foreground">{caption}</p>
+							) : null}
+							<div className="flex flex-nowrap items-center justify-end gap-2">
+								<ArmedActionButton
+									label="Decline"
+									armedLabel="Decline with passkey"
+									pendingLabel="Confirming…"
+									confirmedLabel="Declined"
+									variant="destructive-outline"
+									armedVariant="destructive"
+									tone="destructive"
+									size="sm"
+									icon={<XIcon className="size-3.5" aria-hidden="true" />}
+									armedIcon={<KeyRoundIcon className="size-3.5" aria-hidden="true" />}
+									pending={passkeyPendingFor('decline')}
+									confirmState={confirmation.stateFor('declined')}
+									disabled={
+										actionsDisabled ||
+										otherDecisionBusy('decline') ||
+										footer.kind === 'code-fallback'
+									}
+									onPhaseChange={onDeclinePhase}
+									onConfirm={(): void => {
+										confirmWithPasskey('decline');
+									}}
+								/>
+								<ArmedActionButton
+									label={fullAccess ? 'Approve full access' : 'Approve admission'}
+									armedLabel="Confirm with passkey"
+									pendingLabel="Confirming…"
+									confirmedLabel="Approved"
+									variant={fullAccess ? 'warning' : 'positive'}
+									armedVariant={fullAccess ? 'warning-solid' : 'default'}
+									tone="positive"
+									size="sm"
+									icon={<CheckIcon className="size-3.5" aria-hidden="true" />}
+									armedIcon={<KeyRoundIcon className="size-3.5" aria-hidden="true" />}
+									pending={passkeyPendingFor('approve')}
+									confirmState={confirmation.stateFor('approved')}
+									disabled={
+										actionsDisabled ||
+										otherDecisionBusy('approve') ||
+										footer.kind === 'code-fallback'
+									}
+									onPhaseChange={onApprovePhase}
+									onConfirm={(): void => {
+										confirmWithPasskey('approve');
+									}}
+								/>
+							</div>
 						</div>
 					) : null}
 				</div>
@@ -531,6 +549,6 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 					}}
 				/>
 			) : null}
-		</Card>
+		</ApprovalCardSurface>
 	);
 }

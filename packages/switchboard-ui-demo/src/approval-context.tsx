@@ -56,7 +56,7 @@ export function ApprovalContext(props: {
 					<div className="min-w-0 flex-1">
 						<p className="truncate font-bold text-foreground">{item.requester}</p>
 						<p className="mt-0.5 text-faint-foreground wrap-anywhere">
-							{item.harness} · {item.machineLabel} · {item.online ? 'Active' : 'Offline'}
+							{item.harness} · {item.shortMachineLabel} · {item.online ? 'Active' : 'Offline'}
 						</p>
 					</div>
 					<Button
@@ -74,7 +74,9 @@ export function ApprovalContext(props: {
 			<ContextSection title="Workspace">
 				<div className="flex flex-wrap items-center gap-2">
 					<ApprovalWorkspaces item={item} />
-					{item.workspaces.length > 0 ? <span>You can approve here</span> : null}
+					{item.status === 'waiting' && item.workspaces.length > 0 ? (
+						<span>You can approve here</span>
+					) : null}
 				</div>
 			</ContextSection>
 			<ContextSection title="Machine">
@@ -108,7 +110,7 @@ export function ApprovalContext(props: {
 					<ul className="flex flex-col gap-2">
 						{earlier.map((decision: ApprovalQueueItem): ReactElement => (
 							<li key={decision.requestId} className="wrap-anywhere">
-								{decision.question} · {decision.status}
+								{decision.question} · {decision.outcomeLabel}
 							</li>
 						))}
 					</ul>
