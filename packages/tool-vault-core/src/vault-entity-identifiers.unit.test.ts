@@ -156,6 +156,8 @@ describe('entity identifiers at the sealed-payload boundary', () => {
 			accountGeneration: 1,
 			ownerPersonId: null,
 			providerSubject: 'linear-user-42',
+			connectorId: connectorLinear,
+			grantedScopes: ['issues:write'],
 			allowedHosts: ['api.linear.example'],
 			tokenType: 'Bearer',
 			accessToken: 'token',

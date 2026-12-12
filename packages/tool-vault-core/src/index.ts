@@ -18,3 +18,5 @@ export * from '#tool-vault-core/vault-org-session';
 export * from '#tool-vault-core/central-portal-rpc-contracts';
 export * from '#tool-vault-core/upstream-tool-result-parsing';
 export * from '#tool-vault-core/vault-portal-dispatch';
+export * from '#tool-vault-core/vault-oauth-protocol';
+export * from '#tool-vault-core/vault-oauth-coordinator';
