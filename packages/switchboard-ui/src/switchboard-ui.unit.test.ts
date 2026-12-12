@@ -7,8 +7,10 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { CeremonyHeader } from './ceremony/ceremony-frame';
 import { SwitchboardShell } from './shell/switchboard-shell';
 import { AlertDialog, AlertDialogContent, AlertDialogTitle } from './ui/alert-dialog';
+import { BrandMark, SwitchboardBrandIcon } from './ui/brand-mark';
 import { Button, buttonVariants } from './ui/button';
 import { ConfirmActionButton } from './ui/confirm-action-button';
 import { ConfirmedDestructiveButton } from './ui/confirmed-destructive-button';
@@ -395,6 +397,77 @@ describe('SwitchboardShell primitive', () => {
 	);
 });
 
+describe('Switchboard brand icon and ceremony mark', () => {
+	/** Every `url(#id)` an SVG references, from its `fill` and `filter` attributes. */
+	function referencedIds(svg: Element): readonly string[] {
+		return [...svg.querySelectorAll('*')].flatMap((element) =>
+			['fill', 'filter'].flatMap((attribute) => {
+				const match = /^url\(#(.+)\)$/u.exec(element.getAttribute(attribute) ?? '');
+				return match?.[1] === undefined ? [] : [match[1]];
+			}),
+		);
+	}
+
+	it('gives each icon on a page its own gradient and filter IDs, and each icon references only its own', () => {
+		const { container } = render(
+			createElement(
+				'div',
+				null,
+				createElement(SwitchboardBrandIcon, { size: 'compact' }),
+				createElement(SwitchboardBrandIcon, { size: 'hero' }),
+			),
+		);
+
+		const svgs = [...container.querySelectorAll('svg')];
+		expect(svgs).toHaveLength(2);
+		const definedIdsPerIcon = svgs.map((svg) =>
+			[...svg.querySelectorAll('defs [id]')].map((definition) => definition.id),
+		);
+		const everyDefinedId = definedIdsPerIcon.flat();
+		expect(everyDefinedId.length).toBeGreaterThan(0);
+		expect(new Set(everyDefinedId).size).toBe(everyDefinedId.length);
+		svgs.forEach((svg, iconIndex) => {
+			const referenced = referencedIds(svg);
+			expect(referenced.length).toBeGreaterThan(0);
+			for (const id of referenced) expect(definedIdsPerIcon[iconIndex]).toContain(id);
+		});
+		// Colors come from theme classes: no style attribute and no runtime <style>.
+		expect(container.querySelectorAll('[style]')).toHaveLength(0);
+		expect(document.querySelectorAll('style')).toHaveLength(0);
+	});
+
+	it('draws the compact icon beside the wordmark in BrandMark', () => {
+		const { container } = render(createElement(BrandMark));
+
+		expect(container.textContent).toBe('Switchboard');
+		const icon = container.querySelector('[data-slot="switchboard-brand-icon"]');
+		expect(icon?.className.split(/\s+/u)).toEqual(expect.arrayContaining(['size-6', 'rounded-md']));
+	});
+
+	it('opens a ceremony header with one hero mark carrying the step icon as its corner badge', () => {
+		const { container } = render(
+			createElement(CeremonyHeader, {
+				icon: createElement('svg', { 'data-testid': 'step-icon' }),
+				title: 'Sign in to Switchboard',
+				description: 'Passkey, GitHub, or Google.',
+			}),
+		);
+
+		expect(container.querySelectorAll('[data-slot="switchboard-brand-icon"]')).toHaveLength(1);
+		const mark = container.querySelector('[data-slot="ceremony-mark"]');
+		expect(mark?.className.split(/\s+/u)).toContain('size-11');
+		expect(
+			mark?.querySelector('[data-slot="switchboard-brand-icon"]')?.className.split(/\s+/u),
+		).toEqual(expect.arrayContaining(['size-11', 'rounded-xl', 'border']));
+		const badge = mark?.querySelector('[data-slot="ceremony-mark-badge"]');
+		expect(badge?.querySelector('[data-testid="step-icon"]')).not.toBeNull();
+		expect(badge?.className.split(/\s+/u)).toEqual(
+			expect.arrayContaining(['absolute', '-right-1', '-bottom-1', 'size-5']),
+		);
+		expect(screen.getByRole('heading', { level: 1, name: 'Sign in to Switchboard' })).toBeTruthy();
+	});
+});
+
 describe('CSP-safe OtpInput and ToastRegion primitives', () => {
 	it('sanitizes pasted non-digits and injects zero <style> tags on OtpInput', () => {
 		const onChange = vi.fn();
@@ -504,6 +577,37 @@ describe('Design-system props that replace consumer className restyles', () => {
 		const cancelClasses = buttonVariants({ variant: 'composer-cancel' }).split(/\s+/u);
 		expect(cancelClasses).toEqual(
 			expect.arrayContaining(['bg-composer-tint', 'text-composer', 'border-composer-border']),
+		);
+	});
+
+	it('draws the Option A refusal and secondary-approval outlines and a font-weighted tinted red stop', () => {
+		const destructiveOutline = buttonVariants({ variant: 'destructive-outline' }).split(/\s+/u);
+		expect(destructiveOutline).toEqual(
+			expect.arrayContaining([
+				'bg-transparent',
+				'text-destructive',
+				'border-destructive-border',
+				'hover:bg-destructive-tint',
+			]),
+		);
+		expect(destructiveOutline).not.toContain('bg-destructive-tint');
+		const positiveOutline = buttonVariants({ variant: 'positive-outline' }).split(/\s+/u);
+		expect(positiveOutline).toEqual(
+			expect.arrayContaining([
+				'bg-transparent',
+				'text-positive',
+				'border-positive-border',
+				'hover:bg-positive-tint',
+			]),
+		);
+		expect(positiveOutline).not.toContain('bg-positive-tint');
+		expect(buttonVariants({ variant: 'destructive' }).split(/\s+/u)).toEqual(
+			expect.arrayContaining([
+				'bg-destructive-tint',
+				'text-destructive',
+				'border-destructive-border',
+				'font-semibold',
+			]),
 		);
 	});
 

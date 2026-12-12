@@ -183,7 +183,7 @@ it.each([
 		armed: ['bg-primary-solid'],
 	},
 ])(
-	'in armed-passkey mode, colors $label approve by risk and keeps Decline neutral, never red',
+	'in armed-passkey mode, colors $label approve by risk and Decline as a red outline that arms tinted red',
 	({ subject, approveLabel, resting, armed }) => {
 		render(
 			createElement(SessionActionApprovalCard, {
@@ -197,8 +197,10 @@ it.each([
 		const decline = screen.getByRole('button', { name: 'Decline' });
 		expect([...approve.classList]).toEqual(expect.arrayContaining(resting));
 		expect(approve.className).not.toContain('destructive');
-		expect(decline.classList.contains('bg-elevated')).toBe(true);
-		expect(decline.className).not.toContain('destructive');
+		expect([...decline.classList]).toEqual(
+			expect.arrayContaining(['bg-transparent', 'border-destructive-border', 'text-destructive']),
+		);
+		expect(decline.classList.contains('bg-destructive-tint')).toBe(false);
 
 		fireEvent.click(approve);
 		expect(screen.getByRole('button', { name: 'Confirm with passkey' })).toBe(approve);
@@ -207,8 +209,14 @@ it.each([
 
 		fireEvent.click(decline);
 		expect(screen.getByRole('button', { name: 'Decline with passkey' })).toBe(decline);
-		expect(decline.classList.contains('bg-elevated')).toBe(true);
-		expect(decline.className).not.toContain('destructive');
+		expect([...decline.classList]).toEqual(
+			expect.arrayContaining([
+				'bg-destructive-tint',
+				'border-destructive-border',
+				'text-destructive',
+			]),
+		);
+		expect(decline.classList.contains('bg-transparent')).toBe(false);
 	},
 );
 
@@ -216,7 +224,7 @@ it.each([
 	{ stepUpMode: 'immediate', presses: 1 },
 	{ stepUpMode: 'armed-passkey', presses: 2 },
 ] as const)(
-	'in $stepUpMode mode, confirms a Decline in neutral grey, never red, before the card collapses',
+	'in $stepUpMode mode, settles a confirmed Decline in tinted red before the card collapses',
 	({ stepUpMode, presses }) => {
 		const onDecide = vi.fn();
 		const props = { stepUpMode, armDelayMs: 0, onDecide };
@@ -236,8 +244,8 @@ it.each([
 		const confirmed = container.querySelector('[data-confirm-state="confirmed"]');
 		expect(confirmed).toBe(decline);
 		expect(confirmed?.textContent).toBe('Declined');
-		expect(confirmed?.classList.contains('bg-elevated')).toBe(true);
-		expect(confirmed?.className).not.toContain('destructive');
+		expect(confirmed?.classList.contains('bg-destructive-tint')).toBe(true);
+		expect(confirmed?.classList.contains('bg-transparent')).toBe(false);
 	},
 );
 

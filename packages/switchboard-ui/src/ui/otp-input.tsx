@@ -130,7 +130,8 @@ export function OtpInput({
 				// Password-manager extensions otherwise stamp their icon over the last slot.
 				data-1p-ignore="true"
 				data-lpignore="true"
-				maxLength={length}
+				// No native `maxLength`: it would cut formatted text ("123 456") before `updateValue`
+				// strips the separators; `normalizeDigits` alone keeps the first `length` digits.
 				value={digits}
 				disabled={disabled}
 				autoFocus={autoFocus}

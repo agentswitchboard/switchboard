@@ -107,7 +107,7 @@ describe('SessionJoinApprovalCard', () => {
 		expect(requireDetailValue(card, 'Workspace')).toBe('staging');
 	});
 
-	it('colors Approve join as a routine positive approval and Decline as neutral, never red', () => {
+	it('colors Approve join as a routine green approval and Decline as a red outline', () => {
 		const request = buildSessionJoinRequest();
 		const { container } = render(
 			createElement(SessionJoinApprovalCard, { request, onApprove: vi.fn(), onDecline: vi.fn() }),
@@ -117,11 +117,13 @@ describe('SessionJoinApprovalCard', () => {
 		const approve = within(card).getByRole('button', { name: 'Approve join' });
 		const decline = within(card).getByRole('button', { name: 'Decline' });
 		expect(approve.classList.contains('bg-positive-tint')).toBe(true);
-		expect(decline.classList.contains('bg-elevated')).toBe(true);
-		expect(decline.className).not.toContain('destructive');
+		expect([...decline.classList]).toEqual(
+			expect.arrayContaining(['bg-transparent', 'border-destructive-border', 'text-destructive']),
+		);
+		expect(decline.classList.contains('bg-destructive-tint')).toBe(false);
 	});
 
-	it('confirms a Decline in neutral grey, never red, before the card collapses', () => {
+	it('settles a confirmed Decline in tinted red before the card collapses', () => {
 		const request = buildSessionJoinRequest();
 		const props = { onApprove: vi.fn(), onDecline: vi.fn() };
 		const { container, rerender } = render(
@@ -138,8 +140,8 @@ describe('SessionJoinApprovalCard', () => {
 		);
 		const confirmed = card.querySelector('[data-confirm-state="confirmed"]');
 		expect(confirmed?.textContent).toBe('Declined');
-		expect(confirmed?.classList.contains('bg-elevated')).toBe(true);
-		expect(confirmed?.className).not.toContain('destructive');
+		expect(confirmed?.classList.contains('bg-destructive-tint')).toBe(true);
+		expect(confirmed?.classList.contains('bg-transparent')).toBe(false);
 	});
 
 	it('calls onApprove and onDecline with the request ID in one tap, with no step-up prompt', () => {

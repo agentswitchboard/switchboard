@@ -7,8 +7,8 @@ import {
 	CheckIcon,
 	ClockIcon,
 	HelpCircleIcon,
-	OctagonXIcon,
 	SendIcon,
+	SquareIcon,
 	XCircleIcon,
 	XIcon,
 } from 'lucide-react';
@@ -492,13 +492,14 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 							<span className="font-mono">{request.requestId}</span>
 						</p>
 					) : (
-						<div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
-							<div className="flex flex-wrap items-center gap-2">
+						// Abort alone on the left, as on a tool approval; Decline and Submit on the right.
+						<div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-3">
+							<div className="flex items-center gap-2">
 								{props.onAbort !== undefined ? (
 									<ConfirmActionButton
 										type="button"
 										size="sm"
-										variant="ghost-destructive"
+										variant="destructive"
 										tone="destructive"
 										state={confirmation.stateFor('abort')}
 										confirmedLabel="Aborted"
@@ -509,15 +510,18 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 											props.onAbort?.(request.requestId);
 										}}
 									>
-										<OctagonXIcon className="size-3.5" aria-hidden="true" />
+										<SquareIcon className="size-3 fill-current" aria-hidden="true" />
 										<span>Abort</span>
 									</ConfirmActionButton>
 								) : null}
+							</div>
+
+							<div className="flex flex-wrap items-center justify-end gap-2">
 								<ConfirmActionButton
 									type="button"
 									size="sm"
-									variant="secondary"
-									tone="neutral"
+									variant="destructive-outline"
+									tone="destructive"
 									state={confirmation.stateFor('decline')}
 									confirmedLabel="Declined"
 									disabled={isLocked}

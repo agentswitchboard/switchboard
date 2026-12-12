@@ -16,6 +16,10 @@ The fault flags exist only in the fixture wrappers under `packages/sign-in-test-
 
 It does not show: any signed-in page on the real harness (approvals and admin are fixtures: no live Central, no stored data, no WebSocket); a domain rule beneath the UI (each has its own generated or example test); a placed fault; a required journey such as completing passkey sign-in (see [passkey sign-in](passkey-sign-in.md)); or how a page looks.
 
+**Step-up and Option B gap (open).** The `approvals` fixture (`approvals-surface-app.tsx`) passes decision callbacks with no step-up controller, so no run opens the step-up form or dialog, switches its method, enters a formatted code, tries to dismiss it while pending, or retries after an error. Its properties read counts, terminal locks and filters: none reads a button's color or arming phase, and the single `decisionRecorded` witness can be met by deciding any card, so a green walk may never visit an armed full-access button, a grey Decline receipt, or a disarm and re-arm. Until a surface, predicates with their own witnesses and a known-wrong run for each exist, those states rest on the Chromium, unit and Hegel suites in [step-up and approval buttons](step-up-and-approval-buttons.md).
+
+**Workbench gap (open).** The `admin` fixture mounts `WorkspacesPanel`, not the Boards tab's Workbench, and every run uses a fixed 1280×800 window. No run resizes panes, crosses the phone, medium and full tiers, opens or folds the inspector, or reloads a saved split; see [Boards & Inbox](workspaces-boards-inbox.md) for the Chromium suites that cover them.
+
 **Machines gap.** The live signed-in shell has no Machines destination, so there is no live machines list, search or enroll view to explore. The only machine UI in production is the enrollment-revoke control (and its confirmation dialog) inside the Workspaces panel, which the `admin` surface exercises. A Machines view is a gap, not something a fixture should stand in for.
 
 ## Prerequisites

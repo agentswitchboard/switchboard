@@ -464,24 +464,58 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		expect(container.querySelector('[data-sb-approval-kind="unprovenCall"]')).toBeNull();
 	});
 
-	it('colors routine approvals green, Decline and Deny neutral, and keeps red only for Abort turn', () => {
+	it('colors a tool approval by Option A: green tint to allow, green outline to allow for a while, red outline to decline, a tinted red stop to abort', () => {
+		const [fixture] = buildFixtureRequests();
+		if (fixture?.kind !== 'providerApproval') throw new Error('Expected a provider approval');
+		const request: ApprovalRequestRecord = {
+			...fixture,
+			offer: {
+				...fixture.offer,
+				options: [
+					...fixture.offer.options,
+					{
+						id: 6,
+						label: 'Allow for 10 min',
+						effect: 'allow',
+						lasts: { kind: 'forDuration', durationMinutes: 10, kept: 'agentMemory' },
+					},
+				],
+			},
+		};
 		const { container } = render(
 			createElement(M2ApprovalsInboxView, {
 				organizationId: 'org-staging',
 				organizationName: 'staging',
-				requests: buildFixtureRequests(),
+				requests: [request],
 				nextOperationId: () => 'op-colors',
 				onDecide: vi.fn(),
 			}),
 		);
 		const toolScope = within(requireCard(container, 'apr-m2-01'));
-		const allowOnce = toolScope.getByRole('button', { name: 'Allow once' });
-		const decline = toolScope.getByRole('button', { name: 'Decline' });
-		const abortTurn = toolScope.getByRole('button', { name: 'Abort turn' });
-		expect(allowOnce.classList.contains('bg-positive-tint')).toBe(true);
-		expect(decline.classList.contains('bg-elevated')).toBe(true);
-		expect(decline.classList.contains('bg-destructive-tint')).toBe(false);
-		expect(abortTurn.classList.contains('text-destructive')).toBe(true);
+		const classesOf = (name: string | RegExp): readonly string[] => [
+			...toolScope.getByRole('button', { name }).classList,
+		];
+		expect(classesOf('Allow once')).toContain('bg-positive-tint');
+		// Its lifetime badge may add to the accessible name, so match the label's start.
+		expect(classesOf(/^Allow for 10 min/u)).toEqual(
+			expect.arrayContaining(['bg-transparent', 'border-positive-border', 'text-positive']),
+		);
+		expect(classesOf('Decline')).toEqual(
+			expect.arrayContaining(['bg-transparent', 'border-destructive-border', 'text-destructive']),
+		);
+		expect(classesOf('Decline')).not.toContain('bg-destructive-tint');
+		expect(classesOf('Abort turn')).toEqual(
+			expect.arrayContaining([
+				'bg-destructive-tint',
+				'border-destructive-border',
+				'text-destructive',
+			]),
+		);
+		// The stop is a filled square, not the old octagon.
+		const abortIcon = toolScope.getByRole('button', { name: 'Abort turn' }).querySelector('svg');
+		expect(abortIcon?.getAttribute('class')?.split(/\s+/u)).toEqual(
+			expect.arrayContaining(['lucide-square', 'fill-current']),
+		);
 		cleanup();
 
 		render(
@@ -497,11 +531,13 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		const approveLogin = screen.getByRole('button', { name: 'Approve login' });
 		const deny = screen.getByRole('button', { name: 'Deny' });
 		expect(approveLogin.classList.contains('bg-positive-tint')).toBe(true);
-		expect(deny.classList.contains('bg-elevated')).toBe(true);
+		expect([...deny.classList]).toEqual(
+			expect.arrayContaining(['bg-transparent', 'border-destructive-border', 'text-destructive']),
+		);
 		expect(deny.classList.contains('bg-destructive-tint')).toBe(false);
 	});
 
-	it('confirms Decline in neutral grey and Abort in red on tool approvals and questions', () => {
+	it('settles a confirmed Decline and a confirmed Abort in tinted red on tool approvals and questions', () => {
 		const [toolRequest, questionRequest] = buildFixtureRequests();
 		if (toolRequest?.kind !== 'providerApproval' || questionRequest?.kind !== 'providerQuestion') {
 			throw new Error('Expected a waiting tool approval and question');
@@ -514,8 +550,8 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			expiresLabel: 'Ended',
 		});
 		expect(toolDeclined.text).toBe('Declined');
-		expect(toolDeclined.classes).toContain('bg-elevated');
-		expect(toolDeclined.classes.some((name) => name.includes('destructive'))).toBe(false);
+		expect(toolDeclined.classes).toContain('bg-destructive-tint');
+		expect(toolDeclined.classes).not.toContain('bg-transparent');
 
 		const toolAborted = confirmedButtonAfterSettling(toolRequest, 'Abort turn', {
 			...toolRequest,
@@ -532,8 +568,8 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 			expiresLabel: 'Ended',
 		});
 		expect(questionDeclined.text).toBe('Declined');
-		expect(questionDeclined.classes).toContain('bg-elevated');
-		expect(questionDeclined.classes.some((name) => name.includes('destructive'))).toBe(false);
+		expect(questionDeclined.classes).toContain('bg-destructive-tint');
+		expect(questionDeclined.classes).not.toContain('bg-transparent');
 
 		const questionAborted = confirmedButtonAfterSettling(questionRequest, 'Abort', {
 			...questionRequest,
@@ -544,7 +580,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		expect(questionAborted.classes).toContain('bg-destructive-tint');
 	});
 
-	it('confirms a machine login Deny in neutral grey, never red', () => {
+	it('settles a confirmed machine login Deny in tinted red', () => {
 		const props = {
 			userCode: 'ABCD-EFGH',
 			machineLabel: 'mac-studio-01',
@@ -559,8 +595,8 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		rerender(createElement(MachineLoginApprovalCard, { ...props, status: 'denied' }));
 		const confirmed = document.querySelector('[data-confirm-state="confirmed"]');
 		expect(confirmed?.textContent).toBe('Denied');
-		expect(confirmed?.classList.contains('bg-elevated')).toBe(true);
-		expect(confirmed?.className).not.toContain('destructive');
+		expect(confirmed?.classList.contains('bg-destructive-tint')).toBe(true);
+		expect(confirmed?.classList.contains('bg-transparent')).toBe(false);
 	});
 
 	it('emits a single data-sb-origin and data-sb-machine-id when a switchboard_bot also names a machine', () => {

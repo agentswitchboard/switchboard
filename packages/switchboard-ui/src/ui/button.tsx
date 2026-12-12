@@ -24,12 +24,19 @@ const buttonVariants = cva(
 					'bg-transparent text-destructive hover:bg-destructive-tint hover:text-destructive',
 				/** Suggestion chip on the Request Bar: card-tinted surface with a subtle border. */
 				chip: 'bg-card/60 text-muted-foreground border-border-subtle hover:bg-accent hover:text-foreground',
+				/** Tinted red stop (for example "Abort turn"), as heavy as `positive` and `warning`. */
 				destructive:
-					'bg-destructive-tint text-destructive border-destructive-border hover:bg-destructive/20',
+					'bg-destructive-tint text-destructive border-destructive-border font-semibold hover:bg-destructive/20',
+				/** Red outline for a refusal (for example "Decline" or "Deny"): lighter than the red stop. */
+				'destructive-outline':
+					'bg-transparent text-destructive border-destructive-border hover:bg-destructive-tint',
 				'destructive-solid':
 					'bg-destructive-solid text-destructive-foreground font-semibold hover:bg-destructive-solid/90',
 				positive:
 					'bg-positive-tint text-positive border-positive-border font-semibold hover:bg-positive/20',
+				/** Green outline for a secondary approval (for example "Allow for 10 min"). */
+				'positive-outline':
+					'bg-transparent text-positive border-positive-border hover:bg-positive-tint',
 				/** High-risk elevated approval (for example "Approve full access"): amber tint. */
 				warning:
 					'bg-warning-tint text-warning border-warning-border font-semibold hover:bg-warning/20',

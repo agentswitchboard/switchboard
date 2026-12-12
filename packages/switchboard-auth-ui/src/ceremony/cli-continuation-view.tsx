@@ -1,8 +1,4 @@
-import {
-	BrandMark,
-	CeremonyFrame,
-	CeremonyHeader,
-} from '@agent-collaboration/switchboard-ui/ceremony';
+import { CeremonyFrame, CeremonyHeader } from '@agent-collaboration/switchboard-ui/ceremony';
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
@@ -41,7 +37,6 @@ export function CliContinuationView(props: CliContinuationViewProps): ReactEleme
 	return (
 		<CeremonyFrame isPhone={isPhone}>
 			<div data-sb-view="cli-continuation" className="flex flex-1 flex-col">
-				<BrandMark />
 				<CeremonyHeader
 					icon={<TerminalIcon className="size-5" aria-hidden="true" />}
 					title={`Continue to ${props.cliLabel}`}

@@ -31,7 +31,7 @@ export interface StepUpConfirmationProps {
 }
 
 /** What the person is told when a passkey confirmation did not complete. */
-export const passkeyNotCompletedWords = "Passkey didn't complete — enter a code or try again.";
+export const passkeyNotCompletedWords = "Passkey didn't complete — use a code or retry.";
 
 const failedWords: Readonly<Record<StepUpMethodView, string>> = {
 	app: "That code wasn't accepted. Check the code and try again, or cancel.",

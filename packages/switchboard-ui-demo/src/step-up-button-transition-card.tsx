@@ -62,7 +62,7 @@ type StepUpFooterState =
 
 /** How long the demo's simulated factor check spins before it answers. */
 const SIMULATED_FACTOR_MS = 300;
-const PASSKEY_FAILED_WORDS = "Passkey didn't complete — enter a code or try again.";
+const PASSKEY_FAILED_WORDS = "Passkey didn't complete — use a code or retry.";
 const CODE_REJECTED_WORDS = "That code wasn't accepted. Check the code and try again.";
 const FALLBACK_HEADING = 'Confirm your session decision';
 
@@ -418,9 +418,9 @@ export function StepUpButtonTransitionCard(props: StepUpButtonTransitionCardProp
 								armedLabel="Decline with passkey"
 								pendingLabel="Confirming…"
 								confirmedLabel="Declined"
-								variant="secondary"
-								armedVariant="secondary"
-								tone="neutral"
+								variant="destructive-outline"
+								armedVariant="destructive"
+								tone="destructive"
 								size="sm"
 								icon={<XIcon className="size-3.5" aria-hidden="true" />}
 								armedIcon={<FingerprintIcon className="size-3.5" aria-hidden="true" />}
