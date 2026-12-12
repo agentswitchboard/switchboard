@@ -2,6 +2,12 @@ import type { Page } from 'playwright';
 import { expect } from 'vitest';
 import { z } from 'zod';
 
+import {
+	boardWorkspaceId,
+	launchThreadId,
+	stagingThreadId,
+	type WorkspaceRecovery,
+} from '#sign-in-test-support/test-fixtures/agent-surface-journey';
 import type { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
 import { peoplePost } from '#sign-in-test-support/test-fixtures/people-browser-login';
 import {
@@ -34,11 +40,29 @@ function currentModelInput(model: ScriptedModel): unknown {
 	return JSON.parse(z.string().parse(content));
 }
 
-export async function checkBoardsPublication(page: Page, model: ScriptedModel): Promise<void> {
+async function openWorkspaces(page: Page): Promise<void> {
 	const workspaces = new URL('/organization-admin', page.url());
 	const response = await page.goto(workspaces.href);
 	expect(response?.status()).toBe(200);
 	await page.locator('[data-sb-view="boards-inbox"]').waitFor();
+}
+
+export async function checkBoardsPublication(page: Page, model: ScriptedModel): Promise<void> {
+	await openWorkspaces(page);
+	const boards = page.locator('[data-sb-view="boards-inbox"]');
+	const launch = boards
+		.locator(`[data-board-thread="${launchThreadId}"]`)
+		.getByRole('button', { name: /Launch checklist/u });
+	const staging = boards
+		.locator(`[data-board-thread="${stagingThreadId}"]`)
+		.getByRole('button', { name: /Staging rollout/u });
+	await launch.waitFor();
+	await staging.waitFor();
+	await expect.poll(() => launch.getAttribute('data-thread-status')).toBe('for-you');
+	await launch.click();
+	await boards
+		.locator(`[data-board-thread-detail="${launchThreadId}"] [data-board-post][data-names-person]`)
+		.waitFor();
 	await page.keyboard.press('Control+k');
 	const surface = page.locator('[data-agent-surface]');
 	const input = surface.getByRole('combobox', { name: 'Ask Switchboard' });
@@ -52,17 +76,20 @@ export async function checkBoardsPublication(page: Page, model: ScriptedModel): 
 	await input.press('Enter');
 	await surface.locator('[data-agent-reply]').filter({ hasText: 'Filtering' }).waitFor();
 	await gate.reached;
-	const filter = page.locator('[data-boards-agent-filter]');
-	expect(await filter.count()).toBe(0);
+	const filter = boards.locator('[data-boards-agent-filter]');
 	const request = model.tasks.at(-1);
 	if (!request) throw new Error('The Boards ask did not reach the proxy');
-	// The approvals fixture has no workspace listing. No Security page items may follow us here.
+	const selection = { itemKind: 'thread', itemId: launchThreadId, title: 'Launch checklist' };
 	const location = {
 		page: 'workspaces',
 		availableCardKinds: ['createWorkspace'],
 		listFilter: { filterId: 'threads', label: 'Inbox' },
-		selection: null,
-		visibleItems: [],
+		selection,
+		visibleItems: [
+			selection,
+			{ itemKind: 'thread', itemId: stagingThreadId, title: 'Staging rollout' },
+			{ itemKind: 'workspace', itemId: boardWorkspaceId, title: 'default-test' },
+		],
 	};
 	expect(request.location).toEqual(location);
 	expect(request.task).toEqual({ turns: [], draft: null });
@@ -73,14 +100,113 @@ export async function checkBoardsPublication(page: Page, model: ScriptedModel): 
 		draft: null,
 		prompt,
 	});
+	// The phone reader replaces the list. Bring it back while the answer is still held.
+	await input.press('Escape');
+	await page.locator('[data-agent-openness="folded"]').waitFor({ state: 'attached' });
+	const back = boards.getByRole('button', { name: 'Back to Threads', exact: true });
+	if (await back.isVisible()) await back.click();
+	await launch.waitFor();
+	await staging.waitFor();
+	expect(await filter.count()).toBe(0);
 	gate.release();
 	await finished;
-	await filter.waitFor({ state: 'attached' });
-	expect(await filter.textContent()).toContain('Needs you');
+	await filter.waitFor();
+	expect(await filter.textContent()).toContain('Needs you · 1');
+	expect(await launch.isVisible()).toBe(true);
+	expect(await staging.count()).toBe(0);
+	await page.keyboard.press('Control+k');
 	await surface.getByRole('button', { name: 'Cancel', exact: true }).click();
 	await page.locator('[data-agent-openness="folded"]').waitFor({ state: 'attached' });
 	await filter.getByRole('button', { name: /Reset/u }).click();
 	await filter.waitFor({ state: 'detached' });
+	await staging.waitFor();
+	expect(await launch.isVisible()).toBe(true);
+}
+
+export async function checkWorkspaceRecovery(
+	page: Page,
+	model: ScriptedModel,
+	recovery: WorkspaceRecovery,
+): Promise<void> {
+	await openWorkspaces(page);
+	await page.locator(`[data-board-thread="${launchThreadId}"]`).waitFor();
+	await page.locator('[data-sb-agent-trigger]:visible').first().waitFor();
+	await page.keyboard.press('Control+k');
+	const surface = page.locator('[data-agent-surface]');
+	const input = surface.getByRole('combobox', { name: 'Ask Switchboard' });
+	const turns = surface.locator('[data-agent-turn]');
+	const create = surface.getByRole('button', { name: 'Create workspace', exact: true });
+	const name = surface.getByLabel('Workspace name', { exact: true });
+	const description = surface.getByLabel('Description', { exact: true });
+	const finished = model.enqueue([
+		JSON.stringify({
+			mode: 'propose',
+			drawerSize: null,
+			reply: 'Review this workspace.',
+			proposeCard: { cardKind: 'createWorkspace', targetRef: null, preparedActionId: 'create' },
+			fills: [
+				{ fieldId: 'name', value: 'release-lab' },
+				{ fieldId: 'description', value: 'Release checks' },
+			],
+			sections: [],
+			viewActions: [],
+		}),
+	]);
+	await input.fill('Draft a workspace for release checks');
+	await input.press('Enter');
+	await create.waitFor();
+	await finished;
+	await expect.poll(() => create.isEnabled()).toBe(true);
+	const original = await turns.allTextContents();
+	expect(original).toHaveLength(1);
+	expect(await name.inputValue()).toBe('release-lab');
+	expect(await description.inputValue()).toBe('Release checks');
+	expect(recovery.calls).toHaveLength(0);
+	await create.click();
+	const card = surface.locator('[data-sb-card-kind="createWorkspace"]');
+	await expect
+		.poll(
+			async () => ({
+				creates: recovery.calls.length,
+				phase: await card.getAttribute('data-sb-card-phase'),
+			}),
+			{ timeout: 10_000 },
+		)
+		.toEqual({ creates: 1, phase: 'unconfirmed' });
+	const check = card.getByRole('button', { name: 'Check again', exact: true });
+	await check.waitFor();
+	expect(await create.isDisabled()).toBe(true);
+	const first = recovery.calls[0];
+	if (!first) throw new Error('The unconfirmed create never reached Central');
+	const expected = {
+		operationId: z.uuidv7().parse(first.operationId),
+		name: 'release-lab',
+		description: 'Release checks',
+	};
+	expect(recovery.calls).toEqual([expected]);
+	expect([...recovery.created.values()]).toEqual([expected]);
+	const refused = 'Rename it to staging';
+	await input.fill(refused);
+	await input.press('Enter');
+	expect(await input.inputValue()).toBe(refused);
+	expect(await turns.allTextContents()).toEqual(original);
+	expect(await card.getAttribute('data-sb-card-phase')).toBe('unconfirmed');
+	expect(await check.isVisible()).toBe(true);
+	expect(await create.isDisabled()).toBe(true);
+	expect(await name.inputValue()).toBe('release-lab');
+	expect(await description.inputValue()).toBe('Release checks');
+	expect(model.tasks).toHaveLength(1);
+	expect(model.calls).toHaveLength(1);
+	expect(recovery.calls).toEqual([expected]);
+	await check.click();
+	await page.locator('[data-agent-openness="folded"]').waitFor({ state: 'attached' });
+	expect(recovery.calls).toEqual([expected, expected]);
+	const [initialPassage, retryPassage] = recovery.passageCounts;
+	if (!initialPassage || !retryPassage) throw new Error('Missing Central connection for create');
+	expect(retryPassage).toBeGreaterThan(initialPassage);
+	expect([...recovery.created.values()]).toEqual([expected]);
+	expect(model.tasks).toHaveLength(1);
+	expect(await surface.locator('[data-agent-turn], [data-agent-task-card]').count()).toBe(0);
 }
 
 export async function checkHeldOrganizationSwitch(page: Page, model: ScriptedModel): Promise<void> {

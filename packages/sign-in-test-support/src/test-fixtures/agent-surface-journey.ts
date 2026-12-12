@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { personLinkCalls } from '@agent-collaboration/sign-in-core';
 import { expect, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -25,13 +26,17 @@ import {
 	startScriptedModelUpstream,
 	type ScriptedModel,
 } from '#sign-in-test-support/test-fixtures/scripted-model-upstream';
-import { startStandInCentralApprovals } from '#sign-in-test-support/test-fixtures/stand-in-central-approvals';
+import {
+	startStandInCentralApprovals,
+	type StandInCallResult,
+} from '#sign-in-test-support/test-fixtures/stand-in-central-approvals';
 
 export type JourneyHost = 'node' | 'cloudflare';
 type Harness = Awaited<ReturnType<typeof localAuth.startLocalAuthHarness>>;
 
 interface JourneyServer {
 	readonly harness: Harness;
+	readonly centralViolations?: readonly string[];
 	readonly close: () => Promise<void>;
 	readonly workspaceNames: (organizationId: string) => Promise<readonly string[] | null>;
 }
@@ -79,14 +84,165 @@ async function startCentralJourney(
 	};
 }
 
+export const boardWorkspaceId = '019f0000-0000-7000-8000-000000000010';
+export const launchThreadId = '019f0000-0000-7000-8000-000000000011';
+export const stagingThreadId = '019f0000-0000-7000-8000-000000000012';
+const launchPost = {
+	workspaceId: boardWorkspaceId,
+	threadId: launchThreadId,
+	postId: '019f0000-0000-7000-8000-000000000013',
+	authorActorId: '019f0000-0000-7000-8000-000000000014',
+	authorIdentity: { kind: 'person', personId: '019f0000-0000-7000-8000-000000000015' },
+	body: 'Please review the checklist.',
+	createdAtMs: 1_790_000_000_000,
+};
+
+function answerBoardRead(call: string, body: unknown): StandInCallResult {
+	switch (call) {
+		case 'readOrganizationChangeRecords':
+			personLinkCalls[call].body.parse(body);
+			return {
+				kind: 'handled',
+				body: personLinkCalls[call].answer.parse({ result: 'records', records: [], next: null }),
+			};
+		case 'listOrganizationWorkspaces':
+			personLinkCalls[call].body.parse(body);
+			return {
+				kind: 'handled',
+				body: personLinkCalls[call].answer.parse({
+					workspaces: [
+						{
+							workspace: {
+								workspaceId: boardWorkspaceId,
+								name: 'default-test',
+								description: 'Test boards',
+								state: 'active',
+							},
+							callerMembership: 'activeManager',
+						},
+					],
+					next: null,
+				}),
+			};
+		case 'listWorkspaceThreads': {
+			const { workspaceId } = personLinkCalls[call].body.parse(body);
+			if (workspaceId !== boardWorkspaceId) throw new Error('Unexpected Boards workspace');
+			return {
+				kind: 'handled',
+				body: personLinkCalls[call].answer.parse({
+					threads: [
+						{
+							workspaceId,
+							threadId: launchThreadId,
+							title: 'Launch checklist',
+							state: 'active',
+							postCount: 1,
+							lastPostAtMs: launchPost.createdAtMs,
+							lastPostPreview: launchPost.body,
+							seatedActors: [],
+						},
+						{
+							workspaceId,
+							threadId: stagingThreadId,
+							title: 'Staging rollout',
+							state: 'active',
+							postCount: 0,
+							lastPostAtMs: null,
+							lastPostPreview: null,
+							seatedActors: [],
+						},
+					],
+					next: null,
+				}),
+			};
+		}
+		case 'fetchPersonInbox':
+			personLinkCalls[call].body.parse(body);
+			return {
+				kind: 'handled',
+				body: personLinkCalls[call].answer.parse({
+					items: [{ ...launchPost, read: false }],
+					next: null,
+				}),
+			};
+		case 'listThreadPosts': {
+			const { workspaceId, threadId } = personLinkCalls[call].body.parse(body);
+			if (workspaceId !== boardWorkspaceId || ![launchThreadId, stagingThreadId].includes(threadId))
+				throw new Error('Unexpected Boards thread');
+			return {
+				kind: 'handled',
+				body: personLinkCalls[call].answer.parse({
+					posts:
+						threadId === launchThreadId
+							? [{ ...launchPost, addressees: ['019f0000-0000-7000-8000-000000000016'] }]
+							: [],
+					actors: [],
+					nextCursor: null,
+				}),
+			};
+		}
+		default:
+			return { kind: 'fallthrough' };
+	}
+}
+
+type WorkspaceCreate = z.infer<typeof personLinkCalls.createOrganizationWorkspace.body>;
+
+export interface WorkspaceRecovery {
+	readonly calls: readonly WorkspaceCreate[];
+	readonly passageCounts: readonly number[];
+	readonly created: ReadonlyMap<string, WorkspaceCreate>;
+	readonly onCreate: (
+		body: unknown,
+		dropConnection: () => void,
+		passageCount: number,
+	) => StandInCallResult;
+}
+
+export function dropFirstWorkspaceReply(): WorkspaceRecovery {
+	const calls: WorkspaceCreate[] = [];
+	const passageCounts: number[] = [];
+	const created = new Map<string, WorkspaceCreate>();
+	return {
+		calls,
+		passageCounts,
+		created,
+		onCreate(body, dropConnection, passageCount) {
+			const request = personLinkCalls.createOrganizationWorkspace.body.parse(body);
+			calls.push(request);
+			passageCounts.push(passageCount);
+			const saved = created.get(request.operationId);
+			if (!saved) created.set(request.operationId, request);
+			if (calls.length === 1) {
+				dropConnection();
+				return { kind: 'dropped' };
+			}
+			const { operationId, name, description } = saved ?? request;
+			return {
+				kind: 'handled',
+				body: personLinkCalls.createOrganizationWorkspace.answer.parse({
+					result: 'created',
+					workspace: { workspaceId: operationId, name, description, state: 'active' },
+				}),
+			};
+		},
+	};
+}
+
 async function startLocalJourney(
 	host: JourneyHost,
 	model: ScriptedModel,
 	signal: AbortSignal,
+	recovery: WorkspaceRecovery | undefined,
 ): Promise<JourneyServer> {
 	const central = await startStandInCentralApprovals({
 		views: [],
 		endedAt: '2030-01-01T00:00:00Z',
+		onCall: ({ call, body, dropConnection }): StandInCallResult => {
+			if (call === 'createOrganizationWorkspace' && recovery)
+				return recovery.onCreate(body, dropConnection, central.passages.length);
+			return answerBoardRead(call, body);
+		},
 	});
 	try {
 		const harness = await localAuth.startLocalAuthHarness({
@@ -99,13 +255,14 @@ async function startLocalJourney(
 		});
 		return {
 			harness,
+			centralViolations: central.violations,
 			close: () =>
 				withNativeBrowserCleanup(
 					() => harness.close(),
 					() => central.close(),
 				),
 			workspaceNames: async () => {
-				// This fixture can only witness attempted creates. Actual workspace rows require the B2e pairing.
+				// Non-commit journeys must never attempt a create. Real rows require the B2e pairing.
 				expect(
 					central.calls.filter((call) => call.call === 'createOrganizationWorkspace'),
 				).toHaveLength(0);
@@ -122,6 +279,7 @@ export async function withAgentJourney(props: {
 	readonly host: JourneyHost;
 	readonly signal: AbortSignal;
 	readonly realCentral: boolean;
+	readonly recovery?: WorkspaceRecovery;
 	readonly width: number;
 	readonly height: number;
 	readonly prepare: (harness: Harness, model: ScriptedModel) => Promise<string>;
@@ -135,15 +293,13 @@ export async function withAgentJourney(props: {
 	const model = await startScriptedModelUpstream();
 	let server: JourneyServer | undefined;
 	try {
-		server = await (props.realCentral ? startCentralJourney : startLocalJourney)(
-			host,
-			model,
-			signal,
-		);
+		server = props.realCentral
+			? await startCentralJourney(host, model, signal)
+			: await startLocalJourney(host, model, signal, props.recovery);
 		const { harness, workspaceNames } = server;
 		expect(harness.signInHost).toBe(host);
 		const organizationId = await props.prepare(harness, model);
-		if (props.realCentral) {
+		if (props.realCentral || props.recovery) {
 			const bootstrap = await harness.auth('/api/auth/owner/bootstrap', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
@@ -201,6 +357,7 @@ export async function withAgentJourney(props: {
 			});
 			await page.goto(harness.issuer + '/me');
 			await props.observe(proof, model, () => workspaceNames(organizationId));
+			if (server.centralViolations) expect(server.centralViolations).toEqual([]);
 			expect(model.violations).toEqual([]);
 			expect(errors).toEqual([]);
 		} finally {

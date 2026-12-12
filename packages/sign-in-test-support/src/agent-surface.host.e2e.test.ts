@@ -6,9 +6,13 @@ import { z } from 'zod';
 import {
 	checkBoardsPublication,
 	checkHeldOrganizationSwitch,
+	checkWorkspaceRecovery,
 	prepareOrganizationSwitch,
 } from '#sign-in-test-support/test-fixtures/agent-surface-e2e-checks';
-import { withAgentJourney } from '#sign-in-test-support/test-fixtures/agent-surface-journey';
+import {
+	dropFirstWorkspaceReply,
+	withAgentJourney,
+} from '#sign-in-test-support/test-fixtures/agent-surface-journey';
 import { useCentralProcessTeardown } from '#sign-in-test-support/test-fixtures/b2e/central-control-process';
 import { jointArtifactsDirectory } from '#sign-in-test-support/test-fixtures/b2e/joint-central-pins';
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
@@ -435,6 +439,21 @@ async function prepare(harness: Harness, model: ScriptedModel): Promise<string> 
 }
 
 for (const host of hosts) {
+	it(`Check again settles a lost workspace reply on ${host} (R19)`, async () => {
+		const recovery = dropFirstWorkspaceReply();
+		await runProofBrowserScenario((signal) =>
+			withAgentJourney({
+				host,
+				width: 1440,
+				height: 900,
+				signal,
+				realCentral: false,
+				recovery,
+				prepare,
+				observe: ({ page }, model) => checkWorkspaceRecovery(page, model, recovery),
+			}),
+		);
+	});
 	it.each(viewports)(
 		`Boards publication and held organization switch on ${host} at $width × $height`,
 		async (viewport) => {
