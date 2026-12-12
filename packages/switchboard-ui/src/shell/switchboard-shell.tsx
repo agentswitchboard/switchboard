@@ -94,7 +94,9 @@ export interface SwitchboardShellProps {
 	readonly onSignOut: () => void;
 	/** Optional banner rendered above main content (e.g., persisted org-switch refusal). */
 	readonly banner?: ReactNode;
-	/** Page controls at the right end of the desktop top bar (for example a view switch). */
+	/** View controls beside the desktop page title. */
+	readonly topbarTitleSlot?: ReactNode;
+	/** Page actions at the right end of the desktop top bar. */
 	readonly topbarRightSlot?: ReactNode;
 	/**
 	 * The title of the agent's waiting draft. While the agent is folded, the desktop top bar shows a
@@ -234,9 +236,10 @@ function AgentCommandTrigger(props: {
 }
 
 /**
- * The desktop 52px top bar (Rules 2, 3, 7): the organization mark over the rail; the page title
- * with its signal chips (pending approvals, a waiting draft) right-aligned beside it; the centred
- * `⌘K` trigger; and the page's own controls at the right end.
+ * The 52px desktop top bar centres `⌘K` in the space after the rail on pages without
+ * `topbarTitleSlot` and on all pages from 1360px. Below 1360px, pages with a title slot
+ * cap the trigger at 300px and reserve at least 16px on its right to give the title,
+ * view switch and signal chips room on the left (Rules 2, 3, 7).
  */
 function DesktopTopBar(props: {
 	readonly shell: SwitchboardShellProps;
@@ -263,9 +266,16 @@ function DesktopTopBar(props: {
 				<OrganizationMark shell={shell} />
 			</div>
 			<div className="flex min-w-0 items-center">
-				<span data-sb-page-title="" className="truncate pl-4 text-sm font-semibold text-foreground">
-					{props.activeLabel}
-				</span>
+				<div className="flex min-w-0 items-center gap-3 pl-4">
+					<span data-sb-page-title="" className="truncate text-sm font-semibold text-foreground">
+						{props.activeLabel}
+					</span>
+					{isPresentSlot(shell.topbarTitleSlot) ? (
+						<div data-sb-topbar-title-slot="" className="flex shrink-0 items-center">
+							{shell.topbarTitleSlot}
+						</div>
+					) : null}
+				</div>
 				{showsApprovalsChip || showsDraftChip ? (
 					<div data-sb-topbar-signals="" className="ml-auto flex min-w-0 items-center gap-2 pr-3">
 						{showsApprovalsChip ? (
@@ -292,7 +302,7 @@ function DesktopTopBar(props: {
 					/>
 				) : null}
 			</div>
-			<div data-sb-topbar-right="" className="mr-4 justify-self-end">
+			<div data-sb-topbar-right="" className="mr-4 justify-self-end empty:mr-0">
 				{shell.topbarRightSlot}
 			</div>
 		</header>

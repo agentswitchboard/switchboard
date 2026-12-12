@@ -29,7 +29,12 @@ import { approvalToPrepare } from './approval-queue';
 import { ApprovalsInboxView, type ApprovalsInboxViewProps } from './approvals-inbox-view';
 import { BoardsWorkbenchDemo, STAGING_THREAD } from './boards-workbench-demo';
 import { useDemoAgentSurface } from './demo-agent-surface';
-import type { ApprovalsDeepLinkRequest, WorkspacesTab } from './prototype-query';
+import {
+	browserPrototypeQuery,
+	type ApprovalsDeepLinkRequest,
+	type ApprovalsViewMode,
+	type WorkspacesTab,
+} from './prototype-query';
 import {
 	DEMO_VIEWER,
 	type MachineFixture,
@@ -39,38 +44,34 @@ import {
 	type ViewportMode,
 } from './prototype-state';
 
-const WORKSPACES_TAB_LABELS: Readonly<Record<WorkspacesTab, string>> = {
-	boards: 'Boards & Inbox',
-	manage: 'Manage',
-};
-
-/** The Workspaces page's view switch, at the right end of the top bar. */
-function WorkspacesTabSwitch(props: {
-	readonly tab: WorkspacesTab;
-	readonly onTabChange: (tab: WorkspacesTab) => void;
+function PageViewSwitch<View extends string>(props: {
+	readonly label: string;
+	readonly options: readonly (readonly [View, string])[];
+	readonly view: View;
+	readonly onViewChange: (view: View) => void;
 }): ReactElement {
 	return (
 		<div
 			role="group"
-			aria-label="Workspaces view"
+			aria-label={props.label}
 			className="flex gap-0.5 rounded-lg border border-wb-border bg-input p-0.5 text-xs"
 		>
-			{(['boards', 'manage'] as const).map((tab) => (
+			{props.options.map(([view, label]): ReactElement => (
 				<button
-					key={tab}
+					key={view}
 					type="button"
-					aria-pressed={props.tab === tab}
+					aria-pressed={props.view === view}
 					className={cn(
 						'cursor-pointer rounded-md px-2.5 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring',
-						props.tab === tab
+						props.view === view
 							? 'bg-elevated font-semibold text-foreground'
 							: 'text-faint-foreground hover:text-foreground',
 					)}
 					onClick={(): void => {
-						props.onTabChange(tab);
+						props.onViewChange(view);
 					}}
 				>
-					{WORKSPACES_TAB_LABELS[tab]}
+					{label}
 				</button>
 			))}
 		</div>
@@ -151,6 +152,9 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 	// Forced phone chrome keeps the agent surface and the Workbench on the phone tier too.
 	const forcedPhone = shellIsPhone === true;
 	const [workspacesTab, setWorkspacesTab] = useState<WorkspacesTab>(props.initialWorkspacesTab);
+	const [approvalsView, setApprovalsView] = useState<ApprovalsViewMode>(
+		() => browserPrototypeQuery().approvalsView,
+	);
 	const [agentFilterLabel, setAgentFilterLabel] = useState<string | null>(null);
 	const [preparedApprovalId, setPreparedApprovalId] = useState<string | null>(null);
 	const [boardThreadId, setBoardThreadId] = useState<string | null>(null);
@@ -191,15 +195,36 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 	// shell's CSS swaps to the phone top bar). Forced desktop never shows phone chrome.
 	const showsPhoneChrome =
 		shellIsPhone === true || (shellIsPhone === undefined && workbenchTier === 'phone');
-	// The phone top bar has no page-controls slot, so with phone chrome the Boards & Inbox / Manage
-	// switch sits in a bar at the top of the Workspaces content instead (the desktop bar has its own).
-	const phoneWorkspacesBar =
-		showsPhoneChrome && state.appRoute === 'workspaces' ? (
+	const viewSwitch =
+		state.appRoute === 'workspaces' ? (
+			<PageViewSwitch<WorkspacesTab>
+				label="Workspaces view"
+				options={[
+					['boards', 'Boards & Inbox'],
+					['manage', 'Manage'],
+				]}
+				view={workspacesTab}
+				onViewChange={setWorkspacesTab}
+			/>
+		) : state.appRoute === 'approvals' ? (
+			<PageViewSwitch<ApprovalsViewMode>
+				label="Approvals view"
+				options={[
+					['all', 'View all'],
+					['single', 'Single'],
+				]}
+				view={approvalsView}
+				onViewChange={setApprovalsView}
+			/>
+		) : null;
+	const phoneViewBar =
+		showsPhoneChrome && viewSwitch !== null ? (
 			<div
-				data-demo-phone-workspaces-bar=""
+				data-demo-phone-workspaces-bar={state.appRoute === 'workspaces' ? '' : undefined}
+				data-demo-phone-approvals-bar={state.appRoute === 'approvals' ? '' : undefined}
 				className="flex shrink-0 items-center justify-end border-b border-wb-border bg-rail px-3 py-2"
 			>
-				<WorkspacesTabSwitch tab={workspacesTab} onTabChange={setWorkspacesTab} />
+				{viewSwitch}
 			</div>
 		) : null;
 	const boardsWorkbench = (
@@ -340,13 +365,8 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			onSignOut={(): void => {
 				props.onNavigateFlow('signin');
 			}}
-			topbarRightSlot={
-				state.appRoute === 'workspaces' ? (
-					<WorkspacesTabSwitch tab={workspacesTab} onTabChange={setWorkspacesTab} />
-				) : state.appRoute === 'machines' && !showsPhoneChrome ? (
-					machineActions
-				) : null
-			}
+			topbarTitleSlot={showsPhoneChrome ? null : viewSwitch}
+			topbarRightSlot={state.appRoute === 'machines' && !showsPhoneChrome ? machineActions : null}
 			agentOpen={agent.agentOpen}
 			{...(agent.agentDraftLabel === null ? {} : { agentDraftLabel: agent.agentDraftLabel })}
 			onReopenAgentDraft={agent.onReopenAgentDraft}
@@ -361,47 +381,51 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			{agent.portal}
 
 			{state.appRoute === 'approvals' ? (
-				<ApprovalsInboxView
-					state={state}
-					syncUrl
-					deepLinkRequest={props.approvalsLink}
-					paneSlot={placesAgentInWorkbenchPane ? agent.paneSlot : null}
-					forcedTier={workbenchTier}
-					preparedApprovalId={preparedApprovalId}
-					onClearPreparation={(): void => setPreparedApprovalId(null)}
-					sessionStepUp={props.sessionStepUp}
-					sessionStepUpRequestId={props.sessionStepUpRequestId}
-					sessionStepUpOpen={props.sessionStepUpOpen === true}
-					onOpenBoardThread={(threadId: string): void => {
-						setBoardThreadId(threadId);
-						setAgentFilterLabel(null);
-						setWorkspacesTab('boards');
-						onRouteChange('workspaces');
-					}}
-					onOpenFactorSetup={props.onOpenFactorSetup}
-					onSelectApprovalOption={props.onSelectApprovalOption}
-					onSubmitQuestion={props.onSubmitQuestion}
-					onDeclineQuestion={props.onDeclineQuestion}
-					onAbortQuestion={props.onAbortQuestion}
-					onDecideSessionAction={props.onDecideSessionAction}
-					onSettleSessionAction={props.onSettleSessionAction}
-					onDecideSessionJoin={props.onDecideSessionJoin}
-					onToggleDeviceWorkspace={props.onToggleDeviceWorkspace}
-					onDecideDevice={props.onDecideDevice}
-				/>
+				<>
+					{phoneViewBar}
+					<ApprovalsInboxView
+						viewMode={approvalsView}
+						state={state}
+						syncUrl
+						deepLinkRequest={props.approvalsLink}
+						paneSlot={placesAgentInWorkbenchPane ? agent.paneSlot : null}
+						forcedTier={workbenchTier}
+						preparedApprovalId={preparedApprovalId}
+						onClearPreparation={(): void => setPreparedApprovalId(null)}
+						sessionStepUp={props.sessionStepUp}
+						sessionStepUpRequestId={props.sessionStepUpRequestId}
+						sessionStepUpOpen={props.sessionStepUpOpen === true}
+						onOpenBoardThread={(threadId: string): void => {
+							setBoardThreadId(threadId);
+							setAgentFilterLabel(null);
+							setWorkspacesTab('boards');
+							onRouteChange('workspaces');
+						}}
+						onOpenFactorSetup={props.onOpenFactorSetup}
+						onSelectApprovalOption={props.onSelectApprovalOption}
+						onSubmitQuestion={props.onSubmitQuestion}
+						onDeclineQuestion={props.onDeclineQuestion}
+						onAbortQuestion={props.onAbortQuestion}
+						onDecideSessionAction={props.onDecideSessionAction}
+						onSettleSessionAction={props.onSettleSessionAction}
+						onDecideSessionJoin={props.onDecideSessionJoin}
+						onToggleDeviceWorkspace={props.onToggleDeviceWorkspace}
+						onDecideDevice={props.onDecideDevice}
+					/>
+				</>
 			) : null}
 
 			{state.appRoute === 'workspaces' && workspacesTab === 'boards' ? (
 				// Always this one flex column, so the Workbench keeps its place in the tree (and its
 				// selection and filter) across widths, and fills the height left under the phone bar.
 				<div className="flex min-h-0 flex-1 flex-col">
-					{phoneWorkspacesBar}
+					{phoneViewBar}
 					{boardsWorkbench}
 				</div>
 			) : null}
 			{state.appRoute === 'workspaces' && workspacesTab === 'manage' ? (
 				<>
-					{phoneWorkspacesBar}
+					{phoneViewBar}
 					<WorkspacesSectionView
 						state={state}
 						onOpenCreateWorkspaceSheet={props.onOpenCreateWorkspaceSheet}

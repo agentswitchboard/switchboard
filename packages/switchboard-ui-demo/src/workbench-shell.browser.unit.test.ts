@@ -168,6 +168,53 @@ function currentParams(): URLSearchParams {
 }
 
 describe('Approvals workbench', () => {
+	it('selects in place, jumps from Queue and keeps the same request in Single', async () => {
+		await page.viewport(1440, 900);
+		mountDemo('route=approvals');
+		const reader = requiredElement('[data-wb-pane="reader"]');
+		const header = requiredElement('[data-approvals-reader-header]');
+		const context = requiredElement('[data-wb-pane="inspector"]');
+		const view = page.getByRole('group', { name: 'Approvals view' });
+		const all = view.getByRole('button', { name: 'View all' });
+		await expect.element(all).toHaveAttribute('aria-pressed', 'true');
+		expect(currentParams().has('view')).toBe(false);
+		expect(header.querySelectorAll('button')).toHaveLength(1);
+		expect(header.querySelector('[data-wb-inspector-toggle]')).not.toBeNull();
+		expect(header.textContent).toBe('');
+		expect(header.offsetHeight).toBeGreaterThanOrEqual(48);
+		expect(header.offsetHeight).toBeLessThanOrEqual(50);
+		const cards = (): Element[] => [...reader.querySelectorAll('[data-approvals-card-item]')];
+		expect(cards()).toHaveLength(6);
+		const stack = requiredElement('[data-approvals-stack]');
+		expect(stack.scrollHeight).toBeGreaterThan(stack.clientHeight);
+		const admission = requiredElement('[data-sb-approval-kind="sessionAdmission"] h2');
+		const initialScroll = stack.scrollTop;
+		await userEvent.click(page.elementLocator(admission));
+		expect(context.textContent).toContain('release-lead');
+		expect(requiredElement('[data-approval-row][aria-pressed="true"]').textContent).toContain(
+			'Admit local',
+		);
+		expect(stack.scrollTop).toBe(initialScroll);
+
+		const join = requiredElement('[data-approvals-card-item="apr-session-join"]');
+		const row = page.elementLocator(requiredElement('[data-approval-row="apr-session-join"]'));
+		await userEvent.click(row);
+		await expect
+			.poll(() => join.getBoundingClientRect().top)
+			.toBeLessThan(header.getBoundingClientRect().bottom + 20);
+		expect(join.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+			header.getBoundingClientRect().bottom,
+		);
+		expect(join.dataset['approvalsCardSelected']).toBe('true');
+		expect(currentParams().get('selected')).toBe('apr-session-join');
+		await userEvent.click(view.getByRole('button', { name: 'Single' }));
+		expect(cards()).toEqual([join]);
+		expect(currentParams().get('view')).toBe('single');
+		await userEvent.click(all);
+		expect(cards()).toHaveLength(6);
+		expect(currentParams().has('view')).toBe(false);
+	});
+
 	it('opens a machine link and replaces the URL as the queue changes without adding history', async () => {
 		await page.viewport(1440, 900);
 		mountDemo('route=approvals&machine=mac-studio-01&loc=docked');
@@ -217,7 +264,11 @@ describe('Approvals workbench', () => {
 		expect(params.get('route')).toBe('approvals');
 		expect(params.has('tab')).toBe(false);
 		expect(params.get('selected')).toBe(linkedId);
-		expect(requiredElement('[data-sb-approval-card]').dataset['sbApprovalStatus']).toBe('waiting');
+		expect(
+			requiredElement('[data-approvals-card-selected="true"] [data-sb-approval-card]').dataset[
+				'sbApprovalStatus'
+			],
+		).toBe('waiting');
 	});
 
 	it('filters without losing search focus and opens the selected request’s related thread', async () => {
@@ -295,19 +346,32 @@ describe('Approvals workbench', () => {
 		await expect.element(dialog).toBeVisible();
 		expect(dialog.element().hasAttribute('data-sb-step-up-dialog')).toBe(true);
 		expect(dialog.element().textContent).toContain('default-test');
-		expect(requiredElement('[data-sb-approval-card]').dataset['sbApprovalStatus']).toBe('waiting');
+		expect(
+			requiredElement('[data-approvals-card-selected="true"] [data-sb-approval-card]').dataset[
+				'sbApprovalStatus'
+			],
+		).toBe('waiting');
 	});
 
 	it('moves between the phone queue and detail without horizontal scrolling and opens the agent from both', async () => {
 		await page.viewport(390, 844);
 		mountDemo('route=approvals&viewport=phone');
 		expect(document.querySelector('[data-wb-pane="reader"]')).toBeNull();
+		const view = page.elementLocator(requiredElement('[data-demo-phone-approvals-bar]'));
+		await expect
+			.element(view.getByRole('button', { name: 'View all' }))
+			.toHaveAttribute('aria-pressed', 'true');
+		await userEvent.click(view.getByRole('button', { name: 'Single' }));
+		expect(currentParams().get('view')).toBe('single');
 		expectPhoneApprovalsToFit();
 		await openAndCloseAgentSheet();
 		await userEvent.click(
 			page.getByRole('button', { name: /Admit local chat session to workspace/u }),
 		);
 		await expect.element(page.getByRole('button', { name: 'Approve admission' })).toBeVisible();
+		expect(document.querySelectorAll('[data-approvals-card-item]')).toHaveLength(1);
+		await userEvent.click(view.getByRole('button', { name: 'View all' }));
+		expect(document.querySelectorAll('[data-approvals-card-item]')).toHaveLength(6);
 		expectPhoneApprovalsToFit();
 		await openAndCloseAgentSheet();
 		await userEvent.click(page.getByRole('button', { name: 'Back to Queue' }));
