@@ -1,8 +1,9 @@
+import type { CDPSession } from '@vitest/browser-playwright';
 import { createElement, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
-import { page, userEvent } from 'vitest/browser';
+import { cdp, page, userEvent } from 'vitest/browser';
 
 import { AgentSurfaceFrame } from './agent-surface-frame';
 import {
@@ -91,6 +92,16 @@ function requireElement(selector: string, scope: ParentNode = document): HTMLEle
 
 function surface(): HTMLElement {
 	return requireElement('[data-agent-surface]');
+}
+
+/** Vitest exposes the browser provider's session only when the provider supports CDP. */
+function canSendBrowserCommand(session: unknown): session is Pick<CDPSession, 'send'> {
+	return (
+		typeof session === 'object' &&
+		session !== null &&
+		'send' in session &&
+		typeof session.send === 'function'
+	);
 }
 
 function liveRegionText(): string {
@@ -299,6 +310,73 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 			await expect.poll(distanceToEnd).toBeLessThanOrEqual(1);
 		},
 	);
+
+	it('follows a growing reply only while pinned and jumps instantly with reduced motion', async () => {
+		const session = cdp();
+		if (!canSendBrowserCommand(session))
+			throw new Error('Chromium media emulation requires a CDP session');
+		await session.send('Emulation.setEmulatedMedia', {
+			features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+		});
+		try {
+			await expect
+				.poll(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+				.toBe(true);
+			const turnCount = 24;
+			let replyText = ' Starting the workspace.';
+			const render = mountHarness({ turnCount, replyText });
+			await openFromTrigger();
+			const exchange = requireElement('[data-agent-surface-exchange]');
+			const lastItemSelector = `[data-message-id="${String(turnCount)}"]`;
+			const lastItem = requireElement(lastItemSelector, exchange);
+			const distanceToBottom = (): number =>
+				Math.abs(exchange.scrollHeight - exchange.clientHeight - exchange.scrollTop);
+			const jump = page.getByRole('button', { name: 'Scroll to end' });
+			expect(exchange.clientHeight).toBeGreaterThan(0);
+			expect(exchange.scrollHeight).toBeGreaterThan(exchange.clientHeight);
+			await expect.poll(distanceToBottom).toBeLessThanOrEqual(2);
+			expect(exchange.querySelectorAll('[style]')).toHaveLength(0);
+
+			async function appendReplyChunk(): Promise<void> {
+				const previousHeight = lastItem.getBoundingClientRect().height;
+				const previousScrollHeight = exchange.scrollHeight;
+				replyText += ' Reading the workspace details and checking the staging machines.'.repeat(32);
+				render({ turnCount, replyText });
+				expect(exchange.querySelectorAll('[data-message-id]')).toHaveLength(turnCount);
+				expect(requireElement(lastItemSelector, exchange)).toBe(lastItem);
+				expect(lastItem.getBoundingClientRect().height).toBeGreaterThan(previousHeight);
+				expect(exchange.scrollHeight).toBeGreaterThan(previousScrollHeight);
+				// Wait through resize delivery and the scroller's scheduled frame before checking scrollTop.
+				await new Promise<void>((resolve) => {
+					const observer = new ResizeObserver((): void => {
+						observer.disconnect();
+						requestAnimationFrame((): void => {
+							requestAnimationFrame((): void => resolve());
+						});
+					});
+					observer.observe(lastItem);
+				});
+				expect(exchange.querySelectorAll('[style]')).toHaveLength(0);
+			}
+
+			await appendReplyChunk();
+			await expect.poll(distanceToBottom).toBeLessThanOrEqual(2);
+			exchange.focus();
+			await userEvent.keyboard('{Home}');
+			await expect.poll(() => exchange.scrollTop).toBe(0);
+			await expect.element(jump).toBeVisible();
+			await appendReplyChunk();
+			expect(exchange.scrollTop).toBe(0);
+			await expect.element(jump).toBeVisible();
+			expect(getComputedStyle(jump.element()).transitionProperty).toBe('none');
+			await userEvent.click(jump);
+			expect(distanceToBottom()).toBeLessThanOrEqual(2);
+			await expect.poll(() => jump.elements().length).toBe(0);
+			expect(exchange.querySelectorAll('[style]')).toHaveLength(0);
+		} finally {
+			await session.send('Emulation.setEmulatedMedia', { features: [] });
+		}
+	});
 
 	it('announces agent-filled fields in its one polite live region (R8, M5)', async () => {
 		// Arrange

@@ -370,17 +370,16 @@ describe('H3: the Workbench layout store across organizations and refusing stora
 				const key = storedKeyFor(organizationId);
 				const store = stores.get(organizationId);
 				if (store === undefined) throw new Error(`No store for ${organizationId}`);
-				if ([...expectedEntries.keys()].some((otherKey) => otherKey !== key)) {
-					operationsBesideAnotherOrganization += 1;
-				}
+				const ranBesideOtherOrg = [...expectedEntries.keys()].some((otherKey) => otherKey !== key);
+				const hadRefusedWrite = operation.kind === 'save' && faults.set;
+				const hadRefusedClear = operation.kind === 'clear' && faults.remove;
 
 				// Act + Assert
 				storage.faults = faults;
 				switch (operation.kind) {
 					case 'save': {
 						store.save(operation.split);
-						if (faults.set) refusedWrites += 1;
-						else {
+						if (!faults.set) {
 							expectedEntries.set(key, JSON.stringify(expectedSplit(operation.split, 'list')));
 						}
 						break;
@@ -404,8 +403,7 @@ describe('H3: the Workbench layout store across organizations and refusing stora
 					}
 					case 'clear': {
 						store.clear();
-						if (faults.remove) refusedClears += 1;
-						else expectedEntries.delete(key);
+						if (!faults.remove) expectedEntries.delete(key);
 						break;
 					}
 					case 'storedElsewhere': {
@@ -430,6 +428,9 @@ describe('H3: the Workbench layout store across organizations and refusing stora
 				}
 				// Every key, this organization's and every other's, holds exactly what the model says.
 				expect(new Map(storage.entries)).toEqual(expectedEntries);
+				if (ranBesideOtherOrg) operationsBesideAnotherOrganization += 1;
+				if (hadRefusedWrite) refusedWrites += 1;
+				if (hadRefusedClear) refusedClears += 1;
 			}
 		}, hegelSettings);
 

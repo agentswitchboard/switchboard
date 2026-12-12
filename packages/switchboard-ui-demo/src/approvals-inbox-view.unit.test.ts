@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from 'react';
+import { act, createElement, useState, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 
@@ -37,6 +37,157 @@ function inboxProps(state: ApprovalsInboxViewProps['state']): ApprovalsInboxView
 		onDecideDevice: vi.fn(),
 	};
 }
+
+function PreparationOwner(props: ApprovalsInboxViewProps): ReactElement {
+	const [preparedApprovalId, setPreparedApprovalId] = useState(props.preparedApprovalId);
+	return createElement(ApprovalsInboxView, {
+		...props,
+		preparedApprovalId,
+		onClearPreparation: (): void => {
+			props.onClearPreparation();
+			setPreparedApprovalId(null);
+		},
+	});
+}
+
+function withMountedInbox(
+	props: ApprovalsInboxViewProps,
+	check: (queue: Element, reader: Element) => void,
+): void {
+	const container = document.createElement('div');
+	document.body.append(container);
+	const root = createRoot(container);
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	try {
+		act(() => root.render(createElement(PreparationOwner, props)));
+		const queue = container.querySelector('[data-wb-pane="list"]');
+		const reader = container.querySelector('[data-wb-pane="reader"]');
+		if (!queue || !reader) throw new Error('Missing approval queue or reader');
+		check(queue, reader);
+	} finally {
+		act(() => root.unmount());
+		container.remove();
+		vi.unstubAllGlobals();
+	}
+}
+
+function searchApprovals(queue: Element, query: string): HTMLInputElement {
+	const input = queue.querySelector('input[type="search"]');
+	if (!(input instanceof HTMLInputElement)) throw new Error('Missing approval search');
+	act(() => {
+		input.setRangeText(query, 0, input.value.length);
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+	});
+	return input;
+}
+
+it.each([
+	{ tab: 'Waiting 6', count: 6 },
+	{ tab: 'Decided 1', count: 1 },
+])('explains an unmatched search in $tab and clears it from the reader', ({ tab, count }) => {
+	withMountedInbox(
+		inboxProps(createInitialPrototypeState()),
+		(queue: Element, reader: Element): void => {
+			const status = findButton(queue, tab);
+			act(() => status.click());
+			expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(count);
+			const input = searchApprovals(queue, 'no such request');
+			expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(0);
+			expect(reader.textContent).not.toContain('Nothing is waiting on you.');
+			expect(reader.textContent).toContain('No approvals match your current filters.');
+			act(() => findButton(reader, 'Clear search and filters').click());
+			expect(input.value).toBe('');
+			expect(status.getAttribute('aria-selected')).toBe('true');
+			expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(count);
+			expect(reader.querySelector('[data-sb-approval-card]')).not.toBeNull();
+		},
+	);
+});
+
+it('distinguishes an empty Decided tab from a filtered result', () => {
+	const state = createInitialPrototypeState();
+	const props = inboxProps({
+		...state,
+		approvalRequests: state.approvalRequests.filter((request) => request.status === 'waiting'),
+	});
+	withMountedInbox(
+		{ ...props, initialStatus: 'terminal' },
+		(queue: Element, reader: Element): void => {
+			searchApprovals(queue, 'no such request');
+			expect(reader.textContent).toBe('No decided approvals yet.');
+			expect(reader.querySelector('button')).toBeNull();
+		},
+	);
+});
+
+it('disarms the previous session action when switching rows and keeps the new row idle', () => {
+	const props = inboxProps(createInitialPrototypeState());
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+	try {
+		withMountedInbox(props, (queue: Element, reader: Element): void => {
+			const approve = findButton(reader, 'Approve full access');
+			act(() => approve.click());
+			act(() => {
+				vi.advanceTimersByTime(500);
+			});
+			expect(findButton(reader, 'Confirm with passkey')).toBe(approve);
+			expect(approve.dataset['sbConfirmPhase']).toBe('armed');
+
+			act(() => findButton(queue, 'Admit local chat session').click());
+			expect(findButton(reader, 'Approve admission').dataset['sbConfirmPhase']).toBe('idle');
+			expect(reader.textContent).not.toContain('Confirm with passkey');
+			act(() => findButton(queue, 'Elevate running session').click());
+			expect(findButton(reader, 'Approve full access').dataset['sbConfirmPhase']).toBe('idle');
+			expect(reader.textContent).not.toContain('Confirm with passkey');
+			expect(props.onDecideSessionAction).not.toHaveBeenCalled();
+			expect(props.onSettleSessionAction).not.toHaveBeenCalled();
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it.each(['row', 'status', 'search', 'filter'] as const)(
+	'clears agent preparation on a %s change',
+	(change) => {
+		const state = createInitialPrototypeState();
+		const fullAccess = state.sessionActionApprovals.find(
+			(request) => request.subject.kind === 'sessionFullAccess',
+		);
+		if (!fullAccess) throw new Error('Missing full access request');
+		const props = { ...inboxProps(state), preparedApprovalId: fullAccess.requestId };
+		withMountedInbox(props, (queue: Element, reader: Element): void => {
+			const banner = 'Prepared by the agent. Press to confirm.';
+			expect(reader.textContent).toContain(banner);
+			expect(props.onClearPreparation).not.toHaveBeenCalled();
+			switch (change) {
+				case 'row':
+					act(() => findButton(queue, 'Admit local chat session').click());
+					expect(reader.textContent).toContain('Approve admission');
+					break;
+				case 'status':
+					act(() => findButton(queue, 'All 7').click());
+					expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(7);
+					break;
+				case 'search':
+					searchApprovals(queue, 'ops-runner');
+					expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(1);
+					break;
+				case 'filter':
+					act(() => findButton(reader, 'Filter by workspace: production-ops').click());
+					expect(queue.textContent).toContain('Workspace: production-ops');
+					expect(queue.querySelectorAll('[data-approval-row]')).toHaveLength(1);
+					break;
+			}
+			expect(props.onClearPreparation).toHaveBeenCalledTimes(1);
+			expect(reader.textContent).not.toContain(banner);
+			if (change === 'row') {
+				act(() => findButton(queue, 'Elevate running session').click());
+				expect(reader.textContent).not.toContain(banner);
+			}
+		});
+	},
+);
 
 it('parses approval filters and keeps the Workspaces tab independent', () => {
 	const query = readPrototypeQuery(

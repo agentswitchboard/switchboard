@@ -14,6 +14,7 @@ import {
 	type M2ApprovalsStatusFilter,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
 import {
+	Button,
 	WorkbenchShell,
 	useWorkbenchTier,
 	type WorkbenchTier,
@@ -253,6 +254,18 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 		viewingWaiting: activeStatus === 'waiting',
 		...(props.decidedGraceMs === undefined ? {} : { decidedGraceMs: props.decidedGraceMs }),
 	});
+	const waitingCount = items.filter(grace.isWaiting).length;
+	const poolCount =
+		activeStatus === 'waiting'
+			? waitingCount
+			: activeStatus === 'terminal'
+				? items.length - waitingCount
+				: items.length;
+	const hasActiveFilter =
+		filters.query.trim().length > 0 ||
+		filters.kind !== '' ||
+		filters.machine !== '' ||
+		filters.workspace !== '';
 	const visible = items.filter(
 		(item: ApprovalQueueItem): boolean =>
 			(activeStatus === 'all' || (activeStatus === 'waiting') === grace.isWaiting(item)) &&
@@ -298,7 +311,7 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 					items={items}
 					visible={visible}
 					selectedId={visibleSelection}
-					waitingCount={items.filter(grace.isWaiting).length}
+					waitingCount={waitingCount}
 					status={activeStatus}
 					filters={filters}
 					onStatusChange={(status: M2ApprovalsStatusFilter): void => {
@@ -311,7 +324,27 @@ export function ApprovalsInboxView(props: ApprovalsInboxViewProps): ReactElement
 			}
 			renderReader={(controls: WorkbenchReaderControls): ReactNode =>
 				selected === undefined ? (
-					<p className="m-auto p-6 text-sm text-muted-foreground">Nothing is waiting on you.</p>
+					<div className="m-auto flex flex-col items-center gap-3 p-6 text-center text-sm text-muted-foreground">
+						{poolCount > 0 && hasActiveFilter ? (
+							<>
+								<p>No approvals match your current filters.</p>
+								<Button
+									type="button"
+									size="sm"
+									variant="secondary"
+									onClick={(): void => filterQueue(emptyQueueFilters)}
+								>
+									Clear search and filters
+								</Button>
+							</>
+						) : (
+							<p>
+								{activeStatus === 'terminal'
+									? 'No decided approvals yet.'
+									: 'Nothing is waiting on you.'}
+							</p>
+						)}
+					</div>
 				) : (
 					<ApprovalReader
 						item={selected}
