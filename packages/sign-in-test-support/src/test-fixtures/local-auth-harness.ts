@@ -203,6 +203,10 @@ export async function startLocalAuthHarness(
 		 */
 		readonly workerdCentral?: (issuer: string) => Promise<WorkerdCentralRuntime>;
 		readonly signInKeysCaller?: WorkerOptions;
+		readonly vaultOAuth?: {
+			readonly peer: WorkerOptions;
+			readonly binding: WorkerEnvironmentBinding;
+		};
 		/**
 		 * B2e only: the origin clients dial central's person links on (the public-link proxy in
 		 * front of real central). Omitted, the configuration names one that is never dialled.
@@ -894,6 +898,7 @@ export async function startLocalAuthHarness(
 		clock: bundles.clock,
 		startup: bundles.startup,
 	});
+	const vaultOAuth = signInHost === 'cloudflare' ? options.vaultOAuth : undefined;
 	const miniflare = await Promise.resolve()
 		.then(
 			async () =>
@@ -988,6 +993,7 @@ export async function startLocalAuthHarness(
 													},
 												},
 											}),
+									...(vaultOAuth === undefined ? {} : { VAULT_OAUTH: vaultOAuth.binding }),
 									...proofRateLimitBindings,
 									...(typeof options.stagingVerificationSecret === 'object'
 										? {
@@ -1017,6 +1023,7 @@ export async function startLocalAuthHarness(
 							dev: { outboundService: { type: 'fetcher', handler: outbound.fetch } },
 						},
 						...(options.signInKeysCaller === undefined ? [] : [options.signInKeysCaller]),
+						...(vaultOAuth === undefined ? [] : [vaultOAuth.peer]),
 						...['gateway-one', 'gateway-two'].map((name): WorkerOptions => ({
 							config: {
 								type: 'worker',

@@ -37,6 +37,7 @@ const client: VaultOAuthClientConfig = {
 	clientConfigId: '01900000-0000-7000-8000-000000000020',
 	connectorId: '01900000-0000-7000-8000-000000000021',
 	clientMode: 'org_byo_app',
+	allowedHosts: ['api.example.invalid'],
 	issuerUrl: 'https://oauth.example.invalid',
 	tokenEndpointUrl: endpoint,
 	clientId: 'test+client',

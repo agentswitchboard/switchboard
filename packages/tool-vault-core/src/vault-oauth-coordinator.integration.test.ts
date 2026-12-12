@@ -35,10 +35,14 @@ import {
 const nowMs = 1_800_000_000_000;
 const keyRing = syntheticKeyRing(1);
 const ceremonyId = syntheticUuidV7(701);
+const priorCredential = { ok: true, credential: { accessToken: 'prior-token' } };
+const promoted = { ok: true, outcome: 'promoted' };
+const pendingActivation = { ok: false, reason: 'central_sync_pending', ceremonyId };
 const client: VaultOAuthClientConfig = {
 	clientConfigId: syntheticUuidV7(702),
 	connectorId,
 	clientMode: 'platform_app',
+	allowedHosts: ['API.LINEAR.EXAMPLE', 'api.linear.example'],
 	issuerUrl: 'https://auth.example.invalid',
 	tokenEndpointUrl: 'https://auth.example.invalid/tokens',
 	clientId: 'fixture-client',
@@ -136,6 +140,8 @@ async function begin(): Promise<OAuthCallbackRequest> {
 		redirectUri: 'https://sign-in.invalid/callback',
 	};
 }
+const finishCallback = (): ReturnType<typeof completeOAuthCallback> =>
+	completeOAuthCallback(options, callback);
 function release(accountGeneration = 1): ReturnType<OrgVaultSession['unlockForArmedDispatch']> {
 	return session.unlockForArmedDispatch({ ...target, accountGeneration }, nowMs);
 }
@@ -202,7 +208,7 @@ beforeEach(async () => {
 				providerSubject: 'verified-user',
 				ownerPersonId: alice,
 				grantedScopes: tokenResponse.grantedScopes,
-				allowedHosts: ['API.LINEAR.EXAMPLE', 'api.linear.example'],
+				allowedHosts: registered.allowedHosts.flatMap((host) => [host.toUpperCase(), host]),
 			};
 		},
 	};
@@ -326,15 +332,28 @@ describe('OAuth callback and persisted activation', () => {
 		expect(opens).toEqual([]);
 	});
 
+	it.each(['{', 'null', '[]', '[42]', '["api.invalid","bad:443"]'])(
+		'rejects corrupted client hosts %s before exchange',
+		async (hosts) => {
+			updateRow(`UPDATE vault_oauth_clients SET allowed_hosts_json = '${hosts}'`);
+			const denied = { ok: false, reason: 'invalid_allowed_hosts' };
+			const read = await session.store.readOAuthClient({ connectorId });
+			expect([read.ok ? { ok: true } : read, await finishCallback()]).toEqual([denied, denied]);
+			expect(exchanges).toEqual([]);
+			expect(centralCalls).toEqual([]);
+			expect(await release()).toMatchObject(priorCredential);
+		},
+	);
+
 	it('consumes the code once and promotes exactly the verified response', async () => {
-		expect(await completeOAuthCallback(options, callback)).toEqual({
+		reopen();
+		expect(await session.store.readOAuthClient({ connectorId })).toEqual({
 			ok: true,
-			outcome: 'promoted',
+			client: { ...client, allowedHosts: target.allowedHosts },
 		});
-		expect(await completeOAuthCallback(options, callback)).toEqual({
-			ok: false,
-			reason: 'replayed_or_unknown',
-		});
+		expect(target.allowedHosts).not.toContain(new URL(client.tokenEndpointUrl).host);
+		expect(await finishCallback()).toEqual(promoted);
+		expect(await finishCallback()).toEqual({ ok: false, reason: 'replayed_or_unknown' });
 		expect(opens).toEqual([orgId, orgId]);
 		expect(exchanges).toHaveLength(1);
 		expect(exchanges[0]?.get('code_verifier')).toBe(verifier);
@@ -349,25 +368,15 @@ describe('OAuth callback and persisted activation', () => {
 		'reopens staged activation after outage with alreadyActivated=%s',
 		async (already) => {
 			reply = () => new Response(null, { status: 503 });
-			expect(await completeOAuthCallback(options, callback)).toEqual({
-				ok: false,
-				reason: 'central_sync_pending',
-				ceremonyId,
-			});
-			expect(await release()).toMatchObject({
-				ok: true,
-				credential: { accessToken: 'prior-token' },
-			});
+			expect(await finishCallback()).toEqual(pendingActivation);
+			expect(await release()).toMatchObject(priorCredential);
 			reopen();
 			expect(await session.readPendingCeremonyActivation({ ceremonyId }, nowMs)).toEqual({
 				ok: true,
 				activation: { ...activation, connectorId },
 			});
 			reply = () => activate(already);
-			expect(await retry()).toEqual({
-				ok: true,
-				results: [{ ceremonyId, result: { ok: true, outcome: 'promoted' } }],
-			});
+			expect(await retry()).toEqual({ ok: true, results: [{ ceremonyId, result: promoted }] });
 			expect(await retry()).toEqual({ ok: true, results: [] });
 			expect(centralCalls).toEqual([expectedCall, expectedCall]);
 			expect(exchanges).toHaveLength(1);
@@ -385,29 +394,22 @@ describe('OAuth callback and persisted activation', () => {
 	it('drops staged tokens on stale ceremony and stops retries', async () => {
 		reply = () =>
 			Response.json({ result: 'refused', reason: { kind: 'staleOrCancelledCeremony' } });
-		expect(await completeOAuthCallback(options, callback)).toEqual({
-			ok: false,
-			reason: 'staleOrCancelledCeremony',
-		});
+		expect(await finishCallback()).toEqual({ ok: false, reason: 'staleOrCancelledCeremony' });
 		reopen();
 		expect(await retry()).toEqual({ ok: true, results: [] });
 		expect(centralCalls).toHaveLength(1);
-		expect(await release()).toMatchObject({ ok: true, credential: { accessToken: 'prior-token' } });
+		expect(await release()).toMatchObject(priorCredential);
 	});
 
 	it.each(['callback', 'retry'])(
 		'cancels accountNotFound on %s and stops retrying',
 		async (phase) => {
 			const prior = await release();
-			expect(prior).toMatchObject({ ok: true, credential: { accessToken: 'prior-token' } });
+			expect(prior).toMatchObject(priorCredential);
 			if (phase === 'retry') {
 				reply = () =>
 					Response.json({ result: 'refused', reason: { kind: 'retryableUnavailable' } });
-				expect(await completeOAuthCallback(options, callback)).toEqual({
-					ok: false,
-					reason: 'central_sync_pending',
-					ceremonyId,
-				});
+				expect(await finishCallback()).toEqual(pendingActivation);
 				reopen();
 			}
 			reply = () => Response.json({ result: 'refused', reason: { kind: 'accountNotFound' } });
@@ -415,7 +417,7 @@ describe('OAuth callback and persisted activation', () => {
 			if (phase === 'retry') {
 				expect(await retry()).toEqual({ ok: true, results: [{ ceremonyId, result }] });
 			} else {
-				expect(await completeOAuthCallback(options, callback)).toEqual(result);
+				expect(await finishCallback()).toEqual(result);
 			}
 
 			reopen();
@@ -445,9 +447,7 @@ describe('OAuth callback and persisted activation', () => {
 		'rejects corrupted pending %s before activation or promotion',
 		async (change) => {
 			reply = () => new Response(null, { status: 503 });
-			expect(await completeOAuthCallback(options, callback)).toMatchObject({
-				reason: 'central_sync_pending',
-			});
+			expect(await finishCallback()).toEqual(pendingActivation);
 			updateRow(`UPDATE vault_oauth_ceremonies SET ${change} WHERE central_sync_state = 'pending'`);
 			const denied = { ok: false, reason: 'staged_result_unreadable' };
 			expect(await session.readPendingCeremonyActivation({ ceremonyId }, nowMs)).toEqual(denied);
@@ -537,7 +537,7 @@ describe('single-flight refresh and health projection', () => {
 	it('keeps tokens on 503 then projects active after successful recovery', async () => {
 		postTokens = async () => new Response(null, { status: 503 });
 		expect(await refresh()).toEqual({ ok: false, reason: 'transient_upstream_error' });
-		expect(await release()).toMatchObject({ ok: true, credential: { accessToken: 'prior-token' } });
+		expect(await release()).toMatchObject(priorCredential);
 		postTokens = async () => Response.json({ access_token: 'recovered' });
 		expect(await refresh()).toEqual({ ok: true, credentialVersion: 2 });
 		expect(centralCalls).toEqual(
@@ -596,5 +596,5 @@ it('does not send refresh credentials after the lease expires during DNS resolut
 	);
 	expect(exchanges).toEqual([]);
 	expect(result).toEqual({ ok: false, reason: 'lease_lost' });
-	expect(await release()).toMatchObject({ ok: true, credential: { accessToken: 'prior-token' } });
+	expect(await release()).toMatchObject(priorCredential);
 });

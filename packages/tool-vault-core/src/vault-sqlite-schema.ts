@@ -61,6 +61,7 @@ export const vaultOAuthClients = sqliteTable('vault_oauth_clients', {
 	clientMode: text('client_mode', { enum: vaultOAuthClientModes }).notNull(),
 	issuerUrl: text('issuer_url').notNull(),
 	tokenEndpointUrl: text('token_endpoint_url').notNull(),
+	allowedHostsJson: text('allowed_hosts_json').notNull(),
 	clientId: text('client_id').notNull(),
 	/** NULL for public clients that hold no secret. */
 	sealedClientSecretEnv: packedEnvelopeBlob('sealed_client_secret_env'),
@@ -143,6 +144,7 @@ export const VAULT_SQLITE_DDL_STATEMENTS: readonly string[] = [
 		client_mode TEXT NOT NULL,
 		issuer_url TEXT NOT NULL,
 		token_endpoint_url TEXT NOT NULL,
+		allowed_hosts_json TEXT NOT NULL,
 		client_id TEXT NOT NULL,
 		sealed_client_secret_env BLOB,
 		kek_generation INTEGER,
