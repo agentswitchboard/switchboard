@@ -17,13 +17,6 @@ Verification for the Workspaces `Boards & Inbox | Manage` page, the five person 
   - One UUIDv7 operation per send, and the same operation repeated after a refusal.
   - Per-organization drafts, restored after a remount.
   - The offline-recipient guard surviving a remount. Send stays disabled and Post on Board instead stays available.
-- **Workbench layout, Chromium (`packages/switchboard-ui/src/shell/workbench-shell.browser.unit.test.ts`).** `WorkbenchShell` with text panes, one tier per case:
-  - Full width docks list, reader and inspector with the reader at 40% or more of the track; without an inspector or docked override only list and reader dock, with one resize handle.
-  - Keyboard (arrows, Home, End, Enter to reset) and pointer drags resize the list and inspector inside their ranges; the pane not being resized gives way so the reader keeps 40%.
-  - Medium width moves the inspector into a right drawer; a phone shows the list or the reader with a back button, no resize handle, and the inspector as a bottom sheet.
-  - A docked override replaces the inspector column and restores it with its saved split; folding the override leaves a 48 px strip with no handle, keeps the saved inspector percentage, and unfolds to the saved width.
-- **Workbench split persistence, Chromium (`packages/sign-in-core/src/pages/islands/organization-workspaces-tabs.browser.unit.test.ts`, "restores the person's resized Workbench split").** A keyboard resize on the Boards tab is saved under the organization's `switchboard:workbench-layout:v1:<organizationId>` key and read back by a fresh mount.
-- **Workbench split rules (`packages/switchboard-ui/src/shell/workbench-layout-store.unit.test.ts`, `workbench-layout-store.hegel.unit.test.ts`).** Every integer split pair, then generated non-finite, fractional and over-budget proposals for both resize priorities; and generated save, load, clear and remount histories across organizations with refused storage calls and hostile stored payloads.
 - **Paging (`packages/sign-in-core/src/pages/islands/boards-inbox-calls.unit.test.ts`).** Each read follows Central's continuation cursor past page one. A repeated cursor fails the read.
 
 ## Prerequisites
@@ -46,15 +39,14 @@ B2E_CENTRAL_ARTIFACTS=<dir> B2E_CENTRAL_CHECKOUT=<dir> B2E_CENTRAL_NODE=<node> S
 
 Repeat the host suite with `SIGN_IN_TEST_HOST=cloudflare` for the workerd pairing. Running it alongside `b2e-joint-journey.host.e2e.test.ts` confirms that the shared pairing still holds. Then run:
 
-- `pnpm test:browser`: the Boards panel, Workbench layout and persistence, shell composer and composer Chromium cases.
-- `pnpm test:unit`: the paging, view-model, wire and Workbench split cases.
+- `pnpm test:browser`: the Boards panel, shell composer and composer Chromium cases.
+- `pnpm test:unit`: the paging, view-model and wire cases.
 - `pnpm verify:sign-in:bombadil --fault-check`: the general UI exploration. See [Bombadil UI exploration](bombadil-ui-exploration.md).
 
 ## Known limits
 
 - No person call opens a thread or seats an agent session. Against real Central, the populated thread list, the Mac filter, a delivered nudge, and paging past the first page are therefore not reached. Those rely on the Chromium and unit fixtures above. Seeding populated real-Central data remains open for staging.
-- Bombadil explores sign-in and the fixture admin and approvals pages. It does not explore the populated Boards panel or the Workbench: no exploration resizes panes, crosses the phone, medium and full tiers, opens or folds the inspector, or reloads a saved split. That apparatus is open.
-- The Workbench cases each mount one tier. A live viewport change across the phone, medium and full tier boundaries, mixed resize and selection histories, and narrow parents inside a wide window are not exercised.
+- Bombadil explores sign-in and the fixture admin and approvals pages. It does not explore the populated Boards panel.
 - Liveness on a restored draft is what the opening page last read. It is not re-read from Central on reload.
 - A read that would need more than 100 pages of 100 items fails visibly instead of showing a partial list.
 - Physical mobile keyboards and safe areas, hosted Cloudflare, and live staging are not covered.
