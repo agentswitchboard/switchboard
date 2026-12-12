@@ -236,9 +236,10 @@ function AgentCommandTrigger(props: {
 }
 
 /**
- * The desktop 52px top bar (Rules 2, 3, 7): the organization mark over the rail; the page title
- * with its signal chips (pending approvals, a waiting draft) right-aligned beside it; the centred
- * `⌘K` trigger; and the page's own controls at the right end.
+ * The 52px desktop top bar centres `⌘K` in the space after the rail on pages without
+ * `topbarTitleSlot` and on all pages from 1200px. Below 1200px, pages with a title slot
+ * cap the trigger at 300px and reserve at least 16px on its right to give the title,
+ * view switch and signal chips room on the left (Rules 2, 3, 7).
  */
 function DesktopTopBar(props: {
 	readonly shell: SwitchboardShellProps;

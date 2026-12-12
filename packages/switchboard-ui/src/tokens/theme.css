@@ -367,13 +367,14 @@
 [data-sb-frame='switchboard-shell'] > [data-sb-top-bar='desktop'] {
 	grid-column: 1 / -1;
 	grid-row: 1;
-	grid-template-columns: 56px minmax(0, 1fr) minmax(160px, 320px) minmax(0, auto);
+	grid-template-columns: 56px minmax(0, 1fr) minmax(0, 420px) minmax(0, 1fr);
 	align-items: center;
 }
 
-@media (min-width: 1200px) {
-	[data-sb-frame='switchboard-shell'] > [data-sb-top-bar='desktop'] {
-		grid-template-columns: 56px minmax(0, 1fr) minmax(0, 420px) minmax(0, 1fr);
+@media (max-width: 1199px) {
+	[data-sb-frame='switchboard-shell']
+		> [data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]) {
+		grid-template-columns: 56px minmax(0, 1fr) minmax(160px, 300px) minmax(16px, auto);
 	}
 }
 

@@ -168,15 +168,13 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 						{decided.status}
 						{decided.workspace}
 					</div>
-					<span className="font-mono text-xs text-faint-foreground">
-						{decidedTime === undefined ? (
-							decided.outcomeLabel
-						) : (
+					{decidedTime !== undefined ? (
+						<span className="font-mono text-xs text-faint-foreground">
 							<time dateTime={decided.decidedAt}>
 								{decidedTime.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
 							</time>
-						)}
-					</span>
+						</span>
+					) : null}
 				</div>
 			) : (
 				<div className="@container">

@@ -772,6 +772,7 @@ it('confirms a session join in the expanded card and keeps the 30s Waiting grace
 		expect(card.textContent).not.toMatch(/Expires in|Approve join|Decline|Decision receipt/u);
 		expect(card.textContent).toContain('Allow direct CLI session to join workspace?');
 		expect(card.textContent).toContain('Approved');
+		expect(card.querySelector('time')?.dateTime).toBe('2026-12-07T12:12:00.000Z');
 		expect(card.querySelector('dl')).toBe(metadata);
 		expect(panel?.querySelectorAll('dt')).toHaveLength(4);
 		expect(container.querySelector(cardSelector)).toBe(card);
@@ -880,8 +881,10 @@ it('shows the expired outcome in the queue and reader without an actionable cont
 			const pane = reader.querySelector(selectedCard);
 			const context = document.querySelector('[data-wb-pane="inspector"]');
 			expect(row.textContent).toContain('Expired');
-			expect(pane?.querySelector('[data-slot="badge"]')?.textContent).toContain('Expired');
-			expect(pane?.textContent).toContain('Expired · no decision');
+			const header = pane?.firstElementChild;
+			expect(header?.querySelector('[data-slot="badge"]')?.textContent).toBe('Expired');
+			expect(header?.textContent.match(/Expired/gu)).toHaveLength(1);
+			expect(pane?.querySelector('[role="status"]')?.textContent).toBe('Expired · no decision');
 			expect(pane?.textContent).toContain('Restart the staging Cloudflare worker');
 			expect(pane?.textContent).not.toContain('Decision receipt');
 			expect(

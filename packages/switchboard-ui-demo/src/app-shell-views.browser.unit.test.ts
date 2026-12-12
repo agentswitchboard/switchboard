@@ -29,7 +29,7 @@ function ignoreDemoCallback(): void {}
  * picked on load.
  */
 function mountDemoApp(options: {
-	readonly route?: 'approvals' | 'workspaces';
+	readonly route?: 'approvals' | 'workspaces' | 'people';
 	readonly explicitViewport: ViewportMode | null;
 	readonly startViewport: ViewportMode;
 }): void {
@@ -108,7 +108,7 @@ const DESKTOP_BAR = '[data-sb-top-bar="desktop"]';
 
 describe('Desktop view switches', () => {
 	for (const route of ['workspaces', 'approvals'] as const) {
-		it.each([844, 1280, 1440, 2560])(
+		it.each([844, 1024, 1280, 1440, 2560])(
 			`keeps the ${route} switch between the title and signals at %ipx without clipping`,
 			async (width: number): Promise<void> => {
 				await page.viewport(width, 900);
@@ -137,13 +137,36 @@ describe('Desktop view switches', () => {
 				}
 				expect(bar.querySelectorAll('[title]')).toHaveLength(0);
 				expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
-				if (width >= 1200) {
-					const bounds = trigger.getBoundingClientRect();
+				const bounds = trigger.getBoundingClientRect();
+				if (width < 1200) {
+					expect(bounds.width).toBe(300);
+					expect(bar.getBoundingClientRect().right - bounds.right).toBeGreaterThanOrEqual(15);
+				} else {
 					expect((bounds.left + bounds.right) / 2).toBeCloseTo((width + 56) / 2, 0);
 				}
 			},
 		);
 	}
+
+	it.each([844, 1024])(
+		'centres the command trigger on People without a title slot at %ipx',
+		async (width: number): Promise<void> => {
+			await page.viewport(width, 900);
+			mountDemoApp({ route: 'people', explicitViewport: null, startViewport: 'desktop' });
+			const bar = requireElement(DESKTOP_BAR);
+			expect(bar.querySelector('[data-sb-page-title]')?.textContent).toBe('People');
+			expect(bar.querySelector('[data-sb-topbar-title-slot]')).toBeNull();
+			const rail = requireElement('[data-sb-rail]').getBoundingClientRect();
+			const trigger = requireElement(
+				`${DESKTOP_BAR} [data-sb-agent-trigger]`,
+			).getBoundingClientRect();
+			const leftGap = trigger.left - rail.right;
+			const rightGap = bar.getBoundingClientRect().right - trigger.right;
+			expect(trigger.width).toBe(420);
+			expect(rightGap).toBeGreaterThanOrEqual(15);
+			expect(Math.abs(leftGap - rightGap) / 2).toBeLessThanOrEqual(1);
+		},
+	);
 });
 
 describe('AppShellViews Workspaces in real Chromium', () => {
