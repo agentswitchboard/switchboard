@@ -90,7 +90,7 @@ export type CeremonyActivationResult =
 	| Failure<ReadPendingCeremonyActivationResult>
 	| BootFailure
 	| { readonly ok: false; readonly reason: 'central_sync_pending'; readonly ceremonyId: string }
-	| { readonly ok: false; readonly reason: 'staleOrCancelledCeremony' };
+	| { readonly ok: false; readonly reason: 'staleOrCancelledCeremony' | 'accountNotFound' };
 export type OAuthCallbackResult =
 	| CeremonyActivationResult
 	| Failure<
@@ -140,9 +140,10 @@ async function activatePending(
 		return unconfirmed;
 	}
 	if (reply.result === 'refused') {
-		if (reply.reason.kind !== 'staleOrCancelledCeremony') return unconfirmed;
+		if (reply.reason.kind !== 'staleOrCancelledCeremony' && reply.reason.kind !== 'accountNotFound')
+			return unconfirmed;
 		const cancelled = session.store.cancelOAuthCeremony({ ceremonyId });
-		return cancelled.ok ? { ok: false, reason: 'staleOrCancelledCeremony' } : unconfirmed;
+		return cancelled.ok ? { ok: false, reason: reply.reason.kind } : unconfirmed;
 	}
 	if (reply.accountId !== accountId || reply.accountGeneration !== targetGeneration)
 		return unconfirmed;

@@ -395,6 +395,52 @@ describe('OAuth callback and persisted activation', () => {
 		expect(await release()).toMatchObject({ ok: true, credential: { accessToken: 'prior-token' } });
 	});
 
+	it.each(['callback', 'retry'])(
+		'cancels accountNotFound on %s and stops retrying',
+		async (phase) => {
+			const prior = await release();
+			expect(prior).toMatchObject({ ok: true, credential: { accessToken: 'prior-token' } });
+			if (phase === 'retry') {
+				reply = () =>
+					Response.json({ result: 'refused', reason: { kind: 'retryableUnavailable' } });
+				expect(await completeOAuthCallback(options, callback)).toEqual({
+					ok: false,
+					reason: 'central_sync_pending',
+					ceremonyId,
+				});
+				reopen();
+			}
+			reply = () => Response.json({ result: 'refused', reason: { kind: 'accountNotFound' } });
+			const result = { ok: false, reason: 'accountNotFound' };
+			if (phase === 'retry') {
+				expect(await retry()).toEqual({ ok: true, results: [{ ceremonyId, result }] });
+			} else {
+				expect(await completeOAuthCallback(options, callback)).toEqual(result);
+			}
+
+			reopen();
+			expect(await retry()).toEqual({ ok: true, results: [] });
+			expect(session.store.listCeremoniesPendingCentralSync()).toEqual([]);
+			expect(await release()).toEqual(prior);
+			expect(centralCalls).toEqual(
+				phase === 'retry' ? [expectedCall, expectedCall] : [expectedCall],
+			);
+			expect(exchanges).toHaveLength(1);
+			const raw = new Database(file.filePath, { readonly: true });
+			try {
+				expect(
+					raw
+						.prepare(
+							'SELECT central_sync_state, sealed_result_env IS NULL AS cleared FROM vault_oauth_ceremonies WHERE ceremony_id = ?',
+						)
+						.get(ceremonyId),
+				).toEqual({ central_sync_state: 'cancelled', cleared: 1 });
+			} finally {
+				raw.close();
+			}
+		},
+	);
+
 	it.each(["sealed_result_env = x'00'", `connector_id = '${syntheticUuidV7(712)}'`])(
 		'rejects corrupted pending %s before activation or promotion',
 		async (change) => {
@@ -408,6 +454,31 @@ describe('OAuth callback and persisted activation', () => {
 			expect(await session.store.promoteOAuthCeremonyResult({ ceremonyId, nowMs })).toEqual(denied);
 			expect(await retry()).toEqual({ ok: true, results: [{ ceremonyId, result: denied }] });
 			expect(centralCalls).toHaveLength(1);
+		},
+	);
+
+	it.each([
+		['another owner', syntheticUuidV7(713), target.allowedHosts],
+		['empty allowed hosts', alice, []],
+	] as const)(
+		'rejects resolver success with %s before staging',
+		async (_label, ownerPersonId, allowedHosts) => {
+			const result = await completeOAuthCallback(
+				{
+					...options,
+					resolveIdentity: async () => ({
+						ok: true,
+						ownerPersonId,
+						allowedHosts,
+						providerSubject: activation.providerSubject,
+						grantedScopes: activation.grantedScopes,
+					}),
+				},
+				callback,
+			);
+			expect(result).toEqual({ ok: false, reason: 'identity_unverified' });
+			expect(session.store.listCeremoniesPendingCentralSync()).toEqual([]);
+			expect(centralCalls).toEqual([]);
 		},
 	);
 
