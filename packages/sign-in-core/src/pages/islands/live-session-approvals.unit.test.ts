@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import {
 	card,
 	cardButton,
+	cardStatus,
 	click,
 	listedWorkspace,
 	pageButton,
@@ -29,6 +30,131 @@ import {
 useLiveApprovalsRoot();
 
 const approvals = [admissionApproval, createSessionApproval, elevateSessionApproval];
+
+it('retries a failed continuation, appends new cards and keeps the settled decision', async () => {
+	const held = Promise.withResolvers<ScriptedReply>();
+	let pages = 0;
+	const central = standInCentral({
+		views: [],
+		sessionApproval: ({ body }) => {
+			if (body['operation'] === 'decideSessionApproval')
+				return { kind: 'answer', body: { result: 'decided', approval: approvedAdmission } };
+			pages++;
+			if (pages === 11) return { kind: 'refuse', reason: { kind: 'centralFault' } };
+			if (pages === 12) return { kind: 'held', release: held.promise };
+			return {
+				kind: 'answer',
+				body: {
+					result: 'page',
+					approvals: pages === 1 ? [admissionApproval] : [],
+					next: {
+						ownerPersonId: admissionApproval.ownerPersonId,
+						approvalId: `01890f2e-7b4c-7cc0-98c4-000000000${String(200 + pages)}`,
+					},
+				},
+			};
+		},
+	});
+	await renderLiveApprovals({ ports: central.ports });
+	await click(cardButton(admissionApproval.approvalId, 'Approve admission'));
+	await click(pageButton('Load more session approvals'));
+	expect(statusWords()).toContain('Try again');
+	expect(cardStatus(admissionApproval.approvalId)).toBe('approved');
+	await click(pageButton('Load more session approvals'));
+	expect(pageButton('Loading more…')?.disabled).toBe(true);
+	expect(central.sessionCalls.at(-1)?.body['after']).toEqual({
+		ownerPersonId: admissionApproval.ownerPersonId,
+		approvalId: '01890f2e-7b4c-7cc0-98c4-000000000210',
+	});
+	await React.act(async () => {
+		held.resolve({
+			kind: 'answer',
+			body: { result: 'page', approvals: [admissionApproval, createSessionApproval], next: null },
+		});
+	});
+	expect(pageButton('Load more session approvals')).toBeUndefined();
+	expect(statusWords()).toBe('');
+	await click(pageButton('All (2)'));
+	expect(cardStatus(admissionApproval.approvalId)).toBe('approved');
+	expect(cardStatus(createSessionApproval.approvalId)).toBe('waiting');
+});
+
+it('ignores a continuation superseded by Refresh even before the new listing arrives', async () => {
+	const more = Promise.withResolvers<ScriptedReply>();
+	const refresh = Promise.withResolvers<ScriptedReply>();
+	let pages = 0;
+	const central = standInCentral({
+		views: [],
+		sessionApproval: () => {
+			pages++;
+			if (pages > 10)
+				return { kind: 'held', release: pages === 11 ? more.promise : refresh.promise };
+			return {
+				kind: 'answer',
+				body: {
+					result: 'page',
+					approvals: [admissionApproval],
+					next: {
+						ownerPersonId: admissionApproval.ownerPersonId,
+						approvalId: `01890f2e-7b4c-7cc0-98c4-000000000${String(200 + pages)}`,
+					},
+				},
+			};
+		},
+	});
+	await renderLiveApprovals({ ports: central.ports });
+	await click(pageButton('Load more session approvals'));
+	await click(pageButton('Refresh'));
+	await React.act(async () => {
+		more.resolve({
+			kind: 'answer',
+			body: { result: 'page', approvals: [createSessionApproval], next: null },
+		});
+	});
+	expect(pages).toBe(12);
+	expect(card(createSessionApproval.approvalId)).toBeNull();
+	expect(card(admissionApproval.approvalId)).not.toBeNull();
+	await React.act(async () => {
+		refresh.resolve({
+			kind: 'answer',
+			body: { result: 'page', approvals: [elevateSessionApproval], next: null },
+		});
+	});
+	expect(card(admissionApproval.approvalId)).toBeNull();
+	expect(card(elevateSessionApproval.approvalId)).not.toBeNull();
+	expect(pageButton('Refresh')?.disabled).toBe(false);
+});
+
+it('keeps a selected workspace when its name arrives after the session cards', async () => {
+	const held = Promise.withResolvers<ScriptedReply>();
+	const central = standInCentral({
+		views: [],
+		sessionApproval: () => ({ kind: 'answer', body: { result: 'page', approvals, next: null } }),
+		listWorkspaces: () => ({ kind: 'held', release: held.promise }),
+	});
+	await renderLiveApprovals({ ports: central.ports });
+	await click(
+		document.querySelector<HTMLButtonElement>('[aria-label="Filter by workspace"]') ?? undefined,
+	);
+	await click(
+		document.querySelector<HTMLButtonElement>(`[aria-label="${sessionWorkspaceId} (2)"]`) ??
+			undefined,
+	);
+	expect(card(admissionApproval.approvalId)).not.toBeNull();
+	expect(card(elevateSessionApproval.approvalId)).toBeNull();
+	await React.act(async () => {
+		held.resolve({
+			kind: 'answer',
+			body: { workspaces: [listedWorkspace(sessionWorkspaceId, 'production-ops')], next: null },
+		});
+	});
+	expect(workspaceDetail(admissionApproval.approvalId)?.textContent).toBe('production-ops');
+	expect(card(createSessionApproval.approvalId)).not.toBeNull();
+	expect(card(elevateSessionApproval.approvalId)).toBeNull();
+	expect(document.querySelector('[data-slot="filter-chip"]')?.textContent).toContain(
+		'production-ops',
+	);
+});
 
 it('shows both session action kinds alongside existing approvals, with shared filters and waiting count', async () => {
 	const central = standInCentral({

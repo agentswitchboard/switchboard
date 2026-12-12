@@ -5,7 +5,9 @@ import {
 	openBrowserPersonLink,
 	type BrowserPersonLinkPorts,
 } from '#sign-in-core/pages/islands/browser-person-link';
+import { createOrganizationAdminLink } from '#sign-in-core/pages/islands/organization-admin-calls';
 import { personLinkReconnectCloseCode } from '#sign-in-core/person-link/person-link-calls';
+import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 const organizationId = '019a3dce-2000-7000-8000-0000000000a1';
 const centralUrl = `ws://127.0.0.1:9/v1/organizations/${organizationId}/ws/web`;
@@ -15,6 +17,7 @@ class ScriptedWebSocket extends EventTarget {
 	static readonly constructed: ScriptedWebSocket[] = [];
 	readyState = 0;
 	readonly sent: string[] = [];
+	readonly firstSend = Promise.withResolvers<void>();
 	readonly closedWith: number[] = [];
 	constructor(
 		readonly url: string,
@@ -25,6 +28,7 @@ class ScriptedWebSocket extends EventTarget {
 	}
 	send(text: string): void {
 		this.sent.push(text);
+		this.firstSend.resolve();
 	}
 	close(code: number): void {
 		this.closedWith.push(code);
@@ -85,7 +89,95 @@ async function socketNumber(index: number): Promise<ScriptedWebSocket> {
 }
 
 afterEach(() => {
+	vi.useRealTimers();
 	ScriptedWebSocket.constructed.length = 0;
+});
+
+it('closes silent dials and gives up after one recovery mint', async () => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	const { ports, mints } = scriptedPorts([minted('first'), minted('retry')]);
+	const opening = openBrowserPersonLink({ organizationId, ports: { ...ports, openTimeoutMs: 25 } });
+	const first = await socketNumber(0);
+	vi.advanceTimersByTime(24);
+	expect(first.closedWith).toEqual([]);
+	vi.advanceTimersByTime(1);
+	expect(first.closedWith).toEqual([1000]);
+	const retry = await socketNumber(1);
+	vi.advanceTimersByTime(25);
+	expect(retry.closedWith).toEqual([1000]);
+	expect(await opening).toEqual({ kind: 'not-opened' });
+	expect(mints.map((mint) => mint.init.body)).toEqual(['{}', '{"previousAttempt":"not-opened"}']);
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+it('clears deadlines on frames and closes a silent read once, ignoring late replies', async () => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	const { ports } = scriptedPorts([minted('first')]);
+	const opening = openBrowserPersonLink({ organizationId, ports: { ...ports, readTimeoutMs: 40 } });
+	const socket = await socketNumber(0);
+	socket.open();
+	const connection = await opening;
+	if (connection.kind !== 'open') throw new Error('The link did not open');
+	expect(vi.getTimerCount()).toBe(0);
+	const answered = connection.socket.next();
+	vi.advanceTimersByTime(39);
+	socket.receive('reply');
+	expect(await answered).toEqual({ kind: 'text', text: 'reply' });
+	expect(vi.getTimerCount()).toBe(0);
+	const stalled = connection.socket.next();
+	vi.advanceTimersByTime(39);
+	expect(socket.closedWith).toEqual([]);
+	vi.advanceTimersByTime(1);
+	expect(socket.closedWith).toEqual([4000]);
+	expect(await stalled).toEqual({ kind: 'closed', code: 1006 });
+	expect(connection.isOpen()).toBe(false);
+	socket.receive('late');
+	socket.closeFromCentral(4000);
+	expect(await connection.socket.next()).toEqual({ kind: 'closed', code: 1006 });
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+it('retires a timed-out connection even if close throws, then sends the next call on a fresh link', async () => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	const { ports, mints } = scriptedPorts([minted('first'), minted('replacement')]);
+	const correlationId = '019a3dce-2000-7000-8000-0000000000a2';
+	const link = createOrganizationAdminLink({
+		organizationId: organizationIdSchema.parse(organizationId),
+		ports: {
+			nextId: () => correlationId,
+			openPersonLink: () => openBrowserPersonLink({ organizationId, ports }),
+		},
+	});
+	const request = { call: 'listPersonApprovals', body: { filter: 'waiting' } } as const;
+	const first = link.sendOnce(request);
+	const stalled = await socketNumber(0);
+	stalled.open();
+	await stalled.firstSend.promise;
+	const close = vi.spyOn(stalled, 'close').mockImplementation(() => {
+		throw new Error('Socket already closed');
+	});
+	vi.advanceTimersByTime(15_000);
+	expect(close).toHaveBeenCalledExactlyOnceWith(4000);
+	expect(await first).toEqual({ kind: 'unavailable' });
+	expect(mints).toHaveLength(1);
+	const second = link.sendOnce(request);
+	const fresh = await socketNumber(1);
+	fresh.open();
+	await fresh.firstSend.promise;
+	const answer = { kind: 'page', items: [], next: null };
+	fresh.receive(
+		JSON.stringify({
+			kind: 'centralCallReply',
+			correlationId,
+			result: {
+				kind: 'answered',
+				reply: { call: 'listPersonApprovals', envelope: { target: organizationId, body: answer } },
+			},
+		}),
+	);
+	expect(await second).toEqual({ kind: 'answered', answer });
+	expect(vi.getTimerCount()).toBe(0);
+	link.close();
 });
 
 it('mints at the same-origin web route, then dials central with exactly the two subprotocols', async () => {

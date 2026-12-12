@@ -14,6 +14,10 @@ const webSocketOpenState = 1;
 
 /** What the browser link needs from the page, injected so tests script sign-in and central. */
 export interface BrowserPersonLinkPorts {
+	readonly openTimeoutMs?: number;
+	readonly readTimeoutMs?: number;
+	readonly setTimeout?: typeof globalThis.setTimeout;
+	readonly clearTimeout?: typeof globalThis.clearTimeout;
 	/** The page's own `fetch`: a same-origin POST carries the session cookie and the page's Origin. */
 	readonly fetch: (input: string, init: RequestInit) => Promise<Response>;
 	readonly consumePrebootTokenResponse?: (organizationId: string) => Promise<Response> | undefined;
@@ -46,7 +50,7 @@ export interface BrowserLinkSocket {
  * A browser does not see a refused upgrade's status, so a link that does not open is reported
  * on one more mint (`previousAttempt: 'not-opened'`), which lets sign-in recover an organization
  * central forgot, and dialled once more. A refused mint, or a second link that does not open,
- * is `not-opened`; nothing retries again (D7: the deadline lives in sign-in's mint).
+ * is `not-opened`; nothing retries again. Each dial and pending read has its own deadline.
  */
 export async function openBrowserPersonLink(props: {
 	readonly organizationId: string;
@@ -123,6 +127,15 @@ async function dialCentral(
 	} catch {
 		return { kind: 'not-opened' };
 	}
+	const schedule = ports.setTimeout ?? globalThis.setTimeout;
+	const cancel = ports.clearTimeout ?? globalThis.clearTimeout;
+	function closeStalledSocket(code: number): void {
+		try {
+			socket.close(code);
+		} catch {
+			// The deadline already retired this socket, even if the browser cannot close it.
+		}
+	}
 	const events: PersonLinkSocketEvent[] = [];
 	let closedEvent: PersonLinkSocketEvent | null = null;
 	let waiting: ((event: PersonLinkSocketEvent) => void) | null = null;
@@ -135,35 +148,39 @@ async function dialCentral(
 		waiting = null;
 		resolve(event);
 	}
-	let settleOpening: ((opened: boolean) => void) | undefined;
-	const opening = new Promise<boolean>((resolve): void => {
-		settleOpening = resolve;
-	});
-	let opened = false;
+	const opening = Promise.withResolvers<boolean>();
+	const openTimer = schedule((): void => {
+		cancel(openTimer);
+		closedEvent = { kind: 'closed', code: 1006 };
+		closeStalledSocket(1000);
+		opening.resolve(false);
+	}, ports.openTimeoutMs ?? 10_000);
 	socket.addEventListener('message', (message: MessageEvent): void => {
-		if (typeof message.data === 'string') deliver({ kind: 'text', text: message.data });
+		if (closedEvent === null && typeof message.data === 'string')
+			deliver({ kind: 'text', text: message.data });
 	});
 	socket.addEventListener(
 		'open',
 		(): void => {
-			opened = true;
-			settleOpening?.(true);
+			cancel(openTimer);
+			opening.resolve(true);
 		},
 		{ once: true },
 	);
 	socket.addEventListener('close', (closed: CloseEvent | Event): void => {
-		if (!opened) {
-			settleOpening?.(false);
-			return;
-		}
+		if (closedEvent !== null) return;
+		cancel(openTimer);
+		opening.resolve(false);
 		closedEvent = { kind: 'closed', code: closed instanceof CloseEvent ? closed.code : 1006 };
 		deliver(closedEvent);
 	});
-	if (!(await opening)) return { kind: 'not-opened' };
+	if (!(await opening.promise)) return { kind: 'not-opened' };
 	return {
 		kind: 'open',
-		isOpen: (): boolean => socket.readyState === webSocketOpenState,
-		close: (): void => socket.close(1000),
+		isOpen: (): boolean => closedEvent === null && socket.readyState === webSocketOpenState,
+		close: (): void => {
+			if (closedEvent === null) socket.close(1000);
+		},
 		socket: {
 			send: (text: string): void => socket.send(text),
 			next: async (): Promise<PersonLinkSocketEvent> => {
@@ -171,7 +188,15 @@ async function dialCentral(
 				if (queued !== undefined) return queued;
 				if (closedEvent !== null) return closedEvent;
 				return new Promise<PersonLinkSocketEvent>((resolve): void => {
-					waiting = resolve;
+					const readTimer = schedule((): void => {
+						closedEvent = { kind: 'closed', code: 1006 };
+						closeStalledSocket(4000);
+						deliver(closedEvent);
+					}, ports.readTimeoutMs ?? 15_000);
+					waiting = (event): void => {
+						cancel(readTimer);
+						resolve(event);
+					};
 				});
 			},
 		},

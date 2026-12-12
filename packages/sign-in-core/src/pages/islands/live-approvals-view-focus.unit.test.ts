@@ -12,6 +12,7 @@ import {
 	type SentCall,
 } from '#sign-in-core/pages/islands/organization-admin-test-harness';
 import { click, until, uuid7 } from '#sign-in-core/pages/islands/workspace-members-test-harness';
+import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
 let root: Root;
 
@@ -142,10 +143,14 @@ async function renderInbox(
 	});
 }
 
-function focusSettled(): boolean {
-	const kind = document
+function focusKind(): string | null | undefined {
+	return document
 		.querySelector('[data-sb-focused-approval]')
 		?.getAttribute('data-sb-focused-approval');
+}
+
+function focusSettled(): boolean {
+	const kind = focusKind();
 	return kind !== undefined && kind !== null && kind !== 'loading';
 }
 
@@ -154,6 +159,43 @@ function focusedCards(): Element[] {
 }
 
 describe('LiveApprovalsView: the focused panel never waits on the inbox', () => {
+	it('keeps the focus loading through page 11, then puts the requested session first', async () => {
+		const eleventh = Promise.withResolvers<void>();
+		let pages = 0;
+		const central = scriptedCentral({
+			reply: ({ call }) => {
+				if (call === 'readPersonApproval') return { kind: 'answer', body: { kind: 'notVisible' } };
+				if (call === 'listPersonApprovals') return { kind: 'answer', body: listedPage(false) };
+				if (call === 'listOrganizationWorkspaces')
+					return { kind: 'answer', body: { workspaces: [], next: null } };
+				if (call !== 'personSessionApproval') throw new Error(call);
+				pages++;
+				const approvalId = pages === 11 ? focusedId : uuid7(String(pages));
+				return {
+					kind: 'answer',
+					body: {
+						result: 'page',
+						approvals: [{ ...admissionApproval, approvalId }],
+						next: { ownerPersonId: admissionApproval.ownerPersonId, approvalId },
+					},
+				};
+			},
+			holdReply: ({ call }) =>
+				call === 'personSessionApproval' && pages === 11 ? eleventh.promise : undefined,
+		});
+		await renderInbox(central);
+		expect(focusKind()).toBe('loading');
+		expect(pages).toBe(11);
+		expect(document.querySelector('[data-sb-approval-unavailable]')).toBeNull();
+		await React.act(async () => {
+			eleventh.resolve();
+		});
+		expect(focusKind()).toBe('live');
+		expect(pages).toBe(11);
+		expect(focusedCards()).toHaveLength(1);
+		expect(document.querySelector('[data-sb-approval-card]')).toBe(focusedCards()[0]);
+	});
+
 	it('shows a durable session_join approval while the inbox listing is still held', async (): Promise<void> => {
 		const heldListing = Promise.withResolvers<undefined>();
 		const central = scriptedCentral({
