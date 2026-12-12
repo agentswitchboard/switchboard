@@ -1,4 +1,21 @@
 export {
+	AgentSurfaceFoldedBar,
+	AgentSurfaceFrame,
+	AgentSurfaceSlotAnchor,
+	clampAgentSurfaceOrigin,
+	quantizeAgentSurfaceOriginPercent,
+	resolveAgentSurfacePresentation,
+	useAgentSurfacePortalNode,
+	type AgentSurfaceAnnouncement,
+	type AgentSurfaceFloatingOrigin,
+	type AgentSurfaceFoldedBarProps,
+	type AgentSurfaceFoldedPresentation,
+	type AgentSurfaceFrameProps,
+	type AgentSurfaceLocation,
+	type AgentSurfaceOpenness,
+	type AgentSurfacePresentation,
+} from './agent-surface/index';
+export {
 	BrandMark,
 	CeremonyFrame,
 	CeremonyHeader,
@@ -25,7 +42,7 @@ export {
 	type WorkbenchDockOverrideMode,
 	type WorkbenchShellProps,
 } from './shell/workbench-shell';
-export type { WorkbenchTier } from './shell/workbench-tier';
+export { useWorkbenchTier, type WorkbenchTier } from './shell/workbench-tier';
 export { Alert, AlertDescription, AlertTitle, type AlertProps } from './ui/alert';
 export {
 	AlertDialog,

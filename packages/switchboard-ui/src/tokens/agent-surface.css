@@ -1,0 +1,459 @@
+/*
+ * Agent surface (AgentSurfaceFrame) and SwitchboardShell's agent slots. The page CSP
+ * (`style-src 'self'`) forbids inline styles, so the floating origin travels as quantized even
+ * percentages in `data-agent-x` / `data-agent-y` (0 to 96), each with its own static selector, and
+ * every placement is chosen by `data-agent-presentation`. Nothing here dims, blurs or blocks the page:
+ * the surface never has a backdrop, and the page beside or under it keeps taking clicks (R1, D1).
+ * Imported by theme.css.
+ */
+[data-agent-surface] {
+	--agent-x: 0;
+	--agent-y: 0;
+	--agent-floating-width: min(24rem, calc(100vw - 2rem));
+	--agent-floating-height: min(28rem, calc(100vh - 2rem));
+	--agent-pill-width: min(20rem, calc(100vw - 2rem));
+	--agent-dock-width: 22rem;
+	--agent-folded-dock: 48px;
+	--agent-phone-tab-bar-clearance: calc(6.5rem + env(safe-area-inset-bottom));
+}
+
+/* Pane: in the flow at the top of the main view (or the Workbench reader column). */
+[data-agent-surface][data-agent-presentation='pane'] {
+	display: flex;
+	flex-direction: column;
+	max-height: min(32rem, 70vh);
+}
+
+/* Floating: fixed over the page, its origin clamped so the whole surface stays inside the window. */
+[data-agent-surface][data-agent-presentation='floating'] {
+	position: fixed;
+	z-index: 40;
+	display: flex;
+	flex-direction: column;
+	width: var(--agent-floating-width);
+	max-height: var(--agent-floating-height);
+	left: clamp(
+		0.5rem,
+		calc(var(--agent-x) * 1vw),
+		max(0.5rem, calc(100vw - var(--agent-floating-width) - 0.5rem))
+	);
+	top: clamp(
+		0.5rem,
+		calc(var(--agent-y) * 1vh),
+		max(0.5rem, calc(100vh - var(--agent-floating-height) - 0.5rem))
+	);
+}
+
+/* Folded floating pill: where the floating surface last was, or the bottom-left corner by default
+ * (the Boards floating Markdown composer keeps the bottom-right corner). */
+[data-agent-surface][data-agent-presentation='pill'] {
+	position: fixed;
+	z-index: 40;
+	left: 1rem;
+	bottom: 1rem;
+	max-width: var(--agent-pill-width);
+	overflow: hidden;
+}
+
+[data-agent-surface][data-agent-presentation='pill'][data-agent-x] {
+	bottom: auto;
+	left: clamp(
+		0.5rem,
+		calc(var(--agent-x) * 1vw),
+		max(0.5rem, calc(100vw - var(--agent-pill-width) - 0.5rem))
+	);
+	top: clamp(0.5rem, calc(var(--agent-y) * 1vh), max(0.5rem, calc(100vh - 3.5rem)));
+}
+
+/* Docked at 1100px and wider: fills the right column (the shell's dock slot or the Workbench's
+ * docked override). */
+[data-agent-surface][data-agent-presentation='dock-column'],
+[data-agent-surface][data-agent-presentation='dock-strip'] {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+}
+
+/* Docked below 1100px: an overlay drawer from the right. No backdrop: outside it the page is live. */
+[data-agent-surface][data-agent-presentation='dock-drawer'] {
+	position: fixed;
+	z-index: 40;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	display: flex;
+	flex-direction: column;
+	width: min(24rem, 100vw);
+}
+
+/* Docked and folded below 1100px: a narrow tab on the right edge. */
+[data-agent-surface][data-agent-presentation='dock-tab'] {
+	position: fixed;
+	z-index: 40;
+	top: 50%;
+	right: 0;
+	width: var(--agent-folded-dock);
+	transform: translateY(-50%);
+}
+
+/* Phones: whatever its location, the open surface is a bottom sheet over the page. */
+[data-agent-surface][data-agent-presentation='sheet'] {
+	position: fixed;
+	z-index: 50;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	display: flex;
+	flex-direction: column;
+	max-height: 75vh;
+	padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Phone folded pill clears the fixed bottom tab bar. */
+@media (max-width: 639px) {
+	[data-agent-surface][data-agent-presentation='pill'] {
+		bottom: var(--agent-phone-tab-bar-clearance);
+	}
+}
+
+/* The exchange scrolls inside the surface; the input and controls stay in view. */
+[data-agent-surface] [data-agent-surface-body] {
+	min-height: 0;
+	overflow-y: auto;
+}
+
+/* A folded dock reads its one line top to bottom inside the 48px strip or tab. */
+[data-agent-folded-text='vertical'] [data-agent-folded-line] {
+	writing-mode: vertical-rl;
+	white-space: nowrap;
+}
+
+/* The floating header's drag handle. */
+[data-agent-surface] [data-agent-drag-handle] {
+	cursor: grab;
+	touch-action: none;
+}
+
+[data-agent-surface] [data-agent-drag-handle][data-dragging='true'] {
+	cursor: grabbing;
+}
+
+/* SwitchboardShell's dock slot: a right column from 1100px; below it, the surface positions itself. */
+[data-sb-agent-dock] {
+	display: contents;
+}
+
+@media (min-width: 1100px) {
+	[data-sb-agent-dock] {
+		position: sticky;
+		top: 0;
+		display: flex;
+		flex-direction: column;
+		flex-shrink: 0;
+		width: 22rem;
+		height: 100vh;
+		border-left: 1px solid var(--sb-border-subtle);
+	}
+
+	[data-sb-agent-dock='folded'] {
+		width: 48px;
+	}
+}
+
+/* Quantized floating origin (percent of the window), even steps 0 to 96. */
+[data-agent-surface][data-agent-x='0'] {
+	--agent-x: 0;
+}
+[data-agent-surface][data-agent-x='2'] {
+	--agent-x: 2;
+}
+[data-agent-surface][data-agent-x='4'] {
+	--agent-x: 4;
+}
+[data-agent-surface][data-agent-x='6'] {
+	--agent-x: 6;
+}
+[data-agent-surface][data-agent-x='8'] {
+	--agent-x: 8;
+}
+[data-agent-surface][data-agent-x='10'] {
+	--agent-x: 10;
+}
+[data-agent-surface][data-agent-x='12'] {
+	--agent-x: 12;
+}
+[data-agent-surface][data-agent-x='14'] {
+	--agent-x: 14;
+}
+[data-agent-surface][data-agent-x='16'] {
+	--agent-x: 16;
+}
+[data-agent-surface][data-agent-x='18'] {
+	--agent-x: 18;
+}
+[data-agent-surface][data-agent-x='20'] {
+	--agent-x: 20;
+}
+[data-agent-surface][data-agent-x='22'] {
+	--agent-x: 22;
+}
+[data-agent-surface][data-agent-x='24'] {
+	--agent-x: 24;
+}
+[data-agent-surface][data-agent-x='26'] {
+	--agent-x: 26;
+}
+[data-agent-surface][data-agent-x='28'] {
+	--agent-x: 28;
+}
+[data-agent-surface][data-agent-x='30'] {
+	--agent-x: 30;
+}
+[data-agent-surface][data-agent-x='32'] {
+	--agent-x: 32;
+}
+[data-agent-surface][data-agent-x='34'] {
+	--agent-x: 34;
+}
+[data-agent-surface][data-agent-x='36'] {
+	--agent-x: 36;
+}
+[data-agent-surface][data-agent-x='38'] {
+	--agent-x: 38;
+}
+[data-agent-surface][data-agent-x='40'] {
+	--agent-x: 40;
+}
+[data-agent-surface][data-agent-x='42'] {
+	--agent-x: 42;
+}
+[data-agent-surface][data-agent-x='44'] {
+	--agent-x: 44;
+}
+[data-agent-surface][data-agent-x='46'] {
+	--agent-x: 46;
+}
+[data-agent-surface][data-agent-x='48'] {
+	--agent-x: 48;
+}
+[data-agent-surface][data-agent-x='50'] {
+	--agent-x: 50;
+}
+[data-agent-surface][data-agent-x='52'] {
+	--agent-x: 52;
+}
+[data-agent-surface][data-agent-x='54'] {
+	--agent-x: 54;
+}
+[data-agent-surface][data-agent-x='56'] {
+	--agent-x: 56;
+}
+[data-agent-surface][data-agent-x='58'] {
+	--agent-x: 58;
+}
+[data-agent-surface][data-agent-x='60'] {
+	--agent-x: 60;
+}
+[data-agent-surface][data-agent-x='62'] {
+	--agent-x: 62;
+}
+[data-agent-surface][data-agent-x='64'] {
+	--agent-x: 64;
+}
+[data-agent-surface][data-agent-x='66'] {
+	--agent-x: 66;
+}
+[data-agent-surface][data-agent-x='68'] {
+	--agent-x: 68;
+}
+[data-agent-surface][data-agent-x='70'] {
+	--agent-x: 70;
+}
+[data-agent-surface][data-agent-x='72'] {
+	--agent-x: 72;
+}
+[data-agent-surface][data-agent-x='74'] {
+	--agent-x: 74;
+}
+[data-agent-surface][data-agent-x='76'] {
+	--agent-x: 76;
+}
+[data-agent-surface][data-agent-x='78'] {
+	--agent-x: 78;
+}
+[data-agent-surface][data-agent-x='80'] {
+	--agent-x: 80;
+}
+[data-agent-surface][data-agent-x='82'] {
+	--agent-x: 82;
+}
+[data-agent-surface][data-agent-x='84'] {
+	--agent-x: 84;
+}
+[data-agent-surface][data-agent-x='86'] {
+	--agent-x: 86;
+}
+[data-agent-surface][data-agent-x='88'] {
+	--agent-x: 88;
+}
+[data-agent-surface][data-agent-x='90'] {
+	--agent-x: 90;
+}
+[data-agent-surface][data-agent-x='92'] {
+	--agent-x: 92;
+}
+[data-agent-surface][data-agent-x='94'] {
+	--agent-x: 94;
+}
+[data-agent-surface][data-agent-x='96'] {
+	--agent-x: 96;
+}
+
+[data-agent-surface][data-agent-y='0'] {
+	--agent-y: 0;
+}
+[data-agent-surface][data-agent-y='2'] {
+	--agent-y: 2;
+}
+[data-agent-surface][data-agent-y='4'] {
+	--agent-y: 4;
+}
+[data-agent-surface][data-agent-y='6'] {
+	--agent-y: 6;
+}
+[data-agent-surface][data-agent-y='8'] {
+	--agent-y: 8;
+}
+[data-agent-surface][data-agent-y='10'] {
+	--agent-y: 10;
+}
+[data-agent-surface][data-agent-y='12'] {
+	--agent-y: 12;
+}
+[data-agent-surface][data-agent-y='14'] {
+	--agent-y: 14;
+}
+[data-agent-surface][data-agent-y='16'] {
+	--agent-y: 16;
+}
+[data-agent-surface][data-agent-y='18'] {
+	--agent-y: 18;
+}
+[data-agent-surface][data-agent-y='20'] {
+	--agent-y: 20;
+}
+[data-agent-surface][data-agent-y='22'] {
+	--agent-y: 22;
+}
+[data-agent-surface][data-agent-y='24'] {
+	--agent-y: 24;
+}
+[data-agent-surface][data-agent-y='26'] {
+	--agent-y: 26;
+}
+[data-agent-surface][data-agent-y='28'] {
+	--agent-y: 28;
+}
+[data-agent-surface][data-agent-y='30'] {
+	--agent-y: 30;
+}
+[data-agent-surface][data-agent-y='32'] {
+	--agent-y: 32;
+}
+[data-agent-surface][data-agent-y='34'] {
+	--agent-y: 34;
+}
+[data-agent-surface][data-agent-y='36'] {
+	--agent-y: 36;
+}
+[data-agent-surface][data-agent-y='38'] {
+	--agent-y: 38;
+}
+[data-agent-surface][data-agent-y='40'] {
+	--agent-y: 40;
+}
+[data-agent-surface][data-agent-y='42'] {
+	--agent-y: 42;
+}
+[data-agent-surface][data-agent-y='44'] {
+	--agent-y: 44;
+}
+[data-agent-surface][data-agent-y='46'] {
+	--agent-y: 46;
+}
+[data-agent-surface][data-agent-y='48'] {
+	--agent-y: 48;
+}
+[data-agent-surface][data-agent-y='50'] {
+	--agent-y: 50;
+}
+[data-agent-surface][data-agent-y='52'] {
+	--agent-y: 52;
+}
+[data-agent-surface][data-agent-y='54'] {
+	--agent-y: 54;
+}
+[data-agent-surface][data-agent-y='56'] {
+	--agent-y: 56;
+}
+[data-agent-surface][data-agent-y='58'] {
+	--agent-y: 58;
+}
+[data-agent-surface][data-agent-y='60'] {
+	--agent-y: 60;
+}
+[data-agent-surface][data-agent-y='62'] {
+	--agent-y: 62;
+}
+[data-agent-surface][data-agent-y='64'] {
+	--agent-y: 64;
+}
+[data-agent-surface][data-agent-y='66'] {
+	--agent-y: 66;
+}
+[data-agent-surface][data-agent-y='68'] {
+	--agent-y: 68;
+}
+[data-agent-surface][data-agent-y='70'] {
+	--agent-y: 70;
+}
+[data-agent-surface][data-agent-y='72'] {
+	--agent-y: 72;
+}
+[data-agent-surface][data-agent-y='74'] {
+	--agent-y: 74;
+}
+[data-agent-surface][data-agent-y='76'] {
+	--agent-y: 76;
+}
+[data-agent-surface][data-agent-y='78'] {
+	--agent-y: 78;
+}
+[data-agent-surface][data-agent-y='80'] {
+	--agent-y: 80;
+}
+[data-agent-surface][data-agent-y='82'] {
+	--agent-y: 82;
+}
+[data-agent-surface][data-agent-y='84'] {
+	--agent-y: 84;
+}
+[data-agent-surface][data-agent-y='86'] {
+	--agent-y: 86;
+}
+[data-agent-surface][data-agent-y='88'] {
+	--agent-y: 88;
+}
+[data-agent-surface][data-agent-y='90'] {
+	--agent-y: 90;
+}
+[data-agent-surface][data-agent-y='92'] {
+	--agent-y: 92;
+}
+[data-agent-surface][data-agent-y='94'] {
+	--agent-y: 94;
+}
+[data-agent-surface][data-agent-y='96'] {
+	--agent-y: 96;
+}

@@ -37,7 +37,11 @@
 		"#sign-in-core/pages/islands/person-link-compose-sender": "./src/pages/islands/person-link-compose-sender.ts",
 		"#sign-in-core/pages/islands/boards-inbox-calls": "./src/pages/islands/boards-inbox-calls.ts",
 		"#sign-in-core/pages/islands/compose-recipient-store": "./src/pages/islands/compose-recipient-store.ts",
-		"#sign-in-core/pages/islands/board-central-test-harness": "./src/pages/islands/board-central-test-harness.ts"
+		"#sign-in-core/pages/islands/board-central-test-harness": "./src/pages/islands/board-central-test-harness.ts",
+		"#sign-in-core/pages/islands/agent-surface/agent-local-matches": "./src/pages/islands/agent-surface/agent-local-matches.ts",
+		"#sign-in-core/pages/islands/agent-surface/agent-ask-transport": "./src/pages/islands/agent-surface/agent-ask-transport.ts",
+		"#sign-in-core/pages/islands/agent-surface/agent-surface-lifecycle": "./src/pages/islands/agent-surface/agent-surface-lifecycle.ts",
+		"#sign-in-core/pages/islands/agent-surface/index": "./src/pages/islands/agent-surface/index.ts"
 	},
 	"exports": {
 		".": {
@@ -62,6 +66,7 @@
 	},
 	"dependencies": {
 		"@agent-collaboration/switchboard-auth-ui": "workspace:*",
+		"@agent-collaboration/switchboard-genui": "workspace:*",
 		"@agent-collaboration/switchboard-ui": "workspace:*",
 		"@agent-collaboration/tool-access": "workspace:*",
 		"@better-auth/core": "1.7.11",

@@ -45,7 +45,7 @@
 		}
 	},
 	"scripts": {
-		"build": "tsdown && node scripts/copy-fonts.ts && cp src/tokens/theme.css dist/theme.css && cp src/tokens/workbench.css dist/workbench.css && cp src/topology/topology.css dist/topology.css && tailwindcss -i src/tokens/theme.css -o dist/styles.css --minify",
+		"build": "tsdown && node scripts/copy-fonts.ts && cp src/tokens/theme.css dist/theme.css && cp src/tokens/workbench.css dist/workbench.css && cp src/tokens/agent-surface.css dist/agent-surface.css && cp src/topology/topology.css dist/topology.css && tailwindcss -i src/tokens/theme.css -o dist/styles.css --minify",
 		"typecheck": "tsc -p tsconfig.json --noEmit",
 		"test": "vitest run --root ../../ --config vitest.config.ts --project unit packages/switchboard-ui/src"
 	},

@@ -242,6 +242,9 @@ importers:
       '@agent-collaboration/switchboard-auth-ui':
         specifier: workspace:*
         version: link:../switchboard-auth-ui
+      '@agent-collaboration/switchboard-genui':
+        specifier: workspace:*
+        version: link:../switchboard-genui
       '@agent-collaboration/switchboard-ui':
         specifier: workspace:*
         version: link:../switchboard-ui

@@ -1,12 +1,11 @@
+import type { DraftFieldValue } from '../agent-task';
 import type { CardDeclaration } from './card-declaration';
 
-/** Who set a draft field's current value; the filled-by-agent icon shows for `agent` (E7). */
-export type DraftFieldFilledBy = 'agent' | 'person';
+/** One draft field's value and who set it: the task's own schema type (`DraftFieldValueSchema`). */
+export type { DraftFieldValue };
 
-export interface DraftFieldValue {
-	readonly value: string;
-	readonly filledBy: DraftFieldFilledBy;
-}
+/** Who set a draft field's current value; the filled-by-agent icon shows for `agent` (E7). */
+export type DraftFieldFilledBy = DraftFieldValue['filledBy'];
 
 /** A card draft's field values by field id. */
 export type DraftFieldMap = Readonly<Record<string, DraftFieldValue>>;

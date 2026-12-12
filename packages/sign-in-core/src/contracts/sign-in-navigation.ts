@@ -76,6 +76,8 @@ export const signedInNavigationStateSchema = z.strictObject({
 	showOrganizationAdmin: z.boolean(),
 	showMachines: z.boolean().optional(),
 	accountEmail: z.string().optional(),
+	/** The signed-in person; keys the browser-kept agent surface and task per person (R7). */
+	personId: z.string().min(1).optional(),
 	pendingDevices: z.array(pendingApprovalDeviceSchema).readonly().optional(),
 	/** Set only on `/approvals` reached through a `/approvals/<requestId>` deeplink (D118). */
 	focusedApprovalId: uuid7Schema.optional(),

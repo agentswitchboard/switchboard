@@ -13,6 +13,8 @@
 @import 'shadcn/tailwind.css';
 /* The Workbench pane grid (WorkbenchShell's quantized widths and tiers). */
 @import './workbench.css';
+/* The agent surface's locations (pane, floating, docked, phone sheet) and the shell's agent slots. */
+@import './agent-surface.css';
 
 @source "../**/*.ts";
 @source "../**/*.tsx";
