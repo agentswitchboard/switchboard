@@ -21,10 +21,13 @@ function matchOptionId(index: number): string {
 /**
  * The surface input and its instant matches (R2): a combobox whose listbox shows destinations as
  * the person types. Arrow keys select a match; Enter goes to the selected match, or, with nothing
- * selected, sends the text to the agent.
+ * selected, sends the text to the agent. With a draft open, it invites a reply or a direct edit of
+ * the card instead (Rule 9).
  */
 export function AgentSurfaceAskInput(props: {
 	readonly value: string;
+	/** A draft card is open; the placeholder then invites a reply or a direct edit. */
+	readonly hasDraft?: boolean;
 	readonly matches: readonly AgentLocalMatch[];
 	readonly selectedMatchIndex: number | null;
 	readonly onValueChange: (value: string) => void;
@@ -72,7 +75,9 @@ export function AgentSurfaceAskInput(props: {
 					? {}
 					: { 'aria-activedescendant': matchOptionId(selectedMatchIndex) })}
 				data-agent-surface-autofocus=""
-				placeholder="Ask, or go to a page…"
+				placeholder={
+					props.hasDraft === true ? 'Reply, or edit the card directly…' : 'Ask, or go to a page…'
+				}
 				value={props.value}
 				onChange={(event: React.ChangeEvent<HTMLInputElement>): void => {
 					props.onValueChange(event.target.value);
@@ -113,7 +118,11 @@ export function AgentSurfaceAskInput(props: {
 	);
 }
 
-/** The task's turns: each ask and its reply, the answer still arriving shown as it streams. */
+/**
+ * The task's turns: each ask under `You` and its reply under `Agent`, the answer still arriving
+ * shown as it streams. The labels carry `data-agent-who`, so the surface puts them inline while
+ * stacked and on their own lines in the wide card split (Rule 9).
+ */
 export function AgentSurfaceExchange(props: {
 	readonly task: AgentTask;
 	readonly streamingTurnId: string | null;
@@ -128,7 +137,7 @@ export function AgentSurfaceExchange(props: {
 					<MessageScrollerItem key={turn.turnId} messageId={turn.turnId}>
 						<Message data-agent-turn="">
 							<MessageContent>
-								<p data-agent-you="" className="font-medium text-foreground">
+								<p data-agent-you="" className="text-xs text-faint-foreground">
 									<span data-agent-who="">You</span>
 									{turn.ask}
 								</p>
@@ -156,9 +165,59 @@ export function AgentSurfaceExchange(props: {
 	);
 }
 
+/** Says a task's target is gone; nothing while it is still there. */
+function NoLongerAvailableNotice(props: { readonly task: AgentTask }): React.ReactElement | null {
+	return props.task.state.kind === 'no-longer-available' ? (
+		<p data-agent-no-longer-available="" className="text-sm text-warning">
+			No longer available
+		</p>
+	) : null;
+}
+
+/** Retry (only after an answer was cut off) and Cancel. */
+function AgentSurfaceTaskButtons(props: {
+	readonly task: AgentTask;
+	readonly onRetry: () => void;
+	readonly onCancel: () => void;
+}): React.ReactElement {
+	return (
+		<div className="flex items-center gap-2">
+			{props.task.state.kind === 'interrupted' ? (
+				<Button type="button" variant="secondary" size="sm" onClick={props.onRetry}>
+					Retry
+				</Button>
+			) : null}
+			<Button type="button" variant="ghost" size="sm" onClick={props.onCancel}>
+				Cancel
+			</Button>
+		</div>
+	);
+}
+
 /**
- * The task's card: the draft's fields (an agent-filled field carries the filled-by-agent mark),
- * then the task's actions. Fields are read-only while an answer is arriving.
+ * A task's actions while it has no draft card (an answer still arriving, or a reply with no card):
+ * shown under the exchange, so Cancel and Retry stay in reach without taking the card's place.
+ */
+export function AgentSurfaceTaskActions(props: {
+	readonly task: AgentTask;
+	readonly onRetry: () => void;
+	readonly onCancel: () => void;
+}): React.ReactElement {
+	return (
+		<div data-agent-task-actions="" className="flex flex-col gap-2">
+			<NoLongerAvailableNotice task={props.task} />
+			<AgentSurfaceTaskButtons
+				task={props.task}
+				onRetry={props.onRetry}
+				onCancel={props.onCancel}
+			/>
+		</div>
+	);
+}
+
+/**
+ * The task's card, once it has a draft: the draft's fields (an agent-filled field carries the
+ * filled-by-agent mark), then the task's actions. Fields are read-only while an answer is arriving.
  */
 export function AgentSurfaceTaskCard(props: {
 	readonly task: AgentTask;
@@ -176,11 +235,7 @@ export function AgentSurfaceTaskCard(props: {
 			{props.cardTitle !== null ? (
 				<p className="text-sm font-semibold text-foreground">{props.cardTitle}</p>
 			) : null}
-			{task.state.kind === 'no-longer-available' ? (
-				<p data-agent-no-longer-available="" className="text-sm text-warning">
-					No longer available
-				</p>
-			) : null}
+			<NoLongerAvailableNotice task={task} />
 			{fields.map(([fieldId, field]) => {
 				const label = props.fieldLabelFor(fieldId);
 				return (
@@ -206,16 +261,7 @@ export function AgentSurfaceTaskCard(props: {
 					</label>
 				);
 			})}
-			<div className="flex items-center gap-2">
-				{task.state.kind === 'interrupted' ? (
-					<Button type="button" variant="secondary" size="sm" onClick={props.onRetry}>
-						Retry
-					</Button>
-				) : null}
-				<Button type="button" variant="ghost" size="sm" onClick={props.onCancel}>
-					Cancel
-				</Button>
-			</div>
+			<AgentSurfaceTaskButtons task={task} onRetry={props.onRetry} onCancel={props.onCancel} />
 		</div>
 	);
 }

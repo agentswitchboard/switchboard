@@ -396,6 +396,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 							key={resetVersion}
 							state={state}
 							clean={query.clean}
+							explicitViewport={query.viewport}
 							initialWorkspacesTab={query.workspacesTab ?? 'boards'}
 							initialAgentLocation={query.agentLocation ?? 'pane'}
 							initialAgentOpen={query.agentOpen}

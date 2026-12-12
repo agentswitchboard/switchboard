@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { organizationAdminPage } from '#sign-in-core/better-auth/organization-admin-page';
 import { uuid7Schema, type SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
+import { unmountPageIslands } from '#sign-in-core/pages/islands/mount-page-islands';
 import { signInIslandStateSchema } from '#sign-in-core/pages/islands/sign-in-island-state';
 import {
 	defaultPasskeyName,
@@ -55,6 +56,9 @@ async function servedPage(
 }
 
 afterEach(() => {
+	// Unmount the island's React tree first, so React removes its own (and its portals') nodes
+	// before the document is emptied under it.
+	unmountPageIslands(document);
 	document.body.replaceChildren();
 	vi.unstubAllGlobals();
 });
@@ -116,8 +120,9 @@ it('wraps the page in SwitchboardShell with navigation links when navigation sta
 	expect(hrefs).not.toContain(`/api/auth/organization/people?organizationId=${organizationId}`);
 	// Inside SwitchboardShell, the duplicate inline People link inside the workspaces header is suppressed.
 	expect(document.querySelector('[data-sb-view="workspaces"] a[href="/people"]')).toBeNull();
-	// The signed-in account reaches the shell: the island state carries the email, and the sidebar
-	// account badge shows the name derived from it, not the 'Account' fallback.
+	// The signed-in account reaches the shell: the island state carries the email, the rail's
+	// account avatar shows the initial of the name derived from it (`O` for `owner`, not the `A` of
+	// the 'Account' fallback), and the account menu it opens names the account and its email.
 	const islandState = signInIslandStateSchema.parse(
 		JSON.parse(
 			served.querySelector('[data-sign-in-island]')?.getAttribute('data-island-state') ?? '',
@@ -127,8 +132,26 @@ it('wraps the page in SwitchboardShell with navigation links when navigation sta
 	const accountBadge = document.querySelector(
 		'[data-sb-frame="switchboard-shell"] [aria-label="Account menu"]',
 	);
-	expect(accountBadge?.textContent).toContain('owner');
-	expect(accountBadge?.textContent).not.toContain('Account');
+	if (!(accountBadge instanceof HTMLElement)) throw new Error('Missing the account menu trigger');
+	expect(accountBadge.textContent?.trim()).toBe('O');
+
+	accountBadge.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+	const accountMenu = await vi.waitFor(() => {
+		const menu = document.querySelector('[role="menu"]');
+		if (!(menu instanceof HTMLElement)) throw new Error('The account menu did not open');
+		return menu;
+	});
+	const menuTexts = Array.from(accountMenu.querySelectorAll('div'), (part) => part.textContent);
+	expect(menuTexts).toContain('owner');
+	expect(menuTexts).toContain('owner@example.invalid');
+	expect(accountMenu.textContent).not.toContain('Account');
+
+	// Close the menu again, so its portal is torn down before afterEach empties the document.
+	accountBadge.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+	await vi.waitFor(() => {
+		expect(document.querySelector('[role="menu"]')).toBeNull();
+	});
 });
 
 it('derives platform-specific default passkey names from navigator userAgent', () => {

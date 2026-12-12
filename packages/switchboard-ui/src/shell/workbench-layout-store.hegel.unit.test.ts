@@ -29,7 +29,7 @@ const hegelSettings = {
 const LIST_RANGE = { min: 18, max: 36 } as const;
 const INSPECTOR_RANGE = { min: 20, max: 34 } as const;
 const SIDE_PANES_BUDGET_PCT = 60;
-const DEFAULT_SPLIT: WorkbenchPaneSplit = { listPct: 26, inspectorPct: 26 };
+const DEFAULT_SPLIT: WorkbenchPaneSplit = { listPct: 20, inspectorPct: 21 };
 
 function roundedIntoRange(
 	proposal: number,

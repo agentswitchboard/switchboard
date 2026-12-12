@@ -109,20 +109,24 @@ it('lists each change record with its origin, and lists all workspaces with thei
 			workspaceId: row.getAttribute('data-workspace-row'),
 			name: row.querySelector('[data-workspace-name]')?.textContent,
 			status: row.querySelector('[data-workspace-status]')?.textContent,
+			// Rule 4: the short ID has no native `title`; its copy button names the full ID.
 			shownIds: Array.from(row.querySelectorAll('code'), (code) => ({
 				text: code.textContent,
 				title: code.getAttribute('title'),
+				copyLabel: code.closest('button')?.getAttribute('aria-label'),
 			})),
 		}),
 	);
+	const firstCopyLabel = `Copy workspace ID ${firstWorkspaceId}`;
+	const olderCopyLabel = `Copy workspace ID ${olderWorkspaceId}`;
 	expect(workspaceRows).toEqual([
 		{
 			workspaceId: firstWorkspaceId,
 			name: 'alpha',
 			status: 'active',
 			shownIds: [
-				{ text: '…000000b1', title: firstWorkspaceId },
-				{ text: '…000000b1', title: firstWorkspaceId },
+				{ text: '…000000b1', title: null, copyLabel: firstCopyLabel },
+				{ text: '…000000b1', title: null, copyLabel: firstCopyLabel },
 			],
 		},
 		{
@@ -130,8 +134,8 @@ it('lists each change record with its origin, and lists all workspaces with thei
 			name: 'legacy-before-100-records',
 			status: 'active',
 			shownIds: [
-				{ text: '…000000b2', title: olderWorkspaceId },
-				{ text: '…000000b2', title: olderWorkspaceId },
+				{ text: '…000000b2', title: null, copyLabel: olderCopyLabel },
+				{ text: '…000000b2', title: null, copyLabel: olderCopyLabel },
 			],
 		},
 	]);

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
+import { AgentSurfaceFrame } from './agent-surface-frame';
 import {
 	AgentSurfaceFrameHarness,
 	type AgentSurfaceFrameHarnessProps,
@@ -30,6 +31,50 @@ function mountHarness(
 	};
 	render(props);
 	return render;
+}
+
+/**
+ * An open frame in a Workbench reader column's pane slot, holding a plain card and ask input (no
+ * demo markup) on the simple page's own surface classes, as a live host renders them.
+ */
+function mountOpenFrameInWorkbenchPaneSlot(): void {
+	const container = document.createElement('div');
+	document.body.append(container);
+	const root = createRoot(container);
+	mountedRoots.push(root);
+	const noop = (): void => {};
+	flushSync(() => {
+		root.render(
+			createElement(
+				'div',
+				{ 'data-wb-pane-slot': '' },
+				createElement(AgentSurfaceFrame, {
+					location: 'pane',
+					openness: 'open',
+					floatingOrigin: null,
+					foldedLine: 'Ask Switchboard · ⌘K',
+					input: createElement('input', {
+						'aria-label': 'Ask the agent',
+						className: 'h-9 rounded-md border bg-input px-3',
+					}),
+					exchange: null,
+					card: createElement(
+						'div',
+						{ className: 'rounded-xl border bg-elevated p-3' },
+						createElement('input', {
+							'aria-label': 'Card name',
+							className: 'h-8 rounded-md border bg-input px-2',
+						}),
+					),
+					announcement: null,
+					onOpen: noop,
+					onFold: noop,
+					onMove: noop,
+					onFloatingOriginChange: noop,
+				}),
+			),
+		);
+	});
 }
 
 afterEach(async () => {
@@ -360,6 +405,36 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		// Assert
 		expect(document.querySelector('[data-agent-card-slot]')).toBeNull();
 		expect(getComputedStyle(requireElement('[data-agent-layout]')).display).toBe('flex');
+	});
+
+	it('draws the top-bar draft chip at 12px text and 24px tall (Rule 2)', async () => {
+		// Arrange + Act: folded with a draft waiting, the chip shows.
+		mountHarness();
+		const chip = page.getByRole('button', { name: 'Draft · New workspace' });
+		await expect.element(chip).toBeVisible();
+
+		// Assert
+		const chipElement = requireElement('[data-sb-topbar-chip="draft"]');
+		expect(getComputedStyle(chipElement).fontSize).toBe('12px');
+		expect(Math.abs(chipElement.getBoundingClientRect().height - 24)).toBeLessThanOrEqual(1);
+	});
+
+	it('gives any card and ask input in a Workbench pane slot the Workbench ramp, not the simple page colours (Rule 11)', async () => {
+		// Arrange + Act
+		mountOpenFrameInWorkbenchPaneSlot();
+		await expect.element(page.getByRole('textbox', { name: 'Card name' })).toBeVisible();
+		await settleSurfaceAnimations();
+
+		// Assert: raised #272d38 for the card, input #14171d for its field and the ask input.
+		expect(getComputedStyle(requireElement('[data-agent-card-reveal] > *')).backgroundColor).toBe(
+			'rgb(39, 45, 56)',
+		);
+		expect(getComputedStyle(requireElement('[data-agent-card-slot] input')).backgroundColor).toBe(
+			'rgb(20, 23, 29)',
+		);
+		expect(getComputedStyle(requireElement('[data-agent-input-slot] input')).backgroundColor).toBe(
+			'rgb(20, 23, 29)',
+		);
 	});
 
 	it('unfolds a card the agent creates in an open surface, then rests unclipped (prototype grow)', async () => {

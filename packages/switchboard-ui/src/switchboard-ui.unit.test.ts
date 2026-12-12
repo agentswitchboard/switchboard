@@ -168,6 +168,15 @@ describe('V1 design tokens and WCAG AA contrast (R1)', () => {
 		expect(css.toLowerCase()).not.toContain('#282c34');
 	});
 
+	it('pins the Workbench "Darker list" ramp (Rule 11)', () => {
+		expect(readToken('--sb-wb-backdrop')).toBe('#0f1116');
+		expect(readToken('--sb-wb-list')).toBe('#1b1e26');
+		expect(readToken('--sb-wb-pane')).toBe('#1e222b');
+		expect(readToken('--sb-wb-raised')).toBe('#272d38');
+		expect(readToken('--sb-wb-input')).toBe('#14171d');
+		expect(readToken('--sb-wb-hover')).toBe('#2e3541');
+	});
+
 	it('centres a >=44px x 44px phone hit target on every .sb-phone-hitbox rule and keeps the chip row 44px tall', () => {
 		const hitboxRules = [...css.matchAll(/\.sb-phone-hitbox::after\s*\{([^}]*)\}/gu)].map(
 			(match) => match[1] ?? '',
