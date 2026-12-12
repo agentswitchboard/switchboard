@@ -346,6 +346,55 @@ describe('AgentSurfaceHost in real Chromium (unmounted per D32; task in memory p
 		expectNoTaskInBrowserStorage(['new workspace for the staging Macs']);
 	});
 
+	it('opens the card slot only when the draft arrives, labelling You and Agent and inviting a reply (Rule 9)', async () => {
+		// Arrange: an ask whose answer is held before it proposes a card.
+		mountHost();
+		await openWithShortcut();
+		const answer = await askAndStream('new workspace for the staging Macs');
+		answer.push({ kind: 'reply-delta', textDelta: 'Drafting a workspace' });
+		await expect.element(page.getByText('Drafting a workspace')).toBeVisible();
+
+		// Assert: streaming, no card yet; Cancel stays in reach and the speakers are labelled.
+		expect(document.querySelector('[data-agent-card-slot]')).toBeNull();
+		await expect.element(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+		expect(requireElement('[data-agent-you] [data-agent-who]').textContent).toBe('You');
+		expect(requireElement('[data-agent-says] [data-agent-who]').textContent).toBe('Agent');
+		await expect.element(askInput()).toHaveAttribute('placeholder', 'Ask, or go to a page…');
+
+		// Act: the agent proposes and fills the card, and finishes.
+		await finishNewWorkspaceDraft(answer);
+
+		// Assert: the slot mounts with the card, unfolding now, and the input invites a reply.
+		const cardSlot = requireElement('[data-agent-card-slot]');
+		expect(cardSlot.querySelector('[data-agent-task-card]')).not.toBeNull();
+		expect(getComputedStyle(cardSlot).animationName).toBe('agent-card-slot-open');
+		expect(getComputedStyle(requireElement('[data-agent-card-reveal] > *')).animationName).toBe(
+			'agent-card-grow',
+		);
+		expect(requireElement('[data-agent-says] [data-agent-who]').textContent).toBe('Agent');
+		await expect
+			.element(askInput())
+			.toHaveAttribute('placeholder', 'Reply, or edit the card directly…');
+	});
+
+	it('keeps a reply with no card out of the card slot, with Cancel still in reach (Rule 9)', async () => {
+		// Arrange
+		mountHost();
+		await openWithShortcut();
+		const answer = await askAndStream('what can you do here?');
+
+		// Act: the answer is only a reply.
+		answer.push({ kind: 'reply-delta', textDelta: 'I can draft workspaces.' });
+		answer.push({ kind: 'done' });
+
+		// Assert
+		await expect.poll(liveRegionText).toBe('Answer ready');
+		expect(document.querySelector('[data-agent-card-slot]')).toBeNull();
+		expect(requireElement('[data-agent-says]').textContent).toBe('AgentI can draft workspaces.');
+		await expect.element(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+		await expect.element(askInput()).toHaveAttribute('placeholder', 'Ask, or go to a page…');
+	});
+
 	it('folds on Escape keeping unsent text, and leaves a confirm dialog’s Escape to the dialog (R3)', async () => {
 		// Arrange
 		mountHost();

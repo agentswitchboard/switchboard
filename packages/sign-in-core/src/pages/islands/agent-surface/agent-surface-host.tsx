@@ -51,6 +51,7 @@ import {
 import {
 	AgentSurfaceAskInput,
 	AgentSurfaceExchange,
+	AgentSurfaceTaskActions,
 	AgentSurfaceTaskCard,
 } from '#sign-in-core/pages/islands/agent-surface/agent-surface-panels';
 import {
@@ -446,6 +447,27 @@ function AgentSurfaceHostScope(
 				}),
 	};
 
+	// The card slot opens only once the agent proposes a draft, so its unfold plays when the card
+	// appears; until then (an answer still arriving, or a reply with no card) the task's actions sit
+	// under the exchange.
+	const draft = task?.draft ?? null;
+	const noticeBanner =
+		notice === null ? null : (
+			<p data-agent-surface-notice="" className="text-xs text-warning">
+				{notice}
+			</p>
+		);
+	const taskActionsWithoutCard =
+		task === null || draft !== null ? null : (
+			<AgentSurfaceTaskActions
+				task={task}
+				onRetry={(): void => {
+					void retry();
+				}}
+				onCancel={cancelTask}
+			/>
+		);
+
 	const frame = (
 		<AgentSurfaceFrame
 			location={location}
@@ -455,6 +477,7 @@ function AgentSurfaceHostScope(
 			input={
 				<AgentSurfaceAskInput
 					value={inputText}
+					hasDraft={draft !== null}
 					matches={matches}
 					selectedMatchIndex={selectedMatchIndex}
 					onValueChange={(value): void => {
@@ -480,15 +503,17 @@ function AgentSurfaceHostScope(
 				)
 			}
 			notice={
-				notice === null ? null : (
-					<p data-agent-surface-notice="" className="text-xs text-warning">
-						{notice}
-					</p>
+				noticeBanner === null && taskActionsWithoutCard === null ? null : (
+					<div className="flex flex-col gap-2">
+						{noticeBanner}
+						{taskActionsWithoutCard}
+					</div>
 				)
 			}
 			card={
-				task === null ? null : (
+				task === null || draft === null ? null : (
 					<AgentSurfaceTaskCard
+						key={`${task.taskId}:${draft.cardKind}`}
 						task={task}
 						cardTitle={
 							currentCardKind === null ? null : (cardTitleFor?.(currentCardKind) ?? currentCardKind)

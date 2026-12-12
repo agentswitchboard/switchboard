@@ -157,6 +157,34 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 	// column, except on a phone, which keeps the shell's slot since its Workbench may show the list.
 	const workbenchTier = useWorkbenchTier(simulatedPhone ? 'phone' : undefined);
 	const placesAgentInWorkbenchPane = onWorkbench && workbenchTier !== 'phone';
+	// The phone top bar has no page-controls slot, so on a phone the Boards & Inbox / Manage switch
+	// sits in a bar at the top of the Workspaces content instead (the desktop bar keeps its own).
+	const phoneWorkspacesBar =
+		workbenchTier === 'phone' && state.appRoute === 'workspaces' ? (
+			<div
+				data-demo-phone-workspaces-bar=""
+				className={
+					onWorkbench
+						? 'flex shrink-0 items-center justify-end border-b border-wb-border bg-rail px-3 py-2'
+						: 'flex items-center justify-end'
+				}
+			>
+				<WorkspacesTabSwitch tab={workspacesTab} onTabChange={setWorkspacesTab} />
+			</div>
+		) : null;
+	const boardsWorkbench = (
+		<BoardsWorkbenchDemo
+			paneSlot={placesAgentInWorkbenchPane ? agent.paneSlot : null}
+			agentFilterLabel={agentFilterLabel}
+			onResetAgentFilter={(): void => {
+				setAgentFilterLabel(null);
+			}}
+			onGoToApprovals={(): void => {
+				onRouteChange('approvals');
+			}}
+			{...(simulatedPhone ? { forcedTier: 'phone' as const } : {})}
+		/>
+	);
 	const pendingCount =
 		state.approvalRequests.filter((request) => request.status === 'waiting').length +
 		(state.sessionJoinApproval.status === 'waiting' ? 1 : 0) +
@@ -288,24 +316,25 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			) : null}
 
 			{state.appRoute === 'workspaces' && workspacesTab === 'boards' ? (
-				<BoardsWorkbenchDemo
-					paneSlot={placesAgentInWorkbenchPane ? agent.paneSlot : null}
-					agentFilterLabel={agentFilterLabel}
-					onResetAgentFilter={(): void => {
-						setAgentFilterLabel(null);
-					}}
-					onGoToApprovals={(): void => {
-						onRouteChange('approvals');
-					}}
-					{...(simulatedPhone ? { forcedTier: 'phone' as const } : {})}
-				/>
+				phoneWorkspacesBar === null ? (
+					boardsWorkbench
+				) : (
+					// A flex column, so the Workbench still fills the height left under the phone bar.
+					<div className="flex min-h-0 flex-1 flex-col">
+						{phoneWorkspacesBar}
+						{boardsWorkbench}
+					</div>
+				)
 			) : null}
 			{state.appRoute === 'workspaces' && workspacesTab === 'manage' ? (
-				<WorkspacesSectionView
-					state={state}
-					onOpenCreateWorkspaceSheet={props.onOpenCreateWorkspaceSheet}
-					onUpdateWorkspace={props.onUpdateWorkspace}
-				/>
+				<>
+					{phoneWorkspacesBar}
+					<WorkspacesSectionView
+						state={state}
+						onOpenCreateWorkspaceSheet={props.onOpenCreateWorkspaceSheet}
+						onUpdateWorkspace={props.onUpdateWorkspace}
+					/>
+				</>
 			) : null}
 
 			{state.appRoute === 'machines' ? (
