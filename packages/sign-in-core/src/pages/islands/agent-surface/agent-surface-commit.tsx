@@ -51,6 +51,7 @@ export function useAgentCommit(options: {
 	readonly navigate: (href: string) => void;
 }): {
 	readonly press: (actionId: string) => void;
+	readonly settling: boolean;
 	readonly checkAgain: () => void;
 	readonly dialog: React.ReactElement | null;
 } {
@@ -60,6 +61,7 @@ export function useAgentCommit(options: {
 		...(navigation.hasEnrolledPasskey === false ? {} : { confirmPasskey: confirmBrowserPasskey }),
 	});
 	const link = React.useRef<OrganizationAdminLink | null>(null);
+	const [settling, setSettling] = React.useState(false);
 	const pending = React.useRef<string | null>(null);
 	React.useLayoutEffect(
 		() => () => {
@@ -101,7 +103,7 @@ export function useAgentCommit(options: {
 		let port: CardCommitPort;
 		if (draft.cardKind === 'createWorkspace' && navigation.showOrganizationAdmin) {
 			if (!ports.personLink) {
-				notice('Workspace creation is unavailable.');
+				notice('You can’t create a workspace right now.');
 				return;
 			}
 			link.current ??= createOrganizationAdminLink({
@@ -118,10 +120,11 @@ export function useAgentCommit(options: {
 				options.navigate('/me');
 				return;
 			}
-			if (
-				!ports.passkeyPorts ||
-				(!checking && !ports.knownPasskeys?.some((item) => item.id === values['passkeyId']))
-			) {
+			if (!ports.passkeyPorts) {
+				notice('Switchboard can’t check this passkey right now.');
+				return;
+			}
+			if (!checking && !ports.knownPasskeys?.some((item) => item.id === values['passkeyId'])) {
 				notice('This passkey is no longer available.');
 				return;
 			}
@@ -131,7 +134,7 @@ export function useAgentCommit(options: {
 				currentValues,
 			});
 		} else {
-			notice('Use the original page to review this request.');
+			notice('This action isn’t available here.');
 			return;
 		}
 
@@ -139,7 +142,10 @@ export function useAgentCommit(options: {
 			const attempt = draft.commitAttempt;
 			if (!attempt) return;
 			pending.current = attempt.attemptId;
-			finish(attempt.attemptId, await settleUnconfirmedCardCommit({ attempt, port }));
+			setSettling(true);
+			const outcome = await settleUnconfirmedCardCommit({ attempt, port });
+			if (pending.current === attempt.attemptId) setSettling(false);
+			finish(attempt.attemptId, outcome);
 			return;
 		}
 		const result = await runDeclaredCardCommit({
@@ -163,7 +169,7 @@ export function useAgentCommit(options: {
 			notice(
 				result.refusal.kind === 'invalid-value'
 					? `Check ${result.refusal.label} and try again.`
-					: 'Could not start this change.',
+					: 'Switchboard couldn’t start the change.',
 			);
 	}
 	function checkAgain(): void {
@@ -171,8 +177,9 @@ export function useAgentCommit(options: {
 	}
 	return {
 		press: (actionId) => {
-			void run(actionId).catch(() => notice('The change could not be confirmed.'));
+			void run(actionId).catch(() => notice('Switchboard couldn’t confirm the result.'));
 		},
+		settling,
 		checkAgain,
 		dialog: stepUp.stepUpDialog,
 	};

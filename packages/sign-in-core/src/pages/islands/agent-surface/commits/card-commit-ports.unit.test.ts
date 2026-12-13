@@ -305,7 +305,7 @@ describe('createWorkspace commit port: the Workspaces create call, outcome by ou
 			answer: () => ({ result: 'refused', reason: { kind: 'conflict' } }),
 			expected: {
 				kind: 'rejected',
-				message: 'This create attempt conflicted with another workspace. Try again.',
+				message: 'Another workspace changed. Try again.',
 				nextAttemptNeedsNewId: true,
 			},
 		},
@@ -314,7 +314,7 @@ describe('createWorkspace commit port: the Workspaces create call, outcome by ou
 			answer: () => ({ result: 'refused', reason: { kind: 'notPermitted' } }),
 			expected: {
 				kind: 'rejected',
-				message: 'Switchboard refused to create the workspace (notPermitted).',
+				message: 'Switchboard couldn’t create this workspace.',
 				nextAttemptNeedsNewId: false,
 			},
 		},
@@ -473,8 +473,7 @@ describe('removePasskey commit port: Security only, settled by the passkey list 
 			removed: 'step-up-required',
 			expected: {
 				kind: 'rejected',
-				message:
-					'Removing a passkey needs a recent confirmation. Confirm it’s you on Security, then press Remove passkey again.',
+				message: 'Confirm it’s you in Security, then select Remove passkey again.',
 				nextAttemptNeedsNewId: false,
 			},
 		},
@@ -482,7 +481,7 @@ describe('removePasskey commit port: Security only, settled by the passkey list 
 			removed: false,
 			expected: {
 				kind: 'rejected',
-				message: 'That passkey wasn’t removed. Try again, or cancel.',
+				message: 'Try again or cancel.',
 				nextAttemptNeedsNewId: false,
 			},
 		},

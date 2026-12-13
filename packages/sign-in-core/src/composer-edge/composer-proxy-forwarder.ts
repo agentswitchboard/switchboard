@@ -136,7 +136,7 @@ export async function forwardComposeRequest(
 
 	const session = await options.resolveSession(options.request);
 	if (session === null) {
-		return jsonEdgeError(401, 'unauthenticated', 'Sign in before using the Request Bar composer.');
+		return jsonEdgeError(401, 'unauthenticated', 'Sign in to ask Switchboard.');
 	}
 
 	const contentType =
@@ -152,7 +152,7 @@ export async function forwardComposeRequest(
 	const rateLimit = await options.checkRateLimit(options.request, session);
 	if (!rateLimit.allowed) {
 		const retryAfter = Math.max(1, Math.ceil(rateLimit.retryAfterSeconds));
-		return jsonEdgeError(429, 'rate-limited', 'Too many composer requests. Try again shortly.', {
+		return jsonEdgeError(429, 'rate-limited', 'Too many requests. Try again shortly.', {
 			'retry-after': String(retryAfter),
 		});
 	}

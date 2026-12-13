@@ -147,7 +147,6 @@ export function SwitchboardPrototypeApp(): ReactElement {
 		const cleanDesc = description.trim();
 		setState((prev) => ({
 			...prev,
-			activeView: null,
 			appRoute: 'workspaces',
 			workspaces: [
 				{
@@ -198,7 +197,6 @@ export function SwitchboardPrototypeApp(): ReactElement {
 			onConfirm: (): void => {
 				setState((prev) => ({
 					...prev,
-					activeView: null,
 					machines: prev.machines.map((item) =>
 						item.id === machine.id ? { ...item, state: 'revoked' } : item,
 					),
@@ -423,9 +421,6 @@ export function SwitchboardPrototypeApp(): ReactElement {
 							}}
 							onOpenMobileNav={(): void => {
 								setMobileNavOpen(true);
-							}}
-							onViewChange={(activeView): void => {
-								setState((prev) => ({ ...prev, activeView }));
 							}}
 							onCreateWorkspaceFromProposal={(input): void => {
 								appendWorkspace(input.name, input.description);

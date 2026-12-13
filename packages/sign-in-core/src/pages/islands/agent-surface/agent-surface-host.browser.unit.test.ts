@@ -228,6 +228,52 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		await expectFoldedInPane();
 		expect(draftChip().elements()).toEqual([]);
 	});
+	it('uses the send button for a selected match or a new message and marks incoming fields in place', async () => {
+		mountHost();
+		await openWithShortcut();
+		const send = page.getByRole('button', { name: 'Send message' });
+		await expect.element(send).toBeDisabled();
+		await userEvent.fill(askInput(), 'appro');
+		await userEvent.keyboard('{ArrowDown}');
+		await userEvent.click(page.getByRole('button', { name: 'Open Go to Approvals' }));
+		expect(navigatedTo).toEqual(['/approvals']);
+		expect(scripted.answers).toHaveLength(0);
+		await openWithShortcut();
+		await userEvent.fill(askInput(), 'Draft a workspace');
+		askInput()
+			.element()
+			.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+		await userEvent.keyboard('{Enter}');
+		await userEvent.click(send);
+		expect(scripted.answers).toHaveLength(0);
+		askInput()
+			.element()
+			.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+		await userEvent.click(send);
+		await expect.element(send).toBeDisabled();
+		expect(scripted.answers).toHaveLength(1);
+		const answer = scripted.answers[0];
+		if (!answer) throw new Error('Missing submitted ask');
+		expect(answer.request.prompt).toBe('Draft a workspace');
+		answer.push({
+			type: 'propose-card',
+			cardKind: 'createWorkspace',
+			targetRef: null,
+			preparedActionId: 'create',
+		});
+		answer.push({ type: 'fill', fieldId: 'name', value: 'qa' });
+		await expect.element(page.getByText('Agent · New workspace')).toBeVisible();
+		const marker = '[data-sb-card-field="name"] [data-agent-field-incoming]';
+		await expect.poll(() => document.querySelector(marker)?.textContent).toBe('');
+		expect(requireElement(marker).querySelector('[aria-label="Filled by agent"]')).not.toBeNull();
+		expect(surface().textContent).not.toContain('Workspace name incoming');
+		answer.push({ type: 'done' });
+		await expect.poll(() => document.querySelector(marker)).toBeNull();
+		await expect.element(page.getByRole('img', { name: 'Filled by agent' })).toBeVisible();
+		await userEvent.click(page.getByRole('button', { name: 'Cancel' }));
+		await openWithShortcut();
+		await expect.element(page.getByText('Agent · Ask anything')).toBeVisible();
+	});
 	it('sends exactly one ask on Enter with nothing selected and starts the task in memory only (R2, D20)', async () => {
 		mountHost();
 		await openWithShortcut();
@@ -248,7 +294,7 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		await expect.element(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
 		expect(requireElement('[data-agent-you] [data-agent-who]').textContent).toBe('You');
 		expect(requireElement('[data-agent-says] [data-agent-who]').textContent).toBe('Agent');
-		await expect.element(askInput()).toHaveAttribute('placeholder', 'Ask, or go to a page…');
+		await expect.element(askInput()).toHaveAttribute('placeholder', 'Waiting for the agent…');
 		await finishNewWorkspaceDraft(answer);
 		const cardSlot = requireElement('[data-agent-card-slot]');
 		expect(cardSlot.querySelector('[data-agent-task-card]')).not.toBeNull();
@@ -271,7 +317,9 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		expect(document.querySelector('[data-agent-card-slot]')).toBeNull();
 		expect(requireElement('[data-agent-says]').textContent).toBe('AgentI can draft workspaces.');
 		await expect.element(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
-		await expect.element(askInput()).toHaveAttribute('placeholder', 'Ask, or go to a page…');
+		await expect
+			.element(askInput())
+			.toHaveAttribute('placeholder', 'Ask, or tell me what to fill…');
 	});
 	it('folds on Escape keeping unsent text, and leaves a confirm dialog’s Escape to the dialog (R3)', async () => {
 		mountHost();
@@ -392,21 +440,23 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 			personId: PERSON_ID,
 			organizationId: NORTH.organizationId,
 		});
+		const releaseCheck = Promise.withResolvers<void>();
 		const central = scriptedBoardCentral({
 			organizationId: NORTH.organizationId,
 			script: (frame) => {
 				if (central.sent.length === 1) return 'close';
 				const { operationId, name, description } = frame.request.envelope.body;
-				return {
+				return releaseCheck.promise.then(() => ({
 					result: 'created',
 					workspace: { workspaceId: operationId, name, description, state: 'active' },
-				};
+				}));
 			},
 		});
 		mountHost({ taskMemory, personLink: central.ports });
 		await openWithShortcut();
 		await askForDraft();
 		const create = page.getByRole('button', { name: 'Create workspace' });
+		await userEvent.fill(askInput(), 'rename it');
 		await userEvent.click(create);
 		const check = page.getByRole('button', { name: 'Check again' });
 		await expect.element(check).toBeVisible();
@@ -421,12 +471,25 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 			kind: 'refuse',
 			reason: 'unconfirmed',
 		});
-		await userEvent.fill(askInput(), 'rename it');
-		await userEvent.keyboard('{Enter}');
+		await expect.element(askInput()).toBeDisabled();
+		await expect.element(askInput()).toHaveAttribute('placeholder', 'Check the result below');
+		await expect.element(page.getByRole('button', { name: 'Send message' })).toBeDisabled();
+		await expect
+			.element(page.getByText('We couldn’t confirm whether the workspace was created.'))
+			.toBeVisible();
+		askInput()
+			.element()
+			.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
 		expect(scripted.answers).toHaveLength(1);
 		expect(store.read()).toEqual(saved);
 		expect(central.sent).toHaveLength(1);
 		await userEvent.click(check);
+		await expect.element(check).toBeDisabled();
+		await expect
+			.element(page.getByText('Checking whether the workspace was created…'))
+			.toBeVisible();
+		expect(central.sent).toHaveLength(2);
+		releaseCheck.resolve();
 		await expectFoldedInPane();
 		expect(
 			central.sent.map((frame) => [frame.request.call, frame.request.envelope.body['operationId']]),

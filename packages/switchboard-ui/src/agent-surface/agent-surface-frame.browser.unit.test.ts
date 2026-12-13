@@ -61,7 +61,7 @@ function mountOpenFrameInWorkbenchPaneSlot(): void {
 					exchange: null,
 					card: createElement(
 						'div',
-						{ className: 'rounded-xl border bg-elevated p-3' },
+						{ 'data-sb-card-kind': 'workspace', className: 'rounded-xl border bg-elevated p-3' },
 						createElement('input', {
 							'aria-label': 'Card name',
 							className: 'h-8 rounded-md border bg-input px-2',
@@ -698,11 +698,11 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		mountHarness({ initialLocation: 'docked' });
 
 		// Act
-		await userEvent.click(page.getByRole('button', { name: 'Open command bar' }));
+		await userEvent.click(page.getByRole('button', { name: 'Ask Switchboard' }));
 
 		// Assert
 		await expect
-			.element(page.getByRole('button', { name: 'Agent open' }))
+			.element(page.getByRole('button', { name: 'Fold agent' }))
 			.toHaveAttribute('aria-expanded', 'true');
 		expect(surface().dataset['agentPresentation']).toBe('sheet');
 		expect(surface().dataset['agentLocation']).toBe('docked');

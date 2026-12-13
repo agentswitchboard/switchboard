@@ -12,7 +12,7 @@ interface OrganizationChoiceBrowser {
 }
 
 const organizationSwitchRefusedKey = 'switchboard:org-switch-refused';
-export const organizationSwitchRefusedWords = "That organization isn't available";
+export const organizationSwitchRefusedWords = 'That organization isn’t available.';
 
 /** The tab's session storage, or null where the browser restricts it. */
 export function browserSessionStorage(): Pick<

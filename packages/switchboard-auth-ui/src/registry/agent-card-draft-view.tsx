@@ -13,7 +13,7 @@ import { Button, type ButtonProps } from '@agent-collaboration/switchboard-ui/ui
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import { Textarea } from '@agent-collaboration/switchboard-ui/ui/textarea';
-import { AlertCircleIcon, AlertTriangleIcon, RefreshCwIcon, XIcon } from 'lucide-react';
+import { AlertCircleIcon, AlertTriangleIcon, RefreshCwIcon, PlusIcon, XIcon } from 'lucide-react';
 import { useId, useState, type ReactElement } from 'react';
 
 import { FilledByAgentIcon } from './filled-by-agent-icon';
@@ -21,7 +21,15 @@ import { FilledByAgentIcon } from './filled-by-agent-icon';
 /** Where the draft's commit stands (program-design `CardDraft.phase`). */
 export type AgentCardDraftPhase = 'ready' | 'committing' | 'unconfirmed' | 'no-longer-available';
 
-const defaultCheckingMessage = 'Checking whether the change completed…';
+function settlementMessage(cardKind: string, settling: boolean): string {
+	const result =
+		cardKind === 'createWorkspace'
+			? 'the workspace was created'
+			: cardKind === 'removePasskey'
+				? 'the passkey was removed'
+				: 'the change completed';
+	return settling ? `Checking whether ${result}…` : `We couldn’t confirm whether ${result}.`;
+}
 
 export interface AgentCardDraftViewProps {
 	readonly declaration: CardDeclaration;
@@ -38,8 +46,8 @@ export interface AgentCardDraftViewProps {
 	/** What a destructive action acts on, resolved only by id against the trusted records below. */
 	readonly destructiveTargetId: string | null;
 	readonly trustedDestructiveTargets?: readonly TrustedDestructiveTarget[];
-	/** What an unconfirmed commit says while it is settled, such as "Checking whether the workspace was created…". */
-	readonly checkingMessage?: string;
+	readonly settling?: boolean;
+	readonly incomingFieldIds?: readonly string[];
 	/** The person edited a field; the parent records it as theirs, clearing that field's icon. */
 	readonly onFieldChange: (fieldId: string, value: string) => void;
 	/** The person pressed an action (after the trusted dialog, for a destructive one). */
@@ -62,6 +70,7 @@ function actionVariant(
 function DraftField(props: {
 	readonly field: CardFieldDeclaration;
 	readonly inputId: string;
+	readonly incoming: boolean;
 	readonly fields: DraftFieldMap;
 	readonly readOnly: boolean;
 	readonly onFieldChange: (fieldId: string, value: string) => void;
@@ -70,15 +79,30 @@ function DraftField(props: {
 	const current = Object.hasOwn(props.fields, field.fieldId)
 		? props.fields[field.fieldId]
 		: undefined;
+	const filled = current?.filledBy === 'agent';
 	const value = current?.value ?? '';
 	const placeholder = field.placeholder === undefined ? {} : { placeholder: field.placeholder };
 	return (
-		<div data-sb-card-field={field.fieldId} className="flex flex-col gap-1.5">
-			<div className="flex items-center gap-1.5">
+		<div
+			data-sb-card-field={field.fieldId}
+			data-agent-filled={filled ? '' : undefined}
+			className="flex flex-col gap-1.5"
+		>
+			<div className="flex items-center justify-between gap-2">
 				<label htmlFor={inputId} className="text-xs font-medium text-muted-foreground">
 					{field.label}
 				</label>
-				{current?.filledBy === 'agent' ? <FilledByAgentIcon /> : null}
+				<span
+					data-agent-field-incoming={props.incoming ? '' : undefined}
+					data-field-id={field.fieldId}
+					className={
+						props.incoming
+							? 'inline-flex h-4 items-center motion-safe:animate-pulse'
+							: 'inline-flex h-4 items-center'
+					}
+				>
+					{filled ? <FilledByAgentIcon /> : null}
+				</span>
 			</div>
 			{field.multiline === true ? (
 				<Textarea
@@ -111,7 +135,7 @@ function DraftField(props: {
  * Any declared card as a draft: each field with the filled-by-agent icon beside the values the
  * agent set (R11), and the card's own action buttons, which only the person presses (R9). A
  * destructive action opens the trusted confirmation dialog first. While the commit's outcome is
- * unknown the card says it is checking and offers Check again; once its target is gone it offers
+ * unknown the card offers Check again and reports when a check is active; once its target is gone it offers
  * only Cancel (R19, R6).
  */
 export function AgentCardDraftView(props: AgentCardDraftViewProps): ReactElement {
@@ -136,14 +160,23 @@ export function AgentCardDraftView(props: AgentCardDraftViewProps): ReactElement
 			aria-label={declaration.title}
 			data-sb-card-kind={declaration.cardKind}
 			data-sb-card-phase={phase}
-			className="flex flex-col gap-3.5"
+			className="flex min-w-0 flex-col gap-3 rounded-xl border border-wb-border-selected bg-elevated px-4 py-3.5"
 		>
-			<h3 className="text-sm font-semibold text-foreground">{declaration.title}</h3>
+			<div>
+				<h3 className="text-sm font-semibold text-foreground">{declaration.title}</h3>
+				{declaration.cardKind === 'createWorkspace' ? (
+					<p className="text-xs text-muted-foreground">
+						Organize machines, policies, and approvals.
+					</p>
+				) : null}
+			</div>
 
 			{phase === 'unconfirmed' ? (
 				<Alert variant="info">
 					<RefreshCwIcon className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
-					<AlertDescription>{props.checkingMessage ?? defaultCheckingMessage}</AlertDescription>
+					<AlertDescription>
+						{settlementMessage(declaration.cardKind, props.settling === true)}
+					</AlertDescription>
 				</Alert>
 			) : null}
 			{phase === 'no-longer-available' ? (
@@ -152,7 +185,7 @@ export function AgentCardDraftView(props: AgentCardDraftViewProps): ReactElement
 					<div>
 						<AlertTitle>No longer available</AlertTitle>
 						<AlertDescription>
-							What this card acted on is gone. Cancel to close it.
+							This item is no longer available. Select Cancel to close the draft.
 						</AlertDescription>
 					</div>
 				</Alert>
@@ -161,7 +194,13 @@ export function AgentCardDraftView(props: AgentCardDraftViewProps): ReactElement
 				<Alert variant="destructive">
 					<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
 					<div>
-						<AlertTitle>That didn’t complete</AlertTitle>
+						<AlertTitle>
+							{declaration.cardKind === 'createWorkspace'
+								? 'Couldn’t create workspace'
+								: declaration.cardKind === 'removePasskey'
+									? 'Couldn’t remove passkey'
+									: 'Couldn’t complete this change'}
+						</AlertTitle>
 						<AlertDescription>{props.lastCommitError}</AlertDescription>
 					</div>
 				</Alert>
@@ -172,6 +211,7 @@ export function AgentCardDraftView(props: AgentCardDraftViewProps): ReactElement
 					<DraftField
 						key={field.fieldId}
 						field={field}
+						incoming={props.incomingFieldIds?.includes(field.fieldId) === true}
 						inputId={`${idPrefix}-${field.fieldId}`}
 						fields={props.fields}
 						readOnly={fieldsReadOnly}
@@ -183,7 +223,7 @@ export function AgentCardDraftView(props: AgentCardDraftViewProps): ReactElement
 			<div className="flex flex-wrap items-center justify-end gap-2">
 				<Button
 					type="button"
-					variant="ghost"
+					variant="outline"
 					disabled={phase === 'committing'}
 					onClick={props.onCancel}
 				>
@@ -191,8 +231,13 @@ export function AgentCardDraftView(props: AgentCardDraftViewProps): ReactElement
 					<span>Cancel</span>
 				</Button>
 				{phase === 'unconfirmed' ? (
-					<Button type="button" variant="outline" onClick={props.onCheckAgain}>
-						<RefreshCwIcon aria-hidden="true" />
+					<Button
+						type="button"
+						variant="outline"
+						disabled={props.settling === true}
+						onClick={props.onCheckAgain}
+					>
+						{props.settling ? <Spinner /> : <RefreshCwIcon aria-hidden="true" />}
 						<span>Check again</span>
 					</Button>
 				) : null}
@@ -210,6 +255,8 @@ export function AgentCardDraftView(props: AgentCardDraftViewProps): ReactElement
 					>
 						{phase === 'committing' && props.committingActionId === action.actionId ? (
 							<Spinner />
+						) : declaration.cardKind === 'createWorkspace' && action.actionId === 'create' ? (
+							<PlusIcon aria-hidden="true" />
 						) : null}
 						<span>{action.label}</span>
 					</Button>

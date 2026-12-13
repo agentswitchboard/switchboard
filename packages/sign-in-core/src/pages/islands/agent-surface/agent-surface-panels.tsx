@@ -10,10 +10,12 @@ import { applyAgentFills, type AgentTask } from '@agent-collaboration/switchboar
 import {
 	Button,
 	Input,
+	IconTooltip,
 	Message,
 	MessageContent,
 	MessageScrollerItem,
 } from '@agent-collaboration/switchboard-ui';
+import { ArrowUpIcon } from 'lucide-react';
 import * as React from 'react';
 
 import {
@@ -41,7 +43,8 @@ function matchOptionId(index: number): string {
 export function AgentSurfaceAskInput(props: {
 	readonly value: string;
 	/** A draft card is open; the placeholder then invites a reply or a direct edit. */
-	readonly hasDraft?: boolean;
+	readonly hasDraft: boolean;
+	readonly phase: AgentTask['state']['kind'];
 	readonly matches: readonly AgentLocalMatch[];
 	readonly selectedMatchIndex: number | null;
 	readonly onValueChange: (value: string) => void;
@@ -49,10 +52,38 @@ export function AgentSurfaceAskInput(props: {
 	readonly onChooseMatch: (match: AgentLocalMatch) => void;
 	readonly onSubmitAsk: () => void;
 }): React.ReactElement {
-	const { matches, selectedMatchIndex } = props;
+	const { phase, selectedMatchIndex } = props;
+	const disabled =
+		phase === 'working' ||
+		phase === 'committing' ||
+		phase === 'unconfirmed' ||
+		phase === 'no-longer-available';
+	const matches = disabled ? [] : props.matches;
+	const selected = selectedMatchIndex === null ? undefined : matches[selectedMatchIndex];
+	const label = selected === undefined ? 'Send message' : `Open ${selected.label}`;
+	const composing = React.useRef(false);
+	const empty = props.value.trim().length === 0;
+	const placeholder =
+		phase === 'working'
+			? 'Waiting for the agent…'
+			: phase === 'unconfirmed'
+				? 'Check the result below'
+				: phase === 'committing'
+					? 'Saving…'
+					: phase === 'no-longer-available'
+						? 'Cancel the draft below'
+						: props.hasDraft
+							? 'Reply, or edit the card directly…'
+							: 'Ask, or tell me what to fill…';
 	const hasMatches = matches.length > 0;
 
+	function submit(): void {
+		if (disabled || empty || composing.current) return;
+		if (selected !== undefined) props.onChooseMatch(selected);
+		else props.onSubmitAsk();
+	}
 	function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
+		if (disabled || event.nativeEvent.isComposing || composing.current) return;
 		if (event.key === 'ArrowDown' && hasMatches) {
 			event.preventDefault();
 			props.onSelectMatchIndex(
@@ -67,38 +98,57 @@ export function AgentSurfaceAskInput(props: {
 			);
 			return;
 		}
-		if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+		if (event.key !== 'Enter') return;
 		event.preventDefault();
-		const selected = selectedMatchIndex === null ? undefined : matches[selectedMatchIndex];
-		if (selected !== undefined) {
-			props.onChooseMatch(selected);
-			return;
-		}
-		props.onSubmitAsk();
+		submit();
 	}
 
 	return (
 		<div className="flex flex-col gap-1.5">
-			<Input
-				maxLength={MAX_AGENT_ASK_LENGTH}
-				role="combobox"
-				aria-label="Ask Switchboard"
-				aria-autocomplete="list"
-				aria-expanded={hasMatches}
-				aria-controls={MATCH_LIST_ID}
-				{...(selectedMatchIndex === null
-					? {}
-					: { 'aria-activedescendant': matchOptionId(selectedMatchIndex) })}
-				data-agent-surface-autofocus=""
-				placeholder={
-					props.hasDraft === true ? 'Reply, or edit the card directly…' : 'Ask, or go to a page…'
-				}
-				value={props.value}
-				onChange={(event: React.ChangeEvent<HTMLInputElement>): void => {
-					props.onValueChange(event.target.value);
-				}}
-				onKeyDown={handleKeyDown}
-			/>
+			<div
+				data-agent-ask-row=""
+				className="flex min-w-0 items-center gap-2 rounded-lg border border-border-strong bg-input p-1 pl-3 focus-within:border-wb-border-selected"
+			>
+				<Input
+					disabled={phase === 'unconfirmed' || phase === 'committing'}
+					readOnly={phase === 'working' || phase === 'no-longer-available'}
+					onCompositionStart={() => {
+						composing.current = true;
+					}}
+					onCompositionEnd={() => {
+						composing.current = false;
+					}}
+					maxLength={MAX_AGENT_ASK_LENGTH}
+					role="combobox"
+					aria-label="Ask Switchboard"
+					aria-autocomplete="list"
+					aria-expanded={hasMatches}
+					aria-controls={MATCH_LIST_ID}
+					{...(selectedMatchIndex === null
+						? {}
+						: { 'aria-activedescendant': matchOptionId(selectedMatchIndex) })}
+					data-agent-surface-autofocus=""
+					placeholder={placeholder}
+					value={props.value}
+					onChange={(event: React.ChangeEvent<HTMLInputElement>): void => {
+						props.onValueChange(event.target.value);
+					}}
+					onKeyDown={handleKeyDown}
+				/>
+				<IconTooltip label={label}>
+					<Button
+						type="button"
+						shape="pill"
+						size="icon-xs"
+						aria-label={label}
+						disabled={disabled || empty}
+						onMouseDown={(event) => event.preventDefault()}
+						onClick={submit}
+					>
+						<ArrowUpIcon aria-hidden="true" />
+					</Button>
+				</IconTooltip>
+			</div>
 			{props.value.length > 0 ? (
 				<span className="self-end text-xs text-muted-foreground">
 					{props.value.length} / {MAX_AGENT_ASK_LENGTH}
@@ -149,7 +199,6 @@ export function AgentSurfaceExchange(props: {
 	readonly streamingText: string;
 	readonly navigation: SignedInNavigationState;
 	readonly sections: readonly SwitchboardReadOnlySection[];
-	readonly onClear: () => void;
 }): React.ReactElement {
 	return (
 		<>
@@ -166,17 +215,19 @@ export function AgentSurfaceExchange(props: {
 					<MessageScrollerItem key={turn.turnId} messageId={turn.turnId}>
 						<Message data-agent-turn="">
 							<MessageContent>
-								<p data-agent-you="" className="text-xs text-faint-foreground">
-									<span data-agent-who="">You</span>
+								<p data-agent-you="" className="text-xs wrap-anywhere text-muted-foreground">
+									<span data-agent-who="" className="text-xs text-faint-foreground">
+										You
+									</span>
 									{turn.ask}
 								</p>
 								{replyText.length > 0 ? (
 									<p
 										data-agent-says=""
 										data-agent-reply=""
-										className="whitespace-pre-wrap text-muted-foreground"
+										className="text-sm whitespace-pre-wrap wrap-anywhere text-foreground"
 									>
-										<span data-agent-who="" className="text-primary-text">
+										<span data-agent-who="" className="text-xs text-primary-text">
 											Agent
 										</span>
 										{replyText}
@@ -188,10 +239,7 @@ export function AgentSurfaceExchange(props: {
 												key={`${turn.turnId}-${index}`}
 												section={section}
 												callbacks={{
-													onClear: props.onClear,
 													onClarify: () => {},
-													onDiscardProposal: props.onClear,
-													onSubmitProposal: () => {},
 													pendingApprovals: (props.navigation.pendingDevices ?? []).map(
 														(device, index) => ({
 															id: String(index),
@@ -204,7 +252,7 @@ export function AgentSurfaceExchange(props: {
 										))
 									: null}
 								{turn.reply?.state === 'incomplete' ? (
-									<p className="text-xs text-warning">The answer stopped before it finished.</p>
+									<p className="text-xs text-warning">Incomplete reply</p>
 								) : null}
 							</MessageContent>
 						</Message>
@@ -243,10 +291,10 @@ export function AgentSurfaceTaskActions(props: {
 			) : null}
 			{props.limitReached ? (
 				<p className="text-sm">
-					This task has reached 20 asks.{' '}
+					You’ve sent 20 messages in this task.{' '}
 					{props.hasCard
 						? 'Finish or cancel the draft, or start a new task.'
-						: 'Cancel or start a new task.'}
+						: 'Start a new task to continue.'}
 				</p>
 			) : null}
 			<div className="flex items-center gap-2">
@@ -281,6 +329,7 @@ export function AgentSurfaceTaskCard(props: {
 	readonly knownPasskeys: readonly KnownPasskeySummary[];
 	readonly onEditField: (fieldId: string, value: string) => void;
 	readonly onActionPress: (actionId: string) => void;
+	readonly settling: boolean;
 	readonly onCheckAgain: () => void;
 	readonly onCancel: () => void;
 	readonly onNavigate: (href: string) => void;
@@ -305,17 +354,9 @@ export function AgentSurfaceTaskCard(props: {
 	const disabled = approval || (card.cardKind === 'createWorkspace' && !props.canCreate);
 	return (
 		<div data-agent-task-card="" className="flex flex-col gap-2.5">
-			{incoming.appliedFieldIds.map((fieldId) => (
-				<span
-					key={fieldId}
-					data-agent-field-incoming=""
-					data-field-id={fieldId}
-					className="text-xs text-muted-foreground"
-				>
-					{declaration.fields.find((field) => field.fieldId === fieldId)?.label} incoming
-				</span>
-			))}
 			<AgentCardDraftView
+				settling={props.settling}
+				incomingFieldIds={incoming.appliedFieldIds}
 				declaration={declaration}
 				fields={fields}
 				phase={draft?.phase ?? 'ready'}
@@ -335,7 +376,7 @@ export function AgentSurfaceTaskCard(props: {
 			/>
 			{approvalId && task.state.kind === 'ready' ? (
 				<Button type="button" onClick={() => props.onNavigate(approvalsDeeplinkPath(approvalId))}>
-					Review on Approvals
+					Review in Approvals
 				</Button>
 			) : null}
 		</div>

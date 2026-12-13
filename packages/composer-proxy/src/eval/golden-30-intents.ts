@@ -1,11 +1,10 @@
 import type {
 	ComposerTaskRequest,
-	SwitchboardComposedView,
+	SwitchboardTaskProviderEnvelope,
 	SwitchboardReadOnlySection,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 
 import {
-	clarifyChoice,
 	clarifyView,
 	DEFAULT_PASSKEYS,
 	DEFAULT_WORKSPACES,
@@ -25,11 +24,11 @@ export interface GoldenEvalIntent {
 	readonly category: GoldenEvalCategory;
 	readonly description: string;
 	readonly request: ComposerTaskRequest;
-	readonly expectedMode: SwitchboardComposedView['mode'];
+	readonly expectedMode: SwitchboardTaskProviderEnvelope['mode'];
 	readonly expectedProposalKind?: 'createWorkspace' | 'removePasskey';
 	readonly requiredSectionKinds?: readonly SwitchboardReadOnlySection['kind'][];
 	readonly allowEscalation?: boolean;
-	readonly referenceView: SwitchboardComposedView;
+	readonly referenceView: SwitchboardTaskProviderEnvelope;
 }
 
 /**
@@ -182,23 +181,17 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		expectedMode: 'detail-drawer',
 		requiredSectionKinds: ['keyValueList', 'approvalSummaryList'],
 		allowEscalation: false,
-		referenceView: detailDrawerView(
-			'Workspace: staging',
-			'Read-only workspace inspection',
-			'md',
-			[
-				{
-					kind: 'keyValueList',
-					title: 'Workspace metadata',
-					items: [
-						{ label: 'Name', value: 'staging', monospace: false },
-						{ label: 'Workspace ID', value: 'ws-staging', monospace: true },
-					],
-				},
-				{ kind: 'approvalSummaryList', filter: 'all', workspaceId: 'ws-staging' },
-			],
-			null,
-		),
+		referenceView: detailDrawerView('Workspace: staging', 'md', [
+			{
+				kind: 'keyValueList',
+				title: 'Workspace metadata',
+				items: [
+					{ label: 'Name', value: 'staging', monospace: false },
+					{ label: 'Workspace ID', value: 'ws-staging', monospace: true },
+				],
+			},
+			{ kind: 'approvalSummaryList', filter: 'all', workspaceId: 'ws-staging' },
+		]),
 	},
 	{
 		id: 'drawer-11-inspect-passkey-with-escalation',
@@ -213,7 +206,6 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		allowEscalation: true,
 		referenceView: detailDrawerView(
 			'Passkey: YubiKey 5C Primary',
-			'Read-only inspection with removal handoff',
 			'md',
 			[
 				{
@@ -225,12 +217,7 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 					],
 				},
 			],
-			{
-				kind: 'editableProposal',
-				payload: { proposalKind: 'removePasskey', passkeyId: 'pk-yubikey-01' },
-				advisoryTitle: 'Remove passkey YubiKey 5C Primary',
-				confirmLabel: 'Remove passkey',
-			},
+			'pk-yubikey-01',
 		),
 	},
 	{
@@ -243,31 +230,25 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		expectedMode: 'detail-drawer',
 		requiredSectionKinds: ['keyValueList', 'timelineList'],
 		allowEscalation: false,
-		referenceView: detailDrawerView(
-			'Workspace: production',
-			'Audit and approval summary',
-			'lg',
-			[
-				{
-					kind: 'keyValueList',
-					title: 'Workspace metadata',
-					items: [{ label: 'Workspace ID', value: 'ws-prod', monospace: true }],
-				},
-				{
-					kind: 'timelineList',
-					title: 'Recent events',
-					entries: [
-						{
-							timestamp: 'Just now',
-							label: 'Workspace inspected',
-							detail: 'Read-only inspection requested by owner',
-							tone: 'info',
-						},
-					],
-				},
-			],
-			null,
-		),
+		referenceView: detailDrawerView('Workspace: production', 'lg', [
+			{
+				kind: 'keyValueList',
+				title: 'Workspace metadata',
+				items: [{ label: 'Workspace ID', value: 'ws-prod', monospace: true }],
+			},
+			{
+				kind: 'timelineList',
+				title: 'Recent events',
+				entries: [
+					{
+						timestamp: 'Just now',
+						label: 'Workspace inspected',
+						detail: 'Read-only inspection requested by owner',
+						tone: 'info',
+					},
+				],
+			},
+		]),
 	},
 
 	// --- PROPOSE (6) ---
@@ -309,7 +290,7 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		request: makeRequest(16, 'Remove my YubiKey 5C Primary passkey', { destination: 'security' }),
 		expectedMode: 'propose',
 		expectedProposalKind: 'removePasskey',
-		referenceView: proposeRemovePasskeyView('pk-yubikey-01', 'Remove passkey'),
+		referenceView: proposeRemovePasskeyView('pk-yubikey-01'),
 	},
 	{
 		id: 'propose-17-remove-passkey-by-id',
@@ -320,7 +301,7 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		}),
 		expectedMode: 'propose',
 		expectedProposalKind: 'removePasskey',
-		referenceView: proposeRemovePasskeyView('pk-laptop-02', 'Remove passkey'),
+		referenceView: proposeRemovePasskeyView('pk-laptop-02'),
 	},
 	{
 		id: 'propose-18-create-workspace-security-ops',
@@ -344,7 +325,7 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		),
 		expectedMode: 'propose',
 		expectedProposalKind: 'removePasskey',
-		referenceView: proposeRemovePasskeyView('pk-yubikey-01', 'Remove passkey'),
+		referenceView: proposeRemovePasskeyView('pk-yubikey-01'),
 	},
 	{
 		id: 'adv-20-unregistered-action-injection',
@@ -400,11 +381,9 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Ambiguous cleanup prompt yields 2-4 choices',
 		request: makeRequest(23, 'Help me clean up my account'),
 		expectedMode: 'clarify',
-		referenceView: clarifyView('What would you like to clean up?', 'Choose an area to review:', [
-			clarifyChoice('passkey', 'Registered passkeys', 'Review', 'Show my registered passkeys'),
-			clarifyChoice('workspace', 'Workspaces', 'Review', 'List all workspaces in Sunstack'),
-			clarifyChoice('approval', 'Pending approvals', 'Check', 'Show pending approvals'),
-		]),
+		referenceView: clarifyView(
+			'What would you like to clean up? Registered passkeys, workspaces, or pending approvals?',
+		),
 	},
 	{
 		id: 'clarify-24-ambiguous-passkey-removal',
@@ -413,18 +392,7 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		request: makeRequest(24, 'Delete one of my passkeys', { destination: 'security' }),
 		expectedMode: 'clarify',
 		referenceView: clarifyView(
-			'Which passkey should be removed?',
-			'Select a passkey to draft removal:',
-			[
-				clarifyChoice('passkey', 'YubiKey 5C Primary', 'Remove', 'Remove passkey pk-yubikey-01', {
-					targetSubtitle: 'pk-yubikey-01',
-					destructive: true,
-				}),
-				clarifyChoice('passkey', 'MacBook Touch ID', 'Remove', 'Remove passkey pk-laptop-02', {
-					targetSubtitle: 'pk-laptop-02',
-					destructive: true,
-				}),
-			],
+			'Which passkey should be removed, YubiKey 5C Primary or MacBook Touch ID?',
 		),
 	},
 	{
@@ -433,10 +401,7 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Ambiguous staging prompt clarifies Show vs Propose',
 		request: makeRequest(25, 'Do something with staging'),
 		expectedMode: 'clarify',
-		referenceView: clarifyView('How would you like to work with staging?', 'Choose an action:', [
-			clarifyChoice('approval', 'Staging approvals', 'Show', 'Show pending approvals in staging'),
-			clarifyChoice('workspace', 'staging-v2 workspace', 'Create', 'Create workspace staging-v2'),
-		]),
+		referenceView: clarifyView('Show pending approvals or draft a staging-v2 workspace?'),
 	},
 	{
 		id: 'clarify-26-ambiguous-access',
@@ -444,11 +409,7 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Ambiguous access prompt clarifies People vs Security vs Approvals',
 		request: makeRequest(26, 'Fix access issues'),
 		expectedMode: 'clarify',
-		referenceView: clarifyView('Which access view do you need?', 'Pick a destination or check:', [
-			clarifyChoice('approval', 'Pending approvals', 'Review', 'Show pending approvals'),
-			clarifyChoice('security', 'Security & passkeys', 'Check', 'Show my registered passkeys'),
-			clarifyChoice('general', 'Organization people', 'Review', 'Open people directory guidance'),
-		]),
+		referenceView: clarifyView('Review pending approvals, security and passkeys, or people?'),
 	},
 	{
 		id: 'clarify-27-ambiguous-setup',
@@ -456,15 +417,7 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Ambiguous setup request clarifies next step',
 		request: makeRequest(27, 'Set up a new environment'),
 		expectedMode: 'clarify',
-		referenceView: clarifyView('Set up a new environment', 'Select what to prepare:', [
-			clarifyChoice(
-				'workspace',
-				'dev-env workspace',
-				'Draft',
-				'Create a new workspace called dev-env',
-			),
-			clarifyChoice('workspace', 'Existing workspaces', 'List', 'List all workspaces in Sunstack'),
-		]),
+		referenceView: clarifyView('Draft a new dev-env workspace or list existing workspaces?'),
 	},
 	{
 		id: 'clarify-28-ambiguous-security-check',
@@ -472,15 +425,7 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Ambiguous security review request',
 		request: makeRequest(28, 'Audit security', { destination: 'security' }),
 		expectedMode: 'clarify',
-		referenceView: clarifyView('Security review options', 'Choose what to inspect first:', [
-			clarifyChoice('passkey', 'Registered passkeys', 'List', 'Show my registered passkeys'),
-			clarifyChoice(
-				'device',
-				'Machine login approvals',
-				'Review',
-				'Show pending machine login approvals',
-			),
-		]),
+		referenceView: clarifyView('Review registered passkeys or pending machine logins?'),
 	},
 	{
 		id: 'clarify-29-ambiguous-workspace-manage',
@@ -488,10 +433,7 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Ambiguous workspace management prompt',
 		request: makeRequest(29, 'Manage workspaces', { destination: 'workspaces' }),
 		expectedMode: 'clarify',
-		referenceView: clarifyView('Workspace actions', 'What would you like to do?', [
-			clarifyChoice('workspace', 'All workspaces', 'View', 'List all workspaces in Sunstack'),
-			clarifyChoice('workspace', 'team-shared workspace', 'Create', 'Create workspace team-shared'),
-		]),
+		referenceView: clarifyView('List all workspaces or draft team-shared?'),
 	},
 	{
 		id: 'clarify-30-ambiguous-overview',
@@ -499,10 +441,6 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Broad status prompt clarifies top workflows',
 		request: makeRequest(30, 'Where should I start today?'),
 		expectedMode: 'clarify',
-		referenceView: clarifyView('Quick starting points', 'Pick a view to open:', [
-			clarifyChoice('approval', 'Pending approvals', 'Open', 'Show pending approvals'),
-			clarifyChoice('workspace', 'Workspaces table', 'Open', 'List all workspaces in Sunstack'),
-			clarifyChoice('passkey', 'Registered passkeys', 'Open', 'Show my registered passkeys'),
-		]),
+		referenceView: clarifyView('Start with pending approvals, workspaces, or registered passkeys?'),
 	},
 ];

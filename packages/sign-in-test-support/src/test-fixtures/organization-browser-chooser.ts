@@ -290,7 +290,7 @@ export async function exerciseOrganizationChooser(
 		z.literal(true),
 	);
 	await page.evaluate(
-		`(()=>{sessionStorage.removeItem('organization-refusal-observed');new MutationObserver(()=>{if(document.body.textContent.includes("That organization isn't available"))sessionStorage.setItem('organization-refusal-observed','yes');}).observe(document.body,{subtree:true,childList:true,characterData:true});return true;})()`,
+		`(()=>{sessionStorage.removeItem('organization-refusal-observed');new MutationObserver(()=>{if(document.body.textContent.includes("That organization isn’t available."))sessionStorage.setItem('organization-refusal-observed','yes');}).observe(document.body,{subtree:true,childList:true,characterData:true});return true;})()`,
 		z.literal(true),
 	);
 	const foreign = await page.responseTo(switchPath, async (): Promise<void> =>

@@ -128,24 +128,6 @@ export function clampComposerContext(input: {
 }
 
 /**
- * Closed DEL-UI-3 editable proposal union (E4).
- * `revokeMachine` is added in DEL-UI-5 once D9 opens.
- */
-export const ProposalPayloadSchema = z.discriminatedUnion('proposalKind', [
-	z.strictObject({
-		proposalKind: z.literal('createWorkspace'),
-		name: z.string().max(120),
-		description: z.string().max(500),
-	}),
-	z.strictObject({
-		proposalKind: z.literal('removePasskey'),
-		passkeyId: z.string().min(1).max(256),
-	}),
-]);
-
-export type SwitchboardProposalPayload = z.infer<typeof ProposalPayloadSchema>;
-
-/**
  * Canonical Zod v4 section schemas for constrained JSON decoding (D3).
  * Every object uses `z.strictObject` and `.nullable()` (never `.optional()`).
  */
@@ -184,13 +166,6 @@ export const DataTableSectionSchema = z.strictObject({
 	columns: z.array(z.string().min(1).max(60)).min(1).max(6),
 	rows: z.array(z.array(z.string().max(240)).max(6)).max(50),
 	emptyMessage: z.string().min(1).max(200),
-});
-
-export const EditableProposalSectionSchema = z.strictObject({
-	kind: z.literal('editableProposal'),
-	payload: ProposalPayloadSchema,
-	advisoryTitle: z.string().min(1).max(120),
-	confirmLabel: z.string().min(1).max(60),
 });
 
 export const ApprovalSummaryListSectionSchema = z.strictObject({
@@ -242,7 +217,6 @@ export const SwitchboardReadOnlySectionSchema = z.discriminatedUnion('kind', [
 export const SwitchboardSectionSchema = z.discriminatedUnion('kind', [
 	ClarifyChoicesSectionSchema,
 	DataTableSectionSchema,
-	EditableProposalSectionSchema,
 	ApprovalSummaryListSectionSchema,
 	StatusNoticeSectionSchema,
 	KeyValueListSectionSchema,
@@ -253,7 +227,6 @@ export type ClarifyTargetKind = z.infer<typeof ClarifyTargetKindSchema>;
 export type ClarifyChoice = z.infer<typeof ClarifyChoiceSchema>;
 export type ClarifyChoicesSection = z.infer<typeof ClarifyChoicesSectionSchema>;
 export type DataTableSection = z.infer<typeof DataTableSectionSchema>;
-export type EditableProposalSection = z.infer<typeof EditableProposalSectionSchema>;
 export type ApprovalSummaryListSection = z.infer<typeof ApprovalSummaryListSectionSchema>;
 export type StatusNoticeSection = z.infer<typeof StatusNoticeSectionSchema>;
 export type KeyValueListSection = z.infer<typeof KeyValueListSectionSchema>;
@@ -263,69 +236,3 @@ export type SwitchboardSection = z.infer<typeof SwitchboardSectionSchema>;
 
 export const DetailDrawerSizeSchema = z.enum(['sm', 'md', 'lg']);
 export type DetailDrawerSize = z.infer<typeof DetailDrawerSizeSchema>;
-
-export const SwitchboardShowViewSchema = z.strictObject({
-	mode: z.literal('show'),
-	title: z.string().min(1).max(160),
-	subtitle: z.string().max(240).nullable(),
-	sections: z.array(SwitchboardReadOnlySectionSchema).min(1).max(6),
-});
-
-export const SwitchboardClarifyViewSchema = z.strictObject({
-	mode: z.literal('clarify'),
-	title: z.string().min(1).max(160),
-	subtitle: z.string().max(240).nullable(),
-	clarify: ClarifyChoicesSectionSchema,
-});
-
-export const SwitchboardProposeViewSchema = z.strictObject({
-	mode: z.literal('propose'),
-	title: z.string().min(1).max(160),
-	subtitle: z.string().max(240).nullable(),
-	proposal: EditableProposalSectionSchema,
-});
-
-export const SwitchboardDetailDrawerViewSchema = z.strictObject({
-	mode: z.literal('detail-drawer'),
-	title: z.string().min(1).max(160),
-	subtitle: z.string().max(240).nullable(),
-	size: DetailDrawerSizeSchema,
-	sections: z.array(SwitchboardReadOnlySectionSchema).min(1).max(6),
-	escalateProposal: EditableProposalSectionSchema.nullable(),
-});
-
-/**
- * Single canonical Zod v4 discriminated-union schema governing Switchboard composed views (D1 + D3).
- */
-export const SwitchboardComposedViewSchema = z.discriminatedUnion('mode', [
-	SwitchboardShowViewSchema,
-	SwitchboardClarifyViewSchema,
-	SwitchboardProposeViewSchema,
-	SwitchboardDetailDrawerViewSchema,
-]);
-
-export type SwitchboardShowView = z.infer<typeof SwitchboardShowViewSchema>;
-export type SwitchboardClarifyView = z.infer<typeof SwitchboardClarifyViewSchema>;
-export type SwitchboardProposeView = z.infer<typeof SwitchboardProposeViewSchema>;
-export type SwitchboardDetailDrawerView = z.infer<typeof SwitchboardDetailDrawerViewSchema>;
-export type SwitchboardComposedView = z.infer<typeof SwitchboardComposedViewSchema>;
-
-/**
- * Read-only progressive view state emitted while a stream is in flight.
- * Never carries actionable `propose`, `clarify`, or `escalateProposal` controls (P1-1 + P2-1).
- */
-export type SwitchboardProgressiveView =
-	| {
-			readonly mode: 'show';
-			readonly title: string;
-			readonly subtitle: string | null;
-			readonly sections: readonly SwitchboardReadOnlySection[];
-	  }
-	| {
-			readonly mode: 'detail-drawer';
-			readonly title: string;
-			readonly subtitle: string | null;
-			readonly size: DetailDrawerSize;
-			readonly sections: readonly SwitchboardReadOnlySection[];
-			readonly escalateProposal: null;
-	  };

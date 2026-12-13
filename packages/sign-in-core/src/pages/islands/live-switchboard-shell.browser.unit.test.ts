@@ -150,7 +150,7 @@ describe('LiveSwitchboardShell in real Chromium', () => {
 	});
 	it.each([
 		{ label: 'desktop ⌘K', viewport: DESKTOP_VIEWPORT, trigger: /Ask Switchboard…/u },
-		{ label: 'phone ⌘', viewport: PHONE_VIEWPORT, trigger: 'Open command bar' },
+		{ label: 'phone ⌘', viewport: PHONE_VIEWPORT, trigger: 'Ask Switchboard' },
 	])(
 		'opens the agent and focuses its input with the $label button',
 		async ({ viewport, trigger }) => {

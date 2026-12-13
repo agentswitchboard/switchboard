@@ -130,7 +130,7 @@ export const StoredAgentTaskSchema = z.discriminatedUnion('kind', [
 export type StoredAgentTask = z.infer<typeof StoredAgentTaskSchema>;
 
 /** The message shown when a write derived from an older revision loses to the newer task. */
-export const agentTaskConflictMessage = 'Updated while editing';
+export const agentTaskConflictMessage = 'This task changed while you were editing it.';
 
 /** Whether an ask may be sent now, and the request to send when it may. */
 export type AskDecision<Request> =
@@ -188,11 +188,11 @@ export function formatFoldedTaskLine(
 		case 'ready':
 			return task.draft === null
 				? 'Ready · ⌘K'
-				: `Draft waiting · ${cardTitleFor(task.draft.cardKind)} · ⌘K`;
+				: `Draft · ${cardTitleFor(task.draft.cardKind)} · ⌘K`;
 		case 'interrupted':
 			return 'Interrupted · Retry · ⌘K';
 		case 'unconfirmed':
-			return 'Checking… · ⌘K';
+			return 'Unconfirmed · ⌘K';
 		case 'no-longer-available':
 			return 'No longer available · ⌘K';
 	}

@@ -1,7 +1,6 @@
 import type {
 	OptionEffect,
 	ProviderQuestionAnswers,
-	SwitchboardComposedView,
 } from '@agent-collaboration/switchboard-auth-ui';
 import {
 	Button,
@@ -103,7 +102,6 @@ export interface AppShellViewsProps {
 	readonly onRouteChange: (route: SwitchboardDestination) => void;
 	readonly onNavigateFlow: (flow: PrototypeFlow) => void;
 	readonly onOpenMobileNav: () => void;
-	readonly onViewChange: (view: SwitchboardComposedView | null) => void;
 	readonly onCreateWorkspaceFromProposal: (input: {
 		readonly proposalId: string;
 		readonly name: string;

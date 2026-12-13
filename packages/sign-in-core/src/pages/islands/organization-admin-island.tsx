@@ -100,6 +100,7 @@ function OrganizationAdminShellRoute(props: {
 	const [boardWorkspaces, setBoardWorkspaces] = React.useState<readonly BoardWorkspace[] | null>(
 		null,
 	);
+	const [tabSlot, setTabSlot] = React.useState<HTMLDivElement | null>(null);
 	const [initialSubTab] = React.useState<WorkspacesSubTab>(() =>
 		readWorkspacesSubTab(typeof window === 'undefined' ? '' : window.location.search),
 	);
@@ -145,7 +146,7 @@ function OrganizationAdminShellRoute(props: {
 			{...(state.viewerPersonId === undefined ? {} : { viewerPersonId: state.viewerPersonId })}
 			operationId={state.operationId}
 			showPeopleLink={state.showPeopleLink && state.navigation === undefined}
-			// In the shell, the Workspaces sub-tab header is the page's one title.
+			// The shell supplies the visible page title and the tabs supply its accessible heading.
 			pageTitleFromHost={state.navigation !== undefined}
 			ports={organizationAdminPorts}
 			createDraft={{
@@ -167,6 +168,7 @@ function OrganizationAdminShellRoute(props: {
 		<LiveSwitchboardShell
 			navigation={state.navigation}
 			knownWorkspaces={knownWorkspaces}
+			topbarRightSlot={<div ref={setTabSlot} data-workspaces-switch="" />}
 			personLink={personLinkCallPorts}
 			// WorkspacesPanel owns this page's `#status`; the shell banner takes another ID.
 			statusElementId="shell-status"
@@ -188,6 +190,7 @@ function OrganizationAdminShellRoute(props: {
 			<AgentBoardsActive.Provider value={activeSubTab === 'boards'}>
 				<OrganizationWorkspacesTabs
 					initialTab={initialSubTab}
+					topbarSlot={tabSlot}
 					manage={admin}
 					organizationId={state.organizationId}
 					workspaces={boardWorkspaces}

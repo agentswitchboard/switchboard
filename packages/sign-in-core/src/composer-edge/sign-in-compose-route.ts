@@ -104,11 +104,7 @@ export async function respondToUiComposeRequest(props: RespondToUiComposeProps):
 
 	const account = await props.readAccount();
 	if (account === null) {
-		return jsonComposeError(
-			401,
-			'unauthenticated',
-			'Sign in before using the Request Bar composer.',
-		);
+		return jsonComposeError(401, 'unauthenticated', 'Sign in to ask Switchboard.');
 	}
 
 	if (props.composerProxy === undefined) {

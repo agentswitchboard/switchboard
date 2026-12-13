@@ -363,7 +363,7 @@ function PhoneTopBar(props: {
 							type="button"
 							data-sb-agent-trigger={agentOpen ? 'open' : 'resting'}
 							aria-expanded={agentOpen}
-							aria-label={agentOpen ? 'Agent open' : 'Open command bar'}
+							aria-label={agentOpen ? 'Fold agent' : 'Ask Switchboard'}
 							className={cn(
 								'grid size-8 shrink-0 place-items-center rounded-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
 								agentOpen
@@ -597,7 +597,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 						fullBleed ? 'gap-0' : 'gap-5',
 						mainColumnPaddingClassName(chromeMode, fullBleed),
 						fullBleed
-							? 'h-full min-h-0 max-w-none'
+							? 'h-full min-h-0 max-w-none flex-1'
 							: props.wideContent === true
 								? 'max-w-7xl'
 								: 'max-w-simple-col',

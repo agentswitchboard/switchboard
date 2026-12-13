@@ -126,7 +126,7 @@ function AgentSurfaceHostScope(
 	const navigate = props.onNavigate ?? defaultAgentNavigate;
 	const cardTitleFor =
 		props.cardTitleFor ??
-		((kind: string): string => switchboardCardDeclarationRegistry.get(kind)?.title ?? kind);
+		((kind: string): string => switchboardCardDeclarationRegistry.get(kind)?.title ?? 'Draft');
 	const fieldLabelFor = props.fieldLabelFor;
 
 	// Without a person id the placement cannot be keyed per person, so it is not stored either.
@@ -403,10 +403,14 @@ function AgentSurfaceHostScope(
 		return (): void => window.cancelAnimationFrame(frameId);
 	}, [initialOpen, portalNode]);
 
-	const hasCard = task?.draft != null || exchange.preview?.proposedCard != null;
+	const activeCardKind = currentCardKind ?? exchange.preview?.proposedCard?.cardKind ?? null;
+	const hasCard = activeCardKind !== null;
+	const surfaceTitle =
+		activeCardKind === null ? undefined : `Agent · ${cardTitleFor(activeCardKind)}`;
 	const controls = { onStop: exchange.stop, onRetry: exchange.retry, onCancel: cancelTask };
 	const frame = (
 		<AgentSurfaceFrame
+			{...(surfaceTitle === undefined ? {} : { title: surfaceTitle })}
 			location={location}
 			openness={placement.openness}
 			floatingOrigin={placement.floatingOrigin}
@@ -415,6 +419,7 @@ function AgentSurfaceHostScope(
 				<AgentSurfaceAskInput
 					value={inputText}
 					hasDraft={hasCard}
+					phase={task?.state.kind ?? 'ready'}
 					matches={matches}
 					selectedMatchIndex={selectedMatchIndex}
 					onValueChange={(value): void => {
@@ -439,7 +444,6 @@ function AgentSurfaceHostScope(
 						streamingText={exchange.preview?.replyText ?? ''}
 						sections={exchange.sections}
 						navigation={navigation}
-						onClear={cancelTask}
 					/>
 				)
 			}
@@ -468,6 +472,7 @@ function AgentSurfaceHostScope(
 						onEditField={editField}
 						onActionPress={commit.press}
 						onCheckAgain={commit.checkAgain}
+						settling={commit.settling}
 						onCancel={cancelTask}
 						onNavigate={navigate}
 						canCreate={navigation.showOrganizationAdmin}

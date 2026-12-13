@@ -5,7 +5,6 @@ import { z } from 'zod';
 
 import {
 	consumeComposerNdjsonStream,
-	createValidatedNdjsonStreamCompiler,
 	parseStrictNdjsonFrame,
 	type ComposerTimerAdapter,
 	type ComposerViewValidationResult,
@@ -225,8 +224,8 @@ describe('Tier 2 Hegel PBT: typed NDJSON stream compiler fail-closed invariants 
 		}, hegelSettings);
 	});
 
-	it('rejects out-of-order frames, unknown sections, trailing prose, truncation, and empty streams across arbitrary chunk splits', () => {
-		hegel.test((tc) => {
+	it('rejects out-of-order frames, unknown sections, trailing prose, truncation, and empty streams across arbitrary chunk splits', async () => {
+		await hegel.testAsync(async (tc) => {
 			const corruptionMode = tc.draw(
 				generators.sampledFrom([
 					'section-before-root',
@@ -313,21 +312,17 @@ describe('Tier 2 Hegel PBT: typed NDJSON stream compiler fail-closed invariants 
 			const splitAt = tc.draw(
 				generators.integers({ minValue: 1, maxValue: Math.max(1, payload.length - 1) }),
 			);
-			const compiler = createValidatedNdjsonStreamCompiler({
+			async function* splitStream(): AsyncGenerator<string> {
+				yield payload.slice(0, splitAt);
+				yield payload.slice(splitAt);
+			}
+			const finished = await consumeComposerNdjsonStream({
+				stream: splitStream(),
 				frameSchema: testFrameSchema,
 				createAssembler: createTestAssembler,
+				validateView: strictTestViewValidator,
+				timer: makeFakeTimer().adapter,
 			});
-			const first = compiler.pushChunk(payload.slice(0, splitAt));
-			if (!first.ok) {
-				expect(first.error.retryable).toBe(true);
-				return;
-			}
-			const second = compiler.pushChunk(payload.slice(splitAt));
-			if (!second.ok) {
-				expect(second.error.retryable).toBe(true);
-				return;
-			}
-			const finished = compiler.finish(strictTestViewValidator);
 			expect(finished.kind).toBe('error');
 			if (finished.kind === 'error') {
 				expect(finished.error.retryable).toBe(true);

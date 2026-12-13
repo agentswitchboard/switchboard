@@ -61,7 +61,7 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		expect(signedOutResponse.status).toBe(401);
 		expect(await signedOutResponse.json()).toEqual({
 			error: 'unauthenticated',
-			message: 'Sign in before using the Request Bar composer.',
+			message: 'Sign in to ask Switchboard.',
 		});
 		expect(upstreamFetch).not.toHaveBeenCalled();
 

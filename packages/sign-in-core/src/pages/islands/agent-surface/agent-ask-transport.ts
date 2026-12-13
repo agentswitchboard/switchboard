@@ -77,6 +77,8 @@ export function buildAgentAskRequest(task: AgentTask, turnId: string): AgentAskR
 	};
 }
 
+const agentUnavailable = 'The agent is unavailable right now. Try again later.';
+
 function refused(message: string): AgentAnswerResult {
 	return { kind: 'interrupted', reason: 'refused', message, partialReplyText: '' };
 }
@@ -133,23 +135,15 @@ export function createLiveComposeAskTransport(options: {
 					reason: 'rate-limited',
 					message:
 						wait && /^\d+$/u.test(wait)
-							? `Too many requests. Try again in ${wait} seconds.`
+							? `Too many requests. Try again in ${wait} ${wait === '1' ? 'second' : 'seconds'}.`
 							: 'Too many requests. Try again shortly.',
 					partialReplyText: '',
 				};
 			}
-			if (!response.ok) {
-				const error: unknown = await response.json().catch(() => null);
-				return refused(
-					error &&
-						typeof error === 'object' &&
-						'message' in error &&
-						typeof error.message === 'string'
-						? error.message.slice(0, 500)
-						: 'The request was refused. Try again.',
-				);
-			}
-			if (!response.body) return refused('No answer was received.');
+			if (response.status === 401) return refused('Sign in to ask Switchboard.');
+			if ([502, 503, 504].includes(response.status)) return refused(agentUnavailable);
+			if (!response.ok) return refused('Switchboard couldn’t process this request.');
+			if (!response.body) return refused('Switchboard couldn’t get a reply. Try again.');
 			return await consumeTaskStream({
 				stream: response.body,
 				frameSchema: SwitchboardTaskStreamFrameSchema,
@@ -159,7 +153,7 @@ export function createLiveComposeAskTransport(options: {
 				...(options.timer ? { timer: options.timer } : {}),
 			});
 		} catch {
-			return signal.aborted ? { kind: 'aborted' } : refused('Could not get an answer. Try again.');
+			return signal.aborted ? { kind: 'aborted' } : refused(agentUnavailable);
 		}
 	};
 }

@@ -232,7 +232,7 @@ export function useAgentExchange(options: ExchangeOptions): {
 			);
 			applyWrite(outcome);
 			if (outcome.kind === 'written')
-				notice(result?.message ?? 'This page could not receive an answer. Try again.');
+				notice(result?.message ?? 'Switchboard couldn’t get a reply. Try again.');
 			return;
 		}
 		const applied = applyCompletedTaskAnswer({
@@ -249,7 +249,7 @@ export function useAgentExchange(options: ExchangeOptions): {
 		if (applied.proposal?.kind === 'kept-current')
 			notice('Finish or cancel the current draft before opening another.');
 		if (applied.proposal?.kind === 'rejected' || applied.rejections.length)
-			notice('Some suggested fields could not be filled.');
+			notice('The agent couldn’t fill some fields.');
 		const kind = applied.task.draft?.cardKind ?? '';
 		const fields = switchboardCardDeclarationRegistry.get(kind)?.fields;
 		const labels = applied.appliedFieldIds.map(
@@ -265,7 +265,7 @@ export function useAgentExchange(options: ExchangeOptions): {
 				navigation,
 				navigate: options.navigate,
 			});
-			if (dispatched === 'unavailable') notice('That view is not available on this page.');
+			if (dispatched === 'unavailable') notice('You can’t open that view here.');
 			if (dispatched === 'applied' && action.kind === 'go-to-page') break;
 		}
 	}

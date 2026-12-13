@@ -408,7 +408,7 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 		);
 
 		await expect.element(page.getByRole('button', { name: 'Open menu' })).toBeVisible();
-		await expect.element(page.getByRole('button', { name: 'Open command bar' })).toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Ask Switchboard' })).toBeVisible();
 		expect(
 			requireElement(topBar.querySelector('[data-sb-page-title]'), 'the phone page title')
 				.textContent,
@@ -420,7 +420,10 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 		);
 		await expect.element(page.elementLocator(phoneApprovalsChip)).toBeVisible();
 		expect(phoneApprovalsChip.textContent).toBe('3 approvals');
-		expect(page.getByRole('button', { name: /Ask Switchboard/u }).elements()).toEqual([]);
+		expect(
+			requireElement(topBar.querySelector('[data-sb-agent-trigger]'), 'phone trigger').textContent,
+		).toBe('');
+		expect(page.getByRole('button', { name: /Ask Switchboard…/u }).elements()).toEqual([]);
 		await expect
 			.element(
 				page.elementLocator(requireElement(container.querySelector('[data-sb-rail]'), 'icon rail')),
@@ -469,7 +472,7 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 		expect(Math.round(tabBox.bottom)).toBe(window.innerHeight);
 		expect(tabBox.right).toBeLessThanOrEqual(window.innerWidth);
 
-		await userEvent.click(page.getByRole('button', { name: 'Open command bar' }));
+		await userEvent.click(page.getByRole('button', { name: 'Ask Switchboard' }));
 		expect(onOpenCommandBar).toHaveBeenCalledTimes(1);
 	});
 

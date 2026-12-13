@@ -70,6 +70,7 @@ const LIVE_ROUTE_HREFS: Readonly<Partial<Record<SwitchboardDestination, string>>
 export function LiveSwitchboardShell(props: {
 	readonly navigation: SignedInNavigationState;
 	readonly children?: React.ReactNode;
+	readonly topbarRightSlot?: React.ReactNode;
 	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
 	readonly passkeyPorts?: Pick<PasskeyManagementPorts, 'list' | 'remove'>;
@@ -179,6 +180,7 @@ export function LiveSwitchboardShell(props: {
 				{(shellSlots) => (
 					<SwitchboardShell
 						{...shellSlots}
+						topbarRightSlot={props.topbarRightSlot}
 						organizationName={navigation.activeOrganization.organizationName}
 						activeRoute={routeForPage(navigation.page)}
 						visibleRoutes={visibleRoutes}

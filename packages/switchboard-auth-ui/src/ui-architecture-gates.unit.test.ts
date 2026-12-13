@@ -359,7 +359,7 @@ describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 pro
 		]);
 		expect(
 			findForbiddenComposerProxyImports(
-				"import { SwitchboardComposedViewSchema } from '@agent-collaboration/switchboard-auth-ui/catalog';",
+				"import { ComposerTaskRequestSchema } from '@agent-collaboration/switchboard-auth-ui/catalog';",
 			),
 		).toEqual([]);
 

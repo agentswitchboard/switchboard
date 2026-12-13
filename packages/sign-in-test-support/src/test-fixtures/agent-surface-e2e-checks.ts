@@ -58,11 +58,39 @@ export async function checkBoardsPublication(page: Page, model: ScriptedModel): 
 		.getByRole('button', { name: /Staging rollout/u });
 	await launch.waitFor();
 	await staging.waitFor();
+	const viewport = page.viewportSize();
+	if (!viewport) throw new Error('Missing viewport for Boards');
+	const desktop = viewport.width >= 640;
+	const tabs = page.getByRole('tablist', { name: 'Workspaces view' });
+	await tabs.waitFor();
+	expect(await tabs.evaluate((list) => Boolean(list.closest('[data-sb-topbar-right]')))).toBe(
+		desktop,
+	);
+	expect(
+		await page.getByRole('heading', { level: 1, name: 'Workspaces', exact: true }).count(),
+	).toBe(1);
+	expect(await page.locator('body').evaluate((body) => body.scrollWidth)).toBeLessThanOrEqual(
+		viewport.width,
+	);
+	if (desktop) {
+		const grid = await boards.locator('[data-sb-workbench-grid]').boundingBox();
+		if (!grid) throw new Error('Missing Workbench grid');
+		expect(grid.y).toBe(52);
+		expect(grid.y + grid.height).toBe(viewport.height);
+	}
 	await expect.poll(() => launch.getAttribute('data-thread-status')).toBe('for-you');
 	await launch.click();
 	await boards
 		.locator(`[data-board-thread-detail="${launchThreadId}"] [data-board-post][data-names-person]`)
 		.waitFor();
+	await tabs.getByRole('tab', { name: 'Manage' }).click();
+	expect(new URL(page.url()).searchParams.get('tab')).toBe('manage');
+	await boards.waitFor({ state: 'hidden' });
+	expect(await boards.count()).toBe(1);
+	await tabs.getByRole('tab', { name: 'Boards & Inbox' }).click();
+	expect(new URL(page.url()).searchParams.has('tab')).toBe(false);
+	await page.getByRole('tabpanel', { name: 'Boards & Inbox' }).waitFor();
+	await boards.locator(`[data-board-thread-detail="${launchThreadId}"]`).waitFor();
 	await page.keyboard.press('Control+k');
 	const surface = page.locator('[data-agent-surface]');
 	const input = surface.getByRole('combobox', { name: 'Ask Switchboard' });
@@ -73,7 +101,14 @@ export async function checkBoardsPublication(page: Page, model: ScriptedModel): 
 		gate,
 	]);
 	await input.fill(prompt);
-	await input.press('Enter');
+	const send = surface.getByRole('button', { name: 'Send message' });
+	expect(
+		await send.evaluate((button) => {
+			const { width, height } = getComputedStyle(button);
+			return [width, height];
+		}),
+	).toEqual(['28px', '28px']);
+	await send.click();
 	await surface.locator('[data-agent-reply]').filter({ hasText: 'Filtering' }).waitFor();
 	await gate.reached;
 	const filter = boards.locator('[data-boards-agent-filter]');
@@ -162,6 +197,8 @@ export async function checkWorkspaceRecovery(
 	expect(await name.inputValue()).toBe('release-lab');
 	expect(await description.inputValue()).toBe('Release checks');
 	expect(recovery.calls).toHaveLength(0);
+	const refused = 'Rename it to staging';
+	await input.fill(refused);
 	await create.click();
 	const card = surface.locator('[data-sb-card-kind="createWorkspace"]');
 	await expect
@@ -185,9 +222,9 @@ export async function checkWorkspaceRecovery(
 	};
 	expect(recovery.calls).toEqual([expected]);
 	expect([...recovery.created.values()]).toEqual([expected]);
-	const refused = 'Rename it to staging';
-	await input.fill(refused);
-	await input.press('Enter');
+	expect(await input.isDisabled()).toBe(true);
+	expect(await surface.getByRole('button', { name: 'Send message' }).isDisabled()).toBe(true);
+	await input.dispatchEvent('keydown', { key: 'Enter', bubbles: true });
 	expect(await input.inputValue()).toBe(refused);
 	expect(await turns.allTextContents()).toEqual(original);
 	expect(await card.getAttribute('data-sb-card-phase')).toBe('unconfirmed');

@@ -143,7 +143,7 @@ function expectStructuralPerformance({ route, sample }: LocalRoutePerformance): 
 	else getSessionCount.toBeLessThanOrEqual(1);
 	expect
 		.soft(metrics.jsTransferBytes, `${route} JS transfer bytes`)
-		.toBeLessThanOrEqual(jsTransferCeiling);
+		.toBeLessThan(jsTransferCeiling);
 	if (route === '/organization-admin' || route === '/approvals') {
 		expect.soft(metrics.wsTokenMintCount, `${route} WebSocket token mints`).toBe(1);
 		expect.soft(metrics.wsConnectCount, `${route} WebSocket connection attempts`).toBe(1);

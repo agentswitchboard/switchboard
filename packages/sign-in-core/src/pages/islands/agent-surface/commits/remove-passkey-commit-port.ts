@@ -8,9 +8,8 @@ import type { CardCommitPort, CardValues, CommitOutcome } from './card-commit-po
 /** The Security page, the only page that holds the person's passkey ports. */
 export const securityPagePath = '/me';
 
-const stepUpRequiredMessage =
-	'Removing a passkey needs a recent confirmation. Confirm it’s you on Security, then press Remove passkey again.';
-const notRemovedMessage = 'That passkey wasn’t removed. Try again, or cancel.';
+const stepUpRequiredMessage = 'Confirm it’s you in Security, then select Remove passkey again.';
+const notRemovedMessage = 'Try again or cancel.';
 
 /**
  * Remove passkey runs only on Security (R9): anywhere else, pressing it hands the prepared card

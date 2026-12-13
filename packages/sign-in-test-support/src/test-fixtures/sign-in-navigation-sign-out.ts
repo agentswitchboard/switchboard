@@ -315,7 +315,7 @@ export async function observeNavigationSignOut(browser: NavigationBrowser): Prom
 	const button = proof.page.getByRole('button', { name: 'Sign out', exact: true });
 	async function attemptFromBrowser(): Promise<void> {
 		expect(await observeSignOutStatus(proof, () => button.click())).toBe(503);
-		await proof.page.getByRole('alert').getByText("Couldn't sign you out; try again").waitFor();
+		await proof.page.getByRole('alert').getByText('Couldn’t sign you out. Try again.').waitFor();
 		expect(
 			signedBrowserToken(await organizationBrowserCookie(proof, harness.issuer)) ===
 				signedBrowserToken(originalCookie),

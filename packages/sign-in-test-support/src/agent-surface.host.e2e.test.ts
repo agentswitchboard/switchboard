@@ -20,10 +20,6 @@ import { controlledSignInClock } from '#sign-in-test-support/test-fixtures/contr
 import type * as localAuth from '#sign-in-test-support/test-fixtures/local-auth-harness';
 import { ensureLocalOwnerOrganization } from '#sign-in-test-support/test-fixtures/local-owner-organization';
 import {
-	MOCK_PRIMARY_PASSKEY_ID,
-	MOCK_SECONDARY_PASSKEY_ID,
-} from '#sign-in-test-support/test-fixtures/mock-composer-upstream';
-import {
 	peoplePost,
 	signInConfirmedPeopleBrowser,
 } from '#sign-in-test-support/test-fixtures/people-browser-login';
@@ -37,6 +33,8 @@ useControlledSignInClock();
 useCentralProcessTeardown();
 
 type Harness = Awaited<ReturnType<typeof localAuth.startLocalAuthHarness>>;
+const MOCK_PRIMARY_PASSKEY_ID = '019a3dce-2000-7000-8000-000000000501';
+const MOCK_SECONDARY_PASSKEY_ID = '019a3dce-2000-7000-8000-000000000502';
 const hosts = ['node', 'cloudflare'] as const;
 const viewports = [
 	{ width: 1440, height: 900 },
@@ -166,7 +164,7 @@ async function checkStreaming(page: Page, model: ScriptedModel): Promise<void> {
 	await name.waitFor();
 	expect(await name.inputValue()).toBe('release-lab');
 	expect(await edit.inputValue()).toBe('Edited by the person');
-	expect(await surface.getByText('The answer stopped before it finished.').count()).toBe(0);
+	expect(await surface.getByText('Incomplete reply').count()).toBe(0);
 	expect(await surface.locator('[data-agent-task-card]').count()).toBe(1);
 	expect(await turns.count()).toBe(2);
 	expect(model.tasks).toHaveLength(2);
@@ -286,14 +284,14 @@ async function checkRollback(page: Page, model: ScriptedModel): Promise<void> {
 			expect((await failed).failure()?.errorText).toContain('ERR_ABORTED');
 		} else {
 			await page.clock.fastForward(15_001);
-			await surface.getByText('The answer stalled. Try again.').waitFor();
+			await surface.getByText('The reply timed out. Try again.').waitFor();
 		}
 		await button('Retry').waitFor();
 		expect(await name.inputValue()).toBe('release-lab');
 		expect(await name.isEditable()).toBe(true);
 		held.release();
 		await end;
-		await surface.getByText('The answer stopped before it finished.').last().waitFor();
+		await surface.getByText('Incomplete reply').last().waitFor();
 		expect(await name.inputValue()).toBe('release-lab');
 		const successful = model.enqueue([JSON.stringify({ ...answer, reply: 'Recovered' })]);
 		await button('Retry').click();

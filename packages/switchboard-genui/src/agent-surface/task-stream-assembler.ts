@@ -239,7 +239,7 @@ export async function consumeTaskStream<
 			return {
 				kind: 'interrupted',
 				reason: 'stalled',
-				message: 'The answer stalled. Try again.',
+				message: 'The reply timed out. Try again.',
 				partialReplyText,
 			};
 		}
@@ -252,7 +252,7 @@ export async function consumeTaskStream<
 				return {
 					kind: 'interrupted',
 					reason: 'cut-off',
-					message: result.error.message,
+					message: 'The reply was interrupted. Try again.',
 					partialReplyText,
 				};
 		}

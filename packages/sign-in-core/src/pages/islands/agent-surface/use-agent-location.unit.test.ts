@@ -197,24 +197,37 @@ describe('The live task request and location boundary', () => {
 			expect(onViewAction).toHaveBeenCalledExactlyOnceWith(action);
 		},
 	);
-	it.each([401, 429, 502])('reports HTTP %i with its retry or refusal detail', async (status) => {
-		const send = createLiveComposeAskTransport({
-			...options,
-			fetchImpl: async () =>
-				Response.json(
-					{ message: 'Please try later' },
-					{ status, headers: { 'retry-after': '23' } },
-				),
-		});
-		const progress = vi.fn();
-		expect(await send(request, new AbortController().signal, progress)).toEqual({
-			kind: 'interrupted',
-			reason: status === 429 ? 'rate-limited' : 'refused',
-			message: status === 429 ? 'Too many requests. Try again in 23 seconds.' : 'Please try later',
-			partialReplyText: '',
-		});
-		expect(progress).not.toHaveBeenCalled();
-	});
+	it.each([
+		[401, '23', 'Sign in to ask Switchboard.'],
+		[429, '23', 'Too many requests. Try again in 23 seconds.'],
+		[429, '1', 'Too many requests. Try again in 1 second.'],
+		[429, 'invalid', 'Too many requests. Try again shortly.'],
+		[400, '', 'Switchboard couldn’t process this request.'],
+		[415, '', 'Switchboard couldn’t process this request.'],
+		[502, '', 'The agent is unavailable right now. Try again later.'],
+		[503, '', 'The agent is unavailable right now. Try again later.'],
+		[504, '', 'The agent is unavailable right now. Try again later.'],
+	] as const)(
+		'maps HTTP %i with Retry-After "%s" without displaying upstream diagnostics',
+		async (status, wait, message) => {
+			const send = createLiveComposeAskTransport({
+				...options,
+				fetchImpl: async () =>
+					Response.json(
+						{ message: 'internal upstream failure details' },
+						{ status, headers: { 'retry-after': wait } },
+					),
+			});
+			const progress = vi.fn();
+			expect(await send(request, new AbortController().signal, progress)).toEqual({
+				kind: 'interrupted',
+				reason: status === 429 ? 'rate-limited' : 'refused',
+				message,
+				partialReplyText: '',
+			});
+			expect(progress).not.toHaveBeenCalled();
+		},
+	);
 	it('stops after the first real preview and ignores trailing bytes', async () => {
 		const controller = new AbortController();
 		const send = createLiveComposeAskTransport({
@@ -226,6 +239,14 @@ describe('The live task request and location boundary', () => {
 		expect(progress).toHaveBeenCalledTimes(1);
 	});
 	it('reports a transport refusal and refuses a commit frame or a fill without a draft', async () => {
+		const empty = createLiveComposeAskTransport({
+			...options,
+			fetchImpl: async () => new Response(null),
+		});
+		expect(await empty(request, new AbortController().signal, () => {})).toMatchObject({
+			kind: 'interrupted',
+			message: 'Switchboard couldn’t get a reply. Try again.',
+		});
 		const offline = createLiveComposeAskTransport({
 			...options,
 			fetchImpl: async () => {
@@ -235,6 +256,7 @@ describe('The live task request and location boundary', () => {
 		expect(await offline(request, new AbortController().signal, () => {})).toMatchObject({
 			kind: 'interrupted',
 			reason: 'refused',
+			message: 'The agent is unavailable right now. Try again later.',
 		});
 		for (const frame of [{ type: 'commit' }, { type: 'fill', fieldId: 'name', value: 'lab' }]) {
 			const send = createLiveComposeAskTransport({
@@ -244,6 +266,7 @@ describe('The live task request and location boundary', () => {
 			expect(await send(request, new AbortController().signal, () => {})).toMatchObject({
 				kind: 'interrupted',
 				reason: 'cut-off',
+				message: 'The reply was interrupted. Try again.',
 			});
 		}
 	});

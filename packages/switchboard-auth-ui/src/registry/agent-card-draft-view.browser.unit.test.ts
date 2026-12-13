@@ -295,7 +295,7 @@ describe('only the person commits, through the card’s own buttons (R9)', () =>
 });
 
 describe('unknown and unavailable commits (R19, R6)', () => {
-	it('shows Checking with Check again and keeps Create disabled while the outcome is unconfirmed', async () => {
+	it('offers Check again and keeps Create disabled while the outcome is unconfirmed', async () => {
 		// Arrange
 		const onCheckAgain = vi.fn();
 		const onActionPress = vi.fn();
@@ -305,7 +305,7 @@ describe('unknown and unavailable commits (R19, R6)', () => {
 				viewProps({
 					fields: agentFilledWorkspace,
 					phase: 'unconfirmed',
-					checkingMessage: 'Checking whether the workspace was created…',
+
 					onCheckAgain,
 					onActionPress,
 				}),
@@ -314,7 +314,7 @@ describe('unknown and unavailable commits (R19, R6)', () => {
 
 		// Assert
 		await expect
-			.element(page.getByText('Checking whether the workspace was created…'))
+			.element(page.getByText('We couldn’t confirm whether the workspace was created.'))
 			.toBeVisible();
 		await expect.element(page.getByRole('button', { name: 'Create workspace' })).toBeDisabled();
 		await expect.element(page.getByLabelText('Workspace name')).toHaveAttribute('readonly');
@@ -338,7 +338,7 @@ describe('unknown and unavailable commits (R19, R6)', () => {
 		);
 
 		// Assert
-		await expect.element(page.getByText('No longer available')).toBeVisible();
+		await expect.element(page.getByText('No longer available', { exact: true })).toBeVisible();
 		await expect.element(page.getByRole('button', { name: 'Create workspace' })).toBeDisabled();
 
 		// Act

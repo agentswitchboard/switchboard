@@ -2,7 +2,7 @@
 	"name": "@agent-collaboration/switchboard-genui",
 	"version": "0.0.153",
 	"private": true,
-	"description": "Shared Switchboard generative UI runtime (typed NDJSON stream compiler, RequestBar, DetailDrawerHost, Tier-0 fast-search, and generic max-1 EditableProposal state machine).",
+	"description": "Shared Switchboard generative UI runtime for task streams, card declarations, agent state, local search and detail drawers.",
 	"license": "AGPL-3.0-only",
 	"type": "module",
 	"main": "./dist/index.js",

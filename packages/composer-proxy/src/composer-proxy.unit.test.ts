@@ -3,7 +3,6 @@ import {
 	SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA,
 	SwitchboardTaskStreamFrameSchema,
 	type SwitchboardTaskProviderEnvelope,
-	type SwitchboardComposedView,
 	type ComposerTaskRequest,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import { consumeTaskStream } from '@agent-collaboration/switchboard-genui';
@@ -82,39 +81,6 @@ const VALID_REQUEST_BODY: ComposerTaskRequest = {
 	},
 	task: { turns: [], draft: null },
 };
-
-function goldenAnswer(view: SwitchboardComposedView): SwitchboardTaskProviderEnvelope {
-	const proposal =
-		view.mode === 'propose'
-			? view.proposal
-			: view.mode === 'detail-drawer'
-				? view.escalateProposal
-				: null;
-	const payload = proposal?.payload;
-	return {
-		mode: view.mode,
-		drawerSize: view.mode === 'detail-drawer' ? view.size : null,
-		reply: view.mode === 'clarify' ? view.clarify.question : view.title,
-		proposeCard: payload
-			? {
-					cardKind: payload.proposalKind,
-					targetRef: payload.proposalKind === 'removePasskey' ? payload.passkeyId : null,
-					preparedActionId: null,
-				}
-			: null,
-		fills:
-			payload?.proposalKind === 'createWorkspace'
-				? [
-						{ fieldId: 'name', value: payload.name },
-						{ fieldId: 'description', value: payload.description },
-					]
-				: payload
-					? [{ fieldId: 'passkeyId', value: payload.passkeyId }]
-					: [],
-		sections: 'sections' in view ? view.sections : [],
-		viewActions: [],
-	};
-}
 
 describe('packages/composer-proxy constrained JSON Schema decoding & progressive NDJSON streaming (D1 + D3)', () => {
 	it('builds a concise, deterministic, prompt-cacheable system prompt describing all 4 root modes without RFC 6902 patch rules', () => {
@@ -399,11 +365,13 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 	});
 
 	it('handles 1-byte chunk splits and reversed top-level JSON key ordering cleanly in StreamingComposedViewEmitter', () => {
-		const drawerView: SwitchboardComposedView = {
+		const envelope: SwitchboardTaskProviderEnvelope = {
 			mode: 'detail-drawer',
-			title: 'Passkey inspection',
-			subtitle: null,
-			size: 'sm',
+			drawerSize: 'sm',
+			reply: '',
+			proposeCard: { cardKind: 'removePasskey', targetRef: 'pk-1', preparedActionId: null },
+			fills: [{ fieldId: 'passkeyId', value: 'pk-1' }],
+			viewActions: [],
 			sections: [
 				{
 					kind: 'keyValueList',
@@ -411,14 +379,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 					items: [{ label: 'ID', value: 'pk-1', monospace: true }],
 				},
 			],
-			escalateProposal: {
-				kind: 'editableProposal',
-				payload: { proposalKind: 'removePasskey', passkeyId: 'pk-1' },
-				advisoryTitle: 'Remove passkey',
-				confirmLabel: 'Remove passkey',
-			},
 		};
-		const envelope = goldenAnswer(drawerView);
 		const reversedJson = JSON.stringify({
 			proposeCard: envelope.proposeCard,
 			sections: envelope.sections,
@@ -551,7 +512,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 			if (view === undefined) {
 				return buildSseChunksResponse(['UNKNOWN PROMPT']);
 			}
-			const json = JSON.stringify(goldenAnswer(view));
+			const json = JSON.stringify(view);
 			const mid = Math.floor(json.length / 2);
 			return buildSseChunksResponse([json.slice(0, mid), json.slice(mid)]);
 		};
