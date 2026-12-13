@@ -1,5 +1,10 @@
 import {
-	SwitchboardTaskProviderEnvelopeSchema,
+	normalizeProviderWireDrawerSize,
+	normalizeProviderWireProposeCard,
+	normalizeProviderWireSection,
+	normalizeProviderWireViewAction,
+	normalizeProviderWireEnvelope,
+	SwitchboardTaskProviderWireEnvelopeSchema,
 	type SwitchboardTaskProviderEnvelope,
 	type ComposerTaskRequest,
 	switchboardCardDeclarationRegistry,
@@ -255,20 +260,20 @@ export function createEmitterFrameFlusher(options: {
 		} catch {
 			return makeComposeFailure('invalid-json', 'Malformed task answer field.');
 		}
-		const schema = SwitchboardTaskProviderEnvelopeSchema.shape;
+		const schema = SwitchboardTaskProviderWireEnvelopeSchema.shape;
 		if (key === 'mode') {
 			const parsed = schema.mode.safeParse(value);
 			if (!parsed.success) return reject('Invalid answer mode.');
 			mode = parsed.data;
 		} else if (key === 'drawerSize') {
-			const parsed = schema.drawerSize.safeParse(value);
+			const parsed = normalizeProviderWireDrawerSize(value);
 			if (!parsed.success) return reject('Invalid drawer size.');
 			drawerSize = parsed.data;
 		} else if (key === 'reply') {
 			if (typeof value !== 'string' || value.length !== replyLength)
 				return reject('Invalid reply.');
 		} else if (key === 'proposeCard') {
-			const parsed = schema.proposeCard.safeParse(value);
+			const parsed = normalizeProviderWireProposeCard(value);
 			if (!parsed.success) return reject('Invalid card.');
 			proposal = parsed.data;
 			if (proposal !== null) {
@@ -283,11 +288,15 @@ export function createEmitterFrameFlusher(options: {
 				const fill = schema.fills.element.safeParse(value);
 				if (!fill.success) return reject('Invalid task fill.');
 				candidate = { type: 'fill', ...fill.data };
-			} else
-				candidate =
-					key === 'sections'
-						? { type: 'section', section: value }
-						: { type: 'view-action', action: value };
+			} else if (key === 'sections') {
+				const section = normalizeProviderWireSection(value);
+				if (!section.success) return reject('Invalid task array entry.');
+				candidate = { type: 'section', section: section.data };
+			} else {
+				const action = normalizeProviderWireViewAction(value);
+				if (!action.success) return reject('Invalid task array entry.');
+				candidate = { type: 'view-action', action: action.data };
+			}
 			const parsed = SwitchboardTaskStreamFrameSchema.safeParse(candidate);
 			if (!parsed.success) return reject('Invalid task array entry.');
 			const error = validateItem(parsed.data);
@@ -309,7 +318,7 @@ export function createEmitterFrameFlusher(options: {
 		} catch {
 			return makeComposeFailure('invalid-json', 'Truncated task answer.');
 		}
-		const parsed = SwitchboardTaskProviderEnvelopeSchema.safeParse(value);
+		const parsed = normalizeProviderWireEnvelope(value);
 		if (!parsed.success || pending.length > 0) return reject('Incomplete or invalid task answer.');
 		const lines: string[] = [];
 		const error = emit({ type: 'done' }, lines);

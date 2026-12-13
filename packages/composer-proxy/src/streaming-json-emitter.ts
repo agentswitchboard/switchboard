@@ -1,5 +1,5 @@
 import {
-	SwitchboardTaskProviderEnvelopeSchema,
+	SwitchboardTaskProviderWireEnvelopeSchema,
 	type ComposerTaskRequest,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import { DEFAULT_MAX_JSON_NESTING_DEPTH } from '@agent-collaboration/switchboard-genui';
@@ -55,7 +55,7 @@ function isWhitespace(ch: string): boolean {
 }
 
 /**
- * Incremental constrained-JSON scanner for `SwitchboardTaskProviderEnvelopeSchema` (P1-3, P1-5, P1-6):
+ * Incremental constrained-JSON scanner for `SwitchboardTaskProviderWireEnvelopeSchema` (P1-3, P1-5, P1-6):
  * - Enforces byte, nesting depth, and queued-frame budgets before buffering/parsing.
  * - Rejects unknown keys, duplicate keys (top-level & nested), trailing commas, and malformed
  *   array separators BEFORE publishing affected frames.
@@ -184,7 +184,7 @@ export function createStreamingComposedViewEmitter(
 							if (typeof parsedKey !== 'string') {
 								return makeComposeFailure('invalid-json', 'Object key must decode to a string.');
 							}
-							if (!Object.hasOwn(SwitchboardTaskProviderEnvelopeSchema.shape, parsedKey)) {
+							if (!Object.hasOwn(SwitchboardTaskProviderWireEnvelopeSchema.shape, parsedKey)) {
 								return makeComposeFailure(
 									'view-rejected',
 									`Unknown top-level key "${parsedKey}" in upstream response.`,

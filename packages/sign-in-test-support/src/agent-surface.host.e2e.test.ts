@@ -44,16 +44,16 @@ const viewports = [
 ];
 const firstAsk = 'new workspace for staging';
 const followUp = 'call it release-lab';
-const proposal = { cardKind: 'createWorkspace', targetRef: null, preparedActionId: 'create' };
+const proposal = { cardKind: 'createWorkspace', targetRef: '', preparedActionId: 'create' };
 const nameFill = (value: string): { readonly fieldId: 'name'; readonly value: string } => ({
 	fieldId: 'name',
 	value,
 });
 const answer = {
 	mode: 'show',
-	drawerSize: null,
+	drawerSize: '',
 	reply: 'Ready',
-	proposeCard: null,
+	proposeCard: { cardKind: '', targetRef: '', preparedActionId: '' },
 	fills: [],
 	sections: [],
 	viewActions: [],
@@ -120,7 +120,7 @@ async function checkStreaming(page: Page, model: ScriptedModel): Promise<void> {
 	const first = modelGate();
 	const terminal = modelGate();
 	const end = model.enqueue([
-		'{"mode":"propose","drawerSize":null,"reply":"Drafting',
+		'{"mode":"propose","drawerSize":"","reply":"Drafting',
 		first,
 		' now","proposeCard":' +
 			JSON.stringify(proposal) +
@@ -148,9 +148,9 @@ async function checkStreaming(page: Page, model: ScriptedModel): Promise<void> {
 	await edit.fill('Edited by the person');
 	const held = modelGate();
 	const finished = model.enqueue([
-		'{"mode":"show","drawerSize":null,"reply":"Renaming',
+		'{"mode":"show","drawerSize":"","reply":"Renaming',
 		held,
-		'","proposeCard":null,"fills":[{"fieldId":"name","value":"release-lab"}],"sections":[],"viewActions":[]}',
+		'","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"fills":[{"fieldId":"name","value":"release-lab"}],"sections":[],"viewActions":[]}',
 	]);
 	await ask(followUp);
 	await surface.getByText('Renaming', { exact: false }).waitFor();
@@ -273,7 +273,7 @@ async function checkRollback(page: Page, model: ScriptedModel): Promise<void> {
 	for (const operation of ['Stop', 'stall'] as const) {
 		const held = modelGate();
 		const end = model.enqueue([
-			'{"mode":"show","drawerSize":null,"reply":"Partial answer","proposeCard":null,"fills":[{"fieldId":"name","value":"incoming"}',
+			'{"mode":"show","drawerSize":"","reply":"Partial answer","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"fills":[{"fieldId":"name","value":"incoming"}',
 			held,
 			',{"fieldId":"name","value":"late"}],"sections":[],"viewActions":[]}',
 		]);
@@ -313,7 +313,7 @@ async function checkRejections(page: Page, model: ScriptedModel): Promise<void> 
 	const malformed = [
 		JSON.stringify({
 			mode: 'propose',
-			drawerSize: null,
+			drawerSize: '',
 			reply: 'Incomplete',
 			fills: [nameFill('invalid')],
 			proposeCard: proposal,
@@ -323,7 +323,16 @@ async function checkRejections(page: Page, model: ScriptedModel): Promise<void> 
 		JSON.stringify({ ...answer, commit: { actionId: 'create' } }),
 		JSON.stringify({
 			...answer,
-			viewActions: [{ kind: 'open-detail', itemKind: 'passkey', itemId: 'unpublished' }],
+			viewActions: [
+				{
+					kind: 'open-detail',
+					page: '',
+					filterId: '',
+					value: '',
+					itemKind: 'passkey',
+					itemId: 'unpublished',
+				},
+			],
 		}),
 		'Sorry, not a document.',
 	];
@@ -355,9 +364,9 @@ async function checkRejections(page: Page, model: ScriptedModel): Promise<void> 
 	await reopenAgent(page);
 	const held = modelGate();
 	const cancelled = model.enqueue([
-		'{"mode":"show","drawerSize":null,"reply":"Early',
+		'{"mode":"show","drawerSize":"","reply":"Early',
 		held,
-		' late arrival","proposeCard":null,"fills":[],"sections":[],"viewActions":[]}',
+		' late arrival","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"fills":[],"sections":[],"viewActions":[]}',
 	]);
 	await ask('Hold this answer');
 	await surface.getByText('Early', { exact: false }).waitFor();
