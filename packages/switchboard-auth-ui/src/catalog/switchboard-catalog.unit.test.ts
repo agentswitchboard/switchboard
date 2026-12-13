@@ -8,6 +8,7 @@ import {
 	SwitchboardReadOnlySectionSchema,
 	SwitchboardTaskStreamFrameSchema,
 	ClarifyChoiceSchema,
+	projectStrictProviderJsonSchema,
 } from './switchboard-catalog';
 
 describe('ClarifyChoiceSchema structured entity rows', () => {
@@ -66,6 +67,87 @@ function walkStrictSchemaObjects(node: unknown, path = '$'): void {
 		walkStrictSchemaObjects(value, `${path}.${key}`);
 	}
 }
+
+describe('projectStrictProviderJsonSchema', () => {
+	const nullType = { type: 'null' };
+	const stringType = { type: 'string' };
+	const firstTag = { type: 'string', const: 'first' };
+	const tags = { type: 'string', enum: ['second', 'first'] };
+
+	it.each(['string', 'boolean', 'number', 'integer'])(
+		'collapses nullable %s in either order',
+		(type: string) => {
+			for (const anyOf of [
+				[{ type }, nullType],
+				[nullType, { type }],
+			]) {
+				expect(projectStrictProviderJsonSchema({ anyOf })).toEqual({ type: [type, 'null'] });
+			}
+		},
+	);
+
+	it('preserves nullable constraints and siblings of anyOf', () => {
+		for (const schema of [
+			{ anyOf: [tags, nullType] },
+			{ anyOf: [firstTag, nullType] },
+			{
+				anyOf: [
+					{ type: 'object', properties: {}, required: [], additionalProperties: false },
+					nullType,
+				],
+			},
+			{ anyOf: [stringType, nullType], title: 'Label' },
+			{ anyOf: [stringType, { type: 'null', const: null }] },
+		]) {
+			expect(projectStrictProviderJsonSchema(schema)).toEqual(schema);
+		}
+	});
+
+	it('merges projected alternatives in first-seen order across unrelated branches', () => {
+		const values = { type: 'array', items: stringType };
+		const first = { type: 'object', properties: { tag: firstTag, values } };
+		const second = {
+			type: 'object',
+			properties: { values: { items: stringType, type: 'array' }, tag: tags },
+		};
+		const third = {
+			type: 'object',
+			properties: { tag: { type: 'string', const: 'third' }, values },
+		};
+		const projected = projectStrictProviderJsonSchema({ oneOf: [first, nullType, second, third] });
+		expect(projected).toEqual({
+			anyOf: [
+				{
+					type: 'object',
+					properties: { tag: { type: 'string', enum: ['first', 'second', 'third'] }, values },
+					required: ['tag', 'values'],
+					additionalProperties: false,
+				},
+				nullType,
+			],
+		});
+	});
+
+	it('keeps different keys, incompatible values and extra keywords separate', () => {
+		const first = {
+			type: 'object',
+			properties: { tag: firstTag },
+			required: ['tag'],
+			additionalProperties: false,
+		};
+		for (const other of [
+			{ ...first, properties: { label: tags }, required: ['label'] },
+			{ ...first, properties: { tag: stringType } },
+			{ ...first, properties: { tag: { ...tags, title: 'Restricted' } } },
+			{ ...first, properties: { tag: { type: 'string', enum: ['second', null] } } },
+			{ ...first, properties: { tag: tags }, title: 'Specific' },
+		]) {
+			const schema = { anyOf: [first, other] };
+			expect(projectStrictProviderJsonSchema(schema)).toEqual(schema);
+		}
+	});
+});
+
 describe('Task provider schema and local navigation', () => {
 	it('recognizes exact navigation phrases without interpreting a draft as navigation', () => {
 		expect(matchAuthFastSearchHit('  SHOW approvals ')).toEqual({
@@ -95,6 +177,7 @@ describe('Task provider schema and local navigation', () => {
 			'pattern',
 			'format',
 		]);
+		const unionPaths: string[] = [];
 		const walkProviderConstraints = (node: unknown, path = '$'): void => {
 			if (typeof node !== 'object' || node === null) return;
 			if (Array.isArray(node)) {
@@ -106,6 +189,7 @@ describe('Task provider schema and local navigation', () => {
 			const record = Object.fromEntries(Object.entries(node));
 			for (const [key, value] of Object.entries(record)) {
 				expect(bannedKeywords.has(key), `${path} must not contain "${key}"`).toBe(false);
+				if (key === 'anyOf') unionPaths.push(path);
 				walkProviderConstraints(value, `${path}.${key}`);
 			}
 			// Nullable enums must never combine array type with enum.
@@ -114,6 +198,15 @@ describe('Task provider schema and local navigation', () => {
 			}
 		};
 		walkProviderConstraints(SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA);
+		expect(unionPaths.toSorted()).toEqual([
+			'$.properties.drawerSize',
+			'$.properties.proposeCard',
+			'$.properties.sections.items',
+			'$.properties.viewActions.items',
+		]);
+		expect(
+			new TextEncoder().encode(JSON.stringify(SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA)).byteLength,
+		).toBeLessThanOrEqual(3800);
 
 		const drawerSizeProp =
 			typeof SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA.properties === 'object' &&
@@ -123,6 +216,65 @@ describe('Task provider schema and local navigation', () => {
 				: null;
 		expect(drawerSizeProp).toEqual({
 			anyOf: [{ type: 'string', enum: ['sm', 'md', 'lg'] }, { type: 'null' }],
+		});
+	});
+
+	it('keeps every section and action kind in six section and three action branches', () => {
+		const nullableString = { type: ['string', 'null'] };
+		expect(SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA.properties).toMatchObject({
+			proposeCard: {
+				anyOf: [
+					{
+						type: 'object',
+						properties: { targetRef: nullableString, preparedActionId: nullableString },
+					},
+					{ type: 'null' },
+				],
+			},
+			sections: {
+				items: {
+					anyOf: [
+						{ properties: { kind: { const: 'dataTable' } } },
+						{
+							properties: {
+								kind: { type: 'string', enum: ['approvalSummaryList', 'boardInboxList'] },
+								filter: { type: 'string', enum: ['all', 'machine-login', 'needs-you', 'active'] },
+								workspaceId: nullableString,
+							},
+						},
+						{
+							properties: {
+								kind: { const: 'liveAgentsList' },
+								workspaceId: nullableString,
+								machineId: nullableString,
+							},
+						},
+						{ properties: { kind: { const: 'statusNotice' } } },
+						{ properties: { kind: { const: 'keyValueList' } } },
+						{
+							properties: {
+								kind: { const: 'timelineList' },
+								entries: { items: { properties: { detail: nullableString } } },
+							},
+						},
+					],
+				},
+			},
+			viewActions: {
+				items: {
+					anyOf: [
+						{ properties: { kind: { const: 'go-to-page' } } },
+						{ properties: { kind: { const: 'set-filter' } } },
+						{
+							properties: {
+								kind: { type: 'string', enum: ['select-item', 'open-detail'] },
+								itemKind: { type: 'string' },
+								itemId: { type: 'string' },
+							},
+						},
+					],
+				},
+			},
 		});
 	});
 });
@@ -146,6 +298,18 @@ describe('Board context and read-only filters', () => {
 		availableCardKinds: [],
 	};
 	const context = { ...previous, knownThreads: [thread], knownLiveAgents: [agent] };
+	it.each([
+		{ kind: 'approvalSummaryList', valid: 'machine-login', invalid: 'needs-you' },
+		{ kind: 'boardInboxList', valid: 'needs-you', invalid: 'machine-login' },
+	])('enforces the filter belonging to $kind after projection', ({ kind, valid, invalid }) => {
+		const section = { kind, workspaceId: null };
+		expect(SwitchboardReadOnlySectionSchema.safeParse({ ...section, filter: valid }).success).toBe(
+			true,
+		);
+		expect(
+			SwitchboardReadOnlySectionSchema.safeParse({ ...section, filter: invalid }).success,
+		).toBe(false);
+	});
 	it('requires both collections and accepts exactly fifty of each at the field limits', () => {
 		expect(AgentLocationContextSchema.safeParse(previous).success).toBe(false);
 		expect(
