@@ -248,6 +248,53 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 		}
 	});
 
+	it.each([null, { filterId: 'threads', label: 'Inbox' }])(
+		'rejects set-filter for approvals before streaming it when location.listFilter is %j',
+		(listFilter: ComposerTaskRequest['location']['listFilter']): void => {
+			const emitter = createStreamingComposedViewEmitter(
+				{},
+				{
+					...VALID_REQUEST,
+					location: { ...VALID_REQUEST.location, listFilter },
+				},
+			);
+			const wire = encodeProviderWireEnvelope({
+				...VALID_SHOW_VIEW,
+				viewActions: [{ kind: 'set-filter', filterId: 'approvals', value: 'machine-login' }],
+			});
+
+			const pushed = emitter.pushDelta(JSON.stringify(wire));
+
+			expect(pushed).toMatchObject({
+				ok: false,
+				code: 'view-rejected',
+				message: 'Unknown filter.',
+			});
+		},
+	);
+
+	it('streams set-filter when the action matches location.listFilter.filterId', (): void => {
+		const emitter = createStreamingComposedViewEmitter(
+			{},
+			{
+				...VALID_REQUEST,
+				location: {
+					...VALID_REQUEST.location,
+					listFilter: { filterId: 'threads', label: 'Inbox' },
+				},
+			},
+		);
+		const view: SwitchboardTaskProviderEnvelope = {
+			...VALID_SHOW_VIEW,
+			viewActions: [{ kind: 'set-filter', filterId: 'threads', value: 'machine-login' }],
+		};
+
+		const pushed = emitter.pushDelta(JSON.stringify(encodeProviderWireEnvelope(view)));
+
+		expect(pushed.ok).toBe(true);
+		expect(emitter.finish()).toMatchObject({ ok: true, view });
+	});
+
 	it('completes SSE immediately on [DONE] without waiting for transport EOF, and rejects premature EOF, error events, malformed SSE data, and non-stop finish_reason (P1-4)', async () => {
 		const validJson = JSON.stringify(encodeProviderWireEnvelope(VALID_SHOW_VIEW));
 		const encoder = new TextEncoder();
