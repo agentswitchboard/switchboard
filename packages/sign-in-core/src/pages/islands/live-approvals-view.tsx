@@ -72,6 +72,7 @@ type CentralApprovalsState =
 			readonly views: readonly WireApprovalRequestView[];
 			/** Central holds waiting requests beyond the ones listed. */
 			readonly hasMoreWaiting: boolean;
+			readonly historyFailed: boolean;
 	  }
 	| { readonly kind: 'not-permitted' }
 	| { readonly kind: 'unavailable' };
@@ -84,6 +85,8 @@ interface RetainedDecision {
 
 const notPermittedWords = 'You do not have permission to decide approvals in this organization.';
 const unavailableWords = 'Approvals are unavailable right now. Refresh to try again.';
+const historyUnavailableWords =
+	'Older approval history could not be loaded right now. Waiting approvals are still shown.';
 export const moreWaitingWords =
 	'Showing the newest waiting approvals; more waiting requests remain in Central.';
 const unreadAfterDecisionWords =
@@ -131,6 +134,11 @@ function withoutRequest(set: ReadonlySet<string>, requestId: string): ReadonlySe
 export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactElement {
 	const { organizationId, personLink, onWaitingCountChange } = props;
 	const now = props.now ?? Date.now;
+	const [deadlineTick, setDeadlineTick] = React.useState(now);
+	React.useEffect(() => {
+		const timer = window.setInterval(() => setDeadlineTick(now()), 30_000);
+		return (): void => window.clearInterval(timer);
+	}, [now]);
 	const [central, setCentral] = React.useState<CentralApprovalsState>({ kind: 'loading' });
 	const [refreshing, setRefreshing] = React.useState(true);
 	const [notice, setNotice] = React.useState<string | null>(null);
@@ -164,7 +172,10 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 	const sessionApprovals = useLiveSessionApprovals({
 		scope: loadedFor,
 		linkRef,
-		now,
+		deadlineTick,
+		...(props.focusedApprovalId === undefined
+			? {}
+			: { focusedApprovalId: props.focusedApprovalId }),
 		factorsAvailable: props.sessionApprovalFactors !== undefined,
 		...(props.sessionApprovalFactors?.confirmPasskey === undefined
 			? {}
@@ -178,17 +189,34 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		async (link: OrganizationAdminLink): Promise<void> => {
 			loadGeneration.current += 1;
 			const generation = loadGeneration.current;
-			const providerListing = loadPersonApprovalsInbox({ link });
+			const currentLoad = (): boolean =>
+				generation === loadGeneration.current && linkRef.current === link;
+			const providerListing = loadPersonApprovalsInbox({
+				link,
+				onWaiting: (waiting): void => {
+					if (!currentLoad()) return;
+					setCentral({
+						kind: 'loaded',
+						views: waiting.views,
+						hasMoreWaiting: waiting.hasMoreWaiting,
+						historyFailed: false,
+					});
+				},
+			});
 			const sessionListing = reloadSessions(link);
 			const loaded = await providerListing;
-			if (generation !== loadGeneration.current || linkRef.current !== link) return;
-			setCentral(
-				loaded.kind === 'loaded'
-					? { kind: 'loaded', views: loaded.views, hasMoreWaiting: loaded.hasMoreWaiting }
-					: loaded,
-			);
+			if (!currentLoad()) return;
+			setCentral((current) => {
+				if (loaded.kind !== 'loaded') return loaded;
+				if (current.kind !== 'loaded') return current;
+				if (loaded.historyFailure !== undefined) return { ...current, historyFailed: true };
+				// A decision may already have reread a waiting row while history was in flight.
+				const byId = new Map(loaded.views.map((view) => [view.requestId, view]));
+				for (const view of current.views) byId.set(view.requestId, view);
+				return { ...current, views: [...byId.values()] };
+			});
 			await sessionListing;
-			if (generation === loadGeneration.current && linkRef.current === link) setRefreshing(false);
+			if (currentLoad()) setRefreshing(false);
 		},
 		[reloadSessions],
 	);
@@ -247,13 +275,13 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 			views === null
 				? []
 				: views.map((view) => {
-						const record = mapWireRequestViewToApprovalRecord(view, now());
+						const record = mapWireRequestViewToApprovalRecord(view, deadlineTick);
 						const settlement = settlements.get(view.requestId);
 						return settlement === undefined || settlement.kind === 'gone'
 							? record
 							: settleApprovalRecord(record, settlement);
 					}),
-		[views, settlements, now],
+		[views, settlements, deadlineTick],
 	);
 	const waitingCount =
 		records.filter((record) => record.status === 'waiting').length +
@@ -369,8 +397,6 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 				? unavailableWords
 				: null;
 	const sessionsUnavailable = sessionApprovalsUnavailable(sessionApprovals.listing);
-	const hasMoreSessions =
-		sessionApprovals.listing.kind === 'loaded' && sessionApprovals.listing.hasMore;
 	const shownWords =
 		sessionApprovals.notice ??
 		notice ??
@@ -397,7 +423,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 					sessionActionFocus={
 						focusedSession
 							? 'visible'
-							: sessionApprovals.listing.kind === 'loading'
+							: sessionApprovals.listing.kind === 'loading' || sessionApprovals.searchingFocused
 								? 'loading'
 								: 'absent'
 					}
@@ -447,6 +473,11 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 							<AlertDescription>{shownWords}</AlertDescription>
 						</Alert>
 					)}
+					{central.kind === 'loaded' && central.historyFailed ? (
+						<Alert variant="warning">
+							<AlertDescription>{historyUnavailableWords}</AlertDescription>
+						</Alert>
+					) : null}
 				</div>
 				{central.kind === 'loading' ? (
 					<div
@@ -488,9 +519,21 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 						finish={confirmation.finish}
 					/>
 				)}
-				{hasMoreSessions ? (
+				{sessionApprovals.hasMore ? (
 					<Alert variant="warning">
-						<AlertDescription>More session approvals remain in Central.</AlertDescription>
+						<AlertDescription>
+							<Button
+								type="button"
+								size="xs"
+								variant="secondary"
+								disabled={sessionApprovals.loadingMore}
+								onClick={(): void => {
+									void sessionApprovals.loadMore();
+								}}
+							>
+								{sessionApprovals.loadingMore ? 'Loading more…' : 'Load more session approvals'}
+							</Button>
+						</AlertDescription>
 					</Alert>
 				) : null}
 				{/* The focused approval's own read shows it even when the listing failed. */}

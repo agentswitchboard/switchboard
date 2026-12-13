@@ -108,6 +108,14 @@ export interface M2ApprovalsInboxViewProps {
 
 const ALL_WORKSPACES_VALUE = 'all';
 
+function workspaceFilterKey(record: ApprovalInboxEntry): string | undefined {
+	return 'workspaceId' in record &&
+		record.workspaceId !== undefined &&
+		record.workspaceId.length > 0
+		? record.workspaceId
+		: record.workspace;
+}
+
 function assertNever(value: never): never {
 	throw new Error(`Unhandled M2 approval request kind: ${JSON.stringify(value)}`);
 }
@@ -172,18 +180,25 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 	const waitingCount = requests.filter(grace.isWaiting).length;
 
 	const workspaces = useMemo(() => {
-		const counts = new Map<string, number>();
-		for (const { workspace } of requests) {
-			if (workspace !== undefined) counts.set(workspace, (counts.get(workspace) ?? 0) + 1);
+		const options = new Map<string, { value: string; label: string; count: number }>();
+		for (const record of requests) {
+			const key = workspaceFilterKey(record);
+			if (key === undefined) continue;
+			const existing = options.get(key);
+			if (existing === undefined)
+				options.set(key, { value: key, label: record.workspace ?? key, count: 1 });
+			else existing.count++;
 		}
-		return Array.from(counts, ([label, count]) => ({ value: label, label, count }));
+		return [...options.values()];
 	}, [requests]);
 
 	const filteredRequests = requests.filter((record) => {
 		const isWaiting = grace.isWaiting(record);
 		if (activeStatus === 'waiting' && !isWaiting) return false;
 		if (activeStatus === 'terminal' && isWaiting) return false;
-		return activeWorkspace === ALL_WORKSPACES_VALUE || record.workspace === activeWorkspace;
+		return (
+			activeWorkspace === ALL_WORKSPACES_VALUE || workspaceFilterKey(record) === activeWorkspace
+		);
 	});
 
 	const findWaitingRecord = (requestId: string): ApprovalRequestRecord | undefined => {
@@ -318,7 +333,7 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 					<div className="flex min-w-0 flex-col gap-3.5">
 						{filteredRequests.map((record) => {
 							const detailsInteraction = grace.detailsFor(record);
-							const workspace = record.workspace;
+							const workspace = workspaceFilterKey(record);
 							const onSelectWorkspace =
 								workspace === undefined
 									? {}

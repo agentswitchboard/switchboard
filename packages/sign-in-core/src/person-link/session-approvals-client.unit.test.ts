@@ -38,6 +38,7 @@ it('carries the cursor and filters forward and returns the combined pages', asyn
 		kind: 'loaded',
 		approvals: [admissionApproval, createSessionApproval],
 		hasMore: false,
+		nextCursor: null,
 	});
 	expect(central.sent.map(({ call, body }) => ({ call, body }))).toEqual(
 		[null, cursor].map((after) => ({
@@ -69,10 +70,85 @@ it('bounds an advancing page walk and rejects a stalled cursor', async () => {
 		});
 		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
 		expect(await listMyMachineSessionApprovals(link)).toEqual(
-			stalled ? { kind: 'unavailable' } : { kind: 'loaded', approvals: [], hasMore: true },
+			stalled
+				? { kind: 'unavailable' }
+				: {
+						kind: 'loaded',
+						approvals: [],
+						hasMore: true,
+						nextCursor: {
+							ownerPersonId: admissionApproval.ownerPersonId,
+							approvalId: '01890f2e-7b4c-7cc0-98c4-000000000010',
+						},
+					},
 		);
 		expect(central.sent).toHaveLength(stalled ? 2 : 10);
 	}
+});
+
+it('resumes at row 1,001 and stops a focused walk on its page with a usable next cursor', async () => {
+	const rows = Array.from({ length: 1101 }, (_, index) => ({
+		...admissionApproval,
+		approvalId: `01890f2e-7b4c-7cc0-98c4-${String(index + 1).padStart(12, '0')}`,
+	}));
+	const central = scriptedCentral({
+		reply: ({ body }) => {
+			const after = body['after'];
+			const start =
+				after !== null && typeof after === 'object' && 'approvalId' in after
+					? rows.findIndex((row) => row.approvalId === after.approvalId) + 1
+					: 0;
+			const approvals = rows.slice(start, start + 100);
+			const last = approvals.at(-1);
+			const next =
+				last === undefined || start + 100 >= rows.length
+					? null
+					: { ownerPersonId: last.ownerPersonId, approvalId: last.approvalId };
+			return { kind: 'answer', body: { result: 'page', approvals, next } };
+		},
+	});
+	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+	const first = await listMyMachineSessionApprovals(link);
+	if (first.kind !== 'loaded' || !first.hasMore) throw new Error('Expected another page');
+	expect(first.approvals).toHaveLength(1000);
+	expect(first.nextCursor?.approvalId).toBe(rows[999]?.approvalId);
+	expect(await listMyMachineSessionApprovals(link, undefined, { after: first.nextCursor })).toEqual(
+		{
+			kind: 'loaded',
+			approvals: rows.slice(1000),
+			hasMore: false,
+			nextCursor: null,
+		},
+	);
+	const targetApprovalId = '01890f2e-7b4c-7cc0-98c4-000000001001';
+	const focused = await listMyMachineSessionApprovals(link, undefined, { targetApprovalId });
+	if (focused.kind !== 'loaded') throw new Error('Expected a focused listing');
+	expect(focused.approvals[1000]?.approvalId).toBe(targetApprovalId);
+	expect(focused.hasMore).toBe(true);
+	expect(focused.nextCursor?.approvalId).toBe(rows[1099]?.approvalId);
+	expect(central.sent).toHaveLength(10 + 2 + 11);
+});
+
+it('rejects a stalled continuation even if that page contains the target', async () => {
+	const after = {
+		ownerPersonId: admissionApproval.ownerPersonId,
+		approvalId: admissionApproval.approvalId,
+	};
+	const central = scriptedCentral({
+		reply: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [createSessionApproval], next: after },
+		}),
+	});
+	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+	expect(
+		await listMyMachineSessionApprovals(link, undefined, {
+			after,
+			targetApprovalId: createSessionApproval.approvalId,
+			maxPages: 1,
+		}),
+	).toEqual({ kind: 'unavailable' });
+	expect(central.sent).toHaveLength(1);
 });
 
 it.each([false, true])(

@@ -21,11 +21,13 @@ type SessionApprovalFailure =
 	| { readonly kind: 'unavailable' };
 
 export type SessionApprovalsListing =
-	| {
+	| ({
 			readonly kind: 'loaded';
 			readonly approvals: readonly SessionActionApprovalRecord[];
-			readonly hasMore: boolean;
-	  }
+	  } & (
+			| { readonly hasMore: false; readonly nextCursor: null }
+			| { readonly hasMore: true; readonly nextCursor: SessionApprovalCursor }
+	  ))
 	| SessionApprovalFailure;
 
 export type SessionApprovalDecisionOutcome =
@@ -34,7 +36,8 @@ export type SessionApprovalDecisionOutcome =
 	| SessionApprovalFailure;
 
 const pageLimit = 100;
-const maxPages = 10;
+const defaultMaxPages = 10;
+export const maxFocusedPages = 100;
 
 export async function listMyMachineSessionApprovals(
 	link: OrganizationAdminLink,
@@ -45,10 +48,21 @@ export async function listMyMachineSessionApprovals(
 		workspaceId: null,
 		kind: null,
 	},
+	options: {
+		readonly after?: SessionApprovalCursor | null;
+		readonly maxPages?: number;
+		readonly targetApprovalId?: string;
+	} = {},
 ): Promise<SessionApprovalsListing> {
-	let after: SessionApprovalCursor | null = null;
+	const {
+		targetApprovalId,
+		maxPages = targetApprovalId === undefined ? defaultMaxPages : maxFocusedPages,
+	} = options;
+	if (!Number.isSafeInteger(maxPages) || maxPages < 1) return { kind: 'unavailable' };
+	let after = options.after ?? null;
 	const approvals = new Map<string, SessionActionApprovalRecord>();
-	for (let page = 0; page < maxPages; page += 1) {
+	let pages = 0;
+	do {
 		const outcome: OrganizationAdminCallOutcome<'personSessionApproval'> = await link.sendOnce({
 			call: 'personSessionApproval',
 			body: { operation: 'listMyMachineSessionApprovals', ...filters, after, limit: pageLimit },
@@ -63,7 +77,12 @@ export async function listMyMachineSessionApprovals(
 		if (reply.result !== 'page') return { kind: 'unavailable' };
 		for (const approval of reply.approvals) approvals.set(approval.approvalId, approval);
 		if (reply.next === null)
-			return { kind: 'loaded', approvals: [...approvals.values()], hasMore: false };
+			return {
+				kind: 'loaded',
+				approvals: [...approvals.values()],
+				hasMore: false,
+				nextCursor: null,
+			};
 		if (
 			after !== null &&
 			(reply.next.ownerPersonId !== after.ownerPersonId ||
@@ -72,8 +91,10 @@ export async function listMyMachineSessionApprovals(
 			return { kind: 'unavailable' };
 		}
 		after = reply.next;
-	}
-	return { kind: 'loaded', approvals: [...approvals.values()], hasMore: true };
+		if (targetApprovalId !== undefined && approvals.has(targetApprovalId)) break;
+		pages += 1;
+	} while (pages < maxPages);
+	return { kind: 'loaded', approvals: [...approvals.values()], hasMore: true, nextCursor: after };
 }
 
 /** A same-answer retry must supply the original operation ID. The link does so during step-up. */

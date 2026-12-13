@@ -21,6 +21,7 @@ import {
 	standInCentral,
 	statusWords,
 	timedOutAllowDecline,
+	unmountLiveApprovals,
 	useLiveApprovalsRoot,
 	waitingAllowDecline,
 	type ScriptedReply,
@@ -30,8 +31,110 @@ import {
 	moreWaitingWords,
 } from '#sign-in-core/pages/islands/live-approvals-view';
 import { maxPersonApprovalPages } from '#sign-in-core/pages/islands/person-approvals-calls';
+import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
 useLiveApprovalsRoot();
+
+it('refreshes both deadlines every 30 seconds without fetching again and stops on unmount', async () => {
+	vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+	try {
+		let elapsed = 0;
+		const central = standInCentral({
+			views: [providerApprovalView],
+			sessionApproval: () => ({
+				kind: 'answer',
+				body: { result: 'page', approvals: [admissionApproval], next: null },
+			}),
+		});
+		await renderLiveApprovals({
+			ports: central.ports,
+			now: () => Date.parse('2026-11-23T12:00:30Z') + elapsed,
+		});
+		const callCount = central.calls.length;
+		expect(card(approvalId)?.textContent).toContain('Expires in 59m');
+		expect(card(admissionApproval.approvalId)?.textContent).toContain('Expires in 8m');
+		await React.act(async () => {
+			elapsed = 30_000;
+			vi.advanceTimersByTime(elapsed);
+		});
+		expect(card(admissionApproval.approvalId)?.textContent).toContain('Expires in 7m');
+		await React.act(async () => {
+			elapsed = 90_000;
+			vi.advanceTimersByTime(60_000);
+		});
+		expect(card(approvalId)?.textContent).toContain('Expires in 58m');
+		expect(central.calls).toHaveLength(callCount);
+		expect(central.sessionCalls).toHaveLength(1);
+		await unmountLiveApprovals();
+		expect(vi.getTimerCount()).toBe(0);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it('accepts a decision while history is held, before the next history read', async () => {
+	const held = Promise.withResolvers<ScriptedReply>();
+	const central = standInCentral({
+		views: [waitingAllowDecline, timedOutAllowDecline],
+		list: (body) =>
+			body['filter'] === 'all' ? { kind: 'held', release: held.promise } : undefined,
+		decide: () => {
+			central.views.set(allowDeclineId, decidedAllowDeclineView(allowDeclineId, allowOptionId));
+			return {
+				kind: 'answer',
+				body: {
+					kind: 'savedDecision',
+					decision: {
+						by: { kind: 'person', personId },
+						answer: { kind: 'approval', optionId: allowOptionId },
+					},
+				},
+			};
+		},
+	});
+	await renderLiveApprovals({ ports: central.ports });
+	expect(central.calls.at(-1)?.body['filter']).toBe('all');
+	const allow = cardButton(allowDeclineId, 'Allow');
+	expect(allow?.disabled).toBe(false);
+	await click(allow);
+	expect(allow?.disabled).toBe(true);
+	await React.act(async () => {
+		held.resolve({
+			kind: 'answer',
+			body: {
+				kind: 'page',
+				items: [waitingAllowDecline, timedOutAllowDecline].map(listedSummary),
+				next: null,
+			},
+		});
+	});
+	expect(central.calls[3]?.call).toBe('decidePersonApproval');
+	await click(pageButton('All (2)'));
+	expect(card(allowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('decided');
+	expect(card(endedAllowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('timedOut');
+});
+
+it.each(['list', 'read'])(
+	'keeps waiting cards actionable after a history %s failure',
+	async (failure) => {
+		const central = standInCentral({
+			views: [waitingAllowDecline, timedOutAllowDecline],
+			list: (body) =>
+				failure === 'list' && body['filter'] === 'all'
+					? { kind: 'refuse', reason: { kind: 'notPermitted' } }
+					: undefined,
+			read: (id) => (id === endedAllowDeclineId ? { kind: 'close' } : undefined),
+		});
+		await renderLiveApprovals({ ports: central.ports });
+		expect(statusWords()).toContain(
+			'Older approval history could not be loaded right now. Waiting approvals are still shown.',
+		);
+		expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
+		await click(cardButton(allowDeclineId, 'Allow'));
+		expect(central.decisions()).toHaveLength(1);
+		expect(card(allowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('expired');
+	},
+);
 
 it("renders central's approvals above the machine logins and counts the waiting ones", async () => {
 	// Arrange
@@ -75,9 +178,9 @@ it("renders central's approvals above the machine logins and counts the waiting 
 	// Waiting requests are listed on their own first; the history listing adds only the ended one.
 	expect(central.calls).toStrictEqual([
 		{ call: 'listPersonApprovals', body: { filter: 'waiting' } },
-		{ call: 'listPersonApprovals', body: { filter: 'all' } },
 		{ call: 'readPersonApproval', body: { requestId: approvalId } },
 		{ call: 'readPersonApproval', body: { requestId: allowDeclineId } },
+		{ call: 'listPersonApprovals', body: { filter: 'all' } },
 		{ call: 'readPersonApproval', body: { requestId: endedAllowDeclineId } },
 	]);
 	expect(document.querySelector('[data-sb-live-approvals-more-waiting]')).toBeNull();

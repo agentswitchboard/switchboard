@@ -328,19 +328,22 @@ export function useLiveApprovalsRoot(): void {
 		root = createRoot(host);
 	});
 	afterEach(async () => {
-		if (root !== null) {
-			await React.act(async () => {
-				root?.unmount();
-			});
-			root = null;
-		}
+		await unmountLiveApprovals();
 		host?.remove();
 		host = null;
 		vi.unstubAllGlobals();
 	});
 }
 
+export async function unmountLiveApprovals(): Promise<void> {
+	await React.act(async () => {
+		root?.unmount();
+	});
+	root = null;
+}
+
 export async function renderLiveApprovals(props: {
+	readonly now?: () => number;
 	readonly ports: PersonLinkCallPorts;
 	readonly pendingLogins?: readonly PendingMachineLoginRow[];
 	readonly waitingCounts?: number[];
@@ -357,7 +360,7 @@ export async function renderLiveApprovals(props: {
 				pendingLogins: props.pendingLogins ?? [
 					{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' },
 				],
-				now: fixedNow,
+				now: props.now ?? fixedNow,
 				...(props.focusedApprovalId === undefined
 					? {}
 					: { focusedApprovalId: props.focusedApprovalId }),
