@@ -1,0 +1,148 @@
+import { Button } from '@agent-collaboration/switchboard-ui';
+import { ArrowRightIcon } from 'lucide-react';
+import type { ReactElement, ReactNode } from 'react';
+
+import type {
+	ApprovalWorkbenchItem,
+	ApprovalWorkbenchRelatedThread,
+} from './approvals-workbench-model';
+import { ApprovalWorkspaces } from './approvals-workbench-queue-pane';
+
+function ContextSection(props: {
+	readonly title: string;
+	readonly children: ReactNode;
+}): ReactElement {
+	return (
+		<section className="flex min-w-0 flex-col gap-2.5">
+			<h3 className="text-xs font-bold text-foreground">{props.title}</h3>
+			{props.children}
+		</section>
+	);
+}
+
+function StatusDot({ online }: { readonly online: boolean }): ReactElement {
+	return (
+		<span
+			aria-hidden="true"
+			className={
+				online
+					? 'size-2 shrink-0 rounded-full bg-positive'
+					: 'size-2 shrink-0 rounded-full bg-faint-foreground'
+			}
+		/>
+	);
+}
+
+export interface ApprovalWorkbenchContext {
+	readonly online?: boolean;
+	readonly machineOnline?: boolean;
+	readonly relatedThread?: ApprovalWorkbenchRelatedThread;
+	/** The caller supplies a destination only after resolving the session as reachable. */
+	readonly onNudge?: () => void;
+}
+
+export function ApprovalsWorkbenchContextPane(
+	props: ApprovalWorkbenchContext & {
+		readonly item: ApprovalWorkbenchItem;
+		readonly items: readonly ApprovalWorkbenchItem[];
+		readonly historyUnavailable?: boolean;
+		readonly onSelectWorkspace: (id: string) => void;
+	},
+): ReactElement {
+	const { item } = props;
+	const waiting = item.status === 'waiting';
+	const requesterStatus = waiting
+		? props.online === undefined
+			? null
+			: props.online
+				? 'Online'
+				: 'Offline'
+		: item.outcomeLabel;
+	const subtitle = [item.harness, item.machineLabel, requesterStatus].filter(Boolean).join(' · ');
+	const related = props.relatedThread;
+	const machine = item.machineId ?? item.machineLabel;
+	const earlier = props.items.filter(
+		(other: ApprovalWorkbenchItem): boolean =>
+			other.status !== 'waiting' &&
+			other.requestId !== item.requestId &&
+			((machine !== null && machine === (other.machineId ?? other.machineLabel)) ||
+				(item.sessionId !== null && item.sessionId === other.sessionId) ||
+				item.workspaces.some(({ id }) =>
+					other.workspaces.some((workspace) => workspace.id === id),
+				)),
+	);
+	return (
+		<div className="flex min-w-0 flex-col gap-5 p-3.5 text-xs text-muted-foreground">
+			<ContextSection title="Requested by">
+				<div className="flex min-w-0 items-center gap-2 rounded-lg border border-wb-border bg-wb-raised px-2.5 py-2">
+					{props.online === undefined ? null : <StatusDot online={props.online} />}
+					<div className="min-w-0 flex-1">
+						{item.requester !== null ? (
+							<p className="truncate font-bold text-foreground">{item.requester}</p>
+						) : (
+							<p className="text-muted-foreground">Requester not reported</p>
+						)}
+						{subtitle.length > 0 ? (
+							<p className="mt-0.5 text-faint-foreground wrap-anywhere">{subtitle}</p>
+						) : null}
+					</div>
+					{waiting && item.sessionId !== null && props.onNudge ? (
+						<Button type="button" size="xs" variant="secondary" onClick={props.onNudge}>
+							Nudge
+						</Button>
+					) : null}
+				</div>
+			</ContextSection>
+			{item.workspaces.length > 0 ? (
+				<ContextSection title="Workspace">
+					<div className="flex flex-wrap items-center gap-2">
+						<ApprovalWorkspaces item={item} onSelect={props.onSelectWorkspace} />
+					</div>
+				</ContextSection>
+			) : null}
+			{item.machineLabel === null ? null : (
+				<ContextSection title="Machine">
+					<div className="flex min-w-0 items-center gap-2">
+						{props.machineOnline === undefined ? null : <StatusDot online={props.machineOnline} />}
+						<span className="min-w-0 truncate">{item.machineLabel}</span>
+						{props.machineOnline === undefined ? null : (
+							<span className="ml-auto text-faint-foreground">
+								{props.machineOnline ? 'online' : 'offline'}
+							</span>
+						)}
+					</div>
+				</ContextSection>
+			)}
+			{related ? (
+				<ContextSection title="Related thread">
+					<button
+						type="button"
+						aria-label={`Related thread: ${related.title}`}
+						onClick={related.onOpen}
+						className="flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg border border-wb-border bg-wb-raised px-3 py-2.5 text-left text-sm text-foreground outline-none hover:bg-wb-hover focus-visible:ring-2 focus-visible:ring-ring"
+					>
+						<span className="min-w-0 wrap-anywhere">{related.title}</span>
+						<ArrowRightIcon className="size-4 shrink-0" aria-hidden="true" />
+					</button>
+				</ContextSection>
+			) : null}
+			<ContextSection title="Earlier decisions">
+				{earlier.length === 0 ? (
+					<p className="text-faint-foreground">
+						{props.historyUnavailable === true
+							? 'History unavailable.'
+							: 'No related decisions found.'}
+					</p>
+				) : (
+					<ul className="flex flex-col gap-2">
+						{earlier.map((decision: ApprovalWorkbenchItem): ReactElement => (
+							<li key={decision.requestId} className="wrap-anywhere">
+								{decision.question} · {decision.outcomeLabel}
+							</li>
+						))}
+					</ul>
+				)}
+			</ContextSection>
+		</div>
+	);
+}

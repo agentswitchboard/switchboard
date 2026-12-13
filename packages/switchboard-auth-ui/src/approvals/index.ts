@@ -107,3 +107,28 @@ export {
 	type SessionActionApprovalCardRecord,
 	type SessionActionApprovalDecision,
 } from './session-action-approval-schema';
+
+export {
+	ApprovalsWorkbenchPanel,
+	type ApprovalWorkbenchLocation,
+	type ApprovalsWorkbenchPanelProps,
+} from './approvals-workbench-panel';
+export { type ApprovalWorkbenchContext } from './approvals-workbench-context-pane';
+export {
+	buildApprovalWorkbenchItems,
+	emptyApprovalsQueueFilters,
+	matchesApprovalWorkbenchFilters,
+	remainingApprovalMinutes,
+	type ApprovalWorkbenchItem,
+	type ApprovalWorkbenchWorkspace,
+	type ApprovalWorkbenchRelatedThread,
+	type ApprovalWorkbenchSources,
+	type ApprovalsViewMode,
+	type ApprovalsQueueFilters,
+} from './approvals-workbench-model';
+
+export {
+	ApprovalsWorkbenchStatus,
+	LoadMoreSessionApprovals,
+	RefreshApprovals,
+} from './approvals-workbench-controls';

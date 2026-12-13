@@ -3,6 +3,7 @@ import * as React from 'react';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import type { PublishedAgentLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import {
 	allowDeclineId,
 	allowOptionId,
@@ -109,7 +110,7 @@ it('accepts a decision while history is held, before the next history read', asy
 		});
 	});
 	expect(central.calls[3]?.call).toBe('decidePersonApproval');
-	await click(pageButton('All (2)'));
+	await click(pageButton('All 3'));
 	expect(card(allowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('decided');
 	expect(card(endedAllowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('timedOut');
 });
@@ -136,7 +137,7 @@ it.each(['list', 'read'])(
 	},
 );
 
-it("renders central's approvals above the machine logins and counts the waiting ones", async () => {
+it('shows machine logins in Waiting and reports only Central requests to the shell', async () => {
 	// Arrange
 	const central = standInCentral({
 		views: [providerApprovalView, waitingAllowDecline, timedOutAllowDecline],
@@ -146,24 +147,29 @@ it("renders central's approvals above the machine logins and counts the waiting 
 	// Act
 	await renderLiveApprovals({ ports: central.ports, waitingCounts });
 	await vi.waitFor(() => {
-		expect(document.querySelectorAll('[data-sb-approval-card]')).toHaveLength(2);
+		expect(document.querySelectorAll('[data-sb-approval-card]')).toHaveLength(3);
 	});
 
 	// Assert
 	expect(document.querySelector('[data-sb-view="m2-approvals-inbox"]')?.textContent).toContain(
-		'Waiting (2)',
+		'Waiting 3',
 	);
 	expect(card(endedAllowDeclineId)).toBeNull();
 	expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
-	await click(pageButton('Decided (1)'));
+	await click(pageButton('Decided 1'));
 	expect(card(endedAllowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('timedOut');
 	expect(card(endedAllowDeclineId)?.querySelector('time')?.dateTime).toBe(
 		timedOutAllowDecline.window.deadline,
 	);
 	expect(cardButton(endedAllowDeclineId, 'Allow')).toBeUndefined();
 	expect(card(allowDeclineId)).toBeNull();
-	const machineLogins = document.querySelector('section[aria-label="Machine logins"]');
-	expect(machineLogins?.querySelector('[data-sb-view="pending-machine-logins"]')).not.toBeNull();
+	expect(card('WDJB-MJHT')).toBeNull();
+	await click(pageButton('Waiting 3'));
+	const machineLogins = card('WDJB-MJHT');
+	expect(machineLogins?.getAttribute('data-sb-approval-kind')).toBe('machineLogin');
+	expect(document.querySelector('[data-approval-row="WDJB-MJHT"]')?.textContent).toContain(
+		'build-mac',
+	);
 	expect(machineLogins?.textContent).toContain('build-mac');
 	expect(machineLogins?.querySelector('a[href="/device?user_code=WDJB-MJHT"]')?.textContent).toBe(
 		'Review',
@@ -216,7 +222,7 @@ it('says more waiting requests remain when the waiting listing stops with centra
 	expect(document.querySelector('[data-sb-live-approvals-more-waiting]')?.textContent?.trim()).toBe(
 		moreWaitingWords,
 	);
-	await click(pageButton('Decided (1)'));
+	await click(pageButton('Decided 1'));
 	expect(card(endedAllowDeclineId)).not.toBeNull();
 	expect(statusWords()).toBe('');
 	expect(waitingCounts.at(-1)).toBe(1);
@@ -340,6 +346,63 @@ it.each<{ readonly second: 'Allow' | 'Decline'; readonly sameOperation: boolean 
 	},
 );
 
+function expectUnavailableQueue(): void {
+	const text = document.body.textContent;
+	for (const message of [
+		'Nothing is waiting on you.',
+		'No decided approvals yet.',
+		'No approvals yet.',
+		'No approvals match.',
+		'Agent tool requests and questions',
+		'Waiting 0',
+		'Decided 0',
+		'All 0',
+	])
+		expect(text).not.toContain(message);
+	expect(
+		Array.from(document.querySelectorAll('[role="tab"]'), (tab) => tab.textContent?.trim()),
+	).toEqual(['Waiting', 'Decided', 'All']);
+}
+
+it('keeps all tabs neutral when Central refuses and no machine login is pending', async () => {
+	const central = standInCentral({
+		views: [],
+		list: () => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }),
+	});
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+	expect(statusWords()).toBe(
+		'You do not have permission to decide approvals in this organization.',
+	);
+	expectUnavailableQueue();
+	await click(pageButton('Decided'));
+	expectUnavailableQueue();
+	await click(pageButton('All'));
+	expectUnavailableQueue();
+});
+
+it('withholds empty copy while loading and shows zero counts after a successful empty listing', async () => {
+	const held = Promise.withResolvers<ScriptedReply>();
+	const central = standInCentral({
+		views: [],
+		list: (body) =>
+			body['filter'] === 'waiting' ? { kind: 'held', release: held.promise } : undefined,
+	});
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+	expect(document.querySelector('[aria-label="Loading approvals"]')).not.toBeNull();
+	expect(document.body.textContent).not.toContain('Nothing is waiting on you.');
+	expect(document.body.textContent).not.toContain('Agent tool requests and questions');
+	await React.act(async () => {
+		held.resolve({ kind: 'answer', body: { kind: 'page', items: [], next: null } });
+	});
+	expect(document.body.textContent).toContain('Nothing is waiting on you.');
+	expect(document.body.textContent).toContain('Agent tool requests and questions');
+	expect(pageButton('Waiting 0')).toBeDefined();
+	await click(pageButton('Decided 0'));
+	expect(document.body.textContent).toContain('No decided approvals yet.');
+	await click(pageButton('All 0'));
+	expect(document.body.textContent).toContain('No approvals yet.');
+});
+
 it('says the person may not decide approvals and still shows their machine logins', async () => {
 	// Arrange
 	const central = standInCentral({
@@ -357,8 +420,10 @@ it('says the person may not decide approvals and still shows their machine login
 			'You do not have permission to decide approvals in this organization.',
 		);
 	});
-	expect(document.querySelector('[data-sb-view="m2-approvals-inbox"]')).toBeNull();
-	expect(document.querySelector('[data-sb-view="pending-machine-logins"]')).not.toBeNull();
+	expect(card(allowDeclineId)).toBeNull();
+	expect(document.querySelectorAll('[data-approval-row]')).toHaveLength(1);
+	expect(card('WDJB-MJHT')?.textContent).toContain('build-mac');
+	expectUnavailableQueue();
 	expect(waitingCounts.at(-1)).toBe(0);
 	expect(central.calls).toHaveLength(1);
 });
@@ -377,6 +442,7 @@ it('says approvals are unavailable when central does not answer, and Refresh loa
 	await vi.waitFor(() => {
 		expect(statusWords()).toBe('Approvals are unavailable right now. Refresh to try again.');
 	});
+	expectUnavailableQueue();
 	expect(card(allowDeclineId)).toBeNull();
 
 	// Act
@@ -393,8 +459,9 @@ it('says approvals are unavailable when central does not answer, and Refresh loa
 	expect(statusWords()).toBe('');
 	// The failed load stopped at its first listing; Refresh lists waiting, then all.
 	expect(listings).toBe(3);
+	expect(pageButton('Waiting 1')).toBeDefined();
 	// With no machine login waiting, `/approvals` shows no machine-login card at all.
-	expect(document.querySelector('section[aria-label="Machine logins"]')).toBeNull();
+	expect(document.querySelector('[data-sb-approval-kind="machineLogin"]')).toBeNull();
 	expect(document.querySelector('[data-sb-view="pending-machine-logins"]')).toBeNull();
 });
 
@@ -437,4 +504,70 @@ it.each([
 	});
 	expect(decisionOutcomeWords(outcome)).toBe(words);
 	expect(central.decisions()).toHaveLength(1);
+});
+
+it('reveals loaded decisions in place and keeps machine codes and request bodies out of agent location', async () => {
+	const central = standInCentral({
+		views: [providerApprovalView, waitingAllowDecline, timedOutAllowDecline],
+	});
+	let read: () => PublishedAgentLocation | null = vi.fn();
+	await renderLiveApprovals({
+		ports: central.ports,
+		captureLocation: (get) => {
+			read = get;
+		},
+	});
+	const sent = central.calls.length;
+	expect(read()?.visibleItems.map((item) => item.itemId)).toEqual([approvalId, allowDeclineId]);
+	expect(JSON.stringify(read())).not.toContain('pnpm db:migrate');
+	expect(read()?.availableCardKinds).toEqual(['approvalDecision']);
+	const setFilter = async (value: string): Promise<void> => {
+		await React.act(async () =>
+			read()?.onViewAction?.({ kind: 'set-filter', filterId: 'approvals', value }),
+		);
+		expect(read()?.listFilter).toEqual({ filterId: 'approvals', label: value });
+		expect(pageButton('Reset')).toBeDefined();
+	};
+	await setFilter('machine-login');
+	expect(read()?.selection).toBeNull();
+	expect(read()?.visibleItems).toEqual([]);
+	expect(JSON.stringify(read())).not.toContain('WDJB-MJHT');
+	expect(card('WDJB-MJHT')).not.toBeNull();
+	expect(card(approvalId)).toBeNull();
+	await click(pageButton('Reset'));
+	expect(pageButton('Reset')).toBeUndefined();
+	expect(card(approvalId)).not.toBeNull();
+	await setFilter('decided');
+	expect(read()?.selection?.itemId).toBe(endedAllowDeclineId);
+	await setFilter('all');
+	expect(document.querySelectorAll('[data-approval-row]')).toHaveLength(4);
+	await setFilter('waiting');
+	expect(card(endedAllowDeclineId)).toBeNull();
+	await React.act(async () =>
+		read()?.onViewAction?.({
+			kind: 'open-detail',
+			itemKind: 'approval',
+			itemId: endedAllowDeclineId,
+		}),
+	);
+	expect(
+		card(endedAllowDeclineId)
+			?.closest('[data-approvals-card-item]')
+			?.getAttribute('data-approvals-card-selected'),
+	).toBe('true');
+	expect(read()?.selection?.itemId).toBe(endedAllowDeclineId);
+	await React.act(async () =>
+		read()?.onViewAction?.({ kind: 'select-item', itemKind: 'approval', itemId: allowDeclineId }),
+	);
+	expect(read()?.selection).toEqual({
+		itemKind: 'approval',
+		itemId: allowDeclineId,
+		title: 'Start a review session',
+	});
+	expect(
+		document
+			.querySelector('[data-approval-row][aria-pressed="true"]')
+			?.getAttribute('data-approval-row'),
+	).toBe(allowDeclineId);
+	expect(central.calls).toHaveLength(sent);
 });

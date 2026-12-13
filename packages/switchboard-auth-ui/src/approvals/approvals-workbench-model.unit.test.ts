@@ -1,0 +1,223 @@
+import { expect, it } from 'vitest';
+
+import type { ApprovalRequestRecord } from './approval-schema';
+import {
+	buildApprovalWorkbenchItems,
+	emptyApprovalsQueueFilters,
+	matchesApprovalWorkbenchFilters,
+	remainingApprovalMinutes,
+} from './approvals-workbench-model';
+import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
+
+const approval = {
+	kind: 'providerApproval',
+	requestId: 'provider-id',
+	expiresLabel: 'Expires in 2h',
+	status: 'waiting',
+	offer: {
+		title: 'Review build',
+		subject: 'Run tests',
+		options: [{ id: 1, label: 'Allow', effect: 'allow', lasts: { kind: 'thisRequest' } }],
+	},
+} satisfies ApprovalRequestRecord;
+const admission = {
+	kind: 'sessionAction',
+	requestId: 'admit',
+	workspaceId: 'team-id',
+	workspace: 'team-id',
+	machineLabel: 'Lab Mac',
+	status: 'waiting',
+	subject: {
+		kind: 'sessionAdmission',
+		agentSessionId: 'local-session-12345678',
+		harness: 'cursor',
+	},
+	expiresLabel: 'Expires in 8m',
+	decidedAt: null,
+	consumedAt: null,
+} satisfies SessionActionApprovalCardRecord;
+
+it.each([
+	['Deadline passed', 0],
+	['Expires in 22s', 0],
+	['8m', 8],
+	['2h', 120],
+	['Expires in 2d', 2880],
+	['>90d', 131040],
+	['Ended', null],
+	['', null],
+] as const)('reads deadline %s', (label, minutes) => {
+	expect(remainingApprovalMinutes(label)).toBe(minutes);
+});
+
+it('pins the deep link, then orders waiting requests by precise deadline with label fallback and unknowns last', () => {
+	const items = buildApprovalWorkbenchItems({
+		requests: [
+			{ ...approval, status: 'expired', requestId: 'expired' },
+			approval,
+			{ ...approval, requestId: 'later', expiresLabel: '2m' },
+			{ ...approval, requestId: 'focused', status: 'decided' },
+		],
+		sessionActions: [admission],
+		pendingLogins: [{ machineLabel: 'Laptop', userCode: 'A-B' }],
+		focusedRequestId: 'focused',
+		nowMs: 1000,
+		deadlineMsByRequestId: new Map([
+			['provider-id', 480999],
+			['later', 481001],
+		]),
+	});
+	expect(items.map((item) => [item.requestId, item.urgent])).toEqual([
+		['focused', false],
+		['provider-id', true],
+		['admit', true],
+		['later', false],
+		['A-B', false],
+		['expired', false],
+	]);
+	expect(items[4]).toMatchObject({
+		kind: 'machineLogin',
+		status: 'waiting',
+		requester: 'Machine login',
+		harness: 'CLI',
+		machineLabel: 'Laptop',
+	});
+});
+
+it('keeps unattributed offers out of machine and workspace filters, without guessing a harness from copy', () => {
+	const [bot, item, machine] = buildApprovalWorkbenchItems({
+		requests: [
+			{ ...approval, offer: { ...approval.offer, description: 'Claude Code' } },
+			{
+				kind: 'providerQuestion',
+				requestId: 'q',
+				status: 'waiting',
+				expiresLabel: '9m',
+				offer: { prompt: 'Ready?', fields: [] },
+				originKind: 'switchboard_bot',
+				workspaceId: 'team-id',
+				workspace: 'Engineering',
+				machineId: null,
+			},
+			{
+				...approval,
+				requestId: 'machine-request',
+				workspaceId: 'team-id',
+				workspace: 'Engineering',
+				originKind: 'machine_session',
+				machineId: 'runner',
+			},
+		],
+	});
+	expect(item).toMatchObject({
+		requester: null,
+		machineId: null,
+		machineLabel: null,
+		workspaces: [],
+		harness: null,
+	});
+	expect(machine).toMatchObject({
+		requester: 'Machine session',
+		machineId: 'runner',
+		harness: null,
+	});
+	expect(bot).toMatchObject({
+		requester: 'Switchboard bot',
+		harness: 'Switchboard',
+		question: 'Ready?',
+	});
+	if (!item) throw new Error('Missing provider approval');
+	expect(
+		matchesApprovalWorkbenchFilters(item, { ...emptyApprovalsQueueFilters, query: 'RUN TESTS' }),
+	).toBe(true);
+	expect(
+		matchesApprovalWorkbenchFilters(item, { ...emptyApprovalsQueueFilters, query: 'undefined' }),
+	).toBe(false);
+});
+
+it('matches the same workspace across name hydration and combines all four filters', () => {
+	for (const workspace of ['team-id', 'Engineering']) {
+		const [item] = buildApprovalWorkbenchItems({ sessionActions: [{ ...admission, workspace }] });
+		if (!item) throw new Error('Missing admission');
+		expect(item).toMatchObject({ requester: '…12345678', harness: 'Cursor' });
+		const filters = {
+			query: '  LOCAL-SESSION ',
+			kind: 'Session admission',
+			workspace: 'team-id',
+			machine: 'Lab Mac',
+		};
+		expect(matchesApprovalWorkbenchFilters(item, filters)).toBe(true);
+		for (const key of Object.keys(filters))
+			expect(matchesApprovalWorkbenchFilters(item, { ...filters, [key]: 'other' })).toBe(false);
+		for (const query of [
+			workspace,
+			'cursor',
+			'lab mac',
+			'admit',
+			'…12345678',
+			'chat session',
+			'team-id',
+		])
+			expect(matchesApprovalWorkbenchFilters(item, { ...filters, query })).toBe(true);
+	}
+});
+
+it('uses only known full-access details and keeps CLI and external origins distinct', () => {
+	const items = buildApprovalWorkbenchItems({
+		sessionActions: [
+			{
+				...admission,
+				subject: {
+					kind: 'sessionFullAccess',
+					requestedBySessionId: null,
+					note: 'Release checks',
+					target: {
+						kind: 'createSession',
+						endpointId: 'runner',
+						operationId: 'op',
+						mode: 'review',
+					},
+				},
+			},
+		],
+		sessionJoins: [
+			{
+				requestId: 'join',
+				sessionId: 'direct',
+				machineLabel: 'Laptop',
+				workspaceId: 'id',
+				workspaceName: 'team',
+				status: 'waiting',
+				expiresLabel: '9m',
+				harness: 'codex',
+			},
+		],
+		externalRequests: [
+			{
+				requestId: 'tool',
+				originKind: 'mcp_tool_call',
+				status: 'decided',
+				workspace: 'project',
+				renderCard: () => {
+					throw new Error('Unexpected render');
+				},
+			},
+		],
+	});
+	expect(items[0]).toMatchObject({
+		requester: 'Machine session',
+		harness: null,
+		label: 'Full access',
+	});
+	expect(items[1]).toMatchObject({ requester: 'direct', label: 'CLI session' });
+	expect(items[2]).toMatchObject({
+		label: 'mcp_tool_call',
+		workspaces: [{ id: 'project', name: 'project' }],
+	});
+	for (const query of ['Release checks', 'review', 'runner'])
+		expect(
+			items.filter((item) =>
+				matchesApprovalWorkbenchFilters(item, { ...emptyApprovalsQueueFilters, query }),
+			),
+		).toEqual([items[0]]);
+});

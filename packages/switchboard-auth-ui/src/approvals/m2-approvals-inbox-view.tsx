@@ -272,7 +272,7 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 			<div className="flex min-w-0 flex-col gap-0.5">
 				<h1 className="text-xl font-semibold tracking-tight text-foreground">Approvals</h1>
 				<p className="text-xs text-muted-foreground">
-					Agent and tool approvals in {props.organizationName}.
+					Review requests for {props.organizationName}.
 				</p>
 			</div>
 			<ApprovalInboxFilters
@@ -298,8 +298,7 @@ export function M2ApprovalsInboxView(props: M2ApprovalsInboxViewProps): ReactEle
 									{props.emptyTitle ?? 'No pending approvals'}
 								</h2>
 								<p className="text-xs text-muted-foreground">
-									{props.emptyDescription ??
-										`Agent tool requests and questions in ${props.organizationName} will appear here.`}
+									{props.emptyDescription ?? 'New requests and questions will appear here.'}
 								</p>
 							</div>
 						</div>

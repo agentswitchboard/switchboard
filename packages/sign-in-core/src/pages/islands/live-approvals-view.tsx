@@ -1,24 +1,36 @@
 /** @jsxImportSource react */
 import {
-	M2ApprovalsInboxView,
-	PendingMachineLoginsCard,
+	ApprovalsWorkbenchPanel,
+	ApprovalsWorkbenchStatus,
+	LoadMoreSessionApprovals,
+	RefreshApprovals,
+	type ApprovalsViewMode,
+	type ApprovalWorkbenchItem,
 	type M2DecideCallRequest,
 	type PendingMachineLoginRow,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
-import { Alert, AlertDescription, Button, Skeleton } from '@agent-collaboration/switchboard-ui';
-import { RefreshCwIcon } from 'lucide-react';
+import {
+	createWorkbenchLayoutStore,
+	defaultWorkbenchPaneSplit,
+} from '@agent-collaboration/switchboard-ui/shell';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import {
 	parseApprovalRequestId,
 	approvalsDeeplinkPath,
 } from '#sign-in-core/contracts/sign-in-navigation';
-import { useAgentLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
+import { useAgentSurfaceWorkbenchSlots } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
+import {
+	AgentPageLocation,
+	type PublishedAgentLocation,
+} from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import {
 	FocusedApprovalPanel,
 	type FocusedLiveApprovalRead,
 	type SessionJoinApprovalPort,
 } from '#sign-in-core/pages/islands/focused-approval-panel';
+import { browserLocalStorage } from '#sign-in-core/pages/islands/live-compose-nudge';
 import {
 	sessionApprovalsUnavailable,
 	sessionDecisionConfirmationWords,
@@ -55,6 +67,9 @@ export interface LiveApprovalsViewProps {
 	readonly sessionApprovalFactors?: SessionApprovalFactors;
 	readonly pendingLogins: readonly PendingMachineLoginRow[];
 	readonly isPhone?: boolean;
+	readonly viewMode?: ApprovalsViewMode;
+	readonly phoneViewSwitch?: React.ReactNode;
+	readonly refreshSlot?: HTMLDivElement | null;
 	/** The clock that labels each request's remaining time; injected so tests fix it. */
 	readonly now?: () => number;
 	/** Central's waiting approvals, so the shell's badge can count them with machine logins. */
@@ -127,12 +142,20 @@ function withoutRequest(set: ReadonlySet<string>, requestId: string): ReadonlySe
 	return next;
 }
 
-/**
- * `/approvals`: the person's approvals from central over one person link for the active
- * organization, decided with one tap, above the machine logins sign-in holds itself.
- */
+/** Only Central items may enter the agent location. Machine login codes stay in the page. */
+function agentItem(item: ApprovalWorkbenchItem): PublishedAgentLocation['visibleItems'][number] {
+	return {
+		itemKind: 'approval',
+		itemId: item.requestId,
+		title:
+			'offer' in item.request && 'title' in item.request.offer
+				? item.request.offer.title
+				: item.label,
+	};
+}
+
 export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactElement {
-	const { organizationId, personLink, onWaitingCountChange } = props;
+	const { organizationId, personLink, onWaitingCountChange, focusedApprovalId } = props;
 	const now = props.now ?? Date.now;
 	const [deadlineTick, setDeadlineTick] = React.useState(now);
 	React.useEffect(() => {
@@ -173,16 +196,13 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		scope: loadedFor,
 		linkRef,
 		deadlineTick,
-		...(props.focusedApprovalId === undefined
-			? {}
-			: { focusedApprovalId: props.focusedApprovalId }),
+		...(focusedApprovalId === undefined ? {} : { focusedApprovalId }),
 		factorsAvailable: props.sessionApprovalFactors !== undefined,
 		...(props.sessionApprovalFactors?.confirmPasskey === undefined
 			? {}
 			: { confirmPasskey: props.sessionApprovalFactors.confirmPasskey }),
 	});
-	const reloadSessions = sessionApprovals.reload;
-	const closeSessions = sessionApprovals.close;
+	const { reload: reloadSessions, close: closeSessions } = sessionApprovals;
 
 	/** Loads central's approvals on `link`; the caller marks the view as refreshing first. */
 	const reload = React.useCallback(
@@ -258,7 +278,6 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		[ensureLink],
 	);
 
-	const focusedApprovalId = props.focusedApprovalId;
 	const views = React.useMemo(
 		() =>
 			shownApprovalViews({
@@ -286,33 +305,24 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 	const waitingCount =
 		records.filter((record) => record.status === 'waiting').length +
 		sessionApprovals.records.filter((record) => record.status === 'waiting').length;
-	const waitingItems = [...records, ...sessionApprovals.records]
-		.filter((record) => record.status === 'waiting')
-		.map((record) => ({
-			itemKind: 'approval',
-			itemId: record.requestId,
-			title:
-				'machineLabel' in record
-					? record.machineLabel
-					: 'title' in record.offer
-						? record.offer.title
-						: 'Pending question',
-		}));
-	useAgentLocation({
-		page: 'approvals',
-		visibleItems: waitingItems,
-		selection: waitingItems.find((item) => item.itemId === focusedApprovalId) ?? null,
-		listFilter: null,
-		availableCardKinds: props.canCreateWorkspace
-			? ['approvalDecision', 'createWorkspace']
-			: ['approvalDecision'],
-		onViewAction: (action) => {
-			if ('itemId' in action) {
-				const id = parseApprovalRequestId(action.itemId);
-				if (id) location.assign(approvalsDeeplinkPath(id));
-			}
-		},
-	});
+	const slots = useAgentSurfaceWorkbenchSlots();
+	const [agentFilter, setAgentFilter] = React.useState<string>();
+	const store = React.useMemo(() => {
+		const storage = browserLocalStorage();
+		return storage === null ? null : createWorkbenchLayoutStore({ storage, organizationId });
+	}, [organizationId]);
+	const [split, setSplit] = React.useState(() => store?.load() ?? defaultWorkbenchPaneSplit);
+	if (loadedFor.organizationId !== organizationId) {
+		setSplit(store?.load() ?? defaultWorkbenchPaneSplit);
+		setAgentFilter(undefined);
+	}
+	const deadlines = React.useMemo(() => {
+		const map = new Map(views?.map((view) => [view.requestId, Date.parse(view.window.deadline)]));
+		if (sessionApprovals.listing.kind === 'loaded')
+			for (const approval of sessionApprovals.listing.approvals)
+				map.set(approval.approvalId, Date.parse(approval.expiresAt));
+		return map;
+	}, [views, sessionApprovals.listing]);
 	const focusedSession = sessionApprovals.records.some(
 		(record) => record.requestId === focusedApprovalId,
 	);
@@ -414,165 +424,176 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 					confirmation.decision,
 				);
 
+	const refresh = (
+		<RefreshApprovals
+			refreshing={refreshing}
+			onRefresh={(): void => {
+				const link = linkRef.current;
+				if (link === null) return;
+				setNotice(null);
+				sessionApprovals.clearNotice();
+				setRefreshing(true);
+				setFocusRefreshToken((current) => current + 1);
+				void reload(link);
+			}}
+		/>
+	);
 	return (
-		<div className="flex min-w-0 flex-col gap-6">
-			{/* At once, never waiting for the inbox: a durable approval reads over its own port. */}
-			{focusedApprovalId !== undefined ? (
-				<FocusedApprovalPanel
-					focusedApprovalId={focusedApprovalId}
-					sessionActionFocus={
-						focusedSession
-							? 'visible'
-							: sessionApprovals.listing.kind === 'loading' || sessionApprovals.searchingFocused
-								? 'loading'
-								: 'absent'
-					}
-					organizationId={organizationId}
-					readLiveApproval={readFocusedLiveApproval}
-					refreshToken={focusRefreshToken}
-					liveApprovalGone={
-						focusedRead !== null &&
-						focusedRead.requestId === focusedApprovalId &&
-						focusedRead.view === null
-					}
-					nextOperationId={personLink.nextId}
-					{...(props.sessionJoinApprovalPort === undefined
-						? {}
-						: { sessionJoinApprovalPort: props.sessionJoinApprovalPort })}
-				/>
-			) : null}
-			<div className="flex flex-col gap-3">
-				<div className="flex items-center justify-end gap-2">
-					<Button
-						type="button"
-						size="xs"
-						variant="secondary"
-						disabled={refreshing}
-						onClick={(): void => {
-							const link = linkRef.current;
-							if (link === null) return;
-							setNotice(null);
-							sessionApprovals.clearNotice();
-							setRefreshing(true);
-							setFocusRefreshToken((current) => current + 1);
-							void reload(link);
+		<div className="flex min-h-0 min-w-0 flex-1 flex-col max-sm:fixed max-sm:inset-x-0 max-sm:top-topbar max-sm:bottom-0">
+			{props.refreshSlot
+				? createPortal(refresh, props.refreshSlot)
+				: props.refreshSlot === undefined
+					? refresh
+					: null}
+			<ApprovalsWorkbenchPanel
+				key={`${organizationId}:${focusedApprovalId ?? ''}`}
+				organizationId={organizationId}
+				organizationName={props.organizationName}
+				requests={records}
+				sessionActions={{
+					requests: sessionApprovals.records,
+					busyRequestIds: sessionApprovals.busyRequestIds,
+					// With a passkey, the card's buttons arm and confirm it themselves.
+					stepUpMode: factors?.confirmPasskey === undefined ? 'immediate' : 'armed-passkey',
+					pendingDecision: sessionApprovals.pendingDecision,
+					onDecide: (requestId, decision): void => {
+						setNotice(null);
+						void sessionApprovals.decide(requestId, decision);
+					},
+				}}
+				{...(focusedApprovalId === undefined ? {} : { focusedRequestId: focusedApprovalId })}
+				nextOperationId={personLink.nextId}
+				allowAbort={false}
+				busyRequestIds={busyRequestIds}
+				onDecide={(request): void => {
+					sessionApprovals.clearNotice();
+					void decide(request);
+				}}
+				{...slots}
+				{...(props.isPhone ? { forcedTier: 'phone' } : {})}
+				viewMode={props.viewMode ?? 'all'}
+				pendingLogins={props.pendingLogins}
+				historyUnavailable={central.kind === 'loaded' && central.historyFailed}
+				loading={central.kind === 'loading' || sessionApprovals.listing.kind === 'loading'}
+				unavailable={central.kind === 'not-permitted' || central.kind === 'unavailable'}
+				nowMs={deadlineTick}
+				deadlineMsByRequestId={deadlines}
+				paneSplit={split}
+				onPaneSplitChange={(next) => {
+					setSplit(next);
+					store?.save(next);
+				}}
+				phoneControls={
+					<>
+						{props.phoneViewSwitch}
+						{props.refreshSlot === undefined ? null : refresh}
+					</>
+				}
+				{...(agentFilter ? { agentFilterLabel: agentFilter } : {})}
+				onResetAgentFilter={() => setAgentFilter(undefined)}
+				renderLocation={({ selected, visible, status, reveal, filter }) => (
+					<AgentPageLocation
+						page="approvals"
+						selection={selected && selected.kind !== 'machineLogin' ? agentItem(selected) : null}
+						visibleItems={visible
+							.filter((item) => item.status === 'waiting' && item.kind !== 'machineLogin')
+							.map(agentItem)}
+						listFilter={{
+							filterId: 'approvals',
+							label: agentFilter ?? (status === 'terminal' ? 'decided' : status),
 						}}
-					>
-						<RefreshCwIcon className="size-3.5" aria-hidden="true" />
-						<span>Refresh</span>
-					</Button>
-				</div>
-				<div
-					role="status"
-					aria-live="polite"
-					data-sb-live-approvals-status=""
-					className="empty:hidden"
-				>
-					{shownWords === null ? null : (
-						<Alert variant="warning">
-							<AlertDescription>{shownWords}</AlertDescription>
-						</Alert>
-					)}
-					{central.kind === 'loaded' && central.historyFailed ? (
-						<Alert variant="warning">
-							<AlertDescription>{historyUnavailableWords}</AlertDescription>
-						</Alert>
-					) : null}
-				</div>
-				{central.kind === 'loading' ? (
-					<div
-						role="region"
-						aria-label="Loading approvals"
-						aria-busy="true"
-						className="flex flex-col gap-3"
-					>
-						<Skeleton size="lg" />
-						<Skeleton size="block" />
-						<Skeleton size="block" />
-					</div>
-				) : null}
-				{central.kind === 'loaded' && central.hasMoreWaiting ? (
-					// Outside the status region, so a decision's words never hide that the list is partial.
-					<div data-sb-live-approvals-more-waiting="">
-						<Alert variant="warning">
-							<AlertDescription>{moreWaitingWords}</AlertDescription>
-						</Alert>
-					</div>
-				) : null}
-				{/*
-				 * Button → Dialog: a passkey confirms from the card's own button with no dialog; this
-				 * dialog opens only when it did not complete, or when no passkey is offered, on the app
-				 * code. The dialog manages its own focus.
-				 */}
-				{confirmation === null || factors === undefined ? null : (
-					<StepUpConfirmation
-						key={`${confirmation.approvalId}:${confirmation.decision}`}
-						presentation="dialog"
-						verify={factors.verifySecondFactor}
-						{...(factors.confirmPasskey === undefined
-							? {}
-							: { confirmPasskey: factors.confirmPasskey })}
-						heading="Confirm your session decision"
-						{...(confirmationWords === undefined ? {} : { description: confirmationWords })}
-						initialMethod={confirmation.initialMethod}
-						initialError={confirmation.initialError}
-						finish={confirmation.finish}
+						availableCardKinds={
+							props.canCreateWorkspace
+								? ['approvalDecision', 'createWorkspace']
+								: ['approvalDecision']
+						}
+						onViewAction={(action) => {
+							if ('itemId' in action && action.itemKind === 'approval') {
+								const id = parseApprovalRequestId(action.itemId);
+								if (id && !reveal(id)) location.assign(approvalsDeeplinkPath(id));
+							}
+							if (action.kind === 'set-filter' && action.filterId === 'approvals') {
+								const value = action.value.toLowerCase();
+								if (
+									value === 'waiting' ||
+									value === 'all' ||
+									value === 'decided' ||
+									value === 'machine-login'
+								) {
+									setAgentFilter(value);
+									if (value === 'machine-login') filter('waiting', 'Machine login');
+									else filter(value === 'decided' ? 'terminal' : value);
+								}
+							}
+						}}
 					/>
 				)}
-				{sessionApprovals.hasMore ? (
-					<Alert variant="warning">
-						<AlertDescription>
-							<Button
-								type="button"
-								size="xs"
-								variant="secondary"
-								disabled={sessionApprovals.loadingMore}
-								onClick={(): void => {
-									void sessionApprovals.loadMore();
-								}}
-							>
-								{sessionApprovals.loadingMore ? 'Loading more…' : 'Load more session approvals'}
-							</Button>
-						</AlertDescription>
-					</Alert>
-				) : null}
-				{/* The focused approval's own read shows it even when the listing failed. */}
-				{views !== null || sessionApprovals.records.length > 0 ? (
-					<M2ApprovalsInboxView
-						key={focusedApprovalId}
-						defaultFilterStatus={focusedApprovalId === undefined ? 'waiting' : 'all'}
-						organizationId={organizationId}
-						organizationName={props.organizationName}
-						requests={records}
-						sessionActions={{
-							requests: sessionApprovals.records,
-							busyRequestIds: sessionApprovals.busyRequestIds,
-							// With a passkey, the card's buttons arm and confirm it themselves.
-							stepUpMode: factors?.confirmPasskey === undefined ? 'immediate' : 'armed-passkey',
-							pendingDecision: sessionApprovals.pendingDecision,
-							onDecide: (requestId, decision): void => {
-								setNotice(null);
-								void sessionApprovals.decide(requestId, decision);
-							},
-						}}
-						{...(focusedApprovalId === undefined ? {} : { focusedRequestId: focusedApprovalId })}
-						nextOperationId={personLink.nextId}
-						allowAbort={false}
-						busyRequestIds={busyRequestIds}
-						onDecide={(request): void => {
-							sessionApprovals.clearNotice();
-							void decide(request);
-						}}
-						{...(props.isPhone === undefined ? {} : { isPhone: props.isPhone })}
-					/>
-				) : null}
-			</div>
-			{/* `/approvals` lists only waiting machine logins; codes are entered on `/device`. */}
-			{props.pendingLogins.length > 0 ? (
-				<section aria-label="Machine logins">
-					<PendingMachineLoginsCard pendingLogins={props.pendingLogins} />
-				</section>
-			) : null}
+				queueFooter={
+					sessionApprovals.hasMore ? (
+						<LoadMoreSessionApprovals
+							loading={sessionApprovals.loadingMore}
+							onLoad={() => {
+								void sessionApprovals.loadMore();
+							}}
+						/>
+					) : null
+				}
+				topBanner={
+					<>
+						{/* At once, never waiting for the inbox: a durable approval reads over its own port. */}
+						{focusedApprovalId !== undefined ? (
+							<FocusedApprovalPanel
+								focusedApprovalId={focusedApprovalId}
+								sessionActionFocus={
+									focusedSession
+										? 'visible'
+										: sessionApprovals.listing.kind === 'loading' ||
+											  sessionApprovals.searchingFocused
+											? 'loading'
+											: 'absent'
+								}
+								organizationId={organizationId}
+								readLiveApproval={readFocusedLiveApproval}
+								refreshToken={focusRefreshToken}
+								liveApprovalGone={
+									focusedRead !== null &&
+									focusedRead.requestId === focusedApprovalId &&
+									focusedRead.view === null
+								}
+								nextOperationId={personLink.nextId}
+								{...(props.sessionJoinApprovalPort === undefined
+									? {}
+									: { sessionJoinApprovalPort: props.sessionJoinApprovalPort })}
+							/>
+						) : null}
+						<ApprovalsWorkbenchStatus
+							message={shownWords}
+							loading={central.kind === 'loading'}
+							historyWarning={
+								central.kind === 'loaded' && central.historyFailed ? historyUnavailableWords : null
+							}
+							moreWaiting={
+								central.kind === 'loaded' && central.hasMoreWaiting ? moreWaitingWords : null
+							}
+						/>
+						{confirmation === null || factors === undefined ? null : (
+							<StepUpConfirmation
+								key={`${confirmation.approvalId}:${confirmation.decision}`}
+								presentation="dialog"
+								verify={factors.verifySecondFactor}
+								{...(factors.confirmPasskey === undefined
+									? {}
+									: { confirmPasskey: factors.confirmPasskey })}
+								heading="Confirm your session decision"
+								{...(confirmationWords === undefined ? {} : { description: confirmationWords })}
+								initialMethod={confirmation.initialMethod}
+								initialError={confirmation.initialError}
+								finish={confirmation.finish}
+							/>
+						)}
+					</>
+				}
+			/>
 		</div>
 	);
 }
