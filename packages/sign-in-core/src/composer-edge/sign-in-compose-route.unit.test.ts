@@ -19,6 +19,8 @@ const VALID_BODY = {
 			{ itemKind: 'workspace', itemId: 'ws-staging', title: 'staging' },
 			{ itemKind: 'passkey', itemId: 'pk-1', title: 'YubiKey 5C' },
 		],
+		knownThreads: [],
+		knownLiveAgents: [],
 		availableCardKinds: ['createWorkspace'],
 	},
 	task: {

@@ -40,6 +40,8 @@ const VALID_COMPOSE_PAYLOAD = {
 			{ itemKind: 'passkey', itemId: 'pk-1', title: 'YubiKey 5C' },
 			{ itemKind: 'approval', itemId: 'approval-1', title: 'Pending approval' },
 		],
+		knownThreads: [],
+		knownLiveAgents: [],
 		availableCardKinds: ['approvalDecision'],
 	},
 	task: { turns: [], draft: null },

@@ -23,6 +23,14 @@ import {
 } from 'lucide-react';
 import type { ReactElement } from 'react';
 
+import type {
+	BoardThreadView,
+	BoardReplyTarget,
+	BoardNudgeTarget,
+	BoardSessionLiveness,
+} from '../admin/boards-inbox-view-model';
+import { BoardInboxList, LiveAgentsList } from './switchboard-board-sections';
+export { composerNudgeTarget } from './switchboard-board-sections';
 import { formatShortId } from '../admin/format-short-id';
 import type {
 	ClarifyTargetKind,
@@ -38,7 +46,26 @@ export interface ComposerApprovalSummaryItem {
 	readonly subtitle?: string;
 }
 
+export interface ComposerLiveAgentItem {
+	readonly actorId: string;
+	readonly displayName: string;
+	readonly workspaceId: string;
+	readonly workspaceName: string;
+	readonly machineId: string;
+	readonly machineLabel: string;
+	readonly sessionId: string;
+	readonly liveness: BoardSessionLiveness;
+	readonly sourceThreadId: string | null;
+	readonly sourceThreadTitle: string | null;
+}
+
 export interface SwitchboardComposerCallbacks {
+	readonly boardThreads?: readonly BoardThreadView[];
+	readonly unreadThreadIds?: ReadonlySet<string>;
+	readonly liveAgents?: readonly ComposerLiveAgentItem[];
+	readonly onSelectBoardThread?: (threadId: string) => void;
+	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
+	readonly onNudgeAgent?: (target: BoardNudgeTarget) => void;
 	readonly onClarify: (refinedPrompt: string) => void;
 	/** Trusted workspace records from client state; used to display friendly workspace names. */
 	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
@@ -208,6 +235,10 @@ export function SwitchboardSectionRenderer({
 				</div>
 			);
 
+		case 'boardInboxList':
+			return <BoardInboxList section={section} callbacks={callbacks} />;
+		case 'liveAgentsList':
+			return <LiveAgentsList section={section} callbacks={callbacks} />;
 		case 'approvalSummaryList': {
 			const matching = pendingApprovals.filter((item) => {
 				if (section.filter === 'machine-login' && item.kind !== 'machine-login') {

@@ -1,5 +1,6 @@
 import http from 'node:http';
 
+import type { AgentLocationContext } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import * as hegel from '@hegeldev/hegel';
 import * as generators from '@hegeldev/hegel/generators';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -26,6 +27,8 @@ const VALID_COMPOSE_PAYLOAD = {
 			{ itemKind: 'workspace', itemId: 'ws-staging', title: 'staging' },
 			{ itemKind: 'passkey', itemId: 'pk-1', title: 'YubiKey 5C' },
 		],
+		knownThreads: [],
+		knownLiveAgents: [],
 		availableCardKinds: ['createWorkspace'],
 	},
 	task: {
@@ -319,5 +322,142 @@ describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stri
 		});
 		expect(response.status).toBe(400);
 		expect(capturedHttpRequests.length).toBe(beforeCount);
+	});
+});
+
+function summaries(
+	threadCount: number,
+	agentCount: number,
+	name: string,
+): Pick<AgentLocationContext, 'knownThreads' | 'knownLiveAgents'> {
+	return {
+		knownThreads: Array.from({ length: threadCount }, (_, index) => ({
+			threadId: `thread-${index}`,
+			workspaceId: 'w',
+			title: name,
+			state: index % 2 === 0 ? 'active' : 'archived',
+		})),
+		knownLiveAgents: Array.from({ length: agentCount }, (_, index) => ({
+			actorId: `agent-${index}`,
+			workspaceId: 'w',
+			displayName: name,
+			machineId: `machine-${index}`,
+			liveness: index % 3 === 0 ? 'active' : index % 3 === 1 ? 'idle' : 'offline',
+		})),
+	};
+}
+
+async function checkForwarding(
+	collections: {
+		readonly knownThreads?: readonly unknown[];
+		readonly knownLiveAgents?: readonly unknown[];
+	},
+	headers: HeadersInit,
+	expected: 200 | 400,
+): Promise<void> {
+	const captured: Request[] = [];
+	const body = {
+		...VALID_COMPOSE_PAYLOAD,
+		location: { ...VALID_COMPOSE_PAYLOAD.location, page: 'workspaces', ...collections },
+	};
+	const response = await forwardComposeRequest({
+		request: new Request('https://auth.switchboard.test/api/ui/compose', {
+			method: 'POST',
+			headers,
+			body: JSON.stringify(body),
+		}),
+		resolveSession: () => ({ userId: 'person' }),
+		checkRateLimit: () => ({ allowed: true }),
+		upstream: {
+			kind: 'service-binding',
+			service: {
+				fetch: async (request) => {
+					captured.push(request);
+					return new Response(SAMPLE_NDJSON);
+				},
+			},
+		},
+	});
+	expect(response.status).toBe(expected);
+	if (expected === 400) {
+		expect(captured).toHaveLength(0);
+		expect(await response.json()).toMatchObject({ error: 'invalid-request' });
+		return;
+	}
+	expect(captured).toHaveLength(1);
+	const [outbound] = captured;
+	if (!outbound) throw new Error('Missing forwarded request');
+	expect([...outbound.headers.keys()].toSorted()).toEqual(['accept', 'content-type']);
+	expect(await outbound.json()).toEqual(body);
+}
+
+describe('Board metadata at the authenticated compose edge', () => {
+	const count = generators.integers({ minValue: 0, maxValue: 50 });
+	const populated = generators.integers({ minValue: 1, maxValue: 50 });
+	const label = generators.text({
+		minSize: 1,
+		maxSize: 120,
+		alphabet: 'abcXYZ <>{}[]"/\\$0123456789é東京',
+	});
+	it('forwards bounded summaries exactly without client credentials', async () => {
+		const headers = {
+			'content-type': 'application/json',
+			cookie: 'private',
+			authorization: 'Bearer private',
+		};
+		await checkForwarding(summaries(0, 0, 'empty'), headers, 200);
+		await checkForwarding(summaries(50, 50, 'x'.repeat(120)), headers, 200);
+		let forwarded = 0;
+		await hegel.testAsync(async (tc) => {
+			const collections = summaries(tc.draw(count), tc.draw(count), tc.draw(label));
+			await checkForwarding(
+				collections,
+				buildInboundHeaderEntries(tc.draw(forwarderScenarioGenerator)),
+				200,
+			);
+			forwarded += 1;
+		}, hegelSettings);
+		expect(forwarded).toBeGreaterThan(0);
+	});
+
+	it('never forwards a 51st record or a hidden field in either collection', async () => {
+		let rejected = 0;
+		await hegel.testAsync(async (tc) => {
+			const name = tc.draw(label);
+			const items = summaries(tc.draw(populated), tc.draw(populated), name);
+			const extraKey = tc.draw(
+				generators.sampledFrom([
+					'body',
+					'markdown',
+					'lastPostPreview',
+					'sessionId',
+					'secret',
+					'token',
+					'cookie',
+				] as const),
+			);
+			const headers = buildInboundHeaderEntries(tc.draw(forwarderScenarioGenerator));
+			const overLimit = summaries(51, 51, name);
+			await checkForwarding({ knownThreads: overLimit.knownThreads }, headers, 400);
+			await checkForwarding({ knownLiveAgents: overLimit.knownLiveAgents }, headers, 400);
+			const malformed = (['knownThreads', 'knownLiveAgents'] as const).map((key) => {
+				const records = items[key];
+				const position = tc.draw(
+					generators.integers({ minValue: 0, maxValue: records.length - 1 }),
+				);
+				return checkForwarding(
+					{
+						[key]: records.map((record, index) =>
+							index === position ? { ...record, [extraKey]: 'private' } : record,
+						),
+					},
+					headers,
+					400,
+				);
+			});
+			await Promise.all(malformed);
+			rejected += 1;
+		}, hegelSettings);
+		expect(rejected).toBeGreaterThan(0);
 	});
 });

@@ -5,6 +5,8 @@ import { z } from 'zod';
 
 import {
 	checkBoardsPublication,
+	checkContextualBoards,
+	expectedUntrustedDataNotice,
 	checkHeldOrganizationSwitch,
 	checkWorkspaceRecovery,
 	prepareOrganizationSwitch,
@@ -180,6 +182,8 @@ async function checkStreaming(page: Page, model: ScriptedModel): Promise<void> {
 		page: 'security',
 		selection: null,
 		listFilter: null,
+		knownThreads: [],
+		knownLiveAgents: [],
 		availableCardKinds: ['removePasskey', 'createWorkspace'],
 		visibleItems: expect.any(Array),
 	});
@@ -204,6 +208,7 @@ async function checkStreaming(page: Page, model: ScriptedModel): Promise<void> {
 		location: task.location,
 		draft: task.task.draft,
 		prompt: followUp,
+		untrustedDataNotice: expectedUntrustedDataNotice,
 	});
 	for (const secret of [
 		'fixture-credential-',
@@ -425,6 +430,8 @@ async function prepare(harness: Harness, model: ScriptedModel): Promise<string> 
 				selection: null,
 				listFilter: null,
 				visibleItems: [],
+				knownThreads: [],
+				knownLiveAgents: [],
 				availableCardKinds: [],
 			},
 			task: { turns: [], draft: null },
@@ -468,6 +475,7 @@ for (const host of hosts) {
 					},
 					observe: async ({ page }, model) => {
 						await checkBoardsPublication(page, model);
+						await checkContextualBoards(page, model);
 						await checkHeldOrganizationSwitch(page, model);
 					},
 				}),

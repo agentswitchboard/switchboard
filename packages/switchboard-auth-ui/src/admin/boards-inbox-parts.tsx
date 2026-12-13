@@ -14,6 +14,7 @@ import {
 	type BoardSeatedAgentView,
 	type BoardSessionLiveness,
 	type BoardThreadView,
+	type BoardThreadStatus,
 } from './boards-inbox-view-model';
 
 /** Shared pieces of the Boards & Inbox Workbench panes. */
@@ -139,6 +140,35 @@ export function FailedRead(props: { readonly message: string }): ReactElement {
 				<AlertDescription>{props.message}</AlertDescription>
 			</Alert>
 		</div>
+	);
+}
+
+const STATUS_PILLS: Readonly<
+	Record<
+		BoardThreadStatus,
+		{
+			readonly label: string;
+			readonly variant: 'warning' | 'positive' | 'neutral';
+			readonly dot: boolean;
+		}
+	>
+> = {
+	'for-you': { label: 'For you', variant: 'warning', dot: false },
+	working: { label: 'Working', variant: 'positive', dot: true },
+	waiting: { label: 'Waiting', variant: 'warning', dot: false },
+	archived: { label: 'Archived', variant: 'neutral', dot: false },
+};
+
+export function ThreadStatusBadge({
+	status,
+}: {
+	readonly status: BoardThreadStatus;
+}): ReactElement {
+	const pill = STATUS_PILLS[status];
+	return (
+		<Badge variant={pill.variant} dot={pill.dot}>
+			{pill.label}
+		</Badge>
 	);
 }
 

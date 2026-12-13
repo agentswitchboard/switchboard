@@ -37,6 +37,14 @@ export function dispatchAgentViewAction(
 			if (
 				![location.selection, ...location.visibleItems].some(
 					(item) => item?.itemKind === action.itemKind && item.itemId === action.itemId,
+				) &&
+				!(
+					action.itemKind === 'thread' &&
+					location.knownThreads.some((thread) => thread.threadId === action.itemId)
+				) &&
+				!(
+					action.itemKind === 'live-agent' &&
+					location.knownLiveAgents.some((agent) => agent.actorId === action.itemId)
 				)
 			)
 				return 'unpublished';

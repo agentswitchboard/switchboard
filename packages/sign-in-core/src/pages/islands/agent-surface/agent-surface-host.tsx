@@ -59,6 +59,7 @@ import {
 } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
 
 import { useAgentCommit, type AgentCommitPorts } from './agent-surface-commit';
+import { usePublishedAgentLocation } from './use-agent-location';
 
 export interface AgentSurfaceHostProps extends AgentCommitPorts {
 	readonly initialOpen?: boolean;
@@ -120,6 +121,7 @@ function AgentSurfaceHostScope(
 	props: AgentSurfaceHostProps & { readonly taskMemory: AgentTaskMemory },
 ): React.ReactElement {
 	const { navigation, onSendAsk, taskMemory } = props;
+	const publishedLocation = usePublishedAgentLocation();
 	const organizationId = navigation.activeOrganization.organizationId;
 	const personId = navigation.personId;
 	const createId = props.createId ?? defaultCreateAgentId;
@@ -262,7 +264,9 @@ function AgentSurfaceHostScope(
 		return (): void => window.removeEventListener('keydown', handleKeyDown, true);
 	}, [placement.openness, portalNode, openSurface, foldSurface]);
 
+	const revealBoardTarget = placement.location === 'pane' ? foldSurface : undefined;
 	const exchange = useAgentExchange({
+		onRevealBoardTarget: revealBoardTarget,
 		store: stores.task,
 		taskRef,
 		createId,
@@ -443,6 +447,9 @@ function AgentSurfaceHostScope(
 						streamingTurnId={task.state.kind === 'working' ? task.state.turnId : null}
 						streamingText={exchange.preview?.replyText ?? ''}
 						sections={exchange.sections}
+						knownWorkspaces={props.knownWorkspaces ?? []}
+						publishedLocation={publishedLocation}
+						onRevealTarget={revealBoardTarget}
 						navigation={navigation}
 					/>
 				)

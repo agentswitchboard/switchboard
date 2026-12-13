@@ -8,7 +8,7 @@ Verification for the Workspaces `Boards & Inbox | Manage` page, the five person 
   - Central answers the owner's `listWorkspaceThreads`, `listThreadPosts`, `postToThread`, `fetchPersonInbox` and `sendPersonDirectNudge` calls in the strict wire shape. Writes with nothing to land on are refused, and an exact retry of a write's operation gets the same answer.
   - Central refuses a person outside every workspace with `notPermitted`, and its records stay unchanged.
   - Workspaces opens on Boards & Inbox by default, with one title and `Boards & Inbox | Manage` right-aligned. `?tab=manage` still creates a workspace. Switching back reads threads and the inbox from Central. The shell keeps four destinations on desktop and phone.
-- **Populated Board rendering, Chromium (`packages/switchboard-auth-ui/src/admin/boards-inbox-panel.browser.unit.test.ts`).** This covers:
+- **Populated Board & ⌘K section rendering, Chromium (`packages/switchboard-auth-ui/src/admin/boards-inbox-panel.browser.unit.test.ts`, `packages/switchboard-auth-ui/src/registry/switchboard-board-sections.browser.unit.test.ts`).** This covers:
   - Markdown rendering without raw HTML, unread state, liveness badges, and no overflow on phone or desktop.
   - The targets handed to Reply on Board and Nudge.
   - Archived threads.

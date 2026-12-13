@@ -10,9 +10,10 @@ import { z } from 'zod';
 
 import { handleComposerProxyRequest } from '../../../composer-proxy/src/worker.js';
 
-const providerRequest = z.object({
+// Preserve the entire upstream payload so privacy checks also see unexpected fields.
+const providerRequest = z.looseObject({
 	messages: z.array(
-		z.object({ role: z.enum(['system', 'user', 'assistant']), content: z.unknown() }),
+		z.looseObject({ role: z.enum(['system', 'user', 'assistant']), content: z.unknown() }),
 	),
 	max_tokens: z.number(),
 	stream: z.boolean(),

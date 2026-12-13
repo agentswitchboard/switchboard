@@ -1,5 +1,7 @@
 import {
 	allBoardsFilter,
+	boardMachineLabel,
+	seatedAgentsOf,
 	filterBoardThreads,
 	type BoardsInboxPanelProps,
 	BoardsInboxPanel,
@@ -11,6 +13,10 @@ import {
 	type BoardsInboxFilter,
 	type BoardThreadView,
 } from '@agent-collaboration/switchboard-auth-ui/boards';
+import {
+	composerNudgeTarget,
+	type ComposerLiveAgentItem,
+} from '@agent-collaboration/switchboard-auth-ui/registry';
 import {
 	createWorkbenchLayoutStore,
 	defaultWorkbenchPaneSplit,
@@ -47,6 +53,30 @@ function ActiveBoardsPanel(props: BoardsInboxPanelProps): React.ReactElement {
 	return <BoardsInboxPanel {...props} {...slots} />;
 }
 
+function liveAgentsOf(threads: readonly BoardThreadView[]): readonly ComposerLiveAgentItem[] {
+	const agents = new Map<string, ComposerLiveAgentItem>();
+	for (const thread of threads) {
+		for (const agent of seatedAgentsOf(thread)) {
+			if (agents.has(agent.actorId)) continue;
+			const { actorId, displayName, machineId, sessionId, liveness } = agent;
+			agents.set(actorId, {
+				actorId,
+				displayName,
+				machineId,
+				sessionId,
+				liveness,
+				workspaceId: thread.workspaceId,
+				workspaceName: thread.workspaceName,
+				machineLabel: boardMachineLabel(machineId),
+				sourceThreadId: thread.threadId,
+				sourceThreadTitle: thread.title,
+			});
+		}
+	}
+	return [...agents.values()];
+}
+
+const NO_THREADS: readonly BoardThreadView[] = [];
 const LOADING = { kind: 'loading' } as const;
 
 /**
@@ -147,7 +177,7 @@ export function WorkspaceBoardsTab(props: {
 		layoutStore?.save(next);
 	}
 
-	const loadedThreads = threads.kind === 'loaded' ? threads.value : [];
+	const loadedThreads = threads.kind === 'loaded' ? threads.value : NO_THREADS;
 
 	function selectThread(threadId: string | null): void {
 		selectedThreadRef.current = threadId;
@@ -199,7 +229,7 @@ export function WorkspaceBoardsTab(props: {
 				workspaceId: target.workspaceId,
 				workspaceLabel: target.workspaceName,
 				machineId: target.machineId,
-				machineLabel: `Mac …${target.machineId.slice(-8)}`,
+				machineLabel: boardMachineLabel(target.machineId),
 				sessionId: target.sessionId,
 				recipientLabel: target.recipientLabel,
 				sourceThreadId: target.sourceThreadId,
@@ -236,6 +266,13 @@ export function WorkspaceBoardsTab(props: {
 				},
 			}
 		: null;
+	const liveAgents = React.useMemo(() => liveAgentsOf(loadedThreads), [loadedThreads]);
+	function openBoardThread(threadId: string): void {
+		if (needsYou && !displayed.some((thread) => thread.threadId === threadId)) setNeedsYou(false);
+		if (!filterBoardThreads(loadedThreads, filter).some((thread) => thread.threadId === threadId))
+			setFilter(allBoardsFilter);
+		selectThread(threadId);
+	}
 	useAgentLocation(
 		active
 			? {
@@ -256,8 +293,32 @@ export function WorkspaceBoardsTab(props: {
 						label: agentFilter?.label ?? (filter.myInboxOnly ? '@Mentions' : 'Inbox'),
 					},
 					availableCardKinds: ['createWorkspace'],
+					knownThreads: loadedThreads.map(({ threadId, workspaceId, title, state }) => ({
+						threadId,
+						workspaceId,
+						title,
+						state,
+					})),
+					knownLiveAgents: liveAgents.map(
+						({ actorId, workspaceId, displayName, machineId, liveness }) => ({
+							actorId,
+							workspaceId,
+							displayName,
+							machineId,
+							liveness,
+						}),
+					),
+					boardThreads: loadedThreads,
+					unreadThreadIds: unread,
+					liveAgents,
+					onSelectBoardThread: openBoardThread,
+					...(compose === null ? {} : { onReplyOnBoard: replyOnBoard, onNudgeAgent: nudge }),
 					onViewAction: (action) => {
-						if ('itemId' in action && action.itemKind === 'thread') selectThread(action.itemId);
+						if ('itemId' in action && action.itemKind === 'thread') openBoardThread(action.itemId);
+						if (action.kind === 'open-detail' && action.itemKind === 'live-agent') {
+							const agent = liveAgents.find((candidate) => candidate.actorId === action.itemId);
+							if (agent) nudge(composerNudgeTarget(agent));
+						}
 						if (action.kind === 'set-filter' && action.filterId === 'threads') {
 							const value = action.value.toLowerCase().replaceAll(' ', '-');
 							if (value === 'needs-you' || value === 'all') {

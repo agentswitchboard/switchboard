@@ -27,8 +27,23 @@ const published: AgentLocationContext = {
 	selection: thread,
 	listFilter: { filterId: 'threads', label: 'Inbox' },
 	visibleItems: [thread],
+	knownThreads: [],
+	knownLiveAgents: [],
 	availableCardKinds: ['createWorkspace'],
 };
+const knownThread = {
+	workspaceId: 'w',
+	threadId: 'other',
+	title: 'Other',
+	state: 'active',
+} as const;
+const knownAgent = {
+	workspaceId: 'w',
+	actorId: 'actor',
+	machineId: 'mac',
+	displayName: 'Builder',
+	liveness: 'idle',
+} as const;
 const request: AgentAskRequest = {
 	turnId,
 	organizationId: 'local-only',
@@ -49,6 +64,66 @@ function lines(...frames: unknown[]): string {
 }
 
 describe('The live task request and location boundary', () => {
+	it('projects only bounded, unique Board summaries and strips all local data', () => {
+		const title = 'x'.repeat(121);
+		const privateThread = {
+			...knownThread,
+			title,
+			body: 'private',
+			markdown: 'private',
+			lastPostPreview: 'private',
+			seatedActors: [],
+		};
+		const privateAgent = {
+			...knownAgent,
+			displayName: title,
+			sessionId: 'private',
+			secret: 'private',
+			token: 'private',
+		};
+		const ids = Array.from({ length: 51 }, (_, index) => String(index));
+		const invalidId = 'x'.repeat(129);
+		const input = {
+			...published,
+			knownThreads: [
+				{ ...knownThread, threadId: invalidId },
+				{ ...knownThread, title: '' },
+				{ ...knownThread, workspaceId: ' ' },
+				privateThread,
+				knownThread,
+				...ids.map((threadId) => ({ ...knownThread, threadId })),
+			],
+			knownLiveAgents: [
+				{ ...knownAgent, actorId: '' },
+				{ ...knownAgent, machineId: invalidId },
+				{ ...knownAgent, displayName: '' },
+				privateAgent,
+				knownAgent,
+				...ids.map((actorId) => ({ ...knownAgent, actorId })),
+			],
+			liveAgents: [privateAgent],
+			boardThreads: [privateThread],
+			unreadThreadIds: new Set(['t']),
+			onReplyOnBoard: vi.fn(),
+			onSelectBoardThread: vi.fn(),
+			onNudgeAgent: vi.fn(),
+			onViewAction: vi.fn(),
+		};
+		expect(publicAgentLocation(input)).toStrictEqual({
+			...published,
+			knownThreads: [
+				{ ...knownThread, title: 'x'.repeat(120) },
+				...ids.slice(0, 49).map((threadId) => ({ ...knownThread, threadId })),
+			],
+			knownLiveAgents: [
+				{ ...knownAgent, displayName: 'x'.repeat(120) },
+				...ids.slice(0, 49).map((actorId) => ({ ...knownAgent, actorId })),
+			],
+		});
+		const { knownThreads: _threads, knownLiveAgents: _agents, ...otherPage } = published;
+		expect(publicAgentLocation(otherPage)).toEqual(published);
+	});
+
 	it('keeps published context inside the catalog bounds without shortening item IDs', () => {
 		const oversized = { ...thread, itemId: 'x'.repeat(201) };
 		const projected = publicAgentLocation({
@@ -179,7 +254,16 @@ describe('The live task request and location boundary', () => {
 				destinations: ['/approvals', '/me'],
 			});
 			const onViewAction = vi.fn();
-			const scope = { location: { ...published, onViewAction }, navigate: vi.fn(), navigation };
+			const scope = {
+				location: {
+					...published,
+					knownThreads: [knownThread],
+					knownLiveAgents: [knownAgent],
+					onViewAction,
+				},
+				navigate: vi.fn(),
+				navigation,
+			};
 			const action = { kind, itemId: 'shown', itemKind: 'thread' };
 			expect(dispatchAgentViewAction({ ...action, itemId: 'hidden' }, scope)).toBe('unpublished');
 			expect(dispatchAgentViewAction({ ...action, itemKind: 'passkey' }, scope)).toBe(
@@ -195,6 +279,19 @@ describe('The live task request and location boundary', () => {
 			expect(onViewAction).not.toHaveBeenCalled();
 			expect(dispatchAgentViewAction(action, scope)).toBe('applied');
 			expect(onViewAction).toHaveBeenCalledExactlyOnceWith(action);
+			for (const [itemKind, itemId, wrongId] of [
+				['thread', 'other', 'actor'],
+				['live-agent', 'actor', 'other'],
+			] as const) {
+				onViewAction.mockClear();
+				const target = { kind, itemKind, itemId };
+				expect(dispatchAgentViewAction({ ...target, itemId: wrongId }, scope)).toBe('unpublished');
+				expect(dispatchAgentViewAction({ ...target, itemId: 'missing' }, scope)).toBe(
+					'unpublished',
+				);
+				expect(dispatchAgentViewAction(target, scope)).toBe('applied');
+				expect(onViewAction).toHaveBeenCalledExactlyOnceWith(target);
+			}
 		},
 	);
 	it.each([

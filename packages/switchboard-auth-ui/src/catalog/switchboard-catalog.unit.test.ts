@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { matchAuthFastSearchHit } from './auth-fast-search';
-import { SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA, ClarifyChoiceSchema } from './switchboard-catalog';
+import {
+	SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA,
+	AgentLocationContextSchema,
+	SwitchboardSectionSchema,
+	SwitchboardReadOnlySectionSchema,
+	SwitchboardTaskStreamFrameSchema,
+	ClarifyChoiceSchema,
+} from './switchboard-catalog';
 
 describe('ClarifyChoiceSchema structured entity rows', () => {
 	const validChoice = {
@@ -117,5 +124,97 @@ describe('Task provider schema and local navigation', () => {
 		expect(drawerSizeProp).toEqual({
 			anyOf: [{ type: 'string', enum: ['sm', 'md', 'lg'] }, { type: 'null' }],
 		});
+	});
+});
+
+describe('Board context and read-only filters', () => {
+	const id = 'x'.repeat(128);
+	const label = 't'.repeat(120);
+	const thread = { threadId: id, workspaceId: id, title: label, state: 'active' };
+	const agent = {
+		actorId: id,
+		workspaceId: id,
+		machineId: id,
+		displayName: label,
+		liveness: 'idle',
+	};
+	const previous = {
+		page: 'workspaces',
+		selection: null,
+		listFilter: null,
+		visibleItems: [],
+		availableCardKinds: [],
+	};
+	const context = { ...previous, knownThreads: [thread], knownLiveAgents: [agent] };
+	it('requires both collections and accepts exactly fifty of each at the field limits', () => {
+		expect(AgentLocationContextSchema.safeParse(previous).success).toBe(false);
+		expect(
+			AgentLocationContextSchema.safeParse({
+				...context,
+				knownThreads: Array.from({ length: 50 }, () => thread),
+				knownLiveAgents: Array.from({ length: 50 }, () => agent),
+			}).success,
+		).toBe(true);
+		for (const [key, item, fields] of [
+			['knownThreads', thread, ['threadId', 'workspaceId', 'title']],
+			['knownLiveAgents', agent, ['actorId', 'workspaceId', 'displayName', 'machineId']],
+		] as const) {
+			const accepts = (items: unknown): boolean =>
+				AgentLocationContextSchema.safeParse({ ...context, [key]: items }).success;
+			expect(accepts(undefined)).toBe(false);
+			expect(accepts(Array.from({ length: 51 }, () => item))).toBe(false);
+			for (const field of fields) {
+				for (const value of [
+					'',
+					'x'.repeat(field === 'title' || field === 'displayName' ? 121 : 129),
+				]) {
+					expect(accepts([{ ...item, [field]: value }])).toBe(false);
+				}
+			}
+			for (const field of [
+				'body',
+				'markdown',
+				'lastPostPreview',
+				'posts',
+				'sessionId',
+				'token',
+				'cookie',
+				'secret',
+				'other',
+			]) {
+				expect(accepts([{ ...item, [field]: 'private' }])).toBe(false);
+			}
+		}
+	});
+	it('projects only read filters into the strict provider grammar and refuses write frames', () => {
+		for (const section of [
+			{ kind: 'boardInboxList', workspaceId: null, filter: 'needs-you' },
+			{ kind: 'liveAgentsList', workspaceId: id, machineId: null, liveness: 'offline' },
+		]) {
+			expect(JSON.stringify(SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA)).toContain(section.kind);
+			for (const schema of [SwitchboardSectionSchema, SwitchboardReadOnlySectionSchema]) {
+				expect(schema.parse(section)).toEqual(section);
+				for (const invalid of [
+					{ workspaceId: undefined },
+					{ workspaceId: id + 'x' },
+					{ sessionId: 'private' },
+					{ body: 'post' },
+					...(section.kind === 'boardInboxList'
+						? [{ filter: 'closed' }]
+						: [{ machineId: '' }, { liveness: 'busy' }]),
+				]) {
+					expect(schema.safeParse({ ...section, ...invalid }).success).toBe(false);
+				}
+			}
+		}
+		for (const type of [
+			'commit',
+			'postToThread',
+			'postToBoard',
+			'sendDirectNudge',
+			'sendPersonDirectNudge',
+		]) {
+			expect(SwitchboardTaskStreamFrameSchema.safeParse({ type }).success).toBe(false);
+		}
 	});
 });
