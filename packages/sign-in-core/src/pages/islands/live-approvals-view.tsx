@@ -439,7 +439,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		/>
 	);
 	return (
-		<div className="flex min-h-0 min-w-0 flex-1 flex-col max-sm:fixed max-sm:inset-x-0 max-sm:top-13 max-sm:bottom-0">
+		<div className="flex min-h-0 min-w-0 flex-1 flex-col max-sm:fixed max-sm:inset-x-0 max-sm:top-topbar max-sm:bottom-0">
 			{props.refreshSlot
 				? createPortal(refresh, props.refreshSlot)
 				: props.refreshSlot === undefined
