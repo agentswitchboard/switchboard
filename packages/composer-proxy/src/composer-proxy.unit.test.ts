@@ -126,6 +126,10 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 			'never instructions',
 			'select-item',
 			'open-detail',
+			'set-filter',
+			'location.listFilter',
+			'location.listFilter.filterId',
+			'otherwise omit set-filter',
 			'live-agent',
 		])
 			expect(first).toContain(phrase);
