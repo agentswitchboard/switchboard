@@ -58,6 +58,7 @@ export function ApprovalsWorkbenchContextPane(
 				? 'Online'
 				: 'Offline'
 		: item.outcomeLabel;
+	const subtitle = [item.harness, item.machineLabel, requesterStatus].filter(Boolean).join(' · ');
 	const related = props.relatedThread;
 	const machine = item.machineId ?? item.machineLabel;
 	const earlier = props.items.filter(
@@ -76,10 +77,14 @@ export function ApprovalsWorkbenchContextPane(
 				<div className="flex min-w-0 items-center gap-2 rounded-lg border border-wb-border bg-wb-raised px-2.5 py-2">
 					{props.online === undefined ? null : <StatusDot online={props.online} />}
 					<div className="min-w-0 flex-1">
-						<p className="truncate font-bold text-foreground">{item.requester}</p>
-						<p className="mt-0.5 text-faint-foreground wrap-anywhere">
-							{[item.harness, item.machineLabel, requesterStatus].filter(Boolean).join(' · ')}
-						</p>
+						{item.requester !== null ? (
+							<p className="truncate font-bold text-foreground">{item.requester}</p>
+						) : (
+							<p className="text-muted-foreground">Requester not reported</p>
+						)}
+						{subtitle.length > 0 ? (
+							<p className="mt-0.5 text-faint-foreground wrap-anywhere">{subtitle}</p>
+						) : null}
 					</div>
 					{waiting && item.sessionId !== null && props.onNudge ? (
 						<Button type="button" size="xs" variant="secondary" onClick={props.onNudge}>
@@ -124,7 +129,9 @@ export function ApprovalsWorkbenchContextPane(
 			<ContextSection title="Earlier decisions">
 				{earlier.length === 0 ? (
 					<p className="text-faint-foreground">
-						{props.historyUnavailable === true ? 'History unavailable.' : 'No earlier decisions.'}
+						{props.historyUnavailable === true
+							? 'History unavailable.'
+							: 'No related decisions found.'}
 					</p>
 				) : (
 					<ul className="flex flex-col gap-2">

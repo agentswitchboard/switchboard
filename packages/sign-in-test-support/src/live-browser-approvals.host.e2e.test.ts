@@ -190,8 +190,11 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	const rows = page.locator('[data-approval-row]');
 	const cards = page.locator('[data-sb-approval-card]');
 	const context = page.getByRole('complementary', { name: 'Context' });
-	expect(await context.innerText()).toContain('Workspace session');
-	expect(await context.innerText()).toContain('No earlier decisions.');
+	expect(await context.innerText()).toContain('Requester not reported');
+	expect(await page.locator('[data-sb-view="m2-approvals-inbox"]').innerText()).not.toContain(
+		'Workspace session',
+	);
+	expect(await context.innerText()).toContain('No related decisions found.');
 	expect(await context.innerText()).not.toMatch(/online|offline|Nudge|Related thread|undefined/iu);
 	expect(await page.locator('[data-filter="Workspace"],[data-filter="Machine"]').count()).toBe(0);
 	const search = page.getByRole('searchbox', { name: 'Search approvals' });
@@ -586,8 +589,10 @@ it.each(hosts)('keeps waiting requests when history fails on %s', async (host) =
 			.getByText(/Older approval history could not be loaded/u)
 			.waitFor();
 		const context = page.getByRole('complementary', { name: 'Context' });
+		expect(await context.innerText()).toContain('Requester not reported');
+		expect(await context.innerText()).not.toContain('Workspace session');
 		expect(await context.innerText()).toContain('History unavailable.');
-		expect(await context.innerText()).not.toContain('No earlier decisions.');
+		expect(await context.innerText()).not.toContain('No related decisions found.');
 		expect(await context.getByRole('heading', { name: 'Workspace', exact: true }).count()).toBe(0);
 		expect(await page.locator('[data-approval-row]').count()).toBe(3);
 	});

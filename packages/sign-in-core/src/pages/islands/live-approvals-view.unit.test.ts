@@ -346,6 +346,63 @@ it.each<{ readonly second: 'Allow' | 'Decline'; readonly sameOperation: boolean 
 	},
 );
 
+function expectUnavailableQueue(): void {
+	const text = document.body.textContent;
+	for (const message of [
+		'Nothing is waiting on you.',
+		'No decided approvals yet.',
+		'No approvals yet.',
+		'No approvals match.',
+		'Agent tool requests and questions',
+		'Waiting 0',
+		'Decided 0',
+		'All 0',
+	])
+		expect(text).not.toContain(message);
+	expect(
+		Array.from(document.querySelectorAll('[role="tab"]'), (tab) => tab.textContent?.trim()),
+	).toEqual(['Waiting', 'Decided', 'All']);
+}
+
+it('keeps all tabs neutral when Central refuses and no machine login is pending', async () => {
+	const central = standInCentral({
+		views: [],
+		list: () => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }),
+	});
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+	expect(statusWords()).toBe(
+		'You do not have permission to decide approvals in this organization.',
+	);
+	expectUnavailableQueue();
+	await click(pageButton('Decided'));
+	expectUnavailableQueue();
+	await click(pageButton('All'));
+	expectUnavailableQueue();
+});
+
+it('withholds empty copy while loading and shows zero counts after a successful empty listing', async () => {
+	const held = Promise.withResolvers<ScriptedReply>();
+	const central = standInCentral({
+		views: [],
+		list: (body) =>
+			body['filter'] === 'waiting' ? { kind: 'held', release: held.promise } : undefined,
+	});
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+	expect(document.querySelector('[aria-label="Loading approvals"]')).not.toBeNull();
+	expect(document.body.textContent).not.toContain('Nothing is waiting on you.');
+	expect(document.body.textContent).not.toContain('Agent tool requests and questions');
+	await React.act(async () => {
+		held.resolve({ kind: 'answer', body: { kind: 'page', items: [], next: null } });
+	});
+	expect(document.body.textContent).toContain('Nothing is waiting on you.');
+	expect(document.body.textContent).toContain('Agent tool requests and questions');
+	expect(pageButton('Waiting 0')).toBeDefined();
+	await click(pageButton('Decided 0'));
+	expect(document.body.textContent).toContain('No decided approvals yet.');
+	await click(pageButton('All 0'));
+	expect(document.body.textContent).toContain('No approvals yet.');
+});
+
 it('says the person may not decide approvals and still shows their machine logins', async () => {
 	// Arrange
 	const central = standInCentral({
@@ -366,6 +423,7 @@ it('says the person may not decide approvals and still shows their machine login
 	expect(card(allowDeclineId)).toBeNull();
 	expect(document.querySelectorAll('[data-approval-row]')).toHaveLength(1);
 	expect(card('WDJB-MJHT')?.textContent).toContain('build-mac');
+	expectUnavailableQueue();
 	expect(waitingCounts.at(-1)).toBe(0);
 	expect(central.calls).toHaveLength(1);
 });
@@ -384,6 +442,7 @@ it('says approvals are unavailable when central does not answer, and Refresh loa
 	await vi.waitFor(() => {
 		expect(statusWords()).toBe('Approvals are unavailable right now. Refresh to try again.');
 	});
+	expectUnavailableQueue();
 	expect(card(allowDeclineId)).toBeNull();
 
 	// Act
@@ -400,6 +459,7 @@ it('says approvals are unavailable when central does not answer, and Refresh loa
 	expect(statusWords()).toBe('');
 	// The failed load stopped at its first listing; Refresh lists waiting, then all.
 	expect(listings).toBe(3);
+	expect(pageButton('Waiting 1')).toBeDefined();
 	// With no machine login waiting, `/approvals` shows no machine-login card at all.
 	expect(document.querySelector('[data-sb-approval-kind="machineLogin"]')).toBeNull();
 	expect(document.querySelector('[data-sb-view="pending-machine-logins"]')).toBeNull();

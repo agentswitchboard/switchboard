@@ -85,7 +85,7 @@ it('pins the deep link, then orders waiting requests by precise deadline with la
 });
 
 it('keeps unattributed offers out of machine and workspace filters, without guessing a harness from copy', () => {
-	const [bot, item] = buildApprovalWorkbenchItems({
+	const [bot, item, machine] = buildApprovalWorkbenchItems({
 		requests: [
 			{ ...approval, offer: { ...approval.offer, description: 'Claude Code' } },
 			{
@@ -99,13 +99,26 @@ it('keeps unattributed offers out of machine and workspace filters, without gues
 				workspace: 'Engineering',
 				machineId: null,
 			},
+			{
+				...approval,
+				requestId: 'machine-request',
+				workspaceId: 'team-id',
+				workspace: 'Engineering',
+				originKind: 'machine_session',
+				machineId: 'runner',
+			},
 		],
 	});
 	expect(item).toMatchObject({
-		requester: 'Workspace session',
+		requester: null,
 		machineId: null,
 		machineLabel: null,
 		workspaces: [],
+		harness: null,
+	});
+	expect(machine).toMatchObject({
+		requester: 'Machine session',
+		machineId: 'runner',
 		harness: null,
 	});
 	expect(bot).toMatchObject({

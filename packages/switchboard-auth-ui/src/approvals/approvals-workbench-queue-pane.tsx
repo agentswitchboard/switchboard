@@ -185,6 +185,7 @@ function workspaceOptions(items: readonly ApprovalWorkbenchItem[]): FilterOption
 interface QueueListProps {
 	readonly footer?: ReactNode;
 	readonly loading: boolean;
+	readonly unavailable?: boolean;
 	readonly header?: ReactNode;
 	readonly items: readonly ApprovalWorkbenchItem[];
 	readonly visible: readonly ApprovalWorkbenchItem[];
@@ -218,13 +219,13 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 			>
 				<TabsList aria-label="Filter by status" layout="workbench">
 					<TabsTrigger size="sm" value="waiting">
-						Waiting {waitingCount}
+						{props.unavailable ? 'Waiting' : `Waiting ${String(waitingCount)}`}
 					</TabsTrigger>
 					<TabsTrigger size="sm" value="terminal">
-						Decided {items.length - waitingCount}
+						{props.unavailable ? 'Decided' : `Decided ${String(items.length - waitingCount)}`}
 					</TabsTrigger>
 					<TabsTrigger size="sm" value="all">
-						All {items.length}
+						{props.unavailable ? 'All' : `All ${String(items.length)}`}
 					</TabsTrigger>
 				</TabsList>
 			</Tabs>
@@ -265,7 +266,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 					/>
 				) : null}
 			</div>
-			{visible.length === 0 && !props.loading ? (
+			{visible.length === 0 && !props.loading && !props.unavailable ? (
 				<div className="flex flex-col items-center gap-1 py-5 text-sm text-muted-foreground">
 					{hasActiveFilter ? (
 						<>
@@ -292,6 +293,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 					const selected = item.requestId === props.selectedId;
 					const waiting = item.status === 'waiting';
 					const urgent = item.urgent;
+					const metadata = [item.requester, item.machineLabel].filter(Boolean).join(' · ');
 					const shortExpiry = item.expiresLabel.replace(/^Expires in /u, '');
 					return (
 						<li key={item.requestId} className="min-w-0">
@@ -326,12 +328,16 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 								<span className="line-clamp-2 min-w-0 text-sm font-semibold wrap-anywhere text-foreground">
 									{item.question}
 								</span>
-								<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2">
-									<span className="min-w-0 flex-1 truncate text-xs text-faint-foreground">
-										{[item.requester, item.machineLabel].filter(Boolean).join(' · ')}
+								{metadata.length > 0 || item.workspaces.length > 0 ? (
+									<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2">
+										{metadata.length > 0 ? (
+											<span className="min-w-0 flex-1 truncate text-xs text-faint-foreground">
+												{metadata}
+											</span>
+										) : null}
+										{item.workspaces.length > 0 ? <ApprovalWorkspaces item={item} /> : null}
 									</span>
-									{item.workspaces.length > 0 ? <ApprovalWorkspaces item={item} /> : null}
-								</span>
+								) : null}
 							</button>
 						</li>
 					);

@@ -130,10 +130,10 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 		.toBe(true);
 	expect(stack.scrollTop).toBeGreaterThan(0);
 	expect(login.querySelector('a')?.getAttribute('href')).toBe('/device?user_code=A%2BB');
-	expect(context.textContent).toContain('No earlier decisions.');
+	expect(context.textContent).toContain('No related decisions found.');
 	render('all', true);
 	expect(context.textContent).toContain('History unavailable.');
-	expect(context.textContent).not.toContain('No earlier decisions.');
+	expect(context.textContent).not.toContain('No related decisions found.');
 	render('focus');
 	expect(document.querySelectorAll('[data-approvals-card-item]')).toHaveLength(1);
 	expect(element('[data-approvals-card-selected="true"]').textContent).toContain('A+B');
@@ -164,6 +164,10 @@ it('shows the selected kind and title at medium width and omits absent workspace
 	expect(header.textContent).toContain('Provider question');
 	expect(header.textContent).toContain('Continue?');
 	expect(row.textContent).not.toContain('No workspace');
+	expect(row.textContent).not.toContain('Workspace session');
+	expect(element('[data-sb-approval-card="unattributed"]').textContent).not.toContain(
+		'Workspace session',
+	);
 	expect(element('input[type="search"]').getAttribute('placeholder')).toBe('Search requests…');
 	checkWidth();
 });

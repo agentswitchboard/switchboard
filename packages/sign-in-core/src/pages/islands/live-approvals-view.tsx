@@ -474,7 +474,8 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 				viewMode={props.viewMode ?? 'all'}
 				pendingLogins={props.pendingLogins}
 				historyUnavailable={central.kind === 'loaded' && central.historyFailed}
-				loading={central.kind !== 'loaded' || sessionApprovals.listing.kind === 'loading'}
+				loading={central.kind === 'loading' || sessionApprovals.listing.kind === 'loading'}
+				unavailable={central.kind === 'not-permitted' || central.kind === 'unavailable'}
 				nowMs={deadlineTick}
 				deadlineMsByRequestId={deadlines}
 				paneSplit={split}

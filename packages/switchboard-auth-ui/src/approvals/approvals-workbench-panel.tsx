@@ -86,6 +86,7 @@ export interface ApprovalsWorkbenchPanelProps
 	readonly contextFor?: (item: ApprovalWorkbenchItem) => ApprovalWorkbenchContext;
 	readonly renderLocation?: (location: ApprovalWorkbenchLocation) => ReactNode;
 	readonly loading?: boolean;
+	readonly unavailable?: boolean;
 	readonly historyUnavailable?: boolean;
 }
 
@@ -117,23 +118,26 @@ function WorkbenchCard({
 			}),
 		);
 	}
+	const metaParts = [
+		item.requester,
+		item.harness,
+		item.machineLabel === null ? null : formatShortId(item.machineLabel),
+	].filter(Boolean);
 	const shared = {
 		...details,
 		surface: 'card',
 		keepDecidedExpanded: true,
 		collapseDelayMs: inbox.collapseDelayMs,
 		onSelectWorkspace: selectWorkspace,
-		metaLine: (
-			<div className="min-w-0 text-xs wrap-anywhere text-muted-foreground">
-				{[
-					item.requester,
-					item.harness,
-					item.machineLabel === null ? null : formatShortId(item.machineLabel),
-				]
-					.filter(Boolean)
-					.join(' · ')}
-			</div>
-		),
+		...(metaParts.length > 0
+			? {
+					metaLine: (
+						<div className="min-w-0 text-xs wrap-anywhere text-muted-foreground">
+							{metaParts.join(' · ')}
+						</div>
+					),
+				}
+			: {}),
 	} satisfies ApprovalDetailsInteraction & { onSelectWorkspace: (id: string) => void };
 	switch (item.kind) {
 		case 'machineLogin':
@@ -387,6 +391,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 						items={items}
 						visible={visible}
 						loading={props.loading === true}
+						unavailable={props.unavailable === true}
 						selectedId={current ?? null}
 						waitingCount={items.filter(grace.isWaiting).length}
 						status={status}
@@ -439,7 +444,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 						>
 							<div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 p-3 sm:p-5">
 								{props.topBanner}
-								{items.length === 0 && !props.loading ? (
+								{items.length === 0 && !props.loading && !props.unavailable ? (
 									<p className="text-sm text-muted-foreground">
 										Agent tool requests and questions in {props.organizationName} will appear here.
 									</p>

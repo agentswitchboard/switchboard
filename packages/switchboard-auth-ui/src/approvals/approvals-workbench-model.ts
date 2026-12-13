@@ -51,7 +51,7 @@ type ApprovalSource =
 interface ApprovalSummary {
 	readonly label: string;
 	readonly question: string;
-	readonly requester: string;
+	readonly requester: string | null;
 	readonly sessionId: string | null;
 	readonly harness: string | null;
 	readonly machineId: string | null;
@@ -167,7 +167,7 @@ function summarize(source: ApprovalSource): ApprovalSummary {
 					? 'Switchboard bot'
 					: request.originKind === 'machine_session'
 						? 'Machine session'
-						: 'Workspace session',
+						: null,
 				harness: bot ? 'Switchboard' : null,
 				machineId: request.machineId ?? null,
 				machineLabel: request.machineId ?? null,
