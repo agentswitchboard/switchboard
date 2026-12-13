@@ -60,7 +60,9 @@ it.each<{
 	async ({ outcome, status, label }) => {
 		// Arrange: every read after the decision fails, so only the decision's answer is known.
 		vi.stubGlobal('matchMedia', (query: string) => ({
-			matches: query === '(prefers-reduced-motion: reduce)',
+			matches: query === '(prefers-reduced-motion: reduce)' || query.startsWith('(min-width:'),
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
 		}));
 		let decided = false;
 		const central = standInCentral({

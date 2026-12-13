@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createWorkbenchLayoutStore } from '@agent-collaboration/switchboard-ui/shell';
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -10,6 +11,8 @@ import {
 	cardButton,
 	click,
 	organizationId,
+	providerApprovalView,
+	pageButton,
 	standInCentral,
 	type ScriptedReply,
 	type SentCall,
@@ -161,4 +164,42 @@ it('for a person with an enrolled passkey and WebAuthn, the press arms the butto
 	).toBe('armed');
 	expect(decisionLinks(central)).toEqual([]);
 	expect(document.querySelector('[data-sb-step-up-dialog]')).toBeNull();
+});
+
+it('switches between the stack and the selected card and saves pane widths for this organization', async () => {
+	const store = createWorkbenchLayoutStore({ storage: window.localStorage, organizationId });
+	store.save({ listPct: 25, inspectorPct: 24 });
+	try {
+		const central = standInCentral({
+			views: [providerApprovalView],
+			sessionApproval: stepUpThenDecided,
+		});
+		await renderApprovalsIsland({ central, hasEnrolledPasskey: false, webAuthnAvailable: true });
+		expect(
+			document.querySelector('[data-sb-topbar-title-slot] [aria-label="Approvals view"]')
+				?.textContent,
+		).toBe('View allFocus');
+		expect(document.querySelector('[data-sb-topbar-right]')?.textContent).toContain('Refresh');
+		expect(
+			document.querySelector('[data-sb-workbench-grid]')?.getAttribute('data-wb-list-pct'),
+		).toBe('25');
+		await React.act(async () => {
+			document
+				.querySelector('[aria-label="Resize Queue pane"]')
+				?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+		});
+		expect(store.load()).toEqual({ listPct: 27, inspectorPct: 24 });
+		await click(
+			document.querySelector<HTMLButtonElement>(
+				`[data-approval-row="${admissionApproval.approvalId}"]`,
+			) ?? undefined,
+		);
+		await click(pageButton('Focus'));
+		expect(card(admissionApproval.approvalId)).not.toBeNull();
+		expect(card(providerApprovalView.requestId)).toBeNull();
+		await click(pageButton('View all'));
+		expect(card(providerApprovalView.requestId)).not.toBeNull();
+	} finally {
+		store.clear();
+	}
 });

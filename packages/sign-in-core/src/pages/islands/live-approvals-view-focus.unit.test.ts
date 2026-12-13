@@ -194,6 +194,17 @@ describe('LiveApprovalsView: the focused panel never waits on the inbox', () => 
 		expect(pages).toBe(11);
 		expect(focusedCards()).toHaveLength(1);
 		expect(document.querySelector('[data-sb-approval-card]')).toBe(focusedCards()[0]);
+		expect(document.querySelector('[data-approval-row]')?.getAttribute('data-approval-row')).toBe(
+			focusedId,
+		);
+		expect(document.querySelector('[data-approval-row]')?.getAttribute('aria-pressed')).toBe(
+			'true',
+		);
+		expect(
+			focusedCards()[0]
+				?.closest('[data-approvals-card-item]')
+				?.getAttribute('data-approvals-card-selected'),
+		).toBe('true');
 	});
 
 	it('shows a durable session_join approval while the inbox listing is still held', async (): Promise<void> => {

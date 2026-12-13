@@ -9,6 +9,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { z } from 'zod';
 
+import {
+	AgentLocationProvider,
+	useCurrentAgentLocation,
+	type PublishedAgentLocation,
+} from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import { LiveApprovalsView } from '#sign-in-core/pages/islands/live-approvals-view';
 import type { SessionApprovalFactors } from '#sign-in-core/pages/islands/live-session-approvals';
 import type {
@@ -342,7 +347,17 @@ export async function unmountLiveApprovals(): Promise<void> {
 	root = null;
 }
 
+function LocationReader(props: {
+	readonly capture: (read: () => PublishedAgentLocation | null) => void;
+}): null {
+	const read = useCurrentAgentLocation();
+	const { capture } = props;
+	React.useLayoutEffect(() => capture(read), [capture, read]);
+	return null;
+}
+
 export async function renderLiveApprovals(props: {
+	readonly captureLocation?: (read: () => PublishedAgentLocation | null) => void;
 	readonly now?: () => number;
 	readonly ports: PersonLinkCallPorts;
 	readonly pendingLogins?: readonly PendingMachineLoginRow[];
@@ -353,28 +368,35 @@ export async function renderLiveApprovals(props: {
 	const waitingCounts = props.waitingCounts;
 	await React.act(async () => {
 		root?.render(
-			React.createElement(LiveApprovalsView, {
-				organizationId,
-				organizationName: 'Research',
-				personLink: props.ports,
-				pendingLogins: props.pendingLogins ?? [
-					{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' },
-				],
-				now: props.now ?? fixedNow,
-				...(props.focusedApprovalId === undefined
-					? {}
-					: { focusedApprovalId: props.focusedApprovalId }),
-				...(props.sessionApprovalFactors === undefined
-					? {}
-					: { sessionApprovalFactors: props.sessionApprovalFactors }),
-				...(waitingCounts === undefined
-					? {}
-					: {
-							onWaitingCountChange: (count: number): void => {
-								waitingCounts.push(count);
-							},
-						}),
-			}),
+			React.createElement(
+				AgentLocationProvider,
+				null,
+				props.captureLocation
+					? React.createElement(LocationReader, { capture: props.captureLocation })
+					: null,
+				React.createElement(LiveApprovalsView, {
+					organizationId,
+					organizationName: 'Research',
+					personLink: props.ports,
+					pendingLogins: props.pendingLogins ?? [
+						{ userCode: 'WDJB-MJHT', machineLabel: 'build-mac' },
+					],
+					now: props.now ?? fixedNow,
+					...(props.focusedApprovalId === undefined
+						? {}
+						: { focusedApprovalId: props.focusedApprovalId }),
+					...(props.sessionApprovalFactors === undefined
+						? {}
+						: { sessionApprovalFactors: props.sessionApprovalFactors }),
+					...(waitingCounts === undefined
+						? {}
+						: {
+								onWaitingCountChange: (count: number): void => {
+									waitingCounts.push(count);
+								},
+							}),
+				}),
+			),
 		);
 	});
 }

@@ -74,7 +74,7 @@ it('retries a failed continuation, appends new cards and keeps the settled decis
 	});
 	expect(pageButton('Load more session approvals')).toBeUndefined();
 	expect(statusWords()).toBe('');
-	await click(pageButton('All (2)'));
+	await click(pageButton('All 3'));
 	expect(cardStatus(admissionApproval.approvalId)).toBe('approved');
 	expect(cardStatus(createSessionApproval.approvalId)).toBe('waiting');
 });
@@ -125,6 +125,15 @@ it('ignores a continuation superseded by Refresh even before the new listing arr
 	expect(pageButton('Refresh')?.disabled).toBe(false);
 });
 
+async function selectWorkspace(): Promise<void> {
+	await click(pageButton('Workspace'));
+	const option = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')).find(
+		(item) => item.textContent?.trim() === `${sessionWorkspaceId} (2)`,
+	);
+	expect(option).toBeDefined();
+	await React.act(async () => option?.click());
+}
+
 it('keeps a selected workspace when its name arrives after the session cards', async () => {
 	const held = Promise.withResolvers<ScriptedReply>();
 	const central = standInCentral({
@@ -133,13 +142,7 @@ it('keeps a selected workspace when its name arrives after the session cards', a
 		listWorkspaces: () => ({ kind: 'held', release: held.promise }),
 	});
 	await renderLiveApprovals({ ports: central.ports });
-	await click(
-		document.querySelector<HTMLButtonElement>('[aria-label="Filter by workspace"]') ?? undefined,
-	);
-	await click(
-		document.querySelector<HTMLButtonElement>(`[aria-label="${sessionWorkspaceId} (2)"]`) ??
-			undefined,
-	);
+	await selectWorkspace();
 	expect(card(admissionApproval.approvalId)).not.toBeNull();
 	expect(card(elevateSessionApproval.approvalId)).toBeNull();
 	await React.act(async () => {
@@ -151,7 +154,7 @@ it('keeps a selected workspace when its name arrives after the session cards', a
 	expect(workspaceDetail(admissionApproval.approvalId)?.textContent).toBe('production-ops');
 	expect(card(createSessionApproval.approvalId)).not.toBeNull();
 	expect(card(elevateSessionApproval.approvalId)).toBeNull();
-	expect(document.querySelector('[data-slot="filter-chip"]')?.textContent).toContain(
+	expect(document.querySelector('[data-filter="Workspace"]')?.textContent).toContain(
 		'production-ops',
 	);
 });
@@ -165,7 +168,7 @@ it('shows both session action kinds alongside existing approvals, with shared fi
 	await renderLiveApprovals({ ports: central.ports, waitingCounts });
 
 	expect(waitingCounts.at(-1)).toBe(4);
-	expect(pageButton('Waiting (4)')).toBeDefined();
+	expect(pageButton('Waiting 5')).toBeDefined();
 	expect(card(providerApprovalView.requestId)).not.toBeNull();
 	expect(card(admissionApproval.approvalId)?.textContent).toContain(
 		'Admit local chat session to workspace?',
@@ -177,14 +180,7 @@ it('shows both session action kinds alongside existing approvals, with shared fi
 		'Elevate running session to full access?',
 	);
 	expect(card(admissionApproval.approvalId)?.textContent).toContain('Expires in 8m');
-	await click(
-		document.querySelector<HTMLButtonElement>('[aria-label="Filter by workspace"]') ?? undefined,
-	);
-	const workspaceItem = Array.from(
-		document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
-	).find((item) => item.getAttribute('aria-label') === `${sessionWorkspaceId} (2)`);
-	expect(workspaceItem).toBeDefined();
-	await React.act(async () => workspaceItem?.click());
+	await selectWorkspace();
 	expect(card(admissionApproval.approvalId)).not.toBeNull();
 	expect(card(createSessionApproval.approvalId)).not.toBeNull();
 	expect(card(elevateSessionApproval.approvalId)).toBeNull();
@@ -257,7 +253,8 @@ it('arms the button, confirms with the passkey without any dialog, resends the s
 			vi.advanceTimersByTime(400);
 		});
 		const details = waitingCard?.querySelector('button[aria-expanded]');
-		expect(details?.getAttribute('aria-expanded')).toBe('false');
+		expect(details).toBeNull();
+		expect(detailsGrid?.getAttribute('aria-hidden')).toBe('false');
 		expect(waitingCard?.textContent).not.toContain('Expires in');
 		expect(cardButton(approvalId, 'Approve admission')).toBeUndefined();
 
@@ -269,7 +266,7 @@ it('arms the button, confirms with the passkey without any dialog, resends the s
 			vi.advanceTimersByTime(1);
 		});
 		expect(card(approvalId)).toBeNull();
-		await click(pageButton('Decided (1)'));
+		await click(pageButton('Decided 1'));
 		expect(card(approvalId)?.getAttribute('data-sb-approval-status')).toBe('approved');
 	} finally {
 		vi.useRealTimers();
@@ -314,9 +311,9 @@ it('focuses a matching terminal session approval as the first card in All', asyn
 	expect(
 		document.querySelector('[data-sb-focused-approval]')?.getAttribute('data-sb-focused-approval'),
 	).toBe('live');
-	expect(pageButton('All (3)')?.getAttribute('aria-selected')).toBe('true');
+	expect(pageButton('All 4')?.getAttribute('aria-selected')).toBe('true');
 	expect(document.querySelector('[data-sb-approval-card]')).toBe(card(focused));
-	expect(document.querySelectorAll('[data-sb-approval-card]').length).toBe(3);
+	expect(document.querySelectorAll('[data-sb-approval-card]').length).toBe(4);
 });
 
 /** Lists `approvals`; the first decision asks for a second factor, the retry decides it. */
