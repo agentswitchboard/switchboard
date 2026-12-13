@@ -50,6 +50,8 @@ export function makeGoldenRequest(
 					title: 'Pending approval',
 				})),
 			],
+			knownThreads: [],
+			knownLiveAgents: [],
 			availableCardKinds: ['createWorkspace', 'removePasskey', 'approvalDecision'],
 		},
 		task: {

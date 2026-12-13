@@ -17,6 +17,16 @@ export {
 } from './provider-envelope';
 export {
 	ApprovalSummaryListSectionSchema,
+	BoardInboxListSectionSchema,
+	LiveAgentsListSectionSchema,
+	KnownThreadSummarySchema,
+	KnownLiveAgentSummarySchema,
+	MAX_KNOWN_THREADS,
+	MAX_KNOWN_LIVE_AGENTS,
+	type BoardInboxListSection,
+	type LiveAgentsListSection,
+	type KnownThreadSummary,
+	type KnownLiveAgentSummary,
 	AgentLocationContextSchema,
 	ComposerTaskRequestSchema,
 	type AgentLocationContext,

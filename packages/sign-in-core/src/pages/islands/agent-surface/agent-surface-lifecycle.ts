@@ -136,6 +136,7 @@ export function editDraftField(task: AgentTask, fieldId: string, value: string):
 }
 
 interface ExchangeOptions {
+	readonly onRevealBoardTarget: (() => void) | undefined;
 	readonly navigation: SignedInNavigationState;
 	readonly taskRef: React.RefObject<AgentTask | null>;
 	readonly store: AgentTaskStore;
@@ -267,6 +268,13 @@ export function useAgentExchange(options: ExchangeOptions): {
 			});
 			if (dispatched === 'unavailable') notice('You can’t open that view here.');
 			if (dispatched === 'applied' && action.kind === 'go-to-page') break;
+			if (
+				dispatched === 'applied' &&
+				'itemKind' in action &&
+				(action.itemKind === 'thread' ||
+					(action.itemKind === 'live-agent' && action.kind === 'open-detail'))
+			)
+				options.onRevealBoardTarget?.();
 		}
 	}
 	function send(text: string): boolean {

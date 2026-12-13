@@ -90,7 +90,7 @@ function SeatedOnThread(props: {
 		return <p className="text-xs text-faint-foreground">Select a thread to see who is seated.</p>;
 	}
 	if (thread.seatedActors.length === 0) {
-		return <p className="text-xs text-faint-foreground">Nobody is seated on this thread.</p>;
+		return <p className="text-xs text-faint-foreground">No agents on this thread.</p>;
 	}
 	const agents = seatedAgentsOf(thread);
 	const people = thread.seatedActors.filter((actor) => actor.kind === 'person');
@@ -198,7 +198,7 @@ export function BoardsInboxInspectorPane(props: {
 			</InspectorSection>
 			<InspectorSection title="Macs">
 				{props.macs.length === 0 ? (
-					<p className="text-xs text-faint-foreground">No Macs seated.</p>
+					<p className="text-xs text-faint-foreground">No Macs on this thread.</p>
 				) : (
 					<ul aria-label="Macs" className="flex min-w-0 flex-col gap-1.5">
 						{props.macs.map((mac) => (

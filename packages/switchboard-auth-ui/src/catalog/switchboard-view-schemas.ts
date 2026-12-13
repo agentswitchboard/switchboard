@@ -26,6 +26,29 @@ export type ComposerDestination = z.infer<typeof ComposerDestinationSchema>;
 export const ComposerViewerRoleSchema = z.enum(['owner', 'member']);
 export type ComposerViewerRole = z.infer<typeof ComposerViewerRoleSchema>;
 
+export const MAX_COMPOSER_LABEL_LENGTH = 120;
+export const MAX_KNOWN_THREADS = 50;
+export const MAX_KNOWN_LIVE_AGENTS = 50;
+
+const boardIdSchema = z.string().min(1).max(128);
+const boardLabelSchema = z.string().min(1).max(MAX_COMPOSER_LABEL_LENGTH);
+export const KnownThreadSummarySchema = z.strictObject({
+	threadId: boardIdSchema,
+	workspaceId: boardIdSchema,
+	title: boardLabelSchema,
+	state: z.enum(['active', 'archived']),
+});
+export type KnownThreadSummary = z.infer<typeof KnownThreadSummarySchema>;
+
+export const KnownLiveAgentSummarySchema = z.strictObject({
+	actorId: boardIdSchema,
+	workspaceId: boardIdSchema,
+	displayName: boardLabelSchema,
+	machineId: boardIdSchema,
+	liveness: z.enum(['active', 'idle', 'offline']),
+});
+export type KnownLiveAgentSummary = z.infer<typeof KnownLiveAgentSummarySchema>;
+
 const locationItemSchema = z.strictObject({
 	itemKind: z.string().max(40),
 	itemId: z.string().max(200),
@@ -38,6 +61,8 @@ export const AgentLocationContextSchema = z.strictObject({
 		.strictObject({ filterId: z.string().max(40), label: z.string().max(120) })
 		.nullable(),
 	visibleItems: z.array(locationItemSchema).max(50),
+	knownThreads: z.array(KnownThreadSummarySchema).max(MAX_KNOWN_THREADS),
+	knownLiveAgents: z.array(KnownLiveAgentSummarySchema).max(MAX_KNOWN_LIVE_AGENTS),
 	availableCardKinds: z.array(SwitchboardCardKindIdSchema).max(20),
 });
 export type AgentLocationContext = z.infer<typeof AgentLocationContextSchema>;
@@ -89,7 +114,6 @@ export const KnownPasskeySummarySchema = z.strictObject({
 export type KnownPasskeySummary = z.infer<typeof KnownPasskeySummarySchema>;
 
 export const MAX_COMPOSER_CONTEXT_ITEMS = 50;
-export const MAX_COMPOSER_LABEL_LENGTH = 120;
 export const MAX_COMPOSER_TABLE_ROWS = 50;
 export const MAX_COMPOSER_TITLE_LENGTH = 160;
 export const MAX_COMPOSER_SUBTITLE_LENGTH = 240;
@@ -174,6 +198,21 @@ export const ApprovalSummaryListSectionSchema = z.strictObject({
 	workspaceId: z.string().min(1).max(128).nullable(),
 });
 
+export const BoardInboxListSectionSchema = z.strictObject({
+	kind: z.literal('boardInboxList'),
+	filter: z.enum(['all', 'needs-you', 'active']),
+	workspaceId: boardIdSchema.nullable(),
+});
+export type BoardInboxListSection = z.infer<typeof BoardInboxListSectionSchema>;
+
+export const LiveAgentsListSectionSchema = z.strictObject({
+	kind: z.literal('liveAgentsList'),
+	workspaceId: boardIdSchema.nullable(),
+	machineId: boardIdSchema.nullable(),
+	liveness: z.enum(['all', 'active', 'idle', 'offline']),
+});
+export type LiveAgentsListSection = z.infer<typeof LiveAgentsListSectionSchema>;
+
 export const StatusNoticeSectionSchema = z.strictObject({
 	kind: z.literal('statusNotice'),
 	tone: z.enum(['info', 'warning', 'destructive']),
@@ -209,6 +248,8 @@ export const TimelineListSectionSchema = z.strictObject({
 export const SwitchboardReadOnlySectionSchema = z.discriminatedUnion('kind', [
 	DataTableSectionSchema,
 	ApprovalSummaryListSectionSchema,
+	BoardInboxListSectionSchema,
+	LiveAgentsListSectionSchema,
 	StatusNoticeSectionSchema,
 	KeyValueListSectionSchema,
 	TimelineListSectionSchema,
@@ -218,6 +259,8 @@ export const SwitchboardSectionSchema = z.discriminatedUnion('kind', [
 	ClarifyChoicesSectionSchema,
 	DataTableSectionSchema,
 	ApprovalSummaryListSectionSchema,
+	BoardInboxListSectionSchema,
+	LiveAgentsListSectionSchema,
 	StatusNoticeSectionSchema,
 	KeyValueListSectionSchema,
 	TimelineListSectionSchema,

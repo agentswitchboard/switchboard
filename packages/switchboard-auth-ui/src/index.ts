@@ -173,6 +173,16 @@ export {
 export { FilledByAgentIcon } from './registry/filled-by-agent-icon';
 export {
 	ApprovalSummaryListSectionSchema,
+	BoardInboxListSectionSchema,
+	LiveAgentsListSectionSchema,
+	KnownThreadSummarySchema,
+	KnownLiveAgentSummarySchema,
+	MAX_KNOWN_THREADS,
+	MAX_KNOWN_LIVE_AGENTS,
+	type BoardInboxListSection,
+	type LiveAgentsListSection,
+	type KnownThreadSummary,
+	type KnownLiveAgentSummary,
 	ClarifyChoiceSchema,
 	ClarifyChoicesSectionSchema,
 	ComposerDestinationSchema,
@@ -270,6 +280,7 @@ export {
 export {
 	SwitchboardSectionRenderer,
 	type ComposerApprovalSummaryItem,
+	type ComposerLiveAgentItem,
 	type SwitchboardComposerCallbacks,
 	type SwitchboardSectionRendererProps,
 } from './registry/switchboard-registry';

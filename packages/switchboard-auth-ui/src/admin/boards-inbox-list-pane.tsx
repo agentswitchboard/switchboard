@@ -6,6 +6,7 @@ import { useState, type ReactElement } from 'react';
 
 import {
 	boardThreadDetailId,
+	ThreadStatusBadge,
 	FailedRead,
 	LoadingRows,
 	nudgeTargetOfAuthor,
@@ -23,7 +24,6 @@ import {
 	type BoardReplyTarget,
 	type BoardsInboxFilter,
 	type BoardThreadScope,
-	type BoardThreadStatus,
 	type BoardThreadView,
 } from './boards-inbox-view-model';
 
@@ -232,22 +232,6 @@ function MentionsList(props: {
 	);
 }
 
-const STATUS_PILLS: Readonly<
-	Record<
-		BoardThreadStatus,
-		{
-			readonly label: string;
-			readonly variant: 'warning' | 'positive' | 'neutral';
-			readonly dot: boolean;
-		}
-	>
-> = {
-	'for-you': { label: 'For you', variant: 'warning', dot: false },
-	working: { label: 'Working', variant: 'positive', dot: true },
-	waiting: { label: 'Waiting', variant: 'warning', dot: false },
-	archived: { label: 'Archived', variant: 'neutral', dot: false },
-};
-
 function ThreadCard(props: {
 	readonly thread: BoardThreadView;
 	readonly selected: boolean;
@@ -258,7 +242,7 @@ function ThreadCard(props: {
 	const preview =
 		thread.lastPostPreview === null ? '' : stripMarkdownPreview(thread.lastPostPreview);
 	const status = boardThreadStatus(thread, props.needsAttention);
-	const pill = STATUS_PILLS[status];
+
 	return (
 		// A raw button: the whole card is the selection target and must wrap, unlike <Button>.
 		<button
@@ -289,9 +273,7 @@ function ThreadCard(props: {
 			</span>
 			<span className="mt-1.5 flex min-w-0 items-center justify-between gap-2">
 				<span className="min-w-0 truncate text-xs text-faint-foreground">{preview}</span>
-				<Badge variant={pill.variant} dot={pill.dot}>
-					{pill.label}
-				</Badge>
+				<ThreadStatusBadge status={status} />
 			</span>
 		</button>
 	);

@@ -4,6 +4,8 @@ import {
 	SwitchboardSectionRenderer,
 	switchboardCardDeclarationRegistry,
 	type KnownPasskeySummary,
+	type KnownWorkspaceSummary,
+	type SwitchboardComposerCallbacks,
 	type SwitchboardReadOnlySection,
 } from '@agent-collaboration/switchboard-auth-ui';
 import { applyAgentFills, type AgentTask } from '@agent-collaboration/switchboard-genui';
@@ -27,6 +29,7 @@ import type { AgentLocalMatch } from '#sign-in-core/pages/islands/agent-surface/
 
 import type { AgentPreview } from './agent-ask-transport';
 import { MAX_AGENT_ASK_LENGTH } from './agent-surface-lifecycle';
+import type { PublishedAgentLocation } from './use-agent-location';
 
 const MATCH_LIST_ID = 'agent-surface-instant-matches';
 
@@ -199,7 +202,54 @@ export function AgentSurfaceExchange(props: {
 	readonly streamingText: string;
 	readonly navigation: SignedInNavigationState;
 	readonly sections: readonly SwitchboardReadOnlySection[];
+	readonly knownWorkspaces: readonly KnownWorkspaceSummary[];
+	readonly publishedLocation: PublishedAgentLocation | null;
+	readonly onRevealTarget: (() => void) | undefined;
 }): React.ReactElement {
+	const {
+		boardThreads,
+		unreadThreadIds,
+		liveAgents,
+		onSelectBoardThread,
+		onReplyOnBoard,
+		onNudgeAgent,
+	} = props.publishedLocation ?? {};
+	const callbacks: SwitchboardComposerCallbacks = {
+		onClarify: () => {},
+		knownWorkspaces: props.knownWorkspaces,
+		pendingApprovals: (props.navigation.pendingDevices ?? []).map((device, index) => ({
+			id: String(index),
+			kind: 'machine-login',
+			title: device.machineLabel,
+		})),
+		...(boardThreads ? { boardThreads } : {}),
+		...(unreadThreadIds ? { unreadThreadIds } : {}),
+		...(liveAgents ? { liveAgents } : {}),
+		...(onSelectBoardThread
+			? {
+					onSelectBoardThread: (threadId): void => {
+						onSelectBoardThread(threadId);
+						props.onRevealTarget?.();
+					},
+				}
+			: {}),
+		...(onReplyOnBoard
+			? {
+					onReplyOnBoard: (target): void => {
+						onReplyOnBoard(target);
+						props.onRevealTarget?.();
+					},
+				}
+			: {}),
+		...(onNudgeAgent
+			? {
+					onNudgeAgent: (target): void => {
+						onNudgeAgent(target);
+						props.onRevealTarget?.();
+					},
+				}
+			: {}),
+	};
 	return (
 		<>
 			{props.task.turns.map((turn) => {
@@ -238,16 +288,7 @@ export function AgentSurfaceExchange(props: {
 											<SwitchboardSectionRenderer
 												key={`${turn.turnId}-${index}`}
 												section={section}
-												callbacks={{
-													onClarify: () => {},
-													pendingApprovals: (props.navigation.pendingDevices ?? []).map(
-														(device, index) => ({
-															id: String(index),
-															kind: 'machine-login',
-															title: device.machineLabel,
-														}),
-													),
-												}}
+												callbacks={callbacks}
 											/>
 										))
 									: null}

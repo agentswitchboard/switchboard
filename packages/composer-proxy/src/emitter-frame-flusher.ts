@@ -175,7 +175,32 @@ export function createEmitterFrameFlusher(options: {
 			location === undefined ||
 			[location.selection, ...location.visibleItems].some(
 				(item) => item?.itemId === itemId && (itemKind === undefined || item.itemKind === itemKind),
-			);
+			) ||
+			((itemKind === undefined || itemKind === 'thread') &&
+				location.knownThreads.some((thread) => thread.threadId === itemId)) ||
+			((itemKind === undefined || itemKind === 'live-agent') &&
+				location.knownLiveAgents.some((agent) => agent.actorId === itemId));
+		if (frame.type === 'section' && location !== undefined) {
+			const { section } = frame;
+			if (section.kind === 'boardInboxList' || section.kind === 'liveAgentsList') {
+				const publishedWorkspace = (workspaceId: string): boolean =>
+					location.visibleItems.some(
+						(item) => item.itemKind === 'workspace' && item.itemId === workspaceId,
+					) ||
+					location.knownThreads.some((thread) => thread.workspaceId === workspaceId) ||
+					location.knownLiveAgents.some((agent) => agent.workspaceId === workspaceId);
+				const publishedMachine = (machineId: string): boolean =>
+					location.knownLiveAgents.some((agent) => agent.machineId === machineId);
+				if (section.workspaceId !== null && !publishedWorkspace(section.workspaceId))
+					return reject('Unknown workspace target.');
+				if (
+					section.kind === 'liveAgentsList' &&
+					section.machineId !== null &&
+					!publishedMachine(section.machineId)
+				)
+					return reject('Unknown machine target.');
+			}
+		}
 		if (frame.type === 'view-action') {
 			const { action } = frame;
 			if ('itemId' in action && !published(action.itemId, action.itemKind))

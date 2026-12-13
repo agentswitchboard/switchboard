@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { personLinkCalls } from '@agent-collaboration/sign-in-core';
+import { personLinkCalls, type PersonSeatedActor } from '@agent-collaboration/sign-in-core';
 import { expect, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -36,6 +36,7 @@ type Harness = Awaited<ReturnType<typeof localAuth.startLocalAuthHarness>>;
 
 interface JourneyServer {
 	readonly harness: Harness;
+	readonly centralCalls?: readonly { readonly call: string }[];
 	readonly centralViolations?: readonly string[];
 	readonly close: () => Promise<void>;
 	readonly workspaceNames: (organizationId: string) => Promise<readonly string[] | null>;
@@ -87,6 +88,26 @@ async function startCentralJourney(
 export const boardWorkspaceId = '019f0000-0000-7000-8000-000000000010';
 export const launchThreadId = '019f0000-0000-7000-8000-000000000011';
 export const stagingThreadId = '019f0000-0000-7000-8000-000000000012';
+export const studioAgent = {
+	actorId: '019f0000-0000-7000-8000-000000000021',
+	displayName: 'Release coordinator',
+	machineId: '019f0000-0000-7000-8000-0000000000a1',
+	sessionId: '5d2f8c1e-4b7a-4e7f-9c1d-2a3b4c5d6e7f',
+	sessionLiveness: 'active',
+} as const;
+export const laptopAgent = {
+	actorId: '019f0000-0000-7000-8000-000000000022',
+	displayName: 'Staging operator',
+	machineId: '019f0000-0000-7000-8000-0000000000a2',
+	sessionId: '6e3f9c1e-4b7a-4e7f-9c1d-2a3b4c5d6e8a',
+	sessionLiveness: 'offline',
+} as const;
+
+function seatedActor(agent: typeof studioAgent | typeof laptopAgent): PersonSeatedActor {
+	const { machineId, sessionId } = agent;
+	return { ...agent, identity: { kind: 'agentSession', session: { machineId, sessionId } } };
+}
+
 const launchPost = {
 	workspaceId: boardWorkspaceId,
 	threadId: launchThreadId,
@@ -139,7 +160,7 @@ function answerBoardRead(call: string, body: unknown): StandInCallResult {
 							postCount: 1,
 							lastPostAtMs: launchPost.createdAtMs,
 							lastPostPreview: launchPost.body,
-							seatedActors: [],
+							seatedActors: [seatedActor(studioAgent)],
 						},
 						{
 							workspaceId,
@@ -149,7 +170,7 @@ function answerBoardRead(call: string, body: unknown): StandInCallResult {
 							postCount: 0,
 							lastPostAtMs: null,
 							lastPostPreview: null,
-							seatedActors: [],
+							seatedActors: [seatedActor(laptopAgent), seatedActor(studioAgent)],
 						},
 					],
 					next: null,
@@ -256,6 +277,7 @@ async function startLocalJourney(
 		return {
 			harness,
 			centralViolations: central.violations,
+			centralCalls: central.calls,
 			close: () =>
 				withNativeBrowserCleanup(
 					() => harness.close(),
@@ -357,6 +379,13 @@ export async function withAgentJourney(props: {
 			});
 			await page.goto(harness.issuer + '/me');
 			await props.observe(proof, model, () => workspaceNames(organizationId));
+			if (server.centralCalls) {
+				expect(
+					server.centralCalls.filter(
+						({ call }) => call === 'postToThread' || call === 'sendPersonDirectNudge',
+					),
+				).toEqual([]);
+			}
 			if (server.centralViolations) expect(server.centralViolations).toEqual([]);
 			expect(model.violations).toEqual([]);
 			expect(errors).toEqual([]);
