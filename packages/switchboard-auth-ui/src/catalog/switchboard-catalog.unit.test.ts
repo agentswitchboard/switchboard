@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildLocalComposedView } from './auth-fast-search';
+import { buildLocalComposedView, matchAuthFastSearchHit } from './auth-fast-search';
 import {
-	ComposerProxyRequestSchema,
 	composeViewToProviderEnvelope,
 	createSwitchboardViewStreamAssembler,
 	MAX_COMPOSER_KEY_VALUE_LENGTH,
@@ -16,7 +15,6 @@ import {
 	validateSwitchboardComposedView,
 	type SwitchboardComposedView,
 } from './switchboard-catalog';
-import { matchAuthFastSearchHit } from './switchboard-request-bar-panel';
 import { ClarifyChoiceSchema, SwitchboardComposedViewSchema } from './switchboard-view-schemas';
 
 describe('ClarifyChoiceSchema structured entity rows', () => {
@@ -112,30 +110,6 @@ function walkStrictSchemaObjects(node: unknown, path = '$'): void {
 }
 
 describe('Switchboard constrained Zod v4 catalog, JSON Schema, and stream frames (D1 + D3)', () => {
-	it('accepts a valid ComposerProxyRequest and rejects unknown keys or invalid fields fail-closed', () => {
-		const validRequest = {
-			submissionId: '11111111-1111-4111-8111-111111111111',
-			prompt: 'Show workspaces in this org',
-			destination: 'approvals',
-			organizationName: 'Sunstack',
-			viewerRole: 'owner',
-			activeProposalKind: null,
-			knownWorkspaces: [{ id: 'ws-1', name: 'staging' }],
-			knownPasskeys: [{ id: 'pk-1', label: '1Password Passkey' }],
-			pendingApprovalCount: 2,
-		};
-		expect(ComposerProxyRequestSchema.safeParse(validRequest).success).toBe(true);
-		expect(
-			ComposerProxyRequestSchema.safeParse({ ...validRequest, cookie: 'session=secret' }).success,
-		).toBe(false);
-		expect(
-			ComposerProxyRequestSchema.safeParse({ ...validRequest, destination: 'machines' }).success,
-		).toBe(false);
-		expect(ComposerProxyRequestSchema.safeParse({ ...validRequest, prompt: '   ' }).success).toBe(
-			false,
-		);
-	});
-
 	it('emits a Draft-07 strict JSON Schema where every object requires all keys and forbids additionalProperties', () => {
 		expect(SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA.$schema).toBe(
 			'http://json-schema.org/draft-07/schema#',

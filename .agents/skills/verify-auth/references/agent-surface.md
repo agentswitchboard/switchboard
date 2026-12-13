@@ -1,0 +1,41 @@
+# Agent surface and hosted latency (V10)
+
+## Local dual-host journey (`agent-surface.host.e2e.test.ts`)
+
+Run from the repository root:
+
+```sh
+pnpm exec vitest run --project e2e-host packages/sign-in-test-support/src/agent-surface.host.e2e.test.ts
+```
+
+This self-parameterized suite starts both the Node (SQLite) and Cloudflare `workerd` (D1) local sign-in harnesses with the real `composer-proxy` worker (`handleComposerProxyRequest`) backed by a scripted SSE upstream, and drives a fresh Playwright Chromium context at both `1440 × 900` (desktop) and `390 × 844` (phone).
+
+### Required observations
+
+- **Signed-out & tier-0 guard:** Signed-out `POST /api/ui/compose` returns `401` with zero upstream calls; instant local navigation matches render without calling `/api/ui/compose`.
+- **Incremental streaming (`D31`, `D33`, `R15`):** On both `node` and `cloudflare`, progressive reply text renders before stream gates release while proposed card fields stay read-only and commit buttons remain disabled until `done`.
+- **Lifecycle controls (`R14`, `R16`):** `Escape` folds while an exchange continues; `Stop` and `Cancel` abort in-flight requests and drop late output; `Cancel` folds directly; `429` retains Retry and drops the refused turn if the person sends a different ask; `502` offers Retry while local search keeps working.
+- **Scoping, privacy & isolation (`V11`, `R7`):** Secret fields are stripped before POST, inbound `Cookie`/`Authorization`/client headers are stripped at the forwarder, unpublished view-action IDs are rejected, populated Boards publishes non-null `selection` and `visibleItems` with deferred `needs-you` filter + Reset, and a held organization switch drops late output from the prior organization.
+- **Unconfirmed commit recovery (`R19`):** Dropping the Central WebSocket reply on `createOrganizationWorkspace` enters `Unconfirmed` (disabling `Create` and refusing follow-up asks), and `Check again` reconnects and settles idempotently with the same UUIDv7 `operationId`.
+- **Zero CSP / console / page errors:** Any `securitypolicyviolation`, `pageerror`, or unexpected `console.error` fails the run.
+
+### Real-Central B2e workspace commit (optional local pairing)
+
+Supply `B2E_CENTRAL_ARTIFACTS`, `B2E_CENTRAL_CHECKOUT`, and `B2E_CENTRAL_NODE` to run the two real-Central workspace commit cases (`node` and `cloudflare`). When those variables are unset, those two tests skip explicitly and must be reported as skipped (unverified against real Central).
+
+## Hosted agent latency (`V10`, `agent-surface-latency.host.e2e.test.ts`)
+
+Run against an authorized hosted test organization:
+
+```sh
+AGENT_SURFACE_LATENCY_ORIGIN=https://<authorized-host> \
+  pnpm exec vitest run --project e2e-host packages/sign-in-test-support/src/agent-surface-latency.host.e2e.test.ts
+```
+
+- Opens a fresh Chromium window for manual sign-in to the test organization, then sends 20 asks measuring Enter-to-visible-output latency (treating navigation before visible output as a miss).
+- At least 15 of 20 samples must finish within `2,000 ms`.
+- Without `AGENT_SURFACE_LATENCY_ORIGIN`, the suite skips explicitly and `V10` must be reported as unverified.
+
+## Uncovered by local fixtures
+
+Local runs do not establish hosted Cloudflare worker configuration, live model latency (`V10`), real-Central state without `B2E_CENTRAL_*`, or manual macOS VoiceOver speech walks (`V4`).

@@ -23,7 +23,6 @@ interface DeferredAgentSurfaceProps extends Pick<
 	| 'knownWorkspaces'
 	| 'passkeyPorts'
 	| 'personLink'
-	| 'onCommitCreateWorkspace'
 	| 'taskMemory'
 	| 'onMemoryReady'
 > {

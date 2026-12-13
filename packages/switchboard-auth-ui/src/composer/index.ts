@@ -3,12 +3,10 @@ export {
 	createValidatedNdjsonStreamCompiler,
 	parseStrictNdjsonFrame,
 } from '@agent-collaboration/switchboard-genui';
-export { buildLocalComposedView } from '../catalog/auth-fast-search';
 export {
+	buildLocalComposedView,
 	matchAuthFastSearchHit,
-	SwitchboardRequestBarPanel,
 	type AuthFastSearchContext,
 	type AuthFastSearchHit,
-	type SwitchboardRequestBarPanelProps,
-} from '../catalog/switchboard-request-bar-panel';
+} from '../catalog/auth-fast-search';
 export { SwitchboardRequestBar, type SwitchboardRequestBarProps } from './switchboard-request-bar';

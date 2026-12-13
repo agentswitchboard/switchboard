@@ -42,6 +42,8 @@ import {
 	takeOrganizationSwitchRefusal,
 } from '#sign-in-core/pages/islands/person-organization-choice';
 
+import { clearAgentSurfaceForPerson } from './agent-surface/agent-surface-sign-out';
+
 function routeForPage(page: SignedInNavigationState['page']): SwitchboardDestination {
 	switch (page) {
 		case '/approvals':
@@ -65,27 +67,11 @@ const LIVE_ROUTE_HREFS: Readonly<Partial<Record<SwitchboardDestination, string>>
 	security: '/me',
 };
 
-function clearAgentPlacements(navigation: SignedInNavigationState): void {
-	const prefix = `switchboard:agent-surface:v1:${navigation.personId ?? 'anon'}:`;
-	try {
-		const storage = window.localStorage;
-		for (const key of Object.keys(storage)) {
-			if (key.startsWith(prefix)) storage.removeItem(key);
-		}
-	} catch {
-		// Storage can be unavailable. Sign-out must still finish.
-	}
-}
-
 export function LiveSwitchboardShell(props: {
 	readonly navigation: SignedInNavigationState;
 	readonly children?: React.ReactNode;
 	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
-	readonly onCommitCreateWorkspace?: (input: {
-		readonly name: string;
-		readonly description: string;
-	}) => Promise<void> | void;
 	readonly passkeyPorts?: Pick<PasskeyManagementPorts, 'list' | 'remove'>;
 	/** Central's waiting approvals, counted in the badge beside the pending machine logins. */
 	readonly centralWaitingCount?: number;
@@ -158,8 +144,11 @@ export function LiveSwitchboardShell(props: {
 		void fetch(switchboardSignOutPath, { method: 'POST', redirect: 'manual' })
 			.then((response): void => {
 				if (response.type !== 'opaqueredirect') throw new Error(signOutFailureMessage);
-				taskMemory?.clearPerson(navigation.personId ?? 'anon');
-				clearAgentPlacements(navigation);
+				clearAgentSurfaceForPerson({
+					taskMemory,
+					storage: browserLocalStorage(),
+					personId: navigation.personId ?? 'anon',
+				});
 				location.replace('/sign-in');
 			})
 			.catch((): void => {
@@ -186,9 +175,6 @@ export function LiveSwitchboardShell(props: {
 				knownWorkspaces={props.knownWorkspaces ?? []}
 				{...(props.passkeyPorts ? { passkeyPorts: props.passkeyPorts } : {})}
 				{...(personLink ? { personLink } : {})}
-				{...(props.onCommitCreateWorkspace
-					? { onCommitCreateWorkspace: props.onCommitCreateWorkspace }
-					: {})}
 			>
 				{(shellSlots) => (
 					<SwitchboardShell

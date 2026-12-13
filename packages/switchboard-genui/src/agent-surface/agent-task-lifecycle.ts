@@ -12,19 +12,10 @@ import {
 } from './declarations/index';
 import type { CompletedTaskAnswer } from './task-stream-assembler';
 
-// Same UUIDv7 layout as the browser host's mintBrowserUuidV7. The host can inject its own factory.
-function newTurnId(): string {
-	const timestamp = Date.now().toString(16).padStart(12, '0');
-	const random = crypto.getRandomValues(new Uint8Array(10));
-	random[2] = ((random[2] ?? 0) & 63) | 128;
-	const hex = Array.from(random, (byte) => byte.toString(16).padStart(2, '0')).join('');
-	return `${timestamp.slice(0, 8)}-${timestamp.slice(8)}-7${hex.slice(1, 4)}-${hex.slice(4, 8)}-${hex.slice(8)}`;
-}
-
 export function decideAgentAsk(
 	task: AgentTask | null,
 	rawPrompt: string,
-	createId: () => string = newTurnId,
+	createId: () => string,
 ): AskDecision<{ readonly prompt: string }> {
 	if (task?.state.kind === 'no-longer-available')
 		return { kind: 'refuse', reason: 'no-longer-available' };

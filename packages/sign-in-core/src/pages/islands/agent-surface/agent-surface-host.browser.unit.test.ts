@@ -417,7 +417,7 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		if (!attempt) throw new Error('Missing create attempt');
 		expect(saved.task.state.kind).toBe('unconfirmed');
 		expect(saved.task.draft?.phase).toBe('unconfirmed');
-		expect(decideAgentAsk(saved.task, 'rename it')).toEqual({
+		expect(decideAgentAsk(saved.task, 'rename it', nextSyntheticId)).toEqual({
 			kind: 'refuse',
 			reason: 'unconfirmed',
 		});

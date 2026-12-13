@@ -18,10 +18,7 @@ export const DestinationSchema: z.ZodType<SwitchboardDestination> = z.enum([
 
 export type { SwitchboardDestination };
 
-/**
- * Live DEL-UI-3 destinations reachable through the Request Bar composer.
- * `machines` is added in DEL-UI-5 once D9 opens.
- */
+/** Destinations published to the agent by signed-in pages. */
 export const ComposerDestinationSchema = z.enum(['approvals', 'workspaces', 'people', 'security']);
 
 export type ComposerDestination = z.infer<typeof ComposerDestinationSchema>;
@@ -90,23 +87,6 @@ export const KnownPasskeySummarySchema = z.strictObject({
 });
 
 export type KnownPasskeySummary = z.infer<typeof KnownPasskeySummarySchema>;
-
-/**
- * Request Bar source contract until its mount is replaced. The edge accepts only task requests.
- */
-export const ComposerProxyRequestSchema = z.strictObject({
-	submissionId: z.string().uuid(),
-	prompt: z.string().trim().min(1).max(600),
-	destination: ComposerDestinationSchema,
-	organizationName: z.string().max(120),
-	viewerRole: ComposerViewerRoleSchema,
-	activeProposalKind: z.enum(['createWorkspace', 'removePasskey']).nullable(),
-	knownWorkspaces: z.array(KnownWorkspaceSummarySchema).max(50),
-	knownPasskeys: z.array(KnownPasskeySummarySchema).max(50),
-	pendingApprovalCount: z.number().int().min(0),
-});
-
-export type ComposerProxyRequest = z.infer<typeof ComposerProxyRequestSchema>;
 
 export const MAX_COMPOSER_CONTEXT_ITEMS = 50;
 export const MAX_COMPOSER_LABEL_LENGTH = 120;

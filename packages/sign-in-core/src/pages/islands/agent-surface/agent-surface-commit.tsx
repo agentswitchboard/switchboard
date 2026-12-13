@@ -36,10 +36,6 @@ import {
 export interface AgentCommitPorts {
 	readonly personLink?: PersonLinkCallPorts;
 	readonly passkeyPorts?: Pick<PasskeyManagementPorts, 'list' | 'remove'>;
-	readonly onCommitCreateWorkspace?: (values: {
-		readonly name: string;
-		readonly description: string;
-	}) => void | Promise<void>;
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
 }
 
@@ -105,13 +101,7 @@ export function useAgentCommit(options: {
 		let port: CardCommitPort;
 		if (draft.cardKind === 'createWorkspace' && navigation.showOrganizationAdmin) {
 			if (!ports.personLink) {
-				if (!checking && ports.onCommitCreateWorkspace) {
-					await ports.onCommitCreateWorkspace({
-						name: values['name'] ?? '',
-						description: values['description'] ?? '',
-					});
-					notice('Review the workspace on the Workspaces page to finish creating it.');
-				} else notice('Workspace creation is unavailable.');
+				notice('Workspace creation is unavailable.');
 				return;
 			}
 			link.current ??= createOrganizationAdminLink({

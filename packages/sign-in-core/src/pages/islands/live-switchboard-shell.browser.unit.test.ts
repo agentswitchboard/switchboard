@@ -1,11 +1,21 @@
+import { createAgentTaskMemory } from '@agent-collaboration/switchboard-genui';
 import { createElement, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-import { signedInNavigationStateSchema } from '#sign-in-core/contracts/sign-in-navigation';
+import {
+	signedInNavigationStateSchema,
+	switchboardSignOutPath,
+} from '#sign-in-core/contracts/sign-in-navigation';
 import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
+
+// Observe the real memory allocated by the lazy host and handed to the shell.
+vi.mock(import('@agent-collaboration/switchboard-genui'), async (importOriginal) => {
+	const actual = await importOriginal();
+	return { ...actual, createAgentTaskMemory: vi.fn(actual.createAgentTaskMemory) };
+});
 
 const PHONE_VIEWPORT = { width: 390, height: 844 } as const;
 const DESKTOP_VIEWPORT = { width: 1280, height: 800 } as const;
@@ -81,7 +91,63 @@ async function expectOpenSurface(initialRows: Element): Promise<void> {
 	expect(document.querySelector('[data-sb-view="request-bar"]')).toBeNull();
 }
 
-describe('LiveSwitchboardShell top-bar command trigger in real Chromium', () => {
+describe('LiveSwitchboardShell in real Chromium', () => {
+	it('clears only the signed-out person’s tasks and placements across organizations (R7)', async () => {
+		const personId = 'person-signing-out';
+		const prefix = `switchboard:agent-surface:v1:${personId}:`;
+		const first = prefix + organization.organizationId;
+		const second = prefix + '019f0000-0000-7000-8000-000000000002';
+		const other = `switchboard:agent-surface:v1:${personId}-other:${organization.organizationId}`;
+		const placement = JSON.stringify({
+			location: 'pane',
+			openness: 'folded',
+			floatingOrigin: null,
+		});
+		const redirects: string[] = [];
+		function stayOnTestPage(event: NavigateEvent): void {
+			event.preventDefault();
+			redirects.push(new URL(event.destination.url).pathname);
+		}
+		window.navigation.addEventListener('navigate', stayOnTestPage);
+		try {
+			await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+			mountInBrowser(
+				createElement(LiveSwitchboardShell, { navigation: { ...navigation, personId } }),
+			);
+			await userEvent.keyboard('{Control>}k{/Control}');
+			const input = page.getByRole('combobox', { name: 'Ask Switchboard' });
+			await expect.element(input).toHaveFocus();
+			const allocation = vi.mocked(createAgentTaskMemory).mock.results.at(-1);
+			if (allocation?.type !== 'return') throw new Error('Agent host did not allocate task memory');
+			const memory = allocation.value;
+			await userEvent.fill(input, 'Show outstanding items');
+			await userEvent.keyboard('{Enter}');
+			await expect
+				.poll(() => memory.read(personId, organization.organizationId)?.kind)
+				.toBe('active');
+			await userEvent.keyboard('{Escape}');
+			for (const key of [first, second, other]) localStorage.setItem(key, placement);
+			localStorage.setItem('unrelated-key', 'keep');
+			const response = new Response();
+			Object.defineProperty(response, 'type', { value: 'opaqueredirect' });
+			const signOut = vi.spyOn(window, 'fetch').mockResolvedValueOnce(response);
+			await userEvent.click(page.getByRole('button', { name: 'Account menu' }));
+			await userEvent.click(page.getByRole('menuitem', { name: 'Sign out' }));
+			await expect.poll(() => redirects).toEqual(['/sign-in']);
+			expect(signOut).toHaveBeenCalledWith(switchboardSignOutPath, {
+				method: 'POST',
+				redirect: 'manual',
+			});
+			expect.soft(Object.keys(localStorage).filter((key) => key.startsWith(prefix))).toEqual([]);
+			expect.soft(memory.read(personId, organization.organizationId)).toBeNull();
+			expect(localStorage.getItem(other)).toBe(placement);
+			expect(localStorage.getItem('unrelated-key')).toBe('keep');
+		} finally {
+			window.navigation.removeEventListener('navigate', stayOnTestPage);
+			vi.restoreAllMocks();
+			for (const key of [first, second, other, 'unrelated-key']) localStorage.removeItem(key);
+		}
+	});
 	it.each([
 		{ label: 'desktop ⌘K', viewport: DESKTOP_VIEWPORT, trigger: /Ask Switchboard…/u },
 		{ label: 'phone ⌘', viewport: PHONE_VIEWPORT, trigger: 'Open command bar' },

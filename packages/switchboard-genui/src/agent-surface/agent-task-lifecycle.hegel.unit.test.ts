@@ -70,6 +70,14 @@ async function* chunks(text: string): AsyncGenerator<string> {
 function id(index: number): string {
 	return `019f0000-0000-7000-8000-${String(index).padStart(12, '0')}`;
 }
+function turnIdFactory(): () => string {
+	let sequence = 0;
+	return () => {
+		sequence += 1;
+		return id(sequence);
+	};
+}
+
 const attempt = { actionId: 'create', attemptId: id(42) };
 function working(sequence = 1): AgentTask {
 	const turnId = id(sequence);
@@ -382,13 +390,17 @@ describe('Task lifecycle (V8)', () => {
 		for (let index = 3; index <= 20; index += 1)
 			task = complete(followUp(task, id(index)), 'existing');
 		expect(task.turns).toHaveLength(20);
-		expect(decideAgentAsk(task, 'again')).toEqual({ kind: 'refuse', reason: 'task-limit' });
-		expect(decideAgentAsk(null, ' ')).toEqual({ kind: 'refuse', reason: 'empty' });
-		expect(decideAgentAsk(null, 'a'.repeat(601))).toEqual({
+		const createId = turnIdFactory();
+		expect(decideAgentAsk(task, 'again', createId)).toEqual({
+			kind: 'refuse',
+			reason: 'task-limit',
+		});
+		expect(decideAgentAsk(null, ' ', createId)).toEqual({ kind: 'refuse', reason: 'empty' });
+		expect(decideAgentAsk(null, 'a'.repeat(601), createId)).toEqual({
 			kind: 'refuse',
 			reason: 'ask-too-long',
 		});
-		expect(decideAgentAsk(null, 'a'.repeat(600), () => id(1))).toEqual({
+		expect(decideAgentAsk(null, 'a'.repeat(600), createId)).toEqual({
 			kind: 'send',
 			turnId: id(1),
 			request: { prompt: 'a'.repeat(600) },
@@ -452,7 +464,10 @@ describe('Task lifecycle (V8)', () => {
 			draft: { ...saved.draft, phase: 'unconfirmed' },
 		});
 		expect(beginTaskCommit(checking, attempt)).toBeNull();
-		expect(decideAgentAsk(checking, 'again')).toEqual({ kind: 'refuse', reason: 'unconfirmed' });
+		expect(decideAgentAsk(checking, 'again', turnIdFactory())).toEqual({
+			kind: 'refuse',
+			reason: 'unconfirmed',
+		});
 		expect(store.saveTask(saved).kind).toBe('conflict');
 		for (const nextAttemptNeedsNewId of [true, false]) {
 			expect(

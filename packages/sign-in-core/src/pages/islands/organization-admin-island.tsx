@@ -97,15 +97,6 @@ function OrganizationAdminShellRoute(props: {
 		);
 	}, []);
 
-	const handleCommitCreateWorkspace = React.useCallback(
-		(input: { readonly name: string; readonly description: string }): void => {
-			setWorkspaceName(input.name);
-			setWorkspaceDescription(input.description);
-			setCreateSheetOpen(true);
-		},
-		[],
-	);
-
 	const [boardWorkspaces, setBoardWorkspaces] = React.useState<readonly BoardWorkspace[] | null>(
 		null,
 	);
@@ -176,7 +167,6 @@ function OrganizationAdminShellRoute(props: {
 		<LiveSwitchboardShell
 			navigation={state.navigation}
 			knownWorkspaces={knownWorkspaces}
-			onCommitCreateWorkspace={handleCommitCreateWorkspace}
 			personLink={personLinkCallPorts}
 			// WorkspacesPanel owns this page's `#status`; the shell banner takes another ID.
 			statusElementId="shell-status"

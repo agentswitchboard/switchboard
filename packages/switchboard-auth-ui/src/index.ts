@@ -177,7 +177,6 @@ export {
 	ClarifyChoiceSchema,
 	ClarifyChoicesSectionSchema,
 	ComposerDestinationSchema,
-	ComposerProxyRequestSchema,
 	ComposerViewerRoleSchema,
 	composeViewToProviderEnvelope,
 	createSwitchboardViewStreamAssembler,
@@ -217,7 +216,6 @@ export {
 	type ApprovalSummaryListSection,
 	type ClarifyChoicesSection,
 	type ComposerDestination,
-	type ComposerProxyRequest,
 	type ComposerViewerRole,
 	type DataTableSection,
 	type DetailDrawerSize,
@@ -295,10 +293,8 @@ export {
 	buildLocalComposedView,
 	matchAuthFastSearchHit,
 	SwitchboardRequestBar,
-	SwitchboardRequestBarPanel,
 	type AuthFastSearchContext,
 	type AuthFastSearchHit,
-	type SwitchboardRequestBarPanelProps,
 	type SwitchboardRequestBarProps,
 } from './composer/index';
 export { GitHubIcon, GoogleIcon } from './icons/index';

@@ -3,10 +3,8 @@ import {
 	type SwitchboardReadOnlySection,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import {
-	clearAgentSurfaceForPerson as clearAgentSurfaceInMemoryAndStorage,
 	type AgentSurfaceEnumerableStorage,
 	type AgentTask,
-	type AgentTaskMemory,
 	type AgentTaskStore,
 	applyCompletedTaskAnswer,
 	applyInterruptedTaskAnswer,
@@ -46,26 +44,7 @@ export function browserAgentSurfaceStorage(): AgentSurfaceEnumerableStorage | nu
 	}
 }
 
-/**
- * Sign-out (R7): forgets every agent task, exchange, draft and ended marker the person has in the
- * page's task memory, and removes every placement they left in browser storage, in every
- * organization. Called before the person leaves the page.
- */
-export function clearAgentSurfaceForPerson(props: {
-	readonly storage: AgentSurfaceEnumerableStorage | null;
-	readonly taskMemory: AgentTaskMemory | null;
-	readonly personId: string;
-	readonly knownOrganizationIds?: readonly string[];
-}): void {
-	clearAgentSurfaceInMemoryAndStorage({
-		memory: props.taskMemory,
-		storage: props.storage,
-		personId: props.personId,
-		...(props.knownOrganizationIds === undefined
-			? {}
-			: { knownOrganizationIds: props.knownOrganizationIds }),
-	});
-}
+export { clearAgentSurfaceForPerson } from './agent-surface-sign-out';
 
 /** A refused ask is retained only for Retry. It cannot consume the last slot of a new ask. */
 function priorTurnsForAsk(task: AgentTask): AgentTask['turns'] {
