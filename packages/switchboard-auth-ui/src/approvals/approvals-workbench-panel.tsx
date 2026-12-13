@@ -23,7 +23,7 @@ import {
 	type ApprovalsQueueFilters,
 	type ApprovalsViewMode,
 } from './approvals-workbench-model';
-import { ApprovalsWorkbenchQueuePane } from './approvals-workbench-queue-pane';
+import { ApprovalKindPill, ApprovalsWorkbenchQueuePane } from './approvals-workbench-queue-pane';
 import type { PendingMachineLoginRow } from './device-approval-cards';
 import type { M2ApprovalsInboxViewProps, M2ApprovalsStatusFilter } from './m2-approvals-inbox-view';
 import { ProviderQuestionCard } from './provider-question-card';
@@ -86,6 +86,7 @@ export interface ApprovalsWorkbenchPanelProps
 	readonly contextFor?: (item: ApprovalWorkbenchItem) => ApprovalWorkbenchContext;
 	readonly renderLocation?: (location: ApprovalWorkbenchLocation) => ReactNode;
 	readonly loading?: boolean;
+	readonly historyUnavailable?: boolean;
 }
 
 function WorkbenchCard({
@@ -359,7 +360,10 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 			data-sb-view="m2-approvals-inbox"
 			data-surface="workbench"
 			data-sb-organization-id={props.organizationId}
-			className="flex h-full min-h-0 min-w-0 flex-1 flex-col max-sm:*:min-h-0 max-sm:*:flex-1 max-sm:*:overflow-y-auto"
+			className={cn(
+				'flex h-full min-h-0 min-w-0 flex-1 flex-col max-sm:*:min-h-0 max-sm:*:flex-1 max-sm:*:overflow-y-auto',
+				!showReader && '*:*:grow',
+			)}
 		>
 			<h1 className="sr-only">Approvals</h1>
 			{props.renderLocation?.({ selected, visible, status, reveal, filter })}
@@ -400,7 +404,9 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 										{phoneBar}
 									</div>
 								) : null}
-								{!showReader ? props.topBanner : null}
+								{!showReader && props.topBanner ? (
+									<div className="mb-3">{props.topBanner}</div>
+								) : null}
 								{reset}
 							</>
 						}
@@ -414,6 +420,14 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 								data-approvals-reader-header=""
 								className="sticky top-0 z-10 flex min-w-0 shrink-0 flex-wrap items-center gap-2 border-b border-wb-border bg-wb-pane px-4 py-3"
 							>
+								{!phone && selected !== undefined ? (
+									<div className="flex min-w-0 flex-1 items-center gap-2">
+										<ApprovalKindPill item={selected} />
+										<span className="min-w-0 truncate text-sm font-semibold text-foreground">
+											{selected.question}
+										</span>
+									</div>
+								) : null}
 								{backButton}
 								{phoneBar}
 								{inspectorToggle !== null ? <div className="ml-auto">{inspectorToggle}</div> : null}
@@ -473,6 +487,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 							items={items}
 							onSelectWorkspace={selectWorkspace}
 							{...props.contextFor?.(selected)}
+							historyUnavailable={props.historyUnavailable === true}
 						/>
 					) : (
 						<div />

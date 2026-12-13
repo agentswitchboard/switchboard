@@ -473,6 +473,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 				{...(props.isPhone ? { forcedTier: 'phone' } : {})}
 				viewMode={props.viewMode ?? 'all'}
 				pendingLogins={props.pendingLogins}
+				historyUnavailable={central.kind === 'loaded' && central.historyFailed}
 				loading={central.kind !== 'loaded' || sessionApprovals.listing.kind === 'loading'}
 				nowMs={deadlineTick}
 				deadlineMsByRequestId={deadlines}

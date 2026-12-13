@@ -63,9 +63,6 @@ export function ApprovalWorkspaces({
 	readonly item: ApprovalWorkbenchItem;
 	readonly onSelect?: (workspaceId: string) => void;
 }): ReactElement {
-	if (item.workspaces.length === 0) {
-		return <span className="text-xs text-muted-foreground">No workspace</span>;
-	}
 	return (
 		<span className="inline-flex min-w-0 max-w-full items-center gap-1">
 			{item.workspaces.map(({ id, name }): ReactElement => {
@@ -210,7 +207,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 		filters.machine.length > 0 ||
 		filters.workspace.length > 0;
 	return (
-		<div className="flex min-w-0 flex-col p-3 max-sm:phone-main-bottom-clearance">
+		<div className="flex min-h-full min-w-0 flex-1 flex-col p-3 max-sm:phone-main-bottom-clearance">
 			{props.header}
 			<Tabs
 				value={status}
@@ -236,7 +233,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 				<input
 					type="search"
 					value={filters.query}
-					placeholder="Search session or machine…"
+					placeholder="Search requests…"
 					aria-label="Search approvals"
 					className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-faint-foreground"
 					onChange={(event: ChangeEvent<HTMLInputElement>): void =>
@@ -333,7 +330,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 									<span className="min-w-0 flex-1 truncate text-xs text-faint-foreground">
 										{[item.requester, item.machineLabel].filter(Boolean).join(' · ')}
 									</span>
-									<ApprovalWorkspaces item={item} />
+									{item.workspaces.length > 0 ? <ApprovalWorkspaces item={item} /> : null}
 								</span>
 							</button>
 						</li>

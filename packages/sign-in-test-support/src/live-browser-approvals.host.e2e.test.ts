@@ -24,14 +24,7 @@ import { startStandInCentralApprovals } from '#sign-in-test-support/test-fixture
 
 useControlledSignInClock();
 
-/*
- * `/approvals` in real Chromium against the real local sign-in host: the page's CSP lets the island
- * dial central's `/ws/web`, the island mints its token at sign-in's `/ws/web-token`, lists and reads
- * the person's approvals, and one tap decides each. Central is a loopback stand-in that answers the
- * provider approval calls from fixed views and the session approval list with an empty page;
- * every frame the browser sent is kept and compared exactly.
- */
-
+// Real sign-in hosts with a loopback Central that records each person-link frame.
 const approvalId = '019a3dce-2000-7000-8000-0000000000d1';
 const allowDeclineId = '019a3dce-2000-7000-8000-0000000000d2';
 const questionId = '019a3dce-2000-7000-8000-0000000000d3';
@@ -134,10 +127,7 @@ const notVisibleTitle = 'Request not found or no longer visible';
 const notVisibleDetail =
 	'It may have been decided, expired, or it is not available to your account.';
 
-/**
- * A browser with no session at all: no Cookie header, as a signed-out visitor following a link
- * from the CLI would arrive (`harness.auth` always sends its jar's session cookie).
- */
+/** Fetch without the session cookie harness.auth would supply. */
 function fetchSignedOut(issuer: string, pathname: string): Promise<Response> {
 	return fetch(new URL(pathname, issuer), {
 		headers: { origin: issuer, 'sec-fetch-site': 'same-origin' },
@@ -179,7 +169,17 @@ async function checkLayout(
 	expect(box && box.y + box.height).toBe(height);
 	expect(box && box.x + box.width).toBe(width);
 	expect(box?.x).toBe(width === 390 ? 0 : 56);
-	const dimensions = await horizontalOverflow(proof);
+	await checkWidth(proof, width);
+}
+
+async function checkWidth(proof: PlaywrightBrowserPage, width: number): Promise<void> {
+	const dimensions = await proof.evaluate(
+		`new Promise((resolve) => requestAnimationFrame(() => resolve({
+			scrollWidth: document.documentElement.scrollWidth,
+			innerWidth: window.innerWidth,
+		})))`,
+		z.strictObject({ scrollWidth: z.number(), innerWidth: z.number() }),
+	);
 	expect(dimensions.innerWidth).toBe(width);
 	expect(dimensions.scrollWidth).toBeLessThanOrEqual(width);
 }
@@ -191,7 +191,7 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	const cards = page.locator('[data-sb-approval-card]');
 	const context = page.getByRole('complementary', { name: 'Context' });
 	expect(await context.innerText()).toContain('Workspace session');
-	expect(await context.innerText()).toContain('None in loaded history.');
+	expect(await context.innerText()).toContain('No earlier decisions.');
 	expect(await context.innerText()).not.toMatch(/online|offline|Nudge|Related thread|undefined/iu);
 	expect(await page.locator('[data-filter="Workspace"],[data-filter="Machine"]').count()).toBe(0);
 	const search = page.getByRole('searchbox', { name: 'Search approvals' });
@@ -206,6 +206,9 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	await page.getByRole('button', { name: 'Clear Kind filter' }).click();
 	expect(await rows.count()).toBe(3);
 	await page.locator(`[data-approval-row="${allowDeclineId}"]`).click();
+	expect(await page.locator('[data-approvals-reader-header]').innerText()).toContain(
+		'Start a review session',
+	);
 	const view = page
 		.locator('[data-sb-topbar-title-slot]')
 		.getByRole('group', { name: 'Approvals view' });
@@ -230,20 +233,6 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	await checkLayout(proof, 1280, 840);
 }
 
-/** Whether the page scrolls sideways at the current viewport, measured after layout settles. */
-async function horizontalOverflow(proof: PlaywrightBrowserPage): Promise<{
-	readonly scrollWidth: number;
-	readonly innerWidth: number;
-}> {
-	return proof.evaluate(
-		`new Promise((resolve) => requestAnimationFrame(() => resolve({
-			scrollWidth: document.documentElement.scrollWidth,
-			innerWidth: window.innerWidth,
-		})))`,
-		z.strictObject({ scrollWidth: z.number(), innerWidth: z.number() }),
-	);
-}
-
 type ApprovalBrowserScenario = (input: {
 	readonly proof: PlaywrightBrowserPage;
 	readonly central: Awaited<ReturnType<typeof startStandInCentralApprovals>>;
@@ -254,12 +243,26 @@ type ApprovalBrowserScenario = (input: {
 
 async function withApprovalsBrowser(
 	host: SignInHost,
-	route: 'deeplink' | 'inbox',
+	route: 'deeplink' | 'inbox' | 'history-failure',
 	run: ApprovalBrowserScenario,
 ): Promise<void> {
 	await runProofBrowserScenario(async (signal) => {
 		const evidence = await mkdtemp(path.join(tmpdir(), '2026-12-live-browser-approvals-'));
-		const central = await startStandInCentralApprovals({ views: waitingViews, endedAt });
+		const central = await startStandInCentralApprovals({
+			views: waitingViews,
+			endedAt,
+			onCall: ({ call, body, dropConnection }) => {
+				if (
+					route === 'history-failure' &&
+					call === 'listPersonApprovals' &&
+					z.object({ filter: z.literal('all') }).safeParse(body).success
+				) {
+					dropConnection();
+					return { kind: 'dropped' };
+				}
+				return { kind: 'fallthrough' };
+			},
+		});
 		const harness = await startLocalAuthHarness({
 			host,
 			turnstileSecret: 'published-test',
@@ -271,7 +274,6 @@ async function withApprovalsBrowser(
 		await withNativeBrowserCleanup(
 			async () => {
 				if (route === 'deeplink') {
-					// Act 1 and Assert 1: signed out, the deeplink keeps its request as the continuation.
 					const signedOut = await fetchSignedOut(harness.issuer, `/approvals/${approvalId}`);
 					expect(signedOut.status).toBe(303);
 					expect(signedOut.headers.get('location')).toBe(`/sign-in?approval=${approvalId}`);
@@ -315,24 +317,17 @@ async function withApprovalsBrowser(
 	});
 }
 
-/**
- * D118 `/approvals/<id>` in real Chromium against the real local sign-in host: a signed-out link
- * keeps the request, the focused request decides with one tap on desktop and phone without
- * sideways scrolling, and an unknown request gets the neutral not-visible words.
- */
 async function proveApprovalsDeeplink(host: SignInHost): Promise<void> {
 	await withApprovalsBrowser(
 		host,
 		'deeplink',
 		async ({ proof, central, harness, trackers, organizationId }) => {
-			// Act 2: open the deeplink signed in, on a desktop viewport.
 			const deeplink = await proof.page.goto(`${harness.issuer}/approvals/${approvalId}`);
 			const focused = proof.page.locator('[data-sb-focused-approval]');
 			await proof.page.locator('[data-sb-focused-approval="live"]').waitFor();
 			const focusedCard = proof.page.locator(`[data-sb-approval-card="${approvalId}"]`);
 			await focusedCard.waitFor();
 
-			// Assert 2: the focused page dials central only, focuses the request, and fits.
 			expect(deeplink?.status()).toBe(200);
 			expect(connectSource(deeplink?.headers()['content-security-policy'])).toBe(
 				`connect-src 'self' ${central.webSocketOrigin}`,
@@ -360,15 +355,9 @@ async function proveApprovalsDeeplink(host: SignInHost): Promise<void> {
 					.locator('[data-approvals-card-selected="true"]')
 					.getAttribute('data-approvals-card-item'),
 			).toBe(approvalId);
-			const desktop = await horizontalOverflow(proof);
-			expect(desktop.innerWidth).toBe(1440);
-			expect(desktop.scrollWidth).toBeLessThanOrEqual(desktop.innerWidth);
-
-			// Act 3 and Assert 3: on a phone the focused card still fits without sideways scrolling.
+			await checkWidth(proof, 1440);
 			await proof.page.setViewportSize({ width: 390, height: 844 });
-			const phone = await horizontalOverflow(proof);
-			expect(phone.innerWidth).toBe(390);
-			expect(phone.scrollWidth).toBeLessThanOrEqual(phone.innerWidth);
+			await checkWidth(proof, 390);
 			expect(await focusedCard.isVisible()).toBe(true);
 			await checkLayout(proof, 390, 844);
 			await proof.page.reload();
@@ -387,7 +376,6 @@ async function proveApprovalsDeeplink(host: SignInHost): Promise<void> {
 					.getAttribute('data-sb-approval-card'),
 			).toBe(approvalId);
 
-			// Act 4: one tap on the focused card's first option, with no second factor asked.
 			await proof.page
 				.locator(`[data-sb-approval-card="${approvalId}"] button[aria-keyshortcuts="1"]`)
 				.click();
@@ -395,7 +383,6 @@ async function proveApprovalsDeeplink(host: SignInHost): Promise<void> {
 				.locator(`[data-sb-approval-card="${approvalId}"][data-sb-approval-status="decided"]`)
 				.waitFor();
 
-			// Assert 4: central saved exactly that decision, and the page stayed clean.
 			const decisions = central.calls.filter((sent) => sent.call === 'decidePersonApproval');
 			expect(decisions.map(({ body }) => body)).toMatchObject([
 				{ requestId: approvalId, answer: { kind: 'approval', optionId: 1 } },
@@ -404,12 +391,10 @@ async function proveApprovalsDeeplink(host: SignInHost): Promise<void> {
 			expect(await proof.page.locator('#step-up').count()).toBe(0);
 			expect(await trackers.cspViolations()).toBe(0);
 
-			// Act 5: an unknown request's deeplink, back on a desktop viewport.
 			await proof.page.setViewportSize({ width: 1440, height: 900 });
 			const unknown = await proof.page.goto(`${harness.issuer}/approvals/${unknownApprovalId}`);
 			await proof.page.locator('[data-sb-focused-approval="not-visible"]').waitFor();
 
-			// Assert 5: the same neutral words hidden and missing requests share, naming nothing.
 			expect(unknown?.status()).toBe(200);
 			expect(connectSource(unknown?.headers()['content-security-policy'])).toBe(
 				`connect-src 'self' ${central.webSocketOrigin}`,
@@ -448,14 +433,11 @@ async function proveInbox(host: SignInHost): Promise<void> {
 						`/api/fleet/organizations/${organizationId}/ws/web-token`,
 			);
 
-			// Act 1: open /approvals and let the island load central's approvals.
 			const navigation = await proof.page.goto(`${harness.issuer}/approvals`);
 			const mint = await minted;
 			const cards = proof.page.locator('[data-sb-approval-card]');
 			await proof.page.locator(`[data-sb-approval-card="${questionId}"]`).waitFor();
 
-			// Assert 1: the CSP names central exactly, the mint answered central's /ws/web, and the
-			// browser dialled it with the page's Origin and the minted token.
 			expect(navigation?.status()).toBe(200);
 			expect(connectSource(navigation?.headers()['content-security-policy'])).toBe(
 				`connect-src 'self' ${central.webSocketOrigin}`,
@@ -508,7 +490,7 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			);
 
 			await exerciseQueue(proof);
-			// Act 2: one tap on each card.
+
 			await allowDeclineCard.getByRole('button', { name: 'Allow', exact: true }).click();
 			await proof.page
 				.locator(`[data-sb-approval-card="${allowDeclineId}"][data-sb-approval-status="decided"]`)
@@ -528,8 +510,6 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			expect(await inbox.locator('[data-sb-approval-status="waiting"]').count()).toBe(0);
 			expect(await inbox.locator('[data-sb-approval-status="decided"]').count()).toBe(3);
 
-			// Assert 2: exactly one decision per card, in central's own wire shape, each its own
-			// operation, each followed by a read of that request; no second factor was asked.
 			const decisions = central.calls.filter((sent) => sent.call === 'decidePersonApproval');
 			const decisionBodies = z
 				.array(
@@ -574,7 +554,6 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			expect(trackers.pageErrors).toEqual([]);
 			expect(trackers.consoleErrors).toEqual([]);
 
-			// Assert 3: pages that dial nothing name only themselves.
 			const security = await proof.page.goto(`${harness.issuer}/me`);
 			expect(security?.status()).toBe(200);
 			expect(connectSource(security?.headers()['content-security-policy'])).toBe(
@@ -597,3 +576,19 @@ it.each(hosts)(
 	'/approvals/<id> on %s in Chromium (D118): a signed-out link keeps the request, the focused request decides with one tap on desktop and phone, and an unknown request stays neutral',
 	proveApprovalsDeeplink,
 );
+
+it.each(hosts)('keeps waiting requests when history fails on %s', async (host) => {
+	await withApprovalsBrowser(host, 'history-failure', async ({ proof, harness }) => {
+		const { page } = proof;
+		await page.goto(`${harness.issuer}/approvals`);
+		await page
+			.locator('[data-sb-live-approvals-status]')
+			.getByText(/Older approval history could not be loaded/u)
+			.waitFor();
+		const context = page.getByRole('complementary', { name: 'Context' });
+		expect(await context.innerText()).toContain('History unavailable.');
+		expect(await context.innerText()).not.toContain('No earlier decisions.');
+		expect(await context.getByRole('heading', { name: 'Workspace', exact: true }).count()).toBe(0);
+		expect(await page.locator('[data-approval-row]').count()).toBe(3);
+	});
+});

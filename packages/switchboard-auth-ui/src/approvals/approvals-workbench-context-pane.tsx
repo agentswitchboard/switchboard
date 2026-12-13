@@ -45,6 +45,7 @@ export function ApprovalsWorkbenchContextPane(
 	props: ApprovalWorkbenchContext & {
 		readonly item: ApprovalWorkbenchItem;
 		readonly items: readonly ApprovalWorkbenchItem[];
+		readonly historyUnavailable?: boolean;
 		readonly onSelectWorkspace: (id: string) => void;
 	},
 ): ReactElement {
@@ -87,11 +88,13 @@ export function ApprovalsWorkbenchContextPane(
 					) : null}
 				</div>
 			</ContextSection>
-			<ContextSection title="Workspace">
-				<div className="flex flex-wrap items-center gap-2">
-					<ApprovalWorkspaces item={item} onSelect={props.onSelectWorkspace} />
-				</div>
-			</ContextSection>
+			{item.workspaces.length > 0 ? (
+				<ContextSection title="Workspace">
+					<div className="flex flex-wrap items-center gap-2">
+						<ApprovalWorkspaces item={item} onSelect={props.onSelectWorkspace} />
+					</div>
+				</ContextSection>
+			) : null}
 			{item.machineLabel === null ? null : (
 				<ContextSection title="Machine">
 					<div className="flex min-w-0 items-center gap-2">
@@ -120,7 +123,9 @@ export function ApprovalsWorkbenchContextPane(
 			) : null}
 			<ContextSection title="Earlier decisions">
 				{earlier.length === 0 ? (
-					<p className="text-faint-foreground">None in loaded history.</p>
+					<p className="text-faint-foreground">
+						{props.historyUnavailable === true ? 'History unavailable.' : 'No earlier decisions.'}
+					</p>
 				) : (
 					<ul className="flex flex-col gap-2">
 						{earlier.map((decision: ApprovalWorkbenchItem): ReactElement => (

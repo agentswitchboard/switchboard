@@ -25,7 +25,9 @@ function approval(requestId: string, title: string): ApprovalRequestRecord {
 		machineId: 'Lab Mac',
 	};
 }
-function mount(): (mode: ApprovalsViewMode) => void {
+function mount(
+	topBanner?: string,
+): (mode: ApprovalsViewMode, historyUnavailable?: boolean) => void {
 	const container = document.createElement('div');
 	container.className = 'flex h-dvh min-w-0 flex-col';
 	document.body.append(container);
@@ -48,7 +50,7 @@ function mount(): (mode: ApprovalsViewMode) => void {
 			},
 		},
 	];
-	const render = (viewMode: ApprovalsViewMode): void =>
+	const render = (viewMode: ApprovalsViewMode, historyUnavailable = false): void =>
 		flushSync(() =>
 			mounted.render(
 				createElement(ApprovalsWorkbenchPanel, {
@@ -59,6 +61,8 @@ function mount(): (mode: ApprovalsViewMode) => void {
 					nextOperationId: () => 'operation',
 					onDecide: vi.fn(),
 					viewMode,
+					historyUnavailable,
+					topBanner,
 				}),
 			),
 		);
@@ -126,7 +130,10 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 		.toBe(true);
 	expect(stack.scrollTop).toBeGreaterThan(0);
 	expect(login.querySelector('a')?.getAttribute('href')).toBe('/device?user_code=A%2BB');
-	expect(context.textContent).toContain('None in loaded history.');
+	expect(context.textContent).toContain('No earlier decisions.');
+	render('all', true);
+	expect(context.textContent).toContain('History unavailable.');
+	expect(context.textContent).not.toContain('No earlier decisions.');
 	render('focus');
 	expect(document.querySelectorAll('[data-approvals-card-item]')).toHaveLength(1);
 	expect(element('[data-approvals-card-selected="true"]').textContent).toContain('A+B');
@@ -145,4 +152,33 @@ it('drills into a phone card and returns to the queue without horizontal overflo
 	checkWidth();
 	await userEvent.click(page.getByRole('button', { name: 'Back to Queue' }));
 	expect(shown()).toHaveLength(9);
+});
+
+it('shows the selected kind and title at medium width and omits absent workspace labels', async () => {
+	await page.viewport(1024, 768);
+	mount();
+	const header = element('[data-approvals-reader-header]');
+	expect(header.textContent).toContain('Publish report');
+	const row = element('[data-approval-row="unattributed"]');
+	await userEvent.click(page.elementLocator(row));
+	expect(header.textContent).toContain('Provider question');
+	expect(header.textContent).toContain('Continue?');
+	expect(row.textContent).not.toContain('No workspace');
+	expect(element('input[type="search"]').getAttribute('placeholder')).toBe('Search requests…');
+	checkWidth();
+});
+
+it('fills the phone queue with two results and separates the banner from the tabs', async () => {
+	await page.viewport(390, 844);
+	mount('Waiting approvals are still shown.');
+	await userEvent.click(page.getByRole('tab', { name: 'All 10' }));
+	await userEvent.fill(page.getByRole('searchbox', { name: 'Search approvals' }), 'publish');
+	expect(shown()).toEqual(['first', 'past']);
+	const list = element('[data-wb-pane="list"]');
+	const grid = element('[data-sb-workbench-grid]');
+	expect(list.getBoundingClientRect().height).toBeGreaterThanOrEqual(grid.clientHeight);
+	const banner = page.getByText('Waiting approvals are still shown.', { exact: true }).element();
+	expect(banner.getBoundingClientRect().bottom).toBeLessThan(
+		element('[role="tablist"]').getBoundingClientRect().top,
+	);
 });
