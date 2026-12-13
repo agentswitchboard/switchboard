@@ -35,6 +35,19 @@ const userPromptPayloadSchema = z.object({
 	prompt: z.string(),
 });
 
+function countFlatUnions(node: unknown, insideUnion = false): number {
+	if (typeof node !== 'object' || node === null) return 0;
+	let count = 0;
+	for (const [key, child] of Object.entries(node)) {
+		if (key === 'anyOf') {
+			expect(insideUnion, 'Haiku grammar contains a nested anyOf').toBe(false);
+			count += 1;
+		}
+		count += countFlatUnions(child, insideUnion || key === 'anyOf');
+	}
+	return count;
+}
+
 /**
  * Deterministic eval clock: returns each scripted timestamp once, then repeats the last.
  * A single-intent eval calls `now()` three times (start, first non-empty chunk, stream end),
@@ -139,6 +152,9 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 				schema: SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA,
 			},
 		});
+		const schema = anthropicBody.response_format.json_schema.schema;
+		expect(countFlatUnions(schema)).toBeLessThanOrEqual(4);
+		expect(new TextEncoder().encode(JSON.stringify(schema)).byteLength).toBeLessThanOrEqual(3800);
 		expect(anthropicBody.messages[0].content).toEqual([
 			{
 				type: 'text',
@@ -427,6 +443,30 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 			{ type: 'fill', fieldId: 'passkeyId', value: 'pk-1' },
 			{ type: 'done' },
 		]);
+	});
+
+	it.each([
+		{ kind: 'approvalSummaryList', filter: 'needs-you' },
+		{ kind: 'boardInboxList', filter: 'machine-login' },
+	])('rejects $filter for $kind before emitting the section', async (section) => {
+		const payload = JSON.stringify({
+			mode: 'show',
+			drawerSize: null,
+			reply: '',
+			proposeCard: null,
+			fills: [],
+			sections: [{ ...section, workspaceId: null }],
+			viewActions: [],
+		});
+		const emitter = createStreamingComposedViewEmitter();
+		const pushed = emitter.pushDelta(payload);
+		const buffered = await requestValidatedComposedViewFromUpstream({
+			request: VALID_REQUEST_BODY,
+			env: { OPENROUTER_API_KEY: 'offline' },
+			fetchImpl: async () => buildSseChunksResponse([payload]),
+		});
+		expect(pushed).toMatchObject({ ok: false, code: 'view-rejected' });
+		expect(buffered).toMatchObject({ ok: false, code: 'view-rejected' });
 	});
 
 	it('refuses upstream prose, unknown sections, invalid props, and truncated JSON fail-closed', async () => {
