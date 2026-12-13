@@ -1,3 +1,7 @@
+import {
+	encodeProviderWireEnvelope,
+	type SwitchboardTaskProviderEnvelope,
+} from '@agent-collaboration/switchboard-auth-ui/catalog';
 import type { Page } from 'playwright';
 import { expect } from 'vitest';
 import { z } from 'zod';
@@ -102,7 +106,7 @@ export async function checkBoardsPublication(page: Page, model: ScriptedModel): 
 	const prompt = 'Show only threads that need me';
 	const gate = modelGate();
 	const finished = model.enqueue([
-		'{"mode":"show","drawerSize":null,"reply":"Filtering","proposeCard":null,"fills":[],"sections":[],"viewActions":[{"kind":"set-filter","filterId":"threads","value":"needs-you"}]}',
+		'{"mode":"show","drawerSize":"","reply":"Filtering","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"fills":[],"sections":[],"viewActions":[{"kind":"set-filter","page":"approvals","filterId":"threads","value":"needs-you","itemKind":"","itemId":""}]}',
 		gate,
 	]);
 	await input.fill(prompt);
@@ -210,18 +214,20 @@ export async function checkWorkspaceRecovery(
 	const name = surface.getByLabel('Workspace name', { exact: true });
 	const description = surface.getByLabel('Description', { exact: true });
 	const finished = model.enqueue([
-		JSON.stringify({
-			mode: 'propose',
-			drawerSize: null,
-			reply: 'Review this workspace.',
-			proposeCard: { cardKind: 'createWorkspace', targetRef: null, preparedActionId: 'create' },
-			fills: [
-				{ fieldId: 'name', value: 'release-lab' },
-				{ fieldId: 'description', value: 'Release checks' },
-			],
-			sections: [],
-			viewActions: [],
-		}),
+		JSON.stringify(
+			encodeProviderWireEnvelope({
+				mode: 'propose',
+				drawerSize: null,
+				reply: 'Review this workspace.',
+				proposeCard: { cardKind: 'createWorkspace', targetRef: null, preparedActionId: 'create' },
+				fills: [
+					{ fieldId: 'name', value: 'release-lab' },
+					{ fieldId: 'description', value: 'Release checks' },
+				],
+				sections: [],
+				viewActions: [],
+			}),
+		),
 	]);
 	await input.fill('Draft a workspace for release checks');
 	await input.press('Enter');
@@ -287,9 +293,9 @@ export async function checkHeldOrganizationSwitch(page: Page, model: ScriptedMod
 	await page.keyboard.press('Control+k');
 	const gate = modelGate();
 	const finished = model.enqueue([
-		'{"mode":"propose","drawerSize":null,"reply":"First organization only',
+		'{"mode":"propose","drawerSize":"","reply":"First organization only',
 		gate,
-		' late output","proposeCard":{"cardKind":"createWorkspace","targetRef":null,"preparedActionId":null},"fills":[{"fieldId":"name","value":"late-workspace"}],"sections":[],"viewActions":[]}',
+		' late output","proposeCard":{"cardKind":"createWorkspace","targetRef":"","preparedActionId":""},"fills":[{"fieldId":"name","value":"late-workspace"}],"sections":[],"viewActions":[]}',
 	]);
 	await input.fill('Draft a workspace for the first organization');
 	await input.press('Enter');
@@ -315,7 +321,7 @@ export async function checkHeldOrganizationSwitch(page: Page, model: ScriptedMod
 	const surface = page.locator('[data-agent-surface]');
 	expect(await surface.locator('[data-agent-turn], [data-agent-task-card]').count()).toBe(0);
 	const next = model.enqueue([
-		'{"mode":"show","drawerSize":null,"reply":"Fresh answer","proposeCard":null,"fills":[],"sections":[],"viewActions":[]}',
+		'{"mode":"show","drawerSize":"","reply":"Fresh answer","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"fills":[],"sections":[],"viewActions":[]}',
 	]);
 	await input.fill('Show what is waiting here');
 	await input.press('Enter');
@@ -338,7 +344,7 @@ export async function checkContextualBoards(page: Page, model: ScriptedModel): P
 	const input = surface.getByRole('combobox', { name: 'Ask Switchboard' });
 	const folded = page.locator('[data-agent-openness="folded"]');
 	const composer = page.locator('[data-sb-compose-state="open"]');
-	const show = {
+	const show: SwitchboardTaskProviderEnvelope = {
 		mode: 'show',
 		drawerSize: null,
 		reply: 'Board results',
@@ -353,14 +359,21 @@ export async function checkContextualBoards(page: Page, model: ScriptedModel): P
 	}
 	const held = modelGate();
 	const finished = model.enqueue([
-		JSON.stringify({
-			...show,
-			sections: [
-				{ kind: 'boardInboxList', workspaceId: boardWorkspaceId, filter: 'active' },
-				{ kind: 'liveAgentsList', workspaceId: boardWorkspaceId, machineId: null, liveness: 'all' },
-			],
-			viewActions: [{ kind: 'set-filter', filterId: 'threads', value: 'needs-you' }],
-		}),
+		JSON.stringify(
+			encodeProviderWireEnvelope({
+				...show,
+				sections: [
+					{ kind: 'boardInboxList', workspaceId: boardWorkspaceId, filter: 'active' },
+					{
+						kind: 'liveAgentsList',
+						workspaceId: boardWorkspaceId,
+						machineId: null,
+						liveness: 'all',
+					},
+				],
+				viewActions: [{ kind: 'set-filter', filterId: 'threads', value: 'needs-you' }],
+			}),
+		),
 		held,
 	]);
 	await page.keyboard.press('Control+k');
@@ -401,10 +414,12 @@ export async function checkContextualBoards(page: Page, model: ScriptedModel): P
 	await checkNudge(studioAgent);
 	await checkNudge(laptopAgent);
 	const select = model.enqueue([
-		JSON.stringify({
-			...show,
-			viewActions: [{ kind: 'select-item', itemKind: 'thread', itemId: stagingThreadId }],
-		}),
+		JSON.stringify(
+			encodeProviderWireEnvelope({
+				...show,
+				viewActions: [{ kind: 'select-item', itemKind: 'thread', itemId: stagingThreadId }],
+			}),
+		),
 	]);
 	await input.fill('Open the staging rollout thread');
 	await input.press('Enter');
@@ -420,10 +435,12 @@ export async function checkContextualBoards(page: Page, model: ScriptedModel): P
 		.waitFor();
 	await page.keyboard.press('Control+k');
 	const open = model.enqueue([
-		JSON.stringify({
-			...show,
-			viewActions: [{ kind: 'open-detail', itemKind: 'live-agent', itemId: studioAgent.actorId }],
-		}),
+		JSON.stringify(
+			encodeProviderWireEnvelope({
+				...show,
+				viewActions: [{ kind: 'open-detail', itemKind: 'live-agent', itemId: studioAgent.actorId }],
+			}),
+		),
 	]);
 	await input.fill('Nudge the release coordinator');
 	await input.press('Enter');

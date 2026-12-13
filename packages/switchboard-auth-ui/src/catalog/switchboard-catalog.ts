@@ -10,6 +10,14 @@ export {
 	type SwitchboardTaskStreamFrame,
 } from './card-declarations/index';
 export {
+	encodeProviderWireEnvelope,
+	normalizeProviderWireDrawerSize,
+	normalizeProviderWireProposeCard,
+	normalizeProviderWireSection,
+	normalizeProviderWireViewAction,
+	normalizeProviderWireEnvelope,
+	SwitchboardTaskProviderWireEnvelopeSchema,
+	type SwitchboardTaskProviderWireEnvelope,
 	SwitchboardTaskProviderEnvelopeSchema,
 	SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA,
 	type SwitchboardTaskProviderEnvelope,

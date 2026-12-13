@@ -3,6 +3,15 @@ import { z } from 'zod';
 import { SwitchboardCardKindIdSchema } from './card-declarations/switchboard-card-declarations';
 import { TaskStreamViewActionSchema } from './card-declarations/switchboard-task-stream-frames';
 import {
+	ApprovalSummaryListSectionSchema,
+	BoardInboxListSectionSchema,
+	DataTableSectionSchema,
+	KeyValueListSectionSchema,
+	LiveAgentsListSectionSchema,
+	StatusNoticeSectionSchema,
+	TimelineEntrySchema,
+	TimelineListSectionSchema,
+	type SwitchboardReadOnlySection,
 	TaskFieldValueSchema,
 	DetailDrawerSizeSchema,
 	SwitchboardReadOnlySectionSchema,
@@ -91,8 +100,7 @@ function isStrictObjectBranch(
 	);
 }
 
-// Combining independent choices can admit cross-kind filters. The original Zod union
-// still checks the correlation before a section can enter the stream.
+// Merging two differing fields would allow combinations neither branch accepts.
 function mergeObjectBranches(first: unknown, next: unknown): Record<string, unknown> | undefined {
 	if (!isStrictObjectBranch(first) || !isStrictObjectBranch(next)) return undefined;
 	const left = first.properties;
@@ -100,9 +108,12 @@ function mergeObjectBranches(first: unknown, next: unknown): Record<string, unkn
 	if (Object.keys(left).length !== Object.keys(right).length) return undefined;
 
 	const properties = { ...left };
+	let mergedChoice = false;
 	for (const [key, schema] of Object.entries(left)) {
 		if (!Object.hasOwn(right, key)) return undefined;
 		if (equalSchemaValues(schema, right[key])) continue;
+		if (mergedChoice) return undefined;
+		mergedChoice = true;
 		const earlier = stringChoices(schema);
 		const later = stringChoices(right[key]);
 		if (!earlier || !later) return undefined;
@@ -181,7 +192,7 @@ function projectNode(node: unknown): unknown {
 /**
  * Projects a Zod Draft-07 JSON Schema into a lean Anthropic/OpenRouter strict-decoding grammar:
  * - Root `type: 'object'` with `additionalProperties: false` and all keys `required`
- * - `oneOf` rewritten to `anyOf`, grouping strict objects that differ only in string choices
+ * - `oneOf` rewritten to `anyOf`, grouping strict objects that differ in at most one string choice
  * - Plain nullable scalars expressed as a type array to avoid nested unions
  * - Unsupported numeric/length/item constraint keywords stripped (enforced locally by Zod)
  * - Nullable enums expressed via `anyOf: [{ type: 'string', enum: [...] }, { type: 'null' }]`
@@ -212,6 +223,220 @@ export const SwitchboardTaskProviderEnvelopeSchema = z.strictObject({
 	viewActions: z.array(TaskStreamViewActionSchema).max(4),
 });
 export type SwitchboardTaskProviderEnvelope = z.infer<typeof SwitchboardTaskProviderEnvelopeSchema>;
+
+// The provider grammar reserves empty strings for absent values. Canonical frames keep nulls.
+const SwitchboardTaskProviderWireDrawerSizeSchema = z.enum(['', ...DetailDrawerSizeSchema.options]);
+const proposalFields = SwitchboardTaskProviderEnvelopeSchema.shape.proposeCard.unwrap().shape;
+const SwitchboardTaskProviderWireProposeCardSchema = z.strictObject({
+	cardKind: z.enum(['', ...SwitchboardCardKindIdSchema.options]),
+	targetRef: proposalFields.targetRef.unwrap(),
+	preparedActionId: proposalFields.preparedActionId.unwrap(),
+});
+const wireFilterIdSchema = z.string().max(128);
+const SwitchboardTaskProviderWireSectionSchema = z.discriminatedUnion('kind', [
+	DataTableSectionSchema,
+	ApprovalSummaryListSectionSchema.extend({ workspaceId: wireFilterIdSchema }),
+	BoardInboxListSectionSchema.extend({ workspaceId: wireFilterIdSchema }),
+	LiveAgentsListSectionSchema.extend({
+		workspaceId: wireFilterIdSchema,
+		machineId: wireFilterIdSchema,
+	}),
+	StatusNoticeSectionSchema,
+	KeyValueListSectionSchema,
+	TimelineListSectionSchema.extend({
+		entries: z
+			.array(TimelineEntrySchema.extend({ detail: TimelineEntrySchema.shape.detail.unwrap() }))
+			.min(1)
+			.max(25),
+	}),
+]);
+const SwitchboardTaskProviderWireViewActionSchema = z.strictObject({
+	kind: z.enum(['go-to-page', 'set-filter', 'select-item', 'open-detail']),
+	page: z.string().max(40),
+	filterId: z.string().max(40),
+	value: z.string().max(120),
+	itemKind: z.string().max(40),
+	itemId: z.string().max(200),
+});
+
+export const SwitchboardTaskProviderWireEnvelopeSchema =
+	SwitchboardTaskProviderEnvelopeSchema.extend({
+		drawerSize: SwitchboardTaskProviderWireDrawerSizeSchema,
+		proposeCard: SwitchboardTaskProviderWireProposeCardSchema,
+		sections: z.array(SwitchboardTaskProviderWireSectionSchema).max(6),
+		viewActions: z.array(SwitchboardTaskProviderWireViewActionSchema).max(4),
+	});
+export type SwitchboardTaskProviderWireEnvelope = z.infer<
+	typeof SwitchboardTaskProviderWireEnvelopeSchema
+>;
 export const SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA = projectStrictProviderJsonSchema(
-	z.toJSONSchema(SwitchboardTaskProviderEnvelopeSchema, { target: 'draft-7' }),
+	z.toJSONSchema(SwitchboardTaskProviderWireEnvelopeSchema, { target: 'draft-7' }),
 );
+
+type WireSection = SwitchboardTaskProviderWireEnvelope['sections'][number];
+type WireViewAction = SwitchboardTaskProviderWireEnvelope['viewActions'][number];
+type CanonicalViewAction = SwitchboardTaskProviderEnvelope['viewActions'][number];
+
+function projectDrawerSize(
+	size: SwitchboardTaskProviderWireEnvelope['drawerSize'],
+): SwitchboardTaskProviderEnvelope['drawerSize'] {
+	return size === '' ? null : size;
+}
+
+function projectProposeCard(
+	card: SwitchboardTaskProviderWireEnvelope['proposeCard'],
+): SwitchboardTaskProviderEnvelope['proposeCard'] {
+	if (card.cardKind === '') return null;
+	return {
+		cardKind: card.cardKind,
+		targetRef: card.targetRef || null,
+		preparedActionId: card.preparedActionId || null,
+	};
+}
+
+function projectSection(section: WireSection): SwitchboardReadOnlySection {
+	switch (section.kind) {
+		case 'approvalSummaryList':
+		case 'boardInboxList':
+			return { ...section, workspaceId: section.workspaceId || null };
+		case 'liveAgentsList':
+			return {
+				...section,
+				workspaceId: section.workspaceId || null,
+				machineId: section.machineId || null,
+			};
+		case 'timelineList':
+			return {
+				...section,
+				entries: section.entries.map((entry) => ({ ...entry, detail: entry.detail || null })),
+			};
+		case 'dataTable':
+		case 'statusNotice':
+		case 'keyValueList':
+			return section;
+		default:
+			return section satisfies never;
+	}
+}
+
+// A provider can populate inactive fields. Only the active fields reach canonical validation.
+function projectViewAction(
+	action: WireViewAction,
+): Exclude<CanonicalViewAction, { kind: 'go-to-page' }> | { kind: 'go-to-page'; page: string } {
+	const { kind, page, filterId, value, itemKind, itemId } = action;
+	switch (kind) {
+		case 'go-to-page':
+			return { kind, page };
+		case 'set-filter':
+			return { kind, filterId, value };
+		case 'select-item':
+		case 'open-detail':
+			return { kind, itemKind, itemId };
+		default:
+			return kind satisfies never;
+	}
+}
+
+const normalizedDrawerSize =
+	SwitchboardTaskProviderWireDrawerSizeSchema.transform(projectDrawerSize);
+const normalizedProposeCard = SwitchboardTaskProviderWireProposeCardSchema.transform(
+	projectProposeCard,
+).pipe(SwitchboardTaskProviderEnvelopeSchema.shape.proposeCard);
+const normalizedSection = SwitchboardTaskProviderWireSectionSchema.transform(projectSection).pipe(
+	SwitchboardReadOnlySectionSchema,
+);
+const normalizedViewAction = SwitchboardTaskProviderWireViewActionSchema.transform(
+	projectViewAction,
+).pipe(TaskStreamViewActionSchema);
+const normalizedEnvelope = SwitchboardTaskProviderWireEnvelopeSchema.transform((wire) => ({
+	...wire,
+	drawerSize: projectDrawerSize(wire.drawerSize),
+	proposeCard: projectProposeCard(wire.proposeCard),
+	sections: wire.sections.map(projectSection),
+	viewActions: wire.viewActions.map(projectViewAction),
+})).pipe(SwitchboardTaskProviderEnvelopeSchema);
+
+export function normalizeProviderWireDrawerSize(
+	raw: unknown,
+): z.ZodSafeParseResult<SwitchboardTaskProviderEnvelope['drawerSize']> {
+	return normalizedDrawerSize.safeParse(raw);
+}
+
+export function normalizeProviderWireProposeCard(
+	raw: unknown,
+): z.ZodSafeParseResult<SwitchboardTaskProviderEnvelope['proposeCard']> {
+	return normalizedProposeCard.safeParse(raw);
+}
+
+export function normalizeProviderWireSection(
+	raw: unknown,
+): z.ZodSafeParseResult<SwitchboardReadOnlySection> {
+	return normalizedSection.safeParse(raw);
+}
+
+export function normalizeProviderWireViewAction(
+	raw: unknown,
+): z.ZodSafeParseResult<CanonicalViewAction> {
+	return normalizedViewAction.safeParse(raw);
+}
+
+export function normalizeProviderWireEnvelope(
+	raw: unknown,
+): z.ZodSafeParseResult<SwitchboardTaskProviderEnvelope> {
+	return normalizedEnvelope.safeParse(raw);
+}
+
+function encodeWireSection(section: SwitchboardReadOnlySection): WireSection {
+	switch (section.kind) {
+		case 'approvalSummaryList':
+		case 'boardInboxList':
+			return { ...section, workspaceId: section.workspaceId ?? '' };
+		case 'liveAgentsList':
+			return {
+				...section,
+				workspaceId: section.workspaceId ?? '',
+				machineId: section.machineId ?? '',
+			};
+		case 'timelineList':
+			return {
+				...section,
+				entries: section.entries.map((entry) => ({ ...entry, detail: entry.detail ?? '' })),
+			};
+		case 'dataTable':
+		case 'statusNotice':
+		case 'keyValueList':
+			return section;
+		default:
+			return section satisfies never;
+	}
+}
+
+function encodeWireViewAction(action: CanonicalViewAction): WireViewAction {
+	return {
+		kind: action.kind,
+		page: action.kind === 'go-to-page' ? action.page : '',
+		filterId: action.kind === 'set-filter' ? action.filterId : '',
+		value: action.kind === 'set-filter' ? action.value : '',
+		itemKind: 'itemKind' in action ? action.itemKind : '',
+		itemId: 'itemId' in action ? action.itemId : '',
+	};
+}
+
+export function encodeProviderWireEnvelope(
+	canonical: SwitchboardTaskProviderEnvelope,
+): SwitchboardTaskProviderWireEnvelope {
+	const card = canonical.proposeCard;
+	return {
+		mode: canonical.mode,
+		drawerSize: canonical.drawerSize ?? '',
+		reply: canonical.reply,
+		proposeCard: {
+			cardKind: card?.cardKind ?? '',
+			targetRef: card?.targetRef ?? '',
+			preparedActionId: card?.preparedActionId ?? '',
+		},
+		fills: canonical.fills,
+		sections: canonical.sections.map(encodeWireSection),
+		viewActions: canonical.viewActions.map(encodeWireViewAction),
+	};
+}

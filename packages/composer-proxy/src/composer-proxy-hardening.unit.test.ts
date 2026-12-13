@@ -1,6 +1,7 @@
-import type {
-	ComposerTaskRequest,
-	SwitchboardTaskProviderEnvelope,
+import {
+	encodeProviderWireEnvelope,
+	type ComposerTaskRequest,
+	type SwitchboardTaskProviderEnvelope,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import { describe, expect, it } from 'vitest';
 
@@ -81,27 +82,27 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 		const malformedInputs: readonly { readonly label: string; readonly json: string }[] = [
 			{
 				label: 'duplicate top-level key',
-				json: '{"mode":"show","reply":"First","reply":"Spoofed","drawerSize":null,"proposeCard":null,"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}]}',
+				json: '{"mode":"show","reply":"First","reply":"Spoofed","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}]}',
 			},
 			{
 				label: 'duplicate nested key inside section',
-				json: '{"mode":"show","reply":"Ok","drawerSize":null,"proposeCard":null,"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","title":"B","detail":"C"}]}',
+				json: '{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","title":"B","detail":"C"}]}',
 			},
 			{
 				label: 'missing comma between sections',
-				json: '{"mode":"show","reply":"Ok","drawerSize":null,"proposeCard":null,"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}{"kind":"statusNotice","tone":"info","title":"C","detail":"D"}]}',
+				json: '{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}{"kind":"statusNotice","tone":"info","title":"C","detail":"D"}]}',
 			},
 			{
 				label: 'double comma in sections',
-				json: '{"mode":"show","reply":"Ok","drawerSize":null,"proposeCard":null,"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"},,{"kind":"statusNotice","tone":"info","title":"C","detail":"D"}]}',
+				json: '{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"},,{"kind":"statusNotice","tone":"info","title":"C","detail":"D"}]}',
 			},
 			{
 				label: 'trailing comma in sections',
-				json: '{"mode":"show","reply":"Ok","drawerSize":null,"proposeCard":null,"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"},]}',
+				json: '{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"},]}',
 			},
 			{
 				label: 'trailing comma in root object',
-				json: '{"mode":"show","reply":"Ok","drawerSize":null,"proposeCard":null,"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}],}',
+				json: '{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}],}',
 			},
 		];
 
@@ -118,7 +119,7 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 	});
 
 	it('offers a detail-drawer card before its first fill without committing', () => {
-		const drawerEnvelope = {
+		const drawerEnvelope: SwitchboardTaskProviderEnvelope = {
 			mode: 'detail-drawer',
 			drawerSize: 'md',
 			reply: '',
@@ -134,7 +135,7 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 			],
 		};
 		const emitter = createStreamingComposedViewEmitter();
-		const pushed = emitter.pushDelta(JSON.stringify(drawerEnvelope));
+		const pushed = emitter.pushDelta(JSON.stringify(encodeProviderWireEnvelope(drawerEnvelope)));
 		expect(pushed.ok).toBe(true);
 		const finished = emitter.finish();
 		expect(finished.ok).toBe(true);
@@ -200,26 +201,36 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 	});
 
 	it('rejects injected actions, unpublished targets, invalid fills and fill before card', () => {
+		const wire = encodeProviderWireEnvelope(VALID_SHOW_VIEW);
 		const proposeCard = {
 			cardKind: 'createWorkspace',
-			targetRef: null,
+			targetRef: '',
 			preparedActionId: 'create',
 		};
 		const fills = [{ fieldId: 'name', value: 'workspace' }];
 		const invalid = [
-			{ ...VALID_SHOW_VIEW, commit: true },
-			{ ...VALID_SHOW_VIEW, viewActions: [{ kind: 'commit', actionId: 'create' }] },
+			{ ...wire, commit: true },
+			{ ...wire, viewActions: [{ kind: 'commit', actionId: 'create' }] },
 			{
-				...VALID_SHOW_VIEW,
-				viewActions: [{ kind: 'open-detail', itemKind: 'workspace', itemId: 'unpublished' }],
+				...wire,
+				viewActions: [
+					{
+						kind: 'open-detail',
+						page: '',
+						filterId: '',
+						value: '',
+						itemKind: 'workspace',
+						itemId: 'unpublished',
+					},
+				],
 			},
-			{ ...VALID_SHOW_VIEW, proposeCard: { ...proposeCard, preparedActionId: 'deleteAll' } },
-			{ ...VALID_SHOW_VIEW, proposeCard, fills: [{ fieldId: 'secret', value: 'x' }] },
-			{ ...VALID_SHOW_VIEW, proposeCard, fills: [{ fieldId: 'name', value: '   ' }] },
-			{ ...VALID_SHOW_VIEW, reply: 'a'.repeat(4001) },
+			{ ...wire, proposeCard: { ...proposeCard, preparedActionId: 'deleteAll' } },
+			{ ...wire, proposeCard, fills: [{ fieldId: 'secret', value: 'x' }] },
+			{ ...wire, proposeCard, fills: [{ fieldId: 'name', value: '   ' }] },
+			{ ...wire, reply: 'a'.repeat(4001) },
 			{
 				mode: 'propose',
-				drawerSize: null,
+				drawerSize: '',
 				reply: '',
 				fills,
 				proposeCard,
@@ -238,7 +249,7 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 	});
 
 	it('completes SSE immediately on [DONE] without waiting for transport EOF, and rejects premature EOF, error events, malformed SSE data, and non-stop finish_reason (P1-4)', async () => {
-		const validJson = JSON.stringify(VALID_SHOW_VIEW);
+		const validJson = JSON.stringify(encodeProviderWireEnvelope(VALID_SHOW_VIEW));
 		const encoder = new TextEncoder();
 
 		// 1) `[DONE]` completes stream even while transport stays open (keep-alive proxy).
@@ -335,7 +346,7 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 	});
 
 	it('rejects empty finish_reason, content after finish_reason "stop", and conflicting finish_reason after "stop", while allowing idempotent "stop" and trailing empty metadata before [DONE] (R2 P1-3)', async () => {
-		const validJson = JSON.stringify(VALID_SHOW_VIEW);
+		const validJson = JSON.stringify(encodeProviderWireEnvelope(VALID_SHOW_VIEW));
 		const splitAt = Math.floor(validJson.length / 2);
 
 		// 1) Non-empty delta.content arriving AFTER finish_reason: "stop" fails closed even if it completes JSON.
@@ -509,7 +520,7 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 			`data: ${JSON.stringify({
 				choices: [
 					{
-						delta: { content: JSON.stringify(emojiView) },
+						delta: { content: JSON.stringify(encodeProviderWireEnvelope(emojiView)) },
 						finish_reason: 'stop',
 					},
 				],
@@ -666,7 +677,7 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 						`data: ${JSON.stringify({
 							choices: [
 								{
-									delta: { content: JSON.stringify(view) },
+									delta: { content: JSON.stringify(encodeProviderWireEnvelope(view)) },
 									finish_reason: 'stop',
 								},
 							],
@@ -706,18 +717,18 @@ describe('untrusted Board labels cannot authorize targets or writes', () => {
 		...VALID_REQUEST,
 		location: { ...VALID_REQUEST.location, knownThreads: [thread], knownLiveAgents: [agent] },
 	};
-	const board = { kind: 'boardInboxList', workspaceId: 'ws-threads', filter: 'all' };
+	const board = { kind: 'boardInboxList', workspaceId: 'ws-threads', filter: 'all' } as const;
 	const live = {
 		kind: 'liveAgentsList',
 		workspaceId: 'ws-agents',
 		machineId: 'mac-1',
 		liveness: 'all',
-	};
-	const select = { kind: 'select-item', itemKind: 'thread', itemId: 'thread-1' };
-	const open = { kind: 'open-detail', itemKind: 'live-agent', itemId: 'actor-1' };
+	} as const;
+	const select = { kind: 'select-item', itemKind: 'thread', itemId: 'thread-1' } as const;
+	const open = { kind: 'open-detail', itemKind: 'live-agent', itemId: 'actor-1' } as const;
 	it('streams filters and actions on published ids including targets outside visibleItems', () => {
 		const emitter = createStreamingComposedViewEmitter({}, request);
-		const view = {
+		const view: SwitchboardTaskProviderEnvelope = {
 			...VALID_SHOW_VIEW,
 			sections: [
 				board,
@@ -727,23 +738,25 @@ describe('untrusted Board labels cannot authorize targets or writes', () => {
 			],
 			viewActions: [select, open],
 		};
-		expect(emitter.pushDelta(JSON.stringify(view)).ok).toBe(true);
+		expect(emitter.pushDelta(JSON.stringify(encodeProviderWireEnvelope(view))).ok).toBe(true);
 		expect(emitter.finish()).toMatchObject({ ok: true, view });
 	});
+	const wire = encodeProviderWireEnvelope({ ...VALID_SHOW_VIEW, viewActions: [select, open] });
+	const [wireSelect, wireOpen] = wire.viewActions;
 	it.each([
 		{ sections: [{ ...board, workspaceId: 'hidden' }] },
 		{ sections: [{ ...live, workspaceId: 'hidden' }] },
 		{ sections: [{ ...live, machineId: 'hidden' }] },
-		{ viewActions: [{ ...select, itemId: 'hidden' }] },
-		{ viewActions: [{ ...open, itemId: 'hidden' }] },
-		{ viewActions: [{ ...select, itemId: agent.actorId }] },
-		{ viewActions: [{ ...open, itemId: thread.threadId }] },
+		{ viewActions: [{ ...wireSelect, itemId: 'hidden' }] },
+		{ viewActions: [{ ...wireOpen, itemId: 'hidden' }] },
+		{ viewActions: [{ ...wireSelect, itemId: agent.actorId }] },
+		{ viewActions: [{ ...wireOpen, itemId: thread.threadId }] },
 		{ viewActions: [{ kind: 'commit' }] },
 		{ viewActions: [{ kind: 'sendPersonDirectNudge' }] },
 		{ viewActions: [{ kind: 'postToThread' }] },
 	])('rejects unpublished or injected action %# before streaming it', (overrides) => {
 		const emitter = createStreamingComposedViewEmitter({}, request);
-		expect(emitter.pushDelta(JSON.stringify({ ...VALID_SHOW_VIEW, ...overrides }))).toMatchObject({
+		expect(emitter.pushDelta(JSON.stringify({ ...wire, ...overrides }))).toMatchObject({
 			ok: false,
 			code: 'view-rejected',
 		});
