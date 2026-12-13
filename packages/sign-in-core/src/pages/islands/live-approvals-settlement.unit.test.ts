@@ -139,8 +139,8 @@ it('an older Refresh that lands after a decision cannot bring the request back t
 		await heldRead.promise;
 	});
 
-	// Assert: the waiting snapshot was read before the decision and applied after it. Each load lists
-	// waiting, then all; both requests are waiting, so only the waiting listing adds reads.
+	// The stale waiting snapshot lands after the decision. Both loads read the waiting requests
+	// before listing history, which must not read either request again.
 	await vi.waitFor(() => {
 		expect(statusWords()).toBe(unreadAfterDecisionNotice(savedAllow));
 		expect(pageButton('Refresh')?.disabled).toBe(false);
@@ -155,15 +155,15 @@ it('an older Refresh that lands after a decision cannot bring the request back t
 		),
 	).toStrictEqual([
 		waitingListing,
-		allListing,
 		readAllowDecline,
 		readApproval,
-		waitingListing,
 		allListing,
+		waitingListing,
 		readAllowDecline,
 		{ call: 'decidePersonApproval' },
 		readApproval,
 		readAllowDecline,
+		allListing,
 	]);
 	expect(cardStatus(allowDeclineId)).toBe('decided');
 	expect(cardButton(allowDeclineId, 'Allow')).toBeUndefined();

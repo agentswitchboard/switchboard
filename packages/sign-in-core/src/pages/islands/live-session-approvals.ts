@@ -16,12 +16,14 @@ import { formatApprovalDeadline } from '#sign-in-core/pages/islands/person-appro
 import {
 	decideSessionApproval,
 	listMyMachineSessionApprovals,
+	maxFocusedPages,
 	type SessionApprovalDecisionOutcome,
 	type SessionApprovalsListing,
 } from '#sign-in-core/person-link/session-approvals-client';
 import type {
 	PersonSessionApprovalRefusal,
 	SessionActionApprovalRecord,
+	SessionApprovalCursor,
 } from '#sign-in-core/person-link/session-approvals-wire';
 
 export type SessionApprovalFactors = Pick<
@@ -70,6 +72,24 @@ function preferLaterApproval(
 interface SessionApprovalScope {
 	readonly organizationId: string;
 	readonly personLink: PersonLinkCallPorts;
+}
+
+type LoadedSessions = Extract<SessionApprovalsListing, { kind: 'loaded' }>;
+
+function mergeSessionPage(
+	current: SessionApprovalsState,
+	page: LoadedSessions,
+): SessionApprovalsState {
+	if (current.kind !== 'loaded') return current;
+	const approvals = new Map(current.approvals.map((record) => [record.approvalId, record]));
+	for (const record of page.approvals) {
+		const existing = approvals.get(record.approvalId);
+		approvals.set(
+			record.approvalId,
+			existing === undefined ? record : preferLaterApproval(existing, record),
+		);
+	}
+	return { ...page, approvals: [...approvals.values()] };
 }
 
 /**
@@ -124,6 +144,10 @@ export function sessionDecisionConfirmationWords(
 }
 
 interface SessionApprovalsController {
+	readonly hasMore: boolean;
+	readonly loadingMore: boolean;
+	readonly searchingFocused: boolean;
+	readonly loadMore: () => Promise<void>;
 	readonly records: readonly SessionActionApprovalCardRecord[];
 	readonly listing: SessionApprovalsState;
 	readonly busyRequestIds: ReadonlySet<string>;
@@ -140,7 +164,8 @@ interface SessionApprovalsController {
 export function useLiveSessionApprovals(props: {
 	readonly scope: SessionApprovalScope;
 	readonly linkRef: React.RefObject<OrganizationAdminLink | null>;
-	readonly now: () => number;
+	readonly deadlineTick: number;
+	readonly focusedApprovalId?: string;
 	readonly factorsAvailable: boolean;
 	/**
 	 * Sign-in's passkey confirmation. When Central asks for a second factor, it runs at once, with
@@ -148,8 +173,11 @@ export function useLiveSessionApprovals(props: {
 	 */
 	readonly confirmPasskey?: () => Promise<boolean>;
 }): SessionApprovalsController {
-	const { scope, linkRef, now } = props;
+	const { scope, linkRef, focusedApprovalId, deadlineTick } = props;
 	const [listing, setListing] = React.useState<SessionApprovalsState>({ kind: 'loading' });
+	const [loadPhase, setLoadPhase] = React.useState<'idle' | 'refresh' | 'search' | 'more'>('idle');
+	const [pageNotice, setPageNotice] = React.useState<string | null>(null);
+	const loading = React.useRef(false);
 	const [pendingDecision, setPendingDecision] = React.useState<PendingSessionDecision | null>(null);
 	const [notice, setNotice] = React.useState<string | null>(null);
 	const [confirmation, setConfirmation] = React.useState<SessionDecisionConfirmation | null>(null);
@@ -173,6 +201,8 @@ export function useLiveSessionApprovals(props: {
 	if (loadedFor !== scope) {
 		setLoadedFor(scope);
 		setListing({ kind: 'loading' });
+		setLoadPhase('idle');
+		setPageNotice(null);
 		setNotice(null);
 		setBusy(false);
 		setPendingDecision(null);
@@ -189,9 +219,82 @@ export function useLiveSessionApprovals(props: {
 	}, []);
 
 	const { nextId } = scope.personLink;
+	// Names arrive independently of the cards and are valid for the entire listing generation.
+	const loadWorkspaceNames = React.useCallback(
+		(link: OrganizationAdminLink, generation: number): void => {
+			void readWorkspaceNames(link, nextId).then((names): void => {
+				if (linkRef.current === link && generation === loadGeneration.current)
+					setWorkspaceNames(names);
+			});
+		},
+		[linkRef, nextId],
+	);
+
+	const continueListing = React.useCallback(
+		async (input: {
+			readonly link: OrganizationAdminLink;
+			readonly generation: number;
+			readonly cursor: SessionApprovalCursor;
+			readonly target?: string;
+			readonly needNames: boolean;
+		}): Promise<void> => {
+			const { link, generation, target } = input;
+			let needNames = input.needNames;
+			// Publish each focused page before asking for the next, so even a failed search
+			// leaves a usable cursor. A manual load asks for one normal batch instead.
+			async function appendAfter(after: SessionApprovalCursor, remaining: number): Promise<void> {
+				const loaded = await listMyMachineSessionApprovals(
+					link,
+					undefined,
+					target === undefined ? { after } : { after, maxPages: 1 },
+				).catch(() => unavailableListing);
+				if (linkRef.current !== link || generation !== loadGeneration.current) return;
+				if (loaded.kind !== 'loaded') {
+					setPageNotice('More session approvals could not be loaded. Try again.');
+					return;
+				}
+				setListing((current) => mergeSessionPage(current, loaded));
+				if (needNames && loaded.approvals.length > 0) {
+					needNames = false;
+					loadWorkspaceNames(link, generation);
+				}
+				if (
+					target !== undefined &&
+					remaining > 1 &&
+					loaded.hasMore &&
+					!loaded.approvals.some((record) => record.approvalId === target)
+				) {
+					await appendAfter(loaded.nextCursor, remaining - 1);
+				}
+			}
+			await appendAfter(input.cursor, maxFocusedPages);
+			if (linkRef.current !== link || generation !== loadGeneration.current) return;
+			loading.current = false;
+			setLoadPhase('idle');
+		},
+		[linkRef, loadWorkspaceNames],
+	);
+
+	async function loadMore(): Promise<void> {
+		const link = linkRef.current;
+		if (link === null || loading.current || listing.kind !== 'loaded' || !listing.hasMore) return;
+		loading.current = true;
+		setLoadPhase('more');
+		setPageNotice(null);
+		await continueListing({
+			link,
+			generation: loadGeneration.current,
+			cursor: listing.nextCursor,
+			needNames: listing.approvals.length === 0,
+		});
+	}
+
 	const reload = React.useCallback(
 		async (link: OrganizationAdminLink): Promise<void> => {
 			const generation = ++loadGeneration.current;
+			loading.current = true;
+			setLoadPhase('refresh');
+			setPageNotice(null);
 			const loaded = await listMyMachineSessionApprovals(link).catch(() => unavailableListing);
 			if (linkRef.current !== link || generation !== loadGeneration.current) return;
 			setListing((current) => {
@@ -205,17 +308,29 @@ export function useLiveSessionApprovals(props: {
 					}),
 				};
 			});
-			// Names only matter once there is a session approval to show. They arrive after the cards,
-			// never holding them back. Each listing replaces the last: one that fails or comes back
-			// empty clears earlier names, so every card falls back to its workspace ID, never a stale name.
-			if (loaded.kind === 'loaded' && loaded.approvals.length > 0) {
-				void readWorkspaceNames(link, nextId).then((names): void => {
-					if (linkRef.current !== link || generation !== loadGeneration.current) return;
-					setWorkspaceNames(names);
+			if (loaded.kind === 'loaded' && loaded.approvals.length > 0)
+				loadWorkspaceNames(link, generation);
+			else setWorkspaceNames(noWorkspaceNames);
+			if (
+				focusedApprovalId !== undefined &&
+				loaded.kind === 'loaded' &&
+				loaded.hasMore &&
+				!loaded.approvals.some((record) => record.approvalId === focusedApprovalId)
+			) {
+				setLoadPhase('search');
+				await continueListing({
+					link,
+					generation,
+					cursor: loaded.nextCursor,
+					target: focusedApprovalId,
+					needNames: loaded.approvals.length === 0,
 				});
+				return;
 			}
+			loading.current = false;
+			setLoadPhase('idle');
 		},
-		[linkRef, nextId],
+		[linkRef, loadWorkspaceNames, focusedApprovalId, continueListing],
 	);
 
 	const records = React.useMemo(
@@ -230,11 +345,11 @@ export function useLiveSessionApprovals(props: {
 						machineLabel: approval.machineId,
 						status: approval.state === 'pending' ? 'waiting' : approval.state,
 						subject: approval.subject,
-						expiresLabel: formatApprovalDeadline(approval.expiresAt, now()),
+						expiresLabel: formatApprovalDeadline(approval.expiresAt, deadlineTick),
 						decidedAt: approval.decidedAt,
 						consumedAt: approval.consumedAt,
 					})),
-		[listing, now, workspaceNames],
+		[listing, workspaceNames, deadlineTick],
 	);
 
 	const busyRequestIds = React.useMemo(
@@ -261,7 +376,7 @@ export function useLiveSessionApprovals(props: {
 		decisionLink.current = link;
 		setBusy(true);
 		setPendingDecision({ requestId: approvalId, decision });
-		setNotice(null);
+		clearNotice();
 		const outcome = await decideSessionApproval(
 			link,
 			{ approvalId, operationId, decision },
@@ -333,13 +448,20 @@ export function useLiveSessionApprovals(props: {
 		}
 	}
 
-	const clearNotice = (): void => setNotice(null);
+	const clearNotice = (): void => {
+		setNotice(null);
+		setPageNotice(null);
+	};
 	return {
 		records,
 		listing,
+		hasMore: listing.kind === 'loaded' && listing.hasMore,
+		loadingMore: loadPhase !== 'idle',
+		searchingFocused: loadPhase === 'search',
+		loadMore,
 		busyRequestIds,
 		pendingDecision,
-		notice,
+		notice: pageNotice ?? notice,
 		confirmation,
 		reload,
 		close,

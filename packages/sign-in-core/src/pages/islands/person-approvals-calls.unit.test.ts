@@ -353,6 +353,57 @@ function pageAfter(
 }
 
 describe('loadPersonApprovalsInbox', () => {
+	it('publishes waiting views before history and retains them if the history read fails', async () => {
+		const [waitingId, endedId] = requestIds;
+		const central = scriptedCentral(({ call, body }) => {
+			if (call === 'listPersonApprovals')
+				return {
+					kind: 'answer',
+					body: {
+						kind: 'page',
+						items:
+							body['filter'] === 'waiting'
+								? [summary(waitingId)]
+								: [summary(waitingId), endedSummary(endedId)],
+						next: null,
+					},
+				};
+			return body['requestId'] === waitingId
+				? { kind: 'answer', body: { kind: 'request', view: providerApprovalView(waitingId) } }
+				: { kind: 'close' };
+		});
+		const publications: unknown[] = [];
+		const loaded = await loadPersonApprovalsInbox({
+			link: central.link,
+			onWaiting: (waiting) => {
+				publications.push({ waiting, calls: central.calls.length });
+			},
+		});
+		central.link.close();
+		expect(publications).toEqual([
+			{
+				waiting: {
+					kind: 'loaded',
+					views: [providerApprovalView(waitingId)],
+					requestIds: [waitingId],
+					hasMoreWaiting: false,
+				},
+				calls: 2,
+			},
+		]);
+		expect(loaded).toMatchObject({
+			kind: 'loaded',
+			views: [providerApprovalView(waitingId)],
+			historyFailure: { kind: 'unavailable' },
+		});
+		expect(central.calls.map(({ body }) => body['requestId'] ?? body['filter'])).toEqual([
+			'waiting',
+			waitingId,
+			'all',
+			endedId,
+		]);
+	});
+
 	it('finds an older waiting request behind more ended requests than the page limit reaches', async () => {
 		// Arrange: central's `all` listing, newest first, holds 500 ended requests before the one
 		// waiting request, so it falls on page 6; the `waiting` listing holds only that request.

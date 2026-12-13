@@ -68,28 +68,26 @@ export async function readPersonApprovalView(props: {
 		: { kind: 'unavailable' };
 }
 
-/**
- * The request IDs one listing found, in central's order, and whether central still offered another
- * page when the listing stopped at `maxPersonApprovalPages`.
- */
-type PersonApprovalListing =
-	| {
-			readonly kind: 'listed';
-			readonly requestIds: readonly string[];
-			readonly hasMore: boolean;
-	  }
-	| PersonApprovalsFailure;
+interface LoadedApprovals {
+	readonly kind: 'loaded';
+	readonly views: readonly WireApprovalRequestView[];
+	readonly hasMore: boolean;
+}
 
-/**
- * Lists one filter page by page (at most `maxPersonApprovalPages`), keeping each request ID once
- * and leaving out those in `alreadyListed`. Central has more when the last page allowed still named
- * a fresh cursor; a `null` or repeated cursor means the listing is complete.
- */
-async function listPersonApprovalRequestIds(props: {
+export type PersonApprovalsLoad = LoadedApprovals | PersonApprovalsFailure;
+
+interface ApprovalListingOptions {
 	readonly link: OrganizationAdminLink;
 	readonly filter: 'waiting' | 'all';
-	readonly alreadyListed: ReadonlySet<string>;
-}): Promise<PersonApprovalListing> {
+	readonly alreadyListed?: ReadonlySet<string>;
+}
+
+/** Keep listed IDs even if a request becomes invisible between list and read, so history skips it. */
+async function loadApprovalBatch(
+	props: ApprovalListingOptions,
+): Promise<
+	(LoadedApprovals & { readonly requestIds: readonly string[] }) | PersonApprovalsFailure
+> {
 	const requestIds: string[] = [];
 	const seen = new Set<string>(props.alreadyListed);
 	let cursor: string | undefined;
@@ -115,56 +113,28 @@ async function listPersonApprovalRequestIds(props: {
 		}
 		cursor = next;
 	}
-	return { kind: 'listed', requestIds, hasMore: !complete };
-}
-
-/**
- * Reads each listed request's offer and state, in the order given. A request that became invisible
- * between list and read is skipped; any refusal or lost link ends the reads at once.
- */
-async function readPersonApprovalViews(props: {
-	readonly link: OrganizationAdminLink;
-	readonly requestIds: readonly string[];
-}): Promise<
-	| { readonly kind: 'read'; readonly views: readonly WireApprovalRequestView[] }
-	| PersonApprovalsFailure
-> {
 	const views: WireApprovalRequestView[] = [];
-	for (const requestId of props.requestIds) {
+	for (const requestId of requestIds) {
 		const read = await readPersonApprovalView({ link: props.link, requestId });
 		if (read.kind === 'visible') views.push(read.view);
 		else if (read.kind !== 'not-visible') return read;
 	}
-	return { kind: 'read', views };
+	return { kind: 'loaded', views, requestIds, hasMore: !complete };
 }
 
-export type PersonApprovalsLoad =
-	| {
-			readonly kind: 'loaded';
-			readonly views: readonly WireApprovalRequestView[];
-			/** Central still offered another page after `maxPersonApprovalPages`. */
-			readonly hasMore: boolean;
-	  }
-	| PersonApprovalsFailure;
+export async function loadPersonApprovals(
+	props: ApprovalListingOptions,
+): Promise<PersonApprovalsLoad> {
+	const batch = await loadApprovalBatch(props);
+	if (batch.kind !== 'loaded') return batch;
+	return { kind: 'loaded', views: batch.views, hasMore: batch.hasMore };
+}
 
-/**
- * Lists the person's approvals for one filter page by page (at most `maxPersonApprovalPages`),
- * then reads each one's offer and state. A request that became invisible between list and read is
- * skipped; any refusal or lost link ends the load at once.
- */
-export async function loadPersonApprovals(props: {
-	readonly link: OrganizationAdminLink;
-	readonly filter: 'waiting' | 'all';
-}): Promise<PersonApprovalsLoad> {
-	const listing = await listPersonApprovalRequestIds({
-		link: props.link,
-		filter: props.filter,
-		alreadyListed: new Set(),
-	});
-	if (listing.kind !== 'listed') return listing;
-	const read = await readPersonApprovalViews({ link: props.link, requestIds: listing.requestIds });
-	if (read.kind !== 'read') return read;
-	return { kind: 'loaded', views: read.views, hasMore: listing.hasMore };
+interface WaitingApprovals {
+	readonly kind: 'loaded';
+	readonly views: readonly WireApprovalRequestView[];
+	readonly requestIds: readonly string[];
+	readonly hasMoreWaiting: boolean;
 }
 
 export type PersonApprovalsInboxLoad =
@@ -176,6 +146,7 @@ export type PersonApprovalsInboxLoad =
 			readonly hasMoreWaiting: boolean;
 			/** Central holds older history than the history listing reached. */
 			readonly hasMoreHistory: boolean;
+			readonly historyFailure?: PersonApprovalsFailure;
 	  }
 	| PersonApprovalsFailure;
 
@@ -186,28 +157,26 @@ export type PersonApprovalsInboxLoad =
  */
 export async function loadPersonApprovalsInbox(props: {
 	readonly link: OrganizationAdminLink;
+	readonly onWaiting?: (waiting: WaitingApprovals) => void;
 }): Promise<PersonApprovalsInboxLoad> {
-	const waiting = await listPersonApprovalRequestIds({
-		link: props.link,
-		filter: 'waiting',
-		alreadyListed: new Set(),
-	});
-	if (waiting.kind !== 'listed') return waiting;
-	const history = await listPersonApprovalRequestIds({
+	const waiting = await loadApprovalBatch({ link: props.link, filter: 'waiting' });
+	if (waiting.kind !== 'loaded') return waiting;
+	const batch = {
+		kind: 'loaded',
+		views: waiting.views,
+		hasMoreWaiting: waiting.hasMore,
+	} satisfies Omit<WaitingApprovals, 'requestIds'>;
+	props.onWaiting?.({ ...batch, requestIds: waiting.requestIds });
+	const history = await loadPersonApprovals({
 		link: props.link,
 		filter: 'all',
 		alreadyListed: new Set(waiting.requestIds),
-	});
-	if (history.kind !== 'listed') return history;
-	const read = await readPersonApprovalViews({
-		link: props.link,
-		requestIds: [...waiting.requestIds, ...history.requestIds],
-	});
-	if (read.kind !== 'read') return read;
+	}).catch((): PersonApprovalsFailure => ({ kind: 'unavailable' }));
+	if (history.kind !== 'loaded')
+		return { ...batch, hasMoreHistory: false, historyFailure: history };
 	return {
-		kind: 'loaded',
-		views: read.views,
-		hasMoreWaiting: waiting.hasMore,
+		...batch,
+		views: [...waiting.views, ...history.views],
 		hasMoreHistory: history.hasMore,
 	};
 }

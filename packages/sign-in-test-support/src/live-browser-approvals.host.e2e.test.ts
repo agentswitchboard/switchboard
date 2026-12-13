@@ -385,7 +385,8 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 					subprotocols: ['switchboard.v1', 'bearer.<token>'],
 					bearerClaims: { token_profile: 'person-ws-web', organization_id: organizationId },
 				});
-				// The session listing queues beside the waiting listing, ahead of provider history.
+				// The session listing queues alongside the waiting listing. The inbox reads and
+				// publishes waiting provider details before it lists history with filter 'all'.
 				// Every provider request here is waiting, so the history listing adds no reads.
 				const loadCalls = [
 					{ call: 'listPersonApprovals', target: organizationId, body: { filter: 'waiting' } },
@@ -400,12 +401,12 @@ it("/approvals in Chromium: CSP admits central's /ws/web, the island mints, list
 							limit: 100,
 						},
 					},
-					{ call: 'listPersonApprovals', target: organizationId, body: { filter: 'all' } },
 					...[approvalId, allowDeclineId, questionId].map((requestId) => ({
 						call: 'readPersonApproval',
 						target: organizationId,
 						body: { requestId },
 					})),
+					{ call: 'listPersonApprovals', target: organizationId, body: { filter: 'all' } },
 				];
 				expect(central.calls.map(({ call, target, body }) => ({ call, target, body }))).toEqual(
 					loadCalls,
