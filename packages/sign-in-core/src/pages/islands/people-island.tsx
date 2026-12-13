@@ -7,6 +7,7 @@ import type {
 	OrganizationPeopleListRequest,
 	OrganizationPersonLookupRequest,
 } from '#sign-in-core/contracts/organization-membership';
+import { AgentPageLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import { browserAuthClient } from '#sign-in-core/pages/islands/browser-auth-client';
 import { personLinkCallPorts } from '#sign-in-core/pages/islands/browser-person-link-ports';
 import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
@@ -74,6 +75,13 @@ export function renderPeopleIsland(state: SignInIslandState): ReactElement | nul
 		const active = state.navigation.activeOrganization;
 		return (
 			<LiveSwitchboardShell navigation={state.navigation} personLink={personLinkCallPorts}>
+				<AgentPageLocation
+					page="people"
+					selection={null}
+					listFilter={null}
+					visibleItems={[]}
+					availableCardKinds={state.navigation.showOrganizationAdmin ? ['createWorkspace'] : []}
+				/>
 				<OrganizationPeople
 					key={active.organizationId}
 					organizationId={active.organizationId}

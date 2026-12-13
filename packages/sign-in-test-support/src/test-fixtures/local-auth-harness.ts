@@ -986,7 +986,7 @@ export async function startLocalAuthHarness(
 															proxy.kind === 'service-binding'
 																? await proxy.service.fetch(outbound)
 																: await proxy.fetchImpl(outbound);
-														return new WorkerResponse(await response.arrayBuffer(), {
+														return new WorkerResponse(response.body, {
 															status: response.status,
 															headers: Object.fromEntries(response.headers),
 														});

@@ -14,24 +14,31 @@ const hegelSettings = {
 };
 
 const VALID_COMPOSE_PAYLOAD = {
-	submissionId: '11111111-1111-4111-8111-111111111111',
+	submissionId: '11111111-1111-7111-8111-111111111111',
 	prompt: 'Show pending approvals in staging',
-	destination: 'approvals' as const,
 	organizationName: 'Sunstack',
 	viewerRole: 'owner' as const,
-	activeProposalKind: null,
-	knownWorkspaces: [{ id: 'ws-staging', name: 'staging' }],
-	knownPasskeys: [{ id: 'pk-1', label: 'YubiKey 5C' }],
-	pendingApprovalCount: 2,
+	location: {
+		page: 'approvals',
+		selection: null,
+		listFilter: null,
+		visibleItems: [
+			{ itemKind: 'workspace', itemId: 'ws-staging', title: 'staging' },
+			{ itemKind: 'passkey', itemId: 'pk-1', title: 'YubiKey 5C' },
+		],
+		availableCardKinds: ['createWorkspace'],
+	},
+	task: {
+		turns: [{ ask: 'Create a workspace', replyText: 'Which name?' }],
+		draft: { cardKind: 'createWorkspace', fields: [{ fieldId: 'name', value: 'staging' }] },
+	},
 };
 
 const SAMPLE_NDJSON = [
 	JSON.stringify({
 		type: 'root',
 		mode: 'show',
-		title: 'Staging approvals',
-		subtitle: null,
-		size: null,
+		drawerSize: null,
 	}),
 	JSON.stringify({
 		type: 'section',
@@ -104,7 +111,7 @@ function buildInboundHeaderEntries(scenario: {
 	return entries;
 }
 
-describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stripping & auth gating (R10 / V10)', () => {
+describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stripping & auth gating (R17 / V11)', () => {
 	interface CapturedHttpRequest {
 		readonly headers: http.IncomingHttpHeaders;
 		readonly body: string;
@@ -157,6 +164,9 @@ describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stri
 	});
 
 	it('strips EVERY Cookie, Authorization, and arbitrary inbound client header on Cloudflare Service Binding across generated header maps', async () => {
+		let unauthCount = 0;
+		let rateLimitedCount = 0;
+		let forwardedCount = 0;
 		await hegel.testAsync(async (tc) => {
 			const scenario = tc.draw(forwarderScenarioGenerator);
 			const inboundHeaders = buildInboundHeaderEntries(scenario);
@@ -195,12 +205,14 @@ describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stri
 			if (!scenario.authenticated) {
 				expect(response.status).toBe(401);
 				expect(captured).toHaveLength(0);
+				unauthCount += 1;
 				return;
 			}
 			if (scenario.rateLimited) {
 				expect(response.status).toBe(429);
 				expect(response.headers.get('retry-after')).toBe('15');
 				expect(captured).toHaveLength(0);
+				rateLimitedCount += 1;
 				return;
 			}
 
@@ -221,10 +233,16 @@ describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stri
 			}
 			const streamedText = await response.text();
 			expect(streamedText.trim()).toBe(SAMPLE_NDJSON);
+			forwardedCount += 1;
 		}, hegelSettings);
+		expect(unauthCount).toBeGreaterThan(0);
+		expect(rateLimitedCount).toBeGreaterThan(0);
+		expect(forwardedCount).toBeGreaterThan(0);
 	});
 
 	it('strips EVERY Cookie, Authorization, and arbitrary client header over a real Node loopback HTTP upstream', async () => {
+		let unauthCount = 0;
+		let forwardedCount = 0;
 		await hegel.testAsync(
 			async (tc) => {
 				const scenario = tc.draw(forwarderScenarioGenerator);
@@ -253,6 +271,7 @@ describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stri
 				if (!scenario.authenticated) {
 					expect(response.status).toBe(401);
 					expect(capturedHttpRequests.length).toBe(beforeCount);
+					unauthCount += 1;
 					return;
 				}
 
@@ -270,9 +289,12 @@ describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stri
 				}
 				const streamedText = await response.text();
 				expect(streamedText.trim()).toBe(SAMPLE_NDJSON);
+				forwardedCount += 1;
 			},
 			{ ...hegelSettings, testCases: 40 },
 		);
+		expect(unauthCount).toBeGreaterThan(0);
+		expect(forwardedCount).toBeGreaterThan(0);
 	});
 
 	it('rejects invalid / unknown-key JSON with 400 and 0 upstream invocations', async () => {

@@ -21,13 +21,13 @@ export function commitOutcomeOfCreateWorkspace(outcome: CreateWorkspaceOutcome):
 		case 'conflict':
 			return {
 				kind: 'rejected',
-				message: 'This create attempt conflicted with another workspace. Try again.',
+				message: 'Another workspace changed. Try again.',
 				nextAttemptNeedsNewId: true,
 			};
 		case 'refused':
 			return {
 				kind: 'rejected',
-				message: `Switchboard refused to create the workspace (${outcome.reason}).`,
+				message: 'Switchboard couldn’t create this workspace.',
 				nextAttemptNeedsNewId: false,
 			};
 		// Each leaves the attempt open: the same operation id is safe to send again.

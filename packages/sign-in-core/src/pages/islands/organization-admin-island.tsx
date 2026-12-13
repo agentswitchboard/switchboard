@@ -9,6 +9,10 @@ import * as React from 'react';
 import type { ReactElement } from 'react';
 import { z } from 'zod';
 
+import {
+	AgentPageLocation,
+	AgentBoardsActive,
+} from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import type { BoardWorkspace } from '#sign-in-core/pages/islands/boards-inbox-calls';
 import { personLinkCallPorts } from '#sign-in-core/pages/islands/browser-person-link-ports';
 import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
@@ -93,18 +97,10 @@ function OrganizationAdminShellRoute(props: {
 		);
 	}, []);
 
-	const handleCommitCreateWorkspace = React.useCallback(
-		(input: { readonly name: string; readonly description: string }): void => {
-			setWorkspaceName(input.name);
-			setWorkspaceDescription(input.description);
-			setCreateSheetOpen(true);
-		},
-		[],
-	);
-
 	const [boardWorkspaces, setBoardWorkspaces] = React.useState<readonly BoardWorkspace[] | null>(
 		null,
 	);
+	const [tabSlot, setTabSlot] = React.useState<HTMLDivElement | null>(null);
 	const [initialSubTab] = React.useState<WorkspacesSubTab>(() =>
 		readWorkspacesSubTab(typeof window === 'undefined' ? '' : window.location.search),
 	);
@@ -150,7 +146,7 @@ function OrganizationAdminShellRoute(props: {
 			{...(state.viewerPersonId === undefined ? {} : { viewerPersonId: state.viewerPersonId })}
 			operationId={state.operationId}
 			showPeopleLink={state.showPeopleLink && state.navigation === undefined}
-			// In the shell, the Workspaces sub-tab header is the page's one title.
+			// The shell supplies the visible page title and the tabs supply its accessible heading.
 			pageTitleFromHost={state.navigation !== undefined}
 			ports={organizationAdminPorts}
 			createDraft={{
@@ -172,20 +168,36 @@ function OrganizationAdminShellRoute(props: {
 		<LiveSwitchboardShell
 			navigation={state.navigation}
 			knownWorkspaces={knownWorkspaces}
-			onCommitCreateWorkspace={handleCommitCreateWorkspace}
+			topbarRightSlot={<div ref={setTabSlot} data-workspaces-switch="" />}
 			personLink={personLinkCallPorts}
 			// WorkspacesPanel owns this page's `#status`; the shell banner takes another ID.
 			statusElementId="shell-status"
 			fullBleed={activeSubTab === 'boards'}
 		>
-			<OrganizationWorkspacesTabs
-				initialTab={initialSubTab}
-				manage={admin}
-				organizationId={state.organizationId}
-				workspaces={boardWorkspaces}
-				ports={personLinkCallPorts}
-				onTabChange={handleSubTabChange}
-			/>
+			{activeSubTab === 'manage' ? (
+				<AgentPageLocation
+					page="workspaces"
+					selection={null}
+					listFilter={null}
+					visibleItems={knownWorkspaces.map(({ id, name }) => ({
+						itemKind: 'workspace',
+						itemId: id,
+						title: name,
+					}))}
+					availableCardKinds={['createWorkspace']}
+				/>
+			) : null}
+			<AgentBoardsActive.Provider value={activeSubTab === 'boards'}>
+				<OrganizationWorkspacesTabs
+					initialTab={initialSubTab}
+					topbarSlot={tabSlot}
+					manage={admin}
+					organizationId={state.organizationId}
+					workspaces={boardWorkspaces}
+					ports={personLinkCallPorts}
+					onTabChange={handleSubTabChange}
+				/>
+			</AgentBoardsActive.Provider>
 		</LiveSwitchboardShell>
 	);
 }

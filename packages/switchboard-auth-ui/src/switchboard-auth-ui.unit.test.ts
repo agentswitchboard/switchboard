@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { RequestBar, type LocalComposerIntent } from '@agent-collaboration/switchboard-genui';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -14,13 +13,6 @@ import {
 import { MachineLoginApprovalCard, ProviderApprovalCard } from './approvals/index';
 import { ProviderQuestionCard } from './approvals/provider-question-card';
 import { buildTotpQrDataUri } from './auth/totp-qr';
-import { buildLocalComposedView } from './catalog/auth-fast-search';
-import {
-	ProposalPayloadSchema,
-	SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA,
-	validateSwitchboardComposedView,
-	type SwitchboardComposedView,
-} from './catalog/switchboard-catalog';
 import { CliContinuationView } from './ceremony/cli-continuation-view';
 import {
 	CreateOrganizationView,
@@ -28,11 +20,7 @@ import {
 } from './ceremony/create-organization-view';
 import { FactorSetupView } from './ceremony/factor-setup-view';
 import { SignInCardView } from './ceremony/sign-in-card-view';
-import {
-	SwitchboardRequestBar,
-	type SwitchboardRequestBarProps,
-} from './composer/switchboard-request-bar';
-import { SwitchboardComposedViewRenderer } from './registry/switchboard-registry';
+import { SwitchboardSectionRenderer } from './registry/switchboard-registry';
 
 function armDestructiveButton(button: HTMLElement): void {
 	vi.useFakeTimers();
@@ -50,68 +38,7 @@ afterEach(() => {
 	cleanup();
 });
 
-function assertStrictJsonSchemaObjects(node: unknown, path = '$'): void {
-	if (typeof node !== 'object' || node === null) {
-		return;
-	}
-	if (Array.isArray(node)) {
-		for (let i = 0; i < node.length; i += 1) {
-			assertStrictJsonSchemaObjects(node[i], `${path}[${String(i)}]`);
-		}
-		return;
-	}
-	const record = Object.fromEntries(Object.entries(node));
-	if (
-		record.type === 'object' &&
-		typeof record.properties === 'object' &&
-		record.properties !== null
-	) {
-		expect(record.additionalProperties, `${path} must set additionalProperties: false`).toBe(false);
-		const propKeys = Object.keys(record.properties).sort();
-		const requiredKeys = Array.isArray(record.required) ? record.required.map(String).sort() : [];
-		expect(requiredKeys, `${path} must require every property for strict decoding`).toEqual(
-			propKeys,
-		);
-	}
-	for (const [key, value] of Object.entries(record)) {
-		assertStrictJsonSchemaObjects(value, `${path}.${key}`);
-	}
-}
-
 describe('Switchboard auth-ui schemas and catalog', () => {
-	it('emits a strict Draft-07 JSON Schema under Zod v4 jitless with additionalProperties: false and all keys required', () => {
-		expect(SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA.$schema).toBe(
-			'http://json-schema.org/draft-07/schema#',
-		);
-		assertStrictJsonSchemaObjects(SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA);
-		const serialized = JSON.stringify(SWITCHBOARD_COMPOSED_VIEW_JSON_SCHEMA);
-		expect(serialized).toContain('detail-drawer');
-		expect(serialized).toContain('keyValueList');
-		expect(serialized).toContain('timelineList');
-		expect(serialized).toContain('editableProposal');
-	});
-
-	it('validates only the closed DEL-UI-3 2-kind EditableProposal union', () => {
-		expect(
-			ProposalPayloadSchema.safeParse({
-				proposalKind: 'createWorkspace',
-				name: 'staging',
-				description: 'Staging runs',
-			}).success,
-		).toBe(true);
-		expect(
-			ProposalPayloadSchema.safeParse({
-				proposalKind: 'removePasskey',
-				passkeyId: 'pk-1',
-			}).success,
-		).toBe(true);
-		expect(
-			ProposalPayloadSchema.safeParse({
-				proposalKind: 'deleteAllData',
-			}).success,
-		).toBe(false);
-	});
-
 	it('encodes 1Password-compatible TOTP QR SVG into a data:image/svg+xml URI', () => {
 		const uri = buildTotpQrDataUri(
 			'otpauth://totp/Switchboard:shravan?secret=JBSWY3DPEHPK3PXP&issuer=Switchboard',
@@ -200,121 +127,6 @@ describe('Switchboard auth-ui schemas and catalog', () => {
 				machineId: null,
 			}).success,
 		).toBe(false);
-	});
-});
-
-describe('D3 validateSwitchboardComposedView pre-mount gate', () => {
-	it.each<LocalComposerIntent>(['show-approvals', 'propose-workspace', 'clarify-machines'])(
-		'accepts the locally composed %s view',
-		(intent) => {
-			const view = buildLocalComposedView(intent, {
-				organizationName: 'staging',
-				pendingApprovalCount: 2,
-			});
-			expect(validateSwitchboardComposedView(view)).toEqual({ kind: 'valid', view });
-		},
-	);
-
-	it('accepts a detail-drawer view with keyValueList, timelineList, and optional escalateProposal', () => {
-		const drawerView: SwitchboardComposedView = {
-			mode: 'detail-drawer',
-			title: 'Workspace staging',
-			subtitle: 'Inspection details',
-			size: 'md',
-			sections: [
-				{
-					kind: 'keyValueList',
-					title: 'Metadata',
-					items: [{ label: 'Workspace ID', value: 'ws-staging', monospace: true }],
-				},
-				{
-					kind: 'timelineList',
-					title: 'Recent events',
-					entries: [
-						{
-							timestamp: '2m ago',
-							label: 'Workspace created',
-							detail: 'Created by owner',
-							tone: 'info',
-						},
-					],
-				},
-			],
-			escalateProposal: null,
-		};
-		expect(validateSwitchboardComposedView(drawerView)).toEqual({
-			kind: 'valid',
-			view: drawerView,
-		});
-	});
-
-	it.each<readonly [string, unknown]>([
-		[
-			'an out-of-catalog enum tone',
-			{
-				mode: 'show',
-				title: 'T',
-				subtitle: null,
-				sections: [{ kind: 'statusNotice', tone: 'invalid', title: 'T', detail: 'D' }],
-			},
-		],
-		[
-			'an unknown property on a section',
-			{
-				mode: 'show',
-				title: 'T',
-				subtitle: null,
-				sections: [
-					{ kind: 'statusNotice', tone: 'info', title: 'T', detail: 'D', html: '<img onerror>' },
-				],
-			},
-		],
-		[
-			'an unregistered section kind',
-			{
-				mode: 'show',
-				title: 'T',
-				subtitle: null,
-				sections: [{ kind: 'rawHtml', html: '<script>' }],
-			},
-		],
-		[
-			'a legacy graph envelope',
-			{
-				root: 'stack',
-				elements: {
-					stack: { type: 'SectionStack', props: { title: 'T' }, children: [] },
-				},
-			},
-		],
-		[
-			'an editableProposal embedded inside show sections',
-			{
-				mode: 'show',
-				title: 'T',
-				subtitle: null,
-				sections: [
-					{
-						kind: 'editableProposal',
-						payload: { proposalKind: 'createWorkspace', name: 'x', description: '' },
-						advisoryTitle: 'X',
-						confirmLabel: 'Create',
-					},
-				],
-			},
-		],
-		[
-			'a detail-drawer missing size',
-			{
-				mode: 'detail-drawer',
-				title: 'T',
-				subtitle: null,
-				sections: [{ kind: 'statusNotice', tone: 'info', title: 'T', detail: 'D' }],
-				escalateProposal: null,
-			},
-		],
-	])('rejects %s', (_label, candidate) => {
-		expect(validateSwitchboardComposedView(candidate).kind).toBe('rejected');
 	});
 });
 
@@ -750,7 +562,7 @@ describe('Switchboard auth-ui ceremony views', () => {
 	});
 });
 
-describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
+describe('Switchboard auth-ui admin panels and agent sections', () => {
 	it('copies workspace IDs and triggers workspace creation on WorkspacesPanel', () => {
 		const onNewWorkspace = vi.fn();
 		const onCopyWorkspaceId = vi.fn();
@@ -892,10 +704,7 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 	it('renders clarify choices and approval summaries as structured entity rows with no arrow icons', () => {
 		const onClarify = vi.fn();
 		const callbacks = {
-			onClear: vi.fn(),
 			onClarify,
-			onDiscardProposal: vi.fn(),
-			onSubmitProposal: vi.fn(),
 			knownWorkspaces: [{ id: 'ws-staging', name: 'staging' }],
 			pendingApprovals: [
 				{
@@ -907,33 +716,28 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 			],
 		};
 		const { container, rerender } = render(
-			createElement(SwitchboardComposedViewRenderer, {
-				view: {
-					mode: 'clarify',
-					title: 'Which passkey?',
-					subtitle: null,
-					clarify: {
-						kind: 'clarifyChoices',
-						question: 'Pick one:',
-						choices: [
-							{
-								targetKind: 'passkey',
-								targetTitle: 'YubiKey 5C',
-								targetSubtitle: 'pk-yubikey-01',
-								actionLabel: 'Remove',
-								destructive: true,
-								refinedPrompt: 'Remove passkey pk-yubikey-01',
-							},
-							{
-								targetKind: 'passkey',
-								targetTitle: 'MacBook Touch ID',
-								targetSubtitle: null,
-								actionLabel: 'Inspect',
-								destructive: false,
-								refinedPrompt: 'Inspect passkey pk-laptop-02',
-							},
-						],
-					},
+			createElement(SwitchboardSectionRenderer, {
+				section: {
+					kind: 'clarifyChoices',
+					question: 'Pick one:',
+					choices: [
+						{
+							targetKind: 'passkey',
+							targetTitle: 'YubiKey 5C',
+							targetSubtitle: 'pk-yubikey-01',
+							actionLabel: 'Remove',
+							destructive: true,
+							refinedPrompt: 'Remove passkey pk-yubikey-01',
+						},
+						{
+							targetKind: 'passkey',
+							targetTitle: 'MacBook Touch ID',
+							targetSubtitle: null,
+							actionLabel: 'Inspect',
+							destructive: false,
+							refinedPrompt: 'Inspect passkey pk-laptop-02',
+						},
+					],
 				},
 				callbacks,
 			}),
@@ -955,13 +759,8 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 		expect(onClarify).toHaveBeenCalledWith('Inspect passkey pk-laptop-02');
 
 		rerender(
-			createElement(SwitchboardComposedViewRenderer, {
-				view: {
-					mode: 'show',
-					title: 'Pending approvals',
-					subtitle: null,
-					sections: [{ kind: 'approvalSummaryList', filter: 'all', workspaceId: null }],
-				},
+			createElement(SwitchboardSectionRenderer, {
+				section: { kind: 'approvalSummaryList', filter: 'all', workspaceId: null },
 				callbacks,
 			}),
 		);
@@ -975,39 +774,31 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 	it('gives same-verb clarify actions distinct accessible names that carry their target', () => {
 		const onClarify = vi.fn();
 		render(
-			createElement(SwitchboardComposedViewRenderer, {
-				view: {
-					mode: 'clarify',
-					title: 'Which passkey should be removed?',
-					subtitle: null,
-					clarify: {
-						kind: 'clarifyChoices',
-						question: 'Select a passkey to draft removal:',
-						choices: [
-							{
-								targetKind: 'passkey',
-								targetTitle: 'YubiKey 5C Primary',
-								targetSubtitle: 'pk-yubikey-01',
-								actionLabel: 'Remove',
-								destructive: true,
-								refinedPrompt: 'Remove passkey pk-yubikey-01',
-							},
-							{
-								targetKind: 'passkey',
-								targetTitle: 'MacBook Touch ID',
-								targetSubtitle: 'pk-laptop-02',
-								actionLabel: 'Remove',
-								destructive: true,
-								refinedPrompt: 'Remove passkey pk-laptop-02',
-							},
-						],
-					},
+			createElement(SwitchboardSectionRenderer, {
+				section: {
+					kind: 'clarifyChoices',
+					question: 'Select a passkey to draft removal:',
+					choices: [
+						{
+							targetKind: 'passkey',
+							targetTitle: 'YubiKey 5C Primary',
+							targetSubtitle: 'pk-yubikey-01',
+							actionLabel: 'Remove',
+							destructive: true,
+							refinedPrompt: 'Remove passkey pk-yubikey-01',
+						},
+						{
+							targetKind: 'passkey',
+							targetTitle: 'MacBook Touch ID',
+							targetSubtitle: 'pk-laptop-02',
+							actionLabel: 'Remove',
+							destructive: true,
+							refinedPrompt: 'Remove passkey pk-laptop-02',
+						},
+					],
 				},
 				callbacks: {
-					onClear: vi.fn(),
 					onClarify,
-					onDiscardProposal: vi.fn(),
-					onSubmitProposal: vi.fn(),
 				},
 			}),
 		);
@@ -1047,141 +838,5 @@ describe('Switchboard auth-ui admin panels and SwitchboardRequestBar', () => {
 
 		fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
 		expect(onSignOut).toHaveBeenCalledOnce();
-	});
-
-	it('filters locally on every keystroke and composes local view on Enter in SwitchboardRequestBar', () => {
-		const onQueryChange = vi.fn();
-		const onViewChange = vi.fn();
-
-		render(
-			createElement(SwitchboardRequestBar, {
-				organizationName: 'staging',
-				pendingApprovalCount: 2,
-				activeView: null,
-				onQueryChange,
-				onViewChange,
-				onClarify: vi.fn(),
-				onDiscardProposal: vi.fn(),
-				onSubmitWorkspace: vi.fn(),
-			}),
-		);
-
-		const input = screen.getByLabelText('Request Bar');
-		fireEvent.change(input, { target: { value: 'pnpm' } });
-		expect(onQueryChange).toHaveBeenCalledWith('pnpm');
-
-		fireEvent.keyDown(input, { key: 'Enter' });
-		expect(onViewChange).toHaveBeenCalledTimes(1);
-
-		fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
-		expect(onQueryChange).toHaveBeenLastCalledWith('');
-	});
-});
-
-describe('SwitchboardRequestBar composed-view mounting (D1 + D3)', () => {
-	function renderRequestBar(
-		activeView: SwitchboardComposedView,
-		overrides: Partial<Pick<SwitchboardRequestBarProps, 'onOpenDestination' | 'onViewChange'>> = {},
-	): ReturnType<typeof render> {
-		return render(
-			createElement(SwitchboardRequestBar, {
-				organizationName: 'staging',
-				pendingApprovalCount: 0,
-				activeView,
-				onViewChange: vi.fn(),
-				onClarify: vi.fn(),
-				onDiscardProposal: vi.fn(),
-				onSubmitWorkspace: vi.fn(),
-				...overrides,
-			}),
-		);
-	}
-
-	it('renders the fail-closed alert instead of mounting a malformed composed view', () => {
-		const malformed: unknown = {
-			mode: 'show',
-			title: 'Injected',
-			subtitle: null,
-			sections: [{ kind: 'statusNotice', tone: 'invalid', title: 'Injected', detail: 'Bad' }],
-		};
-		render(
-			createElement(RequestBar<unknown>, {
-				activeView: malformed,
-				validateView: validateSwitchboardComposedView,
-				renderView: () => createElement('div', null, 'Injected'),
-				onSubmitPrompt: vi.fn(),
-			}),
-		);
-
-		expect(screen.getByText('Switchboard could not show this response')).toBeTruthy();
-		expect(screen.queryByText('Injected')).toBeNull();
-	});
-
-	it('dispatches Close to the latest onViewChange callback after rerender and mounts detail-drawer views inside DetailDrawerHost', async () => {
-		const firstOnViewChange = vi.fn();
-		const latestOnViewChange = vi.fn();
-		const showView: SwitchboardComposedView = {
-			mode: 'show',
-			title: 'Security settings',
-			subtitle: null,
-			sections: [
-				{
-					kind: 'statusNotice',
-					tone: 'info',
-					title: 'All clear',
-					detail: 'Your security factors are healthy.',
-				},
-			],
-		};
-		const { rerender } = renderRequestBar(showView, { onViewChange: firstOnViewChange });
-		expect(screen.getByText('Security settings')).toBeTruthy();
-
-		rerender(
-			createElement(SwitchboardRequestBar, {
-				organizationName: 'staging',
-				pendingApprovalCount: 0,
-				activeView: showView,
-				onViewChange: latestOnViewChange,
-				onClarify: vi.fn(),
-				onDiscardProposal: vi.fn(),
-				onSubmitWorkspace: vi.fn(),
-				onOpenDestination: vi.fn(),
-			}),
-		);
-		await act(async () => {
-			fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-		});
-
-		expect(latestOnViewChange).toHaveBeenCalledWith(null);
-		expect(firstOnViewChange).not.toHaveBeenCalled();
-
-		const drawerView: SwitchboardComposedView = {
-			mode: 'detail-drawer',
-			title: 'Inspect staging',
-			subtitle: 'Read-only metadata',
-			size: 'md',
-			sections: [
-				{
-					kind: 'keyValueList',
-					title: 'Metadata',
-					items: [{ label: 'ID', value: 'ws-staging', monospace: true }],
-				},
-			],
-			escalateProposal: null,
-		};
-		rerender(
-			createElement(SwitchboardRequestBar, {
-				organizationName: 'staging',
-				pendingApprovalCount: 0,
-				activeView: drawerView,
-				onViewChange: latestOnViewChange,
-				onClarify: vi.fn(),
-				onDiscardProposal: vi.fn(),
-				onSubmitWorkspace: vi.fn(),
-			}),
-		);
-		expect(document.querySelectorAll('[data-sb-view="detail-drawer"]')).toHaveLength(1);
-		expect(screen.getByText('Inspect staging')).toBeTruthy();
-		expect(screen.getByText('ws-staging')).toBeTruthy();
 	});
 });

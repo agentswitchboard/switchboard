@@ -1,12 +1,26 @@
 /** @jsxImportSource react */
-import type { AgentTaskMemory } from '@agent-collaboration/switchboard-genui';
+import type {
+	SwitchboardCardKindId,
+	ComposerDestination,
+	SwitchboardReadOnlySection,
+	DetailDrawerSize,
+} from '@agent-collaboration/switchboard-auth-ui/catalog';
+import {
+	createTaskStreamAssembler,
+	type AgentTaskMemory,
+} from '@agent-collaboration/switchboard-genui';
 import { SwitchboardShell, WorkbenchShell } from '@agent-collaboration/switchboard-ui';
 import * as React from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
-import type { AgentAskTransport } from '#sign-in-core/pages/islands/agent-surface/agent-ask-transport';
+import type {
+	AgentAskTransport,
+	AgentAskRequest,
+	AgentAskStreamEvent,
+} from '#sign-in-core/pages/islands/agent-surface/agent-ask-transport';
 import { AgentSurfaceHost } from '#sign-in-core/pages/islands/agent-surface/agent-surface-host';
 import { useAgentSurfaceWorkbenchSlots } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
+import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 
 const FIELD_LABELS: Readonly<Record<string, string>> = {
 	name: 'Name',
@@ -52,6 +66,7 @@ export interface AgentSurfaceHostHarnessProps {
 	readonly page?: 'approvals' | 'workbench';
 	readonly isTargetAvailable?: (targetRef: string) => boolean;
 	readonly taskMemory?: AgentTaskMemory;
+	readonly personLink?: PersonLinkCallPorts;
 }
 
 /** A signed-in page inside the real shell, with the unmounted agent surface host around it. */
@@ -60,6 +75,7 @@ export function AgentSurfaceHostHarness(props: AgentSurfaceHostHarnessProps): Re
 		<AgentSurfaceHost
 			navigation={props.navigation}
 			onSendAsk={props.transport}
+			{...(props.personLink ? { personLink: props.personLink } : {})}
 			onNavigate={props.onNavigate}
 			createId={props.createId}
 			cardTitleFor={(): string => 'New workspace'}
@@ -83,4 +99,49 @@ export function AgentSurfaceHostHarness(props: AgentSurfaceHostHarnessProps): Re
 			)}
 		</AgentSurfaceHost>
 	);
+}
+
+export interface ScriptedAnswer {
+	readonly request: AgentAskRequest;
+	readonly signal: AbortSignal;
+	readonly push: (event: AgentAskStreamEvent) => void;
+	readonly deliveredCount: () => number;
+	readonly finished: Promise<void>;
+}
+export function createScriptedTransport(options: { readonly deliverAfterAbort?: boolean } = {}): {
+	readonly transport: AgentAskTransport;
+	readonly answers: ScriptedAnswer[];
+} {
+	const deliverAfterAbort = options.deliverAfterAbort === true;
+	const answers: ScriptedAnswer[] = [];
+	const transport: AgentAskTransport = (request, signal, progress) => {
+		const result = Promise.withResolvers<Awaited<ReturnType<AgentAskTransport>>>();
+		const stream = createTaskStreamAssembler<
+			SwitchboardCardKindId,
+			ComposerDestination,
+			SwitchboardReadOnlySection,
+			DetailDrawerSize
+		>(request.draft !== null);
+		stream.applyFrame({ type: 'root', mode: 'propose', drawerSize: null });
+		let delivered = 0;
+		if (!deliverAfterAbort)
+			signal.addEventListener('abort', () => result.resolve({ kind: 'aborted' }), { once: true });
+		answers.push({
+			request,
+			signal,
+			deliveredCount: () => delivered,
+			finished: result.promise.then(() => undefined),
+			push: (event) => {
+				if (signal.aborted && !deliverAfterAbort) return;
+				const applied = stream.applyFrame(event);
+				if (!applied.ok) throw new Error(applied.error.message);
+				delivered += 1;
+				if (applied.partialView) progress(applied.partialView);
+				const answer = stream.completedAnswer();
+				if (answer) result.resolve({ kind: 'complete', answer, frameCount: delivered + 1 });
+			},
+		});
+		return result.promise;
+	};
+	return { transport, answers };
 }

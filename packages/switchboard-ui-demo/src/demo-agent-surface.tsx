@@ -147,6 +147,7 @@ function WorkspaceDraftCard(props: {
 	return (
 		<div
 			data-demo-workspace-draft=""
+			data-sb-card-kind="createWorkspace"
 			className="flex flex-col gap-3 rounded-xl border border-wb-border-selected bg-elevated px-4 py-3.5"
 		>
 			<div className="flex flex-col gap-0.5">

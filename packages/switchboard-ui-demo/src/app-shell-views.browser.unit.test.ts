@@ -56,7 +56,6 @@ function mountDemoApp(options: {
 				onRouteChange: ignoreDemoCallback,
 				onNavigateFlow: ignoreDemoCallback,
 				onOpenMobileNav: ignoreDemoCallback,
-				onViewChange: ignoreDemoCallback,
 				onCreateWorkspaceFromProposal: ignoreDemoCallback,
 				onOpenCreateWorkspaceSheet: ignoreDemoCallback,
 				onUpdateWorkspace: ignoreDemoCallback,

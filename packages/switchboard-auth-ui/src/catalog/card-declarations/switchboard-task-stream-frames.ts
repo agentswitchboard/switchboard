@@ -23,7 +23,7 @@ export type SwitchboardTaskStreamFrame = TaskStreamFrame<
 	DetailDrawerSize
 >;
 
-const TaskStreamViewActionSchema = z.discriminatedUnion('kind', [
+export const TaskStreamViewActionSchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('go-to-page'), page: ComposerDestinationSchema }),
 	z.strictObject({
 		kind: z.literal('set-filter'),

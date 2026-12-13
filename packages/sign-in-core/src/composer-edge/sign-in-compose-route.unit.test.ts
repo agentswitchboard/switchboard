@@ -7,15 +7,24 @@ import {
 } from './sign-in-compose-route';
 
 const VALID_BODY = {
-	submissionId: '11111111-1111-4111-8111-111111111111',
+	submissionId: '11111111-1111-7111-8111-111111111111',
 	prompt: 'Show pending approvals',
-	destination: 'approvals',
 	organizationName: 'Sunstack',
 	viewerRole: 'owner',
-	activeProposalKind: null,
-	knownWorkspaces: [],
-	knownPasskeys: [],
-	pendingApprovalCount: 0,
+	location: {
+		page: 'approvals',
+		selection: null,
+		listFilter: null,
+		visibleItems: [
+			{ itemKind: 'workspace', itemId: 'ws-staging', title: 'staging' },
+			{ itemKind: 'passkey', itemId: 'pk-1', title: 'YubiKey 5C' },
+		],
+		availableCardKinds: ['createWorkspace'],
+	},
+	task: {
+		turns: [{ ask: 'Create a workspace', replyText: 'Which name?' }],
+		draft: { cardKind: 'createWorkspace', fields: [{ fieldId: 'name', value: 'staging' }] },
+	},
 };
 
 describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
@@ -52,7 +61,7 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		expect(signedOutResponse.status).toBe(401);
 		expect(await signedOutResponse.json()).toEqual({
 			error: 'unauthenticated',
-			message: 'Sign in before using the Request Bar composer.',
+			message: 'Sign in to ask Switchboard.',
 		});
 		expect(upstreamFetch).not.toHaveBeenCalled();
 
@@ -74,6 +83,55 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 			error: 'unsupported-media-type',
 			message: 'Composer requests must use Content-Type: application/json.',
 		});
+		expect(upstreamFetch).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{
+			destination: 'approvals',
+			activeProposalKind: null,
+			knownWorkspaces: [],
+			knownPasskeys: [],
+			pendingApprovalCount: 0,
+			prompt: VALID_BODY.prompt,
+			submissionId: VALID_BODY.submissionId,
+			organizationName: VALID_BODY.organizationName,
+			viewerRole: 'owner',
+		},
+		{ ...VALID_BODY, location: { ...VALID_BODY.location, unpublished: 'hidden' } },
+		{
+			...VALID_BODY,
+			task: {
+				...VALID_BODY.task,
+				turns: Array.from({ length: 20 }, () => VALID_BODY.task.turns[0]),
+			},
+		},
+		{
+			...VALID_BODY,
+			task: {
+				...VALID_BODY.task,
+				draft: {
+					cardKind: 'createWorkspace',
+					fields: [{ fieldId: 'undeclared', value: 'private' }],
+				},
+			},
+		},
+	])('refuses old or out-of-contract requests before forwarding %#', async (body) => {
+		const upstreamFetch = vi.fn();
+		const response = await respondToUiComposeRequest({
+			request: new Request('https://auth.example.invalid/api/ui/compose', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(body),
+			}),
+			readAccount: async () => ({
+				userId: 'person',
+				activeOrganization: { organizationId: 'org' },
+			}),
+			checkRateLimit: () => ({ allowed: true }),
+			composerProxy: { kind: 'service-binding', service: { fetch: upstreamFetch } },
+		});
+		expect(response.status).toBe(400);
 		expect(upstreamFetch).not.toHaveBeenCalled();
 	});
 
@@ -101,8 +159,7 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 
 	it('strips Cookie and Authorization headers and streams NDJSON when authenticated', async () => {
 		const captured: Request[] = [];
-		const ndjson =
-			'{"type":"root","mode":"show","title":"Approvals","subtitle":null,"size":null}\n{"type":"done"}\n';
+		const ndjson = '{"type":"root","mode":"show","drawerSize":null}\n{"type":"done"}\n';
 		const checkRateLimit = createPerUserComposeRateLimiter({ clock: { now: () => 1_000_000 } });
 		const response = await respondToUiComposeRequest({
 			request: new Request('https://auth.example.invalid/api/ui/compose', {
@@ -152,13 +209,10 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		});
 		const upstreamFetch = vi.fn(
 			async () =>
-				new Response(
-					'{"type":"root","mode":"show","title":"Approvals","subtitle":null,"size":null}\n{"type":"done"}\n',
-					{
-						status: 200,
-						headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
-					},
-				),
+				new Response('{"type":"root","mode":"show","drawerSize":null}\n{"type":"done"}\n', {
+					status: 200,
+					headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+				}),
 		);
 		const sendForUser = async (userId: string): Promise<Response> =>
 			await respondToUiComposeRequest({
@@ -284,13 +338,10 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		});
 		const upstreamFetch = vi.fn(
 			async () =>
-				new Response(
-					'{"type":"root","mode":"show","title":"Approvals","subtitle":null,"size":null}\n{"type":"done"}\n',
-					{
-						status: 200,
-						headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
-					},
-				),
+				new Response('{"type":"root","mode":"show","drawerSize":null}\n{"type":"done"}\n', {
+					status: 200,
+					headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+				}),
 		);
 		const readAccount = async (): Promise<{
 			readonly userId: string;

@@ -1,16 +1,32 @@
 /** @jsxImportSource react */
-import type { AgentTask } from '@agent-collaboration/switchboard-genui';
+import {
+	AgentCardDraftView,
+	SwitchboardSectionRenderer,
+	switchboardCardDeclarationRegistry,
+	type KnownPasskeySummary,
+	type SwitchboardReadOnlySection,
+} from '@agent-collaboration/switchboard-auth-ui';
+import { applyAgentFills, type AgentTask } from '@agent-collaboration/switchboard-genui';
 import {
 	Button,
 	Input,
+	IconTooltip,
 	Message,
 	MessageContent,
 	MessageScrollerItem,
 } from '@agent-collaboration/switchboard-ui';
-import { SparklesIcon } from 'lucide-react';
+import { ArrowUpIcon } from 'lucide-react';
 import * as React from 'react';
 
+import {
+	approvalsDeeplinkPath,
+	parseApprovalRequestId,
+	type SignedInNavigationState,
+} from '#sign-in-core/contracts/sign-in-navigation';
 import type { AgentLocalMatch } from '#sign-in-core/pages/islands/agent-surface/agent-local-matches';
+
+import type { AgentPreview } from './agent-ask-transport';
+import { MAX_AGENT_ASK_LENGTH } from './agent-surface-lifecycle';
 
 const MATCH_LIST_ID = 'agent-surface-instant-matches';
 
@@ -27,7 +43,8 @@ function matchOptionId(index: number): string {
 export function AgentSurfaceAskInput(props: {
 	readonly value: string;
 	/** A draft card is open; the placeholder then invites a reply or a direct edit. */
-	readonly hasDraft?: boolean;
+	readonly hasDraft: boolean;
+	readonly phase: AgentTask['state']['kind'];
 	readonly matches: readonly AgentLocalMatch[];
 	readonly selectedMatchIndex: number | null;
 	readonly onValueChange: (value: string) => void;
@@ -35,10 +52,38 @@ export function AgentSurfaceAskInput(props: {
 	readonly onChooseMatch: (match: AgentLocalMatch) => void;
 	readonly onSubmitAsk: () => void;
 }): React.ReactElement {
-	const { matches, selectedMatchIndex } = props;
+	const { phase, selectedMatchIndex } = props;
+	const disabled =
+		phase === 'working' ||
+		phase === 'committing' ||
+		phase === 'unconfirmed' ||
+		phase === 'no-longer-available';
+	const matches = disabled ? [] : props.matches;
+	const selected = selectedMatchIndex === null ? undefined : matches[selectedMatchIndex];
+	const label = selected === undefined ? 'Send message' : `Open ${selected.label}`;
+	const composing = React.useRef(false);
+	const empty = props.value.trim().length === 0;
+	const placeholder =
+		phase === 'working'
+			? 'Waiting for the agent…'
+			: phase === 'unconfirmed'
+				? 'Check the result below'
+				: phase === 'committing'
+					? 'Saving…'
+					: phase === 'no-longer-available'
+						? 'Cancel the draft below'
+						: props.hasDraft
+							? 'Reply, or edit the card directly…'
+							: 'Ask, or tell me what to fill…';
 	const hasMatches = matches.length > 0;
 
+	function submit(): void {
+		if (disabled || empty || composing.current) return;
+		if (selected !== undefined) props.onChooseMatch(selected);
+		else props.onSubmitAsk();
+	}
 	function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
+		if (disabled || event.nativeEvent.isComposing || composing.current) return;
 		if (event.key === 'ArrowDown' && hasMatches) {
 			event.preventDefault();
 			props.onSelectMatchIndex(
@@ -53,37 +98,62 @@ export function AgentSurfaceAskInput(props: {
 			);
 			return;
 		}
-		if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+		if (event.key !== 'Enter') return;
 		event.preventDefault();
-		const selected = selectedMatchIndex === null ? undefined : matches[selectedMatchIndex];
-		if (selected !== undefined) {
-			props.onChooseMatch(selected);
-			return;
-		}
-		props.onSubmitAsk();
+		submit();
 	}
 
 	return (
 		<div className="flex flex-col gap-1.5">
-			<Input
-				role="combobox"
-				aria-label="Ask Switchboard"
-				aria-autocomplete="list"
-				aria-expanded={hasMatches}
-				aria-controls={MATCH_LIST_ID}
-				{...(selectedMatchIndex === null
-					? {}
-					: { 'aria-activedescendant': matchOptionId(selectedMatchIndex) })}
-				data-agent-surface-autofocus=""
-				placeholder={
-					props.hasDraft === true ? 'Reply, or edit the card directly…' : 'Ask, or go to a page…'
-				}
-				value={props.value}
-				onChange={(event: React.ChangeEvent<HTMLInputElement>): void => {
-					props.onValueChange(event.target.value);
-				}}
-				onKeyDown={handleKeyDown}
-			/>
+			<div
+				data-agent-ask-row=""
+				className="flex min-w-0 items-center gap-2 rounded-lg border border-border-strong bg-input p-1 pl-3 focus-within:border-wb-border-selected"
+			>
+				<Input
+					disabled={phase === 'unconfirmed' || phase === 'committing'}
+					readOnly={phase === 'working' || phase === 'no-longer-available'}
+					onCompositionStart={() => {
+						composing.current = true;
+					}}
+					onCompositionEnd={() => {
+						composing.current = false;
+					}}
+					maxLength={MAX_AGENT_ASK_LENGTH}
+					role="combobox"
+					aria-label="Ask Switchboard"
+					aria-autocomplete="list"
+					aria-expanded={hasMatches}
+					aria-controls={MATCH_LIST_ID}
+					{...(selectedMatchIndex === null
+						? {}
+						: { 'aria-activedescendant': matchOptionId(selectedMatchIndex) })}
+					data-agent-surface-autofocus=""
+					placeholder={placeholder}
+					value={props.value}
+					onChange={(event: React.ChangeEvent<HTMLInputElement>): void => {
+						props.onValueChange(event.target.value);
+					}}
+					onKeyDown={handleKeyDown}
+				/>
+				<IconTooltip label={label}>
+					<Button
+						type="button"
+						shape="pill"
+						size="icon-xs"
+						aria-label={label}
+						disabled={disabled || empty}
+						onMouseDown={(event) => event.preventDefault()}
+						onClick={submit}
+					>
+						<ArrowUpIcon aria-hidden="true" />
+					</Button>
+				</IconTooltip>
+			</div>
+			{props.value.length > 0 ? (
+				<span className="self-end text-xs text-muted-foreground">
+					{props.value.length} / {MAX_AGENT_ASK_LENGTH}
+				</span>
+			) : null}
 			<ul
 				id={MATCH_LIST_ID}
 				role="listbox"
@@ -127,34 +197,62 @@ export function AgentSurfaceExchange(props: {
 	readonly task: AgentTask;
 	readonly streamingTurnId: string | null;
 	readonly streamingText: string;
+	readonly navigation: SignedInNavigationState;
+	readonly sections: readonly SwitchboardReadOnlySection[];
 }): React.ReactElement {
 	return (
 		<>
 			{props.task.turns.map((turn) => {
+				if (
+					props.task.state.kind === 'interrupted' &&
+					props.task.state.reason === 'rate-limited' &&
+					turn.turnId === props.task.state.turnId
+				)
+					return null;
 				const streaming = turn.turnId === props.streamingTurnId;
 				const replyText = streaming ? props.streamingText : (turn.reply?.text ?? '');
 				return (
 					<MessageScrollerItem key={turn.turnId} messageId={turn.turnId}>
 						<Message data-agent-turn="">
 							<MessageContent>
-								<p data-agent-you="" className="text-xs text-faint-foreground">
-									<span data-agent-who="">You</span>
+								<p data-agent-you="" className="text-xs wrap-anywhere text-muted-foreground">
+									<span data-agent-who="" className="text-xs text-faint-foreground">
+										You
+									</span>
 									{turn.ask}
 								</p>
 								{replyText.length > 0 ? (
 									<p
 										data-agent-says=""
 										data-agent-reply=""
-										className="whitespace-pre-wrap text-muted-foreground"
+										className="text-sm whitespace-pre-wrap wrap-anywhere text-foreground"
 									>
-										<span data-agent-who="" className="text-primary-text">
+										<span data-agent-who="" className="text-xs text-primary-text">
 											Agent
 										</span>
 										{replyText}
 									</p>
 								) : null}
+								{turn.turnId === props.task.turns.at(-1)?.turnId
+									? props.sections.map((section, index) => (
+											<SwitchboardSectionRenderer
+												key={`${turn.turnId}-${index}`}
+												section={section}
+												callbacks={{
+													onClarify: () => {},
+													pendingApprovals: (props.navigation.pendingDevices ?? []).map(
+														(device, index) => ({
+															id: String(index),
+															kind: 'machine-login',
+															title: device.machineLabel,
+														}),
+													),
+												}}
+											/>
+										))
+									: null}
 								{turn.reply?.state === 'incomplete' ? (
-									<p className="text-xs text-warning">The answer stopped before it finished.</p>
+									<p className="text-xs text-warning">Incomplete reply</p>
 								) : null}
 							</MessageContent>
 						</Message>
@@ -165,103 +263,122 @@ export function AgentSurfaceExchange(props: {
 	);
 }
 
-/** Says a task's target is gone; nothing while it is still there. */
-function NoLongerAvailableNotice(props: { readonly task: AgentTask }): React.ReactElement | null {
-	return props.task.state.kind === 'no-longer-available' ? (
-		<p data-agent-no-longer-available="" className="text-sm text-warning">
-			No longer available
-		</p>
-	) : null;
-}
-
-/** Retry (only after an answer was cut off) and Cancel. */
-function AgentSurfaceTaskButtons(props: {
-	readonly task: AgentTask;
-	readonly onRetry: () => void;
-	readonly onCancel: () => void;
-}): React.ReactElement {
-	return (
-		<div className="flex items-center gap-2">
-			{props.task.state.kind === 'interrupted' ? (
-				<Button type="button" variant="secondary" size="sm" onClick={props.onRetry}>
-					Retry
-				</Button>
-			) : null}
-			<Button type="button" variant="ghost" size="sm" onClick={props.onCancel}>
-				Cancel
-			</Button>
-		</div>
-	);
-}
-
-/**
- * A task's actions while it has no draft card (an answer still arriving, or a reply with no card):
- * shown under the exchange, so Cancel and Retry stay in reach without taking the card's place.
- */
 export function AgentSurfaceTaskActions(props: {
 	readonly task: AgentTask;
 	readonly onRetry: () => void;
+	readonly onStop: () => void;
 	readonly onCancel: () => void;
-}): React.ReactElement {
+	readonly hasCard: boolean;
+	readonly notice: string | null;
+	readonly limitReached: boolean;
+	readonly onNewTask: () => void;
+}): React.ReactElement | null {
+	const phase = props.task.state.kind;
+	if (
+		props.hasCard &&
+		!props.notice &&
+		!props.limitReached &&
+		phase !== 'working' &&
+		phase !== 'interrupted'
+	)
+		return null;
 	return (
 		<div data-agent-task-actions="" className="flex flex-col gap-2">
-			<NoLongerAvailableNotice task={props.task} />
-			<AgentSurfaceTaskButtons
-				task={props.task}
-				onRetry={props.onRetry}
-				onCancel={props.onCancel}
-			/>
+			{props.notice ? (
+				<p role="alert" data-agent-surface-notice="" className="text-xs text-warning">
+					{props.notice}
+				</p>
+			) : null}
+			{props.limitReached ? (
+				<p className="text-sm">
+					You’ve sent 20 messages in this task.{' '}
+					{props.hasCard
+						? 'Finish or cancel the draft, or start a new task.'
+						: 'Start a new task to continue.'}
+				</p>
+			) : null}
+			<div className="flex items-center gap-2">
+				{phase === 'working' ? (
+					<Button type="button" variant="secondary" size="sm" onClick={props.onStop}>
+						Stop
+					</Button>
+				) : null}
+				{phase === 'interrupted' ? (
+					<Button type="button" variant="secondary" size="sm" onClick={props.onRetry}>
+						Retry
+					</Button>
+				) : null}
+				{!props.hasCard ? (
+					<Button type="button" variant="ghost" size="sm" onClick={props.onCancel}>
+						Cancel
+					</Button>
+				) : null}
+				{props.limitReached ? (
+					<Button type="button" variant="secondary" size="sm" onClick={props.onNewTask}>
+						New task
+					</Button>
+				) : null}
+			</div>
 		</div>
 	);
 }
 
-/**
- * The task's card, once it has a draft: the draft's fields (an agent-filled field carries the
- * filled-by-agent mark), then the task's actions. Fields are read-only while an answer is arriving.
- */
 export function AgentSurfaceTaskCard(props: {
 	readonly task: AgentTask;
-	readonly cardTitle: string | null;
-	readonly fieldLabelFor: (fieldId: string) => string;
+	readonly preview: AgentPreview | null;
+	readonly knownPasskeys: readonly KnownPasskeySummary[];
 	readonly onEditField: (fieldId: string, value: string) => void;
-	readonly onRetry: () => void;
+	readonly onActionPress: (actionId: string) => void;
+	readonly settling: boolean;
+	readonly onCheckAgain: () => void;
 	readonly onCancel: () => void;
-}): React.ReactElement {
-	const { task } = props;
+	readonly onNavigate: (href: string) => void;
+	readonly canCreate: boolean;
+}): React.ReactElement | null {
+	const { task, preview } = props;
+	const { draft } = task;
+	const card = draft ?? preview?.proposedCard;
+	const declaration = card ? switchboardCardDeclarationRegistry.get(card.cardKind) : null;
+	if (!card || !declaration) return null;
+	const incoming = applyAgentFills(
+		declaration,
+		{ cardKind: card.cardKind, fields: draft?.fields ?? {} },
+		preview?.fills ?? [],
+	);
+	const fields = incoming.nextFields;
 	const working = task.state.kind === 'working';
-	const fields = task.draft === null ? [] : Object.entries(task.draft.fields);
+	const approval = card.cardKind === 'approvalDecision';
+	const approvalId = approval
+		? parseApprovalRequestId(fields['requestId']?.value ?? card.targetRef ?? '')
+		: null;
+	const disabled = approval || (card.cardKind === 'createWorkspace' && !props.canCreate);
 	return (
 		<div data-agent-task-card="" className="flex flex-col gap-2.5">
-			{props.cardTitle !== null ? (
-				<p className="text-sm font-semibold text-foreground">{props.cardTitle}</p>
+			<AgentCardDraftView
+				settling={props.settling}
+				incomingFieldIds={incoming.appliedFieldIds}
+				declaration={declaration}
+				fields={fields}
+				phase={draft?.phase ?? 'ready'}
+				readOnly={working || disabled}
+				preparedActionId={draft?.preparedActionId ?? null}
+				committingActionId={draft?.commitAttempt?.actionId ?? null}
+				lastCommitError={draft?.lastCommitError ?? null}
+				destructiveTargetId={fields['passkeyId']?.value ?? null}
+				trustedDestructiveTargets={props.knownPasskeys.map(({ id, label }) => ({
+					id,
+					displayName: label,
+				}))}
+				onFieldChange={props.onEditField}
+				onActionPress={props.onActionPress}
+				onCheckAgain={props.onCheckAgain}
+				onCancel={props.onCancel}
+			/>
+			{approvalId && task.state.kind === 'ready' ? (
+				<Button type="button" onClick={() => props.onNavigate(approvalsDeeplinkPath(approvalId))}>
+					Review in Approvals
+				</Button>
 			) : null}
-			<NoLongerAvailableNotice task={task} />
-			{fields.map(([fieldId, field]) => {
-				const label = props.fieldLabelFor(fieldId);
-				return (
-					<label key={fieldId} className="flex flex-col gap-1 text-xs text-muted-foreground">
-						<span className="flex items-center gap-1.5">
-							{label}
-							{field.filledBy === 'agent' ? (
-								<SparklesIcon
-									role="img"
-									aria-label="Filled by agent"
-									className="size-3.5 text-composer"
-								/>
-							) : null}
-						</span>
-						<Input
-							aria-label={label}
-							value={field.value}
-							readOnly={working}
-							onChange={(event: React.ChangeEvent<HTMLInputElement>): void => {
-								props.onEditField(fieldId, event.target.value);
-							}}
-						/>
-					</label>
-				);
-			})}
-			<AgentSurfaceTaskButtons task={task} onRetry={props.onRetry} onCancel={props.onCancel} />
 		</div>
 	);
 }

@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { switchboardCardDeclarationRegistry } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import type {
 	KnownPasskeySummary,
 	KnownWorkspaceSummary,
@@ -28,25 +29,14 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
-import {
-	buildAgentAskRequest,
-	type AgentAskTransport,
-} from '#sign-in-core/pages/islands/agent-surface/agent-ask-transport';
+import type { AgentAskTransport } from '#sign-in-core/pages/islands/agent-surface/agent-ask-transport';
 import { matchAgentLocalHits } from '#sign-in-core/pages/islands/agent-surface/agent-local-matches';
 import {
-	appendAskTurn,
-	applyCompletedAnswer,
 	browserAgentSurfaceStorage,
-	describeAgentFilledFields,
 	editDraftField,
-	emptyIncomingAnswer,
-	interruptAnswer,
-	MAX_AGENT_ASK_LENGTH,
-	MAX_AGENT_TASK_TURNS,
 	resolveWriteOutcome,
 	restoreScopeTask,
-	retryInterruptedTurn,
-	type IncomingAnswer,
+	useAgentExchange,
 } from '#sign-in-core/pages/islands/agent-surface/agent-surface-lifecycle';
 import {
 	AgentSurfaceAskInput,
@@ -63,12 +53,24 @@ import {
 	resolveAgentSurfaceSlots,
 	type AgentSurfaceShellSlots,
 } from '#sign-in-core/pages/islands/agent-surface/agent-surface-slots';
-import { AgentSurfaceWorkbenchBridgeProvider } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
+import {
+	AgentSurfaceWorkbenchBridgeProvider,
+	type AgentSurfaceWorkbenchSlots,
+} from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
 
-export interface AgentSurfaceHostProps {
+import { useAgentCommit, type AgentCommitPorts } from './agent-surface-commit';
+
+export interface AgentSurfaceHostProps extends AgentCommitPorts {
+	readonly initialOpen?: boolean;
+	readonly initialOpener?: HTMLElement | null;
+	readonly workbenchPageShowing?: boolean;
+	readonly onShellSlotsChange?: (slots: AgentSurfaceShellSlots) => void;
+	readonly onWorkbenchSlotsChange?: (slots: AgentSurfaceWorkbenchSlots) => void;
+	readonly onMemoryReady?: (memory: AgentTaskMemory) => void;
+	readonly centralWaitingCount?: number;
 	readonly navigation: SignedInNavigationState;
 	/** Sends one ask to the agent (DEL-AS-3 supplies the compose-route transport). */
-	readonly onSendAsk: AgentAskTransport;
+	readonly onSendAsk?: AgentAskTransport;
 	/** Where the surface placement is kept; defaults to `window.localStorage`. Tasks never are. */
 	readonly storage?: AgentSurfaceEnumerableStorage | null;
 	/**
@@ -89,22 +91,14 @@ export interface AgentSurfaceHostProps {
 	/** Fixes the viewport tier (tests); omitted, the viewport decides. */
 	readonly forcedTier?: WorkbenchTier;
 	/** Renders the shell with the surface's slots (the shell sits inside the host). */
-	readonly children: (slots: AgentSurfaceShellSlots) => React.ReactNode;
+	readonly children?: (slots: AgentSurfaceShellSlots) => React.ReactNode;
 }
-
-interface StreamingAnswer {
-	readonly incoming: IncomingAnswer;
-	readonly controller: AbortController;
-}
-
-const ANSWER_READY = 'Answer ready';
 
 /**
  * The agent surface's host (M1, M4). It owns where the surface sits per person and organization,
  * ⌘K and Escape, the instant local matches, sending asks and the task they start (through the
  * in-memory task store), and places one `AgentSurfaceFrame` in the shell's pane, dock or floating
- * slot, or a Workbench page's reader or docked override. Not mounted in the live shell until
- * DEL-AS-3 (D32).
+ * slot, or a Workbench page's reader or docked override.
  *
  * The task memory outlives each scope; scopes are keyed by person and organization (as
  * `LiveComposeNudgeHost` is keyed by organization), so another organization starts a fresh scope,
@@ -113,6 +107,10 @@ const ANSWER_READY = 'Answer ready';
 export function AgentSurfaceHost(props: AgentSurfaceHostProps): React.ReactElement {
 	const [ownTaskMemory] = React.useState(createAgentTaskMemory);
 	const taskMemory = props.taskMemory ?? ownTaskMemory;
+	const { onMemoryReady } = props;
+	React.useLayoutEffect(() => {
+		onMemoryReady?.(taskMemory);
+	}, [onMemoryReady, taskMemory]);
 	const scopeKey = `${props.navigation.personId ?? 'anon'}:${props.navigation.activeOrganization.organizationId}`;
 	return <AgentSurfaceHostScope key={scopeKey} {...props} taskMemory={taskMemory} />;
 }
@@ -126,7 +124,9 @@ function AgentSurfaceHostScope(
 	const personId = navigation.personId;
 	const createId = props.createId ?? defaultCreateAgentId;
 	const navigate = props.onNavigate ?? defaultAgentNavigate;
-	const cardTitleFor = props.cardTitleFor;
+	const cardTitleFor =
+		props.cardTitleFor ??
+		((kind: string): string => switchboardCardDeclarationRegistry.get(kind)?.title ?? 'Draft');
 	const fieldLabelFor = props.fieldLabelFor;
 
 	// Without a person id the placement cannot be keyed per person, so it is not stored either.
@@ -153,20 +153,19 @@ function AgentSurfaceHostScope(
 
 	const [placement, setPlacement] = React.useState<AgentSurfacePlacement>(() => ({
 		...stores.placement.load(),
-		openness: 'folded',
+		openness: props.initialOpen ? 'open' : 'folded',
 	}));
 	const [task, setTaskState] = React.useState<AgentTask | null>(initialTask);
 	const [inputText, setInputText] = React.useState('');
 	const [selectedMatchIndex, setSelectedMatchIndex] = React.useState<number | null>(null);
-	const [streaming, setStreaming] = React.useState<StreamingAnswer | null>(null);
+
 	const [notice, setNotice] = React.useState<string | null>(null);
 	const [announcement, setAnnouncement] = React.useState<AgentSurfaceAnnouncement | null>(null);
 	const [workbenchPages, setWorkbenchPages] = React.useState(0);
 
 	const taskRef = React.useRef<AgentTask | null>(initialTask);
-	const streamingRef = React.useRef<StreamingAnswer | null>(null);
-	const epochRef = React.useRef(0);
-	const openerRef = React.useRef<HTMLElement | null>(null);
+
+	const openerRef = React.useRef<HTMLElement | null>(props.initialOpener ?? null);
 	const commandTriggerRef = React.useRef<HTMLButtonElement | null>(null);
 	const portalNode = useAgentSurfacePortalNode();
 	const tier = useWorkbenchTier(props.forcedTier);
@@ -180,18 +179,11 @@ function AgentSurfaceHostScope(
 		setAnnouncement((previous) => ({ id: (previous?.id ?? 0) + 1, text }));
 	}, []);
 
-	const stopStreaming = React.useCallback((): void => {
-		streamingRef.current?.controller.abort();
-		streamingRef.current = null;
-		setStreaming(null);
-	}, []);
-
 	/** Shows what one write left: the written task, the newer task that won, or no task. */
 	const applyWrite = React.useCallback(
 		(outcome: TaskWriteOutcome): void => {
 			const resolution = resolveWriteOutcome(outcome);
 			if (resolution.kind === 'ended') {
-				stopStreaming();
 				setTask(null);
 				return;
 			}
@@ -199,18 +191,7 @@ function AgentSurfaceHostScope(
 			setNotice(resolution.updatedElsewhere ? agentTaskConflictMessage : null);
 			if (resolution.updatedElsewhere) announce(agentTaskConflictMessage);
 		},
-		[announce, setTask, stopStreaming],
-	);
-
-	// Leaving the scope (another organization, or the page going away) retires its answer in flight:
-	// a late answer for it is dropped (R7).
-	React.useEffect(
-		() => (): void => {
-			epochRef.current += 1;
-			streamingRef.current?.controller.abort();
-			streamingRef.current = null;
-		},
-		[],
+		[announce, setTask],
 	);
 
 	const updatePlacement = React.useCallback(
@@ -281,115 +262,61 @@ function AgentSurfaceHostScope(
 		return (): void => window.removeEventListener('keydown', handleKeyDown, true);
 	}, [placement.openness, portalNode, openSurface, foldSurface]);
 
-	const runAnswer = React.useCallback(
-		async (askedTask: AgentTask, turnId: string): Promise<void> => {
-			const request = buildAgentAskRequest(askedTask, turnId);
-			if (request === null) return;
-			const epoch = epochRef.current;
-			const controller = new AbortController();
-			let incoming = emptyIncomingAnswer(turnId);
-			streamingRef.current?.controller.abort();
-			streamingRef.current = { incoming, controller };
-			setStreaming(streamingRef.current);
-			const isCurrent = (): boolean =>
-				epochRef.current === epoch && streamingRef.current?.controller === controller;
-			let completed = false;
-			try {
-				for await (const event of onSendAsk(request, controller.signal)) {
-					if (!isCurrent()) return;
-					if (event.kind === 'done') {
-						completed = true;
-						break;
-					}
-					if (event.kind === 'reply-delta') {
-						incoming = { ...incoming, replyText: incoming.replyText + event.textDelta };
-					} else if (event.kind === 'fill') {
-						incoming = {
-							...incoming,
-							fills: new Map(incoming.fills).set(event.fieldId, event.value),
-						};
-					} else {
-						incoming = {
-							...incoming,
-							proposedCard: { cardKind: event.cardKind, targetRef: event.targetRef },
-						};
-					}
-					streamingRef.current = { incoming, controller };
-					setStreaming(streamingRef.current);
-				}
-			} catch {
-				completed = false;
-			}
-			// A late answer for another organization, or for a cancelled task, is dropped here; the
-			// store's ended marker refuses it even if it got this far (D29).
-			if (!isCurrent()) return;
-			streamingRef.current = null;
-			setStreaming(null);
-			const current = taskRef.current;
-			if (current === null || current.taskId !== askedTask.taskId) return;
-			if (!completed) {
-				applyWrite(stores.task.saveTask(interruptAnswer(current, incoming)));
-				return;
-			}
-			const applied = applyCompletedAnswer(current, incoming);
-			const outcome = stores.task.saveTask(applied.task);
-			applyWrite(outcome);
-			if (outcome.kind !== 'written') return;
-			const cardKind = applied.task.draft?.cardKind ?? '';
-			const filledLabels = applied.filledFieldIds.map(
-				(fieldId) => fieldLabelFor?.(cardKind, fieldId) ?? fieldId,
-			);
-			announce(filledLabels.length > 0 ? describeAgentFilledFields(filledLabels) : ANSWER_READY);
-		},
-		[announce, applyWrite, fieldLabelFor, onSendAsk, stores],
-	);
-
-	const sendAsk = React.useCallback(async (): Promise<void> => {
-		const ask = inputText.trim();
-		if (ask.length === 0 || ask.length > MAX_AGENT_ASK_LENGTH) return;
+	const exchange = useAgentExchange({
+		store: stores.task,
+		taskRef,
+		createId,
+		navigation,
+		transport: onSendAsk,
+		applyWrite,
+		announce,
+		notice: setNotice,
+		navigate,
+		labelFor: fieldLabelFor,
+	});
+	function clearTaskOnly(): void {
 		const current = taskRef.current;
-		if (current !== null) {
-			const busy = ['working', 'committing', 'unconfirmed'].includes(current.state.kind);
-			if (busy || current.turns.length >= MAX_AGENT_TASK_TURNS) return;
-		}
-		const turnId = createId();
-		setSelectedMatchIndex(null);
-		const outcome =
-			current === null
-				? stores.task.startTask({
-						taskId: createId(),
-						state: { kind: 'working', turnId },
-						turns: [{ turnId, ask, reply: null }],
-						draft: null,
-						viewHandoff: null,
-					})
-				: stores.task.saveTask(appendAskTurn(current, turnId, ask));
-		applyWrite(outcome);
-		// Not written: the ask was not sent, so its text stays in the input.
-		if (outcome.kind !== 'written') return;
-		setInputText('');
-		await runAnswer(outcome.task, turnId);
-	}, [applyWrite, createId, inputText, runAnswer, stores]);
-
-	const retry = React.useCallback(async (): Promise<void> => {
-		const current = taskRef.current;
-		const retried = current === null ? null : retryInterruptedTurn(current);
-		if (retried === null) return;
-		const outcome = stores.task.saveTask(retried);
-		applyWrite(outcome);
-		if (outcome.kind === 'written' && outcome.task.state.kind === 'working') {
-			await runAnswer(outcome.task, outcome.task.state.turnId);
-		}
-	}, [applyWrite, runAnswer, stores]);
-
-	const cancelTask = React.useCallback((): void => {
-		const current = taskRef.current;
-		if (current === null) return;
-		stopStreaming();
+		if (!current || current.state.kind === 'committing') return;
+		exchange.retire();
 		stores.task.endTask(current.taskId);
 		setTask(null);
 		setNotice(null);
-	}, [setTask, stopStreaming, stores]);
+		setInputText('');
+		setSelectedMatchIndex(null);
+	}
+	function cancelTask(): void {
+		if (taskRef.current?.state.kind === 'committing') return;
+		clearTaskOnly();
+		foldSurface();
+	}
+	const commit = useAgentCommit({
+		ports: props,
+		navigation,
+		taskRef,
+		store: stores.task,
+		createId,
+		applyWrite,
+		notice: setNotice,
+		navigate,
+		finish: () => {
+			const current = taskRef.current;
+			if (!current) return;
+			stores.task.endTask(current.taskId);
+			exchange.retire();
+			setTask(null);
+			setNotice(null);
+			announce(
+				current.draft?.cardKind === 'createWorkspace' ? 'Workspace created' : 'Passkey removed',
+			);
+			foldSurface();
+		},
+	});
+	function sendAsk(): void {
+		if (exchange.send(inputText)) {
+			setInputText('');
+			setSelectedMatchIndex(null);
+		}
+	}
 
 	const editField = React.useCallback(
 		(fieldId: string, value: string): void => {
@@ -410,66 +337,80 @@ function AgentSurfaceHostScope(
 			matchAgentLocalHits(inputText, {
 				navigation,
 				knownWorkspaces: props.knownWorkspaces ?? [],
+				centralWaitingCount: props.centralWaitingCount ?? 0,
 				knownPasskeys: props.knownPasskeys ?? [],
 			}),
-		[inputText, navigation, props.knownWorkspaces, props.knownPasskeys],
+		[inputText, navigation, props.knownWorkspaces, props.knownPasskeys, props.centralWaitingCount],
 	);
 
 	const location: AgentSurfaceLocation = placement.location;
 	const folded = placement.openness === 'folded';
-	const slots = resolveAgentSurfaceSlots({
-		anchor: <AgentSurfaceSlotAnchor node={portalNode} />,
-		location,
-		folded,
-		tier,
-		workbenchPageShowing: workbenchPages > 0,
-	});
+	const workbenchPageShowing = props.workbenchPageShowing ?? workbenchPages > 0;
+	const slots = React.useMemo(
+		() =>
+			resolveAgentSurfaceSlots({
+				anchor: <AgentSurfaceSlotAnchor node={portalNode} />,
+				location,
+				folded,
+				tier,
+				workbenchPageShowing,
+			}),
+		[portalNode, location, folded, tier, workbenchPageShowing],
+	);
 	const currentCardKind = task?.draft?.cardKind ?? null;
 	// A waiting draft shows in the top bar as `Draft · <card title>` while the surface is folded
 	// (Rule 2, D34); the shell hides the chip while the surface is open.
 	const draftLabel =
 		currentCardKind === null ? null : (cardTitleFor?.(currentCardKind) ?? currentCardKind);
-	const shellSlots: AgentSurfaceShellSlots = {
-		...slots.shell,
-		agentOpen: !folded,
-		commandTriggerRef,
-		onOpenCommandBar: (): void => {
-			if (folded) openSurface(commandTriggerRef.current ?? firstVisibleAgentTrigger());
-			else foldSurface();
-		},
-		...(draftLabel === null
-			? {}
-			: {
-					agentDraftLabel: draftLabel,
-					onReopenAgentDraft: (): void => {
-						openSurface(commandTriggerRef.current ?? firstVisibleAgentTrigger());
-					},
-				}),
-	};
+	const shellSlots = React.useMemo(
+		(): AgentSurfaceShellSlots => ({
+			...slots.shell,
+			agentOpen: !folded,
+			commandTriggerRef,
+			onOpenCommandBar: (): void => {
+				if (folded) openSurface(commandTriggerRef.current ?? firstVisibleAgentTrigger());
+				else foldSurface();
+			},
+			...(draftLabel === null
+				? {}
+				: {
+						agentDraftLabel: draftLabel,
+						onReopenAgentDraft: (): void => {
+							openSurface(commandTriggerRef.current ?? firstVisibleAgentTrigger());
+						},
+					}),
+		}),
+		[slots.shell, folded, openSurface, foldSurface, draftLabel],
+	);
 
-	// The card slot opens only once the agent proposes a draft, so its unfold plays when the card
-	// appears; until then (an answer still arriving, or a reply with no card) the task's actions sit
-	// under the exchange.
-	const draft = task?.draft ?? null;
-	const noticeBanner =
-		notice === null ? null : (
-			<p data-agent-surface-notice="" className="text-xs text-warning">
-				{notice}
-			</p>
-		);
-	const taskActionsWithoutCard =
-		task === null || draft !== null ? null : (
-			<AgentSurfaceTaskActions
-				task={task}
-				onRetry={(): void => {
-					void retry();
-				}}
-				onCancel={cancelTask}
-			/>
-		);
+	const { onShellSlotsChange, onWorkbenchSlotsChange, initialOpen } = props;
+	React.useLayoutEffect(() => {
+		onShellSlotsChange?.(shellSlots);
+		onWorkbenchSlotsChange?.(slots.workbench);
+	}, [onShellSlotsChange, onWorkbenchSlotsChange, shellSlots, slots.workbench]);
 
+	React.useLayoutEffect(() => {
+		if (!initialOpen || !portalNode) return undefined;
+		// The sibling shell attaches the portal in the commit following slot publication.
+		const focusInput = (): void => {
+			portalNode.querySelector<HTMLElement>('[data-agent-surface-autofocus]')?.focus();
+		};
+		if (portalNode.isConnected) {
+			focusInput();
+			return undefined;
+		}
+		const frameId = window.requestAnimationFrame(focusInput);
+		return (): void => window.cancelAnimationFrame(frameId);
+	}, [initialOpen, portalNode]);
+
+	const activeCardKind = currentCardKind ?? exchange.preview?.proposedCard?.cardKind ?? null;
+	const hasCard = activeCardKind !== null;
+	const surfaceTitle =
+		activeCardKind === null ? undefined : `Agent · ${cardTitleFor(activeCardKind)}`;
+	const controls = { onStop: exchange.stop, onRetry: exchange.retry, onCancel: cancelTask };
 	const frame = (
 		<AgentSurfaceFrame
+			{...(surfaceTitle === undefined ? {} : { title: surfaceTitle })}
 			location={location}
 			openness={placement.openness}
 			floatingOrigin={placement.floatingOrigin}
@@ -477,7 +418,8 @@ function AgentSurfaceHostScope(
 			input={
 				<AgentSurfaceAskInput
 					value={inputText}
-					hasDraft={draft !== null}
+					hasDraft={hasCard}
+					phase={task?.state.kind ?? 'ready'}
 					matches={matches}
 					selectedMatchIndex={selectedMatchIndex}
 					onValueChange={(value): void => {
@@ -490,7 +432,7 @@ function AgentSurfaceHostScope(
 						navigate(match.href);
 					}}
 					onSubmitAsk={(): void => {
-						void sendAsk();
+						sendAsk();
 					}}
 				/>
 			}
@@ -498,35 +440,42 @@ function AgentSurfaceHostScope(
 				task === null ? null : (
 					<AgentSurfaceExchange
 						task={task}
-						streamingTurnId={streaming?.incoming.turnId ?? null}
-						streamingText={streaming?.incoming.replyText ?? ''}
+						streamingTurnId={task.state.kind === 'working' ? task.state.turnId : null}
+						streamingText={exchange.preview?.replyText ?? ''}
+						sections={exchange.sections}
+						navigation={navigation}
 					/>
 				)
 			}
 			notice={
-				noticeBanner === null && taskActionsWithoutCard === null ? null : (
-					<div className="flex flex-col gap-2">
-						{noticeBanner}
-						{taskActionsWithoutCard}
-					</div>
+				task === null ? null : (
+					<AgentSurfaceTaskActions
+						task={task}
+						{...controls}
+						hasCard={hasCard}
+						notice={notice}
+						limitReached={exchange.limitReached}
+						onNewTask={() => {
+							if (!task.draft || window.confirm('Discard this draft and start a new task?'))
+								clearTaskOnly();
+						}}
+					/>
 				)
 			}
 			card={
-				task === null || draft === null ? null : (
+				task === null || !hasCard ? null : (
 					<AgentSurfaceTaskCard
-						key={`${task.taskId}:${draft.cardKind}`}
+						key={task.taskId}
 						task={task}
-						cardTitle={
-							currentCardKind === null ? null : (cardTitleFor?.(currentCardKind) ?? currentCardKind)
-						}
-						fieldLabelFor={(fieldId): string =>
-							fieldLabelFor?.(currentCardKind ?? '', fieldId) ?? fieldId
-						}
+						preview={exchange.preview}
+						knownPasskeys={props.knownPasskeys ?? []}
 						onEditField={editField}
-						onRetry={(): void => {
-							void retry();
-						}}
+						onActionPress={commit.press}
+						onCheckAgain={commit.checkAgain}
+						settling={commit.settling}
 						onCancel={cancelTask}
+						onNavigate={navigate}
+						canCreate={navigation.showOrganizationAdmin}
 					/>
 				)
 			}
@@ -548,13 +497,16 @@ function AgentSurfaceHostScope(
 
 	return (
 		<>
-			<AgentSurfaceWorkbenchBridgeProvider
-				registerWorkbenchPage={registerWorkbenchPage}
-				slots={slots.workbench}
-			>
-				{props.children(shellSlots)}
-			</AgentSurfaceWorkbenchBridgeProvider>
+			{props.children ? (
+				<AgentSurfaceWorkbenchBridgeProvider
+					registerWorkbenchPage={registerWorkbenchPage}
+					slots={slots.workbench}
+				>
+					{props.children(shellSlots)}
+				</AgentSurfaceWorkbenchBridgeProvider>
+			) : null}
 			{portalNode === null ? null : createPortal(frame, portalNode)}
+			{commit.dialog}
 		</>
 	);
 }

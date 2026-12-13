@@ -1,5 +1,6 @@
 export {
 	buildAgentAskRequest,
+	createLiveComposeAskTransport,
 	type AgentAskRequest,
 	type AgentAskStreamEvent,
 	type AgentAskTransport,
@@ -22,3 +23,5 @@ export {
 	useAgentSurfaceWorkbenchSlots,
 	type AgentSurfaceWorkbenchSlots,
 } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
+
+export { AgentLocationProvider, useAgentLocation, AgentPageLocation } from './use-agent-location';

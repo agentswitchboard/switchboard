@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+z.config({ jitless: true });
+
 /**
  * One browser-local compose draft per organization: who it is addressed to, its Markdown body,
  * whether the floating composer is open or minimized, and the send attempt (if any) that the

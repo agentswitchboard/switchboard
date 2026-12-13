@@ -1,4 +1,4 @@
-import { ComposerProxyRequestSchema } from '@agent-collaboration/switchboard-auth-ui/catalog';
+import { ComposerTaskRequestSchema } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import { z } from 'zod';
 
 import {
@@ -55,14 +55,15 @@ export async function handleComposerProxyRequest(
 		return jsonErrorResponse(400, 'invalid-json', 'Request body must be valid JSON.');
 	}
 
-	const parsed = ComposerProxyRequestSchema.safeParse(rawBody);
+	const parsed = ComposerTaskRequestSchema.safeParse(rawBody);
 	if (!parsed.success) {
 		return jsonErrorResponse(
 			400,
 			'invalid-request',
-			parsed.error.issues
-				.map((issue) => `${issue.path.join('.') || 'body'}: ${issue.message}`)
-				.join('; '),
+			'Send a task request with location and task. ' +
+				parsed.error.issues
+					.map((issue) => `${issue.path.join('.') || 'body'}: ${issue.message}`)
+					.join('; '),
 		);
 	}
 

@@ -237,6 +237,11 @@
 [data-agent-surface] [data-agent-who] {
 	margin-right: 4px;
 	font-weight: 600;
+	font-size: 12px;
+}
+
+[data-agent-surface] [data-agent-says] {
+	font-size: 13.5px;
 }
 
 [data-agent-surface] [data-agent-you] [data-agent-who]::after {
@@ -246,6 +251,11 @@
 /* Wide (900px and more) holding a card: the card left, a divider, the conversation right with the
  * input at its bottom, and each speaker label on its own line above its text. */
 @container agent (min-width: 900px) {
+	[data-agent-layout]:has(> [data-agent-card-slot]:not(:empty)) [data-agent-you] {
+		font-size: 13.5px;
+		color: var(--sb-text-primary);
+	}
+
 	[data-agent-layout]:has(> [data-agent-card-slot]:not(:empty)) [data-agent-who] {
 		display: block;
 		margin: 0 0 3px;
@@ -258,8 +268,81 @@
 	}
 }
 
-/* Wide (900px and more) holding a card: the card left, a divider, the conversation right with the
- * input at its bottom. */
+/* The ask row owns the focus border around both controls. */
+[data-agent-ask-row] > input {
+	min-width: 0;
+	flex: 1;
+	height: 28px;
+	border: 0;
+	padding-inline: 0;
+	box-shadow: none;
+	background-color: transparent;
+}
+
+[data-sb-card-kind] [data-sb-card-field] :is(input, textarea) {
+	border-radius: 8px;
+}
+[data-sb-card-kind] [data-sb-card-field] :is(input, textarea):not(:focus) {
+	border-color: var(--sb-border-strong);
+}
+[data-sb-card-kind] [data-sb-card-field][data-agent-filled] :is(input, textarea):not(:focus) {
+	border-color: var(--sb-wb-border-selected);
+}
+[data-agent-ask-row] [data-slot='button'] {
+	width: 28px;
+	height: 28px;
+	background-color: var(--sb-primary);
+	color: var(--sb-primary-foreground);
+}
+
+/* The shell uses a 14px root. Keep the prototype's frame and insets in pixels. */
+[data-agent-card-reveal] [data-sb-card-kind] {
+	border-radius: 12px;
+	padding: 14px 16px;
+	gap: 12px;
+}
+
+[data-wb-pane='inspector'][data-wb-surface='dock-override'] {
+	border: 0;
+	border-radius: 12px;
+	background-color: var(--sb-wb-list);
+}
+[data-agent-surface]:is(
+	[data-agent-presentation='pane'],
+	[data-agent-presentation='floating'],
+	[data-agent-presentation='dock-column']
+) {
+	border-radius: 12px;
+}
+
+/* Only the selected Boards panel fills the shell. Manage uses normal document flow. */
+[data-workspaces-tabs] {
+	gap: 0;
+}
+[data-workspaces-tabs='boards'],
+[data-workspaces-tabs='boards'] > [data-workspaces-boards] {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	flex: 1;
+}
+@media (min-width: 640px) and (max-width: 999px) {
+	[data-sb-frame='switchboard-shell'] > [data-sb-top-bar='desktop']:has([data-workspaces-switch]) {
+		grid-template-columns: 56px minmax(0, 1fr) minmax(140px, 32vw) auto;
+	}
+	[data-workspaces-switch] {
+		margin-left: 8px;
+	}
+}
+@media (max-width: 639px) {
+	[data-sb-main-column]:has([data-workspaces-tabs='boards']) [data-sb-workbench-tier='phone'],
+	[data-sb-main-column]:has([data-workspaces-tabs='boards']) [data-wb-pane='list'],
+	[data-sb-main-column]:has([data-workspaces-tabs='boards']) [data-wb-main] {
+		flex: 1 0 auto;
+	}
+}
+
+/* Wide card layout keeps the input at the bottom of the conversation. */
 @container agent (min-width: 900px) {
 	[data-agent-layout]:has(> [data-agent-card-slot]:not(:empty)) {
 		display: grid;
@@ -362,6 +445,7 @@
 }
 
 /* The docked island keeps the Workbench list colour. */
+[data-wb-surface='dock-override'] [data-agent-surface],
 [data-sb-agent-dock][data-sb-workbench-active='true'] [data-agent-surface] {
 	background-color: var(--sb-wb-list);
 }
@@ -372,13 +456,16 @@
  * slot, in the shell's dock beside a Workbench, and in the Workbench's own dock override. Keyed
  * to the frame's own slots, so any card or ask input a host puts in them gets the ramp.
  */
-[data-wb-pane-slot] [data-agent-card-reveal] > *,
-[data-sb-agent-dock][data-sb-workbench-active='true'] [data-agent-card-reveal] > *,
-[data-wb-surface='dock-override'] [data-agent-card-reveal] > * {
+[data-wb-pane-slot] [data-agent-card-reveal] [data-sb-card-kind],
+[data-sb-agent-dock][data-sb-workbench-active='true'] [data-agent-card-reveal] [data-sb-card-kind],
+[data-wb-surface='dock-override'] [data-agent-card-reveal] [data-sb-card-kind] {
 	background-color: var(--sb-wb-raised);
 }
 
 /* The ask box (a form or a bare input) and the card's fields take the Workbench input colour. */
+[data-wb-pane-slot] [data-agent-ask-row],
+[data-sb-agent-dock][data-sb-workbench-active='true'] [data-agent-ask-row],
+[data-wb-surface='dock-override'] [data-agent-ask-row],
 [data-wb-pane-slot] [data-agent-input-slot] form,
 [data-sb-agent-dock][data-sb-workbench-active='true'] [data-agent-input-slot] form,
 [data-wb-surface='dock-override'] [data-agent-input-slot] form,

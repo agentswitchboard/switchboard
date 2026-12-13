@@ -1,3 +1,4 @@
+import { useWorkbenchTier } from '@agent-collaboration/switchboard-ui/shell';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import {
 	Tabs,
@@ -6,6 +7,7 @@ import {
 	TabsTrigger,
 } from '@agent-collaboration/switchboard-ui/ui/tabs';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import type { BoardWorkspace } from '#sign-in-core/pages/islands/boards-inbox-calls';
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
@@ -78,6 +80,7 @@ function BoardsLoading(): React.ReactElement {
 export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(props: {
 	readonly initialTab: WorkspacesSubTab | ExtraTabId;
 	readonly manage: React.ReactNode;
+	readonly topbarSlot?: HTMLElement | null;
 	readonly organizationId: OrganizationId;
 	/** The workspaces Manage listed; null until its listing loaded. */
 	readonly workspaces: readonly BoardWorkspace[] | null;
@@ -95,8 +98,26 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 		return extraTabs.find((extraTab) => extraTab.id === value)?.id ?? null;
 	}
 
+	const phone = useWorkbenchTier(undefined) === 'phone';
+	const inShell = props.topbarSlot !== undefined;
+	const switcher = (
+		<TabsList aria-label="Workspaces view" layout={extraTabs.length > 0 ? 'inline' : 'fit'}>
+			<TabsTrigger size="sm" value="boards">
+				Boards & Inbox
+			</TabsTrigger>
+			<TabsTrigger size="sm" value="manage">
+				Manage
+			</TabsTrigger>
+			{extraTabs.map(({ id, label }) => (
+				<TabsTrigger size="sm" key={id} value={id}>
+					{label}
+				</TabsTrigger>
+			))}
+		</TabsList>
+	);
 	return (
 		<Tabs
+			data-workspaces-tabs={tab}
 			value={tab}
 			onValueChange={(value): void => {
 				const next = knownTab(value);
@@ -106,20 +127,22 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 				props.onTabChange?.(next);
 			}}
 		>
-			{/* The page's one title; the sub-tabs sit right-aligned beside it (owner-approved mock). */}
-			<div className="flex flex-wrap items-center justify-between gap-3">
-				<h1 className="text-xl font-semibold tracking-tight text-foreground">Workspaces</h1>
-				<TabsList aria-label="Workspaces view" layout={extraTabs.length > 0 ? 'inline' : 'fit'}>
-					<TabsTrigger value="boards">Boards & Inbox</TabsTrigger>
-					<TabsTrigger value="manage">Manage</TabsTrigger>
-					{extraTabs.map((extraTab) => (
-						<TabsTrigger key={extraTab.id} value={extraTab.id}>
-							{extraTab.label}
-						</TabsTrigger>
-					))}
-				</TabsList>
-			</div>
-			<TabsContent value="boards" keepMounted>
+			{inShell ? (
+				<>
+					<h1 className="sr-only">Workspaces</h1>
+					{phone ? (
+						<div className="mb-3 shrink-0 overflow-x-auto sm:hidden">{switcher}</div>
+					) : props.topbarSlot ? (
+						createPortal(switcher, props.topbarSlot)
+					) : null}
+				</>
+			) : (
+				<div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+					<h1 className="text-xl font-semibold tracking-tight text-foreground">Workspaces</h1>
+					{switcher}
+				</div>
+			)}
+			<TabsContent value="boards" keepMounted data-workspaces-boards="">
 				{boardsOpened ? (
 					<React.Suspense fallback={<BoardsLoading />}>
 						<LazyWorkspaceBoardsTab

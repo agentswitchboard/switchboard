@@ -16,6 +16,7 @@ export interface AgentLocalMatch {
 
 export interface AgentLocalMatchContext {
 	readonly navigation: SignedInNavigationState;
+	readonly centralWaitingCount?: number;
 	readonly knownWorkspaces: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys: readonly KnownPasskeySummary[];
 }
@@ -77,7 +78,7 @@ function destinationMatchesQuery(entry: DestinationEntry, query: string): boolea
 
 /**
  * The surface's first tier (R2, M4): destinations and known workspaces matching what the person
- * typed, worked out in the browser with no network call. The Request Bar's exact matcher
+ * typed, worked out in the browser with no network call. The exact destination matcher
  * (`matchAuthFastSearchHit`) still applies; prefixes such as "appro" match as well. Only
  * destinations this person can open are offered.
  */
@@ -90,12 +91,7 @@ export function matchAgentLocalHits(
 	const destinations = availableDestinations(context.navigation);
 	const matches: AgentLocalMatch[] = [];
 
-	const exactHit = matchAuthFastSearchHit(rawPrompt, {
-		organizationName: context.navigation.activeOrganization.organizationName,
-		knownWorkspaces: context.knownWorkspaces,
-		knownPasskeys: context.knownPasskeys,
-		pendingApprovalCount: context.navigation.pendingDevices?.length ?? 0,
-	});
+	const exactHit = matchAuthFastSearchHit(rawPrompt);
 	const exactDestination =
 		exactHit?.kind === 'destination'
 			? destinations.find((entry) => entry.destination === exactHit.destination)

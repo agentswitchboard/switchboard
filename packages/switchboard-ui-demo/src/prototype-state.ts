@@ -1,7 +1,6 @@
 import type {
 	ApprovalRequestRecord,
 	SessionJoinApprovalRecord,
-	SwitchboardComposedView,
 	WorkspaceJoinRequestRow,
 	WorkspaceListItem,
 	WorkspaceMemberCandidate,
@@ -133,7 +132,6 @@ export interface PrototypeState {
 	readonly factorTab: 'passkey' | 'totp';
 	readonly organizationName: string;
 	readonly appRoute: SwitchboardDestination;
-	readonly activeView: SwitchboardComposedView | null;
 	readonly approvalRequests: readonly ApprovalRequestRecord[];
 	readonly deviceApproval: DeviceApprovalFixture;
 	readonly sessionActionApprovals: readonly (SessionActionApprovalCardRecord & {
@@ -157,7 +155,6 @@ export function createInitialPrototypeState(): PrototypeState {
 		factorTab: 'passkey',
 		organizationName: 'staging',
 		appRoute: 'approvals',
-		activeView: null,
 		approvalRequests: [
 			{
 				kind: 'providerApproval',

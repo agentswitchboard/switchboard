@@ -17,12 +17,17 @@ import {
 	switchboardSignOutPath,
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
+import {
+	DeferredAgentSurface,
+	type DeferredTaskMemory,
+} from '#sign-in-core/pages/islands/agent-surface/deferred-agent-surface';
+import { AgentLocationProvider } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import { mintBrowserUuidV7 } from '#sign-in-core/pages/islands/browser-person-link';
 import {
 	browserLocalStorage,
 	LiveComposeNudgeHost,
 } from '#sign-in-core/pages/islands/live-compose-nudge';
-import { LiveRequestBar } from '#sign-in-core/pages/islands/live-request-bar';
+import type { PasskeyManagementPorts } from '#sign-in-core/pages/islands/live-security-view';
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 import {
 	createPersonLinkComposeSender,
@@ -36,6 +41,8 @@ import {
 	switchPersonOrganization,
 	takeOrganizationSwitchRefusal,
 } from '#sign-in-core/pages/islands/person-organization-choice';
+
+import { clearAgentSurfaceForPerson } from './agent-surface/agent-surface-sign-out';
 
 function routeForPage(page: SignedInNavigationState['page']): SwitchboardDestination {
 	switch (page) {
@@ -63,13 +70,10 @@ const LIVE_ROUTE_HREFS: Readonly<Partial<Record<SwitchboardDestination, string>>
 export function LiveSwitchboardShell(props: {
 	readonly navigation: SignedInNavigationState;
 	readonly children?: React.ReactNode;
+	readonly topbarRightSlot?: React.ReactNode;
 	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
-	readonly onCommitCreateWorkspace?: (input: {
-		readonly name: string;
-		readonly description: string;
-	}) => Promise<void> | void;
-	readonly onCommitRemovePasskey?: (passkey: KnownPasskeySummary) => Promise<void> | void;
+	readonly passkeyPorts?: Pick<PasskeyManagementPorts, 'list' | 'remove'>;
 	/** Central's waiting approvals, counted in the badge beside the pending machine logins. */
 	readonly centralWaitingCount?: number;
 	/**
@@ -107,7 +111,7 @@ export function LiveSwitchboardShell(props: {
 	const [signOutError, setSignOutError] = React.useState<string | null>(null);
 	const switchingRef = React.useRef(false);
 	const signOutPendingRef = React.useRef(false);
-	const requestBarInputRef = React.useRef<HTMLInputElement | null>(null);
+	const [taskMemory, setTaskMemory] = React.useState<DeferredTaskMemory | null>(null);
 
 	React.useEffect(() => {
 		function revalidate(event: PageTransitionEvent): void {
@@ -141,6 +145,11 @@ export function LiveSwitchboardShell(props: {
 		void fetch(switchboardSignOutPath, { method: 'POST', redirect: 'manual' })
 			.then((response): void => {
 				if (response.type !== 'opaqueredirect') throw new Error(signOutFailureMessage);
+				clearAgentSurfaceForPerson({
+					taskMemory,
+					storage: browserLocalStorage(),
+					personId: navigation.personId ?? 'anon',
+				});
 				location.replace('/sign-in');
 			})
 			.catch((): void => {
@@ -157,75 +166,73 @@ export function LiveSwitchboardShell(props: {
 	const bannerText = status.length > 0 ? status : (signOutError ?? '');
 
 	return (
-		<SwitchboardShell
-			organizationName={navigation.activeOrganization.organizationName}
-			activeRoute={routeForPage(navigation.page)}
-			visibleRoutes={visibleRoutes}
-			routeHrefs={LIVE_ROUTE_HREFS}
-			{...(props.fullBleed === undefined ? {} : { fullBleed: props.fullBleed })}
-			pendingApprovalCount={
-				(navigation.pendingDevices?.length ?? 0) + (props.centralWaitingCount ?? 0)
-			}
-			account={{
-				name: accountName,
-				email: accountEmail,
-				roleLabel: navigation.activeOrganization.role === 'owner' ? 'Owner' : 'Member',
-			}}
-			organizations={navigation.choices.map((choice) => ({
-				id: choice.organizationId,
-				name: choice.organizationName,
-				roleLabel: choice.role === 'owner' ? 'Owner' : 'Member',
-			}))}
-			activeOrganizationId={navigation.activeOrganization.organizationId}
-			onSelectOrganization={handleSelectOrganization}
-			onSelectRoute={(route): void => {
-				const href = LIVE_ROUTE_HREFS[route];
-				if (href !== undefined) location.assign(href);
-			}}
-			onSignOut={handleSignOut}
-			onOpenCommandBar={(): void => {
-				// Focus scrolls the inline Request Bar into view from anywhere on the page.
-				requestBarInputRef.current?.focus();
-			}}
-			banner={
-				<div
-					id={props.statusElementId ?? 'status'}
-					role="status"
-					aria-live="polite"
-					className="empty:hidden"
-				>
-					{bannerText.length > 0 ? (
-						<Alert variant="destructive">
-							<AlertDescription>{bannerText}</AlertDescription>
-						</Alert>
-					) : null}
-				</div>
-			}
-		>
-			<LiveComposeNudgeHost
-				key={activeOrganizationId}
-				organizationId={activeOrganizationId}
-				storage={composeDraftStorage}
-				sendComposeRequest={sendComposeRequest}
-				createOperationId={props.createOperationId ?? personLink?.nextId ?? mintBrowserUuidV7}
+		<AgentLocationProvider key={`${navigation.personId ?? 'anon'}:${activeOrganizationId}`}>
+			<DeferredAgentSurface
+				navigation={navigation}
+				{...(taskMemory === null ? {} : { taskMemory })}
+				onMemoryReady={setTaskMemory}
+				centralWaitingCount={props.centralWaitingCount ?? 0}
+				knownPasskeys={props.knownPasskeys ?? []}
+				knownWorkspaces={props.knownWorkspaces ?? []}
+				{...(props.passkeyPorts ? { passkeyPorts: props.passkeyPorts } : {})}
+				{...(personLink ? { personLink } : {})}
 			>
-				<LiveRequestBar
-					navigation={navigation}
-					requestBarInputRef={requestBarInputRef}
-					{...(props.knownWorkspaces === undefined
-						? {}
-						: { knownWorkspaces: props.knownWorkspaces })}
-					{...(props.knownPasskeys === undefined ? {} : { knownPasskeys: props.knownPasskeys })}
-					{...(props.onCommitCreateWorkspace === undefined
-						? {}
-						: { onCommitCreateWorkspace: props.onCommitCreateWorkspace })}
-					{...(props.onCommitRemovePasskey === undefined
-						? {}
-						: { onCommitRemovePasskey: props.onCommitRemovePasskey })}
-				>
-					{props.children}
-				</LiveRequestBar>
-			</LiveComposeNudgeHost>
-		</SwitchboardShell>
+				{(shellSlots) => (
+					<SwitchboardShell
+						{...shellSlots}
+						topbarRightSlot={props.topbarRightSlot}
+						organizationName={navigation.activeOrganization.organizationName}
+						activeRoute={routeForPage(navigation.page)}
+						visibleRoutes={visibleRoutes}
+						routeHrefs={LIVE_ROUTE_HREFS}
+						{...(props.fullBleed === undefined ? {} : { fullBleed: props.fullBleed })}
+						pendingApprovalCount={
+							(navigation.pendingDevices?.length ?? 0) + (props.centralWaitingCount ?? 0)
+						}
+						account={{
+							name: accountName,
+							email: accountEmail,
+							roleLabel: navigation.activeOrganization.role === 'owner' ? 'Owner' : 'Member',
+						}}
+						organizations={navigation.choices.map((choice) => ({
+							id: choice.organizationId,
+							name: choice.organizationName,
+							roleLabel: choice.role === 'owner' ? 'Owner' : 'Member',
+						}))}
+						activeOrganizationId={navigation.activeOrganization.organizationId}
+						onSelectOrganization={handleSelectOrganization}
+						onSelectRoute={(route): void => {
+							const href = LIVE_ROUTE_HREFS[route];
+							if (href !== undefined) location.assign(href);
+						}}
+						onSignOut={handleSignOut}
+						banner={
+							<div
+								id={props.statusElementId ?? 'status'}
+								role="status"
+								aria-live="polite"
+								className="empty:hidden"
+							>
+								{bannerText.length > 0 ? (
+									<Alert variant="destructive">
+										<AlertDescription>{bannerText}</AlertDescription>
+									</Alert>
+								) : null}
+							</div>
+						}
+					>
+						<LiveComposeNudgeHost
+							key={activeOrganizationId}
+							organizationId={activeOrganizationId}
+							storage={composeDraftStorage}
+							sendComposeRequest={sendComposeRequest}
+							createOperationId={props.createOperationId ?? personLink?.nextId ?? mintBrowserUuidV7}
+						>
+							{props.children}
+						</LiveComposeNudgeHost>
+					</SwitchboardShell>
+				)}
+			</DeferredAgentSurface>
+		</AgentLocationProvider>
 	);
 }

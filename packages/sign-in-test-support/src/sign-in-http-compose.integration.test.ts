@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -19,7 +19,7 @@ import {
 	nodeSignInSettingsSchema,
 	openNodeSignInDatabase,
 } from '@agent-collaboration/sign-in-host-node';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { controlledSignInIds } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 
@@ -27,16 +27,39 @@ const issuer = 'http://127.0.0.1:3000';
 const nowMs = epochMillisecondsSchema.parse(1_800_000_000_000);
 
 const VALID_COMPOSE_PAYLOAD = {
-	submissionId: '11111111-1111-4111-8111-111111111111',
+	submissionId: '11111111-1111-7111-8111-111111111112',
 	prompt: 'Show pending approvals',
-	destination: 'approvals',
 	organizationName: 'Sunstack',
 	viewerRole: 'owner',
-	activeProposalKind: null,
-	knownWorkspaces: [{ id: 'ws-1', name: 'staging' }],
-	knownPasskeys: [{ id: 'pk-1', label: 'YubiKey 5C' }],
-	pendingApprovalCount: 1,
+	location: {
+		page: 'approvals',
+		selection: null,
+		listFilter: null,
+		visibleItems: [
+			{ itemKind: 'workspace', itemId: 'ws-1', title: 'staging' },
+			{ itemKind: 'passkey', itemId: 'pk-1', title: 'YubiKey 5C' },
+			{ itemKind: 'approval', itemId: 'approval-1', title: 'Pending approval' },
+		],
+		availableCardKinds: ['approvalDecision'],
+	},
+	task: { turns: [], draft: null },
 };
+
+const fixtureDirectories = new Map<string, (() => void) | null>();
+
+afterEach(async () => {
+	const fixtures = [...fixtureDirectories];
+	fixtureDirectories.clear();
+	await Promise.all(
+		fixtures.map(async ([stateDirectory, closeDatabase]) => {
+			try {
+				closeDatabase?.();
+			} finally {
+				await rm(stateDirectory, { recursive: true, force: true });
+			}
+		}),
+	);
+});
 
 async function createTestSignInConfig(): Promise<{
 	readonly configuration: SignInHttpConfiguration;
@@ -48,8 +71,10 @@ async function createTestSignInConfig(): Promise<{
 	>;
 }> {
 	const stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-12-sign-in-http-compose-'));
+	fixtureDirectories.set(stateDirectory, null);
 	const opened = await openNodeSignInDatabase({ stateDirectory });
 	if (opened.kind !== 'available') throw new Error('Database setup failed');
+	fixtureDirectories.set(stateDirectory, opened.database.close);
 	const settings = nodeSignInSettingsSchema.parse({
 		stateDirectory,
 		centralSocketPath: path.join(stateDirectory, 'central.sock'),
@@ -113,7 +138,7 @@ describe('createSignInHttpHandler POST /api/ui/compose edge wiring (R10)', () =>
 		const { configuration, database } = await createTestSignInConfig();
 		const captured: Request[] = [];
 		const sampleNdjson = [
-			'{"type":"root","mode":"show","title":"Approvals","subtitle":null,"size":null}',
+			'{"type":"root","mode":"show","drawerSize":null}',
 			'{"type":"section","section":{"kind":"approvalSummaryList","filter":"all","workspaceId":null}}',
 			'{"type":"done"}',
 		].join('\n');
@@ -258,13 +283,10 @@ describe('createSignInHttpHandler POST /api/ui/compose edge wiring (R10)', () =>
 		};
 		const upstreamFetch = vi.fn(
 			async () =>
-				new Response(
-					'{"type":"root","mode":"show","title":"Approvals","subtitle":null,"size":null}\n{"type":"done"}\n',
-					{
-						status: 200,
-						headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
-					},
-				),
+				new Response('{"type":"root","mode":"show","drawerSize":null}\n{"type":"done"}\n', {
+					status: 200,
+					headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+				}),
 		);
 		const handler = createSignInHttpHandler(clockedConfiguration, {
 			composerProxy: { kind: 'service-binding', service: { fetch: upstreamFetch } },

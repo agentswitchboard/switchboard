@@ -10,7 +10,7 @@ export {
 	type ComposerEvalReport,
 	type RunComposerEvalOptions,
 } from './eval/run-eval.js';
-export { buildComposerSystemPrompt, buildComposerUserPrompt } from './prompt-catalog.js';
+export { buildComposerTaskSystemPrompt, buildComposerTaskUserPrompt } from './prompt-catalog.js';
 export {
 	createStreamingComposedViewEmitter,
 	MAX_QUEUED_EMITTER_FRAMES,
@@ -23,7 +23,7 @@ export {
 	type UpstreamErrorCode,
 } from './streaming-json-emitter.js';
 export {
-	buildUpstreamChatRequestBody,
+	buildUpstreamTaskChatRequestBody,
 	DEFAULT_COMPOSER_MAX_TOKENS,
 	DEFAULT_COMPOSER_MODEL,
 	DEFAULT_OPENROUTER_CHAT_URL,

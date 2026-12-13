@@ -103,6 +103,16 @@ export function createAgentTaskStore(props: {
 		const record = readRecord();
 		if (record === null || record.kind === 'ended') return { kind: 'none' };
 		const { task } = record;
+		if (task.state.kind === 'committing') {
+			const checking: AgentTask = {
+				...task,
+				revision: task.revision + 1,
+				state: { kind: 'unconfirmed' },
+				draft: task.draft === null ? null : { ...task.draft, phase: 'unconfirmed' },
+			};
+			writeRecord({ kind: 'active', task: checking });
+			return { kind: 'restored', task: checking };
+		}
 		if (task.state.kind !== 'working') return { kind: 'restored', task };
 		const interrupted: AgentTask = {
 			...task,

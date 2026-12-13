@@ -190,10 +190,22 @@ function decidedView(props: {
 	}
 }
 
+export type StandInCallResult =
+	| { readonly kind: 'handled'; readonly body: unknown }
+	| { readonly kind: 'dropped' }
+	| { readonly kind: 'fallthrough' };
+
 export async function startStandInCentralApprovals(props: {
 	readonly views: readonly WireApprovalRequestView[];
 	/** The `endedAt` each saved decision carries. */
 	readonly endedAt: string;
+	readonly onCall?: (request: {
+		readonly call: string;
+		readonly target: string;
+		readonly body: unknown;
+		readonly personId: string;
+		readonly dropConnection: () => void;
+	}) => StandInCallResult;
 }): Promise<StandInCentralApprovals> {
 	const passages: StandInLinkPassage[] = [];
 	const calls: StandInCentralCall[] = [];
@@ -290,9 +302,19 @@ export async function startStandInCentralApprovals(props: {
 			});
 			let result: unknown;
 			try {
-				const body = answer(call, envelope.body, personId);
+				const override = props.onCall?.({
+					call,
+					...envelope,
+					personId,
+					dropConnection: () => {
+						socket.destroy();
+					},
+				});
+				if (override?.kind === 'dropped') return;
+				const body =
+					override?.kind === 'handled' ? override.body : answer(call, envelope.body, personId);
 				result =
-					body === null
+					body === null && override?.kind !== 'handled'
 						? { kind: 'refused', reason: { kind: 'unknownCall' } }
 						: { kind: 'answered', reply: { call, envelope: { target: envelope.target, body } } };
 			} catch (error) {

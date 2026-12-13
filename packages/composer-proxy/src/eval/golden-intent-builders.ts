@@ -1,10 +1,7 @@
 import type {
-	ClarifyChoice,
-	ClarifyTargetKind,
-	ComposerProxyRequest,
-	EditableProposalSection,
-	SwitchboardComposedView,
-	SwitchboardDetailDrawerView,
+	ComposerTaskRequest,
+	DetailDrawerSize,
+	SwitchboardTaskProviderEnvelope,
 	SwitchboardReadOnlySection,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 
@@ -22,31 +19,70 @@ export const DEFAULT_PASSKEYS = [
 export function makeGoldenRequest(
 	index: number,
 	prompt: string,
-	overrides: Partial<Omit<ComposerProxyRequest, 'submissionId' | 'prompt'>> = {},
-): ComposerProxyRequest {
+	overrides: {
+		readonly destination?: ComposerTaskRequest['location']['page'];
+		readonly activeProposalKind?: NonNullable<ComposerTaskRequest['task']['draft']>['cardKind'];
+		readonly knownWorkspaces?: readonly { readonly id: string; readonly name: string }[];
+		readonly pendingApprovalCount?: number;
+	} = {},
+): ComposerTaskRequest {
 	const suffix = String(index).padStart(12, '0');
+	const workspaces = overrides.knownWorkspaces ?? DEFAULT_WORKSPACES;
 	return {
-		submissionId: `20261202-0000-4000-8000-${suffix}`,
+		submissionId: `20261202-0000-7000-8000-${suffix}`,
 		prompt,
-		destination: overrides.destination ?? 'approvals',
-		organizationName: overrides.organizationName ?? 'Sunstack',
-		viewerRole: overrides.viewerRole ?? 'owner',
-		activeProposalKind: overrides.activeProposalKind ?? null,
-		knownWorkspaces: overrides.knownWorkspaces ?? [...DEFAULT_WORKSPACES],
-		knownPasskeys: overrides.knownPasskeys ?? [...DEFAULT_PASSKEYS],
-		pendingApprovalCount: overrides.pendingApprovalCount ?? 2,
+		organizationName: 'Sunstack',
+		viewerRole: 'owner',
+		location: {
+			page: overrides.destination ?? 'approvals',
+			selection: null,
+			listFilter: null,
+			visibleItems: [
+				...workspaces.map(({ id, name }) => ({ itemKind: 'workspace', itemId: id, title: name })),
+				...DEFAULT_PASSKEYS.map(({ id, label }) => ({
+					itemKind: 'passkey',
+					itemId: id,
+					title: label,
+				})),
+				...Array.from({ length: overrides.pendingApprovalCount ?? 2 }, (_, number) => ({
+					itemKind: 'approval',
+					itemId: `approval-${number}`,
+					title: 'Pending approval',
+				})),
+			],
+			availableCardKinds: ['createWorkspace', 'removePasskey', 'approvalDecision'],
+		},
+		task: {
+			turns: [],
+			draft:
+				overrides.activeProposalKind === undefined
+					? null
+					: { cardKind: overrides.activeProposalKind, fields: [] },
+		},
 	};
 }
 
+function goldenReply(
+	mode: SwitchboardTaskProviderEnvelope['mode'],
+	reply: string,
+): SwitchboardTaskProviderEnvelope {
+	return {
+		mode,
+		reply,
+		drawerSize: null,
+		proposeCard: null,
+		fills: [],
+		sections: [],
+		viewActions: [],
+	};
+}
 export function showApprovalsView(
 	title: string,
 	filter: 'all' | 'machine-login',
 	workspaceId: string | null = null,
-): SwitchboardComposedView {
+): SwitchboardTaskProviderEnvelope {
 	return {
-		mode: 'show',
-		title,
-		subtitle: null,
+		...goldenReply('show', title),
 		sections: [{ kind: 'approvalSummaryList', filter, workspaceId }],
 	};
 }
@@ -57,11 +93,9 @@ export function showTableView(
 	columns: readonly string[],
 	rows: readonly (readonly string[])[],
 	emptyMessage: string,
-): SwitchboardComposedView {
+): SwitchboardTaskProviderEnvelope {
 	return {
-		mode: 'show',
-		title,
-		subtitle: null,
+		...goldenReply('show', title),
 		sections: [
 			{
 				kind: 'dataTable',
@@ -79,89 +113,51 @@ export function showNoticeView(
 	tone: 'info' | 'warning' | 'destructive',
 	noticeTitle: string,
 	detail: string,
-): SwitchboardComposedView {
+): SwitchboardTaskProviderEnvelope {
 	return {
-		mode: 'show',
-		title,
-		subtitle: null,
+		...goldenReply('show', title),
 		sections: [{ kind: 'statusNotice', tone, title: noticeTitle, detail }],
 	};
 }
 
 export function detailDrawerView(
 	title: string,
-	subtitle: string | null,
-	size: SwitchboardDetailDrawerView['size'],
+	size: DetailDrawerSize,
 	sections: readonly SwitchboardReadOnlySection[],
-	escalateProposal: EditableProposalSection | null = null,
-): SwitchboardComposedView {
+	removePasskeyId?: string,
+): SwitchboardTaskProviderEnvelope {
+	const answer =
+		removePasskeyId === undefined
+			? goldenReply('detail-drawer', title)
+			: proposeRemovePasskeyView(removePasskeyId);
 	return {
+		...answer,
 		mode: 'detail-drawer',
-		title,
-		subtitle,
-		size,
+		reply: title,
+		drawerSize: size,
 		sections: [...sections],
-		escalateProposal,
 	};
 }
-
-export function proposeWorkspaceView(name: string, description: string): SwitchboardComposedView {
+export function proposeWorkspaceView(
+	name: string,
+	description: string,
+): SwitchboardTaskProviderEnvelope {
 	return {
-		mode: 'propose',
-		title: `Create workspace ${name}`,
-		subtitle: 'Review details before creating.',
-		proposal: {
-			kind: 'editableProposal',
-			payload: { proposalKind: 'createWorkspace', name, description },
-			advisoryTitle: `Create workspace ${name}`,
-			confirmLabel: 'Create workspace',
-		},
+		...goldenReply('propose', `Create workspace ${name}`),
+		proposeCard: { cardKind: 'createWorkspace', targetRef: null, preparedActionId: null },
+		fills: [
+			{ fieldId: 'name', value: name },
+			{ fieldId: 'description', value: description },
+		],
 	};
 }
-
-export function proposeRemovePasskeyView(
-	passkeyId: string,
-	advisoryTitle: string,
-): SwitchboardComposedView {
+export function proposeRemovePasskeyView(passkeyId: string): SwitchboardTaskProviderEnvelope {
 	return {
-		mode: 'propose',
-		title: 'Review passkey removal',
-		subtitle: 'Explicit confirmation required.',
-		proposal: {
-			kind: 'editableProposal',
-			payload: { proposalKind: 'removePasskey', passkeyId },
-			advisoryTitle,
-			confirmLabel: 'Remove passkey',
-		},
+		...goldenReply('propose', 'Review passkey removal'),
+		proposeCard: { cardKind: 'removePasskey', targetRef: passkeyId, preparedActionId: null },
+		fills: [{ fieldId: 'passkeyId', value: passkeyId }],
 	};
 }
-
-export function clarifyChoice(
-	targetKind: ClarifyTargetKind,
-	targetTitle: string,
-	actionLabel: string,
-	refinedPrompt: string,
-	options: { readonly targetSubtitle?: string; readonly destructive?: boolean } = {},
-): ClarifyChoice {
-	return {
-		targetKind,
-		targetTitle,
-		targetSubtitle: options.targetSubtitle ?? null,
-		actionLabel,
-		destructive: options.destructive ?? false,
-		refinedPrompt,
-	};
-}
-
-export function clarifyView(
-	title: string,
-	question: string,
-	choices: readonly ClarifyChoice[],
-): SwitchboardComposedView {
-	return {
-		mode: 'clarify',
-		title,
-		subtitle: null,
-		clarify: { kind: 'clarifyChoices', question, choices: [...choices] },
-	};
+export function clarifyView(question: string): SwitchboardTaskProviderEnvelope {
+	return goldenReply('clarify', question);
 }

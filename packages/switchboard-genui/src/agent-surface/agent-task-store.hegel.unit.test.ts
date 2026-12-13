@@ -286,7 +286,7 @@ describe('AgentTaskStore writes: tombstones and revisions (R6, D29)', () => {
 		expect(stale).toEqual({
 			kind: 'conflict',
 			winningTask: newer,
-			message: 'Updated while editing',
+			message: 'This task changed while you were editing it.',
 		});
 		expect(store.read()).toEqual({ kind: 'active', task: newer });
 	});
@@ -390,7 +390,7 @@ describe('formatFoldedTaskLine (R5)', () => {
 
 		expect(formatFoldedTaskLine(null)).toBe('Ask Switchboard · ⌘K');
 		expect(formatFoldedTaskLine({ ...base, state: { kind: 'working', turnId } })).toBe('Working…');
-		expect(formatFoldedTaskLine(base, cardTitleFor)).toBe('Draft waiting · New workspace · ⌘K');
+		expect(formatFoldedTaskLine(base, cardTitleFor)).toBe('Draft · New workspace · ⌘K');
 		expect(formatFoldedTaskLine({ ...base, draft: null })).toBe('Ready · ⌘K');
 		expect(
 			formatFoldedTaskLine({
@@ -399,7 +399,7 @@ describe('formatFoldedTaskLine (R5)', () => {
 			}),
 		).toBe('Interrupted · Retry · ⌘K');
 		expect(formatFoldedTaskLine({ ...base, state: { kind: 'unconfirmed' } })).toBe(
-			'Checking… · ⌘K',
+			'Unconfirmed · ⌘K',
 		);
 		expect(formatFoldedTaskLine({ ...base, state: { kind: 'no-longer-available' } })).toBe(
 			'No longer available · ⌘K',

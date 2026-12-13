@@ -159,7 +159,7 @@ const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 		disclosure:
 			'Authenticated composer proxy forwarder; strips Cookie and Authorization headers and returns validated NDJSON only.',
 		permittedRefusalEffects: ['none', 'expired-session-cleanup', 'cookie-delete'],
-		evidence: 'sign-in-http-handler.ts; sign-in-compose-route.ts; request-bar.host.e2e.test.ts',
+		evidence: 'sign-in-http-handler.ts; sign-in-compose-route.ts; agent-surface.host.e2e.test.ts',
 	},
 	{
 		method: 'POST',

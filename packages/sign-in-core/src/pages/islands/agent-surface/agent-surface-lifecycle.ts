@@ -1,12 +1,31 @@
 import {
-	clearAgentSurfaceForPerson as clearAgentSurfaceInMemoryAndStorage,
+	switchboardCardDeclarationRegistry,
+	type SwitchboardReadOnlySection,
+} from '@agent-collaboration/switchboard-auth-ui/catalog';
+import {
 	type AgentSurfaceEnumerableStorage,
 	type AgentTask,
-	type AgentTaskMemory,
 	type AgentTaskStore,
-	type CardDraft,
+	applyCompletedTaskAnswer,
+	applyInterruptedTaskAnswer,
+	decideAgentAsk,
+	editDraftFieldByPerson,
+	retryInterruptedTaskTurn,
+	stopWorkingTurn,
 	type TaskWriteOutcome,
 } from '@agent-collaboration/switchboard-genui';
+import * as React from 'react';
+
+import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
+
+import {
+	buildAgentAskRequest,
+	createLiveComposeAskTransport,
+	type AgentAskTransport,
+	type AgentPreview,
+} from './agent-ask-transport';
+import { dispatchAgentViewAction } from './agent-surface-view-actions';
+import { useCurrentAgentLocation } from './use-agent-location';
 
 /** Longest ask the surface sends (the task request's prompt limit). */
 export const MAX_AGENT_ASK_LENGTH = 600;
@@ -25,25 +44,14 @@ export function browserAgentSurfaceStorage(): AgentSurfaceEnumerableStorage | nu
 	}
 }
 
-/**
- * Sign-out (R7): forgets every agent task, exchange, draft and ended marker the person has in the
- * page's task memory, and removes every placement they left in browser storage, in every
- * organization. Called before the person leaves the page.
- */
-export function clearAgentSurfaceForPerson(props: {
-	readonly storage: AgentSurfaceEnumerableStorage | null;
-	readonly taskMemory: AgentTaskMemory | null;
-	readonly personId: string;
-	readonly knownOrganizationIds?: readonly string[];
-}): void {
-	clearAgentSurfaceInMemoryAndStorage({
-		memory: props.taskMemory,
-		storage: props.storage,
-		personId: props.personId,
-		...(props.knownOrganizationIds === undefined
-			? {}
-			: { knownOrganizationIds: props.knownOrganizationIds }),
-	});
+export { clearAgentSurfaceForPerson } from './agent-surface-sign-out';
+
+/** A refused ask is retained only for Retry. It cannot consume the last slot of a new ask. */
+function priorTurnsForAsk(task: AgentTask): AgentTask['turns'] {
+	const { state, turns } = task;
+	return state.kind === 'interrupted' && state.reason === 'rate-limited'
+		? turns.filter((turn) => turn.turnId !== state.turnId)
+		: turns;
 }
 
 /** The ask the person sent, as a new turn awaiting its answer. */
@@ -51,91 +59,7 @@ export function appendAskTurn(task: AgentTask, turnId: string, ask: string): Age
 	return {
 		...task,
 		state: { kind: 'working', turnId },
-		turns: [...task.turns, { turnId, ask, reply: null }],
-	};
-}
-
-/** Retry resends the interrupted turn under the same turn id, its partial reply dropped. */
-export function retryInterruptedTurn(task: AgentTask): AgentTask | null {
-	if (task.state.kind !== 'interrupted') return null;
-	const { turnId } = task.state;
-	return {
-		...task,
-		state: { kind: 'working', turnId },
-		turns: task.turns.map((turn) => (turn.turnId === turnId ? { ...turn, reply: null } : turn)),
-	};
-}
-
-/** What arrived for one answer while it streamed: shown, not yet applied. */
-export interface IncomingAnswer {
-	readonly turnId: string;
-	readonly replyText: string;
-	readonly fills: ReadonlyMap<string, string>;
-	readonly proposedCard: { readonly cardKind: string; readonly targetRef: string | null } | null;
-}
-
-export function emptyIncomingAnswer(turnId: string): IncomingAnswer {
-	return { turnId, replyText: '', fills: new Map(), proposedCard: null };
-}
-
-function newDraft(cardKind: string, targetRef: string | null): CardDraft {
-	return {
-		cardKind,
-		targetRef,
-		fields: {},
-		phase: 'ready',
-		preparedActionId: null,
-		commitAttempt: null,
-		lastCommitError: null,
-	};
-}
-
-/**
- * The task once its answer is done: the reply complete, a proposed card opened when there is no
- * draft yet (one draft per task), and fills applied to the draft as filled by the agent.
- */
-export function applyCompletedAnswer(
-	task: AgentTask,
-	incoming: IncomingAnswer,
-): { readonly task: AgentTask; readonly filledFieldIds: readonly string[] } {
-	let draft = task.draft;
-	if (draft === null && incoming.proposedCard !== null) {
-		draft = newDraft(incoming.proposedCard.cardKind, incoming.proposedCard.targetRef);
-	}
-	const filledFieldIds: string[] = [];
-	if (draft !== null && incoming.fills.size > 0) {
-		const fields = { ...draft.fields };
-		for (const [fieldId, value] of incoming.fills) {
-			fields[fieldId] = { value: value.slice(0, 2000), filledBy: 'agent' };
-			filledFieldIds.push(fieldId);
-		}
-		draft = { ...draft, fields };
-	}
-	return {
-		task: {
-			...task,
-			state: { kind: 'ready' },
-			draft,
-			turns: task.turns.map((turn) =>
-				turn.turnId === incoming.turnId
-					? { ...turn, reply: { state: 'complete', text: incoming.replyText.slice(0, 4000) } }
-					: turn,
-			),
-		},
-		filledFieldIds,
-	};
-}
-
-/** An answer that broke off: its partial reply kept as incomplete, its fills dropped. */
-export function interruptAnswer(task: AgentTask, incoming: IncomingAnswer): AgentTask {
-	return {
-		...task,
-		state: { kind: 'interrupted', turnId: incoming.turnId, reason: 'cut-off' },
-		turns: task.turns.map((turn) =>
-			turn.turnId === incoming.turnId
-				? { ...turn, reply: { state: 'incomplete', text: incoming.replyText.slice(0, 4000) } }
-				: turn,
-		),
+		turns: [...priorTurnsForAsk(task), { turnId, ask, reply: null }],
 	};
 }
 
@@ -197,12 +121,201 @@ export function restoreScopeTask(
 
 /** The task with one draft field set by the person (its revision unchanged). */
 export function editDraftField(task: AgentTask, fieldId: string, value: string): AgentTask | null {
-	if (task.draft === null || task.state.kind === 'working') return null;
+	if (
+		task.draft?.phase !== 'ready' ||
+		(task.state.kind !== 'ready' && task.state.kind !== 'interrupted')
+	)
+		return null;
 	return {
 		...task,
 		draft: {
 			...task.draft,
-			fields: { ...task.draft.fields, [fieldId]: { value, filledBy: 'person' } },
+			fields: editDraftFieldByPerson(task.draft.fields, fieldId, value),
 		},
+	};
+}
+
+interface ExchangeOptions {
+	readonly navigation: SignedInNavigationState;
+	readonly taskRef: React.RefObject<AgentTask | null>;
+	readonly store: AgentTaskStore;
+	readonly transport: AgentAskTransport | undefined;
+	readonly createId: () => string;
+	readonly navigate: (href: string) => void;
+	readonly applyWrite: (result: TaskWriteOutcome) => void;
+	readonly announce: (text: string) => void;
+	readonly notice: (text: string | null) => void;
+	readonly labelFor: ((kind: string, id: string) => string) | undefined;
+}
+
+interface ActiveStream {
+	readonly controller: AbortController;
+	readonly task: AgentTask;
+	readonly turnId: string;
+	preview: AgentPreview | null;
+}
+
+export function useAgentExchange(options: ExchangeOptions): {
+	readonly send: (text: string) => boolean;
+	readonly retry: () => void;
+	readonly stop: () => void;
+	readonly retire: () => void;
+	readonly preview: AgentPreview | null;
+	readonly sections: readonly SwitchboardReadOnlySection[];
+	readonly limitReached: boolean;
+} {
+	const { store, taskRef, announce, notice, applyWrite, createId, navigation } = options;
+	const location = useCurrentAgentLocation();
+	const active = React.useRef<ActiveStream | null>(null);
+	const [preview, setPreview] = React.useState<AgentPreview | null>(null);
+	const [sections, setSections] = React.useState<readonly SwitchboardReadOnlySection[]>([]);
+	const [limitReached, setLimitReached] = React.useState(false);
+	const abort = React.useCallback((): void => {
+		const retiring = active.current;
+		active.current = null;
+		retiring?.controller.abort();
+	}, []);
+	React.useLayoutEffect(() => abort, [abort]);
+
+	function retire(): void {
+		abort();
+		setPreview(null);
+		setSections([]);
+		setLimitReached(false);
+	}
+	function stop(): void {
+		const stream = active.current;
+		if (!stream) return;
+		retire();
+		applyWrite(
+			store.saveTask(stopWorkingTurn(stream.task, stream.turnId, stream.preview?.replyText ?? '')),
+		);
+	}
+
+	async function runAnswer(task: AgentTask, turnId: string): Promise<void> {
+		const request = buildAgentAskRequest(task, turnId);
+		if (!request) return;
+		retire();
+		const stream: ActiveStream = { task, turnId, controller: new AbortController(), preview: null };
+		active.current = stream;
+		const page = location();
+		const transport =
+			options.transport ??
+			(page === null
+				? null
+				: createLiveComposeAskTransport({
+						location: page,
+						organizationName: navigation.activeOrganization.organizationName,
+						viewerRole: navigation.activeOrganization.role === 'owner' ? 'owner' : 'member',
+						declarations: switchboardCardDeclarationRegistry,
+					}));
+		const result =
+			transport === null
+				? null
+				: await transport(request, stream.controller.signal, (incoming) => {
+						if (active.current !== stream) return;
+						stream.preview = incoming;
+						setPreview(incoming);
+					}).catch(() => null);
+		if (active.current !== stream) return;
+		active.current = null;
+		setPreview(null);
+		if (result?.kind === 'aborted') return;
+		if (result?.kind !== 'complete') {
+			const outcome = store.saveTask(
+				applyInterruptedTaskAnswer({
+					task,
+					turnId,
+					reason: result?.reason ?? 'refused',
+					partialReplyText: result?.partialReplyText ?? stream.preview?.replyText ?? '',
+				}),
+			);
+			applyWrite(outcome);
+			if (outcome.kind === 'written')
+				notice(result?.message ?? 'Switchboard couldn’t get a reply. Try again.');
+			return;
+		}
+		const applied = applyCompletedTaskAnswer({
+			task,
+			turnId,
+			answer: result.answer,
+			declarations: switchboardCardDeclarationRegistry,
+		});
+		if (applied.kind === 'retired') return;
+		const outcome = store.saveTask(applied.task);
+		applyWrite(outcome);
+		if (outcome.kind !== 'written') return;
+		setSections(result.answer.sections);
+		if (applied.proposal?.kind === 'kept-current')
+			notice('Finish or cancel the current draft before opening another.');
+		if (applied.proposal?.kind === 'rejected' || applied.rejections.length)
+			notice('The agent couldn’t fill some fields.');
+		const kind = applied.task.draft?.cardKind ?? '';
+		const fields = switchboardCardDeclarationRegistry.get(kind)?.fields;
+		const labels = applied.appliedFieldIds.map(
+			(id) =>
+				options.labelFor?.(kind, id) ?? fields?.find((field) => field.fieldId === id)?.label ?? id,
+		);
+		announce(labels.length ? describeAgentFilledFields(labels) : 'Answer ready');
+		const current = location();
+		if (!current || page?.page !== current.page) return;
+		for (const action of result.answer.viewActions) {
+			const dispatched = dispatchAgentViewAction(action, {
+				location: current,
+				navigation,
+				navigate: options.navigate,
+			});
+			if (dispatched === 'unavailable') notice('You can’t open that view here.');
+			if (dispatched === 'applied' && action.kind === 'go-to-page') break;
+		}
+	}
+	function send(text: string): boolean {
+		const task = taskRef.current;
+		const decision = decideAgentAsk(
+			task === null ? null : { ...task, turns: priorTurnsForAsk(task) },
+			text,
+			createId,
+		);
+		if (decision.kind === 'refuse') {
+			if (decision.reason === 'task-limit') setLimitReached(true);
+			return false;
+		}
+		const {
+			turnId,
+			request: { prompt },
+		} = decision;
+		const outcome =
+			task === null
+				? store.startTask({
+						taskId: createId(),
+						state: { kind: 'working', turnId },
+						turns: [{ turnId, ask: prompt, reply: null }],
+						draft: null,
+						viewHandoff: null,
+					})
+				: store.saveTask(appendAskTurn(task, turnId, prompt));
+		applyWrite(outcome);
+		if (outcome.kind !== 'written') return false;
+		void runAnswer(outcome.task, turnId);
+		return true;
+	}
+	function retry(): void {
+		const task = taskRef.current;
+		if (!task) return;
+		const retried = retryInterruptedTaskTurn(task);
+		if (!retried) return;
+		const outcome = store.saveTask(retried);
+		applyWrite(outcome);
+		if (outcome.kind === 'written' && outcome.task.state.kind === 'working')
+			void runAnswer(outcome.task, outcome.task.state.turnId);
+	}
+	return {
+		send,
+		retry,
+		stop,
+		retire,
+		preview,
+		sections: preview?.sections ?? sections,
+		limitReached,
 	};
 }
