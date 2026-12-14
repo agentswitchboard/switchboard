@@ -6,8 +6,10 @@ import {
 	storedFactorSessionSchema,
 } from '#sign-in-core/second-factors/second-factor-session';
 import {
+	approvalSecondFactorWindowSeconds,
 	decideFactorChange,
 	decideRecentSecondFactor,
+	secondFactorWindowSeconds,
 	type SecondFactorConfirmation,
 } from '#sign-in-core/second-factors/second-factor-step-up';
 
@@ -17,6 +19,11 @@ const confirmation: SecondFactorConfirmation = {
 	at: confirmedAt,
 	method: 'app',
 };
+
+it('allows one hour for approvals while keeping factor changes at 15 minutes', (): void => {
+	expect(approvalSecondFactorWindowSeconds).toBe(3_600);
+	expect(secondFactorWindowSeconds).toBe(900);
+});
 
 describe('the same 15-minute second-factor rule for people and factor changes', () => {
 	it.each([
