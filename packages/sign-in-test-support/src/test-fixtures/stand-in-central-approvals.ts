@@ -205,7 +205,8 @@ export async function startStandInCentralApprovals(props: {
 		readonly body: unknown;
 		readonly personId: string;
 		readonly dropConnection: () => void;
-	}) => StandInCallResult;
+	}) => StandInCallResult | Promise<StandInCallResult>;
+	readonly onLinkClosed?: () => void;
 }): Promise<StandInCentralApprovals> {
 	const passages: StandInLinkPassage[] = [];
 	const calls: StandInCentralCall[] = [];
@@ -283,7 +284,8 @@ export async function startStandInCentralApprovals(props: {
 		const send = (opcode: number, payload: Buffer): void => {
 			socket.write(encodeFrame(opcode, payload));
 		};
-		const onText = (text: string): void => {
+		let ordered = Promise.resolve();
+		const onText = async (text: string): Promise<void> => {
 			let frame: z.infer<typeof callFrameSchema>;
 			try {
 				frame = callFrameSchema.parse(JSON.parse(text));
@@ -302,7 +304,7 @@ export async function startStandInCentralApprovals(props: {
 			});
 			let result: unknown;
 			try {
-				const override = props.onCall?.({
+				const override = await props.onCall?.({
 					call,
 					...envelope,
 					personId,
@@ -310,7 +312,7 @@ export async function startStandInCentralApprovals(props: {
 						socket.destroy();
 					},
 				});
-				if (override?.kind === 'dropped') return;
+				if (override?.kind === 'dropped' || socket.destroyed || socket.writableEnded) return;
 				const body =
 					override?.kind === 'handled' ? override.body : answer(call, envelope.body, personId);
 				result =
@@ -339,7 +341,12 @@ export async function startStandInCentralApprovals(props: {
 						if (frame.fin) {
 							const text = Buffer.concat(fragments).toString('utf8');
 							fragments = [];
-							onText(text);
+							ordered = ordered
+								.then(() => onText(text))
+								.catch(() => {
+									violations.push('Could not send the scripted reply');
+									socket.destroy();
+								});
 						}
 						break;
 					case pingOpcode:
@@ -402,6 +409,7 @@ export async function startStandInCentralApprovals(props: {
 				'',
 			].join('\r\n'),
 		);
+		socket.once('close', () => props.onLinkClosed?.());
 		serveLink(socket, head, claims.sub);
 	});
 	await new Promise<void>((resolveListen, rejectListen): void => {

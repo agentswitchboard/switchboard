@@ -11,7 +11,6 @@ import type {
 	OrganizationAdminPorts,
 	PersonLinkCallPorts,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
-import { passkeyNotCompletedWords } from '#sign-in-core/pages/islands/organization-admin-step-up';
 import { formatApprovalDeadline } from '#sign-in-core/pages/islands/person-approvals-calls';
 import {
 	decideSessionApproval,
@@ -25,6 +24,8 @@ import type {
 	SessionActionApprovalRecord,
 	SessionApprovalCursor,
 } from '#sign-in-core/person-link/session-approvals-wire';
+
+import { passkeyNotCompletedWords } from './step-up-notices';
 
 export type SessionApprovalFactors = Pick<
 	OrganizationAdminPorts,

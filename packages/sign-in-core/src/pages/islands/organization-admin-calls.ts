@@ -23,9 +23,11 @@ export type PersonLinkConnection =
 			readonly socket: PersonLinkSocket;
 			/** False once either side closed it: the next call opens a new link instead. */
 			readonly isOpen: () => boolean;
+			readonly onClose?: (listener: () => void) => void;
 			readonly close: () => void;
 	  }
-	/** A browser WebSocket does not expose a refused upgrade's status: refused and unreachable are one. */
+	| { readonly kind: 'signed-out' }
+	/** A browser WebSocket does not expose a refused upgrade's status. */
 	| { readonly kind: 'not-opened' };
 
 /** What a page needs to call central over the person link, injected so tests script central. */
@@ -61,6 +63,7 @@ export interface OrganizationAdminCall<Name extends PersonLinkCallName> {
 }
 
 export type OrganizationAdminCallOutcome<Name extends PersonLinkCallName> =
+	| { readonly kind: 'signed-out' }
 	| { readonly kind: 'answered'; readonly answer: PersonLinkCallAnswer<Name> }
 	/** Central refused the call itself, for a reason a retry does not change. */
 	| { readonly kind: 'link-refused'; readonly reason: LinkCallRefusal }
@@ -70,7 +73,7 @@ export type OrganizationAdminCallOutcome<Name extends PersonLinkCallName> =
 	| { readonly kind: 'unavailable' };
 
 /** Asks the person to confirm a second factor; true once sign-in accepted it. */
-export type ConfirmSecondFactor = () => Promise<boolean>;
+export type ConfirmSecondFactor = (actionLabel?: string) => Promise<boolean>;
 
 /**
  * The page's calls to central over one person link at a time. Central answers a link's calls in
@@ -79,6 +82,8 @@ export type ConfirmSecondFactor = () => Promise<boolean>;
  * never resent on its own.
  */
 export interface OrganizationAdminLink {
+	readonly connectionGeneration: () => number;
+	readonly renewLinkForGeneration: (expectedGeneration: number) => Promise<void>;
 	/**
 	 * One call. On `secondFactorRequired` the person confirms; only after a confirmed step-up is a
 	 * new link opened, whose person-link token carries the renewed factor, and the call retried
@@ -87,6 +92,7 @@ export interface OrganizationAdminLink {
 	readonly call: <Name extends PersonLinkCallName>(
 		request: OrganizationAdminCall<Name>,
 		confirmSecondFactor: ConfirmSecondFactor,
+		shouldContinue?: () => boolean,
 	) => Promise<OrganizationAdminCallOutcome<Name>>;
 	/**
 	 * One call, sent once, with no step-up of its own: for callers that own their step-up and
@@ -97,6 +103,7 @@ export interface OrganizationAdminLink {
 	readonly sendOnce: <Name extends PersonLinkCallName>(
 		request: OrganizationAdminCall<Name>,
 		shouldContinue?: () => boolean,
+		onGeneration?: (generation: number) => void,
 	) => Promise<OrganizationAdminCallOutcome<Name>>;
 	/**
 	 * After a confirmed step-up: drops the current link, in order after any call still on it, so the
@@ -107,12 +114,23 @@ export interface OrganizationAdminLink {
 	readonly close: () => void;
 }
 
+export interface StepUpRequest {
+	readonly generation: number;
+	readonly actionLabel: string;
+	readonly confirm: ConfirmSecondFactor;
+}
+export type LinkState = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'signed-out' | 'closed';
+
 export function createOrganizationAdminLink(props: {
+	readonly onStateChange?: (state: LinkState) => void;
+	readonly requestStepUp?: (request: StepUpRequest) => Promise<boolean>;
 	readonly organizationId: OrganizationId;
 	readonly ports: PersonLinkCallPorts;
 }): OrganizationAdminLink {
 	let connection: Extract<PersonLinkConnection, { readonly kind: 'open' }> | null = null;
 	let closed = false;
+	let signedOut = false;
+	let generation = 0;
 	let queueTail: Promise<unknown> = Promise.resolve();
 	function inOrder<TValue>(work: () => Promise<TValue>): Promise<TValue> {
 		const result = queueTail.then(work);
@@ -122,30 +140,54 @@ export function createOrganizationAdminLink(props: {
 	function dropLink(): void {
 		connection?.close();
 		connection = null;
+		if (!closed) props.onStateChange?.('reconnecting');
+	}
+	function renewLinkForGeneration(expectedGeneration: number): Promise<void> {
+		return inOrder(async (): Promise<void> => {
+			if (connection !== null && generation === expectedGeneration) dropLink();
+		});
 	}
 	async function currentLink(): Promise<PersonLinkSocket | null> {
 		if (connection !== null && !connection.isOpen()) dropLink();
 		if (connection === null) {
-			const opened = await props.ports.openPersonLink(props.organizationId);
-			if (opened.kind === 'not-opened') return null;
+			props.onStateChange?.('connecting');
+			const opened = await props.ports
+				.openPersonLink(props.organizationId)
+				.catch(() => ({ kind: 'not-opened' }) as const);
+			if (opened.kind !== 'open') {
+				if (!closed) {
+					signedOut = opened.kind === 'signed-out';
+					if (signedOut) closed = true;
+					props.onStateChange?.(signedOut ? 'signed-out' : 'idle');
+				}
+				return null;
+			}
 			if (closed) {
 				opened.close();
 				return null;
 			}
 			connection = opened;
+			generation += 1;
+			props.onStateChange?.('open');
+			opened.onClose?.(() => {
+				if (!closed && connection === opened) props.onStateChange?.('reconnecting');
+			});
 		}
 		return connection.socket;
 	}
 	function sendOnce<Name extends PersonLinkCallName>(
 		request: OrganizationAdminCall<Name>,
 		shouldContinue?: () => boolean,
+		onGeneration?: (generation: number) => void,
 	): Promise<OrganizationAdminCallOutcome<Name>> {
 		return inOrder(async (): Promise<OrganizationAdminCallOutcome<Name>> => {
-			if (closed) return { kind: 'unavailable' };
+			if (closed) return signedOut ? { kind: 'signed-out' } : { kind: 'unavailable' };
 			// No longer wanted once its turn came, or once its link opened: not one frame is sent.
 			if (shouldContinue?.() === false) return { kind: 'not-confirmed' };
 			const socket = await currentLink();
-			if (socket === null) return { kind: 'unavailable' };
+			if (socket === null || closed)
+				return signedOut ? { kind: 'signed-out' } : { kind: 'unavailable' };
+			onGeneration?.(generation);
 			if (shouldContinue?.() === false) return { kind: 'not-confirmed' };
 			let outcome: PersonLinkCallOutcome<Name>;
 			try {
@@ -160,6 +202,7 @@ export function createOrganizationAdminLink(props: {
 				dropLink();
 				return { kind: 'unavailable' };
 			}
+			if (closed) return { kind: 'unavailable' };
 			switch (outcome.kind) {
 				case 'answered':
 					return { kind: 'answered', answer: outcome.answer };
@@ -179,22 +222,39 @@ export function createOrganizationAdminLink(props: {
 		});
 	}
 	return {
+		connectionGeneration: () => generation,
+		renewLinkForGeneration,
 		call: async <Name extends PersonLinkCallName>(
 			request: OrganizationAdminCall<Name>,
 			confirmSecondFactor: ConfirmSecondFactor,
+			shouldContinue?: () => boolean,
 		): Promise<OrganizationAdminCallOutcome<Name>> => {
-			const first = await sendOnce(request);
+			let refusedGeneration = 0;
+			const first = await sendOnce(request, shouldContinue, (value) => {
+				refusedGeneration = value;
+			});
 			if (refusalKind(first) !== 'secondFactorRequired') return first;
-			if (!(await confirmSecondFactor())) return { kind: 'not-confirmed' };
-			// The person-link token carries the factor captured when the link opened.
-			await inOrder(async (): Promise<void> => dropLink());
-			return sendOnce(request);
+			if (closed || shouldContinue?.() === false) return { kind: 'not-confirmed' };
+			if (props.requestStepUp) {
+				const confirmed = await props.requestStepUp({
+					generation: refusedGeneration,
+					actionLabel: request.call,
+					confirm: confirmSecondFactor,
+				});
+				if (!confirmed) return { kind: 'not-confirmed' };
+			} else {
+				if (!(await confirmSecondFactor())) return { kind: 'not-confirmed' };
+				await renewLinkForGeneration(refusedGeneration);
+			}
+			return sendOnce(request, shouldContinue);
 		},
 		sendOnce,
 		renewLink: (): Promise<void> => inOrder(async (): Promise<void> => dropLink()),
 		close: (): void => {
+			if (closed) return;
 			closed = true;
 			dropLink();
+			props.onStateChange?.('closed');
 		},
 	};
 }
@@ -203,7 +263,13 @@ export function createOrganizationAdminLink(props: {
  * The kind of refusal central answered the call itself with, if it did. Each call refuses with its
  * own closed set of kinds (0028's frames name many), so this is the kind as central spelled it.
  */
-function refusalKind(outcome: OrganizationAdminCallOutcome<PersonLinkCallName>): string | null {
+type RefusalKind = Extract<
+	PersonLinkCallAnswer<PersonLinkCallName>,
+	{ result: 'refused' }
+>['reason']['kind'];
+function refusalKind(
+	outcome: OrganizationAdminCallOutcome<PersonLinkCallName>,
+): RefusalKind | null {
 	if (
 		outcome.kind !== 'answered' ||
 		!('result' in outcome.answer) ||
@@ -214,7 +280,9 @@ function refusalKind(outcome: OrganizationAdminCallOutcome<PersonLinkCallName>):
 }
 
 /** Why central did not do it, in its own words: an answered refusal or a link refusal. */
-function refusedReason(outcome: OrganizationAdminCallOutcome<PersonLinkCallName>): string | null {
+function refusedReason(
+	outcome: OrganizationAdminCallOutcome<PersonLinkCallName>,
+): RefusalKind | LinkCallRefusal['kind'] | null {
 	if (outcome.kind === 'link-refused') return outcome.reason.kind;
 	return refusalKind(outcome);
 }
@@ -234,7 +302,7 @@ export type OrganizationAdminOverview =
 			/** The same listing's entries, each with the caller's own membership of its workspace. */
 			readonly workspaceEntries: readonly OrganizationWorkspaceListEntry[];
 	  }
-	| { readonly kind: 'refused'; readonly reason: string }
+	| { readonly kind: 'refused'; readonly reason: RefusalKind | LinkCallRefusal['kind'] }
 	| { readonly kind: 'unavailable' };
 type LoadedOrganizationAdminOverview = Extract<
 	OrganizationAdminOverview,
@@ -245,16 +313,26 @@ const workspaceListingPageLimit = 100;
 /** Defensive upper bound on paginated `listOrganizationWorkspaces` calls per overview load. */
 export const maxWorkspaceListingPages = 100;
 
+interface OverviewFailureObserver {
+	readonly onFailure?: (
+		failure: Exclude<
+			OrganizationAdminCallOutcome<'listOrganizationWorkspaces'>,
+			{ kind: 'answered' }
+		>,
+	) => void;
+}
 type ListedWorkspacesPageResult =
 	| { readonly kind: 'listed'; readonly entries: readonly OrganizationWorkspaceListEntry[] }
-	| { readonly kind: 'refused'; readonly reason: string }
+	| { readonly kind: 'refused'; readonly reason: RefusalKind | LinkCallRefusal['kind'] }
 	| { readonly kind: 'unavailable' };
 
-async function listWorkspacePages(props: {
-	readonly link: OrganizationAdminLink;
-	readonly confirmSecondFactor: ConfirmSecondFactor;
-	readonly nextId: () => string;
-}): Promise<ListedWorkspacesPageResult> {
+export async function listWorkspacePages(
+	props: OverviewFailureObserver & {
+		readonly link: OrganizationAdminLink;
+		readonly confirmSecondFactor: ConfirmSecondFactor;
+		readonly nextId: () => string;
+	},
+): Promise<ListedWorkspacesPageResult> {
 	const listed: OrganizationWorkspaceListEntry[] = [];
 	let after: string | null = null;
 	for (let pageCount = 0; pageCount < maxWorkspaceListingPages; pageCount += 1) {
@@ -265,6 +343,7 @@ async function listWorkspacePages(props: {
 			},
 			props.confirmSecondFactor,
 		);
+		if (page.kind !== 'answered') props.onFailure?.(page);
 		if (page.kind === 'link-refused') return { kind: 'refused', reason: page.reason.kind };
 		if (page.kind !== 'answered') return { kind: 'unavailable' };
 		let previous: string | null = after;
@@ -285,7 +364,7 @@ type ChangeRecordsRead =
 	| { readonly kind: 'records'; readonly records: readonly AuditRecord[] }
 	/** The caller may not read change records; the overview goes on without them. */
 	| { readonly kind: 'restricted' }
-	| { readonly kind: 'refused'; readonly reason: string }
+	| { readonly kind: 'refused'; readonly reason: RefusalKind | LinkCallRefusal['kind'] }
 	| { readonly kind: 'unavailable' };
 
 /**
@@ -293,16 +372,19 @@ type ChangeRecordsRead =
  * the caller lacks `organization:readAudit` (an Org Member): access is restricted, and the
  * overview goes on. A refusal by the link itself still ends it.
  */
-async function readChangeRecords(props: {
-	readonly link: OrganizationAdminLink;
-	readonly confirmSecondFactor: ConfirmSecondFactor;
-}): Promise<ChangeRecordsRead> {
+async function readChangeRecords(
+	props: OverviewFailureObserver & {
+		readonly link: OrganizationAdminLink;
+		readonly confirmSecondFactor: ConfirmSecondFactor;
+	},
+): Promise<ChangeRecordsRead> {
 	const read = await props.link.call(
 		{ call: 'readOrganizationChangeRecords', body: { after: null, limit: 100 } },
 		props.confirmSecondFactor,
 	);
 	// Central's one answered refusal of this call is `notPermitted` (`personLinkCalls`).
 	if (read.kind === 'answered' && read.answer.result === 'refused') return { kind: 'restricted' };
+	if (read.kind !== 'answered') props.onFailure?.(read);
 	const reason = refusedReason(read);
 	if (reason !== null) return { kind: 'refused', reason };
 	if (read.kind !== 'answered' || read.answer.result !== 'records') return { kind: 'unavailable' };
@@ -314,18 +396,16 @@ async function readChangeRecords(props: {
  * and its complete paginated workspace list via `listOrganizationWorkspaces`. Any other refusal or
  * broken link ends the overview immediately so no per-page re-mint loop can run.
  */
-export async function loadOrganizationAdminOverview(props: {
-	readonly link: OrganizationAdminLink;
-	readonly confirmSecondFactor: ConfirmSecondFactor;
-	readonly nextId: () => string;
-}): Promise<OrganizationAdminOverview> {
+export async function loadOrganizationAdminOverview(
+	props: OverviewFailureObserver & {
+		readonly link: OrganizationAdminLink;
+		readonly confirmSecondFactor: ConfirmSecondFactor;
+		readonly nextId: () => string;
+	},
+): Promise<OrganizationAdminOverview> {
 	const read = await readChangeRecords(props);
 	if (read.kind === 'refused' || read.kind === 'unavailable') return read;
-	const listed = await listWorkspacePages({
-		link: props.link,
-		confirmSecondFactor: props.confirmSecondFactor,
-		nextId: props.nextId,
-	});
+	const listed = await listWorkspacePages(props);
 	if (listed.kind !== 'listed') return listed;
 	const audit: Pick<LoadedOrganizationAdminOverview, 'records' | 'auditAccess'> =
 		read.kind === 'records'
@@ -344,7 +424,7 @@ export type RevokeMachineEnrollmentOutcome =
 	/** No enrollment with that ID in this organization. */
 	| { readonly kind: 'not-found' }
 	| { readonly kind: 'already-ended' }
-	| { readonly kind: 'refused'; readonly reason: string }
+	| { readonly kind: 'refused'; readonly reason: RefusalKind | LinkCallRefusal['kind'] }
 	| { readonly kind: 'not-confirmed' }
 	/** No answer: the same revoke, with the same operation ID, is safe to repeat. */
 	| { readonly kind: 'unavailable' };
@@ -363,6 +443,8 @@ export async function revokeOrganizationMachineEnrollment(props: {
 		props.confirmSecondFactor,
 	);
 	switch (revoked.kind) {
+		case 'signed-out':
+			return { kind: 'unavailable' };
 		case 'not-confirmed':
 		case 'unavailable':
 			return revoked;
@@ -402,7 +484,7 @@ export type CreateWorkspaceOutcome =
 	| { readonly kind: 'name-in-use-unconfirmed' }
 	/** This operation ID was used for a different workspace: the next create needs a fresh one. */
 	| { readonly kind: 'conflict' }
-	| { readonly kind: 'refused'; readonly reason: string }
+	| { readonly kind: 'refused'; readonly reason: RefusalKind | LinkCallRefusal['kind'] }
 	| { readonly kind: 'not-confirmed' }
 	/** No answer: the same create, with the same operation ID, is safe to repeat. */
 	| { readonly kind: 'unavailable' };
@@ -421,6 +503,8 @@ export async function createOrganizationWorkspace(props: {
 		props.confirmSecondFactor,
 	);
 	switch (created.kind) {
+		case 'signed-out':
+			return { kind: 'unavailable' };
 		case 'not-confirmed':
 		case 'unavailable':
 			return created;

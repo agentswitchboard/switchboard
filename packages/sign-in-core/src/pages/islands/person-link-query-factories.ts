@@ -1,0 +1,330 @@
+import {
+	hashKey,
+	QueryClient,
+	mutationOptions,
+	onlineManager,
+	queryOptions,
+	type FetchQueryOptions,
+	type MutationOptions,
+} from '@tanstack/react-query';
+
+import type {
+	LinkCallRefusal,
+	PersonLinkCallAnswer,
+	PersonLinkCallBody,
+	PersonLinkCallName,
+} from '#sign-in-core/person-link/person-link-calls';
+import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
+
+import {
+	loadOrganizationAdminOverview,
+	type OrganizationAdminCall,
+	type OrganizationAdminCallOutcome,
+	type OrganizationAdminLink,
+	type OrganizationAdminOverview,
+} from './organization-admin-calls';
+import type { PersonLinkStore, PersonLinkSnapshot } from './person-link-store';
+
+export type PersonLinkQueryError<TCallRefusal = never> =
+	| { readonly kind: 'unavailable' }
+	| { readonly kind: 'signed-out' }
+	| { readonly kind: 'not-confirmed' }
+	| { readonly kind: 'link-refused'; readonly reason: LinkCallRefusal }
+	| { readonly kind: 'call-refused'; readonly reason: TCallRefusal };
+
+export class PersonLinkQueryFailure<TCallRefusal = never> extends Error {
+	constructor(readonly detail: PersonLinkQueryError<TCallRefusal>) {
+		super(detail.kind);
+	}
+}
+type CallRefusal<Name extends PersonLinkCallName> = Extract<
+	PersonLinkCallAnswer<Name>,
+	{ result: 'refused' }
+>['reason'];
+type Scope = Pick<PersonLinkSnapshot, 'organizationId' | 'sessionGeneration'>;
+const options = {
+	retry: false,
+	networkMode: 'always',
+	refetchOnWindowFocus: false,
+	refetchOnReconnect: false,
+} as const;
+
+export function createSignedInQueryClient(): QueryClient {
+	return new QueryClient({ defaultOptions: { queries: options, mutations: options } });
+}
+
+function semanticParams(params: object): object {
+	return Object.fromEntries(
+		Object.entries(params).filter(([name]) => name !== 'operationId' && name !== 'correlationId'),
+	);
+}
+
+type CentralKey = readonly ['central', number, OrganizationId, PersonLinkCallName, object];
+export function centralQueryKey(
+	sessionGeneration: number,
+	organizationId: OrganizationId,
+	callName: PersonLinkCallName,
+	params: object,
+): CentralKey {
+	return ['central', sessionGeneration, organizationId, callName, semanticParams(params)];
+}
+export function signInQueryKey(
+	sessionGeneration: number,
+	endpoint: string,
+	params: object,
+): readonly ['sign-in', number, string, object] {
+	return ['sign-in', sessionGeneration, endpoint, semanticParams(params)];
+}
+export function signInQueryOptions<Data>(
+	key: ReturnType<typeof signInQueryKey>,
+	read: () => Promise<Data>,
+): FetchQueryOptions<Data> {
+	return queryOptions<Data>({ ...options, queryKey: key, queryFn: read });
+}
+
+type LoadedOverview = Extract<OrganizationAdminOverview, { kind: 'loaded' }>;
+export function organizationAdminOverviewQueryOptions(
+	input: Parameters<typeof loadOrganizationAdminOverview>[0] & { readonly store: PersonLinkStore },
+): FetchQueryOptions<LoadedOverview, PersonLinkQueryFailure> {
+	const scope = input.store.getSnapshot();
+	return queryOptions<LoadedOverview, PersonLinkQueryFailure>({
+		...options,
+		queryKey: centralQueryKey(
+			scope.sessionGeneration,
+			scope.organizationId,
+			'readOrganizationChangeRecords',
+			{ overview: true },
+		),
+		queryFn: async () => {
+			const result = await loadOrganizationAdminOverview({
+				...input,
+				onFailure: (detail) => {
+					throw new PersonLinkQueryFailure(detail);
+				},
+			});
+			if (result.kind !== 'loaded') throw new PersonLinkQueryFailure({ kind: 'unavailable' });
+			return result;
+		},
+	});
+}
+
+type Answered<Name extends PersonLinkCallName> = Extract<
+	OrganizationAdminCallOutcome<Name>,
+	{ kind: 'answered' }
+>;
+type ReadFactory<Name extends PersonLinkCallName> = (
+	scope: Scope,
+	params: PersonLinkCallBody<Name>,
+	read: () => Promise<Answered<Name>>,
+) => FetchQueryOptions<Answered<Name>, PersonLinkQueryFailure<CallRefusal<Name>>>;
+function readFactory<Name extends PersonLinkCallName>(call: Name): ReadFactory<Name> {
+	return (scope, params, read) =>
+		queryOptions<Answered<Name>, PersonLinkQueryFailure<CallRefusal<Name>>>({
+			...options,
+			queryKey: centralQueryKey(scope.sessionGeneration, scope.organizationId, call, params),
+			queryFn: read,
+		});
+}
+export const boardsDirectoryQueryOptions = readFactory('listOrganizationWorkspaces');
+export const approvalsInboxQueryOptions = readFactory('listPersonApprovals');
+export const focusedApprovalQueryOptions = readFactory('readPersonApproval');
+export const sessionApprovalsQueryOptions = readFactory('personSessionApproval');
+export const boardsThreadsQueryOptions = readFactory('listWorkspaceThreads');
+export const boardsInboxQueryOptions = readFactory('fetchPersonInbox');
+export const threadPostsQueryOptions = readFactory('listThreadPosts');
+
+type WriteFactory<Name extends PersonLinkCallName> = (
+	scope: Scope,
+	write: () => Promise<Answered<Name>>,
+) => MutationOptions<Answered<Name>, PersonLinkQueryFailure<CallRefusal<Name>>>;
+function writeFactory<Name extends PersonLinkCallName>(call: Name): WriteFactory<Name> {
+	return (scope, write) => {
+		const startedOnline = onlineManager.isOnline();
+		return mutationOptions<Answered<Name>, PersonLinkQueryFailure<CallRefusal<Name>>>({
+			...options,
+			mutationKey: centralQueryKey(scope.sessionGeneration, scope.organizationId, call, {}),
+			mutationFn: async () => {
+				if (!startedOnline || !onlineManager.isOnline())
+					throw new PersonLinkQueryFailure({ kind: 'unavailable' });
+				return write();
+			},
+		});
+	};
+}
+export const createWorkspaceMutationOptions = writeFactory('createOrganizationWorkspace');
+export const revokeMachineEnrollmentMutationOptions = writeFactory(
+	'revokeOrganizationMachineEnrollment',
+);
+export const decideApprovalMutationOptions = writeFactory('decidePersonApproval');
+export const decideSessionApprovalMutationOptions = writeFactory('personSessionApproval');
+export const composeSendMutationOptions = writeFactory('postToThread');
+
+const reads: { [Name in PersonLinkCallName]?: ReadFactory<Name> } = {
+	listOrganizationWorkspaces: boardsDirectoryQueryOptions,
+	readOrganizationChangeRecords: readFactory('readOrganizationChangeRecords'),
+	lookupOrganizationWorkspace: readFactory('lookupOrganizationWorkspace'),
+	listPersonApprovals: approvalsInboxQueryOptions,
+	readPersonApproval: focusedApprovalQueryOptions,
+	personSessionApproval: sessionApprovalsQueryOptions,
+	listWorkspaceThreads: boardsThreadsQueryOptions,
+	fetchPersonInbox: boardsInboxQueryOptions,
+	listThreadPosts: threadPostsQueryOptions,
+	workspaceJoinRequest: readFactory('workspaceJoinRequest'),
+	workspaceMembership: readFactory('workspaceMembership'),
+};
+const writes: { [Name in PersonLinkCallName]?: WriteFactory<Name> } = {
+	createOrganizationWorkspace: createWorkspaceMutationOptions,
+	revokeOrganizationMachineEnrollment: revokeMachineEnrollmentMutationOptions,
+	decidePersonApproval: decideApprovalMutationOptions,
+	personSessionApproval: decideSessionApprovalMutationOptions,
+	postToThread: composeSendMutationOptions,
+	sendPersonDirectNudge: writeFactory('sendPersonDirectNudge'),
+	workspaceJoinRequest: writeFactory('workspaceJoinRequest'),
+	workspaceMembership: writeFactory('workspaceMembership'),
+};
+
+interface QueryLinkOptions extends Pick<
+	PersonLinkStore,
+	'queryClient' | 'isActive' | 'retainOperationId' | 'clearRetainedOperationId'
+> {
+	readonly transport: OrganizationAdminLink;
+	readonly scope: Scope;
+}
+
+function retainedWriteKey(request: OrganizationAdminCall<PersonLinkCallName>): string | undefined {
+	const { call, body } = request;
+	switch (call) {
+		case 'decidePersonApproval':
+			return 'requestId' in body ? call + body.requestId : undefined;
+		case 'personSessionApproval':
+			return 'approvalId' in body ? call + body.approvalId : undefined;
+		case 'workspaceMembership':
+		case 'workspaceJoinRequest':
+			return 'operation' in body
+				? JSON.stringify([
+						call,
+						body.operation,
+						'workspaceId' in body ? body.workspaceId : null,
+						'targetPersonId' in body ? body.targetPersonId : null,
+						'joinRequestId' in body ? body.joinRequestId : null,
+					])
+				: undefined;
+		case 'revokeOrganizationMachineEnrollment':
+			return call;
+		case 'createOrganizationWorkspace':
+		case 'postToThread':
+		case 'sendPersonDirectNudge':
+		case 'fetchPersonInbox':
+		case 'listOrganizationWorkspaces':
+		case 'listPersonApprovals':
+		case 'listThreadPosts':
+		case 'listWorkspaceThreads':
+		case 'lookupOrganizationWorkspace':
+		case 'readOrganizationChangeRecords':
+		case 'readPersonApproval':
+			return undefined;
+		default:
+			return call satisfies never;
+	}
+}
+
+// Apply Query at the call boundary so pagination, visibility and the existing UI
+// outcome mappings stay with the domain clients. Only successful replies enter the cache.
+export function createQueryLink(input: QueryLinkOptions): OrganizationAdminLink {
+	const { transport, scope, queryClient } = input;
+	async function execute<Name extends PersonLinkCallName>(
+		request: OrganizationAdminCall<Name>,
+		send: (call: OrganizationAdminCall<Name>) => Promise<OrganizationAdminCallOutcome<Name>>,
+	): Promise<OrganizationAdminCallOutcome<Name>> {
+		if (!input.isActive()) return { kind: 'signed-out' };
+		const { call, body } = request;
+		const mutation = 'operationId' in body ? writes[call] : undefined;
+		const key = mutation ? retainedWriteKey(request) : undefined;
+		const id =
+			key !== undefined && 'operationId' in body
+				? input.retainOperationId(key, hashKey([semanticParams(body)]), body.operationId)
+				: undefined;
+		// Capture the write before the first await. The editor may change while
+		// a confirmation is pending, but that must never alter a retry under the same ID.
+		const outgoing = mutation
+			? structuredClone(id === undefined ? request : { call, body: { ...body, operationId: id } })
+			: request;
+		let original: OrganizationAdminCallOutcome<Name> | undefined;
+		async function run(): Promise<Answered<Name>> {
+			const outcome = await send(outgoing);
+			if (!input.isActive()) throw new PersonLinkQueryFailure({ kind: 'signed-out' });
+			original = outcome;
+			const needsStepUp =
+				outcome.kind === 'answered' &&
+				'result' in outcome.answer &&
+				outcome.answer.result === 'refused' &&
+				outcome.answer.reason.kind === 'secondFactorRequired';
+			if (key !== undefined && outcome.kind !== 'unavailable' && !needsStepUp)
+				input.clearRetainedOperationId(key, id);
+			switch (outcome.kind) {
+				case 'answered': {
+					const answer = outcome.answer;
+					if (
+						'result' in answer &&
+						answer.result === 'refused' &&
+						call !== 'readOrganizationChangeRecords'
+					) {
+						throw new PersonLinkQueryFailure({ kind: 'call-refused', reason: answer.reason });
+					}
+					return outcome;
+				}
+				case 'link-refused':
+				case 'not-confirmed':
+				case 'signed-out':
+				case 'unavailable':
+					throw new PersonLinkQueryFailure(outcome);
+				default:
+					return outcome satisfies never;
+			}
+		}
+		try {
+			if (mutation) {
+				const result = await queryClient
+					.getMutationCache()
+					.build(queryClient, mutation(scope, run))
+					.execute();
+				if (!input.isActive()) return { kind: 'signed-out' };
+				// Leave outstanding readers to drain. The domain clients refresh their
+				// affected lists after a write and retain terminal decisions over older pages.
+				await queryClient.invalidateQueries({
+					queryKey: ['central', scope.sessionGeneration, scope.organizationId],
+					refetchType: 'none',
+				});
+				return result;
+			}
+			const read = reads[call];
+			if (!read) throw new Error('Missing query for ' + call);
+			return await queryClient.fetchQuery(read(scope, body, run));
+		} catch (error) {
+			if (!input.isActive()) return { kind: 'signed-out' };
+			if (original) return original;
+			if (error instanceof PersonLinkQueryFailure) {
+				const detail: PersonLinkQueryError<unknown> = error.detail;
+				switch (detail.kind) {
+					case 'link-refused':
+					case 'signed-out':
+					case 'not-confirmed':
+					case 'unavailable':
+						return detail;
+					case 'call-refused':
+						break;
+					default:
+						return detail satisfies never;
+				}
+			}
+			return { kind: 'unavailable' };
+		}
+	}
+	return {
+		...transport,
+		call: (request, confirm, shouldContinue) =>
+			execute(request, (current) => transport.call(current, confirm, shouldContinue)),
+		sendOnce: (request, shouldContinue, onGeneration) =>
+			execute(request, (current) => transport.sendOnce(current, shouldContinue, onGeneration)),
+	};
+}

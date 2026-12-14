@@ -322,20 +322,26 @@ async function checkNavigation(journey: Journey, mode: 'link' | 'history'): Prom
 	} finally {
 		await direct.close();
 	}
-	const orgMint = page.waitForResponse((response) => response.url().endsWith('/ws/web-token'));
-	const [, orgMinted] = await Promise.all([go('/organization-admin'), orgMint]);
-	expect(orgMinted.status()).toBe(200);
+	// The direct document above owns the second passage. This page keeps its first.
+	expect(central.passages).toHaveLength(2);
+	await go('/organization-admin');
 	await page.locator('[data-sb-view="boards-inbox"]').waitFor();
+	await page
+		.locator('#status')
+		.filter({ hasText: 'Central refused: unknownCall' })
+		.waitFor({ state: 'attached' });
+	expect(mints()).toBe(1);
 	await assertSurvival();
-	const backMint = page.waitForResponse((response) => response.url().endsWith('/ws/web-token'));
-	const [back, backMinted] = await Promise.all([
-		waitForContext(page, '/approvals'),
-		backMint,
-		page.goBack(),
-	]);
+	const [back] = await Promise.all([waitForContext(page, '/approvals'), page.goBack()]);
 	expect(back.status()).toBe(200);
-	expect(backMinted.status()).toBe(200);
 	await page.getByText(deviceLabel, { exact: false }).first().waitFor();
+	await page
+		.getByRole('button', { name: 'Refresh', exact: true })
+		.and(page.locator(':enabled'))
+		.first()
+		.waitFor();
+	expect(mints()).toBe(1);
+	expect(central.passages).toHaveLength(2);
 	await assertSurvival();
 }
 

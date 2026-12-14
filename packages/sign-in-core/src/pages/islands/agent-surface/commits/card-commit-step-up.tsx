@@ -54,6 +54,7 @@ export function useCardCommitStepUp(props: {
 	const stepUpDialog = stepUpShown ? (
 		<StepUpConfirmation
 			presentation="dialog"
+			heading="Confirm workspace creation"
 			description="Confirm it’s you before Switchboard makes this change."
 			verify={props.verify}
 			{...(props.confirmPasskey === undefined ? {} : { confirmPasskey: props.confirmPasskey })}

@@ -10,6 +10,8 @@ import * as React from 'react';
 
 import type { SecondFactorCode } from '#sign-in-core/pages/islands/organization-admin-calls';
 
+import { passkeyNotCompletedWords } from './step-up-notices';
+
 export interface StepUpConfirmationProps {
 	readonly verify: (factor: SecondFactorCode) => Promise<boolean>;
 	/** Offered first when the browser can confirm with a passkey. */
@@ -32,7 +34,8 @@ export interface StepUpConfirmationProps {
 }
 
 /** What the person is told when a passkey confirmation did not complete. */
-export const passkeyNotCompletedWords = "Passkey didn't complete — use a code or retry.";
+
+export { passkeyNotCompletedWords };
 
 const failedWords: Readonly<Record<StepUpMethodView, string>> = {
 	app: "That code wasn't accepted. Check the code and try again, or cancel.",
