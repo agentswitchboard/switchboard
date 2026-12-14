@@ -1,6 +1,6 @@
 import { cn } from 'cn';
 import { AlertTriangleIcon, Trash2Icon } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import {
 	AlertDialog,
@@ -14,6 +14,7 @@ import {
 } from './alert-dialog';
 import { Button, type ButtonProps } from './button';
 import { Spinner } from './spinner';
+import { useArmedTrigger, type ArmedTriggerPhase } from './use-armed-trigger';
 
 /**
  * Two-stage confirmation phase for a sensitive action.
@@ -23,7 +24,7 @@ import { Spinner } from './spinner';
  *   pointer press, focus leaving the button, Escape, or `disabled` disarms it.
  * - `dialog`: the AlertDialog explains the repercussions; only its final action calls `onConfirm`.
  */
-export type ConfirmedDestructivePhase = 'idle' | 'arming' | 'armed' | 'dialog';
+export type ConfirmedDestructivePhase = ArmedTriggerPhase | 'dialog';
 
 export interface ConfirmedDestructiveButtonProps {
 	/** Accessible name and resting text (hidden visually when icon-only). */
@@ -71,58 +72,18 @@ function resolveRestingSize(
 }
 
 export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProps): ReactElement {
-	const [phase, setPhase] = useState<ConfirmedDestructivePhase>('idle');
-	const buttonRef = useRef<HTMLButtonElement | null>(null);
+	const [dialogOpen, setDialogOpen] = useState(false);
 	// True once the open dialog's confirm has fired; reset each time the dialog is (re)opened.
 	const confirmConsumedRef = useRef(true);
 	const disabled = props.disabled === true;
-	const armDelayMs = props.armDelayMs ?? 500;
+	const { phase, buttonRefCallback, handleBlur, arm, disarm } = useArmedTrigger({
+		armDelayMs: props.armDelayMs ?? 500,
+		unavailable: disabled,
+	});
 	const isArming = phase === 'arming';
 	const isArmed = phase === 'armed';
-	const canDisarm = isArming || isArmed;
 
-	// Disarm, and close an open dialog, synchronously when the action becomes unavailable
-	// (render-time state adjustment). The dialog stays closed when the action is re-enabled.
-	if (disabled && phase !== 'idle') {
-		setPhase('idle');
-	}
-
-	useEffect((): (() => void) | undefined => {
-		if (!canDisarm) {
-			return undefined;
-		}
-		const handlePointerDown = (event: PointerEvent): void => {
-			const target = event.target;
-			if (target instanceof Node && buttonRef.current?.contains(target) === true) {
-				return;
-			}
-			setPhase('idle');
-		};
-		const handleKeyDown = (event: KeyboardEvent): void => {
-			if (event.key === 'Escape') {
-				// Capture phase + stopPropagation: Escape only disarms this button and does not
-				// also dismiss an engaged surface (for example the Request Bar backdrop) behind it.
-				event.stopPropagation();
-				setPhase('idle');
-			}
-		};
-		document.addEventListener('pointerdown', handlePointerDown, true);
-		document.addEventListener('keydown', handleKeyDown, true);
-		return (): void => {
-			document.removeEventListener('pointerdown', handlePointerDown, true);
-			document.removeEventListener('keydown', handleKeyDown, true);
-		};
-	}, [canDisarm]);
-
-	useEffect((): (() => void) | undefined => {
-		if (!isArming) return undefined;
-		const armTimer = window.setTimeout((): void => {
-			setPhase((currentPhase) => (currentPhase === 'arming' ? 'armed' : currentPhase));
-		}, armDelayMs);
-		return (): void => {
-			window.clearTimeout(armTimer);
-		};
-	}, [armDelayMs, isArming]);
+	if (disabled && dialogOpen) setDialogOpen(false);
 
 	const icon = props.icon ?? <Trash2Icon className="size-3.5" aria-hidden="true" />;
 	const armedIcon = props.armedIcon ?? (
@@ -134,9 +95,9 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 	return (
 		<>
 			<Button
-				ref={buttonRef}
+				ref={buttonRefCallback}
 				type="button"
-				data-sb-confirm-phase={phase}
+				data-sb-confirm-phase={dialogOpen ? 'dialog' : phase}
 				variant={
 					isArmed ? (props.armedVariant ?? 'destructive-solid') : (props.variant ?? 'destructive')
 				}
@@ -146,24 +107,17 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 				aria-label={iconOnlyResting ? props.label : undefined}
 				phoneHitbox={props.phoneHitbox === true}
 				className={cn(props.wrap === true ? WRAPPING_BUTTON_CLASS : undefined, props.className)}
-				onBlur={(event): void => {
-					const nextFocus = event.relatedTarget;
-					if (
-						canDisarm &&
-						!(nextFocus instanceof Node && buttonRef.current?.contains(nextFocus) === true)
-					) {
-						setPhase('idle');
-					}
-				}}
+				onBlur={handleBlur}
 				onClick={(): void => {
-					if (disabled) return;
+					if (disabled || dialogOpen) return;
 					if (phase === 'idle') {
-						setPhase(armDelayMs === 0 ? 'armed' : 'arming');
+						arm();
 						return;
 					}
 					if (!isArmed) return;
+					disarm();
 					confirmConsumedRef.current = false;
-					setPhase('dialog');
+					setDialogOpen(true);
 				}}
 			>
 				{isArming ? <Spinner aria-hidden="true" /> : isArmed ? armedIcon : icon}
@@ -174,11 +128,9 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 				)}
 			</Button>
 			<AlertDialog
-				open={phase === 'dialog'}
-				onOpenChange={(open): void => {
-					if (!open) {
-						setPhase('idle');
-					}
+				open={dialogOpen}
+				onOpenChange={(open: boolean): void => {
+					if (!open) setDialogOpen(false);
 				}}
 			>
 				<AlertDialogContent>
@@ -194,7 +146,7 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 					<AlertDialogFooter>
 						<AlertDialogCancel>Cancel</AlertDialogCancel>
 						<AlertDialogAction
-							disabled={disabled || phase !== 'dialog'}
+							disabled={disabled || !dialogOpen}
 							onClick={(): void => {
 								// The action became unavailable while the dialog was still mounted (for example
 								// during its exit transition): never confirm.
@@ -203,7 +155,7 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 								// exit transition, never confirms twice.
 								if (confirmConsumedRef.current) return;
 								confirmConsumedRef.current = true;
-								setPhase('idle');
+								setDialogOpen(false);
 								props.onConfirm();
 							}}
 						>

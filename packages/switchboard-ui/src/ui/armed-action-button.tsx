@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
 import type { ButtonProps } from './button';
 import { ConfirmActionButton, type ConfirmActionButtonState } from './confirm-action-button';
 import { Spinner } from './spinner';
+import { useArmedTrigger, type ArmedTriggerPhase } from './use-armed-trigger';
 
 /**
  * Two-stage phase of an action that needs a deliberate second press, as
@@ -12,7 +13,7 @@ import { Spinner } from './spinner';
  * - `armed`: the same button reads `armedLabel`; a second press calls `onConfirm`. Any outside
  *   pointer press, focus leaving the button, Escape, or the button becoming unavailable disarms it.
  */
-export type ArmedActionPhase = 'idle' | 'arming' | 'armed';
+export type ArmedActionPhase = ArmedTriggerPhase;
 
 export interface ArmedActionButtonProps {
 	/** Accessible name and resting text. */
@@ -56,63 +57,22 @@ const DEFAULT_ARM_DELAY_MS = 500;
  * does (`confirmed` pop, `sibling` fade).
  */
 export function ArmedActionButton(props: ArmedActionButtonProps): ReactElement {
-	const [phase, setPhase] = useState<ArmedActionPhase>('idle');
-	const buttonRef = useRef<HTMLButtonElement | null>(null);
 	const disabled = props.disabled === true;
 	const pending = props.pending === true;
 	const confirmState = props.confirmState ?? 'idle';
 	const unavailable = disabled || pending || confirmState !== 'idle';
-	const armDelayMs = props.armDelayMs ?? DEFAULT_ARM_DELAY_MS;
+	const { phase, buttonRefCallback, handleBlur, arm, disarm } = useArmedTrigger({
+		armDelayMs: props.armDelayMs ?? DEFAULT_ARM_DELAY_MS,
+		unavailable,
+		onPhaseChange: props.onPhaseChange,
+	});
 	const isArming = phase === 'arming';
 	const isArmed = phase === 'armed';
-	const canDisarm = isArming || isArmed;
-
-	// Disarm synchronously when the action becomes unavailable (render-time state adjustment).
-	if (unavailable && phase !== 'idle') {
-		setPhase('idle');
-	}
-
-	const { onPhaseChange } = props;
-	useEffect((): void => {
-		onPhaseChange?.(phase);
-	}, [onPhaseChange, phase]);
-
-	useEffect((): (() => void) | undefined => {
-		if (!canDisarm) return undefined;
-		const handlePointerDown = (event: PointerEvent): void => {
-			const target = event.target;
-			if (target instanceof Node && buttonRef.current?.contains(target) === true) return;
-			setPhase('idle');
-		};
-		const handleKeyDown = (event: KeyboardEvent): void => {
-			if (event.key !== 'Escape') return;
-			// Capture phase + stopPropagation: Escape only disarms this button and does not also
-			// dismiss a surface behind it.
-			event.stopPropagation();
-			setPhase('idle');
-		};
-		document.addEventListener('pointerdown', handlePointerDown, true);
-		document.addEventListener('keydown', handleKeyDown, true);
-		return (): void => {
-			document.removeEventListener('pointerdown', handlePointerDown, true);
-			document.removeEventListener('keydown', handleKeyDown, true);
-		};
-	}, [canDisarm]);
-
-	useEffect((): (() => void) | undefined => {
-		if (!isArming) return undefined;
-		const armTimer = window.setTimeout((): void => {
-			setPhase((current) => (current === 'arming' ? 'armed' : current));
-		}, armDelayMs);
-		return (): void => {
-			window.clearTimeout(armTimer);
-		};
-	}, [armDelayMs, isArming]);
 
 	const variant = props.variant ?? 'default';
 	return (
 		<ConfirmActionButton
-			ref={buttonRef}
+			ref={buttonRefCallback}
 			type="button"
 			state={confirmState}
 			tone={props.tone ?? 'positive'}
@@ -123,23 +83,15 @@ export function ArmedActionButton(props: ArmedActionButtonProps): ReactElement {
 			aria-busy={isArming || pending ? true : undefined}
 			data-sb-confirm-phase={pending ? 'pending' : phase}
 			{...(props.className === undefined ? {} : { className: props.className })}
-			onBlur={(event): void => {
-				const nextFocus = event.relatedTarget;
-				if (
-					canDisarm &&
-					!(nextFocus instanceof Node && buttonRef.current?.contains(nextFocus) === true)
-				) {
-					setPhase('idle');
-				}
-			}}
+			onBlur={handleBlur}
 			onClick={(): void => {
 				if (unavailable) return;
 				if (phase === 'idle') {
-					setPhase(armDelayMs === 0 ? 'armed' : 'arming');
+					arm();
 					return;
 				}
 				if (!isArmed) return;
-				setPhase('idle');
+				disarm();
 				props.onConfirm();
 			}}
 		>

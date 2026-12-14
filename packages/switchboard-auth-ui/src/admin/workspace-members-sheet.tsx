@@ -21,7 +21,7 @@ import {
 	TableRow,
 } from '@agent-collaboration/switchboard-ui/ui/table';
 import { AlertCircleIcon, LogOutIcon, UserMinusIcon, UserPlusIcon } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import {
 	WorkspaceJoinRequestsSection,
@@ -239,13 +239,7 @@ function LookUpWorkspaceMemberForm(props: {
 	const [role, setRole] = useState<AssignableWorkspaceRole>('workspace_operator');
 	const [lookingUp, setLookingUp] = useState(false);
 	const [unresolved, setUnresolved] = useState<UnresolvedLookup | null>(null);
-	const mounted = useRef(true);
-	useEffect(() => {
-		mounted.current = true;
-		return (): void => {
-			mounted.current = false;
-		};
-	}, []);
+	const formRef = useRef<HTMLFormElement | null>(null);
 	const requestedEmail = email.trim();
 	const disabled = props.disabled || lookingUp;
 
@@ -258,7 +252,7 @@ function LookUpWorkspaceMemberForm(props: {
 		} catch {
 			found = { kind: 'unavailable' };
 		}
-		if (!mounted.current) return;
+		if (formRef.current?.isConnected !== true) return;
 		setLookingUp(false);
 		if (found.kind !== 'candidate') {
 			setUnresolved(found);
@@ -270,6 +264,7 @@ function LookUpWorkspaceMemberForm(props: {
 
 	return (
 		<form
+			ref={formRef}
 			className="flex flex-col gap-3"
 			onSubmit={(event): void => {
 				event.preventDefault();
