@@ -333,10 +333,6 @@ for (const host of selectedHosts) {
 							await closed;
 							release.resolve();
 							await released.promise;
-							expect(
-								await page.evaluate((storageKey) => localStorage.getItem(storageKey), key),
-							).toBeNull();
-							expect(await page.locator('[data-sb-frame="switchboard-shell"]').count()).toBe(0);
 							expect(mints()).toBe(1);
 						} finally {
 							allowDocument.resolve();
@@ -345,6 +341,8 @@ for (const host of selectedHosts) {
 						expect(
 							await page.evaluate((storageKey) => localStorage.getItem(storageKey), key),
 						).toBeNull();
+						expect(await page.locator('[data-sb-frame="switchboard-shell"]').count()).toBe(0);
+						expect(mints()).toBe(1);
 					},
 					async () => {
 						started.resolve();
