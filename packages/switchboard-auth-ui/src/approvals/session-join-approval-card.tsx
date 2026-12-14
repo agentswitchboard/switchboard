@@ -20,8 +20,11 @@ import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
 	approvalOutcomeLabel,
+	decidedWorkspaceLabelClass,
+	ApprovalTechnicalDetails,
 	type ApprovalDetailsInteraction,
 } from './approval-card-details';
+import { formatDisplayIdentifier, isRawUuid } from './approval-identifier';
 import { FilterableWorkspaceBadge } from './approval-request-badges';
 import {
 	isTerminalSessionJoinStatus,
@@ -123,14 +126,11 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 			<span>{statusLabel}</span>
 		</Badge>
 	);
+	const machineIsId = isRawUuid(request.machineLabel);
 	const workspaceBadge = (
 		<Badge variant="accent" mono title={request.workspaceId}>
 			<LayersIcon className="size-3.5 text-current" aria-hidden="true" />
-			<span
-				className={
-					isTerminal ? 'max-w-14 truncate @sm:max-w-36' : 'min-w-0 break-all whitespace-normal'
-				}
-			>
+			<span className={decidedWorkspaceLabelClass(props.keepDecidedExpanded)}>
 				{request.workspaceName}
 			</span>
 		</Badge>
@@ -189,26 +189,10 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 						</div>
 					)}
 					{props.metaLine}
-
+					<p data-sb-approval-grant-summary="" className="text-sm text-muted-foreground">
+						Lets this direct {request.harness} CLI session read and post in {request.workspaceName}.
+					</p>
 					<dl className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
-						<SessionJoinDetailRow
-							icon={<TerminalIcon className="size-3.5" aria-hidden="true" />}
-							label="Harness"
-							value={request.harness}
-							valueKind="identifier"
-						/>
-						<SessionJoinDetailRow
-							icon={<HashIcon className="size-3.5" aria-hidden="true" />}
-							label="Session ID"
-							value={request.sessionId}
-							valueKind="identifier"
-						/>
-						<SessionJoinDetailRow
-							icon={<CpuIcon className="size-3.5" aria-hidden="true" />}
-							label="Machine"
-							value={request.machineLabel}
-							valueKind="name"
-						/>
 						<SessionJoinDetailRow
 							icon={<LayersIcon className="size-3.5" aria-hidden="true" />}
 							label="Workspace"
@@ -216,7 +200,39 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 							valueKind="name"
 							title={`${request.workspaceName} (${request.workspaceId})`}
 						/>
+						<SessionJoinDetailRow
+							icon={<TerminalIcon className="size-3.5" aria-hidden="true" />}
+							label="Harness"
+							value={request.harness}
+							valueKind="identifier"
+						/>
+						{machineIsId ? null : (
+							<SessionJoinDetailRow
+								icon={<CpuIcon className="size-3.5" aria-hidden="true" />}
+								label="Machine"
+								value={request.machineLabel}
+								valueKind="name"
+							/>
+						)}
 					</dl>
+					<ApprovalTechnicalDetails>
+						<SessionJoinDetailRow
+							icon={<HashIcon className="size-3.5" aria-hidden="true" />}
+							label="Session ID"
+							value={formatDisplayIdentifier(request.sessionId)}
+							title={request.sessionId}
+							valueKind="identifier"
+						/>
+						{machineIsId ? (
+							<SessionJoinDetailRow
+								icon={<CpuIcon className="size-3.5" aria-hidden="true" />}
+								label="Machine ID"
+								value={formatDisplayIdentifier(request.machineLabel)}
+								title={request.machineLabel}
+								valueKind="identifier"
+							/>
+						) : null}
+					</ApprovalTechnicalDetails>
 
 					{settled && !pane && !props.keepDecidedExpanded ? (
 						<p className="text-xs wrap-anywhere text-muted-foreground">

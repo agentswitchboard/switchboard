@@ -23,6 +23,7 @@ import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
 	approvalOutcomeLabel,
+	decidedWorkspaceLabelClass,
 	type ApprovalDetailsInteraction,
 } from './approval-card-details';
 import {
@@ -163,7 +164,10 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								workspace:
 									request.workspace === undefined ? null : (
 										<Badge variant="accent" mono>
-											<span className="max-w-16 truncate @sm:max-w-36" title={request.workspace}>
+											<span
+												className={decidedWorkspaceLabelClass(props.keepDecidedExpanded)}
+												title={request.workspace}
+											>
 												{request.workspace}
 											</span>
 										</Badge>
@@ -208,15 +212,16 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 
 					{request.offer.subject !== undefined ? (
 						<div className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
-							<div className="flex items-center justify-between gap-4 px-3.5 py-2.5">
-								<span className="flex shrink-0 items-center gap-2 text-faint-foreground">
-									<TerminalIcon className="size-3.5" aria-hidden="true" />
-									<span>Command</span>
-								</span>
-								<span className="min-w-0 truncate text-right font-mono text-foreground">
-									{request.offer.subject}
-								</span>
+							<div className="flex items-center gap-2 px-3.5 py-2 text-faint-foreground">
+								<TerminalIcon className="size-3.5 shrink-0" aria-hidden="true" />
+								<span>Command</span>
 							</div>
+							<pre
+								data-sb-approval-command=""
+								className="m-0 max-h-60 overflow-y-auto px-3.5 py-2.5 text-left font-mono text-xs whitespace-pre-wrap break-all text-foreground"
+							>
+								{request.offer.subject}
+							</pre>
 						</div>
 					) : null}
 

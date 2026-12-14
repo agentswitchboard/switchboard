@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
 import type { ApprovalRequestRecord } from './approval-schema';
+import { RefreshApprovals } from './approvals-workbench-controls';
 import type { ApprovalsViewMode } from './approvals-workbench-model';
 import { ApprovalsWorkbenchPanel } from './approvals-workbench-panel';
 
@@ -186,3 +187,96 @@ it('fills the phone queue with two results and separates the banner from the tab
 		element('[role="tablist"]').getBoundingClientRect().top,
 	);
 });
+
+it.each([
+	{ width: 390, height: 844 },
+	{ width: 1440, height: 900 },
+])(
+	'keeps full filter keys behind compact queue and context labels at $width px',
+	async ({ width, height }: { width: number; height: number }): Promise<void> => {
+		await page.viewport(width, height);
+		const machineLabel = '019a3dce-2000-7000-8000-0000000000a1';
+		const sessionId = '019a3dce-2000-7000-8000-0000000000b2';
+		const shared = { machineLabel, workspaceId: 'ws-test', expiresLabel: 'Expires in 2m' };
+		const container = document.createElement('div');
+		container.className = 'flex h-dvh min-w-0 flex-col';
+		document.body.append(container);
+		const mounted = createRoot(container);
+		root = mounted;
+		flushSync((): void =>
+			mounted.render(
+				createElement(ApprovalsWorkbenchPanel, {
+					organizationId: 'org',
+					organizationName: 'Example',
+					pendingLogins: [],
+					requests: [approval('other', 'Other machine')],
+					nextOperationId: (): string => 'operation',
+					onDecide: vi.fn(),
+					phoneControls: createElement(RefreshApprovals, { refreshing: false, onRefresh: vi.fn() }),
+					sessionActions: {
+						requests: [
+							{
+								...shared,
+								kind: 'sessionAction',
+								requestId: 'admit',
+								workspace: 'Switchboard',
+								status: 'waiting',
+								consumedAt: null,
+								decidedAt: null,
+								subject: {
+									kind: 'sessionAdmission',
+									harness: 'antigravity',
+									agentSessionId: sessionId,
+								},
+							},
+						],
+						busyRequestIds: new Set<string>(),
+						onDecide: vi.fn(),
+					},
+					sessionJoins: {
+						requests: [
+							{
+								...shared,
+								requestId: 'join',
+								workspaceName: 'Switchboard',
+								status: 'waiting',
+								harness: 'codex',
+								sessionId,
+							},
+						],
+						onApprove: vi.fn(),
+						onDecline: vi.fn(),
+					},
+				}),
+			),
+		);
+		expect(element('[data-approval-row="admit"]').textContent).toContain(
+			'Antigravity · …000000b2 · …000000a1',
+		);
+		expect(element('[data-approval-row="join"]').textContent).toContain(
+			'codex · …000000b2 · …000000a1',
+		);
+		await userEvent.click(page.getByRole('button', { name: 'Machine', exact: true }));
+		await userEvent.click(page.getByRole('menuitemradio', { name: '…000000a1', exact: true }));
+		expect(shown()).toEqual(['admit', 'join']);
+		checkWidth();
+		await userEvent.click(page.elementLocator(element('[data-approval-row="join"]')));
+		if (width === 390) {
+			const header = element('[data-approvals-reader-header]');
+			expect(header.textContent).toContain('Refresh');
+			expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
+		} else {
+			const context = element('[data-wb-pane="inspector"]');
+			expect(context.textContent).toContain('codex · …000000a1');
+			expect(context.querySelector(`[title="${sessionId}"]`)?.textContent).toBe('…000000b2');
+			expect(context.querySelector(`[title="${machineLabel}"]`)?.textContent).toBe('…000000a1');
+		}
+		for (const id of ['join', 'admit']) {
+			const card = element(`[data-sb-approval-card="${id}"]`);
+			expect(card.innerText).not.toMatch(/…000000a1|…000000b2|019a3dce/u);
+			expect(card.querySelector('details')?.open).toBe(false);
+			expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+		}
+		checkWidth();
+	},
+);

@@ -555,6 +555,42 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 		await expect.element(page.getByRole('navigation', { name: 'Tab navigation' })).toBeVisible();
 	});
 
+	it('delivers a bottom-edge click before restoring the phone tabs after input blur', async (): Promise<void> => {
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		const onClick = vi.fn((): boolean => requireTabBar().hasAttribute('data-keyboard-hidden'));
+		mountInBrowser(
+			createElement(
+				SwitchboardShell,
+				buildLiveShellProps(),
+				createElement('input', { type: 'text', 'aria-label': 'Release note' }),
+				createElement(
+					'button',
+					{ type: 'button', className: 'fixed bottom-2 left-4', onClick },
+					'Yes',
+				),
+			),
+		);
+		const tabBar = requireTabBar();
+		const field = page.getByRole('textbox', { name: 'Release note' });
+		const button = page.getByRole('button', { name: 'Yes', exact: true });
+		const bounds = button.element().getBoundingClientRect();
+		const hitTarget = (): Element | null =>
+			document.elementFromPoint(centreX(bounds), centreY(bounds));
+		expect(centreY(bounds)).toBeGreaterThan(window.innerHeight - 56);
+		expect(tabBar.contains(hitTarget())).toBe(true);
+
+		await userEvent.click(field);
+		await expect.element(field).toHaveFocus();
+		await expect.poll((): string => getComputedStyle(tabBar).opacity).toBe('0');
+		expect(hitTarget()).toBe(button.element());
+		await userEvent.click(button);
+
+		expect(onClick).toHaveBeenCalledOnce();
+		expect(onClick).toHaveReturnedWith(true);
+		await expect.poll((): boolean => tabBar.hasAttribute('data-keyboard-hidden')).toBe(false);
+		await expect.poll((): boolean => tabBar.contains(hitTarget())).toBe(true);
+	});
+
 	it('keeps the tab bar when a text field takes focus without a gesture (Request Bar autofocus)', async () => {
 		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
 		Object.defineProperty(navigator, 'userActivation', {

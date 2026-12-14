@@ -17,6 +17,7 @@ import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
 	approvalOutcomeLabel,
+	decidedWorkspaceLabelClass,
 	type ApprovalDetailsInteraction,
 } from './approval-card-details';
 import { ApprovalOriginBadges } from './approval-request-badges';
@@ -424,7 +425,10 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 								workspace:
 									request.workspace === undefined ? null : (
 										<Badge variant="accent" mono>
-											<span className="max-w-16 truncate @sm:max-w-36" title={request.workspace}>
+											<span
+												className={decidedWorkspaceLabelClass(props.keepDecidedExpanded)}
+												title={request.workspace}
+											>
 												{request.workspace}
 											</span>
 										</Badge>

@@ -42,9 +42,19 @@ it('renders the admission context and dispatches both decisions immediately', ()
 	expect(screen.getByText('Expires in 8m')).toBeTruthy();
 	expect(screen.queryByText('Confirm your second factor if prompted.')).toBeNull();
 	const metadata = within(screen.getByText('Harness').closest('dl') ?? document.body);
-	for (const text of ['Claude Code', 'chat-1', 'Build Mac', 'release-lab']) {
+	for (const text of ['Claude Code', 'Build Mac', 'release-lab']) {
 		expect(metadata.getByText(text)).toBeTruthy();
 	}
+	expect(metadata.queryByText('chat-1')).toBeNull();
+	expect(screen.getByRole('heading').nextElementSibling?.textContent).toBe(
+		'Lets this local Claude Code session read and post in release-lab.',
+	);
+	const details = screen.getByText('Technical details').closest('details');
+	expect(details?.open).toBe(false);
+	fireEvent.click(screen.getByText('Technical details'));
+	expect(details?.open).toBe(true);
+	expect(details?.querySelector('dt')?.textContent).toBe('Session ID');
+	expect(details?.querySelector('dd')?.textContent).toBe('chat-1');
 	fireEvent.click(screen.getByRole('button', { name: 'Approve admission' }));
 	fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
 	expect(onDecide.mock.calls).toEqual([
@@ -166,6 +176,30 @@ it.each(fullAccessCases)(
 		for (const text of [...labels, 'Requested by', 'central-1', 'Note', 'Run release checks.']) {
 			expect(screen.getByText(text)).toBeTruthy();
 		}
+		const primary = screen.getByText('Mode').closest('dl');
+		const note = primary?.previousElementSibling;
+		expect(note?.matches('[data-sb-approval-note]')).toBe(true);
+		expect(note?.querySelector('p')?.textContent).toBe('Run release checks.');
+		const details = screen.getByText('Technical details').closest('details');
+		expect(details?.open).toBe(false);
+		fireEvent.click(screen.getByText('Technical details'));
+		expect(details?.open).toBe(true);
+		expect(
+			Array.from(
+				details?.querySelectorAll('dt') ?? [],
+				(term: Element): string => term.textContent ?? '',
+			),
+		).toEqual(
+			target.kind === 'createSession'
+				? ['Operation ID', 'Requested by']
+				: ['Session ID', 'Central session', 'Requested by'],
+		);
+		expect(details?.textContent).toContain('central-1');
+		expect(screen.getByRole('heading').nextElementSibling?.textContent).toBe(
+			target.kind === 'createSession'
+				? `Starts a new session on acp-codex in release-lab with ${target.mode === 'auto' ? 'auto' : 'fullaccess'} without per-command approval.`
+				: 'Grants this running session in release-lab full access (bypass permissions) without per-command approval.',
+		);
 		const mode = screen.getByText('Mode').nextElementSibling;
 		expect(mode?.classList.contains('font-mono')).toBe(target.mode === 'fullAccess');
 		const approve = screen.getByRole('button', { name: 'Approve full access' });
@@ -467,3 +501,23 @@ it.each(terminalStates)(
 		}
 	},
 );
+
+it('keeps UUID machine and session identifiers out of the primary admission rows', (): void => {
+	const machineLabel = '019a3dce-2000-7000-8000-0000000000a1';
+	const agentSessionId = '019a3dce-2000-7000-8000-0000000000b2';
+	const { container } = render(
+		createElement(SessionActionApprovalCard, {
+			request: {
+				...baseRequest,
+				machineLabel,
+				subject: { ...baseRequest.subject, agentSessionId },
+			},
+			onDecide: vi.fn(),
+		}),
+	);
+	expect(container.querySelector('dl')?.textContent).toBe('Workspacerelease-labHarnessClaude Code');
+	const technical = container.querySelector('details');
+	expect(technical?.textContent).toContain('Machine ID');
+	expect(technical?.querySelector(`[title="${machineLabel}"]`)?.textContent).toBe('…000000a1');
+	expect(technical?.querySelector(`[title="${agentSessionId}"]`)?.textContent).toBe('…000000b2');
+});

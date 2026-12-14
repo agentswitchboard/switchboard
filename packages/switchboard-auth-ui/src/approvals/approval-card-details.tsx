@@ -83,6 +83,36 @@ export function ApprovalCardSurface({
 	);
 }
 
+export function decidedWorkspaceLabelClass(keepDecidedExpanded: boolean | undefined): string {
+	return keepDecidedExpanded === true
+		? 'max-w-48 truncate @sm:max-w-72'
+		: 'max-w-28 truncate @sm:max-w-44';
+}
+
+export function ApprovalTechnicalDetails({
+	children,
+}: {
+	readonly children: ReactNode;
+}): ReactElement {
+	return (
+		<details
+			data-sb-approval-technical-details=""
+			className="group rounded-lg border border-border-subtle bg-input/40 text-xs"
+		>
+			<summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2 font-medium text-muted-foreground select-none hover:text-foreground">
+				<span>Technical details</span>
+				<ChevronDownIcon
+					className="size-3.5 shrink-0 transition-transform group-open:rotate-180"
+					aria-hidden="true"
+				/>
+			</summary>
+			<dl className="flex flex-col divide-y divide-border-subtle border-t border-border-subtle">
+				{children}
+			</dl>
+		</details>
+	);
+}
+
 function ApprovalOutcome({
 	label,
 	detail,
@@ -163,7 +193,7 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 			{pane ? null : decided === undefined ? (
 				<WaitingApprovalHeader frozen={confirming}>{props.waitingHeader}</WaitingApprovalHeader>
 			) : props.keepDecidedExpanded === true ? (
-				<div className="flex flex-wrap items-center justify-between gap-2">
+				<div className="@container flex flex-wrap items-center justify-between gap-2">
 					<div className="flex min-w-0 flex-wrap items-center gap-1.5">
 						{decided.status}
 						{decided.workspace}
