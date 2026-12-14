@@ -158,7 +158,7 @@ async function seedApprovals({ harness, ownerId, organization }: NavigationSessi
 		id: controlledSignInIds.nextId(),
 		userId: ownerId,
 		name: 'Navigation passkey',
-		publicKey: 'test-only-public-key',
+		publicKey: Buffer.from('test-only-public-key').toString('base64'),
 		credentialID: controlledSignInIds.nextId(),
 		counter: 0,
 		deviceType: 'singleDevice',
