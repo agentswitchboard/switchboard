@@ -48,6 +48,7 @@ import {
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
+import { usePersonLinkStore } from './person-link-store';
 function ActiveBoardsPanel(props: BoardsInboxPanelProps): React.ReactElement {
 	const slots = useAgentSurfaceWorkbenchSlots();
 	return <BoardsInboxPanel {...props} {...slots} />;
@@ -81,7 +82,7 @@ const LOADING = { kind: 'loading' } as const;
 
 /**
  * The Workspaces Boards & Inbox tab: reads the person's inbox and every listed workspace's threads
- * over its own person link, and opens the shell's composer for Reply on Board and Nudge. It never
+ * over the organization's link, and opens the shell's composer for Reply on Board and Nudge. It never
  * writes: a post or nudge leaves only when the person presses Send in the composer.
  */
 export function WorkspaceBoardsTab(props: {
@@ -91,8 +92,9 @@ export function WorkspaceBoardsTab(props: {
 	readonly ports: PersonLinkCallPorts;
 }): React.ReactElement {
 	const { organizationId, workspaces, ports } = props;
-	const [link] = React.useState<OrganizationAdminLink>(() =>
-		createOrganizationAdminLink({ organizationId, ports }),
+	const shared = usePersonLinkStore();
+	const [link] = React.useState<OrganizationAdminLink>(
+		() => shared?.link ?? createOrganizationAdminLink({ organizationId, ports }),
 	);
 	const [threads, setThreads] = React.useState<BoardLoadable<readonly BoardThreadView[]>>(LOADING);
 	const [inbox, setInbox] = React.useState<BoardLoadable<readonly BoardInboxItemView[]>>(LOADING);
@@ -115,7 +117,21 @@ export function WorkspaceBoardsTab(props: {
 		() => layoutStore?.load() ?? defaultWorkbenchPaneSplit,
 	);
 
-	React.useEffect(() => (): void => link.close(), [link]);
+	// A Board post confirmed from the composer shows at once: the open thread's posts reload in
+	// place (no loading state), and the thread list re-reads its counts and previews behind it.
+	const lastConfirmedBoardPost = compose?.lastConfirmedBoardPost ?? null;
+	const refreshedOperationIdRef = React.useRef<string | null>(
+		lastConfirmedBoardPost?.operationId ?? null,
+	);
+
+	React.useEffect(
+		() => (): void => {
+			postsReadSeqRef.current += 1;
+			refreshedOperationIdRef.current = null;
+			if (!shared) link.close();
+		},
+		[link, shared],
+	);
 
 	React.useEffect(() => {
 		if (workspaces === null) return;
@@ -139,12 +155,6 @@ export function WorkspaceBoardsTab(props: {
 		};
 	}, [link, workspaces, ports.nextId]);
 
-	// A Board post confirmed from the composer shows at once: the open thread's posts reload in
-	// place (no loading state), and the thread list re-reads its counts and previews behind it.
-	const lastConfirmedBoardPost = compose?.lastConfirmedBoardPost ?? null;
-	const refreshedOperationIdRef = React.useRef<string | null>(
-		lastConfirmedBoardPost?.operationId ?? null,
-	);
 	React.useEffect(() => {
 		if (lastConfirmedBoardPost === null || workspaces === null) return;
 		const { workspaceId, threadId, operationId } = lastConfirmedBoardPost;

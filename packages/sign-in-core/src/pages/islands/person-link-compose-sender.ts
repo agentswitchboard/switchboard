@@ -62,6 +62,7 @@ function failedWithoutAnswer(
 				failure: 'refused',
 				message: `Switchboard refused the call (${outcome.reason.kind}).`,
 			};
+		case 'signed-out':
 		case 'unavailable':
 		case 'not-confirmed':
 			return { kind: 'failed', failure: 'uncertain', message: noAnswerMessage };
@@ -78,8 +79,9 @@ function failedWithoutAnswer(
 export function createPersonLinkComposeSender(props: {
 	readonly organizationId: OrganizationId;
 	readonly ports: PersonLinkCallPorts;
+	readonly link?: OrganizationAdminLink;
 }): ComposeRequestSender {
-	let link: OrganizationAdminLink | null = null;
+	let link: OrganizationAdminLink | null = props.link ?? null;
 	function currentLink(): OrganizationAdminLink {
 		link ??= createOrganizationAdminLink({
 			organizationId: props.organizationId,

@@ -131,6 +131,9 @@ it('for a person with no enrolled passkey, one press opens the step-up dialog on
 
 	// Act
 	await click(cardButton(approvalId, 'Approve admission'));
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
 
 	// Assert
 	expect(decisionLinks(central)).toEqual([1]);

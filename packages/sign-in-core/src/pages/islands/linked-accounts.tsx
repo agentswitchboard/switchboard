@@ -8,7 +8,8 @@ import {
 	type LinkedAccountRow,
 } from '#sign-in-core/pages/islands/linked-accounts-card';
 import type { SecondFactorCode } from '#sign-in-core/pages/islands/organization-admin-calls';
-import { StepUpConfirmation } from '#sign-in-core/pages/islands/organization-admin-step-up';
+
+import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
 
 /**
  * What the island reads from the browser, injected so tests can stand in for sign-in. The page's

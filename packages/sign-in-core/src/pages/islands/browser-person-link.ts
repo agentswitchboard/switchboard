@@ -30,7 +30,7 @@ export interface BrowserLinkSocket {
 	readonly readyState: number;
 	send(text: string): void;
 	close(code: number): void;
-	addEventListener(type: 'message', listener: (message: MessageEvent) => void): void;
+	addEventListener(type: 'message', listener: (message: Event) => void): void;
 	addEventListener(
 		type: 'open' | 'close',
 		listener: (event: CloseEvent | Event) => void,
@@ -49,8 +49,8 @@ export interface BrowserLinkSocket {
  *
  * A browser does not see a refused upgrade's status, so a link that does not open is reported
  * on one more mint (`previousAttempt: 'not-opened'`), which lets sign-in recover an organization
- * central forgot, and dialled once more. A refused mint, or a second link that does not open,
- * is `not-opened`; nothing retries again. Each dial and pending read has its own deadline.
+ * central forgot, and dialled once more. A mint that loses admission ends the session. Other refused
+ * mints and a second failed dial are unavailable. Nothing retries again. Each dial and pending read has its own deadline.
  */
 export async function openBrowserPersonLink(props: {
 	readonly organizationId: string;
@@ -72,6 +72,7 @@ async function mintAndDial(
 	request: PersonLinkTokenRequest,
 ): Promise<MintAndDial> {
 	const answer = await mintWebToken(props, request);
+	if (answer === 'signed-out') return { kind: 'settled', connection: { kind: 'signed-out' } };
 	if (
 		answer === null ||
 		!isDialablePersonLinkUrl({
@@ -88,7 +89,7 @@ async function mintAndDial(
 async function mintWebToken(
 	props: { readonly organizationId: string; readonly ports: BrowserPersonLinkPorts },
 	request: PersonLinkTokenRequest,
-): Promise<PersonLinkTokenAnswer | null> {
+): Promise<PersonLinkTokenAnswer | 'signed-out' | null> {
 	try {
 		const preboot =
 			request.previousAttempt === undefined
@@ -104,6 +105,8 @@ async function mintWebToken(
 					body: JSON.stringify(request),
 				},
 			));
+		if (response.status === 401 || response.status === 303 || response.type === 'opaqueredirect')
+			return 'signed-out';
 		if (response.status !== 200) return null;
 		const parsed = personLinkTokenAnswerSchema.safeParse(await response.json());
 		return parsed.success ? parsed.data : null;
@@ -138,6 +141,7 @@ async function dialCentral(
 	}
 	const events: PersonLinkSocketEvent[] = [];
 	let closedEvent: PersonLinkSocketEvent | null = null;
+	let onClose: (() => void) | undefined;
 	let waiting: ((event: PersonLinkSocketEvent) => void) | null = null;
 	function deliver(event: PersonLinkSocketEvent): void {
 		if (waiting === null) {
@@ -155,7 +159,8 @@ async function dialCentral(
 		closeStalledSocket(1000);
 		opening.resolve(false);
 	}, ports.openTimeoutMs ?? 10_000);
-	socket.addEventListener('message', (message: MessageEvent): void => {
+	socket.addEventListener('message', (message: Event): void => {
+		if (!(message instanceof MessageEvent)) return;
 		if (closedEvent === null && typeof message.data === 'string')
 			deliver({ kind: 'text', text: message.data });
 	});
@@ -173,10 +178,15 @@ async function dialCentral(
 		opening.resolve(false);
 		closedEvent = { kind: 'closed', code: closed instanceof CloseEvent ? closed.code : 1006 };
 		deliver(closedEvent);
+		onClose?.();
 	});
 	if (!(await opening.promise)) return { kind: 'not-opened' };
 	return {
 		kind: 'open',
+		onClose: (listener) => {
+			onClose = listener;
+			if (closedEvent !== null) listener();
+		},
 		isOpen: (): boolean => closedEvent === null && socket.readyState === webSocketOpenState,
 		close: (): void => {
 			if (closedEvent === null) socket.close(1000);

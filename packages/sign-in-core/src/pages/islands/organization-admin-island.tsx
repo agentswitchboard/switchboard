@@ -21,13 +21,9 @@ import {
 	LiveSwitchboardShell,
 } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import {
-	createOrganizationAdminLink,
-	maxWorkspaceListingPages,
+	listWorkspacePages,
 	type OrganizationAdminLink,
-	type OrganizationAdminCallOutcome,
 	type OrganizationAdminPorts,
-	type PersonLinkCallPorts,
-	type PersonLinkConnection,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import { canJoinWorkspacesAsOwnerForState } from '#sign-in-core/pages/islands/organization-admin-shell-capabilities';
 import {
@@ -45,7 +41,11 @@ import {
 	readCreateWorkspaceDraftFromSearch,
 	type CreateWorkspaceDraftInput,
 } from './create-workspace-draft-url';
-
+import {
+	createPersonLinkStore,
+	PersonLinkStoreProvider,
+	usePersonLinkStore,
+} from './person-link-store';
 const viewerSessionSchema = z.object({
 	user: z.object({ id: z.string().min(1) }).optional(),
 });
@@ -98,39 +98,52 @@ function ManageLoading(): ReactElement {
 
 type BoardsDirectory =
 	| { readonly kind: 'listed'; readonly workspaces: readonly OrganizationWorkspace[] }
-	| { readonly kind: 'refused'; readonly reason: string }
-	| { readonly kind: 'unavailable' };
+	| Exclude<Awaited<ReturnType<typeof listWorkspacePages>>, { kind: 'listed' }>;
 
-/** Boards needs the caller's workspace directory without the Manage audit read. */
+/** Apply the same visibility rule as Manage, without requesting the audit log. */
 async function listBoardsDirectory(
 	link: OrganizationAdminLink,
 	owner: boolean,
 ): Promise<BoardsDirectory> {
-	const workspaces: OrganizationWorkspace[] = [];
-	let after: string | null = null;
-	for (let count = 0; count < maxWorkspaceListingPages; count += 1) {
-		const page: OrganizationAdminCallOutcome<'listOrganizationWorkspaces'> = await link.sendOnce({
-			call: 'listOrganizationWorkspaces',
-			body: { operationId: signedInPersonLink.nextId(), after, limit: 100 },
-		});
-		if (page.kind === 'link-refused') return { kind: 'refused', reason: page.reason.kind };
-		if (page.kind !== 'answered') return { kind: 'unavailable' };
-		let last: string | null = after;
-		for (const { workspace, callerMembership } of page.answer.workspaces) {
-			if (last !== null && workspace.workspaceId <= last) return { kind: 'unavailable' };
-			last = workspace.workspaceId;
-			// Match the Manage directory's visibility rule, including pending memberships.
-			if (owner || callerMembership !== 'notMember') workspaces.push(workspace);
-		}
-		const next: string | null = page.answer.next;
-		if (next === null) return { kind: 'listed', workspaces };
-		if (next !== last || next === after) return { kind: 'unavailable' };
-		after = next;
-	}
-	return { kind: 'unavailable' };
+	const directory = await listWorkspacePages({
+		link,
+		confirmSecondFactor: async () => false,
+		nextId: signedInPersonLink.nextId,
+	});
+	if (directory.kind !== 'listed') return directory;
+	return {
+		kind: 'listed',
+		workspaces: directory.entries
+			.filter((entry) => owner || entry.callerMembership !== 'notMember')
+			.map((entry) => entry.workspace),
+	};
 }
 
-function OrganizationAdminShellRoute(props: {
+function OrganizationAdminShellRoute(
+	props: React.ComponentProps<typeof WorkspaceRoute>,
+): ReactElement {
+	const shared = usePersonLinkStore();
+	const [store] = React.useState(
+		() =>
+			shared ??
+			createPersonLinkStore({
+				organizationId: props.state.organizationId,
+				ports: signedInPersonLink,
+			}),
+	);
+	React.useEffect(
+		() => () => {
+			if (!shared) store.close();
+		},
+		[shared, store],
+	);
+	return (
+		<PersonLinkStoreProvider value={store}>
+			<WorkspaceRoute {...props} />
+		</PersonLinkStoreProvider>
+	);
+}
+function WorkspaceRoute(props: {
 	readonly state: Extract<SignInIslandState, { readonly kind: 'organization-admin' }> & {
 		readonly navigation?: SignedInNavigationState;
 	};
@@ -196,46 +209,18 @@ function OrganizationAdminShellRoute(props: {
 	);
 	const [directoryStatus, setDirectoryStatus] = React.useState('');
 	const owner = canJoinWorkspacesAsOwnerForState(state);
-	const { organizationId } = state;
-	// Boards owns its own ordered client. Hand it the idle connection only after the
-	// directory has consumed its final reply, so there is never a second reader.
-	const takeListedConnection = React.useRef<(() => PersonLinkConnection | undefined) | null>(null);
-	const [boardPorts] = React.useState<PersonLinkCallPorts>(() => ({
-		nextId: signedInPersonLink.nextId,
-		openPersonLink: async (id) => {
-			const listed = takeListedConnection.current?.();
-			if (listed?.kind === 'open' && listed.isOpen()) return listed;
-			return signedInPersonLink.openPersonLink(id);
-		},
-	}));
+	const store = usePersonLinkStore();
 	React.useEffect(() => {
-		if (manageOpened) return undefined;
+		if (manageOpened || !store) return undefined;
 		let active = true;
-		let handedOff = false;
-		let connection: PersonLinkConnection | undefined;
-		const link = createOrganizationAdminLink({
-			organizationId,
-			ports: {
-				nextId: signedInPersonLink.nextId,
-				openPersonLink: async (id) => {
-					connection = await signedInPersonLink.openPersonLink(id);
-					return connection;
-				},
-			},
-		});
-		void listBoardsDirectory(link, owner)
+		void listBoardsDirectory(store.link, owner)
 			.catch((): BoardsDirectory => ({ kind: 'unavailable' }))
-			.then((result): void => {
-				if (!active) return;
+			.then((result) => {
+				if (!active || !store.isActive()) return;
 				switch (result.kind) {
 					case 'listed':
-						takeListedConnection.current = () => {
-							takeListedConnection.current = null;
-							handedOff = true;
-							return connection;
-						};
 						handleWorkspacesChanged(result.workspaces);
-						return;
+						break;
 					case 'refused':
 						setDirectoryStatus(`Central refused: ${result.reason}`);
 						break;
@@ -245,14 +230,11 @@ function OrganizationAdminShellRoute(props: {
 					default:
 						result satisfies never;
 				}
-				link.close();
 			});
 		return (): void => {
 			active = false;
-			takeListedConnection.current = null;
-			if (!handedOff) link.close();
 		};
-	}, [manageOpened, organizationId, owner, handleWorkspacesChanged]);
+	}, [manageOpened, store, owner, handleWorkspacesChanged]);
 	const handleSubTabChange = React.useCallback((tab: WorkspacesSubTab): void => {
 		setActiveSubTab(tab);
 		if (tab === 'manage') setManageOpened(true);
@@ -329,7 +311,7 @@ function OrganizationAdminShellRoute(props: {
 					manage={admin}
 					organizationId={state.organizationId}
 					workspaces={boardWorkspaces}
-					ports={boardPorts}
+					ports={signedInPersonLink}
 					onTabChange={handleSubTabChange}
 				/>
 			</AgentBoardsActive.Provider>

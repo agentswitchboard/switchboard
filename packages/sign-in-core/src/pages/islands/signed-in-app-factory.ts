@@ -3,6 +3,7 @@ import type {
 	ExtraNavDescriptor as ShellExtraNavDescriptor,
 	ExtraNavIcon,
 } from '@agent-collaboration/switchboard-ui';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import {
 	createRootRoute,
 	createRoute,
@@ -17,6 +18,7 @@ import {
 	lazy,
 	Suspense,
 	useMemo,
+	useEffect,
 	useState,
 	type MouseEvent as ReactMouseEvent,
 	type ComponentType,
@@ -36,11 +38,32 @@ import {
 
 import { SignedInAppShell, signedInPersonLink } from './live-switchboard-shell';
 import {
+	createSignedInQueryClient,
+	signInQueryOptions,
+	signInQueryKey,
+} from './person-link-query-factories';
+import {
+	PersonLinkStoreProvider,
+	usePersonLinkSnapshot,
+	type PersonLinkStore,
+} from './person-link-store';
+import {
 	signedInRouteAnswerSchema,
 	type SignedInAppState,
 	type SignedInRouteAnswer,
 } from './sign-in-island-state';
+import { createSignedInSession, SessionContext, type SignedInSession } from './signed-in-session';
 
+function ActiveSession({
+	store,
+	children,
+}: {
+	readonly store: PersonLinkStore;
+	readonly children?: ReactElement;
+}): ReactElement | null {
+	const { status } = usePersonLinkSnapshot(store);
+	return status === 'closed' || status === 'signed-out' ? null : (children ?? null);
+}
 type RouteView = ComponentType<{ readonly state: SignedInAppState }>;
 interface ExtraNavDescriptor {
 	readonly icon?: ExtraNavIcon;
@@ -68,6 +91,9 @@ interface NavItem extends ExtraNavDescriptor {
 }
 
 interface SignedInApp {
+	readonly session: SignedInSession | undefined;
+	readonly queryClient: QueryClient;
+	readonly dispose: () => void;
 	readonly router: AnyRouter;
 	readonly navItems: readonly NavItem[];
 }
@@ -196,6 +222,7 @@ function refusal(): ReactElement {
 }
 
 interface AppOptions {
+	readonly reload?: () => void;
 	readonly initialState?: SignedInAppState;
 	readonly history?: RouterHistory;
 	readonly extraRoutes?: readonly RouteContribution[];
@@ -230,7 +257,36 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		}
 	}
 
+	const queryClient = createSignedInQueryClient();
+	let session: SignedInSession | undefined;
+	let activeNavigation = initialState?.navigation;
+	let disposed = false;
+	function start(navigation: SignedInNavigationState): SignedInSession {
+		activeNavigation = navigation;
+		return createSignedInSession({
+			navigation,
+			ports: signedInPersonLink,
+			queryClient,
+			replaceDocument,
+			pathname: () => router.state.location.pathname,
+		});
+	}
+	function revalidate(event: PageTransitionEvent): void {
+		if (!event.persisted) return;
+		session?.store.close();
+		queryClient.clear();
+		if (options.reload) options.reload();
+		else location.reload();
+	}
+	function dispose(): void {
+		if (disposed) return;
+		disposed = true;
+		if (typeof window !== 'undefined') window.removeEventListener('pageshow', revalidate);
+		session?.store.close();
+		queryClient.clear();
+	}
 	function Shell(): ReactElement {
+		useEffect(() => dispose, []);
 		const router = useRouter();
 		const match = useRouterState({ select: (state) => state.matches.at(-1) });
 		const data: unknown = match?.loaderData;
@@ -245,7 +301,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		if (admitted && admitted.navigation !== lastValidNavigation)
 			setLastValidNavigation(admitted.navigation);
 		const navigation = admitted?.navigation ?? lastValidNavigation;
-		if (!navigation) return refusal();
+		if (!navigation || !session) return refusal();
 		const onNavigate = (href: string): void => {
 			void router.navigate({ to: href });
 		};
@@ -269,7 +325,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				});
 			}
 		}
-		return createElement(
+		const frame = createElement(
 			SignedInAppShell,
 			{
 				navigation,
@@ -285,6 +341,19 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 					)
 				: refusalCard(onNavigate),
 		);
+		return createElement(
+			QueryClientProvider,
+			{ client: queryClient },
+			createElement(
+				SessionContext.Provider,
+				{ value: session },
+				createElement(
+					PersonLinkStoreProvider,
+					{ value: session.store },
+					createElement(ActiveSession, { store: session.store }, frame),
+				),
+			),
+		);
 	}
 
 	let bootstrap = initialState;
@@ -299,23 +368,36 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 			path: entry.path,
 			shouldReload: true,
 			loader: async ({ location: destination, abortController }): Promise<SignedInRouteAnswer> => {
+				if (disposed || session?.store.isActive() === false) return { kind: 'refused' };
 				const first = bootstrap;
 				bootstrap = undefined;
 				if (first && correspondsTo(first, destination.pathname, entry.id)) return first;
-				const answer = await loadSignedInRoute({
-					href: destination.pathname + destination.searchStr,
-					signal: abortController.signal,
-					replaceDocument,
-					...(entry.id === undefined ? {} : { routeId: entry.id }),
-				});
+				const href = destination.pathname + destination.searchStr;
+				const generation = session?.store.getSnapshot().sessionGeneration ?? 0;
+				const key = signInQueryKey(generation, signedInRouteContextPath, { href });
+				const answer = await queryClient.fetchQuery(
+					signInQueryOptions(key, () =>
+						loadSignedInRoute({
+							href,
+							signal: abortController.signal,
+							replaceDocument: (url) => {
+								if (url.startsWith('/sign-in') && session) session.leave(url);
+								else replaceDocument(url);
+							},
+							...(entry.id === undefined ? {} : { routeId: entry.id }),
+						}),
+					),
+				);
+				if (disposed || abortController.signal.aborted) return { kind: 'refused' };
+				if (answer.kind === 'signed-in-app' && !session) session = start(answer.navigation);
 				if (
 					answer.kind === 'signed-in-app' &&
-					initialState &&
-					(answer.navigation.personId !== initialState.navigation.personId ||
+					activeNavigation &&
+					(answer.navigation.personId !== activeNavigation.personId ||
 						answer.navigation.activeOrganization.organizationId !==
-							initialState.navigation.activeOrganization.organizationId)
+							activeNavigation.activeOrganization.organizationId)
 				) {
-					if (!abortController.signal.aborted) replaceDocument('/approvals');
+					session?.switchOrganization();
 					return { kind: 'refused' };
 				}
 				return answer;
@@ -353,5 +435,15 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 					},
 				],
 	);
-	return { router, navItems };
+	if (initialState) session = start(initialState.navigation);
+	if (typeof window !== 'undefined') window.addEventListener('pageshow', revalidate);
+	return {
+		router,
+		navItems,
+		queryClient,
+		get session() {
+			return session;
+		},
+		dispose,
+	};
 }

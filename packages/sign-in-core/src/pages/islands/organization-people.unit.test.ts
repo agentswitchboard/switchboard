@@ -362,6 +362,9 @@ it('when sign-in needs a recent factor, confirms it and sends the same invite on
 
 	// Act
 	await invite('new@example.invalid');
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
 	await until('the step-up is shown', () => document.getElementById('step-up-app') !== null);
 	await React.act(async (): Promise<void> => {
 		setInput('#step-up-app-code', '123456');
@@ -391,6 +394,9 @@ async function overlapInviteAndRemove(central: ReturnType<typeof managedTranspor
 		text('[aria-label="Members"]').includes('member@example.invalid'),
 	);
 	await invite('new@example.invalid');
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
 	await until(
 		'the invite asks for confirmation',
 		() => document.getElementById('step-up') !== null,

@@ -298,7 +298,13 @@ it.each([
 	expect(ScriptedWebSocket.constructed).toHaveLength(0);
 });
 
-it.each([401, 403, 429, 503])(
+it.each([401, 303])('ends admission at mint %i without a recovery or dial', async (status) => {
+	const { ports, mints } = scriptedPorts([new Response(null, { status })]);
+	expect(await openBrowserPersonLink({ organizationId, ports })).toEqual({ kind: 'signed-out' });
+	expect(mints).toHaveLength(1);
+	expect(ScriptedWebSocket.constructed).toHaveLength(0);
+});
+it.each([403, 429, 503])(
 	'a mint refused %i is not opened, with no dial and no second mint',
 	async (status) => {
 		// Arrange

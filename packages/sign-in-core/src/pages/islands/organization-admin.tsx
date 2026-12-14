@@ -7,7 +7,6 @@ import {
 import * as React from 'react';
 import { z } from 'zod';
 
-import { fleetAdminCreateWords } from '#sign-in-core/organizations/fleet-admin-create-words';
 import {
 	createOrganizationAdminLink,
 	createOrganizationWorkspace,
@@ -48,6 +47,16 @@ import {
 	readCreateWorkspaceDraftFromSearch,
 	type CreateWorkspaceDraftInput,
 } from './create-workspace-draft-url';
+import {
+	createOutcomeWords,
+	revokeOutcomeWords,
+	workspaceConfirmationHeading,
+} from './organization-admin-outcomes';
+import {
+	organizationAdminOverviewQueryOptions,
+	PersonLinkQueryFailure,
+} from './person-link-query-factories';
+import { usePersonLinkStore } from './person-link-store';
 
 export {
 	describeChangeRecord,
@@ -55,46 +64,6 @@ export {
 	readCreateWorkspaceDraftFromSearch,
 	type CreateWorkspaceDraftInput,
 };
-
-function createOutcomeWords(outcome: CreateWorkspaceOutcome): string {
-	switch (outcome.kind) {
-		case 'created':
-			return fleetAdminCreateWords.created;
-		case 'name-in-use':
-			return fleetAdminCreateWords.nameInUse;
-		case 'name-in-use-unconfirmed':
-			return 'Central could not confirm whether this request already created the workspace. Try again; it will not create two.';
-		case 'conflict':
-			return fleetAdminCreateWords.conflict;
-		case 'refused':
-			return `Central refused: ${outcome.reason}`;
-		case 'not-confirmed':
-			return 'Not confirmed; nothing was sent.';
-		case 'unavailable':
-			return 'Central is unavailable. Try again.';
-		default:
-			return outcome satisfies never;
-	}
-}
-
-function revokeOutcomeWords(outcome: RevokeMachineEnrollmentOutcome): string {
-	switch (outcome.kind) {
-		case 'revoked':
-			return 'Machine enrollment revoked.';
-		case 'not-found':
-			return 'No active enrollment matched that ID.';
-		case 'already-ended':
-			return 'That machine enrollment was already ended.';
-		case 'refused':
-			return `Central refused: ${outcome.reason}`;
-		case 'not-confirmed':
-			return 'Not confirmed; nothing was sent.';
-		case 'unavailable':
-			return 'Central is unavailable. Try again.';
-		default:
-			return outcome satisfies never;
-	}
-}
 
 type OverviewView = { readonly kind: 'loading' } | OrganizationAdminOverview;
 
@@ -149,9 +118,15 @@ export interface OrganizationAdminProps {
  */
 function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactElement {
 	const { ports, createDraft, onWorkspacesChanged } = props;
-	const [link] = React.useState<OrganizationAdminLink>(() =>
-		createOrganizationAdminLink({ organizationId: props.organizationId, ports }),
-	);
+	const store = usePersonLinkStore();
+	const mounted = React.useRef(true);
+	const [link] = React.useState<OrganizationAdminLink>(() => {
+		if (!store) return createOrganizationAdminLink({ organizationId: props.organizationId, ports });
+		return {
+			...store.link,
+			call: (request, confirm) => store.call(request, confirm, () => mounted.current),
+		};
+	});
 	const [status, say] = React.useState('');
 	const [statusTone, setStatusTone] = React.useState<'info' | 'destructive'>('info');
 	const [overview, renderOverview] = React.useState<OverviewView>({ kind: 'loading' });
@@ -184,6 +159,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	const [revokeInvalid, setRevokeInvalid] = React.useState(false);
 	const [revokeInput, setRevokeInput] = React.useState('');
 	const [stepUpShown, renderStepUp] = React.useState(false);
+	const [stepUpAction, setStepUpAction] = React.useState<string>();
 	const [reloadPendingCommit, setReloadPendingCommit] = React.useState(false);
 	const [copiedWorkspaceId, setCopiedWorkspaceId] = React.useState<string | null>(null);
 	const [viewerPersonId, setViewerPersonId] = React.useState<string | undefined>(
@@ -214,17 +190,17 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		timer: null,
 		attempt: 0,
 	});
-	const mounted = React.useRef(true);
 	const onWorkspacesChangedRef = React.useRef(onWorkspacesChanged);
 	React.useEffect(() => {
 		onWorkspacesChangedRef.current = onWorkspacesChanged;
 	}, [onWorkspacesChanged]);
 
-	const confirmSecondFactor = React.useCallback((): Promise<boolean> => {
+	const confirmSecondFactor = React.useCallback((actionLabel?: string): Promise<boolean> => {
 		// After unmount nobody can answer a prompt: decline at once so no retry is sent.
 		if (!mounted.current) return Promise.resolve(false);
 		return new Promise<boolean>((resolve): void => {
 			pendingConfirmations.current.push(resolve);
+			setStepUpAction(actionLabel);
 			renderStepUp(true);
 		});
 	}, []);
@@ -251,10 +227,19 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	const fetchOverview = React.useCallback((): Promise<StartedOverview> => {
 		// Stamped when the read starts: a membership answer after this is newer than its listing.
 		const startedAt = orderClock.next();
-		return loadOrganizationAdminOverview({ link, confirmSecondFactor, nextId: ports.nextId })
-			.catch((): OrganizationAdminOverview => ({ kind: 'unavailable' }))
+		const input = { link, confirmSecondFactor, nextId: ports.nextId };
+		return (
+			store
+				? store.queryClient.fetchQuery(organizationAdminOverviewQueryOptions({ ...input, store }))
+				: loadOrganizationAdminOverview(input)
+		)
+			.catch((error: unknown): OrganizationAdminOverview => {
+				if (error instanceof PersonLinkQueryFailure && error.detail.kind === 'link-refused')
+					return { kind: 'refused', reason: error.detail.reason.kind };
+				return { kind: 'unavailable' };
+			})
 			.then((read): StartedOverview => ({ read, startedAt }));
-	}, [link, confirmSecondFactor, ports.nextId, orderClock]);
+	}, [link, confirmSecondFactor, ports.nextId, orderClock, store]);
 
 	const showOverview = React.useCallback(
 		({ read, startedAt }: StartedOverview, reread: boolean): void => {
@@ -295,9 +280,9 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		return (): void => {
 			mounted.current = false;
 			for (const resolve of waiting.splice(0)) resolve(false);
-			link.close();
+			if (!store) link.close();
 		};
-	}, [link, fetchOverview, showOverview]);
+	}, [link, fetchOverview, showOverview, store]);
 
 	React.useEffect(() => {
 		const loadViewer = ports.loadViewerPersonId;
@@ -370,13 +355,20 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	}): Promise<void> {
 		say('');
 		renderCreating(true);
+		const writeKey = 'createOrganizationWorkspace';
+		const createId =
+			store?.retainOperationId(
+				writeKey,
+				JSON.stringify([input.name, input.description]),
+				operationId.current,
+			) ?? operationId.current;
 		let outcome: CreateWorkspaceOutcome;
 		try {
 			outcome = await createOrganizationWorkspace({
 				link,
 				confirmSecondFactor,
 				body: {
-					operationId: operationId.current,
+					operationId: createId,
 					name: input.name,
 					description: input.description,
 				},
@@ -384,8 +376,12 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		} catch {
 			outcome = { kind: 'unavailable' };
 		}
+		if (store && outcome.kind !== 'unavailable' && outcome.kind !== 'name-in-use-unconfirmed') {
+			store.clearRetainedOperationId(writeKey, createId);
+			operationId.current = ports.nextId();
+		}
 		if (!mounted.current) return;
-		if (outcome.kind === 'name-in-use' || outcome.kind === 'conflict') {
+		if (!store && (outcome.kind === 'name-in-use' || outcome.kind === 'conflict')) {
 			operationId.current = ports.nextId();
 		}
 		setStatusTone(outcome.kind === 'created' ? 'info' : 'destructive');
@@ -457,6 +453,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		overview.kind === 'loaded' ? overview.workspaces : noWorkspaces;
 	const stepUp = stepUpShown ? (
 		<StepUpConfirmation
+			{...(stepUpAction ? { heading: workspaceConfirmationHeading(stepUpAction) } : {})}
 			verify={ports.verifySecondFactor}
 			{...(ports.confirmPasskey === undefined ? {} : { confirmPasskey: ports.confirmPasskey })}
 			finish={finishConfirmation}
@@ -471,8 +468,13 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	const liveWorkspacePorts = React.useMemo((): PersonLinkWorkspacePorts | undefined => {
 		if (injectedWorkspacePorts || !directoryLoaded) return undefined;
 		const readCallerMemberships: ReadCallerMemberships = () => latestListedMemberships.current;
-		return createPersonLinkWorkspacePorts({ link, readCallerMemberships });
-	}, [injectedWorkspacePorts, link, directoryLoaded]);
+		return createPersonLinkWorkspacePorts({
+			link,
+			readCallerMemberships,
+			store,
+			confirmSecondFactor,
+		});
+	}, [injectedWorkspacePorts, link, directoryLoaded, store, confirmSecondFactor]);
 	const membership = useWorkspaceMembersController({
 		membershipPort: injectedWorkspacePorts
 			? ports.workspaceMembershipPort
@@ -484,7 +486,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		workspaces,
 		viewerPersonId,
 		canJoinAsOwner: props.canJoinWorkspacesAsOwner === true,
-		confirmSecondFactor,
+		confirmSecondFactor: liveWorkspacePorts?.confirmSecondFactor ?? confirmSecondFactor,
 		nextId: ports.nextId,
 		stepUpSlot: stepUp,
 		onStatus: showMembershipStatus,

@@ -252,6 +252,9 @@ async function clickLinkGitHub(): Promise<void> {
 	await React.act(async (): Promise<void> => {
 		button('Link GitHub').click();
 	});
+	await React.act(async () => {
+		await vi.dynamicImportSettled();
+	});
 	await until('the confirmation is shown', () => document.getElementById('step-up') !== null);
 }
 

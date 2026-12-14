@@ -18,6 +18,8 @@ import type {
 	WorkspaceMembershipRequest,
 } from '#sign-in-core/person-link/workspace-membership-wire';
 
+import type { PersonLinkStore } from './person-link-store';
+
 /** The caller's own membership of each workspace the page's directory listing carried. */
 export type ReadCallerMemberships = () => readonly {
 	readonly workspaceId: string;
@@ -37,6 +39,7 @@ function sendOutcomeOf<Name extends 'workspaceMembership' | 'workspaceJoinReques
 		case 'not-confirmed':
 			return { kind: 'cancelled' };
 		case 'link-refused':
+		case 'signed-out':
 		case 'unavailable':
 			return { kind: 'unavailable' };
 		default:
@@ -50,12 +53,15 @@ function sendOutcomeOf<Name extends 'workspaceMembership' | 'workspaceJoinReques
  * step-up and keep a lost reply's operation ID, and renew the link after a confirmed step-up.
  */
 export interface PersonLinkWorkspacePorts {
+	readonly confirmSecondFactor: () => Promise<boolean>;
 	readonly membershipPort: WorkspaceMembershipPort;
 	readonly joinRequestPort: WorkspaceJoinRequestPort;
 }
 
 export function createPersonLinkWorkspacePorts(props: {
 	readonly link: OrganizationAdminLink;
+	readonly store?: PersonLinkStore | null;
+	readonly confirmSecondFactor?: (actionLabel?: string) => Promise<boolean>;
 	/**
 	 * The caller memberships the page's `listOrganizationWorkspaces` entries already carry; read
 	 * there, never asked of central again. Absent, no membership is shown rather than one invented.
@@ -63,16 +69,80 @@ export function createPersonLinkWorkspacePorts(props: {
 	readonly readCallerMemberships?: ReadCallerMemberships;
 }): PersonLinkWorkspacePorts {
 	const { link, readCallerMemberships } = props;
+	// sendWithStepUp supplies the same request object for its one retry.
+	// Pin that request's value only after confirmation, without retaining an abandoned sheet.
+	const membershipRetries = new WeakMap<WorkspaceMembershipRequest, WorkspaceMembershipRequest>();
+	const joinRetries = new WeakMap<WorkspaceJoinRequestOp, WorkspaceJoinRequestOp>();
+	let challenge: { generation: number; actionLabel: string; retainRetry: () => void } | undefined;
+	function capture<Request extends WorkspaceMembershipRequest | WorkspaceJoinRequestOp>(
+		retries: WeakMap<Request, Request>,
+		request: Request,
+	): {
+		readonly body: Request;
+		readonly onGeneration: (generation: number) => void;
+		readonly observe: (reply: WorkspaceMembershipReply | WorkspaceJoinRequestReply) => void;
+	} {
+		const retry = retries.get(request);
+		retries.delete(request);
+		const body = retry ?? structuredClone(request);
+		let generation = 0;
+		return {
+			body,
+			onGeneration: (value: number): void => {
+				generation = value;
+			},
+			observe: (reply: WorkspaceMembershipReply | WorkspaceJoinRequestReply): void => {
+				if (
+					props.store &&
+					!retry &&
+					reply.result === 'refused' &&
+					reply.reason.kind === 'secondFactorRequired'
+				) {
+					challenge = {
+						generation,
+						actionLabel: body.operation,
+						retainRetry: () => {
+							retries.set(request, body);
+						},
+					};
+				}
+			},
+		};
+	}
+	function renewAfterSecondFactor(): Promise<void> {
+		// In the SPA requestStepUp already retired the captured generation in order.
+		return props.store ? Promise.resolve() : link.renewLink();
+	}
 	return {
+		confirmSecondFactor: async () => {
+			const refused = challenge;
+			challenge = undefined;
+			if (!props.confirmSecondFactor) return false;
+			if (!props.store) return props.confirmSecondFactor();
+			if (!refused) return false;
+			const confirmed = await props.store.requestStepUp({
+				generation: refused.generation,
+				actionLabel: refused.actionLabel,
+				confirm: props.confirmSecondFactor,
+			});
+			if (confirmed) refused.retainRetry();
+			return confirmed;
+		},
 		membershipPort: {
 			send: async (
 				request: WorkspaceMembershipRequest,
 				shouldContinue?: ShouldContinue,
-			): Promise<WorkspaceSendOutcome<WorkspaceMembershipReply>> =>
-				sendOutcomeOf(
-					await link.sendOnce({ call: 'workspaceMembership', body: request }, shouldContinue),
-				),
-			renewAfterSecondFactor: (): Promise<void> => link.renewLink(),
+			): Promise<WorkspaceSendOutcome<WorkspaceMembershipReply>> => {
+				const attempt = capture(membershipRetries, request);
+				const result = await link.sendOnce(
+					{ call: 'workspaceMembership', body: attempt.body },
+					shouldContinue,
+					attempt.onGeneration,
+				);
+				if (result.kind === 'answered') attempt.observe(result.answer);
+				return sendOutcomeOf(result);
+			},
+			renewAfterSecondFactor,
 			// The directory listing carries each caller membership: no call of its own is sent.
 			listCallerMemberships: (): Promise<CallerMembershipsOutcome> =>
 				Promise.resolve({ kind: 'listed', entries: readCallerMemberships?.() ?? [] }),
@@ -81,11 +151,17 @@ export function createPersonLinkWorkspacePorts(props: {
 			send: async (
 				request: WorkspaceJoinRequestOp,
 				shouldContinue?: ShouldContinue,
-			): Promise<WorkspaceSendOutcome<WorkspaceJoinRequestReply>> =>
-				sendOutcomeOf(
-					await link.sendOnce({ call: 'workspaceJoinRequest', body: request }, shouldContinue),
-				),
-			renewAfterSecondFactor: (): Promise<void> => link.renewLink(),
+			): Promise<WorkspaceSendOutcome<WorkspaceJoinRequestReply>> => {
+				const attempt = capture(joinRetries, request);
+				const result = await link.sendOnce(
+					{ call: 'workspaceJoinRequest', body: attempt.body },
+					shouldContinue,
+					attempt.onGeneration,
+				);
+				if (result.kind === 'answered') attempt.observe(result.answer);
+				return sendOutcomeOf(result);
+			},
+			renewAfterSecondFactor,
 		},
 	};
 }

@@ -1,0 +1,103 @@
+import type { QueryClient } from '@tanstack/react-query';
+import { createContext } from 'react';
+
+import {
+	approvalContinuationSearch,
+	parseApprovalsDeeplinkPath,
+	signOutFailureMessage,
+	switchboardSignOutPath,
+	type SignedInNavigationState,
+} from '#sign-in-core/contracts/sign-in-navigation';
+
+import type { DeferredTaskMemory } from './agent-surface/deferred-agent-surface';
+import { browserLocalStorage } from './live-compose-nudge';
+import type { PersonLinkCallPorts } from './organization-admin-calls';
+import { createPersonLinkStore, type PersonLinkStore } from './person-link-store';
+
+export interface SignedInSession {
+	readonly store: PersonLinkStore;
+	readonly signOut: () => Promise<void>;
+	readonly switchOrganization: () => void;
+	readonly rememberTasks: (tasks: DeferredTaskMemory) => void;
+	readonly leave: (href: string) => void;
+}
+export const SessionContext = createContext<SignedInSession | null>(null);
+
+type Cleanup = typeof import('./agent-surface/agent-surface-sign-out');
+export async function postSignOut(
+	request: (path: string, init: RequestInit) => Promise<Response>,
+): Promise<void> {
+	const response = await request(switchboardSignOutPath, { method: 'POST', redirect: 'manual' });
+	if (response.type !== 'opaqueredirect') throw new Error(signOutFailureMessage);
+}
+
+export function createSignedInSession(props: {
+	readonly navigation: SignedInNavigationState;
+	readonly ports: PersonLinkCallPorts;
+	readonly queryClient: QueryClient;
+	readonly replaceDocument: (href: string) => void;
+	readonly pathname: () => string;
+}): SignedInSession {
+	let taskMemory: DeferredTaskMemory | null = null;
+	let signingOut: Promise<void> | undefined;
+	let leaving = false;
+	const { navigation, replaceDocument } = props;
+	const store = createPersonLinkStore({
+		organizationId: navigation.activeOrganization.organizationId,
+		ports: props.ports,
+		queryClient: props.queryClient,
+		onSignedOut: () => {
+			const target = parseApprovalsDeeplinkPath(props.pathname());
+			leave(
+				'/sign-in' +
+					(target.kind === 'deeplink' ? approvalContinuationSearch(target.requestId) : ''),
+			);
+		},
+	});
+	function clear(cleanup: Cleanup): void {
+		cleanup.clearAgentSurfaceForPerson({
+			taskMemory,
+			storage: browserLocalStorage(),
+			personId: navigation.personId ?? 'anon',
+			knownOrganizationIds: navigation.choices.map((choice) => choice.organizationId),
+		});
+	}
+	function leave(href: string, cleanup?: Cleanup): void {
+		if (leaving) return;
+		leaving = true;
+		store.close();
+		if (cleanup) {
+			try {
+				clear(cleanup);
+			} finally {
+				replaceDocument(href);
+			}
+		} else {
+			void import('./agent-surface/agent-surface-sign-out')
+				.then(clear)
+				.catch(() => {})
+				.finally(() => replaceDocument(href));
+		}
+	}
+	function signOut(): Promise<void> {
+		signingOut ??= import('./agent-surface/agent-surface-sign-out')
+			.then(async (cleanup) => {
+				await postSignOut(fetch);
+				leave('/sign-in', cleanup);
+			})
+			.catch((error: unknown) => {
+				signingOut = undefined;
+				throw error;
+			});
+		return signingOut;
+	}
+	return {
+		store,
+		signOut,
+		leave,
+		switchOrganization: () => leave('/approvals'),
+		rememberTasks: (tasks) => {
+			taskMemory = tasks;
+		},
+	};
+}
