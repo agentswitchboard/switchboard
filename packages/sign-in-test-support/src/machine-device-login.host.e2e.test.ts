@@ -83,7 +83,7 @@ async function confirmAndRetryDenyInBrowser(props: {
 			expect(denial.status()).toBe(403);
 			expect(await denial.json()).toEqual({
 				error: 'access_denied',
-				reason: { kind: 'secondFactorRequired', withinSeconds: 900 },
+				reason: { kind: 'secondFactorRequired', withinSeconds: 3_600 },
 			});
 			await browser.page.locator('[data-device-page-state="confirm-again"]').waitFor();
 			const retriedDeny = browser.page.waitForResponse(
@@ -321,7 +321,7 @@ it('matches device-login replay fixtures while approving one machine ID and rele
 		);
 		expect(mintBodies).toHaveLength(2);
 
-		const later = controlledSignInClock.now() + 901_000;
+		const later = controlledSignInClock.now() + 3_601_000;
 		authenticatorTime = epochMillisecondsSchema.parse(later);
 		expect(
 			(

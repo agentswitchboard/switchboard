@@ -552,7 +552,7 @@ const deviceDecisionError = z.strictObject({
 	error: z.literal('access_denied'),
 	reason: z.discriminatedUnion('kind', [
 		z.strictObject({ kind: z.literal('notPermitted') }),
-		z.strictObject({ kind: z.literal('secondFactorRequired'), withinSeconds: z.literal(900) }),
+		z.strictObject({ kind: z.literal('secondFactorRequired'), withinSeconds: z.literal(3_600) }),
 		z.strictObject({ kind: z.literal('unknownWorkspace') }),
 		z.strictObject({ kind: z.literal('machineInAnotherOrganization') }),
 		z.strictObject({ kind: z.literal('requestConflict') }),
@@ -570,10 +570,9 @@ function isDocumentedDeviceDecisionError(
 	return (
 		answer.status === 403 &&
 		(reason === 'notPermitted' ||
+			reason === 'secondFactorRequired' ||
 			(action === 'approve' &&
-				(reason === 'secondFactorRequired' ||
-					reason === 'unknownWorkspace' ||
-					reason === 'machineInAnotherOrganization')))
+				(reason === 'unknownWorkspace' || reason === 'machineInAnotherOrganization')))
 	);
 }
 
