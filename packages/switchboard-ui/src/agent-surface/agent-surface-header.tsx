@@ -1,3 +1,4 @@
+import { cn } from 'cn';
 import {
 	ChevronDownIcon,
 	PanelRightIcon,
@@ -5,6 +6,7 @@ import {
 	PictureInPicture2Icon,
 	SparklesIcon,
 	SquareMinusIcon,
+	XIcon,
 	type LucideIcon,
 } from 'lucide-react';
 import { useState, type PointerEvent, type ReactElement } from 'react';
@@ -77,6 +79,7 @@ export interface AgentSurfaceHeaderProps {
 	 * surface is always the sheet, so In pane, Float and Dock change nothing there.
 	 */
 	readonly showLocationMenu?: boolean;
+	readonly isSheet?: boolean;
 }
 
 /** The location menu (In pane, Float, Dock), portalled to the document so nothing clips it. */
@@ -141,7 +144,7 @@ function AgentSurfaceLocationMenu(props: {
  * floating, the header drags the surface.
  */
 export function AgentSurfaceHeader(props: AgentSurfaceHeaderProps): ReactElement {
-	const drag = props.drag;
+	const { drag, isSheet = false } = props;
 	return (
 		<div
 			data-agent-header=""
@@ -155,33 +158,50 @@ export function AgentSurfaceHeader(props: AgentSurfaceHeaderProps): ReactElement
 						onPointerUp: drag.onPointerEnd,
 						onPointerCancel: drag.onPointerEnd,
 					})}
-			className="flex shrink-0 items-center gap-2.5 border-b border-wb-border py-2 pr-2.5 pl-3"
+			className="flex shrink-0 flex-col border-b border-wb-border py-2 pr-2.5 pl-3"
 		>
-			<span
-				aria-hidden="true"
-				className="grid size-agent-spark shrink-0 place-items-center rounded-full border border-wb-border-selected bg-primary-tint text-primary-text"
-			>
-				<SparklesIcon className="size-3" />
-			</span>
-			<span data-agent-title="" className="min-w-0 truncate text-sm font-bold text-foreground">
-				{props.title}
-			</span>
-			<div className="ml-auto flex shrink-0 items-center gap-1.5">
-				{props.showLocationMenu === false ? null : (
-					<AgentSurfaceLocationMenu location={props.location} onMove={props.onMove} />
-				)}
-				<IconTooltip label="Minimize (Esc)" side="bottom">
-					<button
-						type="button"
-						aria-label="Minimize"
-						aria-keyshortcuts="Escape"
-						data-agent-control="minimize"
-						className="grid size-agent-control shrink-0 place-items-center rounded-md border border-wb-border bg-elevated text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-						onClick={props.onFold}
-					>
-						<SquareMinusIcon className="size-agent-control-icon" aria-hidden="true" />
-					</button>
-				</IconTooltip>
+			{isSheet ? (
+				<span
+					aria-hidden="true"
+					data-agent-sheet-handle=""
+					className="mx-auto mb-1.5 block h-1 w-10 rounded-full bg-border-strong"
+				/>
+			) : null}
+			<div className="flex items-center gap-2.5">
+				<span
+					aria-hidden="true"
+					className="grid size-agent-spark shrink-0 place-items-center rounded-full border border-wb-border-selected bg-primary-tint text-primary-text"
+				>
+					<SparklesIcon className="size-3" />
+				</span>
+				<span data-agent-title="" className="min-w-0 truncate text-sm font-bold text-foreground">
+					{props.title}
+				</span>
+				<div className="ml-auto flex shrink-0 items-center gap-1.5">
+					{props.showLocationMenu === false ? null : (
+						<AgentSurfaceLocationMenu location={props.location} onMove={props.onMove} />
+					)}
+					<IconTooltip label={isSheet ? 'Close (Esc)' : 'Minimize (Esc)'} side="bottom">
+						<button
+							type="button"
+							aria-label="Minimize"
+							aria-keyshortcuts="Escape"
+							data-agent-control="minimize"
+							data-agent-dismiss-icon={isSheet ? 'close' : 'minimize'}
+							className={cn(
+								'grid shrink-0 place-items-center rounded-md border border-wb-border bg-elevated text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+								isSheet ? 'size-8' : 'size-agent-control',
+							)}
+							onClick={props.onFold}
+						>
+							{isSheet ? (
+								<XIcon className="size-4" aria-hidden="true" />
+							) : (
+								<SquareMinusIcon className="size-agent-control-icon" aria-hidden="true" />
+							)}
+						</button>
+					</IconTooltip>
+				</div>
 			</div>
 		</div>
 	);

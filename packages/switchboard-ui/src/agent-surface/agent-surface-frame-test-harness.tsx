@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 import { SwitchboardShell } from '../shell/switchboard-shell';
@@ -31,6 +31,8 @@ export interface AgentSurfaceFrameHarnessProps {
 	readonly wideContent?: boolean;
 	/** Renders the card draft (default); `false` leaves the surface with no card. */
 	readonly withCard?: boolean;
+	readonly quickActions?: ReactNode;
+	/** Zero turns leaves the frame without an exchange. */
 	readonly turnCount?: number;
 	/** Text streaming into the last mounted turn. */
 	readonly replyText?: string;
@@ -99,11 +101,16 @@ export function AgentSurfaceFrameHarness(props: AgentSurfaceFrameHarnessProps): 
 									className="h-9 rounded-md border border-border bg-input px-3 text-sm"
 								/>
 							}
-							exchange={Array.from(
-								{ length: turnCount },
-								(_value: unknown, index: number): ReactElement =>
-									renderTurn(index, index === turnCount - 1 ? (props.replyText ?? '') : ''),
-							)}
+							quickActions={props.quickActions}
+							exchange={
+								turnCount === 0
+									? null
+									: Array.from(
+											{ length: turnCount },
+											(_value: unknown, index: number): ReactElement =>
+												renderTurn(index, index === turnCount - 1 ? (props.replyText ?? '') : ''),
+										)
+							}
 							card={
 								props.withCard === false ? null : (
 									<div className="flex flex-col gap-2">
