@@ -15,6 +15,7 @@ import {
 	type ReactNode,
 	type RefObject,
 } from 'react';
+import { flushSync } from 'react-dom';
 
 import { BrandMark } from '../ui/brand-mark';
 import { Button, buttonVariants } from '../ui/button';
@@ -337,6 +338,15 @@ function PhoneTopBar(props: {
 	readonly agentOpen?: boolean;
 }): ReactElement {
 	const { activeLabel, agentOpen = false, onOpenCommandBar, onOpenMenu, responsive } = props;
+	const handleCommandClick = (): void => {
+		if (onOpenCommandBar === undefined) return;
+		if (agentOpen) {
+			onOpenCommandBar();
+			return;
+		}
+		// Keep the mounted frame's focus change inside the tap that opens the keyboard.
+		flushSync(onOpenCommandBar);
+	};
 	return (
 		<header
 			data-sb-top-bar="phone"
@@ -385,7 +395,7 @@ function PhoneTopBar(props: {
 									? 'border-wb-border-selected bg-primary-tint text-primary-text'
 									: 'border-border-strong bg-input text-faint-foreground',
 							)}
-							onClick={onOpenCommandBar}
+							onClick={handleCommandClick}
 						>
 							<CommandIcon className="size-4" aria-hidden="true" />
 						</button>
