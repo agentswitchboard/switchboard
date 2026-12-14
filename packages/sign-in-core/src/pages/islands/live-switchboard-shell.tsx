@@ -14,6 +14,8 @@ import * as React from 'react';
 
 import {
 	signOutFailureMessage,
+	approvalContinuationSearch,
+	parseApprovalsDeeplinkPath,
 	switchboardSignOutPath,
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
@@ -22,7 +24,10 @@ import {
 	type DeferredTaskMemory,
 } from '#sign-in-core/pages/islands/agent-surface/deferred-agent-surface';
 import { AgentLocationProvider } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
-import { mintBrowserUuidV7 } from '#sign-in-core/pages/islands/browser-person-link';
+import {
+	mintBrowserUuidV7,
+	openBrowserPersonLink,
+} from '#sign-in-core/pages/islands/browser-person-link';
 import {
 	browserLocalStorage,
 	LiveComposeNudgeHost,
@@ -43,6 +48,35 @@ import {
 } from '#sign-in-core/pages/islands/person-organization-choice';
 
 import { clearAgentSurfaceForPerson } from './agent-surface/agent-surface-sign-out';
+
+function observeTokenMint(response: Response): Response {
+	if (response.status === 401 || response.status === 303 || response.type === 'opaqueredirect') {
+		const target = parseApprovalsDeeplinkPath(location.pathname);
+		location.replace(
+			'/sign-in' + (target.kind === 'deeplink' ? approvalContinuationSearch(target.requestId) : ''),
+		);
+	}
+	return response;
+}
+
+export const signedInPersonLink: PersonLinkCallPorts = {
+	nextId: mintBrowserUuidV7,
+	openPersonLink: (organizationId) =>
+		openBrowserPersonLink({
+			organizationId,
+			ports: {
+				WebSocket,
+				fetch: (input, init) =>
+					fetch(input, { ...init, redirect: 'manual' }).then(observeTokenMint),
+				consumePrebootTokenResponse: (id) => {
+					const preboot = window['__switchboardPrebootWebToken'];
+					if (preboot?.organizationId !== id) return undefined;
+					delete window['__switchboardPrebootWebToken'];
+					return preboot.promise.then(observeTokenMint);
+				},
+			},
+		}),
+};
 
 function routeForPage(page: SignedInNavigationState['page']): SwitchboardDestination {
 	switch (page) {
@@ -67,7 +101,8 @@ const LIVE_ROUTE_HREFS: Readonly<Partial<Record<SwitchboardDestination, string>>
 	security: '/me',
 };
 
-export function LiveSwitchboardShell(props: {
+interface ShellProps {
+	readonly onNavigate?: (href: string) => void;
 	readonly navigation: SignedInNavigationState;
 	readonly children?: React.ReactNode;
 	readonly topbarTitleSlot?: React.ReactNode;
@@ -92,7 +127,34 @@ export function LiveSwitchboardShell(props: {
 	readonly composeDraftStorage?: ComposeDraftStorage | null;
 	/** Mints each send's UUIDv7 operation ID; defaults to the browser's UUIDv7. */
 	readonly createOperationId?: () => string;
-}): React.ReactElement {
+}
+
+// Route views publish their toolbar and agent bindings to the persistent frame.
+// Standalone consumers still own their frame.
+const RouteShellContext = React.createContext<React.Dispatch<
+	React.SetStateAction<ShellProps | null>
+> | null>(null);
+
+export function LiveSwitchboardShell(props: ShellProps): React.ReactElement {
+	const publish = React.useContext(RouteShellContext);
+	React.useLayoutEffect(() => {
+		if (!publish) return undefined;
+		publish(props);
+		return (): void => publish(null);
+	}, [publish, props]);
+	return publish ? <>{props.children}</> : <SwitchboardFrame {...props} />;
+}
+
+export function SignedInAppShell(props: ShellProps): React.ReactElement {
+	const [slots, publish] = React.useState<ShellProps | null>(null);
+	return (
+		<SwitchboardFrame {...(slots?.navigation === props.navigation ? slots : {})} {...props}>
+			<RouteShellContext.Provider value={publish}>{props.children}</RouteShellContext.Provider>
+		</SwitchboardFrame>
+	);
+}
+
+function SwitchboardFrame(props: ShellProps): React.ReactElement {
 	const { navigation, personLink, onSendComposeRequest } = props;
 	const activeOrganizationId = navigation.activeOrganization.organizationId;
 	const [composeDraftStorage] = React.useState((): ComposeDraftStorage | null =>
@@ -169,6 +231,7 @@ export function LiveSwitchboardShell(props: {
 	return (
 		<AgentLocationProvider key={`${navigation.personId ?? 'anon'}:${activeOrganizationId}`}>
 			<DeferredAgentSurface
+				{...(props.onNavigate ? { onNavigate: props.onNavigate } : {})}
 				navigation={navigation}
 				{...(taskMemory === null ? {} : { taskMemory })}
 				onMemoryReady={setTaskMemory}
@@ -205,7 +268,9 @@ export function LiveSwitchboardShell(props: {
 						onSelectOrganization={handleSelectOrganization}
 						onSelectRoute={(route): void => {
 							const href = LIVE_ROUTE_HREFS[route];
-							if (href !== undefined) location.assign(href);
+							if (href === undefined) return;
+							if (props.onNavigate) props.onNavigate(href);
+							else location.assign(href);
 						}}
 						onSignOut={handleSignOut}
 						banner={

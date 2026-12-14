@@ -577,11 +577,31 @@ function isDocumentedDeviceDecisionError(
 	);
 }
 
+const signedOutRouteContext = z.strictObject({
+	kind: z.literal('signed-out'),
+	signInLocation: z.string().regex(/^\/sign-in(?:\?approval=[0-9a-f-]{36})?$/u),
+});
+
+const setupRouteContext = z.strictObject({
+	kind: z.literal('redirect'),
+	location: z.string().regex(/^\/owner-ready(?:\?.*)?$/u),
+});
+
+function isDocumentedSignedInRouteContextRefusal(
+	answer: Pick<ObservedRequestAnswer, 'status' | 'body'>,
+): boolean {
+	return (
+		(answer.status === 401 && signedOutRouteContext.safeParse(answer.body).success) ||
+		(answer.status === 403 && setupRouteContext.safeParse(answer.body).success)
+	);
+}
+
 export function assertGenericRefusalBody(
 	answer: Pick<ObservedRequestAnswer, 'status' | 'body' | 'bodyKind' | 'headers'>,
 	options: {
 		readonly htmlRefusalDocumented?: boolean;
 		readonly deviceDecisionRefusal?: 'approve' | 'deny';
+		readonly signedInRouteContextRefusal?: true;
 	} = {},
 ): void {
 	if (answer.status < 400 || answer.bodyKind === 'empty') return;
@@ -599,6 +619,8 @@ export function assertGenericRefusalBody(
 		options.deviceDecisionRefusal !== undefined &&
 		isDocumentedDeviceDecisionError(answer, options.deviceDecisionRefusal)
 	)
+		return;
+	if (options.signedInRouteContextRefusal && isDocumentedSignedInRouteContextRefusal(answer))
 		return;
 	const record = z.record(z.string(), z.unknown()).safeParse(answer.body);
 	if (!record.success)

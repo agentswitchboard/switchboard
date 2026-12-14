@@ -22,20 +22,28 @@ function signedInNavigationTitle(page: SignedInNavigationState['page']): string 
 export function renderSignedInNavigationPage(props: {
 	readonly nonce: PageNonce;
 	readonly state: SignedInNavigationState;
-	/**
-	 * Only for a page whose island dials central's person link (C3): `/approvals` lists and
-	 * decides central's approvals over `/ws/web`. Every other page connects only to itself.
-	 */
 	readonly centralWebSocketOrigin?: string;
+	readonly contribution?: {
+		readonly id: string;
+		readonly title: string;
+		readonly entryPath?: string;
+	};
 }): Response {
 	const document = pageDocument({
-		title: signedInNavigationTitle(props.state.page),
-		state: { kind: 'signed-in-navigation', navigation: props.state },
+		...(props.contribution?.entryPath === undefined
+			? {}
+			: { entryPath: props.contribution.entryPath }),
+		title: props.contribution?.title ?? signedInNavigationTitle(props.state.page),
+		state: {
+			kind: 'signed-in-app',
+			navigation: props.state,
+			centralWebSocketOrigin: props.centralWebSocketOrigin ?? null,
+			...(props.contribution === undefined
+				? {}
+				: { initialRouteContext: { kind: 'contribution', id: props.contribution.id } }),
+		},
 		nonce: props.nonce,
 		challenge: 'none',
-		...(props.centralWebSocketOrigin === undefined
-			? {}
-			: { centralWebSocketOrigin: props.centralWebSocketOrigin }),
 	});
 	return new Response(document.html, { headers: document.headers });
 }

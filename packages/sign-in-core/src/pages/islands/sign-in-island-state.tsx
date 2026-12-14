@@ -31,6 +31,40 @@ const signInTurnstileSchema = z.discriminatedUnion('kind', [
 ]);
 export type SignInTurnstile = z.infer<typeof signInTurnstileSchema>;
 
+export const signedInAppStateSchema = z
+	.strictObject({
+		kind: z.literal('signed-in-app'),
+		navigation: signedInNavigationStateSchema,
+		centralWebSocketOrigin: z.string().nullable(),
+		initialRouteContext: z
+			.discriminatedUnion('kind', [
+				z.strictObject({
+					kind: z.literal('organization-admin'),
+					operationId: uuid7Schema,
+					viewerPersonId: z.string().min(1).optional(),
+				}),
+				z.strictObject({ kind: z.literal('contribution'), id: z.string().min(1) }),
+			])
+			.optional(),
+	})
+	.refine(
+		({ navigation, initialRouteContext }) =>
+			navigation.page !== '/device' &&
+			(navigation.page === '/organization-admin') ===
+				(initialRouteContext?.kind === 'organization-admin') &&
+			(navigation.page === '/approvals' || navigation.focusedApprovalId === undefined),
+	);
+
+export type SignedInAppState = z.infer<typeof signedInAppStateSchema>;
+
+export const signedInRouteAnswerSchema = z.discriminatedUnion('kind', [
+	signedInAppStateSchema,
+	z.strictObject({ kind: z.literal('signed-out'), signInLocation: sameOriginPathSchema }),
+	z.strictObject({ kind: z.literal('redirect'), location: sameOriginPathSchema }),
+	z.strictObject({ kind: z.literal('refused') }),
+]);
+export type SignedInRouteAnswer = z.infer<typeof signedInRouteAnswerSchema>;
+
 export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
 		kind: z.literal('sign-in'),
@@ -86,10 +120,7 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 		ownerReadyLocation: sameOriginPathSchema,
 		resumeProfile: resumeProfileSchema.optional(),
 	}),
-	z.strictObject({
-		kind: z.literal('signed-in-navigation'),
-		navigation: signedInNavigationStateSchema,
-	}),
+	signedInAppStateSchema,
 	z.strictObject({
 		kind: z.literal('device-approval'),
 		navigation: signedInNavigationStateSchema,
@@ -112,7 +143,6 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 		/** The page's first create operation ID; the island mints the next one when central answers. */
 		operationId: uuid7Schema,
 		showPeopleLink: z.boolean(),
-		navigation: signedInNavigationStateSchema.optional(),
 	}),
 	z.strictObject({
 		kind: z.literal('auth-error'),

@@ -1,6 +1,5 @@
 import type { FactorPageState } from '#sign-in-core/better-auth/factor-enrollment-page';
 import { organizationChoiceAllows } from '#sign-in-core/better-auth/organization-permission-check';
-import type { SignInProvider } from '#sign-in-core/better-auth/provider-configuration';
 import { requireStoredValue } from '#sign-in-core/better-auth/store-result-adapters';
 import type { OrganizationChoice } from '#sign-in-core/contracts/organization-membership';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
@@ -15,10 +14,12 @@ import {
 	type SignedInNavigationPath,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import type { SignInPlatform, Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
+import { isContributedPagePath } from '#sign-in-core/contracts/sign-in-route-bundles';
 import {
 	readPersonOrganizationContext,
 	type OrganizationSessionView,
 } from '#sign-in-core/organizations/person-organization-context';
+import type { SignedInRouteAnswer } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { renderSignedInNavigationPage } from '#sign-in-core/pages/signed-in-navigation-page';
 import { decideRecentSecondFactor } from '#sign-in-core/second-factors/second-factor-step-up';
 import { listPendingDeviceCodesForApprover } from '#sign-in-core/storage/device-code-store';
@@ -170,19 +171,6 @@ export function resolveSignedInNavigationTarget(pathname: string): SignedInNavig
 	return isSignedInNavigationPath(pathname) ? { kind: 'page', page: pathname } : null;
 }
 
-/**
- * The central origin a signed-in page's CSP may name (C3): only `/approvals` (its
- * `/approvals/<requestId>` deeplink is served as `/approvals`), whose island lists and decides
- * central's approvals over the person link. `/me`, `/people` and the rest connect only
- * to sign-in itself.
- */
-export function signedInNavigationCentralOrigin(
-	page: SignedInNavigationPath,
-	centralWebSocketOrigin: string | undefined,
-): string | undefined {
-	return page === '/approvals' ? centralWebSocketOrigin : undefined;
-}
-
 type PasskeyListingPersonId = Parameters<SignInStore['passkeys']['listForPerson']>[0];
 
 /**
@@ -202,50 +190,136 @@ export async function readApprovalsPasskeyEnrollment(props: {
 	return passkeys.length > 0;
 }
 
+export interface ServerRouteAdmissionDescriptor {
+	readonly id: string;
+	readonly pathMatcher: (pathname: string) => boolean;
+	readonly title: string;
+	readonly admit: (context: {
+		readonly account: SignedInNavigationAccount;
+		readonly membership: OrganizationChoice;
+		readonly pathname: string;
+	}) => boolean | Promise<boolean>;
+	readonly embeddedAssetKey?: string;
+	readonly bootstrapAndCsp: {
+		readonly assets: ReadonlyMap<string, string>;
+		readonly navigationPage: '/me';
+	};
+}
+
+export function collectContributedScripts(
+	extraRoutes: readonly ServerRouteAdmissionDescriptor[],
+): ReadonlyMap<string, string> {
+	const assets = new Map<string, string>();
+	const routeIds = new Set<string>();
+	for (const route of extraRoutes) {
+		if (!route.id || routeIds.has(route.id))
+			throw new Error('Duplicate or empty signed-in route ID');
+		routeIds.add(route.id);
+		for (const [path, source] of route.bootstrapAndCsp.assets) {
+			if (
+				!/^\/assets\/[\w.-]+-[a-f0-9]{16}\.js$/u.test(path) ||
+				(assets.has(path) && assets.get(path) !== source)
+			)
+				throw new Error('Invalid signed-in asset path');
+			assets.set(path, source);
+		}
+		if (
+			route.embeddedAssetKey !== undefined &&
+			!route.bootstrapAndCsp.assets.has(route.embeddedAssetKey)
+		)
+			throw new Error('Missing signed-in route entry');
+	}
+
+	return assets;
+}
+
+/** The nested URL is input data, never a redirect target or another public endpoint. */
+export function routeContextDestination(url: URL): URL | null {
+	const routes = url.searchParams.getAll('route');
+	const route = routes[0];
+	if (
+		routes.length !== 1 ||
+		route === undefined ||
+		!route.startsWith('/') ||
+		route.startsWith('//') ||
+		/[\\#\p{Cc}]/u.test(route)
+	)
+		return null;
+	const destination = new URL(route, url.origin);
+	if (destination.origin !== url.origin || destination.pathname !== route.split('?')[0])
+		return null;
+	return destination;
+}
+
+/** Distribution routes cannot replace a core document, API, callback or asset. */
+export function matchContributedPage(
+	routes: readonly ServerRouteAdmissionDescriptor[],
+	destination: URL,
+): ServerRouteAdmissionDescriptor | undefined {
+	const { pathname } = destination;
+	if (routes.length === 0 || !isContributedPagePath(pathname)) return undefined;
+	const matches = routes.filter((route) => route.pathMatcher(pathname));
+	if (matches.length > 1) throw new Error('Ambiguous route contribution');
+	return matches[0];
+}
+
+export function routeAnswer(answer: SignedInRouteAnswer, status: 200 | 401 | 403 | 404): Response {
+	return Response.json(answer, { status, headers: { 'cache-control': 'no-store' } });
+}
+
 function redirectToSignInStep(location: string): Response {
 	return new Response(null, { status: 303, headers: { location, 'cache-control': 'no-store' } });
 }
 
 export async function respondToSignedInNavigation(props: {
-	readonly page: SignedInNavigationPath;
+	readonly page: SignedInNavigationPath | '/organization-admin';
 	/** The `/approvals/<requestId>` deeplink's request; only with `page: '/approvals'` (D118). */
 	readonly focusedApprovalId?: Uuid7;
 	readonly url: URL;
 	readonly headers: Headers;
-	readonly provider: SignInProvider;
+	readonly readAccount: () => Promise<SignedInNavigationAccount | null>;
+	readonly contextOnly: boolean;
+	readonly contribution?: ServerRouteAdmissionDescriptor;
 	readonly store: SignInStore;
 	readonly platform: SignInPlatform;
 	readonly machineLoginEnabled?: boolean;
 	readonly routerClientId?: string;
 	readonly openDatabase?: SignInDatabaseFactory;
-	/** Central's person-link origin; named in the CSP of `/approvals` alone. */
 	readonly centralWebSocketOrigin?: string;
 }): Promise<Response> {
 	if (props.focusedApprovalId !== undefined && props.page !== '/approvals')
 		throw new Error('A focused approval belongs only to /approvals');
-	if (props.headers.has('authorization'))
-		return Response.json(
-			{ kind: 'refused' },
-			{ status: 403, headers: { 'cache-control': 'no-store' } },
-		);
-	const account = await readSignedInNavigationAccount({
-		session: await props.provider.api.readShellSession({ headers: props.headers }),
-		store: props.store,
-		clock: props.platform.clock,
-	});
+	if (props.headers.has('authorization')) return routeAnswer({ kind: 'refused' }, 403);
+	const account = await props.readAccount();
 	// A deeplink keeps its request through sign-in and setup as the `approval=` continuation,
 	// as a machine login keeps its `device=` code; the deeplink's own query is not carried.
 	const approvalContinuation =
 		props.focusedApprovalId === undefined
 			? ''
 			: approvalContinuationSearch(props.focusedApprovalId);
-	if (account === null) return redirectToSignInStep(`/sign-in${approvalContinuation}`);
+	if (account === null) {
+		const signInLocation = `/sign-in${approvalContinuation}`;
+		return props.contextOnly
+			? routeAnswer({ kind: 'signed-out', signInLocation }, 401)
+			: redirectToSignInStep(signInLocation);
+	}
 	const activeOrganization = signedInNavigationMembership(account, props.url);
-	if (activeOrganization === null)
-		return redirectToSignInStep(
-			`/owner-ready${props.focusedApprovalId === undefined ? props.url.search : approvalContinuation}`,
-		);
-
+	if (activeOrganization === null) {
+		const location = `/owner-ready${props.focusedApprovalId === undefined ? props.url.search : approvalContinuation}`;
+		return props.contextOnly
+			? routeAnswer({ kind: 'redirect', location }, 403)
+			: redirectToSignInStep(location);
+	}
+	const contribution = props.contribution;
+	if (
+		contribution !== undefined &&
+		!(await contribution.admit({
+			account,
+			membership: activeOrganization,
+			pathname: props.url.pathname,
+		}))
+	)
+		return routeAnswer({ kind: 'refused' }, 403);
 	const destinations = signedInNavigationRoutes
 		.filter(
 			(route) =>
@@ -253,11 +327,8 @@ export async function respondToSignedInNavigation(props: {
 				organizationChoiceAllows(activeOrganization.role, route.permission),
 		)
 		.map((route) => route.path);
-	if (!destinations.includes(props.page))
-		return Response.json(
-			{ kind: 'refused' },
-			{ status: 403, headers: { 'cache-control': 'no-store' } },
-		);
+	if (props.page !== '/organization-admin' && !destinations.includes(props.page))
+		return routeAnswer({ kind: 'refused' }, 403);
 
 	const canEnrollMachines =
 		props.machineLoginEnabled === true &&
@@ -278,32 +349,65 @@ export async function respondToSignedInNavigation(props: {
 		});
 	}
 
-	const hasEnrolledPasskey = await readApprovalsPasskeyEnrollment({
-		page: props.page,
-		userId: account.userId,
-		listPasskeys: (personId) => props.store.passkeys.listForPerson(personId),
-	});
+	const hasEnrolledPasskey =
+		props.page === '/organization-admin'
+			? undefined
+			: await readApprovalsPasskeyEnrollment({
+					page: props.page,
+					userId: account.userId,
+					listPasskeys: (personId) => props.store.passkeys.listForPerson(personId),
+				});
 
-	const centralWebSocketOrigin = signedInNavigationCentralOrigin(
-		props.page,
-		props.centralWebSocketOrigin,
-	);
+	const navigation = {
+		page: props.page,
+		activeOrganization,
+		choices: account.choices,
+		destinations,
+		showOrganizationAdmin: activeOrganization.role === 'owner',
+		...signedInNavigationIdentity(account),
+		...(canEnrollMachines ? { showMachines: true } : {}),
+		...(pendingDevices === undefined ? {} : { pendingDevices }),
+		...(props.focusedApprovalId === undefined
+			? {}
+			: { focusedApprovalId: props.focusedApprovalId }),
+		...(hasEnrolledPasskey === undefined ? {} : { hasEnrolledPasskey }),
+	};
+	const centralWebSocketOrigin = props.centralWebSocketOrigin;
+	if (props.contextOnly) {
+		const initialRouteContext =
+			props.page === '/organization-admin'
+				? ({
+						kind: 'organization-admin',
+						operationId: props.platform.ids.nextId(),
+						viewerPersonId: account.userId,
+					} as const)
+				: contribution === undefined
+					? undefined
+					: ({ kind: 'contribution', id: contribution.id } as const);
+		return routeAnswer(
+			{
+				kind: 'signed-in-app',
+				navigation,
+				centralWebSocketOrigin: centralWebSocketOrigin ?? null,
+				...(initialRouteContext === undefined ? {} : { initialRouteContext }),
+			},
+			200,
+		);
+	}
 	return renderSignedInNavigationPage({
 		nonce: mintPageNonce(props.platform.crypto),
+		state: navigation,
 		...(centralWebSocketOrigin === undefined ? {} : { centralWebSocketOrigin }),
-		state: {
-			page: props.page,
-			activeOrganization,
-			choices: account.choices,
-			destinations,
-			showOrganizationAdmin: activeOrganization.role === 'owner',
-			...signedInNavigationIdentity(account),
-			...(canEnrollMachines ? { showMachines: true } : {}),
-			...(pendingDevices === undefined ? {} : { pendingDevices }),
-			...(props.focusedApprovalId === undefined
-				? {}
-				: { focusedApprovalId: props.focusedApprovalId }),
-			...(hasEnrolledPasskey === undefined ? {} : { hasEnrolledPasskey }),
-		},
+		...(contribution === undefined
+			? {}
+			: {
+					contribution: {
+						id: contribution.id,
+						title: contribution.title,
+						...(contribution.embeddedAssetKey === undefined
+							? {}
+							: { entryPath: contribution.embeddedAssetKey }),
+					},
+				}),
 	});
 }

@@ -25,6 +25,7 @@ interface DeferredAgentSurfaceProps extends Pick<
 	| 'personLink'
 	| 'taskMemory'
 	| 'onMemoryReady'
+	| 'onNavigate'
 > {
 	readonly children: (slots: AgentSurfaceShellSlots) => React.ReactNode;
 }

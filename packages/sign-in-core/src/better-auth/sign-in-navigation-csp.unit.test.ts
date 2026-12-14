@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest';
 
-import { signedInNavigationCentralOrigin } from '#sign-in-core/better-auth/sign-in-navigation';
 import { pageNonceSchema } from '#sign-in-core/contracts/page-nonce';
 import type { SignedInNavigationPath } from '#sign-in-core/contracts/sign-in-navigation';
 import { renderSignedInNavigationPage } from '#sign-in-core/pages/signed-in-navigation-page';
@@ -20,11 +19,13 @@ function policyWithConnectSource(connectSource: string): string {
 }
 
 /** Renders one page the way `respondToSignedInNavigation` does, offering it central's origin. */
-function servedPolicy(page: SignedInNavigationPath): string | null {
-	const origin = signedInNavigationCentralOrigin(page, centralWebSocketOrigin);
+function servedPolicy(
+	page: SignedInNavigationPath,
+	origin: string | null = centralWebSocketOrigin,
+): string | null {
 	const response = renderSignedInNavigationPage({
 		nonce: pageNonceSchema.parse(fixedNonce),
-		...(origin === undefined ? {} : { centralWebSocketOrigin: origin }),
+		...(origin === null ? {} : { centralWebSocketOrigin: origin }),
 		state: {
 			page,
 			activeOrganization: organization,
@@ -45,21 +46,18 @@ it("C3: /approvals may dial central's person link: connect-src names central's o
 });
 
 it.each(['/me', '/people'] as const)(
-	"C3: %s connects only to sign-in itself even when central's origin is configured",
+	'C3: %s allows the exact configured origin for later client navigation',
 	(page) => {
 		// Act
 		const policy = servedPolicy(page);
 
 		// Assert
-		expect(policy).toBe(policyWithConnectSource("'self'"));
-		expect(signedInNavigationCentralOrigin(page, centralWebSocketOrigin)).toBeUndefined();
+		expect(policy).toBe(policyWithConnectSource(`'self' ${centralWebSocketOrigin}`));
 	},
 );
 
 it('names no central origin on /approvals when none is configured', () => {
 	// Act
-	const origin = signedInNavigationCentralOrigin('/approvals', undefined);
-
-	// Assert
-	expect(origin).toBeUndefined();
+	const policy = servedPolicy('/approvals', null);
+	expect(policy).toBe(policyWithConnectSource("'self'"));
 });

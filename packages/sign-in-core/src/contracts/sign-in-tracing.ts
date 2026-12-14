@@ -61,6 +61,7 @@ const staticSpanRoutes: ReadonlySet<string> = new Set([
 	'/api/auth/organization/set-active',
 	'/api/auth/passkey/verify-authentication',
 	'/api/auth/sign-in/social',
+	'/api/fleet/signed-in-route-context',
 	'/api/ui/compose',
 	'/approvals',
 	'/consent',

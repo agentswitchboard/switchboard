@@ -5,7 +5,6 @@ import {
 	readApprovalContinuation,
 	readApprovalsPasskeyEnrollment,
 	resolveSignedInNavigationTarget,
-	signedInNavigationCentralOrigin,
 	type SignedInNavigationAccount,
 	type SignedInNavigationTarget,
 } from '#sign-in-core/better-auth/sign-in-navigation';
@@ -45,10 +44,9 @@ const refusedDeeplinkPaths = [
 
 /** Serves one resolved target the way `respondToSignedInNavigation` renders it. */
 function servedTarget(target: SignedInNavigationTarget): Response {
-	const origin = signedInNavigationCentralOrigin(target.page, centralWebSocketOrigin);
 	return renderSignedInNavigationPage({
 		nonce: pageNonceSchema.parse(fixedNonce),
-		...(origin === undefined ? {} : { centralWebSocketOrigin: origin }),
+		centralWebSocketOrigin,
 		state: {
 			page: target.page,
 			activeOrganization: organization,
@@ -152,7 +150,7 @@ describe('/approvals/:requestId page', () => {
 		expect(connectSource(deeplinkResponse)).toBe(`connect-src 'self' ${centralWebSocketOrigin}`);
 		expect(connectSource(deeplinkResponse)).toBe(connectSource(listResponse));
 		expect(await islandState(deeplinkResponse)).toMatchObject({
-			kind: 'signed-in-navigation',
+			kind: 'signed-in-app',
 			navigation: { page: '/approvals', focusedApprovalId: approvalRequestId },
 		});
 	});
@@ -165,20 +163,20 @@ describe('/approvals/:requestId page', () => {
 		// Assert
 		expect(target).toEqual({ kind: 'page', page: '/approvals' });
 		expect(state).toMatchObject({
-			kind: 'signed-in-navigation',
+			kind: 'signed-in-app',
 			navigation: { page: '/approvals' },
 		});
 		expect(JSON.stringify(state)).not.toContain('focusedApprovalId');
 	});
 
 	it.each(['/me', '/people'] as const)(
-		"%s still connects only to sign-in itself even when central's origin is configured",
+		'%s allows the same central origin before visiting approvals',
 		(pathname) => {
 			// Act
 			const response = servedTarget(requireTarget(pathname));
 
 			// Assert
-			expect(connectSource(response)).toBe("connect-src 'self'");
+			expect(connectSource(response)).toBe(`connect-src 'self' ${centralWebSocketOrigin}`);
 		},
 	);
 
@@ -256,7 +254,7 @@ describe('/approvals passkey enrollment', () => {
 
 			// Assert
 			expect(state).toMatchObject({
-				kind: 'signed-in-navigation',
+				kind: 'signed-in-app',
 				navigation: { page: '/approvals', hasEnrolledPasskey },
 			});
 		},

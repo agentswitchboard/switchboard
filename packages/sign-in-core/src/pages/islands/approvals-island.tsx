@@ -3,10 +3,9 @@ import '#sign-in-core/pages/islands/zod-without-jit';
 import type { ReactElement } from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
-import { personLinkCallPorts } from '#sign-in-core/pages/islands/browser-person-link-ports';
 import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
 import type { SessionApprovalFactors } from '#sign-in-core/pages/islands/live-session-approvals';
-import { mountPageIslands } from '#sign-in-core/pages/islands/mount-page-islands';
+import { signedInPersonLink } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import {
 	browserHasWebAuthn,
 	confirmBrowserPasskey,
@@ -36,18 +35,12 @@ export function approvalsSessionFactors(
 }
 
 export function renderApprovalsIsland(state: SignInIslandState): ReactElement | null {
-	if (state.kind !== 'signed-in-navigation' || state.navigation.page !== '/approvals') return null;
+	if (state.kind !== 'signed-in-app' || state.navigation.page !== '/approvals') return null;
 	return (
 		<SignedInApprovals
 			navigation={state.navigation}
-			personLink={personLinkCallPorts}
+			personLink={signedInPersonLink}
 			sessionApprovalFactors={approvalsSessionFactors(state.navigation)}
 		/>
 	);
-}
-
-export { unmountPageIslands as unmountSignInIslands } from '#sign-in-core/pages/islands/mount-page-islands';
-
-export function mountSignInIslands(page: Document): void {
-	mountPageIslands(page, renderApprovalsIsland);
 }

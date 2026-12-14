@@ -5,7 +5,7 @@ import { toast } from '@agent-collaboration/switchboard-ui';
 import { passkeyClient } from '@better-auth/passkey/client';
 import { twoFactorClient } from 'better-auth/client/plugins';
 import { createAuthClient } from 'better-auth/react';
-import type { ReactElement } from 'react';
+import { lazy, Suspense, type ReactElement } from 'react';
 
 import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
 import { mountPageIslands } from '#sign-in-core/pages/islands/mount-page-islands';
@@ -22,6 +22,16 @@ import { attachPasskeySignInTurnstile } from '#sign-in-core/pages/islands/passke
 import type { SignInTurnstile } from '#sign-in-core/pages/islands/sign-in-island-state';
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 
+import { OwnerReadyRouteView } from './owner-ready-route';
+import { confirmBrowserPasskey } from './passkey-step-up';
+
+const IsolatedPeople = lazy(async () => {
+	const { renderPeopleIsland } = await import('./people-island');
+	return {
+		default: ({ state }: { readonly state: SignInIslandState }): ReactElement | null =>
+			renderPeopleIsland(state),
+	};
+});
 async function runPasskeySignIn(
 	continueLocation: string,
 	turnstileMode: SignInTurnstile['kind'],
@@ -84,11 +94,38 @@ export function renderCeremonyIsland(state: SignInIslandState): ReactElement | n
 		case 'consent-notice':
 			return <ConsentNoticeRouteView state={state} />;
 		case 'owner-ready':
-		case 'signed-in-navigation':
-		case 'device-approval':
+			return (
+				<OwnerReadyRouteView
+					state={state}
+					onAddPasskey={async (): Promise<boolean> => {
+						const [{ browserAuthClient }, { defaultPasskeyName }] = await Promise.all([
+							import('./browser-auth-client'),
+							import('./me-island'),
+						]);
+						const result = await browserAuthClient.passkey.addPasskey({
+							name: defaultPasskeyName(navigator.userAgent),
+						});
+						return result.error === null;
+					}}
+					onConfirmPasskey={confirmBrowserPasskey}
+					onVerifyAppCode={(code): Promise<boolean> => verifySecondFactor({ factor: 'app', code })}
+					onVerifyRecoveryCode={(code): Promise<boolean> =>
+						verifySecondFactor({ factor: 'recovery', code })
+					}
+				/>
+			);
 		case 'organization-people':
+			return (
+				<Suspense fallback={null}>
+					<IsolatedPeople state={state} />
+				</Suspense>
+			);
+		case 'signed-in-app':
+		case 'device-approval':
 		case 'organization-admin':
 			return null;
+		default:
+			return state satisfies never;
 	}
 }
 

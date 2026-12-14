@@ -40,6 +40,7 @@ import { requestFamily as passkeyRemoveFamily } from './passkey-remove';
 import { requestFamily as passkeyUpdateFamily } from './passkey-update';
 import { requestFamily as passkeyVerifyRegistrationFamily } from './passkey-verify-registration';
 import { requestFamily as jwksFamily } from './public-jwks';
+import { queryFamily } from './request-family';
 import { requestFamily as rootRedirectFamily } from './root-redirect';
 import {
 	deeplinkRequestFamily as shellApprovalsDeeplinkFamily,
@@ -65,6 +66,7 @@ export type {
 } from './request-family';
 
 export const requestFamilies = [
+	queryFamily('/api/fleet/signed-in-route-context', () => ({ route: '/me' })),
 	rootRedirectFamily,
 	signInFamily,
 	ownerReadyFamily,

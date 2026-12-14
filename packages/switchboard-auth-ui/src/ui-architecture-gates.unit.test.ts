@@ -52,6 +52,35 @@ function stripComments(source: string): string {
 	return source.replace(/\/\*[\s\S]*?\*\//gu, '').replace(/\/\/[^\n]*/gu, '');
 }
 
+export function findUiTransportViolations(source: string): readonly string[] {
+	const code = stripComments(source);
+	return [...code.matchAll(/@tanstack\/(?:react-router|router-core)\b|\bfetch\b/gu)].map(
+		(match) => match[0],
+	);
+}
+
+it.each(['switchboard-ui', 'switchboard-auth-ui'])(
+	'keeps %s free of routers and network calls',
+	(name) => {
+		const files = walkSourceFiles(join(repoRoot, 'packages', name, 'src'));
+		expect(files.length).toBeGreaterThan(10);
+		for (const file of files)
+			expect(findUiTransportViolations(readFileSync(file, 'utf8')), file).toEqual([]);
+	},
+);
+
+it.each([
+	["import {Link} from '@tanstack/react-router';", '@tanstack/react-router'],
+	["export * from '@tanstack/router-core';", '@tanstack/router-core'],
+	["import('@tanstack/react-router')", '@tanstack/react-router'],
+	['window.fetch("/")', 'fetch'],
+	['globalThis.fetch', 'fetch'],
+	['const f = fetch;', 'fetch'],
+] as const)('flags a planted UI dependency in %s', (source, token) => {
+	expect(findUiTransportViolations(source)).toEqual([token]);
+	expect(findUiTransportViolations('/* ' + source + ' */')).toEqual([]);
+});
+
 const forgedMarkerPattern = /\bdata-sb-(?:frame|view)\b/u;
 
 export function findForgedMarkersInSource(source: string): boolean {

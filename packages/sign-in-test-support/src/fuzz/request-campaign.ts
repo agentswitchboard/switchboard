@@ -179,6 +179,9 @@ export async function runRequestGroup(props: {
 		});
 		assertGenericRefusalBody(answer, {
 			htmlRefusalDocumented: classification.htmlRefusals?.includes(answer.status) === true,
+			...(classification.signedInRouteContextRefusal === undefined
+				? {}
+				: { signedInRouteContextRefusal: classification.signedInRouteContextRefusal }),
 			...(classification.deviceDecisionRefusal === undefined
 				? {}
 				: { deviceDecisionRefusal: classification.deviceDecisionRefusal }),

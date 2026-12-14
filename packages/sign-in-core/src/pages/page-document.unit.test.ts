@@ -28,17 +28,49 @@ function navigation(page: SignedInNavigationState['page']): SignedInNavigationSt
 }
 
 const organizationAdmin: SignInIslandState = {
-	kind: 'organization-admin',
-	organizationId,
-	organizationName: organization.organizationName,
-	operationId: uuid7Schema.parse('019a3dce-2000-7000-8000-0000000000a2'),
-	showPeopleLink: true,
+	kind: 'signed-in-app',
+	navigation: navigation('/organization-admin'),
+	centralWebSocketOrigin: null,
+	initialRouteContext: {
+		kind: 'organization-admin',
+		operationId: uuid7Schema.parse('019a3dce-2000-7000-8000-0000000000a2'),
+	},
 };
 const approvals: SignInIslandState = {
-	kind: 'signed-in-navigation',
+	kind: 'signed-in-app',
+	centralWebSocketOrigin: null,
 	navigation: navigation('/approvals'),
 };
 const routes = [
+	{
+		route: '/owner-ready',
+		entry: 'ceremony',
+		state: {
+			kind: 'owner-ready',
+			callback: '/owner-ready',
+			continueLocation: '/owner-ready',
+			resume: null,
+			createOrganization: false,
+			noOrganization: false,
+			showNavigationLink: true,
+			showOrganizationAdmin: false,
+			showPeopleLink: false,
+			showMachinesLink: false,
+			factorPage: 'confirmed',
+			memberships: [organization],
+			selectionRequired: false,
+			activeOrganizationId: organizationId,
+		},
+	},
+	{
+		route: '/api/auth/organization/people',
+		entry: 'ceremony',
+		state: {
+			kind: 'organization-people',
+			organizationId,
+			organizationName: organization.organizationName,
+		},
+	},
 	{
 		route: '/sign-in',
 		entry: 'ceremony',
@@ -51,16 +83,20 @@ const routes = [
 	},
 	{
 		route: '/me',
-		entry: 'me',
-		state: { kind: 'signed-in-navigation', navigation: navigation('/me') },
+		entry: 'signed-in-app',
+		state: { kind: 'signed-in-app', centralWebSocketOrigin: null, navigation: navigation('/me') },
 	},
-	{ route: '/organization-admin', entry: 'organization-admin', state: organizationAdmin },
+	{ route: '/organization-admin', entry: 'signed-in-app', state: organizationAdmin },
 	{
 		route: '/people',
-		entry: 'people',
-		state: { kind: 'signed-in-navigation', navigation: navigation('/people') },
+		entry: 'signed-in-app',
+		state: {
+			kind: 'signed-in-app',
+			centralWebSocketOrigin: null,
+			navigation: navigation('/people'),
+		},
 	},
-	{ route: '/approvals', entry: 'approvals', state: approvals },
+	{ route: '/approvals', entry: 'signed-in-app', state: approvals },
 	{
 		route: '/device',
 		entry: 'device',
@@ -81,13 +117,17 @@ it.each(routes)(
 	({ route, entry, state }) => {
 		// Arrange
 		const signIn = route === '/sign-in';
-		const centralWebSocketOrigin =
-			route === '/device' ? 'wss://central.example.invalid' : undefined;
+		const centralWebSocketOrigin = ['/device', '/people', '/me'].includes(route)
+			? 'wss://central.example.invalid'
+			: undefined;
 
 		// Act
 		const response = pageDocument({
 			title: route,
-			state,
+			state:
+				state.kind === 'signed-in-app'
+					? { ...state, centralWebSocketOrigin: centralWebSocketOrigin ?? null }
+					: state,
 			nonce,
 			challenge: signIn ? 'turnstile' : 'none',
 			...(centralWebSocketOrigin === undefined ? {} : { centralWebSocketOrigin }),
@@ -123,10 +163,9 @@ it.each([
 		// Act
 		const response = pageDocument({
 			title: 'Switchboard',
-			state,
+			state: { ...state, centralWebSocketOrigin: origin },
 			nonce,
 			challenge: 'none',
-			centralWebSocketOrigin: origin,
 		});
 		const page = new DOMParser().parseFromString(response.html, 'text/html');
 
@@ -153,6 +192,7 @@ it.each([
 			`/api/fleet/organizations/${organizationId}/ws/web-token`,
 			{
 				method: 'POST',
+				redirect: 'manual',
 				credentials: 'same-origin',
 				headers: { 'content-type': 'application/json' },
 				body: '{}',

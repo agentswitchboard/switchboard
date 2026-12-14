@@ -9,15 +9,17 @@ import * as React from 'react';
 import type { ReactElement } from 'react';
 import { z } from 'zod';
 
+import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import {
 	AgentPageLocation,
 	AgentBoardsActive,
 } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import type { BoardWorkspace } from '#sign-in-core/pages/islands/boards-inbox-calls';
-import { personLinkCallPorts } from '#sign-in-core/pages/islands/browser-person-link-ports';
 import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
-import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
-import { mountPageIslands } from '#sign-in-core/pages/islands/mount-page-islands';
+import {
+	signedInPersonLink,
+	LiveSwitchboardShell,
+} from '#sign-in-core/pages/islands/live-switchboard-shell';
 import {
 	buildCleanedCreateWorkspaceUrl,
 	OrganizationAdmin,
@@ -58,7 +60,7 @@ export async function loadViewerPersonId(
 }
 
 const organizationAdminPorts: OrganizationAdminPorts = {
-	...personLinkCallPorts,
+	...signedInPersonLink,
 	verifySecondFactor,
 	confirmPasskey: confirmBrowserPasskey,
 	loadViewerPersonId: () => loadViewerPersonId(),
@@ -66,7 +68,9 @@ const organizationAdminPorts: OrganizationAdminPorts = {
 };
 
 function OrganizationAdminShellRoute(props: {
-	readonly state: Extract<SignInIslandState, { readonly kind: 'organization-admin' }>;
+	readonly state: Extract<SignInIslandState, { readonly kind: 'organization-admin' }> & {
+		readonly navigation?: SignedInNavigationState;
+	};
 }): ReactElement {
 	const { state } = props;
 	const [initialDraft] = React.useState<CreateWorkspaceDraftInput | null>(() =>
@@ -169,7 +173,7 @@ function OrganizationAdminShellRoute(props: {
 			navigation={state.navigation}
 			knownWorkspaces={knownWorkspaces}
 			topbarRightSlot={<div ref={setTabSlot} data-workspaces-switch="" />}
-			personLink={personLinkCallPorts}
+			personLink={signedInPersonLink}
 			// WorkspacesPanel owns this page's `#status`; the shell banner takes another ID.
 			statusElementId="shell-status"
 			fullBleed={activeSubTab === 'boards'}
@@ -194,7 +198,7 @@ function OrganizationAdminShellRoute(props: {
 					manage={admin}
 					organizationId={state.organizationId}
 					workspaces={boardWorkspaces}
-					ports={personLinkCallPorts}
+					ports={signedInPersonLink}
 					onTabChange={handleSubTabChange}
 				/>
 			</AgentBoardsActive.Provider>
@@ -203,11 +207,20 @@ function OrganizationAdminShellRoute(props: {
 }
 
 export function renderOrganizationAdminIsland(state: SignInIslandState): ReactElement | null {
+	if (state.kind === 'signed-in-app' && state.initialRouteContext?.kind === 'organization-admin') {
+		const { navigation } = state;
+		const { organizationId, organizationName } = navigation.activeOrganization;
+		return (
+			<OrganizationAdminShellRoute
+				state={{
+					...state.initialRouteContext,
+					organizationId,
+					organizationName,
+					showPeopleLink: navigation.destinations.includes('/people'),
+					navigation,
+				}}
+			/>
+		);
+	}
 	return state.kind === 'organization-admin' ? <OrganizationAdminShellRoute state={state} /> : null;
-}
-
-export { unmountPageIslands as unmountSignInIslands } from '#sign-in-core/pages/islands/mount-page-islands';
-
-export function mountSignInIslands(page: Document): void {
-	mountPageIslands(page, renderOrganizationAdminIsland);
 }

@@ -591,6 +591,49 @@ describe('S2 closure: the documented refusals are bound to the actual input and 
 	});
 });
 
+describe('signed-in route context refusals', () => {
+	const options = { signedInRouteContextRefusal: true } as const;
+	const approval = '019a3dce-2000-7000-8000-0000000000a9';
+
+	it('limits the exception to GET /api/fleet/signed-in-route-context', () => {
+		const enabled = routeClassification
+			.filter((row) => row.signedInRouteContextRefusal)
+			.map((row) => [row.method, row.path]);
+		expect(enabled).toEqual([['GET', '/api/fleet/signed-in-route-context']]);
+	});
+
+	it.each([
+		[401, { kind: 'signed-out', signInLocation: '/sign-in' }],
+		[401, { kind: 'signed-out', signInLocation: `/sign-in?approval=${approval}` }],
+		[403, { kind: 'redirect', location: '/owner-ready' }],
+		[403, { kind: 'redirect', location: `/owner-ready?approval=${approval}` }],
+	] as const)('accepts %i %j only for the classified route', (status, body) => {
+		const response = answer(body, status);
+		expect(() => assertGenericRefusalBody(response, options)).not.toThrow();
+		expect(() => assertGenericRefusalBody(response)).toThrow('beyond a generic error');
+		expect(() =>
+			assertGenericRefusalBody(answer({ ...body, extra: 'unexpected' }, status), options),
+		).toThrow('beyond a generic error');
+	});
+
+	it.each([
+		[401, { kind: 'signed-out', signInLocation: 'https://other.invalid/sign-in' }],
+		[403, { kind: 'redirect', location: 'https://other.invalid/owner-ready' }],
+		[403, { kind: 'redirect', location: '//other.invalid/owner-ready' }],
+		[401, { kind: 'signed-out', signInLocation: '/sign-in?approval=invalid' }],
+		[401, { kind: 'signed-out', signInLocation: '/sign-in?next=/me' }],
+		[403, { kind: 'redirect', location: '/owner-ready/extra' }],
+		[403, { kind: 'signed-out', signInLocation: '/sign-in' }],
+		[401, { kind: 'redirect', location: '/owner-ready' }],
+		[401, { kind: 'refused', signInLocation: '/sign-in' }],
+		[403, { kind: 'refused', location: '/owner-ready' }],
+	] as const)('rejects undocumented %i %j even on the classified route', (status, body) => {
+		expect(() => assertGenericRefusalBody(answer(body, status), options)).toThrow(
+			'beyond a generic error',
+		);
+	});
+});
+
 it('allows only the structured machine refusal the route and status document', async (): Promise<void> => {
 	const notPermitted = await observeRequestAnswer(
 		Response.json({ error: 'access_denied', reason: { kind: 'notPermitted' } }, { status: 403 }),

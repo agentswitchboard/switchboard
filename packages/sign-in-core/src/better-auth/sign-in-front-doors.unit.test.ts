@@ -181,8 +181,8 @@ it('traces both request paths without changing their responses, even when the tr
 	const createProvider = providerConfiguration.createSignInProvider;
 	vi.spyOn(providerConfiguration, 'createSignInProvider').mockImplementation((props) => {
 		const provider = createProvider(props);
-		vi.spyOn(provider.api, 'getSession').mockImplementation(async ({ headers }) =>
-			headers.get('cookie') === 'better-auth.session_token=admin-fixture'
+		vi.spyOn(provider.api, 'getSession').mockImplementation(async (input) =>
+			new Headers(input?.headers).get('cookie') === 'better-auth.session_token=admin-fixture'
 				? {
 						session: {
 							id: sessionId,
@@ -273,4 +273,32 @@ it('traces both request paths without changing their responses, even when the tr
 			attributes: { 'url.route': '/api/fleet/organizations/:id/ws/web-token' },
 		},
 	]);
+});
+
+it.each([
+	['/me', 401, { kind: 'signed-out', signInLocation: '/sign-in' }],
+	[
+		'/approvals/' + organizationId,
+		401,
+		{ kind: 'signed-out', signInLocation: '/sign-in?approval=' + organizationId },
+	],
+	['/approvals/NOT-UUID', 404, { kind: 'refused' }],
+	['//other.invalid', 404, { kind: 'refused' }],
+] as const)('serves uncached context for %s without a session', async (route, status, expected) => {
+	const response = await createTestHandler()(
+		new Request(issuer + '/api/fleet/signed-in-route-context?route=' + encodeURIComponent(route)),
+	);
+	expect(response.headers.get('cache-control')).toBe('no-store');
+	expect(response.status).toBe(status);
+	expect(await response.json()).toEqual(expected);
+});
+it('refuses bearer authorization before any cookie session lookup', async () => {
+	const response = await createTestHandler()(
+		new Request(issuer + '/api/fleet/signed-in-route-context?route=/me', {
+			headers: { authorization: 'Bearer fixture' },
+		}),
+	);
+	expect(response.status).toBe(403);
+	expect(response.headers.get('cache-control')).toBe('no-store');
+	expect(await response.json()).toEqual({ kind: 'refused' });
 });

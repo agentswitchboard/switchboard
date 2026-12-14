@@ -25,15 +25,28 @@ export function renderOrganizationAdminPage(props: {
 			: signedInNavigationStateSchema.parse(props.navigation);
 	const document = pageDocument({
 		title: 'Workspaces',
-		state: {
-			kind: 'organization-admin',
-			organizationId: props.organizationId,
-			organizationName: props.organizationName,
-			...(props.viewerPersonId === undefined ? {} : { viewerPersonId: props.viewerPersonId }),
-			operationId: props.operationId,
-			showPeopleLink: props.showPeopleLink,
-			...(navigation === undefined ? {} : { navigation }),
-		},
+		state:
+			navigation === undefined
+				? {
+						kind: 'organization-admin',
+						organizationId: props.organizationId,
+						organizationName: props.organizationName,
+						...(props.viewerPersonId === undefined ? {} : { viewerPersonId: props.viewerPersonId }),
+						operationId: props.operationId,
+						showPeopleLink: props.showPeopleLink,
+					}
+				: {
+						kind: 'signed-in-app',
+						navigation,
+						centralWebSocketOrigin: props.centralWebSocketOrigin,
+						initialRouteContext: {
+							kind: 'organization-admin',
+							operationId: props.operationId,
+							...(props.viewerPersonId === undefined
+								? {}
+								: { viewerPersonId: props.viewerPersonId }),
+						},
+					},
 		nonce: props.nonce,
 		centralWebSocketOrigin: props.centralWebSocketOrigin,
 		challenge: 'none',
