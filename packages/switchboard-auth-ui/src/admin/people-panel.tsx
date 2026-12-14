@@ -1,3 +1,4 @@
+import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
@@ -14,6 +15,7 @@ import {
 } from '@agent-collaboration/switchboard-ui/ui/table';
 import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import {
+	AlertCircleIcon,
 	ChevronLeftIcon,
 	ChevronRightIcon,
 	SearchIcon,
@@ -74,8 +76,10 @@ export interface PeoplePanelProps {
 	readonly members: readonly PersonMemberRow[];
 	readonly membersLoading?: boolean;
 	readonly membersErrorMessage?: string | null;
+	readonly onRetryMembers?: () => void;
 	readonly invitations?: readonly PersonInvitationRow[];
 	readonly invitationsUnavailable?: boolean;
+	readonly onRetryInvitations?: () => void;
 	readonly pagination?: PeoplePaginationProps;
 	readonly lookup?: PeopleLookupProps;
 	readonly invite?: PeopleInviteProps;
@@ -119,6 +123,8 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 	const hasExtendedColumns = props.members.some(
 		(member) => member.statusLabel !== undefined || member.securitySummary !== undefined,
 	);
+	const membersError = props.membersLoading ? null : (props.membersErrorMessage ?? null);
+	const invitationsError = !props.membersLoading && props.invitationsUnavailable === true;
 	const memberColumnCount = hasExtendedColumns ? 4 : 3;
 
 	return (
@@ -139,116 +145,158 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 						? ` (${props.memberTotal})`
 						: ''}
 				</div>
-				<Table aria-label="Members">
-					<TableHeader>
-						<TableRow>
-							{hasExtendedColumns ? (
-								<>
-									<TableHead>Person</TableHead>
-									<TableHead>Role</TableHead>
-									<TableHead>Status</TableHead>
-									<TableHead>Security</TableHead>
-								</>
+				{membersError !== null ? (
+					<div className="p-4">
+						<Alert variant="destructive" data-sb-people-members-error="">
+							<AlertCircleIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+							<AlertDescription>{membersError}</AlertDescription>
+							{props.onRetryMembers !== undefined ? (
+								<Button
+									type="button"
+									size="xs"
+									variant="secondary"
+									className="ml-auto shrink-0"
+									onClick={props.onRetryMembers}
+								>
+									Retry
+								</Button>
+							) : null}
+						</Alert>
+					</div>
+				) : (
+					<Table aria-label="Members">
+						<TableHeader>
+							<TableRow>
+								{hasExtendedColumns ? (
+									<>
+										<TableHead>Person</TableHead>
+										<TableHead>Role</TableHead>
+										<TableHead>Status</TableHead>
+										<TableHead>Security</TableHead>
+									</>
+								) : (
+									<>
+										<TableHead>Name</TableHead>
+										<TableHead>Email</TableHead>
+										<TableHead>Role</TableHead>
+									</>
+								)}
+							</TableRow>
+						</TableHeader>
+						<TableBody>
+							{props.membersLoading === true ? (
+								<PeopleLoadingRows columns={memberColumnCount} />
+							) : props.members.length === 0 ? (
+								<TableRow>
+									<TableCell colSpan={memberColumnCount} tone="muted">
+										No members on this page.
+									</TableCell>
+								</TableRow>
 							) : (
-								<>
-									<TableHead>Name</TableHead>
-									<TableHead>Email</TableHead>
-									<TableHead>Role</TableHead>
-								</>
-							)}
-						</TableRow>
-					</TableHeader>
-					<TableBody>
-						{props.membersLoading === true ? (
-							<PeopleLoadingRows columns={memberColumnCount} />
-						) : props.membersErrorMessage !== undefined && props.membersErrorMessage !== null ? (
-							<TableRow>
-								<TableCell colSpan={memberColumnCount} tone="muted">
-									{props.membersErrorMessage}
-								</TableCell>
-							</TableRow>
-						) : props.members.length === 0 ? (
-							<TableRow>
-								<TableCell colSpan={memberColumnCount} tone="muted">
-									No members on this page.
-								</TableCell>
-							</TableRow>
-						) : (
-							props.members.map((member) => {
-								const removal = props.removal ?? { kind: 'idle' };
-								const thisRow = removal.kind !== 'idle' && removal.email === member.email;
-								const confirmingRemove = thisRow && removal.kind === 'confirming';
-								const removing = thisRow && removal.kind === 'removing';
+								props.members.map((member) => {
+									const removal = props.removal ?? { kind: 'idle' };
+									const thisRow = removal.kind !== 'idle' && removal.email === member.email;
+									const confirmingRemove = thisRow && removal.kind === 'confirming';
+									const removing = thisRow && removal.kind === 'removing';
 
-								const removeControl =
-									member.removable === true && props.onAskRemoveMember !== undefined ? (
-										confirmingRemove ? (
-											<span className="flex items-center gap-1" onClick={stopRowPropagation}>
-												<Button
-													type="button"
-													size="xs"
-													variant="destructive"
-													onClick={(): void => {
-														props.onConfirmRemoveMember?.(member.email);
-													}}
-												>
-													<UserMinusIcon className="size-3.5" aria-hidden="true" />
-													<span>Remove</span>
-												</Button>
-												<Button
-													type="button"
-													size="xs"
-													variant="ghost"
-													onClick={(): void => {
-														props.onKeepMember?.();
-													}}
-												>
-													Keep
-												</Button>
-											</span>
-										) : (
-											<IconTooltip label="Remove from organization" side="top">
-												<Button
-													type="button"
-													size="icon-xs"
-													variant="ghost"
-													aria-label={`Remove ${member.email}`}
-													disabled={removal.kind === 'removing'}
-													onClick={(event): void => {
-														event.stopPropagation();
-														props.onAskRemoveMember?.(member.email);
-													}}
-												>
-													{removing ? (
-														<Spinner />
-													) : (
+									const removeControl =
+										member.removable === true && props.onAskRemoveMember !== undefined ? (
+											confirmingRemove ? (
+												<span className="flex items-center gap-1" onClick={stopRowPropagation}>
+													<Button
+														type="button"
+														size="xs"
+														variant="destructive"
+														onClick={(): void => {
+															props.onConfirmRemoveMember?.(member.email);
+														}}
+													>
 														<UserMinusIcon className="size-3.5" aria-hidden="true" />
-													)}
-												</Button>
-											</IconTooltip>
-										)
-									) : null;
+														<span>Remove</span>
+													</Button>
+													<Button
+														type="button"
+														size="xs"
+														variant="ghost"
+														onClick={(): void => {
+															props.onKeepMember?.();
+														}}
+													>
+														Keep
+													</Button>
+												</span>
+											) : (
+												<IconTooltip label="Remove from organization" side="top">
+													<Button
+														type="button"
+														size="icon-xs"
+														variant="ghost"
+														aria-label={`Remove ${member.email}`}
+														disabled={removal.kind === 'removing'}
+														onClick={(event): void => {
+															event.stopPropagation();
+															props.onAskRemoveMember?.(member.email);
+														}}
+													>
+														{removing ? (
+															<Spinner />
+														) : (
+															<UserMinusIcon className="size-3.5" aria-hidden="true" />
+														)}
+													</Button>
+												</IconTooltip>
+											)
+										) : null;
 
-								const emailCell =
-									props.onLookupEmail !== undefined ? (
-										<button
-											type="button"
-											aria-label={`Look up ${member.email}`}
-											onClick={(event): void => {
-												event.stopPropagation();
-												props.onLookupEmail?.(member.email);
-											}}
-											className="cursor-pointer break-all text-left font-mono text-xs text-primary-text hover:underline"
-										>
-											{member.email}
-										</button>
-									) : (
-										<span className="break-all font-mono text-xs text-faint-foreground">
-											{member.email}
-										</span>
-									);
+									const emailCell =
+										props.onLookupEmail !== undefined ? (
+											<button
+												type="button"
+												aria-label={`Look up ${member.email}`}
+												onClick={(event): void => {
+													event.stopPropagation();
+													props.onLookupEmail?.(member.email);
+												}}
+												className="cursor-pointer break-all text-left font-mono text-xs text-primary-text hover:underline"
+											>
+												{member.email}
+											</button>
+										) : (
+											<span className="break-all font-mono text-xs text-faint-foreground">
+												{member.email}
+											</span>
+										);
 
-								if (hasExtendedColumns) {
+									if (hasExtendedColumns) {
+										return (
+											<TableRow
+												key={member.id}
+												onClick={(): void => {
+													props.onLookupEmail?.(member.email);
+												}}
+											>
+												<TableCell>
+													<div className="font-semibold text-foreground">{member.name}</div>
+													<div>{emailCell}</div>
+												</TableCell>
+												<TableCell>
+													<Badge variant="accent">{member.roleLabel}</Badge>
+												</TableCell>
+												<TableCell>
+													<Badge variant="positive" dot>
+														{member.statusLabel ?? 'Active'}
+													</Badge>
+												</TableCell>
+												<TableCell tone="muted">
+													<div className="flex items-center justify-between gap-2">
+														<span>{member.securitySummary ?? ''}</span>
+														{removeControl}
+													</div>
+												</TableCell>
+											</TableRow>
+										);
+									}
+
 									return (
 										<TableRow
 											key={member.id}
@@ -256,63 +304,34 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 												props.onLookupEmail?.(member.email);
 											}}
 										>
+											<TableCell weight="medium">{member.name}</TableCell>
+											<TableCell>{emailCell}</TableCell>
 											<TableCell>
-												<div className="font-semibold text-foreground">{member.name}</div>
-												<div>{emailCell}</div>
-											</TableCell>
-											<TableCell>
-												<Badge variant="accent">{member.roleLabel}</Badge>
-											</TableCell>
-											<TableCell>
-												<Badge variant="positive" dot>
-													{member.statusLabel ?? 'Active'}
-												</Badge>
-											</TableCell>
-											<TableCell tone="muted">
 												<div className="flex items-center justify-between gap-2">
-													<span>{member.securitySummary ?? ''}</span>
+													<Badge variant="accent">{member.roleLabel}</Badge>
 													{removeControl}
 												</div>
 											</TableCell>
 										</TableRow>
 									);
-								}
-
-								return (
-									<TableRow
-										key={member.id}
-										onClick={(): void => {
-											props.onLookupEmail?.(member.email);
-										}}
-									>
-										<TableCell weight="medium">{member.name}</TableCell>
-										<TableCell>{emailCell}</TableCell>
-										<TableCell>
-											<div className="flex items-center justify-between gap-2">
-												<Badge variant="accent">{member.roleLabel}</Badge>
-												{removeControl}
-											</div>
-										</TableCell>
-									</TableRow>
-								);
-							})
-						)}
-					</TableBody>
-				</Table>
+								})
+							)}
+						</TableBody>
+					</Table>
+				)}
 
 				{props.removeStatus !== undefined && props.removeStatus !== null ? (
 					<div className="border-t border-border-subtle px-4 py-3">
-						<p
+						<Alert
 							id="remove-member-status"
 							role={props.removeStatus.tone === 'positive' ? 'status' : 'alert'}
-							className={
-								props.removeStatus.tone === 'positive'
-									? 'text-xs text-positive'
-									: 'text-xs text-destructive'
-							}
+							variant={props.removeStatus.tone === 'positive' ? 'info' : 'destructive'}
 						>
-							{props.removeStatus.message}
-						</p>
+							{props.removeStatus.tone === 'destructive' ? (
+								<AlertCircleIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+							) : null}
+							<AlertDescription>{props.removeStatus.message}</AlertDescription>
+						</Alert>
 					</div>
 				) : null}
 
@@ -346,72 +365,86 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 				) : null}
 			</Card>
 
-			{props.invitations !== undefined ? (
+			{props.invitations !== undefined || invitationsError ? (
 				<Card padding="flush">
 					<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
 						Invitations
 					</div>
-					<Table aria-label="Invitations">
-						<TableHeader>
-							<TableRow>
-								<TableHead>Email</TableHead>
-								<TableHead>Role</TableHead>
-								<TableHead>Status</TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{props.membersLoading === true ? (
-								<PeopleLoadingRows columns={3} />
-							) : props.invitationsUnavailable === true ? (
-								<TableRow>
-									<TableCell colSpan={3} tone="muted">
-										Invitations unavailable.
-									</TableCell>
-								</TableRow>
-							) : props.invitations.length === 0 ? (
-								<TableRow>
-									<TableCell colSpan={3} tone="muted">
-										No pending invitations.
-									</TableCell>
-								</TableRow>
-							) : (
-								props.invitations.map((invitation) => (
-									<TableRow
-										key={invitation.email}
-										onClick={(): void => {
-											props.onLookupEmail?.(invitation.email);
-										}}
+					{invitationsError ? (
+						<div className="p-4">
+							<Alert variant="warning" data-sb-people-invitations-error="">
+								<AlertCircleIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+								<AlertDescription>Invitations unavailable.</AlertDescription>
+								{props.onRetryInvitations !== undefined ? (
+									<Button
+										type="button"
+										size="xs"
+										variant="secondary"
+										className="ml-auto shrink-0"
+										onClick={props.onRetryInvitations}
 									>
-										<TableCell>
-											{props.onLookupEmail !== undefined ? (
-												<button
-													type="button"
-													aria-label={`Look up ${invitation.email}`}
-													onClick={(event): void => {
-														event.stopPropagation();
-														props.onLookupEmail?.(invitation.email);
-													}}
-													className="cursor-pointer break-all text-left font-mono text-xs text-primary-text hover:underline"
-												>
-													{invitation.email}
-												</button>
-											) : (
-												<span className="font-mono text-xs text-foreground">
-													{invitation.email}
-												</span>
-											)}
-										</TableCell>
-										<TableCell>
-											<Badge variant="accent">{invitation.roleLabel}</Badge>
-										</TableCell>
-										<TableCell>
-											<Badge variant="warning">Invited</Badge>
+										Retry
+									</Button>
+								) : null}
+							</Alert>
+						</div>
+					) : (
+						<Table aria-label="Invitations">
+							<TableHeader>
+								<TableRow>
+									<TableHead>Email</TableHead>
+									<TableHead>Role</TableHead>
+									<TableHead>Status</TableHead>
+								</TableRow>
+							</TableHeader>
+							<TableBody>
+								{props.membersLoading === true ? (
+									<PeopleLoadingRows columns={3} />
+								) : props.invitations === undefined || props.invitations.length === 0 ? (
+									<TableRow>
+										<TableCell colSpan={3} tone="muted">
+											No pending invitations.
 										</TableCell>
 									</TableRow>
-								))
-							)}
-						</TableBody>
-					</Table>
+								) : (
+									props.invitations.map((invitation) => (
+										<TableRow
+											key={invitation.email}
+											onClick={(): void => {
+												props.onLookupEmail?.(invitation.email);
+											}}
+										>
+											<TableCell>
+												{props.onLookupEmail !== undefined ? (
+													<button
+														type="button"
+														aria-label={`Look up ${invitation.email}`}
+														onClick={(event): void => {
+															event.stopPropagation();
+															props.onLookupEmail?.(invitation.email);
+														}}
+														className="cursor-pointer break-all text-left font-mono text-xs text-primary-text hover:underline"
+													>
+														{invitation.email}
+													</button>
+												) : (
+													<span className="font-mono text-xs text-foreground">
+														{invitation.email}
+													</span>
+												)}
+											</TableCell>
+											<TableCell>
+												<Badge variant="accent">{invitation.roleLabel}</Badge>
+											</TableCell>
+											<TableCell>
+												<Badge variant="warning">Invited</Badge>
+											</TableCell>
+										</TableRow>
+									))
+								)}
+							</TableBody>
+						</Table>
+					)}
 				</Card>
 			) : null}
 

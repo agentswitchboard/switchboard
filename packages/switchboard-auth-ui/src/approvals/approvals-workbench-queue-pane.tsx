@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { type ChangeEvent, type ReactNode, type ReactElement } from 'react';
 
+import { formatDisplayIdentifier } from './approval-identifier';
 import type { M2ApprovalsStatusFilter } from './approval-inbox-filters';
 import {
 	emptyApprovalsQueueFilters,
@@ -163,9 +164,20 @@ function machineOptions(items: readonly ApprovalWorkbenchItem[]): FilterOption[]
 	const machines = new Map<string, FilterOption>();
 	for (const item of items) {
 		const value = item.machineId ?? item.machineLabel;
-		if (value !== null) machines.set(value, { value, label: item.machineLabel ?? value });
+		if (value !== null)
+			machines.set(value, { value, label: formatDisplayIdentifier(item.machineLabel ?? value) });
 	}
 	return [...machines.values()];
+}
+
+function queueMetadata(item: ApprovalWorkbenchItem): string {
+	const requester = item.requester === null ? null : formatDisplayIdentifier(item.requester);
+	const machine = item.machineLabel === null ? null : formatDisplayIdentifier(item.machineLabel);
+	const parts: string[] = [];
+	if (item.harness && requester?.startsWith('…')) parts.push(item.harness);
+	if (requester && requester !== parts.at(-1)) parts.push(requester);
+	if (machine && machine !== parts.at(-1)) parts.push(machine);
+	return parts.join(' · ');
 }
 
 function workspaceOptions(items: readonly ApprovalWorkbenchItem[]): FilterOption[] {
@@ -293,7 +305,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 					const selected = item.requestId === props.selectedId;
 					const waiting = item.status === 'waiting';
 					const urgent = item.urgent;
-					const metadata = [item.requester, item.machineLabel].filter(Boolean).join(' · ');
+					const metadata = queueMetadata(item);
 					const shortExpiry = item.expiresLabel.replace(/^Expires in /u, '');
 					return (
 						<li key={item.requestId} className="min-w-0">

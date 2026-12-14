@@ -7,9 +7,9 @@ import {
 import { cn } from 'cn';
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
-import { formatShortId } from '../admin/format-short-id';
 import type { ApprovalDetailsInteraction } from './approval-card-details';
 import { ProviderApprovalCard } from './approval-cards';
+import { formatDisplayIdentifier } from './approval-identifier';
 import { m2DecideCallRequestSchema, type M2DecideAnswer } from './approval-schema';
 import {
 	ApprovalsWorkbenchContextPane,
@@ -118,26 +118,25 @@ function WorkbenchCard({
 			}),
 		);
 	}
-	const metaParts = [
-		item.requester,
+	const displayMachine =
+		item.machineLabel === null ? null : formatDisplayIdentifier(item.machineLabel);
+	const providerMetaParts = [
+		item.requester ? formatDisplayIdentifier(item.requester) : null,
 		item.harness,
-		item.machineLabel === null ? null : formatShortId(item.machineLabel),
+		displayMachine,
 	].filter(Boolean);
+	const providerMetaLine =
+		providerMetaParts.length > 0 ? (
+			<div className="min-w-0 text-xs wrap-anywhere text-muted-foreground">
+				{providerMetaParts.join(' · ')}
+			</div>
+		) : null;
 	const shared = {
 		...details,
 		surface: 'card',
 		keepDecidedExpanded: true,
 		collapseDelayMs: inbox.collapseDelayMs,
 		onSelectWorkspace: selectWorkspace,
-		...(metaParts.length > 0
-			? {
-					metaLine: (
-						<div className="min-w-0 text-xs wrap-anywhere text-muted-foreground">
-							{metaParts.join(' · ')}
-						</div>
-					),
-				}
-			: {}),
 	} satisfies ApprovalDetailsInteraction & { onSelectWorkspace: (id: string) => void };
 	switch (item.kind) {
 		case 'machineLogin':
@@ -152,9 +151,11 @@ function WorkbenchCard({
 					<div className="flex flex-col items-start gap-4">
 						<div className="flex min-w-0 max-w-full flex-wrap gap-2">
 							<Badge variant="neutral">Machine login</Badge>
-							<Badge variant="accent">
-								<span className="truncate">{item.machineLabel}</span>
-							</Badge>
+							{displayMachine === null ? null : (
+								<Badge variant="accent" title={item.machineLabel ?? undefined}>
+									<span className="truncate">{displayMachine}</span>
+								</Badge>
+							)}
 							<Badge variant="warning" dot>
 								Waiting for approval
 							</Badge>
@@ -176,6 +177,7 @@ function WorkbenchCard({
 			return (
 				<ProviderApprovalCard
 					{...shared}
+					metaLine={providerMetaLine}
 					request={item.request}
 					busy={busy}
 					onSelectOption={(_id, optionId, effect) =>
@@ -187,6 +189,7 @@ function WorkbenchCard({
 			return (
 				<ProviderQuestionCard
 					{...shared}
+					metaLine={providerMetaLine}
 					request={item.request}
 					busy={busy}
 					onSubmit={(_id, values) =>
@@ -423,7 +426,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 						{backButton !== null || inspectorToggle !== null ? (
 							<div
 								data-approvals-reader-header=""
-								className="sticky top-0 z-10 flex min-w-0 shrink-0 flex-wrap items-center gap-2 border-b border-wb-border bg-wb-pane px-4 py-3"
+								className="sticky top-0 z-10 flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 border-b border-wb-border bg-wb-pane px-3 py-2 sm:gap-2 sm:px-4 sm:py-3"
 							>
 								{!phone && selected !== undefined ? (
 									<div className="flex min-w-0 flex-1 items-center gap-2">

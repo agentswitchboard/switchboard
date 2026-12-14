@@ -156,10 +156,57 @@ describe('SessionJoinApprovalCard', () => {
 		expect(scope.getByText('Allow direct CLI session to join workspace?')).toBeTruthy();
 		expect(card.querySelector(`[title="${request.workspaceId}"]`)?.textContent).toBe('staging');
 
+		expect(card.querySelector('[data-sb-approval-grant-summary]')?.textContent).toBe(
+			'Lets this direct claude-code CLI session read and post in staging.',
+		);
+		expect(card.querySelector('dl')?.textContent).toBe(
+			'WorkspacestagingHarnessclaude-codeMachinemac-studio-01',
+		);
+		const technical = card.querySelector('details');
+		expect(technical?.open).toBe(false);
+		fireEvent.click(scope.getByText('Technical details'));
+		expect(technical?.open).toBe(true);
+		expect(technical?.querySelector('dd')?.title).toBe(request.sessionId);
 		expect(requireDetailValue(card, 'Harness')).toBe('claude-code');
 		expect(requireDetailValue(card, 'Session ID')).toBe('ses-019a3dce-direct-01');
 		expect(requireDetailValue(card, 'Machine')).toBe('mac-studio-01');
 		expect(requireDetailValue(card, 'Workspace')).toBe('staging');
+	});
+
+	it('shows the UUID tails in technical details and keeps both full titles', (): void => {
+		const request = buildSessionJoinRequest({
+			sessionId: '019a3dce-2000-7000-8000-0000000000b2',
+			machineLabel: '019a3dce-2000-7000-8000-0000000000a1',
+		});
+		const { container } = render(
+			createElement(SessionJoinApprovalCard, { request, onApprove: vi.fn(), onDecline: vi.fn() }),
+		);
+		const card = requireCard(container, request.requestId);
+		expect(card.querySelector('dl')?.textContent).toBe('WorkspacestagingHarnessclaude-code');
+		const technical = card.querySelector('details');
+		expect(technical?.querySelector(`[title="${request.sessionId}"]`)?.textContent).toBe(
+			'…000000b2',
+		);
+		expect(technical?.querySelector(`[title="${request.machineLabel}"]`)?.textContent).toBe(
+			'…000000a1',
+		);
+		expect(requireDetailValue(card, 'Machine ID')).toBe('…000000a1');
+	});
+
+	it('shortens both UUIDs in the collapsed decided summary', (): void => {
+		const request = buildSessionJoinRequest({
+			status: 'approved',
+			sessionId: '019a3dce-2000-7000-8000-0000000000b2',
+			machineLabel: '019a3dce-2000-7000-8000-0000000000a1',
+		});
+		render(
+			createElement(SessionJoinApprovalCard, { request, onApprove: vi.fn(), onDecline: vi.fn() }),
+		);
+
+		const details = screen.getByRole('button', { name: /Details/u, expanded: false });
+		expect(details.textContent).toContain('claude-code · …000000b2 · …000000a1');
+		expect(details.textContent).not.toContain(request.sessionId);
+		expect(details.textContent).not.toContain(request.machineLabel);
 	});
 
 	it('colors Approve join as a routine green approval and Decline as a red outline', () => {

@@ -22,8 +22,11 @@ import {
 	ApprovalCardDetails,
 	ApprovalCardSurface,
 	approvalOutcomeLabel,
+	decidedWorkspaceLabelClass,
+	ApprovalTechnicalDetails,
 	type ApprovalDetailsInteraction,
 } from './approval-card-details';
+import { formatDisplayIdentifier, isRawUuid } from './approval-identifier';
 import { FilterableWorkspaceBadge } from './approval-request-badges';
 import type {
 	SessionActionApprovalCardRecord,
@@ -64,12 +67,10 @@ interface Detail {
 	readonly identifier?: boolean;
 }
 
-const uuidShape = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-
 /** A raw UUID reads as its distinguishing tail, the full value on hover; anything else as given. */
 function CompactIdentifier(props: { readonly value: string }): ReactElement {
-	if (!uuidShape.test(props.value)) return <>{props.value}</>;
-	return <span title={props.value}>{formatShortId(props.value)}</span>;
+	if (!isRawUuid(props.value)) return <>{props.value}</>;
+	return <span title={props.value}>{formatDisplayIdentifier(props.value)}</span>;
 }
 
 /** The workspace's name when central named it; otherwise its ID, shortened. */
@@ -82,7 +83,9 @@ function workspaceLabel(request: SessionActionApprovalCardRecord): string {
 interface ActionDetails {
 	readonly title: string;
 	readonly summary: string;
+	readonly grantSummary: string;
 	readonly rows: readonly Detail[];
+	readonly technicalRows: readonly Detail[];
 }
 
 export function formatSessionMode(mode: string): string {
@@ -90,59 +93,70 @@ export function formatSessionMode(mode: string): string {
 	return mode === 'auto' ? 'Auto' : mode;
 }
 
-function actionDetails(subject: SessionActionApprovalCardRecord['subject']): ActionDetails {
+function identifierDetail(label: string, value: string): Detail {
+	return { label, value: <CompactIdentifier value={value} />, identifier: true };
+}
+
+function actionDetails(request: SessionActionApprovalCardRecord, workspace: string): ActionDetails {
+	const { subject } = request;
+	const workspaceRow: Detail = {
+		label: 'Workspace',
+		value: <span title={request.workspaceId}>{workspace}</span>,
+	};
 	if (subject.kind === 'sessionAdmission') {
 		const harness = harnessLabels[subject.harness];
 		return {
 			title: 'Admit local chat session to workspace?',
-			summary: 'Session admission · ' + harness,
-			rows: [
-				{ label: 'Harness', value: harness },
-				{
-					label: 'Session ID',
-					value: <CompactIdentifier value={subject.agentSessionId} />,
-					identifier: true,
-				},
-			],
+			summary: `Session admission · ${harness}`,
+			grantSummary: `Lets this local ${harness} session read and post in ${workspace}.`,
+			rows: [workspaceRow, { label: 'Harness', value: harness }],
+			technicalRows: [identifierDetail('Session ID', subject.agentSessionId)],
 		};
 	}
 	const { target } = subject;
 	const mode = formatSessionMode(target.mode);
-	const sharedRows: Detail[] = [{ label: 'Mode', value: mode, identifier: mode === target.mode }];
+	const modeRow: Detail = { label: 'Mode', value: mode, identifier: mode === target.mode };
 	if (target.kind === 'createSession') {
 		return {
 			title: 'Allow full access for new session?',
 			summary: 'Full access · Create session',
+			grantSummary: `Starts a new session on ${target.endpointId} in ${workspace} with ${mode.toLowerCase()} without per-command approval.`,
 			rows: [
 				{ label: 'Action', value: 'Create session' },
+				modeRow,
+				workspaceRow,
 				{ label: 'Endpoint', value: target.endpointId, identifier: true },
-				...sharedRows,
-				{
-					label: 'Operation ID',
-					value: <CompactIdentifier value={target.operationId} />,
-					identifier: true,
-				},
 			],
+			technicalRows: [identifierDetail('Operation ID', target.operationId)],
 		};
 	}
 	return {
 		title: 'Elevate running session to full access?',
 		summary: 'Full access · Elevate session',
-		rows: [
-			{ label: 'Action', value: 'Elevate session' },
-			...sharedRows,
-			{
-				label: 'Session ID',
-				value: <CompactIdentifier value={target.agentSessionId} />,
-				identifier: true,
-			},
-			{
-				label: 'Central session',
-				value: <CompactIdentifier value={target.centralSessionId} />,
-				identifier: true,
-			},
+		grantSummary: `Grants this running session in ${workspace} ${mode.toLowerCase()} without per-command approval.`,
+		rows: [{ label: 'Action', value: 'Elevate session' }, modeRow, workspaceRow],
+		technicalRows: [
+			identifierDetail('Session ID', target.agentSessionId),
+			identifierDetail('Central session', target.centralSessionId),
 		],
 	};
+}
+
+function renderDetailRow({ label, value, identifier }: Detail): ReactElement {
+	return (
+		<div key={label} className="flex items-start justify-between gap-3 px-3.5 py-2.5">
+			<dt className="shrink-0 text-faint-foreground">{label}</dt>
+			<dd
+				className={
+					identifier
+						? 'min-w-0 text-right font-mono break-all'
+						: 'min-w-0 text-right wrap-anywhere whitespace-pre-wrap'
+				}
+			>
+				{value}
+			</dd>
+		</div>
+	);
 }
 
 /**
@@ -186,7 +200,8 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 			phase === 'armed' ? 'approve' : current === 'approve' ? null : current,
 		);
 	}, []);
-	const action = actionDetails(request.subject);
+	const workspace = workspaceLabel(request);
+	const action = actionDetails(request, workspace);
 	const fullAccess = request.subject.kind === 'sessionFullAccess';
 	const KindIcon = fullAccess ? ShieldAlertIcon : TerminalIcon;
 	const status = request.status === 'waiting' ? null : statusAppearance[request.status];
@@ -197,21 +212,18 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 		decidedAction: request.status,
 		collapseDelayMs: props.collapseDelayMs,
 	});
-	const workspace = workspaceLabel(request);
-	const rows: Detail[] = [
-		...action.rows,
-		{ label: 'Machine', value: <CompactIdentifier value={request.machineLabel} /> },
-		{ label: 'Workspace', value: <span title={request.workspaceId}>{workspace}</span> },
-	];
-	if (request.subject.kind === 'sessionFullAccess') {
-		const { requestedBySessionId, note } = request.subject;
-		if (requestedBySessionId !== null)
-			rows.push({
-				label: 'Requested by',
-				value: <CompactIdentifier value={requestedBySessionId} />,
-				identifier: true,
-			});
-		if (note !== null) rows.push({ label: 'Note', value: note });
+	const rows = [...action.rows];
+	const technicalRows = [...action.technicalRows];
+	if (
+		request.subject.kind === 'sessionFullAccess' &&
+		request.subject.requestedBySessionId !== null
+	) {
+		technicalRows.push(identifierDetail('Requested by', request.subject.requestedBySessionId));
+	}
+	if (isRawUuid(request.machineLabel)) {
+		technicalRows.push(identifierDetail('Machine ID', request.machineLabel));
+	} else {
+		rows.push({ label: 'Machine', value: request.machineLabel });
 	}
 	if (request.consumedAt !== null) {
 		rows.push({
@@ -224,7 +236,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 	const workspaceBadge = (
 		<Badge variant="accent" mono title={request.workspaceId}>
 			<LayersIcon className="size-3.5 text-current" aria-hidden="true" />
-			<span className="max-w-14 truncate @sm:max-w-36">{workspace}</span>
+			<span className={decidedWorkspaceLabelClass(props.keepDecidedExpanded)}>{workspace}</span>
 		</Badge>
 	);
 
@@ -289,22 +301,26 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 				>
 					<h2 className="text-base font-semibold tracking-tight text-foreground">{action.title}</h2>
 					{props.metaLine}
+					<p data-sb-approval-grant-summary="" className="text-sm text-muted-foreground">
+						{action.grantSummary}
+					</p>
+					{request.subject.kind === 'sessionFullAccess' && request.subject.note !== null ? (
+						<div
+							data-sb-approval-note=""
+							className="rounded-lg border border-border-subtle bg-input/60 px-3.5 py-2.5 text-sm text-foreground"
+						>
+							<div className="mb-1 text-xs font-medium text-faint-foreground">Note</div>
+							<p className="whitespace-pre-wrap wrap-anywhere">{request.subject.note}</p>
+						</div>
+					) : null}
 					<dl className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
-						{rows.map(({ label, value, identifier }) => (
-							<div key={label} className="flex items-start justify-between gap-3 px-3.5 py-2.5">
-								<dt className="shrink-0 text-faint-foreground">{label}</dt>
-								<dd
-									className={
-										identifier
-											? 'min-w-0 text-right font-mono break-all'
-											: 'min-w-0 text-right wrap-anywhere whitespace-pre-wrap'
-									}
-								>
-									{value}
-								</dd>
-							</div>
-						))}
+						{rows.map(renderDetailRow)}
 					</dl>
+					{technicalRows.length > 0 ? (
+						<ApprovalTechnicalDetails>
+							{technicalRows.map(renderDetailRow)}
+						</ApprovalTechnicalDetails>
+					) : null}
 					{status === null || confirmation.confirmedAction !== undefined ? (
 						armedPasskey ? (
 							<div className="flex flex-col items-end gap-2 border-t border-border-subtle pt-3">
