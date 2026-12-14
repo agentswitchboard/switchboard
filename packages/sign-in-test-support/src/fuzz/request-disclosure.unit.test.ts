@@ -634,6 +634,20 @@ describe('signed-in route context refusals', () => {
 	});
 });
 
+it.each(['approve', 'deny'] as const)(
+	'accepts only the one-hour step-up window for a device %s refusal',
+	(deviceDecisionRefusal): void => {
+		const checkStepUp = (withinSeconds: number): void => {
+			const reason = { kind: 'secondFactorRequired', withinSeconds };
+			assertGenericRefusalBody(answer({ error: 'access_denied', reason }, 403), {
+				deviceDecisionRefusal,
+			});
+		};
+		expect(() => checkStepUp(3_600)).not.toThrow();
+		expect(() => checkStepUp(900)).toThrow('beyond a generic error');
+	},
+);
+
 it('allows only the structured machine refusal the route and status document', async (): Promise<void> => {
 	const notPermitted = await observeRequestAnswer(
 		Response.json({ error: 'access_denied', reason: { kind: 'notPermitted' } }, { status: 403 }),

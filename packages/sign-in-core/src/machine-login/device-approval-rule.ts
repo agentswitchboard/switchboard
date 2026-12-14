@@ -1,4 +1,4 @@
-import { secondFactorWindowSeconds } from '#sign-in-core/second-factors/second-factor-step-up';
+import { approvalSecondFactorWindowSeconds } from '#sign-in-core/second-factors/second-factor-step-up';
 import type { deviceCode } from '#sign-in-core/storage/sign-in-schema';
 
 type DeviceApprovalRefusal =
@@ -41,10 +41,10 @@ export function decideDeviceApproval(props: {
 	if (props.code.decisionClaim !== null)
 		return { kind: 'refuse', reason: { kind: 'alreadyDeciding' } };
 	const age = props.secondFactorAt === null ? -1 : props.now - props.secondFactorAt;
-	return age < 0 || age > secondFactorWindowSeconds * 1000
+	return age < 0 || age > approvalSecondFactorWindowSeconds * 1000
 		? {
 				kind: 'refuse',
-				reason: { kind: 'secondFactorRequired', withinSeconds: secondFactorWindowSeconds },
+				reason: { kind: 'secondFactorRequired', withinSeconds: approvalSecondFactorWindowSeconds },
 			}
 		: { kind: 'deny' };
 }
