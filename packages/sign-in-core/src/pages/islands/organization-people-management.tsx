@@ -1,11 +1,12 @@
-/** @jsxImportSource react */
-import * as React from 'react';
+import { useCallback, type ReactElement } from 'react';
 import { z } from 'zod';
 
 import type { SecondFactorCode } from '#sign-in-core/pages/islands/organization-admin-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
+/** @jsxImportSource react */
+import { useConfirmationQueue } from './island-subscriptions';
 
 /** What sign-in answered one people change with. */
 export type PeopleChangeOutcome =
@@ -107,35 +108,20 @@ export function peopleChangeEndingWords(ending: PeopleChangeEnding, done: string
  */
 export function usePeopleChangeStepUp(management: OrganizationPeopleManagement | undefined): {
 	readonly runChange: (change: () => Promise<PeopleChangeOutcome>) => Promise<PeopleChangeEnding>;
-	readonly stepUp: React.ReactElement | null;
+	readonly stepUp: ReactElement | null;
 } {
-	const [shown, setShown] = React.useState(false);
-	const waiters = React.useRef<((confirmed: boolean) => void)[]>([]);
-	React.useEffect(
-		() => (): void => {
-			for (const resolve of waiters.current.splice(0)) resolve(false);
-		},
-		[],
-	);
-	function finish(confirmed: boolean): void {
-		const toSettle = waiters.current.splice(0);
-		setShown(false);
-		for (const resolve of toSettle) resolve(confirmed);
-	}
-	const runChange = React.useCallback(
+	const { shown, request, finish } = useConfirmationQueue();
+	const runChange = useCallback(
 		async (change: () => Promise<PeopleChangeOutcome>): Promise<PeopleChangeEnding> => {
 			const attempt = (): Promise<PeopleChangeOutcome> =>
 				change().catch((): PeopleChangeOutcome => ({ kind: 'unavailable' }));
 			const first = await attempt();
 			if (first.kind !== 'second-factor-required') return first;
-			const confirmed = await new Promise<boolean>((resolve): void => {
-				waiters.current.push(resolve);
-				setShown(true);
-			});
+			const confirmed = await request();
 			if (!confirmed) return { kind: 'not-confirmed' };
 			return attempt();
 		},
-		[],
+		[request],
 	);
 	return {
 		runChange,

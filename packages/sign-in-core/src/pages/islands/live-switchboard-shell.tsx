@@ -11,7 +11,16 @@ import {
 	type SwitchboardDestination,
 } from '@agent-collaboration/switchboard-ui';
 import type { ComposeDraftStorage } from '@agent-collaboration/switchboard-ui/compose-draft';
-import * as React from 'react';
+import {
+	createContext,
+	useContext,
+	useState,
+	useSyncExternalStore,
+	useMemo,
+	useRef,
+	type ReactNode,
+	type ReactElement,
+} from 'react';
 
 import {
 	signOutFailureMessage,
@@ -35,6 +44,7 @@ import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organizati
 import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
+import { createIslandStore, usePublishedValue } from './island-subscriptions';
 import type { OrganizationAdminLink } from './organization-admin-calls';
 import {
 	browserSessionStorage,
@@ -109,9 +119,9 @@ interface ShellProps {
 	readonly extraNavItems?: readonly ExtraNavDescriptor[];
 	readonly onNavigate?: (href: string) => void;
 	readonly navigation: SignedInNavigationState;
-	readonly children?: React.ReactNode;
-	readonly topbarTitleSlot?: React.ReactNode;
-	readonly topbarRightSlot?: React.ReactNode;
+	readonly children?: ReactNode;
+	readonly topbarTitleSlot?: ReactNode;
+	readonly topbarRightSlot?: ReactNode;
 	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
 	readonly passkeyPorts?: Pick<PasskeyManagementPorts, 'list' | 'remove'>;
@@ -136,48 +146,70 @@ interface ShellProps {
 
 // Route views publish their toolbar and agent bindings to the persistent frame.
 // Standalone consumers still own their frame.
-const RouteShellContext = React.createContext<React.Dispatch<
-	React.SetStateAction<ShellProps | null>
-> | null>(null);
+interface RouteShellStore {
+	readonly subscribe: (listener: () => void) => () => void;
+	readonly getSnapshot: () => ShellProps | null;
+	readonly publish: (next: ShellProps) => () => void;
+}
+function createRouteShellStore(): RouteShellStore {
+	const slots = createIslandStore<ShellProps | null>(null);
+	return {
+		subscribe: slots.subscribe,
+		getSnapshot: slots.getSnapshot,
+		publish(next) {
+			slots.publish(next);
+			return () => {
+				if (slots.getSnapshot() === next) slots.publish(null);
+			};
+		},
+	};
+}
+const RouteShellContext = createContext<RouteShellStore | null>(null);
 
-export function LiveSwitchboardShell(props: ShellProps): React.ReactElement {
-	const publish = React.useContext(RouteShellContext);
-	React.useLayoutEffect(() => {
-		if (!publish) return undefined;
-		publish(props);
-		return (): void => publish(null);
-	}, [publish, props]);
-	return publish ? <>{props.children}</> : <SwitchboardFrame {...props} />;
+export function LiveSwitchboardShell(props: ShellProps): ReactElement {
+	const store = useContext(RouteShellContext);
+	usePublishedValue(props, store?.publish);
+	return store ? <>{props.children}</> : <SwitchboardFrame {...props} />;
 }
 
-export function SignedInAppShell(props: ShellProps): React.ReactElement {
-	const [slots, publish] = React.useState<ShellProps | null>(null);
+export function SignedInAppShell(props: ShellProps): ReactElement {
+	const [store] = useState(createRouteShellStore);
 	return (
-		<SwitchboardFrame {...(slots?.navigation === props.navigation ? slots : {})} {...props}>
-			<RouteShellContext.Provider value={publish}>{props.children}</RouteShellContext.Provider>
-		</SwitchboardFrame>
+		<RouteShellContext.Provider value={store}>
+			<SwitchboardFrame {...props} />
+		</RouteShellContext.Provider>
 	);
 }
 
-function SwitchboardFrame(props: ShellProps): React.ReactElement {
+const noSlots = (): null => null;
+const standalone = () => (): void => {};
+
+function SwitchboardFrame(frame: ShellProps): ReactElement {
+	const store = useContext(RouteShellContext);
+	const slots = useSyncExternalStore(
+		store?.subscribe ?? standalone,
+		store?.getSnapshot ?? noSlots,
+		noSlots,
+	);
+	const props = slots?.navigation === frame.navigation ? { ...slots, ...frame } : frame;
 	const { navigation, personLink, onSendComposeRequest } = props;
-	const session = React.useContext(SessionContext);
+	const session = useContext(SessionContext);
 	const activeOrganizationId = navigation.activeOrganization.organizationId;
-	const [composeDraftStorage] = React.useState((): ComposeDraftStorage | null =>
+	const [composeDraftStorage] = useState((): ComposeDraftStorage | null =>
 		props.composeDraftStorage === undefined ? browserLocalStorage() : props.composeDraftStorage,
 	);
-	const sendComposeRequest = React.useMemo((): ComposeRequestSender | null => {
+	const sendComposeRequest = useMemo((): ComposeRequestSender | null => {
 		if (onSendComposeRequest !== undefined) return onSendComposeRequest;
 		if (personLink === undefined) return null;
 		return lazyComposeSender(activeOrganizationId, personLink, session?.store.link);
 	}, [onSendComposeRequest, personLink, activeOrganizationId, session]);
-	const [status] = React.useState((): string =>
+	const [status] = useState((): string =>
 		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : '',
 	);
-	const [signOutError, setSignOutError] = React.useState<string | null>(null);
-	const switchingRef = React.useRef(false);
-	const signOutPendingRef = React.useRef(false);
-	const [taskMemory, setTaskMemory] = React.useState<DeferredTaskMemory | null>(null);
+	const [signOutError, setSignOutError] = useState<string | null>(null);
+	const switchingRef = useRef(false);
+	const signOutPendingRef = useRef(false);
+	const [taskMemory, setTaskMemory] = useState<DeferredTaskMemory | null>(null);
 
 	const visibleRoutes: SwitchboardDestination[] = ['approvals'];
 	if (navigation.showOrganizationAdmin) visibleRoutes.push('workspaces');

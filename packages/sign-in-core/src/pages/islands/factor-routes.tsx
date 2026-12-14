@@ -5,7 +5,7 @@ import {
 	RecoveryCodesView,
 } from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import { buttonVariants, toast } from '@agent-collaboration/switchboard-ui';
-import * as React from 'react';
+import { useState, type ReactElement } from 'react';
 
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 
@@ -16,10 +16,10 @@ type FactorRefusalState = Extract<SignInIslandState, { readonly kind: 'factor-re
 export function FactorEnrollmentRouteView(props: {
 	readonly state: FactorEnrollmentState;
 	readonly onVerifyAppCode: (code: string) => Promise<boolean>;
-}): React.ReactElement {
+}): ReactElement {
 	const { state } = props;
-	const [verifying, setVerifying] = React.useState(false);
-	const [error, setError] = React.useState<string | null>(null);
+	const [verifying, setVerifying] = useState(false);
+	const [error, setError] = useState<string | null>(null);
 
 	async function handleVerify(code: string): Promise<void> {
 		if (verifying) return;
@@ -73,7 +73,7 @@ export function FactorEnrollmentRouteView(props: {
 
 export function RecoveryCodesRouteView(props: {
 	readonly state: RecoveryCodesState;
-}): React.ReactElement {
+}): ReactElement {
 	return (
 		<RecoveryCodesView
 			codes={props.state.codes}
@@ -89,7 +89,7 @@ export function RecoveryCodesRouteView(props: {
 
 export function FactorRefusalRouteView(props: {
 	readonly state: FactorRefusalState;
-}): React.ReactElement {
+}): ReactElement {
 	return (
 		<FactorRefusalView
 			reason={props.state.reason}

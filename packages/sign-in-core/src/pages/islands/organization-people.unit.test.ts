@@ -87,6 +87,23 @@ function membershipResult(): string {
 	return document.querySelector('[aria-label="Membership result"]')?.textContent ?? '';
 }
 
+it('marks handled replies only after the member list and lookup result have committed', async () => {
+	const observed: string[] = [];
+	let tick = 0;
+	vi.stubGlobal('performance', {
+		now: () => ++tick,
+		clearMarks: () => {},
+		mark: (name: string): void => {
+			if (name === 'organization-people:list-handled')
+				observed.push(text('[aria-label="Members"]'));
+			if (name === 'organization-people:lookup-handled') observed.push(membershipResult());
+		},
+	});
+	await render(managedTransport({}).transport);
+	await click('Look up member@example.invalid');
+	expect(observed).toEqual([expect.stringContaining('member@example.invalid'), 'Member · Member']);
+});
+
 it('requests page 100 while page 50 is pending and refuses the older response', async () => {
 	const held = deferred();
 	const offsets: number[] = [];

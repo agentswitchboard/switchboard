@@ -8,7 +8,18 @@ import type {
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import type { SwitchboardComposerCallbacks } from '@agent-collaboration/switchboard-auth-ui/registry';
 import type { TaskStreamViewAction } from '@agent-collaboration/switchboard-genui';
-import * as React from 'react';
+import {
+	createContext,
+	useState,
+	useContext,
+	useCallback,
+	useMemo,
+	useSyncExternalStore,
+	type ReactNode,
+	type ReactElement,
+} from 'react';
+
+import { usePublishedValue } from '../island-subscriptions';
 
 export type AgentViewAction = TaskStreamViewAction<ComposerDestination>;
 export interface AgentLocationInput extends Omit<
@@ -176,36 +187,44 @@ function createLocationStore(): AgentLocationStore {
 	};
 }
 
-const LocationContext = React.createContext<AgentLocationStore | null>(null);
-export const AgentBoardsActive = React.createContext(true);
+const LocationContext = createContext<AgentLocationStore | null>(null);
+export const AgentBoardsActive = createContext(true);
 
-export function AgentLocationProvider(props: {
-	readonly children: React.ReactNode;
-}): React.ReactElement {
-	const [store] = React.useState(() => createLocationStore());
+export function AgentLocationProvider(props: { readonly children: ReactNode }): ReactElement {
+	const [store] = useState(() => createLocationStore());
 	return <LocationContext.Provider value={store}>{props.children}</LocationContext.Provider>;
 }
 
 /** A page publishes after React commits. An outstanding answer consults the latest publication. */
 export function useAgentLocation(location: PublishedAgentLocationInput | null): void {
-	const store = React.useContext(LocationContext);
-	React.useLayoutEffect(() => {
-		if (store === null || location === null) return undefined;
-		const published = {
-			...publicAgentLocation(location),
-			...(location.onViewAction ? { onViewAction: location.onViewAction } : {}),
-			...(location.boardThreads ? { boardThreads: location.boardThreads } : {}),
-			...(location.unreadThreadIds ? { unreadThreadIds: location.unreadThreadIds } : {}),
-			...(location.liveAgents ? { liveAgents: location.liveAgents } : {}),
-			...(location.onSelectBoardThread
-				? { onSelectBoardThread: location.onSelectBoardThread }
-				: {}),
-			...(location.onReplyOnBoard ? { onReplyOnBoard: location.onReplyOnBoard } : {}),
-			...(location.onNudgeAgent ? { onNudgeAgent: location.onNudgeAgent } : {}),
-		};
-		store.publish(published);
-		return (): void => store.clear(published);
-	}, [location, store]);
+	const store = useContext(LocationContext);
+	const publish = useCallback(
+		(published: PublishedAgentLocation | null) => {
+			if (!store || !published) return undefined;
+			store.publish(published);
+			return () => store.clear(published);
+		},
+		[store],
+	);
+	const published = useMemo(
+		() =>
+			location === null || !store
+				? null
+				: {
+						...publicAgentLocation(location),
+						...(location.onViewAction ? { onViewAction: location.onViewAction } : {}),
+						...(location.boardThreads ? { boardThreads: location.boardThreads } : {}),
+						...(location.unreadThreadIds ? { unreadThreadIds: location.unreadThreadIds } : {}),
+						...(location.liveAgents ? { liveAgents: location.liveAgents } : {}),
+						...(location.onSelectBoardThread
+							? { onSelectBoardThread: location.onSelectBoardThread }
+							: {}),
+						...(location.onReplyOnBoard ? { onReplyOnBoard: location.onReplyOnBoard } : {}),
+						...(location.onNudgeAgent ? { onNudgeAgent: location.onNudgeAgent } : {}),
+					},
+		[location, store],
+	);
+	usePublishedValue(published, publish);
 }
 
 export function AgentPageLocation(props: PublishedAgentLocationInput): null {
@@ -214,16 +233,16 @@ export function AgentPageLocation(props: PublishedAgentLocationInput): null {
 }
 
 export function useCurrentAgentLocation(): () => PublishedAgentLocation | null {
-	const store = React.useContext(LocationContext);
-	return React.useCallback((): PublishedAgentLocation | null => store?.read() ?? null, [store]);
+	const store = useContext(LocationContext);
+	return useCallback((): PublishedAgentLocation | null => store?.read() ?? null, [store]);
 }
 
 const noSubscription = (): (() => void) => () => {};
 const noLocation = (): null => null;
 
 export function usePublishedAgentLocation(): PublishedAgentLocation | null {
-	const store = React.useContext(LocationContext);
-	return React.useSyncExternalStore(
+	const store = useContext(LocationContext);
+	return useSyncExternalStore(
 		store?.subscribe ?? noSubscription,
 		store?.read ?? noLocation,
 		noLocation,

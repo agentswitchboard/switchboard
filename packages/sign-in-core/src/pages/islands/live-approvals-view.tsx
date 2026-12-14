@@ -13,7 +13,15 @@ import {
 	createWorkbenchLayoutStore,
 	defaultWorkbenchPaneSplit,
 } from '@agent-collaboration/switchboard-ui/shell';
-import * as React from 'react';
+import {
+	useMemo,
+	useSyncExternalStore,
+	useState,
+	useRef,
+	useCallback,
+	type ReactNode,
+	type ReactElement,
+} from 'react';
 import { createPortal } from 'react-dom';
 
 import {
@@ -63,6 +71,7 @@ import {
 	unreadAfterDecisionNotice,
 } from './approval-decision-notices';
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
+import { createIslandStore, usePublishedValue } from './island-subscriptions';
 import { usePersonLinkStore } from './person-link-store';
 
 export interface LiveApprovalsViewProps {
@@ -74,7 +83,7 @@ export interface LiveApprovalsViewProps {
 	readonly pendingLogins: readonly PendingMachineLoginRow[];
 	readonly isPhone?: boolean;
 	readonly viewMode?: ApprovalsViewMode;
-	readonly phoneViewSwitch?: React.ReactNode;
+	readonly phoneViewSwitch?: ReactNode;
 	readonly refreshSlot?: HTMLDivElement | null;
 	/** The clock that labels each request's remaining time; injected so tests fix it. */
 	readonly now?: () => number;
@@ -129,35 +138,43 @@ function agentItem(item: ApprovalWorkbenchItem): PublishedAgentLocation['visible
 	};
 }
 
-export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactElement {
+export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 	const { organizationId, personLink, onWaitingCountChange, focusedApprovalId } = props;
 	const shared = usePersonLinkStore();
 	const now = props.now ?? Date.now;
-	const [deadlineTick, setDeadlineTick] = React.useState(now);
-	React.useEffect(() => {
-		const timer = window.setInterval(() => setDeadlineTick(now()), 30_000);
-		return (): void => window.clearInterval(timer);
-	}, [now]);
-	const [central, setCentral] = React.useState<CentralApprovalsState>({ kind: 'loading' });
-	const [refreshing, setRefreshing] = React.useState(true);
-	const [notice, setNotice] = React.useState<string | null>(null);
-	const [busyRequestIds, setBusyRequestIds] = React.useState<ReadonlySet<string>>(new Set());
+	const ticker = useMemo(
+		() =>
+			createIslandStore(now(), (publish) => {
+				const timer = window.setInterval(() => publish(now()), 30_000);
+				return () => window.clearInterval(timer);
+			}),
+		[now],
+	);
+	const deadlineTick = useSyncExternalStore(
+		ticker.subscribe,
+		ticker.getSnapshot,
+		ticker.getSnapshot,
+	);
+	const [central, setCentral] = useState<CentralApprovalsState>({ kind: 'loading' });
+	const [refreshing, setRefreshing] = useState(true);
+	const [notice, setNotice] = useState<string | null>(null);
+	const [busyRequestIds, setBusyRequestIds] = useState<ReadonlySet<string>>(new Set());
 	// Each request central answered a decision for: it never shows as waiting again, whatever order
 	// later reads and refreshes arrive in.
-	const [settlements, setSettlements] = React.useState<
-		ReadonlyMap<string, PersonApprovalSettlement>
-	>(new Map());
-	const linkRef = React.useRef<OrganizationAdminLink | null>(null);
+	const [settlements, setSettlements] = useState<ReadonlyMap<string, PersonApprovalSettlement>>(
+		new Map(),
+	);
+	const linkRef = useRef<OrganizationAdminLink | null>(null);
 	// The focused request as central answered a direct read of it: the authority over any listing
 	// row for the same request (`view: null` when it is not visible).
-	const [focusedRead, setFocusedRead] = React.useState<FocusedApprovalRead | null>(null);
+	const [focusedRead, setFocusedRead] = useState<FocusedApprovalRead | null>(null);
 	// Bumped by Refresh, so the focused panel reads its request from central again too.
-	const [focusRefreshToken, setFocusRefreshToken] = React.useState(0);
-	const loadGeneration = React.useRef(0);
-	const retainedDecisions = React.useRef(new Map<string, RetainedDecision>());
+	const [focusRefreshToken, setFocusRefreshToken] = useState(0);
+	const loadGeneration = useRef(0);
+	const retainedDecisions = useRef(new Map<string, RetainedDecision>());
 	// Another organization or link starts over: its approvals load afresh, with no notice and no
 	// decision in flight. Reset while rendering, so the first paint already shows the reset state.
-	const [loadedFor, setLoadedFor] = React.useState({ organizationId, personLink });
+	const [loadedFor, setLoadedFor] = useState({ organizationId, personLink });
 	if (loadedFor.organizationId !== organizationId || loadedFor.personLink !== personLink) {
 		setLoadedFor({ organizationId, personLink });
 		setCentral({ kind: 'loading' });
@@ -181,7 +198,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 	const { reload: reloadSessions, close: closeSessions } = sessionApprovals;
 
 	/** Loads central's approvals on `link`; the caller marks the view as refreshing first. */
-	const reload = React.useCallback(
+	const reload = useCallback(
 		async (link: OrganizationAdminLink): Promise<void> => {
 			loadGeneration.current += 1;
 			const generation = loadGeneration.current;
@@ -217,8 +234,8 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		[reloadSessions],
 	);
 
-	// The focused panel can ask before the parent effect runs.
-	const ensureLink = React.useCallback((): OrganizationAdminLink => {
+	// The focused panel can ask before the inbox ref attaches.
+	const ensureLink = useCallback((): OrganizationAdminLink => {
 		const existing = linkRef.current;
 		if (existing !== null) return existing;
 		const created: OrganizationAdminLink = shared
@@ -232,19 +249,23 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		return created;
 	}, [organizationId, personLink, shared]);
 
-	React.useEffect(() => {
-		const link = ensureLink();
-		retainedDecisions.current.clear();
-		void reload(link);
-		return (): void => {
-			if (!shared) link.close();
-			if (linkRef.current === link) linkRef.current = null;
-			closeSessions(link);
-		};
-	}, [ensureLink, reload, closeSessions, shared]);
+	const attachInbox = useCallback(
+		(node: HTMLDivElement | null) => {
+			if (!node) return undefined;
+			const link = ensureLink();
+			retainedDecisions.current.clear();
+			void reload(link);
+			return (): void => {
+				if (!shared) link.close();
+				if (linkRef.current === link) linkRef.current = null;
+				closeSessions(link);
+			};
+		},
+		[ensureLink, reload, closeSessions, shared],
+	);
 
 	/** Reads the focused ID as a live approval on this organization's link; a visible one leads. */
-	const readFocusedLiveApproval = React.useCallback(
+	const readFocusedLiveApproval = useCallback(
 		async (requestId: string): Promise<FocusedLiveApprovalRead> => {
 			const link = ensureLink();
 			const read = await readPersonApprovalView({ link, requestId });
@@ -257,7 +278,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		[ensureLink],
 	);
 
-	const views = React.useMemo(
+	const views = useMemo(
 		() =>
 			shownApprovalViews({
 				listed: central.kind === 'loaded' ? central.views : null,
@@ -268,7 +289,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		[central, settlements, focusedRead, focusedApprovalId],
 	);
 
-	const records = React.useMemo(
+	const records = useMemo(
 		() =>
 			views === null
 				? []
@@ -285,17 +306,17 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		records.filter((record) => record.status === 'waiting').length +
 		sessionApprovals.records.filter((record) => record.status === 'waiting').length;
 	const slots = useAgentSurfaceWorkbenchSlots();
-	const [agentFilter, setAgentFilter] = React.useState<string>();
-	const store = React.useMemo(() => {
+	const [agentFilter, setAgentFilter] = useState<string>();
+	const store = useMemo(() => {
 		const storage = browserLocalStorage();
 		return storage === null ? null : createWorkbenchLayoutStore({ storage, organizationId });
 	}, [organizationId]);
-	const [split, setSplit] = React.useState(() => store?.load() ?? defaultWorkbenchPaneSplit);
+	const [split, setSplit] = useState(() => store?.load() ?? defaultWorkbenchPaneSplit);
 	if (loadedFor.organizationId !== organizationId) {
 		setSplit(store?.load() ?? defaultWorkbenchPaneSplit);
 		setAgentFilter(undefined);
 	}
-	const deadlines = React.useMemo(() => {
+	const deadlines = useMemo(() => {
 		const map = new Map(views?.map((view) => [view.requestId, Date.parse(view.window.deadline)]));
 		if (sessionApprovals.listing.kind === 'loaded')
 			for (const approval of sessionApprovals.listing.approvals)
@@ -305,9 +326,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 	const focusedSession = sessionApprovals.records.some(
 		(record) => record.requestId === focusedApprovalId,
 	);
-	React.useEffect(() => {
-		onWaitingCountChange?.(waitingCount);
-	}, [waitingCount, onWaitingCountChange]);
+	usePublishedValue(waitingCount, onWaitingCountChange);
 
 	/**
 	 * Reads one request's current view into the list: `unread` when central gave no view, and
@@ -418,7 +437,10 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		/>
 	);
 	return (
-		<div className="flex min-h-0 min-w-0 flex-1 flex-col max-sm:fixed max-sm:inset-x-0 max-sm:top-topbar max-sm:bottom-0">
+		<div
+			ref={attachInbox}
+			className="flex min-h-0 min-w-0 flex-1 flex-col max-sm:fixed max-sm:inset-x-0 max-sm:top-topbar max-sm:bottom-0"
+		>
 			{props.refreshSlot
 				? createPortal(refresh, props.refreshSlot)
 				: props.refreshSlot === undefined

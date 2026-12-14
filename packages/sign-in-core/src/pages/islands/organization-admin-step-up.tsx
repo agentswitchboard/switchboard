@@ -6,10 +6,11 @@ import {
 	type StepUpNoticeTone,
 	type StepUpPendingMethod,
 } from '@agent-collaboration/switchboard-auth-ui/ceremony';
-import * as React from 'react';
+import { useState, type ReactElement } from 'react';
 
 import type { SecondFactorCode } from '#sign-in-core/pages/islands/organization-admin-calls';
 
+import { useMountedRef } from './island-subscriptions';
 import { passkeyNotCompletedWords } from './step-up-notices';
 
 export interface StepUpConfirmationProps {
@@ -50,26 +51,19 @@ const unansweredWords = "Couldn't confirm right now. Try again, or cancel.";
  * an app code, or a recovery code, with pending and inline error feedback. A passkey that does not
  * complete moves straight to the app code, its error still shown.
  */
-export function StepUpConfirmation(props: StepUpConfirmationProps): React.ReactElement {
+export function StepUpConfirmation(props: StepUpConfirmationProps): ReactElement {
 	const { confirmPasskey } = props;
-	const [verifying, setVerifying] = React.useState<StepUpPendingMethod>(null);
-	const [error, setError] = React.useState<string | null>(props.initialError ?? null);
-	const [errorTone, setErrorTone] = React.useState<StepUpNoticeTone>(
+	const [verifying, setVerifying] = useState<StepUpPendingMethod>(null);
+	const [error, setError] = useState<string | null>(props.initialError ?? null);
+	const [errorTone, setErrorTone] = useState<StepUpNoticeTone>(
 		props.initialError === passkeyNotCompletedWords ? 'warning' : 'destructive',
 	);
-	const [activeMethod, setActiveMethod] = React.useState<StepUpMethodView>(() => {
+	const [activeMethod, setActiveMethod] = useState<StepUpMethodView>(() => {
 		const initial = props.initialMethod ?? (confirmPasskey === undefined ? 'app' : 'passkey');
 		// A passkey is only ever shown while one is offered.
 		return initial === 'passkey' && confirmPasskey === undefined ? 'app' : initial;
 	});
-	const mounted = React.useRef(true);
-
-	React.useEffect(() => {
-		mounted.current = true;
-		return (): void => {
-			mounted.current = false;
-		};
-	}, []);
+	const mounted = useMountedRef();
 
 	function confirmWith(method: StepUpMethodView, confirmation: () => Promise<boolean>): void {
 		if (verifying !== null) return;

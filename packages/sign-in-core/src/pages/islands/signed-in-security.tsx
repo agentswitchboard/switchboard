@@ -2,7 +2,7 @@ import type {
 	KnownPasskeySummary,
 	PasskeyListItem,
 } from '@agent-collaboration/switchboard-auth-ui';
-import * as React from 'react';
+import { useState, useCallback, type ReactElement } from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import { AgentPageLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
@@ -20,12 +20,12 @@ export function SignedInSecurity(props: {
 	readonly linkedAccountsPorts: LinkedAccountsPorts;
 	/** Central's person link: the shell's composer posts and nudges over it. */
 	readonly personLink?: PersonLinkCallPorts;
-}): React.ReactElement {
+}): ReactElement {
 	const { navigation, passkeyPorts } = props;
-	const [loadedPasskeys, setLoadedPasskeys] = React.useState<readonly KnownPasskeySummary[]>([]);
-	const [passkeyRefreshVersion, setPasskeyRefreshVersion] = React.useState(0);
+	const [loadedPasskeys, setLoadedPasskeys] = useState<readonly KnownPasskeySummary[]>([]);
+	const [passkeyRefreshVersion, setPasskeyRefreshVersion] = useState(0);
 
-	const handlePasskeysChanged = React.useCallback((items: readonly PasskeyListItem[]): void => {
+	const handlePasskeysChanged = useCallback((items: readonly PasskeyListItem[]): void => {
 		setLoadedPasskeys(
 			items.map((item) => ({
 				id: item.id,

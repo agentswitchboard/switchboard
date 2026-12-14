@@ -6,7 +6,14 @@ import type {
 } from '@agent-collaboration/switchboard-auth-ui';
 import { CeremonyFrame } from '@agent-collaboration/switchboard-ui';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
-import * as React from 'react';
+import {
+	lazy,
+	useState,
+	useSyncExternalStore,
+	useCallback,
+	Suspense,
+	type ComponentProps,
+} from 'react';
 import type { ReactElement } from 'react';
 import { z } from 'zod';
 
@@ -41,6 +48,7 @@ import {
 	readCreateWorkspaceDraftFromSearch,
 	type CreateWorkspaceDraftInput,
 } from './create-workspace-draft-url';
+import { createIslandStore } from './island-subscriptions';
 import {
 	createPersonLinkStore,
 	PersonLinkStoreProvider,
@@ -66,7 +74,7 @@ export async function loadViewerPersonId(
 	}
 }
 
-const LazyOrganizationAdmin = React.lazy(async () => {
+const LazyOrganizationAdmin = lazy(async () => {
 	const [{ OrganizationAdmin }, { verifySecondFactor }, { confirmBrowserPasskey }] =
 		await Promise.all([
 			import('#sign-in-core/pages/islands/organization-admin'),
@@ -82,9 +90,9 @@ const LazyOrganizationAdmin = React.lazy(async () => {
 	};
 
 	return {
-		default: (
-			props: Omit<React.ComponentProps<typeof OrganizationAdmin>, 'ports'>,
-		): ReactElement => <OrganizationAdmin {...props} ports={organizationAdminPorts} />,
+		default: (props: Omit<ComponentProps<typeof OrganizationAdmin>, 'ports'>): ReactElement => (
+			<OrganizationAdmin {...props} ports={organizationAdminPorts} />
+		),
 	};
 });
 
@@ -119,11 +127,9 @@ async function listBoardsDirectory(
 	};
 }
 
-function OrganizationAdminShellRoute(
-	props: React.ComponentProps<typeof WorkspaceRoute>,
-): ReactElement {
+function OrganizationAdminShellRoute(props: ComponentProps<typeof WorkspaceRoute>): ReactElement {
 	const shared = usePersonLinkStore();
-	const [store] = React.useState(
+	const [store] = useState(
 		() =>
 			shared ??
 			createPersonLinkStore({
@@ -131,12 +137,17 @@ function OrganizationAdminShellRoute(
 				ports: signedInPersonLink,
 			}),
 	);
-	React.useEffect(
-		() => () => {
-			if (!shared) store.close();
+	const subscribeDirectory = useCallback(
+		(notify: () => void) => {
+			const unsubscribe = store.subscribe(notify);
+			return () => {
+				unsubscribe();
+				if (!shared) store.close();
+			};
 		},
 		[shared, store],
 	);
+	useSyncExternalStore(subscribeDirectory, store.getSnapshot, store.getSnapshot);
 	return (
 		<PersonLinkStoreProvider value={store}>
 			<WorkspaceRoute {...props} />
@@ -149,93 +160,89 @@ function WorkspaceRoute(props: {
 	};
 }): ReactElement {
 	const { state } = props;
-	const [initialDraft] = React.useState<CreateWorkspaceDraftInput | null>(() =>
+	const [initialDraft] = useState<CreateWorkspaceDraftInput | null>(() =>
 		typeof window === 'undefined'
 			? null
 			: readCreateWorkspaceDraftFromSearch(window.location.search),
 	);
-	const [createSheetOpen, setCreateSheetOpen] = React.useState(() => initialDraft !== null);
-	const [workspaceName, setWorkspaceName] = React.useState(() => initialDraft?.name ?? '');
-	const [workspaceDescription, setWorkspaceDescription] = React.useState(
+	const [createSheetOpen, setCreateSheetOpen] = useState(() => initialDraft !== null);
+	const [workspaceName, setWorkspaceName] = useState(() => initialDraft?.name ?? '');
+	const [workspaceDescription, setWorkspaceDescription] = useState(
 		() => initialDraft?.description ?? '',
 	);
-	const [knownWorkspaces, setKnownWorkspaces] = React.useState<readonly KnownWorkspaceSummary[]>(
-		[],
-	);
+	const [knownWorkspaces, setKnownWorkspaces] = useState<readonly KnownWorkspaceSummary[]>([]);
 
-	React.useEffect(() => {
-		if (
-			typeof window === 'undefined' ||
-			readCreateWorkspaceDraftFromSearch(window.location.search) === null
-		) {
-			return;
-		}
-		window.history.replaceState(
-			window.history.state,
-			'',
-			buildCleanedCreateWorkspaceUrl(window.location),
-		);
-	}, []);
-
-	const [boardWorkspaces, setBoardWorkspaces] = React.useState<readonly BoardWorkspace[] | null>(
-		null,
-	);
-	const [tabSlot, setTabSlot] = React.useState<HTMLDivElement | null>(null);
-	const [initialSubTab] = React.useState<WorkspacesSubTab>(() =>
+	const [boardWorkspaces, setBoardWorkspaces] = useState<readonly BoardWorkspace[] | null>(null);
+	const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
+	const [initialSubTab] = useState<WorkspacesSubTab>(() =>
 		readWorkspacesSubTab(typeof window === 'undefined' ? '' : window.location.search),
 	);
 	// Boards & Inbox is a multi-pane Workbench that uses the full width; Manage keeps the column.
-	const [activeSubTab, setActiveSubTab] = React.useState<WorkspacesSubTab>(initialSubTab);
+	const [activeSubTab, setActiveSubTab] = useState<WorkspacesSubTab>(initialSubTab);
 
-	const handleWorkspacesChanged = React.useCallback(
-		(items: readonly OrganizationWorkspace[]): void => {
-			setKnownWorkspaces(
-				items.map((item) => ({
-					id: item.workspaceId,
-					name: item.name,
-				})),
-			);
-			setBoardWorkspaces(
-				items
-					.filter((item) => item.state === 'active')
-					.map((item) => ({ workspaceId: item.workspaceId, name: item.name })),
-			);
-		},
-		[],
-	);
+	const handleWorkspacesChanged = useCallback((items: readonly OrganizationWorkspace[]): void => {
+		setKnownWorkspaces(
+			items.map((item) => ({
+				id: item.workspaceId,
+				name: item.name,
+			})),
+		);
+		setBoardWorkspaces(
+			items
+				.filter((item) => item.state === 'active')
+				.map((item) => ({ workspaceId: item.workspaceId, name: item.name })),
+		);
+	}, []);
 
-	const [manageOpened, setManageOpened] = React.useState(
+	const [manageOpened, setManageOpened] = useState(
 		state.navigation === undefined || initialSubTab === 'manage' || createSheetOpen,
 	);
-	const [directoryStatus, setDirectoryStatus] = React.useState('');
+	const [directory] = useState(() => createIslandStore(''));
 	const owner = canJoinWorkspacesAsOwnerForState(state);
 	const store = usePersonLinkStore();
-	React.useEffect(() => {
-		if (manageOpened || !store) return undefined;
-		let active = true;
-		void listBoardsDirectory(store.link, owner)
-			.catch((): BoardsDirectory => ({ kind: 'unavailable' }))
-			.then((result) => {
-				if (!active || !store.isActive()) return;
-				switch (result.kind) {
-					case 'listed':
-						handleWorkspacesChanged(result.workspaces);
-						break;
-					case 'refused':
-						setDirectoryStatus(`Central refused: ${result.reason}`);
-						break;
-					case 'unavailable':
-						setDirectoryStatus('Workspaces are unavailable.');
-						break;
-					default:
-						result satisfies never;
-				}
-			});
-		return (): void => {
-			active = false;
-		};
-	}, [manageOpened, store, owner, handleWorkspacesChanged]);
-	const handleSubTabChange = React.useCallback((tab: WorkspacesSubTab): void => {
+	const subscribeBoards = useCallback(
+		(notify: () => void) => {
+			const unsubscribe = directory.subscribe(notify);
+			if (initialDraft && readCreateWorkspaceDraftFromSearch(window.location.search) !== null) {
+				window.history.replaceState(
+					window.history.state,
+					'',
+					buildCleanedCreateWorkspaceUrl(window.location),
+				);
+			}
+			if (manageOpened || !store) return unsubscribe;
+			let active = true;
+			void listBoardsDirectory(store.link, owner)
+				.catch((): BoardsDirectory => ({ kind: 'unavailable' }))
+				.then((result) => {
+					if (!active || !store.isActive()) return;
+					switch (result.kind) {
+						case 'listed':
+							handleWorkspacesChanged(result.workspaces);
+							break;
+						case 'refused':
+							directory.publish(`Central refused: ${result.reason}`);
+							break;
+						case 'unavailable':
+							directory.publish('Workspaces are unavailable.');
+							break;
+						default:
+							result satisfies never;
+					}
+				});
+			return (): void => {
+				active = false;
+				unsubscribe();
+			};
+		},
+		[manageOpened, store, owner, handleWorkspacesChanged, initialDraft, directory],
+	);
+	const directoryStatus = useSyncExternalStore(
+		subscribeBoards,
+		directory.getSnapshot,
+		directory.getSnapshot,
+	);
+	const handleSubTabChange = useCallback((tab: WorkspacesSubTab): void => {
 		setActiveSubTab(tab);
 		if (tab === 'manage') setManageOpened(true);
 		window.history.replaceState(
@@ -245,14 +252,14 @@ function WorkspaceRoute(props: {
 		);
 	}, []);
 
-	const lookupAddMemberCandidate = React.useCallback(
+	const lookupAddMemberCandidate = useCallback(
 		(email: string): Promise<WorkspaceMemberCandidateLookup> =>
 			lookupWorkspaceMemberCandidate({ organizationId: state.organizationId, email }),
 		[state.organizationId],
 	);
 
 	const admin = manageOpened ? (
-		<React.Suspense fallback={<ManageLoading />}>
+		<Suspense fallback={<ManageLoading />}>
 			<LazyOrganizationAdmin
 				organizationId={state.organizationId}
 				organizationName={state.organizationName}
@@ -273,7 +280,7 @@ function WorkspaceRoute(props: {
 				canJoinWorkspacesAsOwner={owner}
 				lookupAddMemberCandidate={lookupAddMemberCandidate}
 			/>
-		</React.Suspense>
+		</Suspense>
 	) : (
 		<div id="status" role="status" className="sr-only">
 			{directoryStatus}

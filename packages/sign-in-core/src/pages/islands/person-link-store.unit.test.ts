@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
-import { createElement } from 'react';
+import { StrictMode, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -235,6 +235,38 @@ it.each([401, 303, 'opaque'] as const)(
 		expect(store.queryClient.getQueryCache().getAll()).toEqual([]);
 	},
 );
+
+it('keeps the app alive through StrictMode replay and disposes it on final shell removal', async () => {
+	const history = createMemoryHistory({ initialEntries: ['/me'] });
+	const reload = vi.fn();
+	vi.stubGlobal('scrollTo', vi.fn());
+	vi.stubGlobal('fetch', async () => Response.json([]));
+	const app = createSignedInApp({ initialState, history, reload });
+	const container = document.body.appendChild(document.createElement('div'));
+	const root = createRoot(container);
+	try {
+		root.render(
+			createElement(StrictMode, null, createElement(RouterProvider, { router: app.router })),
+		);
+		await vi.waitFor(() =>
+			expect(container.querySelector('[data-sb-view="security"]')).not.toBeNull(),
+		);
+		expect(app.session?.store.isActive()).toBe(true);
+		app.queryClient.setQueryData(['private'], 'cached');
+		root.unmount();
+		await Promise.resolve();
+		expect(app.session?.store.getSnapshot().status).toBe('closed');
+		expect(app.queryClient.getQueryCache().getAll()).toEqual([]);
+		window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+		expect(reload).not.toHaveBeenCalled();
+		app.dispose();
+	} finally {
+		if (container.hasChildNodes()) root.unmount();
+		app.dispose();
+		history.destroy();
+		container.remove();
+	}
+});
 
 it('reloads persisted pages at app creation and removes the guard on dispose', () => {
 	const reload = vi.fn();

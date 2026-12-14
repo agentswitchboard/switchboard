@@ -6,7 +6,7 @@ import {
 	TabsList,
 	TabsTrigger,
 } from '@agent-collaboration/switchboard-ui/ui/tabs';
-import * as React from 'react';
+import { lazy, useState, Suspense, type ReactNode, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { BoardWorkspace } from '#sign-in-core/pages/islands/boards-inbox-calls';
@@ -20,7 +20,7 @@ export type WorkspacesSubTab = 'boards' | 'manage';
 export interface WorkspacesExtraTab<ExtraTabId extends string> {
 	readonly id: ExtraTabId;
 	readonly label: string;
-	readonly content: React.ReactNode;
+	readonly content: ReactNode;
 }
 
 const subTabQueryKey = 'tab';
@@ -55,12 +55,12 @@ export function urlWithWorkspacesSubTab(
 }
 
 /** The Boards view (and the Markdown it renders) loads the first time it is shown. */
-const LazyWorkspaceBoardsTab = React.lazy(async () => {
+const LazyWorkspaceBoardsTab = lazy(async () => {
 	const boards = await import('#sign-in-core/pages/islands/workspace-boards-tab');
 	return { default: boards.WorkspaceBoardsTab };
 });
 
-function BoardsLoading(): React.ReactElement {
+function BoardsLoading(): ReactElement {
 	return (
 		<div aria-busy="true" aria-label="Loading Boards" className="flex flex-col gap-2">
 			<Skeleton size="md" />
@@ -79,7 +79,7 @@ function BoardsLoading(): React.ReactElement {
  */
 export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(props: {
 	readonly initialTab: WorkspacesSubTab | ExtraTabId;
-	readonly manage: React.ReactNode;
+	readonly manage: ReactNode;
 	readonly topbarSlot?: HTMLElement | null;
 	readonly organizationId: OrganizationId;
 	/** The workspaces Manage listed; null until its listing loaded. */
@@ -88,10 +88,10 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 	/** Views added after Boards & Inbox and Manage; absent, the page has exactly those two. */
 	readonly extraTabs?: readonly WorkspacesExtraTab<ExtraTabId>[];
 	readonly onTabChange?: (tab: WorkspacesSubTab | ExtraTabId) => void;
-}): React.ReactElement {
+}): ReactElement {
 	const extraTabs = props.extraTabs ?? [];
-	const [tab, setTab] = React.useState<WorkspacesSubTab | ExtraTabId>(props.initialTab);
-	const [boardsOpened, setBoardsOpened] = React.useState(props.initialTab === 'boards');
+	const [tab, setTab] = useState<WorkspacesSubTab | ExtraTabId>(props.initialTab);
+	const [boardsOpened, setBoardsOpened] = useState(props.initialTab === 'boards');
 
 	function knownTab(value: unknown): WorkspacesSubTab | ExtraTabId | null {
 		if (value === 'boards' || value === 'manage') return value;
@@ -144,13 +144,13 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 			)}
 			<TabsContent value="boards" keepMounted data-workspaces-boards="">
 				{boardsOpened ? (
-					<React.Suspense fallback={<BoardsLoading />}>
+					<Suspense fallback={<BoardsLoading />}>
 						<LazyWorkspaceBoardsTab
 							organizationId={props.organizationId}
 							workspaces={props.workspaces}
 							ports={props.ports}
 						/>
-					</React.Suspense>
+					</Suspense>
 				) : null}
 			</TabsContent>
 			<TabsContent value="manage" keepMounted>
