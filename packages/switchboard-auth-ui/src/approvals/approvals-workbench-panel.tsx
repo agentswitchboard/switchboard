@@ -246,6 +246,17 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 		deadlineMsByRequestId,
 		nowMs,
 		viewMode = 'all',
+		loading = false,
+		unavailable = false,
+		historyUnavailable = false,
+		topBanner,
+		onResetAgentFilter,
+		agentFilterLabel,
+		selectedRequestId,
+		decidedGraceMs,
+		dockOverrideMode,
+		paneSplit,
+		onPaneSplitChange,
 	} = props;
 	const tier = useWorkbenchTier(props.forcedTier);
 	const phone = tier === 'phone';
@@ -277,12 +288,11 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 	);
 	const [filters, setFilters] = useState(emptyApprovalsQueueFilters);
 	const [internalId, setInternalId] = useState<string | null>(focusedRequestId ?? null);
-	const { selectedRequestId } = props;
 	const selectedId = selectedRequestId === undefined ? internalId : selectedRequestId;
 	const grace = useDecidedApprovalGrace({
 		requests: items,
 		viewingWaiting: status === 'waiting',
-		...(props.decidedGraceMs === undefined ? {} : { decidedGraceMs: props.decidedGraceMs }),
+		...(decidedGraceMs === undefined ? {} : { decidedGraceMs }),
 	});
 	const visible = items.filter(
 		(item) =>
@@ -332,29 +342,29 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 	function reveal(id: string): boolean {
 		if (!items.some((item) => item.requestId === id)) return false;
 		if (!visible.some((item) => item.requestId === id)) {
-			props.onResetAgentFilter?.();
+			onResetAgentFilter?.();
 			filter('all');
 		}
 		jump(id);
 		return true;
 	}
 	function changeFilters(next: ApprovalsQueueFilters): void {
-		props.onResetAgentFilter?.();
+		onResetAgentFilter?.();
 		setFilters(next);
 	}
 	function selectWorkspace(workspace: string): void {
 		changeFilters({ ...filters, workspace });
 	}
-	const reset = props.agentFilterLabel ? (
+	const reset = agentFilterLabel ? (
 		<div className="mb-2 flex items-center justify-between rounded-md bg-primary-tint px-2 py-1 text-xs text-primary-text">
-			{props.agentFilterLabel}
+			{agentFilterLabel}
 			<Button
 				type="button"
 				size="xs"
 				variant="ghost"
 				onClick={() => {
 					filter('waiting');
-					props.onResetAgentFilter?.();
+					onResetAgentFilter?.();
 				}}
 			>
 				Reset
@@ -379,22 +389,20 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 				inspectorLabel="Context"
 				forcedTier={tier}
 				hasSelection={showReader}
+				{...(phone && topBanner !== undefined ? { phoneBanner: topBanner } : {})}
 				onBackToList={() => select(null)}
 				paneSlot={props.paneSlot}
 				dockOverrideSlot={props.dockOverrideSlot}
-				{...(props.dockOverrideMode === undefined
-					? {}
-					: { dockOverrideMode: props.dockOverrideMode })}
-				{...(props.paneSplit === undefined ? {} : { paneSplit: props.paneSplit })}
-				{...(props.onPaneSplitChange === undefined
-					? {}
-					: { onPaneSplitChange: props.onPaneSplitChange })}
+				{...(dockOverrideMode === undefined ? {} : { dockOverrideMode })}
+				{...(paneSplit === undefined ? {} : { paneSplit })}
+				{...(onPaneSplitChange === undefined ? {} : { onPaneSplitChange })}
 				list={
 					<ApprovalsWorkbenchQueuePane
 						items={items}
 						visible={visible}
-						loading={props.loading === true}
-						unavailable={props.unavailable === true}
+						loading={loading}
+						unavailable={unavailable}
+						historyUnavailable={historyUnavailable}
 						selectedId={current ?? null}
 						waitingCount={items.filter(grace.isWaiting).length}
 						status={status}
@@ -402,7 +410,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 						onSelect={jump}
 						onFilter={changeFilters}
 						onStatusChange={(next) => {
-							props.onResetAgentFilter?.();
+							onResetAgentFilter?.();
 							setStatus(next);
 						}}
 						header={
@@ -412,82 +420,87 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 										{phoneBar}
 									</div>
 								) : null}
-								{!showReader && props.topBanner ? (
-									<div className="mb-3">{props.topBanner}</div>
-								) : null}
 								{reset}
 							</>
 						}
 						footer={props.queueFooter}
 					/>
 				}
-				renderReader={({ backButton, inspectorToggle }) => (
-					<>
-						{backButton !== null || inspectorToggle !== null ? (
-							<div
-								data-approvals-reader-header=""
-								className="sticky top-0 z-10 flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 border-b border-wb-border bg-wb-pane px-3 py-2 sm:gap-2 sm:px-4 sm:py-3"
-							>
-								{!phone && selected !== undefined ? (
-									<div className="flex min-w-0 flex-1 items-center gap-2">
-										<ApprovalKindPill item={selected} />
-										<span className="min-w-0 truncate text-sm font-semibold text-foreground">
-											{selected.question}
-										</span>
-									</div>
-								) : null}
-								{backButton}
-								{phoneBar}
-								{inspectorToggle !== null ? <div className="ml-auto">{inspectorToggle}</div> : null}
-							</div>
-						) : null}
-						<div
-							data-approvals-stack=""
-							className="min-h-0 min-w-0 overflow-y-auto max-sm:phone-main-bottom-clearance"
-						>
-							<div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 p-3 sm:p-5">
-								{props.topBanner}
-								{items.length === 0 && !props.loading && !props.unavailable ? (
-									<p className="text-sm text-muted-foreground">
-										Agent tool requests and questions in {props.organizationName} will appear here.
-									</p>
-								) : null}
-								{(viewMode === 'all' ? visible : selected ? [selected] : []).map((item) => {
-									const active = item === selected;
-									const selectCard = (): void => {
-										if (!active) select(item.requestId);
-									};
-									return (
-										<div
-											key={item.requestId}
-											data-approvals-card-item={item.requestId}
-											data-approvals-card-selected={String(active)}
-											ref={(node): void => {
-												if (node) cardRefs.current.set(item.requestId, node);
-												else cardRefs.current.delete(item.requestId);
-											}}
-											className={cn(
-												'min-w-0 scroll-mt-4 rounded-xl transition-shadow',
-												active && viewMode === 'all' && 'ring-1 ring-wb-border-selected',
-											)}
-											onClick={selectCard}
-											onFocus={selectCard}
-										>
-											<WorkbenchCard
-												item={item}
-												inbox={props}
-												details={grace.detailsFor(item)}
-												selectWorkspace={selectWorkspace}
-												selected={active}
-												phone={phone}
-											/>
+				renderReader={({ backButton, inspectorToggle }) => {
+					const toggle = selected ? inspectorToggle : null;
+					const showHeader = phone
+						? backButton !== null || toggle !== null
+						: selected !== undefined;
+					return (
+						<>
+							{showHeader ? (
+								<div
+									data-approvals-reader-header=""
+									className="sticky top-0 z-10 flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 border-b border-wb-border bg-wb-pane px-3 py-2 sm:gap-2 sm:px-4 sm:py-3"
+								>
+									{!phone && selected !== undefined ? (
+										<div className="flex min-w-0 flex-1 items-center gap-2">
+											<ApprovalKindPill item={selected} />
+											<span className="min-w-0 truncate text-sm font-semibold text-foreground">
+												{selected.question}
+											</span>
 										</div>
-									);
-								})}
+									) : null}
+									{backButton}
+									{phoneBar}
+									{toggle !== null ? <div className="ml-auto">{toggle}</div> : null}
+								</div>
+							) : null}
+							<div
+								data-approvals-stack=""
+								className="min-h-0 min-w-0 overflow-y-auto max-sm:phone-main-bottom-clearance"
+							>
+								<div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 p-3 sm:p-5">
+									{phone ? null : topBanner}
+									{items.length === 0 && !loading && !unavailable ? (
+										<p className="text-sm text-muted-foreground">
+											Agent tool requests and questions in {props.organizationName} will appear
+											here.
+										</p>
+									) : null}
+									{(viewMode === 'all' ? visible : selected ? [selected] : []).map((item) => {
+										const active = item === selected;
+										const { requestId } = item;
+										const selectCard = (): void => {
+											if (!active) select(requestId);
+										};
+										return (
+											<div
+												key={requestId}
+												data-approvals-card-item={requestId}
+												data-approvals-card-selected={String(active)}
+												ref={(node): void => {
+													if (node) cardRefs.current.set(requestId, node);
+													else cardRefs.current.delete(requestId);
+												}}
+												className={cn(
+													'min-w-0 scroll-mt-4 rounded-xl transition-shadow',
+													active && viewMode === 'all' && 'ring-1 ring-wb-border-selected',
+												)}
+												onClick={selectCard}
+												onFocus={selectCard}
+											>
+												<WorkbenchCard
+													item={item}
+													inbox={props}
+													details={grace.detailsFor(item)}
+													selectWorkspace={selectWorkspace}
+													selected={active}
+													phone={phone}
+												/>
+											</div>
+										);
+									})}
+								</div>
 							</div>
-						</div>
-					</>
-				)}
+						</>
+					);
+				}}
 				inspector={
 					selected ? (
 						<ApprovalsWorkbenchContextPane
@@ -495,7 +508,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 							items={items}
 							onSelectWorkspace={selectWorkspace}
 							{...props.contextFor?.(selected)}
-							historyUnavailable={props.historyUnavailable === true}
+							historyUnavailable={historyUnavailable}
 						/>
 					) : (
 						<div />

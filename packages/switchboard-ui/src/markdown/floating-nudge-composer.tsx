@@ -315,8 +315,10 @@ export function FloatingNudgeComposer({
 				</Alert>
 			)}
 
-			<footer className="flex items-center justify-between gap-2">
-				<span className="text-xs text-faint-foreground">⌘/Ctrl + Enter to send</span>
+			<footer className="flex items-center justify-end gap-2">
+				{recipientOffline ? null : (
+					<span className="mr-auto text-xs text-faint-foreground">⌘/Ctrl + Enter to send</span>
+				)}
 				<Button type="button" size="sm" disabled={!canSend} aria-busy={sending} onClick={send}>
 					{sending ? <Spinner aria-label="Sending" /> : null}
 					{target.kind === 'directNudge' ? 'Send Nudge' : 'Post to Board'}

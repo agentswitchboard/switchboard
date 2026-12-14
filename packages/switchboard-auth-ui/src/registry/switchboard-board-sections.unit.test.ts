@@ -1,5 +1,6 @@
-import { cleanup, render, screen, fireEvent } from '@testing-library/react';
 // @vitest-environment jsdom
+
+import { cleanup, render, screen, fireEvent } from '@testing-library/react';
 import { createElement, type ReactElement } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -37,6 +38,49 @@ it('uses the thread-specific empty inspector copy', () => {
 	expect(screen.getByText('No agents on this thread.')).toBeTruthy();
 	expect(screen.getByText('No Macs on this thread.')).toBeTruthy();
 });
+
+it.each([
+	{ workspaceId: 'w', knownId: 'w', deduplicate: true },
+	{ workspaceId: null, knownId: 'w', deduplicate: false },
+	{ workspaceId: 'w', knownId: 'other', deduplicate: false },
+	{ workspaceId: 'w', knownId: null, deduplicate: false },
+])(
+	'shows row workspaces unless the header resolves $workspaceId via $knownId',
+	({
+		workspaceId,
+		knownId,
+		deduplicate,
+	}: {
+		workspaceId: string | null;
+		knownId: string | null;
+		deduplicate: boolean;
+	}): void => {
+		const callbacks = {
+			onClarify: vi.fn(),
+			boardThreads: [thread],
+			liveAgents: [agent],
+			...(knownId === null ? {} : { knownWorkspaces: [{ id: knownId, name: 'Release' }] }),
+		};
+		const { rerender } = render(
+			createElement(SwitchboardSectionRenderer, {
+				section: { kind: 'boardInboxList', filter: 'all', workspaceId },
+				callbacks,
+			}),
+		);
+		expect(screen.getByRole('listitem').textContent.includes('Release')).toBe(!deduplicate);
+		expect(screen.getAllByText(/Release/u)).toHaveLength(1);
+		rerender(
+			createElement(SwitchboardSectionRenderer, {
+				section: { kind: 'liveAgentsList', liveness: 'all', workspaceId, machineId: null },
+				callbacks,
+			}),
+		);
+		expect(
+			screen.getByText(deduplicate ? 'Mac Studio · Active' : 'Mac Studio · Release · Active'),
+		).toBeTruthy();
+		expect(screen.getAllByText(/Release/u)).toHaveLength(1);
+	},
+);
 
 it('filters the inbox and only offers replies on active threads', () => {
 	const onSelectBoardThread = vi.fn();

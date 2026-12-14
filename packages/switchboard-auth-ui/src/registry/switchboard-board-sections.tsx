@@ -9,7 +9,11 @@ import {
 	type BoardNudgeTarget,
 } from '../admin/boards-inbox-view-model';
 import { formatShortId } from '../admin/format-short-id';
-import type { BoardInboxListSection, LiveAgentsListSection } from '../catalog/switchboard-catalog';
+import type {
+	BoardInboxListSection,
+	LiveAgentsListSection,
+	KnownWorkspaceSummary,
+} from '../catalog/switchboard-catalog';
 import type { ComposerLiveAgentItem, SwitchboardComposerCallbacks } from './switchboard-registry';
 
 const inboxLabels = { all: 'All threads', 'needs-you': 'Needs you', active: 'Active threads' };
@@ -66,6 +70,11 @@ export function BoardInboxList({
 	readonly callbacks: SwitchboardComposerCallbacks;
 }): ReactElement {
 	const { onSelectBoardThread, onReplyOnBoard, unreadThreadIds } = callbacks;
+	const workspaceShownInHeader =
+		section.workspaceId !== null &&
+		callbacks.knownWorkspaces?.some(
+			(ws: KnownWorkspaceSummary): boolean => ws.id === section.workspaceId,
+		) === true;
 	const threads = (callbacks.boardThreads ?? []).filter((thread) => {
 		if (section.workspaceId !== null && thread.workspaceId !== section.workspaceId) return false;
 		return (
@@ -91,7 +100,11 @@ export function BoardInboxList({
 					<div className="flex min-w-0 flex-1 flex-col gap-1">
 						<span className="truncate text-sm font-semibold text-foreground">{thread.title}</span>
 						<div className="flex flex-wrap items-center gap-1.5">
-							<span className="truncate text-xs text-faint-foreground">{thread.workspaceName}</span>
+							{workspaceShownInHeader ? null : (
+								<span className="truncate text-xs text-faint-foreground">
+									{thread.workspaceName}
+								</span>
+							)}
 							<ThreadStatusBadge
 								status={boardThreadStatus(thread, unreadThreadIds?.has(thread.threadId) === true)}
 							/>
@@ -161,6 +174,11 @@ export function LiveAgentsList({
 	readonly callbacks: SwitchboardComposerCallbacks;
 }): ReactElement {
 	const { onNudgeAgent } = callbacks;
+	const workspaceShownInHeader =
+		section.workspaceId !== null &&
+		callbacks.knownWorkspaces?.some(
+			(ws: KnownWorkspaceSummary): boolean => ws.id === section.workspaceId,
+		) === true;
 	const agents = (callbacks.liveAgents ?? []).filter(
 		(agent) =>
 			(section.workspaceId === null || agent.workspaceId === section.workspaceId) &&
@@ -186,7 +204,11 @@ export function LiveAgentsList({
 						<span className="truncate text-sm font-semibold text-foreground">
 							{agent.displayName}
 						</span>
-						<span className="truncate text-xs text-faint-foreground">{`${agent.machineLabel} · ${agent.workspaceName} · ${LIVENESS_BADGES[agent.liveness].label}`}</span>
+						<span className="truncate text-xs text-faint-foreground">
+							{workspaceShownInHeader
+								? `${agent.machineLabel} · ${LIVENESS_BADGES[agent.liveness].label}`
+								: `${agent.machineLabel} · ${agent.workspaceName} · ${LIVENESS_BADGES[agent.liveness].label}`}
+						</span>
 					</div>
 					{onNudgeAgent === undefined ? null : (
 						<Button

@@ -77,7 +77,7 @@ export function ApprovalsWorkbenchContextPane(
 	);
 	return (
 		<div className="flex min-w-0 flex-col gap-5 p-3.5 text-xs text-muted-foreground">
-			<ContextSection title="Requested by">
+			<ContextSection title={item.sessionId !== null ? 'Requested by' : 'Source'}>
 				<div className="flex min-w-0 items-center gap-2 rounded-lg border border-wb-border bg-wb-raised px-2.5 py-2">
 					{props.online === undefined ? null : <StatusDot online={props.online} />}
 					<div className="min-w-0 flex-1">

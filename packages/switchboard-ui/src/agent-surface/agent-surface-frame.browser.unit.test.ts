@@ -748,6 +748,10 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 			page.elementLocator(actions).getByRole('button', { name: 'New workspace' }),
 		);
 		expect(chosen).toEqual(['New workspace']);
+		for (const absent of [false, '']) {
+			render({ ...empty, quickActions: absent });
+			expect(surface().querySelector('[data-agent-quick-actions]')).toBeNull();
+		}
 
 		render({ ...empty, turnCount: 1 });
 		expect(surface().querySelector('[data-agent-surface-exchange]')).not.toBeNull();

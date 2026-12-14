@@ -172,20 +172,23 @@ export function resolveShellNavItems(
 		extras.push(resolveExtraNavItem(item, isActive));
 	}
 
-	const coreItems = visibleCore.map((item: CoreNavItem): ResolvedShellNavItem => {
+	const coreItems: ResolvedShellNavItem[] = [];
+	for (const item of visibleCore) {
 		const href = props.routeHrefs?.[item.id];
-		return {
+		coreItems.push({
 			kind: 'core',
-			...item,
+			id: item.id,
+			label: item.label,
+			icon: item.icon,
 			...(href === undefined ? {} : { href }),
 			isActive: activeExtra === undefined && props.activeRoute === item.id,
-		};
-	});
+		});
+	}
 	const activeCore = CORE_NAV_ITEMS.find(
 		(item: CoreNavItem): boolean => item.id === props.activeRoute,
 	);
 	return {
-		items: [...coreItems, ...extras],
+		items: coreItems.concat(extras),
 		activeLabel: activeExtra?.label ?? activeCore?.label ?? 'Approvals',
 	};
 }
