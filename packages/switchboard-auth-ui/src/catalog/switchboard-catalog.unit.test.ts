@@ -528,26 +528,22 @@ describe('Board context and read-only filters', () => {
 			SwitchboardReadOnlySectionSchema.safeParse({ ...section, filter: invalid }).success,
 		).toBe(false);
 	});
-	it('trims board labels and rejects blank thread titles and agent names', (): void => {
-		expect(
-			AgentLocationContextSchema.safeParse({
+	it('preserves board labels verbatim and counts spaces toward the length limit', (): void => {
+		for (const value of [' Release ', ' ', ` ${'x'.repeat(118)} `]) {
+			const parsed = AgentLocationContextSchema.parse({
 				...context,
-				knownThreads: [{ ...thread, title: ' \t ' }],
-			}).success,
-		).toBe(false);
-		expect(
-			AgentLocationContextSchema.safeParse({
-				...context,
-				knownLiveAgents: [{ ...agent, displayName: ' \n ' }],
-			}).success,
-		).toBe(false);
-		expect(
-			AgentLocationContextSchema.parse({
-				...context,
-				knownThreads: [{ ...thread, title: ` ${label} ` }],
-				knownLiveAgents: [{ ...agent, displayName: ` ${label} ` }],
-			}),
-		).toEqual(context);
+				knownThreads: [{ ...thread, title: value }],
+				knownLiveAgents: [{ ...agent, displayName: value }],
+			});
+			expect(parsed.knownThreads[0]?.title).toBe(value);
+			expect(parsed.knownLiveAgents[0]?.displayName).toBe(value);
+		}
+		for (const value of ['', ` ${label}`]) {
+			const invalidTitle = { ...context, knownThreads: [{ ...thread, title: value }] };
+			const invalidName = { ...context, knownLiveAgents: [{ ...agent, displayName: value }] };
+			expect(AgentLocationContextSchema.safeParse(invalidTitle).success).toBe(false);
+			expect(AgentLocationContextSchema.safeParse(invalidName).success).toBe(false);
+		}
 	});
 
 	it('requires both collections and accepts exactly fifty of each at the field limits', () => {
