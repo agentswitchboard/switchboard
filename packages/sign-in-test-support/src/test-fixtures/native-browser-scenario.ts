@@ -54,7 +54,7 @@ export async function observeNativeFactorBrowser(
 		.object({
 			signInStylesheetPath: z.string(),
 			signInStylesheet: z.string(),
-			signInRouteEntryPaths: z.object({ me: z.string() }),
+			signInRouteEntryPaths: z.object({ ceremony: z.string() }),
 			signInPageJsAssets: z.array(z.tuple([z.string(), z.string()])),
 		})
 		.parse(
@@ -63,7 +63,7 @@ export async function observeNativeFactorBrowser(
 					.href
 			),
 		);
-	const ownerReadyEntryPath = builtAssets.signInRouteEntryPaths.me;
+	const ownerReadyEntryPath = builtAssets.signInRouteEntryPaths.ceremony;
 	const ownerReadySource = new Map(builtAssets.signInPageJsAssets).get(ownerReadyEntryPath);
 	if (ownerReadySource === undefined) throw new Error('The build has no owner-ready island asset');
 	const expectedAssets: Readonly<Record<string, string>> = {
