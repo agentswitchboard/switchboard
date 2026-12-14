@@ -1,0 +1,329 @@
+import { createElement } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+
+import {
+	SwitchboardShell,
+	type SwitchboardDestination,
+	type SwitchboardShellProps,
+} from './switchboard-shell';
+
+const routeHrefs = {
+	approvals: '#approvals',
+	workspaces: '#workspaces',
+	machines: '#machines',
+	people: '#people',
+	security: '#security',
+};
+const roots: Root[] = [];
+
+afterEach(async (): Promise<void> => {
+	for (const root of roots.splice(0)) root.unmount();
+	document.body.replaceChildren();
+	await page.viewport(1280, 800);
+});
+
+function mountShell(
+	overrides: Partial<SwitchboardShellProps>,
+): SwitchboardShellProps['onSelectRoute'] {
+	const container = document.createElement('div');
+	document.body.append(container);
+	const root = createRoot(container);
+	roots.push(root);
+	const onSelectRoute = vi.fn<SwitchboardShellProps['onSelectRoute']>();
+	flushSync((): void => {
+		root.render(
+			createElement(SwitchboardShell, {
+				organizationName: 'Example Org',
+				activeRoute: 'people',
+				pendingApprovalCount: 2,
+				account: { name: 'Ada Example', email: 'ada@example.test', roleLabel: 'Member' },
+				routeHrefs,
+				onSelectRoute,
+				onSignOut: vi.fn(),
+				...overrides,
+			}),
+		);
+	});
+	return onSelectRoute;
+}
+
+function requireElement(selector: string): HTMLElement {
+	const element = document.querySelector(selector);
+	if (element instanceof HTMLElement) return element;
+	throw new Error(`Missing shell element ${selector}`);
+}
+
+function requireLink(selector: string, href: string): HTMLAnchorElement {
+	const link = requireElement(selector);
+	if (!(link instanceof HTMLAnchorElement)) throw new Error(`Expected a link at ${selector}`);
+	expect(link.getAttribute('href')).toBe(href);
+	return link;
+}
+
+const nativeClicks = [
+	{ metaKey: true },
+	{ ctrlKey: true },
+	{ shiftKey: true },
+	{ altKey: true },
+	{ button: 1 },
+	{ defaultPrevented: true },
+];
+type ClickOptions = MouseEventInit & { readonly defaultPrevented?: boolean };
+
+// Read cancellation after React handles the event, then block the browser's default action.
+// Fragment hrefs also keep the runner on this page if a handler stops propagation.
+function dispatchLinkClick(link: HTMLAnchorElement, options: ClickOptions): boolean {
+	const event = new MouseEvent('click', { bubbles: true, cancelable: true, ...options });
+	if (options.defaultPrevented) event.preventDefault();
+	const preventDefault = vi.spyOn(event, 'preventDefault');
+	let intercepted: boolean | undefined;
+	const guardNavigation = (click: MouseEvent): void => {
+		intercepted = preventDefault.mock.calls.length > 0;
+		click.preventDefault();
+	};
+	document.addEventListener('click', guardNavigation);
+	try {
+		link.dispatchEvent(event);
+	} finally {
+		document.removeEventListener('click', guardNavigation);
+		preventDefault.mockRestore();
+	}
+	if (intercepted === undefined) throw new Error('Click did not reach the document');
+	return intercepted;
+}
+
+async function clickLink(link: HTMLAnchorElement): Promise<boolean> {
+	let intercepted: boolean | undefined;
+	const guardNavigation = (event: MouseEvent): void => {
+		intercepted = event.defaultPrevented;
+		event.preventDefault();
+	};
+	document.addEventListener('click', guardNavigation);
+	try {
+		await userEvent.click(page.elementLocator(link));
+	} finally {
+		document.removeEventListener('click', guardNavigation);
+	}
+	if (intercepted === undefined) throw new Error('Click did not reach the document');
+	return intercepted;
+}
+
+async function openDrawer(): Promise<void> {
+	await userEvent.click(page.getByRole('button', { name: 'Open menu' }));
+	await expect.element(page.getByRole('dialog', { name: 'Sidebar' })).toBeVisible();
+}
+
+async function openAccountLink(): Promise<HTMLAnchorElement> {
+	await userEvent.click(page.getByRole('button', { name: 'Account menu' }));
+	await expect.element(page.getByRole('menuitem', { name: 'Security & Passkeys' })).toBeVisible();
+	return requireLink('[role="menuitem"][href]', '#security');
+}
+
+interface CoreSurface {
+	readonly label: string;
+	readonly phone: boolean;
+	readonly drawer: boolean;
+	readonly selector: string;
+	readonly route: SwitchboardDestination;
+}
+
+describe('SwitchboardShell route links', (): void => {
+	it.each([
+		{
+			label: 'rail',
+			phone: false,
+			drawer: false,
+			selector: '[data-sb-rail-item="workspaces"]',
+			route: 'workspaces',
+		},
+		{
+			label: 'desktop approvals',
+			phone: false,
+			drawer: false,
+			selector: '[data-sb-top-bar="desktop"] a',
+			route: 'approvals',
+		},
+		{
+			label: 'phone approvals',
+			phone: true,
+			drawer: false,
+			selector: '[data-sb-top-bar="phone"] a',
+			route: 'approvals',
+		},
+		{
+			label: 'phone tabs',
+			phone: true,
+			drawer: false,
+			selector: '[data-sb-phone-tab-bar] a[href="#machines"]',
+			route: 'machines',
+		},
+		{
+			label: 'drawer navigation',
+			phone: true,
+			drawer: true,
+			selector: '[role="dialog"] nav a[href="#workspaces"]',
+			route: 'workspaces',
+		},
+		{
+			label: 'drawer account',
+			phone: true,
+			drawer: true,
+			selector: '[data-sb-drawer-account] a',
+			route: 'security',
+		},
+	] satisfies CoreSurface[])(
+		'intercepts only plain primary clicks on $label',
+		async (surface: CoreSurface): Promise<void> => {
+			if (surface.phone) await page.viewport(390, 844);
+			const onSelectRoute = mountShell({});
+			if (surface.drawer) await openDrawer();
+			const link = requireLink(surface.selector, routeHrefs[surface.route]);
+
+			for (const options of nativeClicks) expect(dispatchLinkClick(link, options)).toBe(false);
+			expect(onSelectRoute).not.toHaveBeenCalled();
+
+			expect(await clickLink(link)).toBe(true);
+			expect(onSelectRoute).toHaveBeenCalledExactlyOnceWith(surface.route);
+			if (surface.drawer) await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+		},
+	);
+
+	it.each(nativeClicks)(
+		'preserves %j on the account menu link',
+		async (options: ClickOptions): Promise<void> => {
+			const onSelectRoute = mountShell({});
+			const link = await openAccountLink();
+			expect(dispatchLinkClick(link, options)).toBe(false);
+			expect(onSelectRoute).not.toHaveBeenCalled();
+		},
+	);
+
+	it('routes to security and closes the desktop account menu', async (): Promise<void> => {
+		const onSelectRoute = mountShell({});
+		const link = await openAccountLink();
+		expect(await clickLink(link)).toBe(true);
+		expect(onSelectRoute).toHaveBeenCalledExactlyOnceWith('security');
+		await expect.element(page.getByRole('menu')).not.toBeInTheDocument();
+	});
+});
+
+function mountExtras(visibleRoutes?: readonly SwitchboardDestination[]): {
+	readonly onSelectRoute: SwitchboardShellProps['onSelectRoute'];
+	readonly onSelect: (id: string, href: string) => void;
+} {
+	const onSelect = vi.fn<(id: string, href: string) => void>();
+	const onSelectRoute = mountShell({
+		...(visibleRoutes === undefined ? {} : { visibleRoutes }),
+		extraNavItems: [
+			{ kind: 'spa', id: 'tools', label: 'Tools', href: '#tools', active: true, onSelect },
+			{ kind: 'document', id: 'guide', label: 'Guide', href: '#guide', active: true },
+		],
+	});
+	return { onSelectRoute, onSelect };
+}
+
+function expectToolsActive(nav: HTMLElement): void {
+	const current = nav.querySelectorAll('[aria-current="page"]');
+	expect(current).toHaveLength(1);
+	expect(current[0]?.getAttribute('data-sb-extra-nav-item')).toBe('tools');
+}
+
+function expectFiveTabs(): void {
+	const tabs = requireElement('[data-sb-phone-tab-bar] > div');
+	expect(tabs.children).toHaveLength(5);
+	expect(tabs.classList.contains('grid-cols-5')).toBe(true);
+	expect(tabs.scrollWidth).toBeLessThanOrEqual(tabs.clientWidth);
+	expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+	const widths = Array.from(
+		tabs.children,
+		(tab: Element): number => tab.getBoundingClientRect().width,
+	);
+	expect(widths).toEqual([78, 78, 78, 78, 78]);
+}
+
+describe('SwitchboardShell extra destinations', (): void => {
+	it.each(['desktop', 'phone'])(
+		'routes only the SPA link and highlights it on %s',
+		async (mode: string): Promise<void> => {
+			const phone = mode === 'phone';
+			if (phone) await page.viewport(390, 844);
+			const { onSelect, onSelectRoute } = mountExtras(
+				phone ? ['approvals', 'people', 'security'] : undefined,
+			);
+			const nav = phone ? '[data-sb-phone-tab-bar]' : '[data-sb-rail] nav';
+			const tools = requireLink(`${nav} [data-sb-extra-nav-item="tools"]`, '#tools');
+			const guide = requireLink(`${nav} [data-sb-extra-nav-item="guide"]`, '#guide');
+			expect(requireElement(`[data-sb-top-bar="${mode}"] [data-sb-page-title]`).textContent).toBe(
+				'Tools',
+			);
+			expectToolsActive(requireElement(nav));
+			if (phone) {
+				expectFiveTabs();
+				expect(
+					requireElement('[aria-label="Open menu"]').hasAttribute('data-sb-phone-overflow-count'),
+				).toBe(false);
+			} else {
+				const rail = requireElement(nav);
+				expect(rail.getBoundingClientRect().width).toBeGreaterThanOrEqual(55);
+				expect(
+					Array.from(rail.children, (item: Element): string | null =>
+						item.getAttribute('data-sb-rail-item'),
+					),
+				).toEqual(['approvals', 'workspaces', 'machines', 'people', 'security', 'tools', 'guide']);
+				expect(guide.getBoundingClientRect().top).toBeGreaterThan(
+					tools.getBoundingClientRect().top,
+				);
+			}
+
+			for (const options of nativeClicks) {
+				expect(dispatchLinkClick(tools, options)).toBe(false);
+				expect(dispatchLinkClick(guide, options)).toBe(false);
+			}
+			expect(await clickLink(guide)).toBe(false);
+			expect(onSelect).not.toHaveBeenCalled();
+			expect(await clickLink(tools)).toBe(true);
+			expect(onSelect).toHaveBeenCalledExactlyOnceWith('tools', '#tools');
+			expect(onSelectRoute).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(['tools', 'guide'])(
+		'keeps five tabs and opens overflow link %s from the drawer',
+		async (id: string): Promise<void> => {
+			await page.viewport(390, 844);
+			const { onSelect, onSelectRoute } = mountExtras();
+			expectFiveTabs();
+			expect(requireElement('[data-sb-phone-tab-bar]').querySelector('[aria-current]')).toBeNull();
+			expect(requireElement('[data-sb-top-bar="phone"] [data-sb-page-title]').textContent).toBe(
+				'Tools',
+			);
+			await expect
+				.element(page.getByRole('button', { name: 'Open menu' }))
+				.toHaveAttribute('data-sb-phone-overflow-count', '2');
+
+			await openDrawer();
+			const nav = requireElement('[role="dialog"] nav[aria-label="Signed-in navigation"]');
+			expect(nav.children).toHaveLength(7);
+			expectToolsActive(nav);
+			expect(
+				Array.from(
+					nav.querySelectorAll('[data-sb-nav-overflow="true"]'),
+					(link: Element): string | null => link.getAttribute('data-sb-extra-nav-item'),
+				),
+			).toEqual(['tools', 'guide']);
+			const link = requireLink(`[role="dialog"] nav [data-sb-extra-nav-item="${id}"]`, `#${id}`);
+			if (id === 'tools') {
+				for (const options of nativeClicks) expect(dispatchLinkClick(link, options)).toBe(false);
+				expect(onSelect).not.toHaveBeenCalled();
+			}
+			expect(await clickLink(link)).toBe(id === 'tools');
+			if (id === 'tools') expect(onSelect).toHaveBeenCalledExactlyOnceWith('tools', '#tools');
+			else expect(onSelect).not.toHaveBeenCalled();
+			expect(onSelectRoute).not.toHaveBeenCalled();
+			await expect.element(page.getByRole('dialog')).not.toBeInTheDocument();
+		},
+	);
+});
