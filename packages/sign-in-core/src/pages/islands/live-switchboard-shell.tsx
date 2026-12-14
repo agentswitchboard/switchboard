@@ -34,10 +34,7 @@ import {
 } from '#sign-in-core/pages/islands/live-compose-nudge';
 import type { PasskeyManagementPorts } from '#sign-in-core/pages/islands/live-security-view';
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
-import {
-	createPersonLinkComposeSender,
-	type ComposeRequestSender,
-} from '#sign-in-core/pages/islands/person-link-compose-sender';
+import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
 import {
 	browserSessionStorage,
 	organizationSwitchRefusedWords,
@@ -46,8 +43,25 @@ import {
 	switchPersonOrganization,
 	takeOrganizationSwitchRefusal,
 } from '#sign-in-core/pages/islands/person-organization-choice';
+import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
-import { clearAgentSurfaceForPerson } from './agent-surface/agent-surface-sign-out';
+function lazyComposeSender(
+	organizationId: OrganizationId,
+	ports: PersonLinkCallPorts,
+): ComposeRequestSender {
+	let sender: Promise<ComposeRequestSender> | undefined;
+	return async (request) => {
+		sender ??= import('#sign-in-core/pages/islands/person-link-compose-sender')
+			.then(({ createPersonLinkComposeSender }) =>
+				createPersonLinkComposeSender({ organizationId, ports }),
+			)
+			.catch((error: unknown): never => {
+				sender = undefined;
+				throw error;
+			});
+		return (await sender)(request);
+	};
+}
 
 function observeTokenMint(response: Response): Response {
 	if (response.status === 401 || response.status === 303 || response.type === 'opaqueredirect') {
@@ -163,10 +177,7 @@ function SwitchboardFrame(props: ShellProps): React.ReactElement {
 	const sendComposeRequest = React.useMemo((): ComposeRequestSender | null => {
 		if (onSendComposeRequest !== undefined) return onSendComposeRequest;
 		if (personLink === undefined) return null;
-		return createPersonLinkComposeSender({
-			organizationId: activeOrganizationId,
-			ports: personLink,
-		});
+		return lazyComposeSender(activeOrganizationId, personLink);
 	}, [onSendComposeRequest, personLink, activeOrganizationId]);
 	const [status] = React.useState((): string =>
 		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : '',
@@ -205,8 +216,14 @@ function SwitchboardFrame(props: ShellProps): React.ReactElement {
 		if (signOutPendingRef.current) return;
 		signOutPendingRef.current = true;
 		setSignOutError(null);
-		void fetch(switchboardSignOutPath, { method: 'POST', redirect: 'manual' })
-			.then((response): void => {
+		// Load cleanup before the POST. After the session ends, clearing tasks
+		// and redirecting must not depend on another network request.
+		void import('./agent-surface/agent-surface-sign-out')
+			.then(async ({ clearAgentSurfaceForPerson }): Promise<void> => {
+				const response = await fetch(switchboardSignOutPath, {
+					method: 'POST',
+					redirect: 'manual',
+				});
 				if (response.type !== 'opaqueredirect') throw new Error(signOutFailureMessage);
 				clearAgentSurfaceForPerson({
 					taskMemory,

@@ -1,3 +1,4 @@
+import '#sign-in-core/pages/islands/zod-without-jit';
 import { ToastRegion } from '@agent-collaboration/switchboard-ui/ui/toast';
 import type { ReactElement } from 'react';
 import { createPortal } from 'react-dom';

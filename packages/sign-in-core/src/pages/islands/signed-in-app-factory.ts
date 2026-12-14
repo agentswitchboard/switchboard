@@ -1,12 +1,4 @@
-import {
-	Button,
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-	CeremonyFrame,
-} from '@agent-collaboration/switchboard-ui';
+import '#sign-in-core/pages/islands/zod-without-jit';
 import {
 	createRootRoute,
 	createRoute,
@@ -179,43 +171,23 @@ function isPrimaryClick(event: MouseEvent): boolean {
 	);
 }
 
+const LazyRefusal = lazy(() => import('./signed-in-app-refusal'));
+
 function refusalCard(navigate?: (href: string) => void): ReactElement {
-	const recoveryLink = createElement('a', {
-		href: '/me',
-		role: 'link',
-		onClick: (event: ReactMouseEvent<HTMLAnchorElement>): void => {
-			if (!navigate || event.defaultPrevented || !isPrimaryClick(event.nativeEvent)) return;
-			event.preventDefault();
-			navigate('/me');
-		},
-	});
+	const onClick = (event: ReactMouseEvent<HTMLAnchorElement>): void => {
+		if (!navigate || event.defaultPrevented || !isPrimaryClick(event.nativeEvent)) return;
+		event.preventDefault();
+		navigate('/me');
+	};
 	return createElement(
-		'div',
-		{ className: 'mx-auto w-full max-w-lg px-4 py-10' },
-		createElement(
-			Card,
-			{ role: 'alert' },
-			createElement(
-				CardHeader,
-				null,
-				createElement(CardTitle, null, 'This page is unavailable'),
-				createElement(
-					CardDescription,
-					null,
-					'You do not have access to this page in the current organization, or the link is not valid.',
-				),
-			),
-			createElement(
-				CardContent,
-				null,
-				createElement(Button, { nativeButton: false, render: recoveryLink }, 'Go to Security'),
-			),
-		),
+		Suspense,
+		{ fallback: null },
+		createElement(LazyRefusal, navigate ? { onClick } : {}),
 	);
 }
 
 function refusal(): ReactElement {
-	return createElement(CeremonyFrame, null, refusalCard());
+	return refusalCard();
 }
 
 interface AppOptions {

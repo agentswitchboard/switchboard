@@ -1,3 +1,4 @@
+import '#sign-in-core/pages/islands/zod-without-jit';
 import { z } from 'zod';
 
 import { deviceApprovalPageStateSchema } from '#sign-in-core/contracts/device-approval-state';
