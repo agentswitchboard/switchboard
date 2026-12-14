@@ -282,6 +282,7 @@ export {
 } from './ceremony/index';
 export { matchAuthFastSearchHit, type AuthFastSearchHit } from './composer/index';
 export { GitHubIcon, GoogleIcon } from './icons/index';
+export * from './key-lifecycle/index';
 export {
 	listOrganizationMachinesRequestSchema,
 	listOrganizationMachinesResponseSchema,

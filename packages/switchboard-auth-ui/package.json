@@ -40,6 +40,10 @@
 			"types": "./dist/icons.d.ts",
 			"import": "./dist/icons.js"
 		},
+		"./key-lifecycle": {
+			"types": "./dist/key-lifecycle.d.ts",
+			"import": "./dist/key-lifecycle.js"
+		},
 		"./machines": {
 			"types": "./dist/machines.d.ts",
 			"import": "./dist/machines.js"

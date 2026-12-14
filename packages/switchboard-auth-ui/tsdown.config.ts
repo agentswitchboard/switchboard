@@ -11,6 +11,7 @@ export default defineConfig({
 		ceremony: 'src/ceremony/index.ts',
 		composer: 'src/composer/index.ts',
 		icons: 'src/icons/index.ts',
+		'key-lifecycle': 'src/key-lifecycle/index.ts',
 		machines: 'src/machines/machine-list-schema.ts',
 		registry: 'src/registry/switchboard-registry.tsx',
 	},
