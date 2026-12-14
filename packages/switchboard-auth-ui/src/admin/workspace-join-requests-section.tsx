@@ -25,6 +25,7 @@ export interface WorkspaceJoinRequestsSectionProps {
 	readonly loadError?: string | null;
 	/** What the last decision came to (for example a decline because the requester's standing changed). */
 	readonly statusMessage?: string | null;
+	readonly statusTone?: 'info' | 'destructive';
 	readonly hasMore: boolean;
 	readonly loadingMore?: boolean;
 	readonly onLoadMore: () => void;
@@ -132,6 +133,7 @@ export function WorkspaceJoinRequestsSection(
 		props.loadError.length > 0
 			? props.loadError
 			: null;
+	const statusTone = props.statusTone ?? 'info';
 	const statusMessage =
 		props.statusMessage !== undefined &&
 		props.statusMessage !== null &&
@@ -149,11 +151,17 @@ export function WorkspaceJoinRequestsSection(
 				Join requests
 			</h3>
 			{statusMessage !== null ? (
-				<div role="status" data-sb-join-requests-status="">
-					<Alert variant="info">
-						<AlertDescription>{statusMessage}</AlertDescription>
-					</Alert>
-				</div>
+				<Alert
+					role={statusTone === 'destructive' ? 'alert' : 'status'}
+					data-sb-join-requests-status=""
+					data-sb-join-requests-status-tone={statusTone}
+					variant={statusTone}
+				>
+					{statusTone === 'destructive' ? (
+						<AlertCircleIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+					) : null}
+					<AlertDescription>{statusMessage}</AlertDescription>
+				</Alert>
 			) : null}
 			{loadError !== null ? (
 				<Alert variant="destructive" data-sb-join-requests-load-error="">
