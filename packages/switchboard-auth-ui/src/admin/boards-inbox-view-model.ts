@@ -377,9 +377,9 @@ export function seatedMachineIds(threads: readonly BoardThreadView[]): readonly 
 	return [...machines];
 }
 
-/** A Mac as the Boards show it: `Mac …<short id>`. */
+/** Boards show `Machine …<short id>` when no human name is known. */
 export function boardMachineLabel(machineId: string): string {
-	return `Mac ${formatShortId(machineId)}`;
+	return `Machine ${formatShortId(machineId)}`;
 }
 
 /** An approval linked to the Boards, shown in the inspector's Linked approvals. */

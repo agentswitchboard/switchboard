@@ -5,9 +5,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
+import { ProviderApprovalCard } from './approval-cards';
 import type { ApprovalRequestRecord, M2DecideCallRequest } from './approval-schema';
 import { ApprovalsHomeView, PendingMachineLoginsCard } from './device-approval-cards';
 import { M2ApprovalsInboxView, type M2ApprovalsInboxViewProps } from './m2-approvals-inbox-view';
+import { ProviderQuestionCard } from './provider-question-card';
 import { SessionActionApprovalCard } from './session-action-approval-card';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
 import { SessionJoinApprovalCard, SessionJoinUnavailableCard } from './session-join-approval-card';
@@ -584,6 +586,18 @@ describe('/approvals machine logins versus /device code entry in real Chromium',
 	});
 });
 
+async function revealTechnicalDetail(
+	card: ReturnType<typeof page.elementLocator>,
+	value: string,
+): Promise<void> {
+	const details = card.element().querySelector('details');
+	expect(details?.open).toBe(false);
+	await expect.element(card.getByText(value)).not.toBeVisible();
+	await userEvent.click(card.getByText('Technical details'));
+	expect(details?.open).toBe(true);
+	await expect.element(card.getByText(value)).toBeVisible();
+}
+
 describe('D119 session admission and session_full_access cards in real Chromium', () => {
 	it('renders distinct anatomy for session admission and full access requests', async () => {
 		const { container } = mountInBrowser(
@@ -622,7 +636,8 @@ describe('D119 session admission and session_full_access cards in real Chromium'
 		await expect
 			.element(fullAccess.getByRole('heading', { name: 'Allow full access for new session?' }))
 			.toBeVisible();
-		await expect.element(fullAccess.getByText('op-browser-full-access')).toBeVisible();
+		await revealTechnicalDetail(admission, 'Session ID');
+		await revealTechnicalDetail(fullAccess, 'op-browser-full-access');
 		await expect
 			.element(fullAccess.getByRole('button', { name: 'Approve full access' }))
 			.toBeEnabled();
@@ -720,4 +735,111 @@ describe('D119 session admission and session_full_access cards in real Chromium'
 		expect(onApprove).toHaveBeenCalledTimes(1);
 		expect(onDecline).not.toHaveBeenCalled();
 	});
+});
+
+it.each([PHONE_VIEWPORT, { width: 1440, height: 900 }])(
+	'fits the decided workspace badge on all four expanded cards at $width px',
+	async ({ width, height }: { width: number; height: number }): Promise<void> => {
+		await page.viewport(width, height);
+		const workspace = 'Switchboard';
+		const workspaceId = 'ws-review';
+		const { container } = mountInBrowser(
+			createElement(
+				'div',
+				null,
+				createElement(SessionActionApprovalCard, {
+					keepDecidedExpanded: true,
+					request: buildSessionAdmission({ workspace, workspaceId, status: 'approved' }),
+					onDecide: vi.fn(),
+				}),
+				createElement(SessionJoinApprovalCard, {
+					keepDecidedExpanded: true,
+					request: {
+						workspaceId,
+						workspaceName: workspace,
+						requestId: 'join',
+						harness: 'codex',
+						sessionId: 'session',
+						machineLabel: 'Build Mac',
+						expiresLabel: 'Ended',
+						status: 'approved',
+					},
+					onApprove: vi.fn(),
+					onDecline: vi.fn(),
+				}),
+				createElement(ProviderApprovalCard, {
+					keepDecidedExpanded: true,
+					request: buildProviderApproval({
+						workspace,
+						workspaceId,
+						status: 'decided',
+						chosenOptionId: 1,
+					}),
+					onSelectOption: vi.fn(),
+				}),
+				createElement(ProviderQuestionCard, {
+					keepDecidedExpanded: true,
+					request: {
+						kind: 'providerQuestion',
+						workspaceId,
+						workspace,
+						originKind: 'switchboard_bot',
+						machineId: null,
+						requestId: 'question',
+						status: 'decided',
+						expiresLabel: 'Ended',
+						offer: {
+							prompt: 'Continue?',
+							fields: [{ kind: 'boolean', fieldId: 1, label: 'Proceed', required: true }],
+						},
+					},
+					onSubmit: vi.fn(),
+					onDecline: vi.fn(),
+				}),
+			),
+		);
+		const cards = container.querySelectorAll('[data-sb-approval-card]');
+		expect(cards).toHaveLength(4);
+		for (const card of cards) {
+			const label = requireElement(
+				card.querySelector(
+					'[data-slot="badge"][title="ws-review"] > span, [data-slot="badge"] > span[title="Switchboard"]',
+				),
+				'workspace badge',
+			);
+			expect(label.textContent).toBe(workspace);
+			expect(label.clientWidth).toBeGreaterThan(0);
+			expect
+				.soft(label.scrollWidth, card.getAttribute('data-sb-approval-kind') ?? '')
+				.toBeLessThanOrEqual(label.clientWidth);
+			const header = requireElement(card.firstElementChild, 'decided header');
+			expect.soft(getComputedStyle(header).containerType).toBe('inline-size');
+		}
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+	},
+);
+
+it('wraps the entire command on a phone without horizontal scrolling', async (): Promise<void> => {
+	await page.viewport(390, 844);
+	const request = buildProviderApproval();
+	const subject = `deploy --artifact=${'abcdef'.repeat(70)} --verify`;
+	const { container } = mountInBrowser(
+		createElement(ProviderApprovalCard, {
+			request: { ...request, offer: { ...request.offer, subject } },
+			onSelectOption: vi.fn(),
+		}),
+	);
+	const command = requireElement(
+		container.querySelector('[data-sb-approval-command]'),
+		'full command',
+	);
+	expect(command.textContent).toBe(subject);
+	expect(command.scrollWidth).toBeLessThanOrEqual(command.clientWidth);
+	const style = getComputedStyle(command);
+	expect(
+		command.clientHeight -
+			Number.parseFloat(style.paddingTop) -
+			Number.parseFloat(style.paddingBottom),
+	).toBeGreaterThan(Number.parseFloat(style.lineHeight));
+	expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 });

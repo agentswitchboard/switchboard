@@ -2,6 +2,7 @@ import { Button } from '@agent-collaboration/switchboard-ui';
 import { ArrowRightIcon } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 
+import { formatDisplayIdentifier } from './approval-identifier';
 import type {
 	ApprovalWorkbenchItem,
 	ApprovalWorkbenchRelatedThread,
@@ -58,7 +59,10 @@ export function ApprovalsWorkbenchContextPane(
 				? 'Online'
 				: 'Offline'
 		: item.outcomeLabel;
-	const subtitle = [item.harness, item.machineLabel, requesterStatus].filter(Boolean).join(' · ');
+	const displayRequester = item.requester === null ? null : formatDisplayIdentifier(item.requester);
+	const displayMachine =
+		item.machineLabel === null ? null : formatDisplayIdentifier(item.machineLabel);
+	const subtitle = [item.harness, displayMachine, requesterStatus].filter(Boolean).join(' · ');
 	const related = props.relatedThread;
 	const machine = item.machineId ?? item.machineLabel;
 	const earlier = props.items.filter(
@@ -78,7 +82,9 @@ export function ApprovalsWorkbenchContextPane(
 					{props.online === undefined ? null : <StatusDot online={props.online} />}
 					<div className="min-w-0 flex-1">
 						{item.requester !== null ? (
-							<p className="truncate font-bold text-foreground">{item.requester}</p>
+							<p className="truncate font-bold text-foreground" title={item.requester}>
+								{displayRequester}
+							</p>
 						) : (
 							<p className="text-muted-foreground">Requester not reported</p>
 						)}
@@ -104,7 +110,9 @@ export function ApprovalsWorkbenchContextPane(
 				<ContextSection title="Machine">
 					<div className="flex min-w-0 items-center gap-2">
 						{props.machineOnline === undefined ? null : <StatusDot online={props.machineOnline} />}
-						<span className="min-w-0 truncate">{item.machineLabel}</span>
+						<span className="min-w-0 truncate" title={item.machineLabel}>
+							{displayMachine}
+						</span>
 						{props.machineOnline === undefined ? null : (
 							<span className="ml-auto text-faint-foreground">
 								{props.machineOnline ? 'online' : 'offline'}

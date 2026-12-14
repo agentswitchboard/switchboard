@@ -75,6 +75,30 @@ describe('workspace join request rows (GenUI schema)', () => {
 });
 
 describe('WorkspaceJoinRequestsSection', () => {
+	it('gives each decision a single live region with its requested tone', (): void => {
+		const statusMessage = 'Decision received.';
+		const { container, rerender } = render(
+			createElement(WorkspaceJoinRequestsSection, sectionProps({ statusMessage })),
+		);
+		const info = screen.getByRole('status');
+		expect(info.dataset.sbJoinRequestsStatusTone).toBe('info');
+		expect(info.classList.contains('bg-primary-tint')).toBe(true);
+		expect(screen.queryByRole('alert')).toBeNull();
+		rerender(
+			createElement(
+				WorkspaceJoinRequestsSection,
+				sectionProps({ statusMessage: 'Decision failed.', statusTone: 'destructive' }),
+			),
+		);
+		const alert = screen.getByRole('alert');
+		expect(alert.dataset.sbJoinRequestsStatusTone).toBe('destructive');
+		expect(alert.classList.contains('bg-destructive-tint')).toBe(true);
+		expect(container.querySelector('[data-sb-join-requests-status]')?.textContent).toBe(
+			'Decision failed.',
+		);
+		expect(screen.queryByRole('status')).toBeNull();
+	});
+
 	it('shows a pending request with its role, a wrapping note, and both decisions', () => {
 		const onDecide = vi.fn();
 		const section = renderSection(sectionProps({ onDecide }));

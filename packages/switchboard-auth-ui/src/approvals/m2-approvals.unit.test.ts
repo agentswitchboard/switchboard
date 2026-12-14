@@ -464,6 +464,30 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		expect(container.querySelector('[data-sb-approval-kind="unprovenCall"]')).toBeNull();
 	});
 
+	it('keeps the entire command and exposes the full machine ID behind its short label', (): void => {
+		const [fixture] = buildFixtureRequests();
+		if (fixture?.kind !== 'providerApproval' || fixture.originKind !== 'machine_session')
+			throw new Error('Expected a machine-session provider approval');
+		const machineId = '019a3dce-2000-7000-8000-0000000000a1';
+		const subject = `deploy --target=${'abc'.repeat(140)}\n  verify --env staging`;
+		const { container } = render(
+			createElement(M2ApprovalsInboxView, {
+				organizationId: 'org-test',
+				organizationName: 'Example',
+				requests: [{ ...fixture, machineId, offer: { ...fixture.offer, subject } }],
+				nextOperationId: (): string => 'op-command',
+				onDecide: vi.fn(),
+			}),
+		);
+		const card = requireCard(container, fixture.requestId);
+		const command = card.querySelector('pre[data-sb-approval-command]');
+		expect(command?.textContent).toBe(subject);
+		expect(command?.classList.contains('truncate')).toBe(false);
+		const badge = card.querySelector(`[data-sb-machine-id="${machineId}"]`);
+		expect(badge?.textContent).toBe('…000000a1');
+		expect(badge?.getAttribute('title')).toBe(machineId);
+	});
+
 	it('colors a tool approval by Option A: green tint to allow, green outline to allow for a while, red outline to decline, a tinted red stop to abort', () => {
 		const [fixture] = buildFixtureRequests();
 		if (fixture?.kind !== 'providerApproval') throw new Error('Expected a provider approval');

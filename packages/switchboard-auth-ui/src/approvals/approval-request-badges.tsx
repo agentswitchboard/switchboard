@@ -2,6 +2,7 @@ import { Badge, badgeVariants } from '@agent-collaboration/switchboard-ui/ui/bad
 import { BotIcon, CpuIcon, LayersIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
+import { formatDisplayIdentifier } from './approval-identifier';
 import {
 	formatOptionLifetime,
 	type M2ApprovalProvenance,
@@ -71,9 +72,9 @@ export function ApprovalOriginBadges(props: ApprovalOriginBadgesProps): ReactEle
 				</Badge>
 			) : null}
 			{props.machineId !== null && props.machineId !== undefined ? (
-				<Badge variant="neutral" mono data-sb-machine-id={props.machineId}>
+				<Badge variant="neutral" mono title={props.machineId} data-sb-machine-id={props.machineId}>
 					<CpuIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
-					<span>{props.machineId}</span>
+					<span>{formatDisplayIdentifier(props.machineId)}</span>
 				</Badge>
 			) : null}
 		</div>

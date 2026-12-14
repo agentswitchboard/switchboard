@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	allBoardsFilter,
 	boardMacsFromSeatedAgents,
+	boardMachineLabel,
 	boardThreadsInScope,
 	boardThreadStatus,
 	distinctNudgeButtonLabel,
@@ -225,7 +226,8 @@ describe('Boards list and inspector derivations', () => {
 			[studioMac, true],
 			[laptopMac, false],
 		]);
-		expect(macs[0]?.label.startsWith('Mac ')).toBe(true);
+		expect(macs[0]?.label).toBe('Machine mac-studio');
+		expect(boardMachineLabel('019a3dce-5000-7000-8000-0000000000a1')).toBe('Machine …000000a1');
 	});
 });
 

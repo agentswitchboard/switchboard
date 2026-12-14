@@ -304,7 +304,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		const agentRow = requireElement('[data-seated-agent="actor-deployer"]');
 		expect(agentRow.querySelectorAll('[data-liveness-dot]')).toHaveLength(1);
 		expect(agentRow.querySelector('[data-slot="badge"]')).toBeNull();
-		expect(agentRow.textContent).toContain('Mac …000000a2 · Offline');
+		expect(agentRow.textContent).toContain('Machine …000000a2 · Offline');
 		await userEvent.click(details().getByRole('button', { name: 'Nudge deploy-agent' }));
 		expect(onNudge.mock.calls[0]?.[0]).toMatchObject({
 			machineId: laptopMac,
@@ -339,7 +339,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			.element(page.getByRole('list', { name: /^Posts on Release checklist/u }))
 			.toBeVisible();
 		const brief = requireElement('[data-board-post="post-a"]');
-		expect(brief.textContent).toContain('builder-agent · Mac …000000a1 · ');
+		expect(brief.textContent).toContain('builder-agent · Machine …000000a1 · ');
 		expect(getComputedStyle(brief).borderTopLeftRadius).not.toBe('0px');
 		const mention = requireElement(`[data-board-post="${unreadItem.postId}"]`);
 		expect(mention.hasAttribute('data-names-person')).toBe(true);
@@ -443,7 +443,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		await userEvent.click(details().getByRole('button', { name: 'Review' }));
 		expect(onReview).toHaveBeenCalledOnce();
 		const macs = [...document.querySelectorAll('[data-board-mac]')].map((mac) => mac.textContent);
-		expect(macs).toEqual(['Mac …000000a1online', 'Mac …000000a2offline']);
+		expect(macs).toEqual(['Machine …000000a1online', 'Machine …000000a2offline']);
 	});
 
 	it('says no approvals wait when none are linked', async () => {
