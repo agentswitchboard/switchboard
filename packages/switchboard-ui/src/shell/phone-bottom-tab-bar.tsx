@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { useEffect, useState, type MouseEvent, type ReactElement } from 'react';
+import { useSyncExternalStore, type MouseEvent, type ReactElement } from 'react';
 
 import type { ResolvedShellNavItem } from './shell-navigation-items';
 import { handleShellNavClick } from './shell-navigation-parts';
@@ -44,86 +44,121 @@ function focusFollowsUserGesture(): boolean {
 	return 'userActivation' in navigator ? navigator.userActivation.isActive : true;
 }
 
-/**
- * Whether a phone's software keyboard is (likely) open: a text-entry element took focus from a
- * person's gesture, or the visual viewport shrank by more than a keyboard's height.
- */
-export function useSoftwareKeyboardOpen(): boolean {
-	const [textEntryFocused, setTextEntryFocused] = useState(false);
-	const [visualViewportShrunk, setVisualViewportShrunk] = useState(false);
+const keyboardListeners = new Set<() => void>();
+let softwareKeyboardOpen = false;
+let stopKeyboardTracking: (() => void) | undefined;
 
-	useEffect(() => {
-		let pointerActive = false;
-		let blurPending = false;
-		let restoreFrame: number | undefined;
+function trackSoftwareKeyboard(): () => void {
+	// Absent (not null) where Visual Viewport is unsupported, whatever lib.dom says.
+	const visualViewport = 'visualViewport' in window ? window.visualViewport : null;
+	let textEntryFocused = isTextEntryElement(document.activeElement) && focusFollowsUserGesture();
+	let viewportShrunk = false;
+	let pointerActive = false;
+	let blurPending = false;
+	let restoreFrame: number | undefined;
 
-		const cancelPendingBlur = (): void => {
-			if (restoreFrame !== undefined) window.cancelAnimationFrame(restoreFrame);
+	const publishSnapshot = (): void => {
+		const next = textEntryFocused || viewportShrunk;
+		if (softwareKeyboardOpen === next) return;
+		softwareKeyboardOpen = next;
+		for (const listener of keyboardListeners) listener();
+	};
+	const measureVisualViewport = (): void => {
+		viewportShrunk =
+			visualViewport !== null &&
+			window.innerHeight - visualViewport.height > SOFTWARE_KEYBOARD_VIEWPORT_LOSS_PX;
+		publishSnapshot();
+	};
+	const cancelPendingBlur = (): void => {
+		if (restoreFrame !== undefined) window.cancelAnimationFrame(restoreFrame);
+		restoreFrame = undefined;
+		blurPending = false;
+	};
+	const handlePointerDown = (): void => {
+		pointerActive = true;
+	};
+	const handlePointerRelease = (): void => {
+		pointerActive = false;
+		if (!blurPending || restoreFrame !== undefined) return;
+		// Restoring the tabs before the click can move its target under the pointer.
+		restoreFrame = window.requestAnimationFrame((): void => {
 			restoreFrame = undefined;
+			if (pointerActive) return;
 			blurPending = false;
-		};
-		const handlePointerDown = (): void => {
-			pointerActive = true;
-		};
-		const handlePointerRelease = (): void => {
-			pointerActive = false;
-			if (!blurPending || restoreFrame !== undefined) return;
-			// Restoring the tabs before the click can move its target under the pointer.
-			restoreFrame = window.requestAnimationFrame((): void => {
-				restoreFrame = undefined;
-				if (pointerActive) return;
-				blurPending = false;
-				if (!isTextEntryElement(document.activeElement)) setTextEntryFocused(false);
-			});
-		};
-		const handleFocusIn = (event: FocusEvent): void => {
-			if (!isTextEntryElement(event.target)) {
-				if (pointerActive) {
-					blurPending = true;
-					return;
-				}
-				cancelPendingBlur();
-				setTextEntryFocused(false);
-				return;
+			if (!isTextEntryElement(document.activeElement)) {
+				textEntryFocused = false;
+				publishSnapshot();
 			}
-			cancelPendingBlur();
-			setTextEntryFocused(focusFollowsUserGesture());
-		};
-		const handleFocusOut = (event: FocusEvent): void => {
-			if (isTextEntryElement(event.relatedTarget)) return;
-			if (pointerActive) {
-				blurPending = true;
-				return;
-			}
-			setTextEntryFocused(false);
-		};
-		// Absent (not null) where Visual Viewport is unsupported, whatever lib.dom says.
-		const visualViewport = 'visualViewport' in window ? window.visualViewport : null;
-		const measureVisualViewport = (): void => {
-			if (visualViewport === null) return;
-			setVisualViewportShrunk(
-				window.innerHeight - visualViewport.height > SOFTWARE_KEYBOARD_VIEWPORT_LOSS_PX,
-			);
-		};
-		document.addEventListener('pointerdown', handlePointerDown, true);
-		window.addEventListener('pointerup', handlePointerRelease, true);
-		window.addEventListener('pointercancel', handlePointerRelease, true);
-		document.addEventListener('focusin', handleFocusIn);
-		document.addEventListener('focusout', handleFocusOut);
-		visualViewport?.addEventListener('resize', measureVisualViewport);
-		measureVisualViewport();
-		return (): void => {
-			cancelPendingBlur();
-			document.removeEventListener('pointerdown', handlePointerDown, true);
-			window.removeEventListener('pointerup', handlePointerRelease, true);
-			window.removeEventListener('pointercancel', handlePointerRelease, true);
-			document.removeEventListener('focusin', handleFocusIn);
-			document.removeEventListener('focusout', handleFocusOut);
-			visualViewport?.removeEventListener('resize', measureVisualViewport);
-		};
-	}, []);
+		});
+	};
+	const leaveTextEntry = (): void => {
+		if (pointerActive) {
+			blurPending = true;
+			return;
+		}
+		cancelPendingBlur();
+		textEntryFocused = false;
+		publishSnapshot();
+	};
+	const handleFocusIn = (event: FocusEvent): void => {
+		// A field removed from the document may never have sent focusout.
+		if (!isTextEntryElement(event.target)) {
+			leaveTextEntry();
+			return;
+		}
+		cancelPendingBlur();
+		textEntryFocused = focusFollowsUserGesture();
+		publishSnapshot();
+	};
+	const handleFocusOut = (event: FocusEvent): void => {
+		if (!isTextEntryElement(event.relatedTarget)) leaveTextEntry();
+	};
 
-	return textEntryFocused || visualViewportShrunk;
+	document.addEventListener('pointerdown', handlePointerDown, true);
+	window.addEventListener('pointerup', handlePointerRelease, true);
+	window.addEventListener('pointercancel', handlePointerRelease, true);
+	document.addEventListener('focusin', handleFocusIn);
+	document.addEventListener('focusout', handleFocusOut);
+	visualViewport?.addEventListener('resize', measureVisualViewport);
+	measureVisualViewport();
+	return (): void => {
+		cancelPendingBlur();
+		document.removeEventListener('pointerdown', handlePointerDown, true);
+		window.removeEventListener('pointerup', handlePointerRelease, true);
+		window.removeEventListener('pointercancel', handlePointerRelease, true);
+		document.removeEventListener('focusin', handleFocusIn);
+		document.removeEventListener('focusout', handleFocusOut);
+		visualViewport?.removeEventListener('resize', measureVisualViewport);
+	};
+}
+
+function subscribeSoftwareKeyboardOpen(listener: () => void): () => void {
+	keyboardListeners.add(listener);
+	if (keyboardListeners.size === 1) stopKeyboardTracking = trackSoftwareKeyboard();
+	return (): void => {
+		keyboardListeners.delete(listener);
+		if (keyboardListeners.size > 0) return;
+		stopKeyboardTracking?.();
+		stopKeyboardTracking = undefined;
+		softwareKeyboardOpen = false;
+	};
+}
+
+function getSoftwareKeyboardOpenSnapshot(): boolean {
+	return softwareKeyboardOpen;
+}
+
+function getServerSoftwareKeyboardOpenSnapshot(): boolean {
+	return false;
+}
+
+/** A user focused a text field or the visual viewport shrank by a keyboard's height. */
+export function useSoftwareKeyboardOpen(): boolean {
+	return useSyncExternalStore(
+		subscribeSoftwareKeyboardOpen,
+		getSoftwareKeyboardOpenSnapshot,
+		getServerSoftwareKeyboardOpenSnapshot,
+	);
 }
 
 function PendingCountBadge(props: { readonly count: number }): ReactElement {

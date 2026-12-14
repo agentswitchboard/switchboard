@@ -1,11 +1,12 @@
 import type { ConfirmActionButtonState } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 
 interface ApprovalConfirmationOptions<Action extends string | number> {
 	readonly requestId: string;
 	readonly isDecided: boolean;
 	readonly decidedAction: Action | undefined;
 	readonly collapseDelayMs: number | undefined;
+	readonly onCollapseComplete?: (() => void) | undefined;
 }
 
 interface ApprovalConfirmation<Action extends string | number> {
@@ -29,6 +30,7 @@ export function useApprovalConfirmation<Action extends string | number>({
 	isDecided,
 	decidedAction,
 	collapseDelayMs = 400,
+	onCollapseComplete,
 }: ApprovalConfirmationOptions<Action>): ApprovalConfirmation<Action> {
 	const [transition, setTransition] = useState<ApprovalTransition>({
 		requestId,
@@ -37,6 +39,8 @@ export function useApprovalConfirmation<Action extends string | number>({
 		phase: 'steady',
 	});
 	const [selectedAction, setSelectedAction] = useState<Action>();
+	// A new callback from the parent must not restart either timer or repeat a settled decision.
+	const notifyCollapseComplete = useEffectEvent((): void => onCollapseComplete?.());
 
 	if (transition.requestId !== requestId || transition.isDecided !== isDecided) {
 		const sameRequest = transition.requestId === requestId;
@@ -56,7 +60,10 @@ export function useApprovalConfirmation<Action extends string | number>({
 	}
 
 	useEffect(() => {
-		if (transition.phase === 'steady') return undefined;
+		if (transition.phase === 'steady') {
+			if (transition.isDecided) notifyCollapseComplete();
+			return undefined;
+		}
 		const isConfirming = transition.phase === 'confirming';
 		// Keep the grid's content at its existing height through the 300 ms CSS collapse.
 		const timeout = window.setTimeout(

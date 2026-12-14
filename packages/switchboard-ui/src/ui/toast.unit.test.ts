@@ -16,6 +16,19 @@ afterEach((): void => {
 });
 
 describe('ToastRegion action contract, focus restoration, and timer pause/resume', () => {
+	it('cancels all outstanding dismissal timers on unmount', (): void => {
+		const { unmount } = render(createElement(ToastRegion));
+		act((): void => {
+			toast.info('Saving');
+			toast.success('Saved');
+		});
+		expect(vi.getTimerCount()).toBe(2);
+
+		unmount();
+
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
 	it('keeps 1-arg toast calls compatible and auto-dismisses after 4000ms without injecting style tags', () => {
 		render(createElement(ToastRegion));
 

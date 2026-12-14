@@ -100,6 +100,28 @@ function WaitingJoinCard({
 }
 
 describe('SessionJoinApprovalCard', () => {
+	it('releases the grace period for the expanded request when its card unmounts', (): void => {
+		const request = buildSessionJoinRequest({ status: 'approved' });
+		const onDetailsExpandedChange = vi.fn();
+		const { unmount } = render(
+			createElement(SessionJoinApprovalCard, {
+				request,
+				onApprove: vi.fn(),
+				onDecline: vi.fn(),
+				onDetailsExpandedChange,
+			}),
+		);
+		fireEvent.click(screen.getByRole('button', { name: /Details/u, expanded: false }));
+		expect(onDetailsExpandedChange).toHaveBeenCalledExactlyOnceWith(request.requestId, true);
+
+		unmount();
+
+		expect(onDetailsExpandedChange.mock.calls).toEqual([
+			[request.requestId, true],
+			[request.requestId, false],
+		]);
+	});
+
 	it('pauses the Waiting grace period while standalone card details are open', () => {
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
 		try {

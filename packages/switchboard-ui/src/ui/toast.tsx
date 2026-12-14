@@ -1,6 +1,12 @@
 import { cn } from 'cn';
 import { AlertCircleIcon, CheckCircle2Icon, InfoIcon, XIcon } from 'lucide-react';
-import { useEffect, useRef, useSyncExternalStore, type FocusEvent, type ReactElement } from 'react';
+import {
+	useCallback,
+	useRef,
+	useSyncExternalStore,
+	type FocusEvent,
+	type ReactElement,
+} from 'react';
 
 import { Button } from './button';
 
@@ -110,13 +116,17 @@ export function dismissToast(id: string): void {
 	}
 }
 
-export function clearToasts(): void {
+function clearToastTimers(): void {
 	for (const state of timers.values()) {
 		if (state.timer !== null) {
 			clearTimeout(state.timer);
 		}
 	}
 	timers.clear();
+}
+
+export function clearToasts(): void {
+	clearToastTimers();
 	if (toasts.length > 0) {
 		toasts = [];
 		emit();
@@ -259,25 +269,19 @@ export function ToastRegion(): ReactElement {
 	const regionRef = useRef<HTMLElement | null>(null);
 	const previousFocusRef = useRef<HTMLElement | null>(null);
 
-	useEffect((): (() => void) => {
+	const regionRefCallback = useCallback((node: HTMLElement | null): (() => void) | undefined => {
+		if (node === null) return undefined;
+		regionRef.current = node;
 		const handleDocumentFocusIn = (event: globalThis.FocusEvent): void => {
-			const region = regionRef.current;
-			if (
-				event.target instanceof HTMLElement &&
-				(region === null || !region.contains(event.target))
-			) {
+			if (event.target instanceof HTMLElement && !node.contains(event.target)) {
 				previousFocusRef.current = event.target;
 			}
 		};
 		document.addEventListener('focusin', handleDocumentFocusIn);
 		return (): void => {
 			document.removeEventListener('focusin', handleDocumentFocusIn);
-			for (const state of timers.values()) {
-				if (state.timer !== null) {
-					clearTimeout(state.timer);
-				}
-			}
-			timers.clear();
+			clearToastTimers();
+			if (regionRef.current === node) regionRef.current = null;
 		};
 	}, []);
 
@@ -292,7 +296,7 @@ export function ToastRegion(): ReactElement {
 
 	return (
 		<section
-			ref={regionRef}
+			ref={regionRefCallback}
 			tabIndex={-1}
 			aria-label="Notifications"
 			aria-live="polite"
