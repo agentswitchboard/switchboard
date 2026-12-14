@@ -267,6 +267,8 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 						<div data-agent-input-slot="">{props.input}</div>
 						{props.quickActions !== undefined &&
 						props.quickActions !== null &&
+						props.quickActions !== false &&
+						props.quickActions !== '' &&
 						props.exchange === null &&
 						props.card === null ? (
 							<div data-agent-quick-actions="" className="flex flex-wrap items-center gap-1.5">

@@ -31,7 +31,7 @@ export const MAX_KNOWN_THREADS = 50;
 export const MAX_KNOWN_LIVE_AGENTS = 50;
 
 const boardIdSchema = z.string().min(1).max(128);
-const boardLabelSchema = z.string().min(1).max(MAX_COMPOSER_LABEL_LENGTH);
+const boardLabelSchema = z.string().trim().min(1).max(MAX_COMPOSER_LABEL_LENGTH);
 export const KnownThreadSummarySchema = z.strictObject({
 	threadId: boardIdSchema,
 	workspaceId: boardIdSchema,

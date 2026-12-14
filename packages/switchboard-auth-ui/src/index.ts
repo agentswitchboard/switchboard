@@ -147,7 +147,6 @@ export {
 	type ComposerTaskRequest,
 } from './catalog/switchboard-view-schemas';
 export {
-	encodeProviderWireEnvelope,
 	normalizeProviderWireDrawerSize,
 	normalizeProviderWireProposeCard,
 	normalizeProviderWireSection,

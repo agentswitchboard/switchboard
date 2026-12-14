@@ -198,6 +198,7 @@ interface QueueListProps {
 	readonly footer?: ReactNode;
 	readonly loading: boolean;
 	readonly unavailable?: boolean;
+	readonly historyUnavailable?: boolean;
 	readonly header?: ReactNode;
 	readonly items: readonly ApprovalWorkbenchItem[];
 	readonly visible: readonly ApprovalWorkbenchItem[];
@@ -211,7 +212,18 @@ interface QueueListProps {
 }
 
 export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement {
-	const { status, waitingCount, items, visible, filters, onFilter } = props;
+	const {
+		status,
+		waitingCount,
+		items,
+		visible,
+		filters,
+		onFilter,
+		loading,
+		unavailable,
+		historyUnavailable,
+	} = props;
+	const hideHistoryCounts = unavailable === true || historyUnavailable === true;
 	const machines = machineOptions(items);
 	const workspaces = workspaceOptions(items);
 	const hasActiveFilter =
@@ -231,13 +243,13 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 			>
 				<TabsList aria-label="Filter by status" layout="workbench">
 					<TabsTrigger size="sm" value="waiting">
-						{props.unavailable ? 'Waiting' : `Waiting ${String(waitingCount)}`}
+						{unavailable ? 'Waiting' : `Waiting ${String(waitingCount)}`}
 					</TabsTrigger>
 					<TabsTrigger size="sm" value="terminal">
-						{props.unavailable ? 'Decided' : `Decided ${String(items.length - waitingCount)}`}
+						{hideHistoryCounts ? 'Decided' : `Decided ${String(items.length - waitingCount)}`}
 					</TabsTrigger>
 					<TabsTrigger size="sm" value="all">
-						{props.unavailable ? 'All' : `All ${String(items.length)}`}
+						{hideHistoryCounts ? 'All' : `All ${String(items.length)}`}
 					</TabsTrigger>
 				</TabsList>
 			</Tabs>
@@ -278,7 +290,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 					/>
 				) : null}
 			</div>
-			{visible.length === 0 && !props.loading && !props.unavailable ? (
+			{visible.length === 0 && !loading && !unavailable ? (
 				<div className="flex flex-col items-center gap-1 py-5 text-sm text-muted-foreground">
 					{hasActiveFilter ? (
 						<>
@@ -292,7 +304,11 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 							</button>
 						</>
 					) : status === 'terminal' ? (
-						'No decided approvals yet.'
+						historyUnavailable === true ? (
+							'Approval history could not be loaded right now.'
+						) : (
+							'No decided approvals yet.'
+						)
 					) : status === 'all' ? (
 						'No approvals yet.'
 					) : (

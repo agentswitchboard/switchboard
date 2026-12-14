@@ -130,6 +130,29 @@ interface CoreSurface {
 	readonly route: SwitchboardDestination;
 }
 
+it('separates Refresh from the command trigger at 1024px with view controls', async (): Promise<void> => {
+	await page.viewport(1024, 768);
+	mountShell({
+		activeRoute: 'approvals',
+		onOpenCommandBar: vi.fn(),
+		topbarTitleSlot: createElement(
+			'div',
+			null,
+			createElement('button', { type: 'button' }, 'View all'),
+			createElement('button', { type: 'button' }, 'Focus'),
+		),
+		topbarRightSlot: createElement('button', { type: 'button' }, 'Refresh'),
+	});
+	const trigger = requireElement('[data-sb-top-bar="desktop"] [data-sb-agent-trigger]');
+	const refresh = requireElement('[data-sb-topbar-right] button');
+	await expect.element(page.elementLocator(trigger)).toBeVisible();
+	await expect.element(page.elementLocator(refresh)).toBeVisible();
+	expect(
+		refresh.getBoundingClientRect().left - trigger.getBoundingClientRect().right,
+	).toBeGreaterThanOrEqual(12);
+	expect(refresh.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+});
+
 describe('SwitchboardShell route links', (): void => {
 	it.each([
 		{

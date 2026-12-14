@@ -1,16 +1,20 @@
-import { createElement } from 'react';
+import { createElement, Fragment, useState, type ReactNode, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
+import { ProviderApprovalCard } from './approval-cards';
 import type { ApprovalRequestRecord } from './approval-schema';
 import { RefreshApprovals } from './approvals-workbench-controls';
 import type { ApprovalsViewMode } from './approvals-workbench-model';
 import { ApprovalsWorkbenchPanel } from './approvals-workbench-panel';
 
 let root: Root | undefined;
-function approval(requestId: string, title: string): ApprovalRequestRecord {
+function approval(
+	requestId: string,
+	title: string,
+): Extract<ApprovalRequestRecord, { kind: 'providerApproval' }> {
 	return {
 		kind: 'providerApproval',
 		requestId,
@@ -27,7 +31,9 @@ function approval(requestId: string, title: string): ApprovalRequestRecord {
 	};
 }
 function mount(
-	topBanner?: string,
+	topBanner?: ReactNode,
+	includeDecisions = true,
+	dockOverrideSlot?: ReactNode,
 ): (mode: ApprovalsViewMode, historyUnavailable?: boolean) => void {
 	const container = document.createElement('div');
 	container.className = 'flex h-dvh min-w-0 flex-col';
@@ -57,13 +63,18 @@ function mount(
 				createElement(ApprovalsWorkbenchPanel, {
 					organizationId: 'org',
 					organizationName: 'Example',
-					requests,
+					requests: includeDecisions
+						? requests
+						: requests.filter(
+								(request: ApprovalRequestRecord): boolean => request.status === 'waiting',
+							),
 					pendingLogins: [{ userCode: 'A+B', machineLabel: 'Laptop' }],
 					nextOperationId: () => 'operation',
 					onDecide: vi.fn(),
 					viewMode,
 					historyUnavailable,
 					topBanner,
+					dockOverrideSlot,
 				}),
 			),
 		);
@@ -99,11 +110,19 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 	const render = mount();
 	const context = element('[data-wb-pane="inspector"]');
 	expect(document.querySelectorAll('[data-wb-pane]')).toHaveLength(3);
+	const header = element('[data-approvals-reader-header]');
+	await expect.element(page.elementLocator(header)).toBeVisible();
+	expect(header.textContent).toContain('Provider approval');
+	expect(header.textContent).toContain('Publish report');
+	expect(context.querySelector('h3')?.textContent).toBe('Source');
 	expect(context.textContent).toContain('Previous publish · Declined');
 	expect(context.textContent).not.toMatch(/online|offline|Nudge|Related thread|undefined/iu);
 	checkWidth();
 	await userEvent.click(page.getByRole('tab', { name: 'Decided 1' }));
 	expect(shown()).toEqual(['past']);
+	const past = element('[data-sb-approval-card="past"]');
+	expect(past.innerText.match(/Declined/gu)).toHaveLength(1);
+	expect(past.querySelector('[role="status"]')).toBeNull();
 	await userEvent.click(page.getByRole('tab', { name: 'All 10' }));
 	expect(shown()).toHaveLength(10);
 	await userEvent.click(page.getByRole('tab', { name: 'Waiting 9' }));
@@ -142,9 +161,79 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 	expect(document.querySelectorAll('[data-approvals-card-item]')).toHaveLength(9);
 });
 
+it('keeps waiting rows and reports unavailable history on Decided', async (): Promise<void> => {
+	await page.viewport(1440, 900);
+	const render = mount(undefined, false);
+	render('all', true);
+	expect(shown()).toHaveLength(9);
+	expect(
+		[...document.querySelectorAll('[role="tab"]')].map((tab: Element): string => tab.textContent),
+	).toEqual(['Waiting 9', 'Decided', 'All']);
+	await userEvent.click(page.getByRole('tab', { name: 'Decided', exact: true }));
+	expect(shown()).toEqual([]);
+	expect(document.querySelector('[data-approvals-reader-header]')).toBeNull();
+	await expect
+		.element(page.getByText('Approval history could not be loaded right now.'))
+		.toBeVisible();
+	render('all');
+	await expect.element(page.getByText('No decided approvals yet.')).toBeVisible();
+	render('all', true);
+	await userEvent.fill(page.getByRole('searchbox'), 'absent');
+	await expect.element(page.getByText('No approvals match.')).toBeVisible();
+});
+
+it('keeps the selected approval header when a dock replaces Context on wide desktop', async (): Promise<void> => {
+	await page.viewport(1440, 900);
+	mount(undefined, true, createElement('div', null, 'Agent dock'));
+	await expect.element(page.getByText('Agent dock')).toBeVisible();
+	const header = page.elementLocator(element('[data-approvals-reader-header]'));
+	await expect.element(header).toBeVisible();
+	await expect.element(header.getByText('Provider approval', { exact: true })).toBeVisible();
+	await expect.element(header.getByText('Publish report', { exact: true })).toBeVisible();
+	expect(document.querySelector('[data-wb-inspector-toggle]')).toBeNull();
+});
+
+it('keeps meaningful card footers and a bare outcome in a headerless pane', async (): Promise<void> => {
+	const container = document.createElement('div');
+	document.body.append(container);
+	const mounted = createRoot(container);
+	root = mounted;
+	const request = approval('decided', 'Publish report');
+	const props = { onSelectOption: vi.fn(), keepDecidedExpanded: true };
+	const decided: typeof request = { ...request, status: 'decided', chosenOptionId: 1 };
+	flushSync((): void =>
+		mounted.render(
+			createElement(
+				'div',
+				null,
+				createElement(ProviderApprovalCard, {
+					...props,
+					request: decided,
+					outcomeDetail: 'Approved by Avery',
+				}),
+				createElement(ProviderApprovalCard, {
+					...props,
+					request: { ...request, requestId: 'expired', status: 'expired' },
+				}),
+				createElement(ProviderApprovalCard, {
+					...props,
+					surface: 'pane',
+					request: { ...decided, requestId: 'pane' },
+				}),
+			),
+		),
+	);
+	await expect.element(page.getByText('Approved by Avery', { exact: true })).toBeVisible();
+	await expect.element(page.getByText('Expired · no decision', { exact: true })).toBeVisible();
+	const pane = page.elementLocator(element('[data-sb-approval-surface="pane"]'));
+	await expect.element(pane.getByRole('status')).toHaveTextContent('Allowed');
+	await expect.element(pane.getByRole('status')).toBeVisible();
+});
+
 it('drills into a phone card and returns to the queue without horizontal overflow', async () => {
 	await page.viewport(390, 844);
 	mount();
+	expect(document.querySelector('[data-wb-phone-banner]')).toBeNull();
 	expect(document.querySelector('[data-wb-pane="reader"]')).toBeNull();
 	checkWidth();
 	await userEvent.click(page.elementLocator(element('[data-approval-row="first"]')));
@@ -173,19 +262,62 @@ it('shows the selected kind and title at medium width and omits absent workspace
 	checkWidth();
 });
 
-it('fills the phone queue with two results and separates the banner from the tabs', async () => {
+it.each([false, '', null])(
+	'omits the phone banner container for %j',
+	async (banner: ReactNode): Promise<void> => {
+		await page.viewport(390, 844);
+		mount(banner);
+		expect(document.querySelector('[data-wb-phone-banner]')).toBeNull();
+	},
+);
+
+it('reserves no phone banner space for a hidden empty status', async (): Promise<void> => {
 	await page.viewport(390, 844);
-	mount('Waiting approvals are still shown.');
+	mount(createElement(Fragment, null, createElement('div', { className: 'empty:hidden' })));
+	const banner = element('[data-sb-workbench-grid] > [data-wb-phone-banner]');
+	expect(banner.getBoundingClientRect().height).toBe(0);
+});
+
+function StatefulBanner(): ReactElement {
+	const [confirmed, setConfirmed] = useState(false);
+	return createElement(
+		'button',
+		{ type: 'button', onClick: (): void => setConfirmed(true) },
+		confirmed ? 'Waiting approvals are still shown.' : 'Show waiting approvals',
+	);
+}
+
+it('fills the phone queue and preserves banner state through reader navigation', async (): Promise<void> => {
+	await page.viewport(390, 844);
+	mount(createElement(StatefulBanner));
+	await userEvent.click(page.getByRole('button', { name: 'Show waiting approvals' }));
 	await userEvent.click(page.getByRole('tab', { name: 'All 10' }));
 	await userEvent.fill(page.getByRole('searchbox', { name: 'Search approvals' }), 'publish');
 	expect(shown()).toEqual(['first', 'past']);
 	const list = element('[data-wb-pane="list"]');
 	const grid = element('[data-sb-workbench-grid]');
-	expect(list.getBoundingClientRect().height).toBeGreaterThanOrEqual(grid.clientHeight);
+	expect(grid.contains(element('[data-wb-phone-banner]'))).toBe(true);
+	expect(Math.round(grid.getBoundingClientRect().top)).toBe(0);
+	expect(list.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(
+		grid.getBoundingClientRect().bottom - 1,
+	);
 	const banner = page.getByText('Waiting approvals are still shown.', { exact: true }).element();
 	expect(banner.getBoundingClientRect().bottom).toBeLessThan(
 		element('[role="tablist"]').getBoundingClientRect().top,
 	);
+	checkWidth();
+	await userEvent.click(page.elementLocator(element('[data-approval-row="first"]')));
+	expect(element('[data-wb-phone-banner] button')).toBe(banner);
+	expect(banner.textContent).toBe('Waiting approvals are still shown.');
+	expect(banner.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+		element('[data-approvals-reader-header]').getBoundingClientRect().top,
+	);
+	checkWidth();
+	await userEvent.click(page.getByRole('button', { name: 'Back to Queue' }));
+	expect(element('[data-wb-phone-banner] button')).toBe(banner);
+	expect(banner.textContent).toBe('Waiting approvals are still shown.');
+	expect(shown()).toEqual(['first', 'past']);
+	checkWidth();
 });
 
 it.each([
@@ -267,6 +399,7 @@ it.each([
 			expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
 		} else {
 			const context = element('[data-wb-pane="inspector"]');
+			expect(context.querySelector('h3')?.textContent).toBe('Requested by');
 			expect(context.textContent).toContain('codex · …000000a1');
 			expect(context.querySelector(`[title="${sessionId}"]`)?.textContent).toBe('…000000b2');
 			expect(context.querySelector(`[title="${machineLabel}"]`)?.textContent).toBe('…000000a1');

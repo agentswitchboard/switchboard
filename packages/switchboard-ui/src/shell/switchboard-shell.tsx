@@ -87,7 +87,10 @@ export interface SwitchboardShellProps {
 	readonly visibleRoutes?: readonly SwitchboardDestination[];
 	/** Optional live URLs per destination. When present, nav items render real `<a>` links. */
 	readonly routeHrefs?: ShellRouteHrefs;
-	/** Host destinations follow visible core routes. The phone drawer includes items beyond the first five tabs. */
+	/**
+	 * Host destinations follow visible core routes. The built-in drawer includes extra items
+	 * beyond the first five phone tabs. A custom drawer must include them too.
+	 */
 	readonly extraNavItems?: readonly ExtraNavDescriptor[];
 	/**
 	 * Organizations the person can switch between. The organization mark (and the phone drawer's
@@ -98,7 +101,7 @@ export interface SwitchboardShellProps {
 	readonly switchingOrganization?: boolean;
 	readonly onSelectOrganization?: (organizationId: string) => void;
 	readonly onSelectRoute: (route: SwitchboardDestination) => void;
-	/** Replaces the built-in phone drawer (the demo owns its own). */
+	/** Opens a custom drawer that must render `extraNavItems` beyond the first five phone tabs. */
 	readonly onOpenMobileNav?: () => void;
 	/** Opens (or folds) the agent surface from the top bar (`⌘` on phone, `⌘K` on desktop). */
 	readonly onOpenCommandBar?: () => void;
@@ -314,7 +317,7 @@ function DesktopTopBar(props: {
 					/>
 				) : null}
 			</div>
-			<div data-sb-topbar-right="" className="mr-4 justify-self-end empty:mr-0">
+			<div data-sb-topbar-right="" className="mx-4 justify-self-end empty:m-0">
 				{shell.topbarRightSlot}
 			</div>
 		</header>

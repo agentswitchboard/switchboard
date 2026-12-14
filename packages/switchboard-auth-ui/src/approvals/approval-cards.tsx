@@ -214,7 +214,7 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 						<div className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-input text-xs">
 							<div className="flex items-center gap-2 px-3.5 py-2 text-faint-foreground">
 								<TerminalIcon className="size-3.5 shrink-0" aria-hidden="true" />
-								<span>Command</span>
+								<span>Target</span>
 							</div>
 							<pre
 								data-sb-approval-command=""

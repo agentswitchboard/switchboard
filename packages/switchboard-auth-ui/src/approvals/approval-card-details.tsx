@@ -123,18 +123,18 @@ function ApprovalOutcome({
 	const declined = label === 'Declined' || label === 'Denied' || label === 'Aborted';
 	const positive =
 		label === 'Approved' || label === 'Allowed' || label === 'Answered' || label === 'Decided';
+	const OutcomeIcon = declined ? XCircleIcon : positive ? CheckCircle2Icon : ClockIcon;
 	return (
 		<div
 			role="status"
 			className="flex items-center gap-2 border-t border-border-subtle pt-3 text-xs font-medium text-muted-foreground"
 		>
-			{declined ? (
-				<XCircleIcon className="size-4 text-destructive" aria-hidden="true" />
-			) : positive ? (
-				<CheckCircle2Icon className="size-4 text-positive" aria-hidden="true" />
-			) : (
-				<ClockIcon className="size-4" aria-hidden="true" />
-			)}
+			<OutcomeIcon
+				className={
+					declined ? 'size-4 text-destructive' : positive ? 'size-4 text-positive' : 'size-4'
+				}
+				aria-hidden="true"
+			/>
 			{detail ?? (label === 'Expired' ? 'Expired · no decision' : label)}
 		</div>
 	);
@@ -172,7 +172,7 @@ const WaitingApprovalHeader = memo(
 export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactElement {
 	const detailsId = useId();
 	const [detailsExpanded, setDetailsExpanded] = useState(false);
-	const { requestId, onDetailsExpandedChange } = props;
+	const { requestId, onDetailsExpandedChange, collapsePhase, outcomeDetail } = props;
 	const detailsCleanupRef = useCallback(
 		(node: HTMLDivElement | null): (() => void) | undefined => {
 			if (node === null) return undefined;
@@ -182,20 +182,23 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 		},
 		[onDetailsExpandedChange, requestId],
 	);
-	const confirming = props.collapsePhase === 'confirming';
+	const confirming = collapsePhase === 'confirming';
 	const decided = confirming ? undefined : props.decided;
+	const outcomeLabel = decided?.outcomeLabel;
 	const pane = props.surface === 'pane';
 	const alwaysExpanded = pane || props.keepDecidedExpanded === true;
 	const expanded =
 		alwaysExpanded || decided === undefined || (props.detailsExpanded ?? detailsExpanded);
-	const decidedTime = decided?.decidedAt === undefined ? undefined : new Date(decided.decidedAt);
+	const decidedAt = decided?.decidedAt;
+	const decidedTime = pane || decidedAt === undefined ? undefined : new Date(decidedAt);
+	const timeLabel = decidedTime?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 	const ChevronIcon = expanded ? ChevronUpIcon : ChevronDownIcon;
 
 	return (
 		<>
 			{pane ? null : decided === undefined ? (
 				<WaitingApprovalHeader frozen={confirming}>{props.waitingHeader}</WaitingApprovalHeader>
-			) : props.keepDecidedExpanded === true ? (
+			) : alwaysExpanded ? (
 				<div className="@container flex flex-wrap items-center justify-between gap-2">
 					<div className="flex min-w-0 flex-wrap items-center gap-1.5">
 						{decided.status}
@@ -203,9 +206,7 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 					</div>
 					{decidedTime !== undefined ? (
 						<span className="font-mono text-xs text-faint-foreground">
-							<time dateTime={decided.decidedAt}>
-								{decidedTime.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-							</time>
+							<time dateTime={decidedAt}>{timeLabel}</time>
 						</span>
 					) : null}
 				</div>
@@ -219,10 +220,10 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 						className="w-full min-w-0"
 						aria-expanded={expanded}
 						aria-controls={detailsId}
-						disabled={props.collapsePhase !== 'steady'}
+						disabled={collapsePhase !== 'steady'}
 						onClick={(): void => {
 							setDetailsExpanded(!expanded);
-							props.onDetailsExpandedChange?.(props.requestId, !expanded);
+							onDetailsExpandedChange?.(requestId, !expanded);
 						}}
 					>
 						{decided.status}
@@ -233,10 +234,10 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 						{decidedTime !== undefined ? (
 							<time
 								className="shrink-0 text-faint-foreground"
-								dateTime={decided.decidedAt}
+								dateTime={decidedAt}
 								title={decidedTime.toLocaleString()}
 							>
-								{decidedTime.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+								{timeLabel}
 							</time>
 						) : null}
 						<span className="inline-flex shrink-0 items-center gap-1">
@@ -256,10 +257,11 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 				<div className="min-h-0 overflow-hidden">
 					{props.children}
 					{alwaysExpanded &&
-					decided?.outcomeLabel !== undefined &&
-					props.collapsePhase === 'steady' ? (
+					outcomeLabel !== undefined &&
+					collapsePhase === 'steady' &&
+					(pane || outcomeDetail !== undefined || outcomeLabel === 'Expired') ? (
 						<div className="pt-4">
-							<ApprovalOutcome label={decided.outcomeLabel} detail={props.outcomeDetail} />
+							<ApprovalOutcome label={outcomeLabel} detail={outcomeDetail} />
 						</div>
 					) : null}
 				</div>
