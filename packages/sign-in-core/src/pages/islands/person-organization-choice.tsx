@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import { OrganizationChooserView } from '@agent-collaboration/switchboard-auth-ui/ceremony';
-import * as React from 'react';
+import { useState, useRef, type ReactNode, type ReactElement } from 'react';
 
 import type { OrganizationChoice } from '#sign-in-core/contracts/organization-membership';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
@@ -25,13 +25,13 @@ export function PersonOrganizationChoice(props: {
 	readonly choices: readonly OrganizationChoice[];
 	readonly activeOrganizationId: OrganizationId | null;
 	readonly embedded?: boolean;
-	readonly footerSlot?: React.ReactNode;
-}): React.ReactElement {
-	const [pending, setPending] = React.useState(false);
-	const [error, setError] = React.useState<string | null>(() =>
+	readonly footerSlot?: ReactNode;
+}): ReactElement {
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState<string | null>(() =>
 		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : null,
 	);
-	const pendingReference = React.useRef(false);
+	const pendingReference = useRef(false);
 
 	function handleChoose(organizationId: string): void {
 		if (pendingReference.current) return;

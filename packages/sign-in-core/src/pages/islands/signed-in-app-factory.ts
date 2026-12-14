@@ -18,7 +18,7 @@ import {
 	lazy,
 	Suspense,
 	useMemo,
-	useEffect,
+	useSyncExternalStore,
 	useState,
 	type MouseEvent as ReactMouseEvent,
 	type ComponentType,
@@ -288,8 +288,21 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		session?.store.close();
 		queryClient.clear();
 	}
+	// StrictMode detaches and immediately reattaches the same shell. Only the
+	// last subscriber leaving for good should retire this app's session.
+	let shellReaders = 0;
+	function subscribeShell(): () => void {
+		shellReaders += 1;
+		return () => {
+			shellReaders -= 1;
+			queueMicrotask(() => {
+				if (shellReaders === 0) dispose();
+			});
+		};
+	}
+	const isDisposed = (): boolean => disposed;
 	function Shell(): ReactElement {
-		useEffect(() => dispose, []);
+		useSyncExternalStore(subscribeShell, isDisposed, isDisposed);
 		const router = useRouter();
 		const match = useRouterState({ select: (state) => state.matches.at(-1) });
 		const data: unknown = match?.loaderData;

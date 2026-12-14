@@ -1,4 +1,4 @@
-import * as React from 'react';
+import { useState, useRef, useCallback, useImperativeHandle, useSyncExternalStore } from 'react';
 
 import {
 	withDirectoryMemberships,
@@ -6,6 +6,8 @@ import {
 } from '#sign-in-core/pages/islands/workspace-members-view-model';
 import type { WorkspaceMembershipPort } from '#sign-in-core/person-link/workspace-membership-client';
 import type { CallerWorkspaceMembership } from '#sign-in-core/person-link/workspace-membership-wire';
+
+import { createIslandStore } from './island-subscriptions';
 
 /**
  * The page's one monotonic count: each directory read takes a tick when it starts, each membership
@@ -61,8 +63,8 @@ const emptyModel: CallerMembershipsModel = {
 
 /**
  * The caller's workspace memberships: the port's listing, then each directory listing the page
- * reads, ordered against membership call answers by the page's order clock. The model lives in a
- * ref read and written only by callbacks, and is mirrored to state for rendering.
+ * reads, ordered against membership call answers by the page's order clock. Reads and answers
+ * publish immutable snapshots to the same store.
  */
 export function useCallerMemberships(props: {
 	readonly membershipPort: WorkspaceMembershipPort | undefined;
@@ -71,72 +73,75 @@ export function useCallerMemberships(props: {
 	readonly onUnavailable: () => void;
 }): CallerMemberships {
 	const { membershipPort, onUnavailable } = props;
-	const [ownClock] = React.useState(createMembershipOrderClock);
+	const [ownClock] = useState(createMembershipOrderClock);
 	const clock = props.orderClock ?? ownClock;
-	const [model, setModel] = React.useState<CallerMembershipsModel>(emptyModel);
-	const current = React.useRef<CallerMembershipsModel>(emptyModel);
-	const commit = React.useCallback((next: CallerMembershipsModel): void => {
-		current.current = next;
-		setModel(next);
-	}, []);
-	const onUnavailableRef = React.useRef(onUnavailable);
-	React.useEffect(() => {
-		onUnavailableRef.current = onUnavailable;
-	}, [onUnavailable]);
+	const [directory] = useState(() => createIslandStore(emptyModel));
+	const onUnavailableRef = useRef(onUnavailable);
+	useImperativeHandle(onUnavailableRef, () => onUnavailable, [onUnavailable]);
 
-	const applyDirectory = React.useCallback(
+	const applyDirectory = useCallback(
 		(snapshot: DirectorySnapshot): readonly DirectoryMembershipChange[] => {
-			const before = current.current;
+			const before = directory.getSnapshot();
 			if (snapshot.startedAt <= before.directoryStartedAt) return [];
 			const after = withDirectoryMemberships({
 				current: before.memberships,
 				snapshot,
 				answeredAt: before.answeredAt,
 			});
-			commit({ ...before, memberships: after, directoryStartedAt: snapshot.startedAt });
+			directory.publish({ ...before, memberships: after, directoryStartedAt: snapshot.startedAt });
 			// Every known workspace, listed or omitted: an omitted one may have just been lost.
 			return Array.from(after).flatMap(([workspaceId, now]): DirectoryMembershipChange[] => {
 				const was = before.memberships.get(workspaceId);
 				return was === undefined || was === now ? [] : [{ workspaceId, before: was, after: now }];
 			});
 		},
-		[commit],
+		[directory],
 	);
 
-	React.useEffect(() => {
-		if (membershipPort === undefined) return;
-		let cancelled = false;
-		const startedAt = clock.next();
-		void membershipPort
-			.listCallerMemberships()
-			.catch((): { readonly kind: 'unavailable' } => ({ kind: 'unavailable' }))
-			.then((listed): void => {
-				if (cancelled) return;
-				if (listed.kind === 'unavailable') onUnavailableRef.current();
-				else applyDirectory({ entries: listed.entries, startedAt });
-			});
-		return (): void => {
-			cancelled = true;
-		};
-	}, [membershipPort, clock, applyDirectory]);
+	const subscribeMemberships = useCallback(
+		(notify: () => void) => {
+			const unsubscribe = directory.subscribe(notify);
+			if (membershipPort === undefined) return unsubscribe;
+			let cancelled = false;
+			const startedAt = clock.next();
+			void membershipPort
+				.listCallerMemberships()
+				.catch((): { readonly kind: 'unavailable' } => ({ kind: 'unavailable' }))
+				.then((listed): void => {
+					if (cancelled) return;
+					if (listed.kind === 'unavailable') onUnavailableRef.current?.();
+					else applyDirectory({ entries: listed.entries, startedAt });
+				});
+			return (): void => {
+				cancelled = true;
+				unsubscribe();
+			};
+		},
+		[membershipPort, clock, applyDirectory, directory],
+	);
+	const model = useSyncExternalStore(
+		subscribeMemberships,
+		directory.getSnapshot,
+		directory.getSnapshot,
+	);
 
-	const answerCallerMembership = React.useCallback(
+	const answerCallerMembership = useCallback(
 		(workspaceId: string, membership: CallerWorkspaceMembership): void => {
-			const latest = current.current;
-			commit({
+			const latest = directory.getSnapshot();
+			directory.publish({
 				...latest,
 				memberships: new Map(latest.memberships).set(workspaceId, membership),
 				answeredAt: new Map(latest.answeredAt).set(workspaceId, clock.next()),
 			});
 		},
-		[clock, commit],
+		[clock, directory],
 	);
-	const answerNoLongerManager = React.useCallback(
+	const answerNoLongerManager = useCallback(
 		(workspaceId: string): void => {
-			if (current.current.memberships.get(workspaceId) === 'activeManager')
+			if (directory.getSnapshot().memberships.get(workspaceId) === 'activeManager')
 				answerCallerMembership(workspaceId, 'activeOperator');
 		},
-		[answerCallerMembership],
+		[answerCallerMembership, directory],
 	);
 	return {
 		callerMemberships: model.memberships,

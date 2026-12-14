@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
+import { createElement, Profiler, useMemo, useState, type ReactElement } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, expect, it, vi } from 'vitest';
 
-import { signedInPersonLink } from './live-switchboard-shell';
+import { createPagePublication, usePagePublication } from './island-subscriptions';
+import {
+	LiveSwitchboardShell,
+	SignedInAppShell,
+	signedInPersonLink,
+} from './live-switchboard-shell';
 import { renderOrganizationAdminIsland } from './organization-admin-island';
 import {
 	scriptedCentral,
@@ -12,7 +19,8 @@ import {
 	overviewDefaultReply,
 	type ScriptedCentral,
 } from './organization-admin-test-harness';
-import { signedInAppStateSchema } from './sign-in-island-state';
+import { signedInAppStateSchema, type SignedInAppState } from './sign-in-island-state';
+import { WorkspaceBoardsTab } from './workspace-boards-tab';
 
 // The lazy Manage module captures the ports once. Keep their identities across
 // mounts and replace only the scripted responses for each scenario.
@@ -32,13 +40,9 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-function openWorkspaces(central: ScriptedCentral, search = ''): void {
-	window.history.replaceState(null, '', '/organization-admin' + search);
-	openLink.mockImplementation(central.ports.openPersonLink);
-	nextId.mockImplementation(central.ports.nextId);
-	vi.stubGlobal('fetch', vi.fn());
+function workspaceState(): SignedInAppState {
 	const activeOrganization = { organizationId, organizationName: 'Example', role: 'member' };
-	const state = signedInAppStateSchema.parse({
+	return signedInAppStateSchema.parse({
 		kind: 'signed-in-app',
 		centralWebSocketOrigin: null,
 		navigation: {
@@ -54,9 +58,158 @@ function openWorkspaces(central: ScriptedCentral, search = ''): void {
 			operationId: firstOperationId,
 		},
 	});
-	mounted = createRoot(document.body.appendChild(document.createElement('div')));
-	mounted.render(renderOrganizationAdminIsland(state));
 }
+
+function openWorkspaces(central: ScriptedCentral, search = ''): void {
+	window.history.replaceState(null, '', '/organization-admin' + search);
+	openLink.mockImplementation(central.ports.openPersonLink);
+	nextId.mockImplementation(central.ports.nextId);
+	vi.stubGlobal('fetch', vi.fn());
+	mounted = createRoot(document.body.appendChild(document.createElement('div')));
+	mounted.render(renderOrganizationAdminIsland(workspaceState()));
+}
+
+it('publishes updates without an empty snapshot and ignores a late release after a page handoff', () => {
+	const publication = createPagePublication<string>();
+	const observed: (string | null)[] = [];
+	const unsubscribe = publication.subscribe(() => observed.push(publication.getSnapshot()));
+	function Page({ value }: { readonly value: string | null }): null {
+		usePagePublication(publication, value);
+		return null;
+	}
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	mounted = root;
+	function show(key: string, value: string | null): void {
+		flushSync(() => root.render(createElement(Page, { key, value })));
+	}
+	show('boards', 'Inbox');
+	show('boards', 'Threads');
+	// The replacement commits the same value before the previous page's passive cleanup.
+	show('manage', 'Threads');
+	expect(publication.getSnapshot()).toBe('Threads');
+	show('manage', 'Workspaces');
+	show('manage', null);
+	expect(observed).toEqual(['Inbox', 'Threads', 'Workspaces', null]);
+	unsubscribe();
+});
+
+it('keeps the toolbar ref and Boards mounted when only the route content changes', async () => {
+	const { navigation } = workspaceState();
+	const attachments = vi.fn<(node: HTMLDivElement | null) => void>();
+	const commits = vi.fn();
+	const renders = vi.fn();
+	function WorkspaceTestRoute(): ReactElement {
+		renders();
+		const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
+		const [status, setStatus] = useState('');
+		const slot = useMemo(
+			() =>
+				createElement('div', {
+					ref: (node: HTMLDivElement | null): void => {
+						attachments(node);
+						setTabSlot(node);
+					},
+				}),
+			[],
+		);
+		return createElement(
+			LiveSwitchboardShell,
+			{ navigation, topbarRightSlot: slot, fullBleed: true },
+			createElement(
+				'button',
+				{ id: 'update-directory', disabled: !tabSlot, onClick: () => setStatus('Unavailable') },
+				status,
+			),
+			createElement(WorkspaceBoardsTab, {
+				organizationId,
+				workspaces: null,
+				ports: signedInPersonLink,
+			}),
+		);
+	}
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	mounted = root;
+	flushSync(() =>
+		root.render(
+			createElement(
+				Profiler,
+				{ id: 'frame', onRender: commits },
+				createElement(SignedInAppShell, { navigation }, createElement(WorkspaceTestRoute)),
+			),
+		),
+	);
+	const update = await vi.waitFor(() => {
+		const button = document.querySelector<HTMLButtonElement>('#update-directory');
+		if (!button || button.disabled) throw new Error('Toolbar ref has not attached');
+		return button;
+	});
+	const slot = document.querySelector('[data-sb-topbar-right] > div');
+	const boards = document.querySelector('[data-sb-view="boards-inbox"]');
+	expect(slot).toBeInstanceOf(HTMLDivElement);
+	expect(boards).not.toBeNull();
+	const before = commits.mock.calls.length;
+	flushSync(() => update.click());
+	expect(update.textContent).toBe('Unavailable');
+	expect(document.querySelector('[data-sb-view="boards-inbox"]')).toBe(boards);
+	expect(attachments.mock.calls).toEqual([[slot]]);
+	expect(renders.mock.calls.length).toBeLessThan(10);
+	expect(commits.mock.calls.length - before).toBe(1);
+
+	flushSync(() =>
+		root.render(
+			createElement(
+				Profiler,
+				{ id: 'frame', onRender: commits },
+				createElement(SignedInAppShell, { navigation }),
+			),
+		),
+	);
+	expect(document.querySelector('[data-sb-topbar-right]')?.childElementCount).toBe(0);
+	expect(attachments.mock.calls).toEqual([[slot], [null]]);
+});
+
+it('keeps the phone Boards view through a failed directory connection without resubscribing', async () => {
+	const state = workspaceState();
+	const commits = vi.fn();
+	vi.stubGlobal('matchMedia', (media: string) => ({
+		media,
+		matches: false,
+		addEventListener: () => {},
+		removeEventListener: () => {},
+	}));
+	const opening = Promise.withResolvers<{ kind: 'not-opened' }>();
+	openLink.mockReturnValue(opening.promise);
+	window.history.replaceState(null, '', '/organization-admin');
+	mounted = createRoot(document.body.appendChild(document.createElement('div')));
+	mounted.render(
+		createElement(
+			Profiler,
+			{ id: 'workspace', onRender: commits },
+			createElement(
+				SignedInAppShell,
+				{ navigation: state.navigation },
+				renderOrganizationAdminIsland(state),
+			),
+		),
+	);
+	const boards = await vi.waitFor(() => {
+		const panel = document.querySelector('[data-sb-view="boards-inbox"]');
+		if (!panel) throw new Error('Boards did not mount');
+		expect(openLink).toHaveBeenCalledOnce();
+		return panel;
+	});
+	expect(document.querySelector('[data-workspaces-tabs="boards"] [role="tablist"]')).not.toBeNull();
+	const slot = document.querySelector('[data-workspaces-switch]');
+	expect(slot).not.toBeNull();
+	opening.resolve({ kind: 'not-opened' });
+	await vi.waitFor(() =>
+		expect(document.querySelector('#status')?.textContent).toBe('Workspaces are unavailable.'),
+	);
+	expect(document.querySelector('[data-sb-view="boards-inbox"]')).toBe(boards);
+	expect(document.querySelector('[data-workspaces-switch]')).toBe(slot);
+	expect(openLink).toHaveBeenCalledOnce();
+	expect(commits.mock.calls.length).toBeLessThan(10);
+});
 
 function chooseTab(name: string): void {
 	const tab = [...document.querySelectorAll('[role="tab"]')].find(

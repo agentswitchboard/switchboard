@@ -4,7 +4,7 @@ import {
 	ConsentNoticeView,
 	DeviceSignInView,
 } from '@agent-collaboration/switchboard-auth-ui/ceremony';
-import type * as React from 'react';
+import type { ReactElement } from 'react';
 
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 
@@ -12,9 +12,7 @@ type AuthErrorState = Extract<SignInIslandState, { readonly kind: 'auth-error' }
 type ConsentNoticeState = Extract<SignInIslandState, { readonly kind: 'consent-notice' }>;
 type DeviceSignInState = Extract<SignInIslandState, { readonly kind: 'device-sign-in' }>;
 
-export function DeviceSignInRouteView(props: {
-	readonly state: DeviceSignInState;
-}): React.ReactElement {
+export function DeviceSignInRouteView(props: { readonly state: DeviceSignInState }): ReactElement {
 	return <DeviceSignInView signInLocation={props.state.signInLocation} />;
 }
 
@@ -80,7 +78,7 @@ function describeAuthError(errorCode: string | null): AuthErrorCopy {
 	}
 }
 
-export function AuthErrorRouteView(props: { readonly state: AuthErrorState }): React.ReactElement {
+export function AuthErrorRouteView(props: { readonly state: AuthErrorState }): ReactElement {
 	const copy = describeAuthError(props.state.errorCode);
 	return (
 		<AuthErrorView
@@ -97,7 +95,7 @@ export function AuthErrorRouteView(props: { readonly state: AuthErrorState }): R
 
 export function ConsentNoticeRouteView(props: {
 	readonly state: ConsentNoticeState;
-}): React.ReactElement {
+}): ReactElement {
 	const { state } = props;
 	const links = state.hasActiveOrganization
 		? [

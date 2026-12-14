@@ -1,6 +1,16 @@
 /** @jsxImportSource react */
-import * as React from 'react';
+import {
+	lazy,
+	useRef,
+	useState,
+	useCallback,
+	useSyncExternalStore,
+	Suspense,
+	type ReactNode,
+	type ReactElement,
+} from 'react';
 
+import { noSnapshot } from '../island-subscriptions';
 import type { AgentSurfaceHostProps } from './agent-surface-host';
 import type { AgentSurfaceShellSlots } from './agent-surface-slots';
 import {
@@ -8,7 +18,7 @@ import {
 	type AgentSurfaceWorkbenchSlots,
 } from './agent-surface-workbench-bridge';
 
-const LazyAgentSurfaceHost = React.lazy(async () => {
+const LazyAgentSurfaceHost = lazy(async () => {
 	const { AgentSurfaceHost } = await import('./agent-surface-host');
 	return { default: AgentSurfaceHost };
 });
@@ -27,32 +37,32 @@ interface DeferredAgentSurfaceProps extends Pick<
 	| 'onMemoryReady'
 	| 'onNavigate'
 > {
-	readonly children: (slots: AgentSurfaceShellSlots) => React.ReactNode;
+	readonly children: (slots: AgentSurfaceShellSlots) => ReactNode;
 }
 
 /** The page owns its place in the tree for the entire visit. Only its agent slots change. */
 export function DeferredAgentSurface({
 	children,
 	...host
-}: DeferredAgentSurfaceProps): React.ReactElement {
-	const commandTriggerRef = React.useRef<HTMLButtonElement | null>(null);
-	const [activation, setActivation] = React.useState<{
+}: DeferredAgentSurfaceProps): ReactElement {
+	const commandTriggerRef = useRef<HTMLButtonElement | null>(null);
+	const [activation, setActivation] = useState<{
 		readonly opener: HTMLElement | null;
 	} | null>(null);
-	const [agentSlots, setAgentSlots] = React.useState<AgentSurfaceShellSlots | null>(null);
-	const [workbenchSlots, setWorkbenchSlots] = React.useState<AgentSurfaceWorkbenchSlots>({});
-	const [workbenchPages, setWorkbenchPages] = React.useState(0);
-	const registerWorkbenchPage = React.useCallback((): (() => void) => {
+	const [agentSlots, setAgentSlots] = useState<AgentSurfaceShellSlots | null>(null);
+	const [workbenchSlots, setWorkbenchSlots] = useState<AgentSurfaceWorkbenchSlots>({});
+	const [workbenchPages, setWorkbenchPages] = useState(0);
+	const registerWorkbenchPage = useCallback((): (() => void) => {
 		setWorkbenchPages((count) => count + 1);
 		return (): void => setWorkbenchPages((count) => count - 1);
 	}, []);
-	const openDeferredAgent = React.useCallback((element: Element | null): void => {
+	const openDeferredAgent = useCallback((element: Element | null): void => {
 		const opener = element instanceof HTMLElement && element !== document.body ? element : null;
 		setActivation((previous) => previous ?? { opener });
 	}, []);
 
-	React.useLayoutEffect(() => {
-		if (activation !== null) return undefined;
+	const subscribeShortcut = useCallback(() => {
+		if (activation !== null) return () => {};
 		function handleShortcut(event: KeyboardEvent): void {
 			if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'k')
 				return;
@@ -63,6 +73,7 @@ export function DeferredAgentSurface({
 		window.addEventListener('keydown', handleShortcut, true);
 		return (): void => window.removeEventListener('keydown', handleShortcut, true);
 	}, [activation, openDeferredAgent]);
+	useSyncExternalStore(subscribeShortcut, noSnapshot, noSnapshot);
 
 	return (
 		<AgentSurfaceWorkbenchBridgeProvider
@@ -77,7 +88,7 @@ export function DeferredAgentSurface({
 				},
 			)}
 			{activation !== null ? (
-				<React.Suspense fallback={null}>
+				<Suspense fallback={null}>
 					<LazyAgentSurfaceHost
 						{...host}
 						initialOpen
@@ -86,7 +97,7 @@ export function DeferredAgentSurface({
 						onShellSlotsChange={setAgentSlots}
 						onWorkbenchSlotsChange={setWorkbenchSlots}
 					/>
-				</React.Suspense>
+				</Suspense>
 			) : null}
 		</AgentSurfaceWorkbenchBridgeProvider>
 	);

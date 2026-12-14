@@ -14,10 +14,11 @@ import {
 	stopWorkingTurn,
 	type TaskWriteOutcome,
 } from '@agent-collaboration/switchboard-genui';
-import * as React from 'react';
+import { useRef, useState, useCallback, useSyncExternalStore, type RefObject } from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 
+import { noSnapshot } from '../island-subscriptions';
 import {
 	buildAgentAskRequest,
 	createLiveComposeAskTransport,
@@ -138,7 +139,7 @@ export function editDraftField(task: AgentTask, fieldId: string, value: string):
 interface ExchangeOptions {
 	readonly onRevealBoardTarget: (() => void) | undefined;
 	readonly navigation: SignedInNavigationState;
-	readonly taskRef: React.RefObject<AgentTask | null>;
+	readonly taskRef: RefObject<AgentTask | null>;
 	readonly store: AgentTaskStore;
 	readonly transport: AgentAskTransport | undefined;
 	readonly createId: () => string;
@@ -167,16 +168,17 @@ export function useAgentExchange(options: ExchangeOptions): {
 } {
 	const { store, taskRef, announce, notice, applyWrite, createId, navigation } = options;
 	const location = useCurrentAgentLocation();
-	const active = React.useRef<ActiveStream | null>(null);
-	const [preview, setPreview] = React.useState<AgentPreview | null>(null);
-	const [sections, setSections] = React.useState<readonly SwitchboardReadOnlySection[]>([]);
-	const [limitReached, setLimitReached] = React.useState(false);
-	const abort = React.useCallback((): void => {
+	const active = useRef<ActiveStream | null>(null);
+	const [preview, setPreview] = useState<AgentPreview | null>(null);
+	const [sections, setSections] = useState<readonly SwitchboardReadOnlySection[]>([]);
+	const [limitReached, setLimitReached] = useState(false);
+	const abort = useCallback((): void => {
 		const retiring = active.current;
 		active.current = null;
 		retiring?.controller.abort();
 	}, []);
-	React.useLayoutEffect(() => abort, [abort]);
+	const subscribeExchange = useCallback(() => abort, [abort]);
+	useSyncExternalStore(subscribeExchange, noSnapshot, noSnapshot);
 
 	function retire(): void {
 		abort();

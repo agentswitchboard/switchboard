@@ -2,7 +2,7 @@ import {
 	ApprovalsHomeView,
 	type ApprovalsViewMode,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
-import * as React from 'react';
+import { useState, type ReactElement } from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import { AgentPageLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
@@ -17,11 +17,11 @@ export function SignedInApprovals(props: {
 	readonly personLink?: PersonLinkCallPorts;
 	readonly sessionApprovalFactors?: SessionApprovalFactors;
 	readonly sessionJoinApprovalPort?: SessionJoinApprovalPort;
-}): React.ReactElement {
+}): ReactElement {
 	const { navigation } = props;
-	const [centralWaitingCount, setCentralWaitingCount] = React.useState(0);
-	const [viewMode, setViewMode] = React.useState<ApprovalsViewMode>('all');
-	const [refreshSlot, setRefreshSlot] = React.useState<HTMLDivElement | null>(null);
+	const [centralWaitingCount, setCentralWaitingCount] = useState(0);
+	const [viewMode, setViewMode] = useState<ApprovalsViewMode>('all');
+	const [refreshSlot, setRefreshSlot] = useState<HTMLDivElement | null>(null);
 	const switcher = (
 		<div
 			role="group"

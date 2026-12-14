@@ -171,6 +171,59 @@
 			"rules": {
 				"typescript/no-unsafe-type-assertion": "off"
 			}
+		},
+		{
+			"files": [
+				"packages/sign-in-core/src/pages/**/*.{ts,tsx}",
+				"packages/switchboard-ui/src/**/*.{ts,tsx}",
+				"packages/switchboard-auth-ui/src/**/*.{ts,tsx}"
+			],
+			"rules": {
+				"no-restricted-imports": [
+					"error",
+					{
+						"paths": [
+							{
+								"name": "react",
+								"importNames": ["default", "useEffect", "useLayoutEffect", "useInsertionEffect"],
+								"message": "Use Router loaders, TanStack Query, useSyncExternalStore, event handlers, or React 19 ref cleanups with named React imports instead of effect hooks or namespace/default React imports."
+							}
+						]
+					}
+				],
+				"no-restricted-properties": [
+					"error",
+					{
+						"property": "useEffect",
+						"message": "Effect hooks are banned in governed signed-in UI."
+					},
+					{
+						"property": "useLayoutEffect",
+						"message": "Effect hooks are banned in governed signed-in UI."
+					},
+					{
+						"property": "useInsertionEffect",
+						"message": "Effect hooks are banned in governed signed-in UI."
+					}
+				]
+			}
+		},
+		{
+			"files": [
+				"packages/sign-in-core/src/pages/islands/sign-in-route.tsx",
+				"packages/sign-in-core/src/pages/islands/owner-ready-route.tsx",
+				"packages/sign-in-core/src/pages/**/*.test.{ts,tsx}",
+				"packages/sign-in-core/src/pages/**/*-test-harness.{ts,tsx}",
+				"packages/switchboard-ui/src/agent-surface/agent-surface-frame.tsx",
+				"packages/switchboard-ui/src/agent-surface/agent-surface-portal.tsx",
+				"packages/switchboard-ui/src/markdown/tiptap-editor-inner.tsx",
+				"packages/switchboard-auth-ui/src/approvals/approvals-workbench-panel.tsx",
+				"packages/switchboard-auth-ui/src/approvals/use-approval-confirmation.ts",
+				"packages/switchboard-auth-ui/src/approvals/use-decided-approval-grace.ts",
+				"packages/switchboard-ui/src/**/*.test.{ts,tsx}",
+				"packages/switchboard-auth-ui/src/**/*.test.{ts,tsx}"
+			],
+			"rules": { "no-restricted-imports": "off", "no-restricted-properties": "off" }
 		}
 	],
 	"ignorePatterns": ["dist", "build", "coverage", "node_modules"]

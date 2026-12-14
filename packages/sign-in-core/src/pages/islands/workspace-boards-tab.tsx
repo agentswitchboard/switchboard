@@ -23,7 +23,15 @@ import {
 	type WorkbenchLayoutStore,
 	type WorkbenchPaneSplit,
 } from '@agent-collaboration/switchboard-ui/shell';
-import * as React from 'react';
+import {
+	useState,
+	useRef,
+	useCallback,
+	useSyncExternalStore,
+	useContext,
+	useMemo,
+	type ReactElement,
+} from 'react';
 
 import { useAgentSurfaceWorkbenchSlots } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
 import {
@@ -48,8 +56,9 @@ import {
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
+import { noSnapshot, createIslandStore, usePublishedValue } from './island-subscriptions';
 import { usePersonLinkStore } from './person-link-store';
-function ActiveBoardsPanel(props: BoardsInboxPanelProps): React.ReactElement {
+function ActiveBoardsPanel(props: BoardsInboxPanelProps): ReactElement {
 	const slots = useAgentSurfaceWorkbenchSlots();
 	return <BoardsInboxPanel {...props} {...slots} />;
 }
@@ -90,41 +99,45 @@ export function WorkspaceBoardsTab(props: {
 	/** The workspaces the Manage listing showed; null until that listing loaded. */
 	readonly workspaces: readonly BoardWorkspace[] | null;
 	readonly ports: PersonLinkCallPorts;
-}): React.ReactElement {
+}): ReactElement {
 	const { organizationId, workspaces, ports } = props;
 	const shared = usePersonLinkStore();
-	const [link] = React.useState<OrganizationAdminLink>(
+	const [link] = useState<OrganizationAdminLink>(
 		() => shared?.link ?? createOrganizationAdminLink({ organizationId, ports }),
 	);
-	const [threads, setThreads] = React.useState<BoardLoadable<readonly BoardThreadView[]>>(LOADING);
-	const [inbox, setInbox] = React.useState<BoardLoadable<readonly BoardInboxItemView[]>>(LOADING);
-	const [filter, setFilter] = React.useState<BoardsInboxFilter>(allBoardsFilter);
-	const [selectedThreadId, setSelectedThreadId] = React.useState<string | null>(null);
-	const selectedThreadRef = React.useRef<string | null>(null);
+	const [boards] = useState(() =>
+		createIslandStore<{
+			readonly threads: BoardLoadable<readonly BoardThreadView[]>;
+			readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
+		}>({ threads: LOADING, inbox: LOADING }),
+	);
+	const [filter, setFilter] = useState<BoardsInboxFilter>(allBoardsFilter);
+	const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+	const selectedThreadRef = useRef<string | null>(null);
 	// Every posts read (a selection or a confirmed post's refresh) takes the next number; only the
 	// newest read may land, so an older answer finishing late never replaces a newer one.
-	const postsReadSeqRef = React.useRef(0);
-	const [threadPosts, setThreadPosts] = React.useState<BoardLoadable<
-		readonly BoardPostView[]
-	> | null>(null);
+	const postsReadSeqRef = useRef(0);
+	const [threadPosts, setThreadPosts] = useState<BoardLoadable<readonly BoardPostView[]> | null>(
+		null,
+	);
 	const compose = useComposeNudge();
 	// The person's Workbench split for this organization; without browser storage it lasts the page.
-	const [layoutStore] = React.useState((): WorkbenchLayoutStore | null => {
+	const [layoutStore] = useState((): WorkbenchLayoutStore | null => {
 		const storage = browserLocalStorage();
 		return storage === null ? null : createWorkbenchLayoutStore({ storage, organizationId });
 	});
-	const [paneSplit, setPaneSplit] = React.useState<WorkbenchPaneSplit>(
+	const [paneSplit, setPaneSplit] = useState<WorkbenchPaneSplit>(
 		() => layoutStore?.load() ?? defaultWorkbenchPaneSplit,
 	);
 
 	// A Board post confirmed from the composer shows at once: the open thread's posts reload in
 	// place (no loading state), and the thread list re-reads its counts and previews behind it.
 	const lastConfirmedBoardPost = compose?.lastConfirmedBoardPost ?? null;
-	const refreshedOperationIdRef = React.useRef<string | null>(
+	const refreshedOperationIdRef = useRef<string | null>(
 		lastConfirmedBoardPost?.operationId ?? null,
 	);
 
-	React.useEffect(
+	const subscribeLink = useCallback(
 		() => (): void => {
 			postsReadSeqRef.current += 1;
 			refreshedOperationIdRef.current = null;
@@ -133,54 +146,69 @@ export function WorkspaceBoardsTab(props: {
 		[link, shared],
 	);
 
-	React.useEffect(() => {
-		if (workspaces === null) return;
-		// A re-listing keeps the last answer shown until its own answer replaces it.
-		let current = true;
-		void (async (): Promise<void> => {
-			const listed = await loadWorkspaceThreads({ link, workspaces, nextId: ports.nextId });
-			if (!current) return;
-			setThreads(listed.threads);
-			const items = await loadPersonInbox({
-				link,
-				workspaces,
-				threads: listed.threads.kind === 'loaded' ? listed.threads.value : [],
-				seatedActors: listed.seatedActors,
-				nextId: ports.nextId,
-			});
-			if (current) setInbox(items);
-		})();
-		return (): void => {
-			current = false;
-		};
-	}, [link, workspaces, ports.nextId]);
+	useSyncExternalStore(subscribeLink, noSnapshot, noSnapshot);
+	const subscribeBoards = useCallback(
+		(notify: () => void) => {
+			const unsubscribe = boards.subscribe(notify);
+			if (workspaces === null) return unsubscribe;
+			// A re-listing keeps the last answer shown until its own answer replaces it.
+			let current = true;
+			void (async (): Promise<void> => {
+				const listed = await loadWorkspaceThreads({ link, workspaces, nextId: ports.nextId });
+				if (!current) return;
+				boards.publish({ ...boards.getSnapshot(), threads: listed.threads });
+				const items = await loadPersonInbox({
+					link,
+					workspaces,
+					threads: listed.threads.kind === 'loaded' ? listed.threads.value : [],
+					seatedActors: listed.seatedActors,
+					nextId: ports.nextId,
+				});
+				if (current) boards.publish({ ...boards.getSnapshot(), inbox: items });
+			})();
+			return (): void => {
+				current = false;
+				unsubscribe();
+			};
+		},
+		[boards, link, workspaces, ports.nextId],
+	);
 
-	React.useEffect(() => {
-		if (lastConfirmedBoardPost === null || workspaces === null) return;
-		const { workspaceId, threadId, operationId } = lastConfirmedBoardPost;
-		if (refreshedOperationIdRef.current === operationId) return;
-		refreshedOperationIdRef.current = operationId;
-		// Only the latest confirmation's answers land, and posts only while their thread is open.
-		const isLatestRefresh = (): boolean => refreshedOperationIdRef.current === operationId;
-		if (selectedThreadRef.current === threadId) {
-			postsReadSeqRef.current += 1;
-			const postsReadSeq = postsReadSeqRef.current;
-			void loadThreadPosts({ link, workspaceId, threadId, nextId: ports.nextId }).then(
-				(posts): void => {
-					if (
-						isLatestRefresh() &&
-						postsReadSeqRef.current === postsReadSeq &&
-						selectedThreadRef.current === threadId
-					) {
-						setThreadPosts(posts);
-					}
-				},
-			);
-		}
-		void loadWorkspaceThreads({ link, workspaces, nextId: ports.nextId }).then((listed): void => {
-			if (isLatestRefresh()) setThreads(listed.threads);
-		});
-	}, [lastConfirmedBoardPost, link, workspaces, ports.nextId]);
+	const { threads, inbox } = useSyncExternalStore(
+		subscribeBoards,
+		boards.getSnapshot,
+		boards.getSnapshot,
+	);
+	const refreshAfterPost = useCallback(
+		(post: typeof lastConfirmedBoardPost): void => {
+			if (!post || workspaces === null) return;
+			const { workspaceId, threadId, operationId } = post;
+			if (refreshedOperationIdRef.current === operationId) return;
+			refreshedOperationIdRef.current = operationId;
+			// Only the latest confirmation's answers land, and posts only while their thread is open.
+			const isLatestRefresh = (): boolean => refreshedOperationIdRef.current === operationId;
+			if (selectedThreadRef.current === threadId) {
+				postsReadSeqRef.current += 1;
+				const postsReadSeq = postsReadSeqRef.current;
+				void loadThreadPosts({ link, workspaceId, threadId, nextId: ports.nextId }).then(
+					(posts): void => {
+						if (
+							isLatestRefresh() &&
+							postsReadSeqRef.current === postsReadSeq &&
+							selectedThreadRef.current === threadId
+						) {
+							setThreadPosts(posts);
+						}
+					},
+				);
+			}
+			void loadWorkspaceThreads({ link, workspaces, nextId: ports.nextId }).then((listed): void => {
+				if (isLatestRefresh()) boards.publish({ ...boards.getSnapshot(), threads: listed.threads });
+			});
+		},
+		[boards, link, workspaces, ports.nextId],
+	);
+	usePublishedValue(lastConfirmedBoardPost, refreshAfterPost);
 
 	function changePaneSplit(next: WorkbenchPaneSplit): void {
 		setPaneSplit(next);
@@ -249,8 +277,8 @@ export function WorkspaceBoardsTab(props: {
 		});
 	}
 
-	const active = React.useContext(AgentBoardsActive);
-	const [needsYou, setNeedsYou] = React.useState(false);
+	const active = useContext(AgentBoardsActive);
+	const [needsYou, setNeedsYou] = useState(false);
 	const unread = new Set(
 		(inbox.kind === 'loaded' ? inbox.value : [])
 			.filter((item) => !item.read)
@@ -276,7 +304,7 @@ export function WorkspaceBoardsTab(props: {
 				},
 			}
 		: null;
-	const liveAgents = React.useMemo(() => liveAgentsOf(loadedThreads), [loadedThreads]);
+	const liveAgents = useMemo(() => liveAgentsOf(loadedThreads), [loadedThreads]);
 	function openBoardThread(threadId: string): void {
 		if (needsYou && !displayed.some((thread) => thread.threadId === threadId)) setNeedsYou(false);
 		if (!filterBoardThreads(loadedThreads, filter).some((thread) => thread.threadId === threadId))

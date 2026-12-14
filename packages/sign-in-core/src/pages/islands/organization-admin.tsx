@@ -4,7 +4,16 @@ import {
 	type WorkspaceMemberCandidate,
 	type WorkspaceMemberCandidateLookup,
 } from '@agent-collaboration/switchboard-auth-ui/admin';
-import * as React from 'react';
+import {
+	useRef,
+	useState,
+	useMemo,
+	useSyncExternalStore,
+	useCallback,
+	useImperativeHandle,
+	type ReactElement,
+} from 'react';
+import { flushSync } from 'react-dom';
 import { z } from 'zod';
 
 import {
@@ -47,6 +56,7 @@ import {
 	readCreateWorkspaceDraftFromSearch,
 	type CreateWorkspaceDraftInput,
 } from './create-workspace-draft-url';
+import { createIslandStore, usePublishedValue } from './island-subscriptions';
 import {
 	createOutcomeWords,
 	revokeOutcomeWords,
@@ -116,32 +126,32 @@ export interface OrganizationAdminProps {
  * B2's admin commands over the person's own C8 person link: list the organization's change
  * records and workspaces, create a workspace via the right Sheet, and revoke a machine enrollment.
  */
-function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactElement {
+function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 	const { ports, createDraft, onWorkspacesChanged } = props;
 	const store = usePersonLinkStore();
-	const mounted = React.useRef(true);
-	const [link] = React.useState<OrganizationAdminLink>(() => {
+	const mounted = useRef(true);
+	const [link] = useState<OrganizationAdminLink>(() => {
 		if (!store) return createOrganizationAdminLink({ organizationId: props.organizationId, ports });
 		return {
 			...store.link,
 			call: (request, confirm) => store.call(request, confirm, () => mounted.current),
 		};
 	});
-	const [status, say] = React.useState('');
-	const [statusTone, setStatusTone] = React.useState<'info' | 'destructive'>('info');
-	const [overview, renderOverview] = React.useState<OverviewView>({ kind: 'loading' });
-	const [internalDraft] = React.useState<CreateWorkspaceDraftInput | null>(() =>
+	const [status, say] = useState('');
+	const [statusTone, setStatusTone] = useState<'info' | 'destructive'>('info');
+	const [overviewStore] = useState(() => createIslandStore<OverviewView>({ kind: 'loading' }));
+	const [internalDraft] = useState<CreateWorkspaceDraftInput | null>(() =>
 		createDraft !== undefined || typeof window === 'undefined'
 			? null
 			: readCreateWorkspaceDraftFromSearch(window.location.search),
 	);
-	const [internalCreateSheetOpen, setInternalCreateSheetOpen] = React.useState(
+	const [internalCreateSheetOpen, setInternalCreateSheetOpen] = useState(
 		() => internalDraft !== null,
 	);
-	const [internalWorkspaceName, setInternalWorkspaceName] = React.useState(
+	const [internalWorkspaceName, setInternalWorkspaceName] = useState(
 		() => internalDraft?.name ?? '',
 	);
-	const [internalWorkspaceDescription, setInternalWorkspaceDescription] = React.useState(
+	const [internalWorkspaceDescription, setInternalWorkspaceDescription] = useState(
 		() => internalDraft?.description ?? '',
 	);
 	const createSheetOpen = createDraft !== undefined ? createDraft.open : internalCreateSheetOpen;
@@ -154,48 +164,55 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		createDraft !== undefined ? createDraft.description : internalWorkspaceDescription;
 	const setWorkspaceDescription =
 		createDraft !== undefined ? createDraft.onDescriptionChange : setInternalWorkspaceDescription;
-	const [creating, renderCreating] = React.useState(false);
-	const [revoking, setRevoking] = React.useState(false);
-	const [revokeInvalid, setRevokeInvalid] = React.useState(false);
-	const [revokeInput, setRevokeInput] = React.useState('');
-	const [stepUpShown, renderStepUp] = React.useState(false);
-	const [stepUpAction, setStepUpAction] = React.useState<string>();
-	const [reloadPendingCommit, setReloadPendingCommit] = React.useState(false);
-	const [copiedWorkspaceId, setCopiedWorkspaceId] = React.useState<string | null>(null);
-	const [viewerPersonId, setViewerPersonId] = React.useState<string | undefined>(
-		props.viewerPersonId,
+	const [creating, renderCreating] = useState(false);
+	const [revoking, setRevoking] = useState(false);
+	const [revokeInvalid, setRevokeInvalid] = useState(false);
+	const [revokeInput, setRevokeInput] = useState('');
+	const [stepUpShown, renderStepUp] = useState(false);
+	const [stepUpAction, setStepUpAction] = useState<string>();
+	const [copiedWorkspaceId, setCopiedWorkspaceId] = useState<string | null>(null);
+	const loadViewer = ports.loadViewerPersonId;
+	const viewer = useMemo(
+		() =>
+			createIslandStore<string | undefined>(props.viewerPersonId, (publish) => {
+				if (props.viewerPersonId === undefined && loadViewer)
+					void loadViewer()
+						.then(publish)
+						.catch(() => {});
+				return () => {};
+			}),
+		[props.viewerPersonId, loadViewer],
+	);
+	const viewerPersonId = useSyncExternalStore(
+		viewer.subscribe,
+		viewer.getSnapshot,
+		viewer.getSnapshot,
 	);
 	/** Set once a directory listing loaded: the live 0028 ports start then, once per link. */
-	const [directoryLoaded, setDirectoryLoaded] = React.useState(false);
+	const [directoryLoaded, setDirectoryLoaded] = useState(false);
 	/** The latest listing for the live port, read when it is asked, never while rendering. */
-	const latestListedMemberships = React.useRef<readonly CallerMembershipEntry[]>([]);
+	const latestListedMemberships = useRef<readonly CallerMembershipEntry[]>([]);
 	/** Orders each directory read's start against each membership call answer (one shared count). */
-	const [orderClock] = React.useState(createMembershipOrderClock);
+	const [orderClock] = useState(createMembershipOrderClock);
 	/** Where each loaded listing goes: the members controller's, unless a test injected the ports. */
-	const applyDirectory = React.useRef<((snapshot: DirectorySnapshot) => void) | undefined>(
-		undefined,
-	);
+	const applyDirectory = useRef<((snapshot: DirectorySnapshot) => void) | null>(null);
 	/** When the overview read now shown started; only a read that started later replaces it. */
-	const latestOverviewStartedAt = React.useRef(0);
+	const latestOverviewStartedAt = useRef(0);
 
-	const operationId = React.useRef(props.operationId);
-	const pendingConfirmations = React.useRef<((confirmed: boolean) => void)[]>([]);
-	const revokesInFlight = React.useRef(0);
-	const reloadAfterRevoke = React.useRef(false);
-	const unansweredRevoke = React.useRef<{
+	const operationId = useRef(props.operationId);
+	const pendingConfirmations = useRef<((confirmed: boolean) => void)[]>([]);
+	const revokesInFlight = useRef(0);
+	const reloadAfterRevoke = useRef(false);
+	const unansweredRevoke = useRef<{
 		readonly enrollmentId: string;
 		readonly operationId: string;
 	} | null>(null);
-	const copyReset = React.useRef<{ timer: number | null; attempt: number }>({
+	const copyReset = useRef<{ timer: number | null; attempt: number }>({
 		timer: null,
 		attempt: 0,
 	});
-	const onWorkspacesChangedRef = React.useRef(onWorkspacesChanged);
-	React.useEffect(() => {
-		onWorkspacesChangedRef.current = onWorkspacesChanged;
-	}, [onWorkspacesChanged]);
 
-	const confirmSecondFactor = React.useCallback((actionLabel?: string): Promise<boolean> => {
+	const confirmSecondFactor = useCallback((actionLabel?: string): Promise<boolean> => {
 		// After unmount nobody can answer a prompt: decline at once so no retry is sent.
 		if (!mounted.current) return Promise.resolve(false);
 		return new Promise<boolean>((resolve): void => {
@@ -210,7 +227,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		if (pendingConfirmations.current.length > 0) finishConfirmation(false);
 	}
 
-	const showMembershipStatus = React.useCallback(
+	const showMembershipStatus = useCallback(
 		(message: string, tone: WorkspaceMembersStatusTone): void => {
 			setStatusTone(tone);
 			say(message);
@@ -224,7 +241,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		for (const resolve of toSettle) resolve(confirmed);
 	}
 
-	const fetchOverview = React.useCallback((): Promise<StartedOverview> => {
+	const fetchOverview = useCallback((): Promise<StartedOverview> => {
 		// Stamped when the read starts: a membership answer after this is newer than its listing.
 		const startedAt = orderClock.next();
 		const input = { link, confirmSecondFactor, nextId: ports.nextId };
@@ -241,21 +258,21 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 			.then((read): StartedOverview => ({ read, startedAt }));
 	}, [link, confirmSecondFactor, ports.nextId, orderClock, store]);
 
-	const showOverview = React.useCallback(
+	const showOverview = useCallback(
 		({ read, startedAt }: StartedOverview, reread: boolean): void => {
 			if (!mounted.current || (reread && read.kind !== 'loaded')) return;
 			// An overview read that started before the one shown is older: its records, workspaces and
 			// memberships are dropped together, so the page never mixes two reads.
 			if (startedAt <= latestOverviewStartedAt.current) return;
 			latestOverviewStartedAt.current = startedAt;
-			renderOverview(read);
+			overviewStore.publish(read);
 			switch (read.kind) {
 				case 'loaded': {
 					const entries = callerMembershipsOfEntries(read.workspaceEntries);
 					latestListedMemberships.current = entries;
 					setDirectoryLoaded(true);
 					applyDirectory.current?.({ entries, startedAt });
-					// The shell hears the visible list from the effect below (R8), not every workspace.
+					// The shell hears the visible list from the committed view (R8), not every workspace.
 					return;
 				}
 				case 'refused':
@@ -270,61 +287,40 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 					read satisfies never;
 			}
 		},
-		[],
+		[overviewStore],
 	);
 
-	React.useEffect(() => {
-		mounted.current = true;
-		const waiting = pendingConfirmations.current;
-		void fetchOverview().then((started): void => showOverview(started, false));
-		return (): void => {
-			mounted.current = false;
-			for (const resolve of waiting.splice(0)) resolve(false);
-			if (!store) link.close();
-		};
-	}, [link, fetchOverview, showOverview, store]);
+	const subscribeOverview = useCallback(
+		(notify: () => void) => {
+			const unsubscribe = overviewStore.subscribe(notify);
+			if (internalDraft && readCreateWorkspaceDraftFromSearch(window.location.search) !== null) {
+				window.history.replaceState(
+					window.history.state,
+					'',
+					buildCleanedCreateWorkspaceUrl(window.location),
+				);
+			}
+			const reset = copyReset.current;
+			mounted.current = true;
+			const waiting = pendingConfirmations.current;
+			void fetchOverview().then((started): void => showOverview(started, false));
+			return (): void => {
+				mounted.current = false;
+				unsubscribe();
+				for (const resolve of waiting.splice(0)) resolve(false);
+				if (reset.timer !== null) window.clearTimeout(reset.timer);
+				reset.timer = null;
+				if (!store) link.close();
+			};
+		},
+		[link, fetchOverview, showOverview, store, internalDraft, overviewStore],
+	);
 
-	React.useEffect(() => {
-		const loadViewer = ports.loadViewerPersonId;
-		if (props.viewerPersonId !== undefined || loadViewer === undefined) return;
-		let cancelled = false;
-		void loadViewer()
-			.then((personId): void => {
-				if (!cancelled) setViewerPersonId(personId);
-			})
-			.catch((): void => {});
-		return (): void => {
-			cancelled = true;
-		};
-	}, [ports.loadViewerPersonId, props.viewerPersonId]);
-
-	React.useEffect(() => {
-		if (!reloadPendingCommit) return;
-		ports.reload();
-	}, [reloadPendingCommit, ports]);
-
-	React.useEffect(() => {
-		if (
-			createDraft !== undefined ||
-			typeof window === 'undefined' ||
-			readCreateWorkspaceDraftFromSearch(window.location.search) === null
-		) {
-			return;
-		}
-		window.history.replaceState(
-			window.history.state,
-			'',
-			buildCleanedCreateWorkspaceUrl(window.location),
-		);
-	}, [createDraft]);
-
-	React.useEffect(() => {
-		const reset = copyReset.current;
-		return (): void => {
-			if (reset.timer !== null) window.clearTimeout(reset.timer);
-			reset.timer = null;
-		};
-	}, []);
+	const overview = useSyncExternalStore(
+		subscribeOverview,
+		overviewStore.getSnapshot,
+		overviewStore.getSnapshot,
+	);
 
 	function copyWorkspaceId(workspaceId: string): void {
 		const reset = copyReset.current;
@@ -384,14 +380,20 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		if (!store && (outcome.kind === 'name-in-use' || outcome.kind === 'conflict')) {
 			operationId.current = ports.nextId();
 		}
-		setStatusTone(outcome.kind === 'created' ? 'info' : 'destructive');
-		say(createOutcomeWords(outcome));
-		renderCreating(false);
-		if (outcome.kind === 'created') {
-			setCreateSheetOpen(false);
-			if (revokesInFlight.current > 0) reloadAfterRevoke.current = true;
-			else setReloadPendingCommit(true);
+		function showCreateResult(): void {
+			setStatusTone(outcome.kind === 'created' ? 'info' : 'destructive');
+			say(createOutcomeWords(outcome));
+			renderCreating(false);
+			if (outcome.kind === 'created') setCreateSheetOpen(false);
 		}
+		// The status and closed sheet must be committed before the browser leaves.
+		if (outcome.kind === 'created' && revokesInFlight.current === 0) {
+			flushSync(showCreateResult);
+			ports.reload();
+			return;
+		}
+		showCreateResult();
+		if (outcome.kind === 'created') reloadAfterRevoke.current = true;
 	}
 
 	async function handleRevokeEnrollment(rawId: string): Promise<void> {
@@ -423,22 +425,27 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 			outcome.kind === 'unavailable'
 				? { enrollmentId: enrollmentId.data, operationId: revokeOpId }
 				: null;
-		setStatusTone(outcome.kind === 'revoked' ? 'info' : 'destructive');
-		say(revokeOutcomeWords(outcome));
-		if (outcome.kind === 'revoked') {
-			setRevokeInput('');
+		function showRevokeResult(): void {
+			setStatusTone(outcome.kind === 'revoked' ? 'info' : 'destructive');
+			say(revokeOutcomeWords(outcome));
+			if (outcome.kind === 'revoked') {
+				setRevokeInput('');
+			}
+			setRevoking(false);
 		}
-		setRevoking(false);
 		revokesInFlight.current = Math.max(0, revokesInFlight.current - 1);
 		if (revokesInFlight.current === 0 && reloadAfterRevoke.current) {
 			reloadAfterRevoke.current = false;
 			if (outcome.kind === 'revoked') {
-				setReloadPendingCommit(true);
+				flushSync(showRevokeResult);
+				ports.reload();
 				return;
 			}
+			showRevokeResult();
 			void fetchOverview().then((started): void => showOverview(started, true));
 			return;
 		}
+		showRevokeResult();
 		if (outcome.kind === 'revoked') {
 			void fetchOverview().then((started): void => showOverview(started, true));
 		}
@@ -465,7 +472,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 	// so a re-read never tears down an open sheet; each re-read's memberships reach the controller.
 	const injectedWorkspacePorts =
 		ports.workspaceMembershipPort !== undefined || ports.workspaceJoinRequestPort !== undefined;
-	const liveWorkspacePorts = React.useMemo((): PersonLinkWorkspacePorts | undefined => {
+	const liveWorkspacePorts = useMemo((): PersonLinkWorkspacePorts | undefined => {
 		if (injectedWorkspacePorts || !directoryLoaded) return undefined;
 		const readCallerMemberships: ReadCallerMemberships = () => latestListedMemberships.current;
 		return createPersonLinkWorkspacePorts({
@@ -499,10 +506,11 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 			: { lookupAddMemberCandidate: props.lookupAddMemberCandidate }),
 	});
 	const { visibleWorkspaces } = membership;
-	React.useEffect(() => {
-		// Each render's controller, so a listing that loads later reaches its current closures.
-		applyDirectory.current = injectedWorkspacePorts ? undefined : membership.applyDirectorySnapshot;
-	});
+	useImperativeHandle(
+		injectedWorkspacePorts ? null : applyDirectory,
+		() => membership.applyDirectorySnapshot,
+		[membership.applyDirectorySnapshot],
+	);
 	// R8: a workspace hidden from this caller leaves the change records entirely (name and ID),
 	// judged by its membership, so a refreshed directory that omits it never brings them back.
 	const auditRows = auditChangeRowsOf({
@@ -516,10 +524,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 		organizationName: props.organizationName,
 	});
 	const overviewLoaded = overview.kind === 'loaded';
-	React.useEffect(() => {
-		// Each loaded list, and again whenever a workspace is hidden from a non-owner.
-		if (overviewLoaded) onWorkspacesChangedRef.current?.(visibleWorkspaces);
-	}, [overviewLoaded, visibleWorkspaces]);
+	usePublishedValue(visibleWorkspaces, overviewLoaded ? onWorkspacesChanged : undefined);
 
 	return (
 		<WorkspacesPanel
@@ -571,6 +576,6 @@ function OrganizationAdminContent(props: OrganizationAdminProps): React.ReactEle
 }
 
 /** A different organization gets a fresh link; cleanup closes the old one. */
-export function OrganizationAdmin(props: OrganizationAdminProps): React.ReactElement {
+export function OrganizationAdmin(props: OrganizationAdminProps): ReactElement {
 	return <OrganizationAdminContent key={props.organizationId} {...props} />;
 }

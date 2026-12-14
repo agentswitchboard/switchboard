@@ -14,6 +14,8 @@ import type {
 	WorkspaceMembershipRequest,
 } from '#sign-in-core/person-link/workspace-membership-wire';
 
+import { createPersonLinkStore } from './person-link-store';
+
 const workspaceId = '019a3dce-2000-7000-8000-0000000000c1';
 const personId = '019a3dce-2000-7000-8000-0000000000b3';
 
@@ -222,4 +224,71 @@ describe('createPersonLinkWorkspacePorts', () => {
 		expect(central.sent).toStrictEqual([]);
 		expect(central.linksOpened()).toBe(0);
 	});
+});
+
+it('retains both concurrent workspace challenges while sharing one confirmation and renewal', async () => {
+	const central = scriptedCentral({
+		reply: ({ link, body }) => ({
+			kind: 'answer',
+			body:
+				link === 1
+					? { result: 'refused', reason: { kind: 'secondFactorRequired', withinSeconds: 900 } }
+					: { result: 'removed', workspaceId, personId: body['targetPersonId'] },
+		}),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	let confirmCalls = 0;
+	const ports = createPersonLinkWorkspacePorts({
+		link: store.link,
+		store,
+		confirmSecondFactor: async () => {
+			confirmCalls += 1;
+			return true;
+		},
+	});
+	const client = createWorkspaceMembershipClient(ports.membershipPort);
+	const first = {
+		operation: 'removeMember',
+		operationId: '019a3dce-2000-7000-8000-0000000000d1',
+		workspaceId,
+		targetPersonId: personId,
+	} satisfies WorkspaceMembershipRequest;
+	const second = {
+		...first,
+		targetPersonId: '019a3dce-2000-7000-8000-0000000000b4',
+		operationId: '019a3dce-2000-7000-8000-0000000000d2',
+	};
+	// Both sendOnce replies must arrive before either caller consumes its challenge.
+	const refused = Promise.withResolvers<void>();
+	let waiting = 0;
+	async function confirmTogether(): Promise<boolean> {
+		if (++waiting === 2) refused.resolve();
+		await refused.promise;
+		return ports.confirmSecondFactor();
+	}
+
+	try {
+		const outcomes = await Promise.all([
+			client.removeMember(first, confirmTogether),
+			client.removeMember(second, confirmTogether),
+		]);
+		const removed = { kind: 'answered', reply: { result: 'removed', workspaceId, personId } };
+		expect(outcomes).toEqual([
+			removed,
+			{
+				kind: 'answered',
+				reply: { result: 'removed', workspaceId, personId: second.targetPersonId },
+			},
+		]);
+		expect(confirmCalls).toBe(1);
+		expect(central.linksClosed).toEqual([1]);
+		expect(central.sent.map(({ link, body }) => [link, body])).toEqual([
+			[1, first],
+			[1, second],
+			[2, first],
+			[2, second],
+		]);
+	} finally {
+		store.close();
+	}
 });

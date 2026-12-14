@@ -5,7 +5,7 @@ import type {
 	WorkspaceMembershipRefusal as SheetMembershipRefusal,
 	WorkspacesPanelProps,
 } from '@agent-collaboration/switchboard-auth-ui';
-import * as React from 'react';
+import { useMemo, useState, useRef, type ReactNode } from 'react';
 
 import {
 	useCallerMemberships,
@@ -55,6 +55,8 @@ import type {
 	WorkspaceMembershipReply,
 } from '#sign-in-core/person-link/workspace-membership-wire';
 
+import { useMountedRef } from './island-subscriptions';
+
 export type { WorkspaceJoinRequestsView, WorkspaceMembersStatusTone };
 
 export interface WorkspaceMembersControllerProps {
@@ -68,7 +70,7 @@ export interface WorkspaceMembersControllerProps {
 	readonly confirmSecondFactor: ConfirmSecondFactor;
 	readonly nextId: () => string;
 	/** The page's step-up prompt, shown inside the open sheet so the modal never hides it. */
-	readonly stepUpSlot: React.ReactNode;
+	readonly stepUpSlot: ReactNode;
 	readonly onStatus: (message: string, tone: WorkspaceMembersStatusTone) => void;
 	/**
 	 * Declines the page's waiting step-up at once (it settles `false`, so no retry is sent). Called
@@ -129,7 +131,7 @@ export function useWorkspaceMembersController(
 	props: WorkspaceMembersControllerProps,
 ): WorkspaceMembersController {
 	const { membershipPort, onStatus, nextId, confirmSecondFactor } = props;
-	const client = React.useMemo(
+	const client = useMemo(
 		(): WorkspaceMembershipClient | null =>
 			membershipPort === undefined ? null : createWorkspaceMembershipClient(membershipPort),
 		[membershipPort],
@@ -142,24 +144,24 @@ export function useWorkspaceMembersController(
 				onStatus('Workspace memberships are unavailable.', 'destructive');
 			},
 		});
-	const [members, setMembers] = React.useState<MembersView | null>(null);
-	const [busy, setBusy] = React.useState(false);
-	const [refusal, setRefusal] = React.useState<SheetMembershipRefusal | null>(null);
-	const [joiningWorkspaceId, setJoiningWorkspaceId] = React.useState<string | null>(null);
-	const mounted = React.useRef(true);
-	const sheet = React.useRef<SheetSession | null>(null);
-	const sessions = React.useRef(0);
+	const [members, setMembers] = useState<MembersView | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [refusal, setRefusal] = useState<SheetMembershipRefusal | null>(null);
+	const [joiningWorkspaceId, setJoiningWorkspaceId] = useState<string | null>(null);
+	const mounted = useMountedRef();
+	const sheet = useRef<SheetSession | null>(null);
+	const sessions = useRef(0);
 	/** Bumped by every opening, closing and committed write; a members read from before is stale. */
-	const readGeneration = React.useRef(0);
+	const readGeneration = useRef(0);
 	/** Per workspace, bumped by `notMember` or `left`: nothing sent before may touch its roster. */
-	const epochs = React.useRef(new Map<string, number>());
+	const epochs = useRef(new Map<string, number>());
 	/**
 	 * Per workspace, bumped when central says the caller no longer manages it: a manager write or
 	 * decision sent before may not ask for a step-up or retry, though the roster stays.
 	 */
-	const authorityEpochs = React.useRef(new Map<string, number>());
+	const authorityEpochs = useRef(new Map<string, number>());
 	/** Operation IDs of writes that got no answer, keyed by the write's intent. */
-	const unansweredOperations = React.useRef(new Map<string, string>());
+	const unansweredOperations = useRef(new Map<string, string>());
 	const joinRequests = useWorkspaceJoinRequests({
 		joinRequestPort: props.joinRequestPort,
 		confirmSecondFactor,
@@ -183,13 +185,6 @@ export function useWorkspaceMembersController(
 		workspaceEpoch: (workspaceId): number => epochOf(workspaceId),
 		managerAuthority: (workspaceId): number => authorityOf(workspaceId),
 	});
-
-	React.useEffect(() => {
-		mounted.current = true;
-		return (): void => {
-			mounted.current = false;
-		};
-	}, []);
 
 	/** The sheet session a write or read started in, if that workspace's sheet was open then. */
 	function sessionFor(workspaceId: string): SheetSession | null {
@@ -506,7 +501,7 @@ export function useWorkspaceMembersController(
 
 	// The page decides Org Owner standing; its self-join capability (R6) is that standing here.
 	// Memoized, so the page can tell its shell only when the visible list really changed.
-	const visibleWorkspaces = React.useMemo(
+	const visibleWorkspaces = useMemo(
 		() =>
 			visibleWorkspacesOf({
 				workspaces: props.workspaces,
@@ -515,7 +510,7 @@ export function useWorkspaceMembersController(
 			}),
 		[props.workspaces, callerMemberships, props.canJoinAsOwner],
 	);
-	const hiddenWorkspaceIds = React.useMemo(
+	const hiddenWorkspaceIds = useMemo(
 		() =>
 			hiddenWorkspaceIdsOf({
 				callerMemberships,

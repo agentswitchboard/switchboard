@@ -1,6 +1,6 @@
-# Signed-in SPA shell, composition, Person Link persistence & Query layer (V1–V5)
+# Signed-in SPA shell, composition, Person Link persistence, Query layer & effect gates (V1–V5, V7)
 
-Verification for the unified zero-SSR signed-in SPA shell (`/approvals`, `/approvals/<uuidv7>`, `/organization-admin`, `/people`, `/me`), authoritative `GET /api/fleet/signed-in-route-context` admission, unified strict CSP with selective 60s `/ws/web-token` preboot, isolated ceremony/`/device`/legacy-people documents, build-time private route composition (`spa-route` and `document-link`), the Layer 1/3A router and network purity gate, the application-scoped `/ws/web` `PersonLinkStore` (single-socket persistence, generation-coordinated step-up, `operationId` retention, bfcache `pageshow` reload, unified sign-out teardown, and `401`/`303` `SignedOut` transition), and the TanStack Query v5 data layer (`retry: false`, `networkMode: 'always'`, closed `PersonLinkQueryError` unions, and restricted-audit domain state).
+Verification for the unified zero-SSR signed-in SPA shell (`/approvals`, `/approvals/<uuidv7>`, `/organization-admin`, `/people`, `/me`), authoritative `GET /api/fleet/signed-in-route-context` admission, unified strict CSP with selective 60s `/ws/web-token` preboot, isolated ceremony/`/device`/legacy-people documents, build-time private route composition (`spa-route` and `document-link`), the Layer 1/3A router and network purity gate, the application-scoped `/ws/web` `PersonLinkStore` (single-socket persistence, generation-coordinated step-up, `operationId` retention, bfcache `pageshow` reload, unified sign-out teardown, and `401`/`303` `SignedOut` transition), the TanStack Query v5 data layer (`retry: false`, `networkMode: 'always'`, closed `PersonLinkQueryError` unions, and restricted-audit domain state), and the mechanical React effect-hook ban (`useEffect`, `useLayoutEffect`, `useInsertionEffect`) enforced via root `.oxlintrc.json` and `ui-architecture-gates.unit.test.ts`.
 
 ## Prerequisites
 
@@ -58,6 +58,18 @@ pnpm exec vitest run --config vitest.config.ts --project unit \
   packages/sign-in-core/src/pages/islands/person-link-query-factories.unit.test.ts
 ```
 
+## Effect ban and architecture gates (V7)
+
+### 5. Full check gate and syntax-aware effect-ban suite (`V7`)
+
+```sh
+pnpm check
+pnpm exec vitest run --config vitest.config.ts --project unit \
+  packages/switchboard-auth-ui/src/ui-architecture-gates.unit.test.ts
+```
+
+Run both commands from the repository root. `pnpm check` runs the workspace build before executing the lint, format, type-aware lint, and typecheck gates; `ui-architecture-gates.unit.test.ts` requires built workspace artifacts from `pnpm build` (or `pnpm check`).
+
 ## Required observations
 
 Report exact commands, exit codes, pass/fail/skip counts, and every observation below:
@@ -92,9 +104,17 @@ Report exact commands, exit codes, pass/fail/skip counts, and every observation 
   - Central queries and mutations run with `retry: false`, `networkMode: 'always'`, `refetchOnWindowFocus: false`, and `refetchOnReconnect: false`; when `onlineManager.setOnline(false)` is active, a mutation settles immediately as `unavailable` and sends zero deferred frames when returning online (`onlineManager.setOnline(true)`).
   - Blocking transport and call refusals map to the closed `PersonLinkQueryError<TCallRefusal>` discriminated union with zero bare `reason: string` erasure, and query keys omit ephemeral `correlationId`/`operationId` values.
   - When `readOrganizationChangeRecords` returns `notPermitted` while `listOrganizationWorkspaces` succeeds, the overview query resolves cleanly with `auditAccess: 'restricted'` instead of failing the route.
+- **Mechanical effect ban, post-shadcn override & allowlist ratchet (`V7`):**
+  - `pnpm check` exits `0` with all 12 gates passing (`build`, `cli-architecture`, `package-versions`, `zod-version`, `test-taxonomy`, `portal-architecture`, `portal-exports`, `portal-contracts`, `lint`, `format`, `type-aware-lint`, `typecheck`).
+  - `packages/switchboard-auth-ui/src/ui-architecture-gates.unit.test.ts` exits `0` with `0` failed and `0` skipped tests, confirming:
+    - All 6 `@shadcn/lint` rules remain enforced as `error` on all 6 UI scopes in root `.oxlintrc.json`, and the effect-ban override (`no-restricted-imports` + `no-restricted-properties` covering `useEffect`, `useLayoutEffect`, and `useInsertionEffect`) appears *after* the `@shadcn/lint` override so it cannot shadow it.
+    - Zero `useEffect`, `useLayoutEffect`, or `useInsertionEffect` calls exist across governed signed-in and `/device` production files in `packages/sign-in-core/src/pages/` (excluding only signed-out ceremony files `sign-in-route.tsx` and `owner-ready-route.tsx`).
+    - Planted-violation tests prove the syntax-aware scanner catches named imports, renamed imports, namespace/member calls (`React.useEffect`, `React.useLayoutEffect`, `React.useInsertionEffect`), destructured bindings (`const { useEffect } = React`), bracket access (`React["useEffect"]`), and re-exports, with zero false positives on `useState`, `useSyncExternalStore`, or ref cleanups.
+    - Override-ordering and allowlist-ratchet checks reject placement before `@shadcn/lint`, any unexcluded governed `sign-in-core` file, or any file outside the exact 6-file Layer 1/3A allowlist.
 
 ## Known limits & open boundaries
 
 - **Local fixture scope:** Local browser suites run against controlled identity providers, stubbed Turnstile, seeded passkey/device rows, and the loopback stand-in Central server. They do not establish live Central admission, hosted Cloudflare edge caching or Worker bindings, live OAuth providers, physical WebAuthn authenticators, multi-minute idle carrier/NAT WebSocket drops, or physical iOS Safari back/forward cache behavior.
 - **Browser bfcache & multi-window boundaries:** Headless Chromium does not retain real bfcache entries for `Cache-Control: no-store` documents or pages with open WebSockets, so `V3` exercises the app-root `pageshow` guard via synthetic `PageTransitionEvent('pageshow', { persisted: true })`. Cross-window `BroadcastChannel` Query cache synchronization across separate browser tabs is out of scope.
 - **Downstream private integration:** Real private distribution bundle integration and downstream symbol-leakage scans against public build artifacts remain outside the public synthetic unit proof.
+- **Effect-ban exclusions & Layer 1/3A allowlist (`V7`):** Signed-out ceremony files (`packages/sign-in-core/src/pages/islands/sign-in-route.tsx`, `packages/sign-in-core/src/pages/islands/owner-ready-route.tsx`), test files and test harnesses (`*.test.*`, `*-test-harness.*`), and the 6 remaining Layer 1/3A boundary files tracked in the shrinking allowlist (`packages/switchboard-ui/src/agent-surface/agent-surface-frame.tsx`, `packages/switchboard-ui/src/agent-surface/agent-surface-portal.tsx`, `packages/switchboard-ui/src/markdown/tiptap-editor-inner.tsx`, `packages/switchboard-auth-ui/src/approvals/approvals-workbench-panel.tsx`, `packages/switchboard-auth-ui/src/approvals/use-approval-confirmation.ts`, `packages/switchboard-auth-ui/src/approvals/use-decided-approval-grace.ts`) remain outside the zero-effect ban. Static lint and syntax gates do not substitute for behavioral unit or dual-host browser proofs (`V1`–`V5`).

@@ -16,7 +16,17 @@ import type {
 	ComposeThreadOption,
 	NudgeRecipientLiveness,
 } from '@agent-collaboration/switchboard-ui/markdown';
-import * as React from 'react';
+import {
+	lazy,
+	createContext,
+	useContext,
+	useState,
+	useCallback,
+	useMemo,
+	Suspense,
+	type ReactNode,
+	type ReactElement,
+} from 'react';
 
 import {
 	createComposeRecipientStore,
@@ -25,11 +35,11 @@ import {
 import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
 
 /**
- * The Markdown entry (MarkdownView, the floating composer and, behind its own `React.lazy`, TipTap)
+ * The Markdown entry (MarkdownView, the floating composer and, behind its own `lazy`, TipTap)
  * loads only once a draft exists: a page with no draft, such as a first visit to `/approvals`,
  * never fetches it.
  */
-const LazyFloatingNudgeComposer = React.lazy(async () => {
+const LazyFloatingNudgeComposer = lazy(async () => {
 	const markdown = await import('@agent-collaboration/switchboard-ui/markdown');
 	return { default: markdown.FloatingNudgeComposer };
 });
@@ -62,11 +72,11 @@ export interface ComposeNudgeControls {
 	readonly lastConfirmedBoardPost: ConfirmedBoardPost | null;
 }
 
-const ComposeNudgeContext = React.createContext<ComposeNudgeControls | null>(null);
+const ComposeNudgeContext = createContext<ComposeNudgeControls | null>(null);
 
 /** The shell's composer controls; null outside `LiveSwitchboardShell`, where no composer exists. */
 export function useComposeNudge(): ComposeNudgeControls | null {
-	return React.useContext(ComposeNudgeContext);
+	return useContext(ComposeNudgeContext);
 }
 
 /** `window.localStorage`, or null where the browser denies it (private modes, no `window`). */
@@ -125,12 +135,12 @@ export function LiveComposeNudgeHost(props: {
 	readonly storage: ComposeDraftStorage | null;
 	readonly sendComposeRequest: ComposeRequestSender | null;
 	readonly createOperationId: () => string;
-	readonly children?: React.ReactNode;
-}): React.ReactElement {
+	readonly children?: ReactNode;
+}): ReactElement {
 	const { sendComposeRequest, createOperationId } = props;
 	// One store per mount: the shell keys this host by organization, so another organization's
 	// drafts never leak in. Islands render on the client only, so the stored draft is read at once.
-	const [{ store, recipientStore }] = React.useState(
+	const [{ store, recipientStore }] = useState(
 		(): { readonly store: ComposeDraftStore; readonly recipientStore: ComposeRecipientStore } => {
 			const storage = props.storage ?? memoryComposeDraftStorage();
 			return {
@@ -142,17 +152,18 @@ export function LiveComposeNudgeHost(props: {
 			};
 		},
 	);
-	const [draft, setDraft] = React.useState<ComposeDraft | null>(() => store.load());
+	const [draft, setDraft] = useState<ComposeDraft | null>(() => store.load());
 	// A restored draft keeps the liveness its opening page read, so an offline guard survives reload.
-	const [recipient, setRecipient] = React.useState<RecipientContext>(() => {
+	const [recipient, setRecipient] = useState<RecipientContext>(() => {
 		const restoredLiveness = draft === null ? undefined : recipientStore.loadFor(draft.target);
 		return restoredLiveness === undefined ? {} : { recipientLiveness: restoredLiveness };
 	});
-	const [sendStatus, setSendStatus] = React.useState<ComposeSendStatus>(IDLE);
-	const [lastConfirmedBoardPost, setLastConfirmedBoardPost] =
-		React.useState<ConfirmedBoardPost | null>(null);
+	const [sendStatus, setSendStatus] = useState<ComposeSendStatus>(IDLE);
+	const [lastConfirmedBoardPost, setLastConfirmedBoardPost] = useState<ConfirmedBoardPost | null>(
+		null,
+	);
 
-	const changeDraft = React.useCallback(
+	const changeDraft = useCallback(
 		(next: ComposeDraft): void => {
 			store.save(next);
 			setDraft(next);
@@ -160,7 +171,7 @@ export function LiveComposeNudgeHost(props: {
 		[store],
 	);
 
-	const controls = React.useMemo(
+	const controls = useMemo(
 		(): ComposeNudgeControls => ({
 			openComposer: (request): void => {
 				const next = openedDraft(store.load(), request);
@@ -181,7 +192,7 @@ export function LiveComposeNudgeHost(props: {
 		[store, recipientStore, lastConfirmedBoardPost],
 	);
 
-	const discard = React.useCallback((): void => {
+	const discard = useCallback((): void => {
 		store.clear();
 		recipientStore.clear();
 		setDraft(null);
@@ -189,7 +200,7 @@ export function LiveComposeNudgeHost(props: {
 		setSendStatus(IDLE);
 	}, [store, recipientStore]);
 
-	const send = React.useCallback(
+	const send = useCallback(
 		(request: ComposeSendRequest): void => {
 			if (sendComposeRequest === null) {
 				setSendStatus({
@@ -241,7 +252,7 @@ export function LiveComposeNudgeHost(props: {
 		<ComposeNudgeContext.Provider value={controls}>
 			{props.children}
 			{draft === null ? null : (
-				<React.Suspense fallback={null}>
+				<Suspense fallback={null}>
 					<LazyFloatingNudgeComposer
 						draft={draft}
 						onDraftChange={changeDraft}
@@ -256,7 +267,7 @@ export function LiveComposeNudgeHost(props: {
 							? {}
 							: { availableThreads: recipient.availableThreads })}
 					/>
-				</React.Suspense>
+				</Suspense>
 			)}
 		</ComposeNudgeContext.Provider>
 	);

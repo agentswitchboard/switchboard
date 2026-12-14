@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { globSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -419,5 +420,206 @@ describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 pro
 				).not.toContain(token);
 			}
 		}
+	});
+});
+
+const pagesRoot = 'packages/sign-in-core/src/pages';
+const uiRoots = ['packages/switchboard-ui/src', 'packages/switchboard-auth-ui/src'];
+const ceremonies = [
+	`${pagesRoot}/islands/sign-in-route.tsx`,
+	`${pagesRoot}/islands/owner-ready-route.tsx`,
+];
+const remainingUiEffects = [
+	'packages/switchboard-ui/src/agent-surface/agent-surface-frame.tsx',
+	'packages/switchboard-ui/src/agent-surface/agent-surface-portal.tsx',
+	'packages/switchboard-ui/src/markdown/tiptap-editor-inner.tsx',
+	'packages/switchboard-auth-ui/src/approvals/approvals-workbench-panel.tsx',
+	'packages/switchboard-auth-ui/src/approvals/use-approval-confirmation.ts',
+	'packages/switchboard-auth-ui/src/approvals/use-decided-approval-grace.ts',
+];
+const effectNames = ['useEffect', 'useLayoutEffect', 'useInsertionEffect'];
+
+function scanReactEffects(
+	source: string,
+	file = 'example.tsx',
+): { readonly hits: string[]; readonly namedCalls: number } {
+	let namedCalls = 0;
+	const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+	const hits: string[] = [];
+	function checkBindingName(name: string): void {
+		if (effectNames.includes(name) || name === 'default') hits.push(name);
+	}
+	function visit(node: ts.Node): void {
+		if (
+			(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+			node.moduleSpecifier &&
+			ts.isStringLiteral(node.moduleSpecifier) &&
+			node.moduleSpecifier.text === 'react'
+		) {
+			const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
+			if (clause?.name) hits.push('default');
+			const bindings = ts.isExportDeclaration(node) ? node.exportClause : clause?.namedBindings;
+			if (bindings && (ts.isNamedImports(bindings) || ts.isNamedExports(bindings))) {
+				for (const specifier of bindings.elements)
+					checkBindingName((specifier.propertyName ?? specifier.name).text);
+			} else if (bindings || ts.isExportDeclaration(node)) hits.push('*');
+		} else if (ts.isPropertyAccessExpression(node)) {
+			if (effectNames.includes(node.name.text)) hits.push(node.name.text);
+		} else if (
+			ts.isElementAccessExpression(node) &&
+			ts.isStringLiteralLike(node.argumentExpression)
+		) {
+			const name = node.argumentExpression.text;
+			if (effectNames.includes(name)) hits.push(name);
+		} else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+			const key = node.propertyName ?? node.name;
+			const name = ts.isComputedPropertyName(key) ? key.expression : key;
+			if (
+				(ts.isIdentifier(name) || ts.isStringLiteralLike(name)) &&
+				effectNames.includes(name.text)
+			)
+				hits.push(name.text);
+		} else if (
+			ts.isCallExpression(node) &&
+			ts.isIdentifier(node.expression) &&
+			effectNames.includes(node.expression.text)
+		) {
+			namedCalls += 1;
+			hits.push(node.expression.text);
+		}
+		ts.forEachChild(node, visit);
+	}
+	visit(parsed);
+	return { hits, namedCalls };
+}
+
+type Overrides = z.infer<typeof oxlintConfigSchema>['overrides'];
+function effectOverrideOrder(overrides: Overrides): boolean {
+	const shadcn = overrides.findIndex(({ rules }) => rules['shadcn/no-raw-colors'] === 'error');
+	const ban = overrides.findIndex(
+		({ rules }) => ruleSeverityOf(rules['no-restricted-imports']) === 'error',
+	);
+	const off = overrides.findIndex(({ rules }) => rules['no-restricted-imports'] === 'off');
+	return shadcn >= 0 && ban > shadcn && off === ban + 1;
+}
+
+describe('V7 signed-in effect boundary', () => {
+	it.each([
+		...effectNames.flatMap((name) => [
+			[`import { ${name} } from 'react'`, name],
+			[`import { ${name} as fx } from 'react'`, name],
+			[`React.${name}(() => {})`, name],
+			[`R.${name}(() => {})`, name],
+			[`const { ${name} } = React`, name],
+			[`const { ${name}: fx } = React`, name],
+			[`React["${name}"]()`, name],
+			[`export { ${name} as fx } from 'react'`, name],
+		]),
+		["import * as React from 'react'", '*'],
+		["import type * as R from 'react'", '*'],
+		["import R from 'react'", 'default'],
+		["import { default as React } from 'react'", 'default'],
+		["export * from 'react'", '*'],
+		["export { useEffect } from 'react'", 'useEffect'],
+		['useEffect(() => {})', 'useEffect'],
+	])('rejects %s', (source, expected) => {
+		expect(scanReactEffects(source).hits).toEqual([expected]);
+	});
+	it('distinguishes a stale import from a remaining UI hook call', () => {
+		expect(scanReactEffects("import { useEffect } from 'react'").namedCalls).toBe(0);
+		expect(
+			scanReactEffects("import { useEffect } from 'react'; useEffect(() => {})").namedCalls,
+		).toBe(1);
+	});
+	it('allows named state, external stores, effect events, ref cleanup and inert text', () => {
+		expect(
+			scanReactEffects(`import {useState,useSyncExternalStore,useEffectEvent} from 'react';
+// React.useEffect()
+const text='useLayoutEffect'; /* import {useInsertionEffect} from 'react' */
+const event=useEffectEvent(()=>{}); useState(0); useSyncExternalStore(subscribe, read);
+const view=<div ref={node=>{node.focus();return ()=>node.blur()}} />;`).hits,
+		).toEqual([]);
+	});
+
+	it('keeps signed-in and device pages clean and pins both directions of the UI exception list', () => {
+		const actual: string[] = [];
+		for (const root of [pagesRoot, ...uiRoots]) {
+			const files = globSync(root + '/**/*.{ts,tsx}', { cwd: repoRoot });
+			expect(files.length).toBeGreaterThan(10);
+			for (const file of files) {
+				if (
+					ceremonies.includes(file) ||
+					/\.test\.tsx?$/u.test(file) ||
+					(root === pagesRoot && /-test-harness\.tsx?$/u.test(file))
+				)
+					continue;
+				const { hits, namedCalls } = scanReactEffects(
+					readFileSync(join(repoRoot, file), 'utf8'),
+					file,
+				);
+				expect(
+					hits.filter((name) => !effectNames.includes(name)),
+					file,
+				).toEqual([]);
+				if (root === pagesRoot) expect(hits, file).toEqual([]);
+				else if (hits.length > 0) {
+					// A leftover import cannot keep a retired exception alive.
+					expect(namedCalls, file).toBeGreaterThan(0);
+					actual.push(file);
+				}
+			}
+		}
+		expect(remainingUiEffects).toHaveLength(6);
+		expect(actual.toSorted()).toEqual(remainingUiEffects.toSorted());
+	});
+	const { overrides } = oxlintConfigSchema.parse(
+		JSON.parse(readFileSync(join(repoRoot, '.oxlintrc.json'), 'utf8')),
+	);
+	it('orders the effect ban after shadcn and limits later exceptions to the exact approved paths', () => {
+		expect(effectOverrideOrder(overrides)).toBe(true);
+		const restricted = overrides.filter(
+			({ rules }) => 'no-restricted-imports' in rules || 'no-restricted-properties' in rules,
+		);
+		expect(restricted).toHaveLength(2);
+		const [ban, off] = restricted;
+		expect(ban?.files).toEqual([pagesRoot, ...uiRoots].map((root) => root + '/**/*.{ts,tsx}'));
+		expect(ban?.rules).toEqual({
+			'no-restricted-imports': [
+				'error',
+				{
+					paths: [
+						{
+							name: 'react',
+							importNames: ['default', ...effectNames],
+							message: expect.any(String),
+						},
+					],
+				},
+			],
+			'no-restricted-properties': [
+				'error',
+				...effectNames.map((property) => ({ property, message: expect.any(String) })),
+			],
+		});
+		expect(off?.rules).toEqual({
+			'no-restricted-imports': 'off',
+			'no-restricted-properties': 'off',
+		});
+		expect(off?.files).toEqual([
+			...ceremonies,
+			pagesRoot + '/**/*.test.{ts,tsx}',
+			pagesRoot + '/**/*-test-harness.{ts,tsx}',
+			...remainingUiEffects,
+			...uiRoots.map((root) => root + '/**/*.test.{ts,tsx}'),
+		]);
+	});
+	it('rejects a ban and exceptions planted before shadcn', () => {
+		const index = overrides.findIndex(
+			({ rules }) => ruleSeverityOf(rules['no-restricted-imports']) === 'error',
+		);
+		expect(index).toBeGreaterThan(0);
+		expect(effectOverrideOrder([...overrides.slice(index), ...overrides.slice(0, index)])).toBe(
+			false,
+		);
 	});
 });

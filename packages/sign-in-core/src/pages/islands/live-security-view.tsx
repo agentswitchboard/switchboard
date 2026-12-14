@@ -5,7 +5,15 @@ import {
 	type TotpStatus,
 } from '@agent-collaboration/switchboard-auth-ui/admin';
 import { Alert, AlertDescription, toast } from '@agent-collaboration/switchboard-ui';
-import * as React from 'react';
+import {
+	lazy,
+	useState,
+	useContext,
+	useCallback,
+	useMemo,
+	useSyncExternalStore,
+	type ReactElement,
+} from 'react';
 import { z } from 'zod';
 
 import { signOutFailureMessage } from '#sign-in-core/contracts/sign-in-navigation';
@@ -15,12 +23,13 @@ import {
 } from '#sign-in-core/pages/islands/linked-accounts';
 
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
+import { useConfirmationQueue, useMountedRef, createIslandStore } from './island-subscriptions';
 import { postSignOut, SessionContext } from './signed-in-session';
 
-const FactorSetupView = React.lazy(async () => ({
+const FactorSetupView = lazy(async () => ({
 	default: (await import('@agent-collaboration/switchboard-auth-ui/ceremony')).FactorSetupView,
 }));
-const RecoveryCodesView = React.lazy(async () => ({
+const RecoveryCodesView = lazy(async () => ({
 	default: (await import('@agent-collaboration/switchboard-auth-ui/ceremony')).RecoveryCodesView,
 }));
 export type PasskeyMutationResult = boolean | 'step-up-required';
@@ -70,131 +79,122 @@ const passkeyFailureMessage =
 const factorRefusedMessage =
 	'The change was refused. Confirm with your current app, passkey or a recovery code, then try again.';
 
+interface PasskeyListing {
+	readonly items: readonly PasskeyListItem[];
+	readonly loading: boolean;
+	readonly error: string | null;
+}
+
+function createPasskeyListing(
+	ports: PasskeyManagementPorts,
+	onChanged: ((items: readonly PasskeyListItem[]) => void) | undefined,
+): {
+	readonly subscribe: (notify: () => void) => () => void;
+	readonly getSnapshot: () => PasskeyListing;
+	readonly reload: () => Promise<void>;
+} {
+	let generation = 0;
+	let refresh: (() => Promise<void>) | undefined;
+	const store = createIslandStore<PasskeyListing>(
+		{ items: [], loading: true, error: null },
+		(publish) => {
+			let items: readonly PasskeyListItem[] = [];
+			refresh = async () => {
+				const read = ++generation;
+				publish({ items, loading: true, error: null });
+				try {
+					const next = await ports.list();
+					if (read !== generation) return;
+					items = next;
+					publish({ items, loading: false, error: null });
+					onChanged?.(items);
+				} catch {
+					if (read === generation)
+						publish({ items, loading: false, error: 'Passkeys are unavailable.' });
+				}
+			};
+			void refresh();
+			return () => {
+				generation += 1;
+				refresh = undefined;
+			};
+		},
+	);
+	return { ...store, reload: () => refresh?.() ?? Promise.resolve() };
+}
+
 export function LiveSecurityView(props: {
 	readonly passkeyPorts: PasskeyManagementPorts;
 	readonly linkedAccountsPorts: LinkedAccountsPorts;
 	readonly onPasskeysChanged?: (passkeys: readonly PasskeyListItem[]) => void;
 	readonly refreshVersion?: number;
-}): React.ReactElement {
-	const [passkeys, setPasskeys] = React.useState<readonly PasskeyListItem[]>([]);
-	const [passkeysLoading, setPasskeysLoading] = React.useState(true);
-	const [passkeyListError, setPasskeyListError] = React.useState<string | null>(null);
-	const [passkeyBusy, setPasskeyBusy] = React.useState(false);
-	const [passkeyError, setPasskeyError] = React.useState<string | null>(null);
-	const [totpStatus, setTotpStatus] = React.useState<TotpStatus>('loading');
-	const [factorModal, setFactorModal] = React.useState<FactorModalState>({ kind: 'none' });
-	const [factorStatus, setFactorStatus] = React.useState<string | null>(null);
-	const [factorNeedsOwnerReadyFallback, setFactorNeedsOwnerReadyFallback] = React.useState(false);
-	const [stepUpShown, setStepUpShown] = React.useState(false);
-	const session = React.useContext(SessionContext);
-	const [signOutBusy, setSignOutBusy] = React.useState(false);
-	const [signOutError, setSignOutError] = React.useState<string | null>(null);
-	const pendingConfirmations = React.useRef<((confirmed: boolean) => void)[]>([]);
-	const mounted = React.useRef(true);
+}): ReactElement {
+	const [passkeyBusy, setPasskeyBusy] = useState(false);
+	const [passkeyError, setPasskeyError] = useState<string | null>(null);
+	const [changedTotp, setTotpStatus] = useState<TotpStatus>();
+	const [factorModal, setFactorModal] = useState<FactorModalState>({ kind: 'none' });
+	const [factorStatus, setFactorStatus] = useState<string | null>(null);
+	const [factorNeedsOwnerReadyFallback, setFactorNeedsOwnerReadyFallback] = useState(false);
+	const { shown: stepUpShown, request, finish: finishConfirmation } = useConfirmationQueue();
+	const session = useContext(SessionContext);
+	const [signOutBusy, setSignOutBusy] = useState(false);
+	const [signOutError, setSignOutError] = useState<string | null>(null);
+	const mounted = useMountedRef();
 
 	const verifySecondFactor = props.linkedAccountsPorts.verifySecondFactor;
 	const confirmPasskey = props.linkedAccountsPorts.confirmPasskey;
 	const requestFetch = props.linkedAccountsPorts.fetch;
 
-	const confirmSecondFactor = React.useCallback((): Promise<boolean> => {
+	const confirmSecondFactor = useCallback((): Promise<boolean> => {
 		if (verifySecondFactor === undefined) return Promise.resolve(false);
-		return new Promise<boolean>((resolve): void => {
-			pendingConfirmations.current.push(resolve);
-			setStepUpShown(true);
-		});
-	}, [verifySecondFactor]);
-
-	function finishConfirmation(confirmed: boolean): void {
-		const toSettle = pendingConfirmations.current.splice(0);
-		setStepUpShown(false);
-		for (const resolve of toSettle) resolve(confirmed);
-	}
+		return request();
+	}, [verifySecondFactor, request]);
 
 	const onPasskeysChanged = props.onPasskeysChanged;
-	const reloadPasskeys = React.useCallback(async (): Promise<void> => {
-		setPasskeysLoading(true);
-		setPasskeyListError(null);
-		try {
-			const items = await props.passkeyPorts.list();
-			if (!mounted.current) return;
-			setPasskeys(items);
-			onPasskeysChanged?.(items);
-			setPasskeyListError(null);
-			setPasskeysLoading(false);
-		} catch {
-			if (!mounted.current) return;
-			setPasskeysLoading(false);
-			setPasskeyListError('Passkeys are unavailable.');
-		}
-	}, [onPasskeysChanged, props.passkeyPorts]);
+	const sessionStatus = useMemo(
+		() =>
+			createIslandStore<TotpStatus>('loading', (publish) => {
+				void requestFetch('/api/auth/get-session', {
+					method: 'GET',
+					credentials: 'same-origin',
+				})
+					.then(async (response): Promise<TotpStatus> => {
+						if (!response.ok) return 'unavailable';
+						const parsed = sessionTotpStatusSchema.safeParse(
+							await response.json().catch((): null => null),
+						);
+						if (!parsed.success || typeof parsed.data?.user?.twoFactorEnabled !== 'boolean') {
+							return 'unavailable';
+						}
+						return parsed.data.user.twoFactorEnabled ? 'enrolled' : 'unenrolled';
+					})
+					.catch((): TotpStatus => 'unavailable')
+					.then(publish);
+				return () => {};
+			}),
+		[requestFetch],
+	);
+	const initialTotp = useSyncExternalStore(
+		sessionStatus.subscribe,
+		sessionStatus.getSnapshot,
+		sessionStatus.getSnapshot,
+	);
+	const totpStatus = changedTotp ?? initialTotp;
 
-	React.useEffect(() => {
-		mounted.current = true;
-		const waiting = pendingConfirmations.current;
-		let active = true;
-		void props.passkeyPorts.list().then(
-			(items): void => {
-				if (!active) return;
-				setPasskeys(items);
-				onPasskeysChanged?.(items);
-				setPasskeyListError(null);
-				setPasskeysLoading(false);
-			},
-			(): void => {
-				if (!active) return;
-				setPasskeysLoading(false);
-				setPasskeyListError('Passkeys are unavailable.');
-			},
-		);
-		void requestFetch('/api/auth/get-session', {
-			method: 'GET',
-			credentials: 'same-origin',
-		})
-			.then(async (response): Promise<TotpStatus> => {
-				if (!response.ok) return 'unavailable';
-				const parsed = sessionTotpStatusSchema.safeParse(
-					await response.json().catch((): null => null),
-				);
-				if (!parsed.success || typeof parsed.data?.user?.twoFactorEnabled !== 'boolean') {
-					return 'unavailable';
-				}
-				return parsed.data.user.twoFactorEnabled ? 'enrolled' : 'unenrolled';
-			})
-			.catch((): TotpStatus => 'unavailable')
-			.then((nextStatus): void => {
-				if (active) setTotpStatus(nextStatus);
-			});
-		return (): void => {
-			active = false;
-			mounted.current = false;
-			for (const resolve of waiting.splice(0)) resolve(false);
-		};
-	}, [onPasskeysChanged, props.passkeyPorts, requestFetch]);
-
-	const refreshVersion = props.refreshVersion;
-	React.useEffect(() => {
-		if (refreshVersion === undefined || refreshVersion <= 0) {
-			return;
-		}
-		let active = true;
-		void props.passkeyPorts.list().then(
-			(items): void => {
-				if (!active) return;
-				setPasskeys(items);
-				onPasskeysChanged?.(items);
-				setPasskeyListError(null);
-				setPasskeysLoading(false);
-			},
-			(): void => {
-				if (!active) return;
-				setPasskeysLoading(false);
-				setPasskeyListError('Passkeys are unavailable.');
-			},
-		);
-		return (): void => {
-			active = false;
-		};
-	}, [onPasskeysChanged, props.passkeyPorts, refreshVersion]);
+	const listRequest = useMemo(
+		() => ({ ports: props.passkeyPorts, version: props.refreshVersion }),
+		[props.passkeyPorts, props.refreshVersion],
+	);
+	const listing = useMemo(
+		() => createPasskeyListing(listRequest.ports, onPasskeysChanged),
+		[listRequest, onPasskeysChanged],
+	);
+	const {
+		items: passkeys,
+		loading: passkeysLoading,
+		error: passkeyListError,
+	} = useSyncExternalStore(listing.subscribe, listing.getSnapshot, listing.getSnapshot);
+	const reloadPasskeys = listing.reload;
 
 	async function postFactorWithStepUp(path: string, body: unknown): Promise<Response | null> {
 		const send = (): Promise<Response> =>
