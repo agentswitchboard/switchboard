@@ -79,7 +79,8 @@ function stringChoices(schema: unknown): readonly string[] | undefined {
 	if (typeof schema.const === 'string') return [schema.const];
 	if (
 		Array.isArray(schema.enum) &&
-		schema.enum.every((value: unknown) => typeof value === 'string')
+		schema.enum.length > 0 &&
+		schema.enum.every((value: unknown): value is string => typeof value === 'string')
 	) {
 		return schema.enum;
 	}
@@ -422,6 +423,7 @@ function encodeWireViewAction(action: CanonicalViewAction): WireViewAction {
 	};
 }
 
+/** @internal Test/eval encoder for wire-format fixtures. */
 export function encodeProviderWireEnvelope(
 	canonical: SwitchboardTaskProviderEnvelope,
 ): SwitchboardTaskProviderWireEnvelope {

@@ -449,7 +449,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 	it('says no approvals wait when none are linked', async () => {
 		mountInBrowser(createElement(PanelHarness, { onReplyOnBoard: vi.fn(), onNudge: vi.fn() }));
 
-		await expect.element(details().getByText('None waiting.')).toBeVisible();
+		await expect.element(details().getByText('No pending approvals')).toBeVisible();
 		expect(document.querySelector('[data-linked-approval]')).toBeNull();
 	});
 

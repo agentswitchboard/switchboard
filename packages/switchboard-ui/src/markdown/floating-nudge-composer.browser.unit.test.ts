@@ -180,6 +180,7 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 			await expect.element(panel).toBeVisible();
 			await expect.element(panel.getByText('build-mac · staging')).toBeVisible();
 			await expect.element(panel.getByText('Active')).toBeVisible();
+			await expect.element(panel.getByText('⌘/Ctrl + Enter to send')).toBeVisible();
 			await userEvent.click(nudgeEditor());
 			await userEvent.keyboard('Please rebase onto `main`');
 			await expect.poll(() => store.load()?.markdown).toBe('Please rebase onto `main`');
@@ -331,6 +332,7 @@ describe('FloatingNudgeComposer offline agent guard in a real browser', () => {
 		await expect.element(guard).toBeVisible();
 		await expect.element(page.getByText('Offline', { exact: true })).toBeVisible();
 		await expect.element(page.getByRole('button', { name: 'Send Nudge' })).toBeDisabled();
+		await expect.element(page.getByText('⌘/Ctrl + Enter to send')).not.toBeInTheDocument();
 		// The keyboard shortcut is held to the same guard as the disabled button.
 		await userEvent.click(nudgeEditor());
 		await pressSubmitShortcuts();

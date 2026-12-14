@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ProviderApprovalCard } from './approval-cards';
 import {
 	approvalRequestRecordSchema,
 	isTerminalApprovalStatus,
@@ -383,6 +384,26 @@ function confirmedButtonAfterSettling(
 	return result;
 }
 
+it('shows an expanded decision once and retains detail, expiry and pane outcomes', (): void => {
+	const [fixture] = buildFixtureRequests();
+	if (fixture?.kind !== 'providerApproval') throw new Error('Expected a provider approval');
+	const request: typeof fixture = { ...fixture, status: 'decided', chosenOptionId: 1 };
+	const props = { request, onSelectOption: vi.fn(), keepDecidedExpanded: true };
+	const { rerender } = render(createElement(ProviderApprovalCard, props));
+	expect(screen.getAllByText('Allowed')).toHaveLength(1);
+	expect(screen.queryByRole('status')).toBeNull();
+	rerender(createElement(ProviderApprovalCard, { ...props, outcomeDetail: 'Approved by Avery' }));
+	expect(screen.getByRole('status').textContent).toBe('Approved by Avery');
+	rerender(
+		createElement(ProviderApprovalCard, { ...props, request: { ...fixture, status: 'expired' } }),
+	);
+	expect(screen.getByRole('status').textContent).toBe('Expired · no decision');
+	rerender(
+		createElement(ProviderApprovalCard, { ...props, surface: 'pane', keepDecidedExpanded: false }),
+	);
+	expect(screen.getByRole('status').textContent).toBe('Allowed');
+});
+
 describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal locking', () => {
 	it('renders both request kinds, numbered options/fields, descriptions, warning badges, and bot provenance without null text', () => {
 		const { container } = render(
@@ -481,6 +502,7 @@ describe('M2ApprovalsInboxView rendering, one-tap decisions, and terminal lockin
 		);
 		const card = requireCard(container, fixture.requestId);
 		const command = card.querySelector('pre[data-sb-approval-command]');
+		expect(command?.previousElementSibling?.textContent).toBe('Target');
 		expect(command?.textContent).toBe(subject);
 		expect(command?.classList.contains('truncate')).toBe(false);
 		const badge = card.querySelector(`[data-sb-machine-id="${machineId}"]`);

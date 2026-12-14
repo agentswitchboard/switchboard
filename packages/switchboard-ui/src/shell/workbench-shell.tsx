@@ -46,6 +46,8 @@ export interface WorkbenchShellProps {
 	readonly renderReader?: (controls: WorkbenchReaderControls) => ReactNode;
 	/** Right pane: context for the selection (or an overview without one). */
 	readonly inspector?: ReactNode;
+	/** Persistent phone-only banner rendered inside the workbench grid above the active pane so switching list/reader never remounts it. */
+	readonly phoneBanner?: ReactNode;
 	/** On phones, `false` shows the list and `true` shows the reader. */
 	readonly hasSelection: boolean;
 	/** Phone reader's back button; absent, no back button is shown. */
@@ -226,6 +228,17 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 					: 'min-w-0 overflow-clip rounded-lg border border-wb-border bg-wb-backdrop'
 			}
 		>
+			{tier === 'phone' && isPresentNode(props.phoneBanner) && props.phoneBanner !== '' ? (
+				<div
+					data-wb-phone-banner=""
+					className={cn(
+						'flex shrink-0 flex-col px-3 empty:hidden',
+						props.hasSelection ? 'bg-wb-pane' : 'bg-wb-list',
+					)}
+				>
+					{props.phoneBanner}
+				</div>
+			) : null}
 			{showList ? (
 				<div data-wb-pane="list" className={cn(paneClassName, 'bg-wb-list')}>
 					{props.list}

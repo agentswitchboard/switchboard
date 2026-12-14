@@ -1,3 +1,5 @@
+import * as hegel from '@hegeldev/hegel';
+import * as generators from '@hegeldev/hegel/generators';
 import { describe, expect, it } from 'vitest';
 
 import { matchAuthFastSearchHit } from './auth-fast-search';
@@ -147,6 +149,72 @@ describe('projectStrictProviderJsonSchema', () => {
 		});
 	});
 
+	it('projects constrained schemas without mixing correlated choices', (): void => {
+		const scalars = ['string', 'number', 'integer', 'boolean'];
+		const seen = new Set<string>();
+		let checked = 0;
+		hegel.test(
+			(tc: hegel.TestCase): void => {
+				const scalar = tc.draw(generators.sampledFrom(scalars));
+				const nullable = [{ type: scalar }, nullType];
+				if (tc.draw(generators.booleans())) nullable.reverse();
+				const limit = tc.draw(generators.integers({ minValue: 1, maxValue: 1000 }));
+				const tag = tc.draw(generators.text());
+				const value = tc.draw(generators.text());
+				// Each pair differs in two fields, so a merged enum would admit crossed choices.
+				const branches = [
+					filterBranch(tag, [value]),
+					filterBranch(`${tag}-other`, [`${value}-other`]),
+				];
+				const field = `field-${tc.draw(generators.text())}`;
+				const projected = projectStrictProviderJsonSchema({
+					$schema: 'http://json-schema.org/draft-07/schema#',
+					type: 'object',
+					properties: {
+						[field]: { oneOf: nullable },
+						label: {
+							type: 'string',
+							minLength: 1,
+							maxLength: limit,
+							pattern: '.+',
+							format: 'email',
+						},
+						amount: {
+							type: 'number',
+							minimum: 0,
+							maximum: limit,
+							exclusiveMinimum: -1,
+							exclusiveMaximum: limit + 1,
+						},
+						rows: {
+							type: 'array',
+							minItems: 0,
+							maxItems: limit,
+							items: { oneOf: structuredClone(branches) },
+						},
+					},
+				});
+				walkStrictSchemaObjects(projected);
+				expect(projected).toStrictEqual({
+					type: 'object',
+					additionalProperties: false,
+					required: [field, 'label', 'amount', 'rows'],
+					properties: {
+						[field]: { type: [scalar, 'null'] },
+						label: { type: 'string' },
+						amount: { type: 'number' },
+						rows: { type: 'array', items: { anyOf: branches } },
+					},
+				});
+				seen.add(scalar);
+				checked += 1;
+			},
+			{ derandomize: true, testCases: 100, database: hegel.Database.disabled },
+		);
+		expect(seen).toEqual(new Set(scalars));
+		expect(checked).toBeGreaterThanOrEqual(100);
+	});
+
 	it('keeps correlated kind and filter choices in separate branches', () => {
 		const schema = {
 			anyOf: [
@@ -168,6 +236,7 @@ describe('projectStrictProviderJsonSchema', () => {
 			{ ...first, properties: { tag: tags, label: stringType }, required: ['tag', 'label'] },
 			{ ...first, properties: { label: tags }, required: ['label'] },
 			{ ...first, properties: { tag: stringType } },
+			{ ...first, properties: { tag: { type: 'string', enum: [] } } },
 			{ ...first, properties: { tag: { ...tags, title: 'Restricted' } } },
 			{ ...first, properties: { tag: { type: 'string', enum: ['second', null] } } },
 			{ ...first, properties: { tag: tags }, title: 'Specific' },
@@ -459,6 +528,24 @@ describe('Board context and read-only filters', () => {
 			SwitchboardReadOnlySectionSchema.safeParse({ ...section, filter: invalid }).success,
 		).toBe(false);
 	});
+	it('preserves board labels verbatim and counts spaces toward the length limit', (): void => {
+		for (const value of [' Release ', ' ', ` ${'x'.repeat(118)} `]) {
+			const parsed = AgentLocationContextSchema.parse({
+				...context,
+				knownThreads: [{ ...thread, title: value }],
+				knownLiveAgents: [{ ...agent, displayName: value }],
+			});
+			expect(parsed.knownThreads[0]?.title).toBe(value);
+			expect(parsed.knownLiveAgents[0]?.displayName).toBe(value);
+		}
+		for (const value of ['', ` ${label}`]) {
+			const invalidTitle = { ...context, knownThreads: [{ ...thread, title: value }] };
+			const invalidName = { ...context, knownLiveAgents: [{ ...agent, displayName: value }] };
+			expect(AgentLocationContextSchema.safeParse(invalidTitle).success).toBe(false);
+			expect(AgentLocationContextSchema.safeParse(invalidName).success).toBe(false);
+		}
+	});
+
 	it('requires both collections and accepts exactly fifty of each at the field limits', () => {
 		expect(AgentLocationContextSchema.safeParse(previous).success).toBe(false);
 		expect(

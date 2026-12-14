@@ -140,8 +140,9 @@ function AgentSurfaceLocationMenu(props: {
 /**
  * The open surface's header (Rule 6): a sparkle badge and the title, then exactly two 26px
  * controls with equal icon centres: the location menu (In pane, Float, Dock; portalled to the
- * document so nothing clips it) and Minimize. The phone sheet shows Minimize alone. While
- * floating, the header drags the surface.
+ * document so nothing clips it) and Minimize. The phone sheet has a grab handle
+ * (`[data-agent-sheet-handle]`) and a `size-8` × button with `data-agent-dismiss-icon="close"`
+ * and `aria-label="Minimize"`. While floating, the header drags the surface.
  */
 export function AgentSurfaceHeader(props: AgentSurfaceHeaderProps): ReactElement {
 	const { drag, isSheet = false } = props;

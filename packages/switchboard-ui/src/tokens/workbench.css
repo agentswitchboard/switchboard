@@ -211,3 +211,11 @@
 	display: flex;
 	flex-direction: column;
 }
+
+[data-sb-workbench-grid][data-sb-workbench-tier='phone'] > [data-wb-phone-banner] {
+	flex: 0 0 auto;
+}
+
+[data-sb-workbench-grid][data-sb-workbench-tier='phone'] > [data-wb-phone-banner] > * {
+	margin-top: 8px;
+}

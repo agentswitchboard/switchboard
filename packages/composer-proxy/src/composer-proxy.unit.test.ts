@@ -128,6 +128,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 			'open-detail',
 			'set-filter',
 			'location.listFilter',
+			'location.listFilter is non-null',
 			'location.listFilter.filterId',
 			'otherwise omit set-filter',
 			'live-agent',

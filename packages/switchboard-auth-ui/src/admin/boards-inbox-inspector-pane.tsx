@@ -187,7 +187,7 @@ export function BoardsInboxInspectorPane(props: {
 			</InspectorSection>
 			<InspectorSection title="Linked approvals">
 				{props.linkedApprovals.length === 0 ? (
-					<p className="text-xs text-faint-foreground">None waiting.</p>
+					<p className="text-xs text-faint-foreground">No pending approvals</p>
 				) : (
 					<ul aria-label="Linked approvals" className="flex min-w-0 flex-col gap-2">
 						{props.linkedApprovals.map((approval) => (
