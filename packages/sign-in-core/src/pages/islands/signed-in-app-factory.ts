@@ -226,6 +226,7 @@ interface AppOptions {
 	readonly initialState?: SignedInAppState;
 	readonly history?: RouterHistory;
 	readonly extraRoutes?: readonly RouteContribution[];
+	readonly assignDocument?: (href: string) => void;
 	readonly replaceDocument?: (href: string) => void;
 }
 
@@ -234,6 +235,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		extraRoutes = [],
 		initialState,
 		history,
+		assignDocument = (href: string): void => location.assign(href),
 		replaceDocument = (href: string): void => location.replace(href),
 	} = options;
 	const routes: { path: string; title: string; route: RouteView; id?: string }[] = [...coreRoutes];
@@ -267,6 +269,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 			navigation,
 			ports: signedInPersonLink,
 			queryClient,
+			assignDocument,
 			replaceDocument,
 			pathname: () => router.state.location.pathname,
 		});

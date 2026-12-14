@@ -1,5 +1,5 @@
-import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 // @vitest-environment jsdom
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -54,7 +54,7 @@ afterEach(() => {
 	vi.useRealTimers();
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
-	localStorage.clear();
+	window.localStorage.clear();
 });
 
 function recordCorrelations(central: ScriptedCentral, ids: string[]): void {
@@ -253,6 +253,37 @@ it('reloads persisted pages at app creation and removes the guard on dispose', (
 	expect(reload).toHaveBeenCalledOnce();
 });
 
+it('clears the previous organization before assigning Approvals and preserves the Back entry', async () => {
+	const history = createMemoryHistory({ initialEntries: ['/people'] });
+	const key = 'switchboard:agent-surface:v1:owner:' + organizationId;
+	window.localStorage.setItem(key, 'placement');
+	const replaceDocument = vi.fn();
+	const placementsAtNavigation: (string | null)[] = [];
+	const assignDocument = vi.fn((href: string): void => {
+		placementsAtNavigation.push(window.localStorage.getItem(key));
+		history.push(href);
+	});
+	const app = createSignedInApp({ initialState, history, assignDocument, replaceDocument });
+	try {
+		const session = app.session;
+		if (!session) throw new Error('Missing session');
+		app.queryClient.setQueryData(['private'], 'previous organization');
+		session.switchOrganization();
+		expect(session.store.getSnapshot().status).toBe('closed');
+		expect(app.queryClient.getQueryCache().getAll()).toEqual([]);
+		await vi.dynamicImportSettled();
+		expect(assignDocument).toHaveBeenCalledExactlyOnceWith('/approvals');
+		expect(placementsAtNavigation).toEqual([null]);
+		expect(replaceDocument).not.toHaveBeenCalled();
+		expect(history.location.pathname).toBe('/approvals');
+		history.back();
+		expect(history.location.pathname).toBe('/people');
+	} finally {
+		app.dispose();
+		history.destroy();
+	}
+});
+
 it('shares one verified sign-out, clears tasks and cache, and discards a late answer', async () => {
 	const sent = Promise.withResolvers<void>();
 	const held = Promise.withResolvers<void>();
@@ -269,10 +300,12 @@ it('shares one verified sign-out, clears tasks and cache, and discards a late an
 	const post = vi.fn(async () => response);
 	vi.stubGlobal('fetch', post);
 	const key = 'switchboard:agent-surface:v1:owner:' + organizationId;
-	localStorage.setItem(key, 'placement');
+	window.localStorage.setItem(key, 'placement');
+	const assignDocument = vi.fn();
 	const replaceDocument = vi.fn();
 	const app = createSignedInApp({
 		initialState,
+		assignDocument,
 		replaceDocument,
 		history: createMemoryHistory({ initialEntries: ['/me'] }),
 	});
@@ -287,8 +320,9 @@ it('shares one verified sign-out, clears tasks and cache, and discards a late an
 			redirect: 'manual',
 		});
 		expect(central.linksClosed).toEqual([1]);
-		expect(localStorage.getItem(key)).toBeNull();
+		expect(window.localStorage.getItem(key)).toBeNull();
 		expect(replaceDocument).toHaveBeenCalledExactlyOnceWith('/sign-in');
+		expect(assignDocument).not.toHaveBeenCalled();
 		held.resolve();
 		expect(await late).toEqual({ kind: 'signed-out' });
 		expect(app.queryClient.getQueryCache().getAll()).toEqual([]);
@@ -402,7 +436,7 @@ it('preserves a focused approval when mint admission is lost and purges the prev
 	const history = createMemoryHistory({ initialEntries: [path] });
 	const replaceDocument = vi.fn();
 	const key = 'switchboard:agent-surface:v1:owner:' + organizationId;
-	localStorage.setItem(key, 'placement');
+	window.localStorage.setItem(key, 'placement');
 	const mint = vi.fn(async () => new Response(null, { status: 401 }));
 	vi.stubGlobal('fetch', mint);
 	const app = createSignedInApp({ initialState, history, replaceDocument });
@@ -416,7 +450,7 @@ it('preserves a focused approval when mint admission is lost and purges the prev
 		expect(replaceDocument).toHaveBeenCalledExactlyOnceWith(
 			'/sign-in?approval=' + firstOperationId,
 		);
-		expect(localStorage.getItem(key)).toBeNull();
+		expect(window.localStorage.getItem(key)).toBeNull();
 		expect(app.queryClient.getQueryCache().getAll()).toEqual([]);
 	} finally {
 		app.dispose();

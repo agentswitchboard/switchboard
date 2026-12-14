@@ -11,6 +11,7 @@ import { installOrganizationBrowserCookie } from '#sign-in-test-support/test-fix
 import { launchPagePerformanceBrowser } from '#sign-in-test-support/test-fixtures/page-performance-observation';
 import { peoplePost } from '#sign-in-test-support/test-fixtures/people-browser-login';
 import { runProofBrowserScenario } from '#sign-in-test-support/test-fixtures/playwright-browser';
+import { waitForBrowserEvent } from '#sign-in-test-support/test-fixtures/playwright-network';
 import {
 	bootstrapNavigationAdmin,
 	withNavigationHost,
@@ -70,6 +71,7 @@ function directoryReply(call: string): StandInCallResult {
 }
 interface Journey extends NavigationSession {
 	readonly page: Page;
+	readonly signal: AbortSignal;
 	readonly central: StandInCentralApprovals;
 	readonly loads: () => number;
 	readonly mints: () => number;
@@ -159,6 +161,7 @@ async function exerciseHost(
 								);
 								await exercise({
 									...owner,
+									signal,
 									closed: closed.promise,
 									page,
 									central,
@@ -205,6 +208,46 @@ async function settledApprovals(page: Page): Promise<void> {
 }
 async function revoke({ harness, sessionId }: Journey): Promise<void> {
 	await harness.database.delete(session).where(eq(session.id, sessionId));
+}
+
+async function signOutFromSecurity(page: Page, signal: AbortSignal): Promise<number> {
+	// Chromium exposes the manual redirect's wire status through CDP.
+	const origin = new URL(page.url()).origin;
+	const cdp = await page.context().newCDPSession(page);
+	let signOutRequestId: string | undefined;
+	function rememberPost(event: {
+		readonly requestId: string;
+		readonly request: { readonly method: string; readonly url: string };
+	}): void {
+		if (event.request.method !== 'POST') return;
+		const url = new URL(event.request.url);
+		if (url.origin === origin && url.pathname === signOutPath) signOutRequestId = event.requestId;
+	}
+	cdp.on('Network.requestWillBeSent', rememberPost);
+	const response = waitForBrowserEvent<{ readonly requestId: string; readonly statusCode: number }>(
+		{
+			signal,
+			subscribe(receive) {
+				cdp.on('Network.responseReceivedExtraInfo', receive);
+				return (): void => {
+					cdp.off('Network.responseReceivedExtraInfo', receive);
+				};
+			},
+			matches: (receipt) => receipt.requestId === signOutRequestId,
+		},
+	);
+	try {
+		await cdp.send('Network.enable');
+		await page
+			.locator(security)
+			.getByRole('button', { name: 'Sign out', exact: true })
+			.click({ noWaitAfter: true });
+		return (await response.completed).statusCode;
+	} finally {
+		response.cancel();
+		cdp.off('Network.requestWillBeSent', rememberPost);
+		await cdp.detach();
+	}
 }
 
 for (const host of selectedHosts) {
@@ -268,7 +311,7 @@ for (const host of selectedHosts) {
 			try {
 				await exerciseHost(
 					host,
-					async ({ page, harness, organization, ownerId, closed, central, mints }) => {
+					async ({ page, signal, harness, organization, ownerId, closed, central, mints }) => {
 						await page.goto(harness.issuer + '/approvals');
 						await started.promise;
 						await navigate(page, '/me');
@@ -283,17 +326,8 @@ for (const host of selectedHosts) {
 							await allowDocument.promise;
 							await route.continue();
 						});
-						const post = page.waitForResponse(
-							(response) =>
-								response.url() === harness.issuer + signOutPath &&
-								response.request().method() === 'POST',
-						);
-						const click = page
-							.locator(security)
-							.getByRole('button', { name: 'Sign out', exact: true })
-							.click({ noWaitAfter: true });
 						try {
-							expect((await post).status()).toBe(303);
+							expect(await signOutFromSecurity(page, signal)).toBe(303);
 							await leaving.promise;
 							// Keep the old document alive so browser navigation cannot close the link for us.
 							await closed;
@@ -307,7 +341,7 @@ for (const host of selectedHosts) {
 						} finally {
 							allowDocument.resolve();
 						}
-						await Promise.all([click, page.waitForURL(harness.issuer + '/sign-in')]);
+						await page.waitForURL(harness.issuer + '/sign-in');
 						expect(
 							await page.evaluate((storageKey) => localStorage.getItem(storageKey), key),
 						).toBeNull();

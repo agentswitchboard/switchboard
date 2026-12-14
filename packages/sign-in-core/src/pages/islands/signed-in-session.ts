@@ -35,13 +35,14 @@ export function createSignedInSession(props: {
 	readonly navigation: SignedInNavigationState;
 	readonly ports: PersonLinkCallPorts;
 	readonly queryClient: QueryClient;
+	readonly assignDocument?: (href: string) => void;
 	readonly replaceDocument: (href: string) => void;
 	readonly pathname: () => string;
 }): SignedInSession {
 	let taskMemory: DeferredTaskMemory | null = null;
 	let signingOut: Promise<void> | undefined;
 	let leaving = false;
-	const { navigation, replaceDocument } = props;
+	const { navigation, replaceDocument, assignDocument = replaceDocument } = props;
 	const store = createPersonLinkStore({
 		organizationId: navigation.activeOrganization.organizationId,
 		ports: props.ports,
@@ -62,7 +63,11 @@ export function createSignedInSession(props: {
 			knownOrganizationIds: navigation.choices.map((choice) => choice.organizationId),
 		});
 	}
-	function leave(href: string, cleanup?: Cleanup): void {
+	function leave(
+		href: string,
+		navigate: (href: string) => void = replaceDocument,
+		cleanup?: Cleanup,
+	): void {
 		if (leaving) return;
 		leaving = true;
 		store.close();
@@ -70,20 +75,20 @@ export function createSignedInSession(props: {
 			try {
 				clear(cleanup);
 			} finally {
-				replaceDocument(href);
+				navigate(href);
 			}
 		} else {
 			void import('./agent-surface/agent-surface-sign-out')
 				.then(clear)
 				.catch(() => {})
-				.finally(() => replaceDocument(href));
+				.finally(() => navigate(href));
 		}
 	}
 	function signOut(): Promise<void> {
 		signingOut ??= import('./agent-surface/agent-surface-sign-out')
 			.then(async (cleanup) => {
 				await postSignOut(fetch);
-				leave('/sign-in', cleanup);
+				leave('/sign-in', replaceDocument, cleanup);
 			})
 			.catch((error: unknown) => {
 				signingOut = undefined;
@@ -95,7 +100,7 @@ export function createSignedInSession(props: {
 		store,
 		signOut,
 		leave,
-		switchOrganization: () => leave('/approvals'),
+		switchOrganization: () => leave('/approvals', assignDocument),
 		rememberTasks: (tasks) => {
 			taskMemory = tasks;
 		},
