@@ -22,6 +22,7 @@ import {
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import { confirmBrowserPasskey } from '#sign-in-core/pages/islands/passkey-step-up';
 
+import { usePersonLinkStore } from '../person-link-store';
 import {
 	createWorkspaceCommitPort,
 	createRemovePasskeyCommitPort,
@@ -32,7 +33,6 @@ import {
 	type CardValues,
 	type CommitOutcome,
 } from './commits/index';
-
 export interface AgentCommitPorts {
 	readonly personLink?: PersonLinkCallPorts;
 	readonly passkeyPorts?: Pick<PasskeyManagementPorts, 'list' | 'remove'>;
@@ -56,6 +56,7 @@ export function useAgentCommit(options: {
 	readonly dialog: React.ReactElement | null;
 } {
 	const { ports, navigation, taskRef, store, notice, applyWrite } = options;
+	const shared = usePersonLinkStore();
 	const stepUp = useCardCommitStepUp({
 		verify: verifySecondFactor,
 		...(navigation.hasEnrolledPasskey === false ? {} : { confirmPasskey: confirmBrowserPasskey }),
@@ -66,14 +67,14 @@ export function useAgentCommit(options: {
 	React.useLayoutEffect(
 		() => () => {
 			pending.current = null;
-			link.current?.close();
+			if (!shared) link.current?.close();
 			link.current = null;
 		},
-		[],
+		[shared],
 	);
 
 	function finish(attemptId: string, outcome: CommitOutcome): void {
-		if (pending.current !== attemptId) return;
+		if (pending.current !== attemptId || shared?.isActive() === false) return;
 		pending.current = null;
 		const current = taskRef.current;
 		if (!current || current.draft?.commitAttempt?.attemptId !== attemptId) return;
@@ -106,10 +107,12 @@ export function useAgentCommit(options: {
 				notice('You can’t create a workspace right now.');
 				return;
 			}
-			link.current ??= createOrganizationAdminLink({
-				organizationId: navigation.activeOrganization.organizationId,
-				ports: ports.personLink,
-			});
+			link.current ??=
+				shared?.link ??
+				createOrganizationAdminLink({
+					organizationId: navigation.activeOrganization.organizationId,
+					ports: ports.personLink,
+				});
 			port = createWorkspaceCommitPort({
 				link: link.current,
 				confirmSecondFactor: stepUp.confirmSecondFactor,

@@ -1,0 +1,251 @@
+// @vitest-environment jsdom
+import { onlineManager } from '@tanstack/react-query';
+import { createElement, act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, expectTypeOf, it, vi } from 'vitest';
+
+import type {
+	PersonLinkCallAnswer,
+	LinkCallRefusal,
+} from '#sign-in-core/person-link/person-link-calls';
+
+import { OrganizationAdmin } from './organization-admin';
+import {
+	organizationId,
+	firstOperationId,
+	scriptedCentral,
+	workspaceEntry,
+	overviewDefaultReply,
+	creates,
+	submitCreate,
+} from './organization-admin-test-harness';
+import {
+	createSignedInQueryClient,
+	centralQueryKey,
+	signInQueryKey,
+	organizationAdminOverviewQueryOptions,
+	createWorkspaceMutationOptions,
+	PersonLinkQueryFailure,
+	type PersonLinkQueryError,
+} from './person-link-query-factories';
+import { createPersonLinkStore, PersonLinkStoreProvider } from './person-link-store';
+
+const create = {
+	call: 'createOrganizationWorkspace',
+	body: { name: 'Test', description: '', operationId: firstOperationId },
+} as const;
+const defaults = {
+	retry: false,
+	networkMode: 'always',
+	refetchOnWindowFocus: false,
+	refetchOnReconnect: false,
+};
+afterEach(() => {
+	onlineManager.setOnline(true);
+	vi.unstubAllGlobals();
+	document.body.replaceChildren();
+});
+
+it('renders a restricted audit and the accessible directory on the shared ordered link', async () => {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	const entry = workspaceEntry(firstOperationId, 'Accessible');
+	const central = scriptedCentral({
+		reply: ({ call }) => ({
+			kind: 'answer',
+			body:
+				call === 'readOrganizationChangeRecords'
+					? { result: 'refused', reason: { kind: 'notPermitted' } }
+					: { workspaces: [entry], next: null },
+		}),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const options = organizationAdminOverviewQueryOptions({
+		store,
+		link: store.link,
+		confirmSecondFactor: async () => false,
+		nextId: central.ports.nextId,
+	});
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	try {
+		await act(async () => {
+			root.render(
+				createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					createElement(OrganizationAdmin, {
+						organizationId,
+						organizationName: 'Test',
+						operationId: firstOperationId,
+						showPeopleLink: false,
+						ports: central.ports,
+					}),
+				),
+			);
+		});
+		expect(store.queryClient.getQueryData(options.queryKey)).toMatchObject({
+			kind: 'loaded',
+			auditAccess: 'restricted',
+			records: [],
+			workspaceEntries: [entry],
+			workspaces: [{ name: 'Accessible' }],
+		});
+		expect(document.querySelector('#workspaces')?.textContent).toContain('Accessible');
+		expect(document.body.textContent).toContain(
+			'Organization change records require audit access.',
+		);
+		expect(central.linksOpened()).toBe(1);
+		expect(central.sent.map((item) => item.call)).toEqual([
+			'readOrganizationChangeRecords',
+			'listOrganizationWorkspaces',
+		]);
+	} finally {
+		await act(async () => root.unmount());
+		store.close();
+	}
+});
+
+it('keeps an uncertain operation across real Manage unmounts without replaying it', async () => {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	const central = scriptedCentral({
+		reply: (sent) =>
+			sent.call === create.call ? { kind: 'close', code: 4104 } : overviewDefaultReply(sent),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	async function mount(): Promise<void> {
+		await act(async () =>
+			root.render(
+				createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					createElement(OrganizationAdmin, {
+						organizationId,
+						organizationName: 'Test',
+						operationId: central.ports.nextId(),
+						showPeopleLink: false,
+						ports: central.ports,
+					}),
+				),
+			),
+		);
+	}
+	try {
+		await mount();
+		await submitCreate('Test');
+		await act(async () => root.render(null));
+		await mount();
+		expect(creates(central)).toHaveLength(1);
+		await submitCreate('Test');
+		await submitCreate('Different');
+		const sent = creates(central);
+		expect(sent).toHaveLength(3);
+		expect(sent[1]?.body).toEqual(sent[0]?.body);
+		expect(sent[2]?.body['operationId']).not.toBe(sent[0]?.body['operationId']);
+	} finally {
+		await act(async () => root.unmount());
+		store.close();
+	}
+});
+
+it('settles offline mutations without pausing or transmitting a frame on reconnect', async () => {
+	const central = scriptedCentral({ reply: overviewDefaultReply });
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const client = store.queryClient;
+	client.mount();
+	try {
+		expect(client.getDefaultOptions()).toMatchObject({ queries: defaults, mutations: defaults });
+		onlineManager.setOnline(false);
+		expect(await store.call(create, async () => true)).toEqual({ kind: 'unavailable' });
+		const mutation = client.getMutationCache().getAll()[0];
+		expect(mutation?.options).toMatchObject(defaults);
+		expect(mutation?.state).toMatchObject({
+			status: 'error',
+			isPaused: false,
+			error: { detail: { kind: 'unavailable' } },
+		});
+		onlineManager.setOnline(true);
+		await client.resumePausedMutations();
+		expect(central.sent).toEqual([]);
+		expect(central.linksOpened()).toBe(0);
+	} finally {
+		client.unmount();
+		store.close();
+	}
+});
+
+it('does not retry a failed read or cache its refusal as data', async () => {
+	const central = scriptedCentral({
+		reply: () => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const options = organizationAdminOverviewQueryOptions({
+		store,
+		link: store.link,
+		nextId: central.ports.nextId,
+		confirmSecondFactor: async () => false,
+	});
+	expect(options).toMatchObject(defaults);
+	await expect(store.queryClient.fetchQuery(options)).rejects.toMatchObject({
+		detail: { kind: 'link-refused', reason: { kind: 'notPermitted' } },
+	});
+	expect(central.sent).toHaveLength(1);
+	expect(store.queryClient.getQueryData(options.queryKey)).toBeUndefined();
+	store.close();
+});
+
+it('preserves the exact refusal union in mutation errors and the original domain outcome', async () => {
+	type Refusal = Extract<
+		PersonLinkCallAnswer<'createOrganizationWorkspace'>,
+		{ result: 'refused' }
+	>['reason'];
+	type Failure = PersonLinkQueryError<Refusal>;
+	expectTypeOf<
+		Extract<Failure, { kind: 'link-refused' }>['reason']
+	>().toEqualTypeOf<LinkCallRefusal>();
+	expectTypeOf<Extract<Failure, { kind: 'call-refused' }>['reason']>().toEqualTypeOf<Refusal>();
+	const reason = { kind: 'conflict' } as const;
+	const central = scriptedCentral({
+		reply: () => ({ kind: 'answer', body: { result: 'refused', reason } }),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const options = createWorkspaceMutationOptions(store.getSnapshot(), async () => ({
+		kind: 'answered',
+		answer: { result: 'refused', reason },
+	}));
+	expectTypeOf<NonNullable<typeof options.onError>>()
+		.parameter(0)
+		.toEqualTypeOf<PersonLinkQueryFailure<Refusal>>();
+	expect(await store.call(create, async () => false)).toEqual({
+		kind: 'answered',
+		answer: { result: 'refused', reason },
+	});
+	const error = store.queryClient.getMutationCache().getAll()[0]?.state.error;
+	expect(error).toBeInstanceOf(PersonLinkQueryFailure);
+	expect(error).toMatchObject({ detail: { kind: 'call-refused', reason } });
+	expect(central.sent).toHaveLength(1);
+	store.close();
+});
+
+it('keys reads by semantic parameters and session, never by wire IDs', () => {
+	const params = { requestId: 'request', operationId: 'operation', correlationId: 'correlation' };
+	const key = centralQueryKey(12, organizationId, 'readPersonApproval', params);
+	expect(key).toEqual([
+		'central',
+		12,
+		organizationId,
+		'readPersonApproval',
+		{ requestId: 'request' },
+	]);
+	expect(signInQueryKey(12, 'context', params)).toEqual([
+		'sign-in',
+		12,
+		'context',
+		{ requestId: 'request' },
+	]);
+	const client = createSignedInQueryClient();
+	client.setQueryData(key, 'scoped');
+	expect(
+		client.getQueryData(centralQueryKey(13, organizationId, 'readPersonApproval', params)),
+	).toBeUndefined();
+	client.clear();
+});

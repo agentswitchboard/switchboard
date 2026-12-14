@@ -45,6 +45,7 @@ function failedRead<Value>(outcome: FailedOutcome): BoardLoadable<Value> {
 	switch (outcome.kind) {
 		case 'link-refused':
 			return { kind: 'failed', message: `Switchboard refused the read (${outcome.reason.kind}).` };
+		case 'signed-out':
 		case 'unavailable':
 		case 'not-confirmed':
 			return { kind: 'failed', message: noAnswerWords };

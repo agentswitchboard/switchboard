@@ -42,7 +42,6 @@ import {
 	type OrganizationAdminLink,
 	type PersonLinkCallPorts,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
-import { StepUpConfirmation } from '#sign-in-core/pages/islands/organization-admin-step-up';
 import {
 	loadPersonApprovalsInbox,
 	mapM2DecideAnswerToWireAnswer,
@@ -53,11 +52,18 @@ import {
 	shownApprovalViews,
 	submitPersonApprovalDecision,
 	type FocusedApprovalRead,
-	type PersonApprovalDecisionOutcome,
 	type PersonApprovalSettlement,
 } from '#sign-in-core/pages/islands/person-approvals-calls';
 import type { WireApprovalRequestView } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
+
+import {
+	notPermittedWords,
+	decisionOutcomeWords,
+	unreadAfterDecisionNotice,
+} from './approval-decision-notices';
+import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
+import { usePersonLinkStore } from './person-link-store';
 
 export interface LiveApprovalsViewProps {
 	readonly canCreateWorkspace?: boolean;
@@ -98,44 +104,13 @@ interface RetainedDecision {
 	readonly operationId: string;
 }
 
-const notPermittedWords = 'You do not have permission to decide approvals in this organization.';
 const unavailableWords = 'Approvals are unavailable right now. Refresh to try again.';
 const historyUnavailableWords =
 	'Older approval history could not be loaded right now. Waiting approvals are still shown.';
 export const moreWaitingWords =
 	'Showing the newest waiting approvals; more waiting requests remain in Central.';
-const unreadAfterDecisionWords =
-	'Its latest state could not be read from central. Refresh to try again.';
 
-/** What the person is told when central answered a decision but the request could not be read. */
-export function unreadAfterDecisionNotice(outcome: PersonApprovalDecisionOutcome): string {
-	return `${decisionOutcomeWords(outcome) ?? 'Your decision was saved.'} ${unreadAfterDecisionWords}`;
-}
-
-/** What the person is told about central's answer to their decision, if anything. */
-export function decisionOutcomeWords(outcome: PersonApprovalDecisionOutcome): string | null {
-	switch (outcome.kind) {
-		case 'savedDecision':
-			return null;
-		case 'alreadyDecided':
-			return 'This request was already decided.';
-		case 'tooLate':
-			return 'This request ended before your decision arrived.';
-		case 'invalid':
-			return `Central did not accept that answer (${outcome.reason.reason.kind}).`;
-		case 'notVisible':
-			return 'This request is no longer visible to you.';
-		case 'operationConflict':
-			return 'That decision conflicts with an earlier one. Choose again.';
-		case 'not-permitted':
-			return notPermittedWords;
-		case 'unavailable':
-			return 'Central did not answer. Your decision is safe to send again.';
-		default:
-			return outcome satisfies never;
-	}
-}
-
+export { decisionOutcomeWords, unreadAfterDecisionNotice };
 function withoutRequest(set: ReadonlySet<string>, requestId: string): ReadonlySet<string> {
 	const next = new Set(set);
 	next.delete(requestId);
@@ -156,6 +131,7 @@ function agentItem(item: ApprovalWorkbenchItem): PublishedAgentLocation['visible
 
 export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactElement {
 	const { organizationId, personLink, onWaitingCountChange, focusedApprovalId } = props;
+	const shared = usePersonLinkStore();
 	const now = props.now ?? Date.now;
 	const [deadlineTick, setDeadlineTick] = React.useState(now);
 	React.useEffect(() => {
@@ -241,28 +217,31 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): React.ReactEle
 		[reloadSessions],
 	);
 
-	/**
-	 * This organization's link, created on first use. The focused panel's effect runs before this
-	 * view's own (children first), so whichever asks first creates it; the effect below closes it.
-	 */
+	// The focused panel can ask before the parent effect runs.
 	const ensureLink = React.useCallback((): OrganizationAdminLink => {
 		const existing = linkRef.current;
 		if (existing !== null) return existing;
-		const created = createOrganizationAdminLink({ organizationId, ports: personLink });
+		const created: OrganizationAdminLink = shared
+			? {
+					...shared.link,
+					call: (request, confirm) =>
+						shared.call(request, confirm, () => linkRef.current === created),
+				}
+			: createOrganizationAdminLink({ organizationId, ports: personLink });
 		linkRef.current = created;
 		return created;
-	}, [organizationId, personLink]);
+	}, [organizationId, personLink, shared]);
 
 	React.useEffect(() => {
 		const link = ensureLink();
 		retainedDecisions.current.clear();
 		void reload(link);
 		return (): void => {
-			link.close();
+			if (!shared) link.close();
 			if (linkRef.current === link) linkRef.current = null;
 			closeSessions(link);
 		};
-	}, [ensureLink, reload, closeSessions]);
+	}, [ensureLink, reload, closeSessions, shared]);
 
 	/** Reads the focused ID as a live approval on this organization's link; a visible one leads. */
 	const readFocusedLiveApproval = React.useCallback(

@@ -4,24 +4,25 @@ import {
 	type PasskeyListItem,
 	type TotpStatus,
 } from '@agent-collaboration/switchboard-auth-ui/admin';
-import {
-	FactorSetupView,
-	RecoveryCodesView,
-} from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import { Alert, AlertDescription, toast } from '@agent-collaboration/switchboard-ui';
 import * as React from 'react';
 import { z } from 'zod';
 
-import {
-	signOutFailureMessage,
-	switchboardSignOutPath,
-} from '#sign-in-core/contracts/sign-in-navigation';
+import { signOutFailureMessage } from '#sign-in-core/contracts/sign-in-navigation';
 import {
 	LinkedAccounts,
 	type LinkedAccountsPorts,
 } from '#sign-in-core/pages/islands/linked-accounts';
-import { StepUpConfirmation } from '#sign-in-core/pages/islands/organization-admin-step-up';
 
+import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
+import { postSignOut, SessionContext } from './signed-in-session';
+
+const FactorSetupView = React.lazy(async () => ({
+	default: (await import('@agent-collaboration/switchboard-auth-ui/ceremony')).FactorSetupView,
+}));
+const RecoveryCodesView = React.lazy(async () => ({
+	default: (await import('@agent-collaboration/switchboard-auth-ui/ceremony')).RecoveryCodesView,
+}));
 export type PasskeyMutationResult = boolean | 'step-up-required';
 
 export interface PasskeyManagementPorts {
@@ -85,6 +86,7 @@ export function LiveSecurityView(props: {
 	const [factorStatus, setFactorStatus] = React.useState<string | null>(null);
 	const [factorNeedsOwnerReadyFallback, setFactorNeedsOwnerReadyFallback] = React.useState(false);
 	const [stepUpShown, setStepUpShown] = React.useState(false);
+	const session = React.useContext(SessionContext);
 	const [signOutBusy, setSignOutBusy] = React.useState(false);
 	const [signOutError, setSignOutError] = React.useState<string | null>(null);
 	const pendingConfirmations = React.useRef<((confirmed: boolean) => void)[]>([]);
@@ -405,16 +407,15 @@ export function LiveSecurityView(props: {
 		if (signOutBusy) return;
 		setSignOutBusy(true);
 		setSignOutError(null);
-		void requestFetch(switchboardSignOutPath, { method: 'POST', redirect: 'manual' })
-			.then((response): void => {
-				if (response.type !== 'opaqueredirect') throw new Error(signOutFailureMessage);
-				location.replace('/sign-in');
-			})
-			.catch((): void => {
-				if (!mounted.current) return;
-				setSignOutBusy(false);
-				setSignOutError(signOutFailureMessage);
-			});
+		void (
+			session
+				? session.signOut()
+				: postSignOut(requestFetch).then(() => location.replace('/sign-in'))
+		).catch((): void => {
+			if (!mounted.current) return;
+			setSignOutBusy(false);
+			setSignOutError(signOutFailureMessage);
+		});
 	}
 
 	if (factorModal.kind === 'totp-setup') {

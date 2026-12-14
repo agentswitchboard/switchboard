@@ -3,8 +3,9 @@ import * as React from 'react';
 import { z } from 'zod';
 
 import type { SecondFactorCode } from '#sign-in-core/pages/islands/organization-admin-calls';
-import { StepUpConfirmation } from '#sign-in-core/pages/islands/organization-admin-step-up';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
+
+import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
 
 /** What sign-in answered one people change with. */
 export type PeopleChangeOutcome =

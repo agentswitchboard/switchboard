@@ -15,9 +15,6 @@ import * as React from 'react';
 
 import {
 	signOutFailureMessage,
-	approvalContinuationSearch,
-	parseApprovalsDeeplinkPath,
-	switchboardSignOutPath,
 	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import {
@@ -36,6 +33,9 @@ import {
 import type { PasskeyManagementPorts } from '#sign-in-core/pages/islands/live-security-view';
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
+import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
+
+import type { OrganizationAdminLink } from './organization-admin-calls';
 import {
 	browserSessionStorage,
 	organizationSwitchRefusedWords,
@@ -43,18 +43,18 @@ import {
 	setActivePersonOrganization,
 	switchPersonOrganization,
 	takeOrganizationSwitchRefusal,
-} from '#sign-in-core/pages/islands/person-organization-choice';
-import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
-
+} from './organization-switch';
+import { SessionContext, postSignOut } from './signed-in-session';
 function lazyComposeSender(
 	organizationId: OrganizationId,
 	ports: PersonLinkCallPorts,
+	link?: OrganizationAdminLink,
 ): ComposeRequestSender {
 	let sender: Promise<ComposeRequestSender> | undefined;
 	return async (request) => {
 		sender ??= import('#sign-in-core/pages/islands/person-link-compose-sender')
 			.then(({ createPersonLinkComposeSender }) =>
-				createPersonLinkComposeSender({ organizationId, ports }),
+				createPersonLinkComposeSender({ organizationId, ports, ...(link ? { link } : {}) }),
 			)
 			.catch((error: unknown): never => {
 				sender = undefined;
@@ -64,16 +64,6 @@ function lazyComposeSender(
 	};
 }
 
-function observeTokenMint(response: Response): Response {
-	if (response.status === 401 || response.status === 303 || response.type === 'opaqueredirect') {
-		const target = parseApprovalsDeeplinkPath(location.pathname);
-		location.replace(
-			'/sign-in' + (target.kind === 'deeplink' ? approvalContinuationSearch(target.requestId) : ''),
-		);
-	}
-	return response;
-}
-
 export const signedInPersonLink: PersonLinkCallPorts = {
 	nextId: mintBrowserUuidV7,
 	openPersonLink: (organizationId) =>
@@ -81,13 +71,12 @@ export const signedInPersonLink: PersonLinkCallPorts = {
 			organizationId,
 			ports: {
 				WebSocket,
-				fetch: (input, init) =>
-					fetch(input, { ...init, redirect: 'manual' }).then(observeTokenMint),
+				fetch: (input, init) => fetch(input, { ...init, redirect: 'manual' }),
 				consumePrebootTokenResponse: (id) => {
 					const preboot = window['__switchboardPrebootWebToken'];
 					if (preboot?.organizationId !== id) return undefined;
 					delete window['__switchboardPrebootWebToken'];
-					return preboot.promise.then(observeTokenMint);
+					return preboot.promise;
 				},
 			},
 		}),
@@ -172,6 +161,7 @@ export function SignedInAppShell(props: ShellProps): React.ReactElement {
 
 function SwitchboardFrame(props: ShellProps): React.ReactElement {
 	const { navigation, personLink, onSendComposeRequest } = props;
+	const session = React.useContext(SessionContext);
 	const activeOrganizationId = navigation.activeOrganization.organizationId;
 	const [composeDraftStorage] = React.useState((): ComposeDraftStorage | null =>
 		props.composeDraftStorage === undefined ? browserLocalStorage() : props.composeDraftStorage,
@@ -179,8 +169,8 @@ function SwitchboardFrame(props: ShellProps): React.ReactElement {
 	const sendComposeRequest = React.useMemo((): ComposeRequestSender | null => {
 		if (onSendComposeRequest !== undefined) return onSendComposeRequest;
 		if (personLink === undefined) return null;
-		return lazyComposeSender(activeOrganizationId, personLink);
-	}, [onSendComposeRequest, personLink, activeOrganizationId]);
+		return lazyComposeSender(activeOrganizationId, personLink, session?.store.link);
+	}, [onSendComposeRequest, personLink, activeOrganizationId, session]);
 	const [status] = React.useState((): string =>
 		takeOrganizationSwitchRefusal(browserSessionStorage()) ? organizationSwitchRefusedWords : '',
 	);
@@ -188,14 +178,6 @@ function SwitchboardFrame(props: ShellProps): React.ReactElement {
 	const switchingRef = React.useRef(false);
 	const signOutPendingRef = React.useRef(false);
 	const [taskMemory, setTaskMemory] = React.useState<DeferredTaskMemory | null>(null);
-
-	React.useEffect(() => {
-		function revalidate(event: PageTransitionEvent): void {
-			if (event.persisted) location.reload();
-		}
-		window.addEventListener('pageshow', revalidate);
-		return (): void => window.removeEventListener('pageshow', revalidate);
-	}, []);
 
 	const visibleRoutes: SwitchboardDestination[] = ['approvals'];
 	if (navigation.showOrganizationAdmin) visibleRoutes.push('workspaces');
@@ -207,9 +189,10 @@ function SwitchboardFrame(props: ShellProps): React.ReactElement {
 			return;
 		}
 		switchingRef.current = true;
+		session?.store.close();
 		void switchPersonOrganization(organizationId, {
 			setActive: setActivePersonOrganization,
-			replace: (): void => location.assign('/approvals'),
+			replace: (): void => (session ? session.switchOrganization() : location.assign('/approvals')),
 			showRefusal: (): void => rememberOrganizationSwitchRefusal(browserSessionStorage()),
 		});
 	}
@@ -218,27 +201,24 @@ function SwitchboardFrame(props: ShellProps): React.ReactElement {
 		if (signOutPendingRef.current) return;
 		signOutPendingRef.current = true;
 		setSignOutError(null);
-		// Load cleanup before the POST. After the session ends, clearing tasks
-		// and redirecting must not depend on another network request.
-		void import('./agent-surface/agent-surface-sign-out')
-			.then(async ({ clearAgentSurfaceForPerson }): Promise<void> => {
-				const response = await fetch(switchboardSignOutPath, {
-					method: 'POST',
-					redirect: 'manual',
-				});
-				if (response.type !== 'opaqueredirect') throw new Error(signOutFailureMessage);
-				clearAgentSurfaceForPerson({
-					taskMemory,
-					storage: browserLocalStorage(),
-					personId: navigation.personId ?? 'anon',
-				});
-				location.replace('/sign-in');
-			})
-			.catch((): void => {
-				signOutPendingRef.current = false;
-				setSignOutError(signOutFailureMessage);
-				toast.error(signOutFailureMessage);
-			});
+		const signOut =
+			session?.signOut() ??
+			import('./agent-surface/agent-surface-sign-out').then(
+				async ({ clearAgentSurfaceForPerson }) => {
+					await postSignOut(fetch);
+					clearAgentSurfaceForPerson({
+						taskMemory,
+						storage: browserLocalStorage(),
+						personId: navigation.personId ?? 'anon',
+					});
+					location.replace('/sign-in');
+				},
+			);
+		void signOut.catch((): void => {
+			signOutPendingRef.current = false;
+			setSignOutError(signOutFailureMessage);
+			toast.error(signOutFailureMessage);
+		});
 	}
 
 	const accountEmail = navigation.accountEmail ?? '';
@@ -253,7 +233,7 @@ function SwitchboardFrame(props: ShellProps): React.ReactElement {
 				{...(props.onNavigate ? { onNavigate: props.onNavigate } : {})}
 				navigation={navigation}
 				{...(taskMemory === null ? {} : { taskMemory })}
-				onMemoryReady={setTaskMemory}
+				onMemoryReady={session?.rememberTasks ?? setTaskMemory}
 				centralWaitingCount={props.centralWaitingCount ?? 0}
 				knownPasskeys={props.knownPasskeys ?? []}
 				knownWorkspaces={props.knownWorkspaces ?? []}

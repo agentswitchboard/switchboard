@@ -1,6 +1,6 @@
-# Signed-in SPA shell & composition (V1, V2)
+# Signed-in SPA shell, composition, Person Link persistence & Query layer (V1–V5)
 
-Verification for the unified zero-SSR signed-in SPA shell (`/approvals`, `/approvals/<uuidv7>`, `/organization-admin`, `/people`, `/me`), authoritative `GET /api/fleet/signed-in-route-context` admission, unified strict CSP with selective 60s `/ws/web-token` preboot, isolated ceremony/`/device`/legacy-people documents, build-time private route composition (`spa-route` and `document-link`), and the Layer 1/3A router and network purity gate.
+Verification for the unified zero-SSR signed-in SPA shell (`/approvals`, `/approvals/<uuidv7>`, `/organization-admin`, `/people`, `/me`), authoritative `GET /api/fleet/signed-in-route-context` admission, unified strict CSP with selective 60s `/ws/web-token` preboot, isolated ceremony/`/device`/legacy-people documents, build-time private route composition (`spa-route` and `document-link`), the Layer 1/3A router and network purity gate, the application-scoped `/ws/web` `PersonLinkStore` (single-socket persistence, generation-coordinated step-up, `operationId` retention, bfcache `pageshow` reload, unified sign-out teardown, and `401`/`303` `SignedOut` transition), and the TanStack Query v5 data layer (`retry: false`, `networkMode: 'always'`, closed `PersonLinkQueryError` unions, and restricted-audit domain state).
 
 ## Prerequisites
 
@@ -37,6 +37,27 @@ pnpm exec vitest run --config vitest.config.ts --project unit \
   packages/sign-in-core/src/pages/island-lazy-markdown-chunks.unit.test.ts
 ```
 
+## Person Link persistence and Query layer (V3, V4, V5)
+
+### 3. Dual-host Chromium single-socket persistence, bfcache reload, unified sign-out & `401`/`303` `SignedOut` (`V3`)
+
+```sh
+SIGN_IN_TEST_HOST=node pnpm exec vitest run --project e2e-host \
+  packages/sign-in-test-support/src/signed-in-person-link-persistence.host.e2e.test.ts
+SIGN_IN_TEST_HOST=cloudflare pnpm exec vitest run --project e2e-host \
+  packages/sign-in-test-support/src/signed-in-person-link-persistence.host.e2e.test.ts
+```
+
+Omitting `SIGN_IN_TEST_HOST` executes both `node` (SQLite) and `cloudflare` (`workerd` + D1) in one run. Pass `-t "<case title>"` to isolate a single case during diagnosis.
+
+### 4. Deterministic `PersonLinkStore` step-up concurrency, close `4104`, `operationId` retention & Query factories (`V4`, `V5`)
+
+```sh
+pnpm exec vitest run --config vitest.config.ts --project unit \
+  packages/sign-in-core/src/pages/islands/person-link-store.unit.test.ts \
+  packages/sign-in-core/src/pages/islands/person-link-query-factories.unit.test.ts
+```
+
 ## Required observations
 
 Report exact commands, exit codes, pass/fail/skip counts, and every observation below:
@@ -57,9 +78,23 @@ Report exact commands, exit codes, pass/fail/skip counts, and every observation 
   - Unmodified primary clicks (`button: 0`, no modifiers) on `spa-route` intercept (`defaultPrevented === true`) and keep one mounted shell frame; modified/middle clicks (`metaKey`, `ctrlKey`, `shiftKey`, `altKey`, `button: 1`) and `document-link` clicks preserve native anchor behavior (`defaultPrevented === false`).
   - Public `createSignedInApp()` exposes only core routes with zero downstream identifiers in manifests, sources, or embedded assets.
   - `ui-architecture-gates.unit.test.ts` rejects planted `@tanstack/react-router`, `@tanstack/router-core`, and `fetch` references across `packages/switchboard-ui/src` and `packages/switchboard-auth-ui/src`.
+- **Single-socket persistence across tabs (`V3`):** On both `node` and `cloudflare`, traversing `/me` -> `/people` -> `/approvals` -> `/organization-admin` (both Boards & Inbox and Manage sub-tabs) -> `/me` -> browser Back records exactly `mintCount === 1` (`POST .../ws/web-token`) and `wsOpenCount === 1` (`central.passages.length === 1`), with `0` `securitypolicyviolation` events, `0` `pageerror` events, `0` Central wire violations, and clean browser/harness teardown (no lingering browser or harness processes).
+- **bfcache `pageshow` `persisted` reload, unified Security sign-out late-reply fencing & `401`/`303` `SignedOut` (`V3`):**
+  - App-root `pageshow` listener triggers an immediate document reload on `persisted === true` after sign-out or organization switch before any person-scoped interaction or late reply mutates DOM.
+  - Signing out from the Security view (`/me`) executes the same unified teardown as shell sign-out: closes the shared `/ws/web` socket, clears Agent Surface and Query cache state, fences any in-flight late reply so stale data never renders, and navigates to `/sign-in`.
+  - A `401` or `303` (including `opaqueredirect` under `redirect: 'manual'`) response from `/ws/web-token` minting transitions `PersonLinkStore` to `SignedOut` without a recovery-mint retry loop and performs full document navigation to `/sign-in` (preserving `?approval=<uuidv7>` on focused approval routes).
+- **Step-up concurrency, close `4104` & `operationId` retention (`V4`):** Under injected clocks and event barriers in `person-link-store.unit.test.ts`:
+  - Concurrent `call()` and `sendOnce()` refusals with `secondFactorRequired` on connection generation `G` open at most one session-scoped confirmation modal naming the initiating action without deadlocking the transport queue, retire generation `G` once on confirmation, and retry each still-authorized call at most once with its original `operationId` and a fresh `correlationId`.
+  - Declining confirmation or receiving a second `secondFactorRequired` settles explicitly as `not-confirmed` or refused without sending an unauthorized write or looping.
+  - Disconnecting (including close `4104`) after sending a write triggers zero automatic write replay; explicit retry after navigating away and back reuses the retained `operationId` for an unchanged payload and mints a fresh `operationId` when the payload changes.
+  - `401`/`303` mint refusal transitions directly to `SignedOut` without looping.
+- **TanStack Query v5 factories & typed errors (`V5`):** In `person-link-query-factories.unit.test.ts`:
+  - Central queries and mutations run with `retry: false`, `networkMode: 'always'`, `refetchOnWindowFocus: false`, and `refetchOnReconnect: false`; when `onlineManager.setOnline(false)` is active, a mutation settles immediately as `unavailable` and sends zero deferred frames when returning online (`onlineManager.setOnline(true)`).
+  - Blocking transport and call refusals map to the closed `PersonLinkQueryError<TCallRefusal>` discriminated union with zero bare `reason: string` erasure, and query keys omit ephemeral `correlationId`/`operationId` values.
+  - When `readOrganizationChangeRecords` returns `notPermitted` while `listOrganizationWorkspaces` succeeds, the overview query resolves cleanly with `auditAccess: 'restricted'` instead of failing the route.
 
 ## Known limits & open boundaries
 
-- **Layer 1 `SwitchboardShell` click interception (`A3`):** Primary-click interception on `SwitchboardShell` anchor links (rail, drawer, phone tabs, account menu, approvals chip) and the extra-navigation overflow prop live in `packages/switchboard-ui`. Until that Layer 1 seam lands, the `link` click mode in `signed-in-spa-navigation.host.e2e.test.ts` fails on real shell anchor clicks while the `history` mode exercises the SPA router, admission loader, CSP, and state survival end-to-end.
-- **Local fixture scope:** Local browser suites run against controlled identity providers, stubbed Turnstile, seeded passkey/device rows, and the loopback stand-in Central approvals server. They do not establish live Central admission, hosted Cloudflare edge caching or Worker bindings, live OAuth providers, physical WebAuthn authenticators, or iOS Safari back/forward cache behavior.
+- **Local fixture scope:** Local browser suites run against controlled identity providers, stubbed Turnstile, seeded passkey/device rows, and the loopback stand-in Central server. They do not establish live Central admission, hosted Cloudflare edge caching or Worker bindings, live OAuth providers, physical WebAuthn authenticators, multi-minute idle carrier/NAT WebSocket drops, or physical iOS Safari back/forward cache behavior.
+- **Browser bfcache & multi-window boundaries:** Headless Chromium does not retain real bfcache entries for `Cache-Control: no-store` documents or pages with open WebSockets, so `V3` exercises the app-root `pageshow` guard via synthetic `PageTransitionEvent('pageshow', { persisted: true })`. Cross-window `BroadcastChannel` Query cache synchronization across separate browser tabs is out of scope.
 - **Downstream private integration:** Real private distribution bundle integration and downstream symbol-leakage scans against public build artifacts remain outside the public synthetic unit proof.
