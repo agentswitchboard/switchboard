@@ -1,3 +1,4 @@
+/** @jsxImportSource react */
 import { useCallback, type ReactElement } from 'react';
 import { z } from 'zod';
 
@@ -5,7 +6,6 @@ import type { SecondFactorCode } from '#sign-in-core/pages/islands/organization-
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
-/** @jsxImportSource react */
 import { useConfirmationQueue } from './island-subscriptions';
 
 /** What sign-in answered one people change with. */

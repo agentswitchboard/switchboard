@@ -1,3 +1,4 @@
+/** @jsxImportSource react */
 import type { ReactElement } from 'react';
 
 import type {
@@ -6,7 +7,6 @@ import type {
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import { StepUpConfirmation } from '#sign-in-core/pages/islands/organization-admin-step-up';
 
-/** @jsxImportSource react */
 import { useConfirmationQueue } from '../../island-subscriptions';
 
 export interface CardCommitStepUp {

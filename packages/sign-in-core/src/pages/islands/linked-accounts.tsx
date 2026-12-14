@@ -1,3 +1,4 @@
+/** @jsxImportSource react */
 import { useState, useMemo, useSyncExternalStore, type ReactElement } from 'react';
 import { z } from 'zod';
 
@@ -9,7 +10,6 @@ import {
 import type { SecondFactorCode } from '#sign-in-core/pages/islands/organization-admin-calls';
 
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
-/** @jsxImportSource react */
 import { createIslandStore, useConfirmationQueue, useMountedRef } from './island-subscriptions';
 
 /**

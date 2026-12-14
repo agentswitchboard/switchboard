@@ -186,7 +186,8 @@ export function FocusedApprovalPanel(props: FocusedApprovalPanelProps): ReactEle
 	);
 	const attachFocus = useCallback(
 		(node: HTMLElement | null) => {
-			if (!node) return;
+			if (!node) return undefined;
+			let active = true;
 			const identity = [
 				focusedApprovalId,
 				organizationId,
@@ -205,18 +206,14 @@ export function FocusedApprovalPanel(props: FocusedApprovalPanelProps): ReactEle
 			focusGeneration.current += 1;
 			const generation = focusGeneration.current;
 			void resolveFocus(focusRequest).then((resolved): void => {
-				if (!mounted.current || generation !== focusGeneration.current) return;
+				if (!active || generation !== focusGeneration.current) return;
 				setFocus(laterFocus(resolved));
 			});
+			return (): void => {
+				active = false;
+			};
 		},
-		[
-			focusedApprovalId,
-			organizationId,
-			sessionJoinApprovalPort,
-			readLiveApproval,
-			focusRequest,
-			mounted,
-		],
+		[focusedApprovalId, organizationId, sessionJoinApprovalPort, readLiveApproval, focusRequest],
 	);
 
 	/**

@@ -1,3 +1,4 @@
+/** @jsxImportSource react */
 import {
 	lazy,
 	useRef,
@@ -9,7 +10,6 @@ import {
 	type ReactElement,
 } from 'react';
 
-/** @jsxImportSource react */
 import { noSnapshot } from '../island-subscriptions';
 import type { AgentSurfaceHostProps } from './agent-surface-host';
 import type { AgentSurfaceShellSlots } from './agent-surface-slots';
