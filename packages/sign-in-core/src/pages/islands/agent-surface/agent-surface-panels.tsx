@@ -18,7 +18,7 @@ import {
 	MessageScrollerItem,
 } from '@agent-collaboration/switchboard-ui';
 import { ArrowUpIcon } from 'lucide-react';
-import * as React from 'react';
+import { useRef, type ReactElement, type KeyboardEvent, type ChangeEvent } from 'react';
 
 import {
 	approvalsDeeplinkPath,
@@ -54,7 +54,7 @@ export function AgentSurfaceAskInput(props: {
 	readonly onSelectMatchIndex: (index: number | null) => void;
 	readonly onChooseMatch: (match: AgentLocalMatch) => void;
 	readonly onSubmitAsk: () => void;
-}): React.ReactElement {
+}): ReactElement {
 	const { phase, selectedMatchIndex } = props;
 	const disabled =
 		phase === 'working' ||
@@ -64,7 +64,7 @@ export function AgentSurfaceAskInput(props: {
 	const matches = disabled ? [] : props.matches;
 	const selected = selectedMatchIndex === null ? undefined : matches[selectedMatchIndex];
 	const label = selected === undefined ? 'Send message' : `Open ${selected.label}`;
-	const composing = React.useRef(false);
+	const composing = useRef(false);
 	const empty = props.value.trim().length === 0;
 	const placeholder =
 		phase === 'working'
@@ -85,7 +85,7 @@ export function AgentSurfaceAskInput(props: {
 		if (selected !== undefined) props.onChooseMatch(selected);
 		else props.onSubmitAsk();
 	}
-	function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
+	function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
 		if (disabled || event.nativeEvent.isComposing || composing.current) return;
 		if (event.key === 'ArrowDown' && hasMatches) {
 			event.preventDefault();
@@ -133,7 +133,7 @@ export function AgentSurfaceAskInput(props: {
 					data-agent-surface-autofocus=""
 					placeholder={placeholder}
 					value={props.value}
-					onChange={(event: React.ChangeEvent<HTMLInputElement>): void => {
+					onChange={(event: ChangeEvent<HTMLInputElement>): void => {
 						props.onValueChange(event.target.value);
 					}}
 					onKeyDown={handleKeyDown}
@@ -205,7 +205,7 @@ export function AgentSurfaceExchange(props: {
 	readonly knownWorkspaces: readonly KnownWorkspaceSummary[];
 	readonly publishedLocation: PublishedAgentLocation | null;
 	readonly onRevealTarget: (() => void) | undefined;
-}): React.ReactElement {
+}): ReactElement {
 	const {
 		boardThreads,
 		unreadThreadIds,
@@ -313,7 +313,7 @@ export function AgentSurfaceTaskActions(props: {
 	readonly notice: string | null;
 	readonly limitReached: boolean;
 	readonly onNewTask: () => void;
-}): React.ReactElement | null {
+}): ReactElement | null {
 	const phase = props.task.state.kind;
 	if (
 		props.hasCard &&
@@ -375,7 +375,7 @@ export function AgentSurfaceTaskCard(props: {
 	readonly onCancel: () => void;
 	readonly onNavigate: (href: string) => void;
 	readonly canCreate: boolean;
-}): React.ReactElement | null {
+}): ReactElement | null {
 	const { task, preview } = props;
 	const { draft } = task;
 	const card = draft ?? preview?.proposedCard;

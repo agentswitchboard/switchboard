@@ -6,7 +6,9 @@ import {
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
 import { Alert, AlertDescription, Button, Skeleton } from '@agent-collaboration/switchboard-ui';
 import { ArrowLeftIcon, RefreshCwIcon } from 'lucide-react';
-import * as React from 'react';
+import { useState, useRef, useCallback, useMemo, type ReactElement } from 'react';
+
+import { useMountedRef } from './island-subscriptions';
 
 /**
  * One durable `session_join` approval (D118/D119) as the focused card shows it. The port's adapter
@@ -127,40 +129,40 @@ async function resolveFocus(props: {
 }
 
 /** The focused approval above the list on `/approvals/<id>` (D118). */
-export function FocusedApprovalPanel(props: FocusedApprovalPanelProps): React.ReactElement {
+export function FocusedApprovalPanel(props: FocusedApprovalPanelProps): ReactElement {
 	const { focusedApprovalId, organizationId, sessionJoinApprovalPort, readLiveApproval } = props;
-	const [focus, setFocus] = React.useState<FocusState>({ kind: 'loading' });
-	const [busy, setBusy] = React.useState(false);
-	const [notice, setNotice] = React.useState<string | null>(null);
-	const [attempt, setAttempt] = React.useState(0);
+	const [focus, setFocus] = useState<FocusState>({ kind: 'loading' });
+	const [busy, setBusy] = useState(false);
+	const [notice, setNotice] = useState<string | null>(null);
+	const [attempt, setAttempt] = useState(0);
 	const refreshToken = props.refreshToken ?? 0;
-	const mounted = React.useRef(true);
+	const mounted = useMountedRef();
 	/** Bumped by every read (new focus, retry or Refresh): an older read's answer is dropped. */
-	const focusGeneration = React.useRef(0);
+	const focusGeneration = useRef(0);
 	/**
 	 * Bumped only by a new focus (ID, organization or ports): a decision sent for an earlier focus
 	 * is dropped, while a Refresh keeps the decision in flight and its retained operation ID.
 	 */
-	const identityGeneration = React.useRef(0);
-	const identityReadFor = React.useRef<unknown[] | null>(null);
+	const identityGeneration = useRef(0);
+	const identityReadFor = useRef<unknown[] | null>(null);
 	/**
 	 * Set once this focus, known as a durable approval, was found not visible; only a new focus
 	 * clears it. A decision's late reply or an older read then never brings the card back. A live
 	 * approval is never latched: the inbox may show it again, and the panel follows.
 	 */
-	const revokedForIdentity = React.useRef(false);
+	const revokedForIdentity = useRef(false);
 	/** True once this focus was read as a durable `session_join` approval. */
-	const durableForIdentity = React.useRef(false);
+	const durableForIdentity = useRef(false);
 	/**
 	 * The settled (non-waiting) approval this focus has seen, if any: a later answer that still says
 	 * waiting is older and never reopens it. Together with `revokedForIdentity` the focus only moves
 	 * forward: waiting, then settled, then not visible. Only a new focus clears it.
 	 */
-	const settledForIdentity = React.useRef<SessionJoinApprovalData | null>(null);
-	const retainedDecision = React.useRef<RetainedDecision | null>(null);
+	const settledForIdentity = useRef<SessionJoinApprovalData | null>(null);
+	const retainedDecision = useRef<RetainedDecision | null>(null);
 	// A new focus (ID, organization or ports) starts over at loading. Reset while rendering, so the
-	// first paint already shows it; the effect below only starts the read.
-	const [focusedFor, setFocusedFor] = React.useState({
+	// first paint already shows it; the section starts the read on commit.
+	const [focusedFor, setFocusedFor] = useState({
 		focusedApprovalId,
 		organizationId,
 		sessionJoinApprovalPort,
@@ -178,41 +180,41 @@ export function FocusedApprovalPanel(props: FocusedApprovalPanelProps): React.Re
 		setNotice(null);
 	}
 
-	React.useEffect(() => {
-		mounted.current = true;
-		return (): void => {
-			mounted.current = false;
-		};
-	}, []);
-
-	React.useEffect(() => {
-		const identity = [focusedApprovalId, organizationId, sessionJoinApprovalPort, readLiveApproval];
-		const previous = identityReadFor.current;
-		if (previous === null || identity.some((part, index) => part !== previous[index])) {
-			identityReadFor.current = identity;
-			identityGeneration.current += 1;
-			retainedDecision.current = null;
-			revokedForIdentity.current = false;
-			durableForIdentity.current = false;
-			settledForIdentity.current = null;
-		}
-		focusGeneration.current += 1;
-		const generation = focusGeneration.current;
-		void resolveFocus({ focusedApprovalId, sessionJoinApprovalPort, readLiveApproval }).then(
-			(resolved): void => {
-				if (!mounted.current || generation !== focusGeneration.current) return;
+	const focusRequest = useMemo(
+		() => ({ ...focusedFor, attempt, refreshToken }),
+		[focusedFor, attempt, refreshToken],
+	);
+	const attachFocus = useCallback(
+		(node: HTMLElement | null) => {
+			if (!node) return undefined;
+			let active = true;
+			const identity = [
+				focusedApprovalId,
+				organizationId,
+				sessionJoinApprovalPort,
+				readLiveApproval,
+			];
+			const previous = identityReadFor.current;
+			if (previous === null || identity.some((part, index) => part !== previous[index])) {
+				identityReadFor.current = identity;
+				identityGeneration.current += 1;
+				retainedDecision.current = null;
+				revokedForIdentity.current = false;
+				durableForIdentity.current = false;
+				settledForIdentity.current = null;
+			}
+			focusGeneration.current += 1;
+			const generation = focusGeneration.current;
+			void resolveFocus(focusRequest).then((resolved): void => {
+				if (!active || generation !== focusGeneration.current) return;
 				setFocus(laterFocus(resolved));
-			},
-		);
-		// `organizationId`, `attempt` and `refreshToken` only start a read; the read doesn't use them.
-	}, [
-		focusedApprovalId,
-		organizationId,
-		sessionJoinApprovalPort,
-		readLiveApproval,
-		attempt,
-		refreshToken,
-	]);
+			});
+			return (): void => {
+				active = false;
+			};
+		},
+		[focusedApprovalId, organizationId, sessionJoinApprovalPort, readLiveApproval, focusRequest],
+	);
 
 	/**
 	 * What an answer may show for this focus. A durable approval only moves forward: once not
@@ -280,6 +282,7 @@ export function FocusedApprovalPanel(props: FocusedApprovalPanelProps): React.Re
 
 	return (
 		<section
+			ref={attachFocus}
 			aria-label="Focused approval"
 			data-sb-focused-approval={shown.kind}
 			className="flex min-w-0 flex-col gap-3"
@@ -329,7 +332,7 @@ export function FocusedApprovalPanel(props: FocusedApprovalPanelProps): React.Re
 								size="xs"
 								variant="secondary"
 								onClick={(): void => {
-									// Starts the focus over: loading now, then the effect reads again.
+									// Starts the focus over: loading now, then the section reads again.
 									setFocus({ kind: 'loading' });
 									setNotice(null);
 									setAttempt((current) => current + 1);

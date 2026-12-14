@@ -4,16 +4,16 @@ import {
 	type LinkableProvider,
 	type LinkedAccountRow,
 } from '@agent-collaboration/switchboard-auth-ui/admin';
-import type * as React from 'react';
+import type { ReactNode, ReactElement } from 'react';
 
 export type { LinkableProvider, LinkedAccountRow };
 
 export function LinkedAccountsCard(props: {
 	readonly rows: Readonly<Record<LinkableProvider, LinkedAccountRow>>;
 	readonly link?: (provider: LinkableProvider) => void;
-	readonly stepUp?: React.ReactNode;
+	readonly stepUp?: ReactNode;
 	readonly failure?: string | null;
-}): React.ReactElement {
+}): ReactElement {
 	return (
 		<LinkedAccountsSection
 			rows={props.rows}
@@ -29,6 +29,6 @@ const allLoading: Readonly<Record<LinkableProvider, LinkedAccountRow>> = {
 	google: { kind: 'loading' },
 };
 
-export function LinkedAccountsFallback(): React.ReactElement {
+export function LinkedAccountsFallback(): ReactElement {
 	return <LinkedAccountsCard rows={allLoading} />;
 }

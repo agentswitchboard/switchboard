@@ -25,7 +25,15 @@ import {
 	type AgentSurfaceLocation,
 	type WorkbenchTier,
 } from '@agent-collaboration/switchboard-ui';
-import * as React from 'react';
+import {
+	useState,
+	useRef,
+	useCallback,
+	useSyncExternalStore,
+	useMemo,
+	type ReactNode,
+	type ReactElement,
+} from 'react';
 import { createPortal } from 'react-dom';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
@@ -58,6 +66,7 @@ import {
 	type AgentSurfaceWorkbenchSlots,
 } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
 
+import { usePublishedValue, noSnapshot } from '../island-subscriptions';
 import { useAgentCommit, type AgentCommitPorts } from './agent-surface-commit';
 import { usePublishedAgentLocation } from './use-agent-location';
 
@@ -92,7 +101,7 @@ export interface AgentSurfaceHostProps extends AgentCommitPorts {
 	/** Fixes the viewport tier (tests); omitted, the viewport decides. */
 	readonly forcedTier?: WorkbenchTier;
 	/** Renders the shell with the surface's slots (the shell sits inside the host). */
-	readonly children?: (slots: AgentSurfaceShellSlots) => React.ReactNode;
+	readonly children?: (slots: AgentSurfaceShellSlots) => ReactNode;
 }
 
 /**
@@ -105,13 +114,11 @@ export interface AgentSurfaceHostProps extends AgentCommitPorts {
  * `LiveComposeNudgeHost` is keyed by organization), so another organization starts a fresh scope,
  * leaving one retires its answer in flight, and coming back finds its task folded (R7).
  */
-export function AgentSurfaceHost(props: AgentSurfaceHostProps): React.ReactElement {
-	const [ownTaskMemory] = React.useState(createAgentTaskMemory);
+export function AgentSurfaceHost(props: AgentSurfaceHostProps): ReactElement {
+	const [ownTaskMemory] = useState(createAgentTaskMemory);
 	const taskMemory = props.taskMemory ?? ownTaskMemory;
 	const { onMemoryReady } = props;
-	React.useLayoutEffect(() => {
-		onMemoryReady?.(taskMemory);
-	}, [onMemoryReady, taskMemory]);
+	usePublishedValue(taskMemory, onMemoryReady);
 	const scopeKey = `${props.navigation.personId ?? 'anon'}:${props.navigation.activeOrganization.organizationId}`;
 	return <AgentSurfaceHostScope key={scopeKey} {...props} taskMemory={taskMemory} />;
 }
@@ -119,7 +126,7 @@ export function AgentSurfaceHost(props: AgentSurfaceHostProps): React.ReactEleme
 /** One person's agent surface in one organization, for as long as both stay the same. */
 function AgentSurfaceHostScope(
 	props: AgentSurfaceHostProps & { readonly taskMemory: AgentTaskMemory },
-): React.ReactElement {
+): ReactElement {
 	const { navigation, onSendAsk, taskMemory } = props;
 	const publishedLocation = usePublishedAgentLocation();
 	const organizationId = navigation.activeOrganization.organizationId;
@@ -132,7 +139,7 @@ function AgentSurfaceHostScope(
 	const fieldLabelFor = props.fieldLabelFor;
 
 	// Without a person id the placement cannot be keyed per person, so it is not stored either.
-	const [stores] = React.useState(() => {
+	const [stores] = useState(() => {
 		const storage =
 			personId === undefined
 				? null
@@ -149,40 +156,38 @@ function AgentSurfaceHostScope(
 			task: createAgentTaskStore({ memory: taskMemory, personId: keyedPersonId, organizationId }),
 		};
 	});
-	const [initialTask] = React.useState(() =>
-		restoreScopeTask(stores.task, props.isTargetAvailable),
-	);
+	const [initialTask] = useState(() => restoreScopeTask(stores.task, props.isTargetAvailable));
 
-	const [placement, setPlacement] = React.useState<AgentSurfacePlacement>(() => ({
+	const [placement, setPlacement] = useState<AgentSurfacePlacement>(() => ({
 		...stores.placement.load(),
 		openness: props.initialOpen ? 'open' : 'folded',
 	}));
-	const [task, setTaskState] = React.useState<AgentTask | null>(initialTask);
-	const [inputText, setInputText] = React.useState('');
-	const [selectedMatchIndex, setSelectedMatchIndex] = React.useState<number | null>(null);
+	const [task, setTaskState] = useState<AgentTask | null>(initialTask);
+	const [inputText, setInputText] = useState('');
+	const [selectedMatchIndex, setSelectedMatchIndex] = useState<number | null>(null);
 
-	const [notice, setNotice] = React.useState<string | null>(null);
-	const [announcement, setAnnouncement] = React.useState<AgentSurfaceAnnouncement | null>(null);
-	const [workbenchPages, setWorkbenchPages] = React.useState(0);
+	const [notice, setNotice] = useState<string | null>(null);
+	const [announcement, setAnnouncement] = useState<AgentSurfaceAnnouncement | null>(null);
+	const [workbenchPages, setWorkbenchPages] = useState(0);
 
-	const taskRef = React.useRef<AgentTask | null>(initialTask);
+	const taskRef = useRef<AgentTask | null>(initialTask);
 
-	const openerRef = React.useRef<HTMLElement | null>(props.initialOpener ?? null);
-	const commandTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+	const openerRef = useRef<HTMLElement | null>(props.initialOpener ?? null);
+	const commandTriggerRef = useRef<HTMLButtonElement | null>(null);
 	const portalNode = useAgentSurfacePortalNode();
 	const tier = useWorkbenchTier(props.forcedTier);
 
-	const setTask = React.useCallback((next: AgentTask | null): void => {
+	const setTask = useCallback((next: AgentTask | null): void => {
 		taskRef.current = next;
 		setTaskState(next);
 	}, []);
 
-	const announce = React.useCallback((text: string): void => {
+	const announce = useCallback((text: string): void => {
 		setAnnouncement((previous) => ({ id: (previous?.id ?? 0) + 1, text }));
 	}, []);
 
 	/** Shows what one write left: the written task, the newer task that won, or no task. */
-	const applyWrite = React.useCallback(
+	const applyWrite = useCallback(
 		(outcome: TaskWriteOutcome): void => {
 			const resolution = resolveWriteOutcome(outcome);
 			if (resolution.kind === 'ended') {
@@ -196,7 +201,7 @@ function AgentSurfaceHostScope(
 		[announce, setTask],
 	);
 
-	const updatePlacement = React.useCallback(
+	const updatePlacement = useCallback(
 		(change: Partial<AgentSurfacePlacement>): void => {
 			setPlacement((current) => {
 				const next = { ...current, ...change };
@@ -207,7 +212,7 @@ function AgentSurfaceHostScope(
 		[stores],
 	);
 
-	const openSurface = React.useCallback(
+	const openSurface = useCallback(
 		(opener: Element | null): void => {
 			// Opened from the surface's own folded line, focus later returns to the trigger.
 			openerRef.current =
@@ -221,12 +226,12 @@ function AgentSurfaceHostScope(
 		[portalNode, updatePlacement],
 	);
 
-	const foldSurface = React.useCallback((): void => {
+	const foldSurface = useCallback((): void => {
 		setSelectedMatchIndex(null);
 		updatePlacement({ openness: 'folded' });
 	}, [updatePlacement]);
 
-	const returnFocusTarget = React.useCallback((): HTMLElement | null => {
+	const returnFocusTarget = useCallback((): HTMLElement | null => {
 		const opener = openerRef.current;
 		if (opener !== null && opener.isConnected && opener.getClientRects().length > 0) return opener;
 		const trigger = commandTriggerRef.current;
@@ -235,7 +240,7 @@ function AgentSurfaceHostScope(
 	}, []);
 
 	// ⌘K / Ctrl+K opens and focuses the surface from anywhere; Escape folds it (R1, R3).
-	React.useEffect(() => {
+	const subscribeShortcuts = useCallback(() => {
 		function handleKeyDown(event: KeyboardEvent): void {
 			const isCommandK =
 				(event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k';
@@ -263,6 +268,7 @@ function AgentSurfaceHostScope(
 		window.addEventListener('keydown', handleKeyDown, true);
 		return (): void => window.removeEventListener('keydown', handleKeyDown, true);
 	}, [placement.openness, portalNode, openSurface, foldSurface]);
+	useSyncExternalStore(subscribeShortcuts, noSnapshot, noSnapshot);
 
 	const revealBoardTarget = placement.location === 'pane' ? foldSurface : undefined;
 	const exchange = useAgentExchange({
@@ -322,7 +328,7 @@ function AgentSurfaceHostScope(
 		}
 	}
 
-	const editField = React.useCallback(
+	const editField = useCallback(
 		(fieldId: string, value: string): void => {
 			const current = taskRef.current;
 			const edited = current === null ? null : editDraftField(current, fieldId, value);
@@ -331,12 +337,12 @@ function AgentSurfaceHostScope(
 		[applyWrite, stores],
 	);
 
-	const registerWorkbenchPage = React.useCallback((): (() => void) => {
+	const registerWorkbenchPage = useCallback((): (() => void) => {
 		setWorkbenchPages((count) => count + 1);
 		return (): void => setWorkbenchPages((count) => count - 1);
 	}, []);
 
-	const matches = React.useMemo(
+	const matches = useMemo(
 		() =>
 			matchAgentLocalHits(inputText, {
 				navigation,
@@ -350,7 +356,7 @@ function AgentSurfaceHostScope(
 	const location: AgentSurfaceLocation = placement.location;
 	const folded = placement.openness === 'folded';
 	const workbenchPageShowing = props.workbenchPageShowing ?? workbenchPages > 0;
-	const slots = React.useMemo(
+	const slots = useMemo(
 		() =>
 			resolveAgentSurfaceSlots({
 				anchor: <AgentSurfaceSlotAnchor node={portalNode} />,
@@ -366,7 +372,7 @@ function AgentSurfaceHostScope(
 	// (Rule 2, D34); the shell hides the chip while the surface is open.
 	const draftLabel =
 		currentCardKind === null ? null : (cardTitleFor?.(currentCardKind) ?? currentCardKind);
-	const shellSlots = React.useMemo(
+	const shellSlots = useMemo(
 		(): AgentSurfaceShellSlots => ({
 			...slots.shell,
 			agentOpen: !folded,
@@ -388,24 +394,25 @@ function AgentSurfaceHostScope(
 	);
 
 	const { onShellSlotsChange, onWorkbenchSlotsChange, initialOpen } = props;
-	React.useLayoutEffect(() => {
-		onShellSlotsChange?.(shellSlots);
-		onWorkbenchSlotsChange?.(slots.workbench);
-	}, [onShellSlotsChange, onWorkbenchSlotsChange, shellSlots, slots.workbench]);
+	usePublishedValue(shellSlots, onShellSlotsChange);
+	usePublishedValue(slots.workbench, onWorkbenchSlotsChange);
 
-	React.useLayoutEffect(() => {
-		if (!initialOpen || !portalNode) return undefined;
-		// The sibling shell attaches the portal in the commit following slot publication.
-		const focusInput = (): void => {
-			portalNode.querySelector<HTMLElement>('[data-agent-surface-autofocus]')?.focus();
-		};
-		if (portalNode.isConnected) {
-			focusInput();
-			return undefined;
+	const subscribePortal = useCallback(() => {
+		if (!initialOpen || !portalNode) return () => {};
+		// The sibling shell may attach the portal in the next commit.
+		const observer = new MutationObserver(focusWhenAttached);
+		function focusWhenAttached(): void {
+			if (!portalNode?.isConnected) return;
+			const input = portalNode.querySelector<HTMLElement>('[data-agent-surface-autofocus]');
+			if (!input) return;
+			observer.disconnect();
+			input.focus();
 		}
-		const frameId = window.requestAnimationFrame(focusInput);
-		return (): void => window.cancelAnimationFrame(frameId);
+		observer.observe(portalNode.ownerDocument.body, { childList: true, subtree: true });
+		focusWhenAttached();
+		return () => observer.disconnect();
 	}, [initialOpen, portalNode]);
+	useSyncExternalStore(subscribePortal, noSnapshot, noSnapshot);
 
 	const activeCardKind = currentCardKind ?? exchange.preview?.proposedCard?.cardKind ?? null;
 	const hasCard = activeCardKind !== null;

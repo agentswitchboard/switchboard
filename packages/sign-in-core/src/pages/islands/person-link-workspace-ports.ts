@@ -73,7 +73,7 @@ export function createPersonLinkWorkspacePorts(props: {
 	// Pin that request's value only after confirmation, without retaining an abandoned sheet.
 	const membershipRetries = new WeakMap<WorkspaceMembershipRequest, WorkspaceMembershipRequest>();
 	const joinRetries = new WeakMap<WorkspaceJoinRequestOp, WorkspaceJoinRequestOp>();
-	let challenge: { generation: number; actionLabel: string; retainRetry: () => void } | undefined;
+	const challenges: { generation: number; actionLabel: string; retainRetry: () => void }[] = [];
 	function capture<Request extends WorkspaceMembershipRequest | WorkspaceJoinRequestOp>(
 		retries: WeakMap<Request, Request>,
 		request: Request,
@@ -98,13 +98,13 @@ export function createPersonLinkWorkspacePorts(props: {
 					reply.result === 'refused' &&
 					reply.reason.kind === 'secondFactorRequired'
 				) {
-					challenge = {
+					challenges.push({
 						generation,
 						actionLabel: body.operation,
 						retainRetry: () => {
 							retries.set(request, body);
 						},
-					};
+					});
 				}
 			},
 		};
@@ -115,8 +115,7 @@ export function createPersonLinkWorkspacePorts(props: {
 	}
 	return {
 		confirmSecondFactor: async () => {
-			const refused = challenge;
-			challenge = undefined;
+			const refused = challenges.shift();
 			if (!props.confirmSecondFactor) return false;
 			if (!props.store) return props.confirmSecondFactor();
 			if (!refused) return false;

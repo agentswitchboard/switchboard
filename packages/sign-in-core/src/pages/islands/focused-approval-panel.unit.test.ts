@@ -93,6 +93,104 @@ function focusedKind(): string | null {
 	);
 }
 
+function nextMessage(): Promise<void> {
+	return new Promise((resolve) => {
+		const { port1, port2 } = new MessageChannel();
+		port1.addEventListener(
+			'message',
+			(): void => {
+				port1.close();
+				port2.close();
+				resolve();
+			},
+			{ once: true },
+		);
+		port1.start();
+		port2.postMessage(null);
+	});
+}
+
+describe('FocusedApprovalPanel on a plain React root', () => {
+	beforeEach(() => {
+		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
+	});
+	afterEach(() => {
+		vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	});
+
+	it.each(['live', 'unavailable', 'session-join'] as const)(
+		'settles an immediate %s read started by the section ref',
+		async (expected) => {
+			const started = Promise.withResolvers<void>();
+			const props: FocusedApprovalPanelProps = {
+				focusedApprovalId: focusedId,
+				organizationId,
+				nextOperationId: () => uuid7('f1'),
+				readLiveApproval: async () => {
+					started.resolve();
+					return expected === 'live' ? 'visible' : 'unavailable';
+				},
+				...(expected === 'session-join'
+					? {
+							sessionJoinApprovalPort: scriptedPort({
+								read: (requestId) => {
+									started.resolve();
+									return { kind: 'found', approval: sessionJoin(requestId) };
+								},
+							}),
+						}
+					: {}),
+			};
+
+			// The island mounts without act, so the read can finish before passive subscriptions.
+			root.render(React.createElement(FocusedApprovalPanel, props));
+			await started.promise;
+			await nextMessage();
+			await nextMessage();
+
+			expect(focusedKind()).toBe(expected);
+		},
+	);
+
+	it('discards a reply after the section has unmounted before applying its status', async () => {
+		const started = Promise.withResolvers<void>();
+		const held = Promise.withResolvers<SessionJoinApprovalRead>();
+		const statusRead = vi.fn();
+		const port = scriptedPort({
+			read: () => {
+				started.resolve();
+				return held.promise;
+			},
+		});
+		root.render(
+			React.createElement(FocusedApprovalPanel, {
+				focusedApprovalId: focusedId,
+				organizationId,
+				sessionJoinApprovalPort: port,
+				readLiveApproval: notLive,
+				nextOperationId: () => uuid7('f1'),
+			}),
+		);
+		await started.promise;
+		expect(focusedKind()).toBe('loading');
+		root.unmount();
+		held.resolve({
+			kind: 'found',
+			approval: {
+				...sessionJoin(focusedId),
+				get status(): SessionJoinApprovalData['status'] {
+					statusRead();
+					return 'waiting';
+				},
+			},
+		});
+		await nextMessage();
+
+		expect(statusRead).not.toHaveBeenCalled();
+		expect(focusedKind()).toBeNull();
+	});
+});
+
 describe('FocusedApprovalPanel: a live approval follows its latest read', () => {
 	it('shows a live approval again when a later Refresh finds it visible', async (): Promise<void> => {
 		const answers: FocusedLiveApprovalRead[] = ['visible', 'not-visible', 'visible'];

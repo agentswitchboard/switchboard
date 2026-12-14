@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import { describeSupersededJoinRequest } from '@agent-collaboration/switchboard-auth-ui/admin';
-import * as React from 'react';
+import { useMemo, useState, useRef } from 'react';
 
 import {
 	createWorkspaceJoinRequestClient,
@@ -16,6 +16,8 @@ import type {
 	WorkspaceJoinRequestReply,
 	WorkspaceMemberRecord,
 } from '#sign-in-core/person-link/workspace-membership-wire';
+
+import { useMountedRef } from './island-subscriptions';
 
 export type WorkspaceMembersStatusTone = 'info' | 'destructive';
 
@@ -165,31 +167,24 @@ export function useWorkspaceJoinRequests(props: {
 	readonly managerAuthority: (workspaceId: string) => number;
 }): WorkspaceJoinRequestsController {
 	const { joinRequestPort, confirmSecondFactor, nextId, onStatus } = props;
-	const client = React.useMemo(
+	const client = useMemo(
 		(): WorkspaceJoinRequestClient | null =>
 			joinRequestPort === undefined ? null : createWorkspaceJoinRequestClient(joinRequestPort),
 		[joinRequestPort],
 	);
-	const [state, setState] = React.useState<JoinRequestsState>(emptyState);
-	const mounted = React.useRef(true);
-	const scope = React.useRef<JoinRequestsScope | null>(null);
-	const sessions = React.useRef(0);
+	const [state, setState] = useState<JoinRequestsState>(emptyState);
+	const mounted = useMountedRef();
+	const scope = useRef<JoinRequestsScope | null>(null);
+	const sessions = useRef(0);
 	/** Bumped by every opening, reset and committed decision; a read from before is stale. */
-	const readGeneration = React.useRef(0);
-	const unansweredDecisions = React.useRef(new Map<string, string>());
+	const readGeneration = useRef(0);
+	const unansweredDecisions = useRef(new Map<string, string>());
 	/**
 	 * Every request a decision settled, by its (globally unique) ID. A page read before that
 	 * decision committed may still list it as pending; it is shown settled instead. Kept for the
 	 * page's lifetime, so closing and reopening a sheet keeps it; the page remounts per organization.
 	 */
-	const settledById = React.useRef(new Map<string, WorkspaceJoinRequestRecord>());
-
-	React.useEffect(() => {
-		mounted.current = true;
-		return (): void => {
-			mounted.current = false;
-		};
-	}, []);
+	const settledById = useRef(new Map<string, WorkspaceJoinRequestRecord>());
 
 	function isCurrent(target: JoinRequestsScope): boolean {
 		return scope.current?.session === target.session;

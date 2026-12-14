@@ -1,19 +1,19 @@
 /** @jsxImportSource react */
 import type { AgentSurfaceLocation, WorkbenchTier } from '@agent-collaboration/switchboard-ui';
-import type * as React from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import type { AgentSurfaceWorkbenchSlots } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
 import { mintBrowserUuidV7 } from '#sign-in-core/pages/islands/browser-person-link';
 
 /** What the host hands `SwitchboardShell`: the surface's slot, the lit trigger and its handler. */
 export interface AgentSurfaceShellSlots {
-	readonly agentPaneSlot?: React.ReactNode;
-	readonly agentDockSlot?: React.ReactNode;
+	readonly agentPaneSlot?: ReactNode;
+	readonly agentDockSlot?: ReactNode;
 	readonly agentDockFolded?: boolean;
-	readonly agentFloatingSlot?: React.ReactNode;
+	readonly agentFloatingSlot?: ReactNode;
 	readonly agentOpen: boolean;
 	readonly onOpenCommandBar: () => void;
-	readonly commandTriggerRef: React.RefObject<HTMLButtonElement | null>;
+	readonly commandTriggerRef: RefObject<HTMLButtonElement | null>;
 	/** The waiting draft's card title; the shell shows a `Draft · <title>` chip while folded (D34). */
 	readonly agentDraftLabel?: string;
 	/** Reopens the surface on its draft from that chip. */
@@ -34,7 +34,7 @@ export type AgentSurfaceShellPlacementSlots = Omit<
  * phone Workbench may not be showing its reader.
  */
 export function resolveAgentSurfaceSlots(props: {
-	readonly anchor: React.ReactNode;
+	readonly anchor: ReactNode;
 	readonly location: AgentSurfaceLocation;
 	readonly folded: boolean;
 	readonly tier: WorkbenchTier;

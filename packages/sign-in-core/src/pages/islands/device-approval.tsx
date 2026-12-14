@@ -6,7 +6,7 @@ import {
 	MachineLoginApprovalCard,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
 import { Card } from '@agent-collaboration/switchboard-ui';
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useMemo, useSyncExternalStore, useRef, useState, type ReactElement } from 'react';
 
 import type { DeviceApprovalPageState } from '#sign-in-core/contracts/device-approval-state';
 import { formatDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
@@ -28,6 +28,8 @@ import {
 	type PersonLinkCallPorts,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import { StepUpConfirmation } from '#sign-in-core/pages/islands/organization-admin-step-up';
+
+import { createIslandStore } from './island-subscriptions';
 
 type Decision = 'approve' | 'deny';
 type ReviewPhase =
@@ -110,25 +112,27 @@ export function DeviceApproval(props: {
 }
 
 function useWorkspaceChoices(state: ReviewState, mode: DeviceApprovalMode): WorkspaceChoices {
-	const [choices, setChoices] = useState<WorkspaceChoices>({ kind: 'loading' });
 	const organizationId = state.kind === 'review' ? state.organizationId : null;
 	const personLink = mode.kind === 'interactive' ? mode.personLink : null;
-	useEffect((): (() => void) => {
-		if (organizationId === null || personLink === null) return (): void => {};
-		let mounted = true;
-		const link = createOrganizationAdminLink({ organizationId, ports: personLink });
-		void listActiveOrganizationWorkspaces({ link, nextId: personLink.nextId })
-			.catch((): ActiveWorkspaceListing => ({ kind: 'unavailable' }))
-			.then((listing): void => {
-				link.close();
-				if (mounted) setChoices(listing);
-			});
-		return (): void => {
-			mounted = false;
-			link.close();
-		};
-	}, [organizationId, personLink]);
-	return choices;
+	const choices = useMemo(
+		() =>
+			createIslandStore<WorkspaceChoices>({ kind: 'loading' }, (publish) => {
+				if (organizationId === null || personLink === null) return (): void => {};
+
+				const link = createOrganizationAdminLink({ organizationId, ports: personLink });
+				void listActiveOrganizationWorkspaces({ link, nextId: personLink.nextId })
+					.catch((): ActiveWorkspaceListing => ({ kind: 'unavailable' }))
+					.then((listing): void => {
+						link.close();
+						publish(listing);
+					});
+				return (): void => {
+					link.close();
+				};
+			}),
+		[organizationId, personLink],
+	);
+	return useSyncExternalStore(choices.subscribe, choices.getSnapshot, choices.getSnapshot);
 }
 
 function ReviewDeviceApproval(props: {

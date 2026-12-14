@@ -3,7 +3,7 @@ import type {
 	SessionActionApprovalDecision,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
 import type { StepUpMethodView } from '@agent-collaboration/switchboard-auth-ui/ceremony';
-import * as React from 'react';
+import { useState, useRef, useCallback, useMemo, type RefObject } from 'react';
 
 import { listEveryOrganizationWorkspace } from '#sign-in-core/pages/islands/device-approval-workspaces';
 import type {
@@ -164,7 +164,7 @@ interface SessionApprovalsController {
 /** Loads and settles Central's durable session approvals on the page's existing person link. */
 export function useLiveSessionApprovals(props: {
 	readonly scope: SessionApprovalScope;
-	readonly linkRef: React.RefObject<OrganizationAdminLink | null>;
+	readonly linkRef: RefObject<OrganizationAdminLink | null>;
 	readonly deadlineTick: number;
 	readonly focusedApprovalId?: string;
 	readonly factorsAvailable: boolean;
@@ -175,21 +175,21 @@ export function useLiveSessionApprovals(props: {
 	readonly confirmPasskey?: () => Promise<boolean>;
 }): SessionApprovalsController {
 	const { scope, linkRef, focusedApprovalId, deadlineTick } = props;
-	const [listing, setListing] = React.useState<SessionApprovalsState>({ kind: 'loading' });
-	const [loadPhase, setLoadPhase] = React.useState<'idle' | 'refresh' | 'search' | 'more'>('idle');
-	const [pageNotice, setPageNotice] = React.useState<string | null>(null);
-	const loading = React.useRef(false);
-	const [pendingDecision, setPendingDecision] = React.useState<PendingSessionDecision | null>(null);
-	const [notice, setNotice] = React.useState<string | null>(null);
-	const [confirmation, setConfirmation] = React.useState<SessionDecisionConfirmation | null>(null);
+	const [listing, setListing] = useState<SessionApprovalsState>({ kind: 'loading' });
+	const [loadPhase, setLoadPhase] = useState<'idle' | 'refresh' | 'search' | 'more'>('idle');
+	const [pageNotice, setPageNotice] = useState<string | null>(null);
+	const loading = useRef(false);
+	const [pendingDecision, setPendingDecision] = useState<PendingSessionDecision | null>(null);
+	const [notice, setNotice] = useState<string | null>(null);
+	const [confirmation, setConfirmation] = useState<SessionDecisionConfirmation | null>(null);
 	const [workspaceNames, setWorkspaceNames] =
-		React.useState<ReadonlyMap<string, string>>(noWorkspaceNames);
-	const [busy, setBusy] = React.useState(false);
-	const [loadedFor, setLoadedFor] = React.useState(scope);
-	const loadGeneration = React.useRef(0);
-	const decisionLink = React.useRef<OrganizationAdminLink | null>(null);
-	const pendingConfirmation = React.useRef<((confirmed: boolean) => void) | null>(null);
-	const retainedDecisions = React.useRef(
+		useState<ReadonlyMap<string, string>>(noWorkspaceNames);
+	const [busy, setBusy] = useState(false);
+	const [loadedFor, setLoadedFor] = useState(scope);
+	const loadGeneration = useRef(0);
+	const decisionLink = useRef<OrganizationAdminLink | null>(null);
+	const pendingConfirmation = useRef<((confirmed: boolean) => void) | null>(null);
+	const retainedDecisions = useRef(
 		new Map<
 			string,
 			{
@@ -211,7 +211,7 @@ export function useLiveSessionApprovals(props: {
 		setWorkspaceNames(noWorkspaceNames);
 	}
 
-	const close = React.useCallback((link: OrganizationAdminLink): void => {
+	const close = useCallback((link: OrganizationAdminLink): void => {
 		if (decisionLink.current === link) decisionLink.current = null;
 		pendingConfirmation.current?.(false);
 		pendingConfirmation.current = null;
@@ -221,7 +221,7 @@ export function useLiveSessionApprovals(props: {
 
 	const { nextId } = scope.personLink;
 	// Names arrive independently of the cards and are valid for the entire listing generation.
-	const loadWorkspaceNames = React.useCallback(
+	const loadWorkspaceNames = useCallback(
 		(link: OrganizationAdminLink, generation: number): void => {
 			void readWorkspaceNames(link, nextId).then((names): void => {
 				if (linkRef.current === link && generation === loadGeneration.current)
@@ -231,7 +231,7 @@ export function useLiveSessionApprovals(props: {
 		[linkRef, nextId],
 	);
 
-	const continueListing = React.useCallback(
+	const continueListing = useCallback(
 		async (input: {
 			readonly link: OrganizationAdminLink;
 			readonly generation: number;
@@ -290,7 +290,7 @@ export function useLiveSessionApprovals(props: {
 		});
 	}
 
-	const reload = React.useCallback(
+	const reload = useCallback(
 		async (link: OrganizationAdminLink): Promise<void> => {
 			const generation = ++loadGeneration.current;
 			loading.current = true;
@@ -334,7 +334,7 @@ export function useLiveSessionApprovals(props: {
 		[linkRef, loadWorkspaceNames, focusedApprovalId, continueListing],
 	);
 
-	const records = React.useMemo(
+	const records = useMemo(
 		(): readonly SessionActionApprovalCardRecord[] =>
 			listing.kind !== 'loaded'
 				? []
@@ -353,7 +353,7 @@ export function useLiveSessionApprovals(props: {
 		[listing, workspaceNames, deadlineTick],
 	);
 
-	const busyRequestIds = React.useMemo(
+	const busyRequestIds = useMemo(
 		() => new Set(busy ? records.map((record) => record.requestId) : []),
 		[busy, records],
 	);

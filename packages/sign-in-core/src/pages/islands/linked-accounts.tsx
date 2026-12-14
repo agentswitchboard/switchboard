@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import * as React from 'react';
+import { useState, useMemo, useSyncExternalStore, type ReactElement } from 'react';
 import { z } from 'zod';
 
 import {
@@ -10,6 +10,7 @@ import {
 import type { SecondFactorCode } from '#sign-in-core/pages/islands/organization-admin-calls';
 
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
+import { createIslandStore, useConfirmationQueue, useMountedRef } from './island-subscriptions';
 
 /**
  * What the island reads from the browser, injected so tests can stand in for sign-in. The page's
@@ -77,50 +78,40 @@ async function startLink(
  * provider and comes back to `/me`; sign-in never takes an ID token here. When sign-in asks for a
  * recent second factor, the card shows sign-in's confirmation and, once confirmed, asks once more.
  */
-export function LinkedAccounts(props: { readonly ports: LinkedAccountsPorts }): React.ReactElement {
+export function LinkedAccounts(props: { readonly ports: LinkedAccountsPorts }): ReactElement {
 	const { ports } = props;
-	const [accounts, setAccounts] = React.useState<AccountsView>({ kind: 'loading' });
-	const [linking, setLinking] = React.useState<LinkableProvider | null>(null);
-	const [failure, setFailure] = React.useState<string | null>(null);
-	const [stepUpShown, setStepUpShown] = React.useState(false);
-	/** The link waiting on the shown confirmation; its answer, or leaving the page, settles it. */
-	const waitingForConfirmation = React.useRef<((confirmed: boolean) => void)[]>([]);
-	const mounted = React.useRef(true);
-
-	React.useEffect(() => {
-		// The one list for this card's life: it is drained, never replaced.
-		const waiting = waitingForConfirmation.current;
-		return (): void => {
-			for (const resolve of waiting.splice(0)) resolve(false);
-		};
-	}, []);
-	function finishConfirmation(confirmed: boolean): void {
-		const toSettle = waitingForConfirmation.current.splice(0);
-		setStepUpShown(false);
-		for (const resolve of toSettle) resolve(confirmed);
-	}
-
-	React.useEffect(() => {
-		mounted.current = true;
-		void (async (): Promise<AccountsView> => {
-			const response = await ports.fetch('/api/auth/list-accounts', {
-				method: 'GET',
-				credentials: 'same-origin',
-			});
-			if (!response.ok) return { kind: 'unavailable' };
-			const listed = listedAccountsSchema.safeParse(await response.json());
-			return listed.success
-				? { kind: 'listed', providers: new Set(listed.data.map(({ providerId }) => providerId)) }
-				: { kind: 'unavailable' };
-		})()
-			.catch((): AccountsView => ({ kind: 'unavailable' }))
-			.then((view): void => {
-				if (mounted.current) setAccounts(view);
-			});
-		return (): void => {
-			mounted.current = false;
-		};
-	}, [ports]);
+	const [linking, setLinking] = useState<LinkableProvider | null>(null);
+	const [failure, setFailure] = useState<string | null>(null);
+	const mounted = useMountedRef();
+	const { shown: stepUpShown, request, finish: finishConfirmation } = useConfirmationQueue();
+	const listing = useMemo(
+		() =>
+			createIslandStore<AccountsView>({ kind: 'loading' }, (publish) => {
+				void (async (): Promise<AccountsView> => {
+					const response = await ports.fetch('/api/auth/list-accounts', {
+						method: 'GET',
+						credentials: 'same-origin',
+					});
+					if (!response.ok) return { kind: 'unavailable' };
+					const listed = listedAccountsSchema.safeParse(await response.json());
+					return listed.success
+						? {
+								kind: 'listed',
+								providers: new Set(listed.data.map(({ providerId }) => providerId)),
+							}
+						: { kind: 'unavailable' };
+				})()
+					.catch((): AccountsView => ({ kind: 'unavailable' }))
+					.then(publish);
+				return () => {};
+			}),
+		[ports],
+	);
+	const accounts = useSyncExternalStore(
+		listing.subscribe,
+		listing.getSnapshot,
+		listing.getSnapshot,
+	);
 
 	async function link(provider: LinkableProvider): Promise<void> {
 		if (linking !== null) return;
@@ -129,10 +120,7 @@ export function LinkedAccounts(props: { readonly ports: LinkedAccountsPorts }): 
 		let started = await startLink(ports, provider);
 		if (started.kind === 'second-factor-required' && ports.verifySecondFactor !== undefined) {
 			if (!mounted.current) return;
-			const confirmed = await new Promise<boolean>((resolve): void => {
-				waitingForConfirmation.current.push(resolve);
-				setStepUpShown(true);
-			});
+			const confirmed = await request();
 			if (!mounted.current) return;
 			if (!confirmed) {
 				setLinking(null);

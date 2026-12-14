@@ -1,6 +1,14 @@
 /** @jsxImportSource react */
 import type { WorkbenchDockOverrideMode } from '@agent-collaboration/switchboard-ui';
-import * as React from 'react';
+import {
+	createContext,
+	useContext,
+	useSyncExternalStore,
+	type ReactNode,
+	type ReactElement,
+} from 'react';
+
+import { noSnapshot } from '../island-subscriptions';
 
 /**
  * What a Workbench page passes to its `WorkbenchShell` so the one agent surface sits in the reader
@@ -8,16 +16,17 @@ import * as React from 'react';
  * while the surface is elsewhere; clearing the docked override restores the inspector as it was.
  */
 export interface AgentSurfaceWorkbenchSlots {
-	readonly paneSlot?: React.ReactNode;
-	readonly dockOverrideSlot?: React.ReactNode;
+	readonly paneSlot?: ReactNode;
+	readonly dockOverrideSlot?: ReactNode;
 	readonly dockOverrideMode?: WorkbenchDockOverrideMode;
 }
 
 /** Lets a Workbench page tell the host it is showing; returns the matching unregister. */
 type RegisterWorkbenchPage = () => () => void;
 
-const AgentSurfaceWorkbenchRegistration = React.createContext<RegisterWorkbenchPage | null>(null);
-const AgentSurfaceWorkbenchSlotsContext = React.createContext<AgentSurfaceWorkbenchSlots>({});
+const outsideWorkbench = () => () => {};
+const AgentSurfaceWorkbenchRegistration = createContext<RegisterWorkbenchPage | null>(null);
+const AgentSurfaceWorkbenchSlotsContext = createContext<AgentSurfaceWorkbenchSlots>({});
 
 /**
  * Host side of the bridge: `registerWorkbenchPage` must keep one identity for the host's life, so
@@ -26,8 +35,8 @@ const AgentSurfaceWorkbenchSlotsContext = React.createContext<AgentSurfaceWorkbe
 export function AgentSurfaceWorkbenchBridgeProvider(props: {
 	readonly registerWorkbenchPage: RegisterWorkbenchPage;
 	readonly slots: AgentSurfaceWorkbenchSlots;
-	readonly children: React.ReactNode;
-}): React.ReactElement {
+	readonly children: ReactNode;
+}): ReactElement {
 	return (
 		<AgentSurfaceWorkbenchRegistration.Provider value={props.registerWorkbenchPage}>
 			<AgentSurfaceWorkbenchSlotsContext.Provider value={props.slots}>
@@ -43,11 +52,8 @@ export function AgentSurfaceWorkbenchBridgeProvider(props: {
  * instead of the shell's own slots.
  */
 export function useAgentSurfaceWorkbenchSlots(): AgentSurfaceWorkbenchSlots {
-	const registerWorkbenchPage = React.useContext(AgentSurfaceWorkbenchRegistration);
-	const slots = React.useContext(AgentSurfaceWorkbenchSlotsContext);
-	React.useLayoutEffect(() => {
-		if (registerWorkbenchPage === null) return undefined;
-		return registerWorkbenchPage();
-	}, [registerWorkbenchPage]);
+	const registerWorkbenchPage = useContext(AgentSurfaceWorkbenchRegistration);
+	const slots = useContext(AgentSurfaceWorkbenchSlotsContext);
+	useSyncExternalStore(registerWorkbenchPage ?? outsideWorkbench, noSnapshot, noSnapshot);
 	return slots;
 }

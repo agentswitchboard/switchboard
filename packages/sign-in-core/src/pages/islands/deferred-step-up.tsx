@@ -1,15 +1,15 @@
 /** @jsxImportSource react */
-import * as React from 'react';
+import { lazy, Suspense, type ReactElement } from 'react';
 
 import type { StepUpConfirmationProps } from './organization-admin-step-up';
 
-const Confirmation = React.lazy(async () => ({
+const Confirmation = lazy(async () => ({
 	default: (await import('./organization-admin-step-up')).StepUpConfirmation,
 }));
-export function DeferredStepUpConfirmation(props: StepUpConfirmationProps): React.ReactElement {
+export function DeferredStepUpConfirmation(props: StepUpConfirmationProps): ReactElement {
 	return (
-		<React.Suspense fallback={null}>
+		<Suspense fallback={null}>
 			<Confirmation {...props} />
-		</React.Suspense>
+		</Suspense>
 	);
 }

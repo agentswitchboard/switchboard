@@ -10,7 +10,14 @@ import {
 	type AgentTaskStore,
 	type TaskWriteOutcome,
 } from '@agent-collaboration/switchboard-genui';
-import * as React from 'react';
+import {
+	useRef,
+	useState,
+	useCallback,
+	useSyncExternalStore,
+	type RefObject,
+	type ReactElement,
+} from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
@@ -22,6 +29,7 @@ import {
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import { confirmBrowserPasskey } from '#sign-in-core/pages/islands/passkey-step-up';
 
+import { noSnapshot } from '../island-subscriptions';
 import { usePersonLinkStore } from '../person-link-store';
 import {
 	createWorkspaceCommitPort,
@@ -42,7 +50,7 @@ export interface AgentCommitPorts {
 export function useAgentCommit(options: {
 	readonly ports: AgentCommitPorts;
 	readonly navigation: SignedInNavigationState;
-	readonly taskRef: React.RefObject<AgentTask | null>;
+	readonly taskRef: RefObject<AgentTask | null>;
 	readonly store: AgentTaskStore;
 	readonly createId: () => string;
 	readonly applyWrite: (outcome: TaskWriteOutcome) => void;
@@ -53,7 +61,7 @@ export function useAgentCommit(options: {
 	readonly press: (actionId: string) => void;
 	readonly settling: boolean;
 	readonly checkAgain: () => void;
-	readonly dialog: React.ReactElement | null;
+	readonly dialog: ReactElement | null;
 } {
 	const { ports, navigation, taskRef, store, notice, applyWrite } = options;
 	const shared = usePersonLinkStore();
@@ -61,10 +69,10 @@ export function useAgentCommit(options: {
 		verify: verifySecondFactor,
 		...(navigation.hasEnrolledPasskey === false ? {} : { confirmPasskey: confirmBrowserPasskey }),
 	});
-	const link = React.useRef<OrganizationAdminLink | null>(null);
-	const [settling, setSettling] = React.useState(false);
-	const pending = React.useRef<string | null>(null);
-	React.useLayoutEffect(
+	const link = useRef<OrganizationAdminLink | null>(null);
+	const [settling, setSettling] = useState(false);
+	const pending = useRef<string | null>(null);
+	const subscribeCommit = useCallback(
 		() => () => {
 			pending.current = null;
 			if (!shared) link.current?.close();
@@ -72,6 +80,7 @@ export function useAgentCommit(options: {
 		},
 		[shared],
 	);
+	useSyncExternalStore(subscribeCommit, noSnapshot, noSnapshot);
 
 	function finish(attemptId: string, outcome: CommitOutcome): void {
 		if (pending.current !== attemptId || shared?.isActive() === false) return;
