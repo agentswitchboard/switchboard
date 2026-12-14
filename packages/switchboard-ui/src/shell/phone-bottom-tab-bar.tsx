@@ -1,7 +1,8 @@
 import { cn } from 'cn';
-import { useEffect, useState, type ReactElement } from 'react';
+import { useEffect, useState, type MouseEvent, type ReactElement } from 'react';
 
-import type { ShellNavItem, ShellRouteHrefs } from './shell-navigation-parts';
+import type { ResolvedShellNavItem } from './shell-navigation-items';
+import { handleShellNavClick } from './shell-navigation-parts';
 import type { SwitchboardDestination } from './switchboard-shell';
 
 /** `<input>` types that never raise a software keyboard. */
@@ -96,11 +97,9 @@ function PendingCountBadge(props: { readonly count: number }): ReactElement {
  * on Approvals, and hidden while the software keyboard is open so it never rides above it.
  */
 export function PhoneBottomTabBar(props: {
-	readonly items: readonly ShellNavItem[];
-	readonly activeRoute: SwitchboardDestination;
+	readonly tabItems: readonly ResolvedShellNavItem[];
 	readonly pendingCount: number;
 	readonly responsive: boolean;
-	readonly routeHrefs?: ShellRouteHrefs;
 	readonly onSelectRoute: (route: SwitchboardDestination) => void;
 }): ReactElement {
 	const keyboardOpen = useSoftwareKeyboardOpen();
@@ -116,11 +115,10 @@ export function PhoneBottomTabBar(props: {
 				keyboardOpen ? 'pointer-events-none translate-y-full opacity-0' : '',
 			)}
 		>
-			<div className={cn('grid', TAB_COLUMN_CLASSES[props.items.length] ?? 'grid-cols-5')}>
-				{props.items.map((item) => {
+			<div className={cn('grid', TAB_COLUMN_CLASSES[props.tabItems.length])}>
+				{props.tabItems.map((item: ResolvedShellNavItem): ReactElement => {
 					const Icon = item.icon;
-					const isActive = props.activeRoute === item.id;
-					const href = props.routeHrefs?.[item.id];
+					const { isActive } = item;
 					const itemClass = cn(
 						'flex min-w-0 flex-col items-center justify-center gap-1 py-2 text-xs font-medium transition-colors',
 						isActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
@@ -129,18 +127,22 @@ export function PhoneBottomTabBar(props: {
 						<>
 							<span className="relative inline-flex">
 								<Icon className="size-5" aria-hidden="true" />
-								{item.id === 'approvals' && props.pendingCount > 0 ? (
+								{item.kind === 'core' && item.id === 'approvals' && props.pendingCount > 0 ? (
 									<PendingCountBadge count={props.pendingCount} />
 								) : null}
 							</span>
 							<span className="max-w-full truncate">{item.label}</span>
 						</>
 					);
-					if (href !== undefined) {
+					if (item.kind !== 'core' || item.href !== undefined) {
 						return (
 							<a
 								key={item.id}
-								href={href}
+								href={item.href}
+								data-sb-extra-nav-item={item.kind === 'core' ? undefined : item.id}
+								onClick={(event: MouseEvent<HTMLAnchorElement>): void =>
+									handleShellNavClick(event, item, props)
+								}
 								aria-current={isActive ? 'page' : undefined}
 								tabIndex={keyboardOpen ? -1 : undefined}
 								className={itemClass}

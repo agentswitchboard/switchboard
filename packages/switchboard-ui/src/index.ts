@@ -27,6 +27,13 @@ export {
 } from './ceremony/ceremony-frame';
 export type { CeremonyMarkProps, SwitchboardBrandIconSize } from './ui/brand-mark';
 export {
+	isUnmodifiedPrimaryClick,
+	MAX_PHONE_TAB_COLUMNS,
+	type ExtraNavDescriptor,
+	type ExtraNavIcon,
+	type PrimaryClickEventLike,
+} from './shell/shell-navigation-items';
+export {
 	SwitchboardShell,
 	type SwitchboardDestination,
 	type SwitchboardShellAccount,

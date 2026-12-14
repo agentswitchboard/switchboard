@@ -2,17 +2,19 @@ import { cn } from 'cn';
 import {
 	CircleCheckIcon,
 	CommandIcon,
-	CpuIcon,
-	LayersIcon,
 	LogOutIcon,
 	MenuIcon,
 	ShieldCheckIcon,
-	ShieldIcon,
 	SparklesIcon,
-	UsersIcon,
 	XIcon,
 } from 'lucide-react';
-import { useState, type ReactElement, type ReactNode, type RefObject } from 'react';
+import {
+	useState,
+	type MouseEvent,
+	type ReactElement,
+	type ReactNode,
+	type RefObject,
+} from 'react';
 
 import { BrandMark } from '../ui/brand-mark';
 import { Button, buttonVariants } from '../ui/button';
@@ -27,12 +29,18 @@ import {
 import { IconTooltip } from '../ui/tooltip';
 import { PhoneBottomTabBar } from './phone-bottom-tab-bar';
 import {
+	isUnmodifiedPrimaryClick,
+	partitionPhoneTabItems,
+	resolveShellNavItems,
+	type ExtraNavDescriptor,
+	type ResolvedShellNavItem,
+} from './shell-navigation-items';
+import {
 	AccountAvatar,
 	OrganizationHeader,
 	OrganizationMark,
 	ShellIconRail,
 	ShellNavList,
-	type ShellNavItem,
 	type ShellRouteHrefs,
 } from './shell-navigation-parts';
 
@@ -78,6 +86,8 @@ export interface SwitchboardShellProps {
 	readonly visibleRoutes?: readonly SwitchboardDestination[];
 	/** Optional live URLs per destination. When present, nav items render real `<a>` links. */
 	readonly routeHrefs?: ShellRouteHrefs;
+	/** Host destinations follow visible core routes. The phone drawer includes items beyond the first five tabs. */
+	readonly extraNavItems?: readonly ExtraNavDescriptor[];
 	/**
 	 * Organizations the person can switch between. The organization mark (and the phone drawer's
 	 * organization header) becomes a switcher menu only when both this and `onSelectOrganization`
@@ -129,14 +139,6 @@ function isPresentSlot(node: ReactNode): boolean {
 	return node !== undefined && node !== null && node !== false;
 }
 
-const NAV_ITEMS = [
-	{ id: 'approvals', label: 'Approvals', icon: CircleCheckIcon },
-	{ id: 'workspaces', label: 'Workspaces', icon: LayersIcon },
-	{ id: 'machines', label: 'Machines', icon: CpuIcon },
-	{ id: 'people', label: 'People', icon: UsersIcon },
-	{ id: 'security', label: 'Security', icon: ShieldIcon },
-] as const satisfies readonly ShellNavItem[];
-
 const TOPBAR_CHIP_CLASS =
 	'inline-flex h-topbar-chip min-w-0 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-semibold whitespace-nowrap transition outline-none hover:brightness-115 focus-visible:ring-2 focus-visible:ring-ring';
 
@@ -158,7 +160,16 @@ function PendingApprovalsChip(props: {
 	return (
 		<IconTooltip label="Go to Approvals" side="bottom">
 			{props.href !== undefined ? (
-				<a href={props.href} data-sb-topbar-chip="approvals" className={className}>
+				<a
+					href={props.href}
+					data-sb-topbar-chip="approvals"
+					className={className}
+					onClick={(event: MouseEvent<HTMLAnchorElement>): void => {
+						if (!isUnmodifiedPrimaryClick(event)) return;
+						event.preventDefault();
+						props.onSelectRoute('approvals');
+					}}
+				>
 					{content}
 				</a>
 			) : (
@@ -316,6 +327,7 @@ function DesktopTopBar(props: {
  */
 function PhoneTopBar(props: {
 	readonly activeLabel: string;
+	readonly overflowCount: number;
 	readonly responsive: boolean;
 	readonly pendingCount: number;
 	readonly approvalsHref?: string;
@@ -340,6 +352,9 @@ function PhoneTopBar(props: {
 						variant="ghost"
 						size="icon"
 						aria-label="Open menu"
+						data-sb-phone-overflow-count={
+							props.overflowCount > 0 ? String(props.overflowCount) : undefined
+						}
 						onClick={onOpenMenu}
 					>
 						<MenuIcon aria-hidden="true" />
@@ -387,7 +402,7 @@ function PhoneTopBar(props: {
  */
 function PhoneNavDrawer(props: {
 	readonly shell: SwitchboardShellProps;
-	readonly items: readonly ShellNavItem[];
+	readonly items: readonly ResolvedShellNavItem[];
 	readonly pendingCount: number;
 	readonly open: boolean;
 	readonly onOpenChange: (open: boolean) => void;
@@ -419,9 +434,7 @@ function PhoneNavDrawer(props: {
 					<OrganizationHeader shell={shell} onAfterSelect={closeDrawer} />
 					<ShellNavList
 						items={props.items}
-						activeRoute={shell.activeRoute}
 						pendingCount={props.pendingCount}
-						{...(shell.routeHrefs === undefined ? {} : { routeHrefs: shell.routeHrefs })}
 						onSelectRoute={shell.onSelectRoute}
 						onAfterSelect={closeDrawer}
 					/>
@@ -445,7 +458,12 @@ function PhoneNavDrawer(props: {
 							<a
 								href={securityHref}
 								className={buttonVariants({ variant: 'ghost', size: 'sm', align: 'start' })}
-								onClick={closeDrawer}
+								onClick={(event: MouseEvent<HTMLAnchorElement>): void => {
+									if (!isUnmodifiedPrimaryClick(event)) return;
+									event.preventDefault();
+									closeDrawer();
+									shell.onSelectRoute('security');
+								}}
 							>
 								<ShieldCheckIcon aria-hidden="true" />
 								<span>Security &amp; Passkeys</span>
@@ -526,12 +544,8 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 			: 'responsive';
 	const isResponsive = chromeMode === 'responsive';
 	const pendingCount = props.pendingApprovalCount ?? 0;
-	const activeLabel = NAV_ITEMS.find((item) => item.id === props.activeRoute)?.label ?? 'Approvals';
-	const visibleRoutes = props.visibleRoutes;
-	const visibleNavItems =
-		visibleRoutes === undefined
-			? NAV_ITEMS
-			: NAV_ITEMS.filter((item) => visibleRoutes.includes(item.id));
+	const { items: visibleNavItems, activeLabel } = resolveShellNavItems(props);
+	const { tabItems, overflowItems } = partitionPhoneTabItems(visibleNavItems);
 	const ownsPhoneDrawer = !isExplicitDesktop && props.onOpenMobileNav === undefined;
 	const agentOpen = props.agentOpen === true;
 	const fullBleed = props.fullBleed === true;
@@ -555,6 +569,7 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 			{!isExplicitDesktop ? (
 				<PhoneTopBar
 					activeLabel={activeLabel}
+					overflowCount={overflowItems.length}
 					responsive={isResponsive}
 					pendingCount={pendingCount}
 					{...(props.routeHrefs?.approvals === undefined
@@ -637,11 +652,9 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 
 			{!isExplicitDesktop ? (
 				<PhoneBottomTabBar
-					items={visibleNavItems}
-					activeRoute={props.activeRoute}
+					tabItems={tabItems}
 					pendingCount={pendingCount}
 					responsive={isResponsive}
-					{...(props.routeHrefs === undefined ? {} : { routeHrefs: props.routeHrefs })}
 					onSelectRoute={props.onSelectRoute}
 				/>
 			) : null}

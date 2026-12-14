@@ -1,6 +1,6 @@
 import { cn } from 'cn';
-import { ChevronDownIcon, LogOutIcon, ShieldIcon, type LucideIcon } from 'lucide-react';
-import type { ReactElement } from 'react';
+import { ChevronDownIcon, LogOutIcon, ShieldIcon } from 'lucide-react';
+import type { MouseEvent, ReactElement } from 'react';
 
 import { Badge } from '../ui/badge';
 import {
@@ -15,20 +15,47 @@ import {
 	DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
 import { IconTooltip } from '../ui/tooltip';
+import {
+	isUnmodifiedPrimaryClick,
+	MAX_PHONE_TAB_COLUMNS,
+	type ResolvedShellNavItem,
+} from './shell-navigation-items';
 import type {
 	SwitchboardDestination,
 	SwitchboardShellOrganization,
 	SwitchboardShellProps,
 } from './switchboard-shell';
 
-/** One signed-in destination as the sidebar, phone drawer and phone tab bar show it. */
-export interface ShellNavItem {
-	readonly id: SwitchboardDestination;
-	readonly label: string;
-	readonly icon: LucideIcon;
+export type ShellRouteHrefs = Partial<Readonly<Record<SwitchboardDestination, string>>>;
+
+interface ShellNavActions {
+	readonly onSelectRoute: SwitchboardShellProps['onSelectRoute'];
+	readonly onAfterSelect?: () => void;
 }
 
-export type ShellRouteHrefs = Partial<Readonly<Record<SwitchboardDestination, string>>>;
+/** Document links keep browser navigation even when the drawer closes. */
+export function handleShellNavClick(
+	event: MouseEvent<HTMLAnchorElement>,
+	item: ResolvedShellNavItem,
+	actions: ShellNavActions,
+): void {
+	if (item.kind !== 'extra-document' && !isUnmodifiedPrimaryClick(event)) return;
+	switch (item.kind) {
+		case 'core':
+			event.preventDefault();
+			actions.onSelectRoute(item.id);
+			break;
+		case 'extra-spa':
+			event.preventDefault();
+			item.onSelect(item.id, item.href);
+			break;
+		case 'extra-document':
+			break;
+		default:
+			return item satisfies never;
+	}
+	actions.onAfterSelect?.();
+}
 
 /** One or two uppercase initials from the account name (`shravan.sunder` -> `SS`), else `S`. */
 function accountInitials(accountName: string): string {
@@ -219,7 +246,14 @@ function AccountMenuItems(props: { readonly shell: SwitchboardShellProps }): Rea
 			</div>
 			<DropdownMenuSeparator />
 			{securityHref !== undefined ? (
-				<DropdownMenuItem render={<a href={securityHref} />}>
+				<DropdownMenuItem
+					render={<a href={securityHref} />}
+					onClick={(event: MouseEvent<HTMLElement>): void => {
+						if (!isUnmodifiedPrimaryClick(event)) return;
+						event.preventDefault();
+						shell.onSelectRoute('security');
+					}}
+				>
 					<ShieldIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
 					<span>Security &amp; Passkeys</span>
 				</DropdownMenuItem>
@@ -244,13 +278,12 @@ function AccountMenuItems(props: { readonly shell: SwitchboardShellProps }): Rea
 
 /** One 36px rail destination: its icon, the active bar (CSS), and the amber dot on Approvals. */
 function ShellRailItem(props: {
-	readonly item: ShellNavItem;
-	readonly isActive: boolean;
+	readonly item: ResolvedShellNavItem;
 	readonly showsPendingDot: boolean;
-	readonly href?: string;
 	readonly onSelectRoute: (route: SwitchboardDestination) => void;
 }): ReactElement {
-	const { item, isActive } = props;
+	const { item } = props;
+	const { isActive } = item;
 	const Icon = item.icon;
 	const itemClass = cn(
 		'relative grid size-rail-item place-items-center rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -274,9 +307,13 @@ function ShellRailItem(props: {
 	);
 	return (
 		<IconTooltip label={item.label} side="right">
-			{props.href !== undefined ? (
+			{item.kind !== 'core' || item.href !== undefined ? (
 				<a
-					href={props.href}
+					href={item.href}
+					data-sb-extra-nav-item={item.kind === 'core' ? undefined : item.id}
+					onClick={(event: MouseEvent<HTMLAnchorElement>): void =>
+						handleShellNavClick(event, item, props)
+					}
 					aria-label={item.label}
 					aria-current={isActive ? 'page' : undefined}
 					data-sb-rail-item={item.id}
@@ -311,7 +348,7 @@ function ShellRailItem(props: {
  */
 export function ShellIconRail(props: {
 	readonly shell: SwitchboardShellProps;
-	readonly items: readonly ShellNavItem[];
+	readonly items: readonly ResolvedShellNavItem[];
 	readonly pendingCount: number;
 	readonly responsive: boolean;
 }): ReactElement {
@@ -324,20 +361,20 @@ export function ShellIconRail(props: {
 				props.responsive ? 'hidden sm:flex' : 'flex',
 			)}
 		>
-			<nav aria-label="Signed-in navigation" className="flex flex-col items-center gap-1">
-				{props.items.map((item) => {
-					const href = shell.routeHrefs?.[item.id];
-					return (
-						<ShellRailItem
-							key={item.id}
-							item={item}
-							isActive={shell.activeRoute === item.id}
-							showsPendingDot={item.id === 'approvals' && props.pendingCount > 0}
-							{...(href === undefined ? {} : { href })}
-							onSelectRoute={shell.onSelectRoute}
-						/>
-					);
-				})}
+			<nav
+				aria-label="Signed-in navigation"
+				className="flex min-h-0 w-full flex-col items-center gap-1 overflow-y-auto"
+			>
+				{props.items.map((item: ResolvedShellNavItem): ReactElement => (
+					<ShellRailItem
+						key={item.id}
+						item={item}
+						showsPendingDot={
+							item.kind === 'core' && item.id === 'approvals' && props.pendingCount > 0
+						}
+						onSelectRoute={shell.onSelectRoute}
+					/>
+				))}
 			</nav>
 			<div className="mt-auto">
 				<DropdownMenu>
@@ -388,21 +425,18 @@ export function OrganizationHeader(props: {
 	);
 }
 
-/** Vertical destination list shared by the desktop sidebar and the phone drawer. */
-export function ShellNavList(props: {
-	readonly items: readonly ShellNavItem[];
-	readonly activeRoute: SwitchboardDestination;
-	readonly pendingCount: number;
-	readonly routeHrefs?: ShellRouteHrefs;
-	readonly onSelectRoute: (route: SwitchboardDestination) => void;
-	readonly onAfterSelect?: () => void;
-}): ReactElement {
+/** The drawer lists every destination, including those beyond the bottom bar. */
+export function ShellNavList(
+	props: ShellNavActions & {
+		readonly items: readonly ResolvedShellNavItem[];
+		readonly pendingCount: number;
+	},
+): ReactElement {
 	return (
 		<nav aria-label="Signed-in navigation" className="flex flex-col gap-0.5">
-			{props.items.map((item) => {
+			{props.items.map((item: ResolvedShellNavItem, index: number): ReactElement => {
 				const Icon = item.icon;
-				const isActive = props.activeRoute === item.id;
-				const href = props.routeHrefs?.[item.id];
+				const { isActive } = item;
 				const itemClass = cn(
 					'flex items-center justify-between rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors',
 					isActive
@@ -415,21 +449,23 @@ export function ShellNavList(props: {
 							<Icon className="size-4 shrink-0" aria-hidden="true" />
 							<span>{item.label}</span>
 						</span>
-						{item.id === 'approvals' && props.pendingCount > 0 ? (
+						{item.kind === 'core' && item.id === 'approvals' && props.pendingCount > 0 ? (
 							<Badge variant="warning">{props.pendingCount}</Badge>
 						) : null}
 					</>
 				);
-				if (href !== undefined) {
+				if (item.kind !== 'core' || item.href !== undefined) {
 					return (
 						<a
 							key={item.id}
-							href={href}
+							href={item.href}
+							data-sb-extra-nav-item={item.kind === 'core' ? undefined : item.id}
+							data-sb-nav-overflow={index >= MAX_PHONE_TAB_COLUMNS ? 'true' : undefined}
 							aria-current={isActive ? 'page' : undefined}
 							className={itemClass}
-							onClick={(): void => {
-								props.onAfterSelect?.();
-							}}
+							onClick={(event: MouseEvent<HTMLAnchorElement>): void =>
+								handleShellNavClick(event, item, props)
+							}
 						>
 							{content}
 						</a>
