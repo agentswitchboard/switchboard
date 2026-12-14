@@ -692,7 +692,76 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		expect(surface().dataset['agentOpenness']).toBe('open');
 	});
 
-	it('opens as a bottom sheet on a phone and restores the chosen location when widened (R1)', async () => {
+	it('focuses the mounted input during the phone trigger click, before a microtask can run', async (): Promise<void> => {
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		mountHarness({ turnCount: 0, withCard: false });
+		const trigger = requireElement('[data-sb-top-bar="phone"] [data-sb-agent-trigger]');
+		const input = requireElement('[data-agent-surface-autofocus]', surface());
+		trigger.focus();
+		expect(document.activeElement).toBe(trigger);
+
+		// React handles the click at the root. Sample the same event just above it, then
+		// assert before yielding so a deferred focus cannot satisfy the check.
+		let focusedDuringClick: Element | null = null;
+		document.body.addEventListener(
+			'click',
+			(event: MouseEvent): void => {
+				if (event.target === trigger) focusedDuringClick = document.activeElement;
+			},
+			{ once: true },
+		);
+		trigger.click();
+
+		expect(focusedDuringClick).toBe(input);
+		expect(document.activeElement).toBe(input);
+		expect(surface().querySelector('[data-agent-quick-actions]')).toBeNull();
+	});
+
+	it('offers clickable quick actions only while both the exchange and card are absent', async (): Promise<void> => {
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		const chosen: string[] = [];
+		const quickActions = ['Approvals', 'New workspace', 'Security'].map(
+			(label: string): ReactElement =>
+				createElement(
+					'button',
+					{
+						key: label,
+						type: 'button',
+						onClick: (): void => {
+							chosen.push(label);
+						},
+					},
+					label,
+				),
+		);
+		const empty = { quickActions, turnCount: 0, withCard: false };
+		const render = mountHarness(empty);
+		await userEvent.click(page.getByRole('button', { name: 'Ask Switchboard' }));
+
+		const actions = requireElement('[data-agent-quick-actions]', surface());
+		await expect.element(page.elementLocator(actions)).toBeVisible();
+		expect(actions.previousElementSibling).toBe(
+			requireElement('[data-agent-input-slot]', surface()),
+		);
+		expect(actions.scrollWidth).toBeLessThanOrEqual(actions.clientWidth);
+		await userEvent.click(
+			page.elementLocator(actions).getByRole('button', { name: 'New workspace' }),
+		);
+		expect(chosen).toEqual(['New workspace']);
+
+		render({ ...empty, turnCount: 1 });
+		expect(surface().querySelector('[data-agent-surface-exchange]')).not.toBeNull();
+		expect(surface().querySelector('[data-agent-quick-actions]')).toBeNull();
+		render(empty);
+		expect(surface().querySelector('[data-agent-quick-actions]')).not.toBeNull();
+		render({ ...empty, withCard: true });
+		expect(surface().querySelector('[data-agent-card-slot]')).not.toBeNull();
+		expect(surface().querySelector('[data-agent-quick-actions]')).toBeNull();
+		render({ ...empty, withCard: true, turnCount: 1 });
+		expect(surface().querySelector('[data-agent-quick-actions]')).toBeNull();
+	});
+
+	it('opens as a bottom sheet on a phone and restores the chosen location when widened (R1)', async (): Promise<void> => {
 		// Arrange
 		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
 		mountHarness({ initialLocation: 'docked' });
@@ -709,6 +778,19 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		const rect = surface().getBoundingClientRect();
 		expect(Math.abs(rect.bottom - window.innerHeight)).toBeLessThanOrEqual(1);
 		expect(Math.abs(rect.width - window.innerWidth)).toBeLessThanOrEqual(1);
+		expect(rect.height).toBeLessThanOrEqual(window.innerHeight * 0.75);
+		expect(Number.parseFloat(getComputedStyle(surface()).paddingBottom)).toBeGreaterThanOrEqual(
+			Number.parseFloat(getComputedStyle(document.documentElement).fontSize) / 2,
+		);
+		expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+		expect(surface().scrollWidth).toBeLessThanOrEqual(surface().clientWidth);
+		expect(
+			document.querySelector('[role="dialog"], [data-sb-page-backdrop], [data-sb-page-stage]'),
+		).toBeNull();
+		expect(requireElement('main').inert).toBe(false);
+		await userEvent.click(page.getByRole('button', { name: 'Open approval' }));
+		expect(pageClicks()).toBe('1');
+		expect(surface().dataset['agentOpenness']).toBe('open');
 		// The sheet's header offers Minimize alone: on a phone there is no other place to move it.
 		const sheetHeader = requireElement('[data-agent-header]', surface());
 		expect(
@@ -716,12 +798,29 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 				control.getAttribute('aria-label'),
 			),
 		).toEqual(['Minimize']);
+		const handle = requireElement('[data-agent-sheet-handle]', sheetHeader);
+		await expect.element(page.elementLocator(handle)).toBeVisible();
+		const close = requireElement('[data-agent-control="minimize"]', sheetHeader);
+		expect(close.dataset['agentDismissIcon']).toBe('close');
+		expect(close.querySelector('svg.lucide-x')).not.toBeNull();
+		await userEvent.hover(page.elementLocator(close));
+		await expect.element(page.getByText('Close (Esc)')).toBeVisible();
 
-		await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+		await page.viewport(1280, 800);
 
 		await expect.poll(() => surface().dataset['agentPresentation']).toBe('dock-column');
 		expect(surface().dataset['agentLocation']).toBe('docked');
+		expect(surface().querySelector('[data-agent-sheet-handle]')).toBeNull();
+		const minimize = requireElement('[data-agent-control="minimize"]', surface());
+		expect(minimize.dataset['agentDismissIcon']).toBe('minimize');
+		expect(minimize.getAttribute('aria-label')).toBe('Minimize');
+		expect(minimize.querySelector('svg.lucide-square-minus')).not.toBeNull();
 		// Widened, the location menu is back beside Minimize.
+		await expect.element(page.getByRole('button', { name: 'Agent location' })).toBeVisible();
+
+		await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+		expect(surface().dataset['agentPresentation']).toBe('dock-column');
+		expect(surface().dataset['agentLocation']).toBe('docked');
 		await expect.element(page.getByRole('button', { name: 'Agent location' })).toBeVisible();
 	});
 });

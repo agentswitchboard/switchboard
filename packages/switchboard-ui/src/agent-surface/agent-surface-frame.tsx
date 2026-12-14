@@ -50,6 +50,8 @@ export interface AgentSurfaceFrameProps {
 	 * `data-agent-surface-autofocus`.
 	 */
 	readonly input: ReactNode;
+	/** Optional quick-action chips below the input while no exchange or card is active. */
+	readonly quickActions?: ReactNode;
 	/** The task exchange; shown as a log while a task is open, absent otherwise. */
 	readonly exchange: ReactNode | null;
 	/** A short notice under the exchange (for example "Updated in another tab"). */
@@ -114,7 +116,7 @@ function surfaceChromeClassName(presentation: AgentSurfacePresentation): string 
 		case 'dock-drawer':
 			return 'overflow-hidden border-l border-float-border bg-card shadow-float';
 		case 'sheet':
-			return 'overflow-hidden rounded-t-xl border-t border-border-strong bg-card shadow-2xl';
+			return 'overflow-hidden rounded-t-2xl border-t border-wb-border-selected bg-elevated shadow-float';
 		case 'pane-line':
 		case 'pill':
 			return 'min-w-0';
@@ -263,6 +265,14 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 				<div data-agent-layout="">
 					<div data-agent-talk="">
 						<div data-agent-input-slot="">{props.input}</div>
+						{props.quickActions !== undefined &&
+						props.quickActions !== null &&
+						props.exchange === null &&
+						props.card === null ? (
+							<div data-agent-quick-actions="" className="flex flex-wrap items-center gap-1.5">
+								{props.quickActions}
+							</div>
+						) : null}
 						{props.exchange !== null ? (
 							<MessageScrollerProvider autoScroll>
 								<MessageScroller>
@@ -300,6 +310,7 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 					onMove={props.onMove}
 					onFold={props.onFold}
 					showLocationMenu={presentation !== 'sheet'}
+					isSheet={presentation === 'sheet'}
 					drag={
 						presentation === 'floating'
 							? {
