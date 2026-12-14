@@ -146,6 +146,7 @@ export async function observePeopleInShell(browser: NavigationBrowser): Promise<
 		await proof.afterNavigation('/people', () =>
 			proof.page.getByRole('link', { name: 'People', exact: true }).click(),
 		);
+		await proof.page.getByRole('table', { name: 'Members' }).waitFor();
 		await proof.page.locator(`[data-sign-in-island-mounted] ${orgSwitcherSelector}`).waitFor();
 		expect(await proof.page.getByRole('table', { name: 'Members' }).count()).toBe(1);
 	});

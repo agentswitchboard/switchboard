@@ -303,7 +303,14 @@ async function checkNavigation(journey: Journey, mode: 'link' | 'history'): Prom
 	await assertSurvival();
 	const direct = await page.context().newPage();
 	try {
-		await direct.goto(harness.issuer + '/approvals');
+		const directMint = direct.waitForResponse((response) =>
+			response.url().endsWith('/ws/web-token'),
+		);
+		const [, directMinted] = await Promise.all([
+			direct.goto(harness.issuer + '/approvals'),
+			directMint,
+		]);
+		expect(directMinted.status()).toBe(200);
 		await direct.getByText(deviceLabel, { exact: false }).first().waitFor();
 		const serialized = await direct
 			.locator('[data-sign-in-island]')
@@ -315,11 +322,19 @@ async function checkNavigation(journey: Journey, mode: 'link' | 'history'): Prom
 	} finally {
 		await direct.close();
 	}
-	await go('/organization-admin');
+	const orgMint = page.waitForResponse((response) => response.url().endsWith('/ws/web-token'));
+	const [, orgMinted] = await Promise.all([go('/organization-admin'), orgMint]);
+	expect(orgMinted.status()).toBe(200);
 	await page.locator('[data-sb-view="boards-inbox"]').waitFor();
 	await assertSurvival();
-	const [back] = await Promise.all([waitForContext(page, '/approvals'), page.goBack()]);
+	const backMint = page.waitForResponse((response) => response.url().endsWith('/ws/web-token'));
+	const [back, backMinted] = await Promise.all([
+		waitForContext(page, '/approvals'),
+		backMint,
+		page.goBack(),
+	]);
 	expect(back.status()).toBe(200);
+	expect(backMinted.status()).toBe(200);
 	await page.getByText(deviceLabel, { exact: false }).first().waitFor();
 	await assertSurvival();
 }

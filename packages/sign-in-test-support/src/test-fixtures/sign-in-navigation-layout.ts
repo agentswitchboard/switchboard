@@ -284,6 +284,7 @@ export async function observeCancelledHoldProof(
 export async function observeNavigationComposition(browser: NavigationBrowser): Promise<void> {
 	const { proof, harness, ownerId } = browser;
 	await visitNavigation(browser, '/me');
+	await proof.page.locator('[data-sb-view="security"]').waitFor();
 	expect(await proof.page.locator('[data-sb-frame="switchboard-shell"]').count()).toBe(1);
 	expect(await proof.page.locator('[data-sb-view="security"]').count()).toBe(1);
 	expect(await proof.page.getByRole('button', { name: 'Add passkey' }).count()).toBe(1);
