@@ -1,3 +1,4 @@
+/// <reference lib="es2024.promise" />
 // @vitest-environment jsdom
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -299,7 +300,7 @@ describe('LiveApprovalsView: the focused request follows its direct read (D118)'
 					?.getAttribute('data-sb-focused-approval') === 'not-visible',
 		);
 
-		expect(document.querySelector('[data-sb-focused-approval-live]')).toBeNull();
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).toBeNull();
 		expect(document.body.textContent).not.toContain(
 			'This approval is shown first in the list below.',
 		);

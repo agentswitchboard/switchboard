@@ -353,7 +353,7 @@ export function WorkspaceBoardsTab(props: {
 					...(compose === null ? {} : { onReplyOnBoard: replyOnBoard, onNudgeAgent: nudge }),
 					onViewAction: (action) => {
 						if ('itemId' in action && action.itemKind === 'thread') openBoardThread(action.itemId);
-						if (action.kind === 'open-detail' && action.itemKind === 'live-agent') {
+						if ('itemId' in action && action.itemKind === 'live-agent') {
 							const agent = liveAgents.find((candidate) => candidate.actorId === action.itemId);
 							if (agent) nudge(composerNudgeTarget(agent));
 						}

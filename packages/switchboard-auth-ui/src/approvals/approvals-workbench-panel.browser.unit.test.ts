@@ -34,6 +34,7 @@ function mount(
 	topBanner?: ReactNode,
 	includeDecisions = true,
 	dockOverrideSlot?: ReactNode,
+	partialCounts = false,
 ): (mode: ApprovalsViewMode, historyUnavailable?: boolean) => void {
 	const container = document.createElement('div');
 	container.className = 'flex h-dvh min-w-0 flex-col';
@@ -73,6 +74,8 @@ function mount(
 					onDecide: vi.fn(),
 					viewMode,
 					historyUnavailable,
+					waitingCountIncomplete: partialCounts,
+					historyCountIncomplete: partialCounts,
 					topBanner,
 					dockOverrideSlot,
 				}),
@@ -112,7 +115,7 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 	expect(document.querySelectorAll('[data-wb-pane]')).toHaveLength(3);
 	const header = element('[data-approvals-reader-header]');
 	await expect.element(page.elementLocator(header)).toBeVisible();
-	expect(header.textContent).toContain('Provider approval');
+	expect(header.textContent).toContain('Tool approval');
 	expect(header.textContent).toContain('Publish report');
 	expect(context.querySelector('h3')?.textContent).toBe('Source');
 	expect(context.textContent).toContain('Previous publish · Declined');
@@ -138,7 +141,7 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 		await userEvent.click(page.getByRole('button', { name: `Clear ${label} filter` }));
 		expect(shown()).toHaveLength(9);
 	}
-	await checkFilter('Kind', 'Provider question', 1);
+	await checkFilter('Kind', 'Question', 1);
 	await checkFilter('Machine', 'Laptop', 1);
 	await checkFilter('Workspace', 'Research (8)', 7);
 	expect(document.querySelectorAll('[data-approvals-card-item]')).toHaveLength(9);
@@ -159,6 +162,15 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 	expect(element('[data-approvals-card-selected="true"]').textContent).toContain('A+B');
 	render('all');
 	expect(document.querySelectorAll('[data-approvals-card-item]')).toHaveLength(9);
+});
+
+it('shows a lower bound for waiting and omits totals while more sessions are available', () => {
+	mount(undefined, true, undefined, true);
+	expect(Array.from(document.querySelectorAll('[role="tab"]'), (tab) => tab.textContent)).toEqual([
+		'Waiting 9+',
+		'Decided',
+		'All',
+	]);
 });
 
 it('keeps waiting rows and reports unavailable history on Decided', async (): Promise<void> => {
@@ -188,7 +200,7 @@ it('keeps the selected approval header when a dock replaces Context on wide desk
 	await expect.element(page.getByText('Agent dock')).toBeVisible();
 	const header = page.elementLocator(element('[data-approvals-reader-header]'));
 	await expect.element(header).toBeVisible();
-	await expect.element(header.getByText('Provider approval', { exact: true })).toBeVisible();
+	await expect.element(header.getByText('Tool approval', { exact: true })).toBeVisible();
 	await expect.element(header.getByText('Publish report', { exact: true })).toBeVisible();
 	expect(document.querySelector('[data-wb-inspector-toggle]')).toBeNull();
 });
@@ -251,7 +263,7 @@ it('shows the selected kind and title at medium width and omits absent workspace
 	expect(header.textContent).toContain('Publish report');
 	const row = element('[data-approval-row="unattributed"]');
 	await userEvent.click(page.elementLocator(row));
-	expect(header.textContent).toContain('Provider question');
+	expect(header.textContent).toContain('Question');
 	expect(header.textContent).toContain('Continue?');
 	expect(row.textContent).not.toContain('No workspace');
 	expect(row.textContent).not.toContain('Workspace session');

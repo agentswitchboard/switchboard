@@ -87,6 +87,8 @@ export interface ApprovalsWorkbenchPanelProps
 	readonly renderLocation?: (location: ApprovalWorkbenchLocation) => ReactNode;
 	readonly loading?: boolean;
 	readonly unavailable?: boolean;
+	readonly waitingCountIncomplete?: boolean;
+	readonly historyCountIncomplete?: boolean;
 	readonly historyUnavailable?: boolean;
 }
 
@@ -248,6 +250,8 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 		viewMode = 'all',
 		loading = false,
 		unavailable = false,
+		waitingCountIncomplete = false,
+		historyCountIncomplete = false,
 		historyUnavailable = false,
 		topBanner,
 		onResetAgentFilter,
@@ -404,6 +408,8 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 						unavailable={unavailable}
 						historyUnavailable={historyUnavailable}
 						selectedId={current ?? null}
+						waitingCountIncomplete={waitingCountIncomplete}
+						historyCountIncomplete={historyCountIncomplete}
 						waitingCount={items.filter(grace.isWaiting).length}
 						status={status}
 						filters={filters}

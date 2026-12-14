@@ -43,6 +43,7 @@ it.each([
 	['8m', 8],
 	['2h', 120],
 	['Expires in 2d', 2880],
+	['Expires in over 90 days', 131040],
 	['>90d', 131040],
 	['Ended', null],
 	['', null],

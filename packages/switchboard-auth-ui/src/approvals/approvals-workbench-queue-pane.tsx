@@ -198,6 +198,8 @@ interface QueueListProps {
 	readonly footer?: ReactNode;
 	readonly loading: boolean;
 	readonly unavailable?: boolean;
+	readonly waitingCountIncomplete?: boolean;
+	readonly historyCountIncomplete?: boolean;
 	readonly historyUnavailable?: boolean;
 	readonly header?: ReactNode;
 	readonly items: readonly ApprovalWorkbenchItem[];
@@ -223,7 +225,8 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 		unavailable,
 		historyUnavailable,
 	} = props;
-	const hideHistoryCounts = unavailable === true || historyUnavailable === true;
+	const hideHistoryCounts =
+		unavailable === true || historyUnavailable === true || props.historyCountIncomplete === true;
 	const machines = machineOptions(items);
 	const workspaces = workspaceOptions(items);
 	const hasActiveFilter =
@@ -243,7 +246,9 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 			>
 				<TabsList aria-label="Filter by status" layout="workbench">
 					<TabsTrigger size="sm" value="waiting">
-						{unavailable ? 'Waiting' : `Waiting ${String(waitingCount)}`}
+						{unavailable
+							? 'Waiting'
+							: `Waiting ${String(waitingCount)}${props.waitingCountIncomplete ? '+' : ''}`}
 					</TabsTrigger>
 					<TabsTrigger size="sm" value="terminal">
 						{hideHistoryCounts ? 'Decided' : `Decided ${String(items.length - waitingCount)}`}

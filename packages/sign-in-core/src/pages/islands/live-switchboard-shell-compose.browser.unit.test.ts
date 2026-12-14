@@ -170,7 +170,7 @@ describe('LiveSwitchboardShell floating composer in real Chromium', () => {
 			expect(box.left).toBeGreaterThanOrEqual(0);
 			expect(box.right).toBeLessThanOrEqual(window.innerWidth);
 
-			await userEvent.click(page.getByRole('button', { name: 'Send Nudge' }));
+			await userEvent.click(page.getByRole('button', { name: 'Send nudge' }));
 
 			await expect.poll(() => document.querySelector('[data-sb-compose-state]')).toBeNull();
 			expect(send).toHaveBeenCalledOnce();
@@ -204,7 +204,7 @@ describe('LiveSwitchboardShell floating composer in real Chromium', () => {
 		await userEvent.click(page.getByRole('textbox', { name: 'Nudge message' }));
 		await userEvent.keyboard('Please rebase');
 
-		await userEvent.click(page.getByRole('button', { name: 'Send Nudge' }));
+		await userEvent.click(page.getByRole('button', { name: 'Send nudge' }));
 
 		await expect
 			.element(page.getByText('That Mac is not allowed in this workspace.'))
@@ -213,7 +213,7 @@ describe('LiveSwitchboardShell floating composer in real Chromium', () => {
 		expect(kept?.markdown).toBe('Please rebase');
 		expect(kept?.pendingWrite?.operationId).toBe('01936f00-0000-7000-8000-000000000001');
 
-		await userEvent.click(page.getByRole('button', { name: 'Send Nudge' }));
+		await userEvent.click(page.getByRole('button', { name: 'Send nudge' }));
 
 		await expect.poll(() => draftStore().load()).toBeNull();
 		expect(send.mock.calls.map(([request]) => request.operationId)).toEqual([
@@ -306,8 +306,8 @@ describe('LiveSwitchboardShell floating composer in real Chromium', () => {
 			.element(page.getByRole('textbox', { name: 'Nudge message' }))
 			.toHaveTextContent('Please rebase');
 		await expect.element(page.getByText('reviewer-agent is offline')).toBeVisible();
-		await expect.element(page.getByRole('button', { name: 'Send Nudge' })).toBeDisabled();
-		await expect.element(page.getByRole('button', { name: 'Post on Board instead' })).toBeVisible();
+		await expect.element(page.getByRole('button', { name: 'Send nudge' })).toBeDisabled();
+		await expect.element(page.getByRole('button', { name: 'Switch to board post' })).toBeVisible();
 		expect(send).not.toHaveBeenCalled();
 	});
 

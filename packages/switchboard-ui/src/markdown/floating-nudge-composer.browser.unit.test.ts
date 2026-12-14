@@ -222,7 +222,7 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 
 			await expect.element(nudgeEditor()).toHaveTextContent('Please rebase onto main');
 			expect(nudgeEditor().element().querySelector('code')?.textContent).toBe('main');
-			await userEvent.click(page.getByRole('button', { name: 'Send Nudge' }));
+			await userEvent.click(page.getByRole('button', { name: 'Send nudge' }));
 			expect(onSend).toHaveBeenCalledOnce();
 			expectEverySentOperationIdIsUuidV7(onSend);
 			expect(onSend.mock.calls[0]?.[0]).toMatchObject({
@@ -255,12 +255,12 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 		await userEvent.click(nudgeEditor());
 		await userEvent.keyboard('Ship it');
 
-		await userEvent.click(page.getByRole('button', { name: 'Send Nudge' }));
+		await userEvent.click(page.getByRole('button', { name: 'Send nudge' }));
 		expect(onSend.mock.lastCall?.[0].operationId).toBe(FIRST_OPERATION_ID);
 		expect(store.load()?.pendingWrite?.operationId).toBe(FIRST_OPERATION_ID);
 
 		rerender(harness({ kind: 'sending', operationId: FIRST_OPERATION_ID }));
-		await expect.element(page.getByRole('button', { name: /Send Nudge/u })).toBeDisabled();
+		await expect.element(page.getByRole('button', { name: /Send nudge/u })).toBeDisabled();
 
 		rerender(
 			harness({
@@ -275,7 +275,7 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 		await expect.element(failure).toHaveTextContent(/The session refused the nudge\./u);
 		await expect.element(nudgeEditor()).toHaveTextContent('Ship it');
 
-		await userEvent.click(page.getByRole('button', { name: 'Send Nudge' }));
+		await userEvent.click(page.getByRole('button', { name: 'Send nudge' }));
 		expect(onSend.mock.calls.map(([request]) => request.operationId)).toEqual([
 			FIRST_OPERATION_ID,
 			FIRST_OPERATION_ID,
@@ -286,7 +286,7 @@ describe('FloatingNudgeComposer draft lifecycle in a real browser', () => {
 		await userEvent.click(nudgeEditor());
 		await userEvent.keyboard('{End} now');
 		await expect.element(failure).not.toBeInTheDocument();
-		await userEvent.click(page.getByRole('button', { name: 'Send Nudge' }));
+		await userEvent.click(page.getByRole('button', { name: 'Send nudge' }));
 		expect(onSend.mock.lastCall?.[0]).toMatchObject({
 			operationId: SECOND_OPERATION_ID,
 			markdown: 'Ship it now',
@@ -331,7 +331,7 @@ describe('FloatingNudgeComposer offline agent guard in a real browser', () => {
 		const guard = page.getByRole('alert').filter({ hasText: 'reviewer-agent is offline' });
 		await expect.element(guard).toBeVisible();
 		await expect.element(page.getByText('Offline', { exact: true })).toBeVisible();
-		await expect.element(page.getByRole('button', { name: 'Send Nudge' })).toBeDisabled();
+		await expect.element(page.getByRole('button', { name: 'Send nudge' })).toBeDisabled();
 		await expect.element(page.getByText('⌘/Ctrl + Enter to send')).not.toBeInTheDocument();
 		// The keyboard shortcut is held to the same guard as the disabled button.
 		await userEvent.click(nudgeEditor());
@@ -340,7 +340,7 @@ describe('FloatingNudgeComposer offline agent guard in a real browser', () => {
 		// No draft change at all was persisted, so no pending write was started either.
 		expect(store.load()).toBeNull();
 
-		await userEvent.click(guard.getByRole('button', { name: 'Post on Board instead' }));
+		await userEvent.click(guard.getByRole('button', { name: 'Switch to board post' }));
 
 		const boardPanel = page.getByRole('region', { name: 'Reply on Board' });
 		await expect.element(boardPanel).toBeVisible();
@@ -374,7 +374,7 @@ describe('FloatingNudgeComposer offline agent guard in a real browser', () => {
 			}),
 		);
 
-		await userEvent.click(page.getByRole('button', { name: 'Post on Board instead' }));
+		await userEvent.click(page.getByRole('button', { name: 'Switch to board post' }));
 
 		await expect.element(page.getByText('staging · Select a thread')).toBeVisible();
 		const post = page.getByRole('button', { name: 'Post to Board' });

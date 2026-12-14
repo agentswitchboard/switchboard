@@ -13,6 +13,7 @@ import {
 	type ApprovalRequestStatus,
 	type M2DecideCallRequest,
 } from './approval-schema';
+import { buildApprovalWorkbenchItems } from './approvals-workbench-model';
 import { MachineLoginApprovalCard } from './device-approval-cards';
 import { M2ApprovalsInboxView } from './m2-approvals-inbox-view';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
@@ -194,6 +195,25 @@ describe('M2 approvals schemas and provenance rules (R12 / V12)', () => {
 		if (baseRecord === undefined) {
 			throw new Error('Expected a third provider approval fixture');
 		}
+		const sessionId = '019a3dce-2000-7000-8000-0000000000e1';
+		const request = approvalRequestRecordSchema.parse({
+			kind: baseRecord.kind,
+			requestId: baseRecord.requestId,
+			expiresLabel: baseRecord.expiresLabel,
+			status: baseRecord.status,
+			offer: baseRecord.offer,
+			sessionId,
+		});
+		expect(request.sessionId).toBe(sessionId);
+		expect(approvalRequestRecordSchema.safeParse({ ...request, sessionId: '' }).success).toBe(
+			false,
+		);
+		expect(buildApprovalWorkbenchItems({ requests: [request] })[0]).toMatchObject({
+			requester: sessionId,
+			sessionId,
+			machineId: null,
+			workspaces: [],
+		});
 		// (a) machine_session with machineId: null is REJECTED
 		expect(
 			approvalRequestRecordSchema.safeParse({

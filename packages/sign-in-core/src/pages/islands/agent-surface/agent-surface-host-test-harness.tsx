@@ -22,6 +22,9 @@ import { AgentSurfaceHost } from '#sign-in-core/pages/islands/agent-surface/agen
 import { useAgentSurfaceWorkbenchSlots } from '#sign-in-core/pages/islands/agent-surface/agent-surface-workbench-bridge';
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 
+import type { AgentSurfaceShellSlots } from './agent-surface-slots';
+import { DeferredAgentSurface } from './deferred-agent-surface';
+
 const FIELD_LABELS: Readonly<Record<string, string>> = {
 	name: 'Name',
 	description: 'Description',
@@ -63,6 +66,7 @@ export interface AgentSurfaceHostHarnessProps {
 	readonly transport: AgentAskTransport;
 	readonly onNavigate: (href: string) => void;
 	readonly createId: () => string;
+	readonly deferred?: boolean;
 	readonly page?: 'approvals' | 'workbench';
 	readonly isTargetAvailable?: (targetRef: string) => boolean;
 	readonly taskMemory?: AgentTaskMemory;
@@ -71,6 +75,24 @@ export interface AgentSurfaceHostHarnessProps {
 
 /** A signed-in page inside the real shell, with the unmounted agent surface host around it. */
 export function AgentSurfaceHostHarness(props: AgentSurfaceHostHarnessProps): React.ReactElement {
+	const renderShell = (slots: AgentSurfaceShellSlots): React.ReactNode => (
+		<SwitchboardShell
+			organizationName={props.navigation.activeOrganization.organizationName}
+			activeRoute="approvals"
+			account={{ name: 'Avery', email: 'avery@example.invalid', roleLabel: 'Owner' }}
+			onSelectRoute={(): void => {}}
+			onSignOut={(): void => {}}
+			{...slots}
+		>
+			{props.page === 'workbench' ? <WorkbenchPage /> : <ApprovalsPage />}
+		</SwitchboardShell>
+	);
+	if (props.deferred)
+		return (
+			<DeferredAgentSurface navigation={props.navigation} onNavigate={props.onNavigate}>
+				{renderShell}
+			</DeferredAgentSurface>
+		);
 	return (
 		<AgentSurfaceHost
 			navigation={props.navigation}
@@ -85,18 +107,7 @@ export function AgentSurfaceHostHarness(props: AgentSurfaceHostHarnessProps): Re
 				: { isTargetAvailable: props.isTargetAvailable })}
 			{...(props.taskMemory === undefined ? {} : { taskMemory: props.taskMemory })}
 		>
-			{(slots): React.ReactNode => (
-				<SwitchboardShell
-					organizationName={props.navigation.activeOrganization.organizationName}
-					activeRoute="approvals"
-					account={{ name: 'Avery', email: 'avery@example.invalid', roleLabel: 'Owner' }}
-					onSelectRoute={(): void => {}}
-					onSignOut={(): void => {}}
-					{...slots}
-				>
-					{props.page === 'workbench' ? <WorkbenchPage /> : <ApprovalsPage />}
-				</SwitchboardShell>
-			)}
+			{renderShell}
 		</AgentSurfaceHost>
 	);
 }

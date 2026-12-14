@@ -1,3 +1,4 @@
+/// <reference lib="es2024.promise" />
 // @vitest-environment jsdom
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -213,7 +214,10 @@ describe('FocusedApprovalPanel: a live approval follows its latest read', () => 
 		await renderPanel({ ...props, refreshToken: 2 });
 		await until('live again', () => focusedKind() === 'live');
 
-		expect(document.querySelector('[data-sb-focused-approval-live]')).not.toBeNull();
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+		expect(document.body.textContent).not.toContain(
+			'This approval is shown first in the list below.',
+		);
 		expect(reads).toBe(3);
 	});
 });
@@ -254,42 +258,42 @@ describe('FocusedApprovalPanel: a Refresh that finds the request gone wins', () 
 	});
 });
 
+/** The first read finds the request waiting; the Refresh read is held until the test answers. */
+function heldRefresh(): {
+	readonly port: ReturnType<typeof scriptedPort>;
+	readonly refreshRead: PromiseWithResolvers<SessionJoinApprovalRead>;
+	readonly decision: PromiseWithResolvers<SessionJoinDecisionOutcome>;
+} {
+	const refreshRead = Promise.withResolvers<SessionJoinApprovalRead>();
+	const decision = Promise.withResolvers<SessionJoinDecisionOutcome>();
+	let reads = 0;
+	const port = scriptedPort({
+		read: (requestId) => {
+			reads += 1;
+			return reads === 1
+				? { kind: 'found', approval: sessionJoin(requestId) }
+				: refreshRead.promise;
+		},
+		decide: () => decision.promise,
+	});
+	return { port, refreshRead, decision };
+}
+
+async function decideThenRefresh(port: SessionJoinApprovalPort): Promise<void> {
+	const props: FocusedApprovalPanelProps = {
+		focusedApprovalId: focusedId,
+		organizationId,
+		sessionJoinApprovalPort: port,
+		readLiveApproval: notLive,
+		nextOperationId: () => uuid7('f1'),
+	};
+	await renderPanel({ ...props, refreshToken: 0 });
+	await until('the card', () => focusedKind() === 'session-join');
+	await click('Approve join');
+	await renderPanel({ ...props, refreshToken: 1 });
+}
+
 describe('FocusedApprovalPanel: a decision outranks an older Refresh read', () => {
-	/** The first read finds the request waiting; the Refresh read is held until the test answers. */
-	function heldRefresh(): {
-		readonly port: ReturnType<typeof scriptedPort>;
-		readonly refreshRead: PromiseWithResolvers<SessionJoinApprovalRead>;
-		readonly decision: PromiseWithResolvers<SessionJoinDecisionOutcome>;
-	} {
-		const refreshRead = Promise.withResolvers<SessionJoinApprovalRead>();
-		const decision = Promise.withResolvers<SessionJoinDecisionOutcome>();
-		let reads = 0;
-		const port = scriptedPort({
-			read: (requestId) => {
-				reads += 1;
-				return reads === 1
-					? { kind: 'found', approval: sessionJoin(requestId) }
-					: refreshRead.promise;
-			},
-			decide: () => decision.promise,
-		});
-		return { port, refreshRead, decision };
-	}
-
-	async function decideThenRefresh(port: SessionJoinApprovalPort): Promise<void> {
-		const props: FocusedApprovalPanelProps = {
-			focusedApprovalId: focusedId,
-			organizationId,
-			sessionJoinApprovalPort: port,
-			readLiveApproval: notLive,
-			nextOperationId: () => uuid7('f1'),
-		};
-		await renderPanel({ ...props, refreshToken: 0 });
-		await until('the card', () => focusedKind() === 'session-join');
-		await click('Approve join');
-		await renderPanel({ ...props, refreshToken: 1 });
-	}
-
 	it('keeps the not-visible card when an older Refresh read later finds it', async (): Promise<void> => {
 		const { port, refreshRead, decision } = heldRefresh();
 		await decideThenRefresh(port);
@@ -390,8 +394,7 @@ describe('FocusedApprovalPanel: durable session_join approvals (D118)', () => {
 	it('shows the same not-visible card for a hidden and an unknown request', async (): Promise<void> => {
 		const port = scriptedPort({ read: () => ({ kind: 'not-visible' }) });
 		const readLiveApproval = vi.fn(notLive);
-		const shown: string[] = [];
-		for (const requestId of [focusedId, otherId]) {
+		async function unavailableCard(requestId: string): Promise<string> {
 			await renderPanel({
 				focusedApprovalId: requestId,
 				organizationId,
@@ -400,14 +403,16 @@ describe('FocusedApprovalPanel: durable session_join approvals (D118)', () => {
 				nextOperationId: () => uuid7('f1'),
 			});
 			await until('not visible', () => focusedKind() === 'not-visible');
-			shown.push(document.querySelector('[data-sb-focused-approval]')?.innerHTML ?? '');
+			return document.querySelector('[data-sb-focused-approval]')?.innerHTML ?? '';
 		}
+		const hidden = await unavailableCard(focusedId);
+		const unknown = await unavailableCard(otherId);
 
 		expect(document.querySelector('[data-sb-approval-unavailable]')?.textContent).toContain(
 			'Request not found or no longer visible',
 		);
-		expect(shown[0]).toBe(shown[1]);
-		expect(shown[0]).not.toContain(focusedId);
+		expect(hidden).toBe(unknown);
+		expect(hidden).not.toContain(focusedId);
 		expect(document.querySelector('[data-sb-focused-approval-unavailable]')).toBeNull();
 		expect(readLiveApproval).toHaveBeenCalledWith(otherId);
 	});
@@ -450,7 +455,10 @@ describe('FocusedApprovalPanel: durable session_join approvals (D118)', () => {
 		});
 		await until('live', () => focusedKind() === 'live');
 
-		expect(document.querySelector('[data-sb-focused-approval-live]')).not.toBeNull();
+		expect(document.querySelector('[data-sb-focused-approval="live"]')).not.toBeNull();
+		expect(document.body.textContent).not.toContain(
+			'This approval is shown first in the list below.',
+		);
 		expect(document.querySelector('[data-sb-approval-card]')).toBeNull();
 	});
 

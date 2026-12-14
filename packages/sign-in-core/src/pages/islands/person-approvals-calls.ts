@@ -82,17 +82,26 @@ interface ApprovalListingOptions {
 	readonly alreadyListed?: ReadonlySet<string>;
 }
 
-/** Keep listed IDs even if a request becomes invisible between list and read, so history skips it. */
-async function loadApprovalBatch(
-	props: ApprovalListingOptions,
-): Promise<
-	(LoadedApprovals & { readonly requestIds: readonly string[] }) | PersonApprovalsFailure
-> {
+type ApprovalBatch =
+	| (LoadedApprovals & { readonly requestIds: readonly string[] })
+	| PersonApprovalsFailure;
+
+/** List before reading so history skips even a request that became invisible after listing. */
+function loadApprovalBatch(props: ApprovalListingOptions): Promise<ApprovalBatch> {
 	const requestIds: string[] = [];
 	const seen = new Set<string>(props.alreadyListed);
-	let cursor: string | undefined;
-	let complete = false;
-	for (let page = 0; page < maxPersonApprovalPages; page += 1) {
+	const views: WireApprovalRequestView[] = [];
+
+	async function readRequest(index: number, hasMore: boolean): Promise<ApprovalBatch> {
+		const requestId = requestIds[index];
+		if (requestId === undefined) return { kind: 'loaded', views, requestIds, hasMore };
+		const read = await readPersonApprovalView({ link: props.link, requestId });
+		if (read.kind === 'visible') views.push(read.view);
+		else if (read.kind !== 'not-visible') return read;
+		return readRequest(index + 1, hasMore);
+	}
+
+	async function listPage(page: number, cursor?: string): Promise<ApprovalBatch> {
 		const listed: OrganizationAdminCallOutcome<'listPersonApprovals'> = await props.link.call(
 			{
 				call: 'listPersonApprovals',
@@ -106,20 +115,13 @@ async function loadApprovalBatch(
 			seen.add(item.requestId);
 			requestIds.push(item.requestId);
 		}
-		const next: string | null = listed.answer.next;
-		if (next === null || next === cursor) {
-			complete = true;
-			break;
-		}
-		cursor = next;
+		const next = listed.answer.next;
+		if (next === null || next === cursor) return readRequest(0, false);
+		if (page === maxPersonApprovalPages) return readRequest(0, true);
+		return listPage(page + 1, next);
 	}
-	const views: WireApprovalRequestView[] = [];
-	for (const requestId of requestIds) {
-		const read = await readPersonApprovalView({ link: props.link, requestId });
-		if (read.kind === 'visible') views.push(read.view);
-		else if (read.kind !== 'not-visible') return read;
-	}
-	return { kind: 'loaded', views, requestIds, hasMore: !complete };
+
+	return listPage(1);
 }
 
 export async function loadPersonApprovals(
@@ -348,7 +350,7 @@ export function formatApprovalDeadline(deadline: string, nowMs: number): string 
 	if (remainingMs <= maxExpiryDaysMs) {
 		return `Expires in ${String(Math.floor(remainingMs / dayMs))}d`;
 	}
-	return 'Expires in >90d';
+	return 'Expires in over 90 days';
 }
 
 function mapQuestionField(field: WireQuestionField): QuestionField {
@@ -443,6 +445,7 @@ export function mapWireRequestViewToApprovalRecord(
 			return {
 				kind: 'providerApproval',
 				requestId: view.requestId,
+				sessionId: view.sessionId,
 				expiresLabel,
 				...(view.state.kind === 'ended' ? { decidedAt: view.state.endedAt } : {}),
 				status,
@@ -472,6 +475,7 @@ export function mapWireRequestViewToApprovalRecord(
 			return {
 				kind: 'providerQuestion',
 				requestId: view.requestId,
+				sessionId: view.sessionId,
 				expiresLabel,
 				...(view.state.kind === 'ended' ? { decidedAt: view.state.endedAt } : {}),
 				status,

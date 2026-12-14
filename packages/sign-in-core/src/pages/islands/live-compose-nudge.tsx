@@ -34,6 +34,8 @@ import {
 } from '#sign-in-core/pages/islands/compose-recipient-store';
 import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
 
+import { usableLocalStorage } from './browser-storage';
+
 /**
  * The Markdown entry (MarkdownView, the floating composer and, behind its own `lazy`, TipTap)
  * loads only once a draft exists: a page with no draft, such as a first visit to `/approvals`,
@@ -81,11 +83,7 @@ export function useComposeNudge(): ComposeNudgeControls | null {
 
 /** `window.localStorage`, or null where the browser denies it (private modes, no `window`). */
 export function browserLocalStorage(): ComposeDraftStorage | null {
-	try {
-		return typeof window === 'undefined' ? null : window.localStorage;
-	} catch {
-		return null;
-	}
+	return usableLocalStorage();
 }
 
 /** A page-lifetime stand-in when the browser offers no local storage: drafts last until reload. */
