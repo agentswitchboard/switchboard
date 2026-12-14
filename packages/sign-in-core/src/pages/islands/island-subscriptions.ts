@@ -1,6 +1,7 @@
 import {
 	useImperativeHandle,
 	useCallback,
+	useMemo,
 	useRef,
 	useState,
 	useSyncExternalStore,
@@ -52,15 +53,14 @@ export function createIslandStore<Value>(
 	};
 }
 
-/** Publish a view's current handle during commit, including cleanup on replacement. */
+/** Publish the committed handle. Replacing the value must never withdraw the previous one first. */
 export function usePublishedValue<Value>(
 	value: Value,
-	receive: ((value: Value) => void | (() => void)) | undefined,
+	receive: ((value: Value) => void) | undefined,
 ): void {
 	const attach = useCallback(
-		(handle: Value | null) => {
-			if (handle !== null) return receive?.(handle);
-			return undefined;
+		(handle: Value | null): void => {
+			if (handle !== null) receive?.(handle);
 		},
 		[receive],
 	);
@@ -69,6 +69,54 @@ export function usePublishedValue<Value>(
 
 /** Event subscriptions dispatch to handlers and have no renderable state. */
 export const noSnapshot = (): null => null;
+
+export interface PagePublication<Value> {
+	readonly subscribe: (listener: () => void) => () => void;
+	readonly getSnapshot: () => Value | null;
+	readonly publish: (owner: symbol, value: Value) => void;
+	readonly release: (owner: symbol) => void;
+}
+
+/** A departing page may release only its own publication, even across a route handoff. */
+export function createPagePublication<Value>(
+	equal: (current: Value, next: Value) => boolean = Object.is,
+): PagePublication<Value> {
+	const store = createIslandStore<Value | null>(null);
+	let owner: symbol | undefined;
+	return {
+		subscribe: store.subscribe,
+		getSnapshot: store.getSnapshot,
+		publish(token, next) {
+			owner = token;
+			const current = store.getSnapshot();
+			if (current === null || !equal(current, next)) store.publish(next);
+		},
+		release(token) {
+			if (owner !== token) return;
+			owner = undefined;
+			store.publish(null);
+		},
+	};
+}
+
+export function usePagePublication<Value>(
+	target: PagePublication<Value> | null,
+	value: Value | null,
+): void {
+	const store = value === null ? null : target;
+	// The first committed value claims the slot. Keep its token through every subsequent update.
+	const page = useMemo(() => {
+		const owner = Symbol();
+		return {
+			publish: (next: Value | null): void => {
+				if (next !== null) store?.publish(owner, next);
+			},
+			subscribe: () => (): void => store?.release(owner),
+		};
+	}, [store]);
+	useSyncExternalStore(page.subscribe, noSnapshot, noSnapshot);
+	usePublishedValue(value, page.publish);
+}
 
 export function useMountedRef(): RefObject<boolean> {
 	const mounted = useRef(false);

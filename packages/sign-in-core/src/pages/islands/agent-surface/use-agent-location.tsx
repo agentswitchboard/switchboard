@@ -19,7 +19,11 @@ import {
 	type ReactElement,
 } from 'react';
 
-import { usePublishedValue } from '../island-subscriptions';
+import {
+	createPagePublication,
+	usePagePublication,
+	type PagePublication,
+} from '../island-subscriptions';
 
 export type AgentViewAction = TaskStreamViewAction<ComposerDestination>;
 export interface AgentLocationInput extends Omit<
@@ -155,57 +159,19 @@ export function publicAgentLocation(input: AgentLocationInput): AgentLocationCon
 	};
 }
 
-interface AgentLocationStore {
-	readonly subscribe: (listener: () => void) => () => void;
-	readonly publish: (value: PublishedAgentLocation) => void;
-	readonly clear: (value: PublishedAgentLocation) => void;
-	readonly read: () => PublishedAgentLocation | null;
-}
-
-function createLocationStore(): AgentLocationStore {
-	const listeners = new Set<() => void>();
-	let current: PublishedAgentLocation | null = null;
-	function update(value: PublishedAgentLocation | null): void {
-		if (current === value) return;
-		current = value;
-		for (const listener of listeners) listener();
-	}
-	return {
-		subscribe(listener): () => void {
-			listeners.add(listener);
-			return (): void => {
-				listeners.delete(listener);
-			};
-		},
-		publish(value): void {
-			update(value);
-		},
-		clear(value): void {
-			if (current === value) update(null);
-		},
-		read: (): PublishedAgentLocation | null => current,
-	};
-}
+type AgentLocationStore = PagePublication<PublishedAgentLocation>;
 
 const LocationContext = createContext<AgentLocationStore | null>(null);
 export const AgentBoardsActive = createContext(true);
 
 export function AgentLocationProvider(props: { readonly children: ReactNode }): ReactElement {
-	const [store] = useState(() => createLocationStore());
+	const [store] = useState(() => createPagePublication<PublishedAgentLocation>());
 	return <LocationContext.Provider value={store}>{props.children}</LocationContext.Provider>;
 }
 
 /** A page publishes after React commits. An outstanding answer consults the latest publication. */
 export function useAgentLocation(location: PublishedAgentLocationInput | null): void {
 	const store = useContext(LocationContext);
-	const publish = useCallback(
-		(published: PublishedAgentLocation | null) => {
-			if (!store || !published) return undefined;
-			store.publish(published);
-			return () => store.clear(published);
-		},
-		[store],
-	);
 	const published = useMemo(
 		() =>
 			location === null || !store
@@ -224,7 +190,7 @@ export function useAgentLocation(location: PublishedAgentLocationInput | null): 
 					},
 		[location, store],
 	);
-	usePublishedValue(published, publish);
+	usePagePublication(store, published);
 }
 
 export function AgentPageLocation(props: PublishedAgentLocationInput): null {
@@ -234,7 +200,7 @@ export function AgentPageLocation(props: PublishedAgentLocationInput): null {
 
 export function useCurrentAgentLocation(): () => PublishedAgentLocation | null {
 	const store = useContext(LocationContext);
-	return useCallback((): PublishedAgentLocation | null => store?.read() ?? null, [store]);
+	return useCallback((): PublishedAgentLocation | null => store?.getSnapshot() ?? null, [store]);
 }
 
 const noSubscription = (): (() => void) => () => {};
@@ -244,7 +210,7 @@ export function usePublishedAgentLocation(): PublishedAgentLocation | null {
 	const store = useContext(LocationContext);
 	return useSyncExternalStore(
 		store?.subscribe ?? noSubscription,
-		store?.read ?? noLocation,
+		store?.getSnapshot ?? noLocation,
 		noLocation,
 	);
 }

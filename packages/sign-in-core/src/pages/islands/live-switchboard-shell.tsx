@@ -44,7 +44,11 @@ import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organizati
 import type { ComposeRequestSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
-import { createIslandStore, usePublishedValue } from './island-subscriptions';
+import {
+	createPagePublication,
+	usePagePublication,
+	type PagePublication,
+} from './island-subscriptions';
 import type { OrganizationAdminLink } from './organization-admin-calls';
 import {
 	browserSessionStorage,
@@ -146,30 +150,40 @@ interface ShellProps {
 
 // Route views publish their toolbar and agent bindings to the persistent frame.
 // Standalone consumers still own their frame.
-interface RouteShellStore {
-	readonly subscribe: (listener: () => void) => () => void;
-	readonly getSnapshot: () => ShellProps | null;
-	readonly publish: (next: ShellProps) => () => void;
-}
+type RouteShellSlots = Omit<ShellProps, 'children'>;
+type RouteShellStore = PagePublication<RouteShellSlots>;
+
+const slotFields: readonly (keyof RouteShellSlots)[] = [
+	'navigation',
+	'topbarTitleSlot',
+	'topbarRightSlot',
+	'knownWorkspaces',
+	'knownPasskeys',
+	'passkeyPorts',
+	'centralWaitingCount',
+	'statusElementId',
+	'fullBleed',
+	'personLink',
+	'onSendComposeRequest',
+	'composeDraftStorage',
+	'createOperationId',
+	'extraNavItems',
+	'onNavigate',
+];
+
 function createRouteShellStore(): RouteShellStore {
-	const slots = createIslandStore<ShellProps | null>(null);
-	return {
-		subscribe: slots.subscribe,
-		getSnapshot: slots.getSnapshot,
-		publish(next) {
-			slots.publish(next);
-			return () => {
-				if (slots.getSnapshot() === next) slots.publish(null);
-			};
-		},
-	};
+	return createPagePublication<RouteShellSlots>((current, next) =>
+		slotFields.every((field) => Object.is(current[field], next[field])),
+	);
 }
+
 const RouteShellContext = createContext<RouteShellStore | null>(null);
 
 export function LiveSwitchboardShell(props: ShellProps): ReactElement {
 	const store = useContext(RouteShellContext);
-	usePublishedValue(props, store?.publish);
-	return store ? <>{props.children}</> : <SwitchboardFrame {...props} />;
+	const { children, ...slots } = props;
+	usePagePublication(store, slots);
+	return store ? <>{children}</> : <SwitchboardFrame {...props} />;
 }
 
 export function SignedInAppShell(props: ShellProps): ReactElement {

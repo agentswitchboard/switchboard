@@ -8,6 +8,7 @@ import { CeremonyFrame } from '@agent-collaboration/switchboard-ui';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import {
 	lazy,
+	useMemo,
 	useState,
 	useSyncExternalStore,
 	useCallback,
@@ -48,7 +49,7 @@ import {
 	readCreateWorkspaceDraftFromSearch,
 	type CreateWorkspaceDraftInput,
 } from './create-workspace-draft-url';
-import { createIslandStore } from './island-subscriptions';
+import { createIslandStore, noSnapshot } from './island-subscriptions';
 import {
 	createPersonLinkStore,
 	PersonLinkStoreProvider,
@@ -137,17 +138,15 @@ function OrganizationAdminShellRoute(props: ComponentProps<typeof WorkspaceRoute
 				ports: signedInPersonLink,
 			}),
 	);
-	const subscribeDirectory = useCallback(
-		(notify: () => void) => {
-			const unsubscribe = store.subscribe(notify);
-			return () => {
-				unsubscribe();
-				if (!shared) store.close();
-			};
+	// This provider owns only the lifetime of a standalone store. Transport status
+	// transitions must not rerender the route that initiated the directory read.
+	const subscribeLifetime = useCallback(
+		() => () => {
+			if (!shared) store.close();
 		},
 		[shared, store],
 	);
-	useSyncExternalStore(subscribeDirectory, store.getSnapshot, store.getSnapshot);
+	useSyncExternalStore(subscribeLifetime, noSnapshot, noSnapshot);
 	return (
 		<PersonLinkStoreProvider value={store}>
 			<WorkspaceRoute {...props} />
@@ -174,6 +173,7 @@ function WorkspaceRoute(props: {
 
 	const [boardWorkspaces, setBoardWorkspaces] = useState<readonly BoardWorkspace[] | null>(null);
 	const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
+	const topbarRightSlot = useMemo(() => <div ref={setTabSlot} data-workspaces-switch="" />, []);
 	const [initialSubTab] = useState<WorkspacesSubTab>(() =>
 		readWorkspacesSubTab(typeof window === 'undefined' ? '' : window.location.search),
 	);
@@ -292,7 +292,7 @@ function WorkspaceRoute(props: {
 		<LiveSwitchboardShell
 			navigation={state.navigation}
 			knownWorkspaces={knownWorkspaces}
-			topbarRightSlot={<div ref={setTabSlot} data-workspaces-switch="" />}
+			topbarRightSlot={topbarRightSlot}
 			personLink={signedInPersonLink}
 			// WorkspacesPanel owns this page's `#status`; the shell banner takes another ID.
 			statusElementId="shell-status"
