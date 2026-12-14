@@ -76,6 +76,32 @@ it('adds the member an exact email resolves to, in the chosen role', async () =>
 	expect(sheet.querySelector('[data-sb-member-lookup]')).toBeNull();
 });
 
+it.each(['unmount', 'detach'])(
+	'ignores a successful lookup after sheet %s',
+	async (removal: string): Promise<void> => {
+		const lookup = Promise.withResolvers<WorkspaceMemberCandidateLookup>();
+		const onLookupCandidate = vi.fn((): Promise<WorkspaceMemberCandidateLookup> => lookup.promise);
+		const onAddMember = vi.fn();
+		const sheet = await renderLookupSheet({ onLookupCandidate, onAddMember });
+
+		await submitLookup(sheet, 'added@example.test', 'workspace_operator');
+		expect(onLookupCandidate).toHaveBeenCalledExactlyOnceWith('added@example.test');
+		const placeholder = document.createComment('detached sheet');
+		if (removal === 'unmount') cleanup();
+		else sheet.replaceWith(placeholder);
+		try {
+			expect(sheet.isConnected).toBe(false);
+			await act(async (): Promise<void> => {
+				lookup.resolve(found);
+				await lookup.promise;
+			});
+		} finally {
+			placeholder.replaceWith(sheet);
+		}
+		expect(onAddMember).not.toHaveBeenCalled();
+	},
+);
+
 it('says no active member matched, neutrally, and adds no one', async () => {
 	// Arrange
 	const onAddMember = vi.fn();

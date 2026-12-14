@@ -183,6 +183,50 @@ describe('ArmedActionButton two-stage arming', () => {
 		expect(onPhaseChange.mock.calls.map(([phase]) => phase)).toEqual(['idle', 'arming', 'armed']);
 	});
 
+	it('keeps the original deadline and reports to the latest listener after a rerender', (): void => {
+		const first = vi.fn();
+		const latest = vi.fn();
+		const { rerenderWith } = renderArmedButton({ onPhaseChange: first });
+		fireEvent.click(armedButton());
+		act((): void => {
+			vi.advanceTimersByTime(250);
+		});
+		rerenderWith({ onPhaseChange: latest });
+		act((): void => {
+			vi.advanceTimersByTime(249);
+		});
+		expect(latest).not.toHaveBeenCalled();
+
+		act((): void => {
+			vi.advanceTimersByTime(1);
+		});
+		expect(first.mock.calls).toEqual([['idle'], ['arming']]);
+		expect(latest).toHaveBeenCalledExactlyOnceWith('armed');
+	});
+
+	it('reports idle once when disabled while armed and stays idle on re-enable', (): void => {
+		const onPhaseChange = vi.fn();
+		const { rerenderWith } = renderArmedButton({ onPhaseChange });
+		arm();
+
+		rerenderWith({ disabled: true });
+		expect(onPhaseChange.mock.calls).toEqual([['idle'], ['arming'], ['armed'], ['idle']]);
+		expect(vi.getTimerCount()).toBe(0);
+
+		const behind = vi.fn();
+		document.addEventListener('keydown', behind);
+		try {
+			fireEvent.keyDown(document.body, { key: 'Escape' });
+			expect(behind).toHaveBeenCalledOnce();
+		} finally {
+			document.removeEventListener('keydown', behind);
+		}
+
+		rerenderWith({ disabled: false });
+		expect(armedButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
+		expect(onPhaseChange).toHaveBeenCalledTimes(4);
+	});
+
 	it.each([
 		['confirmed', 'Approved', 'false'],
 		['sibling', 'Approve admission', 'true'],

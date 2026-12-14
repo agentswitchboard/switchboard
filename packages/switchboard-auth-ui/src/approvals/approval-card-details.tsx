@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import {
 	memo,
-	useEffect,
+	useCallback,
 	useId,
 	useState,
 	type ComponentProps,
@@ -173,9 +173,12 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 	const detailsId = useId();
 	const [detailsExpanded, setDetailsExpanded] = useState(false);
 	const { requestId, onDetailsExpandedChange } = props;
-	useEffect(
-		() => () => {
-			onDetailsExpandedChange?.(requestId, false);
+	const detailsCleanupRef = useCallback(
+		(node: HTMLDivElement | null): (() => void) | undefined => {
+			if (node === null) return undefined;
+			return (): void => {
+				onDetailsExpandedChange?.(requestId, false);
+			};
 		},
 		[onDetailsExpandedChange, requestId],
 	);
@@ -245,6 +248,7 @@ export function ApprovalCardDetails(props: ApprovalCardDetailsProps): ReactEleme
 			)}
 			<div
 				id={detailsId}
+				ref={detailsCleanupRef}
 				aria-hidden={!expanded}
 				inert={!expanded}
 				className="approval-details-grid duration-300 ease-out motion-reduce:transition-none"

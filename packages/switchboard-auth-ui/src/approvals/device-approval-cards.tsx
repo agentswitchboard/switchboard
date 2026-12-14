@@ -23,7 +23,7 @@ import {
 	XCircleIcon,
 	XIcon,
 } from 'lucide-react';
-import { useEffect, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 
 import {
 	ApprovalCardDetails,
@@ -81,11 +81,8 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 		isDecided: isTerminal,
 		decidedAction: isTerminal ? props.status : undefined,
 		collapseDelayMs: props.collapseDelayMs,
+		onCollapseComplete: props.onCollapseComplete,
 	});
-	const { onCollapseComplete } = props;
-	useEffect(() => {
-		if (isTerminal && confirmation.collapsePhase === 'steady') onCollapseComplete?.();
-	}, [isTerminal, confirmation.collapsePhase, onCollapseComplete]);
 	const StatusIcon = isApproved ? CheckCircle2Icon : XCircleIcon;
 	const selectedWorkspaces = props.workspaces.filter((workspace) =>
 		isMultiSelect
