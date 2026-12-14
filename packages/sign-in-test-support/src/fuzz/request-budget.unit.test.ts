@@ -214,6 +214,7 @@ const routeFields: Readonly<Record<string, readonly string[]>> = {
 	'/me': [],
 	'/people': [],
 	'/organization-admin': [],
+	'/api/fleet/signed-in-route-context': ['route'],
 	'/.well-known/openid-configuration': [],
 	'/.well-known/oauth-authorization-server': [],
 	'/.well-known/fleet-login': [],

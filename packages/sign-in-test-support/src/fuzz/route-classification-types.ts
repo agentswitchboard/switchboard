@@ -98,6 +98,7 @@ export interface RouteClassification extends RouteIdentity {
 	/** Statuses whose refusal may be an HTML page (a documented page refusal), not a generic JSON error. */
 	readonly htmlRefusals?: readonly number[];
 	readonly deviceDecisionRefusal?: 'approve' | 'deny';
+	readonly signedInRouteContextRefusal?: true;
 	/** Where a caller may get fewer answers than the route-wide list, its own list. */
 	readonly documentedAnswersByCaller?: Readonly<Partial<Record<RouteCaller, readonly number[]>>>;
 }

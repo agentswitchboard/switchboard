@@ -10,8 +10,23 @@ export default defineConfig({
 			signInRouteBundleKeys.map((key) => [`${key}-island`, `src/pages/islands/${key}-island.tsx`]),
 		),
 	},
+	// Import order between shared chunks is not stable. Set the browser policy
+	// in Zod itself, before any importer can construct an object schema.
+	plugins: [
+		{
+			name: 'sign-in-islands-jitless-zod',
+			transform(code: string, id: string): string | null {
+				const path = id.replaceAll('\\', '/');
+				if (!/\/zod\/v4\/core\/core\.c?js$/u.test(path)) return null;
+				const binding = 'globalConfig = globalThis.__zod_globalConfig;';
+				if (!code.includes(binding) || !code.includes('function config('))
+					throw new Error('Check the Zod core initializer before bundling sign-in islands');
+				return code.replace(binding, binding + '\nconfig({ jitless: true });');
+			},
+		},
+	],
 	format: 'esm',
-	splitting: true,
+	outputOptions: { codeSplitting: true },
 	platform: 'browser',
 	outDir: '__generated__/islands',
 	outExtensions: () => ({ js: '.js' }),

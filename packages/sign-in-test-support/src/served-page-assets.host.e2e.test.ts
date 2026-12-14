@@ -67,7 +67,7 @@ it('mounts island pages through a nonce-carrying inline bootstrap that imports t
 		expect(html).not.toMatch(/<script[^>]*\bsrc="\/assets\/[^"]+\.js"/u);
 		const bootstraps = [
 			...html.matchAll(
-				/<script nonce="([a-f0-9]+)" type="module">import \{ mountSignInIslands \} from "(\/assets\/me-island-[a-f0-9]{16}\.js)"; mountSignInIslands\(document\);<\/script>/gu,
+				/<script nonce="([a-f0-9]+)" type="module">import \{ mountSignInIslands \} from "(\/assets\/ceremony-island-[a-f0-9]{16}\.js)"; mountSignInIslands\(document\);<\/script>/gu,
 			),
 		];
 		expect(bootstraps).toHaveLength(1);

@@ -29,7 +29,9 @@ export function isPublicSignInRoute(
 	pathname: string,
 	method: string,
 	machineLoginEnabled = false,
+	contributedPage = false,
 ): boolean {
+	if (pathname === '/api/fleet/signed-in-route-context' || contributedPage) return method === 'GET';
 	if (machineLoginEnabled && isMachineLoginRoute(pathname, method)) return true;
 	if (pathname === connectorOAuthCallbackPath) return method === 'GET';
 	if (pathname === switchboardSignOutPath) return method === 'POST';

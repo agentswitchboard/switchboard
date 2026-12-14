@@ -43,7 +43,18 @@ import {
 import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
-export { describeChangeRecord };
+import {
+	buildCleanedCreateWorkspaceUrl,
+	readCreateWorkspaceDraftFromSearch,
+	type CreateWorkspaceDraftInput,
+} from './create-workspace-draft-url';
+
+export {
+	describeChangeRecord,
+	buildCleanedCreateWorkspaceUrl,
+	readCreateWorkspaceDraftFromSearch,
+	type CreateWorkspaceDraftInput,
+};
 
 function createOutcomeWords(outcome: CreateWorkspaceOutcome): string {
 	switch (outcome.kind) {
@@ -97,11 +108,6 @@ const noWorkspaces: readonly OrganizationWorkspace[] = [];
 
 const enrollmentIdSchema = z.uuidv7();
 
-export interface CreateWorkspaceDraftInput {
-	readonly name: string;
-	readonly description: string;
-}
-
 export interface CreateWorkspaceDraftControl {
 	readonly open: boolean;
 	readonly name: string;
@@ -109,32 +115,6 @@ export interface CreateWorkspaceDraftControl {
 	readonly onOpenChange: (open: boolean) => void;
 	readonly onNameChange: (value: string) => void;
 	readonly onDescriptionChange: (value: string) => void;
-}
-
-export function readCreateWorkspaceDraftFromSearch(
-	search: string,
-): CreateWorkspaceDraftInput | null {
-	const params = new URLSearchParams(search);
-	const name = params.get('createWorkspace')?.trim() ?? '';
-	if (name.length === 0) {
-		return null;
-	}
-	return {
-		name,
-		description: params.get('createWorkspaceDescription') ?? '',
-	};
-}
-
-export function buildCleanedCreateWorkspaceUrl(loc: {
-	readonly pathname: string;
-	readonly search: string;
-	readonly hash: string;
-}): string {
-	const params = new URLSearchParams(loc.search);
-	params.delete('createWorkspace');
-	params.delete('createWorkspaceDescription');
-	const nextSearch = params.toString();
-	return `${loc.pathname}${nextSearch.length > 0 ? `?${nextSearch}` : ''}${loc.hash}`;
 }
 
 export interface OrganizationAdminProps {

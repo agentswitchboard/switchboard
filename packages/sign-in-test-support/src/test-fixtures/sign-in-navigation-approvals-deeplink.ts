@@ -89,7 +89,7 @@ export async function observeApprovalsDeeplink(browser: NavigationSession): Prom
 
 	const security = await harness.auth('/me', signedIn);
 	expect(security.status).toBe(200);
-	expect(connectSource(security)).toBe("connect-src 'self'");
+	expect(connectSource(security)).toBe(centralConnectSource);
 
 	for (const refusedPath of [
 		'/approvals/not-a-uuid',
@@ -203,7 +203,7 @@ async function expectFocusedApprovalPage(
 	expect(landed.status).toBe(200);
 	expect(connectSource(landed)).toBe(centralConnectSource);
 	expect(embeddedIslandState(await landed.text())).toMatchObject({
-		kind: 'signed-in-navigation',
+		kind: 'signed-in-app',
 		navigation: { page: '/approvals', focusedApprovalId: focusedApprovalRequestId },
 	});
 }

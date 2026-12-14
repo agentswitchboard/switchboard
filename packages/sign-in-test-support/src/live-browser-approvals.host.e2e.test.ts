@@ -560,13 +560,16 @@ async function proveInbox(host: SignInHost): Promise<void> {
 			const security = await proof.page.goto(`${harness.issuer}/me`);
 			expect(security?.status()).toBe(200);
 			expect(connectSource(security?.headers()['content-security-policy'])).toBe(
-				"connect-src 'self'",
+				`connect-src 'self' ${central.webSocketOrigin}`,
 			);
 			const people = await proof.page.goto(`${harness.issuer}/people`);
 			expect(people?.status()).toBe(200);
 			expect(connectSource(people?.headers()['content-security-policy'])).toBe(
-				"connect-src 'self'",
+				`connect-src 'self' ${central.webSocketOrigin}`,
 			);
+			const setup = await proof.page.goto(`${harness.issuer}/owner-ready`);
+			expect(setup?.status()).toBe(200);
+			expect(connectSource(setup?.headers()['content-security-policy'])).toBe("connect-src 'self'");
 		},
 	);
 }

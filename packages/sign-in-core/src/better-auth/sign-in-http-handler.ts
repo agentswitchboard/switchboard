@@ -35,6 +35,11 @@ import { readProviderRouterBody } from '#sign-in-core/better-auth/provider-route
 import {
 	approvalContinuationLandingPath,
 	readApprovalContinuation,
+	routeAnswer,
+	matchContributedPage,
+	collectContributedScripts,
+	routeContextDestination,
+	type ServerRouteAdmissionDescriptor,
 	readSignedInNavigationAccount,
 	resolveSignedInNavigationTarget,
 	respondToSignedInNavigation,
@@ -65,6 +70,7 @@ import {
 	signedInNavigationRoutes,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
+import { signedInRouteContextPath } from '#sign-in-core/contracts/sign-in-route-bundles';
 import {
 	noopSignInTracer,
 	runSignInTracedOperation,
@@ -122,7 +128,9 @@ export {
 };
 
 /** Real Better Auth HTTP always returns through the portable release fence. No raw person API is published. */
+export type { ServerRouteAdmissionDescriptor };
 export interface SignInHttpHandlerOptions {
+	readonly extraSignedInRoutes?: readonly ServerRouteAdmissionDescriptor[];
 	readonly vaultOAuthCallback?: connectorCallback.VaultOAuthCallbackClient | undefined;
 	readonly tracer?: SignInTracer | undefined;
 	/** The host keeps work alive past the response: `waitUntil` on Workers, tracked on Node. */
@@ -139,6 +147,8 @@ export function createSignInHttpHandler(
 	configurationInput: SignInHttpConfiguration,
 	options: SignInHttpHandlerOptions = {},
 ): (request: Request) => Promise<Response> {
+	const extraRoutes = options.extraSignedInRoutes ?? [];
+	const assets = collectContributedScripts(extraRoutes);
 	const tracer = options.tracer ?? noopSignInTracer;
 	const decisions = configurationInput.machineLoginDecisions;
 	const runFleetCall = createOrganizationFleetCallRunner(configurationInput);
@@ -164,7 +174,7 @@ export function createSignInHttpHandler(
 		crypto: configuration.platform.crypto,
 	});
 	return async (incomingRequest: Request): Promise<Response> => {
-		const asset = pageAssetResponse(incomingRequest);
+		const asset = pageAssetResponse(incomingRequest, assets);
 		if (asset !== null) return asset;
 		const state = createProviderRequestState();
 		try {
@@ -202,7 +212,7 @@ export function createSignInHttpHandler(
 		} | null> => {
 			const current = await provider.api.getSession({
 				headers: request.headers,
-				query: { disableCookieCache: true },
+				query: { disableCookieCache: true, disableRefresh: true },
 			});
 			if (
 				current === null ||
@@ -306,6 +316,7 @@ export function createSignInHttpHandler(
 				destinations: pageAccess.destinations,
 				showOrganizationAdmin: membership.role === 'owner',
 				accountEmail: current.accountEmail,
+				personId: current.personId,
 				...(pageAccess.showMachines ? { showMachines: true } : {}),
 			},
 			crypto: configuration.platform.crypto,
@@ -323,10 +334,14 @@ export function createSignInHttpHandler(
 			// Tier-1 staging only. Not offered, or reached under another origin, this path meets the
 			// same 404 as any unoffered route, counted as ordinary traffic.
 			const stagingRequest = isStagingVerificationRequest(incomingRequest, stagingVerification);
+			const contribution = matchContributedPage(extraRoutes, new URL(incomingRequest.url));
 			const admission = await admitSignInRequest({
 				request: incomingRequest,
 				platform: configuration.platform,
-				offering: { stagingVerificationEntry: stagingRequest },
+				offering: {
+					stagingVerificationEntry: stagingRequest,
+					contributedPage: contribution !== undefined,
+				},
 			});
 			if (admission.kind === 'refused')
 				return connectorCallback.protectAdmissionRefusal(incomingRequest, admission.response);
@@ -371,7 +386,14 @@ export function createSignInHttpHandler(
 					checkRateLimit: checkComposeRateLimit,
 					...(options.composerProxy === undefined ? {} : { composerProxy: options.composerProxy }),
 				});
-			if (!isPublicSignInRoute(url.pathname, request.method, machineLogin !== undefined))
+			if (
+				!isPublicSignInRoute(
+					url.pathname,
+					request.method,
+					machineLogin !== undefined,
+					contribution !== undefined,
+				)
+			)
 				return Response.json({ error: 'not-found' }, { status: 404 });
 			if (request.method === 'GET' && url.pathname === '/') {
 				const account = await readCurrentAccount();
@@ -452,33 +474,53 @@ export function createSignInHttpHandler(
 				return await respondToOrganizationAdmin(request, state);
 			// `/approvals/<requestId>` serves the `/approvals` page focused on that request (D118);
 			// route admission already refused every other path under `/approvals/`.
-			const signedInTarget = resolveSignedInNavigationTarget(url.pathname);
-			if (signedInTarget !== null)
+			const contextOnly = url.pathname === signedInRouteContextPath;
+			if (contextOnly && request.headers.has('authorization'))
+				return routeAnswer({ kind: 'refused' }, 403);
+			const destination = contextOnly ? routeContextDestination(url) : url;
+			if (destination === null) return routeAnswer({ kind: 'refused' }, 404);
+			const extra = contextOnly ? matchContributedPage(extraRoutes, destination) : contribution;
+			const signedInTarget = resolveSignedInNavigationTarget(destination.pathname);
+			const page =
+				signedInTarget?.page ??
+				(destination.pathname === organizationAdminPagePath
+					? organizationAdminPagePath
+					: extra?.bootstrapAndCsp.navigationPage);
+			if (page !== undefined)
 				return await respondToSignedInNavigation({
-					page: signedInTarget.page,
-					...(signedInTarget.kind === 'focusedApproval'
+					page,
+					contextOnly,
+					...(extra === undefined ? {} : { contribution: extra }),
+					...(signedInTarget?.kind === 'focusedApproval'
 						? { focusedApprovalId: signedInTarget.focusedApprovalId }
 						: {}),
-					url,
+					url: destination,
 					headers: request.headers,
-					provider: createSignInProvider({
-						...configuration,
-						requestState: state,
-						authority: { kind: 'public' },
-					}),
+					readAccount:
+						contextOnly || extra !== undefined
+							? readCurrentAccount
+							: async () =>
+									readSignedInNavigationAccount({
+										session: await createSignInProvider({
+											...configuration,
+											requestState: state,
+											authority: { kind: 'public' },
+										}).api.readShellSession({ headers: request.headers }),
+										store: configuration.store,
+										clock: configuration.platform.clock,
+									}),
 					store: configuration.store,
 					platform: configuration.platform,
 					machineLoginEnabled: machineLogin !== undefined,
-					...(signedInTarget.page === '/approvals'
-						? { centralWebSocketOrigin: configuration.configuration.centralWebSocketOrigin }
-						: {}),
-					...(signedInTarget.page === '/approvals' && machineLogin !== undefined
+					centralWebSocketOrigin: configuration.configuration.centralWebSocketOrigin,
+					...(page === '/approvals' && machineLogin !== undefined
 						? {
 								routerClientId: machineLogin.routerClientId,
 								openDatabase: configuration.openDatabase,
 							}
 						: {}),
 				});
+			if (contextOnly) return routeAnswer({ kind: 'refused' }, 404);
 			const factorRoute = url.pathname.startsWith('/api/auth/two-factor/');
 			const ownerPage =
 				request.method === 'GET' && ['/sign-in', '/owner-ready'].includes(url.pathname);

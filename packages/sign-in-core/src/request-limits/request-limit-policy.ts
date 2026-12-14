@@ -107,12 +107,15 @@ export const signInRequestPolicies = {
 export interface SignInRouteOffering {
 	/** This request is for the offered entry, on the configured staging issuer's origin. */
 	readonly stagingVerificationEntry: boolean;
+	readonly contributedPage?: boolean;
 }
 
 export function classifySignInRequest(
 	pathname: string,
 	offering: SignInRouteOffering = { stagingVerificationEntry: false },
 ): SignInRequestClass {
+	if (pathname === '/api/fleet/signed-in-route-context' || offering.contributedPage === true)
+		return 'service-page';
 	if (offering.stagingVerificationEntry && pathname === stagingVerificationOwnerSessionPath)
 		return 'staging-verification-entry';
 	// A session-gated read of the caller's own passkey records: nothing in it can be guessed, so it

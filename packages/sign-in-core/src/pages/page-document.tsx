@@ -42,8 +42,17 @@ const pageAssets: ReadonlyMap<
 	[jetbrainsMonoFontPath, { body: jetbrainsMonoFontBytes, contentType: 'font/woff2' }],
 ]);
 
-export function pageAssetResponse(request: Request): Response | null {
-	const asset = pageAssets.get(new URL(request.url).pathname);
+export function pageAssetResponse(
+	request: Request,
+	extraScripts?: ReadonlyMap<string, string>,
+): Response | null {
+	const pathname = new URL(request.url).pathname;
+	const script = extraScripts?.get(pathname);
+	const asset =
+		pageAssets.get(pathname) ??
+		(script === undefined
+			? undefined
+			: { body: script, contentType: 'text/javascript; charset=utf-8' });
 	if (asset === undefined || !['GET', 'HEAD'].includes(request.method)) return null;
 	return new Response(request.method === 'HEAD' ? null : asset.body, {
 		headers: {
@@ -62,7 +71,10 @@ export const signInPagesIslandScript = pageIslandScript(signInPagesIslandPath);
 
 function personLinkPrebootOrganization(state: SignInIslandState): string | undefined {
 	if (state.kind === 'organization-admin') return state.organizationId;
-	if (state.kind === 'signed-in-navigation' && state.navigation.page === '/approvals') {
+	if (
+		state.kind === 'signed-in-app' &&
+		(state.navigation.page === '/approvals' || state.navigation.page === '/organization-admin')
+	) {
 		return state.navigation.activeOrganization.organizationId;
 	}
 	return undefined;
@@ -75,7 +87,7 @@ function personLinkPrebootScript(organizationId: string): string {
 	);
 	const serializedId = JSON.stringify(organizationId).replaceAll('<', '\\u003c');
 	// Attach a rejection handler while the module graph loads. The consumer still awaits the original promise.
-	return `<script>(()=>{if(typeof fetch==='function'){const promise=fetch(${path},{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:"{}"});void promise.catch(()=>{});window.__switchboardPrebootWebToken={organizationId:${serializedId},promise};}})();</script>`;
+	return `<script>(()=>{if(typeof fetch==='function'){const promise=fetch(${path},{method:"POST",redirect:"manual",credentials:"same-origin",headers:{"content-type":"application/json"},body:"{}"});void promise.catch(()=>{});window.__switchboardPrebootWebToken={organizationId:${serializedId},promise};}})();</script>`;
 }
 
 export function escapeHtml(value: string): string {
@@ -140,6 +152,7 @@ export function pageDocument(props: {
 	readonly title: string;
 	readonly state: SignInIslandState;
 	readonly scripts?: string;
+	readonly entryPath?: string;
 	readonly challenge: PageChallenge;
 	readonly headers?: Headers;
 	/** Minted by the response builder that decided to render this page (S1). */
@@ -148,6 +161,10 @@ export function pageDocument(props: {
 	readonly centralWebSocketOrigin?: string;
 }): { readonly html: string; readonly headers: Headers } {
 	const nonce = props.nonce;
+	const centralWebSocketOrigin =
+		props.state.kind === 'signed-in-app'
+			? props.state.centralWebSocketOrigin
+			: (props.centralWebSocketOrigin ?? null);
 	const headers = new Headers(props.headers);
 	headers.set('content-type', 'text/html; charset=utf-8');
 	headers.set('cache-control', 'no-store');
@@ -155,15 +172,15 @@ export function pageDocument(props: {
 	headers.set('x-content-type-options', 'nosniff');
 	headers.set(
 		'content-security-policy',
-		pageContentSecurityPolicy(nonce, props.challenge, props.centralWebSocketOrigin ?? null),
+		pageContentSecurityPolicy(nonce, props.challenge, centralWebSocketOrigin),
 	);
 	const serializedState = escapeHtml(JSON.stringify(props.state));
-	const entryPath = signInRouteEntryPaths[signInRouteBundleKey(props.state)];
+	const entryPath = props.entryPath ?? signInRouteEntryPaths[signInRouteBundleKey(props.state)];
 	const organizationId = personLinkPrebootOrganization(props.state);
 	let preconnect = '';
 	let preboot = '';
-	if (props.centralWebSocketOrigin !== undefined && organizationId !== undefined) {
-		const httpOrigin = props.centralWebSocketOrigin.replace(/^ws/u, 'http');
+	if (centralWebSocketOrigin !== null && organizationId !== undefined) {
+		const httpOrigin = centralWebSocketOrigin.replace(/^ws/u, 'http');
 		preconnect = `<link rel="preconnect" href="${escapeHtml(httpOrigin)}" crossorigin />`;
 		preboot = personLinkPrebootScript(organizationId);
 	}

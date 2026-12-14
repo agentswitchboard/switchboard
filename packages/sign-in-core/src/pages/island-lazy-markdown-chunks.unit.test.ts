@@ -1,6 +1,14 @@
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
+
 import { describe, expect, it } from 'vitest';
 
-import { signInPageJsAssets, signInRouteEntryPaths } from '#sign-in-page-assets';
+import {
+	signInPageJsAssets,
+	signInPagesIslandPath,
+	signInRouteEntryPaths,
+} from '#sign-in-page-assets';
 
 /**
  * The floating composer and its TipTap editor load only once a compose draft exists. These read
@@ -64,7 +72,7 @@ describe('lazy Markdown composer chunks', () => {
 		expect(unserved).toEqual([]);
 	});
 
-	it.each(['approvals', 'me', 'people', 'organization-admin'] as const)(
+	it.each(['signed-in-app'] as const)(
 		'keeps the composer and TipTap out of the %s entry’s first load but reachable on demand',
 		(entry) => {
 			// Arrange
@@ -81,4 +89,149 @@ describe('lazy Markdown composer chunks', () => {
 			expect(assetsContaining(onDemand, tiptapMarker).length).toBeGreaterThan(0);
 		},
 	);
+});
+
+const forbiddenRuntime =
+	/@tanstack\/[\w-]*devtools|react-query-devtools|TanStackRouterDevtools|tanstack-router-devtools|ReactQueryDevtools|__TANSTACK_ROUTER_DEVTOOLS__|\beval\s*\(|\bnew\s+Function\b/u;
+it.each([
+	'@tanstack/react-router-devtools',
+	'react-query-devtools',
+	'TanStackRouterDevtools',
+	'tanstack-router-devtools',
+	'ReactQueryDevtools',
+	'__TANSTACK_ROUTER_DEVTOOLS__',
+	'eval (code)',
+	'new Function("code")',
+])('rejects planted runtime marker %s', (marker) => {
+	expect(marker).toMatch(forbiddenRuntime);
+});
+it('excludes devtools dependencies and dynamic code execution from embedded scripts', () => {
+	for (const file of ['packages/sign-in-core/package.json', 'pnpm-lock.yaml'])
+		expect(readFileSync(file, 'utf8').match(forbiddenRuntime)?.[0], file).toBeUndefined();
+	for (const [path, source] of signInPageJsAssets)
+		expect(source.match(forbiddenRuntime)?.[0], path).toBeUndefined();
+	for (const entry of ['device', 'ceremony'] as const) {
+		expect(
+			assetsContaining(
+				closure(signInRouteEntryPaths[entry], 'static-and-dynamic'),
+				'/api/fleet/signed-in-route-context',
+			),
+		).toEqual([]);
+		expect(
+			closure(signInRouteEntryPaths[entry], 'static-and-dynamic').has(
+				signInRouteEntryPaths['signed-in-app'],
+			),
+		).toBe(false);
+	}
+});
+
+const signedInEntry = signInRouteEntryPaths['signed-in-app'];
+const reachable = closure(signedInEntry, 'static-and-dynamic');
+
+function signedInFirstLoad(route: string): ReadonlySet<string> {
+	const firstLoad = new Set(closure(signedInEntry, 'static'));
+	const prefixes = [route + '-island-'];
+	if (route === 'organization-admin') prefixes.push('workspace-boards-tab-');
+	for (const prefix of prefixes) {
+		const paths = [...reachable].filter((path) => path.startsWith('/assets/' + prefix));
+		expect(paths).toHaveLength(1);
+		for (const path of paths)
+			for (const dependency of closure(path, 'static')) firstLoad.add(dependency);
+	}
+	return firstLoad;
+}
+
+it.each(['me', 'people', 'approvals', 'organization-admin'])(
+	'keeps the embedded JavaScript for /%s inside its cold-load budget',
+	(route) => {
+		const paths = signedInFirstLoad(route);
+		const encoder = new TextEncoder();
+		const bytes = [...paths].reduce((total, path): number => {
+			const source = sourcesByPath.get(path);
+			if (source === undefined) throw new Error('Missing embedded asset ' + path);
+			return total + encoder.encode(source).byteLength;
+		}, 0);
+		expect(bytes).toBeLessThanOrEqual(975_000);
+	},
+);
+
+it('defers the Manage panel past the first Boards & Inbox render', () => {
+	const firstLoad = signedInFirstLoad('organization-admin');
+	for (const marker of ['data-workspace-row', 'Loading workspaces']) {
+		expect(assetsContaining(reachable, marker).length).toBeGreaterThan(0);
+		expect(assetsContaining(firstLoad, marker)).toEqual([]);
+	}
+});
+
+// A fresh thread gives each entry a clean module cache and Zod configuration.
+// Node links the exact embedded modules in ESM order. A caught CSP probe still counts.
+const entryProbe = new URL(
+	'data:text/javascript,' +
+		encodeURIComponent(`
+	import { registerHooks } from 'node:module';
+	import { parentPort, workerData } from 'node:worker_threads';
+	const { entry, assets } = workerData;
+	registerHooks({
+		resolve(specifier) {
+			if (!assets.has(specifier)) throw new Error('Unexpected island import: ' + specifier);
+			return { url: 'file://' + specifier, shortCircuit: true };
+		},
+		load(url) {
+			return { format: 'module', source: assets.get(new URL(url).pathname), shortCircuit: true };
+		},
+	});
+
+	let functionCalls = 0;
+	let earlyReads = 0;
+	let reads = 0;
+	let config;
+	Object.defineProperty(globalThis, '__zod_globalConfig', {
+		get() { return config; },
+		set(value) {
+			config = new Proxy(value, {
+				get(target, key) {
+					if (key === 'jitless') {
+						reads++;
+						if (target.jitless !== true) earlyReads++;
+					}
+					return Reflect.get(target, key);
+				},
+			});
+		},
+	});
+	function blocked() {
+		functionCalls++;
+		throw new EvalError('Dynamic code generation is disabled');
+	}
+	globalThis.Function = new Proxy(Function, { apply: blocked, construct: blocked });
+	const island = await import(entry);
+	if (typeof island.mountSignInIslands !== 'function' || reads === 0) {
+		throw new Error('Entry did not initialize its island and schemas');
+	}
+	parentPort.postMessage({ earlyReads, functionCalls, jitless: config.jitless });
+`),
+);
+
+it.each([...Object.values(signInRouteEntryPaths), signInPagesIslandPath])(
+	'initializes Zod without an eval probe in the embedded graph of %s',
+	async (entry) => {
+		const worker = new Worker(entryProbe, {
+			execArgv: [],
+			workerData: { entry, assets: sourcesByPath },
+		});
+		try {
+			const [observation]: unknown[] = await once(worker, 'message');
+			expect(observation).toEqual({ earlyReads: 0, functionCalls: 0, jitless: true });
+		} finally {
+			await worker.terminate();
+		}
+	},
+);
+
+it('only loads the refusal view and compose sender on demand', () => {
+	const initial = closure(signedInEntry, 'static');
+	for (const marker of ['This page is unavailable', 'You can’t nudge agents in this workspace.']) {
+		expect(assetsContaining(reachable, marker).length).toBeGreaterThan(0);
+		expect(assetsContaining(initial, marker)).toEqual([]);
+	}
 });

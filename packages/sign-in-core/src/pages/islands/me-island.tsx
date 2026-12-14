@@ -5,15 +5,13 @@ import type { ReactElement } from 'react';
 import { z } from 'zod';
 
 import { browserAuthClient } from '#sign-in-core/pages/islands/browser-auth-client';
-import { personLinkCallPorts } from '#sign-in-core/pages/islands/browser-person-link-ports';
 import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
 import type { LinkedAccountsPorts } from '#sign-in-core/pages/islands/linked-accounts';
 import type {
 	PasskeyManagementPorts,
 	PasskeyMutationResult,
 } from '#sign-in-core/pages/islands/live-security-view';
-import { mountPageIslands } from '#sign-in-core/pages/islands/mount-page-islands';
-import { OwnerReadyRouteView } from '#sign-in-core/pages/islands/owner-ready-route';
+import { signedInPersonLink } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import { confirmBrowserPasskey } from '#sign-in-core/pages/islands/passkey-step-up';
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { SignedInSecurity } from '#sign-in-core/pages/islands/signed-in-security';
@@ -97,44 +95,13 @@ const passkeyManagementPorts: PasskeyManagementPorts = {
 };
 
 export function renderMeIsland(state: SignInIslandState): ReactElement | null {
-	switch (state.kind) {
-		case 'owner-ready':
-			return (
-				<OwnerReadyRouteView
-					state={state}
-					onAddPasskey={async (): Promise<boolean> => (await passkeyManagementPorts.add()) === true}
-					onConfirmPasskey={confirmBrowserPasskey}
-					onVerifyAppCode={(code): Promise<boolean> => verifySecondFactor({ factor: 'app', code })}
-					onVerifyRecoveryCode={(code): Promise<boolean> =>
-						verifySecondFactor({ factor: 'recovery', code })
-					}
-				/>
-			);
-		case 'signed-in-navigation':
-			return state.navigation.page === '/me' ? (
-				<SignedInSecurity
-					navigation={state.navigation}
-					passkeyPorts={passkeyManagementPorts}
-					linkedAccountsPorts={linkedAccountsPorts}
-					personLink={personLinkCallPorts}
-				/>
-			) : null;
-		case 'sign-in':
-		case 'factor-enrollment':
-		case 'recovery-codes':
-		case 'factor-refusal':
-		case 'device-approval':
-		case 'device-sign-in':
-		case 'organization-people':
-		case 'organization-admin':
-		case 'auth-error':
-		case 'consent-notice':
-			return null;
-	}
-}
-
-export { unmountPageIslands as unmountSignInIslands } from '#sign-in-core/pages/islands/mount-page-islands';
-
-export function mountSignInIslands(page: Document): void {
-	mountPageIslands(page, renderMeIsland);
+	if (state.kind !== 'signed-in-app') return null;
+	return state.navigation.page === '/me' ? (
+		<SignedInSecurity
+			navigation={state.navigation}
+			passkeyPorts={passkeyManagementPorts}
+			linkedAccountsPorts={linkedAccountsPorts}
+			personLink={signedInPersonLink}
+		/>
+	) : null;
 }

@@ -169,14 +169,25 @@ async function runPageCeremony(props: {
 		},
 	});
 	try {
-		await Promise.all(requests);
-		await mounted.flush();
-		const button =
+		const findControl = (): HTMLElement | null | undefined =>
 			props.action === 'add-passkey'
 				? [...mounted.document.querySelectorAll('button')].find(
 						(candidate) => candidate.textContent?.trim() === 'Add passkey',
 					)
 				: mounted.document.getElementById('step-up-passkey');
+		await new Promise<void>((resolve) => {
+			function checkControl(): void {
+				if (!findControl()) return;
+				observer.disconnect();
+				resolve();
+			}
+			const observer = new mounted.dom.window.MutationObserver(checkControl);
+			observer.observe(mounted.document, { childList: true, subtree: true, characterData: true });
+			checkControl();
+		});
+		await Promise.all(requests);
+		await mounted.flush();
+		const button = findControl();
 		if (!(button instanceof mounted.dom.window.HTMLButtonElement))
 			throw new Error('Delivered page has no passkey ceremony control');
 		button.click();

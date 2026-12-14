@@ -39,6 +39,19 @@ export {
 const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 	{
 		method: 'GET',
+		paths: ['/api/fleet/signed-in-route-context'],
+		signedInRouteContextRefusal: true,
+		exposure: ['signed-out', 'member', 'owner'],
+		requestParts: ['query'],
+		documentedAnswers: [200, 401, 403, 404, 429],
+		documentedAnswersByCaller: { 'signed-out': [401, 403, 404, 429] },
+		documentedErrorBodies: { 404: { exactKeys: ['kind'], values: { kind: 'refused' } } },
+		disclosure: 'Live membership and route facts for the signed-in person only.',
+		permittedRefusalEffects: ['none', 'expired-session-cleanup', 'cookie-delete'],
+		evidence: 'sign-in-http-handler.ts and sign-in-front-doors.unit.test.ts',
+	},
+	{
+		method: 'GET',
 		paths: ['/', '/sign-in', '/owner-ready', '/organization-admin', '/api/auth/error', '/consent'],
 		exposure: ['signed-out', 'member', 'owner'],
 		requestParts: ['query'],

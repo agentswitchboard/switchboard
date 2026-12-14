@@ -1,37 +1,29 @@
-import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 
-export const signInRouteBundleKeys = [
-	'ceremony',
-	'me',
-	'organization-admin',
-	'people',
-	'approvals',
-	'device',
-] as const;
+export const signInRouteBundleKeys = ['ceremony', 'signed-in-app', 'device'] as const;
 export type SignInRouteBundleKey = (typeof signInRouteBundleKeys)[number];
 
-const signedInNavigationBundleKeys = {
-	'/approvals': 'approvals',
-	'/me': 'me',
-	'/people': 'people',
-	// These URLs normally use their own state kinds. Keep the navigation variant's people view.
-	'/organization-admin': 'people',
-	'/device': 'people',
-} satisfies Record<SignedInNavigationState['page'], SignInRouteBundleKey>;
+export const signedInRouteContextPath = '/api/fleet/signed-in-route-context';
+
+/** A downstream distribution may add pages, never shadow core routes or service endpoints. */
+export function isContributedPagePath(path: string): boolean {
+	return (
+		/^\/(?!\/)[^?#\\]+$/u.test(path) &&
+		!/^\/(?:api|assets|oauth|\.well-known|approvals|device|sign-in|owner-ready|consent|me|people|organization-admin)(?:\/|$)/u.test(
+			path,
+		)
+	);
+}
 
 export function signInRouteBundleKey(state: SignInIslandState): SignInRouteBundleKey {
 	switch (state.kind) {
-		case 'signed-in-navigation':
-			return signedInNavigationBundleKeys[state.navigation.page];
-		case 'owner-ready':
-			return 'me';
+		case 'signed-in-app':
 		case 'organization-admin':
-			return 'organization-admin';
-		case 'organization-people':
-			return 'people';
+			return 'signed-in-app';
 		case 'device-approval':
 			return 'device';
+		case 'organization-people':
+		case 'owner-ready':
 		case 'sign-in':
 		case 'auth-error':
 		case 'consent-notice':

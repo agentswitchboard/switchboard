@@ -5,26 +5,30 @@ import type {
 	WorkspaceMemberCandidateLookup,
 } from '@agent-collaboration/switchboard-auth-ui';
 import { CeremonyFrame } from '@agent-collaboration/switchboard-ui';
+import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import * as React from 'react';
 import type { ReactElement } from 'react';
 import { z } from 'zod';
 
+import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import {
 	AgentPageLocation,
 	AgentBoardsActive,
 } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import type { BoardWorkspace } from '#sign-in-core/pages/islands/boards-inbox-calls';
-import { personLinkCallPorts } from '#sign-in-core/pages/islands/browser-person-link-ports';
-import { verifySecondFactor } from '#sign-in-core/pages/islands/browser-second-factor';
-import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
-import { mountPageIslands } from '#sign-in-core/pages/islands/mount-page-islands';
 import {
-	buildCleanedCreateWorkspaceUrl,
-	OrganizationAdmin,
-	readCreateWorkspaceDraftFromSearch,
-	type CreateWorkspaceDraftInput,
-} from '#sign-in-core/pages/islands/organization-admin';
-import type { OrganizationAdminPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
+	signedInPersonLink,
+	LiveSwitchboardShell,
+} from '#sign-in-core/pages/islands/live-switchboard-shell';
+import {
+	createOrganizationAdminLink,
+	maxWorkspaceListingPages,
+	type OrganizationAdminLink,
+	type OrganizationAdminCallOutcome,
+	type OrganizationAdminPorts,
+	type PersonLinkCallPorts,
+	type PersonLinkConnection,
+} from '#sign-in-core/pages/islands/organization-admin-calls';
 import { canJoinWorkspacesAsOwnerForState } from '#sign-in-core/pages/islands/organization-admin-shell-capabilities';
 import {
 	OrganizationWorkspacesTabs,
@@ -32,10 +36,15 @@ import {
 	urlWithWorkspacesSubTab,
 	type WorkspacesSubTab,
 } from '#sign-in-core/pages/islands/organization-workspaces-tabs';
-import { confirmBrowserPasskey } from '#sign-in-core/pages/islands/passkey-step-up';
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
 import { lookupWorkspaceMemberCandidate } from '#sign-in-core/pages/islands/workspace-member-candidate-lookup';
 import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
+
+import {
+	buildCleanedCreateWorkspaceUrl,
+	readCreateWorkspaceDraftFromSearch,
+	type CreateWorkspaceDraftInput,
+} from './create-workspace-draft-url';
 
 const viewerSessionSchema = z.object({
 	user: z.object({ id: z.string().min(1) }).optional(),
@@ -57,16 +66,74 @@ export async function loadViewerPersonId(
 	}
 }
 
-const organizationAdminPorts: OrganizationAdminPorts = {
-	...personLinkCallPorts,
-	verifySecondFactor,
-	confirmPasskey: confirmBrowserPasskey,
-	loadViewerPersonId: () => loadViewerPersonId(),
-	reload: (): void => location.reload(),
-};
+const LazyOrganizationAdmin = React.lazy(async () => {
+	const [{ OrganizationAdmin }, { verifySecondFactor }, { confirmBrowserPasskey }] =
+		await Promise.all([
+			import('#sign-in-core/pages/islands/organization-admin'),
+			import('#sign-in-core/pages/islands/browser-second-factor'),
+			import('#sign-in-core/pages/islands/passkey-step-up'),
+		]);
+	const organizationAdminPorts: OrganizationAdminPorts = {
+		...signedInPersonLink,
+		verifySecondFactor,
+		confirmPasskey: confirmBrowserPasskey,
+		loadViewerPersonId: () => loadViewerPersonId(),
+		reload: (): void => location.reload(),
+	};
+
+	return {
+		default: (
+			props: Omit<React.ComponentProps<typeof OrganizationAdmin>, 'ports'>,
+		): ReactElement => <OrganizationAdmin {...props} ports={organizationAdminPorts} />,
+	};
+});
+
+function ManageLoading(): ReactElement {
+	return (
+		<div id="status" role="status" aria-busy="true" aria-label="Loading Manage">
+			<Skeleton size="md" />
+		</div>
+	);
+}
+
+type BoardsDirectory =
+	| { readonly kind: 'listed'; readonly workspaces: readonly OrganizationWorkspace[] }
+	| { readonly kind: 'refused'; readonly reason: string }
+	| { readonly kind: 'unavailable' };
+
+/** Boards needs the caller's workspace directory without the Manage audit read. */
+async function listBoardsDirectory(
+	link: OrganizationAdminLink,
+	owner: boolean,
+): Promise<BoardsDirectory> {
+	const workspaces: OrganizationWorkspace[] = [];
+	let after: string | null = null;
+	for (let count = 0; count < maxWorkspaceListingPages; count += 1) {
+		const page: OrganizationAdminCallOutcome<'listOrganizationWorkspaces'> = await link.sendOnce({
+			call: 'listOrganizationWorkspaces',
+			body: { operationId: signedInPersonLink.nextId(), after, limit: 100 },
+		});
+		if (page.kind === 'link-refused') return { kind: 'refused', reason: page.reason.kind };
+		if (page.kind !== 'answered') return { kind: 'unavailable' };
+		let last: string | null = after;
+		for (const { workspace, callerMembership } of page.answer.workspaces) {
+			if (last !== null && workspace.workspaceId <= last) return { kind: 'unavailable' };
+			last = workspace.workspaceId;
+			// Match the Manage directory's visibility rule, including pending memberships.
+			if (owner || callerMembership !== 'notMember') workspaces.push(workspace);
+		}
+		const next: string | null = page.answer.next;
+		if (next === null) return { kind: 'listed', workspaces };
+		if (next !== last || next === after) return { kind: 'unavailable' };
+		after = next;
+	}
+	return { kind: 'unavailable' };
+}
 
 function OrganizationAdminShellRoute(props: {
-	readonly state: Extract<SignInIslandState, { readonly kind: 'organization-admin' }>;
+	readonly state: Extract<SignInIslandState, { readonly kind: 'organization-admin' }> & {
+		readonly navigation?: SignedInNavigationState;
+	};
 }): ReactElement {
 	const { state } = props;
 	const [initialDraft] = React.useState<CreateWorkspaceDraftInput | null>(() =>
@@ -124,8 +191,71 @@ function OrganizationAdminShellRoute(props: {
 		[],
 	);
 
+	const [manageOpened, setManageOpened] = React.useState(
+		state.navigation === undefined || initialSubTab === 'manage' || createSheetOpen,
+	);
+	const [directoryStatus, setDirectoryStatus] = React.useState('');
+	const owner = canJoinWorkspacesAsOwnerForState(state);
+	const { organizationId } = state;
+	// Boards owns its own ordered client. Hand it the idle connection only after the
+	// directory has consumed its final reply, so there is never a second reader.
+	const takeListedConnection = React.useRef<(() => PersonLinkConnection | undefined) | null>(null);
+	const [boardPorts] = React.useState<PersonLinkCallPorts>(() => ({
+		nextId: signedInPersonLink.nextId,
+		openPersonLink: async (id) => {
+			const listed = takeListedConnection.current?.();
+			if (listed?.kind === 'open' && listed.isOpen()) return listed;
+			return signedInPersonLink.openPersonLink(id);
+		},
+	}));
+	React.useEffect(() => {
+		if (manageOpened) return undefined;
+		let active = true;
+		let handedOff = false;
+		let connection: PersonLinkConnection | undefined;
+		const link = createOrganizationAdminLink({
+			organizationId,
+			ports: {
+				nextId: signedInPersonLink.nextId,
+				openPersonLink: async (id) => {
+					connection = await signedInPersonLink.openPersonLink(id);
+					return connection;
+				},
+			},
+		});
+		void listBoardsDirectory(link, owner)
+			.catch((): BoardsDirectory => ({ kind: 'unavailable' }))
+			.then((result): void => {
+				if (!active) return;
+				switch (result.kind) {
+					case 'listed':
+						takeListedConnection.current = () => {
+							takeListedConnection.current = null;
+							handedOff = true;
+							return connection;
+						};
+						handleWorkspacesChanged(result.workspaces);
+						return;
+					case 'refused':
+						setDirectoryStatus(`Central refused: ${result.reason}`);
+						break;
+					case 'unavailable':
+						setDirectoryStatus('Workspaces are unavailable.');
+						break;
+					default:
+						result satisfies never;
+				}
+				link.close();
+			});
+		return (): void => {
+			active = false;
+			takeListedConnection.current = null;
+			if (!handedOff) link.close();
+		};
+	}, [manageOpened, organizationId, owner, handleWorkspacesChanged]);
 	const handleSubTabChange = React.useCallback((tab: WorkspacesSubTab): void => {
 		setActiveSubTab(tab);
+		if (tab === 'manage') setManageOpened(true);
 		window.history.replaceState(
 			window.history.state,
 			'',
@@ -139,28 +269,33 @@ function OrganizationAdminShellRoute(props: {
 		[state.organizationId],
 	);
 
-	const admin = (
-		<OrganizationAdmin
-			organizationId={state.organizationId}
-			organizationName={state.organizationName}
-			{...(state.viewerPersonId === undefined ? {} : { viewerPersonId: state.viewerPersonId })}
-			operationId={state.operationId}
-			showPeopleLink={state.showPeopleLink && state.navigation === undefined}
-			// The shell supplies the visible page title and the tabs supply its accessible heading.
-			pageTitleFromHost={state.navigation !== undefined}
-			ports={organizationAdminPorts}
-			createDraft={{
-				open: createSheetOpen,
-				name: workspaceName,
-				description: workspaceDescription,
-				onOpenChange: setCreateSheetOpen,
-				onNameChange: setWorkspaceName,
-				onDescriptionChange: setWorkspaceDescription,
-			}}
-			onWorkspacesChanged={handleWorkspacesChanged}
-			canJoinWorkspacesAsOwner={canJoinWorkspacesAsOwnerForState(state)}
-			lookupAddMemberCandidate={lookupAddMemberCandidate}
-		/>
+	const admin = manageOpened ? (
+		<React.Suspense fallback={<ManageLoading />}>
+			<LazyOrganizationAdmin
+				organizationId={state.organizationId}
+				organizationName={state.organizationName}
+				{...(state.viewerPersonId === undefined ? {} : { viewerPersonId: state.viewerPersonId })}
+				operationId={state.operationId}
+				showPeopleLink={state.showPeopleLink && state.navigation === undefined}
+				// The shell supplies the visible page title and the tabs supply its accessible heading.
+				pageTitleFromHost={state.navigation !== undefined}
+				createDraft={{
+					open: createSheetOpen,
+					name: workspaceName,
+					description: workspaceDescription,
+					onOpenChange: setCreateSheetOpen,
+					onNameChange: setWorkspaceName,
+					onDescriptionChange: setWorkspaceDescription,
+				}}
+				onWorkspacesChanged={handleWorkspacesChanged}
+				canJoinWorkspacesAsOwner={owner}
+				lookupAddMemberCandidate={lookupAddMemberCandidate}
+			/>
+		</React.Suspense>
+	) : (
+		<div id="status" role="status" className="sr-only">
+			{directoryStatus}
+		</div>
 	);
 	return state.navigation === undefined ? (
 		<CeremonyFrame wide>{admin}</CeremonyFrame>
@@ -169,7 +304,7 @@ function OrganizationAdminShellRoute(props: {
 			navigation={state.navigation}
 			knownWorkspaces={knownWorkspaces}
 			topbarRightSlot={<div ref={setTabSlot} data-workspaces-switch="" />}
-			personLink={personLinkCallPorts}
+			personLink={signedInPersonLink}
 			// WorkspacesPanel owns this page's `#status`; the shell banner takes another ID.
 			statusElementId="shell-status"
 			fullBleed={activeSubTab === 'boards'}
@@ -194,7 +329,7 @@ function OrganizationAdminShellRoute(props: {
 					manage={admin}
 					organizationId={state.organizationId}
 					workspaces={boardWorkspaces}
-					ports={personLinkCallPorts}
+					ports={boardPorts}
 					onTabChange={handleSubTabChange}
 				/>
 			</AgentBoardsActive.Provider>
@@ -203,11 +338,20 @@ function OrganizationAdminShellRoute(props: {
 }
 
 export function renderOrganizationAdminIsland(state: SignInIslandState): ReactElement | null {
+	if (state.kind === 'signed-in-app' && state.initialRouteContext?.kind === 'organization-admin') {
+		const { navigation } = state;
+		const { organizationId, organizationName } = navigation.activeOrganization;
+		return (
+			<OrganizationAdminShellRoute
+				state={{
+					...state.initialRouteContext,
+					organizationId,
+					organizationName,
+					showPeopleLink: navigation.destinations.includes('/people'),
+					navigation,
+				}}
+			/>
+		);
+	}
 	return state.kind === 'organization-admin' ? <OrganizationAdminShellRoute state={state} /> : null;
-}
-
-export { unmountPageIslands as unmountSignInIslands } from '#sign-in-core/pages/islands/mount-page-islands';
-
-export function mountSignInIslands(page: Document): void {
-	mountPageIslands(page, renderOrganizationAdminIsland);
 }

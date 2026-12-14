@@ -16,7 +16,7 @@ import {
 import type { PlaywrightBrowserPage } from '#sign-in-test-support/test-fixtures/playwright-browser';
 
 // The served fallback contract for Security (/me) passkey management.
-const fallbackMarkup = `<div data-sb-view="security"><h1 id="security-heading">Security</h1><div id="status"></div><div data-sign-in-island data-island-state='{"kind":"signed-in-navigation","navigation":{"page":"/me"}}'><button id="add-passkey" type="button">Add passkey</button></div></div>`;
+const fallbackMarkup = `<div data-sb-view="security"><h1 id="security-heading">Security</h1><div id="status"></div><div data-sign-in-island data-island-state='{"kind":"signed-in-app","navigation":{"page":"/me"}}'><button id="add-passkey" type="button">Add passkey</button></div></div>`;
 
 it('rejects server fallback and mount-without-controls before accepting the committed enabled control', () => {
 	const dom = createIsolatedPageDom(fallbackMarkup, 'http://localhost/owner-ready');

@@ -46,6 +46,9 @@ export interface MountedIsolatedSignInDom {
 
 const globalKeysToRestore = [
 	'window',
+	'self',
+	'history',
+	'scrollTo',
 	'document',
 	'Node',
 	'Element',
@@ -182,7 +185,11 @@ export async function mountIsolatedSignInDom(props: {
 		configurable: true,
 	});
 
+	Reflect.set(win, 'scrollTo', (): void => undefined);
 	setGlobal('window', win);
+	setGlobal('self', win);
+	setGlobal('history', Reflect.get(win, 'history'));
+	setGlobal('scrollTo', Reflect.get(win, 'scrollTo'));
 	setGlobal('document', doc);
 	for (const key of [
 		'Node',
