@@ -27,6 +27,7 @@ export type FactorChange =
 	| 'remove-app'
 	| 'rotate-recovery-codes';
 export const secondFactorWindowSeconds = 15 * 60;
+export const approvalSecondFactorWindowSeconds = 60 * 60;
 export type StepUpRequired = {
 	readonly kind: 'second-factor-required';
 	readonly withinSeconds: typeof secondFactorWindowSeconds;

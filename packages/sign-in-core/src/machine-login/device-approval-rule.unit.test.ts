@@ -20,9 +20,10 @@ const codeCases = ['pending', 'approved', 'denied'].flatMap((status) =>
 		[-1, 0, 1].map((expiryOffset) => ({ status, userId, expiryOffset })),
 	),
 );
+const validDenyAges = [0, 900_001, 3_599_999, 3_600_000];
 const authorityCases = [true, false].flatMap((permitted) =>
 	[true, false].flatMap((claimed) =>
-		[null, -1, 0, 899_999, 900_000, 900_001].map((confirmationAge) => ({
+		[null, -1, ...validDenyAges, 3_600_001].map((confirmationAge) => ({
 			permitted,
 			claimed,
 			confirmationAge,
@@ -60,8 +61,8 @@ it.each(decisionCases)(
 				},
 				{ applies: action === 'deny' && claimed, reason: { kind: 'alreadyDeciding' } },
 				{
-					applies: action === 'deny' && ![0, 899_999, 900_000].includes(confirmationAge ?? -1),
-					reason: { kind: 'secondFactorRequired', withinSeconds: 900 },
+					applies: action === 'deny' && !validDenyAges.includes(confirmationAge ?? -1),
+					reason: { kind: 'secondFactorRequired', withinSeconds: 3_600 },
 				},
 			] satisfies readonly {
 				readonly applies: boolean;
@@ -92,7 +93,7 @@ it('delegates the first-approval factor exception to Central and enforces the fa
 			code,
 			approver,
 			permitted: true,
-			secondFactorAt: now - 900_000,
+			secondFactorAt: now - 3_600_000,
 			now,
 		}),
 	).toEqual({ kind: 'deny' });
@@ -102,10 +103,10 @@ it('delegates the first-approval factor exception to Central and enforces the fa
 			code,
 			approver,
 			permitted: true,
-			secondFactorAt: now - 900_001,
+			secondFactorAt: now - 3_600_001,
 			now,
 		}),
-	).toEqual({ kind: 'refuse', reason: { kind: 'secondFactorRequired', withinSeconds: 900 } });
+	).toEqual({ kind: 'refuse', reason: { kind: 'secondFactorRequired', withinSeconds: 3_600 } });
 	expect(
 		decideDeviceApproval({
 			action: 'deny',
@@ -115,7 +116,7 @@ it('delegates the first-approval factor exception to Central and enforces the fa
 			secondFactorAt: null,
 			now,
 		}),
-	).toEqual({ kind: 'refuse', reason: { kind: 'secondFactorRequired', withinSeconds: 900 } });
+	).toEqual({ kind: 'refuse', reason: { kind: 'secondFactorRequired', withinSeconds: 3_600 } });
 });
 
 it('refuses changes without the live approver or after expiry and lets only approve replay an approval', (): void => {
