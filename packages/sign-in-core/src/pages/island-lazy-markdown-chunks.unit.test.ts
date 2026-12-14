@@ -118,3 +118,19 @@ it('excludes devtools dependencies and dynamic code execution from embedded scri
 		).toBe(false);
 	}
 });
+
+it('defers the Manage panel past the first Boards & Inbox render', () => {
+	const entry = signInRouteEntryPaths['signed-in-app'];
+	const reachable = closure(entry, 'static-and-dynamic');
+	const firstLoad = new Set(closure(entry, 'static'));
+	for (const prefix of ['organization-admin-island-', 'workspace-boards-tab-']) {
+		const paths = [...reachable].filter((path) => path.startsWith('/assets/' + prefix));
+		expect(paths).toHaveLength(1);
+		for (const path of paths)
+			for (const dependency of closure(path, 'static')) firstLoad.add(dependency);
+	}
+	for (const marker of ['data-workspace-row', 'Loading workspaces']) {
+		expect(assetsContaining(reachable, marker).length).toBeGreaterThan(0);
+		expect(assetsContaining(firstLoad, marker)).toEqual([]);
+	}
+});

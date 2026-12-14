@@ -108,6 +108,14 @@ it('wraps the page in SwitchboardShell with navigation links when navigation sta
 	mountSignInIslands(document);
 	await vi.waitFor(() => {
 		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).not.toBeNull();
+		expect(document.querySelector('[data-sb-view="boards-inbox"]')).not.toBeNull();
+	});
+	const manageTab = [...document.querySelectorAll('[role="tab"]')].find(
+		(tab) => tab.textContent?.trim() === 'Manage',
+	);
+	if (!(manageTab instanceof HTMLElement)) throw new Error('Missing the Manage tab');
+	manageTab.click();
+	await vi.waitFor(() => {
 		expect(document.querySelector('[data-sb-view="workspaces"]')).not.toBeNull();
 	});
 

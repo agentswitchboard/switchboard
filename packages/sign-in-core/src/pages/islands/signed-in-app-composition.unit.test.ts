@@ -280,9 +280,20 @@ it('keeps one live frame through actual router loads and only intercepts unmodif
 			{ kind: 'document-link', id: 'manual', href: '/manual', nav: { label: 'Manual' } },
 		],
 	});
-	vi.stubGlobal('fetch', async (input: string) =>
-		input.startsWith('/api/fleet/') ? get(input) : Response.json([]),
-	);
+	const memberEmail = 'visible-before-demotion@example.invalid';
+	vi.stubGlobal('fetch', async (input: string | URL | Request): Promise<Response> => {
+		const url = new URL(input instanceof Request ? input.url : input, issuer);
+		if (url.pathname.startsWith('/api/fleet/')) return get(url.pathname + url.search);
+		if (url.pathname === '/api/auth/organization/people-list')
+			return Response.json({
+				kind: 'available',
+				members: [{ name: 'Test member', email: memberEmail, role: 'member' }],
+				memberTotal: 1,
+				nextOffset: null,
+				invitations: [],
+			});
+		return Response.json([]);
+	});
 	vi.stubGlobal('scrollTo', vi.fn());
 	const root = createRoot(document.body.appendChild(document.createElement('div')));
 	try {
@@ -330,11 +341,53 @@ it('keeps one live frame through actual router loads and only intercepts unmodif
 			expect(document.querySelector('[data-sb-view="security"]')).not.toBeNull(),
 		);
 		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).toBe(frame);
+		await router.navigate({ to: '/people' });
+		await vi.waitFor(() =>
+			expect(frame?.querySelector('table[aria-label="Members"]')?.textContent).toContain(
+				memberEmail,
+			),
+		);
 		session.owner = false;
 		await router.navigate({ to: '/people' });
 		await vi.waitFor(() =>
-			expect(document.querySelector('[role="alert"]')?.textContent).toContain('unavailable'),
+			expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+				'This page is unavailable',
+			),
 		);
+		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).toBe(frame);
+		const alert = frame?.querySelector('[role="alert"][data-slot="card"]');
+		expect(alert?.textContent).toContain(
+			'You do not have access to this page in the current organization, or the link is not valid.',
+		);
+		expect(
+			document.querySelector('[data-sb-view="people"], table[aria-label="Members"]'),
+		).toBeNull();
+		expect(document.querySelector('[data-sb-view="security"]')).toBeNull();
+		expect(document.body.textContent).not.toContain(memberEmail);
+		const security = alert?.querySelector('a');
+		if (!(security instanceof HTMLAnchorElement)) throw new Error('Missing recovery link');
+		expect(security.textContent).toBe('Go to Security');
+		expect(security.getAttribute('href')).toBe('/me');
+		for (const init of [
+			{ metaKey: true },
+			{ ctrlKey: true },
+			{ shiftKey: true },
+			{ altKey: true },
+			{ button: 1 },
+		]) {
+			const event = new MouseEvent('click', { bubbles: true, cancelable: true, ...init });
+			security.dispatchEvent(event);
+			expect(event.defaultPrevented).toBe(false);
+			expect(history.location.pathname).toBe('/people');
+		}
+		const primary = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+		security.dispatchEvent(primary);
+		expect(primary.defaultPrevented).toBe(true);
+		await vi.waitFor(() =>
+			expect(document.querySelector('[data-sb-view="security"]')).not.toBeNull(),
+		);
+		expect(history.location.pathname).toBe('/me');
+		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).toBe(frame);
 		expect(replaceDocument).not.toHaveBeenCalled();
 	} finally {
 		root.unmount();
@@ -413,11 +466,15 @@ it('drives a focused path and a malformed path through browser history without s
 			expect(document.querySelector('[data-sb-view="security"]')).not.toBeNull(),
 		);
 		expect(requests).toEqual([]);
+		const previousFrame = document.querySelector('[data-sb-frame="switchboard-shell"]');
+		expect(previousFrame).not.toBeNull();
 		window.history.pushState({}, '', '/approvals/NOT-UUID');
 		await vi.waitFor(() =>
 			expect(document.querySelector('[role="alert"]')?.textContent).toContain('unavailable'),
 		);
 		expect(requests).toEqual([]);
+		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).toBe(previousFrame);
+		expect(previousFrame?.querySelector('[role="alert"] a')?.getAttribute('href')).toBe('/me');
 		window.history.pushState({}, '', '/approvals/' + personId);
 		await vi.waitFor(() =>
 			expect(router.state.matches.at(-1)?.loaderData).toMatchObject({
@@ -430,5 +487,27 @@ it('drives a focused path and a malformed path through browser history without s
 		root.unmount();
 		history.destroy();
 		window.history.replaceState({}, '', original);
+	}
+});
+
+it('uses the ceremony frame for a refused first load without a previous shell', async () => {
+	const history = createMemoryHistory({ initialEntries: ['/people'] });
+	const { router } = createSignedInApp({ history });
+	vi.stubGlobal('fetch', async () => Response.json({ kind: 'refused' }, { status: 403 }));
+	vi.stubGlobal('scrollTo', vi.fn());
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	try {
+		root.render(createElement(RouterProvider, { router }));
+		await vi.waitFor(() =>
+			expect(
+				document
+					.querySelector('[data-sb-frame="ceremony-frame"] [role="alert"] a')
+					?.getAttribute('href'),
+			).toBe('/me'),
+		);
+		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).toBeNull();
+	} finally {
+		root.unmount();
+		history.destroy();
 	}
 });

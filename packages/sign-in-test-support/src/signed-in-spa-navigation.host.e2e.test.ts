@@ -309,7 +309,7 @@ async function checkNavigation(journey: Journey, mode: 'link' | 'history'): Prom
 			.locator('[data-sign-in-island]')
 			.getAttribute('data-island-state');
 		expect(facts.parse(JSON.parse(serialized ?? 'null'))).toEqual(observed);
-		const badge = '[data-sb-topbar-chip="approvals"]';
+		const badge = '[data-sb-top-bar="desktop"] [data-sb-topbar-chip="approvals"]';
 		expect(await page.locator(badge).textContent()).toMatch(/1 approval/u);
 		expect(await direct.locator(badge).textContent()).toBe(await page.locator(badge).textContent());
 	} finally {
@@ -421,7 +421,7 @@ for (const host of selectedHosts) {
 			expect(await allowed.json()).toMatchObject({
 				navigation: { showOrganizationAdmin: false, destinations: ['/approvals', '/me'] },
 			});
-			await page.locator('[data-sb-view="workspaces"]').waitFor();
+			await page.locator('[data-sb-view="boards-inbox"]').waitFor();
 			await harness.database
 				.update(session)
 				.set({ activeOrganizationId: null })

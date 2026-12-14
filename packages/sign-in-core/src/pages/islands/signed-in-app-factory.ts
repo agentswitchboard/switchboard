@@ -1,4 +1,13 @@
 import {
+	Button,
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+	CeremonyFrame,
+} from '@agent-collaboration/switchboard-ui';
+import {
 	createRootRoute,
 	createRoute,
 	createRouter,
@@ -12,6 +21,8 @@ import {
 	lazy,
 	Suspense,
 	useMemo,
+	useState,
+	type MouseEvent as ReactMouseEvent,
 	type ComponentType,
 	type ReactElement,
 } from 'react';
@@ -20,6 +31,7 @@ import {
 	approvalContinuationSearch,
 	approvalsDeeplinkPath,
 	parseApprovalsDeeplinkPath,
+	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import {
 	isContributedPagePath,
@@ -156,13 +168,54 @@ export async function loadSignedInRoute({
 	return answer;
 }
 
-function refusal(): ReactElement {
+function isPrimaryClick(event: MouseEvent): boolean {
+	return (
+		!event.defaultPrevented &&
+		event.button === 0 &&
+		!event.metaKey &&
+		!event.ctrlKey &&
+		!event.shiftKey &&
+		!event.altKey
+	);
+}
+
+function refusalCard(navigate?: (href: string) => void): ReactElement {
+	const recoveryLink = createElement('a', {
+		href: '/me',
+		role: 'link',
+		onClick: (event: ReactMouseEvent<HTMLAnchorElement>): void => {
+			if (!navigate || event.defaultPrevented || !isPrimaryClick(event.nativeEvent)) return;
+			event.preventDefault();
+			navigate('/me');
+		},
+	});
 	return createElement(
 		'div',
-		{ role: 'alert' },
-		'This page is unavailable. ',
-		createElement('a', { href: '/me' }, 'Go to Security'),
+		{ className: 'mx-auto w-full max-w-lg px-4 py-10' },
+		createElement(
+			Card,
+			{ role: 'alert' },
+			createElement(
+				CardHeader,
+				null,
+				createElement(CardTitle, null, 'This page is unavailable'),
+				createElement(
+					CardDescription,
+					null,
+					'You do not have access to this page in the current organization, or the link is not valid.',
+				),
+			),
+			createElement(
+				CardContent,
+				null,
+				createElement(Button, { nativeButton: false, render: recoveryLink }, 'Go to Security'),
+			),
+		),
 	);
+}
+
+function refusal(): ReactElement {
+	return createElement(CeremonyFrame, null, refusalCard());
 }
 
 interface AppOptions {
@@ -206,21 +259,29 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		const data: unknown = match?.loaderData;
 		const answer = useMemo(() => signedInRouteAnswerSchema.safeParse(data).data, [data]);
 		const route = routes.find((entry) => entry.path === match?.routeId);
-		if (match?.status !== 'success' || !route || answer?.kind !== 'signed-in-app') return refusal();
+		const [lastValidNavigation, setLastValidNavigation] = useState<SignedInNavigationState | null>(
+			initialState?.navigation ?? null,
+		);
+		const admitted =
+			match?.status === 'success' && route && answer?.kind === 'signed-in-app' ? answer : null;
+		// Retain only shell navigation across a refusal. Never reuse the previous route view.
+		if (admitted && admitted.navigation !== lastValidNavigation)
+			setLastValidNavigation(admitted.navigation);
+		const navigation = admitted?.navigation ?? lastValidNavigation;
+		if (!navigation) return refusal();
+		const onNavigate = (href: string): void => {
+			void router.navigate({ to: href });
+		};
 		return createElement(
 			SignedInAppShell,
-			{
-				navigation: answer.navigation,
-				personLink: signedInPersonLink,
-				onNavigate: (href: string): void => {
-					void router.navigate({ to: href });
-				},
-			},
-			createElement(
-				Suspense,
-				{ fallback: null },
-				createElement(route.route, { state: answer, key: match?.id }),
-			),
+			{ navigation, personLink: signedInPersonLink, onNavigate },
+			admitted && route
+				? createElement(
+						Suspense,
+						{ fallback: null },
+						createElement(route.route, { state: admitted, key: match?.id }),
+					)
+				: refusalCard(onNavigate),
 		);
 	}
 
@@ -282,16 +343,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 						label: item.nav.label,
 						href: item.kind === 'spa-route' ? item.path : item.href,
 						onClick: (event: MouseEvent): void => {
-							if (
-								item.kind === 'document-link' ||
-								event.defaultPrevented ||
-								event.button !== 0 ||
-								event.metaKey ||
-								event.ctrlKey ||
-								event.shiftKey ||
-								event.altKey
-							)
-								return;
+							if (item.kind === 'document-link' || !isPrimaryClick(event)) return;
 							event.preventDefault();
 							void router.navigate({ to: item.path });
 						},

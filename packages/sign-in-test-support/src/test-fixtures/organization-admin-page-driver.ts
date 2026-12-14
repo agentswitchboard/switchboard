@@ -136,7 +136,14 @@ const replyFrameSchema = z.looseObject({
 		}),
 	}),
 });
-const islandStateSchema = z.looseObject({ operationId: z.string() });
+const adminContextSchema = z.object({
+	kind: z.literal('organization-admin'),
+	operationId: z.uuidv7(),
+});
+const islandStateSchema = z.discriminatedUnion('kind', [
+	z.object({ kind: z.literal('signed-in-app'), initialRouteContext: adminContextSchema }),
+	adminContextSchema,
+]);
 
 /** The page's own status words, reported from inside the page so a reload cannot lose them. */
 const statusBinding = 'reportOrganizationAdminStatus';
@@ -152,12 +159,22 @@ const statusObserverScript = `(() => {
 
 /** Resolves once the island has shown central's overview, or its words for why there is none. */
 async function overviewShown(page: Page): Promise<void> {
+	const managePanel = page.locator('[data-sb-view="workspaces"]');
+	const boards = page.locator('[data-sb-view="boards-inbox"]');
+	await managePanel.or(boards).first().waitFor({ state: 'attached' });
+	const openedForOverview = (await managePanel.count()) === 0;
+	if (openedForOverview) await page.getByRole('tab', { name: 'Manage', exact: true }).click();
 	await page.waitForFunction(
 		() =>
 			document.querySelector('[data-sb-view="workspaces"]') !== null &&
 			(document.querySelector('#change-records tr[data-change-record-row]') !== null ||
 				(document.getElementById('status')?.textContent ?? '') !== ''),
 	);
+	// Callers inspecting the default page expect its original tab and URL.
+	if (openedForOverview) {
+		await page.getByRole('tab', { name: 'Boards & Inbox', exact: true }).click();
+		await boards.waitFor({ state: 'visible' });
+	}
 }
 
 /**
@@ -247,15 +264,19 @@ export async function startOrganizationAdminBrowser(props: {
 			return {
 				calls,
 				answers,
-				servedOperationId: async (): Promise<string> =>
-					islandStateSchema.parse(
+				servedOperationId: async (): Promise<string> => {
+					const state = islandStateSchema.parse(
 						JSON.parse(
 							(await page
 								.locator('[data-island-state]')
 								.first()
 								.getAttribute('data-island-state')) ?? 'null',
 						),
-					).operationId,
+					);
+					return state.kind === 'signed-in-app'
+						? state.initialRouteContext.operationId
+						: state.operationId;
+				},
 				links: () => links,
 				linkUrls,
 				mints,
