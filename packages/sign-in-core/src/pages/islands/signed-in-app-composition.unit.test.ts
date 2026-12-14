@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync, readdirSync } from 'node:fs';
 
+import { MAX_PHONE_TAB_COLUMNS } from '@agent-collaboration/switchboard-ui';
 import { createBrowserHistory, createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import { createElement } from 'react';
@@ -26,7 +27,11 @@ import { availableStoreValue } from '#sign-in-core/storage/store-query-results';
 import { signInPageJsAssets } from '#sign-in-page-assets';
 
 import { signedInAppStateSchema } from './sign-in-island-state';
-import { createSignedInApp, loadSignedInRoute } from './signed-in-app-factory';
+import {
+	createSignedInApp,
+	loadSignedInRoute,
+	type RouteContribution,
+} from './signed-in-app-factory';
 
 const issuer = 'http://127.0.0.1:9000';
 const organizationId = '22222222-2222-7222-8222-222222222222';
@@ -260,25 +265,42 @@ it('revalidates membership, enrollment and active organization without caching o
 	});
 });
 
+const exampleRoute = {
+	kind: 'spa-route',
+	id: 'synthetic',
+	path: route,
+	route: () => createElement('p', null, 'Synthetic view'),
+	nav: { label: 'Example', icon: 'folder' },
+} as const satisfies RouteContribution;
+const manualLink = {
+	kind: 'document-link',
+	id: 'manual',
+	href: '/manual',
+	nav: { label: 'Manual', icon: 'external-link' },
+} as const satisfies RouteContribution;
+
+function shellLink(parent: ParentNode, selector: string): HTMLAnchorElement {
+	const link = parent.querySelector(selector);
+	if (!(link instanceof HTMLAnchorElement)) throw new Error('Missing shell link ' + selector);
+	return link;
+}
+
+function clickLink(link: HTMLAnchorElement, init: MouseEventInit = {}): boolean {
+	const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init });
+	link.dispatchEvent(event);
+	return event.defaultPrevented;
+}
+
 it('keeps one live frame through actual router loads and only intercepts unmodified SPA clicks', async () => {
 	const { get, session } = setupRouteAdmission();
 	const history = createMemoryHistory({ initialEntries: ['/me'] });
 	const state = signedInAppStateSchema.parse(await (await get(contextPath + '/me')).json());
 	const replaceDocument = vi.fn();
-	const { router, navItems } = createSignedInApp({
+	const { router } = createSignedInApp({
 		history,
 		initialState: state,
 		replaceDocument,
-		extraRoutes: [
-			{
-				kind: 'spa-route',
-				id: 'synthetic',
-				path: route,
-				route: () => createElement('p', null, 'Synthetic view'),
-				nav: { label: 'Example' },
-			},
-			{ kind: 'document-link', id: 'manual', href: '/manual', nav: { label: 'Manual' } },
-		],
+		extraRoutes: [exampleRoute, manualLink],
 	});
 	const memberEmail = 'visible-before-demotion@example.invalid';
 	vi.stubGlobal('fetch', async (input: string | URL | Request): Promise<Response> => {
@@ -300,53 +322,56 @@ it('keeps one live frame through actual router loads and only intercepts unmodif
 		root.render(createElement(RouterProvider, { router }));
 		const frame = await vi.waitFor(() => {
 			const node = document.querySelector('[data-sb-frame="switchboard-shell"]');
-			expect(node).not.toBeNull();
+			if (!node) throw new Error('Missing live shell');
 			return node;
 		});
 		await vi.waitFor(() =>
 			expect(document.querySelector('[data-sb-view="security"]')).not.toBeNull(),
 		);
-		function click(index: number, init: MouseEventInit): boolean {
-			const item = navItems[index];
-			if (!item) throw new Error('Missing contributed item');
-			const link = document.createElement('a');
-			link.href = item.href;
-			expect(link.getAttribute('href')).toBe(index === 0 ? route : '/manual');
-			link.addEventListener('click', item.onClick);
-			const event = new MouseEvent('click', {
-				bubbles: true,
-				cancelable: true,
-				button: 0,
-				...init,
-			});
-			link.dispatchEvent(event);
-			return event.defaultPrevented;
-		}
+		const example = shellLink(frame, '[data-sb-rail] a[href="/synthetic"]');
+		const manual = shellLink(frame, '[data-sb-rail] a[href="/manual"]');
+		const coreSecurity = shellLink(frame, '[data-sb-rail] a[href="/me"]');
+		expect(example.getAttribute('aria-label')).toBe('Example');
+		expect(manual.getAttribute('aria-label')).toBe('Manual');
+		expect(coreSecurity.getAttribute('aria-current')).toBe('page');
 		for (const init of [
 			{ metaKey: true },
 			{ ctrlKey: true },
 			{ shiftKey: true },
 			{ altKey: true },
 			{ button: 1 },
-		])
-			expect(click(0, init)).toBe(false);
-		expect(click(1, {})).toBe(false);
+		]) {
+			expect(clickLink(example, init)).toBe(false);
+			expect(history.location.pathname).toBe('/me');
+		}
+		expect(clickLink(manual)).toBe(false);
 		expect(history.location.pathname).toBe('/me');
-		expect(click(0, {})).toBe(true);
+		expect(clickLink(example)).toBe(true);
 		await vi.waitFor(() => expect(document.body.textContent).toContain('Synthetic view'));
 		expect(history.location.pathname).toBe(route);
 		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).toBe(frame);
+		expect(
+			frame.querySelector('[data-sb-top-bar="desktop"] [data-sb-page-title]')?.textContent,
+		).toBe('Example');
+		expect(example.getAttribute('aria-current')).toBe('page');
+		expect(coreSecurity.hasAttribute('aria-current')).toBe(false);
+		expect(frame.querySelectorAll('[data-sb-rail] [aria-current="page"]')).toHaveLength(1);
 		history.back();
 		await vi.waitFor(() =>
 			expect(document.querySelector('[data-sb-view="security"]')).not.toBeNull(),
 		);
 		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).toBe(frame);
-		await router.navigate({ to: '/people' });
+		expect(clickLink(shellLink(frame, '[data-sb-rail] a[href="/people"]'))).toBe(true);
 		await vi.waitFor(() =>
 			expect(frame?.querySelector('table[aria-label="Members"]')?.textContent).toContain(
 				memberEmail,
 			),
 		);
+		expect(history.location.pathname).toBe('/people');
+		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).toBe(frame);
+		expect(
+			frame.querySelector('[data-sb-rail] a[href="/people"]')?.getAttribute('aria-current'),
+		).toBe('page');
 		session.owner = false;
 		await router.navigate({ to: '/people' });
 		await vi.waitFor(() =>
@@ -388,6 +413,68 @@ it('keeps one live frame through actual router loads and only intercepts unmodif
 		);
 		expect(history.location.pathname).toBe('/me');
 		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).toBe(frame);
+		expect(replaceDocument).not.toHaveBeenCalled();
+	} finally {
+		root.unmount();
+		history.destroy();
+	}
+});
+
+it('opens the sixth destination through the phone drawer without replacing the shell', async () => {
+	const { get } = setupRouteAdmission();
+	const history = createMemoryHistory({ initialEntries: ['/me'] });
+	const initialState = signedInAppStateSchema.parse(await (await get(contextPath + '/me')).json());
+	const replaceDocument = vi.fn();
+	const { router } = createSignedInApp({
+		history,
+		initialState,
+		replaceDocument,
+		extraRoutes: [manualLink, exampleRoute],
+	});
+	vi.stubGlobal('fetch', async (input: string | URL | Request): Promise<Response> => {
+		const url = new URL(input instanceof Request ? input.url : input, issuer);
+		return url.pathname.startsWith('/api/fleet/')
+			? get(url.pathname + url.search)
+			: Response.json([]);
+	});
+	vi.stubGlobal('scrollTo', vi.fn());
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	try {
+		root.render(createElement(RouterProvider, { router }));
+		await vi.waitFor(() =>
+			expect(document.querySelector('[data-sb-view="security"]')).not.toBeNull(),
+		);
+		const frame = document.querySelector('[data-sb-frame="switchboard-shell"]');
+		if (!frame) throw new Error('Missing phone shell');
+		const tabs = frame.querySelectorAll('[data-sb-phone-tab-bar] a');
+		expect(MAX_PHONE_TAB_COLUMNS).toBe(5);
+		expect(tabs).toHaveLength(MAX_PHONE_TAB_COLUMNS);
+		expect(Array.from(tabs, (tab) => tab.getAttribute('href'))).toEqual([
+			'/approvals',
+			'/organization-admin',
+			'/people',
+			'/me',
+			'/manual',
+		]);
+		const menu = frame.querySelector('button[aria-label="Open menu"]');
+		if (!(menu instanceof HTMLButtonElement)) throw new Error('Missing phone menu');
+		expect(menu.getAttribute('data-sb-phone-overflow-count')).toBe('1');
+		menu.click();
+		const overflow = await vi.waitFor(() =>
+			shellLink(
+				document,
+				'[role="dialog"] nav[aria-label="Signed-in navigation"] a[data-sb-nav-overflow="true"][href="/synthetic"]',
+			),
+		);
+		expect(overflow.textContent).toBe('Example');
+		expect(clickLink(overflow)).toBe(true);
+		await vi.waitFor(() => expect(frame.textContent).toContain('Synthetic view'));
+		expect(history.location.pathname).toBe(route);
+		expect(document.querySelector('[data-sb-frame="switchboard-shell"]')).toBe(frame);
+		expect(frame.querySelector('[data-sb-top-bar="phone"] [data-sb-page-title]')?.textContent).toBe(
+			'Example',
+		);
+		expect(frame.querySelector('[data-sb-phone-tab-bar] [aria-current="page"]')).toBeNull();
 		expect(replaceDocument).not.toHaveBeenCalled();
 	} finally {
 		root.unmount();

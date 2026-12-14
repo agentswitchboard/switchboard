@@ -1,4 +1,8 @@
 import '#sign-in-core/pages/islands/zod-without-jit';
+import type {
+	ExtraNavDescriptor as ShellExtraNavDescriptor,
+	ExtraNavIcon,
+} from '@agent-collaboration/switchboard-ui';
 import {
 	createRootRoute,
 	createRoute,
@@ -39,6 +43,7 @@ import {
 
 type RouteView = ComponentType<{ readonly state: SignedInAppState }>;
 interface ExtraNavDescriptor {
+	readonly icon?: ExtraNavIcon;
 	readonly label: string;
 }
 export type RouteContribution =
@@ -244,9 +249,34 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		const onNavigate = (href: string): void => {
 			void router.navigate({ to: href });
 		};
+		const extraNavItems: ShellExtraNavDescriptor[] = [];
+		for (const item of extraRoutes) {
+			if (item.nav === undefined) continue;
+			const descriptor = {
+				id: item.id,
+				label: item.nav.label,
+				...(item.nav.icon === undefined ? {} : { icon: item.nav.icon }),
+			};
+			if (item.kind === 'document-link') {
+				extraNavItems.push({ ...descriptor, kind: 'document', href: item.href, active: false });
+			} else {
+				extraNavItems.push({
+					...descriptor,
+					kind: 'spa',
+					href: item.path,
+					active: admitted !== null && match?.routeId === item.path,
+					onSelect: (_id: string, href: string): void => onNavigate(href),
+				});
+			}
+		}
 		return createElement(
 			SignedInAppShell,
-			{ navigation, personLink: signedInPersonLink, onNavigate },
+			{
+				navigation,
+				personLink: signedInPersonLink,
+				onNavigate,
+				...(extraNavItems.length > 0 ? { extraNavItems } : {}),
+			},
 			admitted && route
 				? createElement(
 						Suspense,
@@ -313,6 +343,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 					{
 						id: item.id,
 						label: item.nav.label,
+						...(item.nav.icon === undefined ? {} : { icon: item.nav.icon }),
 						href: item.kind === 'spa-route' ? item.path : item.href,
 						onClick: (event: MouseEvent): void => {
 							if (item.kind === 'document-link' || !isPrimaryClick(event)) return;

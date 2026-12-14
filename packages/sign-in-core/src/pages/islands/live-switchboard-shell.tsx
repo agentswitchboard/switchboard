@@ -7,6 +7,7 @@ import {
 	AlertDescription,
 	SwitchboardShell,
 	toast,
+	type ExtraNavDescriptor,
 	type SwitchboardDestination,
 } from '@agent-collaboration/switchboard-ui';
 import type { ComposeDraftStorage } from '@agent-collaboration/switchboard-ui/compose-draft';
@@ -116,6 +117,7 @@ const LIVE_ROUTE_HREFS: Readonly<Partial<Record<SwitchboardDestination, string>>
 };
 
 interface ShellProps {
+	readonly extraNavItems?: readonly ExtraNavDescriptor[];
 	readonly onNavigate?: (href: string) => void;
 	readonly navigation: SignedInNavigationState;
 	readonly children?: React.ReactNode;
@@ -267,6 +269,7 @@ function SwitchboardFrame(props: ShellProps): React.ReactElement {
 						activeRoute={routeForPage(navigation.page)}
 						visibleRoutes={visibleRoutes}
 						routeHrefs={LIVE_ROUTE_HREFS}
+						{...(props.extraNavItems === undefined ? {} : { extraNavItems: props.extraNavItems })}
 						{...(props.fullBleed === undefined ? {} : { fullBleed: props.fullBleed })}
 						pendingApprovalCount={
 							(navigation.pendingDevices?.length ?? 0) + (props.centralWaitingCount ?? 0)

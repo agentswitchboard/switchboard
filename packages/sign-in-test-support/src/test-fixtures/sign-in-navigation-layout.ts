@@ -17,6 +17,8 @@ import {
 } from '#sign-in-test-support/test-fixtures/sign-in-navigation-browser';
 import { awaitMePageRequestsAfter } from '#sign-in-test-support/test-fixtures/sign-in-navigation-setup';
 
+import { signedInRouteContextPath } from '../../../sign-in-core/src/contracts/sign-in-route-bundles';
+
 export interface HeldBrowserReply {
 	readonly status: Promise<number>;
 	/** How many requests the route has seen, including those it passed through after the first. */
@@ -350,12 +352,14 @@ export async function observeOrganizationAdminFromMenu(browser: NavigationBrowse
 	const mint = proof.page.waitForRequest((request) =>
 		/\/api\/fleet\/organizations\/[^/]+\/ws\/web-token$/u.test(new URL(request.url()).pathname),
 	);
-	const adminPage = await proof.responseTo('/organization-admin', () =>
+	const adminPage = await proof.responseTo(signedInRouteContextPath, () =>
 		proof.afterNavigation('/organization-admin', () =>
 			proof.page.getByRole('link', { name: 'Workspaces', exact: true }).click(),
 		),
 	);
 	expect(adminPage.response.status).toBe(200);
+	expect(new URL(adminPage.response.url).searchParams.get('route')).toBe('/organization-admin');
+	expect(new URL(proof.page.url()).pathname).toBe('/organization-admin');
 	await proof.page.locator('[data-sb-view="boards-inbox"]').waitFor();
 	await proof.page.getByRole('heading', { name: 'Workspaces', exact: true }).waitFor();
 	// The rail keeps the signed-in owner on Workspaces too: its avatar shows the initial of the name
