@@ -591,6 +591,40 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 		await expect.poll((): boolean => tabBar.contains(hitTarget())).toBe(true);
 	});
 
+	it('restores the phone tabs on button focus after a focused input unmounts without focusout', async (): Promise<void> => {
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		const shellProps = buildLiveShellProps();
+		const renderShell = (showField: boolean): ReactElement =>
+			createElement(
+				SwitchboardShell,
+				shellProps,
+				showField ? createElement('input', { type: 'text', 'aria-label': 'Release note' }) : null,
+				createElement('button', { type: 'button' }, 'Back to queue'),
+			);
+		const { rerender } = mountInBrowser(renderShell(true));
+		const tabBar = requireTabBar();
+		const field = page.getByRole('textbox', { name: 'Release note' }).element();
+		const button = page.getByRole('button', { name: 'Back to queue' }).element();
+		await userEvent.click(field);
+		await expect.element(field).toHaveFocus();
+		await expect
+			.poll((): string | null => tabBar.getAttribute('data-keyboard-hidden'))
+			.toBe('true');
+
+		// Exercise a missing document focusout even when the browser emits one on removal.
+		field.addEventListener('focusout', (event: Event): void => event.stopPropagation(), {
+			once: true,
+		});
+		rerender(renderShell(false));
+		expect(field.isConnected).toBe(false);
+		expect(requireTabBar()).toBe(tabBar);
+		expect(tabBar.getAttribute('data-keyboard-hidden')).toBe('true');
+
+		button.focus();
+		await expect.element(button).toHaveFocus();
+		await expect.poll((): boolean => tabBar.hasAttribute('data-keyboard-hidden')).toBe(false);
+	});
+
 	it('keeps the tab bar when a text field takes focus without a gesture (Request Bar autofocus)', async () => {
 		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
 		Object.defineProperty(navigator, 'userActivation', {

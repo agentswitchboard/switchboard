@@ -193,6 +193,22 @@ describe('SessionJoinApprovalCard', () => {
 		expect(requireDetailValue(card, 'Machine ID')).toBe('…000000a1');
 	});
 
+	it('shortens both UUIDs in the collapsed decided summary', (): void => {
+		const request = buildSessionJoinRequest({
+			status: 'approved',
+			sessionId: '019a3dce-2000-7000-8000-0000000000b2',
+			machineLabel: '019a3dce-2000-7000-8000-0000000000a1',
+		});
+		render(
+			createElement(SessionJoinApprovalCard, { request, onApprove: vi.fn(), onDecline: vi.fn() }),
+		);
+
+		const details = screen.getByRole('button', { name: /Details/u, expanded: false });
+		expect(details.textContent).toContain('claude-code · …000000b2 · …000000a1');
+		expect(details.textContent).not.toContain(request.sessionId);
+		expect(details.textContent).not.toContain(request.machineLabel);
+	});
+
 	it('colors Approve join as a routine green approval and Decline as a red outline', () => {
 		const request = buildSessionJoinRequest();
 		const { container } = render(

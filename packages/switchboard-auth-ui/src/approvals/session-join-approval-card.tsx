@@ -159,7 +159,7 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 								outcomeLabel: statusLabel,
 								status: statusBadge,
 								workspace: workspaceBadge,
-								summary: `${request.harness} · ${request.sessionId} · ${request.machineLabel}`,
+								summary: `${request.harness} · ${formatDisplayIdentifier(request.sessionId)} · ${formatDisplayIdentifier(request.machineLabel)}`,
 								decidedAt: props.decidedAt,
 							}
 						: undefined

@@ -77,8 +77,15 @@ export function useSoftwareKeyboardOpen(): boolean {
 			});
 		};
 		const handleFocusIn = (event: FocusEvent): void => {
-			// A button can take focus during the same press that blurred the input.
-			if (!isTextEntryElement(event.target)) return;
+			if (!isTextEntryElement(event.target)) {
+				if (pointerActive) {
+					blurPending = true;
+					return;
+				}
+				cancelPendingBlur();
+				setTextEntryFocused(false);
+				return;
+			}
 			cancelPendingBlur();
 			setTextEntryFocused(focusFollowsUserGesture());
 		};
