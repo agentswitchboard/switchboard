@@ -316,9 +316,13 @@ async function checkNavigation(journey: Journey, mode: 'link' | 'history'): Prom
 		const directMint = direct.waitForResponse((response) =>
 			response.url().endsWith('/ws/web-token'),
 		);
+		const directFirstFrame = direct
+			.waitForEvent('websocket')
+			.then((socket) => socket.waitForEvent('framereceived'));
 		const [, directMinted] = await Promise.all([
 			direct.goto(harness.issuer + '/approvals'),
 			directMint,
+			directFirstFrame,
 		]);
 		expect(directMinted.status()).toBe(200);
 		await direct.getByText(deviceLabel, { exact: false }).first().waitFor();
