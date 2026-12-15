@@ -466,11 +466,13 @@ it('opens the step-up dialog at once on the app code for a person with no passke
 		expect(central.workspaceCalls).toHaveLength(1);
 	});
 
-	// Assert: the raw IDs read as their tails, the full value on hover; nothing is reported.
+	// The workspace fallback stays short while Technical details shows the full Machine ID.
 	expect(workspaceDetail(approvalId)?.textContent).toBe('…000000a1');
 	expect(workspaceDetail(approvalId)?.getAttribute('title')).toBe(sessionWorkspaceId);
-	const machine = card(approvalId)?.querySelector(`[title="${admissionApproval.machineId}"]`);
-	expect(machine?.textContent).toBe('…000000f2');
+	const machineIdLabel = Array.from(card(approvalId)?.querySelectorAll('details dt') ?? []).find(
+		(term) => term.textContent === 'Machine ID',
+	);
+	expect(machineIdLabel?.nextElementSibling?.textContent).toBe(admissionApproval.machineId);
 	expect(statusWords()).toBe('');
 
 	// Act: with no passkey the button does not arm; one press decides.
