@@ -283,22 +283,7 @@ export {
 export { matchAuthFastSearchHit, type AuthFastSearchHit } from './composer/index';
 export { GitHubIcon, GoogleIcon } from './icons/index';
 export * from './key-lifecycle/index';
-export {
-	listOrganizationMachinesRequestSchema,
-	listOrganizationMachinesResponseSchema,
-	machinePresenceSchema,
-	machineStateFilterSchema,
-	machineStateSchema,
-	machineWorkspaceAllowanceSchema,
-	organizationMachineSummarySchema,
-	type ListOrganizationMachinesRequest,
-	type ListOrganizationMachinesResponse,
-	type MachinePresence,
-	type MachineState,
-	type MachineStateFilter,
-	type MachineWorkspaceAllowance,
-	type OrganizationMachineSummary,
-} from './machines/machine-list-schema';
+export * from './machines/index';
 export {
 	SwitchboardSectionRenderer,
 	type ComposerApprovalSummaryItem,
