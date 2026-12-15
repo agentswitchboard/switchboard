@@ -38,12 +38,20 @@ export function authorizationFencedAdapter(props: {
 			return result.value;
 		}
 		const mutations = {
-			createMember: async (input: unknown) => committed(await batches.createMember(input)),
-			createOrganization: async (input: unknown) =>
+			createMember: async (
+				input: unknown,
+			): Promise<Awaited<ReturnType<typeof batches.createMember>>['value']> =>
+				committed(await batches.createMember(input)),
+			createOrganization: async (
+				input: unknown,
+			): Promise<Awaited<ReturnType<typeof batches.createOrganization>>['value']> =>
 				committed(await batches.createOrganization(input)),
-			updateMember: async (predicate: Parameters<typeof batches.updateMember>[0], input: unknown) =>
+			updateMember: async (
+				predicate: Parameters<typeof batches.updateMember>[0],
+				input: unknown,
+			): Promise<Awaited<ReturnType<typeof batches.updateMember>>['value']> =>
 				committed(await batches.updateMember(predicate, input)),
-			deleteRows: async (...args: Parameters<typeof batches.deleteRows>) => {
+			deleteRows: async (...args: Parameters<typeof batches.deleteRows>): Promise<number> => {
 				const result = await batches.deleteRows(...args);
 				return committed({ value: result.count, committedFence: result.committedFence });
 			},
