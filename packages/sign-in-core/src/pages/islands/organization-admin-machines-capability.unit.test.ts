@@ -113,6 +113,21 @@ it('shows a bounded summary and removes a revoked choice before either refresh c
 		expect(central.sent.filter(({ call }) => call === name)).toHaveLength(2);
 });
 
+it('waits for an explicit machine retry when the overview cannot open the person link', async () => {
+	const central = scriptedCentral({ linkOpens: false, reply: overviewDefaultReply });
+	const openPersonLink = vi.fn(central.ports.openPersonLink);
+
+	await mount({ ...central, ports: { ...central.ports, openPersonLink } });
+
+	expect(openPersonLink).toHaveBeenCalledTimes(1);
+	expect(element('#status', HTMLElement).textContent).toContain('Change records are unavailable.');
+	expect(element(summary, HTMLElement).textContent).toContain('Machines could not be loaded');
+	expect(button('Enter enrollment ID manually').disabled).toBe(false);
+
+	await act(async () => button('Retry').click());
+	expect(openPersonLink).toHaveBeenCalledTimes(2);
+});
+
 it('keeps the directory and manual validation available when inventory fails', async () => {
 	const central = scriptedCentral({
 		reply: (sent) => {

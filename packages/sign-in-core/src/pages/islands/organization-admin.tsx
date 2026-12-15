@@ -124,12 +124,13 @@ function createMachineDirectory(
 	nextId: () => string,
 	enabled: boolean,
 ): IslandStore<MachineDirectory> & {
+	readonly load: () => void;
+	readonly markUnavailable: () => void;
 	readonly retry: () => void;
 	readonly revoked: (enrollmentId: string) => void;
 } {
 	let generation = 0;
 	const directory = createIslandStore<MachineDirectory>({ kind: 'loading' }, () => {
-		if (enabled) void reload();
 		return (): void => {
 			generation++;
 		};
@@ -142,6 +143,16 @@ function createMachineDirectory(
 	}
 	return {
 		...directory,
+		load: (): void => {
+			if (enabled) void reload();
+		},
+		markUnavailable: (): void => {
+			generation++;
+			directory.publish({
+				kind: 'unavailable',
+				message: 'Machines could not be loaded right now. Try again.',
+			});
+		},
 		retry: (): void => {
 			directory.publish({ kind: 'loading' });
 			void reload();
@@ -328,6 +339,12 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 			.then((read): StartedOverview => ({ read, startedAt }));
 	}, [link, confirmSecondFactor, ports.nextId, orderClock, store]);
 
+	const machinesEnabled = props.machines !== undefined;
+	const directory = useMemo(
+		() => createMachineDirectory(link, ports.nextId, machinesEnabled),
+		[link, ports.nextId, machinesEnabled],
+	);
+
 	const showOverview = useCallback(
 		({ read, startedAt }: StartedOverview, reread: boolean): void => {
 			if (!mounted.current || (reread && read.kind !== 'loaded')) return;
@@ -336,8 +353,11 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 			if (startedAt <= latestOverviewStartedAt.current) return;
 			latestOverviewStartedAt.current = startedAt;
 			overviewStore.publish(read);
+			// A failed overview must not trigger another link mint. Revocation owns its own refresh.
+			const initialMachinesLoad = !reread && machinesEnabled;
 			switch (read.kind) {
 				case 'loaded': {
+					if (initialMachinesLoad) directory.load();
 					const entries = callerMembershipsOfEntries(read.workspaceEntries);
 					latestListedMemberships.current = entries;
 					setDirectoryLoaded(true);
@@ -346,10 +366,12 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 					return;
 				}
 				case 'refused':
+					if (initialMachinesLoad) directory.markUnavailable();
 					setStatusTone('destructive');
 					say(`Central refused: ${read.reason}`);
 					return;
 				case 'unavailable':
+					if (initialMachinesLoad) directory.markUnavailable();
 					setStatusTone('destructive');
 					say('Change records are unavailable.');
 					return;
@@ -357,7 +379,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 					read satisfies never;
 			}
 		},
-		[overviewStore],
+		[overviewStore, machinesEnabled, directory],
 	);
 
 	const subscribeOverview = useCallback(
@@ -392,11 +414,6 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		overviewStore.getSnapshot,
 	);
 
-	const machinesEnabled = props.machines !== undefined;
-	const directory = useMemo(
-		() => createMachineDirectory(link, ports.nextId, machinesEnabled),
-		[link, ports.nextId, machinesEnabled],
-	);
 	const machinesState = useSyncExternalStore(
 		directory.subscribe,
 		directory.getSnapshot,
