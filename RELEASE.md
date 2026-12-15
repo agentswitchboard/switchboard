@@ -34,6 +34,14 @@ Because `switchboard` decodes Central person-link replies with `z.strictObject` 
 2. **Wire-Parity Diff Audit:**
    - Diff every change in `agent-collaboration` under `crates/central-link-protocol/`, `crates/approval-request-protocol/`, and their exported `contracts/*.ts` & reply vector JSONs across `<last-prod-sha>..<candidate-sha>`.
    - Verify every added, renamed, or tightened field is matched in `switchboard/packages/sign-in-core/src/person-link/` and `packages/sign-in-core/contract-fixtures/`.
+   - Before each Central staging or production cutover, require a passing `central-person-link-provenance.unit.test.ts`, a clean typecheck of `person-link-wire-parity.ts`, and exit `0` from the following digest check. Run it from the pinned `switchboard` root, replacing `<agent-collaboration-checkout>` with the pinned producer checkout path.
+
+     ```sh
+     node <agent-collaboration-checkout>/verification/tooling/check-person-link-wire-parity.ts \
+       --producer-file <agent-collaboration-checkout>/crates/central-link-protocol/contracts/central-person-link.ts \
+       --consumer-dir packages/sign-in-core/src/person-link/generated
+     ```
+
    - **Rule:** Never deploy a Central commit that emits a new field or changes a wire shape until the matching `switchboard-auth` consumer update is merged and deployed first.
 3. **Expand-Before-Contract Rule:**
    - Prefer additive/compatible wire transitions when mixed versions can overlap during rollout.

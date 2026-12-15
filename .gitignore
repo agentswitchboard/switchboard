@@ -69,6 +69,7 @@ npm-debug.log*
 
 # Generated
 *.gen.ts
+!packages/sign-in-core/src/person-link/generated/central-person-link.gen.ts
 __generated__/
 *.tgz
 vm-images/gateways/*/vendor/
