@@ -5,6 +5,10 @@ import {
 	scriptedBoardCentral,
 	type BoardCentralScript,
 } from '#sign-in-core/pages/islands/board-central-test-harness';
+import {
+	organizationId as adminOrganizationId,
+	scriptedCentral as scriptedAdminCentral,
+} from '#sign-in-core/pages/islands/organization-admin-test-harness';
 import { createPersonLinkComposeSender } from '#sign-in-core/pages/islands/person-link-compose-sender';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
@@ -113,6 +117,59 @@ describe('person-link compose sender', () => {
 			expect(result.kind === 'failed' ? result.message : '').toMatch(words);
 		},
 	);
+
+	it.each([boardReply, directNudge])(
+		'reports centralFault as uncertain and retries $target.kind with the same ID',
+		async (request) => {
+			const central = scriptedAdminCentral({
+				reply: ({ call }) => {
+					if (central.sent.length === 1)
+						return { kind: 'refuse', reason: { kind: 'centralFault' } };
+					return {
+						kind: 'answer',
+						body:
+							call === 'postToThread'
+								? { result: 'posted', postId }
+								: { result: 'delivered', messageId },
+					};
+				},
+			});
+			const send = createPersonLinkComposeSender({
+				organizationId: adminOrganizationId,
+				ports: central.ports,
+			});
+
+			const first = await send(request);
+			expect(central.sent).toHaveLength(1);
+			const retry = await send(request);
+
+			expect(first).toEqual({
+				kind: 'failed',
+				failure: 'uncertain',
+				message: expect.stringMatching(/did not confirm.*safe to send again/iu),
+			});
+			expect(retry).toEqual({ kind: 'confirmed' });
+			expect(central.sent.map(({ body }) => body['operationId'])).toEqual([
+				operationId,
+				operationId,
+			]);
+		},
+	);
+
+	it('keeps a notPermitted link refusal distinct from an uncertain delivery', async () => {
+		const central = scriptedAdminCentral({
+			reply: () => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }),
+		});
+		const send = createPersonLinkComposeSender({
+			organizationId: adminOrganizationId,
+			ports: central.ports,
+		});
+		expect(await send(boardReply)).toEqual({
+			kind: 'failed',
+			failure: 'refused',
+			message: 'Switchboard refused the call (notPermitted).',
+		});
+	});
 
 	it('reports a link that dropped as uncertain and repeats the same operation ID on retry', async () => {
 		// Arrange

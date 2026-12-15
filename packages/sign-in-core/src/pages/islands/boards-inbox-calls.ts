@@ -1,10 +1,12 @@
-import type {
-	BoardAuthorView,
-	BoardInboxItemView,
-	BoardLoadable,
-	BoardPostView,
-	BoardSeatedActorView,
-	BoardThreadView,
+import {
+	formatPartialBoardFailureMessage,
+	type BoardWorkspaceFailure,
+	type BoardAuthorView,
+	type BoardInboxItemView,
+	type BoardLoadable,
+	type BoardPostView,
+	type BoardSeatedActorView,
+	type BoardThreadView,
 } from '@agent-collaboration/switchboard-auth-ui/boards';
 
 import type {
@@ -41,8 +43,15 @@ type FailedOutcome = Exclude<
 	{ readonly kind: 'answered' }
 >;
 
-function failedRead<Value>(outcome: FailedOutcome): BoardLoadable<Value> {
+type PageFailure = FailedOutcome | { readonly kind: 'paging-failed'; readonly message: string };
+type BoardPages<Page> = { readonly kind: 'loaded'; readonly value: readonly Page[] } | PageFailure;
+
+type BoardReadFailure = Extract<BoardLoadable<never>, { kind: 'failed' }>;
+
+function failedRead(outcome: PageFailure): BoardReadFailure {
 	switch (outcome.kind) {
+		case 'paging-failed':
+			return { kind: 'failed', message: outcome.message };
 		case 'link-refused':
 			switch (outcome.reason.kind) {
 				case 'notPermitted':
@@ -81,16 +90,18 @@ type BoardPageRead<Page> =
  */
 function readEveryBoardPage<Page>(
 	readPage: (cursor: string | null) => Promise<BoardPageRead<Page>>,
-): Promise<BoardLoadable<readonly Page[]>> {
+): Promise<BoardPages<Page>> {
 	const pages: Page[] = [];
 	const seenCursors = new Set<string>();
-	async function readNext(cursor: string | null): Promise<BoardLoadable<readonly Page[]>> {
-		if (pages.length === maxBoardReadPages) return { kind: 'failed', message: tooManyPagesWords };
+	async function readNext(cursor: string | null): Promise<BoardPages<Page>> {
+		if (pages.length === maxBoardReadPages)
+			return { kind: 'paging-failed', message: tooManyPagesWords };
 		const read: BoardPageRead<Page> = await readPage(cursor);
-		if (read.kind !== 'answered') return failedRead(read);
+		if (read.kind !== 'answered') return read;
 		pages.push(read.page);
 		if (read.continuation === null) return { kind: 'loaded', value: pages };
-		if (seenCursors.has(read.continuation)) return { kind: 'failed', message: noAnswerWords };
+		if (seenCursors.has(read.continuation))
+			return { kind: 'paging-failed', message: noAnswerWords };
 		seenCursors.add(read.continuation);
 		return readNext(read.continuation);
 	}
@@ -168,7 +179,56 @@ export function toThreadView(
 	};
 }
 
-/** Every listed workspace's threads (every page each), newest post first. */
+/** Commit a workspace's rows only after its final page. A lost link also covers every unread workspace. */
+async function readBoardWorkspaces<Item>(props: {
+	readonly subject: 'threads' | 'mentions';
+	readonly workspaces: readonly BoardWorkspace[];
+	readonly read: (workspaceId: string) => Promise<BoardPages<readonly Item[]>>;
+	readonly collect: (item: Item, workspace: BoardWorkspace) => void;
+}): Promise<{
+	readonly failure: BoardReadFailure | null;
+	readonly failedWorkspaces: readonly BoardWorkspaceFailure[];
+}> {
+	const failedWorkspaces: BoardWorkspaceFailure[] = [];
+	let succeededWorkspaces = 0;
+	async function readNext(index: number): Promise<BoardReadFailure | null> {
+		const workspace = props.workspaces[index];
+		if (workspace === undefined) return null;
+		const pages = await props.read(workspace.workspaceId);
+		if (pages.kind === 'loaded') {
+			succeededWorkspaces += 1;
+			for (const page of pages.value) {
+				for (const item of page) props.collect(item, workspace);
+			}
+			return readNext(index + 1);
+		}
+		const failure = failedRead(pages);
+		const linkFatal =
+			pages.kind !== 'paging-failed' &&
+			(pages.kind !== 'link-refused' ||
+				pages.reason.kind === 'authorityLapsed' ||
+				pages.reason.kind === 'sessionProofNotAccepted');
+		if (linkFatal && succeededWorkspaces === 0) return failure;
+		for (const unread of linkFatal ? props.workspaces.slice(index) : [workspace]) {
+			failedWorkspaces.push({
+				workspaceId: unread.workspaceId,
+				workspaceName: unread.name,
+				message: failure.message,
+			});
+		}
+		return linkFatal ? null : readNext(index + 1);
+	}
+	const linkFailure = await readNext(0);
+	if (linkFailure) return { failure: linkFailure, failedWorkspaces: [] };
+	const first = failedWorkspaces[0];
+	if (succeededWorkspaces > 0 || first === undefined) return { failure: null, failedWorkspaces };
+	const message = failedWorkspaces.every((failure) => failure.message === first.message)
+		? first.message
+		: formatPartialBoardFailureMessage(props.subject, failedWorkspaces);
+	return { failure: { kind: 'failed', message }, failedWorkspaces };
+}
+
+/** Every successfully read workspace's threads, newest post first. */
 export async function loadWorkspaceThreads(props: {
 	readonly link: OrganizationAdminLink;
 	readonly workspaces: readonly BoardWorkspace[];
@@ -176,37 +236,30 @@ export async function loadWorkspaceThreads(props: {
 }): Promise<{
 	readonly threads: BoardLoadable<readonly BoardThreadView[]>;
 	readonly seatedActors: readonly PersonSeatedActor[];
+	readonly failedWorkspaces: readonly BoardWorkspaceFailure[];
 }> {
 	const threads: BoardThreadView[] = [];
 	const seatedActors: PersonSeatedActor[] = [];
-	async function readWorkspace(index: number): Promise<BoardLoadable<readonly BoardThreadView[]>> {
-		const workspace = props.workspaces[index];
-		if (workspace === undefined) {
-			threads.sort((left, right) => (right.lastPostAtMs ?? 0) - (left.lastPostAtMs ?? 0));
-			return { kind: 'loaded', value: threads };
-		}
-		const pages = await readEveryBoardPage(async (after) => {
-			const outcome = await props.link.sendOnce({
-				call: 'listWorkspaceThreads',
-				body: {
-					operationId: props.nextId(),
-					workspaceId: workspace.workspaceId,
-					after,
-					limit: boardPageLimit,
-				},
-			});
-			return outcome.kind === 'answered'
-				? { kind: 'answered', page: outcome.answer.threads, continuation: outcome.answer.next }
-				: outcome;
-		});
-		if (pages.kind !== 'loaded') return pages;
-		for (const summary of pages.value.flat()) {
+	const { failure, failedWorkspaces } = await readBoardWorkspaces<PersonBoardThreadSummary>({
+		subject: 'threads',
+		workspaces: props.workspaces,
+		read: (workspaceId) =>
+			readEveryBoardPage(async (after) => {
+				const outcome = await props.link.sendOnce({
+					call: 'listWorkspaceThreads',
+					body: { operationId: props.nextId(), workspaceId, after, limit: boardPageLimit },
+				});
+				return outcome.kind === 'answered'
+					? { kind: 'answered', page: outcome.answer.threads, continuation: outcome.answer.next }
+					: outcome;
+			}),
+		collect: (summary, workspace) => {
 			threads.push(toThreadView(summary, workspace.name));
 			seatedActors.push(...summary.seatedActors);
-		}
-		return readWorkspace(index + 1);
-	}
-	return { threads: await readWorkspace(0), seatedActors };
+		},
+	});
+	threads.sort((left, right) => (right.lastPostAtMs ?? 0) - (left.lastPostAtMs ?? 0));
+	return { threads: failure ?? { kind: 'loaded', value: threads }, seatedActors, failedWorkspaces };
 }
 
 function toInboxItemView(props: {
@@ -240,27 +293,57 @@ export async function loadPersonInbox(props: {
 	readonly threads: readonly BoardThreadView[];
 	readonly seatedActors: readonly PersonSeatedActor[];
 	readonly nextId: () => string;
-}): Promise<BoardLoadable<readonly BoardInboxItemView[]>> {
-	const pages = await readEveryBoardPage(async (after) => {
-		const outcome = await props.link.sendOnce({
-			call: 'fetchPersonInbox',
-			body: { operationId: props.nextId(), workspaceId: null, after, limit: boardPageLimit },
+}): Promise<{
+	readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
+	readonly failedWorkspaces: readonly BoardWorkspaceFailure[];
+}> {
+	function readInbox(workspaceId: string | null): Promise<BoardPages<readonly PersonInboxItem[]>> {
+		return readEveryBoardPage(async (after) => {
+			const outcome = await props.link.sendOnce({
+				call: 'fetchPersonInbox',
+				body: { operationId: props.nextId(), workspaceId, after, limit: boardPageLimit },
+			});
+			return outcome.kind === 'answered'
+				? { kind: 'answered', page: outcome.answer.items, continuation: outcome.answer.next }
+				: outcome;
 		});
-		return outcome.kind === 'answered'
-			? { kind: 'answered', page: outcome.answer.items, continuation: outcome.answer.next }
-			: outcome;
-	});
-	if (pages.kind !== 'loaded') return pages;
+	}
 	const workspaceNames = new Map(props.workspaces.map((ws) => [ws.workspaceId, ws.name]));
 	const threadTitles = new Map(props.threads.map((thread) => [thread.threadId, thread.title]));
-	return {
-		kind: 'loaded',
-		value: pages.value
-			.flat()
-			.map((item) =>
+	function loadedInbox(
+		items: readonly PersonInboxItem[],
+	): BoardLoadable<readonly BoardInboxItemView[]> {
+		return {
+			kind: 'loaded',
+			value: items.map((item) =>
 				toInboxItemView({ item, workspaceNames, threadTitles, actors: props.seatedActors }),
 			),
-	};
+		};
+	}
+	const pages = await readInbox(null);
+	if (pages.kind === 'loaded')
+		return { inbox: loadedInbox(pages.value.flat()), failedWorkspaces: [] };
+	if (
+		pages.kind !== 'link-refused' ||
+		pages.reason.kind !== 'centralFault' ||
+		props.workspaces.length <= 1
+	) {
+		return { inbox: failedRead(pages), failedWorkspaces: [] };
+	}
+
+	const byPostId = new Map<string, PersonInboxItem>();
+	const { failure, failedWorkspaces } = await readBoardWorkspaces<PersonInboxItem>({
+		subject: 'mentions',
+		workspaces: props.workspaces,
+		read: readInbox,
+		collect: (item) => {
+			if (!byPostId.has(item.postId)) byPostId.set(item.postId, item);
+		},
+	});
+	const newestFirst = [...byPostId.values()].toSorted((left, right) =>
+		right.postId.localeCompare(left.postId),
+	);
+	return { inbox: failure ?? loadedInbox(newestFirst), failedWorkspaces };
 }
 
 /** One thread's posts (every page), oldest first, each author named from its page's actors. */
@@ -286,7 +369,7 @@ export async function loadThreadPosts(props: {
 			? { kind: 'answered', page: outcome.answer, continuation: outcome.answer.nextCursor }
 			: outcome;
 	});
-	if (pages.kind !== 'loaded') return pages;
+	if (pages.kind !== 'loaded') return failedRead(pages);
 	return {
 		kind: 'loaded',
 		value: pages.value.flatMap(({ posts, actors }) =>

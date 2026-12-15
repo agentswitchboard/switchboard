@@ -12,6 +12,7 @@ import {
 	type BoardReplyTarget,
 	type BoardsInboxFilter,
 	type BoardThreadView,
+	type BoardWorkspaceFailure,
 } from '@agent-collaboration/switchboard-auth-ui/boards';
 import {
 	composerNudgeTarget,
@@ -108,8 +109,10 @@ export function WorkspaceBoardsTab(props: {
 	const [boards] = useState(() =>
 		createIslandStore<{
 			readonly threads: BoardLoadable<readonly BoardThreadView[]>;
+			readonly workspaceFailures: readonly BoardWorkspaceFailure[];
 			readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
-		}>({ threads: LOADING, inbox: LOADING }),
+			readonly inboxFailures: readonly BoardWorkspaceFailure[];
+		}>({ threads: LOADING, workspaceFailures: [], inbox: LOADING, inboxFailures: [] }),
 	);
 	const [filter, setFilter] = useState<BoardsInboxFilter>(allBoardsFilter);
 	const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
@@ -156,15 +159,24 @@ export function WorkspaceBoardsTab(props: {
 			void (async (): Promise<void> => {
 				const listed = await loadWorkspaceThreads({ link, workspaces, nextId: ports.nextId });
 				if (!current) return;
-				boards.publish({ ...boards.getSnapshot(), threads: listed.threads });
-				const items = await loadPersonInbox({
+				boards.publish({
+					...boards.getSnapshot(),
+					threads: listed.threads,
+					workspaceFailures: listed.failedWorkspaces,
+				});
+				const loadedInbox = await loadPersonInbox({
 					link,
 					workspaces,
 					threads: listed.threads.kind === 'loaded' ? listed.threads.value : [],
 					seatedActors: listed.seatedActors,
 					nextId: ports.nextId,
 				});
-				if (current) boards.publish({ ...boards.getSnapshot(), inbox: items });
+				if (current)
+					boards.publish({
+						...boards.getSnapshot(),
+						inbox: loadedInbox.inbox,
+						inboxFailures: loadedInbox.failedWorkspaces,
+					});
 			})();
 			return (): void => {
 				current = false;
@@ -174,7 +186,7 @@ export function WorkspaceBoardsTab(props: {
 		[boards, link, workspaces, ports.nextId],
 	);
 
-	const { threads, inbox } = useSyncExternalStore(
+	const { threads, inbox, workspaceFailures, inboxFailures } = useSyncExternalStore(
 		subscribeBoards,
 		boards.getSnapshot,
 		boards.getSnapshot,
@@ -203,7 +215,12 @@ export function WorkspaceBoardsTab(props: {
 				);
 			}
 			void loadWorkspaceThreads({ link, workspaces, nextId: ports.nextId }).then((listed): void => {
-				if (isLatestRefresh()) boards.publish({ ...boards.getSnapshot(), threads: listed.threads });
+				if (isLatestRefresh())
+					boards.publish({
+						...boards.getSnapshot(),
+						threads: listed.threads,
+						workspaceFailures: listed.failedWorkspaces,
+					});
 			});
 		},
 		[boards, link, workspaces, ports.nextId],
@@ -376,6 +393,8 @@ export function WorkspaceBoardsTab(props: {
 				name: workspace.name,
 			}))}
 			inbox={inbox}
+			inboxFailures={inboxFailures}
+			workspaceFailures={workspaceFailures}
 			threads={threads.kind === 'loaded' ? { kind: 'loaded', value: displayed } : threads}
 			{...(agentFilter
 				? { agentFilterLabel: agentFilter.label, onResetAgentFilter: agentFilter.reset }

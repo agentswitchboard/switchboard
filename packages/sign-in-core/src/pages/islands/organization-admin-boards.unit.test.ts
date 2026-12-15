@@ -348,6 +348,54 @@ it('keeps a single status for a refused Boards read and hands it to Manage on fi
 	expect(document.querySelectorAll('#status')).toHaveLength(1);
 });
 
+it('publishes separate partial thread and mention reads through the Boards tab', async () => {
+	const docsId = '019a3dce-2000-7000-8000-0000000000a3';
+	const central = scriptedCentral({
+		reply: ({ call, body }) => {
+			if (call === 'listOrganizationWorkspaces')
+				return {
+					kind: 'answer',
+					body: {
+						workspaces: [
+							workspaceEntry(firstOperationId, 'Staging'),
+							workspaceEntry(docsId, 'Docs'),
+						],
+						next: null,
+					},
+				};
+			if (call === 'listWorkspaceThreads' && body['workspaceId'] === docsId)
+				return { kind: 'answer', body: { threads: [], next: null } };
+			if (call === 'fetchPersonInbox' && body['workspaceId'] === firstOperationId)
+				return { kind: 'answer', body: { items: [], next: null } };
+			return { kind: 'refuse', reason: { kind: 'centralFault' } };
+		},
+	});
+
+	openWorkspaces(central);
+	await vi.waitFor(() => {
+		expect(document.querySelector('[data-boards-partial-failure="threads"]')?.textContent).toBe(
+			'Couldn’t load threads for Staging. Switchboard could not load this board. Refresh to try again.',
+		);
+		expect(document.body.textContent).toContain('No threads in the other workspaces.');
+	});
+	document.querySelector<HTMLButtonElement>('[data-boards-segment="@Mentions"]')?.click();
+	await vi.waitFor(() => {
+		expect(document.querySelector('[data-boards-partial-failure="mentions"]')?.textContent).toBe(
+			'Couldn’t load mentions for Docs. Switchboard could not load this board. Refresh to try again.',
+		);
+		expect(document.body.textContent).toContain('Nothing names you in the other workspaces.');
+	});
+	expect(central.linksOpened()).toBe(1);
+	expect(central.sent.map(({ body }) => body['workspaceId'])).toEqual([
+		undefined,
+		firstOperationId,
+		docsId,
+		null,
+		firstOperationId,
+		docsId,
+	]);
+});
+
 it('lists every page before Boards reads on the same connection and omits nonmember workspaces', async () => {
 	const lastId = '019a3dce-2000-7000-8000-0000000000a3';
 	const central = scriptedCentral({

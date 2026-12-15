@@ -25,6 +25,7 @@ export function commitOutcomeOfCreateWorkspace(outcome: CreateWorkspaceOutcome):
 				nextAttemptNeedsNewId: true,
 			};
 		case 'refused':
+			if (outcome.reason === 'centralFault') return { kind: 'unconfirmed' };
 			return {
 				kind: 'rejected',
 				message: 'Switchboard couldn’t create this workspace.',

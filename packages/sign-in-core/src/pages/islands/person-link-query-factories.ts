@@ -259,8 +259,11 @@ export function createQueryLink(input: QueryLinkOptions): OrganizationAdminLink 
 				'result' in outcome.answer &&
 				outcome.answer.result === 'refused' &&
 				outcome.answer.reason.kind === 'secondFactorRequired';
-			if (key !== undefined && outcome.kind !== 'unavailable' && !needsStepUp)
-				input.clearRetainedOperationId(key, id);
+			const keepRetainedOperationId =
+				outcome.kind === 'unavailable' ||
+				(outcome.kind === 'link-refused' && outcome.reason.kind === 'centralFault') ||
+				needsStepUp;
+			if (key !== undefined && !keepRetainedOperationId) input.clearRetainedOperationId(key, id);
 			switch (outcome.kind) {
 				case 'answered': {
 					const answer = outcome.answer;

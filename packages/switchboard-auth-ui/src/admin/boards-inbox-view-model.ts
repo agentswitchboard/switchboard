@@ -68,6 +68,31 @@ export type BoardLoadable<Value> =
 	| { readonly kind: 'loaded'; readonly value: Value }
 	| { readonly kind: 'failed'; readonly message: string };
 
+/** A workspace whose Board read failed or was cut short by a lost link. */
+export interface BoardWorkspaceFailure {
+	readonly workspaceId: string;
+	readonly workspaceName: string;
+	readonly message: string;
+}
+
+export function formatPartialBoardFailureMessage(
+	subject: 'threads' | 'mentions',
+	failures: readonly BoardWorkspaceFailure[],
+): string {
+	const firstNames = failures
+		.slice(0, 3)
+		.map((failure) => failure.workspaceName)
+		.join(', ');
+	const names =
+		failures.length > 3 ? `${firstNames} and ${String(failures.length - 3)} more` : firstNames;
+	const firstMessage = failures[0]?.message;
+	const message =
+		firstMessage !== undefined && failures.every((failure) => failure.message === firstMessage)
+			? firstMessage
+			: 'Refresh to try again.';
+	return `Couldn’t load ${subject} for ${names}. ${message}`;
+}
+
 /** Which slice of the Boards the person is looking at; null means no filter on that axis. */
 export interface BoardsInboxFilter {
 	/** Only posts naming the person: hides the workspace threads. */

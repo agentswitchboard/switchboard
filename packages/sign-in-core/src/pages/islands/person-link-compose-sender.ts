@@ -57,6 +57,8 @@ function failedWithoutAnswer(
 ): ComposeSendResult {
 	switch (outcome.kind) {
 		case 'link-refused':
+			if (outcome.reason.kind === 'centralFault')
+				return { kind: 'failed', failure: 'uncertain', message: noAnswerMessage };
 			return {
 				kind: 'failed',
 				failure: 'refused',
