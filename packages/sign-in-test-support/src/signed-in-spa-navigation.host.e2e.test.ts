@@ -27,6 +27,8 @@ import { peoplePost } from '#sign-in-test-support/test-fixtures/people-browser-l
 import { runProofBrowserScenario } from '#sign-in-test-support/test-fixtures/playwright-browser';
 import {
 	bootstrapNavigationAdmin,
+	navigationOwnerEmail,
+	peopleListPath,
 	withNavigationHost,
 	runNavigationSteps,
 	type NavigationHost,
@@ -193,6 +195,10 @@ function waitForContext(page: Page, path: string): Promise<BrowserResponse> {
 	});
 }
 
+function waitForPeopleList(page: Page): Promise<BrowserResponse> {
+	return page.waitForResponse((response) => new URL(response.url()).pathname === peopleListPath);
+}
+
 async function openSecurity({ page, harness, central }: Journey): Promise<void> {
 	const response = await page.goto(harness.issuer + '/me');
 	expect(response?.status()).toBe(200);
@@ -282,8 +288,12 @@ async function checkNavigation(journey: Journey, mode: 'link' | 'history'): Prom
 		expect(response.headers()['cache-control']).toBe('no-store');
 		return response;
 	};
-	await go('/people');
-	await page.getByRole('table', { name: 'Members' }).waitFor();
+	const [, peopleList] = await Promise.all([go('/people'), waitForPeopleList(page)]);
+	expect(peopleList.status()).toBe(200);
+	await page
+		.getByRole('table', { name: 'Members' })
+		.getByText(navigationOwnerEmail, { exact: true })
+		.waitFor();
 	await assertSurvival();
 	expect(mints()).toBe(0);
 	const mint = page.waitForResponse((response) => response.url().endsWith('/ws/web-token'));
@@ -359,11 +369,17 @@ for (const host of selectedHosts) {
 			await openSecurity(journey);
 			await page.keyboard.press('Control+k');
 			await page.getByRole('combobox', { name: 'Ask Switchboard' }).fill('people');
-			await Promise.all([
+			const [contextResponse, peopleList] = await Promise.all([
 				waitForContext(page, '/people'),
+				waitForPeopleList(page),
 				page.getByRole('option', { name: 'Go to People' }).click(),
 			]);
-			await page.getByRole('table', { name: 'Members' }).waitFor();
+			expect(contextResponse.status()).toBe(200);
+			expect(peopleList.status()).toBe(200);
+			await page
+				.getByRole('table', { name: 'Members' })
+				.getByText(navigationOwnerEmail, { exact: true })
+				.waitFor();
 			expect(loads()).toBe(1);
 		});
 	});
