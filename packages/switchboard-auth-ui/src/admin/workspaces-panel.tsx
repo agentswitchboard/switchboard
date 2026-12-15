@@ -1,3 +1,4 @@
+import { useWorkbenchTier } from '@agent-collaboration/switchboard-ui/shell';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import {
 	AlertDialog,
@@ -33,6 +34,7 @@ import {
 } from '@agent-collaboration/switchboard-ui/ui/table';
 import { Textarea } from '@agent-collaboration/switchboard-ui/ui/textarea';
 import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
+import { cn } from 'cn';
 import {
 	AlertCircleIcon,
 	CheckIcon,
@@ -145,12 +147,12 @@ export interface WorkspacesPanelProps {
 
 const WORKSPACE_LOADING_CELLS = ['sm', 'md', 'sm', 'badge'] as const;
 const WORKSPACE_WITH_MEMBERSHIP_LOADING_CELLS = ['sm', 'sm', 'badge', 'badge'] as const;
-const AUDIT_LOADING_CELLS = ['sm', 'sm', 'sm', 'md', 'sm'] as const;
 
 function TableLoadingRows(props: {
 	readonly label: string;
 	readonly cells: readonly ('sm' | 'md' | 'badge')[];
 	readonly secondColumnClass?: string;
+	readonly colSpan?: number;
 }): ReactElement {
 	return (
 		<>
@@ -160,7 +162,11 @@ function TableLoadingRows(props: {
 					{...(row === 0 ? { 'aria-busy': true, 'aria-label': props.label } : {})}
 				>
 					{props.cells.map((size, index) => (
-						<TableCell key={index} className={index === 1 ? props.secondColumnClass : undefined}>
+						<TableCell
+							key={index}
+							colSpan={props.colSpan}
+							className={index === 1 ? props.secondColumnClass : undefined}
+						>
 							<Skeleton size={size} />
 						</TableCell>
 					))}
@@ -223,7 +229,27 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 	};
 
 	const showMembership = props.membershipStatus !== undefined;
-	const workspaceIdColumnClass = props.isPhone === true ? 'hidden' : 'hidden sm:table-cell';
+	const phoneAudit = useWorkbenchTier(props.isPhone === true ? 'phone' : undefined) === 'phone';
+	const desktopColumnClass = props.isPhone === true ? 'hidden' : 'hidden sm:table-cell';
+	const mobileAuditMetaClass =
+		props.isPhone === true
+			? 'mt-1 flex flex-col gap-1 font-normal'
+			: 'mt-1 flex flex-col gap-1 font-normal sm:hidden';
+	const renderCopyAuditId = (id: string): ReactElement => (
+		<button
+			type="button"
+			aria-label={`Copy change record ID ${id}`}
+			onClick={(): void => handleCopy(id)}
+			className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
+		>
+			<code title={id}>{formatShortId(id)}</code>
+			{copiedId === id ? (
+				<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
+			) : (
+				<CopyIcon className="size-3 shrink-0" aria-hidden="true" />
+			)}
+		</button>
+	);
 	const renderCopyWorkspaceId = (workspaceId: string): ReactElement => (
 		// The full ID and what pressing does, in the designed tooltip (Rule 4, never a native `title`).
 		<IconTooltip label={`Copy workspace ID (${workspaceId})`} side="top">
@@ -302,7 +328,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 							<TableHead>{showMembership ? 'Workspace' : 'Name'}</TableHead>
 							{showMembership ? (
 								<>
-									<TableHead className={workspaceIdColumnClass}>ID</TableHead>
+									<TableHead className={desktopColumnClass}>ID</TableHead>
 									<TableHead aria-label="Your role">
 										{props.isPhone === true ? (
 											'Role'
@@ -328,7 +354,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 						{props.loading === true ? (
 							<TableLoadingRows
 								label="Loading workspaces"
-								{...(showMembership ? { secondColumnClass: workspaceIdColumnClass } : {})}
+								{...(showMembership ? { secondColumnClass: desktopColumnClass } : {})}
 								cells={
 									showMembership ? WORKSPACE_WITH_MEMBERSHIP_LOADING_CELLS : WORKSPACE_LOADING_CELLS
 								}
@@ -364,7 +390,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 									</TableCell>
 									{showMembership ? (
 										<>
-											<TableCell className={workspaceIdColumnClass}>
+											<TableCell className={desktopColumnClass}>
 												{renderCopyWorkspaceId(ws.id)}
 											</TableCell>
 											<TableCell data-workspace-role="">
@@ -488,16 +514,16 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 				<Table id="change-records" aria-label="Change records">
 					<TableHeader>
 						<TableRow>
-							<TableHead>When</TableHead>
-							<TableHead>Actor</TableHead>
+							<TableHead className={desktopColumnClass}>When</TableHead>
+							<TableHead className={desktopColumnClass}>Actor</TableHead>
 							<TableHead>Change</TableHead>
-							<TableHead>Target</TableHead>
-							<TableHead>ID</TableHead>
+							<TableHead className={desktopColumnClass}>Target</TableHead>
+							<TableHead className={desktopColumnClass}>ID</TableHead>
 						</TableRow>
 					</TableHeader>
 					<TableBody>
 						{props.loading === true ? (
-							<TableLoadingRows label="Loading change records" cells={AUDIT_LOADING_CELLS} />
+							<TableLoadingRows label="Loading change records" cells={['md']} colSpan={5} />
 						) : props.auditRestricted === true ? (
 							// Not "no records": the viewer may not read them, so none is claimed either way.
 							<TableRow data-change-records-restricted="">
@@ -518,47 +544,68 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 									data-change-record-row=""
 									data-change-record-line={row.fullLine}
 								>
-									<TableCell tone="faint" mono>
-										<time dateTime={row.whenIso ?? row.when} title={row.whenIso ?? row.when}>
+									<TableCell tone="faint" mono className={desktopColumnClass}>
+										<time
+											dateTime={row.whenIso ?? row.when}
+											title={row.whenIso ?? row.when}
+											className="whitespace-nowrap"
+										>
 											{row.when}
 										</time>
 									</TableCell>
-									<TableCell mono={row.actorResolved === false}>
+									<TableCell mono={row.actorResolved === false} className={desktopColumnClass}>
 										<span title={row.actorTitle} className="block max-w-36 truncate">
 											{row.actor}
 										</span>
 									</TableCell>
 									<TableCell weight="medium">
-										{row.changeTitle !== undefined ? (
-											<span title={row.changeTitle}>{formatAuditChangeLabel(row.change)}</span>
-										) : (
-											formatAuditChangeLabel(row.change)
-										)}
+										<span title={row.changeTitle}>{formatAuditChangeLabel(row.change)}</span>
+										{phoneAudit ? (
+											<div className={mobileAuditMetaClass}>
+												<span
+													title={row.targetTitle ?? row.target}
+													className={cn(
+														'text-xs wrap-anywhere text-muted-foreground',
+														(row.targetTitle === undefined || row.targetTitle === row.target) &&
+															'font-mono',
+													)}
+												>
+													{row.target}
+												</span>
+												<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-faint-foreground">
+													<span
+														title={row.actorTitle}
+														className={cn(
+															'min-w-0 truncate',
+															row.actorResolved === false && 'font-mono',
+														)}
+													>
+														{row.actor}
+													</span>
+													<span aria-hidden="true">·</span>
+													<time
+														dateTime={row.whenIso ?? row.when}
+														title={row.whenIso ?? row.when}
+														className="font-mono whitespace-nowrap"
+													>
+														{row.when}
+													</time>
+													{renderCopyAuditId(row.id)}
+												</div>
+											</div>
+										) : null}
 									</TableCell>
 									<TableCell
 										tone="muted"
 										mono={row.targetTitle === undefined || row.targetTitle === row.target}
+										className={desktopColumnClass}
 									>
 										<span title={row.targetTitle ?? row.target} className="block max-w-36 truncate">
 											{row.target}
 										</span>
 									</TableCell>
-									<TableCell tone="faint" mono>
-										<button
-											type="button"
-											aria-label={`Copy change record ID ${row.id}`}
-											onClick={(): void => {
-												handleCopy(row.id);
-											}}
-											className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
-										>
-											<code title={row.id}>{formatShortId(row.id)}</code>
-											{copiedId === row.id ? (
-												<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
-											) : (
-												<CopyIcon className="size-3 shrink-0" aria-hidden="true" />
-											)}
-										</button>
+									<TableCell tone="faint" mono className={desktopColumnClass}>
+										{renderCopyAuditId(row.id)}
 									</TableCell>
 								</TableRow>
 							))

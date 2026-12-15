@@ -153,6 +153,38 @@ function OrganizationAdminShellRoute(props: ComponentProps<typeof WorkspaceRoute
 		</PersonLinkStoreProvider>
 	);
 }
+
+export function mergeKnownWorkspaces(
+	previous: readonly KnownWorkspaceSummary[],
+	items: readonly OrganizationWorkspace[],
+): readonly KnownWorkspaceSummary[] {
+	if (
+		previous.length === items.length &&
+		previous.every(
+			({ id, name }, index) => id === items[index]?.workspaceId && name === items[index]?.name,
+		)
+	)
+		return previous;
+	return items.map(({ workspaceId, name }) => ({ id: workspaceId, name }));
+}
+
+export function mergeBoardWorkspaces(
+	previous: readonly BoardWorkspace[] | null,
+	items: readonly OrganizationWorkspace[],
+): readonly BoardWorkspace[] {
+	const active = items.filter((item) => item.state === 'active');
+	if (
+		previous !== null &&
+		previous.length === active.length &&
+		previous.every(
+			({ workspaceId, name }, index) =>
+				workspaceId === active[index]?.workspaceId && name === active[index]?.name,
+		)
+	)
+		return previous;
+	return active.map(({ workspaceId, name }) => ({ workspaceId, name }));
+}
+
 function WorkspaceRoute(props: {
 	readonly state: Extract<SignInIslandState, { readonly kind: 'organization-admin' }> & {
 		readonly navigation?: SignedInNavigationState;
@@ -181,17 +213,8 @@ function WorkspaceRoute(props: {
 	const [activeSubTab, setActiveSubTab] = useState<WorkspacesSubTab>(initialSubTab);
 
 	const handleWorkspacesChanged = useCallback((items: readonly OrganizationWorkspace[]): void => {
-		setKnownWorkspaces(
-			items.map((item) => ({
-				id: item.workspaceId,
-				name: item.name,
-			})),
-		);
-		setBoardWorkspaces(
-			items
-				.filter((item) => item.state === 'active')
-				.map((item) => ({ workspaceId: item.workspaceId, name: item.name })),
-		);
+		setKnownWorkspaces((previous) => mergeKnownWorkspaces(previous, items));
+		setBoardWorkspaces((previous) => mergeBoardWorkspaces(previous, items));
 	}, []);
 
 	const [manageOpened, setManageOpened] = useState(

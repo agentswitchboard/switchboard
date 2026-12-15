@@ -216,22 +216,30 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	);
 	const view = page
 		.locator('[data-sb-topbar-title-slot]')
-		.getByRole('group', { name: 'Approvals view' });
-	await view.getByRole('button', { name: 'Focus' }).click();
+		.getByRole('tablist', { name: 'Approvals view' });
+	await view.getByRole('tab', { name: 'Single card' }).click();
 	expect(await cards.count()).toBe(1);
 	expect(await cards.first().getAttribute('data-sb-approval-card')).toBe(allowDeclineId);
-	await view.getByRole('button', { name: 'View all' }).click();
+	await view.getByRole('tab', { name: 'View all' }).click();
 	expect(await cards.count()).toBe(3);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await checkLayout(proof, 390, 844);
 	const back = page.getByRole('button', { name: 'Back to Queue' });
 	await back.click();
-	await page.getByRole('button', { name: 'Refresh', exact: true }).waitFor();
-	await page.getByRole('button', { name: 'Focus', exact: true }).click();
+	const queue = page.locator('[data-wb-pane="list"]');
+	await queue.getByRole('button', { name: 'Refresh', exact: true }).waitFor();
+	await queue.getByRole('tab', { name: 'Waiting 3', selected: true }).waitFor();
+	expect(await page.getByRole('tablist', { name: 'Approvals view' }).count()).toBe(0);
 	await page.locator(`[data-approval-row="${questionId}"]`).click();
+	const reader = page.locator('[data-approvals-reader-header]');
+	await reader.getByRole('button', { name: 'Refresh', exact: true }).waitFor();
+	const phoneView = reader.getByRole('tablist', { name: 'Approvals view' });
+	await phoneView.getByRole('tab', { name: 'Single card' }).click();
 	expect(await cards.count()).toBe(1);
 	expect(await cards.first().getAttribute('data-sb-approval-card')).toBe(questionId);
-	await page.getByRole('button', { name: 'View all' }).click();
+	await phoneView.getByRole('tab', { name: 'View all' }).click();
+	expect(await cards.count()).toBe(3);
+	await checkWidth(proof, 390);
 	await back.click();
 	expect(await rows.count()).toBe(3);
 	await page.setViewportSize({ width: 1280, height: 840 });

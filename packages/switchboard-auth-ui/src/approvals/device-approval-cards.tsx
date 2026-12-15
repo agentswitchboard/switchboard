@@ -421,6 +421,7 @@ export function PendingMachineLoginsCard(props: PendingMachineLoginsCardProps): 
 }
 
 export interface ApprovalsHomeViewProps {
+	/** When showCodeEntry is true, use a query-free URL such as `/device`. Native GET submission replaces the action's query string. */
 	readonly deviceHref?: string;
 	readonly organizationName: string;
 	readonly canApproveMachines: boolean;

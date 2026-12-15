@@ -268,6 +268,69 @@ describe('WorkspacesPanel loading, empty and error states in real Chromium', () 
 	});
 });
 
+it('keeps change details, a single-line timestamp and Copy ID inside the phone page', async (): Promise<void> => {
+	await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+	const audit = {
+		id: '0195a3f1-0000-7000-8000-0000000000a1',
+		when: 'Nov 30, 2026 at 7:37 AM',
+		whenIso: '2026-11-30T12:37:00Z',
+		actor: 'owner@example.test',
+		change: 'workspaceCreated',
+		target: 'sunstack',
+	};
+	const onCopyWorkspaceId = vi.fn();
+	const props = buildPanelProps({ workspaces: [], audit: [audit], onCopyWorkspaceId });
+	const { container, rerender } = mountInBrowser(inShell(createElement(WorkspacesPanel, props)));
+	const table = requireElement(container.querySelector('#change-records'), 'change records');
+	const checkWidth = (): void => {
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+		expect(table.scrollWidth).toBeLessThanOrEqual(table.clientWidth);
+		const wrapper = requireElement(table.parentElement, 'table scroll container');
+		expect(wrapper.scrollWidth).toBeLessThanOrEqual(wrapper.clientWidth);
+	};
+	checkWidth();
+	const records = page.elementLocator(table);
+	const visibleHeaders = (): readonly (string | null)[] =>
+		Array.from(table.querySelectorAll('th'))
+			.filter((head) => getComputedStyle(head).display !== 'none')
+			.map((head) => head.textContent);
+	expect(visibleHeaders()).toEqual(['Change']);
+	const visibleCells = Array.from(table.querySelectorAll('[data-change-record-row] td')).filter(
+		(item) => getComputedStyle(item).display !== 'none',
+	);
+	expect(visibleCells).toHaveLength(1);
+	const cell = page.elementLocator(requireElement(visibleCells[0] ?? null, 'change cell'));
+	await expect.element(cell).toHaveTextContent('Workspace created');
+	await expect.element(cell).toHaveTextContent(audit.actor);
+	const target = cell.getByText(audit.target, { exact: true });
+	const time = cell.getByText(audit.when, { exact: true });
+	const copy = cell.getByRole('button', { name: `Copy change record ID ${audit.id}` });
+	await expect.element(time).toHaveAttribute('datetime', audit.whenIso);
+	expect(time.element().getBoundingClientRect().height).toBeLessThan(28);
+	await expect.element(target).toBeVisible();
+	await expect.element(time).toBeVisible();
+	await expect.element(copy).toBeVisible();
+	for (const item of [target, time, copy]) {
+		const box = item.element().getBoundingClientRect();
+		expect(box.left).toBeGreaterThanOrEqual(0);
+		expect(box.right).toBeLessThanOrEqual(PHONE_VIEWPORT.width);
+	}
+	await userEvent.click(copy);
+	expect(onCopyWorkspaceId).toHaveBeenCalledExactlyOnceWith(audit.id);
+	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
+	await expect.poll(visibleHeaders).toEqual(['When', 'Actor', 'Change', 'Target', 'ID']);
+	await expect.poll(() => table.querySelectorAll('time').length).toBe(1);
+	const desktopTime = records.getByText(audit.when, { exact: true });
+	await expect.element(desktopTime).toBeVisible();
+	expect(desktopTime.element().getBoundingClientRect().height).toBeLessThan(28);
+	await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+	await expect.element(copy).toBeVisible();
+	for (const state of [{ loading: true }, { auditRestricted: true }, { audit: [] }]) {
+		rerender(inShell(createElement(WorkspacesPanel, { ...props, ...state })));
+		checkWidth();
+	}
+});
+
 describe('WorkspacesPanel revoke confirmation keyboard and focus in real Chromium', () => {
 	it('uses the supplied picker in place of manual entry and links to the host people page', async (): Promise<void> => {
 		const onSubmit = vi.fn();

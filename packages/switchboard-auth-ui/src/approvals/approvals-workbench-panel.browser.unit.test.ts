@@ -39,7 +39,11 @@ function mount(
 	dockOverrideSlot?: ReactNode,
 	options: Pick<
 		ApprovalsWorkbenchPanelProps,
-		'waitingCountIncomplete' | 'historyCountIncomplete' | 'deviceHref'
+		| 'waitingCountIncomplete'
+		| 'historyCountIncomplete'
+		| 'deviceHref'
+		| 'phoneControls'
+		| 'phoneQueueControls'
 	> = {},
 ): (mode: ApprovalsViewMode, historyUnavailable?: boolean) => void {
 	const container = document.createElement('div');
@@ -263,6 +267,26 @@ it('keeps meaningful card footers and a bare outcome in a headerless pane', asyn
 	await expect.element(pane.getByRole('status')).toHaveTextContent('Allowed');
 	await expect.element(pane.getByRole('status')).toBeVisible();
 });
+
+it.each([
+	{ mode: 'override', phoneQueueControls: 'Refresh', expected: 'Refresh' },
+	{ mode: 'fallback', phoneQueueControls: undefined, expected: 'Reader controls' },
+	{ mode: 'empty', phoneQueueControls: null, expected: null },
+])(
+	'uses the phone queue $mode and keeps reader controls on the selected card',
+	async ({ phoneQueueControls, expected }): Promise<void> => {
+		await page.viewport(390, 844);
+		mount(undefined, true, undefined, { phoneControls: 'Reader controls', phoneQueueControls });
+		const queue = element('[data-wb-pane="list"]');
+		expect(queue.innerText.includes('Refresh')).toBe(expected === 'Refresh');
+		expect(queue.innerText.includes('Reader controls')).toBe(expected === 'Reader controls');
+
+		await userEvent.click(page.elementLocator(element('[data-approval-row="first"]')));
+		const header = element('[data-approvals-reader-header]');
+		expect(header.innerText).toContain('Reader controls');
+		expect(header.innerText).not.toContain('Refresh');
+	},
+);
 
 it('drills into a phone card and returns to the queue without horizontal overflow', async () => {
 	await page.viewport(390, 844);

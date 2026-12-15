@@ -427,6 +427,41 @@ it('says the person may not decide approvals and still shows their machine login
 	expect(central.calls).toHaveLength(1);
 });
 
+it('omits Decided and All totals when only provider history has more pages', async (): Promise<void> => {
+	let historyPages = 0;
+	const central = standInCentral({
+		views: [waitingAllowDecline, timedOutAllowDecline],
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [], next: null },
+		}),
+		list: (body) => {
+			if (body['filter'] !== 'all') return undefined;
+			historyPages += 1;
+			return {
+				kind: 'answer',
+				body: {
+					kind: 'page',
+					items: [listedSummary(timedOutAllowDecline)],
+					next: `019a3dce-2000-7000-8000-${String(historyPages).padStart(12, '0')}`,
+				},
+			};
+		},
+	});
+
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+
+	expect(historyPages).toBe(maxPersonApprovalPages);
+	expect(statusWords()).toBe('');
+	expect(Array.from(document.querySelectorAll('[role="tab"]'), (tab) => tab.textContent)).toEqual([
+		'Waiting 1',
+		'Decided',
+		'All',
+	]);
+	await click(pageButton('Decided'));
+	expect(card(endedAllowDeclineId)).not.toBeNull();
+});
+
 it('keeps partial counts when the session listing is unavailable', async () => {
 	const central = standInCentral({
 		views: [waitingAllowDecline],

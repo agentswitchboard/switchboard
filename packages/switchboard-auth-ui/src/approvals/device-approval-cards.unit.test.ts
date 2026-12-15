@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
 	ApprovalsHomeView,
+	buildDeviceCodeHref,
 	DeviceApprovedCard,
 	MachineLoginApprovalCard,
 } from './device-approval-cards';
@@ -53,6 +54,24 @@ function advanceTime(milliseconds: number): void {
 		vi.advanceTimersByTime(milliseconds);
 	});
 }
+
+it.each([
+	[
+		'https://auth.example.test/device#code',
+		'https://auth.example.test/device?user_code=A%2BB#code',
+	],
+	[
+		'https://auth.example.test/device?from=inbox#code',
+		'https://auth.example.test/device?from=inbox&user_code=A%2BB#code',
+	],
+	['/device?', '/device?user_code=A%2BB'],
+	['/device?from=inbox&', '/device?from=inbox&user_code=A%2BB'],
+])(
+	'inserts the encoded device code before the fragment in %s',
+	(base: string, expected: string): void => {
+		expect(buildDeviceCodeHref(base, 'A+B')).toBe(expected);
+	},
+);
 
 it.each([
 	{
