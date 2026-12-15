@@ -24,14 +24,20 @@ import {
 	type BoardThreadView,
 	type BoardWorkspaceFailure,
 } from './boards-inbox-view-model';
+import type { LoadMorePaginationProps } from './load-more-pagination';
 
 export * from './boards-inbox-view-model';
 export type { BoardsWorkspaceOption } from './boards-inbox-list-pane';
+export type { LoadMorePaginationProps } from './load-more-pagination';
 
 export interface BoardsInboxPanelProps {
 	readonly workspaces: readonly BoardsWorkspaceOption[];
 	readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
 	readonly threads: BoardLoadable<readonly BoardThreadView[]>;
+	/** On-demand pagination for the thread list. Omit when all threads are loaded. */
+	readonly threadsPagination?: LoadMorePaginationProps | undefined;
+	/** On-demand pagination for @Mentions. Omit when all items are loaded. */
+	readonly inboxPagination?: LoadMorePaginationProps | undefined;
 	readonly workspaceFailures?: readonly BoardWorkspaceFailure[];
 	readonly inboxFailures?: readonly BoardWorkspaceFailure[];
 	readonly filter: BoardsInboxFilter;
@@ -40,6 +46,11 @@ export interface BoardsInboxPanelProps {
 	readonly onSelectThread: (threadId: string | null) => void;
 	/** The selected thread's posts; null while no thread is selected. */
 	readonly threadPosts: BoardLoadable<readonly BoardPostView[]> | null;
+	/**
+	 * Keep threadPosts.value oldest first across pages (ascending order). The opening
+	 * brief stays at index zero and onLoadMore appends newer replies at the end.
+	 */
+	readonly threadPostsPagination?: LoadMorePaginationProps | undefined;
 	/** Opens the shell composer on a thread; absent, no Reply on Board button is shown. */
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
 	/** Opens the shell composer on one agent session; absent, no Nudge button is shown. */
@@ -112,9 +123,11 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 				list={
 					<BoardsInboxListPane
 						inbox={props.inbox}
+						inboxPagination={props.inboxPagination}
 						visibleInboxItems={visibleInboxItems}
 						visibleInboxFailures={visibleInboxFailures}
 						threads={props.threads}
+						threadsPagination={props.threadsPagination}
 						visibleThreads={visibleThreads}
 						visibleWorkspaceFailures={visibleWorkspaceFailures}
 						attentionThreadIds={attentionThreadIds}
@@ -132,6 +145,7 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 					<BoardsInboxReaderPane
 						thread={selectedThread}
 						posts={props.threadPosts}
+						postsPagination={props.threadPostsPagination}
 						postIdsNamingPerson={postIdsNamingPerson}
 						backButton={backButton}
 						inspectorToggle={inspectorToggle}

@@ -28,6 +28,7 @@ import {
 	type BoardThreadView,
 	type BoardWorkspaceFailure,
 } from './boards-inbox-view-model';
+import { LoadMoreFooter, type LoadMorePaginationProps } from './load-more-pagination';
 
 export interface BoardsWorkspaceOption {
 	readonly id: string;
@@ -37,10 +38,15 @@ export interface BoardsWorkspaceOption {
 /** The list's three slices: active threads, posts naming the person, every thread. */
 type BoardsListSegment = 'inbox' | 'mentions' | 'all';
 
-function formatSegmentCount(count: number, loaded: boolean, incomplete: boolean): string {
+function formatSegmentCount(
+	count: number,
+	loaded: boolean,
+	failedPartial: boolean,
+	hasMore = false,
+): string {
 	if (!loaded) return '—';
-	if (incomplete) return count > 0 ? `${String(count)}+` : '—';
-	return String(count);
+	if (failedPartial) return count > 0 ? `${String(count)}+` : '—';
+	return hasMore ? `${String(count)}+` : String(count);
 }
 
 function SegmentButton(props: {
@@ -228,6 +234,7 @@ function partialFailureBanner(
 /** The @Mentions slice: each post naming the person, in the order the page gives them. */
 function MentionsList(props: {
 	readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
+	readonly inboxPagination?: LoadMorePaginationProps | undefined;
 	readonly visibleInboxFailures: readonly BoardWorkspaceFailure[];
 	readonly filteredToWorkspace: boolean;
 	readonly visibleItems: readonly BoardInboxItemView[];
@@ -238,6 +245,14 @@ function MentionsList(props: {
 	if (inbox.kind === 'loading') return <LoadingRows label="Loading mentions" />;
 	if (inbox.kind === 'failed') return <FailedRead message={inbox.message} />;
 	const banner = partialFailureBanner('mentions', props.visibleInboxFailures);
+	const footer = (
+		<LoadMoreFooter
+			pagination={props.inboxPagination}
+			idleLabel="Load more mentions"
+			loadingLabel="Loading more mentions…"
+			placement="board-inbox"
+		/>
+	);
 	if (props.visibleItems.length === 0) {
 		if (banner && props.filteredToWorkspace) return banner;
 		return (
@@ -246,6 +261,7 @@ function MentionsList(props: {
 				<p className="px-1 text-sm text-muted-foreground">
 					{banner ? 'Nothing names you in the other workspaces.' : 'Nothing names you here.'}
 				</p>
+				{footer}
 			</>
 		);
 	}
@@ -265,6 +281,7 @@ function MentionsList(props: {
 		<>
 			{banner}
 			{mentions}
+			{footer}
 		</>
 	);
 }
@@ -319,6 +336,7 @@ function ThreadCard(props: {
 /** The thread slices: cards grouped under their workspace, in the order the page lists them. */
 function ThreadGroups(props: {
 	readonly threads: BoardLoadable<readonly BoardThreadView[]>;
+	readonly threadsPagination?: LoadMorePaginationProps | undefined;
 	readonly visibleWorkspaceFailures: readonly BoardWorkspaceFailure[];
 	readonly filteredToWorkspace: boolean;
 	readonly shownThreads: readonly BoardThreadView[];
@@ -330,6 +348,14 @@ function ThreadGroups(props: {
 	if (threads.kind === 'loading') return <LoadingRows label="Loading threads" />;
 	if (threads.kind === 'failed') return <FailedRead message={threads.message} />;
 	const banner = partialFailureBanner('threads', props.visibleWorkspaceFailures);
+	const footer = (
+		<LoadMoreFooter
+			pagination={props.threadsPagination}
+			idleLabel="Load more threads"
+			loadingLabel="Loading more threads…"
+			placement="board-threads"
+		/>
+	);
 	if (shownThreads.length === 0) {
 		if (banner && props.filteredToWorkspace) return banner;
 		return (
@@ -338,6 +364,7 @@ function ThreadGroups(props: {
 				<p className="px-1 text-sm text-muted-foreground">
 					{banner ? 'No threads in the other workspaces.' : 'No threads match.'}
 				</p>
+				{footer}
 			</>
 		);
 	}
@@ -385,6 +412,7 @@ function ThreadGroups(props: {
 		<>
 			{banner}
 			{groups}
+			{footer}
 		</>
 	);
 }
@@ -395,6 +423,8 @@ function ThreadGroups(props: {
  * @Mentions is the page's `myInboxOnly` filter; Inbox and All are this pane's own choice.
  */
 export function BoardsInboxListPane(props: {
+	readonly threadsPagination?: LoadMorePaginationProps | undefined;
+	readonly inboxPagination?: LoadMorePaginationProps | undefined;
 	readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
 	readonly visibleWorkspaceFailures: readonly BoardWorkspaceFailure[];
 	readonly visibleInboxFailures: readonly BoardWorkspaceFailure[];
@@ -422,10 +452,13 @@ export function BoardsInboxListPane(props: {
 	const inboxLoaded = props.inbox.kind === 'loaded';
 	const threadsIncomplete = props.visibleWorkspaceFailures.length > 0;
 	const inboxIncomplete = props.visibleInboxFailures.length > 0;
+	const threadsHasMore = props.threadsPagination?.hasMore === true;
+	const inboxHasMore = props.inboxPagination?.hasMore === true;
 	const mentionsCountLabel = formatSegmentCount(
 		props.visibleInboxItems.length,
 		inboxLoaded,
 		inboxIncomplete,
+		inboxHasMore,
 	);
 	const attentionCount = inboxThreads.filter((thread) =>
 		props.attentionThreadIds.has(thread.threadId),
@@ -448,17 +481,24 @@ export function BoardsInboxListPane(props: {
 					attentionCount,
 					threadsLoaded && inboxLoaded,
 					threadsIncomplete || inboxIncomplete,
+					threadsHasMore || inboxHasMore,
 				)}
 				mentionsCountLabel={mentionsCountLabel}
 				allCountLabel={formatSegmentCount(
 					props.visibleThreads.length,
 					threadsLoaded,
 					threadsIncomplete,
+					threadsHasMore,
 				)}
 				shownCountLabel={
 					segment === 'mentions'
 						? mentionsCountLabel
-						: formatSegmentCount(shownThreads.length, threadsLoaded, threadsIncomplete)
+						: formatSegmentCount(
+								shownThreads.length,
+								threadsLoaded,
+								threadsIncomplete,
+								threadsHasMore,
+							)
 				}
 				agentFilterLabel={props.agentFilterLabel}
 				{...(onResetAgentFilter === undefined ? {} : { onResetAgentFilter })}
@@ -466,6 +506,7 @@ export function BoardsInboxListPane(props: {
 			/>
 			{segment === 'mentions' ? (
 				<MentionsList
+					inboxPagination={props.inboxPagination}
 					visibleInboxFailures={props.visibleInboxFailures}
 					filteredToWorkspace={filter.workspaceId !== null}
 					inbox={props.inbox}
@@ -475,6 +516,7 @@ export function BoardsInboxListPane(props: {
 				/>
 			) : (
 				<ThreadGroups
+					threadsPagination={props.threadsPagination}
 					visibleWorkspaceFailures={props.visibleWorkspaceFailures}
 					filteredToWorkspace={filter.workspaceId !== null}
 					threads={props.threads}

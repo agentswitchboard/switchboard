@@ -44,6 +44,7 @@ export {
 	type LinkableProvider,
 	type LinkedAccountRow,
 	type LinkedAccountsSectionProps,
+	type LoadMorePaginationProps,
 	type MachineRevokeControlProps,
 	type MemberRemovalState,
 	type PasskeyListItem,
