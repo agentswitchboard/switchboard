@@ -18,6 +18,7 @@ import { useRef, useState, useCallback, useSyncExternalStore, type RefObject } f
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 
+import { usableLocalStorage } from '../browser-storage';
 import { noSnapshot } from '../island-subscriptions';
 import {
 	buildAgentAskRequest,
@@ -38,11 +39,7 @@ export const MAX_AGENT_TASK_TURNS = 20;
  * placement then lasts in memory). Tasks never use it (D20).
  */
 export function browserAgentSurfaceStorage(): AgentSurfaceEnumerableStorage | null {
-	try {
-		return typeof window === 'undefined' ? null : window.localStorage;
-	} catch {
-		return null;
-	}
+	return usableLocalStorage();
 }
 
 export { clearAgentSurfaceForPerson } from './agent-surface-sign-out';
@@ -94,6 +91,8 @@ export function resolveWriteOutcome(outcome: TaskWriteOutcome): HostTaskResoluti
 			return { kind: 'task', task: outcome.winningTask, updatedElsewhere: true };
 		case 'ended':
 			return { kind: 'ended' };
+		default:
+			return outcome satisfies never;
 	}
 }
 

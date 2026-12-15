@@ -83,7 +83,7 @@ interface RetainedDecision {
 	readonly operationId: string;
 }
 
-const unavailableWords = "This approval couldn't be read from central right now.";
+const unavailableWords = "This approval couldn't be read from Switchboard right now.";
 
 function decisionNotice(outcome: SessionJoinDecisionOutcome): string | null {
 	switch (outcome.kind) {
@@ -95,7 +95,7 @@ function decisionNotice(outcome: SessionJoinDecisionOutcome): string | null {
 		case 'not-permitted':
 			return 'You do not have permission to decide this request.';
 		case 'unavailable':
-			return 'Central did not answer. Your decision is safe to send again.';
+			return 'Switchboard did not answer. Your decision is safe to send again.';
 		default:
 			return outcome satisfies never;
 	}
@@ -316,11 +316,7 @@ export function FocusedApprovalPanel(props: FocusedApprovalPanelProps): ReactEle
 						void decide(requestId, 'decline');
 					}}
 				/>
-			) : shown.kind === 'live' ? (
-				<Alert variant="info" data-sb-focused-approval-live="">
-					<AlertDescription>This approval is shown first in the list below.</AlertDescription>
-				</Alert>
-			) : shown.kind === 'not-visible' ? (
+			) : shown.kind === 'live' ? null : shown.kind === 'not-visible' ? (
 				<SessionJoinUnavailableCard />
 			) : (
 				<div data-sb-focused-approval-unavailable="">

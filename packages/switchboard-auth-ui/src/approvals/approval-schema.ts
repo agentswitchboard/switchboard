@@ -180,6 +180,7 @@ export type ApprovalProvenance = z.infer<typeof approvalProvenanceSchema>;
 const approvalRequestBaseSchema = z.object({
 	requestId: z.string().min(1),
 	expiresLabel: z.string().min(1),
+	sessionId: z.string().min(1).optional(),
 	status: approvalRequestStatusSchema,
 	decidedAt: z.iso.datetime({ offset: true }).optional(),
 });

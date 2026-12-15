@@ -44,7 +44,22 @@ type FailedOutcome = Exclude<
 function failedRead<Value>(outcome: FailedOutcome): BoardLoadable<Value> {
 	switch (outcome.kind) {
 		case 'link-refused':
-			return { kind: 'failed', message: `Switchboard refused the read (${outcome.reason.kind}).` };
+			switch (outcome.reason.kind) {
+				case 'notPermitted':
+					return { kind: 'failed', message: 'You do not have permission to read this board.' };
+				case 'authorityLapsed':
+				case 'sessionProofNotAccepted':
+					return { kind: 'failed', message: 'Sign in again to view this board.' };
+				case 'wrongTarget':
+				case 'unknownCall':
+				case 'centralFault':
+					return {
+						kind: 'failed',
+						message: 'Switchboard could not load this board. Refresh to try again.',
+					};
+				default:
+					return outcome.reason satisfies never;
+			}
 		case 'signed-out':
 		case 'unavailable':
 		case 'not-confirmed':
@@ -64,22 +79,22 @@ type BoardPageRead<Page> =
  * until central answers null. A cursor that repeats (central would answer the same page forever) or
  * a read past `maxBoardReadPages` fails the whole read, so no page is ever silently dropped.
  */
-async function readEveryBoardPage<Page>(
+function readEveryBoardPage<Page>(
 	readPage: (cursor: string | null) => Promise<BoardPageRead<Page>>,
 ): Promise<BoardLoadable<readonly Page[]>> {
 	const pages: Page[] = [];
 	const seenCursors = new Set<string>();
-	let cursor: string | null = null;
-	for (let pageCount = 0; pageCount < maxBoardReadPages; pageCount += 1) {
+	async function readNext(cursor: string | null): Promise<BoardLoadable<readonly Page[]>> {
+		if (pages.length === maxBoardReadPages) return { kind: 'failed', message: tooManyPagesWords };
 		const read: BoardPageRead<Page> = await readPage(cursor);
 		if (read.kind !== 'answered') return failedRead(read);
 		pages.push(read.page);
 		if (read.continuation === null) return { kind: 'loaded', value: pages };
 		if (seenCursors.has(read.continuation)) return { kind: 'failed', message: noAnswerWords };
 		seenCursors.add(read.continuation);
-		cursor = read.continuation;
+		return readNext(read.continuation);
 	}
-	return { kind: 'failed', message: tooManyPagesWords };
+	return readNext(null);
 }
 
 function shortId(id: string): string {
@@ -164,7 +179,12 @@ export async function loadWorkspaceThreads(props: {
 }> {
 	const threads: BoardThreadView[] = [];
 	const seatedActors: PersonSeatedActor[] = [];
-	for (const workspace of props.workspaces) {
+	async function readWorkspace(index: number): Promise<BoardLoadable<readonly BoardThreadView[]>> {
+		const workspace = props.workspaces[index];
+		if (workspace === undefined) {
+			threads.sort((left, right) => (right.lastPostAtMs ?? 0) - (left.lastPostAtMs ?? 0));
+			return { kind: 'loaded', value: threads };
+		}
 		const pages = await readEveryBoardPage(async (after) => {
 			const outcome = await props.link.sendOnce({
 				call: 'listWorkspaceThreads',
@@ -179,14 +199,14 @@ export async function loadWorkspaceThreads(props: {
 				? { kind: 'answered', page: outcome.answer.threads, continuation: outcome.answer.next }
 				: outcome;
 		});
-		if (pages.kind !== 'loaded') return { threads: pages, seatedActors };
+		if (pages.kind !== 'loaded') return pages;
 		for (const summary of pages.value.flat()) {
 			threads.push(toThreadView(summary, workspace.name));
 			seatedActors.push(...summary.seatedActors);
 		}
+		return readWorkspace(index + 1);
 	}
-	threads.sort((left, right) => (right.lastPostAtMs ?? 0) - (left.lastPostAtMs ?? 0));
-	return { threads: { kind: 'loaded', value: threads }, seatedActors };
+	return { threads: await readWorkspace(0), seatedActors };
 }
 
 function toInboxItemView(props: {

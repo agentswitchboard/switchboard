@@ -48,13 +48,13 @@ const unavailableDecision = { kind: 'unavailable' } satisfies SessionApprovalDec
 
 const refusalWords: Readonly<Record<PersonSessionApprovalRefusal['kind'], string>> = {
 	notPermitted: 'You do not have permission to decide this session approval.',
-	secondFactorRequired: 'Central still requires a recent second factor. Try again.',
+	secondFactorRequired: 'Switchboard still requires a recent second factor. Try again.',
 	notMachineOwner: 'This session approval is no longer available to you.',
 	notMember: 'This session approval is no longer available to you.',
 	workspaceArchived: 'This workspace was archived. The session approval can no longer be decided.',
 	approvalNotFound: 'This session approval is no longer available to you.',
 	approvalAlreadyTerminal: 'This session approval has already ended.',
-	invalidCursor: 'Central could not find that session approval. Refresh to try again.',
+	invalidCursor: 'Switchboard could not find that session approval. Refresh to try again.',
 	operationConflict: 'That decision conflicts with an earlier one. Choose again.',
 };
 
@@ -433,7 +433,7 @@ export function useLiveSessionApprovals(props: {
 				}
 				break;
 			case 'unavailable':
-				setNotice('Central did not answer. Your session decision is safe to send again.');
+				setNotice('Switchboard did not answer. Your session decision is safe to send again.');
 				break;
 			case 'not-confirmed':
 				if (!props.factorsAvailable)

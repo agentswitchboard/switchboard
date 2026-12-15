@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
+import { browserAgentSurfaceStorage } from '#sign-in-core/pages/islands/agent-surface/agent-surface-lifecycle';
 import { approvalsSessionFactors } from '#sign-in-core/pages/islands/approvals-island';
 import {
 	card,
@@ -18,6 +19,7 @@ import {
 	type SentCall,
 	type StandInCentral,
 } from '#sign-in-core/pages/islands/live-approvals-test-harness';
+import { browserLocalStorage } from '#sign-in-core/pages/islands/live-compose-nudge';
 import { confirmBrowserPasskey } from '#sign-in-core/pages/islands/passkey-step-up';
 import { SignedInApprovals } from '#sign-in-core/pages/islands/signed-in-approvals';
 import {
@@ -169,8 +171,28 @@ it('for a person with an enrolled passkey and WebAuthn, the press arms the butto
 	expect(document.querySelector('[data-sb-step-up-dialog]')).toBeNull();
 });
 
+it('treats a stub localStorage as unavailable for drafts and placement', () => {
+	vi.stubGlobal('localStorage', {});
+	expect(browserLocalStorage()).toBeNull();
+	expect(browserAgentSurfaceStorage()).toBeNull();
+});
+
 it('switches between the stack and the selected card and saves pane widths for this organization', async () => {
-	const store = createWorkbenchLayoutStore({ storage: window.localStorage, organizationId });
+	if (browserLocalStorage() === null) {
+		const items = new Map<string, string>();
+		vi.stubGlobal('localStorage', {
+			getItem: (key: string): string | null => items.get(key) ?? null,
+			setItem: (key: string, value: string): void => {
+				items.set(key, value);
+			},
+			removeItem: (key: string): void => {
+				items.delete(key);
+			},
+		});
+	}
+	const storage = browserLocalStorage();
+	if (!storage) throw new Error('The layout test requires working browser storage');
+	const store = createWorkbenchLayoutStore({ storage, organizationId });
 	store.save({ listPct: 25, inspectorPct: 24 });
 	try {
 		const central = standInCentral({

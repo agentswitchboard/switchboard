@@ -19,12 +19,14 @@ import {
 import {
 	AgentSurfaceFrame,
 	AgentSurfaceSlotAnchor,
+	Button,
 	useAgentSurfacePortalNode,
 	useWorkbenchTier,
 	type AgentSurfaceAnnouncement,
 	type AgentSurfaceLocation,
 	type WorkbenchTier,
 } from '@agent-collaboration/switchboard-ui';
+import { CheckCircle2Icon, FolderPlusIcon, ShieldIcon } from 'lucide-react';
 import {
 	useState,
 	useRef,
@@ -321,6 +323,31 @@ function AgentSurfaceHostScope(
 			foldSurface();
 		},
 	});
+	function openWorkspaceDraft(): void {
+		applyWrite(
+			stores.task.startTask({
+				taskId: createId(),
+				state: { kind: 'ready' },
+				turns: [],
+				viewHandoff: null,
+				draft: {
+					cardKind: 'createWorkspace',
+					targetRef: null,
+					fields: {},
+					phase: 'ready',
+					preparedActionId: null,
+					commitAttempt: null,
+					lastCommitError: null,
+				},
+			}),
+		);
+	}
+
+	function openDestination(href: '/approvals' | '/me'): void {
+		foldSurface();
+		navigate(href);
+	}
+
 	function sendAsk(): void {
 		if (exchange.send(inputText)) {
 			setInputText('');
@@ -426,6 +453,42 @@ function AgentSurfaceHostScope(
 			openness={placement.openness}
 			floatingOrigin={placement.floatingOrigin}
 			foldedLine={formatFoldedTaskLine(task, cardTitleFor)}
+			quickActions={
+				<>
+					<Button
+						type="button"
+						variant="outline"
+						size="xs"
+						shape="pill"
+						onClick={() => openDestination('/approvals')}
+					>
+						<CheckCircle2Icon aria-hidden="true" />
+						Approvals
+					</Button>
+					{navigation.showOrganizationAdmin ? (
+						<Button
+							type="button"
+							variant="outline"
+							size="xs"
+							shape="pill"
+							onClick={openWorkspaceDraft}
+						>
+							<FolderPlusIcon aria-hidden="true" />
+							New workspace
+						</Button>
+					) : null}
+					<Button
+						type="button"
+						variant="outline"
+						size="xs"
+						shape="pill"
+						onClick={() => openDestination('/me')}
+					>
+						<ShieldIcon aria-hidden="true" />
+						Security
+					</Button>
+				</>
+			}
 			input={
 				<AgentSurfaceAskInput
 					value={inputText}

@@ -161,13 +161,14 @@ function summarize(source: ApprovalSource): ApprovalSummary {
 			const bot = request.originKind === 'switchboard_bot';
 			return {
 				...unknown,
-				label: request.kind === 'providerApproval' ? 'Provider approval' : 'Provider question',
+				label: request.kind === 'providerApproval' ? 'Tool approval' : 'Question',
 				question: request.kind === 'providerApproval' ? request.offer.title : request.offer.prompt,
+				sessionId: request.sessionId ?? null,
 				requester: bot
 					? 'Switchboard bot'
 					: request.originKind === 'machine_session'
 						? 'Machine session'
-						: null,
+						: (request.sessionId ?? null),
 				harness: bot ? 'Switchboard' : null,
 				machineId: request.machineId ?? null,
 				machineLabel: request.machineId ?? null,
@@ -204,7 +205,7 @@ function summarize(source: ApprovalSource): ApprovalSummary {
 export function remainingApprovalMinutes(label: string): number | null {
 	const value = label.replace(/^Expires in /u, '');
 	if (value === 'Deadline passed') return 0;
-	if (value === '>90d') return 91 * 1440;
+	if (value === '>90d' || value === 'over 90 days') return 91 * 1440;
 	const match = /^(\d+)([smhd])$/u.exec(value);
 	if (!match) return null;
 	const amount = Number(match[1]);

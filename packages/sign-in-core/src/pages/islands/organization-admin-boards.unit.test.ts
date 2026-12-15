@@ -4,7 +4,13 @@ import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, expect, it, vi } from 'vitest';
 
+import { dispatchAgentViewAction } from './agent-surface/agent-surface-view-actions';
+import {
+	AgentLocationProvider,
+	usePublishedAgentLocation,
+} from './agent-surface/use-agent-location';
 import { createPagePublication, usePagePublication } from './island-subscriptions';
+import * as composeNudge from './live-compose-nudge';
 import {
 	LiveSwitchboardShell,
 	SignedInAppShell,
@@ -210,6 +216,100 @@ it('keeps the phone Boards view through a failed directory connection without re
 	expect(openLink).toHaveBeenCalledOnce();
 	expect(commits.mock.calls.length).toBeLessThan(10);
 });
+
+it.each(['select-item', 'open-detail'] as const)(
+	'opens the nudge composer for a published live agent on %s',
+	async (kind) => {
+		const actorId = '019a3dce-2000-7000-8000-0000000000a3';
+		const machineId = '019a3dce-2000-7000-8000-0000000000a4';
+		const threadId = '019a3dce-2000-7000-8000-0000000000a5';
+		const sessionId = 'builder-session';
+		const central = scriptedCentral({
+			reply: ({ call }) => ({
+				kind: 'answer',
+				body:
+					call === 'fetchPersonInbox'
+						? { items: [], next: null }
+						: {
+								threads: [
+									{
+										workspaceId: firstOperationId,
+										threadId,
+										title: 'Release',
+										state: 'active',
+										postCount: 1,
+										lastPostAtMs: 10,
+										lastPostPreview: null,
+										seatedActors: [
+											{
+												actorId,
+												machineId,
+												sessionId,
+												displayName: 'Builder',
+												sessionLiveness: 'idle',
+												identity: { kind: 'agentSession', session: { machineId, sessionId } },
+											},
+										],
+									},
+								],
+								next: null,
+							},
+			}),
+		});
+		const openComposer = vi.fn<composeNudge.ComposeNudgeControls['openComposer']>();
+		const controls = vi
+			.spyOn(composeNudge, 'useComposeNudge')
+			.mockReturnValue({ openComposer, lastConfirmedBoardPost: null });
+		function SelectAgent(): ReactElement {
+			const location = usePublishedAgentLocation();
+			return createElement('button', {
+				id: 'select-agent',
+				disabled: !location?.knownLiveAgents.some((agent) => agent.actorId === actorId),
+				onClick: (): void => {
+					if (location)
+						dispatchAgentViewAction(
+							{ kind, itemKind: 'live-agent', itemId: actorId },
+							{ location, navigation: workspaceState().navigation, navigate: vi.fn() },
+						);
+				},
+			});
+		}
+		try {
+			mounted = createRoot(document.body.appendChild(document.createElement('div')));
+			mounted.render(
+				createElement(
+					AgentLocationProvider,
+					null,
+					createElement(WorkspaceBoardsTab, {
+						organizationId,
+						workspaces: [{ workspaceId: firstOperationId, name: 'Release' }],
+						ports: central.ports,
+					}),
+					createElement(SelectAgent),
+				),
+			);
+			const select = await vi.waitFor(() => {
+				const button = document.querySelector<HTMLButtonElement>('#select-agent');
+				if (!button || button.disabled) throw new Error('Waiting for published live agent');
+				return button;
+			});
+			select.click();
+			expect(openComposer).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({
+					target: expect.objectContaining({
+						kind: 'directNudge',
+						workspaceId: firstOperationId,
+						machineId,
+						sessionId,
+						sourceThreadId: threadId,
+					}),
+				}),
+			);
+		} finally {
+			controls.mockRestore();
+		}
+	},
+);
 
 function chooseTab(name: string): void {
 	const tab = [...document.querySelectorAll('[role="tab"]')].find(
