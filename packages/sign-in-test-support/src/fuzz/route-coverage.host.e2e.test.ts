@@ -43,6 +43,7 @@ it('classifies exactly the installed provider and outer-handler routes, and give
 	);
 	expect(inventory.noHttpPathApis).toEqual([
 		{ endpointName: 'addMember', serverOnly: false },
+		{ endpointName: 'drainDueOrganizationRevisions', serverOnly: true },
 		{ endpointName: 'generateTOTP', serverOnly: true },
 		{ endpointName: 'prepareOrganizationFleetCall', serverOnly: true },
 		{ endpointName: 'readShellSession', serverOnly: true },
