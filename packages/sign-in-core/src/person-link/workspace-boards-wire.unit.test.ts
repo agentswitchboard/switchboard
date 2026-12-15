@@ -50,10 +50,13 @@ const threadSummary = {
 	title: 'Release checklist',
 	state: 'active',
 	postCount: 2,
+	lastActivityAtMs: 1_796_000_000_010,
 	lastPostAtMs: 1_796_000_000_000,
 	lastPostPreview: 'Ready for **review**',
 	seatedActors: [agentActor, personActor],
 } as const;
+const threadCursor = { lastActivityAtMs: threadSummary.lastActivityAtMs, threadId };
+const historicalActor = { ...personActor, identity: { kind: 'unknown' } };
 const post = {
 	workspaceId,
 	threadId,
@@ -98,13 +101,21 @@ const validBodies: { readonly [Name in BoardCallName]: Readonly<Record<string, u
 
 const validAnswers: { readonly [Name in BoardCallName]: readonly unknown[] } = {
 	listWorkspaceThreads: [
-		{ threads: [threadSummary], next: threadId },
+		{ threads: [threadSummary], next: threadCursor },
+		{ threads: [{ ...threadSummary, seatedActors: [historicalActor] }], next: null },
 		{
 			threads: [{ ...threadSummary, lastPostAtMs: null, lastPostPreview: null, postCount: 0 }],
 			next: null,
 		},
 	],
-	listThreadPosts: [{ posts: [post], actors: [agentActor, personActor], nextCursor: null }],
+	listThreadPosts: [
+		{ posts: [post], actors: [agentActor, personActor], nextCursor: null },
+		{
+			posts: [{ ...post, authorActorId: personActorId, authorIdentity: historicalActor.identity }],
+			actors: [historicalActor],
+			nextCursor: null,
+		},
+	],
 	postToThread: [
 		{ result: 'posted', postId },
 		{ result: 'refused', reason: { kind: 'notPermitted' } },
@@ -113,7 +124,15 @@ const validAnswers: { readonly [Name in BoardCallName]: readonly unknown[] } = {
 		{ result: 'refused', reason: { kind: 'requestIdReused' } },
 		{ result: 'refused', reason: { kind: 'invalidAddressee' } },
 	],
-	fetchPersonInbox: [{ items: [inboxItem, { ...inboxItem, read: true }], next: postId }],
+	fetchPersonInbox: [
+		{ items: [inboxItem, { ...inboxItem, read: true }], next: postId },
+		{
+			items: [
+				{ ...inboxItem, authorActorId: personActorId, authorIdentity: historicalActor.identity },
+			],
+			next: null,
+		},
+	],
 	sendPersonDirectNudge: [
 		{ result: 'delivered', messageId },
 		{ result: 'refused', reason: { kind: 'notPermitted' } },
@@ -202,6 +221,22 @@ describe('workspace Boards and direct nudge person-link wire', () => {
 		}
 	});
 
+	it.each([
+		threadId,
+		{ threadId },
+		{ lastActivityAtMs: 1 },
+		{ ...threadCursor, lastActivityAtMs: 1.5 },
+		{ ...threadCursor, lastActivityAtMs: Number.MAX_SAFE_INTEGER + 1 },
+		{ ...threadCursor, threadId: providerSessionId },
+		{ ...threadCursor, extra: true },
+	])('rejects a malformed thread cursor on both sides of the call %#', (cursor) => {
+		const { body, answer } = workspaceBoardsCalls.listWorkspaceThreads;
+		expect(body.safeParse({ ...validBodies.listWorkspaceThreads, after: cursor }).success).toBe(
+			false,
+		);
+		expect(answer.safeParse({ threads: [], next: cursor }).success).toBe(false);
+	});
+
 	it('accepts listThreadPosts without an order, as central defaults it to ascending', () => {
 		const { order: _omitted, ...withoutOrder } = validBodies.listThreadPosts;
 		expect(workspaceBoardsCalls.listThreadPosts.body.safeParse(withoutOrder).success).toBe(true);
@@ -272,6 +307,7 @@ describe('workspace Boards and direct nudge person-link wire', () => {
 		},
 		{ ...personActor, identity: { kind: 'person', personId, displayName: 'extra' } },
 		{ ...personActor, identity: { kind: 'bot', personId } },
+		{ ...historicalActor, identity: { kind: 'unknown', personId } },
 		{ ...personActor, extra: true },
 	])('rejects a malformed seated actor %#', (actor) => {
 		expect(personSeatedActorSchema.safeParse(actor).success).toBe(false);
@@ -282,12 +318,14 @@ describe('workspace Boards and direct nudge person-link wire', () => {
 		{ ...post, createdAtMs: 1.5 },
 		{ ...post, addressees: ['not-a-uuid'] },
 		{ ...post, authorIdentity: { kind: 'person' } },
+		{ ...post, authorIdentity: { kind: 'unknown', session: agentActor.identity.session } },
 		{ ...post, editedAtMs: 1 },
 	])('rejects a malformed post %#', (candidate) => {
 		expect(personBoardPostSchema.safeParse(candidate).success).toBe(false);
 	});
 
 	it.each([
+		{ ...inboxItem, authorIdentity: { kind: 'unknown', personId } },
 		{ ...inboxItem, read: 'no' },
 		{ ...inboxItem, addressees: [] },
 		{ ...inboxItem, read: undefined },
@@ -297,6 +335,14 @@ describe('workspace Boards and direct nudge person-link wire', () => {
 
 	it.each([
 		['listWorkspaceThreads', { threads: [threadSummary] }],
+		[
+			'listWorkspaceThreads',
+			{ threads: [{ ...threadSummary, lastActivityAtMs: undefined }], next: null },
+		],
+		[
+			'listWorkspaceThreads',
+			{ threads: [{ ...threadSummary, lastActivityAtMs: 1.5 }], next: null },
+		],
 		['listWorkspaceThreads', { threads: [{ ...threadSummary, title: '   ' }], next: null }],
 		['listWorkspaceThreads', { threads: [{ ...threadSummary, state: 'resolved' }], next: null }],
 		['listWorkspaceThreads', { threads: [{ ...threadSummary, postCount: -1 }], next: null }],

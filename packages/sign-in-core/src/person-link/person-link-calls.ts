@@ -51,6 +51,7 @@ export {
 export {
 	agentSessionIdSchema,
 	boardPostOrderSchema,
+	boardThreadCursorSchema,
 	personBoardIdentitySchema,
 	personBoardPostSchema,
 	personBoardRefusalReasonSchema,
@@ -66,6 +67,7 @@ export {
 	sessionRefSchema,
 	workspaceBoardsCalls,
 	type BoardPostOrder,
+	type BoardThreadCursor,
 	type PersonBoardIdentity,
 	type PersonBoardPost,
 	type PersonBoardPostPage,

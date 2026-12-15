@@ -43,15 +43,16 @@ const builder = {
 function thread(
 	threadId: string,
 	workspaceId: string,
-	lastPostAtMs: number | null,
+	lastPostAtMs: number,
 	title = threadId === releaseThreadId ? 'Release checklist' : 'Docs pass',
-): unknown {
+): Record<string, unknown> {
 	return {
 		workspaceId,
 		threadId,
 		title,
 		state: 'active',
 		postCount: 3,
+		lastActivityAtMs: lastPostAtMs,
 		lastPostAtMs,
 		lastPostPreview: null,
 		seatedActors: threadId === releaseThreadId ? [builder] : [],
@@ -161,7 +162,10 @@ describe('Boards & Inbox reads over the person link', () => {
 			kind: 'answer',
 			body:
 				body['workspaceId'] === stagingId
-					? { threads: [thread(releaseThreadId, stagingId, 10)], next: releaseThreadId }
+					? {
+							threads: [thread(releaseThreadId, stagingId, 10)],
+							next: { lastActivityAtMs: 10, threadId: releaseThreadId },
+						}
 					: { threads: [], next: null },
 		}));
 		expect(await loadWorkspaceThreads(reader)).toEqual({
@@ -351,7 +355,7 @@ describe('Boards & Inbox reads over the person link', () => {
 		link.close();
 	});
 
-	it('lists each workspace’s threads, newest post first, with seated agents’ addresses', async () => {
+	it('lists each workspace’s threads, newest activity first, with seated agents’ addresses', async () => {
 		// Arrange
 		const central = centralAnswering();
 		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
@@ -477,11 +481,11 @@ describe('Boards & Inbox reads over the person link', () => {
 	});
 
 	it('follows each read’s continuation cursor so threads, posts and inbox items past page one show', async () => {
-		// Arrange: each read's first page names a cursor; its second, newer page ends the read.
-		const threadCursor = '019a3dce-7000-7000-8000-0000000000c1';
+		// Arrange: each read's first page names a cursor; its second page ends the read.
 		const postCursor = '019a3dce-7000-7000-8000-0000000000c2';
 		const inboxCursor = '019a3dce-7000-7000-8000-0000000000c3';
 		const newerThreadId = '019a3dce-7000-7000-8000-0000000000d1';
+		const threadCursor = { lastActivityAtMs: 50, threadId: newerThreadId };
 		const newerPostId = '019a3dce-7000-7000-8000-0000000000d2';
 		const inboxItem = (itemPostId: string, createdAtMs: number): unknown => ({
 			workspaceId: stagingId,
@@ -510,8 +514,11 @@ describe('Boards & Inbox reads over the person link', () => {
 				switch (frame.request.call) {
 					case 'listWorkspaceThreads':
 						return body['after'] === null
-							? { threads: [thread(releaseThreadId, stagingId, 10)], next: threadCursor }
-							: { threads: [thread(newerThreadId, stagingId, 50, 'Newer thread')], next: null };
+							? {
+									threads: [thread(newerThreadId, stagingId, 50, 'Newer thread')],
+									next: threadCursor,
+								}
+							: { threads: [thread(releaseThreadId, stagingId, 10)], next: null };
 					case 'listThreadPosts':
 						return body['cursor'] === null
 							? { posts: [post(postId, 'Older', 40)], actors: [builder], nextCursor: postCursor }
@@ -581,9 +588,98 @@ describe('Boards & Inbox reads over the person link', () => {
 		]);
 	});
 
+	it('follows distinct cursors at the same millisecond and merges workspaces by activity then descending ID', async () => {
+		const firstId = '019a3dce-7000-7000-8000-00000000000f';
+		const olderId = '019a3dce-7000-7000-8000-000000000010';
+		const first = { lastActivityAtMs: 50, threadId: firstId };
+		const second = { lastActivityAtMs: 50, threadId: releaseThreadId };
+		const pages = [
+			{ threads: [{ ...thread(firstId, stagingId, 10), ...first }], next: first },
+			{ threads: [{ ...thread(releaseThreadId, stagingId, 20), ...second }], next: second },
+			{ threads: [thread(olderId, stagingId, 40)], next: null },
+		];
+		const reader = boardReader(({ body }) => ({
+			kind: 'answer',
+			body:
+				body['workspaceId'] === stagingId
+					? pages.shift()
+					: { threads: [thread(docsThreadId, docsId, 50)], next: null },
+		}));
+
+		const listed = await loadWorkspaceThreads(reader);
+
+		expect(reader.sent.map(({ body }) => body['after'])).toEqual([null, first, second, null]);
+		expect(listed.threads).toMatchObject({
+			kind: 'loaded',
+			value: [
+				first,
+				{ threadId: docsThreadId, lastActivityAtMs: 50 },
+				second,
+				{ threadId: olderId, lastActivityAtMs: 40 },
+			],
+		});
+	});
+
+	it.each([
+		{ displayName: '  Past contributor  ', label: 'Past contributor' },
+		{ displayName: '   ', label: 'Unknown actor' },
+	])(
+		'maps a historical seat and author to display fields only ($label)',
+		async ({ displayName, label }) => {
+			const actor = {
+				actorId: strangerActorId,
+				identity: { kind: 'unknown' },
+				displayName,
+				machineId: null,
+				sessionId: null,
+				sessionLiveness: 'offline',
+			};
+			const reader = boardReader(({ call }) => ({
+				kind: 'answer',
+				body:
+					call === 'listWorkspaceThreads'
+						? {
+								threads: [{ ...thread(releaseThreadId, stagingId, 10), seatedActors: [actor] }],
+								next: null,
+							}
+						: {
+								posts: [
+									{
+										workspaceId: stagingId,
+										threadId: releaseThreadId,
+										postId,
+										authorActorId: strangerActorId,
+										authorIdentity: actor.identity,
+										body: 'Earlier post',
+										addressees: [],
+										createdAtMs: 10,
+									},
+								],
+								actors: [actor],
+								nextCursor: null,
+							},
+			}));
+
+			const listed = await loadWorkspaceThreads({ ...reader, workspaces: workspaces.slice(0, 1) });
+			const result = await loadThreadPosts({
+				...reader,
+				workspaceId: stagingId,
+				threadId: releaseThreadId,
+			});
+
+			expect(
+				listed.threads.kind === 'loaded' && listed.threads.value[0]?.seatedActors,
+			).toStrictEqual([{ kind: 'unknown', actorId: strangerActorId, displayName: label }]);
+			expect(result.kind === 'loaded' && result.value[0]?.author).toStrictEqual({
+				kind: 'unknown',
+				label,
+			});
+		},
+	);
+
 	it('fails a read whose continuation cursor repeats instead of asking for it forever', async () => {
 		// Arrange
-		const repeatingCursor = '019a3dce-7000-7000-8000-0000000000c4';
+		const repeatingCursor = { lastActivityAtMs: 10, threadId: releaseThreadId };
 		const central = scriptedBoardCentral({
 			organizationId,
 			script: () => ({

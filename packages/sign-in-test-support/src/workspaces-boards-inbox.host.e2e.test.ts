@@ -162,11 +162,12 @@ async function memberJoins(owner: OwnerAtCentral): Promise<string> {
 const pairingLabel =
 	jointHost === 'node' ? 'Node sign-in + Tokio central' : 'workerd sign-in + workerd central';
 
-// V4 (workspaces-boards-and-nudge): the DEL-BN-1 person Board and direct-nudge calls and the
+// The person Board and direct-nudge calls and the
 // Workspaces `Boards & Inbox | Manage` page, against real central at the pinned commit. Selected
 // only with the pinned artifacts; a selected run never skips a case. No person call opens a thread
 // or seats an agent session, so the populated thread, the Mac filter and a delivered nudge are not
-// reachable here: their rendering is proven in real Chromium by the Boards browser tests.
+// reachable here. An empty page has no activity timestamp or continuation cursor. Populated
+// paging is covered by the Boards client tests and rendering by the Boards browser tests.
 describe.runIf(jointSelected)(
 	`Workspaces Boards & Inbox, ${pairingLabel} at ${jointCentralCommit.slice(0, 10)} (V4)`,
 	() => {

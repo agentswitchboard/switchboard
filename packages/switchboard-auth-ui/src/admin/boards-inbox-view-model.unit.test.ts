@@ -12,6 +12,7 @@ import {
 	filterBoardThreads,
 	nudgeButtonAccessibleName,
 	nudgeButtonLabels,
+	seatedAgentsOf,
 	seatedMachineIds,
 	stripMarkdownPreview,
 	type BoardInboxItemView,
@@ -89,6 +90,29 @@ function inboxItem(
 }
 
 describe('Boards & Inbox filters', () => {
+	it('keeps historical actors visible without letting them supply a Mac or a Nudge target', () => {
+		const historical: BoardSeatedActorView = {
+			kind: 'unknown',
+			actorId: 'historical',
+			displayName: 'Past contributor',
+		};
+		const builder = agentOn(studioMac, 'builder');
+		const alone = thread('history', 'ws-a', [historical]);
+		const mixed = thread('mixed', 'ws-a', [historical, builder]);
+		const mention: BoardInboxItemView = {
+			...inboxItem('post', 'history', 'ws-a', null),
+			author: { kind: 'unknown', label: historical.displayName },
+		};
+		const filter = { ...allBoardsFilter, machineId: studioMac };
+
+		expect(seatedAgentsOf(alone)).toEqual([]);
+		expect(seatedAgentsOf(mixed)).toEqual([builder]);
+		expect(boardMacsFromSeatedAgents([alone])).toEqual([]);
+		expect(filterBoardThreads([alone, mixed], filter)).toEqual([mixed]);
+		expect(filterBoardInbox([mention], [alone], filter)).toEqual([]);
+		expect(filterBoardInbox([mention], [alone], allBoardsFilter)).toEqual([mention]);
+	});
+
 	it('lists each Mac with a seated agent session once, ignoring people', () => {
 		expect(seatedMachineIds(threads)).toEqual([studioMac, laptopMac]);
 	});
