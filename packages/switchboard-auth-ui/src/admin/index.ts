@@ -1,4 +1,5 @@
 export { formatShortId } from './format-short-id';
+export type { LoadMorePaginationProps } from './load-more-pagination';
 export {
 	PeoplePanel,
 	type MemberRemovalState,

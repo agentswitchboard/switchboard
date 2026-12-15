@@ -50,12 +50,15 @@ import {
 	type MachineRevokePickerProps,
 } from '../machines/machine-revoke-picker';
 import { formatShortId } from './format-short-id';
+import { LoadMoreFooter, type LoadMorePaginationProps } from './load-more-pagination';
 import { WorkspaceMembershipCell, WorkspaceViewerRole } from './workspace-membership-cell';
 import type { WorkspaceMembershipStatus } from './workspace-membership-schema';
 import {
 	WorkspacesMachinesSummary,
 	type WorkspacesMachinesSummaryProps,
 } from './workspaces-machines-summary';
+
+export type { LoadMorePaginationProps } from './load-more-pagination';
 
 export interface WorkspaceListItem {
 	readonly id: string;
@@ -107,6 +110,8 @@ export interface WorkspacesPanelProps {
 	/** The host page (the shell's sub-tab header) already titles it Workspaces: render no `<h1>`. */
 	readonly pageTitleFromHost?: boolean;
 	readonly workspaces: readonly WorkspaceListItem[];
+	/** On-demand pagination for Active Workspaces. Omit when all workspaces are loaded. */
+	readonly workspacesPagination?: LoadMorePaginationProps | undefined;
 	readonly audit: readonly AuditChangeRow[];
 	/**
 	 * The viewer may not read change records (no `organization:readAudit`): the section says so
@@ -181,6 +186,43 @@ function TableLoadingRows(props: {
 	);
 }
 
+function fieldLabel(id: string, label: string): ReactElement {
+	return (
+		<label htmlFor={id} className="text-xs font-medium text-muted-foreground">
+			{label}
+		</label>
+	);
+}
+
+function tableHeading(label: string): ReactElement {
+	return (
+		<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
+			{label}
+		</div>
+	);
+}
+
+function workspaceStatus(status: string): ReactElement {
+	return (
+		<Badge variant="positive" dot data-workspace-status="">
+			{status}
+		</Badge>
+	);
+}
+
+function auditTime(row: AuditChangeRow, phone: boolean): ReactElement {
+	const timestamp = row.whenIso ?? row.when;
+	return (
+		<time
+			dateTime={timestamp}
+			title={timestamp}
+			className={phone ? 'font-mono whitespace-nowrap' : 'whitespace-nowrap'}
+		>
+			{row.when}
+		</time>
+	);
+}
+
 export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 	const [internalCopiedId, setInternalCopiedId] = useState<string | null>(null);
 	const [internalSheetOpen, setInternalSheetOpen] = useState(false);
@@ -188,31 +230,29 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 	const [internalWorkspaceDescription, setInternalWorkspaceDescription] = useState('');
 	const [internalEnrollmentId, setInternalEnrollmentId] = useState('');
 	const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
-	if (props.machineRevokePicker !== undefined && confirmRevokeId !== null) setConfirmRevokeId(null);
-
-	const workspaceName =
-		props.workspaceNameValue !== undefined ? props.workspaceNameValue : internalWorkspaceName;
-	const setWorkspaceName = props.onWorkspaceNameChange ?? setInternalWorkspaceName;
-	const workspaceDescription =
-		props.workspaceDescriptionValue !== undefined
-			? props.workspaceDescriptionValue
-			: internalWorkspaceDescription;
-	const setWorkspaceDescription =
-		props.onWorkspaceDescriptionChange ?? setInternalWorkspaceDescription;
-
-	const enrollmentId =
-		props.machineRevoke?.value !== undefined ? props.machineRevoke.value : internalEnrollmentId;
+	const {
+		machineRevoke,
+		machineRevokePicker,
+		workspaceNameValue: workspaceName = internalWorkspaceName,
+		onWorkspaceNameChange: setWorkspaceName = setInternalWorkspaceName,
+		workspaceDescriptionValue: workspaceDescription = internalWorkspaceDescription,
+		onWorkspaceDescriptionChange: setWorkspaceDescription = setInternalWorkspaceDescription,
+		copiedWorkspaceId: copiedId = internalCopiedId,
+		createSheetOpen: sheetOpen = internalSheetOpen,
+		statusMessage,
+		isPhone,
+		workspaces,
+		workspacesPagination,
+		audit,
+		loading,
+	} = props;
+	if (machineRevokePicker !== undefined && confirmRevokeId !== null) setConfirmRevokeId(null);
+	const revoking = machineRevoke?.revoking === true;
+	const enrollmentId = machineRevoke?.value ?? internalEnrollmentId;
 	const setEnrollmentId = (nextValue: string): void => {
-		if (props.machineRevoke?.onValueChange !== undefined) {
-			props.machineRevoke.onValueChange(nextValue);
-			return;
-		}
-		setInternalEnrollmentId(nextValue);
+		if (machineRevoke?.onValueChange === undefined) setInternalEnrollmentId(nextValue);
+		else machineRevoke.onValueChange(nextValue);
 	};
-
-	const copiedId =
-		props.copiedWorkspaceId !== undefined ? props.copiedWorkspaceId : internalCopiedId;
-	const sheetOpen = props.createSheetOpen !== undefined ? props.createSheetOpen : internalSheetOpen;
 	const setSheetOpen = props.onCreateSheetOpenChange ?? setInternalSheetOpen;
 
 	const handleNewWorkspaceClick = (): void => {
@@ -233,51 +273,53 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 		props.onCopyWorkspaceId?.(workspaceId);
 	};
 
+	const auditRestricted = props.auditRestricted === true;
+	const creatingWorkspace = props.creatingWorkspace === true;
 	const showMembership = props.membershipStatus !== undefined;
-	const phoneAudit = useWorkbenchTier(props.isPhone === true ? 'phone' : undefined) === 'phone';
-	const desktopColumnClass = props.isPhone === true ? 'hidden' : 'hidden sm:table-cell';
+	const hasMoreWorkspaces = loading !== true && workspacesPagination?.hasMore === true;
+	const phoneAudit = useWorkbenchTier(isPhone === true ? 'phone' : undefined) === 'phone';
+	const desktopColumnClass = isPhone === true ? 'hidden' : 'hidden sm:table-cell';
 	const mobileAuditMetaClass =
-		props.isPhone === true
+		isPhone === true
 			? 'mt-1 flex flex-col gap-1 font-normal'
 			: 'mt-1 flex flex-col gap-1 font-normal sm:hidden';
-	const renderCopyAuditId = (id: string, placement: 'phone-meta' | 'id-column'): ReactElement => (
-		<button
-			type="button"
-			aria-label={`Copy change record ID ${id}`}
-			onClick={(): void => handleCopy(id)}
-			className={cn(
-				'inline-flex cursor-pointer items-center gap-1.5 rounded py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground',
-				placement === 'phone-meta' ? 'pl-0 pr-1.5' : 'px-1.5',
-			)}
-		>
-			<code title={id}>{formatShortId(id)}</code>
-			{copiedId === id ? (
-				<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
-			) : (
-				<CopyIcon className="size-3 shrink-0" aria-hidden="true" />
-			)}
-		</button>
-	);
-	const renderCopyWorkspaceId = (workspaceId: string): ReactElement => (
-		// The full ID and what pressing does, in the designed tooltip (Rule 4, never a native `title`).
-		<IconTooltip label={`Copy workspace ID (${workspaceId})`} side="top">
+	const renderCopyId = (
+		id: string,
+		placement: 'workspace' | 'phone-meta' | 'id-column',
+	): ReactElement => {
+		const workspace = placement === 'workspace';
+		const button = (
 			<button
 				type="button"
-				aria-label={`Copy workspace ID ${workspaceId}`}
-				onClick={(): void => {
-					handleCopy(workspaceId);
-				}}
-				className="inline-flex cursor-pointer items-center gap-1.5 rounded py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
+				aria-label={`Copy ${workspace ? 'workspace' : 'change record'} ID ${id}`}
+				onClick={(): void => handleCopy(id)}
+				className={cn(
+					'inline-flex cursor-pointer items-center gap-1.5 rounded py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground',
+					placement === 'phone-meta' && 'pl-0 pr-1.5',
+					placement === 'id-column' && 'px-1.5',
+				)}
 			>
-				<code className="whitespace-nowrap">{formatShortId(workspaceId)}</code>
-				{copiedId === workspaceId ? (
+				<code
+					title={workspace ? undefined : id}
+					className={workspace ? 'whitespace-nowrap' : undefined}
+				>
+					{formatShortId(id)}
+				</code>
+				{copiedId === id ? (
 					<CheckIcon className="size-3 shrink-0 text-positive" aria-hidden="true" />
 				) : (
 					<CopyIcon className="size-3 shrink-0" aria-hidden="true" />
 				)}
 			</button>
-		</IconTooltip>
-	);
+		);
+		return workspace ? (
+			<IconTooltip label={`Copy workspace ID (${id})`} side="top">
+				{button}
+			</IconTooltip>
+		) : (
+			button
+		);
+	};
 
 	return (
 		<div data-sb-view="workspaces" className="flex flex-col gap-5">
@@ -306,9 +348,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 				</Button>
 			</div>
 
-			{props.statusMessage !== undefined &&
-			props.statusMessage !== null &&
-			props.statusMessage.length > 0 ? (
+			{statusMessage ? (
 				<Alert
 					id="status"
 					role="status"
@@ -318,7 +358,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 					{props.statusTone === 'info' ? null : (
 						<AlertCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
 					)}
-					<AlertDescription>{props.statusMessage}</AlertDescription>
+					<AlertDescription>{statusMessage}</AlertDescription>
 				</Alert>
 			) : (
 				<p id="status" role="status" aria-live="polite" className="sr-only" />
@@ -327,9 +367,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 			{sheetOpen ? null : props.stepUpSlot}
 
 			<Card padding="flush">
-				<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
-					Active Workspaces ({props.workspaces.length})
-				</div>
+				{tableHeading(`Active Workspaces (${workspaces.length}${hasMoreWorkspaces ? '+' : ''})`)}
 				<Table id="workspaces" aria-label="Workspaces">
 					<TableHeader>
 						<TableRow>
@@ -338,7 +376,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 								<>
 									<TableHead className={desktopColumnClass}>ID</TableHead>
 									<TableHead aria-label="Your role">
-										{props.isPhone === true ? (
+										{isPhone === true ? (
 											'Role'
 										) : (
 											<>
@@ -359,7 +397,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 						</TableRow>
 					</TableHeader>
 					<TableBody>
-						{props.loading === true ? (
+						{loading === true ? (
 							<TableLoadingRows
 								label="Loading workspaces"
 								{...(showMembership ? { secondColumnClass: desktopColumnClass } : {})}
@@ -367,29 +405,27 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 									showMembership ? WORKSPACE_WITH_MEMBERSHIP_LOADING_CELLS : WORKSPACE_LOADING_CELLS
 								}
 							/>
-						) : props.workspaces.length === 0 ? (
+						) : workspaces.length === 0 ? (
 							<TableRow>
 								<TableCell colSpan={4} tone="muted">
-									No active workspaces yet.
+									{hasMoreWorkspaces ? 'No workspaces on this page.' : 'No active workspaces yet.'}
 								</TableCell>
 							</TableRow>
 						) : (
-							props.workspaces.map((ws) => (
+							workspaces.map((ws) => (
 								<TableRow key={ws.id} data-workspace-row={ws.id}>
 									<TableCell weight="semibold">
 										<span data-workspace-name="" className="block wrap-anywhere">
 											{ws.name}
 										</span>
 										{showMembership ? (
-											<div className={props.isPhone === true ? undefined : 'sm:hidden'}>
-												{renderCopyWorkspaceId(ws.id)}
+											<div className={isPhone === true ? undefined : 'sm:hidden'}>
+												{renderCopyId(ws.id, 'workspace')}
 											</div>
 										) : null}
-										{showMembership && props.isPhone !== true ? (
+										{showMembership && isPhone !== true ? (
 											<div className="mt-1 hidden flex-wrap items-center gap-2 font-normal sm:flex">
-												<Badge variant="positive" dot data-workspace-status="">
-													{ws.status}
-												</Badge>
+												{workspaceStatus(ws.status)}
 												<span className="text-xs wrap-anywhere text-muted-foreground">
 													{ws.description}
 												</span>
@@ -399,7 +435,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 									{showMembership ? (
 										<>
 											<TableCell className={desktopColumnClass}>
-												{renderCopyWorkspaceId(ws.id)}
+												{renderCopyId(ws.id, 'workspace')}
 											</TableCell>
 											<TableCell data-workspace-role="">
 												<WorkspaceViewerRole status={props.membershipStatus?.[ws.id]} />
@@ -418,12 +454,8 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 									) : (
 										<>
 											<TableCell tone="muted">{ws.description}</TableCell>
-											<TableCell>{renderCopyWorkspaceId(ws.id)}</TableCell>
-											<TableCell>
-												<Badge variant="positive" dot data-workspace-status="">
-													{ws.status}
-												</Badge>
-											</TableCell>
+											<TableCell>{renderCopyId(ws.id, 'workspace')}</TableCell>
+											<TableCell>{workspaceStatus(ws.status)}</TableCell>
 										</>
 									)}
 								</TableRow>
@@ -431,14 +463,24 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 						)}
 					</TableBody>
 				</Table>
+				{hasMoreWorkspaces ? (
+					<div className="border-t border-border-subtle px-4 py-3">
+						<LoadMoreFooter
+							pagination={workspacesPagination}
+							idleLabel="Load more workspaces"
+							loadingLabel="Loading more workspaces…"
+							placement="workspaces"
+						/>
+					</div>
+				) : null}
 			</Card>
 
 			{props.machinesSummary !== undefined ? (
 				<WorkspacesMachinesSummary {...props.machinesSummary} />
 			) : null}
-			{props.machineRevokePicker !== undefined ? (
-				<MachineRevokePicker {...props.machineRevokePicker} />
-			) : props.machineRevoke !== undefined ? (
+			{machineRevokePicker !== undefined ? (
+				<MachineRevokePicker {...machineRevokePicker} />
+			) : machineRevoke !== undefined ? (
 				<Card padding="md">
 					<section aria-labelledby="revoke-machine-heading" className="flex min-w-0 flex-col gap-3">
 						<div className="flex items-center gap-2">
@@ -456,24 +498,18 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 								const raw = new FormData(event.currentTarget).get('enrollmentId');
 								const candidate = typeof raw === 'string' ? raw.trim() : enrollmentId.trim();
 								if (
-									props.machineRevoke?.requireConfirmation === true &&
+									machineRevoke.requireConfirmation === true &&
 									candidate.length > 0 &&
-									(props.machineRevoke.validate === undefined ||
-										props.machineRevoke.validate(candidate))
+									(machineRevoke.validate === undefined || machineRevoke.validate(candidate))
 								) {
 									setConfirmRevokeId(candidate);
 									return;
 								}
-								props.machineRevoke?.onSubmit(candidate);
+								machineRevoke.onSubmit(candidate);
 							}}
 						>
 							<div className="flex flex-col gap-1.5">
-								<label
-									htmlFor="revoke-enrollment-id"
-									className="text-xs font-medium text-muted-foreground"
-								>
-									Enrollment ID
-								</label>
+								{fieldLabel('revoke-enrollment-id', 'Enrollment ID')}
 								<Input
 									id="revoke-enrollment-id"
 									name="enrollmentId"
@@ -482,35 +518,25 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 									typography="mono"
 									placeholder="019a3dce-..."
 									value={enrollmentId}
-									aria-invalid={props.machineRevoke.invalid === true}
+									aria-invalid={machineRevoke.invalid === true}
 									aria-describedby="revoke-enrollment-id-help"
-									disabled={props.machineRevoke.revoking === true}
+									disabled={revoking}
 									onChange={(event): void => {
 										setEnrollmentId(event.target.value);
-										props.machineRevoke?.onClearInvalid?.();
+										machineRevoke.onClearInvalid?.();
 									}}
 									required
 								/>
 								<p id="revoke-enrollment-id-help" className="text-xs text-muted-foreground">
-									{props.machineRevoke.invalid === true
+									{machineRevoke.invalid === true
 										? 'Enter the enrollment ID exactly as shown in its change record.'
 										: 'The machine stops working in this organization once central revokes it.'}
 								</p>
 							</div>
 							<div className="flex">
-								<Button
-									type="submit"
-									variant="destructive"
-									disabled={props.machineRevoke.revoking === true}
-								>
-									{props.machineRevoke.revoking === true ? (
-										<Spinner />
-									) : (
-										<ShieldOffIcon className="size-4" aria-hidden="true" />
-									)}
-									<span>
-										{props.machineRevoke.revoking === true ? 'Revoking…' : 'Revoke machine'}
-									</span>
+								<Button type="submit" variant="destructive" disabled={revoking}>
+									{revoking ? <Spinner /> : <ShieldOffIcon className="size-4" aria-hidden="true" />}
+									<span>{revoking ? 'Revoking…' : 'Revoke machine'}</span>
 								</Button>
 							</div>
 						</form>
@@ -519,50 +545,40 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 			) : null}
 
 			<Card padding="flush">
-				<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
-					Recent Changes
-				</div>
+				{tableHeading('Recent Changes')}
 				<Table id="change-records" aria-label="Change records">
 					<TableHeader>
 						<TableRow>
-							<TableHead className={desktopColumnClass}>When</TableHead>
-							<TableHead className={desktopColumnClass}>Actor</TableHead>
-							<TableHead>Change</TableHead>
-							<TableHead className={desktopColumnClass}>Target</TableHead>
-							<TableHead className={desktopColumnClass}>ID</TableHead>
+							{['When', 'Actor', 'Change', 'Target', 'ID'].map((label) => (
+								<TableHead
+									key={label}
+									className={label === 'Change' ? undefined : desktopColumnClass}
+								>
+									{label}
+								</TableHead>
+							))}
 						</TableRow>
 					</TableHeader>
 					<TableBody>
-						{props.loading === true ? (
+						{loading === true ? (
 							<TableLoadingRows label="Loading change records" cells={['md']} colSpan={5} />
-						) : props.auditRestricted === true ? (
-							// Not "no records": the viewer may not read them, so none is claimed either way.
-							<TableRow data-change-records-restricted="">
+						) : auditRestricted || audit.length === 0 ? (
+							<TableRow data-change-records-restricted={auditRestricted ? '' : undefined}>
 								<TableCell colSpan={5} tone="muted">
-									Organization change records require audit access.
-								</TableCell>
-							</TableRow>
-						) : props.audit.length === 0 ? (
-							<TableRow>
-								<TableCell colSpan={5} tone="muted">
-									No change records yet.
+									{auditRestricted
+										? 'Organization change records require audit access.'
+										: 'No change records yet.'}
 								</TableCell>
 							</TableRow>
 						) : (
-							props.audit.map((row) => (
+							audit.map((row) => (
 								<TableRow
 									key={row.id}
 									data-change-record-row=""
 									data-change-record-line={row.fullLine}
 								>
 									<TableCell tone="faint" mono className={desktopColumnClass}>
-										<time
-											dateTime={row.whenIso ?? row.when}
-											title={row.whenIso ?? row.when}
-											className="whitespace-nowrap"
-										>
-											{row.when}
-										</time>
+										{auditTime(row, false)}
 									</TableCell>
 									<TableCell mono={row.actorResolved === false} className={desktopColumnClass}>
 										<span title={row.actorTitle} className="block max-w-36 truncate">
@@ -594,14 +610,8 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 														{row.actor}
 													</span>
 													<span aria-hidden="true">·</span>
-													<time
-														dateTime={row.whenIso ?? row.when}
-														title={row.whenIso ?? row.when}
-														className="font-mono whitespace-nowrap"
-													>
-														{row.when}
-													</time>
-													{renderCopyAuditId(row.id, 'phone-meta')}
+													{auditTime(row, true)}
+													{renderCopyId(row.id, 'phone-meta')}
 												</div>
 											</div>
 										) : null}
@@ -616,7 +626,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 										</span>
 									</TableCell>
 									<TableCell tone="faint" mono className={desktopColumnClass}>
-										{renderCopyAuditId(row.id, 'id-column')}
+										{renderCopyId(row.id, 'id-column')}
 									</TableCell>
 								</TableRow>
 							))
@@ -650,37 +660,27 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 								}}
 							>
 								<div className="flex flex-col gap-1.5">
-									<label
-										htmlFor="workspace-name"
-										className="text-xs font-medium text-muted-foreground"
-									>
-										Name
-									</label>
+									{fieldLabel('workspace-name', 'Name')}
 									<Input
 										id="workspace-name"
 										name="name"
 										maxLength={256}
 										required
 										value={workspaceName}
-										disabled={props.creatingWorkspace === true}
+										disabled={creatingWorkspace}
 										onChange={(event): void => {
 											setWorkspaceName(event.target.value);
 										}}
 									/>
 								</div>
 								<div className="flex flex-col gap-1.5">
-									<label
-										htmlFor="workspace-description"
-										className="text-xs font-medium text-muted-foreground"
-									>
-										Description
-									</label>
+									{fieldLabel('workspace-description', 'Description')}
 									<Textarea
 										id="workspace-description"
 										name="description"
 										maxLength={2048}
 										value={workspaceDescription}
-										disabled={props.creatingWorkspace === true}
+										disabled={creatingWorkspace}
 										onChange={(event): void => {
 											setWorkspaceDescription(event.target.value);
 										}}
@@ -691,7 +691,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 										<Button
 											type="button"
 											variant="secondary"
-											disabled={props.creatingWorkspace === true}
+											disabled={creatingWorkspace}
 											onClick={(): void => {
 												setSheetOpen(false);
 											}}
@@ -700,8 +700,8 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 										</Button>
 									</div>
 									<div className="flex flex-1 flex-col">
-										<Button type="submit" disabled={props.creatingWorkspace === true}>
-											{props.creatingWorkspace === true ? (
+										<Button type="submit" disabled={creatingWorkspace}>
+											{creatingWorkspace ? (
 												<Spinner />
 											) : (
 												<PlusIcon className="size-4" aria-hidden="true" />
@@ -743,7 +743,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 						<AlertDialogAction
 							onClick={(): void => {
 								if (confirmRevokeId !== null) {
-									props.machineRevoke?.onSubmit(confirmRevokeId);
+									machineRevoke?.onSubmit(confirmRevokeId);
 									setConfirmRevokeId(null);
 								}
 							}}
