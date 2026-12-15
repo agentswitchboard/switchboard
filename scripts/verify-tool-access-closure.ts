@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, readdir, realpath, writeFile, mkdir, rename } from 'node:fs/promises';
+import { readFile, readdir, realpath, writeFile, mkdir, rename } from 'node:fs/promises';
 import { builtinModules } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -9,6 +8,7 @@ import {
 	collectToolAccessViolations,
 	isForbiddenToolAccessImport,
 } from './audit-portal-architecture.ts';
+import { withClosureScratch } from './closure-scratch-lifecycle.ts';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const scriptPath = fileURLToPath(import.meta.url);
@@ -181,153 +181,168 @@ async function installedCheck(root: string): Promise<void> {
 }
 
 export async function verifyToolAccessClosure(): Promise<void> {
-	const scratch = await mkdtemp(path.join(tmpdir(), '2026-10-s1-closure-'));
-	const evidence = path.resolve(argument('--evidence-dir') ?? path.join(scratch, 'evidence'));
-	await mkdir(evidence, { recursive: true });
-	process.stdout.write(`packed closure scratch: ${scratch}\nevidence: ${evidence}\n`);
-	const tarball = path.join(scratch, 'tool-access.tgz');
-	const pack = await command({
-		executable: 'pnpm',
-		args: ['--dir', path.join(repositoryRoot, 'packages/tool-access'), 'pack', '--out', tarball],
-		cwd: repositoryRoot,
-		label: 'pack',
-		evidence,
-	});
-	if (pack.code !== 0) throw new Error('tool-access pack failed');
-	const oauthTarball = path.join(scratch, 'oauth-broker-contracts.tgz');
-	const oauthPack = await command({
-		executable: 'pnpm',
-		args: [
-			'--config.ignore-scripts=true',
-			'--dir',
-			path.join(repositoryRoot, 'packages/oauth-broker-contracts'),
-			'pack',
-			'--out',
-			oauthTarball,
-		],
-		cwd: repositoryRoot,
-		label: 'pack-oauth-broker-contracts',
-		evidence,
-	});
-	if (oauthPack.code !== 0) throw new Error('OAuth broker contracts pack failed');
-	await writeFile(
-		path.join(scratch, 'package.json'),
-		JSON.stringify({
-			private: true,
-			type: 'module',
-			dependencies: { '@agent-collaboration/tool-access': `file:${tarball}` },
-		}),
-	);
-	await writeFile(
-		path.join(scratch, 'pnpm-workspace.yaml'),
-		`packages:\n  - '.'\noverrides:\n  '@agent-collaboration/oauth-broker-contracts': ${JSON.stringify(`file:${oauthTarball}`)}\n`,
-	);
-	const install = await command({
-		executable: 'pnpm',
-		args: ['install', '--ignore-scripts'],
-		cwd: scratch,
-		label: 'install-packed',
-		evidence,
-	});
-	if (install.code !== 0) throw new Error('Packed consumer installation failed');
-	const root = await realpath(path.join(scratch, 'node_modules/@agent-collaboration/tool-access'));
-	if (root.startsWith(`${repositoryRoot}${path.sep}`))
-		throw new Error('Packed consumer resolved back into workspace');
-	const manifest: unknown = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
-	if (!isRecord(manifest) || !isRecord(manifest.exports))
-		throw new Error('Packed package has no exports map');
-	const subpaths = Object.keys(manifest.exports);
-	if (
-		subpaths.length === 0 ||
-		Object.keys(requiredExports).some((entry) => !subpaths.includes(entry))
-	)
-		throw new Error('Required packed entrypoints are absent');
-	const entryPaths = Object.values(manifest.exports).map((entry) => {
-		if (!isRecord(entry) || typeof entry.import !== 'string')
-			throw new Error('Every published subpath needs an import target');
-		return path.resolve(root, entry.import);
-	});
-	await writeFile(path.join(scratch, 'loader.mjs'), loaderSource());
-	await writeFile(path.join(scratch, 'scanner.mjs'), scannerSource());
-	await writeFile(path.join(scratch, 'consumer.mjs'), consumerSource(subpaths));
-	async function check(label: string): Promise<CommandResult> {
-		const runEvidence = path.join(evidence, label);
-		await mkdir(runEvidence, { recursive: true });
-		return command({
-			executable: process.execPath,
-			args: [
-				'--import',
-				'tsx',
-				scriptPath,
-				'--installed',
-				root,
-				'--consumer',
-				path.join(scratch, 'consumer.mjs'),
-				'--entries',
-				JSON.stringify(entryPaths),
-				'--evidence-dir',
-				runEvidence,
-			],
-			cwd: repositoryRoot,
-			label,
-			evidence,
-		});
-	}
-	const clean = await check('clean');
-	if (clean.code !== 0) throw new Error('Clean packed control failed');
-	if (process.argv.includes('--fixtures')) {
-		const contract = path.join(root, 'dist/contracts/index.js');
-		const declaration = path.join(root, 'dist/contracts/index.d.ts');
-		const original = await readFile(contract, 'utf8');
-		const originalDeclaration = await readFile(declaration, 'utf8');
-		const fixtureSources = [
-			{
-				name: 'direct',
-				source: `${original}\nimport 'node:fs';`,
-				reason: 'tool-access forbidden import node:fs',
-			},
-			{
-				name: 'transitive',
-				source: `${original}\nexport * from './s1-transitive-poison.js';`,
-				reason: 'tool-access forbidden import node:fs',
-			},
-			{
-				name: 'host',
-				source: `${original}\nimport '@agent-collaboration/tool-host-node';`,
-				reason: 'tool-access forbidden import @agent-collaboration/tool-host-node',
-			},
-			{
-				name: 'execution',
-				source: original,
-				reason: 'tool-access execution-bearing contract field target',
-			},
-		];
-		await writeFile(
-			path.join(root, 'dist/contracts/s1-transitive-poison.js'),
-			"export async function lazyPoison() { return import('node:fs'); }\n",
-		);
-		await fixtureSources.reduce<Promise<void>>(async (previous, fixture): Promise<void> => {
-			await previous;
-			try {
-				await replaceArtifact(contract, fixture.source);
-				if (fixture.name === 'execution')
-					await replaceArtifact(
-						declaration,
-						`${originalDeclaration}\nexport interface ExecutionPoison { target: string }\n`,
-					);
-				const red = await check(`${fixture.name}-red`);
-				if (red.code === 0 || !red.output.includes(fixture.reason))
-					throw new Error(`Fixture ${fixture.name} did not fail for its intended reason`);
-			} finally {
-				await replaceArtifact(contract, original);
-				await replaceArtifact(declaration, originalDeclaration);
+	const evidenceDir = argument('--evidence-dir');
+	await withClosureScratch(
+		{
+			prefix: '2026-10-s1-closure-',
+			...(evidenceDir === undefined ? {} : { evidenceDir }),
+			keepScratch: process.argv.includes('--keep-scratch'),
+		},
+		async ({ scratch, evidence }) => {
+			process.stdout.write(`packed closure scratch: ${scratch}\nevidence: ${evidence}\n`);
+			const tarball = path.join(scratch, 'tool-access.tgz');
+			const pack = await command({
+				executable: 'pnpm',
+				args: [
+					'--dir',
+					path.join(repositoryRoot, 'packages/tool-access'),
+					'pack',
+					'--out',
+					tarball,
+				],
+				cwd: repositoryRoot,
+				label: 'pack',
+				evidence,
+			});
+			if (pack.code !== 0) throw new Error('tool-access pack failed');
+			const oauthTarball = path.join(scratch, 'oauth-broker-contracts.tgz');
+			const oauthPack = await command({
+				executable: 'pnpm',
+				args: [
+					'--config.ignore-scripts=true',
+					'--dir',
+					path.join(repositoryRoot, 'packages/oauth-broker-contracts'),
+					'pack',
+					'--out',
+					oauthTarball,
+				],
+				cwd: repositoryRoot,
+				label: 'pack-oauth-broker-contracts',
+				evidence,
+			});
+			if (oauthPack.code !== 0) throw new Error('OAuth broker contracts pack failed');
+			await writeFile(
+				path.join(scratch, 'package.json'),
+				JSON.stringify({
+					private: true,
+					type: 'module',
+					dependencies: { '@agent-collaboration/tool-access': `file:${tarball}` },
+				}),
+			);
+			await writeFile(
+				path.join(scratch, 'pnpm-workspace.yaml'),
+				`packages:\n  - '.'\noverrides:\n  '@agent-collaboration/oauth-broker-contracts': ${JSON.stringify(`file:${oauthTarball}`)}\n`,
+			);
+			const install = await command({
+				executable: 'pnpm',
+				args: ['install', '--ignore-scripts'],
+				cwd: scratch,
+				label: 'install-packed',
+				evidence,
+			});
+			if (install.code !== 0) throw new Error('Packed consumer installation failed');
+			const root = await realpath(
+				path.join(scratch, 'node_modules/@agent-collaboration/tool-access'),
+			);
+			if (root.startsWith(`${repositoryRoot}${path.sep}`))
+				throw new Error('Packed consumer resolved back into workspace');
+			const manifest: unknown = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+			if (!isRecord(manifest) || !isRecord(manifest.exports))
+				throw new Error('Packed package has no exports map');
+			const subpaths = Object.keys(manifest.exports);
+			if (
+				subpaths.length === 0 ||
+				Object.keys(requiredExports).some((entry) => !subpaths.includes(entry))
+			)
+				throw new Error('Required packed entrypoints are absent');
+			const entryPaths = Object.values(manifest.exports).map((entry) => {
+				if (!isRecord(entry) || typeof entry.import !== 'string')
+					throw new Error('Every published subpath needs an import target');
+				return path.resolve(root, entry.import);
+			});
+			await writeFile(path.join(scratch, 'loader.mjs'), loaderSource());
+			await writeFile(path.join(scratch, 'scanner.mjs'), scannerSource());
+			await writeFile(path.join(scratch, 'consumer.mjs'), consumerSource(subpaths));
+			async function check(label: string): Promise<CommandResult> {
+				const runEvidence = path.join(evidence, label);
+				await mkdir(runEvidence, { recursive: true });
+				return command({
+					executable: process.execPath,
+					args: [
+						'--import',
+						'tsx',
+						scriptPath,
+						'--installed',
+						root,
+						'--consumer',
+						path.join(scratch, 'consumer.mjs'),
+						'--entries',
+						JSON.stringify(entryPaths),
+						'--evidence-dir',
+						runEvidence,
+					],
+					cwd: repositoryRoot,
+					label,
+					evidence,
+				});
 			}
-			const green = await check(`${fixture.name}-green`);
-			if (green.code !== 0) throw new Error(`Fixture ${fixture.name} restoration failed`);
-		}, Promise.resolve());
-		process.stdout.write('sensitivity: 4 intended rejections, 4 restored passes\n');
-	}
-	process.stdout.write(`tool-access packed closure: passed (${subpaths.length} entrypoints)\n`);
+			const clean = await check('clean');
+			if (clean.code !== 0) throw new Error('Clean packed control failed');
+			if (process.argv.includes('--fixtures')) {
+				const contract = path.join(root, 'dist/contracts/index.js');
+				const declaration = path.join(root, 'dist/contracts/index.d.ts');
+				const original = await readFile(contract, 'utf8');
+				const originalDeclaration = await readFile(declaration, 'utf8');
+				const fixtureSources = [
+					{
+						name: 'direct',
+						source: `${original}\nimport 'node:fs';`,
+						reason: 'tool-access forbidden import node:fs',
+					},
+					{
+						name: 'transitive',
+						source: `${original}\nexport * from './s1-transitive-poison.js';`,
+						reason: 'tool-access forbidden import node:fs',
+					},
+					{
+						name: 'host',
+						source: `${original}\nimport '@agent-collaboration/tool-host-node';`,
+						reason: 'tool-access forbidden import @agent-collaboration/tool-host-node',
+					},
+					{
+						name: 'execution',
+						source: original,
+						reason: 'tool-access execution-bearing contract field target',
+					},
+				];
+				await writeFile(
+					path.join(root, 'dist/contracts/s1-transitive-poison.js'),
+					"export async function lazyPoison() { return import('node:fs'); }\n",
+				);
+				await fixtureSources.reduce<Promise<void>>(async (previous, fixture): Promise<void> => {
+					await previous;
+					try {
+						await replaceArtifact(contract, fixture.source);
+						if (fixture.name === 'execution')
+							await replaceArtifact(
+								declaration,
+								`${originalDeclaration}\nexport interface ExecutionPoison { target: string }\n`,
+							);
+						const red = await check(`${fixture.name}-red`);
+						if (red.code === 0 || !red.output.includes(fixture.reason))
+							throw new Error(`Fixture ${fixture.name} did not fail for its intended reason`);
+					} finally {
+						await replaceArtifact(contract, original);
+						await replaceArtifact(declaration, originalDeclaration);
+					}
+					const green = await check(`${fixture.name}-green`);
+					if (green.code !== 0) throw new Error(`Fixture ${fixture.name} restoration failed`);
+				}, Promise.resolve());
+				process.stdout.write('sensitivity: 4 intended rejections, 4 restored passes\n');
+			}
+			process.stdout.write(`tool-access packed closure: passed (${subpaths.length} entrypoints)\n`);
+		},
+	);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
