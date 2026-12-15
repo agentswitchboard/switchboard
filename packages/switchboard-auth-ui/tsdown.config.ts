@@ -12,7 +12,7 @@ export default defineConfig({
 		composer: 'src/composer/index.ts',
 		icons: 'src/icons/index.ts',
 		'key-lifecycle': 'src/key-lifecycle/index.ts',
-		machines: 'src/machines/machine-list-schema.ts',
+		machines: 'src/machines/index.ts',
 		registry: 'src/registry/switchboard-registry.tsx',
 	},
 	format: 'esm',

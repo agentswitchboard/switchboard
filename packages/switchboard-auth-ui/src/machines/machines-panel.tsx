@@ -1,0 +1,447 @@
+import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
+import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
+import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
+import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
+import { CheckIcon, CpuIcon, PlusIcon, RefreshCwIcon, SearchIcon, XIcon } from 'lucide-react';
+import { useState, type ChangeEvent, type ReactElement, type ReactNode } from 'react';
+
+import {
+	assertNever,
+	countMachinesByState,
+	evaluateMachineRevokeEligibility,
+	evaluateWorkspaceAllowanceEligibility,
+	filterAndSortMachines,
+	idleMachinesOperation,
+	isMachinesOperationBusy,
+	resolveMachineWorkspaceAllowances,
+	type MachinesViewState,
+} from './machine-list-model';
+import {
+	machineStateFilterSchema,
+	type MachineStateFilter,
+	type OrganizationMachineSummary,
+} from './machine-list-schema';
+import { MachineRevokeDialog } from './machine-revoke-picker';
+import { MachineRow, RevokeButton, type MachineRowProps } from './machine-row';
+
+export interface MachinesPanelProps extends Pick<
+	MachineRowProps,
+	'authority' | 'operation' | 'armDelayMs' | 'onCopyId' | 'onToggleWorkspaceAllowance'
+> {
+	readonly title?: string;
+	readonly description?: string;
+	readonly pageTitleFromHost?: boolean;
+	readonly view: MachinesViewState;
+	readonly stepUpSlot?: ReactNode;
+	readonly stateFilter?: MachineStateFilter;
+	readonly onStateFilterChange?: (next: MachineStateFilter) => void;
+	readonly searchQuery?: string;
+	readonly onSearchQueryChange?: (next: string) => void;
+	readonly onRefresh?: () => void;
+	readonly onEnrollMachine?: () => void;
+	readonly onLoadMore?: () => void;
+	readonly onRequestStepUp?: () => void;
+	readonly onRevoke?: (enrollmentId: string) => void;
+}
+
+function AuthorityNotice({
+	authority,
+	stepUpSlot,
+	onRequestStepUp,
+}: MachinesPanelProps): ReactElement {
+	switch (authority.kind) {
+		case 'can_manage':
+			return <>{stepUpSlot}</>;
+		case 'read_only':
+			return (
+				<Alert variant="info">
+					<div>
+						<AlertTitle>Read-only access</AlertTitle>
+						<AlertDescription>{authority.reason}</AlertDescription>
+					</div>
+				</Alert>
+			);
+		case 'step_up_required':
+			return (
+				<>
+					<Alert variant="warning">
+						<div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3">
+							<div>
+								<AlertTitle>Verification required</AlertTitle>
+								<AlertDescription>{authority.reason}</AlertDescription>
+							</div>
+							{onRequestStepUp ? (
+								<Button type="button" size="sm" onClick={onRequestStepUp}>
+									{authority.actionLabel ?? 'Verify with passkey'}
+								</Button>
+							) : null}
+						</div>
+					</Alert>
+					{stepUpSlot}
+				</>
+			);
+		default:
+			return assertNever(authority);
+	}
+}
+
+type PanelActions = MachinesPanelProps & Pick<MachineRowProps, 'onRequestRevoke'>;
+
+function RetryAction({
+	view,
+	authority,
+	operation,
+	armDelayMs = 500,
+	onToggleWorkspaceAllowance,
+	onRequestRevoke,
+}: PanelActions): ReactElement | null {
+	if (
+		view.kind !== 'ready' ||
+		operation?.kind !== 'failed' ||
+		!operation.retryAction ||
+		authority.kind !== 'can_manage'
+	)
+		return null;
+	const action = operation.retryAction;
+	const machine = view.machines.find((item) => item.enrollmentId === action.enrollmentId);
+	if (!machine) return null;
+	switch (action.kind) {
+		case 'revoke':
+			if (
+				!onRequestRevoke ||
+				!evaluateMachineRevokeEligibility(machine, authority, operation).allowed
+			)
+				return null;
+			return (
+				<RevokeButton
+					machine={machine}
+					authority={authority}
+					label="Retry"
+					armDelayMs={armDelayMs}
+					onRequestRevoke={onRequestRevoke}
+				/>
+			);
+		case 'allowance': {
+			if (
+				!onToggleWorkspaceAllowance ||
+				!evaluateWorkspaceAllowanceEligibility(machine, authority, operation).allowed
+			)
+				return null;
+			const { enrollmentId, workspaceId, nextState } = action;
+			const workspace = resolveMachineWorkspaceAllowances(machine, view.knownWorkspaces).find(
+				(row) => row.workspaceId === workspaceId,
+			);
+			if (!workspace || workspace.state === nextState) return null;
+			return (
+				<Button
+					type="button"
+					variant="secondary"
+					size="sm"
+					onClick={(): void => onToggleWorkspaceAllowance({ enrollmentId, workspaceId, nextState })}
+				>
+					Retry
+				</Button>
+			);
+		}
+		default:
+			return assertNever(action);
+	}
+}
+
+function OperationFeedback(props: PanelActions): ReactElement | null {
+	const { operation = idleMachinesOperation } = props;
+	switch (operation.kind) {
+		case 'succeeded':
+			return (
+				<div
+					role="status"
+					className="flex items-center gap-2 rounded-md border border-positive-border bg-positive-tint px-3.5 py-3 text-sm text-positive"
+				>
+					<CheckIcon className="size-4 shrink-0" aria-hidden="true" />
+					{operation.summary}
+				</div>
+			);
+		case 'failed':
+			return (
+				<Alert variant="destructive">
+					<div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3">
+						<div>
+							<AlertTitle>Machine action failed</AlertTitle>
+							<AlertDescription>{operation.message}</AlertDescription>
+						</div>
+						<RetryAction {...props} />
+					</div>
+				</Alert>
+			);
+		case 'idle':
+		case 'revoking':
+		case 'updating_allowance':
+			return null;
+		default:
+			return assertNever(operation);
+	}
+}
+
+function EnrollButton({
+	onEnrollMachine,
+	operation = idleMachinesOperation,
+	authority,
+}: MachinesPanelProps): ReactElement | null {
+	if (!onEnrollMachine) return null;
+	return (
+		<Button
+			type="button"
+			size="sm"
+			onClick={onEnrollMachine}
+			disabled={authority.kind !== 'can_manage' || isMachinesOperationBusy(operation)}
+		>
+			<PlusIcon aria-hidden="true" />
+			Enroll machine
+		</Button>
+	);
+}
+
+function MachineList(props: PanelActions): ReactElement {
+	const {
+		view,
+		authority,
+		operation = idleMachinesOperation,
+		armDelayMs = 500,
+		onRefresh,
+		onLoadMore,
+	} = props;
+	const [localFilter, setLocalFilter] = useState<MachineStateFilter>('active');
+	const [localQuery, setLocalQuery] = useState('');
+	const state = props.stateFilter ?? localFilter;
+	const query = props.searchQuery ?? localQuery;
+	const changeFilter = (next: MachineStateFilter): void => {
+		if (props.stateFilter === undefined) setLocalFilter(next);
+		props.onStateFilterChange?.(next);
+	};
+	const changeQuery = (next: string): void => {
+		if (props.searchQuery === undefined) setLocalQuery(next);
+		props.onSearchQueryChange?.(next);
+	};
+	switch (view.kind) {
+		case 'loading':
+			return (
+				<div role="status" aria-label="Loading machines" className="flex flex-col gap-4">
+					<Card padding="md">
+						<Skeleton size="block" />
+					</Card>
+					<Card padding="md">
+						<Skeleton size="block" />
+					</Card>
+				</div>
+			);
+		case 'unavailable':
+			return (
+				<Alert variant="destructive">
+					<div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
+						<AlertDescription>{view.message}</AlertDescription>
+						{onRefresh ? (
+							<Button type="button" size="sm" variant="secondary" onClick={onRefresh}>
+								Retry
+							</Button>
+						) : null}
+					</div>
+				</Alert>
+			);
+		case 'ready': {
+			if (!view.machines.length)
+				return (
+					<Card padding="md">
+						<div className="flex flex-col items-center gap-3 text-center">
+							<CpuIcon className="size-6 text-muted-foreground" aria-hidden="true" />
+							<div className="flex flex-col gap-1">
+								<p className="text-sm font-semibold">No machines enrolled yet.</p>
+								<p className="text-sm text-muted-foreground">
+									Enroll a machine to give it workspace access.
+								</p>
+							</div>
+							<EnrollButton {...props} />
+						</div>
+					</Card>
+				);
+			const counts = countMachinesByState(view.machines);
+			const filtered = filterAndSortMachines(view.machines, { state, query });
+			return (
+				<>
+					<div className="flex min-w-0 flex-wrap items-center gap-3">
+						<div className="min-w-0 flex-1 basis-80">
+							<Tabs
+								value={state}
+								onValueChange={(value: unknown): void => {
+									const next = machineStateFilterSchema.safeParse(value);
+									if (next.success) changeFilter(next.data);
+								}}
+							>
+								<TabsList layout="workbench" aria-label="Machine state">
+									<TabsTrigger size="sm" value="active">
+										Active ({counts.active})
+									</TabsTrigger>
+									<TabsTrigger size="sm" value="revoked">
+										Revoked ({counts.revoked})
+									</TabsTrigger>
+									<TabsTrigger size="sm" value="all">
+										All ({counts.all})
+									</TabsTrigger>
+								</TabsList>
+							</Tabs>
+						</div>
+						<div className="flex min-w-0 flex-1 basis-80 items-center gap-2">
+							<SearchIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+							<div className="min-w-0 flex-1">
+								<Input
+									aria-label="Search machines"
+									placeholder="Search machines or workspaces…"
+									value={query}
+									onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+										changeQuery(event.currentTarget.value)
+									}
+								/>
+							</div>
+							{query ? (
+								<div>
+									<IconTooltip label="Clear search">
+										<Button
+											type="button"
+											size="icon-xs"
+											variant="ghost"
+											aria-label="Clear search"
+											onClick={(): void => changeQuery('')}
+										>
+											<XIcon aria-hidden="true" />
+										</Button>
+									</IconTooltip>
+								</div>
+							) : null}
+						</div>
+					</div>
+					{filtered.length ? (
+						<Card padding="flush">
+							<ul aria-label="Machines" className="divide-y divide-border-subtle">
+								{filtered.map((machine: OrganizationMachineSummary): ReactElement => (
+									<MachineRow
+										key={machine.enrollmentId}
+										machine={machine}
+										knownWorkspaces={view.knownWorkspaces}
+										operation={operation}
+										authority={authority}
+										armDelayMs={armDelayMs}
+										onRequestRevoke={props.onRequestRevoke}
+										onToggleWorkspaceAllowance={props.onToggleWorkspaceAllowance}
+										onCopyId={props.onCopyId}
+									/>
+								))}
+							</ul>
+						</Card>
+					) : (
+						<Card padding="md">
+							<div className="flex flex-col items-center gap-3">
+								<p className="text-sm text-muted-foreground">No machines match your filter.</p>
+								{query || state !== 'all' ? (
+									<Button
+										type="button"
+										size="sm"
+										variant="secondary"
+										onClick={(): void => {
+											changeQuery('');
+											changeFilter('all');
+										}}
+									>
+										Clear filters
+									</Button>
+								) : null}
+							</div>
+						</Card>
+					)}
+					{view.hasMore && onLoadMore ? (
+						<div className="flex justify-center">
+							<Button
+								type="button"
+								variant="secondary"
+								size="sm"
+								aria-label={view.loadingMore ? 'Loading…' : 'Load more'}
+								disabled={view.loadingMore === true}
+								onClick={onLoadMore}
+							>
+								{view.loadingMore ? (
+									<>
+										<Spinner />
+										Loading…
+									</>
+								) : (
+									'Load more'
+								)}
+							</Button>
+						</div>
+					) : null}
+				</>
+			);
+		}
+		default:
+			return assertNever(view);
+	}
+}
+
+export function MachinesPanel(props: MachinesPanelProps): ReactElement {
+	const {
+		title = 'Machines',
+		description = 'Manage enrolled machines, workspace access, and revocations.',
+		pageTitleFromHost,
+		view,
+		authority,
+		operation = idleMachinesOperation,
+		onRefresh,
+		onRevoke,
+	} = props;
+	const [confirmId, setConfirmId] = useState<string | null>(null);
+	const requestRevoke = (machine: OrganizationMachineSummary): void =>
+		setConfirmId(machine.enrollmentId);
+	const target =
+		confirmId !== null && view.kind === 'ready' && onRevoke
+			? view.machines.find(
+					(machine) =>
+						machine.enrollmentId === confirmId &&
+						evaluateMachineRevokeEligibility(machine, authority, operation).allowed,
+				)
+			: undefined;
+	if (confirmId !== null && !target) setConfirmId(null);
+	return (
+		<section className="flex min-w-0 flex-col gap-4 wrap-anywhere">
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<div className="flex min-w-0 flex-col gap-1">
+					{pageTitleFromHost ? null : (
+						<h2 className="text-xl font-semibold tracking-tight text-foreground">{title}</h2>
+					)}
+					<p className="text-sm text-muted-foreground">{description}</p>
+				</div>
+				<div className="flex flex-wrap gap-2">
+					{onRefresh ? (
+						<Button type="button" variant="secondary" size="sm" onClick={onRefresh}>
+							<RefreshCwIcon aria-hidden="true" />
+							Refresh
+						</Button>
+					) : null}
+					{view.kind === 'ready' && !view.machines.length ? null : <EnrollButton {...props} />}
+				</div>
+			</div>
+			<AuthorityNotice {...props} />
+			<OperationFeedback {...props} onRequestRevoke={onRevoke ? requestRevoke : undefined} />
+			<MachineList {...props} onRequestRevoke={onRevoke ? requestRevoke : undefined} />
+			{target && onRevoke && view.kind === 'ready' ? (
+				<MachineRevokeDialog
+					target={target}
+					knownWorkspaces={view.knownWorkspaces}
+					onCancel={(): void => setConfirmId(null)}
+					onRevoke={onRevoke}
+				/>
+			) : null}
+		</section>
+	);
+}
