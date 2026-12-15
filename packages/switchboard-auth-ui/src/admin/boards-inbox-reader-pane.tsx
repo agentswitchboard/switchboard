@@ -21,6 +21,7 @@ import type {
 	BoardReplyTarget,
 	BoardThreadView,
 } from './boards-inbox-view-model';
+import { LoadMoreFooter, type LoadMorePaginationProps } from './load-more-pagination';
 
 /** How a post's metadata reads: Mac names where the page knows them, and times relative to now. */
 interface PostMetaContext {
@@ -113,6 +114,7 @@ function ReplyPost(props: {
 }
 
 function ThreadPosts(props: {
+	readonly postsPagination?: LoadMorePaginationProps | undefined;
 	readonly thread: BoardThreadView;
 	readonly posts: BoardLoadable<readonly BoardPostView[]> | null;
 	readonly postIdsNamingPerson: ReadonlySet<string>;
@@ -121,37 +123,52 @@ function ThreadPosts(props: {
 	const { thread, posts } = props;
 	if (posts === null || posts.kind === 'loading') return <LoadingRows label="Loading posts" />;
 	if (posts.kind === 'failed') return <FailedRead message={posts.message} />;
+	const footer = (
+		<LoadMoreFooter
+			pagination={props.postsPagination}
+			idleLabel="Load more posts"
+			loadingLabel="Loading more posts…"
+			placement={posts.value.length === 0 ? 'board-posts-empty' : 'board-posts'}
+		/>
+	);
 	if (posts.value.length === 0) {
 		return (
-			<p className="px-4.5 py-4 text-sm text-muted-foreground">No posts on this thread yet.</p>
+			<>
+				<p className="px-4.5 py-4 text-sm text-muted-foreground">No posts on this thread yet.</p>
+				{footer}
+			</>
 		);
 	}
 	const [first, ...rest] = posts.value;
 	return (
-		<ol
-			aria-label={`Posts on ${thread.title}`}
-			className="mx-auto flex w-full max-w-2xl min-w-0 flex-col px-4.5 py-4"
-		>
-			{first === undefined ? null : (
-				<BriefPost
-					post={first}
-					namesPerson={props.postIdsNamingPerson.has(first.postId)}
-					context={props.context}
-				/>
-			)}
-			{rest.map((post) => (
-				<ReplyPost
-					key={post.postId}
-					post={post}
-					namesPerson={props.postIdsNamingPerson.has(post.postId)}
-					context={props.context}
-				/>
-			))}
-		</ol>
+		<>
+			<ol
+				aria-label={`Posts on ${thread.title}`}
+				className="mx-auto flex w-full max-w-2xl min-w-0 flex-col px-4.5 py-4"
+			>
+				{first === undefined ? null : (
+					<BriefPost
+						post={first}
+						namesPerson={props.postIdsNamingPerson.has(first.postId)}
+						context={props.context}
+					/>
+				)}
+				{rest.map((post) => (
+					<ReplyPost
+						key={post.postId}
+						post={post}
+						namesPerson={props.postIdsNamingPerson.has(post.postId)}
+						context={props.context}
+					/>
+				))}
+			</ol>
+			{footer}
+		</>
 	);
 }
 
 export interface BoardsInboxReaderPaneProps {
+	readonly postsPagination?: LoadMorePaginationProps | undefined;
 	readonly thread: BoardThreadView | undefined;
 	readonly posts: BoardLoadable<readonly BoardPostView[]> | null;
 	readonly postIdsNamingPerson: ReadonlySet<string>;
@@ -265,6 +282,7 @@ export function BoardsInboxReaderPane(props: BoardsInboxReaderPaneProps): ReactE
 				</div>
 			)}
 			<ThreadPosts
+				postsPagination={props.postsPagination}
 				thread={thread}
 				posts={props.posts}
 				postIdsNamingPerson={props.postIdsNamingPerson}

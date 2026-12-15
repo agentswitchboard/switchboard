@@ -173,6 +173,42 @@ function buildJoinRequestsProps(
 }
 
 describe('WorkspacesPanel loading, empty and error states in real Chromium', () => {
+	it.each(LAYOUT_VIEWPORTS)(
+		'loads more workspaces once per request on $label',
+		async ({ viewport }) => {
+			await page.viewport(viewport.width, viewport.height);
+			const workspaces = buildWorkspaces().slice(1);
+			const onLoadMore = vi.fn();
+			const renderPanel = (loadingMore: boolean): ReactElement =>
+				inShell(
+					createElement(
+						WorkspacesPanel,
+						buildPanelProps({
+							workspaces,
+							membershipStatus: buildManagerOfFirstWorkspace(workspaces),
+							workspacesPagination: { hasMore: true, loadingMore, onLoadMore },
+						}),
+					),
+				);
+			const { rerender } = mountInBrowser(renderPanel(false));
+			const button = page.getByRole('button', { name: 'Load more workspaces', exact: true });
+			await expect.element(page.getByText('Active Workspaces (2+)')).toBeVisible();
+			await expect.element(button).toBeVisible();
+			await document.fonts.ready;
+			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+			await userEvent.click(button);
+			expect(onLoadMore).toHaveBeenCalledOnce();
+
+			rerender(renderPanel(true));
+			const pending = page.getByRole('button', { name: 'Loading more workspaces…', exact: true });
+			await expect.element(pending).toBeVisible();
+			await expect.element(pending).toBeDisabled();
+			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+			await userEvent.click(pending, { force: true });
+			expect(onLoadMore).toHaveBeenCalledOnce();
+		},
+	);
+
 	it('marks loading rows busy and disables the in-flight revoke against real clicks and keys', async () => {
 		const onSubmit = vi.fn();
 		const { container } = mountInBrowser(

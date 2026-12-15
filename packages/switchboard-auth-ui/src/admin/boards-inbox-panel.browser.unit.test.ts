@@ -120,14 +120,18 @@ declare global {
 
 const mountedRoots: Root[] = [];
 
-function mountInBrowser(element: ReactElement): void {
+function mountInBrowser(element: ReactElement): (next: ReactElement) => void {
 	const container = document.createElement('div');
 	document.body.append(container);
 	const root = createRoot(container);
 	mountedRoots.push(root);
-	flushSync(() => {
-		root.render(element);
-	});
+	const rerender = (next: ReactElement): void => {
+		flushSync(() => {
+			root.render(next);
+		});
+	};
+	rerender(element);
+	return rerender;
 }
 
 afterEach(async () => {
@@ -359,6 +363,79 @@ describe('BoardsInboxPanel incomplete reads', () => {
 });
 
 describe('BoardsInboxPanel in real Chromium', () => {
+	describe.each([DESKTOP_VIEWPORT, PHONE_VIEWPORT])(
+		'pagination at $width × $height',
+		({ width, height }) => {
+			it.each(['threads', 'mentions', 'posts'] as const)(
+				'loads more %s once per request',
+				async (subject) => {
+					await page.viewport(width, height);
+					const loadThreads = vi.fn();
+					const loadMentions = vi.fn();
+					const loadPosts = vi.fn();
+					const renderBoard = (loadingMore: boolean): ReactElement =>
+						createElement(BoardsInboxPanel, {
+							workspaces: [{ id: releaseThread.workspaceId, name: releaseThread.workspaceName }],
+							threads: { kind: 'loaded', value: [releaseThread, deployThread] },
+							inbox: { kind: 'loaded', value: [unreadItem, readItem] },
+							filter: { ...allBoardsFilter, myInboxOnly: subject === 'mentions' },
+							onFilterChange: vi.fn(),
+							selectedThreadId: subject === 'posts' ? releaseThread.threadId : null,
+							onSelectThread: vi.fn(),
+							threadPosts: subject === 'posts' ? { kind: 'loaded', value: posts } : null,
+							threadsPagination: {
+								hasMore: true,
+								loadingMore: loadingMore && subject === 'threads',
+								onLoadMore: loadThreads,
+							},
+							inboxPagination: {
+								hasMore: true,
+								loadingMore: loadingMore && subject === 'mentions',
+								onLoadMore: loadMentions,
+							},
+							threadPostsPagination: {
+								hasMore: true,
+								loadingMore: loadingMore && subject === 'posts',
+								onLoadMore: loadPosts,
+							},
+						});
+					const rerender = mountInBrowser(renderBoard(false));
+					const button = page.getByRole('button', { name: `Load more ${subject}`, exact: true });
+					await expect.element(button).toBeVisible();
+					if (subject === 'posts') {
+						await expect
+							.poll(
+								() => document.querySelectorAll('[data-board-post] input[type="checkbox"]').length,
+							)
+							.toBe(2);
+					} else if (subject === 'mentions') {
+						await expect
+							.poll(() => document.querySelector('[data-inbox-item] strong')?.textContent)
+							.toBe('review');
+					}
+					await document.fonts.ready;
+					expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+					await userEvent.click(button);
+					expect(loadThreads).toHaveBeenCalledTimes(subject === 'threads' ? 1 : 0);
+					expect(loadMentions).toHaveBeenCalledTimes(subject === 'mentions' ? 1 : 0);
+					expect(loadPosts).toHaveBeenCalledTimes(subject === 'posts' ? 1 : 0);
+
+					rerender(renderBoard(true));
+					const pending = page.getByRole('button', {
+						name: `Loading more ${subject}…`,
+						exact: true,
+					});
+					await expect.element(pending).toBeVisible();
+					await expect.element(pending).toBeDisabled();
+					expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+					await userEvent.click(pending, { force: true });
+					const callbacks = { threads: loadThreads, mentions: loadMentions, posts: loadPosts };
+					expect(callbacks[subject]).toHaveBeenCalledOnce();
+				},
+			);
+		},
+	);
+
 	it.each([
 		{ label: 'desktop', viewport: DESKTOP_VIEWPORT },
 		{ label: 'phone', viewport: PHONE_VIEWPORT },
