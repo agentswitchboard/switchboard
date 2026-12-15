@@ -15,6 +15,7 @@ import {
 	isUnmodifiedPrimaryClick,
 	MAX_PHONE_TAB_COLUMNS,
 	partitionPhoneTabItems,
+	resolveSecurityMenuItem,
 	resolveShellNavItems,
 	type ExtraNavDescriptor,
 	type ExtraNavIcon,
@@ -67,6 +68,23 @@ describe('isUnmodifiedPrimaryClick', (): void => {
 	);
 });
 
+it('resolves the account action from the host override, route handler or security URL', (): void => {
+	const shell = {
+		organizationName: 'Example',
+		account: { name: 'Ada', email: 'ada@example.test', roleLabel: 'Owner' },
+		onSignOut: vi.fn(),
+	};
+	const href = 'https://auth.example.test/me';
+	const linked = { ...shell, routeHrefs: { security: href } };
+	const routed = { ...linked, onSelectRoute: vi.fn() };
+	expect(resolveSecurityMenuItem(shell)).toEqual({ kind: 'hidden' });
+	expect(resolveSecurityMenuItem(linked)).toEqual({ kind: 'document', href });
+	expect(resolveSecurityMenuItem(routed)).toEqual({ kind: 'route' });
+	expect(resolveSecurityMenuItem({ ...routed, securityMenuItem: { kind: 'hidden' } })).toEqual({
+		kind: 'hidden',
+	});
+});
+
 const guide = {
 	kind: 'document',
 	id: 'guide',
@@ -90,6 +108,14 @@ function activeIds(items: readonly ResolvedShellNavItem[]): string[] {
 }
 
 describe('resolveShellNavItems', (): void => {
+	it('uses the first visible label without selecting it, or the product name for no items', (): void => {
+		const result = resolveShellNavItems({ visibleRoutes: [], extraNavItems: [guide, tools] });
+		expect(result.activeLabel).toBe('Guide');
+		expect(activeIds(result.items)).toEqual([]);
+		expect(resolveShellNavItems({ visibleRoutes: ['people'] }).activeLabel).toBe('People');
+		expect(resolveShellNavItems({ visibleRoutes: [] }).activeLabel).toBe('Switchboard');
+	});
+
 	it('preserves core order, filters routes and keeps the title of a hidden active route', (): void => {
 		const { items, activeLabel } = resolveShellNavItems({
 			activeRoute: 'machines',

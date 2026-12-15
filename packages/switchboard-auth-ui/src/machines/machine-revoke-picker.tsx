@@ -247,9 +247,12 @@ export function MachineRevokePicker(props: MachineRevokePickerProps): ReactEleme
 		(props.manualInvalid === true ||
 			(candidate && props.validateManualId && !props.validateManualId(candidate)));
 	const available = manual || (!props.loading && (props.unavailableMessage ?? null) === null);
-	const eligible = selected
-		? evaluateMachineRevokeEligibility(selected, authority, operation).allowed
-		: manual && authority.kind === 'can_manage' && !isMachinesOperationBusy(operation);
+	const canEnterManually =
+		manual && authority.kind === 'can_manage' && !isMachinesOperationBusy(operation);
+	const eligibility = selected
+		? evaluateMachineRevokeEligibility(selected, authority, operation)
+		: undefined;
+	const eligible = eligibility?.allowed ?? canEnterManually;
 	const target =
 		available && eligible && candidate && !invalid
 			? (selected ?? { enrollmentId: candidate })
@@ -298,7 +301,11 @@ export function MachineRevokePicker(props: MachineRevokePickerProps): ReactEleme
 				) : (
 					<PickerList props={props} selectedId={selectedId} onSelect={setSelectedId} />
 				)}
-				{invalid ? (
+				{canEnterManually && selected?.state === 'revoked' && eligibility?.allowed === false ? (
+					<p role="status" className="text-xs text-muted-foreground">
+						{eligibility.reason}
+					</p>
+				) : invalid ? (
 					<p role="alert" className="text-xs text-destructive">
 						Enter a valid enrollment ID.
 					</p>

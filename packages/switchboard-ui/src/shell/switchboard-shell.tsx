@@ -32,6 +32,7 @@ import { PhoneBottomTabBar } from './phone-bottom-tab-bar';
 import {
 	isUnmodifiedPrimaryClick,
 	partitionPhoneTabItems,
+	resolveSecurityMenuItem,
 	resolveShellNavItems,
 	type ExtraNavDescriptor,
 	type ResolvedShellNavItem,
@@ -65,10 +66,17 @@ export interface SwitchboardShellOrganization {
 	readonly roleLabel?: string;
 }
 
+export type SwitchboardSecurityMenuItem =
+	| { readonly kind: 'route'; readonly label?: string }
+	| { readonly kind: 'document'; readonly href: string; readonly label?: string }
+	| { readonly kind: 'hidden' };
+
 export interface SwitchboardShellProps {
 	readonly organizationName: string;
 	readonly activeOrganizationId?: string;
-	readonly activeRoute: SwitchboardDestination;
+	readonly activeRoute?: SwitchboardDestination | undefined;
+	/** Defaults to a route with a handler, a document with a security URL, or hidden. */
+	readonly securityMenuItem?: SwitchboardSecurityMenuItem | undefined;
 	readonly pendingApprovalCount?: number;
 	readonly account: SwitchboardShellAccount;
 	/**
@@ -100,7 +108,7 @@ export interface SwitchboardShellProps {
 	readonly organizations?: readonly SwitchboardShellOrganization[];
 	readonly switchingOrganization?: boolean;
 	readonly onSelectOrganization?: (organizationId: string) => void;
-	readonly onSelectRoute: (route: SwitchboardDestination) => void;
+	readonly onSelectRoute?: ((route: SwitchboardDestination) => void) | undefined;
 	/** Opens a custom drawer that must render `extraNavItems` beyond the first five phone tabs. */
 	readonly onOpenMobileNav?: () => void;
 	/** Opens (or folds) the agent surface from the top bar (`⌘` on phone, `⌘K` on desktop). */
@@ -150,8 +158,9 @@ const TOPBAR_CHIP_CLASS =
 function PendingApprovalsChip(props: {
 	readonly pendingCount: number;
 	readonly href?: string;
-	readonly onSelectRoute: (route: SwitchboardDestination) => void;
-}): ReactElement {
+	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
+}): ReactElement | null {
+	if (props.href === undefined && props.onSelectRoute === undefined) return null;
 	const className = cn(TOPBAR_CHIP_CLASS, 'border-warning-border bg-warning-tint text-warning');
 	const content = (
 		<>
@@ -169,7 +178,7 @@ function PendingApprovalsChip(props: {
 					data-sb-topbar-chip="approvals"
 					className={className}
 					onClick={(event: MouseEvent<HTMLAnchorElement>): void => {
-						if (!isUnmodifiedPrimaryClick(event)) return;
+						if (props.onSelectRoute === undefined || !isUnmodifiedPrimaryClick(event)) return;
 						event.preventDefault();
 						props.onSelectRoute('approvals');
 					}}
@@ -182,7 +191,7 @@ function PendingApprovalsChip(props: {
 					data-sb-topbar-chip="approvals"
 					className={className}
 					onClick={(): void => {
-						props.onSelectRoute('approvals');
+						props.onSelectRoute?.('approvals');
 					}}
 				>
 					{content}
@@ -335,7 +344,7 @@ function PhoneTopBar(props: {
 	readonly responsive: boolean;
 	readonly pendingCount: number;
 	readonly approvalsHref?: string;
-	readonly onSelectRoute: (route: SwitchboardDestination) => void;
+	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
 	readonly onOpenMenu: () => void;
 	readonly onOpenCommandBar?: () => void;
 	readonly agentOpen?: boolean;
@@ -409,6 +418,55 @@ function PhoneTopBar(props: {
 	);
 }
 
+function renderDrawerSecurityItem(
+	shell: SwitchboardShellProps,
+	closeDrawer: () => void,
+): ReactElement | null {
+	const resolved = resolveSecurityMenuItem(shell);
+	if (resolved.kind === 'hidden') return null;
+	const content = (
+		<>
+			<ShieldCheckIcon aria-hidden="true" />
+			<span>{resolved.label ?? 'Security & Passkeys'}</span>
+		</>
+	);
+	const className = buttonVariants({ variant: 'ghost', size: 'sm', align: 'start' });
+	switch (resolved.kind) {
+		case 'document':
+			return (
+				<a href={resolved.href} className={className} onClick={closeDrawer}>
+					{content}
+				</a>
+			);
+		case 'route': {
+			const href = shell.routeHrefs?.security;
+			const selectSecurity = (): void => {
+				closeDrawer();
+				shell.onSelectRoute?.('security');
+			};
+			return href === undefined ? (
+				<Button type="button" variant="ghost" size="sm" align="start" onClick={selectSecurity}>
+					{content}
+				</Button>
+			) : (
+				<a
+					href={href}
+					className={className}
+					onClick={(event: MouseEvent<HTMLAnchorElement>): void => {
+						if (shell.onSelectRoute === undefined || !isUnmodifiedPrimaryClick(event)) return;
+						event.preventDefault();
+						selectSecurity();
+					}}
+				>
+					{content}
+				</a>
+			);
+		}
+		default:
+			return resolved satisfies never;
+	}
+}
+
 /**
  * Phone slide-over drawer. Its header row has the top bar's height and border so both dividers
  * line up, and its outlined close button replaces the Sheet's floating `×`.
@@ -424,7 +482,6 @@ function PhoneNavDrawer(props: {
 	const closeDrawer = (): void => {
 		props.onOpenChange(false);
 	};
-	const securityHref = shell.routeHrefs?.security;
 	return (
 		<Sheet open={props.open} onOpenChange={props.onOpenChange}>
 			<SheetContent side="left" aria-label="Sidebar" showCloseButton={false} padding="flush">
@@ -467,35 +524,7 @@ function PhoneNavDrawer(props: {
 								<span className="text-xs text-faint-foreground">{shell.account.roleLabel}</span>
 							</div>
 						</div>
-						{securityHref !== undefined ? (
-							<a
-								href={securityHref}
-								className={buttonVariants({ variant: 'ghost', size: 'sm', align: 'start' })}
-								onClick={(event: MouseEvent<HTMLAnchorElement>): void => {
-									if (!isUnmodifiedPrimaryClick(event)) return;
-									event.preventDefault();
-									closeDrawer();
-									shell.onSelectRoute('security');
-								}}
-							>
-								<ShieldCheckIcon aria-hidden="true" />
-								<span>Security &amp; Passkeys</span>
-							</a>
-						) : (
-							<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								align="start"
-								onClick={(): void => {
-									closeDrawer();
-									shell.onSelectRoute('security');
-								}}
-							>
-								<ShieldCheckIcon aria-hidden="true" />
-								<span>Security &amp; Passkeys</span>
-							</Button>
-						)}
+						{renderDrawerSecurityItem(shell, closeDrawer)}
 						<Button
 							type="button"
 							variant="destructive"

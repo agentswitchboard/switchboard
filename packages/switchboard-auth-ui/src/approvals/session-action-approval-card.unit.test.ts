@@ -518,6 +518,9 @@ it('keeps UUID machine and session identifiers out of the primary admission rows
 	expect(container.querySelector('dl')?.textContent).toBe('Workspacerelease-labHarnessClaude Code');
 	const technical = container.querySelector('details');
 	expect(technical?.textContent).toContain('Machine ID');
-	expect(technical?.querySelector(`[title="${machineLabel}"]`)?.textContent).toBe('…000000a1');
-	expect(technical?.querySelector(`[title="${agentSessionId}"]`)?.textContent).toBe('…000000b2');
+	fireEvent.click(screen.getByText('Technical details'));
+	expect(technical?.open).toBe(true);
+	expect(
+		Array.from(technical?.querySelectorAll('dd') ?? [], (row: Element): string => row.textContent),
+	).toEqual([agentSessionId, machineLabel]);
 });

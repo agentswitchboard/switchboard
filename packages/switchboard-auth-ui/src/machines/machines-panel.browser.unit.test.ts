@@ -164,6 +164,17 @@ it.each(sizes)(
 			onCopyId: vi.fn(),
 		});
 		await expect.element(page.getByText(longMachine.label)).toBeVisible();
+		if (width === 390) {
+			const title = row(longMachine).getByRole('heading', { name: longMachine.label }).element();
+			const icon = title.previousElementSibling;
+			if (!(icon instanceof SVGSVGElement)) throw new Error('Missing machine icon');
+			const lineHeight = Number.parseFloat(getComputedStyle(title).lineHeight);
+			const titleBox = title.getBoundingClientRect();
+			const iconBox = icon.getBoundingClientRect();
+			expect(titleBox.height).toBeGreaterThan(lineHeight);
+			expect(iconBox.top).toBeGreaterThanOrEqual(titleBox.top);
+			expect(iconBox.bottom).toBeLessThanOrEqual(titleBox.top + lineHeight);
+		}
 		await expect.element(page.getByText('Status unknown')).toBeVisible();
 		await expect.element(page.getByText('gen 3').first()).toBeVisible();
 		await expect
@@ -436,7 +447,11 @@ it('validates manual IDs, rejects known revoked machines and requires explicit c
 	await expect.element(button('Revoke selected machine')).toBeDisabled();
 	await userEvent.fill(input, retired.enrollmentId);
 	await expect.element(button('Revoke selected machine')).toBeDisabled();
+	const reason = page.getByRole('status').filter({ hasText: 'This machine is already revoked.' });
+	await expect.element(reason).toBeVisible();
 	await userEvent.fill(input, '  external  ');
+	await expect.element(reason).not.toBeInTheDocument();
+	await expect.element(button('Revoke selected machine')).toBeEnabled();
 	render({ manualInvalid: true });
 	await expect.element(button('Revoke selected machine')).toBeDisabled();
 	render({ manualInvalid: false });

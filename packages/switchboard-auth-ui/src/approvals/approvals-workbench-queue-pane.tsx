@@ -227,6 +227,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 	} = props;
 	const hideHistoryCounts =
 		unavailable === true || historyUnavailable === true || props.historyCountIncomplete === true;
+	const hideAllCount = hideHistoryCounts || props.waitingCountIncomplete === true;
 	const machines = machineOptions(items);
 	const workspaces = workspaceOptions(items);
 	const hasActiveFilter =
@@ -254,7 +255,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 						{hideHistoryCounts ? 'Decided' : `Decided ${String(items.length - waitingCount)}`}
 					</TabsTrigger>
 					<TabsTrigger size="sm" value="all">
-						{hideHistoryCounts ? 'All' : `All ${String(items.length)}`}
+						{hideAllCount ? 'All' : `All ${String(items.length)}`}
 					</TabsTrigger>
 				</TabsList>
 			</Tabs>

@@ -3,7 +3,11 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createElement, type ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { MachineLoginApprovalCard } from './device-approval-cards';
+import {
+	ApprovalsHomeView,
+	DeviceApprovedCard,
+	MachineLoginApprovalCard,
+} from './device-approval-cards';
 
 beforeEach((): void => {
 	vi.useFakeTimers();
@@ -49,6 +53,66 @@ function advanceTime(milliseconds: number): void {
 		vi.advanceTimersByTime(milliseconds);
 	});
 }
+
+it.each([
+	{
+		overrides: {},
+		device: '/device',
+		workspaces: '/organization-admin',
+		approvals: '/approvals',
+		review: '/device?user_code=A%2BB',
+	},
+	{
+		overrides: {
+			deviceHref: 'https://auth.example.test/device?from=inbox',
+			workspacesHref: 'https://admin.example.test/workspaces',
+			approvalsHref: 'https://app.example.test/approvals',
+		},
+		device: 'https://auth.example.test/device?from=inbox',
+		workspaces: 'https://admin.example.test/workspaces',
+		approvals: 'https://app.example.test/approvals',
+		review: 'https://auth.example.test/device?from=inbox&user_code=A%2BB',
+	},
+])(
+	'routes login links and the entry form through $device',
+	({ overrides, device, workspaces, approvals, review }): void => {
+		const login = { userCode: 'A+B', machineLabel: 'Laptop' };
+		const home = {
+			organizationName: 'Example',
+			canApproveMachines: true,
+			pendingLogins: [login],
+			...overrides,
+		};
+		const { container, rerender } = render(createElement(ApprovalsHomeView, home));
+		expect(screen.getByRole('link', { name: 'Review' }).getAttribute('href')).toBe(review);
+		expect(container.querySelector('form')?.getAttribute('action')).toBe(device);
+		rerender(createElement(ApprovalsHomeView, { ...home, showCodeEntry: false }));
+		expect(
+			screen.getByRole('link', { name: 'Enter a code from your machine' }).getAttribute('href'),
+		).toBe(device);
+		rerender(
+			createElement(MachineLoginApprovalCard, {
+				...login,
+				...overrides,
+				workspaces: [],
+				status: 'waiting',
+				onApprove: vi.fn(),
+				onDeny: vi.fn(),
+			}),
+		);
+		expect(screen.getByRole('link').getAttribute('href')).toBe(workspaces);
+		rerender(
+			createElement(DeviceApprovedCard, {
+				...overrides,
+				label: login.machineLabel,
+				organization: 'Example',
+			}),
+		);
+		expect(screen.getByRole('link', { name: 'Back to Approvals' }).getAttribute('href')).toBe(
+			approvals,
+		);
+	},
+);
 
 describe('MachineLoginApprovalCard collapse completion', (): void => {
 	it('uses the latest callback once without restarting either collapse timer', (): void => {

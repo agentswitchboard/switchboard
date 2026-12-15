@@ -25,14 +25,14 @@ afterEach(async (): Promise<void> => {
 	await page.viewport(1280, 800);
 });
 
-function mountShell(
-	overrides: Partial<SwitchboardShellProps>,
-): SwitchboardShellProps['onSelectRoute'] {
+type SelectRoute = NonNullable<SwitchboardShellProps['onSelectRoute']>;
+
+function mountShell(overrides: Partial<SwitchboardShellProps>): SelectRoute {
 	const container = document.createElement('div');
 	document.body.append(container);
 	const root = createRoot(container);
 	roots.push(root);
-	const onSelectRoute = vi.fn<SwitchboardShellProps['onSelectRoute']>();
+	const onSelectRoute = vi.fn<SelectRoute>();
 	flushSync((): void => {
 		root.render(
 			createElement(SwitchboardShell, {
@@ -154,6 +154,67 @@ it('separates Refresh from the command trigger at 1024px with view controls', as
 });
 
 describe('SwitchboardShell route links', (): void => {
+	it.each(['desktop', 'phone'])(
+		'leaves the security document link native on %s',
+		async (mode: string): Promise<void> => {
+			const phone = mode === 'phone';
+			if (phone) await page.viewport(390, 844);
+			const href = 'https://auth.example.test/me';
+			const onSelectRoute = mountShell({
+				activeRoute: undefined,
+				visibleRoutes: [],
+				...(phone ? { onSelectRoute: undefined } : {}),
+				extraNavItems: [{ kind: 'document', id: 'admin', label: 'Admin', href: '#admin' }],
+				securityMenuItem: { kind: 'document', href, label: 'Account security' },
+			});
+			expect(requireElement(`[data-sb-top-bar="${mode}"] [data-sb-page-title]`).textContent).toBe(
+				'Admin',
+			);
+			if (phone) await openDrawer();
+			else await userEvent.click(page.getByRole('button', { name: 'Account menu' }));
+			const link = requireLink(
+				phone ? '[data-sb-drawer-account] a' : '[role="menuitem"][href]',
+				href,
+			);
+			expect(link.textContent).toContain('Account security');
+			expect(await clickLink(link)).toBe(false);
+			if (!phone) expect(onSelectRoute).not.toHaveBeenCalled();
+			await expect.element(page.getByRole(phone ? 'dialog' : 'menu')).not.toBeInTheDocument();
+		},
+	);
+
+	it('allows native core, chip and security links without a route handler', async (): Promise<void> => {
+		mountShell({ onSelectRoute: undefined, activeRoute: undefined });
+		expect(await clickLink(requireLink('[data-sb-rail-item="people"]', '#people'))).toBe(false);
+		expect(await clickLink(requireLink('[data-sb-top-bar="desktop"] a', '#approvals'))).toBe(false);
+		expect(await clickLink(await openAccountLink())).toBe(false);
+	});
+
+	it('omits empty tabs and unavailable actions on an unrouted phone', async (): Promise<void> => {
+		await page.viewport(390, 844);
+		mountShell({
+			visibleRoutes: [],
+			routeHrefs: {},
+			activeRoute: undefined,
+			onSelectRoute: undefined,
+		});
+		expect(document.querySelector('[data-sb-phone-tab-bar]')).toBeNull();
+		expect(document.querySelector('[data-sb-topbar-chip="approvals"]')).toBeNull();
+		await openDrawer();
+		expect(requireElement('[data-sb-drawer-account]').textContent).not.toContain(
+			'Security & Passkeys',
+		);
+	});
+
+	it('hides security even with a route and keeps one account separator', async (): Promise<void> => {
+		mountShell({ securityMenuItem: { kind: 'hidden' } });
+		await userEvent.click(page.getByRole('button', { name: 'Account menu' }));
+		const menu = page.getByRole('menu');
+		await expect.element(menu.getByRole('menuitem', { name: 'Sign out' })).toBeVisible();
+		expect(menu.getByRole('menuitem').elements()).toHaveLength(1);
+		expect(menu.getByRole('separator').elements()).toHaveLength(1);
+	});
+
 	it.each([
 		{
 			label: 'rail',
@@ -234,7 +295,7 @@ describe('SwitchboardShell route links', (): void => {
 });
 
 function mountExtras(visibleRoutes?: readonly SwitchboardDestination[]): {
-	readonly onSelectRoute: SwitchboardShellProps['onSelectRoute'];
+	readonly onSelectRoute: SelectRoute;
 	readonly onSelect: (id: string, href: string) => void;
 } {
 	const onSelect = vi.fn<(id: string, href: string) => void>();

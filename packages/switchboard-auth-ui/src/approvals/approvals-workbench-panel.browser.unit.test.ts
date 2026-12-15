@@ -8,7 +8,10 @@ import { ProviderApprovalCard } from './approval-cards';
 import type { ApprovalRequestRecord } from './approval-schema';
 import { RefreshApprovals } from './approvals-workbench-controls';
 import type { ApprovalsViewMode } from './approvals-workbench-model';
-import { ApprovalsWorkbenchPanel } from './approvals-workbench-panel';
+import {
+	ApprovalsWorkbenchPanel,
+	type ApprovalsWorkbenchPanelProps,
+} from './approvals-workbench-panel';
 
 let root: Root | undefined;
 function approval(
@@ -34,7 +37,10 @@ function mount(
 	topBanner?: ReactNode,
 	includeDecisions = true,
 	dockOverrideSlot?: ReactNode,
-	partialCounts = false,
+	options: Pick<
+		ApprovalsWorkbenchPanelProps,
+		'waitingCountIncomplete' | 'historyCountIncomplete' | 'deviceHref'
+	> = {},
 ): (mode: ApprovalsViewMode, historyUnavailable?: boolean) => void {
 	const container = document.createElement('div');
 	container.className = 'flex h-dvh min-w-0 flex-col';
@@ -74,8 +80,7 @@ function mount(
 					onDecide: vi.fn(),
 					viewMode,
 					historyUnavailable,
-					waitingCountIncomplete: partialCounts,
-					historyCountIncomplete: partialCounts,
+					...options,
 					topBanner,
 					dockOverrideSlot,
 				}),
@@ -165,12 +170,29 @@ it('filters a desktop queue and scrolls the framed stack to the selected machine
 });
 
 it('shows a lower bound for waiting and omits totals while more sessions are available', () => {
-	mount(undefined, true, undefined, true);
+	mount(undefined, true, undefined, { waitingCountIncomplete: true, historyCountIncomplete: true });
 	expect(Array.from(document.querySelectorAll('[role="tab"]'), (tab) => tab.textContent)).toEqual([
 		'Waiting 9+',
 		'Decided',
 		'All',
 	]);
+});
+
+it('keeps the decided count when only the waiting count is incomplete', (): void => {
+	mount(undefined, true, undefined, { waitingCountIncomplete: true });
+	expect(
+		Array.from(
+			document.querySelectorAll('[role="tab"]'),
+			(tab: Element): string => tab.textContent,
+		),
+	).toEqual(['Waiting 9+', 'Decided 1', 'All']);
+});
+
+it('routes machine review to the supplied device page with its query intact', (): void => {
+	mount(undefined, true, undefined, { deviceHref: 'https://auth.example.test/device?from=queue' });
+	expect(element('[data-sb-approval-kind="machineLogin"] a').getAttribute('href')).toBe(
+		'https://auth.example.test/device?from=queue&user_code=A%2BB',
+	);
 });
 
 it('keeps waiting rows and reports unavailable history on Decided', async (): Promise<void> => {
@@ -416,12 +438,18 @@ it.each([
 			expect(context.querySelector(`[title="${sessionId}"]`)?.textContent).toBe('…000000b2');
 			expect(context.querySelector(`[title="${machineLabel}"]`)?.textContent).toBe('…000000a1');
 		}
-		for (const id of ['join', 'admit']) {
+		async function checkTechnicalDetails(id: string): Promise<void> {
 			const card = element(`[data-sb-approval-card="${id}"]`);
 			expect(card.innerText).not.toMatch(/…000000a1|…000000b2|019a3dce/u);
 			expect(card.querySelector('details')?.open).toBe(false);
+			await userEvent.click(page.elementLocator(card).getByText('Technical details'));
+			expect(card.querySelector('details')?.open).toBe(true);
+			expect(card.innerText).toContain(sessionId);
+			expect(card.innerText).toContain(machineLabel);
 			expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
 		}
+		await checkTechnicalDetails('join');
+		await checkTechnicalDetails('admit');
 		checkWidth();
 	},
 );

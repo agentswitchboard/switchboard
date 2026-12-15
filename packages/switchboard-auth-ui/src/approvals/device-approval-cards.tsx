@@ -40,6 +40,7 @@ export interface MachineLoginWorkspaceChoice {
 }
 
 export interface MachineLoginApprovalCardProps extends ApprovalDetailsInteraction {
+	readonly workspacesHref?: string;
 	readonly userCode: string;
 	readonly machineLabel: string;
 	readonly organizationName?: string;
@@ -233,7 +234,7 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 							<div className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-input px-3.5 py-3 text-sm text-muted-foreground">
 								<p>This organization has no active workspaces.</p>
 								<a
-									href="/organization-admin"
+									href={props.workspacesHref ?? '/organization-admin'}
 									className="text-xs font-medium text-primary-text hover:underline"
 								>
 									Create a workspace in Workspaces →
@@ -364,6 +365,19 @@ export interface PendingMachineLoginRow {
 
 export interface PendingMachineLoginsCardProps {
 	readonly pendingLogins: readonly PendingMachineLoginRow[];
+	readonly deviceHref?: string;
+}
+
+export function buildDeviceCodeHref(baseHref: string, userCode: string): string {
+	const hashIndex = baseHref.indexOf('#');
+	const page = hashIndex < 0 ? baseHref : baseHref.slice(0, hashIndex);
+	const fragment = hashIndex < 0 ? '' : baseHref.slice(hashIndex);
+	const separator = page.includes('?')
+		? page.endsWith('?') || page.endsWith('&')
+			? ''
+			: '&'
+		: '?';
+	return `${page}${separator}user_code=${encodeURIComponent(userCode)}${fragment}`;
 }
 
 /** Pending machine logins, each with a `Review` link to its `/device` page. No heading or form. */
@@ -392,7 +406,7 @@ export function PendingMachineLoginsCard(props: PendingMachineLoginsCardProps): 
 							</TableCell>
 							<TableCell>
 								<a
-									href={`/device?user_code=${encodeURIComponent(userCode)}`}
+									href={buildDeviceCodeHref(props.deviceHref ?? '/device', userCode)}
 									className={buttonVariants({ variant: 'secondary', size: 'sm' })}
 								>
 									Review
@@ -407,6 +421,7 @@ export function PendingMachineLoginsCard(props: PendingMachineLoginsCardProps): 
 }
 
 export interface ApprovalsHomeViewProps {
+	readonly deviceHref?: string;
 	readonly organizationName: string;
 	readonly canApproveMachines: boolean;
 	readonly pendingLogins: readonly PendingMachineLoginRow[];
@@ -419,6 +434,7 @@ export interface ApprovalsHomeViewProps {
 }
 
 export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
+	const deviceHref = props.deviceHref ?? '/device';
 	const viewMarker = props.viewMarker ?? 'approvals-home';
 	const showCodeEntry = props.showCodeEntry ?? true;
 
@@ -432,7 +448,7 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 			</div>
 
 			{props.pendingLogins.length > 0 ? (
-				<PendingMachineLoginsCard pendingLogins={props.pendingLogins} />
+				<PendingMachineLoginsCard pendingLogins={props.pendingLogins} deviceHref={deviceHref} />
 			) : (
 				<Card padding="md">
 					<div className="flex items-start gap-3">
@@ -451,7 +467,7 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 
 			{props.canApproveMachines && !showCodeEntry ? (
 				<div className="flex">
-					<a href="/device" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+					<a href={deviceHref} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
 						<span>Enter a code from your machine</span>
 						<ArrowRightIcon aria-hidden="true" />
 					</a>
@@ -460,7 +476,7 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 
 			{props.canApproveMachines && showCodeEntry ? (
 				<Card padding="md">
-					<form method="get" action="/device" className="flex flex-col gap-3">
+					<form method="get" action={deviceHref} className="flex flex-col gap-3">
 						<div className="flex flex-col gap-1.5">
 							<label
 								htmlFor="device-code-entry"
@@ -491,6 +507,7 @@ export function ApprovalsHomeView(props: ApprovalsHomeViewProps): ReactElement {
 }
 
 export function DeviceApprovedCard(props: {
+	readonly approvalsHref?: string;
 	readonly label: string;
 	readonly organization: string;
 	readonly workspaceCount?: number;
@@ -523,7 +540,10 @@ export function DeviceApprovedCard(props: {
 					) : null}
 				</div>
 				<div className="flex">
-					<a href="/approvals" className={buttonVariants({ variant: 'secondary' })}>
+					<a
+						href={props.approvalsHref ?? '/approvals'}
+						className={buttonVariants({ variant: 'secondary' })}
+					>
 						Back to Approvals
 					</a>
 				</div>

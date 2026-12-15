@@ -195,7 +195,7 @@ describe('SessionJoinApprovalCard', () => {
 		expect(requireDetailValue(card, 'Workspace')).toBe('staging');
 	});
 
-	it('shows the UUID tails in technical details and keeps both full titles', (): void => {
+	it('shows both full UUIDs in expanded technical details', (): void => {
 		const request = buildSessionJoinRequest({
 			sessionId: '019a3dce-2000-7000-8000-0000000000b2',
 			machineLabel: '019a3dce-2000-7000-8000-0000000000a1',
@@ -206,13 +206,10 @@ describe('SessionJoinApprovalCard', () => {
 		const card = requireCard(container, request.requestId);
 		expect(card.querySelector('dl')?.textContent).toBe('WorkspacestagingHarnessclaude-code');
 		const technical = card.querySelector('details');
-		expect(technical?.querySelector(`[title="${request.sessionId}"]`)?.textContent).toBe(
-			'…000000b2',
-		);
-		expect(technical?.querySelector(`[title="${request.machineLabel}"]`)?.textContent).toBe(
-			'…000000a1',
-		);
-		expect(requireDetailValue(card, 'Machine ID')).toBe('…000000a1');
+		fireEvent.click(within(card).getByText('Technical details'));
+		expect(technical?.open).toBe(true);
+		expect(requireDetailValue(card, 'Session ID')).toBe(request.sessionId);
+		expect(requireDetailValue(card, 'Machine ID')).toBe(request.machineLabel);
 	});
 
 	it('shortens both UUIDs in the collapsed decided summary', (): void => {
