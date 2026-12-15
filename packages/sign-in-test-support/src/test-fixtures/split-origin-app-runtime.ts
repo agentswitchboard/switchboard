@@ -12,7 +12,6 @@ import {
 	user,
 	personLinkCalls,
 } from '@agent-collaboration/sign-in-core';
-import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
 import { getCookies } from 'better-auth/cookies';
 import { makeSignature } from 'better-auth/crypto';
 import { eq } from 'drizzle-orm';
@@ -26,6 +25,10 @@ import {
 import { z } from 'zod';
 
 import { createControlledCentralProvisioning } from '#sign-in-test-support/test-fixtures/controlled-central-provisioning';
+import {
+	controlledSignInClock,
+	controlledWorkerDateScript,
+} from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
 import { textBindings } from '#sign-in-test-support/test-fixtures/local-auth-configuration';
 import {
 	relayUpgrade,
@@ -90,8 +93,8 @@ export async function startSplitOriginAppRuntime(props: {
 }> {
 	const root = fileURLToPath(new URL('../../../../', import.meta.url));
 	const directory = await mkdtemp(path.join(tmpdir(), 'split-origin-app-proof-'));
-	const clock = createWebSignInCapabilities().clock;
-	const tls = createSplitOriginCertificate(clock.now());
+	const clock = controlledSignInClock;
+	const tls = createSplitOriginCertificate();
 	let challengedCreate = false;
 	let createCount = 0;
 	const createWaiters: { readonly count: number; readonly resolve: () => void }[] = [];
@@ -321,7 +324,7 @@ export async function startSplitOriginAppRuntime(props: {
 					config: {
 						type: 'worker',
 						name: 'auth-worker',
-						manifest: workerManifest(authBundle),
+						manifest: workerManifest(controlledWorkerDateScript() + '\n' + authBundle),
 						compatibilityDate: '2026-08-15',
 						compatibilityFlags: ['nodejs_compat'],
 						env: {
@@ -369,7 +372,7 @@ export async function startSplitOriginAppRuntime(props: {
 					config: {
 						type: 'worker',
 						name: 'app-worker',
-						manifest: workerManifest(appBundle),
+						manifest: workerManifest(controlledWorkerDateScript() + '\n' + appBundle),
 						compatibilityDate: '2026-08-15',
 						compatibilityFlags: ['nodejs_compat'],
 						env: {

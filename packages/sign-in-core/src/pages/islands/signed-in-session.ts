@@ -123,8 +123,15 @@ export function createSignedInSession(props: {
 					});
 					if (!response.ok) throw new Error(signOutFailureMessage);
 					const result = z.strictObject({ endSessionUrl: z.string() }).parse(await response.json());
-					const endSession = new URL(result.endSessionUrl);
+					const target = result.endSessionUrl;
+					if (/[\\#\p{Cc}\s]/u.test(target)) throw new Error(signOutFailureMessage);
+					if (target.startsWith('/') && !target.startsWith('//')) {
+						leave(target, replaceDocument, cleanup);
+						return;
+					}
+					const endSession = URL.parse(target);
 					if (
+						endSession === null ||
 						endSession.origin !== props.authOrigin ||
 						endSession.pathname !== '/api/auth/switchboard/end-session' ||
 						endSession.username !== '' ||

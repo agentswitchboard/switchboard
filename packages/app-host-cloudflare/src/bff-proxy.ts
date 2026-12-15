@@ -71,7 +71,17 @@ export async function respondToBffProxy(
 				context.configuration.appOrigin,
 			).href,
 		});
-		if (!revoked.ok) return appBffRefusal(revoked.refusal);
+		if (!revoked.ok) {
+			if (revoked.refusal.kind !== 'session-revoked' && revoked.refusal.kind !== 'session-expired')
+				return appBffRefusal(revoked.refusal);
+			const clear = appSetCookie(appSessionCookieName, '', 0);
+			return request.headers.get('accept')?.includes('application/json')
+				? Response.json(
+						{ endSessionUrl: context.configuration.postLogoutRedirectPath },
+						{ headers: { 'cache-control': 'no-store', 'set-cookie': clear } },
+					)
+				: appRedirect(context.configuration.postLogoutRedirectPath, [clear]);
+		}
 		return request.headers.get('accept')?.includes('application/json')
 			? Response.json(
 					{ endSessionUrl: revoked.endSessionUrl },

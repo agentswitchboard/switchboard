@@ -1,7 +1,7 @@
 import { createHash, generateKeyPairSync, randomBytes, sign, X509Certificate } from 'node:crypto';
 
 /** Test-only X.509 v3 / EC P-256 certificate; private material stays in memory. */
-export function createSplitOriginCertificate(now: number): {
+export function createSplitOriginCertificate(): {
 	readonly certificate: string;
 	readonly privateKey: string;
 	readonly spkiSha256: string;
@@ -63,7 +63,7 @@ export function createSplitOriginCertificate(now: number): {
 		der(0x02, Buffer.concat([Buffer.from([1]), randomBytes(16)])),
 		algorithm,
 		name,
-		sequence(utcTime(now - 86_400_000), utcTime(now + 86_400_000)),
+		sequence(utcTime(Date.UTC(2025, 0, 1)), utcTime(Date.UTC(2035, 0, 1))),
 		name,
 		spki,
 		extensions,

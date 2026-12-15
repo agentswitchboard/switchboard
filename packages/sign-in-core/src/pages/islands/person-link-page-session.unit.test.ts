@@ -1,6 +1,10 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import {
+	signOutFailureMessage,
+	signedInNavigationStateSchema,
+} from '#sign-in-core/contracts/sign-in-navigation';
 import {
 	openBrowserPersonLink,
 	type BrowserPersonLinkPorts,
@@ -8,6 +12,9 @@ import {
 import { createOrganizationAdminLink } from '#sign-in-core/pages/islands/organization-admin-calls';
 import { personLinkReconnectCloseCode } from '#sign-in-core/person-link/person-link-calls';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+
+import { createSignedInQueryClient } from './person-link-query-factories';
+import { createSignedInSession } from './signed-in-session';
 
 /**
  * A page session's calls share one minted link (Lead, 29 Nov, decision 5a): both mints share one
@@ -113,6 +120,8 @@ const noSecondFactor = async (): Promise<boolean> => false;
 
 afterEach(() => {
 	AnsweringWebSocket.constructed.length = 0;
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 });
 
 it('a page making several calls mints once, opens one socket and correlates every call on it', async (): Promise<void> => {
@@ -162,3 +171,86 @@ it('mints again only after central closes the shared socket, and then reuses the
 		'bearer.token-2',
 	]);
 });
+
+const authOrigin = 'https://auth.example.invalid';
+const proofTarget =
+	authOrigin +
+	'/api/auth/switchboard/end-session?end_session_proof=synthetic-proof&post_logout_redirect_uri=https%3A%2F%2Fapp.example.invalid%2Fsigned-out';
+function splitOriginSession(endSessionUrl: string): {
+	readonly session: ReturnType<typeof createSignedInSession>;
+	readonly replaceDocument: ReturnType<typeof vi.fn>;
+	readonly queryClient: ReturnType<typeof createSignedInQueryClient>;
+	readonly request: ReturnType<typeof vi.fn>;
+} {
+	const queryClient = createSignedInQueryClient();
+	queryClient.setQueryData(['private-session-data'], 'synthetic');
+	const replaceDocument = vi.fn();
+	const request = vi.fn(async () => Response.json({ endSessionUrl }));
+	vi.stubGlobal('fetch', request);
+	const choice = { organizationId, organizationName: 'Synthetic organization', role: 'owner' };
+	const session = createSignedInSession({
+		navigation: signedInNavigationStateSchema.parse({
+			page: '/approvals',
+			activeOrganization: choice,
+			choices: [choice],
+			showOrganizationAdmin: true,
+			destinations: ['/approvals', '/me'],
+		}),
+		ports: {
+			openPersonLink: async () => ({ kind: 'not-opened' }),
+			nextId: () => '019a3dce-2000-7000-8000-000000000001',
+		},
+		queryClient,
+		replaceDocument,
+		authOrigin,
+		pathname: () => '/approvals',
+	});
+	return { session, replaceDocument, queryClient, request };
+}
+
+it.each(['/signed-out', proofTarget])(
+	'accepts the verified split-origin sign-out target %s and clears the session before navigation',
+	async (target) => {
+		const { session, replaceDocument, queryClient, request } = splitOriginSession(target);
+		try {
+			await session.signOut();
+			expect(request).toHaveBeenCalledExactlyOnceWith('/auth/sign-out', {
+				method: 'POST',
+				headers: { accept: 'application/json' },
+				redirect: 'manual',
+			});
+			expect(replaceDocument).toHaveBeenCalledExactlyOnceWith(target);
+			expect(session.store.isActive()).toBe(false);
+			expect(queryClient.getQueryCache().getAll()).toEqual([]);
+		} finally {
+			session.store.close();
+			queryClient.clear();
+		}
+	},
+);
+
+it.each([
+	'//evil.example.invalid',
+	'/\\evil.example.invalid',
+	'/signed-out#frag',
+	'/signed-out\u0000',
+	'/signed out',
+	'https://evil.example.invalid/api/auth/switchboard/end-session',
+	authOrigin + '/wrong-path',
+	'https://user:password@auth.example.invalid/api/auth/switchboard/end-session',
+	authOrigin + '/api/auth/switchboard/end-session#frag',
+])(
+	'rejects untrusted split-origin sign-out target %s without destroying the active session',
+	async (target) => {
+		const { session, replaceDocument, queryClient } = splitOriginSession(target);
+		try {
+			await expect(session.signOut()).rejects.toThrow(signOutFailureMessage);
+			expect(replaceDocument).not.toHaveBeenCalled();
+			expect(session.store.isActive()).toBe(true);
+			expect(queryClient.getQueryData(['private-session-data'])).toBe('synthetic');
+		} finally {
+			session.store.close();
+			queryClient.clear();
+		}
+	},
+);

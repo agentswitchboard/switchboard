@@ -1,3 +1,4 @@
+import { getCookies } from 'better-auth/cookies';
 import { makeSignature } from 'better-auth/crypto';
 import { eq } from 'drizzle-orm';
 import { decodeJwt } from 'jose';
@@ -12,8 +13,6 @@ import {
 	type OrganizationBffAnswer,
 } from '#sign-in-core/better-auth/auth-bff-contracts';
 import { mintEndSessionProof } from '#sign-in-core/better-auth/end-session-proof';
-import { createSignInProvider } from '#sign-in-core/better-auth/provider-configuration';
-import { createProviderRequestState } from '#sign-in-core/better-auth/provider-request-state';
 import {
 	createSignInHttpHandler,
 	type SignInHttpConfiguration,
@@ -24,6 +23,7 @@ import {
 } from '#sign-in-core/better-auth/sign-in-navigation';
 import { requireStoredValue } from '#sign-in-core/better-auth/store-result-adapters';
 import { personLinkTokenAnswerSchema } from '#sign-in-core/contracts/person-link-mint';
+import { trustedSignInClientAddressHeader } from '#sign-in-core/contracts/sign-in-client-address';
 import { switchboardEndSessionPath } from '#sign-in-core/contracts/sign-in-navigation';
 import {
 	signedInRouteAnswerSchema,
@@ -66,6 +66,8 @@ export function createAuthBffService(configuration: SignInHttpConfiguration): {
 		input: SessionInput & { readonly postLogoutRedirectUri: string },
 	) => Promise<AuthBffResult<{ readonly endSessionProof: string; readonly endSessionUrl: string }>>;
 } {
+	const sessionCookieName = getCookies({ baseURL: configuration.configuration.issuer }).sessionToken
+		.name;
 	async function liveSession(
 		input: SessionInput,
 	): Promise<AuthBffResult<{ readonly current: LiveOwnerSession }>> {
@@ -95,17 +97,12 @@ export function createAuthBffService(configuration: SignInHttpConfiguration): {
 		path: string,
 		body?: object,
 	): Promise<Response> {
-		const provider = createSignInProvider({
-			...configuration,
-			requestState: createProviderRequestState(),
-			authority: { kind: 'public' },
-		});
-		const context = await provider.$context;
 		const signature = await makeSignature(current.session.token, configuration.secret);
 		const headers = new Headers({
-			cookie: `${context.authCookies.sessionToken.name}=${encodeURIComponent(`${current.session.token}.${signature}`)}`,
+			cookie: `${sessionCookieName}=${encodeURIComponent(`${current.session.token}.${signature}`)}`,
 			origin: configuration.configuration.issuer,
 			'sec-fetch-site': 'same-origin',
+			[trustedSignInClientAddressHeader]: 'bff-person:' + current.user.id,
 		});
 		if (body !== undefined) headers.set('content-type', 'application/json');
 		return createSignInHttpHandler(configuration)(

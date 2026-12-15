@@ -3,6 +3,7 @@ import { chromium, type Browser } from 'playwright';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { initialSignInTestTime } from '#sign-in-test-support/test-fixtures/controlled-sign-in-time';
 import { startSplitOriginAppRuntime } from '#sign-in-test-support/test-fixtures/split-origin-app-runtime';
 import {
 	withSplitOriginBrowserDiagnostics,
@@ -39,6 +40,7 @@ const composeBody = {
 it('starts production auth/app workerd bindings and completes confidential PKCE over the real D1 store without Chromium', async () => {
 	const runtime = await startSplitOriginAppRuntime({ sessionAge: 'day-old' });
 	try {
+		expect(runtime.now()).toBe(initialSignInTestTime);
 		const tls = await runtime.httpsRequest('auth.switchboard.test', '/api/auth/jwks');
 		expect(tls.status).toBe(200);
 		expect(
@@ -72,6 +74,16 @@ it('starts production auth/app workerd bindings and completes confidential PKCE 
 			.find((cookie) => cookie.startsWith('__Host-sb_app_session='));
 		expect(appCookie).toContain('HttpOnly; Secure; SameSite=Lax; Path=/');
 		expect(appCookie).not.toMatch(/Domain=/iu);
+		const appHandle = await readAppSession(
+			z.string().parse(appCookie?.split(';')[0]).slice('__Host-sb_app_session='.length),
+			runtime.now(),
+			{
+				keys: appSessionKeysSchema.parse(runtime.currentKeys()),
+				appOrigin: runtime.appOrigin,
+				crypto,
+			},
+		);
+		expect(appHandle?.issuedAt).toBe(initialSignInTestTime);
 		const page = await runtime.dispatch(runtime.appOrigin + '/approvals', {
 			headers: { cookie: appCookie?.split(';')[0] ?? '' },
 		});
@@ -175,6 +187,7 @@ it('starts production auth/app workerd bindings and completes confidential PKCE 
 			audience: runtime.appOrigin,
 			currentDate: new Date(runtime.now()),
 		});
+		expect(verified.payload.iat).toBe(initialSignInTestTime / 1000);
 		expect(verified.payload).toMatchObject({
 			aud: runtime.appOrigin,
 			sid: runtime.sid,
@@ -240,6 +253,24 @@ it('starts production auth/app workerd bindings and completes confidential PKCE 
 		expect(
 			z.object({ session: z.object({ id: z.string() }) }).parse(await otherLive.json()).session.id,
 		).toBe(runtime.otherSession.sid);
+		const revokedDocument = await runtime.dispatch(runtime.appOrigin + '/approvals', {
+			headers: { cookie: z.string().parse(appCookie?.split(';')[0]) },
+		});
+		expect(revokedDocument.status).toBe(303);
+		expect(revokedDocument.headers.get('location')).toBe('/auth/login?returnTo=%2Fapprovals');
+		expect(
+			revokedDocument.headers
+				.getSetCookie()
+				.some(
+					(cookie) => cookie.startsWith('__Host-sb_app_session=;') && cookie.includes('Max-Age=0'),
+				),
+		).toBe(true);
+		const repeatedSignOut = await runtime.revoke(z.string().parse(appCookie?.split(';')[0]));
+		expect(repeatedSignOut.status).toBe(200);
+		expect(await repeatedSignOut.json()).toEqual({ endSessionUrl: '/signed-out' });
+		expect(
+			repeatedSignOut.headers.getSetCookie().some((cookie) => cookie.includes('Max-Age=0')),
+		).toBe(true);
 		const confused = new URL(endSessionUrl);
 		confused.searchParams.set('end_session_proof', token);
 		expect((await runtime.dispatch(confused.href, { headers: authHeaders })).status).toBe(403);
