@@ -1,0 +1,267 @@
+// @vitest-environment jsdom
+import { act, createElement, Suspense } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { it, expect, afterEach, vi } from 'vitest';
+
+import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+
+import { renderMachinesIsland } from './machines-island';
+import {
+	scriptedCentral,
+	organizationId,
+	firstOperationId,
+	workspaceEntry,
+	element,
+	type ScriptedCentral,
+} from './organization-admin-test-harness';
+import {
+	createPersonLinkStore,
+	PersonLinkStoreProvider,
+	type PersonLinkStore,
+} from './person-link-store';
+import { signedInAppStateSchema } from './sign-in-island-state';
+
+const chunk = vi.hoisted(() => Promise.withResolvers<void>());
+vi.mock('./machines-topology-chunk', async () => {
+	await chunk.promise;
+	return { default: () => createElement('div', null, 'Loaded topology') };
+});
+
+const machineId = '019a3dce-2000-7000-8000-0000000000bb';
+const workspaceId = '019a3dce-2000-7000-8000-0000000000cc';
+const machine = {
+	machineId,
+	enrollmentId: firstOperationId,
+	enrollmentGeneration: 1,
+	label: 'Studio',
+	state: 'active',
+	presence: { kind: 'unknown' },
+	allowedWorkspaces: [],
+	createdAtMillis: 1,
+	updatedAtMillis: 2,
+};
+const other = {
+	...machine,
+	label: 'Laptop',
+	machineId: '019a3dce-2000-7000-8000-0000000000dd',
+	enrollmentId: '019a3dce-2000-7000-8000-0000000000ee',
+};
+const catalog = { workspaces: [workspaceEntry(workspaceId, 'Design')], next: null };
+const first = { machines: [machine], next: machineId };
+const second = { machines: [{ ...machine, label: 'Duplicate' }, other], next: null };
+
+let root: Root | undefined;
+const stores: PersonLinkStore[] = [];
+afterEach(async () => {
+	await act(async () => root?.unmount());
+	root = undefined;
+	for (const store of stores.splice(0)) store.close();
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+	document.body.replaceChildren();
+	history.replaceState(null, '', '/');
+});
+
+async function mount(central: ScriptedCentral, id = organizationId): Promise<void> {
+	vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+	const activeOrganization = {
+		organizationId: id,
+		organizationName: 'Studio organization',
+		role: 'owner',
+	};
+	const state = signedInAppStateSchema.parse({
+		kind: 'signed-in-app',
+		centralWebSocketOrigin: null,
+		navigation: {
+			activeOrganization,
+			choices: [activeOrganization],
+			destinations: ['/machines'],
+			showOrganizationAdmin: true,
+			page: '/machines',
+		},
+	});
+	const store = createPersonLinkStore({ organizationId: id, ports: central.ports });
+	stores.push(store);
+	root ??= createRoot(document.body.appendChild(document.createElement('div')));
+	await act(async () =>
+		root?.render(
+			createElement(
+				PersonLinkStoreProvider,
+				{ value: store },
+				createElement(Suspense, { fallback: 'Loading route' }, renderMachinesIsland(state)),
+			),
+		),
+	);
+}
+
+async function click(text: string): Promise<void> {
+	const button = Array.from(document.querySelectorAll('button')).find(
+		(item) => item.textContent === text,
+	);
+	if (!button) throw new Error('Missing ' + text);
+	await act(async () => button.click());
+}
+
+it('drops the old cursor page while Refresh is outstanding and keeps Load more locked', async () => {
+	const oldPage = Promise.withResolvers<void>();
+	const refresh = Promise.withResolvers<void>();
+	let reads = 0;
+	const central = scriptedCentral({
+		reply: ({ call, body }) => {
+			if (call === 'listOrganizationWorkspaces') return { kind: 'answer', body: catalog };
+			reads++;
+			return {
+				kind: 'answer',
+				body: body['after']
+					? second
+					: reads === 1
+						? first
+						: { machines: [{ ...machine, label: 'Refreshed' }], next: null },
+			};
+		},
+		holdReply: ({ call, body }) =>
+			call !== 'listOrganizationMachines'
+				? undefined
+				: body['after']
+					? oldPage.promise
+					: reads === 3
+						? refresh.promise
+						: undefined,
+	});
+	await mount(central);
+	await click('Load more');
+	expect(reads).toBe(2);
+	await click('Refresh');
+	await act(async () => oldPage.resolve());
+	expect(reads).toBe(3);
+	expect(document.body.textContent).not.toContain('Laptop');
+	expect(element('button[aria-label="Loading…"]', HTMLButtonElement).disabled).toBe(true);
+	await act(async () => refresh.resolve());
+	expect(document.body.textContent).toContain('Refreshed');
+	expect(document.body.textContent).not.toContain('Laptop');
+	expect(document.querySelector('button[aria-label="Load more"]')).toBeNull();
+});
+
+it('fetches a fresh second page even if Refresh returns the same cursor', async () => {
+	const held = Promise.withResolvers<void>();
+	let pages = 0;
+	const central = scriptedCentral({
+		reply: ({ call, body }) => {
+			if (call === 'listOrganizationWorkspaces') return { kind: 'answer', body: catalog };
+			if (!body['after']) return { kind: 'answer', body: first };
+			pages++;
+			return {
+				kind: 'answer',
+				body: { machines: [{ ...other, label: pages === 1 ? 'Previous' : 'Current' }], next: null },
+			};
+		},
+		holdReply: ({ body }) => (body['after'] ? held.promise : undefined),
+	});
+	await mount(central);
+	await click('Load more');
+	await click('Refresh');
+	await act(async () => held.resolve());
+	await click('Load more');
+	expect(document.body.textContent).toContain('Current');
+	expect(document.body.textContent).not.toContain('Previous');
+	expect(pages).toBe(2);
+});
+
+it('retires pending pages when the organization changes', async () => {
+	const pending = Promise.withResolvers<void>();
+	const central = scriptedCentral({
+		reply: ({ call, body }) => ({
+			kind: 'answer',
+			body: call === 'listOrganizationWorkspaces' ? catalog : body['after'] ? second : first,
+		}),
+		holdReply: ({ body }) => (body['after'] ? pending.promise : undefined),
+	});
+	await mount(central);
+	await click('Load more');
+	expect(central.sent.at(-1)?.body['after']).toBe(machineId);
+	const next = scriptedCentral({
+		reply: ({ call }) => ({
+			kind: 'answer',
+			body:
+				call === 'listOrganizationWorkspaces'
+					? catalog
+					: { machines: [{ ...machine, label: 'Next office' }], next: null },
+		}),
+	});
+	const nextId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000ff');
+	await mount(
+		{
+			...next,
+			ports: { ...next.ports, openPersonLink: () => next.ports.openPersonLink(organizationId) },
+		},
+		nextId,
+	);
+	await act(async () => pending.resolve());
+	expect(document.body.textContent).toContain('Next office');
+	expect(document.body.textContent).not.toContain('Laptop');
+});
+
+it('deduplicates enrollments and reconciles a toggle and revoke without losing the next page', async () => {
+	const central = scriptedCentral({
+		reply: ({ call, body }) => {
+			switch (call) {
+				case 'listOrganizationMachines':
+					return { kind: 'answer', body: body['after'] ? second : first };
+				case 'setMachineWorkspaceAllowance':
+					return {
+						kind: 'answer',
+						body: {
+							result: 'applied',
+							allowance: { workspaceId, state: 'active', updatedAtMillis: 3 },
+						},
+					};
+				case 'revokeOrganizationMachineEnrollment':
+					return { kind: 'answer', body: { result: 'alreadyEnded' } };
+				default:
+					return { kind: 'answer', body: catalog };
+			}
+		},
+	});
+	await mount(central);
+	await click('Load more');
+	expect(document.querySelectorAll('[data-machine-row]')).toHaveLength(2);
+	expect(document.body.textContent).not.toContain('Duplicate');
+	const toggle = element('[aria-label="Studio"] button[aria-label="Design"]', HTMLButtonElement);
+	await act(async () => toggle.click());
+	expect(central.sent.at(-1)?.body).toMatchObject({ machineId, workspaceId, state: 'active' });
+	expect(toggle.getAttribute('aria-pressed')).toBe('true');
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+	await act(async () =>
+		element('[aria-label="Studio"] [data-sb-confirm-phase]', HTMLButtonElement).click(),
+	);
+	await act(async () => {
+		vi.advanceTimersByTime(500);
+	});
+	await click('Confirm revoke');
+	await click('Revoke machine');
+	expect(central.sent.at(-1)?.body['enrollmentId']).toBe(firstOperationId);
+	expect(document.body.textContent).toContain('Machine enrollment revoked.');
+	expect(document.body.textContent).toContain('Laptop');
+	expect(document.body.textContent).toContain('Revoked (1)');
+	expect(central.sent.filter(({ call }) => call === 'listOrganizationMachines')).toHaveLength(2);
+});
+
+it('keeps List on screen and signals the pending transition until the Map module resolves', async () => {
+	history.replaceState(null, '', '/machines?view=bad&keep=yes');
+	const central = scriptedCentral({
+		reply: ({ call }) => ({
+			kind: 'answer',
+			body: call === 'listOrganizationMachines' ? first : catalog,
+		}),
+	});
+	await mount(central);
+	await click('Map');
+	expect(document.body.textContent).toContain('Loading map…');
+	expect(document.querySelector('[aria-busy="true"] [data-machine-row]')).not.toBeNull();
+	expect(location.search).toContain('view=map');
+	await act(async () => chunk.resolve());
+	expect(document.body.textContent).toContain('Loaded topology');
+	expect(document.body.textContent).not.toContain('Loading map…');
+	await click('List');
+	expect(location.search).toBe('?keep=yes');
+});

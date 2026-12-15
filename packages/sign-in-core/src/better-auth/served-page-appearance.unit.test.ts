@@ -5,8 +5,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { renderFactorFormResponse } from '#sign-in-core/better-auth/factor-enrollment-page';
 import { minimalOwnerPage } from '#sign-in-core/better-auth/minimal-owner-pages';
 import { signInConfigurationSchema } from '#sign-in-core/contracts/deployment-configuration';
+import { pageNonceSchema } from '#sign-in-core/contracts/page-nonce';
 import type { SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
 import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
+import { renderSignedInNavigationPage } from '#sign-in-core/pages/signed-in-navigation-page';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 const firstOrganizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
@@ -40,6 +42,33 @@ const configuration = signInConfigurationSchema.parse({
 	ownerCliClientId: 'owner-cli-local',
 	ownerCliRedirectUri: 'http://127.0.0.1/callback',
 	turnstile: { kind: 'local', siteKey: '1x00000000000000000000AA' },
+});
+
+it('preboots the Machines person link without fetching the topology stylesheet', async () => {
+	const activeOrganization = {
+		organizationId: firstOrganizationId,
+		organizationName: 'Research',
+		role: 'owner',
+	} satisfies { organizationId: string; organizationName: string; role: 'owner' };
+	const response = renderSignedInNavigationPage({
+		nonce: pageNonceSchema.parse('000102030405060708090a0b0c0d0e0f'),
+		centralWebSocketOrigin: 'wss://central.example.invalid',
+		state: {
+			page: '/machines',
+			activeOrganization,
+			choices: [activeOrganization],
+			destinations: ['/machines'],
+			showOrganizationAdmin: true,
+		},
+	});
+	const html = await response.text();
+	const page = new DOMParser().parseFromString(html, 'text/html');
+	expect(page.title).toBe('Machines');
+	expect(page.head.querySelector('link[rel=preconnect]')?.getAttribute('href')).toBe(
+		'https://central.example.invalid',
+	);
+	expect(html).toContain('/api/fleet/organizations/' + firstOrganizationId + '/ws/web-token');
+	expect(page.head.innerHTML).not.toContain('/assets/topology-');
 });
 
 async function mountServedDocument(response: Response): Promise<{

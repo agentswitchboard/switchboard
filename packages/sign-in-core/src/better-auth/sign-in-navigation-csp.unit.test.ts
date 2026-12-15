@@ -2,6 +2,8 @@ import { expect, it } from 'vitest';
 
 import { pageNonceSchema } from '#sign-in-core/contracts/page-nonce';
 import type { SignedInNavigationPath } from '#sign-in-core/contracts/sign-in-navigation';
+import { isContributedPagePath } from '#sign-in-core/contracts/sign-in-route-bundles';
+import { scrubSignInSpanRoute } from '#sign-in-core/contracts/sign-in-tracing';
 import { renderSignedInNavigationPage } from '#sign-in-core/pages/signed-in-navigation-page';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
@@ -30,7 +32,7 @@ function servedPolicy(
 			page,
 			activeOrganization: organization,
 			choices: [organization],
-			destinations: ['/approvals', '/me', '/people'],
+			destinations: ['/approvals', '/me', '/machines', '/people'],
 			showOrganizationAdmin: true,
 		},
 	});
@@ -55,6 +57,15 @@ it.each(['/me', '/people'] as const)(
 		expect(policy).toBe(policyWithConnectSource(`'self' ${centralWebSocketOrigin}`));
 	},
 );
+
+it('reserves Machines, traces only its path and serves the signed-in policy', () => {
+	expect(isContributedPagePath('/machines')).toBe(false);
+	expect(isContributedPagePath('/machines/details')).toBe(false);
+	expect(scrubSignInSpanRoute('/machines?view=map')).toBe('/machines');
+	expect(servedPolicy('/machines')).toBe(
+		policyWithConnectSource(`'self' ${centralWebSocketOrigin}`),
+	);
+});
 
 it('names no central origin on /approvals when none is configured', () => {
 	// Act

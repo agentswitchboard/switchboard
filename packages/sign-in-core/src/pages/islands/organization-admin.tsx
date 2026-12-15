@@ -1,9 +1,11 @@
 /** @jsxImportSource react */
 import {
 	WorkspacesPanel,
+	type WorkspacesMachinesSummaryView,
 	type WorkspaceMemberCandidate,
 	type WorkspaceMemberCandidateLookup,
 } from '@agent-collaboration/switchboard-auth-ui/admin';
+import type { MachinesOperationState } from '@agent-collaboration/switchboard-auth-ui/machines';
 import {
 	useRef,
 	useState,
@@ -56,7 +58,7 @@ import {
 	readCreateWorkspaceDraftFromSearch,
 	type CreateWorkspaceDraftInput,
 } from './create-workspace-draft-url';
-import { createIslandStore, usePublishedValue } from './island-subscriptions';
+import { createIslandStore, usePublishedValue, type IslandStore } from './island-subscriptions';
 import {
 	createOutcomeWords,
 	revokeOutcomeWords,
@@ -67,6 +69,11 @@ import {
 	PersonLinkQueryFailure,
 } from './person-link-query-factories';
 import { usePersonLinkStore } from './person-link-store';
+import {
+	loadOrganizationMachinesPage,
+	machinePageFailure,
+	type MachinesPage,
+} from './person-machines-calls';
 
 export {
 	describeChangeRecord,
@@ -96,7 +103,67 @@ export interface CreateWorkspaceDraftControl {
 	readonly onDescriptionChange: (value: string) => void;
 }
 
+type MachineDirectory =
+	| { readonly kind: 'loading' }
+	| Extract<MachinesPage, { kind: 'loaded' | 'unavailable' }>;
+
+function summaryOf(page: MachineDirectory): WorkspacesMachinesSummaryView {
+	if (page.kind !== 'loaded') return page;
+	const active = page.machines.filter((machine) => machine.state === 'active');
+	return {
+		kind: 'ready',
+		activeCount: active.length,
+		connectedCount: active.filter((machine) => machine.presence.kind === 'connected').length,
+		revokedCount: page.machines.length - active.length,
+		hasMore: page.next !== null,
+	};
+}
+
+function createMachineDirectory(
+	link: OrganizationAdminLink,
+	nextId: () => string,
+	enabled: boolean,
+): IslandStore<MachineDirectory> & {
+	readonly retry: () => void;
+	readonly revoked: (enrollmentId: string) => void;
+} {
+	let generation = 0;
+	const directory = createIslandStore<MachineDirectory>({ kind: 'loading' }, () => {
+		if (enabled) void reload();
+		return (): void => {
+			generation++;
+		};
+	});
+	async function reload(): Promise<void> {
+		const current = ++generation;
+		const result = await loadOrganizationMachinesPage({ link, nextId });
+		if (current === generation)
+			directory.publish(result.kind === 'loaded' ? result : machinePageFailure(result));
+	}
+	return {
+		...directory,
+		retry: (): void => {
+			directory.publish({ kind: 'loading' });
+			void reload();
+		},
+		revoked: (enrollmentId: string): void => {
+			const page = directory.getSnapshot();
+			if (page.kind === 'loaded')
+				directory.publish({
+					...page,
+					machines: page.machines.map((machine) =>
+						machine.enrollmentId === enrollmentId ? { ...machine, state: 'revoked' } : machine,
+					),
+				});
+			void reload();
+		},
+	};
+}
+
 export interface OrganizationAdminProps {
+	readonly machines?:
+		| { readonly href: string; readonly onOpenMachines?: (() => void) | undefined }
+		| undefined;
 	readonly organizationId: OrganizationId;
 	readonly organizationName: string;
 	readonly viewerPersonId?: string;
@@ -165,7 +232,10 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 	const setWorkspaceDescription =
 		createDraft !== undefined ? createDraft.onDescriptionChange : setInternalWorkspaceDescription;
 	const [creating, renderCreating] = useState(false);
-	const [revoking, setRevoking] = useState(false);
+	const [revokingId, setRevokingId] = useState<string | null>(null);
+	const revoking = revokingId !== null;
+	const revokeOperation: MachinesOperationState =
+		revokingId === null ? { kind: 'idle' } : { kind: 'revoking', enrollmentId: revokingId };
 	const [revokeInvalid, setRevokeInvalid] = useState(false);
 	const [revokeInput, setRevokeInput] = useState('');
 	const [stepUpShown, renderStepUp] = useState(false);
@@ -322,6 +392,17 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		overviewStore.getSnapshot,
 	);
 
+	const machinesEnabled = props.machines !== undefined;
+	const directory = useMemo(
+		() => createMachineDirectory(link, ports.nextId, machinesEnabled),
+		[link, ports.nextId, machinesEnabled],
+	);
+	const machinesState = useSyncExternalStore(
+		directory.subscribe,
+		directory.getSnapshot,
+		directory.getSnapshot,
+	);
+
 	function copyWorkspaceId(workspaceId: string): void {
 		const reset = copyReset.current;
 		reset.attempt += 1;
@@ -408,7 +489,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 			return;
 		}
 		setRevokeInvalid(false);
-		setRevoking(true);
+		setRevokingId(enrollmentId.data);
 		revokesInFlight.current += 1;
 		const revokeOpId =
 			unansweredRevoke.current?.enrollmentId === enrollmentId.data
@@ -430,13 +511,15 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 			(outcome.kind === 'refused' && outcome.reason === 'centralFault')
 				? { enrollmentId: enrollmentId.data, operationId: revokeOpId }
 				: null;
+		const ended = outcome.kind === 'revoked' || outcome.kind === 'already-ended';
+		if (machinesEnabled && ended) directory.revoked(enrollmentId.data);
 		function showRevokeResult(): void {
 			setStatusTone(outcome.kind === 'revoked' ? 'info' : 'destructive');
 			say(revokeOutcomeWords(outcome));
 			if (outcome.kind === 'revoked') {
 				setRevokeInput('');
 			}
-			setRevoking(false);
+			setRevokingId(null);
 		}
 		revokesInFlight.current = Math.max(0, revokesInFlight.current - 1);
 		if (revokesInFlight.current === 0 && reloadAfterRevoke.current) {
@@ -451,7 +534,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 			return;
 		}
 		showRevokeResult();
-		if (outcome.kind === 'revoked') {
+		if (outcome.kind === 'revoked' || (machinesEnabled && ended)) {
 			void fetchOverview().then((started): void => showOverview(started, true));
 		}
 	}
@@ -561,21 +644,46 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 				void handleCreateWorkspace(input);
 			}}
 			onCopyWorkspaceId={copyWorkspaceId}
-			machineRevoke={{
-				value: revokeInput,
-				onValueChange: setRevokeInput,
-				revoking,
-				invalid: revokeInvalid,
-				requireConfirmation: true,
-				validate: (candidate): boolean =>
-					enrollmentIdSchema.safeParse(candidate.trim().toLowerCase()).success,
-				onClearInvalid: (): void => {
-					setRevokeInvalid(false);
-				},
-				onSubmit: (enrollmentId): void => {
-					void handleRevokeEnrollment(enrollmentId);
-				},
-			}}
+			{...(props.machines === undefined
+				? {
+						machineRevoke: {
+							value: revokeInput,
+							onValueChange: setRevokeInput,
+							revoking,
+							invalid: revokeInvalid,
+							requireConfirmation: true,
+							validate: (candidate): boolean =>
+								enrollmentIdSchema.safeParse(candidate.trim().toLowerCase()).success,
+							onClearInvalid: (): void => {
+								setRevokeInvalid(false);
+							},
+							onSubmit: (enrollmentId): void => {
+								void handleRevokeEnrollment(enrollmentId);
+							},
+						},
+					}
+				: {
+						machinesSummary: {
+							view: summaryOf(machinesState),
+							machinesHref: props.machines.href,
+							onOpenMachines: props.machines.onOpenMachines,
+						},
+						machineRevokePicker: {
+							machines: machinesState.kind === 'loaded' ? machinesState.machines : [],
+							loading: machinesState.kind === 'loading',
+							unavailableMessage:
+								machinesState.kind === 'unavailable' ? machinesState.message : null,
+							authority: { kind: 'can_manage' },
+							operation: revokeOperation,
+							allowManualEnrollmentId: true,
+							validateManualId: (candidate: string): boolean =>
+								enrollmentIdSchema.safeParse(candidate.trim().toLowerCase()).success,
+							onRetryLoad: directory.retry,
+							onRevoke: (enrollmentId: string): void => {
+								void handleRevokeEnrollment(enrollmentId);
+							},
+						},
+					})}
 		/>
 	);
 }

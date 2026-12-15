@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
@@ -5,10 +6,14 @@ import { Worker } from 'node:worker_threads';
 import { describe, expect, it } from 'vitest';
 
 import {
+	signInTopologyStylesheetPath,
+	signInStylesheet,
 	signInPageJsAssets,
 	signInPagesIslandPath,
 	signInRouteEntryPaths,
 } from '#sign-in-page-assets';
+
+import { pageAssetResponse } from './page-document';
 
 /**
  * The floating composer and its TipTap editor load only once a compose draft exists. These read
@@ -141,10 +146,34 @@ function signedInFirstLoad(route: string): ReadonlySet<string> {
 	return firstLoad;
 }
 
-it.each(['me', 'people', 'approvals', 'organization-admin'])(
+it('serves the self-contained topology styles only through a fingerprinted map asset', async () => {
+	const response = pageAssetResponse(
+		new Request('https://app.invalid' + signInTopologyStylesheetPath),
+	);
+	expect(response?.status).toBe(200);
+	expect(response?.headers.get('content-type')).toBe('text/css; charset=utf-8');
+	expect(response?.headers.get('cache-control')).toContain('immutable');
+	const css = (await response?.text()) ?? '';
+	expect(css).toContain('.react-flow__pane');
+	expect(css).toContain('clamp(20rem,48dvh,28rem)');
+	expect(css).not.toContain('@import');
+	expect(signInStylesheet).not.toContain('.react-flow__pane');
+	expect(signInTopologyStylesheetPath).toBe(
+		'/assets/topology-' + createHash('sha256').update(css).digest('hex').slice(0, 16) + '.css',
+	);
+});
+it.each(['me', 'people', 'approvals', 'organization-admin', 'machines'])(
 	'keeps the embedded JavaScript for /%s inside its cold-load budget',
 	(route) => {
 		const paths = signedInFirstLoad(route);
+		for (const marker of [
+			'react-flow__pane',
+			'data-sb-topology-canvas',
+			signInTopologyStylesheetPath,
+		]) {
+			expect(assetsContaining(paths, marker)).toEqual([]);
+			expect(assetsContaining(reachable, marker).length).toBeGreaterThan(0);
+		}
 		const encoder = new TextEncoder();
 		const bytes = [...paths].reduce((total, path): number => {
 			const source = sourcesByPath.get(path);

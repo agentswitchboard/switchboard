@@ -2,6 +2,7 @@ import '#sign-in-core/person-link/zod-without-jit';
 import { z } from 'zod';
 
 import { personApprovalCalls } from '#sign-in-core/person-link/person-approval-wire';
+import { personMachineCalls } from '#sign-in-core/person-link/person-machine-wire';
 import {
 	personSessionApprovalOpSchema,
 	personSessionApprovalReplySchema,
@@ -250,6 +251,7 @@ export const personLinkCalls = {
 		body: personSessionApprovalOpSchema,
 		answer: personSessionApprovalReplySchema,
 	},
+	...personMachineCalls,
 	...personApprovalCalls,
 	...workspaceGovernanceCalls,
 	...workspaceBoardsCalls,
@@ -388,6 +390,8 @@ export function decodePersonLinkReply<Name extends PersonLinkCallName>(props: {
 const answerSchemas: {
 	readonly [Name in PersonLinkCallName]: z.ZodType<PersonLinkCallAnswer<Name>>;
 } = {
+	listOrganizationMachines: personMachineCalls.listOrganizationMachines.answer,
+	setMachineWorkspaceAllowance: personMachineCalls.setMachineWorkspaceAllowance.answer,
 	listOrganizationWorkspaces: personLinkCalls.listOrganizationWorkspaces.answer,
 	createOrganizationWorkspace: personLinkCalls.createOrganizationWorkspace.answer,
 	lookupOrganizationWorkspace: personLinkCalls.lookupOrganizationWorkspace.answer,

@@ -22,6 +22,8 @@ function signedInNavigationTitle(page: SignedInNavigationState['page']): string 
 			return 'Approvals';
 		case '/me':
 			return 'Security';
+		case '/machines':
+			return 'Machines';
 		case '/people':
 			return 'People';
 		case '/organization-admin':

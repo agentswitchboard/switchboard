@@ -23,6 +23,11 @@ const jetbrainsMonoFontBytes = await readFile(
 const interFontPath = `/assets/fonts/inter-${fingerprintOf(interFontBytes)}.woff2`;
 const jetbrainsMonoFontPath = `/assets/fonts/jetbrains-mono-${fingerprintOf(jetbrainsMonoFontBytes)}.woff2`;
 
+const topologyStylesheet = await readFile(
+	new URL('../../switchboard-ui/dist/topology.css', import.meta.url),
+	'utf8',
+);
+const topologyStylesheetPath = `/assets/topology-${fingerprintOf(topologyStylesheet)}.css`;
 const rawStylesheet = await readFile(new URL('sign-in.css', generatedDirectory), 'utf8');
 const stylesheet = rawStylesheet
 	.replaceAll('__SB_FONT_INTER__', interFontPath)
@@ -65,7 +70,11 @@ const islandSources = new Map(
 	await Promise.all(
 		islandFiles.map(async (fileName): Promise<readonly [string, string]> => [
 			fileName,
-			await readFile(new URL(fileName, islandDirectory), 'utf8'),
+			// The browser bundle precedes this manifest. Resolve the URL before hashing importers.
+			(await readFile(new URL(fileName, islandDirectory), 'utf8')).replaceAll(
+				'__SB_TOPOLOGY_STYLESHEET__',
+				topologyStylesheetPath,
+			),
 		]),
 	),
 );
@@ -89,7 +98,8 @@ function embedScript(fileName: string): EmbeddedScript {
 		rewritten = `${rewritten.slice(0, specifier.getStart(file))}${JSON.stringify(dependency.path)}${rewritten.slice(specifier.end)}`;
 	}
 
-	const stem = posix.basename(fileName, '.js');
+	// A split chunk already has a bundler hash. Keep only the hash of the final, rewritten bytes.
+	const stem = posix.basename(fileName, '.js').replace(/(?:-[\w-]{8})+$/u, '');
 	const script = { path: `/assets/${stem}-${fingerprintOf(rewritten)}.js`, source: rewritten };
 	scriptsByFile.set(fileName, script);
 	visiting.delete(fileName);
@@ -108,10 +118,18 @@ const signInPagesIslandIndex = signInPageJsAssets.findIndex(
 	([path]) => path === signInPagesIslandPath,
 );
 
+// The packaged SPA imports the URL without importing the server's entire asset table.
+await writeFile(
+	new URL('sign-in-topology-path.ts', generatedDirectory),
+	`export const signInTopologyStylesheetPath = ${JSON.stringify(topologyStylesheetPath)};\n`,
+);
+
 // Bundle the build artifacts as text/base64: neither host reads files at runtime to serve them.
 await writeFile(
 	new URL('sign-in-page-assets.js', generatedDirectory),
 	[
+		`export const signInTopologyStylesheet = ${JSON.stringify(topologyStylesheet)};`,
+		`export const signInTopologyStylesheetPath = ${JSON.stringify(topologyStylesheetPath)};`,
 		`export const signInStylesheet = ${JSON.stringify(stylesheet)};`,
 		`export const signInStylesheetPath = "/assets/sign-in-${fingerprintOf(stylesheet)}.css";`,
 		`export const signInPageJsAssets = ${JSON.stringify(signInPageJsAssets)};`,
@@ -129,6 +147,8 @@ await writeFile(
 	new URL('sign-in-page-assets.d.ts', generatedDirectory),
 	[
 		"import type { SignInRouteBundleKey } from '../src/contracts/sign-in-route-bundles.ts';",
+		'export declare const signInTopologyStylesheet: string;',
+		'export declare const signInTopologyStylesheetPath: string;',
 		'export declare const signInStylesheet: string;',
 		'export declare const signInStylesheetPath: string;',
 		'export declare const signInPageJsAssets: ReadonlyArray<readonly [string, string]>;',

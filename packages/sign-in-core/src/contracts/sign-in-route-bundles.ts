@@ -9,7 +9,7 @@ export const signedInRouteContextPath = '/api/fleet/signed-in-route-context';
 export function isContributedPagePath(path: string): boolean {
 	return (
 		/^\/(?!\/)[^?#\\]+$/u.test(path) &&
-		!/^\/(?:api|assets|oauth|\.well-known|approvals|device|sign-in|owner-ready|consent|me|people|organization-admin)(?:\/|$)/u.test(
+		!/^\/(?:api|assets|oauth|\.well-known|approvals|device|sign-in|owner-ready|consent|me|machines|people|organization-admin)(?:\/|$)/u.test(
 			path,
 		)
 	);

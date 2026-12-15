@@ -47,6 +47,11 @@ function directoryReply(call: string): StandInCallResult {
 					next: null,
 				}),
 			};
+		case 'listOrganizationMachines':
+			return {
+				kind: 'handled',
+				body: personLinkCalls.listOrganizationMachines.answer.parse({ machines: [], next: null }),
+			};
 		case 'readOrganizationChangeRecords':
 			return {
 				kind: 'handled',
@@ -307,6 +312,7 @@ for (const host of selectedHosts) {
 						'listPersonApprovals',
 						'personSessionApproval',
 						'listOrganizationWorkspaces',
+						'listOrganizationMachines',
 						'listWorkspaceThreads',
 						'fetchPersonInbox',
 						'readOrganizationChangeRecords',
