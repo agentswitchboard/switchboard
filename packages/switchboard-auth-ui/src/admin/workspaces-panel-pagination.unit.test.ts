@@ -80,7 +80,13 @@ describe('Active Workspaces pagination', () => {
 						: { workspacesPagination: { hasMore: false, onLoadMore: vi.fn() } }),
 				}),
 			);
-			expect(screen.getByText('Active Workspaces (0)')).toBeTruthy();
+			const heading = screen.getByText('Active Workspaces (0)');
+			const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
+			const counts: string[] = [];
+			for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+				if (node instanceof Text && /^\d+$/u.test(node.data.trim())) counts.push(node.data.trim());
+			}
+			expect(counts).toEqual(['0']);
 			expect(screen.getByText('No active workspaces yet.')).toBeTruthy();
 			expect(container.querySelector('[data-load-more]')).toBeNull();
 			expect(screen.queryByRole('button', { name: /more workspaces/u })).toBeNull();

@@ -194,7 +194,7 @@ function fieldLabel(id: string, label: string): ReactElement {
 	);
 }
 
-function tableHeading(label: string): ReactElement {
+function tableHeading(label: ReactNode): ReactElement {
 	return (
 		<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
 			{label}
@@ -367,7 +367,12 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 			{sheetOpen ? null : props.stepUpSlot}
 
 			<Card padding="flush">
-				{tableHeading(`Active Workspaces (${workspaces.length}${hasMoreWorkspaces ? '+' : ''})`)}
+				{tableHeading(
+					<>
+						Active Workspaces ({workspaces.length}
+						{hasMoreWorkspaces ? '+' : null})
+					</>,
+				)}
 				<Table id="workspaces" aria-label="Workspaces">
 					<TableHeader>
 						<TableRow>
