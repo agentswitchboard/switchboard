@@ -2,7 +2,8 @@ import {
 	ApprovalsHomeView,
 	type ApprovalsViewMode,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
-import { useState, type ReactElement } from 'react';
+import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
+import { useMemo, useState, type ReactElement } from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import { AgentPageLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
@@ -22,28 +23,26 @@ export function SignedInApprovals(props: {
 	const [centralWaitingCount, setCentralWaitingCount] = useState(0);
 	const [viewMode, setViewMode] = useState<ApprovalsViewMode>('all');
 	const [refreshSlot, setRefreshSlot] = useState<HTMLDivElement | null>(null);
-	const switcher = (
-		<div
-			role="group"
-			aria-label="Approvals view"
-			className="flex gap-0.5 rounded-lg border border-wb-border bg-input p-0.5 text-xs"
-		>
-			{(['all', 'focus'] as const).map((mode) => (
-				<button
-					key={mode}
-					type="button"
-					aria-pressed={viewMode === mode}
-					className={
-						viewMode === mode
-							? 'cursor-pointer rounded-md bg-elevated px-2.5 py-1 font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'
-							: 'cursor-pointer rounded-md px-2.5 py-1 text-faint-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring'
-					}
-					onClick={() => setViewMode(mode)}
-				>
-					{mode === 'all' ? 'View all' : 'Focus'}
-				</button>
-			))}
-		</div>
+	const refreshSlotHost = useMemo(() => <div ref={setRefreshSlot} />, []);
+	const switcher = useMemo(
+		() => (
+			<Tabs
+				value={viewMode}
+				onValueChange={(value): void => {
+					if (value === 'all' || value === 'focus') setViewMode(value);
+				}}
+			>
+				<TabsList aria-label="Approvals view" layout="fit">
+					<TabsTrigger size="sm" value="all">
+						View all
+					</TabsTrigger>
+					<TabsTrigger size="sm" value="focus">
+						Single card
+					</TabsTrigger>
+				</TabsList>
+			</Tabs>
+		),
+		[viewMode],
 	);
 	return (
 		<LiveSwitchboardShell
@@ -51,7 +50,7 @@ export function SignedInApprovals(props: {
 			centralWaitingCount={centralWaitingCount}
 			fullBleed={props.personLink !== undefined}
 			topbarTitleSlot={props.personLink ? switcher : null}
-			topbarRightSlot={props.personLink ? <div ref={setRefreshSlot} /> : null}
+			topbarRightSlot={props.personLink ? refreshSlotHost : null}
 			{...(props.personLink === undefined ? {} : { personLink: props.personLink })}
 		>
 			{props.personLink !== undefined ? (

@@ -102,6 +102,7 @@ type CentralApprovalsState =
 			readonly views: readonly WireApprovalRequestView[];
 			/** Central holds waiting requests beyond the ones listed. */
 			readonly hasMoreWaiting: boolean;
+			readonly hasMoreHistory: boolean;
 			readonly historyFailed: boolean;
 	  }
 	| { readonly kind: 'not-permitted' }
@@ -211,6 +212,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 						kind: 'loaded',
 						views: waiting.views,
 						hasMoreWaiting: waiting.hasMoreWaiting,
+						hasMoreHistory: false,
 						historyFailed: false,
 					});
 				},
@@ -221,11 +223,17 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 			setCentral((current) => {
 				if (loaded.kind !== 'loaded') return loaded;
 				if (current.kind !== 'loaded') return current;
-				if (loaded.historyFailure !== undefined) return { ...current, historyFailed: true };
+				if (loaded.historyFailure !== undefined)
+					return { ...current, historyFailed: true, hasMoreHistory: false };
 				// A decision may already have reread a waiting row while history was in flight.
 				const byId = new Map(loaded.views.map((view) => [view.requestId, view]));
 				for (const view of current.views) byId.set(view.requestId, view);
-				return { ...current, views: [...byId.values()] };
+				return {
+					...current,
+					views: [...byId.values()],
+					hasMoreHistory: loaded.hasMoreHistory,
+					historyFailed: false,
+				};
 			});
 			await sessionListing;
 			if (currentLoad()) setRefreshing(false);
@@ -478,7 +486,9 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 				waitingCountIncomplete={
 					(central.kind === 'loaded' && central.hasMoreWaiting) || sessionCountsIncomplete
 				}
-				historyCountIncomplete={sessionCountsIncomplete}
+				historyCountIncomplete={
+					(central.kind === 'loaded' && central.hasMoreHistory) || sessionCountsIncomplete
+				}
 				historyUnavailable={central.kind === 'loaded' && central.historyFailed}
 				loading={central.kind === 'loading' || sessionApprovals.listing.kind === 'loading'}
 				unavailable={central.kind === 'not-permitted' || central.kind === 'unavailable'}
@@ -489,6 +499,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 					setSplit(next);
 					store?.save(next);
 				}}
+				phoneQueueControls={props.refreshSlot === undefined ? null : refresh}
 				phoneControls={
 					<>
 						{props.phoneViewSwitch}

@@ -82,6 +82,8 @@ export interface ApprovalsWorkbenchPanelProps
 	readonly queueFooter?: ReactNode;
 	readonly topBanner?: ReactNode;
 	readonly phoneControls?: ReactNode;
+	/** Omit to reuse the reader controls, or pass null for an empty queue header. */
+	readonly phoneQueueControls?: ReactNode;
 	readonly agentFilterLabel?: string;
 	readonly onResetAgentFilter?: () => void;
 	readonly contextFor?: (item: ApprovalWorkbenchItem) => ApprovalWorkbenchContext;
@@ -376,7 +378,12 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 			</Button>
 		</div>
 	) : null;
-	const phoneBar = phone ? props.phoneControls : null;
+	const phoneReaderBar = phone ? props.phoneControls : null;
+	const phoneQueueBar = phone
+		? props.phoneQueueControls === undefined
+			? props.phoneControls
+			: props.phoneQueueControls
+		: null;
 	return (
 		<div
 			data-sb-view="m2-approvals-inbox"
@@ -422,9 +429,14 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 						}}
 						header={
 							<>
-								{phoneBar ? (
-									<div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-										{phoneBar}
+								{phoneQueueBar ? (
+									<div
+										className={cn(
+											'mb-3 flex flex-wrap items-center gap-2',
+											props.phoneQueueControls === undefined ? 'justify-between' : 'justify-end',
+										)}
+									>
+										{phoneQueueBar}
 									</div>
 								) : null}
 								{reset}
@@ -454,7 +466,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 										</div>
 									) : null}
 									{backButton}
-									{phoneBar}
+									{phoneReaderBar}
 									{toggle !== null ? <div className="ml-auto">{toggle}</div> : null}
 								</div>
 							) : null}

@@ -13,7 +13,6 @@ import {
 	click,
 	organizationId,
 	providerApprovalView,
-	pageButton,
 	standInCentral,
 	type ScriptedReply,
 	type SentCall,
@@ -200,10 +199,12 @@ it('switches between the stack and the selected card and saves pane widths for t
 			sessionApproval: stepUpThenDecided,
 		});
 		await renderApprovalsIsland({ central, hasEnrolledPasskey: false, webAuthnAvailable: true });
-		expect(
-			document.querySelector('[data-sb-topbar-title-slot] [aria-label="Approvals view"]')
-				?.textContent,
-		).toBe('View allFocus');
+		const switcher = document.querySelector(
+			'[data-sb-topbar-title-slot] [role="tablist"][aria-label="Approvals view"]',
+		);
+		expect(switcher?.textContent).toBe('View allSingle card');
+		const [all, single] = switcher?.querySelectorAll<HTMLButtonElement>('button[role="tab"]') ?? [];
+		expect(single?.textContent).toBe('Single card');
 		expect(document.querySelector('[data-sb-topbar-right]')?.textContent).toContain('Refresh');
 		expect(
 			document.querySelector('[data-sb-workbench-grid]')?.getAttribute('data-wb-list-pct'),
@@ -219,10 +220,12 @@ it('switches between the stack and the selected card and saves pane widths for t
 				`[data-approval-row="${admissionApproval.approvalId}"]`,
 			) ?? undefined,
 		);
-		await click(pageButton('Focus'));
+		await click(single);
+		expect(single?.getAttribute('aria-selected')).toBe('true');
 		expect(card(admissionApproval.approvalId)).not.toBeNull();
 		expect(card(providerApprovalView.requestId)).toBeNull();
-		await click(pageButton('View all'));
+		await click(all);
+		expect(all?.getAttribute('aria-selected')).toBe('true');
 		expect(card(providerApprovalView.requestId)).not.toBeNull();
 	} finally {
 		store.clear();

@@ -2,7 +2,7 @@ import type {
 	KnownPasskeySummary,
 	PasskeyListItem,
 } from '@agent-collaboration/switchboard-auth-ui';
-import { useState, useCallback, type ReactElement } from 'react';
+import { useState, useCallback, useMemo, type ReactElement } from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import { AgentPageLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
@@ -34,17 +34,20 @@ export function SignedInSecurity(props: {
 		);
 	}, []);
 
-	const agentPasskeyPorts: Pick<PasskeyManagementPorts, 'list' | 'remove'> = {
-		list: passkeyPorts.list,
-		remove: async (id) => {
-			const result = await passkeyPorts.remove(id);
-			if (result === true) {
-				setLoadedPasskeys((previous) => previous.filter((item) => item.id !== id));
-				setPasskeyRefreshVersion((version) => version + 1);
-			}
-			return result;
-		},
-	};
+	const agentPasskeyPorts = useMemo<Pick<PasskeyManagementPorts, 'list' | 'remove'>>(
+		() => ({
+			list: passkeyPorts.list,
+			remove: async (id) => {
+				const result = await passkeyPorts.remove(id);
+				if (result === true) {
+					setLoadedPasskeys((previous) => previous.filter((item) => item.id !== id));
+					setPasskeyRefreshVersion((version) => version + 1);
+				}
+				return result;
+			},
+		}),
+		[passkeyPorts],
+	);
 
 	return (
 		<LiveSwitchboardShell

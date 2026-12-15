@@ -5,7 +5,9 @@ function isUsableStorage(value: unknown): value is Storage {
 		'getItem' in value &&
 		typeof value.getItem === 'function' &&
 		'setItem' in value &&
-		typeof value.setItem === 'function'
+		typeof value.setItem === 'function' &&
+		'removeItem' in value &&
+		typeof value.removeItem === 'function'
 	);
 }
 

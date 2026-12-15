@@ -82,6 +82,62 @@ it.each([
 	expect(findUiTransportViolations('/* ' + source + ' */')).toEqual([]);
 });
 
+export function findHardcodedRelativeHrefViolations(source: string): readonly string[] {
+	const parsed = ts.createSourceFile('view.tsx', source, ts.ScriptTarget.Latest);
+	const violations: string[] = [];
+	function visit(node: ts.Node): void {
+		if (
+			ts.isJsxAttribute(node) &&
+			ts.isIdentifier(node.name) &&
+			(node.name.text === 'href' || node.name.text === 'action')
+		) {
+			const value = node.initializer;
+			const literal = value && ts.isJsxExpression(value) ? value.expression : value;
+			if (literal && ts.isStringLiteralLike(literal) && literal.text.startsWith('/')) {
+				violations.push(node.getText(parsed));
+			}
+		}
+		ts.forEachChild(node, visit);
+	}
+	visit(parsed);
+	return violations;
+}
+
+it.each([
+	'<a href="/people">',
+	"<a href='/people'>",
+	"<a href={'/approvals'}>",
+	'<a href={"/approvals"}>',
+	'<form action="/device">',
+	"<form action='/device'>",
+	"<form action={'/device'}>",
+	'<form action={"/device"}>',
+	'<a href="/device?user_code=1">',
+])('flags the hardcoded destination in %s', (source: string): void => {
+	expect(findHardcodedRelativeHrefViolations(source)).toHaveLength(1);
+	expect(findHardcodedRelativeHrefViolations(`/* ${source} */`)).toEqual([]);
+});
+
+it.each([
+	"<a href={props.peopleHref ?? '/people'}>",
+	'<a href="#section">',
+	'<a href="https://example.com/people">',
+	'<form action={deviceHref}>',
+])('allows the host or page destination in %s', (source: string): void => {
+	expect(findHardcodedRelativeHrefViolations(source)).toEqual([]);
+});
+
+it('leaves relative links and form destinations to the auth UI host', (): void => {
+	const files = globSync('packages/switchboard-auth-ui/src/**/*.tsx', { cwd: repoRoot });
+	expect(files.length).toBeGreaterThan(10);
+	for (const file of files) {
+		expect(
+			findHardcodedRelativeHrefViolations(readFileSync(join(repoRoot, file), 'utf8')),
+			file,
+		).toEqual([]);
+	}
+});
+
 const forgedMarkerPattern = /\bdata-sb-(?:frame|view)\b/u;
 
 export function findForgedMarkersInSource(source: string): boolean {
