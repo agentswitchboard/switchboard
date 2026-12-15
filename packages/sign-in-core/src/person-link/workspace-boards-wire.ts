@@ -1,12 +1,10 @@
+import '#sign-in-core/person-link/zod-without-jit';
 import { z } from 'zod';
 
 /**
- * Central's person Board and direct-nudge wire (`workspaces-boards-and-nudge/DEL-BN-1`, codex-router
- * `f5a48b4e7` `person_link_rpc/workspace_boards_nudge.rs`), written by hand like the other
- * person-link calls. Every record is strict, as central's `person_wire_record` decoders deny unknown
- * fields; replies are tagged by `result`, refusals and identities by `kind`. A field central decodes
- * with `Option::deserialize` must be present even when null, so its answer schema is `.nullable()`
- * and never `.optional()`.
+ * `person-link-wire-parity.ts` checks the Board and direct-nudge calls against
+ * `central-person-link.gen.ts` at compile time. Central accepts omitted paging filters on
+ * requests but always sends nullable fields on replies. Records reject unknown keys.
  */
 
 /** Every board ID is a canonical (lowercase) UUIDv7, as `workspace_ids` checks it. */
@@ -187,7 +185,7 @@ export const workspaceBoardsCalls = {
 		body: z.strictObject({
 			operationId: uuidV7,
 			workspaceId: uuidV7,
-			after: uuidV7.nullable(),
+			after: uuidV7.nullable().optional(),
 			limit: personBoardPageLimitSchema,
 		}),
 		answer: z.strictObject({
@@ -201,7 +199,7 @@ export const workspaceBoardsCalls = {
 			workspaceId: uuidV7,
 			threadId: uuidV7,
 			order: boardPostOrderSchema.nullable().optional(),
-			cursor: uuidV7.nullable(),
+			cursor: uuidV7.nullable().optional(),
 			limit: personBoardPageLimitSchema,
 		}),
 		answer: z.strictObject({
@@ -221,12 +219,18 @@ export const workspaceBoardsCalls = {
 		answer: personPostToThreadReplySchema,
 	},
 	fetchPersonInbox: {
-		body: z.strictObject({
-			operationId: uuidV7,
-			workspaceId: uuidV7.nullable(),
-			after: uuidV7.nullable(),
-			limit: personBoardPageLimitSchema,
-		}),
+		body: z
+			.strictObject({
+				operationId: uuidV7,
+				workspaceId: uuidV7.nullable().optional(),
+				after: uuidV7.nullable().optional(),
+				limit: personBoardPageLimitSchema,
+			})
+			.refine(
+				// A supplied but undefined workspace would silently widen the read to every workspace.
+				(body) => !Object.hasOwn(body, 'workspaceId') || body.workspaceId !== undefined,
+				{ path: ['workspaceId'], message: 'Omit workspaceId or pass null to read all workspaces' },
+			),
 		answer: z.strictObject({
 			items: z.array(personInboxItemSchema),
 			next: uuidV7.nullable(),

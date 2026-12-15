@@ -1,3 +1,4 @@
+import '#sign-in-core/person-link/zod-without-jit';
 import { z } from 'zod';
 
 import { personApprovalCalls } from '#sign-in-core/person-link/person-approval-wire';
@@ -83,10 +84,9 @@ export {
 } from '#sign-in-core/person-link/workspace-boards-wire';
 
 /**
- * The person calls sign-in's pages and command-line client make to central over the C8 person
- * link. These shapes are written by hand (people-without-relay/D1) and checked against real
- * central by the host proofs. Each schema is strict, as central's own decoders are: an unknown
- * field is a protocol violation, never ignored.
+ * `person-link-wire-parity.ts` checks the browser and CLI calls against
+ * `central-person-link.gen.ts` at compile time. Only future audit event kinds
+ * have a display fallback. Known records and protocol frames stay strict.
  */
 
 const uuidV7 = z.uuidv7();
@@ -123,33 +123,59 @@ const auditChangeOriginSchema = z.discriminatedUnion('kind', [
 	}),
 ]);
 
-const auditRecordSchema = z.union([
+const auditHeader = {
+	id: z.uuid(),
+	requestId: z.string(),
+	origin: auditChangeOriginSchema,
+	createdAtMillis: z.number().int(),
+};
+
+const targetedAuditKind = z.enum([
+	'organizationProvisioned',
+	'stampRenewed',
+	'workspaceCreated',
+	'machineEnrolled',
+	'machineRevoked',
+	'machineExpired',
+]);
+const allowanceKind = z.literal('machineAllowanceChanged');
+const knownAuditRecordSchema = z.discriminatedUnion('kind', [
 	z.strictObject({
-		kind: z.literal('machineAllowanceChanged'),
-		id: z.uuid(),
-		requestId: z.string(),
-		origin: auditChangeOriginSchema,
+		...auditHeader,
+		kind: allowanceKind,
 		machineId: uuidV7,
 		workspaceId: uuidV7,
 		state: z.enum(['active', 'withdrawn']),
-		createdAtMillis: z.number().int(),
 	}),
-	z.strictObject({
-		kind: z.enum([
-			'organizationProvisioned',
-			'stampRenewed',
-			'workspaceCreated',
-			'machineEnrolled',
-			'machineRevoked',
-			'machineExpired',
-		]),
-		id: z.uuid(),
-		requestId: z.string(),
-		origin: auditChangeOriginSchema,
-		targetId: z.string(),
-		createdAtMillis: z.number().int(),
-	}),
+	z.strictObject({ ...auditHeader, kind: targetedAuditKind, targetId: z.string() }),
 ]);
+export type KnownAuditRecord = z.infer<typeof knownAuditRecordSchema>;
+
+// A malformed known event must never be reinterpreted as a future one.
+const knownAuditRecordKinds = new Set<string>([allowanceKind.value, ...targetedAuditKind.options]);
+const unknownAuditRecordSchema = z
+	.looseObject({
+		...auditHeader,
+		kind: z.string().min(1),
+		targetId: z.string().optional(),
+		workspaceId: z.string().optional(),
+	})
+	.refine((record) => !knownAuditRecordKinds.has(record.kind))
+	.transform(
+		(record) =>
+			({
+				kind: 'unknown',
+				rawKind: record.kind,
+				id: record.id,
+				requestId: record.requestId,
+				origin: record.origin,
+				targetId: record.targetId ?? null,
+				workspaceId: record.workspaceId ?? null,
+				createdAtMillis: record.createdAtMillis,
+			}) as const,
+	);
+
+const auditRecordSchema = z.union([knownAuditRecordSchema, unknownAuditRecordSchema]);
 export type AuditRecord = z.infer<typeof auditRecordSchema>;
 
 /** Each call's request body and central's answer, keyed by central's registered call name. */
@@ -157,7 +183,7 @@ export const personLinkCalls = {
 	listOrganizationWorkspaces: {
 		body: z.strictObject({
 			operationId: uuidV7,
-			after: uuidV7.nullable(),
+			after: uuidV7.nullable().optional(),
 			limit: z.number().int().min(1).max(100),
 		}),
 		answer: z.strictObject({
@@ -194,7 +220,7 @@ export const personLinkCalls = {
 	},
 	readOrganizationChangeRecords: {
 		body: z.strictObject({
-			after: z.uuid().nullable(),
+			after: z.uuid().nullable().optional(),
 			limit: z.number().int().min(1).max(100),
 		}),
 		answer: z.discriminatedUnion('result', [
@@ -239,7 +265,10 @@ export const linkCallRefusalSchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('unknownCall') }),
 	z.strictObject({ kind: z.literal('wrongTarget') }),
 	z.strictObject({ kind: z.literal('notPermitted') }),
-	z.strictObject({ kind: z.literal('authorityLapsed'), cause: z.string() }),
+	z.strictObject({
+		kind: z.literal('authorityLapsed'),
+		cause: z.enum(['revoked', 'expired', 'inactive']),
+	}),
 	z.strictObject({ kind: z.literal('sessionProofNotAccepted') }),
 	z.strictObject({ kind: z.literal('centralFault') }),
 ]);
@@ -265,20 +294,29 @@ export type PersonLinkCallOutcome<Name extends PersonLinkCallName> =
 	| { readonly kind: 'reconnect'; readonly code: number }
 	| { readonly kind: 'protocol-violation'; readonly detail: string };
 
+// Validate the outer frame separately. The correlated call selects the body schema.
+const personLinkMessageSchema = z.strictObject({
+	call: z.string(),
+	envelope: z.strictObject({ target: z.string(), body: z.unknown() }),
+});
+const callEnvelopeSchema = z.strictObject({
+	kind: z.literal('callCentral'),
+	correlationId: z.string(),
+	request: personLinkMessageSchema,
+});
 const replyEnvelopeSchema = z.strictObject({
 	kind: z.literal('centralCallReply'),
 	correlationId: uuidV7,
 	result: z.discriminatedUnion('kind', [
 		z.strictObject({
 			kind: z.literal('answered'),
-			reply: z.strictObject({
-				call: z.string(),
-				envelope: z.strictObject({ target: z.string(), body: z.unknown() }),
-			}),
+			reply: personLinkMessageSchema,
 		}),
 		z.strictObject({ kind: z.literal('refused'), reason: linkCallRefusalSchema }),
 	]),
 });
+export type PersonLinkCallFrame = z.input<typeof callEnvelopeSchema>;
+export type PersonLinkReplyFrame = z.output<typeof replyEnvelopeSchema>;
 
 /** Encodes one `callCentral` frame for the person's own organization. */
 export function encodePersonLinkCall<Name extends PersonLinkCallName>(props: {
@@ -288,11 +326,12 @@ export function encodePersonLinkCall<Name extends PersonLinkCallName>(props: {
 	readonly body: PersonLinkCallBody<Name>;
 }): string {
 	const body = personLinkCalls[props.call].body.parse(props.body);
-	return JSON.stringify({
+	const frame = {
 		kind: 'callCentral',
 		correlationId: props.correlationId,
 		request: { call: props.call, envelope: { target: props.organizationId, body } },
-	});
+	} satisfies PersonLinkCallFrame;
+	return JSON.stringify(callEnvelopeSchema.parse(frame));
 }
 
 /**

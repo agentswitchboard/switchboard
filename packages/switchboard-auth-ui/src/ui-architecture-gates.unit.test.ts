@@ -341,6 +341,10 @@ describe('V2 5-package UI boundary, @shadcn/lint, marker-forgery, and V12 M2 pro
 		// and call modules can never import UI components, no other sign-in-core module may leak
 		// approval tokens, and no module may ever add an /api/approvals relay or M2 feature flag.
 		const release1AllowedTokensByFile: Readonly<Record<string, ReadonlySet<string>>> = {
+			'person-link/generated/central-person-link.gen.ts': new Set([
+				'providerApproval',
+				'providerQuestion',
+			]),
 			'person-link/person-approval-wire.ts': new Set([
 				'providerApproval',
 				'providerQuestion',
