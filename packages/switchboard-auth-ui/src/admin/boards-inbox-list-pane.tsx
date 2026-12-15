@@ -57,7 +57,7 @@ function SegmentButton(props: {
 			data-boards-segment={props.label}
 			onClick={props.onSelect}
 			className={cn(
-				'min-w-0 flex-1 cursor-pointer rounded-md px-1.5 py-1 text-center whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+				'min-w-0 flex-auto cursor-pointer rounded-md px-1.5 py-1 text-center whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
 				props.active
 					? 'bg-wb-raised font-semibold text-foreground'
 					: 'text-faint-foreground hover:text-foreground',

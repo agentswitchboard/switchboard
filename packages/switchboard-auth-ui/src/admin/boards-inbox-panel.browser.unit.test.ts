@@ -229,6 +229,36 @@ describe('BoardsInboxPanel incomplete reads', () => {
 		);
 	}
 
+	describe.each([DESKTOP_VIEWPORT, PHONE_VIEWPORT])(
+		'segment widths at $width × $height',
+		({ width, height }) => {
+			it.each(['@Mentions 1+', '@Mentions —'])(
+				'fits every button when %s is active',
+				async (label) => {
+					await page.viewport(width, height);
+					const failed = { kind: 'failed', message: failure.message } as const;
+					showBoard({
+						filter: { ...allBoardsFilter, myInboxOnly: true },
+						...(label === '@Mentions 1+'
+							? { inboxFailures: [failure] }
+							: { threads: failed, inbox: failed }),
+					});
+
+					const active = segment('@Mentions');
+					await expect.element(active).toHaveAttribute('aria-pressed', 'true');
+					expect(active.element().textContent).toBe(label);
+					await document.fonts.ready;
+					const buttons = document.querySelectorAll('button[data-boards-segment]');
+					expect(buttons).toHaveLength(3);
+					for (const button of buttons) {
+						expect(button.clientWidth).toBeGreaterThan(0);
+						expect(button.scrollWidth, button.textContent).toBeLessThanOrEqual(button.clientWidth);
+					}
+				},
+			);
+		},
+	);
+
 	it('marks all counts unknown on total failure and shows the reason once', () => {
 		const failed = { kind: 'failed', message: failure.message } as const;
 		showBoard({ threads: failed, inbox: failed });
