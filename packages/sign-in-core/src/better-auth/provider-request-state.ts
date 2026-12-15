@@ -1,3 +1,4 @@
+import type { WebAuthorizationQuery } from '#sign-in-core/better-auth/first-party-web-authorization';
 import type { Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
 import type { SocialLoginProvider } from '#sign-in-core/contracts/social-login-provider';
 import type { OrganizationPeopleChange } from '#sign-in-core/organizations/organization-change-record';
@@ -12,6 +13,14 @@ export type ProviderLoginLinkState =
 	| { readonly kind: 'changed'; readonly change: LoginLinkAuditChange; readonly accountId: Uuid7 };
 
 export interface ProviderRequestState {
+	webSessionGrant:
+		| { readonly kind: 'none' }
+		| {
+				readonly kind: 'web';
+				readonly query: WebAuthorizationQuery;
+				readonly personId: PersonId;
+				readonly sessionId: Uuid7;
+		  };
 	/** Set once a fenced batch committed in this request: the response then hints a drain. */
 	authorizationFenceCommitted: boolean;
 	readonly createdUserIds: string[];
@@ -38,6 +47,7 @@ export interface ProviderRequestState {
 
 export function createProviderRequestState(): ProviderRequestState {
 	return {
+		webSessionGrant: { kind: 'none' },
 		authorizationFenceCommitted: false,
 		createdUserIds: [],
 		issuedSessions: [],

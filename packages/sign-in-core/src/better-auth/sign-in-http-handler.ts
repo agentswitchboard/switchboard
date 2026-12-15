@@ -4,16 +4,19 @@ import { decodeJwt, decodeProtectedHeader } from 'jose';
 
 import { respondToDeviceApprovalPage } from '#sign-in-core/better-auth/device-approval-page';
 import { renderFactorFormResponse } from '#sign-in-core/better-auth/factor-enrollment-page';
+import {
+	readFirstPartyWebAuthorization,
+	webAuthorizationFactorSatisfied,
+	recheckFirstPartyWebGrant,
+} from '#sign-in-core/better-auth/first-party-web-authorization';
 import { releaseMachineTokenResponse } from '#sign-in-core/better-auth/machine-token-release';
 import { respondToMcpPortalMint } from '#sign-in-core/better-auth/mcp-portal-mint-edge';
 import {
 	minimalOwnerPage,
 	ownerAuthorizationContinuation,
 } from '#sign-in-core/better-auth/minimal-owner-pages';
-import {
-	organizationAdminPage,
-	organizationAdminPagePath,
-} from '#sign-in-core/better-auth/organization-admin-page';
+import { respondToOrganizationAdminPage } from '#sign-in-core/better-auth/organization-admin-http-route';
+import { organizationAdminPagePath } from '#sign-in-core/better-auth/organization-admin-page';
 import {
 	createOrganizationFleetCallGuard,
 	createOrganizationFleetCallRunner,
@@ -62,20 +65,14 @@ import {
 	type ComposeRateLimitPolicy,
 	type ComposerProxyTarget,
 } from '#sign-in-core/composer-edge/sign-in-compose-route';
+import { deriveOriginTopology } from '#sign-in-core/contracts/deployment-configuration';
 import { matchMcpPortalMintPath } from '#sign-in-core/contracts/mcp-portal-mint';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import { matchPersonLinkTokenPath } from '#sign-in-core/contracts/person-link-mint';
-import {
-	organizationPeoplePermission,
-	signedInNavigationRoutes,
-} from '#sign-in-core/contracts/sign-in-navigation';
+import { organizationPeoplePermission } from '#sign-in-core/contracts/sign-in-navigation';
 import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
 import { signedInRouteContextPath } from '#sign-in-core/contracts/sign-in-route-bundles';
-import {
-	noopSignInTracer,
-	runSignInTracedOperation,
-	type SignInTracer,
-} from '#sign-in-core/contracts/sign-in-tracing';
+import { noopSignInTracer, type SignInTracer } from '#sign-in-core/contracts/sign-in-tracing';
 import type { StagingVerificationSecret } from '#sign-in-core/contracts/staging-verification-secret';
 import { parseDeviceUserCode } from '#sign-in-core/machine-login/device-user-code';
 import { guardMachineLoginDecisions } from '#sign-in-core/machine-login/fleet-guarded-machine-decisions';
@@ -191,138 +188,6 @@ export function createSignInHttpHandler(
 				);
 		}
 	};
-	/**
-	 * B2's admin page. It holds no token; its island mints a web person-link token per link and
-	 * dials central's `/ws/web` directly.
-	 */
-	async function respondToOrganizationAdmin(
-		request: Request,
-		state: ProviderRequestState,
-	): Promise<Response> {
-		const provider = createSignInProvider({
-			...configuration,
-			requestState: state,
-			authority: { kind: 'public' },
-		});
-		const persons = personSessionPorts(configuration.store.persons);
-		const liveSession = async (): Promise<{
-			readonly personId: string;
-			readonly accountEmail: string;
-			readonly activeOrganizationId: string | null;
-		} | null> => {
-			const current = await provider.api.getSession({
-				headers: request.headers,
-				query: { disableCookieCache: true, disableRefresh: true },
-			});
-			if (
-				current === null ||
-				!current.user.emailVerified ||
-				!(await persons.isPersonSessionActive(current.user.id, current.session.id))
-			)
-				return null;
-			const activeOrganizationId =
-				'activeOrganizationId' in current.session &&
-				typeof current.session.activeOrganizationId === 'string'
-					? current.session.activeOrganizationId
-					: null;
-			return {
-				personId: current.user.id,
-				accountEmail: current.user.email,
-				activeOrganizationId,
-			};
-		};
-		if (request.method !== 'GET') return Response.json({ error: 'not-found' }, { status: 404 });
-		const spanAttributes = { 'url.route': organizationAdminPagePath };
-		const current = await runSignInTracedOperation(liveSession, (run) =>
-			tracer.withSpan('sign-in.org-admin.session', spanAttributes, run),
-		);
-		// Built, not `Response.redirect`: hosts add headers to every response.
-		const seeOther = (pathname: string): Response =>
-			new Response(null, {
-				status: 303,
-				headers: {
-					location: new URL(pathname, configuration.configuration.issuer).toString(),
-					'cache-control': 'no-store',
-				},
-			});
-		if (current === null) return seeOther('/sign-in');
-		const memberships = requireStoredValue(
-			await runSignInTracedOperation(
-				() => configuration.store.organizations.membershipsForPerson(current.personId),
-				(run) => tracer.withSpan('sign-in.org-admin.memberships', spanAttributes, run),
-			),
-		);
-		const membership = memberships.find(
-			(candidate) => candidate.organizationId === current.activeOrganizationId,
-		);
-		if (membership === undefined) return seeOther('/owner-ready');
-		const pageAccess = await runSignInTracedOperation(
-			async () => {
-				let showPeopleLink = false;
-				try {
-					showPeopleLink = (
-						await provider.api.hasPermission({
-							headers: request.headers,
-							body: {
-								organizationId: membership.organizationId,
-								permissions: { organization: ['view'] },
-							},
-						})
-					).success;
-				} catch {
-					// A failed read hides only the link; the People page keeps its own guard.
-				}
-				const choices = memberships
-					.map(({ organizationId, organizationName, role }) => ({
-						organizationId,
-						organizationName,
-						role,
-					}))
-					.toSorted((left, right) => left.organizationId.localeCompare(right.organizationId));
-				const activeChoice = choices.find(
-					(candidate) => candidate.organizationId === membership.organizationId,
-				);
-				if (activeChoice === undefined) return null;
-				const destinations = signedInNavigationRoutes
-					.filter(
-						(route) =>
-							route.permission === 'person' ||
-							organizationChoiceAllows(membership.role, route.permission),
-					)
-					.map((route) => route.path);
-				return {
-					activeChoice,
-					choices,
-					showPeopleLink,
-					destinations,
-					showMachines:
-						machineLogin !== undefined &&
-						organizationChoiceAllows(membership.role, 'machine:enroll'),
-				};
-			},
-			(run) => tracer.withSpan('sign-in.org-admin.permission', spanAttributes, run),
-		);
-		if (pageAccess === null) return seeOther('/owner-ready');
-		return organizationAdminPage({
-			organizationId: membership.organizationId,
-			organizationName: membership.organizationName,
-			viewerPersonId: current.personId,
-			operationId: configuration.platform.ids.nextId(),
-			showPeopleLink: pageAccess.showPeopleLink,
-			navigation: {
-				page: '/organization-admin',
-				activeOrganization: pageAccess.activeChoice,
-				choices: pageAccess.choices,
-				destinations: pageAccess.destinations,
-				showOrganizationAdmin: membership.role === 'owner',
-				accountEmail: current.accountEmail,
-				personId: current.personId,
-				...(pageAccess.showMachines ? { showMachines: true } : {}),
-			},
-			crypto: configuration.platform.crypto,
-			centralWebSocketOrigin: configuration.configuration.centralWebSocketOrigin,
-		});
-	}
 	async function respondToSignInRequest(
 		incomingRequest: Request,
 		state: ProviderRequestState,
@@ -347,6 +212,19 @@ export function createSignInHttpHandler(
 				return connectorCallback.protectAdmissionRefusal(incomingRequest, admission.response);
 			const request = admission.request;
 			const url = new URL(request.url);
+			const topology = deriveOriginTopology(configuration.configuration);
+
+			const authorizationUrl = new URL(request.url);
+			if (url.pathname === '/api/auth/oauth2/authorize') {
+				if (request.method === 'POST')
+					authorizationUrl.search = new URLSearchParams(await request.clone().text()).toString();
+				else if (request.method !== 'GET') return invalidRequestResponse();
+			}
+			const webAuthorization =
+				url.pathname === '/api/auth/oauth2/authorize'
+					? readFirstPartyWebAuthorization(authorizationUrl.href, configuration.configuration)
+					: ({ kind: 'absent' } as const);
+			if (webAuthorization.kind === 'refused') return invalidRequestResponse();
 			if (stagingRequest && stagingVerification.kind === 'offered')
 				return await respondToStagingVerificationEntry({
 					request,
@@ -374,6 +252,7 @@ export function createSignInHttpHandler(
 				return await respondToConnectorOAuthCallback({
 					request,
 					issuer: configuration.configuration.issuer,
+					...(topology.kind === 'split-origin' ? { appOrigin: topology.appOrigin } : {}),
 					readAccount: readCurrentAccount,
 					landingPathOf: signedInLandingPath,
 					vaultOAuthCallback: options.vaultOAuthCallback,
@@ -387,6 +266,12 @@ export function createSignInHttpHandler(
 					...(options.composerProxy === undefined ? {} : { composerProxy: options.composerProxy }),
 				});
 			if (
+				topology.kind === 'split-origin' &&
+				url.pathname === '/machines' &&
+				request.method === 'GET'
+			)
+				return seeOtherPath(topology.appOrigin + url.pathname);
+			if (
 				!isPublicSignInRoute(
 					url.pathname,
 					request.method,
@@ -395,8 +280,23 @@ export function createSignInHttpHandler(
 				)
 			)
 				return Response.json({ error: 'not-found' }, { status: 404 });
+			if (topology.kind === 'split-origin') {
+				const target = resolveSignedInNavigationTarget(url.pathname);
+				if (
+					(target !== null && target.page !== '/me') ||
+					url.pathname === organizationAdminPagePath ||
+					contribution !== undefined
+				)
+					return seeOtherPath(topology.appOrigin + url.pathname);
+			}
 			if (request.method === 'GET' && url.pathname === '/') {
 				const account = await readCurrentAccount();
+				if (
+					account !== null &&
+					signedInLandingPath(account) === '/approvals' &&
+					topology.kind === 'split-origin'
+				)
+					return seeOtherPath(topology.appOrigin + '/');
 				return seeOtherPath(account === null ? '/sign-in' : signedInLandingPath(account));
 			}
 			if (request.method === 'GET' && url.pathname === '/api/auth/error')
@@ -471,7 +371,7 @@ export function createSignInHttpHandler(
 					});
 			}
 			if (url.pathname === organizationAdminPagePath)
-				return await respondToOrganizationAdmin(request, state);
+				return await respondToOrganizationAdminPage({ request, state, configuration, tracer });
 			// `/approvals/<requestId>` serves the `/approvals` page focused on that request (D118);
 			// route admission already refused every other path under `/approvals/`.
 			const contextOnly = url.pathname === signedInRouteContextPath;
@@ -513,6 +413,7 @@ export function createSignInHttpHandler(
 					platform: configuration.platform,
 					machineLoginEnabled: machineLogin !== undefined,
 					centralWebSocketOrigin: configuration.configuration.centralWebSocketOrigin,
+					...(topology.kind === 'split-origin' ? { appOrigin: topology.appOrigin } : {}),
 					...(page === '/approvals' && machineLogin !== undefined
 						? {
 								routerClientId: machineLogin.routerClientId,
@@ -594,7 +495,45 @@ export function createSignInHttpHandler(
 				let organizationSetup:
 					| { readonly organizationId: string; readonly state: OrganizationFleetState }
 					| undefined;
-				const account = url.pathname === '/owner-ready' ? await readCurrentAccount() : null;
+				let account = url.pathname === '/owner-ready' ? await readCurrentAccount() : null;
+				let webContinuationReady: string | null = null;
+				if (
+					account !== null &&
+					pageContinuation.kind === 'resume' &&
+					pageContinuation.profile === 'web' &&
+					account.factorPage !== 'enroll-app'
+				) {
+					const web = readFirstPartyWebAuthorization(
+						pageContinuation.authorization,
+						configuration.configuration,
+					);
+					const current = await createSignInProvider({
+						...configuration,
+						requestState: state,
+						authority: { kind: 'public' },
+					}).api.getSession({
+						headers: request.headers,
+						query: { disableCookieCache: true, disableRefresh: true },
+					});
+					if (current === null) return seeOtherPath(`/sign-in${url.search}`);
+					const factors = requireStoredValue(
+						await configuration.store.factors.readSession(
+							personIdSchema.parse(current.user.id),
+							uuid7Schema.parse(current.session.id),
+						),
+					);
+					if (
+						web.kind !== 'web' ||
+						factors === null ||
+						!webAuthorizationFactorSatisfied({
+							query: web.query,
+							confirmation: factors.confirmation,
+							now: configuration.platform.clock.now(),
+						})
+					)
+						account = { ...account, factorPage: 'confirm' };
+					else webContinuationReady = web.authorization;
+				}
 				if (url.pathname === '/owner-ready' && account === null)
 					return seeOtherPath(`/sign-in${url.search}`);
 				const memberships = account?.choices ?? [];
@@ -616,6 +555,13 @@ export function createSignInHttpHandler(
 				createOrganization =
 					account?.email.toLowerCase() === configuration.configuration.ownerEmail.toLowerCase() &&
 					memberships.length === 0;
+				if (
+					webContinuationReady !== null &&
+					account?.activeOrganization !== null &&
+					account?.activeOrganization !== undefined &&
+					(organizationSetup === undefined || organizationSetup.state === 'ready')
+				)
+					return seeOtherPath(webContinuationReady);
 				const navigationMembership = signedInNavigationMembership(account, url);
 				// Only a confirmation reads passkeys: it offers one only to a person who has one enrolled,
 				// and a person with only an authenticator app goes straight to the app code.
@@ -686,11 +632,47 @@ export function createSignInHttpHandler(
 			const providerProps = {
 				...configuration,
 				requestState: state,
+				...(webAuthorization.kind === 'web' ? { webAuthorization: webAuthorization.query } : {}),
 				...(tokenClientId === null || tokenClientId === undefined ? {} : { tokenClientId }),
 			};
 			if (url.pathname === '/api/auth/owner/bootstrap')
 				return bootstrapOwnerClient({ request, provider: providerProps });
 			const provider = createSignInProvider({ ...providerProps, authority: { kind: 'public' } });
+			let delegatedRequest = request;
+			if (webAuthorization.kind === 'web') {
+				const current = await provider.api.getSession({
+					headers: request.headers,
+					query: { disableCookieCache: true, disableRefresh: true },
+				});
+				const continuation = `?authorize=${encodeURIComponent(webAuthorization.authorization)}`;
+				if (current === null || !current.user.emailVerified)
+					return seeOtherPath('/sign-in' + continuation);
+				const factors = requireStoredValue(
+					await configuration.store.factors.readSession(
+						personIdSchema.parse(current.user.id),
+						uuid7Schema.parse(current.session.id),
+					),
+				);
+				if (
+					factors === null ||
+					!webAuthorizationFactorSatisfied({
+						query: webAuthorization.query,
+						confirmation: factors.confirmation,
+						now: configuration.platform.clock.now(),
+					})
+				)
+					return seeOtherPath('/owner-ready' + continuation);
+				const nativeUrl = new URL(webAuthorization.authorization);
+				nativeUrl.searchParams.delete('max_age');
+				delegatedRequest =
+					request.method === 'POST'
+						? new Request(url, {
+								method: 'POST',
+								headers: request.headers,
+								body: nativeUrl.searchParams.toString(),
+							})
+						: new Request(nativeUrl, { method: 'GET', headers: request.headers });
+			}
 			if (url.pathname === '/api/auth/link-social') {
 				const current = await provider.api.getSession({ headers: request.headers });
 				if (
@@ -725,6 +707,16 @@ export function createSignInHttpHandler(
 				requestedResource: body?.getAll('resource').length === 1 ? body.get('resource') : null,
 				managementAudience: configuration.configuration.managementAudience,
 				centralAdminAudience: configuration.configuration.centralAdminAudience,
+				...(configuration.configuration.firstPartyWebClients === undefined
+					? {}
+					: { firstPartyWebClients: configuration.configuration.firstPartyWebClients }),
+				recheckWebSessionGrant: (claims) =>
+					recheckFirstPartyWebGrant({
+						claims,
+						grant: state.webSessionGrant,
+						store: configuration.store,
+						clock: configuration.platform.clock,
+					}),
 				ownerFleetCliClientId: configuration.configuration.ownerFleetCliClientId,
 				accessTokenSeconds: configuration.configuration.accessTokenSeconds,
 				now: configuration.platform.clock.now,
@@ -753,7 +745,7 @@ export function createSignInHttpHandler(
 			const response = await handleSignInRequest({
 				request,
 				machineLoginEnabled: machineLogin !== undefined,
-				providerHandler: provider.handler,
+				providerHandler: () => provider.handler(delegatedRequest),
 				issuedSessions: state.issuedSessions,
 				createdUserIds: state.createdUserIds,
 				ports,

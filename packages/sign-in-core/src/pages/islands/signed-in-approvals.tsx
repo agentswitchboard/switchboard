@@ -14,6 +14,7 @@ import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboa
 import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organization-admin-calls';
 
 export function SignedInApprovals(props: {
+	readonly authOrigin?: string;
 	readonly navigation: SignedInNavigationState;
 	readonly personLink?: PersonLinkCallPorts;
 	readonly sessionApprovalFactors?: SessionApprovalFactors;
@@ -66,6 +67,7 @@ export function SignedInApprovals(props: {
 						? {}
 						: { sessionApprovalFactors: props.sessionApprovalFactors })}
 					pendingLogins={navigation.pendingDevices ?? []}
+					{...(props.authOrigin === undefined ? {} : { deviceHref: props.authOrigin + '/device' })}
 					onWaitingCountChange={setCentralWaitingCount}
 					{...(navigation.focusedApprovalId === undefined
 						? {}
@@ -91,6 +93,9 @@ export function SignedInApprovals(props: {
 						organizationName={navigation.activeOrganization.organizationName}
 						canApproveMachines={navigation.showMachines === true}
 						pendingLogins={navigation.pendingDevices ?? []}
+						{...(props.authOrigin === undefined
+							? {}
+							: { deviceHref: props.authOrigin + '/device' })}
 						showCodeEntry={false}
 					/>
 				</>

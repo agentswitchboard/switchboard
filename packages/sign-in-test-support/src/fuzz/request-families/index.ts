@@ -46,10 +46,12 @@ import {
 	deeplinkRequestFamily as shellApprovalsDeeplinkFamily,
 	requestFamily as shellApprovalsFamily,
 } from './shell-approvals';
+import { requestFamily as shellMachinesFamily } from './shell-machines';
 import { requestFamily as shellMeFamily } from './shell-me';
 import { requestFamily as shellPeopleFamily } from './shell-people';
 import { requestFamily as signInFamily } from './sign-in';
 import { requestFamily as signInSocialFamily } from './sign-in-social';
+import { requestFamily as switchboardEndSessionFamily } from './switchboard-end-session';
 import { requestFamily as switchboardSignOutFamily } from './switchboard-sign-out';
 import { requestFamily as twoFactorEnableFamily } from './two-factor-enable';
 import { requestFamily as twoFactorGenerateBackupCodesFamily } from './two-factor-generate-backup-codes';
@@ -120,6 +122,8 @@ export const requestFamilies = [
 	oauth2IntrospectFamily,
 	oauth2TokenFamily,
 	switchboardSignOutFamily,
+	switchboardEndSessionFamily,
+	shellMachinesFamily,
 	uiComposeFamily,
 	...machineLoginFamilies,
 	connectorCallbackFamily,

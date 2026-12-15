@@ -6,6 +6,7 @@ import {
 	workspaceResourceHasIssuancePolicy,
 	type WorkspaceResource,
 } from '#sign-in-core/agent-clients/workspace-resource';
+import type { FirstPartyWebClientConfig } from '#sign-in-core/contracts/deployment-configuration';
 import { decidePersonFleetRelease } from '#sign-in-core/response-release/person-fleet-release';
 
 export const accessTokenReleaseClaimsSchema = z.looseObject({
@@ -32,6 +33,8 @@ export interface SignInResponseReleasePorts {
 	readonly requestedResource: string | null;
 	readonly managementAudience: string;
 	readonly centralAdminAudience: string;
+	readonly firstPartyWebClients?: readonly FirstPartyWebClientConfig[];
+	readonly recheckWebSessionGrant?: (claims: AccessTokenReleaseClaims) => Promise<boolean>;
 	/** The one client a refresh credential may be released to. */
 	readonly ownerFleetCliClientId: string;
 	readonly accessTokenSeconds: number;
@@ -170,6 +173,28 @@ export async function releaseSignInResponse(props: {
 		} else {
 			const resource = await props.ports.readWorkspaceResource(claims.aud);
 			if (resource !== null) return refuse('invalid_target');
+			const web = props.ports.firstPartyWebClients?.find(
+				(client) => client.audience === claims.aud,
+			);
+			if (web !== undefined) {
+				if (
+					claims.client_id !== web.clientId ||
+					claims.azp !== web.clientId ||
+					claims.aud !== web.origin ||
+					props.ports.requestedResource !== web.audience ||
+					claims.sid === undefined ||
+					claims.exp - claims.iat > 300 ||
+					!(await props.ports.isPersonSessionActive(claims.sub, claims.sid))
+				)
+					return refuse('invalid_grant');
+				if (
+					props.ports.recheckWebSessionGrant === undefined ||
+					!(await props.ports.recheckWebSessionGrant(claims)) ||
+					claims.exp <= Math.floor(props.ports.now() / 1000)
+				)
+					return refuse('invalid_grant');
+				return props.response;
+			}
 			if (claims.aud === props.ports.centralAdminAudience) {
 				const release = decidePersonFleetRelease({
 					signedClaims: claims,

@@ -13,17 +13,21 @@ import {
 	unique,
 } from 'drizzle-orm/sqlite-core';
 
-export const user = sqliteTable('user', {
-	id: text('id').primaryKey(),
-	name: text('name').notNull(),
-	email: text('email').notNull().unique(),
-	emailVerified: integer('emailVerified', { mode: 'boolean' }).default(false).notNull(),
-	image: text('image'),
-	twoFactorEnabled: integer('twoFactorEnabled', { mode: 'boolean' }).default(false),
-	secondFactorSetAt: integer('secondFactorSetAt'),
-	createdAt: integer('createdAt', { mode: 'timestamp_ms' }).notNull(),
-	updatedAt: integer('updatedAt', { mode: 'timestamp_ms' }).notNull(),
-});
+export const user = sqliteTable(
+	'user',
+	{
+		id: text('id').primaryKey(),
+		name: text('name').notNull(),
+		email: text('email').notNull().unique(),
+		emailVerified: integer('emailVerified', { mode: 'boolean' }).default(false).notNull(),
+		image: text('image'),
+		twoFactorEnabled: integer('twoFactorEnabled', { mode: 'boolean' }).default(false),
+		secondFactorSetAt: integer('secondFactorSetAt'),
+		createdAt: integer('createdAt', { mode: 'timestamp_ms' }).notNull(),
+		updatedAt: integer('updatedAt', { mode: 'timestamp_ms' }).notNull(),
+	},
+	(table) => [uniqueIndex('user_lower_email_uidx').on(sql`lower(${table.email})`)],
+);
 
 export const session = sqliteTable(
 	'session',
@@ -327,30 +331,42 @@ export const deviceCode = sqliteTable(
 		enrollmentId: text('enrollmentId'),
 	},
 	(table) => [
+		index('deviceCode_approver_pending_idx').on(
+			table.organizationId,
+			table.userId,
+			table.clientId,
+			table.status,
+			table.expiresAt,
+			table.id,
+		),
 		uniqueIndex('deviceCode_deviceCode_uidx').on(table.deviceCode),
 		uniqueIndex('deviceCode_userCode_uidx').on(table.userCode),
 	],
 );
 
-export const organization = sqliteTable('organization', {
-	id: text('id').primaryKey(),
-	name: text('name').notNull(),
-	slug: text('slug').notNull().unique(),
-	logo: text('logo'),
-	createdAt: integer('createdAt', { mode: 'timestamp_ms' }).notNull(),
-	metadata: text('metadata'),
-	fleetState: text('fleetState').default('settingUp').notNull(),
-	// The stamp record (owner, 9 Nov): server-written Better Auth additionalFields, like fleetState.
-	fleetStampDigest: text('fleetStampDigest'),
-	fleetStampExpiresAt: integer('fleetStampExpiresAt'),
-	fleetStampSigningKeyId: text('fleetStampSigningKeyId'),
-	fleetStampSent: text('fleetStampSent'),
-	fleetStampRenewedAt: integer('fleetStampRenewedAt', { mode: 'timestamp_ms' }),
-	fleetStampUnansweredTries: integer('fleetStampUnansweredTries').default(0).notNull(),
-	fleetStampRefusedTries: integer('fleetStampRefusedTries').default(0).notNull(),
-	fleetStampLastTryAt: integer('fleetStampLastTryAt', { mode: 'timestamp_ms' }),
-	fleetStampLastTryOutcome: text('fleetStampLastTryOutcome'),
-});
+export const organization = sqliteTable(
+	'organization',
+	{
+		id: text('id').primaryKey(),
+		name: text('name').notNull(),
+		slug: text('slug').notNull().unique(),
+		logo: text('logo'),
+		createdAt: integer('createdAt', { mode: 'timestamp_ms' }).notNull(),
+		metadata: text('metadata'),
+		fleetState: text('fleetState').default('settingUp').notNull(),
+		// The stamp record (owner, 9 Nov): server-written Better Auth additionalFields, like fleetState.
+		fleetStampDigest: text('fleetStampDigest'),
+		fleetStampExpiresAt: integer('fleetStampExpiresAt'),
+		fleetStampSigningKeyId: text('fleetStampSigningKeyId'),
+		fleetStampSent: text('fleetStampSent'),
+		fleetStampRenewedAt: integer('fleetStampRenewedAt', { mode: 'timestamp_ms' }),
+		fleetStampUnansweredTries: integer('fleetStampUnansweredTries').default(0).notNull(),
+		fleetStampRefusedTries: integer('fleetStampRefusedTries').default(0).notNull(),
+		fleetStampLastTryAt: integer('fleetStampLastTryAt', { mode: 'timestamp_ms' }),
+		fleetStampLastTryOutcome: text('fleetStampLastTryOutcome'),
+	},
+	(table) => [index('organization_fleetState_idx').on(table.fleetState)],
+);
 
 export const member = sqliteTable(
 	'member',
@@ -366,6 +382,7 @@ export const member = sqliteTable(
 		createdAt: integer('createdAt', { mode: 'timestamp_ms' }).notNull(),
 	},
 	(table) => [
+		index('member_organizationId_userId_idx').on(table.organizationId, table.userId),
 		index('member_organizationId_idx').on(table.organizationId),
 		index('member_userId_idx').on(table.userId),
 	],
@@ -554,6 +571,9 @@ export const organizationAuthorizationRevisions = sqliteTable(
 		updatedAt: integer('updated_at').notNull(),
 	},
 	(table) => [
+		index('organization_pending_revision_idx')
+			.on(table.nextAttemptAt, table.id)
+			.where(sql`${table.revision} > ${table.acknowledgedRevision}`),
 		check('organization_revision_range', sql`${table.revision} between 1 and 9007199254740991`),
 		check('organization_revision_state', sql`${table.state} in ('active', 'stopped', 'deleted')`),
 		check(
@@ -578,6 +598,12 @@ export const personOrganizationAuthorizationRevisions = sqliteTable(
 		updatedAt: integer('updated_at').notNull(),
 	},
 	(table) => [
+		index('person_pending_organization_revision_idx')
+			.on(table.organizationId, table.nextAttemptAt, table.id)
+			.where(sql`${table.revision} > ${table.acknowledgedRevision}`),
+		index('person_pending_revision_idx')
+			.on(table.nextAttemptAt, table.id)
+			.where(sql`${table.revision} > ${table.acknowledgedRevision}`),
 		unique('person_authorization_pair').on(table.organizationId, table.personId),
 		index('person_authorization_subjects').on(table.personId),
 		check('person_revision_range', sql`${table.revision} between 1 and 9007199254740991`),

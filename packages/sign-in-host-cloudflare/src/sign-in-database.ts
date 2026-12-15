@@ -19,10 +19,12 @@ export function openSignInDatabase(
 	return drizzle(primaryView, { schema: signInSchema });
 }
 
-export function createD1AtomicRunner(binding: AuthWorkerEnv['DB']): AtomicRunner {
+export function createD1AtomicRunner(
+	openDatabase: () => ReturnType<typeof openSignInDatabase>,
+): AtomicRunner {
 	return async (group) => {
 		try {
-			const rows = await openSignInDatabase(binding).batch(group);
+			const rows = await openDatabase().batch(group);
 			return { kind: 'committed', rows };
 		} catch {
 			return { kind: 'failed', reason: 'database-error' };

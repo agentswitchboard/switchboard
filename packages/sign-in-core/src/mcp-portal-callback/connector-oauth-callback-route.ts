@@ -48,6 +48,7 @@ const refusalSlugs = {
 interface CallbackProps<Account extends { readonly userId: string }> {
 	readonly request: Request;
 	readonly issuer: string;
+	readonly appOrigin?: string;
 	readonly readAccount: () => Promise<Account | null>;
 	readonly landingPathOf: (account: Account) => '/approvals' | '/owner-ready';
 	readonly vaultOAuthCallback?: VaultOAuthCallbackClient | undefined;
@@ -73,7 +74,13 @@ export async function respondToConnectorOAuthCallback<Account extends { readonly
 	const redirect = (path: string): Response =>
 		new Response(null, {
 			status: 303,
-			headers: { ...headers, location: new URL(path, issuer).href },
+			headers: {
+				...headers,
+				location: new URL(
+					path,
+					path.startsWith('/approvals?connector=') ? (props.appOrigin ?? issuer) : issuer,
+				).href,
+			},
 		});
 	const errorPage = (slug: string): Response => redirect('/api/auth/error?error=' + slug);
 	try {

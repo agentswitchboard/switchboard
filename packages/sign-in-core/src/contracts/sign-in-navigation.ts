@@ -56,6 +56,7 @@ export function approvalContinuationSearch(requestId: Uuid7): string {
 }
 
 export const switchboardSignOutPath = '/api/auth/switchboard/sign-out';
+export const switchboardEndSessionPath = '/api/auth/switchboard/end-session';
 export const signOutFailureMessage = 'Couldn’t sign you out. Try again.';
 
 export const pendingApprovalDeviceSchema = z.strictObject({

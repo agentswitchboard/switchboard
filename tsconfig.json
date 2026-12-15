@@ -15,6 +15,7 @@
 		"packages/sign-in-core/**",
 		"packages/sign-in-platform-web/**",
 		"packages/sign-in-host-cloudflare/**",
+		"packages/app-host-cloudflare/**",
 		"packages/sign-in-owner-cli/**",
 		"packages/sign-in-test-support/**",
 		"packages/tool-access-ui/**",

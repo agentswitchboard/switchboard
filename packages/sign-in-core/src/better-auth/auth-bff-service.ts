@@ -1,0 +1,407 @@
+import { makeSignature } from 'better-auth/crypto';
+import { eq } from 'drizzle-orm';
+import { decodeJwt } from 'jose';
+import { z } from 'zod';
+
+import {
+	authBffSessionSchema,
+	organizationBffActionSchema,
+	organizationBffPayloadSchemas,
+	type AuthBffResult,
+	type AuthBffRefusal,
+	type OrganizationBffAnswer,
+} from '#sign-in-core/better-auth/auth-bff-contracts';
+import { mintEndSessionProof } from '#sign-in-core/better-auth/end-session-proof';
+import { createSignInProvider } from '#sign-in-core/better-auth/provider-configuration';
+import { createProviderRequestState } from '#sign-in-core/better-auth/provider-request-state';
+import {
+	createSignInHttpHandler,
+	type SignInHttpConfiguration,
+} from '#sign-in-core/better-auth/sign-in-http-handler';
+import {
+	readSignedInNavigationAccount,
+	type SignedInNavigationAccount,
+} from '#sign-in-core/better-auth/sign-in-navigation';
+import { requireStoredValue } from '#sign-in-core/better-auth/store-result-adapters';
+import { personLinkTokenAnswerSchema } from '#sign-in-core/contracts/person-link-mint';
+import { switchboardEndSessionPath } from '#sign-in-core/contracts/sign-in-navigation';
+import {
+	signedInRouteAnswerSchema,
+	type SignedInAppState,
+} from '#sign-in-core/pages/islands/sign-in-island-state';
+import type { LiveOwnerSession } from '#sign-in-core/storage/models/person-session-records';
+import {
+	organizationIdSchema,
+	type OrganizationId,
+} from '#sign-in-core/storage/models/sign-in-store';
+import { session as sessionTable, invitation } from '#sign-in-core/storage/sign-in-schema';
+
+type SessionInput = z.infer<typeof authBffSessionSchema>;
+const unavailable = (): { readonly ok: false; readonly refusal: AuthBffRefusal } => ({
+	ok: false,
+	refusal: { kind: 'unavailable' },
+});
+
+/** Private BFF calls accept domain operations; the auth host retains all identity and mutation owners. */
+export function createAuthBffService(configuration: SignInHttpConfiguration): {
+	verifySession: (
+		input: SessionInput & { readonly activeOrganizationId?: OrganizationId },
+	) => Promise<
+		AuthBffResult<{
+			readonly account: SignedInNavigationAccount;
+			readonly activeOrganizationId: OrganizationId | null;
+			readonly authSessionExpiresAtMs: number;
+		}>
+	>;
+	readSignedInRouteContext: (
+		input: SessionInput & { readonly route: string },
+	) => Promise<AuthBffResult<{ readonly context: SignedInAppState }>>;
+	mintPersonLinkWebToken: (
+		input: SessionInput & { readonly organizationId: OrganizationId },
+	) => Promise<AuthBffResult<{ readonly token: string; readonly expiresAt: number }>>;
+	executeOrganizationAction: (
+		input: SessionInput & { readonly action: z.infer<typeof organizationBffActionSchema> },
+	) => Promise<OrganizationBffAnswer>;
+	revokeSession: (
+		input: SessionInput & { readonly postLogoutRedirectUri: string },
+	) => Promise<AuthBffResult<{ readonly endSessionProof: string; readonly endSessionUrl: string }>>;
+} {
+	async function liveSession(
+		input: SessionInput,
+	): Promise<AuthBffResult<{ readonly current: LiveOwnerSession }>> {
+		const parsed = authBffSessionSchema.safeParse(input);
+		if (!parsed.success) return { ok: false, refusal: { kind: 'session-revoked' } };
+		const row = (
+			await configuration
+				.openDatabase()
+				.select({ userId: sessionTable.userId, expiresAt: sessionTable.expiresAt })
+				.from(sessionTable)
+				.where(eq(sessionTable.id, parsed.data.sid))
+				.limit(1)
+		)[0];
+		if (row === undefined || row.userId !== parsed.data.sub)
+			return { ok: false, refusal: { kind: 'session-revoked' } };
+		if (row.expiresAt.getTime() <= configuration.platform.clock.now())
+			return { ok: false, refusal: { kind: 'session-expired' } };
+		const current = requireStoredValue(
+			await configuration.store.persons.readPersonSession(parsed.data.sub, parsed.data.sid),
+		);
+		return current === null || !current.user.emailVerified
+			? { ok: false, refusal: { kind: 'session-revoked' } }
+			: { ok: true, current };
+	}
+	async function authenticatedRequest(
+		current: LiveOwnerSession,
+		path: string,
+		body?: object,
+	): Promise<Response> {
+		const provider = createSignInProvider({
+			...configuration,
+			requestState: createProviderRequestState(),
+			authority: { kind: 'public' },
+		});
+		const context = await provider.$context;
+		const signature = await makeSignature(current.session.token, configuration.secret);
+		const headers = new Headers({
+			cookie: `${context.authCookies.sessionToken.name}=${encodeURIComponent(`${current.session.token}.${signature}`)}`,
+			origin: configuration.configuration.issuer,
+			'sec-fetch-site': 'same-origin',
+		});
+		if (body !== undefined) headers.set('content-type', 'application/json');
+		return createSignInHttpHandler(configuration)(
+			new Request(new URL(path, configuration.configuration.issuer), {
+				method: body === undefined ? 'GET' : 'POST',
+				headers,
+				...(body === undefined ? {} : { body: JSON.stringify(body) }),
+			}),
+		);
+	}
+	async function responseRefusal(response: Response): Promise<AuthBffRefusal | null> {
+		if (response.ok) return null;
+		if (response.status === 401 || response.status === 303) return { kind: 'session-revoked' };
+		if (response.status === 429) {
+			const retry = z.coerce
+				.number()
+				.int()
+				.positive()
+				.safeParse(response.headers.get('retry-after'));
+			return { kind: 'rate-limited', retryAfterSeconds: retry.success ? retry.data : 60 };
+		}
+		if (response.status === 403) {
+			const body = z
+				.object({
+					message: z.string().optional(),
+					code: z.string().optional(),
+					kind: z.string().optional(),
+				})
+				.safeParse(
+					await response
+						.clone()
+						.json()
+						.catch(() => null),
+				);
+			if (body.success && body.data.kind === 'redirect') return { kind: 'not-member' };
+			return body.success &&
+				(body.data.message === 'secondFactorRequired' ||
+					body.data.code === 'SECOND_FACTOR_REQUIRED')
+				? { kind: 'second-factor-required', maxAgeSeconds: 900, acr: 'urn:switchboard:2fa:any' }
+				: { kind: 'role-insufficient' };
+		}
+		return { kind: 'unavailable' };
+	}
+	async function actionReply<Kind extends keyof typeof organizationBffPayloadSchemas, Payload>(
+		kind: Kind,
+		current: LiveOwnerSession,
+		path: string,
+		body: object | undefined,
+		schema: z.ZodType<Payload>,
+	): Promise<
+		AuthBffResult<{ readonly action: Kind; readonly status: number; readonly payload: Payload }>
+	> {
+		const response = await authenticatedRequest(current, path, body);
+		const refusal = await responseRefusal(response);
+		if (refusal !== null) return { ok: false, refusal };
+		const payload = schema.parse(await response.json());
+		if (typeof payload === 'object' && payload !== null && 'kind' in payload) {
+			if (payload.kind === 'unavailable') return unavailable();
+			if (payload.kind === 'signed-out') return { ok: false, refusal: { kind: 'session-revoked' } };
+			if (payload.kind === 'refused') return { ok: false, refusal: { kind: 'role-insufficient' } };
+		}
+		return { ok: true, action: kind, status: response.status, payload };
+	}
+	return {
+		async verifySession(input) {
+			try {
+				const parsed = authBffSessionSchema
+					.extend({ activeOrganizationId: organizationIdSchema.optional() })
+					.parse(input);
+				const live = await liveSession({ sid: parsed.sid, sub: parsed.sub });
+				if (!live.ok) return live;
+				if (
+					parsed.activeOrganizationId !== undefined &&
+					requireStoredValue(
+						await configuration.store.organizations.readMemberRole({
+							organizationId: parsed.activeOrganizationId,
+							personId: parsed.sub,
+						}),
+					) === null
+				)
+					return { ok: false, refusal: { kind: 'not-member' } };
+				const account = await readSignedInNavigationAccount({
+					session: { kind: 'session', value: live.current },
+					store: configuration.store,
+					clock: configuration.platform.clock,
+				});
+				if (account === null) return { ok: false, refusal: { kind: 'session-revoked' } };
+				if (account.activeOrganization === null)
+					return { ok: false, refusal: { kind: 'not-member' } };
+				return {
+					ok: true,
+					account,
+					activeOrganizationId: account.activeOrganization.organizationId,
+					authSessionExpiresAtMs: live.current.session.expiresAt.getTime(),
+				};
+			} catch {
+				return unavailable();
+			}
+		},
+		async readSignedInRouteContext(input) {
+			try {
+				const parsed = authBffSessionSchema
+					.extend({
+						route: z
+							.string()
+							.startsWith('/')
+							.refine((route) => !route.startsWith('//') && !/[\\#\p{Cc}]/u.test(route)),
+					})
+					.parse(input);
+				const live = await liveSession({ sid: parsed.sid, sub: parsed.sub });
+				if (!live.ok) return live;
+				const response = await authenticatedRequest(
+					live.current,
+					'/api/fleet/signed-in-route-context?route=' + encodeURIComponent(parsed.route),
+				);
+				const refusal = await responseRefusal(response);
+				if (refusal !== null) return { ok: false, refusal };
+				const context = signedInRouteAnswerSchema.parse(await response.json());
+				return context.kind === 'signed-in-app'
+					? { ok: true, context }
+					: { ok: false, refusal: { kind: 'not-member' } };
+			} catch {
+				return unavailable();
+			}
+		},
+		async mintPersonLinkWebToken(input) {
+			try {
+				const parsed = authBffSessionSchema
+					.extend({ organizationId: organizationIdSchema })
+					.parse(input);
+				const live = await liveSession({ sid: parsed.sid, sub: parsed.sub });
+				if (!live.ok) return live;
+				const response = await authenticatedRequest(
+					live.current,
+					`/api/fleet/organizations/${parsed.organizationId}/ws/web-token`,
+					{},
+				);
+				const refusal = await responseRefusal(response);
+				if (refusal !== null) return { ok: false, refusal };
+				const token = personLinkTokenAnswerSchema.parse(await response.json()).token;
+				const claims = z.object({ exp: z.number().int() }).parse(decodeJwt(token));
+				return { ok: true, token, expiresAt: claims.exp * 1000 };
+			} catch {
+				return unavailable();
+			}
+		},
+		async executeOrganizationAction(input): Promise<OrganizationBffAnswer> {
+			try {
+				const parsed = authBffSessionSchema
+					.extend({ action: organizationBffActionSchema })
+					.parse(input);
+				const live = await liveSession({ sid: parsed.sid, sub: parsed.sub });
+				if (!live.ok) return live;
+				const action = parsed.action;
+				if (
+					'organizationId' in action &&
+					requireStoredValue(
+						await configuration.store.organizations.readMemberRole({
+							organizationId: action.organizationId,
+							personId: parsed.sub,
+						}),
+					) === null
+				)
+					return { ok: false, refusal: { kind: 'not-member' } };
+				if (action.kind === 'cancel-invitation') {
+					const target = (
+						await configuration
+							.openDatabase()
+							.select({ organizationId: invitation.organizationId })
+							.from(invitation)
+							.where(eq(invitation.id, action.invitationId))
+							.limit(1)
+					)[0];
+					if (target?.organizationId !== action.organizationId)
+						return { ok: false, refusal: { kind: 'not-member' } };
+				}
+				switch (action.kind) {
+					case 'self-context':
+						return await actionReply(
+							action.kind,
+							live.current,
+							'/api/auth/organization/self-context',
+							undefined,
+							organizationBffPayloadSchemas[action.kind],
+						);
+					case 'people-list':
+						return await actionReply(
+							action.kind,
+							live.current,
+							`/api/auth/organization/people-list?organizationId=${action.organizationId}&offset=${String(action.offset)}`,
+							undefined,
+							organizationBffPayloadSchemas[action.kind],
+						);
+					case 'person-membership':
+						return await actionReply(
+							action.kind,
+							live.current,
+							'/api/auth/organization/person-membership',
+							{ organizationId: action.organizationId, email: action.email },
+							organizationBffPayloadSchemas[action.kind],
+						);
+					case 'set-active':
+						return await actionReply(
+							action.kind,
+							live.current,
+							'/api/auth/organization/set-active',
+							{ organizationId: action.organizationId },
+							organizationBffPayloadSchemas[action.kind],
+						);
+					case 'invite-member':
+						return await actionReply(
+							action.kind,
+							live.current,
+							'/api/auth/organization/invite-member',
+							{ email: action.email, role: action.role, organizationId: action.organizationId },
+							organizationBffPayloadSchemas[action.kind],
+						);
+					case 'cancel-invitation':
+						return await actionReply(
+							action.kind,
+							live.current,
+							'/api/auth/organization/cancel-invitation',
+							{ invitationId: action.invitationId },
+							organizationBffPayloadSchemas[action.kind],
+						);
+					case 'accept-invitation':
+						return await actionReply(
+							action.kind,
+							live.current,
+							'/api/auth/organization/accept-invitation',
+							{ invitationId: action.invitationId },
+							organizationBffPayloadSchemas[action.kind],
+						);
+					case 'remove-member':
+						return await actionReply(
+							action.kind,
+							live.current,
+							'/api/auth/organization/remove-member',
+							{ memberIdOrEmail: action.memberIdOrEmail, organizationId: action.organizationId },
+							organizationBffPayloadSchemas[action.kind],
+						);
+					case 'workspace-member-candidate':
+						return await actionReply(
+							action.kind,
+							live.current,
+							'/api/auth/organization/workspace-member-candidate',
+							{ email: action.email, organizationId: action.organizationId },
+							organizationBffPayloadSchemas[action.kind],
+						);
+					default:
+						return action satisfies never;
+				}
+			} catch {
+				return unavailable();
+			}
+		},
+		async revokeSession(input) {
+			try {
+				const parsed = authBffSessionSchema
+					.extend({ postLogoutRedirectUri: z.string() })
+					.parse(input);
+				if (
+					!configuration.configuration.firstPartyWebClients?.some(
+						(client) =>
+							new URL(client.postLogoutRedirectPath, client.origin).href ===
+							parsed.postLogoutRedirectUri,
+					)
+				)
+					return { ok: false, refusal: { kind: 'role-insufficient' } };
+				if (
+					configuration.endSessionSigningKey === undefined ||
+					configuration.endSessionSigningKey.length < 32
+				)
+					return unavailable();
+				const live = await liveSession({ sid: parsed.sid, sub: parsed.sub });
+				if (!live.ok) return live;
+				requireStoredValue(await configuration.store.persons.deleteSession(parsed.sid));
+				const endSessionProof = await mintEndSessionProof({
+					issuer: configuration.configuration.issuer,
+					key: configuration.endSessionSigningKey,
+					sid: parsed.sid,
+					sub: parsed.sub,
+					jti: configuration.platform.ids.nextId(),
+					now: configuration.platform.clock.now(),
+				});
+				const endSessionUrl = new URL(
+					switchboardEndSessionPath,
+					configuration.configuration.issuer,
+				);
+				endSessionUrl.searchParams.set('end_session_proof', endSessionProof);
+				endSessionUrl.searchParams.set('post_logout_redirect_uri', parsed.postLogoutRedirectUri);
+				return { ok: true, endSessionProof, endSessionUrl: endSessionUrl.href };
+			} catch {
+				return unavailable();
+			}
+		},
+	};
+}
+export type AuthBffService = ReturnType<typeof createAuthBffService>;

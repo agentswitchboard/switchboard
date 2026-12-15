@@ -321,6 +321,10 @@ export function OwnerReadyRouteView(props: {
 	}
 
 	async function handleContinueToCli(): Promise<void> {
+		if (state.resumeProfile === 'web' && state.resume !== null) {
+			location.assign(state.resume);
+			return;
+		}
 		if (cliPending) return;
 		setCliPending(true);
 		setCliError(null);

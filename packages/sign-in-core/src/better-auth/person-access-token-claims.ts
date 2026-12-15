@@ -1,5 +1,6 @@
 import { APIError } from 'better-auth/api';
 
+import { webSessionFactorClaims } from '#sign-in-core/better-auth/first-party-web-authorization';
 import { personFleetAccessTokenClaims } from '#sign-in-core/better-auth/person-fleet-token-claims';
 import { requireStoredValue } from '#sign-in-core/better-auth/store-result-adapters';
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
@@ -29,7 +30,7 @@ export async function personAccessTokenClaims(
 	dependencies: {
 		readonly configuration: Pick<
 			SignInConfiguration,
-			'managementAudience' | 'centralAdminAudience' | 'accessTokenSeconds'
+			'managementAudience' | 'centralAdminAudience' | 'accessTokenSeconds' | 'firstPartyWebClients'
 		>;
 		readonly store: SignInStore;
 		readonly clock: SignInClock;
@@ -37,12 +38,35 @@ export async function personAccessTokenClaims(
 ): Promise<Record<string, unknown>> {
 	if (input.user === undefined || input.user === null) return {};
 	const audience = input.resources?.length === 1 ? input.resources[0] : undefined;
+	const webClient = dependencies.configuration.firstPartyWebClients?.find(
+		(client) => client.audience === audience,
+	);
 	if (
+		webClient === undefined &&
 		audience !== dependencies.configuration.managementAudience &&
 		audience !== dependencies.configuration.centralAdminAudience
 	)
 		throw new APIError('BAD_REQUEST', { error: 'invalid_target' });
 	if (input.sessionId === undefined) throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
+	if (webClient !== undefined) {
+		const current = requireStoredValue(
+			await dependencies.store.persons.readPersonSession(input.user.id, input.sessionId),
+		);
+		if (
+			current === null ||
+			!current.user.emailVerified ||
+			current.session.expiresAt.getTime() <= dependencies.clock.now()
+		)
+			throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
+		const factors = requireStoredValue(
+			await dependencies.store.factors.readSession(
+				personIdSchema.parse(input.user.id),
+				uuid7Schema.parse(input.sessionId),
+			),
+		);
+		if (factors === null) throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
+		return webSessionFactorClaims(factors.confirmation);
+	}
 	// The admin audience carries the closed person-fleet profile (r3 section 4).
 	if (audience === dependencies.configuration.centralAdminAudience)
 		return personFleetAccessTokenClaims({

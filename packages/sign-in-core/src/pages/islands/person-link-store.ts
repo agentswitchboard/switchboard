@@ -1,8 +1,11 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { hashKey } from '@tanstack/react-query';
 import { createContext, useContext, useSyncExternalStore } from 'react';
 
+import type { PersonLinkCallName } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
+import type { OrganizationAdminCall } from './organization-admin-calls';
 import {
 	createOrganizationAdminLink,
 	type OrganizationAdminLink,
@@ -10,6 +13,13 @@ import {
 	type PersonLinkCallPorts,
 	type StepUpRequest,
 } from './organization-admin-calls';
+import {
+	consumePendingStepUp,
+	pendingStepUpKey,
+	pendingStepUpSchema,
+	type StepUpHandoffPorts,
+	type PendingStepUp,
+} from './pending-step-up-handoff';
 import { createQueryLink, createSignedInQueryClient } from './person-link-query-factories';
 
 export type PersonLinkStatus = LinkState | 'step-up-pending';
@@ -35,6 +45,7 @@ export interface PersonLinkStore {
 	readonly clearRetainedOperationId: (writeKey: string, expectedId?: string) => void;
 	readonly close: () => void;
 	readonly isActive: () => boolean;
+	readonly clearPendingStepUp: () => void;
 }
 
 let nextSessionGeneration = 0;
@@ -43,7 +54,33 @@ export function createPersonLinkStore(props: {
 	readonly ports: PersonLinkCallPorts;
 	readonly onSignedOut?: () => void;
 	readonly queryClient?: QueryClient;
+	readonly stepUpHandoff?: StepUpHandoffPorts;
 }): PersonLinkStore {
+	const handoff = props.stepUpHandoff;
+	const metadata =
+		handoff === undefined ? null : consumePendingStepUp(props.organizationId, handoff);
+	let restored: { readonly kind: 'pending' | 'retrying'; readonly metadata: PendingStepUp } | null =
+		metadata === null ? null : { kind: 'pending', metadata };
+	let lastStepUpRequest: OrganizationAdminCall<PersonLinkCallName> | undefined;
+	let handoffInProgress: Promise<boolean> | undefined;
+	function clearPendingStepUp(): void {
+		restored = null;
+		try {
+			handoff?.storage?.removeItem(pendingStepUpKey(props.organizationId));
+		} catch {
+			/* Storage refusal cannot keep a session alive. */
+		}
+	}
+	function payloadIdentity(request: OrganizationAdminCall<PersonLinkCallName>): string {
+		return hashKey([
+			request.call,
+			Object.fromEntries(
+				Object.entries(request.body).filter(
+					([key]) => key !== 'operationId' && key !== 'correlationId',
+				),
+			),
+		]);
+	}
 	const queryClient = props.queryClient ?? createSignedInQueryClient();
 	const listeners = new Set<() => void>();
 	const writes = new Map<
@@ -99,6 +136,35 @@ export function createPersonLinkStore(props: {
 		if (existing) return existing.result;
 		if (generation <= renewedThrough) return Promise.resolve(true);
 		if (generation !== transport.connectionGeneration()) return Promise.resolve(false);
+		if (handoff !== undefined) {
+			handoffInProgress ??= (async (): Promise<boolean> => {
+				const request = input.request ?? lastStepUpRequest;
+				const returnTo = handoff.returnTo();
+				if (request !== undefined && 'operationId' in request.body) {
+					if (handoff.storage === null) return false;
+					const metadata = pendingStepUpSchema.parse({
+						call: request.call,
+						operationId: request.body.operationId,
+						payloadDigest: await handoff.digest(payloadIdentity(request)),
+						actionLabel: input.actionLabel,
+						returnTo,
+						expiresAt: handoff.now() + 300_000,
+					});
+					if (!isActive()) return false;
+					try {
+						handoff.storage?.setItem(
+							pendingStepUpKey(props.organizationId),
+							JSON.stringify(metadata),
+						);
+					} catch {
+						return false;
+					}
+				}
+				handoff.navigate('/auth/step-up?returnTo=' + encodeURIComponent(returnTo));
+				return false;
+			})().catch(() => false);
+			return handoffInProgress;
+		}
 		const cancelled = Promise.withResolvers<boolean>();
 		const result = Promise.race([
 			cancelled.promise,
@@ -141,6 +207,36 @@ export function createPersonLinkStore(props: {
 		isActive,
 		retainOperationId,
 		clearRetainedOperationId,
+		...(handoff === undefined
+			? {}
+			: {
+					onOperationSettled: (request: OrganizationAdminCall<PersonLinkCallName>): void => {
+						if (
+							'operationId' in request.body &&
+							restored?.metadata.operationId === request.body.operationId
+						)
+							restored = null;
+					},
+					onStepUpRequired: (request: OrganizationAdminCall<PersonLinkCallName>): void => {
+						lastStepUpRequest = request;
+					},
+					restoreOperationId: async (
+						request: OrganizationAdminCall<PersonLinkCallName>,
+					): Promise<string | undefined> => {
+						const pending = restored;
+						if (pending === null || pending.metadata.call !== request.call) return undefined;
+						const digest = await handoff.digest(payloadIdentity(request));
+						if (
+							(pending.kind === 'pending' && pending.metadata.expiresAt <= handoff.now()) ||
+							digest !== pending.metadata.payloadDigest
+						) {
+							restored = null;
+							return undefined;
+						}
+						restored = { kind: 'retrying', metadata: pending.metadata };
+						return pending.metadata.operationId;
+					},
+				}),
 	});
 	return {
 		link,
@@ -148,6 +244,7 @@ export function createPersonLinkStore(props: {
 		sendOnce: link.sendOnce,
 		queryClient,
 		isActive,
+		clearPendingStepUp,
 		getSnapshot: () => snapshot,
 		subscribe: (listener) => {
 			listeners.add(listener);

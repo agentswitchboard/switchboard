@@ -38,7 +38,8 @@ export async function listPendingDeviceCodesForApprover(props: {
 				gt(deviceCode.expiresAt, new Date(props.now)),
 			),
 		)
-		.orderBy(asc(deviceCode.expiresAt), asc(deviceCode.id));
+		.orderBy(asc(deviceCode.expiresAt), asc(deviceCode.id))
+		.limit(50);
 }
 
 export async function readDeviceCodeForDecision(props: {

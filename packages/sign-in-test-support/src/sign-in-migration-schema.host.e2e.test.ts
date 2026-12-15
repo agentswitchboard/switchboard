@@ -104,6 +104,13 @@ function assertApprovedOrganizationSchema(snapshot: SchemaReadback): void {
 			columns: [column],
 		});
 	}
+	// SQLite names ordinary index columns and returns null for an indexed expression.
+	expect(
+		requireTable(snapshot, 'user').indexes.find((index) => index.name === 'user_lower_email_uidx'),
+	).toEqual({ name: 'user_lower_email_uidx', unique: 1, origin: 'c', partial: 0, columns: [null] });
+	expect(snapshot.entries.find((entry) => entry.name === 'user_lower_email_uidx')?.sql).toBe(
+		'CREATE UNIQUE INDEX `user_lower_email_uidx` ON `user` (lower(`email`))',
+	);
 	const device = requireTable(snapshot, 'deviceCode');
 	expect(device.columns.map((column) => column.name)).toEqual([
 		'id',

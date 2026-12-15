@@ -286,6 +286,7 @@ export async function respondToSignedInNavigation(props: {
 	readonly routerClientId?: string;
 	readonly openDatabase?: SignInDatabaseFactory;
 	readonly centralWebSocketOrigin?: string;
+	readonly appOrigin?: string;
 }): Promise<Response> {
 	if (props.focusedApprovalId !== undefined && props.page !== '/approvals')
 		throw new Error('A focused approval belongs only to /approvals');
@@ -389,6 +390,7 @@ export async function respondToSignedInNavigation(props: {
 				kind: 'signed-in-app',
 				navigation,
 				centralWebSocketOrigin: centralWebSocketOrigin ?? null,
+				...(props.appOrigin === undefined ? {} : { appOrigin: props.appOrigin }),
 				...(initialRouteContext === undefined ? {} : { initialRouteContext }),
 			},
 			200,
@@ -397,6 +399,7 @@ export async function respondToSignedInNavigation(props: {
 	return renderSignedInNavigationPage({
 		nonce: mintPageNonce(props.platform.crypto),
 		state: navigation,
+		...(props.appOrigin === undefined ? {} : { appOrigin: props.appOrigin }),
 		...(centralWebSocketOrigin === undefined ? {} : { centralWebSocketOrigin }),
 		...(contribution === undefined
 			? {}

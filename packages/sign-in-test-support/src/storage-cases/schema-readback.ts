@@ -33,7 +33,7 @@ const indexEntry = z.strictObject({
 	origin: z.string(),
 	partial: z.number().int(),
 });
-const indexReadback = indexEntry.extend({ columns: z.array(z.string()) });
+const indexReadback = indexEntry.extend({ columns: z.array(z.string().nullable()) });
 
 export const schemaReadbackSchema = z.strictObject({
 	entries: z.array(schemaEntry),
@@ -139,11 +139,11 @@ export async function readStorageSchema(
 							origin: index.origin,
 							partial: index.partial,
 							columns: z
-								.array(z.object({ name: z.string() }))
+								.array(z.object({ name: z.string().nullable() }))
 								.parse(
 									await context
 										.openDatabase()
-										.select({ name: sql<string>`name` })
+										.select({ name: sql<string | null>`name` })
 										.from(sql`pragma_index_info(${index.name})`)
 										.orderBy(sql`seqno`),
 								)

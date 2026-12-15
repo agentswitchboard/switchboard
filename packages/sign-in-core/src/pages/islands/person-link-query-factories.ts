@@ -42,6 +42,7 @@ type CallRefusal<Name extends PersonLinkCallName> = Extract<
 	{ result: 'refused' }
 >['reason'];
 type Scope = Pick<PersonLinkSnapshot, 'organizationId' | 'sessionGeneration'>;
+const centralReadOptions = { staleTime: 15_000, gcTime: 300_000 } as const;
 const options = {
 	retry: false,
 	networkMode: 'always',
@@ -79,7 +80,7 @@ export function signInQueryOptions<Data>(
 	key: ReturnType<typeof signInQueryKey>,
 	read: () => Promise<Data>,
 ): FetchQueryOptions<Data> {
-	return queryOptions<Data>({ ...options, queryKey: key, queryFn: read });
+	return queryOptions<Data>({ ...options, staleTime: 0, queryKey: key, queryFn: read });
 }
 
 type LoadedOverview = Extract<OrganizationAdminOverview, { kind: 'loaded' }>;
@@ -89,6 +90,7 @@ export function organizationAdminOverviewQueryOptions(
 	const scope = input.store.getSnapshot();
 	return queryOptions<LoadedOverview, PersonLinkQueryFailure>({
 		...options,
+		...centralReadOptions,
 		queryKey: centralQueryKey(
 			scope.sessionGeneration,
 			scope.organizationId,
@@ -121,6 +123,7 @@ function readFactory<Name extends PersonLinkCallName>(call: Name): ReadFactory<N
 	return (scope, params, read) =>
 		queryOptions<Answered<Name>, PersonLinkQueryFailure<CallRefusal<Name>>>({
 			...options,
+			...centralReadOptions,
 			queryKey: centralQueryKey(scope.sessionGeneration, scope.organizationId, call, params),
 			queryFn: read,
 		});
@@ -189,6 +192,11 @@ interface QueryLinkOptions extends Pick<
 > {
 	readonly transport: OrganizationAdminLink;
 	readonly scope: Scope;
+	readonly restoreOperationId?: (
+		request: OrganizationAdminCall<PersonLinkCallName>,
+	) => Promise<string | undefined>;
+	readonly onStepUpRequired?: (request: OrganizationAdminCall<PersonLinkCallName>) => void;
+	readonly onOperationSettled?: (request: OrganizationAdminCall<PersonLinkCallName>) => void;
 }
 
 function retainedWriteKey(request: OrganizationAdminCall<PersonLinkCallName>): string | undefined {
@@ -239,18 +247,27 @@ export function createQueryLink(input: QueryLinkOptions): OrganizationAdminLink 
 		if (!input.isActive()) return { kind: 'signed-out' };
 		const { call, body } = request;
 		const mutation = 'operationId' in body ? writes[call] : undefined;
+		const startedOnline = onlineManager.isOnline();
 		const key = mutation ? retainedWriteKey(request) : undefined;
-		const id =
+		let id =
 			key !== undefined && 'operationId' in body
 				? input.retainOperationId(key, hashKey([semanticParams(body)]), body.operationId)
 				: undefined;
 		// Capture the write before the first await. The editor may change while
 		// a confirmation is pending, but that must never alter a retry under the same ID.
-		const outgoing = mutation
+		let outgoing = mutation
 			? structuredClone(id === undefined ? request : { call, body: { ...body, operationId: id } })
 			: request;
+		if (mutation && input.restoreOperationId !== undefined) {
+			const restored = await input.restoreOperationId(outgoing);
+			if (restored !== undefined) {
+				id = restored;
+				outgoing = { call, body: { ...outgoing.body, operationId: restored } };
+			}
+		}
 		let original: OrganizationAdminCallOutcome<Name> | undefined;
 		async function run(): Promise<Answered<Name>> {
+			if (mutation && !startedOnline) throw new PersonLinkQueryFailure({ kind: 'unavailable' });
 			const outcome = await send(outgoing);
 			if (!input.isActive()) throw new PersonLinkQueryFailure({ kind: 'signed-out' });
 			original = outcome;
@@ -261,8 +278,11 @@ export function createQueryLink(input: QueryLinkOptions): OrganizationAdminLink 
 				outcome.answer.reason.kind === 'secondFactorRequired';
 			const keepRetainedOperationId =
 				outcome.kind === 'unavailable' ||
+				outcome.kind === 'not-confirmed' ||
 				(outcome.kind === 'link-refused' && outcome.reason.kind === 'centralFault') ||
 				needsStepUp;
+			if (needsStepUp) input.onStepUpRequired?.(outgoing);
+			if (mutation && !keepRetainedOperationId) input.onOperationSettled?.(outgoing);
 			if (key !== undefined && !keepRetainedOperationId) input.clearRetainedOperationId(key, id);
 			switch (outcome.kind) {
 				case 'answered': {

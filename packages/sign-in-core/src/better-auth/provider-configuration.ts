@@ -4,12 +4,19 @@ import { getOAuthProviderApi, oauthProvider } from '@better-auth/oauth-provider'
 import { passkey } from '@better-auth/passkey';
 import { betterAuth, type Auth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
+import { generateRandomString } from 'better-auth/crypto';
 import { jwt } from 'better-auth/plugins/jwt';
 import { twoFactor } from 'better-auth/plugins/two-factor';
+import { z } from 'zod';
 
 import { agentRegistrationMetadataSchema } from '#sign-in-core/agent-clients/agent-registration';
 import { workspaceResourceHasIssuancePolicy } from '#sign-in-core/agent-clients/workspace-resource';
 import { authorizationFencedAdapter } from '#sign-in-core/better-auth/authorization-fenced-adapter';
+import {
+	webAuthorizationFactorSatisfied,
+	webAuthorizationQuerySchema,
+	type WebAuthorizationQuery,
+} from '#sign-in-core/better-auth/first-party-web-authorization';
 import { createMachineLoginPlugin } from '#sign-in-core/better-auth/machine-login-plugin';
 import { refuseMachineRevocation } from '#sign-in-core/better-auth/machine-revocation-hook';
 import { createMcpPortalSigningPlugin } from '#sign-in-core/better-auth/mcp-portal-signing-plugin';
@@ -85,6 +92,9 @@ export interface SignInProviderProps {
 	readonly requestState: ProviderRequestState;
 	readonly tokenClientId?: string;
 	readonly generatedClientId?: string;
+	readonly firstPartyWebClientSecrets?: Readonly<Record<string, string>>;
+	readonly endSessionSigningKey?: string;
+	readonly webAuthorization?: WebAuthorizationQuery;
 }
 
 export type SignInProviderOptions = BetterAuthOptions & {
@@ -111,6 +121,19 @@ export type SignInProvider = Auth<SignInProviderOptions>;
 
 /** Every invocation owns its context. Only the named-binding caller supplies person-proof authority. */
 export function createSignInProvider(props: SignInProviderProps): SignInProvider {
+	if ((props.configuration.firstPartyWebClients?.length ?? 0) > 0) {
+		const key = props.endSessionSigningKey;
+		if (
+			key === undefined ||
+			key.length < 32 ||
+			key === props.secret ||
+			props.configuration.firstPartyWebClients?.some((client) => {
+				const secret = props.firstPartyWebClientSecrets?.[client.clientId];
+				return secret === undefined || secret.length < 32 || secret === key;
+			})
+		)
+			throw new Error('First-party web clients require independent protected secrets');
+	}
 	const persons = personSessionPorts(props.store.persons);
 	const agents = agentRegistrationPorts(props.store);
 	const workspaces = workspaceResourcePorts(props.store);
@@ -175,7 +198,13 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 		// Refresh exists only for the fleet CLI client's grants (t15e); the release fence
 		// lets a refresh credential out for no other client or profile.
 		grantTypes: ['authorization_code', 'client_credentials', 'refresh_token'],
-		scopes: ['tool-portal:agent', 'tool-portal:management', 'fleet:admin', 'offline_access'],
+		scopes: [
+			'tool-portal:agent',
+			'tool-portal:management',
+			'fleet:admin',
+			'offline_access',
+			'web:session',
+		],
 		allowDynamicClientRegistration: false,
 		cachedTrustedClients: new Set<string>(),
 		enforcePerClientResources: true,
@@ -190,6 +219,11 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 			'fleet:admin': scopeLifetime,
 		},
 		resources: [
+			...(props.configuration.firstPartyWebClients ?? []).map((client) => ({
+				identifier: client.audience,
+				accessTokenTtl: Math.min(props.configuration.accessTokenSeconds, 300),
+				allowedScopes: ['web:session'],
+			})),
 			...(machineLogin === undefined
 				? []
 				: [
@@ -216,6 +250,16 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 			},
 		],
 		generateClientId: () => props.generatedClientId ?? props.platform.ids.nextId(),
+		generateClientSecret: () => {
+			const clientId = props.generatedClientId;
+			if (!props.configuration.firstPartyWebClients?.some((client) => client.clientId === clientId))
+				return generateRandomString(32);
+			const secret =
+				clientId === undefined ? undefined : props.firstPartyWebClientSecrets?.[clientId];
+			if (secret === undefined || secret.length < 32)
+				throw new APIError('SERVICE_UNAVAILABLE', { message: 'web-client-secret-unavailable' });
+			return secret;
+		},
 		clientPrivileges: async ({ user, session }) => ownerPrivilege(user?.id, session?.id),
 		resourcePrivileges: async ({ user, session }) => ownerPrivilege(user?.id, session?.id),
 		async customAccessTokenClaims({ user, metadata, resources }): Promise<Record<string, unknown>> {
@@ -258,7 +302,49 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 				workspace_id: resource.metadata.workspaceId,
 			};
 		},
-		customTokenResponseFields: ({ metadata }): Record<string, unknown> => {
+		customTokenResponseFields: async ({
+			metadata,
+			verificationValue,
+			user,
+		}): Promise<Record<string, unknown>> => {
+			const webClient = props.configuration.firstPartyWebClients?.find(
+				(client) => client.clientId === verificationValue?.query.client_id,
+			);
+			if (webClient !== undefined) {
+				if (user === undefined || user === null || verificationValue?.sessionId === undefined)
+					throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
+				const factors = requireStoredValue(
+					await props.store.factors.readSession(
+						personIdSchema.parse(user.id),
+						uuid7Schema.parse(verificationValue.sessionId),
+					),
+				);
+				const query = verificationValue.query;
+				const acr =
+					query.acr_values === undefined
+						? undefined
+						: z
+								.enum(['urn:switchboard:2fa:any', 'urn:switchboard:2fa:passkey'])
+								.parse(query.acr_values);
+				if (
+					factors === null ||
+					!webAuthorizationFactorSatisfied({
+						query: {
+							...(query.max_age === undefined ? {} : { max_age: query.max_age }),
+							...(acr === undefined ? {} : { acr_values: acr }),
+						},
+						confirmation: factors.confirmation,
+						now: props.platform.clock.now(),
+					})
+				)
+					throw new APIError('BAD_REQUEST', { error: 'invalid_grant' });
+				props.requestState.webSessionGrant = {
+					kind: 'web',
+					query: webAuthorizationQuerySchema.parse(query),
+					personId: personIdSchema.parse(user.id),
+					sessionId: uuid7Schema.parse(verificationValue.sessionId),
+				};
+			}
 			const enrollment = parseMachineEnrollmentMetadata(metadata);
 			return enrollment === null || machineLogin === undefined
 				? {}
@@ -444,6 +530,36 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 			}),
 		},
 		databaseHooks: {
+			verification: {
+				create: {
+					before: async (verification) => {
+						const original = props.webAuthorization;
+						if (original === undefined) return;
+						const value = z
+							.looseObject({
+								type: z.literal('authorization_code'),
+								query: z.looseObject({ client_id: z.string() }),
+							})
+							.safeParse(JSON.parse(verification.value));
+						if (!value.success || value.data.query.client_id !== original.client_id) return;
+						return {
+							data: {
+								...verification,
+								value: JSON.stringify({
+									...value.data,
+									query: {
+										...value.data.query,
+										...(original.max_age === undefined ? {} : { max_age: original.max_age }),
+										...(original.acr_values === undefined
+											? {}
+											: { acr_values: original.acr_values }),
+									},
+								}),
+							},
+						};
+					},
+				},
+			},
 			user: {
 				create: {
 					async after(user): Promise<void> {
@@ -576,6 +692,13 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 			createSignInSignOutPlugin({
 				issuer: props.configuration.issuer,
 				sessions: props.store.persons,
+				clock: props.platform.clock,
+				...(props.configuration.firstPartyWebClients === undefined
+					? {}
+					: { webClients: props.configuration.firstPartyWebClients }),
+				...(props.endSessionSigningKey === undefined
+					? {}
+					: { endSessionSigningKey: props.endSessionSigningKey }),
 			}),
 			createPersonLinkSigningPlugin({ configuration: props.configuration }),
 			createMcpPortalSigningPlugin(props.configuration),

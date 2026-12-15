@@ -39,6 +39,17 @@ export {
 const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 	{
 		method: 'GET',
+		paths: ['/machines'],
+		exposure: ['signed-out', 'member', 'owner'],
+		requestParts: ['query'],
+		documentedAnswers: [303, 404, 429],
+		disclosure:
+			'Split-origin legacy bookmark redirect strips queries; single-origin without a contribution is unoffered.',
+		permittedRefusalEffects: ['none'],
+		evidence: 'split-origin-routing.integration.test.ts; sign-in-http-handler.ts',
+	},
+	{
+		method: 'GET',
 		paths: ['/api/fleet/signed-in-route-context'],
 		signedInRouteContextRefusal: true,
 		exposure: ['signed-out', 'member', 'owner'],
@@ -293,6 +304,17 @@ const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 		permittedRefusalEffects: ['none', 'expired-session-cleanup', 'cookie-delete'],
 		evidence:
 			'organization-membership-read-plugin.unit.test.ts; workspace-member-candidate.host.e2e.test.ts',
+	},
+	{
+		method: 'GET',
+		paths: ['/api/auth/switchboard/end-session'],
+		exposure: ['signed-out', 'member', 'owner'],
+		requestParts: ['query'],
+		documentedAnswers: [400, 403, 404, 429],
+		disclosure:
+			'Refuses missing, malformed or unregistered web logout proofs without session changes.',
+		permittedRefusalEffects: ['none'],
+		evidence: 'sign-in-sign-out.ts; first-party-web-oauth.integration.test.ts',
 	},
 	{
 		method: 'POST',

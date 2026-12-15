@@ -18,6 +18,63 @@ function isLoopbackHostname(hostname: string): boolean {
 		/^127(?:\.\d+){3}$/u.test(normalizedHostname)
 	);
 }
+
+export const applicationOriginSchema = z.string().refine((value: string): boolean => {
+	const origin = URL.parse(value);
+	return (
+		origin !== null &&
+		origin.origin === value &&
+		origin.username === '' &&
+		origin.password === '' &&
+		cspSafeHostPattern.test(origin.hostname) &&
+		(origin.protocol === 'https:' ||
+			(origin.protocol === 'http:' && isLoopbackHostname(origin.hostname)))
+	);
+}, 'A canonical HTTPS origin, or HTTP loopback origin for local tests');
+
+export const webStepUpAcrSchema = z.enum([
+	'urn:switchboard:2fa:any',
+	'urn:switchboard:2fa:passkey',
+]);
+export type WebStepUpAcr = z.infer<typeof webStepUpAcrSchema>;
+
+export const firstPartyWebClientConfigSchema = z
+	.strictObject({
+		clientId: z.string().min(1),
+		origin: applicationOriginSchema,
+		callbackPath: z.literal('/auth/callback'),
+		postLogoutRedirectPath: z
+			.string()
+			.refine(
+				(value: string): boolean =>
+					value.startsWith('/') && !value.startsWith('//') && !/[\\#\p{Cc}]/u.test(value),
+			),
+		audience: applicationOriginSchema,
+		tokenEndpointAuthMethod: z.literal('client_secret_basic'),
+		allowedAcrValues: z.array(webStepUpAcrSchema).min(1),
+	})
+	.refine((client): boolean => client.origin === client.audience, {
+		path: ['audience'],
+		message: 'A web-session audience must equal its application origin',
+	});
+export type FirstPartyWebClientConfig = z.infer<typeof firstPartyWebClientConfigSchema>;
+
+export type OriginTopology =
+	| { readonly kind: 'single-origin'; readonly origin: string }
+	| { readonly kind: 'split-origin'; readonly authOrigin: string; readonly appOrigin: string };
+
+export function deriveOriginTopology(configuration: {
+	readonly issuer: string;
+	readonly appOrigin?: string | undefined;
+}): OriginTopology {
+	return configuration.appOrigin === undefined || configuration.appOrigin === configuration.issuer
+		? { kind: 'single-origin', origin: configuration.issuer }
+		: {
+				kind: 'split-origin',
+				authOrigin: configuration.issuer,
+				appOrigin: configuration.appOrigin,
+			};
+}
 /**
  * A host the pages' CSP can name as one exact source: DNS labels of letters, digits and hyphens
  * (the URL parser has already lowercased and punycoded them), or a bracketed IPv6 address. The URL
@@ -154,6 +211,8 @@ export const signInConfigurationSchema = z
 	.strictObject({
 		// z.url() trims its output. Keep the original spelling until the entry's check.
 		issuer: z.string().refine((value) => URL.canParse(value.trim()), 'Invalid URL'),
+		appOrigin: applicationOriginSchema.optional(),
+		firstPartyWebClients: z.array(firstPartyWebClientConfigSchema).optional(),
 		mode: z.literal('private'),
 		ownerEmail: z.email().transform((email) => email.toLowerCase()),
 		toolPortalOrigin: z.string().transform(normalizeToolPortalOrigin),
@@ -269,6 +328,7 @@ export const signInConfigurationSchema = z
 			configuration.centralWebLinkAudience,
 			configuration.centralCliLinkAudience,
 			...(machineLogin === undefined ? [] : [machineLogin.machineAudience]),
+			...(configuration.firstPartyWebClients ?? []).map((client) => client.audience),
 		];
 		if (new Set(audiences).size !== audiences.length)
 			context.addIssue({
@@ -284,7 +344,9 @@ export const signInConfigurationSchema = z
 				configuration.adminPageClientId,
 				configuration.ownerFleetCliClientId,
 				...(machineLogin === undefined ? [] : [machineLogin.routerClientId]),
-			]).size !== (machineLogin === undefined ? 3 : 4)
+				...(configuration.firstPartyWebClients ?? []).map((client) => client.clientId),
+			]).size !==
+			(machineLogin === undefined ? 3 : 4) + (configuration.firstPartyWebClients?.length ?? 0)
 		)
 			context.addIssue({
 				code: 'custom',

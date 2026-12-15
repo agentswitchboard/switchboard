@@ -94,6 +94,18 @@ importers:
         specifier: ^4.1.5
         version: 4.1.5(@opentelemetry/api@1.9.1)(@types/node@25.6.2)(@vitest/browser-playwright@4.1.5)(jsdom@27.4.0(@noble/hashes@2.4.0)(bufferutil@4.1.0)(utf-8-validate@6.0.6))(msw@2.13.4(@types/node@25.6.2)(typescript@6.0.3))(vite@8.2.2(@types/node@25.6.2)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.2)(tsx@4.21.0)(yaml@2.9.0))
 
+  packages/app-host-cloudflare:
+    dependencies:
+      '@agent-collaboration/sign-in-core':
+        specifier: workspace:*
+        version: link:../sign-in-core
+      jose:
+        specifier: 6.2.12
+        version: 6.2.12
+      zod:
+        specifier: 4.4.3
+        version: 4.4.3
+
   packages/composer-proxy:
     dependencies:
       '@agent-collaboration/switchboard-auth-ui':
