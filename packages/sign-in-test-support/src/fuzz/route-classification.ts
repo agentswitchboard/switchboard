@@ -39,17 +39,6 @@ export {
 const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 	{
 		method: 'GET',
-		paths: ['/machines'],
-		exposure: ['signed-out', 'member', 'owner'],
-		requestParts: ['query'],
-		documentedAnswers: [303, 404, 429],
-		disclosure:
-			'Split-origin legacy bookmark redirect strips queries; single-origin without a contribution is unoffered.',
-		permittedRefusalEffects: ['none'],
-		evidence: 'split-origin-routing.integration.test.ts; sign-in-http-handler.ts',
-	},
-	{
-		method: 'GET',
 		paths: ['/api/fleet/signed-in-route-context'],
 		signedInRouteContextRefusal: true,
 		exposure: ['signed-out', 'member', 'owner'],
@@ -89,18 +78,17 @@ const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 	},
 	{
 		method: 'GET',
-		paths: ['/people'],
+		paths: ['/people', '/machines'],
 		exposure: ['signed-out', 'member', 'owner'],
 		requestParts: ['query'],
-		// Signed-in shell pages (sign-in-navigation.ts:92-122): the page for a person with a current
-		// organization (200), a step back to /sign-in or /owner-ready (303), a refusal for a person
-		// without the page's permission or for a request carrying an authorization header (403).
+		// Both /people and /machines require organization:view in the active organization.
+		// Only owners can receive the page. Members can be redirected, refused or rate limited.
 		documentedAnswers: [200, 303, 403, 429],
-		// A member sees only Me: the People page is refused to a member (sign-in-navigation.ts:107-111).
 		documentedAnswersByCaller: { member: [303, 403, 429] },
 		disclosure: "Only the caller's own organization choices and the pages the current role allows.",
 		permittedRefusalEffects: ['none', 'expired-session-cleanup', 'cookie-delete'],
-		evidence: 'sign-in-navigation.ts:92-122; sign-in-navigation.host.e2e.test.ts',
+		evidence:
+			'sign-in-navigation.ts:324-332, sign-in-navigation.host.e2e.test.ts and live-browser-machines.host.e2e.test.ts for /machines',
 	},
 	{
 		method: 'GET',
