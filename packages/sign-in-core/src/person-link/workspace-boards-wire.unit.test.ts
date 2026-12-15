@@ -210,16 +210,25 @@ describe('workspace Boards and direct nudge person-link wire', () => {
 		).toBe(true);
 	});
 
+	const optionalFields: Record<BoardCallName, readonly string[]> = {
+		listWorkspaceThreads: ['after'],
+		listThreadPosts: ['order', 'cursor'],
+		fetchPersonInbox: ['workspaceId', 'after'],
+		postToThread: [],
+		sendPersonDirectNudge: [],
+	};
+
 	it.each(boardCallNames)(
-		'rejects an unknown field and every missing field in %s bodies',
+		'rejects extra keys and allows only Central’s optional fields to be absent in %s bodies',
 		(call) => {
 			const schema = workspaceBoardsCalls[call].body;
 			const body = validBodies[call];
 			expect(schema.safeParse({ ...body, extra: true }).success).toBe(false);
 			for (const field of Object.keys(body)) {
-				if (call === 'listThreadPosts' && field === 'order') continue;
 				const { [field]: _removed, ...missing } = body;
-				expect(schema.safeParse(missing).success, `${call} without ${field}`).toBe(false);
+				expect(schema.safeParse(missing).success, `${call} without ${field}`).toBe(
+					optionalFields[call].includes(field),
+				);
 			}
 		},
 	);

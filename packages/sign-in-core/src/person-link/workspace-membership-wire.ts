@@ -1,11 +1,9 @@
 import { z } from 'zod';
 
 /**
- * Central's workspace membership and workspace join-request wires (migration 0028), aligned by
- * hand with central's Specta export (`WorkspaceRole`, `JoinRequestResolution` and the
- * `workspaceMembership` / `workspaceJoinRequest` calls). Every record is strict, as central's
- * decoders deny unknown fields; requests are tagged by `operation`, replies by `result`,
- * refusals by `kind`.
+ * `person-link-wire-parity.ts` checks workspace membership and join requests against
+ * `central-person-link.gen.ts` at compile time. Central denies unknown fields and tags
+ * requests by `operation`, replies by `result` and refusals by `kind`.
  */
 
 /** Every 0028 ID is a canonical (lowercase) UUIDv7, as sign-in's own `uuid7Schema` spells it. */

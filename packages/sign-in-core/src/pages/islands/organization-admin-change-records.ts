@@ -23,6 +23,8 @@ function eventLabelFor(kind: AuditRecord['kind']): string {
 			return 'Machine expired';
 		case 'stampRenewed':
 			return 'Stamp renewed';
+		case 'unknown':
+			return 'Organization event';
 		default:
 			return kind satisfies never;
 	}
@@ -32,12 +34,6 @@ const auditDateFormatter = new Intl.DateTimeFormat('en-US', {
 	dateStyle: 'medium',
 	timeStyle: 'short',
 });
-
-function formatAuditTime(createdAtMillis: number): string {
-	const date = new Date(createdAtMillis);
-	if (Number.isNaN(date.getTime())) return '';
-	return auditDateFormatter.format(date);
-}
 
 function resolveAuditActor(
 	origin: AuditRecord['origin'],
@@ -58,48 +54,51 @@ function resolveAuditActor(
 	};
 }
 
-function changeRecordParts(record: AuditRecord): {
+function changeRecordParts(
+	record: AuditRecord,
+	unknownSubject: string = 'Organization',
+): {
 	readonly time: string;
 	readonly displayTime: string;
-	readonly actor: string;
 	readonly actorLabel: string;
 	readonly eventLabel: string;
 	readonly subject: string;
-	readonly origin: string;
+	readonly fullLine: string;
 } {
+	const date = new Date(record.createdAtMillis);
+	const validTime = !Number.isNaN(date.getTime());
+	const time = validTime ? date.toISOString() : '';
+	const eventLabel = eventLabelFor(record.kind);
+	const subject =
+		record.kind === 'machineAllowanceChanged'
+			? `${record.machineId} ${record.workspaceId} (${record.state})`
+			: record.kind === 'unknown'
+				? unknownSubject
+				: record.targetId;
+	const origin =
+		record.origin.kind === 'person'
+			? ` by ${record.origin.personId} (${record.origin.permissionChecked})`
+			: record.origin.kind === 'automatic'
+				? ' automatically in Central'
+				: ' by sign-in';
 	return {
-		time: new Date(record.createdAtMillis).toISOString(),
-		displayTime: formatAuditTime(record.createdAtMillis),
-		actor:
-			record.origin.kind === 'person'
-				? record.origin.personId
-				: record.origin.kind === 'automatic'
-					? 'Central (automatic)'
-					: 'Sign-in provisioning',
+		time,
+		displayTime: validTime ? auditDateFormatter.format(date) : '',
 		actorLabel:
 			record.origin.kind === 'person'
 				? `Person ${record.origin.personId} · ${record.origin.permissionChecked}`
 				: record.origin.kind === 'automatic'
 					? 'Automatic in Central'
 					: 'Sign-in provisioning',
-		eventLabel: eventLabelFor(record.kind),
-		subject:
-			record.kind === 'machineAllowanceChanged'
-				? `${record.machineId} ${record.workspaceId} (${record.state})`
-				: record.targetId,
-		origin:
-			record.origin.kind === 'person'
-				? ` by ${record.origin.personId} (${record.origin.permissionChecked})`
-				: record.origin.kind === 'automatic'
-					? ' automatically in Central'
-					: ' by sign-in',
+		eventLabel,
+		subject,
+		fullLine: `${time} ${record.kind === 'unknown' ? eventLabel : record.kind} ${subject}${origin}`,
 	};
 }
 
 /** One change record as a line: when, what, which subject, and on whose authority. */
 export function describeChangeRecord(record: AuditRecord): string {
-	const parts = changeRecordParts(record);
-	return `${parts.time} ${record.kind} ${parts.subject}${parts.origin}`;
+	return changeRecordParts(record).fullLine;
 }
 
 /**
@@ -111,11 +110,19 @@ export function changeRecordsVisibleWith(
 	hiddenWorkspaceIds: ReadonlySet<string>,
 ): readonly AuditRecord[] {
 	if (hiddenWorkspaceIds.size === 0) return records;
-	return records.filter((record) =>
-		record.kind === 'machineAllowanceChanged'
+	return records.filter((record) => {
+		if (record.kind === 'unknown') {
+			const { workspaceId, targetId } = record;
+			if (workspaceId === null && targetId === null) return false;
+			return (
+				(workspaceId === null || !hiddenWorkspaceIds.has(workspaceId)) &&
+				(targetId === null || !hiddenWorkspaceIds.has(targetId))
+			);
+		}
+		return record.kind === 'machineAllowanceChanged'
 			? !hiddenWorkspaceIds.has(record.workspaceId)
-			: !hiddenWorkspaceIds.has(record.targetId),
-	);
+			: !hiddenWorkspaceIds.has(record.targetId);
+	});
 }
 
 /** The change records as `WorkspacesPanel` rows, naming workspaces and the organization. */
@@ -129,14 +136,28 @@ export function auditChangeRowsOf(props: {
 	const workspaceNameById = new Map(
 		props.workspaces.map((workspace) => [workspace.workspaceId, workspace.name]),
 	);
+	function targetFor(record: AuditRecord): string {
+		if (record.kind === 'machineAllowanceChanged') {
+			const workspace = workspaceNameById.get(record.workspaceId) ?? record.workspaceId;
+			return `${record.machineId} · ${workspace} (${record.state})`;
+		}
+		if (record.kind === 'unknown') {
+			for (const id of [record.workspaceId, record.targetId]) {
+				if (id === null) continue;
+				const name = workspaceNameById.get(id);
+				if (name !== undefined) return name;
+			}
+			return props.organizationName;
+		}
+		return (
+			workspaceNameById.get(record.targetId) ??
+			(record.targetId === props.organizationId ? props.organizationName : record.targetId)
+		);
+	}
 	return props.records.map((record) => {
-		const parts = changeRecordParts(record);
+		const target = targetFor(record);
+		const parts = changeRecordParts(record, target);
 		const resolvedActor = resolveAuditActor(record.origin, props.viewerPersonId);
-		const target =
-			record.kind === 'machineAllowanceChanged'
-				? `${record.machineId} · ${workspaceNameById.get(record.workspaceId) ?? record.workspaceId} (${record.state})`
-				: (workspaceNameById.get(record.targetId) ??
-					(record.targetId === props.organizationId ? props.organizationName : record.targetId));
 		return {
 			id: record.id,
 			when: parts.displayTime,
@@ -148,7 +169,7 @@ export function auditChangeRowsOf(props: {
 			changeTitle: parts.eventLabel,
 			target,
 			targetTitle: parts.subject,
-			fullLine: describeChangeRecord(record),
+			fullLine: parts.fullLine,
 		};
 	});
 }

@@ -1,10 +1,9 @@
 import { z } from 'zod';
 
 /**
- * Central's person approval wire (`approval-request-protocol` at codex-router `6766fecb1`), written
- * by hand like the other person-link calls and pinned by central's own reply vectors
- * (`approval-person-reply-vectors.json`). Every record is strict, as central's decoders deny
- * unknown fields, and every union is tagged by `kind`.
+ * `person-link-wire-parity.ts` checks Central's strict approval records against
+ * `central-person-link.gen.ts` at compile time. Central's own reply vectors
+ * (`approval-person-reply-vectors.json`) exercise the decoders.
  *
  * D120 retired the `unprovenCall` request kind with its answer, view and parked-call state: a
  * person approves only provider approvals and provider questions, and central refuses the old form.
@@ -314,9 +313,9 @@ export const personApprovalCalls = {
 	listPersonApprovals: {
 		body: z.strictObject({
 			filter: z.enum(['waiting', 'all']),
-			cursor: uuidV7.optional(),
+			cursor: uuidV7.nullable().optional(),
 			/** Only this agent session's requests; absent lists every session's. */
-			sessionId: uuidV7.optional(),
+			sessionId: uuidV7.nullable().optional(),
 		}),
 		answer: approvalListReplySchema,
 	},
