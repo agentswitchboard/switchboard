@@ -2,7 +2,6 @@ import { execFile as execFileCallback } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -63,7 +62,7 @@ async function listenerProcessGroup(port: number): Promise<string> {
 }
 
 it('refuses writing a pair root reached through a symlink to a protected Router folder', async (): Promise<void> => {
-	const temp = await mkdtemp(join(tmpdir(), 'sbp-'));
+	const temp = await mkdtemp('/tmp/sbp-');
 	try {
 		const protectedRoot = join(temp, '.codex-router');
 		const alias = join(temp, 'alias');
@@ -97,7 +96,7 @@ it.skipIf(centralBinary === undefined || process.platform !== 'darwin')(
 	async (): Promise<void> => {
 		if (centralBinary === undefined) throw new Error('Expected SIGN_IN_PAIR_CENTRAL_BIN.');
 		await access(centralBinary, constants.X_OK);
-		const temp = await mkdtemp(join(tmpdir(), 'sbp-'));
+		const temp = await mkdtemp('/tmp/sbp-');
 		const root = join(temp, 'pair');
 		const config = join(temp, 'pair.jsonc');
 		const [signIn, central] = await reservePorts();

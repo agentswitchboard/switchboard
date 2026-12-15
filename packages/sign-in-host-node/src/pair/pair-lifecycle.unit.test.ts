@@ -1,5 +1,4 @@
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { expect, it } from 'vitest';
@@ -189,7 +188,7 @@ const pairBootouts = [
 ];
 
 it('stops both agents and returns 1 when Tailscale discovery fails and the initialized pair supplies its name', async (): Promise<void> => {
-	const home = await mkdtemp(join(tmpdir(), 'del08-offline-'));
+	const home = await mkdtemp('/tmp/del08-offline-');
 	try {
 		const initialized = { ...settings, root: join(home, 'pair') };
 		await initializePair({

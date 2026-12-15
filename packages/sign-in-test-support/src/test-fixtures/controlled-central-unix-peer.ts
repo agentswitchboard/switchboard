@@ -1,6 +1,5 @@
 import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { ControlledCentralProvisioning } from '#sign-in-test-support/test-fixtures/controlled-central-provisioning';
@@ -12,7 +11,7 @@ export async function startControlledCentralUnixPeer(
 	readonly socketPath: string;
 	readonly close: () => Promise<void>;
 }> {
-	const directory = await mkdtemp(join(tmpdir(), '2026-11-central-link-'));
+	const directory = await mkdtemp('/tmp/2026-11-central-link-');
 	await chmod(directory, 0o700);
 	const socketPath = join(directory, 'central.sock');
 	const server = createServer((incoming: IncomingMessage, outgoing: ServerResponse): void => {
