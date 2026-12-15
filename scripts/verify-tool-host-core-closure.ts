@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import { readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { builtinModules, createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -9,6 +8,7 @@ import {
 	collectToolHostCoreViolations,
 	isForbiddenToolHostCoreImport,
 } from './audit-portal-architecture.ts';
+import { withClosureScratch } from './closure-scratch-lifecycle.ts';
 import {
 	preparePortalPackageClosureFixtures,
 	portalPackageClosureFixtures,
@@ -117,181 +117,200 @@ console.log('packed Node hosted proxy and atomic authority consumers passed');
 /** Packed consumers cannot fall back to workspace sources. Each condition is checked separately. */
 export async function verifyToolHostCoreClosure(): Promise<void> {
 	await assertToolHostCoreSourceIsPortable();
-	const scratch = await mkdtemp(path.join(tmpdir(), '2026-10-tool-host-core-closure-'));
-	const evidence = path.resolve(argument('--evidence-dir') ?? path.join(scratch, 'evidence'));
-	await mkdir(evidence, { recursive: true });
-	process.stdout.write(`packed closure scratch: ${scratch}\nevidence: ${evidence}\n`);
-	const packageNames = ['tool-host-core', 'tool-engine', 'tool-access', 'oauth-broker-contracts'];
-	const dependencies = await Promise.all(
-		packageNames.map(async (name): Promise<readonly [string, string]> => {
-			const tarball = path.join(scratch, `${name}.tgz`);
-			const packed = await command({
-				executable: 'pnpm',
-				args: [
-					'--config.ignore-scripts=true',
-					'--dir',
-					path.join(repositoryRoot, 'packages', name),
-					'pack',
-					'--out',
-					tarball,
-				],
-				cwd: repositoryRoot,
-				label: `pack-${name}`,
-				evidence,
-			});
-			if (packed.code !== 0) throw new Error(`Failed to pack ${name}`);
-			return [
-				name === 'oauth-broker-contracts'
-					? '@agent-collaboration/oauth-broker-contracts'
-					: `@agent-collaboration/${name}`,
-				`file:${tarball}`,
+	const evidenceDir = argument('--evidence-dir');
+	await withClosureScratch(
+		{
+			prefix: '2026-10-tool-host-core-closure-',
+			...(evidenceDir === undefined ? {} : { evidenceDir }),
+			keepScratch: process.argv.includes('--keep-scratch'),
+		},
+		async ({ scratch, evidence }) => {
+			process.stdout.write(`packed closure scratch: ${scratch}\nevidence: ${evidence}\n`);
+			const packageNames = [
+				'tool-host-core',
+				'tool-engine',
+				'tool-access',
+				'oauth-broker-contracts',
 			];
-		}),
-	);
-	const overrides = Object.fromEntries(dependencies);
-	await writeFile(
-		path.join(scratch, 'package.json'),
-		JSON.stringify({ private: true, type: 'module', dependencies: overrides, pnpm: { overrides } }),
-	);
-	await writeFile(
-		path.join(scratch, 'pnpm-workspace.yaml'),
-		`packages:\n - '.'\noverrides:\n${Object.entries(overrides)
-			.map(([name, location]) => ` ${JSON.stringify(name)}: ${JSON.stringify(location)}`)
-			.join('\n')}\n`,
-	);
-	const install = await command({
-		executable: 'pnpm',
-		args: ['install', '--ignore-scripts'],
-		cwd: scratch,
-		label: 'install-packed',
-		evidence,
-	});
-	if (install.code !== 0) throw new Error('Packed consumer installation failed');
-	const root = await realpath(
-		path.join(scratch, 'node_modules/@agent-collaboration/tool-host-core'),
-	);
-	const entry = path.join(root, 'dist/index.js');
-	const requireFromEntry = createRequire(entry);
-	const sdkNodeShim = requireFromEntry
-		.resolve('@modelcontextprotocol/server/_shims')
-		.replace(/\.cjs$/u, '.mjs');
-	const bundler = await resolveWorkerClosureBundler(repositoryRoot);
-	await Promise.all(
-		(['first-party', 'worker'] as const).map(async (scan): Promise<void> => {
-			await writeFile(
-				path.join(scratch, `scanner-${scan}.mjs`),
-				portalPackageClosureScannerSource({
-					repositoryRoot,
-					scan,
-					packageLabel: 'tool-host-core',
-					forbiddenImportSource: isForbiddenToolHostCoreImport.toString(),
-					sdkNodeShim,
-					typescriptUrl: import.meta.resolve('typescript'),
-					esbuildUrl: bundler.esbuildUrl,
-					bundlerProvenance: bundler,
+			const dependencies = await Promise.all(
+				packageNames.map(async (name): Promise<readonly [string, string]> => {
+					const tarball = path.join(scratch, `${name}.tgz`);
+					const packed = await command({
+						executable: 'pnpm',
+						args: [
+							'--config.ignore-scripts=true',
+							'--dir',
+							path.join(repositoryRoot, 'packages', name),
+							'pack',
+							'--out',
+							tarball,
+						],
+						cwd: repositoryRoot,
+						label: `pack-${name}`,
+						evidence,
+					});
+					if (packed.code !== 0) throw new Error(`Failed to pack ${name}`);
+					return [
+						name === 'oauth-broker-contracts'
+							? '@agent-collaboration/oauth-broker-contracts'
+							: `@agent-collaboration/${name}`,
+						`file:${tarball}`,
+					];
 				}),
 			);
-		}),
-	);
-	await writeFile(
-		path.join(scratch, 'declaration-scanner.mjs'),
-		declarationScannerSource({
-			forbiddenImportSource: `const isForbiddenToolEngineImport = ${isForbiddenToolHostCoreImport.toString()};`,
-			packageLabel: 'tool-host-core',
-		}),
-	);
-	const declarations = await command({
-		executable: process.execPath,
-		args: [
-			path.join(scratch, 'declaration-scanner.mjs'),
-			JSON.stringify([path.join(root, 'dist/index.d.ts')]),
-		],
-		cwd: scratch,
-		evidence,
-		label: 'declarations',
-	});
-	if (declarations.code !== 0) throw new Error('Packed declaration closure failed');
-	await writeFile(path.join(scratch, 'loader.mjs'), loaderSource());
-	await writeFile(path.join(scratch, 'consumer.mjs'), consumerSource());
-	async function scanClosure(
-		scanKind: 'first-party' | 'worker',
-		label: string,
-	): Promise<CommandResult> {
-		return command({
-			executable: process.execPath,
-			args: [
-				'--experimental-import-meta-resolve',
-				path.join(scratch, `scanner-${scanKind}.mjs`),
-				JSON.stringify([entry]),
-				path.join(evidence, label),
-			],
-			cwd: scratch,
-			evidence,
-			label,
-		});
-	}
-	async function check(label: string): Promise<CommandResult> {
-		const firstParty = await scanClosure('first-party', `${label}-first-party`);
-		if (firstParty.code !== 0) return firstParty;
-		return scanClosure('worker', `${label}-worker`);
-	}
-	if ((await check('clean')).code !== 0) throw new Error('Clean dual closure failed');
-	// The Node runtime consumer has a loader that enforces the same exact edge policy.
-	const consumer = spawnSync(
-		process.execPath,
-		['--import', path.join(scratch, 'loader.mjs'), path.join(scratch, 'consumer.mjs')],
-		{
-			cwd: scratch,
-			encoding: 'utf8',
-			env: {
-				...process.env,
-				TOOL_HOST_CORE_CLOSURE_POLICY: JSON.stringify([
-					'node',
-					sdkNodeShim,
-					path.join(evidence, 'clean-first-party/first-party-graph.json'),
-				]),
-			},
-		},
-	);
-	await writeFile(
-		path.join(evidence, 'consumer.log'),
-		`${consumer.stdout ?? ''}${consumer.stderr ?? ''}\nEXIT_CODE=${consumer.status ?? 1}\n`,
-	);
-	if (consumer.status !== 0) throw new Error(`Packed consumer failed: ${consumer.stderr ?? ''}`);
-	if (process.argv.includes('--fixtures')) {
-		await preparePortalPackageClosureFixtures(root);
-		const original = await readFile(entry, 'utf8');
-		const fixtures = portalPackageClosureFixtures(original, 'tool-host-core').filter((fixture) =>
-			[
-				'direct',
-				'browser-main-field',
-				'worker-nonliteral-import',
-				'worker-nonliteral-require',
-			].includes(fixture.name),
-		);
-		await fixtures.reduce<Promise<void>>(async (previous, fixture): Promise<void> => {
-			await previous;
-			try {
-				await writeFile(entry, fixture.source);
-				const red = await check(`${fixture.name}-red`);
-				if (
-					red.code === 0 ||
-					!red.output.includes(fixture.reason) ||
-					(fixture.scanReason !== undefined && !red.output.includes(fixture.scanReason))
-				)
-					throw new Error(`${fixture.name} did not fail for its intended reason`);
-			} finally {
-				await writeFile(entry, original);
+			const overrides = Object.fromEntries(dependencies);
+			await writeFile(
+				path.join(scratch, 'package.json'),
+				JSON.stringify({
+					private: true,
+					type: 'module',
+					dependencies: overrides,
+					pnpm: { overrides },
+				}),
+			);
+			await writeFile(
+				path.join(scratch, 'pnpm-workspace.yaml'),
+				`packages:\n - '.'\noverrides:\n${Object.entries(overrides)
+					.map(([name, location]) => ` ${JSON.stringify(name)}: ${JSON.stringify(location)}`)
+					.join('\n')}\n`,
+			);
+			const install = await command({
+				executable: 'pnpm',
+				args: ['install', '--ignore-scripts'],
+				cwd: scratch,
+				label: 'install-packed',
+				evidence,
+			});
+			if (install.code !== 0) throw new Error('Packed consumer installation failed');
+			const root = await realpath(
+				path.join(scratch, 'node_modules/@agent-collaboration/tool-host-core'),
+			);
+			const entry = path.join(root, 'dist/index.js');
+			const requireFromEntry = createRequire(entry);
+			const sdkNodeShim = requireFromEntry
+				.resolve('@modelcontextprotocol/server/_shims')
+				.replace(/\.cjs$/u, '.mjs');
+			const bundler = await resolveWorkerClosureBundler(repositoryRoot);
+			await Promise.all(
+				(['first-party', 'worker'] as const).map(async (scan): Promise<void> => {
+					await writeFile(
+						path.join(scratch, `scanner-${scan}.mjs`),
+						portalPackageClosureScannerSource({
+							repositoryRoot,
+							scan,
+							packageLabel: 'tool-host-core',
+							forbiddenImportSource: isForbiddenToolHostCoreImport.toString(),
+							sdkNodeShim,
+							typescriptUrl: import.meta.resolve('typescript'),
+							esbuildUrl: bundler.esbuildUrl,
+							bundlerProvenance: bundler,
+						}),
+					);
+				}),
+			);
+			await writeFile(
+				path.join(scratch, 'declaration-scanner.mjs'),
+				declarationScannerSource({
+					forbiddenImportSource: `const isForbiddenToolEngineImport = ${isForbiddenToolHostCoreImport.toString()};`,
+					packageLabel: 'tool-host-core',
+				}),
+			);
+			const declarations = await command({
+				executable: process.execPath,
+				args: [
+					path.join(scratch, 'declaration-scanner.mjs'),
+					JSON.stringify([path.join(root, 'dist/index.d.ts')]),
+				],
+				cwd: scratch,
+				evidence,
+				label: 'declarations',
+			});
+			if (declarations.code !== 0) throw new Error('Packed declaration closure failed');
+			await writeFile(path.join(scratch, 'loader.mjs'), loaderSource());
+			await writeFile(path.join(scratch, 'consumer.mjs'), consumerSource());
+			async function scanClosure(
+				scanKind: 'first-party' | 'worker',
+				label: string,
+			): Promise<CommandResult> {
+				return command({
+					executable: process.execPath,
+					args: [
+						'--experimental-import-meta-resolve',
+						path.join(scratch, `scanner-${scanKind}.mjs`),
+						JSON.stringify([entry]),
+						path.join(evidence, label),
+					],
+					cwd: scratch,
+					evidence,
+					label,
+				});
 			}
-			if ((await check(`${fixture.name}-restored`)).code !== 0)
-				throw new Error(`${fixture.name} closure did not restore`);
-		}, Promise.resolve());
-		process.stdout.write(
-			`sensitivity: ${fixtures.length} intended rejections, ${fixtures.length} restored passes\n`,
-		);
-	}
-	process.stdout.write(
-		'tool-host-core packed closure: passed (Node first-party with exact SDK shim, full Worker bundler)\n',
+			async function check(label: string): Promise<CommandResult> {
+				const firstParty = await scanClosure('first-party', `${label}-first-party`);
+				if (firstParty.code !== 0) return firstParty;
+				return scanClosure('worker', `${label}-worker`);
+			}
+			if ((await check('clean')).code !== 0) throw new Error('Clean dual closure failed');
+			// The Node runtime consumer has a loader that enforces the same exact edge policy.
+			const consumer = spawnSync(
+				process.execPath,
+				['--import', path.join(scratch, 'loader.mjs'), path.join(scratch, 'consumer.mjs')],
+				{
+					cwd: scratch,
+					encoding: 'utf8',
+					env: {
+						...process.env,
+						TOOL_HOST_CORE_CLOSURE_POLICY: JSON.stringify([
+							'node',
+							sdkNodeShim,
+							path.join(evidence, 'clean-first-party/first-party-graph.json'),
+						]),
+					},
+				},
+			);
+			await writeFile(
+				path.join(evidence, 'consumer.log'),
+				`${consumer.stdout ?? ''}${consumer.stderr ?? ''}\nEXIT_CODE=${consumer.status ?? 1}\n`,
+			);
+			if (consumer.status !== 0)
+				throw new Error(`Packed consumer failed: ${consumer.stderr ?? ''}`);
+			if (process.argv.includes('--fixtures')) {
+				await preparePortalPackageClosureFixtures(root);
+				const original = await readFile(entry, 'utf8');
+				const fixtures = portalPackageClosureFixtures(original, 'tool-host-core').filter(
+					(fixture) =>
+						[
+							'direct',
+							'browser-main-field',
+							'worker-nonliteral-import',
+							'worker-nonliteral-require',
+						].includes(fixture.name),
+				);
+				await fixtures.reduce<Promise<void>>(async (previous, fixture): Promise<void> => {
+					await previous;
+					try {
+						await writeFile(entry, fixture.source);
+						const red = await check(`${fixture.name}-red`);
+						if (
+							red.code === 0 ||
+							!red.output.includes(fixture.reason) ||
+							(fixture.scanReason !== undefined && !red.output.includes(fixture.scanReason))
+						)
+							throw new Error(`${fixture.name} did not fail for its intended reason`);
+					} finally {
+						await writeFile(entry, original);
+					}
+					if ((await check(`${fixture.name}-restored`)).code !== 0)
+						throw new Error(`${fixture.name} closure did not restore`);
+				}, Promise.resolve());
+				process.stdout.write(
+					`sensitivity: ${fixtures.length} intended rejections, ${fixtures.length} restored passes\n`,
+				);
+			}
+			process.stdout.write(
+				'tool-host-core packed closure: passed (Node first-party with exact SDK shim, full Worker bundler)\n',
+			);
+		},
 	);
 }
 
