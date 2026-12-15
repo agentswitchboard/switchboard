@@ -630,3 +630,50 @@ it('G5: discards a page-two result released after a newer live overview has land
 		pageRead.mockRestore();
 	}
 });
+
+it('keeps page one and retries the same workspace continuation after a transient failure', async () => {
+	let continuationAttempts = 0;
+	const central = scriptedCentral({
+		reply: ({ call, body }): ScriptedReply => {
+			if (call === 'readOrganizationChangeRecords') return { kind: 'answer', body: noRecords };
+			if (call !== 'listOrganizationWorkspaces') throw new Error('Unexpected call ' + call);
+			if (body['after'] === null)
+				return {
+					kind: 'answer',
+					body: {
+						workspaces: [workspaceEntry(researchWorkspaceId, 'research', 'activeManager')],
+						next: researchWorkspaceId,
+					},
+				};
+			continuationAttempts += 1;
+			return continuationAttempts === 1
+				? { kind: 'refuse', reason: { kind: 'centralFault' } }
+				: {
+						kind: 'answer',
+						body: {
+							workspaces: [workspaceEntry(opsWorkspaceId, 'ops', 'activeOperator')],
+							next: null,
+						},
+					};
+		},
+	});
+	await render(central);
+	await until('page-one membership', () => badge(researchWorkspaceId).includes('Manager'));
+	const firstRow = workspaceRow(researchWorkspaceId);
+	await click('Load more workspaces');
+	await until(
+		'continuation failure shown',
+		() => status() === 'More workspaces could not be loaded right now. Try again.',
+	);
+	expect(workspaceRow(researchWorkspaceId)).toBe(firstRow);
+	expect(document.querySelectorAll('[data-workspace-row]')).toHaveLength(1);
+	await click('Load more workspaces');
+	await until('retried page appended', () => badge(opsWorkspaceId).includes('Operator'));
+	expect(workspaceRow(researchWorkspaceId)).toBe(firstRow);
+	expect(document.querySelectorAll('[data-workspace-row]')).toHaveLength(2);
+	expect(
+		central.sent
+			.filter((sent) => sent.call === 'listOrganizationWorkspaces')
+			.map((sent) => sent.body['after']),
+	).toEqual([null, researchWorkspaceId, researchWorkspaceId]);
+});

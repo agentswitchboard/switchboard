@@ -65,11 +65,18 @@ function panel(): boardsUi.BoardsInboxPanelProps {
 	return props;
 }
 
-async function mount(script: BoardCentralScript): Promise<ReturnType<typeof scriptedBoardCentral>> {
+async function mount(
+	script: BoardCentralScript,
+	workspaceChoices: Parameters<typeof WorkspaceBoardsTab>[0]['workspaces'] = workspaces,
+): Promise<ReturnType<typeof scriptedBoardCentral>> {
 	const central = scriptedBoardCentral({ organizationId, script });
 	await act(async () =>
 		root.render(
-			createElement(WorkspaceBoardsTab, { organizationId, workspaces, ports: central.ports }),
+			createElement(WorkspaceBoardsTab, {
+				organizationId,
+				workspaces: workspaceChoices,
+				ports: central.ports,
+			}),
 		),
 	);
 	await until('initial Boards reads', () => panel().inbox.kind === 'loaded');
@@ -78,6 +85,8 @@ async function mount(script: BoardCentralScript): Promise<ReturnType<typeof scri
 
 it('G2: switches threads during an in-flight posts page, resetting its cursor and ignoring the stale page', async () => {
 	const barrier = Promise.withResolvers<void>();
+	const threadBBarrier = Promise.withResolvers<void>();
+	const threadBRequested = Promise.withResolvers<void>();
 	const central = await mount(({ request }) => {
 		const body = request.envelope.body;
 		if (request.call === 'listWorkspaceThreads')
@@ -89,11 +98,16 @@ it('G2: switches threads during an in-flight posts page, resetting its cursor an
 			const answer = { posts: [post(selected, 2)], actors: [], nextCursor: null };
 			return selected === threadA ? barrier.promise.then(() => answer) : answer;
 		}
-		return {
+		const firstPage = {
 			posts: [post(selected, 1)],
 			actors: [],
 			nextCursor: selected === threadA ? cursorA : cursorB,
 		};
+		if (selected === threadB) {
+			threadBRequested.resolve();
+			return threadBBarrier.promise.then(() => firstPage);
+		}
+		return firstPage;
 	});
 	await act(async () => panel().onSelectThread(threadA));
 	await until('A first page', () => panel().threadPostsPagination?.hasMore === true);
@@ -106,7 +120,17 @@ it('G2: switches threads during an in-flight posts page, resetting its cursor an
 	);
 	await act(async () => panel().onSelectThread(threadB));
 	expect(panel().threadPostsPagination).toBeUndefined();
-	await act(async () => barrier.resolve());
+	await act(async () => {
+		barrier.resolve();
+		await threadBRequested.promise;
+	});
+	await act(async () => {
+		await Promise.resolve();
+		await Promise.resolve();
+	});
+	expect(panel().threadPosts).toEqual({ kind: 'loading' });
+	expect(panel().threadPostsPagination).toBeUndefined();
+	await act(async () => threadBBarrier.resolve());
 	await until(
 		'B first page',
 		() => panel().threadPosts?.kind === 'loaded' && panel().threadPostsPagination?.hasMore === true,
@@ -209,11 +233,13 @@ it('G8: keeps memoized Boards data, paging props and callbacks stable on an unre
 	);
 	const before = panel();
 	const callsBefore = central.sent.length;
-	flushSync(() =>
-		root.render(
-			createElement(WorkspaceBoardsTab, { organizationId, workspaces, ports: central.ports }),
-		),
-	);
+	await act(async () => {
+		flushSync(() =>
+			root.render(
+				createElement(WorkspaceBoardsTab, { organizationId, workspaces, ports: central.ports }),
+			),
+		);
+	});
 	const after = panel();
 	for (const name of [
 		'workspaces',
@@ -311,4 +337,74 @@ it('G7: a late initial inbox answer cannot restore a workspace removed while the
 	await until('inbox settled', () => panel().inbox.kind === 'loaded');
 	expect(panel().inbox).toEqual({ kind: 'loaded', value: [] });
 	expect(panel().threads).toEqual({ kind: 'loaded', value: [] });
+});
+
+it('loads the next inbox page and advances only the filtered workspace thread cursor', async () => {
+	const workspaceBId = '019a3dce-2000-7000-8000-0000000000c3';
+	const workspaceACursor = { lastActivityAtMs: 10, threadId: threadA };
+	const workspaceBCursor = { lastActivityAtMs: 10, threadId: threadB };
+	const mention = (postId: string, body: string): object => ({
+		workspaceId,
+		threadId: threadA,
+		postId,
+		authorActorId: cursorB,
+		authorIdentity: { kind: 'person', personId: cursorB },
+		body,
+		createdAtMs: 1,
+		read: false,
+	});
+	const central = await mount(
+		({ request }) => {
+			const body = request.envelope.body;
+			if (request.call === 'fetchPersonInbox')
+				return body['after'] === null
+					? { items: [mention(cursorA, 'First mention')], next: cursorA }
+					: {
+							items: [mention(cursorA, 'First mention'), mention(cursorB, 'Second mention')],
+							next: null,
+						};
+			if (request.call !== 'listWorkspaceThreads') throw new Error('Unexpected call');
+			if (body['after'] !== null) return { threads: [], next: null };
+			return body['workspaceId'] === workspaceId
+				? { threads: [summary(threadA)], next: workspaceACursor }
+				: { threads: [{ ...summary(threadB), workspaceId: workspaceBId }], next: workspaceBCursor };
+		},
+		[...workspaces, { workspaceId: workspaceBId, name: 'Release' }],
+	);
+	await act(async () => panel().inboxPagination?.onLoadMore());
+	await until('inbox continuation exhausted', () => panel().inboxPagination === undefined);
+	expect(panel().inbox).toMatchObject({
+		kind: 'loaded',
+		value: [
+			{ postId: cursorB, markdown: 'Second mention' },
+			{ postId: cursorA, markdown: 'First mention' },
+		],
+	});
+	expect(
+		central.sent
+			.filter(({ request }) => request.call === 'fetchPersonInbox')
+			.map(({ request }) => request.envelope.body['after']),
+	).toEqual([null, cursorA]);
+	await act(async () => panel().onFilterChange({ ...boardsUi.allBoardsFilter, workspaceId }));
+	await act(async () => panel().threadsPagination?.onLoadMore());
+	await until('workspace A cursor exhausted', () => panel().threadsPagination === undefined);
+	expect(
+		central.sent
+			.filter(({ request }) => request.call === 'listWorkspaceThreads')
+			.map(({ request }) => [request.envelope.body['workspaceId'], request.envelope.body['after']]),
+	).toEqual([
+		[workspaceId, null],
+		[workspaceBId, null],
+		[workspaceId, workspaceACursor],
+	]);
+	await act(async () =>
+		panel().onFilterChange({ ...boardsUi.allBoardsFilter, workspaceId: workspaceBId }),
+	);
+	expect(panel().threadsPagination?.hasMore).toBe(true);
+	await act(async () => panel().threadsPagination?.onLoadMore());
+	await until('workspace B cursor exhausted', () => panel().threadsPagination === undefined);
+	expect(central.sent.at(-1)?.request.envelope.body).toMatchObject({
+		workspaceId: workspaceBId,
+		after: workspaceBCursor,
+	});
 });
