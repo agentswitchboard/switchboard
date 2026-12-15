@@ -11,5 +11,6 @@ it('creates an in-memory certificate for all three loopback sibling names with a
 	expect(certificate.checkHost('auth.switchboard.test')).toBe('auth.switchboard.test');
 	expect(certificate.checkHost('central.switchboard.test')).toBe('central.switchboard.test');
 	expect(certificate.checkHost('evil.invalid')).toBeUndefined();
+	expect(certificate.keyUsage).toContain('1.3.6.1.5.5.7.3.1');
 	expect(result.spkiSha256).toMatch(/^[A-Za-z0-9+/]{43}=$/u);
 });

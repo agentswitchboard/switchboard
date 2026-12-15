@@ -1,11 +1,17 @@
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
-import { createServer, request as httpsRequest } from 'node:https';
+import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
-import { signInSchema, session, member, user } from '@agent-collaboration/sign-in-core';
+import {
+	signInSchema,
+	session,
+	member,
+	user,
+	personLinkCalls,
+} from '@agent-collaboration/sign-in-core';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
 import { getCookies } from 'better-auth/cookies';
 import { makeSignature } from 'better-auth/crypto';
@@ -31,6 +37,8 @@ import {
 } from '#sign-in-test-support/test-fixtures/proof-bundle-artifacts';
 import { loadProofRateLimitBindings } from '#sign-in-test-support/test-fixtures/proof-rate-limit-bindings';
 import { createSplitOriginCertificate } from '#sign-in-test-support/test-fixtures/split-origin-certificate';
+import { splitOriginRouterSource } from '#sign-in-test-support/test-fixtures/split-origin-router';
+import { createSplitOriginTlsClient } from '#sign-in-test-support/test-fixtures/split-origin-tls-client';
 import { startStandInCentralApprovals } from '#sign-in-test-support/test-fixtures/stand-in-central-approvals';
 
 const sid = '019f0000-0000-7000-8000-00000000d240';
@@ -45,7 +53,9 @@ function workerManifest(contents: string): NonNullable<WorkerOptions['config']['
 }
 
 /** Real workerd/D1 and production host bytes. Central peers replace remote Central authority, not auth. */
-export async function startSplitOriginAppRuntime(): Promise<{
+export async function startSplitOriginAppRuntime(props: {
+	readonly sessionAge: 'fresh' | 'day-old';
+}): Promise<{
 	readonly now: () => number;
 	readonly clientSecret: string;
 	readonly appOrigin: string;
@@ -69,10 +79,7 @@ export async function startSplitOriginAppRuntime(): Promise<{
 	readonly composeCalls: () => number;
 	readonly waitForCreates: (count: number) => Promise<void>;
 	readonly dispatch: (url: string, init?: RequestInit) => Promise<Response>;
-	readonly httpsGet: (
-		hostname: string,
-		pathname: string,
-	) => Promise<{ readonly status: number; readonly body: string }>;
+	readonly httpsRequest: ReturnType<typeof createSplitOriginTlsClient>;
 	readonly rotateKeys: () => Promise<void>;
 	readonly staleFactor: () => Promise<void>;
 	readonly confirmFactor: (method: 'app' | 'passkey') => Promise<void>;
@@ -88,17 +95,33 @@ export async function startSplitOriginAppRuntime(): Promise<{
 	let challengedCreate = false;
 	let createCount = 0;
 	const createWaiters: { readonly count: number; readonly resolve: () => void }[] = [];
+	const readReplies = {
+		readOrganizationChangeRecords: personLinkCalls.readOrganizationChangeRecords.answer.parse({
+			result: 'records',
+			records: [],
+			next: null,
+		}),
+		listOrganizationWorkspaces: personLinkCalls.listOrganizationWorkspaces.answer.parse({
+			workspaces: [],
+			next: null,
+		}),
+		listWorkspaceThreads: personLinkCalls.listWorkspaceThreads.answer.parse({
+			threads: [],
+			next: null,
+		}),
+		fetchPersonInbox: personLinkCalls.fetchPersonInbox.answer.parse({ items: [], next: null }),
+	};
 	const central = await startStandInCentralApprovals({
 		views: [],
 		endedAt: new Date(clock.now()).toISOString(),
 		onCall: ({ call, body }) => {
-			if (call === 'readOrganizationChangeRecords')
-				return { kind: 'handled', body: { records: [], next: null } };
-			if (call === 'listOrganizationWorkspaces')
-				return { kind: 'handled', body: { workspaces: [], next: null } };
-			if (call === 'listWorkspaceThreads')
-				return { kind: 'handled', body: { threads: [], next: null } };
-			if (call === 'fetchPersonInbox') return { kind: 'handled', body: { items: [], next: null } };
+			if (
+				call === 'readOrganizationChangeRecords' ||
+				call === 'listOrganizationWorkspaces' ||
+				call === 'listWorkspaceThreads' ||
+				call === 'fetchPersonInbox'
+			)
+				return { kind: 'handled', body: readReplies[call] };
 			if (call === 'createOrganizationWorkspace') {
 				createCount += 1;
 				for (const waiter of createWaiters.filter((waiter) => createCount >= waiter.count))
@@ -286,9 +309,7 @@ export async function startSplitOriginAppRuntime(): Promise<{
 					config: {
 						type: 'worker',
 						name: 'split-origin-router',
-						manifest: workerManifest(
-							"export default { fetch(request, env) { const url = new URL(request.url); const headers = new Headers(request.headers); headers.set('host', url.host); const next = new Request(request, {headers}); return (url.hostname === 'app.switchboard.test' ? env.APP : env.AUTH).fetch(next); } };",
-						),
+						manifest: workerManifest(splitOriginRouterSource),
 						compatibilityDate: '2026-08-15',
 						env: {
 							APP: { type: 'worker', workerName: 'app-worker' },
@@ -414,7 +435,7 @@ export async function startSplitOriginAppRuntime(): Promise<{
 				.filter(Boolean))
 				await binding.prepare(statement).run();
 		}
-		const database = drizzle(binding, { schema: signInSchema });
+		let database = drizzle(binding, { schema: signInSchema });
 		const now = clock.now();
 		await database.insert(user).values({
 			id: sub,
@@ -430,7 +451,7 @@ export async function startSplitOriginAppRuntime(): Promise<{
 			id: sid,
 			userId: sub,
 			token: 'split-origin-owner-session',
-			createdAt: new Date(now - 86_400_000),
+			createdAt: new Date(props.sessionAge === 'day-old' ? now - 86_400_000 : now),
 			updatedAt: new Date(now),
 			expiresAt: new Date(now + 172_800_000),
 			secondFactorAt: now,
@@ -518,34 +539,16 @@ export async function startSplitOriginAppRuntime(): Promise<{
 					: new Promise<void>((resolve) => {
 							createWaiters.push({ count, resolve });
 						}),
-			httpsGet: (hostname, pathname) =>
-				new Promise((resolve, reject) => {
-					const request = httpsRequest(
-						{
-							hostname: '127.0.0.1',
-							port: address.port,
-							servername: hostname,
-							ca: tls.certificate,
-							path: pathname,
-							headers: { host: `${hostname}:${String(address.port)}` },
-						},
-						(response) => {
-							const chunks: Buffer[] = [];
-							response.on('data', (chunk: Buffer) => chunks.push(chunk));
-							response.once('end', () =>
-								resolve({
-									status: response.statusCode ?? 0,
-									body: Buffer.concat(chunks).toString('utf8'),
-								}),
-							);
-						},
-					);
-					request.once('error', reject);
-					request.end();
-				}),
+			httpsRequest: createSplitOriginTlsClient({
+				port: address.port,
+				certificate: tls.certificate,
+			}),
 			rotateKeys: async () => {
 				keys = [newKey, oldKey];
 				await runtime.setOptions(options());
+				database = drizzle(await runtime.getD1Database('DB', 'auth-worker'), {
+					schema: signInSchema,
+				});
 			},
 			staleFactor: async () => {
 				await database

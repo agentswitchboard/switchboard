@@ -51,7 +51,13 @@ export function createSplitOriginCertificate(now: number): {
 		),
 		der(0x87, Buffer.from([127, 0, 0, 1])),
 	);
-	const extensions = der(0xa3, sequence(sequence(oid('551d11'), der(0x04, subjectAltNames))));
+	const extensions = der(
+		0xa3,
+		sequence(
+			sequence(oid('551d11'), der(0x04, subjectAltNames)),
+			sequence(oid('551d25'), der(0x04, sequence(oid('2b06010505070301')))),
+		),
+	);
 	const tbs = sequence(
 		der(0xa0, der(0x02, Buffer.from([2]))),
 		der(0x02, Buffer.concat([Buffer.from([1]), randomBytes(16)])),

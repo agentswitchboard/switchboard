@@ -281,9 +281,7 @@ for (const host of selectedHosts) {
 					.getByText(workspaceName, { exact: true })
 					.first()
 					.waitFor();
-				expect(central.calls.slice(beforeBack).map((item) => item.call)).toContain(
-					'readOrganizationChangeRecords',
-				);
+				expect(central.calls.slice(beforeBack)).toEqual([]);
 				expect(central.calls.map((item) => item.call)).toEqual(
 					expect.arrayContaining([
 						'listPersonApprovals',
