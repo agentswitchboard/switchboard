@@ -70,7 +70,7 @@ This skill supplies the repository-specific criteria for reviewing a `switchboar
 | `pageContentSecurityPolicy` | The CSP checks |
 | The token lists or scopes in `ui-architecture-gates.unit.test.ts` | The layer and R14 lists |
 | The `verify-auth` journey table | The open-surface rules (Staging sign-in, Machine revocation (B3)) |
-| `packages/app-host-cloudflare/src/{session-cookie,csrf-wall,return-to,oauth-routes,index,bff-proxy,worker-configuration}.ts` or any `wrangler*.example.jsonc` | The split-origin hosted app checklist and Wrangler templates section in `references/dual-host-and-auth.md` |
+| `packages/app-host-cloudflare/src/{session-cookie,csrf-wall,return-to,oauth-routes,index,bff-proxy,worker-configuration}.ts`, `packages/sign-in-core/src/better-auth/auth-bff-{service,contracts}.ts`, or any `wrangler*.example.jsonc` | The split-origin hosted app checklist and Wrangler templates section in `references/dual-host-and-auth.md` |
 | The routing of a package, or a new package under `packages/` | The REVIEW.md routing table |
 
 ## Not this skill's job

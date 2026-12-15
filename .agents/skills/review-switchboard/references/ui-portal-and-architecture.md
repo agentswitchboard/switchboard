@@ -51,7 +51,7 @@ Gaps the gates leave:
   - adds the one exact `centralWebSocketOrigin` to `connect-src`, and only for a page whose island dials Central's person link;
   - keeps `base-uri 'none'`, `form-action 'self'` and `frame-ancestors 'none'`.
 
-  Any of these is Blocking: a wildcard source, `'unsafe-inline'`, a Turnstile origin on a signed-in page, a second CSP built by hand, or a `centralWebSocketOrigin` that is not the schema-checked origin. The origin must be `wss://`, or `ws://` on loopback only.
+  Any of these is Blocking for `pageDocument`-served pages: a wildcard source, `'unsafe-inline'`, a Turnstile origin on a signed-in page, a second CSP built by hand, or a `centralWebSocketOrigin` that is not the schema-checked origin (the app Worker's plain-text `/signed-out` CSP is governed by `references/dual-host-and-auth.md` §4). The origin must be `wss://`, or `ws://` on loopback only.
 - **Parity.** Both hosts serve the same `pageDocument` headers (`cache-control: no-store`, `referrer-policy: no-referrer`, `x-content-type-options: nosniff`). A host that adds or rewrites a page header is a parity finding. Deployed CSP still needs separate observation; see `verify-auth`'s staging reference.
 
 ## 4. Approvals/R14 isolation and the UI layer gates
