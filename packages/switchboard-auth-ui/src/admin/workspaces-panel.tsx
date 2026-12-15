@@ -43,6 +43,10 @@ import {
 } from 'lucide-react';
 import { useState, type ReactElement, type ReactNode } from 'react';
 
+import {
+	MachineRevokePicker,
+	type MachineRevokePickerProps,
+} from '../machines/machine-revoke-picker';
 import { formatShortId } from './format-short-id';
 import { WorkspaceMembershipCell, WorkspaceViewerRole } from './workspace-membership-cell';
 import type { WorkspaceMembershipStatus } from './workspace-membership-schema';
@@ -93,6 +97,7 @@ export interface WorkspacesPanelProps {
 	/** Use the phone layout inside a fixed-width preview. */
 	readonly isPhone?: boolean;
 	readonly showPeopleLink?: boolean;
+	readonly peopleHref?: string;
 	/** The host page (the shell's sub-tab header) already titles it Workspaces: render no `<h1>`. */
 	readonly pageTitleFromHost?: boolean;
 	readonly workspaces: readonly WorkspaceListItem[];
@@ -123,6 +128,8 @@ export interface WorkspacesPanelProps {
 	}) => void;
 	/** Typed UUIDv7 enrollment revoke section (live `/organization-admin` until D9). */
 	readonly machineRevoke?: MachineRevokeControlProps;
+	/** When supplied, the picker owns revocation and confirmation. */
+	readonly machineRevokePicker?: MachineRevokePickerProps;
 	readonly onCopyWorkspaceId?: (workspaceId: string) => void;
 	/** Viewer membership keyed by workspace ID; when provided, the role and access columns are shown. */
 	readonly membershipStatus?: Readonly<Record<string, WorkspaceMembershipStatus>>;
@@ -170,6 +177,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 	const [internalWorkspaceDescription, setInternalWorkspaceDescription] = useState('');
 	const [internalEnrollmentId, setInternalEnrollmentId] = useState('');
 	const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+	if (props.machineRevokePicker !== undefined && confirmRevokeId !== null) setConfirmRevokeId(null);
 
 	const workspaceName =
 		props.workspaceNameValue !== undefined ? props.workspaceNameValue : internalWorkspaceName;
@@ -248,7 +256,10 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 						<div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
 							<span className="break-words">{props.organizationName}</span>
 							{props.showPeopleLink === true ? (
-								<a href="/people" className="font-medium text-primary-text hover:underline">
+								<a
+									href={props.peopleHref ?? '/people'}
+									className="font-medium text-primary-text hover:underline"
+								>
 									People
 								</a>
 							) : null}
@@ -388,7 +399,9 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 				</Table>
 			</Card>
 
-			{props.machineRevoke !== undefined ? (
+			{props.machineRevokePicker !== undefined ? (
+				<MachineRevokePicker {...props.machineRevokePicker} />
+			) : props.machineRevoke !== undefined ? (
 				<Card padding="md">
 					<section aria-labelledby="revoke-machine-heading" className="flex min-w-0 flex-col gap-3">
 						<div className="flex items-center gap-2">

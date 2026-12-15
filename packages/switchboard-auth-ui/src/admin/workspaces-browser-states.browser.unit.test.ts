@@ -269,6 +269,57 @@ describe('WorkspacesPanel loading, empty and error states in real Chromium', () 
 });
 
 describe('WorkspacesPanel revoke confirmation keyboard and focus in real Chromium', () => {
+	it('uses the supplied picker in place of manual entry and links to the host people page', async (): Promise<void> => {
+		const onSubmit = vi.fn();
+		const onRevoke = vi.fn();
+		const peopleHref = 'https://admin.example.test/people';
+		const props = buildPanelProps({
+			showPeopleLink: true,
+			peopleHref,
+			machineRevoke: { onSubmit },
+			machineRevokePicker: {
+				authority: { kind: 'can_manage' },
+				machines: [
+					{
+						machineId: 'machine-1',
+						enrollmentId: ENROLLMENT_ID,
+						label: 'Lab laptop',
+						state: 'active',
+						enrollmentGeneration: 1,
+						presence: { kind: 'unknown' },
+						createdAtMillis: 1,
+						updatedAtMillis: 1,
+						allowedWorkspaces: [],
+					},
+				],
+				onRevoke,
+			},
+		});
+		const manual = buildPanelProps({
+			showPeopleLink: true,
+			machineRevoke: { value: ENROLLMENT_ID, requireConfirmation: true, onSubmit },
+		});
+		const { rerender } = mountInBrowser(inShell(createElement(WorkspacesPanel, manual)));
+		const people = page.getByRole('main').getByRole('link', { name: 'People' });
+		await expect.element(people).toHaveAttribute('href', '/people');
+		await userEvent.click(page.getByRole('button', { name: 'Revoke machine' }));
+		await expect.element(page.getByRole('alertdialog')).toBeVisible();
+		rerender(inShell(createElement(WorkspacesPanel, props)));
+		await expect.element(page.getByRole('alertdialog')).not.toBeInTheDocument();
+		await expect.element(people).toHaveAttribute('href', peopleHref);
+		await expect.element(page.getByLabelText('Enrollment ID')).not.toBeInTheDocument();
+		await userEvent.click(page.getByRole('radio', { name: /Lab laptop/u }));
+		await userEvent.click(page.getByRole('button', { name: 'Revoke selected machine' }));
+		const dialog = page.getByRole('alertdialog', { name: 'Revoke Lab laptop?' });
+		await expect.element(dialog).toHaveTextContent(ENROLLMENT_ID);
+		expect(onRevoke).not.toHaveBeenCalled();
+		await userEvent.click(dialog.getByRole('button', { name: 'Revoke machine' }));
+		expect(onRevoke).toHaveBeenCalledExactlyOnceWith(ENROLLMENT_ID);
+		rerender(inShell(createElement(WorkspacesPanel, manual)));
+		await expect.element(page.getByRole('alertdialog')).not.toBeInTheDocument();
+		expect(onSubmit).not.toHaveBeenCalled();
+	});
+
 	it('opens the confirmation from Enter, closes it with Escape without revoking, then confirms from the keyboard', async () => {
 		const onSubmit = vi.fn();
 		mountInBrowser(

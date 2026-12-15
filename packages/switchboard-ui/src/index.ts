@@ -36,6 +36,7 @@ export {
 export {
 	SwitchboardShell,
 	type SwitchboardDestination,
+	type SwitchboardSecurityMenuItem,
 	type SwitchboardShellAccount,
 	type SwitchboardShellOrganization,
 	type SwitchboardShellProps,

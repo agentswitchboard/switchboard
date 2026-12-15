@@ -24,7 +24,7 @@ import {
 	type ApprovalsViewMode,
 } from './approvals-workbench-model';
 import { ApprovalKindPill, ApprovalsWorkbenchQueuePane } from './approvals-workbench-queue-pane';
-import type { PendingMachineLoginRow } from './device-approval-cards';
+import { buildDeviceCodeHref, type PendingMachineLoginRow } from './device-approval-cards';
 import type { M2ApprovalsInboxViewProps, M2ApprovalsStatusFilter } from './m2-approvals-inbox-view';
 import { ProviderQuestionCard } from './provider-question-card';
 import { SessionActionApprovalCard } from './session-action-approval-card';
@@ -70,6 +70,7 @@ export interface ApprovalsWorkbenchPanelProps
 			| 'dockOverrideMode'
 		> {
 	readonly pendingLogins: readonly PendingMachineLoginRow[];
+	readonly deviceHref?: string;
 	readonly sessionJoins?: Pick<SessionJoinApprovalCardProps, 'onApprove' | 'onDecline'> & {
 		readonly requests: readonly SessionJoinApprovalCardProps['request'][];
 	};
@@ -167,7 +168,7 @@ function WorkbenchCard({
 							{requestId}
 						</code>
 						<a
-							href={`/device?user_code=${encodeURIComponent(requestId)}`}
+							href={buildDeviceCodeHref(inbox.deviceHref ?? '/device', requestId)}
 							className={buttonVariants({ variant: 'default', size: 'sm' })}
 						>
 							Review

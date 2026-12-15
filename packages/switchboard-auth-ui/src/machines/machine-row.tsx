@@ -202,8 +202,11 @@ export function MachineRow(props: MachineRowProps): ReactElement {
 			<div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
 				<div className="flex min-w-0 flex-1 basis-64 flex-col gap-1.5">
 					<div className="flex min-w-0 flex-wrap items-center gap-2">
-						<div className="flex min-w-0 items-center gap-2">
-							<CpuIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+						<div className="flex min-w-0 items-start gap-2">
+							<CpuIcon
+								className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+								aria-hidden="true"
+							/>
 							<h4 className="min-w-0 text-sm font-semibold wrap-anywhere text-foreground">
 								{machine.label}
 							</h4>

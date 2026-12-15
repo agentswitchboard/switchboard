@@ -3,7 +3,7 @@ import { useSyncExternalStore, type MouseEvent, type ReactElement } from 'react'
 
 import type { ResolvedShellNavItem } from './shell-navigation-items';
 import { handleShellNavClick } from './shell-navigation-parts';
-import type { SwitchboardDestination } from './switchboard-shell';
+import type { SwitchboardShellProps } from './switchboard-shell';
 
 /** `<input>` types that never raise a software keyboard. */
 const NON_TEXT_INPUT_TYPES: ReadonlySet<string> = new Set([
@@ -180,9 +180,10 @@ export function PhoneBottomTabBar(props: {
 	readonly tabItems: readonly ResolvedShellNavItem[];
 	readonly pendingCount: number;
 	readonly responsive: boolean;
-	readonly onSelectRoute: (route: SwitchboardDestination) => void;
-}): ReactElement {
+	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
+}): ReactElement | null {
 	const keyboardOpen = useSoftwareKeyboardOpen();
+	if (props.tabItems.length === 0) return null;
 
 	return (
 		<nav
@@ -238,7 +239,7 @@ export function PhoneBottomTabBar(props: {
 							aria-current={isActive ? 'page' : undefined}
 							tabIndex={keyboardOpen ? -1 : undefined}
 							onClick={(): void => {
-								props.onSelectRoute(item.id);
+								props.onSelectRoute?.(item.id);
 							}}
 							className={itemClass}
 						>

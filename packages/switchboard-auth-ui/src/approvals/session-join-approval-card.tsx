@@ -219,16 +219,14 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 						<SessionJoinDetailRow
 							icon={<HashIcon className="size-3.5" aria-hidden="true" />}
 							label="Session ID"
-							value={formatDisplayIdentifier(request.sessionId)}
-							title={request.sessionId}
+							value={request.sessionId}
 							valueKind="identifier"
 						/>
 						{machineIsId ? (
 							<SessionJoinDetailRow
 								icon={<CpuIcon className="size-3.5" aria-hidden="true" />}
 								label="Machine ID"
-								value={formatDisplayIdentifier(request.machineLabel)}
-								title={request.machineLabel}
+								value={request.machineLabel}
 								valueKind="identifier"
 							/>
 						) : null}

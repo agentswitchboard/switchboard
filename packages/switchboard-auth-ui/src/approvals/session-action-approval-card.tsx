@@ -26,7 +26,7 @@ import {
 	ApprovalTechnicalDetails,
 	type ApprovalDetailsInteraction,
 } from './approval-card-details';
-import { formatDisplayIdentifier, isRawUuid } from './approval-identifier';
+import { isRawUuid } from './approval-identifier';
 import { FilterableWorkspaceBadge } from './approval-request-badges';
 import type {
 	SessionActionApprovalCardRecord,
@@ -67,12 +67,6 @@ interface Detail {
 	readonly identifier?: boolean;
 }
 
-/** A raw UUID reads as its distinguishing tail, the full value on hover; anything else as given. */
-function CompactIdentifier(props: { readonly value: string }): ReactElement {
-	if (!isRawUuid(props.value)) return <>{props.value}</>;
-	return <span title={props.value}>{formatDisplayIdentifier(props.value)}</span>;
-}
-
 /** The workspace's name when central named it; otherwise its ID, shortened. */
 function workspaceLabel(request: SessionActionApprovalCardRecord): string {
 	return request.workspace === request.workspaceId
@@ -94,7 +88,7 @@ export function formatSessionMode(mode: string): string {
 }
 
 function identifierDetail(label: string, value: string): Detail {
-	return { label, value: <CompactIdentifier value={value} />, identifier: true };
+	return { label, value, identifier: true };
 }
 
 function actionDetails(request: SessionActionApprovalCardRecord, workspace: string): ActionDetails {

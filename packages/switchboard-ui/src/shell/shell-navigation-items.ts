@@ -14,7 +14,11 @@ import {
 	type LucideIcon,
 } from 'lucide-react';
 
-import type { SwitchboardDestination, SwitchboardShellProps } from './switchboard-shell';
+import type {
+	SwitchboardDestination,
+	SwitchboardSecurityMenuItem,
+	SwitchboardShellProps,
+} from './switchboard-shell';
 
 export const MAX_PHONE_TAB_COLUMNS = 5;
 
@@ -187,10 +191,18 @@ export function resolveShellNavItems(
 	const activeCore = CORE_NAV_ITEMS.find(
 		(item: CoreNavItem): boolean => item.id === props.activeRoute,
 	);
+	const items = coreItems.concat(extras);
 	return {
-		items: coreItems.concat(extras),
-		activeLabel: activeExtra?.label ?? activeCore?.label ?? 'Approvals',
+		items,
+		activeLabel: activeExtra?.label ?? activeCore?.label ?? items[0]?.label ?? 'Switchboard',
 	};
+}
+
+export function resolveSecurityMenuItem(shell: SwitchboardShellProps): SwitchboardSecurityMenuItem {
+	if (shell.securityMenuItem !== undefined) return shell.securityMenuItem;
+	if (shell.onSelectRoute !== undefined) return { kind: 'route' };
+	const href = shell.routeHrefs?.security;
+	return href === undefined ? { kind: 'hidden' } : { kind: 'document', href };
 }
 
 export function partitionPhoneTabItems(items: readonly ResolvedShellNavItem[]): {

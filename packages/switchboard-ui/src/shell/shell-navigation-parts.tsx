@@ -18,6 +18,7 @@ import { IconTooltip } from '../ui/tooltip';
 import {
 	isUnmodifiedPrimaryClick,
 	MAX_PHONE_TAB_COLUMNS,
+	resolveSecurityMenuItem,
 	type ResolvedShellNavItem,
 } from './shell-navigation-items';
 import type {
@@ -29,7 +30,7 @@ import type {
 export type ShellRouteHrefs = Partial<Readonly<Record<SwitchboardDestination, string>>>;
 
 interface ShellNavActions {
-	readonly onSelectRoute: SwitchboardShellProps['onSelectRoute'];
+	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
 	readonly onAfterSelect?: () => void;
 }
 
@@ -42,8 +43,10 @@ export function handleShellNavClick(
 	if (item.kind !== 'extra-document' && !isUnmodifiedPrimaryClick(event)) return;
 	switch (item.kind) {
 		case 'core':
-			event.preventDefault();
-			actions.onSelectRoute(item.id);
+			if (actions.onSelectRoute !== undefined) {
+				event.preventDefault();
+				actions.onSelectRoute(item.id);
+			}
 			break;
 		case 'extra-spa':
 			event.preventDefault();
@@ -234,10 +237,46 @@ export function OrganizationMark(props: { readonly shell: SwitchboardShellProps 
 	);
 }
 
+function renderAccountSecurityItem(shell: SwitchboardShellProps): ReactElement | null {
+	const resolved = resolveSecurityMenuItem(shell);
+	if (resolved.kind === 'hidden') return null;
+	const content = (
+		<>
+			<ShieldIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+			<span>{resolved.label ?? 'Security & Passkeys'}</span>
+		</>
+	);
+	switch (resolved.kind) {
+		case 'document':
+			return <DropdownMenuItem render={<a href={resolved.href} />}>{content}</DropdownMenuItem>;
+		case 'route': {
+			const href = shell.routeHrefs?.security;
+			return href === undefined ? (
+				<DropdownMenuItem onClick={(): void => shell.onSelectRoute?.('security')}>
+					{content}
+				</DropdownMenuItem>
+			) : (
+				<DropdownMenuItem
+					render={<a href={href} />}
+					onClick={(event: MouseEvent<HTMLElement>): void => {
+						if (shell.onSelectRoute === undefined || !isUnmodifiedPrimaryClick(event)) return;
+						event.preventDefault();
+						shell.onSelectRoute('security');
+					}}
+				>
+					{content}
+				</DropdownMenuItem>
+			);
+		}
+		default:
+			return resolved satisfies never;
+	}
+}
+
 /** The account menu's items: who is signed in, Security & Passkeys, and Sign out. */
 function AccountMenuItems(props: { readonly shell: SwitchboardShellProps }): ReactElement {
 	const { shell } = props;
-	const securityHref = shell.routeHrefs?.security;
+	const securityItem = renderAccountSecurityItem(shell);
 	return (
 		<>
 			<div className="px-2.5 py-1.5">
@@ -245,29 +284,8 @@ function AccountMenuItems(props: { readonly shell: SwitchboardShellProps }): Rea
 				<div className="font-mono text-xs text-faint-foreground">{shell.account.email}</div>
 			</div>
 			<DropdownMenuSeparator />
-			{securityHref !== undefined ? (
-				<DropdownMenuItem
-					render={<a href={securityHref} />}
-					onClick={(event: MouseEvent<HTMLElement>): void => {
-						if (!isUnmodifiedPrimaryClick(event)) return;
-						event.preventDefault();
-						shell.onSelectRoute('security');
-					}}
-				>
-					<ShieldIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-					<span>Security &amp; Passkeys</span>
-				</DropdownMenuItem>
-			) : (
-				<DropdownMenuItem
-					onClick={(): void => {
-						shell.onSelectRoute('security');
-					}}
-				>
-					<ShieldIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-					<span>Security &amp; Passkeys</span>
-				</DropdownMenuItem>
-			)}
-			<DropdownMenuSeparator />
+			{securityItem}
+			{securityItem === null ? null : <DropdownMenuSeparator />}
 			<DropdownMenuItem variant="destructive" onClick={shell.onSignOut}>
 				<LogOutIcon className="size-3.5" aria-hidden="true" />
 				<span>Sign out</span>
@@ -280,7 +298,7 @@ function AccountMenuItems(props: { readonly shell: SwitchboardShellProps }): Rea
 function ShellRailItem(props: {
 	readonly item: ResolvedShellNavItem;
 	readonly showsPendingDot: boolean;
-	readonly onSelectRoute: (route: SwitchboardDestination) => void;
+	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
 }): ReactElement {
 	const { item } = props;
 	const { isActive } = item;
@@ -329,7 +347,7 @@ function ShellRailItem(props: {
 					data-sb-rail-item={item.id}
 					className={itemClass}
 					onClick={(): void => {
-						props.onSelectRoute(item.id);
+						props.onSelectRoute?.(item.id);
 					}}
 				>
 					{content}
@@ -477,7 +495,7 @@ export function ShellNavList(
 						type="button"
 						aria-current={isActive ? 'page' : undefined}
 						onClick={(): void => {
-							props.onSelectRoute(item.id);
+							props.onSelectRoute?.(item.id);
 							props.onAfterSelect?.();
 						}}
 						className={itemClass}
