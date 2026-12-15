@@ -26,6 +26,8 @@ import {
 	signInQueryKey,
 	organizationAdminOverviewQueryOptions,
 	createWorkspaceMutationOptions,
+	boardsDirectoryQueryOptions,
+	signInQueryOptions,
 	PersonLinkQueryFailure,
 	type PersonLinkQueryError,
 } from './person-link-query-factories';
@@ -45,6 +47,32 @@ afterEach(() => {
 	onlineManager.setOnline(true);
 	vi.unstubAllGlobals();
 	document.body.replaceChildren();
+});
+
+it('reuses Central reads within fifteen seconds while re-reading route admission immediately', async () => {
+	const client = createSignedInQueryClient();
+	const readCentral = vi.fn(
+		async () => ({ kind: 'answered', answer: { workspaces: [], next: null } }) as const,
+	);
+	const readAdmission = vi.fn(async () => 'admitted');
+	const central = boardsDirectoryQueryOptions(
+		{ organizationId, sessionGeneration: 1 },
+		{},
+		readCentral,
+	);
+	const admission = signInQueryOptions(signInQueryKey(1, 'route-context', {}), readAdmission);
+	try {
+		await client.fetchQuery(central);
+		await client.fetchQuery(central);
+		await client.fetchQuery(admission);
+		await client.fetchQuery(admission);
+		expect(readCentral).toHaveBeenCalledTimes(1);
+		expect(readAdmission).toHaveBeenCalledTimes(2);
+		expect(central).toMatchObject({ staleTime: 15_000, gcTime: 300_000 });
+		expect(admission.staleTime).toBe(0);
+	} finally {
+		client.clear();
+	}
 });
 
 it('renders a restricted audit and the accessible directory on the shared ordered link', async () => {

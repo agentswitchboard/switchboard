@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { createContext } from 'react';
+import { z } from 'zod';
 
 import {
 	approvalContinuationSearch,
@@ -12,6 +13,7 @@ import {
 import type { DeferredTaskMemory } from './agent-surface/deferred-agent-surface';
 import { browserLocalStorage } from './live-compose-nudge';
 import type { PersonLinkCallPorts } from './organization-admin-calls';
+import { digestStepUpPayload } from './pending-step-up-handoff';
 import { createPersonLinkStore, type PersonLinkStore } from './person-link-store';
 
 export interface SignedInSession {
@@ -38,6 +40,8 @@ export function createSignedInSession(props: {
 	readonly assignDocument?: (href: string) => void;
 	readonly replaceDocument: (href: string) => void;
 	readonly pathname: () => string;
+	readonly authOrigin?: string;
+	readonly returnTo?: () => string;
 }): SignedInSession {
 	let taskMemory: DeferredTaskMemory | null = null;
 	let signingOut: Promise<void> | undefined;
@@ -47,11 +51,31 @@ export function createSignedInSession(props: {
 		organizationId: navigation.activeOrganization.organizationId,
 		ports: props.ports,
 		queryClient: props.queryClient,
+		...(props.authOrigin === undefined
+			? {}
+			: {
+					stepUpHandoff: {
+						storage: (() => {
+							try {
+								return window.sessionStorage;
+							} catch {
+								return null;
+							}
+						})(),
+						digest: (payload: string): Promise<string> =>
+							digestStepUpPayload(payload, crypto.subtle),
+						now: Date.now,
+						returnTo: props.returnTo ?? props.pathname,
+						navigate: assignDocument,
+					},
+				}),
 		onSignedOut: () => {
 			const target = parseApprovalsDeeplinkPath(props.pathname());
 			leave(
-				'/sign-in' +
-					(target.kind === 'deeplink' ? approvalContinuationSearch(target.requestId) : ''),
+				props.authOrigin === undefined
+					? '/sign-in' +
+							(target.kind === 'deeplink' ? approvalContinuationSearch(target.requestId) : '')
+					: '/auth/login?returnTo=' + encodeURIComponent(props.returnTo?.() ?? props.pathname()),
 			);
 		},
 	});
@@ -70,6 +94,7 @@ export function createSignedInSession(props: {
 	): void {
 		if (leaving) return;
 		leaving = true;
+		store.clearPendingStepUp();
 		store.close();
 		if (cleanup) {
 			try {
@@ -87,8 +112,35 @@ export function createSignedInSession(props: {
 	function signOut(): Promise<void> {
 		signingOut ??= import('./agent-surface/agent-surface-sign-out')
 			.then(async (cleanup) => {
-				await postSignOut(fetch);
-				leave('/sign-in', replaceDocument, cleanup);
+				if (props.authOrigin === undefined) {
+					await postSignOut(fetch);
+					leave('/sign-in', replaceDocument, cleanup);
+				} else {
+					const response = await fetch('/auth/sign-out', {
+						method: 'POST',
+						headers: { accept: 'application/json' },
+						redirect: 'manual',
+					});
+					if (!response.ok) throw new Error(signOutFailureMessage);
+					const result = z.strictObject({ endSessionUrl: z.string() }).parse(await response.json());
+					const target = result.endSessionUrl;
+					if (/[\\#\p{Cc}\s]/u.test(target)) throw new Error(signOutFailureMessage);
+					if (target.startsWith('/') && !target.startsWith('//')) {
+						leave(target, replaceDocument, cleanup);
+						return;
+					}
+					const endSession = URL.parse(target);
+					if (
+						endSession === null ||
+						endSession.origin !== props.authOrigin ||
+						endSession.pathname !== '/api/auth/switchboard/end-session' ||
+						endSession.username !== '' ||
+						endSession.password !== '' ||
+						endSession.hash !== ''
+					)
+						throw new Error(signOutFailureMessage);
+					leave(endSession.href, replaceDocument, cleanup);
+				}
 			})
 			.catch((error: unknown) => {
 				signingOut = undefined;

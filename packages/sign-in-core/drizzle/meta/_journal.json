@@ -43,6 +43,13 @@
 			"when": 1795318273970,
 			"tag": "0005_oval_star_brand",
 			"breakpoints": true
+		},
+		{
+			"idx": 6,
+			"version": "6",
+			"when": 1797292800000,
+			"tag": "0006_hot_auth_queries",
+			"breakpoints": true
 		}
 	]
 }

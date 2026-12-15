@@ -261,7 +261,9 @@ const routeFields: Readonly<Record<string, readonly string[]>> = {
 	'/api/auth/organization/people': ['organizationId'],
 	'/api/auth/organization/person-membership': ['organizationId', 'email'],
 	'/api/auth/organization/workspace-member-candidate': ['organizationId', 'email'],
+	'/machines': [],
 	'/api/auth/switchboard/sign-out': [],
+	'/api/auth/switchboard/end-session': ['end_session_proof', 'post_logout_redirect_uri'],
 	'/api/ui/compose': [
 		'submissionId',
 		'prompt',

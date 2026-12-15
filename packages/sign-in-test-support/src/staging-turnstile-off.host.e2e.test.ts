@@ -72,6 +72,7 @@ it.each(turnstileModes)(
 	'the Worker checks the production-shaped binding at load in %s mode',
 	async (kind): Promise<void> => {
 		const harness = await startLocalAuthHarness({
+			host: 'cloudflare',
 			turnstile: { kind, issuer: productionShapedIssuer },
 			turnstileSecret: 'published-test',
 		});
@@ -89,6 +90,7 @@ it.each(turnstileModes)(
 
 it('a deployed Worker with a missing Turnstile secret still starts and refuses sign-in', async () => {
 	const harness = await startLocalAuthHarness({
+		host: 'cloudflare',
 		turnstile: { kind: 'deployed', issuer: stagedIssuer },
 		turnstileSecret: 'missing',
 	});

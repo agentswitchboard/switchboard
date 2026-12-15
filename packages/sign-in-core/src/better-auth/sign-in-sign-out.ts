@@ -1,12 +1,17 @@
 import type { BetterAuthPlugin } from '@better-auth/core';
 import { createAuthEndpoint } from 'better-auth/api';
 import { deleteSessionCookie } from 'better-auth/cookies';
+import { z } from 'zod';
 
+import { verifyEndSessionProof } from '#sign-in-core/better-auth/end-session-proof';
 import { isSameOriginSignInPost } from '#sign-in-core/better-auth/sign-in-cookie-origin';
+import type { FirstPartyWebClientConfig } from '#sign-in-core/contracts/deployment-configuration';
 import {
 	signOutFailureMessage,
 	switchboardSignOutPath,
+	switchboardEndSessionPath,
 } from '#sign-in-core/contracts/sign-in-navigation';
+import type { SignInClock } from '#sign-in-core/contracts/sign-in-platform';
 import type { PersonSessionRecords } from '#sign-in-core/storage/models/person-session-records';
 
 const noStore = { 'cache-control': 'no-store' };
@@ -21,6 +26,9 @@ function signOutFailure(): Response {
 export function createSignInSignOutPlugin(props: {
 	readonly issuer: string;
 	readonly sessions: Pick<PersonSessionRecords, 'sessionRowByToken'>;
+	readonly webClients?: readonly FirstPartyWebClientConfig[];
+	readonly endSessionSigningKey?: string;
+	readonly clock?: SignInClock;
 }): BetterAuthPlugin {
 	const switchboardSignOut = createAuthEndpoint(
 		signOutEndpointPath,
@@ -59,5 +67,68 @@ export function createSignInSignOutPlugin(props: {
 			}
 		},
 	);
-	return { id: 'switchboard-sign-out', endpoints: { switchboardSignOut } };
+	const switchboardEndSession = createAuthEndpoint(
+		switchboardEndSessionPath.slice('/api/auth'.length),
+		{ method: 'GET', requireHeaders: true, query: z.unknown() },
+		async (context): Promise<Response> => {
+			const refuse = (status: 400 | 403 | 503): Response =>
+				Response.json({ error: 'end-session-refused' }, { status, headers: noStore });
+			if (props.endSessionSigningKey === undefined || props.clock === undefined) return refuse(503);
+			const query = z
+				.strictObject({
+					end_session_proof: z.string().min(1),
+					post_logout_redirect_uri: z.string().min(1),
+				})
+				.safeParse(context.query);
+			if (!query.success) return refuse(400);
+			const redirectUri = query.data.post_logout_redirect_uri;
+			if (
+				!(props.webClients ?? []).some(
+					(client) => new URL(client.postLogoutRedirectPath, client.origin).href === redirectUri,
+				)
+			)
+				return refuse(403);
+			const proof = await verifyEndSessionProof({
+				proof: query.data.end_session_proof,
+				issuer: props.issuer,
+				key: props.endSessionSigningKey,
+				now: props.clock.now(),
+			});
+			if (proof.kind !== 'verified') return refuse(403);
+			try {
+				const cookieName = context.context.authCookies.sessionToken.name;
+				const cookies = (context.headers.get('cookie') ?? '')
+					.split(';')
+					.filter((part) => part.trimStart().startsWith(`${cookieName}=`));
+				if (cookies.length > 1) return refuse(403);
+				if (cookies.length === 1) {
+					const token = await context.getSignedCookie(cookieName, context.context.secret);
+					if (typeof token !== 'string' || token.length === 0) return refuse(403);
+					const row = await props.sessions.sessionRowByToken(token);
+					if (row.kind === 'store-unavailable') return refuse(503);
+					if (row.value.kind === 'present') {
+						if (row.value.id !== proof.claims.sid) return refuse(403);
+						await context.context.internalAdapter.deleteSession(token);
+						const after = await props.sessions.sessionRowByToken(token);
+						if (after.kind === 'store-unavailable' || after.value.kind !== 'absent')
+							return refuse(503);
+					}
+				}
+				deleteSessionCookie(context);
+				const headers = new Headers(context.responseHeaders ?? undefined);
+				headers.set('location', redirectUri);
+				headers.set('cache-control', 'no-store');
+				return new Response(null, { status: 303, headers });
+			} catch {
+				return refuse(503);
+			}
+		},
+	);
+	return {
+		id: 'switchboard-sign-out',
+		endpoints: {
+			switchboardSignOut,
+			...((props.webClients?.length ?? 0) === 0 ? {} : { switchboardEndSession }),
+		},
+	};
 }

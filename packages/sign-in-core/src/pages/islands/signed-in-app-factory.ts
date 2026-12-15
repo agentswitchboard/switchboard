@@ -148,6 +148,7 @@ interface AdmissionOptions {
 	readonly signal: AbortSignal;
 	readonly replaceDocument: (href: string) => void;
 	readonly routeId?: string;
+	readonly authOrigin?: string;
 }
 
 export async function loadSignedInRoute({
@@ -155,6 +156,7 @@ export async function loadSignedInRoute({
 	signal,
 	replaceDocument,
 	routeId,
+	authOrigin,
 }: AdmissionOptions): Promise<SignedInRouteAnswer> {
 	const pathname = href.split('?')[0] ?? '';
 	const target = parseApprovalsDeeplinkPath(pathname);
@@ -167,7 +169,10 @@ export async function loadSignedInRoute({
 	});
 	const continuation =
 		target.kind === 'deeplink' ? approvalContinuationSearch(target.requestId) : '';
-	const signInLocation = '/sign-in' + continuation;
+	const signInLocation =
+		authOrigin === undefined
+			? '/sign-in' + continuation
+			: '/auth/login?returnTo=' + encodeURIComponent(href);
 	if (response.status === 401 || response.status === 303 || response.type === 'opaqueredirect') {
 		if (!signal.aborted) replaceDocument(signInLocation);
 		return { kind: 'signed-out', signInLocation };
@@ -238,7 +243,10 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		assignDocument = (href: string): void => location.assign(href),
 		replaceDocument = (href: string): void => location.replace(href),
 	} = options;
-	const routes: { path: string; title: string; route: RouteView; id?: string }[] = [...coreRoutes];
+	const authOrigin = initialState?.authOrigin;
+	const appOrigin = initialState?.appOrigin;
+	const routes: { path: string; title: string; route: RouteView; id?: string }[] =
+		coreRoutes.filter((route) => authOrigin === undefined || route.path !== '/me');
 	const ids = new Set<string>(coreRoutes.map((entry) => entry.path));
 	const destinations = new Set<string>(ids);
 	for (const item of extraRoutes) {
@@ -272,6 +280,8 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 			assignDocument,
 			replaceDocument,
 			pathname: () => router.state.location.pathname,
+			returnTo: () => router.state.location.pathname + router.state.location.searchStr,
+			...(authOrigin === undefined ? {} : { authOrigin }),
 		});
 	}
 	function revalidate(event: PageTransitionEvent): void {
@@ -319,6 +329,18 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 		const navigation = admitted?.navigation ?? lastValidNavigation;
 		if (!navigation || !session) return refusal();
 		const onNavigate = (href: string): void => {
+			if (authOrigin !== undefined && /^\/(?:me|device)(?:\?|$)/u.test(href)) {
+				assignDocument(new URL(href, authOrigin).href);
+				return;
+			}
+			if (
+				appOrigin !== undefined &&
+				appOrigin !== location.origin &&
+				/^\/(?:approvals|organization-admin|people|machines)(?:\/|\?|$)/u.test(href)
+			) {
+				assignDocument(new URL(href, appOrigin).href);
+				return;
+			}
 			void router.navigate({ to: href });
 		};
 		const extraNavItems: ShellExtraNavDescriptor[] = [];
@@ -345,6 +367,8 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 			SignedInAppShell,
 			{
 				navigation,
+				...(authOrigin === undefined ? {} : { authOrigin }),
+				...(appOrigin === undefined ? {} : { appOrigin }),
 				personLink: signedInPersonLink,
 				onNavigate,
 				...(extraNavItems.length > 0 ? { extraNavItems } : {}),
@@ -395,6 +419,7 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 					signInQueryOptions(key, () =>
 						loadSignedInRoute({
 							href,
+							...(authOrigin === undefined ? {} : { authOrigin }),
 							signal: abortController.signal,
 							replaceDocument: (url) => {
 								if (url.startsWith('/sign-in') && session) session.leave(url);

@@ -16,6 +16,7 @@ export function renderDeviceIsland(state: SignInIslandState): ReactElement | nul
 		<DeviceApprovalFrame>
 			<DeviceApproval
 				state={state.device}
+				{...(state.appOrigin === undefined ? {} : { appOrigin: state.appOrigin })}
 				organizationName={state.navigation.activeOrganization.organizationName}
 				mode={{
 					kind: 'interactive',

@@ -39,6 +39,7 @@ export function renderApprovalsIsland(state: SignInIslandState): ReactElement | 
 	return (
 		<SignedInApprovals
 			navigation={state.navigation}
+			{...(state.authOrigin === undefined ? {} : { authOrigin: state.authOrigin })}
 			personLink={signedInPersonLink}
 			sessionApprovalFactors={approvalsSessionFactors(state.navigation)}
 		/>

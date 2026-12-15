@@ -5,6 +5,7 @@ import {
 	formCsrfMiddleware,
 	sessionMiddleware,
 } from 'better-auth/api';
+import { constantTimeEqual } from 'better-auth/crypto';
 import { z } from 'zod';
 
 import { adminPageRedirectUri } from '#sign-in-core/better-auth/organization-admin-page';
@@ -38,14 +39,18 @@ interface SystemClientProfile {
 	readonly grantTypes: readonly ('authorization_code' | 'refresh_token')[];
 	readonly scope: string;
 	readonly audience: string;
+	readonly tokenEndpointAuthMethod?: 'client_secret_basic';
+	readonly applicationType?: 'web';
+	readonly postLogoutRedirectUris?: readonly string[];
 	/** Fail closed: an existing client or resource that differs is never reused or rewritten. */
-	readonly clientMatches: (client: SystemClientRecord) => boolean;
+	readonly clientMatches: (client: SystemClientRecord) => boolean | Promise<boolean>;
 	readonly resourceMatches: (resource: SystemResourceRecord) => boolean;
 }
 
 function systemClientProfiles(
-	configuration: SignInProviderProps['configuration'],
-): readonly [SystemClientProfile, SystemClientProfile, SystemClientProfile] {
+	provider: OwnerBootstrapProps['provider'],
+): readonly SystemClientProfile[] {
+	const { configuration } = provider;
 	const ttlMatches = (resource: SystemResourceRecord): boolean =>
 		resource.accessTokenTtl === null ||
 		resource.accessTokenTtl === configuration.accessTokenSeconds;
@@ -68,6 +73,52 @@ function systemClientProfiles(
 		resource.customClaims === null;
 	const adminPageRedirect = adminPageRedirectUri(configuration);
 	return [
+		...(configuration.firstPartyWebClients ?? []).map((client): SystemClientProfile => ({
+			clientId: client.clientId,
+			clientName: 'First-party web application',
+			redirectUri: new URL(client.callbackPath, client.origin).href,
+			grantTypes: ['authorization_code'],
+			scope: 'web:session',
+			audience: client.audience,
+			tokenEndpointAuthMethod: 'client_secret_basic',
+			applicationType: 'web',
+			postLogoutRedirectUris: [new URL(client.postLogoutRedirectPath, client.origin).href],
+			clientMatches: async (stored): Promise<boolean> => {
+				const secret = provider.firstPartyWebClientSecrets?.[client.clientId];
+				if (secret === undefined || secret.length < 32 || typeof stored.clientSecret !== 'string')
+					return false;
+				const digest = await provider.platform.crypto.subtle.digest(
+					'SHA-256',
+					new TextEncoder().encode(secret),
+				);
+				const hashed = btoa(String.fromCharCode(...new Uint8Array(digest)))
+					.replaceAll('+', '-')
+					.replaceAll('/', '_')
+					.replace(/=+$/u, '');
+				return (
+					stored.disabled !== true &&
+					constantTimeEqual(stored.clientSecret, hashed) &&
+					stored.applicationType === 'web' &&
+					stored.tokenEndpointAuthMethod === 'client_secret_basic' &&
+					stored.requirePKCE === true &&
+					stored.skipConsent === true &&
+					stored.enableEndSession === true &&
+					JSON.stringify(stored.scopes) === JSON.stringify(['web:session']) &&
+					JSON.stringify(stored.grantTypes) === JSON.stringify(['authorization_code']) &&
+					JSON.stringify(stored.redirectUris) ===
+						JSON.stringify([new URL(client.callbackPath, client.origin).href]) &&
+					JSON.stringify(stored.postLogoutRedirectUris) ===
+						JSON.stringify([new URL(client.postLogoutRedirectPath, client.origin).href])
+				);
+			},
+			resourceMatches: (resource): boolean =>
+				!resource.disabled &&
+				!resource.dpopBoundAccessTokensRequired &&
+				JSON.stringify(resource.allowedScopes) === JSON.stringify(['web:session']) &&
+				ttlMatches(resource) &&
+				resource.metadata === null &&
+				resource.customClaims === null,
+		})),
 		{
 			clientId: configuration.ownerCliClientId,
 			clientName: 'Owner management CLI',
@@ -140,7 +191,11 @@ async function completeOwnerClient(
 
 	async function clientMatches(profile: SystemClientProfile): Promise<boolean> {
 		const client = requireStoredValue(await store.bootstrap.readClient(profile.clientId));
-		return client !== null && client.clientId === profile.clientId && profile.clientMatches(client);
+		return (
+			client !== null &&
+			client.clientId === profile.clientId &&
+			(await profile.clientMatches(client))
+		);
 	}
 	async function profileComplete(profile: SystemClientProfile): Promise<boolean> {
 		const resource = requireStoredValue(await store.bootstrap.readSystemResource(profile.audience));
@@ -171,8 +226,14 @@ async function completeOwnerClient(
 					headers: props.request.headers,
 					body: {
 						client_name: profile.clientName,
-						token_endpoint_auth_method: 'none',
-						application_type: 'native',
+						token_endpoint_auth_method: profile.tokenEndpointAuthMethod ?? 'none',
+						application_type: profile.applicationType ?? 'native',
+						...(profile.postLogoutRedirectUris === undefined
+							? {}
+							: {
+									enable_end_session: true,
+									post_logout_redirect_uris: [...profile.postLogoutRedirectUris],
+								}),
 						redirect_uris: [profile.redirectUri],
 						grant_types: [...profile.grantTypes],
 						response_types: ['code'],
@@ -210,7 +271,7 @@ async function completeOwnerClient(
 	}
 
 	try {
-		for (const profile of systemClientProfiles(configuration)) await ensureProfile(profile);
+		for (const profile of systemClientProfiles(props.provider)) await ensureProfile(profile);
 		if ((await persons.readOwnerSession(actorUserId, ownerSessionId)) === null)
 			throw new Error('Owner authority changed before bootstrap completed');
 		return Response.json(

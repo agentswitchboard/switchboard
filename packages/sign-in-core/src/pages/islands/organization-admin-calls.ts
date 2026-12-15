@@ -118,6 +118,7 @@ export interface StepUpRequest {
 	readonly generation: number;
 	readonly actionLabel: string;
 	readonly confirm: ConfirmSecondFactor;
+	readonly request?: OrganizationAdminCall<PersonLinkCallName>;
 }
 export type LinkState = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'signed-out' | 'closed';
 
@@ -238,6 +239,7 @@ export function createOrganizationAdminLink(props: {
 					generation: refusedGeneration,
 					actionLabel: request.call,
 					confirm: confirmSecondFactor,
+					request,
 				});
 				if (!confirmed) return { kind: 'not-confirmed' };
 			} else {

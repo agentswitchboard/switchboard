@@ -17,20 +17,91 @@ import {
 	createD1AtomicRunner,
 } from '#sign-in-host-cloudflare/sign-in-database';
 
-/** Deployment facts come only from the generated Env's protected bindings. */
-export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpConfiguration {
+interface WorkerStaticConfiguration {
+	readonly configuration: SignInHttpConfiguration['configuration'];
+	readonly secret: SignInHttpConfiguration['secret'];
+	readonly google: SignInHttpConfiguration['google'];
+	readonly github: SignInHttpConfiguration['github'];
+	readonly turnstileSecret: SignInHttpConfiguration['turnstileSecret'];
+	readonly stagingVerificationSecret: NonNullable<
+		SignInHttpConfiguration['stagingVerificationSecret']
+	>;
+	readonly endSessionSigningKey?: string;
+	readonly firstPartyWebClientSecrets?: Readonly<Record<string, string>>;
+}
+let cachedStaticConfiguration:
+	| { readonly key: string; readonly value: WorkerStaticConfiguration }
+	| undefined;
+
+function freezeConfiguration(value: unknown): void {
+	if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return;
+	for (const child of Object.values(value)) freezeConfiguration(child);
+	Object.freeze(value);
+}
+
+function readStaticConfiguration(bindings: AuthWorkerEnv): WorkerStaticConfiguration {
+	const optionalBindings = z
+		.object({
+			TURNSTILE_SECRET_KEY: z.string().optional(),
+			STAGING_VERIFICATION_SECRET: z.unknown().optional(),
+			AUTH_END_SESSION_SIGNING_KEY: z.string().min(32).optional(),
+			FIRST_PARTY_WEB_CLIENT_SECRETS: z.string().optional(),
+		})
+		.parse(bindings);
+	const key = JSON.stringify({
+		configuration: bindings.SIGN_IN_CONFIGURATION,
+		secret: bindings.AUTH_SECRET,
+		googleId: bindings.GOOGLE_CLIENT_ID,
+		googleSecret: bindings.GOOGLE_CLIENT_SECRET,
+		githubId: bindings.GITHUB_CLIENT_ID,
+		githubSecret: bindings.GITHUB_CLIENT_SECRET,
+		optionalBindings,
+	});
+	if (cachedStaticConfiguration?.key === key) return cachedStaticConfiguration.value;
 	const configuration = signInConfigurationSchema.parse(JSON.parse(bindings.SIGN_IN_CONFIGURATION));
-	const turnstileSecret = z
-		.object({ TURNSTILE_SECRET_KEY: z.string().optional() })
-		.parse(bindings).TURNSTILE_SECRET_KEY;
-	const stagingSecretBinding = z
-		.object({ STAGING_VERIFICATION_SECRET: z.unknown().optional() })
-		.parse(bindings).STAGING_VERIFICATION_SECRET;
+	const turnstileSecret = optionalBindings.TURNSTILE_SECRET_KEY;
+	const stagingSecretBinding = optionalBindings.STAGING_VERIFICATION_SECRET;
 	if (isProductionSignInIssuer(new URL(configuration.issuer)) && stagingSecretBinding !== undefined)
 		throw new Error('Remove the staging verification secret from the production Worker');
-	const stagingVerificationSecret = parseStagingVerificationSecret(stagingSecretBinding);
-	const openDatabase: SignInHttpConfiguration['openDatabase'] = () =>
-		openSignInDatabase(bindings.DB);
+	const value: WorkerStaticConfiguration = {
+		...(optionalBindings.AUTH_END_SESSION_SIGNING_KEY === undefined
+			? {}
+			: { endSessionSigningKey: optionalBindings.AUTH_END_SESSION_SIGNING_KEY }),
+		...(optionalBindings.FIRST_PARTY_WEB_CLIENT_SECRETS === undefined
+			? {}
+			: {
+					firstPartyWebClientSecrets: z
+						.record(z.string(), z.string().min(32))
+						.parse(JSON.parse(optionalBindings.FIRST_PARTY_WEB_CLIENT_SECRETS)),
+				}),
+		configuration,
+		secret: z.string().min(32).parse(bindings.AUTH_SECRET),
+		google: {
+			clientId: z.string().min(1).parse(bindings.GOOGLE_CLIENT_ID),
+			clientSecret: z.string().min(1).parse(bindings.GOOGLE_CLIENT_SECRET),
+		},
+		github: {
+			clientId: z.string().min(1).parse(bindings.GITHUB_CLIENT_ID),
+			clientSecret: z.string().min(1).parse(bindings.GITHUB_CLIENT_SECRET),
+		},
+		turnstileSecret:
+			turnstileSecret === undefined || turnstileSecret.length === 0
+				? { kind: 'missing' }
+				: { kind: 'configured', secretKey: turnstileSecret },
+		stagingVerificationSecret: parseStagingVerificationSecret(stagingSecretBinding),
+	};
+	freezeConfiguration(value);
+	cachedStaticConfiguration = { key, value };
+	return value;
+}
+
+/** Deployment facts come only from the generated Env's protected bindings. */
+export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpConfiguration {
+	const staticConfiguration = readStaticConfiguration(bindings);
+	const { configuration } = staticConfiguration;
+	let database: ReturnType<typeof openSignInDatabase> | undefined;
+	const openDatabase = (): ReturnType<typeof openSignInDatabase> =>
+		(database ??= openSignInDatabase(bindings.DB));
 	const central = {
 		fetch: (request: Request): Promise<Response> => bindings.CENTRAL.fetch(request),
 	};
@@ -42,7 +113,7 @@ export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpCo
 			authRequests: bindings.AUTH_REQUESTS,
 			personLinkTokens: bindings.PERSON_LINK_TOKENS,
 		}),
-		runAtomically: createD1AtomicRunner(bindings.DB),
+		runAtomically: createD1AtomicRunner(openDatabase),
 		log(observation: SignInObservation): void {
 			try {
 				console.log(JSON.stringify(observation));
@@ -52,25 +123,11 @@ export function signInWorkerConfiguration(bindings: AuthWorkerEnv): SignInHttpCo
 		},
 	};
 	return {
+		...staticConfiguration,
 		openDatabase,
 		machineLoginDecisions: createMachineLoginDecisionsClient(central),
 		platform,
 		store: createSignInStore({ openDatabase, platform, ownerEmail: configuration.ownerEmail }),
-		configuration,
-		secret: z.string().min(32).parse(bindings.AUTH_SECRET),
-		turnstileSecret:
-			turnstileSecret === undefined || turnstileSecret.length === 0
-				? { kind: 'missing' }
-				: { kind: 'configured', secretKey: turnstileSecret },
-		stagingVerificationSecret,
-		google: {
-			clientId: z.string().min(1).parse(bindings.GOOGLE_CLIENT_ID),
-			clientSecret: z.string().min(1).parse(bindings.GOOGLE_CLIENT_SECRET),
-		},
-		github: {
-			clientId: z.string().min(1).parse(bindings.GITHUB_CLIENT_ID),
-			clientSecret: z.string().min(1).parse(bindings.GITHUB_CLIENT_SECRET),
-		},
 	};
 }
 

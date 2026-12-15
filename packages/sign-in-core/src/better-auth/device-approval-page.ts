@@ -53,6 +53,10 @@ export async function respondToDeviceApprovalPage(props: {
 	function render(device: DeviceApprovalPageState): Response {
 		if (account === null || active === null) throw new Error('Missing approval navigation');
 		return renderDeviceApprovalPage({
+			...(configuration.configuration.appOrigin === undefined ||
+			configuration.configuration.appOrigin === configuration.configuration.issuer
+				? {}
+				: { appOrigin: configuration.configuration.appOrigin }),
 			nonce,
 			centralWebSocketOrigin: configuration.configuration.centralWebSocketOrigin,
 			navigation: {

@@ -61,7 +61,7 @@ const organizationPeopleTransport: OrganizationPeopleTransport = {
 	},
 };
 
-const ownerPeopleTransport: OrganizationPeopleTransport = {
+const ownerPeopleTransport = {
 	...organizationPeopleTransport,
 	management: {
 		invite: (request) => postPeopleChange('/api/auth/organization/invite-member', request),
@@ -69,11 +69,26 @@ const ownerPeopleTransport: OrganizationPeopleTransport = {
 		verifySecondFactor,
 		confirmPasskey: confirmBrowserPasskey,
 	},
-};
+} satisfies OrganizationPeopleTransport;
 
 export function renderPeopleIsland(state: SignInIslandState): ReactElement | null {
 	if (state.kind === 'signed-in-app') {
 		const active = state.navigation.activeOrganization;
+		const topLevelStepUp = async (): Promise<boolean> => {
+			location.assign('/auth/step-up?returnTo=%2Fpeople');
+			return false;
+		};
+		const ownerTransport =
+			state.authOrigin === undefined
+				? ownerPeopleTransport
+				: {
+						...ownerPeopleTransport,
+						management: {
+							...ownerPeopleTransport.management,
+							verifySecondFactor: topLevelStepUp,
+							confirmPasskey: topLevelStepUp,
+						},
+					};
 		return (
 			<LiveSwitchboardShell navigation={state.navigation} personLink={signedInPersonLink}>
 				<AgentPageLocation
@@ -87,7 +102,7 @@ export function renderPeopleIsland(state: SignInIslandState): ReactElement | nul
 					key={active.organizationId}
 					organizationId={active.organizationId}
 					organizationName={active.organizationName}
-					transport={active.role === 'owner' ? ownerPeopleTransport : organizationPeopleTransport}
+					transport={active.role === 'owner' ? ownerTransport : organizationPeopleTransport}
 				/>
 			</LiveSwitchboardShell>
 		);

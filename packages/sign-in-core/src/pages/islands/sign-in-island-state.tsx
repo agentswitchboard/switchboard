@@ -17,7 +17,7 @@ const sameOriginPathSchema = z
 	.startsWith('/')
 	.refine((path) => !path.startsWith('//'));
 
-const resumeProfileSchema = z.enum(['management', 'fleet']);
+const resumeProfileSchema = z.enum(['management', 'fleet', 'web']);
 
 const factorPageStateSchema = z.enum(['hidden', 'enroll-app', 'confirm', 'confirmed']);
 
@@ -37,6 +37,16 @@ export const signedInAppStateSchema = z
 		kind: z.literal('signed-in-app'),
 		navigation: signedInNavigationStateSchema,
 		centralWebSocketOrigin: z.string().nullable(),
+		authOrigin: z
+			.string()
+			.url()
+			.refine((origin) => new URL(origin).origin === origin)
+			.optional(),
+		appOrigin: z
+			.string()
+			.url()
+			.refine((origin) => new URL(origin).origin === origin)
+			.optional(),
 		initialRouteContext: z
 			.discriminatedUnion('kind', [
 				z.strictObject({
@@ -124,6 +134,11 @@ export const signInIslandStateSchema = z.discriminatedUnion('kind', [
 	signedInAppStateSchema,
 	z.strictObject({
 		kind: z.literal('device-approval'),
+		appOrigin: z
+			.string()
+			.url()
+			.refine((origin) => new URL(origin).origin === origin)
+			.optional(),
 		navigation: signedInNavigationStateSchema,
 		device: deviceApprovalPageStateSchema,
 	}),

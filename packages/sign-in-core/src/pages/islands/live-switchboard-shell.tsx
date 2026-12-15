@@ -120,6 +120,8 @@ const LIVE_ROUTE_HREFS: Readonly<Partial<Record<SwitchboardDestination, string>>
 };
 
 interface ShellProps {
+	readonly authOrigin?: string;
+	readonly appOrigin?: string;
 	readonly extraNavItems?: readonly ExtraNavDescriptor[];
 	readonly onNavigate?: (href: string) => void;
 	readonly navigation: SignedInNavigationState;
@@ -154,6 +156,8 @@ type RouteShellSlots = Omit<ShellProps, 'children'>;
 type RouteShellStore = PagePublication<RouteShellSlots>;
 
 const slotFields: readonly (keyof RouteShellSlots)[] = [
+	'authOrigin',
+	'appOrigin',
 	'navigation',
 	'topbarTitleSlot',
 	'topbarRightSlot',
@@ -268,6 +272,10 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	}
 
 	const accountEmail = navigation.accountEmail ?? '';
+	const documentAppOrigin =
+		props.appOrigin !== undefined && props.appOrigin !== location.origin
+			? props.appOrigin
+			: undefined;
 	const accountName = accountEmail.includes('@')
 		? (accountEmail.split('@')[0] ?? 'Account')
 		: 'Account';
@@ -294,7 +302,22 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 						organizationName={navigation.activeOrganization.organizationName}
 						activeRoute={routeForPage(navigation.page)}
 						visibleRoutes={visibleRoutes}
-						routeHrefs={LIVE_ROUTE_HREFS}
+						routeHrefs={{
+							...LIVE_ROUTE_HREFS,
+							...(props.authOrigin === undefined ? {} : { security: props.authOrigin + '/me' }),
+							...(documentAppOrigin === undefined
+								? {}
+								: {
+										approvals: documentAppOrigin + '/approvals',
+										people: documentAppOrigin + '/people',
+										workspaces: documentAppOrigin + '/organization-admin',
+									}),
+						}}
+						{...(props.authOrigin === undefined
+							? {}
+							: {
+									securityMenuItem: { kind: 'document', href: props.authOrigin + '/me' } as const,
+								})}
 						{...(props.extraNavItems === undefined ? {} : { extraNavItems: props.extraNavItems })}
 						{...(props.fullBleed === undefined ? {} : { fullBleed: props.fullBleed })}
 						pendingApprovalCount={

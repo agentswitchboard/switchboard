@@ -1,0 +1,299 @@
+import { organizationIdSchema } from '@agent-collaboration/sign-in-core';
+import type { AuthBffRefusal, AuthBffService } from '@agent-collaboration/sign-in-core/better-auth';
+import { expect, it, vi } from 'vitest';
+
+import { createAppRequestHandler } from '#app-host-cloudflare/index';
+import {
+	appSessionCookieName,
+	encodeCookieBytes,
+	sealAppSession,
+} from '#app-host-cloudflare/session-cookie';
+import type { AppWorkerBindings } from '#app-host-cloudflare/worker-configuration';
+
+const now = 2_208_988_800_000;
+const appOrigin = 'https://app.example.invalid';
+const authOrigin = 'https://auth.example.invalid';
+const keys = [{ keyId: 'primary', key: encodeCookieBytes(new Uint8Array(32).fill(1)) }];
+function fixture(overrides: Partial<AuthBffService> = {}): {
+	readonly bindings: AppWorkerBindings;
+	readonly calls: ReturnType<typeof vi.fn>;
+} {
+	const calls = vi.fn();
+	const refusal = (): {
+		readonly ok: false;
+		readonly refusal: { readonly kind: 'session-revoked' };
+	} => {
+		calls();
+		return { ok: false, refusal: { kind: 'session-revoked' } };
+	};
+	const fetch = async (): Promise<Response> => {
+		calls();
+		return new Response(null, { status: 503 });
+	};
+	return {
+		calls,
+		bindings: {
+			APP_CONFIGURATION: JSON.stringify({
+				appOrigin,
+				authOrigin,
+				clientId: 'app-web',
+				postLogoutRedirectPath: '/signed-out',
+				centralWebSocketOrigin: 'wss://central.example.invalid',
+			}),
+			APP_SESSION_KEYS: JSON.stringify(keys),
+			APP_OAUTH_CLIENT_SECRET: 'synthetic-client-secret-'.repeat(2),
+			AUTH_HTTP: { fetch },
+			AUTH_JWKS: { fetch },
+			COMPOSER_PROXY: { fetch },
+			COMPOSER_REQUESTS: {
+				limit: async () => {
+					calls();
+					return { success: true };
+				},
+			},
+			AUTH_BFF: {
+				verifySession: async () => refusal(),
+				readSignedInRouteContext: async () => refusal(),
+				mintPersonLinkWebToken: async () => refusal(),
+				executeOrganizationAction: async () => refusal(),
+				revokeSession: async () => refusal(),
+				...overrides,
+			},
+		},
+	};
+}
+
+it('refuses every mutation before cookies, private bindings or composer when sibling, originless, cross-site or bearer-authenticated', async () => {
+	const { bindings, calls } = fixture();
+	const handler = createAppRequestHandler(bindings, { crypto, now: () => now });
+	for (const pathname of [
+		'/ws/web-token',
+		'/api/ui/compose',
+		'/api/auth/organization/invite-member',
+		'/auth/sign-out',
+	]) {
+		for (const headers of [
+			{ origin: authOrigin, 'sec-fetch-site': 'same-site' },
+			{ 'sec-fetch-site': 'same-origin' },
+			{ origin: appOrigin, 'sec-fetch-site': 'cross-site' },
+			{ origin: appOrigin, 'sec-fetch-site': 'same-origin', authorization: 'Bearer synthetic' },
+		]) {
+			const response = await handler(
+				new Request(appOrigin + pathname, { method: 'POST', headers, body: '{' }),
+			);
+			expect(response.status).toBe(403);
+			expect(response.headers.has('set-cookie')).toBe(false);
+		}
+	}
+	expect(calls).not.toHaveBeenCalled();
+});
+
+it('checks the canonical live session before compose so a still-valid encrypted cookie cannot retain revoked composer access', async () => {
+	const { bindings, calls } = fixture();
+	const sealed = await sealAppSession(
+		{
+			sub: '019f0000-0000-7000-8000-00000000d240',
+			sid: '019f0000-0000-7000-8000-00000000d241',
+			issuedAt: now,
+			authSessionExpiresAtMs: now + 120_000,
+		},
+		{ keys, appOrigin, crypto },
+	);
+	const handler = createAppRequestHandler(bindings, { crypto, now: () => now });
+	const response = await handler(
+		new Request(appOrigin + '/api/ui/compose', {
+			method: 'POST',
+			headers: {
+				origin: appOrigin,
+				'sec-fetch-site': 'same-origin',
+				cookie: `${appSessionCookieName}=${sealed.value}`,
+			},
+			body: '{}',
+		}),
+	);
+	expect(response.status).toBe(401);
+	expect(calls).toHaveBeenCalledTimes(1);
+});
+
+it('refuses malformed authenticated mutation bodies as invalid requests before invoking a private operation', async () => {
+	const { bindings, calls } = fixture();
+	const sealed = await sealAppSession(
+		{
+			sub: '019f0000-0000-7000-8000-00000000d240',
+			sid: '019f0000-0000-7000-8000-00000000d241',
+			issuedAt: now,
+			authSessionExpiresAtMs: now + 120_000,
+		},
+		{ keys, appOrigin, crypto },
+	);
+	const handler = createAppRequestHandler(bindings, { crypto, now: () => now });
+	for (const pathname of [
+		'/ws/web-token',
+		'/api/auth/organization/invite-member',
+		'/api/fleet/organizations/not-a-uuid/ws/web-token',
+	]) {
+		const response = await handler(
+			new Request(appOrigin + pathname, {
+				method: 'POST',
+				headers: {
+					origin: appOrigin,
+					'sec-fetch-site': 'same-origin',
+					cookie: `${appSessionCookieName}=${sealed.value}`,
+					'content-type': 'application/json',
+				},
+				body: '{',
+			}),
+		);
+		expect(response.status).toBe(400);
+	}
+	expect(calls).not.toHaveBeenCalled();
+});
+
+async function validCookie(): Promise<string> {
+	const sealed = await sealAppSession(
+		{
+			sub: '019f0000-0000-7000-8000-00000000d240',
+			sid: '019f0000-0000-7000-8000-00000000d241',
+			issuedAt: now,
+			authSessionExpiresAtMs: now + 120_000,
+		},
+		{ keys, appOrigin, crypto },
+	);
+	return `${appSessionCookieName}=${sealed.value}`;
+}
+function verifiedAccount(): Awaited<ReturnType<AuthBffService['verifySession']>> {
+	const choice = {
+		organizationId: organizationIdSchema.parse('019f0000-0000-7000-8000-00000000d242'),
+		organizationName: 'Synthetic organization',
+		role: 'owner' as const,
+	};
+	return {
+		ok: true,
+		account: {
+			userId: '019f0000-0000-7000-8000-00000000d240',
+			email: 'synthetic@example.invalid',
+			choices: [choice],
+			activeOrganization: choice,
+			factorPage: 'confirmed',
+		},
+		activeOrganizationId: choice.organizationId,
+		authSessionExpiresAtMs: now + 120_000,
+	};
+}
+
+for (const stage of ['verifySession', 'readSignedInRouteContext'] as const) {
+	it.each(['session-revoked', 'session-expired', 'not-member'] as const)(
+		`recovers document load when ${stage} returns %s`,
+		async (kind) => {
+			const refusal: AuthBffRefusal = { kind };
+			const { bindings } = fixture({
+				verifySession: async () =>
+					stage === 'verifySession' ? { ok: false, refusal } : verifiedAccount(),
+				readSignedInRouteContext: async () => ({ ok: false, refusal }),
+			});
+			const response = await createAppRequestHandler(bindings, { crypto, now: () => now })(
+				new Request(appOrigin + '/approvals', { headers: { cookie: await validCookie() } }),
+			);
+			expect(response.status).toBe(303);
+			expect(response.headers.get('location')).toBe(
+				kind === 'not-member' ? authOrigin + '/owner-ready' : '/auth/login?returnTo=%2Fapprovals',
+			);
+			if (kind !== 'not-member')
+				expect(response.headers.get('set-cookie')).toContain(
+					'__Host-sb_app_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0',
+				);
+		},
+	);
+}
+
+for (const json of [true, false]) {
+	it.each(['session-revoked', 'session-expired'] as const)(
+		`signs out idempotently for %s with JSON=${String(json)}`,
+		async (kind) => {
+			const { bindings } = fixture({
+				revokeSession: async () => ({ ok: false, refusal: { kind } }),
+			});
+			const response = await createAppRequestHandler(bindings, { crypto, now: () => now })(
+				new Request(appOrigin + '/auth/sign-out', {
+					method: 'POST',
+					headers: {
+						cookie: await validCookie(),
+						origin: appOrigin,
+						'sec-fetch-site': 'same-origin',
+						accept: json ? 'application/json' : 'text/html',
+					},
+				}),
+			);
+			expect(response.status).toBe(json ? 200 : 303);
+			expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
+			if (json) expect(await response.json()).toEqual({ endSessionUrl: '/signed-out' });
+			else expect(response.headers.get('location')).toBe('/signed-out');
+		},
+	);
+}
+
+it.each(['/favicon.ico', '/robots.txt', '/unknown-static.png', '/unknown'])(
+	'rejects non-SPA document %s locally without private calls',
+	async (path) => {
+		const { bindings, calls } = fixture();
+		const handler = createAppRequestHandler(bindings, { crypto, now: () => now });
+		for (const cookie of [await validCookie(), '']) {
+			const response = await handler(new Request(appOrigin + path, { headers: { cookie } }));
+			expect(response.status).toBe(404);
+			expect(response.headers.get('cache-control')).toBe('no-store');
+		}
+		expect(calls).not.toHaveBeenCalled();
+	},
+);
+
+it('memoizes only parsed config by all three raw strings and retains current service bindings', async () => {
+	const { bindings } = fixture();
+	const configured = {
+		...bindings,
+		APP_CONFIGURATION: JSON.stringify({
+			appOrigin,
+			authOrigin,
+			clientId: 'cache-proof',
+			centralWebSocketOrigin: 'wss://central.example.invalid',
+		}),
+	};
+	const parser = vi.spyOn(JSON, 'parse');
+	try {
+		createAppRequestHandler(configured, { crypto, now: () => now });
+		expect(parser).toHaveBeenCalledTimes(2);
+		createAppRequestHandler({ ...configured }, { crypto, now: () => now });
+		expect(parser).toHaveBeenCalledTimes(2);
+		const rotated = {
+			...configured,
+			APP_SESSION_KEYS: JSON.stringify([
+				{ keyId: 'rotated', key: encodeCookieBytes(new Uint8Array(32).fill(2)) },
+			]),
+		};
+		createAppRequestHandler(rotated, { crypto, now: () => now });
+		expect(parser).toHaveBeenCalledTimes(4);
+		const newSecret = {
+			...rotated,
+			APP_OAUTH_CLIENT_SECRET: 'synthetic-rotated-secret-'.repeat(2),
+		};
+		createAppRequestHandler(newSecret, { crypto, now: () => now });
+		expect(parser).toHaveBeenCalledTimes(6);
+		createAppRequestHandler(
+			{
+				...newSecret,
+				APP_CONFIGURATION: configured.APP_CONFIGURATION.replace('cache-proof', 'cache-proof-next'),
+			},
+			{ crypto, now: () => now },
+		);
+		expect(parser).toHaveBeenCalledTimes(8);
+	} finally {
+		parser.mockRestore();
+	}
+	const fresh = fixture();
+	const changed = fixture();
+	createAppRequestHandler(fresh.bindings, { crypto, now: () => now });
+	await createAppRequestHandler(changed.bindings, { crypto, now: () => now })(
+		new Request(appOrigin + '/approvals', { headers: { cookie: await validCookie() } }),
+	);
+	expect(fresh.calls).not.toHaveBeenCalled();
+	expect(changed.calls).toHaveBeenCalledTimes(1);
+});

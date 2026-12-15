@@ -76,6 +76,7 @@ async function defaultVerifyFactor(path: string, code: string): Promise<boolean>
 }
 
 export function DeviceApproval(props: {
+	readonly appOrigin?: string;
 	readonly state: DeviceApprovalPageState;
 	readonly organizationName?: string;
 	readonly mode: DeviceApprovalMode;
@@ -93,10 +94,22 @@ export function DeviceApproval(props: {
 			);
 		case 'review':
 		case 'recovering':
-			return <ReviewDeviceApproval mode={props.mode} state={state} />;
+			return (
+				<ReviewDeviceApproval
+					mode={props.mode}
+					state={state}
+					{...(props.appOrigin === undefined ? {} : { appOrigin: props.appOrigin })}
+				/>
+			);
 		case 'approved':
 			return (
-				<DeviceApprovedCard label={state.machineLabel} organization={state.organizationName} />
+				<DeviceApprovedCard
+					label={state.machineLabel}
+					organization={state.organizationName}
+					{...(props.appOrigin === undefined
+						? {}
+						: { approvalsHref: props.appOrigin + '/approvals' })}
+				/>
 			);
 		case 'refused':
 			return (
@@ -136,6 +149,7 @@ function useWorkspaceChoices(state: ReviewState, mode: DeviceApprovalMode): Work
 }
 
 function ReviewDeviceApproval(props: {
+	readonly appOrigin?: string;
 	readonly state: ReviewState;
 	readonly mode: DeviceApprovalMode;
 }): ReactElement {
@@ -188,6 +202,9 @@ function ReviewDeviceApproval(props: {
 						label={outcome.label}
 						organization={state.organizationName}
 						workspaceCount={outcome.allowedWorkspaces.length}
+						{...(props.appOrigin === undefined
+							? {}
+							: { approvalsHref: props.appOrigin + '/approvals' })}
 					/>
 				);
 			case 'denied':
@@ -264,6 +281,9 @@ function ReviewDeviceApproval(props: {
 
 	return (
 		<MachineLoginApprovalCard
+			{...(props.appOrigin === undefined
+				? {}
+				: { workspacesHref: props.appOrigin + '/organization-admin' })}
 			userCode={formatDeviceUserCode(state.userCode)}
 			machineLabel={state.machineLabel}
 			organizationName={state.organizationName}

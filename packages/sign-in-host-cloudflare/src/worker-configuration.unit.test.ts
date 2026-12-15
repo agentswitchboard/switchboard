@@ -86,5 +86,19 @@ it.each([
 			);
 		}
 		expect(unexpectedStorage).not.toHaveBeenCalled();
+		const withSession = vi.fn((): D1DatabaseSession => ({
+			prepare: unexpectedStorage,
+			batch: unexpectedStorage,
+			getBookmark: () => null,
+		}));
+		const requestBindings = { ...bindings, DB: { ...bindings.DB, withSession } };
+		const firstRequest = signInWorkerConfiguration(requestBindings);
+		const secondRequest = signInWorkerConfiguration(requestBindings);
+		expect(firstRequest.openDatabase()).toBe(firstRequest.openDatabase());
+		expect(withSession).toHaveBeenCalledTimes(1);
+		expect(secondRequest.openDatabase()).not.toBe(firstRequest.openDatabase());
+		expect(withSession).toHaveBeenCalledTimes(2);
+		expect(secondRequest.configuration).toBe(firstRequest.configuration);
+		expect(Object.isFrozen(firstRequest.configuration)).toBe(true);
 	},
 );

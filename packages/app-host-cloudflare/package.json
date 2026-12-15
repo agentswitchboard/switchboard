@@ -1,0 +1,37 @@
+{
+	"name": "@agent-collaboration/app-host-cloudflare",
+	"version": "0.0.153",
+	"description": "Stateless first-party Switchboard application BFF Worker.",
+	"license": "AGPL-3.0-only",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/agent-collaboration/switchboard.git",
+		"directory": "packages/app-host-cloudflare"
+	},
+	"files": [
+		"dist",
+		"wrangler.example.jsonc"
+	],
+	"type": "module",
+	"imports": {
+		"#app-host-cloudflare/*": "./src/*.ts"
+	},
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"scripts": {
+		"build": "tsdown",
+		"typecheck": "tsc -p tsconfig.json --noEmit"
+	},
+	"dependencies": {
+		"@agent-collaboration/sign-in-core": "workspace:*",
+		"jose": "6.2.12",
+		"zod": "4.4.3"
+	}
+}

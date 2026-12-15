@@ -75,6 +75,7 @@ import { createIslandStore, usePublishedValue } from './island-subscriptions';
 import { usePersonLinkStore } from './person-link-store';
 
 export interface LiveApprovalsViewProps {
+	readonly deviceHref?: string;
 	readonly canCreateWorkspace?: boolean;
 	readonly organizationId: OrganizationId;
 	readonly organizationName: string;
@@ -483,6 +484,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 				{...(props.isPhone ? { forcedTier: 'phone' } : {})}
 				viewMode={props.viewMode ?? 'all'}
 				pendingLogins={props.pendingLogins}
+				{...(props.deviceHref === undefined ? {} : { deviceHref: props.deviceHref })}
 				waitingCountIncomplete={
 					(central.kind === 'loaded' && central.hasMoreWaiting) || sessionCountsIncomplete
 				}

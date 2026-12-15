@@ -34,6 +34,65 @@ it('accepts both person-link audiences and central person-link origin', (): void
 	expect(signInConfigurationSchema.safeParse(configuration).success).toBe(true);
 });
 
+const firstPartyWebClient = {
+	clientId: 'switchboard-app',
+	origin: 'https://app.example.invalid',
+	callbackPath: '/auth/callback',
+	postLogoutRedirectPath: '/signed-out',
+	audience: 'https://app.example.invalid',
+	tokenEndpointAuthMethod: 'client_secret_basic',
+	allowedAcrValues: ['urn:switchboard:2fa:any', 'urn:switchboard:2fa:passkey'],
+} as const;
+
+it('accepts the confidential first-party web client and split app origin', (): void => {
+	expect(
+		signInConfigurationSchema.safeParse({
+			...configuration,
+			appOrigin: firstPartyWebClient.origin,
+			firstPartyWebClients: [firstPartyWebClient],
+		}).success,
+	).toBe(true);
+});
+
+it.each([
+	{ origin: 'http://app.example.invalid', audience: 'http://app.example.invalid' },
+	{ origin: 'https://app.example.invalid/' },
+	{ origin: 'https://user@app.example.invalid' },
+	{ audience: 'https://admin.example.invalid' },
+	{ callbackPath: '//evil.example.invalid' },
+	{ postLogoutRedirectPath: '//evil.example.invalid' },
+	{ postLogoutRedirectPath: '/\\evil.example.invalid' },
+	{ tokenEndpointAuthMethod: 'none' },
+	{ allowedAcrValues: ['unknown'] },
+])('refuses an invalid relying-party profile %j', (override): void => {
+	expect(
+		signInConfigurationSchema.safeParse({
+			...configuration,
+			firstPartyWebClients: [{ ...firstPartyWebClient, ...override }],
+		}).success,
+	).toBe(false);
+});
+
+it('refuses duplicate first-party IDs and audiences and collisions with system clients', (): void => {
+	for (const clients of [
+		[firstPartyWebClient, firstPartyWebClient],
+		[firstPartyWebClient, { ...firstPartyWebClient, clientId: 'another-client' }],
+		[{ ...firstPartyWebClient, clientId: configuration.ownerCliClientId }],
+		[
+			{
+				...firstPartyWebClient,
+				origin: configuration.centralAdminAudience,
+				audience: configuration.centralAdminAudience,
+			},
+		],
+	]) {
+		expect(
+			signInConfigurationSchema.safeParse({ ...configuration, firstPartyWebClients: clients })
+				.success,
+		).toBe(false);
+	}
+});
+
 it.each(['centralWebLinkAudience', 'centralCliLinkAudience', 'centralWebSocketOrigin'] as const)(
 	'requires %s: there is no off state',
 	(field): void => {

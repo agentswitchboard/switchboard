@@ -34,3 +34,10 @@ export {
 	type VaultOAuthCallbackRequest,
 	type VaultOAuthCallbackOutcome,
 } from '#sign-in-core/mcp-portal-callback/connector-callback-contracts';
+
+export * from '#sign-in-core/better-auth/auth-bff-contracts';
+export * from '#sign-in-core/better-auth/auth-bff-service';
+export { renderSignedInAppContext } from '#sign-in-core/pages/signed-in-navigation-page';
+export { pageAssetResponse } from '#sign-in-core/pages/page-document';
+export { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
+export { respondToUiComposeRequest } from '#sign-in-core/composer-edge/sign-in-compose-route';

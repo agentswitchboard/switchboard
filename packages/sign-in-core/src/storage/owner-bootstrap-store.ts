@@ -29,6 +29,10 @@ const systemClientSchema = z.object({
 	grantTypes: jsonTextSchema(z.array(z.string()).nullable()).nullable(),
 	redirectUris: jsonTextSchema(z.array(z.string())),
 	requirePKCE: z.boolean().nullable(),
+	clientSecret: z.string().nullable().optional(),
+	enableEndSession: z.boolean().nullable().optional(),
+	postLogoutRedirectUris: jsonTextSchema(z.array(z.string()).nullable()).nullable().optional(),
+	disabled: z.boolean().nullable().optional(),
 });
 /** A system client the owner bootstrap creates: the management CLI, or the admin page. */
 export type SystemClientRecord = z.infer<typeof systemClientSchema>;
@@ -130,6 +134,10 @@ export function createOwnerBootstrapStore(props: {
 								grantTypes: oauthClient.grantTypes,
 								redirectUris: oauthClient.redirectUris,
 								requirePKCE: oauthClient.requirePKCE,
+								clientSecret: oauthClient.clientSecret,
+								enableEndSession: oauthClient.enableEndSession,
+								postLogoutRedirectUris: oauthClient.postLogoutRedirectUris,
+								disabled: oauthClient.disabled,
 							})
 							.from(oauthClient)
 							.where(eq(oauthClient.clientId, clientId))

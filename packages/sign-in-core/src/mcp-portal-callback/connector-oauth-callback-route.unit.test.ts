@@ -29,6 +29,7 @@ const expectedRequest = {
 	redirectUri: issuer + '/oauth/connectors/callback',
 };
 interface Options {
+	readonly appOrigin?: string;
 	readonly method?: string;
 	readonly search?: string;
 	readonly account?: { userId: string } | null;
@@ -57,6 +58,7 @@ async function respond(options: Options = {}): Promise<{
 			},
 		),
 		issuer,
+		...(options.appOrigin === undefined ? {} : { appOrigin: options.appOrigin }),
 		readAccount,
 		landingPathOf: () => '/approvals',
 		vaultOAuthCallback: options.unbound ? undefined : { completeCallback },
@@ -80,6 +82,21 @@ async function expectUnavailable(response: Response): Promise<void> {
 }
 
 describe('Sign-in connector OAuth callback', () => {
+	it.each([promoted, { ok: false, reason: 'central_sync_pending', ceremonyId: userId }])(
+		'lands connector UI on configured app while retaining errors on auth: %j',
+		async (reply) => {
+			const appOrigin = 'https://app.example.invalid';
+			const { response } = await respond({ appOrigin, reply });
+			expect(response.status).toBe(303);
+			expect(response.headers.get('location')).toBe(
+				appOrigin + '/approvals?connector=' + (reply.ok ? 'connected' : 'pending'),
+			);
+			const failure = await respond({ appOrigin, search: 'error=access_denied' });
+			expect(failure.response.headers.get('location')).toBe(
+				issuer + '/api/auth/error?error=access_denied',
+			);
+		},
+	);
 	it('uses callback-passkey admission, a GET-only public route and a scrubbed trace', () => {
 		expect(connectorOAuthCallbackPath).toBe('/oauth/connectors/callback');
 		const bucket = classifySignInRequest(connectorOAuthCallbackPath);

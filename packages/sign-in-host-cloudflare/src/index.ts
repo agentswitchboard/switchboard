@@ -20,6 +20,7 @@ import { signInWorkerConfiguration } from '#sign-in-host-cloudflare/worker-confi
 import { workerSignInTracer } from '#sign-in-host-cloudflare/worker-tracer';
 
 export { resolveWorkerComposeRateLimit };
+export { AuthBff } from '#sign-in-host-cloudflare/auth-bff-entrypoint';
 
 /** Only the named service binding can reach agent management; the public fetch handler exposes no RPC route. */
 export class AgentClientManagement extends WorkerEntrypoint<AuthWorkerEnv> {

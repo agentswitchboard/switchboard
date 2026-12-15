@@ -1,10 +1,11 @@
+import { readFirstPartyWebAuthorization } from '#sign-in-core/better-auth/first-party-web-authorization';
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import { mintPageNonce } from '#sign-in-core/contracts/page-nonce';
 import type { SignInCrypto } from '#sign-in-core/contracts/sign-in-platform';
 import type { OwnerPageProps } from '#sign-in-core/pages/owner-page';
 import { renderOwnerPage } from '#sign-in-core/pages/owner-page-document';
 
-export type OwnerAuthorizationProfile = 'management' | 'fleet';
+export type OwnerAuthorizationProfile = 'management' | 'fleet' | 'web';
 
 const fleetAuthorizationFields = [
 	'client_id',
@@ -107,6 +108,10 @@ export function ownerAuthorizationResume(
 	configuration: SignInConfiguration,
 ): OwnerAuthorizationResume {
 	if (value === null) return { kind: 'absent' };
+	const web = readFirstPartyWebAuthorization(value, configuration);
+	if (web.kind === 'refused') return { kind: 'refused' };
+	if (web.kind === 'web')
+		return { kind: 'resume', profile: 'web', authorization: web.authorization };
 	const authorization = URL.parse(value);
 	if (authorization === null) return { kind: 'refused' };
 	const params = authorization.searchParams;

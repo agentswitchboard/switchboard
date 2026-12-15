@@ -7,6 +7,7 @@ import {
 	isSignedInNavigationPath,
 	parseApprovalsDeeplinkPath,
 	switchboardSignOutPath,
+	switchboardEndSessionPath,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import {
 	isMachineLoginRoute,
@@ -35,6 +36,7 @@ export function isPublicSignInRoute(
 	if (machineLoginEnabled && isMachineLoginRoute(pathname, method)) return true;
 	if (pathname === connectorOAuthCallbackPath) return method === 'GET';
 	if (pathname === switchboardSignOutPath) return method === 'POST';
+	if (pathname === switchboardEndSessionPath) return method === 'GET';
 	// A person-link mint; the route itself answers 405 to anything but a POST.
 	if (matchMcpPortalMintPath(pathname)?.kind === 'mint') return true;
 	if (matchPersonLinkTokenPath(pathname)?.kind === 'mint') return true;
@@ -189,7 +191,7 @@ export async function handleSignInRequest(props: {
 	return organizationReadResponse(props.request, released);
 }
 
-const acceptedInvitationSchema = z.object({
+export const acceptedInvitationSchema = z.object({
 	invitation: z.object({
 		id: z.uuidv7(),
 		organizationId: z.uuidv7(),

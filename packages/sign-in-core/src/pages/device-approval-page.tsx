@@ -9,11 +9,17 @@ export function renderDeviceApprovalPage(props: {
 	readonly centralWebSocketOrigin: string;
 	readonly navigation: SignedInNavigationState;
 	readonly device: DeviceApprovalPageState;
+	readonly appOrigin?: string;
 }): Response {
 	const { nonce, navigation, device } = props;
 	const document = pageDocument({
 		title: 'Approve a machine login',
-		state: { kind: 'device-approval', navigation, device },
+		state: {
+			kind: 'device-approval',
+			navigation,
+			device,
+			...(props.appOrigin === undefined ? {} : { appOrigin: props.appOrigin }),
+		},
 		nonce,
 		centralWebSocketOrigin: props.centralWebSocketOrigin,
 		challenge: 'none',
