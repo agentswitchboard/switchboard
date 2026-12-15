@@ -31,6 +31,44 @@ export const nativeOrganizationInput = z.object({
 	fleetState: z.string().optional(),
 });
 
+export interface CommittedFenceScope {
+	readonly organizationIds: readonly string[];
+}
+interface CommittedFenceValue<TValue> {
+	readonly value: TValue;
+	readonly committedFence: CommittedFenceScope;
+}
+interface CommittedFenceDeletion {
+	readonly count: number;
+	readonly committedFence: CommittedFenceScope;
+}
+interface CommittedFenceBatch {
+	readonly rows: readonly (readonly unknown[])[];
+	readonly backfilledOrganizationIds: readonly string[];
+}
+const organizationScopeSchema = z.array(z.object({ organizationId: z.string() }));
+const organizationIdScopeSchema = z.array(z.object({ id: z.string() }));
+
+function committedFenceScope(
+	batch: CommittedFenceBatch,
+	personStatements: readonly number[],
+	organizationStatements: readonly number[] = [],
+): CommittedFenceScope {
+	return {
+		organizationIds: [
+			...new Set([
+				...batch.backfilledOrganizationIds,
+				...personStatements.flatMap((index) =>
+					organizationScopeSchema.parse(batch.rows[index]).map((row) => row.organizationId),
+				),
+				...organizationStatements.flatMap((index) =>
+					organizationIdScopeSchema.parse(batch.rows[index]).map((row) => row.id),
+				),
+			]),
+		],
+	};
+}
+
 export type FencedModel = 'member' | 'session' | 'organization';
 
 export function fencedTable(
@@ -48,14 +86,19 @@ export function fencedTable(
 
 /** Each method is one fixed batch: the native DML and every fence it moves commit together. */
 export interface AuthorizationFenceMutations {
-	readonly createMember: (input: unknown) => Promise<Record<string, unknown>>;
-	readonly createOrganization: (input: unknown) => Promise<Record<string, unknown>>;
+	readonly createMember: (input: unknown) => Promise<CommittedFenceValue<Record<string, unknown>>>;
+	readonly createOrganization: (
+		input: unknown,
+	) => Promise<CommittedFenceValue<Record<string, unknown>>>;
 	/** The predicate selects the native rows exactly as the caller's where-clause does. */
 	readonly updateMember: (
 		predicate: SQL | undefined,
 		input: unknown,
-	) => Promise<readonly unknown[]>;
-	readonly deleteRows: (model: FencedModel, predicate: SQL | undefined) => Promise<number>;
+	) => Promise<CommittedFenceValue<readonly unknown[]>>;
+	readonly deleteRows: (
+		model: FencedModel,
+		predicate: SQL | undefined,
+	) => Promise<CommittedFenceDeletion>;
 }
 
 /**
@@ -79,9 +122,9 @@ export function createAuthorizationFenceMutations(props: {
 	async function commit(
 		statements: readonly [AtomicStatement, ...AtomicStatement[]],
 		organizationsToBackfill: () => Promise<readonly string[]>,
-	): Promise<readonly unknown[]> {
+	): Promise<CommittedFenceBatch> {
 		const first = await platform.runAtomically(statements);
-		if (first.kind === 'committed') return first.rows.at(-1) ?? [];
+		if (first.kind === 'committed') return { rows: first.rows, backfilledOrganizationIds: [] };
 		const organizationIds = await whollyUnfenced(await organizationsToBackfill());
 		const backfilled =
 			organizationIds.length === 0
@@ -91,7 +134,7 @@ export function createAuthorizationFenceMutations(props: {
 			throw new Error('Atomic native and fence mutation failed');
 		const retried = await platform.runAtomically(statements);
 		if (retried.kind === 'failed') throw new Error('Atomic native and fence mutation failed');
-		return retried.rows.at(-1) ?? [];
+		return { rows: retried.rows, backfilledOrganizationIds: organizationIds };
 	}
 	/** Organizations with neither an organization fence nor any person pair: they predate the
 	 * fence tables, since organization creation and the backfill write fences atomically. */
@@ -262,7 +305,7 @@ export function createAuthorizationFenceMutations(props: {
 			.returning();
 	}
 	return {
-		async createMember(input: unknown): Promise<Record<string, unknown>> {
+		async createMember(input: unknown): Promise<CommittedFenceValue<Record<string, unknown>>> {
 			const data = nativeMemberInput.parse(input);
 			const now = platform.clock.now();
 			const liveOrganization = database
@@ -298,9 +341,14 @@ export function createAuthorizationFenceMutations(props: {
 				],
 				async () => [data.organizationId],
 			);
-			return z.record(z.string(), z.unknown()).parse(rows[0]);
+			return {
+				value: z.record(z.string(), z.unknown()).parse(rows.rows.at(-1)?.[0]),
+				committedFence: committedFenceScope(rows, [0]),
+			};
 		},
-		async createOrganization(input: unknown): Promise<Record<string, unknown>> {
+		async createOrganization(
+			input: unknown,
+		): Promise<CommittedFenceValue<Record<string, unknown>>> {
 			const data = nativeOrganizationInput.parse(input);
 			const now = platform.clock.now();
 			const rows = await commit(
@@ -322,13 +370,19 @@ export function createAuthorizationFenceMutations(props: {
 				],
 				async () => [],
 			);
-			return z.record(z.string(), z.unknown()).parse(rows[0]);
+			return {
+				value: z.record(z.string(), z.unknown()).parse(rows.rows.at(-1)?.[0]),
+				committedFence: committedFenceScope(rows, [], [0]),
+			};
 		},
-		async updateMember(predicate: SQL | undefined, input: unknown): Promise<readonly unknown[]> {
+		async updateMember(
+			predicate: SQL | undefined,
+			input: unknown,
+		): Promise<CommittedFenceValue<readonly unknown[]>> {
 			const update = z.strictObject({ role: z.string() }).parse(input);
 			const changed = and(predicate, ne(member.role, update.role));
 			const affected = database.select().from(member).where(changed).as('changed_members');
-			return commit(
+			const batch = await commit(
 				[
 					invariantGuard('member', predicate),
 					database
@@ -352,8 +406,12 @@ export function createAuthorizationFenceMutations(props: {
 				],
 				async () => affectedOrganizations('member', predicate),
 			);
+			return { value: batch.rows.at(-1) ?? [], committedFence: committedFenceScope(batch, [1]) };
 		},
-		async deleteRows(model: FencedModel, predicate: SQL | undefined): Promise<number> {
+		async deleteRows(
+			model: FencedModel,
+			predicate: SQL | undefined,
+		): Promise<CommittedFenceDeletion> {
 			const table = fencedTable(model);
 			const finalDelete = database.delete(table).where(predicate).returning({ id: table.id });
 			if (model === 'session') {
@@ -376,66 +434,71 @@ export function createAuthorizationFenceMutations(props: {
 					)
 					.as('missing_retained_organizations');
 				const now = platform.clock.now();
-				return (
-					await commit(
-						[
-							invariantGuard(model, predicate),
-							database
-								.insert(organizationFence)
-								.select(
-									database
-										.select({
-											id: missingOrganizations.id,
-											revision: sql<number>`${0}`.as('revision'),
-											state: sql<'deleted'>`${'deleted'}`.as('state'),
-											permissionPolicyDigest: sql<string>`${'0'.repeat(64)}`.as(
-												'permission_policy_digest',
-											),
-											acknowledgedRevision: sql<number>`${0}`.as('acknowledged_revision'),
-											acknowledgedAt: sql<null>`${null}`.as('acknowledged_at'),
-											nextAttemptAt: sql<number>`${now}`.as('next_attempt_at'),
-											createdAt: sql<number>`${now}`.as('created_at'),
-											updatedAt: sql<number>`${now}`.as('updated_at'),
-										})
-										.from(missingOrganizations),
-								)
-								.returning(),
-							bumpTargets(model, predicate),
-							finalDelete,
-						],
-						async () => affectedOrganizations(model, predicate),
-					)
-				).length;
+				const batch = await commit(
+					[
+						invariantGuard(model, predicate),
+						database
+							.insert(organizationFence)
+							.select(
+								database
+									.select({
+										id: missingOrganizations.id,
+										revision: sql<number>`${0}`.as('revision'),
+										state: sql<'deleted'>`${'deleted'}`.as('state'),
+										permissionPolicyDigest: sql<string>`${'0'.repeat(64)}`.as(
+											'permission_policy_digest',
+										),
+										acknowledgedRevision: sql<number>`${0}`.as('acknowledged_revision'),
+										acknowledgedAt: sql<null>`${null}`.as('acknowledged_at'),
+										nextAttemptAt: sql<number>`${now}`.as('next_attempt_at'),
+										createdAt: sql<number>`${now}`.as('created_at'),
+										updatedAt: sql<number>`${now}`.as('updated_at'),
+									})
+									.from(missingOrganizations),
+							)
+							.returning(),
+						bumpTargets(model, predicate),
+						finalDelete,
+					],
+					async () => affectedOrganizations(model, predicate),
+				);
+				return {
+					count: batch.rows.at(-1)?.length ?? 0,
+					committedFence: committedFenceScope(batch, [2]),
+				};
 			}
-			if (model === 'member')
-				return (
-					await commit(
-						[
-							invariantGuard(model, predicate),
-							bumpTargets(model, predicate),
-							database
-								.update(session)
-								.set({ activeOrganizationId: null })
-								.where(
-									exists(
-										database
-											.select({ id: member.id })
-											.from(member)
-											.where(
-												and(
-													predicate,
-													eq(member.userId, session.userId),
-													eq(member.organizationId, session.activeOrganizationId),
-												),
+			if (model === 'member') {
+				const batch = await commit(
+					[
+						invariantGuard(model, predicate),
+						bumpTargets(model, predicate),
+						database
+							.update(session)
+							.set({ activeOrganizationId: null })
+							.where(
+								exists(
+									database
+										.select({ id: member.id })
+										.from(member)
+										.where(
+											and(
+												predicate,
+												eq(member.userId, session.userId),
+												eq(member.organizationId, session.activeOrganizationId),
 											),
-									),
-								)
-								.returning({ id: session.id }),
-							finalDelete,
-						],
-						async () => affectedOrganizations(model, predicate),
-					)
-				).length;
+										),
+								),
+							)
+							.returning({ id: session.id }),
+						finalDelete,
+					],
+					async () => affectedOrganizations(model, predicate),
+				);
+				return {
+					count: batch.rows.at(-1)?.length ?? 0,
+					committedFence: committedFenceScope(batch, [1]),
+				};
+			}
 			const now = platform.clock.now();
 			// Force missing organization fence to fail inside the batch, including an
 			// empty organization with no member rows left after native bulk deletion.
@@ -453,52 +516,54 @@ export function createAuthorizationFenceMutations(props: {
 						),
 					),
 				);
-			return (
-				await commit(
-					[
-						invariantGuard(model, predicate),
-						bumpTargets(model, predicate),
-						database
-							.insert(organizationFence)
-							.select(
-								database
-									.select({
-										id: organization.id,
-										revision: sql<number>`${0}`.as('revision'),
-										state: sql<'deleted'>`${'deleted'}`.as('state'),
-										permissionPolicyDigest: sql<string>`${'0'.repeat(64)}`.as(
-											'permission_policy_digest',
-										),
-										acknowledgedRevision: sql<number>`${0}`.as('acknowledged_revision'),
-										acknowledgedAt: sql<null>`${null}`.as('acknowledged_at'),
-										nextAttemptAt: sql<number>`${now}`.as('next_attempt_at'),
-										createdAt: sql<number>`${now}`.as('created_at'),
-										updatedAt: sql<number>`${now}`.as('updated_at'),
-									})
-									.from(organization)
-									.where(inArray(organization.id, missing)),
-							)
-							.returning(),
-						database
-							.update(organizationFence)
-							.set({
-								revision: sql`${organizationFence.revision} + ${1}`,
-								state: 'deleted',
-								nextAttemptAt: now,
-								updatedAt: now,
-							})
-							.where(
-								inArray(
-									organizationFence.id,
-									database.select({ id: organization.id }).from(organization).where(predicate),
-								),
-							)
-							.returning(),
-						finalDelete,
-					],
-					async () => affectedOrganizations(model, predicate),
-				)
-			).length;
+			const batch = await commit(
+				[
+					invariantGuard(model, predicate),
+					bumpTargets(model, predicate),
+					database
+						.insert(organizationFence)
+						.select(
+							database
+								.select({
+									id: organization.id,
+									revision: sql<number>`${0}`.as('revision'),
+									state: sql<'deleted'>`${'deleted'}`.as('state'),
+									permissionPolicyDigest: sql<string>`${'0'.repeat(64)}`.as(
+										'permission_policy_digest',
+									),
+									acknowledgedRevision: sql<number>`${0}`.as('acknowledged_revision'),
+									acknowledgedAt: sql<null>`${null}`.as('acknowledged_at'),
+									nextAttemptAt: sql<number>`${now}`.as('next_attempt_at'),
+									createdAt: sql<number>`${now}`.as('created_at'),
+									updatedAt: sql<number>`${now}`.as('updated_at'),
+								})
+								.from(organization)
+								.where(inArray(organization.id, missing)),
+						)
+						.returning(),
+					database
+						.update(organizationFence)
+						.set({
+							revision: sql`${organizationFence.revision} + ${1}`,
+							state: 'deleted',
+							nextAttemptAt: now,
+							updatedAt: now,
+						})
+						.where(
+							inArray(
+								organizationFence.id,
+								database.select({ id: organization.id }).from(organization).where(predicate),
+							),
+						)
+						.returning(),
+					finalDelete,
+				],
+				async () => affectedOrganizations(model, predicate),
+			);
+			return {
+				count: batch.rows.at(-1)?.length ?? 0,
+				committedFence: committedFenceScope(batch, [1], [3]),
+			};
 		},
 	};
 }

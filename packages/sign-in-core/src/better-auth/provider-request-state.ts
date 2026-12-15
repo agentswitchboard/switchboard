@@ -3,6 +3,7 @@ import type { Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
 import type { SocialLoginProvider } from '#sign-in-core/contracts/social-login-provider';
 import type { OrganizationPeopleChange } from '#sign-in-core/organizations/organization-change-record';
 import type { IssuedPersonSession } from '#sign-in-core/response-release/sign-in-response-release';
+import type { CommittedFenceScope } from '#sign-in-core/storage/authorization-fence-mutations';
 import type { LoginLinkAuditChange } from '#sign-in-core/storage/linked-login-audit';
 import type { PersonId } from '#sign-in-core/storage/models/sign-in-store';
 
@@ -22,7 +23,7 @@ export interface ProviderRequestState {
 				readonly sessionId: Uuid7;
 		  };
 	/** Set once a fenced batch committed in this request: the response then hints a drain. */
-	authorizationFenceCommitted: boolean;
+	readonly committedFenceOrganizations: Set<string>;
 	readonly createdUserIds: string[];
 	readonly issuedSessions: IssuedPersonSession[];
 	machineToken:
@@ -48,7 +49,7 @@ export interface ProviderRequestState {
 export function createProviderRequestState(): ProviderRequestState {
 	return {
 		webSessionGrant: { kind: 'none' },
-		authorizationFenceCommitted: false,
+		committedFenceOrganizations: new Set(),
 		createdUserIds: [],
 		issuedSessions: [],
 		machineToken: { kind: 'none' },
@@ -56,4 +57,12 @@ export function createProviderRequestState(): ProviderRequestState {
 		organizationActor: { kind: 'none' },
 		peopleChange: { kind: 'none' },
 	};
+}
+
+export function recordCommittedFences(
+	state: ProviderRequestState,
+	scope: CommittedFenceScope,
+): void {
+	for (const organizationId of scope.organizationIds)
+		state.committedFenceOrganizations.add(organizationId);
 }

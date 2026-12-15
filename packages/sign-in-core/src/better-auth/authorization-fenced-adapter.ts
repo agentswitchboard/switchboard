@@ -6,7 +6,7 @@ import { fencedPredicate } from '#sign-in-core/better-auth/authorization-fence-p
 import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
 import {
 	createAuthorizationFenceMutations,
-	type AuthorizationFenceMutations,
+	type CommittedFenceScope,
 } from '#sign-in-core/storage/authorization-fence-mutations';
 import type { SignInDatabaseFactory } from '#sign-in-core/storage/models/sign-in-database';
 import { signInSchema } from '#sign-in-core/storage/sign-in-schema';
@@ -20,7 +20,7 @@ export function authorizationFencedAdapter(props: {
 	readonly openDatabase: SignInDatabaseFactory;
 	readonly platform: Pick<SignInPlatform, 'runAtomically' | 'clock' | 'ids'>;
 	/** Told after each fenced batch commits, so the request can hint a drain once it responds. */
-	readonly onFenceCommitted?: () => void;
+	readonly onFenceCommitted?: (scope: CommittedFenceScope) => void;
 }): (options: BetterAuthOptions) => DBAdapter {
 	return (options: BetterAuthOptions): DBAdapter => {
 		const stock = drizzleAdapter(props.openDatabase(), {
@@ -29,16 +29,24 @@ export function authorizationFencedAdapter(props: {
 			transaction: false,
 		})(options);
 		const batches = createAuthorizationFenceMutations(props);
-		function committed<TResult>(result: TResult): TResult {
-			props.onFenceCommitted?.();
-			return result;
+		function committed<TResult>(result: {
+			readonly value: TResult;
+			readonly committedFence: CommittedFenceScope;
+		}): TResult {
+			if (result.committedFence.organizationIds.length > 0)
+				props.onFenceCommitted?.(result.committedFence);
+			return result.value;
 		}
-		const mutations: AuthorizationFenceMutations = {
-			createMember: async (input) => committed(await batches.createMember(input)),
-			createOrganization: async (input) => committed(await batches.createOrganization(input)),
-			updateMember: async (predicate, input) =>
+		const mutations = {
+			createMember: async (input: unknown) => committed(await batches.createMember(input)),
+			createOrganization: async (input: unknown) =>
+				committed(await batches.createOrganization(input)),
+			updateMember: async (predicate: Parameters<typeof batches.updateMember>[0], input: unknown) =>
 				committed(await batches.updateMember(predicate, input)),
-			deleteRows: async (model, predicate) => committed(await batches.deleteRows(model, predicate)),
+			deleteRows: async (...args: Parameters<typeof batches.deleteRows>) => {
+				const result = await batches.deleteRows(...args);
+				return committed({ value: result.count, committedFence: result.committedFence });
+			},
 		};
 		const fenced = createAdapterFactory({
 			config: {

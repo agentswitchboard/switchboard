@@ -59,6 +59,7 @@ export type {
 	SynchronizationScope,
 	SynchronizationStatus,
 	PendingAuthorizationRevisions,
+	PendingRevisionQuery,
 } from '#sign-in-core/storage/authorization-revision-delivery-store';
 export * from '#sign-in-core/organizations/fleet-admin-create-words';
 export * from '#sign-in-core/person-link/person-link-calls';

@@ -6,16 +6,70 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { epochMillisecondsSchema } from '../../../sign-in-core/src/contracts/sign-in-platform';
+import {
+	epochMillisecondsSchema,
+	type AtomicRunner,
+} from '../../../sign-in-core/src/contracts/sign-in-platform';
 import { createAuthorizationRevisionDeliveryStore } from '../../../sign-in-core/src/storage/authorization-revision-delivery-store';
 import { listPendingDeviceCodesForApprover } from '../../../sign-in-core/src/storage/device-code-store';
-import { organizationIdSchema } from '../../../sign-in-core/src/storage/models/sign-in-store';
+import {
+	organizationIdSchema,
+	personIdSchema,
+} from '../../../sign-in-core/src/storage/models/sign-in-store';
 import { createOrganizationMembershipStore } from '../../../sign-in-core/src/storage/organization-membership-store';
-import { deviceCode, signInSchema } from '../../../sign-in-core/src/storage/sign-in-schema';
+import { createPersonSessionStore } from '../../../sign-in-core/src/storage/person-session-store';
+import {
+	deviceCode,
+	member,
+	organization,
+	session,
+	signInSchema,
+	user,
+} from '../../../sign-in-core/src/storage/sign-in-schema';
+import { createStorageCaseContext } from '../storage-cases/storage-case-context';
 
-it('bounds device reads and uses clean-start indexes for each hot D1 query on real SQLite', async () => {
+interface CapturedStatement {
+	readonly query: string;
+	readonly parameters: unknown[];
+}
+interface QueryPlan {
+	readonly query: string;
+	readonly details: readonly string[];
+}
+
+function explainStatements(
+	connection: Database.Database,
+	statements: readonly CapturedStatement[],
+): QueryPlan[] {
+	return statements.map(({ query, parameters }) => ({
+		query,
+		details: z
+			.array(z.object({ detail: z.string() }))
+			.parse(connection.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...parameters))
+			.map((row) => row.detail),
+	}));
+}
+
+function expectIndexedSearch(plans: readonly QueryPlan[], table: string, index: string): void {
+	const tableScan = new RegExp(`\\bSCAN ${table}\\b`, 'u');
+	expect(
+		plans.flatMap((plan) => plan.details).filter((detail) => tableScan.test(detail)),
+		`Unexpected scan of ${table}`,
+	).toEqual([]);
+	const expected = new RegExp(
+		`\\bSEARCH ${table} (?:EXISTS )?USING (?:COVERING )?INDEX ${index}\\b`,
+		'u',
+	);
+	expect(
+		plans.some((plan) => plan.details.some((detail) => expected.test(detail))),
+		`Expected ${table} using ${index}: ${JSON.stringify(plans)}`,
+	).toBe(true);
+}
+
+it('uses the clean-start indexes for hot store queries on real SQLite', async () => {
 	const connection = new Database(':memory:');
-	const statements: { query: string; parameters: unknown[] }[] = [];
+	const statements: CapturedStatement[] = [];
+	const atomicGroupSizes: number[] = [];
 	const database = drizzle(connection, {
 		schema: signInSchema,
 		logger: {
@@ -24,11 +78,54 @@ it('bounds device reads and uses clean-start indexes for each hot D1 query on re
 			},
 		},
 	});
+	const runAtomically: AtomicRunner = async (group) => {
+		try {
+			atomicGroupSizes.push(group.length);
+			const execute = connection.transaction(() =>
+				group.map((statement) => z.array(z.unknown()).parse(statement.all())),
+			);
+			return { kind: 'committed', rows: execute.immediate() };
+		} catch {
+			return { kind: 'failed', reason: 'database-error' };
+		}
+	};
 	const now = epochMillisecondsSchema.parse(2_208_988_800_000);
 	const organizationId = organizationIdSchema.parse('019f0000-0000-7000-8000-00000000d240');
+	const personId = personIdSchema.parse('019f0000-0000-7000-8000-00000000d241');
 	try {
 		migrate(database, {
 			migrationsFolder: fileURLToPath(new URL('../../../sign-in-core/drizzle/', import.meta.url)),
+		});
+		const timestamp = new Date(now);
+		await database.insert(user).values({
+			id: personId,
+			name: 'Person',
+			email: 'fixture@example.invalid',
+			emailVerified: true,
+			createdAt: timestamp,
+			updatedAt: timestamp,
+		});
+		await database.insert(organization).values({
+			id: organizationId,
+			name: 'Organization',
+			slug: 'organization',
+			createdAt: timestamp,
+		});
+		await database.insert(member).values({
+			id: 'membership',
+			organizationId,
+			userId: personId,
+			role: 'member',
+			createdAt: timestamp,
+		});
+		await database.insert(session).values({
+			id: personId,
+			userId: personId,
+			token: 'token',
+			activeOrganizationId: organizationId,
+			createdAt: timestamp,
+			updatedAt: timestamp,
+			expiresAt: new Date(now + 60_000),
 		});
 		await database.insert(deviceCode).values(
 			Array.from({ length: 51 }, (_, index) => ({
@@ -44,54 +141,190 @@ it('bounds device reads and uses clean-start indexes for each hot D1 query on re
 				machineLabel: `Machine ${String(index)}`,
 			})),
 		);
-		statements.length = 0;
-		const devices = await listPendingDeviceCodesForApprover({
-			openDatabase: () => database,
-			organizationId,
-			approver: 'approver',
-			routerClientId: 'router-client',
-			now,
-		});
+		const context = createStorageCaseContext({ openDatabase: () => database, runAtomically });
 		const revisions = createAuthorizationRevisionDeliveryStore({
 			openDatabase: () => database,
-			platform: {
-				clock: { now: () => now },
-				runAtomically: async () => ({ kind: 'failed', reason: 'database-error' }),
-			},
+			platform: { clock: { now: () => now }, runAtomically },
 		});
-		expect((await revisions.readPending({ limit: 50 })).kind).toBe('available');
-		expect((await revisions.readPending({ limit: 50, organizationId })).kind).toBe('available');
-		const memberships = createOrganizationMembershipStore(() => database);
-		expect(
-			(
-				await memberships.readActiveOrganizationMemberByEmail({
-					organizationId,
-					email: 'fixture@example.invalid',
-				})
-			).kind,
-		).toBe('available');
-		expect((await memberships.readyOrganizationIds()).kind).toBe('available');
-		const plans = statements.map(({ query, parameters }) => ({
-			query,
-			details: z
-				.array(z.object({ detail: z.string() }))
-				.parse(connection.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...parameters))
-				.map((row) => row.detail),
-		}));
-		expect(plans).toHaveLength(7);
-		for (const plan of plans) {
-			expect(
-				plan.details.filter((detail) => /\bSCAN\b|USE TEMP B-TREE/u.test(detail)),
-				plan.query,
-			).toEqual([]);
-		}
-		expect(plans[0]?.details.join(' ')).toContain('deviceCode_approver_pending_idx');
-		expect(plans[1]?.details.join(' ')).toContain('organization_pending_revision_idx');
-		expect(plans[4]?.details.join(' ')).toContain('person_pending_organization_revision_idx');
-		expect(plans[6]?.details.join(' ')).toContain('organization_fleetState_idx');
+		const memberships = createOrganizationMembershipStore({
+			openDatabase: () => database,
+			platform: { runAtomically },
+		});
+		const sessions = createPersonSessionStore({
+			openDatabase: () => database,
+			platform: context.platform,
+			ownerEmail: 'owner@example.invalid',
+		});
+		const capture = async (operation: () => Promise<unknown>): Promise<QueryPlan[]> => {
+			statements.length = 0;
+			await operation();
+			return explainStatements(connection, statements);
+		};
+		let devices: Awaited<ReturnType<typeof listPendingDeviceCodesForApprover>> = [];
+		const devicePlans = await capture(async () => {
+			devices = await listPendingDeviceCodesForApprover({
+				openDatabase: () => database,
+				organizationId,
+				approver: 'approver',
+				routerClientId: 'router-client',
+				now,
+			});
+		});
+		const deviceStatements = [...statements];
 		expect(devices).toHaveLength(50);
 		expect(devices[0]?.userCode).toBe('code-0');
 		expect(devices.at(-1)?.userCode).toBe('code-49');
+		expectIndexedSearch(devicePlans, 'deviceCode', 'deviceCode_approver_pending_idx');
+		const duePlans = await capture(async () => {
+			expect((await revisions.readPending({ kind: 'due', limit: 50 })).kind).toBe('available');
+		});
+		expect(atomicGroupSizes.at(-1)).toBe(2);
+		expectIndexedSearch(
+			duePlans,
+			'organization_authorization_revisions',
+			'organization_pending_revision_idx',
+		);
+		expectIndexedSearch(
+			duePlans,
+			'person_organization_authorization_revisions',
+			'person_pending_revision_idx',
+		);
+		const checkOrganizationPending = async (
+			kind: 'due' | 'all-unacknowledged-for-organization',
+		): Promise<void> => {
+			const plans = await capture(async () => {
+				expect((await revisions.readPending({ kind, organizationId, limit: 50 })).kind).toBe(
+					'available',
+				);
+			});
+			expectIndexedSearch(
+				plans,
+				'organization_authorization_revisions',
+				'sqlite_autoindex_organization_authorization_revisions_1',
+			);
+			expectIndexedSearch(
+				plans,
+				'person_organization_authorization_revisions',
+				'person_pending_organization_revision_idx',
+			);
+		};
+		await checkOrganizationPending('due');
+		await checkOrganizationPending('all-unacknowledged-for-organization');
+		const peoplePlans = await capture(async () => {
+			expect((await memberships.listOrganizationPeople({ organizationId, offset: 0 })).kind).toBe(
+				'available',
+			);
+		});
+		expect(atomicGroupSizes.at(-1)).toBe(3);
+		expectIndexedSearch(peoplePlans, 'member', 'member_organizationId_userId_idx');
+		expectIndexedSearch(peoplePlans, 'invitation', 'invitation_organizationId_idx');
+		const memberPlans = await capture(async () => {
+			expect((await memberships.readMemberRole({ organizationId, personId })).kind).toBe(
+				'available',
+			);
+		});
+		expectIndexedSearch(memberPlans, 'member', 'member_organizationId_userId_idx');
+		const emailPlans = await capture(async () => {
+			expect(
+				(
+					await memberships.readActiveOrganizationMemberByEmail({
+						organizationId,
+						email: 'fixture@example.invalid',
+					})
+				).kind,
+			).toBe('available');
+		});
+		expectIndexedSearch(emailPlans, 'member', 'member_organizationId_userId_idx');
+		expectIndexedSearch(emailPlans, 'user', 'user_lower_email_uidx');
+		const readyPlans = await capture(async () => {
+			expect((await memberships.readyOrganizationIds()).kind).toBe('available');
+		});
+		expectIndexedSearch(readyPlans, 'organization', 'organization_fleetState_idx');
+		const checkSessionRead = async (read: () => Promise<unknown>): Promise<void> => {
+			const plans = await capture(async () => {
+				await read();
+			});
+			expectIndexedSearch(plans, 'session', 'sqlite_autoindex_session_1');
+			expectIndexedSearch(plans, 'user', 'sqlite_autoindex_user_1');
+		};
+		await checkSessionRead(async () =>
+			expect((await sessions.readPersonSession(personId, personId)).kind).toBe('available'),
+		);
+		await checkSessionRead(async () =>
+			expect((await sessions.readPersonSessionWithStatus(personId, personId)).kind).toBe(
+				'available',
+			),
+		);
+		const activePlans = await capture(async () => {
+			expect(
+				(await sessions.isPersonOrganizationSessionActive(personId, personId, organizationId)).kind,
+			).toBe('available');
+		});
+		expectIndexedSearch(activePlans, 'member', 'member_organizationId_userId_idx');
+		const snapshotPlans = await capture(async () => {
+			expect(
+				(
+					await context.store.authorizations.readPersonFleetSnapshot(
+						personId,
+						personId,
+						organizationId,
+					)
+				).kind,
+			).toBe('available');
+		});
+		expectIndexedSearch(snapshotPlans, 'session', 'sqlite_autoindex_session_1');
+		expectIndexedSearch(snapshotPlans, 'user', 'sqlite_autoindex_user_1');
+		expectIndexedSearch(snapshotPlans, 'member', 'member_organizationId_userId_idx');
+		expectIndexedSearch(
+			snapshotPlans,
+			'person_organization_authorization_revisions',
+			'person_authorization_pair',
+		);
+		expectIndexedSearch(
+			snapshotPlans,
+			'organization_authorization_revisions',
+			'sqlite_autoindex_organization_authorization_revisions_1',
+		);
+		const synchronizationPlans = await capture(async () => {
+			expect(
+				(await revisions.readSynchronization({ kind: 'personEverywhere', personId })).kind,
+			).toBe('available');
+		});
+		expectIndexedSearch(
+			synchronizationPlans,
+			'person_organization_authorization_revisions',
+			'person_authorization_subjects',
+		);
+		const providerPlans = await capture(async () => {
+			expect((await sessions.providerEmailAllowed('missing@example.invalid', true)).kind).toBe(
+				'available',
+			);
+		});
+		expectIndexedSearch(providerPlans, 'user', 'user_email_unique');
+		expectIndexedSearch(providerPlans, 'member', 'member_userId_idx');
+		expectIndexedSearch(providerPlans, 'invitation', 'invitation_email_idx');
+		const deletePlans = await capture(async () => {
+			expect((await sessions.deleteSession(personId)).kind).toBe('available');
+		});
+		expectIndexedSearch(
+			deletePlans,
+			'person_organization_authorization_revisions',
+			'person_authorization_subjects',
+		);
+		// The join can choose the user primary key; this predicate separately proves the expression index is usable.
+		const expressionPlans = explainStatements(connection, [
+			{
+				query: 'SELECT id FROM user WHERE lower(email) = ?',
+				parameters: ['fixture@example.invalid'],
+			},
+		]);
+		expectIndexedSearch(expressionPlans, 'user', 'user_lower_email_uidx');
+		// Node SQLite proves index usability here; Cloudflare D1 has its own SQLite version and ANALYZE statistics.
+		connection.exec('DROP INDEX deviceCode_approver_pending_idx');
+		const droppedPlans = explainStatements(connection, deviceStatements);
+		expect(() =>
+			expectIndexedSearch(droppedPlans, 'deviceCode', 'deviceCode_approver_pending_idx'),
+		).toThrow();
 	} finally {
 		connection.close();
 	}
