@@ -16,6 +16,7 @@ import {
 import {
 	boardThreadsInScope,
 	boardThreadStatus,
+	formatPartialBoardFailureMessage,
 	groupBoardThreadsByWorkspace,
 	stripMarkdownPreview,
 	type BoardInboxItemView,
@@ -25,6 +26,7 @@ import {
 	type BoardsInboxFilter,
 	type BoardThreadScope,
 	type BoardThreadView,
+	type BoardWorkspaceFailure,
 } from './boards-inbox-view-model';
 
 export interface BoardsWorkspaceOption {
@@ -35,9 +37,15 @@ export interface BoardsWorkspaceOption {
 /** The list's three slices: active threads, posts naming the person, every thread. */
 type BoardsListSegment = 'inbox' | 'mentions' | 'all';
 
+function formatSegmentCount(count: number, loaded: boolean, incomplete: boolean): string {
+	if (!loaded) return '—';
+	if (incomplete) return count > 0 ? `${String(count)}+` : '—';
+	return String(count);
+}
+
 function SegmentButton(props: {
 	readonly label: string;
-	readonly count: number;
+	readonly countLabel: string;
 	readonly active: boolean;
 	readonly onSelect: () => void;
 }): ReactElement {
@@ -55,7 +63,7 @@ function SegmentButton(props: {
 					: 'text-faint-foreground hover:text-foreground',
 			)}
 		>
-			{props.label} <span className="tabular-nums">{props.count}</span>
+			{props.label} <span className="tabular-nums">{props.countLabel}</span>
 		</button>
 	);
 }
@@ -66,10 +74,10 @@ function SegmentButton(props: {
  */
 function BoardsSegmentBar(props: {
 	readonly segment: BoardsListSegment;
-	readonly inboxCount: number;
-	readonly mentionsCount: number;
-	readonly allCount: number;
-	readonly shownCount: number;
+	readonly inboxCountLabel: string;
+	readonly mentionsCountLabel: string;
+	readonly allCountLabel: string;
+	readonly shownCountLabel: string;
 	readonly agentFilterLabel: string | null;
 	readonly onResetAgentFilter?: () => void;
 	readonly onSelectSegment: (segment: BoardsListSegment) => void;
@@ -84,7 +92,7 @@ function BoardsSegmentBar(props: {
 				className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-wb-border-selected bg-wb-input px-2 py-1 text-xs"
 			>
 				<span className="min-w-0 truncate font-semibold text-foreground">
-					{`${agentFilterLabel} · ${String(props.shownCount)}`}
+					{`${agentFilterLabel} · ${props.shownCountLabel}`}
 				</span>
 				{onResetAgentFilter === undefined ? (
 					<span className="shrink-0 text-primary-text">set by agent</span>
@@ -108,7 +116,7 @@ function BoardsSegmentBar(props: {
 		>
 			<SegmentButton
 				label="Inbox"
-				count={props.inboxCount}
+				countLabel={props.inboxCountLabel}
 				active={props.segment === 'inbox'}
 				onSelect={(): void => {
 					props.onSelectSegment('inbox');
@@ -116,7 +124,7 @@ function BoardsSegmentBar(props: {
 			/>
 			<SegmentButton
 				label="@Mentions"
-				count={props.mentionsCount}
+				countLabel={props.mentionsCountLabel}
 				active={props.segment === 'mentions'}
 				onSelect={(): void => {
 					props.onSelectSegment('mentions');
@@ -124,7 +132,7 @@ function BoardsSegmentBar(props: {
 			/>
 			<SegmentButton
 				label="All"
-				count={props.allCount}
+				countLabel={props.allCountLabel}
 				active={props.segment === 'all'}
 				onSelect={(): void => {
 					props.onSelectSegment('all');
@@ -205,9 +213,23 @@ function MentionCard(props: {
 	);
 }
 
+function partialFailureBanner(
+	subject: 'threads' | 'mentions',
+	failures: readonly BoardWorkspaceFailure[],
+): ReactElement | null {
+	if (failures.length === 0) return null;
+	return (
+		<div data-boards-partial-failure={subject} className="min-w-0 wrap-anywhere">
+			<FailedRead message={formatPartialBoardFailureMessage(subject, failures)} />
+		</div>
+	);
+}
+
 /** The @Mentions slice: each post naming the person, in the order the page gives them. */
 function MentionsList(props: {
 	readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
+	readonly visibleInboxFailures: readonly BoardWorkspaceFailure[];
+	readonly filteredToWorkspace: boolean;
 	readonly visibleItems: readonly BoardInboxItemView[];
 	readonly onReplyOnBoard?: (target: BoardReplyTarget) => void;
 	readonly onNudge?: (target: BoardNudgeTarget) => void;
@@ -215,10 +237,19 @@ function MentionsList(props: {
 	const { inbox, onReplyOnBoard, onNudge } = props;
 	if (inbox.kind === 'loading') return <LoadingRows label="Loading mentions" />;
 	if (inbox.kind === 'failed') return <FailedRead message={inbox.message} />;
+	const banner = partialFailureBanner('mentions', props.visibleInboxFailures);
 	if (props.visibleItems.length === 0) {
-		return <p className="px-1 text-sm text-muted-foreground">Nothing names you here.</p>;
+		if (banner && props.filteredToWorkspace) return banner;
+		return (
+			<>
+				{banner}
+				<p className="px-1 text-sm text-muted-foreground">
+					{banner ? 'Nothing names you in the other workspaces.' : 'Nothing names you here.'}
+				</p>
+			</>
+		);
 	}
-	return (
+	const mentions = (
 		<ul aria-label="Mentions" className="flex min-w-0 flex-col gap-2">
 			{props.visibleItems.map((item) => (
 				<MentionCard
@@ -229,6 +260,12 @@ function MentionsList(props: {
 				/>
 			))}
 		</ul>
+	);
+	return (
+		<>
+			{banner}
+			{mentions}
+		</>
 	);
 }
 
@@ -282,6 +319,8 @@ function ThreadCard(props: {
 /** The thread slices: cards grouped under their workspace, in the order the page lists them. */
 function ThreadGroups(props: {
 	readonly threads: BoardLoadable<readonly BoardThreadView[]>;
+	readonly visibleWorkspaceFailures: readonly BoardWorkspaceFailure[];
+	readonly filteredToWorkspace: boolean;
 	readonly shownThreads: readonly BoardThreadView[];
 	readonly selectedThreadId: string | null;
 	readonly attentionThreadIds: ReadonlySet<string>;
@@ -290,10 +329,19 @@ function ThreadGroups(props: {
 	const { threads, shownThreads } = props;
 	if (threads.kind === 'loading') return <LoadingRows label="Loading threads" />;
 	if (threads.kind === 'failed') return <FailedRead message={threads.message} />;
+	const banner = partialFailureBanner('threads', props.visibleWorkspaceFailures);
 	if (shownThreads.length === 0) {
-		return <p className="px-1 text-sm text-muted-foreground">No threads match.</p>;
+		if (banner && props.filteredToWorkspace) return banner;
+		return (
+			<>
+				{banner}
+				<p className="px-1 text-sm text-muted-foreground">
+					{banner ? 'No threads in the other workspaces.' : 'No threads match.'}
+				</p>
+			</>
+		);
 	}
-	return (
+	const groups = (
 		// One list of workspace groups, each holding its own list of thread cards.
 		<div role="list" aria-label="Threads" className="flex min-w-0 flex-col">
 			{groupBoardThreadsByWorkspace(shownThreads).map((group) => (
@@ -333,6 +381,12 @@ function ThreadGroups(props: {
 			))}
 		</div>
 	);
+	return (
+		<>
+			{banner}
+			{groups}
+		</>
+	);
 }
 
 /**
@@ -342,6 +396,8 @@ function ThreadGroups(props: {
  */
 export function BoardsInboxListPane(props: {
 	readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
+	readonly visibleWorkspaceFailures: readonly BoardWorkspaceFailure[];
+	readonly visibleInboxFailures: readonly BoardWorkspaceFailure[];
 	readonly visibleInboxItems: readonly BoardInboxItemView[];
 	readonly threads: BoardLoadable<readonly BoardThreadView[]>;
 	readonly visibleThreads: readonly BoardThreadView[];
@@ -362,6 +418,19 @@ export function BoardsInboxListPane(props: {
 	const shownThreads = boardThreadsInScope(props.visibleThreads, threadScope);
 	const inboxThreads = boardThreadsInScope(props.visibleThreads, 'inbox');
 
+	const threadsLoaded = props.threads.kind === 'loaded';
+	const inboxLoaded = props.inbox.kind === 'loaded';
+	const threadsIncomplete = props.visibleWorkspaceFailures.length > 0;
+	const inboxIncomplete = props.visibleInboxFailures.length > 0;
+	const mentionsCountLabel = formatSegmentCount(
+		props.visibleInboxItems.length,
+		inboxLoaded,
+		inboxIncomplete,
+	);
+	const attentionCount = inboxThreads.filter((thread) =>
+		props.attentionThreadIds.has(thread.threadId),
+	).length;
+
 	function selectSegment(next: BoardsListSegment): void {
 		if (next === 'mentions') {
 			if (!filter.myInboxOnly) props.onFilterChange({ ...filter, myInboxOnly: true });
@@ -375,18 +444,30 @@ export function BoardsInboxListPane(props: {
 		<div className="flex min-w-0 flex-col p-3">
 			<BoardsSegmentBar
 				segment={segment}
-				inboxCount={
-					inboxThreads.filter((thread) => props.attentionThreadIds.has(thread.threadId)).length
+				inboxCountLabel={formatSegmentCount(
+					attentionCount,
+					threadsLoaded && inboxLoaded,
+					threadsIncomplete || inboxIncomplete,
+				)}
+				mentionsCountLabel={mentionsCountLabel}
+				allCountLabel={formatSegmentCount(
+					props.visibleThreads.length,
+					threadsLoaded,
+					threadsIncomplete,
+				)}
+				shownCountLabel={
+					segment === 'mentions'
+						? mentionsCountLabel
+						: formatSegmentCount(shownThreads.length, threadsLoaded, threadsIncomplete)
 				}
-				mentionsCount={props.visibleInboxItems.length}
-				allCount={props.visibleThreads.length}
-				shownCount={segment === 'mentions' ? props.visibleInboxItems.length : shownThreads.length}
 				agentFilterLabel={props.agentFilterLabel}
 				{...(onResetAgentFilter === undefined ? {} : { onResetAgentFilter })}
 				onSelectSegment={selectSegment}
 			/>
 			{segment === 'mentions' ? (
 				<MentionsList
+					visibleInboxFailures={props.visibleInboxFailures}
+					filteredToWorkspace={filter.workspaceId !== null}
 					inbox={props.inbox}
 					visibleItems={props.visibleInboxItems}
 					{...(onReplyOnBoard === undefined ? {} : { onReplyOnBoard })}
@@ -394,6 +475,8 @@ export function BoardsInboxListPane(props: {
 				/>
 			) : (
 				<ThreadGroups
+					visibleWorkspaceFailures={props.visibleWorkspaceFailures}
+					filteredToWorkspace={filter.workspaceId !== null}
 					threads={props.threads}
 					shownThreads={shownThreads}
 					selectedThreadId={props.selectedThreadId}

@@ -10,6 +10,7 @@ import type {
 } from '#sign-in-core/person-link/person-link-calls';
 
 import { OrganizationAdmin } from './organization-admin';
+import type { OrganizationAdminCallOutcome } from './organization-admin-calls';
 import {
 	organizationId,
 	firstOperationId,
@@ -224,6 +225,43 @@ it('preserves the exact refusal union in mutation errors and the original domain
 	expect(error).toMatchObject({ detail: { kind: 'call-refused', reason } });
 	expect(central.sent).toHaveLength(1);
 	store.close();
+});
+
+it('preserves a Central fault and reuses the write ID only until an explicit retry settles', async () => {
+	const central = scriptedCentral({
+		reply: () =>
+			central.sent.length === 1
+				? { kind: 'refuse', reason: { kind: 'centralFault' } }
+				: { kind: 'answer', body: { result: 'revoked' } },
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const enrollmentId = central.ports.nextId();
+	const revoke = (
+		operationId: string,
+	): Promise<OrganizationAdminCallOutcome<'revokeOrganizationMachineEnrollment'>> =>
+		store.sendOnce({
+			call: 'revokeOrganizationMachineEnrollment',
+			body: { enrollmentId, operationId },
+		});
+	try {
+		const fault = await revoke(firstOperationId);
+		expect(central.sent).toHaveLength(1);
+		expect(fault).toEqual({ kind: 'link-refused', reason: { kind: 'centralFault' } });
+		expect(await revoke(central.ports.nextId())).toEqual({
+			kind: 'answered',
+			answer: { result: 'revoked' },
+		});
+		const freshId = central.ports.nextId();
+		await revoke(freshId);
+		expect(central.sent.map(({ body }) => body['operationId'])).toEqual([
+			firstOperationId,
+			firstOperationId,
+			freshId,
+		]);
+		expect(central.linksOpened()).toBe(1);
+	} finally {
+		store.close();
+	}
 });
 
 it('keys reads by semantic parameters and session, never by wire IDs', () => {

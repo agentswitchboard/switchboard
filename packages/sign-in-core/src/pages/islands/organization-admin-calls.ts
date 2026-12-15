@@ -65,7 +65,7 @@ export interface OrganizationAdminCall<Name extends PersonLinkCallName> {
 export type OrganizationAdminCallOutcome<Name extends PersonLinkCallName> =
 	| { readonly kind: 'signed-out' }
 	| { readonly kind: 'answered'; readonly answer: PersonLinkCallAnswer<Name> }
-	/** Central refused the call itself, for a reason a retry does not change. */
+	/** Central refused the call itself. A centralFault can be retried with the same operation ID. */
 	| { readonly kind: 'link-refused'; readonly reason: LinkCallRefusal }
 	/** Central asked for a recent second factor the person declined or could not give. */
 	| { readonly kind: 'not-confirmed' }
@@ -209,9 +209,7 @@ export function createOrganizationAdminLink(props: {
 				case 'refused':
 					// Only a lapsed authority ends the link; central closes it after saying so.
 					if (outcome.reason.kind === 'authorityLapsed') dropLink();
-					return outcome.reason.kind === 'centralFault'
-						? { kind: 'unavailable' }
-						: { kind: 'link-refused', reason: outcome.reason };
+					return { kind: 'link-refused', reason: outcome.reason };
 				case 'reconnect':
 				case 'protocol-violation':
 					dropLink();

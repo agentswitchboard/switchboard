@@ -22,6 +22,7 @@ import {
 	type BoardReplyTarget,
 	type BoardsInboxFilter,
 	type BoardThreadView,
+	type BoardWorkspaceFailure,
 } from './boards-inbox-view-model';
 
 export * from './boards-inbox-view-model';
@@ -31,6 +32,8 @@ export interface BoardsInboxPanelProps {
 	readonly workspaces: readonly BoardsWorkspaceOption[];
 	readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
 	readonly threads: BoardLoadable<readonly BoardThreadView[]>;
+	readonly workspaceFailures?: readonly BoardWorkspaceFailure[];
+	readonly inboxFailures?: readonly BoardWorkspaceFailure[];
 	readonly filter: BoardsInboxFilter;
 	readonly onFilterChange: (filter: BoardsInboxFilter) => void;
 	readonly selectedThreadId: string | null;
@@ -82,6 +85,10 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 	const inboxItems = props.inbox.kind === 'loaded' ? props.inbox.value : [];
 	const visibleThreads = filterBoardThreads(threads, filter);
 	const visibleInboxItems = filterBoardInbox(inboxItems, threads, filter);
+	const inWorkspace = (failure: BoardWorkspaceFailure): boolean =>
+		filter.workspaceId === null || failure.workspaceId === filter.workspaceId;
+	const visibleWorkspaceFailures = (props.workspaceFailures ?? []).filter(inWorkspace);
+	const visibleInboxFailures = (props.inboxFailures ?? []).filter(inWorkspace);
 	// The selection as the filters show it: a Mac filter also narrows its seated agents (D7).
 	const selectedThread = visibleThreads.find(
 		(thread) => thread.threadId === props.selectedThreadId,
@@ -106,8 +113,10 @@ export function BoardsInboxPanel(props: BoardsInboxPanelProps): ReactElement {
 					<BoardsInboxListPane
 						inbox={props.inbox}
 						visibleInboxItems={visibleInboxItems}
+						visibleInboxFailures={visibleInboxFailures}
 						threads={props.threads}
 						visibleThreads={visibleThreads}
+						visibleWorkspaceFailures={visibleWorkspaceFailures}
 						attentionThreadIds={attentionThreadIds}
 						filter={filter}
 						onFilterChange={props.onFilterChange}

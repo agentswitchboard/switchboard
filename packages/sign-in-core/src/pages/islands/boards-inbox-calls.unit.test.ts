@@ -13,6 +13,8 @@ import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store
 import {
 	organizationId as scriptedOrganizationId,
 	scriptedCentral,
+	type ScriptedCentral,
+	type ScriptedReply,
 } from './organization-admin-test-harness';
 
 const organizationId = organizationIdSchema.parse('019a3dce-7000-7000-8000-000000000001');
@@ -116,7 +118,223 @@ function centralAnswering(): ReturnType<typeof scriptedBoardCentral> {
 	});
 }
 
+const boardFault = 'Switchboard could not load this board. Refresh to try again.';
+const centralFault: ScriptedReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+const ops = { workspaceId: '019a3dce-7000-7000-8000-00000000000b', name: 'ops' };
+
+function boardReader(reply: Parameters<typeof scriptedCentral>[0]['reply']): {
+	readonly link: ReturnType<typeof createOrganizationAdminLink>;
+	readonly nextId: () => string;
+	readonly workspaces: typeof workspaces;
+	readonly sent: ScriptedCentral['sent'];
+} {
+	const central = scriptedCentral({ reply });
+	const link = createOrganizationAdminLink({
+		organizationId: scriptedOrganizationId,
+		ports: central.ports,
+	});
+	return { link, nextId: central.ports.nextId, workspaces, sent: central.sent };
+}
+
 describe('Boards & Inbox reads over the person link', () => {
+	it('continues after a Central fault and keeps only complete workspaces and their actors', async () => {
+		const reader = boardReader(({ body }) => {
+			if (body['workspaceId'] === docsId) return centralFault;
+			return {
+				kind: 'answer',
+				body: { threads: [thread(releaseThreadId, stagingId, 10)], next: null },
+			};
+		});
+		const listed = await loadWorkspaceThreads({ ...reader, workspaces: workspaces.toReversed() });
+		expect(listed.threads).toMatchObject({
+			kind: 'loaded',
+			value: [{ threadId: releaseThreadId }],
+		});
+		expect(listed.seatedActors).toEqual([builder]);
+		expect(listed.failedWorkspaces).toEqual([
+			{ workspaceId: docsId, workspaceName: 'docs', message: boardFault },
+		]);
+	});
+
+	it('discards all pages of a looping workspace and counts an empty workspace as a success', async () => {
+		const reader = boardReader(({ body }) => ({
+			kind: 'answer',
+			body:
+				body['workspaceId'] === stagingId
+					? { threads: [thread(releaseThreadId, stagingId, 10)], next: releaseThreadId }
+					: { threads: [], next: null },
+		}));
+		expect(await loadWorkspaceThreads(reader)).toEqual({
+			threads: { kind: 'loaded', value: [] },
+			seatedActors: [],
+			failedWorkspaces: [
+				{
+					workspaceId: stagingId,
+					workspaceName: 'staging',
+					message: 'Switchboard did not answer. Try again.',
+				},
+			],
+		});
+		expect(reader.sent).toHaveLength(3);
+	});
+
+	it('stops on lapsed authority and names every workspace left unread after a success', async () => {
+		const reader = boardReader(({ body }) =>
+			body['workspaceId'] === stagingId
+				? {
+						kind: 'answer',
+						body: { threads: [thread(releaseThreadId, stagingId, 10)], next: null },
+					}
+				: { kind: 'refuse', reason: { kind: 'authorityLapsed', cause: 'expired' } },
+		);
+		const listed = await loadWorkspaceThreads({ ...reader, workspaces: [...workspaces, ops] });
+		expect(reader.sent).toHaveLength(2);
+		expect(listed.threads).toMatchObject({
+			kind: 'loaded',
+			value: [{ threadId: releaseThreadId }],
+		});
+		expect(listed.failedWorkspaces).toEqual([
+			{ workspaceId: docsId, workspaceName: 'docs', message: 'Sign in again to view this board.' },
+			{
+				workspaceId: ops.workspaceId,
+				workspaceName: 'ops',
+				message: 'Sign in again to view this board.',
+			},
+		]);
+	});
+
+	it('names the first three workspaces when every read fails for mixed reasons', async () => {
+		const reader = boardReader(({ body }) =>
+			body['workspaceId'] === stagingId
+				? { kind: 'refuse', reason: { kind: 'notPermitted' } }
+				: centralFault,
+		);
+		const listed = await loadWorkspaceThreads({
+			...reader,
+			workspaces: [
+				...workspaces,
+				ops,
+				{ workspaceId: '019a3dce-7000-7000-8000-00000000000c', name: 'design' },
+			],
+		});
+		expect(listed.threads).toEqual({
+			kind: 'failed',
+			message: 'Couldn’t load threads for staging, docs, ops and 1 more. Refresh to try again.',
+		});
+		expect(listed.failedWorkspaces).toHaveLength(4);
+	});
+
+	it('isolates a fault on a later aggregate inbox page and merges only complete workspace reads', async () => {
+		const newerId = '019a3dce-7000-7000-8000-00000000000d';
+		const item = {
+			workspaceId: stagingId,
+			threadId: releaseThreadId,
+			postId,
+			authorActorId: agentActorId,
+			authorIdentity: builder.identity,
+			body: 'First',
+			createdAtMs: 30,
+			read: false,
+		};
+		const reader = boardReader(({ body }) => {
+			if (body['workspaceId'] === null)
+				return body['after'] === null
+					? { kind: 'answer', body: { items: [{ ...item, body: 'Discard' }], next: postId } }
+					: centralFault;
+			if (body['workspaceId'] === docsId) return centralFault;
+			if (body['workspaceId'] === ops.workspaceId)
+				return {
+					kind: 'answer',
+					body: {
+						items: [
+							{
+								...item,
+								workspaceId: ops.workspaceId,
+								postId: newerId,
+								body: 'Newer',
+								createdAtMs: 40,
+							},
+						],
+						next: null,
+					},
+				};
+			return {
+				kind: 'answer',
+				body:
+					body['after'] === null
+						? { items: [item], next: postId }
+						: { items: [{ ...item, body: 'Duplicate' }], next: null },
+			};
+		});
+		const result = await loadPersonInbox({
+			...reader,
+			workspaces: [...workspaces, ops],
+			threads: [],
+			seatedActors: [],
+		});
+		expect(reader.sent.map(({ body }) => [body['workspaceId'], body['after']])).toEqual([
+			[null, null],
+			[null, postId],
+			[stagingId, null],
+			[stagingId, postId],
+			[docsId, null],
+			[ops.workspaceId, null],
+		]);
+		expect(result.inbox).toMatchObject({
+			kind: 'loaded',
+			value: [
+				{ postId: newerId, markdown: 'Newer' },
+				{ postId, markdown: 'First' },
+			],
+		});
+		expect(result.failedWorkspaces).toEqual([
+			{ workspaceId: docsId, workspaceName: 'docs', message: boardFault },
+		]);
+	});
+
+	it.each([
+		{ reason: 'centralFault', scope: workspaces.slice(0, 1), message: boardFault },
+		{ reason: 'wrongTarget', scope: workspaces, message: boardFault },
+		{
+			reason: 'notPermitted',
+			scope: workspaces,
+			message: 'You do not have permission to read this board.',
+		},
+	])(
+		'does not fan out an aggregate $reason outside the multi-workspace fault case',
+		async ({ reason, scope, message }) => {
+			const reader = boardReader(() => ({ kind: 'refuse', reason: { kind: reason } }));
+			const result = await loadPersonInbox({
+				...reader,
+				workspaces: scope,
+				threads: [],
+				seatedActors: [],
+			});
+			expect(reader.sent).toHaveLength(1);
+			expect(result).toEqual({ inbox: { kind: 'failed', message }, failedWorkspaces: [] });
+		},
+	);
+
+	it('stops the inbox fallback on a dropped link even after an empty successful page', async () => {
+		const reader = boardReader(({ body }) => {
+			if (body['workspaceId'] === null) return centralFault;
+			if (body['workspaceId'] === stagingId)
+				return { kind: 'answer', body: { items: [], next: null } };
+			return { kind: 'close', code: 4104 };
+		});
+		const result = await loadPersonInbox({
+			...reader,
+			workspaces: [...workspaces, ops],
+			threads: [],
+			seatedActors: [],
+		});
+		expect(reader.sent).toHaveLength(3);
+		expect(result.inbox).toEqual({ kind: 'loaded', value: [] });
+		expect(result.failedWorkspaces.map(({ workspaceName }) => workspaceName)).toEqual([
+			'docs',
+			'ops',
+		]);
+	});
 	it('explains a refused board read without exposing the wire reason', async () => {
 		const central = scriptedCentral({
 			reply: () => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }),
@@ -175,7 +393,7 @@ describe('Boards & Inbox reads over the person link', () => {
 		const listed = await loadWorkspaceThreads({ link, workspaces, nextId: central.ports.nextId });
 
 		// Act
-		const inbox = await loadPersonInbox({
+		const { inbox, failedWorkspaces } = await loadPersonInbox({
 			link,
 			workspaces,
 			threads: listed.threads.kind === 'loaded' ? listed.threads.value : [],
@@ -184,6 +402,8 @@ describe('Boards & Inbox reads over the person link', () => {
 		});
 
 		// Assert
+		expect(failedWorkspaces).toEqual([]);
+		expect(central.sent).toHaveLength(3);
 		expect(central.sent.at(-1)?.request).toMatchObject({
 			call: 'fetchPersonInbox',
 			envelope: { body: { workspaceId: null, after: null, limit: 100 } },
@@ -324,7 +544,7 @@ describe('Boards & Inbox reads over the person link', () => {
 			threadId: releaseThreadId,
 			nextId: central.ports.nextId,
 		});
-		const inbox = await loadPersonInbox({
+		const { inbox } = await loadPersonInbox({
 			link,
 			workspaces: stagingOnly,
 			threads: listed.threads.kind === 'loaded' ? listed.threads.value : [],

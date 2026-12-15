@@ -7,6 +7,7 @@ import { page, userEvent } from 'vitest/browser';
 import {
 	allBoardsFilter,
 	BoardsInboxPanel,
+	type BoardsInboxPanelProps,
 	type BoardInboxItemView,
 	type BoardLinkedApprovalView,
 	type BoardLoadable,
@@ -195,6 +196,136 @@ function details(): ReturnType<typeof page.getByRole> {
 function threadCard(threadId: string): HTMLElement {
 	return requireElement(`[data-board-thread="${threadId}"] button`);
 }
+
+function segmentLabels(): readonly string[] {
+	return [...document.querySelectorAll('[data-boards-segment]')].map(
+		(button) => button.textContent,
+	);
+}
+
+describe('BoardsInboxPanel incomplete reads', () => {
+	const failure = {
+		workspaceId: opsThread.workspaceId,
+		workspaceName: opsThread.workspaceName,
+		message: 'Switchboard could not load this board. Refresh to try again.',
+	};
+
+	function showBoard(overrides: Partial<BoardsInboxPanelProps>): void {
+		mountInBrowser(
+			createElement(BoardsInboxPanel, {
+				workspaces: [releaseThread, opsThread].map(({ workspaceId, workspaceName }) => ({
+					id: workspaceId,
+					name: workspaceName,
+				})),
+				threads: { kind: 'loaded', value: [releaseThread] },
+				inbox: { kind: 'loaded', value: [unreadItem] },
+				selectedThreadId: null,
+				threadPosts: null,
+				filter: allBoardsFilter,
+				onFilterChange: vi.fn(),
+				onSelectThread: vi.fn(),
+				...overrides,
+			}),
+		);
+	}
+
+	it('marks all counts unknown on total failure and shows the reason once', () => {
+		const failed = { kind: 'failed', message: failure.message } as const;
+		showBoard({ threads: failed, inbox: failed });
+		expect(segmentLabels()).toEqual(['Inbox —', '@Mentions —', 'All —']);
+		expect(page.getByRole('alert').element().textContent).toBe(failure.message);
+		expect(document.querySelector('[data-boards-partial-failure]')).toBeNull();
+	});
+
+	it('keeps the complete thread count while mentions are loading', () => {
+		showBoard({ inbox: { kind: 'loading' } });
+		expect(segmentLabels()).toEqual(['Inbox —', '@Mentions —', 'All 1']);
+	});
+
+	it.each([DESKTOP_VIEWPORT, PHONE_VIEWPORT])(
+		'wraps a long failure above healthy threads at $width px',
+		async ({ width, height }) => {
+			await page.viewport(width, height);
+			const workspaceName = 'LongName'.repeat(30);
+			showBoard({ workspaceFailures: [{ ...failure, workspaceName }] });
+			expect(segmentLabels()).toEqual(['Inbox 1+', '@Mentions 1', 'All 1+']);
+			const banner = requireElement('[data-boards-partial-failure="threads"]');
+			expect(banner.textContent).toBe(
+				`Couldn’t load threads for ${workspaceName}. ${failure.message}`,
+			);
+			await expect.element(page.getByRole('alert')).toBeVisible();
+			expect(banner.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+				threadCard(releaseThread.threadId).getBoundingClientRect().top,
+			);
+			expect(banner.scrollWidth).toBeLessThanOrEqual(banner.clientWidth);
+			expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+		},
+	);
+
+	it('distinguishes an empty healthy workspace from a complete empty result', () => {
+		showBoard({
+			workspaceFailures: [failure],
+			threads: { kind: 'loaded', value: [] },
+			inbox: { kind: 'loaded', value: [] },
+		});
+		expect(segmentLabels()).toEqual(['Inbox —', '@Mentions 0', 'All —']);
+		expect(page.getByRole('alert').element().textContent).toContain(failure.workspaceName);
+		expect(document.body.textContent).toContain('No threads in the other workspaces.');
+		expect(document.body.textContent).not.toContain('No threads match.');
+	});
+
+	it.each([false, true])(
+		'shows only the failure for a failed workspace (mentions %s)',
+		(myInboxOnly) => {
+			showBoard({
+				workspaceFailures: [failure],
+				inboxFailures: [failure],
+				filter: { ...allBoardsFilter, myInboxOnly, workspaceId: failure.workspaceId },
+			});
+			expect(segmentLabels()).toEqual(['Inbox —', '@Mentions —', 'All —']);
+			expect(page.getByRole('alert').element().textContent).toContain(failure.workspaceName);
+			expect(document.body.textContent).not.toMatch(
+				/No threads|Nothing names you|other workspaces/u,
+			);
+		},
+	);
+
+	it('clears both warnings and restores exact counts when filtered to a healthy workspace', () => {
+		showBoard({
+			workspaceFailures: [failure],
+			inboxFailures: [failure],
+			filter: { ...allBoardsFilter, workspaceId: releaseThread.workspaceId },
+		});
+		expect(segmentLabels()).toEqual(['Inbox 1', '@Mentions 1', 'All 1']);
+		expect(document.querySelector('[role="alert"]')).toBeNull();
+	});
+
+	it('keeps healthy mentions below their own warning and leaves All exact', () => {
+		showBoard({ inboxFailures: [failure], filter: { ...allBoardsFilter, myInboxOnly: true } });
+		expect(segmentLabels()).toEqual(['Inbox 1+', '@Mentions 1+', 'All 1']);
+		const banner = requireElement('[data-boards-partial-failure="mentions"]');
+		expect(banner.textContent).toBe(
+			`Couldn’t load mentions for production-ops. ${failure.message}`,
+		);
+		expect(
+			banner.nextElementSibling
+				?.querySelector('[data-inbox-item]')
+				?.getAttribute('data-inbox-item'),
+		).toBe(unreadItem.postId);
+	});
+
+	it('marks a partial agent-filtered count and explains empty mentions', () => {
+		showBoard({
+			inboxFailures: [failure],
+			inbox: { kind: 'loaded', value: [] },
+			filter: { ...allBoardsFilter, myInboxOnly: true },
+			agentFilterLabel: 'Needs you',
+		});
+		expect(requireElement('[data-boards-agent-filter]').textContent).toContain('Needs you · —');
+		expect(document.body.textContent).toContain('Nothing names you in the other workspaces.');
+		expect(document.body.textContent).not.toContain('Nothing names you here.');
+	});
+});
 
 describe('BoardsInboxPanel in real Chromium', () => {
 	it.each([
