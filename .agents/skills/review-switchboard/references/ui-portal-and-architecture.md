@@ -11,6 +11,7 @@ Keep each responsibility in its current owning package (AGENTS.md; `.cursor/rule
 | `sign-in-core` | Portable sign-in rules, contracts, the SQLite schema and `drizzle/` migrations, the zero-SSR pages, and the `./better-auth` subpath | Node, Cloudflare, SQLite drivers or host packages (README; `portal-architecture` audit, U23) |
 | `sign-in-platform-web` | The Web API clock, identifier and crypto adapters (`createWebSignInCapabilities`) | Sign-in rules |
 | `sign-in-host-cloudflare`, `sign-in-host-node` | Runtime adapters: bindings, listener, startup guards | Sign-in decisions that the other host would not share |
+| `app-host-cloudflare` | Stateless split-origin `app.` Worker: confidential web OAuth/PKCE, `__Host-` AEAD cookies, CSRF wall, Service-Binding BFF and compose forwarding | D1 or Durable Object bindings, cached authorization decisions, or deployment-specific secrets in Git |
 | `sign-in-owner-cli` | The owner CLI | A server-side rule |
 | `sign-in-test-support` (private) | Harnesses, fixtures and host and Hegel suites | Production imports |
 | `switchboard-ui` (Layer 1), `switchboard-genui` (Layer 2), `switchboard-auth-ui` (Layer 3A, presentation only) | Design system, generative UI, auth and approvals views | The dependencies forbidden by `ui-architecture-gates.unit.test.ts` (below) |
