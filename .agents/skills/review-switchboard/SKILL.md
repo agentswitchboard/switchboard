@@ -26,7 +26,7 @@ This skill supplies the repository-specific criteria for reviewing a `switchboar
 
    | Changed surface | Load |
    | --- | --- |
-   | `packages/sign-in-core/**` (other than `src/pages/**`), `packages/sign-in-host-cloudflare/**`, `packages/app-host-cloudflare/**`, `packages/sign-in-host-node/**`, `packages/sign-in-owner-cli/**`, `packages/sign-in-platform-web/**`, Wrangler templates | [references/dual-host-and-auth.md](references/dual-host-and-auth.md) |
+   | `packages/sign-in-core/**` (other than `src/pages/**`), `packages/sign-in-host-cloudflare/**`, `packages/app-host-cloudflare/**` (§1 Wrangler templates + §4), `packages/sign-in-host-node/**`, `packages/sign-in-owner-cli/**`, `packages/sign-in-platform-web/**`, Wrangler templates | [references/dual-host-and-auth.md](references/dual-host-and-auth.md) |
    | `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/config-contracts/**`, `packages/tool-*/**` (including legacy `tool-access-ui`), `packages/oauth-*/**`, `python/**`, root or package `pnpm-lock.yaml`, `package.json`, `tsconfig*.json` | [references/ui-portal-and-architecture.md](references/ui-portal-and-architecture.md) |
    | Any `*.test.ts` or `*.spec.ts`, `packages/sign-in-test-support/**`, `packages/sign-in-owner-cli/**`, `scripts/verify-auth/**`, `verification/**`, `.agents/skills/**`, `.claude/skills/**`, `.github/**`, `docs/specs/**`, `REVIEW.md`, `CLA.md`, `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md`, or the catch-all fallback (`scripts/**` and any other changed path) | [references/verification-and-hygiene.md](references/verification-and-hygiene.md) |
 
@@ -70,7 +70,7 @@ This skill supplies the repository-specific criteria for reviewing a `switchboar
 | `pageContentSecurityPolicy` | The CSP checks |
 | The token lists or scopes in `ui-architecture-gates.unit.test.ts` | The layer and R14 lists |
 | The `verify-auth` journey table | The open-surface rules (Staging sign-in, Machine revocation (B3)) |
-| `packages/app-host-cloudflare/src/{session-cookie,csrf-wall,return-to,index,bff-proxy}.ts` or any `wrangler*.example.jsonc` | The split-origin hosted app checklist and Wrangler templates section in `references/dual-host-and-auth.md` |
+| `packages/app-host-cloudflare/src/{session-cookie,csrf-wall,return-to,oauth-routes,index,bff-proxy,worker-configuration}.ts` or any `wrangler*.example.jsonc` | The split-origin hosted app checklist and Wrangler templates section in `references/dual-host-and-auth.md` |
 | The routing of a package, or a new package under `packages/` | The REVIEW.md routing table |
 
 ## Not this skill's job

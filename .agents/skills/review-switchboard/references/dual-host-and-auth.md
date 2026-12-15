@@ -1,6 +1,6 @@
 # Dual host, machine login and fail-closed staging
 
-Load this reference (from `<policy-revision>`) when a change touches `packages/sign-in-core/**` (other than `src/pages/**`), `packages/sign-in-host-cloudflare/**`, `packages/app-host-cloudflare/**`, `packages/sign-in-host-node/**`, `packages/sign-in-owner-cli/**`, `packages/sign-in-platform-web/**` or a Wrangler template. Every item names the source to open on `<target>`.
+Load this reference (from `<policy-revision>`) when a change touches `packages/sign-in-core/**` (other than `src/pages/**`), `packages/sign-in-host-cloudflare/**`, `packages/app-host-cloudflare/**` (read §1 Wrangler templates and §4), `packages/sign-in-host-node/**`, `packages/sign-in-owner-cli/**`, `packages/sign-in-platform-web/**` or a Wrangler template. Every item names the source to open on `<target>`.
 
 ## 1. Dual-host parity: workerd + D1 vs Node + SQLite
 
@@ -33,7 +33,7 @@ Check:
 - **Startup guards.** `nodeSignInSettingsSchema` in `sign-in-node-host.ts` requires a loopback bind for staging entry. It accepts a direct HTTP loopback issuer or, under D17, a canonical HTTPS tailnet issuer with the trusted loopback `x-forwarded-for` policy. Check the socket peer and authority rules below as well as the settings schema. Weakening the loopback bind or the trusted-proxy requirement for a tailnet issuer is Blocking.
 - **Wrangler public templates.** Keep the tracked `wrangler*.example.jsonc` templates distinct and placeholder-only:
   - `packages/sign-in-host-cloudflare/wrangler.example.jsonc` carries synthetic placeholders only: `"database_name": "replace-with-sign-in-database"`, placeholder `database_id` `00000000-0000-4000-8000-000000000000`, example Worker name `agent-sign-in-example` and a documented test Turnstile site key.
-  - `packages/app-host-cloudflare/wrangler.example.jsonc` declares no D1 or Durable Object bindings; it carries synthetic placeholders (`agent-app-example`, `replace-with-auth-worker`, `replace-with-composer-worker`, `replace-with-registered-web-client`, `.invalid` origins in `APP_CONFIGURATION`) and keeps `APP_SESSION_KEYS` and `APP_OAUTH_CLIENT_SECRET` in `secrets.required`.
+  - `packages/app-host-cloudflare/wrangler.example.jsonc` declares no D1 or Durable Object bindings; it carries synthetic placeholders (`agent-app-example`, `replace-with-auth-worker`, `replace-with-composer-worker`, `replace-with-registered-web-client`, synthetic rate-limit `namespace_id: "4001"`, `.invalid` origins in `APP_CONFIGURATION`) and keeps `APP_SESSION_KEYS` and `APP_OAUTH_CLIENT_SECRET` in `secrets.required`.
   - `packages/tool-host-cloudflare/wrangler.example.jsonc` has no D1 block and no Turnstile key; it carries only synthetic placeholders (example Worker/service names and `.invalid` / `replace-with-*` `vars`).
   - `packages/tool-host-cloudflare/wrangler.mcp-portal.example.jsonc` is a stateless portal example with `VAULT_DISPATCH` only and no secrets, Durable Objects or routes.
   - A real account ID, D1 database name or ID, route, zone or deployed Worker name in a tracked file is Blocking. Deployment-specific `wrangler.jsonc` files are not matched by `.gitignore`, so keeping them untracked is an active review check.
@@ -107,24 +107,29 @@ Proof:
 
 Check:
 
-- **Stateless boundary.** The app Worker binds no D1 database or Durable Object (`wrangler.example.jsonc`, `src/worker-configuration.ts`). Every privileged BFF route and `/api/ui/compose` checks live auth state through `AUTH_BFF` rather than trusting cached permissions in the app cookie.
-- **Sealed host-only cookies and key rotation (`src/session-cookie.ts`).**
+- **Stateless boundary & `AuthBff` seam (Blocking).** The app Worker binds no D1 database or Durable Object (`wrangler.example.jsonc`, `src/worker-configuration.ts`). Every privileged BFF route and `/api/ui/compose` checks live auth state through `AUTH_BFF` (`AuthBffService` in `@agent-collaboration/sign-in-core/better-auth`, implemented by `packages/sign-in-host-cloudflare/src/auth-bff-entrypoint.ts`) rather than trusting cached permissions in the app cookie.
+- **Confidential web OAuth2/PKCE & step-up callback (`src/oauth-routes.ts`, Blocking).**
+  - `/auth/login` and `/auth/step-up` reject duplicate query parameters and non-canonical `returnTo`, mint 32-byte `state` and `codeVerifier`, compute `S256` PKCE `code_challenge`, and bind `acr_values`/`max_age` inside `__Host-sb_oauth_tx`.
+  - `/auth/callback` verifies exact `state` and `iss === authOrigin`, exchanges the code over `AUTH_HTTP` with `client_secret_basic`, rejects any `refresh_token` (`z.never()`), verifies the JWT over `AUTH_JWKS` pinning `EdDSA`, `typ: 'at+jwt'`, `issuer`, `audience: appOrigin`, lifetime `<= 300s` with no future `iat`, enforces `requiredAcr`/`maxAge` step-up freshness, and confirms live `AUTH_BFF.verifySession` admission (including `not-member`) before sealing `__Host-sb_app_session`. Weakening any of these checks is Blocking.
+- **Sealed host-only cookies and key rotation (`src/session-cookie.ts`, Blocking).**
   - `__Host-sb_app_session` (7-day cap `appSessionLifetimeMs = 604_800_000`, clamped to `authSessionExpiresAtMs`) and `__Host-sb_oauth_tx` (5-minute cap `oauthTransactionLifetimeMs = 300_000`) use `HttpOnly; Secure; SameSite=Lax; Path=/` with no `Domain=` attribute.
   - AEAD AAD binds cookie purpose and `appOrigin` so an OAuth transaction cookie cannot open as a session handle and one origin's cookie cannot replay on a sibling origin.
   - `APP_SESSION_KEYS` holds one or two 32-byte base64url keys: the first seals new cookies and all retained keys decrypt during rotation. Removing a key immediately invalidates cookies sealed by it.
-- **Same-origin CSRF wall and canonical `returnTo` (`src/csrf-wall.ts`, `src/return-to.ts`).**
-  - Every state-changing app request passes `appMutationIsSameOrigin`: exact `Origin === appOrigin`, `Sec-Fetch-Site === 'same-origin'`, and no `Authorization` header. Weakening any of the three checks is Blocking.
+- **Same-origin CSRF wall and canonical `returnTo` (`src/csrf-wall.ts`, `src/return-to.ts`, Blocking).**
+  - Every state-changing app request passes `appMutationIsSameOrigin`: exact `Origin === appOrigin`, `Sec-Fetch-Site === 'same-origin'`, and no `Authorization` header.
   - `returnToSchema` admits only canonical relative paths starting with `/` (rejecting `//`, backslashes, `#` fragments and control characters).
-- **Private Service Bindings, document recovery and isolate caching (`src/index.ts`, `src/bff-proxy.ts`, `src/oauth-routes.ts`).**
-  - The five bindings stay distinct: `AUTH_HTTP` (token endpoint), `AUTH_BFF` (`AuthBff` WorkerEntrypoint), `AUTH_JWKS` (`SignInJwks`), `COMPOSER_PROXY`, and `COMPOSER_REQUESTS`.
-  - Document `GET` loads that meet `session-revoked` or `session-expired` clear `__Host-sb_app_session` (`Max-Age=0`) and `303` to `/auth/login?returnTo=...`; `not-member` redirects `303` to `authOrigin + '/owner-ready'` instead of leaking raw JSON.
+- **Bindings, document recovery, CSP/clock scope and isolate caching (`src/index.ts`, `src/bff-proxy.ts`, `src/worker-configuration.ts`).**
+  - Keep the four Service Bindings (`AUTH_HTTP` token endpoint, `AUTH_BFF` `AuthBff` WorkerEntrypoint, `AUTH_JWKS` `SignInJwks`, `COMPOSER_PROXY`) and the `COMPOSER_REQUESTS` rate-limit binding (`limit()` interface; template `limit: 20` / `period: 60`s) distinct.
+  - Document `GET` loads that meet `session-revoked` or `session-expired` clear `__Host-sb_app_session` (`Max-Age=0`) and `303` to `/auth/login?returnTo=...`; `not-member` redirects `303` to `authOrigin + '/owner-ready'` instead of returning raw JSON (Blocking). Other `AuthBff` refusals (`rate-limited`, `role-insufficient`, `second-factor-required`, `unavailable`) map via `appBffRefusal` (`src/index.ts`).
   - `POST /auth/sign-out` clears the app cookie idempotently (`200` JSON or `303` redirect) even when the canonical auth session is already revoked or expired.
   - Non-SPA document paths (`/favicon.ico`, `/robots.txt`, unknown static paths) return local `404` with `Cache-Control: no-store` without calling `AuthBff`.
-  - Isolate configuration memoization keys on all three raw config/secret strings (`APP_CONFIGURATION`, `APP_SESSION_KEYS`, `APP_OAUTH_CLIENT_SECRET`) and never caches per-request Service Bindings across invocations.
+  - Signed-in documents render through `renderSignedInAppContext` (`sign-in-core` zero-SSR + `pageContentSecurityPolicy` using the schema-checked `APP_CONFIGURATION.centralWebSocketOrigin`); `/signed-out` intentionally serves plain text with `default-src 'none'; frame-ancestors 'none'`. `createAppRequestHandler` accepts injected `now`/`crypto` for tests and defaults to Worker-edge `Date.now`/`crypto` at `export default { fetch }` (outside `sign-in-core` S6; S7 still governs `split-origin-app-host.host.e2e.test.ts`).
+  - Isolate configuration memoization keys on all three raw config/secret strings (`APP_CONFIGURATION`, `APP_SESSION_KEYS`, `APP_OAUTH_CLIENT_SECRET`) and never caches per-request bindings across invocations.
 
 Proof:
-- `packages/app-host-cloudflare/src/session-cookie.unit.test.ts` (caps, expiry, AAD, host-only attributes, rotation and cross-purpose rejection);
-- `packages/app-host-cloudflare/src/csrf-wall.unit.test.ts` (complete mutation wall and `returnTo` rejections);
-- `packages/app-host-cloudflare/src/app-request-handler.unit.test.ts` (malformed input refusal, document recovery, idempotent sign-out, local non-SPA `404` and isolate config memoization);
+- `packages/app-host-cloudflare/src/session-cookie.unit.test.ts` (Node Vitest: caps, expiry, AAD, host-only attributes, rotation and cross-purpose rejection);
+- `packages/app-host-cloudflare/src/csrf-wall.unit.test.ts` (Node Vitest: complete mutation wall and `returnTo` rejections);
+- `packages/app-host-cloudflare/src/app-request-handler.unit.test.ts` (Node Vitest: malformed input refusal, document recovery, idempotent sign-out, local non-SPA `404` and isolate config memoization — runs under Node WebCrypto and does not substitute for workerd proof);
+- `packages/sign-in-test-support/src/core-tests/first-party-web-oauth.integration.test.ts` and `packages/sign-in-test-support/src/core-tests/split-origin-routing.integration.test.ts` (when OAuth/callback, `AuthBff`, or split-origin routing changes);
 - `packages/sign-in-test-support/src/split-origin-app-host.host.e2e.test.ts` (fixed-host Cloudflare workerd + real HTTPS Chromium on distinct sibling origins; run once for its Cloudflare claim and never counted as Node proof);
-- the `Split-origin hosted app & D167 hygiene (V8, V9, V10, V12)` entry in `.agents/skills/verify-auth/SKILL.md` ([references/split-origin-app-host.md](../../verify-auth/references/split-origin-app-host.md)), plus behavioral red/restore for modified guards.
+- the `Split-origin hosted app & D167 hygiene (V8, V9, V10, V12)` entry in `.agents/skills/verify-auth/SKILL.md` ([references/split-origin-app-host.md](../../verify-auth/references/split-origin-app-host.md)), plus observed behavioral red/restore for added or modified high-risk guards (`M-V8a`–`M-V9b` in `references/split-origin-app-host.md`, run in reviewer/isolated scratch since `verification/security-checks.ts` has no app-host controls yet).
