@@ -30,7 +30,16 @@ export interface PendingPersonRevision {
 	readonly revision: number;
 	readonly state: 'active' | 'inactive';
 }
+export type PendingRevisionQuery =
+	| { readonly kind: 'due'; readonly limit: number; readonly organizationId?: string }
+	| {
+			readonly kind: 'all-unacknowledged-for-organization';
+			readonly limit: number;
+			readonly organizationId: string;
+	  };
+
 export interface PendingAuthorizationRevisions {
+	readonly blockedOrganizationIds: readonly string[];
 	readonly organizations: readonly PendingOrganizationRevision[];
 	readonly persons: readonly PendingPersonRevision[];
 }
@@ -57,10 +66,9 @@ export interface AuthorizationRevisionDeliveryRecords {
 	 * Rows past their retry time, or (WS3, on use) every unacknowledged row of one organization:
 	 * a Fleet call needs them delivered now, whatever their backoff.
 	 */
-	readonly readPending: (props: {
-		readonly limit: number;
-		readonly organizationId?: string;
-	}) => Promise<SignInStoreResult<PendingAuthorizationRevisions>>;
+	readonly readPending: (
+		props: PendingRevisionQuery,
+	) => Promise<SignInStoreResult<PendingAuthorizationRevisions>>;
 	/** The org fence's current version, ACKed or not: what a recipient missing it must be resent. */
 	readonly readOrganization: (
 		organizationId: string,
@@ -154,59 +162,73 @@ export function createAuthorizationRevisionDeliveryStore(props: {
 		return availableStoreValue(rows.value.length === 1 ? 'recorded' : 'not-recorded');
 	}
 	return {
-		async readPending({ limit, organizationId }) {
-			const now = props.platform.clock.now();
-			const organizations = await readStoreValue(
-				async () =>
-					database()
-						.select({
-							organizationId: organizationFence.id,
-							revision: organizationFence.revision,
-							state: organizationFence.state,
-							permissionPolicyDigest: organizationFence.permissionPolicyDigest,
-						})
-						.from(organizationFence)
-						.where(
-							and(
-								gt(organizationFence.revision, organizationFence.acknowledgedRevision),
-								organizationId === undefined
-									? lte(organizationFence.nextAttemptAt, now)
-									: eq(organizationFence.id, organizationId),
-							),
-						)
-						.orderBy(asc(organizationFence.nextAttemptAt), asc(organizationFence.id))
-						.limit(limit),
-				z.array(pendingOrganizationSchema),
-			);
-			if (organizations.kind === 'store-unavailable') return organizations;
-			const persons = await readStoreValue(
-				async () =>
-					database()
-						.select({
-							subjectId: personFence.id,
-							organizationId: personFence.organizationId,
-							personId: personFence.personId,
-							revision: personFence.revision,
-							state: personFence.state,
-						})
-						.from(personFence)
-						.where(
-							and(
-								gt(personFence.revision, personFence.acknowledgedRevision),
-								organizationId === undefined
-									? lte(personFence.nextAttemptAt, now)
-									: eq(personFence.organizationId, organizationId),
-							),
-						)
-						.orderBy(asc(personFence.nextAttemptAt), asc(personFence.id))
-						.limit(limit),
-				z.array(pendingPersonSchema),
-			);
-			if (persons.kind === 'store-unavailable') return persons;
-			return availableStoreValue({
-				organizations: organizations.value,
-				persons: persons.value,
-			});
+		async readPending({ kind, limit, organizationId }) {
+			try {
+				const now = props.platform.clock.now();
+				const organizationsQuery = database()
+					.select({
+						organizationId: organizationFence.id,
+						revision: organizationFence.revision,
+						state: organizationFence.state,
+						permissionPolicyDigest: organizationFence.permissionPolicyDigest,
+						nextAttemptAt: organizationFence.nextAttemptAt,
+					})
+					.from(organizationFence)
+					.where(
+						and(
+							gt(organizationFence.revision, organizationFence.acknowledgedRevision),
+							organizationId === undefined
+								? lte(organizationFence.nextAttemptAt, now)
+								: eq(organizationFence.id, organizationId),
+						),
+					)
+					.orderBy(asc(organizationFence.nextAttemptAt), asc(organizationFence.id))
+					.limit(limit);
+				const personsQuery = database()
+					.select({
+						subjectId: personFence.id,
+						organizationId: personFence.organizationId,
+						personId: personFence.personId,
+						revision: personFence.revision,
+						state: personFence.state,
+					})
+					.from(personFence)
+					.where(
+						and(
+							gt(personFence.revision, personFence.acknowledgedRevision),
+							organizationId === undefined
+								? undefined
+								: eq(personFence.organizationId, organizationId),
+							kind === 'due' ? lte(personFence.nextAttemptAt, now) : undefined,
+						),
+					)
+					.orderBy(asc(personFence.nextAttemptAt), asc(personFence.id))
+					.limit(limit);
+				const outcome = await props.platform.runAtomically([organizationsQuery, personsQuery]);
+				const organizations = atomicStoreRows(
+					outcome,
+					0,
+					pendingOrganizationSchema.extend({ nextAttemptAt: z.number().int() }),
+				);
+				if (organizations.kind === 'store-unavailable') return organizations;
+				const persons = atomicStoreRows(outcome, 1, pendingPersonSchema);
+				if (persons.kind === 'store-unavailable') return persons;
+				const blockedOrganizationIds =
+					kind === 'due'
+						? organizations.value
+								.filter((row) => row.nextAttemptAt > now)
+								.map((row) => row.organizationId)
+						: [];
+				return availableStoreValue({
+					organizations: organizations.value
+						.filter((row) => !blockedOrganizationIds.includes(row.organizationId))
+						.map(({ nextAttemptAt: _nextAttemptAt, ...row }) => row),
+					persons: persons.value,
+					blockedOrganizationIds,
+				});
+			} catch (error) {
+				return storeFailure(error);
+			}
 		},
 		async readOrganization(organizationId) {
 			const rows = await readStoreValue(

@@ -66,7 +66,7 @@ export function createSignInStore(props: {
 		factors: createSecondFactorStore(props),
 		passkeys: createPasskeyCredentialStore(props),
 		factorChanges: createFactorChangeAudit(props),
-		organizations: createOrganizationMembershipStore(props.openDatabase),
+		organizations: createOrganizationMembershipStore(props),
 		organizationStamps: createOrganizationStampStore(props.openDatabase),
 		peopleChanges: createOrganizationChangeAudit(props),
 		linkedLogins: {
@@ -79,6 +79,7 @@ export function createSignInStore(props: {
 				persons.isPersonOrganizationSessionActive,
 			),
 			readPersonSession: closeStoreFailure(persons.readPersonSession),
+			readPersonSessionWithStatus: closeStoreFailure(persons.readPersonSessionWithStatus),
 			readLiveSessionByToken: closeStoreFailure(persons.readLiveSessionByToken),
 			sessionRowByToken: closeStoreFailure(persons.sessionRowByToken),
 			providerEmailAllowed: closeStoreFailure(persons.providerEmailAllowed),

@@ -13,6 +13,7 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import {
 	createOrganizationFleetCallGuard,
+	createOrganizationRevisionDrainTarget,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { eq } from 'drizzle-orm';
@@ -288,7 +289,7 @@ async function hintDrainPushesEachRowOnce(context: StorageCaseContext): Promise<
 	context.setTime(context.platform.clock.now() + 60_000);
 	const run = await runAuthorizationRevisionDrain({
 		...setup.configuration,
-		prepareFleetCall: createOrganizationFleetCallGuard(setup.configuration),
+		drainOrganization: createOrganizationRevisionDrainTarget(setup.configuration),
 	});
 	context.setTime(context.platform.clock.now() - 60_000);
 	return {

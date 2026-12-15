@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import {
 	member,
+	invitation,
 	organization,
 	organizationIdSchema,
 	createSignInStore,
@@ -14,6 +15,7 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import { openNodeSignInDatabase } from '@agent-collaboration/sign-in-host-node';
 import { createWebSignInCapabilities } from '@agent-collaboration/sign-in-platform-web';
+import { eq } from 'drizzle-orm';
 import { expect, it } from 'vitest';
 
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
@@ -104,6 +106,17 @@ it('the unarmed Node store decorator preserves production results and stored row
 			updatedAt: new Date(now),
 			expiresAt: new Date(now + 60_000),
 		});
+		const invitationId = platform.ids.nextId();
+		await database.insert(invitation).values({
+			id: invitationId,
+			organizationId,
+			email: 'invitee@example.invalid',
+			role: 'member',
+			status: 'pending',
+			expiresAt: new Date(now + 120_000),
+			createdAt: new Date(now),
+			inviterId: personId,
+		});
 		const before = {
 			memberships: await database.select().from(member),
 			audit: await database.select().from(signInAudit),
@@ -139,7 +152,15 @@ it('the unarmed Node store decorator preserves production results and stored row
 				members: [{ name: 'Owner', email: 'owner@example.invalid', role: 'owner' }],
 				memberTotal: 1,
 				offset: 0,
-				invitations: [],
+				invitations: [
+					{
+						id: invitationId,
+						status: 'pending',
+						expiresAt: now + 120_000,
+						email: 'invitee@example.invalid',
+						role: 'member',
+					},
+				],
 			},
 		});
 		expect(
@@ -160,6 +181,32 @@ it('the unarmed Node store decorator preserves production results and stored row
 			audit: await database.select().from(signInAudit),
 			sessions: await database.select().from(session),
 		}).toEqual(before);
+		expect(await store.persons.readPersonSessionWithStatus(personId, sessionId)).toMatchObject({
+			kind: 'available',
+			value: { kind: 'live', current: { session: { token: 'opaque-test-session' } } },
+		});
+		await database.update(user).set({ emailVerified: false }).where(eq(user.id, personId));
+		expect(await store.persons.readPersonSessionWithStatus(personId, sessionId)).toEqual({
+			kind: 'available',
+			value: { kind: 'revoked' },
+		});
+		await database
+			.update(session)
+			.set({ expiresAt: new Date(now) })
+			.where(eq(session.id, sessionId));
+		expect(await store.persons.readPersonSessionWithStatus(personId, sessionId)).toEqual({
+			kind: 'available',
+			value: { kind: 'expired' },
+		});
+		expect(
+			await store.persons.readPersonSessionWithStatus(
+				'33333333-3333-7333-8333-333333333333',
+				sessionId,
+			),
+		).toEqual({
+			kind: 'available',
+			value: { kind: 'revoked' },
+		});
 	} finally {
 		opened.database.close();
 	}

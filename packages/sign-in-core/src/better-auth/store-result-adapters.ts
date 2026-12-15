@@ -2,6 +2,7 @@ import { APIError } from 'better-auth/api';
 
 import type { AgentClientRecords } from '#sign-in-core/agent-clients/change-agent-client';
 import type { ManagementRecordConflict } from '#sign-in-core/storage/agent-registration-store';
+import type { CommittedFenceScope } from '#sign-in-core/storage/authorization-fence-mutations';
 import type { PersonSessionRecords } from '#sign-in-core/storage/models/person-session-records';
 import type { SignInStoreResult } from '#sign-in-core/storage/models/sign-in-database';
 import type { SignInStore } from '#sign-in-core/storage/models/sign-in-store';
@@ -31,8 +32,8 @@ export function personSessionPorts(records: PersonSessionRecords): {
 		import('#sign-in-core/storage/models/person-session-records').LiveOwnerSession | null
 	>;
 	readonly isPersonSessionActive: (personId: string, sessionId: string) => Promise<boolean>;
-	readonly deleteSession: (sessionId: string) => Promise<void>;
-	readonly cleanupUnboundPerson: (personId: string) => Promise<void>;
+	readonly deleteSession: (sessionId: string) => Promise<CommittedFenceScope>;
+	readonly cleanupUnboundPerson: (personId: string) => Promise<CommittedFenceScope>;
 } {
 	return {
 		providerEmailAllowed: async (email, verified) =>

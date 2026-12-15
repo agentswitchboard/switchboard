@@ -2,7 +2,10 @@
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import * as deviceApprovalPage from '#sign-in-core/better-auth/device-approval-page';
+import * as fleetCallGuard from '#sign-in-core/better-auth/organization-fleet-call-guard';
 import * as providerConfiguration from '#sign-in-core/better-auth/provider-configuration';
+import type { ProviderRequestState } from '#sign-in-core/better-auth/provider-request-state';
 import {
 	createSignInHttpHandler,
 	type SignInHttpConfiguration,
@@ -18,6 +21,7 @@ import {
 } from '#sign-in-core/contracts/sign-in-platform';
 import type { SignInSpanAttributes, SignInTracer } from '#sign-in-core/contracts/sign-in-tracing';
 import { mountSignInIslands } from '#sign-in-core/pages/islands/sign-in-pages-island';
+import * as machineClientStore from '#sign-in-core/storage/machine-client-store';
 import { signInSchema } from '#sign-in-core/storage/sign-in-schema';
 import { createSignInStore } from '#sign-in-core/storage/sign-in-store';
 import { availableStoreValue } from '#sign-in-core/storage/store-query-results';
@@ -31,6 +35,7 @@ function createTestHandler(
 	configureStore: (store: SignInHttpConfiguration['store']) => SignInHttpConfiguration['store'] = (
 		store,
 	) => store,
+	machineLogin = false,
 ): (request: Request) => Promise<Response> {
 	const database = drizzle(async () => ({ rows: [] }), { schema: signInSchema });
 	const platform = {
@@ -68,6 +73,15 @@ function createTestHandler(
 		ownerCliClientId: 'owner-cli',
 		ownerCliRedirectUri: 'http://127.0.0.1/callback',
 		turnstile: { kind: 'local', siteKey: 'test-only-site-key' },
+		...(machineLogin
+			? {
+					machineLogin: {
+						routerClientId: '11111111-1111-7111-8111-111111111114',
+						machineAudience: 'https://central.example.invalid/machine',
+						linkUrlTemplate: 'https://central.example.invalid/organizations/{organization_id}',
+					},
+				}
+			: {}),
 	});
 	const store = createSignInStore({
 		openDatabase: () => database,
@@ -301,4 +315,77 @@ it('refuses bearer authorization before any cookie session lookup', async () => 
 	expect(response.status).toBe(403);
 	expect(response.headers.get('cache-control')).toBe('no-store');
 	expect(await response.json()).toEqual({ kind: 'refused' });
+});
+
+it('isolates nested device sign-in cleanup and forwards its committed fence to the deferred drain', async () => {
+	const outerSession = { personId: 'outer-person', sessionId: 'outer-session' };
+	const innerSession = { personId: 'inner-person', sessionId: 'inner-session' };
+	const deletedSessions: string[] = [];
+	const remainingSessions = new Set([outerSession.sessionId, innerSession.sessionId]);
+	const deferred: Promise<unknown>[] = [];
+	const providerInitializations: Promise<unknown>[] = [];
+	const providerStates: ProviderRequestState[] = [];
+	vi.spyOn(machineClientStore, 'initializeRouterDeviceLoginClient').mockResolvedValue();
+	const drainOrganization = vi.fn(async () => ({ kind: 'not-attempted' }) as const);
+	vi.spyOn(fleetCallGuard, 'createOrganizationRevisionDrainTarget').mockReturnValue(
+		drainOrganization,
+	);
+	const createProvider = providerConfiguration.createSignInProvider;
+	let providersCreated = 0;
+	vi.spyOn(providerConfiguration, 'createSignInProvider').mockImplementation((props) => {
+		const provider = createProvider(props);
+		providerInitializations.push(provider.$context);
+		providerStates.push(props.requestState);
+		providersCreated += 1;
+		if (providersCreated === 1) props.requestState.issuedSessions.push(outerSession);
+		else
+			vi.spyOn(provider, 'handler').mockImplementation(async () => {
+				props.requestState.issuedSessions.push(innerSession);
+				props.requestState.committedFenceOrganizations.add(organizationId);
+				throw new Error('inner provider failed after committing a fence');
+			});
+		return provider;
+	});
+	vi.spyOn(deviceApprovalPage, 'respondToDeviceApprovalPage').mockImplementation(
+		async ({ signIn }) => signIn(new Request(`${issuer}/api/auth/get-session`)),
+	);
+	const handler = createTestHandler(
+		{
+			deferAfterResponse: (job) => {
+				deferred.push(job);
+			},
+		},
+		(store) => ({
+			...store,
+			persons: {
+				...store.persons,
+				deleteSession: async (sessionId) => {
+					deletedSessions.push(sessionId);
+					remainingSessions.delete(sessionId);
+					return availableStoreValue({ organizationIds: [] });
+				},
+			},
+			revisionDelivery: {
+				...store.revisionDelivery,
+				readPending: async () =>
+					availableStoreValue({ organizations: [], persons: [], blockedOrganizationIds: [] }),
+			},
+		}),
+		true,
+	);
+
+	const response = await handler(new Request(`${issuer}/device`));
+	await Promise.all(deferred);
+	await Promise.all(providerInitializations);
+
+	expect(response.status).toBe(503);
+	expect(providersCreated).toBe(2);
+	expect(providerStates[0]).not.toBe(providerStates[1]);
+	expect(providerStates[0]?.issuedSessions).toEqual([outerSession]);
+	expect(providerStates[0]?.createdUserIds).toEqual([]);
+	expect([...(providerStates[0]?.committedFenceOrganizations ?? [])]).toEqual([organizationId]);
+	expect(deletedSessions).toEqual([innerSession.sessionId]);
+	expect([...remainingSessions]).toEqual([outerSession.sessionId]);
+	expect(deferred).toHaveLength(1);
+	expect(drainOrganization).toHaveBeenCalledExactlyOnceWith(organizationId);
 });

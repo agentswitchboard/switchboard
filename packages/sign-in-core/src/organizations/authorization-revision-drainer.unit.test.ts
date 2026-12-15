@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import type {
 	AuthorizationRevisionPush,
@@ -9,11 +9,14 @@ import {
 	deliverOrganizationRevisions,
 	runAuthorizationRevisionDrain,
 } from '#sign-in-core/organizations/authorization-revision-drainer';
+import { drainDueOrganizationRevisions } from '#sign-in-core/organizations/organization-fleet-call';
+import type { OrganizationStampRecords } from '#sign-in-core/organizations/organization-stamp-renewal';
 import type {
 	AuthorizationRevisionDeliveryRecords,
 	PendingOrganizationRevision,
 	PendingPersonRevision,
 } from '#sign-in-core/storage/authorization-revision-delivery-store';
+import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 const now = 2_208_988_800_000;
 const organizationId = '019a3dce-2000-7000-8000-000000000001';
@@ -67,18 +70,29 @@ function fakeStore(rows: {
 		state,
 		store: {
 			// On use (an organization given) every unacknowledged row counts, whatever its wait.
-			readPending: async ({ organizationId: scope }) => ({
+			readPending: async ({ kind, organizationId: scope }) => ({
 				kind: 'available',
 				value: {
+					blockedOrganizationIds:
+						kind === 'due' && scope !== undefined
+							? rows.organizations
+									.filter(
+										(row) =>
+											row.organizationId === scope &&
+											pending(row.organizationId, true) &&
+											!pending(row.organizationId, false),
+									)
+									.map((row) => row.organizationId)
+							: [],
 					organizations: rows.organizations.filter(
 						(row) =>
 							(scope === undefined || row.organizationId === scope) &&
-							pending(row.organizationId, scope !== undefined),
+							pending(row.organizationId, kind === 'all-unacknowledged-for-organization'),
 					),
 					persons: rows.persons.filter(
 						(row) =>
 							(scope === undefined || row.organizationId === scope) &&
-							pending(row.subjectId, scope !== undefined),
+							pending(row.subjectId, kind === 'all-unacknowledged-for-organization'),
 					),
 				},
 			}),
@@ -105,6 +119,7 @@ function fakeStore(rows: {
 				return { kind: 'available', value: undefined };
 			},
 			readSynchronization: async () => ({ kind: 'available', value: 'pending' }),
+			forgetCentralAcknowledgements: async () => ({ kind: 'available', value: undefined }),
 		},
 	};
 }
@@ -162,6 +177,7 @@ it('pushes the organization row before the person row and records each ACK centr
 	}));
 	// Act
 	const run = await deliverOrganizationRevisions({
+		kind: 'all-unacknowledged-for-organization',
 		store,
 		centralClient: central.client,
 		clock,
@@ -192,6 +208,7 @@ it.each<AuthorizationRevisionPushAnswer>([
 	const { store, state } = fakeStore({ organizations: [], persons: [personRow] });
 	const central = centralAnswering(() => answer);
 	const run = await deliverOrganizationRevisions({
+		kind: 'all-unacknowledged-for-organization',
 		store,
 		centralClient: central.client,
 		clock,
@@ -214,6 +231,7 @@ it('holds a person row back while its organization row is undelivered in the sam
 			: { kind: 'acknowledged', acknowledgedRevision: push.revision },
 	);
 	await deliverOrganizationRevisions({
+		kind: 'all-unacknowledged-for-organization',
 		store,
 		centralClient: central.client,
 		clock,
@@ -240,6 +258,7 @@ it('resends an already-ACKed organization row when central lacks its floor, then
 	});
 	// Act
 	await deliverOrganizationRevisions({
+		kind: 'all-unacknowledged-for-organization',
 		store,
 		centralClient: central.client,
 		clock,
@@ -256,6 +275,7 @@ it('reports an ACK above the current revision as a discrepancy and records nothi
 	const { store, state } = fakeStore({ organizations: [], persons: [personRow] });
 	const central = centralAnswering(() => ({ kind: 'acknowledged', acknowledgedRevision: 9 }));
 	const run = await deliverOrganizationRevisions({
+		kind: 'all-unacknowledged-for-organization',
 		store,
 		centralClient: central.client,
 		clock,
@@ -269,6 +289,7 @@ it('reports an ACK above the current revision as a discrepancy and records nothi
 it('treats a thrown push like a lost reply', async (): Promise<void> => {
 	const { store, state } = fakeStore({ organizations: [], persons: [personRow] });
 	const run = await deliverOrganizationRevisions({
+		kind: 'all-unacknowledged-for-organization',
 		store,
 		centralClient: {
 			pushAuthorizationRevision: async () => {
@@ -301,25 +322,87 @@ it('the hint drain runs one guard per organization with rows due and logs the to
 	const run = await runAuthorizationRevisionDrain({
 		store: { revisionDelivery: store },
 		platform: { log: (observation) => logged.push(observation) },
-		prepareFleetCall: async (id) => {
+		priorityOrganizationIds: [otherOrganizationId, otherOrganizationId],
+		drainOrganization: async (id) => {
 			guarded.push(id);
 			return id === organizationId
-				? {
-						kind: 'ready',
-						renewal: { kind: 'current' },
-						revisions: { kind: 'delivered', acknowledged: 2, deferred: 0, discrepancies: 0 },
-					}
-				: {
-						kind: 'unavailable',
-						renewal: { kind: 'sent-expired' },
-						revisions: { kind: 'not-attempted' },
-					};
+				? { kind: 'delivered', acknowledged: 2, deferred: 0, discrepancies: 0 }
+				: { kind: 'not-attempted' };
 		},
 	});
 	// Assert: each organization once, in order; a not-attempted organization counts as deferred.
-	expect(guarded).toEqual([organizationId, otherOrganizationId]);
+	expect(guarded).toEqual([otherOrganizationId, organizationId]);
 	expect(run).toEqual({ kind: 'complete', acknowledged: 2, deferred: 1, discrepancies: 0 });
 	expect(logged).toEqual([
 		{ kind: 'authorization-drain-summary', acknowledged: 2, deferred: 1, discrepancies: 0 },
 	]);
 });
+
+it('due delivery never pushes a person ahead of its backed-off organization fence', async () => {
+	const { store, state } = fakeStore({ organizations: [organizationRow], persons: [personRow] });
+	const backedOff = state.get(organizationId);
+	if (backedOff === undefined) throw new Error('Missing fixture fence');
+	backedOff.nextAttemptAt = now + 60_000;
+	const central = centralAnswering((push) => ({
+		kind: 'acknowledged',
+		acknowledgedRevision: push.revision,
+	}));
+	const result = await deliverOrganizationRevisions({
+		store,
+		centralClient: central.client,
+		clock,
+		deadline: unreached(),
+		organizationId,
+		kind: 'due',
+	});
+	expect(central.pushed).toEqual([]);
+	expect(state.get(personRow.subjectId)?.acknowledgedRevision).toBe(3);
+	expect(result).toEqual({ kind: 'pending', acknowledged: 0, deferred: 1, discrepancies: 0 });
+});
+
+it.each(['all-blocked', 'zero-due'] as const)(
+	'background %s exits before stamp renewal and preserves person retry time',
+	async (scenario) => {
+		const { store, state } = fakeStore({ organizations: [organizationRow], persons: [personRow] });
+		const fence = state.get(organizationId);
+		const person = state.get(personRow.subjectId);
+		if (fence === undefined || person === undefined) throw new Error('Missing fixture rows');
+		fence.nextAttemptAt = now + 60_000;
+		if (scenario === 'zero-due') person.nextAttemptAt = now + 60_000;
+		const unexpected = vi.fn(async (): Promise<never> => {
+			throw new Error('Early exit must not renew or push');
+		});
+		const stamps = {
+			readStampRecord: unexpected,
+			seedConfirmedStamp: unexpected,
+			recordUnsentTry: unexpected,
+			forgetConfirmedStamp: unexpected,
+			claimSentStamp: unexpected,
+			confirmSentStamp: unexpected,
+			recordStampTry: unexpected,
+		} satisfies OrganizationStampRecords;
+		const result = await drainDueOrganizationRevisions({
+			revisions: store,
+			stamps,
+			organizationId: organizationIdSchema.parse(organizationId),
+			centralClient: {
+				pushAuthorizationRevision: unexpected,
+				provisionOrganization: unexpected,
+				readStatementDigest: unexpected,
+			},
+			clock,
+			crypto: globalThis.crypto,
+			deadline: unreached(),
+			currentSigningKeyId: 'fixture-key',
+			sign: unexpected,
+		});
+		expect(result).toEqual({
+			kind: scenario === 'zero-due' ? 'delivered' : 'pending',
+			acknowledged: 0,
+			deferred: 0,
+			discrepancies: 0,
+		});
+		expect(unexpected).not.toHaveBeenCalled();
+		expect(person.nextAttemptAt).toBe(scenario === 'zero-due' ? now + 60_000 : now);
+	},
+);

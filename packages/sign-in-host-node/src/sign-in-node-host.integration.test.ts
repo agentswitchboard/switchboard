@@ -16,6 +16,7 @@ import {
 } from '@agent-collaboration/sign-in-core';
 import {
 	createOrganizationFleetCallGuard,
+	createOrganizationRevisionDrainTarget,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { afterAll, expect, it, vi } from 'vitest';
@@ -28,7 +29,7 @@ import { startNodeSignInHost } from '#sign-in-host-node/sign-in-node-host';
 async function drainLikeTheHint(configuration: SignInHttpConfiguration): Promise<void> {
 	await runAuthorizationRevisionDrain({
 		...configuration,
-		prepareFleetCall: createOrganizationFleetCallGuard(configuration),
+		drainOrganization: createOrganizationRevisionDrainTarget(configuration),
 	});
 }
 

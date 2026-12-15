@@ -42,6 +42,26 @@ type CallRefusal<Name extends PersonLinkCallName> = Extract<
 	{ result: 'refused' }
 >['reason'];
 type Scope = Pick<PersonLinkSnapshot, 'organizationId' | 'sessionGeneration'>;
+// Share wire names across factories and invalidation to keep the browser bundle within budget.
+const listOrganizationMachines = 'listOrganizationMachines';
+const listOrganizationWorkspaces = 'listOrganizationWorkspaces';
+const readOrganizationChangeRecords = 'readOrganizationChangeRecords';
+const lookupOrganizationWorkspace = 'lookupOrganizationWorkspace';
+const listPersonApprovals = 'listPersonApprovals';
+const readPersonApproval = 'readPersonApproval';
+const personSessionApproval = 'personSessionApproval';
+const listWorkspaceThreads = 'listWorkspaceThreads';
+const fetchPersonInbox = 'fetchPersonInbox';
+const listThreadPosts = 'listThreadPosts';
+const workspaceJoinRequest = 'workspaceJoinRequest';
+const workspaceMembership = 'workspaceMembership';
+const setMachineWorkspaceAllowance = 'setMachineWorkspaceAllowance';
+const createOrganizationWorkspace = 'createOrganizationWorkspace';
+const revokeOrganizationMachineEnrollment = 'revokeOrganizationMachineEnrollment';
+const decidePersonApproval = 'decidePersonApproval';
+const postToThread = 'postToThread';
+const sendPersonDirectNudge = 'sendPersonDirectNudge';
+
 const centralReadOptions = { staleTime: 15_000, gcTime: 300_000 } as const;
 const options = {
 	retry: false,
@@ -94,7 +114,7 @@ export function organizationAdminOverviewQueryOptions(
 		queryKey: centralQueryKey(
 			scope.sessionGeneration,
 			scope.organizationId,
-			'readOrganizationChangeRecords',
+			readOrganizationChangeRecords,
 			{ overview: true },
 		),
 		queryFn: async () => {
@@ -128,14 +148,14 @@ function readFactory<Name extends PersonLinkCallName>(call: Name): ReadFactory<N
 			queryFn: read,
 		});
 }
-export const organizationMachinesQueryOptions = readFactory('listOrganizationMachines');
-export const boardsDirectoryQueryOptions = readFactory('listOrganizationWorkspaces');
-export const approvalsInboxQueryOptions = readFactory('listPersonApprovals');
-export const focusedApprovalQueryOptions = readFactory('readPersonApproval');
-export const sessionApprovalsQueryOptions = readFactory('personSessionApproval');
-export const boardsThreadsQueryOptions = readFactory('listWorkspaceThreads');
-export const boardsInboxQueryOptions = readFactory('fetchPersonInbox');
-export const threadPostsQueryOptions = readFactory('listThreadPosts');
+export const organizationMachinesQueryOptions = readFactory(listOrganizationMachines);
+export const boardsDirectoryQueryOptions = readFactory(listOrganizationWorkspaces);
+export const approvalsInboxQueryOptions = readFactory(listPersonApprovals);
+export const focusedApprovalQueryOptions = readFactory(readPersonApproval);
+export const sessionApprovalsQueryOptions = readFactory(personSessionApproval);
+export const boardsThreadsQueryOptions = readFactory(listWorkspaceThreads);
+export const boardsInboxQueryOptions = readFactory(fetchPersonInbox);
+export const threadPostsQueryOptions = readFactory(listThreadPosts);
 
 type WriteFactory<Name extends PersonLinkCallName> = (
 	scope: Scope,
@@ -156,41 +176,74 @@ function writeFactory<Name extends PersonLinkCallName>(call: Name): WriteFactory
 	};
 }
 export const setMachineWorkspaceAllowanceMutationOptions = writeFactory(
-	'setMachineWorkspaceAllowance',
+	setMachineWorkspaceAllowance,
 );
-export const createWorkspaceMutationOptions = writeFactory('createOrganizationWorkspace');
+export const createWorkspaceMutationOptions = writeFactory(createOrganizationWorkspace);
 export const revokeMachineEnrollmentMutationOptions = writeFactory(
-	'revokeOrganizationMachineEnrollment',
+	revokeOrganizationMachineEnrollment,
 );
-export const decideApprovalMutationOptions = writeFactory('decidePersonApproval');
-export const decideSessionApprovalMutationOptions = writeFactory('personSessionApproval');
-export const composeSendMutationOptions = writeFactory('postToThread');
+export const decideApprovalMutationOptions = writeFactory(decidePersonApproval);
+export const decideSessionApprovalMutationOptions = writeFactory(personSessionApproval);
+export const composeSendMutationOptions = writeFactory(postToThread);
 
 const reads: { [Name in PersonLinkCallName]?: ReadFactory<Name> } = {
-	listOrganizationMachines: organizationMachinesQueryOptions,
-	listOrganizationWorkspaces: boardsDirectoryQueryOptions,
-	readOrganizationChangeRecords: readFactory('readOrganizationChangeRecords'),
-	lookupOrganizationWorkspace: readFactory('lookupOrganizationWorkspace'),
-	listPersonApprovals: approvalsInboxQueryOptions,
-	readPersonApproval: focusedApprovalQueryOptions,
-	personSessionApproval: sessionApprovalsQueryOptions,
-	listWorkspaceThreads: boardsThreadsQueryOptions,
-	fetchPersonInbox: boardsInboxQueryOptions,
-	listThreadPosts: threadPostsQueryOptions,
-	workspaceJoinRequest: readFactory('workspaceJoinRequest'),
-	workspaceMembership: readFactory('workspaceMembership'),
+	[listOrganizationMachines]: organizationMachinesQueryOptions,
+	[listOrganizationWorkspaces]: boardsDirectoryQueryOptions,
+	[readOrganizationChangeRecords]: readFactory(readOrganizationChangeRecords),
+	[lookupOrganizationWorkspace]: readFactory(lookupOrganizationWorkspace),
+	[listPersonApprovals]: approvalsInboxQueryOptions,
+	[readPersonApproval]: focusedApprovalQueryOptions,
+	[personSessionApproval]: sessionApprovalsQueryOptions,
+	[listWorkspaceThreads]: boardsThreadsQueryOptions,
+	[fetchPersonInbox]: boardsInboxQueryOptions,
+	[listThreadPosts]: threadPostsQueryOptions,
+	[workspaceJoinRequest]: readFactory(workspaceJoinRequest),
+	[workspaceMembership]: readFactory(workspaceMembership),
 };
 const writes: { [Name in PersonLinkCallName]?: WriteFactory<Name> } = {
-	setMachineWorkspaceAllowance: setMachineWorkspaceAllowanceMutationOptions,
-	createOrganizationWorkspace: createWorkspaceMutationOptions,
-	revokeOrganizationMachineEnrollment: revokeMachineEnrollmentMutationOptions,
-	decidePersonApproval: decideApprovalMutationOptions,
-	personSessionApproval: decideSessionApprovalMutationOptions,
-	postToThread: composeSendMutationOptions,
-	sendPersonDirectNudge: writeFactory('sendPersonDirectNudge'),
-	workspaceJoinRequest: writeFactory('workspaceJoinRequest'),
-	workspaceMembership: writeFactory('workspaceMembership'),
+	[setMachineWorkspaceAllowance]: setMachineWorkspaceAllowanceMutationOptions,
+	[createOrganizationWorkspace]: createWorkspaceMutationOptions,
+	[revokeOrganizationMachineEnrollment]: revokeMachineEnrollmentMutationOptions,
+	[decidePersonApproval]: decideApprovalMutationOptions,
+	[personSessionApproval]: decideSessionApprovalMutationOptions,
+	[postToThread]: composeSendMutationOptions,
+	[sendPersonDirectNudge]: writeFactory(sendPersonDirectNudge),
+	[workspaceJoinRequest]: writeFactory(workspaceJoinRequest),
+	[workspaceMembership]: writeFactory(workspaceMembership),
 };
+
+function invalidationTargetsForMutation(
+	call: PersonLinkCallName,
+): 'organization-namespace' | readonly PersonLinkCallName[] {
+	switch (call) {
+		case postToThread:
+			return [listThreadPosts, listWorkspaceThreads, fetchPersonInbox];
+		case sendPersonDirectNudge:
+			return [fetchPersonInbox];
+		case decidePersonApproval:
+			return [listPersonApprovals, readPersonApproval];
+		case personSessionApproval:
+			return [personSessionApproval];
+		case setMachineWorkspaceAllowance:
+		case createOrganizationWorkspace:
+		case revokeOrganizationMachineEnrollment:
+		case workspaceMembership:
+		case workspaceJoinRequest:
+			return 'organization-namespace';
+		case listOrganizationMachines:
+		case fetchPersonInbox:
+		case listOrganizationWorkspaces:
+		case listPersonApprovals:
+		case listThreadPosts:
+		case listWorkspaceThreads:
+		case lookupOrganizationWorkspace:
+		case readOrganizationChangeRecords:
+		case readPersonApproval:
+			return [];
+		default:
+			return call satisfies never;
+	}
+}
 
 interface QueryLinkOptions extends Pick<
 	PersonLinkStore,
@@ -208,12 +261,12 @@ interface QueryLinkOptions extends Pick<
 function retainedWriteKey(request: OrganizationAdminCall<PersonLinkCallName>): string | undefined {
 	const { call, body } = request;
 	switch (call) {
-		case 'decidePersonApproval':
+		case decidePersonApproval:
 			return 'requestId' in body ? call + body.requestId : undefined;
-		case 'personSessionApproval':
+		case personSessionApproval:
 			return 'approvalId' in body ? call + body.approvalId : undefined;
-		case 'workspaceMembership':
-		case 'workspaceJoinRequest':
+		case workspaceMembership:
+		case workspaceJoinRequest:
 			return 'operation' in body
 				? JSON.stringify([
 						call,
@@ -223,24 +276,24 @@ function retainedWriteKey(request: OrganizationAdminCall<PersonLinkCallName>): s
 						'joinRequestId' in body ? body.joinRequestId : null,
 					])
 				: undefined;
-		case 'setMachineWorkspaceAllowance':
+		case setMachineWorkspaceAllowance:
 			return 'machineId' in body && 'workspaceId' in body
 				? JSON.stringify([call, body.machineId, body.workspaceId])
 				: undefined;
-		case 'revokeOrganizationMachineEnrollment':
+		case revokeOrganizationMachineEnrollment:
 			return 'enrollmentId' in body ? call + ':' + body.enrollmentId : undefined;
-		case 'listOrganizationMachines':
-		case 'createOrganizationWorkspace':
-		case 'postToThread':
-		case 'sendPersonDirectNudge':
-		case 'fetchPersonInbox':
-		case 'listOrganizationWorkspaces':
-		case 'listPersonApprovals':
-		case 'listThreadPosts':
-		case 'listWorkspaceThreads':
-		case 'lookupOrganizationWorkspace':
-		case 'readOrganizationChangeRecords':
-		case 'readPersonApproval':
+		case listOrganizationMachines:
+		case createOrganizationWorkspace:
+		case postToThread:
+		case sendPersonDirectNudge:
+		case fetchPersonInbox:
+		case listOrganizationWorkspaces:
+		case listPersonApprovals:
+		case listThreadPosts:
+		case listWorkspaceThreads:
+		case lookupOrganizationWorkspace:
+		case readOrganizationChangeRecords:
+		case readPersonApproval:
 			return undefined;
 		default:
 			return call satisfies never;
@@ -301,7 +354,7 @@ export function createQueryLink(input: QueryLinkOptions): OrganizationAdminLink 
 					if (
 						'result' in answer &&
 						answer.result === 'refused' &&
-						call !== 'readOrganizationChangeRecords'
+						call !== readOrganizationChangeRecords
 					) {
 						throw new PersonLinkQueryFailure({ kind: 'call-refused', reason: answer.reason });
 					}
@@ -325,8 +378,13 @@ export function createQueryLink(input: QueryLinkOptions): OrganizationAdminLink 
 				if (!input.isActive()) return { kind: 'signed-out' };
 				// Leave outstanding readers to drain. The domain clients refresh their
 				// affected lists after a write and retain terminal decisions over older pages.
+				const namespace = ['central', scope.sessionGeneration, scope.organizationId] as const;
+				const targets = invalidationTargetsForMutation(call);
 				await queryClient.invalidateQueries({
-					queryKey: ['central', scope.sessionGeneration, scope.organizationId],
+					queryKey: namespace,
+					predicate: (query) =>
+						targets === 'organization-namespace' ||
+						targets.some((target) => query.queryKey[3] === target),
 					refetchType: 'none',
 				});
 				return result;

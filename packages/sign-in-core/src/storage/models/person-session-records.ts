@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
+import type { CommittedFenceScope } from '#sign-in-core/storage/authorization-fence-mutations';
 import type { SignInStoreResult } from '#sign-in-core/storage/models/sign-in-database';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
@@ -38,7 +39,16 @@ export type SessionRowPresence =
 	| { readonly kind: 'present'; readonly id: string }
 	| { readonly kind: 'absent' };
 
+export type PersonSessionStatus =
+	| { readonly kind: 'live'; readonly current: LiveOwnerSession }
+	| { readonly kind: 'expired' }
+	| { readonly kind: 'revoked' };
+
 export interface PersonSessionRecords {
+	readonly readPersonSessionWithStatus: (
+		personId: string,
+		sessionId: string,
+	) => Promise<SignInStoreResult<PersonSessionStatus>>;
 	readonly readLiveSessionByToken: (
 		token: string,
 	) => Promise<SignInStoreResult<TokenlessPersonSession | null>>;
@@ -65,6 +75,8 @@ export interface PersonSessionRecords {
 		personId: string,
 		sessionId: string,
 	) => Promise<SignInStoreResult<boolean>>;
-	readonly deleteSession: (sessionId: string) => Promise<SignInStoreResult<void>>;
-	readonly cleanupUnboundPerson: (personId: string) => Promise<SignInStoreResult<void>>;
+	readonly deleteSession: (sessionId: string) => Promise<SignInStoreResult<CommittedFenceScope>>;
+	readonly cleanupUnboundPerson: (
+		personId: string,
+	) => Promise<SignInStoreResult<CommittedFenceScope>>;
 }

@@ -2,8 +2,13 @@ import { and, eq, exists, getTableColumns, gt, notExists, or, sql } from 'drizzl
 import { z } from 'zod';
 
 import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
-import { createAuthorizationFenceMutations } from '#sign-in-core/storage/authorization-fence-mutations';
+import { atomicStoreRows } from '#sign-in-core/storage/atomic-store-rows';
 import {
+	createAuthorizationFenceMutations,
+	type CommittedFenceScope,
+} from '#sign-in-core/storage/authorization-fence-mutations';
+import {
+	liveOwnerSessionSchema,
 	storedSessionSchema,
 	storedUserSchema,
 	tokenlessPersonSessionSchema,
@@ -88,38 +93,36 @@ export function createPersonSessionStore(props: {
 			? availableStoreValue(false)
 			: providerEmailAllowed(person.value.email, person.value.emailVerified);
 	}
+	async function readPersonSessionWithStatus(
+		personId: string,
+		sessionId: string,
+	): ReturnType<PersonSessionRecords['readPersonSessionWithStatus']> {
+		const current = await readStoreValue(
+			async () =>
+				(
+					await database()
+						.select({ session: getTableColumns(session), user: getTableColumns(user) })
+						.from(session)
+						.innerJoin(user, eq(session.userId, user.id))
+						.where(and(eq(session.id, sessionId), eq(session.userId, personId)))
+						.limit(1)
+				)[0] ?? null,
+			liveOwnerSessionSchema.nullable(),
+		);
+		if (current.kind === 'store-unavailable') return current;
+		if (current.value === null) return availableStoreValue({ kind: 'revoked' });
+		if (current.value.session.expiresAt.getTime() <= props.platform.clock.now())
+			return availableStoreValue({ kind: 'expired' });
+		if (!current.value.user.emailVerified) return availableStoreValue({ kind: 'revoked' });
+		return availableStoreValue({ kind: 'live', current: current.value });
+	}
 	async function readCurrentSession(
 		personId: string,
 		sessionId: string,
 	): Promise<SignInStoreResult<LiveOwnerSession | null>> {
-		const [current, person] = await Promise.all([
-			readStoreValue(
-				async () =>
-					(
-						await database()
-							.select()
-							.from(session)
-							.where(and(eq(session.id, sessionId), eq(session.userId, personId)))
-							.limit(1)
-					)[0] ?? null,
-				storedSessionSchema.nullable(),
-			),
-			readStoreValue(
-				async () =>
-					(await database().select().from(user).where(eq(user.id, personId)).limit(1))[0] ?? null,
-				storedUserSchema.nullable(),
-			),
-		]);
-		if (current.kind === 'store-unavailable') return current;
-		if (person.kind === 'store-unavailable') return person;
-		if (
-			current.value === null ||
-			person.value === null ||
-			!person.value.emailVerified ||
-			current.value.expiresAt.getTime() <= props.platform.clock.now()
-		)
-			return availableStoreValue(null);
-		return availableStoreValue({ session: current.value, user: person.value });
+		const result = await readPersonSessionWithStatus(personId, sessionId);
+		if (result.kind === 'store-unavailable') return result;
+		return availableStoreValue(result.value.kind === 'live' ? result.value.current : null);
 	}
 	return {
 		async isPersonOrganizationSessionActive(
@@ -183,6 +186,7 @@ export function createPersonSessionStore(props: {
 			);
 		},
 		readPersonSession: readCurrentSession,
+		readPersonSessionWithStatus,
 		providerEmailAllowed,
 		ensurePersonActive,
 		async isPersonSessionActive(personId, sessionId): Promise<SignInStoreResult<boolean>> {
@@ -233,19 +237,19 @@ export function createPersonSessionStore(props: {
 				? availableStoreValue(owner.value.length === 1 ? current.value : null)
 				: owner;
 		},
-		async deleteSession(sessionId): Promise<SignInStoreResult<void>> {
+		async deleteSession(sessionId): Promise<SignInStoreResult<CommittedFenceScope>> {
 			// Release-fence cleanup ends a session like sign-out does: its person's fences move with it.
 			try {
-				await createAuthorizationFenceMutations(props).deleteRows(
+				const deleted = await createAuthorizationFenceMutations(props).deleteRows(
 					'session',
 					eq(session.id, sessionId),
 				);
-				return availableStoreValue(undefined);
+				return availableStoreValue(deleted.committedFence);
 			} catch (error) {
 				return storeFailure(error);
 			}
 		},
-		async cleanupUnboundPerson(personId): Promise<SignInStoreResult<void>> {
+		async cleanupUnboundPerson(personId): Promise<SignInStoreResult<CommittedFenceScope>> {
 			try {
 				const now = new Date(props.platform.clock.now());
 				const deletable = and(
@@ -296,11 +300,14 @@ export function createPersonSessionStore(props: {
 							exists(database().select({ id: user.id }).from(user).where(deletable)),
 						),
 					)
-					.returning({ id: personOrganizationAuthorizationRevisions.id });
+					.returning({ organizationId: personOrganizationAuthorizationRevisions.organizationId });
 				const outcome = await props.platform.runAtomically([fences, deletion]);
-				return outcome.kind === 'committed'
-					? availableStoreValue(undefined)
-					: { kind: 'store-unavailable', reason: outcome.reason };
+				const changed = atomicStoreRows(outcome, 0, z.object({ organizationId: z.string() }));
+				return changed.kind === 'store-unavailable'
+					? changed
+					: availableStoreValue({
+							organizationIds: [...new Set(changed.value.map((row) => row.organizationId))],
+						});
 			} catch (error) {
 				return storeFailure(error);
 			}

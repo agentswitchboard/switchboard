@@ -18,7 +18,7 @@ import {
 import { respondToOrganizationAdminPage } from '#sign-in-core/better-auth/organization-admin-http-route';
 import { organizationAdminPagePath } from '#sign-in-core/better-auth/organization-admin-page';
 import {
-	createOrganizationFleetCallGuard,
+	createOrganizationRevisionDrainTarget,
 	createOrganizationFleetCallRunner,
 } from '#sign-in-core/better-auth/organization-fleet-call-guard';
 import { organizationChoiceAllows } from '#sign-in-core/better-auth/organization-permission-check';
@@ -32,6 +32,7 @@ import {
 } from '#sign-in-core/better-auth/provider-configuration';
 import {
 	createProviderRequestState,
+	recordCommittedFences,
 	type ProviderRequestState,
 } from '#sign-in-core/better-auth/provider-request-state';
 import { readProviderRouterBody } from '#sign-in-core/better-auth/provider-router-body';
@@ -178,12 +179,13 @@ export function createSignInHttpHandler(
 			return await respondToSignInRequest(incomingRequest, state);
 		} finally {
 			// r3 section 5: a committed fence change hints a bounded drain once the response is ready;
-			// the periodic drain recovers a lost hint.
-			if (state.authorizationFenceCommitted)
+			// its global due scan also recovers prior deferred rows and missed hints.
+			if (state.committedFenceOrganizations.size > 0)
 				options.deferAfterResponse?.(
 					runAuthorizationRevisionDrain({
 						...configuration,
-						prepareFleetCall: createOrganizationFleetCallGuard(configuration),
+						drainOrganization: createOrganizationRevisionDrainTarget(configuration),
+						priorityOrganizationIds: [...state.committedFenceOrganizations],
 					}),
 				);
 		}
@@ -341,7 +343,16 @@ export function createSignInHttpHandler(
 						requestState: state,
 						authority: { kind: 'public' },
 					}),
-					signIn: (inner) => respondToSignInRequest(inner, createProviderRequestState()),
+					signIn: async (inner) => {
+						const innerState = createProviderRequestState();
+						try {
+							return await respondToSignInRequest(inner, innerState);
+						} finally {
+							recordCommittedFences(state, {
+								organizationIds: [...innerState.committedFenceOrganizations],
+							});
+						}
+					},
 				});
 			}
 			passkeyAuditPending = url.pathname === '/api/auth/passkey/verify-authentication';
@@ -739,8 +750,12 @@ export function createSignInHttpHandler(
 							organizationId,
 						),
 					),
-				deleteSession: persons.deleteSession,
-				cleanupUnboundPerson: persons.cleanupUnboundPerson,
+				deleteSession: async (sessionId) => {
+					recordCommittedFences(state, await persons.deleteSession(sessionId));
+				},
+				cleanupUnboundPerson: async (personId) => {
+					recordCommittedFences(state, await persons.cleanupUnboundPerson(personId));
+				},
 			};
 			const response = await handleSignInRequest({
 				request,
@@ -832,12 +847,15 @@ export function createSignInHttpHandler(
 				approvalRequestId: factorRoute ? (approvalRequestId ?? undefined) : undefined,
 			});
 		} catch {
-			await Promise.allSettled(
+			const deletedSessions = await Promise.allSettled(
 				state.issuedSessions.map((session) => persons.deleteSession(session.sessionId)),
 			);
-			await Promise.allSettled(
+			const deletedPeople = await Promise.allSettled(
 				state.createdUserIds.map((personId) => persons.cleanupUnboundPerson(personId)),
 			);
+			for (const result of [...deletedSessions, ...deletedPeople]) {
+				if (result.status === 'fulfilled') recordCommittedFences(state, result.value);
+			}
 			if (passkeyAuditPending)
 				// A release rejection skips completion. Attempt its failed record after cleanup;
 				// either an unavailable store result or a rejection still leaves the same 503.
