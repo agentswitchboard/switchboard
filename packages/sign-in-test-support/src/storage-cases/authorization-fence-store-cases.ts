@@ -126,6 +126,12 @@ async function unboundPersonDeletionInactivatesPairs(
 	// Assert data
 	return {
 		cleaned: cleaned.kind,
+		cleanedOrganizationIds:
+			cleaned.kind === 'available'
+				? cleaned.value.organizationIds.map((organizationId) =>
+						organizationId === removed ? 'removed' : organizationId,
+					)
+				: null,
 		deletedUserRows: (await context.openDatabase().select().from(user).where(eq(user.id, personId)))
 			.length,
 		retainedPairs: (await pairsOf(context, personId)).map(({ revision, state }) => ({
@@ -133,6 +139,8 @@ async function unboundPersonDeletionInactivatesPairs(
 			state,
 		})),
 		protectedCleanup: protectedCleanup.kind,
+		protectedOrganizationIds:
+			protectedCleanup.kind === 'available' ? protectedCleanup.value.organizationIds : null,
 		boundUnchanged: JSON.stringify(await pairsOf(context, boundId)) === JSON.stringify(boundBefore),
 	};
 }
@@ -165,9 +173,11 @@ export const authorizationFenceStoreCases: readonly StorageCaseDefinition[] = [
 		// r3 section 3, user delete: increment all that person's retained pairs; inactive.
 		expected: {
 			cleaned: 'available',
+			cleanedOrganizationIds: ['removed'],
 			deletedUserRows: 0,
 			retainedPairs: [{ revision: 3, state: 'inactive' }],
 			protectedCleanup: 'available',
+			protectedOrganizationIds: [],
 			boundUnchanged: true,
 		},
 		run: unboundPersonDeletionInactivatesPairs,

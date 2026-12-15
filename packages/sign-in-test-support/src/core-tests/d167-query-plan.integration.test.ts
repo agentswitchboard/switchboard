@@ -22,6 +22,8 @@ import {
 	deviceCode,
 	member,
 	organization,
+	organizationAuthorizationRevisions,
+	personOrganizationAuthorizationRevisions,
 	session,
 	signInSchema,
 	user,
@@ -35,6 +37,23 @@ interface CapturedStatement {
 interface QueryPlan {
 	readonly query: string;
 	readonly details: readonly string[];
+}
+interface QueryPlanOptions {
+	readonly allowTemporaryOrderBy?: boolean;
+}
+
+function expectEfficientPlans(plans: readonly QueryPlan[], options: QueryPlanOptions = {}): void {
+	for (const plan of plans) {
+		expect(
+			plan.details.filter(
+				(detail) =>
+					/\bSCAN\b/u.test(detail) ||
+					(detail.includes('USE TEMP B-TREE') &&
+						!(options.allowTemporaryOrderBy === true && detail === 'USE TEMP B-TREE FOR ORDER BY')),
+			),
+			plan.query,
+		).toEqual([]);
+	}
 }
 
 function explainStatements(
@@ -51,11 +70,6 @@ function explainStatements(
 }
 
 function expectIndexedSearch(plans: readonly QueryPlan[], table: string, index: string): void {
-	const tableScan = new RegExp(`\\bSCAN ${table}\\b`, 'u');
-	expect(
-		plans.flatMap((plan) => plan.details).filter((detail) => tableScan.test(detail)),
-		`Unexpected scan of ${table}`,
-	).toEqual([]);
 	const expected = new RegExp(
 		`\\bSEARCH ${table} (?:EXISTS )?USING (?:COVERING )?INDEX ${index}\\b`,
 		'u',
@@ -118,6 +132,26 @@ it('uses the clean-start indexes for hot store queries on real SQLite', async ()
 			role: 'member',
 			createdAt: timestamp,
 		});
+		// Keep the hot deletion path on complete clean-start state rather than backfill recovery.
+		await database.insert(organizationAuthorizationRevisions).values({
+			id: organizationId,
+			revision: 1,
+			state: 'active',
+			permissionPolicyDigest: 'a'.repeat(64),
+			nextAttemptAt: now,
+			createdAt: now,
+			updatedAt: now,
+		});
+		await database.insert(personOrganizationAuthorizationRevisions).values({
+			id: personId,
+			organizationId,
+			personId,
+			revision: 1,
+			state: 'active',
+			nextAttemptAt: now,
+			createdAt: now,
+			updatedAt: now,
+		});
 		await database.insert(session).values({
 			id: personId,
 			userId: personId,
@@ -155,10 +189,15 @@ it('uses the clean-start indexes for hot store queries on real SQLite', async ()
 			platform: context.platform,
 			ownerEmail: 'owner@example.invalid',
 		});
-		const capture = async (operation: () => Promise<unknown>): Promise<QueryPlan[]> => {
+		const capture = async (
+			operation: () => Promise<unknown>,
+			options: QueryPlanOptions = {},
+		): Promise<QueryPlan[]> => {
 			statements.length = 0;
 			await operation();
-			return explainStatements(connection, statements);
+			const plans = explainStatements(connection, statements);
+			expectEfficientPlans(plans, options);
+			return plans;
 		};
 		let devices: Awaited<ReturnType<typeof listPendingDeviceCodesForApprover>> = [];
 		const devicePlans = await capture(async () => {
@@ -210,11 +249,14 @@ it('uses the clean-start indexes for hot store queries on real SQLite', async ()
 		};
 		await checkOrganizationPending('due');
 		await checkOrganizationPending('all-unacknowledged-for-organization');
-		const peoplePlans = await capture(async () => {
-			expect((await memberships.listOrganizationPeople({ organizationId, offset: 0 })).kind).toBe(
-				'available',
-			);
-		});
+		const peoplePlans = await capture(
+			async () => {
+				expect((await memberships.listOrganizationPeople({ organizationId, offset: 0 })).kind).toBe(
+					'available',
+				);
+			},
+			{ allowTemporaryOrderBy: true },
+		);
 		expect(atomicGroupSizes.at(-1)).toBe(3);
 		expectIndexedSearch(peoplePlans, 'member', 'member_organizationId_userId_idx');
 		expectIndexedSearch(peoplePlans, 'invitation', 'invitation_organizationId_idx');
@@ -318,6 +360,7 @@ it('uses the clean-start indexes for hot store queries on real SQLite', async ()
 				parameters: ['fixture@example.invalid'],
 			},
 		]);
+		expectEfficientPlans(expressionPlans);
 		expectIndexedSearch(expressionPlans, 'user', 'user_lower_email_uidx');
 		// Node SQLite proves index usability here; Cloudflare D1 has its own SQLite version and ANALYZE statistics.
 		connection.exec('DROP INDEX deviceCode_approver_pending_idx');
@@ -325,6 +368,47 @@ it('uses the clean-start indexes for hot store queries on real SQLite', async ()
 		expect(() =>
 			expectIndexedSearch(droppedPlans, 'deviceCode', 'deviceCode_approver_pending_idx'),
 		).toThrow();
+	} finally {
+		connection.close();
+	}
+});
+
+it('refuses scans on joined tables and permits only explicitly allowed ORDER BY temporary sorting', () => {
+	const connection = new Database(':memory:');
+	try {
+		connection.exec(`
+			CREATE TABLE indexed_rows (id INTEGER PRIMARY KEY, sort_key INTEGER);
+			CREATE TABLE unindexed_rows (value INTEGER);
+		`);
+		const joinedPlans = explainStatements(connection, [
+			{
+				query:
+					'SELECT indexed_rows.id FROM indexed_rows CROSS JOIN unindexed_rows WHERE indexed_rows.id = ?',
+				parameters: [1],
+			},
+		]);
+		expect(joinedPlans[0]?.details.some((detail) => /\bSEARCH indexed_rows\b/u.test(detail))).toBe(
+			true,
+		);
+		expect(() => expectEfficientPlans(joinedPlans)).toThrow();
+		expect(() => expectEfficientPlans(joinedPlans, { allowTemporaryOrderBy: true })).toThrow();
+		const sortedPlans = explainStatements(connection, [
+			{
+				query: 'SELECT sort_key FROM indexed_rows WHERE id > ? ORDER BY sort_key',
+				parameters: [0],
+			},
+		]);
+		expect(sortedPlans[0]?.details).toContain('USE TEMP B-TREE FOR ORDER BY');
+		expect(() => expectEfficientPlans(sortedPlans)).toThrow();
+		expect(() => expectEfficientPlans(sortedPlans, { allowTemporaryOrderBy: true })).not.toThrow();
+		const distinctPlans = explainStatements(connection, [
+			{
+				query: 'SELECT DISTINCT sort_key FROM indexed_rows WHERE id > ?',
+				parameters: [0],
+			},
+		]);
+		expect(distinctPlans[0]?.details).toContain('USE TEMP B-TREE FOR DISTINCT');
+		expect(() => expectEfficientPlans(distinctPlans, { allowTemporaryOrderBy: true })).toThrow();
 	} finally {
 		connection.close();
 	}
