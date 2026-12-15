@@ -1,7 +1,6 @@
 import {
 	allBoardsFilter,
 	boardMachineLabel,
-	seatedAgentsOf,
 	filterBoardThreads,
 	type BoardsInboxPanelProps,
 	BoardsInboxPanel,
@@ -13,11 +12,9 @@ import {
 	type BoardsInboxFilter,
 	type BoardThreadView,
 	type BoardWorkspaceFailure,
+	type LoadMorePaginationProps,
 } from '@agent-collaboration/switchboard-auth-ui/boards';
-import {
-	composerNudgeTarget,
-	type ComposerLiveAgentItem,
-} from '@agent-collaboration/switchboard-auth-ui/registry';
+import { composerNudgeTarget } from '@agent-collaboration/switchboard-auth-ui/registry';
 import {
 	createWorkbenchLayoutStore,
 	defaultWorkbenchPaneSplit,
@@ -31,6 +28,7 @@ import {
 	useSyncExternalStore,
 	useContext,
 	useMemo,
+	useImperativeHandle,
 	type ReactElement,
 } from 'react';
 
@@ -41,9 +39,17 @@ import {
 	type AgentSetFilter,
 } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import {
-	loadPersonInbox,
-	loadThreadPosts,
-	loadWorkspaceThreads,
+	loadPersonInboxPage,
+	loadThreadPostsPage,
+	loadThreadPostsThroughConfirmation,
+	loadWorkspaceThreadsPage,
+	mergeLoadedThreads,
+	mergeSeatedActors,
+	mergeInboxItems,
+	appendThreadPosts,
+	type WorkspaceThreadCursors,
+	type PersonInboxCursor,
+	type ThreadPostsCursorState,
 	type BoardWorkspace,
 } from '#sign-in-core/pages/islands/boards-inbox-calls';
 import {
@@ -55,39 +61,19 @@ import {
 	type OrganizationAdminLink,
 	type PersonLinkCallPorts,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
+import type { PersonSeatedActor } from '#sign-in-core/person-link/person-link-calls';
 import type { OrganizationId } from '#sign-in-core/storage/models/sign-in-store';
 
 import { noSnapshot, createIslandStore, usePublishedValue } from './island-subscriptions';
 import { usePersonLinkStore } from './person-link-store';
+import { liveAgentsOf } from './workspace-board-live-agents';
 function ActiveBoardsPanel(props: BoardsInboxPanelProps): ReactElement {
 	const slots = useAgentSurfaceWorkbenchSlots();
 	return <BoardsInboxPanel {...props} {...slots} />;
 }
 
-function liveAgentsOf(threads: readonly BoardThreadView[]): readonly ComposerLiveAgentItem[] {
-	const agents = new Map<string, ComposerLiveAgentItem>();
-	for (const thread of threads) {
-		for (const agent of seatedAgentsOf(thread)) {
-			if (agents.has(agent.actorId)) continue;
-			const { actorId, displayName, machineId, sessionId, liveness } = agent;
-			agents.set(actorId, {
-				actorId,
-				displayName,
-				machineId,
-				sessionId,
-				liveness,
-				workspaceId: thread.workspaceId,
-				workspaceName: thread.workspaceName,
-				machineLabel: boardMachineLabel(machineId),
-				sourceThreadId: thread.threadId,
-				sourceThreadTitle: thread.title,
-			});
-		}
-	}
-	return [...agents.values()];
-}
-
 const NO_THREADS: readonly BoardThreadView[] = [];
+const NO_INBOX: readonly BoardInboxItemView[] = [];
 const LOADING = { kind: 'loading' } as const;
 
 /**
@@ -112,8 +98,30 @@ export function WorkspaceBoardsTab(props: {
 			readonly workspaceFailures: readonly BoardWorkspaceFailure[];
 			readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
 			readonly inboxFailures: readonly BoardWorkspaceFailure[];
-		}>({ threads: LOADING, workspaceFailures: [], inbox: LOADING, inboxFailures: [] }),
+			readonly seatedActors: readonly PersonSeatedActor[];
+			readonly threadCursors: WorkspaceThreadCursors;
+			readonly loadingMoreThreads: boolean;
+			readonly inboxCursor: PersonInboxCursor | null;
+			readonly loadingMoreInbox: boolean;
+		}>({
+			threads: LOADING,
+			workspaceFailures: [],
+			inbox: LOADING,
+			inboxFailures: [],
+			seatedActors: [],
+			threadCursors: new Map(),
+			loadingMoreThreads: false,
+			inboxCursor: null,
+			loadingMoreInbox: false,
+		}),
 	);
+	const mountedRef = useRef(false);
+	const boardsGenRef = useRef(0);
+	const publishedWorkspaceIdsRef = useRef(new Set<string>());
+	const inFlightWorkspaceIdsRef = useRef(new Set<string>());
+	const currentWorkspacesRef = useRef({ workspaces });
+	const inboxStartedRef = useRef(false);
+	useImperativeHandle(currentWorkspacesRef, () => ({ workspaces }), [workspaces]);
 	const [filter, setFilter] = useState<BoardsInboxFilter>(allBoardsFilter);
 	const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
 	const selectedThreadRef = useRef<string | null>(null);
@@ -123,6 +131,10 @@ export function WorkspaceBoardsTab(props: {
 	const [threadPosts, setThreadPosts] = useState<BoardLoadable<readonly BoardPostView[]> | null>(
 		null,
 	);
+	const [threadPostsCursor, setThreadPostsCursor] = useState<ThreadPostsCursorState | null>(null);
+	const [lastLoadedPostsCursor, setLastLoadedPostsCursor] = useState<string | null>(null);
+	const [loadingMorePosts, setLoadingMorePosts] = useState(false);
+	const inFlightPostsLoadMoreSeqRef = useRef<number | null>(null);
 	const compose = useComposeNudge();
 	// The person's Workbench split for this organization; without browser storage it lasts the page.
 	const [layoutStore] = useState((): WorkbenchLayoutStore | null => {
@@ -140,57 +152,189 @@ export function WorkspaceBoardsTab(props: {
 		lastConfirmedBoardPost?.operationId ?? null,
 	);
 
-	const subscribeLink = useCallback(
-		() => (): void => {
+	const subscribeLink = useCallback(() => {
+		mountedRef.current = true;
+		return (): void => {
+			mountedRef.current = false;
+			boardsGenRef.current += 1;
 			postsReadSeqRef.current += 1;
 			refreshedOperationIdRef.current = null;
 			if (!shared) link.close();
-		},
-		[link, shared],
-	);
+		};
+	}, [link, shared]);
 
 	useSyncExternalStore(subscribeLink, noSnapshot, noSnapshot);
 	const subscribeBoards = useCallback(
 		(notify: () => void) => {
 			const unsubscribe = boards.subscribe(notify);
 			if (workspaces === null) return unsubscribe;
-			// A re-listing keeps the last answer shown until its own answer replaces it.
-			let current = true;
-			void (async (): Promise<void> => {
-				const listed = await loadWorkspaceThreads({ link, workspaces, nextId: ports.nextId });
-				if (!current) return;
+			const nextIds = new Set(workspaces.map((workspace) => workspace.workspaceId));
+			const names = new Map(workspaces.map((workspace) => [workspace.workspaceId, workspace.name]));
+			const removed = new Set(
+				[...publishedWorkspaceIdsRef.current, ...inFlightWorkspaceIdsRef.current].filter(
+					(id) => !nextIds.has(id),
+				),
+			);
+			for (const id of removed) publishedWorkspaceIdsRef.current.delete(id);
+			const before = boards.getSnapshot();
+			if (
+				removed.size > 0 ||
+				(before.threads.kind === 'loaded' &&
+					before.threads.value.some(
+						(thread) => names.get(thread.workspaceId) !== thread.workspaceName,
+					))
+			) {
 				boards.publish({
-					...boards.getSnapshot(),
-					threads: listed.threads,
-					workspaceFailures: listed.failedWorkspaces,
+					...before,
+					threads:
+						before.threads.kind === 'loaded'
+							? {
+									kind: 'loaded',
+									value: before.threads.value
+										.filter((thread) => nextIds.has(thread.workspaceId))
+										.map((thread) => ({
+											...thread,
+											workspaceName: names.get(thread.workspaceId) ?? thread.workspaceName,
+										})),
+								}
+							: before.threads,
+					threadCursors: new Map([...before.threadCursors].filter(([id]) => nextIds.has(id))),
+					workspaceFailures: before.workspaceFailures.filter((failure) =>
+						nextIds.has(failure.workspaceId),
+					),
+					inbox:
+						before.inbox.kind === 'loaded'
+							? {
+									kind: 'loaded',
+									value: before.inbox.value
+										.filter((item) => nextIds.has(item.workspaceId))
+										.map((item) => ({
+											...item,
+											workspaceName: names.get(item.workspaceId) ?? item.workspaceName,
+										})),
+								}
+							: before.inbox,
+					inboxFailures: before.inboxFailures.filter((failure) => nextIds.has(failure.workspaceId)),
+					inboxCursor:
+						before.inboxCursor?.kind === 'per-workspace'
+							? {
+									kind: 'per-workspace',
+									cursors: new Map(
+										[...before.inboxCursor.cursors].filter(([id]) => nextIds.has(id)),
+									),
+								}
+							: before.inboxCursor,
 				});
-				const loadedInbox = await loadPersonInbox({
+			}
+			const added = workspaces.filter(
+				(workspace) =>
+					!publishedWorkspaceIdsRef.current.has(workspace.workspaceId) &&
+					!inFlightWorkspaceIdsRef.current.has(workspace.workspaceId),
+			);
+			for (const workspace of added) inFlightWorkspaceIdsRef.current.add(workspace.workspaceId);
+			const generation = boardsGenRef.current;
+			const isCurrent = (): boolean => mountedRef.current && generation === boardsGenRef.current;
+			void (async (): Promise<void> => {
+				if (added.length > 0 || workspaces.length === 0) {
+					const listed = await loadWorkspaceThreadsPage({
+						link,
+						workspaces: added,
+						nextId: ports.nextId,
+					});
+					if (!isCurrent()) return;
+					const currentNames = new Map(
+						(currentWorkspacesRef.current.workspaces ?? []).map((workspace) => [
+							workspace.workspaceId,
+							workspace.name,
+						]),
+					);
+					for (const workspace of added) {
+						inFlightWorkspaceIdsRef.current.delete(workspace.workspaceId);
+						if (currentNames.has(workspace.workspaceId))
+							publishedWorkspaceIdsRef.current.add(workspace.workspaceId);
+					}
+					const previous = boards.getSnapshot();
+					const incoming =
+						listed.threads.kind === 'loaded'
+							? listed.threads.value
+									.filter((thread) => currentNames.has(thread.workspaceId))
+									.map((thread) => ({
+										...thread,
+										workspaceName: currentNames.get(thread.workspaceId) ?? thread.workspaceName,
+									}))
+							: [];
+					boards.publish({
+						...previous,
+						threads:
+							listed.threads.kind === 'loaded' || previous.threads.kind === 'loaded'
+								? {
+										kind: 'loaded',
+										value: mergeLoadedThreads(
+											previous.threads.kind === 'loaded' ? previous.threads.value : [],
+											incoming,
+										),
+									}
+								: listed.threads,
+						seatedActors: mergeSeatedActors(previous.seatedActors, listed.seatedActors),
+						threadCursors: new Map([
+							...previous.threadCursors,
+							...[...listed.nextCursors].filter(([id]) => currentNames.has(id)),
+						]),
+						workspaceFailures: [
+							...previous.workspaceFailures,
+							...listed.failedWorkspaces.filter((failure) => currentNames.has(failure.workspaceId)),
+						],
+					});
+				}
+				if (inboxStartedRef.current) return;
+				inboxStartedRef.current = true;
+				const snapshot = boards.getSnapshot();
+				const loadedInbox = await loadPersonInboxPage({
 					link,
-					workspaces,
-					threads: listed.threads.kind === 'loaded' ? listed.threads.value : [],
-					seatedActors: listed.seatedActors,
+					workspaces: currentWorkspacesRef.current.workspaces ?? [],
+					threads: snapshot.threads.kind === 'loaded' ? snapshot.threads.value : [],
+					seatedActors: snapshot.seatedActors,
 					nextId: ports.nextId,
 				});
-				if (current)
+				if (isCurrent()) {
+					const visibleIds = new Set(
+						(currentWorkspacesRef.current.workspaces ?? []).map(
+							(workspace) => workspace.workspaceId,
+						),
+					);
 					boards.publish({
 						...boards.getSnapshot(),
-						inbox: loadedInbox.inbox,
-						inboxFailures: loadedInbox.failedWorkspaces,
+						inbox:
+							loadedInbox.inbox.kind === 'loaded'
+								? {
+										kind: 'loaded',
+										value: loadedInbox.inbox.value.filter((item) =>
+											visibleIds.has(item.workspaceId),
+										),
+									}
+								: loadedInbox.inbox,
+						inboxCursor: loadedInbox.nextCursor,
+						inboxFailures: loadedInbox.failedWorkspaces.filter((failure) =>
+							visibleIds.has(failure.workspaceId),
+						),
 					});
+				}
 			})();
-			return (): void => {
-				current = false;
-				unsubscribe();
-			};
+			return unsubscribe;
 		},
 		[boards, link, workspaces, ports.nextId],
 	);
 
-	const { threads, inbox, workspaceFailures, inboxFailures } = useSyncExternalStore(
-		subscribeBoards,
-		boards.getSnapshot,
-		boards.getSnapshot,
-	);
+	const {
+		threads,
+		inbox,
+		workspaceFailures,
+		inboxFailures,
+		threadCursors,
+		loadingMoreThreads,
+		inboxCursor,
+		loadingMoreInbox,
+	} = useSyncExternalStore(subscribeBoards, boards.getSnapshot, boards.getSnapshot);
 	const refreshAfterPost = useCallback(
 		(post: typeof lastConfirmedBoardPost): void => {
 			if (!post || workspaces === null) return;
@@ -198,112 +342,421 @@ export function WorkspaceBoardsTab(props: {
 			if (refreshedOperationIdRef.current === operationId) return;
 			refreshedOperationIdRef.current = operationId;
 			// Only the latest confirmation's answers land, and posts only while their thread is open.
-			const isLatestRefresh = (): boolean => refreshedOperationIdRef.current === operationId;
+			const generation = boardsGenRef.current;
+			const isLatestRefresh = (): boolean =>
+				mountedRef.current &&
+				generation === boardsGenRef.current &&
+				refreshedOperationIdRef.current === operationId;
 			if (selectedThreadRef.current === threadId) {
 				postsReadSeqRef.current += 1;
 				const postsReadSeq = postsReadSeqRef.current;
-				void loadThreadPosts({ link, workspaceId, threadId, nextId: ports.nextId }).then(
-					(posts): void => {
-						if (
-							isLatestRefresh() &&
-							postsReadSeqRef.current === postsReadSeq &&
-							selectedThreadRef.current === threadId
-						) {
-							setThreadPosts(posts);
+				inFlightPostsLoadMoreSeqRef.current = null;
+				setLoadingMorePosts(false);
+				void loadThreadPostsThroughConfirmation({
+					link,
+					workspaceId,
+					threadId,
+					nextId: ports.nextId,
+					startCursor: threadPostsCursor?.nextCursor ?? lastLoadedPostsCursor,
+					...(threadPostsCursor ? { seenKeys: threadPostsCursor.seenKeys } : {}),
+				}).then((posts): void => {
+					if (
+						isLatestRefresh() &&
+						postsReadSeqRef.current === postsReadSeq &&
+						selectedThreadRef.current === threadId
+					) {
+						if (posts.kind === 'loaded') {
+							setThreadPosts((previous) => ({
+								kind: 'loaded',
+								value: appendThreadPosts(
+									previous?.kind === 'loaded' ? previous.value : [],
+									posts.posts,
+								),
+							}));
+							setThreadPostsCursor(posts.nextCursor);
+							setLastLoadedPostsCursor(posts.lastFetchedCursor);
 						}
-					},
-				);
+					}
+				});
 			}
-			void loadWorkspaceThreads({ link, workspaces, nextId: ports.nextId }).then((listed): void => {
-				if (isLatestRefresh())
+			const postedWorkspace = workspaces.find((workspace) => workspace.workspaceId === workspaceId);
+			if (postedWorkspace)
+				void loadWorkspaceThreadsPage({
+					link,
+					workspaces: [postedWorkspace],
+					nextId: ports.nextId,
+				}).then((listed): void => {
+					if (
+						!isLatestRefresh() ||
+						!currentWorkspacesRef.current.workspaces?.some(
+							(workspace) => workspace.workspaceId === workspaceId,
+						)
+					)
+						return;
+					const previous = boards.getSnapshot();
+					const cursors = new Map(previous.threadCursors);
+					const next = listed.nextCursors.get(workspaceId);
+					if (
+						!cursors.has(workspaceId) &&
+						next &&
+						!(
+							previous.threads.kind === 'loaded' &&
+							previous.threads.value.some((thread) => thread.threadId === next.next.threadId)
+						)
+					)
+						cursors.set(workspaceId, next);
 					boards.publish({
-						...boards.getSnapshot(),
-						threads: listed.threads,
-						workspaceFailures: listed.failedWorkspaces,
+						...previous,
+						threads:
+							listed.threads.kind === 'loaded'
+								? {
+										kind: 'loaded',
+										value: mergeLoadedThreads(
+											previous.threads.kind === 'loaded' ? previous.threads.value : [],
+											listed.threads.value,
+										),
+									}
+								: previous.threads,
+						seatedActors: mergeSeatedActors(previous.seatedActors, listed.seatedActors),
+						threadCursors: cursors,
+						workspaceFailures: [
+							...previous.workspaceFailures.filter(
+								(failure) => failure.workspaceId !== workspaceId,
+							),
+							...(listed.threads.kind === 'failed' && listed.failedWorkspaces.length === 0
+								? [
+										{
+											workspaceId,
+											workspaceName: postedWorkspace.name,
+											message: listed.threads.message,
+										},
+									]
+								: listed.failedWorkspaces),
+						],
 					});
-			});
+				});
 		},
-		[boards, link, workspaces, ports.nextId],
+		[boards, link, workspaces, ports.nextId, threadPostsCursor, lastLoadedPostsCursor],
 	);
 	usePublishedValue(lastConfirmedBoardPost, refreshAfterPost);
 
-	function changePaneSplit(next: WorkbenchPaneSplit): void {
-		setPaneSplit(next);
-		layoutStore?.save(next);
-	}
+	const changePaneSplit = useCallback(
+		(next: WorkbenchPaneSplit): void => {
+			setPaneSplit(next);
+			layoutStore?.save(next);
+		},
+		[layoutStore],
+	);
 
 	const loadedThreads = threads.kind === 'loaded' ? threads.value : NO_THREADS;
-
-	function selectThread(threadId: string | null): void {
-		selectedThreadRef.current = threadId;
-		setSelectedThreadId(threadId);
-		// A new selection (or none) outdates any posts read still in flight.
-		postsReadSeqRef.current += 1;
-		const postsReadSeq = postsReadSeqRef.current;
-		const thread = loadedThreads.find((candidate) => candidate.threadId === threadId);
-		if (thread === undefined) {
-			setThreadPosts(null);
-			return;
+	const loadedInbox = inbox.kind === 'loaded' ? inbox.value : NO_INBOX;
+	const enrichedInbox = useMemo(
+		(): typeof inbox =>
+			inbox.kind === 'loaded'
+				? {
+						kind: 'loaded',
+						value: inbox.value.map((item) =>
+							item.threadTitle === null
+								? {
+										...item,
+										threadTitle:
+											loadedThreads.find((thread) => thread.threadId === item.threadId)?.title ??
+											null,
+									}
+								: item,
+						),
+					}
+				: inbox,
+		[inbox, loadedThreads],
+	);
+	const effectiveThreads = useMemo((): readonly BoardThreadView[] => {
+		const combined = new Map(loadedThreads.map((thread) => [thread.threadId, thread]));
+		for (const item of loadedInbox) {
+			if (combined.has(item.threadId) || (item.read && item.threadId !== selectedThreadId))
+				continue;
+			combined.set(item.threadId, {
+				workspaceId: item.workspaceId,
+				workspaceName: item.workspaceName,
+				threadId: item.threadId,
+				title: item.threadTitle ?? 'Mentioned thread',
+				state: 'active',
+				postCount: 0,
+				lastActivityAtMs: item.createdAtMs,
+				lastPostAtMs: item.createdAtMs,
+				lastPostPreview: item.markdown,
+				seatedActors: [],
+			});
 		}
-		setThreadPosts(LOADING);
-		void loadThreadPosts({
+		return mergeLoadedThreads([], [...combined.values()]);
+	}, [loadedThreads, loadedInbox, selectedThreadId]);
+
+	const selectThread = useCallback(
+		(threadId: string | null): void => {
+			selectedThreadRef.current = threadId;
+			setSelectedThreadId(threadId);
+			// A new selection (or none) outdates any posts read still in flight.
+			postsReadSeqRef.current += 1;
+			const postsReadSeq = postsReadSeqRef.current;
+			setThreadPostsCursor(null);
+			setLastLoadedPostsCursor(null);
+			setLoadingMorePosts(false);
+			inFlightPostsLoadMoreSeqRef.current = null;
+			const thread =
+				loadedThreads.find((candidate) => candidate.threadId === threadId) ??
+				loadedInbox.find((candidate) => candidate.threadId === threadId);
+			if (thread === undefined) {
+				setThreadPosts(null);
+				return;
+			}
+			setThreadPosts(LOADING);
+			void loadThreadPostsPage({
+				link,
+				workspaceId: thread.workspaceId,
+				threadId: thread.threadId,
+				nextId: ports.nextId,
+			}).then((posts): void => {
+				// Only the newest read, for the thread still selected, shows its posts.
+				if (
+					postsReadSeqRef.current === postsReadSeq &&
+					selectedThreadRef.current === thread.threadId
+				) {
+					setThreadPosts(posts.kind === 'loaded' ? { kind: 'loaded', value: posts.posts } : posts);
+					setThreadPostsCursor(posts.kind === 'loaded' ? posts.nextCursor : null);
+				}
+			});
+		},
+		[loadedThreads, loadedInbox, link, ports.nextId],
+	);
+
+	const replyOnBoard = useCallback(
+		(target: BoardReplyTarget): void => {
+			compose?.openComposer({
+				target: {
+					kind: 'boardThread',
+					workspaceId: target.workspaceId,
+					workspaceLabel: target.workspaceName,
+					threadId: target.threadId,
+					threadLabel: target.threadTitle,
+				},
+				availableThreads: loadedThreads
+					.filter(
+						(thread) => thread.workspaceId === target.workspaceId && thread.state === 'active',
+					)
+					.map((thread) => ({ threadId: thread.threadId, threadLabel: thread.title })),
+			});
+		},
+		[compose, loadedThreads],
+	);
+
+	const nudge = useCallback(
+		(target: BoardNudgeTarget): void => {
+			compose?.openComposer({
+				target: {
+					kind: 'directNudge',
+					workspaceId: target.workspaceId,
+					workspaceLabel: target.workspaceName,
+					machineId: target.machineId,
+					machineLabel: boardMachineLabel(target.machineId),
+					sessionId: target.sessionId,
+					recipientLabel: target.recipientLabel,
+					sourceThreadId: target.sourceThreadId,
+					sourceThreadLabel: target.sourceThreadTitle,
+				},
+				...(target.liveness === null ? {} : { recipientLiveness: target.liveness }),
+			});
+		},
+		[compose],
+	);
+
+	const loadMoreThreads = useCallback((): void => {
+		const before = boards.getSnapshot();
+		if (before.loadingMoreThreads || before.threads.kind !== 'loaded' || workspaces === null)
+			return;
+		const cursors = new Map(
+			[...before.threadCursors].filter(
+				([id]) => filter.workspaceId === null || filter.workspaceId === id,
+			),
+		);
+		if (cursors.size === 0) return;
+		boards.publish({ ...before, loadingMoreThreads: true });
+		const generation = boardsGenRef.current;
+		void loadWorkspaceThreadsPage({ link, workspaces, cursors, nextId: ports.nextId }).then(
+			(result): void => {
+				if (!mountedRef.current || generation !== boardsGenRef.current) return;
+				const current = boards.getSnapshot();
+				const names = new Map(
+					(currentWorkspacesRef.current.workspaces ?? []).map((workspace) => [
+						workspace.workspaceId,
+						workspace.name,
+					]),
+				);
+				const nextCursors = new Map(current.threadCursors);
+				for (const id of cursors.keys()) nextCursors.delete(id);
+				for (const [id, cursor] of result.nextCursors)
+					if (names.has(id)) nextCursors.set(id, cursor);
+				boards.publish({
+					...current,
+					loadingMoreThreads: false,
+					threadCursors: nextCursors,
+					threads:
+						result.threads.kind === 'loaded'
+							? {
+									kind: 'loaded',
+									value: mergeLoadedThreads(
+										current.threads.kind === 'loaded' ? current.threads.value : [],
+										result.threads.value
+											.filter((thread) => names.has(thread.workspaceId))
+											.map((thread) => ({
+												...thread,
+												workspaceName: names.get(thread.workspaceId) ?? thread.workspaceName,
+											})),
+									),
+								}
+							: current.threads,
+					seatedActors: mergeSeatedActors(current.seatedActors, result.seatedActors),
+					workspaceFailures: [
+						...current.workspaceFailures.filter((failure) => !cursors.has(failure.workspaceId)),
+						...result.failedWorkspaces.filter((failure) => names.has(failure.workspaceId)),
+					],
+				});
+			},
+		);
+	}, [boards, workspaces, filter.workspaceId, link, ports.nextId]);
+	const loadMoreInbox = useCallback((): void => {
+		const before = boards.getSnapshot();
+		if (
+			before.loadingMoreInbox ||
+			before.inbox.kind !== 'loaded' ||
+			before.inboxCursor === null ||
+			workspaces === null
+		)
+			return;
+		boards.publish({ ...before, loadingMoreInbox: true });
+		const generation = boardsGenRef.current;
+		void loadPersonInboxPage({
+			link,
+			workspaces,
+			threads: before.threads.kind === 'loaded' ? before.threads.value : [],
+			seatedActors: before.seatedActors,
+			cursor: before.inboxCursor,
+			nextId: ports.nextId,
+		}).then((result): void => {
+			if (!mountedRef.current || generation !== boardsGenRef.current) return;
+			const current = boards.getSnapshot();
+			const ids = new Set(
+				(currentWorkspacesRef.current.workspaces ?? []).map((workspace) => workspace.workspaceId),
+			);
+			boards.publish({
+				...current,
+				loadingMoreInbox: false,
+				inbox:
+					result.inbox.kind === 'loaded'
+						? {
+								kind: 'loaded',
+								value: mergeInboxItems(
+									current.inbox.kind === 'loaded' ? current.inbox.value : [],
+									result.inbox.value.filter((item) => ids.has(item.workspaceId)),
+								),
+							}
+						: current.inbox,
+				inboxCursor: result.inbox.kind === 'loaded' ? result.nextCursor : current.inboxCursor,
+				inboxFailures:
+					result.inbox.kind === 'failed'
+						? workspaces.map((workspace) => ({
+								workspaceId: workspace.workspaceId,
+								workspaceName: workspace.name,
+								message: result.inbox.kind === 'failed' ? result.inbox.message : '',
+							}))
+						: result.failedWorkspaces,
+			});
+		});
+	}, [boards, workspaces, link, ports.nextId]);
+	const loadMoreThreadPosts = useCallback((): void => {
+		const thread =
+			loadedThreads.find((candidate) => candidate.threadId === selectedThreadId) ??
+			loadedInbox.find((candidate) => candidate.threadId === selectedThreadId);
+		if (
+			!thread ||
+			!threadPostsCursor ||
+			inFlightPostsLoadMoreSeqRef.current === postsReadSeqRef.current
+		)
+			return;
+		const sequence = postsReadSeqRef.current;
+		inFlightPostsLoadMoreSeqRef.current = sequence;
+		setLoadingMorePosts(true);
+		void loadThreadPostsPage({
 			link,
 			workspaceId: thread.workspaceId,
 			threadId: thread.threadId,
+			cursor: threadPostsCursor.nextCursor,
+			seenKeys: threadPostsCursor.seenKeys,
 			nextId: ports.nextId,
-		}).then((posts): void => {
-			// Only the newest read, for the thread still selected, shows its posts.
+		}).then((result): void => {
 			if (
-				postsReadSeqRef.current === postsReadSeq &&
-				selectedThreadRef.current === thread.threadId
-			) {
-				setThreadPosts(posts);
+				!mountedRef.current ||
+				sequence !== postsReadSeqRef.current ||
+				selectedThreadRef.current !== thread.threadId
+			)
+				return;
+			inFlightPostsLoadMoreSeqRef.current = null;
+			setLoadingMorePosts(false);
+			if (result.kind === 'loaded') {
+				setThreadPosts((previous) => ({
+					kind: 'loaded',
+					value: appendThreadPosts(previous?.kind === 'loaded' ? previous.value : [], result.posts),
+				}));
+				setLastLoadedPostsCursor(threadPostsCursor.nextCursor);
+				setThreadPostsCursor(result.nextCursor);
 			}
 		});
-	}
-
-	function replyOnBoard(target: BoardReplyTarget): void {
-		compose?.openComposer({
-			target: {
-				kind: 'boardThread',
-				workspaceId: target.workspaceId,
-				workspaceLabel: target.workspaceName,
-				threadId: target.threadId,
-				threadLabel: target.threadTitle,
-			},
-			availableThreads: loadedThreads
-				.filter((thread) => thread.workspaceId === target.workspaceId && thread.state === 'active')
-				.map((thread) => ({ threadId: thread.threadId, threadLabel: thread.title })),
-		});
-	}
-
-	function nudge(target: BoardNudgeTarget): void {
-		compose?.openComposer({
-			target: {
-				kind: 'directNudge',
-				workspaceId: target.workspaceId,
-				workspaceLabel: target.workspaceName,
-				machineId: target.machineId,
-				machineLabel: boardMachineLabel(target.machineId),
-				sessionId: target.sessionId,
-				recipientLabel: target.recipientLabel,
-				sourceThreadId: target.sourceThreadId,
-				sourceThreadLabel: target.sourceThreadTitle,
-			},
-			...(target.liveness === null ? {} : { recipientLiveness: target.liveness }),
-		});
-	}
+	}, [loadedThreads, loadedInbox, selectedThreadId, threadPostsCursor, link, ports.nextId]);
+	const targetCursors = useMemo(
+		() =>
+			[...threadCursors].filter(([id]) => filter.workspaceId === null || filter.workspaceId === id),
+		[threadCursors, filter.workspaceId],
+	);
+	const threadsPagination = useMemo(
+		(): LoadMorePaginationProps | undefined =>
+			threads.kind === 'loaded' && targetCursors.length > 0
+				? { hasMore: true, loadingMore: loadingMoreThreads, onLoadMore: loadMoreThreads }
+				: undefined,
+		[threads.kind, targetCursors, loadingMoreThreads, loadMoreThreads],
+	);
+	const inboxPagination = useMemo(
+		(): LoadMorePaginationProps | undefined =>
+			inbox.kind === 'loaded' && inboxCursor !== null
+				? { hasMore: true, loadingMore: loadingMoreInbox, onLoadMore: loadMoreInbox }
+				: undefined,
+		[inbox.kind, inboxCursor, loadingMoreInbox, loadMoreInbox],
+	);
+	const threadPostsPagination = useMemo(
+		(): LoadMorePaginationProps | undefined =>
+			threadPosts?.kind === 'loaded' && threadPostsCursor !== null
+				? { hasMore: true, loadingMore: loadingMorePosts, onLoadMore: loadMoreThreadPosts }
+				: undefined,
+		[threadPosts?.kind, threadPostsCursor, loadingMorePosts, loadMoreThreadPosts],
+	);
 
 	const active = useContext(AgentBoardsActive);
 	const [needsYou, setNeedsYou] = useState(false);
-	const unread = new Set(
-		(inbox.kind === 'loaded' ? inbox.value : [])
-			.filter((item) => !item.read)
-			.map((item) => item.threadId),
+	const unread = useMemo(
+		() =>
+			new Set(
+				(inbox.kind === 'loaded' ? inbox.value : [])
+					.filter((item) => !item.read)
+					.map((item) => item.threadId),
+			),
+		[inbox],
 	);
-	const displayed = needsYou
-		? loadedThreads.filter((thread) => thread.state === 'active' && unread.has(thread.threadId))
-		: loadedThreads;
+	const displayed = useMemo(
+		() =>
+			needsYou
+				? effectiveThreads.filter(
+						(thread) => thread.state === 'active' && unread.has(thread.threadId),
+					)
+				: effectiveThreads,
+		[needsYou, effectiveThreads, unread],
+	);
 	const visible = filterBoardThreads(displayed, filter).filter(
 		(thread) => thread.state === 'active' || thread.threadId === selectedThreadId,
 	);
@@ -386,24 +839,35 @@ export function WorkspaceBoardsTab(props: {
 			: null,
 	);
 	const Panel = active ? ActiveBoardsPanel : BoardsInboxPanel;
+	const panelWorkspaces = useMemo(
+		() =>
+			(workspaces ?? []).map((workspace) => ({ id: workspace.workspaceId, name: workspace.name })),
+		[workspaces],
+	);
+	const threadsProp = useMemo(
+		(): typeof threads =>
+			threads.kind === 'loaded' ? { kind: 'loaded', value: displayed } : threads,
+		[threads, displayed],
+	);
+	const handleFilterChange = useCallback((next: BoardsInboxFilter): void => {
+		setNeedsYou(false);
+		setFilter(next);
+	}, []);
 	return (
 		<Panel
-			workspaces={(workspaces ?? []).map((workspace) => ({
-				id: workspace.workspaceId,
-				name: workspace.name,
-			}))}
-			inbox={inbox}
+			workspaces={panelWorkspaces}
+			inbox={enrichedInbox}
 			inboxFailures={inboxFailures}
 			workspaceFailures={workspaceFailures}
-			threads={threads.kind === 'loaded' ? { kind: 'loaded', value: displayed } : threads}
+			threads={threadsProp}
+			threadsPagination={threadsPagination}
+			inboxPagination={inboxPagination}
+			threadPostsPagination={threadPostsPagination}
 			{...(agentFilter
 				? { agentFilterLabel: agentFilter.label, onResetAgentFilter: agentFilter.reset }
 				: {})}
 			filter={filter}
-			onFilterChange={(next) => {
-				setNeedsYou(false);
-				setFilter(next);
-			}}
+			onFilterChange={handleFilterChange}
 			selectedThreadId={selectedThreadId}
 			onSelectThread={selectThread}
 			threadPosts={threadPosts}

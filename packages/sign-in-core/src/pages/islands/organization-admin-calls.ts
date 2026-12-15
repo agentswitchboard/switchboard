@@ -1,3 +1,4 @@
+import type { DirectoryKeyRange } from '#sign-in-core/pages/islands/workspace-members-view-model';
 import {
 	callPersonLink,
 	type AuditRecord,
@@ -301,6 +302,8 @@ export type OrganizationAdminOverview =
 			readonly workspaces: readonly OrganizationWorkspace[];
 			/** The same listing's entries, each with the caller's own membership of its workspace. */
 			readonly workspaceEntries: readonly OrganizationWorkspaceListEntry[];
+			readonly nextWorkspacesCursor: string | null;
+			readonly workspacesCoveredRange: DirectoryKeyRange;
 	  }
 	| { readonly kind: 'refused'; readonly reason: RefusalKind | LinkCallRefusal['kind'] }
 	| { readonly kind: 'unavailable' };
@@ -311,7 +314,7 @@ type LoadedOrganizationAdminOverview = Extract<
 
 const workspaceListingPageLimit = 100;
 /** Defensive upper bound on paginated `listOrganizationWorkspaces` calls per overview load. */
-export const maxWorkspaceListingPages = 100;
+export const maxWorkspaceDirectoryPages = 100;
 
 interface OverviewFailureObserver {
 	readonly onFailure?: (
@@ -322,40 +325,69 @@ interface OverviewFailureObserver {
 	) => void;
 }
 type ListedWorkspacesPageResult =
-	| { readonly kind: 'listed'; readonly entries: readonly OrganizationWorkspaceListEntry[] }
+	| {
+			readonly kind: 'listed';
+			readonly entries: readonly OrganizationWorkspaceListEntry[];
+			readonly nextCursor: string | null;
+			readonly coveredRange: DirectoryKeyRange;
+	  }
 	| { readonly kind: 'refused'; readonly reason: RefusalKind | LinkCallRefusal['kind'] }
 	| { readonly kind: 'unavailable' };
 
-export async function listWorkspacePages(
+export async function readWorkspacesPage(
 	props: OverviewFailureObserver & {
 		readonly link: OrganizationAdminLink;
 		readonly confirmSecondFactor: ConfirmSecondFactor;
 		readonly nextId: () => string;
+		readonly after?: string | null;
 	},
 ): Promise<ListedWorkspacesPageResult> {
-	const listed: OrganizationWorkspaceListEntry[] = [];
+	const after = props.after ?? null;
+	const page = await props.link.call(
+		{
+			call: 'listOrganizationWorkspaces',
+			body: { operationId: props.nextId(), after, limit: workspaceListingPageLimit },
+		},
+		props.confirmSecondFactor,
+	);
+	if (page.kind !== 'answered') props.onFailure?.(page);
+	if (page.kind === 'link-refused') return { kind: 'refused', reason: page.reason.kind };
+	if (page.kind !== 'answered') return { kind: 'unavailable' };
+	let previous: string | null = after;
+	for (const { workspace } of page.answer.workspaces) {
+		if (previous !== null && workspace.workspaceId <= previous) return { kind: 'unavailable' };
+		previous = workspace.workspaceId;
+	}
+	const next = page.answer.next;
+	if (next !== null && (next !== previous || next === after)) return { kind: 'unavailable' };
+	return {
+		kind: 'listed',
+		entries: page.answer.workspaces,
+		nextCursor: next,
+		coveredRange: { afterExclusive: after, throughInclusive: next },
+	};
+}
+
+/** Complete choices for the composer and Boards; Manage reads only its visible page. */
+export async function listWorkspacesDirectory(
+	props: Parameters<typeof readWorkspacesPage>[0],
+): Promise<ListedWorkspacesPageResult> {
+	const entries: OrganizationWorkspaceListEntry[] = [];
+	const seenCursors = new Set<string>();
 	let after: string | null = null;
-	for (let pageCount = 0; pageCount < maxWorkspaceListingPages; pageCount += 1) {
-		const page: OrganizationAdminCallOutcome<'listOrganizationWorkspaces'> = await props.link.call(
-			{
-				call: 'listOrganizationWorkspaces',
-				body: { operationId: props.nextId(), after, limit: workspaceListingPageLimit },
-			},
-			props.confirmSecondFactor,
-		);
-		if (page.kind !== 'answered') props.onFailure?.(page);
-		if (page.kind === 'link-refused') return { kind: 'refused', reason: page.reason.kind };
-		if (page.kind !== 'answered') return { kind: 'unavailable' };
-		let previous: string | null = after;
-		for (const { workspace } of page.answer.workspaces) {
-			if (previous !== null && workspace.workspaceId <= previous) return { kind: 'unavailable' };
-			previous = workspace.workspaceId;
-		}
-		listed.push(...page.answer.workspaces);
-		const next: string | null = page.answer.next;
-		if (next === null) return { kind: 'listed', entries: listed };
-		if (next !== previous || next === after) return { kind: 'unavailable' };
-		after = next;
+	for (let count = 0; count < maxWorkspaceDirectoryPages; count += 1) {
+		const page = await readWorkspacesPage({ ...props, after });
+		if (page.kind !== 'listed') return page;
+		entries.push(...page.entries);
+		if (page.nextCursor === null)
+			return {
+				...page,
+				entries,
+				coveredRange: { afterExclusive: null, throughInclusive: null },
+			};
+		if (seenCursors.has(page.nextCursor)) return { kind: 'unavailable' };
+		seenCursors.add(page.nextCursor);
+		after = page.nextCursor;
 	}
 	return { kind: 'unavailable' };
 }
@@ -405,7 +437,7 @@ export async function loadOrganizationAdminOverview(
 ): Promise<OrganizationAdminOverview> {
 	const read = await readChangeRecords(props);
 	if (read.kind === 'refused' || read.kind === 'unavailable') return read;
-	const listed = await listWorkspacePages(props);
+	const listed = await readWorkspacesPage(props);
 	if (listed.kind !== 'listed') return listed;
 	const audit: Pick<LoadedOrganizationAdminOverview, 'records' | 'auditAccess'> =
 		read.kind === 'records'
@@ -416,6 +448,8 @@ export async function loadOrganizationAdminOverview(
 		...audit,
 		workspaces: listed.entries.map((entry) => entry.workspace),
 		workspaceEntries: listed.entries,
+		nextWorkspacesCursor: listed.nextCursor,
+		workspacesCoveredRange: listed.coveredRange,
 	};
 }
 

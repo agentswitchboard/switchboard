@@ -1,10 +1,12 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import {
 	createOrganizationAdminLink,
 	loadOrganizationAdminOverview,
-	maxWorkspaceListingPages,
+	maxWorkspaceDirectoryPages,
+	listWorkspacesDirectory,
+	readWorkspacesPage,
 	type PersonLinkConnection,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import {
@@ -12,6 +14,12 @@ import {
 	type PersonLinkSocketEvent,
 } from '#sign-in-core/person-link/person-link-calls';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+
+import {
+	scriptedCentral as scriptedCalls,
+	organizationId as scriptedOrganizationId,
+	workspaceEntry,
+} from './organization-admin-test-harness';
 
 const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
 const workspaceIds = [
@@ -194,7 +202,7 @@ function adminLink(central: ReturnType<typeof scriptedCentral>): {
 	};
 }
 
-it('an Org Member whose change records central refuses notPermitted still gets every workspace, with no records', async (): Promise<void> => {
+it('G1: an Org Member gets page one without draining the directory when audit access is restricted', async (): Promise<void> => {
 	// Arrange
 	const central = scriptedCentral('paginated', 'not-permitted');
 	const { link, nextId } = adminLink(central);
@@ -207,7 +215,7 @@ it('an Org Member whose change records central refuses notPermitted still gets e
 	});
 	link.close();
 
-	// Assert: both listing pages were read on the one link, and no record was invented.
+	// Assert: the initial read stops at page one and no record was invented.
 	expect(overview.kind).toBe('loaded');
 	if (overview.kind !== 'loaded') return;
 	expect(overview.records).toEqual([]);
@@ -218,9 +226,13 @@ it('an Org Member whose change records central refuses notPermitted still gets e
 	).toEqual([
 		[workspaceIds[0], 'activeManager'],
 		[workspaceIds[1], 'joinPending'],
-		[workspaceIds[2], 'notMember'],
 	]);
-	expect(central.listings()).toBe(2);
+	expect(overview.nextWorkspacesCursor).toBe(workspaceIds[1]);
+	expect(overview.workspacesCoveredRange).toEqual({
+		afterExclusive: null,
+		throughInclusive: workspaceIds[1],
+	});
+	expect(central.listings()).toBe(1);
 	expect(central.opened()).toBe(1);
 });
 
@@ -249,7 +261,7 @@ it.each<{ readonly listing: ListingScript; readonly expected: unknown }>([
 	},
 );
 
-it('paginates listOrganizationWorkspaces so workspaces remain listed even when absent from the latest 100 change records', async (): Promise<void> => {
+it('G2: explicitly reads the next workspace page, independently of recent audit records', async (): Promise<void> => {
 	// Arrange
 	const central = scriptedCentral('paginated');
 	const { link, nextId } = adminLink(central);
@@ -260,6 +272,15 @@ it('paginates listOrganizationWorkspaces so workspaces remain listed even when a
 		confirmSecondFactor: async () => false,
 		nextId,
 	});
+	expect(central.listings()).toBe(1);
+	if (overview.kind !== 'loaded') throw new Error('Overview unavailable');
+	const page = await readWorkspacesPage({
+		link,
+		nextId,
+		confirmSecondFactor: async () => false,
+		after: overview.nextWorkspacesCursor,
+	});
+	if (page.kind !== 'listed') throw new Error('Next page unavailable');
 	link.close();
 
 	// Assert
@@ -267,14 +288,22 @@ it('paginates listOrganizationWorkspaces so workspaces remain listed even when a
 	if (overview.kind !== 'loaded') return;
 	expect(overview.auditAccess).toBe('available');
 	expect(overview.records).toHaveLength(2);
-	expect(overview.workspaces.map((entry) => [entry.workspaceId, entry.name])).toEqual([
+	expect(
+		[...overview.workspaces, ...page.entries.map((entry) => entry.workspace)].map((entry) => [
+			entry.workspaceId,
+			entry.name,
+		]),
+	).toEqual([
 		[workspaceIds[0], 'alpha'],
 		[workspaceIds[1], 'beta'],
 		[workspaceIds[2], 'older-than-100-audit-records'],
 	]);
 	// Each entry keeps the caller's own membership central listed with it, in the same order.
 	expect(
-		overview.workspaceEntries.map((entry) => [entry.workspace.workspaceId, entry.callerMembership]),
+		[...overview.workspaceEntries, ...page.entries].map((entry) => [
+			entry.workspace.workspaceId,
+			entry.callerMembership,
+		]),
 	).toEqual([
 		[workspaceIds[0], 'activeManager'],
 		[workspaceIds[1], 'joinPending'],
@@ -284,7 +313,7 @@ it('paginates listOrganizationWorkspaces so workspaces remain listed even when a
 	expect(central.opened()).toBe(1);
 });
 
-it('stops and returns unavailable when workspace listing exceeds maxWorkspaceListingPages', async (): Promise<void> => {
+it('stops and returns unavailable when workspace listing exceeds maxWorkspaceDirectoryPages', async (): Promise<void> => {
 	// Arrange: central keeps returning another valid strictly-increasing page forever.
 	let listings = 0;
 	let open = true;
@@ -338,7 +367,7 @@ it('stops and returns unavailable when workspace listing exceeds maxWorkspaceLis
 	});
 
 	// Act
-	const overview = await loadOrganizationAdminOverview({
+	const overview = await listWorkspacesDirectory({
 		link,
 		confirmSecondFactor: async () => false,
 		nextId,
@@ -347,5 +376,46 @@ it('stops and returns unavailable when workspace listing exceeds maxWorkspaceLis
 
 	// Assert
 	expect(overview).toEqual({ kind: 'unavailable' });
-	expect(listings).toBe(maxWorkspaceListingPages);
+	expect(listings).toBe(maxWorkspaceDirectoryPages);
+});
+
+it('G3: refuses A -> B -> A workspace directory cursors without publishing a prefix', async () => {
+	const cursors = [workspaceIds[0], workspaceIds[1], workspaceIds[0]];
+	const central = scriptedCalls({
+		reply: () => {
+			const workspaceId = cursors.shift();
+			if (!workspaceId) throw new Error('Read past the cycle');
+			return {
+				kind: 'answer',
+				body: { workspaces: [workspaceEntry(workspaceId, 'Workspace')], next: workspaceId },
+			};
+		},
+	});
+	const link = createOrganizationAdminLink({
+		organizationId: scriptedOrganizationId,
+		ports: central.ports,
+	});
+	expect(
+		await listWorkspacesDirectory({
+			link,
+			confirmSecondFactor: async () => false,
+			nextId: central.ports.nextId,
+		}),
+	).toEqual({ kind: 'unavailable' });
+	expect(central.sent).toHaveLength(3);
+	link.close();
+});
+
+it('G8: forwards the exact Central refusal to the overview failure observer', async () => {
+	const central = scriptedCentral('refuse-authority-lapsed');
+	const { link, nextId } = adminLink(central);
+	const onFailure = vi.fn();
+	expect(
+		await readWorkspacesPage({ link, nextId, confirmSecondFactor: async () => false, onFailure }),
+	).toEqual({ kind: 'refused', reason: 'authorityLapsed' });
+	expect(onFailure).toHaveBeenCalledExactlyOnceWith({
+		kind: 'link-refused',
+		reason: { kind: 'authorityLapsed', cause: 'revoked' },
+	});
+	link.close();
 });

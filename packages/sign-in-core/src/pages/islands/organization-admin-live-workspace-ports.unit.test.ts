@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import * as React from 'react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import {
 	createdAtMillis,
@@ -33,6 +33,8 @@ import {
 	workspaceRow,
 } from '#sign-in-core/pages/islands/workspace-members-test-harness';
 import type { CallerWorkspaceMembership } from '#sign-in-core/person-link/workspace-membership-wire';
+
+import * as adminCalls from './organization-admin-calls';
 
 /**
  * `/organization-admin` with no injected 0028 ports: the page's own person link carries both
@@ -488,4 +490,143 @@ it('a listing whose read started before a self-join answered never overwrites th
 		'listOrganizationWorkspaces',
 	]);
 	expect(badge(researchWorkspaceId)).toContain('Manager');
+});
+
+it('G5: live ports apply page two and preserve it while a page-one omission hides an open workspace and its audit record', async () => {
+	let researchListed = true;
+	const central = scriptedCentral({
+		reply: ({ call, body }): ScriptedReply => {
+			switch (call) {
+				case 'readOrganizationChangeRecords':
+					return {
+						kind: 'answer',
+						body: {
+							result: 'records',
+							next: null,
+							records: [researchWorkspaceId, opsWorkspaceId].map((targetId, index) => ({
+								kind: 'workspaceCreated',
+								id: uuid7((0xe0 + index).toString(16)),
+								requestId: `record-${String(index)}`,
+								createdAtMillis,
+								targetId,
+								origin: { kind: 'automatic' },
+							})),
+						},
+					};
+				case 'listOrganizationWorkspaces':
+					return {
+						kind: 'answer',
+						body:
+							body['after'] === null
+								? {
+										workspaces: [
+											...(researchListed
+												? [workspaceEntry(researchWorkspaceId, 'research', 'activeManager')]
+												: []),
+											workspaceEntry(releaseWorkspaceId, 'release', 'activeOperator'),
+										],
+										next: releaseWorkspaceId,
+									}
+								: {
+										workspaces: [workspaceEntry(opsWorkspaceId, 'ops', 'activeOperator')],
+										next: null,
+									},
+					};
+				case 'workspaceMembership':
+					return {
+						kind: 'answer',
+						body: { result: 'membersPage', members: researchMembers, next: null },
+					};
+				case 'workspaceJoinRequest':
+					return {
+						kind: 'answer',
+						body: { result: 'workspaceRequestsPage', requests: [], next: null },
+					};
+				case 'revokeOrganizationMachineEnrollment':
+					return { kind: 'answer', body: { result: 'revoked' } };
+				default:
+					throw new Error('Unexpected call ' + call);
+			}
+		},
+	});
+	await render(central, false, { canJoinWorkspacesAsOwner: false });
+	await until('live membership subscription', () => badge(researchWorkspaceId).includes('Manager'));
+	expect(callsOf(central, 'listOrganizationWorkspaces')).toBe(1);
+	await click('Load more workspaces');
+	await until('page-two badge', () => badge(opsWorkspaceId).includes('Operator'));
+	await click('Members of ops');
+	await until('page-two Members sheet', () => openSheetWorkspaceId() === opsWorkspaceId);
+	await click('Members of research');
+	await until('research sheet', () => openSheetWorkspaceId() === researchWorkspaceId);
+	expect(auditTargets()).toEqual(['research', 'ops']);
+	researchListed = false;
+	await revokeAndReread(central);
+	await until('within-range loss closes the sheet', () => openSheetWorkspaceId() === null);
+	expect(auditTargets()).toHaveLength(1);
+	expect(document.querySelector('#change-records')?.innerHTML).toContain(opsWorkspaceId);
+	expect(document.querySelector('#change-records')?.innerHTML).not.toContain(researchWorkspaceId);
+	await click('Load more workspaces');
+	await until('page two is still a member', () => badge(opsWorkspaceId).includes('Operator'));
+});
+
+it('G5: discards a page-two result released after a newer live overview has landed', async () => {
+	const barrier = Promise.withResolvers<void>();
+	const original = adminCalls.readWorkspacesPage;
+	const pageRead = vi.spyOn(adminCalls, 'readWorkspacesPage').mockImplementation(async (input) => {
+		const result = await original(input);
+		if (input.after !== undefined && input.after !== null) await barrier.promise;
+		return result;
+	});
+	let firstPage = true;
+	const central = scriptedCentral({
+		reply: ({ call, body }): ScriptedReply => {
+			if (call === 'readOrganizationChangeRecords') return { kind: 'answer', body: noRecords };
+			if (call === 'revokeOrganizationMachineEnrollment')
+				return { kind: 'answer', body: { result: 'revoked' } };
+			if (call === 'listOrganizationWorkspaces')
+				return {
+					kind: 'answer',
+					body:
+						body['after'] === null
+							? {
+									workspaces: [
+										workspaceEntry(
+											researchWorkspaceId,
+											firstPage ? 'Before reread' : 'New overview',
+											'activeOperator',
+										),
+									],
+									next: firstPage ? researchWorkspaceId : null,
+								}
+							: {
+									workspaces: [workspaceEntry(opsWorkspaceId, 'Stale page two', 'activeOperator')],
+									next: null,
+								},
+				};
+			throw new Error('Unexpected call ' + call);
+		},
+	});
+	try {
+		await render(central);
+		await click('Load more workspaces');
+		await until(
+			'page-two response held',
+			() => callsOf(central, 'listOrganizationWorkspaces') === 2,
+		);
+		firstPage = false;
+		await revokeAndReread(central);
+		await until(
+			'new overview landed',
+			() => document.body.textContent?.includes('New overview') === true,
+		);
+		await React.act(async () => {
+			barrier.resolve();
+		});
+		await settle();
+		expect(workspaceRow(opsWorkspaceId)).toBeNull();
+		expect(document.body.textContent).not.toContain('Stale page two');
+	} finally {
+		barrier.resolve();
+		pageRead.mockRestore();
+	}
 });

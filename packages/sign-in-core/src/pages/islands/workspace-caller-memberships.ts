@@ -53,6 +53,9 @@ export interface CallerMemberships {
 	readonly answerNoLongerManager: (workspaceId: string) => void;
 	/** Applies a directory listing; answers the known memberships it changed. */
 	readonly applyDirectory: (snapshot: DirectorySnapshot) => readonly DirectoryMembershipChange[];
+	readonly applyDirectoryPage: (
+		snapshot: DirectorySnapshot,
+	) => readonly DirectoryMembershipChange[];
 }
 
 const emptyModel: CallerMembershipsModel = {
@@ -98,6 +101,23 @@ export function useCallerMemberships(props: {
 		[directory],
 	);
 
+	const applyDirectoryPage = useCallback(
+		(snapshot: DirectorySnapshot): readonly DirectoryMembershipChange[] => {
+			const before = directory.getSnapshot();
+			const after = withDirectoryMemberships({
+				current: before.memberships,
+				snapshot,
+				answeredAt: before.answeredAt,
+			});
+			directory.publish({ ...before, memberships: after });
+			return Array.from(after).flatMap(([workspaceId, now]): DirectoryMembershipChange[] => {
+				const was = before.memberships.get(workspaceId);
+				return was === undefined || was === now ? [] : [{ workspaceId, before: was, after: now }];
+			});
+		},
+		[directory],
+	);
+
 	const subscribeMemberships = useCallback(
 		(notify: () => void) => {
 			const unsubscribe = directory.subscribe(notify);
@@ -110,7 +130,12 @@ export function useCallerMemberships(props: {
 				.then((listed): void => {
 					if (cancelled) return;
 					if (listed.kind === 'unavailable') onUnavailableRef.current?.();
-					else applyDirectory({ entries: listed.entries, startedAt });
+					else
+						applyDirectory({
+							entries: listed.entries,
+							startedAt,
+							...(listed.coveredRange ? { coveredRange: listed.coveredRange } : {}),
+						});
 				});
 			return (): void => {
 				cancelled = true;
@@ -148,5 +173,6 @@ export function useCallerMemberships(props: {
 		answerCallerMembership,
 		answerNoLongerManager,
 		applyDirectory,
+		applyDirectoryPage,
 	};
 }

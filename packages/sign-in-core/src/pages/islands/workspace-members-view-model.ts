@@ -83,9 +83,27 @@ export function callerMembershipsOfEntries(
  * One directory listing's caller memberships, stamped with when its read started on the page's
  * membership order clock (one count shared by directory reads and membership call answers).
  */
+export interface DirectoryKeyRange {
+	readonly afterExclusive: string | null;
+	readonly throughInclusive: string | null;
+}
+
+export const fullDirectoryKeyRange: DirectoryKeyRange = {
+	afterExclusive: null,
+	throughInclusive: null,
+};
+
+export function isWorkspaceIdInRange(id: string, range: DirectoryKeyRange): boolean {
+	return (
+		(range.afterExclusive === null || id > range.afterExclusive) &&
+		(range.throughInclusive === null || id <= range.throughInclusive)
+	);
+}
+
 export interface DirectorySnapshot {
 	readonly entries: readonly CallerMembershipEntry[];
 	readonly startedAt: number;
+	readonly coveredRange?: DirectoryKeyRange;
 }
 
 /**
@@ -105,8 +123,12 @@ export function withDirectoryMemberships(props: {
 		props.snapshot.entries.map((entry) => [entry.workspaceId, entry.callerMembership]),
 	);
 	const next = new Map(props.current);
+	const range = props.snapshot.coveredRange ?? fullDirectoryKeyRange;
 	for (const workspaceId of new Set([...props.current.keys(), ...listed.keys()]))
-		if ((props.answeredAt.get(workspaceId) ?? 0) <= props.snapshot.startedAt)
+		if (
+			(listed.has(workspaceId) || isWorkspaceIdInRange(workspaceId, range)) &&
+			(props.answeredAt.get(workspaceId) ?? 0) <= props.snapshot.startedAt
+		)
 			next.set(workspaceId, listed.get(workspaceId) ?? 'notMember');
 	return next;
 }
