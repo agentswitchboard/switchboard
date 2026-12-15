@@ -99,6 +99,15 @@ it.each([
 	expectEncodedBody(name, { ...required, ...nullable });
 });
 
+it('sends both ordering keys when resuming a workspace thread listing', () => {
+	expectEncodedBody('listWorkspaceThreads', {
+		operationId,
+		workspaceId,
+		limit: 10,
+		after: { lastActivityAtMs: 1_796_000_000_000, threadId },
+	});
+});
+
 function decodeResult(
 	result: unknown,
 	extra: Record<string, unknown> = {},

@@ -37,7 +37,7 @@ function PostTimeText(props: {
 	);
 }
 
-/** `<author> · <Mac> · <time>` for an agent session, `<author> · <time>` for a person. */
+/** `<author> · <Mac> · <time>` for an agent session, `<author> · <time>` otherwise. */
 function PostMeta(props: {
 	readonly author: BoardAuthorView;
 	readonly ms: number;
@@ -82,8 +82,7 @@ function BriefPost(props: {
 }
 
 /**
- * A later post: liveness dot and `<author> · <Mac> · <time>` above its body (no Mac for a person);
- * posts naming the person sit in an amber bubble.
+ * Only session replies show a liveness dot and Mac. Replies naming the person sit in an amber bubble.
  */
 function ReplyPost(props: {
 	readonly post: BoardPostView;

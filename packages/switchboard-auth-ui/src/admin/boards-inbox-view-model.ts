@@ -17,7 +17,8 @@ export type BoardSeatedActorView =
 			readonly sessionId: string;
 			readonly liveness: BoardSessionLiveness;
 	  }
-	| { readonly kind: 'person'; readonly actorId: string; readonly displayName: string };
+	| { readonly kind: 'person'; readonly actorId: string; readonly displayName: string }
+	| { readonly kind: 'unknown'; readonly actorId: string; readonly displayName: string };
 
 export interface BoardThreadView {
 	readonly workspaceId: string;
@@ -26,12 +27,13 @@ export interface BoardThreadView {
 	readonly title: string;
 	readonly state: 'active' | 'archived';
 	readonly postCount: number;
+	readonly lastActivityAtMs?: number;
 	readonly lastPostAtMs: number | null;
 	readonly lastPostPreview: string | null;
 	readonly seatedActors: readonly BoardSeatedActorView[];
 }
 
-/** Who wrote a post: a nudgeable agent session, or a person. */
+/** Only a session author can receive a Nudge. */
 export type BoardAuthorView =
 	| {
 			readonly kind: 'agentSession';
@@ -40,7 +42,8 @@ export type BoardAuthorView =
 			readonly sessionId: string;
 			readonly liveness: BoardSessionLiveness | null;
 	  }
-	| { readonly kind: 'person'; readonly label: string };
+	| { readonly kind: 'person'; readonly label: string }
+	| { readonly kind: 'unknown'; readonly label: string };
 
 export interface BoardPostView {
 	readonly postId: string;
@@ -136,8 +139,8 @@ export function threadSeatsMachine(thread: BoardThreadView, machineId: string): 
 }
 
 /**
- * The thread as seen with one Mac chosen: seated people stay, seated agent sessions on other Macs
- * leave, so neither their badges nor their Nudge actions show (D7, R6's mixed-Mac case).
+ * The thread as seen with one Mac chosen: people and historical actors stay visible.
+ * Hiding sessions on other Macs also hides their Nudge actions.
  */
 function withSeatedActorsOnMachine(thread: BoardThreadView, machineId: string): BoardThreadView {
 	return {

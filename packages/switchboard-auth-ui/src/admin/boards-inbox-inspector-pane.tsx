@@ -93,7 +93,7 @@ function SeatedOnThread(props: {
 		return <p className="text-xs text-faint-foreground">No agents on this thread.</p>;
 	}
 	const agents = seatedAgentsOf(thread);
-	const people = thread.seatedActors.filter((actor) => actor.kind === 'person');
+	const displayOnlyActors = thread.seatedActors.filter((actor) => actor.kind !== 'agentSession');
 	return (
 		<ul aria-label={`Seated on ${thread.title}`} className="flex min-w-0 flex-col gap-2">
 			{agents.map((agent) => (
@@ -106,16 +106,19 @@ function SeatedOnThread(props: {
 					{...(onNudge === undefined ? {} : { onNudge })}
 				/>
 			))}
-			{people.map((person) => (
+			{displayOnlyActors.map((actor) => (
 				<li
-					key={person.actorId}
-					data-seated-person={person.actorId}
+					key={actor.actorId}
+					data-seated-person={actor.kind === 'person' ? actor.actorId : undefined}
+					data-seated-unknown={actor.kind === 'unknown' ? actor.actorId : undefined}
 					className="flex min-w-0 items-center gap-2.5 rounded-lg border border-wb-border bg-wb-raised px-2.5 py-2"
 				>
 					<span className="min-w-0 truncate text-xs font-bold text-foreground">
-						{person.displayName}
+						{actor.displayName}
 					</span>
-					<span className="ml-auto shrink-0 text-xs text-faint-foreground">Person</span>
+					<span className="ml-auto shrink-0 text-xs text-faint-foreground">
+						{actor.kind === 'person' ? 'Person' : 'Unknown'}
+					</span>
 				</li>
 			))}
 		</ul>

@@ -34,6 +34,7 @@ const approvalId = '019a3dce-2000-7000-8000-0000000000a9';
 const focused = '/approvals/' + approvalId;
 const workspaceId = '019a3dce-2000-7000-8000-0000000000b1';
 const workspaceName = 'Persistence workspace';
+const threadId = '019a3dce-2000-7000-8000-0000000000b2';
 const security = '[data-sb-view="security"]';
 const workspace = { workspaceId, name: workspaceName, description: '', state: 'active' };
 function directoryReply(call: string): StandInCallResult {
@@ -58,7 +59,22 @@ function directoryReply(call: string): StandInCallResult {
 		case 'listWorkspaceThreads':
 			return {
 				kind: 'handled',
-				body: personLinkCalls.listWorkspaceThreads.answer.parse({ threads: [], next: null }),
+				body: personLinkCalls.listWorkspaceThreads.answer.parse({
+					threads: [
+						{
+							workspaceId,
+							threadId,
+							title: 'Workspace notes',
+							state: 'active',
+							postCount: 0,
+							lastActivityAtMs: 1_796_000_000_000,
+							lastPostAtMs: null,
+							lastPostPreview: null,
+							seatedActors: [],
+						},
+					],
+					next: null,
+				}),
 			};
 		case 'fetchPersonInbox':
 			return {
@@ -264,6 +280,10 @@ for (const host of selectedHosts) {
 				await settledApprovals(page);
 				await navigate(page, '/organization-admin');
 				await page.locator('[data-sb-view="boards-inbox"]').waitFor();
+				await page
+					.locator(`[data-board-thread="${threadId}"]`)
+					.getByText('Workspace notes', { exact: true })
+					.waitFor();
 				await page.locator('[data-boards-segment="@Mentions"]').click();
 				await page.getByText('Nothing names you here.', { exact: true }).waitFor();
 				await page.getByRole('tab', { name: 'Manage', exact: true }).click();

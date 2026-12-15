@@ -69,6 +69,12 @@ const resourceNameSchema = z.string().refine(
 /** Central's `i64` milliseconds since the epoch, within JSON's safe integer range. */
 const epochMillisSchema = z.number().int();
 
+export const boardThreadCursorSchema = z.strictObject({
+	lastActivityAtMs: epochMillisSchema,
+	threadId: uuidV7,
+});
+export type BoardThreadCursor = z.infer<typeof boardThreadCursorSchema>;
+
 /** `SessionRef`: the Router install that holds the session and the provider's session id. */
 export const sessionRefSchema = z.strictObject({
 	machineId: uuidV7,
@@ -76,10 +82,11 @@ export const sessionRefSchema = z.strictObject({
 });
 export type SessionRef = z.infer<typeof sessionRefSchema>;
 
-/** `PersonBoardIdentity`: an agent session at its address, or a signed-in person. */
+/** Historical actors without a canonical identity are display-only. */
 export const personBoardIdentitySchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('agentSession'), session: sessionRefSchema }),
 	z.strictObject({ kind: z.literal('person'), personId: uuidV7 }),
+	z.strictObject({ kind: z.literal('unknown') }),
 ]);
 export type PersonBoardIdentity = z.infer<typeof personBoardIdentitySchema>;
 
@@ -108,6 +115,7 @@ export const personBoardThreadSummarySchema = z.strictObject({
 	title: resourceNameSchema,
 	state: personBoardThreadStateSchema,
 	postCount: z.number().int().min(0).max(4_294_967_295),
+	lastActivityAtMs: epochMillisSchema,
 	lastPostAtMs: epochMillisSchema.nullable(),
 	lastPostPreview: z.string().nullable(),
 	seatedActors: z.array(personSeatedActorSchema),
@@ -176,7 +184,7 @@ export const personDirectNudgeReplySchema = z.discriminatedUnion('result', [
 export type PersonDirectNudgeReply = z.infer<typeof personDirectNudgeReplySchema>;
 
 /**
- * The five DEL-BN-1 person calls as central registers them on the person link, with each request
+ * The five Board and direct-nudge calls as central registers them on the person link, with each request
  * body and answer. Reads need the workspace's `viewWorkspace`; a post and a nudge need `useBoard`.
  * Central keeps a write's `operationId` for 24 hours to answer an exact retry.
  */
@@ -185,12 +193,12 @@ export const workspaceBoardsCalls = {
 		body: z.strictObject({
 			operationId: uuidV7,
 			workspaceId: uuidV7,
-			after: uuidV7.nullable().optional(),
+			after: boardThreadCursorSchema.nullable().optional(),
 			limit: personBoardPageLimitSchema,
 		}),
 		answer: z.strictObject({
 			threads: z.array(personBoardThreadSummarySchema),
-			next: uuidV7.nullable(),
+			next: boardThreadCursorSchema.nullable(),
 		}),
 	},
 	listThreadPosts: {

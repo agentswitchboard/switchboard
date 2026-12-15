@@ -14,6 +14,7 @@ import type {
 	OrganizationAdminLink,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
 import type {
+	BoardThreadCursor,
 	PersonBoardIdentity,
 	PersonBoardThreadSummary,
 	PersonInboxItem,
@@ -79,8 +80,8 @@ function failedRead(outcome: PageFailure): BoardReadFailure {
 }
 
 /** One answered page: its items and central's cursor for the next page, null on the last. */
-type BoardPageRead<Page> =
-	| { readonly kind: 'answered'; readonly page: Page; readonly continuation: string | null }
+type BoardPageRead<Page, Cursor> =
+	| { readonly kind: 'answered'; readonly page: Page; readonly continuation: Cursor | null }
 	| FailedOutcome;
 
 /**
@@ -88,21 +89,22 @@ type BoardPageRead<Page> =
  * until central answers null. A cursor that repeats (central would answer the same page forever) or
  * a read past `maxBoardReadPages` fails the whole read, so no page is ever silently dropped.
  */
-function readEveryBoardPage<Page>(
-	readPage: (cursor: string | null) => Promise<BoardPageRead<Page>>,
+function readEveryBoardPage<Page, Cursor = string>(
+	readPage: (cursor: Cursor | null) => Promise<BoardPageRead<Page, Cursor>>,
+	cursorKey: (cursor: Cursor) => string = String,
 ): Promise<BoardPages<Page>> {
 	const pages: Page[] = [];
 	const seenCursors = new Set<string>();
-	async function readNext(cursor: string | null): Promise<BoardPages<Page>> {
+	async function readNext(cursor: Cursor | null): Promise<BoardPages<Page>> {
 		if (pages.length === maxBoardReadPages)
 			return { kind: 'paging-failed', message: tooManyPagesWords };
-		const read: BoardPageRead<Page> = await readPage(cursor);
+		const read: BoardPageRead<Page, Cursor> = await readPage(cursor);
 		if (read.kind !== 'answered') return read;
 		pages.push(read.page);
 		if (read.continuation === null) return { kind: 'loaded', value: pages };
-		if (seenCursors.has(read.continuation))
-			return { kind: 'paging-failed', message: noAnswerWords };
-		seenCursors.add(read.continuation);
+		const key = cursorKey(read.continuation);
+		if (seenCursors.has(key)) return { kind: 'paging-failed', message: noAnswerWords };
+		seenCursors.add(key);
 		return readNext(read.continuation);
 	}
 	return readNext(null);
@@ -127,6 +129,12 @@ export function toSeatedActorView(actor: PersonSeatedActor): BoardSeatedActorVie
 			};
 		case 'person':
 			return { kind: 'person', actorId: actor.actorId, displayName: actor.displayName };
+		case 'unknown':
+			return {
+				kind: 'unknown',
+				actorId: actor.actorId,
+				displayName: actor.displayName.trim() || 'Unknown actor',
+			};
 		default:
 			return identity satisfies never;
 	}
@@ -134,7 +142,7 @@ export function toSeatedActorView(actor: PersonSeatedActor): BoardSeatedActorVie
 
 /**
  * Who wrote a post: named from the actors central described when one matches, else from the
- * identity alone (a session or person ID, shortened).
+ * identity alone (a shortened ID or a neutral label for historical authors).
  */
 export function toAuthorView(props: {
 	readonly authorActorId: string;
@@ -157,6 +165,8 @@ export function toAuthorView(props: {
 				kind: 'person',
 				label: known?.displayName ?? `Person ${shortId(identity.personId)}`,
 			};
+		case 'unknown':
+			return { kind: 'unknown', label: known?.displayName.trim() || 'Unknown actor' };
 		default:
 			return identity satisfies never;
 	}
@@ -173,6 +183,7 @@ export function toThreadView(
 		title: summary.title,
 		state: summary.state,
 		postCount: summary.postCount,
+		lastActivityAtMs: summary.lastActivityAtMs,
 		lastPostAtMs: summary.lastPostAtMs,
 		lastPostPreview: summary.lastPostPreview,
 		seatedActors: summary.seatedActors.map(toSeatedActorView),
@@ -228,7 +239,7 @@ async function readBoardWorkspaces<Item>(props: {
 	return { failure: { kind: 'failed', message }, failedWorkspaces };
 }
 
-/** Every successfully read workspace's threads, newest post first. */
+/** Every successfully read workspace's threads, newest activity first. */
 export async function loadWorkspaceThreads(props: {
 	readonly link: OrganizationAdminLink;
 	readonly workspaces: readonly BoardWorkspace[];
@@ -244,21 +255,29 @@ export async function loadWorkspaceThreads(props: {
 		subject: 'threads',
 		workspaces: props.workspaces,
 		read: (workspaceId) =>
-			readEveryBoardPage(async (after) => {
-				const outcome = await props.link.sendOnce({
-					call: 'listWorkspaceThreads',
-					body: { operationId: props.nextId(), workspaceId, after, limit: boardPageLimit },
-				});
-				return outcome.kind === 'answered'
-					? { kind: 'answered', page: outcome.answer.threads, continuation: outcome.answer.next }
-					: outcome;
-			}),
+			readEveryBoardPage<readonly PersonBoardThreadSummary[], BoardThreadCursor>(
+				async (after) => {
+					const outcome = await props.link.sendOnce({
+						call: 'listWorkspaceThreads',
+						body: { operationId: props.nextId(), workspaceId, after, limit: boardPageLimit },
+					});
+					return outcome.kind === 'answered'
+						? { kind: 'answered', page: outcome.answer.threads, continuation: outcome.answer.next }
+						: outcome;
+				},
+				(cursor) => `${String(cursor.lastActivityAtMs)}:${cursor.threadId}`,
+			),
 		collect: (summary, workspace) => {
 			threads.push(toThreadView(summary, workspace.name));
 			seatedActors.push(...summary.seatedActors);
 		},
 	});
-	threads.sort((left, right) => (right.lastPostAtMs ?? 0) - (left.lastPostAtMs ?? 0));
+	threads.sort(
+		(left, right) =>
+			(right.lastActivityAtMs ?? right.lastPostAtMs ?? 0) -
+				(left.lastActivityAtMs ?? left.lastPostAtMs ?? 0) ||
+			right.threadId.localeCompare(left.threadId),
+	);
 	return { threads: failure ?? { kind: 'loaded', value: threads }, seatedActors, failedWorkspaces };
 }
 

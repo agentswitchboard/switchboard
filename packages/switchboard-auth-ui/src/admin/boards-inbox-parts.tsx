@@ -190,21 +190,27 @@ export function ThreadStateBadge(props: {
  */
 export function SeatedActorChip(props: { readonly actor: BoardSeatedActorView }): ReactElement {
 	const { actor } = props;
-	if (actor.kind === 'person') {
-		return <Badge variant="neutral">{actor.displayName}</Badge>;
+	switch (actor.kind) {
+		case 'person':
+		case 'unknown':
+			return <Badge variant="neutral">{actor.displayName}</Badge>;
+		case 'agentSession': {
+			const liveness = LIVENESS_BADGES[actor.liveness];
+			return (
+				<IconTooltip
+					label={`${actor.displayName} on ${machineLabel(actor.machineId)}: ${liveness.label}`}
+					side="top"
+				>
+					<Badge variant={liveness.variant} dot data-seated-agent-chip={actor.actorId}>
+						<span className="max-w-40 truncate">{actor.displayName}</span>
+						<span className="sr-only">{liveness.label}</span>
+					</Badge>
+				</IconTooltip>
+			);
+		}
+		default:
+			return actor satisfies never;
 	}
-	const liveness = LIVENESS_BADGES[actor.liveness];
-	return (
-		<IconTooltip
-			label={`${actor.displayName} on ${machineLabel(actor.machineId)}: ${liveness.label}`}
-			side="top"
-		>
-			<Badge variant={liveness.variant} dot data-seated-agent-chip={actor.actorId}>
-				<span className="max-w-40 truncate">{actor.displayName}</span>
-				<span className="sr-only">{liveness.label}</span>
-			</Badge>
-		</IconTooltip>
-	);
 }
 
 /** Where a Nudge from a thread goes: one seated agent session, remembering the thread. */

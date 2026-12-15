@@ -238,6 +238,7 @@ it.each(['select-item', 'open-detail'] as const)(
 										title: 'Release',
 										state: 'active',
 										postCount: 1,
+										lastActivityAtMs: 10,
 										lastPostAtMs: 10,
 										lastPostPreview: null,
 										seatedActors: [

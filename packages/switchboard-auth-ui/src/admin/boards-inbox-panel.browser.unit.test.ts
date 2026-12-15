@@ -18,6 +18,7 @@ import {
 	type BoardsInboxFilter,
 	type BoardThreadView,
 } from './boards-inbox-panel';
+import { SeatedActorChip } from './boards-inbox-parts';
 
 const PHONE_VIEWPORT = { width: 390, height: 844 } as const;
 const DESKTOP_VIEWPORT = { width: 1280, height: 800 } as const;
@@ -474,6 +475,70 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			sourceThreadId: 'thread-deploy',
 		});
 		expect(document.querySelectorAll('[data-sb-view="boards-inbox"] [title]')).toHaveLength(0);
+	});
+
+	it('shows a neutral historical seat chip without a status dot or Mac tooltip', () => {
+		mountInBrowser(
+			createElement(SeatedActorChip, {
+				actor: { kind: 'unknown', actorId: 'past', displayName: 'Past contributor' },
+			}),
+		);
+
+		const badge = requireElement('[data-slot="badge"]');
+		expect(badge.textContent).toBe('Past contributor');
+		expect(badge.childElementCount).toBe(0);
+		expect(
+			badge.matches('[data-seated-agent-chip], [title], [aria-describedby], [data-popup-open]'),
+		).toBe(false);
+	});
+
+	it('shows an unknown-only roster and historical posts without a Mac, status or Nudge', async () => {
+		const historicalThread: BoardThreadView = {
+			...releaseThread,
+			title: 'Earlier work',
+			seatedActors: [{ kind: 'unknown', actorId: 'past', displayName: 'Past contributor' }],
+		};
+		mountInBrowser(
+			createElement(PanelHarness, {
+				onReplyOnBoard: vi.fn(),
+				onNudge: vi.fn(),
+				threads: [historicalThread],
+				threadPosts: [
+					{
+						postId: 'opening',
+						author: { kind: 'unknown', label: 'Past contributor' },
+						markdown: 'Original',
+						createdAtMs: 1000,
+					},
+					{
+						postId: 'reply',
+						author: { kind: 'unknown', label: 'Unknown actor' },
+						markdown: 'Follow-up',
+						createdAtMs: 2000,
+					},
+				],
+			}),
+		);
+
+		await userEvent.click(page.getByRole('button', { name: /^Earlier work/u }));
+
+		await expect.element(details().getByText('Past contributor', { exact: true })).toBeVisible();
+		const row = requireElement('[data-seated-unknown="past"]');
+		expect(row.textContent).toBe('Past contributorUnknown');
+		expect(row.querySelector('button, [data-liveness-dot], [title]')).toBeNull();
+		expect(
+			document.querySelector('[data-seated-agent], [data-board-mac], [aria-label^="Nudge"]'),
+		).toBeNull();
+		for (const [id, label] of Object.entries({
+			opening: 'Past contributor',
+			reply: 'Unknown actor',
+		})) {
+			const post = requireElement(`[data-board-post="${id}"]`);
+			const time = requireElement(`[data-board-post="${id}"] time`);
+			expect(time.parentElement?.textContent).toBe(`${label} · ${time.textContent}`);
+			expect(post.querySelector('[data-liveness-dot]')).toBeNull();
+		}
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 	});
 
 	it('opens the thread with a brief card and puts a post naming the person in an amber bubble', async () => {

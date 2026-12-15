@@ -365,6 +365,7 @@ it('shares one verified sign-out, clears tasks and cache, and discards a late an
 });
 
 it('keeps the SPA transport through Approvals, Boards and Manage and closes it from Security', async () => {
+	const threadId = '019a3dce-2000-7000-8000-0000000000b2';
 	const central = scriptedCentral({
 		reply: ({ call }) => {
 			switch (call) {
@@ -378,7 +379,25 @@ it('keeps the SPA transport through Approvals, Boards and Manage and closes it f
 						body: { workspaces: [workspaceEntry(firstOperationId, 'Lab')], next: null },
 					};
 				case 'listWorkspaceThreads':
-					return { kind: 'answer', body: { threads: [], next: null } };
+					return {
+						kind: 'answer',
+						body: {
+							threads: [
+								{
+									workspaceId: firstOperationId,
+									threadId,
+									title: 'Lab notes',
+									state: 'active',
+									postCount: 0,
+									lastActivityAtMs: 42,
+									lastPostAtMs: null,
+									lastPostPreview: null,
+									seatedActors: [],
+								},
+							],
+							next: null,
+						},
+					};
 				case 'fetchPersonInbox':
 					return { kind: 'answer', body: { items: [], next: null } };
 				case 'readOrganizationChangeRecords':
@@ -431,6 +450,11 @@ it('keeps the SPA transport through Approvals, Boards and Manage and closes it f
 		await app.router.navigate({ to: '/organization-admin' });
 		await vi.waitFor(() =>
 			expect(central.sent.map((item) => item.call)).toContain('fetchPersonInbox'),
+		);
+		await vi.waitFor(() =>
+			expect(document.querySelector(`[data-board-thread="${threadId}"]`)?.textContent).toContain(
+				'Lab notes',
+			),
 		);
 		const manage = [...document.querySelectorAll('[role="tab"]')].find(
 			(item) => item.textContent === 'Manage',
