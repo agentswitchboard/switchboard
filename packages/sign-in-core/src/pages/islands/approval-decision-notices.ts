@@ -1,6 +1,6 @@
 import type { PersonApprovalDecisionOutcome } from './person-approvals-calls';
 const unreadAfterDecisionWords =
-	'Its latest state could not be read from central. Refresh to try again.';
+	'Its latest state could not be loaded right now. Refresh to try again.';
 
 export const notPermittedWords =
 	'You do not have permission to decide approvals in this organization.';
@@ -18,8 +18,33 @@ export function decisionOutcomeWords(outcome: PersonApprovalDecisionOutcome): st
 			return 'This request was already decided.';
 		case 'tooLate':
 			return 'This request ended before your decision arrived.';
-		case 'invalid':
-			return `Central did not accept that answer (${outcome.reason.reason.kind}).`;
+		case 'invalid': {
+			const reason = outcome.reason.reason;
+			switch (reason.kind) {
+				case 'missingRequiredField':
+					return 'Fill in all required fields and try again.';
+				case 'wrongValueType':
+				case 'wrongSelectionCount':
+				case 'repeatedField':
+				case 'repeatedSelection':
+					return 'Check your answers and try again.';
+				case 'wrongKind':
+				case 'unofferedOption':
+				case 'unofferedField':
+					return 'That answer is not valid for this request. Refresh and try again.';
+				case 'answer':
+				case 'digest':
+				case 'requesterIsReader':
+				case 'bindingMismatch':
+				case 'ineligibleDecider':
+				case 'destinationNotAdmitted':
+				case 'retainedDecisionMismatch':
+				case 'chronology':
+					return 'Switchboard could not accept this decision. Refresh to check the request.';
+				default:
+					return reason satisfies never;
+			}
+		}
 		case 'notVisible':
 			return 'This request is no longer visible to you.';
 		case 'operationConflict':
@@ -27,7 +52,7 @@ export function decisionOutcomeWords(outcome: PersonApprovalDecisionOutcome): st
 		case 'not-permitted':
 			return notPermittedWords;
 		case 'unavailable':
-			return 'Central did not answer. Your decision is safe to send again.';
+			return 'Switchboard did not answer. Your decision is safe to send again.';
 		default:
 			return outcome satisfies never;
 	}

@@ -288,6 +288,28 @@ export async function checkWorkspaceRecovery(
 	expect(await surface.locator('[data-agent-turn], [data-agent-task-card]').count()).toBe(0);
 }
 
+async function checkApprovalsDock(page: Page): Promise<void> {
+	expect(new URL(page.url()).pathname).toBe('/approvals');
+	const grid = page.locator('[data-sb-workbench-grid]');
+	const pane = grid.locator('[data-wb-pane-slot] [data-agent-surface]');
+	const context = grid.getByRole('complementary', { name: 'Context' });
+	const dock = grid.locator('[data-wb-surface="dock-override"]');
+	await context.waitFor();
+	await pane.waitFor();
+	await pane.getByRole('button', { name: 'Agent location' }).click();
+	await page.getByRole('menuitemradio', { name: 'Dock', exact: true }).click();
+	await dock.locator('[data-agent-surface][data-agent-location="docked"]').waitFor();
+	expect(await grid.getAttribute('data-wb-dock-override-mode')).toBe('open');
+	expect(await context.count()).toBe(0);
+	expect(await pane.count()).toBe(0);
+	await dock.getByRole('button', { name: 'Minimize', exact: true }).click();
+	await context.waitFor();
+	await pane.waitFor({ state: 'attached' });
+	expect(await pane.getAttribute('data-agent-openness')).toBe('folded');
+	expect(await dock.count()).toBe(0);
+	expect(await grid.getAttribute('data-wb-dock-override-mode')).toBeNull();
+}
+
 export async function checkHeldOrganizationSwitch(page: Page, model: ScriptedModel): Promise<void> {
 	const input = page.getByRole('combobox', { name: 'Ask Switchboard' });
 	await page.keyboard.press('Control+k');
@@ -337,6 +359,7 @@ export async function checkHeldOrganizationSwitch(page: Page, model: ScriptedMod
 	expect(await surface.textContent()).not.toContain('First organization only');
 	expect(await surface.textContent()).not.toContain('late output');
 	expect(JSON.stringify(currentModelInput(model))).not.toContain('late-workspace');
+	if (page.viewportSize()?.width === 1440) await checkApprovalsDock(page);
 }
 
 export async function checkContextualBoards(page: Page, model: ScriptedModel): Promise<void> {
@@ -396,11 +419,11 @@ export async function checkContextualBoards(page: Page, model: ScriptedModel): P
 		const editor = composer.getByRole('textbox', { name: 'Nudge message' });
 		await editor.click();
 		await page.keyboard.type('Ready for review');
-		const send = composer.getByRole('button', { name: 'Send Nudge' });
+		const send = composer.getByRole('button', { name: 'Send nudge' });
 		if (agent.sessionLiveness === 'offline') {
 			await composer.locator('[data-sb-offline-guard]').waitFor();
 			expect(await send.isDisabled()).toBe(true);
-			await composer.getByRole('button', { name: 'Post on Board instead' }).click();
+			await composer.getByRole('button', { name: 'Switch to board post' }).click();
 			await composer.getByText('default-test · Staging rollout').waitFor();
 			await expect
 				.poll(() => composer.getByRole('button', { name: 'Post to Board' }).isEnabled())

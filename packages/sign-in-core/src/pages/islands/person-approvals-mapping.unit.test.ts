@@ -97,6 +97,7 @@ describe('mapWireRequestViewToApprovalRecord', () => {
 		// Assert
 		expect(record).toStrictEqual({
 			kind: 'providerApproval',
+			sessionId: agentSessionId,
 			requestId: requestIds[0],
 			expiresLabel: 'Expires in 1h',
 			status: 'waiting',
@@ -183,6 +184,7 @@ describe('mapWireRequestViewToApprovalRecord', () => {
 		// Assert
 		expect(record).toStrictEqual({
 			kind: 'providerQuestion',
+			sessionId: agentSessionId,
 			requestId: requestIds[1],
 			expiresLabel: 'Expires in 1h',
 			status: 'waiting',
@@ -263,7 +265,7 @@ describe('mapWireRequestViewToApprovalRecord', () => {
 		expect(
 			mapWireRequestViewToApprovalRecord(waiting, deadlineMs - (90 * 86_400_000 + 1_000))
 				.expiresLabel,
-		).toBe('Expires in >90d');
+		).toBe('Expires in over 90 days');
 	});
 });
 

@@ -84,7 +84,8 @@ export function DeferredAgentSurface({
 				agentSlots ?? {
 					commandTriggerRef,
 					agentOpen: false,
-					onOpenCommandBar: (): void => openDeferredAgent(document.activeElement),
+					onOpenCommandBar: (): void =>
+						openDeferredAgent(commandTriggerRef.current ?? document.activeElement),
 				},
 			)}
 			{activation !== null ? (

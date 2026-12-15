@@ -1,3 +1,4 @@
+/// <reference lib="es2024.promise" />
 import {
 	AgentSurfacePlacementSchema,
 	decideAgentAsk,
@@ -195,7 +196,65 @@ async function moveTo(location: 'In pane' | 'Float' | 'Dock'): Promise<void> {
 	await userEvent.click(menu.getByRole('menuitemradio', { name: location }));
 	await expect.poll(openLocationMenu).toBeNull();
 }
+async function tabTo(name: string): Promise<void> {
+	await userEvent.keyboard('{Tab}');
+	const active = document.activeElement;
+	const label =
+		(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
+			? active.labels?.[0]?.textContent
+			: null) ??
+		active?.getAttribute('aria-label') ??
+		(active?.textContent ?? '').trim();
+	expect(label).toBe(name);
+}
+
 describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
+	it.each(['body', 'page field'])(
+		'opens a deferred phone sheet on the first tap with %s focus and returns to the phone trigger',
+		async (initialFocus) => {
+			await page.viewport(390, 844);
+			mountHost({ deferred: true });
+			const trigger = requireElement('[data-sb-top-bar="phone"] [data-sb-agent-trigger]');
+			expect(document.querySelector('[data-agent-surface]')).toBeNull();
+			const previouslyFocused =
+				initialFocus === 'body'
+					? document.body
+					: requireElement('input[aria-label="Filter approvals"]');
+			if (initialFocus === 'page field') previouslyFocused.focus();
+			expect(document.activeElement).toBe(previouslyFocused);
+			// A tap need not focus the button before the click handler runs.
+			trigger.click();
+			await expect.element(askInput()).toHaveFocus();
+			const actions = requireElement('[data-agent-quick-actions]');
+			expect(
+				Array.from(actions.querySelectorAll('button'), (button) => button.textContent?.trim()),
+			).toEqual(['Approvals', 'New workspace', 'Security']);
+			expect(actions.scrollWidth).toBeLessThanOrEqual(actions.clientWidth);
+			await userEvent.click(page.getByRole('button', { name: 'Minimize', exact: true }));
+			await expect.poll(() => document.activeElement).toBe(trigger);
+		},
+	);
+	it('navigates and folds from quick actions, and opens an empty workspace draft locally for admins', async () => {
+		const host = mountHost({
+			navigation: { ...navigationIn(NORTH), showOrganizationAdmin: false },
+		});
+		await openWithShortcut();
+		const actions = page.elementLocator(requireElement('[data-agent-quick-actions]'));
+		expect(actions.element().textContent).not.toContain('New workspace');
+		await userEvent.click(actions.getByRole('button', { name: 'Approvals', exact: true }));
+		await expectFoldedInPane();
+		await openWithShortcut();
+		await userEvent.click(actions.getByRole('button', { name: 'Security', exact: true }));
+		await expectFoldedInPane();
+		expect(navigatedTo).toEqual(['/approvals', '/me']);
+		host.rerender({ navigation: navigationIn(NORTH) });
+		await openWithShortcut();
+		await userEvent.click(page.getByRole('button', { name: 'New workspace', exact: true }));
+		await expect.element(page.getByRole('textbox', { name: 'Workspace name' })).toHaveValue('');
+		expect(document.querySelector('[data-agent-quick-actions]')).toBeNull();
+		expect(scripted.answers).toHaveLength(0);
+		expect(navigatedTo).toEqual(['/approvals', '/me']);
+	});
 	it('opens with ⌘K from a page field without changing it, and the page stays clickable (R1)', async () => {
 		mountHost();
 		const pageField = page.getByRole('textbox', { name: 'Filter approvals' });
@@ -380,26 +439,13 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		await openWithShortcut();
 		await askForDraft();
 		await userEvent.click(askInput());
-		const order = [
-			'Task exchange',
-			'Workspace name',
-			'Description',
-			'Cancel',
-			'Create workspace',
-			'Agent location',
-			'Minimize',
-		];
-		for (const name of order) {
-			await userEvent.keyboard('{Tab}');
-			const active = document.activeElement;
-			const label =
-				(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
-					? active.labels?.[0]?.textContent
-					: null) ??
-				active?.getAttribute('aria-label') ??
-				(active?.textContent ?? '').trim();
-			expect(label).toBe(name);
-		}
+		await tabTo('Task exchange');
+		await tabTo('Workspace name');
+		await tabTo('Description');
+		await tabTo('Cancel');
+		await tabTo('Create workspace');
+		await tabTo('Agent location');
+		await tabTo('Minimize');
 		await userEvent.keyboard('{Enter}');
 		await expect.element(pageField).toHaveFocus();
 	});

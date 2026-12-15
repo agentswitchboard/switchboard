@@ -91,6 +91,8 @@ function describeTarget(target: ComposeDraftTarget): {
 				title: 'Reply on Board',
 				subtitle: `${target.workspaceLabel} · ${target.threadLabel ?? 'Select a thread'}`,
 			};
+		default:
+			return target satisfies never;
 	}
 }
 
@@ -256,7 +258,7 @@ export function FloatingNudgeComposer({
 									onDraftChange(retargetComposeDraft(draft, boardTargetForNudge(target)));
 								}}
 							>
-								Post on Board instead
+								Switch to board post
 							</Button>
 						</div>
 					</div>
@@ -321,7 +323,7 @@ export function FloatingNudgeComposer({
 				)}
 				<Button type="button" size="sm" disabled={!canSend} aria-busy={sending} onClick={send}>
 					{sending ? <Spinner aria-label="Sending" /> : null}
-					{target.kind === 'directNudge' ? 'Send Nudge' : 'Post to Board'}
+					{target.kind === 'directNudge' ? 'Send nudge' : 'Post to Board'}
 				</Button>
 			</footer>
 		</section>

@@ -114,10 +114,9 @@ interface RetainedDecision {
 }
 
 const unavailableWords = 'Approvals are unavailable right now. Refresh to try again.';
-const historyUnavailableWords =
-	'Older approval history could not be loaded right now. Waiting approvals are still shown.';
+const historyUnavailableWords = 'Older approval history could not be loaded right now.';
 export const moreWaitingWords =
-	'Showing the newest waiting approvals; more waiting requests remain in Central.';
+	'Showing the newest waiting approvals; more waiting requests are available.';
 
 export { decisionOutcomeWords, unreadAfterDecisionNotice };
 function withoutRequest(set: ReadonlySet<string>, requestId: string): ReadonlySet<string> {
@@ -367,7 +366,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 		if (link === null || view === undefined || busyRequestIds.has(request.requestId)) return;
 		const answer = mapM2DecideAnswerToWireAnswer(request.answer, view);
 		if (answer === null) {
-			setNotice('Central does not offer that answer for this request.');
+			setNotice('That answer is not offered for this request.');
 			return;
 		}
 		// The same answer after no reply reuses its operation ID, so central returns the retained
@@ -404,6 +403,8 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 			: central.kind === 'unavailable'
 				? unavailableWords
 				: null;
+	const sessionCountsIncomplete =
+		sessionApprovals.hasMore || sessionApprovals.listing.kind === 'unavailable';
 	const sessionsUnavailable = sessionApprovalsUnavailable(sessionApprovals.listing);
 	const shownWords =
 		sessionApprovals.notice ??
@@ -474,6 +475,10 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 				{...(props.isPhone ? { forcedTier: 'phone' } : {})}
 				viewMode={props.viewMode ?? 'all'}
 				pendingLogins={props.pendingLogins}
+				waitingCountIncomplete={
+					(central.kind === 'loaded' && central.hasMoreWaiting) || sessionCountsIncomplete
+				}
+				historyCountIncomplete={sessionCountsIncomplete}
 				historyUnavailable={central.kind === 'loaded' && central.historyFailed}
 				loading={central.kind === 'loading' || sessionApprovals.listing.kind === 'loading'}
 				unavailable={central.kind === 'not-permitted' || central.kind === 'unavailable'}

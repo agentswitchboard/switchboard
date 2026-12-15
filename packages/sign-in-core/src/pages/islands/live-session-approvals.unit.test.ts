@@ -56,6 +56,9 @@ it('retries a failed continuation, appends new cards and keeps the settled decis
 		},
 	});
 	await renderLiveApprovals({ ports: central.ports });
+	expect(
+		Array.from(document.querySelectorAll('[role="tab"]'), (tab) => tab.textContent?.trim()),
+	).toEqual(['Waiting 2+', 'Decided', 'All']);
 	await click(cardButton(admissionApproval.approvalId, 'Approve admission'));
 	await click(pageButton('Load more session approvals'));
 	expect(statusWords()).toContain('Try again');

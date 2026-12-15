@@ -27,10 +27,7 @@ import {
 	waitingAllowDecline,
 	type ScriptedReply,
 } from '#sign-in-core/pages/islands/live-approvals-test-harness';
-import {
-	decisionOutcomeWords,
-	moreWaitingWords,
-} from '#sign-in-core/pages/islands/live-approvals-view';
+import { decisionOutcomeWords } from '#sign-in-core/pages/islands/live-approvals-view';
 import { maxPersonApprovalPages } from '#sign-in-core/pages/islands/person-approvals-calls';
 import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
@@ -127,9 +124,7 @@ it.each(['list', 'read'])(
 			read: (id) => (id === endedAllowDeclineId ? { kind: 'close' } : undefined),
 		});
 		await renderLiveApprovals({ ports: central.ports });
-		expect(statusWords()).toContain(
-			'Older approval history could not be loaded right now. Waiting approvals are still shown.',
-		);
+		expect(statusWords()).toBe('Older approval history could not be loaded right now.');
 		expect(cardButton(allowDeclineId, 'Allow')?.disabled).toBe(false);
 		await click(cardButton(allowDeclineId, 'Allow'));
 		expect(central.decisions()).toHaveLength(1);
@@ -220,12 +215,13 @@ it('says more waiting requests remain when the waiting listing stops with centra
 		expect(card(allowDeclineId)).not.toBeNull();
 	});
 	expect(document.querySelector('[data-sb-live-approvals-more-waiting]')?.textContent?.trim()).toBe(
-		moreWaitingWords,
+		'Showing the newest waiting approvals; more waiting requests are available.',
 	);
 	await click(pageButton('Decided 1'));
 	expect(card(endedAllowDeclineId)).not.toBeNull();
 	expect(statusWords()).toBe('');
 	expect(waitingCounts.at(-1)).toBe(1);
+	expect(pageButton('Waiting 2+')).toBeDefined();
 	expect(waitingPages).toBe(maxPersonApprovalPages);
 	expect(
 		central.calls.filter(
@@ -256,6 +252,7 @@ it('decides a provider approval with one tap, locks the card in flight, then sho
 		expect(central.decisions()).toHaveLength(1);
 	});
 	const lockedWhileHeld = allowOnce?.disabled;
+	if (providerApprovalView.kind !== 'providerApproval') throw new Error('Expected a tool approval');
 	central.views.set(approvalId, {
 		...providerApprovalView,
 		state: {
@@ -328,7 +325,9 @@ it.each<{ readonly second: 'Allow' | 'Decline'; readonly sameOperation: boolean 
 		// Act
 		await click(cardButton(allowDeclineId, 'Allow'));
 		await vi.waitFor(() => {
-			expect(statusWords()).toBe('Central did not answer. Your decision is safe to send again.');
+			expect(statusWords()).toBe(
+				'Switchboard did not answer. Your decision is safe to send again.',
+			);
 		});
 		await click(cardButton(allowDeclineId, second));
 
@@ -428,6 +427,22 @@ it('says the person may not decide approvals and still shows their machine login
 	expect(central.calls).toHaveLength(1);
 });
 
+it('keeps partial counts when the session listing is unavailable', async () => {
+	const central = standInCentral({
+		views: [waitingAllowDecline],
+		sessionApproval: () => ({ kind: 'refuse', reason: { kind: 'centralFault' } }),
+	});
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+	await vi.waitFor(() =>
+		expect(statusWords()).toBe(
+			'Session approvals are unavailable right now. Refresh to try again.',
+		),
+	);
+	expect(
+		Array.from(document.querySelectorAll('[role="tab"]'), (tab) => tab.textContent?.trim()),
+	).toEqual(['Waiting 1+', 'Decided', 'All']);
+});
+
 it('says approvals are unavailable when central does not answer, and Refresh loads them', async () => {
 	// Arrange: the first listing's link closes; later ones answer.
 	let listings = 0;
@@ -477,7 +492,21 @@ it.each([
 	},
 	{
 		outcome: { kind: 'invalid', reason: { kind: 'invalidAnswer', reason: { kind: 'wrongKind' } } },
-		words: 'Central did not accept that answer (wrongKind).',
+		words: 'That answer is not valid for this request. Refresh and try again.',
+	},
+	{
+		outcome: {
+			kind: 'invalid',
+			reason: { kind: 'invalidAnswer', reason: { kind: 'missingRequiredField', fieldId: 1 } },
+		},
+		words: 'Fill in all required fields and try again.',
+	},
+	{
+		outcome: {
+			kind: 'invalid',
+			reason: { kind: 'invalidApprovalEnding', reason: { kind: 'bindingMismatch' } },
+		},
+		words: 'Switchboard could not accept this decision. Refresh to check the request.',
 	},
 	{ outcome: { kind: 'notVisible' }, words: 'This request is no longer visible to you.' },
 	{

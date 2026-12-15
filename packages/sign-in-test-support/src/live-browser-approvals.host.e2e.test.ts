@@ -190,7 +190,9 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	const rows = page.locator('[data-approval-row]');
 	const cards = page.locator('[data-sb-approval-card]');
 	const context = page.getByRole('complementary', { name: 'Context' });
-	expect(await context.innerText()).toContain('Requester not reported');
+	expect(await context.innerText()).toContain('Requested by');
+	expect(await context.locator('p[title="' + agentSessionId + '"]').innerText()).toBe('…000000c1');
+	expect(await context.innerText()).not.toContain('Requester not reported');
 	expect(await page.locator('[data-sb-view="m2-approvals-inbox"]').innerText()).not.toContain(
 		'Workspace session',
 	);
@@ -203,7 +205,7 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	expect(await rows.first().getAttribute('data-approval-row')).toBe(approvalId);
 	await search.clear();
 	await page.getByRole('button', { name: 'Kind', exact: true }).click();
-	await page.getByRole('menuitemradio', { name: 'Provider question' }).click();
+	await page.getByRole('menuitemradio', { name: 'Question' }).click();
 	expect(await rows.count()).toBe(1);
 	expect(await rows.first().getAttribute('data-approval-row')).toBe(questionId);
 	await page.getByRole('button', { name: 'Clear Kind filter' }).click();
@@ -342,6 +344,9 @@ async function proveApprovalsDeeplink(host: SignInHost): Promise<void> {
 					.first()
 					.getAttribute('data-sb-approval-card'),
 			).toBe(approvalId);
+			expect(await focused.textContent()).not.toContain(
+				'This approval is shown first in the list below.',
+			);
 			// The focused request is read on its own, ahead of the inbox listing.
 			expect(central.calls[0]).toMatchObject({
 				call: 'readPersonApproval',
@@ -592,7 +597,11 @@ it.each(hosts)('keeps waiting requests when history fails on %s', async (host) =
 			.getByText(/Older approval history could not be loaded/u)
 			.waitFor();
 		const context = page.getByRole('complementary', { name: 'Context' });
-		expect(await context.innerText()).toContain('Requester not reported');
+		expect(await context.innerText()).toContain('Requested by');
+		expect(await context.locator('p[title="' + agentSessionId + '"]').innerText()).toBe(
+			'…000000c1',
+		);
+		expect(await context.innerText()).not.toContain('Requester not reported');
 		expect(await context.innerText()).not.toContain('Workspace session');
 		expect(await context.innerText()).toContain('History unavailable.');
 		expect(await context.innerText()).not.toContain('No related decisions found.');

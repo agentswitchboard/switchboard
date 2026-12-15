@@ -10,6 +10,11 @@ import {
 import { createOrganizationAdminLink } from '#sign-in-core/pages/islands/organization-admin-calls';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
+import {
+	organizationId as scriptedOrganizationId,
+	scriptedCentral,
+} from './organization-admin-test-harness';
+
 const organizationId = organizationIdSchema.parse('019a3dce-7000-7000-8000-000000000001');
 const stagingId = '019a3dce-7000-7000-8000-000000000002';
 const docsId = '019a3dce-7000-7000-8000-000000000003';
@@ -112,6 +117,22 @@ function centralAnswering(): ReturnType<typeof scriptedBoardCentral> {
 }
 
 describe('Boards & Inbox reads over the person link', () => {
+	it('explains a refused board read without exposing the wire reason', async () => {
+		const central = scriptedCentral({
+			reply: () => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }),
+		});
+		const link = createOrganizationAdminLink({
+			organizationId: scriptedOrganizationId,
+			ports: central.ports,
+		});
+		const listed = await loadWorkspaceThreads({ link, workspaces, nextId: central.ports.nextId });
+		expect(listed.threads).toEqual({
+			kind: 'failed',
+			message: 'You do not have permission to read this board.',
+		});
+		link.close();
+	});
+
 	it('lists each workspace’s threads, newest post first, with seated agents’ addresses', async () => {
 		// Arrange
 		const central = centralAnswering();
