@@ -17,6 +17,49 @@ export default defineConfig({
 		registry: 'src/registry/switchboard-registry.tsx',
 	},
 	format: 'esm',
+	inputOptions: { preserveEntrySignatures: 'allow-extension' },
+	outputOptions: {
+		codeSplitting: {
+			includeDependenciesRecursively: false,
+			groups: [
+				{
+					name: 'admin-people-panel',
+					test: /[/\\]src[/\\]admin[/\\]people-panel\.tsx$/u,
+					minSize: 0,
+				},
+				{
+					name: 'admin-security-panel',
+					test: /[/\\]src[/\\]admin[/\\]security-panel\.tsx$/u,
+					minSize: 0,
+				},
+				{
+					name: 'admin-workspaces-panel',
+					test: /[/\\]src[/\\]admin[/\\](?:workspaces-panel|workspace-membership-cell)\.tsx$/u,
+					minSize: 0,
+				},
+				{
+					name: 'admin-workspace-members-sheet',
+					test: /[/\\]src[/\\]admin[/\\]workspace-members-sheet\.tsx$/u,
+					minSize: 0,
+				},
+				{
+					name: 'admin-workspace-join-requests',
+					test: /[/\\]src[/\\]admin[/\\]workspace-join-requests-section\.tsx$/u,
+					minSize: 0,
+				},
+				{
+					name: 'admin-workspace-membership-schema',
+					test: /[/\\]src[/\\]admin[/\\]workspace-membership-schema\.ts$/u,
+					minSize: 0,
+				},
+				{
+					name: 'admin-workspaces-machines-summary',
+					test: /[/\\]src[/\\]admin[/\\]workspaces-machines-summary\.tsx$/u,
+					minSize: 0,
+				},
+			],
+		},
+	},
 	dts: true,
 	clean: true,
 	tsconfig: 'tsconfig.build.json',

@@ -28,6 +28,29 @@ export default defineConfig({
 		...uiEntries,
 	},
 	format: 'esm',
+	inputOptions: { preserveEntrySignatures: 'allow-extension' },
+	outputOptions: {
+		codeSplitting: {
+			includeDependenciesRecursively: false,
+			groups: [
+				{
+					name: 'switchboard-shell',
+					test: /[/\\]src[/\\]shell[/\\](?:switchboard-shell|phone-bottom-tab-bar|shell-navigation-parts|shell-navigation-items)\.tsx?$/u,
+					minSize: 0,
+				},
+				{
+					name: 'workbench-shell',
+					test: /[/\\]src[/\\]shell[/\\](?:workbench-shell|workbench-pane-resize-handle)\.tsx?$/u,
+					minSize: 0,
+				},
+				{
+					name: 'workbench-layout-store',
+					test: /[/\\]src[/\\]shell[/\\]workbench-layout-store\.ts$/u,
+					minSize: 0,
+				},
+			],
+		},
+	},
 	dts: true,
 	clean: true,
 	tsconfig: 'tsconfig.build.json',

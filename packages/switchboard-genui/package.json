@@ -5,6 +5,7 @@
 	"description": "Shared Switchboard generative UI runtime for task streams, card declarations, agent state, local search and detail drawers.",
 	"license": "AGPL-3.0-only",
 	"type": "module",
+	"sideEffects": false,
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
 	"exports": {
