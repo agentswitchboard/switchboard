@@ -13,6 +13,7 @@ import type {
 	WorkspaceJoinRequestRow,
 	WorkspaceMembershipStatus,
 } from './workspace-membership-schema';
+import type { WorkspacesMachinesSummaryView } from './workspaces-machines-summary';
 import {
 	WorkspacesPanel,
 	type WorkspaceListItem,
@@ -268,6 +269,87 @@ describe('WorkspacesPanel loading, empty and error states in real Chromium', () 
 	});
 });
 
+it.each(LAYOUT_VIEWPORTS)(
+	'keeps the machine summary and host navigation usable on $label',
+	async ({ viewport }): Promise<void> => {
+		await page.viewport(viewport.width, viewport.height);
+		const onOpenMachines = vi.fn();
+		const machinesHref = 'https://admin.example.test/fleet/machines';
+		const render = (view: WorkspacesMachinesSummaryView): ReactElement =>
+			inShell(
+				createElement(
+					WorkspacesPanel,
+					buildPanelProps({
+						workspaces: [],
+						machinesSummary: { view, machinesHref, onOpenMachines },
+						machineRevokePicker: {
+							authority: { kind: 'can_manage' },
+							machines: [],
+							onRevoke: vi.fn(),
+						},
+					}),
+				),
+			);
+		const { rerender } = mountInBrowser(render({ kind: 'loading' }));
+		const summary = page.getByRole('region', { name: 'Machines', exact: true });
+		const empty = summary.getByText('No machines enrolled yet.');
+		await expect
+			.element(summary.getByRole('status', { name: 'Loading machines summary' }))
+			.toHaveAttribute('aria-busy', 'true');
+		await expect.element(empty).not.toBeInTheDocument();
+		rerender(render({ kind: 'unavailable', message: 'Cannot load machines.' }));
+		await expect.element(summary.getByRole('alert')).toHaveTextContent('Cannot load machines.');
+		await expect.element(empty).not.toBeInTheDocument();
+		rerender(render({ kind: 'ready', activeCount: 0, connectedCount: 0, revokedCount: 0 }));
+		await expect.element(empty).toBeVisible();
+		const counts = {
+			kind: 'ready',
+			activeCount: 3,
+			connectedCount: 2,
+			revokedCount: 1,
+		} satisfies WorkspacesMachinesSummaryView;
+		rerender(render(counts));
+		await expect.element(summary.getByText('3 active', { exact: true })).toBeVisible();
+		rerender(render({ ...counts, hasMore: true }));
+		await expect.element(summary.getByText('3+ active', { exact: true })).toBeVisible();
+		await expect.element(summary.getByText('2+ connected', { exact: true })).toBeVisible();
+		await expect.element(summary.getByText('1+ revoked', { exact: true })).toBeVisible();
+		const picker = page.getByText('No active machines to revoke.');
+		await expect.element(picker).toBeVisible();
+		expect(summary.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+			picker.element().getBoundingClientRect().top,
+		);
+		expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
+		expect(summary.element().scrollWidth).toBeLessThanOrEqual(summary.element().clientWidth);
+		const link = summary.getByRole('link', { name: /Open Machines & Map/iu });
+		await expect.element(link).toHaveAttribute('href', machinesHref);
+		await userEvent.click(link);
+		expect(onOpenMachines).toHaveBeenCalledOnce();
+		link.element().focus();
+		await userEvent.keyboard('{Enter}');
+		expect(onOpenMachines).toHaveBeenCalledTimes(2);
+		await userEvent.keyboard(' ');
+		expect(onOpenMachines).toHaveBeenCalledTimes(2);
+		// Observe bubbling after the host handler, then cancel native navigation to keep the test page.
+		const prevented: boolean[] = [];
+		document.addEventListener(
+			'click',
+			(event: MouseEvent): void => {
+				prevented.push(event.defaultPrevented);
+				event.preventDefault();
+			},
+			{ once: true },
+		);
+		link
+			.element()
+			.dispatchEvent(
+				new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true, button: 0 }),
+			);
+		expect(prevented).toEqual([false]);
+		expect(onOpenMachines).toHaveBeenCalledTimes(2);
+	},
+);
+
 it('keeps change details, a single-line timestamp and Copy ID inside the phone page', async (): Promise<void> => {
 	await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
 	const audit = {
@@ -310,6 +392,15 @@ it('keeps change details, a single-line timestamp and Copy ID inside the phone p
 	await expect.element(target).toBeVisible();
 	await expect.element(time).toBeVisible();
 	await expect.element(copy).toBeVisible();
+	const checkFlushId = (): void => {
+		const code = requireElement(copy.element().querySelector('code'), 'change ID');
+		expect(getComputedStyle(copy.element()).paddingLeft).toBe('0px');
+		expect(code.getBoundingClientRect().left).toBeCloseTo(
+			copy.element().getBoundingClientRect().left,
+			1,
+		);
+	};
+	checkFlushId();
 	for (const item of [target, time, copy]) {
 		const box = item.element().getBoundingClientRect();
 		expect(box.left).toBeGreaterThanOrEqual(0);
@@ -320,6 +411,12 @@ it('keeps change details, a single-line timestamp and Copy ID inside the phone p
 	await page.viewport(DESKTOP_VIEWPORT.width, DESKTOP_VIEWPORT.height);
 	await expect.poll(visibleHeaders).toEqual(['When', 'Actor', 'Change', 'Target', 'ID']);
 	await expect.poll(() => table.querySelectorAll('time').length).toBe(1);
+	const desktopCopy = records.getByRole('button', { name: `Copy change record ID ${audit.id}` });
+	expect(Number.parseFloat(getComputedStyle(desktopCopy.element()).paddingLeft)).toBeGreaterThan(0);
+	rerender(inShell(createElement(WorkspacesPanel, { ...props, isPhone: true })));
+	await expect.element(copy).toBeVisible();
+	checkFlushId();
+	rerender(inShell(createElement(WorkspacesPanel, props)));
 	const desktopTime = records.getByText(audit.when, { exact: true });
 	await expect.element(desktopTime).toBeVisible();
 	expect(desktopTime.element().getBoundingClientRect().height).toBeLessThan(28);

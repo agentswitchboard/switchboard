@@ -13,6 +13,7 @@ export default defineConfig({
 		icons: 'src/icons/index.ts',
 		'key-lifecycle': 'src/key-lifecycle/index.ts',
 		machines: 'src/machines/index.ts',
+		'machines-topology': 'src/machines/machines-topology-map.tsx',
 		registry: 'src/registry/switchboard-registry.tsx',
 	},
 	format: 'esm',

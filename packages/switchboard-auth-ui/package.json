@@ -48,6 +48,10 @@
 			"types": "./dist/machines.d.ts",
 			"import": "./dist/machines.js"
 		},
+		"./machines-topology": {
+			"types": "./dist/machines-topology.d.ts",
+			"import": "./dist/machines-topology.js"
+		},
 		"./registry": {
 			"types": "./dist/registry.d.ts",
 			"import": "./dist/registry.js"

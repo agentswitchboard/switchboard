@@ -8,6 +8,12 @@ export type MachineStateFilter = z.infer<typeof machineStateFilterSchema>;
 export const machineStateSchema = z.enum(['active', 'revoked']);
 export type MachineState = z.infer<typeof machineStateSchema>;
 
+export const machineAllowanceStateSchema = z.enum(['active', 'withdrawn']);
+export type MachineAllowanceState = z.infer<typeof machineAllowanceStateSchema>;
+
+export const machinesViewModeSchema = z.enum(['list', 'map']);
+export type MachinesViewMode = z.infer<typeof machinesViewModeSchema>;
+
 export const machinePresenceSchema = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('connected'), connectedSinceMillis: z.number().int().nonnegative() }),
 	z.object({
@@ -21,7 +27,7 @@ export type MachinePresence = z.infer<typeof machinePresenceSchema>;
 export const machineWorkspaceAllowanceSchema = z.object({
 	workspaceId: z.string().min(1),
 	workspaceName: z.string().min(1).optional(),
-	state: machineStateSchema,
+	state: machineAllowanceStateSchema,
 	updatedAtMillis: z.number().int().nonnegative(),
 });
 export type MachineWorkspaceAllowance = z.infer<typeof machineWorkspaceAllowanceSchema>;

@@ -17,12 +17,12 @@ import {
 	type MachinesOperationState,
 	type MachineWorkspaceOption,
 } from './machine-list-model';
-import type { MachineState, OrganizationMachineSummary } from './machine-list-schema';
+import type { MachineAllowanceState, OrganizationMachineSummary } from './machine-list-schema';
 
 export interface MachineAllowanceChange {
 	readonly enrollmentId: string;
 	readonly workspaceId: string;
-	readonly nextState: MachineState;
+	readonly nextState: MachineAllowanceState;
 }
 
 export interface MachineRowProps {
@@ -139,7 +139,7 @@ function WorkspaceAccess({
 									toggle({
 										enrollmentId: machine.enrollmentId,
 										workspaceId,
-										nextState: active ? 'revoked' : 'active',
+										nextState: active ? 'withdrawn' : 'active',
 									})
 								}
 							>

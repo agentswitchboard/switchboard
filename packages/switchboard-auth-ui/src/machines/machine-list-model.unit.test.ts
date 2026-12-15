@@ -16,11 +16,13 @@ import {
 	type MachinesAuthority,
 	type MachinesOperationState,
 } from './machine-list-model';
-import type {
-	MachinePresence,
-	MachineState,
-	MachineWorkspaceAllowance,
-	OrganizationMachineSummary,
+import {
+	machineWorkspaceAllowanceSchema,
+	type MachineAllowanceState,
+	type MachinePresence,
+	type MachineState,
+	type MachineWorkspaceAllowance,
+	type OrganizationMachineSummary,
 } from './machine-list-schema';
 
 const machine: OrganizationMachineSummary = {
@@ -224,7 +226,8 @@ it('intersects a case-insensitive substring search with the selected state', ():
 	expect(filterAndSortMachines([machine], { state: 'all', query: 'unrelated' })).toEqual([]);
 });
 
-it('resolves exactly the workspace union and lets revocation win conflicts at the newest timestamp', (): void => {
+it('resolves exactly the workspace union and lets withdrawal win conflicts at the newest timestamp', (): void => {
+	const allowanceStates: MachineAllowanceState[] = ['active', 'withdrawn'];
 	let ties = 0;
 	checkProperty((tc: hegel.TestCase): void => {
 		const drawId = (): string =>
@@ -232,7 +235,7 @@ it('resolves exactly the workspace union and lets revocation win conflicts at th
 		const size = (): number => tc.draw(generators.integers({ minValue: 0, maxValue: 12 }));
 		const allowedWorkspaces = Array.from({ length: size() }, (): MachineWorkspaceAllowance => ({
 			workspaceId: drawId(),
-			state: tc.draw(generators.sampledFrom(states)),
+			state: tc.draw(generators.sampledFrom(allowanceStates)),
 			updatedAtMillis: tc.draw(generators.integers({ minValue: 0, maxValue: 3 })),
 		}));
 		const known = Array.from({ length: size() }, () => ({
@@ -250,7 +253,7 @@ it('resolves exactly the workspace union and lets revocation win conflicts at th
 			const newest = entries.filter((item) => item.updatedAtMillis === latest);
 			const active = newest.length > 0 && newest.every((item) => item.state === 'active');
 			expect(row.updatedAtMillis).toBe(latest);
-			expect(row.state).toBe(active ? 'active' : 'revoked');
+			expect(row.state).toBe(active ? 'active' : 'withdrawn');
 			if (new Set(newest.map((item) => item.state)).size === 2) ties += 1;
 		}
 	});
@@ -258,14 +261,16 @@ it('resolves exactly the workspace union and lets revocation win conflicts at th
 });
 
 it('prefers winning names then historical names, first catalog entries and short IDs in order', (): void => {
-	const allowedWorkspaces: MachineWorkspaceAllowance[] = [
-		{ workspaceId: 'a', workspaceName: 'Original', state: 'revoked', updatedAtMillis: 1 },
-		{ workspaceId: 'a', workspaceName: 'Newest', state: 'active', updatedAtMillis: 2 },
-		{ workspaceId: 'b', workspaceName: 'History', state: 'active', updatedAtMillis: 2 },
-		{ workspaceId: 'b', state: 'revoked', updatedAtMillis: 2 },
-		{ workspaceId: 'c', state: 'revoked', updatedAtMillis: 0 },
-		{ workspaceId: 'workspace-12345678', state: 'active', updatedAtMillis: 3 },
-	];
+	const allowedWorkspaces: MachineWorkspaceAllowance[] = machineWorkspaceAllowanceSchema
+		.array()
+		.parse([
+			{ workspaceId: 'a', workspaceName: 'Original', state: 'withdrawn', updatedAtMillis: 1 },
+			{ workspaceId: 'a', workspaceName: 'Newest', state: 'active', updatedAtMillis: 2 },
+			{ workspaceId: 'b', workspaceName: 'History', state: 'active', updatedAtMillis: 2 },
+			{ workspaceId: 'b', state: 'withdrawn', updatedAtMillis: 2 },
+			{ workspaceId: 'c', state: 'withdrawn', updatedAtMillis: 0 },
+			{ workspaceId: 'workspace-12345678', state: 'active', updatedAtMillis: 3 },
+		]);
 	const catalog = ['a', 'b', 'c', 'd', 'c', 'd'].map((workspaceId, index) => ({
 		workspaceId,
 		workspaceName: index < 4 ? 'Catalog' : 'Later',
@@ -281,9 +286,9 @@ it('prefers winning names then historical names, first catalog entries and short
 				updatedAtMillis: 3,
 			},
 			{ workspaceId: 'a', workspaceName: 'Newest', state: 'active', updatedAtMillis: 2 },
-			{ workspaceId: 'c', workspaceName: 'Catalog', state: 'revoked', updatedAtMillis: 0 },
-			{ workspaceId: 'd', workspaceName: 'Catalog', state: 'revoked', updatedAtMillis: null },
-			{ workspaceId: 'b', workspaceName: 'History', state: 'revoked', updatedAtMillis: 2 },
+			{ workspaceId: 'c', workspaceName: 'Catalog', state: 'withdrawn', updatedAtMillis: 0 },
+			{ workspaceId: 'd', workspaceName: 'Catalog', state: 'withdrawn', updatedAtMillis: null },
+			{ workspaceId: 'b', workspaceName: 'History', state: 'withdrawn', updatedAtMillis: 2 },
 		]);
 	}
 });

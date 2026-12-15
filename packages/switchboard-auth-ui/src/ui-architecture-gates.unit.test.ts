@@ -1,4 +1,4 @@
-import { globSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -93,7 +93,11 @@ export function findHardcodedRelativeHrefViolations(source: string): readonly st
 		) {
 			const value = node.initializer;
 			const literal = value && ts.isJsxExpression(value) ? value.expression : value;
-			if (literal && ts.isStringLiteralLike(literal) && literal.text.startsWith('/')) {
+			if (
+				literal &&
+				((ts.isStringLiteralLike(literal) && literal.text.startsWith('/')) ||
+					(ts.isTemplateExpression(literal) && literal.head.text.startsWith('/')))
+			) {
 				violations.push(node.getText(parsed));
 			}
 		}
@@ -104,6 +108,8 @@ export function findHardcodedRelativeHrefViolations(source: string): readonly st
 }
 
 it.each([
+	'<a href={`/people/${id}`}>',
+	'<form action={`/device/${code}`}>',
 	'<a href="/people">',
 	"<a href='/people'>",
 	"<a href={'/approvals'}>",
@@ -136,6 +142,185 @@ it('leaves relative links and form destinations to the auth UI host', (): void =
 			file,
 		).toEqual([]);
 	}
+});
+
+const authUiDir = join(repoRoot, 'packages/switchboard-auth-ui');
+const distDir = join(authUiDir, 'dist');
+
+function authUiEntries(): ReadonlyMap<string, string> {
+	const config = join(authUiDir, 'tsdown.config.ts');
+	const parsed = ts.createSourceFile(config, readFileSync(config, 'utf8'), ts.ScriptTarget.Latest);
+	const entries = new Map<string, string>();
+	function visit(node: ts.Node): void {
+		if (
+			ts.isPropertyAssignment(node) &&
+			node.name.getText(parsed) === 'entry' &&
+			ts.isObjectLiteralExpression(node.initializer)
+		) {
+			for (const field of node.initializer.properties) {
+				if (
+					!ts.isPropertyAssignment(field) ||
+					!(ts.isIdentifier(field.name) || ts.isStringLiteral(field.name)) ||
+					!ts.isStringLiteral(field.initializer)
+				)
+					throw new Error('Expected explicit auth UI entry paths');
+				entries.set(field.name.text, join(authUiDir, field.initializer.text));
+			}
+		}
+		ts.forEachChild(node, visit);
+	}
+	visit(parsed);
+	return entries;
+}
+
+function moduleSpecifiers(file: string, source: string): readonly string[] {
+	const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+	const imports: string[] = [];
+	function visit(node: ts.Node): void {
+		if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+			if (node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier))
+				imports.push(node.moduleSpecifier.text);
+		} else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+			const [argument] = node.arguments;
+			if (argument && ts.isStringLiteralLike(argument)) imports.push(argument.text);
+		} else if (
+			ts.isImportTypeNode(node) &&
+			ts.isLiteralTypeNode(node.argument) &&
+			ts.isStringLiteral(node.argument.literal)
+		) {
+			imports.push(node.argument.literal.text);
+		}
+		ts.forEachChild(node, visit);
+	}
+	visit(parsed);
+	return imports;
+}
+
+function localImportPaths(file: string, specifier: string): readonly string[] {
+	const path = resolve(dirname(file), specifier);
+	if (file.endsWith('.js')) return [path];
+	// The declaration bundler writes .js specifiers even for declaration-only chunks.
+	if (file.endsWith('.d.ts')) return [path.replace(/\.js$/u, '.d.ts')];
+	const stem = path.replace(/\.js$/u, '');
+	return [stem + '.ts', stem + '.tsx', join(stem, 'index.ts'), join(stem, 'index.tsx'), path];
+}
+
+export function findTopologyIsolationViolations(
+	entries: readonly string[],
+	overrides: ReadonlyMap<string, string> = new Map(),
+): readonly string[] {
+	const visited = new Set<string>();
+	const violations: string[] = [];
+	function walk(file: string): void {
+		if (visited.has(file)) return;
+		visited.add(file);
+		const source = overrides.get(file) ?? readFileSync(file, 'utf8');
+		for (const specifier of moduleSpecifiers(file, source)) {
+			if (
+				specifier.includes('machines-topology-map') ||
+				specifier.includes('@xyflow/react') ||
+				specifier.includes('@agent-collaboration/switchboard-ui/topology') ||
+				specifier.endsWith('/machines-topology')
+			) {
+				violations.push(`${file} imports ${specifier}`);
+				continue;
+			}
+			if (!specifier.startsWith('.')) continue;
+			const next = localImportPaths(file, specifier).find(
+				(candidate: string): boolean => overrides.has(candidate) || existsSync(candidate),
+			);
+			if (!next) throw new Error(`Unresolved import ${specifier} in ${file}`);
+			walk(next);
+		}
+	}
+	for (const entry of entries) walk(entry);
+	return violations;
+}
+
+describe('isolated machine topology renderer', () => {
+	const entries = authUiEntries();
+	const nonTopologyEntries = Array.from(entries).filter(([name]) => name !== 'machines-topology');
+	it('keeps the canvas behind the dedicated package export', (): void => {
+		const manifest = z
+			.object({
+				exports: z.record(z.string(), z.unknown()),
+				dependencies: z.record(z.string(), z.string()),
+			})
+			.parse(JSON.parse(readFileSync(join(authUiDir, 'package.json'), 'utf8')));
+		expect(manifest.exports['./machines-topology']).toEqual({
+			types: './dist/machines-topology.d.ts',
+			import: './dist/machines-topology.js',
+		});
+		expect(Object.keys(manifest.dependencies)).not.toContain('@xyflow/react');
+		expect(entries.get('machines-topology')).toBe(
+			join(authUiDir, 'src/machines/machines-topology-map.tsx'),
+		);
+		expect(nonTopologyEntries.map(([name]) => name).toSorted()).toEqual([
+			'admin',
+			'approvals',
+			'boards',
+			'catalog',
+			'ceremony',
+			'composer',
+			'icons',
+			'index',
+			'key-lifecycle',
+			'machines',
+			'registry',
+		]);
+		expect(findTopologyIsolationViolations(nonTopologyEntries.map(([, file]) => file))).toEqual([]);
+	});
+	it.skipIf(!existsSync(distDir))(
+		'walks built runtime and declaration chunks independently',
+		(): void => {
+			for (const extension of ['.js', '.d.ts']) {
+				const roots = nonTopologyEntries.map(([name]) => join(distDir, name + extension));
+				expect(findTopologyIsolationViolations(roots)).toEqual([]);
+			}
+		},
+	);
+	it.each([
+		['index.ts', "export { MachinesTopologyMap } from './machines-topology-map'"],
+		['machines-panel.tsx', "import { MachinesTopologyMap } from './machines-topology-map'"],
+		[
+			'machines-panel.tsx',
+			"import type { MachinesTopologyMapProps } from './machines-topology-map'",
+		],
+		['machine-row.tsx', "export type { Edge } from '@xyflow/react'"],
+		['machine-list-model.ts', "import('@agent-collaboration/switchboard-ui/topology')"],
+	])(
+		'detects %s containing %s through the machines entry',
+		(name: string, statement: string): void => {
+			const root = join(authUiDir, 'src/machines/index.ts');
+			const file = join(dirname(root), name);
+			const planted = new Map([[file, statement]]);
+			expect(findTopologyIsolationViolations([root], planted)).toEqual([
+				expect.stringContaining(file + ' imports '),
+			]);
+		},
+	);
+	it.each(['.js', '.d.ts'])(
+		'follows split %s chunks including dynamic and type imports',
+		(extension: string): void => {
+			const root = join(distDir, 'sample' + extension);
+			const chunk = join(distDir, 'shared' + extension);
+			const modules = new Map([
+				[
+					root,
+					extension === '.js' ? "import('./shared.js')" : "export type { Item } from './shared.js'",
+				],
+				[chunk, "/* import '@xyflow/react' */"],
+			]);
+			expect(findTopologyIsolationViolations([root], modules)).toEqual([]);
+			modules.set(
+				chunk,
+				extension === '.js' ? "import '@xyflow/react'" : "type Item = import('@xyflow/react').Edge",
+			);
+			expect(findTopologyIsolationViolations([root], modules)).toEqual([
+				chunk + ' imports @xyflow/react',
+			]);
+		},
+	);
 });
 
 const forgedMarkerPattern = /\bdata-sb-(?:frame|view)\b/u;

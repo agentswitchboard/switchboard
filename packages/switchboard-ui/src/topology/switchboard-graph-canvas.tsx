@@ -13,7 +13,7 @@ import {
 } from '@xyflow/react';
 import { cn } from 'cn';
 import { Maximize2Icon, MaximizeIcon, Minimize2Icon, MinusIcon, PlusIcon } from 'lucide-react';
-import { useState, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -29,6 +29,7 @@ export interface SwitchboardGraphNodeData extends Record<string, unknown> {
 	readonly selected?: boolean;
 }
 
+export type SwitchboardGraphEdge = Edge;
 export type SwitchboardGraphNode = Node<SwitchboardGraphNodeData, 'switchboardCard'>;
 
 function SwitchboardNodeCard({ data }: NodeProps<SwitchboardGraphNode>): ReactElement {
@@ -118,7 +119,7 @@ function TopologyControls(): ReactElement {
 
 export interface SwitchboardGraphCanvasProps {
 	readonly nodes: readonly SwitchboardGraphNode[];
-	readonly edges: readonly Edge[];
+	readonly edges: readonly SwitchboardGraphEdge[];
 	readonly onSelectNode?: (nodeId: string) => void;
 	readonly className?: string;
 }
@@ -134,10 +135,12 @@ export function SwitchboardGraphCanvas({
 	className,
 }: SwitchboardGraphCanvasProps): ReactElement {
 	const [expanded, setExpanded] = useState(false);
+	const flowNodes = useMemo(() => [...nodes], [nodes]);
+	const flowEdges = useMemo(() => [...edges], [edges]);
 	const graph = (
 		<ReactFlow
-			nodes={[...nodes]}
-			edges={[...edges]}
+			nodes={flowNodes}
+			edges={flowEdges}
 			nodeTypes={nodeTypes}
 			fitView
 			fitViewOptions={FIT_VIEW_OPTIONS}
