@@ -2,6 +2,7 @@ import { createSignInProvider } from '#sign-in-core/better-auth/provider-configu
 import { createProviderRequestState } from '#sign-in-core/better-auth/provider-request-state';
 import type { SignInHttpConfiguration } from '#sign-in-core/better-auth/sign-in-http-handler';
 import type { SignInDeadlines } from '#sign-in-core/contracts/sign-in-platform';
+import type { OrganizationRevisionDelivery } from '#sign-in-core/organizations/authorization-revision-drainer';
 import {
 	runOrganizationFleetCall,
 	type OrganizationFleetCallReadiness,
@@ -93,4 +94,22 @@ export function createOrganizationKeyChangeResign(
 			authority: { kind: 'public' },
 			requestState: createProviderRequestState(),
 		}).api.reSignOrganizationsForKeyChange({ body: {} });
+}
+
+/** Background hints enter native signing dispatch without granting Fleet readiness. */
+export function createOrganizationRevisionDrainTarget(
+	configuration: SignInHttpConfiguration,
+): (organizationId: string) => Promise<OrganizationRevisionDelivery> {
+	return async (organizationId) => {
+		try {
+			const provider = createSignInProvider({
+				...configuration,
+				authority: { kind: 'public' },
+				requestState: createProviderRequestState(),
+			});
+			return await provider.api.drainDueOrganizationRevisions({ body: { organizationId } });
+		} catch {
+			return { kind: 'not-attempted' };
+		}
+	};
 }

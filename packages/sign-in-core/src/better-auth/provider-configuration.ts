@@ -32,7 +32,10 @@ import { createOrganizationStatementPlugin } from '#sign-in-core/better-auth/org
 import { createPasskeyConfirmationPlugin } from '#sign-in-core/better-auth/passkey-confirmation-plugin';
 import { personAccessTokenClaims } from '#sign-in-core/better-auth/person-access-token-claims';
 import { createPersonLinkSigningPlugin } from '#sign-in-core/better-auth/person-link-signing-plugin';
-import type { ProviderRequestState } from '#sign-in-core/better-auth/provider-request-state';
+import {
+	recordCommittedFences,
+	type ProviderRequestState,
+} from '#sign-in-core/better-auth/provider-request-state';
 import { createSecondFactorProviderPlugin } from '#sign-in-core/better-auth/second-factor-provider-plugin';
 import { sessionReadWithoutToken } from '#sign-in-core/better-auth/session-read-without-token';
 import { createShellSessionPlugin } from '#sign-in-core/better-auth/shell-session-plugin';
@@ -376,8 +379,8 @@ export function createSignInProvider(props: SignInProviderProps): SignInProvider
 		database: authorizationFencedAdapter({
 			openDatabase: props.openDatabase,
 			platform: props.platform,
-			onFenceCommitted: (): void => {
-				props.requestState.authorizationFenceCommitted = true;
+			onFenceCommitted: (scope): void => {
+				recordCommittedFences(props.requestState, scope);
 			},
 		}),
 		advanced: {

@@ -1,6 +1,9 @@
 import {
+	backfillAuthorizationRevisions,
+	member as membershipTable,
 	organizationAuthorizationRevisions as organizationFence,
 	personOrganizationAuthorizationRevisions as personFence,
+	type PendingAuthorizationRevisions,
 	type PersonId,
 } from '@agent-collaboration/sign-in-core';
 import { and, eq } from 'drizzle-orm';
@@ -76,9 +79,9 @@ async function conditionalAcknowledgement(context: StorageCaseContext): Promise<
 			acknowledgedRevision,
 		});
 	const isPending = async (): Promise<boolean> =>
-		unwrap(await context.store.revisionDelivery.readPending({ limit: 100 })).persons.some(
-			(row) => row.subjectId === subject.id,
-		);
+		unwrap(
+			await context.store.revisionDelivery.readPending({ kind: 'due', limit: 100 }),
+		).persons.some((row) => row.subjectId === subject.id);
 	// Act / Assert, in order: N while the row is at N+1, an older ACK, one above current, the current one.
 	const ackTwo = unwrap(await ack(2));
 	const afterTwo = {
@@ -108,9 +111,9 @@ async function retrySchedule(context: StorageCaseContext): Promise<unknown> {
 	const subject = await pair(context, personId, organizationId);
 	await setPairRevision(context, subject.id, 2);
 	const pendingIds = async (): Promise<readonly string[]> =>
-		unwrap(await context.store.revisionDelivery.readPending({ limit: 100 })).persons.map(
-			(row) => row.subjectId,
-		);
+		unwrap(
+			await context.store.revisionDelivery.readPending({ kind: 'due', limit: 100 }),
+		).persons.map((row) => row.subjectId);
 	const later = context.platform.clock.now() + 60_000;
 	// A defer naming an older pushed revision must not delay the current one.
 	await context.store.revisionDelivery.deferPerson({
@@ -128,6 +131,85 @@ async function retrySchedule(context: StorageCaseContext): Promise<unknown> {
 	context.setTime(later);
 	const atRetryTime = (await pendingIds()).includes(subject.id);
 	return { afterStaleDefer, afterDefer, atRetryTime };
+}
+
+async function pendingQueryKinds(context: StorageCaseContext): Promise<unknown> {
+	const duePerson = await createStoragePerson(context, 'delivery-kind-due@example.invalid');
+	const organizationId = await createStorageMembership(context, duePerson, 'member');
+	const delayedPerson = await createStoragePerson(context, 'delivery-kind-delayed@example.invalid');
+	await context
+		.openDatabase()
+		.insert(membershipTable)
+		.values({
+			id: context.platform.ids.nextId(),
+			organizationId,
+			userId: delayedPerson,
+			role: 'member',
+			createdAt: new Date(context.platform.clock.now()),
+		});
+	unwrap(
+		await backfillAuthorizationRevisions({
+			openDatabase: context.openDatabase,
+			platform: context.platform,
+		}),
+	);
+	const dueSubject = await pair(context, duePerson, organizationId);
+	const delayedSubject = await pair(context, delayedPerson, organizationId);
+	const now = context.platform.clock.now();
+	const organizationRetry = now + 60_000;
+	const personRetry = now + 120_000;
+	const delivery = context.store.revisionDelivery;
+	unwrap(
+		await delivery.deferOrganization({
+			organizationId,
+			pushedRevision: 1,
+			nextAttemptAt: organizationRetry,
+		}),
+	);
+	unwrap(
+		await delivery.deferPerson({
+			subjectId: delayedSubject.id,
+			pushedRevision: delayedSubject.revision,
+			nextAttemptAt: personRetry,
+		}),
+	);
+	const summarize = (
+		pending: PendingAuthorizationRevisions,
+	): {
+		readonly organization: boolean;
+		readonly duePerson: boolean;
+		readonly delayedPerson: boolean;
+		readonly blocked: readonly string[];
+	} => ({
+		organization: pending.organizations.some((row) => row.organizationId === organizationId),
+		duePerson: pending.persons.some((row) => row.subjectId === dueSubject.id),
+		delayedPerson: pending.persons.some((row) => row.subjectId === delayedSubject.id),
+		blocked: pending.blockedOrganizationIds.map((id) =>
+			id === organizationId ? 'target' : 'other',
+		),
+	});
+	const globalDue = summarize(unwrap(await delivery.readPending({ kind: 'due', limit: 100 })));
+	const organizationDue = summarize(
+		unwrap(await delivery.readPending({ kind: 'due', organizationId, limit: 100 })),
+	);
+	const foreground = summarize(
+		unwrap(
+			await delivery.readPending({
+				kind: 'all-unacknowledged-for-organization',
+				organizationId,
+				limit: 100,
+			}),
+		),
+	);
+	context.setTime(organizationRetry);
+	const atOrganizationRetry = summarize(
+		unwrap(await delivery.readPending({ kind: 'due', organizationId, limit: 100 })),
+	);
+	context.setTime(personRetry);
+	const atPersonRetry = summarize(
+		unwrap(await delivery.readPending({ kind: 'due', organizationId, limit: 100 })),
+	);
+	return { globalDue, organizationDue, foreground, atOrganizationRetry, atPersonRetry };
 }
 
 async function synchronizationScopes(context: StorageCaseContext): Promise<unknown> {
@@ -331,6 +413,27 @@ export const authorizationRevisionDeliveryCases: readonly StorageCaseDefinition[
 		name: 'authorization delivery: a deferred push waits until its retry time, and a stale defer never delays a newer version',
 		expected: { afterStaleDefer: true, afterDefer: false, atRetryTime: true },
 		run: retrySchedule,
+	},
+	{
+		name: 'authorization delivery: due reads respect retry times and block a person behind its organization fence',
+		expected: {
+			globalDue: { organization: false, duePerson: true, delayedPerson: false, blocked: [] },
+			organizationDue: {
+				organization: false,
+				duePerson: true,
+				delayedPerson: false,
+				blocked: ['target'],
+			},
+			foreground: { organization: true, duePerson: true, delayedPerson: true, blocked: [] },
+			atOrganizationRetry: {
+				organization: true,
+				duePerson: true,
+				delayedPerson: false,
+				blocked: [],
+			},
+			atPersonRetry: { organization: true, duePerson: true, delayedPerson: true, blocked: [] },
+		},
+		run: pendingQueryKinds,
 	},
 	{
 		name: 'authorization delivery: synchronization is synced only when every fence in the scope is ACKed at its current revision',

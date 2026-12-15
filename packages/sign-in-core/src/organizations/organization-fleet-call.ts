@@ -1,5 +1,6 @@
 import type { CentralLinkClient } from '#sign-in-core/central-link/central-link-client';
 import {
+	authorizationRevisionDrainBatchSize,
 	deliverOrganizationRevisions,
 	type OrganizationRevisionDelivery,
 } from '#sign-in-core/organizations/authorization-revision-drainer';
@@ -42,6 +43,7 @@ export async function prepareOrganizationFleetCall(
 	if (stamp.kind === 'unavailable')
 		return { kind: 'unavailable', renewal: stamp.renewal, revisions: { kind: 'not-attempted' } };
 	const revisions = await deliverOrganizationRevisions({
+		kind: 'all-unacknowledged-for-organization',
 		store: props.revisions,
 		centralClient: props.centralClient,
 		clock: props.clock,
@@ -53,6 +55,42 @@ export async function prepareOrganizationFleetCall(
 		renewal: stamp.renewal,
 		revisions,
 	};
+}
+
+/** Background delivery honors retry times and never grants foreground readiness. */
+export async function drainDueOrganizationRevisions(
+	props: OrganizationStampRenewalProps & {
+		readonly revisions: AuthorizationRevisionDeliveryRecords;
+		readonly centralClient: OrganizationStampRenewalProps['centralClient'] &
+			Pick<CentralLinkClient, 'pushAuthorizationRevision'>;
+	},
+): Promise<OrganizationRevisionDelivery> {
+	const pending = await props.revisions.readPending({
+		kind: 'due',
+		limit: authorizationRevisionDrainBatchSize,
+		organizationId: props.organizationId,
+	});
+	if (pending.kind === 'store-unavailable') return pending;
+	if (pending.value.organizations.length === 0) {
+		if (pending.value.persons.length === 0)
+			return { kind: 'delivered', acknowledged: 0, deferred: 0, discrepancies: 0 };
+		if (
+			pending.value.persons.every((row) =>
+				pending.value.blockedOrganizationIds.includes(row.organizationId),
+			)
+		)
+			return { kind: 'pending', acknowledged: 0, deferred: 0, discrepancies: 0 };
+	}
+	const stamp = await renewOrganizationStampForUse(props);
+	if (stamp.kind === 'unavailable') return { kind: 'not-attempted' };
+	return deliverOrganizationRevisions({
+		store: props.revisions,
+		centralClient: props.centralClient,
+		clock: props.clock,
+		deadline: props.deadline,
+		organizationId: props.organizationId,
+		kind: 'due',
+	});
 }
 
 /** Which send of a call the run makes, with the run's deadline once a recovery ran in it. */

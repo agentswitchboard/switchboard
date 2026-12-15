@@ -8,11 +8,13 @@ import { signOrganizationStatement } from '#sign-in-core/better-auth/organizatio
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import { organizationStatementSigningRequestSchema } from '#sign-in-core/contracts/organization-statement';
 import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
+import type { OrganizationRevisionDelivery } from '#sign-in-core/organizations/authorization-revision-drainer';
 import {
 	recoverForgottenOrganization,
 	type ForgottenOrganizationRecovery,
 } from '#sign-in-core/organizations/organization-central-recovery';
 import {
+	drainDueOrganizationRevisions,
 	prepareOrganizationFleetCall,
 	type OrganizationFleetCallReadiness,
 } from '#sign-in-core/organizations/organization-fleet-call';
@@ -30,6 +32,13 @@ type FleetCallEndpoint = ReturnType<
 		string,
 		{ method: 'POST'; body: typeof fleetCallSchema },
 		OrganizationFleetCallReadiness
+	>
+>;
+type DrainEndpoint = ReturnType<
+	typeof createAuthEndpoint.serverOnly<
+		string,
+		{ method: 'POST'; body: typeof fleetCallSchema },
+		OrganizationRevisionDelivery
 	>
 >;
 type RecoveryEndpoint = ReturnType<
@@ -66,6 +75,7 @@ export function createOrganizationStatementPlugin(props: {
 	readonly endpoints: {
 		readonly signOrganizationStatement: SigningEndpoint;
 		readonly prepareOrganizationFleetCall: FleetCallEndpoint;
+		readonly drainDueOrganizationRevisions: DrainEndpoint;
 		readonly recoverForgottenOrganization: RecoveryEndpoint;
 		readonly reSignOrganizationsForKeyChange: KeyChangeEndpoint;
 	};
@@ -118,6 +128,24 @@ export function createOrganizationStatementPlugin(props: {
 					);
 					try {
 						return await prepareOrganizationFleetCall({
+							...(await stampRenewalProps(context, deadline.signal)),
+							centralClient: props.platform.centralClient,
+							revisions: props.store.revisionDelivery,
+							organizationId: context.body.organizationId,
+						});
+					} finally {
+						deadline.cancel();
+					}
+				},
+			),
+			drainDueOrganizationRevisions: createAuthEndpoint.serverOnly(
+				{ method: 'POST', body: fleetCallSchema },
+				async (context) => {
+					const deadline = props.platform.deadlines.start(
+						props.configuration.organizationStampRenewalDeadlineMilliseconds,
+					);
+					try {
+						return await drainDueOrganizationRevisions({
 							...(await stampRenewalProps(context, deadline.signal)),
 							centralClient: props.platform.centralClient,
 							revisions: props.store.revisionDelivery,

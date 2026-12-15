@@ -1,6 +1,7 @@
 import { runAuthorizationRevisionDrain } from '@agent-collaboration/sign-in-core';
 import {
 	createOrganizationFleetCallGuard,
+	createOrganizationRevisionDrainTarget,
 	type SignInHttpConfiguration,
 } from '@agent-collaboration/sign-in-core/better-auth';
 import { z } from 'zod';
@@ -108,7 +109,7 @@ export async function handleAuthorizationDrainProof(
 		return Response.json(
 			await runAuthorizationRevisionDrain({
 				...configuration,
-				prepareFleetCall: createOrganizationFleetCallGuard(configuration),
+				drainOrganization: createOrganizationRevisionDrainTarget(configuration),
 			}),
 		);
 	}

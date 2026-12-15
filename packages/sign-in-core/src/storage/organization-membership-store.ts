@@ -3,10 +3,12 @@ import { z } from 'zod';
 
 import {
 	organizationMembershipSchema,
+	organizationPeopleMemberSchema,
 	PEOPLE_PAGE_SIZE,
 	workspaceMemberCandidateSchema,
 	type OrganizationMembership,
 } from '#sign-in-core/contracts/organization-membership';
+import type { SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
 import {
 	personMembershipFactsSchema,
 	organizationPeoplePageSchema,
@@ -17,6 +19,7 @@ import type {
 	OrganizationProvisioningStore,
 	OrganizationFleetState,
 } from '#sign-in-core/organizations/organization-provisioning';
+import { atomicStoreRows } from '#sign-in-core/storage/atomic-store-rows';
 import type {
 	SignInDatabaseFactory,
 	SignInStoreResult,
@@ -64,9 +67,11 @@ export interface OrganizationMembershipRecords extends OrganizationProvisioningS
 }
 
 /** Each method opens a fresh view; activeOrganizationId is never a permission cache. */
-export function createOrganizationMembershipStore(
-	openDatabase: SignInDatabaseFactory,
-): OrganizationMembershipRecords {
+export function createOrganizationMembershipStore(props: {
+	readonly openDatabase: SignInDatabaseFactory;
+	readonly platform: Pick<SignInPlatform, 'runAtomically'>;
+}): OrganizationMembershipRecords {
+	const openDatabase = props.openDatabase;
 	return {
 		async readPersonMembershipFacts(request): Promise<SignInStoreResult<PersonMembershipFacts>> {
 			const membership = await readStoreValue(
@@ -111,33 +116,21 @@ export function createOrganizationMembershipStore(
 			}, personMembershipFactsSchema);
 		},
 		async listOrganizationPeople(request): Promise<SignInStoreResult<OrganizationPeoplePage>> {
-			const members = await readStoreValue(
-				async () =>
-					openDatabase()
-						.select({ name: user.name, email: user.email, role: member.role })
-						.from(member)
-						.innerJoin(user, eq(member.userId, user.id))
-						.where(eq(member.organizationId, request.organizationId))
-						.orderBy(asc(member.createdAt), asc(member.id))
-						.limit(PEOPLE_PAGE_SIZE)
-						.offset(request.offset),
-				organizationPeoplePageSchema.shape.members,
-			);
-			if (members.kind === 'store-unavailable') return members;
-			const total = await readStoreValue(
-				async () =>
-					(
-						await openDatabase()
-							.select({ total: count() })
-							.from(member)
-							.where(eq(member.organizationId, request.organizationId))
-					)[0],
-				z.strictObject({ total: organizationPeoplePageSchema.shape.memberTotal }),
-			);
-			if (total.kind === 'store-unavailable') return total;
-			return readStoreValue(async () => {
+			try {
 				const database = openDatabase();
-				const rows = await database
+				const membersQuery = database
+					.select({ name: user.name, email: user.email, role: member.role })
+					.from(member)
+					.innerJoin(user, eq(member.userId, user.id))
+					.where(eq(member.organizationId, request.organizationId))
+					.orderBy(asc(member.createdAt), asc(member.id))
+					.limit(PEOPLE_PAGE_SIZE)
+					.offset(request.offset);
+				const totalQuery = database
+					.select({ total: count() })
+					.from(member)
+					.where(eq(member.organizationId, request.organizationId));
+				const invitationsQuery = database
 					.select({
 						id: invitation.id,
 						status: invitation.status,
@@ -164,19 +157,49 @@ export function createOrganizationMembershipStore(
 						),
 					)
 					.orderBy(asc(invitation.id));
-				return {
+				const outcome = await props.platform.runAtomically([
+					membersQuery,
+					totalQuery,
+					invitationsQuery,
+				]);
+				const members = atomicStoreRows(outcome, 0, organizationPeopleMemberSchema);
+				if (members.kind === 'store-unavailable') return members;
+				const total = atomicStoreRows(
+					outcome,
+					1,
+					z.strictObject({ total: organizationPeoplePageSchema.shape.memberTotal }),
+				);
+				if (total.kind === 'store-unavailable') return total;
+				const invitations = atomicStoreRows(
+					outcome,
+					2,
+					z.object({
+						id: z.string(),
+						status: z.string(),
+						expiresAt: z.date(),
+						email: z.string(),
+						role: z.string().nullable(),
+					}),
+				);
+				if (invitations.kind === 'store-unavailable') return invitations;
+				const parsed = organizationPeoplePageSchema.safeParse({
 					members: members.value,
-					memberTotal: total.value.total,
+					memberTotal: total.value[0]?.total,
 					offset: request.offset,
-					invitations: rows.map(({ id, status, expiresAt, email, role }) => ({
+					invitations: invitations.value.map(({ id, status, expiresAt, email, role }) => ({
 						id,
 						status,
 						expiresAt: expiresAt.getTime(),
 						email,
 						role,
 					})),
-				};
-			}, organizationPeoplePageSchema);
+				});
+				return parsed.success
+					? availableStoreValue(parsed.data)
+					: { kind: 'store-unavailable', reason: 'row-unparseable' };
+			} catch (error) {
+				return storeFailure(error);
+			}
 		},
 		readActiveOrganizationMemberByEmail(
 			request,

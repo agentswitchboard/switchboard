@@ -392,3 +392,158 @@ it('keys reads by semantic parameters and session, never by wire IDs', () => {
 	).toBeUndefined();
 	client.clear();
 });
+
+it('invalidates post-related reads without invalidating approvals or another session', async () => {
+	const central = scriptedCentral({
+		reply: () => ({ kind: 'answer', body: { result: 'posted', postId: firstOperationId } }),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const { sessionGeneration } = store.getSnapshot();
+	const calls = [
+		'listThreadPosts',
+		'listWorkspaceThreads',
+		'fetchPersonInbox',
+		'listPersonApprovals',
+	] as const;
+	const keys = calls.map((call) => centralQueryKey(sessionGeneration, organizationId, call, {}));
+	const otherSession = centralQueryKey(
+		sessionGeneration + 1,
+		organizationId,
+		'listThreadPosts',
+		{},
+	);
+	for (const key of [...keys, otherSession]) store.queryClient.setQueryData(key, 'cached');
+	try {
+		expect(
+			await store.sendOnce({
+				call: 'postToThread',
+				body: {
+					operationId: firstOperationId,
+					workspaceId: organizationId,
+					threadId: organizationId,
+					body: 'hello',
+					addressees: [],
+				},
+			}),
+		).toMatchObject({ kind: 'answered', answer: { result: 'posted' } });
+		expect(keys.map((key) => store.queryClient.getQueryState(key)?.isInvalidated)).toEqual([
+			true,
+			true,
+			true,
+			false,
+		]);
+		expect(store.queryClient.getQueryState(otherSession)?.isInvalidated).toBe(false);
+	} finally {
+		store.close();
+	}
+});
+
+it.each([
+	{
+		request: {
+			call: 'sendPersonDirectNudge',
+			body: {
+				operationId: firstOperationId,
+				workspaceId: organizationId,
+				targetMachineId: organizationId,
+				targetSessionId: organizationId,
+				body: 'hello',
+			},
+		},
+		answer: { result: 'delivered', messageId: firstOperationId },
+		invalidated: ['fetchPersonInbox'],
+	},
+	{
+		request: {
+			call: 'decidePersonApproval',
+			body: {
+				operationId: firstOperationId,
+				requestId: organizationId,
+				answer: { kind: 'approval', optionId: 1 },
+			},
+		},
+		answer: { kind: 'tooLate' },
+		invalidated: ['listPersonApprovals', 'readPersonApproval'],
+	},
+	{
+		request: {
+			call: 'personSessionApproval',
+			body: {
+				operation: 'withdrawSessionApproval',
+				operationId: firstOperationId,
+				approvalId: organizationId,
+			},
+		},
+		answer: { result: 'withdrawn', approvalId: organizationId },
+		invalidated: ['personSessionApproval'],
+	},
+	{
+		request: {
+			call: 'workspaceMembership',
+			body: {
+				operation: 'leaveWorkspace',
+				operationId: firstOperationId,
+				workspaceId: organizationId,
+			},
+		},
+		answer: { result: 'left', workspaceId: organizationId, personId: organizationId },
+		invalidated: [
+			'fetchPersonInbox',
+			'listPersonApprovals',
+			'readPersonApproval',
+			'personSessionApproval',
+			'listWorkspaceThreads',
+		],
+	},
+	{
+		request: {
+			call: 'setMachineWorkspaceAllowance',
+			body: {
+				operationId: firstOperationId,
+				machineId: organizationId,
+				workspaceId: organizationId,
+				state: 'active',
+			},
+		},
+		answer: {
+			result: 'applied',
+			allowance: { workspaceId: organizationId, state: 'active', updatedAtMillis: 1 },
+		},
+		invalidated: [
+			'fetchPersonInbox',
+			'listPersonApprovals',
+			'readPersonApproval',
+			'personSessionApproval',
+			'listWorkspaceThreads',
+		],
+	},
+] as const)(
+	'invalidates the intended cached reads after $request.call',
+	async ({ request, answer, invalidated }) => {
+		const central = scriptedCentral({ reply: () => ({ kind: 'answer', body: answer }) });
+		const store = createPersonLinkStore({ organizationId, ports: central.ports });
+		const { sessionGeneration } = store.getSnapshot();
+		const calls = [
+			'fetchPersonInbox',
+			'listPersonApprovals',
+			'readPersonApproval',
+			'personSessionApproval',
+			'listWorkspaceThreads',
+		] as const;
+		const keys = calls.map((call) => centralQueryKey(sessionGeneration, organizationId, call, {}));
+		for (const key of keys) store.queryClient.setQueryData(key, 'cached');
+		const invalidate = vi.spyOn(store.queryClient, 'invalidateQueries');
+		try {
+			expect(await store.sendOnce(request)).toMatchObject({ kind: 'answered', answer });
+			const expected = new Set<string>(invalidated);
+			expect(keys.map((key) => store.queryClient.getQueryState(key)?.isInvalidated)).toEqual(
+				calls.map((call) => expected.has(call)),
+			);
+			expect(invalidate.mock.calls.every(([filters]) => filters?.refetchType === 'none')).toBe(
+				true,
+			);
+		} finally {
+			store.close();
+		}
+	},
+);

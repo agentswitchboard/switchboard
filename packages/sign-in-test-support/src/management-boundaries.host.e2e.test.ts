@@ -262,6 +262,7 @@ it('agent: every management boundary refuses real E10 and signed management no-s
 	// Native addMember is pathless, not SERVER_ONLY: it is a server API with no URL route.
 	expect(noHttpPathApis).toEqual([
 		{ endpointName: 'addMember', serverOnly: false },
+		{ endpointName: 'drainDueOrganizationRevisions', serverOnly: true },
 		{ endpointName: 'generateTOTP', serverOnly: true },
 		// The stamp guard, WS7 recovery, key-change re-sign and signing run only through server
 		// dispatch (no route).

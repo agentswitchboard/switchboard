@@ -4,7 +4,6 @@ import type {
 } from '#sign-in-core/central-link/authorization-revision-push-client';
 import type { CentralLinkClient } from '#sign-in-core/central-link/central-link-client';
 import type { SignInClock, SignInPlatform } from '#sign-in-core/contracts/sign-in-platform';
-import type { PrepareOrganizationFleetCall } from '#sign-in-core/organizations/organization-fleet-call';
 import { withinDeadline } from '#sign-in-core/organizations/within-deadline';
 import type {
 	AuthorizationRevisionDeliveryRecords,
@@ -18,7 +17,7 @@ import type {
 } from '#sign-in-core/storage/models/sign-in-database';
 import { availableStoreValue } from '#sign-in-core/storage/store-query-results';
 
-/** A failed or unconfirmed push is tried again after this long; the periodic drain finds it. */
+/** A failed or unconfirmed push is tried again after this long; the next hint finds it. */
 export const authorizationRevisionRetryMilliseconds = 60_000;
 /** Bounds one read of pending rows; delivery on use reads again until none remain. */
 export const authorizationRevisionDrainBatchSize = 100;
@@ -85,13 +84,17 @@ interface DeliveryTotals {
  * already pushed at that revision, or the deadline ends the run `pending`.
  */
 export async function deliverOrganizationRevisions(
-	props: RevisionDeliveryProps & { readonly organizationId: string },
+	props: RevisionDeliveryProps & {
+		readonly organizationId: string;
+		readonly kind: 'due' | 'all-unacknowledged-for-organization';
+	},
 ): Promise<OrganizationRevisionDelivery> {
 	const totals: DeliveryTotals = { acknowledged: 0, deferred: 0, discrepancies: 0 };
 	const pushedThisRun = new Set<string>();
 	for (;;) {
 		// oxlint-disable-next-line no-await-in-loop -- each read follows the ACKs the last batch recorded.
 		const pending = await props.store.readPending({
+			kind: props.kind,
 			limit: authorizationRevisionDrainBatchSize,
 			organizationId: props.organizationId,
 		});
@@ -132,7 +135,7 @@ async function deliverBatch(
 	pending: PendingAuthorizationRevisions,
 ): Promise<SignInStoreResult<AuthorizationRevisionDelivery[]>> {
 	const outcomes: AuthorizationRevisionDelivery[] = [];
-	const undeliveredOrganizations = new Set<string>();
+	const undeliveredOrganizations = new Set(pending.blockedOrganizationIds);
 	for (const row of pending.organizations) {
 		const outcome = await deliverOrganization(props, row);
 		if (outcome.kind === 'store-unavailable') return outcome;
@@ -282,17 +285,20 @@ function acknowledgementOutcome(
 export async function runAuthorizationRevisionDrain(props: {
 	readonly store: { readonly revisionDelivery: AuthorizationRevisionDeliveryRecords };
 	readonly platform: Pick<SignInPlatform, 'log'>;
-	readonly prepareFleetCall: PrepareOrganizationFleetCall;
+	readonly drainOrganization: (organizationId: string) => Promise<OrganizationRevisionDelivery>;
+	readonly priorityOrganizationIds?: readonly string[];
 }): Promise<AuthorizationRevisionDrainRun> {
 	let run: AuthorizationRevisionDrainRun;
 	try {
 		const pending = await props.store.revisionDelivery.readPending({
+			kind: 'due',
 			limit: authorizationRevisionDrainBatchSize,
 		});
 		if (pending.kind === 'store-unavailable') run = pending;
 		else {
 			const organizations = [
 				...new Set([
+					...(props.priorityOrganizationIds ?? []),
 					...pending.value.organizations.map((row) => row.organizationId),
 					...pending.value.persons.map((row) => row.organizationId),
 				]),
@@ -300,7 +306,7 @@ export async function runAuthorizationRevisionDrain(props: {
 			const totals = { acknowledged: 0, deferred: 0, discrepancies: 0 };
 			for (const organizationId of organizations) {
 				// oxlint-disable-next-line no-await-in-loop -- one guard run per organization, in order.
-				const delivery = (await props.prepareFleetCall(organizationId)).revisions;
+				const delivery = await props.drainOrganization(organizationId);
 				if (
 					delivery.kind === 'delivered' ||
 					delivery.kind === 'pending' ||

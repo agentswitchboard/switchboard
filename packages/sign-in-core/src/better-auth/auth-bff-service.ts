@@ -13,6 +13,7 @@ import {
 	type OrganizationBffAnswer,
 } from '#sign-in-core/better-auth/auth-bff-contracts';
 import { mintEndSessionProof } from '#sign-in-core/better-auth/end-session-proof';
+import { createOrganizationRevisionDrainTarget } from '#sign-in-core/better-auth/organization-fleet-call-guard';
 import {
 	createSignInHttpHandler,
 	type SignInHttpConfiguration,
@@ -25,6 +26,7 @@ import { requireStoredValue } from '#sign-in-core/better-auth/store-result-adapt
 import { personLinkTokenAnswerSchema } from '#sign-in-core/contracts/person-link-mint';
 import { trustedSignInClientAddressHeader } from '#sign-in-core/contracts/sign-in-client-address';
 import { switchboardEndSessionPath } from '#sign-in-core/contracts/sign-in-navigation';
+import { runAuthorizationRevisionDrain } from '#sign-in-core/organizations/authorization-revision-drainer';
 import {
 	signedInRouteAnswerSchema,
 	type SignedInAppState,
@@ -34,7 +36,7 @@ import {
 	organizationIdSchema,
 	type OrganizationId,
 } from '#sign-in-core/storage/models/sign-in-store';
-import { session as sessionTable, invitation } from '#sign-in-core/storage/sign-in-schema';
+import { invitation } from '#sign-in-core/storage/sign-in-schema';
 
 type SessionInput = z.infer<typeof authBffSessionSchema>;
 const unavailable = (): { readonly ok: false; readonly refusal: AuthBffRefusal } => ({
@@ -43,7 +45,10 @@ const unavailable = (): { readonly ok: false; readonly refusal: AuthBffRefusal }
 });
 
 /** Private BFF calls accept domain operations; the auth host retains all identity and mutation owners. */
-export function createAuthBffService(configuration: SignInHttpConfiguration): {
+export function createAuthBffService(
+	configuration: SignInHttpConfiguration,
+	options?: { readonly deferAfterResponse?: (work: Promise<unknown>) => void },
+): {
 	verifySession: (
 		input: SessionInput & { readonly activeOrganizationId?: OrganizationId },
 	) => Promise<
@@ -73,24 +78,22 @@ export function createAuthBffService(configuration: SignInHttpConfiguration): {
 	): Promise<AuthBffResult<{ readonly current: LiveOwnerSession }>> {
 		const parsed = authBffSessionSchema.safeParse(input);
 		if (!parsed.success) return { ok: false, refusal: { kind: 'session-revoked' } };
-		const row = (
-			await configuration
-				.openDatabase()
-				.select({ userId: sessionTable.userId, expiresAt: sessionTable.expiresAt })
-				.from(sessionTable)
-				.where(eq(sessionTable.id, parsed.data.sid))
-				.limit(1)
-		)[0];
-		if (row === undefined || row.userId !== parsed.data.sub)
-			return { ok: false, refusal: { kind: 'session-revoked' } };
-		if (row.expiresAt.getTime() <= configuration.platform.clock.now())
-			return { ok: false, refusal: { kind: 'session-expired' } };
-		const current = requireStoredValue(
-			await configuration.store.persons.readPersonSession(parsed.data.sub, parsed.data.sid),
+		const status = requireStoredValue(
+			await configuration.store.persons.readPersonSessionWithStatus(
+				parsed.data.sub,
+				parsed.data.sid,
+			),
 		);
-		return current === null || !current.user.emailVerified
-			? { ok: false, refusal: { kind: 'session-revoked' } }
-			: { ok: true, current };
+		switch (status.kind) {
+			case 'live':
+				return { ok: true, current: status.current };
+			case 'expired':
+				return { ok: false, refusal: { kind: 'session-expired' } };
+			case 'revoked':
+				return { ok: false, refusal: { kind: 'session-revoked' } };
+			default:
+				return status satisfies never;
+		}
 	}
 	async function authenticatedRequest(
 		current: LiveOwnerSession,
@@ -105,7 +108,10 @@ export function createAuthBffService(configuration: SignInHttpConfiguration): {
 			[trustedSignInClientAddressHeader]: 'bff-person:' + current.user.id,
 		});
 		if (body !== undefined) headers.set('content-type', 'application/json');
-		return createSignInHttpHandler(configuration)(
+		return createSignInHttpHandler(
+			configuration,
+			options,
+		)(
 			new Request(new URL(path, configuration.configuration.issuer), {
 				method: body === undefined ? 'GET' : 'POST',
 				headers,
@@ -379,7 +385,18 @@ export function createAuthBffService(configuration: SignInHttpConfiguration): {
 					return unavailable();
 				const live = await liveSession({ sid: parsed.sid, sub: parsed.sub });
 				if (!live.ok) return live;
-				requireStoredValue(await configuration.store.persons.deleteSession(parsed.sid));
+				const deleted = requireStoredValue(
+					await configuration.store.persons.deleteSession(parsed.sid),
+				);
+				if (deleted.organizationIds.length > 0)
+					options?.deferAfterResponse?.(
+						runAuthorizationRevisionDrain({
+							store: configuration.store,
+							platform: configuration.platform,
+							drainOrganization: createOrganizationRevisionDrainTarget(configuration),
+							priorityOrganizationIds: deleted.organizationIds,
+						}),
+					);
 				const endSessionProof = await mintEndSessionProof({
 					issuer: configuration.configuration.issuer,
 					key: configuration.endSessionSigningKey,

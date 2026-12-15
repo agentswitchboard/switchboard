@@ -220,10 +220,17 @@ export function recordingD1Database(
 			rejectFault(call);
 			return call;
 		});
-		const results = await runner(entries.map((entry) => entry.statement));
-		entries.forEach((entry, index) => recordWrite(entry, results[index]?.meta.changes ?? 0));
-		for (const entry of entries) await afterDriverRead(entry.query);
-		return results;
+		try {
+			for (const entry of entries) await observer.beforeRead(entry);
+			const results = await runner(entries.map((entry) => entry.statement));
+			for (const entry of entries) await observer.afterRead(entry);
+			entries.forEach((entry, index) => recordWrite(entry, results[index]?.meta.changes ?? 0));
+			for (const entry of entries) await afterDriverRead(entry.query);
+			return results;
+		} catch (error) {
+			for (const entry of entries) recordDriverFailure(entry, error);
+			throw error;
+		}
 	}
 	return {
 		prepare: (query) => wrapStatement(binding.prepare(query), query, []),
