@@ -11,6 +11,7 @@ Keep each responsibility in its current owning package (AGENTS.md; `.cursor/rule
 | `sign-in-core` | Portable sign-in rules, contracts, the SQLite schema and `drizzle/` migrations, the zero-SSR pages, and the `./better-auth` subpath | Node, Cloudflare, SQLite drivers or host packages (README; `portal-architecture` audit, U23) |
 | `sign-in-platform-web` | The Web API clock, identifier and crypto adapters (`createWebSignInCapabilities`) | Sign-in rules |
 | `sign-in-host-cloudflare`, `sign-in-host-node` | Runtime adapters: bindings, listener, startup guards | Sign-in decisions that the other host would not share |
+| `app-host-cloudflare` | Stateless split-origin `app.` Worker: confidential web OAuth/PKCE, `__Host-` AEAD cookies, CSRF wall, Service-Binding BFF and compose forwarding | D1 or Durable Object bindings, cached authorization decisions, or deployment-specific secrets in Git |
 | `sign-in-owner-cli` | The owner CLI | A server-side rule |
 | `sign-in-test-support` (private) | Harnesses, fixtures and host and Hegel suites | Production imports |
 | `switchboard-ui` (Layer 1), `switchboard-genui` (Layer 2), `switchboard-auth-ui` (Layer 3A, presentation only) | Design system, generative UI, auth and approvals views | The dependencies forbidden by `ui-architecture-gates.unit.test.ts` (below) |
@@ -50,7 +51,7 @@ Gaps the gates leave:
   - adds the one exact `centralWebSocketOrigin` to `connect-src`, and only for a page whose island dials Central's person link;
   - keeps `base-uri 'none'`, `form-action 'self'` and `frame-ancestors 'none'`.
 
-  Any of these is Blocking: a wildcard source, `'unsafe-inline'`, a Turnstile origin on a signed-in page, a second CSP built by hand, or a `centralWebSocketOrigin` that is not the schema-checked origin. The origin must be `wss://`, or `ws://` on loopback only.
+  Any of these is Blocking for `pageDocument`-served pages: a wildcard source, `'unsafe-inline'`, a Turnstile origin on a signed-in page, a second CSP built by hand, or a `centralWebSocketOrigin` that is not the schema-checked origin (the app Worker's plain-text `/signed-out` CSP is governed by `references/dual-host-and-auth.md` §4). The origin must be `wss://`, or `ws://` on loopback only.
 - **Parity.** Both hosts serve the same `pageDocument` headers (`cache-control: no-store`, `referrer-policy: no-referrer`, `x-content-type-options: nosniff`). A host that adds or rewrites a page header is a parity finding. Deployed CSP still needs separate observation; see `verify-auth`'s staging reference.
 
 ## 4. Approvals/R14 isolation and the UI layer gates
