@@ -372,7 +372,11 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		} catch {
 			outcome = { kind: 'unavailable' };
 		}
-		if (store && outcome.kind !== 'unavailable' && outcome.kind !== 'name-in-use-unconfirmed') {
+		const keepCreateId =
+			outcome.kind === 'unavailable' ||
+			outcome.kind === 'name-in-use-unconfirmed' ||
+			(outcome.kind === 'refused' && outcome.reason === 'centralFault');
+		if (store && !keepCreateId) {
 			store.clearRetainedOperationId(writeKey, createId);
 			operationId.current = ports.nextId();
 		}
@@ -422,7 +426,8 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		}
 		if (!mounted.current) return;
 		unansweredRevoke.current =
-			outcome.kind === 'unavailable'
+			outcome.kind === 'unavailable' ||
+			(outcome.kind === 'refused' && outcome.reason === 'centralFault')
 				? { enrollmentId: enrollmentId.data, operationId: revokeOpId }
 				: null;
 		function showRevokeResult(): void {

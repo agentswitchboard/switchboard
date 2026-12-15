@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
 import * as React from 'react';
+import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 
 import { fleetAdminCreateWords } from '#sign-in-core/organizations/fleet-admin-create-words';
+import { OrganizationAdmin } from '#sign-in-core/pages/islands/organization-admin';
 import { passkeyNotCompletedWords } from '#sign-in-core/pages/islands/organization-admin-step-up';
 import {
 	creates,
 	element,
 	firstOperationId,
 	listed,
+	organizationId,
 	overviewDefaultReply,
 	render,
 	scriptedCentral,
@@ -25,6 +28,8 @@ import {
 	type SentCall,
 } from '#sign-in-core/pages/islands/organization-admin-test-harness';
 import { personLinkReconnectCloseCode } from '#sign-in-core/person-link/person-link-calls';
+
+import { createPersonLinkStore, PersonLinkStoreProvider } from './person-link-store';
 
 useAdminRoot();
 
@@ -191,6 +196,59 @@ it('treats a passkey confirmation that throws as not confirmed and sends nothing
 	expect(creates(central)).toHaveLength(1);
 });
 
+it('keeps the store-backed create ID after centralFault and releases it after success', async () => {
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply => {
+			if (sent.call !== 'createOrganizationWorkspace') return overviewDefaultReply(sent);
+			if (creates(central).length === 1)
+				return { kind: 'refuse', reason: { kind: 'centralFault' } };
+			return {
+				kind: 'answer',
+				body: {
+					result: 'created',
+					workspace: workspace(String(sent.body['operationId']), String(sent.body['name'])),
+				},
+			};
+		},
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const root = createRoot(document.body.appendChild(document.createElement('div')));
+	try {
+		await React.act(async () => {
+			root.render(
+				React.createElement(
+					PersonLinkStoreProvider,
+					{ value: store },
+					React.createElement(OrganizationAdmin, {
+						organizationId,
+						organizationName: 'research',
+						operationId: firstOperationId,
+						showPeopleLink: false,
+						ports: central.ports,
+					}),
+				),
+			);
+		});
+
+		await submitCreate('alpha');
+		expect(creates(central)).toHaveLength(1);
+		expect(central.reloads()).toBe(0);
+		await submitCreate('alpha');
+		expect(central.reloads()).toBe(1);
+		await submitCreate('beta');
+
+		const sent = creates(central);
+		expect(sent).toHaveLength(3);
+		expect(sent[0]?.body['operationId']).toBe(firstOperationId);
+		expect(sent[1]?.body).toEqual(sent[0]?.body);
+		expect(sent[2]?.body).toMatchObject({ name: 'beta', operationId: expect.any(String) });
+		expect(sent[2]?.body['operationId']).not.toBe(firstOperationId);
+	} finally {
+		await React.act(async () => root.unmount());
+		store.close();
+	}
+});
+
 const enrollmentId = '019a3dce-2000-7000-8000-0000000000e1';
 function revokes(central: ScriptedCentral): SentCall[] {
 	return central.sent.filter((sent) => sent.call === 'revokeOrganizationMachineEnrollment');
@@ -321,6 +379,28 @@ it('cancelling the revoke step-up sends nothing more', async () => {
 	expect(status()).toBe('Not confirmed; nothing was sent.');
 	expect(revokes(central)).toHaveLength(1);
 	expect(central.linksOpened()).toBe(1);
+});
+
+it('reuses the revoke ID after centralFault without a person-link store', async () => {
+	const central = scriptedCentral({
+		reply: (sent): ScriptedReply => {
+			if (sent.call !== 'revokeOrganizationMachineEnrollment') return overviewDefaultReply(sent);
+			return revokes(central).length === 1
+				? { kind: 'refuse', reason: { kind: 'centralFault' } }
+				: { kind: 'answer', body: { result: 'revoked' } };
+		},
+	});
+	await render(central);
+
+	await submitRevoke(enrollmentId);
+	expect(revokes(central)).toHaveLength(1);
+	await submitRevoke(enrollmentId);
+
+	const sent = revokes(central);
+	expect(sent).toHaveLength(2);
+	expect(sent[0]?.body).toEqual({ enrollmentId, operationId: expect.any(String) });
+	expect(sent[1]?.body).toEqual(sent[0]?.body);
+	expect(status()).toBe('Machine enrollment revoked.');
 });
 
 it('repeats a revoke that got no answer under the same operation ID', async () => {

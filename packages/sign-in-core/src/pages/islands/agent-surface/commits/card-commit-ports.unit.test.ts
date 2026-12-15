@@ -26,7 +26,10 @@ import {
 	type CardValues,
 	type CommitOutcome,
 } from './card-commit-ports';
-import { createWorkspaceCommitPort } from './create-workspace-commit-port';
+import {
+	commitOutcomeOfCreateWorkspace,
+	createWorkspaceCommitPort,
+} from './create-workspace-commit-port';
 import { createRemovePasskeyCommitPort, securityPagePath } from './remove-passkey-commit-port';
 
 z.config({ jitless: true });
@@ -266,6 +269,17 @@ describe('runDeclaredCardCommit: a press, a saved attempt, then the real mutatio
 const nameInUse = { result: 'refused', reason: { kind: 'nameInUse' } } as const;
 
 describe('createWorkspace commit port: the Workspaces create call, outcome by outcome (R9, R19)', () => {
+	it('leaves a centralFault attempt open for settlement and rejects a permission refusal', () => {
+		expect(commitOutcomeOfCreateWorkspace({ kind: 'refused', reason: 'centralFault' })).toEqual({
+			kind: 'unconfirmed',
+		});
+		expect(commitOutcomeOfCreateWorkspace({ kind: 'refused', reason: 'notPermitted' })).toEqual({
+			kind: 'rejected',
+			message: 'Switchboard couldn’t create this workspace.',
+			nextAttemptNeedsNewId: false,
+		});
+	});
+
 	const scripts: readonly {
 		readonly server: string;
 		readonly answer: (frame: SentBoardFrame) => unknown;
