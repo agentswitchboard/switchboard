@@ -1,7 +1,7 @@
 import { formatShortId } from '../admin/format-short-id';
 import type {
 	MachinePresence,
-	MachineState,
+	MachineAllowanceState,
 	MachineStateFilter,
 	MachineWorkspaceAllowance,
 	OrganizationMachineSummary,
@@ -19,7 +19,7 @@ export type MachinesOperationState =
 			readonly kind: 'updating_allowance';
 			readonly enrollmentId: string;
 			readonly workspaceId: string;
-			readonly nextState: MachineState;
+			readonly nextState: MachineAllowanceState;
 	  }
 	| { readonly kind: 'succeeded'; readonly summary: string }
 	| {
@@ -31,7 +31,7 @@ export type MachinesOperationState =
 						readonly kind: 'allowance';
 						readonly enrollmentId: string;
 						readonly workspaceId: string;
-						readonly nextState: MachineState;
+						readonly nextState: MachineAllowanceState;
 				  };
 	  };
 
@@ -61,7 +61,7 @@ export interface MachineFilter {
 	readonly query: string;
 }
 export interface ResolvedMachineWorkspace extends MachineWorkspaceOption {
-	readonly state: MachineState;
+	readonly state: MachineAllowanceState;
 	readonly updatedAtMillis: number | null;
 }
 
@@ -90,7 +90,7 @@ const presenceRank = { connected: 0, offline: 1, unknown: 2 } satisfies Record<
 	number
 >;
 
-function compareIds(left: string, right: string): number {
+export function compareIds(left: string, right: string): number {
 	if (left === right) return 0;
 	return left < right ? -1 : 1;
 }
@@ -143,26 +143,35 @@ export function countMachinesByState(
 	return { active, revoked: machines.length - active, all: machines.length };
 }
 
-export function resolveMachineWorkspaceAllowances(
-	machine: OrganizationMachineSummary,
-	knownWorkspaces: readonly MachineWorkspaceOption[] = [],
-): readonly ResolvedMachineWorkspace[] {
+export function selectWinningMachineWorkspaceAllowances(machine: OrganizationMachineSummary): {
+	readonly winners: ReadonlyMap<string, MachineWorkspaceAllowance>;
+	readonly allowanceNames: ReadonlyMap<string, string>;
+} {
 	const winners = new Map<string, MachineWorkspaceAllowance>();
-	const names = new Map<string, string>();
+	const allowanceNames = new Map<string, string>();
 	for (const candidate of machine.allowedWorkspaces) {
 		const { workspaceId, workspaceName, updatedAtMillis, state } = candidate;
-		if (workspaceName && !names.has(workspaceId)) names.set(workspaceId, workspaceName);
+		if (workspaceName?.trim() && !allowanceNames.has(workspaceId))
+			allowanceNames.set(workspaceId, workspaceName);
 		const current = winners.get(workspaceId);
 		if (
 			!current ||
 			updatedAtMillis > current.updatedAtMillis ||
 			(updatedAtMillis === current.updatedAtMillis &&
-				state === 'revoked' &&
+				state === 'withdrawn' &&
 				current.state === 'active')
 		) {
 			winners.set(workspaceId, candidate);
 		}
 	}
+	return { winners, allowanceNames };
+}
+
+export function resolveMachineWorkspaceAllowances(
+	machine: OrganizationMachineSummary,
+	knownWorkspaces: readonly MachineWorkspaceOption[] = [],
+): readonly ResolvedMachineWorkspace[] {
+	const { winners, allowanceNames } = selectWinningMachineWorkspaceAllowances(machine);
 	const catalog = new Map<string, string>();
 	for (const { workspaceId, workspaceName } of knownWorkspaces) {
 		if (!catalog.has(workspaceId)) catalog.set(workspaceId, workspaceName);
@@ -173,10 +182,10 @@ export function resolveMachineWorkspaceAllowances(
 		return {
 			workspaceId,
 			workspaceName:
-				[winner?.workspaceName, names.get(workspaceId), catalog.get(workspaceId)].find((name) =>
-					Boolean(name),
+				[winner?.workspaceName, allowanceNames.get(workspaceId), catalog.get(workspaceId)].find(
+					(name) => Boolean(name?.trim()),
 				) ?? formatShortId(workspaceId),
-			state: winner?.state ?? 'revoked',
+			state: winner?.state ?? 'withdrawn',
 			updatedAtMillis: winner?.updatedAtMillis ?? null,
 		};
 	});

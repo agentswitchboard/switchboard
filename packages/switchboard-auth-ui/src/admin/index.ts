@@ -61,6 +61,11 @@ export {
 	type WorkspaceMembersSheetProps,
 } from './workspace-members-sheet';
 export {
+	WorkspacesMachinesSummary,
+	type WorkspacesMachinesSummaryProps,
+	type WorkspacesMachinesSummaryView,
+} from './workspaces-machines-summary';
+export {
 	WorkspacesPanel,
 	type AuditChangeRow,
 	type MachineRevokeControlProps,

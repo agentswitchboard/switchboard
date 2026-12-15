@@ -52,6 +52,10 @@ import {
 import { formatShortId } from './format-short-id';
 import { WorkspaceMembershipCell, WorkspaceViewerRole } from './workspace-membership-cell';
 import type { WorkspaceMembershipStatus } from './workspace-membership-schema';
+import {
+	WorkspacesMachinesSummary,
+	type WorkspacesMachinesSummaryProps,
+} from './workspaces-machines-summary';
 
 export interface WorkspaceListItem {
 	readonly id: string;
@@ -132,6 +136,7 @@ export interface WorkspacesPanelProps {
 	readonly machineRevoke?: MachineRevokeControlProps;
 	/** When supplied, the picker owns revocation and confirmation. */
 	readonly machineRevokePicker?: MachineRevokePickerProps;
+	readonly machinesSummary?: WorkspacesMachinesSummaryProps | undefined;
 	readonly onCopyWorkspaceId?: (workspaceId: string) => void;
 	/** Viewer membership keyed by workspace ID; when provided, the role and access columns are shown. */
 	readonly membershipStatus?: Readonly<Record<string, WorkspaceMembershipStatus>>;
@@ -235,12 +240,15 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 		props.isPhone === true
 			? 'mt-1 flex flex-col gap-1 font-normal'
 			: 'mt-1 flex flex-col gap-1 font-normal sm:hidden';
-	const renderCopyAuditId = (id: string): ReactElement => (
+	const renderCopyAuditId = (id: string, placement: 'phone-meta' | 'id-column'): ReactElement => (
 		<button
 			type="button"
 			aria-label={`Copy change record ID ${id}`}
 			onClick={(): void => handleCopy(id)}
-			className="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground"
+			className={cn(
+				'inline-flex cursor-pointer items-center gap-1.5 rounded py-0.5 font-mono text-xs text-faint-foreground transition-colors hover:bg-accent hover:text-foreground',
+				placement === 'phone-meta' ? 'pl-0 pr-1.5' : 'px-1.5',
+			)}
 		>
 			<code title={id}>{formatShortId(id)}</code>
 			{copiedId === id ? (
@@ -425,6 +433,9 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 				</Table>
 			</Card>
 
+			{props.machinesSummary !== undefined ? (
+				<WorkspacesMachinesSummary {...props.machinesSummary} />
+			) : null}
 			{props.machineRevokePicker !== undefined ? (
 				<MachineRevokePicker {...props.machineRevokePicker} />
 			) : props.machineRevoke !== undefined ? (
@@ -590,7 +601,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 													>
 														{row.when}
 													</time>
-													{renderCopyAuditId(row.id)}
+													{renderCopyAuditId(row.id, 'phone-meta')}
 												</div>
 											</div>
 										) : null}
@@ -605,7 +616,7 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 										</span>
 									</TableCell>
 									<TableCell tone="faint" mono className={desktopColumnClass}>
-										{renderCopyAuditId(row.id)}
+										{renderCopyAuditId(row.id, 'id-column')}
 									</TableCell>
 								</TableRow>
 							))

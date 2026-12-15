@@ -1,3 +1,4 @@
+import '@agent-collaboration/switchboard-ui/topology.css';
 import { createElement, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
@@ -10,8 +11,10 @@ import {
 	type MachineRevokePickerProps,
 	type MachineAllowanceChange,
 	type MachinesPanelProps,
+	type MachinesTopologyRenderContext,
 	type OrganizationMachineSummary,
 } from './index';
+import { MachinesTopologyMap } from './machines-topology-map';
 
 const laptop: OrganizationMachineSummary = {
 	machineId: 'machine-12345678',
@@ -25,7 +28,7 @@ const laptop: OrganizationMachineSummary = {
 	allowedWorkspaces: [
 		{ workspaceId: 'w1', workspaceName: 'Design', state: 'active', updatedAtMillis: 2 },
 		{ workspaceId: 'w2', workspaceName: 'Support', state: 'active', updatedAtMillis: 1 },
-		{ workspaceId: 'w2', state: 'revoked', updatedAtMillis: 1 },
+		{ workspaceId: 'w2', state: 'withdrawn', updatedAtMillis: 1 },
 	],
 };
 const desktop: OrganizationMachineSummary = {
@@ -255,6 +258,105 @@ it('leaves controlled filters with the host and requests the next page once', as
 	await expect.element(button('Loading…').getByRole('status')).toBeVisible();
 });
 
+function renderTopologyMap(context: MachinesTopologyRenderContext): ReactElement {
+	return createElement(MachinesTopologyMap, { organizationName: 'Example Org', ...context });
+}
+
+it('shows view tabs only for a ready inventory with a map renderer and respects controlled mode', async (): Promise<void> => {
+	const onViewModeChange = vi.fn();
+	const render = panel({ viewMode: 'list', onViewModeChange });
+	const tabs = page.getByRole('tablist', { name: 'Machines view' });
+	await expect.element(tabs).not.toBeInTheDocument();
+	render({ view: { kind: 'loading' }, renderTopologyMap });
+	await expect.element(tabs).not.toBeInTheDocument();
+	render({ view: { kind: 'unavailable', message: 'Unavailable' }, renderTopologyMap });
+	await expect.element(tabs).not.toBeInTheDocument();
+	render({ view: { ...view, machines: [] }, renderTopologyMap });
+	await expect.element(tabs).not.toBeInTheDocument();
+	render({ renderTopologyMap });
+	await userEvent.click(tabs.getByRole('tab', { name: 'Map' }));
+	expect(onViewModeChange).toHaveBeenCalledExactlyOnceWith('map');
+	await expect
+		.element(tabs.getByRole('tab', { name: 'List' }))
+		.toHaveAttribute('aria-selected', 'true');
+	await expect.element(page.getByRole('list', { name: 'Machines' })).toBeVisible();
+});
+
+it('shows the direct map empty state without mounting a canvas', async (): Promise<void> => {
+	mount(MachinesTopologyMap, { organizationName: 'Example Org', machines: [] });
+	await expect.element(page.getByText('No machines to map.')).toBeVisible();
+	expect(document.querySelector('[data-sb-topology-canvas]')).toBeNull();
+});
+
+it.each(sizes)(
+	'selects real graph nodes and manages the selected enrollment at $width px',
+	async ({ width, height }): Promise<void> => {
+		await page.viewport(width, height);
+		const onRevoke = vi.fn(),
+			onCopyId = vi.fn(),
+			onToggleWorkspaceAllowance = vi.fn(),
+			onLoadMore = vi.fn();
+		const renderMap = vi.fn(renderTopologyMap);
+		const render = panel({
+			view: { ...view, hasMore: true },
+			renderTopologyMap: renderMap,
+			onRevoke,
+			onCopyId,
+			onToggleWorkspaceAllowance,
+			onLoadMore,
+		});
+		const tabs = page.getByRole('tablist', { name: 'Machines view' });
+		await userEvent.click(tabs.getByRole('tab', { name: 'Map' }));
+		const inspector = page.getByRole('list', { name: 'Selected machine' });
+		await expect.element(inspector).toHaveTextContent(laptop.label);
+		const canvas = document.querySelector('[data-sb-topology-canvas]');
+		if (!canvas) throw new Error('Missing topology canvas');
+		const graph = page.getByRole('region', { name: 'Machines topology map' });
+		await expect.element(graph.getByText(desktop.label, { exact: true })).toBeVisible();
+		await expect.element(graph.getByText('Research', { exact: true })).not.toBeInTheDocument();
+		expect(canvas.getBoundingClientRect().height).toBeGreaterThan(0);
+		checkWidths();
+		await userEvent.click(graph.getByText(desktop.label, { exact: true }));
+		await expect.element(inspector).toHaveTextContent(desktop.label);
+		await userEvent.click(inspector.getByRole('button', { name: 'Copy enrollment ID' }));
+		expect(onCopyId).toHaveBeenCalledExactlyOnceWith(desktop.enrollmentId);
+		const filtered = renderMap.mock.lastCall?.[0].machines;
+		render({ operation: { kind: 'succeeded', summary: 'Access updated' } });
+		expect(renderMap.mock.lastCall?.[0].machines).toBe(filtered);
+		await expect.element(inspector).toHaveTextContent(desktop.label);
+		await userEvent.click(button('Load more'));
+		expect(onLoadMore).toHaveBeenCalledOnce();
+		await userEvent.click(page.getByRole('tab', { name: 'All (3)' }));
+		await expect.element(graph.getByText('Research', { exact: true })).toBeVisible();
+		const search = page.getByLabelText('Search machines');
+		await userEvent.fill(search, 'Field');
+		await expect.element(graph.getByText('Research', { exact: true })).not.toBeInTheDocument();
+		await expect.element(graph.getByText(desktop.label, { exact: true })).not.toBeInTheDocument();
+		await expect.element(inspector).toHaveTextContent(laptop.label);
+		await userEvent.click(inspector.getByRole('button', { name: 'Design', exact: true }));
+		await userEvent.click(inspector.getByRole('button', { name: 'Support', exact: true }));
+		expect(onToggleWorkspaceAllowance.mock.calls).toEqual([
+			[{ enrollmentId: laptop.enrollmentId, workspaceId: 'w1', nextState: 'withdrawn' }],
+			[{ enrollmentId: laptop.enrollmentId, workspaceId: 'w2', nextState: 'active' }],
+		]);
+		await openPanelDialog('Revoke');
+		await userEvent.click(button('Revoke machine'));
+		expect(onRevoke).toHaveBeenCalledExactlyOnceWith(laptop.enrollmentId);
+		await userEvent.fill(search, 'missing');
+		await expect.element(page.getByText('No machines match your filter.')).toBeVisible();
+		expect(renderMap.mock.calls.every(([context]) => context.machines.length > 0)).toBe(true);
+		await expect.element(inspector).not.toBeInTheDocument();
+		await expect.element(button('Load more')).toBeVisible();
+		await userEvent.click(button('Clear filters'));
+		await expect.element(inspector).toHaveTextContent(desktop.label);
+		await userEvent.click(tabs.getByRole('tab', { name: 'List' }));
+		await expect
+			.element(page.getByRole('list', { name: 'Machines' }))
+			.toHaveTextContent(retired.label);
+		expect(document.querySelector('[data-sb-topology-canvas]')).toBeNull();
+	},
+);
+
 async function checkDialog(): Promise<void> {
 	await expect.element(dialog()).toHaveAccessibleName('Revoke Field laptop?');
 	await expect.element(dialog()).toHaveTextContent(laptop.enrollmentId);
@@ -319,7 +421,7 @@ it('changes exactly one workspace, locks every mutation while pending and retrie
 	const remove = {
 		enrollmentId: laptop.enrollmentId,
 		workspaceId: 'w1',
-		nextState: 'revoked',
+		nextState: 'withdrawn',
 	} satisfies MachineAllowanceChange;
 	const grant = {
 		...remove,

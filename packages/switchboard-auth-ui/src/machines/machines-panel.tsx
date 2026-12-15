@@ -7,7 +7,7 @@ import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
 import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import { CheckIcon, CpuIcon, PlusIcon, RefreshCwIcon, SearchIcon, XIcon } from 'lucide-react';
-import { useState, type ChangeEvent, type ReactElement, type ReactNode } from 'react';
+import { useMemo, useState, type ChangeEvent, type ReactElement, type ReactNode } from 'react';
 
 import {
 	assertNever,
@@ -19,20 +19,34 @@ import {
 	isMachinesOperationBusy,
 	resolveMachineWorkspaceAllowances,
 	type MachinesViewState,
+	type MachineWorkspaceOption,
 } from './machine-list-model';
 import {
 	machineStateFilterSchema,
+	machinesViewModeSchema,
+	type MachinesViewMode,
 	type MachineStateFilter,
 	type OrganizationMachineSummary,
 } from './machine-list-schema';
 import { MachineRevokeDialog } from './machine-revoke-picker';
 import { MachineRow, RevokeButton, type MachineRowProps } from './machine-row';
 
+export interface MachinesTopologyRenderContext {
+	readonly machines: readonly OrganizationMachineSummary[];
+	readonly knownWorkspaces?: readonly MachineWorkspaceOption[] | undefined;
+	readonly includeUnmatchedCatalogWorkspaces: boolean;
+	readonly selectedEnrollmentId: string | null;
+	readonly onSelectMachine: (enrollmentId: string) => void;
+}
+
 export interface MachinesPanelProps extends Pick<
 	MachineRowProps,
 	'authority' | 'operation' | 'armDelayMs' | 'onCopyId' | 'onToggleWorkspaceAllowance'
 > {
 	readonly title?: string;
+	readonly viewMode?: MachinesViewMode | undefined;
+	readonly onViewModeChange?: ((next: MachinesViewMode) => void) | undefined;
+	readonly renderTopologyMap?: ((context: MachinesTopologyRenderContext) => ReactNode) | undefined;
 	readonly description?: string;
 	readonly pageTitleFromHost?: boolean;
 	readonly view: MachinesViewState;
@@ -205,6 +219,7 @@ function EnrollButton({
 	);
 }
 
+const EMPTY_MACHINES: readonly OrganizationMachineSummary[] = [];
 function MachineList(props: PanelActions): ReactElement {
 	const {
 		view,
@@ -218,6 +233,13 @@ function MachineList(props: PanelActions): ReactElement {
 	const [localQuery, setLocalQuery] = useState('');
 	const state = props.stateFilter ?? localFilter;
 	const query = props.searchQuery ?? localQuery;
+	const [selectedId, setSelectedId] = useState<string | null>(null);
+	const readyMachines = view.kind === 'ready' ? view.machines : EMPTY_MACHINES;
+	const counts = useMemo(() => countMachinesByState(readyMachines), [readyMachines]);
+	const filtered = useMemo(
+		() => filterAndSortMachines(readyMachines, { state, query }),
+		[readyMachines, state, query],
+	);
 	const changeFilter = (next: MachineStateFilter): void => {
 		if (props.stateFilter === undefined) setLocalFilter(next);
 		props.onStateFilterChange?.(next);
@@ -267,8 +289,21 @@ function MachineList(props: PanelActions): ReactElement {
 						</div>
 					</Card>
 				);
-			const counts = countMachinesByState(view.machines);
-			const filtered = filterAndSortMachines(view.machines, { state, query });
+			const selectedMachine =
+				filtered.find((machine) => machine.enrollmentId === selectedId) ?? filtered[0];
+			const renderRow = (machine: OrganizationMachineSummary): ReactElement => (
+				<MachineRow
+					key={machine.enrollmentId}
+					machine={machine}
+					knownWorkspaces={view.knownWorkspaces}
+					operation={operation}
+					authority={authority}
+					armDelayMs={armDelayMs}
+					onRequestRevoke={props.onRequestRevoke}
+					onToggleWorkspaceAllowance={props.onToggleWorkspaceAllowance}
+					onCopyId={props.onCopyId}
+				/>
+			);
 			return (
 				<>
 					<div className="flex min-w-0 flex-wrap items-center gap-3">
@@ -323,23 +358,38 @@ function MachineList(props: PanelActions): ReactElement {
 						</div>
 					</div>
 					{filtered.length ? (
-						<Card padding="flush">
-							<ul aria-label="Machines" className="divide-y divide-border-subtle">
-								{filtered.map((machine: OrganizationMachineSummary): ReactElement => (
-									<MachineRow
-										key={machine.enrollmentId}
-										machine={machine}
-										knownWorkspaces={view.knownWorkspaces}
-										operation={operation}
-										authority={authority}
-										armDelayMs={armDelayMs}
-										onRequestRevoke={props.onRequestRevoke}
-										onToggleWorkspaceAllowance={props.onToggleWorkspaceAllowance}
-										onCopyId={props.onCopyId}
-									/>
-								))}
-							</ul>
-						</Card>
+						props.viewMode === 'map' && props.renderTopologyMap !== undefined ? (
+							<>
+								<div
+									data-machines-topology-region=""
+									role="region"
+									aria-label="Machines topology map"
+									className="flex min-h-80 flex-col sm:min-h-96"
+								>
+									{props.renderTopologyMap({
+										machines: filtered,
+										knownWorkspaces: view.knownWorkspaces,
+										includeUnmatchedCatalogWorkspaces: state === 'all' && query.trim().length === 0,
+										selectedEnrollmentId: selectedMachine?.enrollmentId ?? null,
+										onSelectMachine: setSelectedId,
+									})}
+								</div>
+								{selectedMachine ? (
+									<Card padding="flush">
+										<div className="border-b border-border-subtle px-4 py-2.5 text-xs font-medium text-muted-foreground">
+											Selected machine
+										</div>
+										<ul aria-label="Selected machine">{renderRow(selectedMachine)}</ul>
+									</Card>
+								) : null}
+							</>
+						) : (
+							<Card padding="flush">
+								<ul aria-label="Machines" className="divide-y divide-border-subtle">
+									{filtered.map(renderRow)}
+								</ul>
+							</Card>
+						)
 					) : (
 						<Card padding="md">
 							<div className="flex flex-col items-center gap-3">
@@ -400,6 +450,14 @@ export function MachinesPanel(props: MachinesPanelProps): ReactElement {
 		onRefresh,
 		onRevoke,
 	} = props;
+	const [localViewMode, setLocalViewMode] = useState<MachinesViewMode>('list');
+	const activeViewMode = props.viewMode ?? localViewMode;
+	const changeViewMode = (value: unknown): void => {
+		const next = machinesViewModeSchema.safeParse(value);
+		if (!next.success) return;
+		if (props.viewMode === undefined) setLocalViewMode(next.data);
+		props.onViewModeChange?.(next.data);
+	};
 	const [confirmId, setConfirmId] = useState<string | null>(null);
 	const requestRevoke = (machine: OrganizationMachineSummary): void =>
 		setConfirmId(machine.enrollmentId);
@@ -422,6 +480,20 @@ export function MachinesPanel(props: MachinesPanelProps): ReactElement {
 					<p className="text-sm text-muted-foreground">{description}</p>
 				</div>
 				<div className="flex flex-wrap gap-2">
+					{props.renderTopologyMap !== undefined &&
+					view.kind === 'ready' &&
+					view.machines.length > 0 ? (
+						<Tabs value={activeViewMode} onValueChange={changeViewMode}>
+							<TabsList layout="fit" aria-label="Machines view">
+								<TabsTrigger size="sm" value="list">
+									List
+								</TabsTrigger>
+								<TabsTrigger size="sm" value="map">
+									Map
+								</TabsTrigger>
+							</TabsList>
+						</Tabs>
+					) : null}
 					{onRefresh ? (
 						<Button type="button" variant="secondary" size="sm" onClick={onRefresh}>
 							<RefreshCwIcon aria-hidden="true" />
@@ -433,7 +505,11 @@ export function MachinesPanel(props: MachinesPanelProps): ReactElement {
 			</div>
 			<AuthorityNotice {...props} />
 			<OperationFeedback {...props} onRequestRevoke={onRevoke ? requestRevoke : undefined} />
-			<MachineList {...props} onRequestRevoke={onRevoke ? requestRevoke : undefined} />
+			<MachineList
+				{...props}
+				viewMode={activeViewMode}
+				onRequestRevoke={onRevoke ? requestRevoke : undefined}
+			/>
 			{target && onRevoke && view.kind === 'ready' ? (
 				<MachineRevokeDialog
 					target={target}

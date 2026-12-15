@@ -4,9 +4,22 @@ import {
 	listOrganizationMachinesRequestSchema,
 	listOrganizationMachinesResponseSchema,
 	machinePresenceSchema,
+	machineStateSchema,
+	machineWorkspaceAllowanceSchema,
 } from './machine-list-schema';
 
 describe('D9 ListOrganizationMachines wire contract schemas', () => {
+	it('separates workspace withdrawal from enrollment revocation', (): void => {
+		const allowance = { workspaceId: 'design', updatedAtMillis: 1 };
+		expect(
+			machineWorkspaceAllowanceSchema.safeParse({ ...allowance, state: 'withdrawn' }).success,
+		).toBe(true);
+		expect(
+			machineWorkspaceAllowanceSchema.safeParse({ ...allowance, state: 'revoked' }).success,
+		).toBe(false);
+		expect(machineStateSchema.safeParse('revoked').success).toBe(true);
+		expect(machineStateSchema.safeParse('withdrawn').success).toBe(false);
+	});
 	it('accepts a valid paginated request and rejects out-of-range limits', () => {
 		expect(
 			listOrganizationMachinesRequestSchema.safeParse({

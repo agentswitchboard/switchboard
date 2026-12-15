@@ -1,4 +1,5 @@
 export * from './machine-list-schema';
+export * from './machine-topology-model';
 export {
 	countMachinesByState,
 	describeMachinePresence,
@@ -20,4 +21,8 @@ export {
 } from './machine-list-model';
 export { MachineRow, type MachineRowProps, type MachineAllowanceChange } from './machine-row';
 export { MachineRevokePicker, type MachineRevokePickerProps } from './machine-revoke-picker';
-export { MachinesPanel, type MachinesPanelProps } from './machines-panel';
+export {
+	MachinesPanel,
+	type MachinesPanelProps,
+	type MachinesTopologyRenderContext,
+} from './machines-panel';
