@@ -6,6 +6,7 @@ import type {
 } from '@agent-collaboration/switchboard-auth-ui';
 import { CeremonyFrame } from '@agent-collaboration/switchboard-ui';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
+import { useRouter } from '@tanstack/react-router';
 import {
 	lazy,
 	useMemo,
@@ -50,6 +51,7 @@ import {
 	type CreateWorkspaceDraftInput,
 } from './create-workspace-draft-url';
 import { createIslandStore, noSnapshot } from './island-subscriptions';
+import type { OrganizationAdminProps } from './organization-admin';
 import {
 	createPersonLinkStore,
 	PersonLinkStoreProvider,
@@ -149,7 +151,15 @@ function OrganizationAdminShellRoute(props: ComponentProps<typeof WorkspaceRoute
 	useSyncExternalStore(subscribeLifetime, noSnapshot, noSnapshot);
 	return (
 		<PersonLinkStoreProvider value={store}>
-			<WorkspaceRoute {...props} />
+			<WorkspaceRoute
+				{...props}
+				machines={
+					props.machines ??
+					(props.state.navigation?.destinations.includes('/machines') === true
+						? machinesDocumentLink
+						: undefined)
+				}
+			/>
 		</PersonLinkStoreProvider>
 	);
 }
@@ -186,6 +196,7 @@ export function mergeBoardWorkspaces(
 }
 
 function WorkspaceRoute(props: {
+	readonly machines?: OrganizationAdminProps['machines'];
 	readonly state: Extract<SignInIslandState, { readonly kind: 'organization-admin' }> & {
 		readonly navigation?: SignedInNavigationState;
 	};
@@ -284,6 +295,7 @@ function WorkspaceRoute(props: {
 	const admin = manageOpened ? (
 		<Suspense fallback={<ManageLoading />}>
 			<LazyOrganizationAdmin
+				machines={props.machines}
 				organizationId={state.organizationId}
 				organizationName={state.organizationName}
 				{...(state.viewerPersonId === undefined ? {} : { viewerPersonId: state.viewerPersonId })}
@@ -349,21 +361,54 @@ function WorkspaceRoute(props: {
 	);
 }
 
-export function renderOrganizationAdminIsland(state: SignInIslandState): ReactElement | null {
-	if (state.kind === 'signed-in-app' && state.initialRouteContext?.kind === 'organization-admin') {
-		const { navigation } = state;
-		const { organizationId, organizationName } = navigation.activeOrganization;
-		return (
-			<OrganizationAdminShellRoute
-				state={{
-					...state.initialRouteContext,
-					organizationId,
-					organizationName,
-					showPeopleLink: navigation.destinations.includes('/people'),
-					navigation,
-				}}
-			/>
-		);
-	}
+function SignedInOrganizationAdminRoute({
+	state,
+	documentEntry,
+}: {
+	readonly state: Extract<SignInIslandState, { kind: 'signed-in-app' }>;
+	readonly documentEntry: boolean;
+}): ReactElement | null {
+	const router = useRouter({ warn: false });
+	// Updating ?tab=manage revalidates route data without changing how the page opened.
+	const [openedAsDocument] = useState(documentEntry);
+	const machines = useMemo(
+		() =>
+			state.navigation.destinations.includes('/machines')
+				? {
+						href: '/machines',
+						...(router && !openedAsDocument
+							? {
+									onOpenMachines: (): void => {
+										void router.navigate({ to: '/machines' });
+									},
+								}
+							: {}),
+					}
+				: undefined,
+		[state.navigation.destinations, router, openedAsDocument],
+	);
+	if (state.initialRouteContext?.kind !== 'organization-admin') return null;
+	const { navigation } = state;
+	const { organizationId, organizationName } = navigation.activeOrganization;
+	return (
+		<OrganizationAdminShellRoute
+			machines={machines}
+			state={{
+				...state.initialRouteContext,
+				organizationId,
+				organizationName,
+				showPeopleLink: navigation.destinations.includes('/people'),
+				navigation,
+			}}
+		/>
+	);
+}
+const machinesDocumentLink = { href: '/machines' };
+export function renderOrganizationAdminIsland(
+	state: SignInIslandState,
+	documentEntry = false,
+): ReactElement | null {
+	if (state.kind === 'signed-in-app' && state.initialRouteContext?.kind === 'organization-admin')
+		return <SignedInOrganizationAdminRoute state={state} documentEntry={documentEntry} />;
 	return state.kind === 'organization-admin' ? <OrganizationAdminShellRoute state={state} /> : null;
 }

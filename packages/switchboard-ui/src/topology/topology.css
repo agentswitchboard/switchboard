@@ -20,6 +20,6 @@
 
 @media (max-width: 639px) {
 	[data-sb-topology-canvas] {
-		min-height: calc(100dvh - 12.5rem);
+		min-height: clamp(20rem, 48dvh, 28rem);
 	}
 }

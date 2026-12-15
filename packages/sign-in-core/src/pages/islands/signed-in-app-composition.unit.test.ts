@@ -21,11 +21,18 @@ import {
 	uuid7Schema,
 	type SignInPlatform,
 } from '#sign-in-core/contracts/sign-in-platform';
+import { tokenlessPersonSessionSchema } from '#sign-in-core/storage/models/person-session-records';
 import { signInSchema } from '#sign-in-core/storage/sign-in-schema';
 import { createSignInStore } from '#sign-in-core/storage/sign-in-store';
 import { availableStoreValue } from '#sign-in-core/storage/store-query-results';
 import { signInPageJsAssets } from '#sign-in-page-assets';
 
+import { signedInPersonLink } from './live-switchboard-shell';
+import {
+	organizationId,
+	scriptedCentral,
+	overviewDefaultReply,
+} from './organization-admin-test-harness';
 import { signedInAppStateSchema } from './sign-in-island-state';
 import {
 	createSignedInApp,
@@ -34,7 +41,6 @@ import {
 } from './signed-in-app-factory';
 
 const issuer = 'http://127.0.0.1:9000';
-const organizationId = '22222222-2222-7222-8222-222222222222';
 
 /** The front-door fixture uses sqlite-proxy. Only the identity and membership reads are scripted. */
 function createTestHandler(
@@ -145,6 +151,15 @@ function setupRouteAdmission(): {
 					}
 				: null;
 		});
+		vi.spyOn(provider.api, 'readShellSession').mockImplementation(async ({ headers }) => {
+			const current = await provider.api.getSession({
+				headers,
+				query: { disableCookieCache: true, disableRefresh: true },
+			});
+			return current === null
+				? { kind: 'signed-out' }
+				: { kind: 'session', value: tokenlessPersonSessionSchema.parse(current) };
+		});
 		return provider;
 	});
 	const handler = createTestHandler(
@@ -226,6 +241,23 @@ it('admits a contributed document, reload and immutable entry through the real H
 	expect((await createTestHandler()(new Request(issuer + route))).status).toBe(404);
 });
 
+it('admits Machines documents and route context for owners and refuses both for members', async () => {
+	const { get, session } = setupRouteAdmission();
+	const path = '/machines?view=map';
+	const context = contextPath + encodeURIComponent(path);
+	expect((await get(path)).status).toBe(200);
+	expect(await (await get(context)).json()).toMatchObject({
+		navigation: { page: '/machines', destinations: expect.arrayContaining(['/machines']) },
+	});
+	session.owner = false;
+	await Promise.all(
+		[path, context].map(async (href) => {
+			const response = await get(href);
+			expect(response.status).toBe(403);
+			expect(await response.json()).toEqual({ kind: 'refused' });
+		}),
+	);
+});
 it('revalidates membership, enrollment and active organization without caching or signing out a member', async () => {
 	const { get, session } = setupRouteAdmission();
 	const context = async (path: string, status: number): Promise<unknown> => {
@@ -420,7 +452,72 @@ it('keeps one live frame through actual router loads and only intercepts unmodif
 	}
 });
 
-it('opens the sixth destination through the phone drawer without replacing the shell', async () => {
+it.each(['document', 'spa'])(
+	'keeps the %s Machines link behavior when Manage updates the URL',
+	async (entry) => {
+		const { get } = setupRouteAdmission();
+		const initialPath = entry === 'document' ? '/organization-admin' : '/me';
+		const initialState = signedInAppStateSchema.parse(
+			await (await get(contextPath + initialPath)).json(),
+		);
+		const original = window.location.href;
+		window.history.replaceState({}, '', initialPath);
+		const history = createBrowserHistory();
+		const central = scriptedCentral({
+			reply: (sent) => {
+				if (sent.call === 'fetchPersonInbox')
+					return { kind: 'answer', body: { items: [], next: null } };
+				if (sent.call === 'listOrganizationMachines')
+					return { kind: 'answer', body: { machines: [], next: null } };
+				return overviewDefaultReply(sent);
+			},
+		});
+		vi.spyOn(signedInPersonLink, 'openPersonLink').mockImplementation(central.ports.openPersonLink);
+		vi.stubGlobal('scrollTo', vi.fn());
+		vi.stubGlobal('fetch', async (input: string) =>
+			input.startsWith(contextPath) ? get(input) : Response.json([]),
+		);
+		const app = createSignedInApp({ initialState, history });
+		const root = createRoot(document.body.appendChild(document.createElement('div')));
+		try {
+			root.render(createElement(RouterProvider, { router: app.router }));
+			if (entry === 'spa') {
+				await vi.waitFor(() =>
+					expect(document.querySelector('[data-sb-view="security"]')).not.toBeNull(),
+				);
+				await app.router.navigate({ to: '/organization-admin' });
+			}
+			await vi.waitFor(() =>
+				expect(document.querySelector('[data-sb-view="boards-inbox"]')).not.toBeNull(),
+			);
+			expect(central.sent.some((item) => item.call === 'listOrganizationMachines')).toBe(false);
+			const tab = Array.from(document.querySelectorAll('button')).find(
+				(node) => node.textContent === 'Manage',
+			);
+			if (!tab) throw new Error('Missing Manage tab');
+			tab.click();
+			await vi.waitFor(() => {
+				expect(location.search).toBe('?tab=manage');
+				expect(app.router.state.isLoading).toBe(false);
+				expect(document.querySelector('[data-workspaces-machines-summary]')?.textContent).toContain(
+					'No machines enrolled yet.',
+				);
+			});
+			const link = shellLink(document, '[data-workspaces-machines-summary] a[href="/machines"]');
+			expect(clickLink(link)).toBe(entry === 'spa');
+			if (entry === 'spa')
+				await vi.waitFor(() => expect(history.location.pathname).toBe('/machines'));
+			expect(central.linksOpened()).toBe(1);
+		} finally {
+			root.unmount();
+			app.dispose();
+			history.destroy();
+			window.history.replaceState({}, '', original);
+		}
+	},
+);
+
+it('opens the seventh destination through the phone drawer without replacing the shell', async () => {
 	const { get } = setupRouteAdmission();
 	const history = createMemoryHistory({ initialEntries: ['/me'] });
 	const initialState = signedInAppStateSchema.parse(await (await get(contextPath + '/me')).json());
@@ -452,13 +549,13 @@ it('opens the sixth destination through the phone drawer without replacing the s
 		expect(Array.from(tabs, (tab) => tab.getAttribute('href'))).toEqual([
 			'/approvals',
 			'/organization-admin',
+			'/machines',
 			'/people',
 			'/me',
-			'/manual',
 		]);
 		const menu = frame.querySelector('button[aria-label="Open menu"]');
 		if (!(menu instanceof HTMLButtonElement)) throw new Error('Missing phone menu');
-		expect(menu.getAttribute('data-sb-phone-overflow-count')).toBe('1');
+		expect(menu.getAttribute('data-sb-phone-overflow-count')).toBe('2');
 		menu.click();
 		const overflow = await vi.waitFor(() =>
 			shellLink(
@@ -466,6 +563,10 @@ it('opens the sixth destination through the phone drawer without replacing the s
 				'[role="dialog"] nav[aria-label="Signed-in navigation"] a[data-sb-nav-overflow="true"][href="/synthetic"]',
 			),
 		);
+		expect(
+			shellLink(document, '[role="dialog"] a[data-sb-nav-overflow="true"][href="/manual"]')
+				.textContent,
+		).toBe('Manual');
 		expect(overflow.textContent).toBe('Example');
 		expect(clickLink(overflow)).toBe(true);
 		await vi.waitFor(() => expect(frame.textContent).toContain('Synthetic view'));
@@ -515,6 +616,7 @@ it('publishes only the core routes and contains no downstream imports or identif
 	expect(Object.keys(router.routesByPath).toSorted()).toEqual([
 		'/approvals',
 		'/approvals/$requestId',
+		'/machines',
 		'/me',
 		'/organization-admin',
 		'/people',

@@ -10,9 +10,24 @@ export default defineConfig({
 			signInRouteBundleKeys.map((key) => [`${key}-island`, `src/pages/islands/${key}-island.tsx`]),
 		),
 	},
-	// Import order between shared chunks is not stable. Set the browser policy
-	// in Zod itself, before any importer can construct an object schema.
 	plugins: [
+		// The island graph is built before the manifest that embeds it. The package build
+		// imports the generated path directly. Both use the same final stylesheet URL.
+		{
+			name: 'sign-in-island-asset-paths',
+			resolveId(source: string): string | null {
+				return source.endsWith('/__generated__/sign-in-topology-path')
+					? '\0sign-in-topology-path'
+					: null;
+			},
+			load(id: string): string | null {
+				return id === '\0sign-in-topology-path'
+					? 'export const signInTopologyStylesheetPath = "__SB_TOPOLOGY_STYLESHEET__";'
+					: null;
+			},
+		},
+		// Import order between shared chunks is not stable. Set the browser policy
+		// in Zod itself, before any importer can construct an object schema.
 		{
 			name: 'sign-in-islands-jitless-zod',
 			transform(code: string, id: string): string | null {

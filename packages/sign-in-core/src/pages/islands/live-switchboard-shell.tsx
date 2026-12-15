@@ -103,6 +103,8 @@ function routeForPage(page: SignedInNavigationState['page']): SwitchboardDestina
 			return 'approvals';
 		case '/organization-admin':
 			return 'workspaces';
+		case '/machines':
+			return 'machines';
 		case '/people':
 			return 'people';
 		case '/me':
@@ -115,6 +117,7 @@ function routeForPage(page: SignedInNavigationState['page']): SwitchboardDestina
 const LIVE_ROUTE_HREFS: Readonly<Partial<Record<SwitchboardDestination, string>>> = {
 	approvals: '/approvals',
 	workspaces: '/organization-admin',
+	machines: '/machines',
 	people: '/people',
 	security: '/me',
 };
@@ -231,6 +234,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 
 	const visibleRoutes: SwitchboardDestination[] = ['approvals'];
 	if (navigation.showOrganizationAdmin) visibleRoutes.push('workspaces');
+	if (navigation.destinations.includes('/machines')) visibleRoutes.push('machines');
 	if (navigation.destinations.includes('/people')) visibleRoutes.push('people');
 	if (navigation.destinations.includes('/me')) visibleRoutes.push('security');
 
@@ -309,6 +313,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 								? {}
 								: {
 										approvals: documentAppOrigin + '/approvals',
+										machines: documentAppOrigin + '/machines',
 										people: documentAppOrigin + '/people',
 										workspaces: documentAppOrigin + '/organization-admin',
 									}),

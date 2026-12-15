@@ -73,7 +73,9 @@ async function expectDestinations(
 	expect(await sheet.getByRole('link', { name: 'Workspaces' }).count()).toBe(
 		options.showOrganizationAdmin === true ? 1 : 0,
 	);
-	expect(await sheet.getByRole('link', { name: 'Machines' }).count()).toBe(0);
+	expect(await sheet.getByRole('link', { name: 'Machines' }).count()).toBe(
+		names.includes('Machines') ? 1 : 0,
+	);
 	await page.keyboard.press('Escape');
 	await sheet.waitFor({ state: 'hidden' });
 	await page.setViewportSize({ width: 1280, height: 844 });
@@ -83,7 +85,7 @@ export async function observeNavigationPermissions(browser: NavigationBrowser): 
 	const { harness, proof, organization } = browser;
 	await bootstrapNavigationAdmin(browser);
 	await visitNavigation(browser, '/me');
-	await expectDestinations(browser, ['Approvals', 'Workspaces', 'People', 'Security'], {
+	await expectDestinations(browser, ['Approvals', 'Workspaces', 'Machines', 'People', 'Security'], {
 		showOrganizationAdmin: true,
 	});
 	const switcher = proof.page.locator(orgSwitcherSelector);
@@ -108,6 +110,7 @@ export async function observeNavigationPermissions(browser: NavigationBrowser): 
 	await runNavigationSteps(
 		[
 			'/people',
+			'/machines',
 			`/api/auth/organization/people?organizationId=${organization.id}`,
 			`${peopleListPath}?organizationId=${organization.id}&offset=0`,
 		],

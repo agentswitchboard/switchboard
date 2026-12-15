@@ -13,6 +13,8 @@ import {
 	signInPageJsAssets,
 	signInPagesIslandPath,
 	signInRouteEntryPaths,
+	signInTopologyStylesheet,
+	signInTopologyStylesheetPath,
 	signInStylesheet,
 	signInStylesheetPath,
 } from '#sign-in-page-assets';
@@ -34,6 +36,10 @@ const pageAssets: ReadonlyMap<
 	string,
 	{ readonly body: string | Uint8Array<ArrayBuffer>; readonly contentType: string }
 > = new Map([
+	[
+		signInTopologyStylesheetPath,
+		{ body: signInTopologyStylesheet, contentType: 'text/css; charset=utf-8' },
+	],
 	[signInStylesheetPath, { body: signInStylesheet, contentType: 'text/css; charset=utf-8' }],
 	...signInPageJsAssets.map(
 		([path, body]) => [path, { body, contentType: 'text/javascript; charset=utf-8' }] as const,
@@ -73,7 +79,9 @@ function personLinkPrebootOrganization(state: SignInIslandState): string | undef
 	if (state.kind === 'organization-admin') return state.organizationId;
 	if (
 		state.kind === 'signed-in-app' &&
-		(state.navigation.page === '/approvals' || state.navigation.page === '/organization-admin')
+		(state.navigation.page === '/machines' ||
+			state.navigation.page === '/approvals' ||
+			state.navigation.page === '/organization-admin')
 	) {
 		return state.navigation.activeOrganization.organizationId;
 	}

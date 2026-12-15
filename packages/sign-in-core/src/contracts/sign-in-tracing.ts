@@ -66,6 +66,7 @@ const staticSpanRoutes: ReadonlySet<string> = new Set([
 	'/approvals',
 	'/consent',
 	'/device',
+	'/machines',
 	'/me',
 	connectorOAuthCallbackPath,
 	'/organization-admin',

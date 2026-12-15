@@ -6,6 +6,7 @@ import type {
 } from './organization-admin-calls';
 
 const confirmationLabels: Readonly<Record<string, string>> = {
+	setMachineWorkspaceAllowance: 'Confirm workspace access change',
 	createOrganizationWorkspace: 'Confirm workspace creation',
 	revokeOrganizationMachineEnrollment: 'Confirm machine enrollment revocation',
 	addMember: 'Confirm adding a workspace member',

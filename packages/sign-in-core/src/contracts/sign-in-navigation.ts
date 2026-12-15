@@ -7,6 +7,7 @@ export const organizationPeoplePermission = 'organization:view';
 export const signedInNavigationRoutes = [
 	{ path: '/approvals', label: 'Approvals', permission: 'person' },
 	{ path: '/me', label: 'Security', permission: 'person' },
+	{ path: '/machines', label: 'Machines', permission: organizationPeoplePermission },
 	{ path: '/people', label: 'People', permission: organizationPeoplePermission },
 ] as const;
 export const signedInNavigationPathSchema = z.enum(

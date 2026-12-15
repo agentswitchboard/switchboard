@@ -99,13 +99,18 @@ interface SignedInApp {
 }
 
 function lazyRoute(
-	load: () => Promise<(state: SignedInAppState) => ReactElement | null>,
+	load: () => Promise<(state: SignedInAppState, documentEntry?: boolean) => ReactElement | null>,
 ): RouteView {
 	return lazy(async () => {
 		const render = await load();
 		return {
-			default: ({ state }: { readonly state: SignedInAppState }): ReactElement | null =>
-				render(state),
+			default: ({
+				state,
+				documentEntry,
+			}: {
+				readonly state: SignedInAppState;
+				readonly documentEntry?: boolean;
+			}): ReactElement | null => render(state, documentEntry),
 		};
 	});
 }
@@ -116,6 +121,11 @@ const coreRoutes = [
 		path: '/me',
 		title: 'Security',
 		route: lazyRoute(async () => (await import('./me-island')).renderMeIsland),
+	},
+	{
+		path: '/machines',
+		title: 'Machines',
+		route: lazyRoute(async () => (await import('./machines-island')).renderMachinesIsland),
 	},
 	{
 		path: '/people',
@@ -363,6 +373,8 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				});
 			}
 		}
+		// Cold Workspaces documents also enter through the signed-in router.
+		const documentEntry = match?.loaderData === initialState;
 		const frame = createElement(
 			SignedInAppShell,
 			{
@@ -377,7 +389,11 @@ export function createSignedInApp(options: AppOptions = {}): SignedInApp {
 				? createElement(
 						Suspense,
 						{ fallback: null },
-						createElement(route.route, { state: admitted, key: match?.id }),
+						createElement(route.route, {
+							state: admitted,
+							key: match?.id,
+							...(route.path === '/organization-admin' ? { documentEntry } : {}),
+						}),
 					)
 				: refusalCard(onNavigate),
 		);

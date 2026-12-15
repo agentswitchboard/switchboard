@@ -21,6 +21,8 @@ import {
 	submitCreate,
 } from './organization-admin-test-harness';
 import {
+	organizationMachinesQueryOptions,
+	setMachineWorkspaceAllowanceMutationOptions,
 	createSignedInQueryClient,
 	centralQueryKey,
 	signInQueryKey,
@@ -287,6 +289,81 @@ it('preserves a Central fault and reuses the write ID only until an explicit ret
 			freshId,
 		]);
 		expect(central.linksOpened()).toBe(1);
+	} finally {
+		store.close();
+	}
+});
+
+it('keys machine pages by cursor and state and uses the signed-in mutation defaults', () => {
+	const scope = { organizationId, sessionGeneration: 7 };
+	const read = organizationMachinesQueryOptions(
+		scope,
+		{ operationId: firstOperationId, after: organizationId, limit: 50, stateFilter: 'all' },
+		async () => ({ kind: 'answered', answer: { machines: [], next: null } }),
+	);
+	expect(read.queryKey).toEqual([
+		'central',
+		7,
+		organizationId,
+		'listOrganizationMachines',
+		{ after: organizationId, limit: 50, stateFilter: 'all' },
+	]);
+	expect(read).toMatchObject({ ...defaults, staleTime: 15000 });
+	expect(
+		setMachineWorkspaceAllowanceMutationOptions(scope, async () => ({
+			kind: 'answered',
+			answer: { result: 'refused', reason: { kind: 'notPermitted' } },
+		})),
+	).toMatchObject({
+		...defaults,
+		mutationKey: ['central', 7, organizationId, 'setMachineWorkspaceAllowance', {}],
+	});
+});
+
+it('retains uncertain allowance IDs per machine and workspace and revocation IDs per enrollment', async () => {
+	const central = scriptedCentral({
+		reply: () => ({ kind: 'refuse', reason: { kind: 'centralFault' } }),
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const nextId = central.ports.nextId;
+	const machineId = nextId(),
+		workspaceId = nextId(),
+		other = nextId();
+	const targets = [
+		[machineId, workspaceId],
+		[other, workspaceId],
+		[machineId, other],
+	] satisfies [string, string][];
+	try {
+		async function sendTargets(): Promise<void> {
+			await Promise.all(
+				targets.map(([machine, workspace]) =>
+					store.sendOnce({
+						call: 'setMachineWorkspaceAllowance',
+						body: {
+							machineId: machine,
+							workspaceId: workspace,
+							operationId: nextId(),
+							state: 'active',
+						},
+					}),
+				),
+			);
+			await Promise.all(
+				[machineId, other].map((enrollmentId) =>
+					store.sendOnce({
+						call: 'revokeOrganizationMachineEnrollment',
+						body: { enrollmentId, operationId: nextId() },
+					}),
+				),
+			);
+		}
+		await sendTargets();
+		await sendTargets();
+		const ids = central.sent.map(({ body }) => body['operationId']);
+		expect(ids).toHaveLength(10);
+		expect(new Set(ids.slice(0, 5)).size).toBe(5);
+		expect(ids.slice(5)).toEqual(ids.slice(0, 5));
 	} finally {
 		store.close();
 	}

@@ -128,6 +128,7 @@ function readFactory<Name extends PersonLinkCallName>(call: Name): ReadFactory<N
 			queryFn: read,
 		});
 }
+export const organizationMachinesQueryOptions = readFactory('listOrganizationMachines');
 export const boardsDirectoryQueryOptions = readFactory('listOrganizationWorkspaces');
 export const approvalsInboxQueryOptions = readFactory('listPersonApprovals');
 export const focusedApprovalQueryOptions = readFactory('readPersonApproval');
@@ -154,6 +155,9 @@ function writeFactory<Name extends PersonLinkCallName>(call: Name): WriteFactory
 		});
 	};
 }
+export const setMachineWorkspaceAllowanceMutationOptions = writeFactory(
+	'setMachineWorkspaceAllowance',
+);
 export const createWorkspaceMutationOptions = writeFactory('createOrganizationWorkspace');
 export const revokeMachineEnrollmentMutationOptions = writeFactory(
 	'revokeOrganizationMachineEnrollment',
@@ -163,6 +167,7 @@ export const decideSessionApprovalMutationOptions = writeFactory('personSessionA
 export const composeSendMutationOptions = writeFactory('postToThread');
 
 const reads: { [Name in PersonLinkCallName]?: ReadFactory<Name> } = {
+	listOrganizationMachines: organizationMachinesQueryOptions,
 	listOrganizationWorkspaces: boardsDirectoryQueryOptions,
 	readOrganizationChangeRecords: readFactory('readOrganizationChangeRecords'),
 	lookupOrganizationWorkspace: readFactory('lookupOrganizationWorkspace'),
@@ -176,6 +181,7 @@ const reads: { [Name in PersonLinkCallName]?: ReadFactory<Name> } = {
 	workspaceMembership: readFactory('workspaceMembership'),
 };
 const writes: { [Name in PersonLinkCallName]?: WriteFactory<Name> } = {
+	setMachineWorkspaceAllowance: setMachineWorkspaceAllowanceMutationOptions,
 	createOrganizationWorkspace: createWorkspaceMutationOptions,
 	revokeOrganizationMachineEnrollment: revokeMachineEnrollmentMutationOptions,
 	decidePersonApproval: decideApprovalMutationOptions,
@@ -217,8 +223,13 @@ function retainedWriteKey(request: OrganizationAdminCall<PersonLinkCallName>): s
 						'joinRequestId' in body ? body.joinRequestId : null,
 					])
 				: undefined;
+		case 'setMachineWorkspaceAllowance':
+			return 'machineId' in body && 'workspaceId' in body
+				? JSON.stringify([call, body.machineId, body.workspaceId])
+				: undefined;
 		case 'revokeOrganizationMachineEnrollment':
-			return call;
+			return 'enrollmentId' in body ? call + ':' + body.enrollmentId : undefined;
+		case 'listOrganizationMachines':
 		case 'createOrganizationWorkspace':
 		case 'postToThread':
 		case 'sendPersonDirectNudge':
