@@ -1,3 +1,4 @@
+import '#sign-in-core/person-link/zod-without-jit';
 import { z } from 'zod';
 
 import { personApprovalCalls } from '#sign-in-core/person-link/person-approval-wire';
@@ -10,9 +11,6 @@ import {
 	callerWorkspaceMembershipSchema,
 	workspaceGovernanceCalls,
 } from '#sign-in-core/person-link/workspace-membership-wire';
-
-// Keep Zod 4 jitless on strict-CSP browsers and Cloudflare workerd before constructing schemas (D6).
-z.config({ jitless: true });
 
 export {
 	approvalDecideReplySchema,

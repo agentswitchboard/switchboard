@@ -1,5 +1,7 @@
+import { once } from 'node:events';
+import { Worker } from 'node:worker_threads';
+
 import { expect, it } from 'vitest';
-import { z } from 'zod';
 
 import {
 	decodePersonLinkReply,
@@ -16,8 +18,57 @@ const workspaceId = '019a3dce-2000-7000-8000-000000000004';
 const threadId = '019a3dce-2000-7000-8000-000000000005';
 const call = 'readOrganizationChangeRecords';
 
-it('constructs the shared Person Link codecs with jitless parsing enabled', () => {
-	expect(z.config().jitless).toBe(true);
+// Each entry needs a fresh module cache so an earlier import cannot mask a late configuration.
+const wireEntryProbe = new URL(
+	'data:text/javascript,' +
+		encodeURIComponent(`
+	import { parentPort, workerData } from 'node:worker_threads';
+	let functionCalls = 0;
+	let earlyReads = 0;
+	let reads = 0;
+	let config;
+	Object.defineProperty(globalThis, '__zod_globalConfig', {
+		get() { return config; },
+		set(value) {
+			config = new Proxy(value, {
+				get(target, key) {
+					if (key === 'jitless') {
+						reads++;
+						if (target.jitless !== true) earlyReads++;
+					}
+					return Reflect.get(target, key);
+				},
+			});
+		},
+	});
+	function blocked() {
+		functionCalls++;
+		throw new EvalError('Dynamic code generation is disabled');
+	}
+	globalThis.Function = new Proxy(Function, { apply: blocked, construct: blocked });
+	await import(workerData);
+	if (reads === 0) throw new Error('No Zod schema read the jitless setting during import');
+	parentPort.postMessage({ earlyReads, functionCalls, jitless: config.jitless });
+`),
+);
+
+it.each([
+	'./person-link-calls.ts',
+	'./person-approval-wire.ts',
+	'./session-approvals-wire.ts',
+	'./workspace-boards-wire.ts',
+	'./workspace-membership-wire.ts',
+])('initializes Zod before constructing schemas in %s', async (entry) => {
+	const worker = new Worker(wireEntryProbe, {
+		execArgv: [],
+		workerData: new URL(entry, import.meta.url).href,
+	});
+	try {
+		const [observation]: unknown[] = await once(worker, 'message');
+		expect(observation).toStrictEqual({ earlyReads: 0, functionCalls: 0, jitless: true });
+	} finally {
+		await worker.terminate();
+	}
 });
 
 function expectEncodedBody<Name extends PersonLinkCallName>(

@@ -1,3 +1,4 @@
+import '#sign-in-core/person-link/zod-without-jit';
 import { z } from 'zod';
 
 import {
