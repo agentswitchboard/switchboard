@@ -75,14 +75,21 @@ it('rejects expired signed approvals after replay pruning while an unexpired app
 			expect(await authority.consumeApprovalToken('pruning-token', nowMs + 100)).toEqual({
 				ok: true,
 			});
-			expect(await store.read('approval-uses-v1')).toEqual({ 'pruning-token': nowMs + 100 });
+			expect(await store.read('approval-use:original-token')).toBeUndefined();
+			expect(await store.read('approval-use:pruning-token')).toMatchObject({
+				expiresAtMs: nowMs + 100,
+			});
+			expect(await store.read('approval-uses-v1')).toBeUndefined();
 			expect(await verifyApprovalToken({ ...verification, nowMs })).toEqual({
 				ok: false,
 				reason: 'expired',
 			});
 			expect((await runCall()).ok).toBe(false);
 			expect(effects).toEqual([{ value: argumentsValue }]);
-			expect(await store.read('approval-uses-v1')).toEqual({ 'pruning-token': nowMs + 100 });
+			expect(await store.read('approval-use:original-token')).toBeUndefined();
+			expect(await store.read('approval-use:pruning-token')).toMatchObject({
+				expiresAtMs: nowMs + 100,
+			});
 			// Prove the refusal came from signed expiry: the store itself permits this id again.
 			expect(await authority.consumeApprovalToken('original-token', expiresAtMs)).toEqual({
 				ok: true,

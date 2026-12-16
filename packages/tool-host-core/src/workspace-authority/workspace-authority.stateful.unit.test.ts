@@ -2,6 +2,7 @@ import * as hegel from '@hegeldev/hegel';
 import * as generators from '@hegeldev/hegel/generators';
 import { expect, it } from 'vitest';
 
+import { approvalUseExpiryKey } from '#tool-host-core/workspace-authority/models/workspace-authority-state';
 import type { WorkspaceAuthorityStore } from '#tool-host-core/workspace-authority/models/workspace-authority-store';
 import { createVolatileAuthorityStore } from '#tool-host-core/workspace-authority/volatile-authority-store';
 import { createWorkspaceAuthority } from '#tool-host-core/workspace-authority/workspace-authority';
@@ -14,7 +15,7 @@ interface IssuedToken {
 interface AuthorityScenario {
 	readonly cap: number;
 	readonly clock: { nowMs: number };
-	readonly writes: { failNext: boolean };
+	readonly writes: { failNext: boolean; failNextDelete: boolean };
 	readonly store: WorkspaceAuthorityStore;
 	authority: ReturnType<typeof createWorkspaceAuthority>;
 	readonly issued: hegel.stateful.Pool<IssuedToken>;
@@ -27,15 +28,25 @@ const writeFailure = new Error('controlled authority write failure');
 
 function createAuthorityScenario(tc: hegel.TestCase): AuthorityScenario {
 	const clock = { nowMs: 100 };
-	const writes = { failNext: false };
+	const writes = { failNext: false, failNextDelete: false };
 	const retained = createVolatileAuthorityStore();
 	const store: WorkspaceAuthorityStore = {
 		read: retained.read,
+		list: retained.list,
+		delete: (keys) => store.transaction(async (storage) => storage.delete(keys)),
 		write: (key, value) => store.transaction(async (storage) => storage.write(key, value)),
 		transaction: (decide) =>
 			retained.transaction((storage) =>
 				decide({
 					read: storage.read,
+					list: storage.list,
+					delete: async (keys) => {
+						await storage.delete(keys);
+						if (writes.failNextDelete) {
+							writes.failNextDelete = false;
+							throw writeFailure;
+						}
+					},
 					write: async (key, value) => {
 						await storage.write(key, value);
 						if (writes.failNext) {
@@ -59,14 +70,14 @@ function createAuthorityScenario(tc: hegel.TestCase): AuthorityScenario {
 	};
 }
 
-// Independent byte budget: braces, comma separators, quoted keys, colon, decimal expiry.
+// Independent additive budget: quoted UTF-8 keys, colon, decimal expiry.
 function replayRecordBytes(records: ReadonlyMap<string, number>): number {
-	let byteCount = 2;
+	let byteCount = 0;
 	for (const [tokenId, expiry] of records) {
 		byteCount += new TextEncoder().encode(JSON.stringify(tokenId)).byteLength;
 		byteCount += 1 + String(expiry).length;
 	}
-	return byteCount + Math.max(0, records.size - 1);
+	return byteCount;
 }
 
 async function consumeToken(scenario: AuthorityScenario, token: IssuedToken): Promise<void> {
@@ -94,7 +105,11 @@ async function consumeToken(scenario: AuthorityScenario, token: IssuedToken): Pr
 		);
 		return;
 	}
-	if (scenario.writes.failNext) {
+	const deletesExpired = [...scenario.replayModel].some(
+		([tokenId, expiry]) =>
+			expiry <= scenario.clock.nowMs && (tokenId !== token.tokenId || expiry !== token.expiresAtMs),
+	);
+	if (scenario.writes.failNext || (scenario.writes.failNextDelete && deletesExpired)) {
 		await expect(
 			scenario.authority.consumeApprovalToken(token.tokenId, token.expiresAtMs),
 		).rejects.toBe(writeFailure);
@@ -173,6 +188,9 @@ const authorityMachine: hegel.stateful.StateMachine<AuthorityScenario> = {
 		failNextWrite: (_tc, scenario) => {
 			scenario.writes.failNext = true;
 		},
+		failNextDelete: (_tc, scenario) => {
+			scenario.writes.failNextDelete = true;
+		},
 		listAgent: async (tc, scenario) => {
 			await setAdmission(scenario, tc.draw(generators.sampledFrom(agentIds)), 'listed');
 		},
@@ -190,8 +208,40 @@ const authorityMachine: hegel.stateful.StateMachine<AuthorityScenario> = {
 		committedReplayRecordsMatchModel: {
 			alwaysCheck: true,
 			check: async (_tc, scenario) => {
-				expect((await scenario.store.read('approval-uses-v1')) ?? {}).toEqual(
-					Object.fromEntries(scenario.replayModel),
+				expect(await scenario.store.read('approval-uses-v1')).toBeUndefined();
+				const primary = await scenario.store.list({
+					start: 'approval-use:',
+					end: 'approval-use;',
+					limit: 1000,
+				});
+				const expiry = await scenario.store.list({
+					start: 'approval-use-exp:',
+					end: 'approval-use-exp;',
+					limit: 1000,
+				});
+				expect(primary).toEqual(
+					new Map(
+						[...scenario.replayModel].map(([tokenId, expiresAtMs]) => [
+							`approval-use:${tokenId}`,
+							{ expiresAtMs, bytes: replayRecordBytes(new Map([[tokenId, expiresAtMs]])) },
+						]),
+					),
+				);
+				expect(expiry).toEqual(
+					new Map(
+						[...scenario.replayModel].map(([tokenId, expiresAtMs]) => [
+							approvalUseExpiryKey(expiresAtMs, tokenId),
+							{ tokenId, expiresAtMs, bytes: replayRecordBytes(new Map([[tokenId, expiresAtMs]])) },
+						]),
+					),
+				);
+				expect(await scenario.store.read('approval-use-meta')).toEqual(
+					scenario.replayModel.size === 0
+						? undefined
+						: {
+								totalBytes: replayRecordBytes(scenario.replayModel),
+								count: scenario.replayModel.size,
+							},
 				);
 			},
 		},

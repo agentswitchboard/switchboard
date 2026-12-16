@@ -173,6 +173,78 @@ function progressFrame(sequence: number, seconds: number): unknown {
 }
 
 describe('createApprovalWaitSseStream', () => {
+	it.each(['rejected', 'thrown'] as const)(
+		'backs off identically after %s polls',
+		async (failure) => {
+			const clock = new VirtualApprovalWaitClock();
+			const pollTimes: number[] = [];
+			const messages = await readSseMessages(
+				createApprovalWaitSseStream({
+					...baseProps,
+					clock,
+					pollDecision: () => {
+						pollTimes.push(clock.nowMs());
+						if (pollTimes.length === 5)
+							return Promise.resolve({ decision: 'completed', result: { content: [] } });
+						if (failure === 'thrown') throw new Error('controlled poll failure');
+						return Promise.reject(new Error('controlled poll failure'));
+					},
+				}),
+			);
+			expect(pollTimes).toEqual([3_000, 9_000, 21_000, 45_000, 75_000]);
+			expect(messages.at(-1)).toEqual({ jsonrpc: '2.0', id: 'call-7', result: { content: [] } });
+		},
+	);
+
+	it.each([
+		{ options: { pollIntervalMs: 10_000 }, readyAt: 30_000, expected: [10_000, 20_000, 30_000] },
+		{
+			options: { maxPollIntervalMs: 6000 },
+			readyAt: 20_000,
+			expected: [3000, 9000, 15_000, 21_000],
+		},
+		{
+			options: { pollIntervalMs: 10_000, maxPollIntervalMs: 1000 },
+			readyAt: 30_000,
+			expected: [10_000, 20_000, 30_000],
+		},
+		{ options: {}, readyAt: 100_000, expected: [3000, 9000, 21_000, 45_000, 75_000, 105_000] },
+	])(
+		'keeps configured cadence and observes decisions within the bound: $options',
+		async ({ options, readyAt, expected }) => {
+			const clock = new VirtualApprovalWaitClock();
+			const decisions = scriptedDecisions(clock, (nowMs) =>
+				nowMs >= readyAt
+					? { decision: 'completed', result: { content: [] } }
+					: { decision: 'pending' },
+			);
+			await readSseMessages(
+				createApprovalWaitSseStream({
+					...baseProps,
+					...options,
+					clock,
+					pollDecision: decisions.pollDecision,
+				}),
+			);
+			expect(decisions.polls.map((poll) => poll.atMs)).toEqual(expected);
+			expect(clock.nowMs() - readyAt).toBeLessThanOrEqual(30_000);
+		},
+	);
+
+	it.each([0, -1, Infinity, NaN])(
+		'rejects invalid poll intervals %s before polling',
+		(interval) => {
+			const props = {
+				...baseProps,
+				clock: new VirtualApprovalWaitClock(),
+				signal: new AbortController().signal,
+				pollDecision: async (): Promise<ApprovalPollDecision> => ({ decision: 'pending' }),
+			};
+			expect(() => pollPendingOperation({ ...props, pollIntervalMs: interval })).toThrow();
+			expect(() => pollPendingOperation({ ...props, maxPollIntervalMs: interval })).toThrow();
+		},
+	);
+
 	it('emits notifications/progress every 15s and then the approved tool result on the original request', async () => {
 		// Arrange
 		const clock = new VirtualApprovalWaitClock();
@@ -192,6 +264,8 @@ describe('createApprovalWaitSseStream', () => {
 			progressFrame(1, 15),
 			progressFrame(2, 30),
 			progressFrame(3, 45),
+			progressFrame(4, 60),
+			progressFrame(5, 75),
 			{
 				jsonrpc: '2.0',
 				id: 'call-7',
@@ -199,8 +273,7 @@ describe('createApprovalWaitSseStream', () => {
 			},
 		]);
 		expect(decisions.polls.map((poll) => poll.atMs)).toEqual([
-			3_000, 6_000, 9_000, 12_000, 15_000, 18_000, 21_000, 24_000, 27_000, 30_000, 33_000, 36_000,
-			39_000, 42_000, 45_000, 48_000,
+			3_000, 9_000, 21_000, 45_000, 75_000,
 		]);
 	});
 
@@ -221,8 +294,12 @@ describe('createApprovalWaitSseStream', () => {
 
 		// Assert
 		const heartbeats = messages.slice(0, -1);
-		expect(heartbeats).toHaveLength(24);
-		expect(heartbeats.at(-1)).toEqual(progressFrame(24, 360));
+		expect(heartbeats).toHaveLength(25);
+		expect(heartbeats.at(-1)).toEqual(progressFrame(25, 375));
+		expect(decisions.polls.map((poll) => poll.atMs)).toEqual([
+			3_000, 9_000, 21_000, 45_000, 75_000, 105_000, 135_000, 165_000, 195_000, 225_000, 255_000,
+			285_000, 315_000, 345_000, 375_000,
+		]);
 		expect(messages.at(-1)).toEqual({ jsonrpc: '2.0', id: 'call-7', result: { content: [] } });
 		expect(
 			decisions.polls.filter((poll) => poll.atMs > callerJwtExpiresAtMs).length,
@@ -333,7 +410,7 @@ describe('createApprovalWaitSseStream', () => {
 		const afterDisconnect = await reader.read();
 
 		// Assert
-		expect(pollsBeforeDisconnect).toBe(5);
+		expect(pollsBeforeDisconnect).toBe(2);
 		expect(afterDisconnect).toEqual({ done: true, value: undefined });
 		expect(decisions.polls).toHaveLength(pollsBeforeDisconnect);
 	});

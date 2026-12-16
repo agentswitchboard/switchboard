@@ -32,10 +32,20 @@ export * from '#tool-host-core/workspace-authority/workspace-authority';
 export * from '#tool-host-core/workspace-authority/agent-retirement';
 export * from '#tool-host-core/agent-management/workspace-agent-management';
 export * from '#tool-host-core/workspace-authority/agent-admission-rules';
-export * from '#tool-host-core/workspace-authority/approval-token-use-rules';
+export {
+	decideApprovalTokenUse,
+	type ExpiredApprovalUseEntry,
+} from '#tool-host-core/workspace-authority/approval-token-use-rules';
 export * from '#tool-host-core/workspace-authority/volatile-authority-store';
 export * from '#tool-host-core/workspace-authority/models/workspace-authority-store';
-export * from '#tool-host-core/workspace-authority/models/workspace-authority-state';
+export {
+	agentAdmissionSchema,
+	type AgentAdmission,
+	type ApprovalTokenUseDecision,
+	type ApprovalUseExpiryRecord,
+	type ApprovalUseMeta,
+	type ApprovalUseRecord,
+} from '#tool-host-core/workspace-authority/models/workspace-authority-state';
 export * from '#tool-host-core/workspace-authority/models/authority-clock';
 export * from '#tool-host-core/workspace-engines/proxy-profile-policy';
 
