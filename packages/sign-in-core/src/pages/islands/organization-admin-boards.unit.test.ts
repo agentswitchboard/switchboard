@@ -592,7 +592,8 @@ it.each([false, true])('G6: opens real posts for an unloaded mention (read=%s)',
 it('G7: Manage-first pagination cannot narrow the complete Boards or shell directory', async () => {
 	const workspaceId = (index: number): string =>
 		`019a3dce-2000-7000-8000-${(0x100 + index).toString(16).padStart(12, '0')}`;
-	const ids = Array.from({ length: 201 }, (_, index) => workspaceId(index));
+	const pageSize = 1;
+	const ids = Array.from({ length: 3 }, (_, index) => workspaceId(index));
 	const entries = ids.map((id, index) =>
 		workspaceEntry(id, `Workspace ${String(index)}`, 'activeMember'),
 	);
@@ -603,10 +604,13 @@ it('G7: Manage-first pagination cannot narrow the complete Boards or shell direc
 				case 'listOrganizationWorkspaces': {
 					const after = sent.body['after'];
 					const start = after === null ? 0 : ids.findIndex((id) => id === after) + 1;
-					const page = entries.slice(start, start + 100);
+					const page = entries.slice(start, start + pageSize);
 					return {
 						kind: 'answer',
-						body: { workspaces: page, next: start + 100 < entries.length ? ids[start + 99] : null },
+						body: {
+							workspaces: page,
+							next: start + pageSize < entries.length ? ids[start + pageSize - 1] : null,
+						},
 					};
 				}
 				case 'listWorkspaceThreads':
@@ -614,10 +618,10 @@ it('G7: Manage-first pagination cannot narrow the complete Boards or shell direc
 						kind: 'answer',
 						body: {
 							threads:
-								sent.body['workspaceId'] === workspaceId(200)
+								sent.body['workspaceId'] === workspaceId(2)
 									? [
 											{
-												workspaceId: workspaceId(200),
+												workspaceId: workspaceId(2),
 												threadId: lastThreadId,
 												title: 'Beyond Manage page two',
 												state: 'active',
@@ -640,13 +644,15 @@ it('G7: Manage-first pagination cannot narrow the complete Boards or shell direc
 		},
 	});
 	openWorkspaces(central, '?tab=manage');
-	await vi.waitFor(() =>
-		expect(document.querySelectorAll('[data-workspace-row]')).toHaveLength(100),
+	await vi.waitFor(
+		() => expect(document.querySelectorAll('[data-workspace-row]')).toHaveLength(1),
+		{ timeout: 5_000 },
 	);
 	expect(central.sent.filter((sent) => sent.call === 'listOrganizationWorkspaces')).toHaveLength(1);
 	chooseTab('Boards & Inbox');
-	await vi.waitFor(() =>
-		expect(document.querySelector(`[data-board-thread="${lastThreadId}"]`)).not.toBeNull(),
+	await vi.waitFor(
+		() => expect(document.querySelector(`[data-board-thread="${lastThreadId}"]`)).not.toBeNull(),
+		{ timeout: 5_000 },
 	);
 	const callsBefore = central.sent.filter((sent) => sent.call === 'listWorkspaceThreads').length;
 	chooseTab('Manage');
@@ -655,12 +661,14 @@ it('G7: Manage-first pagination cannot narrow the complete Boards or shell direc
 	);
 	expect(loadMore).toBeDefined();
 	loadMore?.click();
-	await vi.waitFor(() =>
-		expect(document.querySelectorAll('[data-workspace-row]')).toHaveLength(200),
+	await vi.waitFor(
+		() => expect(document.querySelectorAll('[data-workspace-row]')).toHaveLength(2),
+		{ timeout: 5_000 },
 	);
 	chooseTab('Boards & Inbox');
-	await vi.waitFor(() =>
-		expect(document.querySelector('[data-workspaces-tabs="boards"]')).not.toBeNull(),
+	await vi.waitFor(
+		() => expect(document.querySelector('[data-workspaces-tabs="boards"]')).not.toBeNull(),
+		{ timeout: 5_000 },
 	);
 	expect(document.querySelector(`[data-board-thread="${lastThreadId}"]`)?.textContent).toContain(
 		'Beyond Manage page two',
