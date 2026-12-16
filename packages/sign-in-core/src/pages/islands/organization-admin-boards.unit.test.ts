@@ -24,6 +24,7 @@ import {
 	firstOperationId,
 	overviewDefaultReply,
 	type ScriptedCentral,
+	type ScriptedReply,
 } from './organization-admin-test-harness';
 import { signedInAppStateSchema, type SignedInAppState } from './sign-in-island-state';
 import { WorkspaceBoardsTab } from './workspace-boards-tab';
@@ -455,3 +456,227 @@ it.each(['?tab=manage', '?createWorkspace=Example'])(
 		expect(document.querySelectorAll('#status')).toHaveLength(1);
 	},
 );
+
+it.each([false, true])('G6: opens real posts for an unloaded mention (read=%s)', async (read) => {
+	const threadId = '019a3dce-2000-7000-8000-0000000000e1';
+	const postId = '019a3dce-2000-7000-8000-0000000000e2';
+	const actorId = '019a3dce-2000-7000-8000-0000000000e3';
+	const identity = { kind: 'person', personId: actorId };
+	const central = scriptedCentral({
+		reply: ({ call }): ScriptedReply => {
+			switch (call) {
+				case 'listOrganizationWorkspaces':
+					return {
+						kind: 'answer',
+						body: {
+							workspaces: [workspaceEntry(firstOperationId, 'Research', 'activeMember')],
+							next: null,
+						},
+					};
+				case 'listWorkspaceThreads':
+					return { kind: 'answer', body: { threads: [], next: null } };
+				case 'fetchPersonInbox':
+					return {
+						kind: 'answer',
+						body: {
+							items: [
+								{
+									workspaceId: firstOperationId,
+									threadId,
+									postId,
+									authorActorId: actorId,
+									authorIdentity: identity,
+									body: 'Please review this',
+									createdAtMs: 10,
+									read,
+								},
+							],
+							next: null,
+						},
+					};
+				case 'listThreadPosts':
+					return {
+						kind: 'answer',
+						body: {
+							posts: [
+								{
+									workspaceId: firstOperationId,
+									threadId,
+									postId,
+									authorActorId: actorId,
+									authorIdentity: identity,
+									body: 'Real thread content',
+									addressees: [],
+									createdAtMs: 10,
+								},
+							],
+							actors: [],
+							nextCursor: null,
+						},
+					};
+				default:
+					throw new Error('Unexpected call ' + call);
+			}
+		},
+	});
+	const openComposer = vi.fn<composeNudge.ComposeNudgeControls['openComposer']>();
+	const controls = vi
+		.spyOn(composeNudge, 'useComposeNudge')
+		.mockReturnValue({ openComposer, lastConfirmedBoardPost: null });
+	function MentionSelection(): ReactElement {
+		const location = usePublishedAgentLocation();
+		return createElement('button', {
+			id: 'select-mention',
+			onClick: (): void => location?.onSelectBoardThread?.(threadId),
+		});
+	}
+	try {
+		mounted = createRoot(document.body.appendChild(document.createElement('div')));
+		mounted.render(
+			createElement(
+				AgentLocationProvider,
+				null,
+				createElement(WorkspaceBoardsTab, {
+					organizationId,
+					workspaces: [{ workspaceId: firstOperationId, name: 'Research' }],
+					ports: central.ports,
+				}),
+				createElement(MentionSelection),
+			),
+		);
+		await vi.waitFor(() =>
+			expect(central.sent.some((sent) => sent.call === 'fetchPersonInbox')).toBe(true),
+		);
+		if (read) {
+			expect(document.querySelector(`[data-board-thread="${threadId}"]`)).toBeNull();
+			document.querySelector<HTMLButtonElement>('[data-boards-segment="@Mentions"]')?.click();
+			const reply = await vi.waitFor(() => {
+				const button = document.querySelector<HTMLButtonElement>(
+					`[data-inbox-item="${postId}"] button`,
+				);
+				if (!button) throw new Error('Mention reply not shown');
+				return button;
+			});
+			reply.click();
+			expect(openComposer).toHaveBeenCalledWith(
+				expect.objectContaining({
+					target: expect.objectContaining({ workspaceId: firstOperationId, threadId }),
+				}),
+			);
+			document.querySelector<HTMLButtonElement>('#select-mention')?.click();
+		} else {
+			const button = await vi.waitFor(() => {
+				const row = document.querySelector<HTMLButtonElement>(
+					`[data-board-thread="${threadId}"] button`,
+				);
+				if (!row) throw new Error('Unread thread fallback not shown');
+				return row;
+			});
+			button.click();
+		}
+		await vi.waitFor(() =>
+			expect(document.querySelector(`[data-board-post="${postId}"]`)?.textContent).toContain(
+				'Real thread content',
+			),
+		);
+		expect(
+			central.sent
+				.filter((sent) => sent.call === 'listThreadPosts')
+				.map((sent) => sent.body['threadId']),
+		).toEqual([threadId]);
+	} finally {
+		controls.mockRestore();
+	}
+});
+
+it('G7: Manage-first pagination cannot narrow the complete Boards or shell directory', async () => {
+	const workspaceId = (index: number): string =>
+		`019a3dce-2000-7000-8000-${(0x100 + index).toString(16).padStart(12, '0')}`;
+	const pageSize = 1;
+	const ids = Array.from({ length: 3 }, (_, index) => workspaceId(index));
+	const entries = ids.map((id, index) =>
+		workspaceEntry(id, `Workspace ${String(index)}`, 'activeMember'),
+	);
+	const lastThreadId = '019a3dce-2000-7000-8000-0000000000f1';
+	const central = scriptedCentral({
+		reply: (sent) => {
+			switch (sent.call) {
+				case 'listOrganizationWorkspaces': {
+					const after = sent.body['after'];
+					const start = after === null ? 0 : ids.findIndex((id) => id === after) + 1;
+					const page = entries.slice(start, start + pageSize);
+					return {
+						kind: 'answer',
+						body: {
+							workspaces: page,
+							next: start + pageSize < entries.length ? ids[start + pageSize - 1] : null,
+						},
+					};
+				}
+				case 'listWorkspaceThreads':
+					return {
+						kind: 'answer',
+						body: {
+							threads:
+								sent.body['workspaceId'] === workspaceId(2)
+									? [
+											{
+												workspaceId: workspaceId(2),
+												threadId: lastThreadId,
+												title: 'Beyond Manage page two',
+												state: 'active',
+												postCount: 0,
+												lastActivityAtMs: 10,
+												lastPostAtMs: null,
+												lastPostPreview: null,
+												seatedActors: [],
+											},
+										]
+									: [],
+							next: null,
+						},
+					};
+				case 'fetchPersonInbox':
+					return { kind: 'answer', body: { items: [], next: null } };
+				default:
+					return overviewDefaultReply(sent);
+			}
+		},
+	});
+	openWorkspaces(central, '?tab=manage');
+	await vi.waitFor(
+		() => expect(document.querySelectorAll('[data-workspace-row]')).toHaveLength(1),
+		{ timeout: 5_000 },
+	);
+	expect(central.sent.filter((sent) => sent.call === 'listOrganizationWorkspaces')).toHaveLength(1);
+	chooseTab('Boards & Inbox');
+	await vi.waitFor(
+		() => expect(document.querySelector(`[data-board-thread="${lastThreadId}"]`)).not.toBeNull(),
+		{ timeout: 5_000 },
+	);
+	const callsBefore = central.sent.filter((sent) => sent.call === 'listWorkspaceThreads').length;
+	chooseTab('Manage');
+	const loadMore = [...document.querySelectorAll('button')].find(
+		(button) => button.textContent?.trim() === 'Load more workspaces',
+	);
+	expect(loadMore).toBeDefined();
+	loadMore?.click();
+	await vi.waitFor(
+		() => expect(document.querySelectorAll('[data-workspace-row]')).toHaveLength(2),
+		{ timeout: 5_000 },
+	);
+	chooseTab('Boards & Inbox');
+	await vi.waitFor(
+		() => expect(document.querySelector('[data-workspaces-tabs="boards"]')).not.toBeNull(),
+		{ timeout: 5_000 },
+	);
+	expect(document.querySelector(`[data-board-thread="${lastThreadId}"]`)?.textContent).toContain(
+		'Beyond Manage page two',
+	);
+	expect(central.sent.filter((sent) => sent.call === 'listWorkspaceThreads')).toHaveLength(
+		callsBefore,
+	);
+	expect(document.querySelector('[data-workspaces-tabs="boards"]')?.textContent).toContain(
+		'Beyond Manage page two',
+	);
+});

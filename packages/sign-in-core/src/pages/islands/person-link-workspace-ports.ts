@@ -2,6 +2,11 @@ import type {
 	OrganizationAdminCallOutcome,
 	OrganizationAdminLink,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
+import {
+	fullDirectoryKeyRange,
+	type CallerMembershipEntry,
+	type DirectoryKeyRange,
+} from '#sign-in-core/pages/islands/workspace-members-view-model';
 import type { PersonLinkCallAnswer } from '#sign-in-core/person-link/person-link-calls';
 import type {
 	CallerMembershipsOutcome,
@@ -11,7 +16,6 @@ import type {
 	WorkspaceSendOutcome,
 } from '#sign-in-core/person-link/workspace-membership-client';
 import type {
-	CallerWorkspaceMembership,
 	WorkspaceJoinRequestOp,
 	WorkspaceJoinRequestReply,
 	WorkspaceMembershipReply,
@@ -21,10 +25,10 @@ import type {
 import type { PersonLinkStore } from './person-link-store';
 
 /** The caller's own membership of each workspace the page's directory listing carried. */
-export type ReadCallerMemberships = () => readonly {
-	readonly workspaceId: string;
-	readonly callerMembership: CallerWorkspaceMembership;
-}[];
+export type ReadCallerMemberships = () => {
+	readonly entries: readonly CallerMembershipEntry[];
+	readonly coveredRange: DirectoryKeyRange;
+};
 
 /**
  * One send's outcome as the port answers it. A refusal by the link itself, like no answer, leaves
@@ -144,7 +148,10 @@ export function createPersonLinkWorkspacePorts(props: {
 			renewAfterSecondFactor,
 			// The directory listing carries each caller membership: no call of its own is sent.
 			listCallerMemberships: (): Promise<CallerMembershipsOutcome> =>
-				Promise.resolve({ kind: 'listed', entries: readCallerMemberships?.() ?? [] }),
+				Promise.resolve({
+					kind: 'listed',
+					...(readCallerMemberships?.() ?? { entries: [], coveredRange: fullDirectoryKeyRange }),
+				}),
 		},
 		joinRequestPort: {
 			send: async (

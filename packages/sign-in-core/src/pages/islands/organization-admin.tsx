@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import {
 	WorkspacesPanel,
+	type LoadMorePaginationProps,
 	type WorkspacesMachinesSummaryView,
 	type WorkspaceMemberCandidate,
 	type WorkspaceMemberCandidateLookup,
@@ -22,6 +23,7 @@ import {
 	createOrganizationAdminLink,
 	createOrganizationWorkspace,
 	loadOrganizationAdminOverview,
+	readWorkspacesPage,
 	revokeOrganizationMachineEnrollment,
 	type CreateWorkspaceOutcome,
 	type OrganizationAdminLink,
@@ -47,7 +49,7 @@ import {
 } from '#sign-in-core/pages/islands/workspace-members-controller';
 import {
 	callerMembershipsOfEntries,
-	type CallerMembershipEntry,
+	fullDirectoryKeyRange,
 	type DirectorySnapshot,
 } from '#sign-in-core/pages/islands/workspace-members-view-model';
 import type { OrganizationWorkspace } from '#sign-in-core/person-link/person-link-calls';
@@ -58,7 +60,12 @@ import {
 	readCreateWorkspaceDraftFromSearch,
 	type CreateWorkspaceDraftInput,
 } from './create-workspace-draft-url';
-import { createIslandStore, usePublishedValue, type IslandStore } from './island-subscriptions';
+import {
+	createIslandStore,
+	usePublishedValue,
+	useConfirmationQueue,
+	type IslandStore,
+} from './island-subscriptions';
 import {
 	createOutcomeWords,
 	revokeOutcomeWords,
@@ -185,7 +192,10 @@ export interface OrganizationAdminProps {
 	readonly pageTitleFromHost?: boolean;
 	readonly ports: OrganizationAdminPorts;
 	readonly createDraft?: CreateWorkspaceDraftControl;
-	readonly onWorkspacesChanged?: (workspaces: readonly OrganizationWorkspace[]) => void;
+	readonly onWorkspacesChanged?: (
+		workspaces: readonly OrganizationWorkspace[],
+		meta?: { readonly complete: boolean; readonly hiddenWorkspaceIds: ReadonlySet<string> },
+	) => void;
 	/**
 	 * The caller is an Org Owner: may self-join an unjoined workspace (R6) and sees every workspace
 	 * (R8); anyone else sees only the workspaces they belong to. Used with the 0028 ports.
@@ -206,6 +216,7 @@ export interface OrganizationAdminProps {
  */
 function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 	const { ports, createDraft, onWorkspacesChanged } = props;
+	const { nextId, reload } = ports;
 	const store = usePersonLinkStore();
 	const mounted = useRef(true);
 	const [link] = useState<OrganizationAdminLink>(() => {
@@ -249,7 +260,11 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		revokingId === null ? { kind: 'idle' } : { kind: 'revoking', enrollmentId: revokingId };
 	const [revokeInvalid, setRevokeInvalid] = useState(false);
 	const [revokeInput, setRevokeInput] = useState('');
-	const [stepUpShown, renderStepUp] = useState(false);
+	const {
+		shown: stepUpShown,
+		request: requestConfirmation,
+		finish: finishConfirmation,
+	} = useConfirmationQueue();
 	const [stepUpAction, setStepUpAction] = useState<string>();
 	const [copiedWorkspaceId, setCopiedWorkspaceId] = useState<string | null>(null);
 	const loadViewer = ports.loadViewerPersonId;
@@ -272,16 +287,24 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 	/** Set once a directory listing loaded: the live 0028 ports start then, once per link. */
 	const [directoryLoaded, setDirectoryLoaded] = useState(false);
 	/** The latest listing for the live port, read when it is asked, never while rendering. */
-	const latestListedMemberships = useRef<readonly CallerMembershipEntry[]>([]);
+	const [callerMembershipListing] = useState(() =>
+		createIslandStore<ReturnType<ReadCallerMemberships>>({
+			entries: [],
+			coveredRange: fullDirectoryKeyRange,
+		}),
+	);
 	/** Orders each directory read's start against each membership call answer (one shared count). */
 	const [orderClock] = useState(createMembershipOrderClock);
 	/** Where each loaded listing goes: the members controller's, unless a test injected the ports. */
 	const applyDirectory = useRef<((snapshot: DirectorySnapshot) => void) | null>(null);
+	const applyDirectoryPage = useRef<((snapshot: DirectorySnapshot) => void) | null>(null);
 	/** When the overview read now shown started; only a read that started later replaces it. */
 	const latestOverviewStartedAt = useRef(0);
+	const loadingMoreWorkspacesRef = useRef(false);
+	const [loadingMoreWorkspaces, setLoadingMoreWorkspaces] = useState(false);
+	const seenWorkspaceCursorsRef = useRef(new Set<string>());
 
 	const operationId = useRef(props.operationId);
-	const pendingConfirmations = useRef<((confirmed: boolean) => void)[]>([]);
 	const revokesInFlight = useRef(0);
 	const reloadAfterRevoke = useRef(false);
 	const unansweredRevoke = useRef<{
@@ -293,21 +316,16 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		attempt: 0,
 	});
 
-	const confirmSecondFactor = useCallback((actionLabel?: string): Promise<boolean> => {
-		// After unmount nobody can answer a prompt: decline at once so no retry is sent.
-		if (!mounted.current) return Promise.resolve(false);
-		return new Promise<boolean>((resolve): void => {
-			pendingConfirmations.current.push(resolve);
+	const confirmSecondFactor = useCallback(
+		(actionLabel?: string): Promise<boolean> => {
 			setStepUpAction(actionLabel);
-			renderStepUp(true);
-		});
-	}, []);
-
-	/** Declines a waiting step-up, judged by the waiting promises, not the rendered prompt. */
-	function cancelPendingConfirmation(): void {
-		if (pendingConfirmations.current.length > 0) finishConfirmation(false);
-	}
-
+			return requestConfirmation();
+		},
+		[requestConfirmation],
+	);
+	const cancelPendingConfirmation = useCallback((): void => {
+		finishConfirmation(false);
+	}, [finishConfirmation]);
 	const showMembershipStatus = useCallback(
 		(message: string, tone: WorkspaceMembersStatusTone): void => {
 			setStatusTone(tone);
@@ -316,16 +334,10 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		[],
 	);
 
-	function finishConfirmation(confirmed: boolean): void {
-		const toSettle = pendingConfirmations.current.splice(0);
-		renderStepUp(false);
-		for (const resolve of toSettle) resolve(confirmed);
-	}
-
 	const fetchOverview = useCallback((): Promise<StartedOverview> => {
 		// Stamped when the read starts: a membership answer after this is newer than its listing.
 		const startedAt = orderClock.next();
-		const input = { link, confirmSecondFactor, nextId: ports.nextId };
+		const input = { link, confirmSecondFactor, nextId: nextId };
 		return (
 			store
 				? store.queryClient.fetchQuery(organizationAdminOverviewQueryOptions({ ...input, store }))
@@ -337,12 +349,12 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 				return { kind: 'unavailable' };
 			})
 			.then((read): StartedOverview => ({ read, startedAt }));
-	}, [link, confirmSecondFactor, ports.nextId, orderClock, store]);
+	}, [link, confirmSecondFactor, nextId, orderClock, store]);
 
 	const machinesEnabled = props.machines !== undefined;
 	const directory = useMemo(
-		() => createMachineDirectory(link, ports.nextId, machinesEnabled),
-		[link, ports.nextId, machinesEnabled],
+		() => createMachineDirectory(link, nextId, machinesEnabled),
+		[link, nextId, machinesEnabled],
 	);
 
 	const showOverview = useCallback(
@@ -352,6 +364,13 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 			// memberships are dropped together, so the page never mixes two reads.
 			if (startedAt <= latestOverviewStartedAt.current) return;
 			latestOverviewStartedAt.current = startedAt;
+			loadingMoreWorkspacesRef.current = false;
+			setLoadingMoreWorkspaces(false);
+			seenWorkspaceCursorsRef.current = new Set(
+				read.kind === 'loaded' && read.nextWorkspacesCursor !== null
+					? [read.nextWorkspacesCursor]
+					: [],
+			);
 			overviewStore.publish(read);
 			// A failed overview must not trigger another link mint. Revocation owns its own refresh.
 			const initialMachinesLoad = !reread && machinesEnabled;
@@ -359,9 +378,13 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 				case 'loaded': {
 					if (initialMachinesLoad) directory.load();
 					const entries = callerMembershipsOfEntries(read.workspaceEntries);
-					latestListedMemberships.current = entries;
+					callerMembershipListing.publish({ entries, coveredRange: read.workspacesCoveredRange });
 					setDirectoryLoaded(true);
-					applyDirectory.current?.({ entries, startedAt });
+					applyDirectory.current?.({
+						entries,
+						startedAt,
+						coveredRange: read.workspacesCoveredRange,
+					});
 					// The shell hears the visible list from the committed view (R8), not every workspace.
 					return;
 				}
@@ -379,7 +402,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 					read satisfies never;
 			}
 		},
-		[overviewStore, machinesEnabled, directory],
+		[overviewStore, machinesEnabled, directory, callerMembershipListing],
 	);
 
 	const subscribeOverview = useCallback(
@@ -394,24 +417,91 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 			}
 			const reset = copyReset.current;
 			mounted.current = true;
-			const waiting = pendingConfirmations.current;
 			void fetchOverview().then((started): void => showOverview(started, false));
 			return (): void => {
 				mounted.current = false;
 				unsubscribe();
-				for (const resolve of waiting.splice(0)) resolve(false);
+				finishConfirmation(false);
 				if (reset.timer !== null) window.clearTimeout(reset.timer);
 				reset.timer = null;
 				if (!store) link.close();
 			};
 		},
-		[link, fetchOverview, showOverview, store, internalDraft, overviewStore],
+		[link, fetchOverview, showOverview, store, internalDraft, overviewStore, finishConfirmation],
 	);
 
 	const overview = useSyncExternalStore(
 		subscribeOverview,
 		overviewStore.getSnapshot,
 		overviewStore.getSnapshot,
+	);
+	const handleLoadMoreWorkspaces = useCallback((): void => {
+		const before = overviewStore.getSnapshot();
+		if (
+			before.kind !== 'loaded' ||
+			before.nextWorkspacesCursor === null ||
+			loadingMoreWorkspacesRef.current
+		)
+			return;
+		loadingMoreWorkspacesRef.current = true;
+		setLoadingMoreWorkspaces(true);
+		const baseOverviewStartedAt = latestOverviewStartedAt.current;
+		const pageStartedAt = orderClock.next();
+		void readWorkspacesPage({
+			link,
+			confirmSecondFactor,
+			nextId: nextId,
+			after: before.nextWorkspacesCursor,
+		}).then((result): void => {
+			if (!mounted.current || latestOverviewStartedAt.current !== baseOverviewStartedAt) return;
+			loadingMoreWorkspacesRef.current = false;
+			setLoadingMoreWorkspaces(false);
+			if (
+				result.kind !== 'listed' ||
+				(result.nextCursor !== null && seenWorkspaceCursorsRef.current.has(result.nextCursor))
+			) {
+				setStatusTone('destructive');
+				say('More workspaces could not be loaded right now. Try again.');
+				return;
+			}
+			if (result.nextCursor !== null) seenWorkspaceCursorsRef.current.add(result.nextCursor);
+			const entries = [
+				...new Map(
+					[...before.workspaceEntries, ...result.entries].map((entry) => [
+						entry.workspace.workspaceId,
+						entry,
+					]),
+				).values(),
+			];
+			const coveredRange = { afterExclusive: null, throughInclusive: result.nextCursor };
+			callerMembershipListing.publish({
+				entries: callerMembershipsOfEntries(entries),
+				coveredRange,
+			});
+			overviewStore.publish({
+				...before,
+				workspaceEntries: entries,
+				workspaces: entries.map((entry) => entry.workspace),
+				nextWorkspacesCursor: result.nextCursor,
+				workspacesCoveredRange: coveredRange,
+			});
+			applyDirectoryPage.current?.({
+				entries: callerMembershipsOfEntries(result.entries),
+				startedAt: pageStartedAt,
+				coveredRange: result.coveredRange,
+			});
+		});
+	}, [overviewStore, orderClock, link, confirmSecondFactor, nextId, callerMembershipListing]);
+	const workspacesPagination = useMemo(
+		(): LoadMorePaginationProps | undefined =>
+			overview.kind === 'loaded' && overview.nextWorkspacesCursor !== null
+				? {
+						hasMore: true,
+						loadingMore: loadingMoreWorkspaces,
+						onLoadMore: handleLoadMoreWorkspaces,
+					}
+				: undefined,
+		[overview, loadingMoreWorkspaces, handleLoadMoreWorkspaces],
 	);
 
 	const machinesState = useSyncExternalStore(
@@ -420,7 +510,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		directory.getSnapshot,
 	);
 
-	function copyWorkspaceId(workspaceId: string): void {
+	const copyWorkspaceId = useCallback((workspaceId: string): void => {
 		const reset = copyReset.current;
 		reset.attempt += 1;
 		const attempt = reset.attempt;
@@ -441,125 +531,140 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 				setCopiedWorkspaceId(null);
 			},
 		);
-	}
+	}, []);
 
-	async function handleCreateWorkspace(input: {
-		readonly name: string;
-		readonly description: string;
-	}): Promise<void> {
-		say('');
-		renderCreating(true);
-		const writeKey = 'createOrganizationWorkspace';
-		const createId =
-			store?.retainOperationId(
-				writeKey,
-				JSON.stringify([input.name, input.description]),
-				operationId.current,
-			) ?? operationId.current;
-		let outcome: CreateWorkspaceOutcome;
-		try {
-			outcome = await createOrganizationWorkspace({
-				link,
-				confirmSecondFactor,
-				body: {
-					operationId: createId,
-					name: input.name,
-					description: input.description,
-				},
-			});
-		} catch {
-			outcome = { kind: 'unavailable' };
-		}
-		const keepCreateId =
-			outcome.kind === 'unavailable' ||
-			outcome.kind === 'name-in-use-unconfirmed' ||
-			(outcome.kind === 'refused' && outcome.reason === 'centralFault');
-		if (store && !keepCreateId) {
-			store.clearRetainedOperationId(writeKey, createId);
-			operationId.current = ports.nextId();
-		}
-		if (!mounted.current) return;
-		if (!store && (outcome.kind === 'name-in-use' || outcome.kind === 'conflict')) {
-			operationId.current = ports.nextId();
-		}
-		function showCreateResult(): void {
-			setStatusTone(outcome.kind === 'created' ? 'info' : 'destructive');
-			say(createOutcomeWords(outcome));
-			renderCreating(false);
-			if (outcome.kind === 'created') setCreateSheetOpen(false);
-		}
-		// The status and closed sheet must be committed before the browser leaves.
-		if (outcome.kind === 'created' && revokesInFlight.current === 0) {
-			flushSync(showCreateResult);
-			ports.reload();
-			return;
-		}
-		showCreateResult();
-		if (outcome.kind === 'created') reloadAfterRevoke.current = true;
-	}
-
-	async function handleRevokeEnrollment(rawId: string): Promise<void> {
-		const enrollmentId = enrollmentIdSchema.safeParse(rawId.trim().toLowerCase());
-		say('');
-		if (!enrollmentId.success) {
-			setRevokeInvalid(true);
-			return;
-		}
-		setRevokeInvalid(false);
-		setRevokingId(enrollmentId.data);
-		revokesInFlight.current += 1;
-		const revokeOpId =
-			unansweredRevoke.current?.enrollmentId === enrollmentId.data
-				? unansweredRevoke.current.operationId
-				: ports.nextId();
-		let outcome: RevokeMachineEnrollmentOutcome;
-		try {
-			outcome = await revokeOrganizationMachineEnrollment({
-				link,
-				confirmSecondFactor,
-				body: { operationId: revokeOpId, enrollmentId: enrollmentId.data },
-			});
-		} catch {
-			outcome = { kind: 'unavailable' };
-		}
-		if (!mounted.current) return;
-		unansweredRevoke.current =
-			outcome.kind === 'unavailable' ||
-			(outcome.kind === 'refused' && outcome.reason === 'centralFault')
-				? { enrollmentId: enrollmentId.data, operationId: revokeOpId }
-				: null;
-		const ended = outcome.kind === 'revoked' || outcome.kind === 'already-ended';
-		if (machinesEnabled && ended) directory.revoked(enrollmentId.data);
-		function showRevokeResult(): void {
-			setStatusTone(outcome.kind === 'revoked' ? 'info' : 'destructive');
-			say(revokeOutcomeWords(outcome));
-			if (outcome.kind === 'revoked') {
-				setRevokeInput('');
+	const handleCreateWorkspace = useCallback(
+		async (input: { readonly name: string; readonly description: string }): Promise<void> => {
+			say('');
+			renderCreating(true);
+			const writeKey = 'createOrganizationWorkspace';
+			const createId =
+				store?.retainOperationId(
+					writeKey,
+					JSON.stringify([input.name, input.description]),
+					operationId.current,
+				) ?? operationId.current;
+			let outcome: CreateWorkspaceOutcome;
+			try {
+				outcome = await createOrganizationWorkspace({
+					link,
+					confirmSecondFactor,
+					body: {
+						operationId: createId,
+						name: input.name,
+						description: input.description,
+					},
+				});
+			} catch {
+				outcome = { kind: 'unavailable' };
 			}
-			setRevokingId(null);
-		}
-		revokesInFlight.current = Math.max(0, revokesInFlight.current - 1);
-		if (revokesInFlight.current === 0 && reloadAfterRevoke.current) {
-			reloadAfterRevoke.current = false;
-			if (outcome.kind === 'revoked') {
-				flushSync(showRevokeResult);
-				ports.reload();
+			const keepCreateId =
+				outcome.kind === 'unavailable' ||
+				outcome.kind === 'name-in-use-unconfirmed' ||
+				(outcome.kind === 'refused' && outcome.reason === 'centralFault');
+			if (store && !keepCreateId) {
+				store.clearRetainedOperationId(writeKey, createId);
+				operationId.current = nextId();
+			}
+			if (!mounted.current) return;
+			if (!store && (outcome.kind === 'name-in-use' || outcome.kind === 'conflict')) {
+				operationId.current = nextId();
+			}
+			function showCreateResult(): void {
+				setStatusTone(outcome.kind === 'created' ? 'info' : 'destructive');
+				say(createOutcomeWords(outcome));
+				renderCreating(false);
+				if (outcome.kind === 'created') setCreateSheetOpen(false);
+			}
+			// The status and closed sheet must be committed before the browser leaves.
+			if (outcome.kind === 'created' && revokesInFlight.current === 0) {
+				flushSync(showCreateResult);
+				reload();
+				return;
+			}
+			showCreateResult();
+			if (outcome.kind === 'created') reloadAfterRevoke.current = true;
+		},
+		[store, link, confirmSecondFactor, setCreateSheetOpen, nextId, reload],
+	);
+
+	const handleRevokeEnrollment = useCallback(
+		async (rawId: string): Promise<void> => {
+			const enrollmentId = enrollmentIdSchema.safeParse(rawId.trim().toLowerCase());
+			say('');
+			if (!enrollmentId.success) {
+				setRevokeInvalid(true);
+				return;
+			}
+			setRevokeInvalid(false);
+			setRevokingId(enrollmentId.data);
+			revokesInFlight.current += 1;
+			const revokeOpId =
+				unansweredRevoke.current?.enrollmentId === enrollmentId.data
+					? unansweredRevoke.current.operationId
+					: nextId();
+			let outcome: RevokeMachineEnrollmentOutcome;
+			try {
+				outcome = await revokeOrganizationMachineEnrollment({
+					link,
+					confirmSecondFactor,
+					body: { operationId: revokeOpId, enrollmentId: enrollmentId.data },
+				});
+			} catch {
+				outcome = { kind: 'unavailable' };
+			}
+			if (!mounted.current) return;
+			unansweredRevoke.current =
+				outcome.kind === 'unavailable' ||
+				(outcome.kind === 'refused' && outcome.reason === 'centralFault')
+					? { enrollmentId: enrollmentId.data, operationId: revokeOpId }
+					: null;
+			const ended = outcome.kind === 'revoked' || outcome.kind === 'already-ended';
+			if (machinesEnabled && ended) directory.revoked(enrollmentId.data);
+			function showRevokeResult(): void {
+				setStatusTone(outcome.kind === 'revoked' ? 'info' : 'destructive');
+				say(revokeOutcomeWords(outcome));
+				if (outcome.kind === 'revoked') {
+					setRevokeInput('');
+				}
+				setRevokingId(null);
+			}
+			revokesInFlight.current = Math.max(0, revokesInFlight.current - 1);
+			if (revokesInFlight.current === 0 && reloadAfterRevoke.current) {
+				reloadAfterRevoke.current = false;
+				if (outcome.kind === 'revoked') {
+					flushSync(showRevokeResult);
+					reload();
+					return;
+				}
+				showRevokeResult();
+				void fetchOverview().then((started): void => showOverview(started, true));
 				return;
 			}
 			showRevokeResult();
-			void fetchOverview().then((started): void => showOverview(started, true));
-			return;
-		}
-		showRevokeResult();
-		if (outcome.kind === 'revoked' || (machinesEnabled && ended)) {
-			void fetchOverview().then((started): void => showOverview(started, true));
-		}
-	}
+			if (outcome.kind === 'revoked' || (machinesEnabled && ended)) {
+				void fetchOverview().then((started): void => showOverview(started, true));
+			}
+		},
+		[
+			nextId,
+			reload,
+			machinesEnabled,
+			directory,
+			link,
+			confirmSecondFactor,
+			fetchOverview,
+			showOverview,
+		],
+	);
 
-	function handleCreateSheetOpenChange(open: boolean): void {
-		setCreateSheetOpen(open);
-		if (!open) cancelPendingConfirmation();
-	}
+	const handleCreateSheetOpenChange = useCallback(
+		(open: boolean): void => {
+			setCreateSheetOpen(open);
+			if (!open) cancelPendingConfirmation();
+		},
+		[setCreateSheetOpen, cancelPendingConfirmation],
+	);
 
 	const workspaces: readonly OrganizationWorkspace[] =
 		overview.kind === 'loaded' ? overview.workspaces : noWorkspaces;
@@ -577,16 +682,23 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 	// so a re-read never tears down an open sheet; each re-read's memberships reach the controller.
 	const injectedWorkspacePorts =
 		ports.workspaceMembershipPort !== undefined || ports.workspaceJoinRequestPort !== undefined;
+	const readCallerMemberships = callerMembershipListing.getSnapshot;
 	const liveWorkspacePorts = useMemo((): PersonLinkWorkspacePorts | undefined => {
 		if (injectedWorkspacePorts || !directoryLoaded) return undefined;
-		const readCallerMemberships: ReadCallerMemberships = () => latestListedMemberships.current;
 		return createPersonLinkWorkspacePorts({
 			link,
 			readCallerMemberships,
 			store,
 			confirmSecondFactor,
 		});
-	}, [injectedWorkspacePorts, link, directoryLoaded, store, confirmSecondFactor]);
+	}, [
+		injectedWorkspacePorts,
+		link,
+		directoryLoaded,
+		store,
+		confirmSecondFactor,
+		readCallerMemberships,
+	]);
 	const membership = useWorkspaceMembersController({
 		membershipPort: injectedWorkspacePorts
 			? ports.workspaceMembershipPort
@@ -599,7 +711,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		viewerPersonId,
 		canJoinAsOwner: props.canJoinWorkspacesAsOwner === true,
 		confirmSecondFactor: liveWorkspacePorts?.confirmSecondFactor ?? confirmSecondFactor,
-		nextId: ports.nextId,
+		nextId: nextId,
 		stepUpSlot: stepUp,
 		onStatus: showMembershipStatus,
 		cancelSecondFactor: cancelPendingConfirmation,
@@ -616,20 +728,60 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 		() => membership.applyDirectorySnapshot,
 		[membership.applyDirectorySnapshot],
 	);
+	useImperativeHandle(
+		injectedWorkspacePorts ? null : applyDirectoryPage,
+		() => membership.applyDirectoryPage,
+		[membership.applyDirectoryPage],
+	);
 	// R8: a workspace hidden from this caller leaves the change records entirely (name and ID),
 	// judged by its membership, so a refreshed directory that omits it never brings them back.
-	const auditRows = auditChangeRowsOf({
-		records: changeRecordsVisibleWith(
-			overview.kind === 'loaded' ? overview.records : [],
+	const auditRows = useMemo(
+		() =>
+			auditChangeRowsOf({
+				records: changeRecordsVisibleWith(
+					overview.kind === 'loaded' ? overview.records : [],
+					membership.hiddenWorkspaceIds,
+				),
+				workspaces: visibleWorkspaces,
+				viewerPersonId,
+				organizationId: props.organizationId,
+				organizationName: props.organizationName,
+			}),
+		[
+			overview,
 			membership.hiddenWorkspaceIds,
-		),
-		workspaces: visibleWorkspaces,
-		viewerPersonId,
-		organizationId: props.organizationId,
-		organizationName: props.organizationName,
-	});
+			visibleWorkspaces,
+			viewerPersonId,
+			props.organizationId,
+			props.organizationName,
+		],
+	);
 	const overviewLoaded = overview.kind === 'loaded';
-	usePublishedValue(visibleWorkspaces, overviewLoaded ? onWorkspacesChanged : undefined);
+	const complete = overviewLoaded && overview.nextWorkspacesCursor === null;
+	const publishWorkspaces = useCallback(
+		(items: readonly OrganizationWorkspace[]): void => {
+			onWorkspacesChanged?.(items, { complete, hiddenWorkspaceIds: membership.hiddenWorkspaceIds });
+		},
+		[onWorkspacesChanged, complete, membership.hiddenWorkspaceIds],
+	);
+	usePublishedValue(visibleWorkspaces, overviewLoaded ? publishWorkspaces : undefined);
+	const panelWorkspaces = useMemo(
+		() =>
+			visibleWorkspaces.map((ws) => ({
+				id: ws.workspaceId,
+				name: ws.name,
+				description: ws.description,
+				status: ws.state,
+			})),
+		[visibleWorkspaces],
+	);
+
+	const onCreateWorkspace = useCallback(
+		(input: { readonly name: string; readonly description: string }): void => {
+			void handleCreateWorkspace(input);
+		},
+		[handleCreateWorkspace],
+	);
 
 	return (
 		<WorkspacesPanel
@@ -642,12 +794,8 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 			copiedWorkspaceId={copiedWorkspaceId}
 			stepUpSlot={membership.membersSheetOpen ? undefined : stepUp}
 			{...membership.panelProps}
-			workspaces={visibleWorkspaces.map((ws) => ({
-				id: ws.workspaceId,
-				name: ws.name,
-				description: ws.description,
-				status: ws.state,
-			}))}
+			workspaces={panelWorkspaces}
+			workspacesPagination={workspacesPagination}
 			audit={auditRows}
 			auditRestricted={overview.kind === 'loaded' && overview.auditAccess === 'restricted'}
 			createSheetOpen={createSheetOpen}
@@ -657,9 +805,7 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 			workspaceDescriptionValue={workspaceDescription}
 			onWorkspaceDescriptionChange={setWorkspaceDescription}
 			creatingWorkspace={creating}
-			onCreateWorkspace={(input): void => {
-				void handleCreateWorkspace(input);
-			}}
+			onCreateWorkspace={onCreateWorkspace}
 			onCopyWorkspaceId={copyWorkspaceId}
 			{...(props.machines === undefined
 				? {

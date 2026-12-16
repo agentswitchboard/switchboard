@@ -11,6 +11,7 @@ import {
 	lazy,
 	useMemo,
 	useState,
+	useRef,
 	useSyncExternalStore,
 	useCallback,
 	Suspense,
@@ -30,7 +31,7 @@ import {
 	LiveSwitchboardShell,
 } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import {
-	listWorkspacePages,
+	listWorkspacesDirectory,
 	type OrganizationAdminLink,
 	type OrganizationAdminPorts,
 } from '#sign-in-core/pages/islands/organization-admin-calls';
@@ -109,14 +110,14 @@ function ManageLoading(): ReactElement {
 
 type BoardsDirectory =
 	| { readonly kind: 'listed'; readonly workspaces: readonly OrganizationWorkspace[] }
-	| Exclude<Awaited<ReturnType<typeof listWorkspacePages>>, { kind: 'listed' }>;
+	| Exclude<Awaited<ReturnType<typeof listWorkspacesDirectory>>, { kind: 'listed' }>;
 
 /** Apply the same visibility rule as Manage, without requesting the audit log. */
 async function listBoardsDirectory(
 	link: OrganizationAdminLink,
 	owner: boolean,
 ): Promise<BoardsDirectory> {
-	const directory = await listWorkspacePages({
+	const directory = await listWorkspacesDirectory({
 		link,
 		confirmSecondFactor: async () => false,
 		nextId: signedInPersonLink.nextId,
@@ -195,6 +196,37 @@ export function mergeBoardWorkspaces(
 	return active.map(({ workspaceId, name }) => ({ workspaceId, name }));
 }
 
+/** A partial Manage read can rename or hide known rows, but cannot narrow a complete directory. */
+export function mergePartialKnownWorkspaces(
+	previous: readonly KnownWorkspaceSummary[],
+	items: readonly OrganizationWorkspace[],
+	hiddenWorkspaceIds: ReadonlySet<string>,
+): readonly KnownWorkspaceSummary[] {
+	const names = new Map(items.map((workspace) => [workspace.workspaceId, workspace.name]));
+	const next = previous
+		.filter((workspace) => !hiddenWorkspaceIds.has(workspace.id))
+		.map((workspace) => {
+			const name = names.get(workspace.id);
+			return name === undefined || name === workspace.name ? workspace : { ...workspace, name };
+		});
+	return next.length === previous.length &&
+		next.every((workspace, index) => workspace === previous[index])
+		? previous
+		: next;
+}
+
+export function withoutHiddenBoardWorkspaces(
+	previous: readonly BoardWorkspace[] | null,
+	hiddenWorkspaceIds: ReadonlySet<string>,
+): readonly BoardWorkspace[] | null {
+	if (
+		previous === null ||
+		!previous.some((workspace) => hiddenWorkspaceIds.has(workspace.workspaceId))
+	)
+		return previous;
+	return previous.filter((workspace) => !hiddenWorkspaceIds.has(workspace.workspaceId));
+}
+
 function WorkspaceRoute(props: {
 	readonly machines?: OrganizationAdminProps['machines'];
 	readonly state: Extract<SignInIslandState, { readonly kind: 'organization-admin' }> & {
@@ -213,6 +245,7 @@ function WorkspaceRoute(props: {
 		() => initialDraft?.description ?? '',
 	);
 	const [knownWorkspaces, setKnownWorkspaces] = useState<readonly KnownWorkspaceSummary[]>([]);
+	const knownWorkspacesComplete = useRef(false);
 
 	const [boardWorkspaces, setBoardWorkspaces] = useState<readonly BoardWorkspace[] | null>(null);
 	const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
@@ -223,10 +256,28 @@ function WorkspaceRoute(props: {
 	// Boards & Inbox is a multi-pane Workbench that uses the full width; Manage keeps the column.
 	const [activeSubTab, setActiveSubTab] = useState<WorkspacesSubTab>(initialSubTab);
 
-	const handleWorkspacesChanged = useCallback((items: readonly OrganizationWorkspace[]): void => {
-		setKnownWorkspaces((previous) => mergeKnownWorkspaces(previous, items));
-		setBoardWorkspaces((previous) => mergeBoardWorkspaces(previous, items));
-	}, []);
+	const handleWorkspacesChanged = useCallback(
+		(
+			items: readonly OrganizationWorkspace[],
+			meta?: { readonly complete: boolean; readonly hiddenWorkspaceIds: ReadonlySet<string> },
+		): void => {
+			if (meta?.complete === true) {
+				knownWorkspacesComplete.current = true;
+				setKnownWorkspaces((previous) => mergeKnownWorkspaces(previous, items));
+				setBoardWorkspaces((previous) => mergeBoardWorkspaces(previous, items));
+				return;
+			}
+			setKnownWorkspaces((previous) => {
+				if (!knownWorkspacesComplete.current) return mergeKnownWorkspaces(previous, items);
+				return mergePartialKnownWorkspaces(previous, items, meta?.hiddenWorkspaceIds ?? new Set());
+			});
+			if (meta)
+				setBoardWorkspaces((previous) =>
+					withoutHiddenBoardWorkspaces(previous, meta.hiddenWorkspaceIds),
+				);
+		},
+		[],
+	);
 
 	const [manageOpened, setManageOpened] = useState(
 		state.navigation === undefined || initialSubTab === 'manage' || createSheetOpen,
@@ -244,7 +295,7 @@ function WorkspaceRoute(props: {
 					buildCleanedCreateWorkspaceUrl(window.location),
 				);
 			}
-			if (manageOpened || !store) return unsubscribe;
+			if (activeSubTab !== 'boards' || boardWorkspaces !== null || !store) return unsubscribe;
 			let active = true;
 			void listBoardsDirectory(store.link, owner)
 				.catch((): BoardsDirectory => ({ kind: 'unavailable' }))
@@ -252,7 +303,10 @@ function WorkspaceRoute(props: {
 					if (!active || !store.isActive()) return;
 					switch (result.kind) {
 						case 'listed':
-							handleWorkspacesChanged(result.workspaces);
+							handleWorkspacesChanged(result.workspaces, {
+								complete: true,
+								hiddenWorkspaceIds: new Set(),
+							});
 							break;
 						case 'refused':
 							directory.publish(`Central refused: ${result.reason}`);
@@ -269,7 +323,7 @@ function WorkspaceRoute(props: {
 				unsubscribe();
 			};
 		},
-		[manageOpened, store, owner, handleWorkspacesChanged, initialDraft, directory],
+		[activeSubTab, boardWorkspaces, store, owner, handleWorkspacesChanged, initialDraft, directory],
 	);
 	const directoryStatus = useSyncExternalStore(
 		subscribeBoards,

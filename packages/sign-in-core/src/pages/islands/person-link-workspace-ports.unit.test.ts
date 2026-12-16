@@ -197,7 +197,11 @@ describe('createPersonLinkWorkspacePorts', () => {
 		const listed = await ports.membershipPort.listCallerMemberships();
 
 		// Assert
-		expect(listed).toStrictEqual({ kind: 'listed', entries: [] });
+		expect(listed).toStrictEqual({
+			kind: 'listed',
+			entries: [],
+			coveredRange: { afterExclusive: null, throughInclusive: null },
+		});
 		expect(central.sent).toStrictEqual([]);
 		expect(central.linksOpened()).toBe(0);
 	});
@@ -214,13 +218,23 @@ describe('createPersonLinkWorkspacePorts', () => {
 			},
 		});
 		const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
-		const ports = createPersonLinkWorkspacePorts({ link, readCallerMemberships: () => entries });
+		const ports = createPersonLinkWorkspacePorts({
+			link,
+			readCallerMemberships: () => ({
+				entries,
+				coveredRange: { afterExclusive: null, throughInclusive: null },
+			}),
+		});
 
 		// Act
 		const listed = await ports.membershipPort.listCallerMemberships();
 
 		// Assert
-		expect(listed).toStrictEqual({ kind: 'listed', entries });
+		expect(listed).toStrictEqual({
+			kind: 'listed',
+			entries,
+			coveredRange: { afterExclusive: null, throughInclusive: null },
+		});
 		expect(central.sent).toStrictEqual([]);
 		expect(central.linksOpened()).toBe(0);
 	});

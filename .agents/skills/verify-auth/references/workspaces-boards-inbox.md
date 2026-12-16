@@ -17,7 +17,7 @@ Verification for the Workspaces `Boards & Inbox | Manage` page, the five person 
   - One UUIDv7 operation per send, and the same operation repeated after a refusal.
   - Per-organization drafts, restored after a remount.
   - The offline-recipient guard surviving a remount. Send stays disabled and Post on Board instead stays available.
-- **Paging (`packages/sign-in-core/src/pages/islands/boards-inbox-calls.unit.test.ts`).** Each read follows Central's continuation cursor past page one. A repeated cursor fails the read.
+- **On-demand paging (`packages/sign-in-core/src/pages/islands/boards-inbox-calls.unit.test.ts`, `boards-pagination.unit.test.ts`, `workspace-boards-pagination.unit.test.ts`).** Initial Board reads (`loadWorkspaceThreadsPage`, `loadPersonInboxPage`, `loadThreadPostsPage`) stop at page one and follow Central's continuation cursor explicitly on demand (`Load more`). Multi-step cursor cycles (`A -> B -> A`) fail visibly via full `seenKeys` tracking. Post-confirmation refresh drains thread posts forward up to `20` pages (`maxPostConfirmationDrainPages`) so a confirmed post past page one renders immediately without overwriting the thread-list cursor.
 
 ## Prerequisites
 
@@ -48,5 +48,5 @@ Repeat the host suite with `SIGN_IN_TEST_HOST=cloudflare` for the workerd pairin
 - No person call opens a thread or seats an agent session. Against real Central, the populated thread list, the Mac filter, a delivered nudge, and paging past the first page are therefore not reached. Those rely on the Chromium and unit fixtures above. Seeding populated real-Central data remains open for staging.
 - Bombadil explores sign-in and the fixture admin and approvals pages. It does not explore the populated Boards panel.
 - Liveness on a restored draft is what the opening page last read. It is not re-read from Central on reload.
-- A read that would need more than 100 pages of 100 items fails visibly instead of showing a partial list.
+- The 100-page visible-failure cap (`maxWorkspaceDirectoryPages`) applies to the complete workspace directory read (`listWorkspacesDirectory`, used by Boards and the composer). Thread, mention, post, and Manage workspace lists load one page at a time on demand via `Load more`, and post-confirmation refresh drains thread posts forward up to 20 pages.
 - Physical mobile keyboards and safe areas, hosted Cloudflare, and live staging are not covered.

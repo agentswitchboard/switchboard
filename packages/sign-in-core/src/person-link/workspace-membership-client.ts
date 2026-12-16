@@ -1,3 +1,4 @@
+import type { DirectoryKeyRange } from '#sign-in-core/pages/islands/workspace-members-view-model';
 import type {
 	CallerWorkspaceMembership,
 	WorkspaceJoinRequestOp,
@@ -54,6 +55,7 @@ export type WorkspaceCallOutcome<Reply> =
 export type CallerMembershipsOutcome =
 	| {
 			readonly kind: 'listed';
+			readonly coveredRange?: DirectoryKeyRange;
 			readonly entries: readonly {
 				readonly workspaceId: string;
 				readonly callerMembership: CallerWorkspaceMembership;

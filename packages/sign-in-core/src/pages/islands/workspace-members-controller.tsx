@@ -110,6 +110,7 @@ export interface WorkspaceMembersController {
 	 * elsewhere) and invalidates what it says the caller lost or no longer manages.
 	 */
 	readonly applyDirectorySnapshot: (snapshot: DirectorySnapshot) => void;
+	readonly applyDirectoryPage: (snapshot: DirectorySnapshot) => void;
 }
 
 /** One opening of one workspace's sheet; reopening, switching or closing starts a new one. */
@@ -136,14 +137,19 @@ export function useWorkspaceMembersController(
 			membershipPort === undefined ? null : createWorkspaceMembershipClient(membershipPort),
 		[membershipPort],
 	);
-	const { callerMemberships, answerCallerMembership, answerNoLongerManager, applyDirectory } =
-		useCallerMemberships({
-			membershipPort,
-			orderClock: props.orderClock,
-			onUnavailable: (): void => {
-				onStatus('Workspace memberships are unavailable.', 'destructive');
-			},
-		});
+	const {
+		callerMemberships,
+		answerCallerMembership,
+		answerNoLongerManager,
+		applyDirectory,
+		applyDirectoryPage,
+	} = useCallerMemberships({
+		membershipPort,
+		orderClock: props.orderClock,
+		onUnavailable: (): void => {
+			onStatus('Workspace memberships are unavailable.', 'destructive');
+		},
+	});
 	const [members, setMembers] = useState<MembersView | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [refusal, setRefusal] = useState<SheetMembershipRefusal | null>(null);
@@ -274,7 +280,11 @@ export function useWorkspaceMembersController(
 
 	/** A listing that says the caller lost a membership or a manager's role acts as an answer does. */
 	function applyDirectorySnapshot(snapshot: DirectorySnapshot): void {
-		for (const { workspaceId, before, after } of applyDirectory(snapshot)) {
+		applyMembershipChanges(applyDirectory(snapshot));
+	}
+
+	function applyMembershipChanges(changes: ReturnType<typeof applyDirectory>): void {
+		for (const { workspaceId, before, after } of changes) {
 			if (isActiveCallerMembership(before) && !isActiveCallerMembership(after)) {
 				// A non-owner's sheet closes (R8); the page says why, as for a `notMember` answer.
 				const wasOpen = isOpenOn(workspaceId);
@@ -523,6 +533,8 @@ export function useWorkspaceMembersController(
 		hiddenWorkspaceIds,
 		joinRequests: joinRequests.view,
 		applyDirectorySnapshot,
+		applyDirectoryPage: (snapshot: DirectorySnapshot): void =>
+			applyMembershipChanges(applyDirectoryPage(snapshot)),
 	};
 	if (client === null) return { ...always, panelProps: {}, membersSheetOpen: false };
 	const membershipClient = client;
