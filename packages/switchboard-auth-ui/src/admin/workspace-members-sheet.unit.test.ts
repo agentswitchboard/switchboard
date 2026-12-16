@@ -217,6 +217,32 @@ describe('WorkspaceMembersSheet', () => {
 		expect(reservedRole.selectedOptions[0]?.textContent).toBe('Workspace Member (reserved)');
 	});
 
+	it('keeps the manager role until an explicit demotion and withdraws stale consent', async (): Promise<void> => {
+		const onChangeMemberRole = vi.fn();
+		const props = buildSheetProps({ onChangeMemberRole });
+		const { sheet, rerenderSheet } = await renderSheetForRerender(props);
+		const demote = (): void => {
+			const select = requireSelect(sheet, 'Role for Grace Manager');
+			fireEvent.change(select, { target: { value: 'workspace_operator' } });
+			expect(select.value).toBe('workspace_manager');
+			const dialog = screen.getByRole('alertdialog', { name: 'Demote Grace Manager to Operator?' });
+			expect(dialog.textContent).toContain('staging');
+			expect(dialog.textContent).toContain('grace@example.test');
+			expect(onChangeMemberRole).not.toHaveBeenCalled();
+		};
+		demote();
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		demote();
+		rerenderSheet({
+			...props,
+			members: props.members.filter((member) => member.membershipId !== 'mem-02'),
+		});
+		rerenderSheet(props);
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		demote();
+		fireEvent.click(screen.getByRole('button', { name: 'Demote to Operator' }));
+		expect(onChangeMemberRole).toHaveBeenCalledExactlyOnceWith('mem-02', 'workspace_operator');
+	});
 	it('changes a role only to a different assignable role', async () => {
 		const onChangeMemberRole = vi.fn();
 		const sheet = await renderSheet(buildSheetProps({ onChangeMemberRole }));

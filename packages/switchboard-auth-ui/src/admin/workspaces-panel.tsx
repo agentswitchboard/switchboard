@@ -1,5 +1,6 @@
 import { useWorkbenchTier } from '@agent-collaboration/switchboard-ui/shell';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
+import { ArmedActionButton } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
@@ -28,6 +29,7 @@ import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import { cn } from 'cn';
 import {
 	AlertCircleIcon,
+	AlertTriangleIcon,
 	CheckIcon,
 	CopyIcon,
 	PlusIcon,
@@ -85,8 +87,7 @@ export interface MachineRevokeControlProps {
 	readonly revoking?: boolean;
 	readonly invalid?: boolean;
 	readonly onClearInvalid?: () => void;
-	/** @deprecated Valid enrollments always require confirmation. */
-	readonly requireConfirmation?: boolean;
+	readonly armDelayMs?: number;
 	/** Optional validator; when false, skips confirmation so `onSubmit` surfaces the inline error. */
 	readonly validate?: (enrollmentId: string) => boolean;
 	readonly onSubmit: (enrollmentId: string) => void;
@@ -240,6 +241,10 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 	if (machineRevokePicker !== undefined && confirmRevokeId !== null) setConfirmRevokeId(null);
 	const revoking = machineRevoke?.revoking === true;
 	const enrollmentId = machineRevoke?.value ?? internalEnrollmentId;
+	const trimmedId = enrollmentId.trim();
+	const candidateValid =
+		trimmedId.length > 0 &&
+		(machineRevoke?.validate === undefined || machineRevoke.validate(trimmedId));
 	const setEnrollmentId = (nextValue: string): void => {
 		if (machineRevoke?.onValueChange === undefined) setInternalEnrollmentId(nextValue);
 		else machineRevoke.onValueChange(nextValue);
@@ -491,16 +496,14 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 							className="flex flex-col gap-3"
 							onSubmit={(event): void => {
 								event.preventDefault();
-								const raw = new FormData(event.currentTarget).get('enrollmentId');
-								const candidate = typeof raw === 'string' ? raw.trim() : enrollmentId.trim();
-								if (
-									candidate.length > 0 &&
-									(machineRevoke.validate === undefined || machineRevoke.validate(candidate))
-								) {
-									setConfirmRevokeId(candidate);
+								if (revoking) return;
+								if (!candidateValid) {
+									machineRevoke.onSubmit(trimmedId);
 									return;
 								}
-								machineRevoke.onSubmit(candidate);
+								event.currentTarget
+									.querySelector<HTMLButtonElement>('[data-sb-confirm-phase]')
+									?.focus();
 							}}
 						>
 							<div className="flex flex-col gap-1.5">
@@ -529,10 +532,29 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 								</p>
 							</div>
 							<div className="flex">
-								<Button type="submit" variant="destructive" disabled={revoking}>
-									{revoking ? <Spinner /> : <ShieldOffIcon className="size-4" aria-hidden="true" />}
-									<span>{revoking ? 'Revoking…' : 'Revoke machine'}</span>
-								</Button>
+								{candidateValid ? (
+									<ArmedActionButton
+										key={trimmedId}
+										label="Revoke machine"
+										armedLabel="Confirm revoke"
+										pendingLabel="Revoking…"
+										confirmedLabel="Revoked"
+										variant="destructive"
+										armedVariant="destructive-solid"
+										tone="destructive"
+										icon={<ShieldOffIcon className="size-3.5" aria-hidden="true" />}
+										armedIcon={<AlertTriangleIcon className="size-3.5" aria-hidden="true" />}
+										size="sm"
+										pending={revoking}
+										armDelayMs={machineRevoke.armDelayMs ?? 500}
+										onConfirm={(): void => setConfirmRevokeId(trimmedId)}
+									/>
+								) : (
+									<Button type="submit" variant="destructive" size="sm" disabled={revoking}>
+										<ShieldOffIcon className="size-3.5" aria-hidden="true" />
+										<span>Revoke machine</span>
+									</Button>
+								)}
 							</div>
 						</form>
 					</section>

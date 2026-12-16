@@ -332,7 +332,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 					size={compactActions ? 'icon' : 'sm'}
 					onClick={props.onOpenMachinesDrawer}
 				>
-					<CpuIcon className="size-3.5" />
+					<CpuIcon className="size-3.5" aria-hidden="true" />
 					{compactActions ? null : <span>{enrolledLabel}</span>}
 				</Button>
 			</IconTooltip>
@@ -343,7 +343,7 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 					size={compactActions ? 'icon' : 'sm'}
 					onClick={handleEnrollMac}
 				>
-					<PlusIcon className="size-3.5" />
+					<PlusIcon className="size-3.5" aria-hidden="true" />
 					{compactActions ? null : <span>Enroll Mac</span>}
 				</Button>
 			</IconTooltip>

@@ -14,6 +14,8 @@ import {
 } from '#sign-in-core/pages/islands/organization-people-management';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
+import { armDestructiveButton } from './workspace-members-test-harness';
+
 const organizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a1');
 const otherOrganizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a2');
 let root: Root;
@@ -69,6 +71,14 @@ async function render(
 			}),
 		);
 	});
+}
+async function openRemovalDialog(): Promise<void> {
+	await armDestructiveButton('Remove member@example.invalid');
+	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+	await click('Confirm remove');
+	expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+		'member@example.invalid',
+	);
 }
 function button(label: string): HTMLButtonElement {
 	const found = [...document.querySelectorAll('button')].find(
@@ -418,8 +428,8 @@ async function overlapInviteAndRemove(central: ReturnType<typeof managedTranspor
 		'the invite asks for confirmation',
 		() => document.getElementById('step-up') !== null,
 	);
-	await click('Remove member@example.invalid');
-	await click('Remove');
+	await openRemovalDialog();
+	await click('Remove member');
 	await until('the removal was refused too', () => central.removed.length === 1);
 	await until('both are waiting', () => inviteButton().textContent === 'Sending…', 20);
 }
@@ -490,9 +500,9 @@ it('removes a member only after Remove is confirmed, without looking them up, th
 	);
 
 	// Act
-	await click('Remove member@example.invalid');
+	await openRemovalDialog();
 	const removedBeforeConfirming = central.removed.length;
-	await click('Remove');
+	await click('Remove member');
 	await until('the removal settled', () => text('#remove-member-status') !== '');
 
 	// Assert
@@ -504,7 +514,7 @@ it('removes a member only after Remove is confirmed, without looking them up, th
 	expect(document.querySelector('[aria-label="Remove owner@example.invalid"]')).toBeNull();
 });
 
-it('keeps the member when Keep is chosen, and shows a refused removal inline', async () => {
+it('keeps the member when Cancel is chosen, and shows a refused removal inline', async () => {
 	// Arrange
 	const central = managedTransport({
 		removals: [{ kind: 'refused', reason: 'owner-removal-not-allowed' }],
@@ -515,15 +525,15 @@ it('keeps the member when Keep is chosen, and shows a refused removal inline', a
 	);
 
 	// Act
-	await click('Remove member@example.invalid');
-	await click('Keep');
-	const removedAfterKeep = central.removed.length;
-	await click('Remove member@example.invalid');
-	await click('Remove');
+	await openRemovalDialog();
+	await click('Cancel');
+	const removedAfterCancel = central.removed.length;
+	await openRemovalDialog();
+	await click('Remove member');
 	await until('the removal settled', () => text('#remove-member-status') !== '');
 
 	// Assert
-	expect(removedAfterKeep).toBe(0);
+	expect(removedAfterCancel).toBe(0);
 	expect(document.querySelector('#remove-member-status')?.getAttribute('role')).toBe('alert');
 	expect(text('#remove-member-status')).toBe('Owners cannot be removed.');
 	expect(central.listed).toEqual([0]);

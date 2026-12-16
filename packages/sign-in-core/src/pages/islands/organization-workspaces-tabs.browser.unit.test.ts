@@ -6,7 +6,7 @@ import { workbenchLayoutStorageKey } from '@agent-collaboration/switchboard-ui/s
 import { createElement, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { z } from 'zod';
 
@@ -15,7 +15,11 @@ import {
 	scriptedBoardCentral,
 	type SentBoardFrame,
 } from '#sign-in-core/pages/islands/board-central-test-harness';
-import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
+import {
+	LiveSwitchboardShell,
+	SignedInAppShell,
+	signedInPersonLink,
+} from '#sign-in-core/pages/islands/live-switchboard-shell';
 import {
 	OrganizationWorkspacesTabs,
 	readWorkspacesSubTab,
@@ -23,6 +27,9 @@ import {
 	type WorkspacesSubTab,
 } from '#sign-in-core/pages/islands/organization-workspaces-tabs';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
+
+import { renderOrganizationAdminIsland } from './organization-admin-island';
+import { signedInAppStateSchema } from './sign-in-island-state';
 
 const PHONE_VIEWPORT = { width: 390, height: 844 } as const;
 const DESKTOP_VIEWPORT = { width: 1280, height: 800 } as const;
@@ -229,6 +236,59 @@ afterEach(async () => {
 });
 
 describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
+	it('aligns the portaled Workspaces underline and triggers with the desktop shell', async (): Promise<void> => {
+		await page.viewport(1440, 900);
+		const state = signedInAppStateSchema.parse({
+			kind: 'signed-in-app',
+			centralWebSocketOrigin: null,
+			navigation,
+			initialRouteContext: {
+				kind: 'organization-admin',
+				viewerPersonId: 'viewer',
+				operationId: threadId,
+			},
+		});
+
+		const open = vi
+			.spyOn(signedInPersonLink, 'openPersonLink')
+			.mockResolvedValue({ kind: 'not-opened' });
+		const root = createRoot(document.body.appendChild(document.createElement('div')));
+		try {
+			root.render(
+				createElement(
+					SignedInAppShell,
+					{ navigation: state.navigation },
+					renderOrganizationAdminIsland(state),
+				),
+			);
+			const list = page.getByRole('tablist', { name: 'Workspaces view' });
+			await expect.element(list).toBeVisible();
+			const element = list.element();
+			const bar = element.closest('[data-sb-top-bar="desktop"]');
+			const indicator = element.querySelector('[data-slot="tabs-indicator"]');
+			if (!bar || !indicator) throw new Error('Missing desktop top bar or indicator');
+			expect(
+				element.matches(
+					'[data-workspaces-switch] [data-slot="tabs-list"][data-placement="topbar"]',
+				),
+			).toBe(true);
+			expect(getComputedStyle(element).borderBottomWidth).toBe('0px');
+			const bounds = bar.getBoundingClientRect();
+			expect(bounds.height).toBe(52);
+			const height = element.getBoundingClientRect().height;
+			expect(Math.abs(height - bounds.height)).toBeLessThanOrEqual(1);
+			const triggers = list.getByRole('tab').elements();
+			expect(triggers).toHaveLength(2);
+			for (const trigger of triggers)
+				expect(Math.abs(trigger.getBoundingClientRect().height - height)).toBeLessThanOrEqual(1);
+			await expect
+				.poll(() => Math.abs(indicator.getBoundingClientRect().bottom - bounds.bottom))
+				.toBeLessThanOrEqual(1);
+		} finally {
+			root.unmount();
+			open.mockRestore();
+		}
+	});
 	it('opens a URL with no tab on Boards & Inbox, reading the Boards, with Manage mounted behind it', async () => {
 		const central = boardCentral();
 		mountWorkspacesPage(central, readWorkspacesSubTab(''));
@@ -284,7 +344,7 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		{ label: 'desktop', viewport: DESKTOP_VIEWPORT },
 		{ label: 'phone', viewport: PHONE_VIEWPORT },
 	])(
-		'titles the page Workspaces once with the sub-tabs right-aligned beside it ($label)',
+		'titles the standalone page once with a full-width underline below it ($label)',
 		async ({ viewport }) => {
 			await page.viewport(viewport.width, viewport.height);
 			mountWorkspacesPage(boardCentral(), 'boards');
@@ -297,10 +357,11 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 			const tabsBox = page.getByRole('tablist', { name: 'Workspaces view' }).element();
 			const tabsRect = tabsBox.getBoundingClientRect();
 			const rowRect = tabsBox.parentElement?.getBoundingClientRect();
-			// Right-aligned: the tab list ends at its header row's right edge, right of the title.
+			expect(tabsBox.getAttribute('data-underline-placement')).toBe('page');
 			expect(rowRect).toBeDefined();
 			expect(Math.abs((rowRect?.right ?? 0) - tabsRect.right)).toBeLessThanOrEqual(1);
-			expect(tabsRect.left).toBeGreaterThanOrEqual(headingBox.right);
+			expect(Math.abs((rowRect?.left ?? 0) - tabsRect.left)).toBeLessThanOrEqual(1);
+			expect(tabsRect.top).toBeGreaterThanOrEqual(headingBox.bottom);
 			expect(document.documentElement.scrollWidth - window.innerWidth).toBeLessThanOrEqual(0);
 		},
 	);
@@ -460,7 +521,7 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		});
 		await expect.element(page.getByRole('button', { name: /^Release checklist/u })).toBeVisible();
 		const tabList = page.getByRole('tablist', { name: 'Workspaces view' }).element();
-		expect(tabList.classList.contains('grid-flow-col')).toBe(true);
+		expect(tabList.classList.contains('flex')).toBe(true);
 		expect(tabList.classList.contains('w-fit')).toBe(false);
 		const tabTops = ['Boards & Inbox', 'Manage', 'Portal'].map((name) =>
 			Math.round(page.getByRole('tab', { name }).element().getBoundingClientRect().top),
@@ -486,12 +547,12 @@ describe('Workspaces Boards & Inbox | Manage in real Chromium', () => {
 		expect(document.querySelector('[data-sb-view="boards-inbox"]')?.checkVisibility()).toBe(true);
 	});
 
-	it('keeps the two built-in tabs in their fitted layout when the host adds none', async () => {
+	it('keeps the two built-in tabs in a full-width page list when the host adds none', async () => {
 		mountWorkspacesPage(boardCentral(), 'boards');
 
 		await expect.element(page.getByRole('tab', { name: 'Manage' })).toBeVisible();
 		const tabList = page.getByRole('tablist', { name: 'Workspaces view' });
-		expect(tabList.element().classList.contains('w-fit')).toBe(true);
+		expect(tabList.element().classList.contains('w-full')).toBe(true);
 		expect(tabList.getByRole('tab').elements()).toHaveLength(2);
 	});
 

@@ -245,7 +245,7 @@ export function ApprovalBootstrapView(props: {
 											? 'positive'
 											: application.status === 'failed'
 												? 'destructive'
-												: 'accent'
+												: 'warning'
 									}
 								>
 									{application.status}

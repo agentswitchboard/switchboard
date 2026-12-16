@@ -421,12 +421,6 @@ function OrganizationPeopleContent(props: {
 							message: removed.words,
 						}
 			}
-			onAskRemoveMember={(memberEmail): void => {
-				setRemoval({ kind: 'confirming', email: memberEmail });
-			}}
-			onKeepMember={(): void => {
-				setRemoval({ kind: 'idle' });
-			}}
 			onConfirmRemoveMember={(memberEmail): void => {
 				void handleRemoveMember(memberEmail);
 			}}

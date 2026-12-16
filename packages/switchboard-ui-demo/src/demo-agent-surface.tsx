@@ -19,7 +19,7 @@ import {
 	type SwitchboardDestination,
 	type WorkbenchTier,
 } from '@agent-collaboration/switchboard-ui';
-import { ArrowUpIcon, SparklesIcon } from 'lucide-react';
+import { ArrowUpIcon, PlusIcon, SparklesIcon } from 'lucide-react';
 import {
 	useCallback,
 	useEffect,
@@ -188,7 +188,8 @@ function WorkspaceDraftCard(props: {
 						Cancel
 					</Button>
 					<Button type="button" size="sm" onClick={props.onCreate}>
-						+ Create workspace
+						<PlusIcon className="size-3.5" aria-hidden="true" />
+						<span>Create workspace</span>
 					</Button>
 				</div>
 			</div>

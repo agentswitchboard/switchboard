@@ -3,6 +3,7 @@ import {
 	type ApprovalsViewMode,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
 import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
+import { ListIcon, SquareIcon } from 'lucide-react';
 import { useMemo, useState, type ReactElement } from 'react';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
@@ -35,10 +36,12 @@ export function SignedInApprovals(props: {
 			>
 				<TabsList aria-label="Approvals view" layout="fit">
 					<TabsTrigger size="sm" value="all">
-						View all
+						<ListIcon className="size-3.5" aria-hidden="true" />
+						<span>View all</span>
 					</TabsTrigger>
 					<TabsTrigger size="sm" value="focus">
-						Single card
+						<SquareIcon className="size-3.5" aria-hidden="true" />
+						<span>Single card</span>
 					</TabsTrigger>
 				</TabsList>
 			</Tabs>

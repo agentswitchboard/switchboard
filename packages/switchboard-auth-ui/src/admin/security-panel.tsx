@@ -3,6 +3,7 @@ import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { ConfirmedDestructiveButton } from '@agent-collaboration/switchboard-ui/ui/confirmed-destructive-button';
+import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
@@ -167,6 +168,9 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 	const [draftName, setDraftName] = useState('');
 	const [renameError, setRenameError] = useState<string | null>(null);
 	const [savingRename, setSavingRename] = useState(false);
+	const [confirmReplaceTotpOpen, setConfirmReplaceTotpOpen] = useState(false);
+	if (confirmReplaceTotpOpen && (totpStatus !== 'enrolled' || !props.onSetupTotp))
+		setConfirmReplaceTotpOpen(false);
 	const isOnlyPasskey = props.passkeys.length <= 1;
 
 	const startRename = (passkey: PasskeyListItem): void => {
@@ -415,7 +419,10 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 															disabled={props.passkeyBusy === true}
 															dialogTitle={`Remove passkey "${passkey.name}"?`}
 															dialogDescription="You will no longer be able to sign in or confirm owner actions with this passkey."
-															dialogTarget={{ label: passkey.name, subtitle: passkeyMeta }}
+															dialogTarget={{
+																label: passkey.name,
+																...(passkeyMeta.length > 0 ? { subtitle: passkeyMeta } : {}),
+															}}
 															dialogConsequences={[
 																'This passkey stops working for sign-in.',
 																'You cannot use it to confirm owner actions.',
@@ -475,7 +482,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 												type="button"
 												variant="secondary"
 												size="sm"
-												onClick={props.onSetupTotp}
+												onClick={(): void => setConfirmReplaceTotpOpen(true)}
 											>
 												<SmartphoneIcon className="size-3.5" aria-hidden="true" />
 												<span>Replace app</span>
@@ -572,6 +579,22 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 				</Card>
 			</div>
 
+			<DestructiveConfirmDialog
+				severity="warning"
+				open={confirmReplaceTotpOpen}
+				onOpenChange={setConfirmReplaceTotpOpen}
+				title="Replace authenticator app?"
+				summary="Setting up a new authenticator app replaces your current verification codes once verified."
+				target={{ label: 'Authenticator App', subtitle: 'Currently enabled' }}
+				consequences={[
+					'Your current authenticator app stops working once the new app is verified.',
+					'You will scan a new QR code or enter a new setup key.',
+				]}
+				reversibility="You can replace your authenticator app again at any time from Security."
+				confirmLabel="Continue to setup"
+				confirmIcon={<SmartphoneIcon className="size-3.5" aria-hidden="true" />}
+				onConfirm={(): void => props.onSetupTotp?.()}
+			/>
 			{props.factorActionSlot !== undefined ? props.factorActionSlot : null}
 
 			{props.linkedAccounts !== undefined ? (

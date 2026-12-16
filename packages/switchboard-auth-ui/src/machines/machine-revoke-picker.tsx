@@ -1,10 +1,12 @@
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
+import { ArmedActionButton } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import {
+	AlertTriangleIcon,
 	KeyboardIcon,
 	ListIcon,
 	RefreshCwIcon,
@@ -28,6 +30,7 @@ import type { OrganizationMachineSummary } from './machine-list-schema';
 import { PresenceBadge } from './machine-row';
 
 export interface MachineRevokePickerProps {
+	readonly armDelayMs?: number;
 	readonly machines: readonly OrganizationMachineSummary[];
 	readonly loading?: boolean;
 	readonly unavailableMessage?: string | null;
@@ -302,25 +305,25 @@ export function MachineRevokePicker(props: MachineRevokePickerProps): ReactEleme
 							{manual ? 'Choose from list' : 'Enter enrollment ID manually'}
 						</Button>
 					) : null}
-					<Button
-						type="button"
+					<ArmedActionButton
+						key={target?.enrollmentId ?? 'none'}
+						label="Revoke selected machine"
+						armedLabel="Confirm revoke"
+						pendingLabel="Revoking…"
+						confirmedLabel="Revoked"
 						variant="destructive"
+						armedVariant="destructive-solid"
+						tone="destructive"
+						icon={<ShieldOffIcon className="size-3.5" aria-hidden="true" />}
+						armedIcon={<AlertTriangleIcon className="size-3.5" aria-hidden="true" />}
 						size="sm"
 						disabled={!target}
-						onClick={(): void => setConfirming(target)}
-					>
-						{operation.kind === 'revoking' ? (
-							<>
-								<Spinner aria-hidden="true" />
-								Revoking…
-							</>
-						) : (
-							<>
-								<ShieldOffIcon className="size-3.5" aria-hidden="true" />
-								Revoke selected machine
-							</>
-						)}
-					</Button>
+						pending={operation.kind === 'revoking'}
+						armDelayMs={props.armDelayMs ?? 500}
+						onConfirm={(): void => {
+							if (target) setConfirming(target);
+						}}
+					/>
 				</div>
 				{confirming && target ? (
 					<MachineRevokeDialog

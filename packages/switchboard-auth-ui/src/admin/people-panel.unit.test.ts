@@ -62,3 +62,38 @@ it('keeps the exact member removal message on the matching alert or status', ():
 	expect(success.textContent).toBe('Removed.');
 	expect(success.classList.contains('bg-positive-tint')).toBe(true);
 });
+
+it('requires arming and consent without triggering a lookup on the member row', (): void => {
+	const onConfirmRemoveMember = vi.fn();
+	const onLookupEmail = vi.fn();
+	const email = 'member@example.invalid';
+	const props = {
+		members: [{ id: 'member', name: 'Robin', email, roleLabel: 'Member', removable: true }],
+		organizationName: 'Research',
+		armDelayMs: 0,
+		onConfirmRemoveMember,
+		onLookupEmail,
+	};
+	const { rerender } = render(createElement(PeoplePanel, props));
+	const trigger = screen.getByRole('button', { name: `Remove ${email}` });
+	expect(trigger.classList).not.toContain('h-auto');
+	const open = (): void => {
+		fireEvent.click(trigger);
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		const armed = screen.getByRole('button', { name: 'Confirm remove' });
+		expect(armed.classList).toContain('whitespace-normal');
+		fireEvent.click(armed);
+		expect(
+			screen.getByRole('alertdialog', { name: 'Remove Robin from Research?' }).textContent,
+		).toContain(email);
+	};
+	open();
+	fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+	open();
+	expect(onConfirmRemoveMember).not.toHaveBeenCalled();
+	fireEvent.click(screen.getByRole('button', { name: 'Remove member' }));
+	expect(onConfirmRemoveMember).toHaveBeenCalledExactlyOnceWith(email);
+	expect(onLookupEmail).not.toHaveBeenCalled();
+	rerender(createElement(PeoplePanel, { ...props, removal: { kind: 'removing', email } }));
+	expect(screen.getByRole('button', { name: 'Removing…' }).hasAttribute('disabled')).toBe(true);
+});

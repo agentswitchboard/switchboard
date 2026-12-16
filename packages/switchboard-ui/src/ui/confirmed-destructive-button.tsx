@@ -113,7 +113,10 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 				aria-busy={isArming || pending ? true : undefined}
 				aria-label={iconOnlyResting ? triggerLabel : undefined}
 				phoneHitbox={props.phoneHitbox === true}
-				className={cn(props.wrap === true ? WRAPPING_BUTTON_CLASS : undefined, props.className)}
+				className={cn(
+					props.wrap === true && !iconOnlyResting ? WRAPPING_BUTTON_CLASS : undefined,
+					props.className,
+				)}
 				onBlur={handleBlur}
 				onClick={(): void => {
 					if (disabled || dialogOpen) return;

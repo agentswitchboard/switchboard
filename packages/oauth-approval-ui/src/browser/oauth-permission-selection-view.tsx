@@ -169,7 +169,7 @@ function PermissionApplicationSection(props: {
 														<Badge variant="composer">Suggested</Badge>
 													) : null}
 													{recommended.has(group.groupId) ? (
-														<Badge variant="accent">Recommended</Badge>
+														<Badge variant="info">Recommended</Badge>
 													) : null}
 												</div>
 												<small className="text-xs text-faint-foreground">{group.warning}</small>

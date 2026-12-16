@@ -26,7 +26,8 @@ import {
 	type AgentSurfaceLocation,
 	type WorkbenchTier,
 } from '@agent-collaboration/switchboard-ui';
-import { CheckCircle2Icon, FolderPlusIcon, ShieldIcon } from 'lucide-react';
+import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
+import { CheckCircle2Icon, Trash2Icon, FolderPlusIcon, ShieldIcon } from 'lucide-react';
 import {
 	useState,
 	useRef,
@@ -165,6 +166,8 @@ function AgentSurfaceHostScope(
 		openness: props.initialOpen ? 'open' : 'folded',
 	}));
 	const [task, setTaskState] = useState<AgentTask | null>(initialTask);
+	const [confirmDiscardDraftOpen, setConfirmDiscardDraftOpen] = useState(false);
+	if (confirmDiscardDraftOpen && !task?.draft) setConfirmDiscardDraftOpen(false);
 	const [inputText, setInputText] = useState('');
 	const [selectedMatchIndex, setSelectedMatchIndex] = useState<number | null>(null);
 
@@ -533,8 +536,8 @@ function AgentSurfaceHostScope(
 						notice={notice}
 						limitReached={exchange.limitReached}
 						onNewTask={() => {
-							if (!task.draft || window.confirm('Discard this draft and start a new task?'))
-								clearTaskOnly();
+							if (task.draft) setConfirmDiscardDraftOpen(true);
+							else clearTaskOnly();
 						}}
 					/>
 				)
@@ -584,6 +587,22 @@ function AgentSurfaceHostScope(
 			) : null}
 			{portalNode === null ? null : createPortal(frame, portalNode)}
 			{commit.dialog}
+			<DestructiveConfirmDialog
+				severity="warning"
+				open={confirmDiscardDraftOpen}
+				onOpenChange={setConfirmDiscardDraftOpen}
+				title="Discard draft and start a new task?"
+				summary="Starting a new task clears the current task conversation and its unsaved draft."
+				target={{ label: surfaceTitle ?? 'Current draft' }}
+				consequences={[
+					'The current task conversation and unsaved draft edits are cleared.',
+					'You will start a fresh task with an empty prompt.',
+				]}
+				reversibility="You can ask Switchboard to draft the change again in a new task."
+				confirmLabel="Discard draft"
+				confirmIcon={<Trash2Icon className="size-3.5" aria-hidden="true" />}
+				onConfirm={clearTaskOnly}
+			/>
 		</>
 	);
 }

@@ -6,6 +6,7 @@ import {
 	TabsList,
 	TabsTrigger,
 } from '@agent-collaboration/switchboard-ui/ui/tabs';
+import { InboxIcon, SlidersHorizontalIcon } from 'lucide-react';
 import { lazy, useState, Suspense, type ReactNode, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -20,6 +21,7 @@ export type WorkspacesSubTab = 'boards' | 'manage';
 export interface WorkspacesExtraTab<ExtraTabId extends string> {
 	readonly id: ExtraTabId;
 	readonly label: string;
+	readonly icon?: ReactNode;
 	readonly content: ReactNode;
 }
 
@@ -70,7 +72,7 @@ function BoardsLoading(): ReactElement {
 }
 
 /**
- * Workspaces' page title with its segmented `Boards & Inbox | Manage` (and any host-added tabs)
+ * Workspaces' page title with its underlined `Boards & Inbox | Manage` (and any host-added tabs)
  * beside it. The title is the page's only `<h1>`: Manage is rendered with `pageTitleFromHost` so
  * it adds none of its own. Manage (the existing panel) stays mounted under
  * either tab, so its listing (which supplies Boards its workspaces), sheets and `#status` keep their
@@ -101,15 +103,22 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 	const phone = useWorkbenchTier(undefined) === 'phone';
 	const inShell = props.topbarSlot !== undefined;
 	const switcher = (
-		<TabsList aria-label="Workspaces view" layout={extraTabs.length > 0 ? 'inline' : 'fit'}>
+		<TabsList
+			aria-label="Workspaces view"
+			variant="underline"
+			placement={inShell && !phone ? 'topbar' : 'page'}
+		>
 			<TabsTrigger size="sm" value="boards">
-				Boards & Inbox
+				<InboxIcon className="size-3.5" aria-hidden="true" />
+				<span>Boards & Inbox</span>
 			</TabsTrigger>
 			<TabsTrigger size="sm" value="manage">
-				Manage
+				<SlidersHorizontalIcon className="size-3.5" aria-hidden="true" />
+				<span>Manage</span>
 			</TabsTrigger>
-			{extraTabs.map(({ id, label }) => (
+			{extraTabs.map(({ id, label, icon }) => (
 				<TabsTrigger size="sm" key={id} value={id}>
+					{icon}
 					{label}
 				</TabsTrigger>
 			))}

@@ -1,7 +1,8 @@
 import { cn } from 'cn';
+import { AlertTriangleIcon } from 'lucide-react';
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
 
-import { Alert } from './alert';
+import { Alert, AlertTitle, AlertDescription } from './alert';
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -25,6 +26,10 @@ export interface DestructiveConfirmDialogTarget {
 	readonly metadata?: readonly DestructiveConfirmDialogMetadataRow[];
 }
 
+export type DestructiveConfirmDialogBlockedNotice =
+	| string
+	| { readonly title: string; readonly description: string };
+
 export interface DestructiveConfirmDialogProps {
 	readonly open: boolean;
 	readonly onOpenChange: (open: boolean) => void;
@@ -35,7 +40,8 @@ export interface DestructiveConfirmDialogProps {
 	readonly consequences: readonly [string, ...string[]];
 	readonly reversibility: string;
 	readonly escalationWarning?: string | undefined;
-	readonly blockedNotice?: string | undefined;
+	readonly onCancel?: () => void;
+	readonly blockedNotice?: DestructiveConfirmDialogBlockedNotice | undefined;
 	readonly details?: ReactNode;
 	readonly confirmLabel: string;
 	readonly confirmIcon: ReactNode;
@@ -77,7 +83,13 @@ export function DestructiveConfirmDialog(props: DestructiveConfirmDialogProps): 
 	}
 	const { target } = props;
 	return (
-		<AlertDialog open={props.open} onOpenChange={props.onOpenChange}>
+		<AlertDialog
+			open={props.open}
+			onOpenChange={(nextOpen: boolean): void => {
+				if (!nextOpen) props.onCancel?.();
+				props.onOpenChange(nextOpen);
+			}}
+		>
 			<AlertDialogContent>
 				<div className="flex max-h-96 min-w-0 flex-col gap-3 overflow-y-auto text-sm wrap-anywhere">
 					<AlertDialogHeader>
@@ -123,7 +135,18 @@ export function DestructiveConfirmDialog(props: DestructiveConfirmDialogProps): 
 					{props.escalationWarning === undefined ? null : (
 						<Alert variant="warning">{props.escalationWarning}</Alert>
 					)}
-					{props.blockedNotice === undefined ? null : (
+					{props.blockedNotice === undefined ? null : typeof props.blockedNotice === 'object' ? (
+						<Alert variant="destructive">
+							<AlertTriangleIcon
+								className="mt-0.5 size-4 shrink-0 text-destructive"
+								aria-hidden="true"
+							/>
+							<div>
+								<AlertTitle>{props.blockedNotice.title}</AlertTitle>
+								<AlertDescription>{props.blockedNotice.description}</AlertDescription>
+							</div>
+						</Alert>
+					) : (
 						<Alert variant="destructive">{props.blockedNotice}</Alert>
 					)}
 				</div>

@@ -2,6 +2,7 @@ import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { ConfirmedDestructiveButton } from '@agent-collaboration/switchboard-ui/ui/confirmed-destructive-button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
@@ -13,7 +14,6 @@ import {
 	TableHeader,
 	TableRow,
 } from '@agent-collaboration/switchboard-ui/ui/table';
-import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import {
 	AlertCircleIcon,
 	CheckCircle2Icon,
@@ -43,7 +43,6 @@ export interface PersonInvitationRow {
 
 export type MemberRemovalState =
 	| { readonly kind: 'idle' }
-	| { readonly kind: 'confirming'; readonly email: string }
 	| { readonly kind: 'removing'; readonly email: string };
 
 export interface PeoplePaginationProps {
@@ -92,8 +91,7 @@ export interface PeoplePanelProps {
 	} | null;
 	readonly stepUpSlot?: ReactNode;
 	readonly onLookupEmail?: (email: string) => void;
-	readonly onAskRemoveMember?: (email: string) => void;
-	readonly onKeepMember?: () => void;
+	readonly armDelayMs?: number;
 	readonly onConfirmRemoveMember?: (email: string) => void;
 }
 
@@ -198,59 +196,42 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 							) : (
 								props.members.map((member) => {
 									const removal = props.removal ?? { kind: 'idle' };
-									const thisRow = removal.kind !== 'idle' && removal.email === member.email;
-									const confirmingRemove = thisRow && removal.kind === 'confirming';
-									const removing = thisRow && removal.kind === 'removing';
-
+									const removing = removal.kind === 'removing' && removal.email === member.email;
 									const removeControl =
-										member.removable === true && props.onAskRemoveMember !== undefined ? (
-											confirmingRemove ? (
-												<span className="flex items-center gap-1" onClick={stopRowPropagation}>
-													<Button
-														type="button"
-														size="xs"
-														variant="destructive"
-														onClick={(): void => {
-															props.onConfirmRemoveMember?.(member.email);
-														}}
-													>
+										member.removable === true && props.onConfirmRemoveMember !== undefined ? (
+											<span onClick={stopRowPropagation}>
+												<ConfirmedDestructiveButton
+													label={`Remove ${member.email}`}
+													armedLabel="Confirm remove"
+													pendingLabel="Removing…"
+													iconOnly
+													wrap
+													phoneHitbox
+													size="xs"
+													icon={<UserMinusIcon className="size-3.5" aria-hidden="true" />}
+													armDelayMs={props.armDelayMs ?? 500}
+													pending={removing}
+													disabled={removal.kind === 'removing'}
+													dialogTitle={`Remove ${member.name} from ${props.organizationName ?? 'this organization'}?`}
+													dialogDescription="This removes their access to this organization and its workspaces."
+													dialogTarget={{
+														label: member.name,
+														subtitle: member.email,
+														metadata: [{ label: 'Role', value: member.roleLabel }],
+													}}
+													dialogConsequences={[
+														'They immediately lose access to this organization and every workspace in it.',
+														'Active sessions in this organization stop working.',
+													]}
+													dialogReversibility="An organization owner can invite them again later."
+													dialogConfirmLabel="Remove member"
+													dialogConfirmIcon={
 														<UserMinusIcon className="size-3.5" aria-hidden="true" />
-														<span>Remove</span>
-													</Button>
-													<Button
-														type="button"
-														size="xs"
-														variant="ghost"
-														onClick={(): void => {
-															props.onKeepMember?.();
-														}}
-													>
-														Keep
-													</Button>
-												</span>
-											) : (
-												<IconTooltip label="Remove from organization" side="top">
-													<Button
-														type="button"
-														size="icon-xs"
-														variant="ghost"
-														aria-label={`Remove ${member.email}`}
-														disabled={removal.kind === 'removing'}
-														onClick={(event): void => {
-															event.stopPropagation();
-															props.onAskRemoveMember?.(member.email);
-														}}
-													>
-														{removing ? (
-															<Spinner />
-														) : (
-															<UserMinusIcon className="size-3.5" aria-hidden="true" />
-														)}
-													</Button>
-												</IconTooltip>
-											)
+													}
+													onConfirm={(): void => props.onConfirmRemoveMember?.(member.email)}
+												/>
+											</span>
 										) : null;
-
 									const emailCell =
 										props.onLookupEmail !== undefined ? (
 											<button

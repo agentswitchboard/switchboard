@@ -95,7 +95,18 @@ const clickTargets = extract((state): LabelledClickTarget[] => {
 			),
 			view,
 		),
-		...labelledTargets('revokeMachine', inScope('#revoke-machine button[type="submit"]'), view),
+		...labelledTargets(
+			'revokeMachine',
+			inScope(
+				'#revoke-machine button[type="submit"], #revoke-machine button[data-sb-confirm-phase="idle"]',
+			),
+			view,
+		),
+		...labelledTargets(
+			'confirmRevoke',
+			inScope('#revoke-machine button[data-sb-confirm-phase="armed"]'),
+			view,
+		),
 		...labelledTargets('joinRequestDecision', inScope('[data-sb-join-request] button'), view),
 		...labelledTargets(
 			'dialogControl',
@@ -121,6 +132,7 @@ export const adminActions = actions((): Tree<ActionTemplate> =>
 					joinWorkspace: 1,
 					newWorkspace: 2,
 					revokeMachine: 3,
+					confirmRevoke: 12,
 					joinRequestDecision: 3,
 					dialogControl: 4,
 					peopleRemoval: 2,

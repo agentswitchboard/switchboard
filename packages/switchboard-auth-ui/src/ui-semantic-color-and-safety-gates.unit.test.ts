@@ -54,7 +54,7 @@ function populated(expr: ts.Expression): boolean {
 	return !['null', 'undefined', 'false'].includes(expr.getText());
 }
 
-function checkElement(node: Opening, auth: boolean): Gate | undefined {
+function checkElement(node: Opening, checkConfirmation: boolean): Gate | undefined {
 	const tag = node.tagName.getText();
 	const values = (name: string): string[] => strings(attribute(node, name)?.initializer);
 	if (tag === 'Badge' && values('variant').includes('accent')) return 'accent badge';
@@ -68,7 +68,10 @@ function checkElement(node: Opening, auth: boolean): Gate | undefined {
 		)
 	)
 		return 'handmade success alert';
-	if (auth && (tag === 'DestructiveConfirmDialog' || tag === 'ConfirmedDestructiveButton')) {
+	if (
+		checkConfirmation &&
+		(tag === 'DestructiveConfirmDialog' || tag === 'ConfirmedDestructiveButton')
+	) {
 		const direct = tag === 'DestructiveConfirmDialog';
 		if (
 			!complete(node, direct ? 'consequences' : 'dialogConsequences') ||
@@ -80,7 +83,7 @@ function checkElement(node: Opening, auth: boolean): Gate | undefined {
 }
 
 // Bind each file without the DOM library so an unbound identifier has no declaration.
-function violations(source: string, auth = true, file = 'fixture.tsx'): Gate[] {
+function violations(source: string, checkConfirmation = true, file = 'fixture.tsx'): Gate[] {
 	const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
 	const failures: Gate[] = [];
 	let checker: ts.TypeChecker | undefined;
@@ -106,28 +109,55 @@ function violations(source: string, auth = true, file = 'fixture.tsx'): Gate[] {
 		}
 		return checker.getSymbolAtLocation(target) === undefined;
 	}
+	function isAccentBadge(call: ts.CallExpression): boolean {
+		const options = call.arguments[0];
+		return (
+			call.expression.getText() === 'badgeVariants' &&
+			options !== undefined &&
+			ts.isObjectLiteralExpression(options) &&
+			options.properties.some(
+				(prop) =>
+					ts.isPropertyAssignment(prop) &&
+					(ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) &&
+					prop.name.text === 'variant' &&
+					strings(prop.initializer).includes('accent'),
+			)
+		);
+	}
 	function visit(node: ts.Node): void {
 		if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-			const failure = checkElement(node, auth);
+			const failure = checkElement(node, checkConfirmation);
 			if (failure) failures.push(failure);
 		}
-		if (ts.isCallExpression(node) && isGlobalConfirm(node)) failures.push('global confirm');
+		if (ts.isCallExpression(node)) {
+			if (isGlobalConfirm(node)) failures.push('global confirm');
+			if (isAccentBadge(node)) failures.push('accent badge');
+		}
 		ts.forEachChild(node, visit);
 	}
 	visit(tree);
 	return failures;
 }
 
-it('checks semantic colors and confirmation safety in both UI packages', (): void => {
+it('checks semantic colors and confirmation safety across the UI packages and sign-in pages', (): void => {
 	const failures: string[] = [];
-	for (const pkg of ['switchboard-ui', 'switchboard-auth-ui']) {
-		const files = globSync('**/*.{ts,tsx}', { cwd: resolve('packages', pkg, 'src') }).filter(
-			(file: string): boolean => !file.includes('.test.') && !file.includes('.spec.'),
+	for (const pkg of [
+		'switchboard-ui',
+		'switchboard-auth-ui',
+		'switchboard-genui',
+		'oauth-approval-ui',
+		'switchboard-ui-demo',
+		'sign-in-core',
+	]) {
+		const root = resolve('packages', pkg, 'src', pkg === 'sign-in-core' ? 'pages' : '.');
+		const files = globSync('**/*.{ts,tsx}', { cwd: root }).filter(
+			(file: string): boolean =>
+				!file.includes('.test.') && !file.includes('.spec.') && !file.includes('-test-harness.'),
 		);
 		expect(files.length).toBeGreaterThan(10);
 		for (const file of files) {
-			const source = readFileSync(resolve('packages', pkg, 'src', file), 'utf8');
-			for (const failure of violations(source, pkg === 'switchboard-auth-ui', file))
+			const source = readFileSync(resolve(root, file), 'utf8');
+			for (const failure of violations(source, pkg !== 'switchboard-ui', file))
 				failures.push(pkg + '/' + file + ' ' + failure);
 		}
 	}
@@ -135,6 +165,7 @@ it('checks semantic colors and confirmation safety in both UI packages', (): voi
 });
 
 it.each([
+	["badgeVariants({ variant: 'accent' })", 'accent badge'],
 	['<Badge variant="accent"/>', 'accent badge'],
 	['<div role="alert" className={cn("rounded","bg-positive-tint")}/>', 'handmade success alert'],
 	[

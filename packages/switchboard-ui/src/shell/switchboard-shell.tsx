@@ -323,7 +323,10 @@ function DesktopTopBar(props: {
 					/>
 				) : null}
 			</div>
-			<div data-sb-topbar-right="" className="mx-4 justify-self-end empty:m-0">
+			<div
+				data-sb-topbar-right=""
+				className="mx-4 flex h-full items-center justify-self-end empty:m-0"
+			>
 				{shell.topbarRightSlot}
 			</div>
 		</header>

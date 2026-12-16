@@ -15,6 +15,8 @@ import type { PasskeyManagementPorts } from '#sign-in-core/pages/islands/live-se
 import { SignedInNavigation } from '#sign-in-core/pages/islands/signed-in-navigation';
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
+import { armDestructiveButton } from './workspace-members-test-harness';
+
 const TEST_ORG_ID = organizationIdSchema.parse('019f0000-0000-7000-8000-000000000001');
 
 const ME_NAVIGATION: SignedInNavigationState = {
@@ -197,7 +199,15 @@ describe('SignedInNavigation /me passkey refresh after agent removal (F6)', () =
 			});
 
 			await askAgent('Remove passkey pk-1');
-			await clickButton('[data-sb-card-kind="removePasskey"]', 'Remove passkey');
+			const card = '[data-sb-card-kind="removePasskey"]';
+			const draft = await vi.waitFor(() => {
+				const target = document.querySelector(card);
+				if (!target) throw new Error('Missing removal draft');
+				return target;
+			});
+			await armDestructiveButton('Remove passkey', draft);
+			expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+			await clickButton(card, 'Confirm remove passkey');
 			expect(requests[0]?.location.visibleItems).toEqual([primaryItem, secondaryItem]);
 			const dialog = '[role="alertdialog"]';
 			await vi.waitFor(() => {

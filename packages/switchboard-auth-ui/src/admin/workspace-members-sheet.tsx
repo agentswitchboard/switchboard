@@ -2,6 +2,7 @@ import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { ConfirmedDestructiveButton } from '@agent-collaboration/switchboard-ui/ui/confirmed-destructive-button';
+import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import {
 	Sheet,
 	SheetContent,
@@ -24,6 +25,7 @@ import {
 	AlertCircleIcon,
 	ChevronDownIcon,
 	LogOutIcon,
+	ShieldAlertIcon,
 	ShieldCheckIcon,
 	UserMinusIcon,
 	UserPlusIcon,
@@ -463,6 +465,20 @@ function describeMemberRemovalRepercussions(role: WorkspaceRole): string {
  */
 export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactElement {
 	const busy = props.busy === true;
+	const [pendingDemotion, setPendingDemotion] = useState<WorkspaceMemberRow | null>(null);
+	if (
+		pendingDemotion &&
+		(!props.open ||
+			!props.canManageMembers ||
+			busy ||
+			!props.members.some(
+				(member) =>
+					member.membershipId === pendingDemotion.membershipId &&
+					member.role === 'workspace_manager' &&
+					!member.isLastWorkspaceManager,
+			))
+	)
+		setPendingDemotion(null);
 	const columnCount = props.canManageMembers ? 3 : 2;
 	const refusal = props.refusal ?? null;
 	const loadError =
@@ -551,7 +567,19 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 												member={member}
 												canManageMembers={props.canManageMembers}
 												busy={busy}
-												onChangeMemberRole={props.onChangeMemberRole}
+												onChangeMemberRole={(
+													membershipId: string,
+													role: AssignableWorkspaceRole,
+												): void => {
+													if (
+														member.role === 'workspace_manager' &&
+														role === 'workspace_operator'
+													) {
+														setPendingDemotion(member);
+														return;
+													}
+													props.onChangeMemberRole(membershipId, role);
+												}}
 											/>
 										</TableCell>
 										{props.canManageMembers ? (
@@ -647,6 +675,35 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 							) : null}
 						</div>
 					</SheetFooter>
+				)}
+				{pendingDemotion === null ? null : (
+					<DestructiveConfirmDialog
+						severity="warning"
+						open
+						onOpenChange={(open: boolean): void => {
+							if (!open) setPendingDemotion(null);
+						}}
+						title={`Demote ${pendingDemotion.displayName} to Operator?`}
+						summary="This removes their permission to manage members in this workspace."
+						target={{
+							label: pendingDemotion.displayName,
+							...(pendingDemotion.email ? { subtitle: pendingDemotion.email } : {}),
+							metadata: [
+								{ label: 'Workspace', value: props.workspaceName },
+								{ label: 'Role change', value: 'Workspace Manager → Workspace Operator' },
+							],
+						}}
+						consequences={[
+							'They can no longer add, remove, or change roles for members in this workspace.',
+							'They keep Operator access to machines, boards, and approvals in this workspace.',
+						]}
+						reversibility="A Workspace Manager can promote them back to Manager at any time."
+						confirmLabel="Demote to Operator"
+						confirmIcon={<ShieldAlertIcon className="size-3.5" aria-hidden="true" />}
+						onConfirm={(): void =>
+							props.onChangeMemberRole(pendingDemotion.membershipId, 'workspace_operator')
+						}
+					/>
 				)}
 			</SheetContent>
 		</Sheet>

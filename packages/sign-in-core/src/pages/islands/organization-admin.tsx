@@ -814,7 +814,6 @@ function OrganizationAdminContent(props: OrganizationAdminProps): ReactElement {
 							onValueChange: setRevokeInput,
 							revoking,
 							invalid: revokeInvalid,
-							requireConfirmation: true,
 							validate: (candidate): boolean =>
 								enrollmentIdSchema.safeParse(candidate.trim().toLowerCase()).success,
 							onClearInvalid: (): void => {
