@@ -27,7 +27,7 @@ import type {
  * central checks the `approval:decide` grant and asks for no second factor, so none is offered.
  */
 
-/** Upper bound on list pages per load: central pages up to 100 requests, newest first. */
+/** Request 100 views per page. Central's egress byte budget may shorten any page. */
 export const maxPersonApprovalPages = 5;
 
 /** Central never asks a person decision for a second factor; if it did, the answer is no. */
@@ -86,26 +86,20 @@ type ApprovalBatch =
 	| (LoadedApprovals & { readonly requestIds: readonly string[] })
 	| PersonApprovalsFailure;
 
-/** List before reading so history skips even a request that became invisible after listing. */
+/** Keep Central’s first view of each request across pages and filters. */
 function loadApprovalBatch(props: ApprovalListingOptions): Promise<ApprovalBatch> {
 	const requestIds: string[] = [];
 	const seen = new Set<string>(props.alreadyListed);
 	const views: WireApprovalRequestView[] = [];
 
-	async function readRequest(index: number, hasMore: boolean): Promise<ApprovalBatch> {
-		const requestId = requestIds[index];
-		if (requestId === undefined) return { kind: 'loaded', views, requestIds, hasMore };
-		const read = await readPersonApprovalView({ link: props.link, requestId });
-		if (read.kind === 'visible') views.push(read.view);
-		else if (read.kind !== 'not-visible') return read;
-		return readRequest(index + 1, hasMore);
-	}
-
 	async function listPage(page: number, cursor?: string): Promise<ApprovalBatch> {
 		const listed: OrganizationAdminCallOutcome<'listPersonApprovals'> = await props.link.call(
 			{
 				call: 'listPersonApprovals',
-				body: cursor === undefined ? { filter: props.filter } : { filter: props.filter, cursor },
+				body:
+					cursor === undefined
+						? { filter: props.filter, limit: 100 }
+						: { filter: props.filter, cursor, limit: 100 },
 			},
 			declineSecondFactor,
 		);
@@ -114,10 +108,13 @@ function loadApprovalBatch(props: ApprovalListingOptions): Promise<ApprovalBatch
 			if (seen.has(item.requestId)) continue;
 			seen.add(item.requestId);
 			requestIds.push(item.requestId);
+			views.push(item);
 		}
 		const next = listed.answer.next;
-		if (next === null || next === cursor) return readRequest(0, false);
-		if (page === maxPersonApprovalPages) return readRequest(0, true);
+		if (next === null || next === cursor)
+			return { kind: 'loaded', views, requestIds, hasMore: false };
+		if (page === maxPersonApprovalPages)
+			return { kind: 'loaded', views, requestIds, hasMore: true };
 		return listPage(page + 1, next);
 	}
 
@@ -155,7 +152,7 @@ export type PersonApprovalsInboxLoad =
 /**
  * The `/approvals` inbox: the waiting requests, listed on their own so that newer ended requests
  * can never crowd them out of the page limit, then the history (`all`) without the requests the
- * waiting listing already found. Each request is read once.
+ * waiting listing already found.
  */
 export async function loadPersonApprovalsInbox(props: {
 	readonly link: OrganizationAdminLink;

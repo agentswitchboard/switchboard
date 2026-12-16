@@ -27,38 +27,6 @@ const questionNumberSchema = z
 	.regex(/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/u)
 	.refine((spelling) => spelling !== '-0', { message: 'QuestionNumber is never -0' });
 
-export const wireRequestKindSchema = z.enum(['providerApproval', 'providerQuestion']);
-export type WireRequestKind = z.infer<typeof wireRequestKindSchema>;
-
-export const approvalRequestSummarySchema = z.strictObject({
-	requestId: uuidV7,
-	/**
-	 * `CentralSessionId`: the agent session that raised the request. Required on summaries and both
-	 * request views since codex-router `v0.1.195` (checked at `d2fa61761`).
-	 */
-	sessionId: uuidV7,
-	kind: wireRequestKindSchema,
-	state: z.discriminatedUnion('kind', [
-		z.strictObject({ kind: z.literal('waiting') }),
-		z.strictObject({
-			kind: z.literal('ended'),
-			ending: z.enum(['decided', 'cancelled', 'timedOut']),
-		}),
-	]),
-	raisedAt: centralTime,
-	deadline: centralTime,
-});
-export type ApprovalRequestSummary = z.infer<typeof approvalRequestSummarySchema>;
-
-export const approvalListReplySchema = z.discriminatedUnion('kind', [
-	z.strictObject({
-		kind: z.literal('page'),
-		items: z.array(approvalRequestSummarySchema),
-		/** Required and null at the end; otherwise the next page's cursor. */
-		next: uuidV7.nullable(),
-	}),
-]);
-
 export const decidedBySchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('person'), personId: z.string().min(1) }),
 	z.strictObject({ kind: z.literal('session'), session: uuidV7 }),
@@ -255,6 +223,14 @@ export const wireApprovalRequestViewSchema = z.discriminatedUnion('kind', [
 ]);
 export type WireApprovalRequestView = z.infer<typeof wireApprovalRequestViewSchema>;
 
+export const approvalListReplySchema = z.discriminatedUnion('kind', [
+	z.strictObject({
+		kind: z.literal('page'),
+		items: z.array(wireApprovalRequestViewSchema),
+		next: uuidV7.nullable(),
+	}),
+]);
+
 export const approvalReadReplySchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('request'), view: wireApprovalRequestViewSchema }),
 	/** Missing and hidden requests share this reply. */
@@ -317,6 +293,7 @@ export const personApprovalCalls = {
 			cursor: uuidV7.nullable().optional(),
 			/** Only this agent session's requests; absent lists every session's. */
 			sessionId: uuidV7.nullable().optional(),
+			limit: z.number().int().min(1).max(100).optional(),
 		}),
 		answer: approvalListReplySchema,
 	},

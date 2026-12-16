@@ -101,34 +101,11 @@ export function readReply(
 	};
 }
 
-/** One view as central's listing summarizes it. */
-export function listedSummary(view: WireApprovalRequestView): unknown {
-	return {
-		requestId: view.requestId,
-		sessionId: view.sessionId,
-		kind: view.kind,
-		state:
-			view.state.kind === 'waiting' ? { kind: 'waiting' } : { kind: 'ended', ending: 'decided' },
-		raisedAt: view.window.raisedAt,
-		deadline: view.window.deadline,
-	};
-}
-
-/** One `ListOrganizationWorkspaces` entry for an active workspace the caller manages. */
-export function listedWorkspace(workspaceId: string, name: string): unknown {
-	return {
-		workspace: { workspaceId, name, description: '', state: 'active' },
-		callerMembership: 'activeManager',
-	};
-}
-
 /**
  * A stand-in for central's person approval calls behind real person-link frames. It holds the
- * person's views; list (honoring its `waiting` or `all` filter, on one page) and read answer from
+ * person's views; list (honoring its `waiting` or `all` filter, cursor and limit) and read answer from
  * them, and `decide` answers each decision. `list` and `read` may script a reply instead
  * (`undefined` keeps the view-based one); every reply is decided when its call is sent.
- * `listOrganizationWorkspaces` lists `workspaces` (none by default) on one page, unless
- * `listWorkspaces` scripts its reply.
  */
 export function standInCentral(props: {
 	readonly views: readonly WireApprovalRequestView[];
@@ -136,9 +113,6 @@ export function standInCentral(props: {
 	readonly list?: (body: Readonly<Record<string, unknown>>) => ScriptedReply | undefined;
 	readonly read?: (requestId: string) => ScriptedReply | undefined;
 	readonly decide?: (body: Readonly<Record<string, unknown>>) => ScriptedReply;
-	/** Entries as `listedWorkspace` builds them. */
-	readonly workspaces?: readonly unknown[];
-	readonly listWorkspaces?: (body: Readonly<Record<string, unknown>>) => ScriptedReply;
 }): StandInCentral {
 	const calls: SentCall[] = [];
 	const sessionCalls: (SentCall & { readonly link: number })[] = [];
@@ -159,10 +133,14 @@ export function standInCentral(props: {
 				const scripted = props.list?.(sent.body);
 				if (scripted !== undefined) return scripted;
 				const waitingOnly = sent.body['filter'] === 'waiting';
-				const items = [...views.values()]
-					.filter((view) => !waitingOnly || view.state.kind === 'waiting')
-					.map(listedSummary);
-				return { kind: 'answer', body: { kind: 'page', items, next: null } };
+				const matching = [...views.values()].filter(
+					(view) => !waitingOnly || view.state.kind === 'waiting',
+				);
+				const start = matching.findIndex((view) => view.requestId === sent.body['cursor']) + 1;
+				const limit = sent.body['limit'];
+				const items = matching.slice(start, start + (typeof limit === 'number' ? limit : 50));
+				const next = start + items.length < matching.length ? items.at(-1)?.requestId : null;
+				return { kind: 'answer', body: { kind: 'page', items, next } };
 			}
 			case 'readPersonApproval': {
 				const requestId = String(sent.body['requestId']);
@@ -171,12 +149,7 @@ export function standInCentral(props: {
 			case 'decidePersonApproval':
 				return props.decide?.(sent.body) ?? { kind: 'answer', body: { kind: 'tooLate' } };
 			case 'listOrganizationWorkspaces':
-				return (
-					props.listWorkspaces?.(sent.body) ?? {
-						kind: 'answer',
-						body: { workspaces: props.workspaces ?? [], next: null },
-					}
-				);
+				return { kind: 'answer', body: { workspaces: [], next: null } };
 			default:
 				throw new Error(`Unexpected call ${sent.call}`);
 		}

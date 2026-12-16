@@ -8,6 +8,16 @@ import type {
 	PersonLinkCallAnswer,
 	LinkCallRefusal,
 } from '#sign-in-core/person-link/person-link-calls';
+import {
+	readSessionApproval,
+	decideSessionApproval,
+	listMyMachineSessionApprovals,
+} from '#sign-in-core/person-link/session-approvals-client';
+import {
+	admissionApproval,
+	approvedAdmission,
+	createSessionApproval,
+} from '#sign-in-core/person-link/session-approvals-test-fixtures';
 
 import { OrganizationAdmin } from './organization-admin';
 import type { OrganizationAdminCallOutcome } from './organization-admin-calls';
@@ -547,3 +557,69 @@ it.each([
 		}
 	},
 );
+
+it('caches session reads by ID, never caches approvalNotFound and invalidates list and read on decision', async () => {
+	let approval: typeof admissionApproval | typeof approvedAdmission = admissionApproval;
+	const central = scriptedCentral({
+		reply: ({ body }) => {
+			if (body['operation'] === 'listMyMachineSessionApprovals')
+				return { kind: 'answer', body: { result: 'page', approvals: [approval], next: null } };
+			if (body['approvalId'] !== admissionApproval.approvalId)
+				return {
+					kind: 'answer',
+					body: { result: 'refused', reason: { kind: 'approvalNotFound' } },
+				};
+			if (body['operation'] === 'decideSessionApproval') {
+				approval = approvedAdmission;
+				return { kind: 'answer', body: { result: 'decided', approval } };
+			}
+			return { kind: 'answer', body: { result: 'approval', approval } };
+		},
+	});
+	const store = createPersonLinkStore({ organizationId, ports: central.ports });
+	const input = { approvalId: admissionApproval.approvalId };
+	const missing = { approvalId: createSessionApproval.approvalId };
+	try {
+		async function readPendingAndMissing(): Promise<void> {
+			expect(await listMyMachineSessionApprovals(store.link)).toMatchObject({
+				kind: 'loaded',
+				approvals: [admissionApproval],
+			});
+			expect(await readSessionApproval(store.link, input)).toEqual({
+				kind: 'approval',
+				approval: admissionApproval,
+			});
+			expect(await readSessionApproval(store.link, missing)).toEqual({ kind: 'not-found' });
+		}
+		await readPendingAndMissing();
+		await readPendingAndMissing();
+		expect(central.sent.map(({ body }) => body['approvalId'])).toEqual([
+			undefined,
+			input.approvalId,
+			missing.approvalId,
+			missing.approvalId,
+		]);
+		expect(
+			await decideSessionApproval(
+				store.link,
+				{ ...input, operationId: firstOperationId, decision: 'approve' },
+				async () => false,
+			),
+		).toEqual({ kind: 'decided', approval: approvedAdmission });
+		expect(await readSessionApproval(store.link, input)).toEqual({
+			kind: 'approval',
+			approval: approvedAdmission,
+		});
+		expect(await listMyMachineSessionApprovals(store.link)).toMatchObject({
+			kind: 'loaded',
+			approvals: [approvedAdmission],
+		});
+		expect(central.sent.slice(4).map(({ body }) => body['operation'])).toEqual([
+			'decideSessionApproval',
+			'readSessionApproval',
+			'listMyMachineSessionApprovals',
+		]);
+	} finally {
+		store.close();
+	}
+});

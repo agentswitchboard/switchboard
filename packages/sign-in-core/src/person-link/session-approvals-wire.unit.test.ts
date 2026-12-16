@@ -31,9 +31,13 @@ describe('personSessionApproval wire', () => {
 		limit: 25,
 	};
 
-	it('registers the exact call name for all three operations and validates correlated replies', () => {
+	it('registers the exact call name for all four operations and validates correlated replies', () => {
 		const operations = [
 			personSessionApprovalOpSchema.parse(list),
+			personSessionApprovalOpSchema.parse({
+				operation: 'readSessionApproval',
+				approvalId: cursor.approvalId,
+			}),
 			personSessionApprovalOpSchema.parse({
 				operation: 'decideSessionApproval',
 				operationId: sessionApprovalOperationId,
@@ -69,6 +73,7 @@ describe('personSessionApproval wire', () => {
 				approvals: [admissionApproval, createSessionApproval, elevateSessionApproval],
 				next: cursor,
 			},
+			{ result: 'approval', approval: admissionApproval },
 			{ result: 'decided', approval: approvedAdmission },
 			{ result: 'withdrawn', approvalId: cursor.approvalId },
 			{ result: 'refused', reason: { kind: 'secondFactorRequired', withinSeconds: 900 } },
@@ -107,6 +112,8 @@ describe('personSessionApproval wire', () => {
 	});
 
 	it.each([
+		{ ...admissionApproval, workspaceName: undefined },
+		{ ...admissionApproval, workspaceName: '' },
 		{ ...admissionApproval, subject: { ...admissionApproval.subject, harness: 'claude-code' } },
 		{
 			...admissionApproval,

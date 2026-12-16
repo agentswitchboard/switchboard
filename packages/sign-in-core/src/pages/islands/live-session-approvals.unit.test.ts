@@ -7,7 +7,6 @@ import {
 	cardButton,
 	cardStatus,
 	click,
-	listedWorkspace,
 	pageButton,
 	providerApprovalView,
 	renderLiveApprovals,
@@ -131,29 +130,21 @@ it('ignores a continuation superseded by Refresh even before the new listing arr
 async function selectWorkspace(): Promise<void> {
 	await click(pageButton('Workspace'));
 	const option = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')).find(
-		(item) => item.textContent?.trim() === `${sessionWorkspaceId} (2)`,
+		(item) => item.textContent?.trim() === 'production-ops (2)',
 	);
 	expect(option).toBeDefined();
 	await React.act(async () => option?.click());
 }
 
-it('keeps a selected workspace when its name arrives after the session cards', async () => {
-	const held = Promise.withResolvers<ScriptedReply>();
+it('shows workspace names on the first cards and filters without a workspace lookup', async () => {
 	const central = standInCentral({
 		views: [],
 		sessionApproval: () => ({ kind: 'answer', body: { result: 'page', approvals, next: null } }),
-		listWorkspaces: () => ({ kind: 'held', release: held.promise }),
 	});
 	await renderLiveApprovals({ ports: central.ports });
+	expect(central.workspaceCalls).toHaveLength(0);
+	expect(workspaceDetail(elevateSessionApproval.approvalId)?.textContent).toBe('staging-ops');
 	await selectWorkspace();
-	expect(card(admissionApproval.approvalId)).not.toBeNull();
-	expect(card(elevateSessionApproval.approvalId)).toBeNull();
-	await React.act(async () => {
-		held.resolve({
-			kind: 'answer',
-			body: { workspaces: [listedWorkspace(sessionWorkspaceId, 'production-ops')], next: null },
-		});
-	});
 	expect(workspaceDetail(admissionApproval.approvalId)?.textContent).toBe('production-ops');
 	expect(card(createSessionApproval.approvalId)).not.toBeNull();
 	expect(card(elevateSessionApproval.approvalId)).toBeNull();
@@ -305,10 +296,17 @@ it('focuses a matching terminal session approval as the first card in All', asyn
 	const focused = approvedAdmission.approvalId;
 	const central = standInCentral({
 		views: [providerApprovalView],
-		sessionApproval: () => ({
-			kind: 'answer',
-			body: { result: 'page', approvals: [createSessionApproval, approvedAdmission], next: null },
-		}),
+		sessionApproval: ({ body }) =>
+			body['operation'] === 'readSessionApproval'
+				? { kind: 'answer', body: { result: 'approval', approval: approvedAdmission } }
+				: {
+						kind: 'answer',
+						body: {
+							result: 'page',
+							approvals: [createSessionApproval, approvedAdmission],
+							next: null,
+						},
+					},
 	});
 	await renderLiveApprovals({ ports: central.ports, focusedApprovalId: focused });
 	expect(
@@ -375,7 +373,6 @@ it('opens the step-up dialog on the app code, naming the workspace, when the pas
 	const { approvalId } = admissionApproval;
 	const central = standInCentral({
 		views: [],
-		workspaces: [listedWorkspace(sessionWorkspaceId, 'release-lab')],
 		sessionApproval: stepUpThenDecided,
 	});
 	const confirmPasskey = vi.fn(async (): Promise<boolean> => false);
@@ -384,11 +381,9 @@ it('opens the step-up dialog on the app code, naming the workspace, when the pas
 		ports: central.ports,
 		sessionApprovalFactors: { verifySecondFactor, confirmPasskey },
 	});
-	await vi.waitFor(() => {
-		expect(workspaceDetail(approvalId)?.textContent).toBe('release-lab');
-	});
+	expect(workspaceDetail(approvalId)?.textContent).toBe('production-ops');
 	expect(workspaceDetail(approvalId)?.getAttribute('title')).toBe(sessionWorkspaceId);
-	expect(central.workspaceCalls).toHaveLength(1);
+	expect(central.workspaceCalls).toHaveLength(0);
 
 	// Act: the armed button's passkey does not complete.
 	await armAndConfirm(approvalId, 'Approve admission');
@@ -397,7 +392,7 @@ it('opens the step-up dialog on the app code, naming the workspace, when the pas
 	expect(confirmPasskey).toHaveBeenCalledOnce();
 	const dialog = document.querySelector('[data-sb-step-up-dialog]');
 	expect(dialog).not.toBeNull();
-	expect(dialog?.textContent).toContain('Confirm approving session admission in release-lab.');
+	expect(dialog?.textContent).toContain('Confirm approving session admission in production-ops.');
 	expect(document.getElementById('step-up')?.getAttribute('data-sb-step-up-method')).toBe('app');
 	expect(document.getElementById('step-up-error')?.textContent).toBe(passkeyNotCompletedWords);
 	expect(decisionLinks(central)).toEqual([1]);
@@ -450,24 +445,19 @@ it('opens the step-up dialog on the app code when the passkey throws, and Cancel
 	expect(decisionLinks(central)).toEqual([1]);
 });
 
-it('opens the step-up dialog at once on the app code for a person with no passkey, keeping short IDs when central refuses the workspace listing', async () => {
+it('opens the step-up dialog at once on the app code for a person with no passkey and uses the workspace name', async () => {
 	// Arrange
 	const { approvalId } = admissionApproval;
 	const central = standInCentral({
 		views: [],
-		listWorkspaces: () => ({ kind: 'refuse', reason: { kind: 'notPermitted' } }),
 		sessionApproval: stepUpThenDecided,
 	});
 	await renderLiveApprovals({
 		ports: central.ports,
 		sessionApprovalFactors: { verifySecondFactor: vi.fn(async (): Promise<boolean> => true) },
 	});
-	await vi.waitFor(() => {
-		expect(central.workspaceCalls).toHaveLength(1);
-	});
-
-	// The workspace fallback stays short while Technical details shows the full Machine ID.
-	expect(workspaceDetail(approvalId)?.textContent).toBe('…000000a1');
+	expect(central.workspaceCalls).toHaveLength(0);
+	expect(workspaceDetail(approvalId)?.textContent).toBe('production-ops');
 	expect(workspaceDetail(approvalId)?.getAttribute('title')).toBe(sessionWorkspaceId);
 	const machineIdLabel = Array.from(card(approvalId)?.querySelectorAll('details dt') ?? []).find(
 		(term) => term.textContent === 'Machine ID',
@@ -481,7 +471,7 @@ it('opens the step-up dialog at once on the app code for a person with no passke
 	// Assert: the dialog opens straight on the app code, with no error.
 	const dialog = document.querySelector('[data-sb-step-up-dialog]');
 	expect(dialog).not.toBeNull();
-	expect(dialog?.textContent).toContain('Confirm approving session admission.');
+	expect(dialog?.textContent).toContain('Confirm approving session admission in production-ops.');
 	expect(document.getElementById('step-up')?.getAttribute('data-sb-step-up-method')).toBe('app');
 	expect(document.getElementById('step-up-passkey')).toBeNull();
 	expect(document.getElementById('step-up-error')).toBeNull();
@@ -494,41 +484,24 @@ it('opens the step-up dialog at once on the app code for a person with no passke
 	expect(decisionLinks(central)).toEqual([1, 2]);
 });
 
-it('drops a workspace name when a later refresh cannot list workspaces, falling back to the short ID', async () => {
-	// Arrange: the first listing names the workspace; the one after Refresh is refused.
-	const { approvalId } = admissionApproval;
-	let workspaceListings = 0;
+it('shows the renamed workspace from the refreshed session record', async () => {
+	let workspaceName = 'production-ops';
 	const central = standInCentral({
 		views: [],
-		listWorkspaces: () => {
-			workspaceListings += 1;
-			return workspaceListings === 1
-				? {
-						kind: 'answer',
-						body: { workspaces: [listedWorkspace(sessionWorkspaceId, 'release-lab')], next: null },
-					}
-				: { kind: 'refuse', reason: { kind: 'notPermitted' } };
-		},
-		sessionApproval: () => ({ kind: 'answer', body: { result: 'page', approvals, next: null } }),
+		sessionApproval: () => ({
+			kind: 'answer',
+			body: { result: 'page', approvals: [{ ...admissionApproval, workspaceName }], next: null },
+		}),
 	});
 	await renderLiveApprovals({ ports: central.ports });
-	await vi.waitFor(() => {
-		expect(workspaceDetail(approvalId)?.textContent).toBe('release-lab');
-	});
-
-	// Act
-	const refresh = pageButton('Refresh');
-	await vi.waitFor(() => {
-		expect(refresh?.disabled).toBe(false);
-	});
-	await click(refresh);
-
-	// Assert: the stale name is gone; the card shows the ID's tail, the full ID on hover.
-	await vi.waitFor(() => {
-		expect(central.workspaceCalls).toHaveLength(2);
-		expect(workspaceDetail(approvalId)?.textContent).toBe('…000000a1');
-	});
-	expect(workspaceDetail(approvalId)?.getAttribute('title')).toBe(sessionWorkspaceId);
+	expect(workspaceDetail(admissionApproval.approvalId)?.textContent).toBe('production-ops');
+	workspaceName = 'release-lab';
+	await click(pageButton('Refresh'));
+	expect(workspaceDetail(admissionApproval.approvalId)?.textContent).toBe('release-lab');
+	expect(workspaceDetail(admissionApproval.approvalId)?.getAttribute('title')).toBe(
+		sessionWorkspaceId,
+	);
+	expect(central.workspaceCalls).toHaveLength(0);
 	expect(statusWords()).toBe('');
 });
 

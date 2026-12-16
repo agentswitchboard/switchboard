@@ -37,7 +37,34 @@ export type SessionApprovalDecisionOutcome =
 
 const pageLimit = 100;
 const defaultMaxPages = 10;
-export const maxFocusedPages = 100;
+
+export type SessionApprovalRead =
+	| { readonly kind: 'approval'; readonly approval: SessionActionApprovalRecord }
+	| { readonly kind: 'not-found' }
+	| SessionApprovalFailure;
+
+export async function readSessionApproval(
+	link: OrganizationAdminLink,
+	input: SessionApprovalOperation<'readSessionApproval'>,
+): Promise<SessionApprovalRead> {
+	const outcome = await link.sendOnce({
+		call: 'personSessionApproval',
+		body: { operation: 'readSessionApproval', approvalId: input.approvalId },
+	});
+	if (outcome.kind !== 'answered') {
+		return outcome.kind === 'link-refused' && outcome.reason.kind === 'notPermitted'
+			? { kind: 'refused', reason: 'notPermitted' }
+			: { kind: 'unavailable' };
+	}
+	const reply = outcome.answer;
+	if (reply.result === 'refused')
+		return reply.reason.kind === 'approvalNotFound'
+			? { kind: 'not-found' }
+			: { kind: 'refused', reason: reply.reason.kind };
+	return reply.result === 'approval' && reply.approval.approvalId === input.approvalId
+		? { kind: 'approval', approval: reply.approval }
+		: { kind: 'unavailable' };
+}
 
 export async function listMyMachineSessionApprovals(
 	link: OrganizationAdminLink,
@@ -51,13 +78,9 @@ export async function listMyMachineSessionApprovals(
 	options: {
 		readonly after?: SessionApprovalCursor | null;
 		readonly maxPages?: number;
-		readonly targetApprovalId?: string;
 	} = {},
 ): Promise<SessionApprovalsListing> {
-	const {
-		targetApprovalId,
-		maxPages = targetApprovalId === undefined ? defaultMaxPages : maxFocusedPages,
-	} = options;
+	const { maxPages = defaultMaxPages } = options;
 	if (!Number.isSafeInteger(maxPages) || maxPages < 1) return { kind: 'unavailable' };
 	let after = options.after ?? null;
 	const approvals = new Map<string, SessionActionApprovalRecord>();
@@ -91,7 +114,6 @@ export async function listMyMachineSessionApprovals(
 			return { kind: 'unavailable' };
 		}
 		after = reply.next;
-		if (targetApprovalId !== undefined && approvals.has(targetApprovalId)) break;
 		pages += 1;
 	} while (pages < maxPages);
 	return { kind: 'loaded', approvals: [...approvals.values()], hasMore: true, nextCursor: after };
