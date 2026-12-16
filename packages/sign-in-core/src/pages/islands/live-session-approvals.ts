@@ -5,7 +5,6 @@ import type {
 import type { StepUpMethodView } from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import { useState, useRef, useCallback, useMemo, type RefObject } from 'react';
 
-import { listEveryOrganizationWorkspace } from '#sign-in-core/pages/islands/device-approval-workspaces';
 import type {
 	OrganizationAdminLink,
 	OrganizationAdminPorts,
@@ -15,14 +14,14 @@ import { formatApprovalDeadline } from '#sign-in-core/pages/islands/person-appro
 import {
 	decideSessionApproval,
 	listMyMachineSessionApprovals,
-	maxFocusedPages,
+	readSessionApproval,
+	type SessionApprovalRead,
 	type SessionApprovalDecisionOutcome,
 	type SessionApprovalsListing,
 } from '#sign-in-core/person-link/session-approvals-client';
 import type {
 	PersonSessionApprovalRefusal,
 	SessionActionApprovalRecord,
-	SessionApprovalCursor,
 } from '#sign-in-core/person-link/session-approvals-wire';
 
 import { passkeyNotCompletedWords } from './step-up-notices';
@@ -43,7 +42,7 @@ export function sessionApprovalsUnavailable(listing: SessionApprovalsState): boo
 	);
 }
 
-const unavailableListing = { kind: 'unavailable' } satisfies SessionApprovalsListing;
+const unavailableRead = { kind: 'unavailable' } satisfies SessionApprovalsListing;
 const unavailableDecision = { kind: 'unavailable' } satisfies SessionApprovalDecisionOutcome;
 
 const refusalWords: Readonly<Record<PersonSessionApprovalRefusal['kind'], string>> = {
@@ -113,19 +112,82 @@ export interface PendingSessionDecision {
 	readonly decision: SessionActionApprovalDecision;
 }
 
-const noWorkspaceNames: ReadonlyMap<string, string> = new Map();
+type FocusedSessionApprovalState =
+	| { readonly kind: 'idle' }
+	| { readonly kind: 'loading'; readonly approvalId: string }
+	| { readonly kind: 'approval'; readonly approval: SessionActionApprovalRecord }
+	| { readonly kind: 'not-found'; readonly approvalId: string }
+	| { readonly kind: 'unavailable'; readonly approvalId: string };
 
-/**
- * Workspace ID to name for the caller's workspaces, best-effort: a listing that fails, is refused
- * or is not served gives no names, and each card falls back to its workspace ID.
- */
-async function readWorkspaceNames(
-	link: OrganizationAdminLink,
-	nextId: () => string,
-): Promise<ReadonlyMap<string, string>> {
-	const listed = await listEveryOrganizationWorkspace({ link, nextId }).catch(() => null);
-	if (listed === null) return noWorkspaceNames;
-	return new Map(listed.map((workspace) => [workspace.workspaceId, workspace.name]));
+export type SessionActionFocusState = 'loading' | 'visible' | 'absent' | 'unavailable';
+
+interface SessionApprovalSnapshot {
+	readonly listing: SessionApprovalsState;
+	readonly focusedRead: FocusedSessionApprovalState;
+}
+
+function settleFocusedRead(
+	current: SessionApprovalSnapshot,
+	approvalId: string,
+	reply: SessionApprovalRead,
+): FocusedSessionApprovalState {
+	const { listing, focusedRead } = current;
+	const prior =
+		focusedRead.kind === 'approval' && focusedRead.approval.approvalId === approvalId
+			? focusedRead
+			: undefined;
+	switch (reply.kind) {
+		case 'refused':
+		case 'not-found':
+			return { kind: 'not-found', approvalId };
+		case 'unavailable':
+			return prior ?? { kind: 'unavailable', approvalId };
+		case 'approval': {
+			const listed =
+				listing.kind === 'loaded'
+					? listing.approvals.find((row) => row.approvalId === approvalId)
+					: undefined;
+			const approval = prior ? preferLaterApproval(prior.approval, reply.approval) : reply.approval;
+			return {
+				kind: 'approval',
+				approval: listed ? preferLaterApproval(listed, approval) : approval,
+			};
+		}
+		default:
+			return reply satisfies never;
+	}
+}
+
+function mergeFocusedApproval(
+	listing: SessionApprovalsState,
+	focusedRead: FocusedSessionApprovalState,
+	approvalId: string | undefined,
+): readonly SessionActionApprovalRecord[] {
+	const rows = listing.kind === 'loaded' ? listing.approvals : [];
+	if (focusedRead.kind === 'not-found' && focusedRead.approvalId === approvalId)
+		return rows.filter((row) => row.approvalId !== approvalId);
+	if (focusedRead.kind !== 'approval' || focusedRead.approval.approvalId !== approvalId)
+		return rows;
+	const focused = focusedRead.approval;
+	if (!rows.some((row) => row.approvalId === approvalId)) return [focused, ...rows];
+	return rows.map((row) =>
+		row.approvalId === approvalId ? preferLaterApproval(row, focused) : row,
+	);
+}
+
+function refreshedListing(
+	current: SessionApprovalsState,
+	loaded: SessionApprovalsListing,
+): SessionApprovalsListing {
+	if (loaded.kind !== 'loaded' || current.kind !== 'loaded') return loaded;
+	const previous = new Map(current.approvals.map((record) => [record.approvalId, record]));
+	return {
+		...loaded,
+		approvals: loaded.approvals.map((record) => {
+			const existing = previous.get(record.approvalId);
+			return existing === undefined ? record : preferLaterApproval(existing, record);
+		}),
+	};
 }
 
 const subjectWords: Readonly<Record<SessionActionApprovalCardRecord['subject']['kind'], string>> = {
@@ -133,21 +195,22 @@ const subjectWords: Readonly<Record<SessionActionApprovalCardRecord['subject']['
 	sessionFullAccess: 'full access',
 };
 
-/** What the step-up says it confirms: the decision, its action and, when named, its workspace. */
+/** What the step-up says it confirms: the decision, its action and its workspace. */
 export function sessionDecisionConfirmationWords(
 	record: SessionActionApprovalCardRecord | undefined,
 	decision: SessionActionApprovalDecision,
 ): string | undefined {
 	if (record === undefined) return undefined;
 	const verb = decision === 'approve' ? 'approving' : 'declining';
-	const where = record.workspace === record.workspaceId ? '' : ` in ${record.workspace}`;
-	return `Confirm ${verb} ${subjectWords[record.subject.kind]}${where}.`;
+	return `Confirm ${verb} ${subjectWords[record.subject.kind]} in ${record.workspace}.`;
 }
 
 interface SessionApprovalsController {
 	readonly hasMore: boolean;
 	readonly loadingMore: boolean;
-	readonly searchingFocused: boolean;
+	readonly focusedStatus: SessionActionFocusState;
+	readonly retryFocused: () => void;
+	readonly approvals: readonly SessionActionApprovalRecord[];
 	readonly loadMore: () => Promise<void>;
 	readonly records: readonly SessionActionApprovalCardRecord[];
 	readonly listing: SessionApprovalsState;
@@ -175,15 +238,18 @@ export function useLiveSessionApprovals(props: {
 	readonly confirmPasskey?: () => Promise<boolean>;
 }): SessionApprovalsController {
 	const { scope, linkRef, focusedApprovalId, deadlineTick } = props;
-	const [listing, setListing] = useState<SessionApprovalsState>({ kind: 'loading' });
-	const [loadPhase, setLoadPhase] = useState<'idle' | 'refresh' | 'search' | 'more'>('idle');
+	const [{ listing, focusedRead }, setSnapshot] = useState<SessionApprovalSnapshot>({
+		listing: { kind: 'loading' },
+		focusedRead: { kind: 'idle' },
+	});
+	const [focusedFor, setFocusedFor] = useState(focusedApprovalId);
+	const focusGeneration = useRef(0);
+	const [loadPhase, setLoadPhase] = useState<'idle' | 'refresh' | 'more'>('idle');
 	const [pageNotice, setPageNotice] = useState<string | null>(null);
 	const loading = useRef(false);
 	const [pendingDecision, setPendingDecision] = useState<PendingSessionDecision | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [confirmation, setConfirmation] = useState<SessionDecisionConfirmation | null>(null);
-	const [workspaceNames, setWorkspaceNames] =
-		useState<ReadonlyMap<string, string>>(noWorkspaceNames);
 	const [busy, setBusy] = useState(false);
 	const [loadedFor, setLoadedFor] = useState(scope);
 	const loadGeneration = useRef(0);
@@ -201,17 +267,22 @@ export function useLiveSessionApprovals(props: {
 
 	if (loadedFor !== scope) {
 		setLoadedFor(scope);
-		setListing({ kind: 'loading' });
+		setSnapshot({ listing: { kind: 'loading' }, focusedRead: { kind: 'idle' } });
+		setFocusedFor(focusedApprovalId);
 		setLoadPhase('idle');
 		setPageNotice(null);
 		setNotice(null);
 		setBusy(false);
 		setPendingDecision(null);
 		setConfirmation(null);
-		setWorkspaceNames(noWorkspaceNames);
+	} else if (focusedFor !== focusedApprovalId) {
+		setFocusedFor(focusedApprovalId);
+		setSnapshot((current) => ({ ...current, focusedRead: { kind: 'idle' } }));
 	}
 
+	// A new focus or scope detaches the old inbox ref before starting its replacement load.
 	const close = useCallback((link: OrganizationAdminLink): void => {
+		focusGeneration.current += 1;
 		if (decisionLink.current === link) decisionLink.current = null;
 		pendingConfirmation.current?.(false);
 		pendingConfirmation.current = null;
@@ -219,138 +290,112 @@ export function useLiveSessionApprovals(props: {
 		setPendingDecision(null);
 	}, []);
 
-	const { nextId } = scope.personLink;
-	// Names arrive independently of the cards and are valid for the entire listing generation.
-	const loadWorkspaceNames = useCallback(
-		(link: OrganizationAdminLink, generation: number): void => {
-			void readWorkspaceNames(link, nextId).then((names): void => {
-				if (linkRef.current === link && generation === loadGeneration.current)
-					setWorkspaceNames(names);
-			});
-		},
-		[linkRef, nextId],
-	);
-
-	const continueListing = useCallback(
-		async (input: {
-			readonly link: OrganizationAdminLink;
-			readonly generation: number;
-			readonly cursor: SessionApprovalCursor;
-			readonly target?: string;
-			readonly needNames: boolean;
-		}): Promise<void> => {
-			const { link, generation, target } = input;
-			let needNames = input.needNames;
-			// Publish each focused page before asking for the next, so even a failed search
-			// leaves a usable cursor. A manual load asks for one normal batch instead.
-			async function appendAfter(after: SessionApprovalCursor, remaining: number): Promise<void> {
-				const loaded = await listMyMachineSessionApprovals(
-					link,
-					undefined,
-					target === undefined ? { after } : { after, maxPages: 1 },
-				).catch(() => unavailableListing);
-				if (linkRef.current !== link || generation !== loadGeneration.current) return;
-				if (loaded.kind !== 'loaded') {
-					setPageNotice('More session approvals could not be loaded. Try again.');
-					return;
-				}
-				setListing((current) => mergeSessionPage(current, loaded));
-				if (needNames && loaded.approvals.length > 0) {
-					needNames = false;
-					loadWorkspaceNames(link, generation);
-				}
-				if (
-					target !== undefined &&
-					remaining > 1 &&
-					loaded.hasMore &&
-					!loaded.approvals.some((record) => record.approvalId === target)
-				) {
-					await appendAfter(loaded.nextCursor, remaining - 1);
-				}
-			}
-			await appendAfter(input.cursor, maxFocusedPages);
-			if (linkRef.current !== link || generation !== loadGeneration.current) return;
-			loading.current = false;
-			setLoadPhase('idle');
-		},
-		[linkRef, loadWorkspaceNames],
-	);
-
 	async function loadMore(): Promise<void> {
 		const link = linkRef.current;
 		if (link === null || loading.current || listing.kind !== 'loaded' || !listing.hasMore) return;
+		const generation = loadGeneration.current;
 		loading.current = true;
 		setLoadPhase('more');
 		setPageNotice(null);
-		await continueListing({
-			link,
-			generation: loadGeneration.current,
-			cursor: listing.nextCursor,
-			needNames: listing.approvals.length === 0,
-		});
+		const page = await listMyMachineSessionApprovals(link, undefined, {
+			after: listing.nextCursor,
+		}).catch(() => unavailableRead);
+		if (linkRef.current !== link || generation !== loadGeneration.current) return;
+		if (page.kind === 'loaded')
+			setSnapshot((current) => ({ ...current, listing: mergeSessionPage(current.listing, page) }));
+		else setPageNotice('More session approvals could not be loaded. Try again.');
+		loading.current = false;
+		setLoadPhase('idle');
+	}
+
+	const readFocus = useCallback(
+		async (link: OrganizationAdminLink, approvalId: string, generation: number): Promise<void> => {
+			const reply = await readSessionApproval(link, { approvalId }).catch(() => unavailableRead);
+			if (linkRef.current !== link || generation !== focusGeneration.current) return;
+			setSnapshot((current) => ({
+				...current,
+				focusedRead: settleFocusedRead(current, approvalId, reply),
+			}));
+		},
+		[linkRef],
+	);
+
+	function retryFocused(): void {
+		const link = linkRef.current;
+		if (link === null || focusedApprovalId === undefined) return;
+		const generation = ++focusGeneration.current;
+		setSnapshot((current) => ({
+			...current,
+			focusedRead: { kind: 'loading', approvalId: focusedApprovalId },
+		}));
+		void readFocus(link, focusedApprovalId, generation);
 	}
 
 	const reload = useCallback(
 		async (link: OrganizationAdminLink): Promise<void> => {
 			const generation = ++loadGeneration.current;
+			const focusGen = ++focusGeneration.current;
 			loading.current = true;
 			setLoadPhase('refresh');
 			setPageNotice(null);
-			const loaded = await listMyMachineSessionApprovals(link).catch(() => unavailableListing);
-			if (linkRef.current !== link || generation !== loadGeneration.current) return;
-			setListing((current) => {
-				if (loaded.kind !== 'loaded' || current.kind !== 'loaded') return loaded;
-				const previous = new Map(current.approvals.map((record) => [record.approvalId, record]));
-				return {
-					...loaded,
-					approvals: loaded.approvals.map((record) => {
-						const existing = previous.get(record.approvalId);
-						return existing === undefined ? record : preferLaterApproval(existing, record);
-					}),
-				};
+			setSnapshot((current) => {
+				if (focusedApprovalId === undefined) return { ...current, focusedRead: { kind: 'idle' } };
+				if (
+					current.focusedRead.kind === 'approval' &&
+					current.focusedRead.approval.approvalId === focusedApprovalId
+				)
+					return current;
+				return { ...current, focusedRead: { kind: 'loading', approvalId: focusedApprovalId } };
 			});
-			if (loaded.kind === 'loaded' && loaded.approvals.length > 0)
-				loadWorkspaceNames(link, generation);
-			else setWorkspaceNames(noWorkspaceNames);
-			if (
-				focusedApprovalId !== undefined &&
-				loaded.kind === 'loaded' &&
-				loaded.hasMore &&
-				!loaded.approvals.some((record) => record.approvalId === focusedApprovalId)
-			) {
-				setLoadPhase('search');
-				await continueListing({
-					link,
-					generation,
-					cursor: loaded.nextCursor,
-					target: focusedApprovalId,
-					needNames: loaded.approvals.length === 0,
+			// Enqueue the direct read first on the ordered link. Each result publishes independently.
+			const focus =
+				focusedApprovalId === undefined ? undefined : readFocus(link, focusedApprovalId, focusGen);
+			const list = listMyMachineSessionApprovals(link)
+				.catch(() => unavailableRead)
+				.then((loaded) => {
+					if (linkRef.current !== link || generation !== loadGeneration.current) return;
+					setSnapshot((current) => ({
+						...current,
+						listing: refreshedListing(current.listing, loaded),
+					}));
+					loading.current = false;
+					setLoadPhase('idle');
 				});
-				return;
-			}
-			loading.current = false;
-			setLoadPhase('idle');
+			await Promise.all([focus, list]);
 		},
-		[linkRef, loadWorkspaceNames, focusedApprovalId, continueListing],
+		[linkRef, focusedApprovalId, readFocus],
 	);
+
+	const mergedApprovals = useMemo(
+		() => mergeFocusedApproval(listing, focusedRead, focusedApprovalId),
+		[listing, focusedRead, focusedApprovalId],
+	);
+	const focusedStatus: SessionActionFocusState =
+		focusedApprovalId === undefined
+			? 'absent'
+			: mergedApprovals.some((row) => row.approvalId === focusedApprovalId)
+				? 'visible'
+				: focusedRead.kind === 'loading' || focusedRead.kind === 'idle'
+					? 'loading'
+					: focusedRead.kind === 'unavailable'
+						? 'unavailable'
+						: 'absent';
 
 	const records = useMemo(
 		(): readonly SessionActionApprovalCardRecord[] =>
-			listing.kind !== 'loaded'
-				? []
-				: listing.approvals.map((approval) => ({
-						kind: 'sessionAction',
-						requestId: approval.approvalId,
-						workspaceId: approval.workspaceId,
-						workspace: workspaceNames.get(approval.workspaceId) ?? approval.workspaceId,
-						machineLabel: approval.machineId,
-						status: approval.state === 'pending' ? 'waiting' : approval.state,
-						subject: approval.subject,
-						expiresLabel: formatApprovalDeadline(approval.expiresAt, deadlineTick),
-						decidedAt: approval.decidedAt,
-						consumedAt: approval.consumedAt,
-					})),
-		[listing, workspaceNames, deadlineTick],
+			mergedApprovals.map((approval) => ({
+				kind: 'sessionAction',
+				requestId: approval.approvalId,
+				workspaceId: approval.workspaceId,
+				workspace: approval.workspaceName,
+				machineLabel: approval.machineId,
+				status: approval.state === 'pending' ? 'waiting' : approval.state,
+				subject: approval.subject,
+				expiresLabel: formatApprovalDeadline(approval.expiresAt, deadlineTick),
+				decidedAt: approval.decidedAt,
+				consumedAt: approval.consumedAt,
+			})),
+		[mergedApprovals, deadlineTick],
 	);
 
 	const busyRequestIds = useMemo(
@@ -413,18 +458,27 @@ export function useLiveSessionApprovals(props: {
 		if (outcome.kind !== 'unavailable') retainedDecisions.current.delete(approvalId);
 		switch (outcome.kind) {
 			case 'decided':
-				setListing((current) =>
-					current.kind === 'loaded'
-						? {
-								...current,
-								approvals: current.approvals.map((record) =>
-									record.approvalId === approvalId
-										? preferLaterApproval(record, outcome.approval)
-										: record,
-								),
-							}
-						: current,
-				);
+				setSnapshot((current) => ({
+					listing:
+						current.listing.kind === 'loaded'
+							? {
+									...current.listing,
+									approvals: current.listing.approvals.map((record) =>
+										record.approvalId === approvalId
+											? preferLaterApproval(record, outcome.approval)
+											: record,
+									),
+								}
+							: current.listing,
+					focusedRead:
+						current.focusedRead.kind === 'approval' &&
+						current.focusedRead.approval.approvalId === approvalId
+							? {
+									kind: 'approval',
+									approval: preferLaterApproval(current.focusedRead.approval, outcome.approval),
+								}
+							: current.focusedRead,
+				}));
 				break;
 			case 'refused':
 				setNotice(refusalWords[outcome.reason]);
@@ -458,7 +512,9 @@ export function useLiveSessionApprovals(props: {
 		listing,
 		hasMore: listing.kind === 'loaded' && listing.hasMore,
 		loadingMore: loadPhase !== 'idle',
-		searchingFocused: loadPhase === 'search',
+		focusedStatus,
+		retryFocused,
+		approvals: mergedApprovals,
 		loadMore,
 		busyRequestIds,
 		pendingDecision,

@@ -31,9 +31,13 @@ describe('personSessionApproval wire', () => {
 		limit: 25,
 	};
 
-	it('registers the exact call name for all three operations and validates correlated replies', () => {
+	it('registers the exact call name for all four operations and validates correlated replies', () => {
 		const operations = [
 			personSessionApprovalOpSchema.parse(list),
+			personSessionApprovalOpSchema.parse({
+				operation: 'readSessionApproval',
+				approvalId: cursor.approvalId,
+			}),
 			personSessionApprovalOpSchema.parse({
 				operation: 'decideSessionApproval',
 				operationId: sessionApprovalOperationId,
@@ -69,6 +73,7 @@ describe('personSessionApproval wire', () => {
 				approvals: [admissionApproval, createSessionApproval, elevateSessionApproval],
 				next: cursor,
 			},
+			{ result: 'approval', approval: admissionApproval },
 			{ result: 'decided', approval: approvedAdmission },
 			{ result: 'withdrawn', approvalId: cursor.approvalId },
 			{ result: 'refused', reason: { kind: 'secondFactorRequired', withinSeconds: 900 } },
@@ -102,11 +107,17 @@ describe('personSessionApproval wire', () => {
 		{ ...list, after: { ...cursor, offset: 1 } },
 		{ ...list, after: undefined },
 		{ ...list, kind: 'session_full_access' },
-	])('rejects malformed list input %#', (input) => {
+		{ operation: 'readSessionApproval', approvalId: '01890f2e-7b4c-4cc0-98c4-0000000000d1' },
+		{ operation: 'readSessionApproval', approvalId: cursor.approvalId.toUpperCase() },
+		{ operation: 'readSessionApproval' },
+		{ operation: 'readSessionApproval', approvalId: cursor.approvalId, extra: 1 },
+	])('rejects malformed session approval operation %#', (input) => {
 		expect(personSessionApprovalOpSchema.safeParse(input).success).toBe(false);
 	});
 
 	it.each([
+		{ ...admissionApproval, workspaceName: undefined },
+		{ ...admissionApproval, workspaceName: '' },
 		{ ...admissionApproval, subject: { ...admissionApproval.subject, harness: 'claude-code' } },
 		{
 			...admissionApproval,

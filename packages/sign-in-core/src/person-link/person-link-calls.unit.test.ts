@@ -340,7 +340,7 @@ describe("central's person approval reply vectors", () => {
 		);
 	});
 
-	it("keeps central's agent sessionId on every listed summary and every request view", async () => {
+	it("keeps central's agent sessionId on every listed view and every request view", async () => {
 		// Arrange
 		const vectors = await approvalVectors();
 
@@ -407,7 +407,18 @@ it.each<{ readonly name: string; readonly call: ApprovalCallName; readonly body:
 		body: { kind: 'page', items: [] },
 	},
 	{
-		name: 'a summary timestamp without an offset',
+		name: 'a listed timestamp without an offset',
+		call: 'listPersonApprovals',
+		body: {
+			kind: 'page',
+			next: null,
+			items: [
+				{ ...providerApprovalView, window: { ...approvalWindow, raisedAt: '2026-11-23T12:00:00' } },
+			],
+		},
+	},
+	{
+		name: 'a retired RequestSummary',
 		call: 'listPersonApprovals',
 		body: {
 			kind: 'page',
@@ -418,11 +429,15 @@ it.each<{ readonly name: string; readonly call: ApprovalCallName; readonly body:
 					sessionId,
 					kind: 'providerApproval',
 					state: { kind: 'waiting' },
-					raisedAt: '2026-11-23T12:00:00',
-					deadline: '2026-11-23T13:00:00Z',
+					...approvalWindow,
 				},
 			],
 		},
+	},
+	{
+		name: 'an unknown field on a listed view',
+		call: 'listPersonApprovals',
+		body: { kind: 'page', next: null, items: [{ ...providerQuestionView, extra: true }] },
 	},
 	{
 		name: 'a provider approval waiting without its status',
@@ -571,13 +586,11 @@ it('encodes a one-tap decision exactly and refuses an option outside 1 to 16', (
 });
 
 describe("central's agent sessionId on the person approval calls (v0.1.195)", () => {
-	const listedSummary = {
-		requestId,
-		sessionId,
-		kind: 'providerApproval',
-		state: { kind: 'waiting' },
-		...approvalWindow,
-	};
+	it.each([0, 101, 1.5, null])('rejects list limit %s', (limit) => {
+		expect(
+			personLinkCalls.listPersonApprovals.body.safeParse({ filter: 'all', limit }).success,
+		).toBe(false);
+	});
 
 	/** The same wire object as a central before v0.1.195 wrote it: no `sessionId`. */
 	function withoutSessionId(
@@ -593,9 +606,9 @@ describe("central's agent sessionId on the person approval calls (v0.1.195)", ()
 		readonly answerWith: (wire: Readonly<Record<string, unknown>>) => unknown;
 	}>([
 		{
-			name: 'a listed summary',
+			name: 'a listed question',
 			call: 'listPersonApprovals',
-			wire: listedSummary,
+			wire: providerQuestionView,
 			answerWith: (item) => ({ kind: 'page', items: [item], next: null }),
 		},
 		{
@@ -632,7 +645,7 @@ describe("central's agent sessionId on the person approval calls (v0.1.195)", ()
 			call: 'listPersonApprovals',
 			correlationId,
 			organizationId,
-			body: { filter: 'waiting', sessionId },
+			body: { filter: 'waiting', sessionId, limit: 100 },
 		});
 		const unscoped = encodePersonLinkCall({
 			call: 'listPersonApprovals',
@@ -647,7 +660,7 @@ describe("central's agent sessionId on the person approval calls (v0.1.195)", ()
 			correlationId,
 			request: {
 				call: 'listPersonApprovals',
-				envelope: { target: organizationId, body: { filter: 'waiting', sessionId } },
+				envelope: { target: organizationId, body: { filter: 'waiting', sessionId, limit: 100 } },
 			},
 		});
 		expect(JSON.parse(unscoped)).toStrictEqual({

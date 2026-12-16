@@ -10,6 +10,7 @@ import {
 	loadPersonApprovals,
 	loadPersonApprovalsInbox,
 	maxPersonApprovalPages,
+	readPersonApprovalView,
 	submitPersonApprovalDecision,
 } from '#sign-in-core/pages/islands/person-approvals-calls';
 import type {
@@ -117,17 +118,6 @@ function scriptedCentral(answer: (sent: SentCall) => ScriptedReply): {
 	};
 }
 
-function summary(requestId: string): unknown {
-	return {
-		requestId,
-		sessionId: agentSessionId,
-		kind: 'providerApproval',
-		state: { kind: 'waiting' },
-		raisedAt: approvalWindow.raisedAt,
-		deadline: approvalWindow.deadline,
-	};
-}
-
 /** A waiting provider approval offering Allow and Decline. */
 function providerApprovalView(
 	requestId: string,
@@ -151,28 +141,26 @@ function providerApprovalView(
 }
 
 describe('loadPersonApprovals', () => {
-	it('follows the cursor to the last page, then reads each request and skips a notVisible one', async () => {
-		// Arrange
-		const central = scriptedCentral((sent) => {
-			if (sent.call === 'listPersonApprovals')
-				return sent.body['cursor'] === undefined
-					? {
-							kind: 'answer',
-							body: {
-								kind: 'page',
-								items: [summary(requestIds[0]), summary(requestIds[1])],
-								next: requestIds[1],
-							},
-						}
-					: { kind: 'answer', body: { kind: 'page', items: [summary(requestIds[2])], next: null } };
-			return sent.body['requestId'] === requestIds[1]
-				? { kind: 'answer', body: { kind: 'notVisible' } }
+	it('follows the cursor and deduplicates complete views without individual reads', async () => {
+		const central = scriptedCentral(({ body }) =>
+			body['cursor'] === undefined
+				? {
+						kind: 'answer',
+						body: {
+							kind: 'page',
+							items: requestIds.slice(0, 2).map(providerApprovalView),
+							next: requestIds[1],
+						},
+					}
 				: {
 						kind: 'answer',
-						body: { kind: 'request', view: providerApprovalView(String(sent.body['requestId'])) },
-					};
-		});
-
+						body: {
+							kind: 'page',
+							items: requestIds.slice(1).map(providerApprovalView),
+							next: null,
+						},
+					},
+		);
 		// Act
 		const loaded = await loadPersonApprovals({ link: central.link, filter: 'all' });
 		central.link.close();
@@ -180,15 +168,12 @@ describe('loadPersonApprovals', () => {
 		// Assert
 		expect(loaded).toStrictEqual({
 			kind: 'loaded',
-			views: [providerApprovalView(requestIds[0]), providerApprovalView(requestIds[2])],
+			views: requestIds.map(providerApprovalView),
 			hasMore: false,
 		});
 		expect(central.calls).toStrictEqual([
-			{ call: 'listPersonApprovals', body: { filter: 'all' } },
-			{ call: 'listPersonApprovals', body: { filter: 'all', cursor: requestIds[1] } },
-			{ call: 'readPersonApproval', body: { requestId: requestIds[0] } },
-			{ call: 'readPersonApproval', body: { requestId: requestIds[1] } },
-			{ call: 'readPersonApproval', body: { requestId: requestIds[2] } },
+			{ call: 'listPersonApprovals', body: { filter: 'all', limit: 100 } },
+			{ call: 'listPersonApprovals', body: { filter: 'all', cursor: requestIds[1], limit: 100 } },
 		]);
 	});
 
@@ -267,6 +252,11 @@ describe('loadPersonApprovals', () => {
 
 	it.each<{ readonly name: string; readonly read: ScriptedReply; readonly expected: unknown }>([
 		{
+			name: 'a hidden request',
+			read: { kind: 'answer', body: { kind: 'notVisible' } },
+			expected: { kind: 'not-visible' },
+		},
+		{
 			name: 'a notPermitted read',
 			read: { kind: 'refuse', reason: { kind: 'notPermitted' } },
 			expected: { kind: 'not-permitted' },
@@ -279,47 +269,17 @@ describe('loadPersonApprovals', () => {
 			},
 			expected: { kind: 'unavailable' },
 		},
-	])('fails the whole load on $name', async ({ read, expected }) => {
-		// Arrange
-		const central = scriptedCentral((sent) =>
-			sent.call === 'listPersonApprovals'
-				? {
-						kind: 'answer',
-						body: {
-							kind: 'page',
-							items: [summary(requestIds[0]), summary(requestIds[1])],
-							next: null,
-						},
-					}
-				: read,
-		);
-
-		// Act
-		const loaded = await loadPersonApprovals({ link: central.link, filter: 'all' });
+	])('handles $name on a direct read', async ({ read, expected }) => {
+		const central = scriptedCentral(() => read);
+		const requestId = requestIds[0];
+		expect(await readPersonApprovalView({ link: central.link, requestId })).toStrictEqual(expected);
+		expect(central.calls).toStrictEqual([{ call: 'readPersonApproval', body: { requestId } }]);
 		central.link.close();
-
-		// Assert: the second request is never read.
-		expect(loaded).toStrictEqual(expected);
-		expect(central.calls.map((sent) => sent.call)).toStrictEqual([
-			'listPersonApprovals',
-			'readPersonApproval',
-		]);
 	});
 });
 
 /** Central's request listings answer at most this many items per page. */
 const centralPageSize = 100;
-
-function endedSummary(requestId: string): unknown {
-	return {
-		requestId,
-		sessionId: agentSessionId,
-		kind: 'providerApproval',
-		state: { kind: 'ended', ending: 'decided' },
-		raisedAt: approvalWindow.raisedAt,
-		deadline: approvalWindow.deadline,
-	};
-}
 
 function endedApprovalView(requestId: string): WireApprovalRequestView {
 	return {
@@ -334,10 +294,7 @@ function endedApprovalView(requestId: string): WireApprovalRequestView {
 }
 
 /** The page after `cursor` (the last request ID of the page before) of central's listing. */
-function pageAfter(
-	cursor: unknown,
-	listing: readonly { readonly requestId: string; readonly summary: unknown }[],
-): ScriptedReply {
+function pageAfter(cursor: unknown, listing: readonly WireApprovalRequestView[]): ScriptedReply {
 	const start =
 		cursor === undefined ? 0 : listing.findIndex((item) => item.requestId === cursor) + 1;
 	const items = listing.slice(start, start + centralPageSize);
@@ -346,32 +303,23 @@ function pageAfter(
 		kind: 'answer',
 		body: {
 			kind: 'page',
-			items: items.map((item) => item.summary),
+			items,
 			next: more ? (items.at(-1)?.requestId ?? null) : null,
 		},
 	};
 }
 
 describe('loadPersonApprovalsInbox', () => {
-	it('publishes waiting views before history and retains them if the history read fails', async () => {
-		const [waitingId, endedId] = requestIds;
-		const central = scriptedCentral(({ call, body }) => {
-			if (call === 'listPersonApprovals')
-				return {
-					kind: 'answer',
-					body: {
-						kind: 'page',
-						items:
-							body['filter'] === 'waiting'
-								? [summary(waitingId)]
-								: [summary(waitingId), endedSummary(endedId)],
-						next: null,
-					},
-				};
-			return body['requestId'] === waitingId
-				? { kind: 'answer', body: { kind: 'request', view: providerApprovalView(waitingId) } }
-				: { kind: 'close' };
-		});
+	it('publishes waiting views before history and retains them if the history listing fails', async () => {
+		const [waitingId] = requestIds;
+		const central = scriptedCentral(({ body }) =>
+			body['filter'] === 'waiting'
+				? {
+						kind: 'answer',
+						body: { kind: 'page', items: [providerApprovalView(waitingId)], next: null },
+					}
+				: { kind: 'close' },
+		);
 		const publications: unknown[] = [];
 		const loaded = await loadPersonApprovalsInbox({
 			link: central.link,
@@ -388,7 +336,7 @@ describe('loadPersonApprovalsInbox', () => {
 					requestIds: [waitingId],
 					hasMoreWaiting: false,
 				},
-				calls: 2,
+				calls: 1,
 			},
 		]);
 		expect(loaded).toMatchObject({
@@ -396,12 +344,12 @@ describe('loadPersonApprovalsInbox', () => {
 			views: [providerApprovalView(waitingId)],
 			historyFailure: { kind: 'unavailable' },
 		});
-		expect(central.calls.map(({ body }) => body['requestId'] ?? body['filter'])).toEqual([
-			'waiting',
-			waitingId,
-			'all',
-			endedId,
-		]);
+		expect(central.calls).toEqual(
+			['waiting', 'all'].map((filter) => ({
+				call: 'listPersonApprovals',
+				body: { filter, limit: 100 },
+			})),
+		);
 	});
 
 	it('finds an older waiting request behind more ended requests than the page limit reaches', async () => {
@@ -412,28 +360,11 @@ describe('loadPersonApprovalsInbox', () => {
 			{ length: maxPersonApprovalPages * centralPageSize },
 			(_, index) => `019a3dce-2000-7000-8000-${(0x10000 - index).toString(16).padStart(12, '0')}`,
 		);
-		const allListing = [
-			...endedIds.map((requestId) => ({ requestId, summary: endedSummary(requestId) })),
-			{ requestId: waitingId, summary: summary(waitingId) },
-		];
-		const central = scriptedCentral((sent) => {
-			if (sent.call === 'listPersonApprovals')
-				return sent.body['filter'] === 'waiting'
-					? pageAfter(sent.body['cursor'], [{ requestId: waitingId, summary: summary(waitingId) }])
-					: pageAfter(sent.body['cursor'], allListing);
-			const requestId = String(sent.body['requestId']);
-			return {
-				kind: 'answer',
-				body: {
-					kind: 'request',
-					view:
-						requestId === waitingId
-							? providerApprovalView(requestId)
-							: endedApprovalView(requestId),
-				},
-			};
-		});
-
+		const waiting = providerApprovalView(waitingId);
+		const allListing = [...endedIds.map(endedApprovalView), waiting];
+		const central = scriptedCentral(({ body }) =>
+			pageAfter(body['cursor'], body['filter'] === 'waiting' ? [waiting] : allListing),
+		);
 		// Act
 		const loaded = await loadPersonApprovalsInbox({ link: central.link });
 		central.link.close();
@@ -444,7 +375,8 @@ describe('loadPersonApprovalsInbox', () => {
 		expect(views).toHaveLength(endedIds.length + 1);
 		expect(views[0]).toStrictEqual(providerApprovalView(waitingId));
 		const reads = central.calls.filter((sent) => sent.call === 'readPersonApproval');
-		expect(reads.filter((sent) => sent.body['requestId'] === waitingId)).toHaveLength(1);
+		expect(reads).toHaveLength(0);
+		expect(central.calls.every(({ body }) => body['limit'] === 100)).toBe(true);
 		expect(new Set(reads.map((sent) => sent.body['requestId'])).size).toBe(reads.length);
 		expect(
 			central.calls
@@ -467,7 +399,7 @@ describe('loadPersonApprovalsInbox', () => {
 					kind: 'answer',
 					body: {
 						kind: 'page',
-						items: [summary(requestIds[0]), summary(requestIds[1])],
+						items: [providerApprovalView(requestIds[0]), providerApprovalView(requestIds[1])],
 						next: null,
 					},
 				};
@@ -476,7 +408,7 @@ describe('loadPersonApprovalsInbox', () => {
 				kind: 'answer',
 				body: {
 					kind: 'page',
-					items: [summary(requestIds[0])],
+					items: [providerApprovalView(requestIds[0])],
 					next: `019a3dce-2000-7000-8000-${(0x900 + waitingPages).toString(16).padStart(12, '0')}`,
 				},
 			};
@@ -486,7 +418,7 @@ describe('loadPersonApprovalsInbox', () => {
 		const loaded = await loadPersonApprovalsInbox({ link: central.link });
 		central.link.close();
 
-		// Assert: each request is read once, the waiting one first.
+		// Assert: each request appears once, the waiting one first.
 		expect(loaded).toStrictEqual({
 			kind: 'loaded',
 			views: [providerApprovalView(requestIds[0]), providerApprovalView(requestIds[1])],
@@ -496,7 +428,7 @@ describe('loadPersonApprovalsInbox', () => {
 		expect(waitingPages).toBe(maxPersonApprovalPages);
 		expect(
 			central.calls.filter((sent) => sent.call === 'readPersonApproval').map((sent) => sent.body),
-		).toStrictEqual([{ requestId: requestIds[0] }, { requestId: requestIds[1] }]);
+		).toStrictEqual([]);
 	});
 
 	it('ends the load at once when the waiting listing is refused', async () => {
@@ -513,7 +445,7 @@ describe('loadPersonApprovalsInbox', () => {
 		// Assert
 		expect(loaded).toStrictEqual({ kind: 'not-permitted' });
 		expect(central.calls).toStrictEqual([
-			{ call: 'listPersonApprovals', body: { filter: 'waiting' } },
+			{ call: 'listPersonApprovals', body: { filter: 'waiting', limit: 100 } },
 		]);
 	});
 });

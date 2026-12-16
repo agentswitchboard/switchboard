@@ -326,14 +326,11 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 	}
 	const deadlines = useMemo(() => {
 		const map = new Map(views?.map((view) => [view.requestId, Date.parse(view.window.deadline)]));
-		if (sessionApprovals.listing.kind === 'loaded')
-			for (const approval of sessionApprovals.listing.approvals)
-				map.set(approval.approvalId, Date.parse(approval.expiresAt));
+		for (const approval of sessionApprovals.approvals)
+			map.set(approval.approvalId, Date.parse(approval.expiresAt));
 		return map;
-	}, [views, sessionApprovals.listing]);
-	const focusedSession = sessionApprovals.records.some(
-		(record) => record.requestId === focusedApprovalId,
-	);
+	}, [views, sessionApprovals.approvals]);
+
 	usePublishedValue(waitingCount, onWaitingCountChange);
 
 	/**
@@ -563,14 +560,8 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 						{focusedApprovalId !== undefined ? (
 							<FocusedApprovalPanel
 								focusedApprovalId={focusedApprovalId}
-								sessionActionFocus={
-									focusedSession
-										? 'visible'
-										: sessionApprovals.listing.kind === 'loading' ||
-											  sessionApprovals.searchingFocused
-											? 'loading'
-											: 'absent'
-								}
+								sessionActionFocus={sessionApprovals.focusedStatus}
+								onRetrySessionActionFocus={sessionApprovals.retryFocused}
 								organizationId={organizationId}
 								readLiveApproval={readFocusedLiveApproval}
 								refreshToken={focusRefreshToken}

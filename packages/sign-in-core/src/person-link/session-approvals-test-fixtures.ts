@@ -9,6 +9,7 @@ const createdAt = '2026-11-23T12:00:00Z';
 export const admissionApproval = {
 	approvalId: '01890f2e-7b4c-7cc0-98c4-0000000000d1',
 	workspaceId: sessionWorkspaceId,
+	workspaceName: 'production-ops',
 	machineId: '01890f2e-7b4c-7cc0-98c4-0000000000f2',
 	enrollmentId: '01890f2e-7b4c-7cc0-98c4-0000000000f3',
 	ownerPersonId: '01890f2e-7b4c-7cc0-98c4-0000000000f5',
@@ -43,6 +44,7 @@ export const elevateSessionApproval = {
 	...admissionApproval,
 	approvalId: '01890f2e-7b4c-7cc0-98c4-0000000000d3',
 	workspaceId: secondWorkspaceId,
+	workspaceName: 'staging-ops',
 	subject: {
 		kind: 'sessionFullAccess',
 		target: {

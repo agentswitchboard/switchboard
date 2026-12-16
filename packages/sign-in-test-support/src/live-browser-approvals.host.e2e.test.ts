@@ -470,11 +470,18 @@ async function proveInbox(host: SignInHost): Promise<void> {
 				subprotocols: ['switchboard.v1', 'bearer.<token>'],
 				bearerClaims: { token_profile: 'person-ws-web', organization_id: organizationId },
 			});
-			// The session listing queues alongside the waiting listing. The inbox reads and
-			// publishes waiting provider details before it lists history with filter 'all'.
-			// Every provider request here is waiting, so the history listing adds no reads.
+			// Waiting cards appear before history settles. Wait for the complete load before counting frames.
+			await proof.page
+				.getByRole('button', { name: 'Refresh', exact: true, disabled: false })
+				.first()
+				.waitFor();
+			expect(central.calls.filter(({ call }) => call === 'readPersonApproval')).toHaveLength(0);
 			const loadCalls = [
-				{ call: 'listPersonApprovals', target: organizationId, body: { filter: 'waiting' } },
+				{
+					call: 'listPersonApprovals',
+					target: organizationId,
+					body: { filter: 'waiting', limit: 100 },
+				},
 				{
 					call: 'personSessionApproval',
 					target: organizationId,
@@ -486,12 +493,11 @@ async function proveInbox(host: SignInHost): Promise<void> {
 						limit: 100,
 					},
 				},
-				...[approvalId, allowDeclineId, questionId].map((requestId) => ({
-					call: 'readPersonApproval',
+				{
+					call: 'listPersonApprovals',
 					target: organizationId,
-					body: { requestId },
-				})),
-				{ call: 'listPersonApprovals', target: organizationId, body: { filter: 'all' } },
+					body: { filter: 'all', limit: 100 },
+				},
 			];
 			expect(central.calls.map(({ call, target, body }) => ({ call, target, body }))).toEqual(
 				loadCalls,
@@ -588,7 +594,7 @@ async function proveInbox(host: SignInHost): Promise<void> {
 }
 
 it.each(hosts)(
-	"/approvals in Chromium on %s: CSP admits central's /ws/web, the island mints, lists, reads and decides each request with one tap",
+	"/approvals in Chromium on %s: CSP admits central's /ws/web, the island mints, lists without per-item reads and decides each request with one tap",
 	proveInbox,
 );
 it.each(hosts)(

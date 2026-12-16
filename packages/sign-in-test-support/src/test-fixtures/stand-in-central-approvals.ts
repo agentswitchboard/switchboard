@@ -5,6 +5,7 @@ import type { Duplex } from 'node:stream';
 import {
 	personLinkCalls,
 	type ApprovalDecideReply,
+	type PersonLinkCallAnswer,
 	type WireApprovalAnswer,
 	type WireApprovalRequestView,
 } from '@agent-collaboration/sign-in-core';
@@ -16,7 +17,7 @@ import { z } from 'zod';
  * accepts any upgrade at `/v1/organizations/<id>/ws/web` that offers `switchboard.v1` and a bearer
  * entry, decodes the bearer's claims without checking them, and answers list, read and decide from
  * the views it was given; a list naming a `sessionId` keeps only that agent session's requests. The
- * session approval listing is empty. It proves only what the browser
+ * session approval list and reads use supplied records. It proves only what the browser
  * sent and what it did with each answer;
  * central's own admission, visibility and decision rules are proven against real central (B2e).
  */
@@ -195,7 +196,13 @@ export type StandInCallResult =
 	| { readonly kind: 'dropped' }
 	| { readonly kind: 'fallthrough' };
 
+type SessionActionApprovalRecord = Extract<
+	PersonLinkCallAnswer<'personSessionApproval'>,
+	{ result: 'approval' }
+>['approval'];
+
 export async function startStandInCentralApprovals(props: {
+	readonly sessionApprovals?: readonly SessionActionApprovalRecord[];
 	readonly views: readonly WireApprovalRequestView[];
 	/** The `endedAt` each saved decision carries. */
 	readonly endedAt: string;
@@ -244,27 +251,29 @@ export async function startStandInCentralApprovals(props: {
 		switch (call) {
 			case 'personSessionApproval': {
 				const request = personLinkCalls.personSessionApproval.body.parse(body);
-				return request.operation === 'listMyMachineSessionApprovals'
-					? { result: 'page', approvals: [], next: null }
-					: null;
+				const approvals = props.sessionApprovals ?? [];
+				if (request.operation === 'listMyMachineSessionApprovals')
+					return { result: 'page', approvals: [...approvals], next: null };
+				if (request.operation !== 'readSessionApproval') return null;
+				const approval = approvals.find((row) => row.approvalId === request.approvalId);
+				return approval === undefined
+					? { result: 'refused', reason: { kind: 'approvalNotFound' } }
+					: { result: 'approval', approval };
 			}
 			case 'listPersonApprovals': {
 				const listed = personLinkCalls.listPersonApprovals.body.parse(body);
-				const items = [...views.values()]
+				const matching = [...views.values()]
 					.filter((view) => listed.filter === 'all' || view.state.kind === 'waiting')
-					.filter((view) => listed.sessionId === undefined || view.sessionId === listed.sessionId)
-					.map((view) => ({
-						requestId: view.requestId,
-						sessionId: view.sessionId,
-						kind: view.kind,
-						state:
-							view.state.kind === 'waiting'
-								? { kind: 'waiting' }
-								: { kind: 'ended', ending: 'decided' },
-						raisedAt: view.window.raisedAt,
-						deadline: view.window.deadline,
-					}));
-				return { kind: 'page', items, next: null };
+					.filter(
+						(view) =>
+							listed.sessionId === undefined ||
+							listed.sessionId === null ||
+							view.sessionId === listed.sessionId,
+					);
+				const start = matching.findIndex((view) => view.requestId === listed.cursor) + 1;
+				const items = matching.slice(start, start + (listed.limit ?? 50));
+				const next = start + items.length < matching.length ? items.at(-1)?.requestId : null;
+				return { kind: 'page', items, next };
 			}
 			case 'readPersonApproval': {
 				const read = personLinkCalls.readPersonApproval.body.parse(body);

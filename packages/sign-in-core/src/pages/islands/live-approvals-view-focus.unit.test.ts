@@ -1,5 +1,6 @@
 /// <reference lib="es2024.promise" />
 // @vitest-environment jsdom
+import * as approvals from '@agent-collaboration/switchboard-auth-ui/approvals';
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,7 +14,13 @@ import {
 	type SentCall,
 } from '#sign-in-core/pages/islands/organization-admin-test-harness';
 import { click, until, uuid7 } from '#sign-in-core/pages/islands/workspace-members-test-harness';
-import { admissionApproval } from '#sign-in-core/person-link/session-approvals-test-fixtures';
+import {
+	admissionApproval,
+	approvedAdmission,
+	createSessionApproval,
+} from '#sign-in-core/person-link/session-approvals-test-fixtures';
+
+import * as focusPanel from './focused-approval-panel';
 
 let root: Root;
 
@@ -29,6 +36,7 @@ afterEach(async () => {
 	await React.act(async (): Promise<void> => {
 		root.unmount();
 	});
+	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
 
@@ -66,35 +74,23 @@ function providerApproval(state: 'waiting' | 'timedOut'): unknown {
 function listedPage(listed: boolean): unknown {
 	return {
 		kind: 'page',
-		items: listed
-			? [
-					{
-						requestId: focusedId,
-						sessionId: agentSessionId,
-						kind: 'providerApproval',
-						state: { kind: 'waiting' },
-						raisedAt,
-						deadline,
-					},
-				]
-			: [],
+		items: listed ? [providerApproval('waiting')] : [],
 		next: null,
 	};
 }
 
-/**
- * Central for the inbox: the panel's direct read of the focused request (the link's first call),
- * then the listing (with the focused request or without it, or failing) and one read per listed
- * request, which finds it still waiting: an older view than the direct read.
- */
+/** The listing can carry a stale waiting view even after a direct read. */
 function inboxCentral(props: {
 	readonly listing: 'with-focused' | 'without-focused' | 'unavailable';
 	readonly directRead: unknown;
-	readonly sessionListing?: ScriptedReply;
+	readonly sessionListing?: ScriptedReply | (() => ScriptedReply);
 }): ReturnType<typeof scriptedCentral> {
-	let focusedReads = 0;
 	return scriptedCentral({
 		reply: (sent: SentCall): ScriptedReply => {
+			if (sent.call === 'personSessionApproval' && sent.body['operation'] === 'readSessionApproval')
+				return missing;
+			if (sent.call === 'personSessionApproval' && typeof props.sessionListing === 'function')
+				return props.sessionListing();
 			if (sent.call === 'personSessionApproval')
 				return (
 					props.sessionListing ?? {
@@ -111,16 +107,7 @@ function inboxCentral(props: {
 				};
 			}
 			if (sent.call !== 'readPersonApproval') throw new Error(`Unexpected ${sent.call}`);
-			focusedReads += 1;
-			// The panel mounts at once, so its direct read is the link's first call; any later read
-			// is the listing's own, which still finds the request waiting.
-			return {
-				kind: 'answer',
-				body:
-					focusedReads === 1
-						? props.directRead
-						: { kind: 'request', view: providerApproval('waiting') },
-			};
+			return { kind: 'answer', body: props.directRead };
 		},
 	});
 }
@@ -128,6 +115,7 @@ function inboxCentral(props: {
 async function renderInbox(
 	central: ReturnType<typeof scriptedCentral>,
 	sessionJoinApprovalPort?: SessionJoinApprovalPort,
+	focusedApprovalId: string = focusedId,
 ): Promise<void> {
 	await React.act(async (): Promise<void> => {
 		root.render(
@@ -136,7 +124,8 @@ async function renderInbox(
 				organizationName: 'research',
 				personLink: central.ports,
 				pendingLogins: [],
-				focusedApprovalId: focusedId,
+				focusedApprovalId,
+				sessionApprovalFactors: { verifySecondFactor: central.ports.verifySecondFactor },
 				now: (): number => Date.parse(raisedAt),
 				...(sessionJoinApprovalPort === undefined ? {} : { sessionJoinApprovalPort }),
 			}),
@@ -159,40 +148,82 @@ function focusedCards(): Element[] {
 	return Array.from(document.querySelectorAll(`[data-sb-approval-card="${focusedId}"]`));
 }
 
+const focusedRecord = {
+	...admissionApproval,
+	approvalId: focusedId,
+	expiresAt: '2026-12-06T10:07:23.456Z',
+};
+const terminalRecord = { ...approvedAdmission, approvalId: focusedId };
+const unavailable: ScriptedReply = { kind: 'refuse', reason: { kind: 'centralFault' } };
+const missing: ScriptedReply = {
+	kind: 'answer',
+	body: { result: 'refused', reason: { kind: 'approvalNotFound' } },
+};
+const found: ScriptedReply = {
+	kind: 'answer',
+	body: { result: 'approval', approval: focusedRecord },
+};
+const emptyPage: ScriptedReply = {
+	kind: 'answer',
+	body: { result: 'page', approvals: [], next: null },
+};
+function sessionCentral(
+	reply: (sent: SentCall) => ScriptedReply,
+	holdReply?: (sent: SentCall) => Promise<void> | undefined,
+): ReturnType<typeof scriptedCentral> {
+	return scriptedCentral({
+		reply: (sent) => {
+			if (sent.call === 'readPersonApproval')
+				return { kind: 'answer', body: { kind: 'notVisible' } };
+			if (sent.call === 'listPersonApprovals') return { kind: 'answer', body: listedPage(false) };
+			return reply(sent);
+		},
+		...(holdReply === undefined ? {} : { holdReply }),
+	});
+}
+function sessionOperations(central: ReturnType<typeof scriptedCentral>): readonly unknown[] {
+	return central.sent
+		.filter((sent) => sent.call === 'personSessionApproval')
+		.map(({ body }) => body['operation']);
+}
+const readOp = 'readSessionApproval';
+const listOp = 'listMyMachineSessionApprovals';
+
+/** Every page offers another cursor. Only an explicit Load more may go beyond page ten. */
+function advancingSessionPage(page: number): ScriptedReply {
+	const approvalId = uuid7(String(page));
+	return {
+		kind: 'answer',
+		body: {
+			result: 'page',
+			approvals: [{ ...admissionApproval, approvalId }],
+			next: { ownerPersonId: admissionApproval.ownerPersonId, approvalId },
+		},
+	};
+}
+const ordinaryBatch = Array.from({ length: 10 }, () => listOp);
+
 describe('LiveApprovalsView: the focused panel never waits on the inbox', () => {
-	it('keeps the focus loading through page 11, then puts the requested session first', async () => {
-		const eleventh = Promise.withResolvers<void>();
-		let pages = 0;
-		const central = scriptedCentral({
-			reply: ({ call }) => {
-				if (call === 'readPersonApproval') return { kind: 'answer', body: { kind: 'notVisible' } };
-				if (call === 'listPersonApprovals') return { kind: 'answer', body: listedPage(false) };
-				if (call === 'listOrganizationWorkspaces')
-					return { kind: 'answer', body: { workspaces: [], next: null } };
-				if (call !== 'personSessionApproval') throw new Error(call);
-				pages++;
-				const approvalId = pages === 11 ? focusedId : uuid7(String(pages));
-				return {
-					kind: 'answer',
-					body: {
-						result: 'page',
-						approvals: [{ ...admissionApproval, approvalId }],
-						next: { ownerPersonId: admissionApproval.ownerPersonId, approvalId },
-					},
-				};
-			},
-			holdReply: ({ call }) =>
-				call === 'personSessionApproval' && pages === 11 ? eleventh.promise : undefined,
-		});
+	it('shows the direct session card and exact deadline before the list answers and after it fails', async () => {
+		const held = Promise.withResolvers<void>();
+		const panel = vi.spyOn(approvals, 'ApprovalsWorkbenchPanel');
+		const central = sessionCentral(
+			({ body }) => (body['operation'] === readOp ? found : unavailable),
+			({ body }) => (body['operation'] === listOp ? held.promise : undefined),
+		);
 		await renderInbox(central);
-		expect(focusKind()).toBe('loading');
-		expect(pages).toBe(11);
-		expect(document.querySelector('[data-sb-approval-unavailable]')).toBeNull();
-		await React.act(async () => {
-			eleventh.resolve();
-		});
+		expect(sessionOperations(central)).toEqual([readOp, listOp]);
 		expect(focusKind()).toBe('live');
-		expect(pages).toBe(11);
+		expect(panel.mock.calls.at(-1)?.[0].deadlineMsByRequestId?.get(focusedId)).toBe(
+			Date.parse('2026-12-06T10:07:23.456Z'),
+		);
+		expect(focusedCards()).toHaveLength(1);
+		await React.act(async () => {
+			held.resolve();
+		});
+		expect(document.body.textContent).toContain('Session approvals are unavailable');
+		expect(focusKind()).toBe('live');
+		expect(sessionOperations(central)).toEqual([readOp, listOp]);
 		expect(focusedCards()).toHaveLength(1);
 		expect(document.querySelector('[data-sb-approval-card]')).toBe(focusedCards()[0]);
 		expect(document.querySelector('[data-approval-row]')?.getAttribute('data-approval-row')).toBe(
@@ -206,6 +237,293 @@ describe('LiveApprovalsView: the focused panel never waits on the inbox', () => 
 				?.closest('[data-approvals-card-item]')
 				?.getAttribute('data-approvals-card-selected'),
 		).toBe('true');
+	});
+
+	it('retries an unanswered session read independently of a settled empty listing', async () => {
+		let reads = 0;
+		const central = sessionCentral(({ body }) =>
+			body['operation'] === readOp ? (++reads === 1 ? unavailable : found) : emptyPage,
+		);
+		await renderInbox(central);
+		expect(focusKind()).toBe('unavailable');
+		expect(document.querySelector('[data-sb-focused-approval-unavailable]')?.textContent).toContain(
+			"couldn't be read",
+		);
+		await click('Try again');
+		expect(sessionOperations(central)).toEqual([readOp, listOp, readOp]);
+		expect(focusKind()).toBe('live');
+		expect(focusedCards()).toHaveLength(1);
+	});
+
+	it('keeps pagination usable when a retry queues behind a held listing and returns a stale pending record', async () => {
+		const held = Promise.withResolvers<void>();
+		const retry = Promise.withResolvers<void>();
+		let pages = 0;
+		let reads = 0;
+		const central = sessionCentral(
+			({ body }) => {
+				if (body['operation'] === readOp) return ++reads === 1 ? unavailable : found;
+				pages++;
+				if (pages === 11)
+					return {
+						kind: 'answer',
+						body: { result: 'page', approvals: [createSessionApproval], next: null },
+					};
+				return {
+					kind: 'answer',
+					body: {
+						result: 'page',
+						approvals: pages === 1 ? [terminalRecord] : [],
+						next: {
+							ownerPersonId: admissionApproval.ownerPersonId,
+							approvalId: uuid7(String(200 + pages)),
+						},
+					},
+				};
+			},
+			({ body }) => {
+				if (body['operation'] === listOp && pages === 10) return held.promise;
+				return body['operation'] === readOp && reads === 2 ? retry.promise : undefined;
+			},
+		);
+		await renderInbox(central);
+		expect(focusKind()).toBe('unavailable');
+		await click('Try again');
+		expect(focusKind()).toBe('loading');
+		expect(pages).toBe(10);
+		await React.act(async () => {
+			held.resolve();
+		});
+		expect(reads).toBe(2);
+		expect(focusedCards()[0]?.getAttribute('data-sb-approval-status')).toBe('approved');
+		await React.act(async () => {
+			retry.resolve();
+		});
+		expect(pages).toBe(10);
+		expect(focusedCards()[0]?.getAttribute('data-sb-approval-status')).toBe('approved');
+		await click('Load more session approvals');
+		expect(pages).toBe(11);
+		expect(
+			document.querySelector(`[data-sb-approval-card="${createSessionApproval.approvalId}"]`),
+		).not.toBeNull();
+		expect(focusedCards()).toHaveLength(1);
+		expect(focusedCards()[0]?.getAttribute('data-sb-approval-status')).toBe('approved');
+	});
+
+	it('does not cancel an in-flight Load more when retrying the focus', async () => {
+		const held = Promise.withResolvers<void>();
+		let pages = 0;
+		let reads = 0;
+		const central = sessionCentral(
+			({ body }) => {
+				if (body['operation'] === readOp) return ++reads === 1 ? unavailable : found;
+				pages++;
+				return pages === 11
+					? {
+							kind: 'answer',
+							body: { result: 'page', approvals: [createSessionApproval], next: null },
+						}
+					: advancingSessionPage(pages);
+			},
+			({ body }) => (body['operation'] === listOp && pages === 11 ? held.promise : undefined),
+		);
+		await renderInbox(central);
+		expect(focusKind()).toBe('unavailable');
+		await click('Load more session approvals');
+		expect(pages).toBe(11);
+		await click('Try again');
+		expect(focusKind()).toBe('loading');
+		await React.act(async () => {
+			held.resolve();
+		});
+		expect(sessionOperations(central)).toEqual([readOp, ...ordinaryBatch, listOp, readOp]);
+		expect(focusKind()).toBe('live');
+		expect(
+			document.querySelector(`[data-sb-approval-card="${createSessionApproval.approvalId}"]`),
+		).not.toBeNull();
+		expect(document.body.textContent).not.toContain('Loading more…');
+	});
+
+	it('retains a focused-only card and confirmation during a fresh read and a transient failure', async () => {
+		const held = Promise.withResolvers<void>();
+		let reads = 0;
+		const central = sessionCentral(
+			({ body }) => {
+				if (body['operation'] === listOp) return emptyPage;
+				if (body['operation'] === readOp) return ++reads === 1 ? found : unavailable;
+				return {
+					kind: 'answer',
+					body: { result: 'refused', reason: { kind: 'secondFactorRequired', withinSeconds: 900 } },
+				};
+			},
+			({ body }) => (body['operation'] === readOp && reads === 2 ? held.promise : undefined),
+		);
+		await renderInbox(central);
+		const card = focusedCards()[0];
+		await click('Approve admission');
+		const dialog = document.querySelector('[data-sb-step-up-dialog]');
+		const description = 'Confirm approving session admission in production-ops.';
+		expect(dialog?.textContent).toContain(description);
+		await click('Refresh');
+		expect(sessionOperations(central)).toEqual([readOp, listOp, 'decideSessionApproval', readOp]);
+		expect(focusedCards()[0]).toBe(card);
+		expect(focusKind()).toBe('live');
+		expect(document.querySelector('[aria-label="Loading approval"]')).toBeNull();
+		expect(document.querySelector('[data-sb-step-up-dialog]')?.textContent).toContain(description);
+		await React.act(async () => {
+			held.resolve();
+		});
+		expect(focusedCards()[0]).toBe(card);
+		expect(focusKind()).toBe('live');
+		expect(sessionOperations(central).at(-1)).toBe(listOp);
+	});
+
+	it('drops a retry superseded by Refresh on the same link before the fresh read arrives', async () => {
+		const retry = Promise.withResolvers<void>();
+		const fresh = Promise.withResolvers<void>();
+		let reads = 0;
+		const central = sessionCentral(
+			({ body }) => {
+				if (body['operation'] === listOp) return emptyPage;
+				reads++;
+				return reads === 1 ? unavailable : reads === 2 ? found : missing;
+			},
+			({ body }) =>
+				body['operation'] !== readOp
+					? undefined
+					: reads === 2
+						? retry.promise
+						: reads === 3
+							? fresh.promise
+							: undefined,
+		);
+		await renderInbox(central);
+		await click('Try again');
+		expect(reads).toBe(2);
+		await click('Refresh');
+		await React.act(async () => {
+			retry.resolve();
+		});
+		expect(central.linksOpened()).toBe(1);
+		expect(reads).toBe(3);
+		expect(focusKind()).toBe('loading');
+		expect(focusedCards()).toHaveLength(0);
+		await React.act(async () => {
+			fresh.resolve();
+		});
+		expect(focusKind()).toBe('not-visible');
+		expect(focusedCards()).toHaveLength(0);
+	});
+
+	it('ignores a late retry after switching focus and never renders absent while the new ID loads', async () => {
+		const retry = Promise.withResolvers<void>();
+		const newRead = Promise.withResolvers<void>();
+		const panel = vi.spyOn(focusPanel, 'FocusedApprovalPanel');
+		const otherId = createSessionApproval.approvalId;
+		let reads = 0;
+		const central = sessionCentral(
+			({ body }) => {
+				if (body['operation'] === listOp) return emptyPage;
+				if (body['approvalId'] === otherId)
+					return { kind: 'answer', body: { result: 'approval', approval: createSessionApproval } };
+				return ++reads === 1 ? unavailable : found;
+			},
+			({ body }) =>
+				body['approvalId'] === otherId
+					? newRead.promise
+					: body['operation'] === readOp && reads === 2
+						? retry.promise
+						: undefined,
+		);
+		await renderInbox(central);
+		await click('Try again');
+		expect(reads).toBe(2);
+		panel.mockClear();
+		await renderInbox(central, undefined, otherId);
+		expect(focusKind()).toBe('loading');
+		expect(panel).toHaveBeenCalled();
+		expect(panel.mock.calls.map(([props]) => props.sessionActionFocus)).not.toContain('absent');
+		await React.act(async () => {
+			newRead.resolve();
+		});
+		expect(focusKind()).toBe('live');
+		await React.act(async () => {
+			retry.resolve();
+		});
+		expect(focusKind()).toBe('live');
+		expect(focusedCards()).toHaveLength(0);
+		expect(document.querySelector(`[data-sb-approval-card="${otherId}"]`)).not.toBeNull();
+	});
+
+	it('shows loading from the first render when switching away from a settled missing approval', async () => {
+		const newRead = Promise.withResolvers<void>();
+		const otherId = createSessionApproval.approvalId;
+		const panel = vi.spyOn(focusPanel, 'FocusedApprovalPanel');
+		const central = sessionCentral(
+			({ body }) => {
+				if (body['operation'] === listOp) return emptyPage;
+				if (body['approvalId'] === focusedId) return missing;
+				return { kind: 'answer', body: { result: 'approval', approval: createSessionApproval } };
+			},
+			({ body }) => (body['approvalId'] === otherId ? newRead.promise : undefined),
+		);
+		await renderInbox(central);
+		expect(sessionOperations(central)).toEqual([readOp, listOp]);
+		expect(focusKind()).toBe('not-visible');
+
+		panel.mockClear();
+		await renderInbox(central, undefined, otherId);
+		expect(panel).toHaveBeenCalled();
+		const states = panel.mock.calls.map(([props]) => props.sessionActionFocus);
+		expect(states).toContain('loading');
+		expect(states).not.toContain('absent');
+		expect(states).not.toContain('unavailable');
+		expect(focusKind()).toBe('loading');
+
+		await React.act(async () => {
+			newRead.resolve();
+		});
+		expect(focusKind()).toBe('live');
+		expect(document.querySelector(`[data-sb-approval-card="${otherId}"]`)).not.toBeNull();
+	});
+
+	it('keeps the decision on a focused-only approval when Refresh returns the pending snapshot', async () => {
+		let pages = 0;
+		const central = sessionCentral(({ body }) => {
+			if (body['operation'] === readOp) return found;
+			if (body['operation'] === listOp) return advancingSessionPage(++pages);
+			return { kind: 'answer', body: { result: 'decided', approval: terminalRecord } };
+		});
+		await renderInbox(central);
+		await click('Approve admission');
+		expect(focusedCards()[0]?.getAttribute('data-sb-approval-status')).toBe('approved');
+		await click('Refresh');
+		expect(sessionOperations(central)).toEqual([
+			readOp,
+			...ordinaryBatch,
+			'decideSessionApproval',
+			readOp,
+			...ordinaryBatch,
+		]);
+		expect(focusedCards()[0]?.getAttribute('data-sb-approval-status')).toBe('approved');
+	});
+
+	it.each([
+		missing,
+		{
+			kind: 'answer',
+			body: { result: 'refused', reason: { kind: 'notMember' } },
+		} satisfies ScriptedReply,
+	])('suppresses a stale listed session after direct refusal %#', async (refused) => {
+		const central = sessionCentral(({ body }) =>
+			body['operation'] === readOp
+				? refused
+				: { kind: 'answer', body: { result: 'page', approvals: [focusedRecord], next: null } },
+		);
+		await renderInbox(central);
+		expect(focusKind()).toBe('not-visible');
+		expect(focusedCards()).toHaveLength(0);
+		expect(document.body.textContent).not.toContain(focusedRecord.workspaceName);
 	});
 
 	it('shows a durable session_join approval while the inbox listing is still held', async (): Promise<void> => {
@@ -264,11 +582,11 @@ describe('LiveApprovalsView: the focused request follows its direct read (D118)'
 					return { kind: 'answer', body: { kind: 'notVisible' } };
 				if (sent.call !== 'readPersonApproval') throw new Error(`Unexpected ${sent.call}`);
 				reads += 1;
-				// The listing's read and the panel's read find it waiting; the read after deciding does not.
+				// Only the panel and the post-decision read request the individual view.
 				return {
 					kind: 'answer',
 					body:
-						reads <= 2
+						reads === 1
 							? { kind: 'request', view: providerApproval('waiting') }
 							: { kind: 'notVisible' },
 				};
@@ -308,12 +626,15 @@ describe('LiveApprovalsView: the focused request follows its direct read (D118)'
 	});
 
 	it('shows a focused request the listing did not include', async (): Promise<void> => {
-		await renderInbox(
-			inboxCentral({
-				listing: 'without-focused',
-				directRead: { kind: 'request', view: providerApproval('waiting') },
-			}),
-		);
+		let pages = 0;
+		const central = inboxCentral({
+			sessionListing: () => advancingSessionPage(++pages),
+			listing: 'without-focused',
+			directRead: { kind: 'request', view: providerApproval('waiting') },
+		});
+		await renderInbox(central);
+		expect(sessionOperations(central)).toEqual([readOp, ...ordinaryBatch]);
+		expect(central.sent.filter(({ call }) => call === 'readPersonApproval')).toHaveLength(1);
 		await until('focused', focusSettled);
 
 		expect(focusedCards()).toHaveLength(1);

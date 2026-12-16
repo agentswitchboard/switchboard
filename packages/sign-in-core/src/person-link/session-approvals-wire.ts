@@ -71,6 +71,7 @@ export const sessionActionApprovalRecordSchema = z
 	.strictObject({
 		approvalId: uuidV7,
 		workspaceId: uuidV7,
+		workspaceName: z.string().min(1),
 		machineId: uuidV7,
 		enrollmentId: uuidV7,
 		ownerPersonId: uuidV7,
@@ -109,6 +110,7 @@ export const personSessionApprovalOpSchema = z.discriminatedUnion('operation', [
 		after: sessionApprovalCursorSchema.nullable(),
 		limit: z.number().int().min(1).max(100),
 	}),
+	z.strictObject({ operation: z.literal('readSessionApproval'), approvalId: uuidV7 }),
 	z.strictObject({
 		operation: z.literal('decideSessionApproval'),
 		operationId: uuidV7,
@@ -143,6 +145,7 @@ export const personSessionApprovalReplySchema = z.discriminatedUnion('result', [
 		approvals: z.array(sessionActionApprovalRecordSchema),
 		next: sessionApprovalCursorSchema.nullable(),
 	}),
+	z.strictObject({ result: z.literal('approval'), approval: sessionActionApprovalRecordSchema }),
 	z.strictObject({ result: z.literal('decided'), approval: sessionActionApprovalRecordSchema }),
 	z.strictObject({ result: z.literal('withdrawn'), approvalId: uuidV7 }),
 	z.strictObject({ result: z.literal('refused'), reason: personSessionApprovalRefusalSchema }),

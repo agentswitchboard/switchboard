@@ -14,7 +14,6 @@ import {
 	decidedAllowDeclineView,
 	declineOptionId,
 	endedAllowDeclineId,
-	listedSummary,
 	pageButton,
 	personId,
 	providerApprovalView,
@@ -70,7 +69,7 @@ it('refreshes both deadlines every 30 seconds without fetching again and stops o
 	}
 });
 
-it('accepts a decision while history is held, before the next history read', async () => {
+it('accepts a decision while history is held, before the post-decision read', async () => {
 	const held = Promise.withResolvers<ScriptedReply>();
 	const central = standInCentral({
 		views: [waitingAllowDecline, timedOutAllowDecline],
@@ -101,27 +100,28 @@ it('accepts a decision while history is held, before the next history read', asy
 			kind: 'answer',
 			body: {
 				kind: 'page',
-				items: [waitingAllowDecline, timedOutAllowDecline].map(listedSummary),
+				items: [waitingAllowDecline, timedOutAllowDecline],
 				next: null,
 			},
 		});
 	});
-	expect(central.calls[3]?.call).toBe('decidePersonApproval');
+	expect(central.calls[2]?.call).toBe('decidePersonApproval');
 	await click(pageButton('All 3'));
 	expect(card(allowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('decided');
 	expect(card(endedAllowDeclineId)?.getAttribute('data-sb-approval-status')).toBe('timedOut');
 });
 
-it.each(['list', 'read'])(
+it.each(['refusal', 'disconnect'])(
 	'keeps waiting cards actionable after a history %s failure',
 	async (failure) => {
 		const central = standInCentral({
 			views: [waitingAllowDecline, timedOutAllowDecline],
 			list: (body) =>
-				failure === 'list' && body['filter'] === 'all'
-					? { kind: 'refuse', reason: { kind: 'notPermitted' } }
-					: undefined,
-			read: (id) => (id === endedAllowDeclineId ? { kind: 'close' } : undefined),
+				body['filter'] !== 'all'
+					? undefined
+					: failure === 'refusal'
+						? { kind: 'refuse', reason: { kind: 'notPermitted' } }
+						: { kind: 'close' },
 		});
 		await renderLiveApprovals({ ports: central.ports });
 		expect(statusWords()).toBe('Older approval history could not be loaded right now.');
@@ -178,11 +178,8 @@ it('shows machine logins in Waiting and reports only Central requests to the she
 	expect(waitingCounts.at(-1)).toBe(2);
 	// Waiting requests are listed on their own first; the history listing adds only the ended one.
 	expect(central.calls).toStrictEqual([
-		{ call: 'listPersonApprovals', body: { filter: 'waiting' } },
-		{ call: 'readPersonApproval', body: { requestId: approvalId } },
-		{ call: 'readPersonApproval', body: { requestId: allowDeclineId } },
-		{ call: 'listPersonApprovals', body: { filter: 'all' } },
-		{ call: 'readPersonApproval', body: { requestId: endedAllowDeclineId } },
+		{ call: 'listPersonApprovals', body: { filter: 'waiting', limit: 100 } },
+		{ call: 'listPersonApprovals', body: { filter: 'all', limit: 100 } },
 	]);
 	expect(document.querySelector('[data-sb-live-approvals-more-waiting]')).toBeNull();
 });
@@ -199,7 +196,7 @@ it('says more waiting requests remain when the waiting listing stops with centra
 				kind: 'answer',
 				body: {
 					kind: 'page',
-					items: [listedSummary(waitingAllowDecline)],
+					items: [waitingAllowDecline],
 					next: `019a3dce-2000-7000-8000-${(0x900 + waitingPages).toString(16).padStart(12, '0')}`,
 				},
 			};
@@ -223,11 +220,8 @@ it('says more waiting requests remain when the waiting listing stops with centra
 	expect(waitingCounts.at(-1)).toBe(1);
 	expect(pageButton('Waiting 2+')).toBeDefined();
 	expect(waitingPages).toBe(maxPersonApprovalPages);
-	expect(
-		central.calls.filter(
-			(sent) => sent.call === 'readPersonApproval' && sent.body['requestId'] === allowDeclineId,
-		),
-	).toHaveLength(1);
+	expect(central.calls.filter((sent) => sent.call === 'readPersonApproval')).toHaveLength(0);
+	expect(central.calls.every((sent) => sent.body['limit'] === 100)).toBe(true);
 });
 
 it('decides a provider approval with one tap, locks the card in flight, then shows it resolved', async () => {
@@ -442,7 +436,7 @@ it('omits Decided and All totals when only provider history has more pages', asy
 				kind: 'answer',
 				body: {
 					kind: 'page',
-					items: [listedSummary(timedOutAllowDecline)],
+					items: [timedOutAllowDecline],
 					next: `019a3dce-2000-7000-8000-${String(historyPages).padStart(12, '0')}`,
 				},
 			};

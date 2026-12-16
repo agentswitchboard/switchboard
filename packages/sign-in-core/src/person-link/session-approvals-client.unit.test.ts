@@ -8,6 +8,7 @@ import {
 import {
 	decideSessionApproval,
 	listMyMachineSessionApprovals,
+	readSessionApproval,
 	withdrawSessionApproval,
 } from '#sign-in-core/person-link/session-approvals-client';
 import {
@@ -86,7 +87,7 @@ it('bounds an advancing page walk and rejects a stalled cursor', async () => {
 	}
 });
 
-it('resumes at row 1,001 and stops a focused walk on its page with a usable next cursor', async () => {
+it('resumes at row 1,001 using the ordinary listing cursor', async () => {
 	const rows = Array.from({ length: 1101 }, (_, index) => ({
 		...admissionApproval,
 		approvalId: `01890f2e-7b4c-7cc0-98c4-${String(index + 1).padStart(12, '0')}`,
@@ -120,16 +121,47 @@ it('resumes at row 1,001 and stops a focused walk on its page with a usable next
 			nextCursor: null,
 		},
 	);
-	const targetApprovalId = '01890f2e-7b4c-7cc0-98c4-000000001001';
-	const focused = await listMyMachineSessionApprovals(link, undefined, { targetApprovalId });
-	if (focused.kind !== 'loaded') throw new Error('Expected a focused listing');
-	expect(focused.approvals[1000]?.approvalId).toBe(targetApprovalId);
-	expect(focused.hasMore).toBe(true);
-	expect(focused.nextCursor?.approvalId).toBe(rows[1099]?.approvalId);
-	expect(central.sent).toHaveLength(10 + 2 + 11);
+	expect(central.sent).toHaveLength(12);
 });
 
-it('rejects a stalled continuation even if that page contains the target', async () => {
+it.each([
+	[
+		{ result: 'approval', approval: admissionApproval },
+		{ kind: 'approval', approval: admissionApproval },
+	],
+	[{ result: 'approval', approval: createSessionApproval }, { kind: 'unavailable' }],
+	[{ result: 'decided', approval: approvedAdmission }, { kind: 'unavailable' }],
+	[{ result: 'refused', reason: { kind: 'approvalNotFound' } }, { kind: 'not-found' }],
+	[
+		{ result: 'refused', reason: { kind: 'notMachineOwner' } },
+		{ kind: 'refused', reason: 'notMachineOwner' },
+	],
+])('reads only the requested session approval in one call %#', async (body, expected) => {
+	const central = scriptedCentral({ reply: () => ({ kind: 'answer', body }) });
+	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+	const input = { approvalId: admissionApproval.approvalId };
+	expect(await readSessionApproval(link, input)).toStrictEqual(expected);
+	expect(central.sent).toEqual([
+		{
+			link: 1,
+			call: 'personSessionApproval',
+			body: { operation: 'readSessionApproval', ...input },
+		},
+	]);
+});
+
+it.each([
+	['notPermitted', { kind: 'refused', reason: 'notPermitted' }],
+	['centralFault', { kind: 'unavailable' }],
+] as const)('handles link refusal %s without retrying a direct read', async (kind, expected) => {
+	const central = scriptedCentral({ reply: () => ({ kind: 'refuse', reason: { kind } }) });
+	const link = createOrganizationAdminLink({ organizationId, ports: central.ports });
+	expect(
+		await readSessionApproval(link, { approvalId: admissionApproval.approvalId }),
+	).toStrictEqual(expected);
+	expect(central.sent).toHaveLength(1);
+});
+it('rejects a stalled continuation even with a nonempty page', async () => {
 	const after = {
 		ownerPersonId: admissionApproval.ownerPersonId,
 		approvalId: admissionApproval.approvalId,
@@ -144,7 +176,6 @@ it('rejects a stalled continuation even if that page contains the target', async
 	expect(
 		await listMyMachineSessionApprovals(link, undefined, {
 			after,
-			targetApprovalId: createSessionApproval.approvalId,
 			maxPages: 1,
 		}),
 	).toEqual({ kind: 'unavailable' });

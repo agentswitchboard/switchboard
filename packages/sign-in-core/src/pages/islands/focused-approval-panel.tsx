@@ -9,6 +9,7 @@ import { ArrowLeftIcon, RefreshCwIcon } from 'lucide-react';
 import { useState, useRef, useCallback, useMemo, type ReactElement } from 'react';
 
 import { useMountedRef } from './island-subscriptions';
+import type { SessionActionFocusState } from './live-session-approvals';
 
 /**
  * One durable `session_join` approval (D118/D119) as the focused card shows it. The port's adapter
@@ -65,7 +66,8 @@ export interface FocusedApprovalPanelProps {
 	 * visible: the panel says so instead of pointing at the list.
 	 */
 	readonly liveApprovalGone?: boolean;
-	readonly sessionActionFocus?: 'loading' | 'visible' | 'absent';
+	readonly sessionActionFocus?: SessionActionFocusState;
+	readonly onRetrySessionActionFocus?: () => void;
 	readonly nextOperationId: () => string;
 }
 
@@ -278,6 +280,7 @@ export function FocusedApprovalPanel(props: FocusedApprovalPanelProps): ReactEle
 	if (shown.kind !== 'session-join' && shown.kind !== 'live') {
 		if (props.sessionActionFocus === 'visible') shown = { kind: 'live' };
 		else if (props.sessionActionFocus === 'loading') shown = { kind: 'loading' };
+		else if (props.sessionActionFocus === 'unavailable') shown = { kind: 'unavailable' };
 	}
 
 	return (
@@ -332,6 +335,7 @@ export function FocusedApprovalPanel(props: FocusedApprovalPanelProps): ReactEle
 									setFocus({ kind: 'loading' });
 									setNotice(null);
 									setAttempt((current) => current + 1);
+									props.onRetrySessionActionFocus?.();
 								}}
 							>
 								<RefreshCwIcon className="size-3.5" aria-hidden="true" />
