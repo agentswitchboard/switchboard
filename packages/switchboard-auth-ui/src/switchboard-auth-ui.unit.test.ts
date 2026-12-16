@@ -188,6 +188,10 @@ describe('Switchboard auth-ui approval cards', () => {
 
 		fireEvent.click(screen.getByRole('button', { name: 'More allow scopes' }));
 		fireEvent.click(screen.getByText('Always allow pnpm'));
+		expect(onSelectOption).not.toHaveBeenCalledWith('apr-01', 3, 'allow');
+		const persistentDialog = screen.getByRole('alertdialog');
+		expect(persistentDialog.textContent).toContain('Rules file');
+		fireEvent.click(within(persistentDialog).getByRole('button', { name: 'Allow persistently' }));
 		expect(onSelectOption).toHaveBeenCalledWith('apr-01', 3, 'allow');
 	});
 
@@ -668,6 +672,12 @@ describe('Switchboard auth-ui admin panels and agent sections', () => {
 			'You will no longer be able to sign in or confirm owner actions with this passkey.',
 		);
 		expect(dialog.textContent).toContain('This is your only passkey.');
+		expect(
+			dialog.querySelector('[data-slot="confirm-consequences"]')?.children.length,
+		).toBeGreaterThan(0);
+		expect(dialog.querySelector('[data-slot="confirm-reversibility"]')?.textContent).toContain(
+			'Register',
+		);
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove passkey' }));
 		expect(onRemovePasskey).toHaveBeenCalledOnce();
 		expect(onRemovePasskey).toHaveBeenCalledWith(passkey);

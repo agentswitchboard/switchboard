@@ -1,7 +1,7 @@
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { cn } from 'cn';
-import { MessagesSquareIcon, ReplyIcon } from 'lucide-react';
+import { LayersIcon, MessagesSquareIcon, ReplyIcon } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 
 import {
@@ -212,7 +212,8 @@ export function BoardsInboxReaderPane(props: BoardsInboxReaderPaneProps): ReactE
 	}
 	const showsReplyOnBoard = onReplyOnBoard !== undefined && thread.state !== 'archived';
 	const workspaceBadge = (
-		<Badge variant="accent" mono>
+		<Badge variant="info" mono>
+			<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 			{thread.workspaceName}
 		</Badge>
 	);

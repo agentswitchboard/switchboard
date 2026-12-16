@@ -25,13 +25,13 @@ export function FilterableWorkspaceBadge(props: {
 }): ReactElement {
 	const content = (
 		<>
-			<LayersIcon className="size-3.5 shrink-0 text-current" aria-hidden="true" />
+			<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 			<span className="min-w-0 break-all whitespace-normal">{props.label}</span>
 		</>
 	);
 	if (props.onSelect === undefined) {
 		return (
-			<Badge variant="accent" mono title={props.title}>
+			<Badge variant="info" mono title={props.title}>
 				{content}
 			</Badge>
 		);
@@ -42,10 +42,10 @@ export function FilterableWorkspaceBadge(props: {
 			title={props.title}
 			aria-label={`Filter by workspace: ${props.label}`}
 			className={badgeVariants({
-				variant: 'accent',
+				variant: 'info',
 				mono: true,
 				className:
-					'max-w-full cursor-pointer text-left hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+					'max-w-full cursor-pointer text-left hover:bg-primary/20 focus-visible:ring-2 focus-visible:ring-ring',
 			})}
 			onClick={props.onSelect}
 		>
@@ -73,7 +73,7 @@ export function ApprovalOriginBadges(props: ApprovalOriginBadgesProps): ReactEle
 			) : null}
 			{props.machineId !== null && props.machineId !== undefined ? (
 				<Badge variant="neutral" mono title={props.machineId} data-sb-machine-id={props.machineId}>
-					<CpuIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
+					<CpuIcon className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
 					<span>{formatDisplayIdentifier(props.machineId)}</span>
 				</Badge>
 			) : null}
@@ -91,7 +91,7 @@ export function OptionLifetimeWarningBadge(props: {
 }): ReactElement | null {
 	const lifetime = formatOptionLifetime(props.lasts);
 	if (lifetime.persistent) {
-		return <Badge variant="accent">Persistent</Badge>;
+		return <Badge variant="warning">Persistent</Badge>;
 	}
 	if (lifetime.unverified) {
 		return <Badge variant="warning">Not verified</Badge>;
@@ -102,6 +102,6 @@ export function OptionLifetimeWarningBadge(props: {
 /** Compact badge showing the formatted option lifetime (`lasts` / `whereKept`) clearly. */
 export function OptionLifetimeBadge(props: { readonly lasts: OptionLifetime }): ReactElement {
 	const lifetime = formatOptionLifetime(props.lasts);
-	const variant = lifetime.unverified ? 'warning' : lifetime.persistent ? 'accent' : 'neutral';
+	const variant = lifetime.unverified || lifetime.persistent ? 'warning' : 'neutral';
 	return <Badge variant={variant}>{lifetime.text}</Badge>;
 }

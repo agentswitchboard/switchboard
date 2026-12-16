@@ -60,5 +60,5 @@ it('keeps the exact member removal message on the matching alert or status', ():
 	const success = screen.getByRole('status');
 	expect(success.id).toBe('remove-member-status');
 	expect(success.textContent).toBe('Removed.');
-	expect(success.classList.contains('bg-primary-tint')).toBe(true);
+	expect(success.classList.contains('bg-positive-tint')).toBe(true);
 });

@@ -4,7 +4,7 @@ import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
-import { CheckIcon } from 'lucide-react';
+import { CheckCircle2Icon, RefreshCwIcon, KeyRoundIcon } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 
 import { KeyGenerationRow, RetireGenerationButton } from './key-generation-row';
@@ -22,6 +22,7 @@ import {
 } from './key-lifecycle-model';
 import {
 	KeyLifecycleStatusCard,
+	RotateKeyButton,
 	KeyScopeHeading,
 	RefreshKeyStatus,
 } from './key-lifecycle-status-card';
@@ -70,6 +71,7 @@ function AuthorityNotice({
 							</div>
 							{onRequestStepUp ? (
 								<Button type="button" size="sm" onClick={onRequestStepUp}>
+									<KeyRoundIcon className="size-3.5" aria-hidden="true" />
 									{authority.actionLabel ?? 'Verify with passkey'}
 								</Button>
 							) : null}
@@ -102,6 +104,7 @@ function RetryOperation({
 			return (
 				<ArmedActionButton
 					label="Retry"
+					icon={<RefreshCwIcon className="size-3.5" aria-hidden="true" />}
 					armedLabel="Confirm initialize"
 					confirmedLabel="Initialized"
 					armDelayMs={armDelayMs}
@@ -116,13 +119,13 @@ function RetryOperation({
 			)
 				return null;
 			return (
-				<ArmedActionButton
-					key={view.summary.activeGenerationId}
+				<RotateKeyButton
+					summary={view.summary}
 					label="Retry"
-					armedLabel="Confirm rotate"
-					confirmedLabel="Rotated"
+					operation={operation}
+					disabled={false}
 					armDelayMs={armDelayMs}
-					onConfirm={onRotate}
+					onRotate={onRotate}
 				/>
 			);
 		case 'rewrap':
@@ -144,6 +147,7 @@ function RetryOperation({
 						size="sm"
 						onClick={(): void => onRewrap(generation.generationId)}
 					>
+						<RefreshCwIcon className="size-3.5" aria-hidden="true" />
 						Retry
 					</Button>
 				);
@@ -173,13 +177,10 @@ function OperationFeedback(props: KeyLifecyclePanelProps): ReactElement | null {
 	switch (operation.kind) {
 		case 'succeeded':
 			return (
-				<div
-					role="status"
-					className="flex items-center gap-2 rounded-md border border-positive-border bg-positive-tint px-3.5 py-3 text-sm text-positive"
-				>
-					<CheckIcon className="size-4 shrink-0" aria-hidden="true" />
+				<Alert role="status" variant="positive">
+					<CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-positive" aria-hidden="true" />
 					{operation.summary}
-				</div>
+				</Alert>
 			);
 		case 'failed':
 			return (
@@ -239,6 +240,7 @@ function KeyLifecycleContent(props: KeyLifecyclePanelProps): ReactElement {
 						<AlertDescription>{view.message}</AlertDescription>
 						{onRefresh ? (
 							<Button type="button" variant="secondary" size="sm" onClick={onRefresh}>
+								<RefreshCwIcon className="size-3.5" aria-hidden="true" />
 								Retry
 							</Button>
 						) : null}
@@ -273,6 +275,7 @@ function KeyLifecycleContent(props: KeyLifecyclePanelProps): ReactElement {
 							<div>
 								<ArmedActionButton
 									label="Initialize key"
+									icon={<KeyRoundIcon className="size-3.5" aria-hidden="true" />}
 									armedLabel="Confirm initialize"
 									pendingLabel="Initializing…"
 									confirmedLabel="Initialized"

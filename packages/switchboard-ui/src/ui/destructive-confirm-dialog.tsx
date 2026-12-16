@@ -1,0 +1,137 @@
+import { cn } from 'cn';
+import { useRef, useState, type ReactElement, type ReactNode } from 'react';
+
+import { Alert } from './alert';
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from './alert-dialog';
+
+export interface DestructiveConfirmDialogMetadataRow {
+	readonly label: string;
+	readonly value: string;
+	readonly mono?: boolean;
+}
+
+export interface DestructiveConfirmDialogTarget {
+	readonly label: string;
+	readonly subtitle?: string;
+	readonly metadata?: readonly DestructiveConfirmDialogMetadataRow[];
+}
+
+export interface DestructiveConfirmDialogProps {
+	readonly open: boolean;
+	readonly onOpenChange: (open: boolean) => void;
+	readonly severity?: 'destructive' | 'warning' | undefined;
+	readonly title: string;
+	readonly summary: string;
+	readonly target?: DestructiveConfirmDialogTarget | undefined;
+	readonly consequences: readonly [string, ...string[]];
+	readonly reversibility: string;
+	readonly escalationWarning?: string | undefined;
+	readonly blockedNotice?: string | undefined;
+	readonly details?: ReactNode;
+	readonly confirmLabel: string;
+	readonly confirmIcon: ReactNode;
+	readonly cancelLabel?: string;
+	readonly disabled?: boolean;
+	readonly onConfirm: () => void;
+}
+
+function DestructiveConfirmActionButton(props: DestructiveConfirmDialogProps): ReactElement {
+	const consumedRef = useRef(false);
+	const disabled = props.disabled === true;
+	const blocked = props.blockedNotice !== undefined;
+	return (
+		<AlertDialogAction
+			type="button"
+			variant={props.severity === 'warning' ? 'warning-solid' : 'destructive-solid'}
+			disabled={disabled || blocked || !props.open}
+			onClick={(): void => {
+				if (disabled || blocked || !props.open || consumedRef.current) return;
+				consumedRef.current = true;
+				props.onOpenChange(false);
+				props.onConfirm();
+			}}
+		>
+			{props.confirmIcon}
+			<span>{props.confirmLabel}</span>
+		</AlertDialogAction>
+	);
+}
+
+export function DestructiveConfirmDialog(props: DestructiveConfirmDialogProps): ReactElement {
+	const [openState, setOpenState] = useState({ open: props.open, generation: props.open ? 1 : 0 });
+	// A rejected close must not rearm an action. Only a new opening gets a fresh button.
+	if (props.open !== openState.open) {
+		setOpenState({
+			open: props.open,
+			generation: props.open ? openState.generation + 1 : openState.generation,
+		});
+	}
+	const { target } = props;
+	return (
+		<AlertDialog open={props.open} onOpenChange={props.onOpenChange}>
+			<AlertDialogContent>
+				<div className="flex max-h-96 min-w-0 flex-col gap-3 overflow-y-auto text-sm wrap-anywhere">
+					<AlertDialogHeader>
+						<AlertDialogTitle tone={props.severity ?? 'destructive'}>
+							{props.title}
+						</AlertDialogTitle>
+						<AlertDialogDescription>{props.summary}</AlertDialogDescription>
+					</AlertDialogHeader>
+					{target === undefined ? null : (
+						<div className="rounded-lg border border-border-subtle bg-input px-3.5 py-2.5">
+							<p className="font-semibold">{target.label}</p>
+							{target.subtitle === undefined ? null : (
+								<p className="text-muted-foreground">{target.subtitle}</p>
+							)}
+							{target.metadata === undefined ? null : (
+								<dl className="mt-2 flex flex-col gap-1 text-xs">
+									{target.metadata.map((row: DestructiveConfirmDialogMetadataRow): ReactElement => (
+										<div key={row.label} className="flex flex-wrap justify-between gap-1">
+											<dt className="text-muted-foreground">{row.label}</dt>
+											<dd className={cn(row.mono === true && 'font-mono')}>{row.value}</dd>
+										</div>
+									))}
+								</dl>
+							)}
+						</div>
+					)}
+					<div>
+						<p className="font-semibold">What happens</p>
+						<ul data-slot="confirm-consequences" className="mt-1 list-disc pl-5">
+							{props.consequences.map((item: string): ReactElement => (
+								<li key={item}>{item}</li>
+							))}
+						</ul>
+					</div>
+					<p data-slot="confirm-reversibility" className="text-muted-foreground">
+						{props.reversibility}
+					</p>
+					{props.details === undefined ? null : (
+						<div data-slot="confirm-details" className="flex flex-col gap-3">
+							{props.details}
+						</div>
+					)}
+					{props.escalationWarning === undefined ? null : (
+						<Alert variant="warning">{props.escalationWarning}</Alert>
+					)}
+					{props.blockedNotice === undefined ? null : (
+						<Alert variant="destructive">{props.blockedNotice}</Alert>
+					)}
+				</div>
+				<AlertDialogFooter>
+					<AlertDialogCancel>{props.cancelLabel ?? 'Cancel'}</AlertDialogCancel>
+					<DestructiveConfirmActionButton key={openState.generation} {...props} />
+				</AlertDialogFooter>
+			</AlertDialogContent>
+		</AlertDialog>
+	);
+}

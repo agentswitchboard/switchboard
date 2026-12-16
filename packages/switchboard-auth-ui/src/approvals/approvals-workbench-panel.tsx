@@ -5,6 +5,7 @@ import {
 	type WorkbenchShellProps,
 } from '@agent-collaboration/switchboard-ui/shell';
 import { cn } from 'cn';
+import { ArrowRightIcon, CpuIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import type { ApprovalDetailsInteraction } from './approval-card-details';
@@ -157,7 +158,8 @@ function WorkbenchCard({
 						<div className="flex min-w-0 max-w-full flex-wrap gap-2">
 							<Badge variant="neutral">Machine login</Badge>
 							{displayMachine === null ? null : (
-								<Badge variant="accent" title={item.machineLabel ?? undefined}>
+								<Badge variant="neutral" mono title={item.machineLabel ?? undefined}>
+									<CpuIcon className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
 									<span className="truncate">{displayMachine}</span>
 								</Badge>
 							)}
@@ -173,6 +175,7 @@ function WorkbenchCard({
 							href={buildDeviceCodeHref(inbox.deviceHref ?? '/device', requestId)}
 							className={buttonVariants({ variant: 'default', size: 'sm' })}
 						>
+							<ArrowRightIcon className="size-3.5" aria-hidden="true" />
 							Review
 						</a>
 					</div>

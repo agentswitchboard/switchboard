@@ -324,10 +324,12 @@ describe('WorkspaceMembersSheet', () => {
 		fireEvent.click(within(reservedRow).getByRole('button', { name: 'Confirm remove' }));
 		const dialog = await screen.findByRole('alertdialog');
 
-		const description = within(dialog).getByText(
-			"They lose access to this workspace's Board and workspace bots. Their organization membership is not affected.",
-		);
-		expect(description.textContent).not.toMatch(/machine/iu);
+		const consequences = within(dialog).getAllByRole('listitem');
+		expect(consequences.map((item: HTMLElement): string | null => item.textContent)).toEqual([
+			"They lose access to this workspace's Board and workspace bots.",
+			'Their organization membership is not affected.',
+		]);
+		expect(dialog.textContent).not.toMatch(/machine/iu);
 	});
 
 	it('describes removing a Workspace Operator as machine and bot access', async () => {
@@ -338,11 +340,11 @@ describe('WorkspaceMembersSheet', () => {
 		fireEvent.click(within(linusRow).getByRole('button', { name: 'Confirm remove' }));
 		const dialog = await screen.findByRole('alertdialog');
 
-		expect(
-			within(dialog).getByText(
-				"They lose access to this workspace's machines and bots. Their organization membership is not affected.",
-			),
-		).toBeTruthy();
+		const consequences = within(dialog).getAllByRole('listitem');
+		expect(consequences.map((item: HTMLElement): string | null => item.textContent)).toEqual([
+			"They lose access to this workspace's machines and bots.",
+			'Their organization membership is not affected.',
+		]);
 	});
 
 	it('locks demote and remove for the last Workspace Manager', async () => {

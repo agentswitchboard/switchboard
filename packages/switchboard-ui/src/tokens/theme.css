@@ -53,6 +53,13 @@
 	}
 }
 
+@utility tabs-underline-indicator {
+	width: var(--active-tab-width);
+	height: 2px;
+	transform: translate3d(var(--active-tab-left), 0, 0);
+	transition-property: transform, width;
+}
+
 @utility tabs-sliding-indicator {
 	width: var(--active-tab-width);
 	height: var(--active-tab-height);
@@ -129,6 +136,7 @@
 	--color-primary: var(--sb-primary);
 	--color-primary-foreground: var(--sb-primary-foreground);
 	--color-primary-text: var(--sb-primary-text);
+	--color-primary-border: var(--sb-primary-border);
 	--color-primary-tint: var(--sb-primary-tint);
 	--color-primary-solid: var(--sb-primary-solid);
 	--color-primary-solid-foreground: var(--sb-primary-solid-foreground);
@@ -152,6 +160,8 @@
 
 	--color-positive: var(--sb-positive);
 	--color-positive-tint: var(--sb-positive-tint);
+	--color-positive-solid: var(--sb-positive-solid);
+	--color-positive-foreground: var(--sb-positive-foreground);
 	--color-positive-border: var(--sb-positive-border);
 
 	--color-warning: var(--sb-warning);
@@ -253,12 +263,15 @@
 	--sb-primary: #409cff;
 	--sb-primary-foreground: #0b111a;
 	--sb-primary-text: #89b4fa;
+	--sb-primary-border: rgba(64, 156, 255, 0.34);
 	--sb-primary-tint: rgba(64, 156, 255, 0.14);
 	--sb-primary-solid: #2563eb;
 	--sb-primary-solid-foreground: #ffffff;
 
 	--sb-positive: #34d399;
 	--sb-positive-tint: rgba(52, 211, 153, 0.14);
+	--sb-positive-solid: #047857;
+	--sb-positive-foreground: #ffffff;
 	--sb-positive-border: rgba(52, 211, 153, 0.32);
 
 	--sb-warning: #fbbf24;

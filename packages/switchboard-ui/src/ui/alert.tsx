@@ -6,7 +6,8 @@ import type { ComponentProps, ReactElement } from 'react';
 const alertVariants = cva('flex items-start gap-2.5 rounded-md border px-3.5 py-3 text-sm', {
 	variants: {
 		variant: {
-			info: 'border-primary/30 bg-primary-tint text-foreground',
+			positive: 'border-positive-border bg-positive-tint text-foreground',
+			info: 'border-primary-border bg-primary-tint text-foreground',
 			warning: 'border-warning-border bg-warning-tint text-foreground',
 			destructive: 'border-destructive-border bg-destructive-tint text-foreground',
 		},

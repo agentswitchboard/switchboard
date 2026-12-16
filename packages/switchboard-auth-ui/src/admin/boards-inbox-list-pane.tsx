@@ -1,7 +1,8 @@
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
 import { cn } from 'cn';
-import { MessageSquareIcon, ReplyIcon } from 'lucide-react';
+import { BellIcon, InboxIcon, LayersIcon, MessageSquareIcon, ReplyIcon } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
 
 import {
@@ -49,31 +50,6 @@ function formatSegmentCount(
 	return hasMore ? `${String(count)}+` : String(count);
 }
 
-function SegmentButton(props: {
-	readonly label: string;
-	readonly countLabel: string;
-	readonly active: boolean;
-	readonly onSelect: () => void;
-}): ReactElement {
-	return (
-		// A raw button: a segment of the recessed bar, not a free-standing design-system button.
-		<button
-			type="button"
-			aria-pressed={props.active}
-			data-boards-segment={props.label}
-			onClick={props.onSelect}
-			className={cn(
-				'min-w-0 flex-auto cursor-pointer rounded-md px-1.5 py-1 text-center whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-				props.active
-					? 'bg-wb-raised font-semibold text-foreground'
-					: 'text-faint-foreground hover:text-foreground',
-			)}
-		>
-			{props.label} <span className="tabular-nums">{props.countLabel}</span>
-		</button>
-	);
-}
-
 /**
  * The list's recessed segment bar: `Inbox | @Mentions | All`, or, while the agent has set the list's
  * filter, what it set, how many threads it leaves, and Reset.
@@ -115,35 +91,29 @@ function BoardsSegmentBar(props: {
 		);
 	}
 	return (
-		<div
-			role="group"
-			aria-label="Board view"
-			className="mb-3 flex gap-0.5 rounded-lg border border-wb-border bg-wb-input p-0.5 text-xs"
-		>
-			<SegmentButton
-				label="Inbox"
-				countLabel={props.inboxCountLabel}
-				active={props.segment === 'inbox'}
-				onSelect={(): void => {
-					props.onSelectSegment('inbox');
+		<div className="mb-3">
+			<Tabs
+				value={props.segment}
+				onValueChange={(value: unknown): void => {
+					if (value === 'inbox' || value === 'mentions' || value === 'all')
+						props.onSelectSegment(value);
 				}}
-			/>
-			<SegmentButton
-				label="@Mentions"
-				countLabel={props.mentionsCountLabel}
-				active={props.segment === 'mentions'}
-				onSelect={(): void => {
-					props.onSelectSegment('mentions');
-				}}
-			/>
-			<SegmentButton
-				label="All"
-				countLabel={props.allCountLabel}
-				active={props.segment === 'all'}
-				onSelect={(): void => {
-					props.onSelectSegment('all');
-				}}
-			/>
+			>
+				<TabsList layout="workbench" aria-label="Board view">
+					<TabsTrigger size="sm" value="inbox" data-boards-segment="Inbox">
+						<InboxIcon className="size-3.5" aria-hidden="true" />
+						Inbox <span className="tabular-nums">{props.inboxCountLabel}</span>
+					</TabsTrigger>
+					<TabsTrigger size="sm" value="mentions" data-boards-segment="@Mentions">
+						<BellIcon className="size-3.5" aria-hidden="true" />
+						@Mentions <span className="tabular-nums">{props.mentionsCountLabel}</span>
+					</TabsTrigger>
+					<TabsTrigger size="sm" value="all" data-boards-segment="All">
+						<LayersIcon className="size-3.5" aria-hidden="true" />
+						All <span className="tabular-nums">{props.allCountLabel}</span>
+					</TabsTrigger>
+				</TabsList>
+			</Tabs>
 		</div>
 	);
 }
@@ -380,7 +350,8 @@ function ThreadGroups(props: {
 					className="min-w-0"
 				>
 					<div className="mt-2.5 mb-2 flex items-center justify-between">
-						<Badge variant="accent" mono>
+						<Badge variant="info" mono>
+							<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 							{group.workspaceName}
 						</Badge>
 						<span className="text-xs text-faint-foreground tabular-nums">

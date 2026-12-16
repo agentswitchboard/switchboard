@@ -1,5 +1,6 @@
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import { ChevronDownIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
 export interface LoadMorePaginationProps {
@@ -40,7 +41,10 @@ export function LoadMoreFooter(props: LoadMoreFooterProps): ReactElement | null 
 					<span>{props.loadingLabel}</span>
 				</>
 			) : (
-				props.idleLabel
+				<>
+					<ChevronDownIcon className="size-3.5" aria-hidden="true" />
+					{props.idleLabel}
+				</>
 			)}
 		</Button>
 	);

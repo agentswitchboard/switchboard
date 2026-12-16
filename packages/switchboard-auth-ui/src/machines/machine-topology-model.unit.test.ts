@@ -114,7 +114,8 @@ it('keeps historical names, resolves withdrawals first on ties and encodes both 
 	expect(graph.nodes.find((node) => node.workspaceId === 'a')?.subtitle).toBe('1 machine');
 	expect(graph.nodes.find((node) => node.enrollmentId === 'retired')).toMatchObject({
 		statusLabel: 'Revoked',
-		statusTone: 'destructive',
+		statusTone: 'neutral',
+		statusDot: false,
 		subtitle: 'Revoked · gen 2',
 	});
 	expect(graph.edges.filter((edge) => edge.kind === 'workspace-machine')).toHaveLength(3);

@@ -34,6 +34,8 @@ const buttonVariants = cva(
 					'bg-destructive-solid text-destructive-foreground font-semibold hover:bg-destructive-solid/90',
 				positive:
 					'bg-positive-tint text-positive border-positive-border font-semibold hover:bg-positive/20',
+				'positive-solid':
+					'bg-positive-solid text-positive-foreground font-semibold hover:bg-positive-solid/90',
 				/** Green outline for a secondary approval (for example "Allow for 10 min"). */
 				'positive-outline':
 					'bg-transparent text-positive border-positive-border hover:bg-positive-tint',

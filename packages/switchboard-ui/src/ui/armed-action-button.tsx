@@ -1,3 +1,4 @@
+import { AlertTriangleIcon } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 
 import type { ButtonProps } from './button';
@@ -107,7 +108,10 @@ export function ArmedActionButton(props: ArmedActionButtonProps): ReactElement {
 				</>
 			) : isArmed ? (
 				<span key="armed" className="sb-step-up-enter inline-flex items-center gap-2">
-					{props.armedIcon}
+					{props.armedIcon ??
+						(props.tone === 'destructive' ? (
+							<AlertTriangleIcon className="size-3.5" aria-hidden="true" />
+						) : null)}
 					<span>{props.armedLabel}</span>
 				</span>
 			) : (

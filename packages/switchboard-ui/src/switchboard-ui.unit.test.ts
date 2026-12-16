@@ -133,6 +133,7 @@ const TEXT_CONTRAST_PAIRS: readonly ContrastPair[] = [
 	{ foreground: '--sb-primary-foreground', surface: '--sb-primary' },
 	{ foreground: '--sb-primary-solid-foreground', surface: '--sb-primary-solid' },
 	{ foreground: '--sb-danger-foreground', surface: '--sb-danger-solid' },
+	{ foreground: '--sb-positive-foreground', surface: '--sb-positive-solid' },
 	{ foreground: '--sb-warning-foreground', surface: '--sb-warning-solid' },
 	...(['--sb-bg-surface', '--sb-bg-elevated'] as const).flatMap((surface): ContrastPair[] => [
 		{ foreground: '--sb-primary-text', surface, tint: '--sb-primary-tint' },
@@ -688,6 +689,8 @@ describe('Design-system props that replace consumer className restyles', () => {
 		const dialogProps = {
 			armedLabel: 'Confirm remove',
 			dialogTitle: 'Remove?',
+			dialogConsequences: ['Access ends.'] as const,
+			dialogReversibility: 'Register again.',
 			dialogDescription: 'Removes it.',
 			dialogConfirmLabel: 'Remove',
 			onConfirm: vi.fn(),

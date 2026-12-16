@@ -6,7 +6,20 @@ import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
 import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
-import { CheckIcon, CpuIcon, PlusIcon, RefreshCwIcon, SearchIcon, XIcon } from 'lucide-react';
+import {
+	CheckCircle2Icon,
+	ChevronDownIcon,
+	CpuIcon,
+	KeyRoundIcon,
+	ListIcon,
+	NetworkIcon,
+	PlusIcon,
+	RefreshCwIcon,
+	RotateCcwIcon,
+	SearchIcon,
+	ShieldOffIcon,
+	XIcon,
+} from 'lucide-react';
 import { useMemo, useState, type ChangeEvent, type ReactElement, type ReactNode } from 'react';
 
 import {
@@ -90,6 +103,7 @@ function AuthorityNotice({
 							</div>
 							{onRequestStepUp ? (
 								<Button type="button" size="sm" onClick={onRequestStepUp}>
+									<KeyRoundIcon className="size-3.5" aria-hidden="true" />
 									{authority.actionLabel ?? 'Verify with passkey'}
 								</Button>
 							) : null}
@@ -157,6 +171,7 @@ function RetryAction({
 					size="sm"
 					onClick={(): void => onToggleWorkspaceAllowance({ enrollmentId, workspaceId, nextState })}
 				>
+					<RefreshCwIcon className="size-3.5" aria-hidden="true" />
 					Retry
 				</Button>
 			);
@@ -171,13 +186,10 @@ function OperationFeedback(props: PanelActions): ReactElement | null {
 	switch (operation.kind) {
 		case 'succeeded':
 			return (
-				<div
-					role="status"
-					className="flex items-center gap-2 rounded-md border border-positive-border bg-positive-tint px-3.5 py-3 text-sm text-positive"
-				>
-					<CheckIcon className="size-4 shrink-0" aria-hidden="true" />
+				<Alert role="status" variant="positive">
+					<CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-positive" aria-hidden="true" />
 					{operation.summary}
-				</div>
+				</Alert>
 			);
 		case 'failed':
 			return (
@@ -267,6 +279,7 @@ function MachineList(props: PanelActions): ReactElement {
 						<AlertDescription>{view.message}</AlertDescription>
 						{onRefresh ? (
 							<Button type="button" size="sm" variant="secondary" onClick={onRefresh}>
+								<RefreshCwIcon className="size-3.5" aria-hidden="true" />
 								Retry
 							</Button>
 						) : null}
@@ -317,12 +330,15 @@ function MachineList(props: PanelActions): ReactElement {
 							>
 								<TabsList layout="workbench" aria-label="Machine state">
 									<TabsTrigger size="sm" value="active">
+										<CheckCircle2Icon className="size-3.5" aria-hidden="true" />
 										Active ({counts.active})
 									</TabsTrigger>
 									<TabsTrigger size="sm" value="revoked">
+										<ShieldOffIcon className="size-3.5" aria-hidden="true" />
 										Revoked ({counts.revoked})
 									</TabsTrigger>
 									<TabsTrigger size="sm" value="all">
+										<CpuIcon className="size-3.5" aria-hidden="true" />
 										All ({counts.all})
 									</TabsTrigger>
 								</TabsList>
@@ -404,6 +420,7 @@ function MachineList(props: PanelActions): ReactElement {
 											changeFilter('all');
 										}}
 									>
+										<RotateCcwIcon className="size-3.5" aria-hidden="true" />
 										Clear filters
 									</Button>
 								) : null}
@@ -426,7 +443,10 @@ function MachineList(props: PanelActions): ReactElement {
 										Loading…
 									</>
 								) : (
-									'Load more'
+									<>
+										<ChevronDownIcon className="size-3.5" aria-hidden="true" />
+										Load more
+									</>
 								)}
 							</Button>
 						</div>
@@ -479,16 +499,18 @@ export function MachinesPanel(props: MachinesPanelProps): ReactElement {
 					)}
 					<p className="text-sm text-muted-foreground">{description}</p>
 				</div>
-				<div className="flex flex-wrap gap-2">
+				<div className="flex flex-wrap items-center gap-2">
 					{props.renderTopologyMap !== undefined &&
 					view.kind === 'ready' &&
 					view.machines.length > 0 ? (
 						<Tabs value={activeViewMode} onValueChange={changeViewMode}>
 							<TabsList layout="fit" aria-label="Machines view">
 								<TabsTrigger size="sm" value="list">
+									<ListIcon className="size-3.5" aria-hidden="true" />
 									List
 								</TabsTrigger>
 								<TabsTrigger size="sm" value="map">
+									<NetworkIcon className="size-3.5" aria-hidden="true" />
 									Map
 								</TabsTrigger>
 							</TabsList>

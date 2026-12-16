@@ -3,17 +3,15 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from 'cn';
 import type { ComponentProps, ReactElement } from 'react';
 
+import { semanticBadgeToneClasses } from '../tokens/semantic-tones';
 const badgeVariants = cva(
 	'inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap',
 	{
 		variants: {
 			variant: {
-				neutral: 'border-border-subtle bg-accent/60 text-muted-foreground',
-				positive: 'border-positive-border bg-positive-tint text-positive',
-				warning: 'border-warning-border bg-warning-tint text-warning',
-				destructive: 'border-destructive-border bg-destructive-tint text-destructive',
-				accent: 'border-primary/30 bg-primary-tint text-primary-text',
-				composer: 'border-composer-border bg-composer-tint text-composer',
+				...semanticBadgeToneClasses,
+				/** @deprecated Use info for workspace badges. */
+				accent: semanticBadgeToneClasses.info,
 			},
 			/** Monospaced label for identifiers (workspace names, machine IDs). */
 			mono: {

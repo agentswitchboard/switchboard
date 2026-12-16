@@ -1,20 +1,17 @@
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
-import {
-	AlertDialog,
-	AlertDialogAction,
-	AlertDialogCancel,
-	AlertDialogContent,
-	AlertDialogDescription,
-	AlertDialogFooter,
-	AlertDialogHeader,
-	AlertDialogTitle,
-} from '@agent-collaboration/switchboard-ui/ui/alert-dialog';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
-import { ShieldAlertIcon } from 'lucide-react';
-import { useId, useRef, useState, type ChangeEvent, type ReactElement } from 'react';
+import {
+	KeyboardIcon,
+	ListIcon,
+	RefreshCwIcon,
+	ShieldAlertIcon,
+	ShieldOffIcon,
+} from 'lucide-react';
+import { useId, useState, type ChangeEvent, type ReactElement } from 'react';
 
 import { formatShortId } from '../admin/format-short-id';
 import {
@@ -66,65 +63,39 @@ export function MachineRevokeDialog({
 	readonly onCancel: () => void;
 	readonly onRevoke: (enrollmentId: string) => void;
 }): ReactElement {
-	const consumed = useRef(false);
 	const machine = 'label' in target ? target : null;
 	const names = machine ? activeWorkspaceNames(machine, knownWorkspaces) : [];
 	return (
-		<AlertDialog
+		<DestructiveConfirmDialog
 			open
 			onOpenChange={(open: boolean): void => {
 				if (!open) onCancel();
 			}}
-		>
-			<AlertDialogContent>
-				<div className="flex min-w-0 max-h-96 flex-col gap-4 overflow-y-auto wrap-anywhere">
-					<AlertDialogHeader>
-						<AlertDialogTitle>
-							{machine ? `Revoke ${machine.label}?` : 'Revoke this machine?'}
-						</AlertDialogTitle>
-						<AlertDialogDescription>
-							This disconnects the machine and removes its workspace access in this organization.
-						</AlertDialogDescription>
-					</AlertDialogHeader>
-					<dl className="grid min-w-0 gap-2 rounded-md border border-border-subtle bg-accent/40 p-3 text-sm">
-						{machine ? (
-							<div>
-								<dt className="text-xs text-muted-foreground">Machine</dt>
-								<dd>{machine.label}</dd>
-							</div>
-						) : null}
-						<div>
-							<dt className="text-xs text-muted-foreground">Enrollment ID</dt>
-							<dd className="font-mono wrap-anywhere">{target.enrollmentId}</dd>
-						</div>
-						<div>
-							<dt className="text-xs text-muted-foreground">Active workspaces</dt>
-							<dd>
-								{machine
-									? names.length
-										? `${names.length} · ${names.join(', ')}`
-										: 'None'
-									: 'Workspace details unavailable'}
-							</dd>
-						</div>
-					</dl>
-				</div>
-				<AlertDialogFooter>
-					<AlertDialogCancel>Cancel</AlertDialogCancel>
-					<AlertDialogAction
-						type="button"
-						onClick={(): void => {
-							if (consumed.current) return;
-							consumed.current = true;
-							onCancel();
-							onRevoke(target.enrollmentId);
-						}}
-					>
-						Revoke machine
-					</AlertDialogAction>
-				</AlertDialogFooter>
-			</AlertDialogContent>
-		</AlertDialog>
+			title={machine ? `Revoke ${machine.label}?` : 'Revoke this machine?'}
+			summary="This disconnects the machine and removes its workspace access in this organization."
+			target={{
+				label: machine?.label ?? 'Machine',
+				metadata: [
+					{ label: 'Enrollment ID', value: target.enrollmentId, mono: true },
+					{
+						label: 'Active workspaces',
+						value: machine
+							? names.length
+								? `${names.length} · ${names.join(', ')}`
+								: 'None'
+							: 'Workspace details unavailable',
+					},
+				],
+			}}
+			consequences={[
+				'The current enrollment stops working.',
+				'The machine loses access to all active workspaces in this organization.',
+			]}
+			reversibility="To reconnect, enroll the machine again."
+			confirmLabel="Revoke machine"
+			confirmIcon={<ShieldOffIcon className="size-3.5" aria-hidden="true" />}
+			onConfirm={(): void => onRevoke(target.enrollmentId)}
+		/>
 	);
 }
 
@@ -205,6 +176,7 @@ function PickerList({
 					<AlertDescription>{props.unavailableMessage}</AlertDescription>
 					{props.onRetryLoad ? (
 						<Button type="button" size="sm" variant="secondary" onClick={props.onRetryLoad}>
+							<RefreshCwIcon className="size-3.5" aria-hidden="true" />
 							Retry
 						</Button>
 					) : null}
@@ -322,6 +294,11 @@ export function MachineRevokePicker(props: MachineRevokePickerProps): ReactEleme
 								setManualEntry(manual ? null : '');
 							}}
 						>
+							{manual ? (
+								<ListIcon className="size-3.5" aria-hidden="true" />
+							) : (
+								<KeyboardIcon className="size-3.5" aria-hidden="true" />
+							)}
 							{manual ? 'Choose from list' : 'Enter enrollment ID manually'}
 						</Button>
 					) : null}
@@ -338,7 +315,10 @@ export function MachineRevokePicker(props: MachineRevokePickerProps): ReactEleme
 								Revoking…
 							</>
 						) : (
-							'Revoke selected machine'
+							<>
+								<ShieldOffIcon className="size-3.5" aria-hidden="true" />
+								Revoke selected machine
+							</>
 						)}
 					</Button>
 				</div>

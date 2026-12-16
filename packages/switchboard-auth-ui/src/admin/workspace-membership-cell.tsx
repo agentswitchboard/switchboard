@@ -1,6 +1,7 @@
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import { ShieldCheckIcon, UsersIcon, ClockIcon, UserPlusIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
 import {
@@ -26,7 +27,12 @@ export function WorkspaceViewerRole(props: {
 	if (status.kind === 'joinPending') return <Badge variant="warning">Pending</Badge>;
 	if (status.kind === 'notJoined') return <span className="text-muted-foreground">—</span>;
 	if (status.role === 'workspace_member') return <Badge variant="neutral">Member</Badge>;
-	return <Badge variant="accent">{formatWorkspaceRoleShortLabel(status.role)}</Badge>;
+	return (
+		<Badge variant="neutral">
+			<ShieldCheckIcon className="size-3" aria-hidden="true" />
+			{formatWorkspaceRoleShortLabel(status.role)}
+		</Badge>
+	);
 }
 
 /** Access action for one workspace row. Self-join is available to Org Owners (R6). */
@@ -46,6 +52,7 @@ export function WorkspaceMembershipCell(props: WorkspaceMembershipCellProps): Re
 					onOpenMembers(props.workspaceId);
 				}}
 			>
+				<UsersIcon className="size-3.5" aria-hidden="true" />
 				Members
 			</Button>
 		);
@@ -54,6 +61,7 @@ export function WorkspaceMembershipCell(props: WorkspaceMembershipCellProps): Re
 	if (status.kind === 'joinPending' && onJoinWorkspaceAsOwner === undefined) {
 		return (
 			<Button type="button" size="xs" variant="outline" disabled>
+				<ClockIcon className="size-3.5" aria-hidden="true" />
 				Requested
 			</Button>
 		);
@@ -70,7 +78,7 @@ export function WorkspaceMembershipCell(props: WorkspaceMembershipCellProps): Re
 					onJoinWorkspaceAsOwner(props.workspaceId);
 				}}
 			>
-				{props.joining ? <Spinner /> : null}
+				{props.joining ? <Spinner /> : <UserPlusIcon className="size-3.5" aria-hidden="true" />}
 				<span>Join</span>
 			</Button>
 			{status.archived ? (

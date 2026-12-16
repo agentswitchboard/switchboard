@@ -16,8 +16,10 @@ import {
 import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import {
 	AlertCircleIcon,
+	CheckCircle2Icon,
 	ChevronLeftIcon,
 	ChevronRightIcon,
+	RefreshCwIcon,
 	SearchIcon,
 	SendIcon,
 	UserMinusIcon,
@@ -158,6 +160,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 									className="ml-auto shrink-0"
 									onClick={props.onRetryMembers}
 								>
+									<RefreshCwIcon className="size-3.5" aria-hidden="true" />
 									Retry
 								</Button>
 							) : null}
@@ -280,7 +283,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 													<div>{emailCell}</div>
 												</TableCell>
 												<TableCell>
-													<Badge variant="accent">{member.roleLabel}</Badge>
+													<Badge variant="neutral">{member.roleLabel}</Badge>
 												</TableCell>
 												<TableCell>
 													<Badge variant="positive" dot>
@@ -308,7 +311,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 											<TableCell>{emailCell}</TableCell>
 											<TableCell>
 												<div className="flex items-center justify-between gap-2">
-													<Badge variant="accent">{member.roleLabel}</Badge>
+													<Badge variant="neutral">{member.roleLabel}</Badge>
 													{removeControl}
 												</div>
 											</TableCell>
@@ -325,11 +328,16 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 						<Alert
 							id="remove-member-status"
 							role={props.removeStatus.tone === 'positive' ? 'status' : 'alert'}
-							variant={props.removeStatus.tone === 'positive' ? 'info' : 'destructive'}
+							variant={props.removeStatus.tone}
 						>
 							{props.removeStatus.tone === 'destructive' ? (
 								<AlertCircleIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-							) : null}
+							) : (
+								<CheckCircle2Icon
+									className="mt-0.5 size-4 shrink-0 text-positive"
+									aria-hidden="true"
+								/>
+							)}
 							<AlertDescription>{props.removeStatus.message}</AlertDescription>
 						</Alert>
 					</div>
@@ -383,6 +391,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 										className="ml-auto shrink-0"
 										onClick={props.onRetryInvitations}
 									>
+										<RefreshCwIcon className="size-3.5" aria-hidden="true" />
 										Retry
 									</Button>
 								) : null}
@@ -434,7 +443,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 												)}
 											</TableCell>
 											<TableCell>
-												<Badge variant="accent">{invitation.roleLabel}</Badge>
+												<Badge variant="neutral">{invitation.roleLabel}</Badge>
 											</TableCell>
 											<TableCell>
 												<Badge variant="warning">Invited</Badge>

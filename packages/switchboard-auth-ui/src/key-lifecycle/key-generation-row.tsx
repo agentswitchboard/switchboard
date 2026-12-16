@@ -2,6 +2,7 @@ import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { ConfirmedDestructiveButton } from '@agent-collaboration/switchboard-ui/ui/confirmed-destructive-button';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
+import { Trash2Icon, RefreshCwIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
 import {
@@ -41,7 +42,7 @@ function GenerationBadge({ status }: { readonly status: KeyGenerationStatus }): 
 				</Badge>
 			);
 		case 'ready_to_retire':
-			return <Badge variant="accent">Ready to retire</Badge>;
+			return <Badge variant="warning">Ready to retire</Badge>;
 		case 'retired':
 			return <Badge variant="neutral">Retired</Badge>;
 		default:
@@ -67,6 +68,19 @@ export function RetireGenerationButton({
 			armedLabel="Confirm retire"
 			dialogTitle={`Retire key generation v${generation.generationNumber}?`}
 			dialogDescription="Retiring this key generation is permanent and cannot be undone. Confirm that all records have finished re-wrapping before continuing."
+			dialogTarget={{
+				label: 'v' + String(generation.generationNumber),
+				metadata: [
+					{ label: 'Generation ID', value: generation.generationId, mono: true },
+					{ label: 'Root key', value: generation.rootKeyRef, mono: true },
+				],
+			}}
+			dialogConsequences={[
+				'This generation can no longer wrap records.',
+				'It remains in the generation history as retired.',
+			]}
+			dialogReversibility="Retired generations cannot be reactivated."
+			dialogConfirmIcon={<Trash2Icon className="size-3.5" aria-hidden="true" />}
 			dialogConfirmLabel="Retire permanently"
 			armDelayMs={armDelayMs}
 			onConfirm={(): void => onRetire(generation.generationId)}
@@ -156,7 +170,10 @@ function GenerationActivity({
 								Re-wrapping…
 							</>
 						) : (
-							'Continue re-wrap'
+							<>
+								<RefreshCwIcon className="size-3.5" aria-hidden="true" />
+								Continue re-wrap
+							</>
 						)}
 					</Button>
 				</>

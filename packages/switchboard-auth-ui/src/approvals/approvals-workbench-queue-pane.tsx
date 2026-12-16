@@ -12,8 +12,12 @@ import {
 } from '@agent-collaboration/switchboard-ui';
 import { cn } from 'cn';
 import {
+	CheckCircle2Icon,
 	ChevronDownIcon,
+	ClockIcon,
 	CpuIcon,
+	LayersIcon,
+	ListIcon,
 	MessageSquareIcon,
 	SearchIcon,
 	ShieldAlertIcon,
@@ -68,7 +72,8 @@ export function ApprovalWorkspaces({
 		<span className="inline-flex min-w-0 max-w-full items-center gap-1">
 			{item.workspaces.map(({ id, name }): ReactElement => {
 				const badge = (
-					<Badge variant="accent" mono title={name}>
+					<Badge variant="info" mono title={name}>
+						<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 						<span className="truncate">{name}</span>
 					</Badge>
 				);
@@ -247,14 +252,17 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 			>
 				<TabsList aria-label="Filter by status" layout="workbench">
 					<TabsTrigger size="sm" value="waiting">
+						<ClockIcon className="size-3.5" aria-hidden="true" />
 						{unavailable
 							? 'Waiting'
 							: `Waiting ${String(waitingCount)}${props.waitingCountIncomplete ? '+' : ''}`}
 					</TabsTrigger>
 					<TabsTrigger size="sm" value="terminal">
+						<CheckCircle2Icon className="size-3.5" aria-hidden="true" />
 						{hideHistoryCounts ? 'Decided' : `Decided ${String(items.length - waitingCount)}`}
 					</TabsTrigger>
 					<TabsTrigger size="sm" value="all">
+						<ListIcon className="size-3.5" aria-hidden="true" />
 						{hideAllCount ? 'All' : `All ${String(items.length)}`}
 					</TabsTrigger>
 				</TabsList>

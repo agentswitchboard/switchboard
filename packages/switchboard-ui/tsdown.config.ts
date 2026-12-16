@@ -19,6 +19,7 @@ const uiEntries = Object.fromEntries(
 export default defineConfig({
 	entry: {
 		index: 'src/index.ts',
+		tokens: 'src/tokens/semantic-tones.ts',
 		ceremony: 'src/ceremony/index.ts',
 		markdown: 'src/markdown/index.ts',
 		// The draft store alone (zod only): a page can find a saved draft without loading Markdown.

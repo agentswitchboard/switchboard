@@ -1,6 +1,7 @@
-import { MessageSquareIcon, MinusIcon, XIcon } from 'lucide-react';
+import { SendIcon, MessageSquareIcon, MinusIcon, XIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
+import { resolveLivenessTone } from '../tokens/semantic-tones';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -58,17 +59,6 @@ export interface FloatingNudgeComposerProps {
 
 const IDLE_SEND_STATUS: ComposeSendStatus = { kind: 'idle' };
 const NO_THREADS: readonly ComposeThreadOption[] = [];
-
-const LIVENESS_BADGES: Readonly<
-	Record<
-		NudgeRecipientLiveness,
-		{ readonly label: string; readonly variant: 'positive' | 'neutral' | 'destructive' }
-	>
-> = {
-	active: { label: 'Active', variant: 'positive' },
-	idle: { label: 'Idle', variant: 'neutral' },
-	offline: { label: 'Offline', variant: 'destructive' },
-};
 
 const SEND_FAILURE_TITLES: Readonly<Record<'refused' | 'uncertain' | 'network', string>> = {
 	refused: 'Not delivered',
@@ -166,6 +156,8 @@ export function FloatingNudgeComposer({
 }: FloatingNudgeComposerProps): ReactElement {
 	const { target } = draft;
 	const { title, subtitle } = describeTarget(target);
+	const presence =
+		recipientLiveness === undefined ? undefined : resolveLivenessTone(recipientLiveness);
 	const recipientOffline = target.kind === 'directNudge' && recipientLiveness === 'offline';
 	const sending = sendStatus.kind === 'sending';
 	const canSend =
@@ -210,9 +202,9 @@ export function FloatingNudgeComposer({
 				<div className="min-w-0 flex-1">
 					<div className="flex min-w-0 items-center gap-2">
 						<h2 className="min-w-0 truncate text-sm font-semibold text-foreground">{title}</h2>
-						{target.kind === 'directNudge' && recipientLiveness !== undefined ? (
-							<Badge variant={LIVENESS_BADGES[recipientLiveness].variant} dot>
-								{LIVENESS_BADGES[recipientLiveness].label}
+						{target.kind === 'directNudge' && presence !== undefined ? (
+							<Badge variant={presence.tone} dot={presence.dot}>
+								{presence.label}
 							</Badge>
 						) : null}
 					</div>
@@ -258,6 +250,7 @@ export function FloatingNudgeComposer({
 									onDraftChange(retargetComposeDraft(draft, boardTargetForNudge(target)));
 								}}
 							>
+								<MessageSquareIcon className="size-3.5" aria-hidden="true" />
 								Switch to board post
 							</Button>
 						</div>
@@ -322,7 +315,11 @@ export function FloatingNudgeComposer({
 					<span className="mr-auto text-xs text-faint-foreground">⌘/Ctrl + Enter to send</span>
 				)}
 				<Button type="button" size="sm" disabled={!canSend} aria-busy={sending} onClick={send}>
-					{sending ? <Spinner aria-label="Sending" /> : null}
+					{sending ? (
+						<Spinner aria-label="Sending" />
+					) : (
+						<SendIcon className="size-3.5" aria-hidden="true" />
+					)}
 					{target.kind === 'directNudge' ? 'Send nudge' : 'Post to Board'}
 				</Button>
 			</footer>

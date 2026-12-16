@@ -25,6 +25,8 @@ function renderConfirmButton(overrides: Partial<ConfirmedDestructiveButtonProps>
 				label: 'Remove',
 				armedLabel: 'Confirm remove',
 				dialogTitle: 'Remove passkey "Laptop"?',
+				dialogConsequences: ['Access ends.'] as const,
+				dialogReversibility: 'Register again.',
 				dialogDescription: 'You will no longer be able to sign in with this passkey.',
 				dialogDetails: createElement('p', null, 'This is your only passkey.'),
 				dialogConfirmLabel: 'Remove passkey',
@@ -330,4 +332,20 @@ describe('ConfirmedDestructiveButton two-stage confirmation', () => {
 		expect(armed.hasAttribute('aria-label')).toBe(false);
 		expect(armed.textContent).toBe('Confirm remove');
 	});
+});
+
+it('reports pending work on an icon-only trigger and disarms until the work ends', (): void => {
+	const { onConfirm, rerenderWith } = renderConfirmButton({
+		iconOnly: true,
+		pendingLabel: 'Removing…',
+	});
+	armButton();
+	rerenderWith({ pending: true });
+	const pending = screen.getByRole('button', { name: 'Removing…' });
+	expect(pending.getAttribute('aria-busy')).toBe('true');
+	expect(pending.hasAttribute('disabled')).toBe(true);
+	rerenderWith({ pending: false });
+	expect(confirmButton().getAttribute('data-sb-confirm-phase')).toBe('idle');
+	expect(screen.queryByRole('alertdialog')).toBeNull();
+	expect(onConfirm).not.toHaveBeenCalled();
 });

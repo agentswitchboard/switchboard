@@ -20,6 +20,7 @@ export interface MachineTopologyNode {
 	readonly subtitle: string;
 	readonly statusLabel?: string;
 	readonly statusTone?: 'positive' | 'warning' | 'destructive' | 'neutral';
+	readonly statusDot?: boolean;
 	readonly interactive: boolean;
 	readonly selected: boolean;
 	readonly enrollmentId?: string;
@@ -153,7 +154,8 @@ function machineNode(
 		title: machine.label,
 		subtitle: `${summary} · gen ${machine.enrollmentGeneration}`,
 		statusLabel: revoked ? 'Revoked' : presence.label,
-		statusTone: revoked ? 'destructive' : presence.variant,
+		statusTone: revoked ? 'neutral' : presence.variant,
+		statusDot: !revoked && presence.dot,
 		interactive: true,
 		enrollmentId: machine.enrollmentId,
 		...position,

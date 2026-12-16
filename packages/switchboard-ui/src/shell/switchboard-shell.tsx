@@ -201,7 +201,7 @@ function PendingApprovalsChip(props: {
 	);
 }
 
-/** Neutral `Draft · <title>` chip: shown only while a draft waits and the agent is folded (Rule 2). */
+/** Agent `Draft · <title>` chip: shown only while a draft waits and the agent is folded (Rule 2). */
 function AgentDraftChip(props: {
 	readonly draftLabel: string;
 	readonly onReopen: () => void;
@@ -211,13 +211,10 @@ function AgentDraftChip(props: {
 			<button
 				type="button"
 				data-sb-topbar-chip="draft"
-				className={cn(TOPBAR_CHIP_CLASS, 'border-border bg-elevated text-muted-foreground')}
+				className={cn(TOPBAR_CHIP_CLASS, 'border-composer-border bg-composer-tint text-composer')}
 				onClick={props.onReopen}
 			>
-				<SparklesIcon
-					className="size-topbar-chip-icon shrink-0 text-primary-text"
-					aria-hidden="true"
-				/>
+				<SparklesIcon className="size-topbar-chip-icon shrink-0 text-composer" aria-hidden="true" />
 				<span className="max-w-chip-label truncate">{`Draft · ${props.draftLabel}`}</span>
 			</button>
 		</IconTooltip>
@@ -527,7 +524,7 @@ function PhoneNavDrawer(props: {
 						{renderDrawerSecurityItem(shell, closeDrawer)}
 						<Button
 							type="button"
-							variant="destructive"
+							variant="destructive-outline"
 							size="sm"
 							onClick={(): void => {
 								closeDrawer();

@@ -295,7 +295,7 @@ export function SwitchboardSectionRenderer({
 												<span className="truncate text-xs text-faint-foreground">{subtext}</span>
 											)}
 										</div>
-										<Badge variant="accent">Machine login</Badge>
+										<Badge variant="neutral">Machine login</Badge>
 									</li>
 								);
 							})}

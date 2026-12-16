@@ -1,18 +1,9 @@
 import { useWorkbenchTier } from '@agent-collaboration/switchboard-ui/shell';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
-import {
-	AlertDialog,
-	AlertDialogAction,
-	AlertDialogCancel,
-	AlertDialogContent,
-	AlertDialogDescription,
-	AlertDialogFooter,
-	AlertDialogHeader,
-	AlertDialogTitle,
-} from '@agent-collaboration/switchboard-ui/ui/alert-dialog';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import {
 	Sheet,
@@ -94,7 +85,7 @@ export interface MachineRevokeControlProps {
 	readonly revoking?: boolean;
 	readonly invalid?: boolean;
 	readonly onClearInvalid?: () => void;
-	/** When `requireConfirmation` is true, asks via AlertDialog before calling `onSubmit`. */
+	/** @deprecated Valid enrollments always require confirmation. */
 	readonly requireConfirmation?: boolean;
 	/** Optional validator; when false, skips confirmation so `onSubmit` surfaces the inline error. */
 	readonly validate?: (enrollmentId: string) => boolean;
@@ -503,7 +494,6 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 								const raw = new FormData(event.currentTarget).get('enrollmentId');
 								const candidate = typeof raw === 'string' ? raw.trim() : enrollmentId.trim();
 								if (
-									machineRevoke.requireConfirmation === true &&
 									candidate.length > 0 &&
 									(machineRevoke.validate === undefined || machineRevoke.validate(candidate))
 								) {
@@ -723,42 +713,29 @@ export function WorkspacesPanel(props: WorkspacesPanelProps): ReactElement {
 
 			{props.membersSheetSlot}
 
-			<AlertDialog
+			<DestructiveConfirmDialog
 				open={confirmRevokeId !== null}
-				onOpenChange={(open): void => {
-					if (!open) {
-						setConfirmRevokeId(null);
-					}
+				onOpenChange={(open: boolean): void => {
+					if (!open) setConfirmRevokeId(null);
 				}}
-			>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>Revoke machine enrollment?</AlertDialogTitle>
-						<AlertDialogDescription>
-							This disconnects the machine and revokes its workspace access in this organization.
-						</AlertDialogDescription>
-					</AlertDialogHeader>
-					{confirmRevokeId !== null ? (
-						<div className="rounded-lg border border-border-subtle bg-input px-3.5 py-2.5 font-mono text-xs text-foreground">
-							{confirmRevokeId}
-						</div>
-					) : null}
-					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogAction
-							onClick={(): void => {
-								if (confirmRevokeId !== null) {
-									machineRevoke?.onSubmit(confirmRevokeId);
-									setConfirmRevokeId(null);
-								}
-							}}
-						>
-							<ShieldOffIcon aria-hidden="true" />
-							<span>Revoke machine</span>
-						</AlertDialogAction>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
+				title="Revoke machine enrollment?"
+				summary="This disconnects the machine and revokes its workspace access in this organization."
+				target={{
+					label: 'Machine enrollment',
+					metadata: [{ label: 'Enrollment ID', value: confirmRevokeId ?? '', mono: true }],
+				}}
+				consequences={[
+					'The machine disconnects from this organization.',
+					'The revoked enrollment cannot access its workspaces.',
+				]}
+				reversibility="Enroll the machine again to restore access."
+				disabled={revoking || machineRevoke === undefined || confirmRevokeId === null}
+				confirmIcon={<ShieldOffIcon aria-hidden="true" />}
+				confirmLabel="Revoke machine"
+				onConfirm={(): void => {
+					if (confirmRevokeId !== null) machineRevoke?.onSubmit(confirmRevokeId);
+				}}
+			/>
 		</div>
 	);
 }

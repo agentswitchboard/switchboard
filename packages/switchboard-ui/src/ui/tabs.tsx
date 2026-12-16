@@ -14,32 +14,40 @@ export function Tabs({ className, ...props }: TabsPrimitive.Root.Props): ReactEl
 }
 
 const tabsListLayoutClasses = {
-	grid: 'w-full grid-cols-2',
-	inline: 'w-auto grid-flow-col grid-cols-none',
-	fit: 'w-fit shrink-0 grid-cols-2',
-	workbench: 'w-full min-w-0 grid-cols-3 gap-0.5 rounded-lg border-wb-border bg-wb-input p-0.5',
+	grid: 'grid h-9 w-full grid-cols-2 items-center gap-0.5 rounded-md border border-border bg-input p-0.5',
+	inline:
+		'inline-grid h-8 w-auto grid-flow-col grid-cols-none items-center gap-0.5 rounded-md border border-border bg-input p-0.5',
+	fit: 'inline-grid h-8 w-fit shrink-0 grid-cols-2 items-center gap-0.5 rounded-md border border-border bg-input p-0.5',
+	workbench:
+		'flex h-8 w-full min-w-0 items-center gap-0.5 rounded-lg border border-wb-border bg-wb-input p-0.5',
 } as const;
 
 export function TabsList({
 	className,
 	children,
 	layout = 'grid',
+	variant = 'segmented',
 	...props
 }: TabsPrimitive.List.Props & {
 	/**
 	 * `grid`: two equal full-width columns. `inline`: shrinks to its tabs, one column per tab, so
 	 * any number of tabs sits in a row. `fit`: two equal columns sized to the wider tab, never
 	 * shrunk by a flex row (for example beside a page title). `workbench` gives the recessed
-	 * list segment bar three equal columns.
+	 * list segment bar room for variable-width labels.
 	 */
 	readonly layout?: keyof typeof tabsListLayoutClasses;
+	readonly variant?: 'segmented' | 'underline';
 }): ReactElement {
 	return (
 		<TabsPrimitive.List
 			data-slot="tabs-list"
+			data-variant={variant}
+			data-layout={layout}
 			className={cn(
-				'relative isolate grid gap-1 rounded-md border border-border bg-input p-1',
-				tabsListLayoutClasses[layout],
+				'group/tabs-list relative isolate',
+				variant === 'underline'
+					? 'flex w-full items-center gap-4 rounded-none border-0 border-b border-border bg-transparent p-0'
+					: tabsListLayoutClasses[layout],
 				className,
 			)}
 			{...props}
@@ -47,10 +55,14 @@ export function TabsList({
 			{children}
 			<TabsPrimitive.Indicator
 				data-slot="tabs-indicator"
-				className={cn(
-					'tabs-sliding-indicator pointer-events-none absolute top-0 left-0 rounded-sm duration-180 ease-out motion-reduce:transition-none',
-					layout === 'workbench' ? 'bg-wb-raised' : 'bg-control-active',
-				)}
+				className={
+					variant === 'underline'
+						? 'tabs-underline-indicator pointer-events-none absolute -bottom-px left-0 bg-primary duration-180 ease-out motion-reduce:transition-none'
+						: cn(
+								'tabs-sliding-indicator pointer-events-none absolute top-0 left-0 rounded-sm duration-180 ease-out motion-reduce:transition-none',
+								layout === 'workbench' ? 'bg-wb-raised' : 'bg-control-active',
+							)
+				}
 			/>
 		</TabsPrimitive.List>
 	);
@@ -65,8 +77,9 @@ export function TabsTrigger({
 		<TabsPrimitive.Tab
 			data-slot="tabs-trigger"
 			className={cn(
+				'gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-3.5 group-data-[layout=workbench]/tabs-list:min-w-0 group-data-[layout=workbench]/tabs-list:flex-auto group-data-[layout=workbench]/tabs-list:gap-1 group-data-[layout=workbench]/tabs-list:px-1.5 group-data-[layout=workbench]/tabs-list:[&_svg]:size-3 group-data-[variant=underline]/tabs-list:h-9 group-data-[variant=underline]/tabs-list:rounded-none group-data-[variant=underline]/tabs-list:px-1',
 				'relative z-10 inline-flex items-center justify-center rounded-sm text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-selected:text-foreground',
-				size === 'sm' ? 'h-7 px-2' : 'h-8 px-3',
+				size === 'sm' ? 'h-full px-2' : 'h-full px-3',
 				className,
 			)}
 			{...props}

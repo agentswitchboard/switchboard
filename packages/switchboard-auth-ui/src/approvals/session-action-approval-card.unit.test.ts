@@ -236,10 +236,10 @@ it.each([
 		subject: baseRequest.subject,
 		approveLabel: 'Approve admission',
 		resting: ['bg-positive-tint', 'text-positive'],
-		armed: ['bg-primary-solid'],
+		armed: ['bg-positive-solid'],
 	},
 ])(
-	'in armed-passkey mode, colors $label approve by risk and Decline as a red outline that arms tinted red',
+	'in armed-passkey mode, colors $label approve by risk and Decline as a red outline that arms solid red',
 	({ subject, approveLabel, resting, armed }) => {
 		render(
 			createElement(SessionActionApprovalCard, {
@@ -268,11 +268,7 @@ it.each([
 		expect(screen.getByText('Decline with your passkey to finish.')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Decline with passkey' })).toBe(decline);
 		expect([...decline.classList]).toEqual(
-			expect.arrayContaining([
-				'bg-destructive-tint',
-				'border-destructive-border',
-				'text-destructive',
-			]),
+			expect.arrayContaining(['bg-destructive-solid', 'text-destructive-foreground']),
 		);
 		expect(decline.classList.contains('bg-transparent')).toBe(false);
 	},

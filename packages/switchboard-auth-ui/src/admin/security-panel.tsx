@@ -415,29 +415,18 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 															disabled={props.passkeyBusy === true}
 															dialogTitle={`Remove passkey "${passkey.name}"?`}
 															dialogDescription="You will no longer be able to sign in or confirm owner actions with this passkey."
-															dialogDetails={
-																<>
-																	<div className="rounded-lg border border-border-subtle bg-input px-3.5 py-2.5">
-																		<div className="truncate text-sm font-medium text-foreground">
-																			{passkey.name}
-																		</div>
-																		{passkeyMeta.length > 0 ? (
-																			<div className="truncate text-xs text-faint-foreground">
-																				{passkeyMeta}
-																			</div>
-																		) : null}
-																	</div>
-																	{isOnlyPasskey ? (
-																		<Alert variant="warning">
-																			<AlertDescription>
-																				This is your only passkey. Removing it leaves you without
-																				passkey sign-in until you add another passkey or confirm
-																				with another factor.
-																			</AlertDescription>
-																		</Alert>
-																	) : null}
-																</>
-															}
+															dialogTarget={{ label: passkey.name, subtitle: passkeyMeta }}
+															dialogConsequences={[
+																'This passkey stops working for sign-in.',
+																'You cannot use it to confirm owner actions.',
+															]}
+															dialogReversibility="Register a new passkey to use passkey sign-in on this device again."
+															{...(isOnlyPasskey
+																? {
+																		dialogEscalationWarning:
+																			'This is your only passkey. Removing it leaves you without passkey sign-in until you add another passkey or confirm with another factor.',
+																	}
+																: {})}
 															dialogConfirmLabel="Remove passkey"
 															onConfirm={(): void => {
 																props.onRemovePasskey(passkey);
@@ -500,16 +489,24 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 												phoneHitbox
 												dialogTitle="Remove authenticator app?"
 												dialogDescription="Two-factor codes from your authenticator app will stop working immediately for sign-in and sensitive owner actions."
+												dialogTarget={{
+													label: 'Authenticator app',
+													metadata: [
+														{
+															label: 'Recovery codes remaining',
+															value: String(props.recoveryCodesRemaining ?? 'Unknown'),
+														},
+													],
+												}}
+												dialogConsequences={[
+													'Current app codes stop working.',
+													'Use another factor to confirm sensitive actions.',
+												]}
+												dialogReversibility="Set up the authenticator app again to use new codes."
 												{...(props.passkeys.length === 0
 													? {
-															dialogDetails: (
-																<Alert variant="warning">
-																	<AlertDescription>
-																		You currently have no passkeys registered; removing your
-																		authenticator app leaves only recovery codes.
-																	</AlertDescription>
-																</Alert>
-															),
+															dialogEscalationWarning:
+																'You currently have no passkeys registered. Removing your authenticator app leaves only recovery codes.',
 														}
 													: {})}
 												dialogConfirmLabel="Remove app"
@@ -550,6 +547,21 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 									armedLabel="Confirm regenerate"
 									dialogTitle="Regenerate recovery codes?"
 									dialogDescription="Your current recovery codes will stop working as soon as new codes are generated. Save the new codes immediately — shown once."
+									dialogTarget={{
+										label: 'Recovery codes',
+										metadata: [
+											{
+												label: 'Recovery codes remaining',
+												value: String(props.recoveryCodesRemaining ?? 'Unknown'),
+											},
+										],
+									}}
+									dialogConsequences={[
+										'Unused codes from the previous set expire.',
+										'Only the new set will work for recovery.',
+									]}
+									dialogReversibility="You cannot restore the old codes."
+									dialogEscalationWarning="Save the new codes before closing the next screen. They appear only once."
 									dialogConfirmLabel="Regenerate"
 									dialogConfirmIcon={<RotateCwIcon aria-hidden="true" />}
 									onConfirm={props.onRegenerateRecoveryCodes}
@@ -575,7 +587,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 						</div>
 						<Button
 							type="button"
-							variant="secondary"
+							variant="destructive-outline"
 							size="sm"
 							className="ml-auto"
 							disabled={props.signOutBusy === true}

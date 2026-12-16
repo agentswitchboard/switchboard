@@ -168,6 +168,36 @@ it.each(sizes)(
 		});
 		await expect.element(page.getByText(longMachine.label)).toBeVisible();
 		if (width === 390) {
+			const chips = Array.from(
+				row(longMachine).element().querySelectorAll('[data-slot="toggle-chip"]'),
+			);
+			expect(chips.length).toBeGreaterThanOrEqual(3);
+			const boxes = chips.map((chip: Element): DOMRect => {
+				expect(chip.classList).toContain('sb-phone-hitbox');
+				const hitbox = getComputedStyle(chip, '::after');
+				expect(hitbox.minWidth).toBe('44px');
+				expect(hitbox.minHeight).toBe('44px');
+				const rect = chip.getBoundingClientRect();
+				const hitWidth = Math.max(44, rect.width);
+				const hitHeight = Math.max(44, rect.height);
+				return new DOMRect(
+					rect.left + (rect.width - hitWidth) / 2,
+					rect.top + (rect.height - hitHeight) / 2,
+					hitWidth,
+					hitHeight,
+				);
+			});
+			expect(new Set(boxes.map((box: DOMRect): number => box.top)).size).toBeGreaterThan(1);
+			for (const [index, first] of boxes.entries()) {
+				for (const second of boxes.slice(index + 1)) {
+					expect(
+						first.right <= second.left ||
+							second.right <= first.left ||
+							first.bottom <= second.top ||
+							second.bottom <= first.top,
+					).toBe(true);
+				}
+			}
 			const title = row(longMachine).getByRole('heading', { name: longMachine.label }).element();
 			const icon = title.previousElementSibling;
 			if (!(icon instanceof SVGSVGElement)) throw new Error('Missing machine icon');
@@ -179,6 +209,17 @@ it.each(sizes)(
 			expect(iconBox.bottom).toBeLessThanOrEqual(titleBox.top + lineHeight);
 		}
 		await expect.element(page.getByText('Status unknown')).toBeVisible();
+		for (const machine of [longMachine, retired]) {
+			const badges = row(machine).element().querySelector('[data-machine-badges]');
+			if (!badges) throw new Error('Missing machine badges');
+			expect(badges.scrollWidth).toBeLessThanOrEqual(badges.clientWidth);
+			const labels = badges.querySelectorAll('[data-slot="badge"]');
+			expect(labels).toHaveLength(3);
+			expect(labels.item(1).textContent).toBe(machine === retired ? 'Revoked' : 'Active');
+			expect(labels.item(1).classList).toContain(
+				machine === retired ? 'text-muted-foreground' : 'text-positive',
+			);
+		}
 		await expect.element(page.getByText('gen 3').first()).toBeVisible();
 		await expect
 			.element(row(retired).getByRole('button', { name: 'Revoke', exact: true }))

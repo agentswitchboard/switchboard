@@ -73,6 +73,21 @@ export {
 	type ArmedActionButtonProps,
 	type ArmedActionPhase,
 } from './ui/armed-action-button';
+export {
+	SEMANTIC_TONES,
+	semanticBadgeToneClasses,
+	resolveLivenessTone,
+	type SemanticTone,
+	type LivenessState,
+	type LivenessToneSpec,
+} from './tokens/semantic-tones';
+export {
+	DestructiveConfirmDialog,
+	type DestructiveConfirmDialogProps,
+	type DestructiveConfirmDialogTarget,
+	type DestructiveConfirmDialogMetadataRow,
+} from './ui/destructive-confirm-dialog';
+export { ToggleChip, type ToggleChipProps } from './ui/toggle-chip';
 export { Badge, badgeVariants, type BadgeProps } from './ui/badge';
 export { Button, buttonVariants, type ButtonProps } from './ui/button';
 export {

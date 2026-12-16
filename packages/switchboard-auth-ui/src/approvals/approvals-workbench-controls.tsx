@@ -5,7 +5,7 @@ import {
 	Skeleton,
 	Spinner,
 } from '@agent-collaboration/switchboard-ui';
-import { RefreshCwIcon } from 'lucide-react';
+import { ChevronDownIcon, RefreshCwIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
 export function ApprovalsWorkbenchStatus(props: {
@@ -66,7 +66,7 @@ export function LoadMoreSessionApprovals(props: {
 				disabled={props.loading}
 				onClick={props.onLoad}
 			>
-				{props.loading ? <Spinner /> : null}
+				{props.loading ? <Spinner /> : <ChevronDownIcon className="size-3.5" aria-hidden="true" />}
 				{props.loading ? 'Loading more…' : 'Load more session approvals'}
 			</Button>
 		</div>
@@ -80,7 +80,7 @@ export function RefreshApprovals(props: {
 	return (
 		<Button
 			type="button"
-			size="xs"
+			size="sm"
 			variant="secondary"
 			disabled={props.refreshing}
 			onClick={props.onRefresh}

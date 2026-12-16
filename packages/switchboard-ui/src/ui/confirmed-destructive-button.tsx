@@ -1,18 +1,12 @@
 import { cn } from 'cn';
 import { AlertTriangleIcon, Trash2Icon } from 'lucide-react';
-import { useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 
-import {
-	AlertDialog,
-	AlertDialogAction,
-	AlertDialogCancel,
-	AlertDialogContent,
-	AlertDialogDescription,
-	AlertDialogFooter,
-	AlertDialogHeader,
-	AlertDialogTitle,
-} from './alert-dialog';
 import { Button, type ButtonProps } from './button';
+import {
+	DestructiveConfirmDialog,
+	type DestructiveConfirmDialogTarget,
+} from './destructive-confirm-dialog';
 import { Spinner } from './spinner';
 import { useArmedTrigger, type ArmedTriggerPhase } from './use-armed-trigger';
 
@@ -22,9 +16,10 @@ import { useArmedTrigger, type ArmedTriggerPhase } from './use-armed-trigger';
  * - `arming`: the button shows a spinner and ignores presses until the delay elapses.
  * - `armed`: the button reads `armedLabel`; a second press opens the dialog. Any outside
  *   pointer press, focus leaving the button, Escape, or `disabled` disarms it.
+ * - `pending`: the action is in progress and the trigger is disabled.
  * - `dialog`: the AlertDialog explains the repercussions; only its final action calls `onConfirm`.
  */
-export type ConfirmedDestructivePhase = ArmedTriggerPhase | 'dialog';
+export type ConfirmedDestructivePhase = ArmedTriggerPhase | 'dialog' | 'pending';
 
 export interface ConfirmedDestructiveButtonProps {
 	/** Accessible name and resting text (hidden visually when icon-only). */
@@ -35,13 +30,21 @@ export interface ConfirmedDestructiveButtonProps {
 	readonly iconOnly?: boolean;
 	/** Resting state is icon-only below `sm` and icon + label from `sm` up. */
 	readonly phoneIconOnly?: boolean;
-	readonly variant?: 'destructive' | 'secondary';
-	readonly armedVariant?: 'destructive-solid' | 'destructive';
+	readonly variant?: 'destructive' | 'secondary' | 'default' | 'warning';
+	readonly armedVariant?: 'destructive-solid' | 'destructive' | 'warning-solid';
 	readonly size?: ButtonProps['size'];
 	readonly icon?: ReactNode;
 	readonly armedIcon?: ReactNode;
 	/** Delay before a second press can open the dialog. Defaults to 500 ms. */
 	readonly armDelayMs?: number;
+	readonly dialogSeverity?: 'destructive' | 'warning';
+	readonly dialogTarget?: DestructiveConfirmDialogTarget;
+	readonly dialogConsequences: readonly [string, ...string[]];
+	readonly dialogReversibility: string;
+	readonly dialogEscalationWarning?: string;
+	readonly dialogBlockedNotice?: string;
+	readonly pending?: boolean;
+	readonly pendingLabel?: string;
 	readonly dialogTitle: string;
 	readonly dialogDescription: string;
 	readonly dialogDetails?: ReactNode;
@@ -73,9 +76,8 @@ function resolveRestingSize(
 
 export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProps): ReactElement {
 	const [dialogOpen, setDialogOpen] = useState(false);
-	// True once the open dialog's confirm has fired; reset each time the dialog is (re)opened.
-	const confirmConsumedRef = useRef(true);
-	const disabled = props.disabled === true;
+	const pending = props.pending === true;
+	const disabled = pending || props.disabled === true;
 	const { phase, buttonRefCallback, handleBlur, arm, disarm } = useArmedTrigger({
 		armDelayMs: props.armDelayMs ?? 500,
 		unavailable: disabled,
@@ -89,6 +91,11 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 	const armedIcon = props.armedIcon ?? (
 		<AlertTriangleIcon className="size-3.5" aria-hidden="true" />
 	);
+	const triggerLabel = pending
+		? (props.pendingLabel ?? 'Confirming…')
+		: isArmed
+			? props.armedLabel
+			: props.label;
 	const iconOnlyResting = props.iconOnly === true && !isArmed;
 	const phoneIconOnlyResting = props.phoneIconOnly === true && !isArmed && !iconOnlyResting;
 
@@ -97,14 +104,14 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 			<Button
 				ref={buttonRefCallback}
 				type="button"
-				data-sb-confirm-phase={dialogOpen ? 'dialog' : phase}
+				data-sb-confirm-phase={pending ? 'pending' : dialogOpen ? 'dialog' : phase}
 				variant={
 					isArmed ? (props.armedVariant ?? 'destructive-solid') : (props.variant ?? 'destructive')
 				}
 				size={resolveRestingSize(iconOnlyResting, props.size)}
 				disabled={disabled}
-				aria-busy={isArming ? true : undefined}
-				aria-label={iconOnlyResting ? props.label : undefined}
+				aria-busy={isArming || pending ? true : undefined}
+				aria-label={iconOnlyResting ? triggerLabel : undefined}
 				phoneHitbox={props.phoneHitbox === true}
 				className={cn(props.wrap === true ? WRAPPING_BUTTON_CLASS : undefined, props.className)}
 				onBlur={handleBlur}
@@ -116,55 +123,33 @@ export function ConfirmedDestructiveButton(props: ConfirmedDestructiveButtonProp
 					}
 					if (!isArmed) return;
 					disarm();
-					confirmConsumedRef.current = false;
 					setDialogOpen(true);
 				}}
 			>
-				{isArming ? <Spinner aria-hidden="true" /> : isArmed ? armedIcon : icon}
+				{isArming || pending ? <Spinner aria-hidden="true" /> : isArmed ? armedIcon : icon}
 				{iconOnlyResting ? null : (
 					<span className={phoneIconOnlyResting ? 'sr-only sm:not-sr-only' : undefined}>
-						{isArmed ? props.armedLabel : props.label}
+						{triggerLabel}
 					</span>
 				)}
 			</Button>
-			<AlertDialog
+			<DestructiveConfirmDialog
 				open={dialogOpen}
-				onOpenChange={(open: boolean): void => {
-					if (!open) setDialogOpen(false);
-				}}
-			>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>{props.dialogTitle}</AlertDialogTitle>
-						<AlertDialogDescription>{props.dialogDescription}</AlertDialogDescription>
-					</AlertDialogHeader>
-					{props.dialogDetails === undefined ? null : (
-						<div data-slot="confirm-details" className="flex flex-col gap-3">
-							{props.dialogDetails}
-						</div>
-					)}
-					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogAction
-							disabled={disabled || !dialogOpen}
-							onClick={(): void => {
-								// The action became unavailable while the dialog was still mounted (for example
-								// during its exit transition): never confirm.
-								if (disabled) return;
-								// Synchronous guard: a second press before re-render, or during the dialog's
-								// exit transition, never confirms twice.
-								if (confirmConsumedRef.current) return;
-								confirmConsumedRef.current = true;
-								setDialogOpen(false);
-								props.onConfirm();
-							}}
-						>
-							{props.dialogConfirmIcon ?? icon}
-							<span>{props.dialogConfirmLabel}</span>
-						</AlertDialogAction>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
+				onOpenChange={setDialogOpen}
+				severity={props.dialogSeverity}
+				title={props.dialogTitle}
+				summary={props.dialogDescription}
+				target={props.dialogTarget}
+				consequences={props.dialogConsequences}
+				reversibility={props.dialogReversibility}
+				details={props.dialogDetails}
+				escalationWarning={props.dialogEscalationWarning}
+				blockedNotice={props.dialogBlockedNotice}
+				confirmLabel={props.dialogConfirmLabel}
+				confirmIcon={props.dialogConfirmIcon ?? icon}
+				disabled={disabled}
+				onConfirm={props.onConfirm}
+			/>
 		</>
 	);
 }
