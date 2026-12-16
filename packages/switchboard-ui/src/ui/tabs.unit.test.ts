@@ -45,3 +45,22 @@ it.each(['segmented', 'underline'] as const)(
 		);
 	},
 );
+
+it('uses the top bar border instead of drawing another underline rule', (): void => {
+	render(
+		createElement(
+			Tabs,
+			{ defaultValue: 'a' },
+			createElement(
+				TabsList,
+				{ variant: 'underline', placement: 'topbar' },
+				createElement(TabsTrigger, { value: 'a' }, 'Inbox'),
+			),
+		),
+	);
+	const list = screen.getByRole('tablist');
+	expect(list.dataset.placement).toBe('topbar');
+	expect(list.dataset.underlinePlacement).toBe('topbar');
+	expect(list.classList).not.toContain('border-b');
+	expect(list.querySelector('[data-slot="tabs-indicator"]')?.classList).toContain('bottom-0');
+});

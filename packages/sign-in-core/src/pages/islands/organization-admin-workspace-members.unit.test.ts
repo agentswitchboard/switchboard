@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import * as React from 'react';
 import { expect, it } from 'vitest';
 
 import {
 	createdAtMillis,
 	element,
+	submitManualRevoke,
 	noRecords,
 	render,
 	scriptedCentral,
@@ -333,10 +333,7 @@ it('hides the workspace across the page once notMember answers a non-owner (R8)'
 	// A refreshed overview no longer lists the workspace but still returns its change record:
 	// the record stays hidden, because hiding follows membership, not the current listing.
 	const shellListingsBefore = listedToShell.length;
-	await React.act(async (): Promise<void> => {
-		element('#revoke-enrollment-id', HTMLInputElement).value = uuid7('f9');
-		element('#revoke-machine', HTMLFormElement).requestSubmit();
-	});
+	await submitManualRevoke(uuid7('f9'));
 	await until(
 		'the revoke is confirmable',
 		() => document.querySelector('[role="alertdialog"]') !== null,

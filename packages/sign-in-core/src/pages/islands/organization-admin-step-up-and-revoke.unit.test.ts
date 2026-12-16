@@ -9,6 +9,7 @@ import { passkeyNotCompletedWords } from '#sign-in-core/pages/islands/organizati
 import {
 	creates,
 	element,
+	submitManualRevoke,
 	firstOperationId,
 	listed,
 	organizationId,
@@ -254,10 +255,7 @@ function revokes(central: ScriptedCentral): SentCall[] {
 	return central.sent.filter((sent) => sent.call === 'revokeOrganizationMachineEnrollment');
 }
 async function submitRevoke(id: string): Promise<void> {
-	await React.act(async (): Promise<void> => {
-		element('#revoke-enrollment-id', HTMLInputElement).value = id;
-		element('#revoke-machine', HTMLFormElement).requestSubmit();
-	});
+	await submitManualRevoke(id);
 	const confirmButton = Array.from(
 		document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
 	).find((button) => button.textContent?.trim() === 'Revoke machine');
@@ -473,7 +471,7 @@ function createButton(): HTMLButtonElement {
 	return element('#create-workspace button[type="submit"]', HTMLButtonElement);
 }
 function revokeButton(): HTMLButtonElement {
-	return element('#revoke-machine button[type="submit"]', HTMLButtonElement);
+	return element('#revoke-machine button', HTMLButtonElement);
 }
 /** Central refuses both changes on the first link for a stale factor, then accepts them. */
 function overlappingCentral(): ScriptedCentral {

@@ -27,6 +27,7 @@ export function TabsList({
 	children,
 	layout = 'grid',
 	variant = 'segmented',
+	placement = 'page',
 	...props
 }: TabsPrimitive.List.Props & {
 	/**
@@ -36,17 +37,22 @@ export function TabsList({
 	 * list segment bar room for variable-width labels.
 	 */
 	readonly layout?: keyof typeof tabsListLayoutClasses;
+	readonly placement?: 'page' | 'topbar';
 	readonly variant?: 'segmented' | 'underline';
 }): ReactElement {
 	return (
 		<TabsPrimitive.List
 			data-slot="tabs-list"
 			data-variant={variant}
+			data-placement={placement}
+			data-underline-placement={variant === 'underline' ? placement : undefined}
 			data-layout={layout}
 			className={cn(
 				'group/tabs-list relative isolate',
 				variant === 'underline'
-					? 'flex w-full items-center gap-4 rounded-none border-0 border-b border-border bg-transparent p-0'
+					? placement === 'topbar'
+						? 'inline-flex h-full items-stretch gap-4 rounded-none border-0 bg-transparent p-0'
+						: 'flex w-full items-center gap-4 rounded-none border-0 border-b border-border bg-transparent p-0'
 					: tabsListLayoutClasses[layout],
 				className,
 			)}
@@ -57,7 +63,10 @@ export function TabsList({
 				data-slot="tabs-indicator"
 				className={
 					variant === 'underline'
-						? 'tabs-underline-indicator pointer-events-none absolute -bottom-px left-0 bg-primary duration-180 ease-out motion-reduce:transition-none'
+						? cn(
+								'tabs-underline-indicator pointer-events-none absolute left-0 bg-primary duration-180 ease-out motion-reduce:transition-none',
+								placement === 'topbar' ? 'bottom-0' : '-bottom-px',
+							)
 						: cn(
 								'tabs-sliding-indicator pointer-events-none absolute top-0 left-0 rounded-sm duration-180 ease-out motion-reduce:transition-none',
 								layout === 'workbench' ? 'bg-wb-raised' : 'bg-control-active',
@@ -77,7 +86,7 @@ export function TabsTrigger({
 		<TabsPrimitive.Tab
 			data-slot="tabs-trigger"
 			className={cn(
-				'gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-3.5 group-data-[layout=workbench]/tabs-list:min-w-0 group-data-[layout=workbench]/tabs-list:flex-auto group-data-[layout=workbench]/tabs-list:gap-1 group-data-[layout=workbench]/tabs-list:px-1.5 group-data-[layout=workbench]/tabs-list:[&_svg]:size-3 group-data-[variant=underline]/tabs-list:h-9 group-data-[variant=underline]/tabs-list:rounded-none group-data-[variant=underline]/tabs-list:px-1',
+				'gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:size-3.5 group-data-[layout=workbench]/tabs-list:min-w-0 group-data-[layout=workbench]/tabs-list:flex-auto group-data-[layout=workbench]/tabs-list:gap-1 group-data-[layout=workbench]/tabs-list:px-1.5 group-data-[layout=workbench]/tabs-list:[&_svg]:size-3 group-data-[underline-placement=page]/tabs-list:h-9 group-data-[underline-placement=topbar]/tabs-list:h-full group-data-[variant=underline]/tabs-list:rounded-none group-data-[variant=underline]/tabs-list:px-1',
 				'relative z-10 inline-flex items-center justify-center rounded-sm text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-selected:text-foreground',
 				size === 'sm' ? 'h-full px-2' : 'h-full px-3',
 				className,

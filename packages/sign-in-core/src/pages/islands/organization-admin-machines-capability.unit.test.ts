@@ -13,6 +13,7 @@ import {
 	workspaceEntry,
 	type ScriptedCentral,
 } from './organization-admin-test-harness';
+import { armDestructiveButton } from './workspace-members-test-harness';
 
 let root: Root | undefined;
 afterEach(async () => {
@@ -94,7 +95,9 @@ it('shows a bounded summary and removes a revoked choice before either refresh c
 	await act(async () =>
 		element('input[type=radio][value="' + firstOperationId + '"]', HTMLInputElement).click(),
 	);
-	await act(async () => button('Revoke selected machine').click());
+	await armDestructiveButton('Revoke selected machine');
+	expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+	await act(async () => button('Confirm revoke').click());
 	await act(async () => button('Revoke machine').click());
 	expect(document.querySelector('[aria-label="Active machines"]')).toBeNull();
 	expect(element(summary, HTMLElement).textContent).toContain('1+ revoked');

@@ -17,7 +17,7 @@ import {
 	Spinner,
 	toast,
 } from '@agent-collaboration/switchboard-ui';
-import { ArrowLeftIcon } from 'lucide-react';
+import { ArrowLeftIcon, CheckCircle2Icon } from 'lucide-react';
 import * as React from 'react';
 import { z } from 'zod';
 
@@ -137,7 +137,8 @@ function OpeningApprovalsStatus(): React.ReactElement {
 				</div>
 				<div className="flex">
 					<a href="/approvals" className={buttonVariants({ variant: 'secondary' })}>
-						Open Approvals
+						<CheckCircle2Icon className="size-3.5" aria-hidden="true" />
+						<span>Open Approvals</span>
 					</a>
 				</div>
 			</div>

@@ -17,7 +17,14 @@ import {
 	MessageContent,
 	MessageScrollerItem,
 } from '@agent-collaboration/switchboard-ui';
-import { ArrowUpIcon } from 'lucide-react';
+import {
+	ArrowUpIcon,
+	ArrowRightIcon,
+	SquareIcon,
+	RefreshCwIcon,
+	XIcon,
+	PlusIcon,
+} from 'lucide-react';
 import { useRef, type ReactElement, type KeyboardEvent, type ChangeEvent } from 'react';
 
 import {
@@ -341,22 +348,26 @@ export function AgentSurfaceTaskActions(props: {
 			<div className="flex items-center gap-2">
 				{phase === 'working' ? (
 					<Button type="button" variant="secondary" size="sm" onClick={props.onStop}>
-						Stop
+						<SquareIcon className="size-3 fill-current" aria-hidden="true" />
+						<span>Stop</span>
 					</Button>
 				) : null}
 				{phase === 'interrupted' ? (
 					<Button type="button" variant="secondary" size="sm" onClick={props.onRetry}>
-						Retry
+						<RefreshCwIcon className="size-3.5" aria-hidden="true" />
+						<span>Retry</span>
 					</Button>
 				) : null}
 				{!props.hasCard ? (
 					<Button type="button" variant="ghost" size="sm" onClick={props.onCancel}>
-						Cancel
+						<XIcon className="size-3.5" aria-hidden="true" />
+						<span>Cancel</span>
 					</Button>
 				) : null}
 				{props.limitReached ? (
 					<Button type="button" variant="secondary" size="sm" onClick={props.onNewTask}>
-						New task
+						<PlusIcon className="size-3.5" aria-hidden="true" />
+						<span>New task</span>
 					</Button>
 				) : null}
 			</div>
@@ -417,7 +428,8 @@ export function AgentSurfaceTaskCard(props: {
 			/>
 			{approvalId && task.state.kind === 'ready' ? (
 				<Button type="button" onClick={() => props.onNavigate(approvalsDeeplinkPath(approvalId))}>
-					Review in Approvals
+					<ArrowRightIcon className="size-3.5" aria-hidden="true" />
+					<span>Review in Approvals</span>
 				</Button>
 			) : null}
 		</div>

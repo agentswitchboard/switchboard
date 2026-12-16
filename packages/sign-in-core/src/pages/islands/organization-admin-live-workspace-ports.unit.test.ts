@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import {
 	createdAtMillis,
 	element,
+	submitManualRevoke,
 	noRecords,
 	render,
 	scriptedCentral,
@@ -115,10 +116,7 @@ function stepUpShown(): boolean {
 
 /** Submits and confirms a revoke: once central answers, the page reads its overview again. */
 async function submitRevoke(): Promise<void> {
-	await React.act(async (): Promise<void> => {
-		element('#revoke-enrollment-id', HTMLInputElement).value = uuid7('f9');
-		element('#revoke-machine', HTMLFormElement).requestSubmit();
-	});
+	await submitManualRevoke(uuid7('f9'));
 	await until(
 		'the revoke is confirmable',
 		() => document.querySelector('[role="alertdialog"]') !== null,

@@ -10,6 +10,8 @@ import {
 	type OrganizationMachineSummary,
 	type MachinesTopologyRenderContext,
 } from '@agent-collaboration/switchboard-auth-ui/machines';
+import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
+import { AlertCircleIcon } from 'lucide-react';
 import {
 	lazy,
 	useCallback,
@@ -344,7 +346,12 @@ function MachinesIsland({ state }: { readonly state: SignedInAppState }): ReactE
 	const store = usePersonLinkStore();
 	const { organizationId } = state.navigation.activeOrganization;
 	if (!store || store.getSnapshot().organizationId !== organizationId)
-		return <p role="alert">Machines are unavailable.</p>;
+		return (
+			<Alert variant="destructive">
+				<AlertCircleIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+				<AlertDescription>Machines are unavailable.</AlertDescription>
+			</Alert>
+		);
 	return <MachinesRoute key={organizationId} state={state} store={store} />;
 }
 

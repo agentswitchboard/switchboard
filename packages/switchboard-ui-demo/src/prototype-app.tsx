@@ -6,14 +6,6 @@ import {
 } from '@agent-collaboration/switchboard-auth-ui';
 import type { SessionActionApprovalCardRecord } from '@agent-collaboration/switchboard-auth-ui/approvals';
 import {
-	AlertDialog,
-	AlertDialogAction,
-	AlertDialogCancel,
-	AlertDialogContent,
-	AlertDialogDescription,
-	AlertDialogFooter,
-	AlertDialogHeader,
-	AlertDialogTitle,
 	Badge,
 	Button,
 	Input,
@@ -27,7 +19,9 @@ import {
 	toast,
 	type SwitchboardDestination,
 } from '@agent-collaboration/switchboard-ui';
+import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import { cn } from 'cn';
+import { LayersIcon, ShieldOffIcon, AlertTriangleIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 
 import { AppShellViews } from './app-shell-views';
@@ -661,14 +655,18 @@ export function SwitchboardPrototypeApp(): ReactElement {
 										</div>
 										<div className="font-mono text-xs text-faint-foreground">{machine.id}</div>
 									</div>
-									<Badge variant={machine.state === 'connected' ? 'positive' : 'destructive'} dot>
+									<Badge
+										variant={machine.state === 'connected' ? 'positive' : 'neutral'}
+										dot={machine.state === 'connected'}
+									>
 										{machine.state}
 									</Badge>
 								</div>
 								<div className="flex flex-wrap items-center justify-between gap-2">
 									<div className="flex flex-wrap gap-1.5">
 										{machine.workspaces.map((wsName) => (
-											<Badge key={wsName} variant="neutral">
+											<Badge key={wsName} variant="info" mono>
+												<LayersIcon className="size-3 shrink-0" aria-hidden="true" />
 												{wsName}
 											</Badge>
 										))}
@@ -716,8 +714,8 @@ export function SwitchboardPrototypeApp(): ReactElement {
 								<div className="flex items-center justify-between">
 									<span className="text-faint-foreground">Status</span>
 									<Badge
-										variant={inspectedMachine.state === 'connected' ? 'positive' : 'destructive'}
-										dot
+										variant={inspectedMachine.state === 'connected' ? 'positive' : 'neutral'}
+										dot={inspectedMachine.state === 'connected'}
 									>
 										{inspectedMachine.state}
 									</Badge>
@@ -749,6 +747,7 @@ export function SwitchboardPrototypeApp(): ReactElement {
 											requestRevokeMachine(inspectedMachine);
 										}}
 									>
+										<ShieldOffIcon className="size-3.5" aria-hidden="true" />
 										{inspectedMachine.state === 'revoked' ? 'Revoked' : 'Revoke enrollment…'}
 									</Button>
 								</div>
@@ -758,44 +757,25 @@ export function SwitchboardPrototypeApp(): ReactElement {
 				</SheetContent>
 			</Sheet>
 
-			<AlertDialog
-				open={confirmDialog !== null}
-				onOpenChange={(open): void => {
-					if (!open) {
-						setConfirmDialog(null);
-					}
-				}}
-			>
-				<AlertDialogContent>
-					{confirmDialog !== null ? (
-						<>
-							<AlertDialogHeader>
-								<AlertDialogTitle>{confirmDialog.title}</AlertDialogTitle>
-								<AlertDialogDescription>{confirmDialog.consequence}</AlertDialogDescription>
-							</AlertDialogHeader>
-							<div className="rounded-lg border border-border-subtle bg-input px-3.5 py-2.5">
-								<div className="text-sm font-semibold text-foreground">
-									{confirmDialog.targetLabel}
-								</div>
-								<div className="mt-0.5 font-mono text-xs text-faint-foreground">
-									{confirmDialog.targetId}
-								</div>
-							</div>
-							<AlertDialogFooter>
-								<AlertDialogCancel>Cancel</AlertDialogCancel>
-								<AlertDialogAction
-									onClick={(): void => {
-										confirmDialog.onConfirm();
-										setConfirmDialog(null);
-									}}
-								>
-									Confirm
-								</AlertDialogAction>
-							</AlertDialogFooter>
-						</>
-					) : null}
-				</AlertDialogContent>
-			</AlertDialog>
+			{confirmDialog === null ? null : (
+				<DestructiveConfirmDialog
+					open
+					onOpenChange={(open: boolean): void => {
+						if (!open) setConfirmDialog(null);
+					}}
+					title={confirmDialog.title}
+					summary="Check the target before continuing."
+					target={{
+						label: confirmDialog.targetLabel,
+						metadata: [{ label: 'ID', value: confirmDialog.targetId, mono: true }],
+					}}
+					consequences={[confirmDialog.consequence]}
+					reversibility="To restore access, enroll the machine or register the passkey again."
+					confirmLabel="Confirm"
+					confirmIcon={<AlertTriangleIcon className="size-3.5" aria-hidden="true" />}
+					onConfirm={confirmDialog.onConfirm}
+				/>
+			)}
 
 			{/* `dialog`: the step-up dialog opens at once on the passkey, so it can be inspected. */}
 			{state.stepUpStyle === 'dialog' && shownSessionStepUp !== null ? (

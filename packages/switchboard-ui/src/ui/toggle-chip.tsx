@@ -1,17 +1,18 @@
 import { cn } from 'cn';
-import type { ReactElement, ReactNode } from 'react';
+import type { ComponentProps, MouseEvent, ReactElement, ReactNode } from 'react';
 
 import { Spinner } from './spinner';
 
-export interface ToggleChipProps {
+export interface ToggleChipProps extends Omit<
+	ComponentProps<'button'>,
+	'type' | 'aria-pressed' | 'aria-label' | 'children'
+> {
 	readonly label: string;
 	readonly checked: boolean;
 	readonly pending?: boolean;
-	readonly disabled?: boolean;
 	readonly mono?: boolean;
 	readonly icon?: ReactNode;
 	readonly phoneHitbox?: boolean;
-	readonly className?: string;
 	readonly onToggle: () => void;
 }
 
@@ -25,6 +26,7 @@ export function ToggleChip({
 	phoneHitbox = false,
 	className,
 	onToggle,
+	onClick,
 	...triggerProps
 }: ToggleChipProps): ReactElement {
 	return (
@@ -37,7 +39,10 @@ export function ToggleChip({
 			aria-pressed={checked}
 			aria-busy={pending ? true : undefined}
 			disabled={disabled || pending}
-			onClick={onToggle}
+			onClick={(event: MouseEvent<HTMLButtonElement>): void => {
+				onClick?.(event);
+				if (!event.defaultPrevented) onToggle();
+			}}
 			className={cn(
 				'inline-flex h-7 max-w-full min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45',
 				phoneHitbox && 'sb-phone-hitbox',

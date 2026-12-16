@@ -249,7 +249,10 @@ function WorkspaceRoute(props: {
 
 	const [boardWorkspaces, setBoardWorkspaces] = useState<readonly BoardWorkspace[] | null>(null);
 	const [tabSlot, setTabSlot] = useState<HTMLDivElement | null>(null);
-	const topbarRightSlot = useMemo(() => <div ref={setTabSlot} data-workspaces-switch="" />, []);
+	const topbarRightSlot = useMemo(
+		() => <div ref={setTabSlot} data-workspaces-switch="" className="flex h-full items-stretch" />,
+		[],
+	);
 	const [initialSubTab] = useState<WorkspacesSubTab>(() =>
 		readWorkspacesSubTab(typeof window === 'undefined' ? '' : window.location.search),
 	);

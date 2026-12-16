@@ -15,6 +15,7 @@ import { cn } from 'cn';
 import {
 	ChevronDownIcon,
 	CpuIcon,
+	LayersIcon,
 	MessageSquareIcon,
 	SearchIcon,
 	ShieldAlertIcon,
@@ -65,7 +66,8 @@ export function ApprovalWorkspaces({
 		<span className="inline-flex min-w-0 max-w-full items-center gap-1">
 			{item.workspaces.map(({ id, name }): ReactElement => {
 				const badge = (
-					<Badge variant="accent" mono title={name}>
+					<Badge variant="info" mono title={name}>
+						<LayersIcon className="size-3 shrink-0" aria-hidden="true" />
 						<span className="truncate">{name}</span>
 					</Badge>
 				);

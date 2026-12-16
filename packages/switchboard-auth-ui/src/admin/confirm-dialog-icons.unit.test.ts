@@ -56,42 +56,46 @@ describe('Admin AlertDialogAction confirm icons', () => {
 		expect(onRegenerateRecoveryCodes).toHaveBeenCalledOnce();
 	});
 
-	it.each([{}, { requireConfirmation: false }, { requireConfirmation: true }])(
-		'requires final consent for a valid enrollment with %o',
-		(options) => {
-			const onSubmitRevoke = vi.fn();
-			render(
-				createElement(WorkspacesPanel, {
-					workspaces: [],
-					audit: [],
-					onNewWorkspace: vi.fn(),
-					onCopyWorkspaceId: vi.fn(),
-					machineRevoke: {
-						...options,
-						onSubmit: onSubmitRevoke,
-					},
-				}),
-			);
+	it('moves valid form submissions to the trigger without bypassing arming', (): void => {
+		const onSubmitRevoke = vi.fn();
+		render(
+			createElement(WorkspacesPanel, {
+				workspaces: [],
+				audit: [],
+				onNewWorkspace: vi.fn(),
+				onCopyWorkspaceId: vi.fn(),
+				machineRevoke: {
+					armDelayMs: 0,
+					onSubmit: onSubmitRevoke,
+				},
+			}),
+		);
 
-			fireEvent.change(screen.getByLabelText('Enrollment ID'), {
-				target: { value: '019a3dce-2000-7000-8000-0000000000e1' },
-			});
-			fireEvent.click(screen.getByRole('button', { name: 'Revoke machine' }));
+		fireEvent.change(screen.getByLabelText('Enrollment ID'), {
+			target: { value: '019a3dce-2000-7000-8000-0000000000e1' },
+		});
+		const input = screen.getByLabelText('Enrollment ID');
+		const form = input.closest('form');
+		if (!form) throw new Error('Missing revoke form');
+		expect(fireEvent.submit(form)).toBe(false);
+		const trigger = screen.getByRole('button', { name: 'Revoke machine' });
+		expect(document.activeElement).toBe(trigger);
+		expect(trigger.dataset.sbConfirmPhase).toBe('idle');
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		expect(onSubmitRevoke).not.toHaveBeenCalled();
+		fireEvent.click(trigger);
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		fireEvent.click(screen.getByRole('button', { name: 'Confirm revoke' }));
 
-			const dialog = screen.getByRole('alertdialog');
-			expect(onSubmitRevoke).not.toHaveBeenCalled();
-			const revokeConfirm = within(dialog).getByRole('button', { name: 'Revoke machine' });
-			expect(revokeConfirm.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
-			expect(
-				revokeConfirm.querySelector('svg.lucide-shield-off[aria-hidden="true"]'),
-			).not.toBeNull();
+		const dialog = screen.getByRole('alertdialog');
+		expect(onSubmitRevoke).not.toHaveBeenCalled();
+		const revokeConfirm = within(dialog).getByRole('button', { name: 'Revoke machine' });
+		expect(revokeConfirm.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+		expect(revokeConfirm.querySelector('svg.lucide-shield-off[aria-hidden="true"]')).not.toBeNull();
 
-			fireEvent.click(revokeConfirm);
-			expect(onSubmitRevoke).toHaveBeenCalledExactlyOnceWith(
-				'019a3dce-2000-7000-8000-0000000000e1',
-			);
-		},
-	);
+		fireEvent.click(revokeConfirm);
+		expect(onSubmitRevoke).toHaveBeenCalledExactlyOnceWith('019a3dce-2000-7000-8000-0000000000e1');
+	});
 });
 
 it.each(['', 'invalid'])(
@@ -108,7 +112,6 @@ it.each(['', 'invalid'])(
 					onSubmit,
 					invalid,
 					validate: (): boolean => false,
-					requireConfirmation: true,
 				},
 			});
 		const { rerender } = render(form(false));
@@ -281,4 +284,24 @@ it('withdraws consent if the persistent command changes while the dialog is open
 	rerender(card('pnpm check'));
 	expect(screen.queryByRole('alertdialog')).toBeNull();
 	expect(onSelectOption).not.toHaveBeenCalled();
+});
+
+it('requires consent to replace an enrolled app and starts first setup directly', (): void => {
+	const onSetupTotp = vi.fn();
+	const props = { passkeys: [], onSetupTotp, onRemovePasskey: vi.fn(), onAddPasskey: vi.fn() };
+	const { rerender } = render(createElement(SecurityPanel, { ...props, totpStatus: 'enrolled' }));
+	const replace = screen.getByRole('button', { name: 'Replace app' });
+	fireEvent.click(replace);
+	expect(screen.getByRole('alertdialog').textContent).toContain('Replace authenticator app?');
+	fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+	expect(onSetupTotp).not.toHaveBeenCalled();
+	fireEvent.click(replace);
+	const confirm = screen.getByRole('button', { name: 'Continue to setup' });
+	expect(confirm.classList).toContain('bg-warning-solid');
+	fireEvent.click(confirm);
+	expect(onSetupTotp).toHaveBeenCalledOnce();
+	rerender(createElement(SecurityPanel, { ...props, totpStatus: 'unenrolled' }));
+	fireEvent.click(screen.getByRole('button', { name: 'Set up app' }));
+	expect(onSetupTotp).toHaveBeenCalledTimes(2);
+	expect(screen.queryByRole('alertdialog')).toBeNull();
 });

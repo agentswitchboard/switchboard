@@ -16,7 +16,6 @@ import {
 	SecurityPanel,
 	WorkspaceMembersSheet,
 	WorkspacesPanel,
-	type MemberRemovalState,
 	type WorkspaceJoinRequestDecision,
 	type WorkspaceJoinRequestRow,
 	type WorkspaceListItem,
@@ -56,7 +55,16 @@ function postEvent(event: AdminFixtureEvent): void {
  * Idempotent, so the observer settles after its own write.
  */
 function skewActiveWorkspacesHeader(root: HTMLElement): () => void {
+	let overlayOpened = false;
 	const apply = (): void => {
+		if (!overlayOpened) {
+			// The sheet and confirmation dialog are portaled outside the fixture root.
+			overlayOpened =
+				root.ownerDocument.querySelector(
+					'[data-slot="sheet-content"], [data-slot="alert-dialog-content"]',
+				) !== null;
+			if (!overlayOpened) return;
+		}
 		const header = [...root.querySelectorAll('[data-sb-view="workspaces"] div')].find((element) =>
 			/^Active Workspaces \(\d+\)$/u.test(element.textContent?.trim() ?? ''),
 		);
@@ -72,7 +80,11 @@ function skewActiveWorkspacesHeader(root: HTMLElement): () => void {
 		}
 	};
 	const observer = new MutationObserver(apply);
-	observer.observe(root, { subtree: true, childList: true, characterData: true });
+	observer.observe(root.ownerDocument.body, {
+		subtree: true,
+		childList: true,
+		characterData: true,
+	});
 	apply();
 	return (): void => {
 		observer.disconnect();
@@ -96,15 +108,13 @@ function AdminSurfacesApp(props: { readonly fault: string | null }): React.React
 	const [enrollmentInvalid, setEnrollmentInvalid] = React.useState(false);
 	const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
 	const [people, setPeople] = React.useState(adminFixturePeople);
-	const [removal, setRemoval] = React.useState<MemberRemovalState>({ kind: 'idle' });
 	const [passkeys, setPasskeys] = React.useState(adminFixturePasskeys);
-	const [overlayOpened, setOverlayOpened] = React.useState(false);
 
 	React.useEffect(() => {
 		const root = rootRef.current;
-		if (props.fault !== 'stale-count' || !overlayOpened || root === null) return undefined;
+		if (props.fault !== 'stale-count' || root === null) return undefined;
 		return skewActiveWorkspacesHeader(root);
-	}, [props.fault, overlayOpened]);
+	}, [props.fault]);
 
 	const decideJoinRequest = (
 		joinRequestId: string,
@@ -138,7 +148,6 @@ function AdminSurfacesApp(props: { readonly fault: string | null }): React.React
 			statusTone="info"
 			membershipStatus={membership}
 			onOpenMembers={(workspaceId): void => {
-				setOverlayOpened(true);
 				setMembersSheetWorkspaceId(workspaceId);
 			}}
 			onJoinWorkspaceAsOwner={(workspaceId): void => {
@@ -150,7 +159,6 @@ function AdminSurfacesApp(props: { readonly fault: string | null }): React.React
 			}}
 			createSheetOpen={createSheetOpen}
 			onCreateSheetOpenChange={(open): void => {
-				if (open) setOverlayOpened(true);
 				setCreateSheetOpen(open);
 			}}
 			onCreateWorkspace={(input): void => {
@@ -175,12 +183,8 @@ function AdminSurfacesApp(props: { readonly fault: string | null }): React.React
 				onClearInvalid: (): void => {
 					setEnrollmentInvalid(false);
 				},
-				requireConfirmation: true,
-				validate: (candidate): boolean => {
-					const valid = enrollmentIdPattern.test(candidate);
-					if (valid) setOverlayOpened(true);
-					return valid;
-				},
+				armDelayMs: 0,
+				validate: (candidate): boolean => enrollmentIdPattern.test(candidate),
 				onSubmit: (candidate): void => {
 					if (!enrollmentIdPattern.test(candidate)) {
 						setEnrollmentInvalid(true);
@@ -225,16 +229,9 @@ function AdminSurfacesApp(props: { readonly fault: string | null }): React.React
 				organizationName="staging"
 				memberTotal={people.length}
 				members={people}
-				removal={removal}
-				onAskRemoveMember={(email): void => {
-					setRemoval({ kind: 'confirming', email });
-				}}
-				onKeepMember={(): void => {
-					setRemoval({ kind: 'idle' });
-				}}
+				armDelayMs={0}
 				onConfirmRemoveMember={(email): void => {
 					setPeople((previous) => previous.filter((person) => person.email !== email));
-					setRemoval({ kind: 'idle' });
 					postEvent({ kind: 'memberRemoved', email });
 				}}
 			/>

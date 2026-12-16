@@ -369,14 +369,19 @@ export function roleSelect(displayName: string): HTMLSelectElement | null {
 export async function changeRole(displayName: string, value: string): Promise<void> {
 	const select = roleSelect(displayName);
 	if (select === null) throw new Error(`Missing role select for ${displayName}`);
+	const demoting = select.value === 'workspace_manager' && value === 'workspace_operator';
 	await changeSelectElement(select, value);
+	if (demoting) await click('Demote to Operator');
 }
 
 export function memberRow(membershipId: string): Element | null {
 	return document.querySelector(`[data-workspace-member-row="${membershipId}"]`);
 }
 
-async function armDestructiveButton(name: string, scope: ParentNode = document): Promise<void> {
+export async function armDestructiveButton(
+	name: string,
+	scope: ParentNode = document,
+): Promise<void> {
 	await until(`button ${name}`, () => buttonNamed(name, scope) !== undefined);
 	vi.useFakeTimers();
 	try {

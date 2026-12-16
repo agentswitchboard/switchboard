@@ -7,6 +7,7 @@ import {
 	CardTitle,
 	CeremonyFrame,
 } from '@agent-collaboration/switchboard-ui';
+import { ShieldIcon } from 'lucide-react';
 import type { MouseEventHandler, ReactElement } from 'react';
 
 export default function SignedInAppRefusal(props: {
@@ -25,7 +26,8 @@ export default function SignedInAppRefusal(props: {
 				</CardHeader>
 				<CardContent>
 					<Button nativeButton={false} render={recoveryLink}>
-						Go to Security
+						<ShieldIcon className="size-3.5" aria-hidden="true" />
+						<span>Go to Security</span>
 					</Button>
 				</CardContent>
 			</Card>

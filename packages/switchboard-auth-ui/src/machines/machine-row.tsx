@@ -113,7 +113,7 @@ function WorkspaceAccess({
 			<span className="text-xs font-medium text-muted-foreground">Workspace access</span>
 			<div
 				data-machine-workspace-toggles=""
-				className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-6 py-2.5 sm:gap-2 sm:py-0"
+				className="sb-phone-chip-group flex min-w-0 flex-wrap items-center gap-2"
 			>
 				{visible.map(({ workspaceId, workspaceName, state }): ReactElement => {
 					if (!toggle)

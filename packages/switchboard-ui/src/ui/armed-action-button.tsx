@@ -17,6 +17,8 @@ import { useArmedTrigger, type ArmedTriggerPhase } from './use-armed-trigger';
 export type ArmedActionPhase = ArmedTriggerPhase;
 
 export interface ArmedActionButtonProps {
+	readonly 'data-sb-action-id'?: string;
+	readonly 'data-sb-prepared-action'?: 'true' | 'false';
 	/** Accessible name and resting text. */
 	readonly label: string;
 	/** Text once armed, for example `Confirm with passkey`. */
@@ -82,6 +84,8 @@ export function ArmedActionButton(props: ArmedActionButtonProps): ReactElement {
 			size={props.size ?? 'sm'}
 			disabled={disabled || pending}
 			aria-busy={isArming || pending ? true : undefined}
+			data-sb-action-id={props['data-sb-action-id']}
+			data-sb-prepared-action={props['data-sb-prepared-action']}
 			data-sb-confirm-phase={pending ? 'pending' : phase}
 			{...(props.className === undefined ? {} : { className: props.className })}
 			onBlur={handleBlur}

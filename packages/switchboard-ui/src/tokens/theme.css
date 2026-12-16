@@ -503,6 +503,17 @@
 	height: 100%;
 }
 
+@media (max-width: 639px) {
+	.sb-phone-chip-group {
+		row-gap: 1.5rem;
+		padding-block: 0.625rem;
+	}
+}
+[data-sb-phone='true'] .sb-phone-chip-group {
+	row-gap: 1.5rem;
+	padding-block: 0.625rem;
+}
+
 /* Request Bar quick-chip row: one horizontally scrollable row without a visible scrollbar. */
 .sb-chips-scroll {
 	scrollbar-width: none;

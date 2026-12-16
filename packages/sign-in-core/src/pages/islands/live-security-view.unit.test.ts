@@ -211,6 +211,7 @@ it.each([
 	{
 		name: 'replace-app',
 		button: 'Replace app',
+		confirmButton: 'Continue to setup',
 		path: '/api/auth/two-factor/enable',
 		okBody: {
 			totpURI: 'otpauth://totp/Switchboard:owner@example.invalid?secret=JBSWY3DPEHPK3PXP',
@@ -280,9 +281,16 @@ it.each([
 		await vi.waitFor(() => {
 			expect(buttonByName(button)).toBeDefined();
 		});
-		if (armedButton === undefined || confirmButton === undefined) {
+		if (armedButton === undefined) {
 			await React.act(async () => {
 				buttonByName(button)?.click();
+			});
+			expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+				'Replace authenticator app?',
+			);
+			expect(calls).toBe(0);
+			await React.act(async () => {
+				buttonByText(confirmButton)?.click();
 			});
 		} else {
 			await confirmTwoStage({

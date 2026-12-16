@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, expect, it } from 'vitest';
 
@@ -24,6 +24,9 @@ function confirmation(
 		confirmIcon: createElement('svg'),
 		onOpenChange: (open: boolean): void => {
 			events.push(open ? 'open' : 'close');
+		},
+		onCancel: (): void => {
+			events.push('cancel');
 		},
 		onConfirm: (): void => {
 			events.push('confirm');
@@ -80,5 +83,25 @@ it('shows consequences and blocks confirmation even for an empty notice', (): vo
 		expect(removeButton().hasAttribute('disabled')).toBe(true);
 		act((): void => removeButton().click());
 	}
+	expect(events).toEqual([]);
+});
+
+it.each(['Cancel', 'Escape'])('reports %s only as dismissal', (method: string): void => {
+	const events: string[] = [];
+	render(confirmation(events));
+	if (method === 'Cancel') fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+	else fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' });
+	expect(events).toEqual(['cancel', 'close']);
+});
+it('explains a blocked target and disables confirmation', (): void => {
+	const events: string[] = [];
+	render(
+		confirmation(events, { blockedNotice: { title: 'Blocked', description: 'Missing device' } }),
+	);
+	expect(screen.getByText('Blocked').dataset.slot).toBe('alert-title');
+	expect(screen.getByText('Missing device').dataset.slot).toBe('alert-description');
+	expect(screen.getByRole('alert').querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+	expect(removeButton().hasAttribute('disabled')).toBe(true);
+	fireEvent.click(removeButton());
 	expect(events).toEqual([]);
 });

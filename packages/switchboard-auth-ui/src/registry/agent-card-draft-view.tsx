@@ -9,11 +9,19 @@ import type {
 	DraftFieldMap,
 } from '@agent-collaboration/switchboard-genui/card-declarations';
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
+import { ArmedActionButton } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
 import { Button, type ButtonProps } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import { Textarea } from '@agent-collaboration/switchboard-ui/ui/textarea';
-import { AlertCircleIcon, AlertTriangleIcon, RefreshCwIcon, PlusIcon, XIcon } from 'lucide-react';
+import {
+	AlertCircleIcon,
+	AlertTriangleIcon,
+	RefreshCwIcon,
+	PlusIcon,
+	Trash2Icon,
+	XIcon,
+} from 'lucide-react';
 import { useId, useState, type ReactElement } from 'react';
 
 import { FilledByAgentIcon } from './filled-by-agent-icon';
@@ -32,6 +40,7 @@ function settlementMessage(cardKind: string, settling: boolean): string {
 }
 
 export interface AgentCardDraftViewProps {
+	readonly armDelayMs?: number;
 	readonly declaration: CardDeclaration;
 	readonly fields: DraftFieldMap;
 	readonly phase: AgentCardDraftPhase;
@@ -146,15 +155,6 @@ export function AgentCardDraftView(props: AgentCardDraftViewProps): ReactElement
 	const fieldsReadOnly = props.readOnly || phase !== 'ready';
 	const actionsDisabled = props.readOnly || phase !== 'ready';
 
-	function pressAction(action: CardActionDeclaration): void {
-		if (actionsDisabled) return;
-		if (action.destructive) {
-			setPendingDestructiveAction(action);
-			return;
-		}
-		props.onActionPress(action.actionId);
-	}
-
 	return (
 		<section
 			aria-label={declaration.title}
@@ -241,26 +241,51 @@ export function AgentCardDraftView(props: AgentCardDraftViewProps): ReactElement
 						<span>Check again</span>
 					</Button>
 				) : null}
-				{declaration.actions.map((action) => (
-					<Button
-						key={action.actionId}
-						type="button"
-						variant={actionVariant(action, props.preparedActionId)}
-						disabled={actionsDisabled}
-						data-sb-action-id={action.actionId}
-						data-sb-prepared-action={action.actionId === props.preparedActionId ? 'true' : 'false'}
-						onClick={(): void => {
-							pressAction(action);
-						}}
-					>
-						{phase === 'committing' && props.committingActionId === action.actionId ? (
-							<Spinner />
-						) : declaration.cardKind === 'createWorkspace' && action.actionId === 'create' ? (
-							<PlusIcon aria-hidden="true" />
-						) : null}
-						<span>{action.label}</span>
-					</Button>
-				))}
+				{declaration.actions.map((action) =>
+					action.destructive ? (
+						<ArmedActionButton
+							key={action.actionId}
+							label={action.label}
+							armedLabel={`Confirm ${action.label.toLowerCase()}`}
+							pendingLabel="Working…"
+							confirmedLabel="Confirmed"
+							variant={actionVariant(action, props.preparedActionId)}
+							armedVariant="destructive-solid"
+							tone="destructive"
+							icon={<Trash2Icon className="size-3.5" aria-hidden="true" />}
+							armedIcon={<AlertTriangleIcon className="size-3.5" aria-hidden="true" />}
+							armDelayMs={props.armDelayMs ?? 500}
+							pending={phase === 'committing' && props.committingActionId === action.actionId}
+							disabled={actionsDisabled}
+							data-sb-action-id={action.actionId}
+							data-sb-prepared-action={
+								action.actionId === props.preparedActionId ? 'true' : 'false'
+							}
+							onConfirm={(): void => setPendingDestructiveAction(action)}
+						/>
+					) : (
+						<Button
+							key={action.actionId}
+							type="button"
+							variant={actionVariant(action, props.preparedActionId)}
+							disabled={actionsDisabled}
+							data-sb-action-id={action.actionId}
+							data-sb-prepared-action={
+								action.actionId === props.preparedActionId ? 'true' : 'false'
+							}
+							onClick={(): void => {
+								if (!actionsDisabled) props.onActionPress(action.actionId);
+							}}
+						>
+							{phase === 'committing' && props.committingActionId === action.actionId ? (
+								<Spinner />
+							) : declaration.cardKind === 'createWorkspace' && action.actionId === 'create' ? (
+								<PlusIcon aria-hidden="true" />
+							) : null}
+							<span>{action.label}</span>
+						</Button>
+					),
+				)}
 			</div>
 
 			{pendingDestructiveAction === null ? null : (
@@ -271,6 +296,16 @@ export function AgentCardDraftView(props: AgentCardDraftViewProps): ReactElement
 					actionHeading={pendingDestructiveAction.label}
 					defaultConsequence="This can’t be undone."
 					confirmActionLabel={pendingDestructiveAction.label}
+					{...(declaration.cardKind === 'removePasskey'
+						? {
+								consequences: [
+									'This passkey stops working for sign-in.',
+									'You cannot use it to confirm owner actions.',
+								] satisfies [string, ...string[]],
+								reversibility:
+									'Register a new passkey in Security to use passkey sign-in on this device again.',
+							}
+						: {})}
 					onCancel={(): void => {
 						setPendingDestructiveAction(null);
 					}}

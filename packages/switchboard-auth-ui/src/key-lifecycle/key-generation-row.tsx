@@ -69,7 +69,7 @@ export function RetireGenerationButton({
 			dialogTitle={`Retire key generation v${generation.generationNumber}?`}
 			dialogDescription="Retiring this key generation is permanent and cannot be undone. Confirm that all records have finished re-wrapping before continuing."
 			dialogTarget={{
-				label: 'v' + String(generation.generationNumber),
+				label: `v${generation.generationNumber}`,
 				metadata: [
 					{ label: 'Generation ID', value: generation.generationId, mono: true },
 					{ label: 'Root key', value: generation.rootKeyRef, mono: true },

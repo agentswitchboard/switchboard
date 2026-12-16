@@ -103,6 +103,7 @@ function picker(
 	return mount<MachineRevokePickerProps>(MachineRevokePicker, {
 		machines,
 		authority: manager,
+		armDelayMs: 0,
 		onRevoke: vi.fn(),
 		...props,
 	});
@@ -148,6 +149,58 @@ const longMachine: OrganizationMachineSummary = {
 		},
 	],
 };
+function checkChipHitboxes(): void {
+	const chips = Array.from(
+		row(longMachine).element().querySelectorAll('[data-slot="toggle-chip"]'),
+	);
+	expect(chips.length).toBeGreaterThanOrEqual(3);
+	const boxes = chips.map((chip: Element): DOMRect => {
+		expect(chip.classList).toContain('sb-phone-hitbox');
+		const hitbox = getComputedStyle(chip, '::after');
+		expect(hitbox.minWidth).toBe('44px');
+		expect(hitbox.minHeight).toBe('44px');
+		const rect = chip.getBoundingClientRect();
+		const hitWidth = Math.max(44, rect.width);
+		const hitHeight = Math.max(44, rect.height);
+		return new DOMRect(
+			rect.left + (rect.width - hitWidth) / 2,
+			rect.top + (rect.height - hitHeight) / 2,
+			hitWidth,
+			hitHeight,
+		);
+	});
+	expect(new Set(boxes.map((box: DOMRect): number => box.top)).size).toBeGreaterThan(1);
+	for (const [index, first] of boxes.entries()) {
+		for (const second of boxes.slice(index + 1)) {
+			expect(
+				first.right <= second.left ||
+					second.right <= first.left ||
+					first.bottom <= second.top ||
+					second.bottom <= first.top,
+			).toBe(true);
+		}
+	}
+}
+
+it('keeps 44px chip targets separate in a forced phone frame on desktop', async (): Promise<void> => {
+	await page.viewport(1280, 800);
+	mount(
+		(props: MachinesPanelProps): ReactElement =>
+			createElement(
+				'div',
+				{ 'data-sb-phone': 'true', className: 'sb-phone-frame' },
+				createElement(MachinesPanel, props),
+			),
+		{
+			view: { ...view, machines: [longMachine] },
+			authority: manager,
+			onToggleWorkspaceAllowance: vi.fn(),
+		},
+	);
+	await expect.element(page.getByText(longMachine.label)).toBeVisible();
+	checkChipHitboxes();
+});
+
 const sizes = [
 	{ width: 1280, height: 800 },
 	{ width: 390, height: 844 },
@@ -168,36 +221,7 @@ it.each(sizes)(
 		});
 		await expect.element(page.getByText(longMachine.label)).toBeVisible();
 		if (width === 390) {
-			const chips = Array.from(
-				row(longMachine).element().querySelectorAll('[data-slot="toggle-chip"]'),
-			);
-			expect(chips.length).toBeGreaterThanOrEqual(3);
-			const boxes = chips.map((chip: Element): DOMRect => {
-				expect(chip.classList).toContain('sb-phone-hitbox');
-				const hitbox = getComputedStyle(chip, '::after');
-				expect(hitbox.minWidth).toBe('44px');
-				expect(hitbox.minHeight).toBe('44px');
-				const rect = chip.getBoundingClientRect();
-				const hitWidth = Math.max(44, rect.width);
-				const hitHeight = Math.max(44, rect.height);
-				return new DOMRect(
-					rect.left + (rect.width - hitWidth) / 2,
-					rect.top + (rect.height - hitHeight) / 2,
-					hitWidth,
-					hitHeight,
-				);
-			});
-			expect(new Set(boxes.map((box: DOMRect): number => box.top)).size).toBeGreaterThan(1);
-			for (const [index, first] of boxes.entries()) {
-				for (const second of boxes.slice(index + 1)) {
-					expect(
-						first.right <= second.left ||
-							second.right <= first.left ||
-							first.bottom <= second.top ||
-							second.bottom <= first.top,
-					).toBe(true);
-				}
-			}
+			checkChipHitboxes();
 			const title = row(longMachine).getByRole('heading', { name: longMachine.label }).element();
 			const icon = title.previousElementSibling;
 			if (!(icon instanceof SVGSVGElement)) throw new Error('Missing machine icon');
@@ -235,7 +259,7 @@ it.each(sizes)(
 		picker({ machines: [longMachine] });
 		await userEvent.click(page.getByRole('radio'));
 		checkWidths();
-		await userEvent.click(button('Revoke selected machine'));
+		await armPicker();
 		await expect.element(dialog()).toBeVisible();
 		checkWidths();
 	},
@@ -398,6 +422,11 @@ it.each(sizes)(
 	},
 );
 
+async function armPicker(): Promise<void> {
+	await userEvent.click(button('Revoke selected machine'));
+	await expect.element(dialog()).not.toBeInTheDocument();
+	await userEvent.click(button('Confirm revoke'));
+}
 async function checkDialog(): Promise<void> {
 	await expect.element(dialog()).toHaveAccessibleName('Revoke Field laptop?');
 	await expect.element(dialog()).toHaveTextContent(laptop.enrollmentId);
@@ -532,7 +561,7 @@ it('selects only active machines by name and confirms the exact enrollment', asy
 	await expect.element(page.getByText(desktop.label)).not.toBeInTheDocument();
 	await userEvent.click(selectMachine());
 	await expect.element(selectMachine()).toHaveAttribute('aria-checked', 'true');
-	await userEvent.click(button('Revoke selected machine'));
+	await armPicker();
 	await checkDialog();
 	expect(onRevoke).not.toHaveBeenCalled();
 	await userEvent.click(button('Revoke machine'));
@@ -551,7 +580,7 @@ it.each([
 		const onRevoke = vi.fn();
 		const render = picker({ onRevoke });
 		await userEvent.click(selectMachine());
-		await userEvent.click(button('Revoke selected machine'));
+		await armPicker();
 		await checkDialog();
 		render(update);
 		await expect.element(dialog()).not.toBeInTheDocument();
@@ -598,7 +627,7 @@ it('validates manual IDs, rejects known revoked machines and requires explicit c
 	render({ manualInvalid: true });
 	await expect.element(button('Revoke selected machine')).toBeDisabled();
 	render({ manualInvalid: false });
-	await userEvent.click(button('Revoke selected machine'));
+	await armPicker();
 	await expect.element(dialog()).toHaveTextContent('external');
 	expect(onRevoke).not.toHaveBeenCalled();
 	await userEvent.click(button('Revoke machine'));

@@ -412,6 +412,8 @@ async function checkTrustedRemoval(page: Page, model: ScriptedModel): Promise<vo
 	await surface.getByText('Passkey inspection').waitFor();
 	await ended;
 	await button('Remove passkey').click();
+	expect(await page.getByRole('alertdialog').count()).toBe(0);
+	await button('Confirm remove passkey').click();
 	const dialog = page.getByRole('alertdialog');
 	await dialog.waitFor();
 	const content = await dialog.innerText();

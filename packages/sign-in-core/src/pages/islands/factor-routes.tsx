@@ -5,6 +5,7 @@ import {
 	RecoveryCodesView,
 } from '@agent-collaboration/switchboard-auth-ui/ceremony';
 import { buttonVariants, toast } from '@agent-collaboration/switchboard-ui';
+import { ArrowLeftIcon } from 'lucide-react';
 import { useState, type ReactElement } from 'react';
 
 import type { SignInIslandState } from '#sign-in-core/pages/islands/sign-in-island-state';
@@ -63,7 +64,8 @@ export function FactorEnrollmentRouteView(props: {
 						href={state.ownerReadyLocation}
 						className={buttonVariants({ variant: 'secondary', size: 'lg' })}
 					>
-						Back to your sign-in
+						<ArrowLeftIcon className="size-3.5" aria-hidden="true" />
+						<span>Back to your sign-in</span>
 					</a>
 				</div>
 			}

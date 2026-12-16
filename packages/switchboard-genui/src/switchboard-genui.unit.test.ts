@@ -127,6 +127,7 @@ describe('packages/switchboard-genui', () => {
 		});
 
 		const onConfirm = vi.fn();
+		const onCancel = vi.fn();
 		const { rerender } = render(
 			createElement(TrustedDestructiveConfirmDialog, {
 				open: true,
@@ -135,7 +136,7 @@ describe('packages/switchboard-genui', () => {
 				actionHeading: 'Remove passkey',
 				defaultConsequence: 'Passkey removal cannot be undone.',
 				confirmActionLabel: 'Remove passkey',
-				onCancel: vi.fn(),
+				onCancel,
 				onConfirm,
 			}),
 		);
@@ -148,6 +149,7 @@ describe('packages/switchboard-genui', () => {
 		expect(confirmButton.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
 		fireEvent.click(confirmButton);
 		expect(onConfirm).toHaveBeenCalledWith(trustedPasskeys[0]);
+		expect(onCancel).not.toHaveBeenCalled();
 
 		rerender(
 			createElement(TrustedDestructiveConfirmDialog, {
@@ -157,7 +159,7 @@ describe('packages/switchboard-genui', () => {
 				actionHeading: 'Remove passkey',
 				defaultConsequence: 'Passkey removal cannot be undone.',
 				confirmActionLabel: 'Remove passkey',
-				onCancel: vi.fn(),
+				onCancel,
 				onConfirm,
 			}),
 		);
@@ -165,5 +167,8 @@ describe('packages/switchboard-genui', () => {
 		const disabledConfirm = screen.getByRole('button', { name: 'Remove passkey' });
 		expect(disabledConfirm instanceof HTMLButtonElement).toBe(true);
 		expect(disabledConfirm instanceof HTMLButtonElement && disabledConfirm.disabled).toBe(true);
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		expect(onCancel).toHaveBeenCalledOnce();
+		expect(onConfirm).toHaveBeenCalledOnce();
 	});
 });

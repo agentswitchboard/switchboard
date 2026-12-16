@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { fleetAdminCreateWords } from '#sign-in-core/organizations/fleet-admin-create-words';
 import {
 	creates,
-	element,
+	submitManualRevoke,
 	firstOperationId,
 	overviewDefaultReply,
 	render,
@@ -46,11 +46,8 @@ it('requires AlertDialog confirmation before revoking a valid enrollment ID (F2)
 	await render(central);
 	await until('the overview loaded', () => central.sent.length === 2);
 
-	// Submitting a valid UUIDv7 opens the confirmation AlertDialog and sends zero revoke call yet.
-	await React.act(async (): Promise<void> => {
-		element('#revoke-enrollment-id', HTMLInputElement).value = enrollmentId;
-		element('#revoke-machine', HTMLFormElement).requestSubmit();
-	});
+	// Arming a valid enrollment and opening the dialog must not send a revoke.
+	await submitManualRevoke(enrollmentId);
 	await until(
 		'confirmation dialog opens',
 		() => document.querySelector('[role="alertdialog"]') !== null,
@@ -71,10 +68,7 @@ it('requires AlertDialog confirmation before revoking a valid enrollment ID (F2)
 	expect(revokes(central)).toHaveLength(0);
 
 	// Re-submitting and confirming sends the revoke call once with that enrollmentId.
-	await React.act(async (): Promise<void> => {
-		element('#revoke-enrollment-id', HTMLInputElement).value = enrollmentId;
-		element('#revoke-machine', HTMLFormElement).requestSubmit();
-	});
+	await submitManualRevoke(enrollmentId);
 	await until(
 		'confirmation dialog reopens',
 		() => alertDialogButton('Revoke machine') !== undefined,
