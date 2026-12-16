@@ -107,7 +107,11 @@ describe('personSessionApproval wire', () => {
 		{ ...list, after: { ...cursor, offset: 1 } },
 		{ ...list, after: undefined },
 		{ ...list, kind: 'session_full_access' },
-	])('rejects malformed list input %#', (input) => {
+		{ operation: 'readSessionApproval', approvalId: '01890f2e-7b4c-4cc0-98c4-0000000000d1' },
+		{ operation: 'readSessionApproval', approvalId: cursor.approvalId.toUpperCase() },
+		{ operation: 'readSessionApproval' },
+		{ operation: 'readSessionApproval', approvalId: cursor.approvalId, extra: 1 },
+	])('rejects malformed session approval operation %#', (input) => {
 		expect(personSessionApprovalOpSchema.safeParse(input).success).toBe(false);
 	});
 

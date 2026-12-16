@@ -441,6 +441,7 @@ describe('LiveApprovalsView: the focused panel never waits on the inbox', () => 
 		panel.mockClear();
 		await renderInbox(central, undefined, otherId);
 		expect(focusKind()).toBe('loading');
+		expect(panel).toHaveBeenCalled();
 		expect(panel.mock.calls.map(([props]) => props.sessionActionFocus)).not.toContain('absent');
 		await React.act(async () => {
 			newRead.resolve();
@@ -451,6 +452,38 @@ describe('LiveApprovalsView: the focused panel never waits on the inbox', () => 
 		});
 		expect(focusKind()).toBe('live');
 		expect(focusedCards()).toHaveLength(0);
+		expect(document.querySelector(`[data-sb-approval-card="${otherId}"]`)).not.toBeNull();
+	});
+
+	it('shows loading from the first render when switching away from a settled missing approval', async () => {
+		const newRead = Promise.withResolvers<void>();
+		const otherId = createSessionApproval.approvalId;
+		const panel = vi.spyOn(focusPanel, 'FocusedApprovalPanel');
+		const central = sessionCentral(
+			({ body }) => {
+				if (body['operation'] === listOp) return emptyPage;
+				if (body['approvalId'] === focusedId) return missing;
+				return { kind: 'answer', body: { result: 'approval', approval: createSessionApproval } };
+			},
+			({ body }) => (body['approvalId'] === otherId ? newRead.promise : undefined),
+		);
+		await renderInbox(central);
+		expect(sessionOperations(central)).toEqual([readOp, listOp]);
+		expect(focusKind()).toBe('not-visible');
+
+		panel.mockClear();
+		await renderInbox(central, undefined, otherId);
+		expect(panel).toHaveBeenCalled();
+		const states = panel.mock.calls.map(([props]) => props.sessionActionFocus);
+		expect(states).toContain('loading');
+		expect(states).not.toContain('absent');
+		expect(states).not.toContain('unavailable');
+		expect(focusKind()).toBe('loading');
+
+		await React.act(async () => {
+			newRead.resolve();
+		});
+		expect(focusKind()).toBe('live');
 		expect(document.querySelector(`[data-sb-approval-card="${otherId}"]`)).not.toBeNull();
 	});
 
