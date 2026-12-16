@@ -1,5 +1,6 @@
 import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { ConfirmActionButton } from '@agent-collaboration/switchboard-ui/ui/confirm-action-button';
+import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -11,13 +12,14 @@ import {
 	CheckIcon,
 	ChevronDownIcon,
 	ClockIcon,
+	LayersIcon,
 	ShieldAlertIcon,
 	SquareIcon,
 	TerminalIcon,
 	XCircleIcon,
 	XIcon,
 } from 'lucide-react';
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 
 import {
 	ApprovalCardDetails,
@@ -38,6 +40,7 @@ import {
 	type ApprovalRequestStatus,
 	type OptionEffect,
 	type OptionLifetime,
+	type RetainedOptionStorage,
 } from './approval-schema';
 import { useApprovalConfirmation } from './use-approval-confirmation';
 
@@ -117,11 +120,41 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 		return formatOptionLifetime(lasts).text;
 	}
 
-	const handleSelect = (optionId: number, effect: OptionEffect): void => {
+	const [pendingAllow, setPendingAllow] = useState<{
+		readonly requestId: string;
+		readonly optionId: number;
+		readonly subject: string;
+		readonly kept: RetainedOptionStorage;
+	} | null>(null);
+	const subject = request.offer.subject ?? request.offer.title;
+	const pendingOption = request.offer.options.find(
+		(option) => option.id === pendingAllow?.optionId,
+	);
+	if (
+		pendingAllow !== null &&
+		(isLocked ||
+			pendingAllow.requestId !== request.requestId ||
+			pendingAllow.subject !== subject ||
+			pendingOption?.effect !== 'allow' ||
+			pendingOption.lasts.kind !== 'keptUntilChanged' ||
+			pendingOption.lasts.kept !== pendingAllow.kept)
+	) {
+		setPendingAllow(null);
+	}
+	function submitOption(optionId: number, effect: OptionEffect): void {
 		if (isLocked) return;
 		confirmation.selectAction(optionId);
 		props.onSelectOption(request.requestId, optionId, effect);
-	};
+	}
+	function handleSelect(optionId: number, effect: OptionEffect): void {
+		if (isLocked) return;
+		const option = request.offer.options.find((candidate) => candidate.id === optionId);
+		if (effect === 'allow' && option?.lasts.kind === 'keptUntilChanged') {
+			setPendingAllow({ requestId: request.requestId, optionId, subject, kept: option.lasts.kept });
+			return;
+		}
+		submitOption(optionId, effect);
+	}
 
 	const statusVariant =
 		statusText === 'Declined' || statusText === 'Aborted'
@@ -163,7 +196,8 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 								status: statusBadge,
 								workspace:
 									request.workspace === undefined ? null : (
-										<Badge variant="accent" mono>
+										<Badge variant="info" mono>
+											<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 											<span
 												className={decidedWorkspaceLabelClass(props.keepDecidedExpanded)}
 												title={request.workspace}
@@ -414,6 +448,36 @@ export function ProviderApprovalCard(props: ProviderApprovalCardProps): ReactEle
 					) : null}
 				</div>
 			</ApprovalCardDetails>
+			{pendingAllow === null ? null : (
+				<DestructiveConfirmDialog
+					open
+					severity="warning"
+					title="Allow until changed?"
+					summary="This permission will outlast the current request."
+					target={{
+						label: request.offer.title,
+						metadata: [
+							{ label: 'Command', value: pendingAllow.subject, mono: true },
+							{
+								label: 'Saved in',
+								value: pendingAllow.kept === 'agentRulesFile' ? 'Rules file' : 'Settings file',
+							},
+						],
+					}}
+					consequences={[
+						'The agent saves this permission.',
+						'Matching requests can run without asking you again.',
+					]}
+					reversibility="Remove the permission from the agent’s file to require approval again."
+					confirmIcon={<ShieldAlertIcon className="size-3.5" aria-hidden="true" />}
+					confirmLabel="Allow persistently"
+					disabled={isLocked}
+					onOpenChange={(open: boolean): void => {
+						if (!open) setPendingAllow(null);
+					}}
+					onConfirm={(): void => submitOption(pendingAllow.optionId, 'allow')}
+				/>
+			)}
 		</ApprovalCardSurface>
 	);
 }

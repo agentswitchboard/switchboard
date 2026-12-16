@@ -1,7 +1,7 @@
-import { ArmedActionButton } from '@agent-collaboration/switchboard-ui/ui/armed-action-button';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
+import { ConfirmedDestructiveButton } from '@agent-collaboration/switchboard-ui/ui/confirmed-destructive-button';
 import { RotateCwIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
@@ -22,6 +22,51 @@ export interface KeyLifecycleStatusCardProps {
 	readonly armDelayMs?: number;
 	readonly onRefresh?: (() => void) | undefined;
 	readonly onRotate?: (() => void) | undefined;
+}
+
+export function RotateKeyButton(props: {
+	readonly summary: KeyLifecycleSummary;
+	readonly label: string;
+	readonly armDelayMs: number;
+	readonly disabled: boolean;
+	readonly operation: KeyLifecycleOperationState;
+	readonly onRotate: () => void;
+}): ReactElement {
+	return (
+		<ConfirmedDestructiveButton
+			key={props.summary.activeGenerationId}
+			label={props.label}
+			armedLabel="Confirm rotate"
+			variant="default"
+			armedVariant="warning-solid"
+			dialogSeverity="warning"
+			armDelayMs={props.armDelayMs}
+			icon={<RotateCwIcon aria-hidden="true" />}
+			dialogTitle="Rotate key?"
+			dialogDescription="Create a new active key generation for this scope."
+			dialogTarget={{
+				label: props.summary.scope.label,
+				metadata: [
+					{
+						label: 'Current generation',
+						value: props.summary.activeGenerationId ?? 'None',
+						mono: true,
+					},
+				],
+			}}
+			dialogConsequences={[
+				'New records use the new generation.',
+				'Existing records need re-wrapping before you can retire the previous generation.',
+			]}
+			dialogReversibility="Rotation cannot be undone. Previous generations remain available for re-wrapping."
+			dialogConfirmLabel="Rotate key"
+			dialogConfirmIcon={<RotateCwIcon aria-hidden="true" />}
+			pending={props.operation.kind === 'rotating'}
+			pendingLabel="Rotating…"
+			disabled={props.disabled}
+			onConfirm={props.onRotate}
+		/>
+	);
 }
 
 export function KeyScopeHeading({ scope }: { readonly scope: KeyLifecycleScope }): ReactElement {
@@ -89,17 +134,13 @@ export function KeyLifecycleStatusCard({
 					</div>
 					<div className="flex flex-wrap items-center gap-2">
 						<RefreshKeyStatus onRefresh={onRefresh} />
-						<ArmedActionButton
-							key={active?.generationId}
+						<RotateKeyButton
+							summary={summary}
 							label="Rotate key"
-							armedLabel="Confirm rotate"
-							pendingLabel="Rotating…"
-							confirmedLabel="Rotated"
-							variant="default"
 							armDelayMs={armDelayMs}
 							disabled={!eligibility.allowed || !onRotate}
-							pending={operation.kind === 'rotating'}
-							onConfirm={(): void => onRotate?.()}
+							operation={operation}
+							onRotate={(): void => onRotate?.()}
 						/>
 					</div>
 				</div>

@@ -191,7 +191,7 @@ function requireElement(selector: string): HTMLElement {
 }
 
 function segment(label: 'Inbox' | '@Mentions' | 'All'): ReturnType<typeof page.getByRole> {
-	return page.getByRole('group', { name: 'Board view' }).getByRole('button', { name: label });
+	return page.getByRole('tablist', { name: 'Board view' }).getByRole('tab', { name: label });
 }
 
 function details(): ReturnType<typeof page.getByRole> {
@@ -250,7 +250,7 @@ describe('BoardsInboxPanel incomplete reads', () => {
 					});
 
 					const active = segment('@Mentions');
-					await expect.element(active).toHaveAttribute('aria-pressed', 'true');
+					await expect.element(active).toHaveAttribute('aria-selected', 'true');
 					expect(active.element().textContent).toBe(label);
 					await document.fonts.ready;
 					const buttons = document.querySelectorAll('button[data-boards-segment]');
@@ -453,7 +453,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			);
 
 			// Assert: Inbox is chosen, its count is the threads waiting on the person.
-			await expect.element(segment('Inbox')).toHaveAttribute('aria-pressed', 'true');
+			await expect.element(segment('Inbox')).toHaveAttribute('aria-selected', 'true');
 			await expect.element(segment('Inbox')).toHaveTextContent('Inbox 1');
 			await expect.element(segment('@Mentions')).toHaveTextContent('@Mentions 2');
 			await expect.element(segment('All')).toHaveTextContent('All 3');
@@ -475,7 +475,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 			await userEvent.click(segment('@Mentions'));
 
 			// Assert
-			await expect.element(segment('@Mentions')).toHaveAttribute('aria-pressed', 'true');
+			await expect.element(segment('@Mentions')).toHaveAttribute('aria-selected', 'true');
 			expect(document.querySelector('[data-board-thread]')).toBeNull();
 			const unread = page.getByRole('list', { name: 'Mentions' }).getByRole('listitem').first();
 			await expect.element(unread.getByText('Unread')).toBeVisible();
@@ -663,7 +663,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		expect(document.querySelector('[data-board-thread="thread-archived"]')).toBeNull();
 
 		await userEvent.click(segment('All'));
-		await expect.element(segment('All')).toHaveAttribute('aria-pressed', 'true');
+		await expect.element(segment('All')).toHaveAttribute('aria-selected', 'true');
 		expect(threadCard('thread-archived').dataset['threadStatus']).toBe('archived');
 		await userEvent.click(page.getByRole('button', { name: /^Old incident/u }));
 
@@ -712,7 +712,7 @@ describe('BoardsInboxPanel in real Chromium', () => {
 		await userEvent.click(page.getByRole('button', { name: 'set by agent · Reset' }));
 
 		// Assert: the person's segments and every thread are back.
-		await expect.element(segment('Inbox')).toHaveAttribute('aria-pressed', 'true');
+		await expect.element(segment('Inbox')).toHaveAttribute('aria-selected', 'true');
 		expect(document.querySelector('[data-boards-agent-filter]')).toBeNull();
 		expect(document.querySelectorAll('[data-board-thread]')).toHaveLength(2);
 	});

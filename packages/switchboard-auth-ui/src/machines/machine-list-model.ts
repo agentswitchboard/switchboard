@@ -1,3 +1,5 @@
+import { resolveLivenessTone } from '@agent-collaboration/switchboard-ui/tokens';
+
 import { formatShortId } from '../admin/format-short-id';
 import type {
 	MachinePresence,
@@ -249,14 +251,10 @@ export function describeMachinePresence(presence: MachinePresence): {
 	readonly variant: 'positive' | 'neutral';
 	readonly dot: boolean;
 } {
-	switch (presence.kind) {
-		case 'connected':
-			return { label: 'Connected', variant: 'positive', dot: true };
-		case 'offline':
-			return { label: 'Offline', variant: 'neutral', dot: true };
-		case 'unknown':
-			return { label: 'Status unknown', variant: 'neutral', dot: false };
-		default:
-			return assertNever(presence);
-	}
+	const spec = resolveLivenessTone(presence.kind === 'connected' ? 'active' : presence.kind);
+	return {
+		label: presence.kind === 'connected' ? 'Connected' : spec.label,
+		variant: spec.tone,
+		dot: spec.dot,
+	};
 }

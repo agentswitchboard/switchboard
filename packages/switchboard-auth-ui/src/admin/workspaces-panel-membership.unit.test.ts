@@ -212,7 +212,7 @@ describe('WorkspacesPanel membership integration', () => {
 		);
 
 		expect(screen.getByText('Member').className).toContain('text-muted-foreground');
-		expect(screen.getByText('Operator').className).toContain('text-primary-text');
+		expect(screen.getByText('Operator').className).toContain('text-muted-foreground');
 		fireEvent.click(screen.getByRole('button', { name: 'Members of staging' }));
 		fireEvent.click(screen.getByRole('button', { name: 'Members of research' }));
 		expect(onOpenMembers.mock.calls).toEqual([['ws-joined'], ['ws-open']]);

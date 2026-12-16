@@ -27,6 +27,10 @@
 			"types": "./dist/markdown.d.ts",
 			"import": "./dist/markdown.js"
 		},
+		"./tokens": {
+			"types": "./dist/tokens.d.ts",
+			"import": "./dist/tokens.js"
+		},
 		"./shell": {
 			"types": "./dist/shell.d.ts",
 			"import": "./dist/shell.js"

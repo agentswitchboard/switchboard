@@ -10,7 +10,7 @@ import {
 	TabsList,
 	TabsTrigger,
 } from '@agent-collaboration/switchboard-ui/ui/tabs';
-import { LayersIcon } from 'lucide-react';
+import { CheckCircle2Icon, ClockIcon, LayersIcon, ListIcon } from 'lucide-react';
 import { useRef, type ReactElement, type ReactNode } from 'react';
 
 export type M2ApprovalsStatusFilter = 'all' | 'waiting' | 'terminal';
@@ -43,12 +43,15 @@ export function ApprovalInboxFilters(props: ApprovalInboxFiltersProps): ReactEle
 				primary={
 					<TabsList aria-label="Filter by status" layout="inline">
 						<TabsTrigger size="sm" value="waiting">
+							<ClockIcon className="size-3.5" aria-hidden="true" />
 							Waiting ({props.counts.waiting})
 						</TabsTrigger>
 						<TabsTrigger size="sm" value="terminal">
+							<CheckCircle2Icon className="size-3.5" aria-hidden="true" />
 							Decided ({props.counts.terminal})
 						</TabsTrigger>
 						<TabsTrigger size="sm" value="all">
+							<ListIcon className="size-3.5" aria-hidden="true" />
 							All ({props.counts.all})
 						</TabsTrigger>
 					</TabsList>

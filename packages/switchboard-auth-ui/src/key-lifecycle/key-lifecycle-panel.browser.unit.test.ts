@@ -169,6 +169,8 @@ it('arms rotation, targets the draining generation and locks mutations during a 
 	await userEvent.click(page.getByRole('button', { name: 'Rotate key' }));
 	expect(onRotate).not.toHaveBeenCalled();
 	await userEvent.click(page.getByRole('button', { name: 'Confirm rotate' }));
+	expect(onRotate).not.toHaveBeenCalled();
+	await userEvent.click(page.getByRole('alertdialog').getByRole('button', { name: 'Rotate key' }));
 	expect(onRotate).toHaveBeenCalledExactlyOnceWith();
 	render({ operation: { kind: 'rotating' } });
 	await expect.element(page.getByRole('button', { name: 'Rotating…' })).toBeDisabled();
@@ -224,6 +226,12 @@ it.each(retryActions)(
 		expect(onInitialize).not.toHaveBeenCalled();
 		expect(onRotate).not.toHaveBeenCalled();
 		await userEvent.click(page.getByRole('button', { name: `Confirm ${action}` }));
+		if (action === 'rotate') {
+			expect(onRotate).not.toHaveBeenCalled();
+			await userEvent.click(
+				page.getByRole('alertdialog').getByRole('button', { name: 'Rotate key' }),
+			);
+		}
 		expect(onInitialize).toHaveBeenCalledTimes(action === 'initialize' ? 1 : 0);
 		expect(onRotate).toHaveBeenCalledTimes(action === 'rotate' ? 1 : 0);
 	},

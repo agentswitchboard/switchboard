@@ -15,8 +15,10 @@ import {
 	CheckIcon,
 	CopyIcon,
 	FingerprintIcon,
+	KeyRoundIcon,
 	ShieldCheckIcon,
 	SmartphoneIcon,
+	XIcon,
 } from 'lucide-react';
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 
@@ -244,9 +246,15 @@ export function FactorSetupView(props: FactorSetupViewProps): ReactElement {
 								}
 							}}
 						>
-							<TabsList>
-								<TabsTrigger value="passkey">Passkey</TabsTrigger>
-								<TabsTrigger value="totp">Authenticator App</TabsTrigger>
+							<TabsList variant="underline">
+								<TabsTrigger value="passkey">
+									<KeyRoundIcon className="size-3.5" aria-hidden="true" />
+									Passkey
+								</TabsTrigger>
+								<TabsTrigger value="totp">
+									<SmartphoneIcon className="size-3.5" aria-hidden="true" />
+									Authenticator App
+								</TabsTrigger>
 							</TabsList>
 
 							<TabsContent value="passkey">
@@ -289,6 +297,7 @@ export function FactorSetupView(props: FactorSetupViewProps): ReactElement {
 				{props.onDismiss !== undefined ? (
 					<div className="mt-3 flex flex-col">
 						<Button type="button" variant="ghost" onClick={props.onDismiss}>
+							<XIcon className="size-3.5" aria-hidden="true" />
 							Not now
 						</Button>
 					</div>

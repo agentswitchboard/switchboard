@@ -228,8 +228,8 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 		});
 	}
 	const workspaceBadge = (
-		<Badge variant="accent" mono title={request.workspaceId}>
-			<LayersIcon className="size-3.5 text-current" aria-hidden="true" />
+		<Badge variant="info" mono title={request.workspaceId}>
+			<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 			<span className={decidedWorkspaceLabelClass(props.keepDecidedExpanded)}>{workspace}</span>
 		</Badge>
 	);
@@ -330,7 +330,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 										pendingLabel="Confirming…"
 										confirmedLabel="Declined"
 										variant="destructive-outline"
-										armedVariant="destructive"
+										armedVariant="destructive-solid"
 										tone="destructive"
 										size="sm"
 										icon={<XIcon className="size-3.5" aria-hidden="true" />}
@@ -352,7 +352,7 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 										pendingLabel="Confirming…"
 										confirmedLabel="Approved"
 										variant={fullAccess ? 'warning' : 'positive'}
-										armedVariant={fullAccess ? 'warning-solid' : 'default'}
+										armedVariant={fullAccess ? 'warning-solid' : 'positive-solid'}
 										tone="positive"
 										size="sm"
 										icon={<CheckIcon className="size-3.5" aria-hidden="true" />}

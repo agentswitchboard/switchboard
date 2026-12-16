@@ -20,7 +20,14 @@ import {
 	TableHeader,
 	TableRow,
 } from '@agent-collaboration/switchboard-ui/ui/table';
-import { AlertCircleIcon, LogOutIcon, UserMinusIcon, UserPlusIcon } from 'lucide-react';
+import {
+	AlertCircleIcon,
+	ChevronDownIcon,
+	LogOutIcon,
+	ShieldCheckIcon,
+	UserMinusIcon,
+	UserPlusIcon,
+} from 'lucide-react';
 import { useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import {
@@ -136,7 +143,14 @@ function MemberRoleControl(props: {
 }): ReactElement {
 	const { member } = props;
 	if (!props.canManageMembers) {
-		return <Badge variant="accent">{formatWorkspaceRoleLabel(member.role)}</Badge>;
+		return (
+			<Badge variant="neutral">
+				{member.role === 'workspace_member' ? null : (
+					<ShieldCheckIcon className="size-3" aria-hidden="true" />
+				)}
+				{formatWorkspaceRoleLabel(member.role)}
+			</Badge>
+		);
 	}
 	const isReserved = member.role === 'workspace_member';
 	return (
@@ -552,7 +566,19 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 														icon={<UserMinusIcon className="size-3.5" aria-hidden="true" />}
 														disabled={busy || member.isLastWorkspaceManager}
 														dialogTitle={`Remove ${member.displayName} from ${props.workspaceName}?`}
-														dialogDescription={`${describeMemberRemovalRepercussions(member.role)} Their organization membership is not affected.`}
+														dialogDescription="Remove this member’s workspace access."
+														dialogTarget={{
+															label: member.displayName,
+															subtitle: props.workspaceName,
+															metadata: [
+																{ label: 'Role', value: formatWorkspaceRoleLabel(member.role) },
+															],
+														}}
+														dialogConsequences={[
+															describeMemberRemovalRepercussions(member.role),
+															'Their organization membership is not affected.',
+														]}
+														dialogReversibility="A Workspace Manager can add them again."
 														dialogConfirmLabel="Remove member"
 														onConfirm={(): void => {
 															props.onRemoveMember(member.membershipId);
@@ -576,7 +602,11 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 								disabled={props.loadingMore === true}
 								onClick={props.onLoadMore}
 							>
-								{props.loadingMore === true ? <Spinner /> : null}
+								{props.loadingMore === true ? (
+									<Spinner />
+								) : (
+									<ChevronDownIcon className="size-3.5" aria-hidden="true" />
+								)}
 								<span>Load more</span>
 							</Button>
 						</div>
@@ -601,6 +631,12 @@ export function WorkspaceMembersSheet(props: WorkspaceMembersSheetProps): ReactE
 								disabled={busy || props.viewerIsLastWorkspaceManager}
 								dialogTitle={`Leave ${props.workspaceName}?`}
 								dialogDescription="You lose access to this workspace until a Workspace Manager adds you again."
+								dialogTarget={{ label: props.workspaceName }}
+								dialogConsequences={[
+									'Your workspace membership ends.',
+									'Your organization membership is not affected.',
+								]}
+								dialogReversibility="A Workspace Manager can add you again."
 								dialogConfirmLabel="Leave workspace"
 								onConfirm={props.onLeaveWorkspace}
 							/>

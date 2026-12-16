@@ -1,5 +1,6 @@
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { ExternalLinkIcon, ReplyIcon, MessageSquareIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
 import { LivenessDot, LIVENESS_BADGES, ThreadStatusBadge } from '../admin/boards-inbox-parts';
@@ -117,6 +118,7 @@ export function BoardInboxList({
 							size="xs"
 							onClick={(): void => onSelectBoardThread(thread.threadId)}
 						>
+							<ExternalLinkIcon className="size-3.5" aria-hidden="true" />
 							Open
 						</Button>
 					)}
@@ -134,6 +136,7 @@ export function BoardInboxList({
 								})
 							}
 						>
+							<ReplyIcon className="size-3.5" aria-hidden="true" />
 							Reply
 						</Button>
 					)}
@@ -218,6 +221,7 @@ export function LiveAgentsList({
 							aria-label={`Nudge ${agent.displayName}`}
 							onClick={(): void => onNudgeAgent(composerNudgeTarget(agent))}
 						>
+							<MessageSquareIcon className="size-3.5" aria-hidden="true" />
 							Nudge
 						</Button>
 					)}

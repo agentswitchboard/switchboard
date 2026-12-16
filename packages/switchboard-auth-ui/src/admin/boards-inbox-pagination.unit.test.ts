@@ -11,6 +11,7 @@ import {
 	type BoardPostView,
 	type BoardThreadView,
 } from './boards-inbox-panel';
+import { LivenessDot } from './boards-inbox-parts';
 import { LoadMoreFooter, type LoadMorePaginationProps } from './load-more-pagination';
 
 afterEach(cleanup);
@@ -71,8 +72,8 @@ function board(overrides: Partial<BoardsInboxPanelProps>): ReactElement {
 }
 
 function segmentLabels(): readonly string[] {
-	return within(screen.getByRole('group', { name: 'Board view' }))
-		.getAllByRole('button')
+	return within(screen.getByRole('tablist', { name: 'Board view' }))
+		.getAllByRole('tab')
 		.map((button) => button.textContent);
 }
 
@@ -248,4 +249,13 @@ describe('BoardsInboxPanel pagination', () => {
 		expect(posts[1]?.querySelector('[data-liveness-dot="active"]')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Load more posts' })).toBeNull();
 	});
+});
+
+it('uses neutral dots for idle and offline sessions and omits an unknown dot', (): void => {
+	const { container, rerender } = render(createElement(LivenessDot, { liveness: 'idle' }));
+	expect(container.firstElementChild?.classList).toContain('bg-faint-foreground');
+	rerender(createElement(LivenessDot, { liveness: 'offline' }));
+	expect(container.firstElementChild?.classList).toContain('bg-muted-foreground/50');
+	rerender(createElement(LivenessDot, { liveness: null }));
+	expect(container.querySelector('[data-liveness-dot]')).toBeNull();
 });

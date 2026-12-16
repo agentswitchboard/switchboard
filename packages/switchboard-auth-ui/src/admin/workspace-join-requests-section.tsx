@@ -3,7 +3,7 @@ import { Badge, type BadgeProps } from '@agent-collaboration/switchboard-ui/ui/b
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
-import { AlertCircleIcon, CheckIcon, XIcon } from 'lucide-react';
+import { AlertCircleIcon, CheckIcon, ChevronDownIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
 import { useId, type ReactElement } from 'react';
 
 import { formatShortId } from './format-short-id';
@@ -72,7 +72,12 @@ function JoinRequestItem(props: {
 					{requester}
 				</span>
 				<div className="flex flex-wrap items-center gap-1.5">
-					<Badge variant="accent">{formatWorkspaceRoleLabel(request.requestedRole)}</Badge>
+					<Badge variant="neutral">
+						{request.requestedRole === 'workspace_member' ? null : (
+							<ShieldCheckIcon className="size-3" aria-hidden="true" />
+						)}
+						{formatWorkspaceRoleLabel(request.requestedRole)}
+					</Badge>
 					<Badge variant={stateBadgeVariant(request.state)}>
 						{formatWorkspaceJoinRequestState(request.state)}
 					</Badge>
@@ -87,7 +92,7 @@ function JoinRequestItem(props: {
 					<Button
 						type="button"
 						size="xs"
-						variant="secondary"
+						variant="destructive-outline"
 						disabled={props.disabled}
 						aria-label={`Decline join request from ${requester}`}
 						onClick={(): void => {
@@ -100,6 +105,7 @@ function JoinRequestItem(props: {
 					<Button
 						type="button"
 						size="xs"
+						variant="positive"
 						disabled={props.disabled}
 						aria-label={`Approve join request from ${requester}`}
 						onClick={(): void => {
@@ -199,7 +205,11 @@ export function WorkspaceJoinRequestsSection(
 						disabled={props.loadingMore === true}
 						onClick={props.onLoadMore}
 					>
-						{props.loadingMore === true ? <Spinner /> : null}
+						{props.loadingMore === true ? (
+							<Spinner />
+						) : (
+							<ChevronDownIcon className="size-3.5" aria-hidden="true" />
+						)}
 						<span>Load more requests</span>
 					</Button>
 				</div>

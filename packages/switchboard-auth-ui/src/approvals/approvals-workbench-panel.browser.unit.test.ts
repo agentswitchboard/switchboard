@@ -37,13 +37,17 @@ function mount(
 	topBanner?: ReactNode,
 	includeDecisions = true,
 	dockOverrideSlot?: ReactNode,
-	options: Pick<
-		ApprovalsWorkbenchPanelProps,
-		| 'waitingCountIncomplete'
-		| 'historyCountIncomplete'
-		| 'deviceHref'
-		| 'phoneControls'
-		| 'phoneQueueControls'
+	options: Partial<
+		Pick<
+			ApprovalsWorkbenchPanelProps,
+			| 'requests'
+			| 'pendingLogins'
+			| 'waitingCountIncomplete'
+			| 'historyCountIncomplete'
+			| 'deviceHref'
+			| 'phoneControls'
+			| 'phoneQueueControls'
+		>
 	> = {},
 ): (mode: ApprovalsViewMode, historyUnavailable?: boolean) => void {
 	const container = document.createElement('div');
@@ -477,3 +481,29 @@ it.each([
 		checkWidth();
 	},
 );
+
+it('fits three icon tabs with two-digit counts on a phone', async (): Promise<void> => {
+	await page.viewport(390, 844);
+	mount(undefined, true, undefined, {
+		pendingLogins: [],
+		requests: Array.from({ length: 60 }, (_, index: number): ApprovalRequestRecord => ({
+			...approval(String(index), 'Publish'),
+			status: index < 12 ? 'waiting' : 'declined',
+		})),
+	});
+	await expect.element(page.getByRole('tab', { name: 'Waiting 12' })).toBeVisible();
+	await document.fonts.ready;
+	const tabList = element('[aria-label="Filter by status"]');
+	expect(tabList.getBoundingClientRect().height).toBe(28);
+	const tabs = tabList.querySelectorAll('[role="tab"]');
+	expect(Array.from(tabs, (tab: Element): string | null => tab.textContent)).toEqual([
+		'Waiting 12',
+		'Decided 48',
+		'All 60',
+	]);
+	for (const tab of tabs) {
+		expect(tab.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+		expect(tab.clientWidth).toBeGreaterThan(0);
+		expect(tab.scrollWidth).toBeLessThanOrEqual(tab.clientWidth);
+	}
+});

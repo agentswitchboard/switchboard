@@ -3,6 +3,9 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ProviderApprovalCard } from '../approvals/approval-cards';
+import { KeyLifecyclePanel } from '../key-lifecycle/key-lifecycle-panel';
+import { MachineRevokeDialog } from '../machines/machine-revoke-picker';
 import { SecurityPanel } from './security-panel';
 import { WorkspacesPanel } from './workspaces-panel';
 
@@ -53,32 +56,229 @@ describe('Admin AlertDialogAction confirm icons', () => {
 		expect(onRegenerateRecoveryCodes).toHaveBeenCalledOnce();
 	});
 
-	it('renders an aria-hidden ShieldOffIcon SVG on the WorkspacesPanel Revoke machine confirm button', () => {
-		const onSubmitRevoke = vi.fn();
-		render(
+	it.each([{}, { requireConfirmation: false }, { requireConfirmation: true }])(
+		'requires final consent for a valid enrollment with %o',
+		(options) => {
+			const onSubmitRevoke = vi.fn();
+			render(
+				createElement(WorkspacesPanel, {
+					workspaces: [],
+					audit: [],
+					onNewWorkspace: vi.fn(),
+					onCopyWorkspaceId: vi.fn(),
+					machineRevoke: {
+						...options,
+						onSubmit: onSubmitRevoke,
+					},
+				}),
+			);
+
+			fireEvent.change(screen.getByLabelText('Enrollment ID'), {
+				target: { value: '019a3dce-2000-7000-8000-0000000000e1' },
+			});
+			fireEvent.click(screen.getByRole('button', { name: 'Revoke machine' }));
+
+			const dialog = screen.getByRole('alertdialog');
+			expect(onSubmitRevoke).not.toHaveBeenCalled();
+			const revokeConfirm = within(dialog).getByRole('button', { name: 'Revoke machine' });
+			expect(revokeConfirm.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+			expect(
+				revokeConfirm.querySelector('svg.lucide-shield-off[aria-hidden="true"]'),
+			).not.toBeNull();
+
+			fireEvent.click(revokeConfirm);
+			expect(onSubmitRevoke).toHaveBeenCalledExactlyOnceWith(
+				'019a3dce-2000-7000-8000-0000000000e1',
+			);
+		},
+	);
+});
+
+it.each(['', 'invalid'])(
+	'submits %s for inline validation without asking for confirmation',
+	(candidate: string): void => {
+		const onSubmit = vi.fn();
+		const form = (invalid: boolean): React.ReactElement =>
 			createElement(WorkspacesPanel, {
 				workspaces: [],
 				audit: [],
 				onNewWorkspace: vi.fn(),
 				onCopyWorkspaceId: vi.fn(),
 				machineRevoke: {
+					onSubmit,
+					invalid,
+					validate: (): boolean => false,
 					requireConfirmation: true,
-					onSubmit: onSubmitRevoke,
 				},
+			});
+		const { rerender } = render(form(false));
+		fireEvent.change(screen.getByLabelText('Enrollment ID'), { target: { value: candidate } });
+		fireEvent.click(screen.getByRole('button', { name: 'Revoke machine' }));
+		expect(screen.queryByRole('alertdialog')).toBeNull();
+		expect(onSubmit).toHaveBeenCalledExactlyOnceWith(candidate);
+		rerender(form(true));
+		expect(screen.getByLabelText('Enrollment ID').getAttribute('aria-invalid')).toBe('true');
+		expect(
+			screen.getByText('Enter the enrollment ID exactly as shown in its change record.'),
+		).toBeTruthy();
+	},
+);
+
+it('shows the selected enrollment and requires consent before revoking', (): void => {
+	const onRevoke = vi.fn();
+	render(
+		createElement(MachineRevokeDialog, {
+			target: { enrollmentId: 'external' },
+			onRevoke,
+			onCancel: vi.fn(),
+		}),
+	);
+	const dialog = screen.getByRole('alertdialog');
+	expect(dialog.textContent).toContain('external');
+	const button = within(dialog).getByRole('button', { name: 'Revoke machine' });
+	expect(button.querySelector('svg.lucide-shield-off[aria-hidden="true"]')).not.toBeNull();
+	expect(onRevoke).not.toHaveBeenCalled();
+	fireEvent.click(button);
+	expect(onRevoke).toHaveBeenCalledExactlyOnceWith('external');
+});
+
+it.each(['agentRulesFile', 'agentSettingsFile'] as const)(
+	'confirms a persistent allow in %s before selecting it',
+	(kept): void => {
+		const onSelectOption = vi.fn();
+		render(
+			createElement(ProviderApprovalCard, {
+				request: {
+					kind: 'providerApproval',
+					requestId: 'request',
+					status: 'waiting',
+					expiresLabel: '3m',
+					offer: {
+						title: 'Build',
+						subject: 'pnpm build',
+						options: [
+							{
+								id: 1,
+								label: 'Always allow',
+								effect: 'allow',
+								lasts: { kind: 'keptUntilChanged', kept },
+							},
+						],
+					},
+				},
+				onSelectOption,
 			}),
 		);
-
-		fireEvent.change(screen.getByLabelText('Enrollment ID'), {
-			target: { value: '019a3dce-2000-7000-8000-0000000000e1' },
-		});
-		fireEvent.click(screen.getByRole('button', { name: 'Revoke machine' }));
-
+		const trigger = screen.getByRole('button', { name: /Always allow/u });
+		fireEvent.click(trigger);
+		expect(onSelectOption).not.toHaveBeenCalled();
 		const dialog = screen.getByRole('alertdialog');
-		const revokeConfirm = within(dialog).getByRole('button', { name: 'Revoke machine' });
-		expect(revokeConfirm.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
-		expect(revokeConfirm.querySelector('svg.lucide-shield-off[aria-hidden="true"]')).not.toBeNull();
+		expect(dialog.textContent).toContain('pnpm build');
+		expect(dialog.textContent).toContain(
+			kept === 'agentRulesFile' ? 'Rules file' : 'Settings file',
+		);
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+		expect(onSelectOption).not.toHaveBeenCalled();
+		fireEvent.click(trigger);
+		const action = within(screen.getByRole('alertdialog')).getByRole('button', {
+			name: 'Allow persistently',
+		});
+		expect(action.classList).toContain('bg-warning-solid');
+		expect(action.querySelector('svg.lucide-shield-alert')).not.toBeNull();
+		fireEvent.click(action);
+		expect(onSelectOption).toHaveBeenCalledExactlyOnceWith('request', 1, 'allow');
+	},
+);
 
-		fireEvent.click(revokeConfirm);
-		expect(onSubmitRevoke).toHaveBeenCalledWith('019a3dce-2000-7000-8000-0000000000e1');
-	});
+it.each(['rotate', 'retire'] as const)(
+	'requires final consent to %s a generation',
+	(action): void => {
+		const onRotate = vi.fn();
+		const onRetire = vi.fn();
+		const previous = {
+			generationId: 'previous',
+			generationNumber: 2,
+			status: 'ready_to_retire',
+			custodyLabel: 'Managed root',
+			rootKeyRef: 'ring',
+			wrappedRecords: 0,
+			rewrappedRecords: 9,
+			createdAtLabel: 'Tuesday',
+			retiredAtLabel: null,
+			retirementBlocker: null,
+		} as const;
+		render(
+			createElement(KeyLifecyclePanel, {
+				authority: { kind: 'can_manage' },
+				view: {
+					kind: 'ready',
+					summary: {
+						scope: { label: 'Research', identifier: 'team' },
+						custodySummary: 'Managed root',
+						activeGenerationId: 'current',
+						lastUpdatedLabel: 'Today',
+						generations: [
+							previous,
+							{ ...previous, generationId: 'current', generationNumber: 3, status: 'active' },
+						],
+					},
+				},
+				onRotate,
+				onRetire,
+			}),
+		);
+		const rotate = action === 'rotate';
+		armDestructiveButton(screen.getByRole('button', { name: rotate ? 'Rotate key' : 'Retire v2' }));
+		fireEvent.click(
+			screen.getByRole('button', { name: rotate ? 'Confirm rotate' : 'Confirm retire' }),
+		);
+		expect(onRotate).not.toHaveBeenCalled();
+		expect(onRetire).not.toHaveBeenCalled();
+		const dialog = screen.getByRole('alertdialog');
+		expect(dialog.textContent).toContain(rotate ? 'current' : 'previous');
+		const button = within(dialog).getByRole('button', {
+			name: rotate ? 'Rotate key' : 'Retire permanently',
+		});
+		expect(button.classList).toContain(rotate ? 'bg-warning-solid' : 'bg-destructive-solid');
+		expect(
+			button.querySelector(rotate ? 'svg.lucide-rotate-cw' : 'svg.lucide-trash-2'),
+		).not.toBeNull();
+		fireEvent.click(button);
+		if (rotate) expect(onRotate).toHaveBeenCalledExactlyOnceWith();
+		else expect(onRetire).toHaveBeenCalledExactlyOnceWith('previous');
+	},
+);
+
+it('withdraws consent if the persistent command changes while the dialog is open', (): void => {
+	const onSelectOption = vi.fn();
+
+	function card(subject: string): React.ReactElement {
+		return createElement(ProviderApprovalCard, {
+			request: {
+				kind: 'providerApproval',
+				requestId: 'approval',
+				status: 'waiting',
+				expiresLabel: '3m',
+				offer: {
+					title: 'Build',
+					subject,
+					options: [
+						{
+							id: 1,
+							label: 'Always allow',
+							effect: 'allow',
+							lasts: { kind: 'keptUntilChanged', kept: 'agentRulesFile' },
+						},
+					],
+				},
+			},
+			onSelectOption,
+		});
+	}
+	const { rerender } = render(card('pnpm build'));
+	fireEvent.click(screen.getByRole('button', { name: /Always allow/u }));
+	expect(screen.getByRole('alertdialog').textContent).toContain('pnpm build');
+	rerender(card('pnpm check'));
+	expect(screen.queryByRole('alertdialog')).toBeNull();
+	expect(onSelectOption).not.toHaveBeenCalled();
 });

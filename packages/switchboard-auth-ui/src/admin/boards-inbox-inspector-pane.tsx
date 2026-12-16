@@ -1,5 +1,6 @@
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
+import { MessageSquareIcon, ArrowRightIcon } from 'lucide-react';
 import { useId, type ReactElement, type ReactNode } from 'react';
 
 import {
@@ -72,6 +73,7 @@ function SeatedAgentRow(props: {
 							onNudge(nudgeTargetOfSeatedAgent(agent, thread));
 						}}
 					>
+						<MessageSquareIcon className="size-3.5" aria-hidden="true" />
 						{visibleLabel}
 					</Button>
 				</div>
@@ -142,6 +144,7 @@ function LinkedApprovalCard(props: { readonly approval: BoardLinkedApprovalView 
 				<Badge variant="warning">Waiting</Badge>
 				{approval.onReview === undefined ? null : (
 					<Button type="button" size="xs" onClick={approval.onReview}>
+						<ArrowRightIcon className="size-3.5" aria-hidden="true" />
 						Review
 					</Button>
 				)}

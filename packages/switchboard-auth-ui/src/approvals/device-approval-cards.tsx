@@ -15,6 +15,7 @@ import {
 	TableRow,
 } from '@agent-collaboration/switchboard-ui/ui/table';
 import {
+	ArrowLeftIcon,
 	ArrowRightIcon,
 	CheckCircle2Icon,
 	CheckIcon,
@@ -132,12 +133,12 @@ export function MachineLoginApprovalCard(props: MachineLoginApprovalCardProps): 
 				waitingHeader={
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<div className="flex flex-wrap items-center gap-1.5">
-							<Badge variant="accent">
+							<Badge variant="neutral">
 								<LaptopIcon className="size-3.5" aria-hidden="true" />
 								<span>Machine Login</span>
 							</Badge>
 							<Badge variant="neutral" mono>
-								<CpuIcon className="size-3.5 text-faint-foreground" aria-hidden="true" />
+								<CpuIcon className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
 								<span>{props.machineLabel}</span>
 							</Badge>
 						</div>
@@ -409,6 +410,7 @@ export function PendingMachineLoginsCard(props: PendingMachineLoginsCardProps): 
 									href={buildDeviceCodeHref(props.deviceHref ?? '/device', userCode)}
 									className={buttonVariants({ variant: 'secondary', size: 'sm' })}
 								>
+									<ArrowRightIcon className="size-3.5" aria-hidden="true" />
 									Review
 								</a>
 							</TableCell>
@@ -545,6 +547,7 @@ export function DeviceApprovedCard(props: {
 						href={props.approvalsHref ?? '/approvals'}
 						className={buttonVariants({ variant: 'secondary' })}
 					>
+						<ArrowLeftIcon className="size-3.5" aria-hidden="true" />
 						Back to Approvals
 					</a>
 				</div>

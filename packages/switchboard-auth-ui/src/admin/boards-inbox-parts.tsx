@@ -1,3 +1,4 @@
+import { resolveLivenessTone } from '@agent-collaboration/switchboard-ui/tokens';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
@@ -24,15 +25,10 @@ const LazyMarkdownView = lazy(async () => {
 	return { default: markdown.MarkdownView };
 });
 
-export const LIVENESS_BADGES: Readonly<
-	Record<
-		BoardSessionLiveness,
-		{ readonly label: string; readonly variant: 'positive' | 'neutral' | 'destructive' }
-	>
-> = {
-	active: { label: 'Active', variant: 'positive' },
-	idle: { label: 'Idle', variant: 'neutral' },
-	offline: { label: 'Offline', variant: 'destructive' },
+export const LIVENESS_BADGES = {
+	active: resolveLivenessTone('active'),
+	idle: resolveLivenessTone('idle'),
+	offline: resolveLivenessTone('offline'),
 };
 
 const postTimeFormat = new Intl.DateTimeFormat(undefined, {
@@ -76,25 +72,16 @@ export function machineLabel(
 	return machineLabels?.get(machineId) ?? boardMachineLabel(machineId);
 }
 
-/**
- * One 7px liveness dot: green with a glow for an active session, amber for idle, muted for
- * offline or unknown. It stands alone (no second badge saying the same thing).
- */
 export function LivenessDot(props: {
 	readonly liveness: BoardSessionLiveness | null;
-}): ReactElement {
+}): ReactElement | null {
+	const presence = resolveLivenessTone(props.liveness ?? 'unknown');
+	if (!presence.dot) return null;
 	return (
 		<span
 			aria-hidden="true"
 			data-liveness-dot={props.liveness ?? 'unknown'}
-			className={cn(
-				'inline-block size-2 shrink-0 rounded-full',
-				props.liveness === 'active'
-					? 'bg-positive shadow-sm shadow-positive'
-					: props.liveness === 'idle'
-						? 'bg-warning'
-						: 'bg-muted-foreground/50',
-			)}
+			className={cn('inline-block size-2 shrink-0 rounded-full', presence.dotClassName)}
 		/>
 	);
 }
@@ -201,7 +188,7 @@ export function SeatedActorChip(props: { readonly actor: BoardSeatedActorView })
 					label={`${actor.displayName} on ${machineLabel(actor.machineId)}: ${liveness.label}`}
 					side="top"
 				>
-					<Badge variant={liveness.variant} dot data-seated-agent-chip={actor.actorId}>
+					<Badge variant={liveness.tone} dot={liveness.dot} data-seated-agent-chip={actor.actorId}>
 						<span className="max-w-40 truncate">{actor.displayName}</span>
 						<span className="sr-only">{liveness.label}</span>
 					</Badge>

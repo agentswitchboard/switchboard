@@ -1,5 +1,7 @@
 import { Button } from '@agent-collaboration/switchboard-ui';
-import { ArrowRightIcon } from 'lucide-react';
+import { resolveLivenessTone } from '@agent-collaboration/switchboard-ui/tokens';
+import { cn } from 'cn';
+import { ArrowRightIcon, MessageSquareIcon } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 
 import { formatDisplayIdentifier } from './approval-identifier';
@@ -25,11 +27,10 @@ function StatusDot({ online }: { readonly online: boolean }): ReactElement {
 	return (
 		<span
 			aria-hidden="true"
-			className={
-				online
-					? 'size-2 shrink-0 rounded-full bg-positive'
-					: 'size-2 shrink-0 rounded-full bg-faint-foreground'
-			}
+			className={cn(
+				'size-2 shrink-0 rounded-full',
+				resolveLivenessTone(online ? 'active' : 'offline').dotClassName,
+			)}
 		/>
 	);
 }
@@ -93,7 +94,8 @@ export function ApprovalsWorkbenchContextPane(
 						) : null}
 					</div>
 					{waiting && item.sessionId !== null && props.onNudge ? (
-						<Button type="button" size="xs" variant="secondary" onClick={props.onNudge}>
+						<Button type="button" size="xs" variant="outline" onClick={props.onNudge}>
+							<MessageSquareIcon className="size-3.5" aria-hidden="true" />
 							Nudge
 						</Button>
 					) : null}

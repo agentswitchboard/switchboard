@@ -6,6 +6,7 @@ import {
 	CheckIcon,
 	ClockIcon,
 	HelpCircleIcon,
+	LayersIcon,
 	SendIcon,
 	SquareIcon,
 	XCircleIcon,
@@ -83,7 +84,7 @@ function formatQuestionStatusVariant(
 ): NonNullable<BadgeProps['variant']> {
 	switch (status) {
 		case 'waiting':
-			return 'accent';
+			return 'warning';
 		case 'decided':
 			return 'positive';
 		case 'denied':
@@ -424,7 +425,8 @@ export function ProviderQuestionCard(props: ProviderQuestionCardProps): ReactEle
 								status: statusBadge,
 								workspace:
 									request.workspace === undefined ? null : (
-										<Badge variant="accent" mono>
+										<Badge variant="info" mono>
+											<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 											<span
 												className={decidedWorkspaceLabelClass(props.keepDecidedExpanded)}
 												title={request.workspace}

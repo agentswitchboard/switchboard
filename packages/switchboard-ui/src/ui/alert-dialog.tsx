@@ -61,6 +61,7 @@ export function AlertDialogFooter({ className, ...props }: ComponentProps<'div'>
  */
 const alertDialogTitleToneClasses = {
 	destructive: 'text-base font-semibold text-destructive',
+	warning: 'text-base font-semibold text-warning',
 	ceremony: 'text-lg leading-tight font-semibold tracking-tight text-foreground',
 } as const;
 

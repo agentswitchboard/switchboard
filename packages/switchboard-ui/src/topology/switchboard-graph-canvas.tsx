@@ -15,6 +15,7 @@ import { cn } from 'cn';
 import { Maximize2Icon, MaximizeIcon, Minimize2Icon, MinusIcon, PlusIcon } from 'lucide-react';
 import { useMemo, useState, type ReactElement } from 'react';
 
+import type { SemanticTone } from '../tokens/semantic-tones';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { IconTooltip } from '../ui/tooltip';
@@ -24,7 +25,8 @@ export interface SwitchboardGraphNodeData extends Record<string, unknown> {
 	readonly title: string;
 	readonly subtitle: string;
 	readonly statusLabel?: string;
-	readonly statusTone?: 'positive' | 'warning' | 'destructive' | 'neutral';
+	readonly statusTone?: Exclude<SemanticTone, 'composer'>;
+	readonly statusDot?: boolean;
 	readonly interactive?: boolean;
 	readonly selected?: boolean;
 }
@@ -49,7 +51,7 @@ function SwitchboardNodeCard({ data }: NodeProps<SwitchboardGraphNode>): ReactEl
 					{data.kindLabel}
 				</span>
 				{data.statusLabel !== undefined ? (
-					<Badge variant={data.statusTone ?? 'neutral'} dot>
+					<Badge variant={data.statusTone ?? 'neutral'} dot={data.statusDot !== false}>
 						{data.statusLabel}
 					</Badge>
 				) : null}

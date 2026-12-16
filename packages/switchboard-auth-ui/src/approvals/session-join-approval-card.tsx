@@ -128,8 +128,8 @@ export function SessionJoinApprovalCard(props: SessionJoinApprovalCardProps): Re
 	);
 	const machineIsId = isRawUuid(request.machineLabel);
 	const workspaceBadge = (
-		<Badge variant="accent" mono title={request.workspaceId}>
-			<LayersIcon className="size-3.5 text-current" aria-hidden="true" />
+		<Badge variant="info" mono title={request.workspaceId}>
+			<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 			<span className={decidedWorkspaceLabelClass(props.keepDecidedExpanded)}>
 				{request.workspaceName}
 			</span>
