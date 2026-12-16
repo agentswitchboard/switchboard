@@ -46,6 +46,7 @@ describe('organization authorization in local workerd', () => {
 			tokenCount: 1,
 			expiryCount: 1,
 			meta: { count: 1, totalBytes: 15 },
+			deleteBatchSizes: [128, 1],
 		});
 	});
 
@@ -80,6 +81,7 @@ describe('organization authorization in local workerd', () => {
 			tokenCount: 1,
 			expiryCount: 1,
 			meta: { count: 1, totalBytes: 12 },
+			deleteBatchSizes: [128, 12],
 		});
 	});
 	beforeAll(async () => {

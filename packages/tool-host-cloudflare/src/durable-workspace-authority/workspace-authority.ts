@@ -28,25 +28,32 @@ export class WorkspaceAuthority extends DurableObject {
 	protected authorityPruneBatchLimit(): number | undefined {
 		return undefined;
 	}
+	protected authorityStorage(): Pick<
+		DurableObjectStorage,
+		'get' | 'put' | 'delete' | 'list' | 'transaction'
+	> {
+		return this.ctx.storage;
+	}
 	#authority(): ReturnType<typeof createWorkspaceAuthority> {
 		const pruneBatchLimit = this.authorityPruneBatchLimit();
+		const storage = this.authorityStorage();
 		return createWorkspaceAuthority({
 			clock: this.authorityClock(),
 			cap: this.authorityCap(),
 			...(pruneBatchLimit === undefined ? {} : { pruneBatchLimit }),
 			store: {
-				read: (key) => this.ctx.storage.get(key),
-				write: (key, value) => this.ctx.storage.put(key, value),
-				delete: (keys) => deleteStorageKeys(this.ctx.storage, keys),
-				list: (options) => this.ctx.storage.list(options),
+				read: (key) => storage.get(key),
+				write: (key, value) => storage.put(key, value),
+				delete: (keys) => deleteStorageKeys(storage, keys),
+				list: (options) => storage.list(options),
 				// Pruning, budget accounting and first-use admission commit together.
 				transaction: (decide) =>
-					this.ctx.storage.transaction((storage) =>
+					storage.transaction((transaction) =>
 						decide({
-							read: (key) => storage.get(key),
-							write: (key, value) => storage.put(key, value),
-							delete: (keys) => deleteStorageKeys(storage, keys),
-							list: (options) => storage.list(options),
+							read: (key) => transaction.get(key),
+							write: (key, value) => transaction.put(key, value),
+							delete: (keys) => deleteStorageKeys(transaction, keys),
+							list: (options) => transaction.list(options),
 						}),
 					),
 			},
