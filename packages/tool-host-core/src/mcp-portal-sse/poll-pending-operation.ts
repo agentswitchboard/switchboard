@@ -1,6 +1,9 @@
+import { z } from 'zod';
+
 import {
 	approvalWaitHeartbeatIntervalMs,
 	approvalWaitPollIntervalMs,
+	approvalWaitMaxPollIntervalMs,
 	type ApprovalPollDecision,
 	type ApprovalWaitEvent,
 	type PollPendingOperationProps,
@@ -21,6 +24,7 @@ interface ApprovalWaitSchedule {
 	readonly nextHeartbeatMs: number;
 	readonly nextPollMs: number;
 	readonly heartbeatCount: number;
+	readonly currentPollIntervalMs: number;
 }
 
 type ApprovalWaitWake =
@@ -52,7 +56,22 @@ function abortedWake(signal: AbortSignal): Promise<ApprovalWaitWake> {
 /** Starts a wait at the clock's current time; the first poll and heartbeat are one interval out. */
 export function pollPendingOperation(props: PollPendingOperationProps): ApprovalWaitEvents {
 	const heartbeatIntervalMs = props.heartbeatIntervalMs ?? approvalWaitHeartbeatIntervalMs;
-	const pollIntervalMs = props.pollIntervalMs ?? approvalWaitPollIntervalMs;
+	const pollIntervalMs = z
+		.number()
+		.positive()
+		.finite()
+		.parse(props.pollIntervalMs ?? approvalWaitPollIntervalMs);
+	const maxPollIntervalMs = Math.max(
+		pollIntervalMs,
+		z
+			.number()
+			.positive()
+			.finite()
+			.parse(
+				props.maxPollIntervalMs ??
+					(props.pollIntervalMs === undefined ? approvalWaitMaxPollIntervalMs : pollIntervalMs),
+			),
+	);
 	const startMs = props.clock.nowMs();
 	const abortWake = abortedWake(props.signal);
 	let schedule: ApprovalWaitSchedule = {
@@ -60,6 +79,7 @@ export function pollPendingOperation(props: PollPendingOperationProps): Approval
 		nextHeartbeatMs: startMs + heartbeatIntervalMs,
 		nextPollMs: startMs + pollIntervalMs,
 		heartbeatCount: 0,
+		currentPollIntervalMs: pollIntervalMs,
 	};
 	let outstandingPoll: Promise<ApprovalWaitWake> | null = null;
 	let finished = false;
@@ -70,12 +90,14 @@ export function pollPendingOperation(props: PollPendingOperationProps): Approval
 		if (outstandingPoll !== null || nowMs < schedule.nextPollMs) {
 			return;
 		}
-		outstandingPoll = props
-			.pollDecision({
-				operationId: props.operationId,
-				pollCapability: props.pollCapability,
-				signal: props.signal,
-			})
+		outstandingPoll = Promise.resolve()
+			.then(() =>
+				props.pollDecision({
+					operationId: props.operationId,
+					pollCapability: props.pollCapability,
+					signal: props.signal,
+				}),
+			)
 			.then(
 				(answer): ApprovalWaitWake => ({ kind: 'polled', answer }),
 				// A failed poll is retried on the next interval; the deadline still bounds the wait.
@@ -149,7 +171,12 @@ export function pollPendingOperation(props: PollPendingOperationProps): Approval
 			if (wake.answer.decision !== 'pending') {
 				return { kind: 'decided', decision: wake.answer, elapsedMs: elapsedMs() };
 			}
-			schedule = { ...schedule, nextPollMs: answeredAtMs + pollIntervalMs };
+			const currentPollIntervalMs = Math.min(schedule.currentPollIntervalMs * 2, maxPollIntervalMs);
+			schedule = {
+				...schedule,
+				currentPollIntervalMs,
+				nextPollMs: answeredAtMs + currentPollIntervalMs,
+			};
 		}
 		return await advance();
 	};

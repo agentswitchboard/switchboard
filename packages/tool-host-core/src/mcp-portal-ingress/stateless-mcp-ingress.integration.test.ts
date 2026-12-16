@@ -420,6 +420,11 @@ describe('stateless MCP 2026-07-28 ingress', () => {
 	it('streams progress live across a 360s approval wait, then answers the original request', async () => {
 		const { ingress, vault, clock } = setup();
 		const operationId = '01900000-0000-7000-8000-000000000a01';
+		const pollTimestamps: number[] = [];
+		vault.pollResponder = () => {
+			pollTimestamps.push(clock.nowMs() - startMs);
+			return { decision: 'pending' };
+		};
 		vault.startResponder = () => ({
 			kind: 'pending',
 			operationId,
@@ -462,18 +467,30 @@ describe('stateless MCP 2026-07-28 ingress', () => {
 			await readHeartbeat(sequence + 1);
 		};
 		await readHeartbeat(1);
-		vault.pollResponder = () => ({
-			decision: 'completed',
-			result: { content: [{ type: 'text', text: 'approved and created' }] },
-		});
-		const final = frames.next();
+		expect(vault.pollCalls).toHaveLength(14);
+		vault.pollResponder = () => {
+			pollTimestamps.push(clock.nowMs() - startMs);
+			return {
+				decision: 'completed',
+				result: { content: [{ type: 'text', text: 'approved and created' }] },
+			};
+		};
+		const lastHeartbeat = frames.next();
 		driver.advanceCarried();
-		received.push(await final);
+		expect(await lastHeartbeat).toMatchObject({
+			method: 'notifications/progress',
+			params: { progress: 25 },
+		});
+		received.push(await frames.next());
 		expect(received.at(-1)).toMatchObject({
 			id: 'approval-call',
 			result: { content: [{ type: 'text', text: 'approved and created' }] },
 		});
-		expect(vault.pollCalls.length).toBeGreaterThanOrEqual(120);
+		expect(vault.pollCalls).toHaveLength(15);
+		expect(pollTimestamps).toEqual([
+			3_000, 9_000, 21_000, 45_000, 75_000, 105_000, 135_000, 165_000, 195_000, 225_000, 255_000,
+			285_000, 315_000, 345_000, 375_000,
+		]);
 		for (const poll of vault.pollCalls) {
 			expect(poll).toEqual({ workspaceId, operationId, pollCapability: capabilitySentinel });
 		}

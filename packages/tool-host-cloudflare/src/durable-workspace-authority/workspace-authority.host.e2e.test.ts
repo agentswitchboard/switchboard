@@ -16,6 +16,74 @@ async function control(input: Readonly<Record<string, unknown>>): Promise<unknow
 	return response.json();
 }
 describe('organization authorization in local workerd', () => {
+	it('chunks the 129-key expiry reuse delete on real Durable Object storage', async () => {
+		const organizationId = 'reuse-129';
+		await control({ kind: 'clock', organizationId, nowMs: 1000 });
+		await Promise.all(
+			Array.from({ length: 65 }, async (_, index) => {
+				expect(
+					await control({
+						kind: 'consume',
+						organizationId,
+						tokenId: `token-${String(index).padStart(2, '0')}`,
+						expiresAtMs: index === 64 ? 2001 : 2000,
+					}),
+				).toEqual({ ok: true });
+			}),
+		);
+		expect(await control({ kind: 'stats', organizationId })).toMatchObject({
+			nowMs: 1000,
+			tokenCount: 65,
+			expiryCount: 65,
+			meta: { count: 65 },
+		});
+		await control({ kind: 'clock', organizationId, nowMs: 3000 });
+		expect(
+			await control({ kind: 'consume', organizationId, tokenId: 'token-64', expiresAtMs: 4000 }),
+		).toEqual({ ok: true });
+		expect(await control({ kind: 'stats', organizationId })).toEqual({
+			nowMs: 3000,
+			tokenCount: 1,
+			expiryCount: 1,
+			meta: { count: 1, totalBytes: 15 },
+			deleteBatchSizes: [128, 1],
+		});
+	});
+
+	it('chunks the 140-key lowered-cap reclaim across multiple expiry batches on real workerd', async () => {
+		const organizationId = 'reclaim-140';
+		await control({ kind: 'clock', organizationId, nowMs: 1000 });
+		await Promise.all(
+			Array.from({ length: 70 }, async (_, index) => {
+				expect(
+					await control({
+						kind: 'consume',
+						organizationId,
+						tokenId: `seed-${index}`,
+						expiresAtMs: 2000,
+					}),
+				).toEqual({ ok: true });
+			}),
+		);
+		expect(await control({ kind: 'stats', organizationId })).toMatchObject({
+			nowMs: 1000,
+			tokenCount: 70,
+			expiryCount: 70,
+			meta: { count: 70 },
+		});
+		await control({ kind: 'clock', organizationId, nowMs: 3000 });
+		await control({ kind: 'limits', organizationId, cap: 12, pruneBatchLimit: 64 });
+		expect(
+			await control({ kind: 'consume', organizationId, tokenId: 'fresh', expiresAtMs: 4000 }),
+		).toEqual({ ok: true });
+		expect(await control({ kind: 'stats', organizationId })).toEqual({
+			nowMs: 3000,
+			tokenCount: 1,
+			expiryCount: 1,
+			meta: { count: 1, totalBytes: 12 },
+			deleteBatchSizes: [128, 12],
+		});
+	});
 	beforeAll(async () => {
 		guard = startWorkerdSocketGuard();
 		stateDirectory = await mkdtemp(path.join(tmpdir(), '2026-10-s6-object-'));

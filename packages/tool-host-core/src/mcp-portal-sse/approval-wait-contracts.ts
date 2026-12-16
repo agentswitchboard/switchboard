@@ -45,6 +45,7 @@ export type PollDecisionPort = (request: PollDecisionRequest) => Promise<Approva
 
 export const approvalWaitHeartbeatIntervalMs = 15_000;
 export const approvalWaitPollIntervalMs = 3_000;
+export const approvalWaitMaxPollIntervalMs = 30_000;
 
 export interface PollPendingOperationProps {
 	readonly operationId: string;
@@ -56,6 +57,7 @@ export interface PollPendingOperationProps {
 	readonly waitDeadlineMs: number;
 	readonly heartbeatIntervalMs?: number;
 	readonly pollIntervalMs?: number;
+	readonly maxPollIntervalMs?: number;
 }
 
 export type ApprovalWaitEvent =

@@ -12,6 +12,7 @@ import { z } from 'zod';
 
 import { createAnalyticsEngineSink } from '#worker-host/analytics-engine-sink/analytics-engine-sink';
 import { WorkspaceAuthority } from '#worker-host/durable-workspace-authority/workspace-authority';
+import { createManagementVerifierCache } from '#worker-host/worker-bindings/management-verifier-cache';
 import {
 	deployedConfigurationSource,
 	workerSecretBindings,
@@ -26,6 +27,9 @@ export type WorkerBindings = Readonly<Omit<ToolPortalWorkerEnv, 'SIGN_IN'>> &
 		readonly SIGN_IN?: AgentClientManagementPort;
 	};
 let host: HostedMcpProxy | undefined;
+const managementVerifierFor = createManagementVerifierCache({
+	createVerifier: createPersonTokenVerifier,
+});
 
 export default {
 	async fetch(request: Request, bindings: WorkerBindings): Promise<Response> {
@@ -34,11 +38,7 @@ export default {
 				if (bindings.SIGN_IN === undefined)
 					return Response.json({ error: 'management-unavailable' }, { status: 503 });
 				return await createWorkspaceAgentManagement({
-					verifier: createPersonTokenVerifier({
-						deployment: z.url().parse(bindings.SIGN_IN_ISSUER),
-						audience: z.string().min(1).parse(bindings.MANAGEMENT_AUDIENCE),
-						jwksUrl: new URL(z.url().parse(bindings.SIGN_IN_JWKS_URL)),
-					}),
+					verifier: managementVerifierFor(bindings),
 					signIn: bindings.SIGN_IN,
 					toolPortalOrigin: bindings.TOOL_PORTAL_ORIGIN,
 					configurations: deployedConfigurationSource(
