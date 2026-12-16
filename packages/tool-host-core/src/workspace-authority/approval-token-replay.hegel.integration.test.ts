@@ -8,6 +8,7 @@ import * as hegel from '@hegeldev/hegel';
 import * as generators from '@hegeldev/hegel/generators';
 import { expect, it } from 'vitest';
 
+import { approvalUseExpiryKey } from '#tool-host-core/workspace-authority/models/workspace-authority-state';
 import { createApprovalExecutionGateway } from '#tool-host-core/workspace-authority/test-fixtures/approval-execution-gateway';
 import { createVolatileAuthorityStore } from '#tool-host-core/workspace-authority/volatile-authority-store';
 import { createWorkspaceAuthority } from '#tool-host-core/workspace-authority/workspace-authority';
@@ -22,10 +23,10 @@ interface ReplayScenario {
 }
 
 function replayBytes(entries: ReadonlyMap<string, number>): number {
-	let size = 2;
+	let size = 0;
 	for (const [key, expiry] of entries)
 		size += new TextEncoder().encode(JSON.stringify(key)).length + 1 + String(expiry).length;
-	return size + Math.max(0, entries.size - 1);
+	return size;
 }
 
 function createScenario(): ReplayScenario {
@@ -96,8 +97,40 @@ const replayMachine: hegel.stateful.StateMachine<ReplayScenario> = {
 		storedRecordsMatch: {
 			alwaysCheck: true,
 			check: async (_tc, scenario) => {
-				expect((await scenario.store.read('approval-uses-v1')) ?? {}).toEqual(
-					Object.fromEntries(scenario.authorityModel),
+				expect(await scenario.store.read('approval-uses-v1')).toBeUndefined();
+				const primary = await scenario.store.list({
+					start: 'approval-use:',
+					end: 'approval-use;',
+					limit: 1000,
+				});
+				const expiry = await scenario.store.list({
+					start: 'approval-use-exp:',
+					end: 'approval-use-exp;',
+					limit: 1000,
+				});
+				expect(primary).toEqual(
+					new Map(
+						[...scenario.authorityModel].map(([tokenId, expiresAtMs]) => [
+							`approval-use:${tokenId}`,
+							{ expiresAtMs, bytes: replayBytes(new Map([[tokenId, expiresAtMs]])) },
+						]),
+					),
+				);
+				expect(expiry).toEqual(
+					new Map(
+						[...scenario.authorityModel].map(([tokenId, expiresAtMs]) => [
+							approvalUseExpiryKey(expiresAtMs, tokenId),
+							{ tokenId, expiresAtMs, bytes: replayBytes(new Map([[tokenId, expiresAtMs]])) },
+						]),
+					),
+				);
+				expect(await scenario.store.read('approval-use-meta')).toEqual(
+					scenario.authorityModel.size === 0
+						? undefined
+						: {
+								totalBytes: replayBytes(scenario.authorityModel),
+								count: scenario.authorityModel.size,
+							},
 				);
 			},
 		},

@@ -173,7 +173,11 @@ it('authenticates a real Node MCP request, invokes the controlled HTTP upstream,
 		};
 		const first = await rpc('tools/call', ask);
 		expect(JSON.stringify(first)).toContain('effect:ask:approved');
-		expect(await store.read('approval-uses-v1')).toEqual({ 'sender:one-use': nowMs + 60_000 });
+		expect(await store.read('approval-use:sender:one-use')).toEqual({
+			expiresAtMs: nowMs + 60_000,
+			bytes: 30,
+		});
+		expect(await store.read('approval-uses-v1')).toBeUndefined();
 		const replay = await rpc('tools/call', ask);
 		expect(JSON.stringify(replay)).toContain('approval_token_invalid');
 		expect(JSON.stringify(replay)).toContain('replayed');

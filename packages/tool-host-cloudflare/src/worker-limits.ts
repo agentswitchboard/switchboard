@@ -13,4 +13,5 @@ export const workerHostedProxyLimits: HostedProxyLimits = {
 	batchCalls: workerBatchCalls,
 	batchConcurrency: workerBatchConcurrency,
 };
+/** Total additive UTF-8 token/expiry entry weight across per-token replay keys. */
 export const workerApprovalUsesBytes = 512 * 1024;

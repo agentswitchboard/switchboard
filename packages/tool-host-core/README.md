@@ -21,7 +21,10 @@ cannot make the next request await its pending engine or refresh.
 
 Workspace authority runs the same admission and approval-use rules over an
 `WorkspaceAuthorityStore`. Its atomic callback reads the clock, reads the row,
-checks replay, prunes expired uses, checks the byte cap and awaits the write.
+checks a per-token replay key, prunes bounded expiry-index batches, checks the
+additive UTF-8 token/expiry byte budget and awaits the writes. Expired entries
+are reclaimed in further batches only when capacity requires them. Live replay
+refusal needs one read and no scans or writes; no idle cleanup alarm is needed.
 Success is returned after that callback commits. `createVolatileAuthorityStore`
 is an in-memory conformance store; it makes no process-durability guarantee.
 Cloudflare's adapter supplies the Durable Object transaction and its 512 KiB cap.
