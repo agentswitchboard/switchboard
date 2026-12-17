@@ -1,10 +1,4 @@
-import {
-	Alert,
-	AlertDescription,
-	Button,
-	Skeleton,
-	Spinner,
-} from '@agent-collaboration/switchboard-ui';
+import { Alert, AlertDescription, Button, Spinner } from '@agent-collaboration/switchboard-ui';
 import { ChevronDownIcon, RefreshCwIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
@@ -12,7 +6,6 @@ export function ApprovalsWorkbenchStatus(props: {
 	readonly message: string | null;
 	readonly historyWarning: string | null;
 	readonly moreWaiting: string | null;
-	readonly loading: boolean;
 }): ReactElement {
 	return (
 		<>
@@ -30,18 +23,6 @@ export function ApprovalsWorkbenchStatus(props: {
 					),
 				)}
 			</div>
-			{props.loading ? (
-				<div
-					role="region"
-					aria-label="Loading approvals"
-					aria-busy="true"
-					className="flex flex-col gap-3"
-				>
-					<Skeleton size="lg" />
-					<Skeleton size="block" />
-					<Skeleton size="block" />
-				</div>
-			) : null}
 			{props.moreWaiting === null ? null : (
 				<div data-sb-live-approvals-more-waiting="">
 					<Alert variant="warning">

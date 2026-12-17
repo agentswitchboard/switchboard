@@ -43,6 +43,7 @@ export const sessionActionApprovalCardRecordSchema = z.strictObject({
 	requestId: z.string().min(1),
 	workspaceId: z.string().min(1),
 	workspace: z.string().min(1),
+	machineId: z.string().min(1).exactOptional(),
 	machineLabel: z.string().min(1),
 	status: sessionActionApprovalStatusSchema,
 	subject: sessionActionApprovalSubjectSchema,

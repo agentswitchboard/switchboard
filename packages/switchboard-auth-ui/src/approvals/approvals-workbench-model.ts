@@ -72,6 +72,7 @@ export type ApprovalWorkbenchItem = ApprovalSource &
 	};
 
 export interface ApprovalWorkbenchSources {
+	readonly machineLabels?: ReadonlyMap<string, string>;
 	readonly requests?: readonly ApprovalRequestRecord[];
 	readonly sessionActions?: readonly SessionActionApprovalCardRecord[];
 	readonly sessionJoins?: readonly SessionJoinApprovalRecord[];
@@ -97,7 +98,16 @@ function workspaceList(
 	return key ? [{ id: key, name: name ?? key }] : [];
 }
 
-function summarize(source: ApprovalSource): ApprovalSummary {
+function summarize(
+	source: ApprovalSource,
+	machineLabels: ApprovalWorkbenchSources['machineLabels'],
+): ApprovalSummary {
+	function resolveLabel(
+		machineId: string | null | undefined,
+		fallback: string | null,
+	): string | null {
+		return machineId ? (machineLabels?.get(machineId) ?? fallback) : fallback;
+	}
 	const unknown = {
 		sessionId: null,
 		harness: null,
@@ -107,10 +117,11 @@ function summarize(source: ApprovalSource): ApprovalSummary {
 	};
 	switch (source.kind) {
 		case 'sessionAction': {
-			const { subject, machineLabel, workspaceId, workspace } = source.request;
+			const { subject, machineId, machineLabel, workspaceId, workspace } = source.request;
 			const common = {
 				...unknown,
-				machineLabel,
+				machineId: machineId ?? null,
+				machineLabel: resolveLabel(machineId, machineLabel),
 				workspaces: workspaceList(workspaceId, workspace),
 			};
 			if (subject.kind === 'sessionAdmission')
@@ -171,7 +182,7 @@ function summarize(source: ApprovalSource): ApprovalSummary {
 						: (request.sessionId ?? null),
 				harness: bot ? 'Switchboard' : null,
 				machineId: request.machineId ?? null,
-				machineLabel: request.machineId ?? null,
+				machineLabel: resolveLabel(request.machineId, request.machineId ?? null),
 				workspaces: workspaceList(request.workspaceId, request.workspace),
 				searchTerms:
 					request.kind === 'providerApproval'
@@ -232,7 +243,7 @@ function projectItem(
 	source: ApprovalSource,
 	inputs: ApprovalWorkbenchSources,
 ): ApprovalWorkbenchItem {
-	const summary = summarize(source);
+	const summary = summarize(source, inputs.machineLabels);
 	const requestId =
 		source.kind === 'machineLogin' ? source.request.userCode : source.request.requestId;
 	const status = source.kind === 'machineLogin' ? source.status : source.request.status;

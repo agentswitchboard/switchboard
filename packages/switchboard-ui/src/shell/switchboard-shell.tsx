@@ -363,25 +363,24 @@ function PhoneTopBar(props: {
 		<header
 			data-sb-top-bar="phone"
 			className={cn(
-				'sticky top-0 z-30 phone-top-bar-safe-area bg-rail/95 backdrop-blur',
+				'sticky top-0 z-30 phone-top-bar-safe-area bg-rail',
 				responsive ? 'sm:hidden' : '',
 			)}
 		>
 			<div className="flex h-topbar items-center justify-between gap-2 border-b border-border-subtle px-3">
 				<div className="flex min-w-0 items-center gap-1.5">
 					<IconTooltip label="Menu" side="bottom">
-						<Button
+						<button
 							type="button"
-							variant="ghost"
-							size="icon"
+							className="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 							aria-label="Open menu"
 							data-sb-phone-overflow-count={
 								props.overflowCount > 0 ? String(props.overflowCount) : undefined
 							}
 							onClick={onOpenMenu}
 						>
-							<MenuIcon aria-hidden="true" />
-						</Button>
+							<MenuIcon className="size-4" aria-hidden="true" />
+						</button>
 					</IconTooltip>
 					<span data-sb-page-title="" className="truncate text-sm font-semibold text-foreground">
 						{activeLabel}
@@ -403,7 +402,7 @@ function PhoneTopBar(props: {
 								aria-expanded={agentOpen}
 								aria-label={agentOpen ? 'Fold agent' : 'Ask Switchboard'}
 								className={cn(
-									'grid size-8 shrink-0 place-items-center rounded-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+									'grid size-11 shrink-0 place-items-center rounded-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
 									agentOpen
 										? 'border-wb-border-selected bg-primary-tint text-primary-text'
 										: 'border-border-strong bg-input text-faint-foreground',

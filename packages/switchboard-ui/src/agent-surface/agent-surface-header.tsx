@@ -74,12 +74,7 @@ export interface AgentSurfaceHeaderProps {
 	readonly onFold: () => void;
 	/** Present only while floating: the header is the surface's drag handle. */
 	readonly drag: AgentSurfaceHeaderDrag | null;
-	/**
-	 * Offers the location menu (default `true`). The phone sheet leaves it out: on a phone the
-	 * surface is always the sheet, so In pane, Float and Dock change nothing there.
-	 */
-	readonly showLocationMenu?: boolean;
-	readonly isSheet?: boolean;
+	readonly phoneMode: 'island' | 'floating' | null;
 }
 
 /** The location menu (In pane, Float, Dock), portalled to the document so nothing clips it. */
@@ -137,15 +132,15 @@ function AgentSurfaceLocationMenu(props: {
 	);
 }
 
-/**
- * The open surface's header (Rule 6): a sparkle badge and the title, then exactly two 26px
- * controls with equal icon centres: the location menu (In pane, Float, Dock; portalled to the
- * document so nothing clips it) and Minimize. The phone sheet has a grab handle
- * (`[data-agent-sheet-handle]`) and a `size-8` × button with `data-agent-dismiss-icon="close"`
- * and `aria-label="Minimize"`. While floating, the header drags the surface.
- */
+const headerControlClass =
+	'grid shrink-0 place-items-center rounded-md border border-wb-border bg-elevated text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
+
+/** Phones offer a single move between the page and the floating card. Wider windows also offer Dock. */
 export function AgentSurfaceHeader(props: AgentSurfaceHeaderProps): ReactElement {
-	const { drag, isSheet = false } = props;
+	const { drag, phoneMode } = props;
+	const phone = phoneMode !== null;
+	const inPage = phoneMode === 'island';
+	const MoveIcon = inPage ? PictureInPicture2Icon : PanelTopIcon;
 	return (
 		<div
 			data-agent-header=""
@@ -161,13 +156,6 @@ export function AgentSurfaceHeader(props: AgentSurfaceHeaderProps): ReactElement
 					})}
 			className="flex shrink-0 flex-col border-b border-wb-border py-2 pr-2.5 pl-3"
 		>
-			{isSheet ? (
-				<span
-					aria-hidden="true"
-					data-agent-sheet-handle=""
-					className="mx-auto mb-1.5 block h-1 w-10 rounded-full bg-border-strong"
-				/>
-			) : null}
 			<div className="flex items-center gap-2.5">
 				<span
 					aria-hidden="true"
@@ -178,24 +166,36 @@ export function AgentSurfaceHeader(props: AgentSurfaceHeaderProps): ReactElement
 				<span data-agent-title="" className="min-w-0 truncate text-sm font-bold text-foreground">
 					{props.title}
 				</span>
-				<div className="ml-auto flex shrink-0 items-center gap-1.5">
-					{props.showLocationMenu === false ? null : (
+				<div className={cn('ml-auto flex shrink-0 items-center', phone ? 'gap-2.5' : 'gap-1.5')}>
+					{phone ? (
+						<IconTooltip label={inPage ? 'Float over page' : 'Pin in page'} side="bottom">
+							<button
+								type="button"
+								aria-label={inPage ? 'Float agent' : 'Move agent to page'}
+								data-agent-control="phone-location"
+								className={cn(headerControlClass, 'sb-phone-hitbox size-9')}
+								onClick={() => props.onMove(inPage ? 'floating' : 'pane')}
+							>
+								<MoveIcon className="size-4" aria-hidden="true" />
+							</button>
+						</IconTooltip>
+					) : (
 						<AgentSurfaceLocationMenu location={props.location} onMove={props.onMove} />
 					)}
-					<IconTooltip label={isSheet ? 'Close (Esc)' : 'Minimize (Esc)'} side="bottom">
+					<IconTooltip label={phone ? 'Close (Esc)' : 'Minimize (Esc)'} side="bottom">
 						<button
 							type="button"
 							aria-label="Minimize"
 							aria-keyshortcuts="Escape"
 							data-agent-control="minimize"
-							data-agent-dismiss-icon={isSheet ? 'close' : 'minimize'}
+							data-agent-dismiss-icon={phone ? 'close' : 'minimize'}
 							className={cn(
-								'grid shrink-0 place-items-center rounded-md border border-wb-border bg-elevated text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
-								isSheet ? 'size-8' : 'size-agent-control',
+								headerControlClass,
+								phone ? 'sb-phone-hitbox size-9' : 'size-agent-control',
 							)}
 							onClick={props.onFold}
 						>
-							{isSheet ? (
+							{phone ? (
 								<XIcon className="size-4" aria-hidden="true" />
 							) : (
 								<SquareMinusIcon className="size-agent-control-icon" aria-hidden="true" />

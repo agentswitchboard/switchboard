@@ -87,17 +87,18 @@ function inboxCentral(props: {
 }): ReturnType<typeof scriptedCentral> {
 	return scriptedCentral({
 		reply: (sent: SentCall): ScriptedReply => {
-			if (sent.call === 'personSessionApproval' && sent.body['operation'] === 'readSessionApproval')
-				return missing;
-			if (sent.call === 'personSessionApproval' && typeof props.sessionListing === 'function')
-				return props.sessionListing();
-			if (sent.call === 'personSessionApproval')
+			if (sent.call === 'listOrganizationMachines')
+				return { kind: 'answer', body: { machines: [], next: null } };
+			if (sent.call === 'personSessionApproval') {
+				if (sent.body['operation'] === 'readSessionApproval') return missing;
+				if (typeof props.sessionListing === 'function') return props.sessionListing();
 				return (
 					props.sessionListing ?? {
 						kind: 'answer',
 						body: { result: 'refused', reason: { kind: 'notPermitted' } },
 					}
 				);
+			}
 			if (sent.call === 'listPersonApprovals') {
 				if (props.listing === 'unavailable')
 					return { kind: 'refuse', reason: { kind: 'centralFault' } };
@@ -176,6 +177,8 @@ function sessionCentral(
 			if (sent.call === 'readPersonApproval')
 				return { kind: 'answer', body: { kind: 'notVisible' } };
 			if (sent.call === 'listPersonApprovals') return { kind: 'answer', body: listedPage(false) };
+			if (sent.call === 'listOrganizationMachines')
+				return { kind: 'answer', body: { machines: [], next: null } };
 			return reply(sent);
 		},
 		...(holdReply === undefined ? {} : { holdReply }),

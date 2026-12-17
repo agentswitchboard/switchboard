@@ -70,6 +70,7 @@ export interface ApprovalsWorkbenchPanelProps
 			| 'dockOverrideSlot'
 			| 'dockOverrideMode'
 		> {
+	readonly machineLabels?: ReadonlyMap<string, string>;
 	readonly pendingLogins: readonly PendingMachineLoginRow[];
 	readonly deviceHref?: string;
 	readonly sessionJoins?: Pick<SessionJoinApprovalCardProps, 'onApprove' | 'onDecline'> & {
@@ -246,6 +247,7 @@ function WorkbenchCard({
 export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): ReactElement {
 	const {
 		requests,
+		machineLabels,
 		sessionActions,
 		sessionJoins,
 		pendingLogins,
@@ -273,6 +275,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 	const items = useMemo(
 		() =>
 			buildApprovalWorkbenchItems({
+				...(machineLabels === undefined ? {} : { machineLabels }),
 				requests,
 				pendingLogins,
 				sessionActions: sessionActions?.requests ?? [],
@@ -284,6 +287,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 			}),
 		[
 			requests,
+			machineLabels,
 			pendingLogins,
 			sessionActions?.requests,
 			sessionJoins?.requests,
@@ -486,6 +490,11 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 							<div data-approvals-stack="" className="min-h-0 min-w-0 sm:overflow-y-auto">
 								<div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 p-3 sm:p-5">
 									{phone ? null : topBanner}
+									{!phone && loading && selected === undefined ? (
+										<p role="status" className="py-6 text-center text-sm text-muted-foreground">
+											Loading approvals…
+										</p>
+									) : null}
 									{items.length === 0 && !loading && !unavailable ? (
 										<p className="text-sm text-muted-foreground">
 											Agent tool requests and questions in {props.organizationName} will appear

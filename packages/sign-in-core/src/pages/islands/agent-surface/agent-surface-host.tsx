@@ -217,6 +217,12 @@ function AgentSurfaceHostScope(
 		[stores],
 	);
 
+	const revealPhoneIsland = useCallback((): boolean => {
+		if (tier !== 'phone' || placement.location !== 'pane') return false;
+		window.scrollTo({ top: 0, behavior: 'instant' });
+		return true;
+	}, [tier, placement.location]);
+
 	const openSurface = useCallback(
 		(opener: Element | null): void => {
 			// Opened from the surface's own folded line, focus later returns to the trigger.
@@ -226,9 +232,10 @@ function AgentSurfaceHostScope(
 				!isInsideAgentSurface(opener, portalNode)
 					? opener
 					: null;
+			revealPhoneIsland();
 			updatePlacement({ openness: 'open' });
 		},
-		[portalNode, updatePlacement],
+		[portalNode, updatePlacement, revealPhoneIsland],
 	);
 
 	const foldSurface = useCallback((): void => {
@@ -427,8 +434,9 @@ function AgentSurfaceHostScope(
 	usePublishedValue(shellSlots, onShellSlotsChange);
 	usePublishedValue(slots.workbench, onWorkbenchSlotsChange);
 
+	const initialFocusPending = useRef(initialOpen);
 	const subscribePortal = useCallback(() => {
-		if (!initialOpen || !portalNode) return () => {};
+		if (!initialFocusPending.current || !portalNode) return () => {};
 		// The sibling shell may attach the portal in the next commit.
 		const observer = new MutationObserver(focusWhenAttached);
 		function focusWhenAttached(): void {
@@ -436,12 +444,13 @@ function AgentSurfaceHostScope(
 			const input = portalNode.querySelector<HTMLElement>('[data-agent-surface-autofocus]');
 			if (!input) return;
 			observer.disconnect();
-			input.focus();
+			initialFocusPending.current = false;
+			input.focus({ preventScroll: revealPhoneIsland() });
 		}
 		observer.observe(portalNode.ownerDocument.body, { childList: true, subtree: true });
 		focusWhenAttached();
 		return () => observer.disconnect();
-	}, [initialOpen, portalNode]);
+	}, [portalNode, revealPhoneIsland]);
 	useSyncExternalStore(subscribePortal, noSnapshot, noSnapshot);
 
 	const activeCardKind = currentCardKind ?? exchange.preview?.proposedCard?.cardKind ?? null;

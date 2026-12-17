@@ -218,6 +218,8 @@ export function SessionActionApprovalCard(props: SessionActionApprovalCardProps)
 		technicalRows.push(identifierDetail('Machine ID', request.machineLabel));
 	} else {
 		rows.push({ label: 'Machine', value: request.machineLabel });
+		if (request.machineId !== undefined)
+			technicalRows.push(identifierDetail('Machine ID', request.machineId));
 	}
 	if (request.consumedAt !== null) {
 		rows.push({

@@ -392,6 +392,33 @@ function requireTabBar(): HTMLElement {
 }
 
 describe('SwitchboardShell phone chrome in a real browser', () => {
+	it('scrolls a lower form field clear of the fixed phone tabs', async (): Promise<void> => {
+		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+		mountInBrowser(
+			createElement(
+				SwitchboardShell,
+				buildLiveShellProps({ activeRoute: 'people' }),
+				createElement(
+					'form',
+					null,
+					createElement('div', { className: 'min-h-screen' }),
+					createElement('input', { type: 'email', 'aria-label': 'New member email' }),
+					createElement('button', { type: 'submit', className: 'block h-11' }, 'Invite member'),
+				),
+			),
+		);
+		const input = page.getByRole('textbox', { name: 'New member email' }).element();
+		const tabBar = requireTabBar();
+		expect(input.getBoundingClientRect().top).toBeGreaterThan(window.innerHeight);
+
+		input.scrollIntoView({ block: 'nearest' });
+
+		expect(window.scrollY).toBeGreaterThan(0);
+		expect(input.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+			tabBar.getBoundingClientRect().top,
+		);
+	});
+
 	it('shows an uncluttered top bar, icon-anchored tab badge and no horizontal overflow at 390px', async () => {
 		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
 		const onOpenCommandBar = vi.fn();
@@ -413,6 +440,11 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 			requireElement(topBar.querySelector('[data-sb-page-title]'), 'the phone page title')
 				.textContent,
 		).toBe('Approvals');
+		for (const name of ['Open menu', 'Ask Switchboard']) {
+			const rect = page.getByRole('button', { name }).element().getBoundingClientRect();
+			expect(rect.width).toBe(44);
+			expect(rect.height).toBe(44);
+		}
 		// Rule 2: the pending-approvals signal chip rides the phone bar too.
 		const phoneApprovalsChip = requireElement(
 			topBar.querySelector('[data-sb-topbar-chip="approvals"]'),

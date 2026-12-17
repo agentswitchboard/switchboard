@@ -137,7 +137,10 @@ describe('Desktop view switches', () => {
 				expect(bar.querySelectorAll('[title]')).toHaveLength(0);
 				expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
 				const bounds = trigger.getBoundingClientRect();
-				if (width < 1360) {
+				if (width <= 1024) {
+					expect(bounds.width).toBeCloseTo(Math.max(140, width * 0.22), 0);
+					expect(bar.getBoundingClientRect().right - bounds.right).toBeGreaterThanOrEqual(15);
+				} else if (width < 1360) {
 					expect(bounds.width).toBe(300);
 					expect(bar.getBoundingClientRect().right - bounds.right).toBeGreaterThanOrEqual(15);
 				} else {

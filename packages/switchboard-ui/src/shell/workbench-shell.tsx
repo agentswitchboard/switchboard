@@ -1,5 +1,5 @@
 import { cn } from 'cn';
-import { ArrowLeftIcon, PanelRightIcon } from 'lucide-react';
+import { ArrowLeftIcon, InfoIcon, PanelRightIcon } from 'lucide-react';
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import { Button } from '../ui/button';
@@ -167,6 +167,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 	// open the inspector drawer or sheet.
 	const hasInspectorToggle = tier === 'full' ? hasInspector && !hasDockOverride : hasInspectorSheet;
 	const inspectorShown = tier === 'full' ? fullInspectorShown : inspectorOpen;
+	const InspectorIcon = tier === 'phone' ? InfoIcon : PanelRightIcon;
 	const inspectorToggle: ReactNode = hasInspectorToggle ? (
 		<IconTooltip label={inspectorLabel} side="bottom">
 			<button
@@ -188,7 +189,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 					changeInspectorOpen(!inspectorOpen);
 				}}
 			>
-				<PanelRightIcon className="size-4" aria-hidden="true" />
+				<InspectorIcon className="size-4" aria-hidden="true" />
 			</button>
 		</IconTooltip>
 	) : null;
@@ -261,8 +262,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 				/>
 			)}
 			{!showReader && isPresentNode(props.paneSlot) ? (
-				// A phone showing the list keeps the slot mounted, taking no room, so whatever it holds
-				// (the agent surface's anchor, which a phone draws as a bottom sheet) never detaches.
+				// Keep the pane slot attached while the phone shows only the list.
 				<div data-wb-pane-slot="" className="contents">
 					{props.paneSlot}
 				</div>
@@ -298,7 +298,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 													changeInspectorOpen(true);
 												}}
 											>
-												<PanelRightIcon aria-hidden="true" />
+												<InspectorIcon className="size-4" aria-hidden="true" />
 												{inspectorLabel}
 											</Button>
 										) : null}

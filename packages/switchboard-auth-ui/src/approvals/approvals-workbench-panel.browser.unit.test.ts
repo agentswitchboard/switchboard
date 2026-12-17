@@ -42,6 +42,8 @@ function mount(
 			ApprovalsWorkbenchPanelProps,
 			| 'requests'
 			| 'pendingLogins'
+			| 'machineLabels'
+			| 'sessionActions'
 			| 'waitingCountIncomplete'
 			| 'historyCountIncomplete'
 			| 'deviceHref'
@@ -482,6 +484,55 @@ it.each([
 	},
 );
 
+it('offers one named machine for a session admission and a provider approval on the same host', async (): Promise<void> => {
+	const machineId = '019a3dce-2000-7000-8000-0000000000a1';
+	const machineLabel = 'Build host A';
+	mount(undefined, true, undefined, {
+		pendingLogins: [],
+		machineLabels: new Map([[machineId, machineLabel]]),
+		requests: [
+			{
+				...approval('provider', 'Review build'),
+				originKind: 'machine_session',
+				workspaceId: 'workspace-1',
+				workspace: 'Research',
+				machineId,
+			},
+		],
+		sessionActions: {
+			requests: [
+				{
+					kind: 'sessionAction',
+					requestId: 'admit',
+					machineId,
+					machineLabel,
+					workspaceId: 'workspace-1',
+					workspace: 'Research',
+					expiresLabel: '2m',
+					status: 'waiting',
+					decidedAt: null,
+					consumedAt: null,
+					subject: {
+						kind: 'sessionAdmission',
+						harness: 'codex',
+						agentSessionId: '019a3dce-2000-7000-8000-0000000000b2',
+					},
+				},
+			],
+			busyRequestIds: new Set<string>(),
+			onDecide: vi.fn(),
+		},
+	});
+	expect(element('[data-approval-row="admit"]').textContent).toContain('Codex · Build host A');
+	expect(element('[data-approval-row="provider"]').textContent).toContain(machineLabel);
+	await userEvent.click(page.getByRole('button', { name: 'Machine', exact: true }));
+	const option = page.getByRole('menuitemradio', { name: machineLabel, exact: true });
+	await expect.element(option).toBeVisible();
+	expect(page.getByRole('menuitemradio').elements()).toHaveLength(2);
+	await userEvent.click(option);
+	expect(shown()).toEqual(['admit', 'provider']);
+});
+
 it('fits three icon tabs with two-digit counts on a phone', async (): Promise<void> => {
 	await page.viewport(390, 844);
 	mount(undefined, true, undefined, {
@@ -494,7 +545,13 @@ it('fits three icon tabs with two-digit counts on a phone', async (): Promise<vo
 	await expect.element(page.getByRole('tab', { name: 'Waiting 12' })).toBeVisible();
 	await document.fonts.ready;
 	const tabList = element('[aria-label="Filter by status"]');
-	expect(tabList.getBoundingClientRect().height).toBe(28);
+	const listRect = tabList.getBoundingClientRect();
+	const indicatorRect = element(
+		'[aria-label="Filter by status"] [data-slot="tabs-indicator"]',
+	).getBoundingClientRect();
+	expect(listRect.height).toBeGreaterThanOrEqual(48);
+	expect(indicatorRect.top).toBeGreaterThanOrEqual(listRect.top + 1);
+	expect(indicatorRect.bottom).toBeLessThanOrEqual(listRect.bottom - 1);
 	const tabs = tabList.querySelectorAll('[role="tab"]');
 	expect(Array.from(tabs, (tab: Element): string | null => tab.textContent)).toEqual([
 		'Waiting 12',
@@ -502,6 +559,10 @@ it('fits three icon tabs with two-digit counts on a phone', async (): Promise<vo
 		'All 60',
 	]);
 	for (const tab of tabs) {
+		const tabRect = tab.getBoundingClientRect();
+		expect(tabRect.height).toBeGreaterThanOrEqual(44);
+		expect(tabRect.top).toBeGreaterThanOrEqual(listRect.top + 1);
+		expect(tabRect.bottom).toBeLessThanOrEqual(listRect.bottom - 1);
 		expect(tab.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
 		expect(tab.clientWidth).toBeGreaterThan(0);
 		expect(tab.scrollWidth).toBeLessThanOrEqual(tab.clientWidth);
