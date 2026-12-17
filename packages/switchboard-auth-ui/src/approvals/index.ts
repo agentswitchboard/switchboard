@@ -117,6 +117,7 @@ export {
 export { type ApprovalWorkbenchContext } from './approvals-workbench-context-pane';
 export {
 	buildApprovalWorkbenchItems,
+	composerApprovalSummaryItems,
 	emptyApprovalsQueueFilters,
 	matchesApprovalWorkbenchFilters,
 	remainingApprovalMinutes,

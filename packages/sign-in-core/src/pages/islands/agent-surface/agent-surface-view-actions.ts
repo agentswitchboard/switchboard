@@ -7,6 +7,7 @@ import type { AgentViewAction, PublishedAgentLocation } from './use-agent-locati
 const pages = {
 	approvals: '/approvals',
 	workspaces: '/organization-admin',
+	machines: '/machines',
 	people: '/people',
 	security: '/me',
 } as const satisfies Record<ComposerDestination, string>;

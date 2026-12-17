@@ -42,6 +42,12 @@ const DESTINATION_ENTRIES: readonly DestinationEntry[] = [
 		href: '/organization-admin',
 		terms: ['workspaces'],
 	},
+	{
+		destination: 'machines',
+		label: 'Go to Machines',
+		href: '/machines',
+		terms: ['machines', 'enrolled machines', 'hosts'],
+	},
 	{ destination: 'people', label: 'Go to People', href: '/people', terms: ['people', 'members'] },
 	{
 		destination: 'security',
@@ -54,7 +60,7 @@ const DESTINATION_ENTRIES: readonly DestinationEntry[] = [
 /** Shortest prefix that offers a destination, so a single letter does not list everything. */
 const MIN_PREFIX_LENGTH = 2;
 
-/** Destinations this person may open: Workspaces only for owners, People and Security when listed. */
+/** Destinations this person may open: Workspaces only for owners, Machines, People and Security when listed. */
 function availableDestinations(navigation: SignedInNavigationState): readonly DestinationEntry[] {
 	return DESTINATION_ENTRIES.filter((entry) => {
 		switch (entry.destination) {
@@ -62,10 +68,14 @@ function availableDestinations(navigation: SignedInNavigationState): readonly De
 				return true;
 			case 'workspaces':
 				return navigation.showOrganizationAdmin;
+			case 'machines':
+				return navigation.destinations.includes('/machines');
 			case 'people':
 				return navigation.destinations.includes('/people');
 			case 'security':
 				return navigation.destinations.includes('/me');
+			default:
+				return entry.destination satisfies never;
 		}
 	});
 }

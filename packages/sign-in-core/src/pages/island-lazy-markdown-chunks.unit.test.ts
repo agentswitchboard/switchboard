@@ -24,6 +24,7 @@ import { pageAssetResponse } from './page-document';
 const sourcesByPath = new Map(signInPageJsAssets);
 
 /** Code only the floating composer carries (its `data-sb-compose-state` attribute). */
+const detailDrawerMarker = 'data-agent-detail-drawer';
 const composerMarker = 'data-sb-compose-state';
 /** Code only the TipTap/ProseMirror editor carries (ProseMirror's own editor class name). */
 const tiptapMarker = 'ProseMirror';
@@ -88,6 +89,8 @@ describe('lazy Markdown composer chunks', () => {
 			const onDemand = closure(entryPath, 'static-and-dynamic');
 
 			// Assert
+			expect(assetsContaining(firstLoad, detailDrawerMarker)).toEqual([]);
+			expect(assetsContaining(onDemand, detailDrawerMarker)).toHaveLength(1);
 			expect(assetsContaining(firstLoad, composerMarker)).toEqual([]);
 			expect(assetsContaining(firstLoad, tiptapMarker)).toEqual([]);
 			expect(assetsContaining(onDemand, composerMarker).length).toBeGreaterThan(0);
@@ -167,6 +170,7 @@ it.each(['me', 'people', 'approvals', 'organization-admin', 'machines'])(
 	(route) => {
 		const paths = signedInFirstLoad(route);
 		for (const marker of [
+			detailDrawerMarker,
 			'react-flow__pane',
 			'data-sb-topology-canvas',
 			signInTopologyStylesheetPath,

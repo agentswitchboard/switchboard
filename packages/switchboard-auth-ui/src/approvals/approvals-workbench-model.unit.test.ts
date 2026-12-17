@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import type { ApprovalRequestRecord } from './approval-schema';
 import {
 	buildApprovalWorkbenchItems,
+	composerApprovalSummaryItems,
 	emptyApprovalsQueueFilters,
 	matchesApprovalWorkbenchFilters,
 	remainingApprovalMinutes,
@@ -265,4 +266,75 @@ it('uses only known full-access details and keeps CLI and external origins disti
 				matchesApprovalWorkbenchFilters(item, { ...emptyApprovalsQueueFilters, query }),
 			),
 		).toEqual([items[0]]);
+});
+
+it('projects only waiting rows from all six sources and keeps every workspace and the device link local', () => {
+	const items = buildApprovalWorkbenchItems({
+		requests: [
+			approval,
+			{ ...approval, requestId: 'old', status: 'decided' },
+			{
+				kind: 'providerQuestion',
+				requestId: 'question',
+				expiresLabel: '5m',
+				status: 'waiting',
+				offer: { prompt: 'Ready?', fields: [] },
+			},
+		],
+		sessionActions: [admission],
+		sessionJoins: [
+			{
+				requestId: 'join',
+				sessionId: 'direct',
+				machineLabel: 'Build host A',
+				workspaceId: 'id',
+				workspaceName: 'team',
+				status: 'waiting',
+				expiresLabel: '9m',
+				harness: 'codex',
+			},
+		],
+		pendingLogins: [{ machineLabel: 'Build host A', userCode: 'WDJB-MJHT' }],
+		externalRequests: [
+			{
+				requestId: 'tool',
+				originKind: 'mcp_tool_call',
+				status: 'waiting',
+				workspace: 'project',
+				renderCard: () => {
+					throw new Error('Unexpected render');
+				},
+			},
+		],
+	});
+	const summaries = composerApprovalSummaryItems(
+		items.map((item) =>
+			item.requestId === 'admit'
+				? { ...item, workspaces: [...item.workspaces, { id: 'second', name: 'Staging' }] }
+				: item,
+		),
+		'/device?from=test#review',
+	);
+	expect(summaries).toHaveLength(6);
+	expect(summaries).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				kind: 'machine-login',
+				id: 'WDJB-MJHT',
+				title: 'Build host A',
+				workspaceIds: [],
+				href: '/device?from=test&user_code=WDJB-MJHT#review',
+			}),
+			expect.objectContaining({
+				kind: 'session-action',
+				badgeLabel: 'Session admission',
+				workspaceIds: ['team-id', 'second'],
+				subtitle: 'Cursor · Lab Mac · team-id, Staging',
+			}),
+			expect.objectContaining({ kind: 'provider-approval', title: 'Review build' }),
+			expect.objectContaining({ kind: 'provider-question', title: 'Ready?' }),
+			expect.objectContaining({ kind: 'session-join', badgeLabel: 'CLI session' }),
+			expect.objectContaining({ kind: 'external', id: 'tool' }),
+		]),
+	);
 });

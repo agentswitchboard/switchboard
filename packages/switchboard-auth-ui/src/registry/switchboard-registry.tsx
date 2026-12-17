@@ -16,6 +16,8 @@ import {
 	InfoIcon,
 	KeyRoundIcon,
 	LaptopIcon,
+	MessageSquareIcon,
+	TerminalIcon,
 	LayersIcon,
 	ShieldAlertIcon,
 	ShieldCheckIcon,
@@ -38,9 +40,27 @@ import type {
 	SwitchboardSection,
 } from '../catalog/switchboard-catalog';
 
+const approvalPresentation = {
+	'machine-login': { icon: LaptopIcon, label: 'Machine login' },
+	'session-action': { icon: TerminalIcon, label: 'Session action' },
+	'session-join': { icon: TerminalIcon, label: 'CLI session' },
+	'provider-approval': { icon: ShieldCheckIcon, label: 'Tool approval' },
+	'provider-question': { icon: MessageSquareIcon, label: 'Question' },
+	external: { icon: ShieldCheckIcon, label: 'External' },
+};
+export type ComposerApprovalSummaryKind = keyof typeof approvalPresentation;
+export type ComposerPendingApprovalsState =
+	| 'loaded'
+	| 'partial'
+	| 'loading'
+	| 'unavailable'
+	| 'unmounted';
 export interface ComposerApprovalSummaryItem {
 	readonly id: string;
-	readonly kind: 'machine-login';
+	readonly kind: ComposerApprovalSummaryKind;
+	readonly badgeLabel?: string;
+	readonly href?: string;
+	readonly workspaceIds?: readonly string[];
 	readonly title: string;
 	readonly workspaceId?: string;
 	readonly subtitle?: string;
@@ -70,6 +90,9 @@ export interface SwitchboardComposerCallbacks {
 	/** Trusted workspace records from client state; used to display friendly workspace names. */
 	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
 	/** Pending approvals rendered by `approvalSummaryList`. */
+	readonly pendingApprovalsState?: ComposerPendingApprovalsState;
+	readonly onOpenApproval?: (approvalId: string) => void;
+	readonly onNavigate?: (href: string) => void;
 	readonly pendingApprovals?: readonly ComposerApprovalSummaryItem[];
 }
 
@@ -130,6 +153,13 @@ function describeApprovalSummaryItem(
 		knownWorkspaces?.find((ws) => ws.id === workspaceId)?.name ?? formatShortId(workspaceId);
 	return `Workspace ${workspaceName}`;
 }
+
+const approvalNotices = {
+	unknown: ['Unknown workspace', 'Workspace not recognized.'],
+	unmounted: ['Approvals page', 'Pending approvals load on the Approvals page.'],
+	loading: ['Loading', 'Loading pending approvals…'],
+	unavailable: ['Unavailable', "Approvals couldn't be loaded right now."],
+} as const;
 
 const TIMELINE_DOT_CLASS: Readonly<Record<'neutral' | 'info' | 'warning' | 'destructive', string>> =
 	{
@@ -240,16 +270,42 @@ export function SwitchboardSectionRenderer({
 		case 'liveAgentsList':
 			return <LiveAgentsList section={section} callbacks={callbacks} />;
 		case 'approvalSummaryList': {
-			const matching = pendingApprovals.filter((item) => {
-				if (section.filter === 'machine-login' && item.kind !== 'machine-login') {
-					return false;
-				}
-				if (section.workspaceId !== null && item.workspaceId !== section.workspaceId) {
-					return false;
-				}
-				return true;
-			});
 			const trimmedWorkspaceId = section.workspaceId?.trim();
+			const scoped = trimmedWorkspaceId
+				? pendingApprovals.filter(
+						(item) =>
+							item.workspaceId === trimmedWorkspaceId ||
+							item.workspaceIds?.includes(trimmedWorkspaceId),
+					)
+				: pendingApprovals;
+			const unknownWorkspace =
+				trimmedWorkspaceId &&
+				callbacks.knownWorkspaces !== undefined &&
+				!callbacks.knownWorkspaces.some((ws) => ws.id === trimmedWorkspaceId) &&
+				scoped.length === 0;
+			const state = unknownWorkspace ? 'unknown' : (callbacks.pendingApprovalsState ?? 'unmounted');
+			if (state !== 'loaded' && state !== 'partial') {
+				const [label, message] = approvalNotices[state];
+				return (
+					<div className="flex flex-col items-start gap-2">
+						<Badge variant={state === 'unavailable' ? 'warning' : 'neutral'}>{label}</Badge>
+						<p className="text-xs text-muted-foreground">{message}</p>
+						{callbacks.onNavigate && (state === 'unavailable' || state === 'unmounted') ? (
+							<Button
+								type="button"
+								variant="outline"
+								size="xs"
+								phoneHitbox
+								onClick={() => callbacks.onNavigate?.('/approvals')}
+							>
+								Open Approvals
+							</Button>
+						) : null}
+					</div>
+				);
+			}
+			const matching =
+				section.filter === 'all' ? scoped : scoped.filter((item) => item.kind === 'machine-login');
 			const workspaceLabel =
 				trimmedWorkspaceId === undefined || trimmedWorkspaceId.length === 0
 					? undefined
@@ -268,16 +324,26 @@ export function SwitchboardSectionRenderer({
 							)}
 						</span>
 						<Badge variant={matching.length > 0 ? 'warning' : 'neutral'}>
-							{String(matching.length)} pending
+							{String(matching.length)}
+							{state === 'partial' ? '+' : ''} pending
 						</Badge>
 					</div>
-					{matching.length === 0 ? (
+					{state === 'partial' ? (
+						<p className="text-xs text-muted-foreground">
+							Showing loaded pending approvals; additional requests may be waiting or unavailable on
+							Approvals.
+						</p>
+					) : null}
+					{matching.length === 0 && state === 'loaded' ? (
 						<p className="rounded-lg border border-border-subtle bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground">
 							No matching pending approvals.
 						</p>
 					) : (
 						<ul className="flex flex-col gap-2">
 							{matching.map((item) => {
+								const { icon: ApprovalIcon, label } = approvalPresentation[item.kind];
+								const open =
+									item.kind === 'machine-login' ? callbacks.onNavigate : callbacks.onOpenApproval;
 								const subtext = describeApprovalSummaryItem(item, callbacks.knownWorkspaces);
 								return (
 									<li
@@ -285,7 +351,7 @@ export function SwitchboardSectionRenderer({
 										className="flex items-center gap-3 rounded-lg border border-border-subtle bg-card/50 px-3.5 py-2.5"
 									>
 										<EntityIconBox>
-											<LaptopIcon className="size-4" aria-hidden="true" />
+											<ApprovalIcon className="size-4" aria-hidden="true" />
 										</EntityIconBox>
 										<div className="flex min-w-0 flex-1 flex-col">
 											<span className="truncate text-sm font-semibold text-foreground">
@@ -295,7 +361,21 @@ export function SwitchboardSectionRenderer({
 												<span className="truncate text-xs text-faint-foreground">{subtext}</span>
 											)}
 										</div>
-										<Badge variant="neutral">Machine login</Badge>
+										<Badge variant="neutral">{item.badgeLabel ?? label}</Badge>
+										{open ? (
+											<Button
+												type="button"
+												variant="outline"
+												size="xs"
+												phoneHitbox
+												aria-label={`Open ${item.title}`}
+												onClick={() =>
+													open(item.kind === 'machine-login' ? (item.href ?? '/device') : item.id)
+												}
+											>
+												Open
+											</Button>
+										) : null}
 									</li>
 								);
 							})}

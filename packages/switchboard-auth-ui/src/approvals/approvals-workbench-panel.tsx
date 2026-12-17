@@ -36,6 +36,7 @@ import {
 import { useDecidedApprovalGrace } from './use-decided-approval-grace';
 
 export interface ApprovalWorkbenchLocation {
+	readonly items: readonly ApprovalWorkbenchItem[];
 	readonly selected: ApprovalWorkbenchItem | undefined;
 	readonly visible: readonly ApprovalWorkbenchItem[];
 	readonly status: M2ApprovalsStatusFilter;
@@ -407,7 +408,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 			className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col', !showReader && '*:*:grow')}
 		>
 			<h1 className="sr-only">Approvals</h1>
-			{props.renderLocation?.({ selected, visible, status, reveal, filter })}
+			{props.renderLocation?.({ items, selected, visible, status, reveal, filter })}
 			<WorkbenchShell
 				listLabel="Queue"
 				inspectorLabel="Context"

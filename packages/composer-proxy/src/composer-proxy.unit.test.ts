@@ -10,7 +10,11 @@ import { consumeTaskStream } from '@agent-collaboration/switchboard-genui';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { GOLDEN_30_INTENTS } from './eval/golden-30-intents.js';
+import {
+	GOLDEN_30_INTENTS,
+	GOLDEN_EVAL_INTENTS,
+	GOLDEN_REGRESSION_INTENTS,
+} from './eval/golden-30-intents.js';
 import { formatComposerEvalMarkdown, runComposerEvalSuite } from './eval/run-eval.js';
 import { buildComposerTaskSystemPrompt } from './prompt-catalog.js';
 import { createStreamingComposedViewEmitter } from './streaming-json-emitter.js';
@@ -118,6 +122,10 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		expect(first).toContain('keyValueList');
 		expect(first).toContain('timelineList');
 		for (const phrase of [
+			'clarifyChoices',
+			'approvalFilter',
+			'boardFilter',
+			'machines',
 			'boardInboxList',
 			'liveAgentsList',
 			'location.knownThreads',
@@ -162,7 +170,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 			},
 		});
 		const schema = anthropicBody.response_format.json_schema.schema;
-		expect(countFlatUnions(schema)).toBe(1);
+		expect(countFlatUnions(schema)).toBe(0);
 		expect(new TextEncoder().encode(JSON.stringify(schema)).byteLength).toBeLessThanOrEqual(3600);
 		expect(anthropicBody.messages[0].content).toEqual([
 			{
@@ -331,10 +339,28 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		const trigger: { emitSecond: (() => void) | null } = { emitSecond: null };
 		let secondChunkDelivered = false;
 
-		const firstPart =
-			'{"mode":"detail-drawer","drawerSize":"md","reply":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"fills":[],"viewActions":[],"sections":[{"kind":"keyValueList","title":"Metadata","items":[{"label":"Workspace ID","value":"ws-staging","monospace":true}]},';
-		const secondPart =
-			'{"kind":"timelineList","title":"Recent events","entries":[{"timestamp":"2m ago","label":"Checked","detail":"","tone":"info"}]}]}';
+		const { sections, ...header } = encodeProviderWireEnvelope({
+			mode: 'detail-drawer',
+			drawerSize: 'md',
+			reply: '',
+			proposeCard: null,
+			fills: [],
+			viewActions: [],
+			sections: [
+				{
+					kind: 'keyValueList',
+					title: 'Metadata',
+					items: [{ label: 'Workspace ID', value: 'ws-staging', monospace: true }],
+				},
+				{
+					kind: 'timelineList',
+					title: 'Recent events',
+					entries: [{ timestamp: '2m ago', label: 'Checked', detail: null, tone: 'info' }],
+				},
+			],
+		});
+		const firstPart = `${JSON.stringify(header).slice(0, -1)},"sections":[${JSON.stringify(sections[0])},`;
+		const secondPart = `${JSON.stringify(sections[1])}]}`;
 
 		const gatedUpstreamStream = new ReadableStream<Uint8Array>({
 			start(controller): void {
@@ -503,12 +529,49 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		expect(buffered).toEqual({ ok: true, lines: [...pushed.lines, '{"type":"done"}'], view });
 	});
 
+	const [baseSection] = encodeProviderWireEnvelope({
+		mode: 'show',
+		drawerSize: null,
+		reply: '',
+		proposeCard: null,
+		fills: [],
+		viewActions: [],
+		sections: [{ kind: 'approvalSummaryList', filter: 'all', workspaceId: null }],
+	}).sections;
 	it.each([
 		{ drawerSize: null },
 		{ proposeCard: null },
-		{ sections: [{ kind: 'approvalSummaryList', filter: 'all', workspaceId: null }] },
-		{ sections: [{ kind: 'approvalSummaryList', filter: 'needs-you', workspaceId: '' }] },
-		{ sections: [{ kind: 'boardInboxList', filter: 'machine-login', workspaceId: '' }] },
+		{ sections: [{ ...baseSection, workspaceId: null }] },
+		{ sections: [{ ...baseSection, approvalFilter: '', boardFilter: 'needs-you' }] },
+		{
+			sections: [
+				{
+					...baseSection,
+					kind: 'boardInboxList',
+					boardFilter: '',
+					approvalFilter: 'machine-login',
+				},
+			],
+		},
+		{
+			sections: [
+				{
+					...baseSection,
+					kind: 'clarifyChoices',
+					question: 'Which?',
+					choices: [
+						{
+							targetKind: 'general',
+							targetTitle: 'Machines',
+							targetSubtitle: '',
+							actionLabel: 'Show',
+							destructive: false,
+							refinedPrompt: 'Show enrolled machines',
+						},
+					],
+				},
+			],
+		},
 	])(
 		'rejects legacy nulls and cross-kind filters before publishing the invalid field %#',
 		async (fields) => {
@@ -568,7 +631,20 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 				],
 			}),
 			// Truncated JSON after valid root & section
-			'{"mode":"show","drawerSize":"","reply":"Truncated","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"fills":[],"viewActions":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}',
+			JSON.stringify({
+				...emptyWire,
+				reply: 'Truncated',
+				sections: [
+					{
+						...baseSection,
+						kind: 'statusNotice',
+						tone: 'info',
+						title: 'A',
+						detail: 'B',
+						approvalFilter: '',
+					},
+				],
+			}).slice(0, -2),
 		];
 
 		for (const payload of invalidPayloads) {
@@ -602,10 +678,11 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		}
 	});
 
-	it('passes all 30 Lane D golden intents offline (including detail-drawer) and enforces split <2000ms first-frame / <3000ms full-stream p95 budgets', async () => {
+	it('passes all 32 Lane D golden intents offline (including detail-drawer) and enforces split <2000ms first-frame / <3000ms full-stream p95 budgets', async () => {
 		expect(GOLDEN_30_INTENTS).toHaveLength(30);
+		expect(GOLDEN_REGRESSION_INTENTS).toHaveLength(2);
 		const byPrompt = new Map(
-			GOLDEN_30_INTENTS.map((intent) => [intent.request.prompt, intent.referenceView]),
+			GOLDEN_EVAL_INTENTS.map((intent) => [intent.request.prompt, intent.referenceView]),
 		);
 
 		const mockFetch: FetchLike = async (_url, init) => {
@@ -642,8 +719,8 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		});
 
 		expect(fastReport.model).toBe('anthropic/claude-haiku-5.5');
-		expect(fastReport.totalIntents).toBe(30);
-		expect(fastReport.passedIntents).toBe(30);
+		expect(fastReport.totalIntents).toBe(32);
+		expect(fastReport.passedIntents).toBe(32);
 		expect(fastReport.zodValidityRate).toBe(1);
 		expect(fastReport.zeroProseLeakageRate).toBe(1);
 		expect(fastReport.p50FirstFrameMs).toBeGreaterThanOrEqual(0);

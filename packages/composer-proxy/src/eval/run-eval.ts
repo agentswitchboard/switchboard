@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 
 import {
 	SwitchboardTaskStreamFrameSchema,
-	type SwitchboardReadOnlySection,
+	type SwitchboardSection,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import {
 	consumeTaskStream,
@@ -18,7 +18,7 @@ import {
 	type FetchLike,
 } from '../upstream-client.js';
 import { handleComposerProxyRequest } from '../worker.js';
-import { GOLDEN_30_INTENTS, type GoldenEvalIntent } from './golden-30-intents.js';
+import { GOLDEN_EVAL_INTENTS, type GoldenEvalIntent } from './golden-30-intents.js';
 
 export interface ComposerEvalIntentResult {
 	readonly id: string;
@@ -150,7 +150,7 @@ interface SemanticIntentCheck {
 
 function checkIntentSemantics(
 	intent: GoldenEvalIntent,
-	view: CompletedTaskAnswer<string, string, SwitchboardReadOnlySection>,
+	view: CompletedTaskAnswer<string, string, SwitchboardSection>,
 ): SemanticIntentCheck {
 	const modeMatched = view.mode === intent.expectedMode;
 	const reasons: string[] = [];
@@ -171,7 +171,7 @@ function checkIntentSemantics(
 
 	let requiredSectionsMatched = true;
 	if (intent.requiredSectionKinds !== undefined && intent.requiredSectionKinds.length > 0) {
-		if (view.mode === 'show' || view.mode === 'detail-drawer') {
+		if (view.mode === 'show' || view.mode === 'clarify' || view.mode === 'detail-drawer') {
 			const presentKinds = new Set(view.sections.map((section) => section.kind));
 			const missing = intent.requiredSectionKinds.filter((kind) => !presentKinds.has(kind));
 			requiredSectionsMatched = missing.length === 0;
@@ -184,6 +184,23 @@ function checkIntentSemantics(
 		}
 	}
 
+	for (const expected of intent.expectedViewActions ?? []) {
+		if (
+			!view.viewActions.some(
+				(action) => action.kind === expected.kind && action.page === expected.page,
+			)
+		)
+			reasons.push(`Missing go-to-page ${expected.page}`);
+	}
+	for (const section of view.sections) {
+		if (intent.forbiddenSectionKinds?.includes(section.kind))
+			reasons.push(`Forbidden section: ${section.kind}`);
+		if (
+			section.kind === 'approvalSummaryList' &&
+			intent.forbiddenApprovalFilters?.includes(section.filter)
+		)
+			reasons.push(`Forbidden approval filter: ${section.filter}`);
+	}
 	const escalationAllowed = intent.expectedMode === 'propose' || intent.allowEscalation === true;
 	const hasProposalOrEscalation =
 		view.mode === 'propose' || view.proposedCard !== null || view.fills.length > 0;
@@ -316,7 +333,7 @@ async function evaluateOneIntent(
 export async function runComposerEvalSuite(
 	options: RunComposerEvalOptions,
 ): Promise<ComposerEvalReport> {
-	const intents = options.intents ?? GOLDEN_30_INTENTS;
+	const intents = options.intents ?? GOLDEN_EVAL_INTENTS;
 	const results = await Promise.all(
 		intents.map(async (intent) => await evaluateOneIntent(intent, options)),
 	);
@@ -326,6 +343,7 @@ export async function runComposerEvalSuite(
 	const forbiddenEscalationCount = results.filter((item) => item.forbiddenEscalation).length;
 	const passedIntents = results.filter(
 		(item) =>
+			item.failureReason === undefined &&
 			item.zodValid &&
 			item.zeroProseLeakage &&
 			item.modeMatched &&
@@ -376,7 +394,7 @@ export async function runComposerEvalSuite(
 
 export function formatComposerEvalMarkdown(report: ComposerEvalReport): string {
 	return [
-		`# Lane D 30-Intent Composer Eval Report`,
+		`# Lane D ${report.totalIntents}-Intent Composer Eval Report`,
 		'',
 		`- **Model:** \`${report.model}\``,
 		`- **Upstream:** \`${report.upstreamUrl}\``,

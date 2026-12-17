@@ -13,6 +13,10 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
 		},
+		"./detail-drawer": {
+			"types": "./dist/detail-drawer.d.ts",
+			"import": "./dist/detail-drawer.js"
+		},
 		"./composer": {
 			"types": "./dist/composer.d.ts",
 			"import": "./dist/composer.js"

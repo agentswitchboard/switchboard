@@ -3,7 +3,10 @@ import * as React from 'react';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import type { PublishedAgentLocation } from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
+import {
+	publicAgentLocation,
+	type PublishedAgentLocation,
+} from '#sign-in-core/pages/islands/agent-surface/use-agent-location';
 import {
 	allowDeclineId,
 	allowOptionId,
@@ -618,7 +621,7 @@ it('reveals loaded decisions in place and keeps machine codes and request bodies
 	await setFilter('machine-login');
 	expect(read()?.selection).toBeNull();
 	expect(read()?.visibleItems).toEqual([]);
-	expect(JSON.stringify(read())).not.toContain('WDJB-MJHT');
+	expect(JSON.stringify(publicAgentLocation(requirePublication(read)))).not.toContain('WDJB-MJHT');
 	expect(card('WDJB-MJHT')).not.toBeNull();
 	expect(card(approvalId)).toBeNull();
 	await click(pageButton('Reset'));
@@ -657,4 +660,115 @@ it('reveals loaded decisions in place and keeps machine codes and request bodies
 			?.getAttribute('data-approval-row'),
 	).toBe(allowDeclineId);
 	expect(central.calls).toHaveLength(sent);
+});
+
+function requirePublication(read: () => PublishedAgentLocation | null): PublishedAgentLocation {
+	const location = read();
+	if (!location) throw new Error('Missing agent location');
+	return location;
+}
+it('publishes waiting workspaces across filters and keeps device links and summaries browser-local', async () => {
+	const held = Promise.withResolvers<ScriptedReply>();
+	const central = standInCentral({
+		views: [],
+		sessionApproval: () => ({ kind: 'held', release: held.promise }),
+	});
+	let read: () => PublishedAgentLocation | null = vi.fn();
+	await renderLiveApprovals({
+		ports: central.ports,
+		captureLocation: (get) => {
+			read = get;
+		},
+	});
+	expect(read()?.pendingApprovalsState).toBe('loading');
+	await React.act(async () =>
+		held.resolve({
+			kind: 'answer',
+			body: { result: 'page', approvals: [admissionApproval], next: null },
+		}),
+	);
+	const workspace = {
+		itemKind: 'workspace',
+		itemId: admissionApproval.workspaceId,
+		title: admissionApproval.workspaceName,
+	};
+	expect(read()?.pendingApprovalsState).toBe('loaded');
+	expect(read()?.visibleItems).toEqual([
+		workspace,
+		{ itemKind: 'approval', itemId: admissionApproval.approvalId, title: 'Session admission' },
+	]);
+	const pending = read()?.pendingApprovals;
+	expect(pending?.map((item) => item.kind)).toEqual(['session-action', 'machine-login']);
+	async function checkFilter(value: 'decided' | 'machine-login'): Promise<void> {
+		await React.act(async () =>
+			read()?.onViewAction?.({ kind: 'set-filter', filterId: 'approvals', value }),
+		);
+		const location = requirePublication(read);
+		expect(location.visibleItems).toEqual([workspace]);
+		expect(location.pendingApprovals).toEqual(pending);
+		const published = publicAgentLocation(location);
+		expect(published).not.toHaveProperty('pendingApprovals');
+		expect(published).not.toHaveProperty('pendingApprovalsState');
+		expect(published).not.toHaveProperty('onOpenApproval');
+		expect(JSON.stringify(published)).not.toContain('WDJB-MJHT');
+	}
+	await checkFilter('decided');
+	await checkFilter('machine-login');
+	await React.act(async () => read()?.onOpenApproval?.(admissionApproval.approvalId));
+	expect(read()?.selection?.itemId).toBe(admissionApproval.approvalId);
+});
+it.each([
+	{ canList: false, canListSessions: true, expected: 'partial' },
+	{ canList: true, canListSessions: false, expected: 'partial' },
+	{ canList: false, canListSessions: false, expected: 'unavailable' },
+])(
+	'reports $expected with Central=$canList and sessions=$canListSessions',
+	async ({ canList, canListSessions, expected }) => {
+		const central = standInCentral({
+			views: [waitingAllowDecline],
+			list: () => (canList ? undefined : { kind: 'refuse', reason: { kind: 'notPermitted' } }),
+			sessionApproval: () =>
+				canListSessions
+					? { kind: 'answer', body: { result: 'page', approvals: [admissionApproval], next: null } }
+					: { kind: 'refuse', reason: { kind: 'centralFault' } },
+		});
+		let read: () => PublishedAgentLocation | null = vi.fn();
+		await renderLiveApprovals({
+			ports: central.ports,
+			captureLocation: (get) => {
+				read = get;
+			},
+		});
+		expect(read()?.pendingApprovalsState).toBe(expected);
+	},
+);
+it('reserves ten distinct workspace slots ahead of a full queue', async () => {
+	const approvals = Array.from({ length: 50 }, (_, index) => ({
+		...admissionApproval,
+		approvalId: `01890f2e-7b4c-7cc0-98c4-${String(index + 1).padStart(12, '0')}`,
+		workspaceId: `01890f2e-7b4c-7cc0-98c4-${String(101 + (index % 11)).padStart(12, '0')}`,
+	}));
+	const central = standInCentral({
+		views: [waitingAllowDecline],
+		sessionApproval: () => ({ kind: 'answer', body: { result: 'page', approvals, next: null } }),
+	});
+	let read: () => PublishedAgentLocation | null = vi.fn();
+	await renderLiveApprovals({
+		ports: central.ports,
+		captureLocation: (get) => {
+			read = get;
+		},
+	});
+	const { visibleItems, pendingApprovals } = requirePublication(read);
+	expect(pendingApprovals).toHaveLength(52);
+	expect(visibleItems).toHaveLength(50);
+	expect(
+		new Set(
+			visibleItems
+				.slice(0, 10)
+				.filter((item) => item.itemKind === 'workspace')
+				.map((item) => item.itemId),
+		).size,
+	).toBe(10);
+	expect(visibleItems.slice(10).every((item) => item.itemKind === 'approval')).toBe(true);
 });
