@@ -36,13 +36,13 @@ Defaults:
 
 Exit codes: `0` when every journey passes; `1` on a journey failure, invalid arguments, or a missing prerequisite.
 
-The same runner backs `packages/sign-in-test-support/src/ui-taste/ui-flow-storyboard.host.e2e.test.ts` (selectable `SIGN_IN_TEST_HOST=cloudflare` or `node`, Chromium `phone-portrait` and `desktop` across all six journeys, plus permanent CSP-safe CSSOM/DOM sensitivity probes `P1`–`P9` confirming `0` CSP violations and RED→GREEN detection for every hard-fail probe). Unit tests for verdict evaluation, WebKit `null` fields, HTML escaping and viewport definitions live in `packages/sign-in-test-support/src/ui-taste/ui-taste-contracts.unit.test.ts`.
+The same runner backs `packages/sign-in-test-support/src/ui-taste/ui-flow-storyboard.host.e2e.test.ts` (selectable `SIGN_IN_TEST_HOST=cloudflare` or `node`, Chromium `phone-portrait` and `desktop` across all six journeys, plus permanent CSP-safe CSSOM/DOM sensitivity probes `P1`–`P9` confirming `0` CSP violations and RED→GREEN detection for every hard-fail probe). Unit tests for verdict evaluation, WebKit `null` fields, HTML escaping and viewport definitions live in `packages/sign-in-test-support/src/ui-taste/ui-taste-contracts.unit.test.ts`, and two-pass frame-pacing isolation sequencing unit tests live in `packages/sign-in-test-support/src/ui-taste/ui-taste-runner.unit.test.ts`.
 
 ## Journeys, viewports and engines
 
 ### Six real journeys
 
-Before sampling `pageLoadCls` and capturing `01-before`, every journey waits for its route readiness landmark, `document.fonts.status === 'loaded'`, and 4 `requestAnimationFrame`s so initial load and async WebSocket hydration settle cleanly inside `pageLoadCls`. After `01-before`, the runner exercises the active scroll owner (`scrollActiveOwner`), resets scroll to zero (`restoreScroll`), runs 16-frame RAF pacing (`measureFramePacing`) concurrently with a screenshot-free cold transition pass (`interactionCls` drained immediately after), and then runs a second transition pass to capture the `02-mid-transition`, `03-settled`, and `04-return` screenshots (`cspViolations` drained cumulatively afterward) so Playwright PNG readback and compression cannot distort `framePacing`.
+Before sampling `pageLoadCls` and capturing `01-before`, every journey waits for its route readiness landmark, `document.fonts.status === 'loaded'`, and 4 `requestAnimationFrame`s so initial load and async WebSocket hydration settle cleanly inside `pageLoadCls`. After `01-before`, the runner exercises the active scroll owner (`scrollActiveOwner`), resets scroll to zero (`restoreScroll`), runs 16-frame RAF pacing (`measureFramePacing`) concurrently with a screenshot-free cold transition pass (`interactionCls` drained immediately after), and then runs a second transition pass to capture the `02-mid-transition`, `03-settled`, and `04-return` screenshots (`cspViolations` drained cumulatively afterward) so Playwright PNG readback and compression cannot distort `framePacing`. Consequently, `framePacing` and `interactionCls` describe the first (cold) transition pass, while the captured `02-mid-transition`, `03-settled`, and `04-return` screenshots depict the second (warm) pass.
 
 | Journey | Route & seed | Beat 1 readiness (`01-before`) | Transition (`02-mid-transition` → `03-settled` → `04-return`) |
 | --- | --- | --- | --- |
@@ -89,7 +89,7 @@ Every failure key below turns the journey and overall report verdict to `FAIL`:
 Never silently ignore advisory signals; evaluate them during visual critique:
 
 - **`clsNeedsImprovement`:** `pageLoadCls !== null && pageLoadCls > 0.1` (Core Web Vitals "Needs Improvement" band).
-- **`interactionCls`:** Layout shifts across Beats 2–4 (`null` on WebKit).
+- **`interactionCls`:** Layout shifts across the screenshot-free first (cold) transition pass (`null` on WebKit; shifts during the second screenshot-capture pass are drained separately and not merged into `interactionCls`).
 - **`compactTouchTargets`:** At `window.innerWidth < 640`, visible `button, a[href], [role="tab"]` with `width < 44 || height < 44` (`count` plus up to 12 labeled samples).
 - **`framePacing.droppedFramesOver32Ms`, `effectiveFps`, `worstFrameMs`:** Frame smoothness details alongside `p95FrameMs`.
 - **`copySlopFlags`:** Case-insensitive visible-text scan for `lorem ipsum`, `\bTODO:`, `\bundefined\b`, and `\bNaN\b`.

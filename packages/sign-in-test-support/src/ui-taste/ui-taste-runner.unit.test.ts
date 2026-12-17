@@ -15,6 +15,12 @@ const framePacing: FramePacing = {
 	cpuThrottleRate: 4,
 };
 
+function flushMicrotasks(): Promise<void> {
+	let pending = Promise.resolve();
+	for (let tick = 0; tick < 10; tick += 1) pending = pending.then((): void => undefined);
+	return pending;
+}
+
 describe('measureIsolatedTransition', () => {
 	it('runs the cold transition during sampling and waits for the shift drain before capture', async (): Promise<void> => {
 		const sampling = Promise.withResolvers<FramePacing>();
@@ -48,6 +54,8 @@ describe('measureIsolatedTransition', () => {
 		});
 
 		await coldReturn.promise;
+		// Give a premature drain and screenshot pass time to run while sampling is still blocked.
+		await flushMicrotasks();
 		expect(events).toEqual(['sampling', 'pass 1']);
 		sampling.resolve(framePacing);
 		await expect(result).resolves.toEqual({ framePacing, interactionCls: 0.12, cspViolations: 3 });
