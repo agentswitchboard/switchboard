@@ -864,6 +864,45 @@ function renderApprovalSummary(
 	});
 }
 describe('approval summaries', () => {
+	it('waits for approvals to load before judging a workspace missing', () => {
+		render(
+			renderApprovalSummary(
+				{ onClarify: vi.fn(), knownWorkspaces: [], pendingApprovalsState: 'loading' },
+				'missing',
+			),
+		);
+		expect(screen.getByText('Loading pending approvals…')).toBeDefined();
+		expect(screen.queryByText('Unknown workspace')).toBeNull();
+	});
+
+	it('recognizes a workspace published by a board thread even with no waiting approvals', () => {
+		render(
+			renderApprovalSummary(
+				{
+					onClarify: vi.fn(),
+					knownWorkspaces: [],
+					pendingApprovalsState: 'loaded',
+					boardThreads: [
+						{
+							workspaceId: 'ws-thread',
+							workspaceName: 'Release',
+							threadId: 'thread-1',
+							title: 'Launch',
+							state: 'active',
+							postCount: 0,
+							lastPostAtMs: null,
+							lastPostPreview: null,
+							seatedActors: [],
+						},
+					],
+				},
+				'ws-thread',
+			),
+		);
+		expect(screen.queryByText('Unknown workspace')).toBeNull();
+		expect(screen.getByText('0 pending')).toBeDefined();
+	});
+
 	it('distinguishes unmounted, loading, unavailable, incomplete and unknown from an empty list', () => {
 		const onNavigate = vi.fn();
 		const callbacks = { onClarify: vi.fn(), onNavigate, knownWorkspaces: [] };

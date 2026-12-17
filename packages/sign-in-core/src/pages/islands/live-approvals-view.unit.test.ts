@@ -742,6 +742,59 @@ it.each([
 		expect(read()?.pendingApprovalsState).toBe(expected);
 	},
 );
+it.each(['waiting', 'session'] as const)(
+	'publishes partial approvals when only the %s listing reaches its page limit',
+	async (truncated) => {
+		let waitingPages = 0;
+		let sessionPages = 0;
+		const central = standInCentral({
+			views: [waitingAllowDecline],
+			list: (body) => {
+				if (truncated !== 'waiting' || body['filter'] !== 'waiting') return undefined;
+				waitingPages += 1;
+				return {
+					kind: 'answer',
+					body: {
+						kind: 'page',
+						items: waitingPages === 1 ? [waitingAllowDecline] : [],
+						next: `019a3dce-2000-7000-8000-${String(waitingPages).padStart(12, '0')}`,
+					},
+				};
+			},
+			sessionApproval: () => {
+				sessionPages += 1;
+				return {
+					kind: 'answer',
+					body: {
+						result: 'page',
+						approvals: sessionPages === 1 ? [admissionApproval] : [],
+						next:
+							truncated === 'session'
+								? {
+										ownerPersonId: admissionApproval.ownerPersonId,
+										approvalId: `01890f2e-7b4c-7cc0-98c4-000000000${String(300 + sessionPages)}`,
+									}
+								: null,
+					},
+				};
+			},
+		});
+		let read: () => PublishedAgentLocation | null = vi.fn();
+		await renderLiveApprovals({
+			ports: central.ports,
+			captureLocation: (get) => {
+				read = get;
+			},
+		});
+
+		expect(document.querySelector('[data-sb-live-approvals-more-waiting]') !== null).toBe(
+			truncated === 'waiting',
+		);
+		expect(pageButton('Load more session approvals') !== undefined).toBe(truncated === 'session');
+		expect(requirePublication(read).pendingApprovalsState).toBe('partial');
+	},
+);
+
 it('reserves ten distinct workspace slots ahead of a full queue', async () => {
 	const approvals = Array.from({ length: 50 }, (_, index) => ({
 		...admissionApproval,

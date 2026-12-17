@@ -278,12 +278,16 @@ export function SwitchboardSectionRenderer({
 							item.workspaceIds?.includes(trimmedWorkspaceId),
 					)
 				: pendingApprovals;
+			const baseState = callbacks.pendingApprovalsState ?? 'unmounted';
 			const unknownWorkspace =
-				trimmedWorkspaceId &&
+				(baseState === 'loaded' || baseState === 'partial') &&
+				Boolean(trimmedWorkspaceId) &&
 				callbacks.knownWorkspaces !== undefined &&
 				!callbacks.knownWorkspaces.some((ws) => ws.id === trimmedWorkspaceId) &&
+				!callbacks.boardThreads?.some((thread) => thread.workspaceId === trimmedWorkspaceId) &&
+				!callbacks.liveAgents?.some((agent) => agent.workspaceId === trimmedWorkspaceId) &&
 				scoped.length === 0;
-			const state = unknownWorkspace ? 'unknown' : (callbacks.pendingApprovalsState ?? 'unmounted');
+			const state = unknownWorkspace ? 'unknown' : baseState;
 			if (state !== 'loaded' && state !== 'partial') {
 				const [label, message] = approvalNotices[state];
 				return (

@@ -132,17 +132,13 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 	{
 		id: 'show-07-zero-approvals-summary',
 		category: 'show',
-		description: 'Zero pending approvals notice',
+		description:
+			'Delegate urgent approvals check to browser-local approvalSummaryList rather than fabricating zero pending',
 		request: makeRequest(7, 'Do I have any urgent approvals?', { pendingApprovalCount: 0 }),
 		expectedMode: 'show',
-		requiredSectionKinds: ['statusNotice'],
+		requiredSectionKinds: ['approvalSummaryList'],
 		allowEscalation: false,
-		referenceView: showNoticeView(
-			'Approval queue',
-			'info',
-			'All caught up',
-			'There are zero pending approvals in Sunstack.',
-		),
+		referenceView: showApprovalsView('Checking live pending approvals in Sunstack.', 'all'),
 	},
 	{
 		id: 'show-08-people-directory-guidance',

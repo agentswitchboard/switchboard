@@ -4,6 +4,7 @@ import { SwitchboardCardKindIdSchema } from './card-declarations/switchboard-car
 import { TaskStreamViewActionSchema } from './card-declarations/switchboard-task-stream-frames';
 import {
 	ClarifyChoiceSchema,
+	ComposerDestinationSchema,
 	KeyValueItemSchema,
 	MAX_COMPOSER_TITLE_LENGTH,
 	TimelineEntrySchema,
@@ -267,7 +268,7 @@ const SwitchboardTaskProviderWireSectionSchema = z.strictObject({
 });
 const SwitchboardTaskProviderWireViewActionSchema = z.strictObject({
 	kind: z.enum(['go-to-page', 'set-filter', 'select-item', 'open-detail']),
-	page: z.string().max(40),
+	page: z.enum(['', ...ComposerDestinationSchema.options]),
 	filterId: z.string().max(40),
 	value: z.string().max(120),
 	itemKind: z.string().max(40),
@@ -342,7 +343,7 @@ function projectSection(section: WireSection): ProjectedSection {
 				})),
 			};
 		case 'dataTable':
-			return { kind, title, columns, rows, emptyMessage };
+			return { kind, title, columns, rows, emptyMessage: emptyMessage || 'No items to show.' };
 		case 'statusNotice':
 			return { kind, title, tone, detail };
 		case 'keyValueList':
@@ -355,7 +356,9 @@ function projectSection(section: WireSection): ProjectedSection {
 // A provider can populate inactive fields. Only the active fields reach canonical validation.
 function projectViewAction(
 	action: WireViewAction,
-): Exclude<CanonicalViewAction, { kind: 'go-to-page' }> | { kind: 'go-to-page'; page: string } {
+):
+	| Exclude<CanonicalViewAction, { kind: 'go-to-page' }>
+	| { kind: 'go-to-page'; page: WireViewAction['page'] } {
 	const { kind, page, filterId, value, itemKind, itemId } = action;
 	switch (kind) {
 		case 'go-to-page':

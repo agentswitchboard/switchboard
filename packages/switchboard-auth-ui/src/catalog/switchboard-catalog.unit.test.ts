@@ -310,9 +310,11 @@ describe('Task provider schema and local navigation', () => {
 		};
 		walkProviderConstraints(SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA);
 		expect(unionPaths).toEqual([]);
-		expect(
-			new TextEncoder().encode(JSON.stringify(SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA)).byteLength,
-		).toBe(3194);
+		const bytes = new TextEncoder().encode(
+			JSON.stringify(SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA),
+		).byteLength;
+		expect(bytes).toBe(3262);
+		expect(bytes).toBeLessThanOrEqual(3600);
 	});
 
 	it('publishes eight section kinds with disjoint filters and flat drawer, card and action fields', () => {
@@ -384,7 +386,10 @@ describe('Task provider schema and local navigation', () => {
 							type: 'string',
 							enum: ['go-to-page', 'set-filter', 'select-item', 'open-detail'],
 						},
-						page: stringType,
+						page: {
+							type: 'string',
+							enum: ['', 'approvals', 'workspaces', 'machines', 'people', 'security'],
+						},
 						filterId: stringType,
 						value: stringType,
 						itemKind: stringType,
@@ -513,6 +518,32 @@ describe('provider wire conversion', () => {
 		}
 	});
 
+	it('defaults only a blank table emptyMessage in both streamed and completed answers', () => {
+		const table = {
+			kind: 'dataTable',
+			title: 'Workspaces',
+			columns: ['Name'],
+			rows: [['Staging']],
+			emptyMessage: '',
+		};
+		const section = { ...baseFlatSection, ...table };
+		const wire = { ...encodeProviderWireEnvelope(empty), sections: [section] };
+		const expected = { ...table, emptyMessage: 'No items to show.' };
+		expect(SwitchboardSectionSchema.safeParse(table).success).toBe(false);
+		expect(normalizeProviderWireSection(section)).toEqual({ success: true, data: expected });
+		expect(normalizeProviderWireEnvelope(wire)).toEqual({
+			success: true,
+			data: { ...empty, sections: [expected] },
+		});
+		for (const invalid of [
+			{ ...section, title: '' },
+			{ ...section, columns: [] },
+		]) {
+			expect(normalizeProviderWireSection(invalid).success).toBe(false);
+			expect(normalizeProviderWireEnvelope({ ...wire, sections: [invalid] }).success).toBe(false);
+		}
+	});
+
 	it('discards only inactive fields after checking the strict wire shape', () => {
 		const action = { ...wireFilter, page: 'approvals' };
 		const card = { ...absentCard, targetRef: 'ws-1' };
@@ -573,6 +604,8 @@ describe('provider wire conversion', () => {
 		).toEqual({ success: true, data: { kind: 'go-to-page', page: 'machines' } });
 		for (const action of [
 			{ ...wireFilter, page: null },
+			{ ...wireFilter, page: 'settings' },
+			{ ...wireFilter, kind: 'go-to-page', page: '' },
 			{ ...wireFilter, page: 'x'.repeat(41) },
 			{ ...wireFilter, extra: true },
 			{ ...wireFilter, filterId: '' },
