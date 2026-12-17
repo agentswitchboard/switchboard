@@ -10,7 +10,7 @@ import type { VaultSqliteTransactionPort } from '#tool-vault-core/vault-store-po
 /**
  * Node Vault SQLite for `tool-host-node` self-hosted and CI parity: one isolated
  * `better-sqlite3` database per organization, bootstrapped from the clean-start DDL, exposing
- * the same synchronous transaction port OrgVaultDO provides on Cloudflare.
+ * the same synchronous transaction port as the cloud adapter.
  */
 export interface NodeVaultSqliteDatabase {
 	readonly transactions: VaultSqliteTransactionPort;

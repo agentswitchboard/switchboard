@@ -28,7 +28,7 @@ import type { VaultStoreContext } from '#tool-vault-core/vault-store-port';
 
 /**
  * One organization's Vault lifecycle store: every Group D mutation, bound to its org id, key
- * ring and injected SQLite transaction port. Runtime adapters (OrgVaultDO, the Node Vault)
+ * ring and injected SQLite transaction port. Runtime adapters (cloud and Node)
  * construct it once per org and call `bootKeyRing` before anything else.
  */
 type WithoutContext<Operation> = Operation extends (
