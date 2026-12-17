@@ -108,7 +108,7 @@ function composer(state: 'open' | 'minimized'): ReactElement {
 }
 
 it.each(controlsViewports)(
-	'sizes editable controls and keeps one email lookup in the three-column Members table at $width px',
+	'sizes editable controls and keeps email segments intact in the three-column Members table at $width px',
 	async ({ width, height, phone }): Promise<void> => {
 		await page.viewport(width, height);
 		const emailForm = { email: '', invalid: false, onEmailChange: vi.fn(), onSubmit: vi.fn() };
@@ -150,7 +150,15 @@ it.each(controlsViewports)(
 					},
 				}),
 				createElement(PeoplePanel, {
-					members: [{ id: 'ada', name: 'Ada', email: 'ada@example.invalid', roleLabel: 'Member' }],
+					members: [
+						{ id: 'bob', name: 'Bob Patel', email: 'bob@example.invalid', roleLabel: 'Member' },
+						{
+							id: 'member-001',
+							name: 'Fixture Owner',
+							email: 'browser-member-001@example.invalid',
+							roleLabel: 'Owner',
+						},
+					],
 					lookup: { ...emailForm, pending: false, resultMessage: '' },
 					invite: { ...emailForm, sending: false, status: null },
 					onLookupEmail: vi.fn(),
@@ -173,20 +181,42 @@ it.each(controlsViewports)(
 				requiredElement('[data-agent-ask-row] > input').getBoundingClientRect().height,
 			).toBeGreaterThanOrEqual(36);
 		const members = page.getByRole('table', { name: 'Members' });
-		const email = members.getByRole('button', { name: 'Look up ada@example.invalid' });
-		expect(email.elements()).toHaveLength(1);
-		await expect.element(email).toBeVisible();
-		expect(email.element().closest('td')?.cellIndex).toBe(1);
 		expect(
 			Array.from(members.element().querySelectorAll('thead th')).map((cell) =>
 				cell.textContent?.trim(),
 			),
 		).toEqual(['Name', 'Email', 'Role']);
+		const rows = members.element().querySelectorAll('tbody tr');
 		expect(
-			Array.from(members.element().querySelectorAll('tbody td')).map((cell) =>
-				cell.textContent?.trim(),
+			Array.from(rows, (row) =>
+				Array.from(row.querySelectorAll('td'), (cell) => cell.textContent?.trim()),
 			),
-		).toEqual(['Ada', 'ada@example.invalid', 'Member']);
+		).toEqual([
+			['Bob Patel', 'bob@example.invalid', 'Member'],
+			['Fixture Owner', 'browser-member-001@example.invalid', 'Owner'],
+		]);
+		await Promise.all(
+			['bob@example.invalid', 'browser-member-001@example.invalid'].map(
+				async (address: string): Promise<void> => {
+					const email = members.getByRole('button', { name: `Look up ${address}`, exact: true });
+					expect(email.elements()).toHaveLength(1);
+					await expect.element(email).toBeVisible();
+					const button = email.element();
+					expect(button.closest('td')?.cellIndex).toBe(1);
+					expect(button.textContent).toBe(address);
+					expect(getComputedStyle(button).wordBreak).not.toBe('break-all');
+					const textNodes = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+					const range = document.createRange();
+					while (textNodes.nextNode()) {
+						const textNode = textNodes.currentNode;
+						if (textNode instanceof Text && textNode.length > 0) {
+							range.selectNodeContents(textNode);
+							expect(range.getClientRects().length, textNode.data).toBe(1);
+						}
+					}
+				},
+			),
+		);
 		expectPageFits();
 	},
 );

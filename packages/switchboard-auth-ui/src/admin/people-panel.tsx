@@ -24,7 +24,7 @@ import {
 	SendIcon,
 	UserMinusIcon,
 } from 'lucide-react';
-import type { MouseEvent, ReactElement, ReactNode } from 'react';
+import { Fragment, type MouseEvent, type ReactElement, type ReactNode } from 'react';
 
 export interface PersonMemberRow {
 	readonly id: string;
@@ -119,6 +119,16 @@ function stopRowPropagation(event: MouseEvent<HTMLElement>): void {
 	event.stopPropagation();
 }
 
+function renderSemanticEmail(email: string): ReactNode {
+	const segments = email.split(/(?<=[@.])/u);
+	return segments.map((segment: string, index: number): ReactElement => (
+		<Fragment key={index}>
+			{segment}
+			{index < segments.length - 1 ? <wbr /> : null}
+		</Fragment>
+	));
+}
+
 export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 	const hasExtendedColumns = props.members.some(
 		(member) => member.statusLabel !== undefined || member.securitySummary !== undefined,
@@ -177,9 +187,9 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 									</>
 								) : (
 									<>
-										<TableHead>Name</TableHead>
-										<TableHead>Email</TableHead>
-										<TableHead>Role</TableHead>
+										<TableHead density="compact">Name</TableHead>
+										<TableHead density="compact">Email</TableHead>
+										<TableHead density="compact">Role</TableHead>
 									</>
 								)}
 							</TableRow>
@@ -241,13 +251,13 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 													event.stopPropagation();
 													props.onLookupEmail?.(member.email);
 												}}
-												className="cursor-pointer break-all text-left font-mono text-xs text-primary-text hover:underline"
+												className="cursor-pointer break-normal text-left font-mono text-xs text-primary-text hover:underline"
 											>
-												{member.email}
+												{renderSemanticEmail(member.email)}
 											</button>
 										) : (
-											<span className="break-all font-mono text-xs text-faint-foreground">
-												{member.email}
+											<span className="break-normal font-mono text-xs text-faint-foreground">
+												{renderSemanticEmail(member.email)}
 											</span>
 										);
 
@@ -288,9 +298,11 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 												props.onLookupEmail?.(member.email);
 											}}
 										>
-											<TableCell weight="medium">{member.name}</TableCell>
-											<TableCell>{emailCell}</TableCell>
-											<TableCell>
+											<TableCell density="compact" weight="medium">
+												{member.name}
+											</TableCell>
+											<TableCell density="compact">{emailCell}</TableCell>
+											<TableCell density="compact">
 												<div className="flex items-center justify-between gap-2">
 													<Badge variant="neutral">{member.roleLabel}</Badge>
 													{removeControl}
@@ -382,9 +394,9 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 						<Table aria-label="Invitations">
 							<TableHeader>
 								<TableRow>
-									<TableHead>Email</TableHead>
-									<TableHead>Role</TableHead>
-									<TableHead>Status</TableHead>
+									<TableHead density="compact">Email</TableHead>
+									<TableHead density="compact">Role</TableHead>
+									<TableHead density="compact">Status</TableHead>
 								</TableRow>
 							</TableHeader>
 							<TableBody>
@@ -404,7 +416,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 												props.onLookupEmail?.(invitation.email);
 											}}
 										>
-											<TableCell>
+											<TableCell density="compact">
 												{props.onLookupEmail !== undefined ? (
 													<button
 														type="button"
@@ -413,20 +425,20 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 															event.stopPropagation();
 															props.onLookupEmail?.(invitation.email);
 														}}
-														className="cursor-pointer break-all text-left font-mono text-xs text-primary-text hover:underline"
+														className="cursor-pointer break-normal text-left font-mono text-xs text-primary-text hover:underline"
 													>
-														{invitation.email}
+														{renderSemanticEmail(invitation.email)}
 													</button>
 												) : (
-													<span className="font-mono text-xs text-foreground">
-														{invitation.email}
+													<span className="break-normal font-mono text-xs text-foreground">
+														{renderSemanticEmail(invitation.email)}
 													</span>
 												)}
 											</TableCell>
-											<TableCell>
+											<TableCell density="compact">
 												<Badge variant="neutral">{invitation.roleLabel}</Badge>
 											</TableCell>
-											<TableCell>
+											<TableCell density="compact">
 												<Badge variant="warning">Invited</Badge>
 											</TableCell>
 										</TableRow>
