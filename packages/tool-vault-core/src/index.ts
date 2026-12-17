@@ -20,3 +20,27 @@ export * from '#tool-vault-core/upstream-tool-result-parsing';
 export * from '#tool-vault-core/vault-portal-dispatch';
 export * from '#tool-vault-core/vault-oauth-protocol';
 export * from '#tool-vault-core/vault-oauth-coordinator';
+export * from '#tool-vault-core/vault-canonical-aad';
+export {
+	rootProviderV1Schema,
+	rootKeyRefSchema,
+	vaultEnvironmentSchema,
+	orgKeyGenerationSchema,
+	wrappedTenantKekSchema,
+	rootKekEntrySchema,
+	rootKekRingSchema,
+	parseRootKekRing,
+	type RootKekEntry,
+	type RootKekRing,
+	type WrappedTenantKek,
+	type RootProviderV1,
+	type ParseRootKekRingResult,
+} from '#tool-vault-core/root-kek-ring';
+export * from '#tool-vault-core/vault-root-wrapper-port';
+export * from '#tool-vault-core/local-key-ring-root-wrapper';
+export * from '#tool-vault-core/org-key-resolver';
+export * from '#tool-vault-core/vault-envelope-v2-crypto';
+export * from '#tool-vault-core/vault-capability-v2-sealing';
+export * from '#tool-vault-core/vault-sqlite-v2-schema';
+export * from '#tool-vault-core/org-key-lifecycle-store';
+export * from '#tool-vault-core/org-key-rewrap-sweep';

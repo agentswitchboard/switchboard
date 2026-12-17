@@ -1,7 +1,7 @@
 import { customType, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 /**
- * OrgVaultDO / Node Vault SQLite schema (program design §3b, Group D): five tables, secrets
+ * Per-organization Vault SQLite schema (program design §3b, Group D): five tables, secrets
  * only, one database per organization. Every secret-bearing column holds a packed v1 envelope
  * (`vault-envelope-crypto.ts`). Closed vocabularies are typed in TypeScript without SQL `CHECK`
  * constraints, following Central's convention; the store is the only writer.

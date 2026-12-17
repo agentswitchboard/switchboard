@@ -18,7 +18,7 @@ import type { VaultSqliteTransactionPort } from '#tool-vault-core/vault-store-po
  * the configured `MCP_VAULT_KEKS` against this org's persisted floor. A successful boot is
  * remembered for the session; a refused boot is re-checked on every call and never cached.
  *
- * OrgVaultDO (Cloudflare) and the per-org Node Vault both serve through this one gate.
+ * The cloud adapter and the per-org Node Vault both serve through this one gate.
  */
 export type VaultBootRefusal = Extract<VaultKeyRingBootResult, { ok: false }>['reason'];
 
@@ -97,7 +97,7 @@ export function createOrgVaultSession(props: {
 }
 
 /**
- * How the dispatch core reaches one org's Vault: through the OrgVaultDO stub on Cloudflare, or
+ * How the dispatch core reaches one org's Vault: through the cloud runtime adapter, or
  * the per-org Node database. The org id always comes from the authenticated poll capability.
  */
 export interface OrgVaultAccess {
