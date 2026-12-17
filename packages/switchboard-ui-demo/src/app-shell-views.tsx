@@ -357,7 +357,11 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			pendingApprovalCount={pendingCount}
 			account={{ name: DEMO_VIEWER.displayName, email: DEMO_VIEWER.email, roleLabel: 'Owner' }}
 			{...(shellIsPhone === undefined ? {} : { isPhone: shellIsPhone })}
-			fullBleed={onWorkbench || state.appRoute === 'machines'}
+			fullBleed={
+				onWorkbench ||
+				state.appRoute === 'machines' ||
+				(showsPhoneChrome && state.appRoute === 'workspaces')
+			}
 			onSelectRoute={props.onRouteChange}
 			onOpenMobileNav={props.onOpenMobileNav}
 			onSignOut={(): void => {
@@ -424,11 +428,13 @@ export function AppShellViews(props: AppShellViewsProps): ReactElement {
 			{state.appRoute === 'workspaces' && workspacesTab === 'manage' ? (
 				<>
 					{phoneViewBar}
-					<WorkspacesSectionView
-						state={state}
-						onOpenCreateWorkspaceSheet={props.onOpenCreateWorkspaceSheet}
-						onUpdateWorkspace={props.onUpdateWorkspace}
-					/>
+					<div className={showsPhoneChrome ? 'px-3.5 pt-3.5' : undefined}>
+						<WorkspacesSectionView
+							state={state}
+							onOpenCreateWorkspaceSheet={props.onOpenCreateWorkspaceSheet}
+							onUpdateWorkspace={props.onUpdateWorkspace}
+						/>
+					</div>
 				</>
 			) : null}
 

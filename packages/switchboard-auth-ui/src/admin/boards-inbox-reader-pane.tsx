@@ -70,8 +70,8 @@ function BriefPost(props: {
 			data-names-person={props.namesPerson ? '' : undefined}
 			className={
 				props.namesPerson
-					? 'flex min-w-0 flex-col gap-1.5 rounded-xl border border-wb-border-attention bg-wb-raised px-3.5 py-3'
-					: 'flex min-w-0 flex-col gap-1.5 rounded-xl border border-wb-border bg-wb-raised px-3.5 py-3'
+					? 'sb-scroll-margin-under-boards-bars flex min-w-0 flex-col gap-1.5 rounded-xl border border-wb-border-attention bg-wb-raised px-3.5 py-3'
+					: 'sb-scroll-margin-under-boards-bars flex min-w-0 flex-col gap-1.5 rounded-xl border border-wb-border bg-wb-raised px-3.5 py-3'
 			}
 		>
 			<div className="flex min-w-0 text-xs text-faint-foreground">
@@ -96,7 +96,7 @@ function ReplyPost(props: {
 		<li
 			data-board-post={post.postId}
 			data-names-person={props.namesPerson ? '' : undefined}
-			className="mt-4 flex min-w-0 flex-col gap-1 text-sm"
+			className="sb-scroll-margin-under-boards-bars mt-4 flex min-w-0 flex-col gap-1 text-sm"
 		>
 			<div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-muted-foreground">
 				{author.kind === 'agentSession' ? <LivenessDot liveness={author.liveness} /> : null}
@@ -251,7 +251,7 @@ export function BoardsInboxReaderPane(props: BoardsInboxReaderPaneProps): ReactE
 				// Reply on Board and the inspector toggle on the right, then the workspace and title.
 				<div
 					data-board-reader-header="phone"
-					className="sticky top-0 z-10 flex min-w-0 flex-col gap-2 border-b border-wb-border bg-wb-pane px-4.5 py-3"
+					className="sticky sb-sticky-under-phone-topbar z-10 flex min-w-0 flex-col gap-2 border-b border-wb-border bg-wb-pane px-4.5 py-3"
 				>
 					<div className="flex w-full min-w-0 items-center gap-2">
 						{props.backButton}
@@ -269,7 +269,7 @@ export function BoardsInboxReaderPane(props: BoardsInboxReaderPaneProps): ReactE
 					</div>
 				</div>
 			) : (
-				<div className="sticky top-0 z-10 flex min-w-0 items-center gap-2.5 border-b border-wb-border bg-wb-pane px-4.5 py-3">
+				<div className="sticky sb-sticky-under-phone-topbar z-10 flex min-w-0 items-center gap-2.5 border-b border-wb-border bg-wb-pane px-4.5 py-3">
 					{workspaceBadge}
 					<h2 className="min-w-0 truncate text-sm font-bold text-foreground">{thread.title}</h2>
 					{archivedBadge}

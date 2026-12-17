@@ -74,19 +74,20 @@ export function LoadMoreSessionApprovals(props: {
 }
 
 export function RefreshApprovals(props: {
+	readonly compactOnPhone?: boolean;
 	readonly refreshing: boolean;
 	readonly onRefresh: () => void;
 }): ReactElement {
 	return (
 		<Button
 			type="button"
-			size="sm"
+			size={props.compactOnPhone ? 'xs' : 'sm'}
 			variant="secondary"
 			disabled={props.refreshing}
 			onClick={props.onRefresh}
 		>
 			<RefreshCwIcon className="size-3.5" aria-hidden="true" />
-			<span>Refresh</span>
+			<span className={props.compactOnPhone ? 'max-sm:sr-only' : undefined}>Refresh</span>
 		</Button>
 	);
 }

@@ -316,6 +316,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 		!phone ||
 		selected !== undefined ||
 		(focusedRequestId !== undefined && selectedId === focusedRequestId);
+	const savedQueueScrollYRef = useRef<number | null>(null);
 	const cardRefs = useRef(new Map<string, HTMLDivElement>());
 	const [scrollRequest, setScrollRequest] = useState(0);
 	const lastNavigation = useRef({ scrollRequest, viewMode, selectedId });
@@ -343,6 +344,13 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 	function jump(id: string): void {
 		select(id);
 		setScrollRequest((sequence) => sequence + 1);
+	}
+	function openFromQueue(id: string): void {
+		if (!showReader) savedQueueScrollYRef.current = window.scrollY;
+		jump(id);
+		if (!showReader && viewMode === 'focus') {
+			requestAnimationFrame((): void => window.scrollTo(0, 0));
+		}
 	}
 	function filter(next: M2ApprovalsStatusFilter, kind = ''): void {
 		setStatus(next);
@@ -392,10 +400,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 			data-sb-view="m2-approvals-inbox"
 			data-surface="workbench"
 			data-sb-organization-id={props.organizationId}
-			className={cn(
-				'flex h-full min-h-0 min-w-0 flex-1 flex-col max-sm:*:min-h-0 max-sm:*:flex-1 max-sm:*:overflow-y-auto',
-				!showReader && '*:*:grow',
-			)}
+			className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col', !showReader && '*:*:grow')}
 		>
 			<h1 className="sr-only">Approvals</h1>
 			{props.renderLocation?.({ selected, visible, status, reveal, filter })}
@@ -405,7 +410,12 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 				forcedTier={tier}
 				hasSelection={showReader}
 				{...(phone && topBanner !== undefined ? { phoneBanner: topBanner } : {})}
-				onBackToList={() => select(null)}
+				onBackToList={(): void => {
+					select(null);
+					const restoreY = savedQueueScrollYRef.current ?? 0;
+					savedQueueScrollYRef.current = null;
+					requestAnimationFrame((): void => window.scrollTo(0, restoreY));
+				}}
 				paneSlot={props.paneSlot}
 				dockOverrideSlot={props.dockOverrideSlot}
 				{...(dockOverrideMode === undefined ? {} : { dockOverrideMode })}
@@ -424,7 +434,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 						waitingCount={items.filter(grace.isWaiting).length}
 						status={status}
 						filters={filters}
-						onSelect={jump}
+						onSelect={openFromQueue}
 						onFilter={changeFilters}
 						onStatusChange={(next) => {
 							onResetAgentFilter?.();
@@ -458,7 +468,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 							{showHeader ? (
 								<div
 									data-approvals-reader-header=""
-									className="sticky top-0 z-10 flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 border-b border-wb-border bg-wb-pane px-3 py-2 sm:gap-2 sm:px-4 sm:py-3"
+									className="sticky sb-sticky-under-phone-topbar z-10 flex min-h-phone-reader-header min-w-0 shrink-0 flex-nowrap items-center gap-1.5 border-b border-wb-border bg-wb-pane px-2 py-1.5 sm:flex-wrap sm:gap-2 sm:px-4 sm:py-3"
 								>
 									{!phone && selected !== undefined ? (
 										<div className="flex min-w-0 flex-1 items-center gap-2">
@@ -473,10 +483,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 									{toggle !== null ? <div className="ml-auto">{toggle}</div> : null}
 								</div>
 							) : null}
-							<div
-								data-approvals-stack=""
-								className="min-h-0 min-w-0 overflow-y-auto max-sm:phone-main-bottom-clearance"
-							>
+							<div data-approvals-stack="" className="min-h-0 min-w-0 sm:overflow-y-auto">
 								<div className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-4 p-3 sm:p-5">
 									{phone ? null : topBanner}
 									{items.length === 0 && !loading && !unavailable ? (
@@ -501,7 +508,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 													else cardRefs.current.delete(requestId);
 												}}
 												className={cn(
-													'min-w-0 scroll-mt-4 rounded-xl transition-shadow',
+													'min-w-0 sb-scroll-margin-under-phone-bars rounded-xl transition-shadow',
 													active && viewMode === 'all' && 'ring-1 ring-wb-border-selected',
 												)}
 												onClick={selectCard}

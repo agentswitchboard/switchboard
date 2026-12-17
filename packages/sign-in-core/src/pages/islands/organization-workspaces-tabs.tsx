@@ -140,7 +140,15 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 				<>
 					<h1 className="sr-only">Workspaces</h1>
 					{phone ? (
-						<div className="mb-3 shrink-0 overflow-x-auto sm:hidden">{switcher}</div>
+						<div
+							className={
+								tab === 'boards'
+									? 'mb-3 shrink-0 overflow-x-auto px-4 pt-5 sm:hidden'
+									: 'mb-3 shrink-0 overflow-x-auto sm:hidden'
+							}
+						>
+							{switcher}
+						</div>
 					) : props.topbarSlot ? (
 						createPortal(switcher, props.topbarSlot)
 					) : null}

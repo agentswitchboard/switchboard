@@ -302,7 +302,7 @@ export function ToastRegion(): ReactElement {
 			aria-live="polite"
 			data-slot="toast-region"
 			onFocus={handleRegionFocus}
-			className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-full max-w-sm flex-col gap-2 outline-none"
+			className="pointer-events-none fixed inset-x-3 sb-phone-above-tab-bar z-50 flex flex-col gap-2 outline-none sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-full sm:max-w-sm"
 		>
 			{items.map((item) => (
 				<div

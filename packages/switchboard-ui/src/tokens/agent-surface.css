@@ -279,6 +279,20 @@
 	background-color: transparent;
 }
 
+@media (max-width: 639px), (pointer: coarse) {
+	[data-agent-ask-row] > input {
+		min-height: 36px;
+		height: auto;
+		line-height: 1.35;
+	}
+}
+
+[data-sb-phone='true'] [data-agent-ask-row] > input {
+	min-height: 36px;
+	height: auto;
+	line-height: 1.35;
+}
+
 [data-sb-card-kind] [data-sb-card-field] :is(input, textarea) {
 	border-radius: 8px;
 }
@@ -337,6 +351,7 @@
 @media (max-width: 639px) {
 	[data-sb-main-column]:has([data-workspaces-tabs='boards']) [data-sb-workbench-tier='phone'],
 	[data-sb-main-column]:has([data-workspaces-tabs='boards']) [data-wb-pane='list'],
+	[data-sb-main-column]:has([data-workspaces-tabs='boards']) [data-wb-pane='reader'],
 	[data-sb-main-column]:has([data-workspaces-tabs='boards']) [data-wb-main] {
 		flex: 1 0 auto;
 	}

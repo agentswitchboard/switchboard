@@ -166,7 +166,13 @@ async function checkLayout(
 		.waitFor();
 	const box = await grid.boundingBox();
 	expect(box?.y).toBe(52);
-	expect(box && box.y + box.height).toBe(height);
+	if (width === 390) {
+		const tabs = await proof.page.locator('[data-sb-phone-tab-bar]').boundingBox();
+		if (tabs === null) throw new Error('Expected the phone tab bar to be visible');
+		expect(box && box.y + box.height).toBeGreaterThanOrEqual(tabs.y - 1);
+	} else {
+		expect(box && box.y + box.height).toBe(height);
+	}
 	expect(box && box.x + box.width).toBe(width);
 	expect(box?.x).toBe(width === 390 ? 0 : 56);
 	await checkWidth(proof, width);

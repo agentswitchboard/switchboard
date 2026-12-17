@@ -812,7 +812,7 @@ describe('SwitchboardShell desktop chrome in a real browser', () => {
 describe('FilterBar long content in a real browser', () => {
 	it.each([
 		// Phones scroll the window; from 640px the main view scrolls under the fixed top bar.
-		{ label: 'phone', viewport: PHONE_VIEWPORT, scroller: 'window', pinnedTop: 0 },
+		{ label: 'phone', viewport: PHONE_VIEWPORT, scroller: 'window', pinnedTop: 52 },
 		{ label: 'desktop', viewport: DESKTOP_VIEWPORT, scroller: 'main', pinnedTop: 52 },
 	] as const)(
 		'keeps a long chip inside the $label shell and the bar pinned while the page scrolls',

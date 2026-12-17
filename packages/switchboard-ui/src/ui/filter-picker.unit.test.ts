@@ -21,7 +21,7 @@ it('renders a sticky toolbar with right-aligned chips below its divider', (): vo
 	const controls = screen.getByRole('button', { name: 'Workspace picker' }).parentElement;
 	const chipRow = screen.getByText('Selected workspace').parentElement;
 	expect(bar?.classList).toContain('sticky');
-	expect(bar?.classList).toContain('top-0');
+	expect(bar?.classList).toContain('sb-sticky-under-phone-topbar');
 	expect(bar?.firstElementChild).toBe(toolbar);
 	expect(toolbar?.classList).toContain('border-b');
 	expect(toolbar?.lastElementChild).toBe(controls);

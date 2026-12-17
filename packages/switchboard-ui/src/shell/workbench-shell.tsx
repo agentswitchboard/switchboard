@@ -196,7 +196,8 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 		<Button
 			type="button"
 			variant="ghost"
-			size="sm"
+			size={tier === 'phone' ? 'xs' : 'sm'}
+			className="shrink-0"
 			aria-label={`Back to ${listLabel}`}
 			onClick={props.onBackToList}
 		>
@@ -225,7 +226,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 			className={
 				docked
 					? 'h-full min-h-0 w-full min-w-0 flex-1 bg-wb-backdrop p-wb-gap'
-					: 'min-w-0 overflow-clip rounded-lg border border-wb-border bg-wb-backdrop'
+					: 'flex min-w-0 flex-1 flex-col bg-wb-pane'
 			}
 		>
 			{tier === 'phone' && isPresentNode(props.phoneBanner) && props.phoneBanner !== '' ? (
@@ -267,7 +268,7 @@ export function WorkbenchShell(props: WorkbenchShellProps): ReactElement {
 				</div>
 			) : null}
 			{showReader ? (
-				<div data-wb-main="" className="flex min-h-0 min-w-0 flex-col gap-wb-gap">
+				<div data-wb-main="" className="flex min-h-0 min-w-0 flex-1 flex-col gap-wb-gap">
 					{/* The agent island drops in above the reader, pushing it down in flow (Rule 7). */}
 					{isPresentNode(props.paneSlot) ? (
 						<div data-wb-pane-slot="" className="min-w-0 shrink-0">
