@@ -267,7 +267,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 					</TabsTrigger>
 				</TabsList>
 			</Tabs>
-			<label className="my-2 flex min-h-9 sm:h-trigger min-w-0 items-center gap-2 rounded-md border border-wb-border bg-wb-input px-2.5 text-faint-foreground focus-within:border-primary">
+			<label className="my-2 flex min-h-9 shrink-0 sm:min-h-0 sm:h-trigger min-w-0 items-center gap-2 rounded-md border border-wb-border bg-wb-input px-2.5 text-faint-foreground focus-within:border-primary">
 				<SearchIcon className="size-4 shrink-0" aria-hidden="true" />
 				<input
 					type="search"

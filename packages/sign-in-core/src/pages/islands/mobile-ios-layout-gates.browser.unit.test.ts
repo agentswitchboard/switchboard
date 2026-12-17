@@ -1,4 +1,9 @@
 import { PeoplePanel, WorkspaceMembersSheet } from '@agent-collaboration/switchboard-auth-ui/admin';
+import {
+	allBoardsFilter,
+	BoardsInboxPanel,
+	type BoardAuthorView,
+} from '@agent-collaboration/switchboard-auth-ui/boards';
 import { MachinesPanel } from '@agent-collaboration/switchboard-auth-ui/machines';
 import {
 	CeremonyFrame,
@@ -210,19 +215,81 @@ it.each(controlsViewports)(
 );
 
 it.each(controlsViewports)(
-	'sizes the loaded Markdown editor at $width px',
+	'preserves composer padding and sizes the loaded Markdown editor at $width px',
 	async ({ width, height, phone }): Promise<void> => {
 		await page.viewport(width, height);
 		mount(composer('open'));
 		await expect.element(page.getByRole('textbox', { name: 'Board reply' })).toBeVisible();
 		checkTextEntry('[data-sb-compose-state="open"] [contenteditable="true"]', phone);
-		if (phone)
-			expect(
-				requiredElement('[data-sb-compose-state="open"]').getBoundingClientRect().height,
-			).toBeLessThanOrEqual(height * 0.75);
+		const sheet = requiredElement('[data-sb-compose-state="open"]');
+		const style = getComputedStyle(sheet);
+		for (const side of ['padding-top', 'padding-right', 'padding-bottom', 'padding-left']) {
+			expect(Number.parseFloat(style.getPropertyValue(side)), side).toBeGreaterThanOrEqual(10.5);
+		}
+		if (phone) expect(sheet.getBoundingClientRect().height).toBeLessThanOrEqual(height * 0.75);
 		expectPageFits();
 	},
 );
+
+it('anchors the minimized composer in landscape after the phone tabs disappear', async (): Promise<void> => {
+	await page.viewport(667, 375);
+	mount(createElement(SwitchboardShell, shellProps, composer('minimized')));
+	const pill = requiredElement('[data-sb-compose-state="minimized"]');
+	const bounds = pill.getBoundingClientRect();
+	expect(getComputedStyle(pill).bottom).toBe('14px');
+	expect(bounds.bottom).toBeLessThanOrEqual(375);
+	expect(bounds.bottom).toBeGreaterThanOrEqual(375 - 20);
+	expectPageFits();
+});
+
+it('reserves space for both sticky headers on phone board posts', async (): Promise<void> => {
+	await page.viewport(390, 844);
+	const author: BoardAuthorView = { kind: 'person', label: 'Ada' };
+	const reader = createElement(BoardsInboxPanel, {
+		workspaces: [{ id: 'research', name: 'Research' }],
+		threads: {
+			kind: 'loaded',
+			value: [
+				{
+					workspaceId: 'research',
+					workspaceName: 'Research',
+					threadId: 'release',
+					title: 'Release plan',
+					state: 'active',
+					postCount: 2,
+					lastPostAtMs: 2000,
+					lastPostPreview: 'Ready',
+					seatedActors: [],
+				},
+			],
+		},
+		inbox: { kind: 'loaded', value: [] },
+		filter: allBoardsFilter,
+		onFilterChange: vi.fn(),
+		onSelectThread: vi.fn(),
+		selectedThreadId: 'release',
+		threadPosts: {
+			kind: 'loaded',
+			value: [
+				{ postId: 'brief', author, markdown: 'Check the build.', createdAtMs: 1000 },
+				{ postId: 'reply', author, markdown: 'Ready', createdAtMs: 2000 },
+			],
+		},
+	});
+	mount(
+		createElement(
+			SwitchboardShell,
+			{ ...shellProps, fullBleed: true, activeRoute: 'workspaces' },
+			reader,
+		),
+	);
+	const posts = document.querySelectorAll('[data-board-post]');
+	expect(posts).toHaveLength(2);
+	for (const post of posts) {
+		expect(Number.parseFloat(getComputedStyle(post).scrollMarginTop)).toBeGreaterThanOrEqual(140);
+	}
+	expectPageFits();
+});
 
 it.each(controlsViewports)(
 	'keeps ceremony gutters independent of the body insets at $width px',
@@ -384,6 +451,8 @@ it('keeps the approvals search compact on desktop', async (): Promise<void> => {
 	await page.viewport(1440, 900);
 	await mountApprovals();
 	checkTextEntry('input[aria-label="Search approvals"]', false);
+	const search = requiredElement('label:has(input[aria-label="Search approvals"])');
+	expect(search.getBoundingClientRect().height).toBe(30);
 });
 
 it.each(phones)(

@@ -406,6 +406,21 @@
 	bottom: calc(4.75rem + env(safe-area-inset-bottom));
 }
 
+/* The sheet adds safe-area insets to its normal padding until it floats at desktop width. */
+[data-sb-phone='true'] .sb-phone-sheet-safe-area {
+	padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
+	padding-left: calc(0.75rem + env(safe-area-inset-left));
+	padding-right: calc(0.75rem + env(safe-area-inset-right));
+}
+
+@media (max-width: 767px) {
+	.sb-phone-sheet-safe-area {
+		padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
+		padding-left: calc(0.75rem + env(safe-area-inset-left));
+		padding-right: calc(0.75rem + env(safe-area-inset-right));
+	}
+}
+
 @media (max-width: 639px) {
 	[data-sb-shell-mode='responsive'] .sb-sticky-under-phone-topbar {
 		top: calc(var(--spacing-topbar) + env(safe-area-inset-top));
