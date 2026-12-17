@@ -55,7 +55,7 @@ it('streams a flat provider clarification through the built worker into the clie
 		viewActions: [],
 	});
 	const upstream = `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`;
-	const request = new Request('https://example.invalid/compose', {
+	const request = new Request('https://composer-proxy.internal/compose', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify(makeGoldenRequest(31, 'Machine reciews', { destination: 'machines' })),

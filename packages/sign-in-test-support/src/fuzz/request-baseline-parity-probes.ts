@@ -359,14 +359,17 @@ export const baselineParityProbes: readonly BaselineParityProbe[] = [
 		method: 'POST',
 		path: '/api/ui/compose',
 		expectedStatus: 400,
-		buildRequest: () => ({
+		buildRequest: (fixture) => ({
 			pathname: '/api/ui/compose',
 			label: 'owner-compose-malformed-json',
 			variant: { encoding: 'malformed', field: null, mutation: 'wrong-type' },
 			expectation: 'success-or-refusal',
 			init: {
 				method: 'POST',
-				headers: { 'content-type': 'application/json' },
+				headers: {
+					origin: new URL(fixture.context.issuer).origin,
+					'content-type': 'application/json',
+				},
 				body: '{bad',
 			},
 		}),

@@ -60,13 +60,6 @@ function makeTransportFailure(
 	return { ok: false, status: 502, code, message };
 }
 
-function formatUpstreamError(errorValue: z.infer<typeof upstreamErrorObjectSchema>): string {
-	if (typeof errorValue === 'string') {
-		return errorValue.trim() || 'Upstream LLM returned an error event.';
-	}
-	return errorValue.message?.trim() || 'Upstream LLM returned an error event.';
-}
-
 type ParsedSseEvent =
 	| {
 			readonly kind: 'ok';
@@ -90,7 +83,7 @@ function parseOpenAiPayloadJson(rawJson: string): ParsedSseEvent {
 		);
 	}
 	if (result.data.error !== undefined) {
-		return makeTransportFailure('upstream-http-error', formatUpstreamError(result.data.error));
+		return makeTransportFailure('upstream-http-error', 'Upstream LLM request failed.');
 	}
 	const choice = result.data.choices?.[0];
 	const rawFinishReason = choice?.finish_reason;

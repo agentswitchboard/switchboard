@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	beginComposeDraftSend,
+	clearComposeDraftKeysForPerson,
 	composeDraftStorageKey,
 	computeDraftBodyHash,
 	computeDraftTargetKey,
@@ -65,28 +66,88 @@ describe('compose draft store persistence', () => {
 		{ label: 'board thread', target: boardThreadTarget },
 	])('round-trips a $label draft with its full target, then clears it', ({ target }) => {
 		const storage = createMemoryStorage();
-		const store = createComposeDraftStore({ storage, organizationId: ORGANIZATION_ID });
+		const store = createComposeDraftStore({
+			personId: 'person-a',
+			storage,
+			organizationId: ORGANIZATION_ID,
+		});
 		const draft = setComposeDraftUiState(
 			createComposeDraft(target, 'Please **re-run** the `verify` lane.'),
 			'minimized',
 		);
 
 		store.save(draft);
-		const reloaded = createComposeDraftStore({ storage, organizationId: ORGANIZATION_ID }).load();
+		const reloaded = createComposeDraftStore({
+			personId: 'person-a',
+			storage,
+			organizationId: ORGANIZATION_ID,
+		}).load();
 
 		expect(reloaded).toStrictEqual(draft);
-		expect([...storage.entries.keys()]).toEqual([composeDraftStorageKey(ORGANIZATION_ID)]);
+		expect([...storage.entries.keys()]).toEqual([
+			composeDraftStorageKey('person-a', ORGANIZATION_ID),
+		]);
 		store.clear();
+		expect(store.load()).toBeNull();
+	});
+
+	it('isolates people in one organization and clears only the departing person across organizations', () => {
+		const storage = createMemoryStorage();
+		const store = (
+			personId: string,
+			organizationId: string,
+		): ReturnType<typeof createComposeDraftStore> =>
+			createComposeDraftStore({ storage, personId, organizationId });
+		const first = store('person-a', 'org-1');
+		const second = store('person-b', 'org-1');
+		first.save(createComposeDraft(boardThreadTarget, 'private'));
+		expect(second.load()).toBeNull();
+		second.save(createComposeDraft(boardThreadTarget, 'keep'));
+		store('person-a', 'org-2').save(createComposeDraft(boardThreadTarget, 'also private'));
+		expect(storage.entries.has('switchboard:compose-draft:v1:person-a:org-1')).toBe(true);
+
+		clearComposeDraftKeysForPerson(
+			{
+				...storage,
+				length: storage.entries.size,
+				key: (index) => [...storage.entries.keys()][index] ?? null,
+			},
+			'person-a',
+		);
+		expect([...storage.entries.keys()]).toEqual(['switchboard:compose-draft:v1:person-b:org-1']);
+		expect(second.load()?.markdown).toBe('keep');
+	});
+
+	it('still clears known organizations when storage enumeration is denied', () => {
+		const storage = createMemoryStorage();
+		const store = createComposeDraftStore({
+			storage,
+			personId: 'person-a',
+			organizationId: 'org-1',
+		});
+		store.save(createComposeDraft(boardThreadTarget, 'private'));
+		clearComposeDraftKeysForPerson(
+			{
+				...storage,
+				get length(): number {
+					throw new Error('denied');
+				},
+			},
+			'person-a',
+			['org-1'],
+		);
 		expect(store.load()).toBeNull();
 	});
 
 	it('keeps drafts of different organizations apart', () => {
 		const storage = createMemoryStorage();
-		createComposeDraftStore({ storage, organizationId: 'org-a' }).save(
+		createComposeDraftStore({ personId: 'person-a', storage, organizationId: 'org-a' }).save(
 			createComposeDraft(boardThreadTarget, 'for org a'),
 		);
 
-		expect(createComposeDraftStore({ storage, organizationId: 'org-b' }).load()).toBeNull();
+		expect(
+			createComposeDraftStore({ personId: 'person-a', storage, organizationId: 'org-b' }).load(),
+		).toBeNull();
 	});
 
 	it.each([
@@ -104,10 +165,14 @@ describe('compose draft store persistence', () => {
 		},
 	])('reads $label as no draft without throwing', ({ stored }) => {
 		const storage = createMemoryStorage();
-		storage.setItem(composeDraftStorageKey(ORGANIZATION_ID), stored);
+		storage.setItem(composeDraftStorageKey('person-a', ORGANIZATION_ID), stored);
 
 		const load = (): unknown =>
-			createComposeDraftStore({ storage, organizationId: ORGANIZATION_ID }).load();
+			createComposeDraftStore({
+				personId: 'person-a',
+				storage,
+				organizationId: ORGANIZATION_ID,
+			}).load();
 
 		expect(load).not.toThrow();
 		expect(load()).toBeNull();
@@ -190,6 +255,7 @@ describe('compose draft send lifecycle', () => {
 
 	it('clears the stored draft when its own pending send is confirmed', () => {
 		const store = createComposeDraftStore({
+			personId: 'person-a',
 			storage: createMemoryStorage(),
 			organizationId: ORGANIZATION_ID,
 		});
@@ -205,6 +271,7 @@ describe('compose draft send lifecycle', () => {
 
 	it('keeps newer text when a late confirmation arrives for an operation the edit replaced', () => {
 		const store = createComposeDraftStore({
+			personId: 'person-a',
 			storage: createMemoryStorage(),
 			organizationId: ORGANIZATION_ID,
 		});

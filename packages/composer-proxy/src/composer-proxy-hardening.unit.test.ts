@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
+
 import {
 	encodeProviderWireEnvelope,
 	type ComposerTaskRequest,
 	type SwitchboardTaskProviderEnvelope,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
-import { describe, expect, it } from 'vitest';
+import { parseConfigFileTextToJson } from 'typescript';
+import { describe, expect, it, vi } from 'vitest';
 
 import { GOLDEN_30_INTENTS, GOLDEN_REGRESSION_INTENTS } from './eval/golden-30-intents.js';
 import { runComposerEvalSuite } from './eval/run-eval.js';
@@ -95,6 +98,122 @@ function encodeSse(lines: readonly string[]): ReadableStream<Uint8Array> {
 		},
 	});
 }
+
+describe('internal compose boundary', () => {
+	const endpoint = 'https://composer-proxy.internal/compose';
+	const env = { OPENROUTER_API_KEY: 'synthetic' };
+	const post = { method: 'POST', body: JSON.stringify(VALID_REQUEST) };
+
+	it.each(['https://composer-proxy.example.invalid', 'https://127.0.0.1', 'http://localhost'])(
+		'refuses %s before reading the request',
+		async (origin) => {
+			const fetchImpl = vi.fn(makeSingleMockFetch(VALID_SHOW_VIEW));
+			const request = new Request(origin + '/compose', post);
+			const response = await handleComposerProxyRequest(request, env, { fetchImpl });
+			expect(response.status).toBe(404);
+			expect(request.bodyUsed).toBe(false);
+			expect(fetchImpl).not.toHaveBeenCalled();
+		},
+	);
+
+	it('serves the internal hostname up to the byte limit', async () => {
+		const response = await handleComposerProxyRequest(
+			new Request(endpoint, { method: 'POST', body: post.body.padEnd(65_536) }),
+			env,
+			{ fetchImpl: makeSingleMockFetch(VALID_SHOW_VIEW) },
+		);
+		expect(response.status).toBe(200);
+		expect(await response.text()).toContain('"type":"done"');
+	});
+
+	it('keeps the example Worker private and requires the provider secret', () => {
+		const file = new URL('../wrangler.example.jsonc', import.meta.url);
+		const parsed = parseConfigFileTextToJson(file.pathname, readFileSync(file, 'utf8'));
+		expect(parsed.error).toBeUndefined();
+		const config: unknown = parsed.config;
+		expect(config).toMatchObject({
+			workers_dev: false,
+			preview_urls: false,
+			secrets: { required: ['OPENROUTER_API_KEY'] },
+		});
+		expect(config).not.toHaveProperty('routes');
+		expect(config).not.toHaveProperty('route');
+	});
+
+	it.each(['fetch', 'stream', 'event'])('masks gateway details on %s failure', async (stage) => {
+		const message =
+			'fetch failed for https://gateway.ai.cloudflare.com/v1/11112222333344445555666677778888/gw/openrouter/v1/chat/completions';
+		const fetchImpl: FetchLike = async () => {
+			if (stage === 'fetch') throw new Error(message);
+			const body =
+				stage === 'stream'
+					? new ReadableStream<Uint8Array>({
+							start(controller): void {
+								controller.error(new Error(message));
+							},
+						})
+					: encodeSse([`data: ${JSON.stringify({ error: { message } })}\n\n`]);
+			return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+		};
+		const response = await handleComposerProxyRequest(new Request(endpoint, post), env, {
+			fetchImpl,
+		});
+		expect(response.status).toBe(502);
+		const text = await response.text();
+		expect(text).not.toContain('gateway.ai.cloudflare.com');
+		expect(text).not.toContain('11112222333344445555666677778888');
+		expect(JSON.parse(text)).toEqual({
+			error: 'upstream-http-error',
+			message: 'Upstream LLM request failed.',
+		});
+	});
+
+	it.each([
+		['declared overflow', '70000', '{}', 413, 'Request body exceeds the 64 KiB limit.'],
+		[
+			'chunked overflow',
+			null,
+			new ReadableStream<Uint8Array>({
+				start(controller): void {
+					controller.enqueue(new Uint8Array(65_536));
+					controller.enqueue(new Uint8Array(1));
+					controller.close();
+				},
+			}),
+			413,
+			'Request body exceeds the 64 KiB limit.',
+		],
+		[
+			'depth 33',
+			null,
+			'{"a":'.repeat(33) + '1' + '}'.repeat(33),
+			400,
+			'Request JSON nesting limit exceeded.',
+		],
+		['duplicate keys', null, '{"a":1,"a":2}', 400, 'Request JSON must not contain duplicate keys.'],
+		['invalid UTF-8', null, new Uint8Array([34, 255, 34]), 400, 'Request body must be valid JSON.'],
+	] as const)('rejects %s before forwarding', async (_, length, body, status, message) => {
+		const headers = new Headers({
+			'content-type': 'application/json',
+			origin: 'https://auth.example.invalid',
+		});
+		if (length !== null) headers.set('content-length', length);
+		const init = { method: 'POST', headers, body, duplex: 'half' } as const;
+		const request = new Request('https://composer-proxy.internal/compose', init);
+		const fetchImpl = vi.fn();
+		const response = await handleComposerProxyRequest(
+			request,
+			{ OPENROUTER_API_KEY: 'synthetic' },
+			{ fetchImpl },
+		);
+		expect(response.status).toBe(status);
+		expect(await response.json()).toEqual({
+			error: status === 413 ? 'payload-too-large' : 'invalid-json',
+			message,
+		});
+		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+});
 
 describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, and eval gate (P1-3..P1-6)', () => {
 	it('rejects duplicate JSON keys (top-level & nested) and malformed array/object commas fail-closed (P1-3)', () => {
@@ -203,7 +322,7 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 	])('rejects invalid task input %# before contacting the provider', async (body) => {
 		let calls = 0;
 		const response = await handleComposerProxyRequest(
-			new Request('https://composer-proxy.local/compose', {
+			new Request('https://composer-proxy.internal/compose', {
 				method: 'POST',
 				body: JSON.stringify(body),
 			}),

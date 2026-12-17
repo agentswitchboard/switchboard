@@ -150,10 +150,7 @@ function agentItem(item: ApprovalWorkbenchItem): PublishedAgentLocation['visible
 	return {
 		itemKind: 'approval',
 		itemId: item.requestId,
-		title:
-			'offer' in item.request && 'title' in item.request.offer
-				? item.request.offer.title
-				: item.label,
+		title: item.label,
 	};
 }
 

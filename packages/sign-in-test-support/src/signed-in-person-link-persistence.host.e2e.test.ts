@@ -341,8 +341,12 @@ for (const host of selectedHosts) {
 						await navigate(page, '/me');
 						await page.locator(security).waitFor();
 						expect(central.passages).toHaveLength(1);
-						const key = 'switchboard:agent-surface:v1:' + ownerId + ':' + organization.id;
-						await page.evaluate((storageKey) => localStorage.setItem(storageKey, 'fixture'), key);
+						const keys = ['agent-surface', 'compose-draft', 'compose-recipient'].map(
+							(kind) => `switchboard:${kind}:v1:${ownerId}:${organization.id}`,
+						);
+						await page.evaluate((storageKeys) => {
+							for (const key of storageKeys) localStorage.setItem(key, 'fixture');
+						}, keys);
 						const leaving = Promise.withResolvers<void>();
 						const allowDocument = Promise.withResolvers<void>();
 						await page.route(harness.issuer + '/sign-in', async (route) => {
@@ -363,8 +367,11 @@ for (const host of selectedHosts) {
 						}
 						await page.waitForURL(harness.issuer + '/sign-in');
 						expect(
-							await page.evaluate((storageKey) => localStorage.getItem(storageKey), key),
-						).toBeNull();
+							await page.evaluate(
+								(storageKeys) => storageKeys.map((key) => localStorage.getItem(key)),
+								keys,
+							),
+						).toEqual([null, null, null]);
 						expect(await page.locator('[data-sb-frame="switchboard-shell"]').count()).toBe(0);
 						expect(mints()).toBe(1);
 					},

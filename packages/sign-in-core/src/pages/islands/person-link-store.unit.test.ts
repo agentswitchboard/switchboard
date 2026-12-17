@@ -285,10 +285,20 @@ it('reloads persisted pages at app creation and removes the guard on dispose', (
 	expect(reload).toHaveBeenCalledOnce();
 });
 
+function seedOwnerComposeKeys(): readonly string[] {
+	const keys = [
+		`switchboard:compose-draft:v1:owner:${organizationId}`,
+		`switchboard:compose-recipient:v1:owner:${organizationId}`,
+	];
+	for (const key of keys) window.localStorage.setItem(key, 'private');
+	return keys;
+}
+
 it('clears the previous organization before assigning Approvals and preserves the Back entry', async () => {
 	const history = createMemoryHistory({ initialEntries: ['/people'] });
 	const key = 'switchboard:agent-surface:v1:owner:' + organizationId;
 	window.localStorage.setItem(key, 'placement');
+	const composeKeys = seedOwnerComposeKeys();
 	const replaceDocument = vi.fn();
 	const placementsAtNavigation: (string | null)[] = [];
 	const assignDocument = vi.fn((href: string): void => {
@@ -306,6 +316,8 @@ it('clears the previous organization before assigning Approvals and preserves th
 		await vi.dynamicImportSettled();
 		expect(assignDocument).toHaveBeenCalledExactlyOnceWith('/approvals');
 		expect(placementsAtNavigation).toEqual([null]);
+		for (const storedKey of composeKeys)
+			expect(window.localStorage.getItem(storedKey)).toBe('private');
 		expect(replaceDocument).not.toHaveBeenCalled();
 		expect(history.location.pathname).toBe('/approvals');
 		history.back();
@@ -333,6 +345,7 @@ it('shares one verified sign-out, clears tasks and cache, and discards a late an
 	vi.stubGlobal('fetch', post);
 	const key = 'switchboard:agent-surface:v1:owner:' + organizationId;
 	window.localStorage.setItem(key, 'placement');
+	const composeKeys = seedOwnerComposeKeys();
 	const assignDocument = vi.fn();
 	const replaceDocument = vi.fn();
 	const app = createSignedInApp({
@@ -353,6 +366,7 @@ it('shares one verified sign-out, clears tasks and cache, and discards a late an
 		});
 		expect(central.linksClosed).toEqual([1]);
 		expect(window.localStorage.getItem(key)).toBeNull();
+		for (const storedKey of composeKeys) expect(window.localStorage.getItem(storedKey)).toBeNull();
 		expect(replaceDocument).toHaveBeenCalledExactlyOnceWith('/sign-in');
 		expect(assignDocument).not.toHaveBeenCalled();
 		held.resolve();
@@ -493,6 +507,7 @@ it('preserves a focused approval when mint admission is lost and purges the prev
 	const replaceDocument = vi.fn();
 	const key = 'switchboard:agent-surface:v1:owner:' + organizationId;
 	window.localStorage.setItem(key, 'placement');
+	const composeKeys = seedOwnerComposeKeys();
 	const mint = vi.fn(async () => new Response(null, { status: 401 }));
 	vi.stubGlobal('fetch', mint);
 	const app = createSignedInApp({ initialState, history, replaceDocument });
@@ -507,6 +522,7 @@ it('preserves a focused approval when mint admission is lost and purges the prev
 			'/sign-in?approval=' + firstOperationId,
 		);
 		expect(window.localStorage.getItem(key)).toBeNull();
+		for (const storedKey of composeKeys) expect(window.localStorage.getItem(storedKey)).toBeNull();
 		expect(app.queryClient.getQueryCache().getAll()).toEqual([]);
 	} finally {
 		app.dispose();

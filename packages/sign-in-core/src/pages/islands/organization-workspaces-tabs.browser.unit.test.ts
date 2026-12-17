@@ -41,7 +41,9 @@ const actorId = '019a3dce-8000-7000-8000-000000000004';
 const machineId = '019a3dce-8000-7000-8000-000000000005';
 const postId = '019a3dce-8000-7000-8000-000000000006';
 const organization = { organizationId, organizationName: 'Acme Corp', role: 'owner' };
+const personId = '019a3dce-8000-7000-8000-000000000008';
 const navigation = signedInNavigationStateSchema.parse({
+	personId,
 	page: '/organization-admin',
 	destinations: ['/approvals', '/me', '/people'],
 	activeOrganization: organization,
@@ -59,7 +61,6 @@ const builder = {
 } as const;
 
 const postedPostId = '019a3dce-8000-7000-8000-000000000007';
-const personId = '019a3dce-8000-7000-8000-000000000008';
 
 /** Another listed thread in the same workspace, so a phone page is taller than the screen. */
 function fillerThread(index: number): Record<string, unknown> {
@@ -215,7 +216,7 @@ function mountWorkspacesPage(
 }
 
 function draftStore(): ComposeDraftStore {
-	return createComposeDraftStore({ storage: window.localStorage, organizationId });
+	return createComposeDraftStore({ personId, storage: window.localStorage, organizationId });
 }
 
 function clearStoredWorkbenchLayout(): void {

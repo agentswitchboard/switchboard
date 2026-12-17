@@ -213,12 +213,12 @@ async function fetchUpstreamResponse(
 			body: upstreamBody,
 			...(options.signal === undefined ? {} : { signal: options.signal }),
 		});
-	} catch (error) {
+	} catch {
 		return {
 			ok: false,
 			status: 502,
 			code: 'upstream-http-error',
-			message: error instanceof Error ? error.message : 'Upstream LLM request failed.',
+			message: 'Upstream LLM request failed.',
 		};
 	}
 
@@ -258,7 +258,12 @@ export async function openValidatedComposerStreamFromUpstream(
 		if (pendingLines.length > 0 || sourceCompleted) {
 			return null;
 		}
-		const step = await source.nextStep();
+		const step = await source.nextStep().catch((): UpstreamComposeFailure => ({
+			ok: false,
+			status: 502,
+			code: 'upstream-http-error',
+			message: 'Upstream LLM request failed.',
+		}));
 		if ('ok' in step) {
 			return step;
 		}
@@ -409,7 +414,10 @@ export async function requestValidatedComposedViewFromUpstream(
 			ok: false,
 			status: 502,
 			code: structuredCode,
-			message: error instanceof Error ? error.message : 'Stream validation failed.',
+			message:
+				structuredCode === 'upstream-http-error'
+					? 'Upstream LLM request failed.'
+					: 'Stream validation failed.',
 		};
 	} finally {
 		reader.releaseLock();

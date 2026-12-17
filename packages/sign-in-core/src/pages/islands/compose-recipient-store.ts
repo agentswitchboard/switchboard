@@ -1,5 +1,6 @@
 import {
 	computeDraftTargetKey,
+	type ComposeDraftEnumerableStorage,
 	type ComposeDraftStorage,
 	type ComposeDraftTarget,
 } from '@agent-collaboration/switchboard-ui/compose-draft';
@@ -16,8 +17,35 @@ const storedComposeRecipientSchema = z.strictObject({
 	recipientLiveness: z.enum(['active', 'idle', 'offline']),
 });
 
-export function composeRecipientStorageKey(organizationId: string): string {
-	return `switchboard:compose-recipient:v1:${organizationId}`;
+export function composeRecipientStorageKey(personId: string, organizationId: string): string {
+	return `switchboard:compose-recipient:v1:${personId}:${organizationId}`;
+}
+
+export function clearComposeRecipientKeysForPerson(
+	storage: ComposeDraftEnumerableStorage,
+	personId: string,
+	knownOrganizationIds: readonly string[] = [],
+): void {
+	const prefix = composeRecipientStorageKey(personId, '');
+	const keys = new Set(knownOrganizationIds.map((id) => composeRecipientStorageKey(personId, id)));
+	try {
+		const { length, key } = storage;
+		if (length !== undefined && key !== undefined) {
+			for (let index = 0; index < length; index += 1) {
+				const storedKey = key.call(storage, index);
+				if (storedKey?.startsWith(prefix)) keys.add(storedKey);
+			}
+		}
+	} catch {
+		// Known organizations can still be cleared when enumeration is denied.
+	}
+	for (const storedKey of keys) {
+		try {
+			storage.removeItem(storedKey);
+		} catch {
+			// One failed removal must not prevent attempts for other organizations.
+		}
+	}
 }
 
 export interface ComposeRecipientStore {
@@ -33,9 +61,10 @@ export interface ComposeRecipientStore {
 
 export function createComposeRecipientStore(props: {
 	readonly storage: ComposeDraftStorage;
+	readonly personId: string;
 	readonly organizationId: string;
 }): ComposeRecipientStore {
-	const storageKey = composeRecipientStorageKey(props.organizationId);
+	const storageKey = composeRecipientStorageKey(props.personId, props.organizationId);
 	const clear = (): void => {
 		props.storage.removeItem(storageKey);
 	};

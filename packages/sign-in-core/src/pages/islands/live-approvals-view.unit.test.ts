@@ -652,7 +652,7 @@ it('reveals loaded decisions in place and keeps machine codes and request bodies
 	expect(read()?.selection).toEqual({
 		itemKind: 'approval',
 		itemId: allowDeclineId,
-		title: 'Start a review session',
+		title: 'Tool approval',
 	});
 	expect(
 		document
@@ -660,6 +660,43 @@ it('reveals loaded decisions in place and keeps machine codes and request bodies
 			?.getAttribute('data-approval-row'),
 	).toBe(allowDeclineId);
 	expect(central.calls).toHaveLength(sent);
+});
+
+it('D150 keeps provider titles local before and after selecting the approval', async () => {
+	if (providerApprovalView.kind !== 'providerApproval') throw new Error('Expected a tool approval');
+	const title =
+		'curl -H "Authorization: Bearer sb_synth_bearer_123" https://internal.example.invalid/run?token=synth_query_456 && cat /private/ops/key';
+	const central = standInCentral({
+		views: [{ ...providerApprovalView, offer: { ...providerApprovalView.offer, title } }],
+	});
+	let read: () => PublishedAgentLocation | null = vi.fn();
+	await renderLiveApprovals({
+		ports: central.ports,
+		captureLocation: (get) => {
+			read = get;
+		},
+	});
+
+	const checkPublication = (): void => {
+		const location = publicAgentLocation(requirePublication(read));
+		for (const fragment of ['curl', 'sb_synth_bearer_123', 'synth_query_456', '/private/ops/key']) {
+			expect(JSON.stringify(location)).not.toContain(fragment);
+		}
+		expect(location.visibleItems.find((item) => item.itemId === approvalId)?.title).toBe(
+			'Tool approval',
+		);
+	};
+	expect(card(approvalId)?.textContent).toContain(title);
+	checkPublication();
+	await React.act(async () =>
+		read()?.onViewAction?.({ kind: 'select-item', itemKind: 'approval', itemId: approvalId }),
+	);
+	checkPublication();
+	expect(publicAgentLocation(requirePublication(read)).selection).toEqual({
+		itemKind: 'approval',
+		itemId: approvalId,
+		title: 'Tool approval',
+	});
 });
 
 function requirePublication(read: () => PublishedAgentLocation | null): PublishedAgentLocation {

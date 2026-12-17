@@ -266,20 +266,20 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 
 	it('rejects non-POST with 405, wrong path with 404, unknown-key JSON with 400, and missing API key with 503', async () => {
 		const wrongPath = await handleComposerProxyRequest(
-			new Request('https://composer-proxy.local/health', { method: 'POST' }),
+			new Request('https://composer-proxy.internal/health', { method: 'POST' }),
 			{ OPENROUTER_API_KEY: 'test-key' },
 		);
 		expect(wrongPath.status).toBe(404);
 
 		const wrongMethod = await handleComposerProxyRequest(
-			new Request('https://composer-proxy.local/compose', { method: 'GET' }),
+			new Request('https://composer-proxy.internal/compose', { method: 'GET' }),
 			{ OPENROUTER_API_KEY: 'test-key' },
 		);
 		expect(wrongMethod.status).toBe(405);
 		expect(wrongMethod.headers.get('allow')).toBe('POST');
 
 		const unknownKey = await handleComposerProxyRequest(
-			new Request('https://composer-proxy.local/compose', {
+			new Request('https://composer-proxy.internal/compose', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ ...VALID_REQUEST_BODY, leakedCookie: 'session=abc' }),
@@ -289,7 +289,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		expect(unknownKey.status).toBe(400);
 
 		const missingKey = await handleComposerProxyRequest(
-			new Request('https://composer-proxy.local/compose', {
+			new Request('https://composer-proxy.internal/compose', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify(VALID_REQUEST_BODY),
@@ -314,7 +314,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 				),
 			);
 		const response = handleComposerProxyRequest(
-			new Request('https://composer-proxy.local/compose', {
+			new Request('https://composer-proxy.internal/compose', {
 				method: 'POST',
 				body: JSON.stringify(VALID_REQUEST_BODY),
 			}),
@@ -402,7 +402,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 			});
 
 		const response = await handleComposerProxyRequest(
-			new Request('https://composer-proxy.local/compose', {
+			new Request('https://composer-proxy.internal/compose', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify(VALID_REQUEST_BODY),
@@ -617,7 +617,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 		const proseFetch: FetchLike = async () =>
 			buildSseChunksResponse(['Sure! Here is your view: {"mode":"show"}']);
 		const proseResponse = await handleComposerProxyRequest(
-			new Request('https://composer-proxy.local/compose', {
+			new Request('https://composer-proxy.internal/compose', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify(VALID_REQUEST_BODY),
@@ -676,7 +676,7 @@ describe('packages/composer-proxy constrained JSON Schema decoding & progressive
 			expect(buffered.ok).toBe(false);
 
 			const response = await handleComposerProxyRequest(
-				new Request('https://composer-proxy.local/compose', {
+				new Request('https://composer-proxy.internal/compose', {
 					method: 'POST',
 					headers: { 'content-type': 'application/json' },
 					body: JSON.stringify(VALID_REQUEST_BODY),

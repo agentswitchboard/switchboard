@@ -29,14 +29,153 @@ const VALID_BODY = {
 	},
 };
 
+const expectedOrigin = 'https://auth.example.invalid';
+const enrolledAccount = {
+	userId: 'person-1',
+	activeOrganization: { organizationId: 'org-1' },
+	factorPage: 'confirmed',
+} as const;
+const composeUrl = expectedOrigin + '/api/ui/compose';
+
+describe('compose request admission', () => {
+	it.each([
+		{},
+		{ origin: 'https://other.invalid' },
+		{ origin: expectedOrigin, 'sec-fetch-site': 'cross-site' },
+		{ origin: expectedOrigin, 'sec-fetch-site': 'same-site' },
+		{ origin: expectedOrigin, authorization: 'Bearer synthetic' },
+		{ origin: expectedOrigin, dpop: 'synthetic' },
+	])('rejects ambiguous or non-origin requests before reading accounts %#', async (headers) => {
+		const readAccount = vi.fn(async () => enrolledAccount);
+		const fetchImpl = vi.fn();
+		const response = await respondToUiComposeRequest({
+			request: new Request(composeUrl, {
+				method: 'POST',
+				headers,
+				body: JSON.stringify(VALID_BODY),
+			}),
+			expectedOrigin,
+			readAccount,
+			checkRateLimit: () => ({ allowed: true }),
+			composerProxy: { kind: 'service-binding', service: { fetch: fetchImpl } },
+		});
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({
+			error: 'origin-refused',
+			message: 'Same-origin browser session required for /api/ui/compose.',
+		});
+		expect(readAccount).not.toHaveBeenCalled();
+		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+	it.each([
+		{ activeOrganization: null },
+		{ factorPage: 'enroll-app' },
+		{ factorPage: 'hidden' },
+	] as const)('requires enrolled membership before proxy availability %#', async (override) => {
+		const checkRateLimit = vi.fn();
+		const response = await respondToUiComposeRequest({
+			request: new Request(composeUrl, { method: 'POST', headers: { origin: expectedOrigin } }),
+			expectedOrigin,
+			readAccount: async () => ({ ...enrolledAccount, ...override }),
+			checkRateLimit,
+		});
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({
+			error: 'organization-access-required',
+			message: 'Complete sign-in setup and select an active organization to ask Switchboard.',
+		});
+		expect(checkRateLimit).not.toHaveBeenCalled();
+	});
+	it('keeps gateway details out of proxy failures', async () => {
+		const response = await respondToUiComposeRequest({
+			request: new Request(composeUrl, {
+				method: 'POST',
+				headers: { origin: expectedOrigin, 'content-type': 'application/json' },
+				body: JSON.stringify(VALID_BODY),
+			}),
+			expectedOrigin,
+			readAccount: async () => enrolledAccount,
+			checkRateLimit: () => ({ allowed: true }),
+			composerProxy: {
+				kind: 'service-binding',
+				service: {
+					fetch: async () => {
+						throw new Error(
+							'fetch failed for https://gateway.ai.cloudflare.com/v1/11112222333344445555666677778888/gw/openrouter/v1/chat/completions',
+						);
+					},
+				},
+			},
+		});
+		expect(response.status).toBe(502);
+		const text = await response.text();
+		expect(text).not.toContain('gateway.ai.cloudflare.com');
+		expect(text).not.toContain('11112222333344445555666677778888');
+		expect(JSON.parse(text)).toEqual({
+			error: 'upstream-unavailable',
+			message: 'Composer proxy upstream is unavailable.',
+		});
+	});
+
+	it.each([
+		['declared overflow', '70000', '{}', 413, 'Request body exceeds the 64 KiB limit.'],
+		[
+			'chunked overflow',
+			null,
+			new ReadableStream<Uint8Array>({
+				start(controller): void {
+					controller.enqueue(new Uint8Array(65_536));
+					controller.enqueue(new Uint8Array(1));
+					controller.close();
+				},
+			}),
+			413,
+			'Request body exceeds the 64 KiB limit.',
+		],
+		[
+			'depth 33',
+			null,
+			'{"a":'.repeat(33) + '1' + '}'.repeat(33),
+			400,
+			'Request JSON nesting limit exceeded.',
+		],
+		['duplicate keys', null, '{"a":1,"a":2}', 400, 'Request JSON must not contain duplicate keys.'],
+		['invalid UTF-8', null, new Uint8Array([34, 255, 34]), 400, 'Request body must be valid JSON.'],
+	] as const)('rejects %s before forwarding', async (_, length, body, status, message) => {
+		const headers = new Headers({
+			'content-type': 'application/json',
+			origin: 'https://auth.example.invalid',
+		});
+		if (length !== null) headers.set('content-length', length);
+		const init = { method: 'POST', headers, body, duplex: 'half' } as const;
+		const request = new Request('https://auth.example.invalid/api/ui/compose', init);
+		const fetchImpl = vi.fn();
+		const response = await respondToUiComposeRequest({
+			request,
+			expectedOrigin,
+			readAccount: async () => enrolledAccount,
+			checkRateLimit: () => ({ allowed: true }),
+			composerProxy: { kind: 'service-binding', service: { fetch: fetchImpl } },
+		});
+		expect(response.status).toBe(status);
+		expect(await response.json()).toEqual({
+			error: status === 413 ? 'payload-too-large' : 'invalid-json',
+			message,
+		});
+		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+});
+
 describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 	it('returns 405 on non-POST and 401 when signed out with 0 upstream calls', async () => {
 		const upstreamFetch = vi.fn();
 		const checkRateLimit = createPerUserComposeRateLimiter({ clock: { now: () => 1_000_000 } });
 		const methodResponse = await respondToUiComposeRequest({
+			expectedOrigin,
 			request: new Request('https://auth.example.invalid/api/ui/compose', { method: 'GET' }),
 			readAccount: async () => ({
 				userId: 'person-1',
+				factorPage: 'confirmed',
 				activeOrganization: { organizationId: 'org-1' },
 			}),
 			checkRateLimit,
@@ -51,9 +190,10 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		expect(upstreamFetch).not.toHaveBeenCalled();
 
 		const signedOutResponse = await respondToUiComposeRequest({
+			expectedOrigin,
 			request: new Request('https://auth.example.invalid/api/ui/compose', {
 				method: 'POST',
-				headers: { 'content-type': 'application/json' },
+				headers: { origin: expectedOrigin, 'content-type': 'application/json' },
 				body: JSON.stringify(VALID_BODY),
 			}),
 			readAccount: async () => null,
@@ -68,13 +208,15 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		expect(upstreamFetch).not.toHaveBeenCalled();
 
 		const wrongContentType = await respondToUiComposeRequest({
+			expectedOrigin,
 			request: new Request('https://auth.example.invalid/api/ui/compose', {
 				method: 'POST',
-				headers: { 'content-type': 'text/plain' },
+				headers: { origin: expectedOrigin, 'content-type': 'text/plain' },
 				body: JSON.stringify(VALID_BODY),
 			}),
 			readAccount: async () => ({
 				userId: 'person-1',
+				factorPage: 'confirmed',
 				activeOrganization: { organizationId: 'org-1' },
 			}),
 			checkRateLimit,
@@ -121,13 +263,15 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 	])('refuses old or out-of-contract requests before forwarding %#', async (body) => {
 		const upstreamFetch = vi.fn();
 		const response = await respondToUiComposeRequest({
+			expectedOrigin,
 			request: new Request('https://auth.example.invalid/api/ui/compose', {
 				method: 'POST',
-				headers: { 'content-type': 'application/json' },
+				headers: { origin: expectedOrigin, 'content-type': 'application/json' },
 				body: JSON.stringify(body),
 			}),
 			readAccount: async () => ({
 				userId: 'person',
+				factorPage: 'confirmed',
 				activeOrganization: { organizationId: 'org' },
 			}),
 			checkRateLimit: () => ({ allowed: true }),
@@ -140,13 +284,15 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 	it('returns 503 after auth check when composerProxy is not configured', async () => {
 		const checkRateLimit = createPerUserComposeRateLimiter({ clock: { now: () => 1_000_000 } });
 		const response = await respondToUiComposeRequest({
+			expectedOrigin,
 			request: new Request('https://auth.example.invalid/api/ui/compose', {
 				method: 'POST',
-				headers: { 'content-type': 'application/json' },
+				headers: { origin: expectedOrigin, 'content-type': 'application/json' },
 				body: JSON.stringify(VALID_BODY),
 			}),
 			readAccount: async () => ({
 				userId: 'person-1',
+				factorPage: 'confirmed',
 				activeOrganization: { organizationId: 'org-1' },
 			}),
 			checkRateLimit,
@@ -159,47 +305,58 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		});
 	});
 
-	it('strips Cookie and Authorization headers and streams NDJSON when authenticated', async () => {
-		const captured: Request[] = [];
-		const ndjson = '{"type":"root","mode":"show","drawerSize":null}\n{"type":"done"}\n';
-		const checkRateLimit = createPerUserComposeRateLimiter({ clock: { now: () => 1_000_000 } });
-		const response = await respondToUiComposeRequest({
-			request: new Request('https://auth.example.invalid/api/ui/compose', {
-				method: 'POST',
-				headers: {
-					'content-type': 'application/json',
-					cookie: 'better-auth.session_token=top-secret',
-					authorization: 'Bearer secret-token',
-				},
-				body: JSON.stringify(VALID_BODY),
-			}),
-			readAccount: async () => ({
-				userId: 'person-1',
-				activeOrganization: { organizationId: 'org-1' },
-			}),
-			checkRateLimit,
-			composerProxy: {
-				kind: 'service-binding',
-				service: {
-					fetch: async (outbound) => {
-						captured.push(outbound);
-						return new Response(ndjson, {
-							status: 200,
-							headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
-						});
+	it.each(['confirmed', 'confirm'] as const)(
+		'strips browser headers and streams NDJSON for %s',
+		async (factorPage) => {
+			const captured: Request[] = [];
+			const ndjson = '{"type":"root","mode":"show","drawerSize":null}\n{"type":"done"}\n';
+			const checkRateLimit = createPerUserComposeRateLimiter({ clock: { now: () => 1_000_000 } });
+			const response = await respondToUiComposeRequest({
+				expectedOrigin,
+				request: new Request('https://auth.example.invalid/api/ui/compose', {
+					method: 'POST',
+					headers: {
+						'content-type': 'application/json',
+						cookie: 'better-auth.session_token=top-secret',
+						origin: expectedOrigin,
+						'x-custom-secret': 'drop',
+						'sec-fetch-site': 'same-origin',
+					},
+					body: JSON.stringify(VALID_BODY),
+				}),
+				readAccount: async () => ({
+					userId: 'person-1',
+					factorPage,
+					activeOrganization: { organizationId: 'org-1' },
+				}),
+				checkRateLimit,
+				composerProxy: {
+					kind: 'service-binding',
+					service: {
+						fetch: async (outbound) => {
+							captured.push(outbound);
+							return new Response(ndjson, {
+								status: 200,
+								headers: {
+									origin: expectedOrigin,
+									'content-type': 'application/x-ndjson; charset=utf-8',
+								},
+							});
+						},
 					},
 				},
-			},
-		});
+			});
 
-		expect(response.status).toBe(200);
-		expect(response.headers.get('cache-control')).toBe('no-store');
-		expect(captured).toHaveLength(1);
-		expect(captured[0]?.redirect).toBe('manual');
-		expect(captured[0]?.headers.get('cookie')).toBeNull();
-		expect(captured[0]?.headers.get('authorization')).toBeNull();
-		expect(await response.text()).toBe(ndjson);
-	});
+			expect(response.status).toBe(200);
+			expect(response.headers.get('cache-control')).toBe('no-store');
+			expect(captured).toHaveLength(1);
+			expect(captured[0]?.redirect).toBe('manual');
+			expect(captured[0]?.headers.get('cookie')).toBeNull();
+			expect(captured[0]?.headers.get('authorization')).toBeNull();
+			expect(captured[0]?.headers.get('x-custom-secret')).toBeNull();
+			expect(await response.text()).toBe(ndjson);
+		},
+	);
 
 	it('enforces per-user sliding-window rate limit (429 + Retry-After + 0 proxy calls), isolates users, and resets after windowMs', async () => {
 		expect(DEFAULT_COMPOSE_RATE_LIMIT).toEqual({ limit: 20, windowMs: 60_000 });
@@ -213,18 +370,23 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 			async () =>
 				new Response('{"type":"root","mode":"show","drawerSize":null}\n{"type":"done"}\n', {
 					status: 200,
-					headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+					headers: {
+						origin: expectedOrigin,
+						'content-type': 'application/x-ndjson; charset=utf-8',
+					},
 				}),
 		);
 		const sendForUser = async (userId: string): Promise<Response> =>
 			await respondToUiComposeRequest({
+				expectedOrigin,
 				request: new Request('https://auth.example.invalid/api/ui/compose', {
 					method: 'POST',
-					headers: { 'content-type': 'application/json' },
+					headers: { origin: expectedOrigin, 'content-type': 'application/json' },
 					body: JSON.stringify(VALID_BODY),
 				}),
 				readAccount: async () => ({
 					userId,
+					factorPage: 'confirmed',
 					activeOrganization: { organizationId: 'org-1' },
 				}),
 				checkRateLimit,
@@ -267,7 +429,11 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 				body: JSON.stringify({
 					error: { code: 'upstream-not-configured', message: 'Missing API key.' },
 				}),
-				headers: { 'content-type': 'application/json', 'retry-after': '15' },
+				headers: {
+					origin: expectedOrigin,
+					'content-type': 'application/json',
+					'retry-after': '15',
+				},
 				expectedError: 'upstream-not-configured',
 				expectedMessage: 'Missing API key.',
 				expectedRetryAfter: '15',
@@ -278,7 +444,7 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 					error: 'upstream-invalid-output',
 					message: 'Upstream model emitted invalid stream.',
 				}),
-				headers: { 'content-type': 'application/json' },
+				headers: { origin: expectedOrigin, 'content-type': 'application/json' },
 				expectedError: 'upstream-invalid-output',
 				expectedMessage: 'Upstream model emitted invalid stream.',
 				expectedRetryAfter: null,
@@ -286,7 +452,7 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 			{
 				status: 502,
 				body: '<html>502 Bad Gateway</html>',
-				headers: { 'content-type': 'text/html' },
+				headers: { origin: expectedOrigin, 'content-type': 'text/html' },
 				expectedError: 'upstream-compose-error',
 				expectedMessage: 'Composer upstream request failed.',
 				expectedRetryAfter: null,
@@ -295,13 +461,15 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 
 		for (const testCase of upstreamCases) {
 			const response = await respondToUiComposeRequest({
+				expectedOrigin,
 				request: new Request('https://auth.example.invalid/api/ui/compose', {
 					method: 'POST',
-					headers: { 'content-type': 'application/json' },
+					headers: { origin: expectedOrigin, 'content-type': 'application/json' },
 					body: JSON.stringify(VALID_BODY),
 				}),
 				readAccount: async () => ({
 					userId: 'person-1',
+					factorPage: 'confirmed',
 					activeOrganization: { organizationId: 'org-1' },
 				}),
 				checkRateLimit: () => ({ allowed: true }),
@@ -342,22 +510,28 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 			async () =>
 				new Response('{"type":"root","mode":"show","drawerSize":null}\n{"type":"done"}\n', {
 					status: 200,
-					headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+					headers: {
+						origin: expectedOrigin,
+						'content-type': 'application/x-ndjson; charset=utf-8',
+					},
 				}),
 		);
 		const readAccount = async (): Promise<{
 			readonly userId: string;
+			readonly factorPage: 'confirmed';
 			readonly activeOrganization: { readonly organizationId: string };
 		}> => ({
 			userId: 'person-415',
+			factorPage: 'confirmed',
 			activeOrganization: { organizationId: 'org-1' },
 		});
 
 		for (let attempt = 0; attempt < 5; attempt += 1) {
 			const rejected = await respondToUiComposeRequest({
+				expectedOrigin,
 				request: new Request('https://auth.example.invalid/api/ui/compose', {
 					method: 'POST',
-					headers: { 'content-type': 'text/plain' },
+					headers: { origin: expectedOrigin, 'content-type': 'text/plain' },
 					body: JSON.stringify(VALID_BODY),
 				}),
 				readAccount,
@@ -375,9 +549,10 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		// Full quota (2 calls) remains available for valid JSON requests.
 		for (let attempt = 0; attempt < 2; attempt += 1) {
 			const ok = await respondToUiComposeRequest({
+				expectedOrigin,
 				request: new Request('https://auth.example.invalid/api/ui/compose', {
 					method: 'POST',
-					headers: { 'content-type': 'application/json' },
+					headers: { origin: expectedOrigin, 'content-type': 'application/json' },
 					body: JSON.stringify(VALID_BODY),
 				}),
 				readAccount,
@@ -389,9 +564,10 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 		expect(upstreamFetch).toHaveBeenCalledTimes(2);
 
 		const third = await respondToUiComposeRequest({
+			expectedOrigin,
 			request: new Request('https://auth.example.invalid/api/ui/compose', {
 				method: 'POST',
-				headers: { 'content-type': 'application/json' },
+				headers: { origin: expectedOrigin, 'content-type': 'application/json' },
 				body: JSON.stringify(VALID_BODY),
 			}),
 			readAccount,
@@ -411,13 +587,15 @@ describe('respondToUiComposeRequest (POST /api/ui/compose)', () => {
 			},
 		});
 		const response = await respondToUiComposeRequest({
+			expectedOrigin,
 			request: new Request('https://auth.example.invalid/api/ui/compose', {
 				method: 'POST',
-				headers: { 'content-type': 'application/json' },
+				headers: { origin: expectedOrigin, 'content-type': 'application/json' },
 				body: JSON.stringify(VALID_BODY),
 			}),
 			readAccount: async () => ({
 				userId: 'person-1',
+				factorPage: 'confirmed',
 				activeOrganization: { organizationId: 'org-1' },
 			}),
 			checkRateLimit: () => ({ allowed: true }),

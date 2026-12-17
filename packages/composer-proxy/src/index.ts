@@ -52,6 +52,7 @@ export {
 	type UpstreamTransportBudgets,
 } from './upstream-sse-reader.js';
 export {
+	COMPOSER_PROXY_INTERNAL_HOSTNAME,
 	default as composerProxyWorker,
 	handleComposerProxyRequest,
 	type ComposerProxyHandlerDeps,
