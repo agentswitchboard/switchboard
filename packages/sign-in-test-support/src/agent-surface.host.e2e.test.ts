@@ -1,4 +1,5 @@
 import { passkey as passkeyTable } from '@agent-collaboration/sign-in-core';
+import { encodeProviderWireEnvelope } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import type { Locator, Page } from 'playwright';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
@@ -387,29 +388,36 @@ async function checkTrustedRemoval(page: Page, model: ScriptedModel): Promise<vo
 	await reopenAgent(page);
 	const { ask, surface, button } = controls(page);
 	const ended = model.enqueue([
-		JSON.stringify({
-			...answer,
-			mode: 'detail-drawer',
-			drawerSize: 'md',
-			reply: 'SPOOFED ' + secondaryLabel,
-			proposeCard: {
-				cardKind: 'removePasskey',
-				targetRef: MOCK_PRIMARY_PASSKEY_ID,
-				preparedActionId: 'remove',
-			},
-			fills: [{ fieldId: 'passkeyId', value: MOCK_PRIMARY_PASSKEY_ID }],
-			sections: [
-				{
-					kind: 'statusNotice',
-					tone: 'info',
-					title: 'Passkey inspection',
-					detail: 'Review before removing.',
+		JSON.stringify(
+			encodeProviderWireEnvelope({
+				mode: 'detail-drawer',
+				drawerSize: 'md',
+				reply: 'SPOOFED ' + secondaryLabel,
+				proposeCard: {
+					cardKind: 'removePasskey',
+					targetRef: MOCK_PRIMARY_PASSKEY_ID,
+					preparedActionId: 'remove',
 				},
-			],
-		}),
+				fills: [{ fieldId: 'passkeyId', value: MOCK_PRIMARY_PASSKEY_ID }],
+				sections: [
+					{
+						kind: 'statusNotice',
+						tone: 'info',
+						title: 'Passkey inspection',
+						detail: 'Review before removing.',
+					},
+				],
+				viewActions: [],
+			}),
+		),
 	]);
 	await ask('Inspect the primary passkey before removing it');
-	await surface.getByText('Passkey inspection').waitFor();
+	const drawer = page.getByRole('dialog', { name: 'Passkey inspection' });
+	await drawer.waitFor();
+	await drawer.getByText('Review before removing.', { exact: true }).waitFor();
+	expect(await surface.getByText('Passkey inspection').count()).toBe(0);
+	await drawer.getByRole('button', { name: 'Review removal', exact: true }).click();
+	await drawer.waitFor({ state: 'detached' });
 	await ended;
 	await button('Remove passkey').click();
 	expect(await page.getByRole('alertdialog').count()).toBe(0);

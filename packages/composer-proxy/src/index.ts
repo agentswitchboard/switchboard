@@ -1,5 +1,7 @@
 export {
 	GOLDEN_30_INTENTS,
+	GOLDEN_REGRESSION_INTENTS,
+	GOLDEN_EVAL_INTENTS,
 	type GoldenEvalCategory,
 	type GoldenEvalIntent,
 } from './eval/golden-30-intents.js';

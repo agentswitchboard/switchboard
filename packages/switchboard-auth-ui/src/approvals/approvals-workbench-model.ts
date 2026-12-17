@@ -1,7 +1,8 @@
 import { formatShortId } from '../admin/format-short-id';
+import type { ComposerApprovalSummaryItem } from '../registry/switchboard-registry';
 import { approvalOutcomeLabel } from './approval-card-details';
 import type { ApprovalRequestRecord } from './approval-schema';
-import type { PendingMachineLoginRow } from './device-approval-cards';
+import { buildDeviceCodeHref, type PendingMachineLoginRow } from './device-approval-cards';
 import type { ExternalApprovalCardRecord } from './m2-approvals-inbox-view';
 import { formatSessionMode } from './session-action-approval-card';
 import type { SessionActionApprovalCardRecord } from './session-action-approval-schema';
@@ -338,4 +339,43 @@ export function matchesApprovalWorkbenchFilters(
 		(!filters.workspace || item.workspaces.some(({ id }) => id === filters.workspace)) &&
 		item.searchText.includes(filters.query.trim().toLowerCase())
 	);
+}
+
+const composerKinds = {
+	machineLogin: 'machine-login',
+	sessionAction: 'session-action',
+	sessionJoin: 'session-join',
+	providerApproval: 'provider-approval',
+	providerQuestion: 'provider-question',
+	external: 'external',
+} satisfies Record<ApprovalWorkbenchItem['kind'], ComposerApprovalSummaryItem['kind']>;
+
+/** Browser-local review targets. Device codes must never enter the public agent location. */
+export function composerApprovalSummaryItems(
+	items: readonly ApprovalWorkbenchItem[],
+	deviceHref = '/device',
+): readonly ComposerApprovalSummaryItem[] {
+	const summaries: ComposerApprovalSummaryItem[] = [];
+	for (const item of items) {
+		if (item.status !== 'waiting') continue;
+		const subtitle = [
+			item.harness,
+			item.machineLabel,
+			item.workspaces.map((workspace) => workspace.name).join(', '),
+		]
+			.filter(Boolean)
+			.join(' · ');
+		summaries.push({
+			id: item.requestId,
+			kind: composerKinds[item.kind],
+			title: item.kind === 'machineLogin' ? item.request.machineLabel : item.question,
+			badgeLabel: item.label,
+			workspaceIds: item.workspaces.map((workspace) => workspace.id),
+			...(subtitle ? { subtitle } : {}),
+			...(item.kind === 'machineLogin'
+				? { href: buildDeviceCodeHref(deviceHref, item.requestId) }
+				: {}),
+		});
+	}
+	return summaries;
 }

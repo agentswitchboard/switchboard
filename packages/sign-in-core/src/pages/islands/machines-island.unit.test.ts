@@ -5,6 +5,12 @@ import { it, expect, afterEach, vi } from 'vitest';
 
 import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
+import {
+	AgentLocationProvider,
+	useCurrentAgentLocation,
+	type PublishedAgentLocation,
+} from './agent-surface/use-agent-location';
+import { usePublishedValue } from './island-subscriptions';
 import { renderMachinesIsland } from './machines-island';
 import {
 	scriptedCentral,
@@ -50,6 +56,14 @@ const catalog = { workspaces: [workspaceEntry(workspaceId, 'Design')], next: nul
 const first = { machines: [machine], next: machineId };
 const second = { machines: [{ ...machine, label: 'Duplicate' }, other], next: null };
 
+let readLocation: () => PublishedAgentLocation | null = () => null;
+function captureLocation(read: () => PublishedAgentLocation | null): void {
+	readLocation = read;
+}
+function MachineLocationReader(): null {
+	usePublishedValue(useCurrentAgentLocation(), captureLocation);
+	return null;
+}
 let root: Root | undefined;
 const stores: PersonLinkStore[] = [];
 afterEach(async () => {
@@ -88,7 +102,16 @@ async function mount(central: ScriptedCentral, id = organizationId): Promise<voi
 			createElement(
 				PersonLinkStoreProvider,
 				{ value: store },
-				createElement(Suspense, { fallback: 'Loading route' }, renderMachinesIsland(state)),
+				createElement(
+					AgentLocationProvider,
+					null,
+					createElement(
+						Suspense,
+						{ fallback: 'Loading route' },
+						renderMachinesIsland(state),
+						createElement(MachineLocationReader),
+					),
+				),
 			),
 		),
 	);
@@ -264,4 +287,60 @@ it('keeps List on screen and signals the pending transition until the Map module
 	expect(document.body.textContent).not.toContain('Loading map…');
 	await click('List');
 	expect(location.search).toBe('?keep=yes');
+});
+
+it('publishes active machine ids only and reveals a selected machine from the map', async () => {
+	const central = scriptedCentral({
+		reply: ({ call }) => ({
+			kind: 'answer',
+			body:
+				call === 'listOrganizationMachines'
+					? {
+							machines: [
+								machine,
+								other,
+								{
+									...other,
+									machineId: workspaceId,
+									enrollmentId: organizationId,
+									state: 'revoked',
+									label: 'Retired',
+								},
+							],
+							next: null,
+						}
+					: catalog,
+		}),
+	});
+	await mount(central);
+	expect(readLocation()).toMatchObject({
+		page: 'machines',
+		selection: null,
+		listFilter: { filterId: 'machines-view', label: 'list' },
+		availableCardKinds: ['createWorkspace'],
+	});
+	expect(readLocation()?.visibleItems).toEqual([
+		{ itemKind: 'machine', itemId: machineId, title: 'Studio' },
+		{ itemKind: 'machine', itemId: other.machineId, title: 'Laptop' },
+	]);
+	await act(async () => {
+		chunk.resolve();
+		readLocation()?.onViewAction?.({ kind: 'set-filter', filterId: 'machines-view', value: 'map' });
+	});
+	expect(document.body.textContent).toContain('Loaded topology');
+	expect(readLocation()?.listFilter?.label).toBe('map');
+	await act(async () =>
+		readLocation()?.onViewAction?.({
+			kind: 'select-item',
+			itemKind: 'machine',
+			itemId: other.machineId,
+		}),
+	);
+	expect(readLocation()?.listFilter?.label).toBe('list');
+	expect(document.querySelectorAll('[data-machine-row]')).toHaveLength(1);
+	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Laptop');
+	await act(async () =>
+		readLocation()?.onViewAction?.({ kind: 'open-detail', itemKind: 'machine', itemId: machineId }),
+	);
+	expect(document.querySelector('[data-machine-row]')?.textContent).toContain('Studio');
 });

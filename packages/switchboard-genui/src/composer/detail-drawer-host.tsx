@@ -9,9 +9,10 @@ import {
 	DrawerTitle,
 	useResponsiveDrawerDirection,
 	type DrawerSize,
+	type DrawerContentProps,
 } from '@agent-collaboration/switchboard-ui/ui/drawer';
 import { ShieldCheckIcon, Trash2Icon, XIcon } from 'lucide-react';
-import type { ReactElement, ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 
 export interface DetailDrawerEscalateAction {
 	readonly label: string;
@@ -27,6 +28,7 @@ export interface DetailDrawerHostProps<TItem> {
 	readonly renderBody: (item: TItem) => ReactNode;
 	readonly renderFooter?: (item: TItem) => ReactNode;
 	readonly getEscalateAction?: (item: TItem) => DetailDrawerEscalateAction | null;
+	readonly finalFocus?: DrawerContentProps['finalFocus'];
 	readonly onClose: () => void;
 }
 
@@ -37,7 +39,8 @@ export interface DetailDrawerHostProps<TItem> {
  * into the caller's trusted proposal / destructive confirmation flow.
  */
 export function DetailDrawerHost<TItem>({
-	activeItem,
+	activeItem: currentItem,
+	finalFocus,
 	getTitle,
 	getDescription,
 	getSize,
@@ -47,7 +50,11 @@ export function DetailDrawerHost<TItem>({
 	onClose,
 }: DetailDrawerHostProps<TItem>): ReactElement {
 	const direction = useResponsiveDrawerDirection();
-	const isOpen = activeItem !== null;
+	const isOpen = currentItem !== null;
+	// Keep the popup and its focus manager alive until Base UI completes the exit transition.
+	const [lastItem, setLastItem] = useState<TItem | null>(() => currentItem);
+	if (currentItem !== null && currentItem !== lastItem) setLastItem(() => currentItem);
+	const activeItem = currentItem ?? lastItem;
 	const title = activeItem === null ? '' : getTitle(activeItem);
 	const description = activeItem === null ? null : (getDescription?.(activeItem) ?? null);
 	const size: DrawerSize = activeItem === null ? 'md' : (getSize?.(activeItem) ?? 'md');
@@ -57,6 +64,9 @@ export function DetailDrawerHost<TItem>({
 	return (
 		<Drawer
 			open={isOpen}
+			onOpenChangeComplete={(open) => {
+				if (!open) setLastItem(null);
+			}}
 			direction={direction}
 			onOpenChange={(nextOpen): void => {
 				if (!nextOpen) {
@@ -65,7 +75,7 @@ export function DetailDrawerHost<TItem>({
 			}}
 		>
 			{activeItem === null ? null : (
-				<DrawerContent size={size} data-sb-view="detail-drawer">
+				<DrawerContent finalFocus={finalFocus} size={size} data-sb-view="detail-drawer">
 					<DrawerHeader>
 						<DrawerTitle>{title}</DrawerTitle>
 						{description !== null && description.trim().length > 0 ? (

@@ -20,7 +20,10 @@ import {
 } from './ceremony/create-organization-view';
 import { FactorSetupView } from './ceremony/factor-setup-view';
 import { SignInCardView } from './ceremony/sign-in-card-view';
-import { SwitchboardSectionRenderer } from './registry/switchboard-registry';
+import {
+	SwitchboardSectionRenderer,
+	type SwitchboardComposerCallbacks,
+} from './registry/switchboard-registry';
 
 function armDestructiveButton(button: HTMLElement): void {
 	vi.useFakeTimers();
@@ -771,7 +774,7 @@ describe('Switchboard auth-ui admin panels and agent sections', () => {
 		rerender(
 			createElement(SwitchboardSectionRenderer, {
 				section: { kind: 'approvalSummaryList', filter: 'all', workspaceId: null },
-				callbacks,
+				callbacks: { ...callbacks, pendingApprovalsState: 'loaded' },
 			}),
 		);
 		const approvalRow = screen.getByText('mac-studio-01').closest('li');
@@ -848,5 +851,132 @@ describe('Switchboard auth-ui admin panels and agent sections', () => {
 
 		fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
 		expect(onSignOut).toHaveBeenCalledOnce();
+	});
+});
+
+function renderApprovalSummary(
+	callbacks: SwitchboardComposerCallbacks,
+	workspaceId: string | null = null,
+): ReturnType<typeof createElement> {
+	return createElement(SwitchboardSectionRenderer, {
+		section: { kind: 'approvalSummaryList', filter: 'all', workspaceId },
+		callbacks,
+	});
+}
+describe('approval summaries', () => {
+	it('waits for approvals to load before judging a workspace missing', () => {
+		render(
+			renderApprovalSummary(
+				{ onClarify: vi.fn(), knownWorkspaces: [], pendingApprovalsState: 'loading' },
+				'missing',
+			),
+		);
+		expect(screen.getByText('Loading pending approvals…')).toBeDefined();
+		expect(screen.queryByText('Unknown workspace')).toBeNull();
+	});
+
+	it('recognizes a workspace published by a board thread even with no waiting approvals', () => {
+		render(
+			renderApprovalSummary(
+				{
+					onClarify: vi.fn(),
+					knownWorkspaces: [],
+					pendingApprovalsState: 'loaded',
+					boardThreads: [
+						{
+							workspaceId: 'ws-thread',
+							workspaceName: 'Release',
+							threadId: 'thread-1',
+							title: 'Launch',
+							state: 'active',
+							postCount: 0,
+							lastPostAtMs: null,
+							lastPostPreview: null,
+							seatedActors: [],
+						},
+					],
+				},
+				'ws-thread',
+			),
+		);
+		expect(screen.queryByText('Unknown workspace')).toBeNull();
+		expect(screen.getByText('0 pending')).toBeDefined();
+	});
+
+	it('distinguishes unmounted, loading, unavailable, incomplete and unknown from an empty list', () => {
+		const onNavigate = vi.fn();
+		const callbacks = { onClarify: vi.fn(), onNavigate, knownWorkspaces: [] };
+		const { rerender } = render(renderApprovalSummary(callbacks));
+		expect(screen.getByText('Approvals page')).toBeDefined();
+		fireEvent.click(screen.getByRole('button', { name: 'Open Approvals' }));
+		expect(onNavigate).toHaveBeenCalledWith('/approvals');
+		rerender(renderApprovalSummary({ ...callbacks, pendingApprovalsState: 'loading' }));
+		expect(screen.getByText('Loading pending approvals…')).toBeDefined();
+		rerender(renderApprovalSummary({ ...callbacks, pendingApprovalsState: 'unavailable' }));
+		expect(screen.getByText("Approvals couldn't be loaded right now.")).toBeDefined();
+		expect(screen.getByRole('button', { name: 'Open Approvals' })).toBeDefined();
+		rerender(renderApprovalSummary({ ...callbacks, pendingApprovalsState: 'partial' }));
+		expect(screen.getByText('0+ pending')).toBeDefined();
+		expect(screen.getByText(/Showing loaded pending approvals/u)).toBeDefined();
+		expect(screen.queryByText('No matching pending approvals.')).toBeNull();
+		rerender(renderApprovalSummary({ ...callbacks, pendingApprovalsState: 'loaded' }, 'missing'));
+		expect(screen.getByText('Unknown workspace')).toBeDefined();
+		expect(screen.queryByText('0 pending')).toBeNull();
+		rerender(renderApprovalSummary({ ...callbacks, pendingApprovalsState: 'loaded' }));
+		expect(screen.getByText('0 pending')).toBeDefined();
+		expect(screen.getByText('No matching pending approvals.')).toBeDefined();
+	});
+	it('matches secondary workspaces, renders each origin and opens the trusted review target', () => {
+		const onOpenApproval = vi.fn(),
+			onNavigate = vi.fn();
+		const pendingApprovals: SwitchboardComposerCallbacks['pendingApprovals'] = [
+			{
+				id: 'login',
+				kind: 'machine-login',
+				title: 'Build host A',
+				href: '/device?user_code=WDJB-MJHT',
+			},
+			{
+				id: 'admit',
+				kind: 'session-action',
+				title: 'Admit?',
+				badgeLabel: 'Session admission',
+				workspaceIds: ['first', 'second'],
+			},
+			{ id: 'join', kind: 'session-join', title: 'Join?' },
+			{ id: 'tool', kind: 'provider-approval', title: 'Allow?' },
+			{ id: 'question', kind: 'provider-question', title: 'Ready?' },
+			{ id: 'external', kind: 'external', title: 'External request' },
+		];
+		const callbacks = {
+			onOpenApproval,
+			onNavigate,
+			onClarify: vi.fn(),
+			knownWorkspaces: [],
+			pendingApprovals,
+		};
+		const { rerender } = render(
+			renderApprovalSummary({ ...callbacks, pendingApprovalsState: 'partial' }, ' second '),
+		);
+		expect(screen.getByText('1+ pending')).toBeDefined();
+		fireEvent.click(screen.getByRole('button', { name: 'Open Admit?' }));
+		expect(onOpenApproval).toHaveBeenCalledWith('admit');
+		rerender(renderApprovalSummary({ ...callbacks, pendingApprovalsState: 'loaded' }));
+		expect(screen.getByText('6 pending')).toBeDefined();
+		for (const [title, label, icon] of [
+			['Build host A', 'Machine login', 'laptop'],
+			['Admit?', 'Session admission', 'terminal'],
+			['Join?', 'CLI session', 'terminal'],
+			['Allow?', 'Tool approval', 'shield-check'],
+			['Ready?', 'Question', 'message-square'],
+			['External request', 'External', 'shield-check'],
+		] as const) {
+			const row = screen.getByText(title).closest('li');
+			expect(row?.textContent).toContain(label);
+			expect(row?.querySelector(`.lucide-${icon}`)).toBeTruthy();
+		}
+		fireEvent.click(screen.getByRole('button', { name: 'Open Build host A' }));
+		expect(onNavigate).toHaveBeenCalledWith('/device?user_code=WDJB-MJHT');
+		expect(onOpenApproval).toHaveBeenCalledTimes(1);
 	});
 });

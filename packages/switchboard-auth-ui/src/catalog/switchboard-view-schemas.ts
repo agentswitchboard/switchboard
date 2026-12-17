@@ -19,7 +19,13 @@ export const DestinationSchema: z.ZodType<SwitchboardDestination> = z.enum([
 export type { SwitchboardDestination };
 
 /** Destinations published to the agent by signed-in pages. */
-export const ComposerDestinationSchema = z.enum(['approvals', 'workspaces', 'people', 'security']);
+export const ComposerDestinationSchema = z.enum([
+	'approvals',
+	'workspaces',
+	'machines',
+	'people',
+	'security',
+]);
 
 export type ComposerDestination = z.infer<typeof ComposerDestinationSchema>;
 

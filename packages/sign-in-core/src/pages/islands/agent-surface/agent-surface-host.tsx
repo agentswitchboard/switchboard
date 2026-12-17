@@ -29,6 +29,8 @@ import {
 import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import { CheckCircle2Icon, Trash2Icon, FolderPlusIcon, ShieldIcon } from 'lucide-react';
 import {
+	lazy,
+	Suspense,
 	useState,
 	useRef,
 	useCallback,
@@ -51,6 +53,7 @@ import {
 } from '#sign-in-core/pages/islands/agent-surface/agent-surface-lifecycle';
 import {
 	AgentSurfaceAskInput,
+	agentSectionCallbacks,
 	AgentSurfaceExchange,
 	AgentSurfaceTaskActions,
 	AgentSurfaceTaskCard,
@@ -72,6 +75,8 @@ import {
 import { usePublishedValue, noSnapshot } from '../island-subscriptions';
 import { useAgentCommit, type AgentCommitPorts } from './agent-surface-commit';
 import { usePublishedAgentLocation } from './use-agent-location';
+
+const DeferredAgentDetailDrawer = lazy(() => import('./deferred-agent-detail-drawer'));
 
 export interface AgentSurfaceHostProps extends AgentCommitPorts {
 	readonly initialOpen?: boolean;
@@ -458,6 +463,16 @@ function AgentSurfaceHostScope(
 	const surfaceTitle =
 		activeCardKind === null ? undefined : `Agent · ${cardTitleFor(activeCardKind)}`;
 	const controls = { onStop: exchange.stop, onRetry: exchange.retry, onCancel: cancelTask };
+	const detailsButtonRef = useRef<HTMLButtonElement | null>(null);
+	const sectionContext = {
+		knownWorkspaces: props.knownWorkspaces ?? [],
+		publishedLocation,
+		onRevealTarget: revealBoardTarget,
+		onClarify: (refinedPrompt: string): void => {
+			exchange.send(refinedPrompt);
+		},
+		onNavigate: navigate,
+	};
 	const frame = (
 		<AgentSurfaceFrame
 			{...(surfaceTitle === undefined ? {} : { title: surfaceTitle })}
@@ -529,10 +544,10 @@ function AgentSurfaceHostScope(
 						streamingTurnId={task.state.kind === 'working' ? task.state.turnId : null}
 						streamingText={exchange.preview?.replyText ?? ''}
 						sections={exchange.sections}
-						knownWorkspaces={props.knownWorkspaces ?? []}
-						publishedLocation={publishedLocation}
-						onRevealTarget={revealBoardTarget}
-						navigation={navigation}
+						{...sectionContext}
+						preparingDetails={exchange.preview?.mode === 'detail-drawer'}
+						reopenDetails={exchange.detailDrawer ? exchange.reopenDetailDrawer : null}
+						detailsButtonRef={detailsButtonRef}
 					/>
 				)
 			}
@@ -595,6 +610,24 @@ function AgentSurfaceHostScope(
 				</AgentSurfaceWorkbenchBridgeProvider>
 			) : null}
 			{portalNode === null ? null : createPortal(frame, portalNode)}
+			{exchange.detailDrawer !== null ? (
+				<Suspense fallback={null}>
+					<DeferredAgentDetailDrawer
+						activeItem={exchange.detailDrawer.open ? exchange.detailDrawer : null}
+						activeCardKind={activeCardKind}
+						onClose={exchange.closeDetailDrawer}
+						callbacks={agentSectionCallbacks({
+							...sectionContext,
+							onRevealTarget: () => {
+								exchange.closeDetailDrawer();
+								revealBoardTarget?.();
+							},
+						})}
+						detailsButtonRef={detailsButtonRef}
+						portalNode={portalNode}
+					/>
+				</Suspense>
+			) : null}
 			{commit.dialog}
 			<DestructiveConfirmDialog
 				severity="warning"

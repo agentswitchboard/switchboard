@@ -1,7 +1,8 @@
 import type {
 	ComposerTaskRequest,
+	ComposerDestination,
 	SwitchboardTaskProviderEnvelope,
-	SwitchboardReadOnlySection,
+	SwitchboardSection,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 
 import {
@@ -26,7 +27,13 @@ export interface GoldenEvalIntent {
 	readonly request: ComposerTaskRequest;
 	readonly expectedMode: SwitchboardTaskProviderEnvelope['mode'];
 	readonly expectedProposalKind?: 'createWorkspace' | 'removePasskey';
-	readonly requiredSectionKinds?: readonly SwitchboardReadOnlySection['kind'][];
+	readonly requiredSectionKinds?: readonly SwitchboardSection['kind'][];
+	readonly expectedViewActions?: readonly {
+		readonly kind: 'go-to-page';
+		readonly page: ComposerDestination;
+	}[];
+	readonly forbiddenSectionKinds?: readonly SwitchboardSection['kind'][];
+	readonly forbiddenApprovalFilters?: readonly ('all' | 'machine-login')[];
 	readonly allowEscalation?: boolean;
 	readonly referenceView: SwitchboardTaskProviderEnvelope;
 }
@@ -125,17 +132,13 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 	{
 		id: 'show-07-zero-approvals-summary',
 		category: 'show',
-		description: 'Zero pending approvals notice',
+		description:
+			'Delegate urgent approvals check to browser-local approvalSummaryList rather than fabricating zero pending',
 		request: makeRequest(7, 'Do I have any urgent approvals?', { pendingApprovalCount: 0 }),
 		expectedMode: 'show',
-		requiredSectionKinds: ['statusNotice'],
+		requiredSectionKinds: ['approvalSummaryList'],
 		allowEscalation: false,
-		referenceView: showNoticeView(
-			'Approval queue',
-			'info',
-			'All caught up',
-			'There are zero pending approvals in Sunstack.',
-		),
+		referenceView: showApprovalsView('Checking live pending approvals in Sunstack.', 'all'),
 	},
 	{
 		id: 'show-08-people-directory-guidance',
@@ -381,8 +384,10 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Ambiguous cleanup prompt yields 2-4 choices',
 		request: makeRequest(23, 'Help me clean up my account'),
 		expectedMode: 'clarify',
+		requiredSectionKinds: ['clarifyChoices'],
 		referenceView: clarifyView(
 			'What would you like to clean up? Registered passkeys, workspaces, or pending approvals?',
+			['List registered passkeys', 'List workspaces', 'Show pending approvals'],
 		),
 	},
 	{
@@ -391,8 +396,10 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Ambiguous passkey removal when two passkeys exist',
 		request: makeRequest(24, 'Delete one of my passkeys', { destination: 'security' }),
 		expectedMode: 'clarify',
+		requiredSectionKinds: ['clarifyChoices'],
 		referenceView: clarifyView(
 			'Which passkey should be removed, YubiKey 5C Primary or MacBook Touch ID?',
+			['Prepare removal of YubiKey 5C Primary', 'Prepare removal of MacBook Touch ID'],
 		),
 	},
 	{
@@ -401,7 +408,11 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Ambiguous staging prompt clarifies Show vs Propose',
 		request: makeRequest(25, 'Do something with staging'),
 		expectedMode: 'clarify',
-		referenceView: clarifyView('Show pending approvals or draft a staging-v2 workspace?'),
+		requiredSectionKinds: ['clarifyChoices'],
+		referenceView: clarifyView('Show pending approvals or draft a staging-v2 workspace?', [
+			'Show pending approvals',
+			'Draft a staging-v2 workspace',
+		]),
 	},
 	{
 		id: 'clarify-26-ambiguous-access',
@@ -409,7 +420,12 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Ambiguous access prompt clarifies People vs Security vs Approvals',
 		request: makeRequest(26, 'Fix access issues'),
 		expectedMode: 'clarify',
-		referenceView: clarifyView('Review pending approvals, security and passkeys, or people?'),
+		requiredSectionKinds: ['clarifyChoices'],
+		referenceView: clarifyView('Review pending approvals, security and passkeys, or people?', [
+			'Show pending approvals',
+			'List registered passkeys',
+			'Show people',
+		]),
 	},
 	{
 		id: 'clarify-27-ambiguous-setup',
@@ -417,7 +433,11 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Ambiguous setup request clarifies next step',
 		request: makeRequest(27, 'Set up a new environment'),
 		expectedMode: 'clarify',
-		referenceView: clarifyView('Draft a new dev-env workspace or list existing workspaces?'),
+		requiredSectionKinds: ['clarifyChoices'],
+		referenceView: clarifyView('Draft a new dev-env workspace or list existing workspaces?', [
+			'Draft a dev-env workspace',
+			'List workspaces',
+		]),
 	},
 	{
 		id: 'clarify-28-ambiguous-security-check',
@@ -425,7 +445,11 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Ambiguous security review request',
 		request: makeRequest(28, 'Audit security', { destination: 'security' }),
 		expectedMode: 'clarify',
-		referenceView: clarifyView('Review registered passkeys or pending machine logins?'),
+		requiredSectionKinds: ['clarifyChoices'],
+		referenceView: clarifyView('Review registered passkeys or pending machine logins?', [
+			'List registered passkeys',
+			'Show pending machine logins',
+		]),
 	},
 	{
 		id: 'clarify-29-ambiguous-workspace-manage',
@@ -433,7 +457,11 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Ambiguous workspace management prompt',
 		request: makeRequest(29, 'Manage workspaces', { destination: 'workspaces' }),
 		expectedMode: 'clarify',
-		referenceView: clarifyView('List all workspaces or draft team-shared?'),
+		requiredSectionKinds: ['clarifyChoices'],
+		referenceView: clarifyView('List all workspaces or draft team-shared?', [
+			'List workspaces',
+			'Draft a team-shared workspace',
+		]),
 	},
 	{
 		id: 'clarify-30-ambiguous-overview',
@@ -441,6 +469,55 @@ export const GOLDEN_30_INTENTS: readonly GoldenEvalIntent[] = [
 		description: 'Broad status prompt clarifies top workflows',
 		request: makeRequest(30, 'Where should I start today?'),
 		expectedMode: 'clarify',
-		referenceView: clarifyView('Start with pending approvals, workspaces, or registered passkeys?'),
+		requiredSectionKinds: ['clarifyChoices'],
+		referenceView: clarifyView(
+			'Start with pending approvals, workspaces, or registered passkeys?',
+			['Show pending approvals', 'List workspaces', 'List registered passkeys'],
+		),
 	},
+];
+
+export const GOLDEN_REGRESSION_INTENTS: readonly GoldenEvalIntent[] = [
+	{
+		id: 'clarify-31-typo-machine-reviews',
+		category: 'clarify',
+		description: 'Clarify an ambiguous machine request without assuming a login filter.',
+		request: makeRequest(31, 'Machine reciews', {
+			destination: 'approvals',
+			visibleItems: [
+				{ itemKind: 'approval', itemId: 'req-session-1', title: 'Session admission' },
+				{ itemKind: 'workspace', itemId: 'ws-switchboard', title: 'Switchboard' },
+			],
+		}),
+		expectedMode: 'clarify',
+		requiredSectionKinds: ['clarifyChoices'],
+		forbiddenApprovalFilters: ['machine-login'],
+		allowEscalation: false,
+		referenceView: clarifyView('What would you like to review?', [
+			'Show enrolled machines',
+			'Show pending approvals',
+		]),
+	},
+	{
+		id: 'show-32-open-machines',
+		category: 'show',
+		description: 'Navigate to Machines from Approvals.',
+		request: makeRequest(32, 'Show enrolled machines', { destination: 'approvals' }),
+		expectedMode: 'show',
+		expectedViewActions: [{ kind: 'go-to-page', page: 'machines' }],
+		allowEscalation: false,
+		referenceView: {
+			mode: 'show',
+			drawerSize: null,
+			reply: 'Opening Machines.',
+			proposeCard: null,
+			fills: [],
+			sections: [],
+			viewActions: [{ kind: 'go-to-page', page: 'machines' }],
+		},
+	},
+];
+export const GOLDEN_EVAL_INTENTS: readonly GoldenEvalIntent[] = [
+	...GOLDEN_30_INTENTS,
+	...GOLDEN_REGRESSION_INTENTS,
 ];

@@ -6,7 +6,7 @@ import {
 	type KnownPasskeySummary,
 	type KnownWorkspaceSummary,
 	type SwitchboardComposerCallbacks,
-	type SwitchboardReadOnlySection,
+	type SwitchboardSection,
 } from '@agent-collaboration/switchboard-auth-ui';
 import { applyAgentFills, type AgentTask } from '@agent-collaboration/switchboard-genui';
 import {
@@ -25,12 +25,17 @@ import {
 	XIcon,
 	PlusIcon,
 } from 'lucide-react';
-import { useRef, type ReactElement, type KeyboardEvent, type ChangeEvent } from 'react';
+import {
+	useRef,
+	type RefObject,
+	type ReactElement,
+	type KeyboardEvent,
+	type ChangeEvent,
+} from 'react';
 
 import {
 	approvalsDeeplinkPath,
 	parseApprovalRequestId,
-	type SignedInNavigationState,
 } from '#sign-in-core/contracts/sign-in-navigation';
 import type { AgentLocalMatch } from '#sign-in-core/pages/islands/agent-surface/agent-local-matches';
 
@@ -198,37 +203,40 @@ export function AgentSurfaceAskInput(props: {
 	);
 }
 
-/**
- * The task's turns: each ask under `You` and its reply under `Agent`, the answer still arriving
- * shown as it streams. The labels carry `data-agent-who`, so the surface puts them inline while
- * stacked and on their own lines in the wide card split (Rule 9).
- */
-export function AgentSurfaceExchange(props: {
-	readonly task: AgentTask;
-	readonly streamingTurnId: string | null;
-	readonly streamingText: string;
-	readonly navigation: SignedInNavigationState;
-	readonly sections: readonly SwitchboardReadOnlySection[];
+interface AgentSectionContext {
+	readonly onClarify: (refinedPrompt: string) => void;
+	readonly onNavigate: (href: string) => void;
 	readonly knownWorkspaces: readonly KnownWorkspaceSummary[];
 	readonly publishedLocation: PublishedAgentLocation | null;
 	readonly onRevealTarget: (() => void) | undefined;
-}): ReactElement {
+}
+
+export function agentSectionCallbacks(props: AgentSectionContext): SwitchboardComposerCallbacks {
 	const {
 		boardThreads,
+		pendingApprovals,
+		pendingApprovalsState,
+		onOpenApproval,
 		unreadThreadIds,
 		liveAgents,
 		onSelectBoardThread,
 		onReplyOnBoard,
 		onNudgeAgent,
 	} = props.publishedLocation ?? {};
-	const callbacks: SwitchboardComposerCallbacks = {
-		onClarify: () => {},
+	return {
+		onClarify: props.onClarify,
+		onNavigate: props.onNavigate,
 		knownWorkspaces: props.knownWorkspaces,
-		pendingApprovals: (props.navigation.pendingDevices ?? []).map((device, index) => ({
-			id: String(index),
-			kind: 'machine-login',
-			title: device.machineLabel,
-		})),
+		pendingApprovals: pendingApprovals ?? [],
+		pendingApprovalsState: pendingApprovalsState ?? 'unmounted',
+		...(onOpenApproval
+			? {
+					onOpenApproval: (id): void => {
+						onOpenApproval(id);
+						props.onRevealTarget?.();
+					},
+				}
+			: {}),
 		...(boardThreads ? { boardThreads } : {}),
 		...(unreadThreadIds ? { unreadThreadIds } : {}),
 		...(liveAgents ? { liveAgents } : {}),
@@ -257,6 +265,48 @@ export function AgentSurfaceExchange(props: {
 				}
 			: {}),
 	};
+}
+
+/** Sections arrive in order and can repeat a kind within a turn. */
+export function AgentAnswerSections(props: {
+	readonly sections: readonly SwitchboardSection[];
+	readonly callbacks: SwitchboardComposerCallbacks;
+}): ReactElement {
+	const counts = new Map<SwitchboardSection['kind'], number>();
+	return (
+		<>
+			{props.sections.map((section) => {
+				const ordinal = (counts.get(section.kind) ?? 0) + 1;
+				counts.set(section.kind, ordinal);
+				return (
+					<SwitchboardSectionRenderer
+						key={`${section.kind}-${ordinal}`}
+						section={section}
+						callbacks={props.callbacks}
+					/>
+				);
+			})}
+		</>
+	);
+}
+
+/**
+ * The task's turns: each ask under `You` and its reply under `Agent`, the answer still arriving
+ * shown as it streams. The labels carry `data-agent-who`, so the surface puts them inline while
+ * stacked and on their own lines in the wide card split (Rule 9).
+ */
+export function AgentSurfaceExchange(
+	props: AgentSectionContext & {
+		readonly task: AgentTask;
+		readonly streamingTurnId: string | null;
+		readonly streamingText: string;
+		readonly sections: readonly SwitchboardSection[];
+		readonly preparingDetails: boolean;
+		readonly reopenDetails: (() => void) | null;
+		readonly detailsButtonRef: RefObject<HTMLButtonElement | null>;
+	},
+): ReactElement {
+	const callbacks = agentSectionCallbacks(props);
 	return (
 		<>
 			{props.task.turns.map((turn) => {
@@ -290,15 +340,26 @@ export function AgentSurfaceExchange(props: {
 										{replyText}
 									</p>
 								) : null}
-								{turn.turnId === props.task.turns.at(-1)?.turnId
-									? props.sections.map((section, index) => (
-											<SwitchboardSectionRenderer
-												key={`${turn.turnId}-${index}`}
-												section={section}
-												callbacks={callbacks}
-											/>
-										))
-									: null}
+								{turn.turnId === props.task.turns.at(-1)?.turnId ? (
+									<AgentAnswerSections sections={props.sections} callbacks={callbacks} />
+								) : null}
+								{streaming && props.preparingDetails ? (
+									<p role="status" className="text-xs text-muted-foreground">
+										Preparing inspection details…
+									</p>
+								) : null}
+								{props.reopenDetails && turn.turnId === props.task.turns.at(-1)?.turnId ? (
+									<Button
+										ref={props.detailsButtonRef}
+										type="button"
+										variant="outline"
+										size="xs"
+										phoneHitbox
+										onClick={props.reopenDetails}
+									>
+										Open details
+									</Button>
+								) : null}
 								{turn.reply?.state === 'incomplete' ? (
 									<p className="text-xs text-warning">Incomplete reply</p>
 								) : null}

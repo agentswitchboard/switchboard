@@ -26,6 +26,8 @@ import {
 import { clearAgentSurfaceForPerson } from '#sign-in-core/pages/islands/agent-surface/agent-surface-lifecycle';
 import { scriptedBoardCentral } from '#sign-in-core/pages/islands/board-central-test-harness';
 
+import { publicAgentLocation, type PublishedAgentLocationInput } from './use-agent-location';
+
 const DESKTOP_VIEWPORT = { width: 1440, height: 900 } as const;
 const PERSON_ID = 'person-synthetic-avery';
 const PLACEMENT_KEY_PREFIX = `switchboard:agent-surface:v1:${PERSON_ID}:`;
@@ -719,5 +721,196 @@ describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
 		await expect.element(page.getByText('Inspector content')).toBeVisible();
 		expect(requireElement('[data-wb-pane-slot]').contains(surface())).toBe(true);
 		expect(document.querySelector('[data-wb-surface="dock-override"]')).toBeNull();
+	});
+});
+
+describe('grounded agent answers', () => {
+	const approvals: PublishedAgentLocationInput = {
+		page: 'approvals',
+		selection: null,
+		listFilter: null,
+		visibleItems: [],
+		availableCardKinds: ['approvalDecision'],
+	};
+	it('forwards the current waiting rows and opens an approval without sending browser-only data', async () => {
+		const onOpenApproval = vi.fn();
+		const publication: PublishedAgentLocationInput = {
+			...approvals,
+			pendingApprovalsState: 'loaded',
+			pendingApprovals: [
+				{
+					id: 'admit',
+					kind: 'session-action',
+					badgeLabel: 'Session admission',
+					title: 'Admit build session?',
+				},
+				{
+					id: 'WDJB-MJHT',
+					kind: 'machine-login',
+					title: 'Build host A',
+					href: '/device?user_code=WDJB-MJHT',
+				},
+			],
+			onOpenApproval,
+		};
+		expect(publicAgentLocation(publication)).toEqual({
+			...approvals,
+			knownThreads: [],
+			knownLiveAgents: [],
+		});
+		scripted = createScriptedTransport({ mode: 'show' });
+		const host = mountHost({ publication });
+		await openWithShortcut();
+		const answer = await askAndStream('What is waiting?');
+		answer.push({
+			type: 'section',
+			section: { kind: 'approvalSummaryList', filter: 'all', workspaceId: null },
+		});
+		answer.push({ type: 'done' });
+		await expect.element(page.getByText('2 pending', { exact: true })).toBeVisible();
+		host.rerender({
+			publication: {
+				...publication,
+				pendingApprovalsState: 'partial',
+				pendingApprovals: publication.pendingApprovals?.slice(0, 1) ?? [],
+			},
+		});
+		await expect.element(page.getByText('1+ pending', { exact: true })).toBeVisible();
+		await userEvent.click(page.getByRole('button', { name: 'Open Admit build session?' }));
+		expect(onOpenApproval).toHaveBeenCalledWith('admit');
+		await expectFoldedInPane();
+	});
+	it('submits a clarification as a new visible ask and follows a published Machines action', async () => {
+		scripted = createScriptedTransport({ mode: 'clarify' });
+		mountHost({
+			publication: approvals,
+			navigation: {
+				...navigationIn(NORTH),
+				destinations: ['/approvals', '/machines'],
+				showMachines: false,
+			},
+		});
+		await openWithShortcut();
+		const answer = await askAndStream('Machine reciews');
+		const choice = {
+			targetKind: 'general',
+			targetTitle: 'Machines',
+			targetSubtitle: null,
+			actionLabel: 'Show',
+			refinedPrompt: 'Show enrolled machines',
+			destructive: false,
+		} as const;
+		answer.push({
+			type: 'section',
+			section: {
+				kind: 'clarifyChoices',
+				question: 'Which list?',
+				choices: [
+					choice,
+					{ ...choice, targetTitle: 'Approvals', refinedPrompt: 'Show pending approvals' },
+				],
+			},
+		});
+		answer.push({ type: 'done' });
+		await answer.finished;
+		await userEvent.click(page.getByRole('button', { name: 'Show Machines' }));
+		await expect.poll(() => scripted.answers.length).toBe(2);
+		const followup = scripted.answers[1];
+		if (!followup) throw new Error('Expected a second ask');
+		expect(followup.request.prompt).toBe(choice.refinedPrompt);
+		expect(document.querySelectorAll('[data-agent-you]').item(1)?.textContent).toBe(
+			'You' + choice.refinedPrompt,
+		);
+		expect(navigatedTo).toEqual([]);
+		followup.push({ type: 'view-action', action: { kind: 'go-to-page', page: 'machines' } });
+		followup.push({ type: 'done' });
+		await expect.poll(() => navigatedTo).toEqual(['/machines']);
+	});
+	it('offers Machines locally by route admission even without enrollment rights', async () => {
+		const host = mountHost();
+		await openWithShortcut();
+		await userEvent.fill(askInput(), 'hosts');
+		expect(page.getByRole('option', { name: 'Go to Machines' }).elements()).toEqual([]);
+		host.rerender({
+			navigation: {
+				...navigationIn(NORTH),
+				destinations: ['/approvals', '/machines'],
+				showMachines: false,
+			},
+		});
+		await expect.element(page.getByRole('option', { name: 'Go to Machines' })).toBeVisible();
+		await userEvent.keyboard('{ArrowDown}{Enter}');
+		expect(navigatedTo).toEqual(['/machines']);
+		expect(scripted.answers).toHaveLength(0);
+	});
+	it.each([
+		{ width: 390, height: 844, presentation: 'sheet' },
+		{ width: 900, height: 700, presentation: 'dock-drawer' },
+	])(
+		'keeps inspection out of the transcript and Escape inside the drawer at $width px',
+		async ({ width, height, presentation }) => {
+			await page.viewport(width, height);
+			localStorage.setItem(
+				agentSurfacePlacementStorageKey(PERSON_ID, NORTH.organizationId),
+				JSON.stringify({ location: 'docked', openness: 'folded', floatingOrigin: null }),
+			);
+			scripted = createScriptedTransport({ mode: 'detail-drawer' });
+			mountHost();
+			await openWithShortcut();
+			expect(surface().dataset['agentPresentation']).toBe(presentation);
+			const answer = await askAndStream('Inspect the build host');
+			answer.push({
+				type: 'section',
+				section: {
+					kind: 'keyValueList',
+					title: 'Host details',
+					items: [{ label: 'Name', value: 'Build host A', monospace: false }],
+				},
+			});
+			await expect.element(page.getByText('Preparing inspection details…')).toBeVisible();
+			expect(document.querySelector('[data-agent-detail-drawer]')).toBeNull();
+			expect(surface().textContent).not.toContain('Build host A');
+			answer.push({ type: 'done' });
+			const dialog = page.getByRole('dialog', { name: 'Host details' });
+			await expect.element(dialog).toBeVisible();
+			await expect.element(dialog.getByText('Build host A')).toBeVisible();
+			expect(surface().textContent).not.toContain('Build host A');
+			await userEvent.keyboard('{Escape}');
+			const reopen = page.getByRole('button', { name: 'Open details' });
+			await expect.element(reopen).toHaveFocus();
+			expect(surface().dataset['agentOpenness']).toBe('open');
+			await userEvent.click(reopen);
+			await expect.element(dialog).toBeVisible();
+			expect(scripted.answers).toHaveLength(1);
+		},
+	);
+	it('hands drawer-11 focus to the prepared removal draft without confirming it', async () => {
+		scripted = createScriptedTransport({ mode: 'detail-drawer' });
+		mountHost();
+		await openWithShortcut();
+		const answer = await askAndStream('Inspect the build key before removal');
+		answer.push({
+			type: 'propose-card',
+			cardKind: 'removePasskey',
+			targetRef: 'pk-yubikey-01',
+			preparedActionId: null,
+		});
+		answer.push({ type: 'fill', fieldId: 'passkeyId', value: 'pk-yubikey-01' });
+		answer.push({
+			type: 'section',
+			section: {
+				kind: 'keyValueList',
+				title: 'Key details',
+				items: [{ label: 'Name', value: 'Build key', monospace: false }],
+			},
+		});
+		answer.push({ type: 'done' });
+		await userEvent.click(page.getByRole('button', { name: 'Review removal' }));
+		await expect.poll(() => document.querySelector('[data-agent-detail-drawer]')).toBeNull();
+		await expect
+			.poll(() => requireElement('[data-agent-task-card]').contains(document.activeElement))
+			.toBe(true);
+		expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+		expect(surface().dataset['agentOpenness']).toBe('open');
 	});
 });

@@ -2,7 +2,7 @@
 import type {
 	SwitchboardCardKindId,
 	ComposerDestination,
-	SwitchboardReadOnlySection,
+	SwitchboardSection,
 	DetailDrawerSize,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import {
@@ -24,6 +24,11 @@ import type { PersonLinkCallPorts } from '#sign-in-core/pages/islands/organizati
 
 import type { AgentSurfaceShellSlots } from './agent-surface-slots';
 import { DeferredAgentSurface } from './deferred-agent-surface';
+import {
+	AgentLocationProvider,
+	AgentPageLocation,
+	type PublishedAgentLocationInput,
+} from './use-agent-location';
 
 const FIELD_LABELS: Readonly<Record<string, string>> = {
 	name: 'Name',
@@ -67,6 +72,7 @@ export interface AgentSurfaceHostHarnessProps {
 	readonly onNavigate: (href: string) => void;
 	readonly createId: () => string;
 	readonly deferred?: boolean;
+	readonly publication?: PublishedAgentLocationInput;
 	readonly page?: 'approvals' | 'workbench';
 	readonly isTargetAvailable?: (targetRef: string) => boolean;
 	readonly taskMemory?: AgentTaskMemory;
@@ -94,21 +100,25 @@ export function AgentSurfaceHostHarness(props: AgentSurfaceHostHarnessProps): Re
 			</DeferredAgentSurface>
 		);
 	return (
-		<AgentSurfaceHost
-			navigation={props.navigation}
-			onSendAsk={props.transport}
-			{...(props.personLink ? { personLink: props.personLink } : {})}
-			onNavigate={props.onNavigate}
-			createId={props.createId}
-			cardTitleFor={(): string => 'New workspace'}
-			fieldLabelFor={(_cardKind, fieldId): string => FIELD_LABELS[fieldId] ?? fieldId}
-			{...(props.isTargetAvailable === undefined
-				? {}
-				: { isTargetAvailable: props.isTargetAvailable })}
-			{...(props.taskMemory === undefined ? {} : { taskMemory: props.taskMemory })}
-		>
-			{renderShell}
-		</AgentSurfaceHost>
+		<AgentLocationProvider>
+			{props.publication ? <AgentPageLocation {...props.publication} /> : null}
+			<AgentSurfaceHost
+				knownPasskeys={[{ id: 'pk-yubikey-01', label: 'Build key' }]}
+				navigation={props.navigation}
+				onSendAsk={props.transport}
+				{...(props.personLink ? { personLink: props.personLink } : {})}
+				onNavigate={props.onNavigate}
+				createId={props.createId}
+				cardTitleFor={(): string => 'New workspace'}
+				fieldLabelFor={(_cardKind, fieldId): string => FIELD_LABELS[fieldId] ?? fieldId}
+				{...(props.isTargetAvailable === undefined
+					? {}
+					: { isTargetAvailable: props.isTargetAvailable })}
+				{...(props.taskMemory === undefined ? {} : { taskMemory: props.taskMemory })}
+			>
+				{renderShell}
+			</AgentSurfaceHost>
+		</AgentLocationProvider>
 	);
 }
 
@@ -119,7 +129,12 @@ export interface ScriptedAnswer {
 	readonly deliveredCount: () => number;
 	readonly finished: Promise<void>;
 }
-export function createScriptedTransport(options: { readonly deliverAfterAbort?: boolean } = {}): {
+export function createScriptedTransport(
+	options: {
+		readonly deliverAfterAbort?: boolean;
+		readonly mode?: 'show' | 'propose' | 'detail-drawer' | 'clarify';
+	} = {},
+): {
 	readonly transport: AgentAskTransport;
 	readonly answers: ScriptedAnswer[];
 } {
@@ -130,10 +145,14 @@ export function createScriptedTransport(options: { readonly deliverAfterAbort?: 
 		const stream = createTaskStreamAssembler<
 			SwitchboardCardKindId,
 			ComposerDestination,
-			SwitchboardReadOnlySection,
+			SwitchboardSection,
 			DetailDrawerSize
 		>(request.draft !== null);
-		stream.applyFrame({ type: 'root', mode: 'propose', drawerSize: null });
+		stream.applyFrame({
+			type: 'root',
+			mode: options.mode ?? 'propose',
+			drawerSize: options.mode === 'detail-drawer' ? 'md' : null,
+		});
 		let delivered = 0;
 		if (!deliverAfterAbort)
 			signal.addEventListener('abort', () => result.resolve({ kind: 'aborted' }), { once: true });

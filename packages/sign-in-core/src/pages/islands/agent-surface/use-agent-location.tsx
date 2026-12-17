@@ -6,7 +6,11 @@ import type {
 	ComposerDestination,
 	SwitchboardCardKindId,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
-import type { SwitchboardComposerCallbacks } from '@agent-collaboration/switchboard-auth-ui/registry';
+import type {
+	SwitchboardComposerCallbacks,
+	ComposerApprovalSummaryItem,
+	ComposerPendingApprovalsState,
+} from '@agent-collaboration/switchboard-auth-ui/registry';
 import type { TaskStreamViewAction } from '@agent-collaboration/switchboard-genui';
 import {
 	createContext,
@@ -44,6 +48,9 @@ type BoardPublication = Pick<
 	| 'onNudgeAgent'
 >;
 interface ClientLocation extends BoardPublication {
+	readonly pendingApprovals?: readonly ComposerApprovalSummaryItem[];
+	readonly pendingApprovalsState?: Exclude<ComposerPendingApprovalsState, 'unmounted'>;
+	readonly onOpenApproval?: (approvalId: string) => void;
 	readonly onViewAction?: (action: AgentViewAction) => void;
 }
 export interface PublishedAgentLocation extends AgentLocationContext, ClientLocation {}
@@ -73,6 +80,7 @@ function publishedItem(item: AgentLocationContext['selection']): AgentLocationCo
 const destinations = {
 	approvals: true,
 	workspaces: true,
+	machines: true,
 	people: true,
 	security: true,
 } satisfies Record<ComposerDestination, true>;
@@ -178,6 +186,11 @@ export function useAgentLocation(location: PublishedAgentLocationInput | null): 
 				? null
 				: {
 						...publicAgentLocation(location),
+						...(location.pendingApprovals ? { pendingApprovals: location.pendingApprovals } : {}),
+						...(location.pendingApprovalsState
+							? { pendingApprovalsState: location.pendingApprovalsState }
+							: {}),
+						...(location.onOpenApproval ? { onOpenApproval: location.onOpenApproval } : {}),
 						...(location.onViewAction ? { onViewAction: location.onViewAction } : {}),
 						...(location.boardThreads ? { boardThreads: location.boardThreads } : {}),
 						...(location.unreadThreadIds ? { unreadThreadIds: location.unreadThreadIds } : {}),

@@ -258,6 +258,21 @@ describe('Task provider schema and local navigation', () => {
 			destination: 'security',
 		});
 		expect(matchAuthFastSearchHit('new workspace staging')).toBeNull();
+		for (const query of [
+			'machines',
+			'show machines',
+			'open machines',
+			'enrolled machines',
+			'hosts',
+			'show hosts',
+			'open hosts',
+		]) {
+			expect(matchAuthFastSearchHit(query)).toEqual({
+				kind: 'destination',
+				destination: 'machines',
+			});
+		}
+		expect(matchAuthFastSearchHit('devices')).toBeNull();
 		expect(matchAuthFastSearchHit('constructor')).toBeNull();
 	});
 	it('emits an Anthropic/OpenRouter strict-compatible single-root SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA with zero oneOf or unsupported constraint keywords (P1-6)', () => {
@@ -294,13 +309,15 @@ describe('Task provider schema and local navigation', () => {
 			expect(Array.isArray(record.type), path).toBe(false);
 		};
 		walkProviderConstraints(SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA);
-		expect(unionPaths).toEqual(['$.properties.sections.items']);
-		expect(
-			new TextEncoder().encode(JSON.stringify(SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA)).byteLength,
-		).toBe(3517);
+		expect(unionPaths).toEqual([]);
+		const bytes = new TextEncoder().encode(
+			JSON.stringify(SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA),
+		).byteLength;
+		expect(bytes).toBe(3262);
+		expect(bytes).toBeLessThanOrEqual(3600);
 	});
 
-	it('publishes seven disjoint section kinds and flat drawer, card and action fields', () => {
+	it('publishes eight section kinds with disjoint filters and flat drawer, card and action fields', () => {
 		const stringType = { type: 'string' };
 		expect(SWITCHBOARD_TASK_PROVIDER_JSON_SCHEMA.properties).toMatchObject({
 			drawerSize: { type: 'string', enum: ['', 'sm', 'md', 'lg'] },
@@ -317,38 +334,48 @@ describe('Task provider schema and local navigation', () => {
 			},
 			sections: {
 				items: {
-					anyOf: [
-						{ properties: { kind: { const: 'dataTable' } } },
-						{
-							properties: {
-								kind: { const: 'approvalSummaryList' },
-								filter: { type: 'string', enum: ['all', 'machine-login'] },
-								workspaceId: stringType,
-							},
-						},
-						{
-							properties: {
-								kind: { const: 'boardInboxList' },
-								filter: { type: 'string', enum: ['all', 'needs-you', 'active'] },
-								workspaceId: stringType,
-							},
-						},
-						{
-							properties: {
-								kind: { const: 'liveAgentsList' },
-								workspaceId: stringType,
-								machineId: stringType,
-							},
-						},
-						{ properties: { kind: { const: 'statusNotice' } } },
-						{ properties: { kind: { const: 'keyValueList' } } },
-						{
-							properties: {
-								kind: { const: 'timelineList' },
-								entries: { items: { properties: { detail: stringType } } },
-							},
-						},
+					type: 'object',
+					additionalProperties: false,
+					required: [
+						'kind',
+						'title',
+						'question',
+						'detail',
+						'emptyMessage',
+						'tone',
+						'approvalFilter',
+						'boardFilter',
+						'liveness',
+						'workspaceId',
+						'machineId',
+						'columns',
+						'rows',
+						'items',
+						'entries',
+						'choices',
 					],
+					properties: {
+						kind: {
+							enum: [
+								'clarifyChoices',
+								'dataTable',
+								'approvalSummaryList',
+								'boardInboxList',
+								'liveAgentsList',
+								'statusNotice',
+								'keyValueList',
+								'timelineList',
+							],
+						},
+						tone: { enum: ['', 'info', 'warning', 'destructive'] },
+						approvalFilter: { enum: ['', 'all', 'machine-login'] },
+						boardFilter: { enum: ['', 'all', 'needs-you', 'active'] },
+						liveness: { enum: ['', 'all', 'active', 'idle', 'offline'] },
+						workspaceId: stringType,
+						machineId: stringType,
+						entries: { items: { properties: { detail: stringType } } },
+						choices: { items: { properties: { targetSubtitle: stringType } } },
+					},
 				},
 			},
 			viewActions: {
@@ -359,7 +386,10 @@ describe('Task provider schema and local navigation', () => {
 							type: 'string',
 							enum: ['go-to-page', 'set-filter', 'select-item', 'open-detail'],
 						},
-						page: stringType,
+						page: {
+							type: 'string',
+							enum: ['', 'approvals', 'workspaces', 'machines', 'people', 'security'],
+						},
 						filterId: stringType,
 						value: stringType,
 						itemKind: stringType,
@@ -383,6 +413,31 @@ describe('provider wire conversion', () => {
 	};
 	const filter = { kind: 'set-filter', filterId: 'threads', value: 'needs-you' } as const;
 	const wireFilter = { ...filter, page: '', itemKind: '', itemId: '' };
+	const baseFlatSection = {
+		title: '',
+		question: '',
+		detail: '',
+		emptyMessage: '',
+		tone: '',
+		approvalFilter: '',
+		boardFilter: '',
+		liveness: '',
+		workspaceId: '',
+		machineId: '',
+		columns: [],
+		rows: [],
+		items: [],
+		entries: [],
+		choices: [],
+	};
+	const choice = ClarifyChoiceSchema.parse({
+		targetKind: 'approval',
+		targetTitle: 'Session admission',
+		targetSubtitle: null,
+		actionLabel: 'Review',
+		destructive: false,
+		refinedPrompt: 'Show waiting approvals',
+	});
 	const absentCard = { cardKind: '', targetRef: '', preparedActionId: '' };
 
 	it('round-trips all section and action kinds and encodes absence with empty strings', () => {
@@ -430,16 +485,62 @@ describe('provider wire conversion', () => {
 		expect(wire.drawerSize).toBe('');
 		expect(wire.viewActions[1]).toEqual(wireFilter);
 		expect(wire.sections[2]).toEqual({
+			...baseFlatSection,
 			kind: 'liveAgentsList',
 			workspaceId: '',
 			machineId: '',
 			liveness: 'active',
 		});
-		for (const data of [lists, details]) {
+		const clarify: SwitchboardTaskProviderEnvelope = {
+			...empty,
+			mode: 'clarify',
+			sections: [
+				{
+					kind: 'clarifyChoices',
+					question: 'Which approvals?',
+					choices: [
+						choice,
+						{
+							...choice,
+							targetTitle: 'Machine logins',
+							targetSubtitle: 'Pending',
+							refinedPrompt: 'Show machine logins',
+						},
+					],
+				},
+			],
+		};
+		for (const data of [lists, details, clarify]) {
 			expect(normalizeProviderWireEnvelope(encodeProviderWireEnvelope(data))).toEqual({
 				success: true,
 				data,
 			});
+		}
+	});
+
+	it('defaults only a blank table emptyMessage in both streamed and completed answers', () => {
+		const table = {
+			kind: 'dataTable',
+			title: 'Workspaces',
+			columns: ['Name'],
+			rows: [['Staging']],
+			emptyMessage: '',
+		};
+		const section = { ...baseFlatSection, ...table };
+		const wire = { ...encodeProviderWireEnvelope(empty), sections: [section] };
+		const expected = { ...table, emptyMessage: 'No items to show.' };
+		expect(SwitchboardSectionSchema.safeParse(table).success).toBe(false);
+		expect(normalizeProviderWireSection(section)).toEqual({ success: true, data: expected });
+		expect(normalizeProviderWireEnvelope(wire)).toEqual({
+			success: true,
+			data: { ...empty, sections: [expected] },
+		});
+		for (const invalid of [
+			{ ...section, title: '' },
+			{ ...section, columns: [] },
+		]) {
+			expect(normalizeProviderWireSection(invalid).success).toBe(false);
+			expect(normalizeProviderWireEnvelope({ ...wire, sections: [invalid] }).success).toBe(false);
 		}
 	});
 
@@ -465,23 +566,50 @@ describe('provider wire conversion', () => {
 			expect(normalizeProviderWireProposeCard(card).success).toBe(false);
 			expect(normalizeProviderWireEnvelope({ ...wire, proposeCard: card }).success).toBe(false);
 		}
-		const board = { kind: 'boardInboxList', workspaceId: '', filter: 'needs-you' };
+		const board = { ...baseFlatSection, kind: 'boardInboxList', boardFilter: 'needs-you' };
+		expect(normalizeProviderWireSection({ ...board, approvalFilter: 'all' })).toEqual({
+			success: true,
+			data: { kind: 'boardInboxList', filter: 'needs-you', workspaceId: null },
+		});
+		const clarify = {
+			...baseFlatSection,
+			kind: 'clarifyChoices',
+			question: 'Which?',
+			choices: [{ ...choice, targetSubtitle: '' }],
+		};
 		for (const section of [
 			{ ...board, workspaceId: null },
 			{ ...board, extra: true },
 			{ ...board, kind: 'approvalSummaryList' },
-			{ ...board, filter: 'machine-login' },
-			{ kind: 'liveAgentsList', workspaceId: '', machineId: null, liveness: 'all' },
+			{ ...board, boardFilter: '', approvalFilter: 'machine-login' },
+			{ ...baseFlatSection, kind: 'liveAgentsList' },
+			clarify,
+			{ ...clarify, question: '', choices: [...clarify.choices, ...clarify.choices] },
+			{ ...baseFlatSection, kind: 'keyValueList', title: 'Keys' },
+			{ ...baseFlatSection, kind: 'dataTable', title: 'Keys', emptyMessage: 'None' },
+			{ ...baseFlatSection, kind: 'statusNotice', title: 'Keys', detail: 'None' },
+			{
+				...baseFlatSection,
+				kind: 'liveAgentsList',
+				workspaceId: '',
+				machineId: null,
+				liveness: 'all',
+			},
 		]) {
 			expect(normalizeProviderWireSection(section).success).toBe(false);
 			expect(normalizeProviderWireEnvelope({ ...wire, sections: [section] }).success).toBe(false);
 		}
+		expect(
+			normalizeProviderWireViewAction({ ...wireFilter, kind: 'go-to-page', page: 'machines' }),
+		).toEqual({ success: true, data: { kind: 'go-to-page', page: 'machines' } });
 		for (const action of [
 			{ ...wireFilter, page: null },
+			{ ...wireFilter, page: 'settings' },
+			{ ...wireFilter, kind: 'go-to-page', page: '' },
 			{ ...wireFilter, page: 'x'.repeat(41) },
 			{ ...wireFilter, extra: true },
 			{ ...wireFilter, filterId: '' },
-			{ ...wireFilter, kind: 'go-to-page', page: 'machines' },
+			{ ...wireFilter, kind: 'go-to-page', page: 'settings' },
 			{ ...wireFilter, kind: 'select-item', itemKind: 'thread' },
 			{ ...wireFilter, kind: 'open-detail', itemId: 'a-1' },
 		]) {

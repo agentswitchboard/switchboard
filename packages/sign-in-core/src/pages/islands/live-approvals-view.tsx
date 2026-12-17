@@ -2,6 +2,7 @@
 import { formatShortId } from '@agent-collaboration/switchboard-auth-ui/admin';
 import {
 	isRawUuid,
+	composerApprovalSummaryItems,
 	ApprovalsWorkbenchPanel,
 	ApprovalsWorkbenchStatus,
 	LoadMoreSessionApprovals,
@@ -76,7 +77,6 @@ import {
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
 import { createIslandStore, usePublishedValue } from './island-subscriptions';
 import { usePersonLinkStore } from './person-link-store';
-import { loadOrganizationMachinesPage } from './person-machines-calls';
 
 export interface LiveApprovalsViewProps {
 	readonly deviceHref?: string;
@@ -145,7 +145,7 @@ function withoutRequest(set: ReadonlySet<string>, requestId: string): ReadonlySe
 	return next;
 }
 
-/** Only Central items may enter the agent location. Machine login codes stay in the page. */
+/** Only Central items may enter public approval metadata. Device codes stay in browser-local rows. */
 function agentItem(item: ApprovalWorkbenchItem): PublishedAgentLocation['visibleItems'][number] {
 	return {
 		itemKind: 'approval',
@@ -155,6 +155,33 @@ function agentItem(item: ApprovalWorkbenchItem): PublishedAgentLocation['visible
 				? item.request.offer.title
 				: item.label,
 	};
+}
+
+function openApproval(id: string, reveal: (id: string) => boolean): void {
+	const parsed = parseApprovalRequestId(id);
+	if (parsed && !reveal(parsed)) location.assign(approvalsDeeplinkPath(parsed));
+}
+
+function publishedApprovalItems(
+	items: readonly ApprovalWorkbenchItem[],
+	visible: readonly ApprovalWorkbenchItem[],
+): PublishedAgentLocation['visibleItems'] {
+	const workspaces = new Map<string, string>();
+	for (const item of items) {
+		if (item.status !== 'waiting') continue;
+		for (const workspace of item.workspaces) {
+			if (workspaces.size === 10) break;
+			if (!workspaces.has(workspace.id)) workspaces.set(workspace.id, workspace.name);
+		}
+		if (workspaces.size === 10) break;
+	}
+	return [
+		...Array.from(workspaces, ([itemId, title]) => ({ itemKind: 'workspace', itemId, title })),
+		...visible
+			.filter((item) => item.status === 'waiting' && item.kind !== 'machineLogin')
+			.slice(0, 50 - workspaces.size)
+			.map(agentItem),
+	];
 }
 
 export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
@@ -266,10 +293,15 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 				loaded.kind === 'loaded' &&
 				loaded.views.some((view) => 'machineId' in view && typeof view.machineId === 'string');
 			if (!hasProviderMachine && sessions.length === 0) return;
-			void loadOrganizationMachinesPage({ link, nextId: personLink.nextId }).then((page): void => {
-				if (!currentLoad()) return;
-				if (page.kind === 'loaded') setMachineLabels(buildMachineLabelMap(page.machines));
+			// The inventory chunk is only needed for approvals carrying machine provenance.
+			const inventory = await import('./person-machines-calls').catch(() => null);
+			if (!inventory || !currentLoad()) return;
+			const page = await inventory.loadOrganizationMachinesPage({
+				link,
+				nextId: personLink.nextId,
 			});
+			if (currentLoad() && page.kind === 'loaded')
+				setMachineLabels(buildMachineLabelMap(page.machines));
 		},
 		[reloadSessions, personLink.nextId],
 	);
@@ -444,6 +476,16 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 	const sessionCountsIncomplete =
 		sessionApprovals.hasMore || sessionApprovals.listing.kind === 'unavailable';
 	const sessionsUnavailable = sessionApprovalsUnavailable(sessionApprovals.listing);
+	const pendingApprovalsState =
+		central.kind === 'loading' || sessionApprovals.listing.kind === 'loading'
+			? 'loading'
+			: central.kind !== 'loaded'
+				? sessionApprovals.listing.kind === 'loaded'
+					? 'partial'
+					: 'unavailable'
+				: central.hasMoreWaiting || sessionCountsIncomplete || sessionsUnavailable
+					? 'partial'
+					: 'loaded';
 	const shownWords =
 		sessionApprovals.notice ??
 		notice ??
@@ -536,13 +578,14 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 				}
 				{...(agentFilter ? { agentFilterLabel: agentFilter } : {})}
 				onResetAgentFilter={() => setAgentFilter(undefined)}
-				renderLocation={({ selected, visible, status, reveal, filter }) => (
+				renderLocation={({ items, selected, visible, status, reveal, filter }) => (
 					<AgentPageLocation
 						page="approvals"
 						selection={selected && selected.kind !== 'machineLogin' ? agentItem(selected) : null}
-						visibleItems={visible
-							.filter((item) => item.status === 'waiting' && item.kind !== 'machineLogin')
-							.map(agentItem)}
+						visibleItems={publishedApprovalItems(items, visible)}
+						pendingApprovals={composerApprovalSummaryItems(items, props.deviceHref)}
+						pendingApprovalsState={pendingApprovalsState}
+						onOpenApproval={(id) => openApproval(id, reveal)}
 						listFilter={{
 							filterId: 'approvals',
 							label: agentFilter ?? (status === 'terminal' ? 'decided' : status),
@@ -554,8 +597,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 						}
 						onViewAction={(action) => {
 							if ('itemId' in action && action.itemKind === 'approval') {
-								const id = parseApprovalRequestId(action.itemId);
-								if (id && !reveal(id)) location.assign(approvalsDeeplinkPath(id));
+								openApproval(action.itemId, reveal);
 							}
 							if (action.kind === 'set-filter' && action.filterId === 'approvals') {
 								const value = action.value.toLowerCase();

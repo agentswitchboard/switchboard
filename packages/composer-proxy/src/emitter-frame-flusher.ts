@@ -12,7 +12,7 @@ import {
 	type SwitchboardTaskStreamFrame,
 	type SwitchboardCardKindId,
 	type ComposerDestination,
-	type SwitchboardReadOnlySection,
+	type SwitchboardSection,
 	type DetailDrawerSize,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import {
@@ -116,7 +116,7 @@ export function createEmitterFrameFlusher(options: {
 	const assembler = createTaskStreamAssembler<
 		SwitchboardCardKindId,
 		ComposerDestination,
-		SwitchboardReadOnlySection,
+		SwitchboardSection,
 		DetailDrawerSize
 	>(draft !== null);
 	const completed = new Set<string>();
@@ -187,7 +187,11 @@ export function createEmitterFrameFlusher(options: {
 				location.knownLiveAgents.some((agent) => agent.actorId === itemId));
 		if (frame.type === 'section' && location !== undefined) {
 			const { section } = frame;
-			if (section.kind === 'boardInboxList' || section.kind === 'liveAgentsList') {
+			if (
+				section.kind === 'approvalSummaryList' ||
+				section.kind === 'boardInboxList' ||
+				section.kind === 'liveAgentsList'
+			) {
 				const publishedWorkspace = (workspaceId: string): boolean =>
 					location.visibleItems.some(
 						(item) => item.itemKind === 'workspace' && item.itemId === workspaceId,
@@ -195,7 +199,10 @@ export function createEmitterFrameFlusher(options: {
 					location.knownThreads.some((thread) => thread.workspaceId === workspaceId) ||
 					location.knownLiveAgents.some((agent) => agent.workspaceId === workspaceId);
 				const publishedMachine = (machineId: string): boolean =>
-					location.knownLiveAgents.some((agent) => agent.machineId === machineId);
+					location.knownLiveAgents.some((agent) => agent.machineId === machineId) ||
+					location.visibleItems.some(
+						(item) => item.itemKind === 'machine' && item.itemId === machineId,
+					);
 				if (section.workspaceId !== null && !publishedWorkspace(section.workspaceId))
 					return reject('Unknown workspace target.');
 				if (

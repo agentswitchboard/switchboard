@@ -5,7 +5,7 @@ import {
 	type ComposerDestination,
 	type ComposerViewerRole,
 	type SwitchboardCardKindId,
-	type SwitchboardReadOnlySection,
+	type SwitchboardSection,
 	type DetailDrawerSize,
 	type SwitchboardTaskStreamFrame,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
@@ -24,13 +24,13 @@ export type AgentAskStreamEvent = SwitchboardTaskStreamFrame;
 export type AgentPreview = IncomingTaskAnswer<
 	SwitchboardCardKindId,
 	ComposerDestination,
-	SwitchboardReadOnlySection,
+	SwitchboardSection,
 	DetailDrawerSize
 >;
 export type AgentAnswerResult = ConsumeTaskStreamResult<
 	SwitchboardCardKindId,
 	ComposerDestination,
-	SwitchboardReadOnlySection,
+	SwitchboardSection,
 	DetailDrawerSize
 >;
 export interface AgentAskRequest {

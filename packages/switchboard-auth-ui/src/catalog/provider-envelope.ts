@@ -3,18 +3,15 @@ import { z } from 'zod';
 import { SwitchboardCardKindIdSchema } from './card-declarations/switchboard-card-declarations';
 import { TaskStreamViewActionSchema } from './card-declarations/switchboard-task-stream-frames';
 import {
-	ApprovalSummaryListSectionSchema,
-	BoardInboxListSectionSchema,
-	DataTableSectionSchema,
-	KeyValueListSectionSchema,
-	LiveAgentsListSectionSchema,
-	StatusNoticeSectionSchema,
+	ClarifyChoiceSchema,
+	ComposerDestinationSchema,
+	KeyValueItemSchema,
+	MAX_COMPOSER_TITLE_LENGTH,
 	TimelineEntrySchema,
-	TimelineListSectionSchema,
-	type SwitchboardReadOnlySection,
+	type SwitchboardSection,
 	TaskFieldValueSchema,
 	DetailDrawerSizeSchema,
-	SwitchboardReadOnlySectionSchema,
+	SwitchboardSectionSchema,
 } from './switchboard-view-schemas';
 
 z.config({ jitless: true });
@@ -220,7 +217,7 @@ export const SwitchboardTaskProviderEnvelopeSchema = z.strictObject({
 		})
 		.nullable(),
 	fills: z.array(TaskFieldValueSchema).max(20),
-	sections: z.array(SwitchboardReadOnlySectionSchema).max(6),
+	sections: z.array(SwitchboardSectionSchema).max(6),
 	viewActions: z.array(TaskStreamViewActionSchema).max(4),
 });
 export type SwitchboardTaskProviderEnvelope = z.infer<typeof SwitchboardTaskProviderEnvelopeSchema>;
@@ -234,26 +231,44 @@ const SwitchboardTaskProviderWireProposeCardSchema = z.strictObject({
 	preparedActionId: proposalFields.preparedActionId.unwrap(),
 });
 const wireFilterIdSchema = z.string().max(128);
-const SwitchboardTaskProviderWireSectionSchema = z.discriminatedUnion('kind', [
-	DataTableSectionSchema,
-	ApprovalSummaryListSectionSchema.extend({ workspaceId: wireFilterIdSchema }),
-	BoardInboxListSectionSchema.extend({ workspaceId: wireFilterIdSchema }),
-	LiveAgentsListSectionSchema.extend({
-		workspaceId: wireFilterIdSchema,
-		machineId: wireFilterIdSchema,
-	}),
-	StatusNoticeSectionSchema,
-	KeyValueListSectionSchema,
-	TimelineListSectionSchema.extend({
-		entries: z
-			.array(TimelineEntrySchema.extend({ detail: TimelineEntrySchema.shape.detail.unwrap() }))
-			.min(1)
-			.max(25),
-	}),
-]);
+const SwitchboardTaskProviderWireSectionSchema = z.strictObject({
+	kind: z.enum([
+		'clarifyChoices',
+		'dataTable',
+		'approvalSummaryList',
+		'boardInboxList',
+		'liveAgentsList',
+		'statusNotice',
+		'keyValueList',
+		'timelineList',
+	]),
+	title: z.string().max(MAX_COMPOSER_TITLE_LENGTH),
+	question: z.string().max(200),
+	detail: z.string().max(400),
+	emptyMessage: z.string().max(200),
+	tone: z.enum(['', 'info', 'warning', 'destructive']),
+	approvalFilter: z.enum(['', 'all', 'machine-login']),
+	boardFilter: z.enum(['', 'all', 'needs-you', 'active']),
+	liveness: z.enum(['', 'all', 'active', 'idle', 'offline']),
+	workspaceId: wireFilterIdSchema,
+	machineId: wireFilterIdSchema,
+	columns: z.array(z.string().min(1).max(60)).max(6),
+	rows: z.array(z.array(z.string().max(240)).max(6)).max(50),
+	items: z.array(KeyValueItemSchema).max(20),
+	entries: z
+		.array(TimelineEntrySchema.extend({ detail: TimelineEntrySchema.shape.detail.unwrap() }))
+		.max(25),
+	choices: z
+		.array(
+			ClarifyChoiceSchema.extend({
+				targetSubtitle: ClarifyChoiceSchema.shape.targetSubtitle.unwrap(),
+			}),
+		)
+		.max(4),
+});
 const SwitchboardTaskProviderWireViewActionSchema = z.strictObject({
 	kind: z.enum(['go-to-page', 'set-filter', 'select-item', 'open-detail']),
-	page: z.string().max(40),
+	page: z.enum(['', ...ComposerDestinationSchema.options]),
 	filterId: z.string().max(40),
 	value: z.string().max(120),
 	itemKind: z.string().max(40),
@@ -295,35 +310,55 @@ function projectProposeCard(
 	};
 }
 
-function projectSection(section: WireSection): SwitchboardReadOnlySection {
-	switch (section.kind) {
+// An empty filter or tone is legal on the wire. Only the canonical parser can accept a section.
+type ProjectedSection<Section extends SwitchboardSection = SwitchboardSection> = {
+	[Field in keyof Section]: Field extends 'filter' | 'tone' | 'liveness'
+		? Section[Field] | ''
+		: Section[Field];
+};
+function projectSection(section: WireSection): ProjectedSection {
+	const { kind, title, question, detail, emptyMessage, tone, columns, rows, items, liveness } =
+		section;
+	const workspaceId = section.workspaceId || null;
+	switch (kind) {
 		case 'approvalSummaryList':
+			return { kind, filter: section.approvalFilter, workspaceId };
 		case 'boardInboxList':
-			return { ...section, workspaceId: section.workspaceId || null };
+			return { kind, filter: section.boardFilter, workspaceId };
 		case 'liveAgentsList':
-			return {
-				...section,
-				workspaceId: section.workspaceId || null,
-				machineId: section.machineId || null,
-			};
+			return { kind, workspaceId, machineId: section.machineId || null, liveness };
 		case 'timelineList':
 			return {
-				...section,
+				kind,
+				title,
 				entries: section.entries.map((entry) => ({ ...entry, detail: entry.detail || null })),
 			};
+		case 'clarifyChoices':
+			return {
+				kind,
+				question,
+				choices: section.choices.map((choice) => ({
+					...choice,
+					targetSubtitle: choice.targetSubtitle || null,
+				})),
+			};
 		case 'dataTable':
+			return { kind, title, columns, rows, emptyMessage: emptyMessage || 'No items to show.' };
 		case 'statusNotice':
+			return { kind, title, tone, detail };
 		case 'keyValueList':
-			return section;
+			return { kind, title, items };
 		default:
-			return section satisfies never;
+			return kind satisfies never;
 	}
 }
 
 // A provider can populate inactive fields. Only the active fields reach canonical validation.
 function projectViewAction(
 	action: WireViewAction,
-): Exclude<CanonicalViewAction, { kind: 'go-to-page' }> | { kind: 'go-to-page'; page: string } {
+):
+	| Exclude<CanonicalViewAction, { kind: 'go-to-page' }>
+	| { kind: 'go-to-page'; page: WireViewAction['page'] } {
 	const { kind, page, filterId, value, itemKind, itemId } = action;
 	switch (kind) {
 		case 'go-to-page':
@@ -343,9 +378,8 @@ const normalizedDrawerSize =
 const normalizedProposeCard = SwitchboardTaskProviderWireProposeCardSchema.transform(
 	projectProposeCard,
 ).pipe(SwitchboardTaskProviderEnvelopeSchema.shape.proposeCard);
-const normalizedSection = SwitchboardTaskProviderWireSectionSchema.transform(projectSection).pipe(
-	SwitchboardReadOnlySectionSchema,
-);
+const normalizedSection =
+	SwitchboardTaskProviderWireSectionSchema.transform(projectSection).pipe(SwitchboardSectionSchema);
 const normalizedViewAction = SwitchboardTaskProviderWireViewActionSchema.transform(
 	projectViewAction,
 ).pipe(TaskStreamViewActionSchema);
@@ -371,7 +405,7 @@ export function normalizeProviderWireProposeCard(
 
 export function normalizeProviderWireSection(
 	raw: unknown,
-): z.ZodSafeParseResult<SwitchboardReadOnlySection> {
+): z.ZodSafeParseResult<SwitchboardSection> {
 	return normalizedSection.safeParse(raw);
 }
 
@@ -387,29 +421,34 @@ export function normalizeProviderWireEnvelope(
 	return normalizedEnvelope.safeParse(raw);
 }
 
-function encodeWireSection(section: SwitchboardReadOnlySection): WireSection {
-	switch (section.kind) {
-		case 'approvalSummaryList':
-		case 'boardInboxList':
-			return { ...section, workspaceId: section.workspaceId ?? '' };
-		case 'liveAgentsList':
-			return {
-				...section,
-				workspaceId: section.workspaceId ?? '',
-				machineId: section.machineId ?? '',
-			};
-		case 'timelineList':
-			return {
-				...section,
-				entries: section.entries.map((entry) => ({ ...entry, detail: entry.detail ?? '' })),
-			};
-		case 'dataTable':
-		case 'statusNotice':
-		case 'keyValueList':
-			return section;
-		default:
-			return section satisfies never;
-	}
+function encodeWireSection(section: SwitchboardSection): WireSection {
+	return {
+		kind: section.kind,
+		title: 'title' in section ? section.title : '',
+		question: section.kind === 'clarifyChoices' ? section.question : '',
+		detail: section.kind === 'statusNotice' ? section.detail : '',
+		emptyMessage: section.kind === 'dataTable' ? section.emptyMessage : '',
+		tone: section.kind === 'statusNotice' ? section.tone : '',
+		approvalFilter: section.kind === 'approvalSummaryList' ? section.filter : '',
+		boardFilter: section.kind === 'boardInboxList' ? section.filter : '',
+		liveness: section.kind === 'liveAgentsList' ? section.liveness : '',
+		workspaceId: 'workspaceId' in section ? (section.workspaceId ?? '') : '',
+		machineId: section.kind === 'liveAgentsList' ? (section.machineId ?? '') : '',
+		columns: section.kind === 'dataTable' ? section.columns : [],
+		rows: section.kind === 'dataTable' ? section.rows : [],
+		items: section.kind === 'keyValueList' ? section.items : [],
+		entries:
+			section.kind === 'timelineList'
+				? section.entries.map((entry) => ({ ...entry, detail: entry.detail ?? '' }))
+				: [],
+		choices:
+			section.kind === 'clarifyChoices'
+				? section.choices.map((choice) => ({
+						...choice,
+						targetSubtitle: choice.targetSubtitle ?? '',
+					}))
+				: [],
+	};
 }
 
 function encodeWireViewAction(action: CanonicalViewAction): WireViewAction {

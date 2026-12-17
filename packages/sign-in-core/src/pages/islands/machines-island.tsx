@@ -3,6 +3,7 @@ import {
 	machinesViewModeSchema,
 	isMachinesOperationBusy,
 	type MachineAllowanceChange,
+	type MachineStateFilter,
 	type MachinesViewMode,
 	type MachinesOperationState,
 	type MachinesPanelProps,
@@ -21,6 +22,7 @@ import {
 	type ReactElement,
 } from 'react';
 
+import { AgentPageLocation } from './agent-surface/use-agent-location';
 import { verifySecondFactor } from './browser-second-factor';
 import { DeferredStepUpConfirmation } from './deferred-step-up';
 import { createIslandStore, useConfirmationQueue, type IslandStore } from './island-subscriptions';
@@ -280,6 +282,8 @@ function MachinesRoute({
 		inventory.getSnapshot,
 		inventory.getSnapshot,
 	);
+	const [searchQuery, setSearchQuery] = useState('');
+	const [stateFilter, setStateFilter] = useState<MachineStateFilter>('active');
 	const [viewMode, setViewMode] = useState<MachinesViewMode>(
 		() =>
 			machinesViewModeSchema.safeParse(new URLSearchParams(window.location.search).get('view'))
@@ -306,7 +310,42 @@ function MachinesRoute({
 					Loading map…
 				</p>
 			) : null}
+			<AgentPageLocation
+				page="machines"
+				selection={null}
+				listFilter={{ filterId: 'machines-view', label: viewMode }}
+				visibleItems={
+					view.kind === 'ready'
+						? view.machines
+								.filter((machine) => machine.state === 'active')
+								.slice(0, 50)
+								.map((machine) => ({
+									itemKind: 'machine',
+									itemId: machine.machineId,
+									title: machine.label,
+								}))
+						: []
+				}
+				availableCardKinds={state.navigation.showOrganizationAdmin ? ['createWorkspace'] : []}
+				onViewAction={(action) => {
+					if (
+						action.kind === 'set-filter' &&
+						action.filterId === 'machines-view' &&
+						(action.value === 'list' || action.value === 'map')
+					)
+						changeView(action.value);
+					if ('itemId' in action && action.itemKind === 'machine') {
+						if (viewMode !== 'list') changeView('list');
+						setStateFilter('active');
+						setSearchQuery(action.itemId);
+					}
+				}}
+			/>
 			<MachinesPanel
+				searchQuery={searchQuery}
+				onSearchQueryChange={setSearchQuery}
+				stateFilter={stateFilter}
+				onStateFilterChange={setStateFilter}
 				pageTitleFromHost
 				view={view}
 				operation={operation}

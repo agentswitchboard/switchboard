@@ -4,10 +4,10 @@ import { z } from 'zod';
 import {
 	ComposerDestinationSchema,
 	DetailDrawerSizeSchema,
-	SwitchboardReadOnlySectionSchema,
+	SwitchboardSectionSchema,
 	type ComposerDestination,
 	type DetailDrawerSize,
-	type SwitchboardReadOnlySection,
+	type SwitchboardSection,
 } from '../switchboard-view-schemas';
 import {
 	SwitchboardCardKindIdSchema,
@@ -19,7 +19,7 @@ z.config({ jitless: true });
 export type SwitchboardTaskStreamFrame = TaskStreamFrame<
 	SwitchboardCardKindId,
 	ComposerDestination,
-	SwitchboardReadOnlySection,
+	SwitchboardSection,
 	DetailDrawerSize
 >;
 
@@ -60,7 +60,7 @@ export const SwitchboardTaskStreamFrameSchema: z.ZodType<SwitchboardTaskStreamFr
 			fieldId: z.string().min(1).max(60),
 			value: z.string().max(2000),
 		}),
-		z.strictObject({ type: z.literal('section'), section: SwitchboardReadOnlySectionSchema }),
+		z.strictObject({ type: z.literal('section'), section: SwitchboardSectionSchema }),
 		z.strictObject({
 			type: z.literal('propose-card'),
 			cardKind: SwitchboardCardKindIdSchema,

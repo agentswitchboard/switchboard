@@ -1,6 +1,7 @@
 import {
 	switchboardCardDeclarationRegistry,
-	type SwitchboardReadOnlySection,
+	type SwitchboardSection,
+	type DetailDrawerSize,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import {
 	type AgentSurfaceEnumerableStorage,
@@ -156,20 +157,33 @@ interface ActiveStream {
 	preview: AgentPreview | null;
 }
 
+export interface AgentDetailDrawerState {
+	readonly title: string;
+	readonly size: DetailDrawerSize;
+	readonly replyText: string;
+	readonly sections: readonly SwitchboardSection[];
+	readonly hasDraftCard: boolean;
+	readonly open: boolean;
+}
+
 export function useAgentExchange(options: ExchangeOptions): {
 	readonly send: (text: string) => boolean;
 	readonly retry: () => void;
 	readonly stop: () => void;
 	readonly retire: () => void;
 	readonly preview: AgentPreview | null;
-	readonly sections: readonly SwitchboardReadOnlySection[];
+	readonly sections: readonly SwitchboardSection[];
+	readonly detailDrawer: AgentDetailDrawerState | null;
+	readonly closeDetailDrawer: () => void;
+	readonly reopenDetailDrawer: () => void;
 	readonly limitReached: boolean;
 } {
 	const { store, taskRef, announce, notice, applyWrite, createId, navigation } = options;
 	const location = useCurrentAgentLocation();
 	const active = useRef<ActiveStream | null>(null);
 	const [preview, setPreview] = useState<AgentPreview | null>(null);
-	const [sections, setSections] = useState<readonly SwitchboardReadOnlySection[]>([]);
+	const [sections, setSections] = useState<readonly SwitchboardSection[]>([]);
+	const [detailDrawer, setDetailDrawer] = useState<AgentDetailDrawerState | null>(null);
 	const [limitReached, setLimitReached] = useState(false);
 	const abort = useCallback((): void => {
 		const retiring = active.current;
@@ -183,6 +197,7 @@ export function useAgentExchange(options: ExchangeOptions): {
 		abort();
 		setPreview(null);
 		setSections([]);
+		setDetailDrawer(null);
 		setLimitReached(false);
 	}
 	function stop(): void {
@@ -247,7 +262,17 @@ export function useAgentExchange(options: ExchangeOptions): {
 		const outcome = store.saveTask(applied.task);
 		applyWrite(outcome);
 		if (outcome.kind !== 'written') return;
-		setSections(result.answer.sections);
+		const { answer } = result;
+		if (answer.mode === 'detail-drawer') {
+			setDetailDrawer({
+				title: answer.sections.find((section) => 'title' in section)?.title ?? 'Details',
+				size: answer.drawerSize ?? 'md',
+				replyText: answer.replyText,
+				sections: answer.sections,
+				hasDraftCard: answer.proposedCard !== null || applied.task.draft !== null,
+				open: true,
+			});
+		} else setSections(answer.sections);
 		if (applied.proposal?.kind === 'kept-current')
 			notice('Finish or cancel the current draft before opening another.');
 		if (applied.proposal?.kind === 'rejected' || applied.rejections.length)
@@ -324,7 +349,10 @@ export function useAgentExchange(options: ExchangeOptions): {
 		stop,
 		retire,
 		preview,
-		sections: preview?.sections ?? sections,
+		sections: preview?.mode === 'detail-drawer' ? [] : (preview?.sections ?? sections),
+		detailDrawer,
+		closeDetailDrawer: () => setDetailDrawer((item) => item && { ...item, open: false }),
+		reopenDetailDrawer: () => setDetailDrawer((item) => item && { ...item, open: true }),
 		limitReached,
 	};
 }

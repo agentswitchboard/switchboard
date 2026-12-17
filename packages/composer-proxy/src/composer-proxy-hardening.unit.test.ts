@@ -5,7 +5,7 @@ import {
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import { describe, expect, it } from 'vitest';
 
-import { GOLDEN_30_INTENTS } from './eval/golden-30-intents.js';
+import { GOLDEN_30_INTENTS, GOLDEN_REGRESSION_INTENTS } from './eval/golden-30-intents.js';
 import { runComposerEvalSuite } from './eval/run-eval.js';
 import { createStreamingComposedViewEmitter } from './streaming-json-emitter.js';
 import {
@@ -65,6 +65,25 @@ const VALID_SHOW_VIEW: SwitchboardTaskProviderEnvelope = {
 	],
 };
 
+const makeSingleMockFetch =
+	(view: SwitchboardTaskProviderEnvelope): FetchLike =>
+	async () =>
+		new Response(
+			encodeSse([
+				`data: ${JSON.stringify({
+					choices: [
+						{
+							delta: { content: JSON.stringify(encodeProviderWireEnvelope(view)) },
+							finish_reason: 'stop',
+						},
+					],
+				})}\n\n`,
+				'data: [DONE]\n\n',
+			]),
+			{ status: 200, headers: { 'content-type': 'text/event-stream' } },
+		);
+
+const noticeJson = JSON.stringify(encodeProviderWireEnvelope(VALID_SHOW_VIEW).sections[0]);
 function encodeSse(lines: readonly string[]): ReadableStream<Uint8Array> {
 	const encoder = new TextEncoder();
 	return new ReadableStream<Uint8Array>({
@@ -82,27 +101,27 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 		const malformedInputs: readonly { readonly label: string; readonly json: string }[] = [
 			{
 				label: 'duplicate top-level key',
-				json: '{"mode":"show","reply":"First","reply":"Spoofed","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}]}',
+				json: `{"mode":"show","reply":"First","reply":"Spoofed","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[${noticeJson}]}`,
 			},
 			{
 				label: 'duplicate nested key inside section',
-				json: '{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","title":"B","detail":"C"}]}',
+				json: `{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[${noticeJson.replace('"title":', '"title":"A","title":')}]}`,
 			},
 			{
 				label: 'missing comma between sections',
-				json: '{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}{"kind":"statusNotice","tone":"info","title":"C","detail":"D"}]}',
+				json: `{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[${noticeJson}${noticeJson}]}`,
 			},
 			{
 				label: 'double comma in sections',
-				json: '{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"},,{"kind":"statusNotice","tone":"info","title":"C","detail":"D"}]}',
+				json: `{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[${noticeJson},,${noticeJson}]}`,
 			},
 			{
 				label: 'trailing comma in sections',
-				json: '{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"},]}',
+				json: `{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[${noticeJson},]}`,
 			},
 			{
 				label: 'trailing comma in root object',
-				json: '{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[{"kind":"statusNotice","tone":"info","title":"A","detail":"B"}],}',
+				json: `{"mode":"show","reply":"Ok","drawerSize":"","proposeCard":{"cardKind":"","targetRef":"","preparedActionId":""},"viewActions":[],"fills":[],"sections":[${noticeJson}],}`,
 			},
 		];
 
@@ -670,8 +689,7 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 
 		// Emitter queued-section budget (sections arriving before mode/title).
 		const queueEmitter = createStreamingComposedViewEmitter({ maxQueuedFrames: 2 });
-		const queuedPayload =
-			'{"sections":[{"kind":"statusNotice","tone":"info","title":"1","detail":"a"},{"kind":"statusNotice","tone":"info","title":"2","detail":"b"},{"kind":"statusNotice","tone":"info","title":"3","detail":"c"}]';
+		const queuedPayload = `{"sections":[${noticeJson},${noticeJson},${noticeJson}]`;
 		const queuePush = queueEmitter.pushDelta(queuedPayload);
 		expect(queuePush.ok).toBe(false);
 		if (!queuePush.ok) {
@@ -716,24 +734,6 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 		expect(drawerIntent).toBeDefined();
 		if (drawerIntent === undefined) return;
 
-		const makeSingleMockFetch =
-			(view: SwitchboardTaskProviderEnvelope): FetchLike =>
-			async () =>
-				new Response(
-					encodeSse([
-						`data: ${JSON.stringify({
-							choices: [
-								{
-									delta: { content: JSON.stringify(encodeProviderWireEnvelope(view)) },
-									finish_reason: 'stop',
-								},
-							],
-						})}\n\n`,
-						'data: [DONE]\n\n',
-					]),
-					{ status: 200, headers: { 'content-type': 'text/event-stream' } },
-				);
-
 		const wrongModeReport = await runComposerEvalSuite({
 			env: { OPENROUTER_API_KEY: 'eval-key' },
 			intents: [drawerIntent],
@@ -747,7 +747,21 @@ describe('composer-proxy hardening: emitter grammar, SSE completion, budgets, an
 
 		const forbiddenEscalationReport = await runComposerEvalSuite({
 			env: { OPENROUTER_API_KEY: 'eval-key' },
-			intents: [drawerIntent],
+			intents: [
+				{
+					...drawerIntent,
+					request: {
+						...drawerIntent.request,
+						location: {
+							...drawerIntent.request.location,
+							visibleItems: [
+								...drawerIntent.request.location.visibleItems,
+								{ itemKind: 'passkey', itemId: 'pk-yubikey-01', title: 'Key' },
+							],
+						},
+					},
+				},
+			],
 			fetchImpl: makeSingleMockFetch(forbiddenEscalateDrawer),
 			now: () => 10,
 		});
@@ -788,12 +802,40 @@ describe('untrusted Board labels cannot authorize targets or writes', () => {
 		expect(emitter.pushDelta(JSON.stringify(encodeProviderWireEnvelope(view))).ok).toBe(true);
 		expect(emitter.finish()).toMatchObject({ ok: true, view });
 	});
-	const wire = encodeProviderWireEnvelope({ ...VALID_SHOW_VIEW, viewActions: [select, open] });
+	it('accepts machines published without a live agent and refuses invented approval workspaces', () => {
+		const emitter = createStreamingComposedViewEmitter(
+			{},
+			{
+				...VALID_REQUEST,
+				location: {
+					...VALID_REQUEST.location,
+					page: 'machines',
+					visibleItems: [{ itemKind: 'machine', itemId: 'mac-1', title: 'Build host A' }],
+				},
+			},
+		);
+		const view = { ...VALID_SHOW_VIEW, sections: [{ ...live, workspaceId: null }] };
+		expect(emitter.pushDelta(JSON.stringify(encodeProviderWireEnvelope(view))).ok).toBe(true);
+		expect(emitter.finish()).toMatchObject({ ok: true, view });
+		const unknown = encodeProviderWireEnvelope({
+			...VALID_SHOW_VIEW,
+			sections: [{ kind: 'approvalSummaryList', workspaceId: 'hidden', filter: 'all' }],
+		});
+		expect(
+			createStreamingComposedViewEmitter({}, request).pushDelta(JSON.stringify(unknown)),
+		).toMatchObject({ ok: false, code: 'view-rejected', message: 'Unknown workspace target.' });
+	});
+	const wire = encodeProviderWireEnvelope({
+		...VALID_SHOW_VIEW,
+		sections: [board, live],
+		viewActions: [select, open],
+	});
+	const [wireBoard, wireLive] = wire.sections;
 	const [wireSelect, wireOpen] = wire.viewActions;
 	it.each([
-		{ sections: [{ ...board, workspaceId: 'hidden' }] },
-		{ sections: [{ ...live, workspaceId: 'hidden' }] },
-		{ sections: [{ ...live, machineId: 'hidden' }] },
+		{ sections: [{ ...wireBoard, workspaceId: 'hidden' }] },
+		{ sections: [{ ...wireLive, workspaceId: 'hidden' }] },
+		{ sections: [{ ...wireLive, machineId: 'hidden' }] },
 		{ viewActions: [{ ...wireSelect, itemId: 'hidden' }] },
 		{ viewActions: [{ ...wireOpen, itemId: 'hidden' }] },
 		{ viewActions: [{ ...wireSelect, itemId: agent.actorId }] },
@@ -808,4 +850,49 @@ describe('untrusted Board labels cannot authorize targets or writes', () => {
 			code: 'view-rejected',
 		});
 	});
+});
+
+describe('semantic routing regressions', () => {
+	const [typo, machines] = GOLDEN_REGRESSION_INTENTS;
+	if (!typo || !machines) throw new Error('Missing regression intents');
+	it.each([
+		{
+			intent: machines,
+			view: { ...machines.referenceView, viewActions: [] },
+			reason: 'go-to-page machines',
+		},
+		{ intent: typo, view: { ...typo.referenceView, sections: [] }, reason: 'clarifyChoices' },
+		{
+			intent: typo,
+			view: {
+				...typo.referenceView,
+				sections: [
+					...typo.referenceView.sections,
+					{ kind: 'approvalSummaryList', filter: 'machine-login', workspaceId: null },
+				],
+			},
+			reason: 'machine-login',
+		},
+		{
+			intent: { ...typo, forbiddenSectionKinds: ['statusNotice'] },
+			view: {
+				...typo.referenceView,
+				sections: [...typo.referenceView.sections, ...VALID_SHOW_VIEW.sections],
+			},
+			reason: 'statusNotice',
+		},
+	] satisfies { intent: typeof typo; view: SwitchboardTaskProviderEnvelope; reason: string }[])(
+		'rejects valid JSON failing the $reason rule',
+		async ({ intent, view, reason }) => {
+			const report = await runComposerEvalSuite({
+				env: { OPENROUTER_API_KEY: 'eval-key' },
+				intents: [intent],
+				fetchImpl: makeSingleMockFetch(view),
+				now: () => 10,
+			});
+			expect(report.zodValidityRate).toBe(1);
+			expect(report.passedIntents).toBe(0);
+			expect(report.results[0]?.failureReason).toContain(reason);
+		},
+	);
 });

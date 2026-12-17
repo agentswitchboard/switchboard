@@ -2,7 +2,7 @@ import type {
 	ComposerTaskRequest,
 	DetailDrawerSize,
 	SwitchboardTaskProviderEnvelope,
-	SwitchboardReadOnlySection,
+	SwitchboardSection,
 } from '@agent-collaboration/switchboard-auth-ui/catalog';
 
 export const DEFAULT_WORKSPACES = [
@@ -23,33 +23,57 @@ export function makeGoldenRequest(
 		readonly destination?: ComposerTaskRequest['location']['page'];
 		readonly activeProposalKind?: NonNullable<ComposerTaskRequest['task']['draft']>['cardKind'];
 		readonly knownWorkspaces?: readonly { readonly id: string; readonly name: string }[];
+		readonly visibleItems?: readonly ComposerTaskRequest['location']['visibleItems'][number][];
 		readonly pendingApprovalCount?: number;
 	} = {},
 ): ComposerTaskRequest {
 	const suffix = String(index).padStart(12, '0');
-	const workspaces = overrides.knownWorkspaces ?? DEFAULT_WORKSPACES;
+	const page = overrides.destination ?? 'approvals';
+	function pageItems(): ComposerTaskRequest['location']['visibleItems'] {
+		const workspaces = (overrides.knownWorkspaces ?? DEFAULT_WORKSPACES).map(({ id, name }) => ({
+			itemKind: 'workspace',
+			itemId: id,
+			title: name,
+		}));
+		switch (page) {
+			case 'approvals': {
+				const count = overrides.pendingApprovalCount ?? 2;
+				if (count === 0) return [];
+				return [
+					...workspaces.slice(0, 10),
+					...Array.from({ length: Math.min(count, 50) }, (_, number) => ({
+						itemKind: 'approval',
+						itemId: `approval-${number}`,
+						title: 'Session admission',
+					})),
+				].slice(0, 50);
+			}
+			case 'workspaces':
+				return workspaces.slice(0, 50);
+			case 'security':
+				return DEFAULT_PASSKEYS.map(({ id, label }) => ({
+					itemKind: 'passkey',
+					itemId: id,
+					title: label,
+				}));
+			case 'machines':
+				return [{ itemKind: 'machine', itemId: 'mac-build-01', title: 'Build host A' }];
+			case 'people':
+				return [];
+			default:
+				return page satisfies never;
+		}
+	}
 	return {
 		submissionId: `20261202-0000-7000-8000-${suffix}`,
 		prompt,
 		organizationName: 'Sunstack',
 		viewerRole: 'owner',
 		location: {
-			page: overrides.destination ?? 'approvals',
+			page,
 			selection: null,
 			listFilter: null,
-			visibleItems: [
-				...workspaces.map(({ id, name }) => ({ itemKind: 'workspace', itemId: id, title: name })),
-				...DEFAULT_PASSKEYS.map(({ id, label }) => ({
-					itemKind: 'passkey',
-					itemId: id,
-					title: label,
-				})),
-				...Array.from({ length: overrides.pendingApprovalCount ?? 2 }, (_, number) => ({
-					itemKind: 'approval',
-					itemId: `approval-${number}`,
-					title: 'Pending approval',
-				})),
-			],
+			visibleItems: overrides.visibleItems ? [...overrides.visibleItems] : pageItems(),
 			knownThreads: [],
 			knownLiveAgents: [],
 			availableCardKinds: ['createWorkspace', 'removePasskey', 'approvalDecision'],
@@ -125,7 +149,7 @@ export function showNoticeView(
 export function detailDrawerView(
 	title: string,
 	size: DetailDrawerSize,
-	sections: readonly SwitchboardReadOnlySection[],
+	sections: readonly SwitchboardSection[],
 	removePasskeyId?: string,
 ): SwitchboardTaskProviderEnvelope {
 	const answer =
@@ -160,6 +184,25 @@ export function proposeRemovePasskeyView(passkeyId: string): SwitchboardTaskProv
 		fills: [{ fieldId: 'passkeyId', value: passkeyId }],
 	};
 }
-export function clarifyView(question: string): SwitchboardTaskProviderEnvelope {
-	return goldenReply('clarify', question);
+export function clarifyView(
+	question: string,
+	prompts: readonly [string, string, ...string[]],
+): SwitchboardTaskProviderEnvelope {
+	return {
+		...goldenReply('clarify', question),
+		sections: [
+			{
+				kind: 'clarifyChoices',
+				question,
+				choices: prompts.map((refinedPrompt) => ({
+					targetKind: 'general',
+					targetTitle: refinedPrompt,
+					targetSubtitle: null,
+					actionLabel: 'Ask',
+					destructive: false,
+					refinedPrompt,
+				})),
+			},
+		],
+	};
 }
