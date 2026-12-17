@@ -42,7 +42,7 @@ The same runner backs `packages/sign-in-test-support/src/ui-taste/ui-flow-storyb
 
 ### Six real journeys
 
-Before sampling `pageLoadCls` and capturing `01-before`, every journey waits for its route readiness landmark, `document.fonts.status === 'loaded'`, and 4 `requestAnimationFrame`s so initial load and async WebSocket hydration settle cleanly inside `pageLoadCls`. After `01-before`, the runner exercises the active scroll owner (`scrollActiveOwner`), resets scroll to zero (`restoreScroll`), and runs 16-frame RAF pacing (`measureFramePacing`) concurrently with the journey transition (`02-mid-transition`, `03-settled`, `04-return`).
+Before sampling `pageLoadCls` and capturing `01-before`, every journey waits for its route readiness landmark, `document.fonts.status === 'loaded'`, and 4 `requestAnimationFrame`s so initial load and async WebSocket hydration settle cleanly inside `pageLoadCls`. After `01-before`, the runner exercises the active scroll owner (`scrollActiveOwner`), resets scroll to zero (`restoreScroll`), runs 16-frame RAF pacing (`measureFramePacing`) concurrently with a screenshot-free cold transition pass (`interactionCls` drained immediately after), and then runs a second transition pass to capture the `02-mid-transition`, `03-settled`, and `04-return` screenshots (`cspViolations` drained cumulatively afterward) so Playwright PNG readback and compression cannot distort `framePacing`.
 
 | Journey | Route & seed | Beat 1 readiness (`01-before`) | Transition (`02-mid-transition` → `03-settled` → `04-return`) |
 | --- | --- | --- | --- |

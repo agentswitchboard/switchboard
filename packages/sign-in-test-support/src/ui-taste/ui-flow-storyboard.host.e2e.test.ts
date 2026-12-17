@@ -52,7 +52,12 @@ it('writes four private Chromium frames per journey, the full JSON and a linked 
 		expect(
 			report.journeys
 				.filter((row) => row.verdict === 'FAIL')
-				.map((row) => [row.journey, row.viewportProfile, row.failures]),
+				.map((row) => ({
+					journey: row.journey,
+					viewportProfile: row.viewportProfile,
+					failures: row.failures,
+					framePacing: row.framePacing,
+				})),
 		).toEqual([]);
 		expect(report.verdict).toBe('PASS');
 		const json = path.join(evidenceDir, 'ui-taste-report.json');
