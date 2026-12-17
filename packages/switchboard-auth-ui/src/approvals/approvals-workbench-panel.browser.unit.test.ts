@@ -545,7 +545,13 @@ it('fits three icon tabs with two-digit counts on a phone', async (): Promise<vo
 	await expect.element(page.getByRole('tab', { name: 'Waiting 12' })).toBeVisible();
 	await document.fonts.ready;
 	const tabList = element('[aria-label="Filter by status"]');
-	expect(tabList.getBoundingClientRect().height).toBe(44);
+	const listRect = tabList.getBoundingClientRect();
+	const indicatorRect = element(
+		'[aria-label="Filter by status"] [data-slot="tabs-indicator"]',
+	).getBoundingClientRect();
+	expect(listRect.height).toBeGreaterThanOrEqual(48);
+	expect(indicatorRect.top).toBeGreaterThanOrEqual(listRect.top + 1);
+	expect(indicatorRect.bottom).toBeLessThanOrEqual(listRect.bottom - 1);
 	const tabs = tabList.querySelectorAll('[role="tab"]');
 	expect(Array.from(tabs, (tab: Element): string | null => tab.textContent)).toEqual([
 		'Waiting 12',
@@ -553,7 +559,10 @@ it('fits three icon tabs with two-digit counts on a phone', async (): Promise<vo
 		'All 60',
 	]);
 	for (const tab of tabs) {
-		expect(tab.getBoundingClientRect().height).toBe(44);
+		const tabRect = tab.getBoundingClientRect();
+		expect(tabRect.height).toBeGreaterThanOrEqual(44);
+		expect(tabRect.top).toBeGreaterThanOrEqual(listRect.top + 1);
+		expect(tabRect.bottom).toBeLessThanOrEqual(listRect.bottom - 1);
 		expect(tab.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
 		expect(tab.clientWidth).toBeGreaterThan(0);
 		expect(tab.scrollWidth).toBeLessThanOrEqual(tab.clientWidth);

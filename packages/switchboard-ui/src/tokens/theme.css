@@ -433,7 +433,6 @@
 		scroll-padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
 	}
 
-	[data-slot='tabs-list'][data-layout='workbench'],
 	[data-slot='tabs-list'][data-layout='workbench'] > [data-slot='tabs-trigger'] {
 		min-height: 44px;
 	}
