@@ -1,0 +1,11 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "agent-composer-proxy-example",
+	"main": "dist/worker.js",
+	"compatibility_date": "2026-08-15",
+	"compatibility_flags": ["nodejs_compat"],
+	"workers_dev": false,
+	"preview_urls": false,
+	"secrets": { "required": ["OPENROUTER_API_KEY"] },
+	"vars": {},
+}

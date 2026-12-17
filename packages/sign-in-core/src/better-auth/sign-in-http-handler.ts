@@ -262,6 +262,7 @@ export function createSignInHttpHandler(
 				});
 			if (url.pathname === uiComposePath)
 				return await respondToUiComposeRequest({
+					expectedOrigin: new URL(configuration.configuration.issuer).origin,
 					request,
 					readAccount: readCurrentAccount,
 					checkRateLimit: checkComposeRateLimit,

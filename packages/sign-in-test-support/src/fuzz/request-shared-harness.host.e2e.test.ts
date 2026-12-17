@@ -311,7 +311,11 @@ it('S2 composer quota isolation: exhausting Case 1 /api/ui/compose budget does n
 		): Promise<number> => {
 			const response = await fixture.harness.auth('/api/ui/compose', {
 				method: 'POST',
-				headers: { 'content-type': 'application/json', cookie: fixture.cookie },
+				headers: {
+					origin: new URL(fixture.harness.issuer).origin,
+					'content-type': 'application/json',
+					cookie: fixture.cookie,
+				},
 				body: '{bad',
 			});
 			await response.body?.cancel();

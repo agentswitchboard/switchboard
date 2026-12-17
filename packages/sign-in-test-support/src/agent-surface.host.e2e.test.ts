@@ -516,7 +516,6 @@ for (const host of hosts) {
 						await route.continue({
 							headers: {
 								...route.request().headers(),
-								authorization: 'Bearer client-only-canary',
 								'x-client-only': 'client-only-canary',
 							},
 						});
@@ -532,6 +531,20 @@ for (const host of hosts) {
 					await input.fill('appro');
 					await surface.getByRole('option', { name: 'Go to Approvals' }).waitFor();
 					expect(sent).toBe(0);
+
+					const callsBeforeBearer = model.calls.length;
+					const bearerRefusal = await page.request.post(new URL(composePath, page.url()).href, {
+						headers: {
+							origin: new URL(page.url()).origin,
+							'sec-fetch-site': 'same-origin',
+							'content-type': 'application/json',
+							authorization: 'Bearer client-only-canary',
+						},
+						data: '{}',
+					});
+					expect(bearerRefusal.status()).toBe(403);
+					expect(model.calls.length).toBe(callsBeforeBearer);
+
 					await checkStreaming(page, model);
 					expect(await workspaceNames()).toBeNull();
 					await checkRollback(page, model);

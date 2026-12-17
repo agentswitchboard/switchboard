@@ -4,6 +4,8 @@ import path from 'node:path';
 
 import {
 	createSignInStore,
+	member,
+	organization,
 	epochMillisecondsSchema,
 	session as sessionTable,
 	signInConfigurationSchema,
@@ -135,113 +137,217 @@ async function signCookieValue(value: string, secret: string): Promise<string> {
 	return encodeURIComponent(`${value}.${base64}`);
 }
 
-describe('createSignInHttpHandler POST /api/ui/compose edge wiring (R10)', () => {
-	it('returns 401 when signed out with 0 upstream invocations and strips Cookie & Authorization when authenticated', async () => {
-		const { configuration, database } = await createTestSignInConfig();
-		const captured: Request[] = [];
-		const sampleNdjson = [
-			'{"type":"root","mode":"show","drawerSize":null}',
-			'{"type":"section","section":{"kind":"approvalSummaryList","filter":"all","workspaceId":null}}',
-			'{"type":"done"}',
-		].join('\n');
+type ComposeFixture = Awaited<ReturnType<typeof createTestSignInConfig>>;
+async function seedUserCookie(
+	{ database, configuration }: ComposeFixture,
+	email: string,
+	state: 'confirmed' | 'confirm' | 'no-organization' | 'enroll-app' = 'confirmed',
+): Promise<string> {
+	const userId = controlledSignInIds.nextId();
+	const token = `tok_${controlledSignInIds.nextId()}`;
+	const createdAt = new Date(nowMs);
+	const organizationId = controlledSignInIds.nextId();
+	await database.insert(userTable).values({
+		id: userId,
+		name: email,
+		email,
+		emailVerified: true,
+		createdAt,
+		updatedAt: createdAt,
+		secondFactorSetAt: state === 'enroll-app' ? null : nowMs,
+	});
+	await database.insert(organization).values({
+		id: organizationId,
+		name: 'Test organization',
+		slug: organizationId,
+		fleetState: 'ready',
+		createdAt,
+	});
+	await database.insert(member).values({
+		id: controlledSignInIds.nextId(),
+		organizationId,
+		userId,
+		role: 'owner',
+		createdAt,
+	});
+	await database.insert(sessionTable).values({
+		id: controlledSignInIds.nextId(),
+		token,
+		userId,
+		activeOrganizationId: state === 'no-organization' ? null : organizationId,
+		...(state === 'confirmed' ? { secondFactorAt: nowMs, secondFactorMethod: 'passkey' } : {}),
+		expiresAt: new Date(nowMs + 3_600_000),
+		createdAt,
+		updatedAt: createdAt,
+	});
+	return `better-auth.session_token=${await signCookieValue(token, configuration.secret)}`;
+}
 
-		const handler = createSignInHttpHandler(configuration, {
-			composerProxy: {
-				kind: 'service-binding',
-				service: {
-					fetch: async (outboundRequest) => {
-						captured.push(outboundRequest);
-						return new Response(`${sampleNdjson}\n`, {
-							status: 200,
-							headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
-						});
+describe('createSignInHttpHandler POST /api/ui/compose edge wiring (R10)', () => {
+	it.each([
+		{},
+		{ origin: 'https://other.invalid' },
+		{ origin: issuer, 'sec-fetch-site': 'cross-site' },
+		{ origin: issuer, 'sec-fetch-site': 'same-site' },
+		{ origin: issuer, authorization: 'Bearer synthetic' },
+		{ origin: issuer, dpop: 'synthetic' },
+	])('refuses non-origin or ambiguous credentials before session access %#', async (extra) => {
+		const fixture = await createTestSignInConfig();
+		const cookie = await seedUserCookie(fixture, 'owner@example.invalid');
+		const openDatabase = vi.fn(fixture.configuration.openDatabase);
+		const fetch = vi.fn();
+		const handler = createSignInHttpHandler(
+			{ ...fixture.configuration, openDatabase },
+			{ composerProxy: { kind: 'service-binding', service: { fetch } } },
+		);
+		openDatabase.mockClear();
+		const response = await handler(
+			new Request(issuer + '/api/ui/compose', {
+				method: 'POST',
+				headers: {
+					cookie,
+					'content-type': 'application/json',
+					[trustedSignInClientAddressHeader]: '203.0.113.7',
+					...extra,
+				},
+				body: JSON.stringify(VALID_COMPOSE_PAYLOAD),
+			}),
+		);
+		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({ error: 'origin-refused' });
+		expect(openDatabase).not.toHaveBeenCalled();
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it.each(['no-organization', 'enroll-app', 'hidden'] as const)(
+		'refuses a signed-in account with %s',
+		async (state) => {
+			const fixture = await createTestSignInConfig();
+			const cookie = await seedUserCookie(
+				fixture,
+				'owner@example.invalid',
+				state === 'hidden' ? 'confirmed' : state,
+			);
+			if (state === 'hidden')
+				vi.spyOn(fixture.configuration.store.factors, 'readSession').mockResolvedValueOnce({
+					kind: 'available',
+					value: null,
+				});
+			const fetch = vi.fn();
+			const handler = createSignInHttpHandler(fixture.configuration, {
+				composerProxy: { kind: 'service-binding', service: { fetch } },
+			});
+			const response = await handler(
+				new Request(issuer + '/api/ui/compose', {
+					method: 'POST',
+					headers: {
+						cookie,
+						origin: issuer,
+						'content-type': 'application/json',
+						[trustedSignInClientAddressHeader]: '203.0.113.7',
+					},
+					body: JSON.stringify(VALID_COMPOSE_PAYLOAD),
+				}),
+			);
+			expect(response.status).toBe(403);
+			expect(await response.json()).toMatchObject({ error: 'organization-access-required' });
+			expect(fetch).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(['confirmed', 'confirm'] as const)(
+		'returns 401 when signed out and strips browser headers for %s',
+		async (state) => {
+			const { configuration, database } = await createTestSignInConfig();
+			const captured: Request[] = [];
+			const sampleNdjson = [
+				'{"type":"root","mode":"show","drawerSize":null}',
+				'{"type":"section","section":{"kind":"approvalSummaryList","filter":"all","workspaceId":null}}',
+				'{"type":"done"}',
+			].join('\n');
+
+			const handler = createSignInHttpHandler(configuration, {
+				composerProxy: {
+					kind: 'service-binding',
+					service: {
+						fetch: async (outboundRequest) => {
+							captured.push(outboundRequest);
+							return new Response(`${sampleNdjson}\n`, {
+								status: 200,
+								headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+							});
+						},
 					},
 				},
-			},
-		});
+			});
 
-		// 1. Signed-out POST returns 401 with 0 upstream calls.
-		const signedOut = await handler(
-			new Request(`${issuer}/api/ui/compose`, {
-				method: 'POST',
-				headers: {
-					'content-type': 'application/json',
-					authorization: 'Bearer unauthenticated-token',
-					[trustedSignInClientAddressHeader]: '203.0.113.7',
-				},
-				body: JSON.stringify(VALID_COMPOSE_PAYLOAD),
-			}),
-		);
-		expect(signedOut.status).toBe(401);
-		expect(captured).toHaveLength(0);
+			// 1. Signed-out POST returns 401 with 0 upstream calls.
+			const signedOut = await handler(
+				new Request(`${issuer}/api/ui/compose`, {
+					method: 'POST',
+					headers: {
+						origin: issuer,
+						'content-type': 'application/json',
 
-		// Seed a real verified person + active session in SQLite.
-		const userId = controlledSignInIds.nextId();
-		const sessionId = controlledSignInIds.nextId();
-		const sessionToken = `tok_${controlledSignInIds.nextId()}`;
-		const nowDate = new Date(nowMs);
-		const expiresDate = new Date(nowMs + 3_600_000);
-		await database.insert(userTable).values({
-			id: userId,
-			name: 'Owner',
-			email: 'owner@example.invalid',
-			emailVerified: true,
-			createdAt: nowDate,
-			updatedAt: nowDate,
-		});
-		await database.insert(sessionTable).values({
-			id: sessionId,
-			token: sessionToken,
-			userId,
-			expiresAt: expiresDate,
-			createdAt: nowDate,
-			updatedAt: nowDate,
-		});
-		const signedCookie = await signCookieValue(sessionToken, configuration.secret);
-		const cookieHeader = `better-auth.session_token=${signedCookie}`;
+						[trustedSignInClientAddressHeader]: '203.0.113.7',
+					},
+					body: JSON.stringify(VALID_COMPOSE_PAYLOAD),
+				}),
+			);
+			expect(signedOut.status).toBe(401);
+			expect(captured).toHaveLength(0);
 
-		// 2. Unconfigured handler returns 503 after auth check.
-		const unconfiguredHandler = createSignInHttpHandler(configuration);
-		const unconfiguredResponse = await unconfiguredHandler(
-			new Request(`${issuer}/api/ui/compose`, {
-				method: 'POST',
-				headers: {
-					'content-type': 'application/json',
-					cookie: cookieHeader,
-					[trustedSignInClientAddressHeader]: '203.0.113.7',
-				},
-				body: JSON.stringify(VALID_COMPOSE_PAYLOAD),
-			}),
-		);
-		expect(unconfiguredResponse.status).toBe(503);
+			const cookieHeader = await seedUserCookie(
+				{ configuration, database },
+				'owner@example.invalid',
+				state,
+			);
 
-		// 3. Authenticated POST strips Cookie & Authorization and forwards validated JSON only.
-		const authenticatedResponse = await handler(
-			new Request(`${issuer}/api/ui/compose`, {
-				method: 'POST',
-				headers: {
-					'content-type': 'application/json',
-					cookie: cookieHeader,
-					authorization: 'Bearer must-never-forward',
-					'x-custom-secret': 'drop-me',
-					[trustedSignInClientAddressHeader]: '203.0.113.7',
-				},
-				body: JSON.stringify(VALID_COMPOSE_PAYLOAD),
-			}),
-		);
-		expect(authenticatedResponse.status).toBe(200);
-		expect(authenticatedResponse.headers.get('cache-control')).toBe('no-store');
-		expect(authenticatedResponse.headers.get('content-type')).toContain('application/x-ndjson');
-		expect(await authenticatedResponse.text()).toBe(`${sampleNdjson}\n`);
+			// 2. Unconfigured handler returns 503 after auth check.
+			const unconfiguredHandler = createSignInHttpHandler(configuration);
+			const unconfiguredResponse = await unconfiguredHandler(
+				new Request(`${issuer}/api/ui/compose`, {
+					method: 'POST',
+					headers: {
+						origin: issuer,
+						'content-type': 'application/json',
+						cookie: cookieHeader,
+						[trustedSignInClientAddressHeader]: '203.0.113.7',
+					},
+					body: JSON.stringify(VALID_COMPOSE_PAYLOAD),
+				}),
+			);
+			expect(unconfiguredResponse.status).toBe(503);
 
-		expect(captured).toHaveLength(1);
-		const outbound = captured[0];
-		expect(outbound?.headers.get('cookie')).toBeNull();
-		expect(outbound?.headers.get('authorization')).toBeNull();
-		expect(outbound?.headers.get('x-custom-secret')).toBeNull();
-		expect([...(outbound?.headers.keys() ?? [])].sort()).toEqual(['accept', 'content-type']);
-		expect(await outbound?.json()).toEqual(VALID_COMPOSE_PAYLOAD);
-	});
+			// 3. Authenticated POST strips Cookie & custom headers and forwards validated JSON only.
+			const authenticatedResponse = await handler(
+				new Request(`${issuer}/api/ui/compose`, {
+					method: 'POST',
+					headers: {
+						origin: issuer,
+						'content-type': 'application/json',
+						cookie: cookieHeader,
+						'sec-fetch-site': 'same-origin',
+						'x-custom-secret': 'drop-me',
+						[trustedSignInClientAddressHeader]: '203.0.113.7',
+					},
+					body: JSON.stringify(VALID_COMPOSE_PAYLOAD),
+				}),
+			);
+			expect(authenticatedResponse.status).toBe(200);
+			expect(authenticatedResponse.headers.get('cache-control')).toBe('no-store');
+			expect(authenticatedResponse.headers.get('content-type')).toContain('application/x-ndjson');
+			expect(await authenticatedResponse.text()).toBe(`${sampleNdjson}\n`);
+
+			expect(captured).toHaveLength(1);
+			const outbound = captured[0];
+			expect(outbound?.headers.get('cookie')).toBeNull();
+			expect(outbound?.headers.get('authorization')).toBeNull();
+			expect(outbound?.headers.get('x-custom-secret')).toBeNull();
+			expect([...(outbound?.headers.keys() ?? [])].sort()).toEqual(['accept', 'content-type']);
+			expect(await outbound?.json()).toEqual(VALID_COMPOSE_PAYLOAD);
+		},
+	);
 
 	it('enforces AUTH_REQUESTS rate limit before reaching upstream proxy (0 proxy calls on 429)', async () => {
 		const { configuration } = await createTestSignInConfig();
@@ -262,6 +368,7 @@ describe('createSignInHttpHandler POST /api/ui/compose edge wiring (R10)', () =>
 			new Request(`${issuer}/api/ui/compose`, {
 				method: 'POST',
 				headers: {
+					origin: issuer,
 					'content-type': 'application/json',
 					[trustedSignInClientAddressHeader]: '203.0.113.7',
 				},
@@ -295,38 +402,14 @@ describe('createSignInHttpHandler POST /api/ui/compose edge wiring (R10)', () =>
 			composeRateLimit: { limit: 2, windowMs: 60_000 },
 		});
 
-		const seedUserCookie = async (email: string): Promise<string> => {
-			const userId = controlledSignInIds.nextId();
-			const sessionId = controlledSignInIds.nextId();
-			const token = `tok_${controlledSignInIds.nextId()}`;
-			const nowDate = new Date(currentMs);
-			const expiresDate = new Date(currentMs + 3_600_000);
-			await database.insert(userTable).values({
-				id: userId,
-				name: email,
-				email,
-				emailVerified: true,
-				createdAt: nowDate,
-				updatedAt: nowDate,
-			});
-			await database.insert(sessionTable).values({
-				id: sessionId,
-				token,
-				userId,
-				expiresAt: expiresDate,
-				createdAt: nowDate,
-				updatedAt: nowDate,
-			});
-			return `better-auth.session_token=${await signCookieValue(token, configuration.secret)}`;
-		};
-
-		const userACookie = await seedUserCookie('owner@example.invalid');
-		const userBCookie = await seedUserCookie('member@example.invalid');
+		const userACookie = await seedUserCookie({ configuration, database }, 'owner@example.invalid');
+		const userBCookie = await seedUserCookie({ configuration, database }, 'member@example.invalid');
 		const postCompose = async (cookie: string): Promise<Response> =>
 			await handler(
 				new Request(`${issuer}/api/ui/compose`, {
 					method: 'POST',
 					headers: {
+						origin: issuer,
 						'content-type': 'application/json',
 						cookie,
 						[trustedSignInClientAddressHeader]: '203.0.113.8',

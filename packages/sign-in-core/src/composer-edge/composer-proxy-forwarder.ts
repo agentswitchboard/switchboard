@@ -1,6 +1,8 @@
 import { ComposerTaskRequestSchema } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import { z } from 'zod';
 
+import { readComposeRequestBody } from '#sign-in-core/composer-edge/compose-request-body';
+
 z.config({ jitless: true });
 
 export interface ComposerEdgeSession {
@@ -157,14 +159,10 @@ export async function forwardComposeRequest(
 		});
 	}
 
-	let rawBody: unknown;
-	try {
-		rawBody = await options.request.json();
-	} catch {
-		return jsonEdgeError(400, 'invalid-json', 'Composer request body must be valid JSON.');
-	}
+	const result = await readComposeRequestBody(options.request);
+	if (!result.ok) return jsonEdgeError(result.status, result.code, result.message);
 
-	const parsed = ComposerTaskRequestSchema.safeParse(rawBody);
+	const parsed = ComposerTaskRequestSchema.safeParse(result.body);
 	if (!parsed.success) {
 		return jsonEdgeError(
 			400,
@@ -194,12 +192,8 @@ export async function forwardComposeRequest(
 			options.upstream.kind === 'service-binding'
 				? await options.upstream.service.fetch(outboundRequest)
 				: await options.upstream.fetchImpl(outboundRequest);
-	} catch (error) {
-		return jsonEdgeError(
-			502,
-			'upstream-unavailable',
-			error instanceof Error ? error.message : 'Composer proxy upstream is unavailable.',
-		);
+	} catch {
+		return jsonEdgeError(502, 'upstream-unavailable', 'Composer proxy upstream is unavailable.');
 	}
 
 	if (upstreamResponse.status < 200 || upstreamResponse.status >= 300) {

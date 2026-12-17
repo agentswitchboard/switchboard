@@ -229,7 +229,7 @@ async function checkNavigation(journey: Journey, mode: 'link' | 'history'): Prom
 		threadLabel: 'Draft',
 	});
 	await page.addInitScript(({ key, value }) => localStorage.setItem(key, value), {
-		key: composeDraftStorageKey(organization.id),
+		key: composeDraftStorageKey(journey.ownerId, organization.id),
 		value: JSON.stringify(seededDraft),
 	});
 	await openSecurity(journey);

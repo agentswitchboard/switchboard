@@ -58,13 +58,17 @@ export function createPerUserComposeRateLimiter(options: {
 	};
 }
 
+export type ComposeFactorPageState = 'hidden' | 'enroll-app' | 'confirm' | 'confirmed';
+
 export interface ComposeAccountSummary {
 	readonly userId: string;
+	readonly factorPage: ComposeFactorPageState;
 	readonly activeOrganization: { readonly organizationId: string } | null;
 }
 
 export interface RespondToUiComposeProps {
 	readonly request: Request;
+	readonly expectedOrigin: string;
 	readonly readAccount: () => Promise<ComposeAccountSummary | null>;
 	readonly checkRateLimit: ComposeRateLimitChecker;
 	readonly composerProxy?: ComposerProxyTarget;
@@ -85,16 +89,7 @@ function jsonComposeError(
 	});
 }
 
-/**
- * Same-origin `POST /api/ui/compose` route adapter for `createSignInHttpHandler`.
- * Runs after `admitSignInRequest` (`AUTH_REQUESTS` rate limit):
- * 1. Rejects non-POST with `405` (`Allow: POST`), 0 upstream calls.
- * 2. Resolves authenticated session read-only (`401` if signed out, 0 upstream calls).
- * 3. Returns `503` cleanly if `composerProxy` is not configured on this host.
- * 4. Enforces per-user sliding-window rate limiting (`429` + `Retry-After`, 0 upstream calls).
- * 5. Delegates to `forwardComposeRequest` to strictly validate JSON and strip all
- *    `Cookie`, `Authorization`, and client headers before forwarding.
- */
+/** Check browser credentials before reading the session or consuming compose quota. */
 export async function respondToUiComposeRequest(props: RespondToUiComposeProps): Promise<Response> {
 	if (props.request.method !== 'POST') {
 		return jsonComposeError(405, 'method-not-allowed', 'Use POST /api/ui/compose.', {
@@ -102,9 +97,34 @@ export async function respondToUiComposeRequest(props: RespondToUiComposeProps):
 		});
 	}
 
+	const { headers } = props.request;
+	const fetchSite = headers.get('sec-fetch-site');
+	if (
+		headers.has('authorization') ||
+		headers.has('dpop') ||
+		headers.get('origin') !== props.expectedOrigin ||
+		(fetchSite !== null && fetchSite !== 'same-origin')
+	) {
+		return jsonComposeError(
+			403,
+			'origin-refused',
+			'Same-origin browser session required for /api/ui/compose.',
+		);
+	}
+
 	const account = await props.readAccount();
 	if (account === null) {
 		return jsonComposeError(401, 'unauthenticated', 'Sign in to ask Switchboard.');
+	}
+
+	const enrolled = account.factorPage === 'confirmed' || account.factorPage === 'confirm';
+	const activeOrganization = account.activeOrganization;
+	if (!enrolled || activeOrganization === null) {
+		return jsonComposeError(
+			403,
+			'organization-access-required',
+			'Complete sign-in setup and select an active organization to ask Switchboard.',
+		);
 	}
 
 	if (props.composerProxy === undefined) {
@@ -119,9 +139,7 @@ export async function respondToUiComposeRequest(props: RespondToUiComposeProps):
 		request: props.request,
 		resolveSession: () => ({
 			userId: account.userId,
-			...(account.activeOrganization === null
-				? {}
-				: { organizationId: account.activeOrganization.organizationId }),
+			organizationId: activeOrganization.organizationId,
 		}),
 		checkRateLimit: (_request, session) => props.checkRateLimit(session),
 		upstream: props.composerProxy,

@@ -6,6 +6,7 @@ import {
 	retargetComposeDraft,
 	setComposeDraftUiState,
 	type ComposeDraft,
+	type ComposeDraftEnumerableStorage,
 	type ComposeDraftStorage,
 	type ComposeDraftStore,
 	type ComposeDraftTarget,
@@ -82,7 +83,7 @@ export function useComposeNudge(): ComposeNudgeControls | null {
 }
 
 /** `window.localStorage`, or null where the browser denies it (private modes, no `window`). */
-export function browserLocalStorage(): ComposeDraftStorage | null {
+export function browserLocalStorage(): ComposeDraftEnumerableStorage | null {
 	return usableLocalStorage();
 }
 
@@ -123,12 +124,13 @@ const IDLE: ComposeSendStatus = { kind: 'idle' };
 const noSenderMessage = 'Sending is not available on this page. Your draft is kept.';
 
 /**
- * Holds the organization's one compose draft for every page in the shell: restored from local
- * storage after mount, persisted on every change, and cleared only when central confirms the very
+ * Holds this person's draft across pages in the active organization. It is restored from local
+ * storage after mount, persisted on every change, and cleared on sign-out or when central confirms the very
  * operation the draft still waits on. A failed or unanswered send keeps the draft and its pending
  * operation ID, so Send repeats the same request.
  */
 export function LiveComposeNudgeHost(props: {
+	readonly personId: string;
 	readonly organizationId: string;
 	readonly storage: ComposeDraftStorage | null;
 	readonly sendComposeRequest: ComposeRequestSender | null;
@@ -136,14 +138,18 @@ export function LiveComposeNudgeHost(props: {
 	readonly children?: ReactNode;
 }): ReactElement {
 	const { sendComposeRequest, createOperationId } = props;
-	// One store per mount: the shell keys this host by organization, so another organization's
-	// drafts never leak in. Islands render on the client only, so the stored draft is read at once.
+	// The shell remounts both stores whenever the person or organization changes.
 	const [{ store, recipientStore }] = useState(
 		(): { readonly store: ComposeDraftStore; readonly recipientStore: ComposeRecipientStore } => {
 			const storage = props.storage ?? memoryComposeDraftStorage();
 			return {
-				store: createComposeDraftStore({ storage, organizationId: props.organizationId }),
+				store: createComposeDraftStore({
+					storage,
+					personId: props.personId,
+					organizationId: props.organizationId,
+				}),
 				recipientStore: createComposeRecipientStore({
+					personId: props.personId,
 					storage,
 					organizationId: props.organizationId,
 				}),

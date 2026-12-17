@@ -57,7 +57,11 @@ function unmountAll(): void {
 }
 
 function createBrowserDraftStore(): ComposeDraftStore {
-	return createComposeDraftStore({ storage: window.localStorage, organizationId: ORGANIZATION_ID });
+	return createComposeDraftStore({
+		personId: 'person-a',
+		storage: window.localStorage,
+		organizationId: ORGANIZATION_ID,
+	});
 }
 
 beforeEach(() => {

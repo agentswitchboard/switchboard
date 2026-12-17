@@ -1,6 +1,7 @@
 import { ComposerTaskRequestSchema } from '@agent-collaboration/switchboard-auth-ui/catalog';
 import { z } from 'zod';
 
+import { readComposeRequestBody } from './compose-request-body.js';
 import {
 	openValidatedComposerStreamFromUpstream,
 	type ComposerProxyEnv,
@@ -8,6 +9,8 @@ import {
 } from './upstream-client.js';
 
 z.config({ jitless: true });
+
+export const COMPOSER_PROXY_INTERNAL_HOSTNAME = 'composer-proxy.internal';
 
 export interface ComposerProxyHandlerDeps {
 	readonly fetchImpl?: FetchLike;
@@ -39,7 +42,7 @@ export async function handleComposerProxyRequest(
 	deps: ComposerProxyHandlerDeps = {},
 ): Promise<Response> {
 	const url = new URL(request.url);
-	if (url.pathname !== '/compose') {
+	if (url.hostname !== COMPOSER_PROXY_INTERNAL_HOSTNAME || url.pathname !== '/compose') {
 		return jsonErrorResponse(404, 'not-found', 'Composer proxy only serves POST /compose.');
 	}
 	if (request.method !== 'POST') {
@@ -48,14 +51,10 @@ export async function handleComposerProxyRequest(
 		});
 	}
 
-	let rawBody: unknown;
-	try {
-		rawBody = await request.json();
-	} catch {
-		return jsonErrorResponse(400, 'invalid-json', 'Request body must be valid JSON.');
-	}
+	const result = await readComposeRequestBody(request);
+	if (!result.ok) return jsonErrorResponse(result.status, result.code, result.message);
 
-	const parsed = ComposerTaskRequestSchema.safeParse(rawBody);
+	const parsed = ComposerTaskRequestSchema.safeParse(result.body);
 	if (!parsed.success) {
 		return jsonErrorResponse(
 			400,

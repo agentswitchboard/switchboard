@@ -79,9 +79,10 @@ export function createSignedInSession(props: {
 			);
 		},
 	});
-	function clear(cleanup: Cleanup): void {
+	function clear(cleanup: Cleanup, clearComposeDrafts: boolean): void {
 		cleanup.clearAgentSurfaceForPerson({
 			taskMemory,
+			clearComposeDrafts,
 			storage: browserLocalStorage(),
 			personId: navigation.personId ?? 'anon',
 			knownOrganizationIds: navigation.choices.map((choice) => choice.organizationId),
@@ -89,22 +90,26 @@ export function createSignedInSession(props: {
 	}
 	function leave(
 		href: string,
-		navigate: (href: string) => void = replaceDocument,
-		cleanup?: Cleanup,
+		options: {
+			readonly navigate?: (href: string) => void;
+			readonly clearComposeDrafts?: boolean;
+			readonly cleanup?: Cleanup;
+		} = {},
 	): void {
 		if (leaving) return;
+		const { navigate = replaceDocument, clearComposeDrafts = true, cleanup } = options;
 		leaving = true;
 		store.clearPendingStepUp();
 		store.close();
 		if (cleanup) {
 			try {
-				clear(cleanup);
+				clear(cleanup, clearComposeDrafts);
 			} finally {
 				navigate(href);
 			}
 		} else {
 			void import('./agent-surface/agent-surface-sign-out')
-				.then(clear)
+				.then((module) => clear(module, clearComposeDrafts))
 				.catch(() => {})
 				.finally(() => navigate(href));
 		}
@@ -114,7 +119,7 @@ export function createSignedInSession(props: {
 			.then(async (cleanup) => {
 				if (props.authOrigin === undefined) {
 					await postSignOut(fetch);
-					leave('/sign-in', replaceDocument, cleanup);
+					leave('/sign-in', { cleanup });
 				} else {
 					const response = await fetch('/auth/sign-out', {
 						method: 'POST',
@@ -126,7 +131,7 @@ export function createSignedInSession(props: {
 					const target = result.endSessionUrl;
 					if (/[\\#\p{Cc}\s]/u.test(target)) throw new Error(signOutFailureMessage);
 					if (target.startsWith('/') && !target.startsWith('//')) {
-						leave(target, replaceDocument, cleanup);
+						leave(target, { cleanup });
 						return;
 					}
 					const endSession = URL.parse(target);
@@ -139,7 +144,7 @@ export function createSignedInSession(props: {
 						endSession.hash !== ''
 					)
 						throw new Error(signOutFailureMessage);
-					leave(endSession.href, replaceDocument, cleanup);
+					leave(endSession.href, { cleanup });
 				}
 			})
 			.catch((error: unknown) => {
@@ -152,7 +157,8 @@ export function createSignedInSession(props: {
 		store,
 		signOut,
 		leave,
-		switchOrganization: () => leave('/approvals', assignDocument),
+		switchOrganization: () =>
+			leave('/approvals', { navigate: assignDocument, clearComposeDrafts: false }),
 		rememberTasks: (tasks) => {
 			taskMemory = tasks;
 		},

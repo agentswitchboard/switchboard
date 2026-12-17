@@ -166,6 +166,53 @@ describe('Tier 3 Hegel Integration PBT: composer-proxy-forwarder credential stri
 		});
 	});
 
+	it.each([
+		['declared overflow', '70000', '{}', 413, 'Request body exceeds the 64 KiB limit.'],
+		[
+			'chunked overflow',
+			null,
+			new ReadableStream<Uint8Array>({
+				start(controller): void {
+					controller.enqueue(new Uint8Array(65_536));
+					controller.enqueue(new Uint8Array(1));
+					controller.close();
+				},
+			}),
+			413,
+			'Request body exceeds the 64 KiB limit.',
+		],
+		[
+			'depth 33',
+			null,
+			'{"a":'.repeat(33) + '1' + '}'.repeat(33),
+			400,
+			'Request JSON nesting limit exceeded.',
+		],
+		['duplicate keys', null, '{"a":1,"a":2}', 400, 'Request JSON must not contain duplicate keys.'],
+		['invalid UTF-8', null, new Uint8Array([34, 255, 34]), 400, 'Request body must be valid JSON.'],
+	] as const)('rejects %s before forwarding', async (_, length, body, status, message) => {
+		const headers = new Headers({
+			'content-type': 'application/json',
+			origin: 'https://auth.example.invalid',
+		});
+		if (length !== null) headers.set('content-length', length);
+		const init = { method: 'POST', headers, body, duplex: 'half' } as const;
+		const request = new Request('https://auth.example.invalid/api/ui/compose', init);
+		const before = capturedHttpRequests.length;
+		const response = await forwardComposeRequest({
+			request,
+			resolveSession: () => ({ userId: 'person', organizationId: 'org' }),
+			checkRateLimit: () => ({ allowed: true }),
+			upstream: { kind: 'http', upstreamUrl, fetchImpl: fetch },
+		});
+		expect(response.status).toBe(status);
+		expect(await response.json()).toEqual({
+			error: status === 413 ? 'payload-too-large' : 'invalid-json',
+			message,
+		});
+		expect(capturedHttpRequests).toHaveLength(before);
+	});
+
 	it('strips EVERY Cookie, Authorization, and arbitrary inbound client header on Cloudflare Service Binding across generated header maps', async () => {
 		let unauthCount = 0;
 		let rateLimitedCount = 0;

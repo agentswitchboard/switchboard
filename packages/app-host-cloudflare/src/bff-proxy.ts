@@ -47,19 +47,23 @@ export async function respondToBffProxy(
 	const url = new URL(request.url);
 	const bff = context.bindings.AUTH_BFF;
 	if (url.pathname === '/api/ui/compose') {
-		if (request.method !== 'POST')
-			return new Response(null, { status: 405, headers: { allow: 'POST' } });
-		const live = await bff.verifySession(handle);
-		if (!live.ok) return appBffRefusal(live.refusal);
-		return respondToUiComposeRequest({
+		let refusal: Response | undefined;
+		const response = await respondToUiComposeRequest({
 			request,
-			readAccount: async () => live.account,
+			expectedOrigin: context.configuration.appOrigin,
+			readAccount: async () => {
+				const live = await bff.verifySession(handle);
+				if (live.ok) return live.account;
+				refusal = appBffRefusal(live.refusal);
+				return null;
+			},
 			composerProxy: { kind: 'service-binding', service: context.bindings.COMPOSER_PROXY },
 			checkRateLimit: async (person) =>
 				(await context.bindings.COMPOSER_REQUESTS.limit({ key: person.userId })).success
 					? { allowed: true }
 					: { allowed: false, retryAfterSeconds: 60 },
 		});
+		return refusal ?? response;
 	}
 	if (url.pathname === '/auth/sign-out') {
 		if (request.method !== 'POST')

@@ -2,6 +2,7 @@
 // screens that import `@agent-collaboration/switchboard-ui/markdown`.
 export {
 	beginComposeDraftSend,
+	clearComposeDraftKeysForPerson,
 	composeDraftSchema,
 	composeDraftStorageKey,
 	composeDraftTargetSchema,
@@ -19,6 +20,7 @@ export {
 	type BoardThreadComposeTarget,
 	type ComposeDraft,
 	type ComposeDraftSendStart,
+	type ComposeDraftEnumerableStorage,
 	type ComposeDraftStorage,
 	type ComposeDraftStore,
 	type ComposeDraftTarget,

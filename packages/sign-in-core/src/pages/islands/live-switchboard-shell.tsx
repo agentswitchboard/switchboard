@@ -215,6 +215,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	const props = slots?.navigation === frame.navigation ? { ...slots, ...frame } : frame;
 	const { navigation, personLink, onSendComposeRequest } = props;
 	const session = useContext(SessionContext);
+	const personId = navigation.personId ?? 'anon';
 	const activeOrganizationId = navigation.activeOrganization.organizationId;
 	const [composeDraftStorage] = useState((): ComposeDraftStorage | null =>
 		props.composeDraftStorage === undefined ? browserLocalStorage() : props.composeDraftStorage,
@@ -263,7 +264,9 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 					clearAgentSurfaceForPerson({
 						taskMemory,
 						storage: browserLocalStorage(),
-						personId: navigation.personId ?? 'anon',
+						personId,
+						clearComposeDrafts: true,
+						knownOrganizationIds: navigation.choices.map((choice) => choice.organizationId),
 					});
 					location.replace('/sign-in');
 				},
@@ -286,7 +289,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 	const bannerText = status.length > 0 ? status : (signOutError ?? '');
 
 	return (
-		<AgentLocationProvider key={`${navigation.personId ?? 'anon'}:${activeOrganizationId}`}>
+		<AgentLocationProvider key={`${personId}:${activeOrganizationId}`}>
 			<DeferredAgentSurface
 				{...(props.onNavigate ? { onNavigate: props.onNavigate } : {})}
 				navigation={navigation}
@@ -363,7 +366,8 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 						}
 					>
 						<LiveComposeNudgeHost
-							key={activeOrganizationId}
+							key={`${personId}:${activeOrganizationId}`}
+							personId={personId}
 							organizationId={activeOrganizationId}
 							storage={composeDraftStorage}
 							sendComposeRequest={sendComposeRequest}

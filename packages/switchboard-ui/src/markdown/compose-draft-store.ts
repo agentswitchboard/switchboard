@@ -3,7 +3,7 @@ import { z } from 'zod';
 z.config({ jitless: true });
 
 /**
- * One browser-local compose draft per organization: who it is addressed to, its Markdown body,
+ * One browser-local compose draft per person and organization: who it is addressed to, its Markdown body,
  * whether the floating composer is open or minimized, and the send attempt (if any) that the
  * body is waiting on. The send attempt's operation ID is reused for a retry of the same body to
  * the same target, so a reply lost in transit never turns into a duplicate post or nudge.
@@ -196,8 +196,38 @@ export function confirmComposeDraftSend(
 /** The slice of Web Storage the draft store uses; `window.localStorage` satisfies it. */
 export type ComposeDraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
-export function composeDraftStorageKey(organizationId: string): string {
-	return `switchboard:compose-draft:v1:${organizationId}`;
+export type ComposeDraftEnumerableStorage = ComposeDraftStorage &
+	Partial<Pick<Storage, 'length' | 'key'>>;
+
+export function composeDraftStorageKey(personId: string, organizationId: string): string {
+	return `switchboard:compose-draft:v1:${personId}:${organizationId}`;
+}
+
+export function clearComposeDraftKeysForPerson(
+	storage: ComposeDraftEnumerableStorage,
+	personId: string,
+	knownOrganizationIds: readonly string[] = [],
+): void {
+	const prefix = composeDraftStorageKey(personId, '');
+	const keys = new Set(knownOrganizationIds.map((id) => composeDraftStorageKey(personId, id)));
+	try {
+		const { length, key } = storage;
+		if (length !== undefined && key !== undefined) {
+			for (let index = 0; index < length; index += 1) {
+				const storedKey = key.call(storage, index);
+				if (storedKey?.startsWith(prefix)) keys.add(storedKey);
+			}
+		}
+	} catch {
+		// Known organizations can still be cleared when enumeration is denied.
+	}
+	for (const storedKey of keys) {
+		try {
+			storage.removeItem(storedKey);
+		} catch {
+			// One failed removal must not prevent attempts for other organizations.
+		}
+	}
 }
 
 /** Parses a stored draft; anything malformed reads as no draft rather than throwing. */
@@ -223,9 +253,10 @@ export interface ComposeDraftStore {
 
 export function createComposeDraftStore(props: {
 	readonly storage: ComposeDraftStorage;
+	readonly personId: string;
 	readonly organizationId: string;
 }): ComposeDraftStore {
-	const storageKey = composeDraftStorageKey(props.organizationId);
+	const storageKey = composeDraftStorageKey(props.personId, props.organizationId);
 	const load = (): ComposeDraft | null =>
 		parseStoredComposeDraft(props.storage.getItem(storageKey));
 	const save = (draft: ComposeDraft): void => {

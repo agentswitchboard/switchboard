@@ -88,6 +88,24 @@ it('refuses every mutation before cookies, private bindings or composer when sib
 	expect(calls).not.toHaveBeenCalled();
 });
 
+it('refuses DPoP on compose before checking the live app session', async () => {
+	const { bindings, calls } = fixture();
+	const response = await createAppRequestHandler(bindings, { crypto, now: () => now })(
+		new Request(appOrigin + '/api/ui/compose', {
+			method: 'POST',
+			headers: {
+				origin: appOrigin,
+				'sec-fetch-site': 'same-origin',
+				cookie: await validCookie(),
+				dpop: 'synthetic',
+			},
+		}),
+	);
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ error: 'origin-refused' });
+	expect(calls).not.toHaveBeenCalled();
+});
+
 it('checks the canonical live session before compose so a still-valid encrypted cookie cannot retain revoked composer access', async () => {
 	const { bindings, calls } = fixture();
 	const sealed = await sealAppSession(

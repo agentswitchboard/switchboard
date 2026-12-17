@@ -248,7 +248,7 @@ async function evaluateOneIntent(
 ): Promise<ComposerEvalIntentResult> {
 	const now = options.now ?? (() => performance.now());
 	const startedAt = now();
-	const request = new Request('https://composer-proxy.local/compose', {
+	const request = new Request('https://composer-proxy.internal/compose', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
 		body: JSON.stringify(intent.request),

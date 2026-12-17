@@ -7,6 +7,7 @@ import {
 	type DirectNudgeComposeTarget,
 } from '@agent-collaboration/switchboard-ui/compose-draft';
 import type { NudgeRecipientLiveness } from '@agent-collaboration/switchboard-ui/markdown';
+import { QueryClient } from '@tanstack/react-query';
 import { createElement, type ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
@@ -15,10 +16,15 @@ import { page, userEvent } from 'vitest/browser';
 import { z } from 'zod';
 
 import { signedInNavigationStateSchema } from '#sign-in-core/contracts/sign-in-navigation';
-import { composeRecipientStorageKey } from '#sign-in-core/pages/islands/compose-recipient-store';
+import {
+	composeRecipientStorageKey,
+	createComposeRecipientStore,
+} from '#sign-in-core/pages/islands/compose-recipient-store';
 import { useComposeNudge } from '#sign-in-core/pages/islands/live-compose-nudge';
 import { LiveSwitchboardShell } from '#sign-in-core/pages/islands/live-switchboard-shell';
 import type { ComposeSendResult } from '#sign-in-core/pages/islands/person-link-compose-sender';
+
+import { createSignedInSession } from './signed-in-session';
 
 const PHONE_VIEWPORT = { width: 390, height: 844 } as const;
 const DESKTOP_VIEWPORT = { width: 1280, height: 800 } as const;
@@ -28,7 +34,10 @@ const organization = {
 	organizationName: 'Acme Corp',
 	role: 'owner',
 };
+const personId = '019f0000-0000-7000-8000-0000000000e1';
+const otherPerson = '019f0000-0000-7000-8000-0000000000e2';
 const navigation = signedInNavigationStateSchema.parse({
+	personId,
 	page: '/approvals',
 	destinations: ['/approvals', '/me', '/people'],
 	activeOrganization: organization,
@@ -72,7 +81,7 @@ function unmountAll(): void {
 }
 
 function draftStore(organizationId: string = organization.organizationId): ComposeDraftStore {
-	return createComposeDraftStore({ storage: window.localStorage, organizationId });
+	return createComposeDraftStore({ personId, storage: window.localStorage, organizationId });
 }
 
 function sequentialUuidV7s(): () => string {
@@ -86,7 +95,13 @@ function sequentialUuidV7s(): () => string {
 function clearComposeStorage(): void {
 	for (const organizationId of [organization.organizationId, otherOrganization.organizationId]) {
 		draftStore(organizationId).clear();
-		window.localStorage.removeItem(composeRecipientStorageKey(organizationId));
+		createComposeDraftStore({
+			storage: localStorage,
+			personId: otherPerson,
+			organizationId,
+		}).clear();
+		localStorage.removeItem(composeRecipientStorageKey(otherPerson, organizationId));
+		window.localStorage.removeItem(composeRecipientStorageKey(personId, organizationId));
 	}
 }
 
@@ -124,6 +139,27 @@ function mountShell(
 	);
 }
 
+const createComposeSession = (
+	replaceDocument: (href: string) => void,
+): ReturnType<typeof createSignedInSession> =>
+	createSignedInSession({
+		navigation,
+		queryClient: new QueryClient(),
+		ports: { nextId: sequentialUuidV7s(), openPersonLink: vi.fn() },
+		pathname: () => '/approvals',
+		replaceDocument,
+	});
+const seedComposeKeys = (person: string): string[] =>
+	[organization, otherOrganization].flatMap(({ organizationId }) => {
+		const scope = { storage: localStorage, personId: person, organizationId };
+		createComposeDraftStore(scope).save(createComposeDraft(nudgeTarget, 'private'));
+		createComposeRecipientStore(scope).save(nudgeTarget, 'offline');
+		return [
+			`switchboard:compose-draft:v1:${person}:${organizationId}`,
+			`switchboard:compose-recipient:v1:${person}:${organizationId}`,
+		];
+	});
+
 function readHorizontalPageOverflow(): number {
 	return document.documentElement.scrollWidth - window.innerWidth;
 }
@@ -139,6 +175,55 @@ afterEach(async () => {
 });
 
 describe('LiveSwitchboardShell floating composer in real Chromium', () => {
+	it('hides another person’s draft and offline recipient in the same organization', async () => {
+		mountShell(vi.fn(), sequentialUuidV7s(), 'offline');
+		await userEvent.click(page.getByRole('button', { name: 'Nudge reviewer-agent' }));
+		await expect.element(page.getByText('reviewer-agent is offline')).toBeVisible();
+		const secondScope = {
+			storage: localStorage,
+			personId: otherPerson,
+			organizationId: organization.organizationId,
+		};
+		expect(createComposeDraftStore(secondScope).load()).toBeNull();
+		expect(createComposeRecipientStore(secondScope).loadFor(nudgeTarget)).toBeUndefined();
+		createComposeDraftStore(secondScope).save(createComposeDraft(nudgeTarget, 'Second person'));
+		flushSync(() =>
+			mountedRoots.at(-1)?.render(
+				createElement(LiveSwitchboardShell, {
+					navigation: { ...navigation, personId: otherPerson },
+					onSendComposeRequest: vi.fn(),
+				}),
+			),
+		);
+		await expect
+			.element(page.getByRole('textbox', { name: 'Nudge message' }))
+			.toHaveTextContent('Second person');
+		expect(document.body.textContent).not.toContain('reviewer-agent is offline');
+		expect(draftStore().load()?.markdown).toBe('');
+	});
+
+	it('retains both stores across a switch and purges only the signing-out person across organizations', async () => {
+		const departing = seedComposeKeys(personId);
+		const retained = seedComposeKeys(otherPerson);
+		const switched = Promise.withResolvers<string>();
+		createComposeSession(switched.resolve).switchOrganization();
+		expect(await switched.promise).toBe('/approvals');
+		for (const key of departing) expect(localStorage.getItem(key)).not.toBeNull();
+
+		const response = new Response(null);
+		Object.defineProperty(response, 'type', { value: 'opaqueredirect' });
+		const navigate = vi.fn();
+		vi.stubGlobal('fetch', async () => response);
+		try {
+			await createComposeSession(navigate).signOut();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+		expect(navigate).toHaveBeenCalledWith('/sign-in');
+		for (const key of departing) expect(localStorage.getItem(key)).toBeNull();
+		for (const key of retained) expect(localStorage.getItem(key)).not.toBeNull();
+	});
+
 	it('mounts no composer while the organization has no draft', async () => {
 		mountShell(vi.fn());
 
@@ -323,7 +408,9 @@ describe('LiveSwitchboardShell floating composer in real Chromium', () => {
 		// Assert
 		await expect.poll(() => document.querySelector('[data-sb-compose-state]')).toBeNull();
 		expect(
-			window.localStorage.getItem(composeRecipientStorageKey(organization.organizationId)),
+			window.localStorage.getItem(
+				composeRecipientStorageKey(personId, organization.organizationId),
+			),
 		).toBeNull();
 	});
 });
