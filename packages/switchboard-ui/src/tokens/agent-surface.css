@@ -509,23 +509,32 @@
 	width: min(var(--agent-dock-width), 100vw);
 }
 
-/* Phones: whatever its location, the open surface is a bottom sheet over the page. */
+[data-agent-surface][data-agent-tier='phone'] [data-slot='message-scroller'] {
+	max-height: 280px;
+	@supports (max-height: 42dvh) {
+		max-height: min(20rem, 42dvh);
+	}
+}
+
+[data-agent-surface][data-agent-presentation='pane'][data-agent-tier='phone'] {
+	max-height: min(34rem, 72vh);
+	@supports (max-height: 72dvh) {
+		max-height: min(34rem, 72dvh);
+	}
+}
+
+/* A floating or docked location shares one inset phone card above the tab bar. */
 [data-agent-surface][data-agent-presentation='sheet'] {
 	position: fixed;
 	z-index: 50;
-	right: 0;
-	bottom: 0;
-	left: 0;
+	right: 0.5rem;
+	bottom: var(--sb-phone-above-tab-bar-bottom);
+	left: 0.5rem;
 	display: flex;
 	flex-direction: column;
-	max-height: 75vh;
-	padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
-}
-
-/* Keep the minifier from discarding the vh fallback as a duplicate declaration. */
-@supports (max-height: 75dvh) {
-	[data-agent-surface][data-agent-presentation='sheet'] {
-		max-height: 75dvh;
+	max-height: min(62vh, calc(100vh - 9.5rem));
+	@supports (max-height: 62dvh) {
+		max-height: min(62dvh, calc(100dvh - 9.5rem));
 	}
 }
 

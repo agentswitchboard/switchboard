@@ -201,6 +201,9 @@ function partialFailureBanner(
 	);
 }
 
+const emptyBoardMessageClass =
+	'rounded-lg border border-border-subtle bg-wb-pane/60 px-4 py-6 text-center text-sm text-muted-foreground';
+
 /** The @Mentions slice: each post naming the person, in the order the page gives them. */
 function MentionsList(props: {
 	readonly inbox: BoardLoadable<readonly BoardInboxItemView[]>;
@@ -228,7 +231,7 @@ function MentionsList(props: {
 		return (
 			<>
 				{banner}
-				<p className="px-1 text-sm text-muted-foreground">
+				<p className={emptyBoardMessageClass}>
 					{banner ? 'Nothing names you in the other workspaces.' : 'Nothing names you here.'}
 				</p>
 				{footer}
@@ -331,7 +334,7 @@ function ThreadGroups(props: {
 		return (
 			<>
 				{banner}
-				<p className="px-1 text-sm text-muted-foreground">
+				<p className={emptyBoardMessageClass}>
 					{banner ? 'No threads in the other workspaces.' : 'No threads match.'}
 				</p>
 				{footer}

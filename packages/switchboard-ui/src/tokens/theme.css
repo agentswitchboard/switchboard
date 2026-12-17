@@ -245,6 +245,7 @@
 :root,
 .dark {
 	color-scheme: dark;
+	--sb-phone-above-tab-bar-bottom: calc(4.75rem + env(safe-area-inset-bottom));
 	--spacing-topbar: 52px;
 	--spacing-phone-reader-header: 44px;
 	--spacing-phone-boards-header: 84px;
@@ -402,8 +403,14 @@
 	}
 }
 
+/* Keep the phone controls on 4px steps even with the shell's 14px root. */
+[data-sb-top-bar='phone'] .size-11,
+[data-agent-tier='phone'] [data-agent-header] [data-agent-control] {
+	--spacing: 4px;
+}
+
 [data-sb-phone='true'] .sb-phone-above-tab-bar {
-	bottom: calc(4.75rem + env(safe-area-inset-bottom));
+	bottom: var(--sb-phone-above-tab-bar-bottom);
 }
 
 /* The sheet adds safe-area insets to its normal padding until it floats at desktop width. */
@@ -422,6 +429,15 @@
 }
 
 @media (max-width: 639px) {
+	html {
+		scroll-padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
+	}
+
+	[data-slot='tabs-list'][data-layout='workbench'],
+	[data-slot='tabs-list'][data-layout='workbench'] > [data-slot='tabs-trigger'] {
+		min-height: 44px;
+	}
+
 	[data-sb-shell-mode='responsive'] .sb-sticky-under-phone-topbar {
 		top: calc(var(--spacing-topbar) + env(safe-area-inset-top));
 	}
@@ -436,7 +452,7 @@
 		);
 	}
 	.sb-phone-above-tab-bar {
-		bottom: calc(4.75rem + env(safe-area-inset-bottom));
+		bottom: var(--sb-phone-above-tab-bar-bottom);
 	}
 	.sb-phone-sheet-max-h {
 		max-height: 75vh;
@@ -457,6 +473,7 @@
 }
 
 .sb-phone-frame {
+	scroll-padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
 	width: 402px;
 	height: 874px;
 	border-radius: 28px;
@@ -518,6 +535,15 @@
 	[data-sb-frame='switchboard-shell']
 		> [data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]) {
 		grid-template-columns: 56px minmax(0, 1fr) minmax(160px, 300px) minmax(16px, auto);
+	}
+}
+
+@media (min-width: 640px) and (max-width: 1024px) {
+	[data-sb-frame='switchboard-shell']
+		> [data-sb-top-bar='desktop']:has([data-sb-topbar-title-slot]):not(
+			:has([data-workspaces-switch])
+		) {
+		grid-template-columns: 56px minmax(0, 1fr) minmax(140px, 22vw) minmax(16px, auto);
 	}
 }
 

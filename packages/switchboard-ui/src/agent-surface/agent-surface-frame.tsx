@@ -116,7 +116,7 @@ function surfaceChromeClassName(presentation: AgentSurfacePresentation): string 
 		case 'dock-drawer':
 			return 'overflow-hidden border-l border-float-border bg-card shadow-float';
 		case 'sheet':
-			return 'overflow-hidden rounded-t-2xl border-t border-wb-border-selected bg-elevated shadow-float';
+			return 'overflow-hidden rounded-xl border border-wb-border-selected bg-elevated shadow-float';
 		case 'pane-line':
 		case 'pill':
 			return 'min-w-0';
@@ -129,7 +129,7 @@ function isInsideButton(target: EventTarget): boolean {
 
 /**
  * The agent surface's one frame (M2, M5): the same component in the pane, floating or docked, open
- * or folded, and as a bottom sheet on phones (the chosen location is kept for wider windows). It
+ * or folded, with an island or inset card on phones. It
  * never dims or blocks the page. Folded in the pane nothing shows (Rule 1), yet it stays mounted so
  * its input keeps unsent text. Open, a header with the location menu and Minimize sits on top
  * (Rule 6); the body stacks input, exchange and card, or at 900px and wider with a card puts the
@@ -167,7 +167,9 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 		const root = rootRef.current;
 		if (openness === 'open') {
 			const autofocus = root?.querySelector('[data-agent-surface-autofocus]');
-			if (autofocus instanceof HTMLElement) autofocus.focus();
+			if (autofocus instanceof HTMLElement) {
+				autofocus.focus({ preventScroll: tier === 'phone' && presentation === 'pane' });
+			}
 			return;
 		}
 		const active = document.activeElement;
@@ -176,7 +178,7 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 		if (!focusLeftTheSurface) return;
 		const target = returnFocusTarget?.() ?? null;
 		if (target !== null) target.focus();
-	}, [openness, returnFocusTarget]);
+	}, [openness, returnFocusTarget, tier, presentation]);
 
 	function startDrag(event: PointerEvent<HTMLDivElement>): void {
 		const root = rootRef.current;
@@ -226,7 +228,9 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 
 	const isOpen = display.kind === 'open';
 	const origin = props.floatingOrigin;
-	const showsOrigin = origin !== null && (presentation === 'floating' || presentation === 'pill');
+	const showsOrigin =
+		origin !== null &&
+		(presentation === 'floating' || (tier !== 'phone' && presentation === 'pill'));
 
 	return (
 		<section
@@ -311,8 +315,7 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 					location={props.location}
 					onMove={props.onMove}
 					onFold={props.onFold}
-					showLocationMenu={presentation !== 'sheet'}
-					isSheet={presentation === 'sheet'}
+					phoneMode={tier !== 'phone' ? null : presentation === 'pane' ? 'island' : 'floating'}
 					drag={
 						presentation === 'floating'
 							? {

@@ -11,11 +11,9 @@ export interface AgentSurfaceFloatingOrigin {
 }
 
 /**
- * How the surface draws for a location, openness and viewport tier:
- * - open: `pane` in the flow; `floating` over the page; `dock-column` (1100px and wider) or
- *   `dock-drawer` (narrower, an overlay from the right); `sheet` on phones whatever the location.
- * - folded: `pane-line` (in the pane or docked: nothing shows on the page, R5) or `pill`
- *   (floating, a small pill where the surface last was).
+ * A phone keeps the pane in flow and shows both floating and docked locations as an
+ * inset card (sheet) that folds to a pill. Wider windows restore the saved location:
+ * the dock uses a column at 1100px and a drawer below it, and folds away like the pane.
  */
 export type AgentSurfacePresentation =
 	| 'pane'
@@ -36,18 +34,10 @@ export function resolveAgentSurfacePresentation(
 	openness: AgentSurfaceOpenness,
 	tier: WorkbenchTier,
 ): AgentSurfacePresentation {
-	if (openness === 'folded') {
-		switch (location) {
-			// R5: a docked surface folds as in the pane, leaving nothing on the page; the task
-			// waits as the top-bar draft chip and reopening returns it to the dock.
-			case 'pane':
-			case 'docked':
-				return 'pane-line';
-			case 'floating':
-				return 'pill';
-		}
+	if (tier === 'phone' && location !== 'pane') {
+		return openness === 'folded' ? 'pill' : 'sheet';
 	}
-	if (tier === 'phone') return 'sheet';
+	if (openness === 'folded') return location === 'floating' ? 'pill' : 'pane-line';
 	switch (location) {
 		case 'pane':
 			return 'pane';

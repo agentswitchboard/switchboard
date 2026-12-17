@@ -209,8 +209,35 @@ async function tabTo(name: string): Promise<void> {
 }
 
 describe('AgentSurfaceHost in real Chromium (task in memory per D20)', () => {
+	it.each([true, false])(
+		'reveals and focuses the phone island from a scrolled page (deferred: %s)',
+		async (deferred) => {
+			await page.viewport(390, 844);
+			mountHost({ deferred });
+			const main = requireElement('main');
+			const spacer = document.createElement('div');
+			spacer.className = 'min-h-screen';
+			main.append(spacer, spacer.cloneNode());
+			window.scrollTo({ top: 500, behavior: 'instant' });
+			expect(window.scrollY).toBeGreaterThan(200);
+
+			await userEvent.click(page.getByRole('button', { name: 'Ask Switchboard' }));
+			await expect.element(askInput()).toHaveFocus();
+			await Promise.all(
+				surface()
+					.getAnimations({ subtree: true })
+					.map((animation) => animation.finished),
+			);
+			expect(surface().dataset['agentPresentation']).toBe('pane');
+			expect(surface().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+				requireElement('[data-sb-top-bar="phone"]').getBoundingClientRect().bottom - 1,
+			);
+			expect(document.activeElement).toBe(askInput().element());
+		},
+	);
+
 	it.each(['body', 'page field'])(
-		'opens a deferred phone sheet on the first tap with %s focus and returns to the phone trigger',
+		'opens a deferred phone island on the first tap with %s focus and returns to the phone trigger',
 		async (initialFocus) => {
 			await page.viewport(390, 844);
 			mountHost({ deferred: true });

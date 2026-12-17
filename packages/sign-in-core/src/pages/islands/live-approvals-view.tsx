@@ -1,5 +1,7 @@
 /** @jsxImportSource react */
+import { formatShortId } from '@agent-collaboration/switchboard-auth-ui/admin';
 import {
+	isRawUuid,
 	ApprovalsWorkbenchPanel,
 	ApprovalsWorkbenchStatus,
 	LoadMoreSessionApprovals,
@@ -9,6 +11,7 @@ import {
 	type M2DecideCallRequest,
 	type PendingMachineLoginRow,
 } from '@agent-collaboration/switchboard-auth-ui/approvals';
+import type { OrganizationMachineSummary } from '@agent-collaboration/switchboard-auth-ui/machines';
 import {
 	createWorkbenchLayoutStore,
 	defaultWorkbenchPaneSplit,
@@ -73,6 +76,7 @@ import {
 import { DeferredStepUpConfirmation as StepUpConfirmation } from './deferred-step-up';
 import { createIslandStore, usePublishedValue } from './island-subscriptions';
 import { usePersonLinkStore } from './person-link-store';
+import { loadOrganizationMachinesPage } from './person-machines-calls';
 
 export interface LiveApprovalsViewProps {
 	readonly deviceHref?: string;
@@ -121,6 +125,20 @@ export const moreWaitingWords =
 	'Showing the newest waiting approvals; more waiting requests are available.';
 
 export { decisionOutcomeWords, unreadAfterDecisionNotice };
+
+function buildMachineLabelMap(
+	machines: readonly OrganizationMachineSummary[],
+): ReadonlyMap<string, string> {
+	const labels = new Map<string, string>();
+	for (const { machineId, enrollmentId, label } of machines) {
+		if (label.trim().length === 0 || label === formatShortId(machineId) || isRawUuid(label))
+			continue;
+		labels.set(machineId, label);
+		labels.set(enrollmentId, label);
+	}
+	return labels;
+}
+
 function withoutRequest(set: ReadonlySet<string>, requestId: string): ReadonlySet<string> {
 	const next = new Set(set);
 	next.delete(requestId);
@@ -156,6 +174,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 		ticker.getSnapshot,
 		ticker.getSnapshot,
 	);
+	const [machineLabels, setMachineLabels] = useState<ReadonlyMap<string, string>>(() => new Map());
 	const [central, setCentral] = useState<CentralApprovalsState>({ kind: 'loading' });
 	const [refreshing, setRefreshing] = useState(true);
 	const [notice, setNotice] = useState<string | null>(null);
@@ -179,6 +198,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 	if (loadedFor.organizationId !== organizationId || loadedFor.personLink !== personLink) {
 		setLoadedFor({ organizationId, personLink });
 		setCentral({ kind: 'loading' });
+		setMachineLabels(new Map());
 		setRefreshing(true);
 		setNotice(null);
 		setBusyRequestIds(new Set());
@@ -188,6 +208,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 
 	const sessionApprovals = useLiveSessionApprovals({
 		scope: loadedFor,
+		machineLabels,
 		linkRef,
 		deadlineTick,
 		...(focusedApprovalId === undefined ? {} : { focusedApprovalId }),
@@ -236,10 +257,21 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 					historyFailed: false,
 				};
 			});
-			await sessionListing;
-			if (currentLoad()) setRefreshing(false);
+			const sessions = await sessionListing;
+			if (!currentLoad()) return;
+			setRefreshing(false);
+
+			// Current provider views are unattributed. Never infer their machine from a session ID.
+			const hasProviderMachine =
+				loaded.kind === 'loaded' &&
+				loaded.views.some((view) => 'machineId' in view && typeof view.machineId === 'string');
+			if (!hasProviderMachine && sessions.length === 0) return;
+			void loadOrganizationMachinesPage({ link, nextId: personLink.nextId }).then((page): void => {
+				if (!currentLoad()) return;
+				if (page.kind === 'loaded') setMachineLabels(buildMachineLabelMap(page.machines));
+			});
 		},
-		[reloadSessions],
+		[reloadSessions, personLink.nextId],
 	);
 
 	// The focused panel can ask before the inbox ref attaches.
@@ -454,6 +486,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 				organizationId={organizationId}
 				organizationName={props.organizationName}
 				requests={records}
+				machineLabels={machineLabels}
 				sessionActions={{
 					requests: sessionApprovals.records,
 					busyRequestIds: sessionApprovals.busyRequestIds,
@@ -574,7 +607,6 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 						) : null}
 						<ApprovalsWorkbenchStatus
 							message={shownWords}
-							loading={central.kind === 'loading'}
 							historyWarning={
 								central.kind === 'loaded' && central.historyFailed ? historyUnavailableWords : null
 							}

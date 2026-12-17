@@ -148,6 +148,7 @@ function PanelHarness(props: {
 	readonly onReplyOnBoard: (target: BoardReplyTarget) => void;
 	readonly onNudge: (target: BoardNudgeTarget) => void;
 	readonly threads?: readonly BoardThreadView[];
+	readonly inbox?: readonly BoardInboxItemView[];
 	readonly initialFilter?: BoardsInboxFilter;
 	readonly agentFilterLabel?: string;
 	readonly linkedApprovals?: readonly BoardLinkedApprovalView[];
@@ -162,7 +163,7 @@ function PanelHarness(props: {
 		selected === null ? null : { kind: 'loaded', value: props.threadPosts ?? posts };
 	return createElement(BoardsInboxPanel, {
 		workspaces: [{ id: 'ws-staging', name: 'staging' }],
-		inbox: { kind: 'loaded', value: [unreadItem, readItem] },
+		inbox: { kind: 'loaded', value: props.inbox ?? [unreadItem, readItem] },
 		threads: { kind: 'loaded', value: props.threads ?? [releaseThread, deployThread] },
 		filter,
 		onFilterChange: setFilter,
@@ -363,6 +364,57 @@ describe('BoardsInboxPanel incomplete reads', () => {
 });
 
 describe('BoardsInboxPanel in real Chromium', () => {
+	it('fits the empty board segments and aligns the settled indicator with All', async () => {
+		await page.viewport(1440, 900);
+		mountInBrowser(
+			createElement(PanelHarness, {
+				onReplyOnBoard: vi.fn(),
+				onNudge: vi.fn(),
+				threads: [],
+				inbox: [],
+			}),
+		);
+		await expect.element(segment('Inbox')).toHaveAttribute('aria-selected', 'true');
+		await document.fonts.ready;
+
+		const active = segment('All');
+		await userEvent.click(active);
+		await expect.element(active).toHaveAttribute('aria-selected', 'true');
+		await Promise.all(document.getAnimations().map((animation) => animation.finished));
+
+		const bar = page.getByRole('tablist', { name: 'Board view' }).element();
+		const triggers = [...bar.querySelectorAll('[data-boards-segment]')];
+		expect(triggers).toHaveLength(3);
+		const bounds = triggers.map((trigger) => trigger.getBoundingClientRect());
+		const indicator = requireElement(
+			'[aria-label="Board view"] [data-slot="tabs-indicator"]',
+		).getBoundingClientRect();
+		const measurements = JSON.stringify({
+			bar: bar.getBoundingClientRect().width,
+			triggers: triggers.map(({ textContent, scrollWidth, clientWidth }, index) => ({
+				textContent,
+				scrollWidth,
+				clientWidth,
+				rect: bounds[index],
+			})),
+			indicator,
+		});
+		for (const [index, trigger] of triggers.entries()) {
+			expect(trigger.clientWidth, measurements).toBeGreaterThan(0);
+			expect(trigger.scrollWidth, measurements).toBeLessThanOrEqual(trigger.clientWidth);
+			const previous = bounds[index - 1];
+			if (previous !== undefined) {
+				expect(previous.right, measurements).toBeLessThanOrEqual(
+					trigger.getBoundingClientRect().left + 0.5,
+				);
+			}
+		}
+		const selected = active.element().getBoundingClientRect();
+		for (const edge of ['left', 'right', 'top', 'bottom'] as const) {
+			expect(Math.abs(indicator[edge] - selected[edge]), measurements).toBeLessThanOrEqual(1.5);
+		}
+	});
+
 	describe.each([DESKTOP_VIEWPORT, PHONE_VIEWPORT])(
 		'pagination at $width × $height',
 		({ width, height }) => {

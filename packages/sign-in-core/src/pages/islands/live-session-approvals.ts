@@ -218,7 +218,7 @@ interface SessionApprovalsController {
 	readonly pendingDecision: PendingSessionDecision | null;
 	readonly notice: string | null;
 	readonly confirmation: SessionDecisionConfirmation | null;
-	readonly reload: (link: OrganizationAdminLink) => Promise<void>;
+	readonly reload: (link: OrganizationAdminLink) => Promise<readonly SessionActionApprovalRecord[]>;
 	readonly close: (link: OrganizationAdminLink) => void;
 	readonly decide: (approvalId: string, decision: SessionActionApprovalDecision) => Promise<void>;
 	readonly clearNotice: () => void;
@@ -229,6 +229,7 @@ export function useLiveSessionApprovals(props: {
 	readonly scope: SessionApprovalScope;
 	readonly linkRef: RefObject<OrganizationAdminLink | null>;
 	readonly deadlineTick: number;
+	readonly machineLabels?: ReadonlyMap<string, string>;
 	readonly focusedApprovalId?: string;
 	readonly factorsAvailable: boolean;
 	/**
@@ -332,7 +333,7 @@ export function useLiveSessionApprovals(props: {
 	}
 
 	const reload = useCallback(
-		async (link: OrganizationAdminLink): Promise<void> => {
+		async (link: OrganizationAdminLink): Promise<readonly SessionActionApprovalRecord[]> => {
 			const generation = ++loadGeneration.current;
 			const focusGen = ++focusGeneration.current;
 			loading.current = true;
@@ -352,16 +353,18 @@ export function useLiveSessionApprovals(props: {
 				focusedApprovalId === undefined ? undefined : readFocus(link, focusedApprovalId, focusGen);
 			const list = listMyMachineSessionApprovals(link)
 				.catch(() => unavailableRead)
-				.then((loaded) => {
-					if (linkRef.current !== link || generation !== loadGeneration.current) return;
+				.then((loaded): readonly SessionActionApprovalRecord[] => {
+					if (linkRef.current !== link || generation !== loadGeneration.current) return [];
 					setSnapshot((current) => ({
 						...current,
 						listing: refreshedListing(current.listing, loaded),
 					}));
 					loading.current = false;
 					setLoadPhase('idle');
+					return loaded.kind === 'loaded' ? loaded.approvals : [];
 				});
-			await Promise.all([focus, list]);
+			const [, approvals] = await Promise.all([focus, list]);
+			return approvals;
 		},
 		[linkRef, focusedApprovalId, readFocus],
 	);
@@ -388,14 +391,18 @@ export function useLiveSessionApprovals(props: {
 				requestId: approval.approvalId,
 				workspaceId: approval.workspaceId,
 				workspace: approval.workspaceName,
-				machineLabel: approval.machineId,
+				machineId: approval.machineId,
+				machineLabel:
+					props.machineLabels?.get(approval.machineId) ??
+					props.machineLabels?.get(approval.enrollmentId) ??
+					approval.machineId,
 				status: approval.state === 'pending' ? 'waiting' : approval.state,
 				subject: approval.subject,
 				expiresLabel: formatApprovalDeadline(approval.expiresAt, deadlineTick),
 				decidedAt: approval.decidedAt,
 				consumedAt: approval.consumedAt,
 			})),
-		[mergedApprovals, deadlineTick],
+		[mergedApprovals, deadlineTick, props.machineLabels],
 	);
 
 	const busyRequestIds = useMemo(

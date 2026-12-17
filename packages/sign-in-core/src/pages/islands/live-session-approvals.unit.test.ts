@@ -25,10 +25,152 @@ import {
 	elevateSessionApproval,
 	sessionWorkspaceId,
 } from '#sign-in-core/person-link/session-approvals-test-fixtures';
+import { organizationIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 useLiveApprovalsRoot();
 
 const approvals = [admissionApproval, createSessionApproval, elevateSessionApproval];
+
+function machineListing(
+	label: string,
+	machineId: string = admissionApproval.machineId,
+): ScriptedReply {
+	return {
+		kind: 'answer',
+		body: {
+			next: null,
+			machines: [
+				{
+					machineId,
+					enrollmentId: admissionApproval.enrollmentId,
+					enrollmentGeneration: 1,
+					label,
+					state: 'active',
+					presence: { kind: 'unknown' },
+					allowedWorkspaces: [],
+					createdAtMillis: 1,
+					updatedAtMillis: 1,
+				},
+			],
+		},
+	};
+}
+
+function admissionListing(): ScriptedReply {
+	return { kind: 'answer', body: { result: 'page', approvals: [admissionApproval], next: null } };
+}
+
+it('shows approvals before machine labels arrive and updates the same row after both listings', async (): Promise<void> => {
+	const history = Promise.withResolvers<ScriptedReply>();
+	const machines = Promise.withResolvers<ScriptedReply>();
+	const central = standInCentral({
+		views: [providerApprovalView],
+		sessionApproval: admissionListing,
+		list: (body) =>
+			body['filter'] === 'all' ? { kind: 'held', release: history.promise } : undefined,
+		listMachines: () => ({ kind: 'held', release: machines.promise }),
+	});
+	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
+	expect(central.calls.map(({ call }) => call)).toEqual([
+		'listPersonApprovals',
+		'listPersonApprovals',
+	]);
+	expect(central.sessionCalls).toHaveLength(1);
+	await React.act(async () => {
+		history.resolve({ kind: 'answer', body: { kind: 'page', items: [], next: null } });
+	});
+	expect(central.calls).toHaveLength(3);
+	expect(central.calls.at(-1)).toMatchObject({
+		call: 'listOrganizationMachines',
+		body: { limit: 50, stateFilter: 'all' },
+	});
+	expect(pageButton('Refresh')?.disabled).toBe(false);
+	const row = document.querySelector(`[data-approval-row="${admissionApproval.approvalId}"]`);
+	expect(row?.textContent).toContain('…000000f2');
+	expect(cardButton(admissionApproval.approvalId, 'Approve admission')?.disabled).toBe(false);
+	await React.act(async () => {
+		machines.resolve(machineListing('Build host A'));
+	});
+	expect(row?.textContent).toContain('Claude Code · Build host A');
+	expect(card(admissionApproval.approvalId)?.querySelector('dl')?.textContent).toContain(
+		'MachineBuild host A',
+	);
+	expect(card(admissionApproval.approvalId)?.querySelector('details')?.textContent).toContain(
+		admissionApproval.machineId,
+	);
+	expect(card(providerApprovalView.requestId)?.textContent).not.toContain('Build host A');
+});
+
+it('resolves the enrollment fallback and keeps a known label when refresh is refused', async (): Promise<void> => {
+	let permitted = true;
+	const central = standInCentral({
+		views: [],
+		sessionApproval: admissionListing,
+		listMachines: () =>
+			permitted
+				? machineListing('Workstation B', '019a3dce-2000-7000-8000-0000000000a2')
+				: { kind: 'refuse', reason: { kind: 'notPermitted' } },
+	});
+	await renderLiveApprovals({ ports: central.ports });
+	expect(card(admissionApproval.approvalId)?.textContent).toContain('Workstation B');
+	permitted = false;
+	await click(pageButton('Refresh'));
+	expect(central.calls.filter(({ call }) => call === 'listOrganizationMachines')).toHaveLength(2);
+	expect(card(admissionApproval.approvalId)?.textContent).toContain('Workstation B');
+	expect(statusWords()).toBe('');
+});
+
+it.each(['notPermitted', '   ', admissionApproval.machineId, '…000000f2'])(
+	'keeps the ID in Technical details without a warning for %s',
+	async (label) => {
+		const central = standInCentral({
+			views: [],
+			sessionApproval: admissionListing,
+			listMachines: () =>
+				label === 'notPermitted'
+					? { kind: 'refuse', reason: { kind: 'notPermitted' } }
+					: machineListing(label),
+		});
+		await renderLiveApprovals({ ports: central.ports });
+		expect(central.calls.at(-1)?.call).toBe('listOrganizationMachines');
+		const admission = card(admissionApproval.approvalId);
+		expect(admission?.querySelector('dl')?.textContent).not.toContain('Machine');
+		expect(admission?.querySelector('details')?.textContent).toContain(admissionApproval.machineId);
+		expect(statusWords()).toBe('');
+	},
+);
+
+it('discards labels and ignores a late machine reply after switching organizations', async (): Promise<void> => {
+	const otherOrganization = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000a2');
+	const held = Promise.withResolvers<ScriptedReply>();
+	let refresh = false;
+	const first = standInCentral({
+		views: [],
+		sessionApproval: admissionListing,
+		listMachines: () =>
+			refresh ? { kind: 'held', release: held.promise } : machineListing('Build host A'),
+	});
+	await renderLiveApprovals({ ports: first.ports });
+	expect(card(admissionApproval.approvalId)?.textContent).toContain('Build host A');
+	refresh = true;
+	await click(pageButton('Refresh'));
+	expect(first.calls.filter(({ call }) => call === 'listOrganizationMachines')).toHaveLength(2);
+
+	const second = standInCentral({
+		views: [],
+		organizationId: otherOrganization,
+		sessionApproval: admissionListing,
+	});
+	await renderLiveApprovals({ ports: second.ports, organizationId: otherOrganization });
+	expect(card(admissionApproval.approvalId)?.textContent).not.toContain('Build host A');
+	await React.act(async () => {
+		held.resolve(machineListing('Workstation B'));
+	});
+	expect(card(admissionApproval.approvalId)?.textContent).not.toContain('Workstation B');
+	expect(card(admissionApproval.approvalId)?.querySelector('details')?.textContent).toContain(
+		admissionApproval.machineId,
+	);
+});
 
 it('retries a failed continuation, appends new cards and keeps the settled decision', async () => {
 	const held = Promise.withResolvers<ScriptedReply>();

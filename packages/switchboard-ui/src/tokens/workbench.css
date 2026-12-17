@@ -199,7 +199,7 @@
 	grid-template-rows: minmax(0, 1fr);
 	grid-template-columns:
 		minmax(
-			min(200px, calc(var(--wb-medium-track) * 0.36)),
+			min(244px, calc(var(--wb-medium-track) * 0.36)),
 			calc(var(--wb-medium-track) * var(--wb-list-pct) / 100)
 		)
 		var(--wb-gap)

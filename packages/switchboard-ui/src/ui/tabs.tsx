@@ -19,7 +19,7 @@ const tabsListLayoutClasses = {
 		'inline-grid h-8 w-auto grid-flow-col grid-cols-none items-center gap-0.5 rounded-md border border-border bg-input p-0.5',
 	fit: 'inline-grid h-8 w-fit shrink-0 grid-cols-2 items-center gap-0.5 rounded-md border border-border bg-input p-0.5',
 	workbench:
-		'flex h-8 w-full min-w-0 items-center gap-0.5 rounded-lg border border-wb-border bg-wb-input p-0.5',
+		'flex h-11 sm:h-8 w-full min-w-0 items-center gap-0.5 rounded-lg border border-wb-border bg-wb-input p-0.5',
 } as const;
 
 export function TabsList({

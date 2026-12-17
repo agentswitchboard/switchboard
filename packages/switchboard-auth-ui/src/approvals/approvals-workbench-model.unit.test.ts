@@ -85,6 +85,50 @@ it('pins the deep link, then orders waiting requests by precise deadline with la
 	});
 });
 
+it('filters session actions and both provider kinds by one machine ID and searches by ID or label', (): void => {
+	const machineId = '019a3dce-2000-7000-8000-0000000000a1';
+	const provenance = {
+		machineId,
+		workspaceId: 'team-id',
+		workspace: 'Engineering',
+		originKind: 'machine_session',
+	} as const;
+	const items = buildApprovalWorkbenchItems({
+		machineLabels: new Map([[machineId, 'Build host A']]),
+		sessionActions: [{ ...admission, machineId, machineLabel: machineId }],
+		requests: [
+			{ ...approval, ...provenance },
+			{
+				...provenance,
+				kind: 'providerQuestion',
+				requestId: 'question',
+				expiresLabel: '5m',
+				status: 'waiting',
+				offer: { prompt: 'Ready?', fields: [] },
+			},
+			{ ...approval, requestId: 'unattributed' },
+		],
+	});
+
+	for (const query of ['', machineId, 'build host a']) {
+		const matches = items.filter((item) =>
+			matchesApprovalWorkbenchFilters(item, {
+				...emptyApprovalsQueueFilters,
+				machine: machineId,
+				query,
+			}),
+		);
+		expect(matches.map((item) => item.kind)).toEqual([
+			'providerQuestion',
+			'sessionAction',
+			'providerApproval',
+		]);
+		expect(new Map(matches.map((item) => [item.machineId, item.machineLabel]))).toEqual(
+			new Map([[machineId, 'Build host A']]),
+		);
+	}
+});
+
 it('keeps unattributed offers out of machine and workspace filters, without guessing a harness from copy', () => {
 	const [bot, item, machine] = buildApprovalWorkbenchItems({
 		requests: [

@@ -153,10 +153,10 @@ function expectPhoneApprovalsToFit(): void {
 	}
 }
 
-async function openAndCloseAgentSheet(): Promise<void> {
+async function openAndClosePhoneAgentIsland(): Promise<void> {
 	await userEvent.keyboard('{Control>}k{/Control}');
 	await expect.element(page.getByRole('textbox', { name: 'Ask the agent' })).toHaveFocus();
-	expect(requiredElement('[data-agent-surface]').dataset['agentPresentation']).toBe('sheet');
+	expect(requiredElement('[data-agent-surface]').dataset['agentPresentation']).toBe('pane');
 	await userEvent.keyboard('{Escape}');
 	await expect
 		.poll(() => requiredElement('[data-agent-surface]').dataset['agentOpenness'])
@@ -364,7 +364,7 @@ describe('Approvals workbench', () => {
 		await userEvent.click(view.getByRole('button', { name: 'Single' }));
 		expect(currentParams().get('view')).toBe('single');
 		expectPhoneApprovalsToFit();
-		await openAndCloseAgentSheet();
+		await openAndClosePhoneAgentIsland();
 		await userEvent.click(
 			page.getByRole('button', { name: /Admit local chat session to workspace/u }),
 		);
@@ -373,7 +373,7 @@ describe('Approvals workbench', () => {
 		await userEvent.click(view.getByRole('button', { name: 'View all' }));
 		expect(document.querySelectorAll('[data-approvals-card-item]')).toHaveLength(6);
 		expectPhoneApprovalsToFit();
-		await openAndCloseAgentSheet();
+		await openAndClosePhoneAgentIsland();
 		await userEvent.click(page.getByRole('button', { name: 'Back to Queue' }));
 		expect(document.querySelector('[data-wb-pane="reader"]')).toBeNull();
 		await expect.element(page.getByRole('searchbox', { name: 'Search approvals' })).toBeVisible();

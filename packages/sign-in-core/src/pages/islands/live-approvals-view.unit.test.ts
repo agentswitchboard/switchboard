@@ -373,6 +373,29 @@ it('keeps all tabs neutral when Central refuses and no machine login is pending'
 	expectUnavailableQueue();
 });
 
+it('keeps the pending login above a compact loading row until approvals arrive', async (): Promise<void> => {
+	const held = Promise.withResolvers<ScriptedReply>();
+	const central = standInCentral({
+		views: [],
+		list: (body) =>
+			body['filter'] === 'waiting' ? { kind: 'held', release: held.promise } : undefined,
+	});
+	await renderLiveApprovals({ ports: central.ports });
+	const queue = document.querySelector('[aria-label="Approval queue"]');
+	expect(queue?.querySelectorAll('[data-approval-row]')).toHaveLength(1);
+	const loading = queue?.nextElementSibling;
+	expect(loading?.getAttribute('aria-label')).toBe('Loading approvals');
+	expect(loading?.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(1);
+	await React.act(async () => {
+		held.resolve({ kind: 'answer', body: { kind: 'page', items: [], next: null } });
+	});
+	expect(document.querySelector('[aria-label="Loading approvals"]')).toBeNull();
+	expect(central.calls.map(({ call }) => call)).toEqual([
+		'listPersonApprovals',
+		'listPersonApprovals',
+	]);
+});
+
 it('withholds empty copy while loading and shows zero counts after a successful empty listing', async () => {
 	const held = Promise.withResolvers<ScriptedReply>();
 	const central = standInCentral({
@@ -381,7 +404,13 @@ it('withholds empty copy while loading and shows zero counts after a successful 
 			body['filter'] === 'waiting' ? { kind: 'held', release: held.promise } : undefined,
 	});
 	await renderLiveApprovals({ ports: central.ports, pendingLogins: [] });
-	expect(document.querySelector('[aria-label="Loading approvals"]')).not.toBeNull();
+	const loading = document.querySelector(
+		'[data-wb-pane="list"] [aria-label="Loading approvals"][aria-busy="true"]',
+	);
+	expect(loading?.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3);
+	expect(document.querySelector('[data-approvals-stack] p[role="status"]')?.textContent).toContain(
+		'Loading approvals…',
+	);
 	expect(document.body.textContent).not.toContain('Nothing is waiting on you.');
 	expect(document.body.textContent).not.toContain('Agent tool requests and questions');
 	await React.act(async () => {

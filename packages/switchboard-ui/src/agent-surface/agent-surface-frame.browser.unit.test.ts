@@ -765,51 +765,102 @@ describe('AgentSurfaceFrame in real Chromium', () => {
 		expect(surface().querySelector('[data-agent-quick-actions]')).toBeNull();
 	});
 
-	it('opens as a bottom sheet on a phone and restores the chosen location when widened (R1)', async (): Promise<void> => {
-		// Arrange
+	it.each([{ width: 360, height: 800 }, PHONE_VIEWPORT])(
+		'keeps one phone island in flow or floating above the tabs at $width px',
+		async ({ width, height }) => {
+			await page.viewport(width, height);
+			mountHarness({ turnCount: 24, withCard: false });
+			await userEvent.click(page.getByRole('button', { name: 'Ask Switchboard' }));
+			await settleSurfaceAnimations();
+			await expect
+				.element(page.getByRole('button', { name: 'Fold agent' }))
+				.toHaveAttribute('aria-expanded', 'true');
+			const main = requireElement('main');
+			expect(main.contains(surface())).toBe(true);
+			expect(getComputedStyle(surface()).position).toBe('relative');
+			expect(surface().dataset['agentPresentation']).toBe('pane');
+			expect(getComputedStyle(surface(), '::before').width).toBe('2px');
+			expect(requireElement('[data-agent-surface-exchange]').clientHeight).toBeGreaterThan(190);
+			const input = requireElement('[data-agent-surface-autofocus]');
+			const tabBar = requireElement('[data-sb-phone-tab-bar]');
+
+			function checkPhoneHeader(label: string): void {
+				const header = requireElement('[data-agent-header]', surface());
+				expect(header.querySelector('[data-agent-sheet-handle]')).toBeNull();
+				expect(
+					[...header.querySelectorAll('button')].map((button) => button.getAttribute('aria-label')),
+				).toEqual([label, 'Minimize']);
+				const toggle = requireElement('[data-agent-control="phone-location"]', header);
+				const close = requireElement('[data-agent-control="minimize"]', header);
+				expect(close.dataset['agentDismissIcon']).toBe('close');
+				expect(close.querySelector('svg.lucide-x')).not.toBeNull();
+				for (const control of [toggle, close]) {
+					expect(control.getBoundingClientRect().width).toBe(36);
+					expect(getComputedStyle(control, '::after').minWidth).toBe('44px');
+				}
+				expect(
+					close.getBoundingClientRect().left - toggle.getBoundingClientRect().left,
+				).toBeGreaterThanOrEqual(44);
+			}
+			checkPhoneHeader('Float agent');
+			await userEvent.click(page.getByRole('button', { name: 'Float agent' }));
+			await settleSurfaceAnimations();
+			checkPhoneHeader('Move agent to page');
+			await expect.poll(() => getComputedStyle(tabBar).opacity).toBe('1');
+			await Promise.all(tabBar.getAnimations().map((animation) => animation.finished));
+			expect(surface().dataset['agentPresentation']).toBe('sheet');
+			expect(main.contains(surface())).toBe(false);
+			expect(getComputedStyle(surface()).position).toBe('fixed');
+			const rect = surface().getBoundingClientRect();
+			expect(rect.left).toBeGreaterThanOrEqual(7);
+			expect(rect.right).toBeLessThanOrEqual(window.innerWidth - 7);
+			expect(rect.bottom).toBeLessThanOrEqual(tabBar.getBoundingClientRect().top);
+			expect(rect.height).toBeLessThanOrEqual(window.innerHeight * 0.62 + 0.5);
+			expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+			expect(surface().scrollWidth).toBeLessThanOrEqual(surface().clientWidth);
+			expect(
+				document.querySelector('[role="dialog"], [data-sb-page-backdrop], [data-sb-page-stage]'),
+			).toBeNull();
+			expect(main.inert).toBe(false);
+			await userEvent.click(page.getByRole('button', { name: 'Open approval' }));
+			expect(pageClicks()).toBe('1');
+			expect(surface().dataset['agentOpenness']).toBe('open');
+			await userEvent.hover(page.getByRole('button', { name: 'Minimize', exact: true }));
+			await expect.element(page.getByText('Close (Esc)')).toBeVisible();
+			await userEvent.click(page.getByRole('button', { name: 'Move agent to page' }));
+			expect(surface().dataset['agentPresentation']).toBe('pane');
+			expect(requireElement('[data-agent-surface-autofocus]')).toBe(input);
+		},
+	);
+
+	it.each(['floating', 'docked'] as const)(
+		'folds a phone %s card to a pill above the tabs',
+		async (initialLocation) => {
+			await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
+			mountHarness({ initialLocation });
+			await userEvent.click(page.getByRole('button', { name: 'Ask Switchboard' }));
+			expect(surface().dataset['agentPresentation']).toBe('sheet');
+			await userEvent.click(page.getByRole('button', { name: 'Minimize', exact: true }));
+			expect(surface().dataset['agentPresentation']).toBe('pill');
+			expect(surface().dataset['agentLocation']).toBe(initialLocation);
+			await expect
+				.element(page.getByRole('button', { name: 'Draft waiting · New workspace · ⌘K' }))
+				.toBeVisible();
+			const tabBar = requireElement('[data-sb-phone-tab-bar]');
+			await expect.poll(() => getComputedStyle(tabBar).opacity).toBe('1');
+			await Promise.all(tabBar.getAnimations().map((animation) => animation.finished));
+			expect(surface().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+				tabBar.getBoundingClientRect().top,
+			);
+		},
+	);
+
+	it('restores the dock when widened without moving the phone card', async (): Promise<void> => {
 		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
 		mountHarness({ initialLocation: 'docked' });
-
-		// Act
 		await userEvent.click(page.getByRole('button', { name: 'Ask Switchboard' }));
-
-		// Assert
-		await expect
-			.element(page.getByRole('button', { name: 'Fold agent' }))
-			.toHaveAttribute('aria-expanded', 'true');
 		expect(surface().dataset['agentPresentation']).toBe('sheet');
 		expect(surface().dataset['agentLocation']).toBe('docked');
-		const rect = surface().getBoundingClientRect();
-		expect(Math.abs(rect.bottom - window.innerHeight)).toBeLessThanOrEqual(1);
-		expect(Math.abs(rect.width - window.innerWidth)).toBeLessThanOrEqual(1);
-		expect(rect.height).toBeLessThanOrEqual(window.innerHeight * 0.75);
-		expect(Number.parseFloat(getComputedStyle(surface()).paddingBottom)).toBeGreaterThanOrEqual(
-			Number.parseFloat(getComputedStyle(document.documentElement).fontSize) / 2,
-		);
-		expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
-		expect(surface().scrollWidth).toBeLessThanOrEqual(surface().clientWidth);
-		expect(
-			document.querySelector('[role="dialog"], [data-sb-page-backdrop], [data-sb-page-stage]'),
-		).toBeNull();
-		expect(requireElement('main').inert).toBe(false);
-		await userEvent.click(page.getByRole('button', { name: 'Open approval' }));
-		expect(pageClicks()).toBe('1');
-		expect(surface().dataset['agentOpenness']).toBe('open');
-		// The sheet's header offers Minimize alone: on a phone there is no other place to move it.
-		const sheetHeader = requireElement('[data-agent-header]', surface());
-		expect(
-			[...sheetHeader.querySelectorAll('button')].map((control) =>
-				control.getAttribute('aria-label'),
-			),
-		).toEqual(['Minimize']);
-		const handle = requireElement('[data-agent-sheet-handle]', sheetHeader);
-		await expect.element(page.elementLocator(handle)).toBeVisible();
-		const close = requireElement('[data-agent-control="minimize"]', sheetHeader);
-		expect(close.dataset['agentDismissIcon']).toBe('close');
-		expect(close.querySelector('svg.lucide-x')).not.toBeNull();
-		await userEvent.hover(page.elementLocator(close));
-		await expect.element(page.getByText('Close (Esc)')).toBeVisible();
-
 		await page.viewport(1280, 800);
 
 		await expect.poll(() => surface().dataset['agentPresentation']).toBe('dock-column');

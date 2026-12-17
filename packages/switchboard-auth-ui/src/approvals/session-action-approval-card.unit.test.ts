@@ -498,6 +498,23 @@ it.each(terminalStates)(
 	},
 );
 
+it('shows the machine name on the card and retains its full ID in Technical details', (): void => {
+	const machineId = '019a3dce-2000-7000-8000-0000000000a1';
+	const request = sessionActionApprovalCardRecordSchema.parse({
+		...baseRequest,
+		machineId,
+		machineLabel: 'Build host A',
+	});
+	render(createElement(SessionActionApprovalCard, { request, onDecide: vi.fn() }));
+	const primary = screen.getByText('Machine');
+	expect(primary.nextElementSibling?.textContent).toBe('Build host A');
+	expect(primary.closest('details')).toBeNull();
+	expect(primary.closest('dl')?.textContent).not.toContain(machineId);
+	const id = screen.getByText('Machine ID');
+	expect(id.closest('details')?.open).toBe(false);
+	expect(id.nextElementSibling?.textContent).toBe(machineId);
+});
+
 it('keeps UUID machine and session identifiers out of the primary admission rows', (): void => {
 	const machineLabel = '019a3dce-2000-7000-8000-0000000000a1';
 	const agentSessionId = '019a3dce-2000-7000-8000-0000000000b2';

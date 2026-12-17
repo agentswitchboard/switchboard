@@ -109,6 +109,8 @@ export function readReply(
  */
 export function standInCentral(props: {
 	readonly views: readonly WireApprovalRequestView[];
+	readonly organizationId?: typeof organizationId;
+	readonly listMachines?: () => ScriptedReply;
 	readonly sessionApproval?: (sent: SentCall & { readonly link: number }) => ScriptedReply;
 	readonly list?: (body: Readonly<Record<string, unknown>>) => ScriptedReply | undefined;
 	readonly read?: (requestId: string) => ScriptedReply | undefined;
@@ -148,6 +150,8 @@ export function standInCentral(props: {
 			}
 			case 'decidePersonApproval':
 				return props.decide?.(sent.body) ?? { kind: 'answer', body: { kind: 'tooLate' } };
+			case 'listOrganizationMachines':
+				return props.listMachines?.() ?? { kind: 'refuse', reason: { kind: 'notPermitted' } };
 			case 'listOrganizationWorkspaces':
 				return { kind: 'answer', body: { workspaces: [], next: null } };
 			default:
@@ -184,7 +188,13 @@ export function standInCentral(props: {
 							scripted.kind === 'answer'
 								? {
 										kind: 'answered',
-										reply: { call, envelope: { target: organizationId, body: scripted.body } },
+										reply: {
+											call,
+											envelope: {
+												target: props.organizationId ?? organizationId,
+												body: scripted.body,
+											},
+										},
 									}
 								: { kind: 'refused', reason: scripted.reason },
 					}),
@@ -330,6 +340,7 @@ function LocationReader(props: {
 }
 
 export async function renderLiveApprovals(props: {
+	readonly organizationId?: typeof organizationId;
 	readonly captureLocation?: (read: () => PublishedAgentLocation | null) => void;
 	readonly now?: () => number;
 	readonly ports: PersonLinkCallPorts;
@@ -348,7 +359,7 @@ export async function renderLiveApprovals(props: {
 					? React.createElement(LocationReader, { capture: props.captureLocation })
 					: null,
 				React.createElement(LiveApprovalsView, {
-					organizationId,
+					organizationId: props.organizationId ?? organizationId,
 					organizationName: 'Research',
 					personLink: props.ports,
 					pendingLogins: props.pendingLogins ?? [

@@ -1,3 +1,4 @@
+export { isRawUuid } from './approval-identifier';
 export { ProviderApprovalCard, type ProviderApprovalCardProps } from './approval-cards';
 export {
 	ApprovalCardDetails,

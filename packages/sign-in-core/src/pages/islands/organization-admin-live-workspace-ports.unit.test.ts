@@ -243,6 +243,14 @@ it('a newer directory listing updates each membership badge and adds a new works
 	expect(badge(releaseWorkspaceId)).toContain('—');
 	await click('Members of research');
 	await until('the sheet is open', () => openSheetWorkspaceId() === researchWorkspaceId);
+	// The sheet takes focus on the next frame. A blur during arming cancels the revoke.
+	const sheet = element('[data-sb-workspace-members]', HTMLElement);
+	if (!sheet.contains(document.activeElement)) {
+		await new Promise<void>((resolve) => {
+			sheet.addEventListener('focusin', () => resolve(), { once: true });
+		});
+	}
+	expect(sheet.contains(document.activeElement)).toBe(true);
 	const membershipCallsBefore = central.sent.filter(
 		(sent) => sent.call === 'workspaceMembership',
 	).length;

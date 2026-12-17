@@ -6,6 +6,7 @@ import {
 	DropdownMenuRadioItem,
 	DropdownMenuTrigger,
 	IconTooltip,
+	Skeleton,
 	Tabs,
 	TabsList,
 	TabsTrigger,
@@ -28,7 +29,7 @@ import {
 } from 'lucide-react';
 import { type ChangeEvent, type ReactNode, type ReactElement } from 'react';
 
-import { formatDisplayIdentifier } from './approval-identifier';
+import { formatDisplayIdentifier, isRawUuid } from './approval-identifier';
 import type { M2ApprovalsStatusFilter } from './approval-inbox-filters';
 import {
 	emptyApprovalsQueueFilters,
@@ -176,6 +177,14 @@ function machineOptions(items: readonly ApprovalWorkbenchItem[]): FilterOption[]
 }
 
 function queueMetadata(item: ApprovalWorkbenchItem): string {
+	if (
+		item.kind === 'sessionAction' &&
+		item.harness &&
+		item.machineLabel !== null &&
+		!isRawUuid(item.machineLabel)
+	) {
+		return `${item.harness} · ${item.machineLabel}`;
+	}
 	const requester = item.requester === null ? null : formatDisplayIdentifier(item.requester);
 	const machine = item.machineLabel === null ? null : formatDisplayIdentifier(item.machineLabel);
 	const parts: string[] = [];
@@ -330,61 +339,79 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 					)}
 				</div>
 			) : null}
-			<ul aria-label="Approval queue" className="flex min-w-0 flex-col gap-2">
-				{visible.map((item: ApprovalWorkbenchItem): ReactElement => {
-					const selected = item.requestId === props.selectedId;
-					const waiting = item.status === 'waiting';
-					const urgent = item.urgent;
-					const metadata = queueMetadata(item);
-					const shortExpiry = item.expiresLabel.replace(/^Expires in /u, '');
-					return (
-						<li key={item.requestId} className="min-w-0">
-							<button
-								type="button"
-								data-approval-row={item.requestId}
-								aria-pressed={selected}
-								onClick={(): void => props.onSelect(item.requestId)}
-								className={cn(
-									'relative flex w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-									selected
-										? 'border-wb-border-selected bg-wb-raised'
-										: urgent
-											? 'border-wb-border-attention bg-wb-list hover:bg-wb-raised'
-											: 'border-wb-border bg-wb-list hover:bg-wb-raised',
-								)}
-							>
-								{selected ? (
-									<span
-										aria-hidden="true"
-										className="absolute top-2.5 bottom-2.5 -left-px w-selection-bar rounded-full bg-primary"
-									/>
-								) : null}
-								<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1">
-									<ApprovalKindPill item={item} />
-									{waiting && item.expiresLabel === '' ? null : (
-										<span className="font-mono text-xs text-faint-foreground">
-											{waiting ? shortExpiry : item.outcomeLabel}
-										</span>
+			{loading && visible.length === 0 ? (
+				<div
+					role="region"
+					aria-label="Loading approvals"
+					aria-busy="true"
+					className="flex flex-col gap-2"
+				>
+					<Skeleton size="block" />
+					<Skeleton size="block" />
+					<Skeleton size="block" />
+				</div>
+			) : (
+				<ul aria-label="Approval queue" className="flex min-w-0 flex-col gap-2">
+					{visible.map((item: ApprovalWorkbenchItem): ReactElement => {
+						const selected = item.requestId === props.selectedId;
+						const waiting = item.status === 'waiting';
+						const urgent = item.urgent;
+						const metadata = queueMetadata(item);
+						const shortExpiry = item.expiresLabel.replace(/^Expires in /u, '');
+						return (
+							<li key={item.requestId} className="min-w-0">
+								<button
+									type="button"
+									data-approval-row={item.requestId}
+									aria-pressed={selected}
+									onClick={(): void => props.onSelect(item.requestId)}
+									className={cn(
+										'relative flex w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+										selected
+											? 'border-wb-border-selected bg-wb-raised'
+											: urgent
+												? 'border-wb-border-attention bg-wb-list hover:bg-wb-raised'
+												: 'border-wb-border bg-wb-list hover:bg-wb-raised',
 									)}
-								</span>
-								<span className="line-clamp-2 min-w-0 text-sm font-semibold wrap-anywhere text-foreground">
-									{item.question}
-								</span>
-								{metadata.length > 0 || item.workspaces.length > 0 ? (
-									<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2">
-										{metadata.length > 0 ? (
-											<span className="min-w-0 flex-1 truncate text-xs text-faint-foreground">
-												{metadata}
+								>
+									{selected ? (
+										<span
+											aria-hidden="true"
+											className="absolute top-2.5 bottom-2.5 -left-px w-selection-bar rounded-full bg-primary"
+										/>
+									) : null}
+									<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1">
+										<ApprovalKindPill item={item} />
+										{waiting && item.expiresLabel === '' ? null : (
+											<span className="font-mono text-xs text-faint-foreground">
+												{waiting ? shortExpiry : item.outcomeLabel}
 											</span>
-										) : null}
-										{item.workspaces.length > 0 ? <ApprovalWorkspaces item={item} /> : null}
+										)}
 									</span>
-								) : null}
-							</button>
-						</li>
-					);
-				})}
-			</ul>
+									<span className="line-clamp-2 min-w-0 text-sm font-semibold wrap-anywhere text-foreground">
+										{item.question}
+									</span>
+									{metadata.length > 0 || item.workspaces.length > 0 ? (
+										<span className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2">
+											{metadata.length > 0 ? (
+												<span className="min-w-0 flex-1 truncate text-xs text-faint-foreground">
+													{metadata}
+												</span>
+											) : null}
+											{item.workspaces.length > 0 ? <ApprovalWorkspaces item={item} /> : null}
+										</span>
+									) : null}
+								</button>
+							</li>
+						);
+					})}
+				</ul>
+			)}
+			{loading && visible.length > 0 ? (
+				<div role="region" aria-label="Loading approvals" aria-busy="true" className="mt-2">
+					<Skeleton size="row" />
+				</div>
+			) : null}
 			{props.footer}
 		</div>
 	);
