@@ -7,6 +7,18 @@
  */
 import { z } from 'zod';
 
+export const explorationViewportProfiles = ['desktop', 'phone'] as const;
+export type ExplorationViewportProfile = (typeof explorationViewportProfiles)[number];
+export const explorationViewports = {
+	desktop: { width: 1280, height: 800 },
+	phone: { width: 390, height: 844 },
+} as const;
+const layoutProperties = [
+	'noHorizontalOverflow',
+	'phoneInputsAtLeast16px',
+	'noFixedInsideMain',
+] as const;
+
 export const explorationSurfaceNames = ['sign-in', 'approvals', 'admin'] as const;
 export type ExplorationSurfaceName = (typeof explorationSurfaceNames)[number];
 
@@ -38,6 +50,7 @@ export const surfaceExplorationContracts = {
 		surface: 'sign-in',
 		specFileName: 'sign-in.bombadil.ts',
 		properties: [
+			...layoutProperties,
 			'originStaysOnLoopback',
 			'signInLandmarkRendered',
 			'noUncaughtExceptions',
@@ -51,6 +64,7 @@ export const surfaceExplorationContracts = {
 		surface: 'approvals',
 		specFileName: 'approvals-surface.bombadil.ts',
 		properties: [
+			...layoutProperties,
 			'tabCountConservation',
 			'terminalCardsLocked',
 			'filterChipMatchesCards',
@@ -68,6 +82,7 @@ export const surfaceExplorationContracts = {
 		surface: 'admin',
 		specFileName: 'admin-surfaces.bombadil.ts',
 		properties: [
+			...layoutProperties,
 			'navigationConsistency',
 			'dialogBackdropConsistency',
 			'countConsistency',

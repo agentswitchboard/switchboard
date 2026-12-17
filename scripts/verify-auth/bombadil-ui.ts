@@ -1,5 +1,5 @@
 /** Bombadil UI exploration of Switchboard's sign-in, approvals and admin web surfaces. Use --help.
- * Input: [--surface <all|sign-in|approvals|admin>] [--host cloudflare] [--time-limit <s>]
+ * Input: [--surface <all|sign-in|approvals|admin>] [--host cloudflare] [--viewport <desktop|phone|all>] [--time-limit <s>]
  *        [--evidence-dir <dir>] [--fault-check] [--help].
  * Run from the repository root after `pnpm build`: pnpm verify:sign-in:bombadil --fault-check
  * Each surface runs against its own disposable loopback target; traces, logs, reach logs and
@@ -13,6 +13,8 @@ import { pathToFileURL } from 'node:url';
 
 import {
 	explorationSurfaceNames,
+	explorationViewportProfiles,
+	type ExplorationViewportProfile,
 	surfaceExplorationContracts,
 	type ExplorationRunPurpose,
 	type ExplorationSurfaceName,
@@ -43,10 +45,11 @@ loopback origin and keeps a clean reach log; with --fault-check every known-wron
 its named property after its witness step.
 
 Usage:
-  pnpm verify:sign-in:bombadil [--surface <all|sign-in|approvals|admin>] [--host cloudflare]
+  pnpm verify:sign-in:bombadil [--surface <all|sign-in|approvals|admin>] [--host cloudflare] [--viewport <desktop|phone|all>]
                                [--time-limit <seconds>] [--evidence-dir <dir>] [--fault-check] [--help]
 
 Options:
+  --viewport <profile>  desktop (1280×800, default), phone (390×844) or all.
   --surface <name>      Surface to explore (default: all).
   --host cloudflare     Sign-in harness host: workerd + D1 (the default and only host here; the
                         Node harness keeps a Vitest clock, so its sign-in run is a case of
@@ -63,7 +66,7 @@ Readiness: each target is a loopback server this run starts (the sign-in surface
 local auth harness behind a recording proxy); Bombadil starts once it listens. Requires a prior
 \`pnpm build\` and a Chrome or Chromium Bombadil can launch.
 
-Evidence: <surface>-<green|known-wrong>.bombadil-trace, .log and .reach-log.json, and
+Evidence: <surface>-<desktop|phone>-<green|known-wrong>.bombadil-trace, .log and .reach-log.json, and
 ${reportFileName} (mode 0600). Traces hold screenshots: keep them private, never commit them.
 Cleanup: every server and harness this run starts is closed before exit; evidence is kept.
 
@@ -74,6 +77,7 @@ export type BombadilUiArgs =
 	| { readonly kind: 'help' }
 	| {
 			readonly kind: 'run';
+			readonly viewportProfiles: readonly ExplorationViewportProfile[];
 			readonly surfaces: readonly ExplorationSurfaceName[];
 			readonly host: 'cloudflare';
 			readonly timeLimitSeconds: number;
@@ -110,6 +114,7 @@ function parseTimeLimit(value: string): number {
 
 export function parseBombadilUiArgs(argv: readonly string[]): BombadilUiArgs {
 	if (argv.includes('--help') || argv.includes('-h')) return { kind: 'help' };
+	let viewportProfiles: readonly ExplorationViewportProfile[] = ['desktop'];
 	let surfaces: readonly ExplorationSurfaceName[] = explorationSurfaceNames;
 	let timeLimitSeconds = defaultTimeLimitSeconds;
 	let evidenceDir: string | null = null;
@@ -129,6 +134,11 @@ export function parseBombadilUiArgs(argv: readonly string[]): BombadilUiArgs {
 			case '--surface':
 				surfaces = parseSurface(value);
 				break;
+			case '--viewport':
+				if (value === 'all') viewportProfiles = explorationViewportProfiles;
+				else if (value === 'phone' || value === 'desktop') viewportProfiles = [value];
+				else throw new BombadilUiArgumentError('--viewport must be desktop, phone or all');
+				break;
 			case '--host':
 				if (value === 'node') {
 					throw new BombadilUiArgumentError(
@@ -147,11 +157,20 @@ export function parseBombadilUiArgs(argv: readonly string[]): BombadilUiArgs {
 				throw new BombadilUiArgumentError(`Unknown argument ${flag ?? ''}. See --help.`);
 		}
 	}
-	return { kind: 'run', surfaces, host: 'cloudflare', timeLimitSeconds, evidenceDir, faultCheck };
+	return {
+		kind: 'run',
+		surfaces,
+		viewportProfiles,
+		host: 'cloudflare',
+		timeLimitSeconds,
+		evidenceDir,
+		faultCheck,
+	};
 }
 
 /** One exploration the driver will run: a surface and whether it is the green or known-wrong run. */
 type ExplorationPlan = {
+	readonly viewportProfile: ExplorationViewportProfile;
 	readonly surface: ExplorationSurfaceName;
 	readonly purpose: ExplorationRunPurpose;
 };
@@ -170,6 +189,20 @@ export async function runPlansSerially<RunRecord>(
 	if (plan === undefined) return results;
 	const record = await runOne(plan);
 	return runPlansSerially(plans, runOne, index + 1, [...results, record]);
+}
+
+export function buildExplorationPlans(
+	options: Extract<BombadilUiArgs, { kind: 'run' }>,
+): ExplorationPlan[] {
+	return options.viewportProfiles.flatMap((viewportProfile) =>
+		options.surfaces.flatMap((surface): ExplorationPlan[] => {
+			const { fault } = surfaceExplorationContracts[surface];
+			const plans: ExplorationPlan[] = [{ surface, viewportProfile, purpose: { kind: 'green' } }];
+			if (options.faultCheck && fault !== null)
+				plans.push({ surface, viewportProfile, purpose: { kind: 'known-wrong', fault } });
+			return plans;
+		}),
+	);
 }
 
 async function main(): Promise<void> {
@@ -191,19 +224,12 @@ async function main(): Promise<void> {
 	await mkdir(evidenceDir, { recursive: true, mode: 0o700 });
 	const { runSurfaceExploration } =
 		await import('../../packages/sign-in-test-support/src/bombadil/exploration-runner.js');
-	const plans = options.surfaces.flatMap((surface): ExplorationPlan[] => {
-		const contract = surfaceExplorationContracts[surface];
-		return [
-			{ surface, purpose: { kind: 'green' } },
-			...(options.faultCheck && contract.fault !== null
-				? [{ surface, purpose: { kind: 'known-wrong', fault: contract.fault } } as const]
-				: []),
-		];
-	});
-	const runs = await runPlansSerially(plans, async ({ surface, purpose }) => {
-		process.stdout.write(`${surface} ${purpose.kind}: exploring…\n`);
+	const plans = buildExplorationPlans(options);
+	const runs = await runPlansSerially(plans, async ({ surface, purpose, viewportProfile }) => {
+		process.stdout.write(`${surface} ${viewportProfile} ${purpose.kind}: exploring…\n`);
 		const run = await runSurfaceExploration({
 			surface,
+			viewportProfile,
 			purpose,
 			timeLimitSeconds: options.timeLimitSeconds,
 			evidenceDir,
@@ -212,14 +238,14 @@ async function main(): Promise<void> {
 		const detail =
 			run.verdict.kind === 'pass' ? run.verdict.summary : run.verdict.reasons.join('; ');
 		process.stdout.write(
-			`${surface} ${purpose.kind}: ${run.verdict.kind.toUpperCase()} (exit ${String(run.exitCode)}, ${String(run.trace.sampledStates)} states, ${String(run.reachLog.requests)} loopback requests) ${detail}\n`,
+			`${surface} ${viewportProfile} ${purpose.kind}: ${run.verdict.kind.toUpperCase()} (exit ${String(run.exitCode)}, ${String(run.trace.sampledStates)} states, ${String(run.reachLog.requests)} loopback requests) ${detail}\n`,
 		);
 		return run;
 	});
 	const verdict = runs.every((run) => run.verdict.kind === 'pass') ? 'PASS' : 'FAIL';
 	await writeFile(
 		path.join(evidenceDir, reportFileName),
-		`${JSON.stringify({ verdict, host: options.host, timeLimitSeconds: options.timeLimitSeconds, runs }, null, '\t')}\n`,
+		`${JSON.stringify({ verdict, viewportProfiles: options.viewportProfiles, host: options.host, timeLimitSeconds: options.timeLimitSeconds, runs }, null, '\t')}\n`,
 		{ mode: 0o600 },
 	);
 	process.stdout.write(`Bombadil UI exploration: ${verdict}\nEvidence: ${evidenceDir}\n`);

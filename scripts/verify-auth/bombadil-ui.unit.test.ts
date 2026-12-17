@@ -11,6 +11,7 @@ import {
 } from '../../packages/sign-in-test-support/src/bombadil/exploration-evidence.js';
 import {
 	BombadilUiArgumentError,
+	buildExplorationPlans,
 	bombadilUiHelpText,
 	defaultTimeLimitSeconds,
 	parseBombadilUiArgs,
@@ -22,6 +23,7 @@ describe('parseBombadilUiArgs', () => {
 		expect(parseBombadilUiArgs([])).toEqual({
 			kind: 'run',
 			surfaces: explorationSurfaceNames,
+			viewportProfiles: ['desktop'],
 			host: 'cloudflare',
 			timeLimitSeconds: defaultTimeLimitSeconds,
 			evidenceDir: null,
@@ -32,6 +34,8 @@ describe('parseBombadilUiArgs', () => {
 	it('reads every option it documents', () => {
 		expect(
 			parseBombadilUiArgs([
+				'--viewport',
+				'phone',
 				'--surface',
 				'approvals',
 				'--host',
@@ -45,6 +49,7 @@ describe('parseBombadilUiArgs', () => {
 		).toEqual({
 			kind: 'run',
 			surfaces: ['approvals'],
+			viewportProfiles: ['phone'],
 			host: 'cloudflare',
 			timeLimitSeconds: 40,
 			evidenceDir: '/tmp/bombadil-ui-proof',
@@ -52,12 +57,26 @@ describe('parseBombadilUiArgs', () => {
 		});
 	});
 
+	it('plans both viewport sizes with distinct fault runs', () => {
+		const args = parseBombadilUiArgs(['--viewport', 'all', '--surface', 'admin', '--fault-check']);
+		if (args.kind !== 'run') throw new Error('Expected a run');
+		expect(
+			buildExplorationPlans(args).map((plan) => [plan.viewportProfile, plan.purpose.kind]),
+		).toEqual([
+			['desktop', 'green'],
+			['desktop', 'known-wrong'],
+			['phone', 'green'],
+			['phone', 'known-wrong'],
+		]);
+		expect(bombadilUiHelpText).toContain('--viewport <desktop|phone|all>');
+	});
 	it('answers help wherever --help appears, before judging other arguments', () => {
 		expect(parseBombadilUiArgs(['--surface', 'nowhere', '--help'])).toEqual({ kind: 'help' });
 		expect(parseBombadilUiArgs(['-h'])).toEqual({ kind: 'help' });
 	});
 
 	it.each([
+		[['--viewport', 'mobile'], '--viewport must be desktop, phone or all'],
 		[['--surface', 'machines'], '--surface must be all or one of sign-in, approvals, admin'],
 		[['--host', 'deno'], '--host must be cloudflare'],
 		[
@@ -78,9 +97,9 @@ describe('parseBombadilUiArgs', () => {
 describe('runPlansSerially', () => {
 	it('starts each run only after the previous one finished, and keeps plan order', async () => {
 		const plans = [
-			{ surface: 'sign-in', purpose: { kind: 'green' } },
-			{ surface: 'approvals', purpose: { kind: 'green' } },
-			{ surface: 'admin', purpose: { kind: 'green' } },
+			{ viewportProfile: 'desktop', surface: 'sign-in', purpose: { kind: 'green' } },
+			{ viewportProfile: 'desktop', surface: 'approvals', purpose: { kind: 'green' } },
+			{ viewportProfile: 'desktop', surface: 'admin', purpose: { kind: 'green' } },
 		] as const;
 		let inFlight = 0;
 		let mostInFlight = 0;

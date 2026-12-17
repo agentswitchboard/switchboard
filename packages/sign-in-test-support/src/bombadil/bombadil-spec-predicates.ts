@@ -28,17 +28,36 @@ export type ShellNavigationView = {
 	readonly landmarkPresent: boolean;
 };
 
-export function readShellNavigation(document: Document): ShellNavigationView {
-	const currentItems = [
-		...document.querySelectorAll('nav[aria-label="Signed-in navigation"] [aria-current="page"]'),
-	].map((item) => readableText(item));
+type ShellViewport = Pick<Window, 'innerWidth'>;
+
+function currentDestinationItems(document: Document, view?: ShellViewport): string[] {
+	const navigation =
+		(view?.innerWidth ?? 640) < 640
+			? 'nav[aria-label="Tab navigation"]'
+			: document.querySelector('aside[data-sb-rail] nav[aria-label="Signed-in navigation"]') ===
+				  null
+				? 'nav[aria-label="Signed-in navigation"]'
+				: 'aside[data-sb-rail] nav[aria-label="Signed-in navigation"]';
+	return [...document.querySelectorAll(`${navigation} [aria-current="page"]`)].map((item) =>
+		readableText(item),
+	);
+}
+
+export function readActiveDestinationLabel(document: Document, view?: ShellViewport): string {
+	return currentDestinationItems(document, view)[0] ?? '';
+}
+
+export function readShellNavigation(document: Document, view?: ShellViewport): ShellNavigationView {
+	const currentItems = currentDestinationItems(document, view);
+	const bar = (view?.innerWidth ?? 640) < 640 ? 'phone' : 'desktop';
 	const current = currentItems[0];
 	const viewSelector = current === undefined ? undefined : adminDestinationViewSelectors[current];
 	return {
 		mounted: document.querySelector(adminFixtureRootSelector) !== null,
 		currentItems,
 		headerLabel: readableText(
-			document.querySelector('[data-sb-frame="switchboard-shell"] header span.truncate'),
+			document.querySelector(`header[data-sb-top-bar="${bar}"] [data-sb-page-title]`) ??
+				document.querySelector('header span.truncate'),
 		),
 		landmarkPresent: viewSelector !== undefined && document.querySelector(viewSelector) !== null,
 	};
@@ -156,4 +175,74 @@ export function isApprovalDecisionVisible(counts: ApprovalTabCounts | null): boo
 		(counts.waiting < approvalsInitialTabCounts.waiting ||
 			counts.decided > approvalsInitialTabCounts.decided)
 	);
+}
+
+export type LayoutHealthView = {
+	readonly horizontalOverflowPx: number;
+	readonly undersizedPhoneInputs: { tag: string; fontSize: number }[];
+	readonly fixedInsideMainCount: number;
+};
+
+/** Self-contained so Playwright can evaluate the same readings inside a page. */
+export function readLayoutHealth(
+	document: Document = window.document,
+	view: Pick<Window, 'innerWidth' | 'getComputedStyle'> = window,
+): LayoutHealthView {
+	// Mobile browsers can expand innerWidth to the width of overflowing content.
+	const layoutWidth =
+		document.documentElement.clientWidth > 0
+			? Math.min(document.documentElement.clientWidth, view.innerWidth)
+			: view.innerWidth;
+	const horizontalOverflowPx = Math.max(
+		0,
+		Math.round(document.documentElement.scrollWidth - layoutWidth),
+	);
+	const undersizedPhoneInputs: LayoutHealthView['undersizedPhoneInputs'] = [];
+	let fixedInsideMainCount = 0;
+	if (view.innerWidth < 640) {
+		const controls = 'input, textarea, select, [contenteditable="true"]';
+		const excluded = new Set([
+			'hidden',
+			'checkbox',
+			'radio',
+			'button',
+			'submit',
+			'reset',
+			'file',
+			'range',
+			'color',
+		]);
+		for (const element of document.querySelectorAll(`${controls}, main[data-sb-main] *`)) {
+			const editable =
+				element.matches(controls) &&
+				!(
+					element.tagName === 'INPUT' &&
+					excluded.has(element.getAttribute('type')?.toLowerCase() ?? 'text')
+				);
+			const style = view.getComputedStyle(element);
+			const fixed = style.position === 'fixed' && element.matches('main[data-sb-main] *');
+			if (!editable && !fixed) continue;
+			if (
+				element.closest('[hidden], [aria-hidden="true"]') ||
+				!element.checkVisibility({ checkOpacity: false, checkVisibilityCSS: true })
+			)
+				continue;
+			const rect = element.getBoundingClientRect();
+			if (!rect.width || !rect.height) continue;
+			if (fixed) fixedInsideMainCount += 1;
+			const fontSize = Number.parseFloat(style.fontSize);
+			if (editable && fontSize < 16)
+				undersizedPhoneInputs.push({ tag: element.localName, fontSize });
+		}
+	}
+	return { horizontalOverflowPx, undersizedPhoneInputs, fixedInsideMainCount };
+}
+export function hasNoHorizontalOverflow(layout: LayoutHealthView): boolean {
+	return layout.horizontalOverflowPx <= 1;
+}
+export function arePhoneInputsAtLeast16px(layout: LayoutHealthView): boolean {
+	return layout.undersizedPhoneInputs.length === 0;
+}
+export function hasNoFixedInsideMain(layout: LayoutHealthView): boolean {
+	return layout.fixedInsideMainCount === 0;
 }

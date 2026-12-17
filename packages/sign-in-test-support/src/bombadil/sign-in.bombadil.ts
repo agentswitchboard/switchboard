@@ -12,14 +12,25 @@ import type { ActionTemplate } from '@antithesishq/bombadil/browser';
 import {
 	labelledTargets,
 	readPageHealth,
+	readViewportSize,
 	weightedClickTree,
 	type LabelledClickTarget,
 } from '#sign-in-test-support/bombadil/bombadil-spec-dom';
-import { readableText } from '#sign-in-test-support/bombadil/bombadil-spec-predicates';
+import {
+	arePhoneInputsAtLeast16px,
+	hasNoFixedInsideMain,
+	hasNoHorizontalOverflow,
+	readLayoutHealth,
+	readableText,
+} from '#sign-in-test-support/bombadil/bombadil-spec-predicates';
 
 const landmarkBoundSeconds = 5;
 const witnessBoundSeconds = 12;
-const viewport = { width: 1280, height: 800 } as const;
+const viewport = extract((state) => readViewportSize(state));
+const layout = extract((state) => readLayoutHealth(state.document, state.window));
+export const noHorizontalOverflow = always(() => hasNoHorizontalOverflow(layout.current));
+export const phoneInputsAtLeast16px = always(() => arePhoneInputsAtLeast16px(layout.current));
+export const noFixedInsideMain = always(() => hasNoFixedInsideMain(layout.current));
 const tabKeyCode = 9;
 
 const signInCardSelector = '[data-sign-in-island-mounted] [data-sb-view="sign-in-card"]';
@@ -67,7 +78,11 @@ export const signInActions = actions((): Tree<ActionTemplate> =>
 	branch([
 		[
 			4,
-			weightedClickTree({ targets: clickTargets.current, weights: { passkey: 1 }, view: viewport }),
+			weightedClickTree({
+				targets: clickTargets.current,
+				weights: { passkey: 1 },
+				view: viewport.current,
+			}),
 		],
 		[3, leaf<ActionTemplate>({ PressKey: { code: tabKeyCode } })],
 		[1, leaf<ActionTemplate>('Reload')],

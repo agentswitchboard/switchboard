@@ -7,6 +7,11 @@ import {
 	approvalsFixtureSessionActions,
 } from '#sign-in-test-support/bombadil/approvals-surface-seed';
 import {
+	arePhoneInputsAtLeast16px,
+	hasNoFixedInsideMain,
+	hasNoHorizontalOverflow,
+	readLayoutHealth,
+	readActiveDestinationLabel,
 	approvalsInitialTabCounts,
 	areAdminListCountsConsistent,
 	isApprovalDecisionVisible,
@@ -180,5 +185,73 @@ describe('approval decision witness', () => {
 		renderApprovalTabs(labels);
 
 		expect(isApprovalDecisionVisible(readApprovalTabCounts(document))).toBe(true);
+	});
+});
+
+describe('responsive shell', () => {
+	it('detects overflow when a mobile browser expands innerWidth to fit the content', () => {
+		const mobile = document.implementation.createHTMLDocument();
+		Object.defineProperties(mobile.documentElement, {
+			clientWidth: { value: 390 },
+			scrollWidth: { value: 635 },
+		});
+
+		const layout = readLayoutHealth(mobile, {
+			innerWidth: 635,
+			getComputedStyle: window.getComputedStyle.bind(window),
+		});
+
+		expect(layout.horizontalOverflowPx).toBe(245);
+		expect(hasNoHorizontalOverflow(layout)).toBe(false);
+	});
+
+	it('reads only the active viewport even with a second navigation in the drawer', () => {
+		document.body.innerHTML = `<div data-fixture-surface="admin"><div data-sb-frame="switchboard-shell">
+<header data-sb-top-bar="phone"><span data-sb-page-title>People</span></header>
+<header data-sb-top-bar="desktop"><span data-sb-page-title>Security</span></header>
+<aside data-sb-rail><nav aria-label="Signed-in navigation"><button aria-current="page">Security</button></nav></aside>
+<nav aria-label="Tab navigation"><button aria-current="page">People</button></nav>
+<nav aria-label="Signed-in navigation"><button aria-current="page">Workspaces</button></nav>
+<main><div data-sb-view="people"></div><div data-sb-view="security"></div></main></div></div>`;
+		const phone = { innerWidth: 390, innerHeight: 844 };
+		const desktop = { innerWidth: 1280 };
+		expect(readActiveDestinationLabel(document, phone)).toBe('People');
+		expect(readActiveDestinationLabel(document, desktop)).toBe('Security');
+		expect(isShellNavigationConsistent(readShellNavigation(document, phone))).toBe(true);
+		expect(isShellNavigationConsistent(readShellNavigation(document, desktop))).toBe(true);
+		document
+			.querySelector('nav[aria-label="Tab navigation"] button')
+			?.removeAttribute('aria-current');
+		expect(isShellNavigationConsistent(readShellNavigation(document, phone))).toBe(false);
+	});
+	it('rejects overflow above one pixel and only measures visible phone controls and fixed children', () => {
+		document.body.innerHTML = `<main data-sb-main><input style="font-size:13px"><input type="checkbox" style="font-size:10px"><div aria-hidden="true"><textarea style="font-size:10px"></textarea></div><span style="position:fixed">fixed</span></main>`;
+		for (const element of document.querySelectorAll('main *')) {
+			Object.defineProperty(element, 'checkVisibility', { value: () => true });
+			Object.defineProperty(element, 'getBoundingClientRect', {
+				value: () => new DOMRect(0, 0, 40, 20),
+			});
+		}
+		Object.defineProperty(document.documentElement, 'scrollWidth', {
+			configurable: true,
+			value: 392,
+		});
+		try {
+			const phone = readLayoutHealth(document, {
+				innerWidth: 390,
+				getComputedStyle: window.getComputedStyle.bind(window),
+			});
+			expect(hasNoHorizontalOverflow(phone)).toBe(false);
+			expect(hasNoHorizontalOverflow({ ...phone, horizontalOverflowPx: 1 })).toBe(true);
+			expect(phone.undersizedPhoneInputs).toHaveLength(1);
+			expect(arePhoneInputsAtLeast16px(phone)).toBe(false);
+			expect(hasNoFixedInsideMain(phone)).toBe(false);
+			const desktop = readLayoutHealth(document, window);
+			expect(hasNoHorizontalOverflow(desktop)).toBe(true);
+			expect(arePhoneInputsAtLeast16px(desktop)).toBe(true);
+			expect(hasNoFixedInsideMain(desktop)).toBe(true);
+		} finally {
+			Reflect.deleteProperty(document.documentElement, 'scrollWidth');
+		}
 	});
 });

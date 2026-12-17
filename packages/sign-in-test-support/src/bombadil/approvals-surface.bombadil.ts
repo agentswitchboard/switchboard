@@ -10,19 +10,28 @@ import {
 	labelledTargets,
 	noPageErrors,
 	readPageHealth,
+	readViewportSize,
 	weightedClickTree,
 	type LabelledClickTarget,
 } from '#sign-in-test-support/bombadil/bombadil-spec-dom';
 import {
 	isApprovalDecisionVisible,
 	readApprovalTabCounts,
+	arePhoneInputsAtLeast16px,
+	hasNoFixedInsideMain,
+	hasNoHorizontalOverflow,
+	readLayoutHealth,
 	readableText,
 } from '#sign-in-test-support/bombadil/bombadil-spec-predicates';
 
 /** Workspace labels the seed uses; a card's workspace is the one it shows as a whole label. */
 const seededWorkspaces = ['staging', 'production-ops'] as const;
 const witnessBoundSeconds = 12;
-const viewport = { width: 1280, height: 800 } as const;
+const viewport = extract((state) => readViewportSize(state));
+const layout = extract((state) => readLayoutHealth(state.document, state.window));
+export const noHorizontalOverflow = always(() => hasNoHorizontalOverflow(layout.current));
+export const phoneInputsAtLeast16px = always(() => arePhoneInputsAtLeast16px(layout.current));
+export const noFixedInsideMain = always(() => hasNoFixedInsideMain(layout.current));
 
 type StatusTabs = {
 	readonly waiting: number | null;
@@ -176,7 +185,7 @@ export const approvalsActions = actions(() =>
 			decision: 4,
 			detailsToggle: 1,
 		},
-		view: viewport,
+		view: viewport.current,
 	}),
 );
 

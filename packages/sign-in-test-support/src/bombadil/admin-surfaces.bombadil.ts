@@ -1,7 +1,7 @@
 /**
  * Bombadil specification for the admin surfaces (admin-surfaces-app.tsx): the signed-in shell's
  * Workspaces (with its machine enrollment-revoke control), People and Security destinations, the
- * ones the live shell links. The live shell has no Machines view. Properties come from the signed-in shell
+ * ones the live shell links. Properties come from the signed-in shell
  * (E5 navigation), M2b workspace membership and the organization-admin page contracts; see the
  * verify-auth reference `bombadil-ui-exploration.md`. Observations read only what a person sees.
  */
@@ -13,6 +13,7 @@ import {
 	labelledTargets,
 	noPageErrors,
 	readPageHealth,
+	readViewportSize,
 	weightedClickTree,
 	type LabelledClickTarget,
 } from '#sign-in-test-support/bombadil/bombadil-spec-dom';
@@ -21,16 +22,25 @@ import {
 	isShellNavigationConsistent,
 	readAdminListCounts,
 	readShellNavigation,
+	arePhoneInputsAtLeast16px,
+	hasNoFixedInsideMain,
+	hasNoHorizontalOverflow,
+	readLayoutHealth,
+	readActiveDestinationLabel,
 	readableText,
 } from '#sign-in-test-support/bombadil/bombadil-spec-predicates';
 
 const witnessBoundSeconds = 12;
 /** Seconds a freshly loaded page may take to render the fixture before navigation is judged. */
 const mountBoundSeconds = 5;
-const viewport = { width: 1280, height: 800 } as const;
+const viewport = extract((state) => readViewportSize(state));
+const layout = extract((state) => readLayoutHealth(state.document, state.window));
+export const noHorizontalOverflow = always(() => hasNoHorizontalOverflow(layout.current));
+export const phoneInputsAtLeast16px = always(() => arePhoneInputsAtLeast16px(layout.current));
+export const noFixedInsideMain = always(() => hasNoFixedInsideMain(layout.current));
 const escapeKeyCode = 27;
 
-const shellNavigation = extract((state) => readShellNavigation(state.document));
+const shellNavigation = extract((state) => readShellNavigation(state.document, state.window));
 
 type OverlayCounts = {
 	readonly sheets: number;
@@ -52,9 +62,7 @@ const listCounts = extract((state) => readAdminListCounts(state.document));
 const pageHealth = extract((state) => readPageHealth(state));
 
 const witnessProgress = extract((state) => {
-	const current = readableText(
-		state.document.querySelector('nav[aria-label="Signed-in navigation"] [aria-current="page"]'),
-	);
+	const current = readActiveDestinationLabel(state.document, state.window);
 	const alertTitles = [...state.document.querySelectorAll('[data-slot="alert-dialog-title"]')].map(
 		(title) => readableText(title),
 	);
@@ -83,7 +91,9 @@ const clickTargets = extract((state): LabelledClickTarget[] => {
 	return [
 		...labelledTargets(
 			'navigation',
-			document.querySelectorAll('nav[aria-label="Signed-in navigation"] button'),
+			document.querySelectorAll(
+				'aside[data-sb-rail] nav[aria-label="Signed-in navigation"] button, nav[aria-label="Tab navigation"] button',
+			),
 			view,
 		),
 		...labelledTargets('openMembers', inScope('button[aria-label^="Members of "]'), view),
@@ -138,7 +148,7 @@ export const adminActions = actions((): Tree<ActionTemplate> =>
 					peopleRemoval: 2,
 					securityControl: 1,
 				},
-				view: viewport,
+				view: viewport.current,
 			}),
 		],
 		[1, leaf<ActionTemplate>({ PressKey: { code: escapeKeyCode } })],

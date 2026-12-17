@@ -1,0 +1,553 @@
+import { lstat, mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { personLinkCalls, type WireApprovalRequestView } from '@agent-collaboration/sign-in-core';
+import { chromium, devices, webkit, type Browser, type Page } from 'playwright';
+
+import { controlledSignInIds } from '#sign-in-test-support/test-fixtures/controlled-sign-in-clock';
+import { startLocalAuthHarness } from '#sign-in-test-support/test-fixtures/local-auth-harness';
+import {
+	acceptLocalInvitations,
+	ensureLocalOwnerOrganization,
+	inviteLocalPerson,
+} from '#sign-in-test-support/test-fixtures/local-owner-organization';
+import { installOrganizationBrowserCookie } from '#sign-in-test-support/test-fixtures/organization-browser-transport';
+import { writePrivatePerformanceReport } from '#sign-in-test-support/test-fixtures/page-performance-observation';
+import {
+	peoplePost,
+	signInConfirmedPeopleBrowser,
+} from '#sign-in-test-support/test-fixtures/people-browser-login';
+import {
+	startStandInCentralApprovals,
+	type StandInCallResult,
+} from '#sign-in-test-support/test-fixtures/stand-in-central-approvals';
+import {
+	installPageObservers,
+	isWebKitScreenshotConsoleError,
+	measureFramePacing,
+	observeLayout,
+	readShiftWindow,
+	restoreScroll,
+	scrollActiveOwner,
+	waitAnimationFrames,
+} from '#sign-in-test-support/ui-taste/ui-taste-browser-probes';
+import {
+	evaluateUiTasteReport,
+	journeyRoutes,
+	viewportFor,
+	type Beat,
+	type Engine,
+	type JourneyName,
+	type JourneyObservation,
+	type Screenshot,
+	type UiTasteReport,
+	type ViewportProfile,
+} from '#sign-in-test-support/ui-taste/ui-taste-contracts';
+import { renderStoryboardContactSheetHtml } from '#sign-in-test-support/ui-taste/ui-taste-storyboard-html';
+
+export class UiTastePrerequisiteError extends Error {}
+export function classifyLaunchError(engine: Engine, error: unknown): unknown {
+	return engine === 'webkit' &&
+		error instanceof Error &&
+		/Executable doesn't exist at /u.test(error.message)
+		? new UiTastePrerequisiteError('WebKit is missing. Run pnpm exec playwright install webkit.', {
+				cause: error,
+			})
+		: error;
+}
+
+type Host = UiTasteReport['host'];
+interface Target {
+	readonly issuer: string;
+	readonly ownerCookie: string;
+	readonly host: Host;
+}
+interface BrowserTarget extends Target {
+	readonly browser: Browser;
+	readonly engine: Engine;
+	readonly timeoutMs: number;
+}
+interface JourneyTarget extends BrowserTarget {
+	readonly journey: JourneyName;
+	readonly viewportProfile: ViewportProfile;
+}
+export interface StoryboardOptions {
+	readonly engines: readonly Engine[];
+	readonly viewportProfiles: readonly ViewportProfile[];
+	readonly journeys: readonly JourneyName[];
+	readonly host: Host;
+	readonly evidenceDir: string | null;
+	readonly timeoutMs: number;
+}
+
+function waitingApprovals(): WireApprovalRequestView[] {
+	const sessionId = controlledSignInIds.nextId();
+	return [
+		'Run unit tests',
+		'Review workspace settings',
+		'Build the preview',
+		'Open the report',
+		'Compare recent changes',
+		'Verify production routing',
+		'Check deployment manifest',
+		'Approve environment update',
+	].map((title): WireApprovalRequestView => ({
+		kind: 'providerApproval',
+		requestId: controlledSignInIds.nextId(),
+		sessionId,
+		offer: {
+			title,
+			description: null,
+			subject: null,
+			options: [
+				{ id: 1, label: 'Allow once', effect: 'allow', lasts: { kind: 'thisRequest' } },
+				{ id: 2, label: 'Decline', effect: 'decline', lasts: { kind: 'thisRequest' } },
+			],
+		},
+		state: { kind: 'waiting', status: 'pending' },
+		window: { raisedAt: '2029-12-31T23:00:00Z', deadline: '2099-01-01T00:00:00Z' },
+	}));
+}
+
+function answerDirectoryRead({ call, body }: { call: string; body: unknown }): StandInCallResult {
+	switch (call) {
+		case 'listOrganizationMachines':
+		case 'listOrganizationWorkspaces':
+		case 'readOrganizationChangeRecords':
+		case 'fetchPersonInbox':
+		case 'listWorkspaceThreads': {
+			personLinkCalls[call].body.parse(body);
+			const replies = {
+				listOrganizationMachines: { machines: [], next: null },
+				listOrganizationWorkspaces: {
+					workspaces: [
+						{
+							workspace: {
+								workspaceId: '019a3dce-2000-7000-8000-0000000000c1',
+								name: 'Design',
+								description: '',
+								state: 'active',
+							},
+							callerMembership: 'activeManager',
+						},
+					],
+					next: null,
+				},
+				readOrganizationChangeRecords: { result: 'records', records: [], next: null },
+				fetchPersonInbox: { items: [], next: null },
+				listWorkspaceThreads: { threads: [], next: null },
+			};
+			return { kind: 'handled', body: personLinkCalls[call].answer.parse(replies[call]) };
+		}
+		default:
+			return { kind: 'fallthrough' };
+	}
+}
+
+async function seedDirectory(
+	harness: Awaited<ReturnType<typeof startLocalAuthHarness>>,
+): Promise<string> {
+	await signInConfirmedPeopleBrowser({ harness, email: 'owner@example.invalid' });
+	const organizationId = await ensureLocalOwnerOrganization(harness);
+	const bootstrap = await harness.auth('/api/auth/owner/bootstrap', {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: '{}',
+	});
+	if (!bootstrap.ok || !(await peoplePost(harness, 'set-active', { organizationId })).ok)
+		throw new Error('Owner organization bootstrap failed');
+	await harness.settleDeferredWork();
+	harness.centralProvisioning.replyWith('provisioned');
+	const member = 'bob@example.invalid';
+	await [
+		'browser-member-001@example.invalid',
+		'sam@example.invalid',
+		'lee@example.invalid',
+		member,
+	].reduce(async (previous, email) => {
+		await previous;
+		await inviteLocalPerson({ ...harness, email });
+	}, Promise.resolve());
+	const ownerCookie = harness.cookie();
+	await signInConfirmedPeopleBrowser({ harness, email: member });
+	await acceptLocalInvitations({ ...harness, email: member });
+	await harness.settleDeferredWork();
+	return ownerCookie;
+}
+
+export async function withUiTasteTarget<Result>(
+	host: Host,
+	exercise: (target: Target) => Promise<Result>,
+): Promise<Result> {
+	const central = await startStandInCentralApprovals({
+		views: waitingApprovals(),
+		endedAt: '2030-01-01T00:00:00Z',
+		onCall: answerDirectoryRead,
+	});
+	try {
+		const harness = await startLocalAuthHarness({
+			host,
+			turnstileSecret: 'published-test',
+			centralWebSocketOrigin: central.webSocketOrigin,
+		});
+		try {
+			const ownerCookie = await seedDirectory(harness);
+			const result = await exercise({
+				host: harness.signInHost,
+				issuer: harness.issuer,
+				ownerCookie,
+			});
+			if (central.violations.length > 0)
+				throw new Error('Central rejected a storyboard protocol frame');
+			return result;
+		} finally {
+			await harness.close();
+		}
+	} finally {
+		await central.close();
+	}
+}
+
+export async function withUiTasteBrowser<Result>(
+	target: Target,
+	options: { engine: Engine; timeoutMs: number },
+	exercise: (session: BrowserTarget) => Promise<Result>,
+): Promise<Result> {
+	const { engine, timeoutMs } = options;
+	let browser: Browser;
+	try {
+		browser = await (engine === 'webkit' ? webkit : chromium).launch({ timeout: timeoutMs });
+	} catch (error) {
+		throw classifyLaunchError(engine, error);
+	}
+	try {
+		return await exercise({ ...target, browser, engine, timeoutMs });
+	} finally {
+		await browser.close();
+	}
+}
+
+async function waitForRoute(page: Page, journey: JourneyName): Promise<void> {
+	switch (journey) {
+		case 'sign-in-landing':
+			await page.locator('[data-sign-in-island-mounted] [data-sb-view="sign-in-card"]').waitFor();
+			break;
+		case 'approvals':
+			await page.locator('[data-approval-row]').nth(7).waitFor();
+			break;
+		case 'workspaces':
+			await page.locator('[data-sb-view="boards-inbox"]').waitFor();
+			await page
+				.locator('[data-sb-view="boards-inbox"] [data-boards-segment="Inbox"]')
+				.filter({ hasText: /Inbox\s*0$/u })
+				.waitFor();
+			break;
+		case 'people':
+			await page
+				.getByRole('button', { name: 'Look up browser-member-001@example.invalid', exact: true })
+				.waitFor();
+			await page
+				.getByRole('button', { name: 'Look up bob@example.invalid', exact: true })
+				.waitFor();
+			break;
+		case 'security':
+			await page
+				.locator('[data-sb-view="security"]:not(:has([aria-busy="true"]))')
+				.getByText('No passkeys yet.', { exact: true })
+				.waitFor();
+			break;
+		case 'machines':
+			await page
+				.locator('main [aria-busy="false"]')
+				.getByText('No machines enrolled yet.', { exact: true })
+				.waitFor();
+			break;
+	}
+	await page.waitForFunction(() => document.fonts.status === 'loaded');
+	await waitAnimationFrames(page, 4);
+}
+
+export interface StoryboardPage {
+	readonly page: Page;
+	readonly errors: { consoleErrors: number; pageErrors: number };
+	readonly expectSingleWebKitScreenshotCspConsole: (armed: boolean) => void;
+}
+
+export async function withStoryboardPage<Result>(
+	target: JourneyTarget,
+	exercise: (session: StoryboardPage) => Promise<Result>,
+): Promise<Result> {
+	const { browser, engine, timeoutMs, journey, viewportProfile, issuer } = target;
+	const { width, height, ...settings } = viewportFor(engine, viewportProfile);
+	const iphone =
+		engine === 'webkit' && viewportProfile === 'phone-portrait'
+			? devices['iPhone 15 Pro']
+			: undefined;
+	if (engine === 'webkit' && viewportProfile === 'phone-portrait' && !iphone)
+		throw new Error('Missing iPhone 15 Pro device profile');
+	const context = await browser.newContext({
+		...iphone,
+		...settings,
+		viewport: { width, height },
+		colorScheme: 'dark',
+		serviceWorkers: 'block',
+	});
+	const deadline = AbortSignal.timeout(timeoutMs);
+	const expire = (): void => {
+		void context.close({ reason: `Storyboard timeout on ${journey}` }).catch(() => undefined);
+	};
+	deadline.addEventListener('abort', expire, { once: true });
+	try {
+		context.setDefaultTimeout(timeoutMs);
+		if (journey !== 'sign-in-landing')
+			await installOrganizationBrowserCookie({
+				page: { context },
+				issuer,
+				cookie: target.ownerCookie,
+			});
+		const page = await context.newPage();
+		const errors = { consoleErrors: 0, pageErrors: 0 };
+		let expectingStyleError = false;
+		const expectSingleWebKitScreenshotCspConsole = (armed: boolean): void => {
+			expectingStyleError = engine === 'webkit' && armed;
+		};
+		page.on('pageerror', () => {
+			errors.pageErrors += 1;
+		});
+		page.on('console', (message) => {
+			if (expectingStyleError && isWebKitScreenshotConsoleError(message.type(), message.text())) {
+				expectingStyleError = false;
+				return;
+			}
+			if (message.type() === 'error') errors.consoleErrors += 1;
+		});
+		if (engine === 'chromium') {
+			const cdp = await context.newCDPSession(page);
+			await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+		}
+		await installPageObservers(page, engine);
+		await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js*', (route) =>
+			route.fulfill({
+				contentType: 'application/javascript',
+				body: 'window.turnstile={render:()=>"fixture-widget",reset:()=>{},execute:()=>{}};window.onSignInTurnstileReady();',
+			}),
+		);
+		const url = new URL(journeyRoutes[journey], issuer);
+		const response = await page.goto(url.href);
+		if (response?.status() !== 200 || new URL(page.url()).pathname !== url.pathname)
+			throw new Error(`Failed to load ${journey}`);
+		await waitForRoute(page, journey);
+		const result = await exercise({ page, errors, expectSingleWebKitScreenshotCspConsole });
+		deadline.throwIfAborted();
+		return result;
+	} finally {
+		deadline.removeEventListener('abort', expire);
+		await context.close();
+	}
+}
+
+async function transition(
+	page: Page,
+	journey: JourneyName,
+	capture: (beat: Beat) => Promise<void>,
+): Promise<void> {
+	const passkeyButton = page.getByRole('button', { name: 'Continue with Passkey', exact: true });
+	const agentInput = page.getByRole('combobox', { name: 'Ask Switchboard' });
+	const queue = page.locator('[data-approval-row]');
+	const selectedRequest =
+		journey === 'approvals' ? await queue.nth(1).getAttribute('data-approval-row') : null;
+	const inbox = page.locator('[data-boards-segment="Inbox"]');
+	const allThreads = page.locator('[data-boards-segment="All"]');
+	switch (journey) {
+		case 'sign-in-landing':
+			await passkeyButton.focus();
+			break;
+		case 'approvals':
+			await queue.nth(1).click();
+			break;
+		case 'workspaces':
+			await allThreads.click();
+			break;
+		case 'machines':
+		case 'security':
+			await page.keyboard.press('Control+k');
+			break;
+		case 'people':
+			await page.getByRole('button', { name: 'Look up bob@example.invalid', exact: true }).click();
+			break;
+	}
+	if (journey !== 'people') await capture('02-mid-transition');
+	switch (journey) {
+		case 'sign-in-landing':
+			await page.locator('[data-sb-view="sign-in-card"] button:focus').waitFor();
+			break;
+		case 'approvals':
+			if (!selectedRequest) throw new Error('Missing approval selection target');
+			await page
+				.locator(
+					`[data-approvals-card-item="${selectedRequest}"][data-approvals-card-selected="true"] [data-sb-approval-card]`,
+				)
+				.waitFor();
+			break;
+		case 'workspaces':
+			await page.locator('[data-boards-segment="All"][aria-selected="true"]').waitFor();
+			break;
+		case 'machines':
+		case 'security':
+			await agentInput.waitFor();
+			break;
+		case 'people':
+			await page
+				.locator('[aria-label="Membership result"]')
+				.filter({ hasText: 'Member · Member' })
+				.waitFor();
+			await page.locator('#membership-email').scrollIntoViewIfNeeded();
+			break;
+	}
+	await waitAnimationFrames(page, 4);
+	await capture('03-settled');
+	switch (journey) {
+		case 'sign-in-landing':
+			await passkeyButton.blur();
+			break;
+		case 'approvals': {
+			const back = page.getByRole('button', { name: 'Back to Queue' });
+			if (await back.isVisible()) await back.click();
+			else {
+				await queue.first().click();
+				await page.locator('[data-approval-row][aria-pressed="true"]').first().waitFor();
+			}
+			await queue.first().waitFor();
+			break;
+		}
+		case 'workspaces':
+			await inbox.click();
+			await page.locator('[data-boards-segment="Inbox"][aria-selected="true"]').waitFor();
+			break;
+		case 'machines':
+		case 'security':
+			await agentInput.press('Escape');
+			await page.locator('[data-agent-openness="folded"]').waitFor({ state: 'attached' });
+			break;
+		case 'people':
+			await page.locator('#membership-email').clear();
+			await page.locator('#membership-email').blur();
+			break;
+	}
+	await restoreScroll(page);
+	await capture('04-return');
+}
+
+async function recordJourney(
+	target: JourneyTarget,
+	evidenceDir: string,
+): Promise<JourneyObservation> {
+	const { journey, engine, viewportProfile } = target;
+	const viewport = viewportFor(engine, viewportProfile);
+	return withStoryboardPage(
+		target,
+		async ({ page, errors, expectSingleWebKitScreenshotCspConsole }) => {
+			const screenshots: Screenshot[] = [];
+			const expectStyleToggle = (armed: boolean): Promise<void> =>
+				page.evaluate(
+					(enabled) => window.switchboardShiftMeter.setExpectWebKitScreenshotStyleToggle(enabled),
+					armed,
+				);
+			const capture = async (beat: Beat): Promise<void> => {
+				const file = `${engine}-${viewportProfile}-${journey}-${beat}.png`;
+				let png: Buffer;
+				try {
+					if (engine === 'webkit') {
+						await expectStyleToggle(true);
+						expectSingleWebKitScreenshotCspConsole(true);
+					}
+					png = await page.screenshot({ type: 'png' });
+				} finally {
+					if (engine === 'webkit') {
+						expectSingleWebKitScreenshotCspConsole(false);
+						await expectStyleToggle(false);
+					}
+				}
+				await writeFile(path.join(evidenceDir, file), png, { mode: 0o600, flag: 'wx' });
+				screenshots.push({ beat, file, byteLength: png.byteLength });
+			};
+			const layout = await observeLayout(page);
+			const { cls: pageLoadCls } = await readShiftWindow(page);
+			await capture('01-before');
+			const scroll = await scrollActiveOwner(page, engine === 'webkit' && viewport.isMobile);
+			if (journey === 'people') await capture('02-mid-transition');
+			await restoreScroll(page);
+			const [framePacing] = await Promise.all([
+				measureFramePacing(page, engine === 'chromium' ? 4 : null),
+				transition(page, journey, capture),
+			]);
+			const { cls: interactionCls, cspViolations } = await readShiftWindow(page);
+			return {
+				journey,
+				engine,
+				viewport,
+				viewportProfile,
+				...layout,
+				...scroll,
+				...errors,
+				cspViolations,
+				pageLoadCls,
+				interactionCls,
+				framePacing,
+				screenshots,
+			};
+		},
+	);
+}
+
+export async function runStoryboard(
+	options: StoryboardOptions,
+): Promise<{ report: UiTasteReport; evidenceDir: string }> {
+	const evidenceDir =
+		options.evidenceDir ?? (await mkdtemp(path.join(tmpdir(), 'switchboard-ui-taste-')));
+	await mkdir(evidenceDir, { recursive: true, mode: 0o700 });
+	const directory = await lstat(evidenceDir);
+	if (
+		!directory.isDirectory() ||
+		(directory.mode & 0o077) !== 0 ||
+		(await readdir(evidenceDir)).length > 0
+	)
+		throw new Error('Use a new or empty private (0700) evidence directory.');
+	return withUiTasteTarget(options.host, async (target) => {
+		const observations: JourneyObservation[] = [];
+		await options.engines.reduce(async (previous, engine) => {
+			await previous;
+			await withUiTasteBrowser(
+				target,
+				{ engine, timeoutMs: options.timeoutMs },
+				async (browser) => {
+					const cases = options.viewportProfiles.flatMap((viewportProfile) =>
+						options.journeys.map((journey) => ({ ...browser, viewportProfile, journey })),
+					);
+					await cases.reduce(async (prior, scenario) => {
+						await prior;
+						try {
+							observations.push(await recordJourney(scenario, evidenceDir));
+						} catch (error) {
+							throw new Error(
+								`${engine} ${scenario.viewportProfile} ${scenario.journey} failed. Evidence in ${evidenceDir}. ${error instanceof Error ? error.message : String(error)}`,
+								{ cause: error },
+							);
+						}
+					}, Promise.resolve());
+				},
+			);
+		}, Promise.resolve());
+		const report = evaluateUiTasteReport(target.host, observations);
+		await writePrivatePerformanceReport(
+			path.join(evidenceDir, 'ui-taste-report.json'),
+			JSON.stringify(report, null, 2) + '\n',
+		);
+		await writePrivatePerformanceReport(
+			path.join(evidenceDir, 'storyboard-index.html'),
+			renderStoryboardContactSheetHtml(report),
+		);
+		return { report, evidenceDir };
+	});
+}
