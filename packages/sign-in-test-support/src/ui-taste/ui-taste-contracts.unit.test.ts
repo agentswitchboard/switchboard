@@ -128,6 +128,34 @@ describe('frame pacing', () => {
 		});
 	}
 
+	it('allows a single frame at the 300 ms limit', (): void => {
+		const framePacing = summarizeFramePacing(frameWindowWithSpikes([300]), 4);
+
+		expect(framePacing).toMatchObject({ sampleCount: 40, p95FrameMs: 16.7, worstFrameMs: 300 });
+		expect(evaluateUiTasteJourney({ ...control, framePacing })).toMatchObject({
+			verdict: 'PASS',
+			failures: [],
+		});
+	});
+
+	it.each([300.01, 300.1, 5000])(
+		'fails a single %s ms freeze even when p95 is 16.7 ms',
+		(freezeMs: number): void => {
+			const framePacing = summarizeFramePacing(frameWindowWithSpikes([freezeMs]), 4);
+
+			expect(framePacing).toMatchObject({
+				sampleCount: 40,
+				p95FrameMs: 16.7,
+				worstFrameMs: freezeMs,
+				droppedFramesOver32Ms: 1,
+			});
+			expect(evaluateUiTasteJourney({ ...control, framePacing })).toMatchObject({
+				verdict: 'FAIL',
+				failures: ['framePacing'],
+			});
+		},
+	);
+
 	it('fails the journey when three of 40 frames exceed 120 ms', (): void => {
 		expect(framePacingSampleCount).toBe(40);
 		const framePacing = summarizeFramePacing(frameWindowWithSpikes([140, 140, 140]), 4);
@@ -166,6 +194,12 @@ describe('storyboard verdicts', () => {
 	it('holds inclusive limits and reports design advisories without failing the run', () => {
 		const row = evaluateUiTasteJourney(control);
 		expect(row).toEqual({ ...control, verdict: 'PASS', failures: [], clsNeedsImprovement: true });
+		expect(
+			evaluateUiTasteJourney({
+				...control,
+				framePacing: { ...control.framePacing, p95FrameMs: 120, worstFrameMs: 300 },
+			}).verdict,
+		).toBe('PASS');
 		expect(evaluateUiTasteJourney({ ...control, pageLoadCls: 0.1 }).clsNeedsImprovement).toBe(
 			false,
 		);
@@ -197,6 +231,13 @@ describe('storyboard verdicts', () => {
 		['pageLoadCls', { ...control, pageLoadCls: 0.25001 }],
 		['framePacing', { ...control, framePacing: { ...control.framePacing, sampleCount: 0 } }],
 		['framePacing', { ...control, framePacing: { ...control.framePacing, p95FrameMs: 120.01 } }],
+		[
+			'framePacing',
+			{
+				...control,
+				framePacing: { ...control.framePacing, p95FrameMs: 16.7, worstFrameMs: 300.01 },
+			},
+		],
 		['consoleErrors', { ...control, consoleErrors: 1 }],
 		['pageErrors', { ...control, pageErrors: 1 }],
 		['cspViolations', { ...control, cspViolations: 1 }],
