@@ -108,7 +108,7 @@ function composer(state: 'open' | 'minimized'): ReactElement {
 }
 
 it.each(controlsViewports)(
-	'sizes editable controls and keeps one visible member email at $width px',
+	'sizes editable controls and keeps one email lookup in the three-column Members table at $width px',
 	async ({ width, height, phone }): Promise<void> => {
 		await page.viewport(width, height);
 		const emailForm = { email: '', invalid: false, onEmailChange: vi.fn(), onSubmit: vi.fn() };
@@ -172,9 +172,21 @@ it.each(controlsViewports)(
 			expect(
 				requiredElement('[data-agent-ask-row] > input').getBoundingClientRect().height,
 			).toBeGreaterThanOrEqual(36);
-		const email = page.getByRole('button', { name: 'Look up ada@example.invalid' });
+		const members = page.getByRole('table', { name: 'Members' });
+		const email = members.getByRole('button', { name: 'Look up ada@example.invalid' });
+		expect(email.elements()).toHaveLength(1);
 		await expect.element(email).toBeVisible();
-		expect(email.element().closest('td')?.cellIndex).toBe(phone ? 0 : 1);
+		expect(email.element().closest('td')?.cellIndex).toBe(1);
+		expect(
+			Array.from(members.element().querySelectorAll('thead th')).map((cell) =>
+				cell.textContent?.trim(),
+			),
+		).toEqual(['Name', 'Email', 'Role']);
+		expect(
+			Array.from(members.element().querySelectorAll('tbody td')).map((cell) =>
+				cell.textContent?.trim(),
+			),
+		).toEqual(['Ada', 'ada@example.invalid', 'Member']);
 		expectPageFits();
 	},
 );

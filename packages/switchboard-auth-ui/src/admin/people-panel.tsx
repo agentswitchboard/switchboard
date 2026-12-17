@@ -1,4 +1,3 @@
-import { useWorkbenchTier } from '@agent-collaboration/switchboard-ui';
 import { Alert, AlertDescription } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Badge } from '@agent-collaboration/switchboard-ui/ui/badge';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
@@ -126,8 +125,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 	);
 	const membersError = props.membersLoading ? null : (props.membersErrorMessage ?? null);
 	const invitationsError = !props.membersLoading && props.invitationsUnavailable === true;
-	const stackEmailUnderName = useWorkbenchTier(undefined) === 'phone' && !hasExtendedColumns;
-	const memberColumnCount = hasExtendedColumns ? 4 : stackEmailUnderName ? 2 : 3;
+	const memberColumnCount = hasExtendedColumns ? 4 : 3;
 
 	return (
 		<div data-sb-view="people" className="flex flex-col gap-5">
@@ -180,7 +178,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 								) : (
 									<>
 										<TableHead>Name</TableHead>
-										{stackEmailUnderName ? null : <TableHead>Email</TableHead>}
+										<TableHead>Email</TableHead>
 										<TableHead>Role</TableHead>
 									</>
 								)}
@@ -290,11 +288,8 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 												props.onLookupEmail?.(member.email);
 											}}
 										>
-											<TableCell weight="medium">
-												{member.name}
-												{stackEmailUnderName ? <div className="mt-0.5">{emailCell}</div> : null}
-											</TableCell>
-											{stackEmailUnderName ? null : <TableCell>{emailCell}</TableCell>}
+											<TableCell weight="medium">{member.name}</TableCell>
+											<TableCell>{emailCell}</TableCell>
 											<TableCell>
 												<div className="flex items-center justify-between gap-2">
 													<Badge variant="neutral">{member.roleLabel}</Badge>
