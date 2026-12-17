@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+	framePacingSampleCount,
 	initializePageObservers,
 	isWebKitScreenshotConsoleError,
+	summarizeFramePacing,
 } from '#sign-in-test-support/ui-taste/ui-taste-browser-probes';
 import {
 	beats,
@@ -97,6 +99,68 @@ const control = {
 	cspViolations: 0,
 	screenshots: beats.map((beat) => ({ beat, file: `people-${beat}.png`, byteLength: 120 })),
 } satisfies JourneyObservation;
+
+function frameWindowWithSpikes(spikes: readonly number[]): number[] {
+	const regularFrames = Array.from(
+		{ length: framePacingSampleCount - spikes.length },
+		(): number => 16.7,
+	);
+	return [...spikes, ...regularFrames];
+}
+
+describe('frame pacing', () => {
+	for (const spikes of [[166.7], [166.7, 149.9]]) {
+		it(`reports spikes of ${spikes.join(' and ')} ms without failing p95`, (): void => {
+			const framePacing = summarizeFramePacing(frameWindowWithSpikes(spikes), 4);
+
+			expect(framePacing).toMatchObject({
+				sampleCount: 40,
+				p50FrameMs: 16.7,
+				p95FrameMs: 16.7,
+				worstFrameMs: 166.7,
+				droppedFramesOver32Ms: spikes.length,
+				cpuThrottleRate: 4,
+			});
+			expect(evaluateUiTasteJourney({ ...control, framePacing })).toMatchObject({
+				verdict: 'PASS',
+				failures: [],
+			});
+		});
+	}
+
+	it('fails the journey when three of 40 frames exceed 120 ms', (): void => {
+		expect(framePacingSampleCount).toBe(40);
+		const framePacing = summarizeFramePacing(frameWindowWithSpikes([140, 140, 140]), 4);
+
+		expect(framePacing.p95FrameMs).toBe(140);
+		expect(evaluateUiTasteJourney({ ...control, framePacing })).toMatchObject({
+			verdict: 'FAIL',
+			failures: ['framePacing'],
+		});
+	});
+
+	it('fails the journey when the probe returns no samples', (): void => {
+		const framePacing = summarizeFramePacing([], 4);
+
+		expect(framePacing.sampleCount).toBe(0);
+		expect(evaluateUiTasteJourney({ ...control, framePacing })).toMatchObject({
+			verdict: 'FAIL',
+			failures: ['framePacing'],
+		});
+	});
+
+	it('uses all elapsed time for FPS and counts only intervals above 32 ms as dropped', (): void => {
+		expect(summarizeFramePacing([48, 10, 32, 10], null)).toEqual({
+			sampleCount: 4,
+			p50FrameMs: 10,
+			p95FrameMs: 48,
+			worstFrameMs: 48,
+			droppedFramesOver32Ms: 1,
+			effectiveFps: 40,
+			cpuThrottleRate: null,
+		});
+	});
+});
 
 describe('storyboard verdicts', () => {
 	it('holds inclusive limits and reports design advisories without failing the run', () => {
