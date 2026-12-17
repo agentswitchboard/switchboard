@@ -23,7 +23,7 @@ const LAYOUT_VIEWPORTS = [
 ] as const;
 /** Phones scroll the window; from 640px the shell's main view scrolls under its 52px top bar. */
 const SCROLLING_VIEWPORTS = [
-	{ label: 'phone', viewport: PHONE_VIEWPORT, scroller: 'window', pinnedTop: 0 },
+	{ label: 'phone', viewport: PHONE_VIEWPORT, scroller: 'window', pinnedTop: 52 },
 	{ label: 'desktop', viewport: DESKTOP_VIEWPORT, scroller: 'main', pinnedTop: 52 },
 ] as const;
 const COLLAPSE_DELAY_MS = 120;

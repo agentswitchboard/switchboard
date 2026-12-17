@@ -241,7 +241,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 		filters.machine.length > 0 ||
 		filters.workspace.length > 0;
 	return (
-		<div className="flex min-h-full min-w-0 flex-1 flex-col p-3 max-sm:phone-main-bottom-clearance">
+		<div className="flex min-h-full min-w-0 flex-1 flex-col p-3">
 			{props.header}
 			<Tabs
 				value={status}
@@ -267,7 +267,7 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 					</TabsTrigger>
 				</TabsList>
 			</Tabs>
-			<label className="my-2 flex h-trigger min-w-0 items-center gap-2 rounded-md border border-wb-border bg-wb-input px-2.5 text-faint-foreground focus-within:border-primary">
+			<label className="my-2 flex min-h-9 sm:h-trigger min-w-0 items-center gap-2 rounded-md border border-wb-border bg-wb-input px-2.5 text-faint-foreground focus-within:border-primary">
 				<SearchIcon className="size-4 shrink-0" aria-hidden="true" />
 				<input
 					type="search"

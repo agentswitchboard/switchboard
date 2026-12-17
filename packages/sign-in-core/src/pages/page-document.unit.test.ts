@@ -112,6 +112,16 @@ const routes = [
 	readonly state: SignInIslandState;
 }[];
 
+it('covers the safe area without restricting pinch zoom', () => {
+	const { html } = pageDocument({ title: 'Approvals', state: approvals, nonce, challenge: 'none' });
+	const page = new DOMParser().parseFromString(html, 'text/html');
+	const viewports = page.querySelectorAll('meta[name="viewport"]');
+	expect(viewports).toHaveLength(1);
+	expect(viewports[0]?.getAttribute('content')).toBe(
+		'width=device-width, initial-scale=1, viewport-fit=cover',
+	);
+});
+
 it.each(routes)(
 	'serves the $entry module under the page nonce on $route',
 	({ route, entry, state }) => {

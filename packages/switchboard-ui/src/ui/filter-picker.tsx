@@ -23,7 +23,9 @@ export function FilterBar({
 		<div
 			data-slot="filter-bar"
 			className={
-				sticky ? 'sticky top-0 z-20 -mx-1 bg-background/90 px-1 pt-2 backdrop-blur-md' : undefined
+				sticky
+					? 'sticky sb-sticky-under-phone-topbar z-20 -mx-1 bg-background/90 px-1 pt-2 backdrop-blur-md'
+					: undefined
 			}
 		>
 			<div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border pb-3">

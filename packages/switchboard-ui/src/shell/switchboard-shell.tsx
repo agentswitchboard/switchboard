@@ -363,56 +363,58 @@ function PhoneTopBar(props: {
 		<header
 			data-sb-top-bar="phone"
 			className={cn(
-				'flex h-13 items-center justify-between gap-2 border-b border-border-subtle bg-rail px-3',
+				'sticky top-0 z-30 phone-top-bar-safe-area bg-rail/95 backdrop-blur',
 				responsive ? 'sm:hidden' : '',
 			)}
 		>
-			<div className="flex min-w-0 items-center gap-1.5">
-				<IconTooltip label="Menu" side="bottom">
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon"
-						aria-label="Open menu"
-						data-sb-phone-overflow-count={
-							props.overflowCount > 0 ? String(props.overflowCount) : undefined
-						}
-						onClick={onOpenMenu}
-					>
-						<MenuIcon aria-hidden="true" />
-					</Button>
-				</IconTooltip>
-				<span data-sb-page-title="" className="truncate text-sm font-semibold text-foreground">
-					{activeLabel}
-				</span>
-			</div>
-			<div className="flex shrink-0 items-center gap-2">
-				{props.pendingCount > 0 ? (
-					<PendingApprovalsChip
-						pendingCount={props.pendingCount}
-						{...(props.approvalsHref === undefined ? {} : { href: props.approvalsHref })}
-						onSelectRoute={props.onSelectRoute}
-					/>
-				) : null}
-				{onOpenCommandBar !== undefined ? (
-					<IconTooltip label={agentOpen ? 'Fold agent' : 'Ask Switchboard'} side="bottom">
-						<button
+			<div className="flex h-topbar items-center justify-between gap-2 border-b border-border-subtle px-3">
+				<div className="flex min-w-0 items-center gap-1.5">
+					<IconTooltip label="Menu" side="bottom">
+						<Button
 							type="button"
-							data-sb-agent-trigger={agentOpen ? 'open' : 'resting'}
-							aria-expanded={agentOpen}
-							aria-label={agentOpen ? 'Fold agent' : 'Ask Switchboard'}
-							className={cn(
-								'grid size-8 shrink-0 place-items-center rounded-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-								agentOpen
-									? 'border-wb-border-selected bg-primary-tint text-primary-text'
-									: 'border-border-strong bg-input text-faint-foreground',
-							)}
-							onClick={handleCommandClick}
+							variant="ghost"
+							size="icon"
+							aria-label="Open menu"
+							data-sb-phone-overflow-count={
+								props.overflowCount > 0 ? String(props.overflowCount) : undefined
+							}
+							onClick={onOpenMenu}
 						>
-							<CommandIcon className="size-4" aria-hidden="true" />
-						</button>
+							<MenuIcon aria-hidden="true" />
+						</Button>
 					</IconTooltip>
-				) : null}
+					<span data-sb-page-title="" className="truncate text-sm font-semibold text-foreground">
+						{activeLabel}
+					</span>
+				</div>
+				<div className="flex shrink-0 items-center gap-2">
+					{props.pendingCount > 0 ? (
+						<PendingApprovalsChip
+							pendingCount={props.pendingCount}
+							{...(props.approvalsHref === undefined ? {} : { href: props.approvalsHref })}
+							onSelectRoute={props.onSelectRoute}
+						/>
+					) : null}
+					{onOpenCommandBar !== undefined ? (
+						<IconTooltip label={agentOpen ? 'Fold agent' : 'Ask Switchboard'} side="bottom">
+							<button
+								type="button"
+								data-sb-agent-trigger={agentOpen ? 'open' : 'resting'}
+								aria-expanded={agentOpen}
+								aria-label={agentOpen ? 'Fold agent' : 'Ask Switchboard'}
+								className={cn(
+									'grid size-8 shrink-0 place-items-center rounded-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+									agentOpen
+										? 'border-wb-border-selected bg-primary-tint text-primary-text'
+										: 'border-border-strong bg-input text-faint-foreground',
+								)}
+								onClick={handleCommandClick}
+							>
+								<CommandIcon className="size-4" aria-hidden="true" />
+							</button>
+						</IconTooltip>
+					) : null}
+				</div>
 			</div>
 		</header>
 	);
@@ -491,14 +493,13 @@ function PhoneNavDrawer(props: {
 						<SheetDescription>Switchboard navigation</SheetDescription>
 					</SheetHeader>
 				</div>
-				<div
-					data-sb-drawer-header=""
-					className="flex h-13 shrink-0 items-center justify-between border-b border-border-subtle px-4"
-				>
-					<BrandMark />
-					<SheetClose aria-label="Close menu" render={<Button variant="secondary" size="icon" />}>
-						<XIcon aria-hidden="true" />
-					</SheetClose>
+				<div data-sb-drawer-header="" className="phone-top-bar-safe-area shrink-0">
+					<div className="flex h-topbar items-center justify-between border-b border-border-subtle px-4">
+						<BrandMark />
+						<SheetClose aria-label="Close menu" render={<Button variant="secondary" size="icon" />}>
+							<XIcon aria-hidden="true" />
+						</SheetClose>
+					</div>
 				</div>
 				<div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
 					<OrganizationHeader shell={shell} onAfterSelect={closeDrawer} />
@@ -552,12 +553,14 @@ function PhoneNavDrawer(props: {
 function mainViewClassName(mode: ShellChromeMode, fullBleed: boolean): string {
 	switch (mode) {
 		case 'phone':
-			return 'phone-main-bottom-clearance px-3.5 pt-3.5';
+			return fullBleed
+				? 'phone-main-bottom-clearance px-0 pt-0'
+				: 'phone-main-bottom-clearance px-3.5 pt-3.5';
 		case 'desktop':
 			return fullBleed ? 'h-full min-h-0 overflow-hidden p-0' : 'min-h-0 overflow-y-auto px-10';
 		case 'responsive':
 			return fullBleed
-				? 'phone-main-bottom-clearance px-4 pt-5 sm:h-full sm:min-h-0 sm:overflow-hidden sm:p-0'
+				? 'phone-main-bottom-clearance px-0 pt-0 sm:h-full sm:min-h-0 sm:overflow-hidden sm:p-0'
 				: 'phone-main-bottom-clearance px-4 pt-5 sm:min-h-0 sm:overflow-y-auto sm:px-10 sm:pt-0 sm:pb-0';
 	}
 }

@@ -429,25 +429,21 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 					confirmation.decision,
 				);
 
-	const refresh = (
-		<RefreshApprovals
-			refreshing={refreshing}
-			onRefresh={(): void => {
-				const link = linkRef.current;
-				if (link === null) return;
-				setNotice(null);
-				sessionApprovals.clearNotice();
-				setRefreshing(true);
-				setFocusRefreshToken((current) => current + 1);
-				void reload(link);
-			}}
-		/>
+	function refreshApprovals(): void {
+		const link = linkRef.current;
+		if (link === null) return;
+		setNotice(null);
+		sessionApprovals.clearNotice();
+		setRefreshing(true);
+		setFocusRefreshToken((current) => current + 1);
+		void reload(link);
+	}
+	const refresh = <RefreshApprovals refreshing={refreshing} onRefresh={refreshApprovals} />;
+	const compactRefresh = (
+		<RefreshApprovals compactOnPhone refreshing={refreshing} onRefresh={refreshApprovals} />
 	);
 	return (
-		<div
-			ref={attachInbox}
-			className="flex min-h-0 min-w-0 flex-1 flex-col max-sm:fixed max-sm:inset-x-0 max-sm:top-topbar max-sm:bottom-0"
-		>
+		<div ref={attachInbox} className="flex min-h-0 min-w-0 flex-1 flex-col">
 			{props.refreshSlot
 				? createPortal(refresh, props.refreshSlot)
 				: props.refreshSlot === undefined
@@ -502,7 +498,7 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 				phoneControls={
 					<>
 						{props.phoneViewSwitch}
-						{props.refreshSlot === undefined ? null : refresh}
+						{props.refreshSlot === undefined ? null : compactRefresh}
 					</>
 				}
 				{...(agentFilter ? { agentFilterLabel: agentFilter } : {})}

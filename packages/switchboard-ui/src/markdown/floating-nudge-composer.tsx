@@ -106,7 +106,7 @@ function MinimizedComposePill(props: {
 	return (
 		<div
 			data-sb-compose-state="minimized"
-			className="fixed inset-x-3 bottom-16 z-40 flex min-w-0 items-center gap-1 rounded-full border border-border bg-card py-1 pr-1 pl-1 shadow-xl md:inset-x-auto md:right-4 md:bottom-4"
+			className="fixed inset-x-3 sb-phone-above-tab-bar z-40 flex min-w-0 items-center gap-1 rounded-full border border-border bg-card py-1 pr-1 pl-1 shadow-xl md:inset-x-auto md:right-4 md:bottom-4"
 		>
 			{/* A raw button: unlike <Button> it may shrink, so a long title truncates in the pill. */}
 			<button
@@ -196,7 +196,7 @@ export function FloatingNudgeComposer({
 		<section
 			aria-label={title}
 			data-sb-compose-state="open"
-			className="fixed inset-x-0 bottom-0 z-40 flex flex-col gap-3 rounded-t-lg border border-border bg-card p-3 shadow-xl md:inset-x-auto md:right-4 md:bottom-4 md:w-md md:rounded-lg"
+			className="fixed inset-x-0 bottom-0 phone-tab-bar-safe-area sb-phone-sheet-max-h overflow-y-auto md:max-h-none md:pb-3 z-40 flex flex-col gap-3 rounded-t-lg border border-border bg-card p-3 shadow-xl md:inset-x-auto md:right-4 md:bottom-4 md:w-md md:rounded-lg"
 		>
 			<header className="flex min-w-0 items-start gap-2">
 				<div className="min-w-0 flex-1">
