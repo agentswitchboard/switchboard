@@ -38,6 +38,7 @@ import {
 	viewportFor,
 	type Beat,
 	type Engine,
+	type FramePacing,
 	type JourneyName,
 	type JourneyObservation,
 	type Screenshot,
@@ -347,11 +348,9 @@ export async function withStoryboardPage<Result>(
 	}
 }
 
-async function transition(
-	page: Page,
-	journey: JourneyName,
-	capture: (beat: Beat) => Promise<void>,
-): Promise<void> {
+type CaptureBeat = (beat: Beat) => Promise<void>;
+
+async function transition(page: Page, journey: JourneyName, capture: CaptureBeat): Promise<void> {
 	const passkeyButton = page.getByRole('button', { name: 'Continue with Passkey', exact: true });
 	const agentInput = page.getByRole('combobox', { name: 'Ask Switchboard' });
 	const queue = page.locator('[data-approval-row]');
@@ -439,6 +438,26 @@ async function transition(
 	await capture('04-return');
 }
 
+interface TransitionSteps {
+	readonly sampleFrames: () => Promise<FramePacing>;
+	readonly runTransition: (capture: CaptureBeat) => Promise<void>;
+	readonly readShifts: () => ReturnType<typeof readShiftWindow>;
+	readonly capture: CaptureBeat;
+}
+
+const noOpCapture = (): Promise<void> => Promise.resolve();
+
+export async function measureIsolatedTransition(
+	steps: TransitionSteps,
+): Promise<Pick<JourneyObservation, 'framePacing' | 'interactionCls' | 'cspViolations'>> {
+	// Measure the first interaction before PNG readback and encoding can stall a frame.
+	const [framePacing] = await Promise.all([steps.sampleFrames(), steps.runTransition(noOpCapture)]);
+	const { cls: interactionCls } = await steps.readShifts();
+	await steps.runTransition(steps.capture);
+	const { cspViolations } = await steps.readShifts();
+	return { framePacing, interactionCls, cspViolations };
+}
+
 async function recordJourney(
 	target: JourneyTarget,
 	evidenceDir: string,
@@ -478,11 +497,14 @@ async function recordJourney(
 			const scroll = await scrollActiveOwner(page, engine === 'webkit' && viewport.isMobile);
 			if (journey === 'people') await capture('02-mid-transition');
 			await restoreScroll(page);
-			const [framePacing] = await Promise.all([
-				measureFramePacing(page, engine === 'chromium' ? 4 : null),
-				transition(page, journey, capture),
-			]);
-			const { cls: interactionCls, cspViolations } = await readShiftWindow(page);
+			const measurements = await measureIsolatedTransition({
+				sampleFrames: (): Promise<FramePacing> =>
+					measureFramePacing(page, engine === 'chromium' ? 4 : null),
+				runTransition: (captureBeat: CaptureBeat): Promise<void> =>
+					transition(page, journey, captureBeat),
+				readShifts: (): ReturnType<typeof readShiftWindow> => readShiftWindow(page),
+				capture,
+			});
 			return {
 				journey,
 				engine,
@@ -491,10 +513,8 @@ async function recordJourney(
 				...layout,
 				...scroll,
 				...errors,
-				cspViolations,
+				...measurements,
 				pageLoadCls,
-				interactionCls,
-				framePacing,
 				screenshots,
 			};
 		},

@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import { useControlledSignInClock } from '#sign-in-test-support/test-fixtures/controlled-node-test-clock';
 import {
+	framePacingSampleCount,
 	measureFramePacing,
 	observeLayout,
 	readShiftWindow,
@@ -52,7 +53,12 @@ it('writes four private Chromium frames per journey, the full JSON and a linked 
 		expect(
 			report.journeys
 				.filter((row) => row.verdict === 'FAIL')
-				.map((row) => [row.journey, row.viewportProfile, row.failures]),
+				.map((row) => ({
+					journey: row.journey,
+					viewportProfile: row.viewportProfile,
+					failures: row.failures,
+					framePacing: row.framePacing,
+				})),
 		).toEqual([]);
 		expect(report.verdict).toBe('PASS');
 		const json = path.join(evidenceDir, 'ui-taste-report.json');
@@ -66,7 +72,7 @@ it('writes four private Chromium frames per journey, the full JSON and a linked 
 			report.journeys.map(async (row) => {
 				expect(row.screenshots.map((shot) => shot.beat)).toEqual(beats);
 				expect(row.pageLoadCls).not.toBeNull();
-				expect(row.framePacing.sampleCount).toBe(16);
+				expect(row.framePacing.sampleCount).toBe(framePacingSampleCount);
 				expect(row.framePacing.cpuThrottleRate).toBe(4);
 				if (row.journey === 'people') expect(row.checkedEmails).toBeGreaterThanOrEqual(5);
 				await Promise.all(
@@ -199,7 +205,8 @@ it('P1–P9 reject isolated faults on the served pages without bypassing CSP', a
 					if (viewportProfile === 'phone-portrait') expect(layout.deadVoidGapPx).toBe(0);
 					expect(errors).toEqual({ consoleErrors: 0, pageErrors: 0 });
 					if (fault === 'P4' || fault === 'P5') await checkScrollControl(page, viewportProfile);
-					if (fault === 'P9') expect((await measureFramePacing(page, 4)).sampleCount).toBe(16);
+					if (fault === 'P9')
+						expect((await measureFramePacing(page, 4)).sampleCount).toBe(framePacingSampleCount);
 					expect(await page.evaluate(() => window.switchboardShiftMeter.cspViolations)).toBe(0);
 					await injectFault(page, fault);
 					const result = await observeLayout(page);

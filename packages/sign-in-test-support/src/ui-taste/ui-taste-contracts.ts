@@ -168,7 +168,11 @@ export function evaluateUiTasteJourney(observation: JourneyObservation): Journey
 	if ((row.engine === 'webkit' && row.viewport.isMobile) !== (row.scrollMechanism === 'scrollBy'))
 		failures.push('scrollMechanism');
 	if (row.pageLoadCls !== null && row.pageLoadCls > 0.25) failures.push('pageLoadCls');
-	if (row.framePacing.sampleCount === 0 || row.framePacing.p95FrameMs > 120)
+	if (
+		row.framePacing.sampleCount === 0 ||
+		row.framePacing.p95FrameMs > 120 ||
+		row.framePacing.worstFrameMs > 300
+	)
 		failures.push('framePacing');
 	if (row.consoleErrors > 0) failures.push('consoleErrors');
 	if (row.pageErrors > 0) failures.push('pageErrors');

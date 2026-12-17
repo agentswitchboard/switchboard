@@ -36,13 +36,13 @@ Defaults:
 
 Exit codes: `0` when every journey passes; `1` on a journey failure, invalid arguments, or a missing prerequisite.
 
-The same runner backs `packages/sign-in-test-support/src/ui-taste/ui-flow-storyboard.host.e2e.test.ts` (selectable `SIGN_IN_TEST_HOST=cloudflare` or `node`, Chromium `phone-portrait` and `desktop` across all six journeys, plus permanent CSP-safe CSSOM/DOM sensitivity probes `P1`–`P9` confirming `0` CSP violations and RED→GREEN detection for every hard-fail probe). Unit tests for verdict evaluation, WebKit `null` fields, HTML escaping and viewport definitions live in `packages/sign-in-test-support/src/ui-taste/ui-taste-contracts.unit.test.ts`.
+The same runner backs `packages/sign-in-test-support/src/ui-taste/ui-flow-storyboard.host.e2e.test.ts` (selectable `SIGN_IN_TEST_HOST=cloudflare` or `node`, Chromium `phone-portrait` and `desktop` across all six journeys, plus permanent CSP-safe CSSOM/DOM sensitivity probes `P1`–`P9` confirming `0` CSP violations and RED→GREEN detection for every hard-fail probe). Unit tests for verdict evaluation, WebKit `null` fields, HTML escaping and viewport definitions live in `packages/sign-in-test-support/src/ui-taste/ui-taste-contracts.unit.test.ts`, and two-pass frame-pacing isolation sequencing unit tests live in `packages/sign-in-test-support/src/ui-taste/ui-taste-runner.unit.test.ts`.
 
 ## Journeys, viewports and engines
 
 ### Six real journeys
 
-Before sampling `pageLoadCls` and capturing `01-before`, every journey waits for its route readiness landmark, `document.fonts.status === 'loaded'`, and 4 `requestAnimationFrame`s so initial load and async WebSocket hydration settle cleanly inside `pageLoadCls`. After `01-before`, the runner exercises the active scroll owner (`scrollActiveOwner`), resets scroll to zero (`restoreScroll`), and runs 16-frame RAF pacing (`measureFramePacing`) concurrently with the journey transition (`02-mid-transition`, `03-settled`, `04-return`).
+Before sampling `pageLoadCls` and capturing `01-before`, every journey waits for its route readiness landmark, `document.fonts.status === 'loaded'`, and 4 `requestAnimationFrame`s so initial load and async WebSocket hydration settle cleanly inside `pageLoadCls`. After `01-before`, the runner exercises the active scroll owner (`scrollActiveOwner`), resets scroll to zero (`restoreScroll`), runs 40-frame RAF pacing (`measureFramePacing`) concurrently with a screenshot-free cold transition pass (`interactionCls` drained immediately after), and then runs a second transition pass to capture the `02-mid-transition`, `03-settled`, and `04-return` screenshots (`cspViolations` drained cumulatively afterward) so Playwright PNG readback and compression cannot distort `framePacing`. Consequently, `framePacing` and `interactionCls` describe the first (cold) transition pass, while the captured `02-mid-transition`, `03-settled`, and `04-return` screenshots depict the second (warm) pass.
 
 | Journey | Route & seed | Beat 1 readiness (`01-before`) | Transition (`02-mid-transition` → `03-settled` → `04-return`) |
 | --- | --- | --- | --- |
@@ -80,7 +80,7 @@ Every failure key below turns the journey and overall report verdict to `FAIL`:
    - **Chromium & desktop WebKit (`!(engine === 'webkit' && isMobile)`):** Sends real `page.mouse.wheel(0, 320)` (`scrollMechanism: 'wheel'`) when `scrollable` (`scrollHeight > clientHeight + 40`) and fails if `afterScrollTop <= beforeScrollTop`.
    - **Mobile WebKit (`engine === 'webkit' && isMobile`):** Playwright refuses `mouse.wheel` in mobile WebKit, and programmatic `scrollBy` bypasses `overflow: hidden`, `touch-action` and `overscroll-behavior`. Mobile WebKit therefore uses `owner.scrollBy({ top: 320, behavior: 'instant' })` (`scrollMechanism: 'scrollBy'`) strictly to drive sticky-header checks and filmstrip scroll beats, and reports `scrollChainingTrapped: null` with `scrollChainingNote: 'not-observable-on-mobile-webkit'` (never false-green).
 8. **`pageLoadCls === null || pageLoadCls <= 0.25`:** Core Web Vitals "Poor" cutoff (ignoring entries with `hadRecentInput === true`). WebKit omits `'layout-shift'` from `PerformanceObserver.supportedEntryTypes`, so WebKit reports `pageLoadCls: null` and `interactionCls: null` (never fake `0`).
-9. **`framePacing.sampleCount > 0 && framePacing.p95FrameMs <= 120`:** 16 consecutive `requestAnimationFrame` deltas (`cpuThrottleRate: 4` on Chromium, `null` on WebKit).
+9. **`framePacing.sampleCount > 0 && framePacing.p95FrameMs <= 120 && framePacing.worstFrameMs <= 300`:** 40 consecutive `requestAnimationFrame` deltas (`cpuThrottleRate: 4` on Chromium, `null` on WebKit) separating sustained 95th-percentile pacing (`p95FrameMs <= 120`, failing whenever `>= 3` of 40 frames exceed `120ms`) from the single-frame freeze ceiling (`worstFrameMs <= 300`, failing if even one frame freezes beyond `300ms`).
 10. **`consoleErrors === 0`, `pageErrors === 0`, and `cspViolations === 0`:** Strict `style-src 'self'` CSP is preserved (never `bypassCSP`). Because Playwright `1.61.1`'s WebKit screenshot path (`shouldToggleStyleSheetToSyncAnimations`) briefly inserts an inline `<style>body {}</style>` to sync animations, the runner arms a strict 1-shot guard immediately around each WebKit `page.screenshot()` call matching only `violatedDirective === 'style-src-elem'`, `blockedURI === 'inline'`, `sourceFile === ''`, and the exact stylesheet refusal console message, and immediately disarms it in `finally`. Any other CSP event or console error fails the journey.
 11. **`screenshots`:** All 4 beats (`01-before`, `02-mid-transition`, `03-settled`, `04-return`) written in order with distinct filenames and `byteLength > 0`.
 
@@ -89,7 +89,7 @@ Every failure key below turns the journey and overall report verdict to `FAIL`:
 Never silently ignore advisory signals; evaluate them during visual critique:
 
 - **`clsNeedsImprovement`:** `pageLoadCls !== null && pageLoadCls > 0.1` (Core Web Vitals "Needs Improvement" band).
-- **`interactionCls`:** Layout shifts across Beats 2–4 (`null` on WebKit).
+- **`interactionCls`:** Layout shifts across the screenshot-free first (cold) transition pass (`null` on WebKit; shifts during the second screenshot-capture pass are drained separately and not merged into `interactionCls`).
 - **`compactTouchTargets`:** At `window.innerWidth < 640`, visible `button, a[href], [role="tab"]` with `width < 44 || height < 44` (`count` plus up to 12 labeled samples).
 - **`framePacing.droppedFramesOver32Ms`, `effectiveFps`, `worstFrameMs`:** Frame smoothness details alongside `p95FrameMs`.
 - **`copySlopFlags`:** Case-insensitive visible-text scan for `lorem ipsum`, `\bTODO:`, `\bundefined\b`, and `\bNaN\b`.
