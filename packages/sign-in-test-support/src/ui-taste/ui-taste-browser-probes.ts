@@ -97,28 +97,46 @@ export async function waitAnimationFrames(page: Page, frames: number): Promise<v
 	);
 }
 
+// With 40 intervals, nearest-rank p95 is the third slowest frame.
+export const framePacingSampleCount = 40;
+
 export async function measureFramePacing(
 	page: Page,
 	cpuThrottleRate: 4 | null,
 ): Promise<FramePacing> {
-	const samples = await page.evaluate(async () => {
+	const samples = await page.evaluate(async (timestampCount: number): Promise<number[]> => {
 		const timestamps: number[] = [];
-		await Array.from({ length: 17 }).reduce<Promise<void>>(async (previous) => {
-			await previous;
-			timestamps.push(await new Promise<number>((resolve) => requestAnimationFrame(resolve)));
-		}, Promise.resolve());
+		await Array.from({ length: timestampCount }).reduce<Promise<void>>(
+			async (previous: Promise<void>): Promise<void> => {
+				await previous;
+				const timestamp = await new Promise<number>((resolve: FrameRequestCallback): void => {
+					requestAnimationFrame(resolve);
+				});
+				timestamps.push(timestamp);
+			},
+			Promise.resolve(),
+		);
 		return timestamps
 			.slice(1)
-			.map((timestamp, index) => timestamp - (timestamps[index] ?? timestamp));
-	});
-	const sorted = samples.toSorted((left, right) => left - right);
-	const elapsed = samples.reduce((sum, value) => sum + value, 0);
+			.map(
+				(timestamp: number, index: number): number => timestamp - (timestamps[index] ?? timestamp),
+			);
+	}, framePacingSampleCount + 1);
+	return summarizeFramePacing(samples, cpuThrottleRate);
+}
+
+export function summarizeFramePacing(
+	samples: readonly number[],
+	cpuThrottleRate: 4 | null,
+): FramePacing {
+	const sorted = samples.toSorted((left: number, right: number): number => left - right);
+	const elapsed = samples.reduce((sum: number, value: number): number => sum + value, 0);
 	return {
 		sampleCount: samples.length,
 		p50FrameMs: sorted[Math.ceil(samples.length * 0.5) - 1] ?? 0,
 		p95FrameMs: sorted[Math.ceil(samples.length * 0.95) - 1] ?? 0,
 		worstFrameMs: sorted.at(-1) ?? 0,
-		droppedFramesOver32Ms: samples.filter((delta) => delta > 32).length,
+		droppedFramesOver32Ms: samples.filter((delta: number): boolean => delta > 32).length,
 		effectiveFps: elapsed > 0 ? (1000 * samples.length) / elapsed : 0,
 		cpuThrottleRate,
 	};
