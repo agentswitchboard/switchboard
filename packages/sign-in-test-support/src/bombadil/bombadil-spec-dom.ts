@@ -74,6 +74,10 @@ export type PageHealth = {
 	readonly bodyTextLength: number;
 };
 
+export function readViewportSize(state: State): { width: number; height: number } {
+	return { width: state.window.innerWidth, height: state.window.innerHeight };
+}
+
 export function readPageHealth(state: State): PageHealth {
 	return {
 		uncaughtExceptions: state.errors.uncaughtExceptions.length,
@@ -112,10 +116,12 @@ export function weightedClickTree(props: {
 		byControl.set(control, group);
 	}
 	const origin = { x: props.view.width / 2, y: props.view.height / 2 };
+	const phone = props.view.width < 640;
+	const distance = phone ? Math.round(props.view.height * 0.55) : 400;
 	const choices: [number, Tree<ActionTemplate>][] = [
 		[1, leaf<ActionTemplate>('Wait')],
-		[1, leaf<ActionTemplate>({ ScrollDown: { origin, distance: 400 } })],
-		[1, leaf<ActionTemplate>({ ScrollUp: { origin, distance: 400 } })],
+		[phone ? 3 : 1, leaf<ActionTemplate>({ ScrollDown: { origin, distance } })],
+		[phone ? 2 : 1, leaf<ActionTemplate>({ ScrollUp: { origin, distance } })],
 	];
 	for (const [control, clicks] of byControl) {
 		choices.push([

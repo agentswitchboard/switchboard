@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
 	surfaceExplorationContracts,
 	type ExplorationRunPurpose,
+	type ExplorationViewportProfile,
 	type ExplorationSurfaceName,
 } from '#sign-in-test-support/bombadil/exploration-evidence';
 import {
@@ -41,8 +42,9 @@ afterAll(async () => {
 async function exploreAndRequirePass(
 	surface: ExplorationSurfaceName,
 	purpose: ExplorationRunPurpose,
-	host: SignInHarnessHost = 'cloudflare',
+	options: { host?: SignInHarnessHost; viewportProfile?: ExplorationViewportProfile } = {},
 ): Promise<void> {
+	const { host = 'cloudflare', viewportProfile = 'desktop' } = options;
 	const hostEvidenceDir = path.join(evidenceDir, host);
 	try {
 		await mkdir(hostEvidenceDir, { recursive: true, mode: 0o700 });
@@ -52,6 +54,7 @@ async function exploreAndRequirePass(
 			timeLimitSeconds,
 			evidenceDir: hostEvidenceDir,
 			host,
+			viewportProfile,
 		});
 		expect(
 			run.verdict,
@@ -60,6 +63,10 @@ async function exploreAndRequirePass(
 			kind: 'pass',
 			summary: expect.any(String),
 		});
+		expect(run.viewportProfile).toBe(viewportProfile);
+		expect(run.viewport).toEqual(
+			viewportProfile === 'phone' ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+		);
 		expect(run.trace.sampledStates).toBeGreaterThan(0);
 		expect(run.reachLog.findings).toEqual([]);
 	} catch (error) {
@@ -73,12 +80,15 @@ async function exploreAndRequirePass(
 }
 
 describe('Bombadil UI exploration', () => {
+	it.each(['sign-in', 'approvals', 'admin'] as const)('%s on a 390×844 phone', async (surface) => {
+		await exploreAndRequirePass(surface, { kind: 'green' }, { viewportProfile: 'phone' });
+	});
 	it('sign-in: the real harness page stays on loopback, keeps its card and takes passkey and keyboard actions', async () => {
 		await exploreAndRequirePass('sign-in', { kind: 'green' });
 	});
 
 	it('sign-in on the Node harness: the same properties hold against Node + SQLite', async () => {
-		await exploreAndRequirePass('sign-in', { kind: 'green' }, 'node');
+		await exploreAndRequirePass('sign-in', { kind: 'green' }, { host: 'node' });
 	});
 
 	it('approvals: tab counts, terminal cards and the workspace filter hold while tabs, filters and decisions are taken', async () => {

@@ -1,0 +1,338 @@
+import type { Page } from 'playwright';
+
+import { readLayoutHealth } from '#sign-in-test-support/bombadil/bombadil-spec-predicates';
+import {
+	layoutSchema,
+	type Engine,
+	type LayoutObservation,
+	type FramePacing,
+	type ScrollObservation,
+} from '#sign-in-test-support/ui-taste/ui-taste-contracts';
+
+interface ShiftMeter {
+	total: number | null;
+	cspViolations: number;
+	setExpectWebKitScreenshotStyleToggle(armed: boolean): void;
+	observer?: PerformanceObserver;
+}
+declare global {
+	interface Window {
+		switchboardShiftMeter: ShiftMeter;
+	}
+}
+
+// Playwright 1.61.1 briefly inserts a "body {}" stylesheet to sync WebKit animations.
+export function isWebKitScreenshotConsoleError(type: string, text: string): boolean {
+	return (
+		type === 'error' &&
+		text ===
+			"Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy."
+	);
+}
+
+/** Playwright serializes this function into each document, so it must be self-contained. */
+export function initializePageObservers(engine: Engine): void {
+	let expectingStyleToggle = false;
+	const meter: ShiftMeter = {
+		total: null,
+		cspViolations: 0,
+		setExpectWebKitScreenshotStyleToggle(armed: boolean): void {
+			expectingStyleToggle = engine === 'webkit' && armed;
+		},
+	};
+	window.switchboardShiftMeter = meter;
+	document.addEventListener('securitypolicyviolation', (event) => {
+		if (
+			expectingStyleToggle &&
+			event.violatedDirective === 'style-src-elem' &&
+			event.blockedURI === 'inline' &&
+			event.sourceFile === ''
+		) {
+			expectingStyleToggle = false;
+			return;
+		}
+		meter.cspViolations += 1;
+	});
+	if (!globalThis.PerformanceObserver?.supportedEntryTypes?.includes('layout-shift')) return;
+	meter.total = 0;
+	meter.observer = new PerformanceObserver((entries) => {
+		for (const entry of entries.getEntries()) {
+			if ('hadRecentInput' in entry && entry.hadRecentInput === true) continue;
+			if ('value' in entry && typeof entry.value === 'number' && meter.total !== null)
+				meter.total += entry.value;
+		}
+	});
+	meter.observer.observe({ type: 'layout-shift', buffered: true });
+}
+
+export async function installPageObservers(page: Page, engine: Engine): Promise<void> {
+	await page.addInitScript(initializePageObservers, engine);
+}
+
+/** Drain queued shifts and start a new window at the beat boundary. */
+export async function readShiftWindow(
+	page: Page,
+): Promise<{ cls: number | null; cspViolations: number }> {
+	return page.evaluate(() => {
+		const meter = window.switchboardShiftMeter;
+		for (const entry of meter.observer?.takeRecords() ?? []) {
+			if ('hadRecentInput' in entry && entry.hadRecentInput === true) continue;
+			if ('value' in entry && typeof entry.value === 'number' && meter.total !== null)
+				meter.total += entry.value;
+		}
+		const cls = meter.total;
+		if (cls !== null) meter.total = 0;
+		return { cls, cspViolations: meter.cspViolations };
+	});
+}
+
+export async function waitAnimationFrames(page: Page, frames: number): Promise<void> {
+	await page.evaluate(
+		(count: number) =>
+			Array.from({ length: count }).reduce<Promise<void>>(async (previous) => {
+				await previous;
+				await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+			}, Promise.resolve()),
+		frames,
+	);
+}
+
+export async function measureFramePacing(
+	page: Page,
+	cpuThrottleRate: 4 | null,
+): Promise<FramePacing> {
+	const samples = await page.evaluate(async () => {
+		const timestamps: number[] = [];
+		await Array.from({ length: 17 }).reduce<Promise<void>>(async (previous) => {
+			await previous;
+			timestamps.push(await new Promise<number>((resolve) => requestAnimationFrame(resolve)));
+		}, Promise.resolve());
+		return timestamps
+			.slice(1)
+			.map((timestamp, index) => timestamp - (timestamps[index] ?? timestamp));
+	});
+	const sorted = samples.toSorted((left, right) => left - right);
+	const elapsed = samples.reduce((sum, value) => sum + value, 0);
+	return {
+		sampleCount: samples.length,
+		p50FrameMs: sorted[Math.ceil(samples.length * 0.5) - 1] ?? 0,
+		p95FrameMs: sorted[Math.ceil(samples.length * 0.95) - 1] ?? 0,
+		worstFrameMs: sorted.at(-1) ?? 0,
+		droppedFramesOver32Ms: samples.filter((delta) => delta > 32).length,
+		effectiveFps: elapsed > 0 ? (1000 * samples.length) / elapsed : 0,
+		cpuThrottleRate,
+	};
+}
+
+export async function observeLayout(page: Page): Promise<LayoutObservation> {
+	const layout = await page.evaluate(readLayoutHealth, undefined);
+	const details = await page.evaluate(() => {
+		const phone = window.innerWidth < 640;
+		const frame = document.querySelector('[data-sb-frame="switchboard-shell"]');
+		const main = document.querySelector('main[data-sb-main]');
+		const tab = document.querySelector(
+			'[data-sb-phone-tab-bar]:not([data-keyboard-hidden="true"])',
+		);
+		const tabBox = tab?.getBoundingClientRect();
+		const deadVoidGapPx =
+			phone &&
+			tab &&
+			tabBox &&
+			tabBox.height > 0 &&
+			tab.checkVisibility({ checkVisibilityCSS: true }) &&
+			main &&
+			frame
+				? Math.max(
+						0,
+						Math.round(
+							tabBox.top -
+								Math.min(main.getBoundingClientRect().bottom, frame.getBoundingClientRect().bottom),
+						),
+					)
+				: null;
+		const cells = [
+			...document.querySelectorAll(
+				'table:is([aria-label="Members"],[aria-label="Pending invitations"],[aria-label="Invitations"]) :is(td,td button)',
+			),
+		].filter((element) => {
+			const box = element.getBoundingClientRect();
+			return (
+				box.width > 0 &&
+				box.height > 0 &&
+				element.checkVisibility({ checkVisibilityCSS: true }) &&
+				!element.closest('[hidden],[aria-hidden="true"]') &&
+				/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(element.textContent.trim())
+			);
+		});
+		const emails = cells.filter(
+			(cell) => !cells.some((child) => child !== cell && cell.contains(child)),
+		);
+		const midWordEmailBreaks: LayoutObservation['midWordEmailBreaks'] = [];
+		for (const email of emails) {
+			const wordBreak = getComputedStyle(email).wordBreak;
+			const walker = document.createTreeWalker(email, NodeFilter.SHOW_TEXT);
+			const range = document.createRange();
+			while (walker.nextNode()) {
+				const segment = walker.currentNode.textContent?.trim();
+				if (!segment) continue;
+				range.selectNodeContents(walker.currentNode);
+				const rectCount = range.getClientRects().length;
+				if (wordBreak === 'break-all' || rectCount > 1)
+					midWordEmailBreaks.push({
+						text: email.textContent.trim(),
+						segment,
+						rectCount,
+						wordBreak,
+					});
+			}
+		}
+		const targets: LayoutObservation['compactTouchTargets']['sample'] = [];
+		if (phone) {
+			for (const element of document.querySelectorAll('button,a[href],[role="tab"]')) {
+				const { width, height } = element.getBoundingClientRect();
+				if (
+					width > 0 &&
+					height > 0 &&
+					(width < 44 || height < 44) &&
+					element.checkVisibility({ checkVisibilityCSS: true }) &&
+					!element.closest('[hidden],[aria-hidden="true"]')
+				) {
+					targets.push({
+						width,
+						height,
+						label: (element.getAttribute('aria-label') ?? element.textContent).trim().slice(0, 100),
+					});
+				}
+			}
+		}
+		const copySlopFlags = [
+			...new Set(
+				document.body.innerText.match(/lorem ipsum|\bTODO:|\bundefined\b|\bNaN\b/giu) ?? [],
+			),
+		];
+		return {
+			deadVoidGapPx,
+			checkedEmails: emails.length,
+			midWordEmailBreaks,
+			compactTouchTargets: { count: targets.length, sample: targets.slice(0, 12) },
+			copySlopFlags,
+		};
+	});
+	return layoutSchema.parse({ ...layout, ...details });
+}
+
+export async function scrollActiveOwner(
+	page: Page,
+	mobileWebKit: boolean,
+): Promise<ScrollObservation> {
+	const owner = await page.evaluateHandle(() => {
+		const root = document.scrollingElement ?? document.documentElement;
+		const main = document.querySelector('[data-sb-frame="switchboard-shell"] main[data-sb-main]');
+		if (window.innerWidth < 640 || !main) return root;
+		let deepest = main;
+		let maxDepth = 0;
+		for (const element of main.querySelectorAll('*')) {
+			if (
+				element.scrollHeight <= element.clientHeight + 40 ||
+				!['auto', 'scroll'].includes(getComputedStyle(element).overflowY) ||
+				!element.checkVisibility({ checkVisibilityCSS: true }) ||
+				!element.clientWidth ||
+				!element.clientHeight
+			)
+				continue;
+			let depth = 0;
+			for (
+				let parent = element.parentElement;
+				parent !== null && parent !== main;
+				parent = parent.parentElement
+			)
+				depth += 1;
+			if (depth + 1 > maxDepth) {
+				deepest = element;
+				maxDepth = depth + 1;
+			}
+		}
+		return deepest;
+	});
+	try {
+		const { scrollable, beforeScrollTop, centerX, centerY } = await owner.evaluate((element) => {
+			const rect = element.getBoundingClientRect();
+			return {
+				scrollable: element.scrollHeight > element.clientHeight + 40,
+				beforeScrollTop: element.scrollTop,
+				centerX: (Math.max(0, rect.left) + Math.min(window.innerWidth, rect.right)) / 2,
+				centerY: (Math.max(0, rect.top) + Math.min(window.innerHeight, rect.bottom)) / 2,
+			};
+		});
+		if (mobileWebKit)
+			await owner.evaluate((element) => element.scrollBy({ top: 320, behavior: 'instant' }));
+		else if (scrollable) {
+			await page.mouse.move(centerX, centerY);
+			await page.mouse.wheel(0, 320);
+		}
+		await waitAnimationFrames(page, 2);
+		const after = await owner.evaluate((element) => {
+			const header = document.querySelector('header[data-sb-top-bar="phone"]');
+			return {
+				afterScrollTop: element.scrollTop,
+				stickyHeaderOcclusionPx:
+					window.innerWidth < 640 &&
+					window.scrollY > 0 &&
+					header &&
+					header.checkVisibility({ checkVisibilityCSS: true })
+						? Math.round(Math.abs(header.getBoundingClientRect().top))
+						: null,
+			};
+		});
+		const readings = { scrollable, beforeScrollTop, ...after };
+		return mobileWebKit
+			? {
+					...readings,
+					scrollMechanism: 'scrollBy',
+					scrollChainingTrapped: null,
+					scrollChainingNote: 'not-observable-on-mobile-webkit',
+				}
+			: {
+					...readings,
+					scrollMechanism: 'wheel',
+					scrollChainingTrapped: scrollable && after.afterScrollTop <= beforeScrollTop,
+					scrollChainingNote: null,
+				};
+	} finally {
+		await owner.dispose();
+	}
+}
+
+export async function restoreScroll(page: Page): Promise<void> {
+	await page.evaluate(() => {
+		const panes = 'main[data-sb-main],main[data-sb-main] *';
+		const top = { top: 0, behavior: 'instant' } as const;
+		return new Promise<void>((resolve, reject) => {
+			let frames = 0;
+			let stableFrames = 0;
+			const scroll = {
+				reset(): boolean {
+					let moved = window.scrollY !== 0 || document.documentElement.scrollTop !== 0;
+					if (frames === 0 || moved) window.scrollTo(top);
+					for (const element of document.querySelectorAll(panes)) {
+						if (element.scrollTop === 0) continue;
+						moved = true;
+						element.scrollTo(top);
+					}
+					return moved;
+				},
+				onFrame(this: void): void {
+					// Wheel momentum can resume after a reset. Only untouched frames count.
+					frames += 1;
+					stableFrames = scroll.reset() ? 0 : stableFrames + 1;
+					if (stableFrames === 4) resolve();
+					else if (frames === 60)
+						reject(new Error('Scroll position did not settle at zero within 60 frames'));
+					else requestAnimationFrame(scroll.onFrame);
+				},
+			};
+			scroll.reset();
+			requestAnimationFrame(scroll.onFrame);
+		});
+	});
+}

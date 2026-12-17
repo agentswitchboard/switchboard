@@ -14,6 +14,8 @@ import { startAdminSurfacesServer } from '#sign-in-test-support/bombadil/admin-s
 import { startApprovalsSurfaceServer } from '#sign-in-test-support/bombadil/approvals-surface-server';
 import {
 	classifyBombadilEnding,
+	explorationViewports,
+	type ExplorationViewportProfile,
 	findReachLogProblems,
 	judgeExplorationRun,
 	parseBombadilTraceJson,
@@ -30,7 +32,7 @@ import {
 import { startSignInSurfaceProxy } from '#sign-in-test-support/bombadil/sign-in-surface-proxy';
 
 export const pinnedBombadilVersion = '0.8.1';
-export const explorationViewport = { width: 1280, height: 800 } as const;
+export const explorationViewport = explorationViewports.desktop;
 
 const bombadilDirectory = fileURLToPath(
 	new URL('../../node_modules/@antithesishq/bombadil/', import.meta.url),
@@ -146,6 +148,8 @@ async function startExplorationTarget(props: {
 }
 
 export interface ExplorationRunRecord {
+	readonly viewportProfile: ExplorationViewportProfile;
+	readonly viewport: (typeof explorationViewports)[ExplorationViewportProfile];
 	readonly surface: ExplorationSurfaceName;
 	readonly purpose: 'green' | 'known-wrong';
 	readonly fault: string | null;
@@ -169,12 +173,15 @@ export interface ExplorationRunRecord {
 export async function runSurfaceExploration(props: {
 	readonly surface: ExplorationSurfaceName;
 	readonly purpose: ExplorationRunPurpose;
+	readonly viewportProfile?: ExplorationViewportProfile;
 	readonly timeLimitSeconds: number;
 	readonly evidenceDir: string;
 	readonly host: SignInHarnessHost;
 }): Promise<ExplorationRunRecord> {
 	const contract = surfaceExplorationContracts[props.surface];
-	const runName = `${props.surface}-${props.purpose.kind}`;
+	const viewportProfile = props.viewportProfile ?? 'desktop';
+	const viewport = explorationViewports[viewportProfile];
+	const runName = `${props.surface}-${viewportProfile}-${props.purpose.kind}`;
 	const tracePath = path.join(props.evidenceDir, `${runName}.bombadil-trace`);
 	const outputLogPath = path.join(props.evidenceDir, `${runName}.log`);
 	const reachLogPath = path.join(props.evidenceDir, `${runName}.reach-log.json`);
@@ -189,9 +196,9 @@ export async function runSurfaceExploration(props: {
 			`${String(props.timeLimitSeconds)}s`,
 			'--exit-on-violation',
 			'--width',
-			String(explorationViewport.width),
+			String(viewport.width),
 			'--height',
-			String(explorationViewport.height),
+			String(viewport.height),
 			'--output-path',
 			tracePath,
 			'--output-path-overwrite',
@@ -219,6 +226,8 @@ export async function runSurfaceExploration(props: {
 		const ending = classifyBombadilEnding(run.output);
 		return {
 			surface: props.surface,
+			viewport,
+			viewportProfile,
 			purpose: props.purpose.kind,
 			fault: props.purpose.kind === 'known-wrong' ? props.purpose.fault.name : null,
 			command: ['bombadil', ...command],
