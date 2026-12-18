@@ -398,6 +398,26 @@ export async function withStoryboardPage<Result>(
 
 type CaptureBeat = (beat: Beat) => Promise<void>;
 
+async function waitForSettledAnimations(page: Page): Promise<void> {
+	await page.evaluate(async () => {
+		const finite = document
+			.getAnimations()
+			.filter(
+				(animation) =>
+					animation.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY,
+			);
+		if (finite.length === 0) return;
+		const deadline = AbortSignal.timeout(500);
+		await Promise.race([
+			Promise.allSettled(finite.map((animation) => animation.finished)),
+			new Promise<void>((resolve) => {
+				deadline.addEventListener('abort', () => resolve(), { once: true });
+			}),
+		]);
+	});
+	await waitAnimationFrames(page, 2);
+}
+
 async function transition(page: Page, journey: JourneyName, capture: CaptureBeat): Promise<void> {
 	const passkeyButton = page.getByRole('button', { name: 'Continue with Passkey', exact: true });
 	const agentInput = page.getByRole('combobox', { name: 'Ask Switchboard' });
@@ -489,6 +509,7 @@ async function transition(page: Page, journey: JourneyName, capture: CaptureBeat
 interface TransitionSteps {
 	readonly sampleFrames: () => Promise<FramePacing>;
 	readonly runTransition: (capture: CaptureBeat) => Promise<void>;
+	readonly waitForSettledAnimations: () => Promise<void>;
 	readonly readShifts: () => ReturnType<typeof readShiftWindow>;
 	readonly capture: CaptureBeat;
 }
@@ -501,7 +522,10 @@ export async function measureIsolatedTransition(
 	// Measure the first interaction before PNG readback and encoding can stall a frame.
 	const [framePacing] = await Promise.all([steps.sampleFrames(), steps.runTransition(noOpCapture)]);
 	const { cls: interactionCls } = await steps.readShifts();
-	await steps.runTransition(steps.capture);
+	await steps.runTransition(async (beat) => {
+		if (beat === '03-settled' || beat === '04-return') await steps.waitForSettledAnimations();
+		await steps.capture(beat);
+	});
 	const { cspViolations } = await steps.readShifts();
 	return { framePacing, interactionCls, cspViolations };
 }
@@ -550,6 +574,7 @@ export async function recordJourney(
 					measureFramePacing(page, engine === 'chromium' ? 4 : null),
 				runTransition: (captureBeat: CaptureBeat): Promise<void> =>
 					transition(page, journey, captureBeat),
+				waitForSettledAnimations: () => waitForSettledAnimations(page),
 				readShifts: (): ReturnType<typeof readShiftWindow> => readShiftWindow(page),
 				capture,
 			});

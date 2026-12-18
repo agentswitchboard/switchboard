@@ -79,19 +79,19 @@
 	& svg {
 		@apply pointer-events-none shrink-0 size-3.5;
 	}
-	[data-slot='tabs-list'][data-layout='workbench'] > & {
+	[data-slot='tabs-list'][data-layout='workbench'] & {
 		@apply min-w-0 flex-auto gap-1 px-2 text-sm sm:text-xs;
 		& svg {
 			@apply size-3;
 		}
 	}
-	[data-slot='tabs-list'][data-variant='underline'] > & {
+	[data-slot='tabs-list'][data-variant='underline'] & {
 		@apply rounded-none px-1;
 	}
-	[data-slot='tabs-list'][data-underline-placement='page'] > & {
+	[data-slot='tabs-list'][data-underline-placement='page'] & {
 		@apply h-9;
 	}
-	[data-slot='tabs-list'][data-underline-placement='topbar'] > & {
+	[data-slot='tabs-list'][data-underline-placement='topbar'] & {
 		@apply h-full;
 	}
 }

@@ -56,7 +56,7 @@ export function TabsList({
 				variant === 'underline'
 					? placement === 'topbar'
 						? 'tabs-underline-topbar'
-						: 'tabs-underline-page'
+						: 'flex w-full tabs-underline-page'
 					: tabsListLayoutClasses[layout],
 				className,
 			)}

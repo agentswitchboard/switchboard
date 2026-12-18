@@ -272,7 +272,14 @@ export async function observeLayout(page: Page): Promise<LayoutObservation> {
 					);
 					if (hit && element.contains(hit)) continue;
 					const chrome = hit?.closest(chromeSelector);
-					const occludedByChrome = chrome && !chrome.contains(element);
+					const chromeRect =
+						chrome && !chrome.contains(element) ? chrome.getBoundingClientRect() : null;
+					const occludedByChrome =
+						chromeRect !== null &&
+						rect.left < chromeRect.right &&
+						rect.right > chromeRect.left &&
+						rect.top < chromeRect.bottom &&
+						rect.bottom > chromeRect.top;
 					if (!occludedByChrome) hitTestMisses += 1;
 				}
 				if (width < 44 || height < 44 || hitTestMisses > 0) {
