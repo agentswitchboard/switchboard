@@ -1,4 +1,5 @@
-import { readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { Page } from 'playwright';
@@ -17,11 +18,13 @@ import {
 } from '#sign-in-test-support/ui-taste/ui-taste-browser-probes';
 import {
 	beats,
+	evaluateUiTasteJourney,
 	journeyNames,
 	uiTasteReportSchema,
 	type ViewportProfile,
 } from '#sign-in-test-support/ui-taste/ui-taste-contracts';
 import {
+	recordJourney,
 	runStoryboard,
 	withUiTasteBrowser,
 	withUiTasteTarget,
@@ -72,6 +75,12 @@ it('writes four private Chromium frames per journey, the full JSON and a linked 
 			report.journeys.map(async (row) => {
 				expect(row.screenshots.map((shot) => shot.beat)).toEqual(beats);
 				expect(row.pageLoadCls).not.toBeNull();
+				expect(row.webFontLoaded.interLoaded).toBe(true);
+				if (row.viewport.width < 640) {
+					expect(row.mobileChromeDensity?.firstContentTopPx).toBeGreaterThanOrEqual(0);
+					if (row.journey === 'approvals' || row.journey === 'workspaces')
+						expect(row.mobileChromeDensity?.orphanActionRows).toBe(0);
+				} else expect(row.mobileChromeDensity).toBeNull();
 				expect(row.framePacing.sampleCount).toBe(framePacingSampleCount);
 				expect(row.framePacing.cpuThrottleRate).toBe(4);
 				if (row.journey === 'people') expect(row.checkedEmails).toBeGreaterThanOrEqual(5);
@@ -252,5 +261,103 @@ it('P1–P9 reject isolated faults on the served pages without bypassing CSP', a
 				});
 			}, Promise.resolve());
 		}),
+	);
+});
+
+it('P10 fails the journey when Inter cannot load even after font requests settle', async () => {
+	const evidenceDir = await mkdtemp(path.join(tmpdir(), 'switchboard-font-'));
+	try {
+		await withUiTasteTarget(host, async (target) =>
+			withUiTasteBrowser(target, { engine: 'chromium', timeoutMs }, async (browser) => {
+				let blocked = 0;
+				const observation = await recordJourney(
+					{
+						...browser,
+						journey: 'sign-in-landing',
+						viewportProfile: 'phone-portrait',
+						beforeNavigate: async (page: Page): Promise<void> => {
+							await page.route('**/assets/fonts/inter-*.woff2', async (route) => {
+								blocked += 1;
+								await route.abort();
+							});
+						},
+					},
+					evidenceDir,
+				);
+				expect(blocked).toBeGreaterThan(0);
+				expect(observation.webFontLoaded.interLoaded).toBe(false);
+				expect(evaluateUiTasteJourney(observation).failures).toContain('webFontLoaded');
+			}),
+		);
+	} finally {
+		await rm(evidenceDir, { recursive: true, force: true });
+	}
+});
+
+it('P11 distinguishes bare, expanded and clipped buttons and counts only a lone action row', async () => {
+	await withUiTasteTarget(host, async (target) =>
+		withUiTasteBrowser(target, { engine: 'chromium', timeoutMs }, async (browser) =>
+			withStoryboardPage(
+				{ ...browser, journey: 'approvals', viewportProfile: 'phone-narrow' },
+				async ({ page }) => {
+					const baseline = await observeLayout(page);
+					expect(baseline.mobileChromeDensity?.orphanActionRows).toBe(0);
+					await page.evaluate(() => {
+						const main = document.querySelector('main[data-sb-main]');
+						if (!main) throw new Error('Missing approvals main');
+						const controls = document.createElement('div');
+						controls.style.display = 'flex';
+						controls.style.gap = '24px';
+						controls.style.padding = '16px';
+						for (const label of ['Bare', 'Expanded', 'Clipped']) {
+							const wrapper = document.createElement('div');
+							const button = document.createElement('button');
+							button.setAttribute('aria-label', label);
+							button.style.display = 'block';
+							button.style.width = label === 'Bare' ? '28px' : '32px';
+							button.style.height = button.style.width;
+							if (label !== 'Bare') button.classList.add('sb-phone-hitbox');
+							if (label === 'Clipped') {
+								wrapper.style.overflow = 'hidden';
+								wrapper.style.height = '32px';
+							}
+							wrapper.appendChild(button);
+							controls.appendChild(wrapper);
+						}
+						main.insertBefore(controls, main.firstChild);
+						for (const label of ['Refresh', 'Load more', 'Clear']) {
+							const row = document.createElement('div');
+							row.style.display = 'flex';
+							row.style.justifyContent = 'flex-end';
+							row.style.height = '36px';
+							row.style.width = '100%';
+							if (label === 'Load more') row.setAttribute('data-sb-action-footer', '');
+							if (label === 'Clear') row.appendChild(document.createTextNode('No matches'));
+							const button = document.createElement('button');
+							button.textContent = label;
+							button.style.width = '84px';
+							row.appendChild(button);
+							const outer = document.createElement('div');
+							outer.appendChild(row);
+							if (label === 'Refresh') outer.setAttribute('data-probe-row', '');
+							main.insertBefore(outer, controls.nextSibling);
+						}
+					});
+					const { compactTouchTargets: targets, mobileChromeDensity } = await observeLayout(page);
+					expect(targets.sample.find((sample) => sample.label === 'Bare')).toMatchObject({
+						width: 28,
+						height: 28,
+					});
+					expect(targets.flaggedLabels).not.toContain('Expanded');
+					expect(
+						targets.sample.find((sample) => sample.label === 'Clipped')?.hitTestMisses,
+					).toBeGreaterThan(0);
+					expect(mobileChromeDensity?.orphanActionRows).toBe(1);
+					await page.locator('[data-probe-row]').evaluate((row) => row.remove());
+					expect((await observeLayout(page)).mobileChromeDensity?.orphanActionRows).toBe(0);
+					expect((await readShiftWindow(page)).cspViolations).toBe(0);
+				},
+			),
+		),
 	);
 });

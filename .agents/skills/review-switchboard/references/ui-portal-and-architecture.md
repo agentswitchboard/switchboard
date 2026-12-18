@@ -2,6 +2,18 @@
 
 Load this reference (from `<policy-revision>`) when a change touches `packages/sign-in-core/src/pages/**`, `packages/switchboard-ui/**`, `packages/switchboard-genui/**`, `packages/switchboard-auth-ui/**`, `packages/switchboard-ui-demo/**`, `packages/agent-portal-sdk/**`, `packages/config-contracts/**`, `packages/tool-*/**` (including legacy `tool-access-ui`), `packages/oauth-*/**`, `python/**`, `pnpm-lock.yaml`, a `package.json` or a `tsconfig*.json`.
 
+## Screenshots-first UI design craft gate
+
+The 🔬 Verifier captures full-resolution PNGs for Chromium at 4× CPU slowdown and WebKit with the iPhone 15 Pro profile. A fresh 🔎 Delivery Reviewer using Claude Opus 5.5 with no prior conversation opens the deciding PNGs **before reading test results or gate summaries**. Record **Working** and **Quality** separately. Reject Quality for visible craft defects even when automated checks pass. Missing current frames leave Quality unknown.
+
+- **Accepted-design fidelity first:** Open the actually accepted design artifacts (approved mockups, settled design specs, and any owner-annotated reference screenshots for the PR) **side-by-side** with the rendered full-resolution PNGs. Any unapproved drift in anatomy, chrome density, proportions, hierarchy, or copy fails Quality even when every automated DOM check is green.
+- On the first phone frame, flag a chrome ratio above 0.40, any orphan action row, or misaligned left edges between the Workspaces tab rows. Identify the first real card or empty state in the PNG.
+- Check that the 32 px controls keep distinct, unclipped 44 × 44 px tap areas through `.sb-phone-hitbox`. Inspect edge hits and all flagged labels. Enlarging the visible buttons to fill the hit areas costs space on the first screen.
+- Compare neighboring top bar controls for consistent height, corner radius and surface. On Approvals, Refresh belongs beside the command trigger and the self-linking count stays hidden.
+- Confirm `webFontLoaded.interLoaded === true` on every journey. Check that the workspace count sits beside its badge, clear of the scroll indicator, and long titles wrap cleanly.
+
+Use the [storyboard recipe](../../verify-auth/references/ui-taste-and-flow.md) for the populated Workspaces fixture, hit tests, font checks and density measurements.
+
 ## 1. Package ownership
 
 Keep each responsibility in its current owning package (AGENTS.md; `.cursor/rules/monorepo-rules.md`). A new wrapper layer, or logic moved across these lines, needs an agreed ownership change.

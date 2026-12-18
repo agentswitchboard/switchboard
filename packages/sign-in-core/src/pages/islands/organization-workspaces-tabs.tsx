@@ -108,18 +108,18 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 			variant="underline"
 			placement={inShell && !phone ? 'topbar' : 'page'}
 		>
-			<TabsTrigger size="sm" value="boards">
+			<TabsTrigger phoneHitbox size="sm" value="boards">
 				<InboxIcon className="size-3.5" aria-hidden="true" />
-				<span>Boards & Inbox</span>
+				<span className="truncate">Boards & Inbox</span>
 			</TabsTrigger>
-			<TabsTrigger size="sm" value="manage">
+			<TabsTrigger phoneHitbox size="sm" value="manage">
 				<SlidersHorizontalIcon className="size-3.5" aria-hidden="true" />
-				<span>Manage</span>
+				<span className="truncate">Manage</span>
 			</TabsTrigger>
 			{extraTabs.map(({ id, label, icon }) => (
-				<TabsTrigger size="sm" key={id} value={id}>
+				<TabsTrigger phoneHitbox size="sm" key={id} value={id}>
 					{icon}
-					{label}
+					<span className="truncate">{label}</span>
 				</TabsTrigger>
 			))}
 		</TabsList>
@@ -127,6 +127,7 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 	return (
 		<Tabs
 			data-workspaces-tabs={tab}
+			gap={phone && tab === 'boards' ? 'none' : 'default'}
 			value={tab}
 			onValueChange={(value): void => {
 				const next = knownTab(value);
@@ -142,9 +143,7 @@ export function OrganizationWorkspacesTabs<ExtraTabId extends string = never>(pr
 					{phone ? (
 						<div
 							className={
-								tab === 'boards'
-									? 'mb-3 shrink-0 overflow-x-auto px-4 pt-5 sm:hidden'
-									: 'mb-3 shrink-0 overflow-x-auto sm:hidden'
+								tab === 'boards' ? 'mb-0 shrink-0 px-3 pt-2 sm:hidden' : 'mb-3 shrink-0 sm:hidden'
 							}
 						>
 							{switcher}

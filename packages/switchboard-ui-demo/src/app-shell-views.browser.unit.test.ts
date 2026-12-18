@@ -108,14 +108,13 @@ const DESKTOP_BAR = '[data-sb-top-bar="desktop"]';
 describe('Desktop view switches', () => {
 	for (const route of ['workspaces', 'approvals'] as const) {
 		it.each([844, 1024, 1280, 1360, 1440, 2560])(
-			`keeps the ${route} switch between the title and signals at %ipx without clipping`,
+			`keeps the ${route} switch between the title and command trigger at %ipx without clipping`,
 			async (width: number): Promise<void> => {
 				await page.viewport(width, 900);
 				mountDemoApp({ route, explicitViewport: null, startViewport: 'desktop' });
 				const bar = requireElement(DESKTOP_BAR);
 				const title = requireElement(`${DESKTOP_BAR} [data-sb-page-title]`);
 				const slot = requireElement('[data-sb-topbar-title-slot]');
-				const signals = requireElement('[data-sb-topbar-signals]');
 				const trigger = requireElement(`${DESKTOP_BAR} [data-sb-agent-trigger]`);
 				const label = route === 'workspaces' ? 'Workspaces view' : 'Approvals view';
 				await expect
@@ -123,20 +122,26 @@ describe('Desktop view switches', () => {
 					.toBeVisible();
 				expect(title.nextElementSibling).toBe(slot);
 				expect(title.getBoundingClientRect().right).toBeLessThan(slot.getBoundingClientRect().left);
-				expect(slot.getBoundingClientRect().right).toBeLessThanOrEqual(
-					signals.getBoundingClientRect().left,
-				);
-				expect(signals.getBoundingClientRect().right).toBeLessThanOrEqual(
-					trigger.getBoundingClientRect().left,
-				);
-				for (const element of [bar, title, slot, signals]) {
+				const bounds = trigger.getBoundingClientRect();
+				const checkedElements = [bar, title, slot];
+				if (route === 'workspaces') {
+					const signals = requireElement(`${DESKTOP_BAR} [data-sb-topbar-signals]`);
+					expect(slot.getBoundingClientRect().right).toBeLessThanOrEqual(
+						signals.getBoundingClientRect().left,
+					);
+					expect(signals.getBoundingClientRect().right).toBeLessThanOrEqual(bounds.left);
+					checkedElements.push(signals);
+				} else {
+					expect(bar.querySelector('[data-sb-topbar-signals]')).toBeNull();
+					expect(slot.getBoundingClientRect().right).toBeLessThanOrEqual(bounds.left);
+				}
+				for (const element of checkedElements) {
 					expect(element.scrollWidth, `${label} at ${width}px`).toBeLessThanOrEqual(
 						element.clientWidth,
 					);
 				}
 				expect(bar.querySelectorAll('[title]')).toHaveLength(0);
 				expect(readHorizontalPageOverflow()).toBeLessThanOrEqual(0);
-				const bounds = trigger.getBoundingClientRect();
 				if (width <= 1024) {
 					expect(bounds.width).toBeCloseTo(Math.max(140, width * 0.22), 0);
 					expect(bar.getBoundingClientRect().right - bounds.right).toBeGreaterThanOrEqual(15);

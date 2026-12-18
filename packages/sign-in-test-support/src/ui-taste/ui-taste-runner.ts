@@ -70,6 +70,7 @@ interface BrowserTarget extends Target {
 	readonly timeoutMs: number;
 }
 interface JourneyTarget extends BrowserTarget {
+	readonly beforeNavigate?: (page: Page) => Promise<void>;
 	readonly journey: JourneyName;
 	readonly viewportProfile: ViewportProfile;
 }
@@ -111,6 +112,38 @@ function waitingApprovals(): WireApprovalRequestView[] {
 	}));
 }
 
+const designWorkspaceId = '019a3dce-2000-7000-8000-0000000000c1';
+const designThreads = [
+	[
+		'Agree on the handoff between the mobile inbox and the thread reader when returning from a reply',
+		'Keep the selected thread in view.',
+	],
+	['Workspace navigation', 'The sidebar labels are ready for review.'],
+	['Keyboard shortcuts for review', 'Added the shortcut list to the draft.'],
+	['Empty inbox illustration', 'Try the outline version first.'],
+	['Invite flow copy', 'The invitation now names the workspace.'],
+	['Search result highlights', 'Use the same emphasis in both views.'],
+	['Account menu polish', 'Updated spacing around the avatar.'],
+	['First session walkthrough', 'The revised prototype is ready.'],
+	['Review the new icon set', 'Compare both sizes in dark mode.'],
+	['Thread status labels', 'Waiting and resolved need distinct wording.'],
+	['Reply composer layout', 'Test a long reply on a small screen.'],
+	['Audit focus indicators', 'Added examples for keyboard navigation.'],
+	['Workspace settings', 'Grouped the member controls together.'],
+	['Notification preferences', 'Confirm the quiet hours wording.'],
+	['Usability study notes', 'Three participants tried the new inbox.'],
+].map(([title, lastPostPreview], index) => ({
+	workspaceId: designWorkspaceId,
+	threadId: `019a3dce-2000-7000-8000-${String(index + 1).padStart(12, '0')}`,
+	title,
+	state: 'active',
+	postCount: index + 2,
+	lastActivityAtMs: 1_796_000_000_000 - index * 60_000,
+	lastPostAtMs: 1_796_000_000_000 - index * 60_000,
+	lastPostPreview,
+	seatedActors: [],
+}));
+
 function answerDirectoryRead({ call, body }: { call: string; body: unknown }): StandInCallResult {
 	switch (call) {
 		case 'listOrganizationMachines':
@@ -125,7 +158,7 @@ function answerDirectoryRead({ call, body }: { call: string; body: unknown }): S
 					workspaces: [
 						{
 							workspace: {
-								workspaceId: '019a3dce-2000-7000-8000-0000000000c1',
+								workspaceId: designWorkspaceId,
 								name: 'Design',
 								description: '',
 								state: 'active',
@@ -137,7 +170,7 @@ function answerDirectoryRead({ call, body }: { call: string; body: unknown }): S
 				},
 				readOrganizationChangeRecords: { result: 'records', records: [], next: null },
 				fetchPersonInbox: { items: [], next: null },
-				listWorkspaceThreads: { threads: [], next: null },
+				listWorkspaceThreads: { threads: designThreads, next: null },
 			};
 			return { kind: 'handled', body: personLinkCalls[call].answer.parse(replies[call]) };
 		}
@@ -243,6 +276,10 @@ async function waitForRoute(page: Page, journey: JourneyName): Promise<void> {
 				.locator('[data-sb-view="boards-inbox"] [data-boards-segment="Inbox"]')
 				.filter({ hasText: /Inbox\s*0$/u })
 				.waitFor();
+			await page
+				.locator(`[data-board-workspace-group="${designWorkspaceId}"] [data-board-thread]`)
+				.nth(14)
+				.waitFor();
 			break;
 		case 'people':
 			await page
@@ -265,7 +302,17 @@ async function waitForRoute(page: Page, journey: JourneyName): Promise<void> {
 				.waitFor();
 			break;
 	}
-	await page.waitForFunction(() => document.fonts.status === 'loaded');
+	await page.waitForFunction(
+		() =>
+			document.fonts.status === 'loaded' &&
+			!Array.from(document.fonts).some(
+				(face) =>
+					face.family.replaceAll(/["']/gu, '').trim().toLowerCase() === 'inter' &&
+					face.status === 'loading',
+			),
+		undefined,
+		{ timeout: 3000 },
+	);
 	await waitAnimationFrames(page, 4);
 }
 
@@ -335,6 +382,7 @@ export async function withStoryboardPage<Result>(
 			}),
 		);
 		const url = new URL(journeyRoutes[journey], issuer);
+		await target.beforeNavigate?.(page);
 		const response = await page.goto(url.href);
 		if (response?.status() !== 200 || new URL(page.url()).pathname !== url.pathname)
 			throw new Error(`Failed to load ${journey}`);
@@ -349,6 +397,26 @@ export async function withStoryboardPage<Result>(
 }
 
 type CaptureBeat = (beat: Beat) => Promise<void>;
+
+async function waitForSettledAnimations(page: Page): Promise<void> {
+	await page.evaluate(async () => {
+		const finite = document
+			.getAnimations()
+			.filter(
+				(animation) =>
+					animation.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY,
+			);
+		if (finite.length === 0) return;
+		const deadline = AbortSignal.timeout(500);
+		await Promise.race([
+			Promise.allSettled(finite.map((animation) => animation.finished)),
+			new Promise<void>((resolve) => {
+				deadline.addEventListener('abort', () => resolve(), { once: true });
+			}),
+		]);
+	});
+	await waitAnimationFrames(page, 2);
+}
 
 async function transition(page: Page, journey: JourneyName, capture: CaptureBeat): Promise<void> {
 	const passkeyButton = page.getByRole('button', { name: 'Continue with Passkey', exact: true });
@@ -441,6 +509,7 @@ async function transition(page: Page, journey: JourneyName, capture: CaptureBeat
 interface TransitionSteps {
 	readonly sampleFrames: () => Promise<FramePacing>;
 	readonly runTransition: (capture: CaptureBeat) => Promise<void>;
+	readonly waitForSettledAnimations: () => Promise<void>;
 	readonly readShifts: () => ReturnType<typeof readShiftWindow>;
 	readonly capture: CaptureBeat;
 }
@@ -453,12 +522,15 @@ export async function measureIsolatedTransition(
 	// Measure the first interaction before PNG readback and encoding can stall a frame.
 	const [framePacing] = await Promise.all([steps.sampleFrames(), steps.runTransition(noOpCapture)]);
 	const { cls: interactionCls } = await steps.readShifts();
-	await steps.runTransition(steps.capture);
+	await steps.runTransition(async (beat) => {
+		if (beat === '03-settled' || beat === '04-return') await steps.waitForSettledAnimations();
+		await steps.capture(beat);
+	});
 	const { cspViolations } = await steps.readShifts();
 	return { framePacing, interactionCls, cspViolations };
 }
 
-async function recordJourney(
+export async function recordJourney(
 	target: JourneyTarget,
 	evidenceDir: string,
 ): Promise<JourneyObservation> {
@@ -502,6 +574,7 @@ async function recordJourney(
 					measureFramePacing(page, engine === 'chromium' ? 4 : null),
 				runTransition: (captureBeat: CaptureBeat): Promise<void> =>
 					transition(page, journey, captureBeat),
+				waitForSettledAnimations: () => waitForSettledAnimations(page),
 				readShifts: (): ReturnType<typeof readShiftWindow> => readShiftWindow(page),
 				capture,
 			});

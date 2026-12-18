@@ -1,5 +1,6 @@
 import {
 	Badge,
+	Button,
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuRadioGroup,
@@ -22,12 +23,13 @@ import {
 	MessageSquareIcon,
 	SearchIcon,
 	ShieldAlertIcon,
+	SlidersHorizontalIcon,
 	SquareTerminalIcon,
 	TerminalIcon,
 	XIcon,
 	type LucideIcon,
 } from 'lucide-react';
-import { type ChangeEvent, type ReactNode, type ReactElement } from 'react';
+import { useId, useState, type ChangeEvent, type ReactNode, type ReactElement } from 'react';
 
 import { formatDisplayIdentifier, isRawUuid } from './approval-identifier';
 import type { M2ApprovalsStatusFilter } from './approval-inbox-filters';
@@ -244,13 +246,14 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 	const hideAllCount = hideHistoryCounts || props.waitingCountIncomplete === true;
 	const machines = machineOptions(items);
 	const workspaces = workspaceOptions(items);
-	const hasActiveFilter =
-		filters.query.trim().length > 0 ||
-		filters.kind.length > 0 ||
-		filters.machine.length > 0 ||
-		filters.workspace.length > 0;
+	const [phoneFiltersOpen, setPhoneFiltersOpen] = useState(false);
+	const facetFiltersId = useId();
+	const hasFacetFilter =
+		filters.kind.length > 0 || filters.machine.length > 0 || filters.workspace.length > 0;
+	const hasActiveFilter = filters.query.trim().length > 0 || hasFacetFilter;
+	const showPhoneFilters = phoneFiltersOpen || hasFacetFilter;
 	return (
-		<div className="flex min-h-full min-w-0 flex-1 flex-col p-3">
+		<div className="flex min-h-full min-w-0 flex-1 flex-col px-3 pt-2.5 pb-3">
 			{props.header}
 			<Tabs
 				value={status}
@@ -260,36 +263,64 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 				}}
 			>
 				<TabsList aria-label="Filter by status" layout="workbench">
-					<TabsTrigger size="sm" value="waiting">
+					<TabsTrigger phoneHitbox size="sm" value="waiting">
 						<ClockIcon className="size-3.5" aria-hidden="true" />
 						{unavailable
 							? 'Waiting'
 							: `Waiting ${String(waitingCount)}${props.waitingCountIncomplete ? '+' : ''}`}
 					</TabsTrigger>
-					<TabsTrigger size="sm" value="terminal">
+					<TabsTrigger phoneHitbox size="sm" value="terminal">
 						<CheckCircle2Icon className="size-3.5" aria-hidden="true" />
 						{hideHistoryCounts ? 'Decided' : `Decided ${String(items.length - waitingCount)}`}
 					</TabsTrigger>
-					<TabsTrigger size="sm" value="all">
+					<TabsTrigger phoneHitbox size="sm" value="all">
 						<ListIcon className="size-3.5" aria-hidden="true" />
 						{hideAllCount ? 'All' : `All ${String(items.length)}`}
 					</TabsTrigger>
 				</TabsList>
 			</Tabs>
-			<label className="my-2 flex min-h-9 shrink-0 sm:min-h-0 sm:h-trigger min-w-0 items-center gap-2 rounded-md border border-wb-border bg-wb-input px-2.5 text-faint-foreground focus-within:border-primary">
-				<SearchIcon className="size-4 shrink-0" aria-hidden="true" />
-				<input
-					type="search"
-					value={filters.query}
-					placeholder="Search requests…"
-					aria-label="Search approvals"
-					className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-faint-foreground"
-					onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-						onFilter({ ...filters, query: event.target.value })
-					}
-				/>
-			</label>
-			<div className="mb-3 flex min-w-0 flex-wrap gap-1.5">
+			<div className="mt-phone-hitbox-gap mb-2.5 flex min-w-0 items-center gap-phone-hitbox-gap">
+				<label className="flex flex-1 min-h-9 sm:min-h-0 sm:h-trigger min-w-0 items-center gap-2 rounded-md border border-wb-border bg-wb-input px-2.5 text-faint-foreground focus-within:border-primary">
+					<SearchIcon className="size-4 shrink-0" aria-hidden="true" />
+					<input
+						type="search"
+						value={filters.query}
+						placeholder="Search requests…"
+						aria-label="Search approvals"
+						className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-faint-foreground"
+						onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+							onFilter({ ...filters, query: event.target.value })
+						}
+					/>
+				</label>
+				<span className="shrink-0 sm:hidden">
+					<Button
+						type="button"
+						variant="topbar-control"
+						size="phone-control"
+						phoneHitbox
+						aria-label="Filter approvals"
+						aria-expanded={showPhoneFilters}
+						aria-controls={facetFiltersId}
+						onClick={(): void => setPhoneFiltersOpen((open) => !open)}
+					>
+						<SlidersHorizontalIcon aria-hidden="true" className="size-4" />
+						{hasFacetFilter ? (
+							<span
+								className="absolute top-1 right-1 size-1.5 rounded-full bg-primary"
+								aria-hidden="true"
+							/>
+						) : null}
+					</Button>
+				</span>
+			</div>
+			<div
+				id={facetFiltersId}
+				className={cn(
+					'mb-2.5 min-w-0 flex-wrap gap-1.5',
+					showPhoneFilters ? 'flex' : 'hidden sm:flex',
+				)}
+			>
 				<QueueFilter
 					label="Kind"
 					value={filters.kind}
@@ -314,7 +345,10 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 				) : null}
 			</div>
 			{visible.length === 0 && !loading && !unavailable ? (
-				<div className="flex flex-col items-center gap-1 py-5 text-sm text-muted-foreground">
+				<div
+					data-sb-first-content=""
+					className="flex flex-col items-center gap-1 py-5 text-sm text-muted-foreground"
+				>
 					{hasActiveFilter ? (
 						<>
 							No approvals match.
@@ -351,7 +385,11 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 					<Skeleton size="block" />
 				</div>
 			) : (
-				<ul aria-label="Approval queue" className="flex min-w-0 flex-col gap-2">
+				<ul
+					data-sb-first-content=""
+					aria-label="Approval queue"
+					className="flex min-w-0 flex-col gap-2"
+				>
 					{visible.map((item: ApprovalWorkbenchItem): ReactElement => {
 						const selected = item.requestId === props.selectedId;
 						const waiting = item.status === 'waiting';

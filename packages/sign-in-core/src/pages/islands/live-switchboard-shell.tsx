@@ -131,6 +131,7 @@ interface ShellProps {
 	readonly children?: ReactNode;
 	readonly topbarTitleSlot?: ReactNode;
 	readonly topbarRightSlot?: ReactNode;
+	readonly phoneTopbarRightSlot?: ReactNode;
 	readonly knownWorkspaces?: readonly KnownWorkspaceSummary[];
 	readonly knownPasskeys?: readonly KnownPasskeySummary[];
 	readonly passkeyPorts?: Pick<PasskeyManagementPorts, 'list' | 'remove'>;
@@ -164,6 +165,7 @@ const slotFields: readonly (keyof RouteShellSlots)[] = [
 	'navigation',
 	'topbarTitleSlot',
 	'topbarRightSlot',
+	'phoneTopbarRightSlot',
 	'knownWorkspaces',
 	'knownPasskeys',
 	'passkeyPorts',
@@ -306,6 +308,7 @@ function SwitchboardFrame(frame: ShellProps): ReactElement {
 						{...shellSlots}
 						topbarTitleSlot={props.topbarTitleSlot}
 						topbarRightSlot={props.topbarRightSlot}
+						phoneTopbarRightSlot={props.phoneTopbarRightSlot}
 						organizationName={navigation.activeOrganization.organizationName}
 						activeRoute={routeForPage(navigation.page)}
 						visibleRoutes={visibleRoutes}

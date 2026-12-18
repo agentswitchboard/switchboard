@@ -120,6 +120,8 @@ export interface SwitchboardShellProps {
 	readonly topbarTitleSlot?: ReactNode;
 	/** Page actions at the right end of the desktop top bar. */
 	readonly topbarRightSlot?: ReactNode;
+	/** Phone page action immediately before the command trigger. */
+	readonly phoneTopbarRightSlot?: ReactNode;
 	/**
 	 * The title of the agent's waiting draft. While the agent is folded, the desktop top bar shows a
 	 * `Draft · <title>` chip left of `⌘K` that reopens it (Rule 2); absent or empty, no chip.
@@ -151,17 +153,19 @@ function isPresentSlot(node: ReactNode): boolean {
 	return node !== undefined && node !== null && node !== false;
 }
 
-const TOPBAR_CHIP_CLASS =
-	'inline-flex h-topbar-chip min-w-0 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-semibold whitespace-nowrap transition outline-none hover:brightness-115 focus-visible:ring-2 focus-visible:ring-ring';
+const TOPBAR_CHIP_CLASS = 'topbar-chip';
 
-/** Amber `N approvals` chip: shown only while approvals wait; it goes to Approvals (Rule 2). */
+/** Amber `N approvals` chip opens Approvals from other pages while approvals wait (Rule 2). */
 function PendingApprovalsChip(props: {
 	readonly pendingCount: number;
 	readonly href?: string;
 	readonly onSelectRoute?: SwitchboardShellProps['onSelectRoute'];
 }): ReactElement | null {
 	if (props.href === undefined && props.onSelectRoute === undefined) return null;
-	const className = cn(TOPBAR_CHIP_CLASS, 'border-warning-border bg-warning-tint text-warning');
+	const className = cn(
+		TOPBAR_CHIP_CLASS,
+		'sb-phone-hitbox border-warning-border bg-warning-tint text-warning',
+	);
 	const content = (
 		<>
 			<CircleCheckIcon className="size-topbar-chip-icon shrink-0" aria-hidden="true" />
@@ -236,7 +240,7 @@ function AgentCommandTrigger(props: {
 			aria-expanded={agentOpen}
 			aria-keyshortcuts="Meta+K Control+K"
 			className={cn(
-				'flex h-trigger w-full min-w-0 items-center justify-between gap-2 rounded-md border pr-1.5 pl-3 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+				'topbar-command',
 				agentOpen
 					? 'border-wb-border-selected bg-primary-tint text-primary-text'
 					: 'border-border-strong bg-input text-faint-foreground',
@@ -249,9 +253,7 @@ function AgentCommandTrigger(props: {
 					{agentOpen ? 'Agent open · Esc to fold' : 'Ask Switchboard…'}
 				</span>
 			</span>
-			<kbd className="shrink-0 rounded-sm border border-border-strong bg-elevated px-1.5 font-mono text-xs text-muted-foreground">
-				⌘K
-			</kbd>
+			<kbd className="topbar-shortcut">⌘K</kbd>
 		</button>
 	);
 }
@@ -273,7 +275,7 @@ function DesktopTopBar(props: {
 	const draftLabel = shell.agentDraftLabel ?? '';
 	const reopenDraft = shell.onReopenAgentDraft ?? shell.onOpenCommandBar;
 	const showsDraftChip = draftLabel.length > 0 && !agentOpen && reopenDraft !== undefined;
-	const showsApprovalsChip = pendingCount > 0;
+	const showsApprovalsChip = pendingCount > 0 && shell.activeRoute !== 'approvals';
 	const approvalsHref = shell.routeHrefs?.approvals;
 	return (
 		<header
@@ -341,6 +343,7 @@ function DesktopTopBar(props: {
 function PhoneTopBar(props: {
 	readonly activeLabel: string;
 	readonly overflowCount: number;
+	readonly phoneTopbarRightSlot?: ReactNode;
 	readonly responsive: boolean;
 	readonly pendingCount: number;
 	readonly approvalsHref?: string;
@@ -372,7 +375,9 @@ function PhoneTopBar(props: {
 					<IconTooltip label="Menu" side="bottom">
 						<button
 							type="button"
-							className="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+							className={cn(
+								buttonVariants({ variant: 'ghost', size: 'phone-control', phoneHitbox: true }),
+							)}
 							aria-label="Open menu"
 							data-sb-phone-overflow-count={
 								props.overflowCount > 0 ? String(props.overflowCount) : undefined
@@ -386,7 +391,7 @@ function PhoneTopBar(props: {
 						{activeLabel}
 					</span>
 				</div>
-				<div className="flex shrink-0 items-center gap-2">
+				<div className="flex shrink-0 items-center gap-phone-hitbox-gap">
 					{props.pendingCount > 0 ? (
 						<PendingApprovalsChip
 							pendingCount={props.pendingCount}
@@ -394,6 +399,7 @@ function PhoneTopBar(props: {
 							onSelectRoute={props.onSelectRoute}
 						/>
 					) : null}
+					{props.phoneTopbarRightSlot}
 					{onOpenCommandBar !== undefined ? (
 						<IconTooltip label={agentOpen ? 'Fold agent' : 'Ask Switchboard'} side="bottom">
 							<button
@@ -402,10 +408,12 @@ function PhoneTopBar(props: {
 								aria-expanded={agentOpen}
 								aria-label={agentOpen ? 'Fold agent' : 'Ask Switchboard'}
 								className={cn(
-									'grid size-11 shrink-0 place-items-center rounded-md border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-									agentOpen
-										? 'border-wb-border-selected bg-primary-tint text-primary-text'
-										: 'border-border-strong bg-input text-faint-foreground',
+									buttonVariants({
+										variant: 'topbar-control',
+										size: 'phone-control',
+										phoneHitbox: true,
+									}),
+									agentOpen && 'border-wb-border-selected bg-primary-tint text-primary-text',
 								)}
 								onClick={handleCommandClick}
 							>
@@ -614,8 +622,9 @@ export function SwitchboardShell(props: SwitchboardShellProps): ReactElement {
 				<PhoneTopBar
 					activeLabel={activeLabel}
 					overflowCount={overflowItems.length}
+					phoneTopbarRightSlot={props.phoneTopbarRightSlot}
 					responsive={isResponsive}
-					pendingCount={pendingCount}
+					pendingCount={props.activeRoute === 'approvals' ? 0 : pendingCount}
 					{...(props.routeHrefs?.approvals === undefined
 						? {}
 						: { approvalsHref: props.routeHrefs.approvals })}

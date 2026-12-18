@@ -203,6 +203,7 @@ export function pageDocument(props: {
 		'<meta charset="utf-8" />',
 		'<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />',
 		`<title>${escapeHtml(props.title)}</title>`,
+		`<link rel="preload" as="font" type="font/woff2" href="${escapeHtml(interFontPath)}" crossorigin />`,
 		`<link rel="stylesheet" href="${escapeHtml(signInStylesheetPath)}" />`,
 		preconnect,
 		'</head>',

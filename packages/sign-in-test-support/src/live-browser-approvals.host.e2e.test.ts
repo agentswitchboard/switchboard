@@ -233,12 +233,17 @@ async function exerciseQueue(proof: PlaywrightBrowserPage): Promise<void> {
 	const back = page.getByRole('button', { name: 'Back to Queue' });
 	await back.click();
 	const queue = page.locator('[data-wb-pane="list"]');
-	await queue.getByRole('button', { name: 'Refresh', exact: true }).waitFor();
+	const phoneRefresh = page
+		.locator('[data-sb-top-bar="phone"]')
+		.getByRole('button', { name: 'Refresh', exact: true });
+	await phoneRefresh.waitFor();
+	expect(await queue.getByRole('button', { name: 'Refresh', exact: true }).count()).toBe(0);
 	await queue.getByRole('tab', { name: 'Waiting 3', selected: true }).waitFor();
 	expect(await page.getByRole('tablist', { name: 'Approvals view' }).count()).toBe(0);
 	await page.locator(`[data-approval-row="${questionId}"]`).click();
 	const reader = page.locator('[data-approvals-reader-header]');
-	await reader.getByRole('button', { name: 'Refresh', exact: true }).waitFor();
+	await phoneRefresh.waitFor();
+	expect(await reader.getByRole('button', { name: 'Refresh', exact: true }).count()).toBe(0);
 	const phoneView = reader.getByRole('tablist', { name: 'Approvals view' });
 	await phoneView.getByRole('tab', { name: 'Single card' }).click();
 	expect(await cards.count()).toBe(1);

@@ -238,7 +238,7 @@ export function SecurityPanel(props: SecurityPanelProps): ReactElement {
 
 			{props.stepUpSlot}
 
-			<Card padding="md">
+			<Card data-sb-first-content="" padding="md">
 				<div className="flex flex-col gap-3">
 					<div className="flex items-start justify-between gap-3">
 						<div>

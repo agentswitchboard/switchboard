@@ -25,6 +25,11 @@ export function SignedInApprovals(props: {
 	const [centralWaitingCount, setCentralWaitingCount] = useState(0);
 	const [viewMode, setViewMode] = useState<ApprovalsViewMode>('all');
 	const [refreshSlot, setRefreshSlot] = useState<HTMLDivElement | null>(null);
+	const [phoneRefreshSlot, setPhoneRefreshSlot] = useState<HTMLDivElement | null>(null);
+	const phoneRefreshSlotHost = useMemo(
+		() => <div ref={setPhoneRefreshSlot} className="contents" />,
+		[],
+	);
 	const refreshSlotHost = useMemo(() => <div ref={setRefreshSlot} />, []);
 	const switcher = useMemo(
 		() => (
@@ -54,6 +59,7 @@ export function SignedInApprovals(props: {
 			centralWaitingCount={centralWaitingCount}
 			fullBleed={props.personLink !== undefined}
 			topbarTitleSlot={props.personLink ? switcher : null}
+			phoneTopbarRightSlot={props.personLink ? phoneRefreshSlotHost : null}
 			topbarRightSlot={props.personLink ? refreshSlotHost : null}
 			{...(props.personLink === undefined ? {} : { personLink: props.personLink })}
 		>
@@ -62,6 +68,7 @@ export function SignedInApprovals(props: {
 					viewMode={viewMode}
 					phoneViewSwitch={switcher}
 					refreshSlot={refreshSlot}
+					phoneRefreshSlot={phoneRefreshSlot}
 					canCreateWorkspace={navigation.showOrganizationAdmin}
 					organizationId={navigation.activeOrganization.organizationId}
 					organizationName={navigation.activeOrganization.organizationName}

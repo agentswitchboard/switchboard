@@ -89,6 +89,7 @@ export interface LiveApprovalsViewProps {
 	readonly isPhone?: boolean;
 	readonly viewMode?: ApprovalsViewMode;
 	readonly phoneViewSwitch?: ReactNode;
+	readonly phoneRefreshSlot?: HTMLDivElement | null;
 	readonly refreshSlot?: HTMLDivElement | null;
 	/** The clock that labels each request's remaining time; injected so tests fix it. */
 	readonly now?: () => number;
@@ -510,11 +511,19 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 		void reload(link);
 	}
 	const refresh = <RefreshApprovals refreshing={refreshing} onRefresh={refreshApprovals} />;
+	const inlinePhoneRefresh =
+		props.phoneRefreshSlot === undefined && props.refreshSlot !== undefined;
 	const compactRefresh = (
 		<RefreshApprovals compactOnPhone refreshing={refreshing} onRefresh={refreshApprovals} />
 	);
 	return (
 		<div ref={attachInbox} className="flex min-h-0 min-w-0 flex-1 flex-col">
+			{props.phoneRefreshSlot
+				? createPortal(
+						<RefreshApprovals iconOnly refreshing={refreshing} onRefresh={refreshApprovals} />,
+						props.phoneRefreshSlot,
+					)
+				: null}
 			{props.refreshSlot
 				? createPortal(refresh, props.refreshSlot)
 				: props.refreshSlot === undefined
@@ -566,11 +575,11 @@ export function LiveApprovalsView(props: LiveApprovalsViewProps): ReactElement {
 					setSplit(next);
 					store?.save(next);
 				}}
-				phoneQueueControls={props.refreshSlot === undefined ? null : refresh}
+				phoneQueueControls={inlinePhoneRefresh ? refresh : null}
 				phoneControls={
 					<>
 						{props.phoneViewSwitch}
-						{props.refreshSlot === undefined ? null : compactRefresh}
+						{inlinePhoneRefresh ? compactRefresh : null}
 					</>
 				}
 				{...(agentFilter ? { agentFilterLabel: agentFilter } : {})}

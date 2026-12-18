@@ -441,17 +441,22 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 				.textContent,
 		).toBe('Approvals');
 		for (const name of ['Open menu', 'Ask Switchboard']) {
-			const rect = page.getByRole('button', { name }).element().getBoundingClientRect();
-			expect(rect.width).toBe(44);
-			expect(rect.height).toBe(44);
+			const control = page.getByRole('button', { name }).element();
+			const rect = control.getBoundingClientRect();
+			expect(rect.width).toBe(32);
+			expect(rect.height).toBe(32);
+			for (const offset of [-21, 21]) {
+				expect(
+					control.contains(document.elementFromPoint(centreX(rect) + offset, centreY(rect))),
+					name,
+				).toBe(true);
+				expect(
+					control.contains(document.elementFromPoint(centreX(rect), centreY(rect) + offset)),
+					name,
+				).toBe(true);
+			}
 		}
-		// Rule 2: the pending-approvals signal chip rides the phone bar too.
-		const phoneApprovalsChip = requireElement(
-			topBar.querySelector('[data-sb-topbar-chip="approvals"]'),
-			'the phone approvals chip',
-		);
-		await expect.element(page.elementLocator(phoneApprovalsChip)).toBeVisible();
-		expect(phoneApprovalsChip.textContent).toBe('3 approvals');
+		expect(topBar.querySelector('[data-sb-topbar-chip="approvals"]')).toBeNull();
 		expect(
 			requireElement(topBar.querySelector('[data-sb-agent-trigger]'), 'phone trigger').textContent,
 		).toBe('');
@@ -512,13 +517,23 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 		await page.viewport(PHONE_VIEWPORT.width, PHONE_VIEWPORT.height);
 		const onSignOut = vi.fn();
 		const { container } = mountInBrowser(
-			createElement(SwitchboardShell, buildLiveShellProps({ onSignOut })),
+			createElement(
+				SwitchboardShell,
+				buildLiveShellProps({ onSignOut, activeRoute: 'workspaces' }),
+			),
 		);
 		const topBar = requireElement(
 			container.querySelector('[data-sb-top-bar="phone"]'),
 			'the phone top bar',
 		);
 
+		const chip = requireElement(
+			topBar.querySelector('[data-sb-topbar-chip="approvals"]'),
+			'the phone approvals chip',
+		);
+		await expect.element(page.elementLocator(chip)).toBeVisible();
+		expect(chip.textContent).toBe('3 approvals');
+		expect(chip.classList.contains('sb-phone-hitbox')).toBe(true);
 		await userEvent.click(page.getByRole('button', { name: 'Open menu' }));
 
 		const drawer = page.getByRole('dialog', { name: 'Sidebar' });
@@ -546,7 +561,7 @@ describe('SwitchboardShell phone chrome in a real browser', () => {
 			.element(
 				drawer
 					.getByRole('navigation', { name: 'Signed-in navigation' })
-					.getByRole('link', { name: /Approvals/u }),
+					.getByRole('link', { name: /Workspaces/u }),
 			)
 			.toHaveAttribute('aria-current', 'page');
 		const account = page.elementLocator(
@@ -713,6 +728,7 @@ describe('SwitchboardShell desktop chrome in a real browser', () => {
 				SwitchboardShell,
 				buildLiveShellProps({
 					onOpenCommandBar,
+					activeRoute: 'workspaces',
 					topbarRightSlot: createElement('span', null, 'Page switch'),
 				}),
 				createElement('p', null, 'Page content'),
@@ -748,7 +764,7 @@ describe('SwitchboardShell desktop chrome in a real browser', () => {
 		// The page title, then the amber chip left of the trigger, then the page's own controls.
 		expect(
 			requireElement(topBar.querySelector('[data-sb-page-title]'), 'page title').textContent,
-		).toBe('Approvals');
+		).toBe('Workspaces');
 		const chip = page.getByRole('link', { name: '3 approvals' });
 		await expect.element(chip).toHaveAttribute('href', '/approvals');
 		expect(chip.element().getBoundingClientRect().right).toBeLessThanOrEqual(triggerRect.left);
@@ -763,12 +779,12 @@ describe('SwitchboardShell desktop chrome in a real browser', () => {
 			rail.querySelector('[data-sb-rail-item][aria-current="page"]'),
 			'the active rail item',
 		);
-		expect(activeItem.getAttribute('aria-label')).toBe('Approvals');
+		expect(activeItem.getAttribute('aria-label')).toBe('Workspaces');
 		expect(activeItem.getBoundingClientRect().width).toBe(36);
 		const activeBar = getComputedStyle(activeItem, '::before');
 		expect(activeBar.width).toBe('3px');
 		expect(activeBar.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
-		expect(activeItem.querySelector('[data-sb-rail-badge]')).not.toBeNull();
+		expect(rail.querySelector('[aria-label="Approvals"] [data-sb-rail-badge]')).not.toBeNull();
 		const avatar = requireElement(
 			rail.querySelector('[data-sb-account-avatar]'),
 			'the rail avatar',

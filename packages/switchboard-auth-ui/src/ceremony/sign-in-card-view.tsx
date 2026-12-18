@@ -34,7 +34,7 @@ export function SignInCardView(props: SignInCardViewProps): ReactElement {
 
 	return (
 		<CeremonyFrame isPhone={isPhone}>
-			<div data-sb-view="sign-in-card" className="flex flex-1 flex-col">
+			<div data-sb-view="sign-in-card" data-sb-first-content="" className="flex flex-1 flex-col">
 				<CeremonyHeader
 					icon={<FingerprintIcon className="size-5" aria-hidden="true" />}
 					title="Sign in to Switchboard"

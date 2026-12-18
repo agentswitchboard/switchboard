@@ -16,7 +16,12 @@ function metric(value: number | null, unit = ''): string {
 	return value === null ? 'Unobserved' : `${String(Number(value.toFixed(5)))}${unit}`;
 }
 function renderJourney(row: JourneyResult, index: number): string {
-	const { framePacing: frames, compactTouchTargets: targets } = row;
+	const {
+		framePacing: frames,
+		compactTouchTargets: targets,
+		webFontLoaded: fonts,
+		mobileChromeDensity: density,
+	} = row;
 	const title = escapeHtml(
 		`${journeyRoutes[row.journey]} · ${row.engine} · ${row.viewportProfile}`,
 	);
@@ -36,8 +41,10 @@ ${row.failures.length ? `<p class="FAIL">Failed checks · ${escapeHtml(row.failu
 <div class="strip">${strip}</div>
 <div class="metrics"><table><thead><tr><th>Load CLS</th><th>Interaction CLS</th><th>Frame p95</th><th>FPS</th><th>Frames &gt;32 ms</th><th>Overflow</th><th>Header drift</th><th>Tab gap</th><th>Compact targets</th></tr></thead>
 <tbody><tr><td class="${row.clsNeedsImprovement ? 'warn' : ''}">${metric(row.pageLoadCls)}${row.clsNeedsImprovement ? ' · Needs improvement' : ''}</td><td>${metric(row.interactionCls)}</td><td>${metric(frames.p95FrameMs, ' ms')}</td><td>${metric(frames.effectiveFps)}</td><td>${metric(frames.droppedFramesOver32Ms)}</td><td>${metric(row.horizontalOverflowPx, ' px')}</td><td>${metric(row.stickyHeaderOcclusionPx, ' px')}</td><td>${metric(row.deadVoidGapPx, ' px')}</td><td>${metric(targets.count)}</td></tr></tbody></table></div>
+<p class="${fonts.interLoaded ? '' : 'FAIL'}">Inter ${fonts.interLoaded ? 'loaded' : 'missing'} · JetBrains Mono ${fonts.jetbrainsMonoLoaded ? 'loaded' : 'unloaded'} · Loaded families · ${escapeHtml(fonts.loadedFamilies.join(', ') || 'None')}</p>
+${density ? `<p class="${density.firstContentTopPx === null || (density.chromeRatio ?? 0) > 0.4 || density.orphanActionRows > 0 ? 'warn' : ''}">First content · ${metric(density.firstContentTopPx, ' px')} of ${metric(density.viewportHeightPx, ' px')} · Chrome ratio · ${metric(density.chromeRatio)} · Orphan action rows · ${metric(density.orphanActionRows)}</p>` : ''}
 <p>Copy flags · ${escapeHtml(row.copySlopFlags.join(', ') || 'None')}</p>
-${targets.count ? `<details><summary>Compact touch targets · ${metric(targets.count)}</summary><ul>${targets.sample.map((target) => `<li>${escapeHtml(target.label)} · ${metric(target.width)} × ${metric(target.height)} px</li>`).join('')}</ul></details>` : ''}
+${targets.count ? `<details><summary>Compact touch targets · ${metric(targets.count)}</summary><p>All flagged labels · ${escapeHtml(targets.flaggedLabels.join(', '))}</p><ul>${targets.sample.map((target) => `<li>${escapeHtml(target.label)} · ${metric(target.width)} × ${metric(target.height)} px effective · ${metric(target.visualWidth)} × ${metric(target.visualHeight)} px visual · ${metric(target.hitTestMisses)} misses</li>`).join('')}</ul></details>` : ''}
 </section>`;
 }
 

@@ -1,4 +1,5 @@
 import { Alert, AlertDescription, Button, Spinner } from '@agent-collaboration/switchboard-ui';
+import { cn } from 'cn';
 import { ChevronDownIcon, RefreshCwIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
 
@@ -39,7 +40,7 @@ export function LoadMoreSessionApprovals(props: {
 	readonly onLoad: () => void;
 }): ReactElement {
 	return (
-		<div className="mt-3">
+		<div data-sb-action-footer="" className="mt-3">
 			<Button
 				type="button"
 				size="xs"
@@ -55,10 +56,29 @@ export function LoadMoreSessionApprovals(props: {
 }
 
 export function RefreshApprovals(props: {
+	readonly iconOnly?: boolean;
 	readonly compactOnPhone?: boolean;
 	readonly refreshing: boolean;
 	readonly onRefresh: () => void;
 }): ReactElement {
+	if (props.iconOnly) {
+		return (
+			<Button
+				type="button"
+				variant="topbar-control"
+				size="phone-control"
+				phoneHitbox
+				disabled={props.refreshing}
+				onClick={props.onRefresh}
+			>
+				<RefreshCwIcon
+					className={cn('size-4', props.refreshing && 'animate-spin motion-reduce:animate-none')}
+					aria-hidden="true"
+				/>
+				<span className="sr-only">Refresh</span>
+			</Button>
+		);
+	}
 	return (
 		<Button
 			type="button"

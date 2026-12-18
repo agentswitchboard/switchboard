@@ -289,7 +289,7 @@ function MachineList(props: PanelActions): ReactElement {
 		case 'ready': {
 			if (!view.machines.length)
 				return (
-					<Card padding="md">
+					<Card data-sb-first-content="" padding="md">
 						<div className="flex flex-col items-center gap-3 text-center">
 							<CpuIcon className="size-6 text-muted-foreground" aria-hidden="true" />
 							<div className="flex flex-col gap-1">
@@ -401,7 +401,11 @@ function MachineList(props: PanelActions): ReactElement {
 							</>
 						) : (
 							<Card padding="flush">
-								<ul aria-label="Machines" className="divide-y divide-border-subtle">
+								<ul
+									data-sb-first-content=""
+									aria-label="Machines"
+									className="divide-y divide-border-subtle"
+								>
 									{filtered.map(renderRow)}
 								</ul>
 							</Card>
