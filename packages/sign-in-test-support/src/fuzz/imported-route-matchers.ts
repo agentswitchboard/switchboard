@@ -12,6 +12,7 @@ import {
 } from '#sign-in-test-support/fuzz/request-families/mcp-portal-mint';
 import {
 	personLinkCliMintPath,
+	personLinkTuiGatewayMintPath,
 	personLinkWebMintPath,
 } from '#sign-in-test-support/fuzz/request-families/person-link-mint';
 import { approvalsDeeplinkPath } from '#sign-in-test-support/fuzz/request-families/shell-approvals';
@@ -40,7 +41,7 @@ export const importedRouteMatchers: Readonly<Record<string, ImportedRouteMatcher
 	},
 	matchPersonLinkTokenPath: {
 		declaredIn: 'packages/sign-in-core/src/contracts/person-link-mint.ts',
-		templates: [personLinkWebMintPath, personLinkCliMintPath],
+		templates: [personLinkWebMintPath, personLinkCliMintPath, personLinkTuiGatewayMintPath],
 		run: matchPersonLinkTokenPath,
 	},
 	parseApprovalsDeeplinkPath: {

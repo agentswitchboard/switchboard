@@ -9,6 +9,7 @@ it('each listed path-family matcher admits exactly its classified templates as m
 	expect(matcher.templates.map((template) => matcher.run(template)?.kind)).toEqual([
 		'mint',
 		'mint',
+		'mint',
 	]);
 	// The family's other members and its neighbours are not mints the classification would miss.
 	for (const path of [

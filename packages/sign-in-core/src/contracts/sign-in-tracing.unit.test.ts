@@ -15,6 +15,10 @@ it.each([
 		'/api/fleet/organizations/:id/ws/cli-token',
 	],
 	[
+		`/api/fleet/organizations/${organizationId}/ws/tui-gateway-token?token=fixture`,
+		'/api/fleet/organizations/:id/ws/tui-gateway-token',
+	],
+	[
 		`/api/auth/organization/${organizationId}/people/fixture@example.invalid`,
 		'/api/auth/organization/:id/*',
 	],

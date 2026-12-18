@@ -1,7 +1,8 @@
 import { isDpopProofError } from '@better-auth/core/oauth2';
+import { symmetricEncrypt } from 'better-auth/crypto';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
-import { calculateJwkThumbprint, exportJWK, SignJWT } from 'jose';
-import { expect, it } from 'vitest';
+import { calculateJwkThumbprint, exportJWK, generateKeyPair, jwtVerify, SignJWT } from 'jose';
+import { expect, it, vi } from 'vitest';
 
 import {
 	respondToPersonLinkMint,
@@ -10,13 +11,17 @@ import {
 import { createSignInProvider } from '#sign-in-core/better-auth/provider-configuration';
 import { createProviderRequestState } from '#sign-in-core/better-auth/provider-request-state';
 import { signInConfigurationSchema } from '#sign-in-core/contracts/deployment-configuration';
+import { personLinkTokenAnswerSchema } from '#sign-in-core/contracts/person-link-mint';
 import type { PersonLinkClient } from '#sign-in-core/contracts/person-link-token';
 import {
 	epochMillisecondsSchema,
 	uuid7Schema,
 	type SignInPlatform,
 } from '#sign-in-core/contracts/sign-in-platform';
+import { fleetPermissionPolicyDigest } from '#sign-in-core/organizations/fleet-permission-policy-digest';
 import type { RunOrganizationFleetCall } from '#sign-in-core/organizations/organization-fleet-call';
+import { signPersonLinkTokenProof } from '#sign-in-core/person-link/person-link-token-proof';
+import { createPersonProofKey } from '#sign-in-core/person-link/person-proof-key';
 import { signInSchema } from '#sign-in-core/storage/sign-in-schema';
 import { createSignInStore } from '#sign-in-core/storage/sign-in-store';
 
@@ -24,11 +29,13 @@ const issuer = 'https://sign-in.invalid';
 const organizationId = '22222222-2222-7222-8222-222222222222';
 
 /**
- * The real mint edge over the real provider, whose every store read fails: anything that reaches
+ * By default every store read fails. Anything that reaches
  * the store answers unavailable, so a refusal before it proves nothing was read. `storeQueries`
  * counts every read but the provider's own startup read of its OAuth resource.
  */
-function mintEdge(): {
+function mintEdge(allowGuard = false): {
+	readonly provider: ReturnType<typeof createSignInProvider>;
+	readonly store: ReturnType<typeof createSignInStore>;
 	readonly storeQueries: () => number;
 	readonly fleetCalls: () => number;
 	readonly mint: (props: {
@@ -85,8 +92,14 @@ function mintEdge(): {
 		platform,
 		ownerEmail: configuration.ownerEmail,
 	});
-	const runFleetCall: RunOrganizationFleetCall = async () => {
+	const runFleetCall: RunOrganizationFleetCall = async (call) => {
 		fleetCalls += 1;
+		if (allowGuard)
+			return {
+				kind: 'sent',
+				answer: await call.send({ kind: 'first' }),
+				recovery: { kind: 'not-needed' },
+			};
 		return {
 			kind: 'held',
 			readiness: {
@@ -97,7 +110,21 @@ function mintEdge(): {
 			recovery: { kind: 'not-needed' },
 		};
 	};
+	const provider = createSignInProvider({
+		openDatabase: () => database,
+		store,
+		platform,
+		configuration,
+		secret: 'test-only-provider-secret-'.repeat(3),
+		turnstileSecret: { kind: 'missing' },
+		google: { clientId: 'test-google', clientSecret: 'test-only-google-secret' },
+		github: { clientId: 'test-github', clientSecret: 'test-only-github-secret' },
+		authority: { kind: 'public' },
+		requestState: createProviderRequestState(),
+	});
 	return {
+		provider,
+		store,
 		storeQueries: () => storeQueries,
 		fleetCalls: () => fleetCalls,
 		mint: async ({ client, headers, body }) =>
@@ -111,18 +138,7 @@ function mintEdge(): {
 				configuration,
 				platform,
 				store,
-				provider: createSignInProvider({
-					openDatabase: () => database,
-					store,
-					platform,
-					configuration,
-					secret: 'test-only-provider-secret-'.repeat(3),
-					turnstileSecret: { kind: 'missing' },
-					google: { clientId: 'test-google', clientSecret: 'test-only-google-secret' },
-					github: { clientId: 'test-github', clientSecret: 'test-only-github-secret' },
-					authority: { kind: 'public' },
-					requestState: createProviderRequestState(),
-				}),
+				provider,
 				runFleetCall,
 			}),
 	};
@@ -223,6 +239,7 @@ it('a huge body from another Origin is refused 403 without reading one byte of i
 it.each<{ readonly client: PersonLinkClient; readonly headers: Readonly<Record<string, string>> }>([
 	{ client: 'web', headers: browserHeaders },
 	{ client: 'cli', headers: cliHeaders },
+	{ client: 'tui-gateway', headers: cliHeaders },
 ])(
 	'$client: a chunked body past 1024 bytes is refused 413 as it streams, with no provider or central effect',
 	async ({ client, headers }): Promise<void> => {
@@ -309,6 +326,108 @@ async function mintProof(algorithm: 'ES256' | 'EdDSA'): Promise<{
 	return { proof, jkt: await calculateJwkThumbprint(jwk) };
 }
 const mintUrl = `${issuer}/api/fleet/organizations/${organizationId}/ws/cli-token`;
+
+it('signs a pinned gateway token only for a proof over the gateway mint URL', async (): Promise<void> => {
+	const edge = mintEdge(true);
+	const context = await edge.provider.$context;
+	const keys = await generateKeyPair('EdDSA', { extractable: true });
+	const now = 2_208_988_800;
+	const keyId = '019a3dce-2000-7000-8000-000000000010';
+	vi.spyOn(context.adapter, 'findMany').mockResolvedValue([
+		{
+			id: keyId,
+			alg: 'EdDSA',
+			createdAt: new Date(now * 1000),
+			publicKey: JSON.stringify(await exportJWK(keys.publicKey)),
+			privateKey: JSON.stringify(
+				await symmetricEncrypt({
+					key: context.secretConfig,
+					data: JSON.stringify(await exportJWK(keys.privateKey)),
+				}),
+			),
+		},
+	]);
+	vi.spyOn(context.internalAdapter, 'reserveVerificationValue').mockResolvedValue(true);
+	const subjectId = '019a3dce-2000-7000-8000-000000000011';
+	const sessionExpiresAt = epochMillisecondsSchema.parse((now + 3600) * 1000);
+	vi.spyOn(edge.store.authorizations, 'readPersonFleetSnapshot').mockResolvedValue({
+		kind: 'available',
+		value: {
+			sessionExpiresAt,
+			organizationId,
+			confirmation: { kind: 'unconfirmed' },
+			memberRole: 'member',
+			subject: { id: subjectId, revision: 1, state: 'active' },
+			organizationFence: {
+				revision: 1,
+				state: 'active',
+				permissionPolicyDigest: fleetPermissionPolicyDigest,
+			},
+		},
+	});
+	const key = await createPersonProofKey(globalThis.crypto);
+	const credential = await new SignJWT({
+		iss: issuer,
+		aud: 'https://central.example.invalid/admin',
+		sub: '019a3dce-2000-7000-8000-000000000012',
+		sid: '019a3dce-2000-7000-8000-000000000013',
+		iat: now,
+		exp: now + 300,
+		token_profile: 'person-fleet',
+		organization_id: organizationId,
+		authorization_subject_id: subjectId,
+		person_revision: 1,
+		organization_revision: 1,
+		permission_policy_digest: fleetPermissionPolicyDigest,
+		permissions: [],
+		session_expires_at_ms: sessionExpiresAt,
+		authorization_snapshot_at_ms: now * 1000,
+		authorization_snapshot_valid_until_ms: (now + 300) * 1000,
+		cnf: { jkt: await calculateJwkThumbprint(key.publicJwk) },
+	})
+		.setProtectedHeader({ alg: 'EdDSA', typ: 'at+jwt', kid: keyId })
+		.sign(keys.privateKey);
+	const targetMachineId = '019a3dce-2000-7000-8000-000000000014';
+	const mint = async (htu: string): Promise<Response> =>
+		edge.mint({
+			client: 'tui-gateway',
+			body: JSON.stringify({ targetMachineId }),
+			headers: {
+				'content-type': 'application/json',
+				authorization: `DPoP ${credential}`,
+				dpop: await signPersonLinkTokenProof(globalThis.crypto, {
+					key,
+					htu,
+					jti: '019a3dce-2000-7000-8000-000000000015',
+					issuedAtSeconds: now,
+					accessToken: credential,
+				}),
+			},
+		});
+	expect(await answerOf(await mint(mintUrl))).toEqual({
+		status: 401,
+		body: { error: 'proof-refused' },
+		headers: ['no-store', 'nosniff'],
+	});
+	expect(edge.fleetCalls()).toBe(0);
+	const response = await mint(
+		`${issuer}/api/fleet/organizations/${organizationId}/ws/tui-gateway-token`,
+	);
+	expect(response.status).toBe(200);
+	const { token, url } = personLinkTokenAnswerSchema.parse(await response.json());
+	expect(url).toBe(`wss://central.example.invalid/v1/organizations/${organizationId}/ws/cli`);
+	const verified = await jwtVerify(token, keys.publicKey, {
+		issuer,
+		audience: 'https://central.example.invalid/ws-cli',
+		algorithms: ['EdDSA'],
+		currentDate: new Date(now * 1000),
+	});
+	expect(verified.payload).toMatchObject({
+		token_profile: 'person-ws-tui-gateway',
+		target_machine_id: targetMachineId,
+	});
+	expect(edge.fleetCalls()).toBe(1);
+});
 
 it.each<{ readonly algorithm: 'ES256' | 'EdDSA'; readonly accepted: boolean }>([
 	{ algorithm: 'ES256', accepted: true },

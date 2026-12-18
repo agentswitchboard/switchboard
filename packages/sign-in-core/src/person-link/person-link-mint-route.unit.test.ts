@@ -36,6 +36,8 @@ const browser = {
 	'sec-fetch-site': 'same-origin',
 };
 const cli = { ...json, authorization: 'DPoP person-fleet-token', dpop: 'proof' };
+const targetMachineId = '019a3dce-2000-7000-8000-0000000000ab';
+const gateway = { client: 'tui-gateway', headers: cli, body: { targetMachineId } } as const;
 
 const memberSnapshot: PersonFleetAuthorizationSnapshot = {
 	sessionExpiresAt: epochMillisecondsSchema.parse(now + 3_600_000),
@@ -144,6 +146,78 @@ it('mints CLI claims under the CLI audience and profile for a verified DPoP cred
 		token_profile: 'person-ws-cli',
 		sid: caller.sessionId,
 	});
+});
+
+it.each([{ targetMachineId }, { targetMachineId, previousAttempt: 'not-opened' }])(
+	'authorizes gateway request %j with CLI credentials and audience',
+	async (body): Promise<void> => {
+		const { decision, observed } = await decide({ ...gateway, body });
+		expect(decision).toMatchObject({
+			kind: 'authorized',
+			organizationId,
+			request: body,
+			claims: {
+				aud: cliAudience,
+				token_profile: 'person-ws-tui-gateway',
+				target_machine_id: targetMachineId,
+			},
+		});
+		expect(observed).toEqual({
+			bodyReads: [1],
+			cliCredentials: [{ accessToken: 'person-fleet-token', proof: 'proof' }],
+			browserSessions: [],
+			reads: [organizationId],
+		});
+	},
+);
+
+it.each<Parameters<typeof decide>[0]>([
+	{ client: 'web', headers: browser, body: { targetMachineId } },
+	{ client: 'cli', headers: cli, body: { targetMachineId } },
+	...[
+		{},
+		{ targetMachineId: 'bad' },
+		{ targetMachineId: targetMachineId.toUpperCase() },
+		{ targetMachineId, extra: true },
+		{ targetMachineId, previousAttempt: 'opened' },
+		undefined,
+	].map((body) => ({ ...gateway, body })),
+])(
+	'refuses invalid $client body $body before credential or snapshot reads',
+	async (input): Promise<void> => {
+		const { decision, observed } = await decide(input);
+		expect(decision).toEqual({ kind: 'refuse', status: 400, reason: 'invalid-request' });
+		expect(observed).toEqual({
+			bodyReads: [1],
+			cliCredentials: [],
+			browserSessions: [],
+			reads: [],
+		});
+	},
+);
+
+it.each([
+	['GET', cli, 405, 'method-not-allowed'],
+	['POST', { ...cli, upgrade: 'websocket' }, 403, 'upgrade-refused'],
+	['POST', { ...cli, cookie: 'c' }, 401, 'credential-ambiguous'],
+	['POST', { ...cli, origin: issuer }, 403, 'browser-context-refused'],
+	['POST', { ...cli, 'sec-fetch-dest': 'empty' }, 403, 'browser-context-refused'],
+	['POST', { ...cli, dpop: 'first, second' }, 401, 'proof-refused'],
+	['POST', { ...cli, 'content-type': 'text/plain' }, 415, 'content-type-refused'],
+] as const)(
+	'rejects gateway %s %j before reading the body',
+	async (method, headers, status, reason): Promise<void> => {
+		const { decision, observed } = await decide({ ...gateway, method, headers });
+		expect(decision).toEqual({ kind: 'refuse', status, reason });
+		expect(observed).toEqual({ bodyReads: [], cliCredentials: [], browserSessions: [], reads: [] });
+	},
+);
+
+it('rejects a malformed gateway organization before authentication', async (): Promise<void> => {
+	const { decision, observed } = await decide({ ...gateway, organizationSegment: 'invalid' });
+	expect(decision).toEqual({ kind: 'refuse', status: 403, reason: 'organization-refused' });
+	expect(observed.cliCredentials).toEqual([]);
+	expect(observed.reads).toEqual([]);
 });
 
 it('carries the recovery request of a client whose last link did not open', async (): Promise<void> => {
@@ -410,21 +484,23 @@ it.each<{ readonly name: string; readonly input: Parameters<typeof decide>[0] }>
 	},
 );
 
-it('F1: refuses a CLI token issued for another organization with 403 before reading any membership', async (): Promise<void> => {
-	// Arrange: the token names organization A; the mint asks for B, where the person is also a member.
-	const tokenOrganizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000aa');
+it.each([{ client: 'cli', headers: cli, body: {} }, gateway] as const)(
+	'F1: refuses $client mint for another organization before reading membership',
+	async (input): Promise<void> => {
+		// Arrange: the token names organization A; the mint asks for B, where the person is also a member.
+		const tokenOrganizationId = organizationIdSchema.parse('019a3dce-2000-7000-8000-0000000000aa');
 
-	// Act
-	const { decision, observed } = await decide({
-		client: 'cli',
-		headers: cli,
-		cli: { kind: 'authenticated', caller, organizationId: tokenOrganizationId },
-	});
+		// Act
+		const { decision, observed } = await decide({
+			...input,
+			cli: { kind: 'authenticated', caller, organizationId: tokenOrganizationId },
+		});
 
-	// Assert
-	expect(decision).toEqual({ kind: 'refuse', status: 403, reason: 'organization-refused' });
-	expect(observed.reads).toEqual([]);
-});
+		// Assert
+		expect(decision).toEqual({ kind: 'refuse', status: 403, reason: 'organization-refused' });
+		expect(observed.reads).toEqual([]);
+	},
+);
 
 it('never takes a browser session on the CLI route or a CLI credential on the web route', async (): Promise<void> => {
 	const onCli = await decide({ client: 'cli', headers: cli });
@@ -495,7 +571,7 @@ it('web: a mint from the exact issuer Origin that names no Sec-Fetch-Site is acc
 	expect(decision.kind).toBe('authorized');
 });
 
-it.each<PersonLinkClient>(['web', 'cli'])(
+it.each<PersonLinkClient>(['web', 'cli', 'tui-gateway'])(
 	'%s: a body read past the limit is 413 request-too-large, with nothing authenticated or read',
 	async (client): Promise<void> => {
 		// Act
