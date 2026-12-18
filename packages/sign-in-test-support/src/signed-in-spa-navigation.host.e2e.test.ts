@@ -330,9 +330,19 @@ async function checkNavigation(journey: Journey, mode: 'link' | 'history'): Prom
 			.locator('[data-sign-in-island]')
 			.getAttribute('data-island-state');
 		expect(facts.parse(JSON.parse(serialized ?? 'null'))).toEqual(observed);
-		const badge = '[data-sb-top-bar="desktop"] [data-sb-topbar-chip="approvals"]';
-		expect(await page.locator(badge).textContent()).toMatch(/1 approval/u);
-		expect(await direct.locator(badge).textContent()).toBe(await page.locator(badge).textContent());
+		const topbarChip = '[data-sb-top-bar="desktop"] [data-sb-topbar-chip="approvals"]';
+		const railDot = '[data-sb-rail-item="approvals"] [data-sb-rail-badge]';
+		expect(await page.locator(topbarChip).count()).toBe(0);
+		expect(await direct.locator(topbarChip).count()).toBe(0);
+		expect(await page.locator(railDot).count()).toBe(1);
+		expect(await page.locator(railDot).isVisible()).toBe(true);
+		expect(await direct.locator(railDot).count()).toBe(1);
+		expect(await direct.locator(railDot).isVisible()).toBe(true);
+		const pageWaitingTab = page.getByRole('tab', { name: 'Waiting 1' });
+		const directWaitingTab = direct.getByRole('tab', { name: 'Waiting 1' });
+		await pageWaitingTab.waitFor();
+		await directWaitingTab.waitFor();
+		expect(await directWaitingTab.textContent()).toBe(await pageWaitingTab.textContent());
 	} finally {
 		await direct.close();
 	}
