@@ -8,6 +8,7 @@ import {
 } from 'react';
 
 import { useWorkbenchTier, type WorkbenchTier } from '../shell/workbench-tier';
+import { surfaceChromeClassName } from '../ui/agent-surface-chrome';
 import {
 	MessageScroller,
 	MessageScrollerButton,
@@ -38,6 +39,7 @@ export interface AgentSurfaceAnnouncement {
 }
 
 export interface AgentSurfaceFrameProps {
+	readonly skipOpenAnimation?: boolean;
 	readonly location: AgentSurfaceLocation;
 	readonly openness: AgentSurfaceOpenness;
 	readonly floatingOrigin: AgentSurfaceFloatingOrigin | null;
@@ -101,25 +103,6 @@ function presentationDisplay(presentation: AgentSurfacePresentation): Presentati
 			return { kind: 'folded-hidden' };
 		case 'pill':
 			return { kind: 'folded-bar', bar: presentation };
-	}
-}
-
-function surfaceChromeClassName(presentation: AgentSurfacePresentation): string {
-	switch (presentation) {
-		case 'pane':
-			// Not clipped: the drip line (CSS `::before`) reaches up out of the island to the top bar.
-			return 'rounded-lg border border-wb-border-selected bg-card';
-		case 'floating':
-			return 'overflow-hidden rounded-lg border border-float-border bg-card shadow-float';
-		case 'dock-column':
-			return 'overflow-hidden rounded-lg border border-wb-border-selected bg-card';
-		case 'dock-drawer':
-			return 'overflow-hidden border-l border-float-border bg-card shadow-float';
-		case 'sheet':
-			return 'overflow-hidden rounded-xl border border-wb-border-selected bg-elevated shadow-float';
-		case 'pane-line':
-		case 'pill':
-			return 'min-w-0';
 	}
 }
 
@@ -237,6 +220,7 @@ export function AgentSurfaceFrame(props: AgentSurfaceFrameProps): ReactElement {
 			ref={rootRef}
 			aria-label="Switchboard agent"
 			data-agent-surface=""
+			data-agent-booted={props.skipOpenAnimation ? 'true' : undefined}
 			data-agent-location={props.location}
 			data-agent-openness={props.openness}
 			data-agent-presentation={presentation}

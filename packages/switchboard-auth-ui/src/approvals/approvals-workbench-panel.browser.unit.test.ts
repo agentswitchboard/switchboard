@@ -117,6 +117,92 @@ function shown(): string[] {
 		(row) => row.getAttribute('data-approval-row') ?? '',
 	);
 }
+function SessionJoinQueue({ phone }: { readonly phone: boolean }): ReactElement {
+	const [approved, setApproved] = useState(false);
+	const first = {
+		requestId: 'first',
+		status: approved ? 'approved' : 'waiting',
+		expiresLabel: 'Expires in 3m',
+		harness: 'claude-code',
+		sessionId: 'sample-session',
+		machineLabel: 'Laptop',
+		workspaceName: 'Research',
+		workspaceId: 'workspace-1',
+	} as const;
+	return createElement(ApprovalsWorkbenchPanel, {
+		organizationId: 'org',
+		organizationName: 'Example',
+		requests: [],
+		pendingLogins: [],
+		nextOperationId: () => 'operation',
+		onDecide: vi.fn(),
+		viewMode: 'focus',
+		sessionJoins: {
+			requests: phone
+				? [first]
+				: [
+						first,
+						{ ...first, requestId: 'second', status: 'waiting', expiresLabel: 'Expires in 8m' },
+					],
+			onApprove: (id): void => {
+				expect(id).toBe('first');
+				setApproved(true);
+			},
+			onDecline: vi.fn(),
+		},
+	});
+}
+
+function mountSessionJoins(phone: boolean): void {
+	const container = document.createElement('div');
+	container.className = 'flex h-dvh min-w-0 flex-col';
+	document.body.append(container);
+	const mounted = createRoot(container);
+	root = mounted;
+	flushSync(() => mounted.render(createElement(SessionJoinQueue, { phone })));
+}
+
+it('keeps the implicit single card through grace but removes its row immediately', async () => {
+	await page.viewport(1440, 900);
+	mountSessionJoins(false);
+	expect(shown()).toEqual(['first', 'second']);
+	const card = element('[data-sb-approval-card="first"]');
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+	try {
+		const approve = page.getByRole('button', { name: 'Approve join' }).element();
+		if (!(approve instanceof HTMLButtonElement)) throw new Error('Missing approval action');
+		flushSync(() => approve.click());
+		expect(shown()).toEqual(['second']);
+		expect(element('[role="tab"][aria-selected="true"]').textContent).toBe('Waiting 1');
+		expect(document.body.textContent).toContain('Decided 1');
+		flushSync(() => vi.advanceTimersByTime(29999));
+		expect(element('[data-sb-approval-card="first"]')).toBe(card);
+		expect(card.innerText).toContain('Approved');
+		expect(document.querySelector('[data-sb-approval-card="second"]')).toBeNull();
+		flushSync(() => vi.advanceTimersByTime(1));
+		expect(element('[data-sb-approval-card="second"]').dataset['sbApprovalStatus']).toBe('waiting');
+		expect(card.isConnected).toBe(false);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it('leaves the approved receipt for an empty Waiting queue on phone back', async () => {
+	await page.viewport(393, 852);
+	mountSessionJoins(true);
+	await userEvent.click(page.elementLocator(element('[data-approval-row="first"]')));
+	await userEvent.click(page.getByRole('button', { name: 'Approve join' }));
+	await expect
+		.element(page.elementLocator(element('[data-sb-approval-card="first"]')))
+		.toHaveTextContent(/Approved/u);
+	await userEvent.click(page.getByRole('button', { name: 'Back to Queue' }));
+	await expect.element(page.getByRole('tab', { name: 'Waiting 0' })).toBeVisible();
+	await expect.element(page.getByRole('tab', { name: 'Decided 1' })).toBeVisible();
+	await expect.element(page.getByText('Nothing is waiting on you.')).toBeVisible();
+	expect(shown()).toEqual([]);
+	expect(document.querySelector('[data-sb-approval-status="approved"]')).toBeNull();
+});
+
 function checkWidth(): void {
 	expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 	for (const pane of document.querySelectorAll('[data-wb-pane], [data-approvals-stack]'))

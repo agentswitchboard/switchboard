@@ -4,7 +4,7 @@ import { CheckIcon, ChevronDownIcon, XIcon } from 'lucide-react';
 import { useState, type ReactElement, type ReactNode, type Ref } from 'react';
 
 import { Button } from './button';
-import { Input } from './input';
+import { SearchInput } from './search-input';
 
 export interface FilterBarProps {
 	readonly primary: ReactNode;
@@ -96,15 +96,14 @@ export function FilterPicker({ ref, ...props }: FilterPickerProps): ReactElement
 					<Popover.Popup className="filter-picker-popup flex min-w-56 flex-col gap-1 rounded-lg border border-border bg-popover p-1.5 shadow-xl">
 						<Popover.Title className="sr-only">{props.ariaLabel ?? props.label}</Popover.Title>
 						{searchable ? (
-							<Input
-								type="search"
+							<SearchInput
+								showClear={false}
+								searchSize="compact"
 								typography="mono-sm"
 								aria-label={searchPlaceholder}
 								placeholder={searchPlaceholder}
 								value={query}
-								onChange={(event): void => {
-									setQuery(event.target.value);
-								}}
+								onValueChange={setQuery}
 							/>
 						) : null}
 						<div className="max-h-60 overflow-y-auto">

@@ -714,7 +714,7 @@ it('counts session actions in the picker and filters by a full-access card works
 	}
 });
 
-it('confirms a session join in the expanded card and keeps the 30s Waiting grace period', () => {
+it('confirms a session join in the expanded card and keeps the receipt in the reader for 30s while updating the queue immediately', () => {
 	const container = document.createElement('div');
 	document.body.append(container);
 	const root = createRoot(container);
@@ -754,6 +754,12 @@ it('confirms a session join in the expanded card and keeps the 30s Waiting grace
 		act(() => {
 			findButton(card, 'Approve join').click();
 		});
+		expect(waitingTab.textContent).toBe('Waiting 5');
+		expect(findButton(container, 'Decided 2')).toBeTruthy();
+		expect(container.querySelectorAll('[data-approval-row]')).toHaveLength(5);
+		expect(
+			container.querySelector(`[data-approval-row="${state.sessionJoinApproval.requestId}"]`),
+		).toBeNull();
 		expect(container.querySelector(cardSelector)).toBe(card);
 		expect(card.querySelector('dl')).toBe(metadata);
 		expect(card.querySelector('[data-confirm-state="confirmed"]')?.textContent).toBe('Approved');

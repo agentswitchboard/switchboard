@@ -15,7 +15,8 @@ export const explorationViewports = {
 } as const;
 const layoutProperties = [
 	'noHorizontalOverflow',
-	'phoneInputsAtLeast16px',
+	'appViewportZoomLocked',
+	'phoneInputsReadable',
 	'noFixedInsideMain',
 ] as const;
 

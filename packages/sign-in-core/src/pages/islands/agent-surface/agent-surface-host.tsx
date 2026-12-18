@@ -17,15 +17,17 @@ import {
 	type TaskWriteOutcome,
 } from '@agent-collaboration/switchboard-genui';
 import {
-	AgentSurfaceFrame,
-	AgentSurfaceSlotAnchor,
 	Button,
-	useAgentSurfacePortalNode,
 	useWorkbenchTier,
 	type AgentSurfaceAnnouncement,
 	type AgentSurfaceLocation,
 	type WorkbenchTier,
 } from '@agent-collaboration/switchboard-ui';
+import {
+	AgentSurfaceFrame,
+	AgentSurfaceSlotAnchor,
+	useAgentSurfacePortalNode,
+} from '@agent-collaboration/switchboard-ui/ui/agent-surface';
 import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import { CheckCircle2Icon, Trash2Icon, FolderPlusIcon, ShieldIcon } from 'lucide-react';
 import {
@@ -36,10 +38,11 @@ import {
 	useCallback,
 	useSyncExternalStore,
 	useMemo,
+	type RefObject,
 	type ReactNode,
 	type ReactElement,
 } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 
 import type { SignedInNavigationState } from '#sign-in-core/contracts/sign-in-navigation';
 import type { AgentAskTransport } from '#sign-in-core/pages/islands/agent-surface/agent-ask-transport';
@@ -80,6 +83,10 @@ const DeferredAgentDetailDrawer = lazy(() => import('./deferred-agent-detail-dra
 
 export interface AgentSurfaceHostProps extends AgentCommitPorts {
 	readonly initialOpen?: boolean;
+	readonly initialInputText?: string;
+	readonly bootInputRef?: RefObject<HTMLInputElement | null>;
+	readonly onBootShellRetired?: () => void;
+	readonly takeInitialSubmit?: () => string | null;
 	readonly initialOpener?: HTMLElement | null;
 	readonly workbenchPageShowing?: boolean;
 	readonly onShellSlotsChange?: (slots: AgentSurfaceShellSlots) => void;
@@ -173,7 +180,10 @@ function AgentSurfaceHostScope(
 	const [task, setTaskState] = useState<AgentTask | null>(initialTask);
 	const [confirmDiscardDraftOpen, setConfirmDiscardDraftOpen] = useState(false);
 	if (confirmDiscardDraftOpen && !task?.draft) setConfirmDiscardDraftOpen(false);
-	const [inputText, setInputText] = useState('');
+	const [inputText, setInputText] = useState(props.initialInputText ?? '');
+	const [skipOpenAnimation, setSkipOpenAnimation] = useState(
+		props.initialOpen === true && props.bootInputRef !== undefined,
+	);
 	const [selectedMatchIndex, setSelectedMatchIndex] = useState<number | null>(null);
 
 	const [notice, setNotice] = useState<string | null>(null);
@@ -244,6 +254,7 @@ function AgentSurfaceHostScope(
 	);
 
 	const foldSurface = useCallback((): void => {
+		setSkipOpenAnimation(false);
 		setSelectedMatchIndex(null);
 		updatePlacement({ openness: 'folded' });
 	}, [updatePlacement]);
@@ -265,11 +276,11 @@ function AgentSurfaceHostScope(
 				event.preventDefault();
 				event.stopPropagation();
 				if (placement.openness === 'folded') {
-					openSurface(document.activeElement);
+					flushSync(() => openSurface(document.activeElement));
 					return;
 				}
 				const input = portalNode?.querySelector('[data-agent-surface-autofocus]');
-				if (input instanceof HTMLElement) input.focus();
+				if (input instanceof HTMLElement) input.focus({ preventScroll: revealPhoneIsland() });
 				return;
 			}
 			if (event.key !== 'Escape' || event.defaultPrevented || placement.openness !== 'open') return;
@@ -284,7 +295,7 @@ function AgentSurfaceHostScope(
 		}
 		window.addEventListener('keydown', handleKeyDown, true);
 		return (): void => window.removeEventListener('keydown', handleKeyDown, true);
-	}, [placement.openness, portalNode, openSurface, foldSurface]);
+	}, [placement.openness, portalNode, openSurface, foldSurface, revealPhoneIsland]);
 	useSyncExternalStore(subscribeShortcuts, noSnapshot, noSnapshot);
 
 	const revealBoardTarget = placement.location === 'pane' ? foldSurface : undefined;
@@ -363,12 +374,33 @@ function AgentSurfaceHostScope(
 		navigate(href);
 	}
 
-	function sendAsk(): void {
-		if (exchange.send(inputText)) {
-			setInputText('');
-			setSelectedMatchIndex(null);
-		}
-	}
+	const { send } = exchange;
+	const sendAsk = useCallback(
+		(text: string): void => {
+			if (send(text)) {
+				setInputText('');
+				setSelectedMatchIndex(null);
+			}
+		},
+		[send],
+	);
+
+	const { takeInitialSubmit } = props;
+	const initialSubmitChecked = useRef(false);
+	const subscribeInitialSubmit = useCallback(() => {
+		if (!takeInitialSubmit || initialSubmitChecked.current) return () => {};
+		let cancelled = false;
+		queueMicrotask(() => {
+			if (cancelled) return;
+			initialSubmitChecked.current = true;
+			const text = takeInitialSubmit();
+			if (text?.trim()) sendAsk(text);
+		});
+		return (): void => {
+			cancelled = true;
+		};
+	}, [takeInitialSubmit, sendAsk]);
+	useSyncExternalStore(subscribeInitialSubmit, noSnapshot, noSnapshot);
 
 	const editField = useCallback(
 		(fieldId: string, value: string): void => {
@@ -439,6 +471,7 @@ function AgentSurfaceHostScope(
 	usePublishedValue(shellSlots, onShellSlotsChange);
 	usePublishedValue(slots.workbench, onWorkbenchSlotsChange);
 
+	const { bootInputRef, onBootShellRetired } = props;
 	const initialFocusPending = useRef(initialOpen);
 	const subscribePortal = useCallback(() => {
 		if (!initialFocusPending.current || !portalNode) return () => {};
@@ -446,16 +479,22 @@ function AgentSurfaceHostScope(
 		const observer = new MutationObserver(focusWhenAttached);
 		function focusWhenAttached(): void {
 			if (!portalNode?.isConnected) return;
-			const input = portalNode.querySelector<HTMLElement>('[data-agent-surface-autofocus]');
+			const input = portalNode.querySelector<HTMLInputElement>('[data-agent-surface-autofocus]');
 			if (!input) return;
 			observer.disconnect();
 			initialFocusPending.current = false;
+			const boot = bootInputRef?.current;
+			const start = boot?.selectionStart;
+			const end = boot?.selectionEnd;
+			if (boot && boot.value !== input.value) flushSync(() => setInputText(boot.value));
 			input.focus({ preventScroll: revealPhoneIsland() });
+			if (typeof start === 'number' && typeof end === 'number') input.setSelectionRange(start, end);
+			onBootShellRetired?.();
 		}
 		observer.observe(portalNode.ownerDocument.body, { childList: true, subtree: true });
 		focusWhenAttached();
 		return () => observer.disconnect();
-	}, [portalNode, revealPhoneIsland]);
+	}, [portalNode, revealPhoneIsland, bootInputRef, onBootShellRetired]);
 	useSyncExternalStore(subscribePortal, noSnapshot, noSnapshot);
 
 	const activeCardKind = currentCardKind ?? exchange.preview?.proposedCard?.cardKind ?? null;
@@ -475,6 +514,7 @@ function AgentSurfaceHostScope(
 	};
 	const frame = (
 		<AgentSurfaceFrame
+			skipOpenAnimation={skipOpenAnimation}
 			{...(surfaceTitle === undefined ? {} : { title: surfaceTitle })}
 			location={location}
 			openness={placement.openness}
@@ -533,7 +573,7 @@ function AgentSurfaceHostScope(
 						navigate(match.href);
 					}}
 					onSubmitAsk={(): void => {
-						sendAsk();
+						sendAsk(inputText);
 					}}
 				/>
 			}
@@ -585,7 +625,7 @@ function AgentSurfaceHostScope(
 			}
 			announcement={announcement}
 			onOpen={(): void => {
-				openSurface(document.activeElement);
+				flushSync(() => openSurface(document.activeElement));
 			}}
 			onFold={foldSurface}
 			onMove={(nextLocation): void => {

@@ -103,7 +103,7 @@ it('writes four private Chromium frames per journey, the full JSON and a linked 
 	await rm(evidenceDir, { recursive: true, force: true });
 });
 
-const faults = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'] as const;
+const faults = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9', 'viewport'] as const;
 type Fault = (typeof faults)[number];
 async function injectFault(page: Page, fault: Fault): Promise<void> {
 	await page.evaluate((probe: Fault) => {
@@ -111,10 +111,15 @@ async function injectFault(page: Page, fault: Fault): Promise<void> {
 		if (!(main instanceof HTMLElement)) throw new Error('Missing shell main');
 		const block = document.createElement('div');
 		switch (probe) {
+			case 'viewport':
+				document
+					.querySelector('meta[name="viewport"]')
+					?.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1');
+				break;
 			case 'P1': {
 				const input = document.querySelector('#membership-email');
 				if (!(input instanceof HTMLInputElement)) throw new Error('Missing lookup field');
-				input.style.setProperty('font-size', '13px', 'important');
+				input.style.setProperty('font-size', '11px', 'important');
 				break;
 			}
 			case 'P2':
@@ -186,7 +191,7 @@ async function checkScrollControl(page: Page, profile: ViewportProfile): Promise
 	await restoreScroll(page);
 }
 
-it('P1–P9 reject isolated faults on the served pages without bypassing CSP', async () => {
+it('P1–P9 and the viewport check reject isolated faults on the served pages without bypassing CSP', async () => {
 	await withUiTasteTarget(host, async (target) =>
 		withUiTasteBrowser(target, { engine: 'chromium', timeoutMs }, async (browser) => {
 			const cases = [
@@ -208,6 +213,7 @@ it('P1–P9 reject isolated faults on the served pages without bypassing CSP', a
 				await withStoryboardPage(scenario, async ({ page, errors }) => {
 					const layout = await observeLayout(page);
 					expect(layout.horizontalOverflowPx).toBeLessThanOrEqual(1);
+					expect(layout.appViewportZoomLocked).toBe(true);
 					expect(layout.undersizedPhoneInputs).toEqual([]);
 					expect(layout.fixedInsideMainCount).toBe(0);
 					expect(layout.midWordEmailBreaks).toEqual([]);
@@ -222,6 +228,9 @@ it('P1–P9 reject isolated faults on the served pages without bypassing CSP', a
 					const shifts = await readShiftWindow(page);
 					expect(shifts.cspViolations, fault).toBe(0);
 					switch (fault) {
+						case 'viewport':
+							expect(result.appViewportZoomLocked).toBe(false);
+							break;
 						case 'P1':
 							expect(result.undersizedPhoneInputs.length).toBeGreaterThan(0);
 							break;

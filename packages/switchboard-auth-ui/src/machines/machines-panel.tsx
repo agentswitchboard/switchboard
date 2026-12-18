@@ -1,11 +1,10 @@
 import { Alert, AlertDescription, AlertTitle } from '@agent-collaboration/switchboard-ui/ui/alert';
 import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
-import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
+import { SearchInput } from '@agent-collaboration/switchboard-ui/ui/search-input';
 import { Skeleton } from '@agent-collaboration/switchboard-ui/ui/skeleton';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@agent-collaboration/switchboard-ui/ui/tabs';
-import { IconTooltip } from '@agent-collaboration/switchboard-ui/ui/tooltip';
 import {
 	CheckCircle2Icon,
 	ChevronDownIcon,
@@ -16,11 +15,9 @@ import {
 	PlusIcon,
 	RefreshCwIcon,
 	RotateCcwIcon,
-	SearchIcon,
 	ShieldOffIcon,
-	XIcon,
 } from 'lucide-react';
-import { useMemo, useState, type ChangeEvent, type ReactElement, type ReactNode } from 'react';
+import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 
 import {
 	assertNever,
@@ -344,33 +341,13 @@ function MachineList(props: PanelActions): ReactElement {
 								</TabsList>
 							</Tabs>
 						</div>
-						<div className="flex min-w-0 flex-1 basis-80 items-center gap-2">
-							<SearchIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-							<div className="min-w-0 flex-1">
-								<Input
-									aria-label="Search machines"
-									placeholder="Search machines or workspaces…"
-									value={query}
-									onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-										changeQuery(event.currentTarget.value)
-									}
-								/>
-							</div>
-							{query ? (
-								<div>
-									<IconTooltip label="Clear search">
-										<Button
-											type="button"
-											size="icon-xs"
-											variant="ghost"
-											aria-label="Clear search"
-											onClick={(): void => changeQuery('')}
-										>
-											<XIcon aria-hidden="true" />
-										</Button>
-									</IconTooltip>
-								</div>
-							) : null}
+						<div className="min-w-0 flex-1 basis-80">
+							<SearchInput
+								aria-label="Search machines"
+								placeholder="Search machines or workspaces…"
+								value={query}
+								onValueChange={changeQuery}
+							/>
 						</div>
 					</div>
 					{filtered.length ? (

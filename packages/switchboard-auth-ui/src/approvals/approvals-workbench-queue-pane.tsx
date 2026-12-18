@@ -7,6 +7,7 @@ import {
 	DropdownMenuRadioItem,
 	DropdownMenuTrigger,
 	IconTooltip,
+	SearchInput,
 	Skeleton,
 	Tabs,
 	TabsList,
@@ -21,7 +22,6 @@ import {
 	LayersIcon,
 	ListIcon,
 	MessageSquareIcon,
-	SearchIcon,
 	ShieldAlertIcon,
 	SlidersHorizontalIcon,
 	SquareTerminalIcon,
@@ -29,7 +29,7 @@ import {
 	XIcon,
 	type LucideIcon,
 } from 'lucide-react';
-import { useId, useState, type ChangeEvent, type ReactNode, type ReactElement } from 'react';
+import { useId, useState, type ReactNode, type ReactElement } from 'react';
 
 import { formatDisplayIdentifier, isRawUuid } from './approval-identifier';
 import type { M2ApprovalsStatusFilter } from './approval-inbox-filters';
@@ -280,19 +280,16 @@ export function ApprovalsWorkbenchQueuePane(props: QueueListProps): ReactElement
 				</TabsList>
 			</Tabs>
 			<div className="mt-phone-hitbox-gap mb-2.5 flex min-w-0 items-center gap-phone-hitbox-gap">
-				<label className="flex flex-1 min-h-9 sm:min-h-0 sm:h-trigger min-w-0 items-center gap-2 rounded-md border border-wb-border bg-wb-input px-2.5 text-faint-foreground focus-within:border-primary">
-					<SearchIcon className="size-4 shrink-0" aria-hidden="true" />
-					<input
-						type="search"
-						value={filters.query}
-						placeholder="Search requests…"
+				<div className="min-w-0 flex-1">
+					<SearchInput
+						surface="workbench"
+						searchSize="compact"
 						aria-label="Search approvals"
-						className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-faint-foreground"
-						onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-							onFilter({ ...filters, query: event.target.value })
-						}
+						placeholder="Search requests…"
+						value={filters.query}
+						onValueChange={(query): void => onFilter({ ...filters, query })}
 					/>
-				</label>
+				</div>
 				<span className="shrink-0 sm:hidden">
 					<Button
 						type="button"

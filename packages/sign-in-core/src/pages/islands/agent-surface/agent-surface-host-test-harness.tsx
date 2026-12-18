@@ -72,6 +72,7 @@ export interface AgentSurfaceHostHarnessProps {
 	readonly onNavigate: (href: string) => void;
 	readonly createId: () => string;
 	readonly deferred?: boolean;
+	readonly loadHost?: () => Promise<{ default: typeof AgentSurfaceHost }>;
 	readonly publication?: PublishedAgentLocationInput;
 	readonly page?: 'approvals' | 'workbench';
 	readonly isTargetAvailable?: (targetRef: string) => boolean;
@@ -95,7 +96,12 @@ export function AgentSurfaceHostHarness(props: AgentSurfaceHostHarnessProps): Re
 	);
 	if (props.deferred)
 		return (
-			<DeferredAgentSurface navigation={props.navigation} onNavigate={props.onNavigate}>
+			<DeferredAgentSurface
+				navigation={props.navigation}
+				onNavigate={props.onNavigate}
+				onSendAsk={props.transport}
+				{...(props.loadHost ? { loadHost: props.loadHost } : {})}
+			>
 				{renderShell}
 			</DeferredAgentSurface>
 		);

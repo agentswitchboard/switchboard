@@ -179,6 +179,7 @@ export function isApprovalDecisionVisible(counts: ApprovalTabCounts | null): boo
 
 export type LayoutHealthView = {
 	readonly horizontalOverflowPx: number;
+	readonly appViewportZoomLocked: boolean;
 	readonly undersizedPhoneInputs: { tag: string; fontSize: number }[];
 	readonly fixedInsideMainCount: number;
 };
@@ -199,7 +200,15 @@ export function readLayoutHealth(
 	);
 	const undersizedPhoneInputs: LayoutHealthView['undersizedPhoneInputs'] = [];
 	let fixedInsideMainCount = 0;
+	let appViewportZoomLocked = true;
 	if (view.innerWidth < 640) {
+		const tokens = document
+			.querySelector('meta[name="viewport"]')
+			?.getAttribute('content')
+			?.split(',')
+			.map((token) => token.trim().toLowerCase());
+		appViewportZoomLocked =
+			tokens?.includes('maximum-scale=1') === true && tokens.includes('user-scalable=no');
 		const controls = 'input, textarea, select, [contenteditable="true"]';
 		const excluded = new Set([
 			'hidden',
@@ -231,16 +240,24 @@ export function readLayoutHealth(
 			if (!rect.width || !rect.height) continue;
 			if (fixed) fixedInsideMainCount += 1;
 			const fontSize = Number.parseFloat(style.fontSize);
-			if (editable && fontSize < 16)
+			if (editable && fontSize < 12)
 				undersizedPhoneInputs.push({ tag: element.localName, fontSize });
 		}
 	}
-	return { horizontalOverflowPx, undersizedPhoneInputs, fixedInsideMainCount };
+	return {
+		horizontalOverflowPx,
+		appViewportZoomLocked,
+		undersizedPhoneInputs,
+		fixedInsideMainCount,
+	};
 }
 export function hasNoHorizontalOverflow(layout: LayoutHealthView): boolean {
 	return layout.horizontalOverflowPx <= 1;
 }
-export function arePhoneInputsAtLeast16px(layout: LayoutHealthView): boolean {
+export function isAppViewportZoomLocked(layout: LayoutHealthView): boolean {
+	return layout.appViewportZoomLocked;
+}
+export function arePhoneInputsReadable(layout: LayoutHealthView): boolean {
 	return layout.undersizedPhoneInputs.length === 0;
 }
 export function hasNoFixedInsideMain(layout: LayoutHealthView): boolean {

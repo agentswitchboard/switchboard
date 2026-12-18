@@ -7,7 +7,8 @@ import {
 	approvalsFixtureSessionActions,
 } from '#sign-in-test-support/bombadil/approvals-surface-seed';
 import {
-	arePhoneInputsAtLeast16px,
+	arePhoneInputsReadable,
+	isAppViewportZoomLocked,
 	hasNoFixedInsideMain,
 	hasNoHorizontalOverflow,
 	readLayoutHealth,
@@ -224,8 +225,34 @@ describe('responsive shell', () => {
 			?.removeAttribute('aria-current');
 		expect(isShellNavigationConsistent(readShellNavigation(document, phone))).toBe(false);
 	});
+	it('requires both exact viewport directives only below the desktop breakpoint', () => {
+		const mobile = document.implementation.createHTMLDocument();
+		const meta = mobile.createElement('meta');
+		meta.name = 'viewport';
+		const locked = (innerWidth: number): boolean =>
+			isAppViewportZoomLocked(
+				readLayoutHealth(mobile, {
+					innerWidth,
+					getComputedStyle: window.getComputedStyle.bind(window),
+				}),
+			);
+		expect(locked(640)).toBe(true);
+		expect(locked(639)).toBe(false);
+		mobile.head.appendChild(meta);
+		for (const content of [
+			'maximum-scale=1',
+			'user-scalable=no',
+			'maximum-scale=10,user-scalable=no',
+			'maximum-scale=1,user-scalable=none',
+		]) {
+			meta.content = content;
+			expect(locked(390), content).toBe(false);
+		}
+		meta.content = 'user-scalable=no, maximum-scale=1, viewport-fit=cover';
+		expect(locked(390)).toBe(true);
+	});
 	it('rejects overflow above one pixel and only measures visible phone controls and fixed children', () => {
-		document.body.innerHTML = `<main data-sb-main><input style="font-size:13px"><input type="checkbox" style="font-size:10px"><div aria-hidden="true"><textarea style="font-size:10px"></textarea></div><span style="position:fixed">fixed</span></main>`;
+		document.body.innerHTML = `<main data-sb-main><input style="font-size:11px"><input style="font-size:12px"><input type="checkbox" style="font-size:10px"><div aria-hidden="true"><textarea style="font-size:10px"></textarea></div><span style="position:fixed">fixed</span></main>`;
 		for (const element of document.querySelectorAll('main *')) {
 			Object.defineProperty(element, 'checkVisibility', { value: () => true });
 			Object.defineProperty(element, 'getBoundingClientRect', {
@@ -243,12 +270,12 @@ describe('responsive shell', () => {
 			});
 			expect(hasNoHorizontalOverflow(phone)).toBe(false);
 			expect(hasNoHorizontalOverflow({ ...phone, horizontalOverflowPx: 1 })).toBe(true);
-			expect(phone.undersizedPhoneInputs).toHaveLength(1);
-			expect(arePhoneInputsAtLeast16px(phone)).toBe(false);
+			expect(phone.undersizedPhoneInputs).toEqual([{ tag: 'input', fontSize: 11 }]);
+			expect(arePhoneInputsReadable(phone)).toBe(false);
 			expect(hasNoFixedInsideMain(phone)).toBe(false);
 			const desktop = readLayoutHealth(document, window);
 			expect(hasNoHorizontalOverflow(desktop)).toBe(true);
-			expect(arePhoneInputsAtLeast16px(desktop)).toBe(true);
+			expect(arePhoneInputsReadable(desktop)).toBe(true);
 			expect(hasNoFixedInsideMain(desktop)).toBe(true);
 		} finally {
 			Reflect.deleteProperty(document.documentElement, 'scrollWidth');

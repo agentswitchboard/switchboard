@@ -4,6 +4,7 @@ import { Button } from '@agent-collaboration/switchboard-ui/ui/button';
 import { Card } from '@agent-collaboration/switchboard-ui/ui/card';
 import { DestructiveConfirmDialog } from '@agent-collaboration/switchboard-ui/ui/destructive-confirm-dialog';
 import { Input } from '@agent-collaboration/switchboard-ui/ui/input';
+import { SearchInput } from '@agent-collaboration/switchboard-ui/ui/search-input';
 import { Spinner } from '@agent-collaboration/switchboard-ui/ui/spinner';
 import {
 	AlertTriangleIcon,
@@ -189,12 +190,12 @@ function PickerList({
 	const choices = filterAndSortMachines(props.machines, { state: 'active', query });
 	return (
 		<>
-			<Input
+			<SearchInput
 				aria-label="Search active machines"
 				placeholder="Search active machines…"
 				value={query}
-				onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-					setQuery(event.currentTarget.value);
+				onValueChange={(next): void => {
+					setQuery(next);
 					onSelect(null);
 				}}
 			/>

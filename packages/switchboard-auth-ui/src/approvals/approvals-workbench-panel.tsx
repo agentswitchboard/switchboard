@@ -304,18 +304,30 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 	const [filters, setFilters] = useState(emptyApprovalsQueueFilters);
 	const [internalId, setInternalId] = useState<string | null>(focusedRequestId ?? null);
 	const selectedId = selectedRequestId === undefined ? internalId : selectedRequestId;
+	const realWaitingCount = items.filter((item) => item.status === 'waiting').length;
 	const grace = useDecidedApprovalGrace({
 		requests: items,
 		viewingWaiting: status === 'waiting',
 		...(decidedGraceMs === undefined ? {} : { decidedGraceMs }),
 	});
-	const visible = items.filter(
-		(item) =>
-			(status === 'all' || (status === 'waiting') === grace.isWaiting(item)) &&
-			matchesApprovalWorkbenchFilters(item, filters),
+	const matching = items.filter((item) => matchesApprovalWorkbenchFilters(item, filters));
+	const queueVisible = matching.filter(
+		(item) => status === 'all' || (status === 'waiting') === (item.status === 'waiting'),
 	);
+	const readerVisible = status === 'waiting' ? matching.filter(grace.isWaiting) : queueVisible;
+	// The queue sorts decisions behind pending requests. Keep the implicit first card
+	// in place while its receipt is still in the Waiting reader.
+	const [firstReaderId, setFirstReaderId] = useState(readerVisible[0]?.requestId);
+	if (status === 'waiting') {
+		const index = readerVisible.findIndex(
+			(item) => item.requestId === firstReaderId && item.status !== 'waiting',
+		);
+		if (index > 0) readerVisible.unshift(...readerVisible.splice(index, 1));
+	}
+	if (firstReaderId !== readerVisible[0]?.requestId) setFirstReaderId(readerVisible[0]?.requestId);
 	const selected =
-		visible.find((item) => item.requestId === selectedId) ?? (phone ? undefined : visible[0]);
+		readerVisible.find((item) => item.requestId === selectedId) ??
+		(phone ? undefined : readerVisible[0]);
 	// A deep link must mount its direct read immediately, including when the list has no match.
 	const showReader =
 		!phone ||
@@ -364,7 +376,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 	}
 	function reveal(id: string): boolean {
 		if (!items.some((item) => item.requestId === id)) return false;
-		if (!visible.some((item) => item.requestId === id)) {
+		if (!readerVisible.some((item) => item.requestId === id)) {
 			onResetAgentFilter?.();
 			filter('all');
 		}
@@ -408,7 +420,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 			className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col', !showReader && '*:*:grow')}
 		>
 			<h1 className="sr-only">Approvals</h1>
-			{props.renderLocation?.({ items, selected, visible, status, reveal, filter })}
+			{props.renderLocation?.({ items, selected, visible: queueVisible, status, reveal, filter })}
 			<WorkbenchShell
 				listLabel="Queue"
 				inspectorLabel="Context"
@@ -416,6 +428,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 				hasSelection={showReader}
 				{...(phone && topBanner !== undefined ? { phoneBanner: topBanner } : {})}
 				onBackToList={(): void => {
+					grace.clear();
 					select(null);
 					const restoreY = savedQueueScrollYRef.current ?? 0;
 					savedQueueScrollYRef.current = null;
@@ -429,14 +442,14 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 				list={
 					<ApprovalsWorkbenchQueuePane
 						items={items}
-						visible={visible}
+						visible={queueVisible}
 						loading={loading}
 						unavailable={unavailable}
 						historyUnavailable={historyUnavailable}
 						selectedId={current ?? null}
 						waitingCountIncomplete={waitingCountIncomplete}
 						historyCountIncomplete={historyCountIncomplete}
-						waitingCount={items.filter(grace.isWaiting).length}
+						waitingCount={realWaitingCount}
 						status={status}
 						filters={filters}
 						onSelect={openFromQueue}
@@ -502,7 +515,7 @@ export function ApprovalsWorkbenchPanel(props: ApprovalsWorkbenchPanelProps): Re
 											here.
 										</p>
 									) : null}
-									{(viewMode === 'all' ? visible : selected ? [selected] : []).map((item) => {
+									{(viewMode === 'all' ? readerVisible : selected ? [selected] : []).map((item) => {
 										const active = item === selected;
 										const { requestId } = item;
 										const selectCard = (): void => {

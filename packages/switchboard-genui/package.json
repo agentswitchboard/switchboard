@@ -13,6 +13,10 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
 		},
+		"./agent-surface-placement": {
+			"types": "./dist/agent-surface-placement.d.ts",
+			"import": "./dist/agent-surface-placement.js"
+		},
 		"./detail-drawer": {
 			"types": "./dist/detail-drawer.d.ts",
 			"import": "./dist/detail-drawer.js"

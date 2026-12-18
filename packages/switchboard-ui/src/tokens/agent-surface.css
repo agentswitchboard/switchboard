@@ -75,6 +75,24 @@
 	background-color: var(--sb-wb-list);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+	[data-agent-surface][data-agent-tier='phone'][data-agent-presentation='pane'] {
+		animation-name: agent-surface-phone-appear;
+	}
+}
+
+@keyframes agent-surface-phone-appear {
+	from {
+		opacity: 0;
+		transform: translateY(-4px);
+	}
+}
+
+[data-agent-surface][data-agent-booted='true'][data-agent-presentation='pane'],
+[data-agent-surface][data-agent-booted='true'][data-agent-presentation='pane']::before {
+	animation: none;
+}
+
 @keyframes agent-surface-drip {
 	from {
 		transform: scaleY(0.15);
@@ -281,14 +299,14 @@
 
 @media (max-width: 639px), (pointer: coarse) {
 	[data-agent-ask-row] > input {
-		min-height: 36px;
+		min-height: var(--spacing-phone-input);
 		height: auto;
 		line-height: 1.35;
 	}
 }
 
 [data-sb-phone='true'] [data-agent-ask-row] > input {
-	min-height: 36px;
+	min-height: var(--spacing-phone-input);
 	height: auto;
 	line-height: 1.35;
 }
