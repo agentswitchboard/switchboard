@@ -80,12 +80,13 @@ export const personLinkTokenClaimsSchema = z
 export type PersonLinkTokenClaims = z.infer<typeof personLinkTokenClaimsSchema>;
 
 /** Sign-in's narrower local policy over central's decoder, which takes optional nullable factors. */
-type PersonLinkWebCliWireClaims = Omit<
+type PersonLinkCommonWireClaims = Omit<
 	PersonLinkClaims_Deserialize,
 	| 'sub'
 	| 'sid'
 	| 'jti'
 	| 'token_profile'
+	| 'target_machine_id'
 	| 'organization_id'
 	| 'authorization_subject_id'
 	| 'permissions'
@@ -95,13 +96,25 @@ type PersonLinkWebCliWireClaims = Omit<
 	sub: PersonId;
 	sid: Uuid7;
 	jti: Uuid7;
-	token_profile: (typeof personLinkTokenProfiles)['web' | 'cli'];
 	organization_id: OrganizationId;
 	authorization_subject_id: Uuid7;
 	permissions: readonly FleetPermission[];
 	second_factor_at?: Exclude<PersonLinkClaims_Deserialize['second_factor_at'], null | undefined>;
 	second_factor_method?: SecondFactorMethod;
 };
+type PersonLinkWebCliWireClaims = PersonLinkCommonWireClaims & {
+	token_profile: (typeof personLinkTokenProfiles)['web' | 'cli'];
+};
+type GatewayProfile = { token_profile: (typeof personLinkTokenProfiles)['tui-gateway'] };
+type PersonLinkTuiGatewayWireClaims = PersonLinkCommonWireClaims &
+	GatewayProfile & {
+		target_machine_id: Exclude<
+			PersonLinkClaims_Deserialize['target_machine_id'],
+			null | undefined
+		> &
+			Uuid7;
+	};
+
 /** Compare each profile with Specta's optional factors after separating the target-bearing arms. */
 type WithOptionalFactors<Claims> = Omit<Claims, 'second_factor_at' | 'second_factor_method'> &
 	Partial<
@@ -110,7 +123,6 @@ type WithOptionalFactors<Claims> = Omit<Claims, 'second_factor_at' | 'second_fac
 			'second_factor_at' | 'second_factor_method'
 		>
 	>;
-type GatewayProfile = { token_profile: (typeof personLinkTokenProfiles)['tui-gateway'] };
 type PersonLinkWebCliLocalClaims = WithOptionalFactors<
 	Exclude<PersonLinkTokenClaims, GatewayProfile>
 >;
@@ -120,12 +132,6 @@ type PersonLinkTuiGatewayLocalClaims = WithOptionalFactors<
 export type PersonLinkTokenClaimType = AssertWireType<
 	WireTypesEqual<PersonLinkWebCliLocalClaims, PersonLinkWebCliWireClaims>
 >;
-// Once Central PR 2 regenerates target_machine_id?: MachineId | null, derive both locks directly
-// from the generated decoder.
 export type PersonLinkTuiGatewayClaimType = AssertWireType<
-	WireTypesEqual<
-		PersonLinkTuiGatewayLocalClaims,
-		Omit<PersonLinkWebCliWireClaims, 'token_profile'> &
-			GatewayProfile & { target_machine_id: Uuid7 }
-	>
+	WireTypesEqual<PersonLinkTuiGatewayLocalClaims, PersonLinkTuiGatewayWireClaims>
 >;
