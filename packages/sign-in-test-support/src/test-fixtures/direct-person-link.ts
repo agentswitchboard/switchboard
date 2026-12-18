@@ -131,7 +131,7 @@ export async function mintWebToken(props: {
  * POST and this exact URL, a JSON body, and no browser context. `headers` overrides as above;
  * `htu` signs the proof for another URL.
  */
-export async function mintCliToken(props: {
+interface DpopMintRequest {
 	readonly issuer: string;
 	readonly organizationId: string;
 	readonly session: FleetCliSession;
@@ -142,9 +142,29 @@ export async function mintCliToken(props: {
 	readonly htu?: string;
 	/** A proof signed earlier, to replay it. */
 	readonly proof?: string;
-}): Promise<MintAnswer & { readonly proof: string }> {
+}
+type DpopMintAnswer = MintAnswer & { readonly proof: string };
+
+export function mintCliToken(props: DpopMintRequest): Promise<DpopMintAnswer> {
+	return mintWithDpop('cli', props);
+}
+
+export function mintTuiGatewayToken(
+	props: Omit<DpopMintRequest, 'body'> & {
+		readonly targetMachineId: string;
+		readonly previousAttempt?: 'not-opened';
+	},
+): Promise<DpopMintAnswer> {
+	const { targetMachineId, previousAttempt, ...request } = props;
+	return mintWithDpop('tui-gateway', { ...request, body: { targetMachineId, previousAttempt } });
+}
+
+async function mintWithDpop(
+	client: 'cli' | 'tui-gateway',
+	props: DpopMintRequest,
+): Promise<DpopMintAnswer> {
 	const url = new URL(
-		personLinkTokenPath({ organizationId: props.organizationId, client: 'cli' }),
+		personLinkTokenPath({ organizationId: props.organizationId, client }),
 		props.issuer,
 	);
 	const proof =

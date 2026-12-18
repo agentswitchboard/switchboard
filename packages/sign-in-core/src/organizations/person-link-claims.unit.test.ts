@@ -18,6 +18,7 @@ const sessionId = uuid7Schema.parse('019a3dce-2000-7000-8000-000000000005');
 const issuer = 'https://sign-in.example.invalid';
 const webAudience = 'central-ws-web';
 const cliAudience = 'central-ws-cli';
+const targetMachineId = uuid7Schema.parse('019a3dce-2000-7000-8000-0000000000ab');
 const ownerPermissions: readonly FleetPermission[] = ['workspace:create', 'organization:view'];
 
 function snapshot(
@@ -40,7 +41,7 @@ function snapshot(
 
 function decide(
 	value: PersonFleetAuthorizationSnapshot | null,
-	client: 'web' | 'cli' = 'web',
+	client: 'web' | 'cli' | 'tui-gateway' = 'web',
 ): ReturnType<typeof decidePersonLinkClaims> {
 	return decidePersonLinkClaims({
 		issuance: {
@@ -51,7 +52,7 @@ function decide(
 			permissionsForRole: (role) =>
 				role === 'owner' ? ownerPermissions : role === 'member' ? [] : null,
 		},
-		client,
+		...(client === 'tui-gateway' ? { client, targetMachineId } : { client }),
 		issuer,
 		audience: client === 'web' ? webAudience : cliAudience,
 		subject: personId,
@@ -99,6 +100,36 @@ it('mints a CLI token under the CLI audience and profile, with the same facts', 
 		jti: tokenId,
 	});
 });
+
+it.each(['confirmed', 'unconfirmed'] as const)(
+	'pins only the gateway profile to a machine for a %s session',
+	(kind): void => {
+		const facts = kind === 'confirmed' ? snapshot() : snapshot({ confirmation: { kind } });
+		const cli = decide(facts, 'cli');
+		const gateway = decide(facts, 'tui-gateway');
+		if (cli.kind !== 'mint' || gateway.kind !== 'mint') throw new Error('Expected both tokens');
+		expect(gateway.claims).toStrictEqual({
+			...cli.claims,
+			aud: cliAudience,
+			token_profile: 'person-ws-tui-gateway',
+			target_machine_id: targetMachineId,
+		});
+		expect(gateway.claims.exp - gateway.claims.iat).toBe(60);
+		expect(gateway.claims).not.toHaveProperty('cnf');
+		expect('second_factor_at' in gateway.claims).toBe(kind === 'confirmed');
+		expect('second_factor_method' in gateway.claims).toBe(kind === 'confirmed');
+		const unpinned = { ...cli.claims, token_profile: 'person-ws-tui-gateway' };
+		for (const invalid of [
+			unpinned,
+			{ ...unpinned, target_machine_id: '019a3dce-2000-4000-8000-0000000000ab' },
+			{ ...unpinned, target_machine_id: targetMachineId.toUpperCase() },
+			{ ...gateway.claims, cnf: { jkt: 'thumbprint' } },
+			{ ...gateway.claims, token_profile: 'person-ws-cli' },
+			{ ...gateway.claims, token_profile: 'person-ws-web', aud: webAudience },
+		])
+			expect(personLinkTokenClaimsSchema.safeParse(invalid).success).toBe(false);
+	},
+);
 
 it('carries no cnf and no factor facts for an unconfirmed session', (): void => {
 	const decided = decide(snapshot({ confirmation: { kind: 'unconfirmed' } }));

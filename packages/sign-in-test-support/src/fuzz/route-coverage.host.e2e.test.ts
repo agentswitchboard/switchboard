@@ -15,6 +15,7 @@ import { requestFamilies } from '#sign-in-test-support/fuzz/request-families/ind
 import { mcpMintFamilies } from '#sign-in-test-support/fuzz/request-families/mcp-portal-mint';
 import {
 	personLinkCliMintFamily,
+	personLinkTuiGatewayMintFamily,
 	personLinkWebMintFamily,
 } from '#sign-in-test-support/fuzz/request-families/person-link-mint';
 import {
@@ -165,6 +166,7 @@ it('classifies exactly the installed provider and outer-handler routes, and give
 		...mcpMintFamilies,
 		personLinkWebMintFamily,
 		personLinkCliMintFamily,
+		personLinkTuiGatewayMintFamily,
 	].map((family) => routeKey(family.route));
 	expect(new Set(familyKeys).size).toBe(familyKeys.length);
 	expect(familyKeys.toSorted()).toEqual(reachableKeys);

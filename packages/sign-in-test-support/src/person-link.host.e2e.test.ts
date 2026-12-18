@@ -2,6 +2,7 @@ import {
 	callPersonLink,
 	organizationAuthorizationRevisions,
 	personLinkSubprotocols,
+	personLinkTokenClaimsSchema,
 	verification,
 	type PersonLinkCallOutcome,
 	type PersonLinkSocket,
@@ -19,6 +20,7 @@ import { z } from 'zod';
 import {
 	otherOrigin,
 	personLinkCliMintFamily,
+	personLinkTuiGatewayMintFamily,
 	personLinkWebMintFamily,
 	type GeneratedMintRefusal,
 } from '#sign-in-test-support/fuzz/request-families/person-link-mint';
@@ -30,6 +32,7 @@ import {
 	dialCentralPersonLink,
 	mintCliToken,
 	mintedToken,
+	mintTuiGatewayToken,
 	mintWebToken,
 	sendExactly,
 	type MintAnswer,
@@ -52,10 +55,10 @@ useControlledSignInClock();
 useCentralProcessTeardown();
 
 /*
- * Sign-in's two person-link mints (spec section 4, H3, F1). Sign-in serves no WebSocket: a
+ * Sign-in's person-link mints (spec section 4, H3, F1). Sign-in serves no WebSocket: a
  * client posts to its surface's mint and dials central's own route with the answered token.
  * The first suite proves the mints against a stand-in central that only provisions; the B2e
- * suite proves each mint's token, and every refusal, against real central on this run's pairing.
+ * suite covers web and CLI links against real central on this run's pairing.
  */
 
 /**
@@ -109,6 +112,26 @@ function sendGenerated(issuer: string, generated: GeneratedMintRefusal): Promise
 		headers: Object.fromEntries(generated.init.headers),
 		body: generated.init.method === 'GET' ? null : generated.init.body,
 	});
+}
+
+async function expectMintRefusals(
+	fixture: FleetFixture,
+	generated: readonly GeneratedMintRefusal[],
+): Promise<void> {
+	const arrivals = fixture.harness.centralProvisioning.arrivals.length;
+	for (const request of generated) {
+		const answer = await sendGenerated(fixture.target.issuer, request);
+		const expected = request.init.headers.has('upgrade')
+			? upgradeRefusal
+			: { status: request.status, error: request.error };
+		expect({ status: answer.status, body: answer.body }, request.pathname).toEqual({
+			status: expected.status,
+			body: { error: expected.error },
+		});
+		expectPrivateAnswer(answer);
+		if (expected.status === 405) expect(answer.headers.get('allow')).toBe('POST');
+	}
+	expect(fixture.harness.centralProvisioning.arrivals).toHaveLength(arrivals);
 }
 
 describe('person-link mints, with a stand-in central that only provisions', () => {
@@ -222,7 +245,6 @@ describe('person-link mints, with a stand-in central that only provisions', () =
 	});
 
 	it('refuses each mint request family variant before anything is read, guarded or minted', async (): Promise<void> => {
-		const arrivals = fixture.harness.centralProvisioning.arrivals.length;
 		const generated = [
 			...personLinkWebMintFamily.variants.map((variant) =>
 				personLinkWebMintFamily.generate(organizationId(), issuer(), variant),
@@ -231,20 +253,7 @@ describe('person-link mints, with a stand-in central that only provisions', () =
 				personLinkCliMintFamily.generate(organizationId(), issuer(), variant),
 			),
 		];
-		for (const request of generated) {
-			const answer = await sendGenerated(issuer(), request);
-			const expected = request.init.headers.has('upgrade')
-				? upgradeRefusal
-				: { status: request.status, error: request.error };
-			expect({ path: request.pathname, status: answer.status, body: answer.body }).toEqual({
-				path: request.pathname,
-				status: expected.status,
-				body: { error: expected.error },
-			});
-			expectPrivateAnswer(answer);
-			if (expected.status === 405) expect(answer.headers.get('allow')).toBe('POST');
-		}
-		expect(fixture.harness.centralProvisioning.arrivals).toHaveLength(arrivals);
+		await expectMintRefusals(fixture, generated);
 	});
 
 	it('refuses a non-member with 403 and an unknown session with 401', async (): Promise<void> => {
@@ -296,6 +305,151 @@ describe('person-link mints, with a stand-in central that only provisions', () =
 		});
 		if (checked.kind !== 'accepted') throw new Error(`Central would refuse: ${checked.reason}`);
 		expect(checked.claims.permissions).toEqual([]);
+	});
+});
+
+describe('TUI gateway person links', () => {
+	let fixture: FleetFixture;
+	let session: FleetCliSession;
+	const targetMachineId = '019a3dce-2000-7000-8000-0000000000ab';
+	beforeAll(async () => {
+		fixture = await setupFleetCli();
+		fixture.harness.centralProvisioning.replyWith('provisioned');
+		session = await signInFleetCli({
+			target: fixture.target,
+			store: createMemoryProofKeyStore(webSignInCrypto),
+			io: fixture.io,
+		});
+	});
+	afterAll(async () => {
+		await fixture?.harness.close();
+	});
+	function credential(): Parameters<typeof mintCliToken>[0] {
+		return {
+			issuer: fixture.target.issuer,
+			organizationId: fixture.target.organizationId,
+			session,
+			nowMilliseconds: fixture.io.now(),
+			nextId: fixture.io.nextId,
+		};
+	}
+	async function checkGatewayAnswer(answer: MintAnswer): Promise<void> {
+		const { issuer, organizationId } = fixture.target;
+		expect(answer.status).toBe(200);
+		expectPrivateAnswer(answer);
+		expect(Object.keys(z.record(z.string(), z.unknown()).parse(answer.body)).toSorted()).toEqual([
+			'token',
+			'url',
+		]);
+		const { token, url } = mintedToken(answer);
+		expect(url).toBe(`wss://central.example.invalid/v1/organizations/${organizationId}/ws/cli`);
+		const checked = await checkPersonLinkToken({
+			token,
+			client: 'tui-gateway',
+			expectedTargetMachineId: targetMachineId,
+			organizationId,
+			issuer,
+			audience: fixture.harness.centralCliLinkAudience,
+			keys: await publicKeys(fixture.harness),
+			now: fixture.io.now(),
+		});
+		if (checked.kind !== 'accepted') throw new Error(`Invalid gateway token: ${checked.reason}`);
+		expect(Object.keys(checked.claims).toSorted()).toEqual(
+			[...confirmedClaimNames, 'target_machine_id'].toSorted(),
+		);
+		expect(checked.claims).toMatchObject({
+			token_profile: 'person-ws-tui-gateway',
+			target_machine_id: targetMachineId,
+		});
+		expect(Number(checked.claims.exp) - Number(checked.claims.iat)).toBe(60);
+		// Check the exported decoder separately against the signed payload and two invalid projections.
+		const { target_machine_id: _target, ...unpinned } = checked.claims;
+		expect(personLinkTokenClaimsSchema.safeParse(checked.claims).success).toBe(true);
+		expect(personLinkTokenClaimsSchema.safeParse(unpinned).success).toBe(false);
+		expect(
+			personLinkTokenClaimsSchema.safeParse({ ...checked.claims, token_profile: 'person-ws-cli' })
+				.success,
+		).toBe(false);
+	}
+	it('rejects every gateway refusal variant without running the guard, then delivers a pending revision on a valid mint', async (): Promise<void> => {
+		const { issuer, organizationId } = fixture.target;
+		const peer = fixture.harness.centralProvisioning;
+		await fixture.harness.settleDeferredWork();
+		// Make the guard observable even when the stamp is current.
+		await fixture.harness.database
+			.update(organizationAuthorizationRevisions)
+			.set({ acknowledgedRevision: 0, acknowledgedAt: null })
+			.where(eq(organizationAuthorizationRevisions.id, organizationId));
+		const before = peer.pushes.length;
+		await expectMintRefusals(
+			fixture,
+			personLinkTuiGatewayMintFamily.variants.map((variant) =>
+				personLinkTuiGatewayMintFamily.generate(organizationId, issuer, variant),
+			),
+		);
+		const first = await mintTuiGatewayToken({ ...credential(), targetMachineId });
+		await checkGatewayAnswer(first);
+		expect(peer.pushes.slice(before)).toContainEqual(
+			expect.objectContaining({ kind: 'organization', organizationId }),
+		);
+		const replay = await mintTuiGatewayToken({
+			...credential(),
+			targetMachineId,
+			proof: first.proof,
+		});
+		expect({ status: replay.status, body: replay.body }).toEqual({
+			status: 401,
+			body: { error: 'proof-refused' },
+		});
+		expectPrivateAnswer(replay);
+	});
+	it('refuses fresh proofs for the opposite mint path in both directions', async (): Promise<void> => {
+		const base = credential();
+		const path = `${base.issuer}/api/fleet/organizations/${base.organizationId}/ws`;
+		for (const answer of [
+			await mintTuiGatewayToken({ ...base, targetMachineId, htu: `${path}/cli-token` }),
+			await mintCliToken({ ...base, htu: `${path}/tui-gateway-token` }),
+		]) {
+			expect({ status: answer.status, body: answer.body }).toEqual({
+				status: 401,
+				body: { error: 'proof-refused' },
+			});
+			expectPrivateAnswer(answer);
+		}
+	});
+	it('keeps targetMachineId off both existing mint routes', async (): Promise<void> => {
+		const body = { targetMachineId };
+		for (const answer of [
+			await mintWebToken({ ...fixture.target, cookie: fixture.cookie, body }),
+			await mintCliToken({ ...credential(), body }),
+		]) {
+			expect({ status: answer.status, body: answer.body }).toEqual({
+				status: 400,
+				body: { error: 'invalid-request' },
+			});
+			expectPrivateAnswer(answer);
+		}
+	});
+	it('recovers a forgotten organization after an unopened link and retains the target', async (): Promise<void> => {
+		const base = { ...credential(), targetMachineId };
+		// The fixture created the organization before the peer accepted setup statements.
+		const provisioned = await peoplePost(
+			fixture.harness,
+			'retry-provisioning',
+			{ organizationId: base.organizationId },
+			fixture.cookie,
+		);
+		expect(provisioned.status).toBe(200);
+		await fixture.harness.settleDeferredWork();
+
+		await checkGatewayAnswer(await mintTuiGatewayToken(base));
+		const peer = fixture.harness.centralProvisioning;
+		peer.resetPeerState();
+		const sends = peer.sends.length;
+		const reads = peer.digestReads.length;
+		await checkGatewayAnswer(await mintTuiGatewayToken({ ...base, previousAttempt: 'not-opened' }));
+		expect(peer.digestReads.slice(reads)).toContain(base.organizationId);
+		expect(peer.sends).toHaveLength(sends + 1);
 	});
 });
 
@@ -398,7 +552,7 @@ it('refuses a used CLI mint proof replayed in its last accepted second, after th
 	}
 });
 
-it('F1: a CLI token issued for one organization mints nothing at another the person also administers: 403 before any read, guard or mint', async (): Promise<void> => {
+it('F1: a CLI credential mints neither CLI nor gateway tokens at another organization the person administers', async (): Promise<void> => {
 	// Arrange: the CLI token names organization A; the owner then creates organization B, where
 	// the same person holds a live owner membership.
 	const fixture = await setupFleetCli();
@@ -419,6 +573,19 @@ it('F1: a CLI token issued for one organization mints nothing at another the per
 			nowMilliseconds: fixture.io.now(),
 			nextId: fixture.io.nextId,
 		});
+		const gateway = await mintTuiGatewayToken({
+			issuer: fixture.target.issuer,
+			organizationId: secondOrganizationId,
+			session,
+			nowMilliseconds: fixture.io.now(),
+			nextId: fixture.io.nextId,
+			targetMachineId: fixture.io.nextId(),
+		});
+		expect({ status: gateway.status, body: gateway.body }).toEqual({
+			status: 403,
+			body: { error: 'organization-refused' },
+		});
+		expectPrivateAnswer(gateway);
 		const peerArrivalsAfterRefusal = fixture.harness.centralProvisioning.arrivals.length;
 		// Control: the person's own browser session mints at B, through the guard.
 		const browserAtSecond = await mintWebToken({

@@ -6,18 +6,24 @@ export type PersonLinkTokenCheck =
 	| { readonly kind: 'accepted'; readonly claims: Readonly<Record<string, unknown>> }
 	| { readonly kind: 'refused'; readonly reason: string };
 
-const profiles = { web: 'person-ws-web', cli: 'person-ws-cli' } as const;
+const profiles = {
+	web: 'person-ws-web',
+	cli: 'person-ws-cli',
+	'tui-gateway': 'person-ws-tui-gateway',
+} as const;
 
 /**
  * What central's `verify_person_link` requires of a bearer (codex-router eea376f60
  * `fleet-signin/src/person_proof/link_token.rs`), checked here independently of sign-in's own
  * schema: `typ` at+jwt and `alg` EdDSA signed with sign-in's published keys, the issuer, one
  * string audience for the surface, the surface's `token_profile`, the organization of the route,
- * a UUIDv7 `sid` and `jti`, a lifetime of 1 to 60 seconds, and no `cnf`.
+ * a UUIDv7 `sid` and `jti`, a lifetime of 1 to 60 seconds, and no `cnf`. The gateway contract
+ * additionally requires a canonical target machine, checked here before joined Central proof.
  */
 export async function checkPersonLinkToken(props: {
 	readonly token: string;
-	readonly client: 'web' | 'cli';
+	readonly client: keyof typeof profiles;
+	readonly expectedTargetMachineId?: string;
 	readonly organizationId: string;
 	readonly issuer: string;
 	readonly audience: string;
@@ -44,6 +50,15 @@ export async function checkPersonLinkToken(props: {
 	if (typeof claims.aud !== 'string') return refused('audience-not-one-string');
 	if (claims.token_profile !== profiles[props.client]) return refused('profile');
 	if ('cnf' in claims) return refused('cnf');
+	if (props.client === 'tui-gateway') {
+		const target = z.uuidv7().safeParse(claims.target_machine_id);
+		if (
+			!target.success ||
+			target.data !== target.data.toLowerCase() ||
+			(props.expectedTargetMachineId !== undefined && target.data !== props.expectedTargetMachineId)
+		)
+			return refused('target-machine');
+	} else if ('target_machine_id' in claims) return refused('unexpected-target-machine');
 	if (claims.organization_id !== props.organizationId) return refused('organization');
 	const lifetime = z
 		.object({ iat: z.number().int(), exp: z.number().int(), jti: z.uuidv7(), sid: z.uuidv7() })

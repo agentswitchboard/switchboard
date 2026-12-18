@@ -3,7 +3,9 @@ import type { z } from 'zod';
 import type { SignInConfiguration } from '#sign-in-core/contracts/deployment-configuration';
 import {
 	personLinkTokenRequestSchema,
+	tuiGatewayLinkTokenRequestSchema,
 	type PersonLinkTokenRequest,
+	type TuiGatewayLinkTokenRequest,
 } from '#sign-in-core/contracts/person-link-mint';
 import type {
 	PersonLinkClient,
@@ -58,7 +60,7 @@ export type PersonLinkMintDecision =
 			readonly kind: 'authorized';
 			readonly organizationId: OrganizationId;
 			readonly claims: PersonLinkTokenClaims;
-			readonly request: PersonLinkTokenRequest;
+			readonly request: PersonLinkTokenRequest | TuiGatewayLinkTokenRequest;
 	  }
 	| PersonLinkMintRefusal;
 
@@ -127,12 +129,9 @@ type MintConfiguration = Pick<
 >;
 
 /**
- * Decides one person-link mint. The two routes are separate surfaces and never share a
- * credential: `/ws/web-token` takes only the browser's session cookie from the issuer's own pages
- * (H3: the exact issuer Origin, a same-origin fetch, a JSON body), and `/ws/cli-token` takes only
- * the CLI's person-fleet token with its DPoP proof, from no browser context at all. Every
- * request-shape refusal comes before any read, the body's included; the CLI's organization lock
- * comes before the membership read. Returns a result; it never throws for a refusal.
+ * The web mint accepts only a same-origin browser session. CLI and TUI gateway mints require
+ * a person-fleet credential and DPoP proof over their own path. Only the gateway accepts a
+ * target machine. All three validate the body before authentication and the membership read.
  */
 export async function decidePersonLinkMint(props: {
 	readonly request: PersonLinkMintRequest;
@@ -140,17 +139,12 @@ export async function decidePersonLinkMint(props: {
 	readonly ports: PersonLinkMintPorts;
 }): Promise<PersonLinkMintDecision> {
 	const { request, configuration, ports } = props;
-	const access = await authenticatePersonMint({
-		request,
-		configuration,
-		ports,
-		bodySchema: personLinkTokenRequestSchema,
-	});
+	const access = await authenticateLinkTarget(props);
 	if (access.kind === 'refuse') return access;
 	const { caller, organizationId, issuance } = access;
 	const decision = decidePersonLinkClaims({
 		issuance,
-		client: request.client,
+		...access.target,
 		issuer: configuration.issuer,
 		audience:
 			request.client === 'web'
@@ -165,22 +159,46 @@ export async function decidePersonLinkMint(props: {
 	return { kind: 'authorized', organizationId, claims: decision.claims, request: access.body };
 }
 
+async function authenticateLinkTarget(props: Parameters<typeof decidePersonLinkMint>[0]): Promise<
+	| PersonLinkMintRefusal
+	| (AuthenticatedMint<PersonLinkTokenRequest> & {
+			readonly target: { readonly client: 'web' | 'cli' };
+	  })
+	| (AuthenticatedMint<TuiGatewayLinkTokenRequest> & {
+			readonly target: { readonly client: 'tui-gateway'; readonly targetMachineId: Uuid7 };
+	  })
+> {
+	const { client } = props.request;
+	if (client === 'tui-gateway') {
+		const access = await authenticatePersonMint({
+			...props,
+			bodySchema: tuiGatewayLinkTokenRequestSchema,
+		});
+		if (access.kind === 'refuse') return access;
+		return { ...access, target: { client, targetMachineId: access.body.targetMachineId } };
+	}
+	const access = await authenticatePersonMint({
+		...props,
+		bodySchema: personLinkTokenRequestSchema,
+	});
+	return access.kind === 'refuse' ? access : { ...access, target: { client } };
+}
+
+interface AuthenticatedMint<Body> {
+	readonly kind: 'authenticated';
+	readonly caller: PersonLinkCaller;
+	readonly organizationId: OrganizationId;
+	readonly body: Body;
+	readonly issuance: Parameters<typeof decidePersonLinkClaims>[0]['issuance'];
+}
+
 /** Shared H3 request checks and F1 organization lock, before any caller may sign. */
 export async function authenticatePersonMint<Body>(props: {
 	readonly request: PersonLinkMintRequest;
 	readonly configuration: Pick<MintConfiguration, 'issuer' | 'accessTokenSeconds'>;
 	readonly ports: PersonLinkMintPorts;
 	readonly bodySchema: z.ZodType<Body>;
-}): Promise<
-	| PersonLinkMintRefusal
-	| {
-			readonly kind: 'authenticated';
-			readonly caller: PersonLinkCaller;
-			readonly organizationId: OrganizationId;
-			readonly body: Body;
-			readonly issuance: Parameters<typeof decidePersonLinkClaims>[0]['issuance'];
-	  }
-> {
+}): Promise<PersonLinkMintRefusal | AuthenticatedMint<Body>> {
 	const { request, configuration, ports } = props;
 	if (request.method !== 'POST') return personLinkMintRefusal(405, 'method-not-allowed');
 	if (request.headers.has('upgrade')) return personLinkMintRefusal(403, 'upgrade-refused');

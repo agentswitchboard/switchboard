@@ -193,7 +193,8 @@ async function recordingListener(): Promise<{
 
 const mintPath = '/api/fleet/organizations/11111111-1111-7111-8111-111111111111/ws/cli-token';
 const organizationPath = '/api/fleet/organizations/11111111-1111-7111-8111-111111111111';
-const mcpMints = [
+const additionalMints = [
+	{ name: 'TUI gateway', path: `${organizationPath}/ws/tui-gateway-token` },
 	{
 		name: 'MCP caller token',
 		path: `${organizationPath}/workspaces/22222222-2222-7222-8222-222222222222/mcp-token`,
@@ -222,7 +223,7 @@ describe('Node sign-in HTTP transport bounds every body before the handler', () 
 
 	it.each([
 		{ name: 'a mint', path: mintPath, declared: 1025 },
-		...mcpMints.map((mint) => ({ ...mint, declared: 1025 })),
+		...additionalMints.map((mint) => ({ ...mint, declared: 1025 })),
 		{ name: 'any route', path: '/api/auth/sign-in/social', declared: 1_048_577 },
 	])(
 		'answers $name declaring more than its cap 413 and closes, before any handler',
@@ -268,7 +269,7 @@ describe('Node sign-in HTTP transport bounds every body before the handler', () 
 	it.each([
 		{ name: 'web', path: `${organizationPath}/ws/web-token`, second: 'Content-Type: text/plain' },
 		{ name: 'cli', path: mintPath, second: 'content-type: application/x-www-form-urlencoded' },
-		...mcpMints.map((mint) => ({ ...mint, second: 'content-type: application/json' })),
+		...additionalMints.map((mint) => ({ ...mint, second: 'content-type: application/json' })),
 	])(
 		'answers a $name mint sending two Content-Type headers 415 and closes, before any handler',
 		async ({ path, second }) => {
@@ -294,7 +295,7 @@ describe('Node sign-in HTTP transport bounds every body before the handler', () 
 		},
 	);
 
-	it.each(mcpMints)(
+	it.each(additionalMints)(
 		'$name passes exactly 1024 bytes and refuses byte 1025 before the handler',
 		async ({ path }) => {
 			const listener = await recordingListener();

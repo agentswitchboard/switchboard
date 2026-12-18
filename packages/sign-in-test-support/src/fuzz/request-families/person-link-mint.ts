@@ -1,11 +1,12 @@
-/** Sign-in's two person-link mints: a web token for the browser, a CLI token for the owner CLI. */
+/** Sign-in's person-link mint routes. */
 export const personLinkWebMintPath = '/api/fleet/organizations/{organization_id}/ws/web-token';
 export const personLinkCliMintPath = '/api/fleet/organizations/{organization_id}/ws/cli-token';
+export const personLinkTuiGatewayMintPath =
+	'/api/fleet/organizations/{organization_id}/ws/tui-gateway-token';
 
 /*
  * Every variant is refused before anything is read or minted, so none reaches central: F1's
- * fault-free lane has no central link. A minted token, and the link central opens with it, are
- * proven against real central in the B2e suite of person-link.host.e2e.test.ts.
+ * fault-free lane has no central link. B2e covers web and CLI dials to real central separately.
  */
 const webVariants = [
 	'non-post',
@@ -32,6 +33,14 @@ const cliVariants = [
 ] as const;
 export type WebMintVariant = (typeof webVariants)[number];
 export type CliMintVariant = (typeof cliVariants)[number];
+const gatewayVariants = [
+	...cliVariants,
+	'missing-target-machine-id',
+	'non-uuid7-target-machine-id',
+	'uppercase-target-machine-id',
+	'unknown-body-field',
+] as const;
+type GatewayMintVariant = (typeof gatewayVariants)[number];
 
 /** The issuer's hostname on another port: an origin that is not the issuer's exact origin. */
 export function otherOrigin(issuer: string): string {
@@ -174,5 +183,46 @@ export const personLinkCliMintFamily = {
 			default:
 				return variant satisfies never;
 		}
+	},
+} as const;
+
+export const personLinkTuiGatewayMintFamily = {
+	route: { method: 'POST', path: personLinkTuiGatewayMintPath },
+	variants: gatewayVariants,
+	generate(
+		organizationId: string,
+		issuer: string,
+		variant: GatewayMintVariant,
+	): GeneratedMintRefusal {
+		const targetMachineId = '019a3dce-2000-7000-8000-0000000000ab';
+		const invalid = (body: unknown): GeneratedMintRefusal =>
+			refusal({
+				path: personLinkTuiGatewayMintPath,
+				organizationId,
+				headers: new Headers({
+					authorization: dpop,
+					dpop: 'fixture-only-proof',
+					'content-type': 'application/json',
+				}),
+				status: 400,
+				error: 'invalid-request',
+				body: JSON.stringify(body),
+			});
+		if (variant === 'missing-target-machine-id') return invalid({});
+		if (variant === 'non-uuid7-target-machine-id')
+			return invalid({ targetMachineId: '019a3dce-2000-4000-8000-0000000000ab' });
+		if (variant === 'uppercase-target-machine-id')
+			return invalid({ targetMachineId: targetMachineId.toUpperCase() });
+		if (variant === 'unknown-body-field') return invalid({ targetMachineId, retry: true });
+
+		const cli = personLinkCliMintFamily.generate(organizationId, issuer, variant);
+		return {
+			...cli,
+			pathname: personLinkTuiGatewayMintPath.replace('{organization_id}', organizationId),
+			init: {
+				...cli.init,
+				body: cli.init.method === 'GET' ? '' : JSON.stringify({ targetMachineId }),
+			},
+		};
 	},
 } as const;

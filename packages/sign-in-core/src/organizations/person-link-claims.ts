@@ -2,7 +2,6 @@ import {
 	personLinkTokenClaimsSchema,
 	personLinkTokenLifetimeSeconds,
 	personLinkTokenProfiles,
-	type PersonLinkClient,
 	type PersonLinkTokenClaims,
 } from '#sign-in-core/contracts/person-link-token';
 import type { Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
@@ -13,6 +12,9 @@ import {
 import type { PersonId } from '#sign-in-core/storage/models/sign-in-store';
 
 export type PersonLinkClaimsRefusal = PersonFleetIssuanceRefusal | 'invalid-claims';
+type PersonLinkTarget =
+	| { readonly client: 'web' | 'cli'; readonly targetMachineId?: undefined }
+	| { readonly client: 'tui-gateway'; readonly targetMachineId: Uuid7 };
 export type PersonLinkClaimsDecision =
 	| { readonly kind: 'mint'; readonly claims: PersonLinkTokenClaims }
 	| { readonly kind: 'refused'; readonly reason: PersonLinkClaimsRefusal };
@@ -24,23 +26,25 @@ export type PersonLinkClaimsDecision =
  * session, a 60-second lifetime and the single-use `jti`. The token is never key-bound, so there
  * is no `cnf` (the closed schema refuses one).
  */
-export function decidePersonLinkClaims(props: {
-	readonly issuance: Parameters<typeof decidePersonFleetIssuance>[0];
-	readonly client: PersonLinkClient;
-	readonly issuer: string;
-	/** The deployment's central audience for this surface. */
-	readonly audience: string;
-	readonly subject: PersonId;
-	/** The person's live sign-in session the credential names. */
-	readonly sessionId: Uuid7;
-	readonly issuedAtSeconds: number;
-	readonly tokenId: Uuid7;
-}): PersonLinkClaimsDecision {
+export function decidePersonLinkClaims(
+	props: PersonLinkTarget & {
+		readonly issuance: Parameters<typeof decidePersonFleetIssuance>[0];
+		readonly issuer: string;
+		/** The deployment's central audience for this surface. */
+		readonly audience: string;
+		readonly subject: PersonId;
+		/** The person's live sign-in session the credential names. */
+		readonly sessionId: Uuid7;
+		readonly issuedAtSeconds: number;
+		readonly tokenId: Uuid7;
+	},
+): PersonLinkClaimsDecision {
 	const issuance = decidePersonFleetIssuance(props.issuance);
 	if (issuance.kind === 'refused') return issuance;
 	const claims = personLinkTokenClaimsSchema.safeParse({
 		...issuance.claims,
 		token_profile: personLinkTokenProfiles[props.client],
+		...(props.client === 'tui-gateway' ? { target_machine_id: props.targetMachineId } : {}),
 		iss: props.issuer,
 		aud: props.audience,
 		sub: props.subject,

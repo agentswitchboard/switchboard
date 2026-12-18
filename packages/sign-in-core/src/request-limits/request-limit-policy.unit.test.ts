@@ -34,7 +34,13 @@ it.each([
 	['/api/auth/organization/invite-member', 'other', 100, 10],
 	['/api/auth/organization/person-membership', 'other', 100, 10],
 	['/api/auth/organization/workspace-member-candidate', 'other', 100, 10],
-	// H3: both person-link mints share one bucket at the oauth-token rate.
+	// H3: all person-link mints share one bucket at the oauth-token rate.
+	[
+		'/api/fleet/organizations/019a3dce-2000-7000-8000-000000000001/ws/tui-gateway-token',
+		'person-link-token',
+		30,
+		60,
+	],
 	[
 		'/api/fleet/organizations/019a3dce-2000-7000-8000-000000000001/ws/web-token',
 		'person-link-token',
@@ -71,7 +77,7 @@ it('limits the workspace member lookup in the person-membership lookup’s class
 	expect(signInRequestPolicies[candidateClass].binding).toBe('AUTH_REQUESTS');
 });
 
-it('limits both mints together on their own outer binding, 30 per 60 seconds', () => {
+it('limits all mints together on their own outer binding, 30 per 60 seconds', () => {
 	expect(signInRequestPolicies['person-link-token']).toEqual({
 		binding: 'PERSON_LINK_TOKENS',
 		outer: { max: 30, windowSeconds: 60 },

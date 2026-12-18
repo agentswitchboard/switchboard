@@ -59,7 +59,7 @@ it.each(['throw', 'malformed'] as const)(
 	},
 );
 
-it('counts both person-link mints on their own binding, one bucket per address, and refuses when it says no', async () => {
+it('counts all person-link mints on their own binding, one bucket per address, and refuses when it says no', async () => {
 	// Arrange: the mints' binding refuses; the other two would allow anything.
 	const calls: { readonly binding: string; readonly key: string }[] = [];
 	type TestBinding = Parameters<typeof createBindingRequestLimiter>[0]['authRequests'];
@@ -95,10 +95,19 @@ it('counts both person-link mints on their own binding, one bucket per address, 
 		address,
 	});
 
-	// Assert: both are limited for the policy's window, and only the mints' binding was asked.
+	const gateway = await limiter.allow({
+		requestClass: classifySignInRequest(
+			'/api/fleet/organizations/11111111-1111-7111-8111-111111111111/ws/tui-gateway-token',
+		),
+		address,
+	});
+
+	// Assert: only the mints' binding was asked.
+	expect(gateway).toEqual({ kind: 'limited', retryAfterSeconds: 60 });
 	expect(web).toEqual({ kind: 'limited', retryAfterSeconds: 60 });
 	expect(cli).toEqual({ kind: 'limited', retryAfterSeconds: 60 });
 	expect(calls).toEqual([
+		{ binding: 'person-link-tokens', key: 'person-link-token:192.0.2.7' },
 		{ binding: 'person-link-tokens', key: 'person-link-token:192.0.2.7' },
 		{ binding: 'person-link-tokens', key: 'person-link-token:192.0.2.7' },
 	]);

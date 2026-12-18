@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { PersonLinkClient } from '#sign-in-core/contracts/person-link-token';
+import { uuid7Schema } from '#sign-in-core/contracts/sign-in-platform';
 
 /**
  * Sign-in mints person-link tokens and serves no WebSocket. A client posts to its surface's mint
@@ -11,7 +12,7 @@ import type { PersonLinkClient } from '#sign-in-core/contracts/person-link-token
 /** The one subprotocol central names in its 101; the bearer entry beside it is never echoed. */
 export const personLinkSubprotocol = 'switchboard.v1';
 
-/** `/api/fleet/organizations/{organization}/ws/{web|cli}-token`, sign-in's two mint routes. */
+/** The exact sign-in path to which a non-browser client's proof is bound. */
 export function personLinkTokenPath(props: {
 	readonly organizationId: string;
 	readonly client: PersonLinkClient;
@@ -35,7 +36,7 @@ export function matchPersonLinkTokenPath(pathname: string):
 	if (match === null) return null;
 	const [, organizationSegment, client] = match;
 	if (organizationSegment === undefined) return null;
-	return client === 'web' || client === 'cli'
+	return client === 'web' || client === 'cli' || client === 'tui-gateway'
 		? { kind: 'mint', client, organizationSegment }
 		: { kind: 'family-only' };
 }
@@ -46,7 +47,8 @@ export function centralPersonLinkUrl(props: {
 	readonly organizationId: string;
 	readonly client: PersonLinkClient;
 }): string {
-	return `${props.centralWebSocketOrigin}/v1/organizations/${props.organizationId}/ws/${props.client}`;
+	const centralRoute = props.client === 'web' ? 'web' : 'cli';
+	return `${props.centralWebSocketOrigin}/v1/organizations/${props.organizationId}/ws/${centralRoute}`;
 }
 
 /** The hosts a client may reach in cleartext `ws:`: this machine's own loopback, in tests. */
@@ -126,6 +128,18 @@ export const personLinkTokenRequestSchema = z.strictObject({
 	previousAttempt: z.literal('not-opened').optional(),
 });
 export type PersonLinkTokenRequest = z.infer<typeof personLinkTokenRequestSchema>;
+
+// The browser imports this contract, so it must not pull in the server's claims validators.
+export const canonicalTargetMachineIdSchema = uuid7Schema.refine(
+	(value) => value === value.toLowerCase(),
+	'The target machine ID must be a canonical lowercase UUIDv7',
+);
+
+/** Only the gateway pins its link to a machine, including on a recovery mint. */
+export const tuiGatewayLinkTokenRequestSchema = personLinkTokenRequestSchema.extend({
+	targetMachineId: canonicalTargetMachineIdSchema,
+});
+export type TuiGatewayLinkTokenRequest = z.infer<typeof tuiGatewayLinkTokenRequestSchema>;
 
 /**
  * The mint's answer, exactly these two keys (Lead, 29 Nov: spec section 4, and the Rust client's

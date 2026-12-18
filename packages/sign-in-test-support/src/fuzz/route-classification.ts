@@ -6,6 +6,7 @@ import {
 } from '#sign-in-test-support/fuzz/request-families/mcp-portal-mint';
 import {
 	personLinkCliMintPath,
+	personLinkTuiGatewayMintPath,
 	personLinkWebMintPath,
 } from '#sign-in-test-support/fuzz/request-families/person-link-mint';
 import { approvalsDeeplinkPath } from '#sign-in-test-support/fuzz/request-families/shell-approvals';
@@ -443,6 +444,17 @@ const reachableRouteGroups: readonly ReachableRouteGroup[] = [
 		documentedAnswers: [200, 400, 401, 403, 405, 415, 429],
 		disclosure:
 			"The owner CLI gets a 60-second CLI person-link token for its own organization and the URL of central's /ws/cli. A refusal names no organization fact.",
+		permittedRefusalEffects: ['none'],
+		evidence: 'person-link-mint-route.ts; person-link-mint-edge.ts; person-link.host.e2e.test.ts',
+	},
+	{
+		method: 'POST',
+		paths: [personLinkTuiGatewayMintPath],
+		exposure: ['cli'],
+		requestParts: ['json'],
+		documentedAnswers: [200, 400, 401, 403, 405, 413, 415, 429],
+		disclosure:
+			"The gateway gets a 60-second token for its organization and target machine and the URL of central's /ws/cli. A refusal names no organization fact.",
 		permittedRefusalEffects: ['none'],
 		evidence: 'person-link-mint-route.ts; person-link-mint-edge.ts; person-link.host.e2e.test.ts',
 	},

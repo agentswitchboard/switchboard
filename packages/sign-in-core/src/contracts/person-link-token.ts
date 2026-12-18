@@ -7,6 +7,7 @@ import {
 	confirmedFactorShape,
 	personFleetApplicationClaimsShape,
 } from '#sign-in-core/contracts/person-fleet-token';
+import { canonicalTargetMachineIdSchema } from '#sign-in-core/contracts/person-link-mint';
 import { uuid7Schema, type Uuid7 } from '#sign-in-core/contracts/sign-in-platform';
 import type { FleetPermission } from '#sign-in-core/organizations/fleet-permission';
 import type { SecondFactorMethod } from '#sign-in-core/second-factors/second-factor-step-up';
@@ -22,19 +23,21 @@ export const personLinkTokenType = 'at+jwt';
 export const personLinkTokenLifetimeSeconds = 60;
 
 /**
- * The client surface a person-link token is minted for. Each has its own sign-in mint route,
- * central audience, `token_profile` and central route (central's `PersonClientType`).
+ * Each mint has a distinct profile. The gateway shares the CLI audience and socket route.
  */
-export type PersonLinkClient = 'web' | 'cli';
+export type PersonLinkClient = 'web' | 'cli' | 'tui-gateway';
 export const personLinkTokenProfiles = {
 	web: 'person-ws-web',
 	cli: 'person-ws-cli',
+	'tui-gateway': 'person-ws-tui-gateway',
 } as const satisfies Readonly<Record<PersonLinkClient, string>>;
+
+export { canonicalTargetMachineIdSchema };
 
 const epochSecondsClaimSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
 /**
- * The closed person-link claim set central's `PersonLinkClaims` decodes: the person-fleet token's
+ * The closed person-link claim set carries the person-fleet token's
  * authorization facts under the surface's own profile and single-string audience, with the
  * person's session `sid`, a single-use `jti` and no `cnf`. The socket central accepts is the
  * binding, so the token is never key-bound.
@@ -48,13 +51,23 @@ const personLinkTokenShape = {
 	exp: epochSecondsClaimSchema,
 	jti: uuid7Schema,
 	...personFleetApplicationClaimsShape,
+} as const;
+const webCliShape = {
+	...personLinkTokenShape,
 	token_profile: z.enum([personLinkTokenProfiles.web, personLinkTokenProfiles.cli]),
+} as const;
+const tuiGatewayShape = {
+	...personLinkTokenShape,
+	token_profile: z.literal(personLinkTokenProfiles['tui-gateway']),
+	target_machine_id: canonicalTargetMachineIdSchema,
 } as const;
 
 export const personLinkTokenClaimsSchema = z
 	.union([
-		z.strictObject({ ...personLinkTokenShape, ...confirmedFactorShape }),
-		z.strictObject(personLinkTokenShape),
+		z.strictObject({ ...webCliShape, ...confirmedFactorShape }),
+		z.strictObject(webCliShape),
+		z.strictObject({ ...tuiGatewayShape, ...confirmedFactorShape }),
+		z.strictObject(tuiGatewayShape),
 	])
 	.refine(
 		(claims) => claims.exp - claims.iat === personLinkTokenLifetimeSeconds,
@@ -67,7 +80,7 @@ export const personLinkTokenClaimsSchema = z
 export type PersonLinkTokenClaims = z.infer<typeof personLinkTokenClaimsSchema>;
 
 /** Sign-in's narrower local policy over central's decoder, which takes optional nullable factors. */
-type PersonLinkTokenWireClaims = Omit<
+type PersonLinkWebCliWireClaims = Omit<
 	PersonLinkClaims_Deserialize,
 	| 'sub'
 	| 'sid'
@@ -82,22 +95,37 @@ type PersonLinkTokenWireClaims = Omit<
 	sub: PersonId;
 	sid: Uuid7;
 	jti: Uuid7;
-	token_profile: (typeof personLinkTokenProfiles)[PersonLinkClient];
+	token_profile: (typeof personLinkTokenProfiles)['web' | 'cli'];
 	organization_id: OrganizationId;
 	authorization_subject_id: Uuid7;
 	permissions: readonly FleetPermission[];
 	second_factor_at?: Exclude<PersonLinkClaims_Deserialize['second_factor_at'], null | undefined>;
 	second_factor_method?: SecondFactorMethod;
 };
-/** Both arms of the local schema as one shape: the factor pair is present together or not at all. */
-type PersonLinkTokenLocalClaims = Omit<
-	PersonLinkTokenClaims,
-	'second_factor_at' | 'second_factor_method'
-> & {
-	second_factor_at?: number;
-	second_factor_method?: SecondFactorMethod;
-};
-/** Every claim sign-in signs is one central's `PersonLinkClaims` decodes, and no other. */
+/** Compare each profile with Specta's optional factors after separating the target-bearing arms. */
+type WithOptionalFactors<Claims> = Omit<Claims, 'second_factor_at' | 'second_factor_method'> &
+	Partial<
+		Pick<
+			Extract<Claims, { second_factor_at: number; second_factor_method: SecondFactorMethod }>,
+			'second_factor_at' | 'second_factor_method'
+		>
+	>;
+type GatewayProfile = { token_profile: (typeof personLinkTokenProfiles)['tui-gateway'] };
+type PersonLinkWebCliLocalClaims = WithOptionalFactors<
+	Exclude<PersonLinkTokenClaims, GatewayProfile>
+>;
+type PersonLinkTuiGatewayLocalClaims = WithOptionalFactors<
+	Extract<PersonLinkTokenClaims, GatewayProfile>
+>;
 export type PersonLinkTokenClaimType = AssertWireType<
-	WireTypesEqual<PersonLinkTokenLocalClaims, PersonLinkTokenWireClaims>
+	WireTypesEqual<PersonLinkWebCliLocalClaims, PersonLinkWebCliWireClaims>
+>;
+// Once Central PR 2 regenerates target_machine_id?: MachineId | null, derive both locks directly
+// from the generated decoder.
+export type PersonLinkTuiGatewayClaimType = AssertWireType<
+	WireTypesEqual<
+		PersonLinkTuiGatewayLocalClaims,
+		Omit<PersonLinkWebCliWireClaims, 'token_profile'> &
+			GatewayProfile & { target_machine_id: Uuid7 }
+	>
 >;
