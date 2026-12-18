@@ -36,19 +36,21 @@ Defaults:
 
 Exit codes: `0` when every journey passes; `1` on a journey failure, invalid arguments, or a missing prerequisite.
 
-The same runner backs `packages/sign-in-test-support/src/ui-taste/ui-flow-storyboard.host.e2e.test.ts` (selectable `SIGN_IN_TEST_HOST=cloudflare` or `node`, Chromium `phone-portrait` and `desktop` across all six journeys, plus permanent CSP-safe CSSOM/DOM sensitivity probes `P1`–`P9` confirming `0` CSP violations and RED→GREEN detection for every hard-fail probe). Unit tests for verdict evaluation, WebKit `null` fields, HTML escaping and viewport definitions live in `packages/sign-in-test-support/src/ui-taste/ui-taste-contracts.unit.test.ts`, and two-pass frame-pacing isolation sequencing unit tests live in `packages/sign-in-test-support/src/ui-taste/ui-taste-runner.unit.test.ts`.
+The same runner backs `packages/sign-in-test-support/src/ui-taste/ui-flow-storyboard.host.e2e.test.ts` (selectable `SIGN_IN_TEST_HOST=cloudflare` or `node`, Chromium `phone-portrait` and `desktop` across all six journeys, plus permanent CSP-safe CSSOM/DOM sensitivity probes `P1`–`P11`). Unit tests for verdict evaluation, WebKit `null` fields, HTML escaping and viewport definitions live in `packages/sign-in-test-support/src/ui-taste/ui-taste-contracts.unit.test.ts`, and two-pass frame-pacing isolation sequencing unit tests live in `packages/sign-in-test-support/src/ui-taste/ui-taste-runner.unit.test.ts`.
+
+**P10** aborts the Inter WOFF2 request before navigation and requires a `webFontLoaded` failure even if the browser also reports a network error. **P11** checks a bare 28 px button, a 32 px button with a working hitbox and the same button clipped by its parent. Only the first and last should be flagged. It also adds a lone Refresh row, a marked Load more footer and a “No matches” message with a Clear button. Removing Refresh must bring the orphan count back to zero.
 
 ## Journeys, viewports and engines
 
 ### Six real journeys
 
-Before sampling `pageLoadCls` and capturing `01-before`, every journey waits for its route readiness landmark, `document.fonts.status === 'loaded'`, and 4 `requestAnimationFrame`s so initial load and async WebSocket hydration settle cleanly inside `pageLoadCls`. After `01-before`, the runner exercises the active scroll owner (`scrollActiveOwner`), resets scroll to zero (`restoreScroll`), runs 40-frame RAF pacing (`measureFramePacing`) concurrently with a screenshot-free cold transition pass (`interactionCls` drained immediately after), and then runs a second transition pass to capture the `02-mid-transition`, `03-settled`, and `04-return` screenshots (`cspViolations` drained cumulatively afterward) so Playwright PNG readback and compression cannot distort `framePacing`. Consequently, `framePacing` and `interactionCls` describe the first (cold) transition pass, while the captured `02-mid-transition`, `03-settled`, and `04-return` screenshots depict the second (warm) pass.
+Before sampling `pageLoadCls` and capturing `01-before`, every journey waits for its route readiness landmark, up to 3000 ms for `document.fonts.status === 'loaded'` with no Inter face still loading, and 4 `requestAnimationFrame`s so initial load and async WebSocket hydration settle cleanly inside `pageLoadCls`. After `01-before`, the runner exercises the active scroll owner (`scrollActiveOwner`), resets scroll to zero (`restoreScroll`), runs 40-frame RAF pacing (`measureFramePacing`) concurrently with a screenshot-free cold transition pass (`interactionCls` drained immediately after), and then runs a second transition pass to capture the `02-mid-transition`, `03-settled`, and `04-return` screenshots (`cspViolations` drained cumulatively afterward) so Playwright PNG readback and compression cannot distort `framePacing`. Consequently, `framePacing` and `interactionCls` describe the first (cold) transition pass, while the captured `02-mid-transition`, `03-settled`, and `04-return` screenshots depict the second (warm) pass.
 
 | Journey | Route & seed | Beat 1 readiness (`01-before`) | Transition (`02-mid-transition` → `03-settled` → `04-return`) |
 | --- | --- | --- | --- |
 | `sign-in-landing` | `/sign-in` (signed out) | `[data-sign-in-island-mounted] [data-sb-view="sign-in-card"]` | Focus `Continue with Passkey` → button focused → blur and scroll reset |
 | `approvals` | `/approvals` (signed in, **8** waiting approvals so phone scrolls in Chromium and WebKit) | 8th `[data-approval-row]` rendered | Click 2nd queue row → selected `[data-sb-approval-card]` visible → click `Back to Queue` (or 1st row on desktop split pane) and scroll reset |
-| `workspaces` | `/organization-admin` (signed in, seeded `Design` workspace) | `[data-sb-view="boards-inbox"]` showing `Inbox 0` | Click `All` segment → `All` `aria-selected="true"` → click `Inbox` and scroll reset |
+| `workspaces` | `/organization-admin` (signed in, 15 active synthetic threads in `Design`, including a long title) | `01-before` measures the Inbox segment showing `[Design] 15`. `Inbox 0` means zero items need attention. The personal inbox is empty. | Click `All` segment → `All` `aria-selected="true"` → click `Inbox` and scroll reset |
 | `machines` | `/machines` (signed in, empty state) | `main [aria-busy="false"]` showing `No machines enrolled yet.` | Press `Control+k` → `combobox "Ask Switchboard"` visible → press `Escape` until `[data-agent-openness="folded"]` and scroll reset |
 | `people` | `/people` (signed in, **5** directory rows: members `owner@example.invalid` and `bob@example.invalid`; pending invitations `browser-member-001@example.invalid`, `sam@example.invalid`, `lee@example.invalid`, so `/people` scrolls on both engines) | `Look up browser-member-001@example.invalid` and `Look up bob@example.invalid` rendered | `02-mid-transition` captured immediately after the scroll beat → click `Look up bob@example.invalid`, wait for `Member · Member`, scroll `#membership-email` into view → clear/blur input and scroll reset |
 | `security` | `/me` (signed in, empty passkeys) | `[data-sb-view="security"]` non-busy showing `No passkeys yet.` | Press `Control+k` → `combobox "Ask Switchboard"` visible → press `Escape` until folded and scroll reset |
@@ -84,13 +86,16 @@ Every failure key below turns the journey and overall report verdict to `FAIL`:
 10. **`consoleErrors === 0`, `pageErrors === 0`, and `cspViolations === 0`:** Strict `style-src 'self'` CSP is preserved (never `bypassCSP`). Because Playwright `1.61.1`'s WebKit screenshot path (`shouldToggleStyleSheetToSyncAnimations`) briefly inserts an inline `<style>body {}</style>` to sync animations, the runner arms a strict 1-shot guard immediately around each WebKit `page.screenshot()` call matching only `violatedDirective === 'style-src-elem'`, `blockedURI === 'inline'`, `sourceFile === ''`, and the exact stylesheet refusal console message, and immediately disarms it in `finally`. Any other CSP event or console error fails the journey.
 11. **`screenshots`:** All 4 beats (`01-before`, `02-mid-transition`, `03-settled`, `04-return`) written in order with distinct filenames and `byteLength > 0`.
 
+12. **`webFontLoaded.interLoaded === true`** requires an Inter face with status `loaded`. A settled font set can include failed downloads. `loadedFamilies` lists normalized loaded names and `jetbrainsMonoLoaded` records the optional monospace face.
+
 ### Advisory signals (surfaced in JSON and `storyboard-index.html`)
 
 Never silently ignore advisory signals; evaluate them during visual critique:
 
 - **`clsNeedsImprovement`:** `pageLoadCls !== null && pageLoadCls > 0.1` (Core Web Vitals "Needs Improvement" band).
 - **`interactionCls`:** Layout shifts across the screenshot-free first (cold) transition pass (`null` on WebKit; shifts during the second screenshot-capture pass are drained separately and not merged into `interactionCls`).
-- **`compactTouchTargets`:** At `window.innerWidth < 640`, visible `button, a[href], [role="tab"]` with `width < 44 || height < 44` (`count` plus up to 12 labeled samples).
+- **`compactTouchTargets`** checks visible phone buttons, links and tabs below 640 px. It combines visual dimensions with the pixel dimensions of a generated, positioned `::after` and hit-tests one pixel inside each effective edge midpoint. A target below 44 × 44 px or a missed hit is flagged. Points covered by a different shell bar count as occluded. Check the complete sorted `flaggedLabels` list, since only 12 examples show visual and effective sizes and `hitTestMisses`.
+- **`mobileChromeDensity`** measures the first visible `data-sb-first-content` landmark in main or the sign-in card. `chromeRatio` divides `firstContentTopPx` by `viewportHeightPx`. A missing landmark leaves both position and ratio unknown. `orphanActionRows` counts the innermost wide rows with just one narrow control and no other visible text, excluding footers, status messages and dialogs. Density is null at widths of 640 px and up.
 - **`framePacing.droppedFramesOver32Ms`, `effectiveFps`, `worstFrameMs`:** Frame smoothness details alongside `p95FrameMs`.
 - **`copySlopFlags`:** Case-insensitive visible-text scan for `lorem ipsum`, `\bTODO:`, `\bundefined\b`, and `\bNaN\b`.
 
@@ -104,6 +109,16 @@ Playwright WebKit `iPhone 15 Pro` (`393×659`, `3×`, mobile UA) proves WebKit C
 - live hosted Cloudflare edge routing, real identity providers, physical authenticators, or live Central network behavior.
 
 Report these limits explicitly whenever making a mobile UI claim.
+
+## Screenshots-first UI design craft gate
+
+The 🔬 Verifier captures full-resolution PNGs for Chromium at 4× CPU slowdown and WebKit with the iPhone 15 Pro profile. A fresh 🔎 Delivery Reviewer using Claude Opus 5.5 with no prior conversation opens the deciding PNGs **before reading test results or gate summaries**. Record **Working** and **Quality** separately. Reject Quality for visible craft defects even when automated checks pass. Missing current frames leave Quality unknown.
+
+- **Accepted-design fidelity first:** Open the actually accepted design artifacts (approved mockups, settled design specs, and any owner-annotated reference screenshots — such as `docs/wip/2026-12-09-nav-approvals-and-phone-mockups.html`, `docs/wip/2026-12-10-workbench-look-shared-picture.html`, `docs/wip/2026-12-10-agent-island-mockups.html`, and the PR's settled design) **side-by-side** with the rendered full-resolution PNGs. Any unapproved drift in anatomy, chrome density, proportions, hierarchy, or copy fails Quality even when every automated DOM check is green.
+- On the first phone frame, flag a chrome ratio above 0.40, any orphan action row, or misaligned left edges between the Workspaces tab rows. Identify the first real card or empty state in the PNG.
+- Check that the 32 px controls keep distinct, unclipped 44 × 44 px tap areas through `.sb-phone-hitbox`. Inspect edge hits and all flagged labels. Enlarging the visible buttons to fill the hit areas costs space on the first screen.
+- Compare neighboring top bar controls for consistent height, corner radius and surface. On Approvals, Refresh belongs beside the command trigger and the self-linking count stays hidden.
+- Confirm `webFontLoaded.interLoaded === true` on every journey. Check that the workspace count sits beside its badge, clear of the scroll indicator, and long titles wrap cleanly.
 
 ## Verifier taste and flow critique rubric (6 axes)
 
@@ -122,7 +137,7 @@ Open `storyboard-index.html`, inspect the deciding full-resolution PNG frames fo
 5. **Copy Discipline & Anti-Slop**
    - Headings, actions, counts, and status lines are concise, legible, and truthful to the domain; zero mid-word email splits, zero unreadable truncations, zero raw internal leaks, and zero `copySlopFlags` (`lorem ipsum`, `TODO:`, `undefined`, `NaN`).
 6. **Edge States & Honest Empty/Error Surfaces**
-   - Empty views (`/machines`, `/me` passkeys, `/organization-admin` Inbox `0`), populated lists (`/approvals`, `/people`), and transient focus/command surfaces (`Control+k`) render calm, honest states rather than broken containers, stubbed placeholder rows, or blank panes.
+   - Empty views (`/machines`, `/me` passkeys), populated lists (`/approvals`, `/people`, `/organization-admin`), and transient focus/command surfaces (`Control+k`) render calm, honest states rather than broken containers, stubbed placeholder rows, or blank panes.
 
 ## Hard-reject criteria
 
@@ -158,7 +173,7 @@ Report **Working** and **Quality** verdicts separately. A Quality verdict of `UN
 6. **Edge States & Honest Empty/Error Surfaces:** `PASS` | `FAIL` | `UNKNOWN` — <observed frame evidence>
 
 #### Advisory Signals & Coverage Limits
-- **Advisories:** <`clsNeedsImprovement`, `interactionCls`, `compactTouchTargets`, `droppedFramesOver32Ms`, `copySlopFlags`>
+- **Advisories:** <`clsNeedsImprovement`, `interactionCls`, `compactTouchTargets`, `mobileChromeDensity`, `droppedFramesOver32Ms`, `copySlopFlags`>
 - **Emulation & coverage limits:** WebKit `iPhone 15 Pro` emulation does not observe native touch scroll-chaining traps, physical iOS Safari address-bar collapse, hardware/software keyboard animation, or live hosted Cloudflare edge behavior; WebKit omits `'layout-shift'` (`null`).
 ```
 

@@ -1,7 +1,30 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Beat, FramePacing } from '#sign-in-test-support/ui-taste/ui-taste-contracts';
+import {
+	layoutSchema,
+	type Beat,
+	type FramePacing,
+} from '#sign-in-test-support/ui-taste/ui-taste-contracts';
 import { measureIsolatedTransition } from '#sign-in-test-support/ui-taste/ui-taste-runner';
+
+it('preserves all flagged labels beyond the twelve examples and rejects visual-only readings', () => {
+	const targets = layoutSchema.shape.compactTouchTargets;
+	const flaggedLabels = Array.from({ length: 13 }, (_, index) => `Target ${String(index + 1)}`);
+	const sample = flaggedLabels.slice(0, 12).map((label) => ({
+		label,
+		width: 44,
+		height: 44,
+		visualWidth: 32,
+		visualHeight: 32,
+		hitTestMisses: 1,
+	}));
+	const readings = { count: 13, flaggedLabels, sample };
+	expect(targets.parse(readings)).toEqual(readings);
+	expect(targets.safeParse({ ...readings, sample: [...sample, sample[0]] }).success).toBe(false);
+	expect(
+		targets.safeParse({ ...readings, sample: [{ label: 'Bare', width: 28, height: 28 }] }).success,
+	).toBe(false);
+});
 
 type CaptureBeat = (beat: Beat) => Promise<void>;
 

@@ -103,10 +103,33 @@ export const layoutSchema = z.strictObject({
 	),
 	checkedEmails: count,
 	deadVoidGapPx: count.nullable(),
+	webFontLoaded: z.strictObject({
+		interLoaded: z.boolean(),
+		jetbrainsMonoLoaded: z.boolean(),
+		loadedFamilies: z.array(z.string()),
+	}),
+	mobileChromeDensity: z
+		.strictObject({
+			firstContentTopPx: count.nullable(),
+			viewportHeightPx: pixels,
+			chromeRatio: measurement.nullable(),
+			orphanActionRows: count,
+		})
+		.nullable(),
 	compactTouchTargets: z.strictObject({
+		flaggedLabels: z.array(z.string()),
 		count,
 		sample: z
-			.array(z.strictObject({ label: z.string(), width: measurement, height: measurement }))
+			.array(
+				z.strictObject({
+					label: z.string(),
+					width: measurement,
+					height: measurement,
+					visualWidth: measurement,
+					visualHeight: measurement,
+					hitTestMisses: count,
+				}),
+			)
 			.max(12),
 	}),
 	copySlopFlags: z.array(z.string()),
@@ -157,6 +180,7 @@ export type JourneyResult = UiTasteReport['journeys'][number];
 export function evaluateUiTasteJourney(observation: JourneyObservation): JourneyResult {
 	const row = observationSchema.parse(observation);
 	const failures: string[] = [];
+	if (!row.webFontLoaded.interLoaded) failures.push('webFontLoaded');
 	if (row.horizontalOverflowPx > 1) failures.push('horizontalOverflowPx');
 	if (row.undersizedPhoneInputs.length > 0) failures.push('undersizedPhoneInputs');
 	if (row.fixedInsideMainCount > 0) failures.push('fixedInsideMainCount');

@@ -235,6 +235,8 @@ describe('SwitchboardShell primitive', () => {
 		);
 
 		expect(container.querySelector('[data-sb-frame="switchboard-shell"]')).not.toBeNull();
+		expect(container.querySelectorAll('[data-sb-top-bar]')).toHaveLength(2);
+		expect(container.querySelectorAll('[data-sb-topbar-chip="approvals"]')).toHaveLength(0);
 		// jsdom applies no CSS, so the phone tab bar is queryable too; use the desktop icon rail.
 		const rail = within(screen.getByRole('navigation', { name: 'Signed-in navigation' }));
 		fireEvent.click(rail.getByRole('button', { name: 'Workspaces' }));

@@ -204,24 +204,141 @@ export async function observeLayout(page: Page): Promise<LayoutObservation> {
 					});
 			}
 		}
+		const loadedFamilies = [
+			...new Set(
+				Array.from(document.fonts)
+					.filter((face) => face.status === 'loaded')
+					.map((face) => face.family.replaceAll(/["']/gu, '').trim().toLowerCase()),
+			),
+		].toSorted();
+		const webFontLoaded = {
+			interLoaded: loadedFamilies.includes('inter'),
+			jetbrainsMonoLoaded: loadedFamilies.includes('jetbrains mono'),
+			loadedFamilies,
+		};
 		const targets: LayoutObservation['compactTouchTargets']['sample'] = [];
+		let mobileChromeDensity: LayoutObservation['mobileChromeDensity'] = null;
 		if (phone) {
+			const viewportWidth = window.innerWidth;
+			const viewportHeightPx = window.innerHeight;
+			const chromeSelector = '[data-sb-top-bar],[data-sb-phone-tab-bar]';
+			// Keep the browser callback self-contained when the CLI serializes it through tsx.
+			const { visible } = {
+				visible(this: void, element: Element): boolean {
+					const rect = element.getBoundingClientRect();
+					return (
+						rect.width > 0 &&
+						rect.height > 0 &&
+						rect.bottom > 0 &&
+						rect.right > 0 &&
+						rect.top < viewportHeightPx &&
+						rect.left < viewportWidth &&
+						element.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }) &&
+						!element.closest('[hidden],[aria-hidden="true"]')
+					);
+				},
+			};
 			for (const element of document.querySelectorAll('button,a[href],[role="tab"]')) {
-				const { width, height } = element.getBoundingClientRect();
-				if (
-					width > 0 &&
-					height > 0 &&
-					(width < 44 || height < 44) &&
-					element.checkVisibility({ checkVisibilityCSS: true }) &&
-					!element.closest('[hidden],[aria-hidden="true"]')
-				) {
+				if (!visible(element)) continue;
+				const rect = element.getBoundingClientRect();
+				const after = getComputedStyle(element, '::after');
+				const expands =
+					!['none', 'normal', ''].includes(after.content) &&
+					(after.position === 'absolute' || after.position === 'fixed') &&
+					after.width.endsWith('px') &&
+					after.height.endsWith('px');
+				const width = Math.max(rect.width, expands ? Number.parseFloat(after.width) : 0);
+				const height = Math.max(rect.height, expands ? Number.parseFloat(after.height) : 0);
+				const cx = rect.left + rect.width / 2;
+				const cy = rect.top + rect.height / 2;
+				const points = [
+					{ pointX: cx - width / 2 + 1, pointY: cy },
+					{ pointX: cx + width / 2 - 1, pointY: cy },
+					{ pointX: cx, pointY: cy - height / 2 + 1 },
+					{ pointX: cx, pointY: cy + height / 2 - 1 },
+				];
+				let hitTestMisses = 0;
+				for (const { pointX, pointY } of points) {
+					if (
+						(pointX < 0 && rect.left < 0) ||
+						(pointX >= viewportWidth && rect.right > viewportWidth) ||
+						(pointY < 0 && rect.top < 0) ||
+						(pointY >= viewportHeightPx && rect.bottom > viewportHeightPx)
+					)
+						continue;
+					const hit = document.elementFromPoint(
+						Math.max(0, Math.min(viewportWidth - 1, pointX)),
+						Math.max(0, Math.min(viewportHeightPx - 1, pointY)),
+					);
+					if (hit && element.contains(hit)) continue;
+					const chrome = hit?.closest(chromeSelector);
+					const occludedByChrome = chrome && !chrome.contains(element);
+					if (!occludedByChrome) hitTestMisses += 1;
+				}
+				if (width < 44 || height < 44 || hitTestMisses > 0) {
 					targets.push({
-						width,
-						height,
-						label: (element.getAttribute('aria-label') ?? element.textContent).trim().slice(0, 100),
+						width: Math.round(width),
+						height: Math.round(height),
+						visualWidth: Math.round(rect.width),
+						visualHeight: Math.round(rect.height),
+						hitTestMisses,
+						label: (element.getAttribute('aria-label') ?? element.textContent).trim(),
 					});
 				}
 			}
+			const landmarks =
+				main?.querySelectorAll('[data-sb-first-content]') ??
+				document.querySelectorAll('[data-sb-view="sign-in-card"]');
+			const first = [...landmarks].find(visible);
+			const firstContentTopPx = first
+				? Math.max(0, Math.round(first.getBoundingClientRect().top))
+				: null;
+			const interactive = 'button,a[href],input,select,textarea,[role="button"],[role="tab"]';
+			const excluded =
+				'[data-sb-action-footer],[role="status"],[role="dialog"],[role="alertdialog"],footer';
+			const orphanRows: Element[] = [];
+			// Walk from each control up to the first qualifying row. Ancestors cannot count it twice.
+			for (const control of main?.querySelectorAll(interactive) ?? []) {
+				if (!visible(control) || control.closest(excluded)) continue;
+				const controlWidth = control.getBoundingClientRect().width;
+				for (let row = control.parentElement; row && row !== main; row = row.parentElement) {
+					const box = row.getBoundingClientRect();
+					if (
+						box.height < 24 ||
+						box.width < viewportWidth * 0.6 ||
+						controlWidth >= box.width * 0.5 ||
+						getComputedStyle(row).display === 'inline'
+					)
+						continue;
+					if ([...row.querySelectorAll(interactive)].filter(visible).length !== 1) break;
+					const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+					let outsideText = false;
+					while (walker.nextNode()) {
+						const node = walker.currentNode;
+						if (
+							!node.textContent?.trim() ||
+							control.contains(node) ||
+							!node.parentElement ||
+							!visible(node.parentElement)
+						)
+							continue;
+						const range = document.createRange();
+						range.selectNodeContents(node);
+						if (range.getClientRects().length > 0) {
+							outsideText = true;
+							break;
+						}
+					}
+					if (!outsideText) orphanRows.push(row);
+					break;
+				}
+			}
+			mobileChromeDensity = {
+				firstContentTopPx,
+				viewportHeightPx,
+				chromeRatio: firstContentTopPx === null ? null : firstContentTopPx / viewportHeightPx,
+				orphanActionRows: orphanRows.length,
+			};
 		}
 		const copySlopFlags = [
 			...new Set(
@@ -232,7 +349,13 @@ export async function observeLayout(page: Page): Promise<LayoutObservation> {
 			deadVoidGapPx,
 			checkedEmails: emails.length,
 			midWordEmailBreaks,
-			compactTouchTargets: { count: targets.length, sample: targets.slice(0, 12) },
+			webFontLoaded,
+			mobileChromeDensity,
+			compactTouchTargets: {
+				count: targets.length,
+				flaggedLabels: [...new Set(targets.map((target) => target.label))].toSorted(),
+				sample: targets.slice(0, 12),
+			},
 			copySlopFlags,
 		};
 	});

@@ -166,6 +166,11 @@ it.each([
 
 async function expectPanelDocument(response: Response): Promise<Document> {
 	const { rawPage } = await mountServedDocument(response);
+	expect(
+		rawPage.head
+			.querySelector('link[rel="preload"][as="font"][type="font/woff2"][crossorigin]')
+			?.getAttribute('href'),
+	).toMatch(/^\/assets\/fonts\/inter-[a-f0-9]+\.woff2$/u);
 	expect(rawPage.querySelector('link[rel="stylesheet"]')?.getAttribute('href')).toMatch(
 		/^\/assets\/sign-in-[a-f0-9]+\.css$/u,
 	);

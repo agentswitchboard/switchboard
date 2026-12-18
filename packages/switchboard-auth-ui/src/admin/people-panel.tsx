@@ -148,7 +148,7 @@ export function PeoplePanel(props: PeoplePanelProps): ReactElement {
 
 			{props.stepUpSlot}
 
-			<Card padding="flush">
+			<Card data-sb-first-content="" padding="flush">
 				<div className="border-b border-border-subtle px-4 py-3 text-sm font-semibold text-foreground">
 					Members
 					{props.memberTotal !== undefined && props.memberTotal !== null

@@ -17,6 +17,8 @@ const buttonVariants = cva(
 				outline:
 					'bg-transparent text-foreground border-border hover:bg-accent hover:border-border-strong',
 				ghost: 'bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
+				'topbar-control':
+					'border-border-strong bg-input text-faint-foreground hover:bg-accent hover:text-foreground',
 				/** Ghost control whose resting text sits one step quieter (faint) than `ghost`. */
 				'ghost-faint': 'bg-transparent text-faint-foreground hover:bg-accent hover:text-foreground',
 				/** Low-emphasis destructive action (for example "Abort turn") beside tinted buttons. */
@@ -58,6 +60,7 @@ const buttonVariants = cva(
 				lg: 'h-12 px-4 text-sm',
 				/** Touch-target height used by ceremony actions on phone viewports (3.25rem = 45.5px at 14px root). */
 				xl: 'h-13 px-4 text-sm',
+				'phone-control': 'size-phone-control p-0',
 				icon: 'size-8 p-0',
 				'icon-xs': 'size-7 p-0',
 			},

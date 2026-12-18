@@ -91,7 +91,7 @@ function BoardsSegmentBar(props: {
 		);
 	}
 	return (
-		<div className="mb-3">
+		<div className="mb-2.5">
 			<Tabs
 				value={props.segment}
 				onValueChange={(value: unknown): void => {
@@ -100,15 +100,15 @@ function BoardsSegmentBar(props: {
 				}}
 			>
 				<TabsList layout="workbench" aria-label="Board view">
-					<TabsTrigger size="sm" value="inbox" data-boards-segment="Inbox">
+					<TabsTrigger phoneHitbox size="sm" value="inbox" data-boards-segment="Inbox">
 						<InboxIcon className="size-3.5" aria-hidden="true" />
 						Inbox <span className="tabular-nums">{props.inboxCountLabel}</span>
 					</TabsTrigger>
-					<TabsTrigger size="sm" value="mentions" data-boards-segment="@Mentions">
+					<TabsTrigger phoneHitbox size="sm" value="mentions" data-boards-segment="@Mentions">
 						<BellIcon className="size-3.5" aria-hidden="true" />
 						@Mentions <span className="tabular-nums">{props.mentionsCountLabel}</span>
 					</TabsTrigger>
-					<TabsTrigger size="sm" value="all" data-boards-segment="All">
+					<TabsTrigger phoneHitbox size="sm" value="all" data-boards-segment="All">
 						<LayersIcon className="size-3.5" aria-hidden="true" />
 						All <span className="tabular-nums">{props.allCountLabel}</span>
 					</TabsTrigger>
@@ -219,19 +219,21 @@ function MentionsList(props: {
 	if (inbox.kind === 'failed') return <FailedRead message={inbox.message} />;
 	const banner = partialFailureBanner('mentions', props.visibleInboxFailures);
 	const footer = (
-		<LoadMoreFooter
-			pagination={props.inboxPagination}
-			idleLabel="Load more mentions"
-			loadingLabel="Loading more mentions…"
-			placement="board-inbox"
-		/>
+		<div data-sb-action-footer="" className="contents">
+			<LoadMoreFooter
+				pagination={props.inboxPagination}
+				idleLabel="Load more mentions"
+				loadingLabel="Loading more mentions…"
+				placement="board-inbox"
+			/>
+		</div>
 	);
 	if (props.visibleItems.length === 0) {
 		if (banner && props.filteredToWorkspace) return banner;
 		return (
 			<>
 				{banner}
-				<p className={emptyBoardMessageClass}>
+				<p data-sb-first-content="" className={emptyBoardMessageClass}>
 					{banner ? 'Nothing names you in the other workspaces.' : 'Nothing names you here.'}
 				</p>
 				{footer}
@@ -239,7 +241,7 @@ function MentionsList(props: {
 		);
 	}
 	const mentions = (
-		<ul aria-label="Mentions" className="flex min-w-0 flex-col gap-2">
+		<ul data-sb-first-content="" aria-label="Mentions" className="flex min-w-0 flex-col gap-2">
 			{props.visibleItems.map((item) => (
 				<MentionCard
 					key={item.postId}
@@ -322,19 +324,21 @@ function ThreadGroups(props: {
 	if (threads.kind === 'failed') return <FailedRead message={threads.message} />;
 	const banner = partialFailureBanner('threads', props.visibleWorkspaceFailures);
 	const footer = (
-		<LoadMoreFooter
-			pagination={props.threadsPagination}
-			idleLabel="Load more threads"
-			loadingLabel="Loading more threads…"
-			placement="board-threads"
-		/>
+		<div data-sb-action-footer="" className="contents">
+			<LoadMoreFooter
+				pagination={props.threadsPagination}
+				idleLabel="Load more threads"
+				loadingLabel="Loading more threads…"
+				placement="board-threads"
+			/>
+		</div>
 	);
 	if (shownThreads.length === 0) {
 		if (banner && props.filteredToWorkspace) return banner;
 		return (
 			<>
 				{banner}
-				<p className={emptyBoardMessageClass}>
+				<p data-sb-first-content="" className={emptyBoardMessageClass}>
 					{banner ? 'No threads in the other workspaces.' : 'No threads match.'}
 				</p>
 				{footer}
@@ -343,7 +347,12 @@ function ThreadGroups(props: {
 	}
 	const groups = (
 		// One list of workspace groups, each holding its own list of thread cards.
-		<div role="list" aria-label="Threads" className="flex min-w-0 flex-col">
+		<div
+			data-sb-first-content=""
+			role="list"
+			aria-label="Threads"
+			className="flex min-w-0 flex-col"
+		>
 			{groupBoardThreadsByWorkspace(shownThreads).map((group) => (
 				<div
 					key={group.workspaceId}
@@ -352,7 +361,7 @@ function ThreadGroups(props: {
 					data-board-workspace-group={group.workspaceId}
 					className="min-w-0"
 				>
-					<div className="mt-2.5 mb-2 flex items-center justify-between">
+					<div className="mt-2.5 mb-2 flex items-center gap-2">
 						<Badge variant="info" mono>
 							<LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
 							{group.workspaceName}
@@ -448,7 +457,7 @@ export function BoardsInboxListPane(props: {
 	}
 
 	return (
-		<div className="flex min-w-0 flex-col p-3">
+		<div className="flex min-w-0 flex-col px-3 pt-phone-tab-stack-gap pb-3">
 			<BoardsSegmentBar
 				segment={segment}
 				inboxCountLabel={formatSegmentCount(

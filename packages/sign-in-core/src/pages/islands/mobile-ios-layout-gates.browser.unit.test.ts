@@ -28,11 +28,13 @@ import { page, userEvent } from 'vitest/browser';
 
 import { signedInNavigationStateSchema } from '#sign-in-core/contracts/sign-in-navigation';
 import { AgentSurfaceAskInput } from '#sign-in-core/pages/islands/agent-surface/agent-surface-panels';
+import { scriptedBoardCentral } from '#sign-in-core/pages/islands/board-central-test-harness';
 import {
 	allowDeclineApprovalView,
 	organizationId,
 	standInCentral,
 } from '#sign-in-core/pages/islands/live-approvals-test-harness';
+import { OrganizationWorkspacesTabs } from '#sign-in-core/pages/islands/organization-workspaces-tabs';
 import { SignedInApprovals } from '#sign-in-core/pages/islands/signed-in-approvals';
 import type { WireApprovalRequestView } from '#sign-in-core/person-link/person-link-calls';
 
@@ -455,6 +457,92 @@ async function mountApprovals(): Promise<void> {
 	await expect.poll((): number => document.querySelectorAll('[data-approval-row]').length).toBe(32);
 	await expect.element(page.getByRole('button', { name: 'Refresh' })).toBeEnabled();
 }
+
+function checkPhoneTarget(control: Element): DOMRect {
+	const rect = control.getBoundingClientRect();
+	const centerX = rect.left + rect.width / 2;
+	const centerY = rect.top + rect.height / 2;
+	const horizontal = Math.max(22, rect.width / 2) - 1;
+	for (const direction of [-1, 1]) {
+		expect(
+			control.contains(document.elementFromPoint(centerX + direction * horizontal, centerY)),
+			control.outerHTML,
+		).toBe(true);
+		expect(
+			control.contains(document.elementFromPoint(centerX, centerY + direction * 21)),
+			control.outerHTML,
+		).toBe(true);
+	}
+	return rect;
+}
+
+it.each([360, 393])(
+	'keeps the approvals header and filters independently tappable at %i px',
+	async (width): Promise<void> => {
+		await page.viewport(width, 800);
+		await mountApprovals();
+		const refresh = page.getByRole('button', { name: 'Refresh', exact: true }).element();
+		expect(refresh.closest('[data-sb-top-bar="phone"]')).not.toBeNull();
+		expect(page.getByRole('button', { name: 'Refresh', exact: true }).elements()).toHaveLength(1);
+		const refreshBox = checkPhoneTarget(refresh);
+		const askBox = checkPhoneTarget(
+			requiredElement('[data-sb-top-bar="phone"] [data-sb-agent-trigger]'),
+		);
+		const filterBox = checkPhoneTarget(requiredElement('[aria-label="Filter approvals"]'));
+		for (const box of [refreshBox, askBox, filterBox]) {
+			expect(box.width).toBe(32);
+			expect(box.height).toBe(32);
+		}
+		expect(askBox.left - refreshBox.right).toBe(12);
+		const list = requiredElement('[aria-label="Filter by status"]');
+		expect(list.getBoundingClientRect().height).toBe(32);
+		expect(filterBox.top - list.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(12);
+		const tabs = list.querySelectorAll('[role="tab"]');
+		expect(tabs).toHaveLength(3);
+		for (const tab of tabs) checkPhoneTarget(tab);
+		expectPageFits();
+	},
+);
+
+it.each([360, 393])(
+	'aligns Workspaces tab rows with separate tap targets at %i px',
+	async (width): Promise<void> => {
+		await page.viewport(width, 800);
+		const central = scriptedBoardCentral({
+			organizationId,
+			script: () => ({ items: [], next: null }),
+		});
+		mount(
+			createElement(
+				SwitchboardShell,
+				{ ...shellProps, activeRoute: 'workspaces', fullBleed: true },
+				createElement(OrganizationWorkspacesTabs, {
+					organizationId,
+					initialTab: 'boards',
+					topbarSlot: null,
+					manage: null,
+					workspaces: [],
+					ports: central.ports,
+				}),
+			),
+		);
+		await expect.element(page.getByRole('tab', { name: /Inbox 0/u })).toBeVisible();
+		const views = requiredElement('[aria-label="Workspaces view"]');
+		const segments = requiredElement('[aria-label="Board view"]');
+		const upper = views.getBoundingClientRect();
+		const lower = segments.getBoundingClientRect();
+		expect(upper.left).toBe(lower.left);
+		expect(lower.top - upper.bottom).toBe(14);
+		expect(lower.height).toBe(32);
+		const tabs = [
+			...views.querySelectorAll('[role="tab"]'),
+			...segments.querySelectorAll('[role="tab"]'),
+		];
+		expect(tabs).toHaveLength(5);
+		for (const tab of tabs) checkPhoneTarget(tab);
+		expectPageFits();
+	},
+);
 
 function checkPhoneFlow(): void {
 	const main = requiredElement('main');

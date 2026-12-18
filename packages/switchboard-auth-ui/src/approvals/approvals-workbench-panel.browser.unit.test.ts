@@ -452,6 +452,13 @@ it.each([
 		expect(element('[data-approval-row="join"]').textContent).toContain(
 			'codex · …000000b2 · …000000a1',
 		);
+		if (width === 390) {
+			await expect.element(page.getByText('Machine', { exact: true })).not.toBeVisible();
+			const toggle = page.getByRole('button', { name: 'Filter approvals' });
+			await expect.element(toggle).toHaveAttribute('aria-expanded', 'false');
+			await userEvent.click(toggle);
+			await expect.element(toggle).toHaveAttribute('aria-expanded', 'true');
+		}
 		await userEvent.click(page.getByRole('button', { name: 'Machine', exact: true }));
 		await userEvent.click(page.getByRole('menuitemradio', { name: '…000000a1', exact: true }));
 		expect(shown()).toEqual(['admit', 'join']);
@@ -549,7 +556,7 @@ it('fits three icon tabs with two-digit counts on a phone', async (): Promise<vo
 	const indicatorRect = element(
 		'[aria-label="Filter by status"] [data-slot="tabs-indicator"]',
 	).getBoundingClientRect();
-	expect(listRect.height).toBeGreaterThanOrEqual(48);
+	expect(listRect.height).toBe(32);
 	expect(indicatorRect.top).toBeGreaterThanOrEqual(listRect.top + 1);
 	expect(indicatorRect.bottom).toBeLessThanOrEqual(listRect.bottom - 1);
 	const tabs = tabList.querySelectorAll('[role="tab"]');
@@ -560,7 +567,17 @@ it('fits three icon tabs with two-digit counts on a phone', async (): Promise<vo
 	]);
 	for (const tab of tabs) {
 		const tabRect = tab.getBoundingClientRect();
-		expect(tabRect.height).toBeGreaterThanOrEqual(44);
+		expect(tabRect.height).toBe(26.5);
+		for (const offset of [-21, 21]) {
+			expect(
+				tab.contains(
+					document.elementFromPoint(
+						tabRect.left + tabRect.width / 2,
+						tabRect.top + tabRect.height / 2 + offset,
+					),
+				),
+			).toBe(true);
+		}
 		expect(tabRect.top).toBeGreaterThanOrEqual(listRect.top + 1);
 		expect(tabRect.bottom).toBeLessThanOrEqual(listRect.bottom - 1);
 		expect(tab.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
