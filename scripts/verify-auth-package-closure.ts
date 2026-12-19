@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
 	isForbiddenAuthCoreImport,
+	isForbiddenSignInCoreRuntimeImport,
 	isForbiddenToolHostCoreImport,
 } from './audit-portal-architecture.ts';
 import { withClosureScratch } from './closure-scratch-lifecycle.ts';
@@ -165,7 +166,7 @@ export async function verifyAuthPackageClosure(): Promise<void> {
 			if (authRoot.startsWith(repositoryRoot + path.sep))
 				throw new Error('Packed auth resolved into workspace');
 			const entry = path.join(authRoot, 'dist/index.js');
-			const forbiddenSource = `(specifier) => { const isForbiddenToolHostCoreImport = ${isForbiddenToolHostCoreImport.toString()}; return (${isForbiddenAuthCoreImport.toString()})(specifier); }`;
+			const forbiddenSource = `(specifier) => { const isForbiddenToolHostCoreImport = ${isForbiddenToolHostCoreImport.toString()}; const isForbiddenSignInCoreRuntimeImport = ${isForbiddenSignInCoreRuntimeImport.toString()}; return (${isForbiddenAuthCoreImport.toString()})(specifier); }`;
 			const bundler = await resolveWorkerClosureBundler(repositoryRoot);
 			await Promise.all(
 				(['first-party', 'worker'] as const).map(async (scan) => {

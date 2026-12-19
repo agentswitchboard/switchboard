@@ -1406,7 +1406,7 @@ export function collectToolHostCoreViolations(
 }
 
 /** A runtime, storage driver or host package: never in any sign-in-core source file (U23). */
-function isForbiddenSignInCoreRuntimeImport(specifier: string): boolean {
+export function isForbiddenSignInCoreRuntimeImport(specifier: string): boolean {
 	return (
 		isForbiddenToolHostCoreImport(specifier) ||
 		/^(?:better-sqlite3|drizzle-orm\/(?:d1|better-sqlite3)|node:sqlite)(?:\/|$)/u.test(specifier) ||
