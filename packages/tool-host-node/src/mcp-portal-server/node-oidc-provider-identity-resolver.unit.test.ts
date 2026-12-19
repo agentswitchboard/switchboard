@@ -106,6 +106,21 @@ it('accepts a single audience with no granted scopes', async () => {
 	expect(await resolveIdentity()).toMatchObject({ ok: true, grantedScopes: [] });
 });
 
+it('accepts a matching authorized party among multiple audiences', async () => {
+	const idToken = signer.issue({ ...claims, aud: ['other', 'client'], azp: 'client' });
+	expect(await resolveIdentity({ idToken })).toMatchObject({
+		ok: true,
+		providerSubject: 'account',
+	});
+});
+
+it('refuses a valid RS256 signature from a 1024-bit RSA key', async () => {
+	const key = oidcSigningKey('RS256', { rsaModulusLength: 1024 });
+	expect(await resolveIdentity({ idToken: key.issue(claims), keys: [key.jwk] })).toEqual(
+		unverified,
+	);
+});
+
 it('refuses a wrong signature under the selected kid', async () => {
 	expect(await resolveIdentity({ idToken: oidcSigningKey('EdDSA').issue(claims) })).toEqual(
 		unverified,
@@ -116,7 +131,10 @@ it.each([
 	['wrong audience', { aud: 'other' }],
 	['wrong audience list', { aud: ['other'] }],
 	['missing audience', { aud: undefined }],
+	['mismatched azp', { azp: 'other' }],
+	['mismatched azp among multiple audiences', { aud: ['client', 'other'], azp: 'other' }],
 	['issuer mismatch', { iss: issuer + 'other' }],
+	['missing expiry', { exp: undefined }],
 	['expired', { exp: 100 }],
 	['future nbf', { nbf: 101 }],
 	['blank subject', { sub: '   ' }],
@@ -213,7 +231,7 @@ it.each(['declared', 'streamed', 'invalid JSON'] as const)(
 	},
 );
 
-it('classifies empty DNS, network errors and a deadline during DNS as transient', async () => {
+it('classifies empty DNS and network errors as transient', async () => {
 	expect(await resolveIdentity({ dns: async () => [] })).toEqual(transient);
 	expect(
 		await resolveIdentity({
@@ -222,9 +240,25 @@ it('classifies empty DNS, network errors and a deadline during DNS as transient'
 			},
 		}),
 	).toEqual(transient);
-	expect(await resolveIdentity({ timeoutMs: 5, dns: () => new Promise(() => {}) })).toEqual(
-		transient,
-	);
+});
+
+it('returns a transient failure on caller abort while DNS is still pending', async () => {
+	const controller = new AbortController();
+	const lookupStarted = Promise.withResolvers<void>();
+	const result = resolveIdentity({
+		signal: controller.signal,
+		dns: () => {
+			lookupStarted.resolve();
+			return new Promise(() => {});
+		},
+	});
+	await lookupStarted.promise;
+	controller.abort();
+	expect(await result).toEqual(transient);
+});
+
+it.each([0, -1, 1.5])('classifies invalid timeoutMs %s as transient', async (timeoutMs) => {
+	expect(await resolveIdentity({ timeoutMs })).toEqual(transient);
 });
 
 it('cancels an unfinished metadata stream on caller abort', async () => {

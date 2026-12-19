@@ -2,7 +2,10 @@ import { generateKeyPairSync, sign, type webcrypto } from 'node:crypto';
 
 type Algorithm = 'EdDSA' | 'RS256' | 'ES256';
 
-export function oidcSigningKey(alg: Algorithm): {
+export function oidcSigningKey(
+	alg: Algorithm,
+	options: { readonly rsaModulusLength?: number } = {},
+): {
 	readonly jwk: webcrypto.JsonWebKey & { kid: string; alg: Algorithm };
 	issue(claims: unknown, header?: unknown): string;
 } {
@@ -10,7 +13,7 @@ export function oidcSigningKey(alg: Algorithm): {
 		alg === 'EdDSA'
 			? generateKeyPairSync('ed25519')
 			: alg === 'RS256'
-				? generateKeyPairSync('rsa', { modulusLength: 2048 })
+				? generateKeyPairSync('rsa', { modulusLength: options.rsaModulusLength ?? 2048 })
 				: generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 	const kid = 'fixture-' + alg;
 	return {

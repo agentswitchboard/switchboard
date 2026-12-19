@@ -32,7 +32,8 @@ const claimsSchema = z.object({
 	iss: z.string(),
 	aud: z.union([z.string(), z.array(z.string())]),
 	sub: nonblank,
-	exp: z.number().optional(),
+	exp: z.number().finite(),
+	azp: z.string().optional(),
 	nbf: z.number().optional(),
 	iat: z.number().optional(),
 });
@@ -225,7 +226,8 @@ async function verifyIdentity(
 	if (
 		claims.iss !== client.issuerUrl ||
 		!audiences.includes(client.clientId) ||
-		(claims.exp !== undefined && claims.exp <= now) ||
+		(claims.azp !== undefined && claims.azp !== client.clientId) ||
+		claims.exp <= now ||
 		(claims.nbf !== undefined && claims.nbf > now)
 	)
 		return unverified;
