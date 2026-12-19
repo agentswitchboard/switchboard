@@ -207,6 +207,23 @@ const turnstileConfigurationSchema = z.discriminatedUnion('kind', [
 	z.strictObject({ kind: z.literal('disabled-for-staging') }),
 ]);
 
+export const vaultAdminOperatorConfigurationSchema = z
+	.strictObject({
+		allowedPersonIds: z.array(z.uuidv7().lowercase()).min(1),
+		allowedAudiences: z.array(z.url({ protocol: /^https$/ })).min(1),
+	})
+	.superRefine((config, context): void => {
+		for (const field of ['allowedPersonIds', 'allowedAudiences'] as const) {
+			if (new Set(config[field]).size !== config[field].length)
+				context.addIssue({
+					code: 'custom',
+					path: [field],
+					message: 'Operator allowlist entries must be distinct',
+				});
+		}
+	});
+export type VaultAdminOperatorConfiguration = z.infer<typeof vaultAdminOperatorConfigurationSchema>;
+
 export const signInConfigurationSchema = z
 	.strictObject({
 		// z.url() trims its output. Keep the original spelling until the entry's check.
@@ -263,6 +280,7 @@ export const signInConfigurationSchema = z
 		}, 'Owner CLI redirects must use an HTTP loopback address'),
 		accessTokenSeconds: z.number().int().positive().max(300).default(300),
 		machineLogin: machineLoginConfigurationSchema.optional(),
+		vaultAdminOperator: vaultAdminOperatorConfigurationSchema.optional(),
 		turnstile: turnstileConfigurationSchema,
 		managementHumanCheck: z
 			.enum(['remembered-login', 'fresh-verified-uv', 'exact-operation-binding'])
@@ -280,6 +298,12 @@ export const signInConfigurationSchema = z
 		const issuerText = configuration.issuer.trim();
 		if (!URL.canParse(issuerText)) return;
 		const issuer = new URL(issuerText);
+		if (configuration.vaultAdminOperator !== undefined && issuer.protocol !== 'https:')
+			context.addIssue({
+				code: 'custom',
+				path: ['vaultAdminOperator'],
+				message: 'Operator tokens require an HTTPS issuer',
+			});
 		if (
 			configuration.stagingVerificationEntry !== undefined &&
 			!isStagingVerificationIssuer(configuration.issuer)
@@ -320,6 +344,7 @@ export const signInConfigurationSchema = z
 			});
 		// A token for one audience must never be accepted by another: every configured audience differs.
 		const audiences = [
+			...(configuration.vaultAdminOperator?.allowedAudiences ?? []),
 			mcpPortalTokenAudience,
 			mcpConnectGrantAudience,
 			configuration.managementAudience,

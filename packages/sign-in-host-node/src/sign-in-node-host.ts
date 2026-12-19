@@ -19,6 +19,8 @@ import {
 import {
 	createSignInHttpHandler,
 	createSignInManagementBinding,
+	createVaultAdminOperatorTokenIssuer,
+	type VaultAdminOperatorTokenIssuer,
 	type SignInHttpConfiguration,
 	type VaultOAuthCallbackClient,
 } from '@agent-collaboration/sign-in-core/better-auth';
@@ -120,6 +122,7 @@ export const nodeSignInSettingsSchema = z
 export type NodeSignInSettings = z.infer<typeof nodeSignInSettingsSchema>;
 
 export interface NodeSignInHost extends NodeSignInListener {
+	readonly operatorTokenIssuer: VaultAdminOperatorTokenIssuer;
 	readonly management: ReturnType<typeof createSignInManagementBinding>;
 	readonly configuration: SignInHttpConfiguration;
 }
@@ -269,6 +272,7 @@ export async function startNodeSignInHost(props: {
 		host: {
 			address: started.listener.address,
 			configuration,
+			operatorTokenIssuer: createVaultAdminOperatorTokenIssuer(configuration),
 			management: createSignInManagementBinding(configuration),
 			close(): Promise<void> {
 				closing ??= (async (): Promise<void> => {
