@@ -375,6 +375,92 @@ function moduleSpecifierText(moduleSpecifier: ts.Expression | undefined): string
 		: null;
 }
 
+const configContractsForbiddenPackages = new Set([
+	'tool-engine',
+	'tool-vault-core',
+	'tool-access-ui',
+	'oauth-broker',
+	'oauth-approval-ui',
+	'state-machine-core',
+	'app-host-cloudflare',
+	'composer-proxy',
+]);
+
+function isForbiddenConfigDependency(specifier: string, filePath: string): boolean {
+	const resolved = specifier.startsWith('.')
+		? path.posix.join(path.posix.dirname(filePath), specifier)
+		: specifier;
+	const [scope, packageName] = resolved.split('/');
+	if ((scope !== '@agent-collaboration' && scope !== 'packages') || !packageName) return false;
+	return (
+		configContractsForbiddenPackages.has(packageName) ||
+		packageName.startsWith('tool-host-') ||
+		packageName.startsWith('sign-in-') ||
+		packageName.startsWith('switchboard-')
+	);
+}
+
+function collectConfigContractsManifestViolations(
+	file: PortalArchitectureSourceFile,
+): readonly string[] {
+	const filePath = normalizedFilePath(file.filePath);
+	if (filePath !== 'packages/config-contracts/package.json') return [];
+	let manifest: unknown;
+	try {
+		manifest = JSON.parse(file.sourceText);
+	} catch {
+		return [`${filePath}: invalid JSON in config-contracts manifest`];
+	}
+	if (!isRecord(manifest)) return [`${filePath}: expected a config-contracts manifest object`];
+
+	const violations: string[] = [];
+	for (const field of ['dependencies', 'devDependencies', 'peerDependencies']) {
+		const dependencies = manifest[field];
+		if (!isRecord(dependencies)) continue;
+		for (const name of Object.keys(dependencies)) {
+			if (isForbiddenConfigDependency(name, filePath)) {
+				violations.push(`${filePath}: config-contracts must not declare ${name} in ${field}`);
+			}
+		}
+	}
+	return violations;
+}
+
+function isConfigContractsSourcePath(filePath: string): boolean {
+	return /(?:^|\/)packages\/config-contracts\/src\/.*\.[cm]?[jt]sx?$/u.test(filePath);
+}
+
+function collectConfigContractsImportViolations(
+	file: PortalArchitectureSourceFile,
+): readonly string[] {
+	const filePath = normalizedFilePath(file.filePath);
+	if (!isConfigContractsSourcePath(filePath)) return [];
+
+	const violations: string[] = [];
+	function visit(node: ts.Node): void {
+		let specifier: string | null = null;
+		if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+			specifier = moduleSpecifierText(node.moduleSpecifier);
+		} else if (ts.isExternalModuleReference(node)) {
+			specifier = moduleSpecifierText(node.expression);
+		} else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+			specifier = moduleSpecifierText(node.argument.literal);
+		} else if (
+			ts.isCallExpression(node) &&
+			(node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+				(ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+		) {
+			specifier = moduleSpecifierText(node.arguments[0]);
+		}
+		if (specifier !== null && isForbiddenConfigDependency(specifier, filePath)) {
+			violations.push(`${filePath}: config-contracts forbidden import ${specifier}`);
+		}
+		ts.forEachChild(node, visit);
+	}
+	visit(ts.createSourceFile(filePath, file.sourceText, ts.ScriptTarget.Latest, true));
+	return violations;
+}
+
 function hasExportModifier(node: ts.Node): boolean {
 	return (
 		ts.canHaveModifiers(node) &&
@@ -913,6 +999,8 @@ export function collectPortalArchitectureViolations(
 			? collectWorkspaceMcpBoundaryViolations(props.files)
 			: []),
 		...props.files.flatMap(collectManagedPortalCutoverViolations),
+		...props.files.flatMap(collectConfigContractsImportViolations),
+		...props.files.flatMap(collectConfigContractsManifestViolations),
 		...props.files.flatMap(collectToolAccessViolations),
 		...props.files.flatMap(collectToolEngineViolations),
 		...props.files.flatMap(collectToolHostCoreViolations),
@@ -1872,8 +1960,7 @@ async function collectFilesUnderDirectory(directoryPath: string): Promise<readon
 			if (
 				entry.isFile() &&
 				(entry.name.endsWith('.ts') ||
-					// S6, S7, S12: every .tsx under a sign-in package's src and the verify-auth driver.
-					// No other package's file list widens.
+					isConfigContractsSourcePath(normalizedFilePath(entryPath)) ||
 					(entry.name.endsWith('.tsx') && isSignInTsxScope(normalizedFilePath(entryPath))) ||
 					entry.name.endsWith('.md') ||
 					entry.name === 'package.json' ||

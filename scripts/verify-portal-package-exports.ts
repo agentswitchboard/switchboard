@@ -102,6 +102,8 @@ const requiredPortalNamedExports = {
 		'secretValueSchema',
 		'configuredCliPolicySchema',
 		'toolPortalToolSelectorSchema',
+		'standaloneToolPortalConfigSchema',
+		'validateStandaloneToolPortalConfig',
 		'hostAccessBinding',
 		'assessAccessInput',
 		'accessFacts',
