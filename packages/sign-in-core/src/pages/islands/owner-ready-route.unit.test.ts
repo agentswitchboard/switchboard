@@ -69,6 +69,7 @@ afterEach(async () => {
 async function renderOwnerReady(
 	state: OwnerReadyState,
 	webAuthnAvailable = true,
+	passkeyResult = true,
 ): Promise<string[]> {
 	const replaced: string[] = [];
 	await React.act(async () => {
@@ -76,7 +77,7 @@ async function renderOwnerReady(
 			React.createElement(OwnerReadyRouteView, {
 				state,
 				onAddPasskey: async (): Promise<boolean> => true,
-				onConfirmPasskey: async (): Promise<boolean> => true,
+				onConfirmPasskey: async (): Promise<boolean> => passkeyResult,
 				onVerifyAppCode: async (): Promise<boolean> => true,
 				onVerifyRecoveryCode: async (): Promise<boolean> => true,
 				replaceLocation: (path: string): void => {
@@ -234,4 +235,38 @@ it('stays on /owner-ready while the person must choose an organization', async (
 	expect(document.querySelector('[data-owner-ready-redirect]')).toBeNull();
 	expect(document.querySelector('[data-sb-view="owner-ready"]')).toBeNull();
 	expect(document.body.textContent).toContain('Research');
+});
+
+it.each([
+	[false, true, 'Enroll a passkey'],
+	[true, false, 'This browser cannot use passkeys'],
+] as const)(
+	'keeps passkey-only confirmation closed without a usable passkey (%s, %s)',
+	async (hasEnrolledPasskey, available, reason) => {
+		await renderOwnerReady(
+			ownerReadyState({ factorPage: 'confirm', passkeyOnlyStepUp: true, hasEnrolledPasskey }),
+			available,
+		);
+		expect(document.body.textContent).toContain(reason);
+		expect(document.querySelector('a[href="/me"]')?.textContent).toBe('Open Security');
+		expect(document.querySelector('input, [data-sb-step-up-switch], #step-up-passkey')).toBeNull();
+	},
+);
+it('offers only passkey confirmation and keeps failure copy specific to the passkey', async () => {
+	await renderOwnerReady(
+		ownerReadyState({ factorPage: 'confirm', passkeyOnlyStepUp: true, hasEnrolledPasskey: true }),
+		true,
+		false,
+	);
+	expect(document.body.textContent).toContain('Confirm with your passkey');
+	expect(document.body.textContent).toContain('Authenticator and recovery codes cannot be used.');
+	expect(document.querySelector('input, [data-sb-step-up-switch]')).toBeNull();
+	await React.act(async () => {
+		document.getElementById('step-up-passkey')?.click();
+	});
+	expect(document.querySelector('#step-up-error')?.textContent).toContain(
+		'Passkey verification did not complete. Try again.',
+	);
+	expect(document.body.textContent).not.toContain('Invalid code');
+	expect(document.querySelector('input, [data-sb-step-up-switch]')).toBeNull();
 });

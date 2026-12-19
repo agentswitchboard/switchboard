@@ -159,6 +159,74 @@ it('uses the native confidential PKCE grant on an old session, refuses TOTP for 
 	}
 });
 
+it.each([0, -1000])(
+	'binds fresh passkey time through code redemption (offset %i ms)',
+	async (offset) => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(storageCaseTime);
+		const fixture = await createFirstPartyWebFixture();
+		try {
+			expect(
+				(
+					await fixture.request('/api/auth/owner/bootstrap', {
+						method: 'POST',
+						headers: { 'content-type': 'application/json' },
+						body: '{}',
+					})
+				).status,
+			).toBe(200);
+			const path =
+				authorizePath().replace('max_age=300', 'max_age=60') +
+				'&min_auth_time=' +
+				String(storageCaseTime / 1000);
+			const response = await fixture.request(path);
+			const code = z
+				.string()
+				.min(1)
+				.parse(
+					new URL(z.string().parse(response.headers.get('location'))).searchParams.get('code'),
+				);
+			await fixture.database
+				.update(session)
+				.set({ secondFactorAt: storageCaseTime + offset })
+				.where(eq(session.id, fixture.sid));
+			const token = await fixture.request('/api/auth/oauth2/token', {
+				method: 'POST',
+				headers: {
+					'content-type': 'application/x-www-form-urlencoded',
+					authorization:
+						'Basic ' + Buffer.from('app-web:' + fixture.clientSecret).toString('base64'),
+				},
+				body: new URLSearchParams({
+					grant_type: 'authorization_code',
+					code,
+					code_verifier: verifier,
+					redirect_uri: 'https://app.example.invalid/auth/callback',
+					resource: 'https://app.example.invalid',
+				}).toString(),
+			});
+			if (offset === 0) {
+				expect(token.status).toBe(200);
+				expect(await token.json()).toHaveProperty('access_token');
+			} else {
+				expect(token.status).toBe(400);
+				expect(await token.json()).not.toHaveProperty('access_token');
+				const retry = await fixture.request(path);
+				const location = z.string().parse(retry.headers.get('location'));
+				expect(location).toMatch(/^\/owner-ready\?authorize=/u);
+				const page = await fixture.request(location);
+				expect(page.status).toBe(200);
+				const html = await page.text();
+				expect(html).toContain('&quot;passkeyOnlyStepUp&quot;:true');
+				expect(html).toContain('&quot;factorPage&quot;:&quot;confirm&quot;');
+				expect(html).toContain('&quot;hasEnrolledPasskey&quot;:false');
+			}
+		} finally {
+			fixture.close();
+			vi.useRealTimers();
+		}
+	},
+);
 it('revokes before end-session, clears a dead signed cookie, refuses malformed cookies and protects a different live sid', async () => {
 	vi.useFakeTimers({ toFake: ['Date'] });
 	vi.setSystemTime(storageCaseTime);

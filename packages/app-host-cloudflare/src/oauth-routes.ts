@@ -68,6 +68,7 @@ export async function respondToAppOAuth(
 		const parameters = z
 			.strictObject({
 				returnTo: returnToSchema.optional(),
+				fresh: z.literal('1').optional(),
 				max_age: z.coerce.number().int().nonnegative().optional(),
 				acr_values: z.enum(['urn:switchboard:2fa:any', 'urn:switchboard:2fa:passkey']).optional(),
 			})
@@ -77,15 +78,25 @@ export async function respondToAppOAuth(
 			[...url.searchParams.keys()].some((name) => url.searchParams.getAll(name).length > 1)
 		)
 			return transactionRefusal();
+		const fresh = parameters.data.fresh === '1';
+		if (
+			fresh &&
+			(url.pathname !== '/auth/step-up' ||
+				parameters.data.acr_values !== 'urn:switchboard:2fa:passkey' ||
+				parameters.data.max_age !== undefined)
+		)
+			return transactionRefusal();
+		const issuedAt = context.now();
 		const transaction: OAuthTransaction = {
 			state: encodeCookieBytes(context.crypto.getRandomValues(new Uint8Array(32))),
 			codeVerifier: encodeCookieBytes(context.crypto.getRandomValues(new Uint8Array(32))),
 			returnTo: parameters.data.returnTo ?? '/',
-			issuedAt: context.now(),
+			issuedAt,
 			...(url.pathname === '/auth/step-up'
 				? {
 						requiredAcr: parameters.data.acr_values ?? 'urn:switchboard:2fa:any',
-						maxAge: parameters.data.max_age ?? 300,
+						maxAge: fresh ? 60 : (parameters.data.max_age ?? 300),
+						...(fresh ? { minAuthTime: Math.floor(issuedAt / 1000) } : {}),
 					}
 				: {}),
 		};
@@ -107,6 +118,9 @@ export async function respondToAppOAuth(
 			),
 			code_challenge_method: 'S256',
 			...(transaction.requiredAcr === undefined ? {} : { acr_values: transaction.requiredAcr }),
+			...(transaction.minAuthTime === undefined
+				? {}
+				: { min_auth_time: String(transaction.minAuthTime) }),
 			...(transaction.maxAge === undefined ? {} : { max_age: String(transaction.maxAge) }),
 		}).toString();
 		return appRedirect(authorization.href, [
@@ -197,6 +211,11 @@ export async function respondToAppOAuth(
 			claims.iat * 1000 > context.now()
 		)
 			return transactionRefusal();
+		if (
+			transaction.minAuthTime !== undefined &&
+			(claims.second_factor_at === undefined || claims.second_factor_at < transaction.minAuthTime)
+		)
+			return transactionRefusal(401);
 		if (
 			transaction.requiredAcr !== undefined &&
 			(claims.second_factor_at === undefined ||

@@ -26,6 +26,7 @@ const otherAuthorizationFields = [
 	'display',
 	'ui_locales',
 	'max_age',
+	'min_auth_time',
 	'acr_values',
 	'login_hint',
 	'id_token_hint',

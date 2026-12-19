@@ -116,6 +116,12 @@ export interface OrganizationAdminLink {
 }
 
 export interface StepUpRequest {
+	readonly onRedirect?: () => void;
+	readonly returnTo?: string;
+	readonly stepUpQuery?: {
+		readonly acrValues: 'urn:switchboard:2fa:passkey';
+		readonly fresh: true;
+	};
 	readonly generation: number;
 	readonly actionLabel: string;
 	readonly confirm: ConfirmSecondFactor;

@@ -293,7 +293,12 @@ it('permits exactly the eligible actions across generated generation, authority 
 it('keeps the public lifecycle source and its tests free of private terminology and key entry controls', (): void => {
 	// Match families of private identifiers without embedding the full names in the public tree.
 	const privateTerms =
-		/[Vv]ault|[Oo]rg_encryption_|[Ss]witchboard-cloud|[Rr]ootKeyWrapper|[Pp]latform-root-|[KD]EK|[Vv]AULT/u;
+		/[Vv]ault|[Oo]rg_encryption_|[Ss]witchboard-cloud|[Rr]ootKeyWrapper|[Pp]latform-root-|\b[kd]ek|[KD]ek|[KD]EK|[Vv]AULT/u;
+	for (const prefix of ['k', 'd']) {
+		expect(prefix + 'ekUnavailable').toMatch(privateTerms);
+		expect('stale' + prefix.toUpperCase() + 'ekWriter').toMatch(privateTerms);
+	}
+	expect('modeKey').not.toMatch(privateTerms);
 	const keyEntry = /<\s*(?:input|textarea)\b/iu;
 	for (const tag of ['input', 'textarea', 'Input', 'Textarea']) {
 		expect(`<${tag} />`).toMatch(keyEntry);

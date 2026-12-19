@@ -55,6 +55,7 @@ export function createSignedInSession(props: {
 			? {}
 			: {
 					stepUpHandoff: {
+						personId: navigation.personId,
 						storage: (() => {
 							try {
 								return window.sessionStorage;

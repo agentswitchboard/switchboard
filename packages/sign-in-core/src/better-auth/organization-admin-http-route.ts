@@ -17,6 +17,7 @@ import {
 	runSignInTracedOperation,
 	type SignInTracer,
 } from '#sign-in-core/contracts/sign-in-tracing';
+import { personIdSchema } from '#sign-in-core/storage/models/sign-in-store';
 
 /** Cookie-bound admin document admission. Tokens remain with the existing native mint route. */
 export async function respondToOrganizationAdminPage(props: {
@@ -138,6 +139,16 @@ export async function respondToOrganizationAdminPage(props: {
 		showPeopleLink: pageAccess.showPeopleLink,
 		navigation: {
 			page: '/organization-admin',
+			...(membership.role === 'owner'
+				? {
+						hasEnrolledPasskey:
+							requireStoredValue(
+								await configuration.store.passkeys.listForPerson(
+									personIdSchema.parse(current.personId),
+								),
+							).length > 0,
+					}
+				: {}),
 			activeOrganization: pageAccess.activeChoice,
 			choices: pageAccess.choices,
 			destinations: pageAccess.destinations,

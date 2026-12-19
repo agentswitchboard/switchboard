@@ -2,18 +2,25 @@ import { z } from 'zod';
 
 import { personLinkCalls } from '#sign-in-core/person-link/person-link-calls';
 
-export const pendingStepUpSchema = z.strictObject({
-	call: z.string().refine((call) => Object.hasOwn(personLinkCalls, call)),
-	operationId: z.uuidv7(),
-	payloadDigest: z.string().regex(/^[a-f0-9]{64}$/u),
-	actionLabel: z.string(),
-	returnTo: z
-		.string()
-		.refine((path) => path.startsWith('/') && !path.startsWith('//') && !/[\\#\p{Cc}]/u.test(path)),
-	expiresAt: z.number().int().nonnegative(),
-});
+export const pendingStepUpSchema = z
+	.strictObject({
+		personId: z.string().min(1).optional(),
+		freshStepUpRequested: z.boolean().optional(),
+		call: z.string().refine((call) => Object.hasOwn(personLinkCalls, call)),
+		operationId: z.uuidv7(),
+		payloadDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+		actionLabel: z.string(),
+		returnTo: z
+			.string()
+			.refine(
+				(path) => path.startsWith('/') && !path.startsWith('//') && !/[\\#\p{Cc}]/u.test(path),
+			),
+		expiresAt: z.number().int().nonnegative(),
+	})
+	.refine((record) => record.freshStepUpRequested !== true || record.personId !== undefined);
 export type PendingStepUp = z.infer<typeof pendingStepUpSchema>;
 export interface StepUpHandoffPorts {
+	readonly personId?: string | undefined;
 	readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
 	readonly digest: (payload: string) => Promise<string>;
 	readonly now: () => number;
@@ -42,6 +49,10 @@ export function consumePendingStepUp(
 		if (raw === undefined || raw === null) return null;
 		const parsed = pendingStepUpSchema.safeParse(JSON.parse(raw));
 		return parsed.success &&
+			(parsed.data.freshStepUpRequested !== true ||
+				(!!ports.personId && parsed.data.personId === ports.personId)) &&
+			(parsed.data.call !== 'organizationTicketSigningKeys' ||
+				parsed.data.freshStepUpRequested === true) &&
 			ports.now() < parsed.data.expiresAt &&
 			parsed.data.expiresAt <= ports.now() + 300_000
 			? parsed.data

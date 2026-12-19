@@ -20,7 +20,12 @@ import {
 	type StepUpHandoffPorts,
 	type PendingStepUp,
 } from './pending-step-up-handoff';
-import { createQueryLink, createSignedInQueryClient } from './person-link-query-factories';
+import {
+	retainedWriteKey,
+	semanticParams,
+	createQueryLink,
+	createSignedInQueryClient,
+} from './person-link-query-factories';
 
 export type PersonLinkStatus = LinkState | 'step-up-pending';
 export interface PersonLinkSnapshot {
@@ -31,6 +36,10 @@ export interface PersonLinkSnapshot {
 	readonly status: PersonLinkStatus;
 }
 export interface PersonLinkStore {
+	readonly hasFreshStepUpRequest: () => boolean;
+	readonly takeFreshStepUpRequest: (
+		request: OrganizationAdminCall<'organizationTicketSigningKeys'>,
+	) => Promise<string | undefined>;
 	readonly preconnect: () => void;
 	readonly link: OrganizationAdminLink;
 	readonly call: OrganizationAdminLink['call'];
@@ -50,6 +59,9 @@ export interface PersonLinkStore {
 	readonly clearPendingStepUp: () => void;
 }
 
+function payloadIdentity(request: OrganizationAdminCall<PersonLinkCallName>): string {
+	return hashKey([request.call, semanticParams(request.body)]);
+}
 let nextSessionGeneration = 0;
 export function createPersonLinkStore(props: {
 	readonly organizationId: OrganizationId;
@@ -73,15 +85,26 @@ export function createPersonLinkStore(props: {
 			/* Storage refusal cannot keep a session alive. */
 		}
 	}
-	function payloadIdentity(request: OrganizationAdminCall<PersonLinkCallName>): string {
-		return hashKey([
-			request.call,
-			Object.fromEntries(
-				Object.entries(request.body).filter(
-					([key]) => key !== 'operationId' && key !== 'correlationId',
-				),
-			),
-		]);
+	function hasFreshStepUpRequest(): boolean {
+		return (
+			isActive() &&
+			restored?.metadata.freshStepUpRequested === true &&
+			restored.metadata.call === 'organizationTicketSigningKeys' &&
+			!!handoff?.personId &&
+			restored.metadata.personId === handoff.personId &&
+			restored.metadata.expiresAt > handoff.now()
+		);
+	}
+	async function takeFreshStepUpRequest(
+		request: OrganizationAdminCall<'organizationTicketSigningKeys'>,
+	): Promise<string | undefined> {
+		const candidate = restored;
+		if (!candidate?.metadata.freshStepUpRequested || !handoff) return undefined;
+		const digest = await handoff.digest(payloadIdentity(request));
+		if (candidate !== restored) return undefined;
+		const matches = hasFreshStepUpRequest() && candidate.metadata.payloadDigest === digest;
+		restored = null;
+		return matches ? candidate.metadata.operationId : undefined;
 	}
 	const queryClient = props.queryClient ?? createSignedInQueryClient();
 	const listeners = new Set<() => void>();
@@ -154,12 +177,29 @@ export function createPersonLinkStore(props: {
 		if (handoff !== undefined) {
 			handoffInProgress ??= (async (): Promise<boolean> => {
 				const request = input.request ?? lastStepUpRequest;
-				const returnTo = handoff.returnTo();
+				const returnTo = input.returnTo ?? handoff.returnTo();
+				const fresh = input.stepUpQuery?.fresh === true;
+				if (
+					fresh &&
+					(!handoff.personId ||
+						request?.call !== 'organizationTicketSigningKeys' ||
+						!('operationId' in request.body))
+				)
+					return false;
 				if (request !== undefined && 'operationId' in request.body) {
 					if (handoff.storage === null) return false;
-					const metadata = pendingStepUpSchema.parse({
+					const key = fresh ? retainedWriteKey(request) : undefined;
+					const record = pendingStepUpSchema.parse({
+						...(fresh ? { personId: handoff.personId, freshStepUpRequested: true } : {}),
 						call: request.call,
-						operationId: request.body.operationId,
+						operationId:
+							key === undefined
+								? request.body.operationId
+								: retainOperationId(
+										key,
+										hashKey([semanticParams(request.body)]),
+										request.body.operationId,
+									),
 						payloadDigest: await handoff.digest(payloadIdentity(request)),
 						actionLabel: input.actionLabel,
 						returnTo,
@@ -169,16 +209,25 @@ export function createPersonLinkStore(props: {
 					try {
 						handoff.storage?.setItem(
 							pendingStepUpKey(props.organizationId),
-							JSON.stringify(metadata),
+							JSON.stringify(record),
 						);
 					} catch {
 						return false;
 					}
 				}
-				handoff.navigate('/auth/step-up?returnTo=' + encodeURIComponent(returnTo));
+				const query = new URLSearchParams({ returnTo });
+				if (input.stepUpQuery) {
+					query.set('acr_values', input.stepUpQuery.acrValues);
+					query.set('fresh', '1');
+				}
+				handoff.navigate('/auth/step-up?' + query.toString());
+				input.onRedirect?.();
 				return false;
 			})().catch(() => false);
-			return handoffInProgress;
+			if (!input.stepUpQuery) return handoffInProgress;
+			return handoffInProgress.finally(() => {
+				handoffInProgress = undefined;
+			});
 		}
 		const cancelled = Promise.withResolvers<boolean>();
 		const result = Promise.race([
@@ -242,22 +291,29 @@ export function createPersonLinkStore(props: {
 					restoreOperationId: async (
 						request: OrganizationAdminCall<PersonLinkCallName>,
 					): Promise<string | undefined> => {
-						const pending = restored;
-						if (pending === null || pending.metadata.call !== request.call) return undefined;
+						const retry = restored;
+						if (
+							retry === null ||
+							retry.metadata.freshStepUpRequested ||
+							retry.metadata.call !== request.call
+						)
+							return undefined;
 						const digest = await handoff.digest(payloadIdentity(request));
 						if (
-							(pending.kind === 'pending' && pending.metadata.expiresAt <= handoff.now()) ||
-							digest !== pending.metadata.payloadDigest
+							(retry.kind === 'pending' && retry.metadata.expiresAt <= handoff.now()) ||
+							digest !== retry.metadata.payloadDigest
 						) {
 							restored = null;
 							return undefined;
 						}
-						restored = { kind: 'retrying', metadata: pending.metadata };
-						return pending.metadata.operationId;
+						restored = { kind: 'retrying', metadata: retry.metadata };
+						return retry.metadata.operationId;
 					},
 				}),
 	});
 	return {
+		hasFreshStepUpRequest,
+		takeFreshStepUpRequest,
 		preconnect: transport.preconnect,
 		link,
 		call: link.call,

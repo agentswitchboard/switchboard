@@ -26,8 +26,15 @@ import {
 	KeyScopeHeading,
 	RefreshKeyStatus,
 } from './key-lifecycle-status-card';
-
-export interface KeyLifecyclePanelProps {
+import {
+	SigningKeyPanelContent,
+	type SigningKeyLifecyclePanelProps,
+} from './signing-key-panel-content';
+export type KeyLifecyclePanelProps =
+	| EncryptionKeyLifecyclePanelProps
+	| SigningKeyLifecyclePanelProps;
+export interface EncryptionKeyLifecyclePanelProps {
+	readonly mode?: 'encryption';
 	readonly title?: string;
 	readonly description?: string;
 	readonly view: KeyLifecycleViewState;
@@ -47,7 +54,10 @@ function AuthorityNotice({
 	authority,
 	stepUpSlot,
 	onRequestStepUp,
-}: Pick<KeyLifecyclePanelProps, 'authority' | 'stepUpSlot' | 'onRequestStepUp'>): ReactElement {
+}: Pick<
+	EncryptionKeyLifecyclePanelProps,
+	'authority' | 'stepUpSlot' | 'onRequestStepUp'
+>): ReactElement {
 	switch (authority.kind) {
 		case 'can_manage':
 			return <>{stepUpSlot}</>;
@@ -94,7 +104,7 @@ function RetryOperation({
 	onRotate,
 	onRewrap,
 	onRetire,
-}: KeyLifecyclePanelProps): ReactElement | null {
+}: EncryptionKeyLifecyclePanelProps): ReactElement | null {
 	if (authority.kind !== 'can_manage' || operation?.kind !== 'failed' || !operation.retryAction)
 		return null;
 	const action = operation.retryAction;
@@ -171,7 +181,7 @@ function RetryOperation({
 	}
 }
 
-function OperationFeedback(props: KeyLifecyclePanelProps): ReactElement | null {
+function OperationFeedback(props: EncryptionKeyLifecyclePanelProps): ReactElement | null {
 	const { operation } = props;
 	if (!operation) return null;
 	switch (operation.kind) {
@@ -205,7 +215,7 @@ function OperationFeedback(props: KeyLifecyclePanelProps): ReactElement | null {
 	}
 }
 
-function KeyLifecycleContent(props: KeyLifecyclePanelProps): ReactElement {
+function KeyLifecycleContent(props: EncryptionKeyLifecyclePanelProps): ReactElement {
 	const {
 		view,
 		authority,
@@ -343,6 +353,7 @@ function KeyLifecycleContent(props: KeyLifecyclePanelProps): ReactElement {
 }
 
 export function KeyLifecyclePanel(props: KeyLifecyclePanelProps): ReactElement {
+	if (props.mode === 'signing') return <SigningKeyPanelContent {...props} />;
 	const { view } = props;
 	const scope =
 		view.kind === 'ready' ? view.summary.scope : view.kind === 'uninitialized' ? view.scope : null;
